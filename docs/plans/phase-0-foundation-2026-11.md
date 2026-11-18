@@ -41,13 +41,13 @@
 
 **Interfaces:** 产出仓库根目录结构与 git 仓库（`main` 分支）；后续任务在此根下建 `kernel/ client/ cloud/`。
 
-- [ ] **Step 1: git 初始化**
+- [x] **Step 1: git 初始化**
 
 ```bash
 cd /Users/flonchou/Code/GitCode/uwork && git init -b main
 ```
 
-- [ ] **Step 2: 写根文件**
+- [x] **Step 2: 写根文件**
 
 `.gitignore`：
 
@@ -109,7 +109,7 @@ trim_trailing_whitespace = false
 平台运营后台（阶段 3 落地工具链与内容；当前仅目录登记）。
 ```
 
-- [ ] **Step 3: 验证与提交**
+- [x] **Step 3: 验证与提交**
 
 ```bash
 git add .gitignore .editorconfig README.md admin/README.md docs/
@@ -129,7 +129,7 @@ Expected: `git log --oneline` 出现首条提交；`git status` 干净（`.idea/
 **Interfaces:**
 - Produces: Python 包 `uwork_kernel`（空包）；依赖钉版 `agentscope==2.0.12` + F-1 extras 组合；测试命令 `cd kernel && uv run pytest -q`。
 
-- [ ] **Step 1: 写 pyproject 与空包**
+- [x] **Step 1: 写 pyproject 与空包**
 
 `kernel/pyproject.toml`：
 
@@ -172,7 +172,7 @@ testpaths = ["tests"]
 
 （空文件，占位包。）
 
-- [ ] **Step 2: 安装并生成锁文件**
+- [x] **Step 2: 安装并生成锁文件**
 
 ```bash
 cd kernel && uv sync
@@ -180,7 +180,7 @@ cd kernel && uv sync
 
 Expected: `uv.lock` 生成且含 `agentscope==2.0.12`；`uv run python -c "import agentscope; print(agentscope.__version__)"` 输出 `2.0.12`。
 
-- [ ] **Step 3: 写首个测试（版本钉版断言）**
+- [x] **Step 3: 写首个测试（版本钉版断言）**
 
 `kernel/tests/test_green.py`：
 
@@ -192,7 +192,7 @@ def test_agentscope_pinned_version():
     assert agentscope.__version__ == "2.0.12"
 ```
 
-- [ ] **Step 4: 跑测试与静态检查**
+- [x] **Step 4: 跑测试与静态检查**
 
 ```bash
 cd kernel && uv run pytest -q && uv run ruff check . && uv run mypy
@@ -200,7 +200,7 @@ cd kernel && uv run pytest -q && uv run ruff check . && uv run mypy
 
 Expected: 1 passed；ruff 无发现；mypy 对空包零错误。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add kernel/pyproject.toml kernel/uv.lock kernel/uwork_kernel/__init__.py kernel/tests/test_green.py
@@ -220,7 +220,7 @@ git commit -m "build(kernel): uv 工程与 agentscope 2.0.12 钉版"
 
 注册口径：架构 §8 的 37 项 = 基础 30（28 个符号项，其中 5 项为同 OFFICIAL 编号的家族项 + `skill_paths`/`default_mcps` 两个装配检查）+ 2.0.12 采纳面 7 项。基础面历史「28 个 API」原件在仓外基线，本表按 C-2 命名组逐符号展开，覆盖其全部符号。
 
-- [ ] **Step 1: 写 conftest**
+- [x] **Step 1: 写 conftest**
 
 `kernel/tests/conftest.py`：
 
@@ -243,7 +243,7 @@ def official_app(tmp_path):
     )
 ```
 
-- [ ] **Step 2: 写哨兵测试**
+- [x] **Step 2: 写哨兵测试**
 
 `kernel/tests/test_sentinel.py`：
 
@@ -404,7 +404,7 @@ def test_n07_background_task_readonly_endpoints(official_app):
     assert set(paths["/background-tasks"]) == {"get"}
 ```
 
-- [ ] **Step 3: 跑测试**
+- [x] **Step 3: 跑测试**
 
 ```bash
 cd kernel && uv run pytest tests/test_sentinel.py -v
@@ -412,7 +412,7 @@ cd kernel && uv run pytest tests/test_sentinel.py -v
 
 Expected: 37 项相关断言全部 passed（28 符号 + 2 装配 + Parameters + 计数自检 + N-01~N-07）。
 
-- [ ] **Step 4: 红验（架构 §13.7）**
+- [x] **Step 4: 红验（架构 §13.7）**
 
 临时把 `S-01` 的符号改为 `create_app_x`，重跑：
 
@@ -422,7 +422,7 @@ cd kernel && uv run pytest tests/test_sentinel.py::test_symbol_exists -q
 
 Expected: S-01 FAIL（`create_app_x 不存在`）。恢复原符号后重跑全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add kernel/tests/conftest.py kernel/tests/test_sentinel.py
@@ -440,7 +440,7 @@ git commit -m "test(kernel): 官方 API 37 项存在性哨兵"
 - Consumes: Task 2 uv 环境；Task 3 `official_app` 不复用（空跑用独立 `build_app`，因需同一数据根跨进程重启）。
 - Produces: `uwork_kernel.emptyrun`（可执行模块：`uv run --project kernel python -m uwork_kernel.emptyrun --port N --data-root DIR`；阶段 1 由正式装配替换后删除）；空跑测试四判据（启动/lifecycle/SSE/重启恢复）。
 
-- [ ] **Step 1: 写空跑载体**
+- [x] **Step 1: 写空跑载体**
 
 `kernel/uwork_kernel/emptyrun.py`：
 
@@ -482,7 +482,7 @@ def main() -> None:
     ).run()
 ```
 
-- [ ] **Step 2: 写空跑测试**
+- [x] **Step 2: 写空跑测试**
 
 `kernel/tests/test_official_skeleton.py`：
 
@@ -580,7 +580,7 @@ def test_official_skeleton_lifecycle_and_restart(tmp_path):
     stop_server(server2)
 ```
 
-- [ ] **Step 3: 跑测试**
+- [x] **Step 3: 跑测试**
 
 ```bash
 cd kernel && uv run pytest tests/test_official_skeleton.py -v
@@ -588,7 +588,7 @@ cd kernel && uv run pytest tests/test_official_skeleton.py -v
 
 Expected: `test_official_skeleton_lifecycle_and_restart` PASSED（含 SSE 头断言与重启恢复断言）。
 
-- [ ] **Step 4: 命令行载体自证（供 Task 5 冒烟与人工复验）**
+- [x] **Step 4: 命令行载体自证（供 Task 5 冒烟与人工复验）**
 
 ```bash
 cd kernel && uv run python -m uwork_kernel.emptyrun --port 18411 --data-root /tmp/uwork-emptyrun-manual &
@@ -597,7 +597,7 @@ sleep 8 && curl -s -H "x-user-id: probe" http://127.0.0.1:18411/health | head -c
 
 Expected: 输出含 `"status":"ok"` 与 `"version":"2.0.12"`。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add kernel/uwork_kernel/emptyrun.py kernel/tests/test_official_skeleton.py
@@ -615,7 +615,7 @@ git commit -m "test(kernel): 官方骨架空跑（lifespan/SSE/重启恢复）�
 - Consumes: Task 4 `uwork_kernel.emptyrun`（`uv run --project <repo>/kernel python -m uwork_kernel.emptyrun`）。
 - Produces: `KernelSupervisor`（spawn/health/stop，阶段 1 登录壳复用）；`pnpm smoke:kernel` 冒烟入口（退出码 0/1，stdout `SMOKE_PASS agentscope=2.0.12`）。
 
-- [ ] **Step 1: 写工程文件**
+- [x] **Step 1: 写工程文件**
 
 `client/package.json`（依赖版本经 Step 2 命令落定，不手写）：
 
@@ -650,13 +650,13 @@ git commit -m "test(kernel): 官方骨架空跑（lifespan/SSE/重启恢复）�
 }
 ```
 
-- [ ] **Step 2: 安装依赖（electron 二进制体积较大）**
+- [x] **Step 2: 安装依赖（electron 二进制体积较大）**
 
 ```bash
 cd client && pnpm add -D electron electron-vite typescript vite @types/node
 ```
 
-- [ ] **Step 3: 写主进程与渲染页**
+- [x] **Step 3: 写主进程与渲染页**
 
 `client/src/main/kernel.ts`：
 
@@ -795,7 +795,7 @@ app.on("window-all-closed", () => {
 </html>
 ```
 
-- [ ] **Step 4: 类型检查与构建**
+- [x] **Step 4: 类型检查与构建**
 
 ```bash
 cd client && pnpm typecheck && pnpm build
@@ -803,7 +803,7 @@ cd client && pnpm typecheck && pnpm build
 
 Expected: tsc 零错误；`out/main/index.js` 生成。
 
-- [ ] **Step 5: 内核拉起冒烟（ADR-003 空跑判定）**
+- [x] **Step 5: 内核拉起冒烟（ADR-003 空跑判定）**
 
 ```bash
 cd client && pnpm smoke:kernel
@@ -811,7 +811,7 @@ cd client && pnpm smoke:kernel
 
 Expected: stdout 含 `SMOKE_PASS agentscope=2.0.12`，退出码 0。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git add client/package.json client/pnpm-lock.yaml client/tsconfig.json client/src
@@ -828,7 +828,7 @@ git commit -m "feat(client): Electron 最小壳与内核拉起冒烟"
 **Interfaces:**
 - Produces: 可构建可测试的 cloud 骨架；`GET /healthz` → `{"status":"UP"}`；全局异常返回 RFC 9457 ProblemDetail（`type/title/status/code/detail/trace_id`，架构 §4 错误体基线，阶段 1 扩错误码登记）。
 
-- [ ] **Step 1: 查官方 initializr 最新 4.1.x 版本并生成骨架**
+- [x] **Step 1: 查官方 initializr 最新 4.1.x 版本并生成骨架**
 
 ```bash
 curl -fsSL "https://start.spring.io/metadata/client" -o /tmp/spring-meta.json
@@ -853,7 +853,7 @@ curl -fsSL "https://start.spring.io/starter.tgz" \
 
 （`4.1.x` 替换为上一步实际版本；保留生成的 mvnw 与 .mvn。）
 
-- [ ] **Step 2: 增补健康端点、RFC 9457 异常处理与测试**
+- [x] **Step 2: 增补健康端点、RFC 9457 异常处理与测试**
 
 `cloud/src/main/java/com/uwork/cloud/api/HealthController.java`：
 
@@ -966,7 +966,7 @@ class HealthTest {
 
 删除 initializr 生成的示例测试类（如 `UworkCloudApplicationTests.java`，避免与 `ContextTest` 重复）。
 
-- [ ] **Step 3: 构建与测试（本机 JDK 26，按 release 25 编译）**
+- [x] **Step 3: 构建与测试（本机 JDK 26，按 release 25 编译）**
 
 ```bash
 cd cloud && mvn -q test
@@ -974,7 +974,7 @@ cd cloud && mvn -q test
 
 Expected: BUILD SUCCESS；3 个用例通过（health、RFC 9457 错误体、context loads）。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add cloud/
@@ -994,7 +994,7 @@ git commit -m "build(cloud): Spring Boot 最小工程与 RFC 9457 错误体基�
 
 存量预检结论（2026-11-18 实测）：活文档在「§6/§2.5 节界允许区 + `auto_renew`/`auto_memory`/`auto_dream` 字段名豁免」口径下零残留命中；文档链接零断链。`auto_*` 三词为 README §6.1「官方字段名必要引用除外」的既定豁免，落 glossary 登记。
 
-- [ ] **Step 1: 写术语扫描**
+- [x] **Step 1: 写术语扫描**
 
 `scripts/guardrails/terms.py`：
 
@@ -1108,7 +1108,7 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-- [ ] **Step 2: 写文档链接与依赖方向扫描**
+- [x] **Step 2: 写文档链接与依赖方向扫描**
 
 `scripts/guardrails/doc-links.py`：
 
@@ -1224,7 +1224,7 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-- [ ] **Step 3: 写提交钩子与 Makefile**
+- [x] **Step 3: 写提交钩子与 Makefile**
 
 `scripts/hooks/commit-msg`（`chmod +x`）：
 
@@ -1278,7 +1278,7 @@ cloud-test:
 check: guardrails kernel-test kernel-lint client-check cloud-test
 ```
 
-- [ ] **Step 4: glossary A.5 允许区修正（两处）**
+- [x] **Step 4: glossary A.5 允许区修正（两处）**
 
 `docs/requirements/glossary.md` A.5 列表：
 
@@ -1297,7 +1297,7 @@ check: guardrails kernel-test kernel-lint client-check cloud-test
 7. 字段名豁免：`auto_renew`/`auto_memory`/`auto_dream` 为已登记业务/官方字段名（§6.1 官方字段名必要引用除外口径的机制化）。
 ```
 
-- [ ] **Step 5: 启用钩子并全量跑绿**
+- [x] **Step 5: 启用钩子并全量跑绿**
 
 ```bash
 make bootstrap && make check
@@ -1305,7 +1305,7 @@ make bootstrap && make check
 
 Expected: 四项护栏通过 + kernel 测试/静态检查 + client typecheck + cloud 测试全绿。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git add scripts/ Makefile docs/requirements/glossary.md
@@ -1321,7 +1321,7 @@ git commit -m "chore: 本机护栏脚本、提交钩子与 glossary 允许区修
 
 **Interfaces:** 产出阶段 0 验收门证据（总纲 §3 阶段 0 行）；报告命名按 docs/README「类型-主题-YYYY-MM」。
 
-- [ ] **Step 1: 逐条红验（故意违规→防线命中→恢复）**
+- [x] **Step 1: 逐条红验（故意违规→防线命中→恢复）**
 
 ```bash
 # GUARDRAIL-01
@@ -1346,7 +1346,7 @@ python3 scripts/guardrails/dep-direction.py; echo "exit=$?"
 # 哨兵红验（Task 3 Step 4 已做，此处引用其结果）
 ```
 
-- [ ] **Step 2: 全量终验**
+- [x] **Step 2: 全量终验**
 
 ```bash
 make check && cd client && pnpm smoke:kernel
@@ -1354,7 +1354,7 @@ make check && cd client && pnpm smoke:kernel
 
 Expected: 全绿 + `SMOKE_PASS agentscope=2.0.12`。
 
-- [ ] **Step 3: 写验证报告**
+- [x] **Step 3: 写验证报告**
 
 `docs/reports/verify-foundation-phase0-2026-11.md` 按以下结构（全部填实测值，不留占位）：
 
@@ -1385,7 +1385,7 @@ Expected: 全绿 + `SMOKE_PASS agentscope=2.0.12`。
 uvicorn 端口随机分配，并行跑测试套件需注意端口隔离）
 ```
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add docs/reports/verify-foundation-phase0-2026-11.md

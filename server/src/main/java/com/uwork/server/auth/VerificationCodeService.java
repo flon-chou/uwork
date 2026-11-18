@@ -60,7 +60,8 @@ public class VerificationCodeService {
         }
         String code = "%06d".formatted(RANDOM.nextInt(1_000_000));
         Instant expiresAt = now.plus(TICKET_TTL);
-        tickets.insertEmailCode(
+        tickets.insertTicket(
+                "email_code",
                 ShortId.next(),
                 DigestUtil.sha256Hex(code),
                 normalizedEmail,

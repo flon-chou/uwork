@@ -1,48 +1,94 @@
 package com.uwork.server.auth;
 
-import cn.hutool.crypto.digest.DigestUtil;
+import com.uwork.server.api.ApiError;
+import com.uwork.server.api.ApiException;
+import com.uwork.server.auth.AuthSessionRepository.SessionRow;
 import com.uwork.server.auth.dto.AuthSessionResponse;
 import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.shared.ShortId;
 import com.uwork.server.shared.Tokens;
-import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
-import org.springframework.jdbc.core.JdbcTemplate;
+import java.util.Optional;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-/** 会话签发与 refresh 轮换（软件设计 §7.5「会话」行；DDL=business_auth_session）。 */
+/** 会话签发与 refresh 轮换/复用检测（软件设计 §7.5「会话」行：30 天滚动轮换，复用即吊销该链）。 */
 @Service
 public class SessionService {
 
     public static final Duration REFRESH_TTL = Duration.ofDays(30);
 
-    private final JdbcTemplate jdbc;
+    private final AuthSessionRepository sessions;
+    private final AccountRepository accounts;
     private final Tokens tokens;
     private final ClockHolder clock;
 
-    public SessionService(JdbcTemplate jdbc, Tokens tokens, ClockHolder clock) {
-        this.jdbc = jdbc;
+    public SessionService(
+            AuthSessionRepository sessions, AccountRepository accounts, Tokens tokens, ClockHolder clock) {
+        this.sessions = sessions;
+        this.accounts = accounts;
         this.tokens = tokens;
         this.clock = clock;
     }
 
     public AuthSessionResponse issue(String accountId, int policyVersion) {
-        String refresh = Tokens.newRefresh();
-        String sessionId = ShortId.next();
-        String familyId = ShortId.next();
         Instant now = clock.now();
-        jdbc.update(
-                "INSERT INTO business_auth_session (id, account_id, device_id, family_id,"
-                        + " refresh_token_hash, policy_version, expires_at)"
-                        + " VALUES (?, ?, NULL, ?, ?, ?, ?)",
-                sessionId,
+        String refresh = Tokens.newRefresh();
+        sessions.insert(
+                ShortId.next(),
                 accountId,
-                familyId,
-                DigestUtil.sha256Hex(refresh),
+                ShortId.next(),
+                null,
+                sessions.hashOf(refresh),
                 policyVersion,
-                Timestamp.from(now.plus(REFRESH_TTL)));
+                now.plus(REFRESH_TTL));
+        return response(accountId, refresh, policyVersion);
+    }
+
+    /** 轮换：旧行吊销＋新行（同 family）签发；命中已吊销行视为复用，吊销整链。 */
+    public AuthSessionResponse rotate(String refreshToken) {
+        Instant now = clock.now();
+        String hash = sessions.hashOf(refreshToken);
+        Optional<SessionRow> found = sessions.findByRefreshHash(hash);
+        SessionRow row =
+                found.orElseThrow(
+                        () ->
+                                new ApiException(
+                                        ApiError.AUTH_INVALID_CREDENTIALS,
+                                        HttpStatus.UNAUTHORIZED,
+                                        "会话已失效，请重新登录"));
+        if (row.revokedAt() != null || row.expiresAt().toInstant().isBefore(now)) {
+            sessions.revokeFamily(row.familyId(), now);
+            throw new ApiException(
+                    ApiError.AUTH_INVALID_CREDENTIALS, HttpStatus.UNAUTHORIZED, "会话已失效，请重新登录");
+        }
+        sessions.revoke(row.id(), now);
+        AccountRepository.AccountRow account =
+                accounts
+                        .findById(row.accountId())
+                        .orElseThrow(
+                                () ->
+                                        new ApiException(
+                                                ApiError.AUTH_INVALID_CREDENTIALS,
+                                                HttpStatus.UNAUTHORIZED,
+                                                "会话已失效，请重新登录"));
+        String newRefresh = Tokens.newRefresh();
+        sessions.insert(
+                ShortId.next(),
+                row.accountId(),
+                row.familyId(),
+                row.id(),
+                sessions.hashOf(newRefresh),
+                account.policyVersion(),
+                now.plus(REFRESH_TTL));
+        return response(row.accountId(), newRefresh, account.policyVersion());
+    }
+
+    /** 响应体构造（expires_in=access 有效期秒数）。 */
+    public AuthSessionResponse response(String accountId, String refresh, int policyVersion) {
         String access = tokens.issueAccess(accountId, policyVersion);
-        return new AuthSessionResponse(accountId, access, refresh, Tokens.ACCESS_TTL.toSeconds());
+        return new AuthSessionResponse(
+                accountId, access, refresh, Tokens.ACCESS_TTL.toSeconds());
     }
 }

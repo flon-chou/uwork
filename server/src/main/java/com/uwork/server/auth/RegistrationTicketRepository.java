@@ -26,13 +26,19 @@ public class RegistrationTicketRepository {
             Timestamp expiresAt,
             Timestamp consumedAt) {}
 
-    public void insertEmailCode(
-            String id, String codeHash, String target, String payload, Timestamp expiresAt) {
+    public void insertTicket(
+            String channel,
+            String id,
+            String tokenHash,
+            String target,
+            String payload,
+            Timestamp expiresAt) {
         jdbc.update(
                 "INSERT INTO business_registration_ticket (id, token_hash, channel, target,"
-                        + " payload, expires_at) VALUES (?, ?, 'email_code', ?, ?, ?)",
+                        + " payload, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
                 id,
-                codeHash,
+                tokenHash,
+                channel,
                 target,
                 payload,
                 expiresAt);
@@ -57,6 +63,28 @@ public class RegistrationTicketRepository {
                                         rs.getTimestamp(8)),
                         channel,
                         target);
+        return rows.stream().findFirst();
+    }
+
+    public Optional<TicketRow> findByTokenHash(String channel, String tokenHash) {
+        List<TicketRow> rows =
+                jdbc.query(
+                        "SELECT id, token_hash, channel, target, payload, attempt_count,"
+                                + " expires_at, consumed_at FROM business_registration_ticket"
+                                + " WHERE channel = ? AND token_hash = ? AND consumed_at IS NULL"
+                                + " ORDER BY created_at DESC LIMIT 1",
+                        (rs, i) ->
+                                new TicketRow(
+                                        rs.getString(1),
+                                        rs.getString(2),
+                                        rs.getString(3),
+                                        rs.getString(4),
+                                        rs.getString(5),
+                                        rs.getInt(6),
+                                        rs.getTimestamp(7),
+                                        rs.getTimestamp(8)),
+                        channel,
+                        tokenHash);
         return rows.stream().findFirst();
     }
 

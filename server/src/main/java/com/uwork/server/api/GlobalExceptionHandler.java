@@ -18,6 +18,7 @@ public class GlobalExceptionHandler {
         pd.setType(URI.create("about:blank"));
         pd.setProperty("code", e.code());
         pd.setProperty("trace_id", ShortId.next());
+        e.extraProperties().forEach(pd::setProperty);
         return pd;
     }
 

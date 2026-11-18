@@ -33,10 +33,19 @@ public class AccountRepository {
             java.sql.Timestamp lockedUntil) {}
 
     public Optional<AccountRow> findByEmail(String normalizedEmail) {
+        return findBy("primary_email", normalizedEmail);
+    }
+
+    public Optional<AccountRow> findById(String accountId) {
+        return findBy("id", accountId);
+    }
+
+    private Optional<AccountRow> findBy(String column, String value) {
         var rows =
                 jdbc.query(
                         "SELECT id, primary_email, password_hash, display_name, policy_version,"
-                                + " status, locked_until FROM business_account WHERE primary_email = ?",
+                                + " status, locked_until FROM business_account WHERE " + column
+                                + " = ?",
                         (rs, i) ->
                                 new AccountRow(
                                         rs.getString(1),
@@ -46,7 +55,7 @@ public class AccountRepository {
                                         rs.getInt(5),
                                         rs.getString(6),
                                         rs.getTimestamp(7)),
-                        normalizedEmail);
+                        value);
         return rows.stream().findFirst();
     }
 
@@ -64,5 +73,26 @@ public class AccountRepository {
                 verifiedAt,
                 passwordHash,
                 displayName);
+    }
+
+    public void lock(String id, java.time.Instant until) {
+        jdbc.update(
+                "UPDATE business_account SET status = 'locked', locked_until = ? WHERE id = ?",
+                java.sql.Timestamp.from(until),
+                id);
+    }
+
+    public void unlock(String id) {
+        jdbc.update(
+                "UPDATE business_account SET status = 'active', locked_until = NULL WHERE id = ?",
+                id);
+    }
+
+    public void updatePasswordAndBumpPolicy(String id, String passwordHash) {
+        jdbc.update(
+                "UPDATE business_account SET password_hash = ?, policy_version = policy_version + 1"
+                        + " WHERE id = ?",
+                passwordHash,
+                id);
     }
 }

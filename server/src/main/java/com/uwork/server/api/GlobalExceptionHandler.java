@@ -1,4 +1,4 @@
-package com.uwork.cloud.api;
+package com.uwork.server.api;
 
 import java.net.URI;
 import java.util.UUID;

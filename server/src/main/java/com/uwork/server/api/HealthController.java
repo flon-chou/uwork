@@ -1,4 +1,4 @@
-package com.uwork.cloud.api;
+package com.uwork.server.api;
 
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;

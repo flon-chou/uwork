@@ -1,11 +1,11 @@
-package com.uwork.cloud;
+package com.uwork.server;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.uwork.cloud.api.GlobalExceptionHandler;
-import com.uwork.cloud.api.HealthController;
+import com.uwork.server.api.GlobalExceptionHandler;
+import com.uwork.server.api.HealthController;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;

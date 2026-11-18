@@ -1,7 +1,13 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check cloud-test check
+.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check cloud-test check dev-mysql dev-mysql-clean
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
+
+dev-mysql:
+	bash scripts/dev/mysql.sh up
+
+dev-mysql-clean:
+	bash scripts/dev/mysql.sh clean
 
 guardrails: terms doc-links dep-direction
 

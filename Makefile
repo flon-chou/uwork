@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check cloud-test check dev-mysql dev-mysql-clean
+.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check cloud-test check dev-mysql dev-mysql-clean paths-check
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -8,6 +8,9 @@ dev-mysql:
 
 dev-mysql-clean:
 	bash scripts/dev/mysql.sh clean
+
+paths-check:
+	python3 tools/gen_runtime_paths.py --check
 
 guardrails: terms doc-links dep-direction
 
@@ -32,4 +35,4 @@ client-check:
 cloud-test:
 	cd server && mvn -q test
 
-check: guardrails kernel-test kernel-lint client-check cloud-test
+check: guardrails paths-check kernel-test kernel-lint client-check cloud-test

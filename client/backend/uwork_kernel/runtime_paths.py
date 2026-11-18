@@ -1,0 +1,42 @@
+"""运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design.md §1.3）。
+
+勿手改；新增目录先改设计正文与生成器清单再重新生成（§1.6 规则 4）。
+数据根：env UWORK_DATA_ROOT 覆盖（开发与测试用）；无 env 缺省开发根
+~/.uwork-dev（与生产完全隔离），生产形态由客户端主进程显式设 env。
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+ACCOUNT_KEY_PATTERN = r"^[a-z2-7]{12}$"
+
+_ACCOUNT_KEY_RE = re.compile(ACCOUNT_KEY_PATTERN)
+_CAPABILITY_KINDS: frozenset[str] = frozenset({"skills", "connectors", "plugins"})
+
+
+def data_root() -> Path:
+    env = os.environ.get("UWORK_DATA_ROOT")
+    return Path(env) if env else Path.home() / ".uwork-dev"
+
+
+def accounts_root() -> Path:
+    return data_root() / "accounts"
+
+
+def account_dir(account_id: str) -> Path:
+    if not _ACCOUNT_KEY_RE.match(account_id):
+        raise ValueError(f"非法账号键（须 {ACCOUNT_KEY_PATTERN}）：{account_id!r}")
+    return accounts_root() / account_id
+
+
+def capabilities_dir(kind: str) -> Path:
+    if kind not in _CAPABILITY_KINDS:
+        raise ValueError(f"非法能力种类（须 skills/connectors/plugins）：{kind!r}")
+    return data_root() / "capabilities" / kind
+
+
+def quarantine_dir() -> Path:
+    return data_root() / "quarantine"

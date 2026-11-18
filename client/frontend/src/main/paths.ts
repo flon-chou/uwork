@@ -1,0 +1,37 @@
+// 运行时数据根路径常量（生成物：tools/gen_runtime_paths.py；真源=software-design.md §1.3，勿手改）
+// 数据根：env UWORK_DATA_ROOT 覆盖；无 env 时开发（未打包）用 ~/.uwork-dev，生产用 ~/.uwork
+import { homedir } from "node:os";
+import path from "node:path";
+import { app } from "electron";
+
+export const ACCOUNT_KEY_PATTERN = /^[a-z2-7]{12}$/;
+
+const CAPABILITY_KINDS = new Set(["skills", "connectors", "plugins"]);
+
+export function dataRoot(): string {
+  const env = process.env.UWORK_DATA_ROOT;
+  if (env) return env;
+  return path.join(homedir(), app.isPackaged ? ".uwork" : ".uwork-dev");
+}
+
+export function accountsRoot(): string {
+  return path.join(dataRoot(), "accounts");
+}
+
+export function accountDir(accountId: string): string {
+  if (!ACCOUNT_KEY_PATTERN.test(accountId)) {
+    throw new Error(`非法账号键（须 ^[a-z2-7]{12}$）：${accountId}`);
+  }
+  return path.join(accountsRoot(), accountId);
+}
+
+export function capabilitiesDir(kind: string): string {
+  if (!CAPABILITY_KINDS.has(kind)) {
+    throw new Error(`非法能力种类（须 skills/connectors/plugins）：${kind}`);
+  }
+  return path.join(dataRoot(), "capabilities", kind);
+}
+
+export function quarantineDir(): string {
+  return path.join(dataRoot(), "quarantine");
+}

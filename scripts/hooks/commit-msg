@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# GUARDRAIL-01：Conventional Commits（总纲阶段 0 登记口径）
+set -euo pipefail
+first_line=$(head -n 1 "$1")
+pattern='^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert)(\([a-z0-9/-]+\))?(!)?: .+'
+if ! [[ $first_line =~ $pattern ]]; then
+  echo "GUARDRAIL-01 提交格式不符（须为 Conventional Commits）: $first_line" >&2
+  exit 1
+fi
+if ((${#first_line} > 100)); then
+  echo "GUARDRAIL-01 首行超过 100 字符: ${#first_line}" >&2
+  exit 1
+fi

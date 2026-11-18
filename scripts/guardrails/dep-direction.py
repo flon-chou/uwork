@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""GUARDRAIL-14 依赖方向与官方源码边界：
+内核产品层禁导入 agentscope 私有模块与 monkeypatch；渲染层禁导入 electron；
+cloud/admin 禁引用 kernel/client 资产。哨兵测试的私有导入不在本扫描面（tests/ 排除）。
+"""
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def violations() -> list[str]:
+    found = []
+
+    private_import = re.compile(r"(?:from|import)\s+agentscope(?:\.[A-Za-z0-9_]+)*\._")
+    for f in (ROOT / "kernel/uwork_kernel").rglob("*.py"):
+        for lineno, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            if private_import.search(line):
+                found.append(f"{f.relative_to(ROOT)}:{lineno}: 私有模块导入 {line.strip()[:80]}")
+            if "monkeypatch" in line:
+                found.append(f"{f.relative_to(ROOT)}:{lineno}: monkeypatch {line.strip()[:80]}")
+
+    electron_import = re.compile(r"(?:from\s+['\"]electron|require\(['\"]electron)")
+    renderer = ROOT / "client/src/renderer"
+    if renderer.is_dir():
+        for f in renderer.rglob("*"):
+            if f.is_file() and f.suffix in {".ts", ".tsx", ".js", ".jsx"}:
+                for lineno, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                    if electron_import.search(line):
+                        found.append(f"{f.relative_to(ROOT)}:{lineno}: 渲染层导入 electron")
+
+    cross_ref = re.compile(r"\.\./kernel|\.\./client|uwork_kernel")
+    for directory in ("cloud", "admin"):
+        d = ROOT / directory
+        if not d.is_dir():
+            continue
+        for f in d.rglob("*"):
+            if f.is_file() and f.suffix in {".java", ".xml", ".yml", ".yaml", ".ts", ".tsx", ".json"}:
+                for lineno, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                    if cross_ref.search(line):
+                        found.append(f"{f.relative_to(ROOT)}:{lineno}: 跨资产引用 {line.strip()[:80]}")
+    return found
+
+
+def main() -> int:
+    found = violations()
+    if found:
+        print("GUARDRAIL-14 依赖方向违规：")
+        for v in found:
+            print(f"  {v}")
+        return 1
+    print("GUARDRAIL-14 通过：依赖方向与官方边界无违规")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

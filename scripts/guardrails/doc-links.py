@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """GUARDRAIL-12：根 README 与 docs/ 的相对 Markdown 链接可解析（查文件存在，锚点不校验）。
 
-docs/plans/phase-0-foundation-2026-11.md 跳过：计划文本内嵌按根 README 目录书写的
-链接模板样例与红验断链样本（自指内容，非该文件自身的真实链接），与 terms.py
-SKIP_FILES 同口径（2026-11-18 执行期实测登记）。
+链接判定只作用于正文：围栏代码块与行内代码先行剔除——代码内的链接语法是样例而非链接
+（如验证报告 §5 的红验违规样本、计划内嵌的文档模板）。2026-11-18 执行期实测：验证报告
+的红验样本曾致全量终验假红，按本规则根治，不再逐文件跳过。
 """
 
 import re
@@ -12,7 +12,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
-SKIP_FILES = {Path("docs/plans/phase-0-foundation-2026-11.md")}
+FENCED_CODE_RE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
+INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+
+
+def body_text(path: Path) -> str:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    text = FENCED_CODE_RE.sub("\n", text)
+    return INLINE_CODE_RE.sub("", text)
 
 
 def md_files():
@@ -28,10 +35,7 @@ def md_files():
 def main() -> int:
     violations = []
     for f in md_files():
-        if f.relative_to(ROOT) in SKIP_FILES:
-            continue
-        text = f.read_text(encoding="utf-8", errors="replace")
-        for match in LINK_RE.finditer(text):
+        for match in LINK_RE.finditer(body_text(f)):
             target = match.group(1).lstrip("<").rstrip(">")
             if target.startswith(("http://", "https://", "mailto:", "#")):
                 continue

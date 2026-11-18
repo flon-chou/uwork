@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node
+node_modules/
+client/out/
+client/.emptyrun/
+
+# Java
+cloud/target/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store

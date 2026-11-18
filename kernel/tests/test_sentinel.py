@@ -1,0 +1,154 @@
+"""官方 API 存在性哨兵：37 项（基础 30 + 2.0.12 采纳面 7，架构 §8）。
+
+符号→模块映射为 2026-11-18 对 agentscope==2.0.12 的实测结果。
+含私有模块的项（S-12/S-24/N-01）仅哨兵测试允许导入；
+产品层（uwork_kernel 包）由 scripts/guardrails/dep-direction.py 拦截私有导入。
+"""
+
+import importlib
+import inspect
+from pathlib import Path
+
+import pytest
+from starlette.routing import WebSocketRoute
+
+SYMBOL_ITEMS = [
+    ("S-01", [("agentscope.app", "create_app")]),
+    ("S-02", [("agentscope.app", "SubAgentTemplate")]),
+    ("S-03", [("agentscope.agent", "ContextConfig")]),
+    ("S-04", [("agentscope.workspace", "Offloader")]),
+    ("S-05", [("agentscope.workspace", "LocalWorkspace")]),
+    ("S-06", [("agentscope.app.workspace_manager", "LocalWorkspaceManager")]),
+    ("S-07", [("agentscope.permission", "PermissionEngine")]),
+    ("S-08", [("agentscope.app.storage", "TeamRecord")]),
+    ("S-09", [("agentscope.pipeline", "TeamMember")]),
+    ("S-10", [("agentscope.pipeline", "TeamPipeline")]),
+    ("S-11", [("agentscope.middleware", "ReMeMiddleware"), ("agentscope.middleware", "MiddlewareBase")]),
+    ("S-12", [("agentscope.app._manager", "SchedulerManager")]),
+    (
+        "S-13",
+        [
+            ("agentscope.rag", "KnowledgeBase"),
+            ("agentscope.rag", "QdrantStore"),
+            ("agentscope.middleware", "RAGMiddleware"),
+        ],
+    ),
+    ("S-14", [("agentscope.app.storage", "AsyncSQLAlchemyStorage")]),
+    ("S-15", [("agentscope.app.storage", "SessionConfig")]),
+    ("S-16", [("agentscope.app.message_bus", "InMemoryMessageBus")]),
+    ("S-17", [("agentscope.middleware", "TracingMiddleware")]),
+    ("S-18", [("agentscope.event", "ModelCallEndEvent")]),
+    ("S-19", [("agentscope.message", "ThinkingBlock")]),
+    ("S-20", [("agentscope.app.access", "ResourceAccessPolicyBase")]),
+    ("S-21", [("agentscope.model", "ModelCard")]),
+    ("S-22", [("agentscope.model", "ChatModelBase")]),
+    ("S-23", [("agentscope.credential", "CredentialFactory")]),
+    ("S-24", [("agentscope.app._service", "get_model")]),
+    ("S-25", [("agentscope.app.deps", "get_current_user_id")]),
+    ("S-26", [("agentscope.skill", "LocalSkillLoader")]),
+    ("S-27", [("agentscope.mcp", "MCPClient")]),
+    (
+        "S-28",
+        [
+            ("agentscope.tool", "Toolkit"),
+            ("agentscope.tool", "FunctionTool"),
+            ("agentscope.tool", "MCPTool"),
+        ],
+    ),
+]
+
+ASSEMBLY_ITEMS = ["S-29:skill_paths", "S-30:default_mcps"]
+
+
+@pytest.mark.parametrize(
+    "item_id,imports", SYMBOL_ITEMS, ids=[i[0] for i in SYMBOL_ITEMS]
+)
+def test_symbol_exists(item_id, imports):
+    for module_name, symbol in imports:
+        module = importlib.import_module(module_name)
+        assert hasattr(module, symbol), f"{item_id}: {module_name}.{symbol} 不存在"
+
+
+@pytest.mark.parametrize("item", ASSEMBLY_ITEMS, ids=lambda i: i.split(":")[0])
+def test_assembly_param_exists(item):
+    from agentscope.app.workspace_manager import LocalWorkspaceManager
+
+    param = item.split(":")[1]
+    params = inspect.signature(LocalWorkspaceManager.__init__).parameters
+    assert param in params
+
+
+def test_chat_model_base_has_parameters():
+    from agentscope.model import ChatModelBase
+
+    assert hasattr(ChatModelBase, "Parameters")
+
+
+def test_sentinel_registry_count():
+    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + 7 == 37
+
+
+def walk_routes(routes):
+    for route in routes:
+        included = getattr(route, "original_router", None)
+        if included is not None and getattr(included, "routes", None) is not None:
+            yield from walk_routes(included.routes)
+            continue
+        inner = getattr(route, "routes", None)
+        if inner is not None:
+            yield from walk_routes(inner)
+            continue
+        yield route
+
+
+def test_n01_client_external_tools_field():
+    from agentscope.app._router._schema import ChatRequest
+    from agentscope.event import ExternalExecutionResultEvent  # noqa: F401
+
+    assert "client_external_tools" in ChatRequest.model_fields
+
+
+def test_n02_builtin_ask_user_name():
+    import agentscope.app._client_external_tool as module
+
+    source = Path(module.__file__).read_text(encoding="utf-8")
+    assert '"AskUser"' in source
+
+
+def test_n03_chat_queue_endpoints(official_app):
+    paths = official_app.openapi()["paths"]
+    assert "get" in paths["/chat/queue"]
+    assert "patch" in paths["/chat/queue/order"]
+    assert {"patch", "delete"} <= set(paths["/chat/queue/{item_id}"])
+    assert "post" in paths["/chat/queue/{item_id}/steer"]
+
+
+def test_n04_steering_symbols():
+    from agentscope.middleware import SteeringInput, SteeringMiddleware  # noqa: F401
+
+
+def test_n05_asr_face(official_app):
+    from agentscope.asr import DashScopeASRModel, DashScopeRealtimeASRModel  # noqa: F401
+
+    paths = official_app.openapi()["paths"]
+    assert "post" in paths["/asr/transcriptions"]
+    assert "post" in paths["/asr/realtime/token"]
+    ws_paths = {
+        route.path
+        for route in walk_routes(official_app.routes)
+        if isinstance(route, WebSocketRoute)
+    }
+    assert "/asr/realtime" in ws_paths
+
+
+def test_n06_skill_replacement_endpoints(official_app):
+    paths = official_app.openapi()["paths"]
+    assert "get" in paths["/workspace/skill"]
+    assert "delete" in paths["/workspace/skill/{skill_name}"]
+
+
+def test_n07_background_task_readonly_endpoints(official_app):
+    paths = official_app.openapi()["paths"]
+    assert "get" in paths["/background-tasks"]
+    assert "get" in paths["/background-tasks/{task_id}"]
+    assert set(paths["/background-tasks"]) == {"get"}

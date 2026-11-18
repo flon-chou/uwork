@@ -1,4 +1,4 @@
-"""官方骨架空跑：lifespan 启动、建档/建会话、SSE 通道、跨进程重启恢复。"""
+"""官方骨架空跑（正式装配＋内核票据）：lifespan 启动、建档/建会话、SSE、重启恢复。"""
 
 import asyncio
 import threading
@@ -7,9 +7,11 @@ import time
 import httpx
 import uvicorn
 
-from uwork_kernel.emptyrun import build_app
+from uwork_kernel.app import build_app
+from uwork_kernel.identity import sign_ticket
 
-HEADERS = {"x-user-id": "emptyrun-account"}
+SECRET = b"skeleton-secret-0123456789abcdef"
+ACCOUNT = "skeletonaccount"  # 15 字符仅用于测试注入；票据验签不校验 base32 格式
 
 
 def start_server(app, port=0):
@@ -38,19 +40,24 @@ def get_port(server):
 
 
 def client(base_url):
+    headers = {
+        "x-uwork-kernel-ticket": sign_ticket(SECRET, ACCOUNT),
+        # 攻击面负例：明文 x-user-id 必须被中间件剥离（HAZARD-18）
+        "x-user-id": "spoofed-attacker",
+    }
     # trust_env=False：本机存在畸形代理环境变量（F-8）
-    return httpx.AsyncClient(base_url=base_url, headers=HEADERS, trust_env=False)
+    return httpx.AsyncClient(base_url=base_url, headers=headers, trust_env=False)
 
 
 async def open_session(base_url):
     async with client(base_url) as c:
         agent = await c.post(
-            "/agent/", json={"name": "emptyrun-agent", "model": "dashscope/qwen-plus"}
+            "/agent/", json={"name": "skeleton-agent", "model": "dashscope/qwen-plus"}
         )
         assert agent.status_code == 201, agent.text
         agent_id = agent.json()["agent_id"]
         session = await c.post(
-            "/sessions/", json={"name": "emptyrun-session", "agent_id": agent_id}
+            "/sessions/", json={"name": "skeleton-session", "agent_id": agent_id}
         )
         assert session.status_code == 201, session.text
         session_id = session.json()["session_id"]
@@ -85,12 +92,12 @@ def test_official_skeleton_lifecycle_and_restart(tmp_path):
     data_root = tmp_path / "data"
     data_root.mkdir()
 
-    server1 = start_server(build_app(str(data_root)))
+    server1 = start_server(build_app(data_root, secret=SECRET))
     base1 = f"http://127.0.0.1:{get_port(server1)}"
     agent_id, session_id = asyncio.run(open_session(base1))
     stop_server(server1)
 
-    server2 = start_server(build_app(str(data_root)))
+    server2 = start_server(build_app(data_root, secret=SECRET))
     base2 = f"http://127.0.0.1:{get_port(server2)}"
     asyncio.run(verify_persistence(base2, agent_id, session_id))
     stop_server(server2)

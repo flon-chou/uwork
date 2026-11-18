@@ -3,11 +3,11 @@ import path from "node:path";
 import { KernelSupervisor } from "./kernel";
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
-const headers = { "x-user-id": "emptyrun-account" };
 
 async function runSmoke(): Promise<void> {
   const supervisor = new KernelSupervisor();
   const port = await supervisor.start();
+  const headers = { "x-uwork-kernel-ticket": supervisor.ticket("smokeacctxxx") };
   try {
     const base = `http://127.0.0.1:${port}`;
     const health = await fetch(`${base}/health`, { headers });

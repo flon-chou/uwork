@@ -96,7 +96,7 @@ trim_trailing_whitespace = false
 
 以通用「专家工作台」为底座、主聚焦政务文档整理的桌面 Agent 平台。
 
-- 需求：[docs/requirements/](docs/requirements/README.md)
+- 需求：[docs/design/](docs/design/README.md)
 - 设计：[docs/design/](docs/design/README.md)
 - 实施计划：[docs/plans/implementation-plan-2026-11.md](docs/plans/implementation-plan-2026-11.md)
 ```
@@ -987,7 +987,7 @@ git commit -m "build(cloud): Spring Boot 最小工程与 RFC 9457 错误体基�
 
 **Files:**
 - Create: `scripts/guardrails/terms.py`、`scripts/guardrails/doc-links.py`、`scripts/guardrails/dep-direction.py`、`scripts/hooks/commit-msg`、`Makefile`
-- Modify: `docs/requirements/glossary.md`（A.5 允许区两处）
+- Modify: `docs/design/glossary.md`（A.5 允许区两处）
 
 **Interfaces:**
 - Produces: `make guardrails`（GUARDRAIL-01 由钩子承载）、`make check` 一键全查；`git config core.hooksPath scripts/hooks`（bootstrap 一次）。
@@ -1037,9 +1037,9 @@ SCAN_ROOTS = [
     "docs/requirements", "docs/design", "docs/plans", "README.md",
     "kernel/uwork_kernel", "client/src", "cloud/src", "admin",
 ]
-SKIP_FILES = {Path("docs/requirements/glossary.md")}
+SKIP_FILES = {Path("docs/design/glossary.md")}
 SECTION_ALLOWS = {
-    Path("docs/requirements/overview.md"): r"^## 6\. ",
+    Path("docs/design/overview.md"): r"^## 6\. ",
     Path("docs/design/software-design.md"): r"^## 2\.5 ",
 }
 SIBLING_HEADING = re.compile(r"^## ")
@@ -1280,7 +1280,7 @@ check: guardrails kernel-test kernel-lint client-check cloud-test
 
 - [x] **Step 4: glossary A.5 允许区修正（两处）**
 
-`docs/requirements/glossary.md` A.5 列表：
+`docs/design/glossary.md` A.5 列表：
 
 旧（第 3 行）：
 ```
@@ -1308,7 +1308,7 @@ Expected: 四项护栏通过 + kernel 测试/静态检查 + client typecheck + c
 - [x] **Step 6: 提交**
 
 ```bash
-git add scripts/ Makefile docs/requirements/glossary.md
+git add scripts/ Makefile docs/design/glossary.md
 git commit -m "chore: 本机护栏脚本、提交钩子与 glossary 允许区修正"
 ```
 

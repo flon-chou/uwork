@@ -2,11 +2,10 @@
 
 | 目录 | 内容与权威来源 |
 |---|---|
-| [requirements/](requirements/README.md) | 需求总纲、唯一术语表、三端用户故事与裁定；详细验收以三端故事为准。 |
-| [design/](design/README.md) | 当前架构、模块软件设计及其派生图示；表、字段、状态与接口在软件设计登记。 |
+| [design/](design/README.md) | 需求与设计：需求总纲、唯一术语表、三端用户故事与裁定（REQ 判据真源=三端故事 GWT）、架构与软件设计及其派生图示；表、字段、状态与接口在软件设计登记。 |
 | [plans/](plans/implementation-plan-2026-11.md) | 实施计划总纲与阶段级任务计划；范围映射与验收门在总纲，任务级计划按阶段开工前另行编写。 |
 | reports/ | 调研与过程记录，保留形成决策的证据；不是当前需求、设计或完成状态的替代来源。 |
 
-旧实施计划已按用户要求删除；新实施计划总纲见 [plans/implementation-plan-2026-11.md](plans/implementation-plan-2026-11.md)，阶段以验收门推进、不设日历排期。历史报告中的旧工作项、里程碑和完成声明仅对应当时范围，不能据此开工或认定当前方案已验证。
+旧实施计划已按用户要求删除；新实施计划总纲见 [plans/implementation-plan-2026-11.md](plans/implementation-plan-2026-11.md)，阶段以验收门推进、不设日历排期。历史报告中的旧工作项、里程碑和完成声明仅对应当时范围，不能据此开工或认定当前方案已验证。2026-11-18 需求目录（原 requirements/）并入 design/，全仓路径已对齐。
 
 命名：需求用功能名或端名（client / enterprise / platform），设计用内容名，计划总纲用 `implementation-plan-YYYY-MM`、阶段计划用 `phase-N-主题-YYYY-MM`；报告用 `类型-主题-YYYY-MM.md`。修改当前口径直接回写需求与设计，不继续叠加一份平行修订稿。仓外取证底稿不是交付文档集。

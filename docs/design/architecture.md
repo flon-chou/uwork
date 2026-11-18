@@ -1,7 +1,7 @@
 # 架构总览
 
 > 更新：2026-11-18。本文为当前设计基线，不代表实现或运行验证已经完成。
-> 上游：[需求总纲](../requirements/overview.md)、[三端需求与裁定](../requirements/README.md)、[术语表](../requirements/glossary.md)。模块、字段、状态、接口与错误码的唯一定义见 [软件设计](software-design.md)。旧实施计划已删除，本文不承担实施排期。
+> 上游：[需求总纲](../design/overview.md)、[三端需求与裁定](../design/README.md)、[术语表](../design/glossary.md)。模块、字段、状态、接口与错误码的唯一定义见 [软件设计](software-design.md)。旧实施计划已删除，本文不承担实施排期。
 
 ## 1. 架构原则（A-1~A-8）
 

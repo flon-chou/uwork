@@ -23,10 +23,11 @@ def body_text(path: Path) -> str:
 
 
 def md_files():
-    readme = ROOT / "README.md"
-    if readme.is_file():
-        yield readme
-    for directory in ("docs/requirements", "docs/design", "docs/plans", "docs/reports"):
+    for name in ("README.md", "AGENTS.md"):
+        f = ROOT / name
+        if f.is_file():
+            yield f
+    for directory in ("docs/design", "docs/plans", "docs/reports"):
         d = ROOT / directory
         if d.is_dir():
             yield from sorted(d.rglob("*.md"))

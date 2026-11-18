@@ -40,15 +40,15 @@ PREFIX_PATTERNS = [
 COMBINED = re.compile("|".join(WORD_PATTERNS + PREFIX_PATTERNS))
 
 SCAN_ROOTS = [
-    "docs/requirements", "docs/design", "docs/plans", "README.md",
+    "AGENTS.md", "docs/design", "docs/plans", "README.md",
     "kernel/uwork_kernel", "client/src", "cloud/src", "admin",
 ]
 SKIP_FILES = {
-    Path("docs/requirements/glossary.md"),
+    Path("docs/design/glossary.md"),
     Path("docs/plans/phase-0-foundation-2026-11.md"),
 }
 SECTION_ALLOWS = {
-    Path("docs/requirements/overview.md"): r"^## 6\. ",
+    Path("docs/design/overview.md"): r"^## 6\. ",
     Path("docs/design/software-design.md"): r"^## (?:2\.5|6\.1) ",
 }
 SIBLING_HEADING = re.compile(r"^## ")

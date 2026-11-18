@@ -1,7 +1,7 @@
 # 设计同步报告：场景聚焦与文档解析（sync-design-scenario-2026-11）
 
 > 日期：2026-11-13 ｜ 类型：同步报告（一次性体裁）｜ 性质：requirements→design 增量同步记录（第四轮：US-CLI-77/78 与栈内文档解析服务）。
-> 上游裁定：[README.md](../requirements/README.md) §5.5（R-J~R-N）；故事：[client.md](../requirements/client.md) §3.11（US-CLI-77/78）；技术依据：[research-ocr-tech-2026-11.md](research-ocr-tech-2026-11.md) §5.2/§5.3。
+> 上游裁定：[README.md](../design/README.md) §5.5（R-J~R-N）；故事：[client.md](../design/client.md) §3.11（US-CLI-77/78）；技术依据：[research-ocr-tech-2026-11.md](research-ocr-tech-2026-11.md) §5.2/§5.3。
 
 ---
 

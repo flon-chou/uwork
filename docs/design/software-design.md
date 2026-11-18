@@ -1,5 +1,5 @@
 > 软件设计（唯一）。11 章入口：§1 运行时目录 / §2 数据模型（ID、表与初始化 DDL）/ §3 能力安装 / §4 专家同步 / §5 积分计费 / §6 模型网关 / §7 账号与组织 / §8 工作空间、记忆与知识库 / §9 模型偏好 / §10 自动任务 / §11 客户端基础设施。
-> 更新：2026-11-18。关联文档：[需求总纲](../requirements/overview.md)、[三端需求与裁定](../requirements/README.md)、[术语表](../requirements/glossary.md)、[架构总览](architecture.md)。云端 DDL 唯一落点 §2.7.1（MySQL 8），本地 DDL 唯一落点 §2.7.2（SQLite）。本文不承担实施排期；各章判据是实现前验证或功能验收要求，不代表实现已通过。
+> 更新：2026-11-18。关联文档：[需求总纲](../design/overview.md)、[三端需求与裁定](../design/README.md)、[术语表](../design/glossary.md)、[架构总览](architecture.md)。云端 DDL 唯一落点 §2.7.1（MySQL 8），本地 DDL 唯一落点 §2.7.2（SQLite）。本文不承担实施排期；各章判据是实现前验证或功能验收要求，不代表实现已通过。
 > 本文承载模块设计、表结构、接口、算法与验收落点；未决和未验证项显式标注，历史报告仅保留决策依据，不作为另一份生效设计。
 
 ---
@@ -7,7 +7,7 @@
 # 1. 运行时数据目录体系
 
 > 元信息：角色=域设计·运行时目录（**目录树唯一权威定义处**）｜状态=基线 v2 修订 1（用户裁定：精简层级；迁移范围收窄为能力与旧智能体定义）｜更新=2026-11-18
-> 上游：requirements（REQ-WORKSPACE-06、REQ-MIGRATION-02/04）、本文 §3.1（能力目录引用此处）
+> 上游：三端故事（REQ-WORKSPACE-06、REQ-MIGRATION-02/04）、本文 §3.1（能力目录引用此处）
 > 取证输入：`_work/evidence-workdeck.md`（旧仓登记树、`paths.cjs` 常量、残留清理计划考古）
 
 ---
@@ -140,7 +140,7 @@
 # 2. 数据模型：短 ID、表前缀与初始化脚本
 
 > 元信息：角色=域设计·数据模型（**ID 规范与全部业务表 DDL 的唯一落点**）｜状态=基线 v2 修订 3（自包含化；DECISION-23 已决 MySQL 8）｜更新=2026-11-18
-> 上游：requirements（全部 REQ）、各域设计｜取证：`_work/evidence-agentcore.md` §2、`_work/evidence-workdeck.md` §8
+> 上游：三端故事（全部 REQ）、各域设计｜取证：`_work/evidence-agentcore.md` §2、`_work/evidence-workdeck.md` §8
 > 数据库引擎：云端 **MySQL 8.0+（DECISION-23 已决）**；本地 SQLite。PostgreSQL 专有机制的等价替换见 §2.1.1。
 
 ---
@@ -1148,7 +1148,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 # 3. 能力安装与自定义能力
 
 > 元信息：角色=域设计·能力安装面｜状态=基线 v2 起草（重写基线 `03` §5 / `12` O-14~15 / `13` §7.3 的安装模型；自定义能力自基线 UC-CAP-06 P1 提升 P0）｜更新=2026-11-18
-> 上游：requirements README §2（REQ-CAPABILITY↔US 索引）、§1.3（目录位置唯一权威）、§2.3（ID 规范）｜关联：§4.3（专家绑定安装共用本流程）
+> 上游：design README §2（REQ-CAPABILITY↔US 索引）、§1.3（目录位置唯一权威）、§2.3（ID 规范）｜关联：§4.3（专家绑定安装共用本流程）
 > 本文件是「技能/连接器/插件如何装入本地固定目录并由 Agent 读取」的唯一设计落点。
 
 ---
@@ -1375,7 +1375,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 ## 3.15 文档解析连接器与政务场景包（US-CLI-77/78，2026-11-13 第四轮同步）
 
-> 上游：requirements README §2.13/§5.5（R-J~R-N）、client.md §3.11｜裁定与技术依据：[research-ocr-tech-2026-11.md](../reports/research-ocr-tech-2026-11.md) §5.2/§5.3（MinerU 选型与许可核实）、[research-scenario-focus-2026-11.md](../reports/research-scenario-focus-2026-11.md) §6.3。
+> 上游：design README §2.13/§5.5（R-J~R-N）、client.md §3.11｜裁定与技术依据：[research-ocr-tech-2026-11.md](../reports/research-ocr-tech-2026-11.md) §5.2/§5.3（MinerU 选型与许可核实）、[research-scenario-focus-2026-11.md](../reports/research-scenario-focus-2026-11.md) §6.3。
 > 本节只登记新增设计落点；安装/启用/授权/补装/卸载全部复用本章既有机制（§3.1~§3.12），零新机制。
 
 | 项 | 落点 |
@@ -1400,7 +1400,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 ## 3.16 端侧工具与澄清式追问（官方客户端声明通道，OFFICIAL-29 / ADR-018 / 2026-11-18）
 
 > 元信息：角色=域设计·端侧执行与追问｜状态=基线 v3 修订｜更新=2026-11-18
-> 上游：requirements client.md US-CLI-79｜关联：§8.4（每轮注入权限目录）、US-CLI-14（路径安全边界与 bypass 403 负例）、§5.4.3（辅助调用计量）、§9.5（完成原因分型）｜落点：AgentScope 2.0.12 `app/_client_external_tool.py`、`ChatRequest.client_external_tools`
+> 上游：design client.md US-CLI-79｜关联：§8.4（每轮注入权限目录）、US-CLI-14（路径安全边界与 bypass 403 负例）、§5.4.3（辅助调用计量）、§9.5（完成原因分型）｜落点：AgentScope 2.0.12 `app/_client_external_tool.py`、`ChatRequest.client_external_tools`
 
 | 项 | 官方/产品落点 | 约束与生效边界 |
 |---|---|---|
@@ -1429,7 +1429,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 # 4. 专家与专家团实时同步
 
 > 元信息：角色=域设计·专家域｜状态=基线 v2 起草（重写基线 `07`：制品+加密+设备绑定许可模型废止，改为 API 实时同步模型）｜更新=2026-11-18
-> 上游：requirements README §2（REQ-EXPERT↔US 索引）、本文 §3（绑定能力安装共用流程）、glossary.md A.2.1（主 Agent/Leader/委派档案）
+> 上游：design README §2（REQ-EXPERT↔US 索引）、本文 §3（绑定能力安装共用流程）、glossary.md A.2.1（主 Agent/Leader/委派档案）
 > 硬约束（用户原文）：专家/专家团定义通过 API 实时拉取；安装时只写入基本 schema 与绑定关系；只安装其绑定的技能、连接器、插件；需授权的连接器与插件在安装时自动检测。
 
 ---
@@ -1561,7 +1561,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 # 5. 积分计费
 
 > 元信息：角色=域设计·套餐与积分｜状态=基线 v2 起草（细化自基线 `04`）｜更新=2026-11-18
-> 上游：requirements README §2（REQ-BILLING↔US 索引）、本文 §6（自研网关边界）｜下游：§2.7（DDL 唯一落点）、workspace（计费主体解析）、§9.8（档位系数唯一落点）
+> 上游：design README §2（REQ-BILLING↔US 索引）、本文 §6（自研网关边界）｜下游：§2.7（DDL 唯一落点）、workspace（计费主体解析）、§9.8（档位系数唯一落点）
 > 本文不含最终定价数值：倍率与价格为商业决策（DECISION-29），数值用标注「示例」的占位演示口径，填入即可运行。
 
 ---
@@ -1890,7 +1890,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 # 6. 模型网关（自研设计与借鉴）
 
 > 元信息：角色=域设计·模型网关选型评估｜状态=已裁定（用户 2026-11-03：不集成 new-api，借鉴其能力，自行实现；DECISION-22 已决）｜更新=2026-11-18
-> 上游：requirements（REQ-BILLING/REQ-MODEL 相关条目）、`_work/evidence-gateway.md`（new-api 源码实证，快照 HEAD 45746eee，2026-11-02）、`_work/evidence-agentcore.md`（旧仓现状）
+> 上游：三端故事（REQ-BILLING/REQ-MODEL 相关条目）、`_work/evidence-gateway.md`（new-api 源码实证，快照 HEAD 45746eee，2026-11-02）、`_work/evidence-agentcore.md`（旧仓现状）
 > 证据分级：【实证】=源码/运行取证（附位置）；【用户实测】=用户自部署使用反馈（2026-11-03）；【推断】=基于资料推理；【未取证】=待验证。
 > 效力：方向已由用户裁定；本文 §6.5~§6.7 给出自研方案的架构边界、能力借鉴清单与 PoC 判据。计费（§5）与账号（§7） 以本文为前提撰写。
 
@@ -2013,7 +2013,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 ```
 
 - 预检走既有控制面，模型调用走既有网关；网关不是只转发，必须校验有效轮与权限、守卫余额/额度/并发并驱动实际用量扣减（§5.5）；三个真源（账号、积分账本、计价倍率）天然全部在平台侧，**不存在双真源问题**。
-- 起点复用：旧 agentcore 出口网关（OpenAI 报文编解码、严格模型身份、调用留痕、归因三键）**代码平移**（requirements §6.4）；**新建**：渠道聚合模型、优先级/权重路由、错误分类重试、密钥轮换、渠道管理界面。
+- 起点复用：旧 agentcore 出口网关（OpenAI 报文编解码、严格模型身份、调用留痕、归因三键）**代码平移**（overview.md §6.4）；**新建**：渠道聚合模型、优先级/权重路由、错误分类重试、密钥轮换、渠道管理界面。
 - 部署：无额外 Go 服务，运维面比集成方案更简；管理端「模型渠道」配置页对平台运营开放（内网与权限控制）。
 
 ### 6.5.2 从 new-api 借鉴的能力清单（对照源码实证）
@@ -2074,7 +2074,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 # 7. 账号与登录
 
 > 元信息：角色=域设计·账号、注册与登录｜状态=基线 v2 起草（重写自基线 `06` 并落实补充裁定 2/3）｜更新=2026-11-18
-> 上游：requirements README §2（REQ-ACCOUNT/REQ-ADMIN-08↔US 索引）｜关联：§5.3（计费主体）、§2.7（DDL）
+> 上游：design README §2（REQ-ACCOUNT/REQ-ADMIN-08↔US 索引）｜关联：§5.3（计费主体）、§2.7（DDL）
 > 已定案（用户确认 2026-11-03，不再列为待拍板）：账号只能通过注册产生，管理员不在后台直接建号；旧账号不迁入，无旧哈希兼容；「平台端」= 平台运营在管理端配置、全平台生效，企业单点登录不在本次范围；手机号、微信登录不删除、转为可配置通道（实现优先级 DECISION-25）。
 
 ---
@@ -2312,7 +2312,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 - **自我保护**：操作者=目标拒绝（`ORG_ROLE_SELF_CHANGE_FORBIDDEN`）；降级将致组织内无 admin 且无 owner 在任时拒绝（`ORG_LAST_ADMIN_REQUIRED`——owner 具备全部管理权，故仅当目标为唯一 admin 且无其他 admin/owner 时拦截）。
 - **生效机制**：变更即 membership_version+1；下一次管理请求、工具守卫或模型请求读取当前角色/成员状态，即时拒绝被撤销权限，不允许沿轮快照继续工具循环。运行配置快照只保证已发出的单次模型参数/价格稳定，不是继续行使被撤销权限的许可。
 - **并发与最后管理者**：角色变更/移除/退出/转让均锁组织主体→组织行→目标成员，统计 active 的 owner 或 admin **集合**；变更不得使集合为空（`ORG_LAST_ADMIN_REQUIRED`）。不能只锁各自目标行，否则同时移除不同管理员可绕过计数。owner 在任时不因无 admin 错拒；全程审计。验收同时降级两个管理员、owner 单独管理、暂停/移除后直调端点及在途调用收尾。
-- **落点关联**：OQ-06（原 owner 降 member 后「由新 owner 单独授 admin」）的操作落点即本节；requirements 判据=US-ENT-17（client/enterprise 侧均为已裁决口径，零改判）。
+- **落点关联**：OQ-06（原 owner 降 member 后「由新 owner 单独授 admin」）的操作落点即本节；需求判据=US-ENT-17（client/enterprise 侧均为已裁决口径，零改判）。
 
 ## 7.13 邮件发送服务：平台级配置（US-PLT-19，P0；2026-11-10 同步轮增补）
 
@@ -2336,7 +2336,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 # 8. 工作空间与记忆
 
 > 元信息：角色=域设计·工作空间与记忆｜状态=基线 v2 修订 3（自包含化：全部设计细节内联于本文，无需查阅历史文档）｜更新=2026-11-18
-> 上游：requirements README §2（REQ-WORKSPACE↔US 索引）、§1.3（目录位置唯一权威）、§2.7.2（DDL 唯一落点）｜关联：§5.5（计费主体解析）、§3.6（符号链接规则）
+> 上游：design README §2（REQ-WORKSPACE↔US 索引）、§1.3（目录位置唯一权威）、§2.7.2（DDL 唯一落点）｜关联：§5.5（计费主体解析）、§3.6（符号链接规则）
 
 ---
 
@@ -2496,7 +2496,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 自研（属 SELFBUILD-08 口径）：`spaces.py`（SpaceWorkspaceManager + 空间/文件夹/默认空间/迁移 ≈300 行）、偏好中间件内注入段（≈60 行）、记忆注册表（≈40 行）、ASGI 过滤器（≈30 行）、KB 句柄注册表与中间件挂接（`knowledge_base.py` ≈60 行，2026-11-10 同步轮增补，§8.12），合计 ≈490 行。**不做**：cwd 覆写、自研路径守卫、自研记忆引擎、自研 RAG 管线/向量库适配、文件同步、每轮新建记忆实例。
 
-验收：REQ-WORKSPACE-01~11 逐条判据见 requirements/client.md US-CLI-11~21（全部内联展开）。
+验收：REQ-WORKSPACE-01~11 逐条判据见 design/client.md US-CLI-11~21（全部内联展开）。
 
 ---
 
@@ -2522,7 +2522,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 ## 8.12 个人本地知识库（US-CLI-75/76，P0；2026-11-10 同步轮增补）
 
-> 口径来源：[research-self-evolution-local-kb-2026-11.md](../reports/research-self-evolution-local-kb-2026-11.md) §3（按当时钉版 AgentScope 2.0.11 源码核证，该报告末尾有 2.0.12 复核节）+ 用户裁定 R-C/R-E/R-F（requirements README §5.4）；术语见 glossary.md A.2.4（本地知识库/重排）。**零自研 RAG 管线**——官方五模块库模式直用。2.0.12 复核：五模块符号面仍在，但多库检索改为逐个失败隔离、Qdrant 按集合实际度量归一分值方向，跨库合并排序的自研修正不再需要（[research-kernel-upgrade-2.0.12-2026-11.md](../reports/research-kernel-upgrade-2.0.12-2026-11.md) §4.2/§5）。
+> 口径来源：[research-self-evolution-local-kb-2026-11.md](../reports/research-self-evolution-local-kb-2026-11.md) §3（按当时钉版 AgentScope 2.0.11 源码核证，该报告末尾有 2.0.12 复核节）+ 用户裁定 R-C/R-E/R-F（design README §5.4）；术语见 glossary.md A.2.4（本地知识库/重排）。**零自研 RAG 管线**——官方五模块库模式直用。2.0.12 复核：五模块符号面仍在，但多库检索改为逐个失败隔离、Qdrant 按集合实际度量归一分值方向，跨库合并排序的自研修正不再需要（[research-kernel-upgrade-2.0.12-2026-11.md](../reports/research-kernel-upgrade-2.0.12-2026-11.md) §4.2/§5）。
 
 | 项 | 规则 |
 |---|---|
@@ -2543,7 +2543,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 # 9. 模型偏好
 
 > 元信息：角色=域设计·模型能力与用户偏好｜状态=基线 v2 修订 3（自包含化：全部设计细节内联于本文）｜更新=2026-11-18
-> 上游：requirements README §2（REQ-MODEL↔US 索引）、本文 §6（参数保真 PoC 门禁）、§2.7.1/§2.7.2（云偏好与本地缓存 DDL）
+> 上游：design README §2（REQ-MODEL↔US 索引）、本文 §6（参数保真 PoC 门禁）、§2.7.1/§2.7.2（云偏好与本地缓存 DDL）
 > 关键裁定：默认档=逐模型配置（D-15）；思考五档+映射表（D-12）；档位/窗口不受套餐约束（D-13）；偏好云端为准+本地缓存（D-14）；模型平台级统一管理、客户端自定义模型为 P2 演进位。
 
 ---
@@ -2716,7 +2716,7 @@ buffer  = min(0.20, trigger - 0.05)
 
 数据：云端 `business_model_preference`（账号主键；默认档、逐模型覆盖、版本号）+ 本地 `system_preference_cache`（缓存，真相在云端）；会话参数以官方会话配置为准。
 
-验收：REQ-MODEL-01~07 逐条判据见 requirements/client.md US-CLI-22~29（全部内联展开）；关键断言——在途 PATCH 409 不中断、下一轮参数生效（会话配置快照断言）、窗口压缩三规则、思考诊断与空正文错误码、经网关的参数保真回归（PoC-1 判据集纳入 CI 冒烟，每渠道关键请求组装断言）；另加两条：①**未配置用例**——思考开关未显式传值时请求体不含该字段，产品路径不得依赖厂商默认；②**记忆链档位**——一次真实 `auto_memory`/`dream` 请求体断言注入实例的 `thinking_enable=False` 生效（§9.9 末行）。
+验收：REQ-MODEL-01~07 逐条判据见 design/client.md US-CLI-22~29（全部内联展开）；关键断言——在途 PATCH 409 不中断、下一轮参数生效（会话配置快照断言）、窗口压缩三规则、思考诊断与空正文错误码、经网关的参数保真回归（PoC-1 判据集纳入 CI 冒烟，每渠道关键请求组装断言）；另加两条：①**未配置用例**——思考开关未显式传值时请求体不含该字段，产品路径不得依赖厂商默认；②**记忆链档位**——一次真实 `auto_memory`/`dream` 请求体断言注入实例的 `thinking_enable=False` 生效（§9.9 末行）。
 
 ---
 
@@ -2930,7 +2930,7 @@ buffer  = min(0.20, trigger - 0.05)
 ## 11.12 待发队列与不打断引导（官方复用，OFFICIAL-30 / ADR-019 / 2026-11-18）
 
 > 元信息：角色=流式与交互设计·队列与引导｜状态=基线 v2 修订｜更新=2026-11-18
-> 上游：requirements client.md US-CLI-80、US-CLI-81｜关联：§9.5（完成原因分型）、§5.6（预估、拦截与在途耗尽）、client.md US-CLI-53（打断）｜落点：AgentScope 2.0.12 `/chat/queue` 五端点、`SteeringMiddleware`、`SteeringInput`
+> 上游：design client.md US-CLI-80、US-CLI-81｜关联：§9.5（完成原因分型）、§5.6（预估、拦截与在途耗尽）、client.md US-CLI-53（打断）｜落点：AgentScope 2.0.12 `/chat/queue` 五端点、`SteeringMiddleware`、`SteeringInput`
 
 - **承载**：运行中连续发送、待发项改/删/重排、不打断当前执行的引导，全部复用官方队列与 Steering 面；不自研队列状态机、不自研顺序变更接口、不自研「打断当前调用再注入」的替代实现。
 - **入队**：当前已有轮次在跑时，普通发送返回 `queued` 与队列项标识，服务侧按 FIFO 起轮。界面把该项显示为「待发」，不显示为已开始，也不显示进度。
@@ -2956,7 +2956,7 @@ buffer  = min(0.20, trigger - 0.05)
 ## 11.13 语音转写输入（官方复用，OFFICIAL-31 / ADR-020 / 2026-11-18）
 
 > 元信息：角色=流式与交互设计·输入辅助｜状态=基线 v2 修订｜更新=2026-11-18
-> 上游：requirements client.md US-CLI-82；README §5.7（R9 改判）｜关联：§5.4.3（辅助调用计量）、§3.10（凭证红线）、US-CLI-77（授权三态先例）、§6.5（自研网关）｜落点：AgentScope 2.0.12 `/asr/transcriptions`、`/asr-model/`、`asr/_dashscope/*`
+> 上游：design client.md US-CLI-82；README §5.7（R9 改判）｜关联：§5.4.3（辅助调用计量）、§3.10（凭证红线）、US-CLI-77（授权三态先例）、§6.5（自研网关）｜落点：AgentScope 2.0.12 `/asr/transcriptions`、`/asr-model/`、`asr/_dashscope/*`
 
 - **口径限定**：仅「录音转写为输入文本」。会议/访谈纪要与说话人分离仍为不做项——政务场景聚焦裁定「不做访谈纪要类需求、产品侧自打磨标杆场景包」（[research-scenario-focus-2026-11.md](../reports/research-scenario-focus-2026-11.md) v2 修正 ①、§6.3），本节的官方能力不构成重开该裁定的理由。
 - **承载**：转写端点与 ASR 模型类复用官方；产品侧只做录音、开始/停止与结果填入输入框，不自研转写协议、不自建 ASR 供应商适配。实时流式面（`/asr/realtime/token`、`WS /asr/realtime`）在 2.0.12 已存在且进存在性哨兵，但**不进 P1 验收**，作为后续增量单独核证。

@@ -1,9 +1,9 @@
 # UWork 需求文档集全面审核报告（audit-prd-2026-11）
 
-> 历史记录：结论、行号与工作项对应报告时点。现行口径见[需求与裁定](../requirements/README.md)及[设计文档](../design/README.md)；旧实施计划已删除，本报告不作为当前排期或验收证明。
+> 历史记录：结论、行号与工作项对应报告时点。现行口径见[需求与裁定](../design/README.md)及[设计文档](../design/README.md)；旧实施计划已删除，本报告不作为当前排期或验收证明。
 
 > 审核日期：2026-11-05 ｜ 审核人：闲时任务（用户指令驱动）
-> 审核对象：`docs/prd/` 全部 5 份文档——[README.md](../requirements/README.md)、[client.md](../requirements/client.md)、[enterprise.md](../requirements/enterprise.md)、[platform.md](../requirements/platform.md)、[research-legacy-2026-11.md](research-legacy-2026-11.md)
+> 审核对象：`docs/prd/` 全部 5 份文档——[README.md](../design/README.md)、[client.md](../design/client.md)、[enterprise.md](../design/enterprise.md)、[platform.md](../design/platform.md)、[research-legacy-2026-11.md](research-legacy-2026-11.md)
 > 前置动作：本轮审核在**阶段一合并落盘之后**执行（合并内容：client.md §3.8 增补 19 条故事、README §2.10/§3.1/§5.3、research-legacy-2026-11 状态与处置更新、platform US-PLT-05 探活验收）。
 > 红线遵守：用户已裁定内容（D-01~D-29、§5 非目标、§6.2、README §5 全部、research-legacy-2026-11 §7 九项、R1~R16）**零改判**——本轮所有修复均为形式/引用/统计层面，不动任何裁定结论。
 

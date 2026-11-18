@@ -1,9 +1,9 @@
 # UWork 需求文档集系统化审核与需求完善报告（refine-prd-2026-11）
 
 > 审核日期：2026-11-06 ｜ 执行：闲时任务（用户指令驱动，全程无人值守、未向用户提问）｜ §6 待裁定项已于 2026-11-07 经用户逐项裁定落盘（见 §6.1）
-> 审核对象：`docs/prd/` 全部 6 份文档——[README.md](../requirements/README.md)、[client.md](../requirements/client.md)、[enterprise.md](../requirements/enterprise.md)、[platform.md](../requirements/platform.md)、[research-legacy-2026-11.md](research-legacy-2026-11.md)（对照底稿，未改动）、[audit-prd-2026-11.md](audit-prd-2026-11.md)（上轮审核报告，未改动）；源快照 `docs/source/` 四份只读未动。
+> 审核对象：`docs/prd/` 全部 6 份文档——[README.md](../design/README.md)、[client.md](../design/client.md)、[enterprise.md](../design/enterprise.md)、[platform.md](../design/platform.md)、[research-legacy-2026-11.md](research-legacy-2026-11.md)（对照底稿，未改动）、[audit-prd-2026-11.md](audit-prd-2026-11.md)（上轮审核报告，未改动）；源快照 `docs/source/` 四份只读未动。
 > 任务目标：系统化审核 + 完善四大模块功能需求（平台用户管理、企业用户管理、客户端个性化设置、套餐升级）+ 关键流程配专业流程图（Mermaid）与分场景表。
-> 红线遵守：D-01~D-29、[README.md](../requirements/README.md) §5（含 §5.1/5.2/5.3 全部裁定）、R1~R16、[research-legacy-2026-11.md](research-legacy-2026-11.md) §7 **零改动**；正在裁定中的【待定】值一律保持原样（本轮核实：上轮 10 项待定值已于 2026-11-06 经用户裁定并落盘，见 audit-prd-2026-11.md §9，本轮未触碰）。本轮新增的值级未决项全部标【待定】并汇总于 §6 待裁定清单，**未经用户裁定不得填死**。
+> 红线遵守：D-01~D-29、[README.md](../design/README.md) §5（含 §5.1/5.2/5.3 全部裁定）、R1~R16、[research-legacy-2026-11.md](research-legacy-2026-11.md) §7 **零改动**；正在裁定中的【待定】值一律保持原样（本轮核实：上轮 10 项待定值已于 2026-11-06 经用户裁定并落盘，见 audit-prd-2026-11.md §9，本轮未触碰）。本轮新增的值级未决项全部标【待定】并汇总于 §6 待裁定清单，**未经用户裁定不得填死**。
 
 ---
 

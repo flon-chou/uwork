@@ -1,6 +1,6 @@
 # 源文档增量同步报告（sync-design-2026-11）
 
-> 历史记录：结论、行号与工作项对应报告时点。现行口径见[需求与裁定](../requirements/README.md)及[设计文档](../design/README.md)；旧实施计划已删除，本报告不作为当前排期或验收证明。
+> 历史记录：结论、行号与工作项对应报告时点。现行口径见[需求与裁定](../design/README.md)及[设计文档](../design/README.md)；旧实施计划已删除，本报告不作为当前排期或验收证明。
 
 > 同步日期：2026-11-07 ｜ 执行：闲时任务 offpeak-c51802b5（用户指令驱动，全程无人值守、未向用户提问）
 > 同步对象：`docs/source/` 三份设计文档——[software-design.md](../design/software-design.md)、[architecture.md](../design/architecture.md)、旧实施计划（已删除）；`prd.md` 本轮**零改动**。
@@ -125,7 +125,7 @@
 | architecture.md | §2 拓扑图 | 内核模块列表加 `knowledge_base.py` 行；存储区加知识库 QdrantStore 行 | R-C/R-E |
 | architecture.md | §2 尾注 | 追加「内核增补（2026-11-10 同步轮）」注（KB 域/dream 双形态/云端三端点，含 A-1 检验说明） | 同上 |
 | 旧实施计划（已删除） | W8 需求范围 | KB 设计落点指向 §8.12（原「待下轮 sync-design」收口） | R-C |
-| requirements/enterprise.md | US-ENT-17 判据 | 回填三个拒绝码引用（`ORG_OWNER_TRANSFER_REQUIRED` 复用/`ORG_ROLE_SELF_CHANGE_FORBIDDEN`/`ORG_LAST_ADMIN_REQUIRED`，登记见软件设计 §7.8） | US-ENT-17 |
+| design/enterprise.md | US-ENT-17 判据 | 回填三个拒绝码引用（`ORG_OWNER_TRANSFER_REQUIRED` 复用/`ORG_ROLE_SELF_CHANGE_FORBIDDEN`/`ORG_LAST_ADMIN_REQUIRED`，登记见软件设计 §7.8） | US-ENT-17 |
 
 ### 7.2 schema 增量
 
@@ -147,13 +147,13 @@
 
 | 文件 | 落点 | 变更 | 承载 |
 |---|---|---|---|
-| requirements/client.md | US-CLI-42 | 追加支付渠道判据（微信支付+支付宝；对公线下） | OQ-07 |
-| requirements/client.md | US-CLI-57 登记表 | 引语注明「邮件」类事件统一经 US-PLT-19 管道 | OQ-08 |
-| requirements/enterprise.md | US-ENT-16 | 套餐浏览判据补支付渠道口径 | OQ-07 |
-| requirements/enterprise.md | US-ENT-09 | 追加「策略作用域」分层判据 | OQ-09 |
-| requirements/enterprise.md | US-ENT-10 | 并发上限判据补作用域注记 | OQ-09 |
-| requirements/platform.md | 新增 §3.8 + US-PLT-19（P0·M1·W4）+ IA 节点 + 头注/覆盖率表/尾注（18→19，P0×17） | 邮件服务配置与连通性（平台级单配置/信封加密/测试发送/失败观测/统一管道） | OQ-08 |
-| requirements/README.md | 头部 111→112、§0 文件表、§2.12（4→5 条）、§3.1 统计、§3.2 M1 行、§5.4 OQ 表改判 | US-PLT-19 索引与三项裁定记录 | OQ-07~09 |
+| design/client.md | US-CLI-42 | 追加支付渠道判据（微信支付+支付宝；对公线下） | OQ-07 |
+| design/client.md | US-CLI-57 登记表 | 引语注明「邮件」类事件统一经 US-PLT-19 管道 | OQ-08 |
+| design/enterprise.md | US-ENT-16 | 套餐浏览判据补支付渠道口径 | OQ-07 |
+| design/enterprise.md | US-ENT-09 | 追加「策略作用域」分层判据 | OQ-09 |
+| design/enterprise.md | US-ENT-10 | 并发上限判据补作用域注记 | OQ-09 |
+| design/platform.md | 新增 §3.8 + US-PLT-19（P0·M1·W4）+ IA 节点 + 头注/覆盖率表/尾注（18→19，P0×17） | 邮件服务配置与连通性（平台级单配置/信封加密/测试发送/失败观测/统一管道） | OQ-08 |
+| design/README.md | 头部 111→112、§0 文件表、§2.12（4→5 条）、§3.1 统计、§3.2 M1 行、§5.4 OQ 表改判 | US-PLT-19 索引与三项裁定记录 | OQ-07~09 |
 | software-design.md | §7.13（新增小节） | 邮件发送服务：配置键表（email.provider_type/connection/credential_cipher/from_domain/from_display）、两端点、统一管道、`EMAIL_SEND_FAILED` 错误码 | OQ-08 |
 | software-design.md | §5.9 表 | 追加「支付渠道」行 | OQ-07 |
 | software-design.md | §5.3 求值段 | 追加作用域分层段（组织策略入链前提=主体为组织；治理类例外账号全域） | OQ-09 |

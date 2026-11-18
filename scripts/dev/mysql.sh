@@ -31,6 +31,16 @@ up() {
     sleep 2
   done
   echo "MySQL 就绪。连接串：jdbc:mysql://127.0.0.1:$PORT/uwork_cloud（用户 uwork/uwork）"
+
+  local script_dir table_count
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  table_count=$(docker exec "$CONTAINER" mysql -uuwork -puwork -N -e \
+    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='uwork_cloud'" 2>/dev/null || echo 0)
+  if [ "${table_count:-0}" -eq 0 ]; then
+    docker exec -i "$CONTAINER" mysql -uuwork -puwork uwork_cloud \
+      < "$script_dir/../../server/src/main/resources/db/cloud_schema.sql"
+    echo "已初始化 uwork_cloud schema（44 表）"
+  fi
 }
 
 clean() {

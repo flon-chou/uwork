@@ -1,5 +1,6 @@
 import { app, BrowserWindow } from "electron";
 import path from "node:path";
+import { registerAuthIpc } from "./auth";
 import { KernelSupervisor } from "./kernel";
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
@@ -52,8 +53,24 @@ void app.whenReady().then(async () => {
     }
     return;
   }
-  const win = new BrowserWindow({ width: 1024, height: 700 });
-  await win.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
+  registerAuthIpc();
+  const win = new BrowserWindow({
+    width: 1024,
+    height: 700,
+    webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js") },
+  });
+  const rendererUrl = process.env.ELECTRON_RENDERER_URL;
+  if (rendererUrl) {
+    await win.loadURL(rendererUrl);
+  } else {
+    await win.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
+  }
+  win.webContents.on(
+    "console-message",
+    (_event, _level, message, line, sourceId) => {
+      console.log(`[renderer] ${message} (${sourceId}:${line})`);
+    }
+  );
 });
 
 app.on("window-all-closed", () => {

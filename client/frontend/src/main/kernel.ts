@@ -17,10 +17,17 @@ export function signTicket(secret: Buffer, accountId: string, ttlSeconds = 300):
 
 export class KernelSupervisor {
   private child: ChildProcess | null = null;
+  private port: number | null = null;
   private readonly secret: Buffer = randomBytes(32);
 
   ticket(accountId: string, ttlSeconds = 300): string {
     return signTicket(this.secret, accountId, ttlSeconds);
+  }
+
+  /** 内核本地请求通道（renderer 经 IPC 汇入；auth 面免票据）。 */
+  async request(path: string, init?: RequestInit): Promise<Response> {
+    if (this.port === null) throw new Error("内核未启动");
+    return fetch(`http://127.0.0.1:${this.port}${path}`, init);
   }
 
   async start(): Promise<number> {
@@ -49,6 +56,7 @@ export class KernelSupervisor {
         },
       }
     );
+    this.port = port;
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
       if (await this.healthy(port)) return port;
@@ -71,6 +79,7 @@ export class KernelSupervisor {
   async stop(): Promise<void> {
     this.child?.kill();
     this.child = null;
+    this.port = null;
   }
 }
 

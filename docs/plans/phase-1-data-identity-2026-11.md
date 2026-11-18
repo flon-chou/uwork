@@ -101,8 +101,9 @@ Expected: `8.4.x/8.0.x`、`utf8mb4`、`0`（UTC，容器加 `--default-time-zone
 
 **Interfaces:**
 - Produces: `ShortId.next()` → `^[a-z2-7]{12}$`；`PasswordHasher.encode/raw/verify`（Argon2id 65536/3/4/16/32）；`Tokens.issueAccess(accountId, policyVersion)` → JWT、`parse(token)` → claims、`newRefresh()` → 44 字符随机；`ApiException(code, status, detail)` → RFC 9457 体（`type/title/status/code/detail/trace_id`，`trace_id`=short_id）。
-- 错误码登记（本阶段，出处=软件设计 §7.8）：`INTERNAL_ERROR`、`AUTH_METHOD_DISABLED`、`REGISTRATION_CLOSED`、`REGISTRATION_DOMAIN_BLOCKED`、`ACCOUNT_EMAIL_TAKEN`、`EMAIL_SEND_FAILED`、`AUTH_INVALID_CREDENTIALS`、`AUTH_LOCKED`、`AUTH_RESET_TOKEN_INVALID`、`VERIFICATION_CODE_INVALID`、`VERIFICATION_CODE_RATE_LIMITED`。新增错误码只登记在 `ApiError`，提交信息注明软件设计章节。
+- 错误码登记＝软件设计 §7.8（2026-11-18 审核轮已补登 6 项：`VERIFICATION_CODE_INVALID`、`VERIFICATION_CODE_RATE_LIMITED`、`WEAK_PASSWORD`、`AUTH_INVALID_CREDENTIALS`、`AUTH_LOCKED`、`AUTH_RESET_TOKEN_INVALID`；`EMAIL_SEND_FAILED` 登记于 §7.13）。`ApiError` 只实现已登记者，不得新增未登记码。
 
+- [ ] **Step 0: 包迁移**——存量阶段 0 代码自 `com.uwork.cloud` 整包迁至 `com.uwork.server`（git mv 目录 + package/import 声明 + `ContextTest`/`HealthTest` 引用），`mvn -q test` 全绿后继续；此后全部新代码落 `com.uwork.server.**`。
 - [ ] **Step 1: 单测先行**（纯逻辑，不起容器）：short_id 正则/唯一性（万次）、密码哈希往返/强度规则（≥10 字符、禁纯数字纯字母、弱口令表）、JWT 往返与过期、refresh 格式
 - [ ] **Step 2: 跑红 → 实现 → 跑绿** `cd server && mvn -q test`
 - [ ] **Step 3: 提交** `feat(server): 基建组件与错误码登记`
@@ -126,7 +127,7 @@ Expected: `8.4.x/8.0.x`、`utf8mb4`、`0`（UTC，容器加 `--default-time-zone
 
 **Interfaces:**
 - Produces（端点对齐 §7.8）：`POST /api/v1/auth/register/email/request-code {email}`（6 位/5 分钟/60s 冷却/单邮箱 10 次每日；码哈希落 `business_registration_ticket`，TTL 30 分钟不入账号表）；`POST /api/v1/auth/register/email {email, code, password}` → 同事务建 `business_account`（`email_verified_at=now`、`display_name` 默认）＋写审计＋签发 access+refresh（响应 `{account_id, access_token, refresh_token, expires_in}`）。
-- 语义细节（GWT 逐条落测试）：邮箱归一（去空格、小写）后唯一比对 → `ACCOUNT_EMAIL_TAKEN`；仅验证未设密 → 无账号行无令牌（断言查库）；开放注册关 → `REGISTRATION_CLOSED`（直调同拒）；白名单 → `REGISTRATION_DOMAIN_BLOCKED`；弱密码 → 400 `WEAK_PASSWORD`（`ApiError` 增登）。
+- 语义细节（GWT 逐条落测试）：邮箱归一（去空格、小写）后唯一比对 → `ACCOUNT_EMAIL_TAKEN`；仅验证未设密 → 无账号行无令牌（断言查库）；开放注册关 → `REGISTRATION_CLOSED`（直调同拒）；白名单 → `REGISTRATION_DOMAIN_BLOCKED`；弱密码 → 400 `WEAK_PASSWORD`（§7.8 已登记）。
 
 - [ ] **Step 1: 写失败 IT**——US-CLI-01 验收标准 7 条＋分场景表 5 条逐条成用例（DevLogMailSender 取码）
 - [ ] **Step 2: 跑红 → 实现（事务：JdbcTemplate + `@Transactional`；Argon2id；审计行）→ 跑绿**
@@ -139,6 +140,7 @@ Expected: `8.4.x/8.0.x`、`utf8mb4`、`0`（UTC，容器加 `--default-time-zone
 
 **Interfaces:**
 - Produces: `POST /api/v1/auth/login/email {email, password}` → 会话签发（refresh 落 `business_auth_session`：哈希、`policy_version`、30 天、轮换）；连续 5 次/15 分钟锁定并审计（单账号）＋单 IP 20 次/小时；防枚举文案（`AUTH_INVALID_CREDENTIALS` 不区分账号/密码错）；方式关 → `AUTH_METHOD_DISABLED`。找回：`POST /api/v1/auth/password/reset {email}`（恒回 202 防枚举；在册则发一次性链接 token 哈希 30 分钟）；`POST /api/v1/auth/password/reset/confirm {token, new_password}` → Argon2id 更新＋`policy_version+1`＋该账号全部旧 refresh 失效（复用检测同置失效）。
+- 边界登记：无密码账号登录（US-CLI-02 验收第 3 条）——本阶段仅邮箱注册、必设密码，无密码账号态不存在；登录服务对「无密码身份」返回 `AUTH_INVALID_CREDENTIALS`＋响应附引导标记，微信通道（P1）启用后语义生效。
 
 - [ ] **Step 1: 写失败 IT**——US-CLI-02 验收 6 条＋US-CLI-03 验收 3 条（含「重置后旧 refresh 全失效」负例：旧 token 调 `/auth/refresh` → 401）
 - [ ] **Step 2: 跑红 → 实现 → 跑绿**（刷新端点 `POST /api/v1/auth/refresh` 本任务一并落：轮换＋复用检测）
@@ -166,7 +168,7 @@ Expected: `8.4.x/8.0.x`、`utf8mb4`、`0`（UTC，容器加 `--default-time-zone
 - Produces: `python -m uwork_kernel.app --port N`（读 `UWORK_DATA_ROOT`/`UWORK_KERNEL_SECRET` env）；ASGI 中间件链＝官方 `create_app(...)` 外裹 `TicketMiddleware`（验 `X-UWork-Kernel-Ticket` → 注入 `x-user-id`；无票据/明文 `x-user-id` → 401）＋产品路由 `/v1/**`（FastAPI 子应用挂载；**先核证 create_app 官方挂载参数（OFFICIAL-01/EVIDENCE-01），无公开挂载位则回报裁定，不自研平行 HTTP 层**）。控制面代理：`/v1/auth/**`、`/v1/public/**` → server `/api/v1/**`（httpx `trust_env=False`，透传 RFC 9457 错误体）。登录成功回调：`account_dir` 创建＋`init_databases`（Task 3）。内核预算台账：本任务产品层行数登记进验证报告。
 
 - [ ] **Step 1: 写失败测试**——无票据请求 `/health` → 401；伪造票据 → 401；持票（测试内 HMAC 造票）→ 200；明文 `x-user-id` 直调业务端点 → 401（HAZARD-18 负例）；代理转发注册请求到起在本地的 server 测试桩（`uvicorn` 起真 server？不——内核测试用 `httpx.MockTransport` 会违反 HAZARD-06？此处桩是内核单测的**被代理方替身**，仅验证转发逻辑；server 真实对接在 Task 12 链路集成）
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**；删除 emptyrun.py 并更新 `kernel.ts`；`make kernel-test kernel-lint client-check` 全绿
+- [ ] **Step 2: 跑红 → 实现 → 跑绿**；删除 emptyrun.py 前先迁移依赖面：`tests/conftest.py` 与 `tests/test_official_skeleton.py` 改用 `uwork_kernel.app` 的装配工厂（空跑判据保留）；`kernel.ts` spawn 目标显式改 `python -m uwork_kernel.app` 并附 `UWORK_KERNEL_SECRET`/`UWORK_DATA_ROOT` env；`make kernel-test kernel-lint client-check` 全绿
 - [ ] **Step 3: 红验**——`pnpm smoke:kernel` 改造后仍 `SMOKE_PASS`（KernelSupervisor 改用正式装配＋票据）
 - [ ] **Step 4: 提交** `feat(kernel): 身份桥、控制面代理与正式装配`
 
@@ -178,7 +180,7 @@ Expected: `8.4.x/8.0.x`、`utf8mb4`、`0`（UTC，容器加 `--default-time-zone
 
 **Interfaces:**
 - preload 暴露 `window.uwork.auth.requestCode/email`、`register`、`login`、`reset`、`resetConfirm`、`getAuthConfig`（ipc → main → 内核 `/v1/**`；renderer 零 electron 导入，GUARDRAIL-14）。
-- 页面判据（GWT 落 UI）：登录/注册页经 `getAuthConfig` 渲染（关的方式不展示或置灰＋说明）；验证码按钮 60s 倒计时；密码强度即时提示；错误在字段下方（标签在上）；登录/找回失败文案不区分账号/密码错；注册页非法邮箱即时报错不发请求。登录成功 → 主壳页（显示账号邮箱＋数据根路径）。
+- 页面判据（GWT 落 UI）：登录/注册页经 `getAuthConfig` 渲染（关的方式不展示或置灰＋说明；登录页默认方式与顺序按 `login_page.default_method`/`method_order`）；auth-config 客户端缓存 ≤60s（TanStack Query staleTime 60，过期刷新即生效）；验证码按钮 60s 倒计时；密码强度即时提示；错误在字段下方（标签在上）；登录/找回失败文案不区分账号/密码错；注册页非法邮箱即时报错不发请求。登录成功 → 主壳页（显示账号邮箱＋数据根路径）。「仅微信未设密引导设密」属通道 P1 场景，本阶段无该账号态、不适用。
 
 - [ ] **Step 1: 装依赖＋搭栈**（electron-vite renderer React 模板接线）
 - [ ] **Step 2: 页面与 IPC 实现**（按上述判据逐条；AntD Form 规则化校验）

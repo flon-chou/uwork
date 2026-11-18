@@ -23,7 +23,13 @@ SYMBOL_ITEMS = [
     ("S-08", [("agentscope.app.storage", "TeamRecord")]),
     ("S-09", [("agentscope.pipeline", "TeamMember")]),
     ("S-10", [("agentscope.pipeline", "TeamPipeline")]),
-    ("S-11", [("agentscope.middleware", "ReMeMiddleware"), ("agentscope.middleware", "MiddlewareBase")]),
+    (
+        "S-11",
+        [
+            ("agentscope.middleware", "ReMeMiddleware"),
+            ("agentscope.middleware", "MiddlewareBase"),
+        ],
+    ),
     ("S-12", [("agentscope.app._manager", "SchedulerManager")]),
     (
         "S-13",

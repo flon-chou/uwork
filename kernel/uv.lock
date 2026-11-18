@@ -4107,7 +4107,7 @@ wheels = [
 [[package]]
 name = "uwork-kernel"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "agentscope", extra = ["memory-reme", "rag", "service", "storage-sql", "tools", "vdb-qdrant"] },
     { name = "aiosqlite" },

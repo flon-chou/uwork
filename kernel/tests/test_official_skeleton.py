@@ -1,0 +1,96 @@
+"""官方骨架空跑：lifespan 启动、建档/建会话、SSE 通道、跨进程重启恢复。"""
+
+import asyncio
+import threading
+import time
+
+import httpx
+import uvicorn
+
+from uwork_kernel.emptyrun import build_app
+
+HEADERS = {"x-user-id": "emptyrun-account"}
+
+
+def start_server(app, port=0):
+    server = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error", lifespan="on")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(200):
+        if server.started:
+            return server
+        time.sleep(0.1)
+    raise AssertionError("官方骨架服务 20s 内未启动")
+
+
+def stop_server(server):
+    server.should_exit = True
+    for _ in range(100):
+        if not server.started:
+            return
+        time.sleep(0.1)
+
+
+def get_port(server):
+    return server.servers[0].sockets[0].getsockname()[1]
+
+
+def client(base_url):
+    # trust_env=False：本机存在畸形代理环境变量（F-8）
+    return httpx.AsyncClient(base_url=base_url, headers=HEADERS, trust_env=False)
+
+
+async def open_session(base_url):
+    async with client(base_url) as c:
+        agent = await c.post(
+            "/agent/", json={"name": "emptyrun-agent", "model": "dashscope/qwen-plus"}
+        )
+        assert agent.status_code == 201, agent.text
+        agent_id = agent.json()["agent_id"]
+        session = await c.post(
+            "/sessions/", json={"name": "emptyrun-session", "agent_id": agent_id}
+        )
+        assert session.status_code == 201, session.text
+        session_id = session.json()["session_id"]
+        stream = await c.send(
+            c.build_request(
+                "GET",
+                f"/sessions/{session_id}/stream",
+                params={"agent_id": agent_id},
+            ),
+            stream=True,
+        )
+        assert stream.status_code == 200
+        assert stream.headers["content-type"].startswith("text/event-stream")
+        await stream.aclose()
+        return agent_id, session_id
+
+
+async def verify_persistence(base_url, agent_id, session_id):
+    async with client(base_url) as c:
+        health = await c.get("/health")
+        assert health.status_code == 200, health.text
+        body = health.json()
+        assert body["status"] == "ok"
+        assert body["components"]["storage"] == "ok"
+        listing = await c.get("/sessions/", params={"agent_id": agent_id})
+        assert listing.status_code == 200, listing.text
+        ids = [item["session"]["id"] for item in listing.json()["sessions"]]
+        assert session_id in ids
+
+
+def test_official_skeleton_lifecycle_and_restart(tmp_path):
+    data_root = tmp_path / "data"
+    data_root.mkdir()
+
+    server1 = start_server(build_app(str(data_root)))
+    base1 = f"http://127.0.0.1:{get_port(server1)}"
+    agent_id, session_id = asyncio.run(open_session(base1))
+    stop_server(server1)
+
+    server2 = start_server(build_app(str(data_root)))
+    base2 = f"http://127.0.0.1:{get_port(server2)}"
+    asyncio.run(verify_persistence(base2, agent_id, session_id))
+    stop_server(server2)

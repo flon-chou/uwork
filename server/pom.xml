@@ -31,6 +31,7 @@
 		<surefire.exclude.it>it</surefire.exclude.it>
 		<jjwt.version>0.12.6</jjwt.version>
 		<bcprov.version>1.80</bcprov.version>
+		<hutool.version>5.8.38</hutool.version>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -71,6 +72,11 @@
 			<groupId>com.mysql</groupId>
 			<artifactId>mysql-connector-j</artifactId>
 			<scope>runtime</scope>
+		</dependency>
+		<dependency>
+			<groupId>cn.hutool</groupId>
+			<artifactId>hutool-all</artifactId>
+			<version>${hutool.version}</version>
 		</dependency>
 
 		<dependency>

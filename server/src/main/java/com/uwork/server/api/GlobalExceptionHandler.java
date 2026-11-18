@@ -3,6 +3,7 @@ package com.uwork.server.api;
 import java.net.URI;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import com.uwork.server.shared.ShortId;
@@ -27,6 +28,20 @@ public class GlobalExceptionHandler {
         pd.setTitle("Internal error");
         pd.setType(URI.create("about:blank"));
         pd.setProperty("code", ApiError.INTERNAL_ERROR);
+        pd.setProperty("trace_id", ShortId.next());
+        return pd;
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ProblemDetail handleValidation(MethodArgumentNotValidException e) {
+        String detail =
+                e.getBindingResult().getFieldErrors().stream()
+                        .map(f -> f.getField() + ": " + f.getDefaultMessage())
+                        .findFirst()
+                        .orElse("请求参数校验失败");
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
+        pd.setTitle(HttpStatus.BAD_REQUEST.getReasonPhrase());
+        pd.setType(URI.create("about:blank"));
         pd.setProperty("trace_id", ShortId.next());
         return pd;
     }

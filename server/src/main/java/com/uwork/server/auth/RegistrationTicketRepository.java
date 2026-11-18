@@ -1,0 +1,104 @@
+package com.uwork.server.auth;
+
+import java.sql.Timestamp;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+/** business_registration_ticket 读写（DDL 真源=软件设计 §2.7.1；验证码与重置链接共用）。 */
+@Repository
+public class RegistrationTicketRepository {
+
+    private final JdbcTemplate jdbc;
+
+    public RegistrationTicketRepository(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public record TicketRow(
+            String id,
+            String tokenHash,
+            String channel,
+            String target,
+            String payload,
+            int attemptCount,
+            Timestamp expiresAt,
+            Timestamp consumedAt) {}
+
+    public void insertEmailCode(
+            String id, String codeHash, String target, String payload, Timestamp expiresAt) {
+        jdbc.update(
+                "INSERT INTO business_registration_ticket (id, token_hash, channel, target,"
+                        + " payload, expires_at) VALUES (?, ?, 'email_code', ?, ?, ?)",
+                id,
+                codeHash,
+                target,
+                payload,
+                expiresAt);
+    }
+
+    public Optional<TicketRow> findLatestUnconsumed(String channel, String target) {
+        List<TicketRow> rows =
+                jdbc.query(
+                        "SELECT id, token_hash, channel, target, payload, attempt_count,"
+                                + " expires_at, consumed_at FROM business_registration_ticket"
+                                + " WHERE channel = ? AND target = ? AND consumed_at IS NULL"
+                                + " ORDER BY created_at DESC LIMIT 1",
+                        (rs, i) ->
+                                new TicketRow(
+                                        rs.getString(1),
+                                        rs.getString(2),
+                                        rs.getString(3),
+                                        rs.getString(4),
+                                        rs.getString(5),
+                                        rs.getInt(6),
+                                        rs.getTimestamp(7),
+                                        rs.getTimestamp(8)),
+                        channel,
+                        target);
+        return rows.stream().findFirst();
+    }
+
+    public boolean hasRecentRequest(String channel, String target, Timestamp since) {
+        Boolean recent =
+                jdbc.queryForObject(
+                        "SELECT COUNT(*) > 0 FROM business_registration_ticket"
+                                + " WHERE channel = ? AND target = ? AND created_at > ?",
+                        Boolean.class,
+                        channel,
+                        target,
+                        since);
+        return Boolean.TRUE.equals(recent);
+    }
+
+    public int countCreatedSince(String channel, String target, Timestamp since) {
+        Integer count =
+                jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM business_registration_ticket"
+                                + " WHERE channel = ? AND target = ? AND created_at > ?",
+                        Integer.class,
+                        channel,
+                        target,
+                        since);
+        return count == null ? 0 : count;
+    }
+
+    public void consume(String id) {
+        jdbc.update(
+                "UPDATE business_registration_ticket SET consumed_at = NOW(6) WHERE id = ?", id);
+    }
+
+    public int bumpAttempts(String id) {
+        jdbc.update(
+                "UPDATE business_registration_ticket SET attempt_count = attempt_count + 1"
+                        + " WHERE id = ?",
+                id);
+        Integer count =
+                jdbc.queryForObject(
+                        "SELECT attempt_count FROM business_registration_ticket WHERE id = ?",
+                        Integer.class,
+                        id);
+        return count == null ? 0 : count;
+    }
+}

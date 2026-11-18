@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check cloud-test check dev-mysql dev-mysql-clean paths-check
+.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check cloud-test check dev-mysql dev-mysql-clean paths-check e2e-l1
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -11,6 +11,11 @@ dev-mysql-clean:
 
 paths-check:
 	python3 tools/gen_runtime_paths.py --check
+
+e2e-l1:
+	bash scripts/dev/mysql.sh up
+	cd server && mvn -q test -Dtest=L1FirstHalfIT -Dgroups=it -Dsurefire.exclude.it=
+	cd client/backend && uv run pytest tests/test_e2e_l1.py -q
 
 guardrails: terms doc-links dep-direction
 

@@ -4,15 +4,15 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
  * 开发/集成测试邮件实现（P-5：验证码写日志与内存信箱供测试取码；
- * Task 9 落 SmtpMailSender 后经 @Primary 优先级让位生产实现）。
+ * 生产 profile 须配 SmtpMailSender（uwork.mail.provider=smtp），否则缺 bean 快速失败）。
  */
 @Component
-@Primary
+@Profile({"default", "dev", "test"})
 public class DevLogMailSender implements MailSender {
 
     private static final Logger log = LoggerFactory.getLogger(DevLogMailSender.class);

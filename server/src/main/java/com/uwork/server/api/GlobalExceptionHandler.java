@@ -1,16 +1,24 @@
 package com.uwork.server.api;
 
 import java.net.URI;
-import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import com.uwork.server.shared.ShortId;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    public static final String CODE_INTERNAL_ERROR = "INTERNAL_ERROR";
+    @ExceptionHandler(ApiException.class)
+    ProblemDetail handleApi(ApiException e) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(e.status(), e.getMessage());
+        pd.setTitle(e.status().getReasonPhrase());
+        pd.setType(URI.create("about:blank"));
+        pd.setProperty("code", e.code());
+        pd.setProperty("trace_id", ShortId.next());
+        return pd;
+    }
 
     @ExceptionHandler(IllegalStateException.class)
     ProblemDetail handleIllegalState(IllegalStateException e) {
@@ -18,8 +26,8 @@ public class GlobalExceptionHandler {
                 HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
         pd.setTitle("Internal error");
         pd.setType(URI.create("about:blank"));
-        pd.setProperty("code", CODE_INTERNAL_ERROR);
-        pd.setProperty("trace_id", UUID.randomUUID().toString());
+        pd.setProperty("code", ApiError.INTERNAL_ERROR);
+        pd.setProperty("trace_id", ShortId.next());
         return pd;
     }
 }

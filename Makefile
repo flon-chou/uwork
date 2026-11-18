@@ -15,15 +15,15 @@ dep-direction:
 	python3 scripts/guardrails/dep-direction.py
 
 kernel-test:
-	cd kernel && uv run pytest -q
+	cd client/backend && uv run pytest -q
 
 kernel-lint:
-	cd kernel && uv run ruff check . && uv run mypy
+	cd client/backend && uv run ruff check . && uv run mypy
 
 client-check:
-	cd client && pnpm typecheck
+	cd client/frontend && pnpm typecheck
 
 cloud-test:
-	cd cloud && mvn -q test
+	cd server && mvn -q test
 
 check: guardrails kernel-test kernel-lint client-check cloud-test

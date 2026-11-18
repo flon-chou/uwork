@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """GUARDRAIL-14 依赖方向与官方源码边界：
-内核产品层禁导入 agentscope 私有模块与 monkeypatch；渲染层禁导入 electron；
-cloud/admin 禁引用 kernel/client 资产。哨兵测试的私有导入不在本扫描面（tests/ 排除）。
+客户端后端（client/backend）产品层禁导入 agentscope 私有模块与 monkeypatch；
+渲染层禁导入 electron；server/console 禁引用 client 资产。哨兵测试的私有导入不在本扫描面（tests/ 排除）。
 """
 
 import re
@@ -15,7 +15,7 @@ def violations() -> list[str]:
     found = []
 
     private_import = re.compile(r"(?:from|import)\s+agentscope(?:\.[A-Za-z0-9_]+)*\._")
-    for f in (ROOT / "kernel/uwork_kernel").rglob("*.py"):
+    for f in (ROOT / "client/backend/uwork_kernel").rglob("*.py"):
         for lineno, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
             if private_import.search(line):
                 found.append(f"{f.relative_to(ROOT)}:{lineno}: 私有模块导入 {line.strip()[:80]}")
@@ -23,7 +23,7 @@ def violations() -> list[str]:
                 found.append(f"{f.relative_to(ROOT)}:{lineno}: monkeypatch {line.strip()[:80]}")
 
     electron_import = re.compile(r"(?:from\s+['\"]electron|require\(['\"]electron)")
-    renderer = ROOT / "client/src/renderer"
+    renderer = ROOT / "client/frontend/src/renderer"
     if renderer.is_dir():
         for f in renderer.rglob("*"):
             if f.is_file() and f.suffix in {".ts", ".tsx", ".js", ".jsx"}:
@@ -32,7 +32,7 @@ def violations() -> list[str]:
                         found.append(f"{f.relative_to(ROOT)}:{lineno}: 渲染层导入 electron")
 
     cross_ref = re.compile(r"\.\./kernel|\.\./client|uwork_kernel")
-    for directory in ("cloud", "admin"):
+    for directory in ("server", "console"):
         d = ROOT / directory
         if not d.is_dir():
             continue

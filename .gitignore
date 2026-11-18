@@ -8,11 +8,11 @@ __pycache__/
 
 # Node
 node_modules/
-client/out/
-client/.emptyrun/
+client/frontend/out/
+client/frontend/.emptyrun/
 
 # Java
-cloud/target/
+server/target/
 
 # IDE / OS
 .idea/

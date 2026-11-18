@@ -6,16 +6,16 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 | 目录 | 技术栈 | 职责 |
 |---|---|---|
-| kernel/ | Python 3.12 · uv · AgentScope 2.0.12（钉版） | 桌面本地内核：会话、能力装配、记忆、计费预检 |
-| client/ | TypeScript · Electron · electron-vite | 桌面客户端（src/main、src/preload、src/renderer 三层） |
-| cloud/ | Java 25 · Spring Boot · Maven | 云端控制面：账号、组织、制品市场、计费、模型网关 |
-| admin/ | 待定（阶段 3 落地） | 平台运营后台，当前仅目录登记 |
+| client/frontend/ | TypeScript · Electron · electron-vite | 客户端前端（src/main、src/preload、src/renderer 三层） |
+| client/backend/ | Python 3.12 · uv · AgentScope 2.0.12（钉版） | 客户端后端·本地内核：会话、能力装配、记忆、计费预检 |
+| server/ | Java 25 · Spring Boot · Maven | 云端后台服务：账号、组织、制品市场、计费、模型网关（平台域与企业域） |
+| console/ | 待定（阶段 3 落地） | 平台和企业端管理控制台（web），当前仅目录登记 |
 | docs/ | Markdown | 需求、设计、计划、报告（导航见 [docs/README.md](docs/README.md)） |
 | scripts/ | Python · Bash | 护栏脚本与 git 钩子 |
 
 ## 环境与命令
 
-首次进入仓库：`make bootstrap`（启用 git 钩子）；client 首次 `pnpm install`；kernel 环境由 uv 管理（`uv run` 即建即用）；cloud 用仓库自带 `mvnw` 或全局 `mvn`。
+首次进入仓库：`make bootstrap`（启用 git 钩子）；client/frontend 首次 `pnpm install`；client/backend 环境由 uv 管理（`uv run` 即建即用）；server 用仓库自带 `mvnw` 或全局 `mvn`。
 
 | 命令 | 作用 |
 |---|---|
@@ -29,28 +29,28 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 ## 各子项目约定
 
-### kernel
+### client/backend（客户端后端·本地内核）
 
 - AgentScope 严格钉版 2.0.12，不随手升级；升级须走调研轮并核对哨兵。
 - 风格：ruff（行宽 100，规则 E/F/I/UP/B）、mypy strict（范围=`uwork_kernel` 包）、pytest。
-- `kernel/tests/test_sentinel.py` 锁官方符号面；改动涉及官方能力调用时必跑。
+- `client/backend/tests/test_sentinel.py` 锁官方符号面；改动涉及官方能力调用时必跑。
 - 官方能力优先：官方已有机制（端点、中间件、字段）直接装配使用，不自研平行实现；裁定见 docs/design/（ADR-018/019/020/021）。
 - 禁止导入 `agentscope.*._*` 私有模块、禁止 monkeypatch（GUARDRAIL-14 扫描）。
 
-### client
+### client/frontend（客户端前端）
 
 - Electron 三层：主进程 src/main、桥接 src/preload、渲染层 src/renderer。
 - 渲染层禁止导入 electron，须经 preload 暴露的 API（GUARDRAIL-14 扫描）。
 - 提交前 `make client-check`；涉及内核联调跑 `pnpm smoke:kernel`。
 
-### cloud
+### server（云端后台服务）
 
 - Java 25 + Spring Boot；测试 `make cloud-test`。
-- 统一返回格式 `{code, message, data}`（code=0 成功）；前端读业务数据一律取 `res.data`。
-- 字符串/集合/日期/加密/脱敏等通用操作一律用 Hutool，禁自造工具轮子。
-- 禁止引用 kernel/client 资产，跨端只走接口（GUARDRAIL-14 扫描）。
+- 错误体统一 RFC 9457（`{type,title,status,code,detail,trace_id}`，ProblemDetail 实现，`GlobalExceptionHandler` 已落）；成功响应直接返回资源 JSON，无 `{code,message,data}` 包装（架构 §4、ADR-022）。
+- 字符串/集合/日期/加密/脱敏等通用操作优先用 Hutool，禁自造工具轮子。
+- 禁止引用 client 资产，跨端只走接口（GUARDRAIL-14 扫描）。
 
-### admin
+### console（平台和企业端管理控制台）
 
 阶段 3 落地，当前仅目录登记；落地时补充本节。
 

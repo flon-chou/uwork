@@ -51,12 +51,12 @@
 
 | 目标资产 | 职责 | 明确不做 | 复用起点 |
 |---|---|---|---|
-| kernel/ | 官方应用装配与必要产品适配 | 自建会话、压缩器、权限引擎、MCP 宿主或调度引擎 | AgentScope 2.0.12 |
-| client/ | 桌面交互与主进程平台能力 | 账务、成员权限和组织政策的权威判定 | Electron、AntD 5、AntD X |
-| cloud/ | 身份、组织、计费、定价、目录、专家、网关、审计 | 保存用户会话正文；代替端侧执行通用工具 | 旧 agentcore 治理逻辑与出口网关代码 |
-| admin/ | 平台供给、配置与运营治理 | 成员工作台与客户端设置 | 旧管理端脚手架 |
+| client/frontend/ | 客户端前端：桌面交互与主进程平台能力 | 账务、成员权限和组织政策的权威判定 | Electron、AntD 5、AntD X |
+| client/backend/ | 客户端后端·本地内核：官方应用装配与必要产品适配 | 自建会话、压缩器、权限引擎、MCP 宿主或调度引擎 | AgentScope 2.0.12 |
+| server/ | 云端后台服务：身份、组织、计费、定价、目录、专家、网关、审计（平台域与企业域接口） | 保存用户会话正文；代替端侧执行通用工具 | 旧 agentcore 治理逻辑与出口网关代码 |
+| console/ | 平台和企业端管理控制台（web） | 成员工作台与客户端设置 | 旧管理端脚手架 |
 
-依赖方向：`client/renderer → client/main → kernel → agentscope`；`kernel → cloud`；`admin → cloud`。禁止云端依赖内核代码、内核依赖客户端代码、产品层导入官方私有模块。
+依赖方向：`client/frontend/renderer → client/frontend/main → client/backend → agentscope`；`client/backend → server`；`console → server`。禁止云端依赖客户端后端代码、客户端后端依赖前端代码、产品层导入官方私有模块。目录裁定与竞品对照（Coze Studio/Dify/AnythingLLM/Cherry Studio）见 2026-11-18 用户裁定。
 
 ## 4. 契约策略
 

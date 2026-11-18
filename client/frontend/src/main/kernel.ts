@@ -9,7 +9,7 @@ export class KernelSupervisor {
 
   async start(): Promise<number> {
     const port = 18100 + Math.floor(Math.random() * 800);
-    const kernelProject = path.resolve(clientRoot, "..", "kernel");
+    const kernelProject = path.resolve(clientRoot, "..", "backend");
     const dataRoot = path.join(clientRoot, ".emptyrun");
     mkdirSync(dataRoot, { recursive: true });
     this.child = spawn(

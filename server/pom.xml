@@ -9,9 +9,9 @@
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
 	<groupId>com.uwork</groupId>
-	<artifactId>uwork-cloud</artifactId>
+	<artifactId>uwork-server</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name>uwork-cloud</name>
+	<name>uwork-server</name>
 	<description/>
 	<url/>
 	<licenses>

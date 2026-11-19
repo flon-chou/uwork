@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 模型目录消费面（GET /api/v1/models；§6.9 登记、登录态——鉴权随 Task 5 SessionAuth 接入）。
  * 视图＝覆盖层（§9.2）＋生效价格指针；官方能力卡字段由客户端合并，本接口不伪造。
+ * 登录态门自 Task 5 起接入（SessionAuth，§6.9 登记「登录态」）。
  */
 @RestController
 public class ModelsController {
@@ -23,20 +24,28 @@ public class ModelsController {
     private final OverlayRepository overlays;
     private final JdbcTemplate jdbc;
     private final tools.jackson.databind.ObjectMapper mapper;
+    private final com.uwork.server.auth.SessionAuth sessionAuth;
 
     public ModelsController(
             ChannelAdminService channelAdmin,
             OverlayRepository overlays,
             JdbcTemplate jdbc,
-            tools.jackson.databind.ObjectMapper mapper) {
+            tools.jackson.databind.ObjectMapper mapper,
+            com.uwork.server.auth.SessionAuth sessionAuth) {
         this.channelAdmin = channelAdmin;
         this.overlays = overlays;
         this.jdbc = jdbc;
         this.mapper = mapper;
+        this.sessionAuth = sessionAuth;
     }
 
     @GetMapping("/api/v1/models")
-    List<ModelView> listModels() {
+    List<ModelView> listModels(
+            @org.springframework.web.bind.annotation.RequestHeader(
+                            value = "Authorization",
+                            required = false)
+                    String authorization) {
+        sessionAuth.resolve(authorization);
         Map<String, OverlayRepository.OverlayRow> overlayByModel = new LinkedHashMap<>();
         for (OverlayRepository.OverlayRow row : overlays.list()) {
             overlayByModel.put(row.modelId(), row);

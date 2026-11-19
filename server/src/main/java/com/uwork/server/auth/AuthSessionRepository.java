@@ -21,6 +21,7 @@ public class AuthSessionRepository {
     public record SessionRow(
             String id,
             String accountId,
+            String deviceId,
             String familyId,
             String rotatedFrom,
             String refreshTokenHash,
@@ -52,22 +53,45 @@ public class AuthSessionRepository {
     public Optional<SessionRow> findByRefreshHash(String refreshTokenHash) {
         List<SessionRow> rows =
                 jdbc.query(
-                        "SELECT id, account_id, family_id, rotated_from, refresh_token_hash,"
+                        "SELECT id, account_id, device_id, family_id, rotated_from, refresh_token_hash,"
                                 + " policy_version, expires_at, revoked_at"
                                 + " FROM business_auth_session WHERE refresh_token_hash = ?"
                                 + " ORDER BY created_at DESC LIMIT 1",
-                        (rs, i) ->
-                                new SessionRow(
-                                        rs.getString(1),
-                                        rs.getString(2),
-                                        rs.getString(3),
-                                        rs.getString(4),
-                                        rs.getString(5),
-                                        rs.getInt(6),
-                                        rs.getTimestamp(7),
-                                        rs.getTimestamp(8)),
+                        this::mapRow,
                         refreshTokenHash);
         return rows.stream().findFirst();
+    }
+
+    public Optional<SessionRow> findById(String id) {
+        List<SessionRow> rows =
+                jdbc.query(
+                        "SELECT id, account_id, device_id, family_id, rotated_from, refresh_token_hash,"
+                                + " policy_version, expires_at, revoked_at"
+                                + " FROM business_auth_session WHERE id = ?",
+                        this::mapRow,
+                        id);
+        return rows.stream().findFirst();
+    }
+
+    /** 桌面会话绑定设备（§2.7.1 DDL 注释「桌面会话必填」；设备注册时绑定，幂等）。 */
+    public int bindDevice(String sessionId, String deviceId) {
+        return jdbc.update(
+                "UPDATE business_auth_session SET device_id = ? WHERE id = ? AND device_id IS NULL",
+                deviceId,
+                sessionId);
+    }
+
+    private SessionRow mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+        return new SessionRow(
+                rs.getString(1),
+                rs.getString(2),
+                rs.getString(3),
+                rs.getString(4),
+                rs.getString(5),
+                rs.getString(6),
+                rs.getInt(7),
+                rs.getTimestamp(8),
+                rs.getTimestamp(9));
     }
 
     public void revoke(String id, Instant at) {

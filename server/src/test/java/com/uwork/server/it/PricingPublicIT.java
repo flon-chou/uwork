@@ -29,9 +29,12 @@ class PricingPublicIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.pricing.PriceAdminService priceAdmin;
+    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    private String accessToken;
 
     @BeforeEach
-    void clean() {
+    void clean() throws Exception {
+        accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "pricing-user@example.com");
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_model_price");
         jdbc.update("DELETE FROM business_model_time_band");
@@ -74,7 +77,7 @@ class PricingPublicIT extends ItBase {
         jdbc.update(
                 "INSERT INTO business_model_overlay (model_id, is_available, level_map)"
                         + " VALUES ('model-a', 1, '{}')");
-        mvc.perform(get("/api/v1/models"))
+        mvc.perform(get("/api/v1/models").header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.model_id=='model-a')].is_available").value(true));
         // 白天时段模型照常可计价（无命中回落基础价，无拦截）

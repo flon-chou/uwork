@@ -31,9 +31,12 @@ class OverlayAdminIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    private String accessToken;
 
     @BeforeEach
-    void clean() {
+    void clean() throws Exception {
+        accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "overlay-user@example.com");
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_model_overlay");
         jdbc.update("DELETE FROM business_model_channel");
@@ -63,7 +66,9 @@ class OverlayAdminIT extends ItBase {
                 .andExpect(jsonPath("$.model_id").value("model-a"))
                 .andExpect(jsonPath("$.default_level").value("high"));
 
-        MvcResult result = mvc.perform(get("/api/v1/models")).andExpect(status().isOk()).andReturn();
+        MvcResult result = mvc.perform(get("/api/v1/models").header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andReturn();
         JsonNode models = JSON.readTree(result.getResponse().getContentAsString());
         assertThat(models.isArray()).isTrue();
         Map<String, JsonNode> byId = new java.util.LinkedHashMap<>();
@@ -109,7 +114,9 @@ class OverlayAdminIT extends ItBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":false}"))
                 .andExpect(status().isOk());
-        MvcResult result = mvc.perform(get("/api/v1/models")).andExpect(status().isOk()).andReturn();
+        MvcResult result = mvc.perform(get("/api/v1/models").header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andReturn();
         JsonNode models = JSON.readTree(result.getResponse().getContentAsString());
         JsonNode z = java.util.stream.StreamSupport.stream(models.spliterator(), false)
                 .filter(node -> node.path("model_id").asText().equals("model-z"))

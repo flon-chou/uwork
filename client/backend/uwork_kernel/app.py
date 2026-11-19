@@ -23,6 +23,7 @@ from fastapi import FastAPI
 
 from uwork_kernel import runtime_paths
 from uwork_kernel.db import init_databases
+from uwork_kernel.device import build_device_router
 from uwork_kernel.identity import ticket_middleware_entry
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 
@@ -44,6 +45,7 @@ def build_app(
     app.include_router(
         build_proxy_router(server_url, transport=proxy_transport, on_account_ready=on_ready)
     )
+    app.include_router(build_device_router())
     return app
 
 

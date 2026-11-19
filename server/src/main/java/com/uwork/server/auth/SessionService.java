@@ -35,15 +35,16 @@ public class SessionService {
     public AuthSessionResponse issue(String accountId, int policyVersion) {
         Instant now = clock.now();
         String refresh = Tokens.newRefresh();
+        String sessionId = ShortId.next();
         sessions.insert(
-                ShortId.next(),
+                sessionId,
                 accountId,
                 ShortId.next(),
                 null,
                 sessions.hashOf(refresh),
                 policyVersion,
                 now.plus(REFRESH_TTL));
-        return response(accountId, refresh, policyVersion);
+        return response(accountId, refresh, policyVersion, sessionId);
     }
 
     /** 轮换：旧行吊销＋新行（同 family）签发；命中已吊销行视为复用，吊销整链。 */
@@ -74,20 +75,21 @@ public class SessionService {
                                                 HttpStatus.UNAUTHORIZED,
                                                 "会话已失效，请重新登录"));
         String newRefresh = Tokens.newRefresh();
+        String newSessionId = ShortId.next();
         sessions.insert(
-                ShortId.next(),
+                newSessionId,
                 row.accountId(),
                 row.familyId(),
                 row.id(),
                 sessions.hashOf(newRefresh),
                 account.policyVersion(),
                 now.plus(REFRESH_TTL));
-        return response(row.accountId(), newRefresh, account.policyVersion());
+        return response(row.accountId(), newRefresh, account.policyVersion(), newSessionId);
     }
 
-    /** 响应体构造（expires_in=access 有效期秒数）。 */
-    public AuthSessionResponse response(String accountId, String refresh, int policyVersion) {
-        String access = tokens.issueAccess(accountId, policyVersion);
+    /** 响应体构造（expires_in=access 有效期秒数；access 携 sid claim——P-4）。 */
+    public AuthSessionResponse response(String accountId, String refresh, int policyVersion, String sessionId) {
+        String access = tokens.issueAccess(accountId, policyVersion, sessionId);
         return new AuthSessionResponse(
                 accountId, access, refresh, Tokens.ACCESS_TTL.toSeconds());
     }

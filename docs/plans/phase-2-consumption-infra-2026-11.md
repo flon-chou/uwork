@@ -120,9 +120,9 @@
 **Interfaces:**
 - Produces: `SessionAuth.resolve(authorizationHeader) -> SessionPrincipal(accountId, authSessionId, deviceId, policyVersion)`（验签＋`business_auth_session` 行 active＋`policy_version` 一致，否则 401 `AUTH_INVALID_CREDENTIALS` 语义；`deviceId` 取自会话行 `device_id`——DDL「桌面会话必填，网关拒绝无设备绑定的会话」，Task 8 四关联比对令牌设备＝会话设备）；设备身份协议按设计 §7.14——主进程生成 Ed25519 密钥对（私钥仅 OS 钥匙串；注册由主进程在登录会话建立后执行，渲染层消费面随 US-CLI-67（P2））、`public_key_fingerprint=SHA-256(公钥 DER)` 十六进制，`POST /api/v1/devices`（登录态；名称/平台/公钥/指纹；云端校验指纹与公钥一致性后生成 short_id 返回 device_id）；主进程注册成功后经内核既有票据鉴权 HTTP 通道把 device_id＋指纹交内核，由 `device.py` 落 `device.json`（§1.4 所有者＝内核；已登记则跳过注册＝幂等，无 `device.json` 才注册——同账号多设备各自独立生成新设备行，§7.14）；`POST /api/v1/gateway-tokens`（为当前账号＋指定设备签发，token 一次性回显、SHA-256 落 `token_hash`，`rate_limit` 默认 JSON）；`DELETE /api/v1/gateway-tokens/{id}`（吊销即时生效）。US-CLI-67 用户面（设备查看/下线）仍 P2 不做；§7.14「云端本阶段提供内部吊销接口位」落在 `DeviceRepository` 吊销方法（无用户界面、不开新端点）。吊销后网关侧拒绝在 Task 8 端到端复验。
 
-- [ ] **Step 1: 写失败 IT/测试**——无/伪/过期 Bearer 各 401；改密后（policy_version+1）旧 access 拒绝；设备注册指纹与公钥不一致拒绝、一致通过并落库；`device.json` 幂等登记（内核测试）；令牌签发回显一次、库中仅哈希；重复签发多设备互不干扰
-- [ ] **Step 2: 跑红 → 实现（server 四件＋客户端主进程 device.ts＋内核 device.py）→ 跑绿**（`-Dtest='SessionAuthIT,GatewayTokenIT,DeviceIT'`＋`uv run pytest tests/test_device_identity.py`）；`make e2e-l1` 保持全绿（access 结构变更回归）
-- [ ] **Step 3: 提交** `feat(server): 登录态鉴权基建与设备身份协议及网关令牌`
+- [x] **Step 1: 写失败 IT/测试**——无/伪/过期 Bearer 各 401；改密后（policy_version+1）旧 access 拒绝；设备注册指纹与公钥不一致拒绝、一致通过并落库；`device.json` 幂等登记（内核测试）；令牌签发回显一次、库中仅哈希；重复签发多设备互不干扰
+- [x] **Step 2: 跑红 → 实现（server 四件＋客户端主进程 device.ts＋内核 device.py）→ 跑绿**（`-Dtest='SessionAuthIT,GatewayTokenIT,DeviceIT'`＋`uv run pytest tests/test_device_identity.py`）；`make e2e-l1` 保持全绿（access 结构变更回归）
+- [x] **Step 3: 提交** `feat(server): 登录态鉴权基建与设备身份协议及网关令牌`
 
 ### Task 6: 轮次时序（预检登记→准入校验→封账）
 

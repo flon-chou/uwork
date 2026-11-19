@@ -5,6 +5,7 @@
  */
 
 import { ipcMain, safeStorage } from "electron";
+import { ensureDeviceRegistered } from "./device";
 import { KernelSupervisor } from "./kernel";
 import { dataRoot } from "./paths";
 
@@ -46,6 +47,18 @@ async function kernelJson(path: string, body?: unknown): Promise<{
   return { status: response.status, body: parsed };
 }
 
+/** 登录会话建立后注册设备身份（§7.14：主进程执行；失败仅记录，不阻断登录）。 */
+async function registerDeviceQuietly(body: Record<string, unknown>): Promise<void> {
+  const accountId = body.account_id;
+  const accessToken = body.access_token;
+  if (typeof accountId !== "string" || typeof accessToken !== "string") return;
+  try {
+    await ensureDeviceRegistered(supervisor, accountId, accessToken);
+  } catch (error) {
+    console.warn("[device] 设备身份注册未完成（下次登录重试）：", error);
+  }
+}
+
 function rememberSession(body: Record<string, unknown>): void {
   const accountId = body.account_id;
   const refresh = body.refresh_token;
@@ -71,13 +84,19 @@ export function registerAuthIpc(): void {
 
   ipcMain.handle("auth:register", async (_e, payload: Record<string, string>) => {
     const result = await kernelJson("/v1/auth/register/email", payload);
-    if (result.status === 200) rememberSession(result.body);
+    if (result.status === 200) {
+      rememberSession(result.body);
+      void registerDeviceQuietly(result.body);
+    }
     return result;
   });
 
   ipcMain.handle("auth:login", async (_e, payload: Record<string, string>) => {
     const result = await kernelJson("/v1/auth/login/email", payload);
-    if (result.status === 200) rememberSession(result.body);
+    if (result.status === 200) {
+      rememberSession(result.body);
+      void registerDeviceQuietly(result.body);
+    }
     return result;
   });
 

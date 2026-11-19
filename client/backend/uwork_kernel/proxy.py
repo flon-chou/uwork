@@ -36,7 +36,8 @@ def build_proxy_router(
         "/v1/public/{path:path}",
         methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     )
-    async def proxy(request: Request, path: str) -> Response:
+    @router.api_route("/v1/devices", methods=["POST"])
+    async def proxy(request: Request, path: str = "") -> Response:
         upstream_path = "/api/v1" + request.url.path[len("/v1"):]
         body = await request.body()
         headers = {

@@ -16,6 +16,7 @@ public final class Tokens {
     public static final Duration ACCESS_TTL = Duration.ofMinutes(15);
     public static final String AUDIENCE = "uwork.api";
     public static final String CLAIM_POLICY_VERSION = "pv";
+    public static final String CLAIM_SESSION_ID = "sid"; // P-4：调用记录 auth_session_id 非空与逐调用会话复查
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -27,7 +28,7 @@ public final class Tokens {
         this.clock = clock;
     }
 
-    public String issueAccess(String accountId, int policyVersion) {
+    public String issueAccess(String accountId, int policyVersion, String sessionId) {
         Instant now = clock.now();
         return Jwts.builder()
                 .subject(accountId)
@@ -35,6 +36,7 @@ public final class Tokens {
                 .add(AUDIENCE)
                 .and()
                 .claim(CLAIM_POLICY_VERSION, policyVersion)
+                .claim(CLAIM_SESSION_ID, sessionId)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(ACCESS_TTL)))
                 .signWith(key, Jwts.SIG.HS256)

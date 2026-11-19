@@ -24,10 +24,11 @@ class TokensTest {
     @Test
     void accessRoundTripCarriesClaims() {
         Tokens tokens = tokensAt(Instant.parse("2026-11-19T00:00:00Z"));
-        String jwt = tokens.issueAccess("qz4m2xk7ab3c", 7);
+        String jwt = tokens.issueAccess("qz4m2xk7ab3c", 7, "ses000000001");
         Claims claims = tokens.parse(jwt);
         assertEquals("qz4m2xk7ab3c", claims.getSubject());
         assertEquals(7, claims.get(Tokens.CLAIM_POLICY_VERSION, Integer.class));
+        assertEquals("ses000000001", claims.get(Tokens.CLAIM_SESSION_ID, String.class));
         assertEquals(Tokens.AUDIENCE, claims.getAudience().toArray()[0]);
     }
 
@@ -36,14 +37,14 @@ class TokensTest {
         Tokens issued = tokensAt(Instant.parse("2026-11-19T00:00:00Z"));
         Tokens later = tokensAt(
                 Instant.parse("2026-11-19T00:00:00Z").plus(Tokens.ACCESS_TTL).plusSeconds(1));
-        String jwt = issued.issueAccess("qz4m2xk7ab3c", 1);
+        String jwt = issued.issueAccess("qz4m2xk7ab3c", 1, "ses000000001");
         assertThrows(ExpiredJwtException.class, () -> later.parse(jwt));
     }
 
     @Test
     void accessExpiresInFifteenMinutes() {
         Tokens tokens = tokensAt(Instant.parse("2026-11-19T00:00:00Z"));
-        Claims claims = tokens.parse(tokens.issueAccess("qz4m2xk7ab3c", 1));
+        Claims claims = tokens.parse(tokens.issueAccess("qz4m2xk7ab3c", 1, "ses000000002"));
         Duration ttl = Duration.between(
                 claims.getIssuedAt().toInstant(), claims.getExpiration().toInstant());
         assertEquals(Duration.ofMinutes(15), ttl);

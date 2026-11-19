@@ -5,7 +5,7 @@ import com.uwork.server.api.ApiException;
 import com.uwork.server.auth.AccountRepository.AccountRow;
 import com.uwork.server.auth.dto.AuthSessionResponse;
 import com.uwork.server.audit.AuditService;
-import com.uwork.server.mail.DevLogMailSender;
+import com.uwork.server.mail.MailConfigService;
 import com.uwork.server.mail.MailMessage;
 import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.shared.PasswordHasher;
@@ -25,7 +25,7 @@ public class LoginService {
     private final SessionService sessions;
     private final AuditService audit;
     private final LoginRateLimiter rateLimiter;
-    private final DevLogMailSender mailSender;
+    private final MailConfigService mailSender;
     private final ClockHolder clock;
 
     public LoginService(
@@ -33,7 +33,7 @@ public class LoginService {
             SessionService sessions,
             AuditService audit,
             LoginRateLimiter rateLimiter,
-            DevLogMailSender mailSender,
+            MailConfigService mailSender,
             ClockHolder clock) {
         this.accounts = accounts;
         this.sessions = sessions;

@@ -234,9 +234,9 @@
 **Interfaces:**
 - Produces: `PUT /api/v1/admin/email-config`（provider_type/connection/credential〔信封加密落库，**响应永不回显明文**〕/from_domain/from_display）；`POST .../test`（目标邮箱实际发送一封测试邮件并回显结果——dev 经 DevLogMailSender 收件断言）；配置变更对后续邮件立即生效（变更后新邮件按新配置发送；在途重试按旧配置——IT 以两次配置间投递断言）；投递失败显式 `EMAIL_SEND_FAILED`（§7.13 已登记）＋运营侧失败审计；凭证不出现在日志与导出（审计行 metadata 白名单断言）。
 
-- [ ] **Step 1: 写失败 IT**——保存配置后凭证字段任何响应无明文（红负例：响应全文不含凭证串）；测试发送实际投递且结果回显；变更配置后新邮件走新配置（dev 投递器观测 from/连接参数变化）；失败注入→`EMAIL_SEND_FAILED`＋审计；全部写操作审计含操作人
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（含 console 组件测试：摘要/凭证不回显/测试发送回显）
-- [ ] **Step 3: 提交** `feat(server,console): 邮件配置管理面（配置表化/信封加密/测试发送）`
+- [x] **Step 1: 写失败 IT**——保存配置后凭证字段任何响应无明文（红负例：响应全文不含凭证串）；测试发送实际投递且结果回显；变更配置后新邮件走新配置（dev 投递器观测 from/连接参数变化）；失败注入→`EMAIL_SEND_FAILED`＋审计；全部写操作审计含操作人
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（含 console 组件测试：摘要/凭证不回显/测试发送回显）
+- [x] **Step 3: 提交** `feat(server,console): 邮件配置管理面（配置表化/信封加密/测试发送）`
 
 ### Task 12: 旧智能体定义转换导入（US-PLT-13）
 

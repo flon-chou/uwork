@@ -13,6 +13,7 @@ import TimeBandsPage from './pages/model/TimeBandsPage';
 import PlansPage from './pages/plan/PlansPage';
 import TrialPlanPage from './pages/plan/TrialPlanPage';
 import AuthConfigPage from './pages/authconfig/AuthConfigPage';
+import EmailConfigPage from './pages/platform/EmailConfigPage';
 
 export default function App() {
   return (
@@ -32,7 +33,7 @@ export default function App() {
           path="/accounts"
           element={<PlaceholderPage title="运营账号管理" note="US-PLT-18（P1），阶段 3 不实施。" />}
         />
-        <Route path="/platform/email" element={<PlaceholderPage title="邮件服务配置" />} />
+        <Route path="/platform/email" element={<EmailConfigPage />} />
         <Route
           path="/orgs"
           element={<PlaceholderPage title="组织视图" note="组织域阶段 4 落地（US-ENT）。" />}

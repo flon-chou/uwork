@@ -5,7 +5,7 @@ import cn.hutool.json.JSONUtil;
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
 import com.uwork.server.auth.RegistrationTicketRepository.TicketRow;
-import com.uwork.server.mail.DevLogMailSender;
+import com.uwork.server.mail.MailConfigService;
 import com.uwork.server.mail.MailMessage;
 import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.shared.ShortId;
@@ -31,11 +31,11 @@ public class VerificationCodeService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final RegistrationTicketRepository tickets;
-    private final DevLogMailSender mailSender;
+    private final MailConfigService mailSender;
     private final ClockHolder clock;
 
     public VerificationCodeService(
-            RegistrationTicketRepository tickets, DevLogMailSender mailSender, ClockHolder clock) {
+            RegistrationTicketRepository tickets, MailConfigService mailSender, ClockHolder clock) {
         this.tickets = tickets;
         this.mailSender = mailSender;
         this.clock = clock;

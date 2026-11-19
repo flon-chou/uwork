@@ -174,9 +174,9 @@
 **Interfaces:**
 - Produces: `ChannelRouter.route(modelId)`（优先级→权重→启用状态，同模型多渠道候选序）；`ErrorClassifier.classify(httpStatus, error) -> RETRYABLE/SWITCHABLE/PASS_THROUGH`；重试语义（PoC-5）：渠道级错误分类重试、按权重切换，**每次实际尝试独立 `retry_seq`**、切换前重新检查轮次/余额/额度（复检守卫）、已停止不得重试、失败尝试 `is_billable=false`、重复用量不重复计费、错误显式透传。六供应商 `param_mapping` 种子数据行（百炼/DeepSeek/智谱/Kimi/MiniMax/OpenAI——Q-4 裁定六家全清单，按 §9.9 映射表数据化；MiniMax 行缺权威映射，随 Q-8 裁定后落）。
 
-- [ ] **Step 1: 写失败 IT**——主渠道注入 5xx/超时→按权重切换成功；切换前守卫复检（耗尽后不切换直接拒）；每次尝试独立 retry_seq 且失败尝试不计费；全部候选穷尽→`GATEWAY_CHANNEL_UNAVAILABLE` 显式错误
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=FailoverIT`）
-- [ ] **Step 3: 提交** `feat(server): 网关渠道路由/错误分类重试与故障转移`
+- [x] **Step 1: 写失败 IT**——主渠道注入 5xx/超时→按权重切换成功；切换前守卫复检（耗尽后不切换直接拒）；每次尝试独立 retry_seq 且失败尝试不计费；全部候选穷尽→`GATEWAY_CHANNEL_UNAVAILABLE` 显式错误
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=FailoverIT`）
+- [x] **Step 3: 提交** `feat(server): 网关渠道路由/错误分类重试与故障转移`
 
 ### Task 10: 计量与记账闭环＋对账（HAZARD-22 防线）
 

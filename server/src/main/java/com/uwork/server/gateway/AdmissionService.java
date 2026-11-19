@@ -6,7 +6,6 @@ import com.uwork.server.api.ApiException;
 import com.uwork.server.billing.GuardService;
 import com.uwork.server.billing.SettleBatchRepository;
 import com.uwork.server.billing.SettleBatchRepository.BatchRow;
-import com.uwork.server.gateway.ChannelJson.CatalogEntry;
 import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.shared.ShortId;
 import java.sql.Timestamp;
@@ -34,11 +33,18 @@ public class AdmissionService {
             ChannelRepository.ChannelRow channel,
             String upstreamModelId,
             String apiKey,
-            boolean replayed) {}
+            boolean replayed,
+            String modelId,
+            String ownerType,
+            String ownerId,
+            String quotaPeriod,
+            String requestDigest,
+            String pricingSnapshot) {}
 
     private final GatewayTokenRepository tokens;
     private final DeviceRepository devices;
     private final ChannelAdminService channelAdmin;
+    private final ChannelRouter router;
     private final SettleBatchRepository batches;
     private final GuardService guard;
     private final JdbcTemplate jdbc;
@@ -49,6 +55,7 @@ public class AdmissionService {
             GatewayTokenRepository tokens,
             DeviceRepository devices,
             ChannelAdminService channelAdmin,
+            ChannelRouter router,
             SettleBatchRepository batches,
             GuardService guard,
             JdbcTemplate jdbc,
@@ -57,6 +64,7 @@ public class AdmissionService {
         this.tokens = tokens;
         this.devices = devices;
         this.channelAdmin = channelAdmin;
+        this.router = router;
         this.batches = batches;
         this.guard = guard;
         this.jdbc = jdbc;
@@ -115,9 +123,11 @@ public class AdmissionService {
                     "登录会话已失效（网关拒绝无设备绑定的会话）");
         }
 
-        // 3. 严格模型身份（P-3）：model 必须精确命中平台统一目录（渠道 model_catalog 承载）
-        ChannelRepository.ChannelRow channel = resolveChannel(model);
-        String upstreamModelId = catalogEntryOf(channel, model).upstreamModelId();
+        // 3. 严格模型身份（P-3）＋路由候选序（ChannelRouter：优先级→权重→启用状态）
+        java.util.List<ChannelRouter.Candidate> candidates = router.route(model);
+        ChannelRouter.Candidate first = candidates.get(0);
+        ChannelRepository.ChannelRow channel = first.channel();
+        String upstreamModelId = first.upstreamModelId();
 
         // 4. request_id 幂等（§5.5.2-2：摘要/归属一致回读在途，不重发上游）
         List<Map<String, Object>> existing = jdbc.queryForList(
@@ -143,7 +153,13 @@ public class AdmissionService {
                     channel,
                     upstreamModelId,
                     channelAdmin.decryptKey(channel),
-                    true);
+                    true,
+                    model,
+                    batch.ownerType(),
+                    batch.ownerId(),
+                    batch.quotaPeriod(),
+                    digest,
+                    batch.pricingSnapshot());
         }
 
         // 5. 统一守卫（不通过抛拒绝码）
@@ -181,26 +197,65 @@ public class AdmissionService {
                 channel,
                 upstreamModelId,
                 channelAdmin.decryptKey(channel),
-                false);
+                false,
+                model,
+                batch.ownerType(),
+                batch.ownerId(),
+                batch.quotaPeriod(),
+                digest,
+                batch.pricingSnapshot());
     }
 
-    /** 严格模型身份解析：命中平台目录的启用渠道（优先级降序；Task 9 ChannelRouter 接管权重路由）。 */
-    private ChannelRepository.ChannelRow resolveChannel(String modelId) {
-        for (ChannelRepository.ChannelRow channel : channelAdmin.listActive()) {
-            if (catalogEntryOf(channel, modelId) != null) {
-                return channel;
-            }
-        }
-        throw new ApiException(
-                ApiError.GATEWAY_MODEL_NOT_FOUND, HttpStatus.NOT_FOUND, "模型不在平台目录：" + modelId);
+    /** 渠道密钥解密透传（重试环切换候选用）。 */
+    public String decryptKey(ChannelRepository.ChannelRow channel) {
+        return channelAdmin.decryptKey(channel);
     }
 
-    private CatalogEntry catalogEntryOf(ChannelRepository.ChannelRow channel, String modelId) {
-        for (CatalogEntry entry : ChannelJson.readCatalog(channel.modelCatalogJson(), mapper)) {
-            if (entry.modelId().equals(modelId)) {
-                return entry;
-            }
-        }
-        return null;
+    /** 下一次实际尝试的 retry_seq（§6.7 PoC-5：每次实际尝试独立 retry_seq）。 */
+    public int nextRetrySeq(String requestId) {
+        Integer max = jdbc.queryForObject(
+                "SELECT MAX(retry_seq) FROM business_gateway_call_record WHERE request_id = ?",
+                Integer.class,
+                requestId);
+        return (max == null ? 0 : max) + 1;
+    }
+
+    /** 切换渠道后的新尝试落库（admitted 先于发送同型）。 */
+    public void recordSwitchAttempt(
+            Admission adm, ChannelRepository.ChannelRow channel, String upstreamModelId, int retrySeq) {
+        jdbc.update(
+                "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
+                        + " auth_session_id, owner_type, owner_id, quota_period, channel_id, model_id,"
+                        + " upstream_model_id, request_id, request_digest, retry_seq, status,"
+                        + " usage_precision, pricing_snapshot, is_billable)"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admitted', 'unknown', ?, 1)",
+                ShortId.next(),
+                adm.replyId(),
+                adm.accountId(),
+                adm.deviceId(),
+                adm.authSessionId(),
+                adm.ownerType(),
+                adm.ownerId(),
+                adm.quotaPeriod(),
+                channel.id(),
+                adm.modelId(),
+                upstreamModelId,
+                adm.requestId(),
+                adm.requestDigest(),
+                retrySeq,
+                adm.pricingSnapshot());
+    }
+
+    /** 失败尝试：is_billable=false（平台承担，不重复计费；§5.4.3「重试」行）。 */
+    public void markAttemptFailed(
+            String requestId, int retrySeq, String errorClass, Integer httpStatus) {
+        jdbc.update(
+                "UPDATE business_gateway_call_record SET status = 'failed', is_billable = 0,"
+                        + " error_class = ?, http_status = ?, finished_at = NOW(6)"
+                        + " WHERE request_id = ? AND retry_seq = ?",
+                errorClass,
+                httpStatus,
+                requestId,
+                retrySeq);
     }
 }

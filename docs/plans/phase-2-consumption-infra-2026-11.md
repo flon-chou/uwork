@@ -66,10 +66,10 @@
 - Consumes: 无（纯函数；价格与规则以 DTO 传入）。
 - Produces: `PricingCalculator.rawCredits(TokenUsage, DimensionPrices, List<NonTokenItem>, boolean cacheInPromptTokens) -> BigDecimal`（未取整应计，厂商口径归一在内部）；`cumulativeDue(List<BigDecimal> confirmedRaws, BigDecimal roundMinCharge) -> BigDecimal`（`ceil4(max(Σ, round_min_charge))` 累计口径）；`increment(prev, cur)`；`TimeBandMatcher.resolve(Instant t, String modelId, int rateVersion, List<TimeBandRule>) -> DimensionPrices`（跨零点环绕、weekdays、多条命中取生效区间最新且 multiplier 更小、无命中回落基础价）；`CreditMath.ceil4(BigDecimal)`。公式实现以软件设计 §5.4.2 为唯一真源，代码注释只引节号不复制公式。
 
-- [ ] **Step 1: 写失败单测**——§5.10 算例 1（缓存命中＋思考＋厂商归一）、算例 2（工具循环＋非 token 项合并批次）、算例 3（FIFO 分摊数值）、算例 4（跨零点两段各自匹配分价）逐值断言（数值以 §5.10 为准）；REQ-BILLING-02 最低费判据（两次 raw=0.10001、轮最低费 1 时第二次差额 0）；`ceil4` 边界
-- [ ] **Step 2: 跑红** `cd server && mvn -q test -Dtest='PricingCalculatorTest,TimeBandMatcherTest'`（Expected: FAIL——类不存在）
-- [ ] **Step 3: 实现 → 跑绿**；`make cloud-test` 保持全绿
-- [ ] **Step 4: 提交** `feat(server): 计价引擎纯函数（四维计价/分时匹配/最低费累计）`
+- [x] **Step 1: 写失败单测**——§5.10 算例 1（缓存命中＋思考＋厂商归一）、算例 2（工具循环＋非 token 项合并批次）、算例 3（FIFO 分摊数值）、算例 4（跨零点两段各自匹配分价）逐值断言（数值以 §5.10 为准）；REQ-BILLING-02 最低费判据（两次 raw=0.10001、轮最低费 1 时第二次差额 0）；`ceil4` 边界
+- [x] **Step 2: 跑红** `cd server && mvn -q test -Dtest='PricingCalculatorTest,TimeBandMatcherTest'`（Expected: FAIL——类不存在）
+- [x] **Step 3: 实现 → 跑绿**；`make cloud-test` 保持全绿
+- [x] **Step 4: 提交** `feat(server): 计价引擎纯函数（四维计价/分时匹配/最低费累计）`
 
 ### Task 2: 模型渠道与目录后端（US-PLT-05/06 后端半边）
 

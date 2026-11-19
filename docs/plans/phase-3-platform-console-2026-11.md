@@ -21,11 +21,12 @@
 | P-5 | 制品签名＝Ed25519 对制品 sha256 摘要的 detached 签名（JDK 内置；私钥经 env `UWORK_ARTIFACT_SIGNING_KEY` 注入，A 级留云端永不下发）；阶段 3 只在发布记录落签名，验签侧属阶段 5 安装器。备选 HMAC（弃：非对称签名端侧公钥验签才成立） | §4.9 A 级资产口径；US-PLT-02 发布记录含签名 |
 | P-6 | 安全扫描 MVP＝结构性校验：清单存在与 schema 校验、插件组件声明一致性、制品内符号链接拒绝（HAZARD-11 制品侧）、深路径与解压尺寸阈值；扫描结论如实登记「结构校验通过」，**不宣称内容级恶意代码扫描**（总纲风险条：本阶段先落登记与校验规则，安装器侧执行在阶段 5） | US-PLT-02 三分类报错；§3.3.1 verifying 阶段；§3.6 规则保留行；总纲阶段 3 风险与回退 |
 | P-7 | console 测试＝Vitest＋jsdom 组件级（密钥不回显渲染、常量项禁用、二次确认 diff、精算预览数值等关键交互）＋`pnpm typecheck`＋`pnpm build` 三门；不引入 Playwright——L7 验收门为后端链路 IT（Q-3 子集），浏览器走查按架构 §13.7 以验证报告分别呈现，不冒称自动化覆盖 | ADR-022（不设契约测试类别）；架构 §13.4/§13.7；总纲 §2 测试约束 |
-| P-8 | 阶段 2 既有 admin IT（ChannelAdminIT/OverlayAdminIT/PriceAdminIT/TimeBandAdminIT 及经 admin 发布驱动的 L5CloudIT/BillingAcceptanceIT/TimeBandAdminIT 关联面）随 T1 鉴权收口统一播种 operator 账号＋Bearer 头——纯回归改造，`ItAccounts` 增 operator 助手 | 现状实测：上述 IT 无凭证直调 admin 端点；P-2 收口的必然影响面 |
+| P-8 | 阶段 2 既有 admin IT 无凭证直调者全量（审核轮逐文件重核）：ChannelAdminIT/OverlayAdminIT/PriceAdminIT/TimeBandAdminIT/FailoverIT/GatewayProxyIT/MeteringIT/BillingAcceptanceIT（后三者以 `POST /api/v1/admin/channels` 播种渠道；BillingAcceptanceIT 兼用 channels PATCH 与 time-bands POST）随 T1 鉴权收口统一播种 operator 账号＋Bearer 头——纯回归改造，`ItAccounts` 增 operator 助手；L5CloudIT 直插 JDBC 播种、不经 admin HTTP，无需改造（原列其为「经 admin 发布驱动」系误记） | 审核轮 grep `/api/v1/admin` 于 it/ 全量核实；P-2 收口的必然影响面 |
 | P-9 | 体验套餐发放＝注册主事务内同事务创建 `source='trial'` 批次＋active 订阅（发放幂等键 `trial:account_id` 兜底，§5.5.1 已登记）；DECISION-29 初始值（1000 积分/30 天/全部公开模型）以**种子套餐版本行**承载，代码不写死数值；发放对象=账号不区分注册方式 | §5.3 体验套餐段；§5.5.1 试用 grant 幂等键；总纲阶段 3 条目 5；阶段 1 计划 P-7 预留位 |
 | P-10 | 登录配置「强制下线受影响会话」可选开关＝对受影响账号 `policy_version+1`（复用 §7.5 会话失效机制，写审计）；默认不强制（会话保留至自然过期） | §7.2.4 已登录会话行；§7.5 policy_version 口径 |
 | P-11 | 制品下架/回滚语义：下架＝`business_capability.status→retired`（版本行与制品文件不动）；回滚＝最新 published 版本行置 retired＋指定上一 published 版本行复置 published（纯状态机操作不改内容，写审计）；再发布新版本=正常新版本行 | US-PLT-03 GWT（不删除制品/回滚上一已发布版本）；§2.6.1 版本行状态枚举 |
 | P-12 | console↔server 联调＝dev 用 Vite proxy 把 `/api` 代理到 server:8080 同源；生产内网反代同源部署——不新增 CORS 面 | 架构 §3 部署与网络边界（console 内网）；最小攻击面 |
+| P-13 | 对账自动运行装配＝Spring `@EnableScheduling`＋每日恒等/每小时 usage `@Scheduled` 固定 cron（审核轮实测：阶段 2 只交付方法级——server 全 main 源无任何 `@Scheduled`/`@EnableScheduling`，环境事实原「对账已运行」为误记；本阶段在 T15 补装）。IT 仍直调方法（MeteringIT 形制，不依赖调度触发免竞态），装配以调度注册存在性断言 | US-PLT-16「三口径对账自动运行并在差异时告警」故事正文；阶段 2 报告对账=方法级＋IT 驱动（无调度宣称） |
 
 ## 待裁定登记表（不由实施者暗定；批准后随执行前置回写登记）
 
@@ -42,6 +43,8 @@
 | Q-9 | **US-PLT-14「runbook 与帮助文档」载体未登记**：建议阶段 3 交付＝IT 不存在性负例（T14）＋运营 runbook 落 `docs/runbooks/dual-product-line.md`（新目录，docs/README.md 导航登记）；帮助文档侧对外文案口径文本在本计划锁定，载体随阶段 5 客户端帮助中心落地 | docs/runbooks/ 新目录 | T14 实施前 |
 | Q-10 | **总纲验收门「平台运营权限负例（不可读会话正文、不可跨组织）」载体口径**：建议落为①非 operator 调 `/api/v1/admin/**` 一律 403（全端点采样断言）；②console 不提供组织管理员能力（成员/额度/策略管理属阶段 4 企业端载体），运营侧组织相关查询（迁入看板/审计）按 organization_id 作用域过滤、无未过滤跨组织成员数据面；③审计/对账/报表响应字段白名单断言——不含会话正文、提示词、文件正文与人设（元数据级上限） | 三点负例清单 | T16 实施前 |
 | Q-11 | **EXPERT_NOT_PURCHASEABLE 判定源未登记**：§4.9 已登记错误码，但无专家↔套餐/策略关联数据模型（专家自由定价为 P2 演进位）。建议 MVP＝已发布专家对登录账号均可用（无套餐门控面），该码保留契约位不在阶段 3 实现判定，US-PLT-04 对应 GWT 以「未发布→EXPERT_NOT_FOUND」负例替代验证；后续引入门控时再落判定源 | 发布即可用＋契约位 | T5 实施前 |
+| Q-12 | **US-PLT-16 每月口径 GWT 无阶段落点**（审核轮新增）：月对账判据（订单收入、用户积分实扣、上游成本与平台承担尾差分列核算毛利）依赖订单/支付面（阶段 4/5）与上游账单（运营对账事项），本计划 16 任务无一承载且未显式划出，而验收门＝「16 条 GWT 逐条过」（总纲阶段 3 行）——两者冲突。建议＝阶段 3 验收按「US-PLT-16 除每月口径外 GWT 全过＋每月口径显式登记随阶段 4 支付与订单面闭合后补验」执行并回写总纲验收门注记；备选＝阶段 3 先落月度报表数据半边（仅用户实扣/平台承担/上游成本三列——无订单侧仍不完整，不推荐） | 除每月口径外全过＋登记延后 | T16 实施前（验收门解释） |
+| Q-13 | **`pricing.announce_lead_days`「管理端可改」载体未登记**（审核轮新增；Q-8 回写 §5.7 承接 US-PLT-07 GWT「管理端可配」原文）：Q-1 裁定清单无 pricing 公告配置写入端点；既有先例 `pricing.base_model_id`＝Spring `@Value` 部署级属性（PricingController 实测注入），非管理端可改——配置键已登记但改值入口无载体。建议＝新增 `GET/PUT /api/v1/admin/pricing-config` 登记 §5.7（错误码与字段随实现登记）并随 T7 实现；备选＝降为部署级配置键并同步修 §5.7「管理端可改」措辞（注意：US-PLT-07 GWT 原文为「管理端可配」，降级动判据语义须用户明示） | 新增 admin pricing-config 端点 | T7 实施前 |
 
 ## 裁定记录（2026-11-20；用户已逐项拍板，回写真源）
 
@@ -57,7 +60,7 @@
 - Q-10：确认三点负例清单口径（非 operator 403 全端点采样；console 无组织管理员能力、组织查询按 organization_id 作用域；审计/对账/报表字段白名单无正文）。
 - Q-11：确认 MVP 发布即可用＋`EXPERT_NOT_PURCHASEABLE` 保留契约位（§4.9 注记；US-PLT-04 以「未发布→EXPERT_NOT_FOUND」负例替代验证）。
 
-**执行前置：已完成（2026-11-20）**——Q-1~Q-11 全部经用户拍板并回写真源（各项结论见上「裁定记录」）；按任务序开工；T13 另受阶段 4 组织域就绪约束（Q-7）。
+**执行前置：Q-1~Q-11 已完成（2026-11-20）**——全部经用户拍板并回写真源（各项结论见上「裁定记录」）。**审核轮（2026-11-20）新增待裁定 Q-12/Q-13**：分别卡 T16 验收门解释与 T7 公告配置载体，实施前须回拍；另按 P-13 在 T15 补装对账调度（修正环境事实原「已就绪/已运行」误记）。T13 另受阶段 4 组织域就绪约束（Q-7）。按任务序开工。
 
 ## 环境事实（2026-11-20 实测）
 
@@ -65,9 +68,9 @@
 - server 九目录（api/audit/auth/billing/config/gateway/mail/pricing/shared，部分含 dto 子包）；IT 基类 `ItBase`/`ItDatabase` 每测试类重建库；`ItAccounts.registerAndLogin` 提供登录态 access；surefire IT 形制 `-Dtest=… -Dgroups=it -Dsurefire.exclude.it=`（Makefile 注记：必须带 -Dtest=）。
 - admin 端点现状（gateway/AdminControllers＋pricing 包）：channels GET/POST/PATCH＋`{id}/probe`、model-prices/time-bands/provider-prices/billing-items POST、model-overlays PUT——**全部无鉴权**（P-9 注释自述 dev 态，实测无 profile 强制代码）；`GET /api/v1/models`、`GET /api/v1/pricing`、`GET /api/v1/public/auth-config`（只读合成，无管理写入端点）就绪。
 - `AuditService.insert` 硬编码 actor_type='account'（operator 写入需扩展）；`system_audit_event` DDL 已含 actor_type 四值枚举、subject 列与端侧链列（batch_id/chain_index/entry_hash/prev_hash）。
-- `ReconcileJob.reactivateSubject(ownerType, ownerId)` service 方法级就绪（无 HTTP 端点，注释明示管理面随阶段 3）；每日恒等/每小时 usage 对账已运行。
+- `ReconcileJob` 三方法（`dailyIdentity`/`hourlyUsage`/`reactivateSubject`）service 方法级就绪（MeteringIT 直调驱动验证；无 HTTP 端点，注释明示管理面随阶段 3）；**全 main 源无任何 `@Scheduled`/`@EnableScheduling`**（审核轮实测）——「自动运行」随 T15 按 P-13 补装。
 - cloud_schema.sql 44 表在位（套餐三表、能力两表、专家两表、组织邀请表等 DDL 齐全）；**无邮件配置表**（阶段 1 邮件管道以 Spring properties 实现——Q-5）。
-- 既有 IT 无凭证直调 admin 端点（ChannelAdminIT/OverlayAdminIT/PriceAdminIT/TimeBandAdminIT；L5CloudIT/BillingAcceptanceIT 经 admin 发布驱动）——T1 收口须按 P-8 回归改造。
+- 既有 IT 无凭证直调 admin 端点者全量＝ChannelAdminIT/OverlayAdminIT/PriceAdminIT/TimeBandAdminIT/FailoverIT/GatewayProxyIT/MeteringIT/BillingAcceptanceIT（后三者经 `POST /api/v1/admin/channels` 播种渠道；审核轮逐文件核实）——T1 收口须按 P-8 回归改造；L5CloudIT 直插 JDBC 播种、不经 admin HTTP，无需改造。
 - 护栏现状：`scripts/guardrails/terms.py` SCAN_ROOTS 与 `dep-direction.py` 扫描面**均已含 console/**（实测脚本），但两脚本 rglob 均不排除 node_modules/dist——console 落 pnpm install 后扫描将遍历第三方文件（terms.py 扫 .js/.mjs/.json），T2 必须接线排除并红验。
 - Docker dev-mysql 就绪（13306→3306）；仓外旧管理端 `~/Code/GitCode/lthink/agentcore/agentcore-ui/apps/admin`（React19＋Vite6＋antd 6.4.5＋TanStack Query＋zustand＋vitest，npm workspace monorepo）可只读参考。
 - 内核产品层台账 442 行（阶段 2 报告登记值）；本阶段不动 client/backend 产品层。
@@ -79,7 +82,7 @@
 **Files:**
 - Create: `server/src/main/java/com/uwork/server/admin/AdminAuthInterceptor.java`（platform_role 校验拦截器，P-2）、`admin/AdminAuditWriter.java`（operator 审计写入助手，P-3）、`audit/AuditQueryService.java`、`audit/AuditQueryController.java`（`GET /api/v1/admin/audit-events`）、`audit/AuditIngestionController.java`＋`audit/AuditChainValidator.java`（端侧哈希链上送接收，断链批次拒绝并告警）、`scripts/dev/operator.sh`（dev 播种：指定账号提为 operator 并写 actor_type='system' 审计，形制对齐 scripts/dev/mysql.sh）
 - Modify: `server/src/main/java/com/uwork/server/audit/AuditService.java`（增 operator/system 写入重载：actor_type/subject_type/subject_id/before/after）；`server/src/main/java/com/uwork/server/UworkServerApplication.java` 或 `config/`（拦截器注册，仅 `/api/v1/admin/**`）；`server/src/test/java/com/uwork/server/it/ItAccounts.java`（增 `registerOperator(...)` 助手：注册后直接改 platform_role 并重新登录）
-- Test: `server/src/test/java/com/uwork/server/it/AdminGuardIT.java`、`AuditIngestionIT.java`；按 P-8 修改既有 ChannelAdminIT/OverlayAdminIT/PriceAdminIT/TimeBandAdminIT/L5CloudIT/BillingAcceptanceIT（播种 operator＋Bearer 头）
+- Test: `server/src/test/java/com/uwork/server/it/AdminGuardIT.java`、`AuditIngestionIT.java`；按 P-8 修改既有 ChannelAdminIT/OverlayAdminIT/PriceAdminIT/TimeBandAdminIT/FailoverIT/GatewayProxyIT/MeteringIT/BillingAcceptanceIT（播种 operator＋Bearer 头；L5CloudIT 直插 JDBC 无需改）
 
 **Interfaces:**
 - Consumes: `SessionAuth.resolve(header) -> SessionPrincipal`（阶段 2）；`AccountRepository`（platform_role 读取）；`AuditService`（阶段 1）。
@@ -162,14 +165,15 @@
 - [ ] **Step 2: 跑红 → 实现 → 跑绿**
 - [ ] **Step 3: 提交** `feat(console): 专家定义管理页（分页签编辑器/版本 diff/发布流）`
 
-### Task 7: console 模型配置面四页（US-PLT-05/06/07/08 界面收口）
+### Task 7: console 模型配置面四页（US-PLT-05/06/07/08 界面收口＋Q-8 公告数据半边）
 
 **Files:**
 - Create: `console/src/pages/model/ChannelsPage.tsx`（渠道 CRUD＋探活按钮＋param_mapping/model_catalog JSON 编辑；密钥字段仅「已配置＋更新时间」——SecretConfiguredTag）、`console/src/pages/model/OverlayPage.tsx`（模型列表：官方卡字段〔context_size/是否支持思考/强制思考——取自渠道 model_catalog 与 §9.2 能力卡口径〕与平台覆盖值并列；四类覆盖表单）、`console/src/pages/model/PricesPage.tsx`（四维单价＋最低计费＋生效区间＋物化倍率预览＋基准模型行标注＋**本地精算预览**——按 §5.2.3 精算器口径前端计算典型会话成本，§5.10 算例数值为测试基准）、`console/src/pages/model/TimeBandsPage.tsx`（时段带编辑器：跨零点可视化、星期范围、multiplier/absolute 二选一模式校验、重叠发布错误呈现、典型轮成本对比预览）
-- Test: `console/src/pages/model/__tests__/*.test.tsx`
+- Modify: `server/src/main/java/com/uwork/server/pricing/PricingController.java`（响应增 `upcoming`——未来生效版本（生效时间＋新旧四维价对照）＋提前天数读 `pricing.announce_lead_days` 默认 7 天，管理端改值载体随 Q-13 裁定——审核轮补：Q-8 裁定后该字段原无实现任务载体，本任务为数据半边承载）
+- Test: `console/src/pages/model/__tests__/*.test.tsx`；`server/src/test/java/com/uwork/server/it/PricingPublicIT.java`（增 upcoming 断言：存在未来生效版本时返回对照、无未来版本时不出现该字段）
 
 **Interfaces:**
-- Consumes: 阶段 2 已实现接口（§6.9 登记）：channels CRUD/probe、model-overlays PUT、model-prices/provider-prices/billing-items POST、`GET /api/v1/models`、`GET /api/v1/pricing`——**直连不平行实现**；Q-8 裁定后增 upcoming 公告配置项。
+- Consumes: 阶段 2 已实现接口（§6.9/§5.7 登记——`GET /api/v1/pricing` 登记于 §5.7）：channels CRUD/probe、model-overlays PUT、model-prices/provider-prices/billing-items POST、`GET /api/v1/models`、`GET /api/v1/pricing`——**直连不平行实现**；Q-8 已裁定：upcoming 公告数据半边由本任务实现（server 增量见 Files），公告配置面随 Q-13。
 - Produces: 模型配置面页组（路由 `/model/*`）；生效预览为前端本地精算（阶段 2 裁定：无独立后端端点、不落审计）。
 
 - [ ] **Step 1: 组件级失败测试**——密钥不回显（任何渲染路径无明文断言——US-PLT-05 红线）；探活结果与最近时间展示（不发用户流量文案）；覆盖表单四类字段与冲突合并口径提示（能力以官方卡为准、商业以云端为准）；分时编辑器跨零点区间渲染与二选一校验；重叠发布 409 错误呈现（服务端拦截为准，界面只呈现）；精算预览数值＝§5.10 算例同值断言（公式以软件设计为真源实现，注释只引节号）
@@ -179,8 +183,8 @@
 ### Task 8: 套餐与体验套餐后端（US-PLT-09/10；GET /api/v1/public/plans；注册发放挂点）
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/plan/PlanAdminService.java`、`PlanRepository.java`、`PlanAdminController.java`（Q-1）、`plan/PublicPlansController.java`（`GET /api/v1/public/plans`——§5.9 已登记）、`plan/TrialGrantService.java`（发放＋水位查询）；`server/src/main/resources/db/` 体验套餐种子版本行（DECISION-29 初始值，随初始化脚本装载——P-9）
-- Modify: `server/src/main/java/com/uwork/server/auth/RegistrationService.java`（注册主事务挂点：发放体验套餐——阶段 1 P-7 预留位落地）
+- Create: `server/src/main/java/com/uwork/server/plan/PlanAdminService.java`、`PlanRepository.java`、`PlanAdminController.java`（Q-1）、`plan/PublicPlansController.java`（`GET /api/v1/public/plans`——§5.9 已登记）、`plan/TrialGrantService.java`（发放＋水位查询）
+- Modify: `server/src/main/java/com/uwork/server/auth/RegistrationService.java`（注册主事务挂点：发放体验套餐——阶段 1 P-7 预留位落地）；`server/src/main/resources/db/cloud_schema.sql`（尾部追加体验套餐种子版本行 INSERT——DECISION-29 初始值；该文件是唯一初始化装载点（ItDatabase 与 `scripts/dev/mysql.sh` 均整读），P-9；schema 段不动，初始值本身已登记 §5.3 体验套餐段）
 - Test: `server/src/test/java/com/uwork/server/it/PlanAdminIT.java`、`PublicPlansIT.java`、`TrialGrantIT.java`
 
 **Interfaces:**
@@ -212,7 +216,7 @@
 - Test: `server/src/test/java/com/uwork/server/it/AuthConfigAdminIT.java`；`console/src/pages/authconfig/__tests__/AuthConfigPage.test.tsx`
 
 **Interfaces:**
-- Produces: `GET/PUT /api/v1/admin/auth-config`（九项全量——§7.2.1 唯一登记处为键名真源；邮箱密码登录与邮箱注册两项服务端常量置关即拒）；`GET /api/v1/admin/auth-config/impact-preview`（按待发布配置计算受影响存量账号数——如「仅用微信登录且未设密码的账号 N 个」：按 identity 表 provider 覆盖与 password_hash 空统计，直插身份数据驱动 IT）；PUT 可选 `force_logout_affected=true`（受影响账号 policy_version+1——旧 access 下次请求 401，P-10）。生效路径复用既有公开接口（≤60s 缓存过期——IT 以改 version 后轮询 auth-config 断言）。
+- Produces: `GET/PUT /api/v1/admin/auth-config`（九项全量——§7.2.1 唯一登记处为键名真源；邮箱密码登录与邮箱注册两项服务端常量置关即拒）；`GET /api/v1/admin/auth-config/impact-preview`（按待发布配置计算受影响存量账号数——如「仅用微信登录且未设密码的账号 N 个」：按 identity 表 provider 覆盖与 password_hash 空统计，直插身份数据驱动 IT）；PUT 可选 `force_logout_affected=true`（受影响账号 policy_version+1——旧 access 下次请求 401，P-10）。生效路径复用既有公开接口（≤60s 缓存过期——IT 以改 version 后轮询 auth-config 断言）。服务端逐端点强制负例注记（审核轮补）：可关闭的登录方式（手机号/微信）均为 P1 通道、阶段 3 无对应端点，`AUTH_METHOD_DISABLED` 强制在阶段 3 结构性不可测——本阶段对应负例＝注册侧 `REGISTRATION_CLOSED` 服务端强制（阶段 1 RegistrationIT 在案）＋常量项置关拒绝；被关闭登录方式对应端点的 `AUTH_METHOD_DISABLED` 强制随 P1 通道（手机号/微信）落地补验。
 
 - [ ] **Step 1: 写失败 IT**——九项写入后 `GET /api/v1/public/auth-config` 反映新值（≤60s 轮询断言）且 ETag 变化；常量两项置关 400 拒绝（红验）＋审计行（denied）；影响预览计数正确（直插 wechat-only 无密码身仧行）；强制下线后受影响账号旧 access 401、未勾选时会话保留；每次写审计含操作人与前后值
 - [ ] **Step 2: 跑红 → 实现 → 跑绿**（server IT＋console 组件测试：常量项开关禁用态、影响预览展示、二次确认 diff）
@@ -221,8 +225,8 @@
 ### Task 11: 邮件配置管理面（US-PLT-19 收口）
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/mail/MailConfigRepository.java`（system_email_config——Q-5 裁定后随 DDL 登记建表）、`mail/MailConfigService.java`（读配置行驱动发送；凭证信封加密——复用 ChannelKeyCipher 形制）、`mail/MailConfigAdminController.java`（`PUT /api/v1/admin/email-config`＋`POST /api/v1/admin/email-config/test`——§7.13 已登记，二次确认+审计）；`console/src/pages/platform/EmailConfigPage.tsx`（配置摘要：服务商/发件域名/最近变更操作人；凭证仅「已配置＋更新时间」；测试发送目标邮箱与结果即时回显）
-- Modify: `server/src/main/resources/db/cloud_schema.sql`（Q-5 裁定后增表——DDL 唯一真源先改设计再改脚本）；`mail/SmtpMailSender.java`（由 Spring properties 固定装配改为经 MailConfigService 读配置行动态装配；未配置时回落 DevLogMailSender——dev 兜底）
+- Create: `server/src/main/java/com/uwork/server/mail/MailConfigRepository.java`（`system_email_config` 访问层——表已随执行前置登记 §2.7.1 并同步 cloud_schema.sql（45 表），CloudSchemaIT 实跑通过，本任务只建访问层不动 DDL）、`mail/MailConfigService.java`（读配置行驱动发送；凭证信封加密——复用 ChannelKeyCipher 形制）、`mail/MailConfigAdminController.java`（`PUT /api/v1/admin/email-config`＋`POST /api/v1/admin/email-config/test`——§7.13 已登记，二次确认+审计）；`console/src/pages/platform/EmailConfigPage.tsx`（配置摘要：服务商/发件域名/最近变更操作人；凭证仅「已配置＋更新时间」；测试发送目标邮箱与结果即时回显）
+- Modify: `mail/SmtpMailSender.java`（由 Spring properties 固定装配改为经 MailConfigService 读配置行动态装配；未配置时回落 DevLogMailSender——dev 兜底）
 - Test: `server/src/test/java/com/uwork/server/it/MailConfigIT.java`；`console/src/pages/platform/__tests__/EmailConfigPage.test.tsx`
 
 **Interfaces:**
@@ -235,7 +239,7 @@
 ### Task 12: 旧智能体定义转换导入（US-PLT-13）
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/expert/LegacyDefinitionConverter.java`（人设→persona、能力绑定→bindings、团队配置→team_config 三要素映射）、`expert/ExpertImportController.java`（import-preview/import-confirm——Q-1）；`console/src/pages/migration/ExpertImportPage.tsx`（上传→转换预览〔完整项/缺件项〕→补齐或确认→审核→发布——复用 T6 发布流组件）
+- Create: `server/src/main/java/com/uwork/server/expert/LegacyDefinitionConverter.java`（人设→persona、能力绑定→bindings、团队配置→team_config 三要素映射）、`expert/ExpertImportController.java`（import-preview/import——Q-1/§4.9 登记口径）；`console/src/pages/migration/ExpertImportPage.tsx`（上传→转换预览〔完整项/缺件项〕→补齐或确认→审核→发布——复用 T6 发布流组件）
 - Test: `server/src/test/java/com/uwork/server/it/ExpertImportIT.java`（脱敏构造样例落 `server/src/test/resources/legacy/`）；`console/src/pages/migration/__tests__/ExpertImportPage.test.tsx`
 
 **Interfaces:**
@@ -276,13 +280,14 @@
 
 **Files:**
 - Create: `server/src/main/java/com/uwork/server/billing/ReconcileQueryService.java`（三口径查询与 reply_id 三源串联）、`billing/ReconcileAdminController.java`（Q-1 端点）、`billing/AdjustmentService.java`（正向调整，Q-6 裁定口径）；`console/src/pages/reconcile/ReconcilePage.tsx`（三口径分组：每日恒等/每小时差异/未配对清单＋按 reply_id 明细下钻）、`console/src/pages/reconcile/SubjectActions.tsx`（frozen 主体恢复确认〔二次确认+影响说明〕、正向调整表单）
+- Modify: `server/src/main/java/com/uwork/server/billing/ReconcileJob.java` 或 `config/`（自动运行装配——`@EnableScheduling`＋每日/每小时 `@Scheduled` 固定 cron，P-13：阶段 2 只交付方法级、无任何调度注解）
 - Test: `server/src/test/java/com/uwork/server/it/ReconcileAdminIT.java`；`console/src/pages/reconcile/__tests__/*.test.tsx`
 
 **Interfaces:**
-- Consumes: 阶段 2 `ReconcileJob`（每日恒等/每小时 usage 对账——自动运行面已就绪）与 `reactivateSubject(ownerType, ownerId)`（service 方法——本任务 HTTP 化包装，语义不变：差异证据齐备后获授权运营确认恢复、version+1、写审计、不因充值自动恢复、已停止轮不复活）。
+- Consumes: 阶段 2 `ReconcileJob` 三方法（每日恒等/每小时 usage 对账/`reactivateSubject(ownerType, ownerId)`——方法级就绪、无调度装配，审核轮修正原「自动运行面已就绪」误记；本任务 HTTP 化包装 reactivate，语义不变：差异证据齐备后获授权运营确认恢复、version+1、写审计、不因充值自动恢复、已停止轮不复活；并按 P-13 补装自动运行调度——US-PLT-16「自动运行」落点）。
 - Produces: `GET /api/v1/admin/reconcile/daily|hourly|unpaired`（按日期区间查询任务结果与差异清单；字段白名单元数据级）；`GET /api/v1/admin/reconcile/rounds/{reply_id}`（三源明细：网关调用记录×账本流水×调用明细按 reply_id 串联——REQ-QUALITY-06）；`POST /api/v1/admin/billing/subjects/{owner_type}/{owner_id}/reactivate`（operator＋二次确认＋审计）；`POST /api/v1/admin/billing/adjustments`（**仅正向**：新批次 source='compensation'＋ledger entry_type='adjust'〔Q-6〕＋审计；非正向/主体不存在 `ADJUSTMENT_INVALID`；不改历史流水——UPDATE/DELETE 触发器拦截为既有红验复验）。
 
-- [ ] **Step 1: 写失败 IT**——直插差异数据→三口径查询与 unpaired 清单命中；reply_id 三源明细串联完整（直插调用记录/流水/明细各一行）；frozen 主体恢复后 status=active、version+1、审计行、且恢复不复活已停止旧轮（复验阶段 2 口径）；调整仅正向（负值/零拒绝）、调整批次与流水同事务、历史流水未被修改（触发器红验复验）；报表响应无正文字段（白名单断言）
+- [ ] **Step 1: 写失败 IT**——直插差异数据→三口径查询与 unpaired 清单命中；reply_id 三源明细串联完整（直插调用记录/流水/明细各一行）；frozen 主体恢复后 status=active、version+1、审计行、且恢复不复活已停止旧轮（复验阶段 2 口径）；调整仅正向（负值/零拒绝）、调整批次与流水同事务、历史流水未被修改（触发器红验复验）；报表响应无正文字段（白名单断言）；调度装配存在性断言（每日/每小时 `@Scheduled` 注册在案，IT 不依赖调度触发——P-13）
 - [ ] **Step 2: 跑红 → 实现 → 跑绿**（含 console 组件测试）
 - [ ] **Step 3: 提交** `feat(server,console): 对账管理面（三口径报表/主体恢复/正向调整）`
 
@@ -290,7 +295,7 @@
 
 **Files:**
 - Create: `server/src/test/java/com/uwork/server/it/L7PricingIT.java`、`server/src/test/java/com/uwork/server/it/AdminPermissionIT.java`；`docs/reports/verify-phase3-platform-console-2026-11.md`
-- Modify: `Makefile`（新目标 `e2e-l7`：dev-mysql up → `mvn -q test -Dtest='L7PricingIT,AdminPermissionIT' -Dgroups=it -Dsurefire.exclude.it=`，形制对齐 e2e-l1/l5；如 Q-8 裁定 upcoming 字段，其断言并入 L7）
+- Modify: `Makefile`（新目标 `e2e-l7`：dev-mysql up → `mvn -q test -Dtest='L7PricingIT,AdminPermissionIT' -Dgroups=it -Dsurefire.exclude.it=`，形制对齐 e2e-l1/l5；upcoming 公告断言并入 L7——Q-8 已裁定增字段，实现载体在 T7）
 
 **Interfaces:** 验收门＝总纲阶段 3 行：L7 后端半边（Q-3 子集）＋平台运营权限负例（Q-10 口径）＋US-PLT P0 16 条逐条 GWT。
 
@@ -321,3 +326,5 @@
 4. **范围纪律**：Q-1~Q-11 待裁定不暗定（执行前置段列明回写落位）；范围外清单含 P1/阶段 4/阶段 5/阶段 7 全部边界；全局约束（总纲 §2）隐含继承不重述。
 5. **类型/接口一致性**：`AdminAuthInterceptor`/`AuditService.appendOperator`/`AuditQueryService`/`AuditChainValidator`/`CapabilityAdminService` 族/`ExpertAdminService` 族/`PlanAdminService` 族/`TrialGrantService.grantForAccount`/`AuthConfigAdminService`/`MailConfigService`/`LegacyDefinitionConverter`/`OrgMigrationService`/`ReconcileQueryService`/`AdjustmentService` 签名与端点路径在 Interfaces 固定、跨任务一致；console 公共件（http/ConfirmChange/SecretConfiguredTag）在 Task 2 产出供 4~15 消费；P-8 回归改造面写明。
 6. **护栏与预算**：GUARDRAIL-06/14 扫描面已含 console/（实测）——仅缺 node_modules/dist 排除（Task 2 接线＋红验）；Makefile 增 `console-check`（入 check 链）与 `e2e-l7`；内核预算零增量（本阶段全部产出在 server/ 与 console/，台账 442 行不变）。
+
+**审核轮修正（2026-11-20，挑剔级复核）**：①P-8/T1/环境事实既有 admin IT 影响面重核——增 FailoverIT/GatewayProxyIT/MeteringIT（无凭证播种渠道）、剔除 L5CloudIT（直插 JDBC）并去 TimeBandAdminIT 重复；②环境事实「对账已运行」为误记（无 `@Scheduled` 装配）——新增 P-13 决策、T15 补装调度；③Q-8 upcoming 字段补实现载体（T7 server 增量）；④T11 过时的「DDL 待登记」措辞清除（Q-5 执行前置已完成）；⑤T12 import 端点名对齐登记（import-confirm→import）；⑥T8 种子装载点明确（cloud_schema.sql 尾部 INSERT）；⑦新增待裁定 Q-12（US-PLT-16 每月口径 GWT 阶段归属）与 Q-13（`pricing.announce_lead_days` 管理端可改载体）；⑧T10 补 `AUTH_METHOD_DISABLED` 阶段 3 结构性不可测注记。判据覆盖复核结论：除 Q-12 所指每月口径外，16 条 P0 故事 GWT（含负例：AUTH_METHOD_DISABLED 注册侧替代、常量项拒绝、同版本拒绝、已售不可改、探活不发用户流量、审计元数据级、迁入重发上限/不迁数据红线等）在 T1~T15 均有落点。

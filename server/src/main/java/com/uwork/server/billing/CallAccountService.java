@@ -67,7 +67,28 @@ public class CallAccountService {
     }
 
     private SettleResult doSettle(String requestId, int retrySeq) {
-        // 锁序：主体→成员额度→轮次→调用（§5.5.2-6）
+        // 固定锁序：主体→成员额度→轮次→调用→lot（§5.5.2-6）。先无锁读定位锁键（调用行归属
+        // 字段自准入起不可变），按序加锁后以调用行锁内重读为准（定位读与加锁间可能已被并发结算）。
+        Map<String, Object> locate = jdbc.queryForMap(
+                "SELECT reply_id, owner_type, owner_id, account_id, quota_period, accounted_at"
+                        + " FROM business_gateway_call_record WHERE request_id = ? AND retry_seq = ?",
+                requestId,
+                retrySeq);
+        if (locate.get("accounted_at") != null) {
+            return new SettleResult(null, null, null, null, true, false); // 重复结束不双扣
+        }
+        String ownerType = (String) locate.get("owner_type");
+        String ownerId = (String) locate.get("owner_id");
+        subjects.lock(ownerType, ownerId);
+        if ("organization".equals(ownerType)) {
+            quotas.lock(ownerId, (String) locate.get("account_id"), (String) locate.get("quota_period"));
+        }
+        String replyId = (String) locate.get("reply_id");
+        var batch = batches.lockByReplyId(replyId);
+        if (batch.isEmpty()) {
+            throw new IllegalStateException("调用关联轮次缺失：" + replyId);
+        }
+        SettleBatchRepository.BatchRow row = batch.get();
         Map<String, Object> record = jdbc.queryForMap(
                 "SELECT reply_id, account_id, owner_type, owner_id, quota_period, model_id, retry_seq,"
                         + " status, usage_precision, is_billable, input_tokens, output_tokens,"
@@ -77,16 +98,7 @@ public class CallAccountService {
                 requestId,
                 retrySeq);
         if (record.get("accounted_at") != null) {
-            return new SettleResult(null, null, null, null, true, false); // 重复结束不双扣
-        }
-        var batch = batches.lockByReplyId((String) record.get("reply_id"));
-        if (batch.isEmpty()) {
-            throw new IllegalStateException("调用关联轮次缺失：" + record.get("reply_id"));
-        }
-        SettleBatchRepository.BatchRow row = batch.get();
-        subjects.lock(row.ownerType(), row.ownerId());
-        if ("organization".equals(row.ownerType())) {
-            quotas.lock(row.ownerId(), row.accountId(), row.quotaPeriod());
+            return new SettleResult(null, null, null, null, true, false);
         }
         boolean billable = truthy(record.get("is_billable"));
         String precision = (String) record.get("usage_precision");

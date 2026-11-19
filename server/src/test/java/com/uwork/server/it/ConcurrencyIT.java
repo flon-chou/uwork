@@ -2,12 +2,20 @@ package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.uwork.server.auth.dto.SessionPrincipal;
 import com.uwork.server.billing.CallAccountService;
 import com.uwork.server.billing.LedgerService;
+import com.uwork.server.billing.RoundService;
 import com.uwork.server.it.support.GatewayProvision;
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -18,9 +26,11 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/** REQ-BILLING-04：100 并发注入共享主体与成员额度不超扣不为负无双扣；终态重复/漏报/伪造无双扣。 */
+/** REQ-BILLING-04：100 并发注入共享主体与成员额度不超扣不为负无双扣；终态重复/漏报/伪造无双扣；
+ * 固定锁序并发无死锁（§5.5.2-6）。 */
 @Tag("it")
 @SpringBootTest
 class ConcurrencyIT extends ItBase {
@@ -28,6 +38,7 @@ class ConcurrencyIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired LedgerService ledger;
     @Autowired CallAccountService accounting;
+    @Autowired RoundService roundService;
 
     private String accountId;
 
@@ -159,7 +170,88 @@ class ConcurrencyIT extends ItBase {
         assertThat(usageRows).isEqualTo(1);
     }
 
+    /** §5.5.2-6 固定锁序（主体→成员额度→轮次→调用→lot）：外部批次行锁制造交错点，同轮
+     * 「重复预检（主体→轮次）∥ 调用结算」并发不得出现主体↔轮次死锁环；对齐前实际锁序为
+     * 调用→轮次→主体，两向持锁等待成环时 InnoDB 检出并回滚一方（可重放不双扣）。 */
+    @Test
+    void 同轮重复预检与调用结算并发固定锁序无死锁() throws Exception {
+        jdbc.update("DELETE FROM business_model_price");
+        GatewayProvision.seedPrice(jdbc, 0.1);
+        GatewayProvision.seedLot(jdbc, "lot00000dl01", "account", accountId, "1000", true);
+        SessionPrincipal principal = new SessionPrincipal(accountId, "ses00000c01", "dev00000c01", 0);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<String> deadlocks = new CopyOnWriteArrayList<>();
+        try (Connection blocker = DriverManager.getConnection(
+                "jdbc:mysql://127.0.0.1:13306/uwork_cloud_it?connectionTimeZone=UTC", "root", "uwork")) {
+            blocker.setAutoCommit(false);
+            for (int i = 0; i < 30; i++) {
+                String replyId = "reply-dl-" + i;
+                String requestId = "req-dl-" + i;
+                seedMeasuredCall("cdl" + String.format("%09d", i), replyId, requestId, 1L, 1L);
+                // 外部锁住批次行＝交错点：结算与预检各自持前序锁后在此排队
+                try (PreparedStatement lock = blocker.prepareStatement(
+                        "SELECT reply_id FROM business_settle_batch WHERE reply_id = ? FOR UPDATE")) {
+                    lock.setString(1, replyId);
+                    lock.executeQuery();
+                }
+                Future<?> settle = pool.submit(
+                        () -> swallowDeadlock(deadlocks, () -> accounting.settleCall(requestId, 0)));
+                awaitLockWait(blocker, 1, settle);
+                Future<?> precheck = pool.submit(() -> swallowDeadlock(
+                        deadlocks,
+                        () -> roundService.precheck(principal, replyId, "spc000000020", "model-a")));
+                awaitLockWait(blocker, 2, settle, precheck);
+                blocker.commit(); // 释放交错点，两向成环时由 InnoDB 检出回滚一方
+                settle.get(60, TimeUnit.SECONDS);
+                precheck.get(60, TimeUnit.SECONDS);
+            }
+        }
+        pool.shutdownNow();
+        assertThat(deadlocks).isEmpty();
+    }
+
+    private interface QuietAction {
+        void run();
+    }
+
+    private void swallowDeadlock(List<String> deadlocks, QuietAction action) {
+        try {
+            action.run();
+        } catch (PessimisticLockingFailureException e) {
+            // 1213 死锁回滚可翻译为 DeadlockLoserDataAccessException 或 CannotAcquireLockException
+            deadlocks.add(String.valueOf(e.getMessage()));
+        }
+    }
+
+    /** 等待行锁等待数达标；INNODB_TRX.trx_state 对 starting index read 阶段的等待不显示
+     * LOCK WAIT（SHOW ENGINE INNODB STATUS 可见），故用 data_lock_waits 计数。 */
+    private void awaitLockWait(Connection monitor, int expected, Future<?>... watched) throws Exception {
+        long deadline = System.currentTimeMillis() + 15_000;
+        while (System.currentTimeMillis() < deadline) {
+            try (Statement st = monitor.createStatement();
+                    ResultSet rs = st.executeQuery(
+                            "SELECT COUNT(*) FROM performance_schema.data_lock_waits")) {
+                rs.next();
+                if (rs.getInt(1) >= expected) {
+                    return;
+                }
+            }
+            for (Future<?> f : watched) {
+                if (f.isDone()) {
+                    f.get(); // 提前完成＝未按预期阻塞，直接抛出其结果/异常
+                    throw new AssertionError("被观察线程未阻塞即完成");
+                }
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("等待 " + expected + " 个行锁等待超时（交错编排失败）");
+    }
+
     private void seedMeasuredCall(String replyId, String requestId, Long input, Long output) {
+        seedMeasuredCall("cal00000c01", replyId, requestId, input, output);
+    }
+
+    private void seedMeasuredCall(String id, String replyId, String requestId, Long input, Long output) {
         jdbc.update(
                 "INSERT INTO business_settle_batch (reply_id, account_id, device_id, auth_session_id,"
                         + " space_id, owner_type, owner_id, rate_version, rules_version,"
@@ -179,9 +271,10 @@ class ConcurrencyIT extends ItBase {
                         + " auth_session_id, owner_type, owner_id, channel_id, model_id,"
                         + " upstream_model_id, request_id, request_digest, retry_seq, status,"
                         + " usage_precision, input_tokens, output_tokens, pricing_snapshot, is_billable)"
-                        + " VALUES ('cal00000c01', ?, ?, 'dev00000c01', 'ses00000c01', 'account', ?,"
+                        + " VALUES (?, ?, ?, 'dev00000c01', 'ses00000c01', 'account', ?,"
                         + " 'chn00000c01', 'model-a', 'model-a-up', ?, 'digest0000c01', 0, 'ended',"
                         + " 'measured', ?, ?, '{}', 1)",
+                id,
                 replyId,
                 accountId,
                 accountId,

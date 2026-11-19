@@ -291,17 +291,19 @@
 
 ## 2.6 新表清单
 
-### 2.6.1 云端（44 张，MySQL 8）
+### 2.6.1 云端（45 张，MySQL 8）
 
 | 域 | 表 |
 |---|---|
-| 系统 | system_auth_config、system_audit_event（含链校验列） |
+| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记） |
 | 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
 | 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
 | 计费 | business_plan、business_plan_version、business_plan_version_limit、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch、business_usage_record |
 | 定价 | business_provider_price、business_model_price、business_model_time_band（分时计价）、business_model_overlay（含 default_level/default_window_ratio）、business_model_preference、business_billing_item、business_discount_rule、business_exchange_rate |
 | 模型网关 | business_model_channel、business_gateway_token、business_gateway_call_record、business_device |
 | 目录与专家 | business_capability_preference、business_capability、business_capability_version、business_expert、business_expert_version |
+
+**审计查询与端侧上送关联（2026-11-20 阶段 3 Q-1 裁定登记；`system_audit_event` 唯一承载）**：管理面 `GET /api/v1/admin/audit-events`（operator 鉴权；按时间/操作人/对象筛选，响应只读元数据列白名单——不含提示词、会话与文件正文，元数据级上限 REQ-QUALITY-04）；端侧上送 `POST /api/v1/audit/events`（登录态 Bearer＋设备一致校验，形制同 §7.14 设备注册；body=设备批次 events[]，逐条校验 entry_hash/prev_hash 哈希链——断链批次整体拒绝并写告警审计）。错误码（审计域，本段登记，2026-11-20 阶段 3 裁定登记）：`AUDIT_CHAIN_BROKEN`（端侧链断链批次拒绝）。
 
 ### 2.6.2 本地（13 张逻辑表，SQLite；安装表与操作表按 scope 分库）
 
@@ -343,6 +345,17 @@ CREATE TABLE system_audit_event (
 CREATE INDEX ix_audit_time ON system_audit_event (occurred_at);
 CREATE INDEX ix_audit_subject ON system_audit_event (subject_type, subject_id);
 CREATE INDEX ix_audit_batch ON system_audit_event (batch_id, chain_index);
+
+CREATE TABLE system_email_config (              -- 邮件配置（US-PLT-19；2026-11-20 阶段 3 Q-5 裁定登记）
+  version INT PRIMARY KEY,                      -- 版本化行：version 递增，最新行即当前生效配置
+  provider_type VARCHAR(16) NOT NULL CHECK (provider_type IN ('smtp','api')),
+  connection JSON NOT NULL,                     -- host/port 等连接参数（§7.13 email.connection）
+  credential_cipher BLOB NOT NULL,              -- 信封加密凭证，永不回显（先例 api_key_cipher）
+  from_domain VARCHAR(253) NOT NULL,
+  from_display VARCHAR(64) NOT NULL,
+  updated_by VARCHAR(64) NOT NULL,
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
 
 -- ===== 身份 =====
 CREATE TABLE business_account (
@@ -1424,6 +1437,21 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | 3.16-c | 失败显式 | 端侧执行失败时界面与执行链显示失败原因，会话不显示为成功完成。 |
 | 3.16-d | 追问语义区分 | 工具执行确认与澄清追问在状态机上为不同事件类型，同一卡片组件渲染；回答内容进入官方会话记录。 |
 
+## 3.17 接口登记（2026-11-20 阶段 3 执行前置回写；制品目录域端点唯一登记处）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST/GET | `/api/v1/admin/capabilities`（建草稿 / 列表） | 能力管理面（operator 鉴权＋写审计；kind/publisher/display_name/summary → draft 行） |
+| POST | `/api/v1/admin/capabilities/{id}/versions` | 版本草稿上传（multipart zip：落盘→sha256→解析三分类→结构校验→Ed25519 签名→draft 版本行，§3.3.1 verifying 口径） |
+| POST | `/api/v1/admin/capabilities/{id}/versions/{v}/publish` | 版本发布（发布记录含 sha256/签名/扫描结论/published_at） |
+| POST | `/api/v1/admin/capabilities/{id}/versions/{v}/retire` | 版本行退役 |
+| POST | `/api/v1/admin/capabilities/{id}/retire` | 能力下架（`business_capability.status→retired`，市场接口不再返回；版本行与制品文件不动，§3.3.3） |
+| GET | `/api/v1/capabilities`（`?kind=` 分页） | 消费面市场列表（仅 published 能力与其 published 版本，元数据分页） |
+| GET | `/api/v1/capabilities/{id}` | 能力详情＋版本列表 |
+| GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256） |
+
+错误码（制品目录域，本节登记，2026-11-20 阶段 3 裁定登记）：`CAPABILITY_MANIFEST_MISSING`（制品缺清单）、`CAPABILITY_MANIFEST_INVALID`（清单字段非法）、`CAPABILITY_SYMLINK_FOUND`（制品含符号链接——解析三分类，§3.6/HAZARD-11）、`CAPABILITY_VERSION_EXISTS`（同版本重复发布，HAZARD-05 版本不可变）、`CAPABILITY_NOT_FOUND`（能力或版本不存在/未发布）。
+
 ---
 
 # 4. 专家与专家团实时同步
@@ -1532,8 +1560,11 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | GET | `/api/v1/experts/{id}/detail` | schema + 人设正文 + 委派规则正文；**必须鉴权**（会话令牌）+ `Cache-Control: no-store` + 频控（单账号 60 次/分钟【示例】）；支持 `If-None-Match` |
 | GET | `/api/v1/experts/{id}/bindings` | 规范化绑定清单（已去重，含兼容区间与补装提示标记） |
 | POST | `/api/v1/experts/version-check` | 批量：`[{expert_id, definition_version}]` → `[{expert_id, changed, latest_version}]`（轮前轻校验用，廉价） |
+| POST/GET/PUT | `/api/v1/admin/experts`（建草稿/列表）、`PUT /api/v1/admin/experts/{id}/definitions`（新 definition_version 草稿）、`POST /api/v1/admin/experts/{id}/versions/{v}/publish`、`POST /api/v1/admin/experts/{id}/retire`、`POST /api/v1/admin/experts/import-preview` / `import`（旧定义转换导入，REQ-MIGRATION-04） | 管理面（operator 鉴权＋写审计；2026-11-20 阶段 3 Q-1 裁定登记）。retire=下架：列表不可见、已安装者无新更新（§4.4 表）；同 definition_version 重复发布拒绝（`uq_expert_version` 版本不可变） |
 
-错误码：`EXPERT_SYNC_FAILED`（网络/服务不可用，附原因分类）、`EXPERT_NOT_FOUND`、`EXPERT_NOT_PURCHASEABLE`（套餐/策略外）、`EXPERT_DEFINITION_CONFLICT`（本地版本高于云端，服务端数据异常）。响应不含评估集与运营元数据。资产分层口径：制品签名私钥、渠道密钥、评估集与基准答案、内部风控规则与水印映射=**A 级（留云端永不下发）**；许可签发体系已废止，不作为现行密钥类型。公开四维价格与模型倍率按 §5.7 下发，不属 A 类内部机密；人设正文仅经鉴权接口内存态下发；manifest/图标/许可文本可明文下发。
+错误码：`EXPERT_SYNC_FAILED`（网络/服务不可用，附原因分类）、`EXPERT_NOT_FOUND`、`EXPERT_NOT_PURCHASEABLE`（套餐/策略外）、`EXPERT_DEFINITION_CONFLICT`（本地版本高于云端，服务端数据异常）、`EXPERT_RATE_LIMITED`（detail 频控超限；2026-11-20 阶段 3 裁定登记）。响应不含评估集与运营元数据。资产分层口径：制品签名私钥、渠道密钥、评估集与基准答案、内部风控规则与水印映射=**A 级（留云端永不下发）**；许可签发体系已废止，不作为现行密钥类型。公开四维价格与模型倍率按 §5.7 下发，不属 A 类内部机密；人设正文仅经鉴权接口内存态下发；manifest/图标/许可文本可明文下发。
+
+**EXPERT_NOT_PURCHASEABLE 契约位（2026-11-20 阶段 3 Q-11 裁定登记）**：MVP 已发布专家对登录账号均可用（无套餐门控面），该码保留契约位、不在本阶段实现判定；US-PLT-04 对应 GWT 以「未发布→`EXPERT_NOT_FOUND`」负例替代验证；后续引入门控时再落判定源（专家↔套餐/策略关联数据模型与专家自由定价均为 P2 演进位）。
 
 ## 4.10 场景期望结果表（六场景）
 
@@ -1652,6 +1683,10 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 - **试用转正式（P0）**：已付费 first 回调在同一主体行锁事务内校验试用订阅 ID 与 revision，先将试用订阅置 canceled、auto_renew=0、revision+1，后建正式 active 订阅并发首购批次；试用积分按自身 expires_at 保留，不收回。不得先插正式订阅而撞唯一位。
 - **并发与幂等**：active/past_due 均占 `uq_subscription_active`；唯一索引不能保护同一行的陈旧升级。下单存 `subscription_id + expected_subscription_revision`（无占用订阅 first 为 NULL 预期空位）。回调锁主体、订阅与订单，校验版本/资格后变更 revision+1、按订单业务键发批次与 grant 流水、写 fulfillment_at，全部同事务。两个不同订单都已付款时，过期版本那笔置 `payment_conflict`、保留 paid_at/金额/冲突原因并进入运营人工处置；不重复发批次、不静默丢款、不擅自退款。退订、到期、续费、升级与组织终态均增加 revision，旧订单不能覆盖新状态。详情与验收见 §5.12。
 
+**套餐管理面（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`POST/GET /api/v1/admin/plans`（audience=personal/organization/trial）、`POST /api/v1/admin/plans/{id}/versions`（版本全要素＋`business_plan_version_limit` 限额键值行——差异由限额驱动，禁止代码分支）、`POST .../versions/{v}/publish`、`POST .../versions/{v}/retire`（状态流转 draft→published→retired）；`GET /api/v1/admin/trial-metrics`（体验套餐发放中批次总量水位）。已发布/已售版本不可原地修改（`uq_plan_version` 兜底；显式 `PLAN_VERSION_IMMUTABLE`，错误码本节登记，2026-11-20 阶段 3 裁定登记）。公开面 `GET /api/v1/public/plans` 已登记于 §5.9。
+
+**正向积分调整口径（2026-11-20 阶段 3 Q-6 裁定登记）**：对账确认的重复/错误扣减按既有 adjust 科目追加正向积分调整＝账本 `entry_type='adjust'`＋新批次 `source='compensation'`（`business_credit_lot.source` 枚举已含该值，§2.7.1）；不改历史流水、不启用退款/reverse（处置语义见 §5.5.3）。
+
 ## 5.4 计价模型：三张表 + 一个公式 + 维度全覆盖
 
 ### 5.4.1 三张表（DDL 见 §2.7.1）
@@ -1743,6 +1778,8 @@ platform_tail_k = increment_k - user_charge_k
 
 **异常主体暂停与恢复**：frozen 仅表示消费准入暂停，余额可查、历史可读，不预占或冻结积分。预检、每次模型/重试和工具前守卫均实时检查主体状态，返回 `BILLING_SUBJECT_SUSPENDED`，不允许换一个 reply_id 绕过。核对差异来源、补齐对账证据后，由获授权平台运营确认恢复 active 并递增 version、记录审计；不因充值或重开客户端自动恢复，已停止轮不复活。已证实重复或错误扣减可按既有 adjust 科目追加正向积分调整，不改原流水、不启用退款/reverse，不追偿平台承担尾差。
 
+**对账管理面（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`GET /api/v1/admin/reconcile/daily`、`/hourly`、`/unpaired`（按日期区间查询任务结果与差异清单，字段白名单元数据级）；`GET /api/v1/admin/reconcile/rounds/{reply_id}`（三源明细：网关调用记录×账本流水×调用明细按 reply_id 串联，REQ-QUALITY-06）；`POST /api/v1/admin/billing/subjects/{owner_type}/{owner_id}/reactivate`（frozen 主体恢复确认——既有恢复语义的 HTTP 化：获授权运营确认、version+1、写审计、不因充值自动恢复、已停止轮不复活）；`POST /api/v1/admin/billing/adjustments`（**仅正向**调整，口径=§5.3 Q-6 登记：`entry_type='adjust'`＋新批次 `source='compensation'`，同事务落批次与流水；错误码本节登记：`ADJUSTMENT_INVALID`——非正向或主体不存在的调整拒绝，2026-11-20 阶段 3 裁定登记）。
+
 统一锁序适用于消费、批次过期、额度变更、订单发放与组织终态；`SKIP LOCKED` 仅用于任务取工作项，不能用来跳过主体余额锁造成超扣。MySQL 并发与崩溃路径须实现后测试，本文未声称已实测。
 
 ## 5.6 预估、拦截与在途耗尽
@@ -1764,6 +1801,8 @@ platform_tail_k = increment_k - user_charge_k
 | 数据缺失 | 倍率与单价显示「未知」，选择器允许选择但预检会按保守上限估价；**禁止填假值** |
 | 口径一致性 | 三处展示同源同值；界面不得出现第二套倍率（如「美元价」「网关价」） |
 | 分时价（REQ-BILLING-11） | 价格表列出各模型时段规则（如「夜间 00:00–08:00 输入 5 折【示例】」，数值示例占位指向 DECISION-29）；倍率详情悬浮卡同步展示时段价；无规则模型不显示时段条目 |
+
+**价格公告数据半边（2026-11-20 阶段 3 Q-8 裁定登记）**：`GET /api/v1/pricing` 响应增 `upcoming` 字段——未来生效版本（生效时间＋新旧四维价对照）；公告提前天数落配置键 `pricing.announce_lead_days`（管理端可改，默认 7 天；基准模型配置键 `pricing.base_model_id` 见 §6.9）。
 
 ## 5.8 与模型偏好的成本联动（指向 §9.8）
 
@@ -2124,6 +2163,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 - **公开配置接口**：`GET /api/v1/public/auth-config`（无需登录）→ `{version, login_methods, registration, login_page}`；带 `Cache-Control: max-age=60` 与 `ETag`；客户端登录/注册页按此渲染（被关闭的方式不渲染或置灰并说明）。
 - **服务端强制**：每个登录/注册端点先校验对应开关，关闭即拒绝 `AUTH_METHOD_DISABLED` / `REGISTRATION_CLOSED`——**不能只靠界面隐藏**；开放注册关闭不影响邀请注册端点（§7.4）。
+- **管理端配置写入**（2026-11-20 阶段 3 Q-1 裁定登记）：`GET/PUT /api/v1/admin/auth-config`（九项全量；版本化写入 `version+1`、`updated_by=操作人`，写审计）＋`GET /api/v1/admin/auth-config/impact-preview`（按待发布配置计算受影响存量账号数，场景见 §7.2.4）；常量项（§7.2.3）配置为关被拒——`AUTH_CONSTANT_REQUIRED`（§7.8 登记）。
 - 生效延迟 ≤60s（缓存过期）；变更写审计并在管理端预览受影响存量账号数（如「仅用微信登录且未设密码的账号 N 个」）。
 
 ### 7.2.3 「邮箱/密码登录不可关闭」的结论（经用户授权的执行者结论）
@@ -2213,6 +2253,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 7. 全员或约定截止后标记「迁入完成」，全程审计留痕
 ```
 
+**迁入工具端点（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`GET /api/v1/admin/org-migrations/{org_id}`（核验看板：名单 vs 已加入 vs 席位差异＋各邀请重发计数）、`POST .../resend-pending`（对未响应者重发，单邀请 ≤3 次、超限拒绝并提示回告客户方负责人）、`POST .../complete`（标记迁入完成）。不迁移旧组织体与用户数据（红线：全程无旧数据写入路径）。
+
 ### 7.4.7 自助开通组织（US-ENT-15，P0；2026-11-07 源文档同步增补；2026-11-07 调研轮改判=付费前置建团）
 
 - **入口与前置（2026-11-07 调研轮改判，用户裁定：参考 Qoder/WorkBuddy 付费建团口径）**：已登录且邮箱已验证、**当前无组织归属**的个人账号在客户端「组织管理-开通组织」发起**建团首购**：选择 organization 套餐版本→支付（下单/回调链同 US-CLI-42 与 US-ENT-16）；**不再提供免费空组织路径**。组织名称必填，统一社会信用代码 `credit_code` 可选登记（字段已登记于 DDL）。**认证口径（P-4 已裁，不变）**：MVP 仅登记，不做唯一性/真实性校验、不阻塞任何功能、不引入审核流与外部集成；正式认证=P2 演进位。**数量/频率限制不引入**（Qoder/WorkBuddy 均未查得公开数量上限与频率限制；付费即门槛与留痕；调研与裁定记录见 research-org-onboarding-2026-11.md）。
@@ -2278,8 +2320,10 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | PATCH | `/api/v1/organizations/{id}` | 组织信息维护（改名/补 `credit_code`；owner/admin；审计前后值；credit_code 仅登记不校验，P-4）（2026-11-07 设计轮增补） |
 | POST / DELETE | `/api/v1/admin/accounts/{id}/platform-role` | 运营角色授权 / 回收（US-PLT-18；仅 operator；回收自身拒 `OPERATOR_SELF_REVOCATION_FORBIDDEN`）（2026-11-07 设计轮增补） |
 | POST | `/api/v1/admin/accounts/{id}/disable` · `/restore` | 运营账号停用 / 恢复（两个独立动作；最后一名在任 operator 拒 `LAST_OPERATOR_PROTECTED`）（2026-11-07 设计轮增补） |
+| GET/PUT | `/api/v1/admin/auth-config` · `GET /api/v1/admin/auth-config/impact-preview` | 登录配置管理端（2026-11-20 阶段 3 Q-1 裁定登记；§7.2.1 唯一登记处为键名真源；常量项置关拒 `AUTH_CONSTANT_REQUIRED`；impact-preview=按待发布配置统计受影响存量账号数） |
+| GET | `/api/v1/admin/org-migrations/{org_id}` · `POST .../resend-pending` · `POST .../complete` | 组织迁入工具端点（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计；语义见 §7.4.6：核验看板/重发 ≤3 次/标记完成，全程无旧数据写入路径） |
 
-错误码：`AUTH_METHOD_DISABLED`、`REGISTRATION_CLOSED`、`REGISTRATION_DOMAIN_BLOCKED`、`ACCOUNT_EMAIL_TAKEN`、`INVITATION_EMAIL_MISMATCH`、`INVITATION_EXPIRED`、`ORG_SEAT_FULL`（`AUTH_EMAIL_NOT_VERIFIED` 已于 2026-11-10 删除——现流程不存在未验证邮箱账号态，无产生路径）；新增（2026-11-07 设计轮增补，本节登记）：`ACCOUNT_ALREADY_IN_ORGANIZATION`（已归属其他组织时建团首购开通组织/接受第二个组织邀请，P-3 落地拒绝码）、`OPERATOR_SELF_REVOCATION_FORBIDDEN`、`LAST_OPERATOR_PROTECTED`（US-PLT-18 自我保护负例）；新增（2026-11-10 同步轮增补，US-ENT-17/US-CLI-74/US-CLI-10 承载，见 audit-us-2026-11 §3 裁定）：`ORG_ROLE_SELF_CHANGE_FORBIDDEN`（成员角色变更操作者=目标）、`ORG_LAST_ADMIN_REQUIRED`（降级将致组织无 admin 且无 owner 在任）；`ORG_OWNER_TRANSFER_REQUIRED` 复用扩展语义=owner 角色不可直接变更、须先经转让（US-ENT-17）；新增（2026-11-18 阶段 1 计划审核轮登记，承载 US-CLI-01/02/03）：`VERIFICATION_CODE_INVALID`（验证码错误/过期）、`VERIFICATION_CODE_RATE_LIMITED`（60s 冷却与每日上限）、`WEAK_PASSWORD`（注册与重置的强度规则拒绝）、`AUTH_INVALID_CREDENTIALS`（登录失败统一文案，防枚举）、`AUTH_LOCKED`（连续失败锁定，含剩余时间）、`AUTH_RESET_TOKEN_INVALID`（重置链接过期/已用）。
+错误码：`AUTH_METHOD_DISABLED`、`REGISTRATION_CLOSED`、`REGISTRATION_DOMAIN_BLOCKED`、`ACCOUNT_EMAIL_TAKEN`、`INVITATION_EMAIL_MISMATCH`、`INVITATION_EXPIRED`、`ORG_SEAT_FULL`（`AUTH_EMAIL_NOT_VERIFIED` 已于 2026-11-10 删除——现流程不存在未验证邮箱账号态，无产生路径）；新增（2026-11-07 设计轮增补，本节登记）：`ACCOUNT_ALREADY_IN_ORGANIZATION`（已归属其他组织时建团首购开通组织/接受第二个组织邀请，P-3 落地拒绝码）、`OPERATOR_SELF_REVOCATION_FORBIDDEN`、`LAST_OPERATOR_PROTECTED`（US-PLT-18 自我保护负例）；新增（2026-11-10 同步轮增补，US-ENT-17/US-CLI-74/US-CLI-10 承载，见 audit-us-2026-11 §3 裁定）：`ORG_ROLE_SELF_CHANGE_FORBIDDEN`（成员角色变更操作者=目标）、`ORG_LAST_ADMIN_REQUIRED`（降级将致组织无 admin 且无 owner 在任）；`ORG_OWNER_TRANSFER_REQUIRED` 复用扩展语义=owner 角色不可直接变更、须先经转让（US-ENT-17）；新增（2026-11-18 阶段 1 计划审核轮登记，承载 US-CLI-01/02/03）：`VERIFICATION_CODE_INVALID`（验证码错误/过期）、`VERIFICATION_CODE_RATE_LIMITED`（60s 冷却与每日上限）、`WEAK_PASSWORD`（注册与重置的强度规则拒绝）、`AUTH_INVALID_CREDENTIALS`（登录失败统一文案，防枚举）、`AUTH_LOCKED`（连续失败锁定，含剩余时间）、`AUTH_RESET_TOKEN_INVALID`（重置链接过期/已用）；新增（2026-11-20 阶段 3 裁定登记，Q-2）：`ADMIN_FORBIDDEN`（非 operator 访问 `/api/v1/admin/**` 全端点一律 403，拦截器口径），`AUTH_CONSTANT_REQUIRED`（登录配置常量项〔§7.2.3〕配置为关被拒）。
 
 ## 7.9 验收判据（对应 REQ-ACCOUNT）
 
@@ -2341,6 +2385,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | `email.from_domain` | 发件域名 | 空 | 发件域名（SPF/DKIM 配置为部署事项） |
 | `email.from_display` | 发件人显示名 | UWork | 展示名 |
 
+- **存储载体（2026-11-20 阶段 3 Q-5 裁定登记）**：配置落 `system_email_config` 版本化行（DDL §2.7.1；version 递增即最新有效行的演进表达），配置键与表列一一对应（provider_type/connection/credential_cipher/from_domain/from_display）；发送器运行时读配置行（dev 日志投递器保留为未配置时兜底），变更对后续邮件立即生效（在途重试按旧配置完成）。
 - **端点**：`PUT /api/v1/admin/email-config`（保存，二次确认+审计 US-PLT-01 口径）、`POST /api/v1/admin/email-config/test`（发送测试邮件，回显结果）。
 - **统一管道**：验证码/邀请/重置/到期提醒/催缴/测试全部经本服务发送（US-CLI-57 通知事件登记表「邮件」列），不另建第二发送通道；配置变更对后续邮件立即生效（在途重试按旧配置完成）。
 - **失败口径**：投递失败显式 `EMAIL_SEND_FAILED`（用户侧可重试）+ 运营侧失败审计与异常告警；凭证永不出现在日志与导出。

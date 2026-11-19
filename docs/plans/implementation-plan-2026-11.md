@@ -17,7 +17,7 @@
 
 | 类别 | 约束 | 出处 |
 |---|---|---|
-| 钉版 | `agentscope==2.0.12`；Python 3.12（ruff + mypy strict）；Java 25 / Spring Boot 4.1（api/domain/infra 分层）；MySQL 8.0+；Electron + React 19 + Vite + TanStack Query + AntD 5 + AntD X；TypeScript strict 禁 any | 架构 §2/§13.3 |
+| 钉版 | `agentscope==2.0.12`；Python 3.12（ruff + mypy strict）；Java 25 / Spring Boot 4.1（api/domain/infra 分层）；MySQL 8.0+；Electron + React 19 + Vite + TanStack Query + antd 6（2026-11-20 Q-4 裁定，与客户端实装 6.7.1 同版本族）+ AntD X；TypeScript strict 禁 any | 架构 §2/§13.3 |
 | 内核预算 | 内核产品层 ≤3,500 行、单文件 ≤400 行；超限先削减重复自研，仍超限另行裁定不上调 | 架构 §9/ADR-004 |
 | 依赖方向 | client/frontend/renderer → client/frontend/main → client/backend → agentscope；client/backend → server；console → server；禁反向与跨向依赖、禁官方私有模块 | 架构 §3/GUARDRAIL-14 |
 | 官方边界 | 不修改、不 monkeypatch 官方源码；37 项哨兵与关键行为验证共同约束升级 | 架构 §8/ADR-002 |

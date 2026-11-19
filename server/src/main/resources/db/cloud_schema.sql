@@ -30,6 +30,17 @@ CREATE INDEX ix_audit_time ON system_audit_event (occurred_at);
 CREATE INDEX ix_audit_subject ON system_audit_event (subject_type, subject_id);
 CREATE INDEX ix_audit_batch ON system_audit_event (batch_id, chain_index);
 
+CREATE TABLE system_email_config (              -- 邮件配置（US-PLT-19；2026-11-20 阶段 3 Q-5 裁定登记）
+  version INT PRIMARY KEY,                      -- 版本化行：version 递增，最新行即当前生效配置
+  provider_type VARCHAR(16) NOT NULL CHECK (provider_type IN ('smtp','api')),
+  connection JSON NOT NULL,                     -- host/port 等连接参数（§7.13 email.connection）
+  credential_cipher BLOB NOT NULL,              -- 信封加密凭证，永不回显（先例 api_key_cipher）
+  from_domain VARCHAR(253) NOT NULL,
+  from_display VARCHAR(64) NOT NULL,
+  updated_by VARCHAR(64) NOT NULL,
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
 -- ===== 身份 =====
 CREATE TABLE business_account (
   id VARCHAR(12) PRIMARY KEY,

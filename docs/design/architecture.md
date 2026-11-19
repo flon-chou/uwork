@@ -21,7 +21,7 @@
 以下为目标部署结构；当前工作区仅包含设计文档。
 
 ```text
-桌面客户端：Electron + React 19 / Vite / TanStack Query / AntD 5 + AntD X
+桌面客户端：Electron + React 19 / Vite / TanStack Query / antd 6 + AntD X
   渲染层：会话、空间、知识库、专家、能力、计费、组织管理、设置
   主进程：窗口、托盘、更新、文件入口、通知、预览、内核监管、诊断
        │ 本机 HTTP + SSE
@@ -51,7 +51,7 @@
 
 | 目标资产 | 职责 | 明确不做 | 复用起点 |
 |---|---|---|---|
-| client/frontend/ | 客户端前端：桌面交互与主进程平台能力 | 账务、成员权限和组织政策的权威判定 | Electron、AntD 5、AntD X |
+| client/frontend/ | 客户端前端：桌面交互与主进程平台能力 | 账务、成员权限和组织政策的权威判定 | Electron、antd 6、AntD X |
 | client/backend/ | 客户端后端·本地内核：官方应用装配与必要产品适配 | 自建会话、压缩器、权限引擎、MCP 宿主或调度引擎 | AgentScope 2.0.12 |
 | server/ | 云端后台服务：身份、组织、计费、定价、目录、专家、网关、审计（平台域与企业域接口） | 保存用户会话正文；代替端侧执行通用工具 | 旧 agentcore 治理逻辑与出口网关代码 |
 | console/ | 平台和企业端管理控制台（web） | 成员工作台与客户端设置 | 旧管理端脚手架 |

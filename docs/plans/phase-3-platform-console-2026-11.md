@@ -43,7 +43,21 @@
 | Q-10 | **总纲验收门「平台运营权限负例（不可读会话正文、不可跨组织）」载体口径**：建议落为①非 operator 调 `/api/v1/admin/**` 一律 403（全端点采样断言）；②console 不提供组织管理员能力（成员/额度/策略管理属阶段 4 企业端载体），运营侧组织相关查询（迁入看板/审计）按 organization_id 作用域过滤、无未过滤跨组织成员数据面；③审计/对账/报表响应字段白名单断言——不含会话正文、提示词、文件正文与人设（元数据级上限） | 三点负例清单 | T16 实施前 |
 | Q-11 | **EXPERT_NOT_PURCHASEABLE 判定源未登记**：§4.9 已登记错误码，但无专家↔套餐/策略关联数据模型（专家自由定价为 P2 演进位）。建议 MVP＝已发布专家对登录账号均可用（无套餐门控面），该码保留契约位不在阶段 3 实现判定，US-PLT-04 对应 GWT 以「未发布→EXPERT_NOT_FOUND」负例替代验证；后续引入门控时再落判定源 | 发布即可用＋契约位 | T5 实施前 |
 
-**执行前置（实施前须经用户逐项裁定并回写真源，不得暗定）**：Q-1/Q-2 端点与错误码清单回写 software-design；Q-4 版本口径回写总纲/架构/platform.md；Q-5 `system_email_config` 与 Q-6 调整来源值回写 §2.6.1/§2.7.1（DDL 唯一真源）；Q-8 公告字段与配置键登记；Q-3/Q-7/Q-9/Q-10/Q-11 为范围与验收口径确认。裁定完成后按任务序开工；T13 另受阶段 4 组织域就绪约束（Q-7）。
+## 裁定记录（2026-11-20；用户已逐项拍板，回写真源）
+
+- Q-1：按建议清单全量登记——端点已回写 software-design（§3.17 制品管理面五组＋消费面三端点；§4.9 专家管理面与导入转换；§5.3 套餐管理面；§7.2.2/§7.8 登录配置管理端；§5.5.3 对账管理面；§2.6.1 审计查询/端侧上送关联段；§7.4.6/§7.8 组织迁入三端点）。
+- Q-2：错误码按所属域分散登记（§3.17 五码〔MANIFEST_MISSING/MANIFEST_INVALID/SYMLINK_FOUND/VERSION_EXISTS/NOT_FOUND〕、§5.3 `PLAN_VERSION_IMMUTABLE`、§4.9 `EXPERT_RATE_LIMITED`、§7.8 `ADMIN_FORBIDDEN`/`AUTH_CONSTANT_REQUIRED`、§2.6.1 `AUDIT_CHAIN_BROKEN`、§5.5.3 `ADJUSTMENT_INVALID`；建议清单实含 11 码，全部登记）。
+- Q-3：确认为后端半边＋接口半边验收口径（先例＝阶段 2 Q-3）。
+- Q-4：console＝antd 6，三处口径已回写（总纲 §2 钉版行、架构 §2 拓扑两处、platform.md 载体形态行），与客户端实装 6.7.1 同版本族。
+- Q-5：新表 `system_email_config` 已登记（§2.6.1 表清单、§2.7.1 DDL、§7.13 存储载体注记）并同步 cloud_schema.sql；CloudSchemaIT 表数断言同步为 45、执行通过。
+- Q-6：正向调整口径＝ledger `entry_type='adjust'`＋新批次 `source='compensation'`（§5.3 登记；DDL 枚举已含 compensation，无需补）。
+- Q-7：确认按总纲「组织域就绪后收口」执行；T13 排本阶段末位，组织域未就绪不阻塞阶段 3 其余验收。
+- Q-8：pricing 响应增 `upcoming` 字段＋配置键 `pricing.announce_lead_days` 已登记（§5.7）。
+- Q-9：确认 runbook 载体＝`docs/runbooks/dual-product-line.md`（新目录，docs/README.md 导航随 T14 登记）。
+- Q-10：确认三点负例清单口径（非 operator 403 全端点采样；console 无组织管理员能力、组织查询按 organization_id 作用域；审计/对账/报表字段白名单无正文）。
+- Q-11：确认 MVP 发布即可用＋`EXPERT_NOT_PURCHASEABLE` 保留契约位（§4.9 注记；US-PLT-04 以「未发布→EXPERT_NOT_FOUND」负例替代验证）。
+
+**执行前置：已完成（2026-11-20）**——Q-1~Q-11 全部经用户拍板并回写真源（各项结论见上「裁定记录」）；按任务序开工；T13 另受阶段 4 组织域就绪约束（Q-7）。
 
 ## 环境事实（2026-11-20 实测）
 

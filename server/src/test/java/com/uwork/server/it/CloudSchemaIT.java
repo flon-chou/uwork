@@ -51,7 +51,7 @@ class CloudSchemaIT {
                 while (rs.next()) {
                     names.add(rs.getString(1));
                 }
-                assertEquals(44, names.size(), "表数量应为 44（软件设计 §2.6.1）");
+                assertEquals(45, names.size(), "表数量应为 45（软件设计 §2.6.1）");
                 assertTrue(
                         names.stream()
                                 .allMatch(

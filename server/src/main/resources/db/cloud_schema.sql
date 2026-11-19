@@ -371,7 +371,7 @@ CREATE TABLE business_usage_record (
   request_id VARCHAR(64) NOT NULL, retry_seq INT NOT NULL DEFAULT 0,
   model_id VARCHAR(96) NOT NULL,
   seq INT NOT NULL,                       -- 同一次尝试的明细序号，累计快照更新而非重复相加
-  source VARCHAR(24) NOT NULL CHECK (source IN ('model_call','compaction','memory','title','embedding','rerank','other')),
+  source VARCHAR(24) NOT NULL CHECK (source IN ('model_call','compaction','memory','title','embedding','rerank','asr','other')),
   `precision` VARCHAR(12) NOT NULL CHECK (`precision` IN ('measured','estimated','unknown')),
   is_billable TINYINT(1) NOT NULL DEFAULT 1,
   input_tokens BIGINT, output_tokens BIGINT,

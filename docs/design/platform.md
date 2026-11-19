@@ -166,7 +166,7 @@
 - **优先级 / 交付范围**：P0 · MVP 必须（GA 前）
 - **关联**：REQ-ADMIN-03①；软件设计 §6.5、§2.6.1（business_model_channel/business_gateway_token/business_device）
 - **验收标准**：
-  - Given 模型渠道增删改查，When 维护，Then 维护上游供应商接入（base_url）、密钥、优先级、权重、重试策略与启用状态；首批供应商为百炼、DeepSeek、Kimi、Anthropic、OpenAI（DECISION-27，跨境合规为开通前置）。
+  - Given 模型渠道增删改查，When 维护，Then 维护上游供应商接入（base_url）、密钥、优先级、权重、重试策略与启用状态；首批供应商为百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI（DECISION-27，2026-11-19 更新；跨境合规为开通前置；Anthropic 移出首批，纳入前须独立核证）。
   - Given 密钥管理，When 保存/查看，Then 只在云端加密存储（`api_key_cipher` 信封加密），界面**永不回显明文**。
   - Given 思考参数映射，When 配置渠道，Then 每条模型渠道声明「透传字段白名单 + 原生字段映射」（`param_mapping`，数据非代码；DTO 白名单透传，杜绝未知字段静默丢弃）。
   - Given 模型目录，When 维护，Then 模型渠道承载 `model_catalog`（平台统一目录，客户端自定义模型为 P2 演进位）。

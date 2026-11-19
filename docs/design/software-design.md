@@ -685,7 +685,7 @@ CREATE TABLE business_usage_record (
   request_id VARCHAR(64) NOT NULL, retry_seq INT NOT NULL DEFAULT 0,
   model_id VARCHAR(96) NOT NULL,
   seq INT NOT NULL,                       -- 同一次尝试的明细序号，累计快照更新而非重复相加
-  source VARCHAR(24) NOT NULL CHECK (source IN ('model_call','compaction','memory','title','embedding','rerank','other')),
+  source VARCHAR(24) NOT NULL CHECK (source IN ('model_call','compaction','memory','title','embedding','rerank','asr','other')),
   `precision` VARCHAR(12) NOT NULL CHECK (`precision` IN ('measured','estimated','unknown')),
   is_billable TINYINT(1) NOT NULL DEFAULT 1,
   input_tokens BIGINT, output_tokens BIGINT,
@@ -2077,8 +2077,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | POST | `/api/v1/devices` | 设备注册（登录态；名称/平台/公钥/指纹，协议见 §7.14） |
 | POST | `/api/v1/gateway-tokens` · DELETE `/api/v1/gateway-tokens/{id}` | 网关令牌签发与吊销（技术凭证，非登录态） |
 | GET | `/api/v1/models` | 模型目录消费面（覆盖层＋生效价；登录态） |
-| GET/POST | `/api/v1/admin/channels`（含 `POST /{id}/probe` 探活） | 模型渠道管理后端（US-PLT-05；探活不发用户流量，R16） |
-| GET/POST | `/api/v1/admin/model-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/model-overlays/{model_id}`、`/api/v1/admin/provider-prices`、`/api/v1/admin/billing-items` | 单价/分时/覆盖/供应商基准价/计费项管理后端（US-PLT-07/08） |
+| GET/POST/PATCH | `/api/v1/admin/channels`（`PATCH /{id}` 渠道更新；`POST /{id}/probe` 探活） | 模型渠道管理后端（US-PLT-05；探活不发用户流量，R16） |
+| GET/POST/PUT | `/api/v1/admin/model-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/model-overlays/{model_id}`（覆盖层发布走 PUT）、`/api/v1/admin/provider-prices`、`/api/v1/admin/billing-items` | 单价/分时/覆盖/供应商基准价/计费项管理后端（US-PLT-07/08） |
 
 请求头：`X-UWork-Reply-Id`（轮标识）、`X-UWork-Request-Id`（单次模型调用标识，重试不变更）。基准模型指定载体：配置键 `pricing.base_model_id`（倍率=1 的基准模型，倍率口径 §5.2.2）。
 
@@ -2731,6 +2731,7 @@ buffer  = min(0.20, trigger - 0.05)
 | Kimi 旗舰（恒开） | 不可选 | low | high | high | max | 零改写透传；切档可能破坏前缀缓存（厂商语义，帮助文档注明） |
 | DeepSeek | 关 | high | high | high | max | 按模型后缀显式设置（映射表驱动；原生仅 high/max，低档由官方映射到 high） |
 | 智谱 GLM（兼容端点） | 关 | low | high | high | max | 透传；无官方模型类，参数不保证，界面标「兼容端点」 |
+| MiniMax `thinking_enable`（布尔，无档位强度） | `thinking_enable=false`（type='disabled'，能否关取决于模型） | 自适应开 | 自适应开 | 自适应开 | 自适应开 | 开关原样透传（True→`thinking.type='adaptive'`；官方类 `MiniMaxChatModel`，2026-11-19 核证）；布尔语义无档位差异，界面注明 |
 | ReMe 记忆链（注入实例，非用户档位） | 恒 `False` | 不适用 | 不适用 | 不适用 | 不适用 | 记忆内部调用不跟随用户五档：构造记忆专用网关模型实例并经公开字段 `ReMeMiddleware.Parameters.chat_model` 注入，实例显式钉 `thinking_enable=False`；官方内部 config 的默认参数在注入路径不被消费（EVIDENCE-15），故档位只由注入实例决定 |
 
 > 未配置语义（2.0.12）：`thinking_enable` 为 `bool | None`，未配置即不下发、交回厂商默认。因此本表每一档都必须是**显式值**，PoC-1 判据集需覆盖「未配置」用例——断言未配置时请求体不含该字段，且产品路径不会出现空值落到厂商默认。

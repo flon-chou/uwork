@@ -42,6 +42,8 @@
 | Q-9 | **§6.9 管理端点方法位缺口（审核轮发现）**：§6.9 表方法列仅 GET/POST，未登记 Task 2 所需 `PATCH /api/v1/admin/channels/{id}`（渠道更新）与 `PUT /api/v1/admin/model-overlays/{model_id}`（覆盖层发布）——按铁律「新增先登记再实现」须补登记后实施 | §6.9 补 PATCH/PUT 方法位 | 实施前（执行前置） |
 | Q-10 | **辅助调用 source=asr 与 DDL 枚举不一致（审核轮发现）**：§5.4.3 称转写调用 source=asr，但 §2.7.1 `business_usage_record.source` 枚举无 asr（仅 model_call/compaction/memory/title/embedding/rerank/other）；转写计量未核证（总纲 Q-16）且接线在阶段 5，接线前须对齐 | DDL 枚举补 asr 或 §5.4.3 改落 other | 阶段 5 泳道接线前（低紧急度） |
 
+**Q-7~Q-10 裁定与落盘（2026-11-19 第二轮，用户拍板）**：Q-7 六家清单已回写 platform.md US-PLT-05；Q-8 §9.9 已增补 MiniMax 行（官方类 `MiniMaxChatModel`·布尔 `thinking_enable`·True→`thinking.type='adaptive'`，2026-11-19 对 2.0.12 实测核证）；Q-9 §6.9 已补 PATCH/PUT 方法位；Q-10 裁定＝DDL 枚举补 asr（§2.7.1 与 cloud_schema.sql 已同步；转写计量口径仍按 Q-16 未核证不定价，阶段 5 接线前定计费）。执行前置全部完成，可开工。
+
 **执行前置（已随 2026-11-19 裁定完成）**：Q-1~Q-6 经用户逐项拍板，端点路径/协议头/基准模型配置键/5 个网关错误码已回写 software-design（§5.6 计费端点与请求头、§6.9 接口登记、§7.14 设备身份协议），DECISION-27 与 §6.7 PoC-1 已统一为六家清单（Anthropic 移出首批）。裁定明细：Q-1/Q-2 批准建议值；Q-3 子集方案（阶段 2 自动化 REQ-BILLING-02/03/04/05/11＋算例回归，09 仅交付 pricing 数据半边，10 归阶段 3）；Q-4 六家＝百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI；Q-5 延迟阈值实测后定值；Q-6 改判**本阶段做完整设备身份协议**（设计 §7.14；US-CLI-67 用户面仍 P2）。2026-11-19 审核轮新增 Q-7~Q-10（裁定回写后遗留的真源同步缺口，见登记表），实施前须经用户裁定回写，不得暗定。
 
 ## 环境事实（2026-11-19 实测）
@@ -76,7 +78,7 @@
 - Test: `server/src/test/java/com/uwork/server/it/ChannelAdminIT.java`、`OverlayAdminIT.java`
 
 **Interfaces:**
-- Produces: `POST /api/v1/admin/channels`（provider/base_url/api_key/priority/weight/retry_policy/param_mapping/model_catalog/status；api_key 仅写入 `api_key_cipher`，响应永不回显——只回「已配置」＋更新时间）；`PATCH /api/v1/admin/channels/{id}`；`GET` 列表；`POST /api/v1/admin/channels/{id}/probe`（上游连通性检查、记录最近探活时间与结果、不发用户流量，R16）；`PUT /api/v1/admin/model-overlays/{model_id}`（is_available/display_group/sort_order/default_level/default_window_ratio/level_map/thinking_ineffective_risk，§9.2 四类覆盖）；`GET /api/v1/models`（登录态：覆盖层＋生效价格指针的目录视图）。`ChannelKeyCipher.encrypt/decrypt`（AES-GCM 信封，主密钥经 env 注入）。`PATCH /api/v1/admin/channels/{id}` 与 `PUT /api/v1/admin/model-overlays/{model_id}` 的方法位待 §6.9 补登记后实施（Q-9）。全部写操作落审计行（复用 `AuditService`）。
+- Produces: `POST /api/v1/admin/channels`（provider/base_url/api_key/priority/weight/retry_policy/param_mapping/model_catalog/status；api_key 仅写入 `api_key_cipher`，响应永不回显——只回「已配置」＋更新时间）；`PATCH /api/v1/admin/channels/{id}`；`GET` 列表；`POST /api/v1/admin/channels/{id}/probe`（上游连通性检查、记录最近探活时间与结果、不发用户流量，R16）；`PUT /api/v1/admin/model-overlays/{model_id}`（is_available/display_group/sort_order/default_level/default_window_ratio/level_map/thinking_ineffective_risk，§9.2 四类覆盖）；`GET /api/v1/models`（登录态：覆盖层＋生效价格指针的目录视图）。`ChannelKeyCipher.encrypt/decrypt`（AES-GCM 信封，主密钥经 env 注入）。全部写操作落审计行（复用 `AuditService`）。
 
 - [ ] **Step 1: 写失败 IT**——渠道 CRUD＋密钥不回显（红负例：任何响应无明文）；param_mapping/model_catalog JSON 结构校验（映射是数据，§6.5.3）；探活打本地仿真上游记录结果；overlay 发布与 `GET /api/v1/models` 合并视图（能力以官方卡为准、商业以云端为准——目录视图含 overlay 字段，官方卡字段由客户端合并，本接口不伪造）；审计行断言
 - [ ] **Step 2: 跑红** `cd server && mvn -q test -Dtest='ChannelAdminIT,OverlayAdminIT' -Dgroups=it -Dsurefire.exclude.it=`

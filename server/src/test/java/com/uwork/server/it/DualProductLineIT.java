@@ -1,0 +1,195 @@
+package com.uwork.server.it;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
+import org.springframework.core.env.Environment;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+
+/**
+ * 双产品线边界不存在性负例（US-PLT-14）：①无自动迁移定时任务（唯一任务面＝ReconcileJob）；
+ * ②无旧产品数据源与跨产品数据访问；③无强推/自动迁移端点（实际路由 ⊆ 已登记端点全集——
+ * §3.17/§4.9/§5.3/§5.5.3/§5.7/§6.9/§7.2.2/§7.8/§7.13/§7.14/§2.6.1/§5.6/§5.9 反向断言）。
+ * 红验规程（架构 §13.7）：临时注入自动迁移 @Scheduled 与第二数据源 bean → 本测试变红 → 移除复绿（证据进验证报告）。
+ */
+@Tag("it")
+@SpringBootTest
+@AutoConfigureMockMvc
+class DualProductLineIT extends ItBase {
+
+    /** 已登记端点全集（登记出处随行注明；新增端点须先登记再实现——铁律）。 */
+    private static final Set<String> REGISTERED_ENDPOINTS = Set.of(
+            // 框架与基础设施（非业务面：Spring Boot 错误面＋阶段 0 健康检查）
+            "GET /error",
+            "GET /healthz",
+            // 账号域（§7.8/§7.3/§7.5）
+            "POST /api/v1/auth/register/email/request-code",
+            "POST /api/v1/auth/register/email",
+            "POST /api/v1/auth/register/invited",
+            "POST /api/v1/auth/login/email",
+            "POST /api/v1/auth/login/phone",
+            "POST /api/v1/auth/login/wechat",
+            "POST /api/v1/auth/password/reset",
+            "POST /api/v1/auth/password/reset/confirm",
+            "POST /api/v1/auth/password/set",
+            "POST /api/v1/auth/password/change",
+            "POST /api/v1/auth/refresh",
+            "GET /api/v1/public/auth-config",
+            // 设备（§7.14）
+            "POST /api/v1/devices",
+            // 网关（§6.9）
+            "POST /api/v1/gateway-tokens",
+            "DELETE /api/v1/gateway-tokens/{id}",
+            "POST /api/v1/model-gateway/v1/chat/completions",
+            "GET /api/v1/models",
+            // 计费轮次（§5.6/§5.5.2）
+            "POST /api/v1/billing/rounds",
+            "POST /api/v1/billing/rounds/{reply_id}/checkpoint",
+            "POST /api/v1/billing/rounds/{reply_id}/close",
+            // 公开价格（§5.7）
+            "GET /api/v1/pricing",
+            // 管理面：网关与定价（§6.9/§5.7）
+            "GET /api/v1/admin/channels",
+            "POST /api/v1/admin/channels",
+            "PATCH /api/v1/admin/channels/{id}",
+            "POST /api/v1/admin/channels/{id}/probe",
+            "POST /api/v1/admin/model-prices",
+            "POST /api/v1/admin/provider-prices",
+            "POST /api/v1/admin/billing-items",
+            "POST /api/v1/admin/time-bands",
+            "PUT /api/v1/admin/model-overlays/{model_id}",
+            "GET /api/v1/admin/pricing-config",
+            "PUT /api/v1/admin/pricing-config",
+            // 制品目录（§3.17）
+            "POST /api/v1/admin/capabilities",
+            "GET /api/v1/admin/capabilities",
+            "POST /api/v1/admin/capabilities/{id}/versions",
+            "POST /api/v1/admin/capabilities/{id}/versions/{v}/publish",
+            "POST /api/v1/admin/capabilities/{id}/versions/{v}/retire",
+            "POST /api/v1/admin/capabilities/{id}/retire",
+            "GET /api/v1/capabilities",
+            "GET /api/v1/capabilities/{id}",
+            "GET /api/v1/capabilities/{id}/versions/{v}/archive",
+            // 专家（§4.9）
+            "GET /api/v1/experts",
+            "GET /api/v1/experts/{id}/schema",
+            "GET /api/v1/experts/{id}/detail",
+            "GET /api/v1/experts/{id}/bindings",
+            "POST /api/v1/experts/version-check",
+            "POST /api/v1/admin/experts",
+            "GET /api/v1/admin/experts",
+            "PUT /api/v1/admin/experts/{id}/definitions",
+            "POST /api/v1/admin/experts/{id}/versions/{v}/publish",
+            "POST /api/v1/admin/experts/{id}/retire",
+            "POST /api/v1/admin/experts/import-preview",
+            "POST /api/v1/admin/experts/import",
+            // 套餐（§5.3/§5.9）
+            "POST /api/v1/admin/plans",
+            "GET /api/v1/admin/plans",
+            "POST /api/v1/admin/plans/{id}/versions",
+            "POST /api/v1/admin/plans/{id}/versions/{v}/publish",
+            "POST /api/v1/admin/plans/{id}/versions/{v}/retire",
+            "POST /api/v1/admin/plans/{id}/retire",
+            "GET /api/v1/admin/trial-metrics",
+            "GET /api/v1/public/plans",
+            // 登录配置（§7.2.2）
+            "GET /api/v1/admin/auth-config",
+            "PUT /api/v1/admin/auth-config",
+            "GET /api/v1/admin/auth-config/impact-preview",
+            // 邮件配置（§7.13）
+            "PUT /api/v1/admin/email-config",
+            "POST /api/v1/admin/email-config/test",
+            // 组织迁入（§7.4.6/§7.8）
+            "GET /api/v1/admin/org-migrations/{org_id}",
+            "POST /api/v1/admin/org-migrations/{org_id}/resend-pending",
+            "POST /api/v1/admin/org-migrations/{org_id}/complete",
+            // 审计（§2.6.1）
+            "GET /api/v1/admin/audit-events",
+            "POST /api/v1/audit/events",
+            // 对账管理面（§5.5.3，T15 落地）
+            "GET /api/v1/admin/reconcile/daily",
+            "GET /api/v1/admin/reconcile/hourly",
+            "GET /api/v1/admin/reconcile/unpaired",
+            "GET /api/v1/admin/reconcile/rounds/{reply_id}",
+            "POST /api/v1/admin/billing/subjects/{owner_type}/{owner_id}/reactivate",
+            "POST /api/v1/admin/billing/adjustments");
+
+    @Autowired ApplicationContext context;
+    @Autowired Environment environment;
+    @Autowired MockMvc mvc;
+    @Autowired org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping handlerMapping;
+
+    @Test
+    void noAutomaticMigrationScheduledTasks() {
+        // 唯一任务面＝ReconcileJob（P-13：T15 补装每日/每小时调度）；出现其他 @Scheduled 即违规
+        Set<String> offenders = new TreeSet<>();
+        for (String name : context.getBeanDefinitionNames()) {
+            Class<?> type;
+            try {
+                type = context.getType(name);
+            } catch (Exception e) {
+                continue;
+            }
+            if (type == null) {
+                continue;
+            }
+            for (Method method : type.getDeclaredMethods()) {
+                if (method.isAnnotationPresent(Scheduled.class)
+                        && !type.getSimpleName().equals("ReconcileJob")) {
+                    offenders.add(type.getSimpleName() + "." + method.getName());
+                }
+            }
+        }
+        assertThat(offenders).as("自动迁移/未登记定时任务").isEmpty();
+    }
+
+    @Test
+    void noLegacyDataSourceOrCrossProductAccess() {
+        Map<String, javax.sql.DataSource> sources =
+                context.getBeansOfType(javax.sql.DataSource.class);
+        assertThat(sources).as("数据源 bean 数（唯一主数据源，无旧库连接）").hasSize(1);
+        for (String key : List.of("legacy", "agentcore", "acgo", "old-product")) {
+            for (String property : List.of(
+                    "spring.datasource.url", "spring.datasource.hikari.jdbc-url")) {
+                String value = environment.getProperty(property, "");
+                assertThat(value).as("%s 不含旧产品标识 %s", property, key).doesNotContain(key);
+            }
+        }
+        // 无旧表写入路径：server 源不含旧前缀 SQL（acgo_/de_/act_ 等禁用前缀，GUARDRAIL-06 同口径）
+        // —— 由 make guardrails 承担；旧定义「转换器」是登记的迁入能力（US-PLT-13），不属旧产品数据访问
+        assertThat(context.getBeansOfType(javax.sql.DataSource.class).keySet().toString())
+                .doesNotContain("legacy")
+                .doesNotContain("agentcore");
+    }
+
+    @Test
+    void noUnregisteredOrPushEndpoints() throws Exception {
+        Set<String> actual = new TreeSet<>();
+        handlerMapping.getHandlerMethods().forEach((info, handler) -> {
+            HandlerMethod method = (HandlerMethod) handler;
+            Set<org.springframework.web.bind.annotation.RequestMethod> methods =
+                    info.getMethodsCondition().getMethods();
+            String verb = methods.isEmpty() ? "GET" : methods.iterator().next().name();
+            info.getDirectPaths().forEach(path -> actual.add(verb + " " + path));
+        });
+        Set<String> unregistered = new TreeSet<>(actual);
+        unregistered.removeAll(REGISTERED_ENDPOINTS);
+        assertThat(unregistered)
+                .as("未登记端点（含可能的强推/自动迁移入口）——新增须先登记软件设计再实现")
+                .isEmpty();
+        // 已登记但未实现的端点（对账管理面 T15 前允许缺席）不算违规；此处仅反向断言无超集
+    }
+}

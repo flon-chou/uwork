@@ -62,6 +62,19 @@ public final class ItAccounts {
         return access.group(1);
     }
 
+    /** 普通账号播种（幂等）：在册则直登、否则注册（IT @BeforeEach 重复调用安全）。 */
+    public static String registerUser(
+            MockMvc mvc, DevLogMailSender mailBox, JdbcTemplate jdbc, String email) throws Exception {
+        List<String> existing =
+                jdbc.query(
+                        "SELECT id FROM business_account WHERE primary_email = ?",
+                        (rs, i) -> rs.getString(1),
+                        email);
+        return existing.isEmpty()
+                ? registerAndLogin(mvc, mailBox, email)
+                : loginEmail(mvc, email);
+    }
+
     /** operator 播种（P-8 回归改造共用）：账号在册则直登、否则注册，随后提为 operator（幂等）。 */
     public static String registerOperator(
             MockMvc mvc, DevLogMailSender mailBox, JdbcTemplate jdbc, String email) throws Exception {

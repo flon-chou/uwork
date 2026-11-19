@@ -120,9 +120,9 @@
 **Interfaces:**
 - Produces: 上架流水线＝`POST /api/v1/admin/capabilities`（kind/publisher/display_name/summary→draft 行）→ `POST /api/v1/admin/capabilities/{id}/versions`（multipart zip：落盘→sha256→**解析三分类**〔缺清单 `CAPABILITY_MANIFEST_MISSING`／字段非法 `CAPABILITY_MANIFEST_INVALID`／含符号链接 `CAPABILITY_SYMLINK_FOUND`〕→扫描结论→签名→draft 版本行）→ `POST .../versions/{v}/publish`（同版本重复发布拒 `CAPABILITY_VERSION_EXISTS`——HAZARD-05 红验；发布记录含 sha256/签名/扫描结论/published_at）；`POST .../versions/{v}/retire`（版本行退役）；`POST /api/v1/admin/capabilities/{id}/retire`（下架：capability.status→retired，新安装不可用——市场接口不再返回；制品与版本行不删，US-PLT-03）；回滚＝对上一 published 版本行再 publish＋当前最新 published 置 retire（P-11 纯状态机，写审计）。消费面：`GET /api/v1/capabilities?kind=&page=`（仅 published 能力＋其 published 版本，元数据分页）、`GET /api/v1/capabilities/{id}`（详情＋版本列表）、`GET /api/v1/capabilities/{id}/versions/{v}/archive`（登录态流式下载，响应头含 sha256）。全部 admin 写操作落 operator 审计（T1 助手）。
 
-- [ ] **Step 1: 写失败 IT**——旅程 A 全链（合法插件 zip→流水线→发布→市场可见→下载 sha256 一致）；三分类报错各一例（缺清单/非法字段/含符号链接 zip 构造样本落 tests 资源）；同版本重复发布拒绝（红验）；下架后市场接口不返回、制品文件仍在（P-4 目录断言）；回滚到上一 published 版本且版本行内容未变；发布记录含 sha256/签名/扫描结论；全部写操作有 operator 审计行
-- [ ] **Step 2: 跑红** `cd server && mvn -q test -Dtest='CapabilityAdminIT,CapabilityMarketIT' -Dgroups=it -Dsurefire.exclude.it=`
-- [ ] **Step 3: 实现 → 跑绿**；`make cloud-test` 全绿
+- [x] **Step 1: 写失败 IT**——旅程 A 全链（合法插件 zip→流水线→发布→市场可见→下载 sha256 一致）；三分类报错各一例（缺清单/非法字段/含符号链接 zip 构造样本落 tests 资源）；同版本重复发布拒绝（红验）；下架后市场接口不返回、制品文件仍在（P-4 目录断言）；回滚到上一 published 版本且版本行内容未变；发布记录含 sha256/签名/扫描结论；全部写操作有 operator 审计行
+- [x] **Step 2: 跑红** `cd server && mvn -q test -Dtest='CapabilityAdminIT,CapabilityMarketIT' -Dgroups=it -Dsurefire.exclude.it=`
+- [x] **Step 3: 实现 → 跑绿**；`make cloud-test` 全绿
 - [ ] **Step 4: 提交** `feat(server): 制品上架流水线与市场目录后端（三防/签名/不可变/下架回滚）`
 
 ### Task 4: console 目录管理页（US-PLT-02/03 界面）

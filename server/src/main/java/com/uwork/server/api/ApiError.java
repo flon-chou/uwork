@@ -36,5 +36,12 @@ public final class ApiError {
     public static final String ADMIN_FORBIDDEN = "ADMIN_FORBIDDEN"; // §7.8（Q-2：非 operator 访问 /api/v1/admin/**）
     public static final String AUDIT_CHAIN_BROKEN = "AUDIT_CHAIN_BROKEN"; // §2.6.1（Q-2：端侧链断链批次拒绝）
 
+    // 制品目录域（§3.17，2026-11-20 阶段 3 裁定登记）
+    public static final String CAPABILITY_MANIFEST_MISSING = "CAPABILITY_MANIFEST_MISSING"; // §3.17
+    public static final String CAPABILITY_MANIFEST_INVALID = "CAPABILITY_MANIFEST_INVALID"; // §3.17
+    public static final String CAPABILITY_SYMLINK_FOUND = "CAPABILITY_SYMLINK_FOUND"; // §3.17（§3.6/HAZARD-11）
+    public static final String CAPABILITY_VERSION_EXISTS = "CAPABILITY_VERSION_EXISTS"; // §3.17（HAZARD-05）
+    public static final String CAPABILITY_NOT_FOUND = "CAPABILITY_NOT_FOUND"; // §3.17
+
     private ApiError() {}
 }

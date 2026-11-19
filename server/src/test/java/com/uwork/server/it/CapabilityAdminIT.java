@@ -1,0 +1,336 @@
+package com.uwork.server.it;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import com.uwork.server.mail.DevLogMailSender;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 制品上架流水线（US-PLT-02/03 后端）：旅程 A 全链、解析三分类、同版本重复发布红验（HAZARD-05）、
+ * 下架保留制品、回滚纯状态机、发布记录含 sha256/签名/扫描结论、全部写操作 operator 审计。
+ */
+@Tag("it")
+@SpringBootTest
+@AutoConfigureMockMvc
+class CapabilityAdminIT extends ItBase {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired DevLogMailSender mailBox;
+
+    String operatorToken;
+
+    @BeforeEach
+    void clean() throws Exception {
+        jdbc.update("DELETE FROM system_audit_event");
+        jdbc.update("DELETE FROM business_capability_version");
+        jdbc.update("DELETE FROM business_capability");
+        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "catalog-op@example.com");
+    }
+
+    @Test
+    void journeyA_uploadParseScanDraftPublishVisibleAndDownloadable() throws Exception {
+        String capabilityId = createCapability("skill");
+        byte[] zip = zip(new String[]{
+                "manifest.json",
+                "{\"kind\":\"skill\",\"name\":\"demo-skill\",\"version\":\"1.0.0\",\"permissions\":[\"fs.read\"]}",
+                "SKILL.md", "# demo"});
+        MvcResult uploaded = upload(capabilityId, "1.0.0", zip)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("draft"))
+                .andExpect(jsonPath("$.archive_sha256").isString())
+                .andExpect(jsonPath("$.signature").isString())
+                .andExpect(jsonPath("$.manifest.uwork_scan.verdict").value("structural-pass"))
+                .andReturn();
+        // 发布记录含 sha256/签名/扫描结论（DB 侧断言，US-PLT-02 GWT）
+        String sha256 = JSON.readTree(uploaded.getResponse().getContentAsString())
+                .path("archive_sha256").asString();
+        var row = jdbc.queryForMap(
+                "SELECT archive_sha256, signature, manifest FROM business_capability_version"
+                        + " WHERE capability_id = ? AND version = '1.0.0'",
+                capabilityId);
+        assertThat(row.get("archive_sha256")).isEqualTo(sha256);
+        assertThat(((String) row.get("signature"))).isNotBlank();
+        assertThat((String) row.get("manifest")).contains("structural-pass");
+        assertThat((String) row.get("manifest")).contains("非内容级恶意代码扫描");
+
+        publish(capabilityId, "1.0.0").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("published"))
+                .andExpect(jsonPath("$.published_at").isString());
+        // 市场可见
+        mvc.perform(get("/api/v1/capabilities?kind=skill"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].capability_id").value(capabilityId))
+                .andExpect(jsonPath("$.items[0].versions[0].version").value("1.0.0"));
+        // 下载 sha256 与 Content-Length 一致
+        MvcResult download = mvc.perform(get("/api/v1/capabilities/" + capabilityId
+                        + "/versions/1.0.0/archive")
+                        .header("Authorization", ItAccounts.bearer(userToken())))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(download.getResponse().getHeader("X-UWork-Archive-Sha256")).isEqualTo(sha256);
+        assertThat(download.getResponse().getContentLength()).isEqualTo(zip.length);
+        assertThat(download.getResponse().getContentAsByteArray()).isEqualTo(zip);
+        // 写操作 operator 审计（创建/上传/发布）
+        Integer operatorAudits = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE actor_type = 'operator'"
+                        + " AND action LIKE 'admin.capability%'",
+                Integer.class);
+        assertThat(operatorAudits).isEqualTo(3);
+    }
+
+    @Test
+    void parsingThreeCategoryErrors() throws Exception {
+        String capabilityId = createCapability("skill");
+        // ① 缺清单
+        upload(capabilityId, "1.0.0", zip(new String[] {"SKILL.md", "# no manifest"}))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_MANIFEST_MISSING"));
+        // ② 字段非法（缺 name）
+        upload(capabilityId, "1.0.0", zip(new String[] {
+                "manifest.json", "{\"kind\":\"skill\",\"version\":\"1.0.0\"}"}))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_MANIFEST_INVALID"));
+        // ②b kind 不一致
+        upload(capabilityId, "1.0.0", zip(new String[] {
+                "manifest.json", "{\"kind\":\"plugin\",\"name\":\"x\",\"version\":\"1.0.0\"}"}))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_MANIFEST_INVALID"));
+        // ③ 含符号链接
+        upload(capabilityId, "1.0.0", symlinkZip())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_SYMLINK_FOUND"));
+        // 失败后无版本行残留
+        Integer versions = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_version WHERE capability_id = ?",
+                Integer.class, capabilityId);
+        assertThat(versions).isZero();
+    }
+
+    @Test
+    void duplicateVersionUploadAndRepublishAreRejected() throws Exception {
+        String capabilityId = createCapability("skill");
+        byte[] zip = validSkillZip("1.0.0");
+        upload(capabilityId, "1.0.0", zip).andExpect(status().isOk());
+        publish(capabilityId, "1.0.0").andExpect(status().isOk());
+        // 同版本重复上传 → 409
+        upload(capabilityId, "1.0.0", zip)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_VERSION_EXISTS"));
+        // 同版本重复发布 → 409（HAZARD-05 红验）
+        publish(capabilityId, "1.0.0")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_VERSION_EXISTS"));
+    }
+
+    @Test
+    void retireHidesFromMarketButKeepsArchiveFile() throws Exception {
+        String capabilityId = createCapability("plugin");
+        upload(capabilityId, "1.0.0", validPluginZip("1.0.0")).andExpect(status().isOk());
+        publish(capabilityId, "1.0.0").andExpect(status().isOk());
+        String archiveUrl = jdbc.queryForObject(
+                "SELECT archive_url FROM business_capability_version WHERE capability_id = ?",
+                String.class, capabilityId);
+        // 下架：市场不再返回、制品文件仍在（US-PLT-03）
+        mvc.perform(post("/api/v1/admin/capabilities/" + capabilityId + "/retire")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("retired"));
+        mvc.perform(get("/api/v1/capabilities"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get("/api/v1/capabilities/" + capabilityId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_FOUND"));
+        assertThat(Files.exists(Paths.get("target/it-artifacts").resolve(archiveUrl))).isTrue();
+        // 版本行与制品记录未删
+        Integer rows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_version WHERE capability_id = ?",
+                Integer.class, capabilityId);
+        assertThat(rows).isEqualTo(1);
+    }
+
+    @Test
+    void rollbackToPreviousPublishedVersionKeepsContent() throws Exception {
+        String capabilityId = createCapability("skill");
+        upload(capabilityId, "1.0.0", validSkillZip("1.0.0")).andExpect(status().isOk());
+        publish(capabilityId, "1.0.0").andExpect(status().isOk());
+        upload(capabilityId, "1.2.0", validSkillZip("1.2.0")).andExpect(status().isOk());
+        publish(capabilityId, "1.2.0").andExpect(status().isOk());
+        String shaBefore = jdbc.queryForObject(
+                "SELECT archive_sha256 FROM business_capability_version"
+                        + " WHERE capability_id = ? AND version = '1.0.0'",
+                String.class, capabilityId);
+        // 回滚（P-11 纯状态机）＝当前最新 published 置 retired；上一 published 版本仍在发布
+        mvc.perform(post("/api/v1/admin/capabilities/" + capabilityId + "/versions/1.2.0/retire")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("retired"));
+        // retired→published 复置路径：把 1.0.0 退役后再复置发布（内容不变）
+        mvc.perform(post("/api/v1/admin/capabilities/" + capabilityId + "/versions/1.0.0/retire")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk());
+        publish(capabilityId, "1.0.0").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("published"));
+        // 市场唯一在发布版本为 1.0.0，内容（sha256）未变
+        MvcResult detail = mvc.perform(get("/api/v1/capabilities/" + capabilityId))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(JSON.readTree(detail.getResponse().getContentAsString())
+                .path("versions").size()).isEqualTo(1);
+        assertThat(JSON.readTree(detail.getResponse().getContentAsString())
+                .path("versions").get(0).path("version").asString()).isEqualTo("1.0.0");
+        String shaAfter = jdbc.queryForObject(
+                "SELECT archive_sha256 FROM business_capability_version"
+                        + " WHERE capability_id = ? AND version = '1.0.0'",
+                String.class, capabilityId);
+        assertThat(shaAfter).isEqualTo(shaBefore);
+    }
+
+    @Test
+    void adminEndpointsRequireOperator() throws Exception {
+        mvc.perform(get("/api/v1/admin/capabilities"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/admin/capabilities")
+                        .header("Authorization", ItAccounts.bearer(userToken())))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ADMIN_FORBIDDEN"));
+    }
+
+    // ---- helpers ----
+
+    private String createCapability(String kind) throws Exception {
+        MvcResult result = mvc.perform(post("/api/v1/admin/capabilities")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"kind\":\"" + kind + "\",\"publisher\":\"uwork\","
+                                + "\"display_name\":\"demo\",\"summary\":\"it\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("draft"))
+                .andReturn();
+        return JSON.readTree(result.getResponse().getContentAsString())
+                .path("capability_id").asString();
+    }
+
+    private org.springframework.test.web.servlet.ResultActions upload(
+            String capabilityId, String version, byte[] zip) throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "archive.zip", "application/zip", zip);
+        return mvc.perform(multipart("/api/v1/admin/capabilities/" + capabilityId + "/versions")
+                        .file(file)
+                        .param("version", version)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions publish(
+            String capabilityId, String version) throws Exception {
+        return mvc.perform(post("/api/v1/admin/capabilities/" + capabilityId
+                        + "/versions/" + version + "/publish")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)));
+    }
+
+    private String userToken() throws Exception {
+        return ItAccounts.registerUser(mvc, mailBox, jdbc, "catalog-user@example.com");
+    }
+
+    private static byte[] zip(String... entries) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            for (int i = 0; i + 1 < entries.length; i += 2) {
+                zip.putNextEntry(new ZipEntry(entries[i]));
+                zip.write(entries[i + 1].getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] validSkillZip(String version) throws IOException {
+        return zip(
+                "manifest.json",
+                "{\"kind\":\"skill\",\"name\":\"demo-skill\",\"version\":\"" + version + "\","
+                        + "\"permissions\":[\"fs.read\"]}",
+                "SKILL.md",
+                "# demo " + version);
+    }
+
+    private static byte[] validPluginZip(String version) throws IOException {
+        return zip(
+                "manifest.json",
+                "{\"kind\":\"plugin\",\"name\":\"demo-plugin\",\"version\":\"" + version + "\","
+                        + "\"components\":{\"skills\":[{\"id\":\"sk1\",\"version_range\":\">=1.0.0\"}],"
+                        + "\"connectors\":[]}}",
+                "plugin.js",
+                "// demo");
+    }
+
+    /** 含符号链接的 zip：JDK 26 移除 setUnixMode，改为对中央目录外部属性位直接置 S_IFLNK。 */
+    private static byte[] symlinkZip() throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            zip.putNextEntry(new ZipEntry("manifest.json"));
+            zip.write("{\"kind\":\"skill\",\"name\":\"x\",\"version\":\"1.0.0\"}"
+                    .getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("evil-link"));
+            zip.write("/etc/passwd".getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        byte[] zip = out.toByteArray();
+        int eocd = -1;
+        for (int i = zip.length - 22; i >= 0; i--) {
+            if ((zip[i] & 0xFF) == 0x50 && (zip[i + 1] & 0xFF) == 0x4B
+                    && (zip[i + 2] & 0xFF) == 0x05 && (zip[i + 3] & 0xFF) == 0x06) {
+                eocd = i;
+                break;
+            }
+        }
+        org.assertj.core.api.Assertions.assertThat(eocd).isGreaterThanOrEqualTo(0);
+        int count = (zip[eocd + 10] & 0xFF) | (zip[eocd + 11] & 0xFF) << 8;
+        int offset = (zip[eocd + 16] & 0xFF) | (zip[eocd + 17] & 0xFF) << 8
+                | (zip[eocd + 18] & 0xFF) << 16 | (zip[eocd + 19] & 0xFF) << 24;
+        for (int i = 0; i < count; i++) {
+            int nameLength = (zip[offset + 28] & 0xFF) | (zip[offset + 29] & 0xFF) << 8;
+            String name = new String(zip, offset + 46, nameLength, StandardCharsets.UTF_8);
+            if (name.equals("evil-link")) {
+                // S_IFLNK|0777 = 0120777（八进制）；外部属性高 16 位为 Unix mode（小端：+41 高 +40 低）
+                int mode = 0120777;
+                zip[offset + 38] = 0;
+                zip[offset + 39] = 0;
+                zip[offset + 40] = (byte) mode;
+                zip[offset + 41] = (byte) (mode >>> 8);
+            }
+            offset += 46 + nameLength
+                    + ((zip[offset + 30] & 0xFF) | (zip[offset + 31] & 0xFF) << 8)
+                    + ((zip[offset + 32] & 0xFF) | (zip[offset + 33] & 0xFF) << 8);
+        }
+        return zip;
+    }
+}

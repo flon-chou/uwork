@@ -1,0 +1,217 @@
+package com.uwork.server.catalog;
+
+import com.uwork.server.admin.AdminAuditWriter;
+import com.uwork.server.api.ApiError;
+import com.uwork.server.api.ApiException;
+import com.uwork.server.catalog.CapabilityRepository.CapabilityRow;
+import com.uwork.server.catalog.CapabilityRepository.VersionRow;
+import com.uwork.server.shared.ClockHolder;
+import com.uwork.server.shared.ShortId;
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 制品上架流水线（US-PLT-02/03 后端）：建草稿→上传（落盘→sha256→解析三分类→结构校验→签名→draft 版本行）
+ * →发布（HAZARD-05 版本不可变）→退役/下架（P-11：纯状态机操作，不删制品与版本行）。全部写操作落 operator 审计。
+ */
+@Service
+public class CapabilityAdminService {
+
+    private static final Set<String> KINDS = Set.of("skill", "connector", "plugin");
+    private static final Set<String> CAPABILITY_STATUSES = Set.of("draft", "published", "retired");
+
+    private final CapabilityRepository capabilities;
+    private final ArtifactStore store;
+    private final ArtifactScanner scanner;
+    private final ArtifactSigner signer;
+    private final AdminAuditWriter audit;
+    private final ClockHolder clock;
+    private final ObjectMapper mapper;
+
+    public CapabilityAdminService(
+            CapabilityRepository capabilities,
+            ArtifactStore store,
+            ArtifactScanner scanner,
+            ArtifactSigner signer,
+            AdminAuditWriter audit,
+            ClockHolder clock,
+            ObjectMapper mapper) {
+        this.capabilities = capabilities;
+        this.store = store;
+        this.scanner = scanner;
+        this.signer = signer;
+        this.audit = audit;
+        this.clock = clock;
+        this.mapper = mapper;
+    }
+
+    public CapabilityRow create(String kind, String publisher, String displayName, String summary) {
+        if (!KINDS.contains(kind)) {
+            throw new IllegalArgumentException("kind 仅允许 skill/connector/plugin");
+        }
+        requireText(publisher, "publisher");
+        requireText(displayName, "display_name");
+        CapabilityRow row =
+                new CapabilityRow(ShortId.next(), kind, publisher, displayName, summary, "draft",
+                        java.sql.Timestamp.from(clock.now()));
+        capabilities.insertCapability(row);
+        audit.write(
+                "admin.capability.created",
+                "capability",
+                row.capabilityId(),
+                null,
+                Map.of("kind", kind, "publisher", publisher, "display_name", displayName));
+        return row;
+    }
+
+    public VersionRow uploadVersion(String capabilityId, String version, MultipartFile archive) {
+        CapabilityRow capability = requireCapability(capabilityId);
+        if (version == null || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?")) {
+            throw new IllegalArgumentException("version 必填且须为语义化版本（如 1.2.0）");
+        }
+        if (capabilities.versionExists(capabilityId, version)) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_VERSION_EXISTS,
+                    HttpStatus.CONFLICT,
+                    "同版本已存在（HAZARD-05 版本不可变）：" + capabilityId + "@" + version);
+        }
+        byte[] bytes;
+        try {
+            bytes = archive == null ? new byte[0] : archive.getBytes();
+        } catch (IOException e) {
+            throw new IllegalArgumentException("制品读取失败：" + e.getMessage());
+        }
+        if (bytes.length == 0) {
+            throw new IllegalArgumentException("制品 zip 不能为空");
+        }
+        String sha256 = ArtifactStore.sha256Hex(bytes);
+        // 三分类在扫描内（缺清单/字段非法/含符号链接；深路径与尺寸阈值按参数非法拒绝）
+        ArtifactScanner.ScanResult scan = scanner.scan(bytes, capability.kind());
+        String signature = signer.signDigest(sha256);
+        String archiveUrl;
+        try {
+            archiveUrl = store.store(capabilityId, version, bytes);
+        } catch (IOException e) {
+            throw new IllegalStateException("制品落盘失败：" + e.getMessage(), e);
+        }
+        VersionRow row =
+                new VersionRow(
+                        ShortId.next(),
+                        capabilityId,
+                        version,
+                        sha256,
+                        archiveUrl,
+                        signature,
+                        readPermissions(scan.manifestJson()),
+                        scan.manifestJson(),
+                        "draft",
+                        null,
+                        java.sql.Timestamp.from(clock.now()));
+        capabilities.insertVersion(row);
+        audit.write(
+                "admin.capability.version.uploaded",
+                "capability_version",
+                capabilityId + "@" + version,
+                null,
+                Map.of(
+                        "archive_sha256", sha256,
+                        "scan_verdict", "structural-pass",
+                        "entry_count", scan.entryCount()));
+        return row;
+    }
+
+    /** 发布（draft/retired→published；已 published 拒 VERSION_EXISTS——同版本重复发布红验）。 */
+    public VersionRow publish(String capabilityId, String version) {
+        requireCapability(capabilityId);
+        VersionRow row = requireVersion(capabilityId, version);
+        if ("published".equals(row.status())) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_VERSION_EXISTS,
+                    HttpStatus.CONFLICT,
+                    "同版本重复发布被拒（HAZARD-05 版本不可变）：" + capabilityId + "@" + version);
+        }
+        capabilities.updateVersionStatus(capabilityId, version, "published");
+        // 能力整体随首个发布版本进入 published（下架 retired 保持，直至再发布）
+        capabilities.findCapability(capabilityId)
+                .filter(c -> "draft".equals(c.status()))
+                .ifPresent(c -> capabilities.updateCapabilityStatus(capabilityId, "published"));
+        audit.write(
+                "admin.capability.version.published",
+                "capability_version",
+                capabilityId + "@" + version,
+                Map.of("status", row.status()),
+                Map.of("status", "published", "archive_sha256", row.archiveSha256()));
+        return requireVersion(capabilityId, version);
+    }
+
+    /** 版本退役（published/draft→retired）。 */
+    public VersionRow retireVersion(String capabilityId, String version) {
+        requireCapability(capabilityId);
+        VersionRow row = requireVersion(capabilityId, version);
+        capabilities.updateVersionStatus(capabilityId, version, "retired");
+        audit.write(
+                "admin.capability.version.retired",
+                "capability_version",
+                capabilityId + "@" + version,
+                Map.of("status", row.status()),
+                Map.of("status", "retired"));
+        return requireVersion(capabilityId, version);
+    }
+
+    /** 下架（capability.status→retired；版本行与制品文件不动，US-PLT-03）。 */
+    public CapabilityRow retireCapability(String capabilityId) {
+        CapabilityRow row = requireCapability(capabilityId);
+        capabilities.updateCapabilityStatus(capabilityId, "retired");
+        audit.write(
+                "admin.capability.retired",
+                "capability",
+                capabilityId,
+                Map.of("status", row.status()),
+                Map.of("status", "retired", "note", "制品与版本行保留（审计需要）"));
+        return requireCapability(capabilityId);
+    }
+
+    public CapabilityRow requireCapability(String capabilityId) {
+        return capabilities
+                .findCapability(capabilityId)
+                .orElseThrow(() -> new ApiException(
+                        ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND, "能力不存在：" + capabilityId));
+    }
+
+    public VersionRow requireVersion(String capabilityId, String version) {
+        return capabilities
+                .findVersion(capabilityId, version)
+                .orElseThrow(() -> new ApiException(
+                        ApiError.CAPABILITY_NOT_FOUND,
+                        HttpStatus.NOT_FOUND,
+                        "能力版本不存在：" + capabilityId + "@" + version));
+    }
+
+    public void requireStatus(String status) {
+        if (status != null && !CAPABILITY_STATUSES.contains(status)) {
+            throw new IllegalArgumentException("status 仅允许 draft/published/retired");
+        }
+    }
+
+    private String readPermissions(String manifestJson) {
+        try {
+            JsonNode node = mapper.readTree(manifestJson).path("permissions");
+            return node.isMissingNode() || node.isNull() ? "[]" : node.toString();
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    private static void requireText(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(field + " 必填");
+        }
+    }
+}

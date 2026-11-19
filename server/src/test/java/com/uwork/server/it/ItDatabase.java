@@ -16,6 +16,25 @@ final class ItDatabase {
 
     private ItDatabase() {}
 
+    /** 清空账本流水（只追加触发器拦 DELETE：root 直连先摘后建，原样重建 cloud_schema.sql §2.7.1）。 */
+    static void clearLedgerEntries(org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        try (Connection conn = DriverManager.getConnection(
+                        "jdbc:mysql://127.0.0.1:13306/" + DB + "?connectionTimeZone=UTC", "root", "uwork");
+                Statement st = conn.createStatement()) {
+            st.execute("DROP TRIGGER IF EXISTS ledger_no_update");
+            st.execute("DROP TRIGGER IF EXISTS ledger_no_delete");
+            jdbc.update("DELETE FROM business_credit_ledger_entry");
+            st.execute("CREATE TRIGGER ledger_no_update BEFORE UPDATE ON business_credit_ledger_entry"
+                    + " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT ="
+                    + " 'business_credit_ledger_entry is append-only'");
+            st.execute("CREATE TRIGGER ledger_no_delete BEFORE DELETE ON business_credit_ledger_entry"
+                    + " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT ="
+                    + " 'business_credit_ledger_entry is append-only'");
+        } catch (Exception e) {
+            throw new IllegalStateException("账本清理失败", e);
+        }
+    }
+
     static synchronized void reset() {
         try (Connection conn = DriverManager.getConnection(ROOT_URL, "root", "uwork");
                 Statement st = conn.createStatement()) {

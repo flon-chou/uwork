@@ -39,6 +39,7 @@ public class MeteringEndpoint {
         Long input = null;
         Long output = null;
         Long cacheRead = null;
+        Long cacheWrite = null;
         String precision = "unknown";
         if (usageJson != null) {
             try {
@@ -48,6 +49,11 @@ public class MeteringEndpoint {
                     output = usage.path("completion_tokens").asLong();
                     JsonNode cached = usage.path("prompt_tokens_details").path("cached_tokens");
                     cacheRead = cached.isNumber() ? cached.asLong() : null;
+                    JsonNode cachedWrite = usage.path("cache_write_tokens");
+                    if (!cachedWrite.isNumber()) {
+                        cachedWrite = usage.path("completion_tokens_details").path("cached_creation_tokens");
+                    }
+                    cacheWrite = cachedWrite.isNumber() ? cachedWrite.asLong() : null;
                     precision = "measured";
                 }
             } catch (Exception e) {
@@ -56,11 +62,13 @@ public class MeteringEndpoint {
         }
         jdbc.update(
                 "UPDATE business_gateway_call_record SET input_tokens = ?, output_tokens = ?,"
-                        + " cache_read_tokens = ?, usage_precision = ?, final_usage_json = ?,"
-                        + " finished_at = NOW(6), status = 'ended' WHERE request_id = ? AND retry_seq = ?",
+                        + " cache_read_tokens = ?, cache_write_tokens = ?, usage_precision = ?,"
+                        + " final_usage_json = ?, finished_at = NOW(6), status = 'ended'"
+                        + " WHERE request_id = ? AND retry_seq = ?",
                 input,
                 output,
                 cacheRead,
+                cacheWrite,
                 precision,
                 usageJson,
                 requestId,

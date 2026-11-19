@@ -10,14 +10,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 /** IT 共享：邮箱注册即得会话，返回 access_token（登录态端点用；ADR-022 直调真实接口）。 */
-final class ItAccounts {
+public final class ItAccounts {
 
     private static final Pattern CODE_PATTERN = Pattern.compile("\\b(\\d{6})\\b");
     private static final Pattern ACCESS_PATTERN = Pattern.compile("\"access_token\":\"([^\"]+)\"");
 
     private ItAccounts() {}
 
-    static String registerAndLogin(MockMvc mvc, DevLogMailSender mailBox, String email)
+    public static String registerAndLogin(MockMvc mvc, DevLogMailSender mailBox, String email)
             throws Exception {
         mvc.perform(post("/api/v1/auth/register/email/request-code")
                         .contentType(MediaType.APPLICATION_JSON)

@@ -18,16 +18,27 @@ public class BillingSubjectRepository {
 
     /** 确保主体行存在（幂等）并 FOR UPDATE 锁定（§5.5.3 统一锁序第一步）。 */
     public SubjectRow lock(String ownerType, String ownerId) {
-        jdbc.update(
-                "INSERT IGNORE INTO business_billing_subject (owner_type, owner_id) VALUES (?, ?)",
-                ownerType,
-                ownerId);
-        return jdbc.queryForObject(
-                "SELECT owner_type, owner_id, status, version FROM business_billing_subject"
-                        + " WHERE owner_type = ? AND owner_id = ? FOR UPDATE",
-                (rs, i) -> new SubjectRow(rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4)),
-                ownerType,
-                ownerId);
+        // 先锁读（行存在时无插入意向锁参与，避免并发 INSERT IGNORE＋FOR UPDATE 死锁）；缺行才补插
+        var existing = find(ownerType, ownerId, true);
+        if (existing.isEmpty()) {
+            jdbc.update(
+                    "INSERT IGNORE INTO business_billing_subject (owner_type, owner_id) VALUES (?, ?)",
+                    ownerType,
+                    ownerId);
+            existing = find(ownerType, ownerId, true);
+        }
+        return existing.orElseThrow(() -> new IllegalStateException("计费主体行创建失败"));
+    }
+
+    private Optional<SubjectRow> find(String ownerType, String ownerId, boolean forUpdate) {
+        return jdbc.query(
+                        "SELECT owner_type, owner_id, status, version FROM business_billing_subject"
+                                + " WHERE owner_type = ? AND owner_id = ?" + (forUpdate ? " FOR UPDATE" : ""),
+                        (rs, i) -> new SubjectRow(rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4)),
+                        ownerType,
+                        ownerId)
+                .stream()
+                .findFirst();
     }
 
     public Optional<SubjectRow> find(String ownerType, String ownerId) {

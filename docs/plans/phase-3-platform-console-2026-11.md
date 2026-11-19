@@ -247,9 +247,9 @@
 **Interfaces:**
 - Produces: `POST /api/v1/admin/experts/import-preview`（上传旧定义导出文件→解析映射→预览：mapped 三要素＋缺件清单〔绑定引用的 capability_id 不在市场 published 集→标缺件，不阻塞〕）；`POST /api/v1/admin/experts/import`（确认→建 draft 专家+定义版本〔复用 T5 版本化发布流：definition_version/hash、uq 唯一〕）；全程审计（旧智能体定义是唯一迁移的旧云端资产）。旧格式样例实施前从仓外只读取证固定（~/Code/GitCode/lthink/agentcore 导出件）；无法完全取证的映射项按缺件标记处理，不臆造映射。
 
-- [ ] **Step 1: 取证＋写失败 IT**——脱敏样例三要素映射正确；绑定无对应能力→缺件标记且不阻塞发布（US-PLT-13 GWT）；导入→发布后市场列表可见（复用 T5 面断言）；审计行；畸形文件明确报错不半建
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（含 console 预览页组件测试）
-- [ ] **Step 3: 提交** `feat(server,console): 旧智能体定义转换导入（三要素映射/缺件标记）`
+- [x] **Step 1: 取证＋写失败 IT**——脱敏样例三要素映射正确；绑定无对应能力→缺件标记且不阻塞发布（US-PLT-13 GWT）；导入→发布后市场列表可见（复用 T5 面断言）；审计行；畸形文件明确报错不半建
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（含 console 预览页组件测试）
+- [x] **Step 3: 提交** `feat(server,console): 旧智能体定义转换导入（三要素映射/缺件标记）`
 
 ### Task 13: 组织迁入工具（US-PLT-12；依赖阶段 4 组织域最小面——Q-7）
 

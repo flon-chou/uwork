@@ -1,0 +1,166 @@
+// 旧智能体定义转换导入页（US-PLT-13）：上传→转换预览（完整项/缺件项）→补齐或确认→导入（建草稿）。
+
+import {Alert, Button, Card, Steps, Table, Tag, Upload, message} from 'antd';
+import {useState} from 'react';
+import {ApiRequestError, request} from '../../api/http';
+
+interface PreviewBinding {
+  capability_id: string;
+  kind: string;
+  version_range?: string;
+  missing: boolean;
+}
+
+interface PreviewItem {
+  display_name: string;
+  summary?: string;
+  persona_excerpt: string;
+  bindings: PreviewBinding[];
+  missing_bindings: Array<{capability_id: string; reason: string}>;
+  unmapped_sections: Array<{section: string; reason: string}>;
+  team_config?: string | null;
+}
+
+export default function ExpertImportPage() {
+  const [file, setFile] = useState<File | null>(null);
+  const [items, setItems] = useState<PreviewItem[] | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const preview = async () => {
+    if (!file) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const result = await request<{items: PreviewItem[]}>('/api/v1/admin/experts/import-preview', {
+        method: 'POST',
+        rawBody: form,
+      });
+      setItems(result.items);
+      message.success(`解析完成：${result.items.length} 个旧智能体定义`);
+    } catch (e) {
+      message.error(e instanceof ApiRequestError ? e.problem.detail ?? '解析失败' : '解析失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doImport = async (item: PreviewItem) => {
+    setBusy(true);
+    try {
+      await request('/api/v1/admin/experts/import', {
+        method: 'POST',
+        body: {
+          kind: 'expert',
+          display_name: item.display_name,
+          definition: {
+            display_name: item.display_name,
+            summary: item.summary,
+            persona: item.persona_excerpt,
+            bindings: item.bindings,
+            permissions: [],
+            authorization_requirements: [],
+            team_config: item.team_config ? JSON.parse(item.team_config) : null,
+          },
+        },
+      });
+      message.success(`「${item.display_name}」已导入为草稿（到「专家 · 定义管理」完善人设全文并发布）`);
+    } catch (e) {
+      message.error(e instanceof ApiRequestError ? e.problem.detail ?? '导入失败' : '导入失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card title="迁移 · 旧智能体定义转换导入">
+      <Steps
+        size="small"
+        current={items ? 1 : 0}
+        items={[
+          {title: '上传旧定义导出文件'},
+          {title: '转换预览（完整项/缺件项）'},
+          {title: '补齐或确认'},
+          {title: '导入为草稿（发布走专家管理流）'},
+        ]}
+      />
+      <Alert
+        type="info"
+        showIcon
+        style={{margin: 16}}
+        title="三要素映射：人设→persona、能力绑定→bindings、团队配置→team_config；无对应能力的绑定标记缺件（不阻塞导入，持续提示补齐）。旧智能体定义是唯一迁移的旧云端资产。"
+      />
+      <Upload.Dragger
+        maxCount={1}
+        beforeUpload={f => {
+          setFile(f);
+          return false;
+        }}
+        onRemove={() => {
+          setFile(null);
+          setItems(null);
+        }}
+        fileList={file ? [{uid: '1', name: file.name, status: 'done'}] : []}>
+        拖拽或点击选择旧定义导出 JSON 文件
+      </Upload.Dragger>
+      <Button type="primary" style={{marginTop: 12}} disabled={!file || busy} onClick={preview}>
+        {busy ? '解析中…' : '上传并转换预览'}
+      </Button>
+      {items && (
+        <div style={{marginTop: 16}}>
+          {items.map((item, index) => (
+            <Card key={index} size="small" title={item.display_name} style={{marginBottom: 12}}>
+              <p>
+                <Tag color="blue">人设</Tag>
+                {item.persona_excerpt}
+              </p>
+              <Table
+                size="small"
+                rowKey="capability_id"
+                pagination={false}
+                dataSource={item.bindings}
+                columns={[
+                  {title: 'capability_id', dataIndex: 'capability_id', key: 'id'},
+                  {title: '类型', dataIndex: 'kind', key: 'kind'},
+                  {title: '版本区间', dataIndex: 'version_range', key: 'range', render: (v?: string) => v ?? '—'},
+                  {
+                    title: '状态',
+                    dataIndex: 'missing',
+                    key: 'missing',
+                    render: (missing: boolean) =>
+                      missing ? <Tag color="orange">缺件（待补齐）</Tag> : <Tag color="green">完整</Tag>,
+                  },
+                ]}
+              />
+              {item.missing_bindings.length > 0 && (
+                <Alert
+                  style={{marginTop: 8}}
+                  type="warning"
+                  showIcon
+                  title={`缺件清单（不阻塞导入，持续提示补齐）：${item.missing_bindings
+                    .map(m => `${m.capability_id}（${m.reason}）`)
+                    .join('；')}`}
+                />
+              )}
+              {item.unmapped_sections.length > 0 && (
+                <Alert
+                  style={{marginTop: 8}}
+                  type="info"
+                  showIcon
+                  title={`无法映射的旧段（不臆造，需确认放弃或补齐）：${item.unmapped_sections
+                    .map(s => s.section)
+                    .join('、')}`}
+                />
+              )}
+              <Button style={{marginTop: 12}} disabled={busy} onClick={() => doImport(item)}>
+                确认导入为草稿
+              </Button>
+            </Card>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}

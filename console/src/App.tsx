@@ -15,6 +15,7 @@ import TrialPlanPage from './pages/plan/TrialPlanPage';
 import AuthConfigPage from './pages/authconfig/AuthConfigPage';
 import EmailConfigPage from './pages/platform/EmailConfigPage';
 import ExpertImportPage from './pages/migration/ExpertImportPage';
+import OrgMigrationPage from './pages/migration/OrgMigrationPage';
 
 export default function App() {
   return (
@@ -39,7 +40,7 @@ export default function App() {
           path="/orgs"
           element={<PlaceholderPage title="组织视图" note="组织域阶段 4 落地（US-ENT）。" />}
         />
-        <Route path="/orgs/migration" element={<PlaceholderPage title="组织迁入工具" />} />
+        <Route path="/orgs/migration" element={<OrgMigrationPage />} />
         <Route path="/migration/experts" element={<ExpertImportPage />} />
         <Route
           path="/audit"

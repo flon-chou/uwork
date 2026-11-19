@@ -48,6 +48,23 @@ public class AuditService {
         insertActor("operator", operatorId, action, subjectType, subjectId, before, after);
     }
 
+    /** operator 拒绝审计（独立提交：业务事务回滚不影响留痕，如常量项置关被拒）。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void appendOperatorDenied(
+            String action,
+            String operatorId,
+            String subjectType,
+            String subjectId,
+            Map<String, Object> detail) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (detail != null) {
+            metadata.putAll(detail);
+        }
+        insertFull(
+                action, "operator", operatorId, "denied", subjectType, subjectId,
+                null, null, null, null, null, JSONUtil.toJsonStr(metadata));
+    }
+
     /** system 审计（部署脚本 bootstrap＝actorId 'bootstrap'；非 HTTP 直调播种＝'direct'；§7.10 P-1）。 */
     public void appendSystem(
             String actorId,

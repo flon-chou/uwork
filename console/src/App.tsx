@@ -12,6 +12,7 @@ import PricesPage from './pages/model/PricesPage';
 import TimeBandsPage from './pages/model/TimeBandsPage';
 import PlansPage from './pages/plan/PlansPage';
 import TrialPlanPage from './pages/plan/TrialPlanPage';
+import AuthConfigPage from './pages/authconfig/AuthConfigPage';
 
 export default function App() {
   return (
@@ -26,7 +27,7 @@ export default function App() {
         <Route path="/model/time-bands" element={<TimeBandsPage />} />
         <Route path="/plan" element={<PlansPage />} />
         <Route path="/plan/trial" element={<TrialPlanPage />} />
-        <Route path="/auth-config" element={<PlaceholderPage title="登录与注册配置" />} />
+        <Route path="/auth-config" element={<AuthConfigPage />} />
         <Route
           path="/accounts"
           element={<PlaceholderPage title="运营账号管理" note="US-PLT-18（P1），阶段 3 不实施。" />}

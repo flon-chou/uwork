@@ -37,4 +37,10 @@ public class AdminAuditWriter {
     public void deniedAccess(String accountId, String path) {
         audit.appendDenied("admin.access.denied", accountId, "", Map.of("path", path));
     }
+
+    /** operator 操作被拒的留痕（独立提交，业务事务回滚不影响——如常量项置关被拒）。 */
+    public void denied(String action, String subjectType, String subjectId, Map<String, Object> detail) {
+        String operator = AdminContext.operatorIdOrNull();
+        audit.appendOperatorDenied(action, operator == null ? "unknown" : operator, subjectType, subjectId, detail);
+    }
 }

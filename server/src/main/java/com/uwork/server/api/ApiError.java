@@ -51,5 +51,8 @@ public final class ApiError {
     // 套餐域（§5.3，2026-11-20 阶段 3 Q-2 裁定登记）
     public static final String PLAN_VERSION_IMMUTABLE = "PLAN_VERSION_IMMUTABLE"; // §5.3（已发布/已售版本不可原地修改）
 
+    // 登录配置域（§7.8，2026-11-20 阶段 3 Q-2 裁定登记）
+    public static final String AUTH_CONSTANT_REQUIRED = "AUTH_CONSTANT_REQUIRED"; // §7.8（常量项配置为关被拒，§7.2.3）
+
     private ApiError() {}
 }

@@ -220,9 +220,9 @@
 **Interfaces:**
 - Produces: `GET/PUT /api/v1/admin/auth-config`（九项全量——§7.2.1 唯一登记处为键名真源；邮箱密码登录与邮箱注册两项服务端常量置关即拒）；`GET /api/v1/admin/auth-config/impact-preview`（按待发布配置计算受影响存量账号数——如「仅用微信登录且未设密码的账号 N 个」：按 identity 表 provider 覆盖与 password_hash 空统计，直插身份数据驱动 IT）；PUT 可选 `force_logout_affected=true`（受影响账号 policy_version+1——旧 access 下次请求 401，P-10）。生效路径复用既有公开接口（≤60s 缓存过期——IT 以改 version 后轮询 auth-config 断言）。服务端逐端点强制负例注记（审核轮补）：可关闭的登录方式（手机号/微信）均为 P1 通道、阶段 3 无对应端点，`AUTH_METHOD_DISABLED` 强制在阶段 3 结构性不可测——本阶段对应负例＝注册侧 `REGISTRATION_CLOSED` 服务端强制（阶段 1 RegistrationIT 在案）＋常量项置关拒绝；被关闭登录方式对应端点的 `AUTH_METHOD_DISABLED` 强制随 P1 通道（手机号/微信）落地补验。
 
-- [ ] **Step 1: 写失败 IT**——九项写入后 `GET /api/v1/public/auth-config` 反映新值（≤60s 轮询断言）且 ETag 变化；常量两项置关 400 拒绝（红验）＋审计行（denied）；影响预览计数正确（直插 wechat-only 无密码身仧行）；强制下线后受影响账号旧 access 401、未勾选时会话保留；每次写审计含操作人与前后值
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（server IT＋console 组件测试：常量项开关禁用态、影响预览展示、二次确认 diff）
-- [ ] **Step 3: 提交** `feat(server,console): 登录配置管理面（九项/常量拒绝/影响预览/强制下线）`
+- [x] **Step 1: 写失败 IT**——九项写入后 `GET /api/v1/public/auth-config` 反映新值（≤60s 轮询断言）且 ETag 变化；常量两项置关 400 拒绝（红验）＋审计行（denied）；影响预览计数正确（直插 wechat-only 无密码身仧行）；强制下线后受影响账号旧 access 401、未勾选时会话保留；每次写审计含操作人与前后值
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（server IT＋console 组件测试：常量项开关禁用态、影响预览展示、二次确认 diff）
+- [x] **Step 3: 提交** `feat(server,console): 登录配置管理面（九项/常量拒绝/影响预览/强制下线）`
 
 ### Task 11: 邮件配置管理面（US-PLT-19 收口）
 

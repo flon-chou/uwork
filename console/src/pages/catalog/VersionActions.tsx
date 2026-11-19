@@ -1,0 +1,148 @@
+// 版本/能力操作（US-PLT-03 界面）：发布/退役/下架/回滚，全部走 ConfirmChange（二次确认＋影响面）。
+
+import {Button, message} from 'antd';
+import {useState} from 'react';
+import {
+  Capability,
+  CapabilityVersion,
+  publishVersion,
+  retireCapability,
+  retireVersion,
+} from '../../api/catalog';
+import ConfirmChange from '../../components/ConfirmChange';
+
+/** 单版本操作：发布（draft/retired→published）／退役。 */
+export function VersionActions({
+  capability,
+  version,
+  onChanged,
+}: {
+  capability: Capability;
+  version: CapabilityVersion;
+  onChanged: () => void;
+}) {
+  const [confirming, setConfirming] = useState<'publish' | 'retire' | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const execute = async (action: 'publish' | 'retire') => {
+    setBusy(true);
+    try {
+      if (action === 'publish') {
+        await publishVersion(capability.capability_id, version.version);
+        message.success(`版本 ${version.version} 已发布`);
+      } else {
+        await retireVersion(capability.capability_id, version.version);
+        message.success(`版本 ${version.version} 已退役`);
+      }
+      setConfirming(null);
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      {version.status !== 'published' && (
+        <a onClick={() => setConfirming('publish')}>发布</a>
+      )}
+      {version.status === 'published' && <a onClick={() => setConfirming('retire')}>退役</a>}
+      <ConfirmChange
+        open={confirming === 'publish'}
+        title={`发布版本 ${version.version}`}
+        diffRows={[{field: '版本状态', before: version.status, after: 'published'}]}
+        impact={[
+          '发布后市场可见、客户端可安装该版本',
+          '同版本重复发布将被拒绝（版本不可变）',
+        ]}
+        onConfirm={() => execute('publish')}
+        onCancel={() => setConfirming(null)}
+      />
+      <ConfirmChange
+        open={confirming === 'retire'}
+        title={`退役版本 ${version.version}`}
+        diffRows={[{field: '版本状态', before: 'published', after: 'retired'}]}
+        impact={[
+          '市场不再返回该版本，新安装不可用',
+          '已安装用户不再收到该版本更新',
+          '不删除制品文件与版本记录（审计需要）',
+        ]}
+        onConfirm={() => execute('retire')}
+        onCancel={() => setConfirming(null)}
+      />
+      {busy && <span style={{marginLeft: 8}}>处理中…</span>}
+    </>
+  );
+}
+
+/** 能力级操作：下架（整能力 retired）／回滚（当前 published 置退役＋指定已退役版本复置发布，P-11 纯状态机）。 */
+export function CapabilityActions({
+  capability,
+  onChanged,
+}: {
+  capability: Capability;
+  onChanged: () => void;
+}) {
+  const [confirming, setConfirming] = useState<'retire' | 'rollback' | null>(null);
+  const versions = capability.versions ?? [];
+  const currentPublished = versions.find(v => v.status === 'published');
+  // 回滚目标＝最近一个已退役的已发布过版本（published_at 存在）
+  const rollbackTarget = versions
+    .filter(v => v.status === 'retired' && v.published_at)
+    .sort((a, b) => (b.published_at ?? '').localeCompare(a.published_at ?? ''))[0];
+
+  const retire = async () => {
+    await retireCapability(capability.capability_id);
+    message.success('能力已下架');
+    setConfirming(null);
+    onChanged();
+  };
+
+  const rollback = async () => {
+    if (!currentPublished || !rollbackTarget) {
+      return;
+    }
+    await retireVersion(capability.capability_id, currentPublished.version);
+    await publishVersion(capability.capability_id, rollbackTarget.version);
+    message.success(`已回滚到 ${rollbackTarget.version}（版本内容未变）`);
+    setConfirming(null);
+    onChanged();
+  };
+
+  return (
+    <>
+      {capability.status === 'published' && <a onClick={() => setConfirming('retire')}>下架</a>}
+      {currentPublished && rollbackTarget && (
+        <a style={{marginLeft: 12}} onClick={() => setConfirming('rollback')}>
+          回滚到 {rollbackTarget.version}
+        </a>
+      )}
+      <ConfirmChange
+        open={confirming === 'retire'}
+        title={`下架能力 ${capability.display_name}`}
+        diffRows={[{field: '能力状态', before: capability.status, after: 'retired'}]}
+        impact={[
+          '市场不再返回该能力，新安装不可用',
+          '已安装用户不再收到更新',
+          '不删除制品文件与版本记录（审计需要）',
+        ]}
+        onConfirm={retire}
+        onCancel={() => setConfirming(null)}
+      />
+      <ConfirmChange
+        open={confirming === 'rollback'}
+        title={`回滚到版本 ${rollbackTarget?.version ?? ''}`}
+        diffRows={[
+          {field: '在发布版本', before: currentPublished?.version, after: rollbackTarget?.version},
+        ]}
+        impact={[
+          '当前在发布版本置退役，目标已退役版本复置发布',
+          '纯状态机操作，不修改任何版本内容（sha256 不变）',
+          '不删除制品文件与版本记录（审计需要）',
+        ]}
+        onConfirm={rollback}
+        onCancel={() => setConfirming(null)}
+      />
+    </>
+  );
+}

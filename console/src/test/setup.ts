@@ -6,8 +6,11 @@ import {afterEach} from 'vitest';
 
 afterEach(() => {
   cleanup();
-  // antd message/notification 渲染在组件树外的 body 挂载点，cleanup 不会移除——手工清理防跨用例串扰
-  document.querySelectorAll('.ant-message, .ant-notification').forEach(node => node.remove());
+  // antd message/notification 渲染在组件树外的 body 门户，cleanup 不会移除——经官方 API 销毁防跨用例串扰
+  void import('antd').then(({message, notification}) => {
+    message.destroy();
+    notification.destroy();
+  });
 });
 
 // Node ≥25 自带惰性 localStorage 占位对象（无方法），vitest 合并全局时会盖过 jsdom 的实现

@@ -135,9 +135,9 @@
 - Consumes: T3 全部端点；T2 `http`/`ConfirmChange`。
 - Produces: 目录管理页组（路由 `/catalog`）；发布页展示扫描结论摘要与 sha256/签名指纹（US-PLT-02 界面要点）。
 
-- [ ] **Step 1: 组件级失败测试**——三分类报错文案与错误码映射展示；发布前 ConfirmChange 展示影响面（市场可见性变化）；下架/回滚二次确认含「不删除制品」说明；同版本冲突错误呈现
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（`cd console && pnpm test && pnpm build`；后同）
-- [ ] **Step 3: 提交** `feat(console): 目录管理页（上传/三分类报错/发布/下架/回滚）`
+- [x] **Step 1: 组件级失败测试**——三分类报错文案与错误码映射展示；发布前 ConfirmChange 展示影响面（市场可见性变化）；下架/回滚二次确认含「不删除制品」说明；同版本冲突错误呈现
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（`cd console && pnpm test && pnpm build`；后同）
+- [x] **Step 3: 提交** `feat(console): 目录管理页（上传/三分类报错/发布/下架/回滚）`
 
 ### Task 5: 专家定义发布后端与消费五接口（US-PLT-04）
 

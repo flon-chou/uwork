@@ -4,13 +4,14 @@ import {Navigate, Route, Routes} from 'react-router';
 import AdminLayout from './layout/AdminLayout';
 import Login from './pages/Login';
 import PlaceholderPage from './pages/PlaceholderPage';
+import CapabilitiesPage from './pages/catalog/CapabilitiesPage';
 
 export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login onSuccess={() => window.location.assign('/')} />} />
       <Route element={<AdminLayout />}>
-        <Route path="/catalog" element={<PlaceholderPage title="制品管理" />} />
+        <Route path="/catalog" element={<CapabilitiesPage />} />
         <Route path="/experts" element={<PlaceholderPage title="专家定义管理" />} />
         <Route path="/model/channels" element={<PlaceholderPage title="渠道管理" />} />
         <Route path="/model/overlays" element={<PlaceholderPage title="能力与默认档" />} />

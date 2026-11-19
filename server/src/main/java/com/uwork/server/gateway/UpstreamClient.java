@@ -32,12 +32,15 @@ public class UpstreamClient {
         return new UpstreamResponse(
                 response.statusCode(),
                 response.headers().firstValue("content-type").orElse("application/json"),
-                response.body());
+                response.body(),
+                response.headers());
     }
 
     private static String stripTrailingSlash(String url) {
         return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }
 
-    public record UpstreamResponse(int statusCode, String contentType, InputStream body) {}
+    public record UpstreamResponse(
+            int statusCode, String contentType, InputStream body,
+            java.net.http.HttpHeaders headers) {}
 }

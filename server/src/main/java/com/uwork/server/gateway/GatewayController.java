@@ -3,12 +3,12 @@ package com.uwork.server.gateway;
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
 import com.uwork.server.billing.GuardService;
+import com.uwork.server.billing.UsageObserver;
+import com.uwork.server.pricing.dto.DimensionPrices;
 import com.uwork.server.gateway.AdmissionService.Admission;
 import com.uwork.server.gateway.ChannelRouter.Candidate;
 import com.uwork.server.gateway.ErrorClassifier.Class;
 import com.uwork.server.gateway.UpstreamClient.UpstreamResponse;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +37,7 @@ public class GatewayController {
     private final GatewayCodec codec;
     private final UpstreamClient upstream;
     private final GuardService guard;
+    private final MeteringEndpoint metering;
 
     public GatewayController(
             AdmissionService admission,
@@ -45,7 +46,8 @@ public class GatewayController {
             RetryPolicy retryPolicy,
             GatewayCodec codec,
             UpstreamClient upstream,
-            GuardService guard) {
+            GuardService guard,
+            MeteringEndpoint metering) {
         this.admission = admission;
         this.router = router;
         this.classifier = classifier;
@@ -53,6 +55,7 @@ public class GatewayController {
         this.codec = codec;
         this.upstream = upstream;
         this.guard = guard;
+        this.metering = metering;
     }
 
     @PostMapping(value = "/api/v1/model-gateway/v1/chat/completions")
@@ -89,17 +92,65 @@ public class GatewayController {
         }
 
         List<Candidate> candidates = router.route(request.model());
-        UpstreamResponse response = sendWithFailover(adm, request, candidates);
+        SentAttempt sent = sendWithFailover(adm, request, candidates);
         boolean stream = Boolean.TRUE.equals(request.stream());
+        String upstreamRequestId =
+                sent.response().headers().firstValue("x-request-id").orElse(null);
+        metering.onUpstreamAccepted(adm.requestId(), sent.retrySeq(), upstreamRequestId, stream);
         MediaType contentType = stream
                 ? MediaType.TEXT_EVENT_STREAM
-                : MediaType.parseMediaType(response.contentType());
-        StreamingResponseBody body = out -> relay(response.body(), out);
+                : MediaType.parseMediaType(sent.response().contentType());
+        StreamingResponseBody body = out -> {
+            UsageObserver.RelayResult observed =
+                    UsageObserver.relayAndObserve(sent.response().body(), out);
+            if (observed.usageJson() == null) {
+                // 无最终 usage：按输入与已收输出估算触发停止判定（§5.5.2-4；结束按 unknown 记账）
+                guard.observe(
+                        adm.replyId(),
+                        adm.requestId(),
+                        UsageObserver.estimateObservedCredits(
+                                rawBodyLength(adm.requestDigest(), rawBody),
+                                observed.observedChars(),
+                                snapshotPrices(adm.pricingSnapshot()),
+                                snapshotCacheInPrompt(adm.pricingSnapshot())));
+            }
+            metering.onCallFinished(adm.requestId(), sent.retrySeq(), observed.usageJson());
+        };
         return ResponseEntity.ok().contentType(contentType).body(body);
     }
 
-    /** 错误分类重试与故障转移（PoC-5 语义）。 */
-    private UpstreamResponse sendWithFailover(
+    private record SentAttempt(UpstreamResponse response, int retrySeq) {}
+
+    private static int rawBodyLength(String digest, byte[] rawBody) {
+        return rawBody == null ? 0 : rawBody.length;
+    }
+
+    private static DimensionPrices snapshotPrices(String snapshot) {
+        try {
+            tools.jackson.databind.JsonNode node = new tools.jackson.databind.ObjectMapper().readTree(snapshot);
+            return new DimensionPrices(
+                    new java.math.BigDecimal(node.path("input_credits_per_ktok").asText("0")),
+                    new java.math.BigDecimal(node.path("output_credits_per_ktok").asText("0")),
+                    new java.math.BigDecimal(node.path("cache_read_credits_per_ktok").asText("0")),
+                    new java.math.BigDecimal(node.path("cache_write_credits_per_ktok").asText("0")));
+        } catch (Exception e) {
+            return new DimensionPrices(
+                    java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
+                    java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO);
+        }
+    }
+
+    private static boolean snapshotCacheInPrompt(String snapshot) {
+        try {
+            return new tools.jackson.databind.ObjectMapper()
+                    .readTree(snapshot).path("cache_in_prompt_tokens").asBoolean(false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 错误分类重试与故障转移（PoC-5 语义）；返回最终成功尝试与其 retry_seq。 */
+    private SentAttempt sendWithFailover(
             Admission adm, GatewayChatRequest request, List<Candidate> candidates) {
         int candidateIndex = 0;
         int retrySeq = 0;
@@ -131,7 +182,7 @@ public class GatewayController {
                 failureName = e.getClass().getSimpleName();
             }
             if (failureName == null) {
-                return response;
+                return new SentAttempt(response, retrySeq);
             }
             // 失败尝试：is_billable=0（平台承担，重复用量不重复计费；§5.4.3「重试」行）
             admission.markAttemptFailed(adm.requestId(), retrySeq, failureName, failureStatus);
@@ -170,18 +221,6 @@ public class GatewayController {
             return new tools.jackson.databind.ObjectMapper().readValue(channel.paramMappingJson(), Map.class);
         } catch (Exception e) {
             return Map.of();
-        }
-    }
-
-    /** SSE 逐帧中继：上游流逐块写出、逐块 flush（不重编码、不缓整段）。 */
-    private void relay(InputStream upstreamBody, OutputStream out) throws java.io.IOException {
-        try (upstreamBody) {
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = upstreamBody.read(buffer)) >= 0) {
-                out.write(buffer, 0, read);
-                out.flush();
-            }
         }
     }
 

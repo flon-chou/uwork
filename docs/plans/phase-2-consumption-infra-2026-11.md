@@ -188,9 +188,9 @@
 **Interfaces:**
 - Produces: 流中观测（供应商流有 usage 取累计值；否则按输入与已收输出估算 `observed_credits` 标 `estimated`；结束用最终原生 usage 校正；缺失＝NULL/unknown 不当 0——客户端事件绝非收费真源）；`CallAccountService.settleCall(requestId, retrySeq)`＝每调用结束记账（固定锁序主体→成员额度→轮次→调用→lot；锁内查 `accounted_at` 与 usage 幂等键；归一后按 §5.4.2 累计差额计价；FIFO 扣减＋尾差平台承担；同事务写 `business_usage_record`/consume 流水/成员 used/批次累计/`accounted_at` 并清除 observed；失败事务可重放不双扣）；封账联动（Task 6 close 只封账不二次扣减）；`ReconcileJob`（每日：`Σ流水=Σ批次剩余=余额` 两侧独立断言；每小时：网关原生 usage 对内核事件与批次，差异 >0.5% 告警并置主体 frozen；对账告警为 `USAGE_UNPAIRED` 语义——§5.6：仅告警不据其收费。frozen 恢复流最小面：service 方法级恢复＋`version` 递增＋审计行，§5.5.3 口径，不开 HTTP 端点——管理面随阶段 3）。
 
-- [ ] **Step 1: 写失败 IT**——estimated→measured 只入账一次；重复结束/重复回调不双扣；流断后按 `upstream_request_id` 查询恢复；最终 usage 漏报标 unknown 不扣用户、成本照实；批次三额恒等（accrued＝settled＋platform_covered）；**HAZARD-22 红验：注释掉记账调用→断言每调用必有 usage/流水行的测试变红（零写入不允许静默通过），恢复后复绿并留证据**
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=MeteringIT`）
-- [ ] **Step 3: 提交** `feat(server): 网关计量与每调用记账闭环＋对账任务（HAZARD-22 防线）`
+- [x] **Step 1: 写失败 IT**——estimated→measured 只入账一次；重复结束/重复回调不双扣；流断后按 `upstream_request_id` 查询恢复；最终 usage 漏报标 unknown 不扣用户、成本照实；批次三额恒等（accrued＝settled＋platform_covered）；**HAZARD-22 红验：注释掉记账调用→断言每调用必有 usage/流水行的测试变红（零写入不允许静默通过），恢复后复绿并留证据**
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=MeteringIT`）
+- [x] **Step 3: 提交** `feat(server): 网关计量与每调用记账闭环＋对账任务（HAZARD-22 防线）`
 
 ### Task 11: L5 云端层与 §5.11 验收自动化
 

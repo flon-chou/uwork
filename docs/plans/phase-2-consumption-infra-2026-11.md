@@ -37,8 +37,12 @@
 | Q-4 | **PoC-1 覆盖面**：§6.7 PoC-1 行写「3 家上游（百炼、DeepSeek、Kimi）」，§6.6 DECISION-27 写「PoC-1 按全清单覆盖」（含 Anthropic、OpenAI）——同文档两口径。建议按 DECISION-27（2026-11-03 已决标注）＝5 家全清单；跨境网络与密钥合规为渠道开通前置确认项 | 5 家全清单 | 实施前 |
 | Q-5 | **PoC-4 延迟阈值定值**：P50 新增 ≤50ms / P99 新增 ≤150ms 标注【示例阈值，可调】；架构 §12「尚未定值的项目不由实施者暗定」。建议维持示例口径跑 PoC-4 实测，数据随报告呈报后定值 | 实测后定值 | PoC 实施时 |
 | Q-6 | **设备登记协议缺口**：`business_device.public_key_fingerprint` 非空但设备注册与指纹生成协议未设计（设备管理 US-CLI-67 为 P2）。建议阶段 2 最小面：登记端点收名称/平台，指纹以设备侧自报随机指纹（SHA-256 形制）占位，完整设备身份协议待 P2/安全轮设计 | 占位指纹最小面 | 实施前 |
+| Q-7 | **US-PLT-05 判据正文供应商清单残留（审核轮发现）**：platform.md US-PLT-05 验收标准仍写「首批供应商为百炼、DeepSeek、Kimi、Anthropic、OpenAI（DECISION-27）」——DECISION-27 已 2026-11-19 更新为六家（百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI；Anthropic 移出首批），software-design §6.6/§6.7 已同步而三端故事未回写；三端故事 GWT 为需求判据真源，Task 2 验收口径须以回写后为准 | 回写 platform.md US-PLT-05 为六家清单 | 实施前（执行前置） |
+| Q-8 | **§9.9 映射表缺 MiniMax 行（审核轮发现）**：DECISION-27 六家含 MiniMax 且 PoC-1 按全清单覆盖，但 §9.9「厂商思考参数映射表（唯一权威表）」无 MiniMax 行——Task 9 种子数据与 Task 12 PoC-1 对 MiniMax 缺权威映射依据；并须核证 AgentScope 2.0.12 有无 MiniMax 官方模型类（无官方类则按智谱「兼容端点」同口径登记，PoC 载体表述随之落位） | §9.9 增补 MiniMax 行＋官方模型类核证 | 实施前（执行前置） |
+| Q-9 | **§6.9 管理端点方法位缺口（审核轮发现）**：§6.9 表方法列仅 GET/POST，未登记 Task 2 所需 `PATCH /api/v1/admin/channels/{id}`（渠道更新）与 `PUT /api/v1/admin/model-overlays/{model_id}`（覆盖层发布）——按铁律「新增先登记再实现」须补登记后实施 | §6.9 补 PATCH/PUT 方法位 | 实施前（执行前置） |
+| Q-10 | **辅助调用 source=asr 与 DDL 枚举不一致（审核轮发现）**：§5.4.3 称转写调用 source=asr，但 §2.7.1 `business_usage_record.source` 枚举无 asr（仅 model_call/compaction/memory/title/embedding/rerank/other）；转写计量未核证（总纲 Q-16）且接线在阶段 5，接线前须对齐 | DDL 枚举补 asr 或 §5.4.3 改落 other | 阶段 5 泳道接线前（低紧急度） |
 
-**执行前置（已随 2026-11-19 裁定完成）**：Q-1~Q-6 经用户逐项拍板，端点路径/协议头/基准模型配置键/5 个网关错误码已回写 software-design（§5.6 计费端点与请求头、§6.9 接口登记、§7.14 设备身份协议），DECISION-27 与 §6.7 PoC-1 已统一为六家清单（Anthropic 移出首批）。裁定明细：Q-1/Q-2 批准建议值；Q-3 子集方案（阶段 2 自动化 REQ-BILLING-02/03/04/05/11＋算例回归，09 仅交付 pricing 数据半边，10 归阶段 3）；Q-4 六家＝百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI；Q-5 延迟阈值实测后定值；Q-6 改判**本阶段做完整设备身份协议**（设计 §7.14；US-CLI-67 用户面仍 P2）。
+**执行前置（已随 2026-11-19 裁定完成）**：Q-1~Q-6 经用户逐项拍板，端点路径/协议头/基准模型配置键/5 个网关错误码已回写 software-design（§5.6 计费端点与请求头、§6.9 接口登记、§7.14 设备身份协议），DECISION-27 与 §6.7 PoC-1 已统一为六家清单（Anthropic 移出首批）。裁定明细：Q-1/Q-2 批准建议值；Q-3 子集方案（阶段 2 自动化 REQ-BILLING-02/03/04/05/11＋算例回归，09 仅交付 pricing 数据半边，10 归阶段 3）；Q-4 六家＝百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI；Q-5 延迟阈值实测后定值；Q-6 改判**本阶段做完整设备身份协议**（设计 §7.14；US-CLI-67 用户面仍 P2）。2026-11-19 审核轮新增 Q-7~Q-10（裁定回写后遗留的真源同步缺口，见登记表），实施前须经用户裁定回写，不得暗定。
 
 ## 环境事实（2026-11-19 实测）
 
@@ -72,7 +76,7 @@
 - Test: `server/src/test/java/com/uwork/server/it/ChannelAdminIT.java`、`OverlayAdminIT.java`
 
 **Interfaces:**
-- Produces: `POST /api/v1/admin/channels`（provider/base_url/api_key/priority/weight/retry_policy/param_mapping/model_catalog/status；api_key 仅写入 `api_key_cipher`，响应永不回显——只回「已配置」＋更新时间）；`PATCH /api/v1/admin/channels/{id}`；`GET` 列表；`POST /api/v1/admin/channels/{id}/probe`（上游连通性检查、记录最近探活时间与结果、不发用户流量，R16）；`PUT /api/v1/admin/model-overlays/{model_id}`（is_available/display_group/sort_order/default_level/default_window_ratio/level_map/thinking_ineffective_risk，§9.2 四类覆盖）；`GET /api/v1/models`（登录态：覆盖层＋生效价格指针的目录视图）。`ChannelKeyCipher.encrypt/decrypt`（AES-GCM 信封，主密钥经 env 注入）。全部写操作落审计行（复用 `AuditService`）。
+- Produces: `POST /api/v1/admin/channels`（provider/base_url/api_key/priority/weight/retry_policy/param_mapping/model_catalog/status；api_key 仅写入 `api_key_cipher`，响应永不回显——只回「已配置」＋更新时间）；`PATCH /api/v1/admin/channels/{id}`；`GET` 列表；`POST /api/v1/admin/channels/{id}/probe`（上游连通性检查、记录最近探活时间与结果、不发用户流量，R16）；`PUT /api/v1/admin/model-overlays/{model_id}`（is_available/display_group/sort_order/default_level/default_window_ratio/level_map/thinking_ineffective_risk，§9.2 四类覆盖）；`GET /api/v1/models`（登录态：覆盖层＋生效价格指针的目录视图）。`ChannelKeyCipher.encrypt/decrypt`（AES-GCM 信封，主密钥经 env 注入）。`PATCH /api/v1/admin/channels/{id}` 与 `PUT /api/v1/admin/model-overlays/{model_id}` 的方法位待 §6.9 补登记后实施（Q-9）。全部写操作落审计行（复用 `AuditService`）。
 
 - [ ] **Step 1: 写失败 IT**——渠道 CRUD＋密钥不回显（红负例：任何响应无明文）；param_mapping/model_catalog JSON 结构校验（映射是数据，§6.5.3）；探活打本地仿真上游记录结果；overlay 发布与 `GET /api/v1/models` 合并视图（能力以官方卡为准、商业以云端为准——目录视图含 overlay 字段，官方卡字段由客户端合并，本接口不伪造）；审计行断言
 - [ ] **Step 2: 跑红** `cd server && mvn -q test -Dtest='ChannelAdminIT,OverlayAdminIT' -Dgroups=it -Dsurefire.exclude.it=`
@@ -85,9 +89,9 @@
 - Test: `server/src/test/java/com/uwork/server/it/PriceAdminIT.java`、`TimeBandAdminIT.java`、`PricingPublicIT.java`
 
 **Interfaces:**
-- Produces: `POST /api/v1/admin/model-prices`（四维单价＋`min_charge_credits`＋`rate_version` 递增＋生效区间，版本化发布不可变）；`POST /api/v1/admin/provider-prices`（上游成本行，按生效区间多行）；`POST /api/v1/admin/billing-items`（非 token 计费项）；`POST /api/v1/admin/time-bands`（时段带＋weekdays＋multiplier/absolute 二选一模式校验＋rate_version＋生效区间；**同模型同版本时段带重叠在发布服务端拦截**——含跨零点展平比较）；`GET /api/v1/pricing`（公开只读：`rate_version`＋生效时间＋四维单价＋物化倍率＋分时规则＋基准模型标注，版本缓存）。倍率物化调 Task 1 `PricingCalculator`（结构单价换算，§5.2.2 唯一口径）。发布与预览（典型会话成本影响）均落审计。
+- Produces: `POST /api/v1/admin/model-prices`（四维单价＋`min_charge_credits`＋`rate_version` 递增＋生效区间，版本化发布不可变）；`POST /api/v1/admin/provider-prices`（上游成本行，按生效区间多行）；`POST /api/v1/admin/billing-items`（非 token 计费项）；`POST /api/v1/admin/time-bands`（时段带＋weekdays＋multiplier/absolute 二选一模式校验＋rate_version＋生效区间；**同模型同版本时段带重叠在发布服务端拦截**——含跨零点展平比较）；`GET /api/v1/pricing`（公开只读：`rate_version`＋生效时间＋四维单价＋物化倍率＋分时规则＋基准模型标注，版本缓存）。倍率物化调 Task 1 `PricingCalculator`（结构单价换算，§5.2.2 唯一口径；基准模型＝配置键 `pricing.base_model_id`，§6.9 登记）。发布（新 `rate_version` 物化倍率）落审计；生效前预览＝管理端以编辑中四维单价本地精算典型会话成本（§5.2.3 精算器同口径），无独立后端端点、不落审计。
 
-- [ ] **Step 1: 写失败 IT**——REQ-BILLING-11 判据：重叠发布被拦（红验）＋二选一模式校验＋无命中回落基础价＋预检按当前时段估价；US-PLT-07 判据：发布即新 `rate_version` 物化倍率、历史版本不追溯（改价后旧批次重算仍用旧快照）；`GET /api/v1/pricing` 免登录可取
+- [ ] **Step 1: 写失败 IT**——REQ-BILLING-11 判据：重叠发布被拦（红验）＋二选一模式校验＋无命中回落基础价＋预检按当前时段估价＋分时仅影响计价、不影响模型可用性与预检拦截逻辑（US-PLT-08 边界判据）；US-PLT-07 判据：发布即新 `rate_version` 物化倍率、历史版本不追溯（改价后旧批次重算仍用旧快照）；`GET /api/v1/pricing` 免登录可取
 - [ ] **Step 2: 跑红 → 实现 → 跑绿**（命令同 Task 2 形制，`-Dtest='PriceAdminIT,TimeBandAdminIT,PricingPublicIT'`）
 - [ ] **Step 3: 提交** `feat(server): 价格/倍率/分时发布与公开价格接口（版本化＋重叠拦截）`
 
@@ -112,7 +116,7 @@
 - Test: `server/src/test/java/com/uwork/server/it/SessionAuthIT.java`、`GatewayTokenIT.java`、`DeviceIT.java`；`client/backend/tests/test_device_identity.py`
 
 **Interfaces:**
-- Produces: `SessionAuth.resolve(authorizationHeader) -> SessionPrincipal(accountId, authSessionId, policyVersion)`（验签＋`business_auth_session` 行 active＋`policy_version` 一致，否则 401 `AUTH_INVALID_CREDENTIALS` 语义）；设备身份协议按设计 §7.14——主进程生成 Ed25519 密钥对（私钥仅 OS 钥匙串，经 preload 暴露注册动作）、`public_key_fingerprint=SHA-256(公钥 DER)` 十六进制，`POST /api/v1/devices`（登录态；名称/平台/公钥/指纹；云端校验指纹与公钥一致性后生成 short_id 返回 device_id），内核把 device_id＋指纹落 `device.json`（幂等，重复注册生成新设备行）；`POST /api/v1/gateway-tokens`（为当前账号＋指定设备签发，token 一次性回显、SHA-256 落 `token_hash`，`rate_limit` 默认 JSON）；`DELETE /api/v1/gateway-tokens/{id}`（吊销即时生效）。US-CLI-67 用户面（设备查看/下线）仍 P2 不做。吊销后网关侧拒绝在 Task 8 端到端复验。
+- Produces: `SessionAuth.resolve(authorizationHeader) -> SessionPrincipal(accountId, authSessionId, deviceId, policyVersion)`（验签＋`business_auth_session` 行 active＋`policy_version` 一致，否则 401 `AUTH_INVALID_CREDENTIALS` 语义；`deviceId` 取自会话行 `device_id`——DDL「桌面会话必填，网关拒绝无设备绑定的会话」，Task 8 四关联比对令牌设备＝会话设备）；设备身份协议按设计 §7.14——主进程生成 Ed25519 密钥对（私钥仅 OS 钥匙串；注册由主进程在登录会话建立后执行，渲染层消费面随 US-CLI-67（P2））、`public_key_fingerprint=SHA-256(公钥 DER)` 十六进制，`POST /api/v1/devices`（登录态；名称/平台/公钥/指纹；云端校验指纹与公钥一致性后生成 short_id 返回 device_id）；主进程注册成功后经内核既有票据鉴权 HTTP 通道把 device_id＋指纹交内核，由 `device.py` 落 `device.json`（§1.4 所有者＝内核；已登记则跳过注册＝幂等，无 `device.json` 才注册——同账号多设备各自独立生成新设备行，§7.14）；`POST /api/v1/gateway-tokens`（为当前账号＋指定设备签发，token 一次性回显、SHA-256 落 `token_hash`，`rate_limit` 默认 JSON）；`DELETE /api/v1/gateway-tokens/{id}`（吊销即时生效）。US-CLI-67 用户面（设备查看/下线）仍 P2 不做；§7.14「云端本阶段提供内部吊销接口位」落在 `DeviceRepository` 吊销方法（无用户界面、不开新端点）。吊销后网关侧拒绝在 Task 8 端到端复验。
 
 - [ ] **Step 1: 写失败 IT/测试**——无/伪/过期 Bearer 各 401；改密后（policy_version+1）旧 access 拒绝；设备注册指纹与公钥不一致拒绝、一致通过并落库；`device.json` 幂等登记（内核测试）；令牌签发回显一次、库中仅哈希；重复签发多设备互不干扰
 - [ ] **Step 2: 跑红 → 实现（server 四件＋客户端主进程 device.ts＋内核 device.py）→ 跑绿**（`-Dtest='SessionAuthIT,GatewayTokenIT,DeviceIT'`＋`uv run pytest tests/test_device_identity.py`）；`make e2e-l1` 保持全绿（access 结构变更回归）
@@ -152,7 +156,7 @@
 - Test: `server/src/test/java/com/uwork/server/it/GatewayProxyIT.java`
 
 **Interfaces:**
-- Produces: 请求链＝Bearer 网关令牌（→device→account）＋`X-UWork-Reply-Id`/`X-UWork-Request-Id` 头＋open 轮归属一致（账号/设备/主体/会话逐调用复查，会话撤销即拒）＋严格模型身份（model ∈ 目录，P-3）＋`GuardService.admitCall` → **admitted 记录先落库（`request_digest` 计算，入库失败不发送）** → 渠道 `param_mapping` 应用 → 上游发送 → SSE 逐帧中继（`StreamingResponseBody`）。`request_id` 幂等：相同 request_id 重复请求且摘要/归属一致不重发上游（回读在途），不一致 `BILLING_CALL_CONFLICT`。错误码：Q-2 清单。
+- Produces: 请求链＝Bearer 网关令牌（→device→account）＋`X-UWork-Reply-Id`/`X-UWork-Request-Id` 头＋open 轮归属一致（账号/设备/主体/会话逐调用复查；登录会话复查＝按 open 轮 `auth_session_id` 查 `business_auth_session` 行 active、未撤销、`device_id` 与令牌设备一致——§6.5.1 设备令牌+登录会话双校验）＋严格模型身份（model ∈ 目录，P-3）＋`GuardService.admitCall` → **admitted 记录先落库（`request_digest` 计算，入库失败不发送）** → 渠道 `param_mapping` 应用 → 上游发送 → SSE 逐帧中继（`StreamingResponseBody`）。调用登记 `source`（§2.7.1 `business_usage_record.source` 枚举）：会话模型调用＝`model_call`，辅助调用 `compaction`/`memory`/`title`/`embedding`/`rerank` 结算路径本期就绪（范围外条目落点；内核接线阶段 5）。`request_id` 幂等：相同 request_id 重复请求且摘要/归属一致不重发上游（回读在途），不一致 `BILLING_CALL_CONFLICT`。错误码：Q-2 清单。
 
 - [ ] **Step 1: 写失败 IT**（仿真上游）——无令牌/吊销令牌 401 且仿真上游请求数=0；无预检轮/伪造归属/closed 轮重放各拒绝且上游请求数=0（REQ-BILLING-03 判据）；思考参数族（开/关/三档/预算型/未配置五态）经网关到上游请求体逐字段保真（仿真上游回显断言，HAZARD-03）；白名单外字段显式 400；流式分块顺序与思考/正文块不丢失错序；admitted 行先于上游发送（断开上游仍留 admitted 记录）
 - [ ] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=GatewayProxyIT`）
@@ -166,7 +170,7 @@
 - Test: `server/src/test/java/com/uwork/server/it/FailoverIT.java`
 
 **Interfaces:**
-- Produces: `ChannelRouter.route(modelId)`（优先级→权重→启用状态，同模型多渠道候选序）；`ErrorClassifier.classify(httpStatus, error) -> RETRYABLE/SWITCHABLE/PASS_THROUGH`；重试语义（PoC-5）：渠道级错误分类重试、按权重切换，**每次实际尝试独立 `retry_seq`**、切换前重新检查轮次/余额/额度（复检守卫）、已停止不得重试、失败尝试 `is_billable=false`、重复用量不重复计费、错误显式透传。五供应商 `param_mapping` 种子数据行（百炼/DeepSeek/Kimi/Anthropic/OpenAI，按 §9.9 映射表数据化——Q-4 批准后含 Anthropic/OpenAI 行）。
+- Produces: `ChannelRouter.route(modelId)`（优先级→权重→启用状态，同模型多渠道候选序）；`ErrorClassifier.classify(httpStatus, error) -> RETRYABLE/SWITCHABLE/PASS_THROUGH`；重试语义（PoC-5）：渠道级错误分类重试、按权重切换，**每次实际尝试独立 `retry_seq`**、切换前重新检查轮次/余额/额度（复检守卫）、已停止不得重试、失败尝试 `is_billable=false`、重复用量不重复计费、错误显式透传。六供应商 `param_mapping` 种子数据行（百炼/DeepSeek/智谱/Kimi/MiniMax/OpenAI——Q-4 裁定六家全清单，按 §9.9 映射表数据化；MiniMax 行缺权威映射，随 Q-8 裁定后落）。
 
 - [ ] **Step 1: 写失败 IT**——主渠道注入 5xx/超时→按权重切换成功；切换前守卫复检（耗尽后不切换直接拒）；每次尝试独立 retry_seq 且失败尝试不计费；全部候选穷尽→`GATEWAY_CHANNEL_UNAVAILABLE` 显式错误
 - [ ] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=FailoverIT`）
@@ -180,7 +184,7 @@
 - Test: `server/src/test/java/com/uwork/server/it/MeteringIT.java`
 
 **Interfaces:**
-- Produces: 流中观测（供应商流有 usage 取累计值；否则按输入与已收输出估算 `observed_credits` 标 `estimated`；结束用最终原生 usage 校正；缺失＝NULL/unknown 不当 0——客户端事件绝非收费真源）；`CallAccountService.settleCall(requestId, retrySeq)`＝每调用结束记账（固定锁序主体→成员额度→轮次→调用→lot；锁内查 `accounted_at` 与 usage 幂等键；归一后按 §5.4.2 累计差额计价；FIFO 扣减＋尾差平台承担；同事务写 `business_usage_record`/consume 流水/成员 used/批次累计/`accounted_at` 并清除 observed；失败事务可重放不双扣）；封账联动（Task 6 close 只封账不二次扣减）；`ReconcileJob`（每日：`Σ流水=Σ批次剩余=余额` 两侧独立断言；每小时：网关原生 usage 对内核事件与批次，差异 >0.5% 告警并置主体 frozen——frozen 恢复流最小面：审计＋version 递增接口占位）。
+- Produces: 流中观测（供应商流有 usage 取累计值；否则按输入与已收输出估算 `observed_credits` 标 `estimated`；结束用最终原生 usage 校正；缺失＝NULL/unknown 不当 0——客户端事件绝非收费真源）；`CallAccountService.settleCall(requestId, retrySeq)`＝每调用结束记账（固定锁序主体→成员额度→轮次→调用→lot；锁内查 `accounted_at` 与 usage 幂等键；归一后按 §5.4.2 累计差额计价；FIFO 扣减＋尾差平台承担；同事务写 `business_usage_record`/consume 流水/成员 used/批次累计/`accounted_at` 并清除 observed；失败事务可重放不双扣）；封账联动（Task 6 close 只封账不二次扣减）；`ReconcileJob`（每日：`Σ流水=Σ批次剩余=余额` 两侧独立断言；每小时：网关原生 usage 对内核事件与批次，差异 >0.5% 告警并置主体 frozen；对账告警为 `USAGE_UNPAIRED` 语义——§5.6：仅告警不据其收费。frozen 恢复流最小面：service 方法级恢复＋`version` 递增＋审计行，§5.5.3 口径，不开 HTTP 端点——管理面随阶段 3）。
 
 - [ ] **Step 1: 写失败 IT**——estimated→measured 只入账一次；重复结束/重复回调不双扣；流断后按 `upstream_request_id` 查询恢复；最终 usage 漏报标 unknown 不扣用户、成本照实；批次三额恒等（accrued＝settled＋platform_covered）；**HAZARD-22 红验：注释掉记账调用→断言每调用必有 usage/流水行的测试变红（零写入不允许静默通过），恢复后复绿并留证据**
 - [ ] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=MeteringIT`）
@@ -203,9 +207,9 @@
 
 **Files:**
 - Create: `client/backend/tests/poc/conftest.py`（复用 `test_e2e_l1.py` server 拉起形制＋网关令牌与预检封装）、`test_poc1_param_fidelity.py`、`test_poc3_stream_fidelity.py`、`test_poc4_latency.py`、`test_poc5_failover.py`、`test_poc6_attribution.py`、`poc2_sample_collect.py`（样本采集与比对脚本，非 pytest 断言）
-- Modify: `Makefile`（`poc-gateway`：起 dev-mysql → `cd client/backend && uv run pytest tests/poc -q`）
+- Modify: `Makefile`（`poc-gateway`：起 dev-mysql → `cd client/backend && uv run pytest tests/poc -q`；并把 `tests/poc` 自默认收集排除——pytest `norecursedirs` 或等价，`make kernel-test` 无上游密钥不红且无跳过，总纲 §2 默认集口径不受影响；`poc-gateway` 以显式路径运行不受排除影响）
 
-**Interfaces:** PoC 载体＝官方模型类（api_base 指向本地网关＋网关令牌）→ 网关 → 真实上游（密钥 env `UWORK_POC_<PROVIDER>_API_KEY` 注入，不落盘）。判据原文以 §6.7 表为准；覆盖面＝六家全清单（百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI——Q-4 裁定，§6.7/DECISION-27 已同步）。
+**Interfaces:** PoC 载体＝官方模型类（api_base 指向本地网关＋网关令牌）→ 网关 → 真实上游（密钥 env `UWORK_POC_<PROVIDER>_API_KEY` 注入，不落盘）；智谱无官方模型类，按 §9.9「兼容端点」口径以官方 OpenAI 兼容模型类接入；MiniMax 载体随 Q-8 官方模型类核证落位。判据原文以 §6.7 表为准；覆盖面＝六家全清单（百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI——Q-4 裁定，§6.7/DECISION-27 已同步）。
 
 - [ ] **Step 1: PoC-6 先行**——核证官方公开 metadata/header 扩展能传 reply_id/request_id，且模型调用前、每次工具执行前可挂云端守卫；公开钩子未核证或覆盖不全即回报裁定（不另造 SDK/第二网关），不得宣称通过
 - [ ] **Step 2: PoC-1**——五态思考参数（含「未配置」用例：请求体不含该字段，§9.10 ①）经真实上游回显/思考事件断言；各家逐组合跑通，任一失败修复后复测
@@ -243,6 +247,6 @@
 1. **五条工作流落点**：①模型网关（四关联鉴权/转发/调用记录）→ Task 5/8/9/10；②计价引擎（三表＋公式＋分时）→ Task 1/3；③账本时序（预检→实时守卫→封账、R-O 尾差、支付单号与调用计量幂等分别定义）→ Task 4/6/7/10；④模型目录后端（能力卡覆盖层＋单价/倍率/默认档/分时发布接口）→ Task 2/3；⑤§6.7 PoC 全判据 → Task 12（PoC-6 前置核证）。
 2. **需求对齐**：US-PLT-05/06/07/08 后端半边（Task 2/3）、US-CLI-43/45/46 云端层判据（Task 10/3/11）有承载；判据原文不复制，以三端故事文件为准；验收门对齐总纲阶段 2 行（§6.7 全过＋§5.11 自动化＋HAZARD-22 红验＋L5 云端层）。
 3. **设计对齐**：DDL 与计价公式不转录（§2.7.1/§5.4.2 唯一真源）；§5.5 时序七步、§5.6 协议与已登记错误码、§6.5.2 借鉴清单、§6.5.3 三条反面约束、§9.9 映射表数据化、§9.2 四类覆盖均有落点；平移面（DECISION-24）与新建面（渠道聚合/路由/重试）在 P-1~P-3 区分，旧仓「发送后留痕」升级为「admitted 先落库」（§5.5.2）。
-4. **范围纪律**：Q-1~Q-6 待裁定不暗定（端点/错误码/基准模型载体须先登记再实现）；范围外清单明确；全局约束（总纲 §2）隐含继承不重述。
+4. **范围纪律**：Q-1~Q-6 已裁定（执行前置段）、Q-7~Q-10 待裁定不暗定（端点/错误码/基准模型载体/管理方法位/MiniMax 映射须先登记再实现）；范围外清单明确；全局约束（总纲 §2）隐含继承不重述。
 5. **类型一致**：`SessionAuth.resolve`/`PricingCalculator` 族/`LedgerService.consume`/`IdempotencyKeys.consume`/`GuardService.admitCall`/`CallAccountService.settleCall`/`ChannelRouter.route`/`ErrorClassifier.classify` 签名在 Interfaces 固定，跨任务一致；仿真上游（P-8）与 PoC 载体（P-11）边界写明。
 6. **内核预算**：阶段 2 产品层零增量（台账 352 行不变；tests/ 与 PoC 脚本不计入，架构 §9）。

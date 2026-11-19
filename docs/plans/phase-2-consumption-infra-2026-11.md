@@ -146,9 +146,9 @@
 **Interfaces:**
 - Produces: `GuardService.admitCall(replyId, requestId)`（主体锁内：`business_billing_subject.status='active'` 校验→实时有效余额＝`max(0, 有效 lot 余额−本主体所有尚未记账调用的在途已观测应计)`、成员有效额度同口径＋未覆盖一次最低费→余额/额度/并发统一检查→不通过返回拒绝码，通过则登记 admitted 计数）；`observe` 触发的停止判定（流式观测更新也触发）；耗尽语义（任一为 0→open 轮写 `stop_reason` 并返回 should_stop；充值不复活已停止旧轮；拿不到守卫结果按拒绝处理）。R-O 收尾唯一语义在网关侧配合（Task 8/10 收口）。
 
-- [ ] **Step 1: 写失败 IT**——零余额/零成员额度各拒绝（`BILLING_INSUFFICIENT_CREDIT`/`BILLING_QUOTA_EXCEEDED`）；在途观测影响新准入（另一轮在途应计压低有效余额）；估算误触停止不自动重开旧轮；frozen 主体 `BILLING_SUBJECT_SUSPENDED` 且换 reply_id 不可绕过
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=GuardIT`）
-- [ ] **Step 3: 提交** `feat(server): 统一守卫与耗尽停止语义（实时有效余额/在途观测）`
+- [x] **Step 1: 写失败 IT**——零余额/零成员额度各拒绝（`BILLING_INSUFFICIENT_CREDIT`/`BILLING_QUOTA_EXCEEDED`）；在途观测影响新准入（另一轮在途应计压低有效余额）；估算误触停止不自动重开旧轮；frozen 主体 `BILLING_SUBJECT_SUSPENDED` 且换 reply_id 不可绕过
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=GuardIT`）
+- [x] **Step 3: 提交** `feat(server): 统一守卫与耗尽停止语义（实时有效余额/在途观测）`
 
 ### Task 8: 网关出口 I——编解码、四关联准入与 SSE 中继
 

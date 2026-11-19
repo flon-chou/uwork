@@ -11,8 +11,8 @@ import json
 import time
 
 import pytest
+from agentscope.credential import OpenAICredential
 from agentscope.model import OpenAIChatModel
-from agentscope.model._openai_chat._model import OpenAICredential
 from conftest import PROVIDERS, provider_key, user_msg
 
 SAMPLES = 10

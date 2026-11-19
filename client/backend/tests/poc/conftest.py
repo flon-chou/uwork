@@ -277,9 +277,10 @@ def session(stack):
 
 def official_model(provider: str, model_id: str, api_key: str, reply_id: str, request_id: str,
                    thinking=None, stream: bool = True):
-    """构造指向本地网关的官方模型类（header 经 client_kwargs.default_headers 公开面传入）。"""
+    """构造指向本地网关的官方模型类（credential 经 agentscope.credential 公开包构造；
+    header 经 client_kwargs.default_headers 公开面传入）。"""
+    from agentscope.credential import OpenAICredential
     from agentscope.model import OpenAIChatModel
-    from agentscope.model._openai_chat._model import OpenAICredential
 
     parameters = OpenAIChatModel.Parameters()
     if thinking:

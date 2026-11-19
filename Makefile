@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check console-check cloud-test check dev-mysql dev-mysql-clean paths-check e2e-l1 e2e-l5 poc-gateway
+.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check console-check cloud-test check dev-mysql dev-mysql-clean paths-check e2e-l1 e2e-l5 e2e-l7 poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -23,6 +23,12 @@ e2e-l1:
 e2e-l5:
 	bash scripts/dev/mysql.sh up
 	cd server && mvn -q test -Dtest='L5CloudIT,ConcurrencyIT,BillingAcceptanceIT' -Dgroups=it -Dsurefire.exclude.it=
+
+# 阶段 3 验收门：L7 后端半边（Q-3 子集：发布→同源同值→新轮新 rate_version 不追溯＋重叠拦截＋upcoming）
+# ＋平台运营权限负例（Q-10 三点清单）。IT 过滤必须带 -Dtest=（同上）
+e2e-l7:
+	bash scripts/dev/mysql.sh up
+	cd server && mvn -q test -Dtest='L7PricingIT,AdminPermissionIT' -Dgroups=it -Dsurefire.exclude.it=
 
 # PoC 判据（§6.7；P-11）：显式路径运行不受 norecursedirs 排除影响；上游密钥经 env 注入
 poc-gateway:

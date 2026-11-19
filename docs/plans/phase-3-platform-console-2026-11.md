@@ -123,7 +123,7 @@
 - [x] **Step 1: 写失败 IT**——旅程 A 全链（合法插件 zip→流水线→发布→市场可见→下载 sha256 一致）；三分类报错各一例（缺清单/非法字段/含符号链接 zip 构造样本落 tests 资源）；同版本重复发布拒绝（红验）；下架后市场接口不返回、制品文件仍在（P-4 目录断言）；回滚到上一 published 版本且版本行内容未变；发布记录含 sha256/签名/扫描结论；全部写操作有 operator 审计行
 - [x] **Step 2: 跑红** `cd server && mvn -q test -Dtest='CapabilityAdminIT,CapabilityMarketIT' -Dgroups=it -Dsurefire.exclude.it=`
 - [x] **Step 3: 实现 → 跑绿**；`make cloud-test` 全绿
-- [ ] **Step 4: 提交** `feat(server): 制品上架流水线与市场目录后端（三防/签名/不可变/下架回滚）`
+- [x] **Step 4: 提交** `feat(server): 制品上架流水线与市场目录后端（三防/签名/不可变/下架回滚）`
 
 ### Task 4: console 目录管理页（US-PLT-02/03 界面）
 
@@ -165,7 +165,7 @@
 
 - [x] **Step 1: 组件级失败测试**——五分页签编辑与必填校验；版本 diff 渲染；发布 ConfirmChange（含「人设仅经鉴权 detail 内存态下发」影响说明）；对外文案禁用词断言（§4.8 三禁语）
 - [x] **Step 2: 跑红 → 实现 → 跑绿**
-- [ ] **Step 3: 提交** `feat(console): 专家定义管理页（分页签编辑器/版本 diff/发布流）`
+- [x] **Step 3: 提交** `feat(console): 专家定义管理页（分页签编辑器/版本 diff/发布流）`
 
 ### Task 7: console 模型配置面四页（US-PLT-05/06/07/08 界面收口＋Q-8 公告数据半边）
 
@@ -301,11 +301,11 @@
 
 **Interfaces:** 验收门＝总纲阶段 3 行：L7 后端半边（Q-3 子集）＋平台运营权限负例（Q-10 口径）＋US-PLT P0 16 条逐条 GWT。
 
-- [ ] **Step 1: L7PricingIT**——operator 发布新四维单价（新 rate_version＋物化倍率）→ `GET /api/v1/pricing` 与 `GET /api/v1/models` 同源同值（rate_version/单价一致）→ 发布前 open 的轮按旧快照结算、发布后新预检轮取新 rate_version（不追溯——历史批次金额断言不变）；分时发布→新轮按新时段价、旧轮不变；重叠发布被拦复验；upcoming 公告数据半边（随 Q-8 裁定）
-- [ ] **Step 2: AdminPermissionIT**——非 operator（普通登录态/无凭证/无效令牌）对 admin 全端点族采样 403/401；审计/对账/报表响应字段白名单无正文（Q-10③）；组织作用域查询无未过滤跨组织成员数据面（Q-10②）
-- [ ] **Step 3: `make check && make e2e-l1 && make e2e-l5 && make e2e-l7 && make poc-gateway` 全绿**（既有门无回归；console-check 已入 check 链）
-- [ ] **Step 4: 验证报告**——US-PLT P0 16 条逐条 GWT 归集表（每条→IT/组件测试/页面走查证据指针）；T2 护栏红验与 T14 不存在性红验证据；浏览器走查记录（架构 §13.7：与自动化分别呈现，不互相替代）；内核预算零增量登记（台账 442 行不变）；待裁定项处置状态如实登记
-- [ ] **Step 5: 提交** `test: 阶段 3 平台端验证报告与 L7 验收门`
+- [x] **Step 1: L7PricingIT**——operator 发布新四维单价（新 rate_version＋物化倍率）→ `GET /api/v1/pricing` 与 `GET /api/v1/models` 同源同值（rate_version/单价一致）→ 发布前 open 的轮按旧快照结算、发布后新预检轮取新 rate_version（不追溯——历史批次金额断言不变）；分时发布→新轮按新时段价、旧轮不变；重叠发布被拦复验；upcoming 公告数据半边（随 Q-8 裁定）
+- [x] **Step 2: AdminPermissionIT**——非 operator（普通登录态/无凭证/无效令牌）对 admin 全端点族采样 403/401；审计/对账/报表响应字段白名单无正文（Q-10③）；组织作用域查询无未过滤跨组织成员数据面（Q-10②）
+- [x] **Step 3: `make check && make e2e-l1 && make e2e-l5 && make e2e-l7 && make poc-gateway` 全绿**（既有门无回归；console-check 已入 check 链）
+- [x] **Step 4: 验证报告**——US-PLT P0 16 条逐条 GWT 归集表（每条→IT/组件测试/页面走查证据指针）；T2 护栏红验与 T14 不存在性红验证据；浏览器走查记录（架构 §13.7：与自动化分别呈现，不互相替代）；内核预算零增量登记（台账 442 行不变）；待裁定项处置状态如实登记
+- [x] **Step 5: 提交** `test: 阶段 3 平台端验证报告与 L7 验收门`
 
 ---
 

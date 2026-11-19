@@ -126,6 +126,36 @@ def mail_code(server_log: Path) -> str:
     raise AssertionError("server 日志未出现验证码")
 
 
+_OPERATOR_TOKEN: str | None = None
+_OPERATOR_EMAIL = "poc-operator@example.com"
+
+
+def operator_bearer(server_log: Path) -> str:
+    """operator 会话（阶段 3 鉴权收口后 admin 面必需；幂等：在册则直登）。"""
+    global _OPERATOR_TOKEN
+    if _OPERATOR_TOKEN:
+        return _OPERATOR_TOKEN
+    with httpx.Client(base_url=SERVER_BASE, trust_env=False, timeout=30) as http:
+        http.post("/api/v1/auth/register/email/request-code", json={"email": _OPERATOR_EMAIL})
+        code = mail_code(server_log)
+        login = http.post(
+            "/api/v1/auth/register/email",
+            json={"email": _OPERATOR_EMAIL, "code": code, "password": "poc-pass-phrase"},
+        )
+        if login.status_code == 409:
+            login = http.post(
+                "/api/v1/auth/login/email",
+                json={"email": _OPERATOR_EMAIL, "password": "poc-pass-phrase"},
+            )
+        login.raise_for_status()
+        _mysql_exec(
+            "UPDATE business_account SET platform_role = 'operator'"
+            f" WHERE primary_email = '{_OPERATOR_EMAIL}'"
+        )
+        _OPERATOR_TOKEN = login.json()["access_token"]
+    return _OPERATOR_TOKEN
+
+
 class GatewaySession:
     """一个账号的网关链路封装：设备→令牌→批次→渠道→预检→官方模型类构造。"""
 
@@ -133,6 +163,7 @@ class GatewaySession:
         import hashlib
         import secrets
 
+        self.server_log = server_log
         self.http = httpx.Client(base_url=SERVER_BASE, trust_env=False, timeout=30)
         # 注册＋登录（直调真实接口，ADR-022）
         self.http.post("/api/v1/auth/register/email/request-code", json={"email": email})
@@ -219,6 +250,7 @@ class GatewaySession:
         mapping = {"passthrough_fields": fields}
         created = self.http.post(
             "/api/v1/admin/channels",
+            headers={"Authorization": f"Bearer {operator_bearer(self.server_log)}"},
             json={
                 "name": name,
                 "provider": "poc",

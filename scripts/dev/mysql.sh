@@ -37,9 +37,10 @@ up() {
   table_count=$(docker exec "$CONTAINER" mysql -uuwork -puwork -N -e \
     "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='uwork_cloud'" 2>/dev/null || echo 0)
   if [ "${table_count:-0}" -eq 0 ]; then
-    docker exec -i "$CONTAINER" mysql -uuwork -puwork uwork_cloud \
+    # 用 root 装载：mysql:8 默认开 binlog，非 SUPER 用户建触发器被拒（2026-11-20 重建容器实测）
+    docker exec -i "$CONTAINER" mysql -uroot -puwork uwork_cloud \
       < "$script_dir/../../server/src/main/resources/db/cloud_schema.sql"
-    echo "已初始化 uwork_cloud schema（44 表）"
+    echo "已初始化 uwork_cloud schema（45 表）"
   fi
 }
 

@@ -10,6 +10,8 @@ import ChannelsPage from './pages/model/ChannelsPage';
 import OverlayPage from './pages/model/OverlayPage';
 import PricesPage from './pages/model/PricesPage';
 import TimeBandsPage from './pages/model/TimeBandsPage';
+import PlansPage from './pages/plan/PlansPage';
+import TrialPlanPage from './pages/plan/TrialPlanPage';
 
 export default function App() {
   return (
@@ -22,7 +24,8 @@ export default function App() {
         <Route path="/model/overlays" element={<OverlayPage />} />
         <Route path="/model/prices" element={<PricesPage />} />
         <Route path="/model/time-bands" element={<TimeBandsPage />} />
-        <Route path="/plan" element={<PlaceholderPage title="套餐与版本" />} />
+        <Route path="/plan" element={<PlansPage />} />
+        <Route path="/plan/trial" element={<TrialPlanPage />} />
         <Route path="/auth-config" element={<PlaceholderPage title="登录与注册配置" />} />
         <Route
           path="/accounts"

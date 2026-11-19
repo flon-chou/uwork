@@ -17,7 +17,14 @@ const NAV = [
       {key: '/model/time-bands', label: '分时计价'},
     ],
   },
-  {key: '/plan', label: '套餐 · 套餐与版本'},
+  {
+    key: '/plan',
+    label: '套餐',
+    children: [
+      {key: '/plan', label: '套餐与版本'},
+      {key: '/plan/trial', label: '体验套餐'},
+    ],
+  },
   {key: '/auth-config', label: '账号与登录 · 登录注册配置'},
   {key: '/accounts', label: '账号 · 运营账号管理（P1）'},
   {key: '/platform/email', label: '平台服务 · 邮件配置'},
@@ -46,7 +53,7 @@ export default function AdminLayout() {
           theme="dark"
           mode="inline"
           selectedKeys={[location.pathname]}
-          defaultOpenKeys={['/model', '/orgs']}
+          defaultOpenKeys={['/model', '/orgs', '/plan']}
           items={NAV}
           onClick={({key}) => navigate(key)}
         />

@@ -207,9 +207,9 @@
 - Consumes: T8 管理面端点。
 - Produces: 套餐面页组（路由 `/plan`）；差异轴说明文案（个人/组织差异由限额与组织策略配置驱动——界面提示不写死组织判断）。
 
-- [ ] **Step 1: 组件级失败测试**——全要素表单校验（audience/billing_cycle/限额）；版本 diff 渲染；已发布版本修改入口禁用（提示只能新建版本）；体验套餐页水位展示；上下架 ConfirmChange
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**
-- [ ] **Step 3: 提交** `feat(console): 套餐面（版本 diff/体验套餐/运营水位）`
+- [x] **Step 1: 组件级失败测试**——全要素表单校验（audience/billing_cycle/限额）；版本 diff 渲染；已发布版本修改入口禁用（提示只能新建版本）；体验套餐页水位展示；上下架 ConfirmChange
+- [x] **Step 2: 跑红 → 实现 → 跑绿**
+- [x] **Step 3: 提交** `feat(console): 套餐面（版本 diff/体验套餐/运营水位）`
 
 ### Task 10: 登录配置管理面（US-PLT-11 收口）
 

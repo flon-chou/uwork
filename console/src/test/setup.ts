@@ -1,0 +1,72 @@
+// Vitest jsdom 环境：antd 组件渲染所需的全局 API 桩（jsdom 未实现 matchMedia/ResizeObserver）。
+
+import '@testing-library/jest-dom/vitest';
+import {cleanup} from '@testing-library/react';
+import {afterEach} from 'vitest';
+
+afterEach(() => {
+  cleanup();
+  // antd message/notification 渲染在组件树外的 body 挂载点，cleanup 不会移除——手工清理防跨用例串扰
+  document.querySelectorAll('.ant-message, .ant-notification').forEach(node => node.remove());
+});
+
+// Node ≥25 自带惰性 localStorage 占位对象（无方法），vitest 合并全局时会盖过 jsdom 的实现
+// —— 这里装回内存版 Storage，保证 window.localStorage 与 http 封装读同一实例。
+class MemoryStorage implements Storage {
+  private readonly map = new Map<string, string>();
+
+  get length() {
+    return this.map.size;
+  }
+
+  clear() {
+    this.map.clear();
+  }
+
+  getItem(key: string): string | null {
+    return this.map.has(key) ? (this.map.get(key) as string) : null;
+  }
+
+  key(index: number): string | null {
+    return Array.from(this.map.keys())[index] ?? null;
+  }
+
+  removeItem(key: string) {
+    this.map.delete(key);
+  }
+
+  setItem(key: string, value: string) {
+    this.map.set(key, String(value));
+  }
+}
+
+Object.defineProperty(window, 'localStorage', {configurable: true, value: new MemoryStorage()});
+
+if (typeof window !== 'undefined') {
+  if (!window.matchMedia) {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: (query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+  }
+  if (!window.ResizeObserver) {
+    class ResizeObserverStub {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    Object.defineProperty(window, 'ResizeObserver', {writable: true, value: ResizeObserverStub});
+  }
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = () => {};
+  }
+}

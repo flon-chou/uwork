@@ -105,11 +105,11 @@
 - Consumes: `POST /api/v1/auth/login/email`（阶段 1）、T1 的 403 语义。
 - Produces: `http.request(path, {method, body, token})`（统一错误抛出 `{code,title,detail,trace_id}`）；`session.login(email, password)`／`session.logout()`；`ConfirmChange({title, diffRows, impact, onConfirm})`（全部变更类页面共用）；路由与布局骨架（各业务页 Task 4~15 填充）。
 
-- [ ] **Step 1: 脚手架落地**——`cd console && pnpm install`（React 19＋Vite＋antd〔Q-4 裁定版本〕＋@tanstack/react-query＋react-router＋typescript＋vitest＋jsdom＋@testing-library/react）；`pnpm typecheck` 空骨架过
-- [ ] **Step 2: 组件级失败测试**——Login：operator 登录成功跳布局、403 提示不进入；ConfirmChange：diff 行与影响面渲染、确认回调；http：RFC 9457 错误体解析与 401 跳转
-- [ ] **Step 3: 跑红 → 实现 → 跑绿**（`cd console && pnpm test`；`pnpm build` 过）
-- [ ] **Step 4: 护栏接线红验**——临时在 `console/node_modules/` 放置含禁用词样本文件确认改造前会误报/超时，排除规则落地后 `make guardrails` 全绿且正常违规样本（console/src 内）仍命中（红验证据进验证报告）
-- [ ] **Step 5: `make console-check` 并入 `make check` 验证全绿**；提交 `feat(console): 管理控制台工程骨架（登录/布局/二次确认组件/护栏接线）`
+- [x] **Step 1: 脚手架落地**——`cd console && pnpm install`（React 19＋Vite＋antd〔Q-4 裁定版本〕＋@tanstack/react-query＋react-router＋typescript＋vitest＋jsdom＋@testing-library/react）；`pnpm typecheck` 空骨架过
+- [x] **Step 2: 组件级失败测试**——Login：operator 登录成功跳布局、403 提示不进入；ConfirmChange：diff 行与影响面渲染、确认回调；http：RFC 9457 错误体解析与 401 跳转
+- [x] **Step 3: 跑红 → 实现 → 跑绿**（`cd console && pnpm test`；`pnpm build` 过）
+- [x] **Step 4: 护栏接线红验**——临时在 `console/node_modules/` 放置含禁用词样本文件确认改造前会误报/超时，排除规则落地后 `make guardrails` 全绿且正常违规样本（console/src 内）仍命中（红验证据进验证报告）
+- [x] **Step 5: `make console-check` 并入 `make check` 验证全绿**；提交 `feat(console): 管理控制台工程骨架（登录/布局/二次确认组件/护栏接线）`
 
 ### Task 3: 制品上架流水线与市场目录后端（US-PLT-02/03）
 

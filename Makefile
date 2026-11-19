@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check cloud-test check dev-mysql dev-mysql-clean paths-check e2e-l1 e2e-l5 poc-gateway
+.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check console-check cloud-test check dev-mysql dev-mysql-clean paths-check e2e-l1 e2e-l5 poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -49,7 +49,11 @@ kernel-lint:
 client-check:
 	cd client/frontend && pnpm typecheck
 
+# console 三门（P-7）：类型＋组件测试；构建门在提交前以 pnpm build 复核（防产物入库）
+console-check:
+	cd console && pnpm typecheck && pnpm test
+
 cloud-test:
 	cd server && mvn -q test
 
-check: guardrails paths-check kernel-test kernel-lint client-check cloud-test
+check: guardrails paths-check kernel-test kernel-lint client-check console-check cloud-test

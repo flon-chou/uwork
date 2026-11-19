@@ -1,0 +1,47 @@
+// P-3：二次确认弹层展示变更 diff 与影响面；确认触发回调并等待完成。
+
+import {render, screen} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {describe, expect, it, vi} from 'vitest';
+import ConfirmChange from '../ConfirmChange';
+
+describe('ConfirmChange', () => {
+  it('渲染 diff 行与影响面说明', () => {
+    render(
+      <ConfirmChange
+        open
+        title="下架制品"
+        diffRows={[
+          {field: 'status', before: 'published', after: 'retired'},
+          {field: 'version', before: '1.2.0'},
+        ]}
+        impact={['新安装不可用', '已安装用户不再收到更新', '不删除制品文件（审计需要）']}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('二次确认：下架制品')).toBeInTheDocument();
+    expect(screen.getByText('status')).toBeInTheDocument();
+    expect(screen.getByText('published')).toBeInTheDocument();
+    expect(screen.getByText('retired')).toBeInTheDocument();
+    expect(screen.getByText('—')).toBeInTheDocument(); // version 无变更后值
+    expect(screen.getByText('新安装不可用')).toBeInTheDocument();
+    expect(screen.getByText('不删除制品文件（审计需要）')).toBeInTheDocument();
+  });
+
+  it('确认按钮触发 onConfirm 并走 loading 完成', async () => {
+    let resolveConfirm: () => void = () => {};
+    const onConfirm = vi.fn(
+      () =>
+        new Promise<void>(resolve => {
+          resolveConfirm = resolve;
+        }),
+    );
+    render(
+      <ConfirmChange open title="发布价格" diffRows={[{field: 'rate_version', before: 3, after: 4}]} onConfirm={onConfirm} onCancel={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    resolveConfirm();
+  });
+});

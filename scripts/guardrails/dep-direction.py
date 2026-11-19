@@ -10,6 +10,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# 第三方与构建产物目录不属扫描面（与 terms.py 同口径，2026-11-20 T2 接线）
+EXCLUDED_DIR_PARTS = {"node_modules", "dist", ".pnpm", "coverage"}
+
 
 def violations() -> list[str]:
     found = []
@@ -37,6 +40,8 @@ def violations() -> list[str]:
         if not d.is_dir():
             continue
         for f in d.rglob("*"):
+            if EXCLUDED_DIR_PARTS.intersection(f.relative_to(ROOT).parts):
+                continue
             if f.is_file() and f.suffix in {".java", ".xml", ".yml", ".yaml", ".ts", ".tsx", ".json"}:
                 for lineno, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                     if cross_ref.search(line):

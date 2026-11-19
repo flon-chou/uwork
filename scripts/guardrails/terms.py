@@ -52,6 +52,8 @@ SECTION_ALLOWS = {
     Path("docs/design/software-design.md"): r"^## (?:2\.5|6\.1) ",
 }
 SIBLING_HEADING = re.compile(r"^## ")
+# 第三方与构建产物目录不属扫描面（console 落 pnpm install 后 node_modules/dist 均为第三方内容，2026-11-20 T2 红验后接线）
+EXCLUDED_DIR_PARTS = {"node_modules", "dist", ".pnpm", "coverage"}
 TEXT_SUFFIXES = {
     ".md", ".py", ".ts", ".tsx", ".js", ".mjs", ".json",
     ".java", ".xml", ".yml", ".yaml", ".html", ".toml", ".sql",
@@ -87,6 +89,8 @@ def scan_files():
             yield base
         elif base.is_dir():
             for f in sorted(base.rglob("*")):
+                if EXCLUDED_DIR_PARTS.intersection(f.relative_to(ROOT).parts):
+                    continue
                 if f.is_file() and f.suffix in TEXT_SUFFIXES:
                     yield f
 

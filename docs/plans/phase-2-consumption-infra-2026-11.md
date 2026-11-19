@@ -106,9 +106,9 @@
 **Interfaces:**
 - Produces: `LedgerService.consume(...)`（锁内 FIFO 扣减跨多 lot——`expires_at/created_at/id` 排序、无期限最后；`remaining` 不为负；每 lot 一条 `consume` 流水与扣减同事务；`user_charge=min(increment, 有效余额, 成员剩余额度)`、差额写平台承担）；`IdempotencyKeys.consume(replyId, requestId, retrySeq, seq, lotId)`（`consume:`＋SHA-256 十六进制、散列输入为五元组无空白 JSON 数组、固定 72 字符——§5.5.1）；订单 grant/试用 grant 键构造一并落位（本阶段不调用）。账本只准 SELECT/INSERT。
 
-- [ ] **Step 1: 写失败 IT**——算例 3 数值断言（实扣/双 lot 拆分/成员 used/平台承担，数值以 §5.10.3 为准）；并发同主体双扣不超扣（行锁）；重复幂等键第二次不产生新流水；**REQ-BILLING-04 判据红验**：`UPDATE/DELETE business_credit_ledger_entry` 被触发器拒绝（§2.7.1 已建触发器，真库断言）
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=LedgerIT`）
-- [ ] **Step 3: 提交** `feat(server): 积分账本底座（FIFO 扣减/幂等键/只追加红验）`
+- [x] **Step 1: 写失败 IT**——算例 3 数值断言（实扣/双 lot 拆分/成员 used/平台承担，数值以 §5.10.3 为准）；并发同主体双扣不超扣（行锁）；重复幂等键第二次不产生新流水；**REQ-BILLING-04 判据红验**：`UPDATE/DELETE business_credit_ledger_entry` 被触发器拒绝（§2.7.1 已建触发器，真库断言）
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=LedgerIT`）
+- [x] **Step 3: 提交** `feat(server): 积分账本底座（FIFO 扣减/幂等键/只追加红验）`
 
 ### Task 5: 登录态鉴权基建＋设备与网关令牌
 

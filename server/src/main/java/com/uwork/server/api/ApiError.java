@@ -16,5 +16,21 @@ public final class ApiError {
     public static final String AUTH_RESET_TOKEN_INVALID = "AUTH_RESET_TOKEN_INVALID"; // §7.8（2026-11-18 审核轮）
     public static final String EMAIL_SEND_FAILED = "EMAIL_SEND_FAILED"; // §7.13
 
+    // 计费域（软件设计 §5.6 协议登记）
+    public static final String BILLING_SUBJECT_SUSPENDED = "BILLING_SUBJECT_SUSPENDED"; // §5.6
+    public static final String BILLING_INSUFFICIENT_CREDIT = "BILLING_INSUFFICIENT_CREDIT"; // §5.6
+    public static final String BILLING_QUOTA_EXCEEDED = "BILLING_QUOTA_EXCEEDED"; // §5.6
+    public static final String BILLING_PRECHECK_REQUIRED = "BILLING_PRECHECK_REQUIRED"; // §5.6
+    public static final String BILLING_ROUND_INVALID = "BILLING_ROUND_INVALID"; // §5.6
+    public static final String BILLING_CALL_CONFLICT = "BILLING_CALL_CONFLICT"; // §5.6
+    public static final String USAGE_UNPAIRED = "USAGE_UNPAIRED"; // §5.6（仅对账告警）
+
+    // 网关域（软件设计 §6.9 登记）
+    public static final String GATEWAY_TOKEN_INVALID = "GATEWAY_TOKEN_INVALID"; // §6.9
+    public static final String GATEWAY_MODEL_NOT_FOUND = "GATEWAY_MODEL_NOT_FOUND"; // §6.9
+    public static final String GATEWAY_CHANNEL_UNAVAILABLE = "GATEWAY_CHANNEL_UNAVAILABLE"; // §6.9
+    public static final String GATEWAY_PARAM_REJECTED = "GATEWAY_PARAM_REJECTED"; // §6.9
+    public static final String GATEWAY_UPSTREAM_ERROR = "GATEWAY_UPSTREAM_ERROR"; // §6.9
+
     private ApiError() {}
 }

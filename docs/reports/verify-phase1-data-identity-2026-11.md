@@ -75,7 +75,7 @@
 
 ## 7. 偏离登记
 
-1. **§2.7.1 `business_usage_record.precision` 为 MySQL 8 保留字**，真库不可执行。转录产物对列名与 CHECK 引用加反引号转义（语义不变）；**设计正文修正待设计侧处理**（本阶段不动设计文档）。
+1. **§2.7.1 `business_usage_record.precision` 为 MySQL 8 保留字**，真库不可执行。转录产物对列名与 CHECK 引用加反引号转义（语义不变）；设计正文已于 2026-11-19 修正（提交 5d40b9f，与转录产物一致）。
 2. **`@@time_zone` 显示形态为 `+00:00`** 而计划 Expected 写「0」，语义同为 UTC，容器参数按计划 `--default-time-zone=+00:00`。
 3. **Task 7/9 计划内前置**：邮件单管道（MailSender/DevLogMailSender）与 AuditService 随 Task 7 落地（Task 7 IT 取码依赖），Task 9 补 SmtpMailSender、profile 装配边界与 AuditIT；文件落点与 Interfaces 签名不变。
 4. **Argon2PasswordEncoder 实参顺序**为 `(saltLength=16, hashLength=32, parallelism=4, memory=65536, iterations=3)`，数值集合与 P-2/§7.5 一致（构造器顺序不同）。

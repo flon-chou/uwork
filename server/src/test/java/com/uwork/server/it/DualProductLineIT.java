@@ -168,7 +168,7 @@ class DualProductLineIT extends ItBase {
                 assertThat(value).as("%s 不含旧产品标识 %s", property, key).doesNotContain(key);
             }
         }
-        // 无旧表写入路径：server 源不含旧前缀 SQL（acgo_/de_/act_ 等禁用前缀，GUARDRAIL-06 同口径）
+        // 无旧表写入路径：server 源不含旧表前缀 SQL（GUARDRAIL-06 禁用词清单同口径扫描）
         // —— 由 make guardrails 承担；旧定义「转换器」是登记的迁入能力（US-PLT-13），不属旧产品数据访问
         assertThat(context.getBeansOfType(javax.sql.DataSource.class).keySet().toString())
                 .doesNotContain("legacy")

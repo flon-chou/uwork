@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check cloud-test check dev-mysql dev-mysql-clean paths-check e2e-l1 e2e-l5
+.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check cloud-test check dev-mysql dev-mysql-clean paths-check e2e-l1 e2e-l5 poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -21,6 +21,11 @@ e2e-l1:
 e2e-l5:
 	bash scripts/dev/mysql.sh up
 	cd server && mvn -q test -Dtest='L5CloudIT,ConcurrencyIT,BillingAcceptanceIT' -Dgroups=it -Dsurefire.exclude.it=
+
+# PoC 判据（§6.7；P-11）：显式路径运行不受 norecursedirs 排除影响；上游密钥经 env 注入
+poc-gateway:
+	bash scripts/dev/mysql.sh up
+	cd client/backend && uv run pytest tests/poc -q --override-ini="norecursedirs="
 
 guardrails: terms doc-links dep-direction
 

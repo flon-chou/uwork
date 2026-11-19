@@ -34,3 +34,4 @@ files = ["uwork_kernel"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+norecursedirs = ["poc"]  # PoC 载体（P-11）：仅 make poc-gateway 显式运行（--override-ini 解除）

@@ -12,12 +12,14 @@ dev-mysql-clean:
 paths-check:
 	python3 tools/gen_runtime_paths.py --check
 
+# IT 过滤必须带 -Dtest=：surefire 3.5.6 下单独 -Dgroups=it 会选中 0 例且仍 BUILD SUCCESS（假绿）
 e2e-l1:
 	bash scripts/dev/mysql.sh up
 	cd server && mvn -q test -Dtest=L1FirstHalfIT -Dgroups=it -Dsurefire.exclude.it=
 	cd client/backend && uv run pytest tests/test_e2e_l1.py -q
 
 # 阶段 2 验收门：L5 云端层＋§5.11 自动化（Q-3 子集）＋REQ-BILLING-04 并发（形制对齐 e2e-l1）
+# IT 过滤必须带 -Dtest=：surefire 3.5.6 下单独 -Dgroups=it 会选中 0 例且仍 BUILD SUCCESS（假绿）
 e2e-l5:
 	bash scripts/dev/mysql.sh up
 	cd server && mvn -q test -Dtest='L5CloudIT,ConcurrencyIT,BillingAcceptanceIT' -Dgroups=it -Dsurefire.exclude.it=

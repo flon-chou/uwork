@@ -149,7 +149,7 @@
 | # | 事项 | 事实 | 裁定与处置 |
 |---|---|---|---|
 | C-1 | 结算锁序与设计 §5.5.2-6 相悷 | 设计固定锁序＝主体→成员额度→轮次→调用→lot；`CallAccountService.doSettle` 实际＝调用行→轮次→主体→额度→lot（调用行最先锁）；且 `RoundService.precheck` 为 主体→轮次。同轮「重复预检 ∥ 调用结算」并发时存在主体↔批次死锁窗口（InnoDB 可检测并回滚一方；被回滚事务可重放，无双扣、不损账本正确性） | 已按裁定调整 doSettle 锁序对齐设计：先无锁读定位锁键（调用行归属字段自准入起不可变），按 主体→成员额度→轮次→调用→lot 依序加锁、调用行锁内重读为准；precheck 未动。红绿验证：新增 ConcurrencyIT 用例「同轮重复预检与调用结算并发固定锁序无死锁」（外部批次行锁编排交错）——旧锁序首迭代即触发 1213 死锁回滚（红），新锁序 30 轮迭代零死锁（绿）。复测：全量 IT 24 类 104 例全绿；`make e2e-l5` 全绿（含 100 并发两例）。锁等待观测口径＝`performance_schema.data_lock_waits`（INNODB_TRX.trx_state 对 starting index read 阶段的等待不显示 LOCK WAIT） |
-| C-2 | surefire 3.5.6 下 `-Dgroups=it` 单独使用选 0 例仍 BUILD SUCCESS（复审实测） | 本阶段门禁命令均带 `-Dtest=`（实测有效执行）；单独 groups 过滤会假绿 | 工具坑登记；建议 Makefile 注释或后续门禁注明 IT 过滤必须带 `-Dtest=` |
+| C-2 | surefire 3.5.6 下 `-Dgroups=it` 单独使用选 0 例仍 BUILD SUCCESS（复审实测） | 本阶段门禁命令均带 `-Dtest=`（实测有效执行）；单独 groups 过滤会假绿 | 已按裁定补注：Makefile `e2e-l1`/`e2e-l5` 目标处注明「IT 过滤必须带 -Dtest=：surefire 3.5.6 下单独 -Dgroups=it 会选中 0 例且仍 BUILD SUCCESS（假绿）」 |
 | C-3 | device.ts 私钥存储形态的解释边界 | §7.14 写「私钥仅存 OS 钥匙串、不写数据根」；实现＝safeStorage.encryptString 密文落 Electron userData 文件（钥匙串派生密钥加密、非 UWork 数据根；计划 Task 5 措辞「私钥入 safeStorage」；代码内有红线注记） | macOS 上无钥匙串授权不可解密，功能等价；与「仅存钥匙串」字面有解释空间。P2 安全轮定夺是否改为纯钥匙串条目 |
 | C-4 | PoC 载体构造 `OpenAICredential` 走私有路径 `agentscope.model._openai_chat._model` | 实测 2.0.12 公开面 `agentscope.model` 无该符号；tests/ 不在 GUARDRAIL-14 扫描面（设计如此） | 真实判据执行（密钥注入）前核证官方公开构造面，或随阶段 5 内核接线一并适配；不影响当前 48 项待密钥状态 |
 

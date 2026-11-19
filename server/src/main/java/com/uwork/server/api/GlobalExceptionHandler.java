@@ -22,6 +22,16 @@ public class GlobalExceptionHandler {
         return pd;
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    ProblemDetail handleIllegalArgument(IllegalArgumentException e) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST, e.getMessage() == null ? "请求参数非法" : e.getMessage());
+        pd.setTitle(HttpStatus.BAD_REQUEST.getReasonPhrase());
+        pd.setType(URI.create("about:blank"));
+        pd.setProperty("trace_id", ShortId.next());
+        return pd;
+    }
+
     @ExceptionHandler(IllegalStateException.class)
     ProblemDetail handleIllegalState(IllegalStateException e) {
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(

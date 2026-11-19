@@ -80,9 +80,9 @@
 **Interfaces:**
 - Produces: `POST /api/v1/admin/channels`（provider/base_url/api_key/priority/weight/retry_policy/param_mapping/model_catalog/status；api_key 仅写入 `api_key_cipher`，响应永不回显——只回「已配置」＋更新时间）；`PATCH /api/v1/admin/channels/{id}`；`GET` 列表；`POST /api/v1/admin/channels/{id}/probe`（上游连通性检查、记录最近探活时间与结果、不发用户流量，R16）；`PUT /api/v1/admin/model-overlays/{model_id}`（is_available/display_group/sort_order/default_level/default_window_ratio/level_map/thinking_ineffective_risk，§9.2 四类覆盖）；`GET /api/v1/models`（登录态：覆盖层＋生效价格指针的目录视图）。`ChannelKeyCipher.encrypt/decrypt`（AES-GCM 信封，主密钥经 env 注入）。全部写操作落审计行（复用 `AuditService`）。
 
-- [ ] **Step 1: 写失败 IT**——渠道 CRUD＋密钥不回显（红负例：任何响应无明文）；param_mapping/model_catalog JSON 结构校验（映射是数据，§6.5.3）；探活打本地仿真上游记录结果；overlay 发布与 `GET /api/v1/models` 合并视图（能力以官方卡为准、商业以云端为准——目录视图含 overlay 字段，官方卡字段由客户端合并，本接口不伪造）；审计行断言
-- [ ] **Step 2: 跑红** `cd server && mvn -q test -Dtest='ChannelAdminIT,OverlayAdminIT' -Dgroups=it -Dsurefire.exclude.it=`
-- [ ] **Step 3: 实现 → 跑绿**；提交 `feat(server): 模型渠道与目录后端（密钥信封加密/探活/覆盖层发布）`
+- [x] **Step 1: 写失败 IT**——渠道 CRUD＋密钥不回显（红负例：任何响应无明文）；param_mapping/model_catalog JSON 结构校验（映射是数据，§6.5.3）；探活打本地仿真上游记录结果；overlay 发布与 `GET /api/v1/models` 合并视图（能力以官方卡为准、商业以云端为准——目录视图含 overlay 字段，官方卡字段由客户端合并，本接口不伪造）；审计行断言
+- [x] **Step 2: 跑红** `cd server && mvn -q test -Dtest='ChannelAdminIT,OverlayAdminIT' -Dgroups=it -Dsurefire.exclude.it=`
+- [x] **Step 3: 实现 → 跑绿**；提交 `feat(server): 模型渠道与目录后端（密钥信封加密/探活/覆盖层发布）`
 
 ### Task 3: 价格与分时发布＋公开价格接口（US-PLT-07/08 后端半边＋US-CLI-45 云端半边）
 

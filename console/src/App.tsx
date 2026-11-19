@@ -6,6 +6,10 @@ import Login from './pages/Login';
 import PlaceholderPage from './pages/PlaceholderPage';
 import CapabilitiesPage from './pages/catalog/CapabilitiesPage';
 import ExpertsPage from './pages/expert/ExpertsPage';
+import ChannelsPage from './pages/model/ChannelsPage';
+import OverlayPage from './pages/model/OverlayPage';
+import PricesPage from './pages/model/PricesPage';
+import TimeBandsPage from './pages/model/TimeBandsPage';
 
 export default function App() {
   return (
@@ -14,10 +18,10 @@ export default function App() {
       <Route element={<AdminLayout />}>
         <Route path="/catalog" element={<CapabilitiesPage />} />
         <Route path="/experts" element={<ExpertsPage />} />
-        <Route path="/model/channels" element={<PlaceholderPage title="渠道管理" />} />
-        <Route path="/model/overlays" element={<PlaceholderPage title="能力与默认档" />} />
-        <Route path="/model/prices" element={<PlaceholderPage title="价格与倍率" />} />
-        <Route path="/model/time-bands" element={<PlaceholderPage title="分时计价" />} />
+        <Route path="/model/channels" element={<ChannelsPage />} />
+        <Route path="/model/overlays" element={<OverlayPage />} />
+        <Route path="/model/prices" element={<PricesPage />} />
+        <Route path="/model/time-bands" element={<TimeBandsPage />} />
         <Route path="/plan" element={<PlaceholderPage title="套餐与版本" />} />
         <Route path="/auth-config" element={<PlaceholderPage title="登录与注册配置" />} />
         <Route

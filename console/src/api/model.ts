@@ -1,0 +1,118 @@
+// 模型配置面 API（阶段 2 已登记接口直连——§6.9/§5.7；不平行实现）。
+
+import {request} from './http';
+
+export interface Channel {
+  id: string;
+  name: string;
+  provider: string;
+  base_url: string;
+  priority: number;
+  weight: number;
+  retry_policy: unknown;
+  param_mapping: unknown;
+  model_catalog: unknown;
+  status: 'active' | 'disabled';
+  api_key_configured: boolean;
+  updated_at?: string | null;
+}
+
+export interface ProbeResult {
+  ok: boolean;
+  http_status: number | null;
+  latency_ms: number;
+  checked_at: string;
+  error?: string | null;
+}
+
+export interface OverlayRow {
+  model_id: string;
+  is_available: boolean;
+  display_group?: string | null;
+  sort_order: number;
+  default_level: string;
+  default_window_ratio: number;
+  level_map: unknown;
+  thinking_ineffective_risk: boolean;
+}
+
+export interface ModelView {
+  model_id: string;
+  provider?: string;
+  is_available?: boolean;
+  context_size?: number | null;
+  thinking_supported?: boolean;
+  forced_thinking?: boolean;
+  [key: string]: unknown;
+}
+
+export interface PricingModel {
+  model_id: string;
+  rate_version: number;
+  input_credits_per_ktok: number;
+  output_credits_per_ktok: number;
+  cache_read_credits_per_ktok: number;
+  cache_write_credits_per_ktok: number;
+  min_charge_credits: number;
+  cache_in_prompt_tokens: boolean;
+  ratio?: number | null;
+  time_bands?: TimeBand[];
+}
+
+export interface TimeBand {
+  id: string;
+  band_start: string;
+  band_end: string;
+  weekdays: number[];
+  pricing_mode: 'multiplier' | 'absolute';
+  multiplier?: number | null;
+  rate_version: number;
+}
+
+export interface UpcomingEntry {
+  model_id: string;
+  rate_version: number;
+  effective_from: string;
+  old_price: Record<string, number> | null;
+  new_price: Record<string, number>;
+}
+
+export interface PricingView {
+  rate_version: number;
+  base_model_id?: string | null;
+  models: PricingModel[];
+  upcoming?: UpcomingEntry[];
+}
+
+export const listChannels = () => request<Channel[]>('/api/v1/admin/channels');
+
+export const createChannel = (body: Record<string, unknown>) =>
+  request<Channel>('/api/v1/admin/channels', {method: 'POST', body});
+
+export const patchChannel = (id: string, body: Record<string, unknown>) =>
+  request<Channel>(`/api/v1/admin/channels/${id}`, {method: 'PATCH', body});
+
+export const probeChannel = (id: string) =>
+  request<ProbeResult>(`/api/v1/admin/channels/${id}/probe`, {method: 'POST'});
+
+export const listModels = () => request<ModelView[]>('/api/v1/models');
+
+export const publishOverlay = (modelId: string, body: Record<string, unknown>) =>
+  request(`/api/v1/admin/model-overlays/${encodeURIComponent(modelId)}`, {method: 'PUT', body});
+
+export const publishModelPrice = (body: Record<string, unknown>) =>
+  request('/api/v1/admin/model-prices', {method: 'POST', body});
+
+export const publishTimeBand = (body: Record<string, unknown>) =>
+  request('/api/v1/admin/time-bands', {method: 'POST', body});
+
+export const getPricing = () => request<PricingView>('/api/v1/pricing');
+
+export const getPricingConfig = () =>
+  request<{announce_lead_days: number}>('/api/v1/admin/pricing-config');
+
+export const putPricingConfig = (announceLeadDays: number) =>
+  request<{announce_lead_days: number}>('/api/v1/admin/pricing-config', {
+    method: 'PUT',
+    body: {announce_lead_days: announceLeadDays},
+  });

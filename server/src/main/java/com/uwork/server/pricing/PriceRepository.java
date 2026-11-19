@@ -102,6 +102,32 @@ public class PriceRepository {
                 " WHERE effective_from <= ? AND (effective_to IS NULL OR effective_to > ?)", at, null);
     }
 
+    /** 未来生效价格行（upcoming 公告数据半边，Q-8）：effective_from ∈ (from, to]。 */
+    public List<PriceRow> listUpcoming(Instant from, Instant to) {
+        return jdbc.query(
+                "SELECT id, model_id, provider, cache_in_prompt_tokens, rate_version,"
+                        + " input_credits_per_ktok, output_credits_per_ktok, cache_read_credits_per_ktok,"
+                        + " cache_write_credits_per_ktok, min_charge_credits, effective_from, effective_to"
+                        + " FROM business_model_price WHERE effective_from > ? AND effective_from <= ?"
+                        + " ORDER BY effective_from, model_id",
+                (rs, i) ->
+                        new PriceRow(
+                                rs.getString(1),
+                                rs.getString(2),
+                                rs.getString(3),
+                                rs.getBoolean(4),
+                                rs.getInt(5),
+                                rs.getBigDecimal(6),
+                                rs.getBigDecimal(7),
+                                rs.getBigDecimal(8),
+                                rs.getBigDecimal(9),
+                                rs.getBigDecimal(10),
+                                rs.getTimestamp(11).toInstant(),
+                                rs.getTimestamp(12) == null ? null : rs.getTimestamp(12).toInstant()),
+                Timestamp.from(from),
+                Timestamp.from(to));
+    }
+
     private List<PriceRow> queryPrices(String where, Instant at, String modelId) {
         String sql =
                 "SELECT id, model_id, provider, cache_in_prompt_tokens, rate_version,"

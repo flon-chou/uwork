@@ -29,11 +29,13 @@ class PricingPublicIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.pricing.PriceAdminService priceAdmin;
+    @Autowired com.uwork.server.pricing.PricingAnnounceConfig announceConfig;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
     private String accessToken;
 
     @BeforeEach
     void clean() throws Exception {
+        announceConfig.update(7); // 单例配置跨用例复位（默认窗口）
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
@@ -71,6 +73,81 @@ class PricingPublicIT extends ItBase {
         assertThat(nightPrices.inputPerKtok().doubleValue()).isEqualTo(0.85);
         DimensionPrices dayPrices = priceAdmin.currentPrices("model-a", day);
         assertThat(dayPrices.inputPerKtok().doubleValue()).isEqualTo(1.7);
+    }
+
+    @Test
+    void upcomingFieldCarriesFutureVersionAndOldNewComparison() throws Exception {
+        seedPrice("model-a", 1, "1.7", "5.1", "0.17", "2.0");
+        // 无未来版本：upcoming 字段不出现
+        mvc.perform(get("/api/v1/pricing"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.upcoming").doesNotExist());
+        // 未来 3 天内新版本（默认提前 7 天窗口内）→ 返回新旧对照
+        jdbc.update(
+                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
+                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
+                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
+                        + " effective_from) VALUES ('prc-future', 'model-a', 'deepseek', 0, 2,"
+                        + " 2.0, 6.0, 0.2, 2.4, 0, TIMESTAMPADD(DAY, 3, UTC_TIMESTAMP(6)))");
+        mvc.perform(get("/api/v1/pricing"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.upcoming").isArray())
+                .andExpect(jsonPath("$.upcoming[0].model_id").value("model-a"))
+                .andExpect(jsonPath("$.upcoming[0].rate_version").value(2))
+                .andExpect(jsonPath("$.upcoming[0].old_price.input_credits_per_ktok").value(1.7))
+                .andExpect(jsonPath("$.upcoming[0].new_price.input_credits_per_ktok").value(2.0));
+        // 超出提前窗口（30 天后）不出现
+        jdbc.update("DELETE FROM business_model_price WHERE id = 'prc-future'");
+        jdbc.update(
+                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
+                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
+                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
+                        + " effective_from) VALUES ('prc-far', 'model-a', 'deepseek', 0, 3,"
+                        + " 3.0, 9.0, 0.3, 3.6, 0, TIMESTAMPADD(DAY, 30, UTC_TIMESTAMP(6)))");
+        mvc.perform(get("/api/v1/pricing"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.upcoming").doesNotExist());
+    }
+
+    @Test
+    void pricingConfigIsOperatorOnlyAndUpdateAudited() throws Exception {
+        seedPrice("model-a", 1, "1.7", "5.1", "0.17", "2.0");
+        // 默认 7
+        mvc.perform(get("/api/v1/admin/pricing-config"))
+                .andExpect(status().isUnauthorized());
+        String operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "pricing-op@example.com");
+        mvc.perform(get("/api/v1/admin/pricing-config")
+                        .header("Authorization", "Bearer " + operatorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.announce_lead_days").value(7));
+        // PUT 改提前天数（写审计）→ upcoming 窗口即时变化
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .put("/api/v1/admin/pricing-config")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"announce_lead_days\":31}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.announce_lead_days").value(31));
+        Integer audit = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE action = 'admin.pricing-config.updated'",
+                Integer.class);
+        assertThat(audit).isEqualTo(1);
+        jdbc.update(
+                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
+                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
+                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
+                        + " effective_from) VALUES ('prc-far2', 'model-a', 'deepseek', 0, 4,"
+                        + " 3.0, 9.0, 0.3, 3.6, 0, TIMESTAMPADD(DAY, 30, UTC_TIMESTAMP(6)))");
+        mvc.perform(get("/api/v1/pricing"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.upcoming[0].rate_version").value(4));
+        // 越界拒绝
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .put("/api/v1/admin/pricing-config")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"announce_lead_days\":200}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

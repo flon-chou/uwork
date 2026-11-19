@@ -133,9 +133,9 @@
 **Interfaces:**
 - Produces: `POST /api/v1/billing/rounds`（登录态＋设备绑定校验；个人主体只能本人、组织主体从 `business_organization_space` 解析并校验组织/成员/模型许可；主体 `active` 行锁下插入 open 批次，保存账号/设备/会话/空间/主体、成员版本/月度周期、`rules_version`/`rules_snapshot`/`rate_version`/`pricing_snapshot` 快照；同 `reply_id` 重复仅在全部归属与快照一致且仍 open 时回读，closed 永不重开）；`POST /api/v1/billing/rounds/{reply_id}/checkpoint`（输入 reply_id，输出 should_stop/stop_reason/settled_credits/platform_covered_credits/effective_balance/effective_quota/precision——§5.6 协议）；`POST /api/v1/billing/rounds/{reply_id}/close`（轮结束报告：待已发尝试处理后置 closed＋`finished_reason`＋`settled_at`，不二次扣减；open 租期超时扫描以 interrupted/error 封账、无用量零额封账）。错误码用 §5.6 已登记六码（`BILLING_PRECHECK_REQUIRED`/`BILLING_ROUND_INVALID`/`BILLING_CALL_CONFLICT` 等）。
 
-- [ ] **Step 1: 写失败 IT**——REQ-BILLING-02 判据（预检先 open、每调用推进、轮末 closed、一轮恒 1 批次）；重复预检幂等回读；closed 重开拒绝；伪造归属（他人 reply_id）拒绝；组织主体从组织空间行解析（直插行驱动 P-10）；快照一致性（改价后新轮新快照）
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=RoundIT`）
-- [ ] **Step 3: 提交** `feat(server): 轮次时序（预检登记/守卫查询/封账与超时恢复）`
+- [x] **Step 1: 写失败 IT**——REQ-BILLING-02 判据（预检先 open、每调用推进、轮末 closed、一轮恒 1 批次）；重复预检幂等回读；closed 重开拒绝；伪造归属（他人 reply_id）拒绝；组织主体从组织空间行解析（直插行驱动 P-10）；快照一致性（改价后新轮新快照）
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=RoundIT`）
+- [x] **Step 3: 提交** `feat(server): 轮次时序（预检登记/守卫查询/封账与超时恢复）`
 
 ### Task 7: 统一守卫与耗尽语义
 

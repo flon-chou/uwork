@@ -1752,7 +1752,7 @@ platform_tail_k = increment_k - user_charge_k
 - **收尾唯一语义**：仅已发出的单次模型调用完成，不允许额外调用模型写总结或继续工具循环。客户端用已收到内容和本地状态文案标注「因积分/额度耗尽提前结束」；finished_reason=partial_due_to_credit。用户实扣 X、平台承担尾差另列，余额不为负；充值后只能新建 reply_id，绝不追偿尾差。
 - **交互**：个人显示余额与预估、购买/升级入口；成员月度额度归零显示「本月组织额度已用完」与申请额度入口，不引导自购替组织付款。批次到期提醒按每批 expires_at，不能把订阅到期误写成所有积分同时过期。
 
-**协议登记（计费域唯一）**：预检输入 reply_id/space_id/model_id，身份取受验证会话与设备令牌，不接受客户端 owner 作为权威；输出 rules_version/rate_version/rules_snapshot/pricing_snapshot/expires_at。checkpoint/工具前守卫输入 reply_id，输出 should_stop、stop_reason、settled_credits、platform_covered_credits、effective_balance、effective_quota（个人为 NULL）、precision。内核 outbox 的 usage/结束摘要仅作对账与展示。错误码：`BILLING_SUBJECT_SUSPENDED`（主体消费准入暂停，不影响余额读取）、`BILLING_INSUFFICIENT_CREDIT`（有效余额为 0）、`BILLING_QUOTA_EXCEEDED`（额度为 0）、`BILLING_PRECHECK_REQUIRED`（轮不存在）、`BILLING_ROUND_INVALID`（已关闭/过期/停止/归属不符）、`BILLING_CALL_CONFLICT`（请求幂等键内容冲突）；`USAGE_UNPAIRED` 仅对账告警，不据其收费。stop_reason 取 credit_exhausted/quota_exhausted/permission_revoked/expired/error。所有守卫结果均非可离线重用的新票据。
+**协议登记（计费域唯一）**：预检输入 reply_id/space_id/model_id，身份取受验证会话与设备令牌，不接受客户端 owner 作为权威；输出 rules_version/rate_version/rules_snapshot/pricing_snapshot/expires_at。checkpoint/工具前守卫输入 reply_id，输出 should_stop、stop_reason、settled_credits、platform_covered_credits、effective_balance、effective_quota（个人为 NULL）、precision。内核 outbox 的 usage/结束摘要仅作对账与展示。错误码：`BILLING_SUBJECT_SUSPENDED`（主体消费准入暂停，不影响余额读取）、`BILLING_INSUFFICIENT_CREDIT`（有效余额为 0）、`BILLING_QUOTA_EXCEEDED`（额度为 0）、`BILLING_PRECHECK_REQUIRED`（轮不存在）、`BILLING_ROUND_INVALID`（已关闭/过期/停止/归属不符）、`BILLING_CALL_CONFLICT`（请求幂等键内容冲突）；`USAGE_UNPAIRED` 仅对账告警，不据其收费。stop_reason 取 credit_exhausted/quota_exhausted/permission_revoked/expired/error。所有守卫结果均非可离线重用的新票据。端点与协议头（2026-11-19 阶段 2 执行前置登记）：`POST /api/v1/billing/rounds`（预检登记）、`POST /api/v1/billing/rounds/{reply_id}/checkpoint`、`POST /api/v1/billing/rounds/{reply_id}/close`；调用链请求头 `X-UWork-Reply-Id`（轮标识）与 `X-UWork-Request-Id`（单次模型调用标识，重试不变更）。
 
 ## 5.7 倍率的客户端可见（REQ-BILLING-09）
 
@@ -2046,13 +2046,13 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | 编号 | 议题 | 推荐 |
 |---|---|---|
 | DECISION-24 | 自研网关是否平移旧 agentcore 出口网关代码为起点 | **已决（2026-11-03）：平移**（OpenAI 编解码与留痕已验证；重构渠道模型后并入） |
-| DECISION-27 | 首批接入的上游供应商清单与顺序 | **已决（2026-11-03）：百炼、DeepSeek、Kimi、Anthropic、OpenAI（含海外）**；跨境网络与密钥合规为渠道开通前置确认项；PoC-1 按全清单覆盖 |
+| DECISION-27 | 首批接入的上游供应商清单与顺序 | **已决（2026-11-03；2026-11-19 阶段 2 裁定更新）：百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI（含海外）**；跨境网络与密钥合规为渠道开通前置确认项；PoC-1 按全清单覆盖；Anthropic 移出首批，纳入前须独立核证 |
 
 ## 6.7 验证（PoC）计划与通过判据（对象=自研网关）
 
 | # | 项目 | 方法 | 通过判据 |
 |---|---|---|---|
-| PoC-1 | 3 家上游思考参数保真（百炼、DeepSeek、Kimi） | 内核→自研网关→上游；抓上游回显或以思考事件断言；覆盖开/关/三档与预算型 | 期望参数到达上游且行为断言通过；任一组合失败即修复后复测，不得带病上线 |
+| PoC-1 | 上游思考参数保真（百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI 六家，DECISION-27 2026-11-19 更新口径） | 内核→自研网关→上游；抓上游回显或以思考事件断言；覆盖开/关/三档与预算型 | 期望参数到达上游且行为断言通过；任一组合失败即修复后复测，不得带病上线 |
 | PoC-2 | 用量与上游账单偏差 | 7 天样本：网关原生 usage/账本 vs 上游账单，内核事件仅对账 | 输入/输出/缓存 token 偏差 ≤0.5%（缓存口径归一后） |
 | PoC-3 | 流式保真 | 长回复+工具调用+思考块混合流 | 首 token 延迟、分块顺序、思考/正文/工具事件无丢失错序 |
 | PoC-4 | 延迟开销 | 同请求直连上游 vs 经自研网关 | P50 新增 ≤50ms、P99 新增 ≤150ms【示例阈值，可调】 |
@@ -2068,6 +2068,21 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | 上游接口变更 | 渠道适配层独立模块（一渠道一文件）；哨兵测试覆盖已接入渠道的关键请求组装 |
 | 网关单点 | 云端同部署面无特殊单点；渠道级故障转移缓解上游侧；多实例随云端整体弹性（P2 评估） |
 | 日志与结算偏差 | 每小时对账告警（§5.5.3）；`business_gateway_call_record` 与 usage_record 以 request_id/reply_id 双键关联 |
+
+## 6.9 接口登记（2026-11-19 阶段 2 执行前置回写；端点唯一登记处）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/model-gateway/v1/chat/completions` | 网关出口（OpenAI 编解码；内核 base_url=`<网关>/api/v1/model-gateway/v1`；四关联鉴权 §5.5.2） |
+| POST | `/api/v1/devices` | 设备注册（登录态；名称/平台/公钥/指纹，协议见 §7.14） |
+| POST | `/api/v1/gateway-tokens` · DELETE `/api/v1/gateway-tokens/{id}` | 网关令牌签发与吊销（技术凭证，非登录态） |
+| GET | `/api/v1/models` | 模型目录消费面（覆盖层＋生效价；登录态） |
+| GET/POST | `/api/v1/admin/channels`（含 `POST /{id}/probe` 探活） | 模型渠道管理后端（US-PLT-05；探活不发用户流量，R16） |
+| GET/POST | `/api/v1/admin/model-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/model-overlays/{model_id}`、`/api/v1/admin/provider-prices`、`/api/v1/admin/billing-items` | 单价/分时/覆盖/供应商基准价/计费项管理后端（US-PLT-07/08） |
+
+请求头：`X-UWork-Reply-Id`（轮标识）、`X-UWork-Request-Id`（单次模型调用标识，重试不变更）。基准模型指定载体：配置键 `pricing.base_model_id`（倍率=1 的基准模型，倍率口径 §5.2.2）。
+
+错误码（网关域，本节登记）：`GATEWAY_TOKEN_INVALID`（令牌无效/吊销/过期）、`GATEWAY_MODEL_NOT_FOUND`（模型不在平台目录）、`GATEWAY_CHANNEL_UNAVAILABLE`（无可用渠道/切换穷尽）、`GATEWAY_PARAM_REJECTED`（白名单外字段显式拒绝，§6.5.3-③）、`GATEWAY_UPSTREAM_ERROR`（上游错误透传，附 http_status）。
 
 ---
 
@@ -2330,6 +2345,14 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 - **统一管道**：验证码/邀请/重置/到期提醒/催缴/测试全部经本服务发送（US-CLI-57 通知事件登记表「邮件」列），不另建第二发送通道；配置变更对后续邮件立即生效（在途重试按旧配置完成）。
 - **失败口径**：投递失败显式 `EMAIL_SEND_FAILED`（用户侧可重试）+ 运营侧失败审计与异常告警；凭证永不出现在日志与导出。
 - **错误码增补（2026-11-10 同步轮）**：`EMAIL_SEND_FAILED`（邮件投递失败）。
+
+## 7.14 设备身份与注册协议（2026-11-19 阶段 2 裁定 Q-6：完整协议本阶段落地；US-CLI-67 用户面仍 P2）
+
+- **密钥对**：客户端主进程在首次设备注册时生成 Ed25519 密钥对；私钥仅存 OS 钥匙串（§1.4 凭证红线），永不离开设备、不写数据根；`device.json`（§1.3）登记设备 ID 与公钥指纹。
+- **指纹**：`public_key_fingerprint = SHA-256(公钥 DER)` 十六进制；注册时连同公钥本体上送，云端校验指纹与公钥一致性后落 `business_device`（§2.7.1）。
+- **注册**：`POST /api/v1/devices`（登录态；body=名称/平台/公钥/指纹）→ 云端生成 short_id 返回 device_id；同账号多设备各自独立注册。
+- **吊销与生命周期**：网关令牌吊销（§6.9）即失效该设备调用面；设备查看/下线用户面属 US-CLI-67（P2），云端本阶段提供内部吊销接口位、不做用户界面。
+- **调用关联**：网关四关联校验（架构 §4）取 device_id＋网关令牌；指纹用于注册时防伪造与后续安全轮升级位，不做逐调用验签（性能边界，如实披露）。
 
 ---
 

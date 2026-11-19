@@ -38,7 +38,7 @@
 | Q-5 | **PoC-4 延迟阈值定值**：P50 新增 ≤50ms / P99 新增 ≤150ms 标注【示例阈值，可调】；架构 §12「尚未定值的项目不由实施者暗定」。建议维持示例口径跑 PoC-4 实测，数据随报告呈报后定值 | 实测后定值 | PoC 实施时 |
 | Q-6 | **设备登记协议缺口**：`business_device.public_key_fingerprint` 非空但设备注册与指纹生成协议未设计（设备管理 US-CLI-67 为 P2）。建议阶段 2 最小面：登记端点收名称/平台，指纹以设备侧自报随机指纹（SHA-256 形制）占位，完整设备身份协议待 P2/安全轮设计 | 占位指纹最小面 | 实施前 |
 
-**执行前置（一笔 docs 提交）**：Q-1~Q-4、Q-6 经用户批准后，先将端点路径/协议头/错误码/基准模型载体回写登记进 software-design（§5.6 计费协议落点、§6 新增「接口登记」小节、§7.8 摘要表口径），再进入 Task 1；未批准前不开工。
+**执行前置（已随 2026-11-19 裁定完成）**：Q-1~Q-6 经用户逐项拍板，端点路径/协议头/基准模型配置键/5 个网关错误码已回写 software-design（§5.6 计费端点与请求头、§6.9 接口登记、§7.14 设备身份协议），DECISION-27 与 §6.7 PoC-1 已统一为六家清单（Anthropic 移出首批）。裁定明细：Q-1/Q-2 批准建议值；Q-3 子集方案（阶段 2 自动化 REQ-BILLING-02/03/04/05/11＋算例回归，09 仅交付 pricing 数据半边，10 归阶段 3）；Q-4 六家＝百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI；Q-5 延迟阈值实测后定值；Q-6 改判**本阶段做完整设备身份协议**（设计 §7.14；US-CLI-67 用户面仍 P2）。
 
 ## 环境事实（2026-11-19 实测）
 
@@ -107,16 +107,16 @@
 ### Task 5: 登录态鉴权基建＋设备与网关令牌
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/auth/SessionAuth.java`（Bearer 解析）、`auth/dto/SessionPrincipal.java`；`server/src/main/java/com/uwork/server/gateway/DeviceRepository.java`、`GatewayTokenService.java`、`GatewayTokenRepository.java`、`DeviceController.java`、`GatewayTokenController.java`
+- Create: `server/src/main/java/com/uwork/server/auth/SessionAuth.java`（Bearer 解析）、`auth/dto/SessionPrincipal.java`；`server/src/main/java/com/uwork/server/gateway/DeviceRepository.java`、`DeviceController.java`、`GatewayTokenService.java`、`GatewayTokenRepository.java`、`GatewayTokenController.java`；`client/frontend/src/main/device.ts`（Ed25519 密钥对生成、私钥入 safeStorage、指纹计算与注册调用）；`client/backend/uwork_kernel/device.py`（`device.json` 登记与读取——§1.4 内核所有者口径，含产品层行数台账登记）
 - Modify: `server/src/main/java/com/uwork/server/auth/SessionService.java`（access 签发增 `sid` claim——P-4）、`server/src/main/java/com/uwork/server/shared/Tokens.java`
-- Test: `server/src/test/java/com/uwork/server/it/SessionAuthIT.java`、`GatewayTokenIT.java`
+- Test: `server/src/test/java/com/uwork/server/it/SessionAuthIT.java`、`GatewayTokenIT.java`、`DeviceIT.java`；`client/backend/tests/test_device_identity.py`
 
 **Interfaces:**
-- Produces: `SessionAuth.resolve(authorizationHeader) -> SessionPrincipal(accountId, authSessionId, policyVersion)`（验签＋`business_auth_session` 行 active＋`policy_version` 一致，否则 401 `AUTH_INVALID_CREDENTIALS` 语义）；`POST /api/v1/devices`（登录态登记设备，返回 device_id；指纹占位——Q-6）；`POST /api/v1/gateway-tokens`（为当前账号＋指定设备签发，token 一次性回显、SHA-256 落 `token_hash`，`rate_limit` 默认 JSON）；`DELETE /api/v1/gateway-tokens/{id}`（吊销即时生效）。吊销后网关侧拒绝在 Task 8 端到端复验。
+- Produces: `SessionAuth.resolve(authorizationHeader) -> SessionPrincipal(accountId, authSessionId, policyVersion)`（验签＋`business_auth_session` 行 active＋`policy_version` 一致，否则 401 `AUTH_INVALID_CREDENTIALS` 语义）；设备身份协议按设计 §7.14——主进程生成 Ed25519 密钥对（私钥仅 OS 钥匙串，经 preload 暴露注册动作）、`public_key_fingerprint=SHA-256(公钥 DER)` 十六进制，`POST /api/v1/devices`（登录态；名称/平台/公钥/指纹；云端校验指纹与公钥一致性后生成 short_id 返回 device_id），内核把 device_id＋指纹落 `device.json`（幂等，重复注册生成新设备行）；`POST /api/v1/gateway-tokens`（为当前账号＋指定设备签发，token 一次性回显、SHA-256 落 `token_hash`，`rate_limit` 默认 JSON）；`DELETE /api/v1/gateway-tokens/{id}`（吊销即时生效）。US-CLI-67 用户面（设备查看/下线）仍 P2 不做。吊销后网关侧拒绝在 Task 8 端到端复验。
 
-- [ ] **Step 1: 写失败 IT**——无/伪/过期 Bearer 各 401；改密后（policy_version+1）旧 access 拒绝；令牌签发回显一次、库中仅哈希；重复签发多设备互不干扰
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest='SessionAuthIT,GatewayTokenIT'`）；`make e2e-l1` 保持全绿（access 结构变更回归）
-- [ ] **Step 3: 提交** `feat(server): 登录态鉴权基建与设备网关令牌`
+- [ ] **Step 1: 写失败 IT/测试**——无/伪/过期 Bearer 各 401；改密后（policy_version+1）旧 access 拒绝；设备注册指纹与公钥不一致拒绝、一致通过并落库；`device.json` 幂等登记（内核测试）；令牌签发回显一次、库中仅哈希；重复签发多设备互不干扰
+- [ ] **Step 2: 跑红 → 实现（server 四件＋客户端主进程 device.ts＋内核 device.py）→ 跑绿**（`-Dtest='SessionAuthIT,GatewayTokenIT,DeviceIT'`＋`uv run pytest tests/test_device_identity.py`）；`make e2e-l1` 保持全绿（access 结构变更回归）
+- [ ] **Step 3: 提交** `feat(server): 登录态鉴权基建与设备身份协议及网关令牌`
 
 ### Task 6: 轮次时序（预检登记→准入校验→封账）
 
@@ -205,7 +205,7 @@
 - Create: `client/backend/tests/poc/conftest.py`（复用 `test_e2e_l1.py` server 拉起形制＋网关令牌与预检封装）、`test_poc1_param_fidelity.py`、`test_poc3_stream_fidelity.py`、`test_poc4_latency.py`、`test_poc5_failover.py`、`test_poc6_attribution.py`、`poc2_sample_collect.py`（样本采集与比对脚本，非 pytest 断言）
 - Modify: `Makefile`（`poc-gateway`：起 dev-mysql → `cd client/backend && uv run pytest tests/poc -q`）
 
-**Interfaces:** PoC 载体＝官方模型类（api_base 指向本地网关＋网关令牌）→ 网关 → 真实上游（密钥 env `UWORK_POC_<PROVIDER>_API_KEY` 注入，不落盘）。判据原文以 §6.7 表为准（覆盖面按 Q-4 裁定执行）。
+**Interfaces:** PoC 载体＝官方模型类（api_base 指向本地网关＋网关令牌）→ 网关 → 真实上游（密钥 env `UWORK_POC_<PROVIDER>_API_KEY` 注入，不落盘）。判据原文以 §6.7 表为准；覆盖面＝六家全清单（百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI——Q-4 裁定，§6.7/DECISION-27 已同步）。
 
 - [ ] **Step 1: PoC-6 先行**——核证官方公开 metadata/header 扩展能传 reply_id/request_id，且模型调用前、每次工具执行前可挂云端守卫；公开钩子未核证或覆盖不全即回报裁定（不另造 SDK/第二网关），不得宣称通过
 - [ ] **Step 2: PoC-1**——五态思考参数（含「未配置」用例：请求体不含该字段，§9.10 ①）经真实上游回显/思考事件断言；各家逐组合跑通，任一失败修复后复测

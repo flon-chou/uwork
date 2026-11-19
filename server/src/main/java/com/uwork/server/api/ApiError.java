@@ -43,5 +43,10 @@ public final class ApiError {
     public static final String CAPABILITY_VERSION_EXISTS = "CAPABILITY_VERSION_EXISTS"; // §3.17（HAZARD-05）
     public static final String CAPABILITY_NOT_FOUND = "CAPABILITY_NOT_FOUND"; // §3.17
 
+    // 专家域（§4.9；EXPERT_NOT_FOUND/EXPERT_DEFINITION_CONFLICT 为既有登记，EXPERT_RATE_LIMITED 为 2026-11-20 Q-2 裁定登记）
+    public static final String EXPERT_NOT_FOUND = "EXPERT_NOT_FOUND"; // §4.9
+    public static final String EXPERT_DEFINITION_CONFLICT = "EXPERT_DEFINITION_CONFLICT"; // §4.9（本地版本高于云端）
+    public static final String EXPERT_RATE_LIMITED = "EXPERT_RATE_LIMITED"; // §4.9（detail 频控超限，Q-2）
+
     private ApiError() {}
 }

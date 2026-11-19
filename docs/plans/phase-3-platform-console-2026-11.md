@@ -148,10 +148,10 @@
 **Interfaces:**
 - Produces: 管理面＝`POST /api/v1/admin/experts`（kind/persona/bindings/permissions/authorization_requirements/team_config 分字段编辑→draft）→ `PUT /api/v1/admin/experts/{id}/definitions`（新 definition_version 草稿，definition_hash=内容摘要；`uq_expert_version` 唯一不可变——HAZARD-05）→ `POST .../versions/{v}/publish` → `POST .../{id}/retire`（下架：列表不可见、已安装者无新更新——§4.4 表）。消费面五接口（§4.9 原文为准）：`GET /api/v1/experts`（市场列表元数据分页，鉴权可选）、`GET /api/v1/experts/{id}/schema`（可缓存带版本）、`GET /api/v1/experts/{id}/detail`（**必须鉴权**〔会话令牌〕＋`Cache-Control: no-store`＋频控〔超限 `EXPERT_RATE_LIMITED`，Q-2〕＋`If-None-Match`→304，ETag=definition_hash）、`GET /api/v1/experts/{id}/bindings`（去重规范清单）、`POST /api/v1/experts/version-check`（批量轻校验）。响应字段白名单＝A 级禁止下发（内部成本/未发布计价规则/密钥/评估集不出现；分发明细仅经 detail 下发 persona——ADR-014）；未发布/退役→`EXPERT_NOT_FOUND`；EXPERT_NOT_PURCHASEABLE 按Q-11 裁定口径处理。EXPERT_DEFINITION_CONFLICT（本地版本高于云端）在 version-check 返回（§4.9 已登记）。
 
-- [ ] **Step 1: 写失败 IT**——版本化发布流（draft→publish→retire；同 definition_version 重复发布拒绝——红验）；detail 无凭证 401、有令牌 200 且响应头 no-store、同 ETag 请求 304、超频控阈值拒绝；五接口响应字段白名单断言（不含评估集/运营元数据/密钥）；version-check 批量命中变更与 definition_version 高于云端的 CONFLICT；审计行（发布/退役）
-- [ ] **Step 2: 跑红** `cd server && mvn -q test -Dtest='ExpertAdminIT,ExpertApiIT' -Dgroups=it -Dsurefire.exclude.it=`
-- [ ] **Step 3: 实现 → 跑绿**；`make cloud-test` 全绿
-- [ ] **Step 4: 提交** `feat(server): 专家定义发布后端与消费五接口（版本不可变/detail 频控）`
+- [x] **Step 1: 写失败 IT**——版本化发布流（draft→publish→retire；同 definition_version 重复发布拒绝——红验）；detail 无凭证 401、有令牌 200 且响应头 no-store、同 ETag 请求 304、超频控阈值拒绝；五接口响应字段白名单断言（不含评估集/运营元数据/密钥）；version-check 批量命中变更与 definition_version 高于云端的 CONFLICT；审计行（发布/退役）
+- [x] **Step 2: 跑红** `cd server && mvn -q test -Dtest='ExpertAdminIT,ExpertApiIT' -Dgroups=it -Dsurefire.exclude.it=`
+- [x] **Step 3: 实现 → 跑绿**；`make cloud-test` 全绿
+- [x] **Step 4: 提交** `feat(server): 专家定义发布后端与消费五接口（版本不可变/detail 频控）`
 
 ### Task 6: console 专家定义管理页（US-PLT-04 界面）
 

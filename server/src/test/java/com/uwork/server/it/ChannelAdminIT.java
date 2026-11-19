@@ -35,16 +35,21 @@ class ChannelAdminIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.gateway.ChannelKeyCipher cipher;
+    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+
+    String operatorToken;
 
     @BeforeEach
-    void clean() {
+    void clean() throws Exception {
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_model_channel");
+        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "channel-admin-op@example.com");
     }
 
     @Test
     void createChannelEncryptsKeyAndNeverEchoesIt() throws Exception {
         MvcResult result = mvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(channelBody("sk-live-SECRET-123", "[]")))
                 .andExpect(status().isOk())
@@ -69,6 +74,7 @@ class ChannelAdminIT extends ItBase {
     @Test
     void paramMappingWithoutWhitelistIsRejected() throws Exception {
         mvc.perform(post("/api/v1/admin/channels")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(channelBody("sk", "[{\"model_id\":\"m\",\"upstream_model_id\":\"m\"}]")
                                 .replace("\"passthrough_fields\":[\"model\",\"messages\",\"stream\","
@@ -81,10 +87,12 @@ class ChannelAdminIT extends ItBase {
     @Test
     void modelCatalogStructureIsRejectedWhenMalformed() throws Exception {
         mvc.perform(post("/api/v1/admin/channels")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(channelBody("sk", "[{\"model_id\":\"m\"}]")))
                 .andExpect(status().isBadRequest());
         mvc.perform(post("/api/v1/admin/channels")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(channelBody("sk", "{\"not\":\"array\"}")))
                 .andExpect(status().isBadRequest());
@@ -94,6 +102,7 @@ class ChannelAdminIT extends ItBase {
     void patchRotatesKeyWithoutEcho() throws Exception {
         String id = createChannel("sk-first");
         mvc.perform(patch("/api/v1/admin/channels/" + id)
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"api_key\":\"sk-second-KEY\",\"priority\":5}"))
                 .andExpect(status().isOk())
@@ -113,7 +122,8 @@ class ChannelAdminIT extends ItBase {
     @Test
     void listChannelsShowsConfiguredButNotKey() throws Exception {
         createChannel("sk-listed");
-        MvcResult result = mvc.perform(get("/api/v1/admin/channels"))
+        MvcResult result = mvc.perform(get("/api/v1/admin/channels")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode body = JSON.readTree(result.getResponse().getContentAsString());
@@ -128,7 +138,8 @@ class ChannelAdminIT extends ItBase {
         HttpServer server = startFakeUpstream(hits);
         try {
             String id = createChannel("sk-probe", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1");
-            mvc.perform(post("/api/v1/admin/channels/" + id + "/probe"))
+            mvc.perform(post("/api/v1/admin/channels/" + id + "/probe")
+                            .header("Authorization", ItAccounts.bearer(operatorToken)))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.ok").value(true))
                     .andExpect(jsonPath("$.http_status").value(200));
@@ -162,6 +173,7 @@ class ChannelAdminIT extends ItBase {
 
     private String createChannel(String apiKey, String baseUrl) throws Exception {
         MvcResult result = mvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(channelBody(apiKey, "[]").replace("http://upstream.invalid/v1", baseUrl)))
                 .andExpect(status().isOk())

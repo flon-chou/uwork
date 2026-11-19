@@ -38,6 +38,7 @@ class FailoverIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    String operatorToken;
 
     private FakeUpstreamServer primary;
     private FakeUpstreamServer backup;
@@ -68,6 +69,7 @@ class FailoverIT extends ItBase {
         backup = FakeUpstreamServer.start();
         accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "failover-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
+        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "failover-op@example.com");
         seedPrice();
         registerDeviceAndIssueToken();
         seedLot("1000");
@@ -282,6 +284,7 @@ class FailoverIT extends ItBase {
 
     private void seedChannel(String name, String baseUrl, int priority, int weight) throws Exception {
         mvc.perform(post("/api/v1/admin/channels")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"" + name + "\",\"provider\":\"deepseek\",\"base_url\":\""
                                 + baseUrl + "\",\"api_key\":\"sk-upstream-it\",\"priority\":" + priority

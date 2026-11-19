@@ -31,13 +31,17 @@ class PriceAdminIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.pricing.PriceAdminService priceAdmin;
+    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+
+    String operatorToken;
 
     @BeforeEach
-    void clean() {
+    void clean() throws Exception {
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_model_price");
         jdbc.update("DELETE FROM business_provider_price");
         jdbc.update("DELETE FROM business_billing_item");
+        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "price-admin-op@example.com");
     }
 
     @Test
@@ -90,6 +94,7 @@ class PriceAdminIT extends ItBase {
     @Test
     void providerPriceAndBillingItemPublish() throws Exception {
         mvc.perform(post("/api/v1/admin/provider-prices")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"provider\":\"deepseek\",\"model_id\":\"model-a\",\"currency\":\"CNY\","
                                 + "\"input_per_mtok\":1.0,\"output_per_mtok\":3.0,"
@@ -101,6 +106,7 @@ class PriceAdminIT extends ItBase {
         assertThat(providerRows).isEqualTo(1);
 
         mvc.perform(post("/api/v1/admin/billing-items")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"item_key\":\"web_search\",\"credits_per_unit\":2,"
                                 + "\"effective_from\":\"2026-11-01T00:00:00Z\"}"))
@@ -143,6 +149,7 @@ class PriceAdminIT extends ItBase {
                 + (effectiveTo == null ? "" : ",\"effective_to\":\"" + effectiveTo + "\"")
                 + "}";
         mvc.perform(post("/api/v1/admin/model-prices")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk());

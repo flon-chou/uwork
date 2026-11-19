@@ -1,5 +1,6 @@
 package com.uwork.server.auth;
 
+import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -94,5 +95,15 @@ public class AccountRepository {
                         + " WHERE id = ?",
                 passwordHash,
                 id);
+    }
+
+    /** 平台角色（US-PLT-01 拦截器校验；§7.10 权限模型两态 none/operator）。 */
+    public String findPlatformRole(String accountId) {
+        List<String> roles =
+                jdbc.query(
+                        "SELECT platform_role FROM business_account WHERE id = ?",
+                        (rs, i) -> rs.getString(1),
+                        accountId);
+        return roles.isEmpty() ? null : roles.get(0);
     }
 }

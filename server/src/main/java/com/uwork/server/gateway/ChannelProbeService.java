@@ -1,6 +1,6 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.admin.AdminAuditWriter;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -15,11 +15,11 @@ import org.springframework.stereotype.Service;
 public class ChannelProbeService {
 
     private final ChannelAdminService admin;
-    private final AuditService audit;
+    private final AdminAuditWriter audit;
     private final HttpClient http =
             HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
-    public ChannelProbeService(ChannelAdminService admin, AuditService audit) {
+    public ChannelProbeService(ChannelAdminService admin, AdminAuditWriter audit) {
         this.admin = admin;
         this.audit = audit;
     }
@@ -48,12 +48,12 @@ public class ChannelProbeService {
             error = e.getClass().getSimpleName() + ": " + e.getMessage();
         }
         long latencyMs = (System.nanoTime() - start) / 1_000_000;
-        audit.append(
+        audit.write(
                 "admin.channel.probed",
-                "admin",
-                "",
+                "model_channel",
+                channel.id(),
+                null,
                 Map.of(
-                        "channel_id", channel.id(),
                         "ok", ok,
                         "http_status", httpStatus == null ? -1 : httpStatus,
                         "latency_ms", latencyMs));

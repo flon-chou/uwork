@@ -35,6 +35,7 @@ class L5CloudIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    String operatorToken;
 
     private FakeUpstreamServer upstream;
     private String accessToken;
@@ -65,7 +66,8 @@ class L5CloudIT extends ItBase {
         gatewayToken = provisioned.gatewayToken();
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
         GatewayProvision.seedPrice(jdbc, 0.1);
-        GatewayProvision.seedChannel(mvc, upstream.baseUrl());
+        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "l5-operator@example.com");
+        GatewayProvision.seedChannel(mvc, operatorToken, upstream.baseUrl());
     }
 
     @AfterEach

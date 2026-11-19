@@ -57,8 +57,9 @@ public final class GatewayProvision {
                         + " 1.7, 5.1, 0.17, 2.0, " + minCharge + ", '2026-01-01 00:00:00')");
     }
 
-    public static void seedChannel(MockMvc mvc, String baseUrl) throws Exception {
+    public static void seedChannel(MockMvc mvc, String operatorToken, String baseUrl) throws Exception {
         mvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"z-primary\",\"provider\":\"deepseek\",\"base_url\":\""
                                 + baseUrl + "\",\"api_key\":\"sk-z\",\"retry_policy\":{\"max_retries\":0},"

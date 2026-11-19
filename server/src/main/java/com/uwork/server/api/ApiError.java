@@ -32,5 +32,9 @@ public final class ApiError {
     public static final String GATEWAY_PARAM_REJECTED = "GATEWAY_PARAM_REJECTED"; // §6.9
     public static final String GATEWAY_UPSTREAM_ERROR = "GATEWAY_UPSTREAM_ERROR"; // §6.9
 
+    // 阶段 3 裁定登记（2026-11-20）
+    public static final String ADMIN_FORBIDDEN = "ADMIN_FORBIDDEN"; // §7.8（Q-2：非 operator 访问 /api/v1/admin/**）
+    public static final String AUDIT_CHAIN_BROKEN = "AUDIT_CHAIN_BROKEN"; // §2.6.1（Q-2：端侧链断链批次拒绝）
+
     private ApiError() {}
 }

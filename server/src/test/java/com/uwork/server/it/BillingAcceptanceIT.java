@@ -36,6 +36,7 @@ class BillingAcceptanceIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
     @Autowired com.uwork.server.pricing.PriceAdminService priceAdmin;
+    String operatorToken;
 
     private FakeUpstreamServer upstream;
     private String accessToken;
@@ -73,7 +74,8 @@ class BillingAcceptanceIT extends ItBase {
         gatewayToken = provisioned.gatewayToken();
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
         GatewayProvision.seedPrice(jdbc, 0.1);
-        GatewayProvision.seedChannel(mvc, upstream.baseUrl());
+        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "billing-op@example.com");
+        GatewayProvision.seedChannel(mvc, operatorToken, upstream.baseUrl());
         seedOrganization();
         orgAccountId = accountId; // 组织 owner 即本人
     }
@@ -144,6 +146,7 @@ class BillingAcceptanceIT extends ItBase {
                 "SELECT id FROM business_model_channel", String.class);
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                         .patch("/api/v1/admin/channels/" + channelId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_catalog\":[{\"model_id\":\"model-a\","
                                 + "\"upstream_model_id\":\"model-a-upstream\"},{\"model_id\":\"model-b\","
@@ -187,12 +190,14 @@ class BillingAcceptanceIT extends ItBase {
     void REQ_BILLING_11服务端复验_重叠发布拦截与当前时段估价() throws Exception {
         // 重叠发布被拦（红验复验）
         mvc.perform(post("/api/v1/admin/time-bands")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"model-a\",\"band_start\":\"00:00\","
                                 + "\"band_end\":\"08:00\",\"weekdays\":[],\"pricing_mode\":\"multiplier\","
                                 + "\"multiplier\":0.5,\"effective_from\":\"2026-01-01T00:00:00Z\"}"))
                 .andExpect(status().isOk());
         mvc.perform(post("/api/v1/admin/time-bands")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"model_id\":\"model-a\",\"band_start\":\"02:00\","
                                 + "\"band_end\":\"06:00\",\"weekdays\":[],\"pricing_mode\":\"multiplier\","

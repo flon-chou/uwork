@@ -22,12 +22,16 @@ class TimeBandAdminIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+
+    String operatorToken;
 
     @BeforeEach
-    void clean() {
+    void clean() throws Exception {
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_model_time_band");
         jdbc.update("DELETE FROM business_model_price");
+        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "timeband-admin-op@example.com");
     }
 
     @Test
@@ -82,6 +86,7 @@ class TimeBandAdminIT extends ItBase {
 
     private org.springframework.test.web.servlet.ResultActions postBand(String body) throws Exception {
         return mvc.perform(post("/api/v1/admin/time-bands")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body));
     }

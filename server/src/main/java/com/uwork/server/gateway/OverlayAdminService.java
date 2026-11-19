@@ -1,7 +1,7 @@
 package com.uwork.server.gateway;
 
 import tools.jackson.databind.JsonNode;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.admin.AdminAuditWriter;
 import java.math.BigDecimal;
 import java.util.Map;
 import java.util.Set;
@@ -14,9 +14,9 @@ public class OverlayAdminService {
     private static final Set<String> LEVELS = Set.of("off", "low", "medium", "high", "max");
 
     private final OverlayRepository overlays;
-    private final AuditService audit;
+    private final AdminAuditWriter audit;
 
-    public OverlayAdminService(OverlayRepository overlays, AuditService audit) {
+    public OverlayAdminService(OverlayRepository overlays, AdminAuditWriter audit) {
         this.overlays = overlays;
         this.audit = audit;
     }
@@ -43,6 +43,14 @@ public class OverlayAdminService {
         if (levelMap != null && !levelMap.isObject()) {
             throw new IllegalArgumentException("level_map 必须是 JSON 对象");
         }
+        Map<String, Object> before = overlays.list().stream()
+                .filter(existing -> existing.modelId().equals(modelId))
+                .findFirst()
+                .map(existing -> Map.<String, Object>of(
+                        "is_available", existing.isAvailable(),
+                        "default_level", existing.defaultLevel(),
+                        "default_window_ratio", existing.defaultWindowRatio()))
+                .orElse(null);
         OverlayRepository.OverlayRow row = new OverlayRepository.OverlayRow(
                 modelId,
                 isAvailable == null || isAvailable,
@@ -54,14 +62,15 @@ public class OverlayAdminService {
                 thinkingIneffectiveRisk != null && thinkingIneffectiveRisk,
                 null);
         overlays.upsert(row);
-        audit.append(
+        audit.write(
                 "admin.overlay.published",
-                "admin",
-                "",
+                "model_overlay",
+                modelId,
+                before,
                 Map.of(
-                        "model_id", modelId,
                         "is_available", row.isAvailable(),
-                        "default_level", row.defaultLevel()));
+                        "default_level", row.defaultLevel(),
+                        "default_window_ratio", row.defaultWindowRatio()));
         return row;
     }
 }

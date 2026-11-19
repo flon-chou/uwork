@@ -1,6 +1,6 @@
 package com.uwork.server.pricing;
 
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.admin.AdminAuditWriter;
 import com.uwork.server.pricing.PriceRepository.BandRow;
 import com.uwork.server.pricing.PriceRepository.PriceRow;
 import com.uwork.server.pricing.dto.DimensionPrices;
@@ -20,10 +20,10 @@ public class PriceAdminService {
     private static final Set<String> MODES = Set.of("multiplier", "absolute");
 
     private final PriceRepository prices;
-    private final AuditService audit;
+    private final AdminAuditWriter audit;
     private final ClockHolder clock;
 
-    public PriceAdminService(PriceRepository prices, AuditService audit, ClockHolder clock) {
+    public PriceAdminService(PriceRepository prices, AdminAuditWriter audit, ClockHolder clock) {
         this.prices = prices;
         this.audit = audit;
         this.clock = clock;
@@ -63,10 +63,11 @@ public class PriceAdminService {
                 effectiveFrom,
                 effectiveTo);
         prices.insertPrice(row);
-        audit.append(
+        audit.write(
                 "admin.price.published",
-                "admin",
-                "",
+                "model_price",
+                modelId,
+                null,
                 Map.of("model_id", modelId, "rate_version", rateVersion));
         return row;
     }
@@ -102,10 +103,11 @@ public class PriceAdminService {
                 sourceUrl,
                 effectiveFrom,
                 effectiveTo);
-        audit.append(
+        audit.write(
                 "admin.provider-price.published",
-                "admin",
-                "",
+                "provider_price",
+                provider + ":" + modelId,
+                null,
                 Map.of("provider", provider, "model_id", modelId));
     }
 
@@ -119,10 +121,11 @@ public class PriceAdminService {
         int version = rateVersion == null ? prices.nextItemRateVersion(itemKey) : rateVersion;
         prices.insertBillingItem(
                 ShortId.next(), itemKey, version, creditsPerUnit, unit == null ? "count" : unit, effectiveFrom);
-        audit.append(
+        audit.write(
                 "admin.billing-item.published",
-                "admin",
-                "",
+                "billing_item",
+                itemKey,
+                null,
                 Map.of("item_key", itemKey, "rate_version", version));
     }
 

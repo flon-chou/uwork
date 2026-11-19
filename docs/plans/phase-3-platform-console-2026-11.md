@@ -90,10 +90,10 @@
 - Consumes: `SessionAuth.resolve(header) -> SessionPrincipal`（阶段 2）；`AccountRepository`（platform_role 读取）；`AuditService`（阶段 1）。
 - Produces: `AdminAuthInterceptor`（preHandle：SessionAuth 解析→`business_account.platform_role='operator'` 校验→非 operator 403 `ADMIN_FORBIDDEN`〔Q-2〕并写 denied 审计；无凭证/无效令牌 401 语义沿用 AUTH_INVALID_CREDENTIALS）；`AuditService.appendOperator(action, operatorId, subjectType, subjectId, before(Map), after(Map))`（metadata 含前后值，元数据级）；`AuditQueryService.query(timeRange, actorId, subjectType/subjectId, action, page)`（只读元数据列白名单——不返回正文类字段）；`POST /api/v1/audit/events`（登录态＋设备一致；body=设备批次 events[]，逐条验 entry_hash/prev_hash 链——断链批次整体拒绝 `AUDIT_CHAIN_BROKEN`＋告警审计〔US-PLT-01 GWT④〕；上送端侧接线归阶段 5，本任务以合成链 IT 验证）。
 
-- [ ] **Step 1: 写失败 IT**——AdminGuardIT：普通登录态/无凭证/无效 Bearer 对 admin 采样端点（channels、model-prices、audit-events 等）分别 403/401/401 且服务无副作用；operator 登录态通过；`AuditQueryService` 按 操作人/时间/对象 筛选命中；审计行含 before/after 且无正文字段（字段白名单断言）。AuditIngestionIT：合法合成链整批入库；构造断链批次（第二条 prev_hash 篡改）→整批拒绝＋告警审计行存在
-- [ ] **Step 2: 跑红** `cd server && mvn -q test -Dtest='AdminGuardIT,AuditIngestionIT' -Dgroups=it -Dsurefire.exclude.it=`
-- [ ] **Step 3: 实现 → 跑绿**；P-8 既有 IT 回归改造后 `make cloud-test` 全绿
-- [ ] **Step 4: 提交** `feat(server): 运营鉴权拦截器与审计框架收口（operator 写入/查询/端侧链上送）`
+- [x] **Step 1: 写失败 IT**——AdminGuardIT：普通登录态/无凭证/无效 Bearer 对 admin 采样端点（channels、model-prices、audit-events 等）分别 403/401/401 且服务无副作用；operator 登录态通过；`AuditQueryService` 按 操作人/时间/对象 筛选命中；审计行含 before/after 且无正文字段（字段白名单断言）。AuditIngestionIT：合法合成链整批入库；构造断链批次（第二条 prev_hash 篡改）→整批拒绝＋告警审计行存在
+- [x] **Step 2: 跑红** `cd server && mvn -q test -Dtest='AdminGuardIT,AuditIngestionIT' -Dgroups=it -Dsurefire.exclude.it=`
+- [x] **Step 3: 实现 → 跑绿**；P-8 既有 IT 回归改造后 `make cloud-test` 全绿
+- [x] **Step 4: 提交** `feat(server): 运营鉴权拦截器与审计框架收口（operator 写入/查询/端侧链上送）`
 
 ### Task 2: console 工程骨架与登录（US-PLT-01 console 半边）
 

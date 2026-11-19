@@ -1,6 +1,6 @@
 package com.uwork.server.pricing;
 
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.admin.AdminAuditWriter;
 import com.uwork.server.pricing.PriceRepository.BandRow;
 import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.shared.ShortId;
@@ -17,10 +17,10 @@ import org.springframework.stereotype.Service;
 public class TimeBandAdminService {
 
     private final PriceRepository prices;
-    private final AuditService audit;
+    private final AdminAuditWriter audit;
     private final ClockHolder clock;
 
-    public TimeBandAdminService(PriceRepository prices, AuditService audit, ClockHolder clock) {
+    public TimeBandAdminService(PriceRepository prices, AdminAuditWriter audit, ClockHolder clock) {
         this.prices = prices;
         this.audit = audit;
         this.clock = clock;
@@ -107,10 +107,11 @@ public class TimeBandAdminService {
                 effectiveTo,
                 "active");
         prices.insertBand(row);
-        audit.append(
+        audit.write(
                 "admin.time-band.published",
-                "admin",
-                "",
+                "model_time_band",
+                row.id(),
+                null,
                 Map.of(
                         "model_id", modelId,
                         "rate_version", version,

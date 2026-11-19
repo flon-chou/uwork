@@ -39,6 +39,7 @@ class MeteringIT extends ItBase {
     @Autowired CallAccountService accounting;
     @Autowired ReconcileJob reconcile;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    String operatorToken;
 
     private FakeUpstreamServer upstream;
     private String accessToken;
@@ -79,6 +80,7 @@ class MeteringIT extends ItBase {
         upstream = FakeUpstreamServer.start();
         accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "metering-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
+        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "metering-op@example.com");
         seedPrice();
         registerDeviceAndIssueToken();
         seedChannel();
@@ -308,6 +310,7 @@ class MeteringIT extends ItBase {
 
     private void seedChannel() throws Exception {
         mvc.perform(post("/api/v1/admin/channels")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"mt-primary\",\"provider\":\"deepseek\",\"base_url\":\""
                                 + upstream.baseUrl() + "\",\"api_key\":\"sk-upstream-it\","

@@ -37,6 +37,7 @@ class GatewayProxyIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    String operatorToken;
 
     private FakeUpstreamServer upstream;
     private String accessToken;
@@ -64,6 +65,7 @@ class GatewayProxyIT extends ItBase {
         upstream = FakeUpstreamServer.start();
         accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "gateway-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
+        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "gateway-op@example.com");
         seedPrice();
         registerDeviceAndIssueToken();
         seedChannel(upstream.baseUrl());
@@ -307,6 +309,7 @@ class GatewayProxyIT extends ItBase {
 
     private void seedChannel(String baseUrl) throws Exception {
         mvc.perform(post("/api/v1/admin/channels")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"primary\",\"provider\":\"deepseek\",\"base_url\":\""
                                 + baseUrl + "\",\"api_key\":\"sk-upstream-it\","

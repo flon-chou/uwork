@@ -33,6 +33,7 @@ class OverlayAdminIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
     private String accessToken;
+    String operatorToken;
 
     @BeforeEach
     void clean() throws Exception {
@@ -40,6 +41,7 @@ class OverlayAdminIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "overlay-user@example.com");
+        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "overlay-admin-op@example.com");
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_model_overlay");
         jdbc.update("DELETE FROM business_model_channel");
@@ -58,6 +60,7 @@ class OverlayAdminIT extends ItBase {
                 + "{\"model_id\":\"model-b\",\"upstream_model_id\":\"ds-b\"}]");
 
         mvc.perform(put("/api/v1/admin/model-overlays/model-a")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"display_group\":\"旗舰\","
                                 + "\"sort_order\":3,\"default_level\":\"high\","
@@ -104,6 +107,7 @@ class OverlayAdminIT extends ItBase {
     @Test
     void invalidOverlayLevelIsRejected() throws Exception {
         mvc.perform(put("/api/v1/admin/model-overlays/model-x")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"default_level\":\"ultra\"}"))
                 .andExpect(status().isBadRequest());
@@ -114,6 +118,7 @@ class OverlayAdminIT extends ItBase {
         jdbc.update(
                 "INSERT INTO business_model_overlay (model_id, level_map) VALUES ('model-z', '{}')");
         mvc.perform(put("/api/v1/admin/model-overlays/model-z")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":false}"))
                 .andExpect(status().isOk());
@@ -131,6 +136,7 @@ class OverlayAdminIT extends ItBase {
 
     private void createChannelWithCatalog(String catalog) throws Exception {
         mvc.perform(post("/api/v1/admin/channels")
+                .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"primary\",\"provider\":\"deepseek\","
                                 + "\"base_url\":\"http://upstream.invalid/v1\",\"api_key\":\"sk-it\","

@@ -93,9 +93,9 @@
 **Interfaces:**
 - Produces: `POST /api/v1/admin/model-prices`（四维单价＋`min_charge_credits`＋`rate_version` 递增＋生效区间，版本化发布不可变）；`POST /api/v1/admin/provider-prices`（上游成本行，按生效区间多行）；`POST /api/v1/admin/billing-items`（非 token 计费项）；`POST /api/v1/admin/time-bands`（时段带＋weekdays＋multiplier/absolute 二选一模式校验＋rate_version＋生效区间；**同模型同版本时段带重叠在发布服务端拦截**——含跨零点展平比较）；`GET /api/v1/pricing`（公开只读：`rate_version`＋生效时间＋四维单价＋物化倍率＋分时规则＋基准模型标注，版本缓存）。倍率物化调 Task 1 `PricingCalculator`（结构单价换算，§5.2.2 唯一口径；基准模型＝配置键 `pricing.base_model_id`，§6.9 登记）。发布（新 `rate_version` 物化倍率）落审计；生效前预览＝管理端以编辑中四维单价本地精算典型会话成本（§5.2.3 精算器同口径），无独立后端端点、不落审计。
 
-- [ ] **Step 1: 写失败 IT**——REQ-BILLING-11 判据：重叠发布被拦（红验）＋二选一模式校验＋无命中回落基础价＋预检按当前时段估价＋分时仅影响计价、不影响模型可用性与预检拦截逻辑（US-PLT-08 边界判据）；US-PLT-07 判据：发布即新 `rate_version` 物化倍率、历史版本不追溯（改价后旧批次重算仍用旧快照）；`GET /api/v1/pricing` 免登录可取
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（命令同 Task 2 形制，`-Dtest='PriceAdminIT,TimeBandAdminIT,PricingPublicIT'`）
-- [ ] **Step 3: 提交** `feat(server): 价格/倍率/分时发布与公开价格接口（版本化＋重叠拦截）`
+- [x] **Step 1: 写失败 IT**——REQ-BILLING-11 判据：重叠发布被拦（红验）＋二选一模式校验＋无命中回落基础价＋预检按当前时段估价＋分时仅影响计价、不影响模型可用性与预检拦截逻辑（US-PLT-08 边界判据）；US-PLT-07 判据：发布即新 `rate_version` 物化倍率、历史版本不追溯（改价后旧批次重算仍用旧快照）；`GET /api/v1/pricing` 免登录可取
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（命令同 Task 2 形制，`-Dtest='PriceAdminIT,TimeBandAdminIT,PricingPublicIT'`）
+- [x] **Step 3: 提交** `feat(server): 价格/倍率/分时发布与公开价格接口（版本化＋重叠拦截）`
 
 ### Task 4: 账本底座（主体/批次/流水＋FIFO 扣减＋双幂等＋只追加红验）
 

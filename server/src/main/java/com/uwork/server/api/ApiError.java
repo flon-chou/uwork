@@ -48,5 +48,8 @@ public final class ApiError {
     public static final String EXPERT_DEFINITION_CONFLICT = "EXPERT_DEFINITION_CONFLICT"; // §4.9（本地版本高于云端）
     public static final String EXPERT_RATE_LIMITED = "EXPERT_RATE_LIMITED"; // §4.9（detail 频控超限，Q-2）
 
+    // 套餐域（§5.3，2026-11-20 阶段 3 Q-2 裁定登记）
+    public static final String PLAN_VERSION_IMMUTABLE = "PLAN_VERSION_IMMUTABLE"; // §5.3（已发布/已售版本不可原地修改）
+
     private ApiError() {}
 }

@@ -622,3 +622,10 @@ CREATE TABLE business_expert_version (
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   UNIQUE KEY uq_expert_version (expert_id, definition_version)
 ) ENGINE=InnoDB;
+
+-- ===== 体验套餐种子（DECISION-29 初始值：1000 积分/30 天/全部公开模型——数值承载于版本行，代码不写死） =====
+-- 初始状态 draft：启用发放须运营经管理面发布（配置驱动；发布后注册自动发放，US-PLT-10/P-9）
+INSERT INTO business_plan (id, code, audience, status) VALUES ('pln0000trial', 'trial-default', 'trial', 'draft');
+INSERT INTO business_plan_version (id, plan_id, version, price, currency, billing_cycle,
+  credits_included, bonus_credits, validity_days, seat_count, status)
+  VALUES ('plv0000trial', 'pln0000trial', 1, 0, 'CNY', 'one_time', 1000, 0, 30, NULL, 'draft');

@@ -192,10 +192,10 @@
 **Interfaces:**
 - Produces: 管理面＝plan（audience=personal/organization/trial）＋version 全要素（价格/积分/赠送/validity_days/seat_count/billing_cycle）＋`business_plan_version_limit` 键值行（模型集/档位/窗口/并发等限额字段化——差异由限额驱动禁止代码分支，§5.3）；上下架状态流转 draft→published→retired；已发布/已售版本不可原地修改（显式 `PLAN_VERSION_IMMUTABLE`——US-PLT-09 红线，uq 兜底）；`GET /api/v1/admin/trial-metrics`（发放中批次总量水位——US-PLT-10 界面要点的数据半边）。公开面＝在售套餐卡与价格表（免登录、版本缓存口径同 pricing；购买引导登录）。发放＝`TrialGrantService.grantForAccount(accountId)`（注册事务内调用：当前 published trial 版本→`source='trial'` lot＋active 订阅，幂等键 `trial:account_id`〔§5.5.1〕，发放一次；邮箱唯一性兜底重复注册〔uq_account_email〕；trial 限额经 RulesResolver 进预检快照——复用阶段 2 求值链）。
 
-- [ ] **Step 1: 写失败 IT**——套餐版本全要素配置与限额行；状态流转；已发布版本修改拒绝（红验）；public/plans 免登录返回在售卡、retired 不出现；**L1 前半判据增补：注册即自动发放一次**（批次 source='trial'、数量/有效期/模型集=种子版本值、active 订阅行在；同邮箱重复注册不重复发放〔幂等键+邮箱唯一双保险〕；无 published trial 版本时不发放不报错——配置驱动）；trial 限额进预检（模型集收窄后预检拒绝〔直插版本行驱动〕）；发放水位计数正确
-- [ ] **Step 2: 跑红** `cd server && mvn -q test -Dtest='PlanAdminIT,PublicPlansIT,TrialGrantIT' -Dgroups=it -Dsurefire.exclude.it=`
-- [ ] **Step 3: 实现 → 跑绿**；`make e2e-l1` 全绿（注册链路回归——发放挂点不破坏 L1 前半）
-- [ ] **Step 4: 提交** `feat(server): 套餐与体验套餐后端（版本化/公开套餐卡/注册发放挂点）`
+- [x] **Step 1: 写失败 IT**——套餐版本全要素配置与限额行；状态流转；已发布版本修改拒绝（红验）；public/plans 免登录返回在售卡、retired 不出现；**L1 前半判据增补：注册即自动发放一次**（批次 source='trial'、数量/有效期/模型集=种子版本值、active 订阅行在；同邮箱重复注册不重复发放〔幂等键+邮箱唯一双保险〕；无 published trial 版本时不发放不报错——配置驱动）；trial 限额进预检（模型集收窄后预检拒绝〔直插版本行驱动〕）；发放水位计数正确
+- [x] **Step 2: 跑红** `cd server && mvn -q test -Dtest='PlanAdminIT,PublicPlansIT,TrialGrantIT' -Dgroups=it -Dsurefire.exclude.it=`
+- [x] **Step 3: 实现 → 跑绿**；`make e2e-l1` 全绿（注册链路回归——发放挂点不破坏 L1 前半）
+- [x] **Step 4: 提交** `feat(server): 套餐与体验套餐后端（版本化/公开套餐卡/注册发放挂点）`
 
 ### Task 9: console 套餐面（US-PLT-09/10 界面）
 

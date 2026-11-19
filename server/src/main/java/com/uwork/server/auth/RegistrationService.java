@@ -18,7 +18,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 邮箱注册主路径（US-CLI-01；软件设计 §7.3.1：验证码→密码→同事务建号+会话+审计）。 */
+/** 邮箱注册主路径（US-CLI-01；软件设计 §7.3.1：验证码→密码→同事务建号+会话+审计＋体验套餐发放挂点）。 */
 @Service
 public class RegistrationService {
 
@@ -28,6 +28,7 @@ public class RegistrationService {
     private final AuditService audit;
     private final AuthConfigService authConfig;
     private final ClockHolder clock;
+    private final com.uwork.server.plan.TrialGrantService trialGrants;
 
     public RegistrationService(
             AccountRepository accounts,
@@ -35,13 +36,15 @@ public class RegistrationService {
             SessionService sessions,
             AuditService audit,
             AuthConfigService authConfig,
-            ClockHolder clock) {
+            ClockHolder clock,
+            com.uwork.server.plan.TrialGrantService trialGrants) {
         this.accounts = accounts;
         this.verificationCodes = verificationCodes;
         this.sessions = sessions;
         this.audit = audit;
         this.authConfig = authConfig;
         this.clock = clock;
+        this.trialGrants = trialGrants;
     }
 
     public void requestCode(String email, String ip) {
@@ -74,6 +77,8 @@ public class RegistrationService {
         Instant now = clock.now();
         accounts.insert(
                 accountId, normalized, passwordHash, localPart(normalized), Timestamp.from(now));
+        // 体验套餐发放挂点（阶段 1 P-7 预留位落地；US-CLI-44/US-PLT-10）：同事务、幂等、配置驱动
+        trialGrants.grantForAccount(accountId);
         verificationCodes.consume(ticket);
         audit.append(
                 "account.registered",

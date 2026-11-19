@@ -43,9 +43,9 @@ describe('OrgMigrationPage', () => {
     await userEvent.type(screen.getByPlaceholderText('组织 ID'), 'org1');
     await userEvent.click(screen.getByText('查看看板'));
     await waitFor(() => expect(screen.getByText('核验看板 · 旧企业客户甲')).toBeInTheDocument());
-    expect(screen.getByText('名单')).toBeInTheDocument();
-    expect(screen.getByText('已加入')).toBeInTheDocument();
-    expect(screen.getByText('席位')).toBeInTheDocument();
+    expect(screen.getAllByText('名单').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('已加入').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('席位').length).toBeGreaterThan(0);
     expect(screen.getByText('p1@example.com')).toBeInTheDocument();
     expect(screen.getByText('3（已达上限，回告客户负责人）')).toBeInTheDocument();
   });

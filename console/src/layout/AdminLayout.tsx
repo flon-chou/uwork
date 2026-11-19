@@ -37,6 +37,7 @@ const NAV = [
   },
   {key: '/migration/experts', label: '迁移 · 旧智能体定义导入'},
   {key: '/audit', label: '审计与报表（P1）'},
+  {key: '/reconcile', label: '对账看板（US-PLT-16）'},
 ];
 
 export default function AdminLayout() {

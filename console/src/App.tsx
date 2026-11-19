@@ -16,6 +16,7 @@ import AuthConfigPage from './pages/authconfig/AuthConfigPage';
 import EmailConfigPage from './pages/platform/EmailConfigPage';
 import ExpertImportPage from './pages/migration/ExpertImportPage';
 import OrgMigrationPage from './pages/migration/OrgMigrationPage';
+import ReconcilePage from './pages/reconcile/ReconcilePage';
 
 export default function App() {
   return (
@@ -44,8 +45,14 @@ export default function App() {
         <Route path="/migration/experts" element={<ExpertImportPage />} />
         <Route
           path="/audit"
-          element={<PlaceholderPage title="审计与报表" note="US-PLT-15（P1），阶段 3 不实施。" />}
+          element={
+            <PlaceholderPage
+              title="审计与报表"
+              note="US-PLT-15（P1）不实施；对账看板（US-PLT-16 运营半边）在 /reconcile。"
+            />
+          }
         />
+        <Route path="/reconcile" element={<ReconcilePage />} />
         <Route path="/" element={<Navigate to="/catalog" replace />} />
       </Route>
       <Route path="*" element={<Navigate to="/catalog" replace />} />

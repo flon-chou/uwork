@@ -289,9 +289,9 @@
 - Consumes: 阶段 2 `ReconcileJob` 三方法（每日恒等/每小时 usage 对账/`reactivateSubject(ownerType, ownerId)`——方法级就绪、无调度装配，审核轮修正原「自动运行面已就绪」误记；本任务 HTTP 化包装 reactivate，语义不变：差异证据齐备后获授权运营确认恢复、version+1、写审计、不因充值自动恢复、已停止轮不复活；并按 P-13 补装自动运行调度——US-PLT-16「自动运行」落点）。
 - Produces: `GET /api/v1/admin/reconcile/daily|hourly|unpaired`（按日期区间查询任务结果与差异清单；字段白名单元数据级）；`GET /api/v1/admin/reconcile/rounds/{reply_id}`（三源明细：网关调用记录×账本流水×调用明细按 reply_id 串联——REQ-QUALITY-06）；`POST /api/v1/admin/billing/subjects/{owner_type}/{owner_id}/reactivate`（operator＋二次确认＋审计）；`POST /api/v1/admin/billing/adjustments`（**仅正向**：新批次 source='compensation'＋ledger entry_type='adjust'〔Q-6〕＋审计；非正向/主体不存在 `ADJUSTMENT_INVALID`；不改历史流水——UPDATE/DELETE 触发器拦截为既有红验复验）。
 
-- [ ] **Step 1: 写失败 IT**——直插差异数据→三口径查询与 unpaired 清单命中；reply_id 三源明细串联完整（直插调用记录/流水/明细各一行）；frozen 主体恢复后 status=active、version+1、审计行、且恢复不复活已停止旧轮（复验阶段 2 口径）；调整仅正向（负值/零拒绝）、调整批次与流水同事务、历史流水未被修改（触发器红验复验）；报表响应无正文字段（白名单断言）；调度装配存在性断言（每日/每小时 `@Scheduled` 注册在案，IT 不依赖调度触发——P-13）
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（含 console 组件测试）
-- [ ] **Step 3: 提交** `feat(server,console): 对账管理面（三口径报表/主体恢复/正向调整）`
+- [x] **Step 1: 写失败 IT**——直插差异数据→三口径查询与 unpaired 清单命中；reply_id 三源明细串联完整（直插调用记录/流水/明细各一行）；frozen 主体恢复后 status=active、version+1、审计行、且恢复不复活已停止旧轮（复验阶段 2 口径）；调整仅正向（负值/零拒绝）、调整批次与流水同事务、历史流水未被修改（触发器红验复验）；报表响应无正文字段（白名单断言）；调度装配存在性断言（每日/每小时 `@Scheduled` 注册在案，IT 不依赖调度触发——P-13）
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（含 console 组件测试）
+- [x] **Step 3: 提交** `feat(server,console): 对账管理面（三口径报表/主体恢复/正向调整）`
 
 ### Task 16: L7 后端半边 E2E 与验收门（含验证报告）
 

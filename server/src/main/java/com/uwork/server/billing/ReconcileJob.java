@@ -13,7 +13,9 @@ import org.springframework.stereotype.Service;
 /**
  * 对账任务（软件设计 §5.5.3）：每日恒等（Σ流水＝Σ批次剩余＝余额，两侧独立断言）；
  * 每小时网关原生 usage 对账，差异 >0.5% 告警（USAGE_UNPAIRED 语义，仅告警不据其收费）并置主体
- * frozen＋version 递增＋审计；frozen 恢复最小面＝service 方法级（不开 HTTP 端点，管理面随阶段 3）。
+ * frozen＋version 递增＋审计；frozen 恢复最小面＝service 方法级（HTTP 化随阶段 3 ReconcileAdminController）。
+ * 自动运行装配（P-13，T15 补装）：@EnableScheduling＋固定 cron（UTC）；IT 仍直调方法（MeteringIT 形制，
+ * 不依赖调度触发免竞态），装配以调度注册存在性断言（ReconcileAdminIT）。
  */
 @Service
 public class ReconcileJob {
@@ -28,7 +30,8 @@ public class ReconcileJob {
         this.audit = audit;
     }
 
-    /** 每日恒等：返回违规清单（空＝通过）。两侧独立：流水侧 Σdelta vs 批次剩余侧。 */
+    /** 每日恒等：返回违规清单（空＝通过）。两侧独立：流水侧 Σdelta vs 批次剩余侧。调度＝每日 02:30 UTC。 */
+    @org.springframework.scheduling.annotation.Scheduled(cron = "0 30 2 * * *", zone = "UTC")
     public List<String> dailyIdentity() {
         List<String> violations = new ArrayList<>();
         // 侧一：每 lot Σ流水 delta＝remaining（grant/consume/expire 全部入流水）
@@ -72,7 +75,8 @@ public class ReconcileJob {
         return violations;
     }
 
-    /** 每小时 usage 对账：网关原生 usage 对已记账 usage_record，差异 >0.5% 置 frozen＋告警审计。 */
+    /** 每小时 usage 对账：网关原生 usage 对已记账 usage_record，差异 >0.5% 置 frozen＋告警审计。调度＝每小时 10 分。 */
+    @org.springframework.scheduling.annotation.Scheduled(cron = "0 10 * * * *", zone = "UTC")
     public List<String> hourlyUsage() {
         List<String> alerts = new ArrayList<>();
         // 主体维度：网关侧已计费 measured token 合计 vs 账本侧 usage_record token 合计

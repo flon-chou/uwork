@@ -1,0 +1,116 @@
+package com.uwork.server.it.support;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 本地 OpenAI 兼容仿真上游（P-8：被调的外部上游替身，非接口 mock 夹具）。
+ * 回显收到的请求体与头、可控注入 5xx/断连/延迟、请求计数；支持脚本化 SSE 帧序列。
+ */
+public final class FakeUpstreamServer {
+
+    public record Captured(String method, String path, String body, Map<String, List<String>> headers) {}
+
+    private final HttpServer server;
+    private final ConcurrentLinkedQueue<Captured> captured = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger hits = new AtomicInteger();
+    private volatile List<String> sseScript = List.of();
+    private volatile String jsonBody = "{\"id\":\"chatcmpl-1\",\"choices\":[{\"message\":"
+            + "{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":\"stop\"}],"
+            + "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}";
+    private volatile int failStatus = 0;
+
+    private FakeUpstreamServer(HttpServer server) {
+        this.server = server;
+    }
+
+    public static FakeUpstreamServer start() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        FakeUpstreamServer fake = new FakeUpstreamServer(server);
+        server.createContext("/v1/chat/completions", exchange -> fake.handleChat(exchange));
+        server.createContext("/v1/models", exchange -> {
+            byte[] body = "{\"data\":[]}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        return fake;
+    }
+
+    private void handleChat(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
+        hits.incrementAndGet();
+        captured.add(new Captured(
+                exchange.getRequestMethod(),
+                exchange.getRequestURI().getPath(),
+                new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8),
+                exchange.getRequestHeaders()));
+        if (failStatus > 0) {
+            byte[] body = "{\"error\":{\"message\":\"injected\"}}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(failStatus, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+            return;
+        }
+        if (!sseScript.isEmpty()) {
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                for (String frame : sseScript) {
+                    out.write(frame.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
+            }
+            return;
+        }
+        byte[] body = jsonBody.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, body.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+        }
+    }
+
+    public void setSseScript(List<String> frames) {
+        this.sseScript = List.copyOf(frames);
+    }
+
+    public void setJsonBody(String body) {
+        this.jsonBody = body;
+    }
+
+    public void setFailStatus(int status) {
+        this.failStatus = status;
+    }
+
+    public int requestCount() {
+        return hits.get();
+    }
+
+    public List<Captured> capturedRequests() {
+        return new ArrayList<>(captured);
+    }
+
+    public Captured lastRequest() {
+        return captured.peek() == null ? null : new ArrayList<>(captured).get(captured.size() - 1);
+    }
+
+    public String baseUrl() {
+        return "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+    }
+
+    public void stop() {
+        server.stop(0);
+    }
+}

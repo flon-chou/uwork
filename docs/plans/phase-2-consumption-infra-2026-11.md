@@ -160,9 +160,9 @@
 **Interfaces:**
 - Produces: 请求链＝Bearer 网关令牌（→device→account）＋`X-UWork-Reply-Id`/`X-UWork-Request-Id` 头＋open 轮归属一致（账号/设备/主体/会话逐调用复查；登录会话复查＝按 open 轮 `auth_session_id` 查 `business_auth_session` 行 active、未撤销、`device_id` 与令牌设备一致——§6.5.1 设备令牌+登录会话双校验）＋严格模型身份（model ∈ 目录，P-3）＋`GuardService.admitCall` → **admitted 记录先落库（`request_digest` 计算，入库失败不发送）** → 渠道 `param_mapping` 应用 → 上游发送 → SSE 逐帧中继（`StreamingResponseBody`）。调用登记 `source`（§2.7.1 `business_usage_record.source` 枚举）：会话模型调用＝`model_call`，辅助调用 `compaction`/`memory`/`title`/`embedding`/`rerank` 结算路径本期就绪（范围外条目落点；内核接线阶段 5）。`request_id` 幂等：相同 request_id 重复请求且摘要/归属一致不重发上游（回读在途），不一致 `BILLING_CALL_CONFLICT`。错误码：Q-2 清单。
 
-- [ ] **Step 1: 写失败 IT**（仿真上游）——无令牌/吊销令牌 401 且仿真上游请求数=0；无预检轮/伪造归属/closed 轮重放各拒绝且上游请求数=0（REQ-BILLING-03 判据）；思考参数族（开/关/三档/预算型/未配置五态）经网关到上游请求体逐字段保真（仿真上游回显断言，HAZARD-03）；白名单外字段显式 400；流式分块顺序与思考/正文块不丢失错序；admitted 行先于上游发送（断开上游仍留 admitted 记录）
-- [ ] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=GatewayProxyIT`）
-- [ ] **Step 3: 提交** `feat(server): 模型网关出口（四关联准入/白名单编解码/SSE 中继）`
+- [x] **Step 1: 写失败 IT**（仿真上游）——无令牌/吊销令牌 401 且仿真上游请求数=0；无预检轮/伪造归属/closed 轮重放各拒绝且上游请求数=0（REQ-BILLING-03 判据）；思考参数族（开/关/三档/预算型/未配置五态）经网关到上游请求体逐字段保真（仿真上游回显断言，HAZARD-03）；白名单外字段显式 400；流式分块顺序与思考/正文块不丢失错序；admitted 行先于上游发送（断开上游仍留 admitted 记录）
+- [x] **Step 2: 跑红 → 实现 → 跑绿**（`-Dtest=GatewayProxyIT`）
+- [x] **Step 3: 提交** `feat(server): 模型网关出口（四关联准入/白名单编解码/SSE 中继）`
 
 ### Task 9: 网关出口 II——路由、重试与故障转移
 

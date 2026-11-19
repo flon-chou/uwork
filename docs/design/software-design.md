@@ -1802,7 +1802,7 @@ platform_tail_k = increment_k - user_charge_k
 | 口径一致性 | 三处展示同源同值；界面不得出现第二套倍率（如「美元价」「网关价」） |
 | 分时价（REQ-BILLING-11） | 价格表列出各模型时段规则（如「夜间 00:00–08:00 输入 5 折【示例】」，数值示例占位指向 DECISION-29）；倍率详情悬浮卡同步展示时段价；无规则模型不显示时段条目 |
 
-**价格公告数据半边（2026-11-20 阶段 3 Q-8 裁定登记）**：`GET /api/v1/pricing` 响应增 `upcoming` 字段——未来生效版本（生效时间＋新旧四维价对照）；公告提前天数落配置键 `pricing.announce_lead_days`（管理端可改，默认 7 天；基准模型配置键 `pricing.base_model_id` 见 §6.9）。
+**价格公告数据半边（2026-11-20 阶段 3 Q-8 裁定登记）**：`GET /api/v1/pricing` 响应增 `upcoming` 字段——未来生效版本（生效时间＋新旧四维价对照）；公告提前天数落配置键 `pricing.announce_lead_days`（管理端可改，默认 7 天；基准模型配置键 `pricing.base_model_id` 见 §6.9）。`pricing.announce_lead_days` 的管理端改值载体＝`GET/PUT /api/v1/admin/pricing-config`（2026-11-20 Q-13 裁定登记；operator 鉴权＋写审计，错误码随实现登记）。
 
 ## 5.8 与模型偏好的成本联动（指向 §9.8）
 

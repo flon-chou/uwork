@@ -52,7 +52,7 @@ class GatewayProxyIT extends ItBase {
         jdbc.update("DELETE FROM business_gateway_call_record");
         jdbc.update("DELETE FROM business_gateway_token");
         jdbc.update("DELETE FROM business_device");
-        jdbc.update("DELETE FROM business_credit_ledger_entry");
+        ItDatabase.clearLedgerEntries(jdbc);
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");
@@ -186,17 +186,17 @@ class GatewayProxyIT extends ItBase {
 
     @Test
     void admitted行先于上游发送断链仍留痕() throws Exception {
-        // 换成不可达渠道：准入应已落库，上游不可达错误显式透传
+        // 换成不可达渠道：准入应已落库；单候选穷尽＝GATEWAY_CHANNEL_UNAVAILABLE 显式错误（Task 9 语义）
         jdbc.update("DELETE FROM business_model_channel");
         seedChannel("http://127.0.0.1:9/v1");
         precheck(replyId + "b", "spc000000006");
         callExpectStatus(gatewayToken, replyId + "b", "req-dead",
-                "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 502);
-        Integer admitted = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-dead'"
-                        + " AND status = 'admitted'",
+                "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
+        // 留痕判据＝先落库的调用行存在；缺省同渠道重试 1 次→两次实际尝试各独立 retry_seq（PoC-5）
+        Integer traced = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-dead'",
                 Integer.class);
-        assertThat(admitted).isEqualTo(1);
+        assertThat(traced).isEqualTo(2);
     }
 
     @Test

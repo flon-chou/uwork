@@ -55,7 +55,7 @@ class FailoverIT extends ItBase {
         jdbc.update("DELETE FROM business_gateway_call_record");
         jdbc.update("DELETE FROM business_gateway_token");
         jdbc.update("DELETE FROM business_device");
-        jdbc.update("DELETE FROM business_credit_ledger_entry");
+        ItDatabase.clearLedgerEntries(jdbc);
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");

@@ -34,6 +34,9 @@ class PricingPublicIT extends ItBase {
 
     @BeforeEach
     void clean() throws Exception {
+        jdbc.update("DELETE FROM business_auth_session");
+        jdbc.update("DELETE FROM business_registration_ticket");
+        jdbc.update("DELETE FROM business_account");
         accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "pricing-user@example.com");
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_model_price");

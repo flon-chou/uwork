@@ -108,7 +108,7 @@ def test_poc6_伪归属与漏预检均拒绝(session, wired, fake_upstream):
         stream=False,
     )
     # 官方类把网关拒绝（非 2xx）映射为异常——判据＝拒绝；B017 关闭系判据语义即「抛错」
-    with pytest.raises(Exception, match=""):  # noqa: B017,PT012
+    with pytest.raises(Exception):  # noqa: B017 — 判据语义即「网关拒绝映射为抛错」
         asyncio.run(model(messages=[user_msg("hi")]))
     assert fake_upstream.hits == 1  # 未新增上游请求
 
@@ -123,7 +123,7 @@ def test_poc6_伪归属与漏预检均拒绝(session, wired, fake_upstream):
         "openai", "poc-model-a", session.gateway_token,
         wired["reply_id"], session.unique_request("req-poc6-3"), stream=False,
     )
-    with pytest.raises(Exception, match=""):  # noqa: B017,PT012
+    with pytest.raises(Exception):  # noqa: B017 — 判据语义即「网关拒绝映射为抛错」
         asyncio.run(model2(messages=[user_msg("hi")]))
     assert fake_upstream.hits == 1
 
@@ -196,6 +196,6 @@ def test_poc6_耗尽后零新模型调用(stack, fake_upstream):
         broke.unique_reply("reply-poc6-3"), broke.unique_request("req-poc6-4"), stream=False,
     )
     hits_before = fake_upstream.hits
-    with pytest.raises(Exception, match=""):  # noqa: B017, PT012
+    with pytest.raises(Exception):  # noqa: B017 — 判据语义即「网关拒绝映射为抛错」
         asyncio.run(model(messages=[user_msg("hi")]))
     assert fake_upstream.hits == hits_before

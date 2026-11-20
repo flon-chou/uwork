@@ -9,18 +9,34 @@
 from __future__ import annotations
 
 import json
+import os
 import re
-import subprocess
 import time
 from pathlib import Path
 
 import httpx
 import pytest
+from cloud_stack import (
+    database_exists,
+    ensure_database,
+    mysql_exec,
+    mysql_query,
+    run_schema,
+    start_server,
+    stop_server,
+)
 
 REPO = Path(__file__).resolve().parents[4]  # tests/poc/ → 仓库根
 SERVER_PORT = 18090
 GATEWAY_BASE = f"http://127.0.0.1:{SERVER_PORT}/api/v1/model-gateway/v1"
 SERVER_BASE = f"http://127.0.0.1:{SERVER_PORT}"
+
+
+def _poc_database() -> str:
+    """PoC 窗口库：uwork_poc_<window_id>（T01；全窗保留，不默认重置）。"""
+    window_id = os.environ.get("UWORK_POC_WINDOW_ID", "dev")
+    return f"uwork_poc_{window_id}"
+
 
 # 六家全清单（DECISION-27 2026-11-19 口径；§9.9 映射表）
 PROVIDERS = {
@@ -52,40 +68,6 @@ def user_msg(text: str):
     return Msg(name="user", content=[TextBlock(type="text", text=text)], role="user")
 
 
-_DEV_DB = {
-    "host": "127.0.0.1",
-    "port": 3306,
-    "user": "uwork",
-    "password": "uwork",
-    "database": "uwork_cloud",
-}
-
-
-def _mysql_exec(sql: str) -> None:
-    import pymysql
-
-    conn = pymysql.connect(**_DEV_DB)
-    try:
-        with conn.cursor() as cur:
-            cur.execute(sql)
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def _mysql_query(sql: str) -> str:
-    import pymysql
-
-    conn = pymysql.connect(**_DEV_DB)
-    try:
-        with conn.cursor() as cur:
-            cur.execute(sql)
-            row = cur.fetchone()
-            return "" if row is None else str(row[0])
-    finally:
-        conn.close()
-
-
 def provider_key(provider: str) -> str:
     """取上游密钥；缺失即登记「未执行·待密钥」（不静默跳过：skip reason 固定口径）。"""
     import os
@@ -103,25 +85,14 @@ def provider_key(provider: str) -> str:
 def stack(tmp_path_factory):
     root = tmp_path_factory.mktemp("poc-gateway")
     server_log = root / "server.log"
-    server = subprocess.Popen(
-        [
-            "mvn",
-            "-q",
-            "spring-boot:run",
-            "-Dspring-boot.run.profiles=dev",
-            f"-Dspring-boot.run.arguments=--server.port={SERVER_PORT}",
-        ],
-        cwd=REPO / "uwork-server",
-        stdout=open(server_log, "w"),
-        stderr=subprocess.STDOUT,
-    )
-    wait_http(f"{SERVER_BASE}/healthz", 150)
-    yield {"server_log": server_log, "root": root}
-    server.terminate()
-    try:
-        server.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        server.kill()
+    database = _poc_database()
+    if not database_exists(database):
+        # 首建窗口库：建库＋整脚本建 schema；已存在则全窗保留不重置（T01）
+        ensure_database(database)
+        run_schema(database)
+    server = start_server(database, SERVER_PORT, server_log)
+    yield {"server_log": server_log, "root": root, "database": database}
+    stop_server(server)
 
 
 def mail_code(server_log: Path) -> str:
@@ -156,9 +127,10 @@ def operator_bearer(server_log: Path) -> str:
                 json={"email": _OPERATOR_EMAIL, "password": "poc-pass-phrase"},
             )
         login.raise_for_status()
-        _mysql_exec(
-            "UPDATE business_account SET platform_role = 'operator'"
-            f" WHERE primary_email = '{_OPERATOR_EMAIL}'"
+        mysql_exec(
+            _poc_database(),
+            "UPDATE business_account SET platform_role = 'operator' WHERE primary_email = %s",
+            (_OPERATOR_EMAIL,),
         )
         _OPERATOR_TOKEN = login.json()["access_token"]
     return _OPERATOR_TOKEN
@@ -221,23 +193,25 @@ class GatewaySession:
 
     def seed_lot(self, amount: str = "1000") -> None:
         lot_id = f"lot{int(time.time() * 1000) % 10**9:09d}"
-        _mysql_exec(
+        mysql_exec(
+            _poc_database(),
             "INSERT INTO business_credit_lot (id, owner_type, owner_id, source,"
             " amount, remaining, rate_snapshot) VALUES ("
             f"'{lot_id}', 'account', '{self.account_id}', 'purchase',"
-            f" {amount}, {amount}, '{{}}')"
+            f" {amount}, {amount}, '{{}}')",
         )
 
     def seed_price(self, model_id: str, rate_version: int = 1) -> None:
         price_id = f"prc{abs(hash(model_id)) % 10**8:08d}"
-        _mysql_exec(
+        mysql_exec(
+            _poc_database(),
             "INSERT INTO business_model_price (id, model_id, provider,"
             " cache_in_prompt_tokens, rate_version, input_credits_per_ktok,"
             " output_credits_per_ktok, cache_read_credits_per_ktok,"
             " cache_write_credits_per_ktok, min_charge_credits, effective_from)"
             f" VALUES ('{price_id}', '{model_id}', 'poc', 0, {rate_version},"
             " 0.01, 0.01, 0, 0, 0, '2026-01-01 00:00:00')"
-            " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)"
+            " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
         )
 
     def seed_channel(
@@ -251,9 +225,17 @@ class GatewaySession:
         passthrough: list[str] | None = None,
     ) -> str:
         fields = passthrough or [
-            "model", "messages", "stream", "temperature", "top_p", "max_tokens",
-            "enable_thinking", "thinking_budget", "reasoning_effort",
-            "thinking_enable", "thinking",
+            "model",
+            "messages",
+            "stream",
+            "temperature",
+            "top_p",
+            "max_tokens",
+            "enable_thinking",
+            "thinking_budget",
+            "reasoning_effort",
+            "thinking_enable",
+            "thinking",
         ]
         mapping = {"passthrough_fields": fields}
         created = self.http.post(
@@ -267,20 +249,18 @@ class GatewaySession:
                 "priority": priority,
                 "retry_policy": {"max_retries": 0},
                 "param_mapping": mapping,
-                "model_catalog": [
-                    {"model_id": model_id, "upstream_model_id": upstream_model_id}
-                ],
+                "model_catalog": [{"model_id": model_id, "upstream_model_id": upstream_model_id}],
             },
         )
         created.raise_for_status()
         return created.json()["id"]
 
     def unique_request(self, prefix: str) -> str:
-        """跨运行唯一 request id（同上：uwork_cloud 持久，账号限定）。"""
+        """跨运行唯一 request id（同上：窗口库持久，账号限定）。"""
         return f"{prefix}-{self.account_id}"
 
     def unique_reply(self, prefix: str) -> str:
-        """跨运行唯一 reply id（uwork_cloud 持久，账号限定避免旧批次归属冲突）。"""
+        """跨运行唯一 reply id（窗口库持久，账号限定避免旧批次归属冲突）。"""
         return f"{prefix}-{self.account_id}"
 
     def precheck(self, reply_id: str, model_id: str, space_id: str = "pocspace0001") -> None:
@@ -303,10 +283,10 @@ class GatewaySession:
             " 'status', status, 'usage_precision', usage_precision,"
             " 'input_tokens', input_tokens, 'output_tokens', output_tokens,"
             " 'is_billable', is_billable, 'retry_seq', retry_seq)"
-            f" FROM business_gateway_call_record WHERE request_id = '{request_id}'"
+            " FROM business_gateway_call_record WHERE request_id = %s"
             " ORDER BY retry_seq DESC LIMIT 1"
         )
-        out = _mysql_query(sql)
+        out = mysql_query(_poc_database(), sql, (request_id,))
         return json.loads(out) if out else None
 
 
@@ -315,8 +295,15 @@ def session(stack):
     return GatewaySession(stack["server_log"], f"poc-user-{int(time.time())}@example.com")
 
 
-def official_model(provider: str, model_id: str, api_key: str, reply_id: str, request_id: str,
-                   thinking=None, stream: bool = True):
+def official_model(
+    provider: str,
+    model_id: str,
+    api_key: str,
+    reply_id: str,
+    request_id: str,
+    thinking=None,
+    stream: bool = True,
+):
     """构造指向本地网关的官方模型类（credential 经 agentscope.credential 公开包构造；
     header 经 client_kwargs.default_headers 公开面传入）。"""
     from agentscope.credential import OpenAICredential

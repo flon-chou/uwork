@@ -14,11 +14,13 @@ from pathlib import Path
 
 import httpx
 import pytest
+from cloud_stack import reset_database, start_server, stop_server
 
 REPO = Path(__file__).resolve().parents[3]
 KERNEL_SECRET = b"l1-e2e-kernel-secret-0123456789ab"
 SERVER_PORT = 18080
 KERNEL_PORT = 18999
+SERVER_DB = "uwork_e2e_l1"  # T01 隔离库：不复用 dev 库，可重置
 
 
 def wait_http(url: str, timeout_s: int, headers: dict | None = None) -> None:
@@ -37,19 +39,8 @@ def wait_http(url: str, timeout_s: int, headers: dict | None = None) -> None:
 def stack(tmp_path_factory):
     root = tmp_path_factory.mktemp("l1-e2e")
     server_log = root / "server.log"
-    server = subprocess.Popen(
-        [
-            "mvn",
-            "-q",
-            "spring-boot:run",
-            "-Dspring-boot.run.profiles=dev",
-            f"-Dspring-boot.run.arguments=--server.port={SERVER_PORT}",
-        ],
-        cwd=REPO / "uwork-server",
-        stdout=open(server_log, "w"),
-        stderr=subprocess.STDOUT,
-    )
-    wait_http(f"http://127.0.0.1:{SERVER_PORT}/healthz", 150)
+    reset_database(SERVER_DB)
+    server = start_server(SERVER_DB, SERVER_PORT, server_log)
 
     data_root = root / "data-root"
     data_root.mkdir()
@@ -82,11 +73,7 @@ def stack(tmp_path_factory):
     }
 
     kernel.send_signal(signal.SIGTERM)
-    server.terminate()
-    try:
-        server.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        server.kill()
+    stop_server(server)
 
 
 def auth_headers(account_id: str) -> dict:
@@ -95,9 +82,7 @@ def auth_headers(account_id: str) -> dict:
 
     subject = base64.b64encode(account_id.encode()).decode()
     expiry = str(int(time.time()) + 300)
-    signature = hmac.new(
-        KERNEL_SECRET, f"{subject}.{expiry}".encode(), hashlib.sha256
-    ).hexdigest()
+    signature = hmac.new(KERNEL_SECRET, f"{subject}.{expiry}".encode(), hashlib.sha256).hexdigest()
     return {"x-uwork-kernel-ticket": f"{subject}.{expiry}.{signature}"}
 
 
@@ -158,8 +143,7 @@ def test_l1_first_half_via_kernel_proxy(stack, pytestconfig):
         assert (account_dir / "platform.db").exists()
         with sqlite3.connect(account_dir / "platform.db") as conn:
             tables = {
-                row[0]
-                for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
             }
         assert "business_audit_outbox" in tables
         assert (data_root / "install.db").exists()

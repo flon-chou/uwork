@@ -1,0 +1,219 @@
+"""统一测试栈（T01）：真实 server 启动/关闭、数据源注入与日志路径传递。
+
+仅测试设施，不承担产品运行职责（计划 §5 T01）。库按用途隔离：
+- Java IT：`uwork_cloud_it`（ItDatabase 自管 DROP/CREATE＋整脚本重建）；
+- L1 跨端链：`uwork_e2e_l1`（本模块重置，可重复建）；
+- 新跨端链：`uwork_e2e_foundation`；
+- PoC/七天样本：`uwork_poc_<window_id>`（只创建/检查版本，不默认重置）。
+
+安全边界：库名白名单前缀校验，拒绝操作 `agentcore`/`uwork_cloud` 及一切
+非测试库名；连接参数默认本机 MySQL（uwork/uwork），可经
+UWORK_TEST_MYSQL_HOST/PORT/USER/PASSWORD 覆盖。
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[3]  # tests/ → backend → uwork-client → 仓库根
+
+_FORBIDDEN_EXACT = {"agentcore", "uwork_cloud", "mysql", "information_schema"}
+_ALLOWED_EXACT = {"uwork_cloud_it"}
+_ALLOWED_PREFIXES = ("uwork_e2e_", "uwork_poc_")
+
+
+def _check_db_name(name: str) -> str:
+    if name in _ALLOWED_EXACT or (
+        name.startswith(_ALLOWED_PREFIXES) and len(name) > len(_ALLOWED_PREFIXES[0])
+    ):
+        return name
+    raise ValueError(
+        f"拒绝操作非测试数据库 {name!r}：白名单为 {_ALLOWED_EXACT} 或"
+        f" {'/'.join(_ALLOWED_PREFIXES)}<suffix>"
+    )
+
+
+def _mysql_params() -> dict:
+    return {
+        "host": os.environ.get("UWORK_TEST_MYSQL_HOST", "127.0.0.1"),
+        "port": int(os.environ.get("UWORK_TEST_MYSQL_PORT", "3306")),
+        "user": os.environ.get("UWORK_TEST_MYSQL_USER", "uwork"),
+        "password": os.environ.get("UWORK_TEST_MYSQL_PASSWORD", "uwork"),
+    }
+
+
+def _connect(database: str | None = None):
+    import pymysql
+
+    params = _mysql_params()
+    if database is not None:
+        params["database"] = _check_db_name(database)
+    return pymysql.connect(**params)
+
+
+def database_exists(name: str) -> bool:
+    name = _check_db_name(name)
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SHOW DATABASES LIKE %s", (name,))
+            return cur.fetchone() is not None
+
+
+def ensure_database(name: str) -> None:
+    """创建测试库（已存在则不动；不重置数据）。"""
+    name = _check_db_name(name)
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"CREATE DATABASE IF NOT EXISTS `{name}`"
+                " CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+            )
+        conn.commit()
+
+
+def reset_database(name: str) -> None:
+    """重建测试库并整脚本建 schema（仅白名单瞬时库；PoC 窗口库禁用）。"""
+    name = _check_db_name(name)
+    if name.startswith("uwork_poc_"):
+        raise ValueError(f"PoC 窗口库 {name!r} 全窗保留，不默认重置")
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"DROP DATABASE IF EXISTS `{name}`")
+            cur.execute(
+                f"CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+            )
+        conn.commit()
+    run_schema(name)
+
+
+def run_schema(name: str) -> None:
+    """对测试库执行 cloud_schema.sql（连接时区 UTC，与 ItDatabase 同口径）。"""
+    name = _check_db_name(name)
+    sql = (
+        REPO / "uwork-server" / "src" / "main" / "resources" / "db" / "cloud_schema.sql"
+    ).read_text(encoding="utf-8")
+    import pymysql.cursors
+
+    conn = pymysql.connect(
+        **_mysql_params(),
+        database=name,
+        charset="utf8mb4",
+        cursorclass=pymysql.cursors.Cursor,
+        init_command="SET time_zone='+00:00'",
+    )
+    try:
+        with conn.cursor() as cur:
+            for statement in _split_statements(sql):
+                cur.execute(statement)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _split_statements(sql: str) -> list[str]:
+    statements = []
+    buffer: list[str] = []
+    for line in sql.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("--") or not stripped:
+            continue
+        buffer.append(line)
+        if stripped.endswith(";"):
+            statements.append("\n".join(buffer))
+            buffer = []
+    if buffer:
+        statements.append("\n".join(buffer))
+    return statements
+
+
+def mysql_exec(database: str, sql: str, params: tuple | None = None) -> None:
+    """对指定测试库执行写语句；首个写入前核对实际连接库（防串库）。"""
+    with _connect(database) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT DATABASE()")
+            actual = cur.fetchone()[0]
+            if actual != database:
+                raise AssertionError(f"串库防护：期望 {database}，实际 {actual}")
+            cur.execute(sql, params)
+        conn.commit()
+
+
+def mysql_query(database: str, sql: str, params: tuple | None = None):
+    """对指定测试库执行只读查询，返回首行首列。"""
+    with _connect(database) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT DATABASE()")
+            actual = cur.fetchone()[0]
+            if actual != database:
+                raise AssertionError(f"串库防护：期望 {database}，实际 {actual}")
+            cur.execute(sql, params)
+            row = cur.fetchone()
+            return None if row is None else row[0]
+
+
+def wait_http(url: str, timeout_s: int) -> None:
+    import httpx
+
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            if httpx.get(url, trust_env=False, timeout=2).status_code < 500:
+                return
+        except Exception:
+            pass
+        time.sleep(1)
+    raise AssertionError(f"服务 {timeout_s}s 内未就绪：{url}")
+
+
+def start_server(
+    database: str,
+    port: int,
+    server_log: Path,
+    extra_args: list[str] | None = None,
+) -> subprocess.Popen:
+    """起真实 uwork-server（dev profile＋显式注入隔离数据源）。
+
+    数据源经命令行覆盖 dev 默认（agentcore），确保测试只写隔离库；
+    日志路径由调用方传入（不再落 /tmp 固定路径）。
+    """
+    database = _check_db_name(database)
+    ensure_database(database)
+    mysql_params = _mysql_params()
+    datasource_url = (
+        f"jdbc:mysql://{mysql_params['host']}:{mysql_params['port']}/{database}"
+        "?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC"
+        "&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci"
+    )
+    arguments = [
+        f"--server.port={port}",
+        f"--spring.datasource.url={datasource_url}",
+        f"--spring.datasource.username={mysql_params['user']}",
+        f"--spring.datasource.password={mysql_params['password']}",
+    ]
+    if extra_args:
+        arguments.extend(extra_args)
+    server = subprocess.Popen(
+        [
+            "mvn",
+            "-q",
+            "spring-boot:run",
+            "-Dspring-boot.run.profiles=dev",
+            "-Dspring-boot.run.arguments=" + " ".join(arguments),
+        ],
+        cwd=REPO / "uwork-server",
+        stdout=open(server_log, "w"),
+        stderr=subprocess.STDOUT,
+    )
+    wait_http(f"http://127.0.0.1:{port}/healthz", 150)
+    return server
+
+
+def stop_server(server: subprocess.Popen) -> None:
+    server.terminate()
+    try:
+        server.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        server.kill()

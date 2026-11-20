@@ -129,6 +129,23 @@ public class SettleBatchRepository {
                 limit);
     }
 
+    /**
+     * 顶层执行占用数（§5.5.2-0；T06 守卫-3）：open、未停止且租期未过的轮＝占用一个
+     * max_concurrent_runs 名额；停止位/封账/租期过期即释放（过期轮由恢复任务收敛行状态，
+     * 名额不被无限 lease 拖住）。调用方须持主体行锁（预检事务内）。
+     */
+    public int countOccupied(String ownerType, String ownerId, Instant now) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_settle_batch"
+                        + " WHERE owner_type = ? AND owner_id = ? AND status = 'open'"
+                        + " AND stop_reason IS NULL AND expires_at >= ?",
+                Integer.class,
+                ownerType,
+                ownerId,
+                Timestamp.from(now));
+        return count == null ? 0 : count;
+    }
+
     private BatchRow mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
         return new BatchRow(
                 rs.getString(1),

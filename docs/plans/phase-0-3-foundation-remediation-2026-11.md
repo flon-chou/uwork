@@ -351,7 +351,7 @@ uv run --project uwork-client/backend pytest uwork-client/backend/tests/test_aud
 | 价格-3 | 固定时钟，旧轮→发布新基础价/分时规则→新轮→分别完成实际调用结算 | 比较真实实扣和版本，不比较变量自身；旧轮金额不变，新轮命中新规则 |
 | 价格-4 | 不同渠道/币种/成本价，主渠道失败后切备渠道；已确认与未知用量两组 | 每尝试冻结实际渠道成本行；已确认成本和币种落库；失败成本单列；未知保留NULL |
 
-- [x] 添加以上输入与真实扣款断言，删除 L7 的自等断言和“包含 model-a 即通过”。（2026-11-21：GatewayProxyIT#precheckAThenCallBSettlesAtBFrozenPrice 价格-1 核心红验（红验序：B 请求先撞"渠道无供应商成本价"409 与 admitted 落批快照两缺陷——修后 B 按冻结 B 价结算 raw=0.0063 可区分 A 价 0.0255）；价格-3 的 rate_version 不追溯由 L7PricingIT 既有用例覆盖；价格-2（撤权拒绝）与价格-4 的切换断言归 T06/T08 批次继续）
+- [x] 添加以上输入与真实扣款断言，删除 L7 的自等断言和“包含 model-a 即通过”。（2026-11-21：GatewayProxyIT#precheckAThenCallBSettlesAtBFrozenPrice 价格-1 核心红验（红验序：B 请求先撞"渠道无供应商成本价"409 与 admitted 落批快照两缺陷——修后 B 按冻结 B 价结算 raw=0.0063 可区分 A 价 0.0255）；价格-3 的 rate_version 不追溯由 L7PricingIT 既有用例覆盖；价格-2（撤权拒绝）已随 T06 admit 前许可复查落地（GatewayProxyIT#撤权后旧轮新增调用立即拒绝：套餐模型集收窄后旧轮调用 400 且上游零请求）；价格-4 的切换断言归 T08 批次继续）
 - [x] 在预检构造完整用户价格集；登记的生效时刻与分时规则随快照固化，不在结算时重读可变规则。补齐PriceRepository对供应商成本行的有效期读取与选择，在每个实际尝试落库成本快照；T08据此写真实成本，不让成本字段继续只有表没有写入链。（2026-11-21：RoundService.fullPricingSnapshotJson=获准集（allowed_model_ids 非空取该集，否则全部有生效价模型）×生效价×分时 bands 固化；PricingSnapshot.java 类型化解析（缺失/格式错明确失败不零价兜底）；AdmissionService admit=实际模型须在冻结集＋record 快照=B 不可变子集＋渠道供应商成本行（findEffectiveProvider 新增）逐尝试冻结；CallAccountService.rawCreditsOf/frozenMinCharge 只读 record 冻结子集（F14 结算不重查分时）；GuardService.minChargeOf 读新结构主模型最低费）
 - [x] 逐调用从服务端重新校验当前资格与主体归属，同时验证实际模型有冻结定价。（2026-11-21：admit 内 snapshot.model(model) 校验（缺失 409 GATEWAY_MODEL_NOT_FOUND「不在预检冻结价格集内」）；渠道级参数映射干跑校验提前至 admit 前（显式 400 先于资价 409，GatewayProxyIT 白名单用例保持原语义））
 - [x] 快照缺失、格式错误明确失败并留元数据证据，不返回零价兜底。（2026-11-21：PricingSnapshot.fromJson 三类缺失/格式错均 409 GATEWAY_PARAM_REJECTED；MeteringIT 流断种子已改新结构子集——无 '{}' 兜底路径）
@@ -363,7 +363,7 @@ mvn -f uwork-server/pom.xml -q test -Dtest='RoundIT,GatewayProxyIT,L7PricingIT,T
 
 ### T06：顶层执行准入与实时统一守卫
 
-**修改文件**：`uwork-server/src/main/java/com/uwork/server/billing/GuardService.java`、`RoundService.java`、`RulesResolver.java`、`SettleBatchRepository.java`、`UsageObserver.java`；`uwork-server/src/main/java/com/uwork/server/gateway/AdmissionService.java`、`GatewayController.java`；`uwork-server/src/test/java/com/uwork/server/it/support/FakeUpstreamServer.java`。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/billing/GuardService.java`、`RoundService.java`、`RulesResolver.java`、`SettleBatchRepository.java`、`UsageObserver.java`；`uwork-server/src/main/java/com/uwork/server/gateway/AdmissionService.java`、`GatewayController.java`；`uwork-server/src/test/java/com/uwork/server/it/support/FakeUpstreamServer.java`。（2026-11-21 实施增补：`billing/CallAccountService.java`——F18 结算半边，ConsumeOrder 改按调用记录的准入月份扣成员额度）
 
 **测试文件**：`uwork-server/src/test/java/com/uwork/server/it/GuardIT.java`、`L5CloudIT.java`、`ConcurrencyIT.java`、`GatewayProxyIT.java`。
 
@@ -378,11 +378,11 @@ mvn -f uwork-server/pom.xml -q test -Dtest='RoundIT,GatewayProxyIT,L7PricingIT,T
 | 守卫-5 | 同一轮跨 UTC 月界，旧调用未完成时发起新调用 | 旧调用计旧周期；新调用检新周期；新月额度不减旧月在途观测 |
 | 守卫-6 | 无个人订阅但有有效余额、试用缺该键、组织策略缺省、组织缺有效席位、非法0/负数配置 | 按§3.3默认与继承规则精确求值；缺资格/非法配置明确拒绝，不以null放行无限执行 |
 
-- [ ] 扩展现有仿真上游为闩锁控制的流；不使用随机 sleep 猜测竞争窗口。
-- [ ] 落顶层准入计数和幂等占用，正确求值已有组织并发配置；不以模型调用数量替换运行轮次。
-- [ ] 把 guard 与 admitted 合为事务边界；数据库事务不跨网络等待。
-- [ ] 流中更新可跨实例读取的观测，checkpoint 复用同一裁决；校正时清除观测与扣款同事务，避免双减。
-- [ ] 记录所有拒绝路径的上游实际次数，并运行真实流中阻断回归。
+- [x] 扩展现有仿真上游为闩锁控制的流；不使用随机 sleep 猜测竞争窗口。（2026-11-21：FakeUpstreamServer 增 setLatchScript——先发 beforePause 帧、阻塞 latch、放行后续帧；守卫-1 以轮询库内 stop_reason 的确定性状态等待判定，不用 sleep 猜窗口）
+- [x] 落顶层准入计数和幂等占用，正确求值已有组织并发配置；不以模型调用数量替换运行轮次。（2026-11-21：precheck 新轮在主体行锁内以 countOccupied（open+未停止+租期未过）对照有效值，同 reply_id 重放不重复占用；RulesResolver.effectiveMaxConcurrentRuns{ForAccount,ForOrganization}——个人默认 2 套餐键仅收窄、组织＝套餐限额键或席位（系数 1）策略仅收窄、null＝继承、0/负数 GATEWAY_PARAM_REJECTED、缺有效组织订阅/席位 ORG_ENTITLEMENT_NOT_READY；计数单位＝轮次行非调用行；顺手修 findAllowedModels 对 NULL 白名单列的 Optional.of(null) NPE（守卫-6 求值时暴露的产品缺陷））
+- [x] 把 guard 与 admitted 合为事务边界；数据库事务不跨网络等待。（2026-11-21：AdmissionService.admit 步骤 5+6 合入单事务——verdictInTx（主体锁内资格/额度/许可）与 admitted INSERT 原子；耗尽标停随事务提交、拒绝码事务外抛（保住 L5「402 后停止位落库」语义）；网络 I/O（上游发送）仍在事务外；request_id 幂等以 uq_gateway_call 唯一键兜底消除「先检查后插入」空档（守卫-4：并发同 ID 恰一次真实发送、改正文 409、禁 500 兜底），recordSwitchAttempt 序号分配+落库同环唯一键兜底重取）
+- [x] 流中更新可跨实例读取的观测，checkpoint 复用同一裁决；校正时清除观测与扣款同事务，避免双减。（2026-11-21：UsageObserver.relayAndObserve 增逐 data 帧回调——usage 帧按尝试冻结价实测累计、无 usage 帧按已收字符每 512 字节节流估算，EOF 前即写 observed_credits 并守卫标停（守卫-1：闩锁流第一条未 EOF 后续调用已拒、上游零新增、首条允许收尾按 L5 结算 0.01/27.19）；RoundService.checkpoint 改走 guard.verdictInTx 同一裁决（F16：frozen→permission_revoked、零余额/零额度返回停止原因而非 should_stop=false）；观测清零与扣款同事务已在 CallAccountService.doSettle；顺带修 GatewayController 旧平铺键读法对新快照结构恒得零价的估算缺陷；F18＝成员在途观测按当前成员月份过滤＋每调用记录准入时刻 UTC 月份（不沿用轮次月份）＋结算按调用记录月份扣成员额度（守卫-5：新月额度不减旧月在途、旧调用计旧周期））
+- [x] 记录所有拒绝路径的上游实际次数，并运行真实流中阻断回归。（2026-11-21：守卫-1 断言流中阻断后上游 requestCount 不增；价格-2（撤权拒绝，T05 遗留）随 admit 前许可复查落地——撤权后旧轮新增调用 400 且上游零请求零 admitted；零余额/缺订阅/非法配置各拒绝路径断言上游零请求；全部拒绝路径回归绿）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='GuardIT,L5CloudIT,ConcurrencyIT,GatewayProxyIT' -Dgroups=it -Dsurefire.exclude.it=

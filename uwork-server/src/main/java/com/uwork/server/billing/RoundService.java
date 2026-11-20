@@ -5,6 +5,7 @@ import com.uwork.server.api.ApiException;
 import com.uwork.server.auth.dto.SessionPrincipal;
 import com.uwork.server.billing.RulesResolver.ResolvedRules;
 import com.uwork.server.billing.SettleBatchRepository.BatchRow;
+import com.uwork.server.billing.dto.GuardVerdict;
 import com.uwork.server.pricing.PriceRepository;
 import com.uwork.server.pricing.PriceRepository.PriceRow;
 import com.uwork.server.shared.ClockHolder;
@@ -37,6 +38,7 @@ public class RoundService {
     private final MemberQuotaRepository quotas;
     private final PriceRepository prices;
     private final RulesResolver rules;
+    private final GuardService guard;
     private final TransactionTemplate tx;
     private final ClockHolder clock;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
@@ -48,6 +50,7 @@ public class RoundService {
             MemberQuotaRepository quotas,
             PriceRepository prices,
             RulesResolver rules,
+            GuardService guard,
             TransactionTemplate tx,
             ClockHolder clock,
             org.springframework.jdbc.core.JdbcTemplate jdbc) {
@@ -57,6 +60,7 @@ public class RoundService {
         this.quotas = quotas;
         this.prices = prices;
         this.rules = rules;
+        this.guard = guard;
         this.tx = tx;
         this.clock = clock;
         this.jdbc = jdbc;
@@ -134,6 +138,20 @@ public class RoundService {
             ResolvedRules resolved = "organization".equals(subject.ownerType())
                     ? rules.resolveForOrganization(subject.organizationId(), modelId)
                     : rules.resolveForAccount(subject.ownerId());
+            // 顶层执行准入计数（§5.5.2-0；F17 有写无执行）：仅新轮占用名额——同 reply_id 幂等重放
+            // 不重复占用；轮次数为计数单位，不以模型调用数量替换；名额求值在主体行锁内（并发预检串行）
+            int occupied = batches.countOccupied(subject.ownerType(), subject.ownerId(), now);
+            int limit = "organization".equals(subject.ownerType())
+                    ? rules.effectiveMaxConcurrentRunsForOrganization(subject.organizationId())
+                    : rules.effectiveMaxConcurrentRunsForAccount(subject.ownerId());
+            if (occupied >= limit) {
+                throw new ApiException(
+                        ApiError.BILLING_CONCURRENCY_LIMIT,
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "顶层执行并发已达上限（当前占用 " + occupied + "，上限 " + limit + "）")
+                        .withProperty("occupied", occupied)
+                        .withProperty("limit", limit);
+            }
             BatchRow row = new BatchRow(
                     replyId,
                     principal.accountId(),
@@ -272,22 +290,37 @@ public class RoundService {
         return sb.toString();
     }
 
-    /** 守卫查询（§5.6 checkpoint 协议输出）。 */
+    /**
+     * 守卫查询（§5.6 checkpoint 协议输出；T06 F16：与模型准入同一裁决，不自拼简化结果）——
+     * 轮已停止/封账/过期直接返回既有停止原因；否则走 GuardService 统一裁决
+     * （主体状态＋实时余额＋当前成员周期额度），耗尽即标停并返回停止原因。
+     */
     public Checkpoint checkpoint(SessionPrincipal principal, String replyId) {
         BatchRow row = requireOwnedOpenOrClosed(principal, replyId);
-        BigDecimal balance = sumEffectiveBalance(row.ownerType(), row.ownerId());
-        BigDecimal quotaRemaining = null;
-        if ("organization".equals(row.ownerType())) {
-            quotaRemaining = quotas
-                    .find(row.ownerId(), row.accountId(), row.quotaPeriod())
-                    .map(q -> q.quotaCredits().subtract(q.usedCredits()))
-                    .orElse(BigDecimal.ZERO);
+        if ("closed".equals(row.status())) {
+            return checkpointOf(row, true, row.stopReason(), null);
         }
-        boolean stopped = row.stopReason() != null || "closed".equals(row.status())
-                || row.expiresAt().isBefore(clock.now());
+        if (row.stopReason() != null) {
+            return checkpointOf(row, true, row.stopReason(), null);
+        }
+        if (row.expiresAt().isBefore(clock.now())) {
+            return checkpointOf(row, true, "expired", null);
+        }
+        GuardVerdict verdict = tx.execute(status -> guard.verdictInTx(row));
+        return checkpointOf(row, verdict.should_stop(), verdict.stop_reason(), verdict);
+    }
+
+    private Checkpoint checkpointOf(
+            BatchRow row, boolean stopped, String stopReason, GuardVerdict verdict) {
+        BigDecimal balance = verdict != null
+                ? verdict.effective_balance()
+                : sumEffectiveBalance(row.ownerType(), row.ownerId());
+        BigDecimal quotaRemaining = verdict != null
+                ? verdict.effective_quota()
+                : null;
         return new Checkpoint(
                 stopped,
-                row.stopReason(),
+                stopReason,
                 row.settledCredits(),
                 row.platformCoveredCredits(),
                 balance,

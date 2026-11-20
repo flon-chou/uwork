@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.it.support.FakeUpstreamServer;
+import com.uwork.server.it.support.GatewayProvision;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
 import java.util.Base64;
@@ -59,6 +60,9 @@ class GatewayProxyIT extends ItBase {
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_model_price");
+        jdbc.update("DELETE FROM business_plan_version_limit");
+        jdbc.update("DELETE FROM business_subscription");
+        jdbc.update("DELETE FROM business_plan_version");
         jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
@@ -265,6 +269,238 @@ class GatewayProxyIT extends ItBase {
         // 摘要不一致 → CALL_CONFLICT
         callExpectStatus(gatewayToken, replyId, "req-idem", chatBody("不同内容"), 409);
         assertThat(upstream.requestCount()).isEqualTo(1);
+    }
+
+    /** T06 守卫-1（F15）：闩锁流第一条带累计 usage 后暂停——观测须在 EOF 前落库并标停，
+     * 并发第二调用在轮停止后拒绝、上游零新增；放行闩锁后第一条允许收尾。 */
+    @org.junit.jupiter.api.Test
+    void 流中观测耗尽实时阻断后续调用且首条允许收尾() throws Exception {
+        // setup 已种 1000 余额：清零后以 0.01 余额构造流中耗尽场景
+        jdbc.update("UPDATE business_credit_lot SET remaining = 0 WHERE owner_type = 'account'");
+        GatewayProvision.seedLot(jdbc, "lot00000gw01", "account", accountId, "0.01", false);
+        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        upstream.setLatchScript(
+                List.of("data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}],"
+                        + "\"usage\":{\"prompt_tokens\":10000,\"completion_tokens\":2000}}\n\n"),
+                List.of("data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\n", "data: [DONE]\n\n"),
+                latch);
+        MvcResult first = mvc.perform(post(URL)
+                        .header("Authorization", "Bearer " + gatewayToken)
+                        .header("X-UWork-Reply-Id", replyId)
+                        .header("X-UWork-Request-Id", "req-stream-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                                + "\"content\":\"hi\"}],\"stream\":true}"))
+                .andReturn();
+        try {
+            // 确定性等待：轮询停止位落库（观测 27.2 > 余额 0.01 即守卫标停），不猜竞争窗口
+            awaitStopReason(replyId, "credit_exhausted");
+            // 首条未 EOF 时，并发第二调用已拒绝且上游零新增
+            callExpectStatus(gatewayToken, replyId, "req-stream-2", chatBody(null), 409);
+            assertThat(upstream.requestCount())
+                    .as("流中阻断后上游不得新增请求").isEqualTo(1);
+        } finally {
+            latch.countDown(); // 无论红绿放行首条流收尾，避免悬挂
+        }
+        MvcResult done = mvc.perform(asyncDispatch(first)).andReturn();
+        assertThat(done.getResponse().getStatus()).isEqualTo(200);
+        assertThat(done.getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("[DONE]");
+        // 首条允许收尾并按 L5 语义结算：实扣封顶 0.01、尾差平台承担
+        var batch = jdbc.queryForMap(
+                "SELECT settled_credits, platform_covered_credits FROM business_settle_batch"
+                        + " WHERE reply_id = ?",
+                replyId);
+        assertThat(new java.math.BigDecimal(String.valueOf(batch.get("settled_credits"))))
+                .isEqualByComparingTo("0.01");
+        assertThat(new java.math.BigDecimal(String.valueOf(batch.get("platform_covered_credits"))))
+                .isEqualByComparingTo("27.19");
+        assertThat(upstream.requestCount()).isEqualTo(1);
+    }
+
+    /** T06 守卫-3（F17 有写无执行）：套餐配置 max_concurrent_runs=1 收窄个人默认 2——
+     * 已占一轮后再开新轮拒绝；已准入轮内的模型调用不占新名额照常发送。 */
+    @org.junit.jupiter.api.Test
+    void 套餐并发限额收窄且模型调用不占顶层名额() throws Exception {
+        seedAccountPlanLimit("max_concurrent_runs", "1");
+        // reply-gw-1（setup 已预检）＝占用 1；限额 1 → 新轮拒绝并带占用与上限
+        MvcResult rejected = mvc.perform(post("/api/v1/billing/rounds")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reply_id\":\"reply-gw-limit\",\"space_id\":\"spc000000005\","
+                                + "\"model_id\":\"model-a\"}"))
+                .andReturn();
+        assertThat(rejected.getResponse().getStatus()).isEqualTo(429);
+        assertThat(rejected.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .contains("BILLING_CONCURRENCY_LIMIT")
+                .contains("\"occupied\":1")
+                .contains("\"limit\":1");
+        // 已准入轮内的模型调用不占新名额：照常发送
+        String body = call(gatewayToken, replyId, "req-slot-1", chatBody(null));
+        assertThat(body).contains("\"content\":\"hi\"");
+        assertThat(upstream.requestCount()).isEqualTo(1);
+    }
+
+    /** T06 守卫-4（F17 先检查后插入空档）：相同 request_id 并发投递——恰一次真实发送，
+     * 另一方回放标记；相同 ID 改正文并发投递——冲突拒绝。不允许 500 兜底。 */
+    @org.junit.jupiter.api.Test
+    void 相同request_id并发投递恰一次真实发送() throws Exception {
+        int pairs = 12;
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(pairs * 2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<int[]>> outcomes = new java.util.ArrayList<>();
+        String body = chatBody(null);
+        for (int i = 0; i < pairs; i++) {
+            final String requestId = "req-race-" + i;
+            final String token = gatewayToken;
+            final String reply = replyId;
+            final String payload = body;
+            for (int side = 0; side < 2; side++) {
+                outcomes.add(pool.submit(() -> {
+                    start.await();
+                    MvcResult result = mvc.perform(post(URL)
+                                    .header("Authorization", "Bearer " + token)
+                                    .header("X-UWork-Reply-Id", reply)
+                                    .header("X-UWork-Request-Id", requestId)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(payload))
+                            .andReturn();
+                    if (result.getRequest().isAsyncStarted()) {
+                        result = mvc.perform(asyncDispatch(result)).andReturn();
+                    }
+                    return new int[] {result.getResponse().getStatus()};
+                }));
+            }
+        }
+        start.countDown();
+        int ok = 0;
+        int conflicts = 0;
+        int other = 0;
+        for (var future : outcomes) {
+            int status = future.get(60, java.util.concurrent.TimeUnit.SECONDS)[0];
+            if (status == 200) {
+                ok++;
+            } else if (status == 409) {
+                conflicts++;
+            } else {
+                other++;
+            }
+        }
+        pool.shutdownNow();
+        // 同 request_id 同内容并发：一方真实发送、另一方回放（同为 200）；禁 500 兜底
+        assertThat(other).as("并发同 ID 不允许 500 兜底（先检查后插入空档）").isZero();
+        assertThat(conflicts).isZero();
+        assertThat(ok).isEqualTo(pairs * 2);
+        // 上游真实发送恰每对一次（同一实际尝试不重复发送）
+        assertThat(upstream.requestCount()).isEqualTo(pairs);
+    }
+
+    /** T06 守卫-4 冲突分支：相同 request_id 改正文并发投递——恰一方发送，另一方 409 冲突。 */
+    @org.junit.jupiter.api.Test
+    void 相同request_id改正文并发投递冲突拒绝() throws Exception {
+        int pairs = 12;
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(pairs * 2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<Integer>> outcomes = new java.util.ArrayList<>();
+        for (int i = 0; i < pairs; i++) {
+            final String requestId = "req-conflict-" + i;
+            final String token = gatewayToken;
+            final String reply = replyId;
+            final String bodyA = chatBody("内容A-" + i);
+            final String bodyB = chatBody("内容B-" + i);
+            outcomes.add(pool.submit(() -> {
+                start.await();
+                MvcResult result = mvc.perform(post(URL)
+                                .header("Authorization", "Bearer " + token)
+                                .header("X-UWork-Reply-Id", reply)
+                                .header("X-UWork-Request-Id", requestId)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(bodyA))
+                        .andReturn();
+                if (result.getRequest().isAsyncStarted()) {
+                    result = mvc.perform(asyncDispatch(result)).andReturn();
+                }
+                return result.getResponse().getStatus();
+            }));
+            outcomes.add(pool.submit(() -> {
+                start.await();
+                MvcResult result = mvc.perform(post(URL)
+                                .header("Authorization", "Bearer " + token)
+                                .header("X-UWork-Reply-Id", reply)
+                                .header("X-UWork-Request-Id", requestId)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(bodyB))
+                        .andReturn();
+                if (result.getRequest().isAsyncStarted()) {
+                    result = mvc.perform(asyncDispatch(result)).andReturn();
+                }
+                return result.getResponse().getStatus();
+            }));
+        }
+        start.countDown();
+        int sends = 0;
+        int conflicts = 0;
+        int other = 0;
+        for (var future : outcomes) {
+            int status = future.get(60, java.util.concurrent.TimeUnit.SECONDS);
+            if (status == 200) {
+                sends++;
+            } else if (status == 409) {
+                conflicts++;
+            } else {
+                other++;
+            }
+        }
+        pool.shutdownNow();
+        assertThat(other).as("并发改正文不允许 500 兜底").isZero();
+        assertThat(sends).isEqualTo(pairs); // 每对恰一方真实发送
+        assertThat(conflicts).isEqualTo(pairs); // 每对另一方 409 CALL_CONFLICT
+        assertThat(upstream.requestCount()).isEqualTo(pairs);
+    }
+
+    /** T05 价格-2（F13 后半）：撤权立即拒绝新增调用——预检后套餐模型集收窄，
+     * 旧轮对已撤权模型的网关调用在转发上游前拒绝。 */
+    @org.junit.jupiter.api.Test
+    void 撤权后旧轮新增调用立即拒绝() throws Exception {
+        seedAccountPlanLimit("allowed_model:model-b", "1"); // 许可集收窄为 {model-b}
+        callExpectStatus(gatewayToken, replyId, "req-revoked", chatBody(null), 400);
+        assertThat(upstream.requestCount()).isZero();
+        Integer records = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-revoked'",
+                Integer.class);
+        assertThat(records).isZero(); // 拒绝路径不落 admitted
+    }
+
+    /** 轮询等待轮停止位落库（守卫-1 确定性等待；超时即 F15 红因）。 */
+    private void awaitStopReason(String reply, String expected) throws Exception {
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (System.currentTimeMillis() < deadline) {
+            java.util.List<String> reasons = jdbc.queryForList(
+                    "SELECT stop_reason FROM business_settle_batch WHERE reply_id = ?", String.class, reply);
+            if (!reasons.isEmpty() && expected.equals(reasons.get(0))) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        throw new AssertionError("流中观测未在 EOF 前落库（stop_reason 未出现：" + expected + "）");
+    }
+
+    /** 个人套餐限额种子（守卫-3b/守卫-6/价格-2）：订阅＋计划版本＋限额行。 */
+    private void seedAccountPlanLimit(String limitKey, String limitValue) {
+        jdbc.update(
+                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
+                        + " billing_cycle, credits_included, status) VALUES"
+                        + " ('plv00000gw01', 'pl00000gw01', 1, 0, 'CNY', 'monthly', 0, 'published')");
+        jdbc.update(
+                "INSERT INTO business_plan_version_limit (id, plan_version_id, limit_key, limit_value)"
+                        + " VALUES ('pvl00000gw01', 'plv00000gw01', ?, ?)",
+                limitKey,
+                limitValue);
+        jdbc.update(
+                "INSERT INTO business_subscription (id, owner_type, owner_id, plan_version_id, status)"
+                        + " VALUES ('sub00000gw01', 'account', ?, 'plv00000gw01', 'active')",
+                accountId);
     }
 
     private String chatBody(String extra) {

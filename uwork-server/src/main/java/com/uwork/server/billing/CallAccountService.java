@@ -111,6 +111,8 @@ public class CallAccountService {
         if (billable && "measured".equals(precision)) {
             raw = rawCreditsOf(record, row);
             increment = incrementalDue(row, requestId, retrySeq, raw, record);
+            // F18：成员额度按调用记录的准入月份扣减（不沿用轮次月份；跨月旧轮新调用结算进当期）
+            String callPeriod = (String) record.get("quota_period");
             userCharge = ledger
                     .consume(new LedgerService.ConsumeOrder(
                             row.replyId(),
@@ -123,7 +125,7 @@ public class CallAccountService {
                             row.rateVersion(),
                             "organization".equals(row.ownerType()) ? row.ownerId() : null,
                             "organization".equals(row.ownerType()) ? row.accountId() : null,
-                            row.quotaPeriod()))
+                            callPeriod))
                     .userCharge();
         } else if (billable && !"measured".equals(precision)) {
             // 最终 usage 未知：标 unknown 不扣用户，成本照实（§5.5.3）

@@ -6,6 +6,8 @@ import com.uwork.server.billing.SettleBatchRepository.BatchRow;
 import com.uwork.server.billing.dto.GuardVerdict;
 import com.uwork.server.shared.ClockHolder;
 import java.math.BigDecimal;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,9 +18,14 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 统一守卫与耗尽语义（软件设计 §5.5.2-4/5、§5.6）：
  * 实时有效余额＝max(0, 有效 lot 余额−本主体在途已观测应计)；成员有效额度同口径＋未覆盖一次最低费；
  * 任一耗尽→open 轮写 stop_reason；充值不复活已停止旧轮；拿不到守卫结果由调用方按拒绝处理（§5.5.2-5）。
+ * T06（F16/F17）：裁决收敛为 verdictInTx 单一实现——准入（admitCall）、流中观测（observe）、
+ * checkpoint 三路共用同一主体锁内裁决，checkpoint 不再自拼简化结果；
+ * 成员在途观测按当前成员月份过滤（F18），调用守卫在事务外。
  */
 @Service
 public class GuardService {
+
+    private static final DateTimeFormatter PERIOD_UTC = DateTimeFormatter.ofPattern("yyyy-MM");
 
     private final SettleBatchRepository batches;
     private final BillingSubjectRepository subjects;
@@ -42,9 +49,9 @@ public class GuardService {
     /** 每次模型/重试准入（§5.5.2-2 前半）；不通过抛对应拒绝码（已标停止）。 */
     public GuardVerdict admitCall(String replyId, String requestId) {
         BatchRow batch = requireUsableRound(replyId);
-        GuardVerdict verdict = evaluate(batch);
+        GuardVerdict verdict = tx.execute(status -> verdictInTx(batch));
         if (verdict.should_stop()) {
-            throw exhaustion(verdict.stop_reason());
+            throw exhaustionOf(verdict.stop_reason());
         }
         return verdict;
     }
@@ -61,11 +68,7 @@ public class GuardService {
                 observedCredits,
                 replyId,
                 requestId);
-        GuardVerdict verdict = evaluate(batch);
-        if (verdict.should_stop()) {
-            batches.markStopped(replyId, verdict.stop_reason(), clock.now());
-        }
-        return verdict;
+        return tx.execute(status -> verdictInTx(batch));
     }
 
     private BatchRow requireUsableRound(String replyId) {
@@ -88,56 +91,59 @@ public class GuardService {
         return batch;
     }
 
-    /** 主体锁内实时检查＋耗尽标停（§5.5.2-4）。 */
-    private GuardVerdict evaluate(BatchRow batch) {
-        return tx.execute(status -> {
-            var subject = subjects.lock(batch.ownerType(), batch.ownerId());
-            if (!"active".equals(subject.status())) {
-                throw new ApiException(
-                        ApiError.BILLING_SUBJECT_SUSPENDED, HttpStatus.FORBIDDEN, "计费主体消费准入已暂停");
+    /**
+     * 统一裁决体（F16/F17：准入、观测、checkpoint 三路共用；须在调用方事务内执行）：
+     * 主体锁内检查主体状态、实时余额、当前成员周期额度；任一不满足返回停止裁决并标停
+     * （主体不活动＝permission_revoked，不抛异常——checkpoint 需要拿到停止原因而非异常）。
+     */
+    public GuardVerdict verdictInTx(BatchRow batch) {
+        var subject = subjects.lock(batch.ownerType(), batch.ownerId());
+        if (!"active".equals(subject.status())) {
+            return stopVerdict(batch, "permission_revoked", BigDecimal.ZERO, null);
+        }
+        BigDecimal lotSum = BigDecimal.ZERO;
+        for (var lot : jdbc.query(
+                "SELECT remaining, expires_at, status FROM business_credit_lot"
+                        + " WHERE owner_type = ? AND owner_id = ?",
+                (rs, i) -> Map.entry(rs.getBigDecimal(1), new Object[] {rs.getString(3), rs.getTimestamp(2)}),
+                batch.ownerType(),
+                batch.ownerId())) {
+            boolean active = "active".equals(lot.getValue()[0]);
+            var expiresAt = (java.sql.Timestamp) lot.getValue()[1];
+            if (active && lot.getKey().signum() > 0
+                    && (expiresAt == null || expiresAt.toInstant().isAfter(clock.now()))) {
+                lotSum = lotSum.add(lot.getKey());
             }
-            BigDecimal lotSum = BigDecimal.ZERO;
-            for (var lot : jdbc.query(
-                    "SELECT remaining, expires_at, status FROM business_credit_lot"
-                            + " WHERE owner_type = ? AND owner_id = ?",
-                    (rs, i) -> Map.entry(rs.getBigDecimal(1), new Object[] {rs.getString(3), rs.getTimestamp(2)}),
-                    batch.ownerType(),
-                    batch.ownerId())) {
-                boolean active = "active".equals(lot.getValue()[0]);
-                var expiresAt = (java.sql.Timestamp) lot.getValue()[1];
-                if (active && lot.getKey().signum() > 0
-                        && (expiresAt == null || expiresAt.toInstant().isAfter(clock.now()))) {
-                    lotSum = lotSum.add(lot.getKey());
-                }
-            }
-            BigDecimal effectiveBalance =
-                    lotSum.subtract(inflightObserved(batch.ownerType(), batch.ownerId(), null)).max(BigDecimal.ZERO);
+        }
+        BigDecimal effectiveBalance =
+                lotSum.subtract(inflightObserved(batch.ownerType(), batch.ownerId(), null, null)).max(BigDecimal.ZERO);
 
-            BigDecimal effectiveQuota = null;
-            if ("organization".equals(batch.ownerType())) {
-                var quota = jdbc.query(
-                        "SELECT quota_credits - used_credits FROM business_organization_member_quota"
-                                + " WHERE organization_id = ? AND account_id = ? AND period = ?",
-                        (rs, i) -> rs.getBigDecimal(1),
-                        batch.ownerId(),
-                        batch.accountId(),
-                        batch.quotaPeriod());
-                BigDecimal remaining = quota.stream().findFirst().orElse(BigDecimal.ZERO);
-                BigDecimal inflightMember =
-                        inflightObserved("organization", batch.ownerId(), batch.accountId());
-                effectiveQuota = remaining.subtract(inflightMember).max(BigDecimal.ZERO);
-                // 未覆盖一次最低费（§5.5.2-4）：该轮尚无已计费用量时，额度须能覆盖一次最低费
-                boolean roundHasUsage = batch.settledCredits().signum() > 0;
-                BigDecimal minCharge = roundHasUsage ? BigDecimal.ZERO : minChargeOf(batch);
-                if (effectiveQuota.signum() <= 0 || effectiveQuota.compareTo(minCharge) < 0) {
-                    return stopVerdict(batch, "quota_exhausted", effectiveBalance, effectiveQuota);
-                }
+        BigDecimal effectiveQuota = null;
+        if ("organization".equals(batch.ownerType())) {
+            // 成员额度按当前成员月份求值（§3.3：按当前成员月份求在途观测；跨月旧调用结算到旧周期）
+            String currentPeriod = PERIOD_UTC.format(clock.now().atZone(ZoneOffset.UTC));
+            var quota = jdbc.query(
+                    "SELECT quota_credits - used_credits FROM business_organization_member_quota"
+                            + " WHERE organization_id = ? AND account_id = ? AND period = ?",
+                    (rs, i) -> rs.getBigDecimal(1),
+                    batch.ownerId(),
+                    batch.accountId(),
+                    currentPeriod);
+            BigDecimal remaining = quota.stream().findFirst().orElse(BigDecimal.ZERO);
+            BigDecimal inflightMember =
+                    inflightObserved("organization", batch.ownerId(), batch.accountId(), currentPeriod);
+            effectiveQuota = remaining.subtract(inflightMember).max(BigDecimal.ZERO);
+            // 未覆盖一次最低费（§5.5.2-4）：该轮尚无已计费用量时，额度须能覆盖一次最低费
+            boolean roundHasUsage = batch.settledCredits().signum() > 0;
+            BigDecimal minCharge = roundHasUsage ? BigDecimal.ZERO : minChargeOf(batch);
+            if (effectiveQuota.signum() <= 0 || effectiveQuota.compareTo(minCharge) < 0) {
+                return stopVerdict(batch, "quota_exhausted", effectiveBalance, effectiveQuota);
             }
-            if (effectiveBalance.signum() <= 0) {
-                return stopVerdict(batch, "credit_exhausted", effectiveBalance, effectiveQuota);
-            }
-            return new GuardVerdict(false, null, effectiveBalance, effectiveQuota);
-        });
+        }
+        if (effectiveBalance.signum() <= 0) {
+            return stopVerdict(batch, "credit_exhausted", effectiveBalance, effectiveQuota);
+        }
+        return new GuardVerdict(false, null, effectiveBalance, effectiveQuota);
     }
 
     private GuardVerdict stopVerdict(
@@ -146,19 +152,26 @@ public class GuardService {
         return new GuardVerdict(true, reason, balance, quota);
     }
 
-    /** 本主体（或指定成员）尚未记账调用的在途已观测应计合计。 */
-    private BigDecimal inflightObserved(String ownerType, String ownerId, String memberAccountId) {
+    /** 本主体（或指定成员）尚未记账调用的在途已观测应计合计。
+     * F18：成员在途按当前成员月份过滤（period 非空时），旧月在途观测不减新月额度；
+     * 主体级在途（余额口径）不按月过滤——余额非按月口径。 */
+    private BigDecimal inflightObserved(
+            String ownerType, String ownerId, String memberAccountId, String period) {
         String sql = "SELECT COALESCE(SUM(observed_credits), 0) FROM business_gateway_call_record"
                 + " WHERE owner_type = ? AND owner_id = ? AND accounted_at IS NULL"
                 + " AND status <> 'failed' AND is_billable = 1";
-        Object[] args;
-        if (memberAccountId == null) {
-            args = new Object[] {ownerType, ownerId};
-        } else {
+        java.util.List<Object> args = new java.util.ArrayList<>();
+        args.add(ownerType);
+        args.add(ownerId);
+        if (memberAccountId != null) {
             sql += " AND account_id = ?";
-            args = new Object[] {ownerType, ownerId, memberAccountId};
+            args.add(memberAccountId);
+            if (period != null) {
+                sql += " AND quota_period = ?";
+                args.add(period);
+            }
         }
-        BigDecimal sum = jdbc.queryForObject(sql, BigDecimal.class, args);
+        BigDecimal sum = jdbc.queryForObject(sql, BigDecimal.class, args.toArray());
         return sum == null ? BigDecimal.ZERO : sum;
     }
 
@@ -181,10 +194,15 @@ public class GuardService {
         }
     }
 
-    private static ApiException exhaustion(String stopReason) {
+    /** 耗尽/资格裁决→网关拒绝码（§5.5.2-5；准入与观测共用）。 */
+    public ApiException exhaustionOf(String stopReason) {
         if ("quota_exhausted".equals(stopReason)) {
             return new ApiException(
                     ApiError.BILLING_QUOTA_EXCEEDED, HttpStatus.PAYMENT_REQUIRED, "成员月度额度已耗尽");
+        }
+        if ("permission_revoked".equals(stopReason)) {
+            return new ApiException(
+                    ApiError.BILLING_SUBJECT_SUSPENDED, HttpStatus.FORBIDDEN, "计费主体消费准入已暂停");
         }
         return new ApiException(
                 ApiError.BILLING_INSUFFICIENT_CREDIT, HttpStatus.PAYMENT_REQUIRED, "有效余额已耗尽");

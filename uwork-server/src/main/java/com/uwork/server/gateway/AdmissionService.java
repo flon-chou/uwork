@@ -20,11 +20,16 @@ import org.springframework.stereotype.Service;
 /**
  * 四关联准入（架构 §4：已登录账号＋设备＋有效轮次＋计费主体；§5.5.2-2）：
  * 网关令牌→设备→账号；X-UWork-Reply-Id/X-UWork-Request-Id；open 轮归属一致＋登录会话逐调用复查；
- * 严格模型身份（P-3）；统一守卫；admitted 记录先落库（request_digest，入库失败不发送）；
- * request_id 幂等（摘要/归属一致回读在途，不一致 CALL_CONFLICT）。
+ * 严格模型身份（P-3）＋当前许可复查（T05 价格-2：撤权立即拒绝新增调用）；统一守卫与 admitted
+ * 落库同一主体事务（T06 F17：数据库事务不跨网络等待）；request_id 幂等以唯一键兜底消除
+ * 「先检查后插入」空档（守卫-4：并发同 ID 恰一次真实发送，冲突拒绝）；每调用记录准入时刻
+ * UTC 月份（F18：不沿用轮次月份，跨月旧轮新调用结算进当期）。
  */
 @Service
 public class AdmissionService {
+
+    private static final java.time.format.DateTimeFormatter CALL_PERIOD_UTC =
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM");
 
     public record Admission(
             String accountId,
@@ -50,8 +55,10 @@ public class AdmissionService {
     private final SettleBatchRepository batches;
     private final GuardService guard;
     private final PriceRepository prices;
+    private final com.uwork.server.billing.RulesResolver rules;
     private final JdbcTemplate jdbc;
     private final ClockHolder clock;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
     private final tools.jackson.databind.ObjectMapper mapper;
 
     public AdmissionService(
@@ -62,8 +69,10 @@ public class AdmissionService {
             SettleBatchRepository batches,
             GuardService guard,
             PriceRepository prices,
+            com.uwork.server.billing.RulesResolver rules,
             JdbcTemplate jdbc,
             ClockHolder clock,
+            org.springframework.transaction.support.TransactionTemplate tx,
             tools.jackson.databind.ObjectMapper mapper) {
         this.tokens = tokens;
         this.devices = devices;
@@ -72,8 +81,10 @@ public class AdmissionService {
         this.batches = batches;
         this.guard = guard;
         this.prices = prices;
+        this.rules = rules;
         this.jdbc = jdbc;
         this.clock = clock;
+        this.tx = tx;
         this.mapper = mapper;
     }
 
@@ -128,7 +139,13 @@ public class AdmissionService {
                     "登录会话已失效（网关拒绝无设备绑定的会话）");
         }
 
-        // 3. 严格模型身份（P-3）＋路由候选序（ChannelRouter：优先级→权重→启用状态）
+        // 3. 严格模型身份（P-3）＋当前许可复查（价格-2：撤权立即拒绝新增调用，§3.3）
+        // ＋路由候选序（ChannelRouter：优先级→权重→启用状态）
+        if ("organization".equals(batch.ownerType())) {
+            rules.requireModelAllowed(batch.ownerId(), model);
+        } else {
+            rules.requirePlanModelAllowed(batch.accountId(), model);
+        }
         java.util.List<ChannelRouter.Candidate> candidates = router.route(model);
         ChannelRouter.Candidate first = candidates.get(0);
         ChannelRepository.ChannelRow channel = first.channel();
@@ -138,66 +155,108 @@ public class AdmissionService {
         PricingSnapshot snapshot = PricingSnapshot.fromJson(batch.pricingSnapshot());
         snapshot.model(model);
         String attemptSnapshot = subsetWithProviderCost(snapshot, model, channel);
+        // 每调用记录准入时刻 UTC 月份（F18：不沿用轮次月份；跨月旧轮新调用结算进当期）
+        String callPeriod = "organization".equals(batch.ownerType())
+                ? CALL_PERIOD_UTC.format(clock.now().atZone(java.time.ZoneOffset.UTC))
+                : null;
 
-        // 4. request_id 幂等（§5.5.2-2：摘要/归属一致回读在途，不重发上游）
+        // 4. request_id 幂等快路径（§5.5.2-2：摘要/归属一致回读在途，不重发上游）；
+        // 并发空档由唯一键 uq_gateway_call 兜底（步骤 6 事务内回读裁决）
         List<Map<String, Object>> existing = jdbc.queryForList(
                 "SELECT request_digest, account_id, reply_id FROM business_gateway_call_record"
                         + " WHERE request_id = ? ORDER BY retry_seq DESC LIMIT 1",
                 requestId);
         if (!existing.isEmpty()) {
-            Map<String, Object> prior = existing.get(0);
-            if (!digest.equals(prior.get("request_digest"))
-                    || !device.accountId().equals(prior.get("account_id"))
-                    || !replyId.equals(prior.get("reply_id"))) {
-                throw new ApiException(
-                        ApiError.BILLING_CALL_CONFLICT,
-                        HttpStatus.CONFLICT,
-                        "request_id 内容/归属冲突（同请求 ID 不允许替换模型/归属/请求内容）");
-            }
-            return new Admission(
-                    device.accountId(),
-                    device.id(),
-                    batch.authSessionId(),
-                    replyId,
-                    requestId,
-                    channel,
-                    upstreamModelId,
-                    channelAdmin.decryptKey(channel),
-                    true,
-                    model,
-                    batch.ownerType(),
-                    batch.ownerId(),
-                    batch.quotaPeriod(),
-                    digest,
-                    attemptSnapshot);
+            return replayedOrConflict(existing.get(0), device, batch, replyId, requestId, digest,
+                    channel, upstreamModelId, callPeriod, attemptSnapshot, model);
         }
 
-        // 5. 统一守卫（不通过抛拒绝码）
-        guard.admitCall(replyId, requestId);
+        // 5+6. 统一守卫与 admitted 落库同一主体事务（F17：资格/额度检查与写入原子；
+        // 网络等待全在事务外）。耗尽裁决随事务提交标停，拒绝码在事务提交后抛出。
+        record AdmitOutcome(com.uwork.server.billing.dto.GuardVerdict stopped, Admission admission) {}
+        AdmitOutcome outcome = tx.execute(status -> {
+            com.uwork.server.billing.dto.GuardVerdict verdict = guard.verdictInTx(batch);
+            if (verdict.should_stop()) {
+                return new AdmitOutcome(verdict, null);
+            }
+            try {
+                jdbc.update(
+                        "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
+                                + " auth_session_id, owner_type, owner_id, quota_period, channel_id, model_id,"
+                                + " upstream_model_id, request_id, request_digest, retry_seq, status,"
+                                + " usage_precision, is_stream, pricing_snapshot, is_billable)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'admitted',"
+                                + " 'unknown', ?, ?, 1)",
+                        ShortId.next(),
+                        replyId,
+                        device.accountId(),
+                        device.id(),
+                        batch.authSessionId(),
+                        batch.ownerType(),
+                        batch.ownerId(),
+                        callPeriod,
+                        channel.id(),
+                        model,
+                        upstreamModelId,
+                        requestId,
+                        digest,
+                        stream,
+                        attemptSnapshot);
+                return new AdmitOutcome(null, admissionOf(device, batch, replyId, requestId, channel,
+                        upstreamModelId, false, model, callPeriod, digest, attemptSnapshot));
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                // 守卫-4：并发同 request_id 的唯一键兜底——回读裁决回放或冲突（事务内无变更提交）
+                Map<String, Object> prior = jdbc.queryForMap(
+                        "SELECT request_digest, account_id, reply_id FROM business_gateway_call_record"
+                                + " WHERE request_id = ? ORDER BY retry_seq DESC LIMIT 1",
+                        requestId);
+                return new AdmitOutcome(null, replayedOrConflict(prior, device, batch, replyId,
+                        requestId, digest, channel, upstreamModelId, callPeriod, attemptSnapshot, model));
+            }
+        });
+        if (outcome.stopped() != null) {
+            throw guard.exhaustionOf(outcome.stopped().stop_reason());
+        }
+        return outcome.admission();
+    }
 
-        // 6. admitted 记录先落库（入库失败不发送；§5.5.2-2）
-        jdbc.update(
-                "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
-                        + " auth_session_id, owner_type, owner_id, quota_period, channel_id, model_id,"
-                        + " upstream_model_id, request_id, request_digest, retry_seq, status,"
-                        + " usage_precision, is_stream, pricing_snapshot, is_billable)"
-                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'admitted', 'unknown', ?, ?, 1)",
-                ShortId.next(),
-                replyId,
-                device.accountId(),
-                device.id(),
-                batch.authSessionId(),
-                batch.ownerType(),
-                batch.ownerId(),
-                batch.quotaPeriod(),
-                channel.id(),
-                model,
-                upstreamModelId,
-                requestId,
-                digest,
-                stream,
-                attemptSnapshot);
+    /** 回放/冲突裁决：摘要与归属一致＝在途回放（不重发上游）；否则 CALL_CONFLICT。 */
+    private Admission replayedOrConflict(
+            Map<String, Object> prior,
+            DeviceRepository.DeviceRow device,
+            BatchRow batch,
+            String replyId,
+            String requestId,
+            String digest,
+            ChannelRepository.ChannelRow channel,
+            String upstreamModelId,
+            String callPeriod,
+            String attemptSnapshot,
+            String model) {
+        if (!digest.equals(prior.get("request_digest"))
+                || !device.accountId().equals(prior.get("account_id"))
+                || !replyId.equals(prior.get("reply_id"))) {
+            throw new ApiException(
+                    ApiError.BILLING_CALL_CONFLICT,
+                    HttpStatus.CONFLICT,
+                    "request_id 内容/归属冲突（同请求 ID 不允许替换模型/归属/请求内容）");
+        }
+        return admissionOf(device, batch, replyId, requestId, channel, upstreamModelId, true, model,
+                callPeriod, digest, attemptSnapshot);
+    }
 
+    private Admission admissionOf(
+            DeviceRepository.DeviceRow device,
+            BatchRow batch,
+            String replyId,
+            String requestId,
+            ChannelRepository.ChannelRow channel,
+            String upstreamModelId,
+            boolean replayed,
+            String model,
+            String callPeriod,
+            String digest,
+            String attemptSnapshot) {
         return new Admission(
                 device.accountId(),
                 device.id(),
@@ -207,11 +266,11 @@ public class AdmissionService {
                 channel,
                 upstreamModelId,
                 channelAdmin.decryptKey(channel),
-                false,
+                replayed,
                 model,
                 batch.ownerType(),
                 batch.ownerId(),
-                batch.quotaPeriod(),
+                callPeriod,
                 digest,
                 attemptSnapshot);
     }
@@ -247,33 +306,49 @@ public class AdmissionService {
         return (max == null ? 0 : max) + 1;
     }
 
-    /** 切换渠道后的新尝试落库（admitted 先于发送同型；备渠道成本独立冻结，§3.3）。 */
-    public void recordSwitchAttempt(
-            Admission adm, ChannelRepository.ChannelRow channel, String upstreamModelId, int retrySeq) {
+    /**
+     * 切换渠道后的新尝试落库（admitted 先于发送同型；备渠道成本独立冻结，§3.3）。
+     * T06 守卫-4：序号分配与落库在同一重试环内以唯一键兜底——并发重试交错时重取序号重插，
+     * 消除「先查 MAX 后插入」空档；返回实际落库序号。
+     */
+    public int recordSwitchAttempt(
+            Admission adm, ChannelRepository.ChannelRow channel, String upstreamModelId) {
         PricingSnapshot snapshot = PricingSnapshot.fromJson(adm.pricingSnapshot());
         snapshot.model(adm.modelId());
         String attemptSnapshot = subsetWithProviderCost(snapshot, adm.modelId(), channel);
-        jdbc.update(
-                "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
-                        + " auth_session_id, owner_type, owner_id, quota_period, channel_id, model_id,"
-                        + " upstream_model_id, request_id, request_digest, retry_seq, status,"
-                        + " usage_precision, pricing_snapshot, is_billable)"
-                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admitted', 'unknown', ?, 1)",
-                ShortId.next(),
-                adm.replyId(),
-                adm.accountId(),
-                adm.deviceId(),
-                adm.authSessionId(),
-                adm.ownerType(),
-                adm.ownerId(),
-                adm.quotaPeriod(),
-                channel.id(),
-                adm.modelId(),
-                upstreamModelId,
-                adm.requestId(),
-                adm.requestDigest(),
-                retrySeq,
-                attemptSnapshot);
+        org.springframework.dao.DuplicateKeyException lastConflict = null;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            int retrySeq = nextRetrySeq(adm.requestId());
+            try {
+                jdbc.update(
+                        "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
+                                + " auth_session_id, owner_type, owner_id, quota_period, channel_id, model_id,"
+                                + " upstream_model_id, request_id, request_digest, retry_seq, status,"
+                                + " usage_precision, pricing_snapshot, is_billable)"
+                                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admitted',"
+                                + " 'unknown', ?, 1)",
+                        ShortId.next(),
+                        adm.replyId(),
+                        adm.accountId(),
+                        adm.deviceId(),
+                        adm.authSessionId(),
+                        adm.ownerType(),
+                        adm.ownerId(),
+                        adm.quotaPeriod(),
+                        channel.id(),
+                        adm.modelId(),
+                        upstreamModelId,
+                        adm.requestId(),
+                        adm.requestDigest(),
+                        retrySeq,
+                        attemptSnapshot);
+                return retrySeq;
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                lastConflict = e; // 并发重试交错：重取序号再试
+            }
+        }
+        throw new ApiException(
+                ApiError.BILLING_CALL_CONFLICT, HttpStatus.CONFLICT, "重试序号并发冲突");
     }
 
     /** 失败尝试：is_billable=false（平台承担，不重复计费；§5.4.3「重试」行）。 */

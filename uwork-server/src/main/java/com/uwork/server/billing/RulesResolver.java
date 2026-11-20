@@ -1,7 +1,10 @@
 package com.uwork.server.billing;
 
+import com.uwork.server.api.ApiError;
+import com.uwork.server.api.ApiException;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -11,11 +14,18 @@ import org.springframework.stereotype.Service;
  * 套餐限额键值行（阶段 3 T8）：数值键 max_concurrent_runs / monthly_credit_limit 直读；
  * 模型集＝每模型一行 limit_key='allowed_model:<model_id>'（DDL limit_value 为 DECIMAL，集合以键承载；
  * 无该类行＝不收窄＝全部公开模型，§5.3「个人=全部公开模型」）。
+ * T06（F17 有写无执行）：max_concurrent_runs 落地执行——顶层执行准入计数按有效值求值：
+ * 个人默认 2（套餐键仅可收窄）；组织默认＝有效订阅席位（系数 1）或套餐限额，组织策略仅可再收窄；
+ * null＝继承，0/负数＝非法配置（GATEWAY_PARAM_REJECTED）；组织缺有效订阅/席位＝资格未就绪
+ * （ORG_ENTITLEMENT_NOT_READY）。值为 T01 登记的初始业务基线，非实测容量结论。
  */
 @Service
 public class RulesResolver {
 
     public static final String MODEL_LIMIT_PREFIX = "allowed_model:";
+
+    /** 个人顶层并发平台默认（§5.5.2-0：设计「1–2」上界，避免额外串行化）。 */
+    public static final int PERSONAL_DEFAULT_MAX_CONCURRENT_RUNS = 2;
 
     public record ResolvedRules(int version, String snapshotJson) {}
 
@@ -23,6 +33,92 @@ public class RulesResolver {
 
     public RulesResolver(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    /** 个人顶层并发有效值：平台默认 2；套餐限额键存在则仅可收窄（取更小）；0/负数非法拒绝。 */
+    public int effectiveMaxConcurrentRunsForAccount(String accountId) {
+        List<String[]> limits = planLimitsForAccount(accountId);
+        String planValue = limitValue(limits, "max_concurrent_runs");
+        if (planValue == null) {
+            return PERSONAL_DEFAULT_MAX_CONCURRENT_RUNS;
+        }
+        int value = requirePositive(planValue, "套餐并发限额非法");
+        return Math.min(PERSONAL_DEFAULT_MAX_CONCURRENT_RUNS, value);
+    }
+
+    /**
+     * 组织顶层并发有效值：基础值＝有效订阅的套餐限额键（无键则席位，系数 1，一席一个）；
+     * 组织策略键存在则仅可再收窄。缺有效组织订阅或席位 → ORG_ENTITLEMENT_NOT_READY；
+     * 任一层配置 0/负数 → GATEWAY_PARAM_REJECTED。
+     */
+    public int effectiveMaxConcurrentRunsForOrganization(String organizationId) {
+        int base = orgBaseConcurrency(organizationId);
+        Integer policyValue = orgPolicyConcurrency(organizationId);
+        return policyValue == null ? base : Math.min(base, policyValue);
+    }
+
+    private int orgBaseConcurrency(String organizationId) {
+        List<String> rows = jdbc.query(
+                "SELECT l.limit_value, v.seat_count FROM business_subscription s"
+                        + " JOIN business_plan_version v ON v.id = s.plan_version_id"
+                        + " LEFT JOIN business_plan_version_limit l ON l.plan_version_id = v.id"
+                        + " AND l.limit_key = 'max_concurrent_runs'"
+                        + " WHERE s.owner_type = 'organization' AND s.owner_id = ? AND s.status = 'active'",
+                (rs, i) -> rs.getString(1) != null
+                        ? "limit:" + rs.getBigDecimal(1).toPlainString()
+                        : (rs.getObject(2) == null ? "none" : "seats:" + rs.getInt(2)),
+                organizationId);
+        String first = rows.stream().findFirst().orElse("none");
+        if (first.startsWith("limit:")) {
+            return requirePositive(first.substring("limit:".length()), "套餐并发限额非法");
+        }
+        if (first.startsWith("seats:")) {
+            int seats = Integer.parseInt(first.substring("seats:".length()));
+            if (seats <= 0) {
+                throw notReady();
+            }
+            return seats;
+        }
+        // 缺有效订阅或订阅计划未配席位/限额
+        throw notReady();
+    }
+
+    private Integer orgPolicyConcurrency(String organizationId) {
+        List<Integer> rows = jdbc.query(
+                "SELECT max_concurrent_runs FROM business_organization_policy WHERE organization_id = ?",
+                (rs, i) -> rs.wasNull() ? null : rs.getInt(1),
+                organizationId);
+        Integer value = rows.stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        if (value == null) {
+            return null; // 策略缺省＝继承（§5.5.2-0），不表示 0
+        }
+        if (value <= 0) {
+            throw new ApiException(
+                    ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, "组织并发策略非法：" + value);
+        }
+        return value;
+    }
+
+    /** 0/负数＝非法配置（§5.5.2-0：不表示无限；复用 GATEWAY_PARAM_REJECTED）。 */
+    private static int requirePositive(String raw, String message) {
+        try {
+            int value = new java.math.BigDecimal(raw).intValueExact();
+            if (value <= 0) {
+                throw new ApiException(
+                        ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, message + "：" + raw);
+            }
+            return value;
+        } catch (ArithmeticException | NumberFormatException e) {
+            throw new ApiException(
+                    ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, message + "：" + raw);
+        }
+    }
+
+    private static ApiException notReady() {
+        return new ApiException(
+                ApiError.ORG_ENTITLEMENT_NOT_READY,
+                HttpStatus.CONFLICT,
+                "组织缺有效订阅或席位，执行资格未就绪");
     }
 
     /** 个人主体：平台默认＋活跃订阅的套餐限额（体验套餐同链；§5.3）。 */
@@ -136,12 +232,15 @@ public class RulesResolver {
     }
 
     private String findAllowedModels(String organizationId) {
+        // 行存在但 allowed_model_ids 为 NULL（仅配并发等键值）时映射出 null——过滤后再取首行，
+        // 否则 Optional.of(null) 抛 NPE（T06 守卫-6 组织策略缺省求值时暴露）
         return jdbc.query(
                         "SELECT allowed_model_ids FROM business_organization_policy"
                                 + " WHERE organization_id = ?",
                         (rs, i) -> rs.getString(1),
                         organizationId)
                 .stream()
+                .filter(java.util.Objects::nonNull)
                 .findFirst()
                 .orElse(null);
     }

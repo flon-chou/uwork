@@ -106,8 +106,39 @@ public class GatewayController {
                 ? MediaType.TEXT_EVENT_STREAM
                 : MediaType.parseMediaType(sent.response().contentType());
         StreamingResponseBody body = out -> {
-            UsageObserver.RelayResult observed =
-                    UsageObserver.relayAndObserve(sent.response().body(), out);
+            // 尝试子集快照（单模型）——估算/实测观测共用同一冻结价（旧平铺读法对新结构恒得零价）
+            com.uwork.server.billing.PricingSnapshot.ModelPriceSet attemptPrice =
+                    com.uwork.server.billing.PricingSnapshot
+                            .fromJson(adm.pricingSnapshot())
+                            .only();
+            final long[] lastEstimatedChars = {0};
+            UsageObserver.RelayResult observed = UsageObserver.relayAndObserve(
+                    sent.response().body(),
+                    out,
+                    // T06 守卫-1（F15）：每条 data 帧边界触发流中观测——usage 帧按冻结价实测累计，
+                    // 无 usage 帧按已收输出估算（每 512 字符节流），EOF 前即可拒绝后续调用
+                    (dataLine, receivedChars) -> {
+                        try {
+                            java.math.BigDecimal observedCredits;
+                            if (dataLine.contains("\"usage\"")) {
+                                observedCredits = measuredObservedCredits(dataLine, attemptPrice);
+                            } else {
+                                if (receivedChars - lastEstimatedChars[0] < 512) {
+                                    return;
+                                }
+                                lastEstimatedChars[0] = receivedChars;
+                                observedCredits = UsageObserver.estimateObservedCredits(
+                                        rawBodyLength(adm.requestDigest(), rawBody),
+                                        receivedChars,
+                                        attemptPrice.prices(),
+                                        attemptPrice.cacheInPromptTokens());
+                            }
+                            guard.observe(adm.replyId(), adm.requestId(), observedCredits);
+                        } catch (Exception e) {
+                            // 观测为守卫的尽力路径：失败不中断已获准的在途流；
+                            // 最终结算才是收费真源（§5.5.2-3/4）
+                        }
+                    });
             if (observed.usageJson() == null) {
                 // 无最终 usage：按输入与已收输出估算触发停止判定（§5.5.2-4；结束按 unknown 记账）
                 guard.observe(
@@ -116,8 +147,8 @@ public class GatewayController {
                         UsageObserver.estimateObservedCredits(
                                 rawBodyLength(adm.requestDigest(), rawBody),
                                 observed.observedChars(),
-                                snapshotPrices(adm.pricingSnapshot()),
-                                snapshotCacheInPrompt(adm.pricingSnapshot())));
+                                attemptPrice.prices(),
+                                attemptPrice.cacheInPromptTokens()));
             }
             metering.onCallFinished(adm.requestId(), sent.retrySeq(), observed.usageJson());
         };
@@ -130,27 +161,34 @@ public class GatewayController {
         return rawBody == null ? 0 : rawBody.length;
     }
 
-    private static DimensionPrices snapshotPrices(String snapshot) {
+    /** usage 帧实测在途观测（累计 usage × 尝试冻结价；不解析 choices/正文）。 */
+    private static java.math.BigDecimal measuredObservedCredits(
+            String dataLine, com.uwork.server.billing.PricingSnapshot.ModelPriceSet attemptPrice) {
         try {
-            tools.jackson.databind.JsonNode node = new tools.jackson.databind.ObjectMapper().readTree(snapshot);
-            return new DimensionPrices(
-                    new java.math.BigDecimal(node.path("input_credits_per_ktok").asText("0")),
-                    new java.math.BigDecimal(node.path("output_credits_per_ktok").asText("0")),
-                    new java.math.BigDecimal(node.path("cache_read_credits_per_ktok").asText("0")),
-                    new java.math.BigDecimal(node.path("cache_write_credits_per_ktok").asText("0")));
+            tools.jackson.databind.JsonNode frame =
+                    new tools.jackson.databind.ObjectMapper().readTree(dataLine);
+            tools.jackson.databind.JsonNode usage = frame.path("usage");
+            if (usage.isMissingNode()) {
+                usage = frame;
+            }
+            if (!usage.has("prompt_tokens")) {
+                return java.math.BigDecimal.ZERO;
+            }
+            com.uwork.server.pricing.dto.TokenUsage tokens =
+                    new com.uwork.server.pricing.dto.TokenUsage(
+                            usage.path("prompt_tokens").asLong(),
+                            usage.path("completion_tokens").asLong(),
+                            usage.path("prompt_tokens_details").path("cached_tokens").isNumber()
+                                    ? usage.path("prompt_tokens_details").path("cached_tokens").asLong()
+                                    : null,
+                            usage.path("cache_write_tokens").isNumber()
+                                    ? usage.path("cache_write_tokens").asLong()
+                                    : null);
+            return com.uwork.server.pricing.PricingCalculator.rawCredits(
+                    tokens, attemptPrice.prices(), java.util.List.of(),
+                    attemptPrice.cacheInPromptTokens());
         } catch (Exception e) {
-            return new DimensionPrices(
-                    java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO,
-                    java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO);
-        }
-    }
-
-    private static boolean snapshotCacheInPrompt(String snapshot) {
-        try {
-            return new tools.jackson.databind.ObjectMapper()
-                    .readTree(snapshot).path("cache_in_prompt_tokens").asBoolean(false);
-        } catch (Exception e) {
-            return false;
+            return java.math.BigDecimal.ZERO;
         }
     }
 
@@ -214,10 +252,11 @@ public class GatewayController {
             }
             // 切换前重新检查轮次/余额/额度（PoC-5：复检守卫；已停止不得重试，耗尽不切换直接拒）
             guard.admitCall(adm.replyId(), adm.requestId());
-            retrySeq = admission.nextRetrySeq(adm.requestId());
-            admission.recordSwitchAttempt(
-                    adm, candidates.get(candidateIndex).channel(),
-                    candidates.get(candidateIndex).upstreamModelId(), retrySeq);
+            // 序号分配与落库原子（T06 守卫-4：并发交错以唯一键兜底重取）
+            retrySeq = admission.recordSwitchAttempt(
+                    adm,
+                    candidates.get(candidateIndex).channel(),
+                    candidates.get(candidateIndex).upstreamModelId());
         }
     }
 

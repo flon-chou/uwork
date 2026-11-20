@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -27,6 +29,11 @@ public final class FakeUpstreamServer {
             + "{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":\"stop\"}],"
             + "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}";
     private volatile int failStatus = 0;
+    // 闩锁流（T06 守卫-1）：先发 beforePause 后阻塞在 latch，放行后发 afterResume——确定性竞争窗口，
+    // 不用随机 sleep 猜测流中观测时序
+    private volatile CountDownLatch pauseLatch = null;
+    private volatile List<String> beforePauseFrames = List.of();
+    private volatile List<String> afterResumeFrames = List.of();
 
     private FakeUpstreamServer(HttpServer server) {
         this.server = server;
@@ -63,6 +70,26 @@ public final class FakeUpstreamServer {
             }
             return;
         }
+        if (pauseLatch != null) {
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                for (String frame : beforePauseFrames) {
+                    out.write(frame.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
+                try {
+                    pauseLatch.await(30, TimeUnit.SECONDS); // 阻塞中继；测试以库内状态判定，不猜窗口
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                for (String frame : afterResumeFrames) {
+                    out.write(frame.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
+            }
+            return;
+        }
         if (!sseScript.isEmpty()) {
             exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
             exchange.sendResponseHeaders(200, 0);
@@ -84,6 +111,13 @@ public final class FakeUpstreamServer {
 
     public void setSseScript(List<String> frames) {
         this.sseScript = List.copyOf(frames);
+    }
+
+    /** 闩锁脚本模式：先发 beforePause、阻塞在 latch、放行后续发 afterResume（守卫-1 确定性窗口）。 */
+    public void setLatchScript(List<String> beforePause, List<String> afterResume, CountDownLatch latch) {
+        this.beforePauseFrames = List.copyOf(beforePause);
+        this.afterResumeFrames = List.copyOf(afterResume);
+        this.pauseLatch = latch;
     }
 
     public void setJsonBody(String body) {

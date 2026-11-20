@@ -53,10 +53,16 @@ class L5CloudIT extends ItBase {
         jdbc.update("DELETE FROM business_device");
         ItDatabase.clearLedgerEntries(jdbc);
         jdbc.update("DELETE FROM business_credit_lot");
-        jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_model_price");
+        jdbc.update("DELETE FROM business_plan_version_limit");
+        jdbc.update("DELETE FROM business_subscription");
+        jdbc.update("DELETE FROM business_plan_version");
+        jdbc.update("DELETE FROM business_organization_member_quota");
+        jdbc.update("DELETE FROM business_membership");
+        jdbc.update("DELETE FROM business_organization_space");
+        jdbc.update("DELETE FROM business_organization");
         jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
@@ -129,6 +135,68 @@ class L5CloudIT extends ItBase {
     @Test
     void 成员余量耗尽同口径拒绝() throws Exception {
         // 组织主体：组织余额充足、成员月度额度用尽 → 拒绝直调
+        seedOrganizationRigWithSubscription();
+        String period = DateTimeFormatter.ofPattern("yyyy-MM").format(Instant.now().atZone(ZoneOffset.UTC));
+        jdbc.update(
+                "INSERT INTO business_organization_member_quota (id, organization_id, account_id,"
+                        + " period, quota_credits, used_credits) VALUES ('mqt0000000l5', 'org000000002',"
+                        + " ?, ?, 1000, 1000)",
+                accountId,
+                period);
+        GatewayProvision.seedLot(jdbc, "lot0000l5c01", "organization", "org000000002", "500", false);
+        GatewayProvision.precheck(mvc, accessToken, "reply-l5-4", "spc000000013");
+        callExpectStatus("reply-l5-4", "req-l5-7", 402);
+        assertThat(upstream.requestCount()).isZero();
+    }
+
+    /** T06 守卫-5（F18 后半）：调用记录携带准入时刻 UTC 月份，不沿用轮次月份；
+     * 跨月旧轮新调用结算进当前周期成员额度行。 */
+    @Test
+    void 跨月旧轮新调用按准入月份结算() throws Exception {
+        seedOrganizationRigWithSubscription();
+        String current = DateTimeFormatter.ofPattern("yyyy-MM").format(Instant.now().atZone(ZoneOffset.UTC));
+        String prev = DateTimeFormatter.ofPattern("yyyy-MM")
+                .format(Instant.now().atZone(ZoneOffset.UTC).minusMonths(1));
+        jdbc.update(
+                "INSERT INTO business_organization_member_quota (id, organization_id, account_id,"
+                        + " period, quota_credits, used_credits) VALUES ('mqt0000000l6', 'org000000002',"
+                        + " ?, ?, 1000, 0)",
+                accountId,
+                current);
+        jdbc.update(
+                "INSERT INTO business_organization_member_quota (id, organization_id, account_id,"
+                        + " period, quota_credits, used_credits) VALUES ('mqt0000000l7', 'org000000002',"
+                        + " ?, ?, 1000, 0)",
+                accountId,
+                prev);
+        GatewayProvision.seedLot(jdbc, "lot0000l5d01", "organization", "org000000002", "500", false);
+        GatewayProvision.precheck(mvc, accessToken, "reply-l5-org", "spc000000013");
+        // 轮次开自上月（跨月场景种子）
+        jdbc.update(
+                "UPDATE business_settle_batch SET quota_period = ? WHERE reply_id = 'reply-l5-org'",
+                prev);
+        String body = call2("reply-l5-org", "req-l5-org-1");
+        assertThat(body).contains("\"content\":\"hi\"");
+        // 调用记录＝准入时刻月份（红：沿用轮次月份）
+        String recordPeriod = jdbc.queryForObject(
+                "SELECT quota_period FROM business_gateway_call_record WHERE request_id = 'req-l5-org-1'",
+                String.class);
+        assertThat(recordPeriod).isEqualTo(current);
+        // 结算进当前期额度行（usage 10/5 → raw 0.0425 < 最低费 0.1 → 实扣 0.1）
+        java.math.BigDecimal currentUsed = jdbc.queryForObject(
+                "SELECT used_credits FROM business_organization_member_quota WHERE period = ?",
+                java.math.BigDecimal.class,
+                current);
+        java.math.BigDecimal prevUsed = jdbc.queryForObject(
+                "SELECT used_credits FROM business_organization_member_quota WHERE period = ?",
+                java.math.BigDecimal.class,
+                prev);
+        assertThat(currentUsed.compareTo(new java.math.BigDecimal("0.1"))).isZero();
+        assertThat(prevUsed.compareTo(java.math.BigDecimal.ZERO)).isZero();
+    }
+
+    /** 组织基座＋有效订阅（T06 资格规则：缺订阅预检即 ORG_ENTITLEMENT_NOT_READY）。 */
+    private void seedOrganizationRigWithSubscription() {
         jdbc.update(
                 "INSERT INTO business_organization (id, name, owner_account_id, status) VALUES"
                         + " ('org000000002', 'L5 组织', ?, 'active')",
@@ -142,17 +210,14 @@ class L5CloudIT extends ItBase {
                         + " membership_version, joined_at) VALUES ('mem000000003', 'org000000002', ?,"
                         + " 'owner', 'active', 1, NOW(6))",
                 accountId);
-        String period = DateTimeFormatter.ofPattern("yyyy-MM").format(Instant.now().atZone(ZoneOffset.UTC));
         jdbc.update(
-                "INSERT INTO business_organization_member_quota (id, organization_id, account_id,"
-                        + " period, quota_credits, used_credits) VALUES ('mqt0000000l5', 'org000000002',"
-                        + " ?, ?, 1000, 1000)",
-                accountId,
-                period);
-        GatewayProvision.seedLot(jdbc, "lot0000l5c01", "organization", "org000000002", "500", false);
-        GatewayProvision.precheck(mvc, accessToken, "reply-l5-4", "spc000000013");
-        callExpectStatus("reply-l5-4", "req-l5-7", 402);
-        assertThat(upstream.requestCount()).isZero();
+                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
+                        + " billing_cycle, credits_included, seat_count, status) VALUES"
+                        + " ('plv00000l501', 'pl00000l501', 1, 0, 'CNY', 'monthly', 0, 2, 'published')");
+        jdbc.update(
+                "INSERT INTO business_subscription (id, owner_type, owner_id, plan_version_id, status)"
+                        + " VALUES ('sub00000l501', 'organization', 'org000000002', 'plv00000l501',"
+                        + " 'active')");
     }
 
     private String call(String requestId) throws Exception {

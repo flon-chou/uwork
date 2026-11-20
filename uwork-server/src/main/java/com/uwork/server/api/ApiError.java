@@ -57,5 +57,13 @@ public final class ApiError {
     // 对账管理面（§5.5.3，2026-11-20 阶段 3 Q-2 裁定登记）
     public static final String ADJUSTMENT_INVALID = "ADJUSTMENT_INVALID"; // §5.5.3（非正向/主体不存在的调整拒绝）
 
+    // 底座整改（§7.8，2026-11-20 T01 登记；先登记后实现，各任务按需启用）
+    public static final String BILLING_CONCURRENCY_LIMIT = "BILLING_CONCURRENCY_LIMIT"; // §7.8（顶层执行并发准入超限，429）
+    public static final String ORG_ENTITLEMENT_NOT_READY = "ORG_ENTITLEMENT_NOT_READY"; // §7.8（组织执行资格未就绪，409）
+    public static final String AUDIT_PAYLOAD_INVALID = "AUDIT_PAYLOAD_INVALID"; // §7.8（审计载荷白名单/结构校验失败，400）
+    public static final String HUMAN_VERIFICATION_REQUIRED = "HUMAN_VERIFICATION_REQUIRED"; // §7.8（人机验证缺失/失败，400）
+    public static final String HUMAN_VERIFICATION_UNAVAILABLE = "HUMAN_VERIFICATION_UNAVAILABLE"; // §7.8（人机验证服务不可达/未就绪，503）
+    public static final String PUBLISH_STATE_CONFLICT = "PUBLISH_STATE_CONFLICT"; // §7.8（发布/退役预期状态 CAS 冲突，409）
+
     private ApiError() {}
 }

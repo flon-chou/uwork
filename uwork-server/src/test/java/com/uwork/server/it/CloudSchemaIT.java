@@ -10,6 +10,9 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -51,7 +54,16 @@ class CloudSchemaIT {
                 while (rs.next()) {
                     names.add(rs.getString(1));
                 }
-                assertEquals(45, names.size(), "表数量应为 45（软件设计 §2.6.1）");
+                // 表数真源=脚本自身解析（T01：不沿用旧常量；增删表先改 §2.7.1 脚本）
+                List<String> declared = declaredTableNames();
+                assertEquals(
+                        declared.size(),
+                        names.size(),
+                        "库中表数应与脚本声明一致（软件设计 §2.6.1/§2.7.1）");
+                assertEquals(
+                        declared.stream().sorted().collect(Collectors.toList()),
+                        names.stream().sorted().collect(Collectors.toList()),
+                        "库中表集应与脚本声明一致（软件设计 §2.6.1/§2.7.1）");
                 assertTrue(
                         names.stream()
                                 .allMatch(
@@ -60,7 +72,31 @@ class CloudSchemaIT {
                                                         || n.startsWith("system_")),
                         "全部表须为 business_/system_ 前缀（软件设计 §2.10）");
                 assertTrue(names.contains("business_credit_lot"), "business_credit_lot 必须存在");
+                assertTrue(
+                        names.contains("business_auth_refresh_token"),
+                        "business_auth_refresh_token 必须存在（T02 轮换历史）");
+                assertTrue(
+                        names.contains("system_reconcile_run"),
+                        "system_reconcile_run 必须存在（T09 对账结果）");
             }
         }
+    }
+
+    /** 解析 cloud_schema.sql 的 CREATE TABLE 清单（与 §2.7.1 同一真源）。 */
+    private static List<String> declaredTableNames() throws Exception {
+        String sql =
+                new String(
+                        new ClassPathResource("db/cloud_schema.sql")
+                                .getInputStream()
+                                .readAllBytes(),
+                        StandardCharsets.UTF_8);
+        Pattern pattern = Pattern.compile("(?m)^CREATE TABLE (\\w+)");
+        Matcher matcher = pattern.matcher(sql);
+        List<String> declared = new ArrayList<>();
+        while (matcher.find()) {
+            declared.add(matcher.group(1));
+        }
+        assertTrue(declared.size() >= 45, "脚本至少应声明既有 45 表");
+        return declared;
     }
 }

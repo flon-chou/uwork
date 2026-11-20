@@ -24,7 +24,8 @@ CREATE TABLE system_audit_event (
   chain_index INT,                      -- 批内序号（链位置）
   entry_hash CHAR(64),                  -- 本条哈希（端侧链）
   prev_hash CHAR(64),                   -- 前条哈希
-  metadata JSON NOT NULL                -- 不含提示词与文件正文
+  metadata JSON NOT NULL,               -- 不含提示词与文件正文
+  UNIQUE KEY uq_audit_chain (source_device, chain_index)   -- 设备链位置唯一（T04；§3.5 整改计划；系统事件 source_device 为 NULL 不受限）
 ) ENGINE=InnoDB;
 CREATE INDEX ix_audit_time ON system_audit_event (occurred_at);
 CREATE INDEX ix_audit_subject ON system_audit_event (subject_type, subject_id);
@@ -39,6 +40,27 @@ CREATE TABLE system_email_config (              -- 邮件配置（US-PLT-19；20
   from_display VARCHAR(64) NOT NULL,
   updated_by VARCHAR(64) NOT NULL,
   updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE system_pricing_config (            -- 公告配置（T12；2026-11-20 底座整改 §3.6 登记）
+  version INT PRIMARY KEY,                      -- 版本化行：version 递增，最新行即当前生效配置
+  announcements JSON NOT NULL,                  -- 公告内容与展示参数；无凭据、无正文
+  updated_by VARCHAR(64) NOT NULL,
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE system_reconcile_run (             -- 对账任务结果（T09；2026-11-20 底座整改 §3.5 登记）
+  id VARCHAR(12) PRIMARY KEY,
+  job_kind VARCHAR(16) NOT NULL CHECK (job_kind IN ('daily','hourly','unpaired')),
+  period_key VARCHAR(16) NOT NULL,              -- 周期标识：日 YYYY-MM-DD／小时 YYYY-MM-DDTHH（UTC）
+  status VARCHAR(16) NOT NULL CHECK (status IN ('running','succeeded','failed')),
+  scan_cursor JSON,                             -- 有界扫描游标；崩溃后可续扫
+  lease_owner VARCHAR(64),                      -- 双实例工作领取
+  lease_expires_at TIMESTAMP(6),                -- 租期；超期可被重新领取
+  result_meta JSON NOT NULL,                    -- 元数据汇总与差异引用；不含请求/响应正文
+  started_at TIMESTAMP(6) NOT NULL,
+  finished_at TIMESTAMP(6),
+  UNIQUE KEY uq_reconcile_run (job_kind, period_key)
 ) ENGINE=InnoDB;
 
 -- ===== 身份 =====
@@ -84,26 +106,36 @@ CREATE TABLE business_registration_ticket (
   target VARCHAR(191) NOT NULL,
   payload JSON NOT NULL,
   attempt_count INT NOT NULL DEFAULT 0,
+  human_verification_digest CHAR(64),    -- 人机验证证明摘要（T12；§3.6 整改计划）：仅摘要防并发重复使用，原始 token 不落库
   expires_at TIMESTAMP(6) NOT NULL,
   consumed_at TIMESTAMP(6),
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   UNIQUE KEY uq_reg_ticket_token (token_hash),
+  UNIQUE KEY uq_reg_ticket_hv (human_verification_digest),   -- NULL（未启用）可多行
   INDEX ix_reg_ticket_expiry (expires_at)
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_auth_session (
-  id VARCHAR(12) PRIMARY KEY,
+  id VARCHAR(12) PRIMARY KEY,            -- 一次登录生命周期的稳定标识（2026-11-20 底座整改 T02）
   account_id VARCHAR(12) NOT NULL,
   device_id VARCHAR(12),                 -- 桌面会话必填，网关拒绝无设备绑定的会话
-  family_id VARCHAR(12) NOT NULL,
-  rotated_from VARCHAR(12),
-  refresh_token_hash CHAR(64) NOT NULL,
-  policy_version INT NOT NULL,
-  expires_at TIMESTAMP(6) NOT NULL,
+  policy_version INT NOT NULL,           -- 会话签发时策略版本；正常刷新不更新
+  expires_at TIMESTAMP(6) NOT NULL,      -- 30 天滚动推进（与 refresh 消费同事务更新）
   revoked_at TIMESTAMP(6),
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-  UNIQUE KEY uq_auth_session_refresh (refresh_token_hash),
-  INDEX ix_auth_session_family (family_id)
+  INDEX ix_auth_session_account (account_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_auth_refresh_token (     -- 轮换历史（2026-11-20 底座整改 T02 登记）
+  id VARCHAR(12) PRIMARY KEY,
+  session_id VARCHAR(12) NOT NULL,       -- 引用稳定会话；会话撤销即全部失效
+  token_hash CHAR(64) NOT NULL,
+  parent_id VARCHAR(12),                 -- 轮换链前驱
+  consumed_at TIMESTAMP(6),              -- 原子消费；复用检测依据
+  expires_at TIMESTAMP(6) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_refresh_token (token_hash),
+  INDEX ix_refresh_session (session_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_account_deletion_request (
@@ -357,7 +389,7 @@ CREATE TABLE business_settle_batch (
   owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
   owner_id VARCHAR(12) NOT NULL,
   membership_version INT, quota_period CHAR(7),
-  status VARCHAR(16) NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  status VARCHAR(16) NOT NULL DEFAULT 'open' CHECK (status IN ('open','closing','closed')),  -- closing：结束请求后拒绝新调用、在途收尾中（T08；§3.4 整改计划）
   stop_reason VARCHAR(32) CHECK (stop_reason IN ('credit_exhausted','quota_exhausted','permission_revoked','expired','error')), -- 非 NULL 禁止新调用/工具
   rate_version INT NOT NULL CHECK (rate_version >= 1),
   rules_version INT NOT NULL CHECK (rules_version >= 1),
@@ -372,7 +404,7 @@ CREATE TABLE business_settle_batch (
   expires_at TIMESTAMP(6) NOT NULL, last_activity_at TIMESTAMP(6) NOT NULL,
   settled_at TIMESTAMP(6),                -- 封账时间，不代表此刻才扣减
   CHECK (accrued_credits = settled_credits + platform_covered_credits),
-  CHECK ((status='open' AND settled_at IS NULL) OR (status='closed' AND settled_at IS NOT NULL)),
+  CHECK ((status IN ('open','closing') AND settled_at IS NULL) OR (status='closed' AND settled_at IS NOT NULL)),
   INDEX ix_settle_subject_open (owner_type, owner_id, status)
 ) ENGINE=InnoDB;
 
@@ -502,7 +534,8 @@ CREATE TABLE business_device (
   name VARCHAR(64), platform VARCHAR(16),
   status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
   last_seen_at TIMESTAMP(6),
-  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_device_account_key (account_id, public_key_fingerprint)   -- 账号内指纹唯一（T03；§3.2 整改计划）：吊销后同指纹不复用新建设备
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_model_channel (

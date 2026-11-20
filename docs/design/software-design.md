@@ -291,19 +291,19 @@
 
 ## 2.6 新表清单
 
-### 2.6.1 云端（45 张，MySQL 8）
+### 2.6.1 云端（48 张，MySQL 8）
 
 | 域 | 表 |
 |---|---|
-| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记） |
-| 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
+| 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记）、system_pricing_config（公告配置，2026-11-20 底座整改 T12 登记）、system_reconcile_run（对账任务结果，2026-11-20 底座整改 T09 登记） |
+| 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_auth_refresh_token（轮换历史，2026-11-20 底座整改 T02 登记）、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
 | 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
-| 计费 | business_plan、business_plan_version、business_plan_version_limit、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch、business_usage_record |
+| 计费 | business_plan、business_plan_version、business_plan_version_limit、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
 | 定价 | business_provider_price、business_model_price、business_model_time_band（分时计价）、business_model_overlay（含 default_level/default_window_ratio）、business_model_preference、business_billing_item、business_discount_rule、business_exchange_rate |
 | 模型网关 | business_model_channel、business_gateway_token、business_gateway_call_record、business_device |
 | 目录与专家 | business_capability_preference、business_capability、business_capability_version、business_expert、business_expert_version |
 
-**审计查询与端侧上送关联（2026-11-20 阶段 3 Q-1 裁定登记；`system_audit_event` 唯一承载）**：管理面 `GET /api/v1/admin/audit-events`（operator 鉴权；按时间/操作人/对象筛选，响应只读元数据列白名单——不含提示词、会话与文件正文，元数据级上限 REQ-QUALITY-04）；端侧上送 `POST /api/v1/audit/events`（登录态 Bearer＋设备一致校验，形制同 §7.14 设备注册；body=设备批次 events[]，逐条校验 entry_hash/prev_hash 哈希链——断链批次整体拒绝并写告警审计）。错误码（审计域，本段登记，2026-11-20 阶段 3 裁定登记）：`AUDIT_CHAIN_BROKEN`（端侧链断链批次拒绝）。
+**审计查询与端侧上送关联（2026-11-20 阶段 3 Q-1 裁定登记；`system_audit_event` 唯一承载）**：管理面 `GET /api/v1/admin/audit-events`（operator 鉴权；按时间/操作人/对象筛选，响应只读元数据列白名单——不含提示词、会话与文件正文，元数据级上限 REQ-QUALITY-04）；端侧上送 `POST /api/v1/audit/events`（登录态 Bearer＋设备一致校验，形制同 §7.14 设备注册；body=设备批次 events[]，逐条校验 entry_hash/prev_hash 哈希链——断链批次整体拒绝并写告警审计）。错误码（审计域，本段登记，2026-11-20 阶段 3 裁定登记）：`AUDIT_CHAIN_BROKEN`（端侧链断链批次拒绝）。**链协议与写入边界（2026-11-20 底座整改 T01/T04 登记）**：链作用域为账号在该设备上的连续链，创世前哈希为 64 个零、`chain_index` 从 1 递增；采用明确字节协议 `SHA-256(hex_decode(prev_hash) || uint64_be(chain_index) || UTF8(payload_json))`，`payload_json` 为原始传输字符串——服务端按同一字节串验摘要，再以标准 JSON 解析器做 action 字段/类型/嵌套白名单校验与重复键检查，不手写第二套跨语言规范化算法；批次传输 `chain_index/prev_hash/entry_hash/payload_json`，在对应设备行锁下校验跨批续接并整批写入（`uq_audit_chain (source_device, chain_index)` 数据库兜底链位置唯一）；完全相同的重传只确认不追加，不同摘要占同链位置整批拒绝；白名单外的 metadata/嵌套正文整批拒绝（`AUDIT_PAYLOAD_INVALID`）且零正文落库。
 
 ### 2.6.2 本地（13 张逻辑表，SQLite；安装表与操作表按 scope 分库）
 
@@ -340,7 +340,8 @@ CREATE TABLE system_audit_event (
   chain_index INT,                      -- 批内序号（链位置）
   entry_hash CHAR(64),                  -- 本条哈希（端侧链）
   prev_hash CHAR(64),                   -- 前条哈希
-  metadata JSON NOT NULL                -- 不含提示词与文件正文
+  metadata JSON NOT NULL,               -- 不含提示词与文件正文
+  UNIQUE KEY uq_audit_chain (source_device, chain_index)   -- 设备链位置唯一（T04；§3.5 整改计划；系统事件 source_device 为 NULL 不受限）
 ) ENGINE=InnoDB;
 CREATE INDEX ix_audit_time ON system_audit_event (occurred_at);
 CREATE INDEX ix_audit_subject ON system_audit_event (subject_type, subject_id);
@@ -355,6 +356,27 @@ CREATE TABLE system_email_config (              -- 邮件配置（US-PLT-19；20
   from_display VARCHAR(64) NOT NULL,
   updated_by VARCHAR(64) NOT NULL,
   updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE system_pricing_config (            -- 公告配置（T12；2026-11-20 底座整改 §3.6 登记）
+  version INT PRIMARY KEY,                      -- 版本化行：version 递增，最新行即当前生效配置
+  announcements JSON NOT NULL,                  -- 公告内容与展示参数；无凭据、无正文
+  updated_by VARCHAR(64) NOT NULL,
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+
+CREATE TABLE system_reconcile_run (             -- 对账任务结果（T09；2026-11-20 底座整改 §3.5 登记）
+  id VARCHAR(12) PRIMARY KEY,
+  job_kind VARCHAR(16) NOT NULL CHECK (job_kind IN ('daily','hourly','unpaired')),
+  period_key VARCHAR(16) NOT NULL,              -- 周期标识：日 YYYY-MM-DD／小时 YYYY-MM-DDTHH（UTC）
+  status VARCHAR(16) NOT NULL CHECK (status IN ('running','succeeded','failed')),
+  scan_cursor JSON,                             -- 有界扫描游标；崩溃后可续扫
+  lease_owner VARCHAR(64),                      -- 双实例工作领取
+  lease_expires_at TIMESTAMP(6),                -- 租期；超期可被重新领取
+  result_meta JSON NOT NULL,                    -- 元数据汇总与差异引用；不含请求/响应正文
+  started_at TIMESTAMP(6) NOT NULL,
+  finished_at TIMESTAMP(6),
+  UNIQUE KEY uq_reconcile_run (job_kind, period_key)
 ) ENGINE=InnoDB;
 
 -- ===== 身份 =====
@@ -400,26 +422,36 @@ CREATE TABLE business_registration_ticket (
   target VARCHAR(191) NOT NULL,
   payload JSON NOT NULL,
   attempt_count INT NOT NULL DEFAULT 0,
+  human_verification_digest CHAR(64),    -- 人机验证证明摘要（T12；§3.6 整改计划）：仅摘要防并发重复使用，原始 token 不落库
   expires_at TIMESTAMP(6) NOT NULL,
   consumed_at TIMESTAMP(6),
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   UNIQUE KEY uq_reg_ticket_token (token_hash),
+  UNIQUE KEY uq_reg_ticket_hv (human_verification_digest),   -- NULL（未启用）可多行
   INDEX ix_reg_ticket_expiry (expires_at)
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_auth_session (
-  id VARCHAR(12) PRIMARY KEY,
+  id VARCHAR(12) PRIMARY KEY,            -- 一次登录生命周期的稳定标识（2026-11-20 底座整改 T02）
   account_id VARCHAR(12) NOT NULL,
   device_id VARCHAR(12),                 -- 桌面会话必填，网关拒绝无设备绑定的会话
-  family_id VARCHAR(12) NOT NULL,
-  rotated_from VARCHAR(12),
-  refresh_token_hash CHAR(64) NOT NULL,
-  policy_version INT NOT NULL,
-  expires_at TIMESTAMP(6) NOT NULL,
+  policy_version INT NOT NULL,           -- 会话签发时策略版本；正常刷新不更新
+  expires_at TIMESTAMP(6) NOT NULL,      -- 30 天滚动推进（与 refresh 消费同事务更新）
   revoked_at TIMESTAMP(6),
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-  UNIQUE KEY uq_auth_session_refresh (refresh_token_hash),
-  INDEX ix_auth_session_family (family_id)
+  INDEX ix_auth_session_account (account_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_auth_refresh_token (     -- 轮换历史（2026-11-20 底座整改 T02 登记）
+  id VARCHAR(12) PRIMARY KEY,
+  session_id VARCHAR(12) NOT NULL,       -- 引用稳定会话；会话撤销即全部失效
+  token_hash CHAR(64) NOT NULL,
+  parent_id VARCHAR(12),                 -- 轮换链前驱
+  consumed_at TIMESTAMP(6),              -- 原子消费；复用检测依据
+  expires_at TIMESTAMP(6) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_refresh_token (token_hash),
+  INDEX ix_refresh_session (session_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_account_deletion_request (
@@ -673,7 +705,7 @@ CREATE TABLE business_settle_batch (
   owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
   owner_id VARCHAR(12) NOT NULL,
   membership_version INT, quota_period CHAR(7),
-  status VARCHAR(16) NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  status VARCHAR(16) NOT NULL DEFAULT 'open' CHECK (status IN ('open','closing','closed')),  -- closing：结束请求后拒绝新调用、在途收尾中（T08；§3.4 整改计划）
   stop_reason VARCHAR(32) CHECK (stop_reason IN ('credit_exhausted','quota_exhausted','permission_revoked','expired','error')), -- 非 NULL 禁止新调用/工具
   rate_version INT NOT NULL CHECK (rate_version >= 1),
   rules_version INT NOT NULL CHECK (rules_version >= 1),
@@ -688,7 +720,7 @@ CREATE TABLE business_settle_batch (
   expires_at TIMESTAMP(6) NOT NULL, last_activity_at TIMESTAMP(6) NOT NULL,
   settled_at TIMESTAMP(6),                -- 封账时间，不代表此刻才扣减
   CHECK (accrued_credits = settled_credits + platform_covered_credits),
-  CHECK ((status='open' AND settled_at IS NULL) OR (status='closed' AND settled_at IS NOT NULL)),
+  CHECK ((status IN ('open','closing') AND settled_at IS NULL) OR (status='closed' AND settled_at IS NOT NULL)),
   INDEX ix_settle_subject_open (owner_type, owner_id, status)
 ) ENGINE=InnoDB;
 
@@ -818,7 +850,8 @@ CREATE TABLE business_device (
   name VARCHAR(64), platform VARCHAR(16),
   status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
   last_seen_at TIMESTAMP(6),
-  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_device_account_key (account_id, public_key_fingerprint)   -- 账号内指纹唯一（T03；§3.2 整改计划）：吊销后同指纹不复用新建设备
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_model_channel (
@@ -1560,7 +1593,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | GET | `/api/v1/experts/{id}/detail` | schema + 人设正文 + 委派规则正文；**必须鉴权**（会话令牌）+ `Cache-Control: no-store` + 频控（单账号 60 次/分钟【示例】）；支持 `If-None-Match` |
 | GET | `/api/v1/experts/{id}/bindings` | 规范化绑定清单（已去重，含兼容区间与补装提示标记） |
 | POST | `/api/v1/experts/version-check` | 批量：`[{expert_id, definition_version}]` → `[{expert_id, changed, latest_version}]`（轮前轻校验用，廉价） |
-| POST/GET/PUT | `/api/v1/admin/experts`（建草稿/列表）、`PUT /api/v1/admin/experts/{id}/definitions`（新 definition_version 草稿）、`POST /api/v1/admin/experts/{id}/versions/{v}/publish`、`POST /api/v1/admin/experts/{id}/retire`、`POST /api/v1/admin/experts/import-preview` / `import`（旧定义转换导入，REQ-MIGRATION-04） | 管理面（operator 鉴权＋写审计；2026-11-20 阶段 3 Q-1 裁定登记）。retire=下架：列表不可见、已安装者无新更新（§4.4 表）；同 definition_version 重复发布拒绝（`uq_expert_version` 版本不可变） |
+| POST/GET/PUT | `/api/v1/admin/experts`（建草稿/列表）、`GET /api/v1/admin/experts/{id}`（**管理面详情，2026-11-20 底座整改 T01 登记**：完整定义含人设/绑定/团队配置正文与版本历史摘要，operator 鉴权＋`Cache-Control: no-store`；console 编辑目标 ID 来自该读取，列表保持摘要职责——F36）、`PUT /api/v1/admin/experts/{id}/definitions`（新 definition_version 草稿）、`POST /api/v1/admin/experts/{id}/versions/{v}/publish`、`POST /api/v1/admin/experts/{id}/retire`、`POST /api/v1/admin/experts/import-preview` / `import`（旧定义转换导入，REQ-MIGRATION-04） | 管理面（operator 鉴权＋写审计；2026-11-20 阶段 3 Q-1 裁定登记）。retire=下架：列表不可见、已安装者无新更新（§4.4 表）；同 definition_version 重复发布拒绝（`uq_expert_version` 版本不可变）；导入预览分别返回展示摘要与完整转换定义，确认导入使用完整定义，不从摘要回造原文（2026-11-20 底座整改 T01 登记） |
 
 错误码：`EXPERT_SYNC_FAILED`（网络/服务不可用，附原因分类）、`EXPERT_NOT_FOUND`、`EXPERT_NOT_PURCHASEABLE`（套餐/策略外）、`EXPERT_DEFINITION_CONFLICT`（本地版本高于云端，服务端数据异常）、`EXPERT_RATE_LIMITED`（detail 频控超限；2026-11-20 阶段 3 裁定登记）。响应不含评估集与运营元数据。资产分层口径：制品签名私钥、渠道密钥、评估集与基准答案、内部风控规则与水印映射=**A 级（留云端永不下发）**；许可签发体系已废止，不作为现行密钥类型。公开四维价格与模型倍率按 §5.7 下发，不属 A 类内部机密；人设正文仅经鉴权接口内存态下发；manifest/图标/许可文本可明文下发。
 
@@ -1755,13 +1788,13 @@ platform_tail_k = increment_k - user_charge_k
 
 ### 5.5.2 预检、调用、实时守卫与封账
 
-1. **登记**：内核提交官方 reply_id、space_id 与必要运行元数据，云端用设备网关令牌+有效登录会话确认 account/device；个人主体只能本人，组织主体从云 `business_organization_space` 解析并校验组织/成员/模型许可。校验通过且主体消费状态为 active 时，在主体锁下插入 open 轮；同 reply_id 重复只在全部归属/快照一致且仍 open 时回读，closed 永不重开。返回快照而非新票据，不恢复旧准入票据/收据体系。
-2. **每次模型/重试准入**：既有网关再校验登录会话、设备令牌、已登记且未过期未停止的 open 轮、账号/设备/主体一致、当前组织成员资格与模型许可；禁止无预检、伪造归属与旧轮重放。主体锁内先校验 `business_billing_subject.status='active'`，再统一检查余额/月额度/并发并持久化 `admitted` 调用，再发上游；入库失败不发送。request_id 是逻辑调用标识，retry_seq 由网关分配；相同 request_id 的内容摘要/归属必须一致，重复请求不再次发上游，不确定是否已发送时走对账而非盲重发。
+0. **顶层执行准入与并发默认（2026-11-20 底座整改 T01/T06 登记）**：顶层执行（一次 reply 级运行）只在预检申请时占用一个 `max_concurrent_runs` 名额，同 reply_id 重复不重复占用；停止或请求结束、既有调用完成处理后释放；过期轮由恢复任务收敛。内部推理、工具、重试、标题与压缩不占顶层名额，不因并发限额截断已启动任务。有效值按平台默认→套餐→组织策略取更严格者；**初始业务默认值**：个人默认 2（取设计「1–2」上界，避免额外串行化）、组织默认=有效订阅席位数（系数 1，一席一个）；无个人订阅但有有效积分沿用个人默认 2，试用未配置该键继承 2；组织策略缺省继承有效套餐席位/限额，缺有效组织订阅或席位时拒绝组织新执行（`ORG_ENTITLEMENT_NOT_READY`）。null 仅表示继承，0/负数为非法配置（`GATEWAY_PARAM_REJECTED`），不表示无限。以上为随整改计划获准的初始业务方案，不是实测容量结论；不新增系数或调用并发配置面（错误码 `BILLING_CONCURRENCY_LIMIT`，detail 含当前占用与上限）。
+1. **登记**：内核提交官方 reply_id、space_id 与必要运行元数据，云端用设备网关令牌+有效登录会话确认 account/device；个人主体只能本人，组织主体从云 `business_organization_space` 解析并校验组织/成员/模型许可。校验通过且主体消费状态为 active 时，在主体锁下插入 open 轮；同 reply_id 重复只在全部归属/快照一致且仍 open 时回读，closed 永不重开。返回快照而非新票据，不恢复旧准入票据/收据体系。**预检冻结本轮获准模型的完整用户价格集（2026-11-20 底座整改 T05 登记）**：各模型四维价、最低费、缓存口径、价格版本与完整分时规则随快照固化，结算不重读可变规则；每次实际调用按最终选择的实际 model_id 从冻结许可集取该模型的完整定价（换模型/辅助调用不允许沿用他模型价格，也不得一律禁止合法辅助模型）；每个实际尝试按最终选择的渠道冻结供应商成本快照（复用 `business_provider_price` 行：生效区间、币种与每百万 token 四维价），measured 用量按该快照计算 `upstream_cost/upstream_currency`，未知成本保持 NULL 不写零；汇率只在报表展示引用既有汇率表，不改原币成本事实。
 3. **实时观测**：供应商流中有 usage 则取其累计值；否则按输入与已收到输出估算 `observed_credits`、标 `estimated`，结束用最终原生 usage 校正，不能承诺逐 token 精确计量。最终原生 usage 未知用 NULL/unknown，不把缺失当 0；客户端事件绝不是收费真源。
 4. **统一守卫**：每次新模型调用和工具执行前云端检查；流式观测更新也触发停止判定。实时有效余额=`max(0,有效 lot 余额−本主体所有尚未记账调用的在途已观测应计)`，成员有效额度同样扣除该成员本周期全部在途观测（并考虑该轮尚未覆盖的一次最低费）。不扣未来预算，不预占；并发 admitted/streaming 计入云端统一计数，不靠端侧计数。消费结束移除观测与扣款同事务，防双减。不同轮/设备/重试均不能绕过。月边界按调用准入时云端 UTC 月份记录 quota_period，旧调用结算锁旧周期，新调用守卫新周期。
 5. **耗尽**：有效余额或有效成员额度任一为 0 即将相关 open 轮标停止并返回 should_stop；内核立即禁止新工具、新模型（包括重试/总结/压缩/标题/记忆）。只允许已经发出的单次模型调用完成；并发时已发出的各次调用各自收尾，绝不放行整个用户请求继续循环。当前工具已执行的副作用不伪回滚，但不调度后续工具。拿不到守卫结果按拒绝新执行处理，充值不能复活已停止的旧轮。
 6. **每调用结束记账**：固定锁序为主体→组织成员额度→轮次→调用→lot；锁内检查 accounted_at 与 usage 幂等键。最终原生 usage 归一后按 §5.4.2 累计差额计价，FIFO（expires_at、created_at、id；无期限最后）扣 lot。用户实扣不超过余额/成员剩余额度，差额写平台承担；同事务写 usage、consume、成员 used、批次累计、accounted_at 并清除 observed。失败事务可重放，重复结束不重复扣款。资格撤销只拒新调用，不抹掉撤销前已发送调用的费用快照。
-7. **封账**：内核轮结束事件与 outbox 仅报告展示/结束请求；服务端待所有已发送尝试处理后置 closed、finished_reason、digest/settled_at，不二次扣减。open 租期超时或流断立即阻止新调用，待上游查询/对账确认后以 interrupted/error 封账；无用量则零额。漏报端侧结束不影响网关收费；漏报网关终态必须由持久化调用扫描恢复。
+7. **封账**：内核轮结束事件与 outbox 仅报告展示/结束请求；**批次状态机为 `open → closing → closed`（2026-11-20 底座整改 T08 登记）**：结束请求只进入 closing 并拒绝新调用，所有尝试 accounted 或明确 unknown 处理完后才写最终 closed、finished_reason、digest/settled_at，不二次扣减；接口仍直接返回批次资源，消费方必须识别 closing，不得当作已封账。open 租期超时或流断立即阻止新调用，待上游查询/对账确认后以 interrupted/error 封账；无用量则零额。漏报端侧结束不影响网关收费；漏报网关终态必须由持久化调用扫描恢复（恢复覆盖全部 `accounted_at IS NULL` 的待处理状态含 ended；frozen 只阻断新准入、不阻断已发生费用结算）。
 
 ### 5.5.3 对账、校正与失败路径
 
@@ -1779,6 +1812,8 @@ platform_tail_k = increment_k - user_charge_k
 **异常主体暂停与恢复**：frozen 仅表示消费准入暂停，余额可查、历史可读，不预占或冻结积分。预检、每次模型/重试和工具前守卫均实时检查主体状态，返回 `BILLING_SUBJECT_SUSPENDED`，不允许换一个 reply_id 绕过。核对差异来源、补齐对账证据后，由获授权平台运营确认恢复 active 并递增 version、记录审计；不因充值或重开客户端自动恢复，已停止轮不复活。已证实重复或错误扣减可按既有 adjust 科目追加正向积分调整，不改原流水、不启用退款/reverse，不追偿平台承担尾差。
 
 **对账管理面（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`GET /api/v1/admin/reconcile/daily`、`/hourly`、`/unpaired`（按日期区间查询任务结果与差异清单，字段白名单元数据级）；`GET /api/v1/admin/reconcile/rounds/{reply_id}`（三源明细：网关调用记录×账本流水×调用明细按 reply_id 串联，REQ-QUALITY-06）；`POST /api/v1/admin/billing/subjects/{owner_type}/{owner_id}/reactivate`（frozen 主体恢复确认——既有恢复语义的 HTTP 化：获授权运营确认、version+1、写审计、不因充值自动恢复、已停止轮不复活）；`POST /api/v1/admin/billing/adjustments`（**仅正向**调整，口径=§5.3 Q-6 登记：`entry_type='adjust'`＋新批次 `source='compensation'`，同事务落批次与流水；错误码本节登记：`ADJUSTMENT_INVALID`——非正向或主体不存在的调整拒绝，2026-11-20 阶段 3 裁定登记）。
+
+**对账执行与结果持久化（2026-11-20 底座整改 T01/T09 登记）**：专用 `system_reconcile_run` 保存周期（`job_kind+period_key` 唯一）、扫描游标、执行状态、领取租期与元数据结果；只服务既有每日/每小时对账，不扩成通用调度平台。任务读取置于一致性边界、冻结前在主体锁内复核；按真实 `reply_id → request_id/retry_seq → usage/ledger` 关联，不按「个人账号＋时间窗」猜归属；查询面只读已保存结果、无写副作用；崩溃后按游标续扫、同周期不重复告警；恢复调度进入明确白名单，不为测试放宽为任意任务。迟到 usage 对已终结 unknown 项只补可核对成本/运营证据（追加 usage_revision 与元数据审计），不自动向用户补扣、不改写当时结算事实；对账识别「已处理未知＋后补平台成本」为正常态，不误判为漏扣而冻结主体。
 
 统一锁序适用于消费、批次过期、额度变更、订单发放与组织终态；`SKIP LOCKED` 仅用于任务取工作项，不能用来跳过主体余额锁造成超扣。MySQL 并发与崩溃路径须实现后测试，本文未声称已实测。
 
@@ -2189,6 +2224,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
   → 签发 access + refresh → 进入客户端
 ```
 
+**票据计数与人机验证语义（2026-11-20 底座整改 T01/T02/T12 登记）**：验证码错误次数（`attempt_count`）在独立短事务内提交——注册事务被拒后失败计数不回滚；达到阈值后正确验证码亦不能建号，失败不产生账号/试用/会话。`registration.human_verification` 开启时（Turnstile，沿用 §7.2.1 已登记形态，不另选服务商）：注册请求码与找回入口由服务端按官方 Siteverify 验证（有效性、单次使用、hostname/action），验证证明绑定业务动作与目标请求；验证码票据携带已验证事实，原始证明 token 不落库不入日志，仅 `business_registration_ticket.human_verification_digest` 存摘要防并发重复使用（§2.7.1 唯一键兜底）；未获准联网或缺部署标识的环境拒绝启用该方式（`HUMAN_VERIFICATION_UNAVAILABLE`），不静默降级为 off。Electron file 页面不承载验证页，走所属栈托管的受控 HTTPS 验证页与独立验证窗口（`GET /api/v1/auth/human-verification`，§7.8）。
+
 - 域名白名单与人机验证按 §7.2.1 配置生效；未验证邮箱不产生 `business_account` 行。
 - 开放注册关闭且无有效邀请：注册入口提交即被服务端拒绝。
 
@@ -2275,8 +2312,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | 哈希 | **Argon2id（memory 64MB / iterations 3 / parallelism 4）唯一算法**；新平台账号全部新哈希，**无旧 BCrypt 兼容升级路径**（旧账号不迁入） |
 | 强度 | ≥10 字符、禁纯数字/纯字母、弱口令表校验；不强制定期改密 |
 | 限流 | 单账号 5 次/15 分钟、单 IP 20 次/小时；超限锁定并邮件通知 |
-| 会话 | access 15 分钟（含账号 id/受众/`policy_version`）；refresh 30 天轮换+复用检测；客户端 refresh 存 OS 钥匙串 |
-| 失效 | 改密/重置/被移除组织/策略版本变更 → `policy_version+1`，旧 refresh 立即失效 |
+| 会话 | access 15 分钟（含账号 id/受众/`policy_version`）；refresh 30 天轮换+复用检测；客户端 refresh 由桌面主进程经 OS 保护密钥加密存 `auth-session.enc`（§3.2 整改计划，2026-11-20 登记；renderer 不可得）。**稳定会话与轮换历史分离（2026-11-20 底座整改 T02）**：`business_auth_session.id` 为一次登录生命周期的稳定标识，正常刷新不撤销会话、不使在途轮失效；轮换历史独立于 `business_auth_refresh_token`（`token_hash` 唯一、`parent_id` 链、`consumed_at` 原子消费）；会话与 refresh 均 30 天滚动推进；写锁序统一为账号→稳定会话→refresh 历史；网关新准入同时复核会话撤销/到期与账号当前 `policy_version`/状态，不能只修刷新接口 |
+| 失效 | 改密/重置/被移除组织/策略版本变更 → `policy_version+1`，旧 refresh 立即失效（按新会话结构撤销稳定会话整体；复用已消费 token 的撤销先提交再返回 401，不随异常回滚） |
 | 防枚举 | 注册/找回/登录错误文案不区分「不存在」与「密码错」 |
 | 审计 | 登录成功/失败/锁定/改密/邀请接受全量记录（IP/方式/结果） |
 | 登录态改密 | 旧密码验证+新密码强度规则同注册+须异于当前密码；成功后 `policy_version+1` 全部会话失效（含其他设备）；无密码账号走「设置密码」流程（`/password/set`，邮箱验证码确认，免旧密）——US-CLI-74（2026-11-10 同步轮增补；尝试与登录同量级限流） |
@@ -2320,10 +2357,15 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | PATCH | `/api/v1/organizations/{id}` | 组织信息维护（改名/补 `credit_code`；owner/admin；审计前后值；credit_code 仅登记不校验，P-4）（2026-11-07 设计轮增补） |
 | POST / DELETE | `/api/v1/admin/accounts/{id}/platform-role` | 运营角色授权 / 回收（US-PLT-18；仅 operator；回收自身拒 `OPERATOR_SELF_REVOCATION_FORBIDDEN`）（2026-11-07 设计轮增补） |
 | POST | `/api/v1/admin/accounts/{id}/disable` · `/restore` | 运营账号停用 / 恢复（两个独立动作；最后一名在任 operator 拒 `LAST_OPERATOR_PROTECTED`）（2026-11-07 设计轮增补） |
-| GET/PUT | `/api/v1/admin/auth-config` · `GET /api/v1/admin/auth-config/impact-preview` | 登录配置管理端（2026-11-20 阶段 3 Q-1 裁定登记；§7.2.1 唯一登记处为键名真源；常量项置关拒 `AUTH_CONSTANT_REQUIRED`；impact-preview=按待发布配置统计受影响存量账号数） |
+| GET/PUT | `/api/v1/admin/auth-config` · `POST /api/v1/admin/auth-config/impact-preview` | 登录配置管理端（2026-11-20 阶段 3 Q-1 裁定登记；§7.2.1 唯一登记处为键名真源；常量项置关拒 `AUTH_CONSTANT_REQUIRED`；impact-preview=按待发布配置统计受影响存量账号数。**2026-11-20 底座整改 T01 改登记：预览改 POST**（原 GET body 违反方法语义，F36-5）；后端、消费方与测试同步切换，不留双协议） |
 | GET | `/api/v1/admin/org-migrations/{org_id}` · `POST .../resend-pending` · `POST .../complete` | 组织迁入工具端点（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计；语义见 §7.4.6：核验看板/重发 ≤3 次/标记完成，全程无旧数据写入路径） |
+| POST | `/api/v1/auth/logout` | 当前会话登出（2026-11-20 底座整改 T01 登记）：仅撤销当前 Bearer 对应稳定会话；本地退出先使客户端不可再执行并清除本地凭据，网络不可达时明确提示服务端撤销未确认 |
+| GET | `/api/v1/auth/human-verification` | 人机验证受控页面入口（2026-11-20 底座整改 T12 登记；所属栈托管 HTTPS 验证页，公开配置仅暴露站点标识/模式，不下发验证私钥；Electron file 页面不承载，走独立验证窗口） |
+| GET | `/api/v1/admin/mail-config/summary` | 邮件配置只读摘要（2026-11-20 底座整改 T12 登记；凭据仅返回「已配置」，永不回显） |
 
 错误码：`AUTH_METHOD_DISABLED`、`REGISTRATION_CLOSED`、`REGISTRATION_DOMAIN_BLOCKED`、`ACCOUNT_EMAIL_TAKEN`、`INVITATION_EMAIL_MISMATCH`、`INVITATION_EXPIRED`、`ORG_SEAT_FULL`（`AUTH_EMAIL_NOT_VERIFIED` 已于 2026-11-10 删除——现流程不存在未验证邮箱账号态，无产生路径）；新增（2026-11-07 设计轮增补，本节登记）：`ACCOUNT_ALREADY_IN_ORGANIZATION`（已归属其他组织时建团首购开通组织/接受第二个组织邀请，P-3 落地拒绝码）、`OPERATOR_SELF_REVOCATION_FORBIDDEN`、`LAST_OPERATOR_PROTECTED`（US-PLT-18 自我保护负例）；新增（2026-11-10 同步轮增补，US-ENT-17/US-CLI-74/US-CLI-10 承载，见 audit-us-2026-11 §3 裁定）：`ORG_ROLE_SELF_CHANGE_FORBIDDEN`（成员角色变更操作者=目标）、`ORG_LAST_ADMIN_REQUIRED`（降级将致组织无 admin 且无 owner 在任）；`ORG_OWNER_TRANSFER_REQUIRED` 复用扩展语义=owner 角色不可直接变更、须先经转让（US-ENT-17）；新增（2026-11-18 阶段 1 计划审核轮登记，承载 US-CLI-01/02/03）：`VERIFICATION_CODE_INVALID`（验证码错误/过期）、`VERIFICATION_CODE_RATE_LIMITED`（60s 冷却与每日上限）、`WEAK_PASSWORD`（注册与重置的强度规则拒绝）、`AUTH_INVALID_CREDENTIALS`（登录失败统一文案，防枚举）、`AUTH_LOCKED`（连续失败锁定，含剩余时间）、`AUTH_RESET_TOKEN_INVALID`（重置链接过期/已用）；新增（2026-11-20 阶段 3 裁定登记，Q-2）：`ADMIN_FORBIDDEN`（非 operator 访问 `/api/v1/admin/**` 全端点一律 403，拦截器口径），`AUTH_CONSTANT_REQUIRED`（登录配置常量项〔§7.2.3〕配置为关被拒）。
+
+**新增（2026-11-20 底座整改 T01 登记；优先复用已有同义码，无同义码才具名）**：`BILLING_CONCURRENCY_LIMIT`（顶层执行并发准入超限，429；detail 含当前占用与上限——§3.3 整改计划）、`ORG_ENTITLEMENT_NOT_READY`（组织新执行时缺有效组织订阅/席位或策略缺省不可继承，409——§3.3）、`AUDIT_PAYLOAD_INVALID`（审计批次载荷白名单/结构校验失败，400；与断链 `AUDIT_CHAIN_BROKEN` 互补——§3.5）、`HUMAN_VERIFICATION_REQUIRED`（人机验证缺失或验证失败，400——§3.6）、`HUMAN_VERIFICATION_UNAVAILABLE`（人机验证服务不可达/未就绪，503——§3.6；离线或未获准公网部署拒绝启用验证，不静默降级为 off）、`PUBLISH_STATE_CONFLICT`（发布/退役的预期状态 CAS 转换失败，409；复用于 catalog/expert/plan 及价格/登录/邮件发布——§3.6）。非法并发配置（`max_concurrent_runs` 为 0/负数）复用 `GATEWAY_PARAM_REJECTED` 不另立码。
 
 ## 7.9 验收判据（对应 REQ-ACCOUNT）
 
@@ -2386,7 +2428,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | `email.from_display` | 发件人显示名 | UWork | 展示名 |
 
 - **存储载体（2026-11-20 阶段 3 Q-5 裁定登记）**：配置落 `system_email_config` 版本化行（DDL §2.7.1；version 递增即最新有效行的演进表达），配置键与表列一一对应（provider_type/connection/credential_cipher/from_domain/from_display）；发送器运行时读配置行（dev 日志投递器保留为未配置时兜底），变更对后续邮件立即生效（在途重试按旧配置完成）。
-- **端点**：`PUT /api/v1/admin/email-config`（保存，二次确认+审计 US-PLT-01 口径）、`POST /api/v1/admin/email-config/test`（发送测试邮件，回显结果）。
+- **端点**：`PUT /api/v1/admin/email-config`（保存，二次确认+审计 US-PLT-01 口径）、`POST /api/v1/admin/email-config/test`（发送测试邮件，回显结果）、`GET /api/v1/admin/mail-config/summary`（**只读配置摘要，2026-11-20 底座整改 T01/T12 登记**：凭据仅返回「已配置」，永不回显；留空编辑不误清空既有凭据）。
+- **非开发装配边界（2026-11-20 底座整改 T01/T12 登记）**：生产装配不得强依赖开发投递器（dev 日志投递器仅 dev/test profile 装配）；非开发环境未配置邮件时显式失败（`EMAIL_SEND_FAILED`/配置未就绪），不静默降级、不冒充发送成功。
 - **统一管道**：验证码/邀请/重置/到期提醒/催缴/测试全部经本服务发送（US-CLI-57 通知事件登记表「邮件」列），不另建第二发送通道；配置变更对后续邮件立即生效（在途重试按旧配置完成）。
 - **失败口径**：投递失败显式 `EMAIL_SEND_FAILED`（用户侧可重试）+ 运营侧失败审计与异常告警；凭证永不出现在日志与导出。
 - **错误码增补（2026-11-10 同步轮）**：`EMAIL_SEND_FAILED`（邮件投递失败）。
@@ -2394,8 +2437,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 ## 7.14 设备身份与注册协议（2026-11-19 阶段 2 裁定 Q-6：完整协议本阶段落地；US-CLI-67 用户面仍 P2）
 
 - **密钥对**：客户端主进程在首次设备注册时生成 Ed25519 密钥对；私钥仅存 OS 钥匙串（§1.4 凭证红线），永不离开设备、不写数据根；`device.json`（§1.3）登记设备 ID 与公钥指纹。
-- **指纹**：`public_key_fingerprint = SHA-256(公钥 DER)` 十六进制；注册时连同公钥本体上送，云端校验指纹与公钥一致性后落 `business_device`（§2.7.1）。
-- **注册**：`POST /api/v1/devices`（登录态；body=名称/平台/公钥/指纹）→ 云端生成 short_id 返回 device_id；同账号多设备各自独立注册。
+- **指纹**：`public_key_fingerprint = SHA-256(公钥 DER)` 十六进制；注册时连同公钥本体上送，云端校验指纹与公钥一致性后落 `business_device`（§2.7.1）。**唯一性与幂等绑定（2026-11-20 底座整改 T01/T03 登记）**：唯一键 `(account_id, public_key_fingerprint)`（§2.7.1 `uq_device_account_key`）；每次建立登录会话仍调用云端幂等登记/绑定，不以本地映射存在跳过云端绑定；吊销记录不自动复活（同账号同指纹吊销后不得注册新建设备行）。
+- **注册**：`POST /api/v1/devices`（登录态；body=名称/平台/公钥/指纹）→ 云端生成 short_id 返回 device_id；同账号多设备各自独立注册。客户端侧设备密钥只初始化一次：仅以「明确不存在」为初始化条件，网络/读取失败不生成新私钥；并发登记收敛为一组密钥，云端成功后本地写失败可安全重试。
 - **吊销与生命周期**：网关令牌吊销（§6.9）即失效该设备调用面；设备查看/下线用户面属 US-CLI-67（P2），云端本阶段提供内部吊销接口位、不做用户界面。
 - **调用关联**：网关四关联校验（架构 §4）取 device_id＋网关令牌；指纹用于注册时防伪造与后续安全轮升级位，不做逐调用验签（性能边界，如实披露）。
 

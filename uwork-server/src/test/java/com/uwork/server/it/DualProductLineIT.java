@@ -135,7 +135,8 @@ class DualProductLineIT extends ItBase {
 
     @Test
     void noAutomaticMigrationScheduledTasks() {
-        // 唯一任务面＝ReconcileJob（P-13：T15 补装每日/每小时调度）；出现其他 @Scheduled 即违规
+        // 唯一任务面＝ReconcileJob（P-13＋T09 白名单：登记的合法调度＝dailyIdentity 每日 02:30 UTC、
+        // hourlyUsage 每小时 :10、scheduledRecovery 固定延迟恢复扫描；出现其他 @Scheduled 即违规）
         Set<String> offenders = new TreeSet<>();
         for (String name : context.getBeanDefinitionNames()) {
             Class<?> type;

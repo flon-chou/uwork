@@ -50,6 +50,7 @@ class MeteringIT extends ItBase {
 
     @BeforeEach
     void setup() throws Exception {
+        jdbc.update("DELETE FROM system_reconcile_run");
         jdbc.update("DELETE FROM system_auth_config");
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_settle_batch");

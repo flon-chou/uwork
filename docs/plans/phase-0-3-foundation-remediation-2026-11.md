@@ -444,7 +444,7 @@ mvn -f uwork-server/pom.xml -q test -Dtest='GatewayRecoveryIT,MeteringIT,Failove
 
 ### T09：一致性对账、结果持久化与准确关联
 
-**修改文件**：`uwork-server/src/main/java/com/uwork/server/billing/ReconcileJob.java`、`ReconcileQueryService.java`、`ReconcileAdminController.java`、`LedgerRepository.java`；新增 `uwork-server/src/main/java/com/uwork/server/billing/ReconcileRunRepository.java`。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/billing/ReconcileJob.java`、`ReconcileQueryService.java`、`ReconcileAdminController.java`、`LedgerRepository.java`；新增 `uwork-server/src/main/java/com/uwork/server/billing/ReconcileRunRepository.java`。（2026-11-21 实施注记：ReconcileAdminController 本轮无改动（既有 GET 形态直接复用新查询服务）；MeteringIT/DualProductLineIT 增清库与白名单注释小改）
 
 **测试文件**：`uwork-server/src/test/java/com/uwork/server/it/ReconcileAdminIT.java`、`MeteringIT.java`、`DualProductLineIT.java`。
 
@@ -458,11 +458,11 @@ mvn -f uwork-server/pom.xml -q test -Dtest='GatewayRecoveryIT,MeteringIT,Failove
 | 对账-4 | 同账号重叠两轮、组织轮和个人轮时间重叠 | 各轮只含自己的流水；组织轮不出现成员个人流水；不使用伪造 ref_type 夹具 |
 | 对账-5 | 重放恢复-6的unknown闭合与迟到证据，分别查询日/小时结果和轮次明细 | 四处对同一事实解释一致；平台承担与晚到成本不混入漏扣告警 |
 
-- [ ] 先用真实调用→记账产生样本，再核对详情；删掉与生产 ref_type 不同的造数方式。
-- [ ] 将两侧读取置于一致性边界，冻结前在主体锁内复验。
-- [ ] 实施专用结果记录、工作领取/租期与有界扫描；按真实查询补必要索引，不把全历史流水搬入 Java Map 后再聚合。
-- [ ] 将新增合法恢复调度纳入明确白名单；不能为让 DualProductLineIT 通过而放宽为任意任务。
-- [ ] 验证查询只读、结果持久、告警可追溯和恢复后旧轮不复活。
+- [x] 先用真实调用→记账产生样本，再核对详情；删掉与生产 ref_type 不同的造数方式。（2026-11-21：roundDetail 流水改真实关联键 ref_type='usage'＋ref_id IN（reply 的 request_id 集），删时间窗猜归属；ReconcileAdminIT#对账4 以真实 settleCall 链造样本（同账号重叠两轮各含自己流水、轮 A 明细不含轮 B）、roundDetail 测试种子改生产 ref 形制）
+- [x] 将两侧读取置于一致性边界，冻结前在主体锁内复验。（2026-11-21：hourlyUsage 差异主体先事务内 subjects.lock 再重读两侧复核，仍超阈才冻结一次＋告警；对账-1 红验＝外部主体行锁制造交错、两侧间完成结算 → 不误冻结（原实现无条件 UPDATE 冻结即误伤），真差异锁内复核后恰冻结一次）
+- [x] 实施专用结果记录、工作领取/租期与有界扫描；按真实查询补必要索引，不把全历史流水搬入 Java Map 后再聚合。（2026-11-21：新增 ReconcileRunRepository——system_reconcile_run 工作领取（INSERT IGNORE 恰一＋超期租期 CAS 抢占）、result_meta 只含元数据/计量汇总/差异引用、scan_cursor 落库；dailyIdentity 改 lot 级 SQL 聚合分页（LedgerRepository.lotLedgerSumsAfter/orphanLotIds）＋孤儿清单有界；三口径 GET 只读已保存结果（查询无写副作用断言）；同周期不重复告警（claim 幂等）实测；恢复-6 场景四处解释一致实测（对账-5））
+- [x] 将新增合法恢复调度纳入明确白名单；不能为让 DualProductLineIT 通过而放宽为任意任务。（2026-11-21：DualProductLineIT 任务面守护注释明确列三名合法调度（dailyIdentity/hourlyUsage/scheduledRecovery，均在 ReconcileJob 内），守护逻辑不放宽；ReconcileAdminIT 调度面断言 2→3（T08 恢复调度登记在案））
+- [x] 验证查询只读、结果持久、告警可追溯和恢复后旧轮不复活。（2026-11-21：GET 只读（重复查询不新增运行/告警行）＋结果持久（system_reconcile_run 周期读取）＋告警可追溯（审计行恰一）＋frozen 恢复旧停止轮不复活（既有用例保持绿）；ReconcileAdminIT 9＋MeteringIT 7＋DualProductLineIT 3 全绿）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='ReconcileAdminIT,MeteringIT,DualProductLineIT' -Dgroups=it -Dsurefire.exclude.it=

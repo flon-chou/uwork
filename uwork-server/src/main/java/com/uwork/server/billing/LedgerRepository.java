@@ -1,6 +1,8 @@
 package com.uwork.server.billing;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -64,5 +66,30 @@ public class LedgerRepository {
                 refType,
                 refId);
         return sum == null ? BigDecimal.ZERO : sum;
+    }
+
+    /**
+     * lot 级流水聚合分页（T09 对账-1；每日恒等有界扫描）：SQL 聚合＋游标分页，
+     * 不把全历史流水搬入 Java Map 后再聚合。
+     */
+    public List<Map<String, Object>> lotLedgerSumsAfter(String cursorLotId, int limit) {
+        return jdbc.queryForList(
+                "SELECT e.lot_id, SUM(e.delta) AS ledger_sum, l.remaining"
+                        + " FROM business_credit_ledger_entry e"
+                        + " JOIN business_credit_lot l ON l.id = e.lot_id"
+                        + " WHERE e.lot_id > ? GROUP BY e.lot_id, l.remaining"
+                        + " ORDER BY e.lot_id LIMIT ?",
+                cursorLotId,
+                limit);
+    }
+
+    /** 流水引用未知批次（孤儿）清单（有界）。 */
+    public List<String> orphanLotIds(int limit) {
+        return jdbc.queryForList(
+                "SELECT e.lot_id FROM business_credit_ledger_entry e"
+                        + " LEFT JOIN business_credit_lot l ON l.id = e.lot_id"
+                        + " WHERE l.id IS NULL GROUP BY e.lot_id LIMIT ?",
+                String.class,
+                limit);
     }
 }

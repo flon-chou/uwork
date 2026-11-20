@@ -16,9 +16,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AuditService {
 
-    /** 端侧批次事件（链已校验；§2.6.1 端侧上送关联段）。 */
+    /** 端侧批次事件（链已校验；T04：chainIndex 为跨批续接的绝对链位置）。 */
     public record DeviceEventEntry(
-            String action, Instant occurredAt, String entryHash, String prevHash, String metadataJson) {}
+            String actorId, String action, Instant occurredAt, String entryHash,
+            String prevHash, long chainIndex, String metadataJson) {}
 
     private final JdbcTemplate jdbc;
 
@@ -118,12 +119,108 @@ public class AuditService {
                             + " 'success', ?, ?, ?, ?, ?, ?)",
                     ShortId.next(),
                     Timestamp.from(e.occurredAt()),
-                    accountId,
+                    e.actorId(),
                     e.action(),
                     deviceId,
                     deviceId,
                     batchId,
-                    i,
+                    e.chainIndex(),
+                    e.entryHash(),
+                    e.prevHash(),
+                    e.metadataJson());
+        }
+    }
+
+    /** 端侧批次上送结果（T04：幂等重传确认）。 */
+    public record IngestResult(String batchId, int accepted, boolean duplicate) {}
+
+    /**
+     * 设备行锁下的跨批续接＋整批写入（T04/F12；§2.6.1 链协议段）：
+     * 续接位置＝该设备当前最大 chain_index＋1（无记录→1/创世）；完全相同的重传
+     * （同链位置同摘要）只确认不追加；不同摘要占同链位置 → 整批拒绝。
+     */
+    @Transactional
+    public IngestResult ingestDeviceBatch(
+            String accountId, String deviceId, List<tools.jackson.databind.JsonNode> events,
+            AuditChainValidator chainValidator) {
+        // 设备行锁（SELECT ... FOR UPDATE）：双实例并发上送串行化
+        jdbc.queryForMap(
+                "SELECT id FROM business_device WHERE id = ? FOR UPDATE", deviceId);
+        Long maxIndex = jdbc.queryForObject(
+                "SELECT MAX(chain_index) FROM system_audit_event WHERE source_device = ?",
+                Long.class,
+                deviceId);
+        String lastHash = null;
+        if (maxIndex != null) {
+            lastHash = jdbc.queryForObject(
+                    "SELECT entry_hash FROM system_audit_event"
+                            + " WHERE source_device = ? AND chain_index = ?",
+                    String.class,
+                    deviceId,
+                    maxIndex);
+        }
+        long startIndex = maxIndex == null ? 1 : maxIndex + 1;
+        String startPrev = lastHash == null ? AuditChainValidator.GENESIS_HASH : lastHash;
+        // 幂等重传：批内首条链位置已存在且摘要一致 → 整批视为重传（不追加）
+        if (maxIndex != null && !events.isEmpty()) {
+            Long firstIndex = events.get(0).path("chain_index").isNumber()
+                    ? events.get(0).path("chain_index").asLong()
+                    : null;
+            String firstHash = events.get(0).path("entry_hash").isTextual()
+                    ? events.get(0).path("entry_hash").asString()
+                    : null;
+            if (firstIndex != null && firstIndex <= maxIndex) {
+                String existingHash = jdbc.queryForObject(
+                        "SELECT entry_hash FROM system_audit_event"
+                                + " WHERE source_device = ? AND chain_index = ?",
+                        String.class,
+                        deviceId,
+                        firstIndex);
+                if (firstHash != null && firstHash.equals(existingHash)) {
+                    return new IngestResult(ShortId.next(), 0, true);
+                }
+                throw new com.uwork.server.api.ApiException(
+                        com.uwork.server.api.ApiError.AUDIT_CHAIN_BROKEN,
+                        org.springframework.http.HttpStatus.CONFLICT,
+                        "链位置已被不同摘要占用（整批拒绝）");
+            }
+        }
+        List<AuditChainValidator.ValidatedEntry> validated =
+                chainValidator.validateBatch(events, startIndex, startPrev);
+        String batchId = ShortId.next();
+        List<DeviceEventEntry> entries = new java.util.ArrayList<>();
+        for (AuditChainValidator.ValidatedEntry v : validated) {
+            entries.add(
+                    new DeviceEventEntry(
+                            accountId,
+                            v.action(),
+                            java.time.Instant.parse(v.occurredAt()),
+                            v.entryHash(),
+                            v.prevHash(),
+                            v.chainIndex(),
+                            v.metadata().toString()));
+        }
+        appendDeviceEventsAt(deviceId, batchId, entries);
+        return new IngestResult(batchId, entries.size(), false);
+    }
+
+    /** 按 validated chain_index 写入（跨批续接；uq_audit_chain 兜底）。 */
+    private void appendDeviceEventsAt(String deviceId, String batchId, List<DeviceEventEntry> entries) {
+        for (int i = 0; i < entries.size(); i++) {
+            DeviceEventEntry e = entries.get(i);
+            jdbc.update(
+                    "INSERT INTO system_audit_event (id, occurred_at, actor_type, actor_id, action,"
+                            + " subject_type, subject_id, outcome, source_device, batch_id, chain_index,"
+                            + " entry_hash, prev_hash, metadata) VALUES (?, ?, 'account', ?, ?, 'device', ?,"
+                            + " 'success', ?, ?, ?, ?, ?, ?)",
+                    ShortId.next(),
+                    Timestamp.from(e.occurredAt()),
+                    e.actorId(),
+                    e.action(),
+                    deviceId,
+                    deviceId,
+                    batchId,
+                    e.chainIndex(),
                     e.entryHash(),
                     e.prevHash(),
                     e.metadataJson());

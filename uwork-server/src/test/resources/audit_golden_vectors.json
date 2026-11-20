@@ -1,0 +1,23 @@
+{
+ "algorithm": "SHA-256(hex_decode(prev_hash) || uint64_be(chain_index) || UTF8(payload_json))",
+ "vectors": [
+  {
+   "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+   "chain_index": 1,
+   "payload_json": "{\"action\":\"session.open\",\"occurred_at\":\"2026-11-21T00:00:00Z\",\"metadata\":{\"k\":\"v\"}}",
+   "expected_entry_hash": "87e2081c5bad20f4955c3fac95a69504c0ba7d2eaaad9cbb5ba047fe81c1937a"
+  },
+  {
+   "prev_hash": "87e2081c5bad20f4955c3fac95a69504c0ba7d2eaaad9cbb5ba047fe81c1937a",
+   "chain_index": 2,
+   "payload_json": "{\"action\":\"tool.invoked\",\"occurred_at\":\"2026-11-21T00:00:01Z\",\"metadata\":{\"tool\":\"grep\",\"probe\":\"中文与\\\"引号\\\"与换行\\n混合\"}}",
+   "expected_entry_hash": "f45674ddfff29464bfb5553d6cb4e229e025c345ebf064b9384d0351ba827535"
+  },
+  {
+   "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+   "chain_index": 18446744073709551615,
+   "payload_json": "{\"action\":\"session.close\",\"occurred_at\":\"2026-11-21T00:00:02Z\",\"metadata\":{\"uint64_max\":true}}",
+   "expected_entry_hash": "1f100c6a5a90eaea945e692dbf7a97af57ee147806ac2d9ad45b977b3993d997"
+  }
+ ]
+}

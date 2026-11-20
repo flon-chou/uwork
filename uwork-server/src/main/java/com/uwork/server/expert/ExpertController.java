@@ -96,8 +96,9 @@ public class ExpertController {
                     .build();
         }
         Map<String, Object> body = schemaView(expert, version);
-        // 人设正文仅经鉴权 detail 内存态下发（ADR-014）
+        // 人设正文与完整团队配置仅经鉴权 detail 内存态下发（ADR-014；T04 F11 同一资产边界）
         body.put("persona", version.persona());
+        body.put("team_config", teamFull(version.teamConfigJson()));
         return ResponseEntity.ok()
                 .header(HttpHeaders.ETAG, etag)
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
@@ -199,7 +200,7 @@ public class ExpertController {
         return view;
     }
 
-    /** schema 视图（§4.2 基本 schema 字段；无人设正文）。 */
+    /** schema 视图（§4.2 基本 schema 字段；无人设正文；团队配置仅成员/角色摘要——T04 F11）。 */
     private Map<String, Object> schemaView(ExpertRow expert, VersionRow version) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("expert_id", expert.expertId());
@@ -212,8 +213,31 @@ public class ExpertController {
         view.put("bindings", readTree(version.bindingsJson()));
         view.put("permissions", readTree(version.permissionsJson()));
         view.put("authorization_requirements", readTree(version.authorizationRequirementsJson()));
-        view.put("team_config", readTree(version.teamConfigJson()));
+        view.put("team_config", teamSummary(version.teamConfigJson()));
         return view;
+    }
+
+    /** 团队配置匿名摘要：仅成员/角色清单；委派规则等正文仅在鉴权 detail（§3.5 F11）。 */
+    private Map<String, Object> teamSummary(String teamConfigJson) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        JsonNode full = readTree(teamConfigJson);
+        if (!full.isObject()) {
+            return summary;
+        }
+        JsonNode members = full.path("members");
+        if (members.isArray()) {
+            summary.put("members", members);
+        }
+        JsonNode roles = full.path("roles");
+        if (roles.isArray()) {
+            summary.put("roles", roles);
+        }
+        return summary;
+    }
+
+    /** 团队配置完整视图（鉴权 detail 用）。 */
+    private JsonNode teamFull(String teamConfigJson) {
+        return readTree(teamConfigJson);
     }
 
     private JsonNode readTree(String json) {

@@ -9,6 +9,7 @@ import com.uwork.server.shared.ShortId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -16,9 +17,12 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
 /**
- * 端侧审计上送（POST /api/v1/audit/events；§2.6.1 Q-1 裁定登记）：登录态 Bearer＋设备一致校验
- * （批次设备须为该账号名下 active 设备；形制同 §7.14 设备注册），逐条验 entry_hash/prev_hash 链，
- * 断链批次整体拒绝 AUDIT_CHAIN_BROKEN 并写告警审计。端侧接线归阶段 5。
+ * 端侧审计上送（POST /api/v1/audit/events；§2.6.1 Q-1 裁定登记＋T04 链协议）：
+ * 登录态 Bearer＋设备一致校验（批次设备须为该账号名下 active 设备），批次格式
+ * chain_index/prev_hash/entry_hash/payload_json；在设备行锁下校验跨批续接并
+ * 整批写入（uq_audit_chain 数据库兜底链位置唯一）。完全相同的重传只确认不追加；
+ * 不同摘要占同链位置或断链 → 整批拒绝并写告警审计；载荷白名单失败整批拒绝
+ * AUDIT_PAYLOAD_INVALID 且零正文落库（错误响应不回显非法正文）。端侧接线归阶段 5。
  */
 @RestController
 public class AuditIngestionController {
@@ -59,7 +63,14 @@ public class AuditIngestionController {
         List<JsonNode> events = new ArrayList<>();
         body.path("events").forEach(events::add);
         try {
-            chainValidator.validate(events);
+            // 设备行锁下：续接位置查询→链校验→整批写入（同事务；双实例竞争串行化）
+            AuditService.IngestResult result =
+                    audit.ingestDeviceBatch(principal.accountId(), deviceId, events, chainValidator);
+            if (result.duplicate()) {
+                // 完全相同的重传：只确认，不追加
+                return Map.of("accepted", 0, "batch_id", result.batchId(), "duplicate", true);
+            }
+            return Map.of("accepted", result.accepted(), "batch_id", result.batchId());
         } catch (ApiException e) {
             if (ApiError.AUDIT_CHAIN_BROKEN.equals(e.code())) {
                 audit.appendDenied(
@@ -68,20 +79,9 @@ public class AuditIngestionController {
             }
             throw e;
         }
-        String batchId = ShortId.next();
-        List<AuditService.DeviceEventEntry> entries = new ArrayList<>();
-        for (JsonNode event : events) {
-            entries.add(
-                    new AuditService.DeviceEventEntry(
-                            event.path("action").asString(),
-                            java.time.Instant.parse(event.path("occurred_at").asString()),
-                            event.path("entry_hash").asString(),
-                            event.path("prev_hash").isTextual()
-                                    ? event.path("prev_hash").asString()
-                                    : null,
-                            event.path("metadata").toString()));
-        }
-        audit.appendDeviceEvents(principal.accountId(), deviceId, batchId, entries);
-        return Map.of("accepted", entries.size(), "batch_id", batchId);
+    }
+
+    static ApiException conflict(String reason) {
+        return new ApiException(ApiError.AUDIT_CHAIN_BROKEN, HttpStatus.CONFLICT, reason);
     }
 }

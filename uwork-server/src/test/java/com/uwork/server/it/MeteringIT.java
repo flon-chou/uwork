@@ -97,6 +97,42 @@ class MeteringIT extends ItBase {
     }
 
     /** HAZARD-22 主断言：每计费调用必有 usage 行与 consume 流水（断链必红）。 */
+    // T04 隐私-1（F09）：content 与 usage 同帧、正文带唯一标记——标记不得落任何计量域
+    @Test
+    void usagePayloadCarriesNoResponseBodyContent() throws Exception {
+        String marker = "PRIVACY-MARKER-u8x7q2";
+        upstream.setJsonBody("{\"id\":\"c9\",\"choices\":[{\"message\":{\"role\":\"assistant\","
+                + "\"content\":\"回复正文含标记 " + marker + "\"},\"finish_reason\":\"stop\"}],"
+                + "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":50}}");
+        call("req-mt-p1");
+
+        String finalUsage = jdbc.queryForObject(
+                "SELECT final_usage_json FROM business_gateway_call_record"
+                        + " WHERE request_id = 'req-mt-p1'",
+                String.class);
+        assertThat(finalUsage).isNotNull();
+        assertThat(finalUsage).doesNotContain(marker);
+        // usage_record 与审计均无标记（计量域零正文）
+        Integer usageRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_usage_record WHERE request_id = 'req-mt-p1'",
+                Integer.class);
+        assertThat(usageRows).isEqualTo(1);
+        Integer auditHits = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE metadata LIKE ?",
+                Integer.class,
+                "%" + marker + "%");
+        assertThat(auditHits).isZero();
+        // 四维数值仍正确（measured 不受投影影响）
+        String precision = jdbc.queryForObject(
+                "SELECT `precision` FROM business_usage_record WHERE request_id = 'req-mt-p1'",
+                String.class);
+        assertThat(precision).isEqualTo("measured");
+        Long input = jdbc.queryForObject(
+                "SELECT input_tokens FROM business_gateway_call_record WHERE request_id = 'req-mt-p1'",
+                Long.class);
+        assertThat(input).isEqualTo(100);
+    }
+
     @Test
     void measured只入账一次_批次三额恒等() throws Exception {
         upstream.setJsonBody("{\"id\":\"c1\",\"choices\":[{\"message\":{\"role\":\"assistant\","

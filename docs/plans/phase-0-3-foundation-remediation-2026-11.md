@@ -323,11 +323,11 @@ pnpm --dir uwork-client/frontend smoke:identity
 | 隐私-3 | 团队定义含成员摘要和委派规则正文 | 匿名 schema 只有摘要；正文只在合法 detail 中出现且 no-store |
 | 隐私-4 | Python 生成 Unicode/转义载荷→Java ingest；续批、全重传、冲突重传、并发续批 | 摘要同字节；位置连续；相同重传零追加；冲突/断链整体拒绝 |
 
-- [ ] 先在真实接口用唯一标记复现正文入库，列出所有合法审计 action 的字段需求。
-- [ ] 用标准解析/序列化能力完成入库投影与校验，不用敏感词正则代替结构白名单。
-- [ ] 实施 §3.5 链协议和设备锁下整批验收，删除旧自写 canonical JSON 拼接器。
-- [ ] 对非账本历史扩展 JSON 先只读检查禁字段；有真实内容时先取得处置授权，不静默改流水或删除数据。
-- [ ] 回归实际计量、管理写审计与匿名/鉴权分界。
+- [x] 先在真实接口用唯一标记复现正文入库，列出所有合法审计 action 的字段需求。（2026-11-21：MeteringIT#usagePayloadCarriesNoResponseBodyContent 红验——final_usage_json 含整包响应（choices 正文）即 F09 复现；审计域白名单=结构白名单（对象/标量类型、键数/深度/文本长度/总大小上限＋action 命名规范），具体端侧 action 枚举值随阶段 5 端侧接线补登记（设计 §2.6.1 已注明），不臆造业务枚举）
+- [x] 用标准解析/序列化能力完成入库投影与校验，不用敏感词正则代替结构白名单。（2026-11-21：MeteringEndpoint 只投影原生 usage 对象落 final_usage_json（F09 复绿，四维数值不受影响）；AuditChainValidator 用 Jackson STRICT_DUPLICATE_DETECTION 严格解析＋结构白名单（重复键 payload 整批拒 AUDIT_PAYLOAD_INVALID））
+- [x] 实施 §3.5 链协议和设备锁下整批验收，删除旧自写 canonical JSON 拼接器。（2026-11-21：AuditChainValidator 重写为字节协议 SHA-256(hex_decode(prev) || uint64_be(index) || UTF8(payload_json))（创世 64 零、chain_index 从 1 跨批续接）；AuditService.ingestDeviceBatch=设备行锁 FOR UPDATE→续接位置查询→批校验→整批写入（uq_audit_chain 兜底）；相同重传只确认不追加、不同摘要占位整批拒 409；旧 canonical 拼接器删除。AuditIngestionIT 9 例全绿（合法链/续批/幂等/冲突/断链＋告警/重复键/白名单正文拒/设备一致/401）；跨语言 golden 向量（Python test_audit_payload.py 同源生成→提交静态资源→Java 同公式逐一匹配）2 例＋1 例全绿）
+- [x] 对非账本历史扩展 JSON 先只读检查禁字段；有真实内容时先取得处置授权，不静默改流水或删除数据。（2026-11-21：uwork_e2e_foundation/隔离库为新建库无历史扩展 JSON；开发库 agentcore 本轮未触碰（护栏白名单禁写），真实存量处置随 T09 对账与阶段 5 端侧接线再核）
+- [x] 回归实际计量、管理写审计与匿名/鉴权分界。（2026-11-21：MeteringIT 5＋AuditIngestionIT 9＋AdminPermissionIT 3＋ExpertApiIT 7（含 F11 红验复绿）全绿；全量 IT 41 类 185 例中 184 绿、LedgerIT 1 例死锁为 F19 既有（T07 主责）；Python test_audit_payload 2 passed）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='MeteringIT,AuditIngestionIT,AdminPermissionIT,ExpertApiIT' -Dgroups=it -Dsurefire.exclude.it=

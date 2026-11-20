@@ -34,16 +34,23 @@ public class MeteringEndpoint {
                 retrySeq);
     }
 
-    /** 调用结束：写最终 usage（无则 unknown）并触发每调用记账（HAZARD-22 防线主链）。 */
+    /** 调用结束：写最终 usage（无则 unknown）并触发每调用记账（HAZARD-22 防线主链）。
+     * final_usage_json 只存原生 usage 对象——响应外壳/choices/工具参数不落计量域（T04 F09）。 */
     public void onCallFinished(String requestId, int retrySeq, String usageJson) {
         Long input = null;
         Long output = null;
         Long cacheRead = null;
         Long cacheWrite = null;
         String precision = "unknown";
+        String usageOnlyJson = null;
         if (usageJson != null) {
             try {
-                JsonNode usage = mapper.readTree(usageJson).path("usage");
+                JsonNode root = mapper.readTree(usageJson);
+                JsonNode usage = root.path("usage");
+                if (usage.isMissingNode() && root.has("prompt_tokens")) {
+                    // 上游语义直接是 usage 对象（无外壳）
+                    usage = root;
+                }
                 if (!usage.isMissingNode() && usage.has("prompt_tokens")) {
                     input = usage.path("prompt_tokens").asLong();
                     output = usage.path("completion_tokens").asLong();
@@ -55,6 +62,8 @@ public class MeteringEndpoint {
                     }
                     cacheWrite = cachedWrite.isNumber() ? cachedWrite.asLong() : null;
                     precision = "measured";
+                    // F09 数据最小化：持久化仅保留原生 usage 对象（无正文/外壳）
+                    usageOnlyJson = mapper.writeValueAsString(usage);
                 }
             } catch (Exception e) {
                 precision = "unknown";
@@ -70,7 +79,7 @@ public class MeteringEndpoint {
                 cacheRead,
                 cacheWrite,
                 precision,
-                usageJson,
+                usageOnlyJson,
                 requestId,
                 retrySeq);
         accounting.settleCall(requestId, retrySeq);

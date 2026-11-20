@@ -28,6 +28,7 @@ public class CapabilityAdminService {
     private static final Set<String> CAPABILITY_STATUSES = Set.of("draft", "published", "retired");
 
     private final CapabilityRepository capabilities;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
     private final ArtifactStore store;
     private final ArtifactScanner scanner;
     private final ArtifactSigner signer;
@@ -37,6 +38,7 @@ public class CapabilityAdminService {
 
     public CapabilityAdminService(
             CapabilityRepository capabilities,
+            org.springframework.transaction.support.TransactionTemplate tx,
             ArtifactStore store,
             ArtifactScanner scanner,
             ArtifactSigner signer,
@@ -44,6 +46,7 @@ public class CapabilityAdminService {
             ClockHolder clock,
             ObjectMapper mapper) {
         this.capabilities = capabilities;
+        this.tx = tx;
         this.store = store;
         this.scanner = scanner;
         this.signer = signer;
@@ -127,55 +130,79 @@ public class CapabilityAdminService {
         return row;
     }
 
-    /** 发布（draft/retired→published；已 published 拒 VERSION_EXISTS——同版本重复发布红验）。 */
+    /** 发布（T10 发布-2：合法前态 draft/retired→published；CAS 影响行数判定，冲突＝
+     * PUBLISH_STATE_CONFLICT；版本状态/父实体状态/成功审计同事务）。 */
     public VersionRow publish(String capabilityId, String version) {
         requireCapability(capabilityId);
         VersionRow row = requireVersion(capabilityId, version);
-        if ("published".equals(row.status())) {
-            throw new ApiException(
-                    ApiError.CAPABILITY_VERSION_EXISTS,
-                    HttpStatus.CONFLICT,
-                    "同版本重复发布被拒（HAZARD-05 版本不可变）：" + capabilityId + "@" + version);
-        }
-        capabilities.updateVersionStatus(capabilityId, version, "published");
-        // 能力整体随首个发布版本进入 published（下架 retired 保持，直至再发布）
-        capabilities.findCapability(capabilityId)
-                .filter(c -> "draft".equals(c.status()))
-                .ifPresent(c -> capabilities.updateCapabilityStatus(capabilityId, "published"));
-        audit.write(
-                "admin.capability.version.published",
-                "capability_version",
-                capabilityId + "@" + version,
-                Map.of("status", row.status()),
-                Map.of("status", "published", "archive_sha256", row.archiveSha256()));
-        return requireVersion(capabilityId, version);
+        return tx.execute(status -> {
+            int updated = capabilities.casVersionStatus(
+                    capabilityId, version, java.util.List.of("draft", "retired"), "published");
+            if (updated == 0) {
+                throw new ApiException(
+                        ApiError.PUBLISH_STATE_CONFLICT,
+                        HttpStatus.CONFLICT,
+                        "发布状态冲突（合法前态 draft/retired→published）：" + capabilityId + "@"
+                                + version + "，当前 " + row.status());
+            }
+            // 能力整体随首个发布版本进入 published（下架 retired 保持，直至再发布）
+            capabilities.findCapability(capabilityId)
+                    .filter(c -> "draft".equals(c.status()))
+                    .ifPresent(c -> capabilities.casCapabilityStatus(
+                            capabilityId, java.util.List.of("draft"), "published"));
+            audit.write(
+                    "admin.capability.version.published",
+                    "capability_version",
+                    capabilityId + "@" + version,
+                    Map.of("status", row.status()),
+                    Map.of("status", "published", "archive_sha256", row.archiveSha256()));
+            return requireVersion(capabilityId, version);
+        });
     }
 
-    /** 版本退役（published/draft→retired）。 */
+    /** 版本退役（T10：合法前态 published/draft→retired；CAS＋同事务审计）。 */
     public VersionRow retireVersion(String capabilityId, String version) {
         requireCapability(capabilityId);
         VersionRow row = requireVersion(capabilityId, version);
-        capabilities.updateVersionStatus(capabilityId, version, "retired");
-        audit.write(
-                "admin.capability.version.retired",
-                "capability_version",
-                capabilityId + "@" + version,
-                Map.of("status", row.status()),
-                Map.of("status", "retired"));
-        return requireVersion(capabilityId, version);
+        return tx.execute(status -> {
+            int updated = capabilities.casVersionStatus(
+                    capabilityId, version, java.util.List.of("published", "draft"), "retired");
+            if (updated == 0) {
+                throw new ApiException(
+                        ApiError.PUBLISH_STATE_CONFLICT,
+                        HttpStatus.CONFLICT,
+                        "退役状态冲突（retired 为终态）：" + capabilityId + "@" + version);
+            }
+            audit.write(
+                    "admin.capability.version.retired",
+                    "capability_version",
+                    capabilityId + "@" + version,
+                    Map.of("status", row.status()),
+                    Map.of("status", "retired"));
+            return requireVersion(capabilityId, version);
+        });
     }
 
-    /** 下架（capability.status→retired；版本行与制品文件不动，US-PLT-03）。 */
+    /** 下架（T10：CAS draft/published→retired；版本行与制品文件不动，US-PLT-03；同事务审计）。 */
     public CapabilityRow retireCapability(String capabilityId) {
         CapabilityRow row = requireCapability(capabilityId);
-        capabilities.updateCapabilityStatus(capabilityId, "retired");
-        audit.write(
-                "admin.capability.retired",
-                "capability",
-                capabilityId,
-                Map.of("status", row.status()),
-                Map.of("status", "retired", "note", "制品与版本行保留（审计需要）"));
-        return requireCapability(capabilityId);
+        return tx.execute(status -> {
+            int updated = capabilities.casCapabilityStatus(
+                    capabilityId, java.util.List.of("draft", "published"), "retired");
+            if (updated == 0) {
+                throw new ApiException(
+                        ApiError.PUBLISH_STATE_CONFLICT,
+                        HttpStatus.CONFLICT,
+                        "下架状态冲突（retired 为终态）：" + capabilityId);
+            }
+            audit.write(
+                    "admin.capability.retired",
+                    "capability",
+                    capabilityId,
+                    Map.of("status", row.status()),
+                    Map.of("status", "retired", "note", "制品与版本行保留（审计需要）"));
+            return requireCapability(capabilityId);
+        });
     }
 
     public CapabilityRow requireCapability(String capabilityId) {

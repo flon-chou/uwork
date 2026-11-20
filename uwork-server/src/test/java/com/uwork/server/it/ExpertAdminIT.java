@@ -46,6 +46,44 @@ class ExpertAdminIT extends ItBase {
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "expert-op@example.com");
     }
 
+    /** T10 发布-2：并发发布同草稿——唯一合法成功，冲突 PUBLISH_STATE_CONFLICT，不重复成功审计。 */
+    @Test
+    void concurrentPublishOnlyOneSucceeds() throws Exception {
+        String expertId = createExpert(); // createExpert 即建版本 1（draft）
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<Integer>> outcomes = new java.util.ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            outcomes.add(pool.submit(() -> {
+                start.await();
+                return mvc.perform(post("/api/v1/admin/experts/" + expertId
+                                        + "/versions/1/publish")
+                                .header("Authorization", ItAccounts.bearer(operatorToken)))
+                        .andReturn().getResponse().getStatus();
+            }));
+        }
+        start.countDown();
+        int ok = 0;
+        int conflict = 0;
+        for (var future : outcomes) {
+            int status = future.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            if (status == 200) {
+                ok++;
+            } else if (status == 409) {
+                conflict++;
+            }
+        }
+        pool.shutdownNow();
+        assertThat(ok).isEqualTo(1);
+        assertThat(conflict).isEqualTo(1);
+        Integer audits = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE action ="
+                        + " 'admin.expert.version.published'",
+                Integer.class);
+        assertThat(audits).isEqualTo(1);
+    }
+
     @Test
     void versionedPublishFlowWithAudit() throws Exception {
         String expertId = createExpert();
@@ -79,8 +117,9 @@ class ExpertAdminIT extends ItBase {
     void duplicateVersionPublishRejected() throws Exception {
         String expertId = createExpert();
         publish(expertId, 1).andExpect(status().isOk());
-        // 同 definition_version 重复发布 → 400（红验：uq_expert_version 版本不可变；§4.9 无版本级退役端点）
-        publish(expertId, 1).andExpect(status().isBadRequest());
+        // 同 definition_version 重复发布 → 409 PUBLISH_STATE_CONFLICT（T10 已登记冲突码；版本不可变不变）
+        publish(expertId, 1).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PUBLISH_STATE_CONFLICT"));
         // 新版本正常发布
         mvc.perform(put("/api/v1/admin/experts/" + expertId + "/definitions")
                         .header("Authorization", ItAccounts.bearer(operatorToken))

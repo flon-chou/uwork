@@ -29,13 +29,16 @@ public class ExpertAdminService {
     private static final Set<String> KINDS = Set.of("expert", "team");
 
     private final ExpertRepository experts;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
     private final AdminAuditWriter audit;
     private final ClockHolder clock;
     private final ObjectMapper mapper;
 
     public ExpertAdminService(
-            ExpertRepository experts, AdminAuditWriter audit, ClockHolder clock, ObjectMapper mapper) {
+            ExpertRepository experts, AdminAuditWriter audit, ClockHolder clock, ObjectMapper mapper,
+            org.springframework.transaction.support.TransactionTemplate tx) {
         this.experts = experts;
+        this.tx = tx;
         this.audit = audit;
         this.clock = clock;
         this.mapper = mapper;
@@ -102,38 +105,55 @@ public class ExpertAdminService {
     }
 
     /** 发布（draft/retired→published；已 published 拒——同 definition_version 不可重复发布，§4.9 未登记专属码，按 400 拒）。 */
+    /** 发布（T10 发布-2：合法前态 draft→published；CAS 影响行数判定，冲突＝PUBLISH_STATE_CONFLICT；
+     * 版本状态/父实体状态/成功审计同事务）。 */
     public Map<String, Object> publish(String expertId, int definitionVersion) {
         requireExpert(expertId);
         VersionRow row = requireVersion(expertId, definitionVersion);
-        if ("published".equals(row.status())) {
-            throw new IllegalArgumentException(
-                    "同 definition_version 重复发布被拒（uq_expert_version 版本不可变）："
-                            + expertId + "@" + definitionVersion);
-        }
-        experts.updateVersionStatus(expertId, definitionVersion, "published");
-        experts.findExpert(expertId)
-                .filter(e -> "draft".equals(e.status()))
-                .ifPresent(e -> experts.updateExpertStatus(expertId, "published"));
-        audit.write(
-                "admin.expert.version.published",
-                "expert_version",
-                expertId + "@" + definitionVersion,
-                Map.of("status", row.status()),
-                Map.of("status", "published", "definition_hash", row.definitionHash()));
-        return versionAdminView(experts.findVersion(expertId, definitionVersion).orElseThrow());
+        return tx.execute(status -> {
+            int updated = experts.casVersionStatus(
+                    expertId, definitionVersion, java.util.List.of("draft"), "published");
+            if (updated == 0) {
+                throw new ApiException(
+                        ApiError.PUBLISH_STATE_CONFLICT,
+                        HttpStatus.CONFLICT,
+                        "发布状态冲突（合法前态 draft→published；版本不可变）：" + expertId + "@"
+                                + definitionVersion + "，当前 " + row.status());
+            }
+            experts.findExpert(expertId)
+                    .filter(e -> "draft".equals(e.status()))
+                    .ifPresent(e -> experts.casExpertStatus(
+                            expertId, java.util.List.of("draft"), "published"));
+            audit.write(
+                    "admin.expert.version.published",
+                    "expert_version",
+                    expertId + "@" + definitionVersion,
+                    Map.of("status", row.status()),
+                    Map.of("status", "published", "definition_hash", row.definitionHash()));
+            return versionAdminView(experts.findVersion(expertId, definitionVersion).orElseThrow());
+        });
     }
 
-    /** 下架（retire）：列表不可见、已安装者无新更新（§4.4 表）。 */
+    /** 下架（T10：CAS draft/published→retired；列表不可见、已安装者无新更新；同事务审计）。 */
     public Map<String, Object> retire(String expertId) {
         ExpertRow row = requireExpert(expertId);
-        experts.updateExpertStatus(expertId, "retired");
-        audit.write(
-                "admin.expert.retired",
-                "expert",
-                expertId,
-                Map.of("status", row.status()),
-                Map.of("status", "retired"));
-        return detailAdminView(expertId);
+        return tx.execute(status -> {
+            int updated = experts.casExpertStatus(
+                    expertId, java.util.List.of("draft", "published"), "retired");
+            if (updated == 0) {
+                throw new ApiException(
+                        ApiError.PUBLISH_STATE_CONFLICT,
+                        HttpStatus.CONFLICT,
+                        "下架状态冲突（retired 为终态）：" + expertId);
+            }
+            audit.write(
+                    "admin.expert.retired",
+                    "expert",
+                    expertId,
+                    Map.of("status", row.status()),
+                    Map.of("status", "retired"));
+            return detailAdminView(expertId);
+        });
     }
 
     public Map<String, Object> list(String kind) {

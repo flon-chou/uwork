@@ -502,11 +502,11 @@ void invalidLimitLeavesNoVersion() throws Exception {
 }
 ```
 
-- [ ] 三域分别添加失败残留和并发状态转换红验，不仅测试串行重复发布。
-- [ ] 完整校验所有行后，事务写版本/权益/父状态/审计；错误返回不泄露 SQL 或敏感内容。
-- [ ] 对发布、退役、回滚列清合法前后态，并用条件更新影响行数判定成功。
-- [ ] 试用初始数值仍由版本行承载；明确部署启用步骤与真实首次注册验收，测试清理隔离自己处理。
-- [ ] 回归已售/已发布不可修改与存量权益不被新版本追溯改变。
+- [x] 三域分别添加失败残留和并发状态转换红验，不仅测试串行重复发布。（2026-11-21：PlanAdminIT——invalidLimitLeavesNoVersion（计划代表红验：无残留版本/限额/审计、同版本可重试）、duplicateOrUnknownLimitKeysRejected、concurrentPublishOnlyOneSucceeds（双线程恰一 200 一 409 PUBLISH_STATE_CONFLICT、审计恰一、发布/退役交错 retired 终态拒发布）、auditFailureRollsBackPublish（RENAME 审计表注入写入失败→版本/父实体全回滚→恢复后正常发布）；CapabilityAdminIT/ExpertAdminIT 并发发布红验同形；既有重复发布断言迁移到已登记冲突码 PUBLISH_STATE_CONFLICT）
+- [x] 完整校验所有行后，事务写版本/权益/父状态/审计；错误返回不泄露 SQL 或敏感内容。（2026-11-21：createVersion 先完整校验所有限额行（键登记/≤64 字符/非负/≤4 位小数/<10^12/去重）再单事务写版本＋限额＋审计；错误文案不含 SQL/敏感面；AuditService 异常沿事务回滚实测）
+- [x] 对发布、退役、回滚列清合法前后态，并用条件更新影响行数判定成功。（2026-11-21：合法前后态＝plan 版本 draft→published、draft/published→retired、retired 终态；capability draft/retired→published（再发布合法）、draft/published→retired；expert draft→published；全部 CAS 影响行数判定（三仓储 cas* 方法），0 行＝PUBLISH_STATE_CONFLICT 409；父实体状态随 CAS 流转同事务）
+- [x] 试用初始数值仍由版本行承载；明确部署启用步骤与真实首次注册验收，测试清理隔离自己处理。（2026-11-21：TrialGrantService 本就配置驱动（findPublishedTrialVersion，DECISION-29 不写死），TrialGrantIT 既有用例覆盖正式发布流程→真实注册→幂等键仅发一次，保持绿；发布-4 无需新代码）
+- [x] 回归已售/已发布不可修改与存量权益不被新版本追溯改变。（2026-11-21：PLAN_VERSION_IMMUTABLE/CAPABILITY_VERSION_EXISTS 既有红验保持绿；已发布版本原地修改拒绝、新版本不追溯存量（PublicPlansIT/PlanningPublic 流转回归绿））
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='PlanAdminIT,TrialGrantIT,PublicPlansIT,CapabilityAdminIT,ExpertAdminIT' -Dgroups=it -Dsurefire.exclude.it=

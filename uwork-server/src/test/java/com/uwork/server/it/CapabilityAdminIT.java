@@ -54,6 +54,48 @@ class CapabilityAdminIT extends ItBase {
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "catalog-op@example.com");
     }
 
+    /** T10 发布-2：并发发布同草稿——唯一合法成功，冲突 PUBLISH_STATE_CONFLICT，不重复成功审计。 */
+    @Test
+    void concurrentPublishOnlyOneSucceeds() throws Exception {
+        String capabilityId = createCapability("skill");
+        byte[] zip = zip(new String[]{"manifest.json",
+                "{\"kind\":\"skill\",\"name\":\"demo-skill\",\"version\":\"1.0.0\"}",
+                "SKILL.md", "# demo"});
+        upload(capabilityId, "1.0.0", zip).andExpect(status().isOk());
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<Integer>> outcomes = new java.util.ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            outcomes.add(pool.submit(() -> {
+                start.await();
+                return mvc.perform(post("/api/v1/admin/capabilities/" + capabilityId
+                                        + "/versions/1.0.0/publish")
+                                .header("Authorization", ItAccounts.bearer(operatorToken)))
+                        .andReturn().getResponse().getStatus();
+            }));
+        }
+        start.countDown();
+        int ok = 0;
+        int conflict = 0;
+        for (var future : outcomes) {
+            int status = future.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            if (status == 200) {
+                ok++;
+            } else if (status == 409) {
+                conflict++;
+            }
+        }
+        pool.shutdownNow();
+        assertThat(ok).isEqualTo(1);
+        assertThat(conflict).isEqualTo(1);
+        Integer audits = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE action ="
+                        + " 'admin.capability.version.published'",
+                Integer.class);
+        assertThat(audits).isEqualTo(1);
+    }
+
     @Test
     void journeyA_uploadParseScanDraftPublishVisibleAndDownloadable() throws Exception {
         String capabilityId = createCapability("skill");
@@ -144,10 +186,10 @@ class CapabilityAdminIT extends ItBase {
         upload(capabilityId, "1.0.0", zip)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_VERSION_EXISTS"));
-        // 同版本重复发布 → 409（HAZARD-05 红验）
+        // 同版本重复发布 → 409 PUBLISH_STATE_CONFLICT（T10 已登记冲突码；HAZARD-05 版本不可变不变）
         publish(capabilityId, "1.0.0")
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("CAPABILITY_VERSION_EXISTS"));
+                .andExpect(jsonPath("$.code").value("PUBLISH_STATE_CONFLICT"));
     }
 
     @Test

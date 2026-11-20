@@ -194,6 +194,39 @@ public class ExpertRepository {
                 expertId);
     }
 
+    /** 条件状态更新（T10 发布 CAS）。 */
+    public int casVersionStatus(String expertId, int definitionVersion, List<String> expected, String next) {
+        String inClause = expected.stream().map(e -> "?").collect(java.util.stream.Collectors.joining(","));
+        Object[] args = new Object[expected.size() + 4];
+        args[0] = next;
+        args[1] = next; // CASE WHEN ? = 'published' 复用
+        args[2] = expertId;
+        args[3] = definitionVersion;
+        for (int i = 0; i < expected.size(); i++) {
+            args[4 + i] = expected.get(i);
+        }
+        return jdbc.update(
+                "UPDATE business_expert_version SET status = ?, published_at = CASE WHEN ?"
+                        + " = 'published' THEN NOW(6) ELSE published_at END WHERE expert_id = ?"
+                        + " AND definition_version = ? AND status IN (" + inClause + ")",
+                args);
+    }
+
+    /** 专家级条件状态更新。 */
+    public int casExpertStatus(String expertId, List<String> expected, String next) {
+        String inClause = expected.stream().map(e -> "?").collect(java.util.stream.Collectors.joining(","));
+        Object[] args = new Object[expected.size() + 2];
+        args[0] = next;
+        args[1] = expertId;
+        for (int i = 0; i < expected.size(); i++) {
+            args[2 + i] = expected.get(i);
+        }
+        return jdbc.update(
+                "UPDATE business_expert SET status = ? WHERE expert_id = ? AND status IN ("
+                        + inClause + ")",
+                args);
+    }
+
     public int updateVersionStatus(String expertId, int definitionVersion, String status) {
         return jdbc.update(
                 "UPDATE business_expert_version SET status = ?,"

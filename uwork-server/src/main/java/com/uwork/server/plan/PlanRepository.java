@@ -136,6 +136,58 @@ public class PlanRepository {
                 .findFirst();
     }
 
+    /** 条件状态更新（T10 发布 CAS）：影响行数判定成功，0＝预期状态不满足（PUBLISH_STATE_CONFLICT）。 */
+    public int casVersionStatus(String planId, int version, String expected, String next) {
+        return jdbc.update(
+                "UPDATE business_plan_version SET status = ?, published_at = CASE WHEN ? = 'published'"
+                        + " THEN NOW(6) ELSE published_at END WHERE plan_id = ? AND version = ?"
+                        + " AND status = ?",
+                next,
+                next,
+                planId,
+                version,
+                expected);
+    }
+
+    /** 套餐级条件状态更新（父实体随版本发布流转）。 */
+    public int casPlanStatus(String planId, String expected, String next) {
+        return jdbc.update(
+                "UPDATE business_plan SET status = ? WHERE id = ? AND status = ?",
+                next,
+                planId,
+                expected);
+    }
+
+    /** 多合法前态版本条件更新（退役：draft/published→retired）。 */
+    public int casVersionStatusMulti(String planId, int version, List<String> expected, String next) {
+        String inClause = expected.stream().map(e -> "?").collect(java.util.stream.Collectors.joining(","));
+        Object[] args = new Object[expected.size() + 3];
+        args[0] = next;
+        args[1] = planId;
+        args[2] = version;
+        for (int i = 0; i < expected.size(); i++) {
+            args[3 + i] = expected.get(i);
+        }
+        return jdbc.update(
+                "UPDATE business_plan_version SET status = ? WHERE plan_id = ? AND version = ?"
+                        + " AND status IN (" + inClause + ")",
+                args);
+    }
+
+    /** 多合法前态套餐条件更新。 */
+    public int casPlanStatusMulti(String planId, List<String> expected, String next) {
+        String inClause = expected.stream().map(e -> "?").collect(java.util.stream.Collectors.joining(","));
+        Object[] args = new Object[expected.size() + 2];
+        args[0] = next;
+        args[1] = planId;
+        for (int i = 0; i < expected.size(); i++) {
+            args[2 + i] = expected.get(i);
+        }
+        return jdbc.update(
+                "UPDATE business_plan SET status = ? WHERE id = ? AND status IN (" + inClause + ")",
+                args);
+    }
+
     public int updateVersionStatus(String planId, int version, String status) {
         return jdbc.update(
                 "UPDATE business_plan_version SET status = ?,"

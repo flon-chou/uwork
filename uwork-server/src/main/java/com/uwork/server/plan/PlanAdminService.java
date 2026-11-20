@@ -28,12 +28,23 @@ public class PlanAdminService {
     private static final Set<String> AUDIENCES = Set.of("personal", "organization", "trial");
     private static final Set<String> CYCLES = Set.of("one_time", "monthly", "yearly");
 
+    /** 已登记消费者限额键（§5.3/§5.5.2-0 T06 消费面）与预留键（无消费者，不得展示为已生效）。 */
+    private static final Set<String> CONSUMED_LIMIT_KEYS = Set.of("max_concurrent_runs");
+    private static final Set<String> RESERVED_LIMIT_KEYS = Set.of("monthly_credit_limit");
+    private static final String MODEL_LIMIT_PREFIX = "allowed_model:";
+    private static final BigDecimal LIMIT_VALUE_MAX = new BigDecimal("999999999999");
+
     private final PlanRepository plans;
     private final AdminAuditWriter audit;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
 
-    public PlanAdminService(PlanRepository plans, AdminAuditWriter audit) {
+    public PlanAdminService(
+            PlanRepository plans,
+            AdminAuditWriter audit,
+            org.springframework.transaction.support.TransactionTemplate tx) {
         this.plans = plans;
         this.audit = audit;
+        this.tx = tx;
     }
 
     public Map<String, Object> create(String code, String audience) {
@@ -101,69 +112,109 @@ public class PlanAdminService {
                 body.path("seat_count").canConvertToInt() ? body.path("seat_count").asInt() : null,
                 "draft",
                 null);
-        plans.insertVersion(row);
+        // T10 发布-1：先完整校验所有限额行（键登记/长度/取值/重复），再单事务写版本＋限额＋审计——
+        // 任一行失败无残留版本/限额/成功审计，相同版本可正确重试
         List<LimitRow> limits = new ArrayList<>();
+        java.util.Set<String> seenKeys = new java.util.HashSet<>();
         JsonNode limitsNode = body.path("limits");
         if (limitsNode.isArray()) {
             for (JsonNode item : limitsNode) {
                 String key = item.path("limit_key").asString(null);
                 BigDecimal value = item.path("limit_value").asDecimal(null);
-                if (key == null || key.isBlank() || value == null) {
-                    throw new IllegalArgumentException("限额行须含 limit_key 与 limit_value");
+                if (key == null || key.isBlank()) {
+                    throw new IllegalArgumentException("限额行须含 limit_key");
+                }
+                if (key.length() > 64) {
+                    throw new IllegalArgumentException("limit_key 超长（≤64）：" + key);
+                }
+                boolean registered = CONSUMED_LIMIT_KEYS.contains(key)
+                        || RESERVED_LIMIT_KEYS.contains(key)
+                        || (key.startsWith(MODEL_LIMIT_PREFIX) && key.length() > MODEL_LIMIT_PREFIX.length());
+                if (!registered) {
+                    throw new IllegalArgumentException("限额键无已登记消费者：" + key);
+                }
+                if (value == null || value.signum() < 0 || value.compareTo(LIMIT_VALUE_MAX) > 0
+                        || value.scale() > 4) {
+                    throw new IllegalArgumentException("limit_value 非法（非负、≤4 位小数、<10^12）：" + value);
+                }
+                if (!seenKeys.add(key)) {
+                    throw new IllegalArgumentException("限额键重复：" + key);
                 }
                 limits.add(new LimitRow(ShortId.next(), row.id(), key, value));
             }
         }
-        if (!limits.isEmpty()) {
-            plans.insertLimits(row.id(), limits);
-        }
-        audit.write(
-                "admin.plan.version.created", "plan_version", planId + "@" + version, null,
-                Map.of("price", price, "credits_included", credits, "limit_rows", limits.size()));
+        tx.executeWithoutResult(status -> {
+            plans.insertVersion(row);
+            if (!limits.isEmpty()) {
+                plans.insertLimits(row.id(), limits);
+            }
+            audit.write(
+                    "admin.plan.version.created", "plan_version", planId + "@" + version, null,
+                    Map.of("price", price, "credits_included", credits, "limit_rows", limits.size()));
+        });
         return versionView(plan, plans.findVersion(planId, version).orElse(row));
     }
 
+    /** 发布（T10 发布-2：合法前态 draft→published；CAS 影响行数判定，冲突＝PUBLISH_STATE_CONFLICT；
+     * 版本状态/父实体状态/成功审计同事务，失败全回滚）。 */
     public Map<String, Object> publish(String planId, int version) {
         PlanRow plan = requirePlan(planId);
         PlanVersionRow row = requireVersion(planId, version);
-        if ("published".equals(row.status())) {
-            throw new ApiException(
-                    ApiError.PLAN_VERSION_IMMUTABLE,
-                    HttpStatus.CONFLICT,
-                    "版本已在发布，重复发布被拒：" + planId + "@" + version);
-        }
-        plans.updateVersionStatus(planId, version, "published");
-        if ("draft".equals(plan.status())) {
-            plans.updatePlanStatus(planId, "published");
-        }
-        audit.write(
-                "admin.plan.version.published", "plan_version", planId + "@" + version,
-                Map.of("status", row.status()), Map.of("status", "published"));
-        return versionView(plan, requireVersion(planId, version));
+        return tx.execute(status -> {
+            int updated = plans.casVersionStatus(planId, version, "draft", "published");
+            if (updated == 0) {
+                // 并发/重复/已退役：唯一合法成功转换，其余按已登记冲突码拒绝
+                throw new ApiException(
+                        ApiError.PUBLISH_STATE_CONFLICT,
+                        org.springframework.http.HttpStatus.CONFLICT,
+                        "发布状态冲突（合法前态 draft→published）：" + planId + "@" + version
+                                + "，当前 " + row.status());
+            }
+            if ("draft".equals(plan.status())) {
+                plans.casPlanStatus(planId, "draft", "published");
+            }
+            audit.write(
+                    "admin.plan.version.published", "plan_version", planId + "@" + version,
+                    Map.of("status", row.status()), Map.of("status", "published"));
+            return versionView(plan, requireVersion(planId, version));
+        });
     }
 
+    /** 退役（T10：合法前态 draft/published→retired；retired 终态不可再转；CAS＋同事务审计）。 */
     public Map<String, Object> retireVersion(String planId, int version) {
         PlanRow plan = requirePlan(planId);
         PlanVersionRow row = requireVersion(planId, version);
-        plans.updateVersionStatus(planId, version, "retired");
-        audit.write(
-                "admin.plan.version.retired", "plan_version", planId + "@" + version,
-                Map.of("status", row.status()), Map.of("status", "retired"));
-        return versionView(plan, requireVersion(planId, version));
+        return tx.execute(status -> {
+            int updated = plans.casVersionStatusMulti(planId, version,
+                    java.util.List.of("draft", "published"), "retired");
+            if (updated == 0) {
+                throw new ApiException(
+                        ApiError.PUBLISH_STATE_CONFLICT,
+                        org.springframework.http.HttpStatus.CONFLICT,
+                        "退役状态冲突（retired 为终态）：" + planId + "@" + version);
+            }
+            audit.write(
+                    "admin.plan.version.retired", "plan_version", planId + "@" + version,
+                    Map.of("status", row.status()), Map.of("status", "retired"));
+            return versionView(plan, requireVersion(planId, version));
+        });
     }
 
     /** 套餐下架（全部版本不可再见）。 */
     public Map<String, Object> retirePlan(String planId) {
         PlanRow row = requirePlan(planId);
-        plans.updatePlanStatus(planId, "retired");
-        for (PlanVersionRow version : plans.listVersions(planId)) {
-            if (!"retired".equals(version.status())) {
-                plans.updateVersionStatus(planId, version.version(), "retired");
+        tx.executeWithoutResult(status -> {
+            plans.casPlanStatusMulti(planId, java.util.List.of("draft", "published"), "retired");
+            for (PlanVersionRow version : plans.listVersions(planId)) {
+                if (!"retired".equals(version.status())) {
+                    plans.casVersionStatusMulti(planId, version.version(),
+                            java.util.List.of("draft", "published"), "retired");
+                }
             }
-        }
-        audit.write(
-                "admin.plan.retired", "plan", planId, Map.of("status", row.status()),
-                Map.of("status", "retired"));
+            audit.write(
+                    "admin.plan.retired", "plan", planId, Map.of("status", row.status()),
+                    Map.of("status", "retired"));
+        });
         return planView(requirePlan(planId));
     }
 
@@ -202,10 +253,17 @@ public class PlanAdminService {
         view.put("seat_count", version.seatCount());
         view.put("status", version.status());
         view.put("published_at", version.publishedAt() == null ? null : version.publishedAt().toInstant());
+        // T10：预留键（无已登记消费者）不得展示为已生效——effective=false
         view.put("limits", plans.listLimits(version.id()).stream()
-                .map(limit -> Map.of(
-                        "limit_key", (Object) limit.limitKey(),
-                        "limit_value", (Object) limit.limitValue()))
+                .map(limit -> {
+                    String key = limit.limitKey();
+                    boolean effective = CONSUMED_LIMIT_KEYS.contains(key)
+                            || key.startsWith(MODEL_LIMIT_PREFIX);
+                    return Map.of(
+                            "limit_key", (Object) key,
+                            "limit_value", (Object) limit.limitValue(),
+                            "effective", (Object) effective);
+                })
                 .toList());
         return view;
     }

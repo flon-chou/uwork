@@ -161,6 +161,39 @@ public class CapabilityRepository {
                 capabilityId);
     }
 
+    /** 条件状态更新（T10 发布 CAS；expected 为合法前态集合，IN 匹配）。 */
+    public int casVersionStatus(String capabilityId, String version, List<String> expected, String next) {
+        String inClause = expected.stream().map(e -> "?").collect(java.util.stream.Collectors.joining(","));
+        Object[] args = new Object[expected.size() + 4];
+        args[0] = next;
+        args[1] = next; // CASE WHEN ? = 'published' 复用
+        args[2] = capabilityId;
+        args[3] = version;
+        for (int i = 0; i < expected.size(); i++) {
+            args[4 + i] = expected.get(i);
+        }
+        return jdbc.update(
+                "UPDATE business_capability_version SET status = ?, published_at = CASE WHEN ?"
+                        + " = 'published' THEN NOW(6) ELSE published_at END WHERE capability_id = ?"
+                        + " AND version = ? AND status IN (" + inClause + ")",
+                args);
+    }
+
+    /** 能力级条件状态更新。 */
+    public int casCapabilityStatus(String capabilityId, List<String> expected, String next) {
+        String inClause = expected.stream().map(e -> "?").collect(java.util.stream.Collectors.joining(","));
+        Object[] args = new Object[expected.size() + 2];
+        args[0] = next;
+        args[1] = capabilityId;
+        for (int i = 0; i < expected.size(); i++) {
+            args[2 + i] = expected.get(i);
+        }
+        return jdbc.update(
+                "UPDATE business_capability SET status = ? WHERE capability_id = ? AND status IN ("
+                        + inClause + ")",
+                args);
+    }
+
     public int updateVersionStatus(String capabilityId, String version, String status) {
         return jdbc.update(
                 "UPDATE business_capability_version SET status = ?,"

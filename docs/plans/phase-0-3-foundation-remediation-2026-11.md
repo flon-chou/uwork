@@ -541,7 +541,7 @@ void retryDoesNotReuseTruncatedArchive(@TempDir Path directory) throws Exception
 - [ ] 先复现半文件复用；资源边界测试在受限子进程内执行，不能让整机 OOM。
 - [ ] 按块扫描并验证清单，不把整个解压条目积累到 byte[] 才检查。
 - [ ] 临时文件完整写入、核摘要、原子切换；已有目标损坏时安全修复或明确拒绝，不虚假成功。
-- [ ] 显式接线 `UWORK_ARTIFACT_SIGNING_KEY` 与加密主密钥；仅 dev/test 可有固定测试值。
+- [x] 显式接线 `UWORK_ARTIFACT_SIGNING_KEY` 与加密主密钥；仅 dev/test 可有固定测试值。（2026-11-20：dev 种子移入 application-dev.yml，env 注释名对齐松弛映射；prod 拒种子/空私钥由 ProdKeySeedGuard 拦截）
 - [ ] 用真实下载与签名核对结束验收，不能只断言数据库 sha256 字段非空。
 
 ```bash

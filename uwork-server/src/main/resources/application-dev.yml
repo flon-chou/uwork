@@ -6,7 +6,13 @@ spring:
     username: root
     password: 123456
 
-# dev 专用 JWT HMAC 密钥（生产经部署配置注入，不入库不落数据根）
+# dev 专用种子（仅 dev profile 生效；生产经 env 注入全新值，prod 拒用下述种子，见 ProdKeySeedGuard）
 uwork:
   security:
     hmac-secret: cCGekesQmya4Wjk0ljagyBW3C4NJWDlyFoDde/DjKqc=
+  # 渠道密钥信封主密钥：32 字节 AES base64；生产 env 名 UWORK_GATEWAY_MASTER_KEY
+  gateway:
+    master-key: cEctvwGLXtPnMQ2sJh3Nq1bF0yTaWzDeRkVmQ9HgLmQ=
+  # 制品签名 Ed25519 私钥：PKCS#8 DER base64；生产 env 名 UWORK_ARTIFACT_SIGNING_KEY（A 级留云端）
+  artifacts:
+    signing-key: MC4CAQAwBQYDK2VwBCIEIG1Wmts2AdFmVnknLqMQXy34EAZXyyrvTCT3inkSKl+4

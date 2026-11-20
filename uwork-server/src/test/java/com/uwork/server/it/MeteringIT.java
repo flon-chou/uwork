@@ -38,6 +38,7 @@ class MeteringIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired CallAccountService accounting;
     @Autowired ReconcileJob reconcile;
+    @Autowired com.uwork.server.gateway.MeteringEndpoint metering;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
     String operatorToken;
 
@@ -209,7 +210,7 @@ class MeteringIT extends ItBase {
     void 流断后按upstream_request_id恢复与unknown封存() throws Exception {
         // 恢复路径：streaming 滞留、有恢复取得的 usage（measured）→ 扫描后正常记账
         seedCallRecord("req-mt-3", "streaming", "up-123", 5000L, 1000L, "measured");
-        // 漏报路径：无 usage → interrupted，不扣用户
+        // 漏报路径：无 usage → 未知明确终结（accounted，不扣用户；T08 恢复收敛到 accounted）
         seedCallRecord("req-mt-4", "admitted", "up-456", null, null, "unknown");
         jdbc.update(
                 "UPDATE business_gateway_call_record SET created_at = '2020-01-01 00:00:00'"
@@ -220,10 +221,12 @@ class MeteringIT extends ItBase {
                 "SELECT COUNT(*) FROM business_usage_record WHERE request_id = 'req-mt-3'",
                 Integer.class);
         assertThat(usageRows).isEqualTo(1);
-        String status4 = jdbc.queryForObject(
-                "SELECT status FROM business_gateway_call_record WHERE request_id = 'req-mt-4'",
-                String.class);
-        assertThat(status4).isEqualTo("interrupted");
+        var terminal = jdbc.queryForMap(
+                "SELECT status, usage_precision, accounted_at FROM business_gateway_call_record"
+                        + " WHERE request_id = 'req-mt-4'");
+        assertThat(terminal.get("status")).isEqualTo("ended"); // 明确终结
+        assertThat(terminal.get("usage_precision")).isEqualTo("unknown");
+        assertThat(terminal.get("accounted_at")).isNotNull();
         Integer ledger4 = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_credit_ledger_entry WHERE ref_id = 'req-mt-4'",
                 Integer.class);
@@ -263,6 +266,137 @@ class MeteringIT extends ItBase {
     }
 
     private static int calSeq = 0;
+
+    /** T08 恢复-2：两线程并发扫描同一 ended 未记账调用——仅一笔结算、无双扣。 */
+    @Test
+    void 恢复2_两线程并发扫描ended未记账仅一笔结算() throws Exception {
+        seedCallRecord("req-mt-9", "ended", "up-999", 5000L, 1000L, "measured");
+        jdbc.update(
+                "UPDATE business_gateway_call_record SET created_at = '2020-01-01 00:00:00'"
+                        + " WHERE request_id = 'req-mt-9'");
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<Integer>> swept = new java.util.ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            swept.add(pool.submit(() -> {
+                start.await();
+                return accounting.sweepInterrupted(Instant.now());
+            }));
+        }
+        start.countDown();
+        assertThat(swept.get(0).get(30, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(1);
+        assertThat(swept.get(1).get(30, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(1);
+        pool.shutdownNow();
+        // 仅一笔结算：usage_record 恰一行、实扣恰一次
+        Integer usageRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_usage_record WHERE request_id = 'req-mt-9'", Integer.class);
+        assertThat(usageRows).isEqualTo(1);
+        Integer ledgerRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_credit_ledger_entry WHERE ref_id = 'req-mt-9'", Integer.class);
+        assertThat(ledgerRows).isEqualTo(1);
+        BigDecimal settled = jdbc.queryForObject(
+                "SELECT settled_credits FROM business_settle_batch WHERE reply_id = ?",
+                BigDecimal.class,
+                replyId);
+        // raw = 5000×1.7/1000 + 1000×5.1/1000 = 13.6（≥最低费）
+        assertThat(settled).isEqualByComparingTo("13.6");
+    }
+
+    /** T08 恢复-6：unknown 已处理→closed→迟到 measured 用量——原结算事实/用户金额不被覆盖，
+     * 只追加修订证据（usage_revision）与核实成本；并发追加以版本条件恰一成功。 */
+    @Test
+    void 恢复6_已记账unknown迟到measured只追加修订与成本不追扣() throws Exception {
+        // 逐尝试成本快照（T05）：供应商成本入冻结子集，迟到证据可核实补齐
+        String snapshot = "{\"models\":{\"model-a\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
+                + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
+                + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":\"2.0\","
+                + "\"min_charge_credits\":\"0.1\",\"bands\":[],"
+                + "\"provider_cost\":{\"price_id\":\"ppr0000000m\",\"currency\":\"USD\","
+                + "\"input_per_mtok\":0.27,\"output_per_mtok\":1.1,\"cache_read_per_mtok\":0.027,"
+                + "\"cache_write_per_mtok\":0.27}}}}";
+        String seq = String.format("%09d", ++calSeq);
+        jdbc.update(
+                "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
+                        + " auth_session_id, owner_type, owner_id, channel_id, model_id, upstream_model_id,"
+                        + " request_id, upstream_request_id, request_digest, retry_seq, status,"
+                        + " usage_precision, pricing_snapshot, is_billable)"
+                        + " VALUES (?, ?, ?, 'dev00000000m', 'ses00000000m', 'account', ?, 'chn00000000m',"
+                        + " 'model-a', 'model-a-upstream', 'req-mt-10', 'up-1000', ?, 0, 'ended',"
+                        + " 'unknown', ?, 1)",
+                "cal" + seq,
+                replyId,
+                accountId,
+                accountId,
+                "digest" + seq,
+                snapshot);
+        // unknown 明确终结（不扣用户）
+        accounting.settleCall("req-mt-10", 0);
+        BigDecimal settledBefore = jdbc.queryForObject(
+                "SELECT settled_credits FROM business_settle_batch WHERE reply_id = ?",
+                BigDecimal.class,
+                replyId);
+        assertThat(settledBefore).isEqualByComparingTo(BigDecimal.ZERO);
+        // 批次收口（closing→closed）
+        jdbc.update(
+                "UPDATE business_settle_batch SET status = 'closing', finished_reason = 'completed'"
+                        + " WHERE reply_id = ?",
+                replyId);
+        reconcile.recoverPending();
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM business_settle_batch WHERE reply_id = ?", String.class, replyId))
+                .isEqualTo("closed");
+        // 迟到 measured 用量：只追加修订证据与核实成本
+        boolean revised = metering.appendLateUsage("req-mt-10", 0,
+                "{\"usage\":{\"prompt_tokens\":5000,\"completion_tokens\":1000}}");
+        assertThat(revised).isTrue();
+        var record = jdbc.queryForMap(
+                "SELECT usage_revision, final_usage_json, upstream_cost, upstream_currency,"
+                        + " usage_precision, input_tokens"
+                        + " FROM business_gateway_call_record WHERE request_id = 'req-mt-10'");
+        assertThat(((Number) record.get("usage_revision")).intValue()).isEqualTo(1);
+        assertThat(String.valueOf(record.get("final_usage_json"))).contains("prompt_tokens");
+        // 核实成本：(5000×0.27 + 1000×1.1)/1e6 = 0.00245 USD（成本可补齐）
+        assertThat(new java.math.BigDecimal(String.valueOf(record.get("upstream_cost"))))
+                .isEqualByComparingTo("0.00245");
+        assertThat(record.get("upstream_currency")).isEqualTo("USD");
+        // 原结算事实不被覆盖、不追扣
+        assertThat(record.get("usage_precision")).isEqualTo("unknown");
+        assertThat(record.get("input_tokens")).isNull();
+        BigDecimal settledAfter = jdbc.queryForObject(
+                "SELECT settled_credits FROM business_settle_batch WHERE reply_id = ?",
+                BigDecimal.class,
+                replyId);
+        assertThat(settledAfter).isEqualByComparingTo(settledBefore);
+        Integer ledgerRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_credit_ledger_entry WHERE ref_id = 'req-mt-10'",
+                Integer.class);
+        assertThat(ledgerRows).isZero();
+        // 两实例/两线程并发追加：版本条件 CAS 恰一成功
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<Boolean>> outcomes = new java.util.ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            outcomes.add(pool.submit(() -> {
+                start.await();
+                return metering.appendLateUsage("req-mt-10", 0,
+                        "{\"usage\":{\"prompt_tokens\":5000,\"completion_tokens\":1000}}");
+            }));
+        }
+        start.countDown();
+        int successes = 0;
+        for (var future : outcomes) {
+            if (future.get(30, java.util.concurrent.TimeUnit.SECONDS)) {
+                successes++;
+            }
+        }
+        pool.shutdownNow();
+        assertThat(successes).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT usage_revision FROM business_gateway_call_record WHERE request_id = 'req-mt-10'",
+                Integer.class)).isEqualTo(2);
+    }
 
     private void seedCallRecord(
             String requestId, String status, String upstreamRequestId, Long input, Long output, String precision) {

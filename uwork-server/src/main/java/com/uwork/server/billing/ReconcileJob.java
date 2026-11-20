@@ -16,6 +16,9 @@ import org.springframework.stereotype.Service;
  * frozen＋version 递增＋审计；frozen 恢复最小面＝service 方法级（HTTP 化随阶段 3 ReconcileAdminController）。
  * 自动运行装配（P-13，T15 补装）：@EnableScheduling＋固定 cron（UTC）；IT 仍直调方法（MeteringIT 形制，
  * 不依赖调度触发免竞态），装配以调度注册存在性断言（ReconcileAdminIT）。
+ * T08 恢复装配：recoverPending 扫描全部 accounted_at IS NULL 的待处理调用（含 ended）、超期 open 轮
+ * 与收尾中的 closing 批次；启动即触发（UworkServerApplication）＋固定周期调度（间隔为技术参数，
+ * 沿用已登记请求超时判定在途，不新增业务配置面）。
  */
 @Service
 public class ReconcileJob {
@@ -23,11 +26,45 @@ public class ReconcileJob {
     private final JdbcTemplate jdbc;
     private final BillingSubjectRepository subjects;
     private final AuditService audit;
+    private final CallAccountService accounting;
+    private final RoundService rounds;
+    /** 在途判定阈值（秒）：admitted/streaming/ended 且 created_at 早于 now−阈值 视为进程已死；
+     * 默认沿用已登记请求超时（120s）；技术参数，恢复测试子进程注入 0 加速。 */
+    private final java.time.Duration staleThreshold;
 
-    public ReconcileJob(JdbcTemplate jdbc, BillingSubjectRepository subjects, AuditService audit) {
+    public ReconcileJob(
+            JdbcTemplate jdbc,
+            BillingSubjectRepository subjects,
+            AuditService audit,
+            CallAccountService accounting,
+            RoundService rounds,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${uwork.recovery.stale-seconds:120}") long staleSeconds) {
         this.jdbc = jdbc;
         this.subjects = subjects;
         this.audit = audit;
+        this.accounting = accounting;
+        this.rounds = rounds;
+        this.staleThreshold = java.time.Duration.ofSeconds(staleSeconds);
+    }
+
+    /**
+     * 恢复扫描（T08）：全部 accounted_at IS NULL 的待处理调用按幂等收尾、超期 open 轮 interrupted
+     * 封账、closing 批次在途收尾后写最终 closed。staleBefore 之前的 admitted/streaming 视为进程已死
+     * 的发送不确定（只收尾不重发上游）。返回处理条数（观察用）。
+     */
+    public int recoverPending() {
+        int recovered = rounds.sweepExpired();
+        recovered += accounting.sweepInterrupted(java.time.Instant.now().minus(staleThreshold));
+        recovered += rounds.finalizeClosingBatches();
+        return recovered;
+    }
+
+    /** 恢复调度（默认 60s；GatewayRecoveryIT 以 200ms 独占进程加速恢复，非业务配置面）。 */
+    @org.springframework.scheduling.annotation.Scheduled(
+            fixedDelayString = "${uwork.recovery.interval-ms:60000}", initialDelayString = "0")
+    public void scheduledRecovery() {
+        recoverPending();
     }
 
     /** 每日恒等：返回违规清单（空＝通过）。两侧独立：流水侧 Σdelta vs 批次剩余侧。调度＝每日 02:30 UTC。 */

@@ -28,6 +28,7 @@ class GuardIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired GuardService guard;
     @Autowired com.uwork.server.billing.CallAccountService accounting;
+    @Autowired com.uwork.server.billing.ReconcileJob recovery;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
 
     private String accessToken;
@@ -185,7 +186,8 @@ class GuardIT extends ItBase {
     @Test
     void 三设备同时申请顶层轮最多两轮准入() throws Exception {
         seedAccountPlanLimit("max_concurrent_runs", "2");
-        closeRound("reply-g1"); // setup 轮封账释放，使三设备新轮恰占两个名额
+        closeRound("reply-g1"); // setup 轮结束→closing；收尾为 closed 后名额才释放（T08）
+        recovery.recoverPending();
         String token2 = com.uwork.server.it.ItAccounts.loginEmail(mvc, "guard-user@example.com");
         String token3 = com.uwork.server.it.ItAccounts.loginEmail(mvc, "guard-user@example.com");
         registerDevice(token2, "guard-dev-2");

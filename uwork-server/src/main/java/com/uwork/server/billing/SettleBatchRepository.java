@@ -103,6 +103,36 @@ public class SettleBatchRepository {
                 replyId);
     }
 
+    /** 结束请求只进入 closing（T08 恢复-3）：拒绝新调用、在途收尾中，不二次扣减、不释放名额。 */
+    public int beginClosing(String replyId, String finishedReason, Instant at) {
+        return jdbc.update(
+                "UPDATE business_settle_batch SET status = 'closing', finished_reason = ?,"
+                        + " last_activity_at = ? WHERE reply_id = ? AND status = 'open'",
+                finishedReason,
+                Timestamp.from(at),
+                replyId);
+    }
+
+    /** closing 收尾终结（条件更新：仍 closing 才写 closed＋digest＋settled_at，幂等只写一次）。 */
+    public int finalizeClose(String replyId, String usageDigest, Instant settledAt) {
+        return jdbc.update(
+                "UPDATE business_settle_batch SET status = 'closed', usage_digest = ?,"
+                        + " settled_at = ?, last_activity_at = ? WHERE reply_id = ? AND status = 'closing'",
+                usageDigest,
+                Timestamp.from(settledAt),
+                Timestamp.from(settledAt),
+                replyId);
+    }
+
+    /** closing 批次候选（恢复扫描收尾用）。 */
+    public List<String> closingReplyIds(int limit) {
+        return jdbc.queryForList(
+                "SELECT reply_id FROM business_settle_batch WHERE status = 'closing'"
+                        + " ORDER BY opened_at LIMIT ?",
+                String.class,
+                limit);
+    }
+
     public int markStopped(String replyId, String stopReason, Instant at) {
         return jdbc.update(
                 "UPDATE business_settle_batch SET stop_reason = ?, last_activity_at = ?"
@@ -130,14 +160,14 @@ public class SettleBatchRepository {
     }
 
     /**
-     * 顶层执行占用数（§5.5.2-0；T06 守卫-3）：open、未停止且租期未过的轮＝占用一个
-     * max_concurrent_runs 名额；停止位/封账/租期过期即释放（过期轮由恢复任务收敛行状态，
-     * 名额不被无限 lease 拖住）。调用方须持主体行锁（预检事务内）。
+     * 顶层执行占用数（§5.5.2-0；T06 守卫-3；T08 恢复-3）：open/closing、未停止且租期未过的轮
+     * ＝占用一个 max_concurrent_runs 名额（closing 不得提前释放）；停止位/封账/租期过期即释放
+     * （过期轮由恢复任务收敛行状态，名额不被无限 lease 拖住）。调用方须持主体行锁（预检事务内）。
      */
     public int countOccupied(String ownerType, String ownerId, Instant now) {
         Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_settle_batch"
-                        + " WHERE owner_type = ? AND owner_id = ? AND status = 'open'"
+                        + " WHERE owner_type = ? AND owner_id = ? AND status IN ('open', 'closing')"
                         + " AND stop_reason IS NULL AND expires_at >= ?",
                 Integer.class,
                 ownerType,

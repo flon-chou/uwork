@@ -175,14 +175,57 @@ public class CallAccountService {
                 Timestamp.from(clock.now()),
                 row.replyId());
 
-        // accounted_at＋清除 observed（同事务防双减）
+        // accounted_at＋清除 observed（同事务防双减）＋每尝试上游成本（T08：按 T05 冻结的
+        // 供应商成本快照计算实际成本/币种，与用户售价积分尾差分列；未知成本保持 NULL 不写零）
+        Object[] cost = upstreamCostOf(record);
         jdbc.update(
                 "UPDATE business_gateway_call_record SET accounted_at = NOW(6), observed_credits = 0,"
                         + " finished_at = NOW(6), status = CASE WHEN status = 'failed' THEN status"
-                        + " ELSE 'ended' END WHERE request_id = ? AND retry_seq = ?",
+                        + " ELSE 'ended' END, upstream_cost = ?, upstream_currency = ?"
+                        + " WHERE request_id = ? AND retry_seq = ? AND accounted_at IS NULL",
+                cost[0],
+                cost[1],
                 requestId,
                 retrySeq);
         return new SettleResult(raw, increment, userCharge, platformCovered, false, unknown);
+    }
+
+    /** 逐尝试上游成本（按调用冻结快照的 provider_cost×四维用量，原币；未知保持 NULL）。 */
+    private Object[] upstreamCostOf(Map<String, Object> record) {
+        try {
+            String snapshot = (String) record.get("pricing_snapshot");
+            JsonNode models = mapper.readTree(snapshot).path("models");
+            JsonNode costNode = null;
+            for (String key : models.propertyNames()) {
+                costNode = models.path(key).path("provider_cost"); // 子集恰一模型
+                break;
+            }
+            Long input = longOf(record.get("input_tokens"));
+            Long output = longOf(record.get("output_tokens"));
+            if (costNode == null || costNode.isMissingNode() || input == null || output == null) {
+                return new Object[] {null, null}; // 未知成本保持 NULL，不写零冒充实测
+            }
+            BigDecimal amount = new BigDecimal(input)
+                    .multiply(new BigDecimal(costNode.path("input_per_mtok").asString("0")))
+                    .add(new BigDecimal(output)
+                            .multiply(new BigDecimal(costNode.path("output_per_mtok").asString("0"))))
+                    .add(new BigDecimal(longOrZero(record.get("cache_read_tokens")))
+                            .multiply(new BigDecimal(costNode.path("cache_read_per_mtok").asString("0"))))
+                    .add(new BigDecimal(longOrZero(record.get("cache_write_tokens")))
+                            .multiply(new BigDecimal(costNode.path("cache_write_per_mtok").asString("0"))))
+                    .divide(new BigDecimal("1000000"), 12, java.math.RoundingMode.HALF_UP)
+                    .stripTrailingZeros();
+            String currency = costNode.path("currency").isTextual()
+                    ? costNode.path("currency").asString() : null;
+            return new Object[] {amount, currency};
+        } catch (Exception e) {
+            return new Object[] {null, null};
+        }
+    }
+
+    private static long longOrZero(Object value) {
+        Long v = longOf(value);
+        return v == null ? 0 : v;
     }
 
     /** 调用时刻命中的四维单价（批次快照基价＋分时带，rate_version 对齐）。 */
@@ -234,38 +277,21 @@ public class CallAccountService {
         return increment;
     }
 
-    /** 流断恢复扫描（§5.5.2-7：按 upstream_request_id 留查；漏报终态标 unknown 不扣用户）。 */
+    /** 流断恢复扫描（§5.5.2-7；T08：覆盖全部 accounted_at IS NULL 的待处理状态含 ended；
+     * 全部汇入 settleCall 同一持久化收尾——measured 按实记账，unknown 明确终结不扣用户；
+     * 幂等由 accounted_at 保证，不重发上游）。 */
     public int sweepInterrupted(Instant staleBefore) {
         List<Map<String, Object>> stale = jdbc.queryForList(
                 "SELECT request_id, retry_seq, status FROM business_gateway_call_record"
-                        + " WHERE accounted_at IS NULL AND status IN ('admitted', 'streaming')"
+                        + " WHERE accounted_at IS NULL AND status IN ('admitted', 'streaming', 'ended')"
                         + " AND created_at < ? LIMIT 100",
                 Timestamp.from(staleBefore));
         int swept = 0;
         for (Map<String, Object> record : stale) {
-            // 有 final_usage（恢复查询取得）按 measured 记账；否则标 unknown（不扣用户，§5.5.3）
-            if (finalUsagePresent(record)) {
-                settleCall((String) record.get("request_id"), ((Number) record.get("retry_seq")).intValue());
-            } else {
-                jdbc.update(
-                        "UPDATE business_gateway_call_record SET status = 'interrupted',"
-                                + " usage_precision = 'unknown', finished_at = NOW(6) WHERE request_id = ?"
-                                + " AND retry_seq = ? AND accounted_at IS NULL",
-                        record.get("request_id"),
-                        record.get("retry_seq"));
-            }
+            settleCall((String) record.get("request_id"), ((Number) record.get("retry_seq")).intValue());
             swept++;
         }
         return swept;
-    }
-
-    private boolean finalUsagePresent(Map<String, Object> record) {
-        Map<String, Object> fresh = jdbc.queryForMap(
-                "SELECT usage_precision, input_tokens FROM business_gateway_call_record"
-                        + " WHERE request_id = ? AND retry_seq = ?",
-                record.get("request_id"),
-                record.get("retry_seq"));
-        return "measured".equals(fresh.get("usage_precision"));
     }
 
     private DimensionPrices snapshotPrices(String pricingSnapshot) {

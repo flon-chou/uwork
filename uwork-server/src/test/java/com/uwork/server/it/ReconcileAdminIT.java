@@ -209,7 +209,7 @@ class ReconcileAdminIT extends ItBase {
 
     @Test
     void schedulingWiringRegistered() {
-        // P-13：每日/每小时 @Scheduled 注册在案（ReconcileJob 两方法带注解＋上下文启用调度）
+        // P-13＋T08：每日/每小时 @Scheduled＋恢复扫描调度注册在案（ReconcileJob 三方法带注解＋上下文启用调度）
         int scheduled = 0;
         for (java.lang.reflect.Method method :
                 com.uwork.server.billing.ReconcileJob.class.getDeclaredMethods()) {
@@ -218,7 +218,7 @@ class ReconcileAdminIT extends ItBase {
                 scheduled++;
             }
         }
-        assertThat(scheduled).as("ReconcileJob 每日/每小时调度注册").isEqualTo(2);
+        assertThat(scheduled).as("ReconcileJob 每日/每小时/恢复扫描调度注册").isEqualTo(3);
         assertThat(context.containsBean("taskScheduler"))
                 .as("@EnableScheduling 装配（或等价调度基建）")
                 .isTrue();

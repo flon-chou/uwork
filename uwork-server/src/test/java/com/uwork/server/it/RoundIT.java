@@ -1,11 +1,13 @@
 package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.hutool.crypto.digest.DigestUtil;
+import com.uwork.server.it.support.GatewayProvision;
 import java.security.KeyPairGenerator;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -32,6 +34,8 @@ class RoundIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
     @Autowired com.uwork.server.billing.RoundService roundService;
+    @Autowired com.uwork.server.billing.GuardService guard;
+    @Autowired com.uwork.server.billing.ReconcileJob recovery;
 
     private String accessToken;
     private String accountId;
@@ -92,25 +96,28 @@ class RoundIT extends ItBase {
     }
 
     @Test
-    void closed轮永不重开且重放拒绝() throws Exception {
+    void closing后收尾closed重放拒绝且重复结束不双扣() throws Exception {
         registerDevice();
         precheck("reply-r2", "spc000000002", "model-a").andExpect(status().isOk());
+        // 结束请求只进入 closing（T08 恢复-3）
+        mvc.perform(post("/api/v1/billing/rounds/reply-r2/close")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"finished_reason\":\"completed\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("closing"))
+                .andExpect(jsonPath("$.finished_reason").value("completed"));
+        // 恢复收尾：全部尝试已 accounted（本例无调用）→ closed
+        recovery.recoverPending();
         mvc.perform(post("/api/v1/billing/rounds/reply-r2/close")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"finished_reason\":\"completed\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("closed"))
-                .andExpect(jsonPath("$.finished_reason").value("completed"))
                 .andExpect(jsonPath("$.settled_credits").value(0));
         // closed 后再预检拒绝
         precheck("reply-r2", "spc000000002", "model-a").andExpect(status().isConflict());
-        // close 幂等（重复结束报告不双扣不报错）
-        mvc.perform(post("/api/v1/billing/rounds/reply-r2/close")
-                        .header("Authorization", "Bearer " + accessToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"finished_reason\":\"completed\"}"))
-                .andExpect(status().isOk());
         Integer rows = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_settle_batch WHERE reply_id = 'reply-r2'", Integer.class);
         assertThat(rows).isEqualTo(1);
@@ -184,6 +191,62 @@ class RoundIT extends ItBase {
                 "SELECT rate_version FROM business_settle_batch WHERE reply_id = 'reply-old'",
                 Integer.class);
         assertThat(oldVersion).isEqualTo(1);
+    }
+
+    /** T08 恢复-3：结束请求先 closing、恢复收尾后 closed；closing 拒绝新调用、不提前释放名额；
+     * 重复 close 幂等；最终摘要/金额稳定。 */
+    @Test
+    void 恢复3_结束请求先closing再closed且不提前释放名额() throws Exception {
+        registerDevice();
+        seedOrganization(null, null);
+        precheck("reply-cl", "spc000000002", "model-a")
+                .andExpect(status().isOk());
+        GatewayProvision.seedLot(jdbc, "lot0000000cl", "account", accountId, "100", true);
+        // 结束请求：open → closing（返回批次资源，消费方须识别 closing）
+        MvcResult close1 = mvc.perform(post("/api/v1/billing/rounds/reply-cl/close")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"finished_reason\":\"completed\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(close1.getResponse().getContentAsString()).contains("\"status\":\"closing\"");
+        assertThat(jdbc.queryForObject(
+                "SELECT status FROM business_settle_batch WHERE reply_id = 'reply-cl'", String.class))
+                .isEqualTo("closing");
+        // closing 拒绝新调用
+        assertThatThrownBy(() -> guard.admitCall("reply-cl", "req-cl-1"))
+                .isInstanceOf(Exception.class)
+                .hasMessageContaining("closing");
+        // 不提前释放执行名额：closing 仍占用（第二新轮可开＝占满 2；第三轮 429）
+        precheck("reply-cl-2", "spc000000002", "model-a")
+                .andExpect(status().isOk());
+        precheck("reply-cl-3", "spc000000002", "model-a")
+                .andExpect(status().isTooManyRequests());
+        // 重复 close 幂等：仍 closing、finished_reason 稳定
+        mvc.perform(post("/api/v1/billing/rounds/reply-cl/close")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"finished_reason\":\"completed\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("closing"));
+        // 恢复收尾：closing → closed（digest/settled_at 写入，金额稳定）
+        int finalized = recovery.recoverPending();
+        assertThat(finalized).isGreaterThanOrEqualTo(1);
+        var closed = jdbc.queryForMap(
+                "SELECT status, usage_digest, settled_at FROM business_settle_batch"
+                        + " WHERE reply_id = 'reply-cl'");
+        assertThat(closed.get("status")).isEqualTo("closed");
+        assertThat(closed.get("usage_digest")).isNotNull();
+        String digestFirst = String.valueOf(closed.get("usage_digest"));
+        recovery.recoverPending(); // 重复扫描幂等
+        var again = jdbc.queryForMap(
+                "SELECT usage_digest, settled_at, settled_credits FROM business_settle_batch"
+                        + " WHERE reply_id = 'reply-cl'");
+        assertThat(String.valueOf(again.get("usage_digest"))).isEqualTo(digestFirst);
+        assertThat(((java.math.BigDecimal) again.get("settled_credits")).signum()).isZero();
+        // 名额释放：closed 后不再占用（第四轮准入）
+        precheck("reply-cl-4", "spc000000002", "model-a")
+                .andExpect(status().isOk());
     }
 
     @Test

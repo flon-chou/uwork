@@ -38,6 +38,7 @@ public class GatewayController {
     private final UpstreamClient upstream;
     private final GuardService guard;
     private final MeteringEndpoint metering;
+    private final com.uwork.server.RecoveryProbeAccessor recoveryProbe;
 
     public GatewayController(
             AdmissionService admission,
@@ -47,7 +48,9 @@ public class GatewayController {
             GatewayCodec codec,
             UpstreamClient upstream,
             GuardService guard,
-            MeteringEndpoint metering) {
+            MeteringEndpoint metering,
+            @org.springframework.beans.factory.annotation.Autowired(required = false)
+                    com.uwork.server.RecoveryProbeAccessor recoveryProbe) {
         this.admission = admission;
         this.router = router;
         this.classifier = classifier;
@@ -56,6 +59,7 @@ public class GatewayController {
         this.upstream = upstream;
         this.guard = guard;
         this.metering = metering;
+        this.recoveryProbe = recoveryProbe;
     }
 
     @PostMapping(value = "/api/v1/model-gateway/v1/chat/completions")
@@ -95,6 +99,9 @@ public class GatewayController {
             StreamingResponseBody body = out -> out.write(replayMarker(requestId));
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
         }
+        if (recoveryProbe != null) {
+            recoveryProbe.blockAt("ADMITTED_BEFORE_SEND"); // T08 恢复-1 注入点：已准入、未发送
+        }
 
         List<Candidate> candidates = router.route(request.model());
         SentAttempt sent = sendWithFailover(adm, request, candidates);
@@ -102,6 +109,9 @@ public class GatewayController {
         String upstreamRequestId =
                 sent.response().headers().firstValue("x-request-id").orElse(null);
         metering.onUpstreamAccepted(adm.requestId(), sent.retrySeq(), upstreamRequestId, stream);
+        if (recoveryProbe != null) {
+            recoveryProbe.blockAt("UPSTREAM_ACCEPTED"); // T08 恢复-1 注入点：上游已受理
+        }
         MediaType contentType = stream
                 ? MediaType.TEXT_EVENT_STREAM
                 : MediaType.parseMediaType(sent.response().contentType());
@@ -112,45 +122,51 @@ public class GatewayController {
                             .fromJson(adm.pricingSnapshot())
                             .only();
             final long[] lastEstimatedChars = {0};
-            UsageObserver.RelayResult observed = UsageObserver.relayAndObserve(
-                    sent.response().body(),
-                    out,
-                    // T06 守卫-1（F15）：每条 data 帧边界触发流中观测——usage 帧按冻结价实测累计，
-                    // 无 usage 帧按已收输出估算（每 512 字符节流），EOF 前即可拒绝后续调用
-                    (dataLine, receivedChars) -> {
-                        try {
-                            java.math.BigDecimal observedCredits;
-                            if (dataLine.contains("\"usage\"")) {
-                                observedCredits = measuredObservedCredits(dataLine, attemptPrice);
-                            } else {
-                                if (receivedChars - lastEstimatedChars[0] < 512) {
-                                    return;
+            try {
+                UsageObserver.RelayResult observed = UsageObserver.relayAndObserve(
+                        sent.response().body(),
+                        out,
+                        // T06 守卫-1（F15）：每条 data 帧边界触发流中观测——usage 帧按冻结价实测累计，
+                        // 无 usage 帧按已收输出估算（每 512 字符节流），EOF 前即可拒绝后续调用
+                        (dataLine, receivedChars) -> {
+                            try {
+                                java.math.BigDecimal observedCredits;
+                                if (dataLine.contains("\"usage\"")) {
+                                    observedCredits = measuredObservedCredits(dataLine, attemptPrice);
+                                } else {
+                                    if (receivedChars - lastEstimatedChars[0] < 512) {
+                                        return;
+                                    }
+                                    lastEstimatedChars[0] = receivedChars;
+                                    observedCredits = UsageObserver.estimateObservedCredits(
+                                            rawBodyLength(adm.requestDigest(), rawBody),
+                                            receivedChars,
+                                            attemptPrice.prices(),
+                                            attemptPrice.cacheInPromptTokens());
                                 }
-                                lastEstimatedChars[0] = receivedChars;
-                                observedCredits = UsageObserver.estimateObservedCredits(
-                                        rawBodyLength(adm.requestDigest(), rawBody),
-                                        receivedChars,
-                                        attemptPrice.prices(),
-                                        attemptPrice.cacheInPromptTokens());
+                                guard.observe(adm.replyId(), adm.requestId(), observedCredits);
+                            } catch (Exception e) {
+                                // 观测为守卫的尽力路径：失败不中断已获准的在途流；
+                                // 最终结算才是收费真源（§5.5.2-3/4）
                             }
-                            guard.observe(adm.replyId(), adm.requestId(), observedCredits);
-                        } catch (Exception e) {
-                            // 观测为守卫的尽力路径：失败不中断已获准的在途流；
-                            // 最终结算才是收费真源（§5.5.2-3/4）
-                        }
-                    });
-            if (observed.usageJson() == null) {
-                // 无最终 usage：按输入与已收输出估算触发停止判定（§5.5.2-4；结束按 unknown 记账）
-                guard.observe(
-                        adm.replyId(),
-                        adm.requestId(),
-                        UsageObserver.estimateObservedCredits(
-                                rawBodyLength(adm.requestDigest(), rawBody),
-                                observed.observedChars(),
-                                attemptPrice.prices(),
-                                attemptPrice.cacheInPromptTokens()));
+                        });
+                if (observed.usageJson() == null) {
+                    // 无最终 usage：按输入与已收输出估算触发停止判定（§5.5.2-4；结束按 unknown 记账）
+                    guard.observe(
+                            adm.replyId(),
+                            adm.requestId(),
+                            UsageObserver.estimateObservedCredits(
+                                    rawBodyLength(adm.requestDigest(), rawBody),
+                                    observed.observedChars(),
+                                    attemptPrice.prices(),
+                                    attemptPrice.cacheInPromptTokens()));
+                }
+                metering.onCallFinished(adm.requestId(), sent.retrySeq(), observed.usageJson());
+            } catch (java.io.IOException relayFailure) {
+                // T08 恢复-4/5：流中异常（上游断连/体流超时/客户端断开）一律汇入同一持久化收尾——
+                // 不让调用悬挂在 streaming 态；失败尝试不计费，成本不混用户消费
+                metering.onCallInterrupted(adm.requestId(), sent.retrySeq());
             }
-            metering.onCallFinished(adm.requestId(), sent.retrySeq(), observed.usageJson());
         };
         return ResponseEntity.ok().contentType(contentType).body(body);
     }

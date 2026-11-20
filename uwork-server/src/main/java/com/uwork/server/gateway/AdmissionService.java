@@ -117,6 +117,10 @@ public class AdmissionService {
         if ("closed".equals(batch.status())) {
             throw new ApiException(ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "closed 轮不可重放");
         }
+        if ("closing".equals(batch.status())) {
+            // T08 恢复-3：结束请求已受理，closing 拒绝新调用（在途调用各自收尾）
+            throw new ApiException(ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "closing 轮拒绝新调用");
+        }
         if (batch.stopReason() != null) {
             throw new ApiException(
                     ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "轮次已停止：" + batch.stopReason());

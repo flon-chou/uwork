@@ -417,7 +417,7 @@ mvn -f uwork-server/pom.xml -q test -Dtest='LedgerIT,ConcurrencyIT,BillingAccept
 
 ### T08：故障终态、体流资源和延迟封账
 
-**修改文件**：`uwork-server/src/main/java/com/uwork/server/gateway/GatewayController.java`、`UpstreamClient.java`、`MeteringEndpoint.java`、`ErrorClassifier.java`、`AdmissionService.java`；`uwork-server/src/main/java/com/uwork/server/billing/CallAccountService.java`、`RoundService.java`、`SettleBatchRepository.java`、`ReconcileJob.java`；`uwork-server/src/main/java/com/uwork/server/UworkServerApplication.java`。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/gateway/GatewayController.java`、`UpstreamClient.java`、`MeteringEndpoint.java`、`ErrorClassifier.java`、`AdmissionService.java`；`uwork-server/src/main/java/com/uwork/server/billing/CallAccountService.java`、`RoundService.java`、`SettleBatchRepository.java`、`ReconcileJob.java`；`uwork-server/src/main/java/com/uwork/server/UworkServerApplication.java`。（2026-11-21 实施增补：新增 `RecoveryProbeAccessor.java`（探针访问面接口；探针实现置于 UworkServerApplication.java 内，@ConditionalOnProperty 生产缺省不装配）；`GuardService.java`——closing 轮拒绝新调用；测试支撑 `FakeUpstreamServer.java` 增慢流脚本；MeteringIT 增注入 MeteringEndpoint）
 
 **测试文件**：`uwork-server/src/test/java/com/uwork/server/it/MeteringIT.java`、`FailoverIT.java`、`RoundIT.java`；新增 `uwork-server/src/test/java/com/uwork/server/it/GatewayRecoveryIT.java`，只负责实际进程中断和恢复，不用重置进程内变量冒充重启。
 
@@ -432,11 +432,11 @@ mvn -f uwork-server/pom.xml -q test -Dtest='LedgerIT,ConcurrencyIT,BillingAccept
 | 恢复-5 | 上游发头后不再发数据、慢流、取消 | 有可验证的读超时/关闭路径；连接、线程、流对象回到基线，无永久占用 |
 | 恢复-6 | unknown已处理→closed→迟到measured用量/成本→两实例同时对账 | 原结算事实/用户金额不被覆盖；只追加修订证据与核实成本；不追扣、不把预期差异误判为漏记冻结 |
 
-- [ ] 用测试独占进程和闩锁控制注入点；恢复后核对数据库与上游计数，不只看返回状态。
-- [ ] 实施 closing，全部未处理状态进入恢复路径；恢复任务真实装配并在重启时触发。
-- [ ] 明确 HTTP 请求超时与 InputStream 体流超时的不同；使用 JDK 公开取消/关闭能力，不新增平行 HTTP 栈。
-- [ ] 分类确定未发送与发送不确定；所有结束、异常、取消路径汇入同一持久化收尾。按T05成本快照写每尝试成本/币种，明确区分“用户售价积分尾差”和“实际上游货币成本”。终态计量更新必须带状态/版本条件，禁止先覆盖事实再检查accounted_at。
-- [ ] 实测以下用例与进程资源归零，复核正常长回复不被误截断。
+- [x] 用测试独占进程和闩锁控制注入点；恢复后核对数据库与上游计数，不只看返回状态。（2026-11-21：GatewayRecoveryIT 独占子 JVM（test classpath 直启 UworkServerApplication，共享 uwork_cloud_it 与测试 JVM 仿真上游），RecoveryProbe 四注入点（ADMITTED_BEFORE_SEND/UPSTREAM_ACCEPTED/USAGE_WRITTEN/SETTLED）到点阻塞、测试 SIGKILL 杀停；重启后以库内 accounted_at/usage_record 行数/上游计数断言——恢复-1 四点全过：只记一次、不确定发送零重复请求、金额稳定；恢复能力为新增面，红验形态＝能力缺位即失败（无恢复装配时收尾断言不可达），绿验以真实进程实测为准）
+- [x] 实施 closing，全部未处理状态进入恢复路径；恢复任务真实装配并在重启时触发。（2026-11-21：close 改 open→closing（拒绝新调用、不释放名额——countOccupied 含 closing），恢复扫描 finalizeClosingBatches 批次行锁内复验无未记账调用才写 closed＋usage_digest＋settled_at（条件更新幂等只写一次）；ReconcileJob.recoverPending＝超期轮 interrupted 封账＋sweepInterrupted（覆盖 admitted/streaming/ended 全部 accounted_at IS NULL，全部汇入 settleCall——unknown 明确终结不扣用户）＋closing 收尾；装配＝ApplicationReadyEvent 启动即恢复＋固定周期调度（间隔/阈值为技术参数，默认沿用已登记 120s 请求超时）；恢复-2 两实例并发扫描仅一笔结算实测过）
+- [x] 明确 HTTP 请求超时与 InputStream 体流超时的不同；使用 JDK 公开取消/关闭能力，不新增平行 HTTP 栈。（2026-11-21：UpstreamClient.REQUEST_TIMEOUT＝请求超时（约束到响应头）；体流为空闲看守包装——无读进度超过阈值（技术参数默认 60s）即 JDK 公开 close() 关流取消连接，中继读抛 IOException 进入收尾；进度重置计时故慢流不误截断（恢复-5 实测 40 帧慢流完整中继＋结算）；看守任务关闭即自取消、线程数回基线（实测归零断言））
+- [x] 分类确定未发送与发送不确定；所有结束、异常、取消路径汇入同一持久化收尾。按T05成本快照写每尝试成本/币种，明确区分“用户售价积分尾差”和“实际上游货币成本”。终态计量更新必须带状态/版本条件，禁止先覆盖事实再检查accounted_at。（2026-11-21：重试/切换路径失败尝试 is_billable=0 已有（FailoverIT 回归），流中异常（上游断连/体流超时/客户端断开）一律汇入 onCallInterrupted 同一收尾（恢复-4 实测）；CallAccountService 结算同事务写 upstream_cost/upstream_currency（按 T05 冻结 provider_cost×四维用量原币，未知保持 NULL 不写零）；onCallFinished/onUpstreamAccepted 终态更新带 accounted_at IS NULL 状态条件；已记账行迟到用量走 appendLateUsage——usage_revision 版本条件 CAS＋COALESCE 只补 final_usage_json/核实成本，原事实/金额/precision/is_billable 不改、不追扣（恢复-6 实测：并发追加恰一成功））
+- [x] 实测以下用例与进程资源归零，复核正常长回复不被误截断。（2026-11-21：恢复-1～6 全表实测（恢复-6 的两实例对账租期/领取属 T09 ReconcileRunRepository 面，本任务以 usage_revision CAS 覆盖并发追加幂等）；进程资源＝看守任务计数与看守线程数回基线断言；GatewayRecoveryIT 4＋MeteringIT 7＋FailoverIT 5＋RoundIT 11 全绿）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='GatewayRecoveryIT,MeteringIT,FailoverIT,RoundIT' -Dgroups=it -Dsurefire.exclude.it=

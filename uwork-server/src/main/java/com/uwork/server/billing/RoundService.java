@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.http.HttpStatus;
@@ -339,7 +340,12 @@ public class RoundService {
             BigDecimal effective_quota,
             String precision) {}
 
-    /** 封账（§5.5.2-7：不二次扣减；幂等；无用量零额）。 */
+    /**
+     * 结束请求（§5.5.2-7；T08 恢复-3：open → closing → closed 状态机）——只进入 closing
+     * 并拒绝新调用，在途调用各自收尾；全部尝试 accounted 或明确 unknown 处理完后由恢复扫描
+     * 写最终 closed、digest、settled_at（不二次扣减）。重复 close 幂等返回当前批次；
+     * closing 不提前释放执行名额（countOccupied 含 closing）。
+     */
     public BatchRow close(SessionPrincipal principal, String replyId, String finishedReason) {
         if (finishedReason == null
                 || !java.util.Set.of("completed", "error", "interrupted", "partial_due_to_credit")
@@ -348,9 +354,60 @@ public class RoundService {
         }
         BatchRow row = requireOwnedOpenOrClosed(principal, replyId);
         if ("open".equals(row.status())) {
-            batches.close(replyId, finishedReason, clock.now());
+            batches.beginClosing(replyId, finishedReason, clock.now());
         }
         return batches.findByReplyId(replyId).orElse(row);
+    }
+
+    /**
+     * closing 批次收尾终结（恢复扫描驱动）：全部尝试已 accounted（含明确 unknown 处理完）才写
+     * 最终 closed、finished_reason、usage_digest、settled_at——批次行锁内复验，两实例竞争只写一次。
+     */
+    public int finalizeClosingBatches() {
+        int finalized = 0;
+        for (String replyId : batches.closingReplyIds(100)) {
+            finalized += tryFinalizeClosing(replyId);
+        }
+        return finalized;
+    }
+
+    private int tryFinalizeClosing(String replyId) {
+        return tx.execute(status -> {
+            BatchRow row = batches.lockByReplyId(replyId).orElse(null);
+            if (row == null || !"closing".equals(row.status())) {
+                return 0;
+            }
+            Integer pending = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM business_gateway_call_record"
+                            + " WHERE reply_id = ? AND accounted_at IS NULL",
+                    Integer.class,
+                    replyId);
+            if (pending != null && pending > 0) {
+                return 0; // 在途未收尾：等待恢复扫描下一轮
+            }
+            batches.finalizeClose(replyId, usageDigest(replyId), clock.now());
+            return 1;
+        });
+    }
+
+    /** 轮 usage 摘要（T08：结算内容确定性摘要；usage 行为空时对空串摘要）。 */
+    private String usageDigest(String replyId) {
+        List<String> lines = jdbc.queryForList(
+                "SELECT CONCAT(request_id, '|', retry_seq, '|', seq, '|', `precision`, '|',"
+                        + " COALESCE(raw_credits, ''), '|', COALESCE(charged_credits, ''))"
+                        + " FROM business_usage_record WHERE reply_id = ? ORDER BY seq, request_id, retry_seq",
+                String.class,
+                replyId);
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            for (String line : lines) {
+                digest.update(line.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                digest.update((byte) '\n');
+            }
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 不可用", e);
+        }
     }
 
     /** open 租期超时扫描（§5.5.2-7：interrupted 封账、无用量零额；调用方=云端任务/测试）。 */

@@ -81,6 +81,9 @@ public class GuardService {
         if ("closed".equals(batch.status())) {
             throw new ApiException(ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "closed 轮不可准入");
         }
+        if ("closing".equals(batch.status())) {
+            throw new ApiException(ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "closing 轮拒绝新调用");
+        }
         if (batch.stopReason() != null) {
             throw new ApiException(
                     ApiError.BILLING_ROUND_INVALID,

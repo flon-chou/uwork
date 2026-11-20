@@ -97,6 +97,13 @@ public final class FakeUpstreamServer {
                 for (String frame : sseScript) {
                     out.write(frame.getBytes(StandardCharsets.UTF_8));
                     out.flush();
+                    if (slowScriptDelayMs > 0) {
+                        try {
+                            Thread.sleep(slowScriptDelayMs);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
                 }
             }
             return;
@@ -111,6 +118,14 @@ public final class FakeUpstreamServer {
 
     public void setSseScript(List<String> frames) {
         this.sseScript = List.copyOf(frames);
+    }
+
+    private volatile long slowScriptDelayMs = 0;
+
+    /** 慢流脚本：逐帧发送且帧间延迟 delayMs（T08 恢复-5：有进度的慢流不被空闲看守误截断）。 */
+    public void setSlowScript(List<String> frames, long delayMs) {
+        this.sseScript = List.copyOf(frames);
+        this.slowScriptDelayMs = delayMs;
     }
 
     /** 闩锁脚本模式：先发 beforePause、阻塞在 latch、放行后续发 afterResume（守卫-1 确定性窗口）。 */

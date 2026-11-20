@@ -24,6 +24,7 @@
 |---|---|
 | [architecture.md](architecture.md) | 系统边界、部署、数据处理、官方复用、自研职责、架构决策与验收约束。 |
 | [software-design.md](software-design.md) | 运行时目录、数据模型、接口、状态机、事务、失败路径和模块验收的唯一定义。 |
+| [console-ui.md](console-ui.md) | console（平台运营＋企业管理）统一界面设计：设计 token／布局壳／共享组件／逐页规格／验收判据；architecture §13.5 的 console 落地细化。 |
 | [uwork-architecture.html](uwork-architecture.html) | 架构的派生视图，不作为独立技术或数据边界定义。 |
 | [uwork-panorama.html](uwork-panorama.html) | 产品能力与交付范围的派生视图；演进位不代表已实现。 |
 

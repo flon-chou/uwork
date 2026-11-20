@@ -1,0 +1,402 @@
+# console 统一界面设计（平台运营 + 企业管理）
+
+> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v2（2026-11-20 用户审阅反馈修订：菜单 IA 重做、增概览页/企业工作台、补页面形态与浮层选型规范、与整改计划去重）｜更新=2026-11-20
+> 上游真源：[architecture.md](architecture.md) §13.5（界面规范）、[glossary.md](glossary.md)（术语）、[README.md](README.md) §1（分端与工程结构）
+> 关联：[software-design.md](software-design.md) §7（接口唯一登记）、[platform.md](platform.md)（US-PLT 判据）、[enterprise.md](enterprise.md)（US-ENT 判据）、[../plans/phase-0-3-foundation-remediation-2026-11.md](../plans/phase-0-3-foundation-remediation-2026-11.md)（T17 执行载体）
+> 本文是 §13.5 在 console 的**落地细化**，不推翻 §13.5；如有冲突以 §13.5 为准并回写正文，不另立平行口径。
+
+## 0. 文档角色与范围
+
+- **范围**：uwork-console 全量现有页重设计 + 平台运营/企业管理**双域共用设计系统** + **平台运营概览页**。企业管理域当前零代码（仅 `/orgs` 占位，阶段4暂停），本文给出其布局壳/组件/信息架构/工作台规范，供阶段4直接套用。
+- **工程结构裁定**：一个工程两套业务（AGENTS.md、uwork-console/README.md、本目录 README §1 三处一致），**不拆独立前端包**；边界靠域目录 + 角色门控路由 + 后端鉴权表达。
+- **与整改计划分工（去重）**：本文只承载计划**未覆盖**的视觉/IA/概览/形态规范，执行落 **T17**（进阶段4解禁门）。下列**已由整改计划覆盖，本文引用不重复**：
+  - 登录接线/会话/刷新/logout 加固 → T02；operator/普通/过期三态走页面 → T13；真实浏览器复验 → T14。
+  - 邮件配置摘要 GET → T01 登记 / T12 实现（F35）。
+  - 页面功能接线缺陷（创建入口/编辑丢ID/专家版本/套餐发布/导入全文/GET body→POST）→ T13（F36）/ T12。
+- **不在范围**：客户端前端（延后到工作台实现前单独设计）；官网（独立顶层 `uwork-site/`、Astro、独立发布，另轮）；企业域功能（阶段4）与客户端工作台（阶段5）；后端接口实现（缺口登记见 §12）。
+- **交付形态**：本设计规格为落地真源，实施须严格遵守；完整 token 表/组件规范/形态规范/逐页规格/验收判据均在本文。
+
+## 1. 设计基线与原则
+
+- **视觉方向**：深青 petrol 主色 + 石墨微冷中性，现代智能平台气质。**无 AI 味**：不用紫/靛套路色、不用霓虹渐变、不用玻璃拟态/壁纸（§13.5 硬禁）。性格靠中性层次 + 一个克制主色 + 排版取胜。
+- **治理硬约束（§13.5，逐条承接）**：
+  1. AntD ConfigProvider token 是**唯一主题来源**，必要时 `theme.cssVar` 桥接 CSS 变量；不引入第二套主题系统，不写自定义 CSS。
+  2. 外观支持**浅色 / 深色 / 跟随系统**三态。
+  3. 正文对比度 **≥4.5**（GUARDRAIL-20 渲染验证）。
+  4. 状态以**图标形状 + 颜色**共同表达，终态弱化。
+  5. 列表行高 **40 / 48** 两档；标题单行省略。
+  6. 空态只保留必要说明与动作。
+  7. 表单**标签在上、错误在字段下**；保存反馈必须说明**生效时机**。
+  8. 危险操作**二次确认**。
+  9. 全部交互**键盘可达**，focus 可见。
+  10. 动效 **150–200ms**，尊重系统减弱设置。
+- **官方优先**：用 AntD 6 既有组件与 token 装配，不自建平行组件；业务样式走语义 token 与 AntD API（`Flex`/`Space`/`Typography`/`theme.useToken()`），清零内联硬编码。
+- **成套可修改**：配色由基参数派生（§3.6），改一个基参数重生成协调全套，可存预设、运行时切换。
+
+## 2. 工程结构（一个工程两套业务）
+
+目标目录（现 `src/pages/*` 迁入 `src/domains/platform/*`）：
+
+```
+uwork-console/src/
+├── theme/            设计 token(浅/深两套)+基参数派生+预设+ThemeProvider
+│   ├── tokens.ts     种子 token 与中性预设(浅/深)、基参数派生函数
+│   ├── presets.ts    可切换预设(默认 petrol-graphite；预留改主色/中性/圆角/密度)
+│   └── ThemeProvider.tsx  ConfigProvider(theme+cssVar)+App+三态切换+持久化
+├── components/       共享设计系统组件(两域共用，见 §6)
+├── layout/           AdminLayout 壳 + 域导航配置 + 角色门控(见 §5)
+├── domains/
+│   ├── platform/     平台运营 pages/api/routes(现有页迁入 + overview 概览页)
+│   └── enterprise/   企业管理(阶段4按本文规范建，现占位)
+├── api/              共享 client(RFC9457 错误体解析)+各域 api
+└── App.tsx           路由按域 React.lazy 懒加载 + 角色门控；/ 重定向概览
+```
+
+- **懒加载**：路由按域 `React.lazy` 分包，按角色只加载所属域 chunk（解单包体积）。
+- **角色门控**：平台运营组仅 `platform_role='operator'` 可见；企业管理组仅组织 admin/owner 可见（无组织归属显示开通入口）。前端门控是呈现层，**越权兜底靠后端鉴权**（ADR-022 后端真源）。**前端路由守卫**（无 token 跳登录、过期处理）属本文视觉/交互整改，会话语义本身见 T02。
+- **依赖方向**：domains → components/theme/api/layout 单向；禁反向引用（GUARDRAIL-14）。
+
+## 3. 色彩系统
+
+### 3.1 种子 token（浅色，defaultAlgorithm）
+
+| 种子 token | 值 | 说明 |
+|---|---|---|
+| `colorPrimary` | `#0E7490` | 深青 petrol，白字对比 5.36:1 |
+| `colorSuccess` | `#047857` | 翡翠绿，与主色拉开色相（绿 vs 青） |
+| `colorWarning` | `#B45309` | 琥珀棕，白字 5.02:1（取深档保 AA） |
+| `colorError` | `#DC2626` | 红，白字 4.83:1 |
+| `colorInfo` | `= colorPrimary` | 信息复用主色族，不引入竞争蓝 |
+| `colorTextBase` | `#101828` | 石墨微冷近黑，派生文本梯度 |
+| `colorBgBase` | `#FFFFFF` | 白底派生 |
+| `borderRadius` | `6` | 控件圆角 |
+| `fontSize` | `14` | 正文基准 |
+| `controlHeight` | `32` | 控件高度 |
+
+主色/语义色阶由官方 `@ant-design/colors` `generate(seed)` 派生（算法已用 AntD 默认蓝板逐位校验一致）；中性表面/边框用 §3.4 显式 map token（graphite 预设）。
+
+### 3.2 主色阶（petrol，浅色，已量测）
+
+| 序 | token | 值 | 用途 |
+|---|---|---|---|
+| 0 | `colorPrimaryBg` | `#BACECF` | 选中/悬停面淡染（非中性灰） |
+| 1 | `colorPrimaryBgHover` | `#8FBEC2` | 淡染面悬停 |
+| 2 | `colorPrimaryBorder` | `#69ACB5` | 主色描边 |
+| 3 | `colorPrimaryBorderHover` | `#479AA8` | 描边悬停 |
+| 4 | `colorPrimaryHover` | `#28869C` | 主色按钮悬停 |
+| 5 | `colorPrimary` | `#0E7490` | 主操作/链接/焦点 |
+| 6 | `colorPrimaryActive` | `#055069` | 主色激活；**Menu 选中文字**（见 §3.7） |
+| 7 | `colorPrimaryTextHover` | `#003042` | 主色文字悬停 |
+| 8 | `colorPrimaryText` | `#00131C` | 主色文字 |
+| 9 | `colorPrimaryTextActive` | `#000000` | 主色文字激活（末位钳制） |
+
+### 3.3 语义色阶（浅色，已量测）
+
+| 序 | 成功 | 警告 | 危险 |
+|---|---|---|---|
+| 0 Bg | `#A5B8AF` | `#F5EBDC` | `#FFF2F0` |
+| 1 BgHover | `#72AB93` | `#E8C9A0` | `#FFD5CF` |
+| 2 Border | `#519E80` | `#DBAB74` | `#FFAFA6` |
+| 3 BorderHover | `#339170` | `#CF8D4C` | `#F58078` |
+| 4 Hover | `#198563` | `#C27029` | `#E8524D` |
+| 5 基色 | `#047857` | `#B45309` | `#DC2626` |
+| 6 Active | `#00523D` | `#8F3900` | `#B5161B` |
+| 7 TextHover | `#002B22` | `#692600` | `#8F0A13` |
+| 8 Text | `#000504` | `#421600` | `#69020C` |
+| 9 TextActive | `#000000` | `#1C0800` | `#420109` |
+
+> 语义浅背景（Alert/Tag）用各色 `*Bg`（序0）+ 正常文本色 + 图标表达状态（§13.5：状态靠图标+tint，不靠低对比彩色正文）。
+
+### 3.4 中性石墨 token（graphite 预设，显式 map token）
+
+| token | 浅色 | 深色 | 用途 |
+|---|---|---|---|
+| `colorBgLayout` | `#F6F7F9` | `#0B0E14` | 页面布局底（B1 层） |
+| `colorBgContainer` | `#FFFFFF` | `#12161F` | 卡片/表格/表单容器 |
+| `colorBgElevated` | `#FFFFFF` | `#1A1F2B` | 浮层（modal/drawer/menu） |
+| `colorBorder` | `#E4E7EC` | `#2A3140` | 默认边框 |
+| `colorBorderSecondary` | `#EEF1F4` | `#232838` | 次级边框/分割 |
+| `colorSplit` | `#EEF1F4` | `#232838` | 分割线 |
+| `colorFillAlter` | `#F9FAFB` | `#161B26` | 表头/替代底 |
+| `colorFillTertiary` | `#F2F4F7` | `#1A1F2B` | 默认填充块 |
+| `colorFillSecondary` | `#E4E7EC` | `#232838` | 二级填充 |
+| `colorText` | `#101828` | `#E6E9EF` | 正文 |
+| `colorTextSecondary` | `#475467` | `#A0A8B8` | 次要/标签 |
+| `colorTextTertiary` | `#667085` | `#8A92A6` | 描述（暗色提亮保浮层 ≥4.5） |
+| `colorTextQuaternary` | `#98A2B3` | `#565E70` | 占位/禁用 |
+| `colorTextLightSolid` | `#FFFFFF` | `#FFFFFF` | 实色按钮上的文字 |
+| `colorBgMask` | `rgba(16,24,40,0.45)` | `rgba(0,0,0,0.55)` | 浮层蒙层 |
+
+### 3.5 深色主题
+
+- `theme.algorithm = darkAlgorithm`（与浅色同种子，主色/语义按官方暗色算法派生，**不手工反色**）。
+- 中性用 §3.4 深色列（graphite-dark 预设）。
+- 已量测暗色主色派生（底 `#0B0E14`）：`colorPrimary`≈`#0E657D`（白字 6.61:1 ✓）、`colorPrimaryText`≈`#66A7B0`（配容器 `#12161F` 6.65:1 ✓）、`colorPrimaryBg`≈`#09131B`（选中面）。
+- 暗色中性文本已量测：`colorTextTertiary` 取 `#8A92A6`（配浮层 `#1A1F2B` 5.28:1 ✓、配容器 `#12161F` ✓）；原 `#7A8296` 配浮层仅 4.28 不达 AA，已提亮。终态弱化文字用 `colorTextTertiary`（暗 4.71 ✓），不用 `colorTextQuaternary`（暗 2.78 ✗）。落地仍按 GUARDRAIL-20 逐页渲染验证。
+
+### 3.6 基参数派生与预设（可修改机制）
+
+整套配色由下列**基参数**派生，改其一即重生成协调全套（仍 AntD token 单源，非第二套主题）：
+
+| 基参数 | 默认 | 改动效果 |
+|---|---|---|
+| `primarySeed` | `#0E7490` | `generate()` 重生成主色阶 0–9 |
+| `successSeed` / `warningSeed` / `errorSeed` | §3.1 | 重生成各语义色阶 |
+| `neutralPreset` | `graphite`（浅/深两套 map token） | 切换中性冷暖（如改暖灰则换一组 map token） |
+| `radius` | `6`（控件）/`8`（浮层）/`4`（标签） | 圆角档 |
+| `density` | `default`（行高48）/`compact`（行高40，可叠 compactAlgorithm） | 密度档 |
+| `algorithm` | `default` / `dark` / `compact`（可组合） | 浅/深/紧凑 |
+
+- `presets.ts` 导出默认预设 `petrol-graphite`；预留改主色/中性/圆角/密度的派生入口。
+- 运行时经 `ThemeProvider` 改 `ConfigProvider.theme` 切换；嵌套 ConfigProvider 继承未改 token。
+- **边界**：客户端「强调色与主题包」属 US-CLI-70 P2 演进位，与本文 console 开发侧 token 预设是不同面，不混用。
+
+### 3.7 对比度验证（GUARDRAIL-20，浅色已量测）
+
+| 配对 | 值 | 对比 | 判定 |
+|---|---|---|---|
+| 白字 / 主色按钮 | `#FFFFFF` / `#0E7490` | 5.36 | ✓ |
+| 主色文字 / 白底 | `#0E7490` / `#FFFFFF` | 5.36 | ✓ |
+| 主色文字 / 布局底 | `#0E7490` / `#F6F7F9` | 5.00 | ✓ |
+| 白字 / 成功 | `#FFFFFF` / `#047857` | 5.48 | ✓ |
+| 白字 / 警告 | `#FFFFFF` / `#B45309` | 5.02 | ✓ |
+| 白字 / 危险 | `#FFFFFF` / `#DC2626` | 4.83 | ✓ |
+| 正文 / 白底 | `#101828` / `#FFFFFF` | 17.75 | ✓ |
+| 次要 / 白底 | `#475467` / `#FFFFFF` | 7.69 | ✓ |
+| 描述 / 白底 | `#667085` / `#FFFFFF` | 4.97 | ✓ |
+| 正文 / 布局底 | `#101828` / `#F6F7F9` | 16.56 | ✓ |
+| **Menu 选中文字 / 选中面** | `#055069` / `#BACECF` | **5.44** | ✓（override 后） |
+
+**关键裁定**：AntD 默认 Menu 选中文字用 `colorPrimary`(#0E7490) 配 `colorPrimaryBg`(#BACECF) 仅 **3.27:1（不达 AA）**。故 **Menu 组件 token `itemSelectedColor` override 为 `colorPrimaryActive`(#055069)**，得 5.44:1 且保留青调身份。同类「主色文字配主色淡染面」的组件（Tabs/Segmented 等）一律用 `colorPrimaryActive`/`colorPrimaryText` 而非 `colorPrimary` 作文字色，落地逐处验对比。
+
+**暗色分档（已量测）**：AntD Menu 有独立暗色 token。暗色选中面 `colorPrimaryBg`≈`#09131B`，若沿用 `colorPrimaryActive`（暗≈`#257A8E`）仅 **3.80:1 ✗**；故 **暗色 `darkItemSelectedColor` override 为 `colorPrimaryText`（暗≈`#66A7B0`）**，得 **6.89:1 ✓**。即 Menu 选中文字：浅=`colorPrimaryActive`、深=`colorPrimaryText`。
+
+**终态弱化文字**：用 `colorTextTertiary`（浅 4.97 ✓ / 暗 4.71 ✓），**不用 `colorTextQuaternary`**（浅配填充 2.34 ✗ / 暗 2.78 ✗）；弱化靠减号图标 + 低饱和，不靠跌破 AA 的浅文字。
+
+### 3.8 数据可视化色板（6–8 色，可区分）
+
+`['#0E7490'(petrol), '#2563EB'(蓝), '#047857'(翡翠), '#B45309'(琥珀), '#DB2777'(玫红), '#06B6D4'(青), '#65A30D'(柠檬), '#475569'(石板)]`
+
+- 靠**色相 + 明度 + 图案 + 直接标签**共同区分，不单靠颜色；**不含紫**。
+- 用于概览/对账/用量等图表（现无图表库，引入时按此色板，见 §12）。
+
+## 4. 字体 / 间距 / 圆角 / 阴影 / 动效
+
+| 维度 | token / 值 | 说明 |
+|---|---|---|
+| 字体族 | `fontFamily`：`-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Helvetica Neue', Arial, sans-serif` | OS 栈 + 中文 |
+| 等宽 | `fontFamilyCode`：`'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace` | ID/sha256/JSON/代码 |
+| 字号 | 正文 `fontSize`14/400；页标题 20/600；节标题 16/600；说明 `fontSizeSM`12；标题梯度 `fontSizeHeading1..5`=38/30/24/20/16 | 仅 400/600 两档字重（`fontWeightStrong`600） |
+| 行高 | `lineHeight` 按 AntD 派生（正文 22） | — |
+| 间距 | 4px 网格：`marginXXS`4/`XS`8/`SM`12/`MD`16/`LG`24/`XL`32；内容 padding 24、卡片间 16、表单 16/24 | **清零 89 处内联魔法数**，全走 token |
+| 圆角 | `borderRadius`6（控件）/`borderRadiusLG`8（卡片/浮层）/`borderRadiusSM`4（标签） | 相邻元素圆角不混档 |
+| 阴影 | flat-first：卡片细边框 + `boxShadowTertiary`；浮层 `boxShadowSecondary`；不用重投影 | 层次靠边框+tint |
+| 动效 | `motionDurationMid`0.2s 为主、`Fast`0.15s（微态）、`Slow`0.3s（浮层）；缓动用 `motionEaseInOut` 等命名曲线 | 150–200ms；`prefers-reduced-motion` 时 `motion:false` |
+| 焦点 | `focusOutline:true`、`lineWidthFocus`、`controlOutline` 主色淡染 | 键盘焦点可见 |
+
+## 5. 布局壳（AdminLayout 重设计，显式分域）
+
+### 5.1 Sider（宽 240，浅色，可折叠）
+- 弃默认深 Sider + 白 Header 拼色；改**浅色 Sider**（`colorBgContainer`）+ 右侧 `colorBorderSecondary` 细边框。
+- 顶部品牌区：petrol 品牌标识 + 「UWork 控制台」字标（`fontWeightStrong`）。
+- **域切换器**：品牌区下 `Segmented`（平台运营 / 企业管理），**仅多域角色可见**；单域角色自动锁定其域、不显切换器。
+- 下方为**当前域分组菜单**（`Menu` inline，**补图标体系**，装 `@ant-design/icons`）；选中态＝`colorPrimaryBg` 淡染 pill + 选中文字（浅 `itemSelectedColor=colorPrimaryActive`、深 `darkItemSelectedColor=colorPrimaryText`，§3.7）；折叠态留图标 + Tooltip。
+
+### 5.2 菜单信息架构（平台运营域 6 组产品逻辑，label 清除 US 编号与 P1 标记）
+
+> 重做依据 [platform.md](platform.md) §1.1 平台供给侧叙事「有货/有价/有规则/有账/有退路」，按运营心智模型分组，而非平铺功能清单。每组配图标，概览为域首页。
+
+**平台运营域**（`platform_role='operator'`）：
+| 分组 | 菜单项 → 路由 |
+|---|---|
+| 概览 | 运营概览 `/overview`（域首页，`/` 重定向至此） |
+| 市场供给 | 制品目录 `/catalog`、专家定义 `/experts` |
+| 模型与计价 | 模型渠道 `/model/channels`、能力与默认档 `/model/overlays`、价格与倍率 `/model/prices`、分时计价 `/model/time-bands`、套餐与版本 `/plan`、体验套餐 `/plan/trial` |
+| 账号与访问 | 登录注册配置 `/auth-config`、运营账号管理 `/accounts`（P1）、邮件服务 `/platform/email` |
+| 治理与账务 | 审计与报表 `/audit`（P1）、对账看板 `/reconcile` |
+| 迁移工具 | 旧智能体定义导入 `/migration/experts`、组织迁入 `/orgs/migration` |
+
+**企业管理域**（组织 admin/owner；4 组，阶段4落地，本文定规范）：
+| 分组 | 菜单项 → 路由 |
+|---|---|
+| 工作台 | 组织工作台（域首页＝组织总览：组织信息/席位用量/额度水位/快捷入口；未加入组织时显示开通入口） |
+| 成员与额度 | 成员管理、额度管理 |
+| 治理 | 组织策略、组织空间 |
+| 套餐与用量 | 组织套餐、组织用量与审计 |
+
+> 企业管理 IA 源 [enterprise.md](enterprise.md) §1.2；路由命名阶段4登记 software-design 后落地，本文只定视觉/布局/组件/工作台规范。
+
+### 5.3 Header（`colorBgContainer`，细底边框）
+- 左：折叠触发 + **面包屑**（域 / 分组 / 页）。
+- 右：**主题切换**（浅 / 深 / 跟随系统，图标下拉，持久化 localStorage）+ 用户头像/名/角色下拉（**退出登录为正经菜单项**，弃裸 `<a>`；logout 语义见 T02）。
+
+### 5.4 Content
+- padding 24（`paddingLG`），全宽（后台不约束最大宽）。
+- 每页以 **`PageHeader`** 开头（标题 20/600 单行省略 + 描述 + 右侧主操作），弃长 Card title；下接内容卡片。概览页用指标卡网格（§5.5、§7.1）。
+
+### 5.5 页面形态规范（什么页面用什么布局）
+
+| 形态 | 适用页面 | 容器与结构 |
+|---|---|---|
+| **概览/工作台** | 平台运营概览、企业工作台 | 指标卡网格（MetricCard）+ 健康/待办列表卡 + 快捷入口；不放大表格 |
+| **管理列表** | 制品/专家/渠道/默认档/套餐/成员/审计/对账名单 | PageHeader（主操作）+ 筛选区 + DataTable；详情走 Drawer |
+| **配置** | 登录注册配置/邮件/组织策略/公告 | 单 Card + Form（竖排标签）；保存反馈说明生效时机 |
+| **详情/版本/diff** | 版本历史、定义 diff、轮次下钻 | **Drawer**（保留列表上下文）或页内 Descriptions；弃页内追加 Card |
+| **向导** | 上传制品、旧智能体导入 | 多步 Modal（≤720）或独立页；步骤态完整 |
+| **只读看板** | 体验套餐、对账看板 | Tabs + DataTable/指标卡 + JsonDetail |
+
+### 5.6 浮层选型规范（Modal / Drawer / 页内）
+
+| 场景 | 选型 | 宽度 | 理由 |
+|---|---|---|---|
+| 二次确认 / 破坏性操作 | **Modal**（ConfirmChange） | ≤480 | 聚焦阻断，展示 impact + diff |
+| 短表单创建/编辑 | **Modal** | ≤720 | 单一任务聚焦 |
+| 详情查看 / 长编辑 / 版本 diff | **Drawer**（右侧滑出） | 480–720 | 保留列表上下文，可对照 |
+| 复杂配置 / 多 Tab 详情 | **页内** | 全宽 | 空间充足，非浮层 |
+| 多步向导 | **大 Modal** 或独立页 | 720 | 步骤态完整 |
+
+- 规则：查看/编辑详情**优先 Drawer**（现 VersionHistory/DefinitionEditor 页内追加 Card 与裸 JSON 改 Drawer + 结构化编辑）；破坏性确认一律 Modal；短创建 Modal；复杂配置页内。
+- 浮层表面 `colorBgElevated` + `boxShadowSecondary`；蒙层 `colorBgMask`；焦点管理走 AntD 既有能力。
+
+## 6. 共享组件规范（两域共用，单源）
+
+| 组件 | 职责与规范 | 关键 token / API | 验收 |
+|---|---|---|---|
+| `PageHeader` | 页标题+描述+右侧操作区+可选返回；标题单行省略 | `Typography` title 20/600；`Flex` justify | 每页统一页头，无长 Card title |
+| `StatusTag` | **统一状态注册表**（替换 6 处重复 STATUS_TAG）：枚举→图标+颜色 Tag | 见 §6.1 | 全站状态色/图标单源，终态弱化 |
+| `DataTable` | 标准表格：行高 48/40、表头 `colorFillAlter`+title-md、仅悬停高亮无斑马、标题列省略、sticky 头、标准分页、loading 骨架、空态 | `Table` size/`components`；`colorFillAlter` | 行高两档；无斑马；标题省略 |
+| `MetricCard` | 概览指标卡：标签+数值（等宽）+趋势/状态+可选图标；点击钻取 | `Card`+`Statistic`+`fontFamilyCode` | 概览指标统一卡式 |
+| `DetailDrawer` | 详情/版本/diff 抽屉：标题+内容+操作；保留列表上下文 | `Drawer` 480–720；`colorBgElevated` | 详情走 Drawer 非页内追加 Card |
+| `Form` 规范 | 竖排标签在上、错误在字段下；数字用 `InputNumber`、数组用多选/`Select mode=tags`、JSON 用带校验结构化编辑；保存反馈说明生效时机 | `Form layout="vertical"`；`Form.Item` | 无裸 JSON TextArea/逗号串/数字 Input |
+| `ConfirmChange` | 危险变更二次确认（impact Alert + diff Table）；**所有危险变更真经过它** | `Modal` okButton danger；`Alert title`（v6） | 价格/导入等不再直存 |
+| `EmptyState` | 精简空态：必要说明 + 动作 | `Empty` + token | 无冗余装饰 |
+| `SecretConfiguredTag` | 凭证已配置/未配置 Tag + Tooltip 更新时间，**永不回显明文** | `Tag`/`Tooltip` | 明文零回显 |
+| `Feedback` | 全局 mutation 成功/失败反馈，**失败不静默**、展示 RFC9457 detail；成功说明生效时机 | `App.useApp()` message/notification（主题化，hook 版） | 无静默失败 |
+| `JsonDetail` | 结构化/等宽代码块呈现 JSON（替换对账裸 `<pre>`） | `fontFamilyCode`+`colorFillAlter`+`borderRadiusSM` | 无裸 pre 硬编码色 |
+| `ThemeProvider` | ConfigProvider(theme+cssVar)+App+三态切换+持久化 | `theme.algorithm`/`cssVar` | 浅/深/跟随可用且持久 |
+
+> **官方优先边界（复审裁定）**：AntD 6 **无 PageHeader**（v5 已移至 pro-components，**禁引 pro-components**），PageHeader 为 Typography+Flex 薄装配；EmptyState 折进官方 `Empty` + `Table locale.emptyText`，不另建平行空态；DataTable 行高走 `cellPaddingBlock` token，**不用 `components` 覆写平行渲染**；JsonDetail 用官方 `Typography` code/pre；MetricCard=Card+Statistic、DetailDrawer=Drawer、Feedback=App.useApp 均为薄装配，非平行实现。**禁静态 `message.*`/`Modal.confirm`/`notification.*`**（不吃主题 context），一律 hook 版。
+
+### 6.1 StatusTag 统一状态注册表（图标 + 颜色，终态弱化）
+
+| 语义状态 | 图标形状 | 颜色 token | 适用 |
+|---|---|---|---|
+| 草稿 / 默认 | 圆点/编辑形 | 中性 `colorTextTertiary` + `colorFillTertiary` | draft/default |
+| 已发布 / 生效 / 已接受 | 对勾形 | `colorSuccess` + `colorSuccessBg` | published/active/accepted |
+| 待处理 / 待接受 | 时钟形 | `colorWarning` + `colorWarningBg` | pending |
+| 失败 / 冻结 / 超限 | 叉/警示形 | `colorError` + `colorErrorBg` | error/frozen/over-limit |
+| 已退役 / 下架 / 停用（终态） | 减号形，**弱化** | 中性 `colorTextTertiary`（低饱和，≥4.5） | retired/disabled |
+
+- 状态＝图标形状 + 颜色共同表达（§13.5），不单靠颜色；终态（退役/停用）弱化。
+- 各页一律消费本注册表，禁再各自抄色映射。
+
+## 7. 逐页规格（平台运营域）
+
+> 每页：PageHeader + 内容卡片；表格走 DataTable；详情走 DetailDrawer；变更走 ConfirmChange + Feedback；状态走 StatusTag；形态按 §5.5/§5.6。
+> **功能接线整改**（创建入口可达/编辑目标ID/专家版本/套餐发布/导入全文/GET body→POST/邮件GET预填）已由整改计划 **T13/T12** 承载，本表只定**视觉与形态**，不重复其功能验收。US 回指 [platform.md](platform.md)。
+
+### 7.1 运营概览页 `/overview`（新增，域首页）
+
+- **形态**：概览（指标卡网格 + 健康/待办 + 快捷入口）。`/` 重定向至此（弃原重定向 `/catalog`）。
+- **内容（元数据级，禁会话正文/提示词/文件正文，REQ-QUALITY-04；指标均须有现成只读源，无源不放）**：
+  - 供给指标卡：已发布制品数、草稿制品数（`listCapabilities` 按 status）、已发布专家数、草稿专家数（`listExperts` 按 status）。
+  - 模型卡：模型渠道总数、启用渠道数（`listChannels` 按 status）。
+  - 计费卡：生效价格版本 rate_version（`getPricing`）、在售套餐数（`listPlans`）、公告提前天数（`getPricingConfig`）。
+  - 治理健康卡：最近每日对账恒等结果（reconcile daily GET）、冻结主体数（reconcile frozen GET）、未配对告警数（reconcile unpaired GET）；差异口径以 daily 恒等为准，不混 hourly 事件口径。
+  - 待办列表：待发布草稿（catalog/experts status=draft）、对账差异主体（reconcile daily）、冻结主体（reconcile frozen）。
+  - 快捷入口：上传制品、发布专家、调整价格、打开对账。
+- **数据来源约束**：只调**列表/只读 GET**（catalog/experts/channels/plans/pricing/pricing-config/reconcile daily·frozen·unpaired/trial-metrics）；**禁调专家/制品 detail（含人设/bindings 正文）与 POST 探活（有副作用）**；不新增后端聚合接口。reconcile 现无 console api 模块（页面内联 request），T17 补 `src/api/reconcile.ts` 只读封装（消费 T09 已登记 GET），属前端不属新后端接口。
+- **本轮不放（无只读源，复审裁定）**：探活失败渠道数（探活为 POST 有副作用）、待重发邀请（需 org ID、无全局列表端点，经组织迁入页查询）、待发布公告数（无明确只读源）。如需这些指标，另登记只读投影接口（演进），不在本轮诱导读正文或造假数据。
+- **交互**：指标卡/待办项点击钻取到对应管理页（带筛选）；loading 骨架；空态精简；失败 Feedback。
+- **验收**：US-PLT-15/16 元数据级口径；渲染真实数据非占位；浅/深对比度达标。
+
+### 7.2 其余页面
+
+| 路由 / 文件 | US | 形态 | 布局与关键组件 | 视觉/形态整改（功能接线见 T13/T12） |
+|---|---|---|---|---|
+| `/catalog` CapabilitiesPage | PLT-02/03 | 管理列表 | PageHeader（上传新版本主操作）+ 筛选 Select + DataTable（名称/类型/发布者/状态/操作）+ expandable 版本子表 | 操作列裸 `<a>`→Button link；状态走 StatusTag；版本详情走 DetailDrawer |
+| └ VersionUploadWizard | PLT-02 | 向导 | Modal 720 + Steps 4 步（步骤态完整）+ Form（semver 校验）+ Upload.Dragger；成功 Alert 扫描结论 + sha256/签名等宽 | 发布走 ConfirmChange |
+| `/experts` ExpertsPage | PLT-04 | 管理列表 | PageHeader + DataTable（名称/类型/发布者/状态/版本数/操作） | 状态走 StatusTag |
+| └ VersionHistory | PLT-04 | 详情 | **DetailDrawer**：版本 DataTable + 双 Select 结构化 diff | 弃页内追加 Card；diff 可读化 |
+| └ DefinitionEditor | PLT-04 | 详情/编辑 | **DetailDrawer** 720 + Alert 披露 + Tabs（人设 TextArea；bindings/permissions/authorization/team 带校验结构化编辑）；kind 用 Select | 裸 JSON→结构化/带校验 |
+| `/model/channels` ChannelsPage | PLT-05 | 管理列表 | PageHeader + Alert 红线 + DataTable（名称/供应商/base_url/优先级权重/状态/密钥 SecretConfiguredTag/探活·编辑）+ 探活结果 Alert；编辑 Modal：api_key 留空不改、JSON 带校验、priority/weight InputNumber | 数字/JSON 控件整改；创建走 ConfirmChange |
+| `/model/overlays` OverlayPage | PLT-06 | 管理列表 | DataTable（模型/官方卡窗口/思考 Tag/覆盖可用/默认档窗口比/配置覆盖）；编辑 Modal：Switch×2、sort_order InputNumber、default_level Select、window_ratio 校验、level_map 带校验 | 数字/JSON 整改 |
+| `/model/prices` PricesPage | PLT-07 | 只读看板+配置 | 三 Card：价格 DataTable 8 列（模型+基准 Tag/rate_version/四维单价/最低计费/物化倍率）+ upcoming 子 Card warning Alert + Tabs（发布 Form InputNumber×5 + DatePicker、精算预览可选模型、公告提前天数） | 「保存（二次确认）」改真确认；术语用「倍率」 |
+| `/model/time-bands` TimeBandsPage | PLT-08 | 管理列表+配置 | 时段 DataTable（模型/时段带+跨零点 Tag/星期/模式/rate_version）+ 发布 Form；weekdays 多选控件、HH:mm TimePicker、absolute 字段 label 中文化、409 Alert | 逗号串→多选；label 中文化 |
+| `/plan` PlansPage | PLT-09 | 管理列表 | DataTable（code/适用对象/状态/版本数/操作）+ expandable PlanVersionDiff（版本 9 列 + 双 Select diff，限额结构化）；新建 Modal 补 Form 校验；建版本 Modal 720 + LimitEditor | diff 状态走 StatusTag（现纯文本） |
+| `/plan/trial` TrialPlanPage | PLT-10 | 只读看板 | MetricCard×3（批次/积分/账号）+ 版本 DataTable | 状态走 StatusTag（文案归一） |
+| `/auth-config` AuthConfigPage | PLT-11 | 配置 | 单 Card 长 Form 9 项：Switch×5（两常量 disabled）、域名白名单/method_order Select mode=tags、Select×2；forceLogout 纳入 Form；先 POST impact-preview 再 ConfirmChange | 逗号串→多选；保存反馈说明生效时机 |
+| `/platform/email` EmailConfigPage | PLT-19 | 配置 | Form（provider_type/host/port InputNumber/starttls Switch/from_domain/from_display/credential Password）+ ConfirmChange；摘要经 GET 预填（T12）；子 Card 测试发送 + 结果 Alert 结构化判成败 | port 数字、starttls 布尔；测试结果结构化 |
+| `/migration/experts` ExpertImportPage | PLT-13 | 向导 | Steps 4（步骤态完整）+ Upload.Dragger + 每项 Card（人设 Tag + 绑定 DataTable + 缺件 warning/未映射 info Alert + 导入按钮） | 导入补二次确认 |
+| `/orgs/migration` OrgMigrationPage | PLT-12 | 管理列表 | Input 组织 ID 查询 + MetricCard×4 + 名单 DataTable（邮箱/状态 StatusTag/已加入/重发计数≥3 危险 Tag）；重发/完成 ConfirmChange | 状态走 StatusTag |
+| `/reconcile` ReconcilePage | PLT-16 | 只读看板 | Tabs 4：每日恒等（HealthTag + violations 结构化列表）/每小时 frozen DataTable + SubjectActions/未配对分页 DataTable/轮次下钻 JsonDetail；SubjectActions 恢复消费 ConfirmChange + 正向调整 Modal | 裸 pre/ul→结构化；硬编码色清零 |
+| `/login` Login | PLT-11 | 配置（公开） | 全屏居中品牌 Card（petrol 标识 + 字标）+ Form（邮箱/密码）+ error Alert + loading Button；**按公开 auth-config 渲染登录方式**；前端路由守卫 | 补品牌视觉；按配置渲染（现 380 白卡无品牌） |
+| `/accounts` 占位 | PLT-18(P1) | 占位 | PageHeader + EmptyState（说明 P1 + 必要动作） | 占位规范化 |
+| `/audit` 占位 | PLT-15(P1) | 占位 | 同上 | 占位规范化 |
+| `/orgs` 占位 | US-ENT(阶段4) | 工作台 | 企业管理域入口，按 §5.2 企业 IA + §7.1 工作台规范阶段4建 | — |
+
+## 8. 状态与反馈总则
+
+- **loading**：表格骨架/Spin；按钮 loading；概览指标卡骨架；禁白屏等待。
+- **empty**：EmptyState（必要说明 + 动作）。
+- **error**：页面级 ErrorBoundary + Result；mutation 失败经 Feedback 展示 RFC9457 `detail`/`code`，**不静默**（现多数 mutation 无 catch，须补）。
+- **success**：Feedback 成功提示**说明生效时机**（如「下一轮生效」「对后续邮件立即生效」，回指各 US 判据）。
+- **危险变更**：一律 ConfirmChange（impact + diff），okButton danger。
+
+## 9. 无障碍与键盘
+
+- 全部交互键盘可达；focus 可见（`focusOutline`）；菜单/表格/弹窗/抽屉焦点管理走 AntD 既有能力。
+- 对比度 ≥4.5（§3.7 浅色已量测；深色落地渲染验证）。
+- 状态不单靠颜色（图标形状 + 颜色，§6.1）。
+- 动效尊重 `prefers-reduced-motion`（`motion:false`）。
+- 语义化标题层级（PageHeader h1/节 h2）；表格表头语义。
+
+## 10. 落地约束
+
+- **零内联硬编码样式**：现 89 处/22 文件内联 style 清零，改 token 驱动 AntD props / `theme.useToken()` / `Flex`/`Space`。
+- **零自定义 CSS 文件**：不新增 css/less/scss（§13.5）；必要 CSS 变量经 `theme.cssVar` 桥接。
+- **token 单源**：所有颜色/间距/圆角/字体/动效读 token，禁硬编码 `#fff`/`#fafafa`/魔法数。
+- **三态主题持久化**：浅/深/跟随存 localStorage，刷新保持。
+- **术语**：遵守 glossary 标准词（倍率／组织／专家／积分），A.5 禁用词零命中；设计词汇沿 §13.5 用 token／主题，不引入未登记复合词。
+- **依赖方向**：domains→共享层单向；GUARDRAIL-14 脚本现未含 console 域分层规则，T17 扩脚本或靠域目录约定 + 审查兜底（登记 T17）。
+- **禁静态反馈**：无静态 `message.*`/`Modal.confirm`/`notification.*` 残留（现 33 处静态调用、main.tsx 无 antd `App`），一律 `App.useApp()` hook 版，确保吃主题。
+
+## 11. 验收判据（T17 验收，进阶段4解禁门）
+
+| 编号 | 判据 | 验证方式 |
+|---|---|---|
+| UI-1 | GUARDRAIL-20：token 单源 + 浅/深各页关键配对渲染对比度 ≥4.5（浅 Menu=Active、深 Menu=PrimaryText；终态文字=Tertiary；暗描述提亮）；对比度断言用 `theme.getDesignToken` 派生，**不抄色阶常量**（避免第二 token 源） | 自动化对比度脚本 + 逐页走查（浅/深各一遍） |
+| UI-2 | 零内联硬编码样式、零自定义 CSS 文件 | grep 内联 style/硬编码色 + 文件扫描 |
+| UI-3 | 浅/深/跟随三态可用且持久化 | 切换 + 刷新走查 |
+| UI-4 | 菜单 6 组 IA + 域切换 + 角色门控 + 图标 + 清标签 | 走查 + 角色切换 |
+| UI-5 | 概览页指标/健康/待办/快捷入口渲染真实数据（元数据级，无正文），钻取可达 | 真实 dev 走查 |
+| UI-6 | 形态/浮层规范：列表 DataTable、详情 Drawer、确认 Modal、配置页内；行高 40/48、标题省略、空态精简、表单标签在上/错误在下/保存反馈说明生效时机 | 逐页走查 |
+| UI-7 | 键盘可达 + focus 可见 + reduced-motion | 键盘走查 + 系统减弱设置 |
+| UI-8 | 状态色/图标单源（StatusTag），6 处重复映射清零 | grep STATUS_TAG 残留 |
+| UI-9 | mutation 失败不静默、展示 RFC9457 detail | 断网/错误注入走查 |
+| UI-10 | `make console-check`（typecheck + vitest）绿；共享组件（StatusTag/DataTable/PageHeader/MetricCard/DetailDrawer/ThemeProvider/OverviewPage）有组件测试 | 门禁 + 测试 |
+| UI-11 | 术语禁用词零命中 | `make guardrails` terms |
+| UI-12 | 逐页验收回指 US-PLT 编号 | 走查记录对回 platform.md GWT |
+| UI-13 | 无静态 message/Modal.confirm/notification 残留 | grep 扫描 |
+
+## 12. 依赖与缺口登记
+
+| 项 | 性质 | 处置 |
+|---|---|---|
+| `@ant-design/icons` | 补直接声明（现为 antd 传递依赖已锁，菜单未显式用图标） | package.json 补直接依赖声明（与 antd 6 兼容版）；本文图标体系依赖它 |
+| AntD 6 `Alert` 用 `title`（非 `message`） | v6 API 现状 | 现有代码已符合，新组件沿用 |
+| 邮件配置摘要 GET | **已覆盖** | 整改计划 T01 登记 / T12 实现（F35）；本文引用，不重复登记 |
+| 登录接线/会话/三态走查 | **已覆盖** | T02（会话/刷新/logout）/ T13（三态走页面）/ T14（浏览器复验）；本文只定登录页视觉/前端门控/按配置渲染 |
+| 页面功能接线缺陷 | **已覆盖** | T13（F36）/ T12；本文只定视觉/形态 |
+| 视觉/IA/概览/形态重设计 | **缺口 → T17** | 整改计划新增 T17 承载，进阶段4解禁门；依据本文 |
+| 概览聚合接口 | 不新增 | 概览由现有只读接口组合（§7.1）；性能优化聚合接口另议另登记 |
+| 图表库 | 现无（概览/对账/用量可视化） | 引入时按 §3.8 色板；本轮概览先用 MetricCard/结构化列表，图表另议 |
+| 企业管理域路由/接口/工作台 | 阶段4 | 本文定视觉/布局/组件/工作台规范；路由命名与接口阶段4登记 software-design 后落地 |
+
+## 13. 与既有文档关系
+
+- **§13.5 是界面规范真源**，本文为 console 落地细化，不推翻；新增 console 特有规则（如 Menu 选中文字 override）属细化，冲突回写 §13.5。
+- **接口唯一登记 software-design.md**：本文不定义接口；邮件 GET 引 T01/T12，概览组合现有接口不新增。
+- **需求判据真源＝三端故事 GWT**：逐页验收回指 US-PLT（platform.md）/US-ENT（enterprise.md）。
+- **执行载体＝整改计划 T17**：本文视觉/IA/概览/形态由 [../plans/phase-0-3-foundation-remediation-2026-11.md](../plans/phase-0-3-foundation-remediation-2026-11.md) T17 执行，进阶段4解禁门；功能接线/会话/邮件 GET 由 T02/T12/T13/T14 承载，本文不重复。
+- **本目录 README §0 设计正文表**登记本文；术语沿 glossary，无新增业务术语。

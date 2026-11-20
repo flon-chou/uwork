@@ -4,19 +4,19 @@
 > 状态：2026-11-20 用户已批准实施，执行载体为 ZCode 闲时任务；尚未启动实施。阶段 4 继续暂停；提交、数据处置、收费外发与部署分别以实际执行指令中的明确授权为准。
 > 基线：`49e4285`；审查与计划编写日期：2026-11-20。后续 HEAD 变化时先核对差异，不能直接套用旧行号。
 
-**目标**：修复阶段 0～3 已实现机制中的安全、事务、隔离、恢复和真实接线缺陷，完成跨端实际执行、六家供应商 PoC 与七天账单核对，形成阶段 4 解禁证据。
+**目标**：修复阶段 0～3 已实现机制中的安全、事务、隔离、恢复和真实接线缺陷，完成跨端实际执行、六家供应商 PoC 与七天账单核对，并完成 console 视觉与 IA 重设计（T17，依据 [console 界面设计](../design/console-ui.md)），一并形成阶段 4 解禁证据。
 
 **架构**：保留 Electron → Python/AgentScope → Java 控制面与模型网关、uwork-console → uwork-server 的既定边界；保持模块化单体和同库账务事务。按身份生命周期、消费生命周期、持久化边界逐条闭合，不新增第二套模型调用限额、通用任务平台、契约生成管线或微服务拆分。
 
 **技术栈**：沿用 AgentScope 2.0.12、Python 3.12/uv、Electron/React/antd 6、Java 25 release/Spring Boot/JDBC/MySQL；验证沿用 pytest、Vitest、真实 MySQL IT 与 Electron 冒烟。第三方能力以本机安装版本和官方公开接口为准，不升级技术栈来掩盖问题。
 
-**设计依据**：[实施总纲](implementation-plan-2026-11.md)、[架构总览](../design/architecture.md)、[软件设计](../design/software-design.md)、[客户端故事](../design/client.md)、[企业端故事](../design/enterprise.md)、[平台端故事](../design/platform.md)、[仓库约定](../../AGENTS.md)。本计划给出执行方案与验收安排；表、字段、状态、接口、错误码的生效登记仍只在软件设计正文，由 T01 先行回写。
+**设计依据**：[实施总纲](implementation-plan-2026-11.md)、[架构总览](../design/architecture.md)、[软件设计](../design/software-design.md)、[客户端故事](../design/client.md)、[企业端故事](../design/enterprise.md)、[平台端故事](../design/platform.md)、[console 界面设计](../design/console-ui.md)、[仓库约定](../../AGENTS.md)。本计划给出执行方案与验收安排；表、字段、状态、接口、错误码的生效登记仍只在软件设计正文，由 T01 先行回写。
 
 ## 1. 范围与完成口径
 
 ### 1.1 当前方案口径
 
-1. 阶段 4 暂停；底座整改、真实跨端链路、六家供应商实测、七天账单样本全部闭环后，提交证据申请解禁，不以部分通过自动解禁。
+1. 阶段 4 暂停；底座整改、真实跨端链路、六家供应商实测、七天账单样本、console 视觉与 IA 重设计（T17）全部闭环后，提交证据申请解禁，不以部分通过自动解禁。
 2. 不过度设计：保留 `max_concurrent_runs` 的顶层执行准入语义；内部推理、工具、重试、标题和压缩不重复占用顶层名额，不因并发限额中途截断已启动任务。不新增独立模型调用上限或对应套餐、组织配置项。
 3. 在途调用仍逐条登记、观测、计价、恢复；调用计数是事实，不等于新增一个业务限额。余额/成员额度耗尽、撤权等既有安全边界仍实时阻止新调用。
 4. 修复错价不能退化为“一轮只能调用一个模型”；同一顶层执行中的获准模型各自使用正确、不可变的价格快照。
@@ -96,6 +96,7 @@
 | F37 | `uwork-server/src/test/java/com/uwork/server/it/L7PricingIT.java:151` 自等断言；`uwork-console/vite.config.ts:20` 全局豁免异常 | 源码 | T14 | 复验-1/2 |
 | F38 | PoC只手工驱动部分钩子；采样脚本缺关联/缓存写、缺账单仍零退出；上游成本有字段无写入链 | 源码＋未执行记录 | T15 | 价格-4/恢复-6/复验-3/供应商-1～6 |
 | F39 | `uwork-server/src/main/java/com/uwork/server/auth/AuthController.java:78` 直接相信传入转发头，限流来源缺可信边界 | 源码，计划核对时补入 | T02 | 身份-5 |
+| F40 | console 菜单 IA 混乱、无概览页、无页面形态/浮层选型规范、视觉裸 AntD 默认（用户审阅 2026-11-20；设计真源 console-ui.md 基线 v2） | 源码（AdminLayout.tsx:7-40、App.tsx 路由）＋用户审阅 | T17 | UI-1～13 |
 
 ## 3. 执行方案与最小结构调整
 
@@ -177,7 +178,7 @@
 | billing/pricing/gateway | 消费执行者 | T05→T06→T07→T08→T09 串行；T04 的计量字段先交接 |
 | audit 与隐私投影 | 审计执行者 | T04 冻结写入接口后再交 T10/T12 |
 | catalog/expert/plan 的写入服务 | 供给执行者 | T10→T11；T13 后端读取补口接棒 |
-| console 与对应真实 API 接线 | 界面执行者 | 后端接口冻结后执行 T13；不改后端未批准语义 |
+| console 与对应真实 API 接线、视觉与 IA 重设计 | 界面执行者 | 后端接口冻结后执行 T13→T17（T17 依据 console-ui.md）；T12 改 console 认证/邮件页、T14 改 vite/test setup 时由界面执行者接棒同文件，不并发；不改后端未批准语义 |
 | 本机 MySQL IT、真实应用启动、供应商账户 | 验证执行者 | 同一测试库不能并发清库；收费调用和外发前确认授权 |
 
 ### 4.2 依赖图的文字真源
@@ -189,7 +190,8 @@ T02 + T04 → T05 → T06 → T07 → T08 → T09
 T04 → T10 → T11
 T02 + T04 + T10 + T11 → T12
 T03 + T09 + T10 + T11 + T12 → T13
-T03～T13 全部通过 → T14 → T15 → T16
+T13 → T17
+T03～T13 + T17 全部通过 → T14 → T15 → T16
 ```
 
 允许身份、审计、供给独立源文件并行；消费主链保持单写者串行。T15 的账户权限和账单导出准备可提前，但七天计量样本必须来自 T14 通过后的同一稳定实现；期间修复影响计量的代码后重新建立样本窗口。
@@ -206,7 +208,7 @@ T03～T13 全部通过 → T14 → T15 → T16
 
 **输入/输出**：输入本计划 §3；输出稳定会话与 refresh 历史、closing、完整价格集、链字节协议、配置/对账持久化的唯一登记。新增表仅为 `business_auth_refresh_token`、`system_pricing_config`、`system_reconcile_run`；其他调整复用已有实体。最终表数由脚本实际解析断言，不沿用 45 的旧常量。
 
-- [ ] 对本计划 F01～F39 逐项核对基线；新发现归入既有任务及相应验收，不开平行遗忘清单。
+- [ ] 对本计划 F01～F40 逐项核对基线；新发现归入既有任务及相应验收，不开平行遗忘清单。
 - [ ] 先隔离测试数据源：Java IT仍用`uwork_cloud_it`；L1与新跨端链分别用`uwork_e2e_l1`、`uwork_e2e_foundation`；七天样本用按窗口标识隔离的`uwork_poc_<window_id>`并全窗保留。扩展mysql.sh的测试库创建/重置入口，明确禁止操作`uwork_cloud`及非测试名称；PoC库只创建/检查版本，不默认重置。统一测试启动器显式注入Spring数据源，Python查询使用同一库名并在首个写入前核对`SELECT DATABASE()`，移除E2E/PoC硬编码dev库和固定日志路径。
 - [ ] 在更改业务结构前，用本地仿真上游运行最小真实官方装配探针：真实chat服务触发连续模型请求、自动标题与压缩，核实动态request_id与共同顶层归属传递的公开扩展点。标题发生在主回复持久化之后，不能用主Agent回复结束直接close；用实际服务执行完成边界或已登记的辅助工作完成事实触发关闭。结果必须先落入测试，再冻结T03/T14装配方式；公开接口不能满足时明确阻断，不以手工钩子或私有补丁伪造通过。
 - [ ] 回写软件设计相应节及 DDL：refresh 历史/会话引用及30天滚动到期；既有运行限额的默认/继承规则；设备唯一键；批次 closing及辅助工作结束边界；用户价格集与逐尝试上游成本快照；审计链位置/唯一键；验证码票据的人机验证摘要；配置和对账结果表。
@@ -690,7 +692,7 @@ uv run --project uwork-client/backend python uwork-client/backend/tests/poc/poc2
 
 **修改文件**：本计划、`docs/plans/implementation-plan-2026-11.md`、`docs/README.md`；只在用户确认解禁后修改总纲的暂停状态。
 
-- [ ] 独立审查全部实际 diff、设计与入口，按 F01～F39 回查；不使用只读搜索代理代替完整代码审查。
+- [ ] 独立审查全部实际 diff、设计与入口，按 F01～F40 回查；不使用只读搜索代理代替完整代码审查。
 - [ ] 报告逐项记录：修改基线、复现命令、修复前失败、修复后结果、实际测试数/失败/跳过、真实页面和进程证据、供应商/七天窗口证据。
 - [ ] 检查本计划全部任务、§6解禁门及后置责任；未知交错风险必须已有复现关闭或有反证和防线测试，不能留“应该没问题”。
 - [ ] 提交解禁申请，明确“可恢复阶段4”不等于“已达到GA”；未获确认继续保持暂停。
@@ -702,14 +704,60 @@ git diff --check
 git status --short
 ```
 
+### T17：console 视觉与 IA 重设计（依据 console-ui.md，进解禁门）
+
+**设计依据**：`docs/design/console-ui.md`（基线 v2，含 §9.3 复审修订）。只做该规格承载的视觉/IA/概览/形态规范；功能接线/会话/邮件 GET 由 T02/T12/T13/T14 承载，不重复。不提前交付企业域功能（阶段4）与客户端工作台（阶段5）。
+
+**前置**：platform.md §1.2 IA 已回写对齐 console-ui.md §5.2（6 组＋概览，保留组织运营支持视图）；扩 `scripts/guardrails/dep-direction.py` 增 console 域分层规则（domains→共享层单向），或规格改口径靠域目录约定＋审查兜底（二选一登记）。
+
+**子步骤（体量拆分，界面单写者串行；a 可与消费链并行）**：
+- **T17a** theme 系统＋布局壳＋共享组件：tokens/presets/ThemeProvider（浅/深/跟随＋持久化＋antd `App`）、AdminLayout（浅色 Sider/域切换/6 组菜单图标/Header 面包屑＋主题切换＋用户区）、薄装配组件、前端路由守卫（仅无 token 跳登录，非安全边界）、`/` 重定向概览。
+- **T17b** 逐页重设计＋概览：`src/pages/*` 迁入 `src/domains/platform/*`（**同步迁 13 个既有测试＋重锚 import**，或先落 `@/` 别名）、补 `src/api/reconcile.ts` 只读封装、概览页（仅只读源指标）、逐页按形态/浮层规范。
+- **T17c** 验收走查：浏览器浅/深各走 UI-1～13＋**重采 T13 六条功能链**（证据绑 commit）、对比度断言、局部关 vite 豁免自验。
+
+**修改文件**：`uwork-console/package.json`（@ant-design/icons 补直接声明）、`src/main.tsx`（包 antd `App`）、`src/App.tsx`、`src/layout/AdminLayout.tsx`、`src/pages/*`→`src/domains/platform/*`（含 `__tests__` 同步迁移）、`src/components/ConfirmChange.tsx`、`SecretConfiguredTag.tsx`、`src/api/http.ts`/`session.ts`（401 刷新消费面与守卫协同避免双跳；会话语义本身归 T02）、`vite.config.ts`（T17c 局部关 dangerouslyIgnoreUnhandledErrors 自验，T14 统一拆）、`scripts/guardrails/dep-direction.py`（前置）。
+
+**新增文件**：`src/theme/tokens.ts`、`presets.ts`、`ThemeProvider.tsx`、`src/theme/__tests__/contrast.test.ts`（用 `theme.getDesignToken` 派生断言，**不抄色阶常量**）；`src/components/PageHeader.tsx`、`StatusTag.tsx`、`DataTable.tsx`、`MetricCard.tsx`、`DetailDrawer.tsx`、`Feedback.tsx`（EmptyState 折进 `Empty`＋`Table locale.emptyText`、JsonDetail 用 `Typography`，不另建平行组件）；`src/domains/platform/overview/OverviewPage.tsx`；`src/api/reconcile.ts`；`src/domains/enterprise/`（占位规范）。
+
+**测试文件**：`src/components/__tests__/StatusTag.test.tsx`、`DataTable.test.tsx`、`PageHeader.test.tsx`、`MetricCard.test.tsx`、`DetailDrawer.test.tsx`；`src/theme/__tests__/ThemeProvider.test.tsx`、`contrast.test.ts`；`src/domains/platform/overview/__tests__/OverviewPage.test.tsx`；**既有 13 个页面/组件/api 测试同步迁移并重锚**（ConfirmChange/SecretConfiguredTag/Login/CapabilitiesPage/ModelPages/ExpertsPage/PlansPage/ExpertImportPage/OrgMigrationPage/AuthConfigPage/EmailConfigPage/ReconcilePage/http）。
+
+**接口**：不新增后端接口。概览只调列表/只读 GET（catalog/experts/channels/plans/pricing/pricing-config/reconcile daily·frozen·unpaired/trial-metrics），**禁 detail（含人设/bindings 正文）与 POST 探活（副作用）**；无只读源指标（探活失败数/待重发邀请/待公告数）本轮不放（console-ui.md §7.1）。邮件摘要 GET 沿用 T12；登录/会话沿用 T02/T13。
+
+| 用例（统一引 console-ui.md UI 编号，不另立视觉编号） | 实际页面操作 | 必须观察 |
+|---|---|---|
+| UI-1 | 浅/深关键配对对比度（getDesignToken 派生断言） | ≥4.5；浅 Menu=Active(5.44)、深 Menu=PrimaryText(6.89)；终态文字=Tertiary；暗描述 #8A92A6 配浮层 5.28 |
+| UI-3 | 切换浅/深/跟随并刷新 | 三态正确、持久化、无闪默认 |
+| UI-4 | 菜单 6 组 IA＋域切换＋角色门控 | 概览/市场供给/模型与计价/账号与访问/治理与账务/迁移工具；图标齐；label 无 US 编号/P1；非 operator 不见平台组 |
+| UI-5 | 打开概览 | 只读源指标渲染真实数据（元数据级，无正文）；钻取可达；无 detail/POST 探活调用 |
+| UI-6 | 列表/详情/确认/配置各形态 | 列表 DataTable、详情 Drawer(≤720)、确认 Modal、配置页内；行高 40/48、标题省略 |
+| UI-8/UI-13 | 状态/样式/静态反馈扫描 | StatusTag 单源（6 处清零）；零内联硬编码、零自定义 CSS；无静态 message/Modal.confirm |
+| UI-7 | 键盘走查＋系统减弱动效 | 全交互可达、focus 可见、reduced-motion 生效（matchMedia 桩恒 false，须浏览器验） |
+| UI-9 | mutation 失败注入 | Feedback 展示 RFC9457 detail，不静默 |
+| 六链重采 | T13 页面-1～6 在 T17 重构后 UI 上重走 | 功能不回归；证据绑 T17 commit（T13 重构前浏览器证据作废重采） |
+
+- [ ] T17a 先落组件测试与对比度断言（含 Menu 浅/深 override 红验：浅默认 3.27、深默认 3.80 均不达 AA）。
+- [ ] T17b 迁目录同步迁测试＋重锚 import（或先落 `@/` 别名）；T12/T13 命令段 vitest 路径改 domains 或全量 `pnpm test`，避免无匹配文件退出 1。
+- [ ] T17c 浏览器浅/深各走 UI-1～13＋重采六链；局部关 vite 豁免自验，T14 统一拆豁免后重跑 UI 验收。
+- [ ] 概览只读源约束落测试（断言无 detail/POST 探活调用）。
+
+```bash
+pnpm --dir uwork-console typecheck
+pnpm --dir uwork-console test
+pnpm --dir uwork-console build
+make guardrails
+```
+
+**通过条件**：console-ui.md UI-1～13 全过；浅/深浏览器走查＋六链重采证据齐备（绑 commit）；零内联硬编码/零自定义 CSS/StatusTag 单源/无静态反馈；不提前交付企业域功能（阶段4）与客户端工作台（阶段5）。本任务进阶段4解禁门（§6）。
+
 ## 6. 阶段 4 解禁门
 
 以下全部满足才可申请；没有“部分通过自动放行”。
 
-- [ ] F01～F39 均有主责任务和结论；全部本范围安全、资金、隔离、恢复及界面闭环问题已关闭。
+- [ ] F01～F40 均有主责任务和结论；全部本范围安全、资金、隔离、恢复及界面闭环问题已关闭。
 - [ ] 登记与实现一致：稳定会话、价格快照、closing、审计字节协议、配置和对账结果均无平行口径；废弃接口/分支已删除。
 - [ ] `make foundation-check` 全部组成门通过，单跑 LedgerIT 与全集均通过；无全局异常豁免、空断言、零用例假绿或安全负例跳过。
-- [ ] 真实 MySQL 并发与崩溃恢复、真实官方执行链、真实 Electron/preload/IPC、真实浏览器六条管理链分别有证据。
+- [ ] 真实 MySQL 并发与崩溃恢复、真实官方执行链、真实 Electron/preload/IPC、真实浏览器六条管理链分别有证据（六链于 T17 重构后重采、绑 commit；T13 重构前浏览器证据作废）。
+- [ ] T17 console 视觉与 IA 重设计通过：console-ui.md UI-1～13 全过（主题三态/浅深对比度/6 组 IA/概览只读源/形态浮层/StatusTag 单源/零内联零自定义 CSS/键盘/组件测试/术语/无静态反馈），浅深浏览器走查＋六链重采证据齐备（绑 commit）。
 - [ ] 六家真实供应商 PoC 全部闭环，七天账单样本窗口完成、非空、口径可核对且达到设计偏差判据。
 - [ ] 真实邮件与人机验证有接入证据；没有借开发兜底冒充生产发送或验证成功。
 - [ ] 非开发启动与密钥注入通过；双实例配置一致、工作项不重复处理；实际资源在退出、故障后可回收。
@@ -739,7 +787,7 @@ git status --short
 
 | 项目 | 结论 |
 |---|---|
-| 审查问题闭环 | F01～F39均有任务与明确验收；并发/RR/误冻结分别标明复现状态 |
+| 审查问题闭环 | F01～F40均有任务与明确验收；并发/RR/误冻结分别标明复现状态 |
 | 防过度设计 | 不新增第二调用限额；保留既定栈；新持久化仅为稳定刷新历史、易失配置与缺失对账结果，各自有直接缺陷依据 |
 | 输出质量 | 并发仅在新顶层任务入口限制；内部推理/工具/辅助调用不重复占用，不以截断结果换测试通过 |
 | 隐藏关联 | 正常刷新与在途轮的稳定会话、多个模型最低费、跨月在途、匿名嵌套正文、真实IPC、GET body均纳入 |
@@ -761,3 +809,32 @@ git status --short
 | unknown后迟到usage可能误改事实并触发误冻结 | §3.4/T08/T09增加不可覆盖规则与恢复-6/对账-5联合验收 |
 | 新DDL只验证IT库，E2E/PoC仍落旧dev库 | T01统一测试服务/库名/日志传递，独立瞬时库与七天保留库，T02移除旧列断言 |
 | 七天采集器可能缺维度/缺数据仍假绿，成本链为空 | T05/T08补逐尝试成本写入；T15先验采集比较器，再开窗，补明确CLI和全窗非零失败判据 |
+
+### 9.2 用户审阅后的计划增补（2026-11-20）
+
+| 缺口 | 已回写的执行约束 |
+|---|---|
+| console 菜单 IA 混乱、无概览、无形态/浮层规范、视觉裸默认（F40） | 新增 T17（依据 console-ui.md 基线 v2）；T13→T17 界面单写者串行；T17 纳入 §6 解禁门；登录/邮件 GET/功能接线引 T02/T12/T13/T14 不重复；概览组合现有只读接口不新增后端聚合接口 |
+
+### 9.3 全面复审修正（2026-11-20，三路对抗审查＋亲验）
+
+> 亲验：89 内联/22 文件、6 处 STATUS_TAG、浅色 11 组对比度、色阶（generate 与蓝板逐位一致）、AntD6 Menu 有 itemSelectedColor/darkItemSelectedColor、AntD6 无 PageHeader、编号无撞号、依赖图无环——均吻合。下列为复审揪出并已回写的修正。
+
+| 级别 | 发现 | 证据 | 处置（已回写） |
+|---|---|---|---|
+| 高 | 暗色对比度不达 AA：暗 Menu Active 3.80、暗描述配浮层 4.28、终态 Quaternary 浅 2.34/暗 2.78 | node 亲验量测 | console-ui.md §3.4/§3.5/§3.7/§6.1：暗 Menu=PrimaryText(6.89)、暗 Tertiary 提亮 #8A92A6(5.28)、终态文字=Tertiary(4.97/4.71) |
+| 高 | 概览多指标无只读源（探活 POST 有副作用/待重发邀请需 orgID/待公告数无源），诱导读正文或假数据 | console api model.ts:95、expert.ts；server OrgMigrationController/ReconcileQueryService | console-ui.md §7.1 裁剪指标＋禁 detail/POST 探活；T17 接口段同步；无源项另登记演进 |
+| 高 | 迁目录断 import 与 13 既有测试；T12/T13 vitest 路径命令在 T17 后必红 | plan T13 测试段；console src/pages/*/__tests__；tsconfig 无别名 | T17b 同步迁测试＋重锚（或 @/ 别名）；命令改全量 test |
+| 高 | T13 浏览器六链证据采于重构前，T17 后失效 | plan:606/712/753 | T17c 重采六链绑 commit；§6 证据指 T17 后 |
+| 高 | 旧 IA 平行真源：platform.md §1.2 仍旧 11 分支、丢组织运营支持视图 | platform.md:20-38 | 已回写 platform.md §1.2 对齐 6 组＋概览（保留组织运营支持视图） |
+| 中 | F01～F39 残留 4 处未含 F40 | plan:211/695/750/784 | 改 F01～F40 |
+| 中 | 视觉-1~8 与 UI-1~12 双编号＝平行判据 | plan:99/721-728 | 统一 UI-1～13 |
+| 中 | 单写者 console 行漏 T12/T14 同改 console | plan:181/556/617 | 补接棒口径 |
+| 中 | 静态 message 33 处不吃主题、main 无 App | console main.tsx:14；grep | console-ui.md §6/§10/UI-13 禁静态＋App.useApp；T17 main 包 App |
+| 中 | T17 体量最大且卡七天窗口前 | plan:707/194 | 拆 T17a/b/c，a 可与消费链并行 |
+| 中 | UI-10 要 7 组件测试 T17 只列 5；contrast 抄色阶常量＝第二 token 源 | ui:370；plan:715 | 补 MetricCard/DetailDrawer/ThemeProvider；contrast 用 getDesignToken 派生 |
+| 中 | T17 跑在 T14 拆豁免前易假绿；matchMedia 桩恒 false | vite.config:20；setup.ts:72 | T17c 局部关豁免自验＋浏览器验跟随/reduced-motion；T14 后重跑 |
+| 中 | console 无 refresh 消费面，新守卫易双跳 | http.ts:63-67；T02 只改 server | http/session 刷新消费面归 T13/T17；守卫仅无 token 跳转 |
+| 中 | dep-direction 脚本无 console 域分层规则 | scripts/guardrails/dep-direction.py:38-49 | T17 前置扩脚本或改口径（二选一登记） |
+| 中 | §1.1/§9 未同步 T17；「阶段5工作台」措辞误（企业属阶段4） | plan:19/784/709 | §1.1 同步；措辞改企业域功能(阶段4)/客户端工作台(阶段5) |
+| 低 | Drawer 760 超 480-720；企业 IA 组织总览重复两组；icons 实为传递依赖已锁 | ui:315/218/378；pnpm-lock:91 | Drawer 720；企业 4 组去重；icons 改「补直接声明」 |

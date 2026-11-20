@@ -1,14 +1,18 @@
 /**
- * 设备身份（软件设计 §7.14；Task 5）：Ed25519 密钥对生成、私钥入 safeStorage（OS 钥匙串）、
- * 指纹＝SHA-256(公钥 DER) hex、云端注册调用与内核 device.json 登记。
+ * 设备身份（软件设计 §7.14；T03 §3.2）：Ed25519 密钥对只初始化一次、私钥入
+ * safeStorage（OS 钥匙串）、指纹＝SHA-256(公钥 DER) hex、云端幂等登记与
+ * 内核 device.json 按账号映射登记。
  *
- * 注册流程：无 device.json 才注册（幂等）；主进程在登录会话建立后执行，
- * 云端 POST /api/v1/devices（经内核控制面单通道透传、登录态 Bearer）→
- * 内核票据通道 POST /v1/device/identity 落盘。渲染层消费面随 US-CLI-67（P2）。
+ * 流程（§3.2：每次建立登录会话仍调用云端幂等登记/绑定，不以本地映射存在跳过）：
+ * 主进程在登录会话建立后执行——先回读本地身份（device.json 按账号映射）；
+ * 本地密钥缺失时生成（仅以「明确不存在」为初始化条件；网络/读取失败不生成新私钥）；
+ * 云端 POST /api/v1/devices（经内核控制面单通道透传、登录态 Bearer；唯一键
+ * (account_id, public_key_fingerprint)，吊销不复活）→ 内核票据通道
+ * POST /v1/device/identity 落盘（account_id 索引）。渲染层消费面随 US-CLI-67（P2）。
  */
 
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { app, safeStorage } from "electron";
 import type { KernelSupervisor } from "./kernel";
@@ -21,23 +25,48 @@ export interface DeviceIdentity {
   public_key_fingerprint: string;
 }
 
+function privateKeyPath(): string {
+  return path.join(app.getPath("userData"), PRIVATE_KEY_FILE);
+}
+
 export function fingerprintOf(publicKeyDer: Buffer): string {
   return createHash("sha256").update(publicKeyDer).digest("hex");
 }
 
 /** 私钥仅 OS 钥匙串（safeStorage 密文，存 Electron userData——非 UWork 数据根，§7.14 凭证红线）。 */
-export function generateDeviceKeyPair(): { publicKeyDer: Buffer; fingerprint: string } {
+function generateDeviceKeyPair(): { publicKeyDer: Buffer; fingerprint: string } {
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error("safeStorage 不可用：设备私钥仅存 OS 钥匙串，拒绝落明文（§7.14）");
   }
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const pem = String(privateKey.export({ type: "pkcs8", format: "pem" }));
   writeFileSync(
-    path.join(app.getPath("userData"), PRIVATE_KEY_FILE),
+    privateKeyPath(),
     safeStorage.encryptString(pem),
   );
   const publicKeyDer = publicKey.export({ type: "spki", format: "der" }) as Buffer;
   return { publicKeyDer, fingerprint: fingerprintOf(publicKeyDer) };
+}
+
+/**
+ * 设备密钥只初始化一次（§3.2）：仅以「明确不存在」为生成条件；
+ * 密文存在但解密失败等读取异常向上抛，不生成新私钥覆盖（网络/读取失败不换钥）。
+ */
+function loadOrCreateKeyPair(): { publicKeyDer: Buffer; fingerprint: string } {
+  const file = privateKeyPath();
+  if (existsSync(file)) {
+    const pem = safeStorage.decryptString(readFileSync(file));
+    // 从 PEM 重导出公钥（不重新生成密钥——物理密钥跨会话稳定，桌面-4）
+    const { createPrivateKey, createPublicKey } =
+      require("node:crypto") as typeof import("node:crypto");
+    const publicKey = createPublicKey(createPrivateKey(pem));
+    const publicKeyDer = publicKey.export({
+      type: "spki",
+      format: "der",
+    }) as Buffer;
+    return { publicKeyDer, fingerprint: fingerprintOf(publicKeyDer) };
+  }
+  return generateDeviceKeyPair();
 }
 
 async function kernelJson(
@@ -61,17 +90,13 @@ async function kernelJson(
   return { status: response.status, body: parsed };
 }
 
-/** 确保本机设备身份：已登记直接回读，否则生成密钥对→云端注册→内核落盘。 */
+/** 确保本机设备身份并按账号绑定云端设备：每次登录会话都调用（云端幂等，§3.2）。 */
 export async function ensureDeviceRegistered(
   supervisor: KernelSupervisor,
   accountId: string,
   accessToken: string,
 ): Promise<DeviceIdentity> {
-  const existing = await kernelJson(supervisor, accountId, "/v1/device/identity", { method: "GET" });
-  if (existing.status === 200) {
-    return existing.body as unknown as DeviceIdentity;
-  }
-  const { publicKeyDer, fingerprint } = generateDeviceKeyPair();
+  const { publicKeyDer, fingerprint } = loadOrCreateKeyPair();
   const registered = await kernelJson(supervisor, accountId, "/v1/devices", {
     method: "POST",
     headers: {
@@ -92,6 +117,7 @@ export async function ensureDeviceRegistered(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
+      account_id: accountId,
       device_id: registered.body.device_id,
       public_key_fingerprint: fingerprint,
     }),
@@ -99,5 +125,8 @@ export async function ensureDeviceRegistered(
   if (stored.status !== 200) {
     throw new Error(`device.json 登记失败：HTTP ${stored.status}`);
   }
-  return stored.body as unknown as DeviceIdentity;
+  return {
+    device_id: String(registered.body.device_id),
+    public_key_fingerprint: fingerprint,
+  };
 }

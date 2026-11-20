@@ -1,28 +1,123 @@
-/** 认证 IPC 面：renderer → preload → main → 内核 /v1/**（控制面单通道，架构 §2）。
+/**
+ * 认证 IPC 面（T03；§3.2 底座整改计划）：renderer → preload → main → 内核 /v1/**
+ * （控制面单通道，架构 §2）。
  *
- * refresh 会话凭证只存进程内存（safeStorage 可用性检测就绪；持久化载体须
- * 先在软件设计 §1.3 登记文件位，阶段 2 账号面处理）——重启需重新登录。
+ * 凭据边界：refresh 由本模块经 auth-session-store 加密持久化（access 仅内存）；
+ * IPC 仅返回账号展示信息与就绪状态——renderer 拿不到 access/refresh/私钥/票据密钥。
+ * 主进程统一续期单飞：并发遇到 access 到期只发一次 refresh，等待者共享结果；
+ * 切号/退出使旧续期结果失效，迟到响应不复活旧账号；刷新响应丢失或落盘失败后
+ * 不盲重放旧 refresh，明确重新登录恢复（§3.2）。
+ * 登录成功→设备幂等登记/绑定→停引导运行时→按活跃账号根装配账号运行时。
  */
 
 import { ipcMain, safeStorage } from "electron";
 import { ensureDeviceRegistered } from "./device";
 import { KernelSupervisor } from "./kernel";
 import { dataRoot } from "./paths";
+import { clearSession, loadSession, saveSession } from "./auth-session-store";
 
 const supervisor = new KernelSupervisor();
 let started: Promise<number> | null = null;
 
-interface AuthSession {
+/** 当前活跃账号展示信息（IPC 唯一出口；不含任何凭据）。 */
+interface ActiveAccountInfo {
   account_id: string;
   email: string;
-  refresh_token: string;
+  runtime: "bootstrap" | "account";
 }
 
-const sessions = new Map<string, AuthSession>();
+let active: ActiveAccountInfo | null = null;
 
-function ensureKernel(): Promise<number> {
-  started ??= supervisor.start();
-  return started;
+// —— 续期单飞（§3.2）——
+interface AccessState {
+  accessToken: string;
+  expiresAt: number;
+  generation: number;
+}
+
+let access: AccessState | null = null;
+let refreshInFlight: Promise<{ accessToken: string; generation: number } | null> | null =
+  null;
+let refreshAccountId: string | null = null;
+const ACCESS_TTL_MS = 14 * 60 * 1000; // 服务端 15 分钟；提前 1 分钟进入续期窗口
+
+function accessValid(): boolean {
+  return access !== null && Date.now() < access.expiresAt;
+}
+
+/** 主进程统一续期：同一会话并发只发一次 refresh，等待者共享结果。 */
+async function ensureAccessToken(accountId: string): Promise<string | null> {
+  if (access !== null && access.generation === generationOf(accountId) && accessValid()) {
+    return access.accessToken;
+  }
+  const persisted = await loadSession();
+  if (persisted === null || persisted.account_id !== accountId) {
+    return null; // 无持久会话或账号不符：明确重新登录，不盲重放旧 refresh
+  }
+  if (refreshInFlight !== null && refreshAccountId === accountId) {
+    return (await refreshInFlight)?.accessToken ?? null; // 等待者共享同一次刷新
+  }
+  refreshAccountId = accountId;
+  refreshInFlight = (async () => {
+    try {
+      const response = await supervisor.request("/v1/auth/refresh", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ refresh_token: persisted.refresh_token }),
+      });
+      if (response.status !== 200) {
+        // 复用检测/策略升级等：撤销已提交，本地会话不再有效
+        await clearSession();
+        return null;
+      }
+      const body = (await response.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+      };
+      if (typeof body.access_token !== "string" || typeof body.refresh_token !== "string") {
+        return null;
+      }
+      // 新密文原子替换旧密文（服务端轮换后旧 refresh 已消费）
+      await saveSession({
+        account_id: accountId,
+        email: persisted.email,
+        refresh_token: body.refresh_token,
+      });
+      access = {
+        accessToken: body.access_token,
+        expiresAt: Date.now() + ACCESS_TTL_MS,
+        generation: generationOf(accountId),
+      };
+      return { accessToken: body.access_token, generation: access.generation };
+    } catch {
+      // 刷新响应丢失（网络断等）：不盲重放已可能消费的旧 refresh——明确重新登录
+      return null;
+    } finally {
+      refreshInFlight = null;
+      refreshAccountId = null;
+    }
+  })();
+  return (await refreshInFlight)?.accessToken ?? null;
+}
+
+// 会话代际：切号/退出即失效旧续期结果与内存 access（迟到响应不复活旧账号）
+const generations = new Map<string, number>();
+
+function generationOf(accountId: string): number {
+  return generations.get(accountId) ?? 0;
+}
+
+function bumpGeneration(accountId: string): void {
+  generations.set(accountId, (generations.get(accountId) ?? 0) + 1);
+  if (access !== null && access.generation !== generationOf(accountId)) {
+    access = null;
+  }
+}
+
+async function ensureKernel(): Promise<void> {
+  if (supervisor.account !== null) return; // 账号运行时已就位（§3.2 单运行时）
+  started ??= supervisor.start(null); // 引导运行时（登录成功后切账号运行时）
+  await started;
 }
 
 async function kernelJson(path: string, body?: unknown): Promise<{
@@ -47,32 +142,80 @@ async function kernelJson(path: string, body?: unknown): Promise<{
   return { status: response.status, body: parsed };
 }
 
-/** 登录会话建立后注册设备身份（§7.14：主进程执行；失败仅记录，不阻断登录）。 */
-async function registerDeviceQuietly(body: Record<string, unknown>): Promise<void> {
+/**
+ * 登录会话建立：设备幂等登记/绑定（§7.14/§3.2，失败不阻断登录、下次登录重试）→
+ * 持久化加密会话 → 停引导运行时 → 按账号根装配账号运行时（§3.2）。
+ */
+async function establishSession(body: Record<string, unknown>): Promise<void> {
   const accountId = body.account_id;
-  const accessToken = body.access_token;
-  if (typeof accountId !== "string" || typeof accessToken !== "string") return;
+  const refreshToken = body.refresh_token;
+  if (typeof accountId !== "string" || typeof refreshToken !== "string") return;
+  const email = typeof body.email === "string" ? body.email : accountId;
+  const accessToken = typeof body.access_token === "string" ? body.access_token : null;
   try {
-    await ensureDeviceRegistered(supervisor, accountId, accessToken);
+    if (accessToken !== null) {
+      await ensureDeviceRegistered(supervisor, accountId, accessToken);
+    }
   } catch (error) {
     console.warn("[device] 设备身份注册未完成（下次登录重试）：", error);
   }
+  await saveSession({ account_id: accountId, email, refresh_token: refreshToken });
+  access = {
+    accessToken: accessToken ?? "",
+    expiresAt: accessToken === null ? 0 : Date.now() + ACCESS_TTL_MS,
+    generation: generationOf(accountId),
+  };
+  // 切账号运行时（§3.2：任一时刻只有一个活跃账号运行时；stop 先行）
+  await supervisor.start(accountId);
+  started = null; // 旧引导启动 promise 失效；后续 ensureKernel 按需重建
+  active = { account_id: accountId, email, runtime: "account" };
 }
 
-function rememberSession(body: Record<string, unknown>): void {
-  const accountId = body.account_id;
-  const refresh = body.refresh_token;
-  if (typeof accountId === "string" && typeof refresh === "string") {
-    sessions.set(accountId, {
-      account_id: accountId,
-      email: typeof body.email === "string" ? body.email : accountId,
-      refresh_token: refresh,
-    });
-    if (safeStorage.isEncryptionAvailable()) {
-      // safeStorage（OS 钥匙串）加密验证就绪；密文持久化载体待阶段 2 登记文件位
-      void safeStorage.encryptString(refresh);
+/** 退出：先使本地不可再执行并清凭据，再远端撤销；网络不可达时如实返回未确认。 */
+async function logoutCurrent(): Promise<{ logged_out: boolean; remote_confirmed: boolean }> {
+  const persisted = await loadSession();
+  bumpGeneration(persisted?.account_id ?? "");
+  await clearSession();
+  access = null;
+  active = null;
+  let remoteConfirmed = false;
+  if (persisted !== null) {
+    try {
+      const token = await ensureAccessToken(persisted.account_id);
+      const response = await supervisor.request("/v1/auth/logout", {
+        method: "POST",
+        headers: token === null ? {} : { authorization: `Bearer ${token}` },
+      });
+      remoteConfirmed = response.status === 200;
+    } catch {
+      remoteConfirmed = false;
     }
   }
+  await supervisor.start(null); // 回引导运行时（本地已不可再执行官方业务）
+  return { logged_out: true, remote_confirmed: remoteConfirmed };
+}
+
+/** 重启恢复（restore）：有持久会话即重建账号运行时并静默续期。 */
+async function restoreSession(): Promise<ActiveAccountInfo | null> {
+  const persisted = await loadSession();
+  if (persisted === null) return null;
+  const token = await ensureAccessToken(persisted.account_id);
+  if (token === null) {
+    await clearSession(); // 续期失败＝会话已失效（复用检测/过期），明确重新登录
+    return null;
+  }
+  try {
+    await supervisor.start(persisted.account_id);
+  } catch (error) {
+    console.warn("[runtime] 账号运行时恢复失败：", error);
+    return null;
+  }
+  active = {
+    account_id: persisted.account_id,
+    email: persisted.email,
+    runtime: "account",
+  };
+  return active;
 }
 
 export function registerAuthIpc(): void {
@@ -85,20 +228,25 @@ export function registerAuthIpc(): void {
   ipcMain.handle("auth:register", async (_e, payload: Record<string, string>) => {
     const result = await kernelJson("/v1/auth/register/email", payload);
     if (result.status === 200) {
-      rememberSession(result.body);
-      void registerDeviceQuietly(result.body);
+      await establishSession(result.body);
     }
-    return result;
+    return accountView(result);
   });
 
   ipcMain.handle("auth:login", async (_e, payload: Record<string, string>) => {
     const result = await kernelJson("/v1/auth/login/email", payload);
     if (result.status === 200) {
-      rememberSession(result.body);
-      void registerDeviceQuietly(result.body);
+      await establishSession(result.body);
     }
-    return result;
+    return accountView(result);
   });
+
+  ipcMain.handle("auth:restore", async () => {
+    const restored = await restoreSession();
+    return { account: restored };
+  });
+
+  ipcMain.handle("auth:logout", async () => logoutCurrent());
 
   ipcMain.handle("auth:reset", async (_e, email: string) =>
     kernelJson("/v1/auth/password/reset", { email })
@@ -111,4 +259,24 @@ export function registerAuthIpc(): void {
   ipcMain.handle("app:dataRoot", () => dataRoot());
 }
 
+/** 登录/注册响应投影：剥除全部凭据字段，仅保留账号展示信息＋就绪状态（§3.2 IPC 边界）。 */
+function accountView(result: { status: number; body: Record<string, unknown> }): {
+  status: number;
+  body: Record<string, unknown>;
+} {
+  if (result.status !== 200) return result;
+  const { account_id, email } = result.body;
+  return {
+    status: result.status,
+    body: {
+      account_id,
+      email: email ?? account_id,
+      runtime: "account",
+    },
+  };
+}
+
 export { supervisor };
+export function encryptionAvailable(): boolean {
+  return safeStorage.isEncryptionAvailable();
+}

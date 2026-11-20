@@ -17,11 +17,17 @@ export function signTicket(secret: Buffer, accountId: string, ttlSeconds = 300):
 
 export class KernelSupervisor {
   private child: ChildProcess | null = null;
+  private exitWait: Promise<void> | null = null;
   private port: number | null = null;
   private readonly secret: Buffer = randomBytes(32);
+  private activeAccount: string | null = null;
 
   ticket(accountId: string, ttlSeconds = 300): string {
     return signTicket(this.secret, accountId, ttlSeconds);
+  }
+
+  get account(): string | null {
+    return this.activeAccount;
   }
 
   /** 内核本地请求通道（renderer 经 IPC 汇入；auth 面免票据）。 */
@@ -30,36 +36,53 @@ export class KernelSupervisor {
     return fetch(`http://127.0.0.1:${this.port}${path}`, init);
   }
 
-  async start(): Promise<number> {
+  /**
+   * 启动内核运行时（T03；§3.2）：
+   * - accountId=null：引导运行时（--account 省略；仅认证引导代理＋设备透传）。
+   * - accountId=活跃账号：账号运行时（按账号根装配官方 create_app）。
+   * 每次启动生成新的票据密钥（实例内随机；旧端口/旧密钥不跨启动复用）。
+   */
+  async start(accountId: string | null): Promise<number> {
+    await this.stop(); // 切号/重启先完全停止旧运行时（任一时刻只有一个活跃运行时）
     const port = 18100 + Math.floor(Math.random() * 800);
     const kernelProject = path.resolve(clientRoot, "..", "backend");
     const root = dataRoot();
     mkdirSync(root, { recursive: true });
-    this.child = spawn(
-      "uv",
-      [
-        "run",
-        "--project",
-        kernelProject,
-        "python",
-        "-m",
-        "uwork_kernel.app",
-        "--port",
-        String(port),
-      ],
-      {
-        stdio: "ignore",
-        env: {
-          ...process.env,
-          UWORK_KERNEL_SECRET: this.secret.toString("base64"),
-          UWORK_DATA_ROOT: root,
-        },
-      }
-    );
+    const args = [
+      "run",
+      "--project",
+      kernelProject,
+      "python",
+      "-m",
+      "uwork_kernel.app",
+      "--port",
+      String(port),
+    ];
+    if (accountId !== null) {
+      args.push("--account", accountId);
+    }
+    this.child = spawn("uv", args, {
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        UWORK_KERNEL_SECRET: this.secret.toString("base64"),
+        UWORK_DATA_ROOT: root,
+        UWORK_SERVER_URL: process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080",
+      },
+    });
+    this.activeAccount = accountId;
     this.port = port;
+    this.exitWait = new Promise((resolve) => {
+      this.child?.once("exit", () => resolve());
+    });
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
       if (await this.healthy(port)) return port;
+      if (this.child.exitCode !== null) {
+        this.child = null;
+        this.port = null;
+        throw new Error("内核进程启动后立即退出（端口冲突或装配失败）");
+      }
       await sleep(300);
     }
     throw new Error("内核服务 60s 内未就绪");
@@ -68,7 +91,8 @@ export class KernelSupervisor {
   private async healthy(port: number): Promise<boolean> {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/health`, {
-        headers: { "x-uwork-kernel-ticket": this.ticket("healthcheckk") },
+        // 账号运行时票据绑定主体账号（§3.2）——探活票据必须与本运行时账号一致
+        headers: { "x-uwork-kernel-ticket": this.ticket(this.activeAccount ?? "healthcheck") },
       });
       return res.ok;
     } catch {
@@ -76,10 +100,22 @@ export class KernelSupervisor {
     }
   }
 
+  /** 停止并等待被监管进程退出（§3.2：切号前完全停止旧运行时）。 */
   async stop(): Promise<void> {
-    this.child?.kill();
+    if (this.child !== null) {
+      const child = this.child;
+      child.kill();
+      const deadline = Date.now() + 10_000;
+      while (child.exitCode === null && Date.now() < deadline) {
+        await sleep(100);
+      }
+      if (child.exitCode === null) child.kill("SIGKILL");
+      if (this.exitWait !== null) await this.exitWait;
+    }
     this.child = null;
     this.port = null;
+    this.exitWait = null;
+    this.activeAccount = null;
   }
 }
 

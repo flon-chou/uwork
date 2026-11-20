@@ -4,11 +4,14 @@ import { registerAuthIpc } from "./auth";
 import { KernelSupervisor } from "./kernel";
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
+const smokeIdentity = process.argv.includes("--smoke-identity");
 
 async function runSmoke(): Promise<void> {
   const supervisor = new KernelSupervisor();
-  const port = await supervisor.start();
-  const headers = { "x-uwork-kernel-ticket": supervisor.ticket("smokeacctxxx") };
+  // T03：官方业务面冒烟须账号运行时形态（票据绑定主体账号；合法 base32 键）
+  const smokeAccount = "smokeacctabc";
+  const port = await supervisor.start(smokeAccount);
+  const headers = { "x-uwork-kernel-ticket": supervisor.ticket(smokeAccount) };
   try {
     const base = `http://127.0.0.1:${port}`;
     const health = await fetch(`${base}/health`, { headers });
@@ -49,6 +52,20 @@ void app.whenReady().then(async () => {
       app.exit(0);
     } catch (err) {
       console.error("SMOKE_FAIL", err);
+      app.exit(1);
+    }
+    return;
+  }
+  if (smokeIdentity) {
+    // T03 身份冒烟：复用同一应用、真实 preload 与 IPC；场景脚本见 tests/identity-smoke.ts
+    registerAuthIpc();
+    try {
+      const { runIdentitySmoke } = await import("./identity-smoke");
+      const passed = await runIdentitySmoke();
+      console.log(passed ? "SMOKE_PASS identity" : "SMOKE_FAIL identity");
+      app.exit(passed ? 0 : 1);
+    } catch (err) {
+      console.error("SMOKE_FAIL identity", err);
       app.exit(1);
     }
     return;

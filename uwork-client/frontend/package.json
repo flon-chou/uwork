@@ -6,7 +6,8 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit",
-    "smoke:kernel": "electron-vite build && electron out/main/index.js --smoke-kernel"
+    "smoke:kernel": "electron-vite build && electron out/main/index.js --smoke-kernel",
+    "smoke:identity": "electron-vite build && electron out/main/index.js --smoke-identity"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

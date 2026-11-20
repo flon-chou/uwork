@@ -14,9 +14,14 @@ export function Home() {
     queryFn: () => window.uwork.app.dataRoot(),
   });
 
-  const logout = () => {
+  // T03：退出走命名 logout IPC（先清本地凭据与运行时，再远端撤销；远端未确认时如实提示）
+  const logout = async () => {
+    const result = await window.uwork.auth.logout();
     authStore.set(null);
     navigate("/login");
+    if (!result.remote_confirmed) {
+      console.warn("服务端会话撤销尚未确认（本地已退出）");
+    }
   };
 
   return (
@@ -37,7 +42,7 @@ export function Home() {
         <Typography.Paragraph type="secondary" style={{ marginTop: 16 }}>
           账号目录与本地数据库已就位。工作台能力随阶段推进接入。
         </Typography.Paragraph>
-        <Button type="link" onClick={logout}>
+        <Button type="link" onClick={() => void logout()}>
           退出登录
         </Button>
       </Card>

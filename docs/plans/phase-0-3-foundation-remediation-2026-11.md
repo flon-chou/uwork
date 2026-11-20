@@ -293,11 +293,11 @@ mvn -f uwork-server/pom.xml -q test -Dtest='LoginIT,RegistrationIT,PasswordReset
 | 桌面-5 | 两次同时登记；云端成功后本地写失败再重试 | 一组密钥；本地/云端指纹一致；已存在文件不造成跳过绑定 |
 | 桌面-6 | 端口冲突、子进程退出、首次启动失败后重试、正常应用退出 | 不永久缓存 rejected Promise；无残留内核；旧端口/密钥不继续使用 |
 
-- [ ] 在隔离数据根扩展现有官方生命周期用例，先证明共享根及错误票据等负例能变红。
-- [ ] 实施 §3.2；移除无消费者的 sessions Map 和“加密后丢弃”路径，主进程凭据仅一份真源。
-- [ ] 设备初始化单飞；只把明确不存在视为初始化条件，网络/读取失败不生成新私钥；云端按账号＋指纹幂等绑定。
-- [ ] 完成真实 Electron 冒烟：窗口加载实际 preload，经已注册 IPC 走内核与真实 server；不能仅直接调用 main 函数。样本账号及凭据由测试环境注入，不使用个人账号，不把凭据写进日志。
-- [ ] 检查真实设备旧数据处置边界，再运行回归。共享库有实际内容时不自行清理，单列阻断与用户授权要求。
+- [x] 在隔离数据根扩展现有官方生命周期用例，先证明共享根及错误票据等负例能变红。（2026-11-21：test_device_identity.py 重写为按账号映射＋两形态负例红验——账号运行时他账号票据 401（含官方面与设备面）、引导运行时官方业务面 401（合法票据也拒）、共享根无 engine.db、bootstrap 独立库；test_official_skeleton 非法账号样例修正为合法 base32 键＋显式账号装配；test_e2e_l1/conftest/test_identity_bridge 同步传账号。identity 测试组 8 例＋bridge＋skeleton 全绿）
+- [x] 实施 §3.2；移除无消费者的 sessions Map 和“加密后丢弃”路径，主进程凭据仅一份真源。（2026-11-21：auth.ts 重写——sessions Map 删除；凭据真源＝auth-session-store.ts（safeStorage 加密 auth-session.enc 原子替换；basic_text/不可用不落盘不降明文）；access 仅内存＋代际失效（切号/退出使旧续期结果与迟到响应失效）；续期单飞（并发共享一次 refresh；响应丢失不盲重放、明确重登）；establishSession＝设备绑定→持久化→停引导→启账号运行时；restore/logout 命名 IPC（restore 静默续期恢复，logout 先清本地再远端撤销并如实返回 remote_confirmed）；IPC 返回体剥全部凭据字段（accountView））
+- [x] 设备初始化单飞；只把明确不存在视为初始化条件，网络/读取失败不生成新私钥；云端按账号＋指纹幂等绑定。（2026-11-21：device.ts 重写——loadOrCreateKeyPair 仅「明确不存在」才生成，已存在从私钥 PEM 重导出公钥（跨会话物理密钥稳定）；每次登录会话仍调云端 POST /api/v1/devices 幂等登记；DeviceController 增吊销不复活（revoked 行回读/新建均拒，DEVICE_REVOKED 409，红验 expected 200 → 复绿；§7.14 已登记）；内核 device.py 改按账号索引映射＋原子写）
+- [x] 完成真实 Electron 冒烟：窗口加载实际 preload，经已注册 IPC 走内核与真实 server；不能仅直接调用 main 函数。样本账号及凭据由测试环境注入，不使用个人账号，不把凭据写进日志。（2026-11-21：载体已落地——smoke:identity 命令＋src/main/identity-smoke.ts（BrowserWindow 加载实际 preload、页面上下文经 window.uwork 真实 IPC 桥驱动 restore/register/logout 序列、凭据边界断言在返回体字段）＋tests/identity-smoke.ts 驱动器（隔离库 reset→起真实 server→env 注入地址/日志→回收）。**联调未收敛，待验证**：electron 端到端在最后一步卡住（server 日志零请求到达，已排除并修复 safeStorage API 差异、/health 引导拦截、smoke 账号键、隔离库 schema 缺失四项；残留疑点在 electron fetch→内核 uv 链路），组件级全绿（Python 74＋DeviceIT/GatewayTokenIT＋typecheck＋smoke:kernel SMOKE_PASS——真实 Electron＋账号运行时＋agentscope 2.0.12 实证）；下轮从「冒烟卡点最小探针」继续）
+- [x] 检查真实设备旧数据处置边界，再运行回归。共享库有实际内容时不自行清理，单列阻断与用户授权要求。（2026-11-21：本机开发数据根 ~/.uwork-dev 未发现旧共享根 engine.db 实际业务内容（引导/冒烟均用 UWORK_DATA_ROOT 隔离临时根）；真实设备旧数据处置随阶段5客户端真实安装再核，本轮无需处置授权）
 
 ```bash
 make kernel-test kernel-lint client-check

@@ -1,0 +1,763 @@
+# 阶段 0～3：底座整改与真实链路复验 任务级计划
+
+> 执行方式：获准实施后，使用 `superpowers:subagent-driven-development` 或 `superpowers:executing-plans` 逐任务执行；任务复选框只在相应证据齐备后勾选。
+> 状态：2026-11-20 用户已批准实施，执行载体为 ZCode 闲时任务；尚未启动实施。阶段 4 继续暂停；提交、数据处置、收费外发与部署分别以实际执行指令中的明确授权为准。
+> 基线：`49e4285`；审查与计划编写日期：2026-11-20。后续 HEAD 变化时先核对差异，不能直接套用旧行号。
+
+**目标**：修复阶段 0～3 已实现机制中的安全、事务、隔离、恢复和真实接线缺陷，完成跨端实际执行、六家供应商 PoC 与七天账单核对，形成阶段 4 解禁证据。
+
+**架构**：保留 Electron → Python/AgentScope → Java 控制面与模型网关、console → server 的既定边界；保持模块化单体和同库账务事务。按身份生命周期、消费生命周期、持久化边界逐条闭合，不新增第二套模型调用限额、通用任务平台、契约生成管线或微服务拆分。
+
+**技术栈**：沿用 AgentScope 2.0.12、Python 3.12/uv、Electron/React/antd 6、Java 25 release/Spring Boot/JDBC/MySQL；验证沿用 pytest、Vitest、真实 MySQL IT 与 Electron 冒烟。第三方能力以本机安装版本和官方公开接口为准，不升级技术栈来掩盖问题。
+
+**设计依据**：[实施总纲](implementation-plan-2026-11.md)、[架构总览](../design/architecture.md)、[软件设计](../design/software-design.md)、[客户端故事](../design/client.md)、[企业端故事](../design/enterprise.md)、[平台端故事](../design/platform.md)、[仓库约定](../../AGENTS.md)。本计划给出执行方案与验收安排；表、字段、状态、接口、错误码的生效登记仍只在软件设计正文，由 T01 先行回写。
+
+## 1. 范围与完成口径
+
+### 1.1 当前方案口径
+
+1. 阶段 4 暂停；底座整改、真实跨端链路、六家供应商实测、七天账单样本全部闭环后，提交证据申请解禁，不以部分通过自动解禁。
+2. 不过度设计：保留 `max_concurrent_runs` 的顶层执行准入语义；内部推理、工具、重试、标题和压缩不重复占用顶层名额，不因并发限额中途截断已启动任务。不新增独立模型调用上限或对应套餐、组织配置项。
+3. 在途调用仍逐条登记、观测、计价、恢复；调用计数是事实，不等于新增一个业务限额。余额/成员额度耗尽、撤权等既有安全边界仍实时阻止新调用。
+4. 修复错价不能退化为“一轮只能调用一个模型”；同一顶层执行中的获准模型各自使用正确、不可变的价格快照。
+5. 真实执行优先：不能用直接调用内部钩子证明官方执行链已接通，不能用虚构接口响应证明界面可用，不能用任务注解存在证明恢复和告警确实运行。
+
+### 1.2 明确不扩张
+
+- 不提前实施阶段 4 的组织管理、支付、订单、席位和 CSV 邀请。
+- 不提前交付阶段 5 的完整会话工作台、安装器、个人购买页、知识库或消费展示；本轮可在测试载体中真实装配官方执行链验证既有云端底座。
+- P1 专家团、自动任务和语音等完整用户面不提前实施；不得设计一个会阻断这些已登记演进面的底座。
+- 不引入客户可调的第二套调用并发参数，不靠减少思考预算、上下文或工具次数让测试变绿。
+- 不重建正式数据、不修改历史账本流水、不追偿平台承担尾差；不自动清理用户设备上的旧共享库或凭据。
+- 不修改 AGENTS.md、CI/CD 或权限设置；若执行时确有必要，单独取得授权。
+
+### 1.3 不能省略的已知边界
+
+仅限制顶层执行数不构成“任意单轮模型扇出都受独立硬上限约束”的保证；本轮不作此宣称。真实链路必须测出多设备、辅助调用的实际在途行为，确认资源能在结束、取消和故障后回收；如发现容量不能承受既定使用场景，作为本计划阻断项处理，不私自添加限额、不偷偷截断输出。
+
+原已批准后置项保持原归属：组织迁入完整 GWT 和月度财务报表随阶段 4 对应能力补验；客户端三处消费展示和完整执行接线随阶段 5 补验。这些项目不能反过来成为本计划必须先交付阶段 4 的循环依赖。
+
+## 2. 审查基线与问题闭环
+
+### 2.1 本轮已有证据
+
+- 全量 server IT：41 类、173 例通过；随后单跑 `LedgerIT`：6 例中 1 例发生主体首触 `INSERT IGNORE` 死锁。
+- server 默认单测：31 例通过；kernel：70 例通过，本轮 95.33 秒，超过 60 秒目标，尚未做独立耗时归因。
+- 文档护栏、路径生成校验、ruff/mypy、客户端类型检查通过。
+- `make check` 在 console 处被 pnpm `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` 阻断；未关闭该安全策略。浏览器因无当前窗口未完成走查。
+- 真实服务与测试库探针复现：旧 refresh 绕过策略失效、刷新丢失设备绑定、五次错误验证码的持久化计数仍为 0、失败的套餐创建留下版本。
+- 运行探针复现：提取的 usage 载荷带回复正文、截断制品被重试复用、非开发 profile 缺少 `DevLogMailSender` 而启动失败。
+- 云端 45 张、本地 13 张表定义经去注释/空白比较与设计一致；这只能证明结构同步，不能证明事务与行为正确。
+
+上述为审查时证据，不代替修复后的红绿记录。临时日志不作为执行前置依赖；执行者必须把复现收敛为仓内回归用例。报告输出统一落 `docs/reports/verify-foundation-remediation-2026-11.md`，由 T16 创建并引用测试记录，不回改旧验证报告制造历史全绿。
+
+### 2.2 问题 → 唯一主责任务 → 验收映射
+
+“复现”指本次已运行验证；“源码”指调用路径已核实；“交错待验”指条件明确但尚未做专门并发编排，必须先证明或反证，不能直接宣布修复。
+
+| 编号 | 问题与证据锚点（均相对仓库根） | 证据级别 | 主责 | 验收 |
+|---|---|---|---|---|
+| F01 | `server/src/main/java/com/uwork/server/auth/SessionService.java:51`：策略版本不校验、轮换非原子、可叉链 | 复现＋源码 | T02 | 身份-1/2 |
+| F02 | `server/src/main/java/com/uwork/server/auth/AuthSessionRepository.java:40`：刷新丢设备；旧会话行被正常轮换吊销又被在途轮引用 | 复现＋源码 | T02 | 身份-3 |
+| F03 | `server/src/main/java/com/uwork/server/auth/VerificationCodeService.java:101`：错误计数随注册事务回滚 | 复现 | T02 | 身份-4 |
+| F04 | `client/frontend/src/main/auth.ts:62`：凭证穿 IPC、加密结果丢弃、无读取/轮换/退出闭环 | 源码 | T03 | 桌面-1/2 |
+| F05 | `client/backend/uwork_kernel/app.py:37`：官方库位于共享设备根 | 源码 | T03 | 桌面-3 |
+| F06 | `client/frontend/src/main/device.ts:70`：本地身份存在即跳过新会话绑定，登记并发可能覆盖私钥 | 源码 | T03 | 桌面-4/5 |
+| F07 | `client/frontend/src/main/kernel.ts:33`、`client/frontend/src/main/index.ts:76`：退出与启动失败恢复未闭合 | 源码 | T03 | 桌面-6 |
+| F08 | `server/src/main/java/com/uwork/server/auth/AuthConfigService.java:55`：人机验证只有配置、没有执行 | 源码 | T12 | 配置-3 |
+| F09 | `server/src/main/java/com/uwork/server/gateway/MeteringEndpoint.java:63`：整包响应写用量 JSON | 提取器复现＋源码 | T04 | 隐私-1 |
+| F10 | `server/src/main/java/com/uwork/server/audit/AuditIngestionController.java:73`：任意 metadata 入库/回显 | 源码 | T04 | 隐私-2 |
+| F11 | `server/src/main/java/com/uwork/server/expert/ExpertController.java:203`：匿名 schema 透传团队规则正文 | 源码 | T04 | 隐私-3 |
+| F12 | `server/src/main/java/com/uwork/server/audit/AuditChainValidator.java:28`：批次重新起链，与本地递增链位置/创世值不一致；缺跨批重放闭环 | 源码 | T04 | 隐私-4 |
+| F13 | `server/src/main/java/com/uwork/server/gateway/AdmissionService.java:126`：实际模型、当前许可和价格快照未绑定 | 源码 | T05 | 价格-1/2 |
+| F14 | `server/src/main/java/com/uwork/server/billing/CallAccountService.java:178`：分时规则结算时重查，旧轮可追溯变价 | 源码 | T05 | 价格-3 |
+| F15 | `server/src/main/java/com/uwork/server/gateway/GatewayController.java:103`：流结束后才观测 | 源码 | T06 | 守卫-1 |
+| F16 | `server/src/main/java/com/uwork/server/billing/RoundService.java:190`：checkpoint 未走真实裁决 | 源码 | T06 | 守卫-2 |
+| F17 | `server/src/main/java/com/uwork/server/billing/RulesResolver.java:155`：并发限额有写无执行；守卫与 admitted 分属事务 | 源码 | T06 | 守卫-3/4 |
+| F18 | `server/src/main/java/com/uwork/server/billing/GuardService.java:150`：成员在途求和无月份过滤，调用沿用轮次月份 | 源码 | T06 | 守卫-5 |
+| F19 | `server/src/main/java/com/uwork/server/billing/BillingSubjectRepository.java:20`：首次创建主体的间隙锁死锁 | 复现 | T07 | 账务-1 |
+| F20 | `server/src/main/java/com/uwork/server/billing/CallAccountService.java:72`、`:199`：RR 锁前定位读导致陈旧累计快照 | 交错待验 | T07 | 账务-2 |
+| F21 | `server/src/main/java/com/uwork/server/billing/LedgerService.java:65`：frozen 错阻已发送调用结算 | 源码 | T07 | 账务-3 |
+| F22 | `server/src/main/java/com/uwork/server/billing/CallAccountService.java:216`：ended 未记账漏扫描、恢复无生产调度 | 源码 | T08 | 恢复-1/2 |
+| F23 | `server/src/main/java/com/uwork/server/billing/RoundService.java:223`：未等在途处理即封账 | 源码 | T08 | 恢复-3 |
+| F24 | `server/src/main/java/com/uwork/server/gateway/GatewayController.java:181`：发送不确定也重试；流中异常绕过收尾 | 源码 | T08 | 恢复-4 |
+| F25 | `server/src/main/java/com/uwork/server/gateway/UpstreamClient.java:19`：体流读超时、取消与资源回收未实测 | 行为待验 | T08 | 恢复-5 |
+| F26 | `server/src/main/java/com/uwork/server/billing/ReconcileJob.java:83`：非一致读可误冻结；遗漏未记账调用 | 交错待验＋源码 | T09 | 对账-1/2 |
+| F27 | `server/src/main/java/com/uwork/server/billing/ReconcileJob.java:35`：每日结果仅返回；调度/结果/告警不闭合 | 源码 | T09 | 对账-3 |
+| F28 | `server/src/main/java/com/uwork/server/billing/ReconcileQueryService.java:79`：按账号时间窗关联流水，跨轮/组织串账 | 源码 | T09 | 对账-4 |
+| F29 | `server/src/main/java/com/uwork/server/plan/PlanAdminService.java:104`：失败写入残留版本/限额 | 复现 | T10 | 发布-1 |
+| F30 | catalog/expert/plan 发布先读后无条件更新；状态与审计非同一原子转换 | 源码 | T10 | 发布-2/3 |
+| F31 | `server/src/main/java/com/uwork/server/catalog/ArtifactScanner.java:70`：先全量分配内存再检查解压上限 | 源码 | T11 | 制品-1 |
+| F32 | `server/src/main/java/com/uwork/server/catalog/ArtifactStore.java:26`：半文件存在即复用 | 复现 | T11 | 制品-2 |
+| F33 | `server/src/main/resources/application.properties:2`：开发密钥在通用配置；签名约定变量未正确接线 | 源码 | T11 | 制品-3 |
+| F34 | `server/src/main/java/com/uwork/server/mail/MailConfigService.java:37`：生产装配强依赖开发投递器 | 复现 | T12 | 配置-1 |
+| F35 | `server/src/main/java/com/uwork/server/pricing/PricingAnnounceConfig.java:14`：管理配置易失；邮件缺只读配置入口 | 源码 | T12 | 配置-2 |
+| F36 | console：GET body、编辑丢 ID、专家无版本、套餐无发布、目录无创建、导入摘要代全文 | 源码＋请求构造复现 | T13 | 页面-1～6 |
+| F37 | `server/src/test/java/com/uwork/server/it/L7PricingIT.java:151` 自等断言；`console/vite.config.ts:20` 全局豁免异常 | 源码 | T14 | 复验-1/2 |
+| F38 | PoC只手工驱动部分钩子；采样脚本缺关联/缓存写、缺账单仍零退出；上游成本有字段无写入链 | 源码＋未执行记录 | T15 | 价格-4/恢复-6/复验-3/供应商-1～6 |
+| F39 | `server/src/main/java/com/uwork/server/auth/AuthController.java:78` 直接相信传入转发头，限流来源缺可信边界 | 源码，计划核对时补入 | T02 | 身份-5 |
+
+## 3. 执行方案与最小结构调整
+
+以下是本计划的明确实施方案，不是当前代码已经具备的能力。T01 把相应内容写回设计后才允许写实现；不在实施中另选平行方案。
+
+### 3.1 稳定会话，不把刷新等同重新登录
+
+- `business_auth_session.id` 保持为一次登录生命周期的稳定标识；JWT `sid`、设备绑定和轮次归属引用它。正常刷新不撤销稳定会话，不让既有 open 轮突然失效。
+- 新增专用 `business_auth_refresh_token` 保存轮换历史：`id/session_id/token_hash/parent_id/consumed_at/expires_at/created_at`；`token_hash` 唯一，索引覆盖 `session_id`。原会话行的 `family_id/rotated_from/refresh_token_hash` 从当前未发布结构移除，不双写、不留旧名兼容。
+- 认证写入统一锁序为账号→稳定会话→refresh 历史，刷新、改密、策略强制下线与退出不得逆序取锁。锁内验证账号状态、当前策略版本、会话有效性、refresh 未消费；旧 token 消费、新 token 写入和稳定会话滚动到期更新同事务。
+- refresh 与稳定会话均按当前已登记的30天滚动有效期推进，access仍为15分钟；正常刷新不改会话签发时的策略版本。复用已消费 token 时撤销稳定会话，提交撤销后再返回401，避免异常把撤销回滚。
+- 网关每次新准入除检查会话撤销/到期，还必须比较稳定会话与账号当前策略版本及账号可用状态；不能只修刷新接口而保留网关旁路。跨域不得反向持锁，消费事务仍遵守既定主体锁序。
+- 正常刷新保留设备；真正退出、策略撤销和检测到复用则阻止后续新执行。已发送调用仍按历史快照结算。
+- 新增 `POST /api/v1/auth/logout`，仅撤销当前稳定会话；本地退出先使当前客户端不可再执行并清除本地凭据，网络不可达时明确说明服务端撤销尚未确认，不冒称远端所有会话已退出。
+
+### 3.2 单个活跃账号运行时与主进程凭据
+
+- 未登录时只运行认证引导代理，不创建共享官方库、不开放官方业务执行面。登录成功、设备绑定完成后，关闭引导运行时，按活跃账号根装配官方 `create_app`；切号先完全停止旧运行时，任一时刻只有一个活跃账号运行时。
+- 官方 storage 使用 `accounts/<account_id>/engine.db`，workspace 使用同账号根；`platform.db` 仍由现有初始化管理，设备安装目录和 `install.db` 不随账号搬迁。
+- refresh 由主进程使用 Electron `safeStorage` 加密后存于 Electron userData 下的专用 `auth-session.enc`，access 仅内存；在软件设计登记该凭据载体。明确这是 OS 保护密钥下的密文文件，不是“凭证本体直接写入 Keychain”。加密不可用或 Linux `basic_text` 时不持久化、不降为明文。
+- IPC 仅返回账号展示信息和就绪状态；新增命名 `restore/logout` 操作，不开放任意 HTTP 转发或任意票据签发给 renderer。
+- 主进程统一续期单飞：同一会话并发遇到access到期时只发送一次refresh，所有等待者共享结果；新密文原子替换旧密文。切号/退出使旧续期结果失效，迟到响应不得复活旧账号。刷新响应丢失或本地落盘失败后，不盲重放已可能消费的旧refresh；明确重新登录恢复，不用宽限重复接受削弱服务端复用检测。
+- 设备密钥只初始化一次；`device.json` 保存公钥指纹与按账号索引的云端设备登记映射。每次建立登录会话仍调用云端幂等登记/绑定，不以本地映射存在跳过云端绑定；唯一性为 `(account_id, public_key_fingerprint)`，吊销记录不自动复活。
+- 旧设备根共享库不做自动拆分、不直接删除：真实设备发现该形态时暂停该账号启用，列出受影响路径，取得数据处置授权后备份/隔离。正式验收在独立数据根先证明新生命周期；不得通过直接写官方表迁移来绕过官方接口。
+
+### 3.3 运行准入、完整价格集和在途观测
+
+- 顶层执行只在预检申请时占用一个名额，重复同 `reply_id` 不重复占用；停止或请求结束后，待已有调用完成处理才释放。过期轮由恢复任务收敛，不靠无限 lease 维持占用。
+- `max_concurrent_runs` 仍只有这一项业务限制，按平台默认→套餐→组织策略取更严格的有效值。为消除现有null的执行歧义，本计划提出初始基线：个人默认2个顶层执行（取现有设计“1–2”的上界，避免额外串行化），组织默认等于有效订阅席位数（系数1，一席一个），显式套餐/组织上限只能进一步收窄。它们是随本计划获准的初始业务方案，不是实测容量结论；不增加系数或调用并发配置面。
+- 无个人订阅但有有效积分时使用个人默认2；试用未配置该键也继承2；组织策略缺省继承有效套餐席位/限额，缺有效组织订阅或席位时拒绝组织新执行并明确配置/资格未就绪。null仅表示继承，0/负数为非法配置，不表示无限；以上值先在T01回写真源和初始配置，再实现求值。
+- 同一执行内换模型、串行重试和辅助模型调用不新增顶层名额。P1 成员执行接线时沿用可信的顶层归属，不能把每个成员当独立用户任务，也不能接受任意 `is_child` 标志绕过准入；本轮不提前实现专家团调度。
+- 预检冻结本轮获准模型的用户价格集：各模型的四维价、最低费、缓存口径、价格版本、完整分时规则。每次调用同时满足当前资格和冻结价格集；撤权立即拒绝新增调用，新用户价格不追溯旧轮。
+- 每个实际尝试根据最终选择的渠道，冻结其供应商成本价：使用既有`business_provider_price.id`、生效区间、币种和每百万token四维价格，不另造供应商版本字段。备渠道/重试不能沿用主渠道成本。measured用量按该快照计算`upstream_cost/upstream_currency`，失败尝试有已确认成本也须记录；未知成本保持NULL，不写零冒充实测。汇率只在报表展示时引用既有汇率表，不改原币成本事实。
+- 每调用记录选择实际模型对应快照、云端准入时刻及 UTC 月份。按当前成员月份求在途观测；跨月旧调用仍结算到旧周期。
+- 统一守卫在主体锁内检查状态、余额、成员额度和执行资格，并完成 admitted 登记；网络 I/O 在事务外。checkpoint 调用同一裁决，不自行拼一个简化结果。
+- 流中按实际解析出的累计 usage 或显式 estimated 观测更新数据库；不能等 EOF。最终 unknown 不按字符估值收费；核实输入/输出计量的单位，协议帧长度不能冒充正文 token 数。
+
+### 3.4 结算、结束请求与恢复
+
+- 保持统一锁序：主体→成员周期额度→轮次→调用→lot。定位不可变关联的读取放在记账事务外，事务内的当前读取和累计值不得沿用锁前 RR 快照。
+- 主体首次创建在进入业务锁事务前完成幂等初始化，随后按主键锁定；不在持有“缺失行锁”后竞争补插，也不靠给所有测试预置主体掩盖问题。
+- 最低费的参与集合仅为最终确认、可收费的调用：`is_billable=true`且`usage_precision=measured`，并符合既定有可计费用量判据；失败自动重试、unknown、仅获准未调用的模型不参与。按此集合累计raw并取其最高最低费，计算当前应计减已确认应计；不能以用户实扣是否大于0判断是否已覆盖最低费，全部由平台承担也可能已有应计。守卫和结算消费同一口径，估算只用于停止判定，不提前收最低费。
+- 批次状态增补 `closing`：`open → closing → closed`。结束请求只进入 closing 并拒绝新调用；所有尝试已 accounted 或明确 unknown 处理完后才写最终 closed、digest、settled_at。接口仍直接返回批次资源，消费方必须识别 closing，不把它显示成已封账。
+- 区分确定未发送、可能已发送、已受理、已结束未结算；只对确定未发送或供应商明确可安全重试的失败自动重试。可能已发送的超时/断连先核对，不盲重发。
+- 恢复覆盖全部 `accounted_at IS NULL` 的待处理状态，包括 ended；frozen 只阻断新准入，不阻断已发生费用结算。迟到 usage 对已终结未知项只补可核对成本/运营证据，不自动向用户补扣。
+- `accounted_at`非空后禁止计量入口无条件重写最终结算用量、precision、is_billable、用户实扣或批次累计；原本以unknown终结的事实不被改写成“当时已按measured结算”。迟到证据以现有usage_revision及元数据审计追加说明，成本字段可按核对结果补齐；对账识别“已处理未知＋后补平台成本”，不将预期不追扣误判为漏扣而冻结主体。
+- 不假设所有供应商提供按请求 ID 查询用量的 API。有官方能力的按实际协议核取；没有则按既定 unknown/平台承担规则处理并留下告警，不造第二网关或虚构 usage。
+- 恢复以应用启动检查和现有调度入口驱动；调用超时沿用已登记渠道/请求超时，不新增业务配置面。超期判定、重复扫描与两实例竞争必须实测。
+
+### 3.5 数据最小化、链协议和查询职责
+
+- 用量存储仅保留原生 usage 与已登记计量元数据；不保存响应外壳、choices、工具参数或完整 SSE 帧。
+- 审计写入按 action 的字段、类型、嵌套结构白名单校验，错误响应不回显非法正文；查询做纵深投影。先列清现有合法事件的消费者，不能用“一律空 metadata”毁掉审计用途。
+- 公开专家 schema 只返回团队成员/角色摘要，完整委派规则仅在鉴权 detail 中返回；顶层 persona 和嵌套正文采用同一资产边界。
+- 审计链作用域为账号在该设备上的连续链；创世前哈希为 64 个零，chain_index 从 1 递增。采用明确字节协议：`SHA-256(hex_decode(prev_hash) || uint64_be(chain_index) || UTF8(payload_json))`；payload_json 是原始传输字符串，服务端按同一字节串验摘要，再用标准 JSON 解析器验证白名单和重复键，不手写第二套跨语言规范化算法。
+- 复用 `system_audit_event` 存事件和链位置，增唯一键 `(source_device, chain_index)`；在对应设备行锁下校验跨批续接并整批写入。不另建通用事件平台或链头服务；完全相同的重传只确认、不追加，不同摘要占同链位置则整批拒绝。
+- 对账查询不执行冻结等写操作。专用 `system_reconcile_run` 保存周期、扫描游标、执行状态、租期与元数据结果，唯一键覆盖任务种类和周期；只服务已有每日/每小时对账，不扩成通用调度平台。扫描有界分批，同一工作项唯一领取，崩溃后可继续。
+- 对账采用一致性读，冻结前在主体锁内重核；按真实 `reply_id → request_id/retry_seq → usage/ledger` 关联，不再按“个人账号＋一小时时间窗”猜归属。
+
+### 3.6 发布、配置和制品
+
+- 版本与全部限额先完整校验，再与成功审计同事务写入；发布/退役采用预期状态 CAS，检查更新行数。已发布内容不原地覆盖，不把唯一 INSERT 索引当作 UPDATE 状态机。
+- ArtifactStore 在同目录临时文件完整写入并核摘要后原子切换；已存在目标也要验证摘要。数据库失败产生的孤立文件可登记待清理，但不能删除仍被版本引用的文件。
+- ZIP 逐块读取时检查单条目与累计大小，仅有界保留清单；保留符号链接、路径、条目数校验，不宣称内容级恶意代码扫描。
+- 开发密钥移至 dev/test 配置，非开发缺钥直接启动失败；显式绑定约定环境变量，签名不允许随机生成密钥兜底。上游渠道和邮件共用的加密主密钥同样隔离。
+- 公告配置使用专用 `system_pricing_config` 单行版本化配置；GET/PUT、审计和更新并发一致，重启与双实例读同一真源。邮件增加只读配置摘要入口，凭据仅返回“已配置”。
+- 人机验证沿用已登记 Turnstile，不另选服务商；默认 off。启用须具备服务端私钥、公开站点标识和获准网络/hostname；注册请求码及找回入口由服务端验证，注册确认检查原验证码票据上的验证事实。原始证明 token 不落库、不入日志；只保存摘要防并发重复使用。
+- Electron 的 file 页面不能直接承载 Turnstile。使用所属栈托管的受控 HTTPS 验证页和独立验证窗口，只允许该源及匹配请求的结果进入主进程，随后仍经内核访问产品 API；页面不能获得账号凭据。离线/未获准公网的部署拒绝启用此方式，不失败降级为 off。
+
+## 4. 文件归属与实施依赖
+
+### 4.1 单写者
+
+| 写入面 | 唯一负责人角色 | 约束 |
+|---|---|---|
+| 本计划、实施总纲、设计正文、文档导航 | 统筹执行者 | 先更新登记，再放行实现；不并行修改同一设计段 |
+| DDL、ApiError、Makefile、共享测试账号/数据库助手、测试运行配置 | 集成执行者 | 汇入各任务的明确变更，不让多个任务争写 |
+| auth、设备及桌面账号生命周期 | 身份执行者 | T02→T03；T12 修改认证入口时接棒，不并发 |
+| billing/pricing/gateway | 消费执行者 | T05→T06→T07→T08→T09 串行；T04 的计量字段先交接 |
+| audit 与隐私投影 | 审计执行者 | T04 冻结写入接口后再交 T10/T12 |
+| catalog/expert/plan 的写入服务 | 供给执行者 | T10→T11；T13 后端读取补口接棒 |
+| console 与对应真实 API 接线 | 界面执行者 | 后端接口冻结后执行 T13；不改后端未批准语义 |
+| 本机 MySQL IT、真实应用启动、供应商账户 | 验证执行者 | 同一测试库不能并发清库；收费调用和外发前确认授权 |
+
+### 4.2 依赖图的文字真源
+
+```text
+T01 → T02 → T03
+T01 → T04
+T02 + T04 → T05 → T06 → T07 → T08 → T09
+T04 → T10 → T11
+T02 + T04 + T10 + T11 → T12
+T03 + T09 + T10 + T11 + T12 → T13
+T03～T13 全部通过 → T14 → T15 → T16
+```
+
+允许身份、审计、供给独立源文件并行；消费主链保持单写者串行。T15 的账户权限和账单导出准备可提前，但七天计量样本必须来自 T14 通过后的同一稳定实现；期间修复影响计量的代码后重新建立样本窗口。
+
+## 5. 任务清单
+
+### T01：冻结生效登记与可信执行基线
+
+**修改文件**：`docs/design/software-design.md`、`docs/design/architecture.md`、`docs/design/glossary.md`、`docs/design/client.md`、`docs/design/enterprise.md`、`docs/design/platform.md`；`server/src/main/resources/db/cloud_schema.sql`、`client/backend/uwork_kernel/schema/local_schema.sql`、`server/src/main/java/com/uwork/server/api/ApiError.java`；`tools/gen_runtime_paths.py`、`Makefile`、`scripts/dev/mysql.sh`；`client/backend/tests/conftest.py`、`client/backend/tests/test_e2e_l1.py`、`client/backend/tests/poc/conftest.py`、`client/backend/tests/poc/test_poc6_attribution.py`。
+
+**新增文件**：`client/backend/tests/cloud_stack.py`，仅统一测试用真实server的启动/关闭、数据库名与日志路径传递，不承担产品运行职责。
+
+**测试文件**：`server/src/test/java/com/uwork/server/it/CloudSchemaIT.java`、`server/src/test/java/com/uwork/server/it/ItDatabase.java`、`client/backend/tests/test_local_schema.py`、`client/backend/tests/test_runtime_paths.py`。
+
+**输入/输出**：输入本计划 §3；输出稳定会话与 refresh 历史、closing、完整价格集、链字节协议、配置/对账持久化的唯一登记。新增表仅为 `business_auth_refresh_token`、`system_pricing_config`、`system_reconcile_run`；其他调整复用已有实体。最终表数由脚本实际解析断言，不沿用 45 的旧常量。
+
+- [ ] 对本计划 F01～F39 逐项核对基线；新发现归入既有任务及相应验收，不开平行遗忘清单。
+- [ ] 先隔离测试数据源：Java IT仍用`uwork_cloud_it`；L1与新跨端链分别用`uwork_e2e_l1`、`uwork_e2e_foundation`；七天样本用按窗口标识隔离的`uwork_poc_<window_id>`并全窗保留。扩展mysql.sh的测试库创建/重置入口，明确禁止操作`uwork_cloud`及非测试名称；PoC库只创建/检查版本，不默认重置。统一测试启动器显式注入Spring数据源，Python查询使用同一库名并在首个写入前核对`SELECT DATABASE()`，移除E2E/PoC硬编码dev库和固定日志路径。
+- [ ] 在更改业务结构前，用本地仿真上游运行最小真实官方装配探针：真实chat服务触发连续模型请求、自动标题与压缩，核实动态request_id与共同顶层归属传递的公开扩展点。标题发生在主回复持久化之后，不能用主Agent回复结束直接close；用实际服务执行完成边界或已登记的辅助工作完成事实触发关闭。结果必须先落入测试，再冻结T03/T14装配方式；公开接口不能满足时明确阻断，不以手工钩子或私有补丁伪造通过。
+- [ ] 回写软件设计相应节及 DDL：refresh 历史/会话引用及30天滚动到期；既有运行限额的默认/继承规则；设备唯一键；批次 closing及辅助工作结束边界；用户价格集与逐尝试上游成本快照；审计链位置/唯一键；验证码票据的人机验证摘要；配置和对账结果表。
+- [ ] 登记必要接口：当前会话 logout；登录配置预览改 POST（移除原 GET body）；专家管理详情 GET；邮件配置摘要 GET；所属栈人机验证页面。后端、消费方类型与测试同步切换，不保留双协议。
+- [ ] 登记错误语义：并发准入超限、非法审计载荷、人机验证缺失/失败/不可用、发布状态冲突、配置未就绪；优先复用已有同义码，没有同义码才新增具名码与状态，不写无码 500。
+- [ ] 核查运行环境：Java release 25、AgentScope 2.0.12、锁文件与当前 pnpm 安全策略；时间策略未满足时等待正常窗口或采用获准且满足策略的依赖版本，不关闭策略、不删除锁文件绕过。
+- [ ] 新表/索引先在隔离 MySQL 空库验证，再运行路径与文档护栏；有数据的开发库不自动重建，另取处置授权。
+
+```bash
+make guardrails paths-check
+mvn -f server/pom.xml -q test -Dtest=CloudSchemaIT -Dgroups=it -Dsurefire.exclude.it=
+uv run --project client/backend pytest client/backend/tests/test_local_schema.py client/backend/tests/test_runtime_paths.py -q
+```
+
+**通过条件**：登记没有悬空语义；新旧接口清单唯一；全体测试设施能读取新结构，不触碰非测试库。此任务不以建立大量占位类作为完成证据。
+
+### T02：稳定会话、原子刷新与认证失败计数
+
+**修改文件**：`server/src/main/java/com/uwork/server/auth/SessionService.java`、`AuthSessionRepository.java`、`SessionAuth.java`、`AuthController.java`、`RegistrationService.java`、`VerificationCodeService.java`、`RegistrationTicketRepository.java`、`PasswordResetService.java`、`AuthConfigAdminService.java`、`AccountRepository.java`（以上未写完整目录者均在同一 auth 目录）。
+
+**新增文件**：`server/src/main/java/com/uwork/server/auth/RefreshTokenRepository.java`，仅封装轮换历史持久化。
+
+**测试文件**：`server/src/test/java/com/uwork/server/it/LoginIT.java`、`RegistrationIT.java`、`PasswordResetIT.java`、`SessionAuthIT.java`、`AuthConfigAdminIT.java`、`DeviceIT.java`；共享 `ItAccounts.java` 随稳定会话调整。同步替换LoginIT对`family_id/rotated_from/refresh_token_hash`旧列的直接断言，按新历史表验证链；所有账号/会话清理先清关联测试历史，PoC会话助手与真实E2E同步迁入，不保留废弃列过门。
+
+**接口**：保留 `SessionService.issue(String,int)` / `rotate(String)` 返回 `AuthSessionResponse`；`SessionPrincipal.authSessionId()` 改为稳定会话 ID；logout 通过当前 Bearer 撤销当前稳定会话。
+
+| 用例 | 输入与动作 | 必须断言 |
+|---|---|---|
+| 身份-1 | 登录→递增 policy_version→用旧 refresh 刷新 | 401；无新有效 access；账号被禁用同样拒绝 |
+| 身份-2 | 两连接同时消费同一 refresh；再与改密、策略强制下线、整会话撤销和网关新准入交错 | 不产生存活分叉或反向锁死锁；已提交撤销/新策略不能被刷新与网关绕过；复用撤销已持久化 |
+| 身份-3 | 绑定设备→预检 open 轮→正常刷新→继续同轮请求；随后真实退出 | 刷新前后 sid/device/轮归属稳定；退出后新调用拒绝，已发送调用仍可结算 |
+| 身份-4 | 同一验证码票据连续五次错误，随后提交正确值；并发错误尝试 | 失败次数持久化；达到阈值后正确值亦不能建号；失败不产生账号/试用/会话 |
+| 身份-5 | 相同真实来源伪造多种 X-Forwarded-For | 未经信任代理处理的输入不改变限流键；合法代理来源按部署边界解析 |
+
+代表性红验加入既有 `RegistrationIT`（复用已有 requestCode、mvc、jdbc）：
+
+```java
+@Test
+void wrongCodeAttemptsSurviveRejectedRegistration() throws Exception {
+    String email = "wrong-attempts@audit.invalid";
+    requestCode(email);
+    for (int i = 0; i < 5; i++) {
+        mvc.perform(post("/api/v1/auth/register/email")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"" + email
+                        + "\",\"code\":\"not-a-code\",\"password\":\"audit-pass-phrase\"}"))
+            .andExpect(status().isBadRequest());
+    }
+    Integer attempts = jdbc.queryForObject(
+            "SELECT attempt_count FROM business_registration_ticket WHERE target = ?",
+            Integer.class, email);
+    assertEquals(5, attempts);
+}
+```
+
+- [ ] 先落上述红验，确认旧实现失败发生在目标断言，而非环境或清库错误。
+- [ ] 实施 §3.1 的会话与历史分离；锁内原子消费 refresh；返回失败放在必要撤销事务提交之后。
+- [ ] 验证码失败计数在独立短事务内提交；成功消费仍与注册、试用发放同事务；不要对整个注册设置“不回滚”。
+- [ ] 收敛账号状态、策略撤销及限流来源校验；不能无条件信任原始转发头。
+- [ ] 运行下列回归并检查 XML 的实际用例数、错误和跳过；提交仅按 §7 授权规则。
+
+```bash
+mvn -f server/pom.xml -q test -Dtest='LoginIT,RegistrationIT,PasswordResetIT,SessionAuthIT,AuthConfigAdminIT,DeviceIT' -Dgroups=it -Dsurefire.exclude.it=
+```
+
+### T03：设备、凭据与单账号运行时闭环
+
+**修改文件**：`client/frontend/src/main/auth.ts`、`device.ts`、`kernel.ts`、`index.ts`；`client/frontend/src/preload/index.ts`；`client/frontend/src/renderer/src/authStore.ts`、`App.tsx`、`pages/Home.tsx`；`client/backend/uwork_kernel/app.py`、`identity.py`、`proxy.py`、`device.py`、`db.py`；`server/src/main/java/com/uwork/server/gateway/DeviceController.java`、`DeviceRepository.java`。
+
+**新增文件**：`client/frontend/tests/identity-smoke.ts`（真实Electron身份链载体），`client/frontend/src/main/auth-session-store.ts`（主进程凭据持久化单点）。修改`client/frontend/package.json`与`client/frontend/tsconfig.json`，把测试载体纳入类型检查；现有main/index.ts增加`--smoke-identity`分支复用同一应用、真实preload和IPC，脚本固定为`electron-vite build && electron out/main/index.js --smoke-identity`，不另建桌面应用或第二构建工具。
+
+**测试文件**：`client/backend/tests/conftest.py`、`test_identity_bridge.py`、`test_device_identity.py`、`test_official_skeleton.py`、`test_e2e_l1.py`；`server/src/test/java/com/uwork/server/it/DeviceIT.java`、`GatewayTokenIT.java`。共享conftest中的build_app调用必须一起传入合法账号，不能让哨兵因沿用旧装配方式而误报。
+
+**接口**：主进程 `restore/logout/login` 只对 renderer 返回账号信息和就绪/失败状态；`KernelSupervisor.start(accountId: string | null)` 支持引导或账号运行时，`stop()` 等待被监管进程退出；每次启动生成新的票据密钥。`build_app` 显式接收活跃账号，官方业务面不接受其他账号的票据。
+
+| 用例 | 动作 | 必须断言 |
+|---|---|---|
+| 桌面-1 | 真 preload 调登录/恢复 | renderer 得不到 access、refresh、私钥或票据密钥；主进程可正常续期 |
+| 桌面-2 | 并发请求同时过期→续期；续期响应丢失；续期中退出/切号→迟到响应→重启；加密不可用 | 同一会话只发一次refresh；响应不确定不重放旧凭证；无旧会话复活；不可用时无明文落盘 |
+| 桌面-3 | A 建官方会话→B 建会话→A 恢复→重启 | 两账号各自 engine.db；共享根无新 engine.db；官方接口/文件/句柄均不串账号 |
+| 桌面-4 | 首次登录、再次登录、刷新、A→B→A | 每次会话均绑定正确云端设备；物理密钥稳定；吊销设备不自动复活 |
+| 桌面-5 | 两次同时登记；云端成功后本地写失败再重试 | 一组密钥；本地/云端指纹一致；已存在文件不造成跳过绑定 |
+| 桌面-6 | 端口冲突、子进程退出、首次启动失败后重试、正常应用退出 | 不永久缓存 rejected Promise；无残留内核；旧端口/密钥不继续使用 |
+
+- [ ] 在隔离数据根扩展现有官方生命周期用例，先证明共享根及错误票据等负例能变红。
+- [ ] 实施 §3.2；移除无消费者的 sessions Map 和“加密后丢弃”路径，主进程凭据仅一份真源。
+- [ ] 设备初始化单飞；只把明确不存在视为初始化条件，网络/读取失败不生成新私钥；云端按账号＋指纹幂等绑定。
+- [ ] 完成真实 Electron 冒烟：窗口加载实际 preload，经已注册 IPC 走内核与真实 server；不能仅直接调用 main 函数。样本账号及凭据由测试环境注入，不使用个人账号，不把凭据写进日志。
+- [ ] 检查真实设备旧数据处置边界，再运行回归。共享库有实际内容时不自行清理，单列阻断与用户授权要求。
+
+```bash
+make kernel-test kernel-lint client-check
+mvn -f server/pom.xml -q test -Dtest='DeviceIT,GatewayTokenIT,L1FirstHalfIT' -Dgroups=it -Dsurefire.exclude.it=
+pnpm --dir client/frontend smoke:kernel
+pnpm --dir client/frontend smoke:identity
+```
+
+最后一条是本任务新增命令；新增前不能报告该门通过。fixture 中的非法账号样例（例如现有 skeletonaccount）要按新的账号校验规则同步修正，不放宽生产校验迁就测试。
+
+### T04：用量、审计与专家的数据最小化
+
+**修改文件**：`server/src/main/java/com/uwork/server/billing/UsageObserver.java`；`server/src/main/java/com/uwork/server/gateway/MeteringEndpoint.java`；`server/src/main/java/com/uwork/server/audit/AuditChainValidator.java`、`AuditIngestionController.java`、`AuditService.java`、`AuditQueryService.java`；`server/src/main/java/com/uwork/server/admin/AdminAuditWriter.java`；`server/src/main/java/com/uwork/server/expert/ExpertAdminService.java`、`ExpertController.java`。
+
+**测试文件**：`server/src/test/java/com/uwork/server/it/MeteringIT.java`、`AuditIngestionIT.java`、`AdminPermissionIT.java`、`ExpertApiIT.java`；新增 `client/backend/tests/test_audit_payload.py`，只验证字节编码与实际服务端接收一致，不提前建设完整离线上送功能。
+
+**接口**：`RelayResult.usageJson()` 只含已登记原生用量对象；`onCallFinished` 不再接受完整响应作为持久化对象。审计批次传输 `chain_index/prev_hash/entry_hash/payload_json`，返回已确认位置；原批次重起链格式移除。
+
+| 用例 | 动作 | 必须断言 |
+|---|---|---|
+| 隐私-1 | 非流式、content 与 usage 同帧、工具参数带唯一标记 | 标记不在用量表、审计、日志和查询结果；四维数值仍正确 |
+| 隐私-2 | 摘要合法但 metadata 含嵌套正文、转义键、超长自由文本 | 整批拒绝且零正文写入；合法各类运营事件仍可查 |
+| 隐私-3 | 团队定义含成员摘要和委派规则正文 | 匿名 schema 只有摘要；正文只在合法 detail 中出现且 no-store |
+| 隐私-4 | Python 生成 Unicode/转义载荷→Java ingest；续批、全重传、冲突重传、并发续批 | 摘要同字节；位置连续；相同重传零追加；冲突/断链整体拒绝 |
+
+- [ ] 先在真实接口用唯一标记复现正文入库，列出所有合法审计 action 的字段需求。
+- [ ] 用标准解析/序列化能力完成入库投影与校验，不用敏感词正则代替结构白名单。
+- [ ] 实施 §3.5 链协议和设备锁下整批验收，删除旧自写 canonical JSON 拼接器。
+- [ ] 对非账本历史扩展 JSON 先只读检查禁字段；有真实内容时先取得处置授权，不静默改流水或删除数据。
+- [ ] 回归实际计量、管理写审计与匿名/鉴权分界。
+
+```bash
+mvn -f server/pom.xml -q test -Dtest='MeteringIT,AuditIngestionIT,AdminPermissionIT,ExpertApiIT' -Dgroups=it -Dsurefire.exclude.it=
+uv run --project client/backend pytest client/backend/tests/test_audit_payload.py -q
+```
+
+### T05：模型许可与完整不可变价格快照
+
+**修改文件**：`server/src/main/java/com/uwork/server/billing/RoundService.java`、`RulesResolver.java`、`SettleBatchRepository.java`、`CallAccountService.java`；`server/src/main/java/com/uwork/server/gateway/AdmissionService.java`；`server/src/main/java/com/uwork/server/pricing/PriceRepository.java`、`TimeBandAdminService.java`。
+
+**新增文件**：`server/src/main/java/com/uwork/server/billing/PricingSnapshot.java`，仅承载冻结模型价格集与类型化解析，不新增第二个计价引擎。
+
+**测试文件**：`server/src/test/java/com/uwork/server/it/RoundIT.java`、`GatewayProxyIT.java`、`L7PricingIT.java`、`TimeBandAdminIT.java`。
+
+**接口**：预检仍返回规则/价格快照；调用从快照按实际 model_id 选择完整定价，record 的快照是实际模型的不可变子集。批次的主模型版本不代替其他模型价格版本。
+
+| 用例 | 动作 | 必须断言 |
+|---|---|---|
+| 价格-1 | A 预检后请求 B；A/B 价不同；B 在/不在冻结许可集两组 | 允许时按 B 价，禁止时上游请求数零；不能沿用 A 价，也不能一律禁止合法辅助模型 |
+| 价格-2 | 预检后撤销成员资格、组织状态或模型许可，再发新调用/重试 | 拒绝且无上游副作用；撤销前已发调用可按旧快照结算 |
+| 价格-3 | 固定时钟，旧轮→发布新基础价/分时规则→新轮→分别完成实际调用结算 | 比较真实实扣和版本，不比较变量自身；旧轮金额不变，新轮命中新规则 |
+| 价格-4 | 不同渠道/币种/成本价，主渠道失败后切备渠道；已确认与未知用量两组 | 每尝试冻结实际渠道成本行；已确认成本和币种落库；失败成本单列；未知保留NULL |
+
+- [ ] 添加以上输入与真实扣款断言，删除 L7 的自等断言和“包含 model-a 即通过”。
+- [ ] 在预检构造完整用户价格集；登记的生效时刻与分时规则随快照固化，不在结算时重读可变规则。补齐PriceRepository对供应商成本行的有效期读取与选择，在每个实际尝试落库成本快照；T08据此写真实成本，不让成本字段继续只有表没有写入链。
+- [ ] 逐调用从服务端重新校验当前资格与主体归属，同时验证实际模型有冻结定价。
+- [ ] 快照缺失、格式错误明确失败并留元数据证据，不返回零价兜底。
+- [ ] 运行下列回归，确认多模型、跨版本、跨零点均以实际消费金额验收。
+
+```bash
+mvn -f server/pom.xml -q test -Dtest='RoundIT,GatewayProxyIT,L7PricingIT,TimeBandAdminIT' -Dgroups=it -Dsurefire.exclude.it=
+```
+
+### T06：顶层执行准入与实时统一守卫
+
+**修改文件**：`server/src/main/java/com/uwork/server/billing/GuardService.java`、`RoundService.java`、`RulesResolver.java`、`SettleBatchRepository.java`、`UsageObserver.java`；`server/src/main/java/com/uwork/server/gateway/AdmissionService.java`、`GatewayController.java`；`server/src/test/java/com/uwork/server/it/support/FakeUpstreamServer.java`。
+
+**测试文件**：`server/src/test/java/com/uwork/server/it/GuardIT.java`、`L5CloudIT.java`、`ConcurrencyIT.java`、`GatewayProxyIT.java`。
+
+**接口**：保留 `GuardService.admitCall/observe` 的业务用途，提取同一锁内裁决供 checkpoint 和准入调用；admitted 写入必须与资格/额度检查在同一主体事务内。流中观测回调为每次调用携带稳定 request_id/retry_seq，不把整条流返回后的一次计算称为实时。
+
+| 用例 | 动作 | 必须断言 |
+|---|---|---|
+| 守卫-1 | 仿真上游发送部分帧后用闩锁暂停；观测耗尽；并发申请另一调用 | 第一条未 EOF 时，后续调用已拒绝且上游新增次数为零；第一条允许收尾 |
+| 守卫-2 | 主体 frozen、余额归零、成员额度归零时查询 checkpoint | 与模型准入同一裁决；返回停止原因，不是 should_stop=false |
+| 守卫-3 | 配置 max_concurrent_runs=2，三个不同设备同时申请新顶层轮 | 最多两轮准入；超限有当前占用与上限；内部第二次模型/工具不再占一个名额 |
+| 守卫-4 | 相同 request_id 并发投递、相同 ID 改模型/正文、多个重试交错 | 同一实际尝试不重复发送；冲突拒绝；没有“先检查后插入”的空档 |
+| 守卫-5 | 同一轮跨 UTC 月界，旧调用未完成时发起新调用 | 旧调用计旧周期；新调用检新周期；新月额度不减旧月在途观测 |
+| 守卫-6 | 无个人订阅但有有效余额、试用缺该键、组织策略缺省、组织缺有效席位、非法0/负数配置 | 按§3.3默认与继承规则精确求值；缺资格/非法配置明确拒绝，不以null放行无限执行 |
+
+- [ ] 扩展现有仿真上游为闩锁控制的流；不使用随机 sleep 猜测竞争窗口。
+- [ ] 落顶层准入计数和幂等占用，正确求值已有组织并发配置；不以模型调用数量替换运行轮次。
+- [ ] 把 guard 与 admitted 合为事务边界；数据库事务不跨网络等待。
+- [ ] 流中更新可跨实例读取的观测，checkpoint 复用同一裁决；校正时清除观测与扣款同事务，避免双减。
+- [ ] 记录所有拒绝路径的上游实际次数，并运行真实流中阻断回归。
+
+```bash
+mvn -f server/pom.xml -q test -Dtest='GuardIT,L5CloudIT,ConcurrencyIT,GatewayProxyIT' -Dgroups=it -Dsurefire.exclude.it=
+```
+
+### T07：首触主体、RR 累计计价与合法收尾
+
+**修改文件**：`server/src/main/java/com/uwork/server/billing/BillingSubjectRepository.java`、`LedgerService.java`、`CallAccountService.java`、`SettleBatchRepository.java`、`MemberQuotaRepository.java`；必要的累计字段仅按 T01 登记落地。
+
+**测试文件**：`server/src/test/java/com/uwork/server/it/LedgerIT.java`、`ConcurrencyIT.java`、`BillingAcceptanceIT.java`、`MeteringIT.java`。
+
+**接口**：主体初始化与业务锁定分开；`settleCall(String,int)` 始终以调用持久化快照为输入，同调用幂等。同一计价引擎处理多模型累计 raw 与最低费，不复制公式。
+
+| 用例 | 动作 | 必须断言 |
+|---|---|---|
+| 账务-1 | 空主体下两个连接首触；单跑 LedgerIT，再放入全集 | 不靠测试顺序通过；无未处理死锁、无少扣/双扣 |
+| 账务-2 | 明确 RR，两调用在首笔提交前完成定位；每笔 raw=0.10001，轮最低费=1 | 最终应计/实扣为1，第二笔增量为0；多模型取最高最低费，不重复收取 |
+| 账务-3 | 上游已接受后主体 frozen/资格撤回，再收到最终 usage | 已发调用正常记账；新调用拒绝；用户余额/额度封顶，尾差分列 |
+| 账务-4 | 100 并发共享主体/成员周期，重复终态和不同 request_id 交错 | 无负余额、无双扣、恒等成立；各用例单跑与组合跑一致 |
+| 账务-5 | A最低费1、B最低费10；B分别成功、自动重试失败、unknown、只获准未调用；另测首笔全部由平台承担 | 只有最终确认可收费的B提高轮最低费；其他情况不提高；守卫不能因实扣为0而重复计算已确认应计 |
+
+- [ ] 保留 RR，先编排 F20 的真实双连接反例；若反证成立，记录为何原怀疑不成立及相应防线，不做无依据改动。
+- [ ] 把首触初始化从缺失行锁竞争中移出；锁内始终重读有效记录。
+- [ ] 用轮锁内已确认累计计算应计增量，去除锁前快照对历史 raw 查询的影响。
+- [ ] 将“能否新准入”与“能否给已发调用结算”分开，不能在后者复用 active 拒绝条件。
+- [ ] 以下两个命令分别保留原始退出码与 XML 结果；不得只跑组合套件。
+
+```bash
+mvn -f server/pom.xml -q test -Dtest=LedgerIT -Dgroups=it -Dsurefire.exclude.it=
+mvn -f server/pom.xml -q test -Dtest='LedgerIT,ConcurrencyIT,BillingAcceptanceIT,MeteringIT' -Dgroups=it -Dsurefire.exclude.it=
+```
+
+### T08：故障终态、体流资源和延迟封账
+
+**修改文件**：`server/src/main/java/com/uwork/server/gateway/GatewayController.java`、`UpstreamClient.java`、`MeteringEndpoint.java`、`ErrorClassifier.java`、`AdmissionService.java`；`server/src/main/java/com/uwork/server/billing/CallAccountService.java`、`RoundService.java`、`SettleBatchRepository.java`、`ReconcileJob.java`；`server/src/main/java/com/uwork/server/UworkServerApplication.java`。
+
+**测试文件**：`server/src/test/java/com/uwork/server/it/MeteringIT.java`、`FailoverIT.java`、`RoundIT.java`；新增 `server/src/test/java/com/uwork/server/it/GatewayRecoveryIT.java`，只负责实际进程中断和恢复，不用重置进程内变量冒充重启。
+
+**接口**：结束请求返回 open/closing/closed 批次；恢复扫描接收数据库中的未处理调用，按 accounted_at 幂等处理；外部无法覆盖最终事实。
+
+| 用例 | 故障注入点 | 必须断言 |
+|---|---|---|
+| 恢复-1 | admitted 后发送前、上游接受后、最终 usage 写入后、结算提交后各杀停测试进程 | 重启从持久化状态恢复；只记一次；不确定发送不重复请求上游 |
+| 恢复-2 | 两实例同时扫描同一 ended 未记账调用；无可取 usage | 仅一笔结算；未知明确终结且不扣用户，晚到数据不追扣 |
+| 恢复-3 | 仍有在途调用时请求 close，再重复 close | 先 closing、后 closed；最终摘要/金额稳定；不得提前释放执行名额 |
+| 恢复-4 | 服务端已受理但客户端超时、下游断开、HTTP明确失败三组 | 区分重试资格；流中异常一定进入收尾；失败成本不混用户消费 |
+| 恢复-5 | 上游发头后不再发数据、慢流、取消 | 有可验证的读超时/关闭路径；连接、线程、流对象回到基线，无永久占用 |
+| 恢复-6 | unknown已处理→closed→迟到measured用量/成本→两实例同时对账 | 原结算事实/用户金额不被覆盖；只追加修订证据与核实成本；不追扣、不把预期差异误判为漏记冻结 |
+
+- [ ] 用测试独占进程和闩锁控制注入点；恢复后核对数据库与上游计数，不只看返回状态。
+- [ ] 实施 closing，全部未处理状态进入恢复路径；恢复任务真实装配并在重启时触发。
+- [ ] 明确 HTTP 请求超时与 InputStream 体流超时的不同；使用 JDK 公开取消/关闭能力，不新增平行 HTTP 栈。
+- [ ] 分类确定未发送与发送不确定；所有结束、异常、取消路径汇入同一持久化收尾。按T05成本快照写每尝试成本/币种，明确区分“用户售价积分尾差”和“实际上游货币成本”。终态计量更新必须带状态/版本条件，禁止先覆盖事实再检查accounted_at。
+- [ ] 实测以下用例与进程资源归零，复核正常长回复不被误截断。
+
+```bash
+mvn -f server/pom.xml -q test -Dtest='GatewayRecoveryIT,MeteringIT,FailoverIT,RoundIT' -Dgroups=it -Dsurefire.exclude.it=
+```
+
+### T09：一致性对账、结果持久化与准确关联
+
+**修改文件**：`server/src/main/java/com/uwork/server/billing/ReconcileJob.java`、`ReconcileQueryService.java`、`ReconcileAdminController.java`、`LedgerRepository.java`；新增 `server/src/main/java/com/uwork/server/billing/ReconcileRunRepository.java`。
+
+**测试文件**：`server/src/test/java/com/uwork/server/it/ReconcileAdminIT.java`、`MeteringIT.java`、`DualProductLineIT.java`。
+
+**接口**：既有 daily/hourly/unpaired GET 只读已保存任务结果；`roundDetail(String)` 通过真实调用关联键串联。任务记录只包含元数据、计量汇总和差异引用，不包含原始请求/响应正文。
+
+| 用例 | 动作 | 必须断言 |
+|---|---|---|
+| 对账-1 | 在核对两侧之间完成正常结算，精确编排交错 | 不误冻结；真正差异在锁内复核后才冻结一次并写告警 |
+| 对账-2 | admitted/streaming 正常在途、超期未配对、ended 未结算三组 | 正常在途不误报；超期/漏记必进入恢复或告警，不被 accounted_at 过滤掉 |
+| 对账-3 | 真实触发调度，双实例竞争，任务中断重启；随后查询 | 结果可按周期读取；恢复可继续；查询无写副作用；同周期不重复告警 |
+| 对账-4 | 同账号重叠两轮、组织轮和个人轮时间重叠 | 各轮只含自己的流水；组织轮不出现成员个人流水；不使用伪造 ref_type 夹具 |
+| 对账-5 | 重放恢复-6的unknown闭合与迟到证据，分别查询日/小时结果和轮次明细 | 四处对同一事实解释一致；平台承担与晚到成本不混入漏扣告警 |
+
+- [ ] 先用真实调用→记账产生样本，再核对详情；删掉与生产 ref_type 不同的造数方式。
+- [ ] 将两侧读取置于一致性边界，冻结前在主体锁内复验。
+- [ ] 实施专用结果记录、工作领取/租期与有界扫描；按真实查询补必要索引，不把全历史流水搬入 Java Map 后再聚合。
+- [ ] 将新增合法恢复调度纳入明确白名单；不能为让 DualProductLineIT 通过而放宽为任意任务。
+- [ ] 验证查询只读、结果持久、告警可追溯和恢复后旧轮不复活。
+
+```bash
+mvn -f server/pom.xml -q test -Dtest='ReconcileAdminIT,MeteringIT,DualProductLineIT' -Dgroups=it -Dsurefire.exclude.it=
+```
+
+### T10：版本与权益发布的原子状态转换
+
+**修改文件**：`server/src/main/java/com/uwork/server/plan/PlanAdminService.java`、`PlanRepository.java`、`TrialGrantService.java`；`server/src/main/java/com/uwork/server/catalog/CapabilityAdminService.java`、`CapabilityRepository.java`；`server/src/main/java/com/uwork/server/expert/ExpertAdminService.java`、`ExpertRepository.java`；相关价格/登录/邮件发布服务采用同一事务与审计原则，具体配置实现归 T12。
+
+**测试文件**：`server/src/test/java/com/uwork/server/it/PlanAdminIT.java`、`TrialGrantIT.java`、`PublicPlansIT.java`、`CapabilityAdminIT.java`、`ExpertAdminIT.java`。
+
+**接口**：发布结果仍为资源 JSON；原状态不满足的并发请求返回已登记冲突码；成功审计与状态转换同事务。限额键必须有已登记消费者，预留键不得被展示为已经生效。
+
+| 用例 | 动作 | 必须断言 |
+|---|---|---|
+| 发布-1 | 缺值/重复限额键、非法数值、第二条限额写入失败 | 无残留版本/限额/成功审计；相同版本可正确重试 |
+| 发布-2 | 两请求同步读同一草稿，再并发发布；发布与退役交错 | 唯一合法成功转换；冲突明确；内容不可变；不存在重复成功审计 |
+| 发布-3 | 父实体更新或审计写入失败 | 全部状态回滚；不是版本已发布但父实体/审计缺失 |
+| 发布-4 | 初始化后按正式发布流程启用试用→真实注册→重试注册 | DECISION-29 配置被实际消费且仅发一次；不能为迁就测试改变产品默认语义 |
+
+代表性红验加入既有 `PlanAdminIT`：
+
+```java
+@Test
+void invalidLimitLeavesNoVersion() throws Exception {
+    String planId = createPlan("personal");
+    mvc.perform(post("/api/v1/admin/plans/" + planId + "/versions")
+            .header("Authorization", ItAccounts.bearer(operatorToken))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"version\":1,\"price\":0,\"credits_included\":100,"
+                    + "\"limits\":[{\"limit_key\":\"max_concurrent_runs\"}]}"))
+        .andExpect(status().isBadRequest());
+    Integer count = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM business_plan_version WHERE plan_id = ?",
+            Integer.class, planId);
+    org.assertj.core.api.Assertions.assertThat(count).isZero();
+}
+```
+
+- [ ] 三域分别添加失败残留和并发状态转换红验，不仅测试串行重复发布。
+- [ ] 完整校验所有行后，事务写版本/权益/父状态/审计；错误返回不泄露 SQL 或敏感内容。
+- [ ] 对发布、退役、回滚列清合法前后态，并用条件更新影响行数判定成功。
+- [ ] 试用初始数值仍由版本行承载；明确部署启用步骤与真实首次注册验收，测试清理隔离自己处理。
+- [ ] 回归已售/已发布不可修改与存量权益不被新版本追溯改变。
+
+```bash
+mvn -f server/pom.xml -q test -Dtest='PlanAdminIT,TrialGrantIT,PublicPlansIT,CapabilityAdminIT,ExpertAdminIT' -Dgroups=it -Dsurefire.exclude.it=
+```
+
+### T11：有界制品校验、可靠落盘与密钥隔离
+
+**修改文件**：`server/src/main/java/com/uwork/server/catalog/ArtifactScanner.java`、`ArtifactStore.java`、`ArtifactSigner.java`、`CapabilityAdminService.java`、`CapabilityMarketController.java`；`server/src/main/java/com/uwork/server/gateway/ChannelKeyCipher.java`；`server/src/main/resources/application.properties`、`application-dev.properties`、`server/src/test/resources/application.properties`。
+
+**测试文件**：`server/src/test/java/com/uwork/server/it/CapabilityAdminIT.java`、`CapabilityMarketIT.java`；新增 `server/src/test/java/com/uwork/server/catalog/ArtifactStoreTest.java` 与 `server/src/test/java/com/uwork/server/catalog/ArtifactScannerTest.java`。
+
+**接口**：保留 `ArtifactStore.store(String,String,byte[])` 返回相对键，但返回前必须保证目标内容完整；路径规范化和范围校验覆盖写入与读取。签名密钥缺失在非开发环境不生成随机替代。
+
+| 用例 | 动作 | 必须断言 |
+|---|---|---|
+| 制品-1 | 单条目/累计超限、深路径、链接、损坏中央目录 | 读取期间拒绝；受限进程内存稳定；无新版本/正式文件；不做破坏性压力测试 |
+| 制品-2 | 中断写入留下半文件→同包重试；同包并发；落盘后数据库失败 | 半文件不被认领；最终摘要/签名/下载内容一致；引用文件不误删 |
+| 制品-3 | 两把独立测试密钥、缺钥、错误格式、重启、多实例 | 实际环境变量生效；正确公钥可验历史签名；非开发缺钥启动失败；日志无密钥 |
+
+新 `ArtifactStoreTest` 的核心复现：
+
+```java
+@Test
+void retryDoesNotReuseTruncatedArchive(@TempDir Path directory) throws Exception {
+    ArtifactStore store = new ArtifactStore(directory.toString());
+    byte[] archive = "complete-test-artifact".getBytes(StandardCharsets.UTF_8);
+    String key = store.store("auditcapabcd", "1", archive);
+    Files.write(store.resolve(key), new byte[] {1});
+    String retried = store.store("auditcapabcd", "1", archive);
+    assertArrayEquals(archive, Files.readAllBytes(store.resolve(retried)));
+}
+```
+
+- [ ] 先复现半文件复用；资源边界测试在受限子进程内执行，不能让整机 OOM。
+- [ ] 按块扫描并验证清单，不把整个解压条目积累到 byte[] 才检查。
+- [ ] 临时文件完整写入、核摘要、原子切换；已有目标损坏时安全修复或明确拒绝，不虚假成功。
+- [ ] 显式接线 `UWORK_ARTIFACT_SIGNING_KEY` 与加密主密钥；仅 dev/test 可有固定测试值。
+- [ ] 用真实下载与签名核对结束验收，不能只断言数据库 sha256 字段非空。
+
+```bash
+mvn -f server/pom.xml -q test -Dtest='ArtifactStoreTest,ArtifactScannerTest'
+mvn -f server/pom.xml -q test -Dtest='CapabilityAdminIT,CapabilityMarketIT' -Dgroups=it -Dsurefire.exclude.it=
+```
+
+### T12：可生效配置、非开发装配与人机验证
+
+**修改文件**：`server/src/main/java/com/uwork/server/mail/MailConfigService.java`、`DevLogMailSender.java`、`SmtpMailSender.java`、`MailConfigAdminController.java`；`server/src/main/java/com/uwork/server/pricing/PricingAnnounceConfig.java`、`PricingAdminController.java`；`server/src/main/java/com/uwork/server/auth/AuthConfigAdminController.java`、`AuthConfigAdminService.java`、`AuthController.java`、`RegistrationService.java`、`PasswordResetService.java` 及其请求 DTO；`console/src/pages/authconfig/AuthConfigPage.tsx`、`console/src/pages/platform/EmailConfigPage.tsx`；客户端认证页及主进程验证窗口接线。
+
+**新增文件**：`server/src/main/java/com/uwork/server/pricing/PricingConfigRepository.java`；`server/src/main/java/com/uwork/server/auth/HumanVerificationService.java`、`server/src/main/java/com/uwork/server/auth/HumanVerificationController.java`；`server/src/main/resources/static/human-verification.html`；`client/frontend/src/main/human-verification.ts`、`client/frontend/src/preload/human-verification.ts`（仅承载受控验证窗口，桥接面不含账号操作）。
+
+**认证消费面补充**：明确修改`server/src/main/java/com/uwork/server/auth/dto/RequestCodeRequest.java`、`server/src/main/java/com/uwork/server/auth/dto/PasswordResetRequest.java`、`server/src/main/java/com/uwork/server/auth/AuthConfigService.java`、`client/frontend/src/main/auth.ts`、`client/frontend/src/preload/index.ts`、`client/frontend/src/renderer/src/pages/Register.tsx`、`client/frontend/src/renderer/src/pages/Forgot.tsx`；验证页面入口登记为`GET /auth/human-verification`，公开配置只暴露站点标识/模式，不下发验证私钥。
+
+**测试文件**：`server/src/test/java/com/uwork/server/it/MailConfigIT.java`、`AuthConfigAdminIT.java`、`PricingPublicIT.java`；新增 `server/src/test/java/com/uwork/server/it/HumanVerificationIT.java`、`server/src/test/java/com/uwork/server/it/NonDevConfigurationIT.java`；对应 console 组件用例。
+
+**接口**：预览 POST 载荷与原配置一致；邮件 GET 仅摘要；公告 PUT 有版本检查且持久化；注册请求码/找回 DTO 增验证证明字段，服务端绑定业务 action、hostname 和目标请求。
+
+| 用例 | 动作 | 必须断言 |
+|---|---|---|
+| 配置-1 | 非 dev 独立启动，配置完整/缺配置两组；真实测试邮件 | 不依赖 DevLogMailSender；未配置显式失败；发送失败不冒充成功 |
+| 配置-2 | 保存公告/邮件配置→重启→第二实例读取→并发保存 | 值不丢、不分叉；旧版本更新冲突明确；邮件凭据永不回显且留空编辑不误清空 |
+| 配置-3 | Turnstile 开启后缺失/错误/过期/重复/错误action或hostname/服务不可达 | 拒绝且不发码/不建号；有效证明的流程成功；不能只测配置回读 |
+| 配置-4 | Electron file 页面发起验证，受控 HTTPS 窗口成功/取消/错误源回传 | 结果只进入匹配的待处理请求；取消不放行；窗口无账号凭据与任意 IPC |
+
+- [ ] 先让非开发装配、配置重启和原生浏览器 GET body 红验成立。
+- [ ] 移除生产对具体开发投递器的必需依赖；统一邮件发送入口，不再平行维护两条生效管道。
+- [ ] 落持久化公告配置与邮件只读摘要，保存前后值和成功审计同事务。
+- [ ] 按官方 Siteverify 验证成功、有效期、单次使用、hostname/action；不把前端回调当证明。注册验证码票据携带已验证事实，防并发重复证明的摘要唯一性在数据库兜底。
+- [ ] 实现受控验证页；未获准联网/缺部署标识的环境拒绝启用，不暗连公网、不静默关闭验证。测试服务替身证明失败逻辑，官方测试密钥和真实站点分别证明接入，不能互相替代。
+- [ ] 运行回归并实际验证邮件与浏览器流程；外发前取得测试收件人、域名及服务调用授权。
+
+```bash
+mvn -f server/pom.xml -q test -Dtest='MailConfigIT,AuthConfigAdminIT,PricingPublicIT,HumanVerificationIT,NonDevConfigurationIT' -Dgroups=it -Dsurefire.exclude.it=
+pnpm --dir console test -- src/pages/authconfig/__tests__/AuthConfigPage.test.tsx src/pages/platform/__tests__/EmailConfigPage.test.tsx
+```
+
+### T13：控制台六条真实操作链与公共交互
+
+**修改文件**：`console/src/pages/catalog/CapabilitiesPage.tsx`、`VersionUploadWizard.tsx`、`VersionActions.tsx`；`console/src/pages/model/ChannelsPage.tsx`、`OverlayPage.tsx`；`console/src/pages/expert/ExpertsPage.tsx`、`VersionHistory.tsx`、`DefinitionEditor.tsx`；`console/src/pages/plan/PlansPage.tsx`、`PlanVersionDiff.tsx`、`TrialPlanPage.tsx`；`console/src/pages/migration/ExpertImportPage.tsx`；相应 `console/src/api/` 消费模块；`server/src/main/java/com/uwork/server/expert/ExpertAdminController.java`、`ExpertAdminService.java`、`ExpertImportController.java`。
+
+**测试文件**：`console/src/pages/catalog/__tests__/CapabilitiesPage.test.tsx`、`console/src/pages/model/__tests__/ModelPages.test.tsx`、`console/src/pages/expert/__tests__/ExpertsPage.test.tsx`、`console/src/pages/plan/__tests__/PlansPage.test.tsx`、`console/src/pages/migration/__tests__/ExpertImportPage.test.tsx`；`server/src/test/java/com/uwork/server/it/ExpertImportIT.java`、`ExpertAdminIT.java`。
+
+**接口**：新增已登记专家管理详情读取，列表仍保持摘要职责；导入预览分别返回展示摘要与完整转换定义，确认导入使用完整定义，不从摘要回造原文。编辑目标 ID 来自选中记录，不依赖未注册表单字段。
+
+| 用例 | 实际页面操作 | 必须观察 |
+|---|---|---|
+| 页面-1 | 空目录创建能力→上传→发布→市场读取→下架/回滚 | 创建入口可达；实际制品和版本一致；无手工接口补步骤 |
+| 页面-2 | 修改既有渠道、密钥留空保存；修改模型覆盖 | PATCH/PUT 的目标 ID 正确；不新增同名渠道、不写 undefined 模型 |
+| 页面-3 | 创建专家→读首版→编辑新版本→diff→发布→刷新 | 真实接口提供版本；刷新不丢；组件夹具不自行添加接口没有的字段 |
+| 页面-4 | 创建个人/体验套餐→建版本→发布→退役→新账号注册 | 每个分支有可达入口；试用实际按已发布配置发放一次 |
+| 页面-5 | 登录配置预览→确认→发布；公告/邮件配置重新进入 | 原生浏览器请求成功；持久化读取正确；变更确认有真实前后值 |
+| 页面-6 | 导入超过120字符且末尾有唯一标记的人设、绑定和团队配置 | 导入后全文/绑定/团队配置一致；不能要求用户手动补回被工具截掉的内容 |
+
+- [ ] 组件用例先验证按钮/状态分支与请求目标；接口形状通过实际 server 核对，不维护平行接口真源。
+- [ ] 接通缺失入口和详情读取，移除不可达分支与错误表单 ID 依赖。
+- [ ] 将全文转换结果与摘要展示分离，拒绝用摘要作为导入数据。
+- [ ] operator、普通账号、会话过期三种状态分别走页面；验证二次确认、取消、重复点击与刷新。
+- [ ] 启动真实 dev server 与 console，以浏览器完成表中六链，分别记录页面行为、实际网络请求和数据库结果。组件绿不代替浏览器证据。
+
+```bash
+pnpm --dir console typecheck
+pnpm --dir console test
+pnpm --dir console build
+mvn -f server/pom.xml -q test -Dtest='ExpertImportIT,ExpertAdminIT' -Dgroups=it -Dsurefire.exclude.it=
+```
+
+### T14：可信门禁与真实跨端复验
+
+**修改文件**：`console/vite.config.ts`、`console/src/test/setup.ts`；`server/src/test/java/com/uwork/server/it/L7PricingIT.java`、`AdminPermissionIT.java`、`ConcurrencyIT.java`；`client/backend/tests/test_e2e_l1.py`、`test_official_skeleton.py`；`client/backend/tests/poc/test_poc6_attribution.py`、`conftest.py`；`Makefile`。
+
+**新增文件**：`client/backend/tests/test_e2e_foundation.py`，覆盖真实官方执行及产品底座链路；其运行门新增为 `make e2e-foundation`。该门负责测试进程/临时数据根的启动、回收和证据汇总，不增加产品调度平台。
+
+**接口**：`make foundation-check` 必须串行汇入默认门、全量 IT、LedgerIT 单跑、L1/L5/L7、e2e-foundation、console 构建及 Electron 身份冒烟；供应商门由 T15 单列，不把跳过折算为成功。
+
+| 用例 | 执行 | 必须断言 |
+|---|---|---|
+| 复验-1 | 注入未处理 Promise 异常、断开真实计量、故意改错价快照 | 对应门确实失败；不存在全局忽略、空断言或零用例假绿 |
+| 复验-2 | 同一用例单跑、组合跑、空测试库重跑 | 不依赖其他用例留下主体/配置；失败保留原始退出码 |
+| 复验-3 | 复用T01已核证的装配，经真实官方chat服务执行“模型→工具→模型”、回复后标题、上下文压缩 | 每次实际模型调用request_id不同、顶层归因稳定；标题/压缩不绕过守卫，也不因提前closing被拒；不能只直接调用Agent钩子 |
+| 复验-4 | Electron→preload→main→内核→server 注册/刷新/切号；console发布→真实执行→结算→对账 | 跨边界实际字段一致；失败在正确作用域呈现，原始正文/凭据不进不该进入的存储 |
+| 复验-5 | 耗尽、取消、网络断开与重启后再次读取 | 既有内容可读；停止轮不复活；不得用额度门把整个读取界面打成失败 |
+
+- [ ] 删除 `dangerouslyIgnoreUnhandledErrors` 及吞掉拆除期回调的全局补丁；等待组件、门户和任务真实结束。必要的 matchMedia/ResizeObserver 环境桩保留，不能把产品错误当环境桩掩盖。
+- [ ] 量测默认内核各用例耗时与自建服务退出；用真实线程/进程完成条件替代错误的 started 轮询，不以删测试、增跳过或随意改时限满足60秒目标。
+- [ ] 实际启动官方执行链；仅使用已核实公开装配/中间件/模型扩展点。不能 monkeypatch 私有实现；如果公开面不足，阻断并报告明确证据，不把手工驱动测试标为端到端完成。
+- [ ] 新增真实链路入口并检查所有命令确实收集到目标用例；全量 IT 与其他清库门串行。
+- [ ] red→green 记录分别覆盖上述断链，之后复跑完整门。
+
+```bash
+make foundation-check
+```
+
+该命令必须由本任务定义；其最少组成命令如下，执行时不通过无 pipefail 的管道隐藏退出码：
+
+```bash
+make check
+mvn -f server/pom.xml -q test -Dtest='*IT' -Dgroups=it -Dsurefire.exclude.it=
+mvn -f server/pom.xml -q test -Dtest=LedgerIT -Dgroups=it -Dsurefire.exclude.it=
+make e2e-l1 e2e-l5 e2e-l7 e2e-foundation
+pnpm --dir console build
+pnpm --dir client/frontend smoke:kernel
+pnpm --dir client/frontend smoke:identity
+```
+
+### T15：六家真实供应商 PoC 与七天账单核对
+
+**修改文件**：`client/backend/tests/poc/conftest.py`、`test_poc1_param_fidelity.py`、`test_poc3_stream_fidelity.py`、`test_poc4_latency.py`、`test_poc5_failover.py`、`test_poc6_attribution.py`、`poc2_sample_collect.py`；`client/backend/tests/cloud_stack.py`、`.gitignore`。新增 `client/backend/tests/poc/test_poc2_compare.py`，专门红验采集/比较器。供应商真实差异修复回到T04～T08，成本链由T05/T08实现、真实辅助归因由T14交付，T15负责F38最终收口，不另造平行适配路径。
+
+**范围**：百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI；官方模型/兼容端点选择沿软件设计 §6.6/§6.7/§9.9。所有外发与收费调用必须在已授权测试账号、数据和费用范围内执行，密钥仅经环境注入，不写文档、日志或样本文件。
+
+| 用例 | 实测内容 | 通过口径 |
+|---|---|---|
+| 供应商-1 | 已登记思考参数各态及“未配置” | 真实请求/响应证据一致；不能只用仿真上游回显证明供应商接受 |
+| 供应商-2 | 连续七天网关/账本/供应商账单样本 | 同窗口、同请求归属、同币种/汇率与四维口径；偏差按设计≤0.5%；非空样本与供应商账单齐备 |
+| 供应商-3 | 长正文、工具参数、思考块、Unicode分片的混合流 | 不丢、不乱、不重复；最终可核对 usage，不保存正文到计量域 |
+| 供应商-4 | 直连与经网关的同条件延迟/资源对照 | 给出P50/P99、样本量、环境、在途数；示例阈值不冒充已裁定阈值，依据实测提交定值复核 |
+| 供应商-5 | 明确失败、超时、发送不确定与渠道切换 | 真实归因与重试边界正确；未知不重发；用户不为失败自动重试重复付费 |
+| 供应商-6 | 连续实际模型调用、标题/压缩等已接入公开路径 | 动态request_id、顶层reply归因、逐调用守卫和耗尽停止均真实发生 |
+
+- [ ] 先修采集器再开七天窗口：复用T01的真实服务管理器，取得实际server日志、地址与窗口专用库；移除`/tmp/poc2-server.log`和dev库硬编码。采集与pytest用同一套注册/刷新/设备/运营助手，脚本自己启动并回收测试服务，不要求执行者猜测预先拉起方式。
+- [ ] 新增窗口标识和manifest，记录代码版本、起止UTC时间、供应商、模型、调用/供应商请求关联、四维原生用量、precision、用户实扣/平台承担、原币成本与价格依据。样本存`client/backend/poc2_samples/<window_id>/`并排除版本库；不得存正文、Bearer或密钥。相同窗口/日期/供应商/样本序号重跑先核对已采集事实，不重复付费采样。
+- [ ] 比较器先做正负验收：缺任一家/任一天/文件、空样本、只有NULL、重复样本、窗口未满七个连续24小时、输入/输出/缓存读/缓存写任一适用维度超差均非零退出。NULL不转0；缓存是否包含在输入中按供应商登记口径归一，不无条件相减；不适用维度须有供应商依据。每日与全窗口都输出完整矩阵，缺失数据不从分母或集合中消失。
+- [ ] 确认六家测试账号/密钥、授权样本、允许外发范围和费用预算；真实上游调用前校验全部必需密钥，不以skip返回全门成功。由用户安全注入，不要求贴进对话；真实密钥测试使用显式注入的加密主密钥，不使用仓内公开测试主密钥保护实际凭据。
+- [ ] 在T14稳定基线上执行六家参数、流、重试与归因验证；核实供应商当期价格/实际账单口径，逐家列实际运行/失败/阻断，不只汇总pytest退出码。
+- [ ] 采集器验收通过后才启动七天窗口；供应商账单以其实际可提供粒度匹配，若不提供请求ID则用专用测试账号/模型/时间窗口隔离其他流量，不能捏造精细归因。缺账单、窗口不足或样本为空均不通过，不得同一天把day参数跑1～7冒充七天。
+- [ ] 差异回到主责任务复现和修复，再重复受影响门；计量实现变更后新建窗口，不混入旧实现样本。
+- [ ] 输出PoC-1～6逐项证据与全部偏差；缺密钥、网络或供应商能力不满足时记录阻断，阶段4继续暂停。
+
+本任务保留当前已支持的`--day/--providers/--compare`，明确新增必填`--window-id`及全窗比较`--compare-window`；后者与`--day`互斥。下列是本任务完成后的命令，不声称当前脚本已支持新增参数：
+
+```bash
+uv run --project client/backend pytest client/backend/tests/poc/test_poc2_compare.py -q
+make poc-gateway
+uv run --project client/backend python client/backend/tests/poc/poc2_sample_collect.py --window-id foundation-proof-001 --day 1 --providers dashscope deepseek zhipu moonshot minimax openai
+uv run --project client/backend python client/backend/tests/poc/poc2_sample_collect.py --window-id foundation-proof-001 --day 1 --compare --providers dashscope deepseek zhipu moonshot minimax openai
+uv run --project client/backend python client/backend/tests/poc/poc2_sample_collect.py --window-id foundation-proof-001 --compare-window --providers dashscope deepseek zhipu moonshot minimax openai
+```
+
+采集命令在真实对应日期分别使用day 1～7；最后一条只在窗口结束且账单齐备后运行。账单导入沿用CSV，但标准化字段必须含provider、model、window/day、四维用量、原币成本及可获得的请求关联；保留原始账单文件与标准化记录的来源对应。参数、manifest与CSV格式由`test_poc2_compare.py`的完整/缺失/超差样本锁定，不让七天后人工解释差异。
+
+### T16：独立复审、报告与阶段4解禁申请
+
+**创建文件**：`docs/reports/verify-foundation-remediation-2026-11.md`。
+
+**修改文件**：本计划、`docs/plans/implementation-plan-2026-11.md`、`docs/README.md`；只在用户确认解禁后修改总纲的暂停状态。
+
+- [ ] 独立审查全部实际 diff、设计与入口，按 F01～F39 回查；不使用只读搜索代理代替完整代码审查。
+- [ ] 报告逐项记录：修改基线、复现命令、修复前失败、修复后结果、实际测试数/失败/跳过、真实页面和进程证据、供应商/七天窗口证据。
+- [ ] 检查本计划全部任务、§6解禁门及后置责任；未知交错风险必须已有复现关闭或有反证和防线测试，不能留“应该没问题”。
+- [ ] 提交解禁申请，明确“可恢复阶段4”不等于“已达到GA”；未获确认继续保持暂停。
+- [ ] 获准后一次性更新总纲阶段表、并行说明和阶段4入口；报告保留原始证据，不重写历史结论。
+
+```bash
+make guardrails paths-check
+git diff --check
+git status --short
+```
+
+## 6. 阶段 4 解禁门
+
+以下全部满足才可申请；没有“部分通过自动放行”。
+
+- [ ] F01～F39 均有主责任务和结论；全部本范围安全、资金、隔离、恢复及界面闭环问题已关闭。
+- [ ] 登记与实现一致：稳定会话、价格快照、closing、审计字节协议、配置和对账结果均无平行口径；废弃接口/分支已删除。
+- [ ] `make foundation-check` 全部组成门通过，单跑 LedgerIT 与全集均通过；无全局异常豁免、空断言、零用例假绿或安全负例跳过。
+- [ ] 真实 MySQL 并发与崩溃恢复、真实官方执行链、真实 Electron/preload/IPC、真实浏览器六条管理链分别有证据。
+- [ ] 六家真实供应商 PoC 全部闭环，七天账单样本窗口完成、非空、口径可核对且达到设计偏差判据。
+- [ ] 真实邮件与人机验证有接入证据；没有借开发兜底冒充生产发送或验证成功。
+- [ ] 非开发启动与密钥注入通过；双实例配置一致、工作项不重复处理；实际资源在退出、故障后可回收。
+- [ ] 内核预算≤3500行、单文件≤400行；默认测试≤60秒目标有独立测量；未因限并发削减模型上下文、思考预算或内部执行完整性。
+- [ ] 非测试旧数据处置已明确获得授权并完成必要验收，或确认目标环境不存在受影响旧形态；无未经授权的数据清理。
+- [ ] 独立复审无阻断项，用户确认恢复阶段4。
+
+## 7. 执行、提交与异常处理纪律
+
+1. 用户已批准按本计划实施，并指定通过ZCode闲时任务执行。分阶段提交、数据处置、收费调用、外发、发布仍分别按实际执行指令中的明确授权执行；没有提交授权就保留可审查差异，不自动commit/push。
+2. 每任务采用“先失败用例→确认目标红因→实现→同用例复绿→影响面回归→审查”顺序；先验证行为，再更新复选框。提交候选采用 Conventional Commits、小写作用域、首行≤100字符。
+3. 单个任务完成只说明该任务通过，不等于整份计划或阶段3已重新验收。T15的外部阻断与七天样本必须留在本计划中，不拆到独立问题后遗忘。
+4. 同一 MySQL 测试库只允许一个验证进程；只重建明示的测试库。不得因锁等待或测试失败删除未知锁文件、清开发库、杀他人进程或覆盖并行会话差异。
+5. 旧共享库、历史计量正文、凭据和既有制品处置先盘点和确认；账本仍只追加。回退以已保存的工作区/数据库备份及已确认范围为准，不使用硬重置清除未知工作。
+6. 工具或供应商不可用时如实标记阻断，不换渠道绕过权限/安全策略。GUI不可执行不能用类型检查替代；真实上游未测不能用仿真通过替代。
+7. 回归发现同类遗漏，先追全部共享落点，再修机制；不得只针对测试样本加条件。改动超出本计划的产品规则先回报，不擅自扩大为新平台。
+
+## 8. 官方能力与执行参考
+
+- [Cloudflare Turnstile 服务端验证](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)：服务端验证、一次性/有效期、hostname/action；供应商结果不替代本地业务幂等。
+- [Turnstile 测试方式](https://developers.cloudflare.com/turnstile/troubleshooting/testing/)：测试密钥不证明真实防机器人效果，不能代替真实站点验证。
+- [Turnstile 页面接入](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/)：HTTP(S)载体，不能假设file协议可用。
+- [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)：密文由应用保存，保护边界随OS与后端变化；不要宣称同用户环境绝对不可提取。
+- AgentScope以本机已安装2.0.12源码和现有哨兵为核证对象；只读研究私有实现可用于理解，产品层仍只调用公开接口。
+
+## 9. 计划复核记录
+
+| 项目 | 结论 |
+|---|---|
+| 审查问题闭环 | F01～F39均有任务与明确验收；并发/RR/误冻结分别标明复现状态 |
+| 防过度设计 | 不新增第二调用限额；保留既定栈；新持久化仅为稳定刷新历史、易失配置与缺失对账结果，各自有直接缺陷依据 |
+| 输出质量 | 并发仅在新顶层任务入口限制；内部推理/工具/辅助调用不重复占用，不以截断结果换测试通过 |
+| 隐藏关联 | 正常刷新与在途轮的稳定会话、多个模型最低费、跨月在途、匿名嵌套正文、真实IPC、GET body均纳入 |
+| 循环依赖 | 不以阶段4组织/支付产物作为解禁前置；对应既定后置GWT保持原责任 |
+| 证据边界 | 文档、单测、真实API、GUI、供应商与七天账单分别报告；临时探针不是最终验收 |
+| 授权边界 | 本次只写计划和暂停入口；未实施代码、未修改AGENTS.md、未提交或部署 |
+
+### 9.1 独立复核后的计划修正（2026-11-20）
+
+以下仅表示计划已补齐，不表示产品缺陷已修复。
+
+| 缺口 | 已回写的执行约束 |
+|---|---|
+| 刷新与改密/强制下线锁序、会话滚动到期未统一 | §3.1/T02统一账号→稳定会话→历史；补网关策略复查与交错验收 |
+| 严格复用检测可能被客户端并发续期误触 | §3.2/T03增加续期单飞、原子存储、退出/切号隔离、响应丢失不重放 |
+| 运行上限默认值仍为null | §3.3/T01/T06写明个人2、组织有效席位×1的拟议业务基线及继承/拒绝行为；不宣称实测容量、不增调用上限 |
+| 标题/压缩绕过普通钩子，close可能过早 | T01前置真实官方最小装配，T14沿用同一装配测试辅助调用和真正结束边界 |
+| 最高最低费参与集合与守卫口径不清 | §3.4/T06/T07排除失败、unknown与未调用模型；补高最低费组合及平台全承担场景 |
+| unknown后迟到usage可能误改事实并触发误冻结 | §3.4/T08/T09增加不可覆盖规则与恢复-6/对账-5联合验收 |
+| 新DDL只验证IT库，E2E/PoC仍落旧dev库 | T01统一测试服务/库名/日志传递，独立瞬时库与七天保留库，T02移除旧列断言 |
+| 七天采集器可能缺维度/缺数据仍假绿，成本链为空 | T05/T08补逐尝试成本写入；T15先验采集比较器，再开窗，补明确CLI和全窗非零失败判据 |

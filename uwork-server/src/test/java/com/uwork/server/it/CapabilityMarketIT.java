@@ -1,5 +1,7 @@
 package com.uwork.server.it;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -22,7 +24,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** 市场消费面（§3.17）：draft/retired 不可见（CAPABILITY_NOT_FOUND）、kind 过滤分页、下载登录态。 */
 @Tag("it")
-@SpringBootTest
+@SpringBootTest(properties = "uwork.artifacts.signing-key=MC4CAQAwBQYDK2VwBCIEIBAhmt9vDAZXIyxOXTZ+nqXQRA8ESfkb/W7Eh0vm6QTW")
 @AutoConfigureMockMvc
 class CapabilityMarketIT extends ItBase {
 
@@ -105,6 +107,65 @@ class CapabilityMarketIT extends ItBase {
         mvc.perform(get("/api/v1/capabilities/" + capabilityId + "/versions/1.0.0/archive")
                         .header("Authorization", ItAccounts.bearer(userToken)))
                 .andExpect(status().isOk());
+    }
+
+    /** T11 制品-3：固定测试密钥签名可被正确公钥验证；两把密钥签名不同；错误格式/缺钥路径不泄露密钥。 */
+    @Test
+    void artifactSignatureVerifiableAndKeyConfidential() throws Exception {
+        String capabilityId = createCapability("skill");
+        String version = "1.0.0";
+        upload(capabilityId, "skill", version);
+        publish(capabilityId, version);
+        // 真实下载内容与落库摘要一致（非只断言 sha256 非空）
+        byte[] downloaded = mvc.perform(get("/api/v1/capabilities/" + capabilityId
+                        + "/versions/" + version + "/archive")
+                        .header("Authorization", ItAccounts.bearer(userToken)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        var record = jdbc.queryForMap(
+                "SELECT archive_sha256, archive_url, signature FROM business_capability_version"
+                        + " WHERE capability_id = ? AND version = ?",
+                capabilityId,
+                version);
+        assertThat(com.uwork.server.catalog.ArtifactStore.sha256Hex(downloaded))
+                .isEqualTo(record.get("archive_sha256"));
+        // 正确公钥可验历史签名（对 sha256 摘要的 Ed25519 detached 签名）
+        byte[] privBytes = java.util.Base64.getDecoder().decode(
+                "MC4CAQAwBQYDK2VwBCIEIBAhmt9vDAZXIyxOXTZ+nqXQRA8ESfkb/W7Eh0vm6QTW");
+        byte[] pubBytes = java.util.Base64.getDecoder().decode(
+                "MCowBQYDK2VwAyEAp2+R+NfwBmmZ6zQOF94L7G/4YfNu2tAprgfhFDtzPiE=");
+        var keyFactory = java.security.KeyFactory.getInstance("Ed25519");
+        var privateKey = keyFactory.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(privBytes));
+        var publicKey = keyFactory.generatePublic(new java.security.spec.X509EncodedKeySpec(pubBytes));
+        var verifier = java.security.Signature.getInstance("Ed25519");
+        verifier.initVerify(publicKey);
+        verifier.update(hexToBytes((String) record.get("archive_sha256")));
+        assertThat(verifier.verify(java.util.Base64.getDecoder()
+                .decode((String) record.get("signature")))).isTrue();
+        // 两把独立密钥：同摘要签名不同
+        var signerA = new com.uwork.server.catalog.ArtifactSigner(
+                "MC4CAQAwBQYDK2VwBCIEIBAhmt9vDAZXIyxOXTZ+nqXQRA8ESfkb/W7Eh0vm6QTW");
+        var signerB = new com.uwork.server.catalog.ArtifactSigner(
+                "MC4CAQAwBQYDK2VwBCIEIO8tJztw30HWDQhx1jbSwU3Q/uHQA+pC/TMsBGaBdgFS");
+        String digest = (String) record.get("archive_sha256");
+        assertThat(signerA.signDigest(digest)).isNotEqualTo(signerB.signDigest(digest));
+        // 重启（新实例）同密钥签名稳定
+        assertThat(new com.uwork.server.catalog.ArtifactSigner(
+                "MC4CAQAwBQYDK2VwBCIEIBAhmt9vDAZXIyxOXTZ+nqXQRA8ESfkb/W7Eh0vm6QTW")
+                .signDigest(digest)).isEqualTo(signerA.signDigest(digest));
+        // 错误格式：明确失败且异常/日志不回显密钥材料
+        String malformed = "not-a-valid-key-材料";
+        String message = assertThrows(IllegalStateException.class,
+                () -> new com.uwork.server.catalog.ArtifactSigner(malformed)).getMessage();
+        assertThat(message).doesNotContain(malformed);
+    }
+
+    private static byte[] hexToBytes(String hex) {
+        byte[] out = new byte[hex.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        }
+        return out;
     }
 
     private String createCapability(String kind) throws Exception {

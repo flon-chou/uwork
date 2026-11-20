@@ -67,13 +67,26 @@ public class ArtifactScanner {
                             HttpStatus.BAD_REQUEST,
                             "制品含符号链接，拒绝上架：" + name);
                 }
-                byte[] content = zip.readAllBytes();
-                totalBytes += content.length;
-                if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
-                    throw new IllegalArgumentException("制品解压尺寸超过阈值（200MB）");
+                // T11 制品-1：按块读取逐块检查（单条目不积累到 byte[] 才检查）；累计超限读取期间拒绝
+                byte[] chunk = new byte[8192];
+                java.io.ByteArrayOutputStream manifestBytes =
+                        name.equals("manifest.json") ? new java.io.ByteArrayOutputStream() : null;
+                int read;
+                while ((read = zip.read(chunk)) > 0) {
+                    totalBytes += read;
+                    if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
+                        throw new IllegalArgumentException("制品解压尺寸超过阈值（200MB）");
+                    }
+                    if (manifestBytes != null) {
+                        // 仅有界保留清单（§3.6）：manifest 累积上限 8MB（技术安全界，超限拒绝）
+                        if (manifestBytes.size() + read > 8L * 1024 * 1024) {
+                            throw new IllegalArgumentException("制品清单 manifest.json 超过 8MB");
+                        }
+                        manifestBytes.write(chunk, 0, read);
+                    }
                 }
-                if (name.equals("manifest.json")) {
-                    manifest = new String(content, StandardCharsets.UTF_8);
+                if (manifestBytes != null) {
+                    manifest = manifestBytes.toString(StandardCharsets.UTF_8);
                 }
             }
         } catch (IOException e) {

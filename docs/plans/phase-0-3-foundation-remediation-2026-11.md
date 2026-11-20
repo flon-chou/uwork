@@ -540,11 +540,11 @@ void retryDoesNotReuseTruncatedArchive(@TempDir Path directory) throws Exception
 }
 ```
 
-- [ ] 先复现半文件复用；资源边界测试在受限子进程内执行，不能让整机 OOM。
-- [ ] 按块扫描并验证清单，不把整个解压条目积累到 byte[] 才检查。
-- [ ] 临时文件完整写入、核摘要、原子切换；已有目标损坏时安全修复或明确拒绝，不虚假成功。
+- [x] 先复现半文件复用；资源边界测试在受限子进程内执行，不能让整机 OOM。（2026-11-21：计划代表红验 ArtifactStoreTest#retryDoesNotReuseTruncatedArchive——旧实现 exists 即跳写、半文件被认领，修复后重写收敛（红验形态＝对旧代码结构性失败，绿验落地）；ArtifactScannerTest#boundedSubprocessRejectsBombWithoutOom 以 -Xmx64m 子进程扫 300MB 解压炸弹 → 退出码 7 确定性拒绝而非 OOM）
+- [x] 按块扫描并验证清单，不把整个解压条目积累到 byte[] 才检查。（2026-11-21：ArtifactScanner 逐条目 8KB 分块读，累计超限读取期间拒绝（单条目炸弹/40 条目累计 320MB 两形态实测）；manifest 仅有界保留（8MB 上限拒绝，§3.6「仅有界保留清单」）；中央目录损坏/深度/越界/符号链接/缺清单/kind 不一致负例全绿）
+- [x] 临时文件完整写入、核摘要、原子切换；已有目标损坏时安全修复或明确拒绝，不虚假成功。（2026-11-21：ArtifactStore.store 临时文件写入＋核摘要＋ATOMIC_MOVE 切换；目标已存在但摘要不符 → 完整重写修复（损坏目标安全修复实测）；同包 4 线程并发收敛为完整同内容且无 .tmp 残留；resolve 越界校验覆盖写入与读取（../ 键两向拒））
 - [x] 显式接线 `UWORK_ARTIFACT_SIGNING_KEY` 与加密主密钥；仅 dev/test 可有固定测试值。（2026-11-20：dev 种子移入 application-dev.yml，env 注释名对齐松弛映射；prod 拒种子/空私钥由 ProdKeySeedGuard 拦截）
-- [ ] 用真实下载与签名核对结束验收，不能只断言数据库 sha256 字段非空。
+- [x] 用真实下载与签名核对结束验收，不能只断言数据库 sha256 字段非空。（2026-11-21：CapabilityMarketIT#artifactSignatureVerifiableAndKeyConfidential——真实下载字节 sha256＝落库摘要；固定测试密钥（@SpringBootTest properties 注入）的公钥可验历史 Ed25519 签名；两把独立密钥签名不同、重启同密钥签名稳定；错误格式密钥构造明确失败且异常不回显密钥材料；非开发缺钥启动失败由既有 ProdKeySeedGuard 覆盖（T01 已登记））
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='ArtifactStoreTest,ArtifactScannerTest'

@@ -36,13 +36,30 @@ final class ItDatabase {
     }
 
     static synchronized void reset() {
-        try (Connection conn = DriverManager.getConnection(ROOT_URL, "uwork", "uwork");
-                Statement st = conn.createStatement()) {
-            st.execute("DROP DATABASE IF EXISTS " + DB);
-            st.execute(
-                    "CREATE DATABASE " + DB + " CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
-        } catch (Exception e) {
-            throw new IllegalStateException("IT 库重建失败", e);
+        // DROP/CREATE 与残留连接（被杀 IT 进程/子 JVM 池）存在竞态：InnoDB 偶发孤儿目录
+        // （"schema directory ... was found/already exists"）。确定性自愈：短退避重试，
+        // 每次重试前再 DROP 一次（多数竞态在下一轮 DROP 后即可创建）
+        IllegalStateException lastFailure = null;
+        for (int attempt = 0; attempt < 4; attempt++) {
+            try (Connection conn = DriverManager.getConnection(ROOT_URL, "uwork", "uwork");
+                    Statement st = conn.createStatement()) {
+                st.execute("DROP DATABASE IF EXISTS " + DB);
+                st.execute(
+                        "CREATE DATABASE " + DB + " CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
+                lastFailure = null;
+                break;
+            } catch (Exception e) {
+                lastFailure = new IllegalStateException("IT 库重建失败（第 " + (attempt + 1) + " 次）", e);
+                try {
+                    Thread.sleep(500L * (attempt + 1));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        if (lastFailure != null) {
+            throw lastFailure;
         }
         try (Connection conn =
                 DriverManager.getConnection(

@@ -64,6 +64,7 @@ public final class ApiError {
     public static final String HUMAN_VERIFICATION_REQUIRED = "HUMAN_VERIFICATION_REQUIRED"; // §7.8（人机验证缺失/失败，400）
     public static final String HUMAN_VERIFICATION_UNAVAILABLE = "HUMAN_VERIFICATION_UNAVAILABLE"; // §7.8（人机验证服务不可达/未就绪，503）
     public static final String PUBLISH_STATE_CONFLICT = "PUBLISH_STATE_CONFLICT"; // §7.8（发布/退役预期状态 CAS 冲突，409）
+    public static final String DEVICE_REVOKED = "DEVICE_REVOKED"; // §7.14（吊销设备不复活：同指纹注册拒绝，409；2026-11-20 T03 登记）
 
     private ApiError() {}
 }

@@ -1,6 +1,8 @@
 package com.uwork.server.gateway;
 
 import cn.hutool.crypto.digest.DigestUtil;
+import com.uwork.server.api.ApiError;
+import com.uwork.server.api.ApiException;
 import com.uwork.server.auth.AuthSessionRepository;
 import com.uwork.server.auth.SessionAuth;
 import com.uwork.server.auth.dto.SessionPrincipal;
@@ -8,6 +10,7 @@ import com.uwork.server.gateway.dto.DeviceRegisterRequest;
 import com.uwork.server.shared.ShortId;
 import java.util.Base64;
 import java.util.Map;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -50,10 +53,17 @@ public class DeviceController {
                 || !claimed.equals(computed)) {
             throw new IllegalArgumentException("public_key_fingerprint 与公钥本体不一致（SHA-256 DER hex64）");
         }
-        // 幂等：同账号同指纹已注册则回读既有设备行（§7.14 同设备重装场景）
+        // 幂等：同账号同指纹已注册则回读既有设备行（§7.14 同设备重装场景）；
+        // 吊销不复活（T03/§7.14）：revoked 行拒绝回读、拒绝新建（换新密钥重新登记）
         DeviceRepository.DeviceRow existing = devices.findByFingerprint(claimed)
                 .filter(row -> principal.accountId().equals(row.accountId()))
                 .orElse(null);
+        if (existing != null && "revoked".equals(existing.status())) {
+            throw new ApiException(
+                    ApiError.DEVICE_REVOKED,
+                    HttpStatus.CONFLICT,
+                    "该设备已被吊销，不能重新登记；请使用新设备密钥");
+        }
         DeviceRepository.DeviceRow row = existing != null
                 ? existing
                 : devices.insert(

@@ -48,17 +48,28 @@ def verify_ticket(secret: bytes, ticket: str | None) -> str | None:
 
 
 class TicketMiddleware:
-    """产品壳级 ASGI 中间件：白名单前缀免票据，其余路径强制内核票据。"""
+    """产品壳级 ASGI 中间件（T03 单账号运行时，§3.2）。
+
+    - expected_account 非空（账号运行时）：白名单前缀免票据；其余路径强制内核
+      票据且主体必须匹配本运行时账号——官方业务面不接受其他账号票据。
+    - expected_account 为空（引导运行时）：同上白名单＋设备通道票据可用；
+      官方业务执行面（其余路径）一律 401，不开放（§3.2「未登录时只运行认证
+      引导代理」）。
+    """
 
     def __init__(
         self,
         app: ASGIApp,
         secret: bytes,
         open_prefixes: tuple[str, ...] = DEFAULT_OPEN_PREFIXES,
+        expected_account: str | None = None,
+        official_blocked: bool = False,
     ) -> None:
         self.app = app
         self.secret = secret
         self.open_prefixes = tuple(open_prefixes)
+        self.expected_account = expected_account
+        self.official_blocked = official_blocked
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -68,6 +79,12 @@ class TicketMiddleware:
         scope["headers"] = [(k, v) for k, v in headers if k.lower() != _USER_HEADER]
         path = scope.get("path", "")
         if not path.startswith(self.open_prefixes):
+            if self.official_blocked and not (
+                path.startswith(("/v1/device", "/v1/devices")) or path == "/health"
+            ):
+                # 引导运行时：官方业务执行面不开放（§3.2）；/health 探针与设备通道可用
+                await _send_unauthorized(send)
+                return
             ticket = None
             for key, value in headers:
                 if key.lower() == _TICKET_HEADER.encode("ascii"):
@@ -75,6 +92,13 @@ class TicketMiddleware:
                     break
             account_id = verify_ticket(self.secret, ticket)
             if account_id is None:
+                await _send_unauthorized(send)
+                return
+            if (
+                self.expected_account is not None
+                and account_id != self.expected_account
+            ):
+                # 账号运行时：他账号票据一律拒绝（官方业务面与设备透传面同样绑定，§3.2）
                 await _send_unauthorized(send)
                 return
             scope["headers"].append((_USER_HEADER, account_id.encode("utf-8")))
@@ -101,5 +125,13 @@ async def _send_unauthorized(send: Send) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
-def ticket_middleware_entry(secret: bytes) -> Middleware:
-    return Middleware(TicketMiddleware, secret=secret)
+def ticket_middleware_entry(
+    secret: bytes, expected_account: str | None = None
+) -> Middleware:
+    """引导运行时（expected_account=None）同时封锁官方业务执行面（§3.2）。"""
+    return Middleware(
+        TicketMiddleware,
+        secret=secret,
+        expected_account=expected_account,
+        official_blocked=expected_account is None,
+    )

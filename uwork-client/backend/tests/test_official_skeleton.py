@@ -11,7 +11,7 @@ from uwork_kernel.app import build_app
 from uwork_kernel.identity import sign_ticket
 
 SECRET = b"skeleton-secret-0123456789abcdef"
-ACCOUNT = "skeletonaccount"  # 15 字符仅用于测试注入；票据验签不校验 base32 格式
+ACCOUNT = "skeletonacct"  # T03：合法 base32 键（12 字符）；装配显式活跃账号
 
 
 def start_server(app, port=0):
@@ -92,12 +92,12 @@ def test_official_skeleton_lifecycle_and_restart(tmp_path):
     data_root = tmp_path / "data"
     data_root.mkdir()
 
-    server1 = start_server(build_app(data_root, secret=SECRET))
+    server1 = start_server(build_app(data_root, secret=SECRET, account_id=ACCOUNT))
     base1 = f"http://127.0.0.1:{get_port(server1)}"
     agent_id, session_id = asyncio.run(open_session(base1))
     stop_server(server1)
 
-    server2 = start_server(build_app(data_root, secret=SECRET))
+    server2 = start_server(build_app(data_root, secret=SECRET, account_id=ACCOUNT))
     base2 = f"http://127.0.0.1:{get_port(server2)}"
     asyncio.run(verify_persistence(base2, agent_id, session_id))
     stop_server(server2)

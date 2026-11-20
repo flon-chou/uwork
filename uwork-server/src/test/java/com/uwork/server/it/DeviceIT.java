@@ -125,6 +125,30 @@ class DeviceIT extends ItBase {
         assertThat(count).isEqualTo(1);
     }
 
+    // T03（桌面-4）：吊销设备不自动复活——同指纹注册拒绝、不回读 revoked 行、不新建行
+    @Test
+    void revokedDeviceFingerprintIsNotResurrected() throws Exception {
+        String deviceId = register();
+        jdbc.update("UPDATE business_device SET status = 'revoked' WHERE id = ?", deviceId);
+        mvc.perform(post("/api/v1/devices")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"dev\",\"platform\":\"darwin\","
+                                + "\"public_key\":\"" + publicKeyBase64 + "\","
+                                + "\"public_key_fingerprint\":\"" + fingerprint + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_REVOKED"));
+        // 不新建同指纹行；原行保持 revoked
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_device WHERE public_key_fingerprint = ?",
+                Integer.class, fingerprint);
+        assertThat(count).isEqualTo(1);
+        String status = jdbc.queryForObject(
+                "SELECT status FROM business_device WHERE public_key_fingerprint = ?",
+                String.class, fingerprint);
+        assertThat(status).isEqualTo("revoked");
+    }
+
     private String register() throws Exception {
         MvcResult result = mvc.perform(post("/api/v1/devices")
                         .header("Authorization", "Bearer " + accessToken)

@@ -24,9 +24,16 @@ def data_root(tmp_path, monkeypatch):
     return root
 
 
+BRIDGE_ACCOUNT = "qz4m2xk7ab3c"  # T03：装配须显式活跃账号（合法 base32 键）
+
+
 def make_app(data_root, transport=None):
     return build_app(
-        data_root, secret=SECRET, server_url="http://127.0.0.1:1", proxy_transport=transport
+        data_root,
+        secret=SECRET,
+        server_url="http://127.0.0.1:1",
+        proxy_transport=transport,
+        account_id=BRIDGE_ACCOUNT,
     )
 
 

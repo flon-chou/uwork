@@ -346,7 +346,8 @@ def test_official_execution_chain_probe(tmp_path):
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{data_root / 'engine.db'}"),
         message_bus=InMemoryMessageBus(),
         workspace_manager=LocalWorkspaceManager(basedir=str(data_root)),
-        extra_middlewares=[ticket_middleware_entry(SECRET)],
+        # T03 后探针为账号运行时形态（票据绑定主体账号）
+        extra_middlewares=[ticket_middleware_entry(SECRET, expected_account=ACCOUNT)],
         extra_credentials=[ProbedCredential],
         extra_agent_middlewares=_probe_middleware_factory,
     )

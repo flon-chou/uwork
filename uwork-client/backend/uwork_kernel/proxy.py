@@ -45,13 +45,28 @@ def build_proxy_router(
             for k, v in request.headers.items()
             if k.lower() not in _PROXY_HEADERS_EXCLUDED
         }
-        upstream = await client.request(
-            request.method,
-            upstream_path,
-            content=body,
-            headers=headers,
-            params=dict(request.query_params),
-        )
+        try:
+            upstream = await client.request(
+                request.method,
+                upstream_path,
+                content=body,
+                headers=headers,
+                params=dict(request.query_params),
+            )
+        except httpx.HTTPError:
+            # 上游不可达：代理产出 RFC 9457 错误体（不裸抛连接异常）
+            return Response(
+                content=json.dumps(
+                    {
+                        "title": "Bad Gateway",
+                        "status": 502,
+                        "detail": "服务连接失败，请稍后重试",
+                    },
+                    ensure_ascii=False,
+                ),
+                status_code=502,
+                media_type="application/problem+json",
+            )
         await _maybe_notify_account_ready(request.url.path, upstream, on_account_ready)
         content_type = upstream.headers.get("content-type", "application/json")
         return Response(

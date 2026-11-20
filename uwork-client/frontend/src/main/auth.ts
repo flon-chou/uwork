@@ -10,6 +10,11 @@
  * 登录成功→设备幂等登记/绑定→停引导运行时→按活跃账号根装配账号运行时。
  */
 
+import {
+  cancelHumanVerification,
+  openHumanVerificationWindow,
+  submitHumanVerificationToken,
+} from "./human-verification";
 import { ipcMain, safeStorage } from "electron";
 import { ensureDeviceRegistered } from "./device";
 import { KernelSupervisor } from "./kernel";
@@ -221,8 +226,35 @@ async function restoreSession(): Promise<ActiveAccountInfo | null> {
 export function registerAuthIpc(): void {
   ipcMain.handle("auth:getAuthConfig", async () => kernelJson("/v1/public/auth-config"));
 
-  ipcMain.handle("auth:requestCode", async (_e, email: string) =>
-    kernelJson("/v1/auth/register/email/request-code", { email })
+  // T12 受控窗口回传：只进匹配的待处理请求（无 pending＝回传不入队）
+  ipcMain.on("auth:humanVerificationSubmit", (_e, token: string) => {
+    submitHumanVerificationToken(token);
+  });
+  ipcMain.on("auth:humanVerificationCancel", () => {
+    cancelHumanVerification();
+  });
+
+  ipcMain.handle(
+    "auth:requestCode",
+    async (_e, email: string, humanVerificationToken?: string) => {
+      let token = humanVerificationToken;
+      const config = await kernelJson("/v1/public/auth-config");
+      const form = (config.body?.registration as Record<string, unknown> | undefined)?.[
+        "human_verification"
+      ];
+      if (form === "turnstile" && !token) {
+        // 配置启用且无证明：打开受控验证窗口（所属栈托管页；file 页面不承载）
+        const fromWindow = await openHumanVerificationWindow();
+        token = fromWindow ?? undefined;
+      }
+      if (!token && form === "turnstile") {
+        return { status: 400, body: { detail: "人机验证取消" } };
+      }
+      return kernelJson("/v1/auth/register/email/request-code", {
+        email,
+        human_verification_token: token ?? undefined,
+      });
+    },
   );
 
   ipcMain.handle("auth:register", async (_e, payload: Record<string, string>) => {

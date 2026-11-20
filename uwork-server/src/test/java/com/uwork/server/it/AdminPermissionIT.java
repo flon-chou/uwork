@@ -64,7 +64,7 @@ class AdminPermissionIT extends ItBase {
             {"GET", "/api/v1/admin/trial-metrics"},
             {"GET", "/api/v1/admin/auth-config"},
             {"PUT", "/api/v1/admin/auth-config"},
-            {"GET", "/api/v1/admin/auth-config/impact-preview"},
+            {"POST", "/api/v1/admin/auth-config/impact-preview"},
             {"PUT", "/api/v1/admin/email-config"},
             {"POST", "/api/v1/admin/email-config/test"},
             {"GET", "/api/v1/admin/org-migrations/org1"},

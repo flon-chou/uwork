@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final RegistrationService registration;
+    private final HumanVerificationService humanVerification;
     private final LoginService loginService;
     private final SessionService sessionService;
     private final PasswordResetService passwordResetService;
@@ -33,18 +34,41 @@ public class AuthController {
             LoginService loginService,
             SessionService sessionService,
             PasswordResetService passwordResetService,
-            SessionAuth sessionAuth) {
+            SessionAuth sessionAuth,
+            HumanVerificationService humanVerification) {
         this.registration = registration;
+        this.humanVerification = humanVerification;
         this.loginService = loginService;
         this.sessionService = sessionService;
         this.passwordResetService = passwordResetService;
         this.sessionAuth = sessionAuth;
     }
 
+    /** T12 受控验证页入口（§7.8 登记）：所属栈托管 HTTPS 页，公开配置仅站点标识/模式，无私钥。 */
+    @org.springframework.web.bind.annotation.GetMapping("/human-verification")
+    org.springframework.http.ResponseEntity<String> humanVerificationPage() {
+        Map<String, Object> config = humanVerification.publicConfig();
+        String page = """
+                <!DOCTYPE html>
+                <html lang="zh-CN"><head><meta charset="utf-8"><title>UWork 人机验证</title>
+                <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script></head>
+                <body><h2>UWork 人机验证</h2>
+                <div id="hv-site-key" data-site-key="__SITE_KEY__" data-mode="__MODE__"></div>
+                <div class="cf-turnstile" data-sitekey="__SITE_KEY__" data-action="register_request_code"></div>
+                <p>完成上方校验后，返回客户端继续。本页面不承载账号凭据。</p>
+                </body></html>
+                """
+                .replace("__SITE_KEY__", String.valueOf(config.get("site_key")))
+                .replace("__MODE__", String.valueOf(config.get("mode")));
+        return org.springframework.http.ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.TEXT_HTML)
+                .body(page);
+    }
+
     @PostMapping("/register/email/request-code")
     Map<String, Object> requestRegisterCode(
             @Valid @RequestBody RequestCodeRequest request, HttpServletRequest http) {
-        registration.requestCode(request.email(), clientIp(http));
+        registration.requestCode(request.email(), clientIp(http), request.human_verification_token());
         return Map.of("sent", true);
     }
 
@@ -76,7 +100,8 @@ public class AuthController {
     @PostMapping("/password/reset")
     ResponseEntity<Map<String, Object>> requestReset(
             @Valid @RequestBody PasswordResetRequest request, HttpServletRequest http) {
-        passwordResetService.requestReset(request.email(), clientIp(http));
+        passwordResetService.requestReset(request.email(), clientIp(http),
+                request.human_verification_token());
         return ResponseEntity.accepted().body(Map.of("sent", true));
     }
 

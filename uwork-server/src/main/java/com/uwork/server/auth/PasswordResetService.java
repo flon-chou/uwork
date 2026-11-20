@@ -35,23 +35,26 @@ public class PasswordResetService {
     private final AuditService audit;
     private final MailConfigService mailSender;
     private final ClockHolder clock;
+    private final HumanVerificationService humanVerification;
 
     public PasswordResetService(
-            AccountRepository accounts,
+AccountRepository accounts,
             RegistrationTicketRepository tickets,
             AuthSessionRepository sessions,
             AuditService audit,
             MailConfigService mailSender,
-            ClockHolder clock) {
+            ClockHolder clock,
+            HumanVerificationService humanVerification) {
         this.accounts = accounts;
         this.tickets = tickets;
         this.sessions = sessions;
         this.audit = audit;
         this.mailSender = mailSender;
         this.clock = clock;
+        this.humanVerification = humanVerification;
     }
 
-    public boolean requestReset(String email, String ip) {
+    public boolean requestReset(String email, String ip, String humanVerificationToken) {
         String normalized = RegistrationService.normalize(email);
         RegistrationService.assertEmailFormat(normalized);
         AccountRow account = accounts.findByEmail(normalized).orElse(null);
@@ -61,13 +64,17 @@ public class PasswordResetService {
         byte[] tokenBytes = new byte[32];
         RANDOM.nextBytes(tokenBytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
+        // T12：找回入口服务端 Siteverify（hostname/action 绑定；摘要入票据防并发重复证明）
+        String hvDigest = humanVerification.verifyAndDigest("password_reset",
+                humanVerificationToken, ip);
         tickets.insertTicket(
                 "password_reset",
                 ShortId.next(),
                 DigestUtil.sha256Hex(token),
                 normalized,
                 "{}",
-                Timestamp.from(clock.now().plus(RESET_LINK_TTL)));
+                Timestamp.from(clock.now().plus(RESET_LINK_TTL)),
+                hvDigest);
         mailSender.send(
                 new MailMessage(
                         normalized,

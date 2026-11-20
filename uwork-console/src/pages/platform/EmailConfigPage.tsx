@@ -2,7 +2,7 @@
 // 测试发送目标邮箱与结果即时回显。
 
 import {Alert, Button, Card, Form, Input, Select, Space, message} from 'antd';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {ApiRequestError, request} from '../../api/http';
 import ConfirmChange from '../../components/ConfirmChange';
 import SecretConfiguredTag from '../../components/SecretConfiguredTag';
@@ -20,11 +20,27 @@ interface EmailConfigSummary {
 
 export default function EmailConfigPage() {
   const [summary, setSummary] = useState<EmailConfigSummary | null>(null);
+  const [loadedVersion, setLoadedVersion] = useState<number | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
   const [form] = Form.useForm();
 
   const [pending, setPending] = useState<Record<string, string> | null>(null);
+
+  // 挂载即取摘要（T12 配置-2：GET 端点已登记；旧版本号用于并发保存冲突判定）
+  useEffect(() => {
+    (async () => {
+      try {
+        const result = await request<EmailConfigSummary>('/api/v1/admin/email-config', {
+          method: 'GET',
+        });
+        setSummary(result);
+        setLoadedVersion(result.version ?? null);
+      } catch {
+        // 摘要读取失败不阻塞编辑（保存时以版本冲突显式暴露）
+      }
+    })();
+  }, []);
 
   const save = async () => {
     if (!pending) {
@@ -33,6 +49,7 @@ export default function EmailConfigPage() {
     const values = pending;
     const body: Record<string, unknown> = {
       provider_type: values['provider_type'] ?? 'smtp',
+      expected_version: loadedVersion ?? undefined,
       connection: {
         host: values['host'] ?? '',
         port: Number(values['port'] ?? 25),
@@ -49,6 +66,7 @@ export default function EmailConfigPage() {
       body,
     });
     setSummary(result);
+    setLoadedVersion(result.version ?? null);
     setPending(null);
     message.success('邮件配置已保存（后续邮件立即按新配置发送）');
   };

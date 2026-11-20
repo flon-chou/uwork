@@ -109,10 +109,12 @@ class DualProductLineIT extends ItBase {
             // 登录配置（§7.2.2）
             "GET /api/v1/admin/auth-config",
             "PUT /api/v1/admin/auth-config",
-            "GET /api/v1/admin/auth-config/impact-preview",
+            "POST /api/v1/admin/auth-config/impact-preview",
             // 邮件配置（§7.13）
             "PUT /api/v1/admin/email-config",
             "POST /api/v1/admin/email-config/test",
+            "GET /api/v1/admin/mail-config/summary",
+            "GET /api/v1/auth/human-verification",
             // 组织迁入（§7.4.6/§7.8）
             "GET /api/v1/admin/org-migrations/{org_id}",
             "POST /api/v1/admin/org-migrations/{org_id}/resend-pending",

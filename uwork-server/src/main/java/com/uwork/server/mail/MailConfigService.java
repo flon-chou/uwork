@@ -29,19 +29,25 @@ import tools.jackson.databind.ObjectMapper;
 public class MailConfigService implements MailSender {
 
     private final MailConfigRepository configs;
-    private final DevLogMailSender devFallback;
+    /** dev 投递器兜底（仅 default/dev/test profile 装配；生产未配置显式失败，不冒充成功）。 */
+    private final org.springframework.beans.factory.ObjectProvider<DevLogMailSender> devFallback;
+    private final boolean devProfile;
     private final ChannelKeyCipher cipher;
     private final AdminAuditWriter audit;
     private final ObjectMapper mapper;
 
     public MailConfigService(
             MailConfigRepository configs,
-            DevLogMailSender devFallback,
+            org.springframework.beans.factory.ObjectProvider<DevLogMailSender> devFallback,
+            org.springframework.core.env.Environment environment,
             ChannelKeyCipher cipher,
             AdminAuditWriter audit,
             ObjectMapper mapper) {
         this.configs = configs;
         this.devFallback = devFallback;
+        this.devProfile = environment.getActiveProfiles().length == 0
+                || java.util.Arrays.stream(environment.getActiveProfiles())
+                        .anyMatch(p -> p.equals("dev") || p.equals("test") || p.equals("default"));
         this.cipher = cipher;
         this.audit = audit;
         this.mapper = mapper;
@@ -49,8 +55,12 @@ public class MailConfigService implements MailSender {
 
     /** 保存（版本化新行；PUT 响应含摘要、凭证永不回显）。 */
     public Map<String, Object> save(
-            String providerType, JsonNode connection, String credential, String fromDomain,
-            String fromDisplay) {
+            String providerType,
+            JsonNode connection,
+            String credential,
+            String fromDomain,
+            String fromDisplay,
+            Integer expectedVersion) {
         if (providerType == null || !"smtp".equals(providerType) && !"api".equals(providerType)) {
             throw new IllegalArgumentException("provider_type 仅允许 smtp/api");
         }
@@ -58,13 +68,26 @@ public class MailConfigService implements MailSender {
             throw new IllegalArgumentException("from_domain 必填");
         }
         MailConfigRow before = configs.loadLatest().orElse(null);
+        // T12 配置-2：旧版本更新冲突明确（并发保存不覆盖新值）
+        if (expectedVersion != null && before != null && before.version() != expectedVersion) {
+            throw new ApiException(
+                    ApiError.EMAIL_SEND_FAILED,
+                    org.springframework.http.HttpStatus.CONFLICT,
+                    "邮件配置版本冲突（当前 " + before.version() + "，请求基于 " + expectedVersion + "）");
+        }
         int nextVersion = (before == null ? 0 : before.version()) + 1;
+        // 留空编辑不误清空：credential 缺省沿用既有密文
+        String credentialToStore =
+                (credential == null || credential.isBlank())
+                        ? (before == null ? "" : java.util.Base64.getEncoder()
+                                .encodeToString(before.credentialCipher()))
+                        : credential;
         configs.insert(
                 new MailConfigRow(
                         nextVersion,
                         providerType,
                         connection == null ? "{}" : connection.toString(),
-                        cipher.encrypt(credential == null || credential.isBlank() ? "" : credential),
+                        cipher.encrypt(credentialToStore),
                         fromDomain,
                         fromDisplay == null || fromDisplay.isBlank() ? "UWork" : fromDisplay,
                         AdminContext.operatorIdOrNull() == null ? "unknown" : AdminContext.operatorIdOrNull(),
@@ -98,13 +121,20 @@ public class MailConfigService implements MailSender {
         return view;
     }
 
-    /** 发送：读当前配置行——未配置回落 dev 投递器；已配置走配置通道（立即生效口径）。 */
+    /** 发送：读当前配置行——未配置仅 dev 兜底日志投递；非 dev 显式失败不冒充成功（T12 配置-1）。 */
     @Override
     public void send(MailMessage message) {
         MailConfigRow row = configs.loadLatest().orElse(null);
         if (row == null) {
-            devFallback.send(message);
-            return;
+            DevLogMailSender fallback = devFallback.getIfAvailable();
+            if (devProfile && fallback != null) {
+                fallback.send(message);
+                return;
+            }
+            throw new ApiException(
+                    ApiError.EMAIL_SEND_FAILED,
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "邮件通道未配置（非开发环境不回落日志投递器）");
         }
         deliver(row, message);
     }
@@ -116,7 +146,7 @@ public class MailConfigService implements MailSender {
         MailConfigRow row = configs.loadLatest().orElse(null);
         try {
             if (row == null) {
-                devFallback.send(message);
+                send(message); // 统一入口：非 dev 未配置显式失败
             } else {
                 deliver(row, message);
             }

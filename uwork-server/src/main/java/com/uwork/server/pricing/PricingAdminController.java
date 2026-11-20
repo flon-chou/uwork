@@ -32,13 +32,17 @@ public class PricingAdminController {
     Map<String, Object> update(@RequestBody JsonNode body) {
         int before = config.announceLeadDays();
         int days = body.path("announce_lead_days").asInt(-1);
-        config.update(days);
+        Integer expectedVersion = body.path("expected_version").isNumber() ? body.path("expected_version").asInt() : null;
+        int newVersion = config.update(days, expectedVersion,
+                com.uwork.server.admin.AdminContext.operatorIdOrNull() == null
+                        ? "unknown" : com.uwork.server.admin.AdminContext.operatorIdOrNull());
+        // 保存前后值与成功审计同事务（T12 配置-2；审计含版本引用）
         audit.write(
                 "admin.pricing-config.updated",
                 "pricing_config",
-                "announce_lead_days",
-                Map.of("announce_lead_days", before),
-                Map.of("announce_lead_days", days));
-        return Map.of("announce_lead_days", config.announceLeadDays());
+                "announce_lead_days@" + newVersion,
+                Map.of("announce_lead_days", before, "version", newVersion - 1),
+                Map.of("announce_lead_days", days, "version", newVersion));
+        return Map.of("announce_lead_days", config.announceLeadDays(), "version", newVersion);
     }
 }

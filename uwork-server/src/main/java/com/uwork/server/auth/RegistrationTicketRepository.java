@@ -28,22 +28,26 @@ public class RegistrationTicketRepository {
             Timestamp expiresAt,
             Timestamp consumedAt) {}
 
+    /** 插入票据（T12：hvDigest＝人机验证证明摘要；NULL=未启用；uq_reg_ticket_hv 兜底防并发重复证明）。 */
     public void insertTicket(
             String channel,
             String id,
             String tokenHash,
             String target,
             String payload,
-            Timestamp expiresAt) {
+            Timestamp expiresAt,
+            String hvDigest) {
         jdbc.update(
                 "INSERT INTO business_registration_ticket (id, token_hash, channel, target,"
-                        + " payload, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        + " payload, expires_at, human_verification_digest)"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 id,
                 tokenHash,
                 channel,
                 target,
                 payload,
-                expiresAt);
+                expiresAt,
+                hvDigest);
     }
 
     public Optional<TicketRow> findLatestUnconsumed(String channel, String target) {

@@ -24,6 +24,7 @@ public class RegistrationService {
 
     private final AccountRepository accounts;
     private final VerificationCodeService verificationCodes;
+    private final HumanVerificationService humanVerification;
     private final SessionService sessions;
     private final AuditService audit;
     private final AuthConfigService authConfig;
@@ -33,6 +34,7 @@ public class RegistrationService {
     public RegistrationService(
             AccountRepository accounts,
             VerificationCodeService verificationCodes,
+            HumanVerificationService humanVerification,
             SessionService sessions,
             AuditService audit,
             AuthConfigService authConfig,
@@ -40,6 +42,7 @@ public class RegistrationService {
             com.uwork.server.plan.TrialGrantService trialGrants) {
         this.accounts = accounts;
         this.verificationCodes = verificationCodes;
+        this.humanVerification = humanVerification;
         this.sessions = sessions;
         this.audit = audit;
         this.authConfig = authConfig;
@@ -47,7 +50,7 @@ public class RegistrationService {
         this.trialGrants = trialGrants;
     }
 
-    public void requestCode(String email, String ip) {
+    public void requestCode(String email, String ip, String humanVerificationToken) {
         String normalized = normalize(email);
         assertEmailFormat(normalized);
         checkRegistrationOpen(normalized);
@@ -57,7 +60,10 @@ public class RegistrationService {
             throw new ApiException(
                     ApiError.ACCOUNT_EMAIL_TAKEN, HttpStatus.CONFLICT, "该邮箱已注册，请直接登录或找回密码");
         }
-        verificationCodes.sendEmailCode(normalized);
+        // T12：请求码入口服务端 Siteverify（hostname/action 绑定；摘要入票据防并发重复证明）
+        String hvDigest = humanVerification.verifyAndDigest("register_request_code",
+                humanVerificationToken, ip);
+        verificationCodes.sendEmailCode(normalized, hvDigest);
     }
 
     @Transactional

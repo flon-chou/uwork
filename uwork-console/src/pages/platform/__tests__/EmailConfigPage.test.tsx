@@ -18,7 +18,7 @@ beforeEach(() => {
 
 describe('EmailConfigPage', () => {
   it('保存后展示摘要；凭证仅「已配置」，任何渲染路径无明文', async () => {
-    const fetchMock = vi.fn(async () =>
+    const summaryResponse = () =>
       jsonResponse(200, {
         configured: true,
         version: 2,
@@ -28,13 +28,19 @@ describe('EmailConfigPage', () => {
         updated_by: 'op-1',
         updated_at: '2026-11-20T00:00:00Z',
         credential_configured: true,
-      }),
-    );
+      });
+    const fetchMock = vi.fn(async (url: unknown) => {
+      const target = String(url);
+      if (target.includes('/api/v1/admin/email-config') && target.endsWith('email-config')) {
+        return summaryResponse(); // 挂载 GET 摘要（T12：GET 端点已登记）
+      }
+      return summaryResponse();
+    });
     vi.stubGlobal('fetch', fetchMock);
     const {container} = render(<EmailConfigPage />);
     await userEvent.type(screen.getByLabelText('SMTP 主机'), 'smtp.example.com');
     await userEvent.type(screen.getByLabelText('发件域名'), 'mail.uwork.example');
-    await userEvent.type(await screen.findByLabelText(/凭证（密码\/密钥）/), 'secret-token-abc');
+    await userEvent.type(await screen.findByLabelText(/凭证（留空则不变更）/), 'secret-token-abc');
     await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
     await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
     await waitFor(() => expect(screen.getByText('发件域名：mail.uwork.example')).toBeInTheDocument());
@@ -42,18 +48,24 @@ describe('EmailConfigPage', () => {
     expect(screen.getByText('已配置')).toBeInTheDocument();
     // 红线：输入过的凭证明文不残留在已保存摘要中
     expect(container.textContent).not.toContain('secret-token-abc');
-    // PUT 请求体含凭证（唯一明文通路），但摘要与页面状态无明文
-    const lastCall = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit];
-    const [url, init] = lastCall;
-    expect(url).toBe('/api/v1/admin/email-config');
-    expect(String(init.body)).toContain('smtp.example.com');
+    // PUT 请求体含凭证（唯一明文通路）＋expected_version（并发冲突判定），摘要与页面状态无明文
+    const putCall = fetchMock.mock.calls
+      .map((c) => c as unknown as [string, RequestInit])
+      .find(([url, init]) => url === '/api/v1/admin/email-config' && init.method === 'PUT');
+    expect(putCall).toBeDefined();
+    expect(String(putCall![1].body)).toContain('smtp.example.com');
+    expect(String(putCall![1].body)).toContain('expected_version');
   });
 
   it('测试发送结果即时回显（成功与失败两态）', async () => {
     let call = 0;
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => {
+      vi.fn(async (url: unknown) => {
+        const target = String(url);
+        if (target.endsWith('/api/v1/admin/email-config')) {
+          return jsonResponse(200, {configured: false}); // 挂载 GET 摘要（未配置形态）
+        }
         call += 1;
         if (call === 1) {
           return jsonResponse(200, {ok: true, detail: '测试邮件已投递（当前通道：dev 日志投递器兜底）'});

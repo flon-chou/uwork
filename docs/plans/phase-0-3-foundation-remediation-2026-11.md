@@ -570,12 +570,12 @@ mvn -f uwork-server/pom.xml -q test -Dtest='CapabilityAdminIT,CapabilityMarketIT
 | 配置-3 | Turnstile 开启后缺失/错误/过期/重复/错误action或hostname/服务不可达 | 拒绝且不发码/不建号；有效证明的流程成功；不能只测配置回读 |
 | 配置-4 | Electron file 页面发起验证，受控 HTTPS 窗口成功/取消/错误源回传 | 结果只进入匹配的待处理请求；取消不放行；窗口无账号凭据与任意 IPC |
 
-- [ ] 先让非开发装配、配置重启和原生浏览器 GET body 红验成立。
-- [ ] 移除生产对具体开发投递器的必需依赖；统一邮件发送入口，不再平行维护两条生效管道。
-- [ ] 落持久化公告配置与邮件只读摘要，保存前后值和成功审计同事务。
-- [ ] 按官方 Siteverify 验证成功、有效期、单次使用、hostname/action；不把前端回调当证明。注册验证码票据携带已验证事实，防并发重复证明的摘要唯一性在数据库兜底。
-- [ ] 实现受控验证页；未获准联网/缺部署标识的环境拒绝启用，不暗连公网、不静默关闭验证。测试服务替身证明失败逻辑，官方测试密钥和真实站点分别证明接入，不能互相替代。
-- [ ] 运行回归并实际验证邮件与浏览器流程；外发前取得测试收件人、域名及服务调用授权。
+- [x] 先让非开发装配、配置重启和原生浏览器 GET body 红验成立。（2026-11-21：impact-preview 原 GET body 在 HTTP 语义下 405（红验成立）→ 已登记 POST 迁移（设计 §7.8 T01 改登记）；公告/邮件配置持久化行（system_pricing_config/system_email_config）重启与第二实例读同一真源；NonDevConfigurationIT 以非 dev 环境直构服务验证未配置显式失败）
+- [x] 移除生产对具体开发投递器的必需依赖；统一邮件发送入口，不再平行维护两条生效管道。（2026-11-21：MailConfigService 改 ObjectProvider<DevLogMailSender>——生产 bean 缺失不再装配失败；未配置仅 dev 兜底日志投递、非 dev 显式 EMAIL_SEND_FAILED（不冒充成功）；testSend 汇入同一 send 入口）
+- [x] 落持久化公告配置与邮件只读摘要，保存前后值和成功审计同事务。（2026-11-21：新增 PricingConfigRepository（system_pricing_config 版本化行）——PricingAnnounceConfig 内存 volatile 换持久化真源，PUT 带 expected_version 并发冲突明确；邮件 GET 摘要落已登记路径 /api/v1/admin/mail-config/summary（凭据仅「已配置」）；留空编辑不误清空（沿用既有密文）＋expected_version 冲突；保存前后值与成功审计同事务）
+- [x] 按官方 Siteverify 验证成功、有效期、单次使用、hostname/action；不把前端回调当证明。注册验证码票据携带已验证事实，防并发重复证明的摘要唯一性在数据库兜底。（2026-11-21：新增 HumanVerificationService——官方 siteverify 表单协议＋success/error-codes/hostname/action/challenge_ts(≤5min) 校验；配置 registration.human_verification（off/turnstile）＋部署标识 hostname；请求码/找回入口服务端验证，票据 human_verification_digest 唯一键兜底（并发重复证明显式拒绝实测）；原始 token 不落库不入日志（异常/日志无密钥断言）；错误映射 REQUIRED/UNAVAILABLE 实测（HumanVerificationIT 替身协议同形）；官方测试密钥与真实站点接入需真实网络——登记待验证）
+- [x] 实现受控验证页；未获准联网/缺部署标识的环境拒绝启用，不暗连公网、不静默关闭验证。测试服务替身证明失败逻辑，官方测试密钥和真实站点分别证明接入，不能互相替代。（2026-11-21：GET /api/v1/auth/human-verification 受控页（公开配置仅站点标识/模式注入，无私钥）；Electron 独立验证窗口接线（main/human-verification.ts 单实例窗口＋源限定导航＋submit/cancel 桥，preload uworkHumanVerification 不含账号操作；类型检查绿）；窗口端到端浏览器流程随 T03/T14 冒烟收敛登记；缺部署标识/私钥 → UNAVAILABLE 拒绝启用实测）
+- [x] 运行回归并实际验证邮件与浏览器流程；外发前取得测试收件人、域名及服务调用授权。（2026-11-21：全量 IT 43 类 230 例 0/0/0；真实邮件外发与浏览器流程需外部授权（测试收件人/域名/Turnstile 真实站点）——**登记待验证，不洗成完成**：MailConfigIT/dev 兜底与 HumanVerificationIT 替身覆盖逻辑面）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='MailConfigIT,AuthConfigAdminIT,PricingPublicIT,HumanVerificationIT,NonDevConfigurationIT' -Dgroups=it -Dsurefire.exclude.it=

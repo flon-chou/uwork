@@ -38,7 +38,7 @@ export default function AuthConfigPage() {
   const preview = async (body: AuthConfigBody) => {
     try {
       const result = await request<ImpactPreview>('/api/v1/admin/auth-config/impact-preview', {
-        method: 'GET',
+        method: 'POST',
         body,
       });
       setImpact(result);

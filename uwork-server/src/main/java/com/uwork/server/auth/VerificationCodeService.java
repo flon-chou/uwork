@@ -41,7 +41,7 @@ public class VerificationCodeService {
         this.clock = clock;
     }
 
-    public void sendEmailCode(String normalizedEmail) {
+    public void sendEmailCode(String normalizedEmail, String humanVerificationDigest) {
         Instant now = clock.now();
         if (tickets.hasRecentRequest(
                 "email_code", normalizedEmail, Timestamp.from(now.minus(RESEND_COOLDOWN)))) {
@@ -60,15 +60,23 @@ public class VerificationCodeService {
         }
         String code = "%06d".formatted(RANDOM.nextInt(1_000_000));
         Instant expiresAt = now.plus(TICKET_TTL);
-        tickets.insertTicket(
-                "email_code",
-                ShortId.next(),
-                DigestUtil.sha256Hex(code),
-                normalizedEmail,
-                JSONUtil.toJsonStr(
-                        JSONUtil.createObj()
-                                .set("code_expires_at", now.plus(CODE_TTL).toString())),
-                Timestamp.from(expiresAt));
+        try {
+            tickets.insertTicket(
+                    "email_code",
+                    ShortId.next(),
+                    DigestUtil.sha256Hex(code),
+                    normalizedEmail,
+                    JSONUtil.toJsonStr(
+                            JSONUtil.createObj()
+                                    .set("code_expires_at", now.plus(CODE_TTL).toString())),
+                    Timestamp.from(expiresAt),
+                    humanVerificationDigest);
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // T12：同证明并发重复使用——uq_reg_ticket_hv 唯一键兜底，显式拒绝不双发
+            throw new ApiException(
+                    ApiError.HUMAN_VERIFICATION_REQUIRED, HttpStatus.BAD_REQUEST,
+                    "人机验证证明已被使用");
+        }
         mailSender.send(
                 new MailMessage(
                         normalizedEmail,

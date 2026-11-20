@@ -35,7 +35,7 @@ class PricingPublicIT extends ItBase {
 
     @BeforeEach
     void clean() throws Exception {
-        announceConfig.update(7); // 单例配置跨用例复位（默认窗口）
+        announceConfig.update(7, null, "test"); // 持久化配置跨用例复位（默认窗口；新版本行）
         jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");

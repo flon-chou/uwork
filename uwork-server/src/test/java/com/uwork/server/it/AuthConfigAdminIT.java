@@ -118,7 +118,7 @@ class AuthConfigAdminIT extends ItBase {
         jdbc.update("INSERT INTO business_account_identity (id, account_id, provider, external_id,"
                 + " verified_at, metadata) VALUES ('idn0000001', 'acc0000000w', 'wechat', 'wx-1',"
                 + " NOW(6), '{}'), ('idn0000002', 'acc0000000x', 'wechat', 'wx-2', NOW(6), '{}')");
-        mvc.perform(MockMvcRequestBuilders.get("/api/v1/admin/auth-config/impact-preview")
+        mvc.perform(MockMvcRequestBuilders.post("/api/v1/admin/auth-config/impact-preview")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(fullBody("false", "true", "off", "[]", "true")))

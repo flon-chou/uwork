@@ -31,8 +31,8 @@ public class AuthConfigAdminController {
         return service.update(AdminContext.operatorId(), body, forceLogout);
     }
 
-    /** 影响预览（GET＋待发布配置体：按 §7.2.2 登记方法位，不落库）。 */
-    @GetMapping("/auth-config/impact-preview")
+    /** 影响预览（T12：改 POST——GET 携带请求体非合法 HTTP 形态；按 §7.2.2/§7.8 登记方法位，不落库）。 */
+    @org.springframework.web.bind.annotation.PostMapping("/auth-config/impact-preview")
     Map<String, Object> impactPreview(@RequestBody JsonNode body) {
         return service.impactPreview(body);
     }

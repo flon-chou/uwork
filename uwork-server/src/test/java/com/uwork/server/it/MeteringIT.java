@@ -273,7 +273,7 @@ class MeteringIT extends ItBase {
                         + " request_id, upstream_request_id, request_digest, retry_seq, status,"
                         + " usage_precision, input_tokens, output_tokens, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000000m', 'ses00000000m', 'account', ?, 'chn00000000m',"
-                        + " 'model-a', 'model-a-upstream', ?, ?, ?, 0, ?, ?, ?, ?, '{}', 1)",
+                        + " 'model-a', 'model-a-upstream', ?, ?, ?, 0, ?, ?, ?, ?, ?, 1)",
                 "cal" + seq,
                 replyId,
                 accountId,
@@ -284,7 +284,12 @@ class MeteringIT extends ItBase {
                 status,
                 precision,
                 input,
-                output);
+                output,
+                // T05：种子记录持模型 A 冻结子集快照（结算只读快照，F14）
+                "{\"models\":{\"model-a\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
+                        + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
+                        + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":\"2.0\","
+                        + "\"min_charge_credits\":\"0.1\",\"bands\":[]}}}");
     }
 
     private void call(String requestId) throws Exception {
@@ -343,7 +348,20 @@ class MeteringIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
                         + " effective_from) VALUES ('prc00000000m', 'model-a', 'deepseek', 0, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
+        seedProviderPrice("ppr00000000m", "deepseek", "model-a");
     }
+
+    /** T05：供应商成本行种子（逐尝试冻结成本快照；provider 与渠道种子对齐）。 */
+    private void seedProviderPrice(String id, String provider, String modelId) {
+        jdbc.update(
+                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
+                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
+                        + " effective_from) VALUES (?, ?, ?, 'USD', 0.27, 1.1, 0.027, 0.27,"
+                        + " '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE effective_from ="
+                        + " VALUES(effective_from)",
+                id, provider, modelId);
+    }
+
 
     private void seedChannel() throws Exception {
         mvc.perform(post("/api/v1/admin/channels")

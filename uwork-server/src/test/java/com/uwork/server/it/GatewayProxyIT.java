@@ -152,6 +152,58 @@ class GatewayProxyIT extends ItBase {
         assertThat(body1.path("messages").isArray()).isTrue();
     }
 
+    // T05 价格-1（F13）：预检 A 后请求获准集内的 B——按 B 冻结价结算（record 快照=B 子集），
+    // 渠道供应商成本行逐尝试冻结（价格-4 落库半边）
+    @Test
+    void precheckAThenCallBSettlesAtBFrozenPrice() throws Exception {
+        // 种子 B：用户价＋供应商成本行（都在有生效价模型集→进冻结价格集）
+        jdbc.update(
+                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
+                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
+                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
+                        + " effective_from) VALUES ('prc0000000b2', 'model-b', 'deepseek', 0, 1,"
+                        + " 0.21, 0.84, 0, 0, 0, '2026-01-01 00:00:00')"
+                        + " ON DUPLICATE KEY UPDATE input_credits_per_ktok = VALUES(input_credits_per_ktok)");
+        jdbc.update(
+                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
+                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
+                        + " effective_from) VALUES ('ppr0000000b2', 'deepseek', 'model-b', 'USD',"
+                        + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
+                        + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
+        // 渠道目录登记 model-b 映射（严格身份 P-3）
+        String channelId = jdbc.queryForObject(
+                "SELECT id FROM business_model_channel LIMIT 1", String.class);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .patch("/api/v1/admin/channels/" + channelId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"model_catalog\":[{\"model_id\":\"model-a\","
+                                + "\"upstream_model_id\":\"model-a-upstream\"},{\"model_id\":\"model-b\","
+                                + "\"upstream_model_id\":\"model-b-upstream\"}]}"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .status().isOk());
+        String replyB = replyId + "-pb";
+        precheck(replyB, "spc000000005");
+        String body = "{\"model\":\"model-b\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        call(gatewayToken, replyB, "req-bprice", body);
+
+        // record 快照=B 模型不可变子集＋供应商成本（price_id 可追溯）
+        String recordSnapshot = jdbc.queryForObject(
+                "SELECT pricing_snapshot FROM business_gateway_call_record"
+                        + " WHERE request_id = 'req-bprice' AND retry_seq = 0",
+                String.class);
+        assertThat(recordSnapshot).contains("\"model-b\"").doesNotContain("\"model-a\"");
+        assertThat(recordSnapshot).contains("0.21").contains("ppr0000000b2");
+        // 结算按 B 冻结价（仿真上游 usage=10/5：raw=10/1000×0.21+5/1000×0.84=0.0063；
+        // 若错用 A 价 1.7/5.1 则得 0.0255——两价数值可区分）
+        var usage = jdbc.queryForMap(
+                "SELECT raw_credits, `precision` FROM business_usage_record"
+                        + " WHERE request_id = 'req-bprice'");
+        assertThat(String.valueOf(usage.get("precision"))).isEqualTo("measured");
+        assertThat(new java.math.BigDecimal(String.valueOf(usage.get("raw_credits"))))
+                .isEqualByComparingTo(new java.math.BigDecimal("0.0063"));
+    }
+
     @Test
     void 白名单外顶层字段显式400() throws Exception {
         String body = "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
@@ -306,7 +358,20 @@ class GatewayProxyIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
                         + " effective_from) VALUES ('prc00000000w', 'model-a', 'deepseek', 0, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
+        seedProviderPrice("ppr00000000w", "deepseek", "model-a");
     }
+
+    /** T05：供应商成本行种子（逐尝试冻结成本快照；provider 与渠道种子对齐）。 */
+    private void seedProviderPrice(String id, String provider, String modelId) {
+        jdbc.update(
+                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
+                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
+                        + " effective_from) VALUES (?, ?, ?, 'USD', 0.27, 1.1, 0.027, 0.27,"
+                        + " '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE effective_from ="
+                        + " VALUES(effective_from)",
+                id, provider, modelId);
+    }
+
 
     private void seedChannel(String baseUrl) throws Exception {
         mvc.perform(post("/api/v1/admin/channels")

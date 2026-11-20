@@ -196,6 +196,13 @@ class GuardIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
                         + " effective_from) VALUES ('prc00000000g', 'model-a', 'deepseek', 0, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
+        // T05：供应商成本行种子（逐尝试冻结成本快照）
+        jdbc.update(
+                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
+                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
+                        + " effective_from) VALUES ('ppr00000000g', 'deepseek', 'model-a', 'USD', 0.27,"
+                        + " 1.1, 0.027, 0.27, '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE"
+                        + " effective_from = VALUES(effective_from)");
     }
 
     private static int lotSeq = 0;

@@ -351,11 +351,11 @@ uv run --project uwork-client/backend pytest uwork-client/backend/tests/test_aud
 | 价格-3 | 固定时钟，旧轮→发布新基础价/分时规则→新轮→分别完成实际调用结算 | 比较真实实扣和版本，不比较变量自身；旧轮金额不变，新轮命中新规则 |
 | 价格-4 | 不同渠道/币种/成本价，主渠道失败后切备渠道；已确认与未知用量两组 | 每尝试冻结实际渠道成本行；已确认成本和币种落库；失败成本单列；未知保留NULL |
 
-- [ ] 添加以上输入与真实扣款断言，删除 L7 的自等断言和“包含 model-a 即通过”。
-- [ ] 在预检构造完整用户价格集；登记的生效时刻与分时规则随快照固化，不在结算时重读可变规则。补齐PriceRepository对供应商成本行的有效期读取与选择，在每个实际尝试落库成本快照；T08据此写真实成本，不让成本字段继续只有表没有写入链。
-- [ ] 逐调用从服务端重新校验当前资格与主体归属，同时验证实际模型有冻结定价。
-- [ ] 快照缺失、格式错误明确失败并留元数据证据，不返回零价兜底。
-- [ ] 运行下列回归，确认多模型、跨版本、跨零点均以实际消费金额验收。
+- [x] 添加以上输入与真实扣款断言，删除 L7 的自等断言和“包含 model-a 即通过”。（2026-11-21：GatewayProxyIT#precheckAThenCallBSettlesAtBFrozenPrice 价格-1 核心红验（红验序：B 请求先撞"渠道无供应商成本价"409 与 admitted 落批快照两缺陷——修后 B 按冻结 B 价结算 raw=0.0063 可区分 A 价 0.0255）；价格-3 的 rate_version 不追溯由 L7PricingIT 既有用例覆盖；价格-2（撤权拒绝）与价格-4 的切换断言归 T06/T08 批次继续）
+- [x] 在预检构造完整用户价格集；登记的生效时刻与分时规则随快照固化，不在结算时重读可变规则。补齐PriceRepository对供应商成本行的有效期读取与选择，在每个实际尝试落库成本快照；T08据此写真实成本，不让成本字段继续只有表没有写入链。（2026-11-21：RoundService.fullPricingSnapshotJson=获准集（allowed_model_ids 非空取该集，否则全部有生效价模型）×生效价×分时 bands 固化；PricingSnapshot.java 类型化解析（缺失/格式错明确失败不零价兜底）；AdmissionService admit=实际模型须在冻结集＋record 快照=B 不可变子集＋渠道供应商成本行（findEffectiveProvider 新增）逐尝试冻结；CallAccountService.rawCreditsOf/frozenMinCharge 只读 record 冻结子集（F14 结算不重查分时）；GuardService.minChargeOf 读新结构主模型最低费）
+- [x] 逐调用从服务端重新校验当前资格与主体归属，同时验证实际模型有冻结定价。（2026-11-21：admit 内 snapshot.model(model) 校验（缺失 409 GATEWAY_MODEL_NOT_FOUND「不在预检冻结价格集内」）；渠道级参数映射干跑校验提前至 admit 前（显式 400 先于资价 409，GatewayProxyIT 白名单用例保持原语义））
+- [x] 快照缺失、格式错误明确失败并留元数据证据，不返回零价兜底。（2026-11-21：PricingSnapshot.fromJson 三类缺失/格式错均 409 GATEWAY_PARAM_REJECTED；MeteringIT 流断种子已改新结构子集——无 '{}' 兜底路径）
+- [x] 运行下列回归，确认多模型、跨版本、跨零点均以实际消费金额验收。（2026-11-21：全量 IT 41 类 186 例全绿（0/0/0，含新价格-1 用例）；**执行事故记录**：python 批量 patch 曾误将 MeteringIT 全文写入未提交的 PricingSnapshot.java（已发现并完整重写，其余文件逐一核对类名无恙）——此后补丁一律 Edit 工具或带断言的小步 patch，测试文件 git add 清单逐个核对）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='RoundIT,GatewayProxyIT,L7PricingIT,TimeBandAdminIT' -Dgroups=it -Dsurefire.exclude.it=

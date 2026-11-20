@@ -4,6 +4,8 @@ import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
 import com.uwork.server.billing.GuardService;
+import com.uwork.server.billing.PricingSnapshot;
+import com.uwork.server.pricing.PriceRepository;
 import com.uwork.server.billing.SettleBatchRepository;
 import com.uwork.server.billing.SettleBatchRepository.BatchRow;
 import com.uwork.server.shared.ClockHolder;
@@ -47,6 +49,7 @@ public class AdmissionService {
     private final ChannelRouter router;
     private final SettleBatchRepository batches;
     private final GuardService guard;
+    private final PriceRepository prices;
     private final JdbcTemplate jdbc;
     private final ClockHolder clock;
     private final tools.jackson.databind.ObjectMapper mapper;
@@ -58,6 +61,7 @@ public class AdmissionService {
             ChannelRouter router,
             SettleBatchRepository batches,
             GuardService guard,
+            PriceRepository prices,
             JdbcTemplate jdbc,
             ClockHolder clock,
             tools.jackson.databind.ObjectMapper mapper) {
@@ -67,6 +71,7 @@ public class AdmissionService {
         this.router = router;
         this.batches = batches;
         this.guard = guard;
+        this.prices = prices;
         this.jdbc = jdbc;
         this.clock = clock;
         this.mapper = mapper;
@@ -128,6 +133,11 @@ public class AdmissionService {
         ChannelRouter.Candidate first = candidates.get(0);
         ChannelRepository.ChannelRow channel = first.channel();
         String upstreamModelId = first.upstreamModelId();
+        // T05（F13）：实际模型须在预检冻结价格集内——record 快照为该模型的不可变子集
+        // ＋本次尝试渠道的供应商成本快照（§3.3：逐尝试冻结；备渠道/重试不沿用主渠道成本）
+        PricingSnapshot snapshot = PricingSnapshot.fromJson(batch.pricingSnapshot());
+        snapshot.model(model);
+        String attemptSnapshot = subsetWithProviderCost(snapshot, model, channel);
 
         // 4. request_id 幂等（§5.5.2-2：摘要/归属一致回读在途，不重发上游）
         List<Map<String, Object>> existing = jdbc.queryForList(
@@ -159,7 +169,7 @@ public class AdmissionService {
                     batch.ownerId(),
                     batch.quotaPeriod(),
                     digest,
-                    batch.pricingSnapshot());
+                    attemptSnapshot);
         }
 
         // 5. 统一守卫（不通过抛拒绝码）
@@ -186,7 +196,7 @@ public class AdmissionService {
                 requestId,
                 digest,
                 stream,
-                batch.pricingSnapshot());
+                attemptSnapshot);
 
         return new Admission(
                 device.accountId(),
@@ -203,7 +213,24 @@ public class AdmissionService {
                 batch.ownerId(),
                 batch.quotaPeriod(),
                 digest,
-                batch.pricingSnapshot());
+                attemptSnapshot);
+    }
+
+    /** 模型子集快照＋该渠道供应商成本（冻结进 admitted 记录；缺失即明确失败不零价兜底）。 */
+    private String subsetWithProviderCost(
+            PricingSnapshot snapshot, String modelId, ChannelRepository.ChannelRow channel) {
+        String subset = snapshot.subsetJson(modelId);
+        var cost = prices.findEffectiveProvider(channel.provider(), modelId, clock.now())
+                .orElseThrow(() -> new ApiException(
+                        ApiError.GATEWAY_MODEL_NOT_FOUND,
+                        HttpStatus.CONFLICT,
+                        "渠道无该模型的生效供应商成本价（provider=" + channel.provider()
+                                + " model=" + modelId + "）"));
+        String costJson = new PricingSnapshot.ProviderCost(
+                cost.id(), cost.currency(), cost.inputPerMtok(), cost.outputPerMtok(),
+                cost.cacheReadPerMtok(), cost.cacheWritePerMtok()).toJson();
+        return subset.substring(0, subset.length() - 1)
+                + ",\"provider_cost\":" + costJson + "}";
     }
 
     /** 渠道密钥解密透传（重试环切换候选用）。 */
@@ -220,9 +247,12 @@ public class AdmissionService {
         return (max == null ? 0 : max) + 1;
     }
 
-    /** 切换渠道后的新尝试落库（admitted 先于发送同型）。 */
+    /** 切换渠道后的新尝试落库（admitted 先于发送同型；备渠道成本独立冻结，§3.3）。 */
     public void recordSwitchAttempt(
             Admission adm, ChannelRepository.ChannelRow channel, String upstreamModelId, int retrySeq) {
+        PricingSnapshot snapshot = PricingSnapshot.fromJson(adm.pricingSnapshot());
+        snapshot.model(adm.modelId());
+        String attemptSnapshot = subsetWithProviderCost(snapshot, adm.modelId(), channel);
         jdbc.update(
                 "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
                         + " auth_session_id, owner_type, owner_id, quota_period, channel_id, model_id,"
@@ -243,7 +273,7 @@ public class AdmissionService {
                 adm.requestId(),
                 adm.requestDigest(),
                 retrySeq,
-                adm.pricingSnapshot());
+                attemptSnapshot);
     }
 
     /** 失败尝试：is_billable=false（平台承担，不重复计费；§5.4.3「重试」行）。 */

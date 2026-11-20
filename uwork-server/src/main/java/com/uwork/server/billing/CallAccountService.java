@@ -5,6 +5,7 @@ import com.uwork.server.pricing.PriceRepository;
 import com.uwork.server.pricing.PriceRepository.PriceRow;
 import com.uwork.server.pricing.PricingCalculator;
 import com.uwork.server.pricing.TimeBandMatcher;
+import com.uwork.server.pricing.TimeBandMatcher.TimeBandRule;
 import com.uwork.server.pricing.dto.DimensionPrices;
 import com.uwork.server.pricing.dto.TokenUsage;
 import com.uwork.server.shared.ClockHolder;
@@ -109,7 +110,7 @@ public class CallAccountService {
         boolean unknown = false;
         if (billable && "measured".equals(precision)) {
             raw = rawCreditsOf(record, row);
-            increment = incrementalDue(row, requestId, retrySeq, raw);
+            increment = incrementalDue(row, requestId, retrySeq, raw, record);
             userCharge = ledger
                     .consume(new LedgerService.ConsumeOrder(
                             row.replyId(),
@@ -177,13 +178,22 @@ public class CallAccountService {
 
     /** 调用时刻命中的四维单价（批次快照基价＋分时带，rate_version 对齐）。 */
     private BigDecimal rawCreditsOf(Map<String, Object> record, SettleBatchRepository.BatchRow row) {
-        DimensionPrices base = snapshotPrices(row.pricingSnapshot());
+        // T05/F14：结算只读调用记录冻结的模型子集快照（基价＋分时规则）——
+        // 不重查可变规则，旧轮不被追溯变价（§3.3；§5.5.2-1 价格集段）
+        String attemptSnapshot = (String) record.get("pricing_snapshot");
+        PricingSnapshot frozen = PricingSnapshot.fromJson(attemptSnapshot);
+        String recordModel = (String) record.get("model_id");
+        PricingSnapshot.ModelPriceSet set =
+                recordModel != null && frozen.has(recordModel)
+                        ? frozen.model(recordModel)
+                        : frozen.only();
+        DimensionPrices base = set.prices();
         Instant occurredAt = ((Timestamp) record.get("created_at")).toInstant();
-        List<PriceRepository.BandRow> bands =
-                prices.listEffectiveBands((String) record.get("model_id"), row.rateVersion(), occurredAt);
+        java.util.List<TimeBandRule> rules =
+                frozen.frozenBands(recordModel != null ? recordModel : set.modelId());
         DimensionPrices effective = TimeBandMatcher.resolve(
-                occurredAt, (String) record.get("model_id"), row.rateVersion(), BandRules.toRules(bands), base);
-        boolean cacheInPrompt = snapshotCacheInPrompt(row.pricingSnapshot());
+                occurredAt, recordModel != null ? recordModel : set.modelId(), set.rateVersion(), rules, base);
+        boolean cacheInPrompt = set.cacheInPromptTokens();
         TokenUsage usage = new TokenUsage(
                 longOf(record.get("input_tokens")),
                 longOf(record.get("output_tokens")),
@@ -194,7 +204,8 @@ public class CallAccountService {
 
     /** §5.4.2 累计差额：due_k＝ceil4(max(Σ已确认 raw, 轮最低费))；增量＝due_k−due_{k−1}。 */
     private BigDecimal incrementalDue(
-            SettleBatchRepository.BatchRow row, String requestId, int retrySeq, BigDecimal raw) {
+            SettleBatchRepository.BatchRow row, String requestId, int retrySeq, BigDecimal raw,
+            Map<String, Object> record) {
         BigDecimal previous = BigDecimal.ZERO;
         List<BigDecimal> priorRaws = jdbc.queryForList(
                 "SELECT raw_credits FROM business_usage_record WHERE reply_id = ? AND is_billable = 1"
@@ -204,7 +215,7 @@ public class CallAccountService {
         for (BigDecimal prior : priorRaws) {
             previous = previous.add(prior);
         }
-        BigDecimal minCharge = minChargeOf(row.pricingSnapshot());
+        BigDecimal minCharge = frozenMinCharge(record, row);
         BigDecimal dueBefore = priorRaws.isEmpty()
                 ? BigDecimal.ZERO
                 : com.uwork.server.pricing.CreditMath.ceil4(previous.max(minCharge));
@@ -273,6 +284,16 @@ public class CallAccountService {
         } catch (Exception e) {
             return BigDecimal.ZERO;
         }
+    }
+
+    /** 最低费：优先调用子集快照（逐尝试冻结）；旧批次回退批快照平铺键（兼容读）。 */
+    private BigDecimal frozenMinCharge(Map<String, Object> record, SettleBatchRepository.BatchRow row) {
+        String attemptSnapshot = (String) record.get("pricing_snapshot");
+        if (attemptSnapshot != null && attemptSnapshot.contains("\"models\"")) {
+            PricingSnapshot frozen = PricingSnapshot.fromJson(attemptSnapshot);
+            return frozen.only().minChargeCredits();
+        }
+        return minChargeOf(row.pricingSnapshot());
     }
 
     private static Long longOf(Object value) {

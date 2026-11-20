@@ -143,6 +143,12 @@ class BillingAcceptanceIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
                         + " effective_from) VALUES ('prc00000ac02', 'model-b', 'deepseek', 0, 1,"
                         + " 0.21, 0.84, 0, 0, 0, '2026-01-01 00:00:00')");
+        jdbc.update(
+                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
+                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
+                        + " effective_from) VALUES ('ppr00000ac02', 'deepseek', 'model-b', 'USD',"
+                        + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
+                        + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
         String channelId = jdbc.queryForObject(
                 "SELECT id FROM business_model_channel", String.class);
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders

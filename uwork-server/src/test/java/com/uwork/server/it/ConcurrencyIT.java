@@ -274,7 +274,11 @@ class ConcurrencyIT extends ItBase {
                         + " usage_precision, input_tokens, output_tokens, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000c01', 'ses00000c01', 'account', ?,"
                         + " 'chn00000c01', 'model-a', 'model-a-up', ?, 'digest0000c01', 0, 'ended',"
-                        + " 'measured', ?, ?, '{}', 1)",
+                        + " 'measured', ?, ?, '{\"models\":{\"model-a\":{\"rate_version\":1,"
+                        + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":\"1.7000\","
+                        + "\"output_credits_per_ktok\":\"5.1000\",\"cache_read_credits_per_ktok\":"
+                        + "\"0.1700\",\"cache_write_credits_per_ktok\":\"2.0000\","
+                        + "\"min_charge_credits\":\"0.1000\",\"bands\":[]}}}', 1)",
                 id,
                 replyId,
                 accountId,

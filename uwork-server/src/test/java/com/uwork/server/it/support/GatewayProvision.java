@@ -55,6 +55,13 @@ public final class GatewayProvision {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
                         + " effective_from) VALUES ('prc00000000z', 'model-a', 'deepseek', 1, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, " + minCharge + ", '2026-01-01 00:00:00')");
+        // T05：供应商成本行（逐尝试冻结成本快照的种子；provider 与 seedChannel 对齐）
+        jdbc.update(
+                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
+                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
+                        + " effective_from) VALUES ('ppr00000000z', 'deepseek', 'model-a', 'USD',"
+                        + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
+                        + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
     }
 
     public static void seedChannel(MockMvc mvc, String operatorToken, String baseUrl) throws Exception {

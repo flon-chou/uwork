@@ -79,6 +79,11 @@ public class GatewayController {
             throw new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, e.getMessage());
         }
         String digest = GatewayCodec.digestOf(rawBody);
+        // 渠道级参数映射干跑校验（T05：显式 400 先于 admit 的资价校验；只校验不发送）
+        var precheckCandidates = router.route(request.model());
+        codec.encodeUpstream(
+                request, paramMappingOf(precheckCandidates.get(0).channel()),
+                precheckCandidates.get(0).upstreamModelId());
         Admission adm = admission.admit(
                 authorization.substring("Bearer ".length()),
                 replyId,

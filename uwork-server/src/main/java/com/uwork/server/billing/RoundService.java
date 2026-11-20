@@ -149,7 +149,7 @@ public class RoundService {
                     price.rateVersion(),
                     resolved.version(),
                     resolved.snapshotJson(),
-                    pricingSnapshotJson(price, modelId),
+                    fullPricingSnapshotJson(resolved.snapshotJson(), modelId, price, now),
                     BigDecimal.ZERO,
                     BigDecimal.ZERO,
                     BigDecimal.ZERO,
@@ -185,6 +185,91 @@ public class RoundService {
         sb.append("\"cache_write_credits_per_ktok\":\"").append(price.cacheWritePerKtok()).append("\",");
         sb.append("\"min_charge_credits\":\"").append(price.minChargeCredits()).append("\"");
         return sb.append('}').toString();
+    }
+
+    /**
+     * 完整价格集（T05；§3.3 整改计划）：本轮获准模型（许可规则 allowed_model_ids 非空取该集，
+     * 否则全部有生效价模型）逐一冻结四维价/最低费/缓存口径/价格版本/完整分时规则——
+     * 结算不重读可变规则（F14）。主模型行缺失价格时明确失败（预检必须可计价）。
+     */
+    private String fullPricingSnapshotJson(String resolvedRulesJson, String modelId, PriceRow price, Instant now) {
+        java.util.LinkedHashSet<String> granted = new java.util.LinkedHashSet<>();
+        granted.add(modelId);
+        try {
+            var root = new tools.jackson.databind.ObjectMapper().readTree(resolvedRulesJson);
+            var allowed = root.path("allowed_model_ids");
+            if (allowed.isArray() && !allowed.isEmpty()) {
+                java.util.LinkedHashSet<String> fromRules = new java.util.LinkedHashSet<>();
+                fromRules.add(modelId); // 预检主模型恒在获准集
+                for (var entry : allowed) {
+                    fromRules.add(entry.asString());
+                }
+                granted.clear();
+                granted.addAll(fromRules);
+            } else {
+                // 无许可收窄（§5.3 个人＝全部公开模型）：获准集＝全部有生效价模型
+                for (PriceRow row : prices.listEffective(now)) {
+                    granted.add(row.modelId());
+                }
+            }
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ApiException(
+                    ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "规则快照不可解析");
+        }
+        StringBuilder sb = new StringBuilder("{\"models\":{");
+        boolean first = true;
+        for (String model : granted) {
+            java.util.Optional<PriceRow> row = model.equals(modelId)
+                    ? java.util.Optional.of(price)
+                    : prices.findEffective(model, now);
+            if (row.isEmpty()) {
+                continue; // 许可集内无生效价模型：不入价格集（admit 时该模型明确拒绝）
+            }
+            PriceRow p = row.get();
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            sb.append("\"").append(model).append("\":{");
+            sb.append("\"rate_version\":").append(p.rateVersion()).append(",");
+            sb.append("\"cache_in_prompt_tokens\":").append(p.cacheInPromptTokens()).append(",");
+            sb.append("\"input_credits_per_ktok\":\"").append(p.inputPerKtok()).append("\",");
+            sb.append("\"output_credits_per_ktok\":\"").append(p.outputPerKtok()).append("\",");
+            sb.append("\"cache_read_credits_per_ktok\":\"").append(p.cacheReadPerKtok()).append("\",");
+            sb.append("\"cache_write_credits_per_ktok\":\"").append(p.cacheWritePerKtok()).append("\",");
+            sb.append("\"min_charge_credits\":\"").append(p.minChargeCredits()).append("\"");
+            // 分时规则随快照固化（F14：结算不重查）
+            var bands = prices.listEffectiveBands(model, p.rateVersion(), now);
+            sb.append(",\"bands\":[");
+            for (int i = 0; i < bands.size(); i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                sb.append(bandJson(bands.get(i)));
+            }
+            sb.append(']');
+            sb.append('}');
+        }
+        return sb.append("}}").toString();
+    }
+
+    /** BandRow → 快照 JSON（结算侧经 BandRules 反序列化回 TimeBandRule；不经 DB）。 */
+    private String bandJson(com.uwork.server.pricing.PriceRepository.BandRow band) {
+        StringBuilder sb = new StringBuilder("{");
+        sb.append("\"band_start\":\"").append(band.bandStart()).append("\",");
+        sb.append("\"band_end\":\"").append(band.bandEnd()).append("\",");
+        sb.append("\"weekdays\":").append(band.weekdays()).append(",");
+        sb.append("\"pricing_mode\":\"").append(band.pricingMode()).append("\",");
+        sb.append("\"multiplier\":").append(band.multiplier()).append(",");
+        sb.append("\"input_per_ktok\":").append(band.inputPerKtok() == null ? "null" : "\"" + band.inputPerKtok() + "\"").append(",");
+        sb.append("\"output_per_ktok\":").append(band.outputPerKtok() == null ? "null" : "\"" + band.outputPerKtok() + "\"").append(",");
+        sb.append("\"cache_read_per_ktok\":").append(band.cacheReadPerKtok() == null ? "null" : "\"" + band.cacheReadPerKtok() + "\"").append(",");
+        sb.append("\"cache_write_per_ktok\":").append(band.cacheWritePerKtok() == null ? "null" : "\"" + band.cacheWritePerKtok() + "\"").append(",");
+        sb.append("\"rate_version\":").append(band.rateVersion());
+        sb.append('}');
+        return sb.toString();
     }
 
     /** 守卫查询（§5.6 checkpoint 协议输出）。 */

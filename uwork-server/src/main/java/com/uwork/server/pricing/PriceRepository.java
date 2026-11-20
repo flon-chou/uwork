@@ -249,6 +249,45 @@ public class PriceRepository {
     }
 
     /** 生效窗口包含 at 的活跃带（目录视图与结算匹配）。 */
+    /**
+     * 供应商成本行（T05；§3.3）：按渠道 provider＋模型＋生效期取当前行——
+     * 逐尝试冻结其快照（upstream_cost 由 T08 据此写入；备渠道/重试不沿用主渠道成本）。
+     */
+    public java.util.Optional<ProviderPriceRow> findEffectiveProvider(
+            String provider, String modelId, Instant at) {
+        java.util.List<ProviderPriceRow> rows = jdbc.query(
+                "SELECT id, provider, model_id, currency, input_per_mtok, output_per_mtok,"
+                        + " cache_read_per_mtok, cache_write_per_mtok FROM business_provider_price"
+                        + " WHERE provider = ? AND model_id = ? AND effective_from <= ?"
+                        + " AND (effective_to IS NULL OR effective_to > ?)"
+                        + " ORDER BY effective_from DESC LIMIT 1",
+                (rs, i) ->
+                        new ProviderPriceRow(
+                                rs.getString(1),
+                                rs.getString(2),
+                                rs.getString(3),
+                                rs.getString(4),
+                                rs.getBigDecimal(5),
+                                rs.getBigDecimal(6),
+                                rs.getBigDecimal(7),
+                                rs.getBigDecimal(8)),
+                provider,
+                modelId,
+                java.sql.Timestamp.from(at),
+                java.sql.Timestamp.from(at));
+        return rows.stream().findFirst();
+    }
+
+    public record ProviderPriceRow(
+            String id,
+            String provider,
+            String modelId,
+            String currency,
+            java.math.BigDecimal inputPerMtok,
+            java.math.BigDecimal outputPerMtok,
+            java.math.BigDecimal cacheReadPerMtok,
+            java.math.BigDecimal cacheWritePerMtok) {}
+
     public List<BandRow> listEffectiveBands(String modelId, int rateVersion, Instant at) {
         return queryBands(
                 " WHERE model_id = ? AND rate_version = ? AND status = 'active'"

@@ -162,10 +162,19 @@ public class GuardService {
         return sum == null ? BigDecimal.ZERO : sum;
     }
 
+    /** 主模型最低费（T05：完整价格集结构 models.<主模型>.min_charge；旧平铺结构兼容读）。 */
     private BigDecimal minChargeOf(BatchRow batch) {
         try {
             tools.jackson.databind.JsonNode node =
                     new tools.jackson.databind.ObjectMapper().readTree(batch.pricingSnapshot());
+            tools.jackson.databind.JsonNode models = node.path("models");
+            if (models.isObject() && !models.isEmpty()) {
+                String mainModel = node.path("model_id").isTextual()
+                        ? node.path("model_id").asString()
+                        : models.propertyNames().iterator().next();
+                return new BigDecimal(
+                        models.path(mainModel).path("min_charge_credits").asText("0"));
+            }
             return new BigDecimal(node.path("min_charge_credits").asText("0"));
         } catch (Exception e) {
             return BigDecimal.ZERO;

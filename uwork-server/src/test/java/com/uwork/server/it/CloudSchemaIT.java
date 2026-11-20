@@ -20,12 +20,12 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 @Tag("it")
 class CloudSchemaIT {
 
-    private static final String ROOT_URL = "jdbc:mysql://127.0.0.1:13306/?connectionTimeZone=UTC";
+    private static final String ROOT_URL = "jdbc:mysql://127.0.0.1:3306/?connectionTimeZone=UTC";
     private static final String DB = "uwork_cloud_it";
 
     @Test
     void schemaScriptBuildsAllTables() throws Exception {
-        try (Connection conn = DriverManager.getConnection(ROOT_URL, "root", "uwork");
+        try (Connection conn = DriverManager.getConnection(ROOT_URL, "uwork", "uwork");
                 Statement st = conn.createStatement()) {
             st.execute("DROP DATABASE IF EXISTS " + DB);
             st.execute(
@@ -33,8 +33,8 @@ class CloudSchemaIT {
         }
         try (Connection conn =
                 DriverManager.getConnection(
-                        "jdbc:mysql://127.0.0.1:13306/" + DB + "?connectionTimeZone=UTC",
-                        "root",
+                        "jdbc:mysql://127.0.0.1:3306/" + DB + "?connectionTimeZone=UTC",
+                        "uwork",
                         "uwork")) {
             ScriptUtils.executeSqlScript(
                     conn,

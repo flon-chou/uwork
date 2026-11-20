@@ -182,7 +182,7 @@ class ConcurrencyIT extends ItBase {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         List<String> deadlocks = new CopyOnWriteArrayList<>();
         try (Connection blocker = DriverManager.getConnection(
-                "jdbc:mysql://127.0.0.1:13306/uwork_cloud_it?connectionTimeZone=UTC", "root", "uwork")) {
+                "jdbc:mysql://127.0.0.1:3306/uwork_cloud_it?connectionTimeZone=UTC", "uwork", "uwork")) {
             blocker.setAutoCommit(false);
             for (int i = 0; i < 30; i++) {
                 String replyId = "reply-dl-" + i;

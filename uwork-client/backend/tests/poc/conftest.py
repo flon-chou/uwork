@@ -52,30 +52,38 @@ def user_msg(text: str):
     return Msg(name="user", content=[TextBlock(type="text", text=text)], role="user")
 
 
-def _mysql_exec(sql: str) -> None:
-    import subprocess as sp
+_DEV_DB = {
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "uwork",
+    "password": "uwork",
+    "database": "uwork_cloud",
+}
 
-    sp.run(
-        ["docker", "exec", "-i", "uwork-dev-mysql", "mysql", "-uroot", "-puwork", "uwork_cloud"],
-        input=sql,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+
+def _mysql_exec(sql: str) -> None:
+    import pymysql
+
+    conn = pymysql.connect(**_DEV_DB)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _mysql_query(sql: str) -> str:
-    import subprocess as sp
+    import pymysql
 
-    return sp.run(
-        [
-            "docker", "exec", "uwork-dev-mysql", "mysql",
-            "-uroot", "-puwork", "uwork_cloud", "-N", "-B", "-e", sql,
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    conn = pymysql.connect(**_DEV_DB)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            row = cur.fetchone()
+            return "" if row is None else str(row[0])
+    finally:
+        conn.close()
 
 
 def provider_key(provider: str) -> str:

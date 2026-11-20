@@ -37,7 +37,7 @@ class LedgerIT extends ItBase {
     void clean() throws Exception {
         // 只追加触发器同样拦测试清理：以 root（ItDatabase 同型直连）先摘、清、再原样重建
         try (java.sql.Connection conn = java.sql.DriverManager.getConnection(
-                "jdbc:mysql://127.0.0.1:13306/uwork_cloud_it?connectionTimeZone=UTC", "root", "uwork");
+                "jdbc:mysql://127.0.0.1:3306/uwork_cloud_it?connectionTimeZone=UTC", "uwork", "uwork");
                 java.sql.Statement st = conn.createStatement()) {
             st.execute("DROP TRIGGER IF EXISTS ledger_no_update");
             st.execute("DROP TRIGGER IF EXISTS ledger_no_delete");

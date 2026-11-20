@@ -1,94 +1,89 @@
 package com.uwork.server.auth;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.auth.AuthSessionRepository.SessionRow;
 import com.uwork.server.auth.dto.AuthSessionResponse;
 import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.shared.ShortId;
 import com.uwork.server.shared.Tokens;
-import java.time.Duration;
 import java.time.Instant;
-import java.util.Optional;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-/** 会话签发与 refresh 轮换/复用检测（软件设计 §7.5「会话」行：30 天滚动轮换，复用即吊销该链）。 */
+/**
+ * 会话签发、轮换编排与登出（稳定会话模型，T02；§3.1 整改计划；软件设计 §7.5）。
+ *
+ * <p>稳定会话（business_auth_session）为一次登录生命周期的标识，正常刷新不撤销会话、
+ * 不使在途轮失效；轮换历史在 business_auth_refresh_token（token_hash 唯一，原子消费）。
+ * 轮换核心事务在 {@link SessionRotationCore}；失效/复用的会话撤销在核心事务回滚、
+ * 行锁释放后以独立事务执行，再返回 401——撤销不随异常回滚。
+ */
 @Service
 public class SessionService {
 
-    public static final Duration REFRESH_TTL = Duration.ofDays(30);
+    public static final java.time.Duration REFRESH_TTL = java.time.Duration.ofDays(30);
 
     private final AuthSessionRepository sessions;
-    private final AccountRepository accounts;
+    private final RefreshTokenRepository refreshTokens;
+    private final SessionRotationCore rotationCore;
     private final Tokens tokens;
     private final ClockHolder clock;
 
     public SessionService(
-            AuthSessionRepository sessions, AccountRepository accounts, Tokens tokens, ClockHolder clock) {
+            AuthSessionRepository sessions,
+            RefreshTokenRepository refreshTokens,
+            SessionRotationCore rotationCore,
+            Tokens tokens,
+            ClockHolder clock) {
         this.sessions = sessions;
-        this.accounts = accounts;
+        this.refreshTokens = refreshTokens;
+        this.rotationCore = rotationCore;
         this.tokens = tokens;
         this.clock = clock;
     }
 
+    @Transactional
     public AuthSessionResponse issue(String accountId, int policyVersion) {
         Instant now = clock.now();
-        String refresh = Tokens.newRefresh();
         String sessionId = ShortId.next();
-        sessions.insert(
-                sessionId,
-                accountId,
-                ShortId.next(),
-                null,
-                sessions.hashOf(refresh),
-                policyVersion,
-                now.plus(REFRESH_TTL));
+        sessions.insert(sessionId, accountId, policyVersion, now.plus(REFRESH_TTL));
+        String refresh = Tokens.newRefresh();
+        refreshTokens.insert(
+                ShortId.next(), sessionId, sessions.hashOf(refresh), null, now.plus(REFRESH_TTL));
         return response(accountId, refresh, policyVersion, sessionId);
     }
 
-    /** 轮换：旧行吊销＋新行（同 family）签发；命中已吊销行视为复用，吊销整链。 */
+    /**
+     * 轮换编排：核心事务失败（会话失效/账号禁用/策略升级/复用）时先以独立事务
+     * 撤销稳定会话并消费 token（幂等），提交后再返回 401（§3.1）。
+     */
     public AuthSessionResponse rotate(String refreshToken) {
-        Instant now = clock.now();
         String hash = sessions.hashOf(refreshToken);
-        Optional<SessionRow> found = sessions.findByRefreshHash(hash);
-        SessionRow row =
-                found.orElseThrow(
-                        () ->
-                                new ApiException(
-                                        ApiError.AUTH_INVALID_CREDENTIALS,
-                                        HttpStatus.UNAUTHORIZED,
-                                        "会话已失效，请重新登录"));
-        if (row.revokedAt() != null || row.expiresAt().toInstant().isBefore(now)) {
-            sessions.revokeFamily(row.familyId(), now);
-            throw new ApiException(
-                    ApiError.AUTH_INVALID_CREDENTIALS, HttpStatus.UNAUTHORIZED, "会话已失效，请重新登录");
+        var token =
+                refreshTokens
+                        .findByTokenHash(hash)
+                        .orElseThrow(SessionRotationCore::unauthorized);
+        try {
+            return rotationCore.doRotate(token, this);
+        } catch (SessionRotationCore.StaleSessionException e) {
+            Instant now = clock.now();
+            if (e.sessionId != null) {
+                sessions.revokeIndependent(e.sessionId, now);
+            }
+            if (e.tokenId != null) {
+                refreshTokens.consume(e.tokenId, now);
+            }
+            throw SessionRotationCore.asUnauthorized(e);
         }
-        sessions.revoke(row.id(), now);
-        AccountRepository.AccountRow account =
-                accounts
-                        .findById(row.accountId())
-                        .orElseThrow(
-                                () ->
-                                        new ApiException(
-                                                ApiError.AUTH_INVALID_CREDENTIALS,
-                                                HttpStatus.UNAUTHORIZED,
-                                                "会话已失效，请重新登录"));
-        String newRefresh = Tokens.newRefresh();
-        String newSessionId = ShortId.next();
-        sessions.insert(
-                newSessionId,
-                row.accountId(),
-                row.familyId(),
-                row.id(),
-                sessions.hashOf(newRefresh),
-                account.policyVersion(),
-                now.plus(REFRESH_TTL));
-        return response(row.accountId(), newRefresh, account.policyVersion(), newSessionId);
+    }
+
+    /** 登出（§7.8 T01 登记）：仅撤销当前 Bearer 对应稳定会话。 */
+    @Transactional
+    public void logout(String sessionId) {
+        sessions.revoke(sessionId, clock.now());
     }
 
     /** 响应体构造（expires_in=access 有效期秒数；access 携 sid claim——P-4）。 */
-    public AuthSessionResponse response(String accountId, String refresh, int policyVersion, String sessionId) {
+    public AuthSessionResponse response(
+            String accountId, String refresh, int policyVersion, String sessionId) {
         String access = tokens.issueAccess(accountId, policyVersion, sessionId);
         return new AuthSessionResponse(
                 accountId, access, refresh, Tokens.ACCESS_TTL.toSeconds());

@@ -51,6 +51,7 @@ class GuardIT extends ItBase {
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
+        jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");

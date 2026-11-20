@@ -41,6 +41,26 @@ public class AccountRepository {
         return findBy("id", accountId);
     }
 
+    /** 行锁读（锁序第一层：账号→稳定会话→refresh；刷新/撤销/强制下线共用，T02 §3.1）。 */
+    public Optional<AccountRow> findByIdForUpdate(String accountId) {
+        var rows =
+                jdbc.query(
+                        "SELECT id, primary_email, password_hash, display_name, policy_version,"
+                                + " status, locked_until FROM business_account WHERE id = ?"
+                                + " FOR UPDATE",
+                        (rs, i) ->
+                                new AccountRow(
+                                        rs.getString(1),
+                                        rs.getString(2),
+                                        rs.getString(3),
+                                        rs.getString(4),
+                                        rs.getInt(5),
+                                        rs.getString(6),
+                                        rs.getTimestamp(7)),
+                        accountId);
+        return rows.stream().findFirst();
+    }
+
     private Optional<AccountRow> findBy(String column, String value) {
         var rows =
                 jdbc.query(

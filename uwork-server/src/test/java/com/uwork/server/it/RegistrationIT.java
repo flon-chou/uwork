@@ -162,6 +162,24 @@ class RegistrationIT extends ItBase {
                 .andExpect(status().isOk());
     }
 
+    // T02 红验（F03）：错误验证码的失败计数必须跨被拒的注册请求真实持久化
+    @Test
+    void wrongCodeAttemptsSurviveRejectedRegistration() throws Exception {
+        String email = "wrong-attempts@audit.invalid";
+        requestCode(email);
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(post("/api/v1/auth/register/email")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"" + email
+                                    + "\",\"code\":\"not-a-code\",\"password\":\"audit-pass-phrase\"}"))
+                    .andExpect(status().isBadRequest());
+        }
+        Integer attempts = jdbc.queryForObject(
+                "SELECT attempt_count FROM business_registration_ticket WHERE target = ?",
+                Integer.class, email);
+        assertThat(attempts).isEqualTo(5);
+    }
+
     @Test
     void fullRegistrationCreatesVerifiedAccountSessionAndAudit() throws Exception {
         String code = requestCode("user-register-h@example.com");

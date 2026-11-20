@@ -1,7 +1,9 @@
 # 测试上下文数据源（IT 直调真库；纯单测不触发连接。库由 IT 基类 DROP/CREATE 重建）
+# forceConnectionTimeZoneToSession：本机 MySQL 服务器时区非 UTC（容器迁移后差异），
+# 强制会话 time_zone='+00:00'，使 NOW()/CURRENT_TIMESTAMP 与 UTC 断言同口径
 spring:
   datasource:
-    url: "jdbc:mysql://127.0.0.1:3306/uwork_cloud_it?connectionTimeZone=UTC"
+    url: "jdbc:mysql://127.0.0.1:3306/uwork_cloud_it?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
     username: uwork
     password: uwork
 

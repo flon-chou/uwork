@@ -1,14 +1,18 @@
 package com.uwork.server.auth;
 
-import cn.hutool.crypto.digest.DigestUtil;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
-/** business_auth_session 读写：签发、轮换、复用检测与批量吊销（软件设计 §7.5「会话」行）。 */
+/**
+ * business_auth_session 读写：稳定会话（一次登录生命周期一行；T02/§3.1 整改计划）。
+ * 轮换历史见 {@link RefreshTokenRepository}；正常刷新不撤销会话，仅滚动推进 expires_at。
+ */
 @Repository
 public class AuthSessionRepository {
 
@@ -19,55 +23,36 @@ public class AuthSessionRepository {
     }
 
     public record SessionRow(
-            String id,
-            String accountId,
-            String deviceId,
-            String familyId,
-            String rotatedFrom,
-            String refreshTokenHash,
-            int policyVersion,
-            Timestamp expiresAt,
-            Timestamp revokedAt) {}
+            String id, String accountId, String deviceId, int policyVersion,
+            Timestamp expiresAt, Timestamp revokedAt) {}
 
-    public void insert(
-            String id,
-            String accountId,
-            String familyId,
-            String rotatedFrom,
-            String refreshTokenHash,
-            int policyVersion,
-            Instant expiresAt) {
+    public void insert(String id, String accountId, int policyVersion, Instant expiresAt) {
         jdbc.update(
-                "INSERT INTO business_auth_session (id, account_id, device_id, family_id,"
-                        + " rotated_from, refresh_token_hash, policy_version, expires_at)"
-                        + " VALUES (?, ?, NULL, ?, ?, ?, ?, ?)",
+                "INSERT INTO business_auth_session (id, account_id, device_id, policy_version,"
+                        + " expires_at) VALUES (?, ?, NULL, ?, ?)",
                 id,
                 accountId,
-                familyId,
-                rotatedFrom,
-                refreshTokenHash,
                 policyVersion,
                 Timestamp.from(expiresAt));
     }
 
-    public Optional<SessionRow> findByRefreshHash(String refreshTokenHash) {
-        List<SessionRow> rows =
-                jdbc.query(
-                        "SELECT id, account_id, device_id, family_id, rotated_from, refresh_token_hash,"
-                                + " policy_version, expires_at, revoked_at"
-                                + " FROM business_auth_session WHERE refresh_token_hash = ?"
-                                + " ORDER BY created_at DESC LIMIT 1",
-                        this::mapRow,
-                        refreshTokenHash);
-        return rows.stream().findFirst();
-    }
+    private static final String SELECT_COLUMNS =
+            "SELECT id, account_id, device_id, policy_version, expires_at, revoked_at";
 
     public Optional<SessionRow> findById(String id) {
         List<SessionRow> rows =
                 jdbc.query(
-                        "SELECT id, account_id, device_id, family_id, rotated_from, refresh_token_hash,"
-                                + " policy_version, expires_at, revoked_at"
-                                + " FROM business_auth_session WHERE id = ?",
+                        SELECT_COLUMNS + " FROM business_auth_session WHERE id = ?",
+                        this::mapRow,
+                        id);
+        return rows.stream().findFirst();
+    }
+
+    /** 行锁读（锁序中间层：账号→会话→refresh；刷新/撤销/强制下线共用）。 */
+    public Optional<SessionRow> findByIdForUpdate(String id) {
+        List<SessionRow> rows =
+                jdbc.query(
+                        SELECT_COLUMNS + " FROM business_auth_session WHERE id = ? FOR UPDATE",
                         this::mapRow,
                         id);
         return rows.stream().findFirst();
@@ -81,17 +66,13 @@ public class AuthSessionRepository {
                 sessionId);
     }
 
-    private SessionRow mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
-        return new SessionRow(
-                rs.getString(1),
-                rs.getString(2),
-                rs.getString(3),
-                rs.getString(4),
-                rs.getString(5),
-                rs.getString(6),
-                rs.getInt(7),
-                rs.getTimestamp(8),
-                rs.getTimestamp(9));
+    /** 30 天滚动到期推进（与 refresh 消费同事务；软件设计 §7.5「会话」行）。 */
+    public void touchExpiry(String id, Instant expiresAt) {
+        jdbc.update(
+                "UPDATE business_auth_session SET expires_at = GREATEST(expires_at, ?)"
+                        + " WHERE id = ?",
+                Timestamp.from(expiresAt),
+                id);
     }
 
     public void revoke(String id, Instant at) {
@@ -102,12 +83,10 @@ public class AuthSessionRepository {
                 id);
     }
 
-    public void revokeFamily(String familyId, Instant at) {
-        jdbc.update(
-                "UPDATE business_auth_session SET revoked_at = ? WHERE family_id = ?"
-                        + " AND revoked_at IS NULL",
-                Timestamp.from(at),
-                familyId);
+    /** 复用检测/策略失效的会话撤销：独立提交，不随后续 401 异常回滚（§3.1 整改计划）。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void revokeIndependent(String id, Instant at) {
+        revoke(id, at);
     }
 
     public void revokeAllForAccount(String accountId, Instant at) {
@@ -118,7 +97,17 @@ public class AuthSessionRepository {
                 accountId);
     }
 
+    private SessionRow mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+        return new SessionRow(
+                rs.getString(1),
+                rs.getString(2),
+                rs.getString(3),
+                rs.getInt(4),
+                rs.getTimestamp(5),
+                rs.getTimestamp(6));
+    }
+
     public String hashOf(String refreshToken) {
-        return DigestUtil.sha256Hex(refreshToken);
+        return cn.hutool.crypto.digest.DigestUtil.sha256Hex(refreshToken);
     }
 }

@@ -7,6 +7,7 @@ import com.uwork.server.auth.dto.PasswordResetRequest;
 import com.uwork.server.auth.dto.RefreshRequest;
 import com.uwork.server.auth.dto.RegisterRequest;
 import com.uwork.server.auth.dto.RequestCodeRequest;
+import com.uwork.server.auth.dto.SessionPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.Map;
@@ -25,16 +26,19 @@ public class AuthController {
     private final LoginService loginService;
     private final SessionService sessionService;
     private final PasswordResetService passwordResetService;
+    private final SessionAuth sessionAuth;
 
     public AuthController(
             RegistrationService registration,
             LoginService loginService,
             SessionService sessionService,
-            PasswordResetService passwordResetService) {
+            PasswordResetService passwordResetService,
+            SessionAuth sessionAuth) {
         this.registration = registration;
         this.loginService = loginService;
         this.sessionService = sessionService;
         this.passwordResetService = passwordResetService;
+        this.sessionAuth = sessionAuth;
     }
 
     @PostMapping("/register/email/request-code")
@@ -61,6 +65,14 @@ public class AuthController {
         return sessionService.rotate(request.refresh_token());
     }
 
+    /** 登出（§7.8 T01 登记）：仅撤销当前 Bearer 对应稳定会话。 */
+    @PostMapping("/logout")
+    Map<String, Object> logout(HttpServletRequest http) {
+        SessionPrincipal principal = sessionAuth.resolve(http.getHeader("Authorization"));
+        sessionService.logout(principal.authSessionId());
+        return Map.of("logged_out", true);
+    }
+
     @PostMapping("/password/reset")
     ResponseEntity<Map<String, Object>> requestReset(
             @Valid @RequestBody PasswordResetRequest request, HttpServletRequest http) {
@@ -75,11 +87,12 @@ public class AuthController {
         return Map.of("reset", true);
     }
 
+    /**
+     * 客户端 IP：不再无条件信任 X-Forwarded-For（F39/T02）——伪造头不得改变限流键。
+     * 部署在可信代理后时由 spring.server.forward-headers-strategy 在容器层改写 remoteAddr，
+     * 应用代码统一取 remoteAddr。
+     */
     static String clientIp(HttpServletRequest http) {
-        String forwarded = http.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].strip();
-        }
         return http.getRemoteAddr();
     }
 }

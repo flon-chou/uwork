@@ -58,11 +58,15 @@ public class PriceRepository {
         return (max == null ? 0 : max) + 1;
     }
 
-    /** 旧开放版本封口（SCD-2：发布即新版本，历史不追溯）。 */
+    /**
+     * 旧开放版本封口（SCD-2：发布即新版本，历史不追溯）。
+     * 同一生效时刻发布更高版本时旧行也须封口（生效区间收为空集，由 rate_version 决胜）——
+     * 严格小于会让同刻发布的旧行保持开放，与新行并存双生效（L7 复现，T02 批次修复）。
+     */
     public void closeOpenVersions(String modelId, Instant effectiveTo) {
         jdbc.update(
                 "UPDATE business_model_price SET effective_to = ? WHERE model_id = ?"
-                        + " AND effective_to IS NULL AND effective_from < ?",
+                        + " AND effective_to IS NULL AND effective_from <= ?",
                 Timestamp.from(effectiveTo),
                 modelId,
                 Timestamp.from(effectiveTo));

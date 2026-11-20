@@ -53,6 +53,7 @@ class ConcurrencyIT extends ItBase {
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");
+        jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");

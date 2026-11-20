@@ -65,6 +65,7 @@ class BillingAcceptanceIT extends ItBase {
         jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_model_price");
         jdbc.update("DELETE FROM business_model_time_band");
+        jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");

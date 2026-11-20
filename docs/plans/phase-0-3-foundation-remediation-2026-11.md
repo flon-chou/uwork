@@ -264,11 +264,11 @@ void wrongCodeAttemptsSurviveRejectedRegistration() throws Exception {
 }
 ```
 
-- [ ] 先落上述红验，确认旧实现失败发生在目标断言，而非环境或清库错误。
-- [ ] 实施 §3.1 的会话与历史分离；锁内原子消费 refresh；返回失败放在必要撤销事务提交之后。
-- [ ] 验证码失败计数在独立短事务内提交；成功消费仍与注册、试用发放同事务；不要对整个注册设置“不回滚”。
-- [ ] 收敛账号状态、策略撤销及限流来源校验；不能无条件信任原始转发头。
-- [ ] 运行下列回归并检查 XML 的实际用例数、错误和跳过；提交仅按 §7 授权规则。
+- [x] 先落上述红验，确认旧实现失败发生在目标断言，而非环境或清库错误。（2026-11-20：wrongCodeAttemptsSurviveRejectedRegistration 红——expected 5 but was 0，即 F03 计数随注册事务回滚；修复后复绿）
+- [x] 实施 §3.1 的会话与历史分离；锁内原子消费 refresh；返回失败放在必要撤销事务提交之后。（2026-11-20：AuthSessionRepository 重写为稳定会话（含 touchExpiry 滚动/行锁读/revokeIndependent）＋新增 RefreshTokenRepository（token_hash 唯一、UPDATE...WHERE consumed_at IS NULL 原子消费）；SessionService=编排层、SessionRotationCore=核心事务 bean（锁序账号→会话→refresh；失效/复用抛 StaleSessionException 令事务回滚释放行锁，编排层以独立事务撤销会话并消费 token 后再 401——规避持锁 REQUIRES_NEW 死锁，LoginIT 曾实测 Lock wait timeout 后重构）；AuthSessionResponse/sid 语义不变。**遗留**：身份-1（策略版本递增拒绝旧 refresh）与身份-2（并发交错：两连接同 token、与改密/强制下线交错）专门用例待补，现覆盖为 LoginIT 稳定会话/复用撤销＋SessionAuthIT 3 例＋e2e_l1 真链路）
+- [x] 验证码失败计数在独立短事务内提交；成功消费仍与注册、试用发放同事务；不要对整个注册设置“不回滚”。（2026-11-20：bumpAttemptsIndependent/consumeIndependent REQUIRES_NEW；成功路径 consume 留注册事务）
+- [x] 收敛账号状态、策略撤销及限流来源校验；不能无条件信任原始转发头。（2026-11-20：clientIp 一律取 remoteAddr（F39），可信代理解析交由部署层 forward-headers-strategy；rotate 锁内核验账号 status 与 policyVersion；LoginIT XFF 伪造负例改真实键）
+- [x] 运行下列回归并检查 XML 的实际用例数、错误和跳过；提交仅按 §7 授权规则。（2026-11-20：六类 31 例＋GatewayTokenIT 4＋L1FirstHalfIT 1＋AdminPermissionIT 3 全绿（surefire XML 核对 0 失败 0 错误 0 跳过）；**全量 IT 41 类 174 例全绿**（0/0/0，含 DualProductLineIT 端点清单补 logout、ReconcileAdminIT 修复）；跨端 e2e_l1 2 passed×2——真实链路覆盖注册/登录/轮换/复用/找回/旧 refresh 失效。LedgerIT 单跑 1 例死锁为**既有**（F19/T07 主责：首触 INSERT IGNORE 间隙锁，与 2026-11-20 阶段 3 验收记录一致），全量跑通过。附带修复两项环境/产品缺陷：① test 数据源加 forceConnectionTimeZoneToSession（fe340a5 容器 UTC→本机 +8 迁移后 NOW() 与 UTC 断言错位，ReconcileAdminIT unpaired 复现）；② PriceRepository.closeOpenVersions 严格 < 改 <=（同一生效时刻发布更高版本时旧行不封口双生效，L7 复现——时区对齐后暴露的产品缺陷））
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='LoginIT,RegistrationIT,PasswordResetIT,SessionAuthIT,AuthConfigAdminIT,DeviceIT' -Dgroups=it -Dsurefire.exclude.it=

@@ -37,6 +37,7 @@ class OverlayAdminIT extends ItBase {
 
     @BeforeEach
     void clean() throws Exception {
+        jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");

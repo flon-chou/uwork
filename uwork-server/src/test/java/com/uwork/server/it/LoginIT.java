@@ -109,11 +109,12 @@ class LoginIT extends ItBase {
     @Test
     void ipIsRateLimitedAtTwentyAttemptsPerHour() throws Exception {
         registerAccount();
+        // F39：限流键=真实 remoteAddr（127.0.0.1）；伪造 X-Forwarded-For 不得改变限流键
         for (int i = 0; i < 20; i++) {
             jdbc.update(
                     "INSERT INTO system_audit_event (id, actor_type, actor_id, action, outcome,"
                             + " metadata) VALUES (?, 'account', ?, 'auth.login', 'denied',"
-                            + " JSON_OBJECT('ip', '203.0.113.9'))",
+                            + " JSON_OBJECT('ip', '127.0.0.1'))",
                     "evt" + String.format("%09d", i), "victim" + i);
         }
         mvc.perform(post("/api/v1/auth/login/email")
@@ -139,11 +140,17 @@ class LoginIT extends ItBase {
                 .andExpect(jsonPath("$.set_password_guidance").value(true));
     }
 
+    // T02（F01/F02）：稳定会话与轮换历史分离；正常刷新不换会话行；复用撤销稳定会话
     @Test
-    void refreshRotatesAndReuseRevokesWholeFamily() throws Exception {
+    void refreshKeepsStableSessionAndReuseRevokesIt() throws Exception {
         registerAccount();
         String firstRefresh = extractJsonField(
                 loginBody(EMAIL, PASSWORD), "refresh_token");
+        Integer sessionsBefore = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_auth_session", Integer.class);
+        Integer aliveBefore = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_auth_session WHERE revoked_at IS NULL",
+                Integer.class);
         MvcResult rotated =
                 mvc.perform(post("/api/v1/auth/refresh")
                                 .contentType(MediaType.APPLICATION_JSON)
@@ -153,21 +160,34 @@ class LoginIT extends ItBase {
         String secondRefresh =
                 extractJsonField(rotated.getResponse().getContentAsString(), "refresh_token");
         assertThat(secondRefresh).isNotEqualTo(firstRefresh);
-        Integer rotatedFromCount = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_auth_session WHERE rotated_from IS NOT NULL",
+        // 稳定会话：轮换不新增会话行、不撤销（在途轮仍有效）
+        Integer sessionRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_auth_session", Integer.class);
+        assertThat(sessionRows).isEqualTo(sessionsBefore);
+        Integer aliveSessions = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_auth_session WHERE revoked_at IS NULL",
                 Integer.class);
-        assertThat(rotatedFromCount).isEqualTo(1);
+        assertThat(aliveSessions).isEqualTo(aliveBefore);
+        // 轮换历史：本次登录会话新增一行成链，旧行已消费
+        Integer consumedOld = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_auth_refresh_token WHERE consumed_at IS NOT NULL",
+                Integer.class);
+        assertThat(consumedOld).isEqualTo(1);
+        Integer chained = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_auth_refresh_token child"
+                        + " JOIN business_auth_refresh_token parent"
+                        + " ON child.parent_id = parent.id WHERE parent.consumed_at IS NOT NULL",
+                Integer.class);
+        assertThat(chained).isEqualTo(1);
+        // 复用已消费旧 refresh → 401，稳定会话撤销已持久化（不随异常回滚）
         mvc.perform(post("/api/v1/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"refresh_token\":\"" + firstRefresh + "\"}"))
                 .andExpect(status().isUnauthorized());
-        Integer aliveInFamily =
-                jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM business_auth_session WHERE family_id ="
-                                + " (SELECT family_id FROM business_auth_session"
-                                + " WHERE rotated_from IS NOT NULL) AND revoked_at IS NULL",
-                        Integer.class);
-        assertThat(aliveInFamily).isZero();
+        Integer revokedSessions = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_auth_session WHERE revoked_at IS NOT NULL",
+                Integer.class);
+        assertThat(revokedSessions).isEqualTo(1);
     }
 
     private void registerAccount() throws Exception {

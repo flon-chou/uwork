@@ -38,6 +38,7 @@ class AuditIT extends ItBase {
     void resetState() {
         jdbc.update("DELETE FROM system_auth_config");
         jdbc.update("DELETE FROM system_audit_event");
+        jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");

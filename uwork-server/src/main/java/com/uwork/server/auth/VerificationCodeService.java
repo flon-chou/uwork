@@ -88,7 +88,7 @@ public class VerificationCodeService {
                                                 HttpStatus.BAD_REQUEST,
                                                 "验证码错误或已过期"));
         if (ticket.attemptCount() >= MAX_ATTEMPTS) {
-            tickets.consume(ticket.id());
+            tickets.consumeIndependent(ticket.id());
             throw new ApiException(
                     ApiError.VERIFICATION_CODE_INVALID, HttpStatus.BAD_REQUEST,
                     "验证码错误或已过期");
@@ -99,9 +99,10 @@ public class VerificationCodeService {
         boolean codeMatches = DigestUtil.sha256Hex(code).equals(ticket.tokenHash());
         boolean notExpired = codeExpiresAt.isAfter(clock.now());
         if (!codeMatches) {
-            int attempts = tickets.bumpAttempts(ticket.id());
+            // F03：失败计数独立短事务提交，不随注册事务回滚（软件设计 §7.3.1 T02 登记）
+            int attempts = tickets.bumpAttemptsIndependent(ticket.id());
             if (attempts >= MAX_ATTEMPTS) {
-                tickets.consume(ticket.id());
+                tickets.consumeIndependent(ticket.id());
             }
             throw new ApiException(
                     ApiError.VERIFICATION_CODE_INVALID, HttpStatus.BAD_REQUEST, "验证码错误或已过期");

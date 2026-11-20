@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /** business_registration_ticket 读写（DDL 真源=软件设计 §2.7.1；验证码与重置链接共用）。 */
 @Repository
@@ -128,5 +130,20 @@ public class RegistrationTicketRepository {
                         Integer.class,
                         id);
         return count == null ? 0 : count;
+    }
+
+    /**
+     * 失败计数独立短事务提交（T02；F03）：注册主事务被拒回滚时，验证码错误次数不随回滚丢失。
+     * 成功消费（consume）仍留在注册事务内，与建号、试用发放同事务（软件设计 §7.3.1）。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public int bumpAttemptsIndependent(String id) {
+        return bumpAttempts(id);
+    }
+
+    /** 达到阈值后的封禁消费同属失败路径，独立提交（不随注册回滚复活票据）。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void consumeIndependent(String id) {
+        consume(id);
     }
 }

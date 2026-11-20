@@ -47,6 +47,7 @@ class DualProductLineIT extends ItBase {
             "POST /api/v1/auth/password/set",
             "POST /api/v1/auth/password/change",
             "POST /api/v1/auth/refresh",
+            "POST /api/v1/auth/logout",  // §7.8 T01 登记（2026-11-20 底座整改）
             "GET /api/v1/public/auth-config",
             // 设备（§7.14）
             "POST /api/v1/devices",

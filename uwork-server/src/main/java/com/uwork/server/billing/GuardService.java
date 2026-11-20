@@ -49,6 +49,7 @@ public class GuardService {
     /** 每次模型/重试准入（§5.5.2-2 前半）；不通过抛对应拒绝码（已标停止）。 */
     public GuardVerdict admitCall(String replyId, String requestId) {
         BatchRow batch = requireUsableRound(replyId);
+        subjects.ensure(batch.ownerType(), batch.ownerId()); // 首触初始化在业务锁事务外（T07 F19）
         GuardVerdict verdict = tx.execute(status -> verdictInTx(batch));
         if (verdict.should_stop()) {
             throw exhaustionOf(verdict.stop_reason());
@@ -68,6 +69,7 @@ public class GuardService {
                 observedCredits,
                 replyId,
                 requestId);
+        subjects.ensure(batch.ownerType(), batch.ownerId()); // 首触初始化在业务锁事务外（T07 F19）
         return tx.execute(status -> verdictInTx(batch));
     }
 
@@ -133,8 +135,9 @@ public class GuardService {
             BigDecimal inflightMember =
                     inflightObserved("organization", batch.ownerId(), batch.accountId(), currentPeriod);
             effectiveQuota = remaining.subtract(inflightMember).max(BigDecimal.ZERO);
-            // 未覆盖一次最低费（§5.5.2-4）：该轮尚无已计费用量时，额度须能覆盖一次最低费
-            boolean roundHasUsage = batch.settledCredits().signum() > 0;
+            // 未覆盖一次最低费（§5.5.2-4；T07 账务-5）：该轮尚无已确认应计时才要求额度覆盖
+            // 一次最低费——全部由平台承担也可能已有应计（不能以实扣是否大于 0 判断）
+            boolean roundHasUsage = batch.accruedCredits().signum() > 0;
             BigDecimal minCharge = roundHasUsage ? BigDecimal.ZERO : minChargeOf(batch);
             if (effectiveQuota.signum() <= 0 || effectiveQuota.compareTo(minCharge) < 0) {
                 return stopVerdict(batch, "quota_exhausted", effectiveBalance, effectiveQuota);

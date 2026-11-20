@@ -211,6 +211,105 @@ class ConcurrencyIT extends ItBase {
         assertThat(deadlocks).isEmpty();
     }
 
+    /** T07 账务-2（F20）：RR 锁前定位读不得污染累计——并发两笔结算，第二笔须看到首笔已确认
+     * raw（锁内重读），增量为 0 不重复收最低费。 */
+    @Test
+    void 并发结算第二笔看到首笔已确认累计不重复收最低费() throws Exception {
+        jdbc.update("DELETE FROM business_model_price");
+        GatewayProvision.seedPrice(jdbc, 0.1); // 最低费 0.1（与种子快照一致；红：第二笔重复收 0.1）
+        GatewayProvision.seedLot(jdbc, "lot00000dl02", "account", accountId, "1000", true);
+        seedBatch("reply-dl-2");
+        seedCallRecord("cdl0000dl02", "reply-dl-2", "req-dl-a", 1L, 1L);
+        seedCallRecord("cdl0000dl03", "reply-dl-2", "req-dl-b", 1L, 1L);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<String> deadlocks = new CopyOnWriteArrayList<>();
+        try (Connection blocker = DriverManager.getConnection(
+                "jdbc:mysql://127.0.0.1:3306/uwork_cloud_it?connectionTimeZone=UTC", "uwork", "uwork")) {
+            blocker.setAutoCommit(false);
+            try (PreparedStatement lock = blocker.prepareStatement(
+                    "SELECT reply_id FROM business_settle_batch WHERE reply_id = 'reply-dl-2' FOR UPDATE")) {
+                lock.executeQuery();
+            }
+            Future<?> a = pool.submit(
+                    () -> swallowDeadlock(deadlocks, () -> accounting.settleCall("req-dl-a", 0)));
+            Future<?> b = pool.submit(
+                    () -> swallowDeadlock(deadlocks, () -> accounting.settleCall("req-dl-b", 0)));
+            // 两笔各自完成定位读（RR 快照建立）并阻塞于批次行锁后放行
+            awaitLockWait(blocker, 2, a, b);
+            blocker.commit();
+            a.get(60, TimeUnit.SECONDS);
+            b.get(60, TimeUnit.SECONDS);
+        }
+        pool.shutdownNow();
+        assertThat(deadlocks).isEmpty();
+        BigDecimal settled = jdbc.queryForObject(
+                "SELECT settled_credits FROM business_settle_batch WHERE reply_id = 'reply-dl-2'",
+                BigDecimal.class);
+        assertThat(settled.compareTo(new BigDecimal("0.1"))).isZero(); // 最低费只收一次
+    }
+
+    /** T07 账务-3（F21）：「能否新准入」与「能否给已发调用结算」分开——frozen 主体不阻断
+     * 已发送调用的结算（实扣封顶、尾差平台承担），新准入拒绝由守卫负责。 */
+    @Test
+    void frozen主体不阻断已发调用结算() {
+        GatewayProvision.seedLot(jdbc, "lot00000dl03", "account", accountId, "50", true);
+        seedBatch("reply-dl-3");
+        seedCallRecord("cdl0000dl04", "reply-dl-3", "req-dl-f", 1000L, 1000L);
+        jdbc.update(
+                "UPDATE business_billing_subject SET status = 'frozen'"
+                        + " WHERE owner_type = 'account' AND owner_id = ?",
+                accountId);
+        var result = accounting.settleCall("req-dl-f", 0);
+        assertThat(result.alreadyAccounted()).isFalse();
+        // raw = 1000/1000×1.7 + 1000/1000×5.1 = 6.8，主体 frozen 仍正常记账
+        assertThat(result.userCharge().compareTo(new BigDecimal("6.8"))).isZero();
+        BigDecimal settled = jdbc.queryForObject(
+                "SELECT settled_credits FROM business_settle_batch WHERE reply_id = 'reply-dl-3'",
+                BigDecimal.class);
+        assertThat(settled.compareTo(new BigDecimal("6.8"))).isZero();
+    }
+
+    /** T07 账务-5：最低费参与集仅含最终确认可收费调用（失败重试/unknown/未调用不提高轮最低费）。 */
+    @Test
+    void 最低费参与集仅含最终确认可收费调用() {
+        jdbc.update("DELETE FROM business_model_price");
+        GatewayProvision.seedPrice(jdbc, 1); // model-a 最低费 1
+        // model-b 最低费 10（不在任何已确认参与集内时不得提高轮最低费）
+        jdbc.update(
+                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
+                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
+                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
+                        + " effective_from) VALUES ('prc00000dl04', 'model-b', 'deepseek', 0, 1,"
+                        + " 0.21, 0.84, 0, 0, 10, '2026-01-01 00:00:00')");
+        GatewayProvision.seedLot(jdbc, "lot00000dl04", "account", accountId, "1000", true);
+        seedBatch("reply-dl-5");
+        seedCallRecord("cdl0000dl05", "reply-dl-5", "req-dl-5a", 1000L, 1000L); // model-a raw 6.8
+        // B 的三种未确认形态：自动重试失败（is_billable=0）、unknown、只获准未调用（无记录）
+        jdbc.update(
+                "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
+                        + " auth_session_id, owner_type, owner_id, channel_id, model_id,"
+                        + " upstream_model_id, request_id, request_digest, retry_seq, status,"
+                        + " usage_precision, input_tokens, output_tokens, pricing_snapshot, is_billable)"
+                        + " VALUES ('cdl0000dl06', 'reply-dl-5', ?, 'dev00000c01', 'ses00000c01',"
+                        + " 'account', ?, 'chn00000c01', 'model-b', 'model-b', 'req-dl-5f', 'dgf', 0,"
+                        + " 'failed', 'measured', 100000, 100000, '{}', 0)",
+                accountId,
+                accountId);
+        jdbc.update(
+                "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
+                        + " auth_session_id, owner_type, owner_id, channel_id, model_id,"
+                        + " upstream_model_id, request_id, request_digest, retry_seq, status,"
+                        + " usage_precision, pricing_snapshot, is_billable)"
+                        + " VALUES ('cdl0000dl07', 'reply-dl-5', ?, 'dev00000c01', 'ses00000c01',"
+                        + " 'account', ?, 'chn00000c01', 'model-b', 'model-b', 'req-dl-5u', 'dgu', 0,"
+                        + " 'ended', 'unknown', '{}', 1)",
+                accountId,
+                accountId);
+        var result = accounting.settleCall("req-dl-5a", 0);
+        // 轮最低费只由已确认可收费的 model-a（min 1）参与：due = ceil4(max(6.8, 1)) = 6.8
+        assertThat(result.increment().compareTo(new BigDecimal("6.8"))).isZero();
+    }
+
     private interface QuietAction {
         void run();
     }
@@ -253,6 +352,12 @@ class ConcurrencyIT extends ItBase {
     }
 
     private void seedMeasuredCall(String id, String replyId, String requestId, Long input, Long output) {
+        seedBatch(replyId);
+        seedCallRecord(id, replyId, requestId, input, output);
+    }
+
+    /** open 批次种子（账务用例基座；快照与 seedCallRecord 的模型子集一致）。 */
+    private void seedBatch(String replyId) {
         jdbc.update(
                 "INSERT INTO business_settle_batch (reply_id, account_id, device_id, auth_session_id,"
                         + " space_id, owner_type, owner_id, rate_version, rules_version,"
@@ -267,6 +372,10 @@ class ConcurrencyIT extends ItBase {
                 replyId,
                 accountId,
                 accountId);
+    }
+
+    /** measured 调用记录种子（不含批次——同轮多调用用 seedBatch 一次）。 */
+    private void seedCallRecord(String id, String replyId, String requestId, Long input, Long output) {
         jdbc.update(
                 "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
                         + " auth_session_id, owner_type, owner_id, channel_id, model_id,"

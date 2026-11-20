@@ -56,6 +56,7 @@ public class AdmissionService {
     private final GuardService guard;
     private final PriceRepository prices;
     private final com.uwork.server.billing.RulesResolver rules;
+    private final com.uwork.server.billing.BillingSubjectRepository subjects;
     private final JdbcTemplate jdbc;
     private final ClockHolder clock;
     private final org.springframework.transaction.support.TransactionTemplate tx;
@@ -70,6 +71,7 @@ public class AdmissionService {
             GuardService guard,
             PriceRepository prices,
             com.uwork.server.billing.RulesResolver rules,
+            com.uwork.server.billing.BillingSubjectRepository subjects,
             JdbcTemplate jdbc,
             ClockHolder clock,
             org.springframework.transaction.support.TransactionTemplate tx,
@@ -82,6 +84,7 @@ public class AdmissionService {
         this.guard = guard;
         this.prices = prices;
         this.rules = rules;
+        this.subjects = subjects;
         this.jdbc = jdbc;
         this.clock = clock;
         this.tx = tx;
@@ -172,7 +175,8 @@ public class AdmissionService {
         }
 
         // 5+6. 统一守卫与 admitted 落库同一主体事务（F17：资格/额度检查与写入原子；
-        // 网络等待全在事务外）。耗尽裁决随事务提交标停，拒绝码在事务提交后抛出。
+        // 网络等待全在事务外）。首触初始化在事务外（T07 F19）。
+        subjects.ensure(batch.ownerType(), batch.ownerId());
         record AdmitOutcome(com.uwork.server.billing.dto.GuardVerdict stopped, Admission admission) {}
         AdmitOutcome outcome = tx.execute(status -> {
             com.uwork.server.billing.dto.GuardVerdict verdict = guard.verdictInTx(batch);

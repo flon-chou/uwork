@@ -107,6 +107,7 @@ public class RoundService {
                         HttpStatus.CONFLICT,
                         "模型无生效价格：" + modelId));
 
+        subjects.ensure(subject.ownerType(), subject.ownerId()); // 首触初始化在业务锁事务外（T07 F19）
         return tx.execute(status -> {
             // 主体锁下幂等登记（§5.5.2-1）
             var subjectRow = subjects.lock(subject.ownerType(), subject.ownerId());
@@ -306,6 +307,7 @@ public class RoundService {
         if (row.expiresAt().isBefore(clock.now())) {
             return checkpointOf(row, true, "expired", null);
         }
+        subjects.ensure(row.ownerType(), row.ownerId()); // 首触初始化在业务锁事务外（T07 F19）
         GuardVerdict verdict = tx.execute(status -> guard.verdictInTx(row));
         return checkpointOf(row, verdict.should_stop(), verdict.stop_reason(), verdict);
     }

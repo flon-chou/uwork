@@ -16,18 +16,22 @@ public class BillingSubjectRepository {
         this.jdbc = jdbc;
     }
 
-    /** 确保主体行存在（幂等）并 FOR UPDATE 锁定（§5.5.3 统一锁序第一步）。 */
+    /**
+     * 首触幂等初始化（T07 F19；§5.5.3）：在进入业务锁事务「之前」调用——纯 INSERT IGNORE
+     * 并发同键安全（唯一键兜底、无缺失行 gap 锁竞争），不与 FOR UPDATE 同事务。
+     */
+    public void ensure(String ownerType, String ownerId) {
+        jdbc.update(
+                "INSERT IGNORE INTO business_billing_subject (owner_type, owner_id) VALUES (?, ?)",
+                ownerType,
+                ownerId);
+    }
+
+    /** 主体行锁（锁序第一步；行须已由 ensure 初始化）。 */
     public SubjectRow lock(String ownerType, String ownerId) {
-        // 先锁读（行存在时无插入意向锁参与，避免并发 INSERT IGNORE＋FOR UPDATE 死锁）；缺行才补插
-        var existing = find(ownerType, ownerId, true);
-        if (existing.isEmpty()) {
-            jdbc.update(
-                    "INSERT IGNORE INTO business_billing_subject (owner_type, owner_id) VALUES (?, ?)",
-                    ownerType,
-                    ownerId);
-            existing = find(ownerType, ownerId, true);
-        }
-        return existing.orElseThrow(() -> new IllegalStateException("计费主体行创建失败"));
+        return find(ownerType, ownerId, true)
+                .orElseThrow(() -> new IllegalStateException(
+                        "计费主体行缺失（ensure 未先行）：" + ownerType + "/" + ownerId));
     }
 
     private Optional<SubjectRow> find(String ownerType, String ownerId, boolean forUpdate) {

@@ -57,18 +57,17 @@ public class LedgerService {
     }
 
     public ConsumeResult consume(ConsumeOrder order) {
+        // 首触初始化在业务锁事务外（T07 F19：不在缺失行锁竞争中补插）
+        subjects.ensure(order.ownerType(), order.ownerId());
         AtomicReference<ConsumeResult> out = new AtomicReference<>();
         tx.executeWithoutResult(status -> out.set(doConsume(order)));
         return out.get();
     }
 
     private ConsumeResult doConsume(ConsumeOrder order) {
-        // 锁序第一步：主体行锁＋active 校验（§5.5.2-2）
-        var subject = subjects.lock(order.ownerType(), order.ownerId());
-        if (!"active".equals(subject.status())) {
-            throw new ApiException(
-                    ApiError.BILLING_SUBJECT_SUSPENDED, HttpStatus.FORBIDDEN, "计费主体消费准入已暂停");
-        }
+        // 锁序第一步：主体行锁（T07 F21：结算不复用 active 拒绝条件——frozen 只阻断新准入，
+        // 已发送调用照常记账，实扣封顶、尾差平台承担）
+        subjects.lock(order.ownerType(), order.ownerId());
         // 锁序第二步：成员额度行锁（组织主体）
         BigDecimal quotaRemaining = null;
         MemberQuotaRepository.QuotaRow quota = null;

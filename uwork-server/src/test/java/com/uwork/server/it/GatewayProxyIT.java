@@ -52,6 +52,7 @@ class GatewayProxyIT extends ItBase {
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_settle_batch");
         jdbc.update("DELETE FROM business_gateway_call_record");
+        jdbc.update("DELETE FROM business_usage_record");
         jdbc.update("DELETE FROM business_gateway_token");
         jdbc.update("DELETE FROM business_device");
         ItDatabase.clearLedgerEntries(jdbc);

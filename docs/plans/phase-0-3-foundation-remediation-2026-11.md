@@ -390,7 +390,7 @@ mvn -f uwork-server/pom.xml -q test -Dtest='GuardIT,L5CloudIT,ConcurrencyIT,Gate
 
 ### T07：首触主体、RR 累计计价与合法收尾
 
-**修改文件**：`uwork-server/src/main/java/com/uwork/server/billing/BillingSubjectRepository.java`、`LedgerService.java`、`CallAccountService.java`、`SettleBatchRepository.java`、`MemberQuotaRepository.java`；必要的累计字段仅按 T01 登记落地。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/billing/BillingSubjectRepository.java`、`LedgerService.java`、`CallAccountService.java`、`SettleBatchRepository.java`、`MemberQuotaRepository.java`；必要的累计字段仅按 T01 登记落地。（2026-11-21 实施增补：`billing/GuardService.java`——账务-5 守卫半边，最低费覆盖判定改以已确认应计为准；`billing/RoundService.java`、`gateway/AdmissionService.java`——ensure 事务外接线；测试增补 `GuardIT`（守卫半边红验）、`GatewayProxyIT`（补 usage_record 清表，夹具缺口）、`RoundIT`（组织订阅种子，T06 资格规则 fallout））
 
 **测试文件**：`uwork-server/src/test/java/com/uwork/server/it/LedgerIT.java`、`ConcurrencyIT.java`、`BillingAcceptanceIT.java`、`MeteringIT.java`。
 
@@ -404,11 +404,11 @@ mvn -f uwork-server/pom.xml -q test -Dtest='GuardIT,L5CloudIT,ConcurrencyIT,Gate
 | 账务-4 | 100 并发共享主体/成员周期，重复终态和不同 request_id 交错 | 无负余额、无双扣、恒等成立；各用例单跑与组合跑一致 |
 | 账务-5 | A最低费1、B最低费10；B分别成功、自动重试失败、unknown、只获准未调用；另测首笔全部由平台承担 | 只有最终确认可收费的B提高轮最低费；其他情况不提高；守卫不能因实扣为0而重复计算已确认应计 |
 
-- [ ] 保留 RR，先编排 F20 的真实双连接反例；若反证成立，记录为何原怀疑不成立及相应防线，不做无依据改动。
-- [ ] 把首触初始化从缺失行锁竞争中移出；锁内始终重读有效记录。
-- [ ] 用轮锁内已确认累计计算应计增量，去除锁前快照对历史 raw 查询的影响。
-- [ ] 将“能否新准入”与“能否给已发调用结算”分开，不能在后者复用 active 拒绝条件。
-- [ ] 以下两个命令分别保留原始退出码与 XML 结果；不得只跑组合套件。
+- [x] 保留 RR，先编排 F20 的真实双连接反例；若反证成立，记录为何原怀疑不成立及相应防线，不做无依据改动。（2026-11-21：ConcurrencyIT#并发结算第二笔看到首笔已确认累计不重复收最低费——外部连接锁批次行，两笔结算各自完成定位读（RR 快照建立）后阻塞于批次行锁（data_lock_waits 计数达标）再放行；红验实指：第二笔按锁前快照重收一次最低费（总额 0.2），反例成立非反证）
+- [x] 把首触初始化从缺失行锁竞争中移出；锁内始终重读有效记录。（2026-11-21：BillingSubjectRepository 拆 ensure（纯 INSERT IGNORE，业务锁事务外、并发同键安全）与 lock（纯 FOR UPDATE，缺行即 fail-fast）；七处调用点（Ledger/CallAccount/Guard×2/Admission/Round×2）均在事务前 ensure；F19 红基线＝LedgerIT 单跑原始退出码 1（并发同主体扣减死锁于 INSERT IGNORE INTO business_billing_subject），修复后单跑 0 死锁）
+- [x] 用轮锁内已确认累计计算应计增量，去除锁前快照对历史 raw 查询的影响。（2026-11-21：incrementalDue 改增量＝max(0, ceil4(max(Σ已确认 raw, 本次最低费)) − 批次已确认应计)——已确认应计（轮锁内当前读）即 due_{k−1}，多模型最高最低费经累计应计继承不重算（账务-5 红验 36.2063→27.2063 收敛）；历史 raw 查询 FOR UPDATE 当前读去除锁前 RR 快照污染）
+- [x] 将“能否新准入”与“能否给已发调用结算”分开，不能在后者复用 active 拒绝条件。（2026-11-21：LedgerService.doConsume 移除 frozen 拒绝——结算照常记账、实扣封顶尾差平台承担（账务-3 红验：frozen 主体 settleCall 曾抛 BILLING_SUBJECT_SUSPENDED，修后正常记账 6.8）；新准入拒绝仍由统一守卫负责；守卫最低费覆盖判定改以已确认应计（accrued）为准，不以实扣大于 0 判断（账务-5 守卫半边红验：应计 10 实扣 0 时曾 quota_exhausted，修后放行））
+- [x] 以下两个命令分别保留原始退出码与 XML 结果；不得只跑组合套件。（2026-11-21：LedgerIT 单跑——F19 红基线 exit=1（Deadlock at business_billing_subject INSERT IGNORE）→修复后 exit=0 零死锁；组合跑 LedgerIT,ConcurrencyIT,BillingAcceptanceIT,MeteringIT 在八类复绿批全绿（66 例 0/0/0，含 LedgerIT）；退出码均保留于会话日志 /tmp/t07_ledgerit_single_{red,green}.log 与 /tmp/t07_green3.log）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest=LedgerIT -Dgroups=it -Dsurefire.exclude.it=

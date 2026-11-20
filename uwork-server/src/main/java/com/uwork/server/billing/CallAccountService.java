@@ -64,6 +64,13 @@ public class CallAccountService {
     }
 
     public SettleResult settleCall(String requestId, int retrySeq) {
+        // 定位不可变关联的读取放在业务事务外（§3.4）；首触初始化亦在事务外（T07 F19）
+        Map<String, Object> located = jdbc.queryForMap(
+                "SELECT reply_id, owner_type, owner_id FROM business_gateway_call_record"
+                        + " WHERE request_id = ? AND retry_seq = ?",
+                requestId,
+                retrySeq);
+        subjects.ensure((String) located.get("owner_type"), (String) located.get("owner_id"));
         return tx.execute(status -> doSettle(requestId, retrySeq));
     }
 
@@ -110,7 +117,7 @@ public class CallAccountService {
         boolean unknown = false;
         if (billable && "measured".equals(precision)) {
             raw = rawCreditsOf(record, row);
-            increment = incrementalDue(row, requestId, retrySeq, raw, record);
+            increment = incrementalDue(row, raw, record);
             // F18：成员额度按调用记录的准入月份扣减（不沿用轮次月份；跨月旧轮新调用结算进当期）
             String callPeriod = (String) record.get("quota_period");
             userCharge = ledger
@@ -204,25 +211,27 @@ public class CallAccountService {
         return PricingCalculator.rawCredits(usage, effective, List.of(), cacheInPrompt);
     }
 
-    /** §5.4.2 累计差额：due_k＝ceil4(max(Σ已确认 raw, 轮最低费))；增量＝due_k−due_{k−1}。 */
+    /**
+     * §5.4.2 累计差额（T07 账务-2/账务-5）：due_k＝ceil4(max(Σ已确认 raw, 轮最低费))，
+     * 增量＝max(0, due_k − 已确认应计)。已确认应计（批次 accrued，轮锁内当前读）即 due_{k−1}
+     * ——多模型最高最低费经累计应计继承，不按当前调用自身最低费重算；
+     * 历史 raw 查询 FOR UPDATE 当前读，去除锁前 RR 快照对已确认累计的污染（F20）。
+     */
     private BigDecimal incrementalDue(
-            SettleBatchRepository.BatchRow row, String requestId, int retrySeq, BigDecimal raw,
-            Map<String, Object> record) {
+            SettleBatchRepository.BatchRow row, BigDecimal raw, Map<String, Object> record) {
         BigDecimal previous = BigDecimal.ZERO;
         List<BigDecimal> priorRaws = jdbc.queryForList(
                 "SELECT raw_credits FROM business_usage_record WHERE reply_id = ? AND is_billable = 1"
-                        + " AND `precision` = 'measured' AND raw_credits IS NOT NULL",
+                        + " AND `precision` = 'measured' AND raw_credits IS NOT NULL FOR UPDATE",
                 BigDecimal.class,
                 row.replyId());
         for (BigDecimal prior : priorRaws) {
             previous = previous.add(prior);
         }
         BigDecimal minCharge = frozenMinCharge(record, row);
-        BigDecimal dueBefore = priorRaws.isEmpty()
-                ? BigDecimal.ZERO
-                : com.uwork.server.pricing.CreditMath.ceil4(previous.max(minCharge));
         BigDecimal dueAfter = com.uwork.server.pricing.CreditMath.ceil4(previous.add(raw).max(minCharge));
-        return dueAfter.subtract(dueBefore);
+        BigDecimal increment = dueAfter.subtract(row.accruedCredits()).max(BigDecimal.ZERO);
+        return increment;
     }
 
     /** 流断恢复扫描（§5.5.2-7：按 upstream_request_id 留查；漏报终态标 unknown 不扣用户）。 */

@@ -367,6 +367,20 @@ class GuardIT extends ItBase {
                 .contains("GATEWAY_PARAM_REJECTED");
     }
 
+    /** T07 账务-5 守卫半边：全部由平台承担也可能已有应计——不能以实扣是否大于 0 判断
+     * 最低费是否已覆盖（守卫不得对已确认应计重复要求最低费）。 */
+    @Test
+    void 守卫不因实扣为零重复要求最低费() throws Exception {
+        seedOrganizationRoundWithQuota("0.05", "0"); // 成员余量 0.05 < 最低费 0.1
+        seedLot("organization", "org000000001", "500");
+        // 轮内已确认应计 10（实扣 0：全部平台承担——恒等式 accrued = settled + platform_covered）
+        jdbc.update(
+                "UPDATE business_settle_batch SET accrued_credits = 10, platform_covered_credits = 10"
+                        + " WHERE reply_id = 'reply-org'");
+        GuardVerdict verdict = guard.admitCall("reply-org", "req-org-9");
+        assertThat(verdict.should_stop()).isFalse();
+    }
+
     private void registerDeviceAndPrecheck(String replyId) throws Exception {
         registerDevice(accessToken, "guard-dev");
         precheck(replyId, "spc000000002");

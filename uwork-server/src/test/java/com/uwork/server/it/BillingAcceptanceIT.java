@@ -59,6 +59,9 @@ class BillingAcceptanceIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_organization_policy");
+        jdbc.update("DELETE FROM business_plan_version_limit");
+        jdbc.update("DELETE FROM business_subscription");
+        jdbc.update("DELETE FROM business_plan_version");
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -218,6 +221,44 @@ class BillingAcceptanceIT extends ItBase {
                 .isEqualTo(inBand ? 0.85 : 1.7);
     }
 
+    /** T07 账务-5：多模型轮最低费取已确认参与集的最高最低费，且以轮内已确认应计为基线——
+     * B(min 10) 先结算后 A(min 1, raw 27.2) 结算：总应计 27.2（红：按 A 自身最低费重算 → 36.2）。 */
+    @Test
+    void 账务5_多模型最低费按已确认应计累计不重复收取() throws Exception {
+        jdbc.update("UPDATE business_model_price SET min_charge_credits = 1 WHERE model_id = 'model-a'");
+        jdbc.update(
+                "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
+                        + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
+                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
+                        + " effective_from) VALUES ('prc00000ac05', 'model-b', 'deepseek', 0, 1,"
+                        + " 0.21, 0.84, 0, 0, 10, '2026-01-01 00:00:00')");
+        jdbc.update(
+                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
+                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
+                        + " effective_from) VALUES ('ppr00000ac05', 'deepseek', 'model-b', 'USD',"
+                        + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
+                        + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
+        String channelId = jdbc.queryForObject("SELECT id FROM business_model_channel", String.class);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .patch("/api/v1/admin/channels/" + channelId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"model_catalog\":[{\"model_id\":\"model-a\","
+                                + "\"upstream_model_id\":\"model-a-upstream\"},{\"model_id\":\"model-b\","
+                                + "\"upstream_model_id\":\"model-b-upstream\"}]}"))
+                .andExpect(status().isOk());
+        GatewayProvision.seedLot(jdbc, "lot0000ac05a", "account", accountId, "1000", true);
+        // 先 B：raw 0.0063 → 轮最低费 10
+        upstream.setJsonBody(usageBody(10, 5, 0, 0));
+        precheckModel("reply-ac-6", "spc000000036", "model-b");
+        callModel("reply-ac-6", "req-ac-b1", "model-b");
+        assertThat(settledOf("reply-ac-6").compareTo(new BigDecimal("10"))).isZero();
+        // 后 A：raw 27.2 → Σraw 27.2063 → 总应计 ceil4 = 27.2063（增量 17.2063，最低费不按 A 自身 1 重算）
+        upstream.setJsonBody(usageBody(10000, 2000, 0, 0));
+        callModel("reply-ac-6", "req-ac-a1", "model-a");
+        assertThat(settledOf("reply-ac-6").compareTo(new BigDecimal("27.2063"))).isZero();
+    }
+
     private void precheckModel(String replyId, String spaceId, String model) throws Exception {
         mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + accessToken)
@@ -294,6 +335,15 @@ class BillingAcceptanceIT extends ItBase {
                         + " 'active', 1, NOW(6))",
                 orgId,
                 accountId);
+        // T06 组织资格规则：预检须有有效订阅（缺订阅即 ORG_ENTITLEMENT_NOT_READY）
+        jdbc.update(
+                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
+                        + " billing_cycle, credits_included, seat_count, status) VALUES"
+                        + " ('plv0000ac041', 'pl0000ac041', 1, 0, 'CNY', 'monthly', 0, 2, 'published')");
+        jdbc.update(
+                "INSERT INTO business_subscription (id, owner_type, owner_id, plan_version_id, status)"
+                        + " VALUES ('sub0000ac041', 'organization', ?, 'plv0000ac041', 'active')",
+                orgId);
         String period = DateTimeFormatter.ofPattern("yyyy-MM").format(Instant.now().atZone(ZoneOffset.UTC));
         // 成员额度充足（额度耗尽阻断判据在用例内运行时置尽——quota 唯一键按组织+成员+月）
         jdbc.update(

@@ -120,6 +120,29 @@ class ExpertApiIT extends ItBase {
                 "team_config", "persona");
     }
 
+    // T04 隐私-3（F11）：团队定义含成员摘要与委派规则正文——匿名 schema 只有摘要，
+    // 完整正文仅在鉴权 detail（no-store）
+    @Test
+    void anonymousSchemaCarriesTeamSummaryOnly() throws Exception {
+        MvcResult schema = mvc.perform(get("/api/v1/experts/" + expertId + "/schema"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String body = schema.getResponse().getContentAsString();
+        assertThat(body).doesNotContain("TEAM-DELEGATE-MARKER");
+        var team = JSON.readTree(body).path("team_config");
+        // 摘要保留：成员名与角色
+        assertThat(team.path("members").get(0).path("account").asString()).isEqualTo("member-1");
+        assertThat(team.path("members").get(0).path("role").asString()).isEqualTo("editor");
+        // detail 持正文＋no-store
+        MvcResult detail = mvc.perform(get("/api/v1/experts/" + expertId + "/detail")
+                        .header("Authorization", ItAccounts.bearer(userToken)))
+                .andExpect(status().isOk())
+                .andReturn();
+        String detailBody = detail.getResponse().getContentAsString();
+        assertThat(detailBody).contains("TEAM-DELEGATE-MARKER");
+        assertThat(detail.getResponse().getHeader("Cache-Control")).contains("no-store");
+    }
+
     @Test
     void bindingsAreDeduplicated() throws Exception {
         mvc.perform(get("/api/v1/experts/" + expertId + "/bindings"))
@@ -189,7 +212,9 @@ class ExpertApiIT extends ItBase {
                                 + "\"bindings\":[{\"capability_id\":\"cap1\",\"kind\":\"skill\","
                                 + "\"version_range\":\">=1.0.0\"},{\"capability_id\":\"cap1\","
                                 + "\"kind\":\"skill\"}],\"permissions\":[\"fs.read\"],"
-                                + "\"authorization_requirements\":[],\"team_config\":null}"))
+                                + "\"authorization_requirements\":[],\"team_config\":{"
+                                + "\"members\":[{\"account\":\"member-1\",\"role\":\"editor\"}],"
+                                + "\"delegate_rules\":\"TEAM-DELEGATE-MARKER 完整委派规则正文，仅鉴权 detail 下发\"}}"))
                 .andExpect(status().isOk())
                 .andReturn();
         String id = JSON.readTree(created.getResponse().getContentAsString())

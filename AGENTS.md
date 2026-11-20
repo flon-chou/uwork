@@ -1,58 +1,61 @@
 # AGENTS.md
 
-UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的桌面 Agent 平台。四个子项目协作：kernel（本地内核）↔ client（桌面客户端）↔ cloud（云端控制面）↔ admin（平台运营后台）。部署形态为同栈双部署：公网 SaaS 与政务网各一套，非版本分叉。
+UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的桌面 Agent 平台。三个顶层项目协作：uwork-client（桌面客户端，含本地内核）↔ uwork-server（云端后台服务）↔ uwork-console（企业管理与平台运营共用的前端包）。部署形态为同栈双部署：公网 SaaS 与政务网各一套，非版本分叉。
 
 ## 仓库布局
 
 | 目录 | 技术栈 | 职责 |
 |---|---|---|
-| client/frontend/ | TypeScript · Electron · electron-vite | 客户端前端（src/main、src/preload、src/renderer 三层） |
-| client/backend/ | Python 3.12 · uv · AgentScope 2.0.12（钉版） | 客户端后端·本地内核：会话、能力装配、记忆、计费预检 |
-| server/ | Java 25 · Spring Boot · Maven | 云端后台服务：账号、组织、制品市场、计费、模型网关（平台域与企业域） |
-| console/ | 待定（阶段 3 落地） | 平台和企业端管理控制台（web），当前仅目录登记 |
+| uwork-client/frontend/ | TypeScript · Electron · electron-vite | 客户端前端（src/main、src/preload、src/renderer 三层） |
+| uwork-client/backend/ | Python 3.12 · uv · AgentScope 2.0.12（钉版） | 客户端后端·本地内核：会话、能力装配、记忆、计费预检 |
+| uwork-server/ | Java 25 · Spring Boot · Maven | 云端后台服务：账号、组织、制品市场、计费、模型网关（平台域与企业域） |
+| uwork-console/ | TypeScript · React · Vite · Ant Design | 企业管理与平台运营共用的前端包，业务与权限边界独立 |
 | docs/ | Markdown | 需求、设计、计划、报告（导航见 [docs/README.md](docs/README.md)） |
 | scripts/ | Python · Bash | 护栏脚本与 git 钩子 |
 
 ## 环境与命令
 
-首次进入仓库：`make bootstrap`（启用 git 钩子）；client/frontend 首次 `pnpm install`；client/backend 环境由 uv 管理（`uv run` 即建即用）；server 用仓库自带 `mvnw` 或全局 `mvn`。
+首次进入仓库：`make bootstrap`（启用 git 钩子）；uwork-client/frontend 与 uwork-console 首次 `pnpm install`；uwork-client/backend 环境由 uv 管理（`uv run` 即建即用）；uwork-server 用仓库自带 `mvnw` 或全局 `mvn`。
 
 | 命令 | 作用 |
 |---|---|
 | `make guardrails` | 文档护栏三项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、依赖方向（GUARDRAIL-14） |
 | `make kernel-test` / `make kernel-lint` | 内核 pytest / ruff + mypy |
 | `make client-check` | 客户端 `tsc --noEmit` |
+| `make console-check` | 控制台类型检查与组件测试 |
 | `make cloud-test` | 云端 `mvn -q test` |
 | `make check` | 以上全量门禁 |
 
-命令的完整定义以 [Makefile](Makefile) 为真源；改命令先改 Makefile，本文只做速查。client 另有 `pnpm dev`（开发）、`pnpm smoke:kernel`（内核冒烟）。
+命令的完整定义以 [Makefile](Makefile) 为真源；改命令先改 Makefile，本文只做速查。uwork-client/frontend 另有 `pnpm dev`（开发）、`pnpm smoke:kernel`（内核冒烟）。
 
 ## 各子项目约定
 
-### client/backend（客户端后端·本地内核）
+### uwork-client/backend（客户端后端·本地内核）
 
 - AgentScope 严格钉版 2.0.12，不随手升级；升级须走调研轮并核对哨兵。
 - 风格：ruff（行宽 100，规则 E/F/I/UP/B）、mypy strict（范围=`uwork_kernel` 包）、pytest。
-- `client/backend/tests/test_sentinel.py` 锁官方符号面；改动涉及官方能力调用时必跑。
+- `uwork-client/backend/tests/test_sentinel.py` 锁官方符号面；改动涉及官方能力调用时必跑。
 - 官方能力优先：官方已有机制（端点、中间件、字段）直接装配使用，不自研平行实现；裁定见 docs/design/（ADR-018/019/020/021）。
 - 禁止导入 `agentscope.*._*` 私有模块、禁止 monkeypatch（GUARDRAIL-14 扫描）。
 
-### client/frontend（客户端前端）
+### uwork-client/frontend（客户端前端）
 
 - Electron 三层：主进程 src/main、桥接 src/preload、渲染层 src/renderer。
 - 渲染层禁止导入 electron，须经 preload 暴露的 API（GUARDRAIL-14 扫描）。
 - 提交前 `make client-check`；涉及内核联调跑 `pnpm smoke:kernel`。
 
-### server（云端后台服务）
+### uwork-server（云端后台服务）
 
 - Java 25 + Spring Boot；测试 `make cloud-test`。
 - 错误体统一 RFC 9457（`{type,title,status,code,detail,trace_id}`，ProblemDetail 实现，`GlobalExceptionHandler` 已落）；成功响应直接返回资源 JSON，无 `{code,message,data}` 包装（架构 §4、ADR-022）。
 - 字符串/集合/日期/加密/脱敏等通用操作优先用 Hutool，禁自造工具轮子。
-- 禁止引用 client 资产，跨端只走接口（GUARDRAIL-14 扫描）。
+- 禁止引用 uwork-client 资产，跨端只走接口（GUARDRAIL-14 扫描）。
 
-### console（平台和企业端管理控制台）
+### uwork-console（平台和企业端管理控制台）
 
-阶段 3 落地，当前仅目录登记；落地时补充本节。
+- 企业管理与平台运营共用一个前端包、依赖与构建，不另建独立前端包；业务入口与权限边界保持独立。
+- React、TypeScript、Vite、Ant Design；当前平台运营功能已落地，企业管理功能按阶段 4 计划在本包内补充。
+- 本目录用 `pnpm dev` 开发、`pnpm build` 构建；根目录用 `make console-check` 执行类型检查与组件测试。
 
 ## 架构铁律（动代码前先读设计）
 

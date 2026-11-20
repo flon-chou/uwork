@@ -1,7 +1,7 @@
 """PoC-2 样本采集与比对脚本（§6.7：七天样本窗口，非 pytest 断言）。
 
 用法（样本窗口内每日执行）：
-    cd client/backend && uv run python tests/poc/poc2_sample_collect.py --day 1 \
+    cd uwork-client/backend && uv run python tests/poc/poc2_sample_collect.py --day 1 \
         --providers dashscope deepseek
 
 每次对每家发起若干经网关的真实调用，网关侧 usage 落库即样本；上游账单数值由运营

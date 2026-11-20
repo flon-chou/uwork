@@ -45,7 +45,7 @@ def stack(tmp_path_factory):
             "-Dspring-boot.run.profiles=dev",
             f"-Dspring-boot.run.arguments=--server.port={SERVER_PORT}",
         ],
-        cwd=REPO / "server",
+        cwd=REPO / "uwork-server",
         stdout=open(server_log, "w"),
         stderr=subprocess.STDOUT,
     )
@@ -62,7 +62,7 @@ def stack(tmp_path_factory):
             "uv",
             "run",
             "--project",
-            str(REPO / "client" / "backend"),
+            str(REPO / "uwork-client" / "backend"),
             "python",
             "-m",
             "uwork_kernel.app",

@@ -4,7 +4,7 @@
 
 **Goal:** 建立可验证的 monorepo 骨架与本机护栏，消化「官方骨架桌面可用性」这一最大前置风险（ADR-003 实现前条件），不交付产品功能。
 
-**Architecture:** 四资产 monorepo（kernel/ client/ cloud/ admin/；admin 仅目录登记）；内核基于 `agentscope==2.0.12` 官方 `create_app` 空跑；护栏全部落仓库脚本＋git 提交钩子（ADR-022：接口直接对接，不建契约管线）。
+**Architecture:** 四资产 monorepo（uwork-client/backend/ uwork-client/frontend/ uwork-server/ uwork-console/；uwork-console 仅目录登记）；内核基于 `agentscope==2.0.12` 官方 `create_app` 空跑；护栏全部落仓库脚本＋git 提交钩子（ADR-022：接口直接对接，不建契约管线）。
 
 **Tech Stack:** Python 3.12 + uv 0.12（kernel）；Electron + electron-vite + TypeScript strict（client 最小壳）；Java 25（本机 JDK 26 按 release 25 编译）+ Spring Boot 4.1 + Maven 3.9（cloud 最小工程）；python3 + rg（护栏脚本）。
 
@@ -37,9 +37,9 @@
 ### Task 1: 仓库初始化与四资产登记
 
 **Files:**
-- Create: `.gitignore`、`.editorconfig`、`README.md`、`admin/README.md`
+- Create: `.gitignore`、`.editorconfig`、`README.md`、`uwork-console/README.md`
 
-**Interfaces:** 产出仓库根目录结构与 git 仓库（`main` 分支）；后续任务在此根下建 `kernel/ client/ cloud/`。
+**Interfaces:** 产出仓库根目录结构与 git 仓库（`main` 分支）；后续任务在此根下建 `uwork-client/backend/ uwork-client/frontend/ uwork-server/`。
 
 - [x] **Step 1: git 初始化**
 
@@ -62,11 +62,11 @@ __pycache__/
 
 # Node
 node_modules/
-client/out/
-client/.emptyrun/
+uwork-client/frontend/out/
+uwork-client/frontend/.emptyrun/
 
 # Java
-cloud/target/
+uwork-server/target/
 
 # IDE / OS
 .idea/
@@ -101,7 +101,7 @@ trim_trailing_whitespace = false
 - 实施计划：[docs/plans/implementation-plan-2026-11.md](docs/plans/implementation-plan-2026-11.md)
 ```
 
-`admin/README.md`：
+`uwork-console/README.md`：
 
 ```markdown
 # admin
@@ -112,7 +112,7 @@ trim_trailing_whitespace = false
 - [x] **Step 3: 验证与提交**
 
 ```bash
-git add .gitignore .editorconfig README.md admin/README.md docs/
+git add .gitignore .editorconfig README.md uwork-console/README.md docs/
 git status
 git commit -m "chore: 初始化仓库与四资产登记"
 ```
@@ -124,14 +124,14 @@ Expected: `git log --oneline` 出现首条提交；`git status` 干净（`.idea/
 ### Task 2: kernel uv 工程与钉版
 
 **Files:**
-- Create: `kernel/pyproject.toml`、`kernel/uwork_kernel/__init__.py`、`kernel/tests/test_green.py`、`kernel/uv.lock`（生成）
+- Create: `uwork-client/backend/pyproject.toml`、`uwork-client/backend/uwork_kernel/__init__.py`、`uwork-client/backend/tests/test_green.py`、`uwork-client/backend/uv.lock`（生成）
 
 **Interfaces:**
-- Produces: Python 包 `uwork_kernel`（空包）；依赖钉版 `agentscope==2.0.12` + F-1 extras 组合；测试命令 `cd kernel && uv run pytest -q`。
+- Produces: Python 包 `uwork_kernel`（空包）；依赖钉版 `agentscope==2.0.12` + F-1 extras 组合；测试命令 `cd uwork-client/backend && uv run pytest -q`。
 
 - [x] **Step 1: 写 pyproject 与空包**
 
-`kernel/pyproject.toml`：
+`uwork-client/backend/pyproject.toml`：
 
 ```toml
 [project]
@@ -165,7 +165,7 @@ files = ["uwork_kernel"]
 testpaths = ["tests"]
 ```
 
-`kernel/uwork_kernel/__init__.py`：
+`uwork-client/backend/uwork_kernel/__init__.py`：
 
 ```python
 ```
@@ -175,14 +175,14 @@ testpaths = ["tests"]
 - [x] **Step 2: 安装并生成锁文件**
 
 ```bash
-cd kernel && uv sync
+cd uwork-client/backend && uv sync
 ```
 
 Expected: `uv.lock` 生成且含 `agentscope==2.0.12`；`uv run python -c "import agentscope; print(agentscope.__version__)"` 输出 `2.0.12`。
 
 - [x] **Step 3: 写首个测试（版本钉版断言）**
 
-`kernel/tests/test_green.py`：
+`uwork-client/backend/tests/test_green.py`：
 
 ```python
 import agentscope
@@ -195,7 +195,7 @@ def test_agentscope_pinned_version():
 - [x] **Step 4: 跑测试与静态检查**
 
 ```bash
-cd kernel && uv run pytest -q && uv run ruff check . && uv run mypy
+cd uwork-client/backend && uv run pytest -q && uv run ruff check . && uv run mypy
 ```
 
 Expected: 1 passed；ruff 无发现；mypy 对空包零错误。
@@ -203,7 +203,7 @@ Expected: 1 passed；ruff 无发现；mypy 对空包零错误。
 - [x] **Step 5: 提交**
 
 ```bash
-git add kernel/pyproject.toml kernel/uv.lock kernel/uwork_kernel/__init__.py kernel/tests/test_green.py
+git add uwork-client/backend/pyproject.toml uwork-client/backend/uv.lock uwork-client/backend/uwork_kernel/__init__.py uwork-client/backend/tests/test_green.py
 git commit -m "build(kernel): uv 工程与 agentscope 2.0.12 钉版"
 ```
 
@@ -212,17 +212,17 @@ git commit -m "build(kernel): uv 工程与 agentscope 2.0.12 钉版"
 ### Task 3: 官方 API 37 项存在性哨兵
 
 **Files:**
-- Create: `kernel/tests/conftest.py`、`kernel/tests/test_sentinel.py`
+- Create: `uwork-client/backend/tests/conftest.py`、`uwork-client/backend/tests/test_sentinel.py`
 
 **Interfaces:**
 - Consumes: Task 2 的 uv 环境。
-- Produces: 37 项哨兵（`kernel/tests/test_sentinel.py` 为唯一登记处）；`official_app` fixture（Task 4 复用）。
+- Produces: 37 项哨兵（`uwork-client/backend/tests/test_sentinel.py` 为唯一登记处）；`official_app` fixture（Task 4 复用）。
 
 注册口径：架构 §8 的 37 项 = 基础 30（28 个符号项，其中 5 项为同 OFFICIAL 编号的家族项 + `skill_paths`/`default_mcps` 两个装配检查）+ 2.0.12 采纳面 7 项。基础面历史「28 个 API」原件在仓外基线，本表按 C-2 命名组逐符号展开，覆盖其全部符号。
 
 - [x] **Step 1: 写 conftest**
 
-`kernel/tests/conftest.py`：
+`uwork-client/backend/tests/conftest.py`：
 
 ```python
 import pytest
@@ -245,7 +245,7 @@ def official_app(tmp_path):
 
 - [x] **Step 2: 写哨兵测试**
 
-`kernel/tests/test_sentinel.py`：
+`uwork-client/backend/tests/test_sentinel.py`：
 
 ```python
 """官方 API 存在性哨兵：37 项（基础 30 + 2.0.12 采纳面 7，架构 §8）。
@@ -407,7 +407,7 @@ def test_n07_background_task_readonly_endpoints(official_app):
 - [x] **Step 3: 跑测试**
 
 ```bash
-cd kernel && uv run pytest tests/test_sentinel.py -v
+cd uwork-client/backend && uv run pytest tests/test_sentinel.py -v
 ```
 
 Expected: 37 项相关断言全部 passed（28 符号 + 2 装配 + Parameters + 计数自检 + N-01~N-07）。
@@ -417,7 +417,7 @@ Expected: 37 项相关断言全部 passed（28 符号 + 2 装配 + Parameters + 
 临时把 `S-01` 的符号改为 `create_app_x`，重跑：
 
 ```bash
-cd kernel && uv run pytest tests/test_sentinel.py::test_symbol_exists -q
+cd uwork-client/backend && uv run pytest tests/test_sentinel.py::test_symbol_exists -q
 ```
 
 Expected: S-01 FAIL（`create_app_x 不存在`）。恢复原符号后重跑全绿。
@@ -425,7 +425,7 @@ Expected: S-01 FAIL（`create_app_x 不存在`）。恢复原符号后重跑全�
 - [x] **Step 5: 提交**
 
 ```bash
-git add kernel/tests/conftest.py kernel/tests/test_sentinel.py
+git add uwork-client/backend/tests/conftest.py uwork-client/backend/tests/test_sentinel.py
 git commit -m "test(kernel): 官方 API 37 项存在性哨兵"
 ```
 
@@ -434,7 +434,7 @@ git commit -m "test(kernel): 官方 API 37 项存在性哨兵"
 ### Task 4: 官方骨架空跑
 
 **Files:**
-- Create: `kernel/uwork_kernel/emptyrun.py`、`kernel/tests/test_official_skeleton.py`
+- Create: `uwork-client/backend/uwork_kernel/emptyrun.py`、`uwork-client/backend/tests/test_official_skeleton.py`
 
 **Interfaces:**
 - Consumes: Task 2 uv 环境；Task 3 `official_app` 不复用（空跑用独立 `build_app`，因需同一数据根跨进程重启）。
@@ -442,7 +442,7 @@ git commit -m "test(kernel): 官方 API 37 项存在性哨兵"
 
 - [x] **Step 1: 写空跑载体**
 
-`kernel/uwork_kernel/emptyrun.py`：
+`uwork-client/backend/uwork_kernel/emptyrun.py`：
 
 ```python
 """官方骨架空跑载体（阶段 0 验证用；阶段 1 由正式装配替换后删除）。"""
@@ -484,7 +484,7 @@ def main() -> None:
 
 - [x] **Step 2: 写空跑测试**
 
-`kernel/tests/test_official_skeleton.py`：
+`uwork-client/backend/tests/test_official_skeleton.py`：
 
 ```python
 """官方骨架空跑：lifespan 启动、建档/建会话、SSE 通道、跨进程重启恢复。"""
@@ -583,7 +583,7 @@ def test_official_skeleton_lifecycle_and_restart(tmp_path):
 - [x] **Step 3: 跑测试**
 
 ```bash
-cd kernel && uv run pytest tests/test_official_skeleton.py -v
+cd uwork-client/backend && uv run pytest tests/test_official_skeleton.py -v
 ```
 
 Expected: `test_official_skeleton_lifecycle_and_restart` PASSED（含 SSE 头断言与重启恢复断言）。
@@ -591,7 +591,7 @@ Expected: `test_official_skeleton_lifecycle_and_restart` PASSED（含 SSE 头断
 - [x] **Step 4: 命令行载体自证（供 Task 5 冒烟与人工复验）**
 
 ```bash
-cd kernel && uv run python -m uwork_kernel.emptyrun --port 18411 --data-root /tmp/uwork-emptyrun-manual &
+cd uwork-client/backend && uv run python -m uwork_kernel.emptyrun --port 18411 --data-root /tmp/uwork-emptyrun-manual &
 sleep 8 && curl -s -H "x-user-id: probe" http://127.0.0.1:18411/health | head -c 200; kill %1
 ```
 
@@ -600,7 +600,7 @@ Expected: 输出含 `"status":"ok"` 与 `"version":"2.0.12"`。
 - [x] **Step 5: 提交**
 
 ```bash
-git add kernel/uwork_kernel/emptyrun.py kernel/tests/test_official_skeleton.py
+git add uwork-client/backend/uwork_kernel/emptyrun.py uwork-client/backend/tests/test_official_skeleton.py
 git commit -m "test(kernel): 官方骨架空跑（lifespan/SSE/重启恢复）与空跑载体"
 ```
 
@@ -609,7 +609,7 @@ git commit -m "test(kernel): 官方骨架空跑（lifespan/SSE/重启恢复）�
 ### Task 5: client Electron 最小壳与内核拉起冒烟
 
 **Files:**
-- Create: `client/package.json`、`client/tsconfig.json`、`client/src/main/index.ts`、`client/src/main/kernel.ts`、`client/src/renderer/index.html`
+- Create: `uwork-client/frontend/package.json`、`uwork-client/frontend/tsconfig.json`、`uwork-client/frontend/src/main/index.ts`、`uwork-client/frontend/src/main/kernel.ts`、`uwork-client/frontend/src/renderer/index.html`
 
 **Interfaces:**
 - Consumes: Task 4 `uwork_kernel.emptyrun`（`uv run --project <repo>/kernel python -m uwork_kernel.emptyrun`）。
@@ -617,7 +617,7 @@ git commit -m "test(kernel): 官方骨架空跑（lifespan/SSE/重启恢复）�
 
 - [x] **Step 1: 写工程文件**
 
-`client/package.json`（依赖版本经 Step 2 命令落定，不手写）：
+`uwork-client/frontend/package.json`（依赖版本经 Step 2 命令落定，不手写）：
 
 ```json
 {
@@ -632,7 +632,7 @@ git commit -m "test(kernel): 官方骨架空跑（lifespan/SSE/重启恢复）�
 }
 ```
 
-`client/tsconfig.json`：
+`uwork-client/frontend/tsconfig.json`：
 
 ```json
 {
@@ -653,12 +653,12 @@ git commit -m "test(kernel): 官方骨架空跑（lifespan/SSE/重启恢复）�
 - [x] **Step 2: 安装依赖（electron 二进制体积较大）**
 
 ```bash
-cd client && pnpm add -D electron electron-vite typescript vite @types/node
+cd uwork-client/frontend && pnpm add -D electron electron-vite typescript vite @types/node
 ```
 
 - [x] **Step 3: 写主进程与渲染页**
 
-`client/src/main/kernel.ts`：
+`uwork-client/frontend/src/main/kernel.ts`：
 
 ```typescript
 import { spawn, type ChildProcess } from "node:child_process";
@@ -671,7 +671,7 @@ export class KernelSupervisor {
 
   async start(): Promise<number> {
     const port = 18100 + Math.floor(Math.random() * 800);
-    const kernelProject = path.resolve(clientRoot, "..", "kernel");
+    const kernelProject = path.resolve(clientRoot, "..", "backend");
     const dataRoot = path.join(clientRoot, ".emptyrun");
     this.child = spawn(
       "uv",
@@ -719,7 +719,7 @@ function sleep(ms: number): Promise<void> {
 }
 ```
 
-`client/src/main/index.ts`：
+`uwork-client/frontend/src/main/index.ts`：
 
 ```typescript
 import { app, BrowserWindow } from "electron";
@@ -782,7 +782,7 @@ app.on("window-all-closed", () => {
 });
 ```
 
-`client/src/renderer/index.html`：
+`uwork-client/frontend/src/renderer/index.html`：
 
 ```html
 <!doctype html>
@@ -798,7 +798,7 @@ app.on("window-all-closed", () => {
 - [x] **Step 4: 类型检查与构建**
 
 ```bash
-cd client && pnpm typecheck && pnpm build
+cd uwork-client/frontend && pnpm typecheck && pnpm build
 ```
 
 Expected: tsc 零错误；`out/main/index.js` 生成。
@@ -806,7 +806,7 @@ Expected: tsc 零错误；`out/main/index.js` 生成。
 - [x] **Step 5: 内核拉起冒烟（ADR-003 空跑判定）**
 
 ```bash
-cd client && pnpm smoke:kernel
+cd uwork-client/frontend && pnpm smoke:kernel
 ```
 
 Expected: stdout 含 `SMOKE_PASS agentscope=2.0.12`，退出码 0。
@@ -814,7 +814,7 @@ Expected: stdout 含 `SMOKE_PASS agentscope=2.0.12`，退出码 0。
 - [x] **Step 6: 提交**
 
 ```bash
-git add client/package.json client/pnpm-lock.yaml client/tsconfig.json client/src
+git add uwork-client/frontend/package.json uwork-client/frontend/pnpm-lock.yaml uwork-client/frontend/tsconfig.json uwork-client/frontend/src
 git commit -m "feat(client): Electron 最小壳与内核拉起冒烟"
 ```
 
@@ -823,7 +823,7 @@ git commit -m "feat(client): Electron 最小壳与内核拉起冒烟"
 ### Task 6: cloud Spring Boot 最小工程
 
 **Files:**
-- Create: `cloud/`（initializr 生成骨架 + 增补 `cloud/src/main/java/com/uwork/cloud/api/HealthController.java`、`cloud/src/main/java/com/uwork/cloud/api/GlobalExceptionHandler.java`、`cloud/src/test/java/com/uwork/cloud/HealthTest.java`）
+- Create: `uwork-server/`（initializr 生成骨架 + 增补 `uwork-server/src/main/java/com/uwork/cloud/api/HealthController.java`、`uwork-server/src/main/java/com/uwork/cloud/api/GlobalExceptionHandler.java`、`uwork-server/src/test/java/com/uwork/cloud/HealthTest.java`）
 
 **Interfaces:**
 - Produces: 可构建可测试的 cloud 骨架；`GET /healthz` → `{"status":"UP"}`；全局异常返回 RFC 9457 ProblemDetail（`type/title/status/code/detail/trace_id`，架构 §4 错误体基线，阶段 1 扩错误码登记）。
@@ -838,7 +838,7 @@ grep -o '"id":"4\.1\.[0-9]*"' /tmp/spring-meta.json | sort -V | tail -1
 取输出的版本号（下称 `4.1.x`），生成：
 
 ```bash
-mkdir -p cloud
+mkdir -p uwork-server
 curl -fsSL "https://start.spring.io/starter.tgz" \
   -d type=maven-project \
   -d bootVersion=4.1.x \
@@ -848,14 +848,14 @@ curl -fsSL "https://start.spring.io/starter.tgz" \
   -d name=uwork-cloud \
   -d packageName=com.uwork.cloud \
   -d dependencies=web \
-| tar -xz -C cloud
+| tar -xz -C uwork-server
 ```
 
 （`4.1.x` 替换为上一步实际版本；保留生成的 mvnw 与 .mvn。）
 
 - [x] **Step 2: 增补健康端点、RFC 9457 异常处理与测试**
 
-`cloud/src/main/java/com/uwork/cloud/api/HealthController.java`：
+`uwork-server/src/main/java/com/uwork/cloud/api/HealthController.java`：
 
 ```java
 package com.uwork.cloud.api;
@@ -874,7 +874,7 @@ public class HealthController {
 }
 ```
 
-`cloud/src/main/java/com/uwork/cloud/api/GlobalExceptionHandler.java`：
+`uwork-server/src/main/java/com/uwork/cloud/api/GlobalExceptionHandler.java`：
 
 ```java
 package com.uwork.cloud.api;
@@ -904,7 +904,7 @@ public class GlobalExceptionHandler {
 }
 ```
 
-`cloud/src/test/java/com/uwork/cloud/HealthTest.java`：
+`uwork-server/src/test/java/com/uwork/cloud/HealthTest.java`：
 
 ```java
 package com.uwork.cloud;
@@ -969,7 +969,7 @@ class HealthTest {
 - [x] **Step 3: 构建与测试（本机 JDK 26，按 release 25 编译）**
 
 ```bash
-cd cloud && mvn -q test
+cd uwork-server && mvn -q test
 ```
 
 Expected: BUILD SUCCESS；3 个用例通过（health、RFC 9457 错误体、context loads）。
@@ -977,7 +977,7 @@ Expected: BUILD SUCCESS；3 个用例通过（health、RFC 9457 错误体、cont
 - [x] **Step 4: 提交**
 
 ```bash
-git add cloud/
+git add uwork-server/
 git commit -m "build(cloud): Spring Boot 最小工程与 RFC 9457 错误体基线"
 ```
 
@@ -1035,7 +1035,7 @@ COMBINED = re.compile("|".join(WORD_PATTERNS + PREFIX_PATTERNS))
 
 SCAN_ROOTS = [
     "docs/requirements", "docs/design", "docs/plans", "README.md",
-    "kernel/uwork_kernel", "client/src", "cloud/src", "admin",
+    "uwork-client/backend/uwork_kernel", "uwork-client/frontend/src", "uwork-server/src", "uwork-console",
 ]
 SKIP_FILES = {Path("docs/design/glossary.md")}
 SECTION_ALLOWS = {
@@ -1166,7 +1166,7 @@ if __name__ == "__main__":
 #!/usr/bin/env python3
 """GUARDRAIL-14 依赖方向与官方源码边界：
 内核产品层禁导入 agentscope 私有模块与 monkeypatch；渲染层禁导入 electron；
-cloud/admin 禁引用 kernel/client 资产。哨兵测试的私有导入不在本扫描面（tests/ 排除）。
+uwork-server/uwork-console 禁引用 uwork-client 资产。哨兵测试的私有导入不在本扫描面（tests/ 排除）。
 """
 
 import re
@@ -1180,7 +1180,7 @@ def violations() -> list[str]:
     found = []
 
     private_import = re.compile(r"(?:from|import)\s+agentscope(?:\.[A-Za-z0-9_]+)*\._")
-    for f in (ROOT / "kernel/uwork_kernel").rglob("*.py"):
+    for f in (ROOT / "uwork-client/backend/uwork_kernel").rglob("*.py"):
         for lineno, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
             if private_import.search(line):
                 found.append(f"{f.relative_to(ROOT)}:{lineno}: 私有模块导入 {line.strip()[:80]}")
@@ -1188,7 +1188,7 @@ def violations() -> list[str]:
                 found.append(f"{f.relative_to(ROOT)}:{lineno}: monkeypatch {line.strip()[:80]}")
 
     electron_import = re.compile(r"(?:from\s+['\"]electron|require\(['\"]electron)")
-    renderer = ROOT / "client/src/renderer"
+    renderer = ROOT / "uwork-client/frontend/src/renderer"
     if renderer.is_dir():
         for f in renderer.rglob("*"):
             if f.is_file() and f.suffix in {".ts", ".tsx", ".js", ".jsx"}:
@@ -1196,8 +1196,8 @@ def violations() -> list[str]:
                     if electron_import.search(line):
                         found.append(f"{f.relative_to(ROOT)}:{lineno}: 渲染层导入 electron")
 
-    cross_ref = re.compile(r"\.\./kernel|\.\./client|uwork_kernel")
-    for directory in ("cloud", "admin"):
+    cross_ref = re.compile(r"\.\./uwork-client|uwork_kernel")
+    for directory in ("uwork-server", "uwork-console"):
         d = ROOT / directory
         if not d.is_dir():
             continue
@@ -1264,16 +1264,16 @@ dep-direction:
 	python3 scripts/guardrails/dep-direction.py
 
 kernel-test:
-	cd kernel && uv run pytest -q
+	cd uwork-client/backend && uv run pytest -q
 
 kernel-lint:
-	cd kernel && uv run ruff check . && uv run mypy
+	cd uwork-client/backend && uv run ruff check . && uv run mypy
 
 client-check:
-	cd client && pnpm typecheck
+	cd uwork-client/frontend && pnpm typecheck
 
 cloud-test:
-	cd cloud && mvn -q test
+	cd uwork-server && mvn -q test
 
 check: guardrails kernel-test kernel-lint client-check cloud-test
 ```
@@ -1339,9 +1339,9 @@ python3 scripts/guardrails/doc-links.py; echo "exit=$?"
 # 期望 exit=1；随后 rm docs/plans/.redcheck.md
 
 # GUARDRAIL-14
-printf 'from agentscope.app._manager import SchedulerManager\n' > kernel/uwork_kernel/redcheck.py
+printf 'from agentscope.app._manager import SchedulerManager\n' > uwork-client/backend/uwork_kernel/redcheck.py
 python3 scripts/guardrails/dep-direction.py; echo "exit=$?"
-# 期望 exit=1（私有模块导入）；随后 rm kernel/uwork_kernel/redcheck.py
+# 期望 exit=1（私有模块导入）；随后 rm uwork-client/backend/uwork_kernel/redcheck.py
 
 # 哨兵红验（Task 3 Step 4 已做，此处引用其结果）
 ```
@@ -1349,7 +1349,7 @@ python3 scripts/guardrails/dep-direction.py; echo "exit=$?"
 - [x] **Step 2: 全量终验**
 
 ```bash
-make check && cd client && pnpm smoke:kernel
+make check && cd uwork-client/frontend && pnpm smoke:kernel
 ```
 
 Expected: 全绿 + `SMOKE_PASS agentscope=2.0.12`。

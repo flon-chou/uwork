@@ -39,7 +39,7 @@ up() {
   if [ "${table_count:-0}" -eq 0 ]; then
     # 用 root 装载：mysql:8 默认开 binlog，非 SUPER 用户建触发器被拒（2026-11-20 重建容器实测）
     docker exec -i "$CONTAINER" mysql -uroot -puwork uwork_cloud \
-      < "$script_dir/../../server/src/main/resources/db/cloud_schema.sql"
+      < "$script_dir/../../uwork-server/src/main/resources/db/cloud_schema.sql"
     echo "已初始化 uwork_cloud schema（45 表）"
   fi
 }

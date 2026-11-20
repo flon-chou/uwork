@@ -4,7 +4,7 @@
 
 **Goal:** 模型网关与计费账本构成消费闭环的权威后端（ADR-013/016），全部为后端半边、无用户界面故事闭合：模型网关（四关联鉴权、转发、调用记录）、计价引擎（三表＋公式＋分时）、账本时序（预检→实时守卫→封账；R-O 尾差、双幂等）、模型目录后端（能力卡覆盖层＋发布接口）、§6.7 PoC 全判据。
 
-**Architecture:** server/（Spring Boot 4.1.2，schema-first JDBC）新增 `pricing`/`billing`/`gateway` 三域；模型网关以旧 agentcore 出口网关为代码起点平移（DECISION-24：OpenAI 线规编解码结构、严格模型身份、SSE 逐帧中继、留痕归因三键——平移逻辑不搬目录结构与 SDK 依赖），渠道聚合、优先级/权重路由、错误分类重试为新建；计费与网关同库同部署面，调用持久化先于上游发送（软件设计 §5.5.2）。内核零产品层增量（台账沿用 352 行；PoC 与链路测试落 tests/，按架构 §9 不计入预算）。
+**Architecture:** uwork-server/（Spring Boot 4.1.2，schema-first JDBC）新增 `pricing`/`billing`/`gateway` 三域；模型网关以旧 agentcore 出口网关为代码起点平移（DECISION-24：OpenAI 线规编解码结构、严格模型身份、SSE 逐帧中继、留痕归因三键——平移逻辑不搬目录结构与 SDK 依赖），渠道聚合、优先级/权重路由、错误分类重试为新建；计费与网关同库同部署面，调用持久化先于上游发送（软件设计 §5.5.2）。内核零产品层增量（台账沿用 352 行；PoC 与链路测试落 tests/，按架构 §9 不计入预算）。
 
 **Tech Stack:** 既有栈（Java 25 release 编译 / Spring Boot 4.1.2 / JdbcTemplate + record 映射 / RFC 9457 错误体 / jjwt / Hutool）＋ JDK 内置 `java.net.http.HttpClient`（上游调用）＋ Servlet `StreamingResponseBody`（SSE 中继）；不新增第三方依赖。
 
@@ -24,7 +24,7 @@
 | P-8 | 网关 IT 用「本地 OpenAI 兼容仿真上游」（tests 内起本地服务，可控注入 5xx/超时/延迟，回显收到的请求体并计数）——仿真是被调的外部上游替身，非为我方接口手搓 mock 夹具；server IT 全程直调真实接口与真 MySQL（ADR-022/HAZARD-06 口径不变）；PoC 判据另用真实上游 | 软件设计 §6.7（PoC-5 注入 5xx/超时）、架构 §13.4 |
 | P-9 | 管理发布接口挂 `/api/v1/admin/**`：阶段 2 无鉴权面（仅 dev profile 本机使用；platform_role 与 console 随阶段 3 US-PLT-01 接入，接入前不开放公网——部署清单登记）；全部发布操作写审计行 | 总纲阶段 3 条目 1；US-PLT-01 属阶段 3 |
 | P-10 | 组织与套餐数据（成员额度行、组织空间行、成员关系行、积分批次）在测试中直插行驱动——组织管理面（阶段 4）与套餐面（阶段 3）不在本阶段；规则求值链在无套餐/无策略数据时回落平台默认 | 总纲阶段 3/4；§5.3 求值顺序 |
-| P-11 | PoC 载体＝`client/backend/tests/poc/`（官方模型类→本地网关→真实上游；上游密钥经 env 注入不落盘不入库），新增 `make poc-gateway` 显式运行，不入默认测试集（默认集 ≤60s 无跳过口径不受影响）；PoC-2 七天样本为证据收集任务，样本窗口与上游账单导出在报告写明 | §6.7；总纲 §2 测试约束；架构 §12「供应商实测另做」 |
+| P-11 | PoC 载体＝`uwork-client/backend/tests/poc/`（官方模型类→本地网关→真实上游；上游密钥经 env 注入不落盘不入库），新增 `make poc-gateway` 显式运行，不入默认测试集（默认集 ≤60s 无跳过口径不受影响）；PoC-2 七天样本为证据收集任务，样本窗口与上游账单导出在报告写明 | §6.7；总纲 §2 测试约束；架构 §12「供应商实测另做」 |
 | P-12 | 发放（grant）、过期（expire 流水任务）、订阅与催缴不属本阶段（阶段 3/4）；本阶段有效余额按 `expires_at` 过滤实现，每日恒等对账在既有数据面断言 | 总纲阶段 3/4；§5.5.3 |
 
 ## 待裁定登记表（不由实施者暗定；批准后随执行前置回写登记）
@@ -52,43 +52,43 @@
 - JDK 26.0.2.1（release 25 编译）、Maven 3.9.16；仓内 `mvnw` 亦可。
 - server 现状：六包（`api`/`audit`/`auth`(+dto)/`config`/`mail`/`shared`）；IT 基类 `ItBase`/`ItDatabase`（每测试类 DROP/CREATE `uwork_cloud_it` 重建 schema）；surefire 默认排除 `it` 组，单跑 IT 用 `-Dgroups=it -Dsurefire.exclude.it=`（Makefile `e2e-l1` 同型）。
 - server 尚无登录态端点与 Bearer 鉴权中间件（阶段 2 首次引入，Task 5）；pom 无 HTTP 客户端依赖（JDK 内置即用）。
-- 内核产品层 352 行（阶段 1 台账）；`client/backend/tests/` 现有 8 个测试文件，`test_e2e_l1.py` 已有 server 拉起设施（`mvn spring-boot:run -Dspring-boot.run.profiles=dev --server.port=N` 子进程）。
+- 内核产品层 352 行（阶段 1 台账）；`uwork-client/backend/tests/` 现有 8 个测试文件，`test_e2e_l1.py` 已有 server 拉起设施（`mvn spring-boot:run -Dspring-boot.run.profiles=dev --server.port=N` 子进程）。
 
 ---
 
 ### Task 1: 计价引擎纯函数（公式＋分时＋FIFO 分摊）
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/pricing/PricingCalculator.java`、`TimeBandMatcher.java`、`CreditMath.java`（ceil4 等）、`dto/DimensionPrices.java`、`dto/TokenUsage.java`、`dto/NonTokenItem.java`
-- Test: `server/src/test/java/com/uwork/server/pricing/PricingCalculatorTest.java`、`TimeBandMatcherTest.java`
+- Create: `uwork-server/src/main/java/com/uwork/server/pricing/PricingCalculator.java`、`TimeBandMatcher.java`、`CreditMath.java`（ceil4 等）、`dto/DimensionPrices.java`、`dto/TokenUsage.java`、`dto/NonTokenItem.java`
+- Test: `uwork-server/src/test/java/com/uwork/server/pricing/PricingCalculatorTest.java`、`TimeBandMatcherTest.java`
 
 **Interfaces:**
 - Consumes: 无（纯函数；价格与规则以 DTO 传入）。
 - Produces: `PricingCalculator.rawCredits(TokenUsage, DimensionPrices, List<NonTokenItem>, boolean cacheInPromptTokens) -> BigDecimal`（未取整应计，厂商口径归一在内部）；`cumulativeDue(List<BigDecimal> confirmedRaws, BigDecimal roundMinCharge) -> BigDecimal`（`ceil4(max(Σ, round_min_charge))` 累计口径）；`increment(prev, cur)`；`TimeBandMatcher.resolve(Instant t, String modelId, int rateVersion, List<TimeBandRule>) -> DimensionPrices`（跨零点环绕、weekdays、多条命中取生效区间最新且 multiplier 更小、无命中回落基础价）；`CreditMath.ceil4(BigDecimal)`。公式实现以软件设计 §5.4.2 为唯一真源，代码注释只引节号不复制公式。
 
 - [x] **Step 1: 写失败单测**——§5.10 算例 1（缓存命中＋思考＋厂商归一）、算例 2（工具循环＋非 token 项合并批次）、算例 3（FIFO 分摊数值）、算例 4（跨零点两段各自匹配分价）逐值断言（数值以 §5.10 为准）；REQ-BILLING-02 最低费判据（两次 raw=0.10001、轮最低费 1 时第二次差额 0）；`ceil4` 边界
-- [x] **Step 2: 跑红** `cd server && mvn -q test -Dtest='PricingCalculatorTest,TimeBandMatcherTest'`（Expected: FAIL——类不存在）
+- [x] **Step 2: 跑红** `cd uwork-server && mvn -q test -Dtest='PricingCalculatorTest,TimeBandMatcherTest'`（Expected: FAIL——类不存在）
 - [x] **Step 3: 实现 → 跑绿**；`make cloud-test` 保持全绿
 - [x] **Step 4: 提交** `feat(server): 计价引擎纯函数（四维计价/分时匹配/最低费累计）`
 
 ### Task 2: 模型渠道与目录后端（US-PLT-05/06 后端半边）
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/gateway/ChannelAdminService.java`、`ChannelRepository.java`、`ChannelKeyCipher.java`（信封加密）、`ChannelProbeService.java`（探活）、`gateway/OverlayAdminService.java`、`OverlayRepository.java`、`gateway/AdminControllers.java`（`/api/v1/admin/**` 入口，P-9）、`gateway/dto/*.java`
-- Test: `server/src/test/java/com/uwork/server/it/ChannelAdminIT.java`、`OverlayAdminIT.java`
+- Create: `uwork-server/src/main/java/com/uwork/server/gateway/ChannelAdminService.java`、`ChannelRepository.java`、`ChannelKeyCipher.java`（信封加密）、`ChannelProbeService.java`（探活）、`gateway/OverlayAdminService.java`、`OverlayRepository.java`、`gateway/AdminControllers.java`（`/api/v1/admin/**` 入口，P-9）、`gateway/dto/*.java`
+- Test: `uwork-server/src/test/java/com/uwork/server/it/ChannelAdminIT.java`、`OverlayAdminIT.java`
 
 **Interfaces:**
 - Produces: `POST /api/v1/admin/channels`（provider/base_url/api_key/priority/weight/retry_policy/param_mapping/model_catalog/status；api_key 仅写入 `api_key_cipher`，响应永不回显——只回「已配置」＋更新时间）；`PATCH /api/v1/admin/channels/{id}`；`GET` 列表；`POST /api/v1/admin/channels/{id}/probe`（上游连通性检查、记录最近探活时间与结果、不发用户流量，R16）；`PUT /api/v1/admin/model-overlays/{model_id}`（is_available/display_group/sort_order/default_level/default_window_ratio/level_map/thinking_ineffective_risk，§9.2 四类覆盖）；`GET /api/v1/models`（登录态：覆盖层＋生效价格指针的目录视图）。`ChannelKeyCipher.encrypt/decrypt`（AES-GCM 信封，主密钥经 env 注入）。全部写操作落审计行（复用 `AuditService`）。
 
 - [x] **Step 1: 写失败 IT**——渠道 CRUD＋密钥不回显（红负例：任何响应无明文）；param_mapping/model_catalog JSON 结构校验（映射是数据，§6.5.3）；探活打本地仿真上游记录结果；overlay 发布与 `GET /api/v1/models` 合并视图（能力以官方卡为准、商业以云端为准——目录视图含 overlay 字段，官方卡字段由客户端合并，本接口不伪造）；审计行断言
-- [x] **Step 2: 跑红** `cd server && mvn -q test -Dtest='ChannelAdminIT,OverlayAdminIT' -Dgroups=it -Dsurefire.exclude.it=`
+- [x] **Step 2: 跑红** `cd uwork-server && mvn -q test -Dtest='ChannelAdminIT,OverlayAdminIT' -Dgroups=it -Dsurefire.exclude.it=`
 - [x] **Step 3: 实现 → 跑绿**；提交 `feat(server): 模型渠道与目录后端（密钥信封加密/探活/覆盖层发布）`
 
 ### Task 3: 价格与分时发布＋公开价格接口（US-PLT-07/08 后端半边＋US-CLI-45 云端半边）
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/pricing/PriceAdminService.java`、`PriceRepository.java`、`TimeBandAdminService.java`、`RatioMaterializer.java`（倍率物化）、`PricingController.java`（`GET /api/v1/pricing`）、`pricing/dto/*.java`
-- Test: `server/src/test/java/com/uwork/server/it/PriceAdminIT.java`、`TimeBandAdminIT.java`、`PricingPublicIT.java`
+- Create: `uwork-server/src/main/java/com/uwork/server/pricing/PriceAdminService.java`、`PriceRepository.java`、`TimeBandAdminService.java`、`RatioMaterializer.java`（倍率物化）、`PricingController.java`（`GET /api/v1/pricing`）、`pricing/dto/*.java`
+- Test: `uwork-server/src/test/java/com/uwork/server/it/PriceAdminIT.java`、`TimeBandAdminIT.java`、`PricingPublicIT.java`
 
 **Interfaces:**
 - Produces: `POST /api/v1/admin/model-prices`（四维单价＋`min_charge_credits`＋`rate_version` 递增＋生效区间，版本化发布不可变）；`POST /api/v1/admin/provider-prices`（上游成本行，按生效区间多行）；`POST /api/v1/admin/billing-items`（非 token 计费项）；`POST /api/v1/admin/time-bands`（时段带＋weekdays＋multiplier/absolute 二选一模式校验＋rate_version＋生效区间；**同模型同版本时段带重叠在发布服务端拦截**——含跨零点展平比较）；`GET /api/v1/pricing`（公开只读：`rate_version`＋生效时间＋四维单价＋物化倍率＋分时规则＋基准模型标注，版本缓存）。倍率物化调 Task 1 `PricingCalculator`（结构单价换算，§5.2.2 唯一口径；基准模型＝配置键 `pricing.base_model_id`，§6.9 登记）。发布（新 `rate_version` 物化倍率）落审计；生效前预览＝管理端以编辑中四维单价本地精算典型会话成本（§5.2.3 精算器同口径），无独立后端端点、不落审计。
@@ -100,8 +100,8 @@
 ### Task 4: 账本底座（主体/批次/流水＋FIFO 扣减＋双幂等＋只追加红验）
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/billing/BillingSubjectRepository.java`、`CreditLotRepository.java`、`LedgerRepository.java`、`LedgerService.java`、`IdempotencyKeys.java`
-- Test: `server/src/test/java/com/uwork/server/it/LedgerIT.java`
+- Create: `uwork-server/src/main/java/com/uwork/server/billing/BillingSubjectRepository.java`、`CreditLotRepository.java`、`LedgerRepository.java`、`LedgerService.java`、`IdempotencyKeys.java`
+- Test: `uwork-server/src/test/java/com/uwork/server/it/LedgerIT.java`
 
 **Interfaces:**
 - Produces: `LedgerService.consume(...)`（锁内 FIFO 扣减跨多 lot——`expires_at/created_at/id` 排序、无期限最后；`remaining` 不为负；每 lot 一条 `consume` 流水与扣减同事务；`user_charge=min(increment, 有效余额, 成员剩余额度)`、差额写平台承担）；`IdempotencyKeys.consume(replyId, requestId, retrySeq, seq, lotId)`（`consume:`＋SHA-256 十六进制、散列输入为五元组无空白 JSON 数组、固定 72 字符——§5.5.1）；订单 grant/试用 grant 键构造一并落位（本阶段不调用）。账本只准 SELECT/INSERT。
@@ -113,9 +113,9 @@
 ### Task 5: 登录态鉴权基建＋设备与网关令牌
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/auth/SessionAuth.java`（Bearer 解析）、`auth/dto/SessionPrincipal.java`；`server/src/main/java/com/uwork/server/gateway/DeviceRepository.java`、`DeviceController.java`、`GatewayTokenService.java`、`GatewayTokenRepository.java`、`GatewayTokenController.java`；`client/frontend/src/main/device.ts`（Ed25519 密钥对生成、私钥入 safeStorage、指纹计算与注册调用）；`client/backend/uwork_kernel/device.py`（`device.json` 登记与读取——§1.4 内核所有者口径，含产品层行数台账登记）
-- Modify: `server/src/main/java/com/uwork/server/auth/SessionService.java`（access 签发增 `sid` claim——P-4）、`server/src/main/java/com/uwork/server/shared/Tokens.java`
-- Test: `server/src/test/java/com/uwork/server/it/SessionAuthIT.java`、`GatewayTokenIT.java`、`DeviceIT.java`；`client/backend/tests/test_device_identity.py`
+- Create: `uwork-server/src/main/java/com/uwork/server/auth/SessionAuth.java`（Bearer 解析）、`auth/dto/SessionPrincipal.java`；`uwork-server/src/main/java/com/uwork/server/gateway/DeviceRepository.java`、`DeviceController.java`、`GatewayTokenService.java`、`GatewayTokenRepository.java`、`GatewayTokenController.java`；`uwork-client/frontend/src/main/device.ts`（Ed25519 密钥对生成、私钥入 safeStorage、指纹计算与注册调用）；`uwork-client/backend/uwork_kernel/device.py`（`device.json` 登记与读取——§1.4 内核所有者口径，含产品层行数台账登记）
+- Modify: `uwork-server/src/main/java/com/uwork/server/auth/SessionService.java`（access 签发增 `sid` claim——P-4）、`uwork-server/src/main/java/com/uwork/server/shared/Tokens.java`
+- Test: `uwork-server/src/test/java/com/uwork/server/it/SessionAuthIT.java`、`GatewayTokenIT.java`、`DeviceIT.java`；`uwork-client/backend/tests/test_device_identity.py`
 
 **Interfaces:**
 - Produces: `SessionAuth.resolve(authorizationHeader) -> SessionPrincipal(accountId, authSessionId, deviceId, policyVersion)`（验签＋`business_auth_session` 行 active＋`policy_version` 一致，否则 401 `AUTH_INVALID_CREDENTIALS` 语义；`deviceId` 取自会话行 `device_id`——DDL「桌面会话必填，网关拒绝无设备绑定的会话」，Task 8 四关联比对令牌设备＝会话设备）；设备身份协议按设计 §7.14——主进程生成 Ed25519 密钥对（私钥仅 OS 钥匙串；注册由主进程在登录会话建立后执行，渲染层消费面随 US-CLI-67（P2））、`public_key_fingerprint=SHA-256(公钥 DER)` 十六进制，`POST /api/v1/devices`（登录态；名称/平台/公钥/指纹；云端校验指纹与公钥一致性后生成 short_id 返回 device_id）；主进程注册成功后经内核既有票据鉴权 HTTP 通道把 device_id＋指纹交内核，由 `device.py` 落 `device.json`（§1.4 所有者＝内核；已登记则跳过注册＝幂等，无 `device.json` 才注册——同账号多设备各自独立生成新设备行，§7.14）；`POST /api/v1/gateway-tokens`（为当前账号＋指定设备签发，token 一次性回显、SHA-256 落 `token_hash`，`rate_limit` 默认 JSON）；`DELETE /api/v1/gateway-tokens/{id}`（吊销即时生效）。US-CLI-67 用户面（设备查看/下线）仍 P2 不做；§7.14「云端本阶段提供内部吊销接口位」落在 `DeviceRepository` 吊销方法（无用户界面、不开新端点）。吊销后网关侧拒绝在 Task 8 端到端复验。
@@ -127,8 +127,8 @@
 ### Task 6: 轮次时序（预检登记→准入校验→封账）
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/billing/SettleBatchRepository.java`、`RoundService.java`、`RulesResolver.java`（规则求值回落平台默认——P-10）、`RoundController.java`（`/api/v1/billing/rounds*`）、`billing/dto/*.java`
-- Test: `server/src/test/java/com/uwork/server/it/RoundIT.java`
+- Create: `uwork-server/src/main/java/com/uwork/server/billing/SettleBatchRepository.java`、`RoundService.java`、`RulesResolver.java`（规则求值回落平台默认——P-10）、`RoundController.java`（`/api/v1/billing/rounds*`）、`billing/dto/*.java`
+- Test: `uwork-server/src/test/java/com/uwork/server/it/RoundIT.java`
 
 **Interfaces:**
 - Produces: `POST /api/v1/billing/rounds`（登录态＋设备绑定校验；个人主体只能本人、组织主体从 `business_organization_space` 解析并校验组织/成员/模型许可；主体 `active` 行锁下插入 open 批次，保存账号/设备/会话/空间/主体、成员版本/月度周期、`rules_version`/`rules_snapshot`/`rate_version`/`pricing_snapshot` 快照；同 `reply_id` 重复仅在全部归属与快照一致且仍 open 时回读，closed 永不重开）；`POST /api/v1/billing/rounds/{reply_id}/checkpoint`（输入 reply_id，输出 should_stop/stop_reason/settled_credits/platform_covered_credits/effective_balance/effective_quota/precision——§5.6 协议）；`POST /api/v1/billing/rounds/{reply_id}/close`（轮结束报告：待已发尝试处理后置 closed＋`finished_reason`＋`settled_at`，不二次扣减；open 租期超时扫描以 interrupted/error 封账、无用量零额封账）。错误码用 §5.6 已登记六码（`BILLING_PRECHECK_REQUIRED`/`BILLING_ROUND_INVALID`/`BILLING_CALL_CONFLICT` 等）。
@@ -140,8 +140,8 @@
 ### Task 7: 统一守卫与耗尽语义
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/billing/GuardService.java`、`billing/dto/GuardVerdict.java`
-- Test: `server/src/test/java/com/uwork/server/it/GuardIT.java`
+- Create: `uwork-server/src/main/java/com/uwork/server/billing/GuardService.java`、`billing/dto/GuardVerdict.java`
+- Test: `uwork-server/src/test/java/com/uwork/server/it/GuardIT.java`
 
 **Interfaces:**
 - Produces: `GuardService.admitCall(replyId, requestId)`（主体锁内：`business_billing_subject.status='active'` 校验→实时有效余额＝`max(0, 有效 lot 余额−本主体所有尚未记账调用的在途已观测应计)`、成员有效额度同口径＋未覆盖一次最低费→余额/额度/并发统一检查→不通过返回拒绝码，通过则登记 admitted 计数）；`observe` 触发的停止判定（流式观测更新也触发）；耗尽语义（任一为 0→open 轮写 `stop_reason` 并返回 should_stop；充值不复活已停止旧轮；拿不到守卫结果按拒绝处理）。R-O 收尾唯一语义在网关侧配合（Task 8/10 收口）。
@@ -153,9 +153,9 @@
 ### Task 8: 网关出口 I——编解码、四关联准入与 SSE 中继
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/gateway/GatewayController.java`（`POST /api/v1/model-gateway/v1/chat/completions`）、`GatewayCodec.java`（请求 DTO 白名单＋chunk 回编，平移旧仓 codec 结构）、`GatewayChatRequest.java`、`AdmissionService.java`（四关联＋admitted 先落库）、`UpstreamClient.java`（JDK HttpClient）、`gateway/dto/*.java`
-- Create: `server/src/test/java/com/uwork/server/it/support/FakeUpstreamServer.java`（本地 OpenAI 兼容仿真上游——回显请求体、可控注入、请求计数，P-8）
-- Test: `server/src/test/java/com/uwork/server/it/GatewayProxyIT.java`
+- Create: `uwork-server/src/main/java/com/uwork/server/gateway/GatewayController.java`（`POST /api/v1/model-gateway/v1/chat/completions`）、`GatewayCodec.java`（请求 DTO 白名单＋chunk 回编，平移旧仓 codec 结构）、`GatewayChatRequest.java`、`AdmissionService.java`（四关联＋admitted 先落库）、`UpstreamClient.java`（JDK HttpClient）、`gateway/dto/*.java`
+- Create: `uwork-server/src/test/java/com/uwork/server/it/support/FakeUpstreamServer.java`（本地 OpenAI 兼容仿真上游——回显请求体、可控注入、请求计数，P-8）
+- Test: `uwork-server/src/test/java/com/uwork/server/it/GatewayProxyIT.java`
 
 **Interfaces:**
 - Produces: 请求链＝Bearer 网关令牌（→device→account）＋`X-UWork-Reply-Id`/`X-UWork-Request-Id` 头＋open 轮归属一致（账号/设备/主体/会话逐调用复查；登录会话复查＝按 open 轮 `auth_session_id` 查 `business_auth_session` 行 active、未撤销、`device_id` 与令牌设备一致——§6.5.1 设备令牌+登录会话双校验）＋严格模型身份（model ∈ 目录，P-3）＋`GuardService.admitCall` → **admitted 记录先落库（`request_digest` 计算，入库失败不发送）** → 渠道 `param_mapping` 应用 → 上游发送 → SSE 逐帧中继（`StreamingResponseBody`）。调用登记 `source`（§2.7.1 `business_usage_record.source` 枚举）：会话模型调用＝`model_call`，辅助调用 `compaction`/`memory`/`title`/`embedding`/`rerank` 结算路径本期就绪（范围外条目落点；内核接线阶段 5）。`request_id` 幂等：相同 request_id 重复请求且摘要/归属一致不重发上游（回读在途），不一致 `BILLING_CALL_CONFLICT`。错误码：Q-2 清单。
@@ -167,9 +167,9 @@
 ### Task 9: 网关出口 II——路由、重试与故障转移
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/gateway/ChannelRouter.java`、`ErrorClassifier.java`、`RetryPolicy.java`
+- Create: `uwork-server/src/main/java/com/uwork/server/gateway/ChannelRouter.java`、`ErrorClassifier.java`、`RetryPolicy.java`
 - Modify: `GatewayController.java`/`AdmissionService.java`（接入路由与重试）
-- Test: `server/src/test/java/com/uwork/server/it/FailoverIT.java`
+- Test: `uwork-server/src/test/java/com/uwork/server/it/FailoverIT.java`
 
 **Interfaces:**
 - Produces: `ChannelRouter.route(modelId)`（优先级→权重→启用状态，同模型多渠道候选序）；`ErrorClassifier.classify(httpStatus, error) -> RETRYABLE/SWITCHABLE/PASS_THROUGH`；重试语义（PoC-5）：渠道级错误分类重试、按权重切换，**每次实际尝试独立 `retry_seq`**、切换前重新检查轮次/余额/额度（复检守卫）、已停止不得重试、失败尝试 `is_billable=false`、重复用量不重复计费、错误显式透传。六供应商 `param_mapping` 种子数据行（百炼/DeepSeek/智谱/Kimi/MiniMax/OpenAI——Q-4 裁定六家全清单，按 §9.9 映射表数据化；MiniMax 行缺权威映射，随 Q-8 裁定后落）。
@@ -181,9 +181,9 @@
 ### Task 10: 计量与记账闭环＋对账（HAZARD-22 防线）
 
 **Files:**
-- Create: `server/src/main/java/com/uwork/server/billing/UsageObserver.java`、`CallAccountService.java`、`ReconcileJob.java`（每日恒等＋每小时 usage 对账告警）；`gateway/MeteringEndpoint.java`（流中观测接入）
+- Create: `uwork-server/src/main/java/com/uwork/server/billing/UsageObserver.java`、`CallAccountService.java`、`ReconcileJob.java`（每日恒等＋每小时 usage 对账告警）；`gateway/MeteringEndpoint.java`（流中观测接入）
 - Modify: `GatewayController.java`（流中 usage 观测与结束回调）
-- Test: `server/src/test/java/com/uwork/server/it/MeteringIT.java`
+- Test: `uwork-server/src/test/java/com/uwork/server/it/MeteringIT.java`
 
 **Interfaces:**
 - Produces: 流中观测（供应商流有 usage 取累计值；否则按输入与已收输出估算 `observed_credits` 标 `estimated`；结束用最终原生 usage 校正；缺失＝NULL/unknown 不当 0——客户端事件绝非收费真源）；`CallAccountService.settleCall(requestId, retrySeq)`＝每调用结束记账（固定锁序主体→成员额度→轮次→调用→lot；锁内查 `accounted_at` 与 usage 幂等键；归一后按 §5.4.2 累计差额计价；FIFO 扣减＋尾差平台承担；同事务写 `business_usage_record`/consume 流水/成员 used/批次累计/`accounted_at` 并清除 observed；失败事务可重放不双扣）；封账联动（Task 6 close 只封账不二次扣减）；`ReconcileJob`（每日：`Σ流水=Σ批次剩余=余额` 两侧独立断言；每小时：网关原生 usage 对内核事件与批次，差异 >0.5% 告警并置主体 frozen；对账告警为 `USAGE_UNPAIRED` 语义——§5.6：仅告警不据其收费。frozen 恢复流最小面：service 方法级恢复＋`version` 递增＋审计行，§5.5.3 口径，不开 HTTP 端点——管理面随阶段 3）。
@@ -195,7 +195,7 @@
 ### Task 11: L5 云端层与 §5.11 验收自动化
 
 **Files:**
-- Create: `server/src/test/java/com/uwork/server/it/L5CloudIT.java`、`ConcurrencyIT.java`、`BillingAcceptanceIT.java`
+- Create: `uwork-server/src/test/java/com/uwork/server/it/L5CloudIT.java`、`ConcurrencyIT.java`、`BillingAcceptanceIT.java`
 - Modify: `Makefile`（新目标 `e2e-l5`：起 dev-mysql → 跑三个 IT，形制对齐 `e2e-l1`）
 
 **Interfaces:** 验收门=总纲阶段 2 行：L5 云端层＋§5.11 自动化（Q-3 批准子集）。
@@ -208,8 +208,8 @@
 ### Task 12: PoC 验证（§6.7 全判据）与上游参数基线核证
 
 **Files:**
-- Create: `client/backend/tests/poc/conftest.py`（复用 `test_e2e_l1.py` server 拉起形制＋网关令牌与预检封装）、`test_poc1_param_fidelity.py`、`test_poc3_stream_fidelity.py`、`test_poc4_latency.py`、`test_poc5_failover.py`、`test_poc6_attribution.py`、`poc2_sample_collect.py`（样本采集与比对脚本，非 pytest 断言）
-- Modify: `Makefile`（`poc-gateway`：起 dev-mysql → `cd client/backend && uv run pytest tests/poc -q`；并把 `tests/poc` 自默认收集排除——pytest `norecursedirs` 或等价，`make kernel-test` 无上游密钥不红且无跳过，总纲 §2 默认集口径不受影响；`poc-gateway` 以显式路径运行不受排除影响）
+- Create: `uwork-client/backend/tests/poc/conftest.py`（复用 `test_e2e_l1.py` server 拉起形制＋网关令牌与预检封装）、`test_poc1_param_fidelity.py`、`test_poc3_stream_fidelity.py`、`test_poc4_latency.py`、`test_poc5_failover.py`、`test_poc6_attribution.py`、`poc2_sample_collect.py`（样本采集与比对脚本，非 pytest 断言）
+- Modify: `Makefile`（`poc-gateway`：起 dev-mysql → `cd uwork-client/backend && uv run pytest tests/poc -q`；并把 `tests/poc` 自默认收集排除——pytest `norecursedirs` 或等价，`make kernel-test` 无上游密钥不红且无跳过，总纲 §2 默认集口径不受影响；`poc-gateway` 以显式路径运行不受排除影响）
 
 **Interfaces:** PoC 载体＝官方模型类（api_base 指向本地网关＋网关令牌）→ 网关 → 真实上游（密钥 env `UWORK_POC_<PROVIDER>_API_KEY` 注入，不落盘）；智谱无官方模型类，按 §9.9「兼容端点」口径以官方 OpenAI 兼容模型类接入；MiniMax 载体随 Q-8 官方模型类核证落位。判据原文以 §6.7 表为准；覆盖面＝六家全清单（百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI——Q-4 裁定，§6.7/DECISION-27 已同步）。
 

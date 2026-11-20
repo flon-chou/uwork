@@ -35,7 +35,7 @@
        └─ 本机回环 → 可选 Ollama 本地嵌入服务
 云端：Java 25 / Spring Boot 4.1 / MySQL 8.0+
   identity / organization / billing / pricing / catalog / expert / model_gateway / audit
-  平台运营后台：admin（独立 Web 控制台，内网与权限控制）
+  管理控制台：uwork-console（单一 Web 前端包承载企业管理与平台运营，业务与权限边界独立；平台运营入口保持内网与权限控制）
 ```
 
 ### 部署与网络边界
@@ -51,12 +51,12 @@
 
 | 目标资产 | 职责 | 明确不做 | 复用起点 |
 |---|---|---|---|
-| client/frontend/ | 客户端前端：桌面交互与主进程平台能力 | 账务、成员权限和组织政策的权威判定 | Electron、antd 6、AntD X |
-| client/backend/ | 客户端后端·本地内核：官方应用装配与必要产品适配 | 自建会话、压缩器、权限引擎、MCP 宿主或调度引擎 | AgentScope 2.0.12 |
-| server/ | 云端后台服务：身份、组织、计费、定价、目录、专家、网关、审计（平台域与企业域接口） | 保存用户会话正文；代替端侧执行通用工具 | 旧 agentcore 治理逻辑与出口网关代码 |
-| console/ | 平台和企业端管理控制台（web） | 成员工作台与客户端设置 | 旧管理端脚手架 |
+| uwork-client/frontend/ | 客户端前端：桌面交互与主进程平台能力 | 账务、成员权限和组织政策的权威判定 | Electron、antd 6、AntD X |
+| uwork-client/backend/ | 客户端后端·本地内核：官方应用装配与必要产品适配 | 自建会话、压缩器、权限引擎、MCP 宿主或调度引擎 | AgentScope 2.0.12 |
+| uwork-server/ | 云端后台服务：身份、组织、计费、定价、目录、专家、网关、审计（平台域与企业域接口） | 保存用户会话正文；代替端侧执行通用工具 | 旧 agentcore 治理逻辑与出口网关代码 |
+| uwork-console/ | 平台和企业端管理控制台（web）：单一前端包承载企业管理与平台运营功能，业务与权限边界保持独立；企业功能尚未完整落地 | 成员工作台与客户端设置 | 旧管理端脚手架 |
 
-依赖方向：`client/frontend/renderer → client/frontend/main → client/backend → agentscope`；`client/backend → server`；`console → server`。禁止云端依赖客户端后端代码、客户端后端依赖前端代码、产品层导入官方私有模块。目录裁定与竞品对照（Coze Studio/Dify/AnythingLLM/Cherry Studio）见 2026-11-18 用户裁定。
+依赖方向：`uwork-client/frontend/src/renderer → uwork-client/frontend/src/main → uwork-client/backend → agentscope`；`uwork-client/backend → uwork-server`；`uwork-console → uwork-server`。禁止云端依赖客户端后端代码、客户端后端依赖前端代码、产品层导入官方私有模块。目录裁定与竞品对照（Coze Studio/Dify/AnythingLLM/Cherry Studio）见 2026-11-18 用户裁定。
 
 ## 4. 契约策略
 

@@ -31,7 +31,7 @@
 
 ## 4. 技术守护（不存在性验证）
 
-- `server/src/test/java/com/uwork/server/it/DualProductLineIT.java`：
+- `uwork-server/src/test/java/com/uwork/server/it/DualProductLineIT.java`：
   - ① 定时任务唯一面＝ReconcileJob（对账），出现其他 `@Scheduled` 即红；
   - ② 数据源唯一（主库），无旧库连接；
   - ③ 实际路由 ⊆ 已登记端点全集（反向断言——强推/自动迁移端点无从落地）。

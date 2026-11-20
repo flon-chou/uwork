@@ -6,7 +6,7 @@
 
 **目标**：修复阶段 0～3 已实现机制中的安全、事务、隔离、恢复和真实接线缺陷，完成跨端实际执行、六家供应商 PoC 与七天账单核对，形成阶段 4 解禁证据。
 
-**架构**：保留 Electron → Python/AgentScope → Java 控制面与模型网关、console → server 的既定边界；保持模块化单体和同库账务事务。按身份生命周期、消费生命周期、持久化边界逐条闭合，不新增第二套模型调用限额、通用任务平台、契约生成管线或微服务拆分。
+**架构**：保留 Electron → Python/AgentScope → Java 控制面与模型网关、uwork-console → uwork-server 的既定边界；保持模块化单体和同库账务事务。按身份生命周期、消费生命周期、持久化边界逐条闭合，不新增第二套模型调用限额、通用任务平台、契约生成管线或微服务拆分。
 
 **技术栈**：沿用 AgentScope 2.0.12、Python 3.12/uv、Electron/React/antd 6、Java 25 release/Spring Boot/JDBC/MySQL；验证沿用 pytest、Vitest、真实 MySQL IT 与 Electron 冒烟。第三方能力以本机安装版本和官方公开接口为准，不升级技术栈来掩盖问题。
 
@@ -57,45 +57,45 @@
 
 | 编号 | 问题与证据锚点（均相对仓库根） | 证据级别 | 主责 | 验收 |
 |---|---|---|---|---|
-| F01 | `server/src/main/java/com/uwork/server/auth/SessionService.java:51`：策略版本不校验、轮换非原子、可叉链 | 复现＋源码 | T02 | 身份-1/2 |
-| F02 | `server/src/main/java/com/uwork/server/auth/AuthSessionRepository.java:40`：刷新丢设备；旧会话行被正常轮换吊销又被在途轮引用 | 复现＋源码 | T02 | 身份-3 |
-| F03 | `server/src/main/java/com/uwork/server/auth/VerificationCodeService.java:101`：错误计数随注册事务回滚 | 复现 | T02 | 身份-4 |
-| F04 | `client/frontend/src/main/auth.ts:62`：凭证穿 IPC、加密结果丢弃、无读取/轮换/退出闭环 | 源码 | T03 | 桌面-1/2 |
-| F05 | `client/backend/uwork_kernel/app.py:37`：官方库位于共享设备根 | 源码 | T03 | 桌面-3 |
-| F06 | `client/frontend/src/main/device.ts:70`：本地身份存在即跳过新会话绑定，登记并发可能覆盖私钥 | 源码 | T03 | 桌面-4/5 |
-| F07 | `client/frontend/src/main/kernel.ts:33`、`client/frontend/src/main/index.ts:76`：退出与启动失败恢复未闭合 | 源码 | T03 | 桌面-6 |
-| F08 | `server/src/main/java/com/uwork/server/auth/AuthConfigService.java:55`：人机验证只有配置、没有执行 | 源码 | T12 | 配置-3 |
-| F09 | `server/src/main/java/com/uwork/server/gateway/MeteringEndpoint.java:63`：整包响应写用量 JSON | 提取器复现＋源码 | T04 | 隐私-1 |
-| F10 | `server/src/main/java/com/uwork/server/audit/AuditIngestionController.java:73`：任意 metadata 入库/回显 | 源码 | T04 | 隐私-2 |
-| F11 | `server/src/main/java/com/uwork/server/expert/ExpertController.java:203`：匿名 schema 透传团队规则正文 | 源码 | T04 | 隐私-3 |
-| F12 | `server/src/main/java/com/uwork/server/audit/AuditChainValidator.java:28`：批次重新起链，与本地递增链位置/创世值不一致；缺跨批重放闭环 | 源码 | T04 | 隐私-4 |
-| F13 | `server/src/main/java/com/uwork/server/gateway/AdmissionService.java:126`：实际模型、当前许可和价格快照未绑定 | 源码 | T05 | 价格-1/2 |
-| F14 | `server/src/main/java/com/uwork/server/billing/CallAccountService.java:178`：分时规则结算时重查，旧轮可追溯变价 | 源码 | T05 | 价格-3 |
-| F15 | `server/src/main/java/com/uwork/server/gateway/GatewayController.java:103`：流结束后才观测 | 源码 | T06 | 守卫-1 |
-| F16 | `server/src/main/java/com/uwork/server/billing/RoundService.java:190`：checkpoint 未走真实裁决 | 源码 | T06 | 守卫-2 |
-| F17 | `server/src/main/java/com/uwork/server/billing/RulesResolver.java:155`：并发限额有写无执行；守卫与 admitted 分属事务 | 源码 | T06 | 守卫-3/4 |
-| F18 | `server/src/main/java/com/uwork/server/billing/GuardService.java:150`：成员在途求和无月份过滤，调用沿用轮次月份 | 源码 | T06 | 守卫-5 |
-| F19 | `server/src/main/java/com/uwork/server/billing/BillingSubjectRepository.java:20`：首次创建主体的间隙锁死锁 | 复现 | T07 | 账务-1 |
-| F20 | `server/src/main/java/com/uwork/server/billing/CallAccountService.java:72`、`:199`：RR 锁前定位读导致陈旧累计快照 | 交错待验 | T07 | 账务-2 |
-| F21 | `server/src/main/java/com/uwork/server/billing/LedgerService.java:65`：frozen 错阻已发送调用结算 | 源码 | T07 | 账务-3 |
-| F22 | `server/src/main/java/com/uwork/server/billing/CallAccountService.java:216`：ended 未记账漏扫描、恢复无生产调度 | 源码 | T08 | 恢复-1/2 |
-| F23 | `server/src/main/java/com/uwork/server/billing/RoundService.java:223`：未等在途处理即封账 | 源码 | T08 | 恢复-3 |
-| F24 | `server/src/main/java/com/uwork/server/gateway/GatewayController.java:181`：发送不确定也重试；流中异常绕过收尾 | 源码 | T08 | 恢复-4 |
-| F25 | `server/src/main/java/com/uwork/server/gateway/UpstreamClient.java:19`：体流读超时、取消与资源回收未实测 | 行为待验 | T08 | 恢复-5 |
-| F26 | `server/src/main/java/com/uwork/server/billing/ReconcileJob.java:83`：非一致读可误冻结；遗漏未记账调用 | 交错待验＋源码 | T09 | 对账-1/2 |
-| F27 | `server/src/main/java/com/uwork/server/billing/ReconcileJob.java:35`：每日结果仅返回；调度/结果/告警不闭合 | 源码 | T09 | 对账-3 |
-| F28 | `server/src/main/java/com/uwork/server/billing/ReconcileQueryService.java:79`：按账号时间窗关联流水，跨轮/组织串账 | 源码 | T09 | 对账-4 |
-| F29 | `server/src/main/java/com/uwork/server/plan/PlanAdminService.java:104`：失败写入残留版本/限额 | 复现 | T10 | 发布-1 |
+| F01 | `uwork-server/src/main/java/com/uwork/server/auth/SessionService.java:51`：策略版本不校验、轮换非原子、可叉链 | 复现＋源码 | T02 | 身份-1/2 |
+| F02 | `uwork-server/src/main/java/com/uwork/server/auth/AuthSessionRepository.java:40`：刷新丢设备；旧会话行被正常轮换吊销又被在途轮引用 | 复现＋源码 | T02 | 身份-3 |
+| F03 | `uwork-server/src/main/java/com/uwork/server/auth/VerificationCodeService.java:101`：错误计数随注册事务回滚 | 复现 | T02 | 身份-4 |
+| F04 | `uwork-client/frontend/src/main/auth.ts:62`：凭证穿 IPC、加密结果丢弃、无读取/轮换/退出闭环 | 源码 | T03 | 桌面-1/2 |
+| F05 | `uwork-client/backend/uwork_kernel/app.py:37`：官方库位于共享设备根 | 源码 | T03 | 桌面-3 |
+| F06 | `uwork-client/frontend/src/main/device.ts:70`：本地身份存在即跳过新会话绑定，登记并发可能覆盖私钥 | 源码 | T03 | 桌面-4/5 |
+| F07 | `uwork-client/frontend/src/main/kernel.ts:33`、`uwork-client/frontend/src/main/index.ts:76`：退出与启动失败恢复未闭合 | 源码 | T03 | 桌面-6 |
+| F08 | `uwork-server/src/main/java/com/uwork/server/auth/AuthConfigService.java:55`：人机验证只有配置、没有执行 | 源码 | T12 | 配置-3 |
+| F09 | `uwork-server/src/main/java/com/uwork/server/gateway/MeteringEndpoint.java:63`：整包响应写用量 JSON | 提取器复现＋源码 | T04 | 隐私-1 |
+| F10 | `uwork-server/src/main/java/com/uwork/server/audit/AuditIngestionController.java:73`：任意 metadata 入库/回显 | 源码 | T04 | 隐私-2 |
+| F11 | `uwork-server/src/main/java/com/uwork/server/expert/ExpertController.java:203`：匿名 schema 透传团队规则正文 | 源码 | T04 | 隐私-3 |
+| F12 | `uwork-server/src/main/java/com/uwork/server/audit/AuditChainValidator.java:28`：批次重新起链，与本地递增链位置/创世值不一致；缺跨批重放闭环 | 源码 | T04 | 隐私-4 |
+| F13 | `uwork-server/src/main/java/com/uwork/server/gateway/AdmissionService.java:126`：实际模型、当前许可和价格快照未绑定 | 源码 | T05 | 价格-1/2 |
+| F14 | `uwork-server/src/main/java/com/uwork/server/billing/CallAccountService.java:178`：分时规则结算时重查，旧轮可追溯变价 | 源码 | T05 | 价格-3 |
+| F15 | `uwork-server/src/main/java/com/uwork/server/gateway/GatewayController.java:103`：流结束后才观测 | 源码 | T06 | 守卫-1 |
+| F16 | `uwork-server/src/main/java/com/uwork/server/billing/RoundService.java:190`：checkpoint 未走真实裁决 | 源码 | T06 | 守卫-2 |
+| F17 | `uwork-server/src/main/java/com/uwork/server/billing/RulesResolver.java:155`：并发限额有写无执行；守卫与 admitted 分属事务 | 源码 | T06 | 守卫-3/4 |
+| F18 | `uwork-server/src/main/java/com/uwork/server/billing/GuardService.java:150`：成员在途求和无月份过滤，调用沿用轮次月份 | 源码 | T06 | 守卫-5 |
+| F19 | `uwork-server/src/main/java/com/uwork/server/billing/BillingSubjectRepository.java:20`：首次创建主体的间隙锁死锁 | 复现 | T07 | 账务-1 |
+| F20 | `uwork-server/src/main/java/com/uwork/server/billing/CallAccountService.java:72`、`:199`：RR 锁前定位读导致陈旧累计快照 | 交错待验 | T07 | 账务-2 |
+| F21 | `uwork-server/src/main/java/com/uwork/server/billing/LedgerService.java:65`：frozen 错阻已发送调用结算 | 源码 | T07 | 账务-3 |
+| F22 | `uwork-server/src/main/java/com/uwork/server/billing/CallAccountService.java:216`：ended 未记账漏扫描、恢复无生产调度 | 源码 | T08 | 恢复-1/2 |
+| F23 | `uwork-server/src/main/java/com/uwork/server/billing/RoundService.java:223`：未等在途处理即封账 | 源码 | T08 | 恢复-3 |
+| F24 | `uwork-server/src/main/java/com/uwork/server/gateway/GatewayController.java:181`：发送不确定也重试；流中异常绕过收尾 | 源码 | T08 | 恢复-4 |
+| F25 | `uwork-server/src/main/java/com/uwork/server/gateway/UpstreamClient.java:19`：体流读超时、取消与资源回收未实测 | 行为待验 | T08 | 恢复-5 |
+| F26 | `uwork-server/src/main/java/com/uwork/server/billing/ReconcileJob.java:83`：非一致读可误冻结；遗漏未记账调用 | 交错待验＋源码 | T09 | 对账-1/2 |
+| F27 | `uwork-server/src/main/java/com/uwork/server/billing/ReconcileJob.java:35`：每日结果仅返回；调度/结果/告警不闭合 | 源码 | T09 | 对账-3 |
+| F28 | `uwork-server/src/main/java/com/uwork/server/billing/ReconcileQueryService.java:79`：按账号时间窗关联流水，跨轮/组织串账 | 源码 | T09 | 对账-4 |
+| F29 | `uwork-server/src/main/java/com/uwork/server/plan/PlanAdminService.java:104`：失败写入残留版本/限额 | 复现 | T10 | 发布-1 |
 | F30 | catalog/expert/plan 发布先读后无条件更新；状态与审计非同一原子转换 | 源码 | T10 | 发布-2/3 |
-| F31 | `server/src/main/java/com/uwork/server/catalog/ArtifactScanner.java:70`：先全量分配内存再检查解压上限 | 源码 | T11 | 制品-1 |
-| F32 | `server/src/main/java/com/uwork/server/catalog/ArtifactStore.java:26`：半文件存在即复用 | 复现 | T11 | 制品-2 |
-| F33 | `server/src/main/resources/application.properties:2`：开发密钥在通用配置；签名约定变量未正确接线 | 源码 | T11 | 制品-3 |
-| F34 | `server/src/main/java/com/uwork/server/mail/MailConfigService.java:37`：生产装配强依赖开发投递器 | 复现 | T12 | 配置-1 |
-| F35 | `server/src/main/java/com/uwork/server/pricing/PricingAnnounceConfig.java:14`：管理配置易失；邮件缺只读配置入口 | 源码 | T12 | 配置-2 |
+| F31 | `uwork-server/src/main/java/com/uwork/server/catalog/ArtifactScanner.java:70`：先全量分配内存再检查解压上限 | 源码 | T11 | 制品-1 |
+| F32 | `uwork-server/src/main/java/com/uwork/server/catalog/ArtifactStore.java:26`：半文件存在即复用 | 复现 | T11 | 制品-2 |
+| F33 | `uwork-server/src/main/resources/application.properties:2`：开发密钥在通用配置；签名约定变量未正确接线 | 源码 | T11 | 制品-3 |
+| F34 | `uwork-server/src/main/java/com/uwork/server/mail/MailConfigService.java:37`：生产装配强依赖开发投递器 | 复现 | T12 | 配置-1 |
+| F35 | `uwork-server/src/main/java/com/uwork/server/pricing/PricingAnnounceConfig.java:14`：管理配置易失；邮件缺只读配置入口 | 源码 | T12 | 配置-2 |
 | F36 | console：GET body、编辑丢 ID、专家无版本、套餐无发布、目录无创建、导入摘要代全文 | 源码＋请求构造复现 | T13 | 页面-1～6 |
-| F37 | `server/src/test/java/com/uwork/server/it/L7PricingIT.java:151` 自等断言；`console/vite.config.ts:20` 全局豁免异常 | 源码 | T14 | 复验-1/2 |
+| F37 | `uwork-server/src/test/java/com/uwork/server/it/L7PricingIT.java:151` 自等断言；`uwork-console/vite.config.ts:20` 全局豁免异常 | 源码 | T14 | 复验-1/2 |
 | F38 | PoC只手工驱动部分钩子；采样脚本缺关联/缓存写、缺账单仍零退出；上游成本有字段无写入链 | 源码＋未执行记录 | T15 | 价格-4/恢复-6/复验-3/供应商-1～6 |
-| F39 | `server/src/main/java/com/uwork/server/auth/AuthController.java:78` 直接相信传入转发头，限流来源缺可信边界 | 源码，计划核对时补入 | T02 | 身份-5 |
+| F39 | `uwork-server/src/main/java/com/uwork/server/auth/AuthController.java:78` 直接相信传入转发头，限流来源缺可信边界 | 源码，计划核对时补入 | T02 | 身份-5 |
 
 ## 3. 执行方案与最小结构调整
 
@@ -198,11 +198,11 @@ T03～T13 全部通过 → T14 → T15 → T16
 
 ### T01：冻结生效登记与可信执行基线
 
-**修改文件**：`docs/design/software-design.md`、`docs/design/architecture.md`、`docs/design/glossary.md`、`docs/design/client.md`、`docs/design/enterprise.md`、`docs/design/platform.md`；`server/src/main/resources/db/cloud_schema.sql`、`client/backend/uwork_kernel/schema/local_schema.sql`、`server/src/main/java/com/uwork/server/api/ApiError.java`；`tools/gen_runtime_paths.py`、`Makefile`、`scripts/dev/mysql.sh`；`client/backend/tests/conftest.py`、`client/backend/tests/test_e2e_l1.py`、`client/backend/tests/poc/conftest.py`、`client/backend/tests/poc/test_poc6_attribution.py`。
+**修改文件**：`docs/design/software-design.md`、`docs/design/architecture.md`、`docs/design/glossary.md`、`docs/design/client.md`、`docs/design/enterprise.md`、`docs/design/platform.md`；`uwork-server/src/main/resources/db/cloud_schema.sql`、`uwork-client/backend/uwork_kernel/schema/local_schema.sql`、`uwork-server/src/main/java/com/uwork/server/api/ApiError.java`；`tools/gen_runtime_paths.py`、`Makefile`、`scripts/dev/mysql.sh`；`uwork-client/backend/tests/conftest.py`、`uwork-client/backend/tests/test_e2e_l1.py`、`uwork-client/backend/tests/poc/conftest.py`、`uwork-client/backend/tests/poc/test_poc6_attribution.py`。
 
-**新增文件**：`client/backend/tests/cloud_stack.py`，仅统一测试用真实server的启动/关闭、数据库名与日志路径传递，不承担产品运行职责。
+**新增文件**：`uwork-client/backend/tests/cloud_stack.py`，仅统一测试用真实server的启动/关闭、数据库名与日志路径传递，不承担产品运行职责。
 
-**测试文件**：`server/src/test/java/com/uwork/server/it/CloudSchemaIT.java`、`server/src/test/java/com/uwork/server/it/ItDatabase.java`、`client/backend/tests/test_local_schema.py`、`client/backend/tests/test_runtime_paths.py`。
+**测试文件**：`uwork-server/src/test/java/com/uwork/server/it/CloudSchemaIT.java`、`uwork-server/src/test/java/com/uwork/server/it/ItDatabase.java`、`uwork-client/backend/tests/test_local_schema.py`、`uwork-client/backend/tests/test_runtime_paths.py`。
 
 **输入/输出**：输入本计划 §3；输出稳定会话与 refresh 历史、closing、完整价格集、链字节协议、配置/对账持久化的唯一登记。新增表仅为 `business_auth_refresh_token`、`system_pricing_config`、`system_reconcile_run`；其他调整复用已有实体。最终表数由脚本实际解析断言，不沿用 45 的旧常量。
 
@@ -217,19 +217,19 @@ T03～T13 全部通过 → T14 → T15 → T16
 
 ```bash
 make guardrails paths-check
-mvn -f server/pom.xml -q test -Dtest=CloudSchemaIT -Dgroups=it -Dsurefire.exclude.it=
-uv run --project client/backend pytest client/backend/tests/test_local_schema.py client/backend/tests/test_runtime_paths.py -q
+mvn -f uwork-server/pom.xml -q test -Dtest=CloudSchemaIT -Dgroups=it -Dsurefire.exclude.it=
+uv run --project uwork-client/backend pytest uwork-client/backend/tests/test_local_schema.py uwork-client/backend/tests/test_runtime_paths.py -q
 ```
 
 **通过条件**：登记没有悬空语义；新旧接口清单唯一；全体测试设施能读取新结构，不触碰非测试库。此任务不以建立大量占位类作为完成证据。
 
 ### T02：稳定会话、原子刷新与认证失败计数
 
-**修改文件**：`server/src/main/java/com/uwork/server/auth/SessionService.java`、`AuthSessionRepository.java`、`SessionAuth.java`、`AuthController.java`、`RegistrationService.java`、`VerificationCodeService.java`、`RegistrationTicketRepository.java`、`PasswordResetService.java`、`AuthConfigAdminService.java`、`AccountRepository.java`（以上未写完整目录者均在同一 auth 目录）。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/auth/SessionService.java`、`AuthSessionRepository.java`、`SessionAuth.java`、`AuthController.java`、`RegistrationService.java`、`VerificationCodeService.java`、`RegistrationTicketRepository.java`、`PasswordResetService.java`、`AuthConfigAdminService.java`、`AccountRepository.java`（以上未写完整目录者均在同一 auth 目录）。
 
-**新增文件**：`server/src/main/java/com/uwork/server/auth/RefreshTokenRepository.java`，仅封装轮换历史持久化。
+**新增文件**：`uwork-server/src/main/java/com/uwork/server/auth/RefreshTokenRepository.java`，仅封装轮换历史持久化。
 
-**测试文件**：`server/src/test/java/com/uwork/server/it/LoginIT.java`、`RegistrationIT.java`、`PasswordResetIT.java`、`SessionAuthIT.java`、`AuthConfigAdminIT.java`、`DeviceIT.java`；共享 `ItAccounts.java` 随稳定会话调整。同步替换LoginIT对`family_id/rotated_from/refresh_token_hash`旧列的直接断言，按新历史表验证链；所有账号/会话清理先清关联测试历史，PoC会话助手与真实E2E同步迁入，不保留废弃列过门。
+**测试文件**：`uwork-server/src/test/java/com/uwork/server/it/LoginIT.java`、`RegistrationIT.java`、`PasswordResetIT.java`、`SessionAuthIT.java`、`AuthConfigAdminIT.java`、`DeviceIT.java`；共享 `ItAccounts.java` 随稳定会话调整。同步替换LoginIT对`family_id/rotated_from/refresh_token_hash`旧列的直接断言，按新历史表验证链；所有账号/会话清理先清关联测试历史，PoC会话助手与真实E2E同步迁入，不保留废弃列过门。
 
 **接口**：保留 `SessionService.issue(String,int)` / `rotate(String)` 返回 `AuthSessionResponse`；`SessionPrincipal.authSessionId()` 改为稳定会话 ID；logout 通过当前 Bearer 撤销当前稳定会话。
 
@@ -269,16 +269,16 @@ void wrongCodeAttemptsSurviveRejectedRegistration() throws Exception {
 - [ ] 运行下列回归并检查 XML 的实际用例数、错误和跳过；提交仅按 §7 授权规则。
 
 ```bash
-mvn -f server/pom.xml -q test -Dtest='LoginIT,RegistrationIT,PasswordResetIT,SessionAuthIT,AuthConfigAdminIT,DeviceIT' -Dgroups=it -Dsurefire.exclude.it=
+mvn -f uwork-server/pom.xml -q test -Dtest='LoginIT,RegistrationIT,PasswordResetIT,SessionAuthIT,AuthConfigAdminIT,DeviceIT' -Dgroups=it -Dsurefire.exclude.it=
 ```
 
 ### T03：设备、凭据与单账号运行时闭环
 
-**修改文件**：`client/frontend/src/main/auth.ts`、`device.ts`、`kernel.ts`、`index.ts`；`client/frontend/src/preload/index.ts`；`client/frontend/src/renderer/src/authStore.ts`、`App.tsx`、`pages/Home.tsx`；`client/backend/uwork_kernel/app.py`、`identity.py`、`proxy.py`、`device.py`、`db.py`；`server/src/main/java/com/uwork/server/gateway/DeviceController.java`、`DeviceRepository.java`。
+**修改文件**：`uwork-client/frontend/src/main/auth.ts`、`device.ts`、`kernel.ts`、`index.ts`；`uwork-client/frontend/src/preload/index.ts`；`uwork-client/frontend/src/renderer/src/authStore.ts`、`App.tsx`、`pages/Home.tsx`；`uwork-client/backend/uwork_kernel/app.py`、`identity.py`、`proxy.py`、`device.py`、`db.py`；`uwork-server/src/main/java/com/uwork/server/gateway/DeviceController.java`、`DeviceRepository.java`。
 
-**新增文件**：`client/frontend/tests/identity-smoke.ts`（真实Electron身份链载体），`client/frontend/src/main/auth-session-store.ts`（主进程凭据持久化单点）。修改`client/frontend/package.json`与`client/frontend/tsconfig.json`，把测试载体纳入类型检查；现有main/index.ts增加`--smoke-identity`分支复用同一应用、真实preload和IPC，脚本固定为`electron-vite build && electron out/main/index.js --smoke-identity`，不另建桌面应用或第二构建工具。
+**新增文件**：`uwork-client/frontend/tests/identity-smoke.ts`（真实Electron身份链载体），`uwork-client/frontend/src/main/auth-session-store.ts`（主进程凭据持久化单点）。修改`uwork-client/frontend/package.json`与`uwork-client/frontend/tsconfig.json`，把测试载体纳入类型检查；现有main/index.ts增加`--smoke-identity`分支复用同一应用、真实preload和IPC，脚本固定为`electron-vite build && electron out/main/index.js --smoke-identity`，不另建桌面应用或第二构建工具。
 
-**测试文件**：`client/backend/tests/conftest.py`、`test_identity_bridge.py`、`test_device_identity.py`、`test_official_skeleton.py`、`test_e2e_l1.py`；`server/src/test/java/com/uwork/server/it/DeviceIT.java`、`GatewayTokenIT.java`。共享conftest中的build_app调用必须一起传入合法账号，不能让哨兵因沿用旧装配方式而误报。
+**测试文件**：`uwork-client/backend/tests/conftest.py`、`test_identity_bridge.py`、`test_device_identity.py`、`test_official_skeleton.py`、`test_e2e_l1.py`；`uwork-server/src/test/java/com/uwork/server/it/DeviceIT.java`、`GatewayTokenIT.java`。共享conftest中的build_app调用必须一起传入合法账号，不能让哨兵因沿用旧装配方式而误报。
 
 **接口**：主进程 `restore/logout/login` 只对 renderer 返回账号信息和就绪/失败状态；`KernelSupervisor.start(accountId: string | null)` 支持引导或账号运行时，`stop()` 等待被监管进程退出；每次启动生成新的票据密钥。`build_app` 显式接收活跃账号，官方业务面不接受其他账号的票据。
 
@@ -299,18 +299,18 @@ mvn -f server/pom.xml -q test -Dtest='LoginIT,RegistrationIT,PasswordResetIT,Ses
 
 ```bash
 make kernel-test kernel-lint client-check
-mvn -f server/pom.xml -q test -Dtest='DeviceIT,GatewayTokenIT,L1FirstHalfIT' -Dgroups=it -Dsurefire.exclude.it=
-pnpm --dir client/frontend smoke:kernel
-pnpm --dir client/frontend smoke:identity
+mvn -f uwork-server/pom.xml -q test -Dtest='DeviceIT,GatewayTokenIT,L1FirstHalfIT' -Dgroups=it -Dsurefire.exclude.it=
+pnpm --dir uwork-client/frontend smoke:kernel
+pnpm --dir uwork-client/frontend smoke:identity
 ```
 
 最后一条是本任务新增命令；新增前不能报告该门通过。fixture 中的非法账号样例（例如现有 skeletonaccount）要按新的账号校验规则同步修正，不放宽生产校验迁就测试。
 
 ### T04：用量、审计与专家的数据最小化
 
-**修改文件**：`server/src/main/java/com/uwork/server/billing/UsageObserver.java`；`server/src/main/java/com/uwork/server/gateway/MeteringEndpoint.java`；`server/src/main/java/com/uwork/server/audit/AuditChainValidator.java`、`AuditIngestionController.java`、`AuditService.java`、`AuditQueryService.java`；`server/src/main/java/com/uwork/server/admin/AdminAuditWriter.java`；`server/src/main/java/com/uwork/server/expert/ExpertAdminService.java`、`ExpertController.java`。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/billing/UsageObserver.java`；`uwork-server/src/main/java/com/uwork/server/gateway/MeteringEndpoint.java`；`uwork-server/src/main/java/com/uwork/server/audit/AuditChainValidator.java`、`AuditIngestionController.java`、`AuditService.java`、`AuditQueryService.java`；`uwork-server/src/main/java/com/uwork/server/admin/AdminAuditWriter.java`；`uwork-server/src/main/java/com/uwork/server/expert/ExpertAdminService.java`、`ExpertController.java`。
 
-**测试文件**：`server/src/test/java/com/uwork/server/it/MeteringIT.java`、`AuditIngestionIT.java`、`AdminPermissionIT.java`、`ExpertApiIT.java`；新增 `client/backend/tests/test_audit_payload.py`，只验证字节编码与实际服务端接收一致，不提前建设完整离线上送功能。
+**测试文件**：`uwork-server/src/test/java/com/uwork/server/it/MeteringIT.java`、`AuditIngestionIT.java`、`AdminPermissionIT.java`、`ExpertApiIT.java`；新增 `uwork-client/backend/tests/test_audit_payload.py`，只验证字节编码与实际服务端接收一致，不提前建设完整离线上送功能。
 
 **接口**：`RelayResult.usageJson()` 只含已登记原生用量对象；`onCallFinished` 不再接受完整响应作为持久化对象。审计批次传输 `chain_index/prev_hash/entry_hash/payload_json`，返回已确认位置；原批次重起链格式移除。
 
@@ -328,17 +328,17 @@ pnpm --dir client/frontend smoke:identity
 - [ ] 回归实际计量、管理写审计与匿名/鉴权分界。
 
 ```bash
-mvn -f server/pom.xml -q test -Dtest='MeteringIT,AuditIngestionIT,AdminPermissionIT,ExpertApiIT' -Dgroups=it -Dsurefire.exclude.it=
-uv run --project client/backend pytest client/backend/tests/test_audit_payload.py -q
+mvn -f uwork-server/pom.xml -q test -Dtest='MeteringIT,AuditIngestionIT,AdminPermissionIT,ExpertApiIT' -Dgroups=it -Dsurefire.exclude.it=
+uv run --project uwork-client/backend pytest uwork-client/backend/tests/test_audit_payload.py -q
 ```
 
 ### T05：模型许可与完整不可变价格快照
 
-**修改文件**：`server/src/main/java/com/uwork/server/billing/RoundService.java`、`RulesResolver.java`、`SettleBatchRepository.java`、`CallAccountService.java`；`server/src/main/java/com/uwork/server/gateway/AdmissionService.java`；`server/src/main/java/com/uwork/server/pricing/PriceRepository.java`、`TimeBandAdminService.java`。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/billing/RoundService.java`、`RulesResolver.java`、`SettleBatchRepository.java`、`CallAccountService.java`；`uwork-server/src/main/java/com/uwork/server/gateway/AdmissionService.java`；`uwork-server/src/main/java/com/uwork/server/pricing/PriceRepository.java`、`TimeBandAdminService.java`。
 
-**新增文件**：`server/src/main/java/com/uwork/server/billing/PricingSnapshot.java`，仅承载冻结模型价格集与类型化解析，不新增第二个计价引擎。
+**新增文件**：`uwork-server/src/main/java/com/uwork/server/billing/PricingSnapshot.java`，仅承载冻结模型价格集与类型化解析，不新增第二个计价引擎。
 
-**测试文件**：`server/src/test/java/com/uwork/server/it/RoundIT.java`、`GatewayProxyIT.java`、`L7PricingIT.java`、`TimeBandAdminIT.java`。
+**测试文件**：`uwork-server/src/test/java/com/uwork/server/it/RoundIT.java`、`GatewayProxyIT.java`、`L7PricingIT.java`、`TimeBandAdminIT.java`。
 
 **接口**：预检仍返回规则/价格快照；调用从快照按实际 model_id 选择完整定价，record 的快照是实际模型的不可变子集。批次的主模型版本不代替其他模型价格版本。
 
@@ -356,14 +356,14 @@ uv run --project client/backend pytest client/backend/tests/test_audit_payload.p
 - [ ] 运行下列回归，确认多模型、跨版本、跨零点均以实际消费金额验收。
 
 ```bash
-mvn -f server/pom.xml -q test -Dtest='RoundIT,GatewayProxyIT,L7PricingIT,TimeBandAdminIT' -Dgroups=it -Dsurefire.exclude.it=
+mvn -f uwork-server/pom.xml -q test -Dtest='RoundIT,GatewayProxyIT,L7PricingIT,TimeBandAdminIT' -Dgroups=it -Dsurefire.exclude.it=
 ```
 
 ### T06：顶层执行准入与实时统一守卫
 
-**修改文件**：`server/src/main/java/com/uwork/server/billing/GuardService.java`、`RoundService.java`、`RulesResolver.java`、`SettleBatchRepository.java`、`UsageObserver.java`；`server/src/main/java/com/uwork/server/gateway/AdmissionService.java`、`GatewayController.java`；`server/src/test/java/com/uwork/server/it/support/FakeUpstreamServer.java`。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/billing/GuardService.java`、`RoundService.java`、`RulesResolver.java`、`SettleBatchRepository.java`、`UsageObserver.java`；`uwork-server/src/main/java/com/uwork/server/gateway/AdmissionService.java`、`GatewayController.java`；`uwork-server/src/test/java/com/uwork/server/it/support/FakeUpstreamServer.java`。
 
-**测试文件**：`server/src/test/java/com/uwork/server/it/GuardIT.java`、`L5CloudIT.java`、`ConcurrencyIT.java`、`GatewayProxyIT.java`。
+**测试文件**：`uwork-server/src/test/java/com/uwork/server/it/GuardIT.java`、`L5CloudIT.java`、`ConcurrencyIT.java`、`GatewayProxyIT.java`。
 
 **接口**：保留 `GuardService.admitCall/observe` 的业务用途，提取同一锁内裁决供 checkpoint 和准入调用；admitted 写入必须与资格/额度检查在同一主体事务内。流中观测回调为每次调用携带稳定 request_id/retry_seq，不把整条流返回后的一次计算称为实时。
 
@@ -383,14 +383,14 @@ mvn -f server/pom.xml -q test -Dtest='RoundIT,GatewayProxyIT,L7PricingIT,TimeBan
 - [ ] 记录所有拒绝路径的上游实际次数，并运行真实流中阻断回归。
 
 ```bash
-mvn -f server/pom.xml -q test -Dtest='GuardIT,L5CloudIT,ConcurrencyIT,GatewayProxyIT' -Dgroups=it -Dsurefire.exclude.it=
+mvn -f uwork-server/pom.xml -q test -Dtest='GuardIT,L5CloudIT,ConcurrencyIT,GatewayProxyIT' -Dgroups=it -Dsurefire.exclude.it=
 ```
 
 ### T07：首触主体、RR 累计计价与合法收尾
 
-**修改文件**：`server/src/main/java/com/uwork/server/billing/BillingSubjectRepository.java`、`LedgerService.java`、`CallAccountService.java`、`SettleBatchRepository.java`、`MemberQuotaRepository.java`；必要的累计字段仅按 T01 登记落地。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/billing/BillingSubjectRepository.java`、`LedgerService.java`、`CallAccountService.java`、`SettleBatchRepository.java`、`MemberQuotaRepository.java`；必要的累计字段仅按 T01 登记落地。
 
-**测试文件**：`server/src/test/java/com/uwork/server/it/LedgerIT.java`、`ConcurrencyIT.java`、`BillingAcceptanceIT.java`、`MeteringIT.java`。
+**测试文件**：`uwork-server/src/test/java/com/uwork/server/it/LedgerIT.java`、`ConcurrencyIT.java`、`BillingAcceptanceIT.java`、`MeteringIT.java`。
 
 **接口**：主体初始化与业务锁定分开；`settleCall(String,int)` 始终以调用持久化快照为输入，同调用幂等。同一计价引擎处理多模型累计 raw 与最低费，不复制公式。
 
@@ -409,15 +409,15 @@ mvn -f server/pom.xml -q test -Dtest='GuardIT,L5CloudIT,ConcurrencyIT,GatewayPro
 - [ ] 以下两个命令分别保留原始退出码与 XML 结果；不得只跑组合套件。
 
 ```bash
-mvn -f server/pom.xml -q test -Dtest=LedgerIT -Dgroups=it -Dsurefire.exclude.it=
-mvn -f server/pom.xml -q test -Dtest='LedgerIT,ConcurrencyIT,BillingAcceptanceIT,MeteringIT' -Dgroups=it -Dsurefire.exclude.it=
+mvn -f uwork-server/pom.xml -q test -Dtest=LedgerIT -Dgroups=it -Dsurefire.exclude.it=
+mvn -f uwork-server/pom.xml -q test -Dtest='LedgerIT,ConcurrencyIT,BillingAcceptanceIT,MeteringIT' -Dgroups=it -Dsurefire.exclude.it=
 ```
 
 ### T08：故障终态、体流资源和延迟封账
 
-**修改文件**：`server/src/main/java/com/uwork/server/gateway/GatewayController.java`、`UpstreamClient.java`、`MeteringEndpoint.java`、`ErrorClassifier.java`、`AdmissionService.java`；`server/src/main/java/com/uwork/server/billing/CallAccountService.java`、`RoundService.java`、`SettleBatchRepository.java`、`ReconcileJob.java`；`server/src/main/java/com/uwork/server/UworkServerApplication.java`。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/gateway/GatewayController.java`、`UpstreamClient.java`、`MeteringEndpoint.java`、`ErrorClassifier.java`、`AdmissionService.java`；`uwork-server/src/main/java/com/uwork/server/billing/CallAccountService.java`、`RoundService.java`、`SettleBatchRepository.java`、`ReconcileJob.java`；`uwork-server/src/main/java/com/uwork/server/UworkServerApplication.java`。
 
-**测试文件**：`server/src/test/java/com/uwork/server/it/MeteringIT.java`、`FailoverIT.java`、`RoundIT.java`；新增 `server/src/test/java/com/uwork/server/it/GatewayRecoveryIT.java`，只负责实际进程中断和恢复，不用重置进程内变量冒充重启。
+**测试文件**：`uwork-server/src/test/java/com/uwork/server/it/MeteringIT.java`、`FailoverIT.java`、`RoundIT.java`；新增 `uwork-server/src/test/java/com/uwork/server/it/GatewayRecoveryIT.java`，只负责实际进程中断和恢复，不用重置进程内变量冒充重启。
 
 **接口**：结束请求返回 open/closing/closed 批次；恢复扫描接收数据库中的未处理调用，按 accounted_at 幂等处理；外部无法覆盖最终事实。
 
@@ -437,14 +437,14 @@ mvn -f server/pom.xml -q test -Dtest='LedgerIT,ConcurrencyIT,BillingAcceptanceIT
 - [ ] 实测以下用例与进程资源归零，复核正常长回复不被误截断。
 
 ```bash
-mvn -f server/pom.xml -q test -Dtest='GatewayRecoveryIT,MeteringIT,FailoverIT,RoundIT' -Dgroups=it -Dsurefire.exclude.it=
+mvn -f uwork-server/pom.xml -q test -Dtest='GatewayRecoveryIT,MeteringIT,FailoverIT,RoundIT' -Dgroups=it -Dsurefire.exclude.it=
 ```
 
 ### T09：一致性对账、结果持久化与准确关联
 
-**修改文件**：`server/src/main/java/com/uwork/server/billing/ReconcileJob.java`、`ReconcileQueryService.java`、`ReconcileAdminController.java`、`LedgerRepository.java`；新增 `server/src/main/java/com/uwork/server/billing/ReconcileRunRepository.java`。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/billing/ReconcileJob.java`、`ReconcileQueryService.java`、`ReconcileAdminController.java`、`LedgerRepository.java`；新增 `uwork-server/src/main/java/com/uwork/server/billing/ReconcileRunRepository.java`。
 
-**测试文件**：`server/src/test/java/com/uwork/server/it/ReconcileAdminIT.java`、`MeteringIT.java`、`DualProductLineIT.java`。
+**测试文件**：`uwork-server/src/test/java/com/uwork/server/it/ReconcileAdminIT.java`、`MeteringIT.java`、`DualProductLineIT.java`。
 
 **接口**：既有 daily/hourly/unpaired GET 只读已保存任务结果；`roundDetail(String)` 通过真实调用关联键串联。任务记录只包含元数据、计量汇总和差异引用，不包含原始请求/响应正文。
 
@@ -463,14 +463,14 @@ mvn -f server/pom.xml -q test -Dtest='GatewayRecoveryIT,MeteringIT,FailoverIT,Ro
 - [ ] 验证查询只读、结果持久、告警可追溯和恢复后旧轮不复活。
 
 ```bash
-mvn -f server/pom.xml -q test -Dtest='ReconcileAdminIT,MeteringIT,DualProductLineIT' -Dgroups=it -Dsurefire.exclude.it=
+mvn -f uwork-server/pom.xml -q test -Dtest='ReconcileAdminIT,MeteringIT,DualProductLineIT' -Dgroups=it -Dsurefire.exclude.it=
 ```
 
 ### T10：版本与权益发布的原子状态转换
 
-**修改文件**：`server/src/main/java/com/uwork/server/plan/PlanAdminService.java`、`PlanRepository.java`、`TrialGrantService.java`；`server/src/main/java/com/uwork/server/catalog/CapabilityAdminService.java`、`CapabilityRepository.java`；`server/src/main/java/com/uwork/server/expert/ExpertAdminService.java`、`ExpertRepository.java`；相关价格/登录/邮件发布服务采用同一事务与审计原则，具体配置实现归 T12。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/plan/PlanAdminService.java`、`PlanRepository.java`、`TrialGrantService.java`；`uwork-server/src/main/java/com/uwork/server/catalog/CapabilityAdminService.java`、`CapabilityRepository.java`；`uwork-server/src/main/java/com/uwork/server/expert/ExpertAdminService.java`、`ExpertRepository.java`；相关价格/登录/邮件发布服务采用同一事务与审计原则，具体配置实现归 T12。
 
-**测试文件**：`server/src/test/java/com/uwork/server/it/PlanAdminIT.java`、`TrialGrantIT.java`、`PublicPlansIT.java`、`CapabilityAdminIT.java`、`ExpertAdminIT.java`。
+**测试文件**：`uwork-server/src/test/java/com/uwork/server/it/PlanAdminIT.java`、`TrialGrantIT.java`、`PublicPlansIT.java`、`CapabilityAdminIT.java`、`ExpertAdminIT.java`。
 
 **接口**：发布结果仍为资源 JSON；原状态不满足的并发请求返回已登记冲突码；成功审计与状态转换同事务。限额键必须有已登记消费者，预留键不得被展示为已经生效。
 
@@ -507,14 +507,14 @@ void invalidLimitLeavesNoVersion() throws Exception {
 - [ ] 回归已售/已发布不可修改与存量权益不被新版本追溯改变。
 
 ```bash
-mvn -f server/pom.xml -q test -Dtest='PlanAdminIT,TrialGrantIT,PublicPlansIT,CapabilityAdminIT,ExpertAdminIT' -Dgroups=it -Dsurefire.exclude.it=
+mvn -f uwork-server/pom.xml -q test -Dtest='PlanAdminIT,TrialGrantIT,PublicPlansIT,CapabilityAdminIT,ExpertAdminIT' -Dgroups=it -Dsurefire.exclude.it=
 ```
 
 ### T11：有界制品校验、可靠落盘与密钥隔离
 
-**修改文件**：`server/src/main/java/com/uwork/server/catalog/ArtifactScanner.java`、`ArtifactStore.java`、`ArtifactSigner.java`、`CapabilityAdminService.java`、`CapabilityMarketController.java`；`server/src/main/java/com/uwork/server/gateway/ChannelKeyCipher.java`；`server/src/main/resources/application.properties`、`application-dev.properties`、`server/src/test/resources/application.properties`。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/catalog/ArtifactScanner.java`、`ArtifactStore.java`、`ArtifactSigner.java`、`CapabilityAdminService.java`、`CapabilityMarketController.java`；`uwork-server/src/main/java/com/uwork/server/gateway/ChannelKeyCipher.java`；`uwork-server/src/main/resources/application.properties`、`application-dev.properties`、`uwork-server/src/test/resources/application.properties`。
 
-**测试文件**：`server/src/test/java/com/uwork/server/it/CapabilityAdminIT.java`、`CapabilityMarketIT.java`；新增 `server/src/test/java/com/uwork/server/catalog/ArtifactStoreTest.java` 与 `server/src/test/java/com/uwork/server/catalog/ArtifactScannerTest.java`。
+**测试文件**：`uwork-server/src/test/java/com/uwork/server/it/CapabilityAdminIT.java`、`CapabilityMarketIT.java`；新增 `uwork-server/src/test/java/com/uwork/server/catalog/ArtifactStoreTest.java` 与 `uwork-server/src/test/java/com/uwork/server/catalog/ArtifactScannerTest.java`。
 
 **接口**：保留 `ArtifactStore.store(String,String,byte[])` 返回相对键，但返回前必须保证目标内容完整；路径规范化和范围校验覆盖写入与读取。签名密钥缺失在非开发环境不生成随机替代。
 
@@ -545,19 +545,19 @@ void retryDoesNotReuseTruncatedArchive(@TempDir Path directory) throws Exception
 - [ ] 用真实下载与签名核对结束验收，不能只断言数据库 sha256 字段非空。
 
 ```bash
-mvn -f server/pom.xml -q test -Dtest='ArtifactStoreTest,ArtifactScannerTest'
-mvn -f server/pom.xml -q test -Dtest='CapabilityAdminIT,CapabilityMarketIT' -Dgroups=it -Dsurefire.exclude.it=
+mvn -f uwork-server/pom.xml -q test -Dtest='ArtifactStoreTest,ArtifactScannerTest'
+mvn -f uwork-server/pom.xml -q test -Dtest='CapabilityAdminIT,CapabilityMarketIT' -Dgroups=it -Dsurefire.exclude.it=
 ```
 
 ### T12：可生效配置、非开发装配与人机验证
 
-**修改文件**：`server/src/main/java/com/uwork/server/mail/MailConfigService.java`、`DevLogMailSender.java`、`SmtpMailSender.java`、`MailConfigAdminController.java`；`server/src/main/java/com/uwork/server/pricing/PricingAnnounceConfig.java`、`PricingAdminController.java`；`server/src/main/java/com/uwork/server/auth/AuthConfigAdminController.java`、`AuthConfigAdminService.java`、`AuthController.java`、`RegistrationService.java`、`PasswordResetService.java` 及其请求 DTO；`console/src/pages/authconfig/AuthConfigPage.tsx`、`console/src/pages/platform/EmailConfigPage.tsx`；客户端认证页及主进程验证窗口接线。
+**修改文件**：`uwork-server/src/main/java/com/uwork/server/mail/MailConfigService.java`、`DevLogMailSender.java`、`SmtpMailSender.java`、`MailConfigAdminController.java`；`uwork-server/src/main/java/com/uwork/server/pricing/PricingAnnounceConfig.java`、`PricingAdminController.java`；`uwork-server/src/main/java/com/uwork/server/auth/AuthConfigAdminController.java`、`AuthConfigAdminService.java`、`AuthController.java`、`RegistrationService.java`、`PasswordResetService.java` 及其请求 DTO；`uwork-console/src/pages/authconfig/AuthConfigPage.tsx`、`uwork-console/src/pages/platform/EmailConfigPage.tsx`；客户端认证页及主进程验证窗口接线。
 
-**新增文件**：`server/src/main/java/com/uwork/server/pricing/PricingConfigRepository.java`；`server/src/main/java/com/uwork/server/auth/HumanVerificationService.java`、`server/src/main/java/com/uwork/server/auth/HumanVerificationController.java`；`server/src/main/resources/static/human-verification.html`；`client/frontend/src/main/human-verification.ts`、`client/frontend/src/preload/human-verification.ts`（仅承载受控验证窗口，桥接面不含账号操作）。
+**新增文件**：`uwork-server/src/main/java/com/uwork/server/pricing/PricingConfigRepository.java`；`uwork-server/src/main/java/com/uwork/server/auth/HumanVerificationService.java`、`uwork-server/src/main/java/com/uwork/server/auth/HumanVerificationController.java`；`uwork-server/src/main/resources/static/human-verification.html`；`uwork-client/frontend/src/main/human-verification.ts`、`uwork-client/frontend/src/preload/human-verification.ts`（仅承载受控验证窗口，桥接面不含账号操作）。
 
-**认证消费面补充**：明确修改`server/src/main/java/com/uwork/server/auth/dto/RequestCodeRequest.java`、`server/src/main/java/com/uwork/server/auth/dto/PasswordResetRequest.java`、`server/src/main/java/com/uwork/server/auth/AuthConfigService.java`、`client/frontend/src/main/auth.ts`、`client/frontend/src/preload/index.ts`、`client/frontend/src/renderer/src/pages/Register.tsx`、`client/frontend/src/renderer/src/pages/Forgot.tsx`；验证页面入口登记为`GET /auth/human-verification`，公开配置只暴露站点标识/模式，不下发验证私钥。
+**认证消费面补充**：明确修改`uwork-server/src/main/java/com/uwork/server/auth/dto/RequestCodeRequest.java`、`uwork-server/src/main/java/com/uwork/server/auth/dto/PasswordResetRequest.java`、`uwork-server/src/main/java/com/uwork/server/auth/AuthConfigService.java`、`uwork-client/frontend/src/main/auth.ts`、`uwork-client/frontend/src/preload/index.ts`、`uwork-client/frontend/src/renderer/src/pages/Register.tsx`、`uwork-client/frontend/src/renderer/src/pages/Forgot.tsx`；验证页面入口登记为`GET /auth/human-verification`，公开配置只暴露站点标识/模式，不下发验证私钥。
 
-**测试文件**：`server/src/test/java/com/uwork/server/it/MailConfigIT.java`、`AuthConfigAdminIT.java`、`PricingPublicIT.java`；新增 `server/src/test/java/com/uwork/server/it/HumanVerificationIT.java`、`server/src/test/java/com/uwork/server/it/NonDevConfigurationIT.java`；对应 console 组件用例。
+**测试文件**：`uwork-server/src/test/java/com/uwork/server/it/MailConfigIT.java`、`AuthConfigAdminIT.java`、`PricingPublicIT.java`；新增 `uwork-server/src/test/java/com/uwork/server/it/HumanVerificationIT.java`、`uwork-server/src/test/java/com/uwork/server/it/NonDevConfigurationIT.java`；对应 console 组件用例。
 
 **接口**：预览 POST 载荷与原配置一致；邮件 GET 仅摘要；公告 PUT 有版本检查且持久化；注册请求码/找回 DTO 增验证证明字段，服务端绑定业务 action、hostname 和目标请求。
 
@@ -576,15 +576,15 @@ mvn -f server/pom.xml -q test -Dtest='CapabilityAdminIT,CapabilityMarketIT' -Dgr
 - [ ] 运行回归并实际验证邮件与浏览器流程；外发前取得测试收件人、域名及服务调用授权。
 
 ```bash
-mvn -f server/pom.xml -q test -Dtest='MailConfigIT,AuthConfigAdminIT,PricingPublicIT,HumanVerificationIT,NonDevConfigurationIT' -Dgroups=it -Dsurefire.exclude.it=
-pnpm --dir console test -- src/pages/authconfig/__tests__/AuthConfigPage.test.tsx src/pages/platform/__tests__/EmailConfigPage.test.tsx
+mvn -f uwork-server/pom.xml -q test -Dtest='MailConfigIT,AuthConfigAdminIT,PricingPublicIT,HumanVerificationIT,NonDevConfigurationIT' -Dgroups=it -Dsurefire.exclude.it=
+pnpm --dir uwork-console test -- src/pages/authconfig/__tests__/AuthConfigPage.test.tsx src/pages/platform/__tests__/EmailConfigPage.test.tsx
 ```
 
 ### T13：控制台六条真实操作链与公共交互
 
-**修改文件**：`console/src/pages/catalog/CapabilitiesPage.tsx`、`VersionUploadWizard.tsx`、`VersionActions.tsx`；`console/src/pages/model/ChannelsPage.tsx`、`OverlayPage.tsx`；`console/src/pages/expert/ExpertsPage.tsx`、`VersionHistory.tsx`、`DefinitionEditor.tsx`；`console/src/pages/plan/PlansPage.tsx`、`PlanVersionDiff.tsx`、`TrialPlanPage.tsx`；`console/src/pages/migration/ExpertImportPage.tsx`；相应 `console/src/api/` 消费模块；`server/src/main/java/com/uwork/server/expert/ExpertAdminController.java`、`ExpertAdminService.java`、`ExpertImportController.java`。
+**修改文件**：`uwork-console/src/pages/catalog/CapabilitiesPage.tsx`、`VersionUploadWizard.tsx`、`VersionActions.tsx`；`uwork-console/src/pages/model/ChannelsPage.tsx`、`OverlayPage.tsx`；`uwork-console/src/pages/expert/ExpertsPage.tsx`、`VersionHistory.tsx`、`DefinitionEditor.tsx`；`uwork-console/src/pages/plan/PlansPage.tsx`、`PlanVersionDiff.tsx`、`TrialPlanPage.tsx`；`uwork-console/src/pages/migration/ExpertImportPage.tsx`；相应 `uwork-console/src/api/` 消费模块；`uwork-server/src/main/java/com/uwork/server/expert/ExpertAdminController.java`、`ExpertAdminService.java`、`ExpertImportController.java`。
 
-**测试文件**：`console/src/pages/catalog/__tests__/CapabilitiesPage.test.tsx`、`console/src/pages/model/__tests__/ModelPages.test.tsx`、`console/src/pages/expert/__tests__/ExpertsPage.test.tsx`、`console/src/pages/plan/__tests__/PlansPage.test.tsx`、`console/src/pages/migration/__tests__/ExpertImportPage.test.tsx`；`server/src/test/java/com/uwork/server/it/ExpertImportIT.java`、`ExpertAdminIT.java`。
+**测试文件**：`uwork-console/src/pages/catalog/__tests__/CapabilitiesPage.test.tsx`、`uwork-console/src/pages/model/__tests__/ModelPages.test.tsx`、`uwork-console/src/pages/expert/__tests__/ExpertsPage.test.tsx`、`uwork-console/src/pages/plan/__tests__/PlansPage.test.tsx`、`uwork-console/src/pages/migration/__tests__/ExpertImportPage.test.tsx`；`uwork-server/src/test/java/com/uwork/server/it/ExpertImportIT.java`、`ExpertAdminIT.java`。
 
 **接口**：新增已登记专家管理详情读取，列表仍保持摘要职责；导入预览分别返回展示摘要与完整转换定义，确认导入使用完整定义，不从摘要回造原文。编辑目标 ID 来自选中记录，不依赖未注册表单字段。
 
@@ -604,17 +604,17 @@ pnpm --dir console test -- src/pages/authconfig/__tests__/AuthConfigPage.test.ts
 - [ ] 启动真实 dev server 与 console，以浏览器完成表中六链，分别记录页面行为、实际网络请求和数据库结果。组件绿不代替浏览器证据。
 
 ```bash
-pnpm --dir console typecheck
-pnpm --dir console test
-pnpm --dir console build
-mvn -f server/pom.xml -q test -Dtest='ExpertImportIT,ExpertAdminIT' -Dgroups=it -Dsurefire.exclude.it=
+pnpm --dir uwork-console typecheck
+pnpm --dir uwork-console test
+pnpm --dir uwork-console build
+mvn -f uwork-server/pom.xml -q test -Dtest='ExpertImportIT,ExpertAdminIT' -Dgroups=it -Dsurefire.exclude.it=
 ```
 
 ### T14：可信门禁与真实跨端复验
 
-**修改文件**：`console/vite.config.ts`、`console/src/test/setup.ts`；`server/src/test/java/com/uwork/server/it/L7PricingIT.java`、`AdminPermissionIT.java`、`ConcurrencyIT.java`；`client/backend/tests/test_e2e_l1.py`、`test_official_skeleton.py`；`client/backend/tests/poc/test_poc6_attribution.py`、`conftest.py`；`Makefile`。
+**修改文件**：`uwork-console/vite.config.ts`、`uwork-console/src/test/setup.ts`；`uwork-server/src/test/java/com/uwork/server/it/L7PricingIT.java`、`AdminPermissionIT.java`、`ConcurrencyIT.java`；`uwork-client/backend/tests/test_e2e_l1.py`、`test_official_skeleton.py`；`uwork-client/backend/tests/poc/test_poc6_attribution.py`、`conftest.py`；`Makefile`。
 
-**新增文件**：`client/backend/tests/test_e2e_foundation.py`，覆盖真实官方执行及产品底座链路；其运行门新增为 `make e2e-foundation`。该门负责测试进程/临时数据根的启动、回收和证据汇总，不增加产品调度平台。
+**新增文件**：`uwork-client/backend/tests/test_e2e_foundation.py`，覆盖真实官方执行及产品底座链路；其运行门新增为 `make e2e-foundation`。该门负责测试进程/临时数据根的启动、回收和证据汇总，不增加产品调度平台。
 
 **接口**：`make foundation-check` 必须串行汇入默认门、全量 IT、LedgerIT 单跑、L1/L5/L7、e2e-foundation、console 构建及 Electron 身份冒烟；供应商门由 T15 单列，不把跳过折算为成功。
 
@@ -640,17 +640,17 @@ make foundation-check
 
 ```bash
 make check
-mvn -f server/pom.xml -q test -Dtest='*IT' -Dgroups=it -Dsurefire.exclude.it=
-mvn -f server/pom.xml -q test -Dtest=LedgerIT -Dgroups=it -Dsurefire.exclude.it=
+mvn -f uwork-server/pom.xml -q test -Dtest='*IT' -Dgroups=it -Dsurefire.exclude.it=
+mvn -f uwork-server/pom.xml -q test -Dtest=LedgerIT -Dgroups=it -Dsurefire.exclude.it=
 make e2e-l1 e2e-l5 e2e-l7 e2e-foundation
-pnpm --dir console build
-pnpm --dir client/frontend smoke:kernel
-pnpm --dir client/frontend smoke:identity
+pnpm --dir uwork-console build
+pnpm --dir uwork-client/frontend smoke:kernel
+pnpm --dir uwork-client/frontend smoke:identity
 ```
 
 ### T15：六家真实供应商 PoC 与七天账单核对
 
-**修改文件**：`client/backend/tests/poc/conftest.py`、`test_poc1_param_fidelity.py`、`test_poc3_stream_fidelity.py`、`test_poc4_latency.py`、`test_poc5_failover.py`、`test_poc6_attribution.py`、`poc2_sample_collect.py`；`client/backend/tests/cloud_stack.py`、`.gitignore`。新增 `client/backend/tests/poc/test_poc2_compare.py`，专门红验采集/比较器。供应商真实差异修复回到T04～T08，成本链由T05/T08实现、真实辅助归因由T14交付，T15负责F38最终收口，不另造平行适配路径。
+**修改文件**：`uwork-client/backend/tests/poc/conftest.py`、`test_poc1_param_fidelity.py`、`test_poc3_stream_fidelity.py`、`test_poc4_latency.py`、`test_poc5_failover.py`、`test_poc6_attribution.py`、`poc2_sample_collect.py`；`uwork-client/backend/tests/cloud_stack.py`、`.gitignore`。新增 `uwork-client/backend/tests/poc/test_poc2_compare.py`，专门红验采集/比较器。供应商真实差异修复回到T04～T08，成本链由T05/T08实现、真实辅助归因由T14交付，T15负责F38最终收口，不另造平行适配路径。
 
 **范围**：百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI；官方模型/兼容端点选择沿软件设计 §6.6/§6.7/§9.9。所有外发与收费调用必须在已授权测试账号、数据和费用范围内执行，密钥仅经环境注入，不写文档、日志或样本文件。
 
@@ -664,7 +664,7 @@ pnpm --dir client/frontend smoke:identity
 | 供应商-6 | 连续实际模型调用、标题/压缩等已接入公开路径 | 动态request_id、顶层reply归因、逐调用守卫和耗尽停止均真实发生 |
 
 - [ ] 先修采集器再开七天窗口：复用T01的真实服务管理器，取得实际server日志、地址与窗口专用库；移除`/tmp/poc2-server.log`和dev库硬编码。采集与pytest用同一套注册/刷新/设备/运营助手，脚本自己启动并回收测试服务，不要求执行者猜测预先拉起方式。
-- [ ] 新增窗口标识和manifest，记录代码版本、起止UTC时间、供应商、模型、调用/供应商请求关联、四维原生用量、precision、用户实扣/平台承担、原币成本与价格依据。样本存`client/backend/poc2_samples/<window_id>/`并排除版本库；不得存正文、Bearer或密钥。相同窗口/日期/供应商/样本序号重跑先核对已采集事实，不重复付费采样。
+- [ ] 新增窗口标识和manifest，记录代码版本、起止UTC时间、供应商、模型、调用/供应商请求关联、四维原生用量、precision、用户实扣/平台承担、原币成本与价格依据。样本存`uwork-client/backend/poc2_samples/<window_id>/`并排除版本库；不得存正文、Bearer或密钥。相同窗口/日期/供应商/样本序号重跑先核对已采集事实，不重复付费采样。
 - [ ] 比较器先做正负验收：缺任一家/任一天/文件、空样本、只有NULL、重复样本、窗口未满七个连续24小时、输入/输出/缓存读/缓存写任一适用维度超差均非零退出。NULL不转0；缓存是否包含在输入中按供应商登记口径归一，不无条件相减；不适用维度须有供应商依据。每日与全窗口都输出完整矩阵，缺失数据不从分母或集合中消失。
 - [ ] 确认六家测试账号/密钥、授权样本、允许外发范围和费用预算；真实上游调用前校验全部必需密钥，不以skip返回全门成功。由用户安全注入，不要求贴进对话；真实密钥测试使用显式注入的加密主密钥，不使用仓内公开测试主密钥保护实际凭据。
 - [ ] 在T14稳定基线上执行六家参数、流、重试与归因验证；核实供应商当期价格/实际账单口径，逐家列实际运行/失败/阻断，不只汇总pytest退出码。
@@ -675,11 +675,11 @@ pnpm --dir client/frontend smoke:identity
 本任务保留当前已支持的`--day/--providers/--compare`，明确新增必填`--window-id`及全窗比较`--compare-window`；后者与`--day`互斥。下列是本任务完成后的命令，不声称当前脚本已支持新增参数：
 
 ```bash
-uv run --project client/backend pytest client/backend/tests/poc/test_poc2_compare.py -q
+uv run --project uwork-client/backend pytest uwork-client/backend/tests/poc/test_poc2_compare.py -q
 make poc-gateway
-uv run --project client/backend python client/backend/tests/poc/poc2_sample_collect.py --window-id foundation-proof-001 --day 1 --providers dashscope deepseek zhipu moonshot minimax openai
-uv run --project client/backend python client/backend/tests/poc/poc2_sample_collect.py --window-id foundation-proof-001 --day 1 --compare --providers dashscope deepseek zhipu moonshot minimax openai
-uv run --project client/backend python client/backend/tests/poc/poc2_sample_collect.py --window-id foundation-proof-001 --compare-window --providers dashscope deepseek zhipu moonshot minimax openai
+uv run --project uwork-client/backend python uwork-client/backend/tests/poc/poc2_sample_collect.py --window-id foundation-proof-001 --day 1 --providers dashscope deepseek zhipu moonshot minimax openai
+uv run --project uwork-client/backend python uwork-client/backend/tests/poc/poc2_sample_collect.py --window-id foundation-proof-001 --day 1 --compare --providers dashscope deepseek zhipu moonshot minimax openai
+uv run --project uwork-client/backend python uwork-client/backend/tests/poc/poc2_sample_collect.py --window-id foundation-proof-001 --compare-window --providers dashscope deepseek zhipu moonshot minimax openai
 ```
 
 采集命令在真实对应日期分别使用day 1～7；最后一条只在窗口结束且账单齐备后运行。账单导入沿用CSV，但标准化字段必须含provider、model、window/day、四维用量、原币成本及可获得的请求关联；保留原始账单文件与标准化记录的来源对应。参数、manifest与CSV格式由`test_poc2_compare.py`的完整/缺失/超差样本锁定，不让七天后人工解释差异。

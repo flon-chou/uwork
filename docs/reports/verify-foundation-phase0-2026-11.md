@@ -41,7 +41,7 @@
 
 ## 4. Electron 拉起冒烟
 
-命令：`cd client && pnpm smoke:kernel`。
+命令：`cd uwork-client/frontend && pnpm smoke:kernel`。
 
 结果：stdout 输出 **`SMOKE_PASS agentscope=2.0.12`**，进程退出码 **0**（2026-11-18 多次复跑一致；终验轮同 `make check` 串联后 `FINAL_EXIT=0`）。判定链：Electron 主进程 spawn `uv run --project <repo>/kernel python -m uwork_kernel.emptyrun` → `/health`（带头）判 `status=ok` → 建档/建会话（201）→ SSE 头校验 `text/event-stream` → 输出 SMOKE_PASS。ADR-003「官方骨架桌面可用性」前置风险在本机 Electron 拉起环境实测消化。
 
@@ -54,7 +54,7 @@
 | GUARDRAIL-12 | `printf '[x](./no-such-file.md)\n' > docs/plans/.redcheck.md` | `python3 scripts/guardrails/doc-links.py` | exit=1 | **exit=1**，输出 `docs/plans/.redcheck.md -> ./no-such-file.md`；删除样本后恢复 |
 | GUARDRAIL-14 | `printf 'from agentscope.app._manager import SchedulerManager\n' > kernel/uwork_kernel/redcheck.py` | `python3 scripts/guardrails/dep-direction.py` | exit=1（私有模块导入） | **exit=1**，输出 `kernel/uwork_kernel/redcheck.py:1: 私有模块导入 ...`；删除样本后复跑 exit=0 |
 
-全量终验：`make check && cd client && pnpm smoke:kernel` → 串联真实退出码 **0**；四护栏全过、kernel 41 passed（哨兵 + 空跑 + 钉版）、ruff/mypy 零发现、client typecheck 零错误、cloud `mvn test` 3 用例全过。
+全量终验：`make check && cd uwork-client/frontend && pnpm smoke:kernel` → 串联真实退出码 **0**；四护栏全过、kernel 41 passed（哨兵 + 空跑 + 钉版）、ruff/mypy 零发现、client typecheck 零错误、cloud `mvn test` 3 用例全过。
 
 ## 6. 已知事实与约束登记
 
@@ -78,7 +78,7 @@
 
 1. **哨兵=符号面**：37 项仅断言存在性/路由面；行为验证（重启恢复、凭证、人设、工具撤权、额度停止、内部模型调用归因、`read_only` 红负例、Steering 语义）按架构 §8 归后续阶段门，本阶段未做。
 2. **Electron 冒烟环境依赖**：需本机显示环境（Aqua 会话）；无 GUI 的 CI/SSH 上下文不可复跑。二进制缺省时失败形态为「静默挂起」而非报错，排障成本高（见 F-11）。
-3. **端口隔离**：空跑测试用 uvicorn 随机端口（port=0），冒烟用 18100~18900 随机窗口；并行跑多份测试套件需注意端口与 `client/.emptyrun` 数据根互斥。
+3. **端口隔离**：空跑测试用 uvicorn 随机端口（port=0），冒烟用 18100~18900 随机窗口；并行跑多份测试套件需注意端口与 `uwork-client/frontend/.emptyrun` 数据根互斥。
 4. **护栏为仓库脚本+提交钩子**：`make check` 依赖本机工具链（uv/pnpm/maven）；未接任何 CI 平台（阶段 0 约束），托管平台确认后另行接线。
 
 ## 8. 执行偏离登记
@@ -90,7 +90,7 @@
 | D-1 | `kernel/pyproject.toml` 增补 `[build-system]`（hatchling）；新增 `kernel/.python-version`=3.12 | 无 build-system 时 uv 视为非包工程，`uwork_kernel` 不入 venv，空跑测试与 Task 5 跨目录 `python -m` 拉起均 ModuleNotFoundError；uv 默认选 3.14，需钉住钉版 Python 3.12 |
 | D-2 | `emptyrun.py` 补 `if __name__ == "__main__": main()`；`build_app` 补 `-> Any` 注解；sentinel S-11 行改多行排版 | 计划版载体缺入口调用，`python -m` 静默 exit 0；mypy strict 要求注解；ruff E501（105>100） |
 | D-3 | 空跑与冒烟的 stream 调用补 `agent_id` query 参数（F-13） | 计划 F-5 序列未含该必填参数，缺参 422 |
-| D-4 | `client` 增补 `src/preload/index.ts`（空操作模块）与 `pnpm-workspace.yaml`（electron 构建批准） | electron-vite 6 强制要求 preload 入口；pnpm 12 默认拦截 electron postinstall（F-11） |
+| D-4 | `uwork-client/frontend` 增补 `src/preload/index.ts`（空操作模块）与 `pnpm-workspace.yaml`（electron 构建批准） | electron-vite 6 强制要求 preload 入口；pnpm 12 默认拦截 electron postinstall（F-11） |
 | D-5 | `KernelSupervisor.start()` spawn 前 `mkdirSync(dataRoot, {recursive: true})` | 数据根目录不存在时 SQLite lifespan 启动失败、永不健康（stdio:ignore 下完全静默）；对齐空跑测试既有的 `data_root.mkdir()` 行为 |
 | D-6 | cloud pom parent 版本取 `4.1.2`；删除 initializr 示例测试后以顶层 `ContextTest.java` 承载 context loads | F-12；JUnit 5 平台扫描不发现静态嵌套测试类，计划原结构 contextLoads 零执行（surefire 仅 2 例） |
 | D-7 | `terms.py`：SECTION_ALLOWS 增补 software-design.md `^## (?:2\.5|6\.1) `；SKIP_FILES 增补阶段 0 计划文件；`doc-links.py` 同跳该计划文件 | 计划「存量预检零命中」与实测不符：§6.1 现状取证含旧标识符必要引用（`acgo_metering_record`，设计文档不可改、A.5 不可扩表，防线实现侧收口）；计划文本内嵌词表原文、README 模板样例与红验违规样本（自指内容按活文档正文被误扫，共 13 处术语 + 4 处链接） |
@@ -109,6 +109,6 @@
 
 | # | 修正 | 证据 |
 |---|---|---|
-| R-1 | 复核发现本报告 §5 的红验违规样本（行内代码中的断链样例）被 doc-links.py 按真实链接判定，`make check` 假红——证据文档自指污染防线。修法=链接扫描先剔除围栏代码块与行内代码（代码内的链接语法是样例而非链接），并移除 doc-links 对阶段 0 计划文件的逐文件跳过（原则化后不再需要） | 修正后 `make check` 真实退出码 0（日志尾部 Spring Boot 测试横幅+BUILD 输出）；`cd client && pnpm smoke:kernel` 重跑 `SMOKE_PASS agentscope=2.0.12`、退出码 0 |
+| R-1 | 复核发现本报告 §5 的红验违规样本（行内代码中的断链样例）被 doc-links.py 按真实链接判定，`make check` 假红——证据文档自指污染防线。修法=链接扫描先剔除围栏代码块与行内代码（代码内的链接语法是样例而非链接），并移除 doc-links 对阶段 0 计划文件的逐文件跳过（原则化后不再需要） | 修正后 `make check` 真实退出码 0（日志尾部 Spring Boot 测试横幅+BUILD 输出）；`cd uwork-client/frontend && pnpm smoke:kernel` 重跑 `SMOKE_PASS agentscope=2.0.12`、退出码 0 |
 | R-2 | 修正后的 GUARDRAIL-12 重新红验：`.redcheck.md` 样本命中 exit=1，删除后恢复 exit=0 | 主会话 2026-11-18 实测 |
 | R-3 | glossary A.5 允许区增补第 8/9 条，把 D-7 的防线侧收口（§6.1、词表原文载体）登记回注册口径 | glossary.md A.5 |

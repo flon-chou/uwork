@@ -14,8 +14,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 DESIGN_MD = REPO / "docs" / "design" / "software-design.md"
-PY_OUT = REPO / "client" / "backend" / "uwork_kernel" / "runtime_paths.py"
-TS_OUT = REPO / "client" / "frontend" / "src" / "main" / "paths.ts"
+PY_OUT = REPO / "uwork-client" / "backend" / "uwork_kernel" / "runtime_paths.py"
+TS_OUT = REPO / "uwork-client" / "frontend" / "src" / "main" / "paths.ts"
 
 _PLACEHOLDER = re.compile(r"<[^>]+>")
 _TREE_LINE = re.compile(r"^([\s│]*)(?:├──|└──) (.+)$")

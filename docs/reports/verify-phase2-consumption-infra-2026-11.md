@@ -115,7 +115,7 @@
 
 | 项 | 操作 | 预期 |
 |---|---|---|
-| 真机冒烟 | `cd client/frontend && pnpm smoke:kernel`（GUI 依赖） | 阶段 1 冒烟不回归 |
+| 真机冒烟 | `cd uwork-client/frontend && pnpm smoke:kernel`（GUI 依赖） | 阶段 1 冒烟不回归 |
 | 登录即设备注册 | dev 全链路（server dev profile＋客户端 pnpm dev）登录任意账号 | 数据根出现 `device.json`（device_id＋公钥指纹）；business_device 行 active、会话 device_id 绑定；控制台无 `[device]` 告警 |
 | PoC 真实判据 | 注入 `UWORK_POC_<PROVIDER>_API_KEY`（六家）后 `make poc-gateway` | 48 项待密钥转执行；任一失败即修复后复测（不得带病上线） |
 | PoC-2 窗口 | 密钥就绪后连续 7 天 `uv run python tests/poc/poc2_sample_collect.py --day N`＋控制台账单 CSV `--compare` | 输入/输出/缓存 token 偏差 ≤0.5% |

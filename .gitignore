@@ -8,13 +8,13 @@ __pycache__/
 
 # Node
 node_modules/
-client/frontend/out/
-client/frontend/.emptyrun/
-console/dist/
-server/artifacts/
+uwork-client/frontend/out/
+uwork-client/frontend/.emptyrun/
+uwork-console/dist/
+uwork-server/artifacts/
 
 # Java
-server/target/
+uwork-server/target/
 
 # IDE / OS
 .idea/

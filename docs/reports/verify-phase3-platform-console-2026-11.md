@@ -20,7 +20,7 @@
 | 任务 | 状态 | 关键产出与证据 |
 |---|---|---|
 | T1 鉴权收口＋审计框架 | ✅ | `AdminAuthInterceptor`（/api/v1/admin/** 统一 operator 校验，403 `ADMIN_FORBIDDEN`＋denied 审计；401 沿用登录态语义）；`AuditQueryService/Controller`（白名单 12 列）；`AuditIngestionController`＋`AuditChainValidator`（断链整批拒 `AUDIT_CHAIN_BROKEN`＋告警审计）；`scripts/dev/operator.sh`；P-8 回归改造 8 个既有 IT＋L5CloudIT（见 §8 偏离 3）。IT：AdminGuardIT 6 例＋AuditIngestionIT 5 例 |
-| T2 console 骨架＋登录 | ✅ | console/ 独立 pnpm 工程（53 文件）；http（RFC 9457 解析＋401 跳转）/session（operator 探测服务端为准）/ConfirmChange/SecretConfiguredTag/AdminLayout；护栏 node_modules/dist 排除接线＋红验（§4）；Makefile `console-check` 入 `check` 链 |
+| T2 console 骨架＋登录 | ✅ | uwork-console/ 独立 pnpm 工程（53 文件）；http（RFC 9457 解析＋401 跳转）/session（operator 探测服务端为准）/ConfirmChange/SecretConfiguredTag/AdminLayout；护栏 node_modules/dist 排除接线＋红验（§4）；Makefile `console-check` 入 `check` 链 |
 | T3 制品上架流水线 | ✅ | catalog 包：ArtifactStore（P-4 磁盘＋sha256）/ArtifactScanner（P-6 三防＋结构校验，如实「非内容级扫描」披露）/ArtifactSigner（P-5 Ed25519，dev 种子注入）；§3.17 五组管理端点＋三消费端点；下架保制品、回滚纯状态机。IT：CapabilityAdminIT 6＋CapabilityMarketIT 3 |
 | T4 console 目录管理页 | ✅ | CapabilitiesPage/VersionUploadWizard/VersionActions；三分类文案映射、发布/下架/回滚二次确认（含「不删除制品」）、同版本冲突呈现 |
 | T5 专家发布后端＋五接口 | ✅ | expert 包：管理面 4 端点＋消费五接口（detail 鉴权＋no-store＋ETag 304＋频控 `EXPERT_RATE_LIMITED`）；A 级白名单断言（人设仅 detail）；version-check CONFLICT。IT：ExpertAdminIT 4＋ExpertApiIT 6 |
@@ -48,7 +48,7 @@
 
 ## 4. 红验证据（架构 §13.7：与自动化分别呈现）
 
-1. **T2 护栏红验**：console 落 pnpm install 后、改造前 `terms.py` 扫 console/node_modules＋dist 命中第三方内容（de_DE 等被 `\bDE\b` 误报）且耗时 35.4s；排除规则（node_modules/dist/.pnpm/coverage）落地后全绿 0.97s；console/src 内植入违规样本（含禁用词）仍命中（EXIT=1）后移除复绿。
+1. **T2 护栏红验**：console 落 pnpm install 后、改造前 `terms.py` 扫 uwork-console/node_modules＋dist 命中第三方内容（de_DE 等被 `\bDE\b` 误报）且耗时 35.4s；排除规则（node_modules/dist/.pnpm/coverage）落地后全绿 0.97s；uwork-console/src 内植入违规样本（含禁用词）仍命中（EXIT=1）后移除复绿。
 2. **T14 不存在性红验**：临时注入 `RedOnlyMigrationConfig`（自动迁移 @Scheduled＋legacyOldProductDataSource 第二数据源）→ `DualProductLineIT` 2 例变红（`[自动迁移/未登记定时任务] Expecting empty but was: [".migrateOldProductData"]`；数据源键含 legacy）→ 移除后 3 例复绿。
 3. **账本触发器**（阶段 2 既有红验复验）：ReconcileAdminIT 内 UPDATE/DELETE `business_credit_ledger_entry` 均抛 DataAccessException（append-only 触发器拦截）。
 
@@ -84,7 +84,7 @@
 
 ## 7. 内核产品层行数台账（预算上限 3500 行）
 
-`client/backend/uwork_kernel` 产品层＝**442 行，零增量**（阶段 2 基线不变；本阶段全部产出在 server/ 与 console/）。内核测试 70 例＋lint 全绿（make check 内含）。唯一内核侧改动＝`tests/poc/conftest.py`（测试设施，非产品层）：admin 面播种改走 operator Bearer（P-2 收口的 PoC 侧回归）。
+`uwork-client/backend/uwork_kernel` 产品层＝**442 行，零增量**（阶段 2 基线不变；本阶段全部产出在 uwork-server/ 与 uwork-console/）。内核测试 70 例＋lint 全绿（make check 内含）。唯一内核侧改动＝`tests/poc/conftest.py`（测试设施，非产品层）：admin 面播种改走 operator Bearer（P-2 收口的 PoC 侧回归）。
 
 ## 8. 偏离登记（与计划/登记的差别及处置）
 
@@ -124,7 +124,7 @@
 
 ## 11. 用户自测清单（闲时不可执行项——人工走查）
 
-1. **console 金路径（`cd console && pnpm dev`，server 另起 dev profile；`bash scripts/dev/operator.sh promote <email>` 提升 operator）**：
+1. **console 金路径（`cd uwork-console && pnpm dev`，server 另起 dev profile；`bash scripts/dev/operator.sh promote <email>` 提升 operator）**：
    - 登录：operator 成功进入；非 operator 登录被拒（服务端 403 提示）；退出登录。
    - 目录：上传合法 zip→解析扫描→发布→市场可见；构造缺清单/含链接 zip 观察三分类文案；同版本重复发布观察 409 呈现；下架/回滚二次确认弹层（diff＋影响面）。
    - 专家：分页签编辑→新版本→版本 diff→发布确认（人设内存态下发说明）；下架。

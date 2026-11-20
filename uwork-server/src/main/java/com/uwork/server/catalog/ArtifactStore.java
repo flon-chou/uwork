@@ -10,7 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * 制品磁盘存储（P-4）：MVP 云端本地磁盘目录，配置键 uwork.artifacts.dir（dev 默认 server/artifacts/）；
+ * 制品磁盘存储（P-4）：MVP 云端本地磁盘目录，配置键 uwork.artifacts.dir（dev 默认 uwork-server/artifacts/）；
  * archive_url 落存储内相对键（capability/version/sha256.zip），对象存储为部署演进位不引入。
  */
 @Component

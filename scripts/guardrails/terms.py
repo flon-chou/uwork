@@ -41,7 +41,7 @@ COMBINED = re.compile("|".join(WORD_PATTERNS + PREFIX_PATTERNS))
 
 SCAN_ROOTS = [
     "AGENTS.md", "docs/design", "docs/plans", "README.md",
-    "client/backend/uwork_kernel", "client/frontend/src", "server/src", "console",
+    "uwork-client/backend/uwork_kernel", "uwork-client/frontend/src", "uwork-server/src", "uwork-console",
 ]
 SKIP_FILES = {
     Path("docs/design/glossary.md"),

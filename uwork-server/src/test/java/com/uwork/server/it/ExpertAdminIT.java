@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -145,6 +146,26 @@ class ExpertAdminIT extends ItBase {
                         + " AND actor_type = 'operator'",
                 Integer.class);
         assertThat(retireAudit).isEqualTo(1);
+    }
+
+    /** T13 页面-3 前置：管理面详情 GET（§4.9 登记）——完整定义含人设正文＋版本历史；no-store；operator 收口。 */
+    @Test
+    void detailReturnsFullDefinitionWithNoStore() throws Exception {
+        String expertId = createExpert();
+        mvc.perform(get("/api/v1/admin/experts/" + expertId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.expert_id").value(expertId))
+                .andExpect(jsonPath("$.status").value("draft"))
+                .andExpect(jsonPath("$.versions.length()").value(1))
+                .andExpect(jsonPath("$.versions[0].definition_version").value(1))
+                .andExpect(jsonPath("$.versions[0].persona").value(PERSONA))
+                .andExpect(jsonPath("$.versions[0].bindings[0].capability_id").value("cap1"))
+                .andExpect(jsonPath("$.versions[0].permissions[0]").value("fs.read"));
+        // 未携带凭据 → 401（operator 收口由拦截器统一）
+        mvc.perform(get("/api/v1/admin/experts/" + expertId))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

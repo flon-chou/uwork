@@ -13,7 +13,7 @@
     },
     "boundaries": {
       "rules": ["不处理涉密文件", "仅在本单位范围内登记"],
-      "escalation": "涉密或跨单位来文转交档案管理员"
+      "escalation": "涉密或跨单位来文转交档案管理员。（人设末尾唯一标记：导入后须原样保留，不得截断为摘要）LEGACY-TAIL-MARK-9f3q"
     }
   },
   "bindings": {

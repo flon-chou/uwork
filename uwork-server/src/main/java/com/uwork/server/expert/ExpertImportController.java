@@ -26,21 +26,25 @@ public class ExpertImportController {
     private final ExpertRepository expertRepository;
     private final com.uwork.server.catalog.CapabilityRepository capabilities;
     private final AdminAuditWriter audit;
+    private final tools.jackson.databind.ObjectMapper mapper;
 
     public ExpertImportController(
             LegacyDefinitionConverter converter,
             ExpertAdminService experts,
             ExpertRepository expertRepository,
             com.uwork.server.catalog.CapabilityRepository capabilities,
-            AdminAuditWriter audit) {
+            AdminAuditWriter audit,
+            tools.jackson.databind.ObjectMapper mapper) {
         this.converter = converter;
         this.experts = experts;
         this.expertRepository = expertRepository;
         this.capabilities = capabilities;
         this.audit = audit;
+        this.mapper = mapper;
     }
 
-    /** 上传旧导出 → 解析映射 → 预览（完整项＋缺件清单；缺件不阻塞导入）。 */
+    /** 上传旧导出 → 解析映射 → 预览（展示摘要＋完整转换定义＋缺件清单；缺件不阻塞导入）。
+     * 完整转换定义（definition）供确认导入原样回传——不从摘要回造原文（§4.9 登记口径）。 */
     @PostMapping(value = "/import-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Map<String, Object> preview(@RequestParam("file") MultipartFile file) throws Exception {
         byte[] content = file == null ? new byte[0] : file.getBytes();
@@ -82,12 +86,27 @@ public class ExpertImportController {
             view.put("missing_bindings", missing);
             view.put("unmapped_sections", item.unmappedSections());
             view.put("team_config", item.teamConfigJson());
+            view.put("definition", fullDefinition(item));
             items.add(view);
         }
         audit.write(
                 "admin.expert.import-previewed", "expert_import", "preview",
                 null, Map.of("items", items.size()));
         return Map.of("items", items);
+    }
+
+    /** 完整转换定义：与确认导入请求体的 definition 字段同形，原样回传使用。 */
+    private Map<String, Object> fullDefinition(Converted item) throws Exception {
+        Map<String, Object> definition = new LinkedHashMap<>();
+        definition.put("display_name", item.displayName());
+        definition.put("summary", item.summary());
+        definition.put("persona", item.persona());
+        definition.put("bindings", item.bindings());
+        definition.put("permissions", List.of());
+        definition.put("authorization_requirements", List.of());
+        definition.put("team_config",
+                item.teamConfigJson() == null ? null : mapper.readTree(item.teamConfigJson()));
+        return definition;
     }
 
     /** 确认导入：按预览载荷建 draft 专家＋首版定义（复用 T5 版本化发布流）。 */

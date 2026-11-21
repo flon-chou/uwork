@@ -215,7 +215,14 @@ public class ExpertAdminService {
         ExpertRow expert = requireExpert(expertId);
         Map<String, Object> view = expertSummaryView(expert);
         view.put("versions", experts.listVersions(expertId).stream()
-                .map(this::versionAdminView).toList());
+                .map(this::versionDetailAdminView).toList());
+        return view;
+    }
+
+    /** 详情版本文视图：versionAdminView ＋ persona 正文（仅 detailAdminView 携带；ADR-014 人设经鉴权 detail 下发）。 */
+    private Map<String, Object> versionDetailAdminView(VersionRow version) {
+        Map<String, Object> view = versionAdminView(version);
+        view.put("persona", version.persona());
         return view;
     }
 

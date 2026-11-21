@@ -1,12 +1,19 @@
-// 版本列表与 diff（US-PLT-09 界面要点）：任选两版本字段级对照；已发布版本只读（只能新建版本）。
+// 版本列表与 diff（US-PLT-09 界面要点）：任选两版本字段级对照；已发布版本只读（只能新建版本）；
+// 版本级发布/退役入口经 onAction 上抛（PlansPage 二次确认）——此前不可达分支接线（T13 页面-4）。
 
-import {Button, Card, Select, Space, Table} from 'antd';
+import {Card, Select, Space, Table} from 'antd';
 import {useState} from 'react';
 import {Plan, PlanVersion} from '../../api/plan';
 
 const STATUS_TAG: Record<string, string> = {draft: '草稿', published: '已发布', retired: '已退役'};
 
-export default function PlanVersionDiff({plan}: {plan: Plan}) {
+export default function PlanVersionDiff({
+  plan,
+  onAction,
+}: {
+  plan: Plan;
+  onAction?: (kind: 'publish' | 'retire-version', version: PlanVersion) => void;
+}) {
   const [baseId, setBaseId] = useState<number | null>(null);
   const [targetId, setTargetId] = useState<number | null>(null);
   const base = plan.versions.find(v => v.version === baseId);
@@ -33,6 +40,22 @@ export default function PlanVersionDiff({plan}: {plan: Plan}) {
             key: 'limits',
             render: (_, v) =>
               v.limits.length === 0 ? '—' : v.limits.map(l => `${l.limit_key}=${l.limit_value}`).join('；'),
+          },
+          {
+            title: '操作',
+            key: 'actions',
+            render: (_, v) => {
+              if (!onAction) {
+                return <span>—</span>;
+              }
+              if (v.status === 'draft') {
+                return <a onClick={() => onAction('publish', v)}>发布</a>;
+              }
+              if (v.status === 'published') {
+                return <a onClick={() => onAction('retire-version', v)}>退役</a>;
+              }
+              return <span>—</span>;
+            },
           },
         ]}
       />

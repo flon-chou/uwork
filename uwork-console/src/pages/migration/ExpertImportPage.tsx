@@ -1,4 +1,5 @@
-// 旧智能体定义转换导入页（US-PLT-13）：上传→转换预览（完整项/缺件项）→补齐或确认→导入（建草稿）。
+// 旧智能体定义转换导入页（US-PLT-13）：上传→转换预览（展示摘要＋完整转换定义＋缺件项）→补齐或确认→导入（建草稿）。
+// 确认导入提交预览返回的完整转换定义原文（不从摘要回造，§4.9 登记口径）。
 
 import {Alert, Button, Card, Steps, Table, Tag, Upload, message} from 'antd';
 import {useState} from 'react';
@@ -11,10 +12,22 @@ interface PreviewBinding {
   missing: boolean;
 }
 
+/** 完整转换定义：与确认导入请求体 definition 字段同形，原样回传使用。 */
+interface ImportDefinition {
+  display_name?: string;
+  summary?: string;
+  persona: string;
+  bindings: unknown;
+  permissions: unknown;
+  authorization_requirements: unknown;
+  team_config: unknown;
+}
+
 interface PreviewItem {
   display_name: string;
   summary?: string;
   persona_excerpt: string;
+  definition: ImportDefinition;
   bindings: PreviewBinding[];
   missing_bindings: Array<{capability_id: string; reason: string}>;
   unmapped_sections: Array<{section: string; reason: string}>;
@@ -55,15 +68,8 @@ export default function ExpertImportPage() {
         body: {
           kind: 'expert',
           display_name: item.display_name,
-          definition: {
-            display_name: item.display_name,
-            summary: item.summary,
-            persona: item.persona_excerpt,
-            bindings: item.bindings,
-            permissions: [],
-            authorization_requirements: [],
-            team_config: item.team_config ? JSON.parse(item.team_config) : null,
-          },
+          // 完整转换定义原文回传（人设全文在此节；persona_excerpt 仅展示摘要）
+          definition: item.definition,
         },
       });
       message.success(`「${item.display_name}」已导入为草稿（到「专家 · 定义管理」完善人设全文并发布）`);

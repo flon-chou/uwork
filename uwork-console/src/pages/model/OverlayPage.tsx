@@ -23,25 +23,30 @@ export default function OverlayPage() {
   const [editing, setEditing] = useState<OverlayForm | null>(null);
   const models = useQuery({queryKey: ['models'], queryFn: listModels});
 
-  const [pending, setPending] = useState<OverlayForm | null>(null);
+  // 待确认载荷：覆盖目标 model_id 来自选中记录（编辑态）或新建表单（注册字段），不依赖未注册字段
+  const [pending, setPending] = useState<{modelId: string; values: OverlayForm} | null>(null);
 
   const submit = (values: OverlayForm) => {
+    const modelId = editing?.model_id || values.model_id;
+    if (!modelId) {
+      return;
+    }
     // 变更类操作走二次确认（US-PLT-01）
-    setPending(values);
+    setPending({modelId, values});
   };
 
   const confirmPublish = async () => {
     if (!pending) {
       return;
     }
-    await publishOverlay(pending.model_id, {
-      is_available: pending.is_available,
-      display_group: pending.display_group || null,
-      sort_order: Number(pending.sort_order ?? 0),
-      default_level: pending.default_level,
-      default_window_ratio: Number(pending.default_window_ratio ?? 0.5),
-      level_map: JSON.parse(pending.level_map || '{}'),
-      thinking_ineffective_risk: pending.thinking_ineffective_risk,
+    await publishOverlay(pending.modelId, {
+      is_available: pending.values.is_available,
+      display_group: pending.values.display_group || null,
+      sort_order: Number(pending.values.sort_order ?? 0),
+      default_level: pending.values.default_level,
+      default_window_ratio: Number(pending.values.default_window_ratio ?? 0.5),
+      level_map: JSON.parse(pending.values.level_map || '{}'),
+      thinking_ineffective_risk: pending.values.thinking_ineffective_risk,
     });
     setPending(null);
     setEditing(null);
@@ -201,11 +206,11 @@ export default function OverlayPage() {
       </Modal>
       <ConfirmChange
         open={pending !== null}
-        title={`发布覆盖 ${pending?.model_id ?? ''}`}
+        title={`发布覆盖 ${pending?.modelId ?? ''}`}
         diffRows={[
-          {field: '可用性', after: pending?.is_available ? '可用' : '不可用'},
-          {field: '默认档', after: pending?.default_level},
-          {field: '默认窗口比例', after: pending?.default_window_ratio},
+          {field: '可用性', after: pending?.values.is_available ? '可用' : '不可用'},
+          {field: '默认档', after: pending?.values.default_level},
+          {field: '默认窗口比例', after: pending?.values.default_window_ratio},
         ]}
         impact={[
           '覆盖经新轮次生效（§9.2 合并：能力以官方卡为准，商业以云端为准）',

@@ -130,6 +130,51 @@ class ExpertImportIT extends ItBase {
         assertThat(experts).isZero();
     }
 
+    /** T13 页面-6 前置：预览分别返回展示摘要与完整转换定义（§4.9 登记）；摘要截断不含末尾标记。 */
+    @Test
+    void previewReturnsFullDefinitionSeparateFromExcerpt() throws Exception {
+        seedPublishedCapability("gdc00000001");
+        MvcResult result = preview().andExpect(status().isOk()).andReturn();
+        var item = JSON.readTree(result.getResponse().getContentAsString()).path("items").get(0);
+        // 完整转换定义：人设全文（>120 字符）含末尾唯一标记
+        assertThat(item.path("definition").path("persona").asString().length()).isGreaterThan(120);
+        assertThat(item.path("definition").path("persona").asString()).endsWith("LEGACY-TAIL-MARK-9f3q");
+        assertThat(item.path("definition").path("display_name").asString()).isEqualTo("政务文档整理助手");
+        assertThat(item.path("definition").path("bindings").size()).isEqualTo(3);
+        assertThat(item.path("definition").path("team_config").path("source").asString())
+                .isEqualTo("legacy_scope_team");
+        assertThat(item.path("definition").path("permissions").isArray()).isTrue();
+        // 展示摘要：截断呈现，不含末尾标记（不把全文混进摘要）
+        assertThat(item.path("persona_excerpt").asString()).doesNotContain("LEGACY-TAIL-MARK-9f3q");
+        assertThat(item.path("persona_excerpt").asString()).endsWith("…");
+    }
+
+    /** T13 页面-6：确认导入使用预览完整定义——入库人设全文含末尾标记，不从摘要回造原文。 */
+    @Test
+    void importUsesPreviewDefinitionVerbatim() throws Exception {
+        seedPublishedCapability("gdc00000001");
+        MvcResult previewResult = preview().andExpect(status().isOk()).andReturn();
+        var definition = JSON.readTree(previewResult.getResponse().getContentAsString())
+                .path("items").get(0).path("definition");
+        mvc.perform(post("/api/v1/admin/experts/import")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"kind\":\"expert\",\"definition\":" + JSON.writeValueAsString(definition) + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("draft"));
+        // 库内人设全文＝转换定义全文（末尾标记原样保留；绑定/团队配置一致）
+        String persona = jdbc.queryForObject(
+                "SELECT persona FROM business_expert_version", String.class);
+        assertThat(persona).contains("角色定位");
+        assertThat(persona).endsWith("LEGACY-TAIL-MARK-9f3q");
+        String bindings = jdbc.queryForObject(
+                "SELECT bindings FROM business_expert_version", String.class);
+        assertThat(bindings).contains("gdc00000001").contains("missing0001").contains("ocr00000001");
+        String teamConfig = jdbc.queryForObject(
+                "SELECT team_config FROM business_expert_version", String.class);
+        assertThat(teamConfig).contains("legacy_scope_team");
+    }
+
     private org.springframework.test.web.servlet.ResultActions preview() throws Exception {
         return mvc.perform(multipart("/api/v1/admin/experts/import-preview")
                 .file(new MockMultipartFile(

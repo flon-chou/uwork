@@ -111,7 +111,14 @@ export default function PlansPage() {
           loading={list.isLoading}
           dataSource={list.data ?? []}
           pagination={false}
-          expandable={{expandedRowRender: plan => <PlanVersionDiff plan={plan} />}}
+          expandable={{
+            expandedRowRender: plan => (
+              <PlanVersionDiff
+                plan={plan}
+                onAction={(kind, version) => setPending({kind, plan, version})}
+              />
+            ),
+          }}
           columns={[
             {title: 'code', dataIndex: 'code', key: 'code'},
             {

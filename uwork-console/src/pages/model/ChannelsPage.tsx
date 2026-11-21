@@ -32,7 +32,8 @@ export default function ChannelsPage() {
   const [probes, setProbes] = useState<Record<string, string>>({});
   const list = useQuery({queryKey: ['channels'], queryFn: listChannels});
 
-  const [pending, setPending] = useState<ChannelForm | null>(null);
+  // 待确认载荷：编辑目标 ID 来自选中记录（state），不依赖表单字段（表单不注册 id 字段）
+  const [pending, setPending] = useState<{id: string; values: ChannelForm} | null>(null);
 
   const buildBody = (values: ChannelForm): Record<string, unknown> => {
     const body: Record<string, unknown> = {
@@ -52,9 +53,9 @@ export default function ChannelsPage() {
   };
 
   const submit = async (values: ChannelForm) => {
-    if (values.id) {
-      // 变更类操作走二次确认（US-PLT-01）
-      setPending(values);
+    if (editing?.id) {
+      // 变更类操作走二次确认（US-PLT-01）；目标 ID 取选中记录，不取表单值
+      setPending({id: editing.id, values});
       return;
     }
     await createChannel(buildBody(values));
@@ -67,7 +68,7 @@ export default function ChannelsPage() {
     if (!pending) {
       return;
     }
-    await patchChannel(pending.id!, buildBody(pending));
+    await patchChannel(pending.id, buildBody(pending.values));
     message.success('渠道已更新');
     setPending(null);
     setEditing(null);
@@ -219,8 +220,8 @@ export default function ChannelsPage() {
         open={pending !== null}
         title="保存渠道变更"
         diffRows={[
-          {field: '密钥', before: '已配置（不回显）', after: pending?.api_key ? '轮换为新密钥' : '不变'},
-          {field: '优先级/权重', after: `${pending?.priority} / ${pending?.weight}`},
+          {field: '密钥', before: '已配置（不回显）', after: pending?.values.api_key ? '轮换为新密钥' : '不变'},
+          {field: '优先级/权重', after: `${pending?.values.priority} / ${pending?.values.weight}`},
           {field: 'param_mapping', after: pending ? '见表单（JSON 结构校验已过）' : undefined},
         ]}
         impact={['渠道变更对新调用生效（路由优先级/权重）', '密钥轮换后旧密钥立即失效']}

@@ -1,9 +1,11 @@
 // 专家定义编辑器（US-PLT-04 界面要点）：分页签 人设/绑定/权限/授权要求/团队。
+// 编辑新版本先经已登记详情 GET 读最新版定义预填（§4.9；目标 ID 来自选中记录）。
 // 对外文案走 §4.8 披露口径：不出现「绝对安全／无法提取／加密不可破解」承诺。
 
+import {useQuery} from '@tanstack/react-query';
 import {Alert, Button, Form, Input, Modal, Tabs, message} from 'antd';
-import {useState} from 'react';
-import {DefinitionInput, Expert, createExpert, newDefinition} from '../../api/expert';
+import {useEffect, useState} from 'react';
+import {DefinitionInput, Expert, createExpert, getExpert, newDefinition} from '../../api/expert';
 
 export default function DefinitionEditor({
   open,
@@ -18,6 +20,31 @@ export default function DefinitionEditor({
 }) {
   const [busy, setBusy] = useState(false);
   const [form] = Form.useForm();
+  const detail = useQuery({
+    queryKey: ['expert', expert?.expert_id],
+    queryFn: () => getExpert(expert!.expert_id),
+    enabled: open && expert !== null,
+  });
+
+  // 编辑模式：以最新 definition_version 的定义预填（草稿或已发布均可作为新版本底稿）
+  useEffect(() => {
+    if (expert === null) {
+      return;
+    }
+    const versions = detail.data?.versions ?? [];
+    const latest = versions.length > 0
+      ? versions.reduce((a, b) => (b.definition_version > a.definition_version ? b : a))
+      : undefined;
+    if (latest) {
+      form.setFieldsValue({
+        persona: latest.persona ?? '',
+        bindings: stringifyJson(latest.bindings, '[]'),
+        permissions: stringifyJson(latest.permissions, '[]'),
+        authorization_requirements: stringifyJson(latest.authorization_requirements, '[]'),
+        team_config: latest.team_config == null ? 'null' : JSON.stringify(latest.team_config),
+      });
+    }
+  }, [expert, detail.data, form]);
 
   const submit = async (values: Record<string, string>) => {
     setBusy(true);
@@ -152,4 +179,11 @@ function parseJson(value: string | undefined, fallback: string): unknown {
     return JSON.parse(fallback);
   }
   return JSON.parse(value);
+}
+
+function stringifyJson(value: unknown, fallback: string): string {
+  if (value == null) {
+    return fallback;
+  }
+  return JSON.stringify(value);
 }

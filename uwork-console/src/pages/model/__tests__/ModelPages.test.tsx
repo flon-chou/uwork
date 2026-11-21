@@ -95,6 +95,55 @@ describe('ChannelsPage（US-PLT-05）', () => {
     );
     expect(screen.getByText(/不发用户流量/)).toBeInTheDocument();
   });
+
+  // T13 页面-2 组件半边：编辑目标 ID 来自选中记录（此前表单未注册 id 字段，values.id 恒 undefined
+  // → 编辑误走创建分支，新增同名渠道）。
+  it('编辑渠道（密钥留空）走 PATCH 且目标 ID 来自选中记录，不发生创建', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(200, {id: 'ch1'});
+      }
+      return jsonResponse(200, [
+        {
+          id: 'ch1',
+          name: '主渠道',
+          provider: 'deepseek',
+          base_url: 'http://upstream/v1',
+          priority: 0,
+          weight: 1,
+          retry_policy: {},
+          param_mapping: {},
+          model_catalog: [],
+          status: 'active',
+          api_key_configured: true,
+          updated_at: '2026-11-20T00:00:00Z',
+        },
+      ]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    // 密钥留空直接保存
+    await userEvent.click(screen.getByRole('button', {name: '保存（二次确认）'}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/admin/channels/ch1',
+        expect.objectContaining({method: 'PATCH'}),
+      ),
+    );
+    // 密钥留空＝不变更：PATCH 体不含 api_key
+    const patchCall = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([, i]) => (i as RequestInit | undefined)?.method === 'PATCH',
+    ) as [string, RequestInit];
+    expect(String(patchCall[1].body)).not.toContain('api_key');
+    // 全程无创建 POST（不含探活）
+    const postCalls = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.filter(
+      ([, i]) => (i as RequestInit | undefined)?.method === 'POST',
+    );
+    expect(postCalls).toHaveLength(0);
+  });
 });
 
 describe('OverlayPage（US-PLT-06）', () => {
@@ -119,6 +168,38 @@ describe('OverlayPage（US-PLT-06）', () => {
     expect(screen.getByText('131072')).toBeInTheDocument();
     expect(screen.getByText('支持')).toBeInTheDocument();
     expect(screen.getByText(/能力以官方卡为准，商业以云端为准/)).toBeInTheDocument();
+  });
+
+  // T13 页面-2 组件半边：修改既有覆盖的 PUT 目标＝选中记录 model_id（此前编辑态 model_id 非
+  // 注册表单字段 → PUT 到 undefined）。
+  it('修改既有模型覆盖：PUT 目标为选中记录 model_id，非 undefined', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        return jsonResponse(200, {});
+      }
+      return jsonResponse(200, [
+        {
+          model_id: 'model-a',
+          context_size: 131072,
+          thinking_supported: true,
+          is_available: true,
+          default_level: 'medium',
+          default_window_ratio: 0.5,
+        },
+      ]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<OverlayPage />);
+    await screen.findByText('model-a');
+    await userEvent.click(screen.getByText('配置覆盖'));
+    await userEvent.click(screen.getByRole('button', {name: '保存（二次确认）'}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/admin/model-overlays/model-a',
+        expect.objectContaining({method: 'PUT'}),
+      ),
+    );
   });
 });
 

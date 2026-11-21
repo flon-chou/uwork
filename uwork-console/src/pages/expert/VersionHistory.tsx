@@ -1,8 +1,10 @@
-// 版本历史与 diff（US-PLT-04 界面）：版本列表＋任选两版本的字段级 diff＋发布确认（人设下发影响说明）。
+// 版本历史与 diff（US-PLT-04 界面）：版本经已登记详情 GET 读取（列表保持摘要职责，§4.9）
+// ＋任选两版本的字段级 diff＋发布确认（人设下发影响说明）。
 
-import {Button, Card, Select, Space, Table, Tag, message} from 'antd';
+import {useQuery} from '@tanstack/react-query';
+import {Card, Select, Space, Spin, Table, Tag, message} from 'antd';
 import {useState} from 'react';
-import {Expert, ExpertVersion, publishVersion} from '../../api/expert';
+import {Expert, ExpertVersion, getExpert, publishVersion} from '../../api/expert';
 import ConfirmChange from '../../components/ConfirmChange';
 
 const STATUS_TAG: Record<string, {color: string; label: string}> = {
@@ -18,7 +20,12 @@ export default function VersionHistory({
   expert: Expert;
   onChanged: () => void;
 }) {
-  const versions = expert.versions ?? [];
+  // 详情读取（完整定义含人设正文＋版本历史）：目标 ID 来自选中记录
+  const detail = useQuery({
+    queryKey: ['expert', expert.expert_id],
+    queryFn: () => getExpert(expert.expert_id),
+  });
+  const versions = detail.data?.versions ?? [];
   const [baseId, setBaseId] = useState<number | null>(null);
   const [targetId, setTargetId] = useState<number | null>(null);
   const [publishing, setPublishing] = useState<ExpertVersion | null>(null);
@@ -33,80 +40,87 @@ export default function VersionHistory({
     await publishVersion(expert.expert_id, publishing.definition_version);
     message.success(`definition_version ${publishing.definition_version} 已发布`);
     setPublishing(null);
+    await detail.refetch();
     onChanged();
   };
 
   return (
     <Card title={`版本历史 · ${expert.display_name}`} size="small">
-      <Table<ExpertVersion>
-        rowKey="definition_version"
-        size="small"
-        dataSource={versions}
-        pagination={false}
-        columns={[
-          {title: 'definition_version', dataIndex: 'definition_version', key: 'v'},
-          {
-            title: '状态',
-            dataIndex: 'status',
-            key: 'status',
-            render: (value: string) => (
-              <Tag color={STATUS_TAG[value]?.color}>{STATUS_TAG[value]?.label ?? value}</Tag>
-            ),
-          },
-          {
-            title: 'definition_hash',
-            dataIndex: 'definition_hash',
-            key: 'hash',
-            render: (value: string) => <code>{value?.slice(0, 16)}…</code>,
-          },
-          {
-            title: '发布时间',
-            dataIndex: 'published_at',
-            key: 'published_at',
-            render: (value?: string | null) => value ?? '—',
-          },
-          {
-            title: '操作',
-            key: 'actions',
-            render: (_, version) =>
-              version.status === 'draft' ? (
-                <a onClick={() => setPublishing(version)}>发布</a>
-              ) : (
-                <span>—</span>
-              ),
-          },
-        ]}
-      />
-      <Space style={{marginTop: 16}}>
-        <Select
-          placeholder="对比基准版本"
-          style={{width: 180}}
-          value={baseId}
-          onChange={setBaseId}
-          options={versions.map(v => ({value: v.definition_version, label: `v${v.definition_version}`}))}
-        />
-        <span>→</span>
-        <Select
-          placeholder="对比目标版本"
-          style={{width: 180}}
-          value={targetId}
-          onChange={setTargetId}
-          options={versions.map(v => ({value: v.definition_version, label: `v${v.definition_version}`}))}
-        />
-      </Space>
-      {base && target && (
-        <Table
-          style={{marginTop: 12}}
-          size="small"
-          rowKey="field"
-          pagination={false}
-          dataSource={diffRows(base, target)}
-          columns={[
-            {title: '字段', dataIndex: 'field', key: 'field'},
-            {title: '旧值（截断）', dataIndex: 'before', key: 'before'},
-            {title: '新值（截断）', dataIndex: 'after', key: 'after'},
-          ]}
-        />
+      {detail.isLoading ? (
+        <Spin />
+      ) : (
+        <>
+          <Table<ExpertVersion>
+            rowKey="definition_version"
+            size="small"
+            dataSource={versions}
+            pagination={false}
+            columns={[
+              {title: 'definition_version', dataIndex: 'definition_version', key: 'v'},
+              {
+                title: '状态',
+                dataIndex: 'status',
+                key: 'status',
+                render: (value: string) => (
+                  <Tag color={STATUS_TAG[value]?.color}>{STATUS_TAG[value]?.label ?? value}</Tag>
+                ),
+              },
+              {
+                title: 'definition_hash',
+                dataIndex: 'definition_hash',
+                key: 'hash',
+                render: (value: string) => <code>{value?.slice(0, 16)}…</code>,
+              },
+              {
+                title: '发布时间',
+                dataIndex: 'published_at',
+                key: 'published_at',
+                render: (value?: string | null) => value ?? '—',
+              },
+              {
+                title: '操作',
+                key: 'actions',
+                render: (_, version) =>
+                  version.status === 'draft' ? (
+                    <a onClick={() => setPublishing(version)}>发布</a>
+                  ) : (
+                    <span>—</span>
+                  ),
+              },
+            ]}
+          />
+          <Space style={{marginTop: 16}}>
+            <Select
+              placeholder="对比基准版本"
+              style={{width: 180}}
+              value={baseId}
+              onChange={setBaseId}
+              options={versions.map(v => ({value: v.definition_version, label: `v${v.definition_version}`}))}
+            />
+            <span>→</span>
+            <Select
+              placeholder="对比目标版本"
+              style={{width: 180}}
+              value={targetId}
+              onChange={setTargetId}
+              options={versions.map(v => ({value: v.definition_version, label: `v${v.definition_version}`}))}
+            />
+          </Space>
+          {base && target && (
+            <Table
+              style={{marginTop: 12}}
+              size="small"
+              rowKey="field"
+              pagination={false}
+              dataSource={diffRows(base, target)}
+              columns={[
+                {title: '字段', dataIndex: 'field', key: 'field'},
+                {title: '旧值（截断）', dataIndex: 'before', key: 'before'},
+                {title: '新值（截断）', dataIndex: 'after', key: 'after'},
+              ]}
+            />
+          )}
+        </>
       )}
       <ConfirmChange
         open={publishing !== null}

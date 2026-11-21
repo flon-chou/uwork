@@ -42,6 +42,14 @@ public class ExpertAdminController {
         return service.list(kind);
     }
 
+    /** 管理面详情（§4.9 登记）：完整定义含人设/绑定/团队配置正文与版本历史；人设内存态下发，禁缓存。 */
+    @GetMapping("/experts/{id}")
+    org.springframework.http.ResponseEntity<Map<String, Object>> detail(@PathVariable("id") String id) {
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Cache-Control", "no-store")
+                .body(service.detailAdminView(id));
+    }
+
     @PutMapping("/experts/{id}/definitions")
     Map<String, Object> newDefinition(@PathVariable("id") String id, @RequestBody JsonNode body) {
         return service.newDefinitionDraft(

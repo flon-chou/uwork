@@ -54,11 +54,6 @@ export default function ExpertsPage() {
               ),
             },
             {
-              title: '版本数',
-              key: 'versions',
-              render: (_, expert) => expert.versions?.length ?? 0,
-            },
-            {
               title: '操作',
               key: 'actions',
               render: (_, expert) => (

@@ -98,6 +98,49 @@ describe('PlansPage', () => {
       ),
     );
   });
+
+  // T13 页面-4 组件半边：版本级发布/退役入口此前不可达（PlanVersionDiff 无操作列）。
+  it('draft 版本行有发布入口，经二次确认 POST publish', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, [PLAN]));
+    vi.stubGlobal('fetch', fetchMock);
+    const {container} = renderPage(<PlansPage />);
+    await screen.findByText('monthly-std');
+    const expandIcon = container.querySelector('.ant-table-row-expand-icon');
+    expect(expandIcon).not.toBeNull();
+    await userEvent.click(expandIcon as HTMLElement);
+    // v2 是 draft → 发布入口
+    await userEvent.click(await screen.findByText('发布'));
+    expect(screen.getByText(/二次确认：发布版本 2/)).toBeInTheDocument();
+    expect(screen.getByText(/体验套餐发布后新注册自动发放/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await vi.waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/admin/plans/pln1/versions/2/publish',
+        expect.objectContaining({method: 'POST'}),
+      ),
+    );
+  });
+
+  it('published 版本行有退役入口，经二次确认 POST retire', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, [PLAN]));
+    vi.stubGlobal('fetch', fetchMock);
+    const {container} = renderPage(<PlansPage />);
+    await screen.findByText('monthly-std');
+    const expandIcon = container.querySelector('.ant-table-row-expand-icon');
+    expect(expandIcon).not.toBeNull();
+    await userEvent.click(expandIcon as HTMLElement);
+    // v1 是 published → 退役入口
+    await userEvent.click(await screen.findByText('退役'));
+    expect(screen.getByText(/二次确认：退役版本 1/)).toBeInTheDocument();
+    expect(screen.getByText(/已购权益不受影响（按批次自身有效期）/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await vi.waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/admin/plans/pln1/versions/1/retire',
+        expect.objectContaining({method: 'POST'}),
+      ),
+    );
+  });
 });
 
 describe('PlanVersionDiff', () => {

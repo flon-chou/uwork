@@ -75,6 +75,46 @@ describe('CapabilitiesPage', () => {
     expect(await screen.findByText('1.2.0')).toBeInTheDocument();
     expect(screen.getByText(/bbbb/)).toBeInTheDocument();
   });
+
+  // T13 页面-1 组件半边：空目录创建能力入口可达（此前 api 有 createCapability、页面无入口）
+  it('新建能力：入口可达，POST /api/v1/admin/capabilities 带全要素并刷新列表', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'POST') {
+        return jsonResponse(200, {
+          capability_id: 'cap-new',
+          kind: 'skill',
+          publisher: 'uwork',
+          display_name: '归档技能',
+          status: 'draft',
+        });
+      }
+      return jsonResponse(200, {items: [], page: 0, size: 20, total: 0});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+    await userEvent.click(await screen.findByText('新建能力'));
+    await userEvent.type(screen.getByLabelText('名称'), '归档技能');
+    await userEvent.type(screen.getByLabelText('发布者'), 'uwork');
+    await userEvent.click(screen.getByRole('button', {name: /创\s*建/}));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/admin/capabilities',
+        expect.objectContaining({method: 'POST'}),
+      ),
+    );
+    const [, init] = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([, i]) => (i as RequestInit | undefined)?.method === 'POST',
+    ) as [string, RequestInit];
+    const body = JSON.parse(String(init.body));
+    expect(body).toMatchObject({kind: 'skill', display_name: '归档技能', publisher: 'uwork'});
+    // 创建后列表刷新（重新 GET）
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/admin/capabilities',
+        expect.objectContaining({method: 'GET'}),
+      ),
+    );
+  });
 });
 
 describe('VersionActions 发布二次确认', () => {

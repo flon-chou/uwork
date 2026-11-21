@@ -1,12 +1,12 @@
 # 底座整改与真实链路复验·独立复审报告（T16）
 
 > 类型=验证-主题-YYYY-MM｜日期=2026-11-21｜执行载体=[phase-0-3-foundation-remediation-2026-11.md](../plans/phase-0-3-foundation-remediation-2026-11.md)（T01～T17）
-> 审查基线：工作树 `uwork-fix-foundation-remediation`，分支 `fix/foundation-remediation`，审查区间 `9217679..HEAD`（22 提交＋203 文件，+12743/−2303；HEAD=7b2ac95）
+> 审查基线：工作树 `uwork-fix-foundation-remediation`，分支 `fix/foundation-remediation`，审查区间 `9217679..HEAD`（22 提交＋203 文件，+12743/−2303；HEAD=7b2ac95。勘误 2026-11-21：实测 23 提交，文件数与行数无误——见 [audit-foundation-quality-2026-11.md](audit-foundation-quality-2026-11.md) §2）
 > 本文为 T16 产出：独立复审记录＋阶段 4 解禁申请证据汇编。未获用户确认前，总纲阶段 4 保持暂停。
 
 ## 1. 复审方法与覆盖
 
-- 逐提交审查实际 diff（`git log 9217679..HEAD` 22 提交）；不使用只读搜索代理代替人工代码审查。
+- 逐提交审查实际 diff（`git log 9217679..HEAD` 22 提交；勘误 2026-11-21：实测 23 提交）；不使用只读搜索代理代替人工代码审查。
 - F01～F40 逐项回查（§2）；执行期新发现缺陷全部归入既有任务闭环（§3），无平行遗忘清单。
 - 横切扫描：monkeypatch/私有模块导入 0 命中；TODO/FIXME 残留 0；静态 `message.*`/`Modal.confirm` 0（36 处调用全经 `App.useApp`）；`STATUS_TAG` 重复映射 0；业务代码硬编码色值 0；内核预算 541 行（≤3500）、单文件最大 137 行（≤400）。
 - 门禁实证：`make foundation-check` 全绿（§4）；六链浏览器证据绑 T17 提交（§5）；供应商门阻断登记（§6）。
@@ -59,7 +59,7 @@
 
 ## 5. 真实页面与进程证据
 
-- **六链浏览器证据（T17 重构后重采，绑提交 faaf3c7）**：隔离库 `uwork_e2e_console`＋真实 server:8080＋console:5180，agent-browser 实操作（页面行为/实际网络请求/库结果三记录；截图存 `/tmp/uwork-evidence/`）：
+- **六链浏览器证据（T17 重构后重采，绑提交 faaf3c7）**：隔离库 `uwork_e2e_console`＋真实 server:8080＋console:5180，agent-browser 实操作（页面行为/实际网络请求/库结果三记录；截图存 `/tmp/uwork-evidence/`；2026-11-21 已归档至 [assets/foundation-2026-11/](assets/foundation-2026-11/)——文件名映射与排除说明见其 README）：
   1. 制品目录：创建→上传→发布→市场读取→上传 1.1.0→发布→退役→回滚→下架→市场 0（审计链 uploaded→published×3→retired→retired→created 全查）；
   2. 模型渠道＋覆盖：编辑密钥留空→PATCH 同一 subject_id（无新增同名）；覆盖 PUT 落 `business_model_overlay`（非 undefined）；
   3. 专家：详情 GET（no-store 实测）读首版→编辑器预填→存 v2→版本历史 Drawer→发布 v2 落库→刷新持久；

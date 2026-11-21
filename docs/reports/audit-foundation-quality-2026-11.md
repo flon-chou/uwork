@@ -6,7 +6,7 @@
 
 ## 1. 总结论
 
-**无 P0。P1 两项，P2 七项，观察若干。** 声明重验全部数字复现（run4 完整门禁 exit 0：surefire 55 类 282 例 0/0/0、console 87、双冒烟 SMOKE_PASS，§2）；测试红队扫描未发现假绿机制（§4）；提交纪律合规、无秘密入库（§9）；本轮新增登记与实现一致（§5）。P1 一项是本机 MySQL 基建不稳——verify §7 已登记的 ItDatabase 孤儿目录竞态在本轮实际复发一次、且另有一轮全量门禁遭 mysqld 运行中崩溃阻断（两轮受阻、第三/四轮全绿；属基建风险非本轮代码缺陷）；另一项是 /tmp 证据生命周期（本轮已归档缓解）。**解禁就绪度：无新增阻断项，解禁申请可维持（P1-1 需在解禁操作说明中向用户明示两类表现与处置）**，P2 项建议列入后续修复轮、不阻塞。
+**无 P0。P1 两项，P2 七项，观察若干。** 声明重验全部数字复现（run4 完整门禁 exit 0：surefire 55 类 282 例 0/0/0、console 87、双冒烟 SMOKE_PASS，§2）；测试红队扫描未发现假绿机制（§4）；提交纪律合规、无秘密入库（§9）；本轮新增登记与实现一致（§5）。P1 一项是本机 MySQL 基建不稳——verify §7 已登记的 ItDatabase 孤儿目录竞态在本轮实际复发一次、且另有一轮全量门禁遭 mysqld 运行中崩溃阻断（两轮受阻、第三/四轮全绿；属基建风险非本轮代码缺陷）；另一项是 /tmp 证据生命周期（本轮已归档缓解）。**解禁就绪度：无新增阻断项，解禁申请可维持（P1-1 需在解禁操作说明中向用户明示两类表现与处置）**，P2 项建议列入后续修复轮、不阻塞。**（2026-11-21 修复轮已系统化处置全部可修项，归因更正与逐项处置见 §12。）**
 
 ## 2. 声明重验对照表（维度 1）
 
@@ -128,4 +128,35 @@
 
 ## 11. 边界遵守声明
 
-未改任何产品/测试代码、未改计划勾选；未操作 agentcore/uwork_cloud dev 库（孤儿目录处置仅针对白名单 uwork_cloud_it 且按仓内登记 runbook，备份式搬移可逆）；poc 目录只读；未 push、未 amend；本报告与 assets 归档为唯一工作树写入。
+未改任何产品/测试代码、未改计划勾选；未操作 agentcore/uwork_cloud dev 库（孤儿目录处置仅针对白名单 uwork_cloud_it 且按仓内登记 runbook，备份式搬移可逆）；poc 目录只读；未 push、未 amend；本报告与 assets 归档为唯一工作树写入。（§12 修复轮经用户明确指令解除「只审不改」约束，属审计后的独立执行轮。）
+
+## 12. 修复轮记录（2026-11-21，用户指令「系统化修复所有问题」）
+
+### 12.1 P1-1 归因更正（用户澄清）
+
+用户澄清：本机 MySQL（3306，OrbStack 容器 mysql-local）长期运行稳定。§3 P1-1「本机 MySQL 基建不稳」的表述**归因不当**，应更正为：两轮门禁受阻的根因分别是 **ItDatabase 测试基建的高频 DROP DATABASE/CREATE 模式**（55 个 IT 类每类一次，撞 InnoDB 库目录异步回收即 errno 3678——verify §7 已登记的竞态，与本机 MySQL 服务稳定性无关）与**审计执行者修复操作期间的容器 stop/搬移/start**（run3 崩溃发生在该序列之后，不排除与之相关）。MySQL 服务本身无恙。
+
+### 12.2 逐项处置表
+
+| 发现 | 处置 | 验证 |
+|---|---|---|
+| P1-1 | **根治落地**：ItDatabase.reset 改表级重建（CREATE IF NOT EXISTS＋FK 关闭逐表 DROP＋整脚本重建，重试覆盖全序列含瞬时断连；原 run3 断连失败点 schema 执行段无重试，现已有）；cloud_stack.reset_database 同口径对齐（mysql.sh reset/e2e 驱动同路径受益） | LedgerIT 单跑×2 绿（新路径 12 次类级重建）；修复轮 foundation-check **一次通过 exit 0**（55 类全量 IT 每类重建＝55 次表级重建零竞态） |
+| P1-2 | 已由 §3 所述归档缓解；流程口径＝后续执行轮证据即产即落 assets | 归档已在库（assets/foundation-2026-11） |
+| P2-1 | vite.config testTimeout 15000→30000（注记并发/负载曾误伤） | 空闲 87/87×3；终验门内 17/17 |
+| P2-2 | software-design §7.8 补登 `register/email/request-code`、`auth/refresh`、`password/reset/confirm`（改写 reset 行并标注 `/password/set` 为 P1 阶段未实现）；§5.3 补登 `admin/plans/{id}/retire`（套餐级下架级联语义与实现一致） | guardrails 全过；实现↔登记逐条对照（本报告 §5 证据） |
+| P2-3 | CapabilitiesPage 409 用例补「确认执行→RFC 9457 detail＋code 反馈呈现→onChange 不触发→弹层保持」断言 | 该用例绿（4.6s）；87/87×3 |
+| P2-4 | LoginIT 交错用例 200 分支补「旧 access 调 POST /api/v1/gateway-tokens → 401」实证（捕获轮换响应体，替代恒真 alive 断言的口径缺口） | LoginIT 10/10 绿（两分支均覆盖：本轮实跑 200 分支路径经新断言） |
+| P2-5 | verify 报告两处「22 提交」加勘误注记（实测 23） | 文内可查 |
+| P2-6 | 计划 T03 第 4 项补「后续收敛」注记（证据链指向 T14） | 文内可查 |
+| P2-7 | verify §5 补归档目录指针（文件名映射在归档 README） | 文内可查 |
+| 观察-1 | proxy.py 按（前缀×方法）显式唯一 operation_id（行为不变） | FastAPI openapi 复检 0 重复；终验日志 Duplicate Operation 警告 0（原 8 处） |
+| 观察-2 | AuditIngestionIT 移除 MockMvcResultHandlers.print() | 10/10 绿 |
+| 观察-3 | test_device_identity 引导面负例 `!= 401` 定值化 `== 502`（上游不可达确定性透传） | kernel 77 绿 |
+| 观察-4 | 不处置：ContextTest 为基线既有 Spring 上下文冒烟用例，保留 | — |
+| 观察-5 | 不处置：email-config/mail-config 命名不对称为已登记设计选择，更名属接口churn 无值 | — |
+| 观察-6 | `/password/set` 阶段标注随 P2-2 落地 | 同 P2-2 |
+| 观察-7 | 无仓内动作（环境性双写者交错，本报告 §3 已记录成因） | — |
+
+### 12.3 修复轮验证汇总
+
+`make foundation-check`（修复后工作树，串行空闲）：**exit 0 一次通过**——surefire 55 类 **282 例 0/0/0**（55 次表级重建零竞态、零孤儿目录）、console 17 文件/87 例、kernel 77 例（23.63s）、e2e-l1 2 例、e2e-foundation 1 例、SMOKE_PASS agentscope=2.0.12＋identity、console build 通过、guardrails 全过。分层前置验证：kernel pytest＋ruff＋mypy 绿；console 87/87 连跑×3；LoginIT＋AuditIngestionIT 10+10 绿；LedgerIT 单跑×2 绿。

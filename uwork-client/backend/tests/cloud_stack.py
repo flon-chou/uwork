@@ -1,7 +1,7 @@
 """统一测试栈（T01）：真实 server 启动/关闭、数据源注入与日志路径传递。
 
 仅测试设施，不承担产品运行职责（计划 §5 T01）。库按用途隔离：
-- Java IT：`uwork_cloud_it`（ItDatabase 自管 DROP/CREATE＋整脚本重建）；
+- Java IT：`uwork_cloud_it`（ItDatabase 自管表级重建＋整脚本重建）；
 - L1 跨端链：`uwork_e2e_l1`（本模块重置，可重复建）；
 - 新跨端链：`uwork_e2e_foundation`；
 - PoC/七天样本：`uwork_poc_<window_id>`（只创建/检查版本，不默认重置）。
@@ -75,17 +75,28 @@ def ensure_database(name: str) -> None:
 
 
 def reset_database(name: str) -> None:
-    """重建测试库并整脚本建 schema（仅白名单瞬时库；PoC 窗口库禁用）。"""
+    """重建测试库 schema（仅白名单瞬时库；PoC 窗口库禁用）。
+
+    表级 DROP＋整脚本重建，不再 DROP DATABASE——库目录删除与 InnoDB 异步回收存在
+    孤儿目录竞态（errno 3678，verify §7 登记风险、2026-11-21 审计 P1-1 实测复发）；
+    与 ItDatabase.reset 同口径（FK 关闭逐表 DROP，语义等同空库重建）。
+    """
     name = _check_db_name(name)
     if name.startswith("uwork_poc_"):
         raise ValueError(f"PoC 窗口库 {name!r} 全窗保留，不默认重置")
-    with _connect() as conn:
+    ensure_database(name)
+    with _connect(name) as conn:
         with conn.cursor() as cur:
-            cur.execute(f"DROP DATABASE IF EXISTS `{name}`")
+            cur.execute("SET FOREIGN_KEY_CHECKS=0")
             cur.execute(
-                f"CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+                "SELECT table_name, table_type FROM information_schema.tables"
+                " WHERE table_schema = %s",
+                (name,),
             )
-        conn.commit()
+            for table_name, table_type in cur.fetchall():
+                keyword = "VIEW" if table_type == "VIEW" else "TABLE"
+                cur.execute(f"DROP {keyword} IF EXISTS `{table_name}`")
+            conn.commit()
     run_schema(name)
 
 

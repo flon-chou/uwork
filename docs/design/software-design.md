@@ -1697,6 +1697,10 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 规则求值顺序与「更严格者胜」：`platform_default → plan_version.limits → organization_policy → member_quota`；冲突时更严格者胜，余额与成员月度额度是硬边界，没有超额放宽例外。求值结果缓存在云端并带 `rules_version` 快照下发预检；内核预检拿到的是求值后的快照，**不自己合并规则**（避免双份逻辑）。**作用域分层（OQ-09 已裁 2026-11-10）**：组织策略进入求值链的前提=计费主体解析为组织（组织空间会话）；个人空间会话按个人主体求值（平台默认→套餐限额），组织策略不参与。治理类例外：`custom_capability_disabled` 与能力白名单的启用校验为**成员账号全域**强制（内核+服务端双层，§3.12.3）——防「个人空间创建→组织空间启用」的装配绕过（能力启用为账号级单源）。
 
+**组织策略配置面（2026-11-22 阶段 4 Q-1/Q-2 裁定登记）**：`GET/PUT /api/v1/organizations/{id}/policy`（owner/admin；受理字段=`business_organization_policy` 列位 allowed_capability_ids/allowed_model_ids/custom_capability_disabled/max_concurrent_runs；max_effort_level/max_window_ratio 为 D-13 预留位**不受理**、界面不展示；变更即 rules_version 递增、下一轮新快照生效，在途轮快照不热更；审计前后值；无效载荷拒 `ORG_POLICY_INVALID`——本节登记）。member 不可读本端点：成员可见授权模型集经 `GET /api/v1/me/organization` 摘要下发（§7.8）。
+
+**订阅读取与退订面（2026-11-22 阶段 4 Q-1 裁定登记）**：`GET /api/v1/organizations/{id}/subscription`（当前订阅卡：版本/席位/周期/auto_renew/到期；owner/admin）、`PATCH /api/v1/organizations/{id}/subscription/auto-renew`（开关即时落库）、`POST /api/v1/organizations/{id}/subscription/cancel`（退订=权益保留至 period_end 后 canceled，无退款路径——全平台口径；owner/admin＋审计）。
+
 **体验套餐（REQ-BILLING-10，用户补充 2026-11-03）**：`audience='trial'` 的版本化套餐；新账号完成注册后自动发放一次（免购买、免下单，直接创建 `source='trial'` 的积分批次与 `active` 订阅；**发放对象=账号，不区分注册通道**——邮箱注册或手机号通道完成绑定邮箱均发放，2026-11-10 同步轮对齐 US-CLI-44 判据）；额度、有效期、可用模型集、档位/窗口上限全部配置化；每账号每生命周期一次（邮箱唯一性兜底重复注册）；用尽或到期走常规不足拦截与转化引导。**初始值已定（DECISION-29，2026-11-03）**：体验额度 1000 积分、30 天有效、开放全部公开模型；后续一切数值调整经管理端套餐版本（配置驱动，不写死）。
 
 **订阅生命周期与变更生效（US-CLI-73/US-ENT-16；2026-11-07 源文档同步增补，值级口径=refine-prd-2026-11 §6.1 裁定 P-5/P-6/P-7/P-8）**：
@@ -1811,7 +1815,7 @@ platform_tail_k = increment_k - user_charge_k
 
 **异常主体暂停与恢复**：frozen 仅表示消费准入暂停，余额可查、历史可读，不预占或冻结积分。预检、每次模型/重试和工具前守卫均实时检查主体状态，返回 `BILLING_SUBJECT_SUSPENDED`，不允许换一个 reply_id 绕过。核对差异来源、补齐对账证据后，由获授权平台运营确认恢复 active 并递增 version、记录审计；不因充值或重开客户端自动恢复，已停止轮不复活。已证实重复或错误扣减可按既有 adjust 科目追加正向积分调整，不改原流水、不启用退款/reverse，不追偿平台承担尾差。
 
-**对账管理面（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`GET /api/v1/admin/reconcile/daily`、`/hourly`、`/unpaired`（按日期区间查询任务结果与差异清单，字段白名单元数据级）；`GET /api/v1/admin/reconcile/rounds/{reply_id}`（三源明细：网关调用记录×账本流水×调用明细按 reply_id 串联，REQ-QUALITY-06）；`POST /api/v1/admin/billing/subjects/{owner_type}/{owner_id}/reactivate`（frozen 主体恢复确认——既有恢复语义的 HTTP 化：获授权运营确认、version+1、写审计、不因充值自动恢复、已停止轮不复活）；`POST /api/v1/admin/billing/adjustments`（**仅正向**调整，口径=§5.3 Q-6 登记：`entry_type='adjust'`＋新批次 `source='compensation'`，同事务落批次与流水；错误码本节登记：`ADJUSTMENT_INVALID`——非正向或主体不存在的调整拒绝，2026-11-20 阶段 3 裁定登记）。
+**对账管理面（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`GET /api/v1/admin/reconcile/daily`、`/hourly`、`/unpaired`（按日期区间查询任务结果与差异清单，字段白名单元数据级）；`GET /api/v1/admin/reconcile/rounds/{reply_id}`（三源明细：网关调用记录×账本流水×调用明细按 reply_id 串联，REQ-QUALITY-06）；`POST /api/v1/admin/billing/subjects/{owner_type}/{owner_id}/reactivate`（frozen 主体恢复确认——既有恢复语义的 HTTP 化：获授权运营确认、version+1、写审计、不因充值自动恢复、已停止轮不复活）；`POST /api/v1/admin/billing/adjustments`（**仅正向**调整，口径=§5.3 Q-6 登记：`entry_type='adjust'`＋新批次 `source='compensation'`，同事务落批次与流水；错误码本节登记：`ADJUSTMENT_INVALID`——非正向或主体不存在的调整拒绝，2026-11-20 阶段 3 裁定登记）；`GET /api/v1/admin/reconcile/monthly`（每月口径报表，2026-11-22 阶段 4 Q-1/Q-5 裁定登记：月份=**UTC 自然月**，与 quota_period/账本周期一致；订单收入按 fulfillment_at 月归集；四列分列=月度订单收入/用户实扣/上游成本/平台承担尾差，与日对账/账本恒等一致；过渡套餐代开（§7.4.6）无订单行、**不入月度订单收入**（线下款、审计可查）；只读、元数据级无正文，REQ-QUALITY-04）。
 
 **对账执行与结果持久化（2026-11-20 底座整改 T01/T09 登记）**：专用 `system_reconcile_run` 保存周期（`job_kind+period_key` 唯一）、扫描游标、执行状态、领取租期与元数据结果；只服务既有每日/每小时对账，不扩成通用调度平台。任务读取置于一致性边界、冻结前在主体锁内复核；按真实 `reply_id → request_id/retry_seq → usage/ledger` 关联，不按「个人账号＋时间窗」猜归属；查询面只读已保存结果、无写副作用；崩溃后按游标续扫、同周期不重复告警；恢复调度进入明确白名单，不为测试放宽为任意任务。迟到 usage 对已终结 unknown 项只补可核对成本/运营证据（追加 usage_revision 与元数据审计），不自动向用户补扣、不改写当时结算事实；对账识别「已处理未知＋后补平台成本」为正常态，不误判为漏扣而冻结主体。
 
@@ -1855,6 +1859,8 @@ platform_tail_k = increment_k - user_charge_k
 | 冲正 | reverse 保留未启用，不设新用户补扣/退款入口；已裁定合并/划拨走 `transfer`（出/入双条共享 `transfer_group_id`），对账按组聚合不按主体直接相加（否则重复计）；每日对账恒等式=`Σ流水=余额` 且 `Σ批次剩余=余额`（两侧独立算） |
 | 公开套餐浏览 | `GET /api/v1/public/plans` 免登录返回在售套餐卡与价格表（同 `GET /api/v1/pricing` 公开口径与版本缓存）——US-CLI-42 游客判据承载（2026-11-10 同步轮增补）；购买动作引导登录，服务端拒绝未登录下单 |
 | 支付渠道 | 自助购买=**微信支付+支付宝双渠道**（OQ-07 已裁 2026-11-10）；对公=线下承接（企业合同口径+运营代开通 US-PLT-12 先例），产品面无对公自助入口、不经线上回调；回调验签按渠道 SDK 口径，幂等同 `out_trade_no`（§5.5） |
+
+**成员额度配置面（2026-11-22 阶段 4 Q-1/Q-2 裁定登记）**：`GET/PUT /api/v1/organizations/{id}/quota`（owner/admin；按成员读/设月度额度，硬上限、无可放宽开关；设置即时可见、下一轮预检生效；降低不得低于已用（CHECK used≤quota），无效载荷拒 `ORG_QUOTA_INVALID`——本节登记）；`POST /api/v1/organizations/{id}/quota/requests`（member 申请额度：邮件通知全部 owner/admin＋审计，P-8 载体；不自动调额，处置由管理员经配置端点完成）。
 
 ## 5.10 端到端算例（公式与每步完整；数值均为「示例」占位）
 
@@ -1939,6 +1945,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 **降级路径（2026-11-07 用户裁定）**：不提供降级变更入口、无 `downgrade_settle` 订单——引导「关闭自动续费 → 权益保留至 `period_end` → 到期后重新购买低档版本（`first` 订单）」。
 
 区分与幂等：同 out_trade_no 回调只处理一次，business_key 表示同一购买意图；先查 fulfillment_at，再在主体行锁内核对 expected_subscription_revision。唯一订阅索引仅防双占位，不防陈旧升级。一次性充值包不写 subscription_id，沿 first 批次路径；发放幂等仍按订单键。payment_conflict 为**已收款未履约冲突态**，订单/运营面可查询 paid_at、金额、conflict_reason 与原业务意图，人工处置必须留审计，未处置不得重复发放或标普通 closed；不新增自动退款政策。错误码 `SUBSCRIPTION_REVISION_CONFLICT`（陈旧版本/预期空位不符）、`ORDER_REQUEST_CONFLICT`（同 business_key 对应不同下单参数或资料快照）在本节登记，支付前拒绝可重下单，支付后必须持久化 payment_conflict 而非丢弃回调。
+
+**下单与支付端点（2026-11-22 阶段 4 Q-1/Q-2/Q-3a 裁定登记）**：`POST /api/v1/orders`（下单：本阶段仅受理 `business_plan.audience='organization'`（trial/个人版本不受理，个人购买面阶段 5 复用同一机制）；建团首购/续购/升级按 §7.4.7 三项判定与 order_type 区分；purchase_context 同事务持久化（§7.4.7）；返回订单＋渠道支付凭据（code_url），console 渲染二维码＋订单状态轮询——P-12）、`GET /api/v1/orders/{id}`（状态轮询；下单账号本人或本组织 owner/admin）、`POST /api/v1/payments/callback/{channel}`（**唯一新增公开入站支付端点**（无登录态）：渠道验签→幂等（先查 fulfillment_at，再主体锁内 expected_subscription_revision）→履约事务；验签失败计数限流复用既有限流先例；伪造签名/重放拒 `PAYMENT_CALLBACK_INVALID`）、`POST /api/v1/admin/orders/{id}/conflict-resolution`（payment_conflict 人工处置，Q-1b：**仅线下处置确认**——运营线下完成退款/客户协商后在平台标记已处置（终态 closed）＋审计；平台侧零资金操作、无手动履约分支；未处置不得重复发放）。错误码本节登记（2026-11-22 阶段 4 Q-2）：`PAYMENT_CALLBACK_INVALID`（回调验签失败/重放）、`PAYMENT_CHANNEL_UNAVAILABLE`（渠道不可用/超时的明确失败，不冒充成功）、`ORDER_INVALID_STATE`（订单状态非法转换，如终态再变更/非待支付重复支付）。
 
 **催缴重试云端任务（P-7 已裁：到期前 3 天开始、至多 3 次、间隔 1 天；到期即停）**：
 
@@ -2258,6 +2266,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 **免邮箱验证码的结论：免。** 理由：邀请链接一次性、短时效、只存哈希、且**点击发生在被邀邮箱的收件箱内**——邮箱可达性与控制权已被证明，再发验证码是重复验证；注册后平台补发欢迎邮件（不阻塞流程）。该路径在开放注册关闭时**仍然有效**（建号授权来自组织邀请，不来自开放注册开关）。
 
+**邀请链接载体（2026-11-22 阶段 4 Q-1/P-7 裁定登记）**：邮件链接指向 server 托管受控 HTTPS 落地页 `GET /invite/{token}`（human-verification.html 先例；公开无登录态），落地页经自定义协议 `uwork://` 唤起客户端——**唤起参数仅携 token、不携任何凭证**；建号/设密/会话签发全部在客户端完成，会话不落浏览器。无客户端环境（协议唤起失败）时落地页降级为下载引导。已注册账号点链接同样经落地页唤起→客户端内完成接受（§7.4.3）。
+
 ### 7.4.3 被邀者已注册
 
 登录（任意已启用方式）→ 打开邀请 → 校验当前账号已验证邮箱 == 被邀邮箱（不一致 `INVITATION_EMAIL_MISMATCH`，提示用被邀邮箱登录）→ 接受 → 新增 `membership`，保留个人身份。
@@ -2280,6 +2290,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | 重复邀请 | 幂等：复用未过期邀请重新发信 |
 | 已是成员 | 幂等返回（提示已是成员） |
 | 邀请角色非法 | 仅 admin/member（owner 只能转让，不能邀请产生） |
+| 邀请不存在 | `INVITATION_NOT_FOUND`（token/ID 寻址无命中；2026-11-22 阶段 4 Q-2 登记） |
 
 ### 7.4.6 旧企业客户迁入流程（REQ-MIGRATION-01，运营操作手册级）
 
@@ -2295,6 +2306,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 **迁入工具端点（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`GET /api/v1/admin/org-migrations/{org_id}`（核验看板：名单 vs 已加入 vs 席位差异＋各邀请重发计数）、`POST .../resend-pending`（对未响应者重发，单邀请 ≤3 次、超限拒绝并提示回告客户方负责人）、`POST .../complete`（标记迁入完成）。不迁移旧组织体与用户数据（红线：全程无旧数据写入路径）。
 
+**运营建组织与过渡套餐代开端点（2026-11-22 阶段 4 Q-1 裁定登记；operator＋写审计）**：`POST /api/v1/admin/organizations`（迁入步骤 1 的 HTTP 化：运营建组织，名称对齐旧组织体、credit_code 可选；**与建团首购（§7.4.7）为仅有的两个组织创建路径**，无免费空组织入口；可指定 owner 账号，已被占用账号拒 `ACCOUNT_ALREADY_IN_ORGANIZATION`；同名组织允许开通，见 §7.4.7）、`POST /api/v1/admin/organizations/{id}/subscriptions/grant`（迁入步骤 2：过渡套餐代开=直接建 active 订阅＋席位＋审计，**线下收款、无订单链、不入月度订单收入**（Q-5）；履约写入与建团首购收敛为同一函数，§5.12）。
+
 ### 7.4.7 自助开通组织（US-ENT-15，P0；2026-11-07 源文档同步增补；2026-11-07 调研轮改判=付费前置建团）
 
 - **入口与前置（2026-11-07 调研轮改判，用户裁定：参考 Qoder/WorkBuddy 付费建团口径）**：已登录且邮箱已验证、**当前无组织归属**的个人账号在 uwork-console 企业管理入口「开通组织」发起**建团首购**：选择 organization 套餐版本→支付（下单/回调链同 US-CLI-42 与 US-ENT-16）；**不再提供免费空组织路径**。组织名称必填，统一社会信用代码 `credit_code` 可选登记（字段已登记于 DDL）。**认证口径（P-4 已裁，不变）**：MVP 仅登记，不做唯一性/真实性校验、不阻塞任何功能、不引入审核流与外部集成；正式认证=P2 演进位。**数量/频率限制不引入**（Qoder/WorkBuddy 均未查得公开数量上限与频率限制；付费即门槛与留痕；调研与裁定记录见 research-org-onboarding-2026-11.md）。
@@ -2303,7 +2316,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 - **现有组织续购**：由本组织 active 的 owner/admin 发起，订单主体为 `organization`、owner_id 为原组织 ID；不套用建团首购的“无组织归属”前提。订阅到期后的 first 订单在组织主体锁内校验无 active/past_due 占位，再创建新订阅与积分批次、恢复席位；组织 ID、所有者与成员关系原样保留，不再次创建组织。有效期内续费走 renewal，版本和支付幂等同 §5.12。
 - **归属校验（P-3 已裁，不变）**：MVP 一账号同一时刻至多归属一个组织——`uq_membership_one_org_per_account` 账号级唯一约束兜底（DDL 见 §2.7.1；占用态=active/suspended/leaving，invited/left 不占用）；**下单时与回调时双重校验**，已有归属拒绝 `ACCOUNT_ALREADY_IN_ORGANIZATION`（既有码，接受第二个组织邀请同拒）；多组织归属=P2 演进位。回调时校验失败（极小概率：支付窗口内账号经邀请归属了他组织）→ 订单置 payment_conflict（保留 paid_at/金额/原因），不发积分不建团、转人工处置（US-PLT-15 可查），不自动原路退回。
 - **存续态（订阅到期未续 `canceled`，P-7 到期即停）**：组织回到**无套餐 0 席位**——既有「未购套餐」机制原样保留为到期后存续态：新邀请被 `ORG_SEAT_FULL` 拦截并引导续费/重新购买；已购积分批次按自身有效期独立计算（D-03）；组织空间消耗按预检拦截口径照旧（US-CLI-46）；重新购买按彼时在售版本首购恢复（同 US-CLI-73「降级=到期重购」口径精神）。席位/暂停/解散机制（§7.11）不变。
-- **组织名称（P-10 已裁，不变）**：仅长度/字符集校验，不做内容审核；命名滥用走举报与运营处置（审计可查、账号停用）。改名/补充信用代码=owner/admin 操作，写审计（前后值）。
+- **组织名称（P-10 已裁，不变）**：仅长度/字符集校验（失败拒 `ORG_NAME_INVALID`，2026-11-22 阶段 4 Q-2 登记），不做内容审核；**同名组织允许开通**（schema 无唯一约束，US-ENT-15 分场景边界行）；命名滥用走举报与运营处置（审计可查、账号停用）。改名/补充信用代码=owner/admin 操作，写审计（前后值）。
 - **双路径（P-2 已裁：US-ENT-15 升 P0，GA 出口必须，不变）**：新客自助**付费开通**（本节）与旧企业客户运营迁入（4.6）为并行双路径；两侧创建的组织同构（同一实体与约束），迁入专用流程不复用自助开通入口。
 - **协议条款（2026-11-07 调研轮配套）**：用户协议须包含禁止恶意注册、批量注册与滥用开通组织的条款（业界惯例，钉钉/飞书/企业微信/扣子/Trae 等均有对应条款；条款文本随法务，不在本文展开）。
 - **平台暂停组织**（`status='suspended'`，运营支持场景执行）：成员的组织空间访问预检拒绝（下次请求即时拒绝，§7.11 方案 A），个人面不受影响；恢复置回 `active` 并写审计。
@@ -2355,9 +2368,19 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | POST | `/api/v1/auth/password/reset` · `/password/reset/confirm` | 找回：请求重置链接（202 受理）→ 一次性令牌＋新密码确认；成功 `policy_version+1` 全会话失效。`/password/set`（无密码账号设密，邮箱验证码）为 P1 阶段登记、当前未实现（2026-11-21 审计核对标注） |
 | POST | `/api/v1/auth/password/change` | 登录态修改密码（US-CLI-74，2026-11-10 同步轮增补；旧密验证+强度规则 §7.5；成功 `policy_version+1` 全会话失效） |
 | PATCH | `/api/v1/organizations/{id}/members/{account_id}/role` | 成员角色变更（US-ENT-17，2026-11-10 同步轮增补；owner/admin 操作；目标为 owner 拒 `ORG_OWNER_TRANSFER_REQUIRED`（复用，owner 仅可经转让变更）、变更自身拒 `ORG_ROLE_SELF_CHANGE_FORBIDDEN`、降级致组织无 active admin/owner 拒 `ORG_LAST_ADMIN_REQUIRED`；`membership_version+1` 下次请求即校验；行锁串行化+审计） |
-| POST | `/api/v1/organizations/{id}/invitations`（单个/批量 CSV） | 创建邀请（owner/admin） |
+| GET/POST | `/api/v1/organizations/{id}/invitations` | 邀请列表（四态）/创建（单个＋CSV 批量 multipart，逐行校验、失败行清单不静默丢弃，US-ENT-03；owner/admin；GET 合并登记=2026-11-22 阶段 4 Q-1） |
 | POST | `/api/v1/invitations/{token}/accept` | 接受邀请（已注册账号路径） |
-| POST | `/api/v1/invitations/{token}/resend` · DELETE（撤销） | 邀请管理 |
+| POST | `/api/v1/invitations/{token}/resend` · DELETE（撤销） | 邀请管理（重发重置过期幂等；**组织管理侧重发无次数限制**——≤3 次上限仅迁入工具 resend-pending（§7.4.6），两侧口径不混用） |
+| GET | `/api/v1/organizations/{id}` | 组织详情：名称/信用代码/状态＋席位三数（总量/active 已用/pending 邀请数，§7.11 口径）（2026-11-22 阶段 4 Q-1 登记） |
+| GET | `/api/v1/me/organization` | 当前会话组织归属与角色（无归属空响应）；返回体含**成员可见授权模型集摘要 `allowed_model_ids`**（member 不可读 policy 端点，授权集经本端点下发——console 企业域门控与客户端组织页/授权模型置灰视图共用数据源，US-ENT-09 界面层）（2026-11-22 阶段 4 Q-1 登记） |
+| GET | `/api/v1/organizations/{id}/members` | 成员列表（owner/admin）（2026-11-22 阶段 4 Q-1 登记） |
+| DELETE | `/api/v1/organizations/{id}/members/{account_id}` | 移除成员（US-ENT-05；owner/admin；目标 owner 拒 `ORG_OWNER_TRANSFER_REQUIRED`；active→leaving→left＋membership_version+1、席位即时释放；锁序 §7.12）（2026-11-22 阶段 4 Q-1 登记） |
+| POST | `/api/v1/organizations/{id}/leave` | 自助退出（US-ENT-06；owner 退出拒 `ORG_OWNER_TRANSFER_REQUIRED`；即时失效同 §7.12）（2026-11-22 阶段 4 Q-1 登记） |
+| GET | `/invite/{token}` | 邀请受控落地页（公开无登录态；`uwork://` 唤起客户端**仅携 token 不携凭证**；无客户端环境降级为下载引导——语义 §7.4.2，P-7）（2026-11-22 阶段 4 Q-1 登记） |
+| POST | `/api/v1/admin/organizations` | 运营建组织（operator＋审计；§7.4.6 迁入步骤 1；可指定 owner 账号，被占用拒 `ACCOUNT_ALREADY_IN_ORGANIZATION`）（2026-11-22 阶段 4 Q-1 登记） |
+| POST | `/api/v1/admin/organizations/{id}/subscriptions/grant` | 过渡套餐代开（operator＋审计；直接建 active 订阅＋席位，无订单链、不入月度订单收入——§7.4.6/Q-5）（2026-11-22 阶段 4 Q-1 登记） |
+| POST | `/api/v1/admin/organizations/{id}/suspend` · `/restore` | 平台暂停/恢复（operator＋审计；§7.11 方案 A）（2026-11-22 阶段 4 Q-1 登记） |
+| POST | `/api/v1/admin/orders/{id}/conflict-resolution` | payment_conflict 人工处置（Q-1b：仅线下处置确认——运营线下完成退款/客户协商后标记已处置（终态 closed）＋审计；平台侧零资金操作、无手动履约分支；语义 §5.12）（2026-11-22 阶段 4 Q-1 登记） |
 | POST | `/api/v1/organizations` | 组织开通-建团首购（US-ENT-15；2026-11-07 调研轮改判=付费前置）：不再作为免费直调端点——由 organization 套餐下单/支付回调链触发，回调事务内同事务建组织+owner 成员关系+订阅（幂等，同 `out_trade_no` 仅一次建团）；单归属校验（P-3，下单+回调双重）失败返回 `ACCOUNT_ALREADY_IN_ORGANIZATION`（2026-11-07 设计轮增补，2026-11-07 调研轮改写语义） |
 | PATCH | `/api/v1/organizations/{id}` | 组织信息维护（改名/补 `credit_code`；owner/admin；审计前后值；credit_code 仅登记不校验，P-4）（2026-11-07 设计轮增补） |
 | POST / DELETE | `/api/v1/admin/accounts/{id}/platform-role` | 运营角色授权 / 回收（US-PLT-18；仅 operator；回收自身拒 `OPERATOR_SELF_REVOCATION_FORBIDDEN`）（2026-11-07 设计轮增补） |
@@ -2368,7 +2391,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | GET | `/api/v1/auth/human-verification` | 人机验证受控页面入口（2026-11-20 底座整改 T12 登记；所属栈托管 HTTPS 验证页，公开配置仅暴露站点标识/模式，不下发验证私钥；Electron file 页面不承载，走独立验证窗口） |
 | GET | `/api/v1/admin/mail-config/summary` | 邮件配置只读摘要（2026-11-20 底座整改 T12 登记；凭据仅返回「已配置」，永不回显） |
 
-错误码：`AUTH_METHOD_DISABLED`、`REGISTRATION_CLOSED`、`REGISTRATION_DOMAIN_BLOCKED`、`ACCOUNT_EMAIL_TAKEN`、`INVITATION_EMAIL_MISMATCH`、`INVITATION_EXPIRED`、`ORG_SEAT_FULL`（`AUTH_EMAIL_NOT_VERIFIED` 已于 2026-11-10 删除——现流程不存在未验证邮箱账号态，无产生路径）；新增（2026-11-07 设计轮增补，本节登记）：`ACCOUNT_ALREADY_IN_ORGANIZATION`（已归属其他组织时建团首购开通组织/接受第二个组织邀请，P-3 落地拒绝码）、`OPERATOR_SELF_REVOCATION_FORBIDDEN`、`LAST_OPERATOR_PROTECTED`（US-PLT-18 自我保护负例）；新增（2026-11-10 同步轮增补，US-ENT-17/US-CLI-74/US-CLI-10 承载，见 audit-us-2026-11 §3 裁定）：`ORG_ROLE_SELF_CHANGE_FORBIDDEN`（成员角色变更操作者=目标）、`ORG_LAST_ADMIN_REQUIRED`（降级将致组织无 admin 且无 owner 在任）；`ORG_OWNER_TRANSFER_REQUIRED` 复用扩展语义=owner 角色不可直接变更、须先经转让（US-ENT-17）；新增（2026-11-18 阶段 1 计划审核轮登记，承载 US-CLI-01/02/03）：`VERIFICATION_CODE_INVALID`（验证码错误/过期）、`VERIFICATION_CODE_RATE_LIMITED`（60s 冷却与每日上限）、`WEAK_PASSWORD`（注册与重置的强度规则拒绝）、`AUTH_INVALID_CREDENTIALS`（登录失败统一文案，防枚举）、`AUTH_LOCKED`（连续失败锁定，含剩余时间）、`AUTH_RESET_TOKEN_INVALID`（重置链接过期/已用）；新增（2026-11-20 阶段 3 裁定登记，Q-2）：`ADMIN_FORBIDDEN`（非 operator 访问 `/api/v1/admin/**` 全端点一律 403，拦截器口径），`AUTH_CONSTANT_REQUIRED`（登录配置常量项〔§7.2.3〕配置为关被拒）。
+错误码：`AUTH_METHOD_DISABLED`、`REGISTRATION_CLOSED`、`REGISTRATION_DOMAIN_BLOCKED`、`ACCOUNT_EMAIL_TAKEN`、`INVITATION_EMAIL_MISMATCH`、`INVITATION_EXPIRED`、`ORG_SEAT_FULL`（`AUTH_EMAIL_NOT_VERIFIED` 已于 2026-11-10 删除——现流程不存在未验证邮箱账号态，无产生路径）；新增（2026-11-07 设计轮增补，本节登记）：`ACCOUNT_ALREADY_IN_ORGANIZATION`（已归属其他组织时建团首购开通组织/接受第二个组织邀请，P-3 落地拒绝码）、`OPERATOR_SELF_REVOCATION_FORBIDDEN`、`LAST_OPERATOR_PROTECTED`（US-PLT-18 自我保护负例）；新增（2026-11-10 同步轮增补，US-ENT-17/US-CLI-74/US-CLI-10 承载，见 audit-us-2026-11 §3 裁定）：`ORG_ROLE_SELF_CHANGE_FORBIDDEN`（成员角色变更操作者=目标）、`ORG_LAST_ADMIN_REQUIRED`（降级将致组织无 admin 且无 owner 在任）；`ORG_OWNER_TRANSFER_REQUIRED` 复用扩展语义=owner 角色不可直接变更、须先经转让（US-ENT-17）；新增（2026-11-18 阶段 1 计划审核轮登记，承载 US-CLI-01/02/03）：`VERIFICATION_CODE_INVALID`（验证码错误/过期）、`VERIFICATION_CODE_RATE_LIMITED`（60s 冷却与每日上限）、`WEAK_PASSWORD`（注册与重置的强度规则拒绝）、`AUTH_INVALID_CREDENTIALS`（登录失败统一文案，防枚举）、`AUTH_LOCKED`（连续失败锁定，含剩余时间）、`AUTH_RESET_TOKEN_INVALID`（重置链接过期/已用）；新增（2026-11-20 阶段 3 裁定登记，Q-2）：`ADMIN_FORBIDDEN`（非 operator 访问 `/api/v1/admin/**` 全端点一律 403，拦截器口径），`AUTH_CONSTANT_REQUIRED`（登录配置常量项〔§7.2.3〕配置为关被拒）；新增（2026-11-22 阶段 4 Q-2 裁定登记，本节）：`ORG_ACCESS_DENIED`（组织端点鉴权统一拒绝——非本组织成员/成员非 active/无所需 owner/admin 管理角色；P-2=服务层逐请求实时校验 membership 当前 status＋role，不引角色缓存、不做网关旁路）、`ORG_NOT_FOUND`（组织寻址无命中）、`ORG_MEMBER_NOT_FOUND`（目标成员不存在或不属本组织）。其余阶段 4 新增码分域落节：`INVITATION_NOT_FOUND`（§7.4.5）、`ORG_NAME_INVALID`（§7.4.7）、`ORG_POLICY_INVALID`（§5.3）、`ORG_QUOTA_INVALID`（§5.9）、`ORG_SEAT_REDUCE_BLOCKED`（§7.11）、`ORG_SPACE_NAME_TAKEN`（§8.8）、`ORDER_INVALID_STATE`/`PAYMENT_CALLBACK_INVALID`/`PAYMENT_CHANNEL_UNAVAILABLE`（§5.12）。
 
 **新增（2026-11-20 底座整改 T01 登记；优先复用已有同义码，无同义码才具名）**：`BILLING_CONCURRENCY_LIMIT`（顶层执行并发准入超限，429；detail 含当前占用与上限——§3.3 整改计划）、`ORG_ENTITLEMENT_NOT_READY`（组织新执行时缺有效组织订阅/席位或策略缺省不可继承，409——§3.3）、`AUDIT_PAYLOAD_INVALID`（审计批次载荷白名单/结构校验失败，400；与断链 `AUDIT_CHAIN_BROKEN` 互补——§3.5）、`HUMAN_VERIFICATION_REQUIRED`（人机验证缺失或验证失败，400——§3.6）、`HUMAN_VERIFICATION_UNAVAILABLE`（人机验证服务不可达/未就绪，503——§3.6；离线或未获准公网部署拒绝启用验证，不静默降级为 off）、`PUBLISH_STATE_CONFLICT`（发布/退役的预期状态 CAS 转换失败，409；复用于 catalog/expert/plan 及价格/登录/邮件发布——§3.6）。非法并发配置（`max_concurrent_runs` 为 0/负数）复用 `GATEWAY_PARAM_REJECTED` 不另立码。
 
@@ -2397,7 +2420,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 ## 7.11 组织生命周期：席位、转让、解散与暂停实现位（US-ENT-07/13/14/15；2026-11-07 设计轮增补）
 
-**席位口径（US-ENT-07）**：占用=该组织 `status='active'` 的成员数（pending 邀请**不占**席位；邀请**接受**时校验 `active 成员数 + 1 ≤ seat_count`，满则 `ORG_SEAT_FULL` 且邀请保留 pending 可重试）；成员移除/退出即时释放（membership 置 left 即减占）；席位缩减（US-ENT-16）校验目标 ≥ active 成员数 + pending 邀请数（低于占用拒绝并说明）；未购套餐组织 `seat_count=0`，一切接受被拦截并引导购套餐（§7.4.7）。
+**席位口径（US-ENT-07）**：占用=该组织 `status='active'` 的成员数（pending 邀请**不占**席位；邀请**接受**时校验 `active 成员数 + 1 ≤ seat_count`，满则 `ORG_SEAT_FULL` 且邀请保留 pending 可重试）；成员移除/退出即时释放（membership 置 left 即减占）；席位缩减（US-ENT-16）校验目标 ≥ active 成员数 + pending 邀请数（低于占用拒 `ORG_SEAT_REDUCE_BLOCKED`——2026-11-22 阶段 4 Q-2 登记）；未购套餐组织 `seat_count=0`，一切接受被拦截并引导购套餐（§7.4.7）。
 
 **组织转让（US-ENT-13）**：owner 发起、目标为同组织 active 成员，双方确认（有效期 72h，既有裁定）。完成时锁组织对应计费主体→组织行→双方成员行，重验当前 owner 与目标资格；同一事务内**先降旧 owner 为 member，再升新 owner**，更新 organization.owner_account_id、双方 membership_version 并写审计，避免即时唯一索引撞双 owner。转让事务对外不可见无 owner 的中间态。并发转让在同组织锁下串行，第二笔重验发起者已非 owner 后拒绝；唯一索引仅兜底，不代替业务锁。验收并发转让/移除/降级交错，提交后恰好一个 owner 且 owner_account_id 一致。
 
@@ -2411,6 +2434,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | B（否决） | 暂停时对该组织全部成员 `membership_version+1`，复用成员移除失效机制 | N 行写放大；版本语义被挪用（成员关系并未变更）；恢复需再次全员 bump |
 
 选 A：当前请求即读组织状态，所有新管理请求/工具/模型拒绝，不等待下一用户轮。仅已经发出的单次模型调用沿原计费快照完成；个人面不受组织暂停影响。恢复后新轮重新预检，不能重开已停止轮。
+
+**暂停/恢复端点（2026-11-22 阶段 4 Q-1 裁定登记）**：`POST /api/v1/admin/organizations/{id}/suspend`·`/restore`（operator＋写审计；恢复=置回 `active` 并审计，预检自动放行、已停止轮不复活；见 §7.8 表）。
 
 ## 7.12 成员角色变更（US-ENT-17，P0；2026-11-10 同步轮增补）
 
@@ -2606,6 +2631,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 - 绑定文件夹、会话、记忆在各自账号目录/设备维度，互不上传共享。相同组织 space_id 在不同账号设备下的路径与内容可完全不同；不能把共用 ID 误认作共享 workspace 实例。
 - 云元数据同步按 version 幂等合并；删除保留云 status=deleted 墓碑，客户端本地归档而非误删私人内容。组织解散仅修改云组织/成员/组织空间元数据、关闭自动续费并审计（§7.11）；在线客户端同步、离线设备下次同步或预检失败时归档收敛。
 - 权限撤销从下一次请求/工具前守卫起拒绝，不依赖缓存或下一用户轮；仅已发送单次模型按原快照完成。`business_space_member` 是 P2 共享授权模型预留，不启用 memory_scope=shared，不承诺 P0 内容共享。
+- **组织空间端点（2026-11-22 阶段 4 Q-1/Q-2 裁定登记）**：`GET/POST /api/v1/organizations/{id}/spaces`（目录读取=有效成员（组织＋成员状态实时校验），非成员/leaving 拒；创建=owner/admin，member 直调拒 `ORG_ACCESS_DENIED`（§7.8））、`PATCH /api/v1/organizations/{id}/spaces/{space_id}`（改名/归档，owner/admin；同组织 active 名唯一（`uq_org_space_name`），冲突拒 `ORG_SPACE_NAME_TAKEN`——本节登记）；增量同步按 `ix_org_space_sync` 游标拉取（version 幂等，archived/deleted 墓碑下发、客户端归档收敛不误删）；计费主体解析复用 resolveSubject（§5.5.2①），伪造 space_id/自报组织归属按语义错误码拒绝。
 - 验收：两个账号设备看到相同空间名称/版本，但路径/会话/记忆不互见；伪造 space_id/owner_id 拒绝；离线设备不进入云解散事务，重连归档；组织 suspended/成员 left 后新调用拒绝、在途不继续循环。
 
 ## 8.9 自研清单与验收

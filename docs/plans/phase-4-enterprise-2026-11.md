@@ -112,9 +112,9 @@ T02 + T04 + T08 → T11
 
 **修改文件**：docs/design/software-design.md（§5.3/§5.9/§5.12/§5.5.3/§7.4/§7.8/§7.11/§8.8 按 Q-1/Q-2/Q-5 增量）、docs/design/console-ui.md（§5.2 路由命名落定）、docs/plans/implementation-plan-2026-11.md（阶段 4 验收门 Q-4 补验注记）、docs/design/README.md；uwork-server/src/main/java/com/uwork/server/api/ApiError.java（Q-2 清单落码）。
 
-- [ ] Q-1～Q-5 裁定结果回写真源；错误码常量注释指向登记节；新端点与 §7.8/§5.3 既有登记无重复无冲突。
-- [ ] 核对解禁后 HEAD 与本计划文件清单差异（DDL、包结构、Makefile 门），新发现归入对应任务，不开平行清单。
-- [ ] ItAccounts 增组织域播种助手（组织/owner/admin/member/有效订阅与席位），供后续 IT 复用。
+- [x] Q-1～Q-5 裁定结果回写真源；错误码常量注释指向登记节；新端点与 §7.8/§5.3 既有登记无重复无冲突。（2026-11-22 统筹者执行：software-design §5.3/§5.5.3/§5.9/§5.12/§7.4/§7.8/§7.11/§8.8 全量登记；console-ui §5.2 路由落定＋/orgs 占位收回；总纲阶段 4 验收门 Q-4 注记；design/README.md 经核对无需增量——L3/L8/L9 链路已登记、无新设计文件，根 docs/README.md 当前阶段行已刷新为解禁口径；12 新增码分域落节＋复用 9 码随 Q-2 统一落 ApiError，注释指向登记节）
+- [x] 核对解禁后 HEAD 与本计划文件清单差异（DDL、包结构、Makefile 门），新发现归入对应任务，不开平行清单。（2026-11-22 亲验：组织域六表＋订单增量字段（order_type/purchase_context/renewal_*）全在 cloud_schema.sql，零 DDL 增量成立；Makefile 已有 e2e-l1/l5/l7 且 -Dtest= 过滤形制一致，T14 增 e2e-l3/l8/l9 有依托；uwork-server 尚无 organization/payment 包＝P-1 如期由 T02/T07 新建；ItAccounts 原有账号/operator 播种、本轮增组织域。**无新发现，不另开清单**）
+- [x] ItAccounts 增组织域播种助手（组织/owner/admin/member/有效订阅与席位），供后续 IT 复用。（seedOrganization：组织＋owner＋audience=organization 套餐 published 版本＋seats 席位＋active 订阅 30 天；seedOrgMember：admin/member 追加；均幂等 INSERT IGNORE、派生 ID ≤12 位；门禁 guardrails 三项＋CloudSchemaIT 全绿，真实退出码 0）
 
 ```bash
 make guardrails

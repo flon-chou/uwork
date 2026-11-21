@@ -43,6 +43,7 @@ public class RoundService {
     private final TransactionTemplate tx;
     private final ClockHolder clock;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private final CallAccountService accounting;
 
     public RoundService(
             SettleBatchRepository batches,
@@ -54,9 +55,11 @@ public class RoundService {
             GuardService guard,
             TransactionTemplate tx,
             ClockHolder clock,
-            org.springframework.jdbc.core.JdbcTemplate jdbc) {
+            org.springframework.jdbc.core.JdbcTemplate jdbc,
+            CallAccountService accounting) {
         this.batches = batches;
         this.subjects = subjects;
+        this.accounting = accounting;
         this.lots = lots;
         this.quotas = quotas;
         this.prices = prices;
@@ -377,13 +380,24 @@ public class RoundService {
             if (row == null || !"closing".equals(row.status())) {
                 return 0;
             }
+            // 终态未结算行先汇入同一收尾（failed/interrupted：is_billable=0 或 unknown 明确终结不扣用户；
+            // 原实现只等不结——失败尝试永不写 accounted_at，closing 卡死并泄漏顶层并发名额，T15 实测）
+            var unresolved = jdbc.queryForList(
+                    "SELECT request_id, retry_seq FROM business_gateway_call_record"
+                            + " WHERE reply_id = ? AND accounted_at IS NULL AND finished_at IS NOT NULL",
+                    replyId);
+            for (var record : unresolved) {
+                accounting.settleCall(
+                        (String) record.get("request_id"),
+                        ((Number) record.get("retry_seq")).intValue());
+            }
             Integer pending = jdbc.queryForObject(
                     "SELECT COUNT(*) FROM business_gateway_call_record"
                             + " WHERE reply_id = ? AND accounted_at IS NULL",
                     Integer.class,
                     replyId);
             if (pending != null && pending > 0) {
-                return 0; // 在途未收尾：等待恢复扫描下一轮
+                return 0; // 仍有非终态在途（streaming 未收尾）：等待恢复扫描下一轮
             }
             batches.finalizeClose(replyId, usageDigest(replyId), clock.now());
             return 1;

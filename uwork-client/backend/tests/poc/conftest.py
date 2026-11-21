@@ -49,6 +49,21 @@ PROVIDERS = {
 }
 
 
+def _mysql_query(sql: str) -> str:
+    """PoC 窗口库多行行集文本（列 tab 分隔、行 \n 分隔；poc2 采集器与 poc5 判据共用）。"""
+    from cloud_stack import _connect
+
+    with _connect(_poc_database()) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT DATABASE()")
+            actual = cur.fetchone()[0]
+            if actual != _poc_database():
+                raise AssertionError(f"串库防护：期望 {_poc_database()}，实际 {actual}")
+            cur.execute(sql)
+            rows = cur.fetchall()
+    return "\n".join("\t".join(str(v) for v in row) for row in rows)
+
+
 def wait_http(url: str, timeout_s: int) -> None:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
@@ -90,7 +105,12 @@ def stack(tmp_path_factory):
         # 首建窗口库：建库＋整脚本建 schema；已存在则全窗保留不重置（T01）
         ensure_database(database)
         run_schema(database)
-    server = start_server(database, SERVER_PORT, server_log)
+    server = start_server(
+        database,
+        SERVER_PORT,
+        server_log,
+        extra_args=["--uwork.recovery.interval-ms=1000"],  # T08 closing 终结由恢复扫描驱动；默认 60s 在短命 server 内不触发
+    )
     yield {"server_log": server_log, "root": root, "database": database}
     stop_server(server)
 
@@ -213,6 +233,17 @@ class GatewaySession:
             " 0.01, 0.01, 0, 0, 0, '2026-01-01 00:00:00')"
             " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
         )
+        # T05 链：网关准入要求该渠道供应商的生效成本价（缺失 409 GATEWAY_MODEL_NOT_FOUND）
+        cost_id = f"cpp{abs(hash(model_id + 'poc')) % 10**8:08d}"
+        mysql_exec(
+            _poc_database(),
+            "INSERT INTO business_provider_price (id, provider, model_id, currency,"
+            " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
+            " effective_from)"
+            f" VALUES ('{cost_id}', 'poc', '{model_id}', 'CNY',"
+            " 0.5, 2.0, 0, 0, '2026-01-01 00:00:00')"
+            " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
+        )
 
     def seed_channel(
         self,
@@ -270,6 +301,29 @@ class GatewaySession:
             json={"reply_id": reply_id, "space_id": space_id, "model_id": model_id},
         )
         assert resp.status_code == 200, f"预检失败 {resp.status_code}：{resp.text}"
+
+    def close_round(self, reply_id: str) -> None:
+        """关闭轮并等待终结（T06 顶层并发上限的占用含 closing——不等到 closed 会挤占后续用例；
+        终结由恢复扫描驱动，扫描间隔经启动参数调快至 1s）。"""
+        resp = self.http.post(
+            f"/api/v1/billing/rounds/{reply_id}/close",
+            headers=self.auth(),
+            json={"finished_reason": "completed"},
+        )
+        assert resp.status_code == 200, f"关轮失败 {resp.status_code}：{resp.text}"
+        import time as _time
+
+        deadline = _time.time() + 15
+        while _time.time() < deadline:
+            status = mysql_query(
+                _poc_database(),
+                "SELECT status FROM business_settle_batch WHERE reply_id = %s",
+                (reply_id,),
+            )
+            if status == "closed":
+                return
+            _time.sleep(0.3)
+        raise AssertionError(f"轮 {reply_id} 15s 内未终结为 closed（恢复扫描未收尾）")
 
     def gateway_headers(self, reply_id: str, request_id: str) -> dict:
         return {

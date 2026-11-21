@@ -22,13 +22,18 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 /**
- * 网关出口（POST /api/v1/model-gateway/v1/chat/completions；§6.9 登记）。
+ * 网关出口（§6.9 登记）：OpenAI 编解码 POST /api/v1/model-gateway/v1/chat/completions
+ * ＋Anthropic 编解码 POST /api/v1/model-gateway/anthropic/v1/messages（2026-11-22 用户裁定
+ * 网关兼容 Anthropic 协议；官方 Anthropic 协议类直指后者，x-api-key 携带网关令牌）。
  * 链路：令牌鉴权→四关联→严格模型（ChannelRouter 候选序）→守卫→admitted 先落库→
  * param_mapping→上游发送→错误分类重试/按权重切换（PoC-5：切换前守卫复检、失败尝试不计费、
  * 每次实际尝试独立 retry_seq、穷尽显式错误）→SSE 逐帧中继（StreamingResponseBody）。
+ * 两口共用同一准入/守卫/结算链；协议差异收敛在解码、上游编码/发送与用量帧归并三个分支点。
  */
 @RestController
 public class GatewayController {
+
+    private static final tools.jackson.databind.ObjectMapper MAPPER = new tools.jackson.databind.ObjectMapper();
 
     private final AdmissionService admission;
     private final ChannelRouter router;
@@ -68,33 +73,86 @@ public class GatewayController {
             @RequestHeader(value = "X-UWork-Reply-Id", required = false) String replyId,
             @RequestHeader(value = "X-UWork-Request-Id", required = false) String requestId,
             @RequestBody byte[] rawBody) {
-        if (authorization == null || !authorization.startsWith("Bearer ")
-                || replyId == null || replyId.isBlank()
-                || requestId == null || requestId.isBlank()) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
             throw new ApiException(
                     ApiError.GATEWAY_TOKEN_INVALID,
                     HttpStatus.UNAUTHORIZED,
                     "需要 Bearer 网关令牌与 X-UWork-Reply-Id/X-UWork-Request-Id 头");
         }
-        GatewayChatRequest request;
+        return serve(authorization.substring("Bearer ".length()), replyId, requestId, rawBody, false);
+    }
+
+    /** Anthropic 出口（§6.9 2026-11-22）：官方 Anthropic 协议类直指此端点。
+     * 鉴权双头兼容（Anthropic 官方 API 语义）：x-api-key 优先，回落 Authorization: Bearer
+     * ——钉版 anthropic SDK 的 api_key 实发 Authorization Bearer（_api_key_auth）。 */
+    @PostMapping(value = "/api/v1/model-gateway/anthropic/v1/messages")
+    public ResponseEntity<StreamingResponseBody> messages(
+            @RequestHeader(value = "x-api-key", required = false) String apiKey,
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestHeader(value = "X-UWork-Reply-Id", required = false) String replyId,
+            @RequestHeader(value = "X-UWork-Request-Id", required = false) String requestId,
+            @RequestBody byte[] rawBody) {
+        String token = null;
+        if (apiKey != null && !apiKey.isBlank()) {
+            token = apiKey;
+        } else if (authorization != null && authorization.startsWith("Bearer ")) {
+            token = authorization.substring("Bearer ".length());
+        }
+        if (token == null) {
+            throw new ApiException(
+                    ApiError.GATEWAY_TOKEN_INVALID,
+                    HttpStatus.UNAUTHORIZED,
+                    "需要 x-api-key 或 Authorization Bearer 网关令牌与 X-UWork-Reply-Id/X-UWork-Request-Id 头");
+        }
+        return serve(token, replyId, requestId, rawBody, true);
+    }
+
+    /** 两口共用主链：解码→干跑（含协议一致性）→准入→故障转移发送→逐帧中继观测→结算收尾。 */
+    private ResponseEntity<StreamingResponseBody> serve(
+            String token, String replyId, String requestId, byte[] rawBody, boolean anthropic) {
+        if (replyId == null || replyId.isBlank() || requestId == null || requestId.isBlank()) {
+            throw new ApiException(
+                    ApiError.GATEWAY_TOKEN_INVALID,
+                    HttpStatus.UNAUTHORIZED,
+                    "需要网关令牌与 X-UWork-Reply-Id/X-UWork-Request-Id 头");
+        }
+        GatewayChatRequest openaiRequest = null;
+        AnthropicMessagesRequest anthropicRequest = null;
         try {
-            request = codec.decode(rawBody);
+            if (anthropic) {
+                anthropicRequest = codec.decodeAnthropic(rawBody);
+            } else {
+                openaiRequest = codec.decode(rawBody);
+            }
         } catch (IllegalArgumentException e) {
             throw new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, e.getMessage());
         }
+        String model = anthropic ? anthropicRequest.model() : openaiRequest.model();
+        boolean stream = Boolean.TRUE.equals(anthropic ? anthropicRequest.stream() : openaiRequest.stream());
         String digest = GatewayCodec.digestOf(rawBody);
-        // 渠道级参数映射干跑校验（T05：显式 400 先于 admit 的资价校验；只校验不发送）
-        var precheckCandidates = router.route(request.model());
-        codec.encodeUpstream(
-                request, paramMappingOf(precheckCandidates.get(0).channel()),
-                precheckCandidates.get(0).upstreamModelId());
-        Admission adm = admission.admit(
-                authorization.substring("Bearer ".length()),
-                replyId,
-                requestId,
-                request.model(),
-                digest,
-                Boolean.TRUE.equals(request.stream()));
+        // 渠道级参数映射干跑校验（T05：显式 400 先于 admit 的资价校验；只校验不发送）；
+        // 协议一致性同段核验（§6.9）：入口协议与渠道 param_mapping.protocol 须匹配，不静默错协议转发
+        var precheckCandidates = router.route(model);
+        boolean channelAnthropic = isAnthropicChannel(precheckCandidates.get(0).channel());
+        if (channelAnthropic != anthropic) {
+            throw new ApiException(
+                    ApiError.GATEWAY_PARAM_REJECTED,
+                    HttpStatus.BAD_REQUEST,
+                    "入口协议与渠道 param_mapping.protocol 不匹配（该模型首选渠道协议＝"
+                            + (channelAnthropic ? "anthropic" : "openai") + "）");
+        }
+        if (anthropic) {
+            codec.encodeAnthropicUpstream(
+                    anthropicRequest,
+                    paramMappingOf(precheckCandidates.get(0).channel()),
+                    precheckCandidates.get(0).upstreamModelId());
+        } else {
+            codec.encodeUpstream(
+                    openaiRequest,
+                    paramMappingOf(precheckCandidates.get(0).channel()),
+                    precheckCandidates.get(0).upstreamModelId());
+        }
+        Admission adm = admission.admit(token, replyId, requestId, model, digest, stream);
         if (adm.replayed()) {
             StreamingResponseBody body = out -> out.write(replayMarker(requestId));
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
@@ -103,9 +161,15 @@ public class GatewayController {
             recoveryProbe.blockAt("ADMITTED_BEFORE_SEND"); // T08 恢复-1 注入点：已准入、未发送
         }
 
-        List<Candidate> candidates = router.route(request.model());
-        SentAttempt sent = sendWithFailover(adm, request, candidates);
-        boolean stream = Boolean.TRUE.equals(request.stream());
+        List<Candidate> candidates = router.route(model);
+        final GatewayChatRequest openaiReq = openaiRequest;
+        final AnthropicMessagesRequest anthropicReq = anthropicRequest;
+        java.util.function.Function<Candidate, byte[]> encodeCandidate = anthropic
+                ? candidate -> codec.encodeAnthropicUpstream(
+                        anthropicReq, paramMappingOf(candidate.channel()), candidate.upstreamModelId())
+                : candidate -> codec.encodeUpstream(
+                        openaiReq, paramMappingOf(candidate.channel()), candidate.upstreamModelId());
+        SentAttempt sent = sendWithFailover(adm, candidates, encodeCandidate, stream, anthropic);
         String upstreamRequestId =
                 sent.response().headers().firstValue("x-request-id").orElse(null);
         metering.onUpstreamAccepted(adm.requestId(), sent.retrySeq(), upstreamRequestId, stream);
@@ -122,6 +186,10 @@ public class GatewayController {
                             .fromJson(adm.pricingSnapshot())
                             .only();
             final long[] lastEstimatedChars = {0};
+            // Anthropic 用量分帧（message_start 持 input/message_delta 持 output）经累积器归一；
+            // OpenAI usage 帧为完整对象直接实测（§5.5.2-3/4；§6.9 用量映射）
+            AnthropicUsageAccumulator anthropicUsage =
+                    anthropic ? new AnthropicUsageAccumulator() : null;
             try {
                 UsageObserver.RelayResult observed = UsageObserver.relayAndObserve(
                         sent.response().body(),
@@ -131,7 +199,22 @@ public class GatewayController {
                         (dataLine, receivedChars) -> {
                             try {
                                 java.math.BigDecimal observedCredits;
-                                if (dataLine.contains("\"usage\"")) {
+                                if (anthropicUsage != null) {
+                                    anthropicUsage.onDataFrame(dataLine);
+                                    String partial = anthropicUsage.normalizedUsageJson(MAPPER);
+                                    if (partial != null) {
+                                        observedCredits = measuredObservedCredits(partial, attemptPrice);
+                                    } else if (receivedChars - lastEstimatedChars[0] < 512) {
+                                        return;
+                                    } else {
+                                        lastEstimatedChars[0] = receivedChars;
+                                        observedCredits = UsageObserver.estimateObservedCredits(
+                                                rawBodyLength(adm.requestDigest(), rawBody),
+                                                receivedChars,
+                                                attemptPrice.prices(),
+                                                attemptPrice.cacheInPromptTokens());
+                                    }
+                                } else if (dataLine.contains("\"usage\"")) {
                                     observedCredits = measuredObservedCredits(dataLine, attemptPrice);
                                 } else {
                                     if (receivedChars - lastEstimatedChars[0] < 512) {
@@ -150,7 +233,15 @@ public class GatewayController {
                                 // 最终结算才是收费真源（§5.5.2-3/4）
                             }
                         });
-                if (observed.usageJson() == null) {
+                String finalUsage = observed.usageJson();
+                if (anthropicUsage != null) {
+                    if (!anthropicUsage.hasUsage() && finalUsage != null) {
+                        // 非流式完整响应（Anthropic 命名法）同样吸收归一
+                        anthropicUsage.onCompleteJson(finalUsage);
+                    }
+                    finalUsage = anthropicUsage.normalizedUsageJson(MAPPER);
+                }
+                if (finalUsage == null) {
                     // 无最终 usage：按输入与已收输出估算触发停止判定（§5.5.2-4；结束按 unknown 记账）
                     guard.observe(
                             adm.replyId(),
@@ -161,7 +252,7 @@ public class GatewayController {
                                     attemptPrice.prices(),
                                     attemptPrice.cacheInPromptTokens()));
                 }
-                metering.onCallFinished(adm.requestId(), sent.retrySeq(), observed.usageJson());
+                metering.onCallFinished(adm.requestId(), sent.retrySeq(), finalUsage);
             } catch (java.io.IOException relayFailure) {
                 // T08 恢复-4/5：流中异常（上游断连/体流超时/客户端断开）一律汇入同一持久化收尾——
                 // 不让调用悬挂在 streaming 态；失败尝试不计费，成本不混用户消费
@@ -208,9 +299,14 @@ public class GatewayController {
         }
     }
 
-    /** 错误分类重试与故障转移（PoC-5 语义）；返回最终成功尝试与其 retry_seq。 */
+    /** 错误分类重试与故障转移（PoC-5 语义）；返回最终成功尝试与其 retry_seq。
+     * encodeCandidate 按渠道的 param_mapping 编码（协议差异在调用侧闭包收敛）。 */
     private SentAttempt sendWithFailover(
-            Admission adm, GatewayChatRequest request, List<Candidate> candidates) {
+            Admission adm,
+            List<Candidate> candidates,
+            java.util.function.Function<Candidate, byte[]> encodeCandidate,
+            boolean stream,
+            boolean anthropicProtocol) {
         int candidateIndex = 0;
         int retrySeq = 0;
         int sameChannelRetries = 0;
@@ -218,8 +314,7 @@ public class GatewayController {
             Candidate candidate = candidates.get(candidateIndex);
             byte[] upstreamBody;
             try {
-                upstreamBody = codec.encodeUpstream(
-                        request, paramMappingOf(candidate.channel()), candidate.upstreamModelId());
+                upstreamBody = encodeCandidate.apply(candidate);
             } catch (IllegalArgumentException e) {
                 throw new ApiException(
                         ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, e.getMessage());
@@ -232,7 +327,8 @@ public class GatewayController {
                         candidate.channel().baseUrl(),
                         admission.decryptKey(candidate.channel()),
                         upstreamBody,
-                        Boolean.TRUE.equals(request.stream()));
+                        stream,
+                        anthropicProtocol);
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
                     failureStatus = response.statusCode();
                     failureName = "HTTP_" + failureStatus;
@@ -282,6 +378,11 @@ public class GatewayController {
         } catch (Exception e) {
             return Map.of();
         }
+    }
+
+    /** 渠道协议（§6.9 2026-11-22）：param_mapping.protocol＝anthropic 走 Anthropic 转发，缺省 openai。 */
+    private boolean isAnthropicChannel(ChannelRepository.ChannelRow channel) {
+        return "anthropic".equals(paramMappingOf(channel).get("protocol"));
     }
 
     private static byte[] replayMarker(String requestId) {

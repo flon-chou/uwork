@@ -33,6 +33,17 @@ public class GatewayCodec {
         }
     }
 
+    /** Anthropic 出口严格解码（§6.9 2026-11-22）：拒绝语义与 OpenAI 出口一致。 */
+    public AnthropicMessagesRequest decodeAnthropic(byte[] rawBody) {
+        try {
+            return strict.readValue(rawBody, AnthropicMessagesRequest.class);
+        } catch (DatabindException e) {
+            throw new IllegalArgumentException("请求含未登记字段或类型非法：" + e.getMessage());
+        } catch (Exception e) {
+            throw new IllegalArgumentException("请求体不是合法 JSON：" + e.getMessage());
+        }
+    }
+
     public byte[] encode(GatewayChatRequest request) {
         return lenient.writeValueAsBytes(request);
     }
@@ -40,7 +51,26 @@ public class GatewayCodec {
     /** 上游请求体：白名单过滤＋渠道字段映射（param_mapping 数据驱动）＋上游模型名替换。 */
     public byte[] encodeUpstream(
             GatewayChatRequest request, Map<String, Object> paramMapping, String upstreamModelId) {
-        Map<String, Object> present = presentFields(request);
+        return whitelistEncode(presentFields(request), paramMapping, upstreamModelId);
+    }
+
+    /** Anthropic 上游请求体（§6.9 协议字段面）：同一白名单/映射/模型名替换语义。 */
+    public byte[] encodeAnthropicUpstream(
+            AnthropicMessagesRequest request, Map<String, Object> paramMapping, String upstreamModelId) {
+        Map<String, Object> present = new LinkedHashMap<>();
+        if (request.messages() != null) present.put("messages", request.messages());
+        if (request.system() != null) present.put("system", request.system());
+        if (request.max_tokens() != null) present.put("max_tokens", request.max_tokens());
+        if (request.stream() != null) present.put("stream", request.stream());
+        if (request.thinking() != null) present.put("thinking", request.thinking());
+        if (request.temperature() != null) present.put("temperature", request.temperature());
+        if (request.top_p() != null) present.put("top_p", request.top_p());
+        return whitelistEncode(present, paramMapping, upstreamModelId);
+    }
+
+    /** 白名单编码共用体：present＝显式出现过的字段（null＝未配置不下发，§9.10-①）。 */
+    private byte[] whitelistEncode(
+            Map<String, Object> present, Map<String, Object> paramMapping, String upstreamModelId) {
         @SuppressWarnings("unchecked")
         List<String> passthrough = (List<String>) paramMapping.getOrDefault("passthrough_fields", List.of());
         @SuppressWarnings("unchecked")

@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * 本地 OpenAI 兼容仿真上游（P-8：被调的外部上游替身，非接口 mock 夹具）。
  * 回显收到的请求体与头、可控注入 5xx/断连/延迟、请求计数；支持脚本化 SSE 帧序列。
+ * 另挂 /v1/messages 上下文（Anthropic 协议仿真，§6.9 2026-11-22）——与 chat 端点共用
+ * 脚本/捕获机制，Anthropic 用量帧由用例经 setSseScript 提供。
  */
 public final class FakeUpstreamServer {
 
@@ -43,6 +45,7 @@ public final class FakeUpstreamServer {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         FakeUpstreamServer fake = new FakeUpstreamServer(server);
         server.createContext("/v1/chat/completions", exchange -> fake.handleChat(exchange));
+        server.createContext("/v1/messages", exchange -> fake.handleChat(exchange));
         server.createContext("/v1/models", exchange -> {
             byte[] body = "{\"data\":[]}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -157,6 +160,11 @@ public final class FakeUpstreamServer {
 
     public String baseUrl() {
         return "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+    }
+
+    /** Anthropic 协议渠道基址（上游转发拼 {base_url}/v1/messages，§6.9）。 */
+    public String anthropicBaseUrl() {
+        return "http://127.0.0.1:" + server.getAddress().getPort();
     }
 
     public void stop() {

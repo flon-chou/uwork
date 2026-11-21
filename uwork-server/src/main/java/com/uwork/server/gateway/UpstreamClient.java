@@ -54,12 +54,27 @@ public class UpstreamClient {
 
     public UpstreamResponse send(
             String baseUrl, String apiKey, byte[] body, boolean stream) throws IOException, InterruptedException {
+        return send(baseUrl, apiKey, body, stream, false);
+    }
+
+    /**
+     * 上游发送（协议参数化，§6.9 2026-11-22）：openai→{base_url}/chat/completions＋
+     * Authorization Bearer；anthropic→{base_url}/v1/messages＋x-api-key＋anthropic-version。
+     */
+    public UpstreamResponse send(
+            String baseUrl, String apiKey, byte[] body, boolean stream, boolean anthropicProtocol)
+            throws IOException, InterruptedException {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(URI.create(stripTrailingSlash(baseUrl) + "/chat/completions"))
+                .uri(URI.create(stripTrailingSlash(baseUrl)
+                        + (anthropicProtocol ? "/v1/messages" : "/chat/completions")))
                 .timeout(REQUEST_TIMEOUT)
-                .header("Authorization", "Bearer " + apiKey)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+        if (anthropicProtocol) {
+            builder.header("x-api-key", apiKey).header("anthropic-version", "2023-06-01");
+        } else {
+            builder.header("Authorization", "Bearer " + apiKey);
+        }
         if (stream) {
             builder.header("Accept", "text/event-stream");
         }

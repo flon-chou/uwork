@@ -55,6 +55,7 @@ class DualProductLineIT extends ItBase {
             "POST /api/v1/gateway-tokens",
             "DELETE /api/v1/gateway-tokens/{id}",
             "POST /api/v1/model-gateway/v1/chat/completions",
+            "POST /api/v1/model-gateway/anthropic/v1/messages",
             "GET /api/v1/models",
             // 计费轮次（§5.6/§5.5.2）
             "POST /api/v1/billing/rounds",

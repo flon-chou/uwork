@@ -31,9 +31,7 @@ export default function EmailConfigPage() {
   useEffect(() => {
     (async () => {
       try {
-        const result = await request<EmailConfigSummary>('/api/v1/admin/email-config', {
-          method: 'GET',
-        });
+        const result = await request<EmailConfigSummary>('/api/v1/admin/mail-config/summary');
         setSummary(result);
         setLoadedVersion(result.version ?? null);
       } catch {

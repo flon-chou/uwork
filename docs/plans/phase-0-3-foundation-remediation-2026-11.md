@@ -602,8 +602,8 @@ pnpm --dir uwork-console test -- src/pages/authconfig/__tests__/AuthConfigPage.t
 - [x] 组件用例先验证按钮/状态分支与请求目标；接口形状通过实际 server 核对，不维护平行接口真源。（2026-11-21：11 条新组件用例先红后绿（新建能力入口、渠道 PATCH 目标 ID、覆盖 PUT 目标、详情 GET 读版本、编辑预填、套餐发布/退役入口、导入完整定义），夹具改为真实 server 形状——列表摘要无 versions、详情含 persona、预览含 definition；全量 57/57）
 - [x] 接通缺失入口和详情读取，移除不可达分支与错误表单 ID 依赖。（2026-11-21：目录页补「新建能力」入口（api 已有、页面缺失）；渠道编辑目标 ID 改自选中记录 state（原表单未注册 id 字段恒 undefined→误走创建分支）；覆盖编辑 PUT 目标同修（原 PUT 到 undefined）；专家版本经 §4.9 详情 GET 读取（列表保持摘要职责，删「版本数」列），编辑器预填最新版定义；套餐版本级发布/退役入口接线（原分支不可达））
 - [x] 将全文转换结果与摘要展示分离，拒绝用摘要作为导入数据。（2026-11-21：import-preview 增 definition 完整转换定义节（与导入请求体同形），确认导入原样回传；persona_excerpt 仅展示；IT 以 >120 字符＋末尾唯一标记（LEGACY-TAIL-MARK-9f3q）锁全文保真）
-- [ ] operator、普通账号、会话过期三种状态分别走页面；验证二次确认、取消、重复点击与刷新。
-- [ ] 启动真实 dev server 与 console，以浏览器完成表中六链，分别记录页面行为、实际网络请求和数据库结果。组件绿不代替浏览器证据。
+- [x] operator、普通账号、会话过期三种状态分别走页面；验证二次确认、取消、重复点击与刷新。（2026-11-21 浏览器实测：operator 全链通过；普通账号登录即被服务端探测拒（403→「该账号不是平台运营」，令牌已清）；失效令牌访问 /experts → 401 → 清令牌跳 /login；二次确认全程走 ConfirmChange、发布确认取消路径显式复验可关、确认按钮三连点仅产生 1 笔发布审计（loading 防重入）、六链均含刷新后持久核对。异常登记：页面-1 曾现一次发布确认残留弹层（取消无效，刷新后消失；随后显式复验取消路径正常，判一次性竞态，T17 浮层重构后随 UI-6/UI-7 复验））
+- [x] 启动真实 dev server 与 console，以浏览器完成表中六链，分别记录页面行为、实际网络请求和数据库结果。组件绿不代替浏览器证据。（2026-11-21：隔离库 uwork_e2e_console＋server:8080＋console:5180，agent-browser 实操作六链；截图 /tmp/uwork-evidence/；页面-1 创建→上传→发布→市场读取→回滚→下架（审计链 uploaded/published/retired/rollback/retired 全查）；页面-2 PATCH 同一 subject_id 无新增同名、覆盖 PUT 落 business_model_overlay(qwen-max)（原 PUT /undefined 已修）；页面-3 详情 GET no-store 实测＋编辑器预填＋diff 表渲染＋v2 发布落库；页面-4 版本级发布/退役入口走通（原不可达）、trial 发布后新注册发放一次（business_credit_lot source=trial 1000 积分 30 天，水位 1/1000/1）；页面-5 影响预览含服务端实算、邮件摘要条挂载——发现并修复 T12 遗留接线缺陷（console 请求 /email-config 405 摘要静默失败，已改指登记端点 /mail-config/summary）；页面-6 导入后人设全文尾 LEGACY-TAIL-MARK-9f3q 原样落库、绑定 3 条、team_config legacy_scope_team。自动化备注：antd 提交按钮/链接对 agent-browser 合成点击不触发，改经 JS click 驱动真实 React 事件（环境怪癖非产品缺陷，组件测试与人工路径不受影响））
 
 ```bash
 pnpm --dir uwork-console typecheck

@@ -31,8 +31,11 @@ describe('EmailConfigPage', () => {
       });
     const fetchMock = vi.fn(async (url: unknown) => {
       const target = String(url);
+      if (target.endsWith('/api/v1/admin/mail-config/summary')) {
+        return summaryResponse(); // 挂载 GET 摘要（§7.13 登记路径；T13 接棒修正请求目标）
+      }
       if (target.includes('/api/v1/admin/email-config') && target.endsWith('email-config')) {
-        return summaryResponse(); // 挂载 GET 摘要（T12：GET 端点已登记）
+        return jsonResponse(405, {status: 405, detail: 'Method Not Allowed'});
       }
       return summaryResponse();
     });
@@ -63,8 +66,8 @@ describe('EmailConfigPage', () => {
       'fetch',
       vi.fn(async (url: unknown) => {
         const target = String(url);
-        if (target.endsWith('/api/v1/admin/email-config')) {
-          return jsonResponse(200, {configured: false}); // 挂载 GET 摘要（未配置形态）
+        if (target.endsWith('/api/v1/admin/mail-config/summary')) {
+          return jsonResponse(200, {configured: false}); // 挂载 GET 摘要（未配置形态；§7.13 登记路径）
         }
         call += 1;
         if (call === 1) {

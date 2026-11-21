@@ -92,6 +92,7 @@
 |---|---|---|
 | 供应商密钥注入与六家实测 | 部分闭环：dashscope 实测闭环；minimax 待账户配额（Token Plan 上限 2056）；四家待密钥 | 用户注入其余四家密钥、升级 minimax 套餐/购积分后重跑 `make poc-gateway`；阶段 4 解禁前置 |
 | §9.9↔§6.9 MiniMax 协议交汇偏差 | **已裁定并实现**（2026-11-22 用户裁定网关兼容 Anthropic 协议；§6.9 新出口落地，§9.9 MiniMax 行网关路径回写；AnthropicGatewayIT 4/4＋官方类全链 poc 1/1） | 无遗留——真实 MiniMax 上游实测随运营按需（待账户配额） |
+| 幂等 replay 标记形态两口共用（观察项，2026-11-22 复审登记） | 同 requestId 重发时两口均返回 OpenAI 风格自定义 JSON（`{request_id,status,replayed}`）——官方 SDK 按各自协议解析会失败抛错；安全语义（拒绝重复、不重复计费）不受影响，两口行为一致（既有设计，非 Anthropic 口新引入） | 后续协议适配轮统一幂等标记形态（如按出口协议回原生 message 骨架） |
 | 七天账单核算 | 移出解禁门（运营按需） | 用户提出时以对账工具执行（§9.4） |
 | 差异处旧形态数据 | 已获授权处置（fe340a5 迁本机 MySQL；agentcore/uwork_cloud dev 库未动） | 无遗留 |
 | ItDatabase 孤儿目录竞态 | 建议纳入后续：被杀 IT 遗留孤儿 uv 内核要清；InnoDB 孤儿目录竞态复发时修复序列＝stop 容器→rm/mv data/uwork_cloud_it→start→CREATE→mysql.sh reset；根治方向＝ItDatabase truncate 化（替代 DROP/CREATE，消除孤儿目录竞态面） | 后续基建轮 |

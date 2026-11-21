@@ -282,20 +282,22 @@ def _start_server(app, port=0):
         uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error", lifespan="on")
     )
     thread = threading.Thread(target=server.run, daemon=True)
+    server.uwork_thread = thread  # T14：保留线程引用，停止以真实 join 完成为准
     thread.start()
-    for _ in range(200):
-        if server.started:
-            return server
-        time.sleep(0.1)
-    raise AssertionError("仿真服务 20s 内未启动")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and not server.started:
+        time.sleep(0.05)
+    if not server.started:
+        raise AssertionError("仿真服务 20s 内未启动")
+    return server
 
 
 def _stop_server(server):
     server.should_exit = True
-    for _ in range(100):
-        if not server.started:
-            return
-        time.sleep(0.1)
+    server.uwork_thread.join(timeout=10)
+    if server.uwork_thread.is_alive():
+        raise AssertionError("10s 内未退出")
+
 
 
 def _get_port(server):

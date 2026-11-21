@@ -41,21 +41,23 @@ def start_server(app):
     server = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error", lifespan="on")
     )
-    threading.Thread(target=server.run, daemon=True).start()
-    for _ in range(200):
-        if server.started:
-            port = server.servers[0].sockets[0].getsockname()[1]
-            return f"http://127.0.0.1:{port}", server
-        time.sleep(0.1)
-    raise AssertionError("内核服务 20s 内未启动")
+    thread = threading.Thread(target=server.run, daemon=True)
+    server.uwork_thread = thread  # T14：停止以真实 join 完成为准
+    thread.start()
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and not server.started:
+        time.sleep(0.05)
+    if not server.started:
+        raise AssertionError("内核服务 20s 内未启动")
+    port = server.servers[0].sockets[0].getsockname()[1]
+    return f"http://127.0.0.1:{port}", server
 
 
 def stop_server(server):
     server.should_exit = True
-    for _ in range(100):
-        if not server.started:
-            return
-        time.sleep(0.1)
+    server.uwork_thread.join(timeout=10)
+    if server.uwork_thread.is_alive():
+        raise AssertionError("内核服务 10s 内未退出")
 
 
 def client(base_url, headers=None):

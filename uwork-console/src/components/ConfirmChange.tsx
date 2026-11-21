@@ -39,14 +39,14 @@ export default function ConfirmChange({
     try {
       await onConfirm();
     } catch (e) {
-      // UI-9：mutation 失败不静默——RFC 9457 detail/code 经 hook 版反馈呈现
+      // UI-9：mutation 失败不静默——RFC 9457 detail/code 经 hook 版反馈呈现；
+      // 不重抛（open 由父级受控，失败时父级未变更状态＝弹层保持可重试），重抛会成为未处理拒绝
       if (e instanceof ApiRequestError) {
         const detail = e.problem.detail || e.problem.title || `HTTP ${e.problem.status}`;
         message.error(`执行失败：${detail}${e.problem.code ? `（${e.problem.code}）` : ''}`);
       } else {
         message.error('执行失败，请重试');
       }
-      throw e;
     } finally {
       setConfirming(false);
     }

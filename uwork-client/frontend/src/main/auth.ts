@@ -176,9 +176,32 @@ async function establishSession(body: Record<string, unknown>): Promise<void> {
   active = { account_id: accountId, email, runtime: "account" };
 }
 
-/** 退出：先使本地不可再执行并清凭据，再远端撤销；网络不可达时如实返回未确认。 */
+/** 退出：先取远端撤销所需令牌（T14 接棒修复：原实现先清会话再 ensureAccessToken，
+ * loadSession 恒 null→无凭据调用→服务端 500，远端撤销恒失败）；再使本地不可再执行并清凭据，
+ * 后远端撤销；网络不可达时如实返回未确认。 */
 async function logoutCurrent(): Promise<{ logged_out: boolean; remote_confirmed: boolean }> {
   const persisted = await loadSession();
+  let revocationToken: string | null = null;
+  if (persisted !== null) {
+    if (access !== null && access.generation === generationOf(persisted.account_id) && accessValid()) {
+      revocationToken = access.accessToken;
+    } else {
+      // 内存令牌不可用：用清库前仍在手的 refresh 换新（同一稳定会话）
+      try {
+        const response = await supervisor.request("/v1/auth/refresh", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ refresh_token: persisted.refresh_token }),
+        });
+        if (response.status === 200) {
+          const body = (await response.json()) as { access_token: string };
+          revocationToken = body.access_token;
+        }
+      } catch {
+        revocationToken = null;
+      }
+    }
+  }
   bumpGeneration(persisted?.account_id ?? "");
   await clearSession();
   access = null;
@@ -186,10 +209,9 @@ async function logoutCurrent(): Promise<{ logged_out: boolean; remote_confirmed:
   let remoteConfirmed = false;
   if (persisted !== null) {
     try {
-      const token = await ensureAccessToken(persisted.account_id);
       const response = await supervisor.request("/v1/auth/logout", {
         method: "POST",
-        headers: token === null ? {} : { authorization: `Bearer ${token}` },
+        headers: revocationToken === null ? {} : { authorization: `Bearer ${revocationToken}` },
       });
       remoteConfirmed = response.status === 200;
     } catch {

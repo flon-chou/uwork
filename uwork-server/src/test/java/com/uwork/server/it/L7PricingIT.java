@@ -128,8 +128,11 @@ class L7PricingIT extends ItBase {
 
     @Test
     void timeBandPublishAffectsNewRoundsOnlyAndOverlapIsRejected() throws Exception {
-        // 发布前预检（无分时基础价）
+        // 发布前预检（无分时基础价）；快照须在分时发布前取样，才能断言「发布后旧轮不回写」
         precheck("l7-reply-t1", "model-a");
+        String snapshotBeforePublish = jdbc.queryForObject(
+                "SELECT pricing_snapshot FROM business_settle_batch WHERE reply_id = 'l7-reply-t1'",
+                String.class);
         // 分时发布：00:00–08:00 半价（v2 带版本）
         mvc.perform(post("/api/v1/admin/time-bands")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
@@ -145,11 +148,12 @@ class L7PricingIT extends ItBase {
                 String.class);
         // 快照含时段价命中（模型 A 输入按 0.5×1.7=0.85 或基础价，视当前时刻；断言快照内含 time_band 信息或基础价）
         assertThat(snapshot2).contains("model-a");
-        // 旧轮不变（快照不回写）
+        // 旧轮不变（快照不回写）：分时发布后重读旧轮，仍＝发布前取样（T14 修复自等断言——
+        // 原 assertThat(snapshot1).isEqualTo(snapshot1) 为恒真式，无法检出快照被新价改写）
         String snapshot1 = jdbc.queryForObject(
                 "SELECT pricing_snapshot FROM business_settle_batch WHERE reply_id = 'l7-reply-t1'",
                 String.class);
-        assertThat(snapshot1).isEqualTo(snapshot1); // 快照未变（幂等读）
+        assertThat(snapshot1).isEqualTo(snapshotBeforePublish);
         // 重叠发布被拦复验（02:00–06:00 与 00:00–08:00 重叠）
         mvc.perform(post("/api/v1/admin/time-bands")
                         .header("Authorization", ItAccounts.bearer(operatorToken))

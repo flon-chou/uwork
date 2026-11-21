@@ -628,11 +628,11 @@ mvn -f uwork-server/pom.xml -q test -Dtest='ExpertImportIT,ExpertAdminIT' -Dgrou
 | 复验-4 | Electron→preload→main→内核→server 注册/刷新/切号；console发布→真实执行→结算→对账 | 跨边界实际字段一致；失败在正确作用域呈现，原始正文/凭据不进不该进入的存储 |
 | 复验-5 | 耗尽、取消、网络断开与重启后再次读取 | 既有内容可读；停止轮不复活；不得用额度门把整个读取界面打成失败 |
 
-- [ ] 删除 `dangerouslyIgnoreUnhandledErrors` 及吞掉拆除期回调的全局补丁；等待组件、门户和任务真实结束。必要的 matchMedia/ResizeObserver 环境桩保留，不能把产品错误当环境桩掩盖。
-- [ ] 量测默认内核各用例耗时与自建服务退出；用真实线程/进程完成条件替代错误的 started 轮询，不以删测试、增跳过或随意改时限满足60秒目标。
-- [ ] 实际启动官方执行链；仅使用已核实公开装配/中间件/模型扩展点。不能 monkeypatch 私有实现；如果公开面不足，阻断并报告明确证据，不把手工驱动测试标为端到端完成。
-- [ ] 新增真实链路入口并检查所有命令确实收集到目标用例；全量 IT 与其他清库门串行。
-- [ ] red→green 记录分别覆盖上述断链，之后复跑完整门。
+- [x] 删除 `dangerouslyIgnoreUnhandledErrors` 及吞掉拆除期回调的全局补丁；等待组件、门户和任务真实结束。必要的 matchMedia/ResizeObserver 环境桩保留，不能把产品错误当环境桩掩盖。（2026-11-21：豁免与 setImmediate 吞回调补丁均已删除；红验暴露 2 处真实缺陷并修复——ConfirmChange 失败重抛成未处理拒绝（改为反馈后不重抛，open 受控保持可重试）、EmailConfigPage 测试 PUT 桩误包 Response 序列化为空对象致保存后摘要清空；拆除期 race 以「cleanup→门户 destroy→同原语（setImmediate）链式 24 轮排空」等待真实结束，3 连跑 exit=0＋零未处理错误（此前 9→6→4 欠排空→0））
+- [x] 量测默认内核各用例耗时与自建服务退出；用真实线程/进程完成条件替代错误的 started 轮询，不以删测试、增跳过或随意改时限满足60秒目标。（2026-11-21：pytest --durations 量测——内核 76 例 18.16s（最慢 e2e_l1 setup 8.59s=server 启动、call 3.02s），远低于 60s；自建服务停止改 thread.join(timeout)＋is_alive 断言（skeleton/probe/identity_bridge 三处），启动等待保留 uvicorn 官方 started 信号（lifespan 完成后置位））
+- [x] 实际启动官方执行链；仅使用已核实公开装配/中间件/模型扩展点。不能 monkeypatch 私有实现；如果公开面不足，阻断并报告明确证据，不把手工驱动测试标为端到端完成。（2026-11-21：test_e2e_foundation.py 复用 T01 装配经真实官方 chat HTTP 端点执行——压缩→模型→Read 工具→模型→自动标题全链；官方读法实证（GET /sessions/ 列表带 agent_id；/sessions/{id} 仅 DELETE））
+- [x] 新增真实链路入口并检查所有命令确实收集到目标用例；全量 IT 与其他清库门串行。（2026-11-21：make e2e-foundation（foundation marker 注册）；make foundation-check 串行汇入 check＋全量 IT＋LedgerIT 单跑＋L1/L5/L7＋e2e-foundation＋console build＋kernel/identity 双冒烟；收集核对＝surefire 55 类 282 例 0 失败 0 跳过（非 0 选中）、vitest 87、pytest 76＋1；身份冒烟经 T03 驱动器（隔离库 uwork_e2e_foundation＋18085 server＋密闭 UWORK_DATA_ROOT——共享根旧形态残留致前置断言误伤，密闭化修复）；**冒烟红验暴露真实缺陷并修复**：Electron logout 先清会话再 ensureAccessToken（loadSession 恒 null→无凭据调用→服务端 500→远端撤销恒失败），改为先捕获撤销令牌（内存有效用之/否则 refresh 换新）再清会话）
+- [x] red→green 记录分别覆盖上述断链，之后复跑完整门。（复验-1 三注入全红：console 未处理 Promise 注入→exit 1；foundation 门断归属头注入→exit 2；e2e-l7 错价快照注入→exit 2；复原后全绿。复验-2：L7 单跑 3/3×2、全量 IT 组合跑 282 例、ItDatabase 每轮重建（空库重跑即本轮常态）。完整门 foundation-check 全绿：0 make 错误，SMOKE_PASS×2，exit 0）
 
 ```bash
 make foundation-check

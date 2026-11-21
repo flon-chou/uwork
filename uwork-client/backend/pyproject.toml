@@ -37,3 +37,6 @@ files = ["uwork_kernel"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 norecursedirs = ["poc"]  # PoC 载体（P-11）：仅 make poc-gateway 显式运行（--override-ini 解除）
+markers = [
+  "foundation: T14 底座真实链路复验门（make e2e-foundation）",
+]

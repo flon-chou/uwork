@@ -35,7 +35,17 @@ describe('EmailConfigPage', () => {
         return summaryResponse(); // 挂载 GET 摘要（§7.13 登记路径；T13 接棒修正请求目标）
       }
       if (target.includes('/api/v1/admin/email-config') && target.endsWith('email-config')) {
-        return jsonResponse(405, {status: 405, detail: 'Method Not Allowed'});
+        // PUT 保存成功：返回摘要体本身（此前误包 Response 序列化为 {}，摘要被清空——拆除期外真实缺陷）
+        return jsonResponse(200, {
+          configured: true,
+          version: 2,
+          provider_type: 'smtp',
+          from_domain: 'mail.uwork.example',
+          from_display: 'UWork',
+          updated_by: 'op-1',
+          updated_at: '2026-11-20T00:00:00Z',
+          credential_configured: true,
+        });
       }
       return summaryResponse();
     });
@@ -46,7 +56,7 @@ describe('EmailConfigPage', () => {
     await userEvent.type(await screen.findByLabelText(/凭证（留空则不变更）/), 'secret-token-abc');
     await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
     await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
-    await waitFor(() => expect(screen.getByText('发件域名：mail.uwork.example')).toBeInTheDocument());
+    await waitFor(() => expect(container.textContent).toContain('发件域名：mail.uwork.example'));
     expect(screen.getByText('最近变更操作人：op-1')).toBeInTheDocument();
     expect(screen.getByText('已配置')).toBeInTheDocument();
     // 红线：输入过的凭证明文不残留在已保存摘要中

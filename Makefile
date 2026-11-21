@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check console-check cloud-test check paths-check e2e-l1 e2e-l5 e2e-l7 poc-gateway
+.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check console-check cloud-test check paths-check e2e-l1 e2e-l5 e2e-l7 e2e-foundation foundation-check poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -24,6 +24,25 @@ e2e-l7:
 # PoC 判据（§6.7；P-11）：显式路径运行不受 norecursedirs 排除影响；上游密钥经 env 注入
 poc-gateway:
 	cd uwork-client/backend && uv run --with pymysql pytest tests/poc -q --override-ini="norecursedirs="
+
+# T14 底座真实链路复验门：官方执行链完整复验（复验-3）＋重启再读/停止轮不复活（复验-5）。
+# 该门负责测试进程/临时数据根的启动回收与证据汇总，不增加产品调度平台
+e2e-foundation:
+	cd uwork-client/backend && uv run pytest tests/test_e2e_foundation.py -q
+
+# T14 汇总门：默认门＋全量 IT＋LedgerIT 单跑＋L1/L5/L7＋e2e-foundation＋console 构建＋双冒烟。
+# 各段串行、失败即停（make 语义）；全量 IT 与清库门串行（-Dtest='*IT' 防单独 -Dgroups=it 0 选中假绿）
+foundation-check: check
+	cd uwork-server && mvn -q test -Dtest='*IT' -Dgroups=it -Dsurefire.exclude.it=
+	cd uwork-server && mvn -q test -Dtest=LedgerIT -Dgroups=it -Dsurefire.exclude.it=
+	$(MAKE) e2e-l1
+	$(MAKE) e2e-l5
+	$(MAKE) e2e-l7
+	$(MAKE) e2e-foundation
+	cd uwork-console && pnpm build
+	cd uwork-client/frontend && pnpm smoke:kernel
+	# 身份冒烟经 T03 驱动器：隔离库 uwork_e2e_foundation＋真实 server（18085）＋env 注入
+	cd uwork-client/frontend && node --experimental-strip-types tests/identity-smoke.ts
 
 guardrails: terms doc-links dep-direction
 

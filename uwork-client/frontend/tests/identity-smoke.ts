@@ -78,6 +78,9 @@ async function main(): Promise<void> {
         UWORK_SERVER_URL: SERVER_URL,
         UWORK_SMOKE_SERVER_URL: SERVER_URL,
         UWORK_SMOKE_SERVER_LOG: serverLog,
+        // 密闭化（T14 接棒）：独立数据根——共享根被历史形态残留（如旧共享 engine.db）
+        // 污染时「共享根无 engine.db」的前置断言会误伤；冒烟须在全新根上复现设计前置态
+        UWORK_DATA_ROOT: workdir,
       },
     });
     let output = "";

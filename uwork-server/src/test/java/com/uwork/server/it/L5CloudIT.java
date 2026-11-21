@@ -121,6 +121,54 @@ class L5CloudIT extends ItBase {
         assertThat(upstream.requestCount()).isEqualTo(2);
     }
 
+    /** T05 编解码（官方 SDK 链实测暴露 2026-11-21）：官方 OpenAI 客户端流式调用必附
+     *  stream_options（include_usage 拉取用量帧）——属 OpenAI 协议字段面，网关须接受并
+     *  经渠道白名单透传上游；白名单外未知字段仍显式拒绝（§6.5.3-③ 语义不变）。 */
+    @Test
+    void 官方SDK流式字段stream_options透传且白名单外字段仍拒绝() throws Exception {
+        // 渠道映射是数据（§2.7.1）：白名单补 stream_options
+        String channelId = jdbc.queryForObject("SELECT id FROM business_model_channel", String.class);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .patch("/api/v1/admin/channels/" + channelId)
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\","
+                                + "\"stream\",\"stream_options\",\"enable_thinking\",\"thinking_budget\","
+                                + "\"reasoning_effort\"]}}"))
+                .andExpect(status().isOk());
+        upstream.setSseScript(java.util.List.of(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"好\"}}]}\n\n",
+                "data: [DONE]\n\n"));
+        GatewayProvision.seedLot(jdbc, "lot0000l5so1", "account", accountId, "50", false);
+        GatewayProvision.precheck(mvc, accessToken, "reply-l5-so", "spc000000010");
+        MvcResult ok = mvc.perform(post(URL)
+                        .header("Authorization", "Bearer " + gatewayToken)
+                        .header("X-UWork-Reply-Id", "reply-l5-so")
+                        .header("X-UWork-Request-Id", "req-l5-so-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                                + "\"content\":\"hi\"}],\"stream\":true,"
+                                + "\"stream_options\":{\"include_usage\":true}}"))
+                .andReturn();
+        if (ok.getRequest().isAsyncStarted()) {
+            ok = mvc.perform(asyncDispatch(ok)).andReturn();
+        }
+        assertThat(ok.getResponse().getStatus()).isEqualTo(200);
+        assertThat(upstream.lastRequest().body()).contains("stream_options");
+        // 白名单外未知字段仍显式拒绝（§6.5.3-③ 语义不变）
+        MvcResult rejected = mvc.perform(post(URL)
+                        .header("Authorization", "Bearer " + gatewayToken)
+                        .header("X-UWork-Reply-Id", "reply-l5-so")
+                        .header("X-UWork-Request-Id", "req-l5-so-2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                                + "\"content\":\"hi\"}],\"totally_unknown_field\":1}"))
+                .andReturn();
+        assertThat(rejected.getResponse().getStatus()).isEqualTo(400);
+        assertThat(rejected.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .contains("GATEWAY_PARAM_REJECTED");
+    }
+
     @Test
     void 零余额持令牌直调网关转发上游前拒绝() throws Exception {
         // 无批次（零余额）：预检可开轮（无余额拦截在守卫），网关在转发上游前拒绝

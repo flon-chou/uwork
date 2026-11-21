@@ -65,6 +65,7 @@ public class GatewayCodec {
         Map<String, Object> fields = new LinkedHashMap<>();
         if (request.messages() != null) fields.put("messages", request.messages());
         if (request.stream() != null) fields.put("stream", request.stream());
+        if (request.stream_options() != null) fields.put("stream_options", request.stream_options());
         if (request.temperature() != null) fields.put("temperature", request.temperature());
         if (request.top_p() != null) fields.put("top_p", request.top_p());
         if (request.max_tokens() != null) fields.put("max_tokens", request.max_tokens());

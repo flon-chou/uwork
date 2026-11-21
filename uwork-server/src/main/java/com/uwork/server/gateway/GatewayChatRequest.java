@@ -12,6 +12,7 @@ public record GatewayChatRequest(
         String model,
         List<Map<String, Object>> messages,
         Boolean stream,
+        Map<String, Object> stream_options,
         Double temperature,
         Double top_p,
         Integer max_tokens,

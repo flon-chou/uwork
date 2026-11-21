@@ -66,5 +66,30 @@ public final class ApiError {
     public static final String PUBLISH_STATE_CONFLICT = "PUBLISH_STATE_CONFLICT"; // §7.8（发布/退役预期状态 CAS 冲突，409）
     public static final String DEVICE_REVOKED = "DEVICE_REVOKED"; // §7.14（吊销设备不复活：同指纹注册拒绝，409；2026-11-20 T03 登记）
 
+    // 阶段 4 组织域（2026-11-22 Q-2 裁定登记；新增码与既有登记复用码随本批统一落码，语义出处见注释）
+    public static final String ORG_ACCESS_DENIED = "ORG_ACCESS_DENIED"; // §7.8（组织端点鉴权统一拒绝：非本组织成员/成员非 active/无 owner/admin 管理角色）
+    public static final String ORG_NOT_FOUND = "ORG_NOT_FOUND"; // §7.8（组织寻址无命中）
+    public static final String ORG_MEMBER_NOT_FOUND = "ORG_MEMBER_NOT_FOUND"; // §7.8（目标成员不存在或不属本组织）
+    public static final String ORG_NAME_INVALID = "ORG_NAME_INVALID"; // §7.4.7（组织名称长度/字符集校验失败）
+    public static final String INVITATION_NOT_FOUND = "INVITATION_NOT_FOUND"; // §7.4.5（邀请 token/ID 寻址无命中）
+    public static final String ORG_SEAT_FULL = "ORG_SEAT_FULL"; // §7.4.5（席位已满，提示扩容；既有登记随 Q-2 落码）
+    public static final String INVITATION_EMAIL_MISMATCH = "INVITATION_EMAIL_MISMATCH"; // §7.4.3（已登录账号邮箱≠被邀邮箱）
+    public static final String INVITATION_EXPIRED = "INVITATION_EXPIRED"; // §7.4.4（邀请 72h 到期）
+    public static final String ACCOUNT_ALREADY_IN_ORGANIZATION = "ACCOUNT_ALREADY_IN_ORGANIZATION"; // §7.4.7（单归属：已占用账号建团首购/接受第二组织邀请）
+    public static final String ORG_OWNER_TRANSFER_REQUIRED = "ORG_OWNER_TRANSFER_REQUIRED"; // §7.12（owner 变更须走转让流程）
+    public static final String ORG_ROLE_SELF_CHANGE_FORBIDDEN = "ORG_ROLE_SELF_CHANGE_FORBIDDEN"; // §7.12（角色变更操作者=目标）
+    public static final String ORG_LAST_ADMIN_REQUIRED = "ORG_LAST_ADMIN_REQUIRED"; // §7.12（变更将致组织无在任 owner/admin）
+    public static final String ORG_SEAT_REDUCE_BLOCKED = "ORG_SEAT_REDUCE_BLOCKED"; // §7.11（席位缩减低于 active 成员+pending 邀请占用）
+    public static final String ORG_POLICY_INVALID = "ORG_POLICY_INVALID"; // §5.3（组织策略载荷校验失败）
+    public static final String ORG_QUOTA_INVALID = "ORG_QUOTA_INVALID"; // §5.9（成员额度载荷非法/降额低于已用）
+
+    // 阶段 4 空间与订单支付域（2026-11-22 Q-2 裁定登记）
+    public static final String ORG_SPACE_NAME_TAKEN = "ORG_SPACE_NAME_TAKEN"; // §8.8（同组织 active 空间名重复）
+    public static final String ORDER_INVALID_STATE = "ORDER_INVALID_STATE"; // §5.12（订单状态非法转换）
+    public static final String PAYMENT_CALLBACK_INVALID = "PAYMENT_CALLBACK_INVALID"; // §5.12（支付回调验签失败/重放）
+    public static final String PAYMENT_CHANNEL_UNAVAILABLE = "PAYMENT_CHANNEL_UNAVAILABLE"; // §5.12（支付渠道不可用/超时明确失败）
+    public static final String SUBSCRIPTION_REVISION_CONFLICT = "SUBSCRIPTION_REVISION_CONFLICT"; // §5.12（订阅陈旧版本/预期空位不符；既有登记随 Q-2 落码）
+    public static final String ORDER_REQUEST_CONFLICT = "ORDER_REQUEST_CONFLICT"; // §5.12（同 business_key 不同下单参数/资料快照；既有登记随 Q-2 落码）
+
     private ApiError() {}
 }

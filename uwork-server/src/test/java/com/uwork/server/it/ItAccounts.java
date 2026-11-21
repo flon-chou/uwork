@@ -96,5 +96,76 @@ public final class ItAccounts {
     public static String bearer(String token) {
         return "Bearer " + token;
     }
+
+    /** 组织域播种结果：组织 ID＋owner 登录 token（T01 增，阶段 4 IT 复用）。 */
+    public record OrgRig(String organizationId, String ownerToken) {}
+
+    /**
+     * 组织域播种（幂等，INSERT IGNORE）：建组织＋owner 成员关系＋audience=organization 套餐（published
+     * 版本、seats 席位）＋active 订阅（30 天周期、auto_renew=1）。owner 账号经注册/直登取得 token。
+     * 派生 ID 均 ≤12 位：plan/version/subscription/owner-membership 以 orgId 后 9 位拼前缀。
+     */
+    public static OrgRig seedOrganization(
+            MockMvc mvc, DevLogMailSender mailBox, JdbcTemplate jdbc,
+            String orgId, String ownerEmail, int seats) throws Exception {
+        String ownerToken = registerUser(mvc, mailBox, jdbc, ownerEmail);
+        String ownerId = accountId(jdbc, ownerEmail);
+        String sfx = orgId.length() > 9 ? orgId.substring(orgId.length() - 9) : orgId;
+        jdbc.update(
+                "INSERT IGNORE INTO business_organization (id, name, owner_account_id, status)"
+                        + " VALUES (?, ?, ?, 'active')",
+                orgId, "IT组织-" + sfx, ownerId);
+        jdbc.update(
+                "INSERT IGNORE INTO business_membership (id, organization_id, account_id, role,"
+                        + " status, membership_version, joined_at) VALUES (?, ?, ?, 'owner',"
+                        + " 'active', 1, NOW(6))",
+                "mw" + sfx, orgId, ownerId);
+        jdbc.update(
+                "INSERT IGNORE INTO business_plan (id, code, audience, status) VALUES (?, ?,"
+                        + " 'organization', 'published')",
+                "pl" + sfx, "it-plan-" + sfx);
+        jdbc.update(
+                "INSERT IGNORE INTO business_plan_version (id, plan_id, version, price, currency,"
+                        + " billing_cycle, credits_included, seat_count, status, published_at)"
+                        + " VALUES (?, ?, 1, 0, 'CNY', 'monthly', 0, ?, 'published', NOW(6))",
+                "pv" + sfx, "pl" + sfx, seats);
+        jdbc.update(
+                "INSERT IGNORE INTO business_subscription (id, owner_type, owner_id,"
+                        + " plan_version_id, status, period_start, period_end, auto_renew)"
+                        + " VALUES (?, 'organization', ?, ?, 'active', NOW(6),"
+                        + " NOW(6) + INTERVAL 30 DAY, 1)",
+                "sb" + sfx, orgId, "pv" + sfx);
+        return new OrgRig(orgId, ownerToken);
+    }
+
+    /**
+     * 追加组织成员（幂等）：注册/直登账号并建 active membership（role=admin|member），返回成员登录
+     * token。成员额度行按周期随测试自种（period 值测试可控）。membership ID="m"+账号 ID 后 11 位（账号
+     * 单归属约束下天然不冲突）。
+     */
+    public static String seedOrgMember(
+            MockMvc mvc, DevLogMailSender mailBox, JdbcTemplate jdbc,
+            String orgId, String email, String role) throws Exception {
+        String token = registerUser(mvc, mailBox, jdbc, email);
+        String memberId = accountId(jdbc, email);
+        jdbc.update(
+                "INSERT IGNORE INTO business_membership (id, organization_id, account_id, role,"
+                        + " status, membership_version, joined_at) VALUES (?, ?, ?, ?, 'active',"
+                        + " 1, NOW(6))",
+                "m" + memberId.substring(1), orgId, memberId, role);
+        return token;
+    }
+
+    private static String accountId(JdbcTemplate jdbc, String email) {
+        List<String> ids =
+                jdbc.query(
+                        "SELECT id FROM business_account WHERE primary_email = ?",
+                        (rs, i) -> rs.getString(1),
+                        email);
+        if (ids.isEmpty()) {
+            throw new IllegalStateException("账号未播种：" + email);
+        }
+        return ids.get(0);
+    }
 }
 

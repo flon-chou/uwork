@@ -109,7 +109,8 @@ def stack(tmp_path_factory):
         database,
         SERVER_PORT,
         server_log,
-        extra_args=["--uwork.recovery.interval-ms=1000"],  # T08 closing 终结由恢复扫描驱动；默认 60s 在短命 server 内不触发
+        # T08 closing 终结由恢复扫描驱动；默认 60s 在短命 server 内不触发，调快至 1s
+        extra_args=["--uwork.recovery.interval-ms=1000"],
     )
     yield {"server_log": server_log, "root": root, "database": database}
     stop_server(server)

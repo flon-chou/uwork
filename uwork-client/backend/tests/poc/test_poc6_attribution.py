@@ -67,14 +67,16 @@ def fake_upstream():
 
 @pytest.fixture(scope="module")
 def wired(session, fake_upstream):
-    """账号＋批次＋价格＋仿真渠道＋预检就绪的链路。"""
+    """账号＋批次＋价格＋仿真渠道＋预检就绪的链路（用毕关轮，防挤占 T06 并发上限）。"""
     session.seed_lot("500")
     session.seed_price("poc-model-a")
     session.seed_channel(
         "poc6-primary", fake_upstream.base_url, "sk-fake", "poc-model-a", "poc-model-a-up"
     )
-    session.precheck(session.unique_reply("reply-poc6-1"), "poc-model-a")
-    return {"reply_id": session.unique_reply("reply-poc6-1")}
+    reply_id = session.unique_reply("reply-poc6-1")
+    session.precheck(reply_id, "poc-model-a")
+    yield {"reply_id": reply_id}
+    session.close_round(reply_id)
 
 
 def test_poc6_header扩展到达网关并落归因三键(session, wired, fake_upstream):
@@ -113,11 +115,7 @@ def test_poc6_伪归属与漏预检均拒绝(session, wired, fake_upstream):
     assert fake_upstream.hits == 1  # 未新增上游请求
 
     # 旧轮重放：closed 轮
-    session.http.post(
-        f"/api/v1/billing/rounds/{wired['reply_id']}/close",
-        headers=session.auth(),
-        json={"finished_reason": "completed"},
-    ).raise_for_status()
+    session.close_round(wired["reply_id"])
     session.precheck(session.unique_reply("reply-poc6-2"), "poc-model-a")
     model2 = official_model(
         "openai", "poc-model-a", session.gateway_token,
@@ -126,6 +124,7 @@ def test_poc6_伪归属与漏预检均拒绝(session, wired, fake_upstream):
     with pytest.raises(Exception):  # noqa: B017 — 判据语义即「网关拒绝映射为抛错」
         asyncio.run(model2(messages=[user_msg("hi")]))
     assert fake_upstream.hits == 1
+    session.close_round(session.unique_reply("reply-poc6-2"))
 
 
 def test_poc6_公开中间件钩子可挂云端守卫(session, wired):

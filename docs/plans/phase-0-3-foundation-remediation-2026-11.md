@@ -670,13 +670,13 @@ pnpm --dir uwork-client/frontend smoke:identity
 - [ ] 先修采集器再开七天窗口：复用T01的真实服务管理器，取得实际server日志、地址与窗口专用库；移除`/tmp/poc2-server.log`和dev库硬编码。采集与pytest用同一套注册/刷新/设备/运营助手，脚本自己启动并回收测试服务，不要求执行者猜测预先拉起方式。
 - [ ] 新增窗口标识和manifest，记录代码版本、起止UTC时间、供应商、模型、调用/供应商请求关联、四维原生用量、precision、用户实扣/平台承担、原币成本与价格依据。样本存`uwork-client/backend/poc2_samples/<window_id>/`并排除版本库；不得存正文、Bearer或密钥。相同窗口/日期/供应商/样本序号重跑先核对已采集事实，不重复付费采样。
 - [ ] 比较器先做正负验收：缺任一家/任一天/文件、空样本、只有NULL、重复样本、窗口未满七个连续24小时、输入/输出/缓存读/缓存写任一适用维度超差均非零退出。NULL不转0；缓存是否包含在输入中按供应商登记口径归一，不无条件相减；不适用维度须有供应商依据。每日与全窗口都输出完整矩阵，缺失数据不从分母或集合中消失。
-- [ ] 确认六家测试账号/密钥、授权样本、允许外发范围和费用预算；真实上游调用前校验全部必需密钥，不以skip返回全门成功。由用户安全注入，不要求贴进对话；真实密钥测试使用显式注入的加密主密钥，不使用仓内公开测试主密钥保护实际凭据。
+- [ ] 确认六家测试账号/密钥、授权样本、允许外发范围和费用预算；真实上游调用前校验全部必需密钥，不以skip返回全门成功。由用户安全注入，不要求贴进对话；真实密钥测试使用显式注入的加密主密钥，不使用仓内公开测试主密钥保护实际凭据。（2026-11-21 二轮：dashscope/minimax 两家密钥已确认并经环境注入实测；其余四家仍待密钥。minimax 账户 Token Plan 用量上限见 676 注记）
 - [x] 门汇总红验（2026-11-21，按 2026-11-21 用户裁定口径）：新增 `tests/poc/test_gate_summary.py`——六家全部「未执行·待密钥」时显式 fail（阻断登记），不以 skip 返回全门成功；本环境六家密钥均未注入，`make poc-gateway` 实测 exit=2（4 failed 含门汇总＋3 仿真轮缺陷——见下；48 skipped 待密钥）。**供应商门状态＝阻断（待密钥），阶段 4 继续暂停**；密钥经环境注入后重跑门即转实测。
 - [x] 仿真轮缺陷修复（2026-11-21）：poc5/poc6 仿真轮失败为本轮发现并修复的真实缺陷（初归因「并发干扰」经单独复跑证伪，撤回）。根因三件：① poc 夹具缺 business_provider_price 供应商成本价种子（T05 准入要求，409 GATEWAY_MODEL_NOT_FOUND）——seed_price 补双表种子；② 用例不关轮＋closing 占用并发名额——补 close_round（等待终结）＋恢复扫描经已登记参数 `uwork.recovery.interval-ms` 调快；③ **服务端真实缺陷（T08 链）**：failed/interrupted 尝试从不写 accounted_at，closing 终结前置「全部尝试 accounted」永不满足→轮卡 closing→顶层并发名额泄漏（DB 实证：closing 轮 unaccounted=1..3）。修复＝RoundService.tryFinalizeClosing 对终态未结算行先汇入 settleCall 同一收尾（failed is_billable=0/unknown 明确终结不扣用户，与 §5.5.2-6/T08 登记口径一致）。修复后 poc5/poc6 仿真轮全绿（poc5 断言失败尝试 is_billable=0 保留为防倒退红验）；`_mysql_query` 别名缺失（poc2/poc5 引用不存在符号）补行集实现。
-- [ ] 在T14稳定基线上执行六家参数、流、重试与归因验证；核实供应商当期价格/实际账单口径，逐家列实际运行/失败/阻断，不只汇总pytest退出码。
+- [ ] 在T14稳定基线上执行六家参数、流、重试与归因验证；核实供应商当期价格/实际账单口径，逐家列实际运行/失败/阻断，不只汇总pytest退出码。（2026-11-21 二轮实测：**dashscope 六判据闭环**——`make poc-gateway` 两次全绿（13 passed/30 skipped/0 failed，EXIT=0）：供应商-1 思考参数态（官方 DashScopeChatModel 经网关，off/on_budget/budget/unset 真调＋`status='ended'` 防假绿断言）、供应商-3 流保真、供应商-4 延迟实测 samples=10 直连 P50 246.8ms/P99 420.8ms、经网关 P50 334.9ms/P99 645.6ms（新增 +88.1/+224.8ms；示例阈值按 Q-5 裁定实测后定值）、供应商-5 真实轮切换、供应商-6 归因。**minimax 阻断（账户配额，非密钥）**：密钥有效、现役模型族经 /v1/models 核证，但全模型 Token Plan 用量上限（429/2056），经 `UWORK_POC_<P>_UNAVAILABLE` 显式 skip 待用户升级套餐或购积分。**其余四家待密钥**。伴随修复与偏差登记见 §9.5：网关 `stream_options` 缺口（官方 SDK 流式必附字段被拒参）、上游模型换现役（qwen3-turbo 对该密钥 model_not_found→qwen-flash；MiniMax-Text-01 全端点下线 2069→MiniMax-M2.5）、§9.9 MiniMax 官方类（Anthropic 协议）与 §6.9 网关（OpenAI 编解码）不可达偏差——经网关走 OpenAI 兼容上游）
 - [ ] 采集器验收通过后才启动七天窗口；供应商账单以其实际可提供粒度匹配，若不提供请求ID则用专用测试账号/模型/时间窗口隔离其他流量，不能捏造精细归因。缺账单、窗口不足或样本为空均不通过，不得同一天把day参数跑1～7冒充七天。
 - [ ] 差异回到主责任务复现和修复，再重复受影响门；计量实现变更后新建窗口，不混入旧实现样本。
-- [ ] 输出PoC-1～6逐项证据与全部偏差；缺密钥、网络或供应商能力不满足时记录阻断，阶段4继续暂停。
+- [ ] 输出PoC-1～6逐项证据与全部偏差；缺密钥、网络或供应商能力不满足时记录阻断，阶段4继续暂停。（2026-11-21：dashscope 逐项证据见 676 注记与 verify 报告 §6；minimax 待账户配额、四家待密钥——偏差清单见 §9.5）
 
 本任务保留当前已支持的`--day/--providers/--compare`，明确新增必填`--window-id`及全窗比较`--compare-window`；后者与`--day`互斥。下列是本任务完成后的命令，不声称当前脚本已支持新增参数：
 
@@ -851,3 +851,17 @@ make guardrails
 | 依据 | 用户确认：API 原生 usage 是记账唯一来源且已由测试与快照机制锁定（T04 投影/T05 冻结/PoC-1·3 保真）；积分售价为运营定价权；供应商成本表由运营人工维护、按账单随时调整 |
 | 保留 | 供应商成本逐尝试落库（T05 登记/T08 实现）为结算机制组成；六家功能判据（供应商-1/3/4/5/6）仍为解禁条件；采集/比较工具保留为运营按需核算载体（不作为验收条件） |
 | 执行影响 | T15 验收收敛为功能判据；T16 报告不含七天窗口证据；F38 结论届时登记为部分关闭（成本写入链与功能判据承担，账单对比移出）；解禁申请如实写明「账单核对由运营人工流程承担」的残余风险 |
+
+### 9.5 供应商门二轮实测与网关 stream_options 缺口修复（2026-11-21）
+
+用户注入 dashscope/minimax 两家密钥（经环境变量，不落盘），供应商门转实测。按 T01 程序归并的新发现与处置：
+
+| 项 | 发现 | 处置 |
+|---|---|---|
+| T05 网关（产品缺陷） | `GatewayChatRequest` 缺 `stream_options` 登记——官方 OpenAI SDK 流式调用必附该字段（include_usage），被严格拒参拦截（400 GATEWAY_PARAM_REJECTED），官方链路流式全灭；此前无钥全 skip 从未暴露 | `GatewayChatRequest`/`GatewayCodec` 登记该字段面（白名单外未知字段仍显式拒绝，§6.5.3-③ 语义不变）；L5CloudIT 红验→绿（含白名单外仍拒负例）；网关域四 IT 回归 32/32 |
+| T15 测试代码 | poc1/3/4/5 官方模型调用形态错（`async for` 直迭代 coroutine，须先 await）＋思考参数字段名不符钉版官方 `Parameters`（`enable_thinking`≠`thinking_enable`）＋开轮不关（崩溃即泄漏并发名额，级联 429 污染后续用例） | 调用改 `await` 形态；状态矩阵按各家官方 Parameters 字段面登记（§9.9 权威表）；每态独立轮＋finally 尽力关轮（`close_round_safe`）；poc1 断言补 `status='ended'` 防上游失败假绿；poc4 采样并入单事件循环（修 AsyncClient 跨 loop 复用）＋request_id 补账号后缀防跨运行 409 |
+| T15 上游数据 | 上游模型旧名不可用：qwen3-turbo 对该密钥 model_not_found；MiniMax-Text-01 全端点下线（2069） | 换现役模型（qwen-flash／MiniMax-M2.5，curl 实证；qwen-flash 思考控制行为实测：关思考无 reasoning_content、开思考自适应）；POC MODELS 映射为测试数据非设计登记 |
+| 设计交汇偏差 | §9.9 MiniMax 行（官方类 MiniMaxChatModel＝Anthropic 协议 /v1/messages）与 §6.9（网关＝OpenAI 编解码单端点）冲突：官方类在网关上不可达；布尔思考开关无 OpenAI 字段面 | 偏差登记：经网关走 OpenAIChatModel＋OpenAI 兼容上游（实测）；Anthropic 官方类路径待网关协议扩展——§6.9/§9.9 正文不动，回写待用户裁定 |
+| 供应商侧条件 | minimax 账户 Token Plan 用量上限（429/2056），全模型族（含 Flash/highspeed 变体） | 阻断登记：`UWORK_POC_<P>_UNAVAILABLE` 显式 skip（不以假绿或失败污染门）；待用户升级套餐或购积分后重跑 |
+
+结果：`make poc-gateway` 两次连续全绿（13 passed/30 skipped/0 failed，EXIT=0）；**dashscope 六判据闭环**；minimax 待账户配额；deepseek/zhipu/moonshot/openai 待密钥。供应商门整体＝部分闭环（1/6 实测闭环），阶段 4 解禁门继续不满足。

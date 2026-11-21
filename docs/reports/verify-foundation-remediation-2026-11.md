@@ -73,15 +73,23 @@
 
 ## 6. 供应商门与七天窗口
 
-- **六家功能判据（供应商-1/3/4/5/6）＝阻断（未执行·待密钥）**：本环境六家密钥均未注入；`make poc-gateway` 实测 48 例待密钥 skip＋门汇总用例（`test_gate_summary.py`）显式 fail（不以 skip 返回全门成功）。仿真轮（不依赖密钥）5/5 通过——参数/流/重试/归因的网关与内核机制半边经仿真上游验证；真实供应商差异（参数保真/流保真/延迟/重试/归因）待密钥经环境注入后运行门即转实测。
+- **2026-11-21 二轮（dashscope/minimax 密钥经环境注入后实测；登记与处置详见计划 §9.5）**：
+  - **dashscope 六判据闭环**：`make poc-gateway` 两次连续全绿（13 passed/30 skipped/0 failed，EXIT=0）——供应商-1 思考参数态（官方 DashScopeChatModel 经网关，off/on_budget/budget/unset 真调＋`status='ended'` 防假绿断言）、供应商-3 流保真、供应商-5 真实轮切换、供应商-6 归因；供应商-4 延迟实测 samples=10：直连 P50 246.8ms/P99 420.8ms，经网关 P50 334.9ms/P99 645.6ms，新增 P50 +88.1ms/P99 +224.8ms（示例阈值按 Q-5 裁定＝实测后定值，数据如实呈报待复核）。
+  - **minimax 阻断（账户配额，非密钥）**：密钥有效、现役模型族经 /v1/models 核证（M3.1-Flash/M3/M2.7/M2.5 系），但全模型 Token Plan 用量上限（429/2056）——待升级套餐或购积分；经 `UWORK_POC_MINIMAX_UNAVAILABLE` 显式 skip 登记，不以假绿或失败污染门。
+  - **其余四家（deepseek/zhipu/moonshot/openai）**：维持待密钥 skip。
+  - **本轮新发现并修复（主责任务 T05）**：网关请求 DTO 缺 `stream_options` 登记——官方 OpenAI SDK 流式调用必附该字段，被 §6.5.3-③ 显式拒参拦截（400 GATEWAY_PARAM_REJECTED），官方链路流式全灭（此前无钥全 skip 从未暴露）。修复＝GatewayChatRequest/GatewayCodec 登记该字段面（白名单外未知字段仍显式拒绝，语义不变）；L5CloudIT 红验→绿（含负例），网关域 FailoverIT/GatewayRecoveryIT/MeteringIT/GuardIT 回归 32/32。
+  - **上游模型更换（实测核证，POC 内映射为测试数据非设计登记）**：qwen3-turbo 对该密钥 model_not_found→qwen-flash（思考控制行为实测：关思考无 reasoning_content、开思考自适应）；MiniMax-Text-01 全端点下线（2069）→MiniMax-M2.5。
+  - **§9.9 偏差登记**：MiniMax 官方类 MiniMaxChatModel 为 Anthropic 协议（/v1/messages），在 §6.9 OpenAI 编解码网关上不可达——经网关走 OpenAIChatModel＋OpenAI 兼容上游（实测）；布尔思考开关无 OpenAI 字段面；Anthropic 官方类路径待网关协议扩展（§6.9/§9.9 正文不动，回写待用户裁定）。
+  - **T15 测试代码修复**：poc1/3/4/5 官方模型调用改 await 形态、思考状态矩阵对齐钉版官方 Parameters 字段面、每态独立轮＋finally 尽力关轮（修崩溃级联 429）、poc1 断言补 `status='ended'` 防假绿、poc4 采样并入单事件循环＋request_id 补账号后缀。
 - **七天账单窗口**：按 2026-11-21 用户裁定完全移出解禁门（§9.4），本轮不做、不核算；供应商成本逐尝试落库机制（T05/T08）保留并已实测。
-- **结论**：阶段 4 解禁门之供应商判据未闭环，按计划「缺密钥记录阻断，阶段 4 继续暂停」。
+- **结论**：供应商判据部分闭环（1/6 实测闭环、1/6 待账户配额、4/6 待密钥）；阶段 4 解禁门仍未全闭环，按计划「缺密钥记录阻断，阶段 4 继续暂停」。
 
 ## 7. 后置责任与残余风险
 
 | 项 | 状态 | 责任 |
 |---|---|---|
-| 供应商密钥注入与六家实测 | 阻断（待密钥） | 用户经环境注入后重跑 `make poc-gateway`；阶段 4 解禁前置 |
+| 供应商密钥注入与六家实测 | 部分闭环：dashscope 实测闭环；minimax 待账户配额（Token Plan 上限 2056）；四家待密钥 | 用户注入其余四家密钥、升级 minimax 套餐/购积分后重跑 `make poc-gateway`；阶段 4 解禁前置 |
+| §9.9↔§6.9 MiniMax 协议交汇偏差 | 登记未裁定（经网关走 OpenAI 兼容上游已实测；Anthropic 官方类路径不可达） | 用户裁定：扩展网关 Anthropic 协议端点或确认 OpenAI 兼容路径为准；裁定后回写 §6.9/§9.9 正文 |
 | 七天账单核算 | 移出解禁门（运营按需） | 用户提出时以对账工具执行（§9.4） |
 | 差异处旧形态数据 | 已获授权处置（fe340a5 迁本机 MySQL；agentcore/uwork_cloud dev 库未动） | 无遗留 |
 | ItDatabase 孤儿目录竞态 | 建议纳入后续：被杀 IT 遗留孤儿 uv 内核要清；InnoDB 孤儿目录竞态复发时修复序列＝stop 容器→rm/mv data/uwork_cloud_it→start→CREATE→mysql.sh reset；根治方向＝ItDatabase truncate 化（替代 DROP/CREATE，消除孤儿目录竞态面） | 后续基建轮 |

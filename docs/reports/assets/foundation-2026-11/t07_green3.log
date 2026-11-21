@@ -1,0 +1,163 @@
+01:23:36.246 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [com.uwork.server.it.ConcurrencyIT]: ConcurrencyIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+01:23:36.318 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.ConcurrencyIT
+01:23:36.351 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [com.uwork.server.it.ConcurrencyIT]: ConcurrencyIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+01:23:36.351 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [com.uwork.server.it.ItBase]: ItBase does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+01:23:36.352 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.ConcurrencyIT
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.1.2)
+
+2026-11-21T01:23:37.280+08:00  INFO 66005 --- [           main] com.uwork.server.it.ConcurrencyIT        : Starting ConcurrencyIT using Java 26.0.2.1 with PID 66005 (started by flonchou in /Users/flonchou/Code/GitCode/uwork-fix-foundation-remediation/uwork-server)
+2026-11-21T01:23:37.281+08:00  INFO 66005 --- [           main] com.uwork.server.it.ConcurrencyIT        : No active profile set, falling back to 1 default profile: "default"
+2026-11-21T01:23:38.564+08:00  INFO 66005 --- [           main] com.uwork.server.it.ConcurrencyIT        : Started ConcurrencyIT in 1.424 seconds (process running for 2.826)
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (/Users/flonchou/.m2/repository/net/bytebuddy/byte-buddy-agent/1.18.15/byte-buddy-agent-1.18.15.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+2026-11-21T01:23:39.082+08:00  INFO 66005 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-11-21T01:23:39.124+08:00  INFO 66005 --- [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-1 - Added connection com.mysql.cj.jdbc.ConnectionImpl@81dfdee
+2026-11-21T01:23:39.124+08:00  INFO 66005 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-11-21T01:23:44.728+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.BillingAcceptanceIT]: BillingAcceptanceIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:44.732+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.BillingAcceptanceIT
+2026-11-21T01:23:44.733+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.BillingAcceptanceIT]: BillingAcceptanceIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:44.733+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.ItBase]: ItBase does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:44.734+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.BillingAcceptanceIT
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.1.2)
+
+2026-11-21T01:23:45.314+08:00  INFO 66005 --- [           main] c.uwork.server.it.BillingAcceptanceIT    : Starting BillingAcceptanceIT using Java 26.0.2.1 with PID 66005 (started by flonchou in /Users/flonchou/Code/GitCode/uwork-fix-foundation-remediation/uwork-server)
+2026-11-21T01:23:45.314+08:00  INFO 66005 --- [           main] c.uwork.server.it.BillingAcceptanceIT    : No active profile set, falling back to 1 default profile: "default"
+2026-11-21T01:23:45.517+08:00  INFO 66005 --- [           main] o.s.b.t.m.w.SpringBootMockServletContext : Initializing Spring TestDispatcherServlet ''
+2026-11-21T01:23:45.517+08:00  INFO 66005 --- [           main] o.s.t.web.servlet.TestDispatcherServlet  : Initializing Servlet ''
+2026-11-21T01:23:45.517+08:00  INFO 66005 --- [           main] o.s.t.web.servlet.TestDispatcherServlet  : Completed initialization in 0 ms
+2026-11-21T01:23:45.523+08:00  INFO 66005 --- [           main] c.uwork.server.it.BillingAcceptanceIT    : Started BillingAcceptanceIT in 0.219 seconds (process running for 9.785)
+2026-11-21T01:23:45.524+08:00  INFO 66005 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-2 - Starting...
+2026-11-21T01:23:45.536+08:00  INFO 66005 --- [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-2 - Added connection com.mysql.cj.jdbc.ConnectionImpl@6127ef86
+2026-11-21T01:23:45.536+08:00  INFO 66005 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-2 - Start completed.
+2026-11-21T01:23:45.701+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=acceptance@example.com subject=UWork 邮箱验证码 body=您的验证码是 848617，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:46.031+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=billing-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 189493，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:46.356+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=acceptance@example.com subject=UWork 邮箱验证码 body=您的验证码是 377059，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:46.522+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=billing-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 714653，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:46.756+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=acceptance@example.com subject=UWork 邮箱验证码 body=您的验证码是 564817，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:46.884+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=billing-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 633853，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:47.099+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=acceptance@example.com subject=UWork 邮箱验证码 body=您的验证码是 282648，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:47.233+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=billing-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 895504，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:47.490+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=acceptance@example.com subject=UWork 邮箱验证码 body=您的验证码是 231512，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:47.621+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=billing-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 705058，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:47.773+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.LedgerIT]: LedgerIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:47.773+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.LedgerIT
+2026-11-21T01:23:47.774+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.LedgerIT]: LedgerIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:47.774+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.ItBase]: ItBase does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:47.774+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.LedgerIT
+2026-11-21T01:23:48.224+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.GatewayProxyIT]: GatewayProxyIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:48.225+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.GatewayProxyIT
+2026-11-21T01:23:48.225+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.GatewayProxyIT]: GatewayProxyIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:48.225+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.ItBase]: ItBase does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:48.225+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.GatewayProxyIT
+2026-11-21T01:23:48.600+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 049148，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:48.711+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 298607，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:48.850+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-other@example.com subject=UWork 邮箱验证码 body=您的验证码是 242463，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:49.012+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 059857，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:49.124+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 391538，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:49.297+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 710964，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:49.442+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 571734，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:49.592+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 255474，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:49.701+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 631610，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:49.898+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 681308，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:50.010+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 581376，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:50.181+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 925951，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:50.292+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 689590，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:50.494+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 614459，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:50.606+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 496567，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:50.954+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 334595，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:51.066+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 503628，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:51.240+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 375305，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:51.352+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 577905，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:51.549+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 269410，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:51.663+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 366956，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:51.888+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 235711，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:51.998+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 328897，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:52.186+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 746723，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:52.296+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 391005，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:52.522+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 979901，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:52.635+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=gateway-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 468362，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:52.939+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.L5CloudIT]: L5CloudIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:52.939+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.L5CloudIT
+2026-11-21T01:23:52.939+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.L5CloudIT]: L5CloudIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:52.940+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.ItBase]: ItBase does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:52.940+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.L5CloudIT
+2026-11-21T01:23:53.501+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=l5-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 076462，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:53.632+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=l5-operator@example.com subject=UWork 邮箱验证码 body=您的验证码是 932283，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:53.832+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=l5-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 582065，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:53.944+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=l5-operator@example.com subject=UWork 邮箱验证码 body=您的验证码是 782667，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:54.099+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=l5-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 130129，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:54.219+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=l5-operator@example.com subject=UWork 邮箱验证码 body=您的验证码是 303908，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:54.423+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=l5-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 057000，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:54.553+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=l5-operator@example.com subject=UWork 邮箱验证码 body=您的验证码是 583326，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:54.712+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.RoundIT]: RoundIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:54.713+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.RoundIT
+2026-11-21T01:23:54.713+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.RoundIT]: RoundIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:54.713+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.ItBase]: ItBase does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:54.714+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.RoundIT
+2026-11-21T01:23:55.078+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=round-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 188009，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:55.243+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=round-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 291553，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:55.453+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=round-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 600050，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:55.638+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=round-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 337931，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:55.836+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=round-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 166743，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:56.030+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=round-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 461680，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:56.203+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=round-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 542083，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:56.393+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=round-other@example.com subject=UWork 邮箱验证码 body=您的验证码是 954657，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:56.616+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=round-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 148406，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:56.787+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=round-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 710184，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:56.948+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=round-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 461291，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:57.067+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.GuardIT]: GuardIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:57.069+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.GuardIT
+2026-11-21T01:23:57.070+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.GuardIT]: GuardIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:57.070+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.ItBase]: ItBase does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:23:57.070+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.GuardIT
+2026-11-21T01:23:57.639+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 811095，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:58.137+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 271726，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:58.343+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 107410，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:58.558+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 284063，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:58.766+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 236772，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:58.998+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 297528，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:59.197+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 626010，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:59.400+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 760281，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:23:59.716+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 076306，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:00.141+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 355610，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:00.478+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 107694，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:00.788+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 634734，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:01.053+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 720510，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:01.274+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 029936，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:01.448+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 995733，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:01.667+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=guard-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 728531，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:01.808+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.MeteringIT]: MeteringIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:24:01.811+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.MeteringIT
+2026-11-21T01:24:01.812+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.MeteringIT]: MeteringIT does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:24:01.812+08:00  INFO 66005 --- [           main] t.c.s.AnnotationConfigContextLoaderUtils : Could not detect default configuration classes for test class [com.uwork.server.it.ItBase]: ItBase does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+2026-11-21T01:24:01.812+08:00  INFO 66005 --- [           main] .b.t.c.SpringBootTestContextBootstrapper : Found @SpringBootConfiguration com.uwork.server.UworkServerApplication for test class com.uwork.server.it.MeteringIT
+2026-11-21T01:24:02.255+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=metering-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 260948，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:02.381+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=metering-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 428760，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:02.720+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=metering-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 384486，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:02.885+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=metering-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 200600，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:03.085+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=metering-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 924029，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:03.210+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=metering-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 906933，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:03.389+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=metering-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 247488，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:03.537+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=metering-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 285802，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:03.734+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=metering-user@example.com subject=UWork 邮箱验证码 body=您的验证码是 707440，5 分钟内有效。若非本人操作请忽略本邮件。
+2026-11-21T01:24:03.865+08:00  INFO 66005 --- [           main] com.uwork.server.mail.DevLogMailSender   : [dev-mail] to=metering-op@example.com subject=UWork 邮箱验证码 body=您的验证码是 689447，5 分钟内有效。若非本人操作请忽略本邮件。

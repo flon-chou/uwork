@@ -83,7 +83,7 @@ class AuditIngestionIT extends ItBase {
     void validChainIsIngestedAsBatch() throws Exception {
         List<Map<String, Object>> events = buildChain(
                 Map.of("k", "v"), Map.of("tool", "grep"), Map.of("note", "ok"));
-        MvcResult result = postEvents(events).andDo(org.springframework.test.web.servlet.result.MockMvcResultHandlers.print())
+        MvcResult result = postEvents(events)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accepted").value(3))
                 .andReturn();

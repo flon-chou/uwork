@@ -287,24 +287,36 @@ class LoginIT extends ItBase {
                 loginBody(EMAIL, PASSWORD), "refresh_token");
         // 先启动刷新线程，刷新准备阶段同时递增策略版本（交错窗口）
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
-        java.util.concurrent.Future<Integer> refreshStatus = pool.submit(() ->
-                mvc.perform(post("/api/v1/auth/refresh")
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"refresh_token\":\"" + refresh + "\"}"))
-                        .andReturn().getResponse().getStatus());
+        java.util.concurrent.atomic.AtomicReference<String> refreshBody =
+                new java.util.concurrent.atomic.AtomicReference<>("");
+        java.util.concurrent.Future<Integer> refreshStatus = pool.submit(() -> {
+            org.springframework.test.web.servlet.MvcResult result =
+                    mvc.perform(post("/api/v1/auth/refresh")
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"refresh_token\":\"" + refresh + "\"}"))
+                            .andReturn();
+            refreshBody.set(result.getResponse().getContentAsString());
+            return result.getResponse().getStatus();
+        });
         jdbc.update("UPDATE business_account SET policy_version = policy_version + 1"
                 + " WHERE primary_email = ?", EMAIL);
         int status = refreshStatus.get(30, java.util.concurrent.TimeUnit.SECONDS);
         pool.shutdown();
-        // 无论交错次序：刷新要么 401（锁内读到新版本），要么 200 但其后的网关/会话校验仍拒绝旧策略
+        // 无论交错次序：刷新要么 401（锁内读到新版本），要么 200 但旧策略 access 已不可用
         if (status == 200) {
-            // 200 路径须为「读旧版本先于策略提交」的合法时序；新 access 携旧 sid+旧版本，
-            // SessionAuth 按账号实时版本校验即拒——此处验证会话未被撤销绕过口径：
-            // 会话仍 alive（正常刷新不撤销），但旧 access 已无效
+            // 200 路径须为「读旧版本先于策略提交」的合法时序：会话未被撤销（正常刷新不撤销），
+            // 但新签发 access 携旧 policy_version——SessionAuth 按账号实时版本校验即拒
+            // （audit P2-4：实证旧 access 对登录态端点 401，不以恒真的 alive 断言代替）
             Integer alive = jdbc.queryForObject(
                     "SELECT COUNT(*) FROM business_auth_session WHERE revoked_at IS NULL",
                     Integer.class);
             assertThat(alive).isEqualTo(1);
+            String staleAccess = extractJsonField(refreshBody.get(), "access_token");
+            mvc.perform(post("/api/v1/gateway-tokens")
+                            .header("Authorization", "Bearer " + staleAccess)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"device_id\":\"dev-policy-race\"}"))
+                    .andExpect(status().isUnauthorized());
         } else {
             assertThat(status).isEqualTo(401);
         }

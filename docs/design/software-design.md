@@ -1716,7 +1716,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 - **试用转正式（P0）**：已付费 first 回调在同一主体行锁事务内校验试用订阅 ID 与 revision，先将试用订阅置 canceled、auto_renew=0、revision+1，后建正式 active 订阅并发首购批次；试用积分按自身 expires_at 保留，不收回。不得先插正式订阅而撞唯一位。
 - **并发与幂等**：active/past_due 均占 `uq_subscription_active`；唯一索引不能保护同一行的陈旧升级。下单存 `subscription_id + expected_subscription_revision`（无占用订阅 first 为 NULL 预期空位）。回调锁主体、订阅与订单，校验版本/资格后变更 revision+1、按订单业务键发批次与 grant 流水、写 fulfillment_at，全部同事务。两个不同订单都已付款时，过期版本那笔置 `payment_conflict`、保留 paid_at/金额/冲突原因并进入运营人工处置；不重复发批次、不静默丢款、不擅自退款。退订、到期、续费、升级与组织终态均增加 revision，旧订单不能覆盖新状态。详情与验收见 §5.12。
 
-**套餐管理面（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`POST/GET /api/v1/admin/plans`（audience=personal/organization/trial）、`POST /api/v1/admin/plans/{id}/versions`（版本全要素＋`business_plan_version_limit` 限额键值行——差异由限额驱动，禁止代码分支）、`POST .../versions/{v}/publish`、`POST .../versions/{v}/retire`（状态流转 draft→published→retired）；`GET /api/v1/admin/trial-metrics`（体验套餐发放中批次总量水位）。已发布/已售版本不可原地修改（`uq_plan_version` 兜底；显式 `PLAN_VERSION_IMMUTABLE`，错误码本节登记，2026-11-20 阶段 3 裁定登记）。公开面 `GET /api/v1/public/plans` 已登记于 §5.9。
+**套餐管理面（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`POST/GET /api/v1/admin/plans`（audience=personal/organization/trial）、`POST /api/v1/admin/plans/{id}/versions`（版本全要素＋`business_plan_version_limit` 限额键值行——差异由限额驱动，禁止代码分支）、`POST .../versions/{v}/publish`、`POST .../versions/{v}/retire`（状态流转 draft→published→retired）、`POST /api/v1/admin/plans/{id}/retire`（套餐级下架：实体 draft/published→retired 并级联未退役版本，同事务 CAS＋审计；2026-11-21 审计补登——实现先行未登记路径行）；`GET /api/v1/admin/trial-metrics`（体验套餐发放中批次总量水位）。已发布/已售版本不可原地修改（`uq_plan_version` 兜底；显式 `PLAN_VERSION_IMMUTABLE`，错误码本节登记，2026-11-20 阶段 3 裁定登记）。公开面 `GET /api/v1/public/plans` 已登记于 §5.9。
 
 **正向积分调整口径（2026-11-20 阶段 3 Q-6 裁定登记）**：对账确认的重复/错误扣减按既有 adjust 科目追加正向积分调整＝账本 `entry_type='adjust'`＋新批次 `source='compensation'`（`business_credit_lot.source` 枚举已含该值，§2.7.1）；不改历史流水、不启用退款/reverse（处置语义见 §5.5.3）。
 
@@ -2345,9 +2345,11 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 |---|---|---|
 | GET | `/api/v1/public/auth-config` | 免登录；登录/注册方式配置+版本（§7.2.2） |
 | POST | `/api/v1/auth/register/email` | 邮箱注册（验证码+密码；受开放注册与白名单约束） |
+| POST | `/api/v1/auth/register/email/request-code` | 请求注册验证码（按来源限流＋验证码票据；语义见 §7.5 正文。2026-11-21 审计补登——实现先行未登记路径行） |
 | POST | `/api/v1/auth/register/invited` | 邀请注册（邀请 token+密码；一步建号+加入；不受开放注册开关限制） |
 | POST | `/api/v1/auth/login/email` / `/login/phone` / `/login/wechat` | 各方式登录；关闭的方式返回 `AUTH_METHOD_DISABLED` |
-| POST | `/api/v1/auth/password/reset` · `/password/set` | 找回（邮箱链接）/ 无密码账号设密（邮箱验证码） |
+| POST | `/api/v1/auth/refresh` | 稳定会话刷新轮换：消费 refresh 历史、签发新对、复用检测撤销稳定会话（语义唯一登记在 §7.5，本行为路径补登；2026-11-21 审计补登） |
+| POST | `/api/v1/auth/password/reset` · `/password/reset/confirm` | 找回：请求重置链接（202 受理）→ 一次性令牌＋新密码确认；成功 `policy_version+1` 全会话失效。`/password/set`（无密码账号设密，邮箱验证码）为 P1 阶段登记、当前未实现（2026-11-21 审计核对标注） |
 | POST | `/api/v1/auth/password/change` | 登录态修改密码（US-CLI-74，2026-11-10 同步轮增补；旧密验证+强度规则 §7.5；成功 `policy_version+1` 全会话失效） |
 | PATCH | `/api/v1/organizations/{id}/members/{account_id}/role` | 成员角色变更（US-ENT-17，2026-11-10 同步轮增补；owner/admin 操作；目标为 owner 拒 `ORG_OWNER_TRANSFER_REQUIRED`（复用，owner 仅可经转让变更）、变更自身拒 `ORG_ROLE_SELF_CHANGE_FORBIDDEN`、降级致组织无 active admin/owner 拒 `ORG_LAST_ADMIN_REQUIRED`；`membership_version+1` 下次请求即校验；行锁串行化+审计） |
 | POST | `/api/v1/organizations/{id}/invitations`（单个/批量 CSV） | 创建邀请（owner/admin） |

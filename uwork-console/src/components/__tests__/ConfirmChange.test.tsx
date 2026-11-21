@@ -1,9 +1,11 @@
-// P-3：二次确认弹层展示变更 diff 与影响面；确认触发回调并等待完成。
+// P-3：二次确认弹层展示变更 diff 与影响面；确认触发回调并等待完成；
+// UI-9：mutation 失败不静默（RFC 9457 detail 经 App.useApp hook 反馈呈现，弹层保持开启可重试）。
 
-import {render, screen} from '@testing-library/react';
+import {render, screen} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {describe, expect, it, vi} from 'vitest';
 import ConfirmChange from '../ConfirmChange';
+import {ApiRequestError} from '@/api/http';
 
 describe('ConfirmChange', () => {
   it('渲染 diff 行与影响面说明', () => {
@@ -43,5 +45,38 @@ describe('ConfirmChange', () => {
     await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
     expect(onConfirm).toHaveBeenCalledTimes(1);
     resolveConfirm();
+  });
+});
+
+describe('ConfirmChange UI-9 失败反馈', () => {
+  it('onConfirm 抛 ApiRequestError：呈现 RFC9457 detail＋code，不静默；弹层保持可重试', async () => {
+    const onConfirm = vi.fn(async () => {
+      throw new ApiRequestError({
+        status: 409,
+        code: 'PUBLISH_STATE_CONFLICT',
+        title: 'Conflict',
+        detail: '发布状态冲突（合法前态 draft→published；版本不可变）：x@1，当前 published',
+      });
+    });
+    render(
+      <ConfirmChange open title="发布版本 1" onConfirm={onConfirm} onCancel={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await vi.waitFor(() =>
+      expect(screen.getByText(/发布状态冲突（合法前态 draft→published；版本不可变）/)).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/PUBLISH_STATE_CONFLICT/)).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '确认执行'})).toBeInTheDocument();
+  });
+
+  it('onConfirm 抛非问题体错误：兜底文案呈现', async () => {
+    const onConfirm = vi.fn(async () => {
+      throw new Error('boom');
+    });
+    render(
+      <ConfirmChange open title="执行操作" onConfirm={onConfirm} onCancel={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await vi.waitFor(() => expect(screen.getByText('执行失败，请重试')).toBeInTheDocument());
   });
 });

@@ -1,0 +1,198 @@
+// 概览页（UI-5）：只读源指标渲染真实数据（元数据级）；只调列表/只读 GET——
+// 禁专家/制品 detail 与 POST 探活（约束落测试）。
+
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {render, screen} from '@/test/render';
+import {Suspense} from 'react';
+import {MemoryRouter} from 'react-router';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import OverviewPage from '../OverviewPage';
+
+function jsonResponse(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {'Content-Type': 'application/json'},
+  });
+}
+
+/** 允许的只读端点集合（§7.1 数据来源约束）；断言无越界调用。 */
+const ALLOWED = new Set([
+  '/api/v1/admin/capabilities',
+  '/api/v1/admin/experts',
+  '/api/v1/admin/channels',
+  '/api/v1/admin/plans',
+  '/api/v1/pricing',
+  '/api/v1/admin/pricing-config',
+  '/api/v1/admin/reconcile/daily',
+  '/api/v1/admin/reconcile/hourly',
+  '/api/v1/admin/reconcile/unpaired',
+]);
+
+beforeEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function renderOverview() {
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <Suspense fallback={null}>
+          <OverviewPage />
+        </Suspense>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('OverviewPage（UI-5）', () => {
+  it('渲染真实只读指标（供给/模型/计费/治理）', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: unknown) => {
+        const target = String(url);
+        if (target === '/api/v1/admin/capabilities') {
+          return jsonResponse(200, {
+            items: [
+              {capability_id: 'c1', kind: 'skill', publisher: 'p', display_name: '已发布技能', status: 'published'},
+              {capability_id: 'c2', kind: 'skill', publisher: 'p', display_name: '草稿技能', status: 'draft'},
+            ],
+            total: 2,
+          });
+        }
+        if (target === '/api/v1/admin/experts') {
+          return jsonResponse(200, {items: [{expert_id: 'e1', display_name: '已发布专家', status: 'published'}], total: 1});
+        }
+        if (target === '/api/v1/admin/channels') {
+          return jsonResponse(200, [{id: 'ch1', status: 'active'}]);
+        }
+        if (target === '/api/v1/admin/plans') {
+          return jsonResponse(200, [{plan_id: 'p1', status: 'published'}]);
+        }
+        if (target === '/api/v1/pricing') {
+          return jsonResponse(200, {rate_version: 3, models: []});
+        }
+        if (target === '/api/v1/admin/pricing-config') {
+          return jsonResponse(200, {announce_lead_days: 7});
+        }
+        if (target === '/api/v1/admin/reconcile/daily') {
+          return jsonResponse(200, {healthy: true, violations: []});
+        }
+        if (target === '/api/v1/admin/reconcile/hourly') {
+          return jsonResponse(200, {healthy: true, alerts: [], frozen_subjects: []});
+        }
+        return jsonResponse(200, {items: [], total: 0});
+      }),
+    );
+    const {container} = renderOverview();
+    await vi.waitFor(() => {
+      // 待办含草稿制品（capabilities 查询完成后才有；锚真实数据出现）
+      expect(container.textContent).toContain('待上传/发布');
+    });
+    expect(container.textContent).toContain('已发布制品');
+    expect(container.textContent).toContain('恒等');
+    expect(container.textContent).toContain('草稿技能');
+    expect(screen.getByText('待办')).toBeInTheDocument();
+    expect(screen.getByText('快捷入口')).toBeInTheDocument();
+    expect(screen.getByText('对账差异明细（每日口径）')).toBeInTheDocument();
+  });
+
+  it('数据来源约束：仅列表/只读 GET，无 detail、无 POST 探活（约束落测试）', async () => {
+    const calls: Array<{url: string; method: string}> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: unknown, init?: RequestInit) => {
+        const target = String(url);
+        const method = init?.method ?? 'GET';
+        calls.push({url: target, method});
+        if (target === '/api/v1/admin/capabilities') {
+          return jsonResponse(200, {
+            items: [
+              {capability_id: 'c1', kind: 'skill', publisher: 'p', display_name: '已发布技能', status: 'published'},
+              {capability_id: 'c2', kind: 'skill', publisher: 'p', display_name: '草稿技能', status: 'draft'},
+            ],
+            total: 2,
+          });
+        }
+        if (target === '/api/v1/admin/experts') {
+          return jsonResponse(200, {
+            items: [{expert_id: 'e1', display_name: '已发布专家', status: 'published'}],
+            total: 1,
+          });
+        }
+        if (target === '/api/v1/admin/channels') {
+          return jsonResponse(200, [{id: 'ch1', status: 'active'}]);
+        }
+        if (target === '/api/v1/admin/plans') {
+          return jsonResponse(200, [{plan_id: 'p1', status: 'published'}]);
+        }
+        if (target === '/api/v1/pricing') {
+          return jsonResponse(200, {rate_version: 3, models: []});
+        }
+        if (target === '/api/v1/admin/pricing-config') {
+          return jsonResponse(200, {announce_lead_days: 7});
+        }
+        if (target === '/api/v1/admin/reconcile/daily') {
+          return jsonResponse(200, {healthy: true, violations: []});
+        }
+        if (target === '/api/v1/admin/reconcile/hourly') {
+          return jsonResponse(200, {healthy: true, alerts: [], frozen_subjects: []});
+        }
+        if (target === '/api/v1/admin/reconcile/unpaired') {
+          return jsonResponse(200, {items: [], total: 0});
+        }
+        return jsonResponse(404, {status: 404, detail: 'not found'});
+      }),
+    );
+    renderOverview();
+    await vi.waitFor(() => expect(screen.getByText('待办')).toBeInTheDocument());
+    // 无越界端点（detail/探活/未知路径）
+    const disallowed = calls.filter(call => !ALLOWED.has(call.url));
+    expect(disallowed).toEqual([]);
+    // 无 POST（探活为 POST 副作用；概览全 GET）
+    expect(calls.every(call => call.method === 'GET')).toBe(true);
+    // 元数据级：任何响应不含人设正文路径
+    expect(calls.some(call => call.url.includes('/experts/e1'))).toBe(false);
+    expect(calls.some(call => call.url.includes('/capabilities/c1'))).toBe(false);
+  });
+
+  it('草稿待办与差异待办钻取路径渲染', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: unknown) => {
+        const target = String(url);
+        if (target === '/api/v1/admin/capabilities') {
+          return jsonResponse(200, {
+            items: [{capability_id: 'c2', kind: 'skill', publisher: 'p', display_name: '草稿技能', status: 'draft'}],
+            total: 1,
+          });
+        }
+        if (target === '/api/v1/admin/reconcile/daily') {
+          return jsonResponse(200, {healthy: false, violations: ['对账差异主体 acct/1']});
+        }
+        if (target === '/api/v1/admin/experts') {
+          return jsonResponse(200, {items: [], total: 0});
+        }
+        if (target === '/api/v1/admin/channels') {
+          return jsonResponse(200, []);
+        }
+        if (target === '/api/v1/admin/plans') {
+          return jsonResponse(200, []);
+        }
+        if (target === '/api/v1/pricing') {
+          return jsonResponse(200, {rate_version: 1, models: []});
+        }
+        if (target === '/api/v1/admin/pricing-config') {
+          return jsonResponse(200, {announce_lead_days: 7});
+        }
+        if (target === '/api/v1/admin/reconcile/hourly') {
+          return jsonResponse(200, {healthy: true, alerts: [], frozen_subjects: []});
+        }
+        return jsonResponse(200, {items: [], total: 0});
+      }),
+    );
+    renderOverview();
+    await vi.waitFor(() => expect(screen.getByText(/草稿技能.*待上传\/发布|待上传/)).toBeInTheDocument());
+    expect(screen.getByText(/每日对账差异：对账差异主体 acct\/1/)).toBeInTheDocument();
+  });
+});

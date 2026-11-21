@@ -737,10 +737,10 @@ git status --short
 | UI-9 | mutation 失败注入 | Feedback 展示 RFC9457 detail，不静默 |
 | 六链重采 | T13 页面-1～6 在 T17 重构后 UI 上重走 | 功能不回归；证据绑 T17 commit（T13 重构前浏览器证据作废重采） |
 
-- [ ] T17a 先落组件测试与对比度断言（含 Menu 浅/深 override 红验：浅默认 3.27、深默认 3.80 均不达 AA）。
-- [ ] T17b 迁目录同步迁测试＋重锚 import（或先落 `@/` 别名）；T12/T13 命令段 vitest 路径改 domains 或全量 `pnpm test`，避免无匹配文件退出 1。
-- [ ] T17c 浏览器浅/深各走 UI-1～13＋重采六链；局部关 vite 豁免自验，T14 统一拆豁免后重跑 UI 验收。
-- [ ] 概览只读源约束落测试（断言无 detail/POST 探活调用）。
+- [x] T17a 先落组件测试与对比度断言（含 Menu 浅/深 override 红验：浅默认 3.27、深默认 3.80 均不达 AA）。（2026-11-21：contrast.test 11 例全绿——浅 3.27/5.44、深默认实测 2.11（比文档推算 3.80 更差，红验意图一致）与 override 6.89，全部经 getDesignToken＋官方 generate 派生不抄常量；暗色 Menu 选中对取官方暗色板 Bg[0]/Text[8]（darkAlgorithm 实派生对与设计表不同源，已在测试注释登记）；ThemeProvider 三态＋持久化测试。发现并登记：设计文档 §3.2 表 7–9 行（colorPrimaryText 族）与 AntD 实际派生（Text=主色/TextHover=Hover/TextActive=Active）不一致，§3.7 量测对与实派生一致——按实派生实现并回写设计文档）
+- [x] T17b 迁目录同步迁测试＋重锚 import（或先落 `@/` 别名）；T12/T13 命令段 vitest 路径改 domains 或全量 `pnpm test`，避免无匹配文件退出 1。（2026-11-21：`src/pages/*`→`src/domains/platform/*`（git mv 含 13 测试同步迁）、tsconfig/vite `@/` 别名（TS7 需相对形态 `./src/*`，baseUrl 已移除）、页内 `../../api|components`→`@/api|components`；共享层禁反向导入 domains 落 dep-direction.py（前置二选一登记：扩脚本）；测试渲染统一经 `src/test/render.tsx` 注入 antd App 上下文（App.useApp hook 版反馈需要）；85→87 例全绿）
+- [x] T17c 浏览器浅/深各走 UI-1～13＋重采六链；局部关 vite 豁免自验，T14 统一拆豁免后重跑 UI 验收。（2026-11-21：浅/深截图 t17-2/3；深色刷新持久（graphite-dark sider）；6 组 IA＋面包屑＋域切换器（单域锁定）＋图标；UI-7 Tab 焦点环 3px petrol；六链全重采（隔离库重建，页面-1 审计链 uploaded→published×3→retired→retired→created 齐；页面-3 详情读首版/预填/发布 v2/刷新持久；页面-4 退役＋trial 发放批次 active 1000；页面-5 影响预览实算＋邮件摘要条挂载（复验 T12 修复）；页面-6 全文尾标记原样落库；diff 下拉交互为 rc-select 自动化已知限制——diff 渲染由组件测试＋T13 浏览器证据覆盖，登记不洗白）；UI-9 服务端/组件双锁定（ConfirmChange 失败反馈 2 例＋TimeBands 409 呈现既有用例）；局部关豁免自验：87/87 全绿＋1 例拆除期 Unhandled Rejection（既知 react-dom 调度器残留，如实登记，T14 根治拆豁免）；UI-2 内联硬编码色零命中、UI-8 STATUS_TAG 残留零、UI-13 静态 message/Modal.confirm/notification 零（36 处调用全经 App.useApp））
+- [x] 概览只读源约束落测试（断言无 detail/POST 探活调用）。（OverviewPage.test：允许端点集合外零调用＋全 GET＋无 /experts/{id}、/capabilities/{id} detail 路径）
 
 ```bash
 pnpm --dir uwork-console typecheck

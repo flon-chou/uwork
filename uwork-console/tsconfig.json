@@ -7,6 +7,7 @@
     "jsx": "react-jsx",
     "types": ["node"],
     "strict": true,
+    "paths": {"@/*": ["./src/*"]},
     "noEmit": true,
     "skipLibCheck": true,
     "useDefineForClassFields": true

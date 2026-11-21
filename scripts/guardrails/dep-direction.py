@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """GUARDRAIL-14 依赖方向与官方源码边界：
 客户端后端（uwork-client/backend）产品层禁导入 agentscope 私有模块与 monkeypatch；
-渲染层禁导入 electron；uwork-server 与 uwork-console 禁引用 uwork-client 资产。哨兵测试的私有导入不在本扫描面（tests/ 排除）。
+渲染层禁导入 electron；uwork-server 与 uwork-console 禁引用 uwork-client 资产；
+console 域分层单向（domains → components/theme/api/layout，禁反向）。哨兵测试的私有导入不在本扫描面（tests/ 排除）。
 """
 
 import re
@@ -46,6 +47,20 @@ def violations() -> list[str]:
                 for lineno, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                     if cross_ref.search(line):
                         found.append(f"{f.relative_to(ROOT)}:{lineno}: 跨资产引用 {line.strip()[:80]}")
+
+    # console 域分层单向（console-ui.md §2：domains → components/theme/api/layout；共享层禁反向 import domains）
+    console = ROOT / "uwork-console/src"
+    shared_layer = re.compile(r"(?:from|import)\s+['\"]@?/?\.{0,2}/?(?:\.\./)*(?:domains|.*?/domains)/")
+    if console.is_dir():
+        for layer in ("components", "theme", "api", "layout"):
+            for f in (console / layer).rglob("*"):
+                if not (f.is_file() and f.suffix in {".ts", ".tsx"}):
+                    continue
+                for lineno, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                    if shared_layer.search(line):
+                        found.append(
+                            f"{f.relative_to(ROOT)}:{lineno}: 共享层 {layer} 反向导入 domains {line.strip()[:80]}"
+                        )
     return found
 
 

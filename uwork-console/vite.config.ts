@@ -1,10 +1,12 @@
 /// <reference types="vitest/config" />
+import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import {defineConfig} from 'vite';
 
 // P-12：dev 用 /api 代理到 server:8080 同源；生产内网反代同源部署，不新增 CORS 面
 export default defineConfig({
   plugins: [react()],
+  resolve: {alias: {'@': path.resolve(import.meta.dirname ?? '.', 'src')}},
   server: {
     port: 5180,
     proxy: {

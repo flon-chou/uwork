@@ -1,0 +1,116 @@
+// UI-1（GUARDRAIL-20）：对比度断言——经 theme.getDesignToken 与官方派生函数取值，不抄色阶常量（避免第二 token 源）。
+// 含 Menu 浅/深 override 红验依据：AntD 默认选中文字对比浅 3.27 / 深 3.80 均不达 AA（console-ui.md §3.7）。
+
+import {generate} from '@ant-design/colors';
+import {theme} from 'antd';
+import {describe, expect, it} from 'vitest';
+import {buildComponents, buildDarkTokens, buildLightTokens, deriveDarkPalette, graphiteNeutral} from '../tokens';
+import {petrolGraphite} from '../presets';
+
+/** WCAG 2.x 相对亮度对比度。 */
+function contrastRatio(foreground: string, background: string): number {
+  const luminance = (hex: string): number => {
+    const value = hex.replace('#', '').toLowerCase();
+    const channels = [0, 2, 4].map(start => {
+      const raw = parseInt(value.slice(start, start + 2), 16) / 255;
+      return raw <= 0.03928 ? raw / 12.92 : Math.pow((raw + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+  };
+  const l1 = luminance(foreground);
+  const l2 = luminance(background);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+const lightDerived = theme.getDesignToken({
+  token: buildLightTokens(petrolGraphite),
+  algorithm: [theme.defaultAlgorithm],
+}) as unknown as Record<string, string>;
+
+const darkDerived = theme.getDesignToken({
+  token: buildDarkTokens(petrolGraphite),
+  algorithm: [theme.darkAlgorithm],
+}) as unknown as Record<string, string>;
+
+describe('UI-1 浅色关键配对（getDesignToken 派生，§3.7 量测表）', () => {
+  it('白字/主色 5.36；主色文字/白底与布局底 ≥4.5', () => {
+    expect(contrastRatio('#FFFFFF', lightDerived.colorPrimary)).toBeCloseTo(5.36, 1);
+    expect(contrastRatio(lightDerived.colorPrimaryText, '#FFFFFF')).toBeCloseTo(5.36, 1);
+    expect(contrastRatio(lightDerived.colorPrimary, lightDerived.colorBgLayout)).toBeCloseTo(5.0, 1);
+  });
+
+  it('正文/次要/描述配白底与布局底 ≥4.5（17.75/7.69/4.97）', () => {
+    expect(contrastRatio(lightDerived.colorText, '#FFFFFF')).toBeCloseTo(17.75, 0);
+    expect(contrastRatio(lightDerived.colorTextSecondary, '#FFFFFF')).toBeCloseTo(7.69, 1);
+    expect(contrastRatio(lightDerived.colorTextTertiary, '#FFFFFF')).toBeCloseTo(4.97, 1);
+    expect(contrastRatio(lightDerived.colorText, lightDerived.colorBgLayout)).toBeCloseTo(16.56, 0);
+  });
+
+  it('白字/语义色（成功 5.48 / 警告 5.02 / 危险 4.83）均 ≥4.5', () => {
+    expect(contrastRatio('#FFFFFF', lightDerived.colorSuccess)).toBeCloseTo(5.48, 1);
+    expect(contrastRatio('#FFFFFF', lightDerived.colorWarning)).toBeCloseTo(5.02, 1);
+    expect(contrastRatio('#FFFFFF', lightDerived.colorError)).toBeCloseTo(4.83, 1);
+  });
+
+  it('Menu 选中：AntD 默认（colorPrimary 配 colorPrimaryBg）3.27 不达 AA——override 之红验依据', () => {
+    const defaultRatio = contrastRatio(lightDerived.colorPrimary, lightDerived.colorPrimaryBg);
+    expect(defaultRatio).toBeLessThan(4.5);
+    expect(defaultRatio).toBeCloseTo(3.27, 1);
+  });
+
+  it('Menu 选中 override（colorPrimaryActive 配 colorPrimaryBg）5.44 达 AA；组件注册表即此值', () => {
+    const overriddenRatio = contrastRatio(lightDerived.colorPrimaryActive, lightDerived.colorPrimaryBg);
+    expect(overriddenRatio).toBeGreaterThanOrEqual(4.5);
+    expect(overriddenRatio).toBeCloseTo(5.44, 1);
+    const components = buildComponents(false, lightDerived, petrolGraphite);
+    const menu = components!.Menu! as {itemSelectedColor: string; itemSelectedBg: string};
+    expect(menu.itemSelectedColor).toBe(lightDerived.colorPrimaryActive);
+    expect(contrastRatio(menu.itemSelectedColor, menu.itemSelectedBg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('浅色终态弱化文字 colorTextTertiary 配填充面 ≥4.5；Quaternary 不达 AA（禁用于正文）', () => {
+    expect(contrastRatio(lightDerived.colorTextTertiary, graphiteNeutral.light.colorFillTertiary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(lightDerived.colorTextQuaternary, graphiteNeutral.light.colorFillTertiary)).toBeLessThan(4.5);
+  });
+});
+
+describe('UI-1 深色关键配对（getDesignToken + 官方暗色板派生，§3.5）', () => {
+  it('主色白字 ≥4.5；正文配容器 ≥4.5', () => {
+    expect(contrastRatio('#FFFFFF', darkDerived.colorPrimary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(darkDerived.colorText, graphiteNeutral.dark.colorBgContainer)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(darkDerived.colorTextSecondary, graphiteNeutral.dark.colorBgContainer)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('暗色 Menu 默认对（darkAlgorithm 派生 colorPrimaryText 配 colorPrimaryBg）不达 AA——override 之红验依据', () => {
+    // 实测 darkAlgorithm 派生对 ≈2.11（设计文档按官方暗色板推算 3.80；AntD map 实派生更差，均 <4.5，
+    // 红验意图一致：默认暗色 Menu 选中文字不达 AA，必须 override）
+    const defaultRatio = contrastRatio(darkDerived.colorPrimaryText, darkDerived.colorPrimaryBg);
+    expect(defaultRatio).toBeLessThan(4.5);
+    expect(defaultRatio).toBeLessThan(3.8);
+  });
+
+  it('暗色 Menu override（官方暗色板 Text[8] 配 Bg[0]）≈6.89 达 AA；组件注册表即此值', () => {
+    const palette = deriveDarkPalette(petrolGraphite);
+    expect(palette[8]).toBe(generate(petrolGraphite.primarySeed, {theme: 'dark'})[8]);
+    const overriddenRatio = contrastRatio(palette[8]!, palette[0]!);
+    expect(overriddenRatio).toBeGreaterThanOrEqual(4.5);
+    expect(overriddenRatio).toBeCloseTo(6.89, 0);
+    const components = buildComponents(true, darkDerived, petrolGraphite);
+    const menu = components!.Menu! as {darkItemSelectedColor: string; darkItemSelectedBg: string};
+    expect(menu.darkItemSelectedColor).toBe(palette[8]);
+    expect(contrastRatio(menu.darkItemSelectedColor, menu.darkItemSelectedBg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('暗描述 colorTextTertiary（#8A92A6）配浮层 5.28 ≥4.5；Quaternary 暗色不达 AA（终态弱化禁用）', () => {
+    expect(contrastRatio(graphiteNeutral.dark.colorTextTertiary, graphiteNeutral.dark.colorBgElevated)).toBeCloseTo(5.28, 1);
+    expect(contrastRatio(graphiteNeutral.dark.colorTextQuaternary, graphiteNeutral.dark.colorBgElevated)).toBeLessThan(4.5);
+  });
+});
+
+describe('UI-1 官方派生算法一致性（§3.1：generate 与设计量测表逐位一致）', () => {
+  it('主色阶派生（种子 #0E7490）与量测表一致（getDesignToken 应用种子）', () => {
+    expect(lightDerived.colorPrimaryBg.toLowerCase()).toBe('#bacecf');
+    expect(lightDerived.colorPrimaryActive.toLowerCase()).toBe('#055069');
+    expect(lightDerived.colorPrimary.toLowerCase()).toBe('#0e7490');
+  });
+});

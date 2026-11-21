@@ -1,6 +1,6 @@
 // US-PLT-05/19 红线：密钥字段仅「已配置＋更新时间」，永不出现明文。
 
-import {render, screen} from '@testing-library/react';
+import {render, screen} from '@/test/render';
 import {describe, expect, it} from 'vitest';
 import SecretConfiguredTag from '../SecretConfiguredTag';
 

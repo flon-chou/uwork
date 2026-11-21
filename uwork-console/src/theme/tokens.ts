@@ -1,0 +1,137 @@
+// 设计 token 单源（console-ui.md §3/§4）：种子色经官方 @ant-design/colors generate() 派生色阶；
+// 中性表面/边框用 graphite 预设显式 map token（浅/深两套，§3.4）；组件级 override 见 components。
+// 深色 algorithm 用官方 darkAlgorithm（同种子派生，不手工反色，§3.5）。
+
+import {generate} from '@ant-design/colors';
+import type {ThemeConfig} from 'antd';
+import {theme} from 'antd';
+import type {UiPreset} from './presets';
+import {petrolGraphite} from './presets';
+
+/** graphite 中性预设（§3.4 显式 map token；浅/深两套）。 */
+export const graphiteNeutral = {
+  light: {
+    colorBgLayout: '#F6F7F9',
+    colorBgContainer: '#FFFFFF',
+    colorBgElevated: '#FFFFFF',
+    colorBorder: '#E4E7EC',
+    colorBorderSecondary: '#EEF1F4',
+    colorSplit: '#EEF1F4',
+    colorFillAlter: '#F9FAFB',
+    colorFillTertiary: '#F2F4F7',
+    colorFillSecondary: '#E4E7EC',
+    colorText: '#101828',
+    colorTextSecondary: '#475467',
+    colorTextTertiary: '#667085',
+    colorTextQuaternary: '#98A2B3',
+    colorTextLightSolid: '#FFFFFF',
+    colorBgMask: 'rgba(16, 24, 40, 0.45)',
+  },
+  dark: {
+    colorBgLayout: '#0B0E14',
+    colorBgContainer: '#12161F',
+    colorBgElevated: '#1A1F2B',
+    colorBorder: '#2A3140',
+    colorBorderSecondary: '#232838',
+    colorSplit: '#232838',
+    colorFillAlter: '#161B26',
+    colorFillTertiary: '#1A1F2B',
+    colorFillSecondary: '#232838',
+    colorText: '#E6E9EF',
+    colorTextSecondary: '#A0A8B8',
+    colorTextTertiary: '#8A92A6',
+    colorTextQuaternary: '#565E70',
+    colorTextLightSolid: '#FFFFFF',
+    colorBgMask: 'rgba(0, 0, 0, 0.55)',
+  },
+} as const;
+
+/** 浅色种子 token（defaultAlgorithm；色阶由 generate 派生，中性走 graphite，§3.1/§3.4）。 */
+export function buildLightTokens(preset: UiPreset = petrolGraphite): ThemeConfig['token'] {
+  return {
+    colorPrimary: preset.primarySeed,
+    colorSuccess: preset.successSeed,
+    colorWarning: preset.warningSeed,
+    colorError: preset.errorSeed,
+    colorInfo: preset.primarySeed,
+    colorTextBase: graphiteNeutral.light.colorText,
+    colorBgBase: graphiteNeutral.light.colorBgContainer,
+    borderRadius: preset.radius,
+    borderRadiusLG: preset.radius + 2,
+    borderRadiusSM: preset.radius - 2,
+    fontSize: 14,
+    controlHeight: 32,
+    ...graphiteNeutral.light,
+  };
+}
+
+/** 深色种子 token（darkAlgorithm 同种子派生；中性走 graphite-dark，§3.5）。 */
+export function buildDarkTokens(preset: UiPreset = petrolGraphite): ThemeConfig['token'] {
+  return {
+    colorPrimary: preset.primarySeed,
+    colorSuccess: preset.successSeed,
+    colorWarning: preset.warningSeed,
+    colorError: preset.errorSeed,
+    colorInfo: preset.primarySeed,
+    colorTextBase: graphiteNeutral.dark.colorText,
+    colorBgBase: graphiteNeutral.dark.colorBgLayout,
+    borderRadius: preset.radius,
+    borderRadiusLG: preset.radius + 2,
+    borderRadiusSM: preset.radius - 2,
+    fontSize: 14,
+    controlHeight: 32,
+    ...graphiteNeutral.dark,
+  };
+}
+
+/** 官方暗色板（同种子 generate(dark) 派生）：AntD darkAlgorithm 下 colorPrimaryText/ColorPrimaryBg
+ * 与设计量测的暗色 Menu 配对不同源，暗色 Menu 选中对取官方暗色板 Bg[0]/Text[8]（§3.5/§3.7）。 */
+export function deriveDarkPalette(preset: UiPreset = petrolGraphite): string[] {
+  return generate(preset.primarySeed, {theme: 'dark'});
+}
+
+/**
+ * 组件级 override（§3.7 关键裁定）：AntD Menu 默认选中文字 colorPrimary 配 colorPrimaryBg
+ * 浅色仅 3.27:1 不达 AA——浅色 override 为 colorPrimaryActive（5.44，getDesignToken 派生）；
+ * 深色默认对（darkAlgorithm 派生）同不达 AA——暗色选中对取官方暗色板 Bg[0]/Text[8]（≈6.89）。
+ */
+export function buildComponents(dark: boolean, derived: Record<string, string>, preset: UiPreset = petrolGraphite): ThemeConfig['components'] {
+  const darkPalette = dark ? deriveDarkPalette(preset) : [];
+  return {
+    Menu: dark
+      ? {darkItemSelectedColor: darkPalette[8], darkItemSelectedBg: darkPalette[0]}
+      : {itemSelectedColor: derived.colorPrimaryActive, itemSelectedBg: derived.colorPrimaryBg},
+    Layout: {
+      siderBg: graphiteNeutral[dark ? 'dark' : 'light'].colorBgContainer,
+      headerBg: graphiteNeutral[dark ? 'dark' : 'light'].colorBgContainer,
+      bodyBg: graphiteNeutral[dark ? 'dark' : 'light'].colorBgLayout,
+    },
+  };
+}
+
+/** 完整主题配置（ThemeProvider 消费；cssVar 桥接 CSS 变量，§13.5）。 */
+export function buildThemeConfig(dark: boolean, preset: UiPreset = petrolGraphite): ThemeConfig {
+  const seed = dark ? buildDarkTokens(preset) : buildLightTokens(preset);
+  const derived = theme.getDesignToken({
+    token: seed,
+    algorithm: dark ? [theme.darkAlgorithm] : [theme.defaultAlgorithm],
+  }) as unknown as Record<string, string>;
+  return {
+    token: seed,
+    algorithm: dark ? [theme.darkAlgorithm] : [theme.defaultAlgorithm],
+    components: buildComponents(dark, derived),
+    cssVar: {key: 'uwork-console'}, // cssVar 桥接（§13.5；v6 形态为对象）
+  };
+}
+
+/** 数据可视化色板（§3.8；色相+明度+图案+标签共同区分，不含紫）。 */
+export const chartPalette = [
+  '#0E7490',
+  '#2563EB',
+  '#047857',
+  '#B45309',
+  '#DB2777',
+  '#06B6D4',
+  '#65A30D',
+  '#475569',
+] as const;

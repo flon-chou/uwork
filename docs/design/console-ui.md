@@ -106,6 +106,8 @@ uwork-console/src/
 | 9 TextActive | `#000000` | `#1C0800` | `#420109` |
 
 > 语义浅背景（Alert/Tag）用各色 `*Bg`（序0）+ 正常文本色 + 图标表达状态（§13.5：状态靠图标+tint，不靠低对比彩色正文）。
+>
+> **T17 实测口径修正（2026-11-21，落地为准）**：AntD map 算法对 `colorPrimaryText` 族的实派生为 Text=`colorPrimary`(#0E7490)、TextHover=`colorPrimaryHover`(#28869C)、TextActive=`colorPrimaryActive`(#055069)，与上表序 7–9 行（#003042/#00131C/#000000）不一致；§3.7 所引「主色文字/白底 5.36」配对与实派生一致（即 `colorPrimaryText`=#0E7490）。上表序 7–9 保留为 `generate()` 色板参考值，非 AntD token 实派生；对比度断言以 `theme.getDesignToken` 实派生为准（contrast.test 已锁定）。
 
 ### 3.4 中性石墨 token（graphite 预设，显式 map token）
 
@@ -169,7 +171,7 @@ uwork-console/src/
 
 **关键裁定**：AntD 默认 Menu 选中文字用 `colorPrimary`(#0E7490) 配 `colorPrimaryBg`(#BACECF) 仅 **3.27:1（不达 AA）**。故 **Menu 组件 token `itemSelectedColor` override 为 `colorPrimaryActive`(#055069)**，得 5.44:1 且保留青调身份。同类「主色文字配主色淡染面」的组件（Tabs/Segmented 等）一律用 `colorPrimaryActive`/`colorPrimaryText` 而非 `colorPrimary` 作文字色，落地逐处验对比。
 
-**暗色分档（已量测）**：AntD Menu 有独立暗色 token。暗色选中面 `colorPrimaryBg`≈`#09131B`，若沿用 `colorPrimaryActive`（暗≈`#257A8E`）仅 **3.80:1 ✗**；故 **暗色 `darkItemSelectedColor` override 为 `colorPrimaryText`（暗≈`#66A7B0`）**，得 **6.89:1 ✓**。即 Menu 选中文字：浅=`colorPrimaryActive`、深=`colorPrimaryText`。
+**暗色分档（已量测）**：AntD Menu 有独立暗色 token。**T17 实测（2026-11-21）**：`darkAlgorithm` 实派生的 `colorPrimaryText`(#0F667D) 配 `colorPrimaryBg`(#123139) 仅 **2.11:1 ✗**（比下述按暗色板推算的 3.80 更差，红验结论不变），且 `colorPrimaryBg` 实派生≠暗色板 `generate(dark)[0]`——故暗色 Menu 选中对**直接取官方暗色板**：`darkItemSelectedBg=generate(seed,{theme:'dark'})[0]`（#11181B）、`darkItemSelectedColor=[8]`（#66A7B0），得 **≈6.89:1 ✓**（tokens.ts `deriveDarkPalette` 派生，非抄常量）。即 Menu 选中文字/面：浅=`colorPrimaryActive`/`colorPrimaryBg`（getDesignToken 派生）、深=官方暗色板 Text[8]/Bg[0]。
 
 **终态弱化文字**：用 `colorTextTertiary`（浅 4.97 ✓ / 暗 4.71 ✓），**不用 `colorTextQuaternary`**（浅配填充 2.34 ✗ / 暗 2.78 ✗）；弱化靠减号图标 + 低饱和，不靠跌破 AA 的浅文字。
 

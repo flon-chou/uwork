@@ -1,21 +1,22 @@
+// 入口：ThemeProvider（ConfigProvider theme+cssVar + antd App）单源承载主题与反馈上下文；
+// 静态 message/Modal.confirm/notification 全站禁用（console-ui.md §10）。
+
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {ConfigProvider} from 'antd';
-import zhCN from 'antd/locale/zh_CN';
 import {createRoot} from 'react-dom/client';
 import {BrowserRouter} from 'react-router';
 import App from './App';
+import ThemeProvider from './theme/ThemeProvider';
 
-// AntD 默认 token，不建第二套主题（架构 §13.5 反面约束）
 const queryClient = new QueryClient({
   defaultOptions: {queries: {retry: 1, refetchOnWindowFocus: false}},
 });
 
 createRoot(document.getElementById('root')!).render(
-  <ConfigProvider locale={zhCN}>
-    <QueryClientProvider client={queryClient}>
+  <QueryClientProvider client={queryClient}>
+    <ThemeProvider>
       <BrowserRouter>
         <App />
       </BrowserRouter>
-    </QueryClientProvider>
-  </ConfigProvider>,
+    </ThemeProvider>
+  </QueryClientProvider>,
 );

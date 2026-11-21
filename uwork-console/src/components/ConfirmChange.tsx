@@ -1,7 +1,8 @@
 // 变更二次确认弹层（US-PLT-01；P-3 console 半边）：展示变更 diff 与影响面，全部变更类页面共用。
 
-import {Alert, Modal, Table} from 'antd';
+import {Alert, App, Modal, Table} from 'antd';
 import {useState} from 'react';
+import {ApiRequestError} from '../api/http';
 
 export interface DiffRow {
   field: string;
@@ -30,12 +31,22 @@ export default function ConfirmChange({
   onConfirm,
   onCancel,
 }: ConfirmChangeProps) {
+  const {message} = App.useApp();
   const [confirming, setConfirming] = useState(false);
 
   const doConfirm = async () => {
     setConfirming(true);
     try {
       await onConfirm();
+    } catch (e) {
+      // UI-9：mutation 失败不静默——RFC 9457 detail/code 经 hook 版反馈呈现
+      if (e instanceof ApiRequestError) {
+        const detail = e.problem.detail || e.problem.title || `HTTP ${e.problem.status}`;
+        message.error(`执行失败：${detail}${e.problem.code ? `（${e.problem.code}）` : ''}`);
+      } else {
+        message.error('执行失败，请重试');
+      }
+      throw e;
     } finally {
       setConfirming(false);
     }

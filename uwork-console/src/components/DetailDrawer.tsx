@@ -1,0 +1,34 @@
+// DetailDrawer（console-ui.md §5.6/§6）：详情/版本/diff 右侧抽屉——保留列表上下文，弃页内追加 Card。
+// 宽度 480–720；浮层表面 colorBgElevated + boxShadowSecondary（AntD 既有浮层 token 承载）。
+
+import {Drawer} from 'antd';
+import type {ReactNode} from 'react';
+
+export default function DetailDrawer({
+  open,
+  title,
+  width = 720,
+  onClose,
+  footer,
+  children,
+}: {
+  open: boolean;
+  title: ReactNode;
+  /** 浮层选型规范 480–720（§5.6） */
+  width?: 480 | 560 | 640 | 720;
+  onClose: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Drawer
+      open={open}
+      title={title}
+      width={width}
+      onClose={onClose}
+      footer={footer}
+      destroyOnHidden>
+      {children}
+    </Drawer>
+  );
+}

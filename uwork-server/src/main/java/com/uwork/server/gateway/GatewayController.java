@@ -24,7 +24,8 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 /**
  * 网关出口（§6.9 登记）：OpenAI 编解码 POST /api/v1/model-gateway/v1/chat/completions
  * ＋Anthropic 编解码 POST /api/v1/model-gateway/anthropic/v1/messages（2026-11-22 用户裁定
- * 网关兼容 Anthropic 协议；官方 Anthropic 协议类直指后者，x-api-key 携带网关令牌）。
+ * 网关兼容 Anthropic 协议；官方 Anthropic 协议类直指后者，鉴权双头 x-api-key 优先/回落
+ * Authorization Bearer——钉版 anthropic SDK 的 api_key 实发 Bearer）。
  * 链路：令牌鉴权→四关联→严格模型（ChannelRouter 候选序）→守卫→admitted 先落库→
  * param_mapping→上游发送→错误分类重试/按权重切换（PoC-5：切换前守卫复检、失败尝试不计费、
  * 每次实际尝试独立 retry_seq、穷尽显式错误）→SSE 逐帧中继（StreamingResponseBody）。

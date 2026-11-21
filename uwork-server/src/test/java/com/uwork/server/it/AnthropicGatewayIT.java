@@ -200,6 +200,70 @@ class AnthropicGatewayIT extends ItBase {
                 .contains("GATEWAY_TOKEN_INVALID");
     }
 
+    /** 非流式：完整 Anthropic message JSON（stream 缺省）——顶层 usage 吸收归一并结算。 */
+    @Test
+    void anthropic非流式完整响应吸收顶层usage结算() throws Exception {
+        upstream.setJsonBody("{\"id\":\"msg_2\",\"type\":\"message\",\"role\":\"assistant\","
+                + "\"content\":[{\"type\":\"text\",\"text\":\"好\"}],\"model\":\"model-a-upstream\","
+                + "\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":30,\"output_tokens\":18,"
+                + "\"cache_read_input_tokens\":5,\"cache_creation_input_tokens\":3}}");
+        GatewayProvision.seedLot(jdbc, "lot0000ant04", "account", accountId, "50", false);
+        GatewayProvision.precheck(mvc, accessToken, "reply-ant-5", "spc000000010");
+        MvcResult result = mvc.perform(post(URL)
+                        .header("x-api-key", gatewayToken)
+                        .header("X-UWork-Reply-Id", "reply-ant-5")
+                        .header("X-UWork-Request-Id", "req-ant-5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                                + "\"content\":\"hi\"}],\"max_tokens\":100}"))
+                .andReturn();
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        if (result.getRequest().isAsyncStarted()) {
+            mvc.perform(asyncDispatch(result)).andExpect(status().isOk());
+        }
+        var row = jdbc.queryForMap(
+                "SELECT status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,"
+                        + " usage_precision FROM business_gateway_call_record WHERE request_id = 'req-ant-5'");
+        assertThat(row.get("status")).isEqualTo("ended");
+        assertThat(((Number) row.get("input_tokens")).longValue()).isEqualTo(30L);
+        assertThat(((Number) row.get("output_tokens")).longValue()).isEqualTo(18L);
+        assertThat(((Number) row.get("cache_read_tokens")).longValue()).isEqualTo(5L);
+        assertThat(((Number) row.get("cache_write_tokens")).longValue()).isEqualTo(3L);
+        assertThat(row.get("usage_precision")).isEqualTo("measured");
+    }
+
+    /** 畸形流（缺 message_start，仅 message_delta 持 output）：input 事实缺失＝整行 unknown，
+     * 不把缺 input 记 0 冒充实测（§5.5.2-3「usage 缺失＝unknown 不当 0」）。 */
+    @Test
+    void anthropic畸形流缺input事实按unknown记账不当零() throws Exception {
+        upstream.setSseScript(List.of(
+                "event: message_delta\n"
+                        + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},"
+                        + "\"usage\":{\"output_tokens\":15}}\n\n",
+                "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"));
+        GatewayProvision.seedLot(jdbc, "lot0000ant05", "account", accountId, "50", false);
+        GatewayProvision.precheck(mvc, accessToken, "reply-ant-6", "spc000000010");
+        MvcResult result = mvc.perform(post(URL)
+                        .header("x-api-key", gatewayToken)
+                        .header("X-UWork-Reply-Id", "reply-ant-6")
+                        .header("X-UWork-Request-Id", "req-ant-6")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                                + "\"content\":\"hi\"}],\"max_tokens\":100,\"stream\":true}"))
+                .andReturn();
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        if (result.getRequest().isAsyncStarted()) {
+            mvc.perform(asyncDispatch(result)).andExpect(status().isOk());
+        }
+        var row = jdbc.queryForMap(
+                "SELECT status, input_tokens, output_tokens, usage_precision"
+                        + " FROM business_gateway_call_record WHERE request_id = 'req-ant-6'");
+        assertThat(row.get("status")).isEqualTo("ended");
+        assertThat(row.get("usage_precision")).isEqualTo("unknown");
+        assertThat(row.get("input_tokens")).isNull(); // 缺事实＝NULL，不落 0
+        assertThat(row.get("output_tokens")).isNull();
+    }
+
     /** 协议路由边界：Anthropic 入口命中缺省 openai 协议渠道＝显式拒绝，不静默错协议转发。 */
     @Test
     void anthropic入口命中openai渠道显式拒绝() throws Exception {

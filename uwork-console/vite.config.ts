@@ -15,7 +15,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    testTimeout: 15000, // antd 组件树渲染较重，负载下 5s 默认超时易误伤
+    testTimeout: 30000, // antd 组件树渲染较重；并发/负载跑测下 15s 曾误伤（audit P2-1），留足裕度
     // jsdom 29 默认 about:blank 为 opaque origin、localStorage 为空桩——显式给源
     environmentOptions: {jsdom: {url: 'http://localhost/'}},
     include: ['src/**/*.{test,spec}.{ts,tsx}'],

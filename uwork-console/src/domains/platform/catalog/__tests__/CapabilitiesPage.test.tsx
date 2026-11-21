@@ -152,6 +152,14 @@ describe('VersionActions 发布二次确认', () => {
     render(<VersionActions capability={CAPABILITY} version={published} onChanged={onChange} />);
     await userEvent.click(screen.getByText('退役'));
     expect(screen.getByText('不删除制品文件与版本记录（审计需要）')).toBeInTheDocument();
+    // 确认执行后 409 经 ConfirmChange 呈现 RFC 9457 detail＋code（UI-9 不静默）；
+    // 失败不触发 onChanged、弹层保持可重试（audit P2-3：原用例未走到请求与错误反馈）
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    expect(await screen.findByText(/执行失败：同版本已发布（HAZARD-05 版本不可变）/)).toBeInTheDocument();
+    expect(screen.getByText(/CAPABILITY_VERSION_EXISTS/)).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+    // 失败后弹层保持（父级 confirming 未清，可重试）——版本取夹具 versions[1]（1.2.0）
+    expect(screen.getByText('二次确认：退役版本 1.2.0')).toBeInTheDocument();
   });
 });
 

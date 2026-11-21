@@ -19,6 +19,8 @@ _PROXY_HEADERS_EXCLUDED = frozenset(
 
 ACCOUNT_READY_PATHS = frozenset({"/v1/auth/register/email", "/v1/auth/login/email"})
 
+_PROXY_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+
 
 def build_proxy_router(
     server_url: str,
@@ -28,15 +30,6 @@ def build_proxy_router(
     client = httpx.AsyncClient(base_url=server_url, trust_env=False, transport=transport)
     router = APIRouter()
 
-    @router.api_route(
-        "/v1/auth/{path:path}",
-        methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    )
-    @router.api_route(
-        "/v1/public/{path:path}",
-        methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    )
-    @router.api_route("/v1/devices", methods=["POST"])
     async def proxy(request: Request, path: str = "") -> Response:
         upstream_path = "/api/v1" + request.url.path[len("/v1"):]
         body = await request.body()
@@ -74,6 +67,23 @@ def build_proxy_router(
             status_code=upstream.status_code,
             media_type=content_type,
         )
+
+    # 显式唯一 operation_id：同一 handler 叠多个多方法 api_route 会让 FastAPI 生成重复
+    # OpenAPI 操作 ID（pytest 全程 UserWarning）；按（前缀×方法）逐一登记消除，行为不变。
+    for prefix, label in (
+        ("/v1/auth/{path:path}", "v1_auth"),
+        ("/v1/public/{path:path}", "v1_public"),
+    ):
+        for method in _PROXY_METHODS:
+            router.add_api_route(
+                prefix,
+                proxy,
+                methods=[method],
+                operation_id=f"proxy_{label}_{method.lower()}",
+            )
+    router.add_api_route(
+        "/v1/devices", proxy, methods=["POST"], operation_id="proxy_v1_devices_post"
+    )
 
     return router
 

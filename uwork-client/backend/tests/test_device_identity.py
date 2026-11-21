@@ -213,11 +213,12 @@ def test_bootstrap_runtime_blocks_official_surface(data_root):
                 # 官方业务执行面：合法票据也拒绝（不开放，§3.2）；/health 探针可用
                 assert (await c.get("/health", headers=ticket)).status_code == 200
                 assert (await c.get("/agent/", headers=ticket)).status_code == 401
-                # 认证引导面免票据可用（502=上游不可达透传，非 401 拦截）
+                # 认证引导面免票据可用（502=上游不可达的确定性透传，非 401 拦截；
+                # audit 观察-3：定值断言替代 != 401 宽松形态）
                 blocked = await c.post(
                     "/v1/auth/login/email", json={"email": "a@b.c", "password": "x"}
                 )
-                assert blocked.status_code != 401
+                assert blocked.status_code == 502
                 # 设备通道票据可用（负例 404=未登记，非 401）
                 probe = await c.get(
                     "/v1/device/identity",

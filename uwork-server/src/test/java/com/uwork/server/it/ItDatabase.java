@@ -16,15 +16,35 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
  * GUARDRAIL-10，ADR-022 直调真库）。不再 DROP DATABASE：库目录删除与 InnoDB 异步回收存在
  * 孤儿目录竞态（errno 3678，verify §7 登记风险、2026-11-21 审计 P1-1 实测复发）；表级 DROP
  * 语义等同空库重建且不触发库目录删除路径。短退避重试覆盖全序列（含瞬时链路中断）。
+ *
+ * 并行泳道库名隔离（阶段 4 S2 纪律，2026-11-22 T02 增量）：库名默认 uwork_cloud_it 不变；
+ * 注入 SPRING_DATASOURCE_URL（或系统属性 spring.datasource.url）时从 JDBC URL 解析库名，
+ * 与测试数据源保持同一库名——注入方式本地使用、不提交。
  */
 final class ItDatabase {
 
     private static final String ROOT_URL = "jdbc:mysql://127.0.0.1:3306/?connectionTimeZone=UTC";
-    private static final String DB = "uwork_cloud_it";
+    private static final String DB = resolveDbName();
     private static final String DB_URL =
             "jdbc:mysql://127.0.0.1:3306/" + DB + "?connectionTimeZone=UTC";
 
     private ItDatabase() {}
+
+    private static String resolveDbName() {
+        String url = System.getenv("SPRING_DATASOURCE_URL");
+        if (url == null || url.isBlank()) {
+            url = System.getProperty("spring.datasource.url");
+        }
+        if (url != null && !url.isBlank()) {
+            var matcher =
+                    java.util.regex.Pattern.compile("jdbc:mysql://[^/]+/([A-Za-z0-9_]+)")
+                            .matcher(url);
+            if (matcher.find()) {
+                return matcher.group(1);
+            }
+        }
+        return "uwork_cloud_it";
+    }
 
     /** 清空账本流水（只追加触发器拦 DELETE：先摘后建，原样重建 cloud_schema.sql §2.7.1）。 */
     static void clearLedgerEntries(org.springframework.jdbc.core.JdbcTemplate jdbc) {

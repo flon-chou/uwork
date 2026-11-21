@@ -79,6 +79,18 @@ public class RoundService {
                 "SELECT organization_id FROM business_organization_space WHERE id = ? AND status = 'active'",
                 spaceId);
         String organizationId = (String) space.get("organization_id");
+        // §7.11 方案 A（计划 T02 红验先行落点）：主体解析步骤即读组织状态——单行读取、零写放大、
+        // 恢复自动放行；非 active 拒绝新预检/新调用登记（复用主体暂停语义码 §5.6）
+        String organizationStatus = jdbc.queryForObject(
+                "SELECT status FROM business_organization WHERE id = ?",
+                String.class,
+                organizationId);
+        if (!"active".equals(organizationStatus)) {
+            throw new ApiException(
+                    ApiError.BILLING_SUBJECT_SUSPENDED,
+                    HttpStatus.FORBIDDEN,
+                    "组织当前状态 " + organizationStatus + "，组织空间新预检拒绝（§7.11 方案 A）");
+        }
         Map<String, Object> membership = jdbc.queryForMap(
                 "SELECT membership_version FROM business_membership WHERE organization_id = ?"
                         + " AND account_id = ? AND status = 'active'",

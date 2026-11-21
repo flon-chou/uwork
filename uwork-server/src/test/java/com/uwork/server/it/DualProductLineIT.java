@@ -120,6 +120,14 @@ class DualProductLineIT extends ItBase {
             "GET /api/v1/admin/org-migrations/{org_id}",
             "POST /api/v1/admin/org-migrations/{org_id}/resend-pending",
             "POST /api/v1/admin/org-migrations/{org_id}/complete",
+            // 组织域信息面与运营端点（§7.8/§7.4.6/§7.11 Q-1 登记，2026-11-22 阶段 4 T02 落码）
+            "GET /api/v1/me/organization",
+            "GET /api/v1/organizations/{id}",
+            "PATCH /api/v1/organizations/{id}",
+            "POST /api/v1/admin/organizations",
+            "POST /api/v1/admin/organizations/{orgId}/subscriptions/grant",
+            "POST /api/v1/admin/organizations/{orgId}/suspend",
+            "POST /api/v1/admin/organizations/{orgId}/restore",
             // 审计（§2.6.1）
             "GET /api/v1/admin/audit-events",
             "POST /api/v1/audit/events",

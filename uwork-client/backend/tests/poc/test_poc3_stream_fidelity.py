@@ -1,7 +1,7 @@
 """PoC-3 流式保真（§6.7）：长回复＋工具调用＋思考块混合流无丢失错序。
 
-方法：真实上游流式响应经网关中继后，官方事件序完整（首事件到达、增量有序、
-思考块先于其正文、结束事件在最后）。密钥缺失的家 skip（未执行·待密钥）。"""
+方法：真实上游流式响应经网关中继后，官方响应块序完整（首块到达、增量有序、
+思考块不晚于正文结束）。密钥缺失的家 skip（未执行·待密钥）。"""
 
 from __future__ import annotations
 
@@ -26,36 +26,39 @@ def test_poc3_混合流无丢失错序(provider: str, session) -> None:
     )
     reply_id = session.unique_reply(f"reply-poc3-{provider}")
     session.precheck(reply_id, model_id)
+    try:
+        request_id = session.unique_request(f"req-poc3-{provider}")
+        # 混合流希望含思考块：百炼开思考（官方 Parameters 字段，§9.9）；MiniMax 经网关
+        # 无思考开关表达（§6.9 偏差，计划 T15 登记），仅验流序
+        thinking = {"thinking_enable": True} if provider == "dashscope" else None
+        model = official_model(
+            provider, model_id, session.gateway_token,
+            reply_id, request_id, thinking=thinking, stream=True,
+        )
+        chunks = asyncio.run(_collect(model))
+        assert chunks, "未收到事件"
 
-    request_id = session.unique_request(f"req-poc3-{provider}")
-    model = official_model(
-        provider, model_id, session.gateway_token,
-        reply_id, request_id, thinking={"enable_thinking": True}, stream=True,
-    )
-    events = asyncio.run(_collect(model))
-    assert events, "未收到事件"
-
-    # 分块顺序：事件序完整、无空流；思考块（若有）出现在正文完成之前
-    thinking_done = None
-    content_done = None
-    for index, event in enumerate(events):
-        etype = getattr(event, "type", "")
-        if etype.startswith("ThinkingBlock") and "End" in etype and thinking_done is None:
-            thinking_done = index
-        if etype.startswith("TextBlock") and "End" in etype and content_done is None:
-            content_done = index
-    if thinking_done is not None and content_done is not None:
-        assert thinking_done < content_done, "思考块结束事件晚于正文（错序）"
-    tail = getattr(events[-1], "type", "")
-    assert tail.startswith(
-        ("Reply", "Finish", "TextBlock", "ThinkingBlock")
-    )
+        # 分块顺序：增量有序、无空流；思考块（若有）不晚于正文结束
+        last_thinking = None
+        last_text = None
+        for index, chunk in enumerate(chunks):
+            for block in getattr(chunk, "content", None) or []:
+                btype = getattr(block, "type", "") or type(block).__name__
+                if btype == "thinking" or "Thinking" in type(block).__name__:
+                    last_thinking = index
+                elif btype == "text" and getattr(block, "text", None):
+                    last_text = index
+        if last_thinking is not None and last_text is not None:
+            assert last_thinking <= last_text, "思考块结束晚于正文（错序）"
+    finally:
+        session.close_round_safe(reply_id)
 
 
 async def _collect(model) -> list:
     out = []
-    async for event in model(messages=[user_msg(PROMPT)]):
-        out.append(event)
+    response = await model(messages=[user_msg(PROMPT)])
+    async for chunk in response:
+        out.append(chunk)
     return out
 
 
@@ -71,11 +74,12 @@ def _base_url(provider: str) -> str:
 
 
 def _upstream(provider: str) -> str:
+    # 2026-11-21 实测换现役模型（旧名已下线/无访问，见计划 T15 留痕）
     return {
-        "dashscope": "qwen3-turbo",
+        "dashscope": "qwen-flash",
         "deepseek": "deepseek-chat",
         "zhipu": "glm-4-flash",
         "moonshot": "moonshot-v1-8k",
-        "minimax": "MiniMax-Text-01",
+        "minimax": "MiniMax-M2.5",
         "openai": "gpt-4o-mini",
     }[provider]

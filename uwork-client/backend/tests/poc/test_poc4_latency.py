@@ -29,58 +29,61 @@ def test_poc4_延迟实测(provider: str, session) -> None:
     session.seed_channel(f"poc4-{provider}", base_url, key, model_id, upstream_model)
     reply_id = session.unique_reply(f"reply-poc4-{provider}")
     session.precheck(reply_id, model_id)
+    try:
+        from conftest import official_model
 
-    from conftest import official_model
-
-    direct = OpenAIChatModel(
-        credential=OpenAICredential(api_key=key, base_url=base_url),
-        model=upstream_model,
-        parameters=OpenAIChatModel.Parameters(),
-        stream=True,
-    )
-    message = [user_msg("回答一个字：好")]
-    direct_times = _measure(direct, message, SAMPLES)
-    gateway_times = [
-        _measure_once(
-            official_model(
-                provider, model_id, session.gateway_token,
-                reply_id, session.unique_request(f"req-poc4-{provider}-{i}"), stream=True,
-            ),
-            message,
+        direct = OpenAIChatModel(
+            credential=OpenAICredential(api_key=key, base_url=base_url),
+            model=upstream_model,
+            parameters=OpenAIChatModel.Parameters(),
+            stream=True,
         )
-        for i in range(SAMPLES)
-    ]
+        message = [user_msg("回答一个字：好")]
+        # 全部采样在单事件循环内完成：OpenAI SDK 的 AsyncClient 绑定首个使用的循环，
+        # 跨 asyncio.run 复用会报 'Event loop is closed'；网关侧逐样本新实例保 request_id 唯一
+        direct_times, gateway_times = asyncio.run(
+            _measure_all(provider, model_id, session.gateway_token, session.account_id, reply_id,
+                         direct, message, SAMPLES, official_model)
+        )
 
-    def pct(values: list[float], p: int) -> float:
-        ordered = sorted(values)
-        return ordered[min(len(ordered) - 1, (len(ordered) * p) // 100)]
+        def pct(values: list[float], p: int) -> float:
+            ordered = sorted(values)
+            return ordered[min(len(ordered) - 1, (len(ordered) * p) // 100)]
 
-    summary = {
-        "provider": provider,
-        "samples": SAMPLES,
-        "direct_p50_ms": round(pct(direct_times, 50), 1),
-        "direct_p99_ms": round(pct(direct_times, 99), 1),
-        "gateway_p50_ms": round(pct(gateway_times, 50), 1),
-        "gateway_p99_ms": round(pct(gateway_times, 99), 1),
-        "delta_p50_ms": round(pct(gateway_times, 50) - pct(direct_times, 50), 1),
-        "delta_p99_ms": round(pct(gateway_times, 99) - pct(direct_times, 99), 1),
-    }
-    print(json.dumps(summary, ensure_ascii=False))
-    assert summary["gateway_p50_ms"] > 0
-
-
-def _measure(model, message, n: int) -> list[float]:
-    return [_measure_once(model, message) for _ in range(n)]
+        summary = {
+            "provider": provider,
+            "samples": SAMPLES,
+            "direct_p50_ms": round(pct(direct_times, 50), 1),
+            "direct_p99_ms": round(pct(direct_times, 99), 1),
+            "gateway_p50_ms": round(pct(gateway_times, 50), 1),
+            "gateway_p99_ms": round(pct(gateway_times, 99), 1),
+            "delta_p50_ms": round(pct(gateway_times, 50) - pct(direct_times, 50), 1),
+            "delta_p99_ms": round(pct(gateway_times, 99) - pct(direct_times, 99), 1),
+        }
+        print(json.dumps(summary, ensure_ascii=False))
+        assert summary["gateway_p50_ms"] > 0
+    finally:
+        session.close_round_safe(reply_id)
 
 
-def _measure_once(model, message) -> float:
+async def _measure_all(provider, model_id, gateway_token, account_id, reply_id,
+                       direct, message, n, official_model) -> tuple[list[float], list[float]]:
+    direct_times = [await _consume_once(direct, message) for _ in range(n)]
+    gateway_times = []
+    for i in range(n):
+        model = official_model(
+            provider, model_id, gateway_token,
+            reply_id, f"req-poc4-{provider}-{account_id}-{i}", stream=True,
+        )
+        gateway_times.append(await _consume_once(model, message))
+    return direct_times, gateway_times
+
+
+async def _consume_once(model, message) -> float:
     start = time.perf_counter()
-
-    async def run() -> None:
-        async for _event in model(messages=message):
-            pass
-
-    asyncio.run(run())
+    response = await model(messages=message)
+    async for _chunk in response:
+        pass
     return (time.perf_counter() - start) * 1000
 
 
@@ -96,11 +99,12 @@ def _base_url(provider: str) -> str:
 
 
 def _upstream(provider: str) -> str:
+    # 2026-11-21 实测换现役模型（旧名已下线/无访问，见计划 T15 留痕）
     return {
-        "dashscope": "qwen3-turbo",
+        "dashscope": "qwen-flash",
         "deepseek": "deepseek-chat",
         "zhipu": "glm-4-flash",
         "moonshot": "moonshot-v1-8k",
-        "minimax": "MiniMax-Text-01",
+        "minimax": "MiniMax-M2.5",
         "openai": "gpt-4o-mini",
     }[provider]

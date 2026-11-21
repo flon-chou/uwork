@@ -70,25 +70,27 @@ def test_poc5_仿真轮_注入5xx按权重切换且失败尝试不计费(session
     )
     reply_id = session.unique_reply("reply-poc5-sim")
     session.precheck(reply_id, model_id)
+    try:
+        request_id = session.unique_request("req-poc5-sim")
+        model = official_model(
+            "openai", model_id, session.gateway_token, reply_id, request_id, stream=False,
+        )
+        result = asyncio.run(model(messages=[user_msg("hi")]))
+        assert upstreams["broken"].hits == 1
+        assert upstreams["healthy"].hits == 1
+        # 两次实际尝试独立 retry_seq；失败尝试 is_billable=0
+        from conftest import _mysql_query
 
-    request_id = session.unique_request("req-poc5-sim")
-    model = official_model(
-        "openai", model_id, session.gateway_token, reply_id, request_id, stream=False,
-    )
-    result = asyncio.run(model(messages=[user_msg("hi")]))
-    assert upstreams["broken"].hits == 1
-    assert upstreams["healthy"].hits == 1
-    # 两次实际尝试独立 retry_seq；失败尝试 is_billable=0
-    from conftest import _mysql_query
-
-    rows = _mysql_query(
-        "SELECT retry_seq, status, is_billable FROM business_gateway_call_record"
-        f" WHERE request_id = '{request_id}' ORDER BY retry_seq"
-    ).splitlines()
-    assert len(rows) == 2
-    assert rows[0].split("\t")[1] == "failed"
-    assert rows[0].split("\t")[2] == "0"
-    assert result is not None
+        rows = _mysql_query(
+            "SELECT retry_seq, status, is_billable FROM business_gateway_call_record"
+            f" WHERE request_id = '{request_id}' ORDER BY retry_seq"
+        ).splitlines()
+        assert len(rows) == 2
+        assert rows[0].split("\t")[1] == "failed"
+        assert rows[0].split("\t")[2] == "0"
+        assert result is not None
+    finally:
+        session.close_round_safe(reply_id)
 
 
 @pytest.mark.parametrize(
@@ -110,19 +112,22 @@ def test_poc5_真实轮_仿真主渠道切换到真实上游(provider: str, sess
     reply_id = session.unique_reply(f"reply-poc5-{provider}")
     request_id = session.unique_request(f"req-poc5-{provider}")
     session.precheck(reply_id, model_id)
-
-    model = official_model(
-        provider, model_id, session.gateway_token, reply_id, request_id, stream=True,
-    )
-    events = asyncio.run(_collect(model))
-    assert events, "切换真实上游后未收到事件"
-    assert session.call_record(request_id) is not None
+    try:
+        model = official_model(
+            provider, model_id, session.gateway_token, reply_id, request_id, stream=True,
+        )
+        chunks = asyncio.run(_collect(model))
+        assert chunks, "切换真实上游后未收到事件"
+        assert session.call_record(request_id) is not None
+    finally:
+        session.close_round_safe(reply_id)
 
 
 async def _collect(model) -> list:
     out = []
-    async for event in model(messages=[user_msg("回答一个字：好")]):
-        out.append(event)
+    response = await model(messages=[user_msg("回答一个字：好")])
+    async for chunk in response:
+        out.append(chunk)
     return out
 
 
@@ -138,11 +143,12 @@ def _base_url(provider: str) -> str:
 
 
 def _upstream(provider: str) -> str:
+    # 2026-11-21 实测换现役模型（旧名已下线/无访问，见计划 T15 留痕）
     return {
-        "dashscope": "qwen3-turbo",
+        "dashscope": "qwen-flash",
         "deepseek": "deepseek-chat",
         "zhipu": "glm-4-flash",
         "moonshot": "moonshot-v1-8k",
-        "minimax": "MiniMax-Text-01",
+        "minimax": "MiniMax-M2.5",
         "openai": "gpt-4o-mini",
     }[provider]

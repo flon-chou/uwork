@@ -93,6 +93,11 @@ def provider_key(provider: str) -> str:
             f"未执行·待密钥：{PROVIDERS[provider]['key_env']}"
             f" 未注入（{PROVIDERS[provider]['label']}）"
         )
+    blocked = os.environ.get(f"UWORK_POC_{provider.upper()}_UNAVAILABLE")
+    if blocked:
+        pytest.skip(
+            f"未执行·待供应商侧条件：{PROVIDERS[provider]['label']} {blocked}"
+        )
     return value
 
 
@@ -260,6 +265,7 @@ class GatewaySession:
             "model",
             "messages",
             "stream",
+            "stream_options",
             "temperature",
             "top_p",
             "max_tokens",
@@ -326,6 +332,14 @@ class GatewaySession:
             _time.sleep(0.3)
         raise AssertionError(f"轮 {reply_id} 15s 内未终结为 closed（恢复扫描未收尾）")
 
+    def close_round_safe(self, reply_id: str) -> None:
+        """尽力关轮：用例中途失败时也回收并发名额，防未关轮级联污染后续用例；
+        轮不存在或终结超时则吞掉（不影响原失败信息）。"""
+        try:
+            self.close_round(reply_id)
+        except Exception:  # 尽力语义：吞因不复抛
+            pass
+
     def gateway_headers(self, reply_id: str, request_id: str) -> dict:
         return {
             "X-UWork-Reply-Id": reply_id,
@@ -360,16 +374,30 @@ def official_model(
     stream: bool = True,
 ):
     """构造指向本地网关的官方模型类（credential 经 agentscope.credential 公开包构造；
-    header 经 client_kwargs.default_headers 公开面传入）。"""
-    from agentscope.credential import OpenAICredential
-    from agentscope.model import OpenAIChatModel
+    header 经 client_kwargs.default_headers 公开面传入）。
 
-    parameters = OpenAIChatModel.Parameters()
+    类选择按 §6.9（网关＝OpenAI 编解码单端点）：百炼用官方 DashScopeChatModel
+    （OpenAI 兼容实现，直指网关；思考参数经官方 Parameters 写
+    enable_thinking/thinking_budget 扩展体，§9.9）；MiniMax 官方类 MiniMaxChatModel
+    为 Anthropic 协议（SDK 拼 {base_url}/v1/messages），在 §6.9 登记的网关上不可达
+    ——经网关按 OpenAI 兼容上游走 OpenAIChatModel，偏差登记见计划 T15。
+    """
+    from agentscope.model import DashScopeChatModel
+
+    cls = provider_model_class(provider)
+    if cls is DashScopeChatModel:
+        from agentscope.credential import DashScopeCredential
+
+        credential = DashScopeCredential(api_key=api_key, base_url=GATEWAY_BASE)
+    else:
+        from agentscope.credential import OpenAICredential
+
+        credential = OpenAICredential(api_key=api_key, base_url=GATEWAY_BASE)
+    parameters = cls.Parameters()
     if thinking:
         for key, value in thinking.items():
             setattr(parameters, key, value)
-    credential = OpenAICredential(api_key=api_key, base_url=GATEWAY_BASE)
-    return OpenAIChatModel(
+    return cls(
         credential=credential,
         model=model_id,
         parameters=parameters,
@@ -384,15 +412,17 @@ def official_model(
 
 
 def provider_model_class(provider: str):
-    """各家官方模型类：智谱无官方类走 OpenAI 兼容端点（§9.9）；百炼/MiniMax 用官方类。"""
+    """各家经网关的客户端官方模型类（§6.9 网关＝OpenAI 编解码）。
+
+    百炼：官方 DashScopeChatModel（OpenAI 兼容实现，直指网关，§9.9 字段族）。
+    MiniMax：官方 MiniMaxChatModel 为 Anthropic 协议（/v1/messages），在 §6.9 登记
+    的网关上不可达——经网关走 OpenAIChatModel＋OpenAI 兼容上游，偏差登记见计划 T15。
+    其余家无专用官方类（智谱）或同为 OpenAI 协议（§9.9），统一 OpenAIChatModel。
+    """
     if provider == "dashscope":
         from agentscope.model import DashScopeChatModel
 
         return DashScopeChatModel
-    if provider == "minimax":
-        from agentscope.model import MiniMaxChatModel
-
-        return MiniMaxChatModel
     from agentscope.model import OpenAIChatModel
 
     return OpenAIChatModel

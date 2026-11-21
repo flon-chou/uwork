@@ -2148,6 +2148,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/v1/model-gateway/v1/chat/completions` | 网关出口（OpenAI 编解码；内核 base_url=`<网关>/api/v1/model-gateway/v1`；四关联鉴权 §5.5.2） |
+| POST | `/api/v1/model-gateway/anthropic/v1/messages` | 网关出口（Anthropic 编解码；2026-11-22 用户裁定网关兼容 Anthropic 协议；内核 base_url=`<网关>/api/v1/model-gateway/anthropic`，官方 Anthropic 协议类（如 `MiniMaxChatModel`）直指此 base_url；鉴权双头 `x-api-key`/`Authorization: Bearer` 任一；四关联鉴权 §5.5.2 同上） |
 | POST | `/api/v1/devices` | 设备注册（登录态；名称/平台/公钥/指纹，协议见 §7.14） |
 | POST | `/api/v1/gateway-tokens` · DELETE `/api/v1/gateway-tokens/{id}` | 网关令牌签发与吊销（技术凭证，非登录态） |
 | GET | `/api/v1/models` | 模型目录消费面（覆盖层＋生效价；登录态） |
@@ -2155,6 +2156,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | GET/POST/PUT | `/api/v1/admin/model-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/model-overlays/{model_id}`（覆盖层发布走 PUT）、`/api/v1/admin/provider-prices`、`/api/v1/admin/billing-items` | 单价/分时/覆盖/供应商基准价/计费项管理后端（US-PLT-07/08） |
 
 请求头：`X-UWork-Reply-Id`（轮标识）、`X-UWork-Request-Id`（单次模型调用标识，重试不变更）。基准模型指定载体：配置键 `pricing.base_model_id`（倍率=1 的基准模型，倍率口径 §5.2.2）。
+
+协议与字段面（2026-11-22 登记）：Anthropic 出口鉴权双头兼容（Anthropic 官方 API 语义）——`x-api-key` 优先，回落 `Authorization: Bearer`（钉版 anthropic SDK 的 api_key 实发 Bearer，实测核证）；`X-UWork-Reply-Id/X-UWork-Request-Id` 两口同义。渠道 `param_mapping.protocol` 选择上游转发路径（缺省 `openai`→`{base_url}/chat/completions`；`anthropic`→`{base_url}/v1/messages`，转发附 `anthropic-version: 2023-06-01`，鉴权经 `x-api-key` 头携带渠道密钥）；入口协议与首选渠道协议须一致，不一致显式 400 拒绝。Anthropic 请求 DTO 白名单：`model/messages/system/max_tokens/stream/thinking/temperature/top_p`（严格解码，白名单外顶层字段显式拒绝，§6.5.3-③ 语义不变）。用量映射：Anthropic `input_tokens/output_tokens`→计量域 `prompt_tokens/completion_tokens`，`cache_read_input_tokens/cache_creation_input_tokens`→计量域缓存读/写对应字段（流式 `message_start` 持 input、`message_delta` 持 output，网关帧边界归并；缓存字段随帧吸收）。
 
 错误码（网关域，本节登记）：`GATEWAY_TOKEN_INVALID`（令牌无效/吊销/过期）、`GATEWAY_MODEL_NOT_FOUND`（模型不在平台目录）、`GATEWAY_CHANNEL_UNAVAILABLE`（无可用渠道/切换穷尽）、`GATEWAY_PARAM_REJECTED`（白名单外字段显式拒绝，§6.5.3-③）、`GATEWAY_UPSTREAM_ERROR`（上游错误透传，附 http_status）。
 
@@ -2821,7 +2824,7 @@ buffer  = min(0.20, trigger - 0.05)
 | Kimi 旗舰（恒开） | 不可选 | low | high | high | max | 零改写透传；切档可能破坏前缀缓存（厂商语义，帮助文档注明） |
 | DeepSeek | 关 | high | high | high | max | 按模型后缀显式设置（映射表驱动；原生仅 high/max，低档由官方映射到 high） |
 | 智谱 GLM（兼容端点） | 关 | low | high | high | max | 透传；无官方模型类，参数不保证，界面标「兼容端点」 |
-| MiniMax `thinking_enable`（布尔，无档位强度） | `thinking_enable=false`（type='disabled'，能否关取决于模型） | 自适应开 | 自适应开 | 自适应开 | 自适应开 | 开关原样透传（True→`thinking.type='adaptive'`；官方类 `MiniMaxChatModel`，2026-11-19 核证）；布尔语义无档位差异，界面注明 |
+| MiniMax `thinking_enable`（布尔，无档位强度） | `thinking_enable=false`（type='disabled'，能否关取决于模型） | 自适应开 | 自适应开 | 自适应开 | 自适应开 | 开关原样透传（True→`thinking.type='adaptive'`；官方类 `MiniMaxChatModel`，2026-11-19 核证）；布尔语义无档位差异，界面注明。网关路径（2026-11-22 用户裁定网关兼容 Anthropic 协议，§6.9）：官方类直指网关 Anthropic 出口（鉴权双头，钉版 SDK 实发 Authorization Bearer——实测核证），`thinking.type` 经 Anthropic DTO 白名单原样透传 |
 | ReMe 记忆链（注入实例，非用户档位） | 恒 `False` | 不适用 | 不适用 | 不适用 | 不适用 | 记忆内部调用不跟随用户五档：构造记忆专用网关模型实例并经公开字段 `ReMeMiddleware.Parameters.chat_model` 注入，实例显式钉 `thinking_enable=False`；官方内部 config 的默认参数在注入路径不被消费（EVIDENCE-15），故档位只由注入实例决定 |
 
 > 未配置语义（2.0.12）：`thinking_enable` 为 `bool | None`，未配置即不下发、交回厂商默认。因此本表每一档都必须是**显式值**，PoC-1 判据集需覆盖「未配置」用例——断言未配置时请求体不含该字段，且产品路径不会出现空值落到厂商默认。

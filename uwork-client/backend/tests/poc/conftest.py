@@ -29,6 +29,9 @@ from cloud_stack import (
 REPO = Path(__file__).resolve().parents[4]  # tests/poc/ → 仓库根
 SERVER_PORT = 18090
 GATEWAY_BASE = f"http://127.0.0.1:{SERVER_PORT}/api/v1/model-gateway/v1"
+# Anthropic 出口（§6.9 2026-11-22）：官方 Anthropic 协议类（如 MiniMaxChatModel）直指此基址
+# （SDK 自动拼 /v1/messages；网关令牌经鉴权双头——钉版 SDK 实发 Authorization Bearer）
+ANTHROPIC_GATEWAY_BASE = f"http://127.0.0.1:{SERVER_PORT}/api/v1/model-gateway/anthropic"
 SERVER_BASE = f"http://127.0.0.1:{SERVER_PORT}"
 
 
@@ -260,6 +263,7 @@ class GatewaySession:
         upstream_model_id: str,
         priority: int = 10,
         passthrough: list[str] | None = None,
+        protocol: str | None = None,
     ) -> str:
         fields = passthrough or [
             "model",
@@ -276,6 +280,9 @@ class GatewaySession:
             "thinking",
         ]
         mapping = {"passthrough_fields": fields}
+        if protocol:
+            # §6.9：param_mapping.protocol 选择上游转发路径（anthropic→{base_url}/v1/messages）
+            mapping["protocol"] = protocol
         created = self.http.post(
             "/api/v1/admin/channels",
             headers={"Authorization": f"Bearer {operator_bearer(self.server_log)}"},

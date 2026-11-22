@@ -32,6 +32,7 @@ from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router
 from uwork_kernel.identity import ticket_middleware_entry
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
+from uwork_kernel.spaces import SpaceWorkspaceManager, build_spaces_router
 
 BOOTSTRAP_DIR = "bootstrap"
 
@@ -68,6 +69,11 @@ def build_app(
         build_proxy_router(server_url, transport=proxy_transport, on_account_ready=on_ready)
     )
     app.include_router(build_device_router())
+    if account_id is not None:
+        # —— 泳道 a 产品路由挂接段（T-a01；§8.13 登记；跨泳道共享文件：只追加）——
+        app.include_router(
+            build_spaces_router(SpaceWorkspaceManager(account_dir))
+        )
     return app
 
 

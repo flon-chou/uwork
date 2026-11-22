@@ -36,6 +36,7 @@ from uwork_kernel.model_preference import (
     PreferenceStore,
     build_preference_middleware_factory,
 )
+from uwork_kernel.model_switch import build_model_switch_router
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.spaces import SpaceWorkspaceManager, build_spaces_router
 
@@ -83,8 +84,9 @@ def build_app(
         build_proxy_router(server_url, transport=proxy_transport, on_account_ready=on_ready)
     )
     app.include_router(build_device_router())
-    # —— 泳道 c 产品路由挂接段（T-c03；§8.13 登记；跨泳道共享文件：只追加）——
+    # —— 泳道 c 产品路由挂接段（T-c03/T-c04；§8.13 登记；跨泳道共享文件：只追加）——
     app.include_router(build_models_router(server_url))
+    app.include_router(build_model_switch_router())
     if account_id is not None:
         # —— 泳道 a 产品路由挂接段（T-a01；§8.13 登记；跨泳道共享文件：只追加）——
         app.include_router(

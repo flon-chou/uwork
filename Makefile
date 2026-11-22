@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check console-check cloud-test check paths-check e2e-l1 e2e-l5 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-foundation foundation-check poc-gateway
+.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check console-check cloud-test check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -11,6 +11,25 @@ paths-check:
 e2e-l1:
 	cd uwork-server && mvn -q test -Dtest=L1FirstHalfIT -Dgroups=it -Dsurefire.exclude.it=
 	cd uwork-client/backend && uv run pytest tests/test_e2e_l1.py tests/test_e2e_l1b.py -q
+
+# 阶段 5 验收门：L2 市场安装链（市场端点 IT＋内核装配：CAPABILITY_NOT_INSTALLED 负例/阶段扣减）。
+# IT 过滤必须带 -Dtest=（同 e2e-l1 注释口径）
+e2e-l2:
+	cd uwork-server && mvn -q test -Dtest='CapabilityMarketIT,CapabilityAdminIT' -Dgroups=it -Dsurefire.exclude.it=
+	cd uwork-client/backend && uv run pytest tests/test_capability_assembly.py tests/test_installer_core.py -q
+
+# 阶段 5 验收门：L4 专家链（发布→同步→生效；人设不落盘磁盘扫描红验＋EXPERT_SYNC_FAILED 不降级）
+e2e-l4:
+	cd uwork-server && mvn -q test -Dtest='ExpertApiIT,ExpertAdminIT' -Dgroups=it -Dsurefire.exclude.it=
+	cd uwork-client/backend && uv run pytest tests/test_expert_sync.py -q
+
+# 阶段 5 验收门：L6 旧能力迁移导入（只读源、origin=migration、重装清单、可重试可跳过）
+e2e-l6:
+	cd uwork-client/backend && uv run pytest tests/test_migration_import.py -q
+
+# 阶段 5 验收门：L10 个人半边订阅生命周期（升级折算/无降级入口/past_due 重试→canceled/批次独立）
+e2e-l10:
+	cd uwork-server && mvn -q test -Dtest='PersonalSubscriptionIT,RenewalRetryIT,TrialConversionIT' -Dgroups=it -Dsurefire.exclude.it=
 
 # 阶段 2 验收门：L5 云端层＋§5.11 自动化（Q-3 子集）＋REQ-BILLING-04 并发（形制对齐 e2e-l1）
 # IT 过滤必须带 -Dtest=：surefire 3.5.6 下单独 -Dgroups=it 会选中 0 例且仍 BUILD SUCCESS（假绿）

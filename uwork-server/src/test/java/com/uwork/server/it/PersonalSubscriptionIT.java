@@ -197,13 +197,24 @@ class PersonalSubscriptionIT extends ItBase {
                         + " period_end = NOW(6) + INTERVAL 20 DAY WHERE owner_type = 'account'"
                         + " AND owner_id = ?",
                 accountId);
+        java.time.Instant orderedAt = java.time.Instant.now();
         MvcResult created = mvc.perform(order(token, V2))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.order_type").value("upgrade"))
                 .andReturn();
+        // 剩余天数按库侧 period_end 与下单时刻实算（时钟敏感防护先例：RenewalRetryIT/
+        // TrialConversionIT——库 NOW 与 JVM 时钟存在宿主差，写死 20 会在跨日窗口翻转 19）
+        java.sql.Timestamp periodEnd = jdbc.queryForObject(
+                "SELECT period_end FROM business_subscription WHERE owner_type = 'account'"
+                        + " AND owner_id = ? ORDER BY period_start DESC LIMIT 1",
+                java.sql.Timestamp.class,
+                accountId);
+        long remainingDays = java.time.temporal.ChronoUnit.DAYS.between(
+                orderedAt, periodEnd.toInstant());
+        assertThat(remainingDays).isBetween(19L, 20L); // 造数 20 天基底−跨日窗口容差
         BigDecimal expected = new BigDecimal("60")
-                .multiply(BigDecimal.valueOf(20))
-                .divide(BigDecimal.valueOf(30), 2, RoundingMode.HALF_UP); // (90−30)×20/30=40.00
+                .multiply(BigDecimal.valueOf(remainingDays))
+                .divide(BigDecimal.valueOf(30), 2, RoundingMode.HALF_UP); // (90−30)×剩余/30
         assertThat((Double) com.jayway.jsonpath.JsonPath.read(
                         created.getResponse().getContentAsString(), "$.amount"))
                 .isEqualTo(expected.doubleValue()); // 40.0

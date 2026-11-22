@@ -91,7 +91,9 @@ class OrgMigrationIT extends ItBase {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.resent[0].resend_count").value(i));
         }
-        assertThat(mailBox.lastBody()).contains("完成注册/接受");
+        // 重发邮件同源断言（F-09 整改语义）：含一次性 /invite/ 链接与 72h 有效期提示
+        assertThat(mailBox.lastBody()).contains("/invite/");
+        assertThat(mailBox.lastBody()).contains("72 小时");
         // 第 4 次拒绝（≤3 上限红验）＋提示回告客户负责人
         mvc.perform(post(url).header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON).content(body))

@@ -74,12 +74,16 @@ public class ReconcileAdminController {
                 orderId);
         if (!"payment_conflict".equals(String.valueOf(order.get("status")))) {
             throw new com.uwork.server.api.ApiException(
-                    null, org.springframework.http.HttpStatus.CONFLICT,
+                    com.uwork.server.api.ApiError.ORDER_INVALID_STATE,
+                    org.springframework.http.HttpStatus.CONFLICT,
                     "仅 payment_conflict 订单可处置（当前 " + order.get("status") + "）");
         }
+        // 处置关闭＝终态（整改 T04；P-R1）：同步释放 business_key（改写「原键#订单ID」），
+        // 防同意图重复下单被未处置冲突单永久占键；终态 closed 不得复活（P-R2）。
+        // 终态释放键共四处：履约成功/失败关闭/处置关闭（此处）/在途超时关闭——超时关闭随 T05 落。
         jdbc.update(
-                "UPDATE business_order SET status = 'closed' WHERE id = ? AND status ="
-                        + " 'payment_conflict'",
+                "UPDATE business_order SET status = 'closed', business_key ="
+                        + " CONCAT(business_key, '#', id) WHERE id = ? AND status = 'payment_conflict'",
                 orderId);
         audit.write(
                 "admin.order.conflict_resolved",

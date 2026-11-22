@@ -17,3 +17,12 @@ spring:
       max-lifetime: ${MYSQL_MAX_LIFETIME:1800000}
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
+
+# 支付渠道装配（整改 T02；P-R4：fake 仅测试载体，显式配置、无隐式缺省）
+# dev/test 显式 fake；prod 须经 env（UWORK_PAYMENT_CHANNEL=wechat|alipay＋对应 WECHAT_PAY_*/ALIPAY_*）
+# 覆盖，覆盖缺失/配成 fake 由 ProdKeySeedGuard 拒启
+uwork:
+  payment:
+    channel: ${UWORK_PAYMENT_CHANNEL:fake}
+    fake:
+      secret: ${UWORK_FAKE_PAYMENT_SECRET:it-fake-channel-secret}

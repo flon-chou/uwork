@@ -113,6 +113,11 @@ class CapabilityInstaller:
         self._crash_hooks = crash_hooks or {}
 
     @property
+    def platform_public_key(self) -> bytes | None:
+        """市场制品 Ed25519 验签公钥（插件安装器等复用；未配置＝跳过验签）。"""
+        return self._platform_public_key
+
+    @property
     def base_dir(self) -> Path:
         """安装域基目录（设备=数据根；账号=账号目录）——视图层拼接 directory 用。"""
         return self._base_dir
@@ -125,19 +130,21 @@ class CapabilityInstaller:
 
     def install(self, archive: Path, capability_id: str, origin: str, *,
                  expected_sha256: str | None = None,
-                 signature: bytes | None = None) -> InstallResult:
+                 signature: bytes | None = None,
+                 origin_ref: str | None = None) -> InstallResult:
         """安装（既有活跃安装行时自动按更新语义：先装新版再切流量，§3.3.1）。"""
         return self._run(archive, capability_id, origin, operation_type="install",
                          expected_sha256=expected_sha256, signature=signature,
-                         require_existing=False)
+                         require_existing=False, origin_ref=origin_ref)
 
     def update(self, archive: Path, capability_id: str, origin: str, *,
                expected_sha256: str | None = None,
-               signature: bytes | None = None) -> InstallResult:
+               signature: bytes | None = None,
+               origin_ref: str | None = None) -> InstallResult:
         """更新：同版本拒绝；失败回退旧版（§3.3.3/US-CLI-38）。"""
         return self._run(archive, capability_id, origin, operation_type="update",
                          expected_sha256=expected_sha256, signature=signature,
-                         require_existing=True)
+                         require_existing=True, origin_ref=origin_ref)
 
     def uninstall(self, capability_id: str) -> InstallResult:
         """卸载：先持久化 operation，再移备份位、写 uninstalled、确认回收（§3.9）。"""
@@ -186,6 +193,7 @@ class CapabilityInstaller:
         expected_sha256: str | None,
         signature: bytes | None,
         require_existing: bool,
+        origin_ref: str | None = None,
     ) -> InstallResult:
         if self._before_install is not None:
             self._before_install()  # §3.7：每次安装前对账（T-b05 接线）
@@ -218,11 +226,11 @@ class CapabilityInstaller:
                 if existing is None:
                     conn.execute(
                         "INSERT INTO business_capability_install"
-                        " (id, capability_id, kind, version, origin, scope, status,"
-                        "  directory, archive_sha256, installed_at)"
-                        " VALUES (?, ?, ?, ?, ?, ?, 'uninstalled', '', ?, ?)",
+                        " (id, capability_id, kind, version, origin, origin_ref,"
+                        "  scope, status, directory, archive_sha256, installed_at)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, 'uninstalled', '', ?, ?)",
                         (install_id, capability_id, peeked.kind, peeked.version,
-                         origin, self.scope, digest, _utc_now()))
+                         origin, origin_ref, self.scope, digest, _utc_now()))
                 op_id = _new_id()
                 staging_root = self._staging_root(op_id)
                 self._insert_operation(
@@ -297,10 +305,10 @@ class CapabilityInstaller:
             with conn:
                 conn.execute(
                     "UPDATE business_capability_install SET kind=?, version=?, origin=?,"
-                    " status='installed', directory=?, archive_sha256=?, installed_at=?"
-                    " WHERE id=?",
-                    (manifest.kind, manifest.version, origin, relative, digest,
-                     _utc_now(), install_id))
+                    " origin_ref=?, status='installed', directory=?, archive_sha256=?,"
+                    " installed_at=? WHERE id=?",
+                    (manifest.kind, manifest.version, origin, origin_ref, relative,
+                     digest, _utc_now(), install_id))
                 self._update_operation(op_id, "committed", conn=conn)
         shutil.rmtree(staging_root, ignore_errors=True)  # SQL 已提交，备份可回收
         self._crash("after_commit")

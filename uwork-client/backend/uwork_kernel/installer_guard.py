@@ -45,6 +45,7 @@ KIND_ENTRY_FILES: dict[str, str] = {
 }
 _SHORT_ID_RE = re.compile(r"^[a-z2-7]{12}$")
 _VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$")
+_RANGE_TOKEN_RE = re.compile(r"^(>=|<=|>|<|=)?\s*(\d+(?:\.\d+){0,3})$")
 
 
 class GuardViolation(Exception):
@@ -115,6 +116,36 @@ def _check_entry_name(name: str, limits: GuardLimits) -> None:
         )
     if len(name.encode("utf-8")) > limits.max_name_bytes:
         raise GuardViolation(CAPABILITY_ARCHIVE_DEEP_PATH, f"制品条目名超长：{name!r}")
+
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(p) for p in version.strip().split("."))
+
+
+def satisfies_range(version: str, compat_range: str) -> bool:
+    """semver 区间判定（§3.8：高版本不假设向后兼容，须严格满足区间）。"""
+    if not _VERSION_RE.match(version):
+        raise ValueError(f"非法版本号：{version!r}")
+    current = _version_tuple(version)
+    for raw in re.split(r"[,\s]+", compat_range.strip()):
+        if not raw:
+            continue
+        match = _RANGE_TOKEN_RE.match(raw)
+        if match is None:
+            raise ValueError(f"非法兼容区间：{compat_range!r}")
+        op, bound = match.group(1) or "=", match.group(2)
+        target = _version_tuple(bound)
+        if op == ">=" and not current >= target:
+            return False
+        if op == ">" and not current > target:
+            return False
+        if op == "<=" and not current <= target:
+            return False
+        if op == "<" and not current < target:
+            return False
+        if op == "=" and current != target:
+            return False
+    return True
 
 
 class InstallerGuard:

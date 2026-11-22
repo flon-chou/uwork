@@ -1331,6 +1331,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | 写操作遇符号链接必拒 | 工具写路径含链接 → 拒 | 收窄为「**未登记**符号链接必拒」：安装器自建的链接全部登记在安装记录（类型=插件组件引用，且位于插件目录内、不在用户工作区）；Agent 工具的工作区路径校验仍一律拒绝链接（工作区内本就不应有安装器链接） |
 | 链接逃逸防护 | — | ① 安装器只创建「插件目录内 → 数据根内固定目录」的**相对**链接，target 解析后必须仍在数据根内（越界即拒绝并告警）；② 运行时启动自检：插件目录内发现**未登记**链接或登记 target 已变更 → 该插件置 `broken` 并告警（`CAPABILITY_LINK_UNREGISTERED`）；③ 固定目录内**禁止**出现任何链接（Agent 读取路径纯净性不变量，启动自检强制） |
 
+错误码登记（本节，2026-11-23 阶段 5 T-b02）：`CAPABILITY_LINK_ESCAPE`（①：链接 target 解析越出数据根——创建即拒绝，自检发现即告警）；`CAPABILITY_LINK_IN_FIXED_DIR`（③：固定目录内出现链接——Agent 读取路径纯净性不变量违例）；② 与链接创建失败沿用既有 `CAPABILITY_LINK_UNREGISTERED`/`CAPABILITY_LINK_FAILED`。
+
 ## 3.7 中断恢复与幂等修复
 
 触发：内核启动、每次安装前。

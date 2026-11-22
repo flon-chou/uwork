@@ -1,33 +1,45 @@
 package com.uwork.server.billing;
 
+import com.uwork.server.api.ApiError;
+import com.uwork.server.api.ApiException;
+import com.uwork.server.audit.AuditService;
 import com.uwork.server.auth.SessionAuth;
 import com.uwork.server.auth.dto.SessionPrincipal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 个人计费面端点（§5.9 2026-11-23 阶段 5 Q-1 裁定登记；计划 T-d01）：本人登录态只读。
- * GET /api/v1/me/balance＝余额＋有效批次摘要（US-CLI-43 余额卡数据源，主体解析与消费链同源
- * ——有效 lot＝active 且未过期）；GET /api/v1/me/ledger＝流水分页，行含精度标注 precision
- * （estimated 在途估算/final 最终实测，consume 行按关联 usage 记录映射）与类型区分
- * （grant/consume/expire/adjust；platform_covered 尾差自 settle 批次单列，不混入消费——
- * 平台承担不生成用户流水，§5.5.1）。两端点均只读、不产生账务变更。
+ * 个人计费面端点（§5.9 2026-11-23 阶段 5 Q-1 裁定登记；计划 T-d01/T-d02；落位 P-6）：
+ * 本人登录态。只读半边：GET /api/v1/me/balance＝余额＋有效批次摘要（US-CLI-43 余额卡数据源，
+ * 主体解析与消费链同源——有效 lot＝active 且未过期）；GET /api/v1/me/ledger＝流水分页，行含
+ * 精度标注 precision（estimated 在途估算/final 最终实测，consume 行按关联 usage 记录映射）
+ * 与类型区分（grant/consume/expire/adjust；platform_covered 尾差自 settle 批次单列，不混入
+ * 消费——平台承担不生成用户流水，§5.5.1）。订阅半边（§5.3 2026-11-23 登记）：GET
+ * /api/v1/me/subscription 订阅卡（空态沿组织侧先例：canceled 行返回最新行、无行 404
+ * SUBSCRIPTION_NOT_FOUND）、PATCH auto-renew 开关即时落库＋审计、POST cancel 退订＝权益保留
+ * 至 period_end（无退款路径，全平台口径）。
  */
 @RestController
 public class MeBillingController {
 
     private final SessionAuth sessionAuth;
     private final JdbcTemplate jdbc;
+    private final AuditService audit;
 
-    public MeBillingController(SessionAuth sessionAuth, JdbcTemplate jdbc) {
+    public MeBillingController(SessionAuth sessionAuth, JdbcTemplate jdbc, AuditService audit) {
         this.sessionAuth = sessionAuth;
         this.jdbc = jdbc;
+        this.audit = audit;
     }
 
     @GetMapping("/api/v1/me/balance")
@@ -101,6 +113,100 @@ public class MeBillingController {
         view.put("size", safeSize);
         view.put("total", total == null ? 0 : total);
         view.put("items", items);
+        return view;
+    }
+
+    // ===== 个人订阅读取与退订面（§5.3 2026-11-23 登记；组织侧 OrganizationService 同口径）=====
+
+    /** GET /api/v1/me/subscription：当前订阅卡（版本/周期/auto_renew/到期）。 */
+    @GetMapping("/api/v1/me/subscription")
+    public Map<String, Object> subscription(
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        SessionPrincipal me = sessionAuth.resolve(authorization);
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT s.id, s.status, s.period_start, s.period_end, s.auto_renew, s.revision,"
+                        + " pv.id AS plan_version_id, pv.billing_cycle, pv.price FROM"
+                        + " business_subscription s JOIN business_plan_version pv ON pv.id ="
+                        + " s.plan_version_id WHERE s.owner_type = 'account' AND s.owner_id = ?"
+                        + " ORDER BY s.period_end DESC LIMIT 1",
+                me.accountId());
+        // 空态语义（§5.3 沿组织侧先例）：canceled 行→返回最新行（存续态渲染）；无行→404
+        if (rows.isEmpty()) {
+            throw new ApiException(
+                    ApiError.SUBSCRIPTION_NOT_FOUND,
+                    HttpStatus.NOT_FOUND,
+                    "账号无任何订阅行");
+        }
+        Map<String, Object> row = rows.get(0);
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("id", row.get("id"));
+        view.put("status", row.get("status"));
+        view.put("plan_version_id", row.get("plan_version_id"));
+        view.put("billing_cycle", row.get("billing_cycle"));
+        view.put("price", row.get("price"));
+        view.put("period_start", row.get("period_start"));
+        view.put("period_end", row.get("period_end"));
+        Object autoRenew = row.get("auto_renew");
+        view.put("auto_renew", Boolean.TRUE.equals(autoRenew)
+                || (autoRenew instanceof Number n && n.intValue() != 0));
+        view.put("revision", row.get("revision"));
+        return view;
+    }
+
+    /** PATCH /api/v1/me/subscription/auto-renew：开关即时落库＋审计前后值（active/past_due）。 */
+    @PatchMapping("/api/v1/me/subscription/auto-renew")
+    public Map<String, Object> autoRenew(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestBody tools.jackson.databind.JsonNode body) {
+        SessionPrincipal me = sessionAuth.resolve(authorization);
+        boolean enabled = body.path("enabled").asBoolean(false);
+        List<Boolean> previousRows = jdbc.queryForList(
+                "SELECT auto_renew <> 0 FROM business_subscription WHERE owner_type = 'account'"
+                        + " AND owner_id = ? AND status IN ('active','past_due')",
+                Boolean.class,
+                me.accountId());
+        if (previousRows.isEmpty()) {
+            throw new ApiException(
+                    ApiError.SUBSCRIPTION_NOT_FOUND, HttpStatus.NOT_FOUND, "账号无在期订阅");
+        }
+        boolean previous = previousRows.get(0);
+        jdbc.update(
+                "UPDATE business_subscription SET auto_renew = ? WHERE owner_type = 'account'"
+                        + " AND owner_id = ? AND status IN ('active','past_due')",
+                enabled ? 1 : 0,
+                me.accountId());
+        audit.append(
+                "subscription.auto_renew",
+                me.accountId(),
+                null,
+                Map.of("before", Map.of("auto_renew", previous),
+                        "after", Map.of("auto_renew", enabled)));
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("auto_renew", enabled);
+        return view;
+    }
+
+    /** POST /api/v1/me/subscription/cancel：退订＝权益保留至 period_end（无退款路径）。 */
+    @PostMapping("/api/v1/me/subscription/cancel")
+    public Map<String, Object> cancel(
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        SessionPrincipal me = sessionAuth.resolve(authorization);
+        int updated = jdbc.update(
+                "UPDATE business_subscription SET auto_renew = 0 WHERE owner_type = 'account'"
+                        + " AND owner_id = ? AND status IN ('active','past_due')",
+                me.accountId());
+        if (updated == 0) {
+            throw new ApiException(
+                    ApiError.SUBSCRIPTION_NOT_FOUND, HttpStatus.NOT_FOUND, "账号无在期订阅");
+        }
+        audit.append(
+                "subscription.cancel",
+                me.accountId(),
+                null,
+                Map.of("effect", "权益保留至 period_end"));
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("status", "cancel_requested");
+        view.put("note", "权益保留至当前周期结束，到期后停用（无退款路径）");
         return view;
     }
 }

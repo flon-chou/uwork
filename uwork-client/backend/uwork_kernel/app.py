@@ -45,6 +45,7 @@ from uwork_kernel.model_preference import (
 )
 from uwork_kernel.model_switch import build_model_switch_router
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
+from uwork_kernel.rag_hooks import SessionKbAttachments, build_rag_middleware_factory
 from uwork_kernel.spaces import SpaceWorkspaceManager, build_spaces_router
 
 BOOTSTRAP_DIR = "bootstrap"
@@ -68,9 +69,18 @@ def build_app(
         official_account = account_id
         basedir = account_dir
     engine_db.parent.mkdir(parents=True, exist_ok=True)
-    # —— 泳道 c 产品中间件挂接段（T-c02/T-c05；§9.3/§9.5 与记忆中间件同点；只追加）——
+    # —— 泳道 c 产品中间件挂接段（T-c02/T-c05/T-c08；§9.3/§9.5/§8.12；只追加）——
     diagnostics_sink = DiagnosticsQueue()
+    app_state_extras: dict[str, Any] = {}
+    kb_registry: KnowledgeBaseRegistry | None = None
+    kb_service: KbService | None = None
     if account_id is not None:
+        # 嵌入工厂＝云嵌入经模型网关（Q-7）；网关凭证接线后替换为网关实例工厂
+        kb_registry = KnowledgeBaseRegistry(
+            account_dir / "knowledge_bases" / "index",
+            default_embedding_factory,
+        )
+        kb_service = KbService(account_dir, kb_registry)
         store = PreferenceStore(account_dir / "platform.db", account_id)
 
         def guard_meta(model_name: str) -> dict[str, object]:
@@ -92,6 +102,29 @@ def build_app(
         guard_factory = build_model_guard_middleware_factory(
             diagnostics_sink, guard_meta
         )
+        # T-c08：RAG 挂接（agentic 模式；与记忆中间件同点）——挂接清单内存态，
+        # 会话挂库端点/界面接线由统筹落（§8.13 /v1/kb 面就绪）
+        kb_attachments = SessionKbAttachments()
+
+        assert kb_service is not None
+
+        def kb_meta_of(kb_id: str) -> dict[str, Any]:
+            view = next(
+                (k for k in kb_service.list_kbs() if k["kb_id"] == kb_id), None
+            )
+            if view is None:
+                return {"name": kb_id, "collection": f"kb_{kb_id}",
+                        "embedding_model": "", "dimensions": 1}
+            return {
+                "name": view["name"],
+                "collection": view["collection"],
+                "embedding_model": view["embedding_model"],
+                "dimensions": view["dimensions"],
+            }
+
+        rag_factory = build_rag_middleware_factory(
+            kb_registry, kb_meta_of, kb_attachments
+        )
 
         async def extra_agent_middlewares(
             user_id: str, agent_id: str, session_id: str
@@ -99,8 +132,10 @@ def build_app(
             middlewares: list[Any] = []
             middlewares.extend(await preference_factory(user_id, agent_id, session_id))
             middlewares.extend(await guard_factory(user_id, agent_id, session_id))
+            middlewares.extend(await rag_factory(user_id, agent_id, session_id))
             return middlewares
 
+        app_state_extras = {"kb_attachments": kb_attachments}
         agent_middlewares: Any = extra_agent_middlewares
     else:
         agent_middlewares = None
@@ -111,6 +146,8 @@ def build_app(
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
         extra_agent_middlewares=agent_middlewares,
     )
+    for key, value in app_state_extras.items():
+        setattr(app.state, key, value)
     if account_id is not None:
         # 诊断上送通道（§9.5：Bearer 由主进程注入 UWORK_KERNEL_BEARER；设备一致
         # 校验取 §7.14 device.json；flush 时机＝设置页/登录等同步时刻，由消费方触发）
@@ -142,18 +179,8 @@ def build_app(
             build_spaces_router(SpaceWorkspaceManager(account_dir))
         )
         # —— 泳道 c 产品路由挂接段（T-c07；§8.13 登记；只追加）——
-        # 嵌入工厂＝云嵌入经模型网关（Q-7）；网关凭证接线后替换为网关实例工厂
-        app.include_router(
-            build_kb_router(
-                KbService(
-                    account_dir,
-                    KnowledgeBaseRegistry(
-                        account_dir / "knowledge_bases" / "index",
-                        default_embedding_factory,
-                    ),
-                )
-            )
-        )
+        assert kb_service is not None
+        app.include_router(build_kb_router(kb_service))
     return app
 
 

@@ -28,6 +28,7 @@ from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
 
 from uwork_kernel import runtime_paths
+from uwork_kernel.capability_registry import build_models_router
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router
 from uwork_kernel.identity import ticket_middleware_entry
@@ -82,6 +83,8 @@ def build_app(
         build_proxy_router(server_url, transport=proxy_transport, on_account_ready=on_ready)
     )
     app.include_router(build_device_router())
+    # —— 泳道 c 产品路由挂接段（T-c03；§8.13 登记；跨泳道共享文件：只追加）——
+    app.include_router(build_models_router(server_url))
     if account_id is not None:
         # —— 泳道 a 产品路由挂接段（T-a01；§8.13 登记；跨泳道共享文件：只追加）——
         app.include_router(

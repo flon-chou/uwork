@@ -50,6 +50,70 @@ interface UworkBridge {
     createSpace: (orgId: string, name: string) => Promise<AuthCallResult>;
     leave: (orgId: string) => Promise<AuthCallResult>;
   };
+  // 阶段 5 T-c03：模型偏好域（内核 /v1/models 合并视图＋云端偏好读写；
+  // 可选域——接线由统筹合并 preload 白名单通道后启用，页面测试以桩桥承载）
+  settings?: {
+    models: () => Promise<ModelsCatalogResult>;
+    preferences: () => Promise<PreferencesResult>;
+    savePreferences: (payload: {
+      defaults: Record<string, unknown>;
+      overrides: Record<string, unknown>;
+    }) => Promise<AuthCallResult>;
+  };
+}
+
+/** 内核能力注册表合并视图（GET /v1/models；§9.2 合并规则）。 */
+export interface ModelsCatalogResult {
+  overlay_available: boolean;
+  models: ModelRow[];
+}
+
+export interface ModelRow {
+  model_id: string;
+  model_class: string;
+  label: string;
+  status: string;
+  context_size: number | null;
+  output_size: number | null;
+  supports_thinking: boolean;
+  thinking_forced: boolean;
+  budget_only: boolean;
+  is_available: boolean;
+  unavailable_reason: string | null;
+  display_group: string | null;
+  sort_order: number;
+  default_level: string;
+  default_window_ratio: number;
+  level_map: Record<string, unknown>;
+  thinking_ineffective_risk: boolean;
+  price: ModelPrice | null;
+  slider_bounds: [number, number] | null;
+  level_labels: Record<string, string>;
+  has_official_card: boolean;
+}
+
+export interface ModelPrice {
+  rate_version: number;
+  input_credits_per_ktok?: string;
+  output_credits_per_ktok?: string;
+  [key: string]: unknown;
+}
+
+/** 偏好读写结果（云端 GET/PUT /v1/me/model-preferences；断网时回退本地缓存）。 */
+export interface PreferencesResult {
+  status: number;
+  pref_version: number;
+  defaults: Record<string, unknown>;
+  overrides: Record<string, OverrideEntry>;
+  /** 云端不可达时本地缓存的时间标注（§3.11.1「缓存于 <时间>」） */
+  cached_at?: string;
+}
+
+export interface OverrideEntry {
+  thinking?: boolean;
+  level?: string;
+  display?: boolean;
+  window_tokens?: number;
 }
 
 declare global {

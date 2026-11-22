@@ -102,7 +102,7 @@ function stubPricing(pricing: PricingView = makePricing(), balanceBody?: AuthCal
     billing: {
       pricing: () => ok(pricing as unknown as AuthCallResult["body"]),
       balance: () =>
-        ok(balanceBody ?? { account_id: "a", balance_credits: "1.0000", lots: [] }),
+        ok(balanceBody ?? { account_id: "a", balance: "1.0000", lots: [] }),
     },
   });
 }

@@ -60,6 +60,11 @@ const api = {
     balance: () => ipcRenderer.invoke("billing:balance"),
     // T-d05：公开定价（免登录只读；三处倍率展示同源）
     pricing: () => ipcRenderer.invoke("billing:pricing"),
+    // T-d01：公开套餐（游客可浏览）＋下单与订单轮询（购买登录态）
+    plans: () => ipcRenderer.invoke("billing:plans"),
+    createOrder: (body: { plan_version_id: string; channel?: string; seats?: number }) =>
+      ipcRenderer.invoke("billing:createOrder", body),
+    getOrder: (orderId: string) => ipcRenderer.invoke("billing:getOrder", orderId),
   },
   // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一读写）
   settings: {

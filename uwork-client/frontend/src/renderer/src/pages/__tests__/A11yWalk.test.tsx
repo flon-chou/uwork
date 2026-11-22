@@ -20,7 +20,7 @@ function stubUwork() {
     app: { dataRoot: () => Promise.resolve("/tmp/uwork") },
     org: { me: () => Promise.resolve({ status: 200, body: {} }) },
     billing: {
-      balance: () => Promise.resolve({ status: 200, body: { account_id: "a", balance_credits: "1.0", lots: [] } }),
+      balance: () => Promise.resolve({ status: 200, body: { account_id: "a", balance: "1.0", lots: [] } }),
       pricing: () =>
         Promise.resolve({
           status: 200,

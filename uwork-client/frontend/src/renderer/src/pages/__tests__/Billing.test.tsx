@@ -8,11 +8,14 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Billing } from "../Billing";
+import { authStore } from "../../authStore";
 import type { AuthCallResult, BalanceView } from "../../api";
 
 const ok = (body: AuthCallResult["body"]): Promise<AuthCallResult> => Promise.resolve({ status: 200, body });
 
 function renderBilling(balance: BalanceView) {
+  // T-d01：余额查询登录态启用（游客只浏览套餐/价格表）
+  authStore.set({ accountId: "acct00000001", email: "a@b.c" });
   vi.stubGlobal("uwork", {
     billing: {
       balance: () => ok(balance as unknown as AuthCallResult["body"]),
@@ -32,18 +35,19 @@ function renderBilling(balance: BalanceView) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  authStore.set(null);
 });
 
 describe("Billing 余额与批次卡（T-d03）", () => {
   it("渲染余额与体验批次卡：来源徽标、剩余积分整数向上取整、到期日期", async () => {
     renderBilling({
       account_id: "acct00000001",
-      balance_credits: "999.1000",
+      balance: "999.1000",
       lots: [
         {
           lot_id: "lot000000001",
           source: "trial",
-          remaining_credits: "999.1000",
+          remaining: "999.1000",
           expires_at: "2026-12-23T00:00:00Z",
         },
       ],
@@ -67,9 +71,9 @@ describe("Billing 余额与批次卡（T-d03）", () => {
     function renderBalanceWithLot(expiresAt: string) {
       renderBilling({
         account_id: "acct000000001",
-        balance_credits: "50.0000",
+        balance: "50.0000",
         lots: [
-          { lot_id: "lot000000002", source: "first", remaining_credits: "50.0000", expires_at: expiresAt },
+          { lot_id: "lot000000002", source: "first", remaining: "50.0000", expires_at: expiresAt },
         ],
       });
     }
@@ -80,15 +84,15 @@ describe("Billing 余额与批次卡（T-d03）", () => {
   it("无期限批次不展示到期行（不编造到期值）", async () => {
     renderBilling({
       account_id: "acct000000001",
-      balance_credits: "50.0000",
-      lots: [{ lot_id: "lot000000003", source: "first", remaining_credits: "50.0000", expires_at: null }],
+      balance: "50.0000",
+      lots: [{ lot_id: "lot000000003", source: "first", remaining: "50.0000", expires_at: null }],
     });
     const lotCard = await screen.findByTestId("lot-card-lot000000003");
     expect(within(lotCard).queryByText(/到期/)).not.toBeInTheDocument();
   });
 
   it("余额为零（用尽/到期）：新发送拦截引导＋转化路径文案＋历史会话可回看说明", async () => {
-    renderBilling({ account_id: "acct00000001", balance_credits: "0.0000", lots: [] });
+    renderBilling({ account_id: "acct00000001", balance: "0.0000", lots: [] });
     const guide = await screen.findByTestId("exhausted-guide");
     expect(within(guide).getByText(/积分已用尽或已到期/)).toBeInTheDocument();
     expect(within(guide).getByText(/历史会话仍可完整回看/)).toBeInTheDocument();
@@ -100,9 +104,9 @@ describe("Billing 余额与批次卡（T-d03）", () => {
   it("存在体验批次时展示体验套餐转化引导文案（转正式说明）", async () => {
     renderBilling({
       account_id: "acct00000001",
-      balance_credits: "120.0000",
+      balance: "120.0000",
       lots: [
-        { lot_id: "lot000000004", source: "trial", remaining_credits: "120.0000", expires_at: null },
+        { lot_id: "lot000000004", source: "trial", remaining: "120.0000", expires_at: null },
       ],
     });
     const conversion = await screen.findByTestId("trial-conversion");

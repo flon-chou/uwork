@@ -49,6 +49,9 @@ const uworkStub: Window["uwork"] = {
   billing: {
     balance: () => ok({}),
     pricing: () => ok({}),
+    plans: () => Promise.resolve({ status: 200, body: [] as unknown as AuthCallResult["body"] }),
+    createOrder: () => ok({}),
+    getOrder: () => ok({}),
   },
   settings: {
     getAppearance: () => Promise.resolve({ mode: "system" }),

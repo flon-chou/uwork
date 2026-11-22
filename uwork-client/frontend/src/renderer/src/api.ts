@@ -55,6 +55,14 @@ interface UworkBridge {
     balance: () => Promise<AuthCallResult>;
     // T-d05：公开定价（GET /api/v1/pricing 免登录；含 upcoming 公告半边）
     pricing: () => Promise<AuthCallResult>;
+    // T-d01：公开套餐（GET /api/v1/public/plans 免登录）＋下单/轮询（POST /api/v1/orders）
+    plans: () => Promise<AuthCallResult>;
+    createOrder: (body: {
+      plan_version_id: string;
+      channel?: string;
+      seats?: number;
+    }) => Promise<AuthCallResult>;
+    getOrder: (orderId: string) => Promise<AuthCallResult>;
   };
   // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一）
   settings: {
@@ -83,19 +91,37 @@ declare global {
   }
 }
 
-/** 积分批次摘要行（有效批次；§5.5 lot 载体——来源/剩余/到期）。 */
+/** 积分批次摘要行（有效批次；§5.5 lot 载体——来源/剩余/到期；字段对齐 MeBillingController）。 */
 export interface CreditLotView {
   lot_id: string;
   source: string;
-  remaining_credits: string;
+  remaining: string;
   expires_at: string | null;
 }
 
-/** 余额卡数据源（US-CLI-43/44）：余额＋有效批次摘要只读。 */
+/** 余额卡数据源（US-CLI-43/44）：余额＋有效批次摘要只读（GET /api/v1/me/balance）。 */
 export interface BalanceView {
   account_id: string;
-  balance_credits: string;
+  balance: string;
   lots: CreditLotView[];
+}
+
+/** 账本流水分页（GET /api/v1/me/ledger；US-CLI-43⑨ 明细页数据源）。 */
+export interface LedgerEntryView {
+  occurred_at: string;
+  type: "grant" | "consume" | "expire" | "adjust" | "platform_covered" | string;
+  credits: string;
+  lot_id: string | null;
+  ref_type: string;
+  ref_id: string;
+  precision: "estimated" | "final" | string;
+}
+
+export interface LedgerView {
+  page: number;
+  size: number;
+  total: number;
+  items: LedgerEntryView[];
 }
 
 /** 展示层整数积分向上取整（§5.2.1：仅展示取整，不改账本精度）。 */
@@ -161,6 +187,38 @@ export interface PricingSnapshotView {
   cache_read_credits_per_ktok: string;
   cache_write_credits_per_ktok: string;
   min_charge_credits: string;
+}
+
+/** 公开套餐版本行（GET /api/v1/public/plans；F-28：plan_version_id 为下单定位符）。 */
+export interface PublicPlanVersionView {
+  plan_version_id: string;
+  version: number;
+  price: string;
+  currency: string;
+  billing_cycle: "monthly" | "yearly" | "one_time" | string;
+  credits_included: number;
+  bonus_credits?: number;
+  validity_days: number;
+  seat_count: number | null;
+  limits: Array<{ limit_key: string; limit_value: string }>;
+}
+
+export interface PublicPlanView {
+  plan_id: string;
+  code: string;
+  audience: "personal" | "organization" | "trial" | string;
+  versions: PublicPlanVersionView[];
+}
+
+/** 订单视图（§5.12；个人面同机制）。 */
+export interface OrderView {
+  id: string;
+  order_type: "first" | "renewal" | "upgrade" | string;
+  status: "created" | "paid" | "closed" | "payment_conflict" | string;
+  amount: string;
+  out_trade_no: string;
+  code_url?: string;
+  conflict_reason?: string | null;
 }
 
 export const authApi = (): UworkBridge["auth"] => window.uwork.auth;

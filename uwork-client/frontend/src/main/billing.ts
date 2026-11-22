@@ -23,4 +23,27 @@ export function registerBillingIpc(): void {
   ipcMain.handle("billing:pricing", async (): Promise<IpcResult> =>
     anonJsonDirect("/v1/pricing"),
   );
+
+  // 公开套餐卡（T-d01；GET /api/v1/public/plans 免登录——游客可浏览；audience=personal）
+  ipcMain.handle("billing:plans", async (): Promise<IpcResult> =>
+    anonJsonDirect("/v1/public/plans?audience=personal"),
+  );
+
+  // 个人下单（T-d01；POST /api/v1/orders 受理 audience=personal——本人主体；Q-1 登记）
+  ipcMain.handle(
+    "billing:createOrder",
+    async (_e, body: { plan_version_id: string; channel?: string; seats?: number }): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      return authedJsonDirect("/v1/orders", { method: "POST", body });
+    },
+  );
+
+  // 订单状态轮询（T-d01；GET /api/v1/orders/{id}——下单账号本人）
+  ipcMain.handle(
+    "billing:getOrder",
+    async (_e, orderId: string): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      return authedJsonDirect(`/v1/orders/${encodeURIComponent(orderId)}`);
+    },
+  );
 }

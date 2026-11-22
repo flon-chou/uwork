@@ -57,8 +57,8 @@ export function App() {
       <Route path="/invite" element={inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />} />
       <Route path="/home" element={loggedIn ? <Home /> : <Navigate to="/login" replace />} />
       <Route path="/organization" element={loggedIn ? <Organization /> : <Navigate to="/login" replace />} />
-      {/* 阶段 5 T-d03：计费页路由 */}
-      <Route path="/billing" element={loggedIn ? <Billing /> : <Navigate to="/login" replace />} />
+      {/* 阶段 5 T-d03：计费页路由（T-d01：游客可浏览套餐与价格表——购买引导登录） */}
+      <Route path="/billing" element={<Billing />} />
       {/* 阶段 5 T-d07：设置页路由（外观段；泳道 c 偏好页签后续并入） */}
       <Route path="/settings" element={loggedIn ? <Settings /> : <Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />

@@ -10,10 +10,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Card, Empty, List, Modal, Space, Tag, Typography } from "antd";
 import { useNavigate } from "react-router";
 import { ceilCredits, type BalanceView, type CreditLotView } from "../api";
+import { useAuthStore } from "../authStore";
 // T-d05：价格表（三处之三）与精算器
 import { PricingCalculator } from "../components/PricingCalculator";
 import { PricingTable } from "../components/PricingTable";
 import { usePricing } from "../pricing";
+// T-d01：套餐卡与下单（公开接口；游客可浏览）
+import { PlansSection } from "../components/PlansSection";
 
 /** 批次来源文案（§5.3 source 枚举；未知来源原样展示不编造）。 */
 const LOT_SOURCE_LABELS: Record<string, string> = {
@@ -40,7 +43,7 @@ function daysUntil(expiresAt: string): number {
 function LotCard({ lot }: { lot: CreditLotView }) {
   const items: React.ReactNode[] = [
     <Typography.Text key="remaining">
-      剩余 <strong>{ceilCredits(lot.remaining_credits)}</strong> 积分
+      剩余 <strong>{ceilCredits(lot.remaining)}</strong> 积分
     </Typography.Text>,
   ];
   if (lot.expires_at !== null) {
@@ -75,15 +78,18 @@ function LotCard({ lot }: { lot: CreditLotView }) {
 export function Billing() {
   const navigate = useNavigate();
   const [calcOpen, setCalcOpen] = useState(false);
+  // T-d01：登录态才查余额（游客可浏览套餐与价格表）
+  const loggedIn = useAuthStore((s) => s !== null);
   const { data, isLoading, isError } = useQuery({
     queryKey: ["billing-balance"],
+    enabled: loggedIn,
     queryFn: () => window.uwork.billing.balance(),
   });
   // T-d05：价格表与精算器共用同一 pricing 缓存（三处同源同值）
   const pricing = usePricing();
   const balance =
     data !== undefined && data.status === 200 ? (data.body as unknown as BalanceView) : null;
-  const exhausted = balance !== null && ceilCredits(balance.balance_credits) === 0;
+  const exhausted = balance !== null && ceilCredits(balance.balance) === 0;
   const hasTrialLot = balance?.lots.some((lot) => lot.source === "trial") ?? false;
 
   return (
@@ -96,7 +102,7 @@ export function Billing() {
           <Typography.Text>…</Typography.Text>
         ) : (
           <Typography.Paragraph>
-            当前余额 <strong style={{ fontSize: 28 }}>{ceilCredits(balance.balance_credits)}</strong>{" "}
+            当前余额 <strong style={{ fontSize: 28 }}>{ceilCredits(balance.balance)}</strong>{" "}
             积分
           </Typography.Paragraph>
         )}
@@ -166,8 +172,10 @@ export function Billing() {
       >
         <PricingCalculator models={pricing.data?.models ?? []} />
       </Modal>
-      {/* T-d01 落位：套餐卡与下单面挂接点（id=plans） */}
-      <div id="plans" />
+      {/* T-d01：套餐卡与下单面（游客可浏览；支付二维码＋订单轮询在 PlansSection 内） */}
+      <Card title="套餐" style={{ marginTop: 16 }}>
+        <PlansSection />
+      </Card>
     </div>
   );
 }

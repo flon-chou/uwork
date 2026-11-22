@@ -173,7 +173,7 @@ class ReconcileAdminIT extends ItBase {
         java.util.concurrent.ExecutorService pool =
                 java.util.concurrent.Executors.newSingleThreadExecutor();
         try (java.sql.Connection blocker = java.sql.DriverManager.getConnection(
-                "jdbc:mysql://127.0.0.1:3306/uwork_cloud_it?connectionTimeZone=UTC", "uwork", "uwork")) {
+                ItDatabase.dbUrl(), "uwork", "uwork")) {
             blocker.setAutoCommit(false);
             // 交错点：外部持有主体行锁——对账线程在外层读后阻塞于冻结前的主体锁
             try (java.sql.PreparedStatement lock = blocker.prepareStatement(

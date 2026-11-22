@@ -19,12 +19,14 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.EncodedResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 
-/** 云端 schema 空库整脚本执行与探针（GUARDRAIL-10；真源=软件设计 §2.7.1）。 */
+/** 云端 schema 空库整脚本执行与探针（GUARDRAIL-10；真源=软件设计 §2.7.1；库名随泳道注入解析）。 */
 @Tag("it")
 class CloudSchemaIT {
 
     private static final String ROOT_URL = "jdbc:mysql://127.0.0.1:3306/?connectionTimeZone=UTC";
-    private static final String DB = "uwork_cloud_it";
+    // 泳道库隔离（阶段 5 T-d02 修复既有问题）：注入 SPRING_DATASOURCE_URL 时从 URL 解析库名
+    //（ItDatabase 形制），不再硬编码 uwork_cloud_it（DROP DATABASE 会误伤他泳道库）
+    private static final String DB = ItDatabase.laneDbName();
 
     @Test
     void schemaScriptBuildsAllTables() throws Exception {

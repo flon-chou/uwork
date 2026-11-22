@@ -141,7 +141,7 @@ class PlanAdminIT extends ItBase {
         String planId = createPlan("personal");
         createVersion(planId, 1);
         try (java.sql.Connection conn = java.sql.DriverManager.getConnection(
-                "jdbc:mysql://127.0.0.1:3306/uwork_cloud_it?connectionTimeZone=UTC", "uwork", "uwork");
+                ItDatabase.dbUrl(), "uwork", "uwork");
                 java.sql.Statement st = conn.createStatement()) {
             st.execute("RENAME TABLE system_audit_event TO system_audit_event_bak");
             try {

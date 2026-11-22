@@ -28,7 +28,7 @@ class NonDevConfigurationIT {
         environment.setActiveProfiles(profiles);
         DevLogMailSender devSender = new DevLogMailSender();
         var dataSource = new org.springframework.jdbc.datasource.DriverManagerDataSource(
-                "jdbc:mysql://127.0.0.1:3306/uwork_cloud_it?connectionTimeZone=UTC", "uwork", "uwork");
+                ItDatabase.dbUrl(), "uwork", "uwork");
         return new MailConfigService(
                 new MailConfigRepository(new JdbcTemplate(dataSource)),
                 new ObjectProvider<>() {

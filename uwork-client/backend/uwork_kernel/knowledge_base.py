@@ -103,3 +103,12 @@ class KnowledgeBaseRegistry:
             kb_id: {"collection": handle.collection, "refs": count}
             for kb_id, (handle, count) in self._handles.items()
         }
+
+
+def default_embedding_factory(
+    _model_id: str, _dimensions: int
+) -> EmbeddingModelBase[Any]:
+    """产品默认：云嵌入经模型网关（凭证由装配方注入；本工厂仅占位报错）。"""
+    raise ValueError(
+        "云嵌入实例须经模型网关凭证构造（主进程注入），未配置时不建索引"
+    )

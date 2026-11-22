@@ -23,7 +23,6 @@ from uwork_kernel.app import build_app
 from uwork_kernel.model_preference import (
     CONTEXT_COMPRESSION_FAILED,
     PreferenceMiddleware,
-    PreferenceStore,
     RoundPreference,
     clamp_window,
     clamp_window_preference,
@@ -31,6 +30,7 @@ from uwork_kernel.model_preference import (
     translate_preference,
     window_bounds,
 )
+from uwork_kernel.preference_store import PreferenceStore  # 拆分后归属（P-1）
 
 ACCOUNT = "qz4m2xk7ab3c"
 OTHER_ACCOUNT = "m8k2pc6txq4a"

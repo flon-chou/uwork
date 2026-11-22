@@ -31,11 +31,11 @@
 | Q-4 基建 | 统筹派发 | 58e95a3（wt/q4-vitest→main 并入） | client-check 扩段后全绿（typecheck＋vitest 1/1）＋guardrails 绿 | 依赖版本矩阵见 §2 |
 | T-a01 | a | a02e044（wt/lane-a→main 并入） | test_spaces＋sentinel 43/43、kernel 全量 81/81、lint 8 文件零错 | spaces.py 379 行入台账；偏离点：a01-2 用 BEGIN EXCLUSIVE 真锁注入、a01-4 SQL 种行模拟切主（T-a03 补 API）；bind 挂接仅 POST /v1/sessions/{id}/bind |
 | T-c01 | 云 | 6eb4062（wt/lane-cloud→main 并入） | PreferenceIT 3/3（wt 与 main 双处亲验 exit 0，库 uwork_it_cloud） | 延伸补登 PREFERENCE_INVALID/CAPABILITY_POLICY_DENIED＋空态 pref_version=0 语义（§3.11.1/§9.10）；策略判定=active 组织成员＋白名单非空（OQ-09 治理类例外口径） |
-| T-c02 | c | 94fc2ac（wt/lane-c） | test_model_preference 23/23＋sentinel＋guardrails 绿；红验成立（1M 模型 200K 未钳位官方构造 buffer≥trigger 抛错→钳位后过） | model_preference.py 580 行入台账；§3.11.1 四组用例齐（断网编辑/重放中再编辑/多端覆盖/切账号隔离）＋60s 缓存；压缩产品事件（context_compacted/context_compaction_failed+CONTEXT_COMPRESSION_FAILED）经队列入流；偏离点：PUT 断网暂存为 PreferenceStore 组件面（stage_offline_write/replay_pending），proxy 拦截接线留统筹 |
+| T-c02 | c | 94fc2ac（wt/lane-c） | test_model_preference 23/23＋sentinel＋guardrails 绿；红验成立（1M 模型 200K 未钳位官方构造 buffer≥trigger 抛错→钳位后过） | model_preference.py 357＋preference_store.py 277 行入台账（P-1 单文件上限拆分：中间件/钳位 vs §3.11.1 缓存契约面）；§3.11.1 四组用例齐（断网编辑/重放中再编辑/多端覆盖/切账号隔离）＋60s 缓存；压缩产品事件（context_compacted/context_compaction_failed+CONTEXT_COMPRESSION_FAILED）经队列入流；偏离点：PUT 断网暂存为 PreferenceStore 组件面（stage_offline_write/replay_pending），proxy 拦截接线留统筹 |
 | T-c03 | c | 51ecd8e（wt/lane-c） | test_capability_registry 10/10＋make client-check（typecheck＋vitest 13/13）＋guardrails 绿 | capability_registry.py 312 行＋Settings.tsx 342 行入台账；合并规则红绿例齐（sunset 覆盖 is_available、覆盖层独有模型未知态）；新增 §8.13 登记 GET /v1/models（先登记再实现）；偏离点：不可用三原因中两个商业原因在云端 DTO 现状（仅布尔）下合并展示「套餐不含或组织未授权」，细化待云端泳道；settings.* IPC 为可选域，preload/main 白名单接线待统筹 |
 | T-c04 | c | a520ee0（wt/lane-c） | test_model_switch 5/5（真起内核：空闲 200/404 失败状态不变/锁持有 409/422 独立分支/缺 type 拒）＋guardrails 绿 | model_switch.py 183 行入台账；**§9.3 已回写 2.0.12 实证口径**（exclude_unset 部分更新＋四字段全量回传为产品约定安全超集，注明 2026-11-23 核证）；实现走官方机制（ASGI 同进程转发＋票据透传，零自研平行 PATCH） |
 | T-c05 | c | 32fbc53（wt/lane-c） | test_model_guard 15/15（含 REQ-QUALITY-04 零正文扫描与假服务白名单断言）＋sentinel＋guardrails 绿 | model_guard.py 346 行入台账；红验成立（无防线空正文以普通 ReplyEndEvent 收尾）；单次重试用官方「吞没 ReplyEndEvent 强制再来一轮」机制；诊断上送形制同审计（Bearer＋device_id＋events[] 五字段白名单），服务端端点待 T-c06；偏离点：flush 时机挂 app.state.diagnostics_uploader（Bearer=UWORK_KERNEL_BEARER 主进程注入），周期触发接线留统筹 |
-| T-c07 | c | 7a9cbb3（wt/lane-c） | test_kb_service 11/11（真 Qdrant path 单实例；解析零外发代理断言；跨账号隔离）＋client-check（Knowledge 6/6）＋guardrails 绿 | knowledge_base.py 105＋kb_service.py 577 行入台账；/v1/kb 端点面按 §8.13 落（含 KbError→HTTPException 形制同 spaces）；偏离点：文档/导入状态落每库 docs.json（engine.db 官方记录挂接待后续——本地未消费官方 hosted KB 面）；app 装配默认嵌入工厂占位报错（网关凭证接线后替换） |
+| T-c07 | c | 7a9cbb3（wt/lane-c） | test_kb_service 11/11（真 Qdrant path 单实例；解析零外发代理断言；跨账号隔离）＋client-check（Knowledge 6/6）＋guardrails 绿 | knowledge_base.py 114＋kb_service.py 396＋kb_import.py 257 行入台账（P-1 单文件上限拆分：建库/删除/检索路由 vs 导入管线状态机；嵌入工厂占位归 knowledge_base）；/v1/kb 端点面按 §8.13 落（含 KbError→HTTPException 形制同 spaces）；偏离点：文档/导入状态落每库 docs.json（engine.db 官方记录挂接待后续——本地未消费官方 hosted KB 面）；app 装配默认嵌入工厂占位报错（网关凭证接线后替换） |
 | T-c08 | c | 0c291a7（wt/lane-c） | test_rag_hooks 9/9（工具行判据/跨库不串负例/rerank 三分支/重建后可检索）＋client-check（RetrievalFailureNotice 3/3）＋guardrails 绿 | rag_hooks.py 243 行入台账；**§8.12 已回写 agentic 模式落定**（P-10c/D-2 闭环，注明 2026-11-23 核证）；检索失败显式化双层（retrieval_failed 可重试/retrieval_fatal 停链）＋rerank_failed 标注；偏离点：会话挂库清单为内存态 SessionKbAttachments（挂库端点/界面接线留统筹）；Chat 页消费待泳道 a 并回（前端失败提示位以独立组件 RetrievalFailureNotice＋测试承载） |
 
 ## 4. 内核预算台账（估算→实测；随任务收口回填）
@@ -45,13 +45,13 @@
 | a | spaces | ≈300 | 379（T-a01） |
 | a | space_policy/memory_registry/dream/interrupt | ≈340 | — |
 | b | installer_core＋guard/links/recover/connector_directory/capability_assembly/custom_capability/expert_sync/migration_import | ≈1,460 | — |
-| c | model_preference | ≈120 | 580（T-c02，含 §3.11.1 缓存契约面） |
+| c | model_preference＋preference_store（P-1 拆分） | ≈120 | 357＋277（T-c02） |
 | c | capability_registry | ≈80 | 312（T-c03） |
 | c | model_switch（计划外列：T-c04 产品端点） | — | 183（T-c04） |
 | c | model_guard | ≈120 | 346（T-c05） |
-| c | knowledge_base＋kb_service | ≈280 | 105＋577＝682（T-c07，kb_service 含 /v1/kb 路由面） |
+| c | knowledge_base＋kb_service＋kb_import（P-1 拆分） | ≈280 | 114＋396＋257＝767（T-c07，kb_service 含 /v1/kb 路由面） |
 | c | rag_hooks | ≈100 | 243（T-c08） |
-| — | **合计（产品层基线 509＋新增）** | **≈3,309/3,500** | **888＋2,346＝3,234（泳道 c 内核累计）** |
+| — | **合计（产品层基线 509＋新增）** | **≈3,309/3,500** | **888＋2,419＝3,307（泳道 c 内核累计；P-1 拆分后口径）** |
 
 > 泳道 c 前端新增（不计内核台账）：Settings.tsx 342＋Knowledge.tsx 238＋RetrievalFailureNotice.tsx 50（组件测试另计）。
 

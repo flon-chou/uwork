@@ -436,3 +436,41 @@ export { supervisor };
 export function encryptionAvailable(): boolean {
   return safeStorage.isEncryptionAvailable();
 }
+
+/**
+ * 票据鉴权内核 JSON 调用（T-b03；泳道 b 能力安装域 §3.18 端点消费面）。
+ * 产品 /v1/** 面须带内核票据（identity 票据中间件）；账号运行时就位后以
+ * 活跃账号签发。返回体与 kernelJson 同型。
+ */
+export async function kernelTicketJson(
+  path: string,
+  body?: unknown,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  await ensureKernel();
+  const accountId = supervisor.account ?? activeAccountId() ?? "";
+  const response = await supervisor.request(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-uwork-kernel-ticket": supervisor.ticket(accountId),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { detail: text };
+    }
+  }
+  return { status: response.status, body: parsed };
+}
+
+/** 当前活跃账号 Bearer（T-b03 制品流式下载用；仅主进程内使用，不出 IPC）。 */
+export async function currentBearerToken(): Promise<string | null> {
+  const accountId = active?.account_id ?? null;
+  if (accountId === null) return null;
+  return ensureAccessToken(accountId);
+}

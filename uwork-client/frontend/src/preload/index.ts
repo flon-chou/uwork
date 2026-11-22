@@ -47,6 +47,25 @@ const api = {
       return () => ipcRenderer.removeListener("invite:token", handler);
     },
   },
+  // T-b03 能力市场消费面（白名单 IPC；安装编排经主进程，无凭据出入渲染层）
+  capabilities: {
+    market: (kind: string) => ipcRenderer.invoke("capabilities:market", kind),
+    installed: () => ipcRenderer.invoke("capabilities:installed"),
+    install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
+      ipcRenderer.invoke("capabilities:install", item),
+    uninstall: (capabilityId: string) =>
+      ipcRenderer.invoke("capabilities:uninstall", capabilityId),
+  },
+  // T-b08 专家域（白名单 IPC；人设只在内核内存，不经渲染层）
+  experts: {
+    market: () => ipcRenderer.invoke("experts:market"),
+    installed: () => ipcRenderer.invoke("experts:installed"),
+    install: (expertId: string) => ipcRenderer.invoke("experts:install", expertId),
+    uninstall: (expertId: string, purge: boolean) =>
+      ipcRenderer.invoke("experts:uninstall", expertId, purge),
+    versionCheck: (pairs: {expert_id: string; definition_version: number}[]) =>
+      ipcRenderer.invoke("experts:versionCheck", pairs),
+  },
   org: {
     me: () => ipcRenderer.invoke("org:me"),
     detail: (orgId: string) => ipcRenderer.invoke("org:detail", orgId),
@@ -90,9 +109,12 @@ const api = {
       return () => ipcRenderer.removeListener("updater:event", handler);
     },
   },
-  // 阶段 5 T-d09：旧根迁移引导位（只读检测；向导页由泳道 b 挂接）
+  // 阶段 5 T-d09/T-b09：迁移引导位（只读检测）＋导入向导（泳道 b 挂接段并入）
   migration: {
+    // T-d09 旧根只读检测（引导位）＋T-b09 导入向导（白名单 IPC；旧根只读在内核强制）
     hint: () => ipcRenderer.invoke("migration:hint"),
+    scan: () => ipcRenderer.invoke("migration:scan"),
+    import: (ids: string[]) => ipcRenderer.invoke("migration:import", ids),
   },
   // 阶段 5 T-a02：工作空间域（白名单 IPC；内核本地 /v1/spaces 票据通道，§8.13）
   workspace: {

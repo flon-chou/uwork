@@ -3,6 +3,9 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { registerAuthIpc } from "./auth";
 import { registerOrgIpc } from "./org";
+import { registerCapabilitiesIpc } from "./capabilities";
+import { registerExpertsIpc } from "./experts";
+import { registerMigrationIpc } from "./migration";
 import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from "./invite";
 // 阶段 5 T-d03：个人计费面 IPC
 import { registerBillingIpc } from "./billing";
@@ -83,6 +86,7 @@ async function bootstrap(): Promise<void> {
     const { registerInviteIpc } = await import("./invite");
     registerOrgIpc();
     registerInviteIpc();
+    registerCapabilitiesIpc();
     try {
       const { runIdentitySmoke } = await import("./identity-smoke");
       const passed = await runIdentitySmoke();
@@ -114,6 +118,9 @@ async function bootstrap(): Promise<void> {
   registerWorkspaceIpc();
   // 阶段 5 T-a07：会话工作台 IPC（SSE 转发＋打断；窗口解析沿 invite 形制）
   registerChatIpc(() => (win.isDestroyed() ? null : win));
+  registerCapabilitiesIpc(); // 阶段 5 T-b03：能力市场消费面 IPC
+  registerExpertsIpc(); // 阶段 5 T-b08：专家域 IPC
+  registerMigrationIpc(); // 阶段 5 T-b09：旧能力迁移向导 IPC
   const win = new BrowserWindow({
     width: 1024,
     height: 700,

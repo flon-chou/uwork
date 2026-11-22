@@ -45,8 +45,22 @@ from uwork_kernel.model_guard import (
 from uwork_kernel.model_preference import (
     PreferenceStore,
     build_preference_middleware_factory,
-)
 from uwork_kernel.model_switch import build_model_switch_router
+from uwork_kernel.capability_assembly import (
+    AssemblyInput,
+    _default_org_fetch,
+    _default_pref_get,
+    _default_pref_put,
+    build_enable_disable_router,
+from uwork_kernel.device import build_device_router, read_device_record
+from uwork_kernel.expert_api import build_experts_router
+from uwork_kernel.expert_sync import ExpertSync
+from uwork_kernel.installer_api import (
+    _default_org_policy_fetch,
+    build_custom_router,
+    build_installer_router,
+from uwork_kernel.installer_core import CapabilityInstaller
+from uwork_kernel.migration_import import build_migration_router
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.rag_hooks import SessionKbAttachments, build_rag_middleware_factory
 from uwork_kernel.space_policy import (
@@ -167,7 +181,17 @@ def build_app(
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=message_bus,
-        workspace_manager=LocalWorkspaceManager(basedir=str(basedir)),
+        # T-b04：新工作区以启用集播种（泳道 b 合并；P-10 核证：种子仅初始播种面）
+        workspace_manager=LocalWorkspaceManager(
+            basedir=str(basedir), skill_paths=skill_paths
+        ),
+
+    # —— 泳道 b 装配播种段（T-b04；§3.2.1 逐能力目录，不传全根；合并自泳道 b）——
+    skill_paths: list[str] | None = None
+    if account_id is not None:
+        init_databases(account_dir)  # 播种输入先于官方装配（表须就位）
+        # T-b04：新工作区以 skill_paths=启用集播种（逐能力目录，不传全根 §3.2.1）
+        skill_paths = [str(d) for d in AssemblyInput(
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
         extra_agent_middlewares=agent_middlewares,
     )
@@ -225,6 +249,31 @@ def build_app(
         # —— 泳道 c 产品路由挂接段（T-c07；§8.13 登记；只追加）——
         assert kb_service is not None
         app.include_router(build_kb_router(kb_service))
+        # —— 泳道 b 产品路由挂接段（T-b01/T-b06；§3.18 登记；跨泳道共享文件：只追加）——
+        app.include_router(
+            build_installer_router(data_root, account_dir=account_dir)
+        )
+        app.include_router(
+            build_custom_router(
+                CapabilityInstaller(data_root, scope="account", account_dir=account_dir),
+                org_policy_fetch=_default_org_policy_fetch(server_url),
+                signing_secret=secret,
+            )
+        )
+        # —— 泳道 b 迁移向导端点（T-b09；§3.18；只追加）——
+        app.include_router(build_migration_router(data_root))
+        # —— 泳道 b 专家域端点（T-b08；§4.9；只追加）——
+        app.include_router(build_experts_router(
+            ExpertSync(account_dir, data_root=data_root)))
+        # —— 泳道 b 启停端点（T-b04；§3.18；只追加）——
+        app.include_router(
+            build_enable_disable_router(
+                AssemblyInput(data_root, account_dir),
+                pref_get=_default_pref_get(server_url),
+                pref_put=_default_pref_put(server_url),
+                org_fetch=_default_org_fetch(server_url),
+            )
+        )
     return app
 
 

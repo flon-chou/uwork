@@ -17,6 +17,9 @@ import { Workspace } from "./pages/Workspace";
 // 阶段 5 T-a07：会话工作台（AntD X 消息流＋打断）
 import { Chat } from "./pages/Chat";
 import Knowledge from "./pages/Knowledge";
+import Capabilities from "./pages/Capabilities";
+import Experts from "./pages/Experts";
+import MigrationWizard from "./pages/MigrationWizard";
 import { authStore, useAuthStore } from "./authStore";
 
 /** T-a07：路由参数→Chat props 适配（sessionId/agentId 由导航态携带）。 */
@@ -92,6 +95,9 @@ export function App() {
       />
       <Route path="/settings" element={loggedIn ? <Settings /> : <Navigate to="/login" replace />} />
       <Route path="/knowledge" element={loggedIn ? <Knowledge /> : <Navigate to="/login" replace />} />
+      <Route path="/capabilities" element={loggedIn ? <Capabilities /> : <Navigate to="/login" replace />} />
+      <Route path="/experts" element={loggedIn ? <Experts /> : <Navigate to="/login" replace />} />
+      <Route path="/migration" element={loggedIn ? <MigrationWizard /> : <Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </div>

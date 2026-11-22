@@ -43,6 +43,23 @@ interface UworkBridge {
     accept: (token: string) => Promise<AuthCallResult>;
     onToken: (listener: (token: string) => void) => () => void;
   };
+  // T-b03 能力市场消费面（preload 白名单 IPC 类型）
+  capabilities: {
+    market: (kind: string) => Promise<AuthCallResult>;
+    installed: () => Promise<AuthCallResult>;
+    install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
+      Promise<AuthCallResult>;
+    uninstall: (capabilityId: string) => Promise<AuthCallResult>;
+  };
+  // T-b08 专家域（preload 白名单 IPC 类型）
+  experts: {
+    market: () => Promise<AuthCallResult>;
+    installed: () => Promise<AuthCallResult>;
+    install: (expertId: string) => Promise<AuthCallResult>;
+    uninstall: (expertId: string, purge: boolean) => Promise<AuthCallResult>;
+    versionCheck: (pairs: {expert_id: string; definition_version: number}[]) =>
+      Promise<AuthCallResult>;
+  };
   org: {
     me: () => Promise<AuthCallResult>;
     detail: (orgId: string) => Promise<AuthCallResult>;
@@ -93,9 +110,11 @@ interface UworkBridge {
       listener: (event: { event: string; payload: Record<string, unknown> }) => void,
     ) => () => void;
   };
-  // 阶段 5 T-d09：旧根迁移引导位（只读检测）
+  // 阶段 5 T-d09/T-b09：迁移引导位（只读检测）＋导入向导（preload 白名单 IPC 类型）
   migration: {
     hint: () => Promise<{ legacy_detected: boolean }>;
+    scan: () => Promise<AuthCallResult>;
+    import: (ids: string[]) => Promise<AuthCallResult>;
   };
   // 阶段 5 T-a02：工作空间域（preload 白名单 IPC 类型；§8.13 内核本地端点）
   workspace: {

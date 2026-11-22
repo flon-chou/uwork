@@ -31,6 +31,10 @@ from uwork_kernel import runtime_paths
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router
 from uwork_kernel.identity import ticket_middleware_entry
+from uwork_kernel.model_preference import (
+    PreferenceStore,
+    build_preference_middleware_factory,
+)
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.spaces import SpaceWorkspaceManager, build_spaces_router
 
@@ -55,11 +59,20 @@ def build_app(
         official_account = account_id
         basedir = account_dir
     engine_db.parent.mkdir(parents=True, exist_ok=True)
+    # —— 泳道 c 产品中间件挂接段（T-c02；§9.3 与记忆中间件同点；只追加）——
+    preference_factory = (
+        build_preference_middleware_factory(
+            PreferenceStore(account_dir / "platform.db", account_id)
+        )
+        if account_id is not None
+        else None
+    )
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=InMemoryMessageBus(),
         workspace_manager=LocalWorkspaceManager(basedir=str(basedir)),
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
+        extra_agent_middlewares=preference_factory,
     )
     if account_id is not None:
         # 账号运行时：账号目录与双库随装配就位（不再依赖登录回调）

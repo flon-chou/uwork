@@ -391,13 +391,13 @@ mvn -f uwork-server/pom.xml -q test -Dtest='OrgMigrationFlowIT,MonthlyReportIT,R
 **修改文件**：Makefile（增 `e2e-l3/e2e-l8/e2e-l9`；形制沿届时 e2e-l1/l5/l7 载体）、docs/design/README.md（报告导航）、docs/plans/implementation-plan-2026-11.md（Q-4 补验注记）。
 **创建文件**：`docs/reports/verify-phase4-enterprise-2026-11.md`。
 
-- [ ] L3：邀请（单个/CSV）→一步注册加入→额度生效（US-ENT-02/03→US-CLI-04→US-ENT-08；链路定义 design/README.md §4）。
-- [ ] L8：策略变更→三层拒绝（网关 403＋预检拒＋客户端授权模型视图置灰）＋「更严格者胜」＋在途快照/耗尽立即停。
-- [ ] L9：建团首购→席位即时→邀请→额度生效；单归属负例（ACCOUNT_ALREADY_IN_ORGANIZATION）与 payment_conflict 人工处置（HAZARD-25）。
-- [ ] HAZARD-24 红验证据（催缴周期/次数/每日幂等/终态停止）。
-- [ ] US-ENT P0 14 条＋US-CLI-04 逐条 GWT 核对表（回指 enterprise.md/client.md 编号，不复制判据；Q-4 补验项单列）。
-- [ ] 支付联调证据（Q-3 裁定口径：沙箱/商户号真实记录）；缺环境如实记阻断，不以 Fake 门冒充真实渠道通过。
-- [ ] 全量门复跑＋报告落盘；`make guardrails`、`git diff --check`。
+- [x] L3：邀请（单个/CSV）→一步注册加入→额度生效（US-ENT-02/03→US-CLI-04→US-ENT-08；链路定义 design/README.md §4）。（make e2e-l3＝InvitationIT/InvitedRegisterIT/QuotaIT/MemberQuotaGuardIT 14/14）
+- [x] L8：策略变更→三层拒绝（网关 403＋预检拒＋客户端授权模型视图置灰）＋「更严格者胜」＋在途快照/耗尽立即停。（make e2e-l8＝PolicyIT/L8PolicyChainIT 5/5；置灰视图数据源=/me/organization.allowed_model_ids＋客户端页）
+- [x] L9：建团首购→席位即时→邀请→额度生效；单归属负例（ACCOUNT_ALREADY_IN_ORGANIZATION）与 payment_conflict 人工处置（HAZARD-25）。（make e2e-l9＝OrgProvisioningIT/FulfillmentIT/RenewalRetryIT/MonthlyReportIT 18/18）
+- [x] HAZARD-24 红验证据（催缴周期/次数/每日幂等/终态停止）。（RenewalRetryIT 催缴-2/6；报告 §5）
+- [x] US-ENT P0 14 条＋US-CLI-04 逐条 GWT 核对表（回指 enterprise.md/client.md 编号，不复制判据；Q-4 补验项单列）。（报告 §3/§4）
+- [x] 支付联调证据（Q-3 裁定口径：沙箱/商户号真实记录）；缺环境如实记阻断，不以 Fake 门冒充真实渠道通过。（SDK 版本核证落码；商户号/沙箱密钥未注入→阻断清单，报告 §5/§6）
+- [x] 全量门复跑＋报告落盘；`make guardrails`、`git diff --check`。（make check 退出码 0；全量 *IT 61 文件 307/307；console 三件套绿；client-check 绿＋SMOKE_PASS identity；guardrails 三项绿；diff --check 干净——报告 §2/§8）
 
 ```bash
 make check

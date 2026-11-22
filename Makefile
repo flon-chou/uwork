@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check console-check cloud-test check paths-check e2e-l1 e2e-l5 e2e-l7 e2e-foundation foundation-check poc-gateway
+.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-test kernel-lint client-check console-check cloud-test check paths-check e2e-l1 e2e-l5 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-foundation foundation-check poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -20,6 +20,19 @@ e2e-l5:
 # ＋平台运营权限负例（Q-10 三点清单）。IT 过滤必须带 -Dtest=（同上）
 e2e-l7:
 	cd uwork-server && mvn -q test -Dtest='L7PricingIT,AdminPermissionIT' -Dgroups=it -Dsurefire.exclude.it=
+
+# 阶段 4 验收门：L3 邀请链（单个/CSV→一步注册加入→额度生效；US-ENT-02/03→US-CLI-04→US-ENT-08）。
+# IT 过滤必须带 -Dtest=（同上）
+e2e-l3:
+	cd uwork-server && mvn -q test -Dtest='InvitationIT,InvitedRegisterIT,QuotaIT,MemberQuotaGuardIT' -Dgroups=it -Dsurefire.exclude.it=
+
+# 阶段 4 验收门：L8 策略链（策略变更→三层拒绝〔网关403＋预检拒＋客户端置灰视图数据源〕＋更严格者胜＋在途快照/耗尽立即停）
+e2e-l8:
+	cd uwork-server && mvn -q test -Dtest='PolicyIT,L8PolicyChainIT' -Dgroups=it -Dsurefire.exclude.it=
+
+# 阶段 4 验收门：L9 建团链（建团首购→席位即时→邀请→额度生效＋单归属负例与 payment_conflict 人工处置〔HAZARD-25〕＋催缴〔HAZARD-24〕）
+e2e-l9:
+	cd uwork-server && mvn -q test -Dtest='OrgProvisioningIT,FulfillmentIT,RenewalRetryIT,MonthlyReportIT' -Dgroups=it -Dsurefire.exclude.it=
 
 # PoC 判据（§6.7；P-11）：显式路径运行不受 norecursedirs 排除影响；上游密钥经 env 注入
 poc-gateway:

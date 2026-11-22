@@ -1,0 +1,216 @@
+import { StrictMode, useEffect, useMemo, useRef, useState } from "react";
+import { Button, Space, Typography } from "antd";
+import { Bubble, Prompts, Sender, XProvider } from "@ant-design/x";
+import { StopOutlined } from "@ant-design/icons";
+
+/**
+ * 会话工作台（阶段 5 T-a07；US-CLI-53；ADR-009/P-2）。
+ *
+ * - 消息流＝AntD X（Bubble/Sender/XProvider）；思考块折叠与工具卡经
+ *   Bubble 变体渲染（事件流 thinking/tool 事件）；轮次消耗尾部占位
+ *   （消耗视图数据源落 T-d0x，本页留尾部行占位）。
+ * - 新会话空态：问候语＋输入框＋预置问题（不设独立欢迎页）。
+ * - 打断：流式进行中显示「停止」按钮；打断受理后渲染「已打断」终态行
+ *   （SSE 合成终态事件 uwork.interrupted；收尾 finished_reason=interrupted
+ *   由内核结算，见 §8.13 interrupt 行）。
+ */
+
+export interface ChatMessage {
+  key: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  variant?: "thinking" | "tool" | "terminal";
+  collapsible?: boolean;
+}
+
+const PRESET_QUESTIONS = [
+  { key: "preset-1", label: "帮我整理这份会议纪要的待办事项" },
+  { key: "preset-2", label: "把这份通知改写为正式公文口径" },
+  { key: "preset-3", label: "总结当前空间内文档的核心结论" },
+];
+
+function messageToBubble(message: ChatMessage): {
+  key: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  variant: "borderless" | "filled" | "outlined" | "shadow";
+} {
+  const variant =
+    message.variant === "terminal"
+      ? "borderless"
+      : message.variant === "thinking" || message.variant === "tool"
+        ? "outlined"
+        : message.role === "user"
+          ? "filled"
+          : "shadow";
+  return { key: message.key, role: message.role, content: message.content, variant };
+}
+
+export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId: string | null }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [streaming, setStreaming] = useState(false);
+  const seqRef = useRef(0);
+  const nextKey = () => `m-${(seqRef.current += 1)}`;
+
+  useEffect(() => {
+    const off = window.uwork.chat.onEvent(
+      (sessionIdOfEvent: string, event: { kind?: string; [k: string]: unknown }) => {
+        if (sessionIdOfEvent !== sessionId) return;
+        const kind = String(event.kind ?? "");
+        if (kind === "uwork.interrupted") {
+          setStreaming(false);
+          setMessages((prev) => [
+            ...prev,
+            {
+              key: nextKey(),
+              role: "system",
+              content: "已打断（本轮按已产生用量结算收尾）",
+              variant: "terminal",
+            },
+          ]);
+          return;
+        }
+        if (kind === "reply_started" || kind === "reply_start") {
+          setStreaming(true);
+          return;
+        }
+        if (kind === "reply_finished" || kind === "reply_end") {
+          setStreaming(false);
+          return;
+        }
+        const payload = (event.payload ?? {}) as Record<string, unknown>;
+        const text = typeof payload.text === "string" ? payload.text : "";
+        if (kind === "thinking" || kind === "reasoning") {
+          if (text) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                key: nextKey(),
+                role: "assistant",
+                content: `思考：${text}`,
+                variant: "thinking",
+                collapsible: true,
+              },
+            ]);
+          }
+          return;
+        }
+        if (kind === "tool_call" || kind === "tool") {
+          const name = typeof payload.name === "string" ? payload.name : "工具";
+          setMessages((prev) => [
+            ...prev,
+            {
+              key: nextKey(),
+              role: "assistant",
+              content: `工具调用：${name}`,
+              variant: "tool",
+              collapsible: true,
+            },
+          ]);
+          return;
+        }
+        if (kind === "text" || kind === "message" || kind === "assistant") {
+          if (text) {
+            setMessages((prev) => [
+              ...prev,
+              { key: nextKey(), role: "assistant", content: text },
+            ]);
+          }
+        }
+      },
+    );
+    return off;
+  }, [sessionId]);
+
+  const bubbleItems = useMemo(() => messages.map(messageToBubble), [messages]);
+
+  const send = async (text: string) => {
+    if (!sessionId || !agentId || !text.trim()) return;
+    setMessages((prev) => [
+      ...prev,
+      { key: nextKey(), role: "user", content: text },
+    ]);
+    setStreaming(true);
+    const outcome = await window.uwork.chat.send(sessionId, agentId, text);
+    if (outcome.status !== 200) {
+      setStreaming(false);
+      setMessages((prev) => [
+        ...prev,
+        { key: nextKey(), role: "system", content: "本轮发送失败，请重试" },
+      ]);
+    }
+  };
+
+  const interrupt = async () => {
+    if (!sessionId || !agentId) return;
+    const outcome = await window.uwork.chat.interrupt(sessionId, agentId);
+    if (outcome.status !== 200) {
+      setMessages((prev) => [
+        ...prev,
+        { key: nextKey(), role: "system", content: "打断未受理，请重试" },
+      ]);
+    }
+    // 受理后的终态行由合成事件 uwork.interrupted 驱动
+  };
+
+  const empty = messages.length === 0 && !streaming;
+
+  return (
+    <XProvider>
+      <div style={{ display: "flex", flexDirection: "column", height: "100vh", padding: 16 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <Typography.Title level={5} style={{ margin: 0 }}>
+            {sessionId === null ? "新会话" : "会话工作台"}
+          </Typography.Title>
+          {streaming && (
+            <Button
+              danger
+              size="small"
+              icon={<StopOutlined />}
+              aria-label="打断当前轮"
+              onClick={() => void interrupt()}
+            >
+              停止
+            </Button>
+          )}
+        </div>
+        <div style={{ flex: 1, overflowY: "auto", marginTop: 12 }}>
+          {empty ? (
+            <div aria-label="新会话空态" style={{ padding: "48px 8px" }}>
+              <Typography.Paragraph>
+                你好，我是 UWork 工作台助手。选择左侧空间后直接开始，或从下面的问题入手。
+              </Typography.Paragraph>
+              <Prompts
+                title="预置问题"
+                items={PRESET_QUESTIONS}
+                onItemClick={(info: { data: { label?: unknown } }) => {
+                  const label = info.data.label;
+                  if (typeof label === "string" && label) void send(label);
+                }}
+                vertical
+              />
+            </div>
+          ) : (
+            <Bubble.List items={bubbleItems} />
+          )}
+          {/* 轮次消耗尾部占位：消耗视图数据源随计费链（T-d0x）接入 */}
+          {messages.length > 0 && (
+            <Typography.Text
+              type="secondary"
+              style={{ display: "block", textAlign: "right", marginTop: 8 }}
+            >
+              本轮消耗：—— 积分（占位，待计费链接入）
+            </Typography.Text>
+          )}
+        </div>
+        <Space.Compact style={{ marginTop: 12 }} block>
+          <Sender
+            placeholder={sessionId === null ? "请先选择或创建会话" : "输入内容，Enter 发送"}
+            disabled={sessionId === null || agentId === null}
+            onSubmit={(value) => void send(value)}
+          />
+        </Space.Compact>
+      </div>
+    </XProvider>
+  );
+}

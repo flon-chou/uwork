@@ -61,6 +61,14 @@ const uworkStub: Window["uwork"] = {
     deleteMemory: () => ok({}),
     dream: () => ok({ ran: false, reason: "stub" }),
   },
+  // 阶段 5 T-a07：会话工作台（追加）
+  chat: {
+    open: () => Promise.resolve({ ok: true }),
+    close: () => Promise.resolve({ ok: true }),
+    send: () => ok({}),
+    interrupt: () => ok({ settled: true }),
+    onEvent: () => () => {},
+  },
 };
 
 describe("App 冒烟", () => {

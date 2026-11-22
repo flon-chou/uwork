@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router";
+import { Navigate, Route, Routes, useNavigate, useParams } from "react-router";
 import { Home } from "./pages/Home";
 import { Login } from "./pages/Login";
 import { Forgot } from "./pages/Forgot";
@@ -8,7 +8,20 @@ import InvitedRegister from "./pages/InvitedRegister";
 import Organization from "./pages/Organization";
 // 阶段 5 T-a02：工作空间页（左侧两组数据面）
 import { Workspace } from "./pages/Workspace";
+// 阶段 5 T-a07：会话工作台（AntD X 消息流＋打断）
+import { Chat } from "./pages/Chat";
 import { authStore, useAuthStore } from "./authStore";
+
+/** T-a07：路由参数→Chat props 适配（sessionId/agentId 由导航态携带）。 */
+function ChatRouteWithParams() {
+  const params = useParams();
+  return (
+    <Chat
+      sessionId={params.sessionId ?? null}
+      agentId={params.agentId ?? null}
+    />
+  );
+}
 
 export function App() {
   const loggedIn = useAuthStore((s) => s !== null);
@@ -52,6 +65,17 @@ export function App() {
       <Route path="/organization" element={loggedIn ? <Organization /> : <Navigate to="/login" replace />} />
       {/* 阶段 5 T-a02：工作空间页（追加挂接段） */}
       <Route path="/workspace" element={loggedIn ? <Workspace /> : <Navigate to="/login" replace />} />
+      {/* 阶段 5 T-a07：会话工作台（追加挂接段；:sessionId/:agentId 经导航态传入） */}
+      <Route
+        path="/chat"
+        element={loggedIn ? <Chat sessionId={null} agentId={null} /> : <Navigate to="/login" replace />}
+      />
+      <Route
+        path="/chat/:sessionId/:agentId"
+        element={
+          loggedIn ? <ChatRouteWithParams /> : <Navigate to="/login" replace />
+        }
+      />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

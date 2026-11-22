@@ -78,6 +78,26 @@ const api = {
       ipcRenderer.invoke("workspace:deleteMemory", spaceId, memoryId),
     dream: (spaceId: string) => ipcRenderer.invoke("workspace:dream", spaceId),
   },
+  // 阶段 5 T-a07：会话工作台（SSE 通道＋发送＋打断；§8.13 interrupt 行）
+  chat: {
+    open: (sessionId: string, agentId: string) =>
+      ipcRenderer.invoke("chat:open", sessionId, agentId),
+    close: (sessionId: string) => ipcRenderer.invoke("chat:close", sessionId),
+    send: (sessionId: string, agentId: string, text: string) =>
+      ipcRenderer.invoke("chat:send", sessionId, agentId, text),
+    interrupt: (sessionId: string, agentId: string) =>
+      ipcRenderer.invoke("chat:interrupt", sessionId, agentId),
+    onEvent: (
+      listener: (sessionId: string, event: Record<string, unknown>) => void,
+    ) => {
+      const handler = (
+        _e: Electron.IpcRendererEvent,
+        envelope: { sessionKey: string; event: Record<string, unknown> },
+      ) => listener(envelope.sessionKey, envelope.event);
+      ipcRenderer.on("chat:event", handler);
+      return () => ipcRenderer.removeListener("chat:event", handler);
+    },
+  },
 };
 
 export type UworkApi = typeof api;

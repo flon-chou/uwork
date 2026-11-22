@@ -67,6 +67,20 @@ interface UworkBridge {
     deleteMemory: (spaceId: string, memoryId: string) => Promise<AuthCallResult>;
     dream: (spaceId: string) => Promise<AuthCallResult>;
   };
+  // 阶段 5 T-a07：会话工作台（SSE 通道＋发送＋打断；§8.13 interrupt 行）
+  chat: {
+    open: (sessionId: string, agentId: string) => Promise<{ ok: boolean }>;
+    close: (sessionId: string) => Promise<{ ok: boolean }>;
+    send: (
+      sessionId: string,
+      agentId: string,
+      text: string,
+    ) => Promise<AuthCallResult>;
+    interrupt: (sessionId: string, agentId: string) => Promise<AuthCallResult>;
+    onEvent: (
+      listener: (sessionId: string, event: Record<string, unknown>) => void,
+    ) => () => void;
+  };
 }
 
 declare global {

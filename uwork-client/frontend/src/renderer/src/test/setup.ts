@@ -74,6 +74,24 @@ if (typeof window !== "undefined") {
     }
     Object.defineProperty(window, "ResizeObserver", { writable: true, value: ResizeObserverStub });
   }
+  // AntD X 消息流滚动兼容钩子依赖 IntersectionObserver（jsdom 未实现——T-a07 增补）
+  if (!window.IntersectionObserver) {
+    class IntersectionObserverStub {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords(): IntersectionObserverEntry[] {
+        return [];
+      }
+      root: Element | null = null;
+      rootMargin: string = "";
+      thresholds: readonly number[] = [];
+    }
+    Object.defineProperty(window, "IntersectionObserver", {
+      writable: true,
+      value: IntersectionObserverStub,
+    });
+  }
   if (!Element.prototype.scrollIntoView) {
     Element.prototype.scrollIntoView = () => {};
   }

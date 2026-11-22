@@ -70,6 +70,14 @@ export function Home() {
           />
         )}
         <div style={{ display: "flex", gap: 8 }}>
+          {/* 阶段 5 T-a02：工作空间入口（左侧两组数据面） */}
+          <Button type="link" onClick={() => navigate("/workspace")}>
+            工作空间
+          </Button>
+          {/* 阶段 5 T-a07：会话工作台入口（新会话空态） */}
+          <Button type="link" onClick={() => navigate("/chat")}>
+            会话工作台
+          </Button>
           {hasOrg && (
             <Button type="link" onClick={() => navigate("/organization")}>
               我的组织

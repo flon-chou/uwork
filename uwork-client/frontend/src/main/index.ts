@@ -14,6 +14,10 @@ import { registerUpdaterIpc, scheduleUpdateChecks } from "./updater-ipc";
 import { defaultLegacyRoot, ensureDataRoot, legacyRootHint } from "./first-run";
 import { dataRoot } from "./paths";
 import { KernelSupervisor } from "./kernel";
+// 阶段 5 T-a02：工作空间域 IPC（内核本地 /v1/spaces 票据通道）
+import { registerWorkspaceIpc } from "./workspace";
+// 阶段 5 T-a07：会话工作台 IPC（SSE 通道＋打断）
+import { registerChatIpc } from "./chat";
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
 const smokeIdentity = process.argv.includes("--smoke-identity");
@@ -106,6 +110,10 @@ async function bootstrap(): Promise<void> {
   ipcMain.handle("migration:hint", () => ({
     legacy_detected: legacyRootHint(defaultLegacyRoot(homedir())),
   }));
+  // 阶段 5 T-a02：工作空间域 IPC（追加挂接段；跨泳道共享文件不重排他人段）
+  registerWorkspaceIpc();
+  // 阶段 5 T-a07：会话工作台 IPC（SSE 转发＋打断；窗口解析沿 invite 形制）
+  registerChatIpc(() => (win.isDestroyed() ? null : win));
   const win = new BrowserWindow({
     width: 1024,
     height: 700,

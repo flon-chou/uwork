@@ -73,6 +73,29 @@ const uworkStub: Window["uwork"] = {
   migration: {
     hint: () => Promise.resolve({ legacy_detected: false }),
   },
+  // 阶段 5 T-a02/T-a03/T-a06：workspace 段加入桥签名（追加；类型完整性防接口漂移）
+  workspace: {
+    list: () => ok({ spaces: [] }),
+    create: () => ok({}),
+    rename: () => ok({}),
+    convertDefault: () => ok({}),
+    archive: () => ok({}),
+    folders: () => ok({ folders: [] }),
+    bindFolder: () => ok({}),
+    setPrimary: () => ok({}),
+    unbind: () => ok({}),
+    memories: () => ok({ memories: [] }),
+    deleteMemory: () => ok({}),
+    dream: () => ok({ ran: false, reason: "stub" }),
+  },
+  // 阶段 5 T-a07：会话工作台（追加）
+  chat: {
+    open: () => Promise.resolve({ ok: true }),
+    close: () => Promise.resolve({ ok: true }),
+    send: () => ok({}),
+    interrupt: () => ok({ settled: true }),
+    onEvent: () => () => {},
+  },
 };
 
 describe("App 冒烟", () => {

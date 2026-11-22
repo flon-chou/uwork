@@ -94,6 +94,49 @@ const api = {
   migration: {
     hint: () => ipcRenderer.invoke("migration:hint"),
   },
+  // 阶段 5 T-a02：工作空间域（白名单 IPC；内核本地 /v1/spaces 票据通道，§8.13）
+  workspace: {
+    list: () => ipcRenderer.invoke("workspace:list"),
+    create: (name: string) => ipcRenderer.invoke("workspace:create", name),
+    rename: (spaceId: string, name: string) =>
+      ipcRenderer.invoke("workspace:rename", spaceId, name),
+    convertDefault: (spaceId: string) =>
+      ipcRenderer.invoke("workspace:convertDefault", spaceId),
+    archive: (spaceId: string) => ipcRenderer.invoke("workspace:archive", spaceId),
+    // 阶段 5 T-a03：文件夹绑定域（追加段）
+    folders: (spaceId: string) => ipcRenderer.invoke("workspace:folders", spaceId),
+    bindFolder: (spaceId: string, realPath: string, confirmed: boolean) =>
+      ipcRenderer.invoke("workspace:bindFolder", spaceId, realPath, confirmed),
+    setPrimary: (spaceId: string, folderId: string) =>
+      ipcRenderer.invoke("workspace:setPrimary", spaceId, folderId),
+    unbind: (spaceId: string, folderId: string) =>
+      ipcRenderer.invoke("workspace:unbind", spaceId, folderId),
+    // 阶段 5 T-a06：记忆页与 dream 双形态（追加段）
+    memories: (spaceId: string) => ipcRenderer.invoke("workspace:memories", spaceId),
+    deleteMemory: (spaceId: string, memoryId: string) =>
+      ipcRenderer.invoke("workspace:deleteMemory", spaceId, memoryId),
+    dream: (spaceId: string) => ipcRenderer.invoke("workspace:dream", spaceId),
+  },
+  // 阶段 5 T-a07：会话工作台（SSE 通道＋发送＋打断；§8.13 interrupt 行）
+  chat: {
+    open: (sessionId: string, agentId: string) =>
+      ipcRenderer.invoke("chat:open", sessionId, agentId),
+    close: (sessionId: string) => ipcRenderer.invoke("chat:close", sessionId),
+    send: (sessionId: string, agentId: string, text: string) =>
+      ipcRenderer.invoke("chat:send", sessionId, agentId, text),
+    interrupt: (sessionId: string, agentId: string) =>
+      ipcRenderer.invoke("chat:interrupt", sessionId, agentId),
+    onEvent: (
+      listener: (sessionId: string, event: Record<string, unknown>) => void,
+    ) => {
+      const handler = (
+        _e: Electron.IpcRendererEvent,
+        envelope: { sessionKey: string; event: Record<string, unknown> },
+      ) => listener(envelope.sessionKey, envelope.event);
+      ipcRenderer.on("chat:event", handler);
+      return () => ipcRenderer.removeListener("chat:event", handler);
+    },
+  },
 };
 
 export type UworkApi = typeof api;

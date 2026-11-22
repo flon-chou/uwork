@@ -1,0 +1,143 @@
+/**
+ * 工作空间 IPC 面（阶段 5 T-a02；US-CLI-11/16）：renderer → preload → main →
+ * 内核本地 /v1/spaces 端点（§8.13 登记；内核票据绑定活跃账号，§3.2 单运行时）。
+ * 渲染层零 electron 导入（GUARDRAIL-14）；IPC 返回体不含凭据。
+ */
+
+import { ipcMain } from "electron";
+import { activeAccountId, supervisor } from "./auth";
+
+interface IpcResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+/** 内核本地产品端点调用（票据通道；活跃账号运行时就位后可用）。 */
+async function kernelSpaceJson(
+  path: string,
+  init?: { method?: string; body?: unknown },
+): Promise<IpcResult> {
+  const accountId = activeAccountId();
+  if (accountId === null) return { status: 401, body: { detail: "未登录" } };
+  const method =
+    init?.body === undefined ? (init?.method ?? "GET") : (init?.method ?? "POST");
+  let response: Response;
+  try {
+    response = await supervisor.request(path, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        "x-uwork-kernel-ticket": supervisor.ticket(accountId),
+      },
+      body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  } catch {
+    return { status: 503, body: { detail: "内核未启动或不可达" } };
+  }
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { detail: text };
+    }
+  }
+  return { status: response.status, body: parsed };
+}
+
+export function registerWorkspaceIpc(): void {
+  // 空间列表（左侧两组数据面：kind 供「按会话/自定义空间」分组，§8.6）
+  ipcMain.handle("workspace:list", () => kernelSpaceJson("/v1/spaces"));
+
+  // 创建自定义空间（上限 20/活跃名唯一由内核校验，§8.2）
+  ipcMain.handle("workspace:create", (_e, name: string) =>
+    kernelSpaceJson("/v1/spaces", { method: "POST", body: { name } }),
+  );
+
+  // 重命名（含默认空间，§8.6 命名行）
+  ipcMain.handle("workspace:rename", (_e, spaceId: string, name: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}`, {
+      method: "PATCH",
+      body: { name },
+    }),
+  );
+
+  // 默认空间转普通（§8.6 转换行）
+  ipcMain.handle("workspace:convertDefault", (_e, spaceId: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}`, {
+      method: "PATCH",
+      body: { convert_default: true },
+    }),
+  );
+
+  // 归档（默认空间不可删只可归档，§8.6）
+  ipcMain.handle("workspace:archive", (_e, spaceId: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}`, {
+      method: "PATCH",
+      body: { archived: true },
+    }),
+  );
+
+  // —— T-a03 文件夹绑定域（US-CLI-12/13/15；§8.2/§8.5-L1/§8.13）——
+
+  // 绑定清单（含本机可用性派生位：换机/失效即 available=false）
+  ipcMain.handle("workspace:folders", (_e, spaceId: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/folders`),
+  );
+
+  // 绑定本机目录（L1 红线/判重/上限由内核校验；confirmed=网络盘确认）
+  ipcMain.handle(
+    "workspace:bindFolder",
+    (_e, spaceId: string, realPath: string, confirmed: boolean) =>
+      kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/folders`, {
+        method: "POST",
+        body: { real_path: realPath, confirmed },
+      }),
+  );
+
+  // 设主（每设备一主；二次确认在渲染层，US-CLI-13）
+  ipcMain.handle(
+    "workspace:setPrimary",
+    (_e, spaceId: string, folderId: string) =>
+      kernelSpaceJson(
+        `/v1/spaces/${encodeURIComponent(spaceId)}/folders/${encodeURIComponent(folderId)}/primary`,
+        { method: "POST", body: {} },
+      ),
+  );
+
+  // 解绑（执行根占用/主文件夹未换主由内核拒；磁盘文件保留）
+  ipcMain.handle(
+    "workspace:unbind",
+    (_e, spaceId: string, folderId: string) =>
+      kernelSpaceJson(
+        `/v1/spaces/${encodeURIComponent(spaceId)}/folders/${encodeURIComponent(folderId)}`,
+        { method: "DELETE" },
+      ),
+  );
+
+  // —— T-a06 记忆页与 dream 双形态（US-CLI-21；§8.7/§8.13）——
+
+  // 记忆条目清单（digest/daily 卡片投影；不暴露记忆库物理路径）
+  ipcMain.handle("workspace:memories", (_e, spaceId: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/memories`),
+  );
+
+  // 删除记忆条目（内核删卡＋reindex 先于返回）
+  ipcMain.handle(
+    "workspace:deleteMemory",
+    (_e, spaceId: string, memoryId: string) =>
+      kernelSpaceJson(
+        `/v1/spaces/${encodeURIComponent(spaceId)}/memories/${encodeURIComponent(memoryId)}`,
+        { method: "DELETE" },
+      ),
+  );
+
+  // 立即整理记忆（manual→官方 auto_dream；计费独立项经既有云端链）
+  ipcMain.handle("workspace:dream", (_e, spaceId: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/dream`, {
+      method: "POST",
+      body: { source: "manual" },
+    }),
+  );
+}

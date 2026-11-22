@@ -1,9 +1,9 @@
-"""工作空间执行根与会话关联（T-a01；US-CLI-11 半边；§8.2/§8.3/§8.6/§8.13）。
+"""工作空间执行根与会话关联（T-a01/T-a02；US-CLI-11；§8.3/§8.6/§8.13）。
 
-SpaceWorkspaceManager 骨架：空间实体落账号 platform.db（business_space /
-business_space_folder / business_space_session，DDL 真源=§2.7.2
-local_schema.sql，零 DDL 增量），向官方 ``workspace.workdir`` 提供会话执行根
-（§8.3 解析算法，非官方方法签名）：
+SpaceWorkspaceManager 主体：向官方 ``workspace.workdir`` 提供会话执行根
+（§8.3 解析算法，非官方方法签名）。实体 CRUD（创建/列表/改名/转普通/归档/
+回收站删除）触 400 行拆分至 spaces_crud.py（计划 §7 台账口径），本模块经
+继承持有该面并再导出公共符号（测试与挂接方按本模块导入不变）。
 
 - ``bind_session``：官方会话创建（``POST /sessions/``，不传 cwd、不把
   space_id 传为官方 workspace_id，§8.6）之后落业务关联；space_id 省缺＝
@@ -13,57 +13,39 @@ local_schema.sql，零 DDL 增量），向官方 ``workspace.workdir`` 提供会
   无关联报 SPACE_SESSION_UNBOUND；设备或执行根未就绪报
   SPACE_EXECUTION_ROOT_UNAVAILABLE（提示重新绑定，不静默切账号层目录）。
 
-本地端点按 §8.13 登记：``POST /v1/sessions/{session_id}/bind``（本任务面；
-空间 CRUD 端点随 T-a02 扩展本路由）。
+本地端点按 §8.13 登记：``POST /v1/sessions/{session_id}/bind``（会话关联）
+＋spaces_crud 注册的 ``/v1/spaces`` CRUD。
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import secrets
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
-
-from uwork_kernel.device import read_device_record
-
-# 错误码登记（软件设计 §8.3；提示语面向重新绑定，不静默切换执行根）
-SPACE_SESSION_UNBOUND = "SPACE_SESSION_UNBOUND"
-SPACE_EXECUTION_ROOT_UNAVAILABLE = "SPACE_EXECUTION_ROOT_UNAVAILABLE"
-
-# 短 ID 规范（§2.3.1）：纯随机 60 bit、base32 小写、12 字符，表内 PK 兜底
-_SPACE_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
-_SPACE_ID_LENGTH = 12
-_DEFAULT_SPACE_NAME = "默认空间"
-
-
-class SpaceError(Exception):
-    """空间域产品错误（code 为 §8.2/§8.3 登记错误码，message 中文提示）。"""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-
-
-@dataclass(frozen=True)
-class SpaceRow:
-    """business_space 活跃行视图（删除/云端缓存字段不在骨架面）。"""
-
-    id: str
-    owner_type: str
-    owner_id: str
-    name: str
-    kind: str
-    default_session_id: str | None
-    status: str
-    folder_limit: int
-    created_at: str
-    updated_at: str
+from uwork_kernel.spaces_crud import (
+    SPACE_DELETE_FORBIDDEN,
+    SPACE_EXECUTION_ROOT_UNAVAILABLE,
+    SPACE_FOLDER_OUT_OF_SCOPE,
+    SPACE_LIMIT_REACHED,
+    SPACE_MIGRATE_FORBIDDEN,
+    SPACE_NAME_TAKEN,
+    SPACE_SESSION_BUSY,
+    SPACE_SESSION_UNBOUND,
+    SpaceError,
+    SpaceRow,
+)
+from uwork_kernel.spaces_folders import (
+    SPACE_FOLDER_DUPLICATE,
+    SPACE_FOLDER_IN_USE,
+    SPACE_PRIMARY_REQUIRED,
+    SpaceFolderManager,
+)
 
 
 @dataclass(frozen=True)
@@ -77,40 +59,12 @@ class SessionBinding:
     created_at: str
 
 
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat()
-
-
-def _new_space_id() -> str:
-    return "".join(secrets.choice(_SPACE_ID_ALPHABET) for _ in range(_SPACE_ID_LENGTH))
-
-
-class SpaceWorkspaceManager:
+class SpaceWorkspaceManager(SpaceFolderManager):
     """账号级工作空间管理器（account_dir=runtime_paths.account_dir 产物，
-    目录名即账号键；device_id 经 §7.14 设备身份登记读取）。"""
-
-    def __init__(self, account_dir: Path) -> None:
-        self.account_dir = account_dir
-        self.account_id = account_dir.name
-        self._db_path = account_dir / "platform.db"
+    目录名即账号键；device_id 经 §7.14 设备身份登记读取）。继承链：
+    CRUD（spaces_crud）→ 文件夹域（spaces_folders）→ 会话关联域（本模块）。"""
 
     # —— 产品接口 ——
-
-    def create_space(self, name: str, kind: str = "normal") -> SpaceRow:
-        """显式创建普通空间（默认空间按会话自动落位，§8.6/§8.13）。"""
-        if kind != "normal":
-            raise ValueError("默认空间由会话关联自动落位（§8.6），不走显式创建")
-        clean = name.strip()
-        if not clean:
-            raise ValueError("空间名不能为空")
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                return self._insert_space(conn, clean, "normal", None)
-
-    def get_space(self, space_id: str) -> SpaceRow:
-        """读取活跃空间行（不存在或已删除→LookupError）。"""
-        with contextlib.closing(self._connect()) as conn:
-            return self._load_space(conn, space_id)
 
     def bind_session(self, session_id: str, space_id: str | None = None) -> SessionBinding:
         """会话关联空间：官方会话已建（§8.6 消费形态）后落业务关联。
@@ -138,7 +92,7 @@ class SpaceWorkspaceManager:
                         return existing  # 同空间幂等：不动旧快照
                     target = space_id
                 root = self._resolve_root_for_bind(conn, target, device_id)
-                now = _utc_now()
+                now = datetime.now(UTC).isoformat()
                 conn.execute(
                     "INSERT INTO business_space_session"
                     " (session_id, space_id, execution_root, device_id, created_at)"
@@ -188,79 +142,150 @@ class SpaceWorkspaceManager:
             )
         return root
 
+    def policy_inputs(self, session_id: str) -> tuple[Path, list[str]] | None:
+        """策略中间件输入（T-a04；§8.4）：执行根＋本设备附加文件夹清单。
+
+        无绑定/空间已删除/设备未登记返回 None（不装配策略——无归属会话
+        不运行，§8.3）；执行根快照不重读主文件夹。
+        """
+        try:
+            device_id = self._require_device_id()
+            with contextlib.closing(self._connect()) as conn:
+                row = conn.execute(
+                    "SELECT space_id, execution_root FROM business_space_session"
+                    " WHERE session_id=?",
+                    (session_id,),
+                ).fetchone()
+                if row is None:
+                    return None
+                space_id, root_text = str(row[0]), str(row[1])
+                self._load_space(conn, space_id)  # 已删除→静默不装配
+                folders = conn.execute(
+                    "SELECT real_path FROM business_space_folder"
+                    " WHERE space_id=? AND device_id=? ORDER BY added_at",
+                    (space_id, device_id),
+                ).fetchall()
+        except (SpaceError, LookupError):
+            return None
+        return Path(root_text), [str(item[0]) for item in folders]
+
     # —— 内部设施 ——
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path)
-        conn.execute("PRAGMA foreign_keys=ON")
-        return conn
+    def session_space_status(self, session_id: str) -> tuple[str, str] | None:
+        """会话所属空间的 (space_id, status)；无绑定/空间已删除返回 None。
 
-    def _require_device_id(self) -> str:
-        """设备维度必落库（§8.2）；未登记显式报设备未就绪。"""
-        record = read_device_record()
-        entry = record.accounts.get(self.account_id) if record is not None else None
-        if entry is None:
-            raise SpaceError(
-                SPACE_EXECUTION_ROOT_UNAVAILABLE,
-                "设备身份未登记（先完成设备登记再绑定会话，§7.14）",
-            )
-        return entry.device_id
+        供记忆注册表装配门禁（§8.7 写入门禁按空间状态判定）。
+        """
+        try:
+            with contextlib.closing(self._connect()) as conn:
+                row = conn.execute(
+                    "SELECT space_id FROM business_space_session WHERE session_id=?",
+                    (session_id,),
+                ).fetchone()
+                if row is None:
+                    return None
+                space = self._load_space(conn, str(row[0]))
+        except LookupError:
+            return None
+        return space.id, space.status
 
-    def _insert_space(
+    def migrate_session(
         self,
-        conn: sqlite3.Connection,
-        name: str,
-        kind: str,
-        default_session_id: str | None,
-    ) -> SpaceRow:
-        now = _utc_now()
-        while True:
-            space_id = _new_space_id()
-            (taken,) = conn.execute(
-                "SELECT 1 FROM business_space WHERE id=?", (space_id,)
-            ).fetchone() or (None,)
-            if not taken:
-                break
-        conn.execute(
-            "INSERT INTO business_space"
-            " (id, owner_type, owner_id, name, kind, default_session_id, status,"
-            "  folder_limit, created_at, updated_at)"
-            " VALUES (?, 'account', ?, ?, ?, ?, 'active', 16, ?, ?)",
-            (space_id, self.account_id, name, kind, default_session_id, now, now),
-        )
-        return SpaceRow(
-            id=space_id,
-            owner_type="account",
-            owner_id=self.account_id,
-            name=name,
-            kind=kind,
-            default_session_id=default_session_id,
-            status="active",
-            folder_limit=16,
-            created_at=now,
-            updated_at=now,
-        )
+        session_id: str,
+        target_space_id: str,
+        *,
+        org_admin: bool = False,
+    ) -> SessionBinding:
+        """空闲会话迁移（T-a05；§8.6/§8.3 迁移段；在途校验由端点层前置）。
 
-    def _load_space(self, conn: sqlite3.Connection, space_id: str) -> SpaceRow:
+        同一 platform.db 事务内：校验目标根→更新 space_id/execution_root/
+        device_id→写审计；不改其他会话快照；记忆不迁移（旧空间记忆留在旧
+        空间）。跨账号空间拒绝；涉及组织空间须管理员权限声明（角色事实由
+        客户端经云端核验，内核不自判云端角色，§8.8）；云元数据不由本地
+        迁移动作修改（本方法只写 business_space_session 与审计表）。
+        """
+        device_id = self._require_device_id()
+        with contextlib.closing(self._connect()) as conn:
+            with conn:
+                binding = self._load_binding(conn, session_id)
+                if binding is None:
+                    raise SpaceError(
+                        SPACE_SESSION_UNBOUND,
+                        f"会话未建立空间关联：{session_id}（请先绑定空间，§8.3）",
+                    )
+                target = self._load_space(conn, target_space_id)
+                if target.status != "active":
+                    raise ValueError("目标空间已归档，不可迁入（§8.6）")
+                source = self._load_space(conn, binding.space_id)
+                for space in (source, target):
+                    if space.owner_type == "account" and space.owner_id != self.account_id:
+                        raise SpaceError(
+                            SPACE_MIGRATE_FORBIDDEN, "跨账号空间迁移拒绝（§8.6）"
+                        )
+                if (
+                    source.owner_type == "organization"
+                    or target.owner_type == "organization"
+                ) and not org_admin:
+                    raise SpaceError(
+                        SPACE_MIGRATE_FORBIDDEN,
+                        "涉及组织空间的迁移须管理员权限（§8.6；member 入口隐藏）",
+                    )
+                new_root = self._resolve_root_for_bind(conn, target_space_id, device_id)
+                now = datetime.now(UTC).isoformat()
+                conn.execute(
+                    "UPDATE business_space_session"
+                    " SET space_id=?, execution_root=?, device_id=? WHERE session_id=?",
+                    (target_space_id, str(new_root), device_id, session_id),
+                )
+                self._append_audit(
+                    conn,
+                    "space.session.migrated",
+                    {
+                        "session_id": session_id,
+                        "from_space_id": source.id,
+                        "to_space_id": target.id,
+                        "execution_root": str(new_root),
+                        "device_id": device_id,
+                        "occurred_at": now,
+                    },
+                )
+                return SessionBinding(
+                    session_id=session_id,
+                    space_id=target_space_id,
+                    execution_root=str(new_root),
+                    device_id=device_id,
+                    created_at=binding.created_at,
+                )
+
+    def _append_audit(
+        self, conn: sqlite3.Connection, event_type: str, payload: dict[str, object]
+    ) -> None:
+        """端侧审计哈希链追加（business_audit_outbox，DDL 口径：元数据级、
+        无正文；entry_hash=sha256(prev_hash||chain_index||payload)，创世 prev
+        为 64 个 0）。与业务更新同事务写入。"""
         row = conn.execute(
-            "SELECT id, owner_type, owner_id, name, kind, default_session_id,"
-            " status, folder_limit, created_at, updated_at"
-            " FROM business_space WHERE id=? AND deleted_at IS NULL",
-            (space_id,),
+            "SELECT chain_index, entry_hash FROM business_audit_outbox"
+            " ORDER BY chain_index DESC LIMIT 1"
         ).fetchone()
-        if row is None:
-            raise LookupError(f"空间不存在或已删除：{space_id}")
-        return SpaceRow(
-            id=str(row[0]),
-            owner_type=str(row[1]),
-            owner_id=str(row[2]),
-            name=str(row[3]),
-            kind=str(row[4]),
-            default_session_id=None if row[5] is None else str(row[5]),
-            status=str(row[6]),
-            folder_limit=int(row[7]),
-            created_at=str(row[8]),
-            updated_at=str(row[9]),
+        prev_hash = str(row[1]) if row is not None else "0" * 64
+        chain_index = (int(row[0]) + 1) if row is not None else 0
+        payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        entry_hash = hashlib.sha256(
+            f"{prev_hash}{chain_index}{payload_json}".encode()
+        ).hexdigest()
+        conn.execute(
+            "INSERT INTO business_audit_outbox"
+            " (id, chain_index, event_type, payload_json, prev_hash, entry_hash,"
+            "  created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                f"aud{secrets.token_hex(5)}",
+                chain_index,
+                event_type,
+                payload_json,
+                prev_hash,
+                entry_hash,
+                datetime.now(UTC).isoformat(),
+            ),
         )
 
     def _load_binding(
@@ -293,14 +318,6 @@ class SpaceWorkspaceManager:
             return False
         return str(row[0]) == "default" and row[1] == session_id
 
-    def _next_default_name(self, conn: sqlite3.Connection) -> str:
-        (count,) = conn.execute(
-            "SELECT COUNT(*) FROM business_space"
-            " WHERE owner_id=? AND kind='default' AND deleted_at IS NULL",
-            (self.account_id,),
-        ).fetchone() or (0,)
-        return f"{_DEFAULT_SPACE_NAME} · {int(count) + 1}"
-
     def _resolve_root_for_bind(
         self, conn: sqlite3.Connection, space_id: str, device_id: str
     ) -> Path:
@@ -323,57 +340,25 @@ class SpaceWorkspaceManager:
         return root
 
 
-class BindSessionPayload(BaseModel):
-    """bind 请求体：space_id 省缺＝按会话默认空间（§8.6/D-09）。"""
+# 路由装配拆分至 spaces_router.py（spaces.py 触 400 行拆分，计划 §7 台账口径）；
+# 经本模块再导出（app.py 与测试按 uwork_kernel.spaces 导入不变）
+from uwork_kernel.spaces_router import build_spaces_router  # noqa: E402
 
-    space_id: str | None = None
-
-
-# 错误码→HTTP 状态映射（内核本地端点沿 §8.13 登记语义；409=状态冲突）
-_STATUS_BY_CODE: dict[str, int] = {
-    SPACE_SESSION_UNBOUND: 409,
-    SPACE_EXECUTION_ROOT_UNAVAILABLE: 409,
-}
-
-
-def build_spaces_router(manager: SpaceWorkspaceManager) -> APIRouter:
-    """泳道 a 空间产品面路由（§8.13 登记；账号运行时挂接，票据鉴权复用壳层）。"""
-
-    router = APIRouter()
-
-    @router.post("/v1/sessions/{session_id}/bind")
-    def bind_session(
-        session_id: str, payload: BindSessionPayload | None = None
-    ) -> dict[str, object]:
-        try:
-            binding = manager.bind_session(
-                session_id, payload.space_id if payload is not None else None
-            )
-            space = manager.get_space(binding.space_id)
-        except SpaceError as exc:
-            status = _STATUS_BY_CODE.get(exc.code, 400)
-            raise HTTPException(
-                status_code=status,
-                detail={"code": exc.code, "message": exc.message},
-            ) from exc
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
-        except sqlite3.Error as exc:
-            # a01-2：本地关联写入失败（注入中断）显式报错，客户端可幂等补齐
-            raise HTTPException(
-                status_code=503,
-                detail={"message": f"本地关联写入失败，可重试补齐：{exc}"},
-            ) from exc
-        return {
-            "session_id": binding.session_id,
-            "space_id": binding.space_id,
-            "space_name": space.name,
-            "kind": space.kind,
-            "execution_root": binding.execution_root,
-            "device_id": binding.device_id,
-            "created_at": binding.created_at,
-        }
-
-    return router
+__all__ = [
+    "SPACE_DELETE_FORBIDDEN",
+    "SPACE_EXECUTION_ROOT_UNAVAILABLE",
+    "SPACE_FOLDER_DUPLICATE",
+    "SPACE_FOLDER_IN_USE",
+    "SPACE_FOLDER_OUT_OF_SCOPE",
+    "SPACE_LIMIT_REACHED",
+    "SPACE_MIGRATE_FORBIDDEN",
+    "SPACE_NAME_TAKEN",
+    "SPACE_PRIMARY_REQUIRED",
+    "SPACE_SESSION_BUSY",
+    "SPACE_SESSION_UNBOUND",
+    "SessionBinding",
+    "SpaceError",
+    "SpaceRow",
+    "SpaceWorkspaceManager",
+    "build_spaces_router",
+]

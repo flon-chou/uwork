@@ -112,6 +112,14 @@ public class GuardService {
             return stopVerdict(batch, "permission_revoked", BigDecimal.ZERO, null);
         }
         if ("organization".equals(batch.ownerType())) {
+            // §7.11 方案 A 延伸（T10 空间-5）：组织 suspended/dissolved → 在途轮新调用守卫停
+            List<String> orgStatuses = jdbc.queryForList(
+                    "SELECT status FROM business_organization WHERE id = ?",
+                    String.class,
+                    batch.ownerId());
+            if (orgStatuses.isEmpty() || !"active".equals(orgStatuses.get(0))) {
+                return stopVerdict(batch, "permission_revoked", BigDecimal.ZERO, null);
+            }
             List<String> statuses = jdbc.queryForList(
                     "SELECT status FROM business_membership WHERE organization_id = ?"
                             + " AND account_id = ?",

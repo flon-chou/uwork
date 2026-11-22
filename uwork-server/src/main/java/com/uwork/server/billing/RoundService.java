@@ -75,10 +75,18 @@ public class RoundService {
 
     /** 主体解析：个人＝本人；组织＝business_organization_space 行→组织/成员/模型许可（§5.5.2-1）。 */
     public Subject resolveSubject(SessionPrincipal principal, String spaceId, String modelId) {
-        Map<String, Object> space = jdbc.queryForMap(
-                "SELECT organization_id FROM business_organization_space WHERE id = ? AND status = 'active'",
+        List<Map<String, Object>> spaceRows = jdbc.queryForList(
+                "SELECT organization_id FROM business_organization_space WHERE id = ? AND status"
+                        + " = 'active'",
                 spaceId);
-        String organizationId = (String) space.get("organization_id");
+        if (spaceRows.isEmpty()) {
+            // T10 空间-3：归档/删除空间或伪造 space_id 的自报归属拒（语义错误码，原先 500）
+            throw new ApiException(
+                    ApiError.ORG_ACCESS_DENIED,
+                    HttpStatus.FORBIDDEN,
+                    "空间不存在或已归档（组织空间预检拒绝）");
+        }
+        String organizationId = (String) spaceRows.get(0).get("organization_id");
         // §7.11 方案 A（计划 T02 红验先行落点）：主体解析步骤即读组织状态——单行读取、零写放大、
         // 恢复自动放行；非 active 拒绝新预检/新调用登记（复用主体暂停语义码 §5.6）
         String organizationStatus = jdbc.queryForObject(
@@ -207,8 +215,10 @@ public class RoundService {
     }
 
     private Subject resolveSubjectFor(SessionPrincipal principal, String spaceId, String modelId) {
+        // 按行存在性路由（非 active 状态行也走组织路径——由 resolveSubject 语义拒绝归档/删除，
+        // 不能按 active 过滤把归档组织空间误判为个人空间，T10 空间-3）
         boolean orgSpace = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_organization_space WHERE id = ? AND status = 'active'",
+                "SELECT COUNT(*) FROM business_organization_space WHERE id = ?",
                 Integer.class,
                 spaceId) > 0;
         if (orgSpace) {

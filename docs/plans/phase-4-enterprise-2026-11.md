@@ -327,8 +327,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='RenewalRetryIT,DualProductLineIT' -D
 | 空间-4 | version 幂等增量同步 | ix_org_space_sync 游标拉取；archived/deleted 墓碑下发；本地不误删（客户端消费在 T13） |
 | 空间-5 | 组织 suspended/dissolved 联动 | 新预检拒；在途仅已发出单次调用收尾 |
 
-- [ ] 红验先行：member 创建与伪造归属的现状语义化（无组织端点——随本任务首红）。
-- [ ] 本阶段不做内容共享（`business_space_member` 预留位不启用，§8.8）。
+- [x] 红验先行：member 创建与伪造归属的现状语义化（无组织端点——随本任务首红）。（OrgSpaceIT 5 例首红＝端点缺失；另修两处既有语义缺口：归档组织空间被当个人空间路由〔resolveSubjectFor 按 active 过滤〕＋守卫未读组织状态〔方案 A 延伸至在途轮〕）
+- [x] 本阶段不做内容共享（`business_space_member` 预留位不启用，§8.8）。（未启用；空间行仅元数据）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='OrgSpaceIT,RoundIT' -Dgroups=it -Dsurefire.exclude.it=

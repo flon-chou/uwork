@@ -156,6 +156,10 @@ class DualProductLineIT extends ItBase {
             "GET /api/v1/organizations/{id}/subscription",
             "PATCH /api/v1/organizations/{id}/subscription/auto-renew",
             "POST /api/v1/organizations/{id}/subscription/cancel",
+            // 组织空间（§8.8，2026-11-22 阶段 4 T10 落码）
+            "GET /api/v1/organizations/{id}/spaces",
+            "POST /api/v1/organizations/{id}/spaces",
+            "PATCH /api/v1/organizations/{id}/spaces/{space_id}",
             // 审计（§2.6.1）
             "GET /api/v1/admin/audit-events",
             "POST /api/v1/audit/events",

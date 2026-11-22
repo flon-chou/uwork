@@ -46,6 +46,33 @@ const uworkStub: Window["uwork"] = {
     createSpace: () => ok({}),
     leave: () => ok({}),
   },
+  billing: {
+    balance: () => ok({}),
+    pricing: () => ok({}),
+    plans: () => Promise.resolve({ status: 200, body: [] as unknown as AuthCallResult["body"] }),
+    createOrder: () => ok({}),
+    getOrder: () => ok({}),
+    // T-d02：个人订阅（空态 404 透传；开关/退订桩）
+    subscription: () =>
+      Promise.resolve({ status: 404, body: { code: "SUBSCRIPTION_NOT_FOUND" } } as AuthCallResult),
+    setAutoRenew: () => ok({}),
+    cancelSubscription: () => ok({}),
+    ledger: () => ok({ page: 0, size: 20, total: 0, items: [] }),
+  },
+  settings: {
+    getAppearance: () => Promise.resolve({ mode: "system" }),
+    setAppearance: () => Promise.resolve({ mode: "system" }),
+  },
+  updater: {
+    status: () => Promise.resolve({ version: "0.1.0", channel: "stable" }),
+    checkNow: () => Promise.resolve({ status: "up-to-date" }),
+    download: () => Promise.resolve({ status: "rejected", reason: "无更新源" }),
+    installConfirmed: () => Promise.resolve({ status: "no-pending" }),
+    onEvent: () => () => {},
+  },
+  migration: {
+    hint: () => Promise.resolve({ legacy_detected: false }),
+  },
 };
 
 describe("App 冒烟", () => {

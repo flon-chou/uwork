@@ -6,6 +6,12 @@ import { Forgot } from "./pages/Forgot";
 import { Register } from "./pages/Register";
 import InvitedRegister from "./pages/InvitedRegister";
 import Organization from "./pages/Organization";
+// 阶段 5 T-d03：计费页（余额/批次卡与转化引导）
+import { Billing } from "./pages/Billing";
+// 阶段 5 T-d07：设置页（外观三选一）
+import { Settings } from "./pages/Settings";
+// 阶段 5 T-d09：离线横幅（断网边界提示，全路由常挂）
+import { OfflineBanner } from "./components/OfflineBanner";
 import { authStore, useAuthStore } from "./authStore";
 
 export function App() {
@@ -40,7 +46,10 @@ export function App() {
   }, [navigate]);
   if (restoring) return null;
   return (
-    <Routes>
+    <div>
+      {/* 阶段 5 T-d09：离线横幅（在线时不渲染） */}
+      <OfflineBanner />
+      <Routes>
       <Route path="/" element={<Navigate to={loggedIn ? "/home" : "/login"} replace />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
@@ -48,7 +57,12 @@ export function App() {
       <Route path="/invite" element={inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />} />
       <Route path="/home" element={loggedIn ? <Home /> : <Navigate to="/login" replace />} />
       <Route path="/organization" element={loggedIn ? <Organization /> : <Navigate to="/login" replace />} />
+      {/* 阶段 5 T-d03：计费页路由（T-d01：游客可浏览套餐与价格表——购买引导登录） */}
+      <Route path="/billing" element={<Billing />} />
+      {/* 阶段 5 T-d07：设置页路由（外观段；泳道 c 偏好页签后续并入） */}
+      <Route path="/settings" element={loggedIn ? <Settings /> : <Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      </Routes>
+    </div>
   );
 }

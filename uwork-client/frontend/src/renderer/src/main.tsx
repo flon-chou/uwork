@@ -4,17 +4,26 @@ import zhCN from "antd/locale/zh_CN";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { App } from "./App";
+// T-d07：外观三选一（token 单源；即时生效持久化，无需重启）
+import { useEffectiveAppearance } from "./appearanceStore";
+import { themeForAppearance } from "./theme";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
 
-createRoot(document.getElementById("root")!).render(
-  <ConfigProvider locale={zhCN}>
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
-    </QueryClientProvider>
-  </ConfigProvider>
-);
+/** 主题门面：ConfigProvider 算法与 token 全部由 theme.ts 单源驱动。 */
+function ThemedApp() {
+  const appearance = useEffectiveAppearance();
+  return (
+    <ConfigProvider locale={zhCN} theme={themeForAppearance(appearance)}>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <App />
+        </BrowserRouter>
+      </QueryClientProvider>
+    </ConfigProvider>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<ThemedApp />);

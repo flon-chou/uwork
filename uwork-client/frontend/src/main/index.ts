@@ -1,12 +1,25 @@
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, ipcMain } from "electron";
+import { homedir } from "node:os";
 import path from "node:path";
 import { registerAuthIpc } from "./auth";
 import { registerOrgIpc } from "./org";
 import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from "./invite";
+// 阶段 5 T-d03：个人计费面 IPC
+import { registerBillingIpc } from "./billing";
+// 阶段 5 T-d07：设备级设置 IPC（settings.device.json）
+import { registerSettingsIpc } from "./settings-ipc";
+// 阶段 5 T-d08：应用内更新（策略层＋electron-updater 挂接）
+import { registerUpdaterIpc, scheduleUpdateChecks } from "./updater-ipc";
+// 阶段 5 T-d09：首启建目录＋旧根检测（迁移引导位；MigrationWizard 由泳道 b 承载）
+import { defaultLegacyRoot, ensureDataRoot, legacyRootHint } from "./first-run";
+import { dataRoot } from "./paths";
 import { KernelSupervisor } from "./kernel";
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
 const smokeIdentity = process.argv.includes("--smoke-identity");
+// T-d09：冷启动计时（进程起点→主窗口加载完成；本机实测口径，真机分布按 Q-6 记阻断）
+const coldStartBench = process.argv.includes("--cold-start-bench");
+const coldStartBegin = performance.now();
 
 async function runSmoke(): Promise<void> {
   const supervisor = new KernelSupervisor();
@@ -81,6 +94,18 @@ async function bootstrap(): Promise<void> {
   // 阶段 4 T13：组织域 IPC＋邀请链 IPC（唤起协议注册已前置到 whenReady 之前）
   registerOrgIpc();
   registerInviteIpc();
+  // 阶段 5 T-d03：个人计费面 IPC
+  registerBillingIpc();
+  // 阶段 5 T-d07：设备级设置 IPC
+  registerSettingsIpc();
+  // 阶段 5 T-d08：更新 IPC＋启动延迟/每日检查调度
+  registerUpdaterIpc();
+  scheduleUpdateChecks();
+  // 阶段 5 T-d09：首启建目录不报错（幂等）；旧根检测只读（引导位 IPC——向导页泳道 b 挂接）
+  ensureDataRoot(dataRoot());
+  ipcMain.handle("migration:hint", () => ({
+    legacy_detected: legacyRootHint(defaultLegacyRoot(homedir())),
+  }));
   const win = new BrowserWindow({
     width: 1024,
     height: 700,
@@ -101,6 +126,12 @@ async function bootstrap(): Promise<void> {
   // 整改 T13：主窗口就绪后接管唤起 token 补投（冷启动缓冲在页面加载完成后补发；
   // 页面挂载竞态由 preload earlyTokens 订阅补发兜底）
   attachInviteWindow(() => (win.isDestroyed() ? null : win));
+  // T-d09：冷启动计时输出（秒；仅 bench 分支，不进产品路径）
+  if (coldStartBench) {
+    const elapsedMs = performance.now() - coldStartBegin;
+    console.log(`COLD_START_MS=${Math.round(elapsedMs)}`);
+    app.exit(0);
+  }
 }
 
 // 单实例锁（整改 T13/F-17）：竞争失败＝第二实例直接退出——唤起 URL 经 second-instance

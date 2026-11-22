@@ -15,14 +15,15 @@
 | # | 核证项 | 结论 | 证据 |
 |---|---|---|---|
 | Q-3 | @ant-design/x 与 antd ^6.7.1 兼容 | **通过**：最新稳定版 **2.10.0**，peerDependencies=`antd ^6.1.1`＋`react >=18.0.0`；本仓 antd ^6.7.1＋react ^19.3.1 满足（2026-11-23 npm registry 亲验）。引入动作落 T-a07（届时 `pnpm view` 复核最新稳定版后安装） | `npm view @ant-design/x@2.10.0 peerDependencies` |
-| Q-4 | 前端组件测试基建 | 子代理执行中（wt/q4-vitest 泳道；vitest＋jsdom＋@testing-library/react 对齐 console 先例；Makefile client-check 扩段）——结果随合并回填本表 | （待回填） |
+| Q-4 | 前端组件测试基建 | **通过**（2026-11-23）：vitest 5.1.1＋jsdom 31.0.1＋@testing-library/react 16.3.3（＋必需 peer @testing-library/dom 10.4.2）＋@testing-library/jest-dom 8.0.0＋@vitejs/plugin-react 6.3.0，均 `pnpm view` 核证最新稳定且与既有 vite ^8.3.8 栈相容（jest-dom 8 peer 恰要求 vitest ≥5，故不与 console 钉版 vitest 4 混搭）；`make client-check` 扩为 typecheck＋组件测试两门，主仓库合并后亲验全绿（1 passed/1）。冒烟=App.test.tsx（window.uwork 全量签名桩→真实渲染登录页）；electron.vite.config.ts 不存在（electron-vite 默认布局），vitest 配置零别名圈定 src/renderer/src 与构建同构 | wt/q4-vitest 58e95a3→main 并入；版本矩阵见左 |
 | P-10 | skill_paths 粒度/撤销 API/PATCH 四字段/RAG 两模式/dream 形态 | 待 T-b04/T-c04/T-c08/T-a06 实现前核证 | （待回填） |
 
 ## 3. 任务执行台账
 
 | 任务 | 泳道 | commit | 测试结果 | 备注 |
 |---|---|---|---|---|
-| T01 | 统筹 | （本笔） | guardrails＋CloudSchemaIT 绿（见下） | 登记回写 13 处＋ApiError 2 码 |
+| T01 | 统筹 | 6607c99 | guardrails 三项绿＋CloudSchemaIT 1/1（exit 0） | 登记回写 13 处＋ApiError 2 码；D-1/D-3 闭环 |
+| Q-4 基建 | 统筹派发 | 58e95a3（wt/q4-vitest→main 并入） | client-check 扩段后全绿（typecheck＋vitest 1/1）＋guardrails 绿 | 依赖版本矩阵见 §2 |
 
 ## 4. 内核预算台账（估算→实测；随任务收口回填）
 

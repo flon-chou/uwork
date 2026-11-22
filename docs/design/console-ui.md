@@ -287,7 +287,7 @@ uwork-console/src/
 | 已发布 / 生效 / 已接受 | 对勾形 | `colorSuccess` + `colorSuccessBg` | published/active/accepted |
 | 待处理 / 待接受 | 时钟形 | `colorWarning` + `colorWarningBg` | pending |
 | 失败 / 冻结 / 超限 | 叉/警示形 | `colorError` + `colorErrorBg` | error/frozen/over-limit |
-| 已退役 / 下架 / 停用（终态） | 减号形，**弱化** | 中性 `colorTextTertiary`（低饱和，≥4.5） | retired/disabled |
+| 已退役 / 下架 / 停用 / 已过期 / 已撤销 / 已关闭 / 已归档（终态） | 减号形，**弱化** | 中性 `colorTextTertiary`（低饱和，≥4.5） | retired/disabled/expired/revoked/closed/archived（2026-11-22 整改登记扩适用） |
 
 - 状态＝图标形状 + 颜色共同表达（§13.5），不单靠颜色；终态（退役/停用）弱化。
 - 各页一律消费本注册表，禁再各自抄色映射。

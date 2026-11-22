@@ -1699,7 +1699,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 **组织策略配置面（2026-11-22 阶段 4 Q-1/Q-2 裁定登记）**：`GET/PUT /api/v1/organizations/{id}/policy`（owner/admin；受理字段=`business_organization_policy` 列位 allowed_capability_ids/allowed_model_ids/custom_capability_disabled/max_concurrent_runs；max_effort_level/max_window_ratio 为 D-13 预留位**不受理**、界面不展示；变更即 rules_version 递增、下一轮新快照生效，在途轮快照不热更；审计前后值；无效载荷拒 `ORG_POLICY_INVALID`——本节登记）。member 不可读本端点：成员可见授权模型集经 `GET /api/v1/me/organization` 摘要下发（§7.8）。
 
-**订阅读取与退订面（2026-11-22 阶段 4 Q-1 裁定登记）**：`GET /api/v1/organizations/{id}/subscription`（当前订阅卡：版本/席位/周期/auto_renew/到期；owner/admin）、`PATCH /api/v1/organizations/{id}/subscription/auto-renew`（开关即时落库）、`POST /api/v1/organizations/{id}/subscription/cancel`（退订=权益保留至 period_end 后 canceled，无退款路径——全平台口径；owner/admin＋审计）。
+**订阅读取与退订面（2026-11-22 阶段 4 Q-1 裁定登记）**：`GET /api/v1/organizations/{id}/subscription`（当前订阅卡：版本/席位/周期/auto_renew/到期；owner/admin）、`PATCH /api/v1/organizations/{id}/subscription/auto-renew`（开关即时落库）、`POST /api/v1/organizations/{id}/subscription/cancel`（退订=权益保留至 period_end 后 canceled，无退款路径——全平台口径；owner/admin＋审计）。**空态语义（2026-11-22 整改登记）**：存在 canceled 订阅行→返回最新行（含 status/period_end，前端渲染存续态与续费引导）；无任何订阅行→404 `ORG_SUBSCRIPTION_NOT_FOUND`（错误码随本节登记）。
 
 **体验套餐（REQ-BILLING-10，用户补充 2026-11-03）**：`audience='trial'` 的版本化套餐；新账号完成注册后自动发放一次（免购买、免下单，直接创建 `source='trial'` 的积分批次与 `active` 订阅；**发放对象=账号，不区分注册通道**——邮箱注册或手机号通道完成绑定邮箱均发放，2026-11-10 同步轮对齐 US-CLI-44 判据）；额度、有效期、可用模型集、档位/窗口上限全部配置化；每账号每生命周期一次（邮箱唯一性兜底重复注册）；用尽或到期走常规不足拦截与转化引导。**初始值已定（DECISION-29，2026-11-03）**：体验额度 1000 积分、30 天有效、开放全部公开模型；后续一切数值调整经管理端套餐版本（配置驱动，不写死）。
 
@@ -1944,7 +1944,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 **降级路径（2026-11-07 用户裁定）**：不提供降级变更入口、无 `downgrade_settle` 订单——引导「关闭自动续费 → 权益保留至 `period_end` → 到期后重新购买低档版本（`first` 订单）」。
 
-区分与幂等：同 out_trade_no 回调只处理一次，business_key 表示同一购买意图；先查 fulfillment_at，再在主体行锁内核对 expected_subscription_revision。唯一订阅索引仅防双占位，不防陈旧升级。一次性充值包不写 subscription_id，沿 first 批次路径；发放幂等仍按订单键。payment_conflict 为**已收款未履约冲突态**，订单/运营面可查询 paid_at、金额、conflict_reason 与原业务意图，人工处置必须留审计，未处置不得重复发放或标普通 closed；不新增自动退款政策。错误码 `SUBSCRIPTION_REVISION_CONFLICT`（陈旧版本/预期空位不符）、`ORDER_REQUEST_CONFLICT`（同 business_key 对应不同下单参数或资料快照）在本节登记，支付前拒绝可重下单，支付后必须持久化 payment_conflict 而非丢弃回调。
+区分与幂等（2026-11-22 整改登记修订）：同 out_trade_no 回调只处理一次；business_key 表示**未决购买意图**——回读仅命中 `status='created'` 未支付订单（防重复提交）；订单到终态（paid／失败 closed／处置 closed／在途超时 closed）即释放键（`business_key` 改写为「原键#订单ID」），此后同意图再购＝新订单；payment_conflict 未处置保留原键防同意图重复下单；并发插入以 `uq_order_business` 兜底、唯一键冲突即回读未决单。回调入账＝订单状态机判定：仅 `created` 可入账，终态（paid/payment_conflict/closed）幂等 ack 不重跑履约；人工处置为终态 closed 且不得复活（处置关闭同步释放键）；验签后渠道回传金额与订单应付不等（BigDecimal compareTo）→ payment_conflict 留痕不入账（原因「金额不符」），仍受「未处置不得重复发放」约束。先查 fulfillment_at，再在主体行锁内核对 expected_subscription_revision。唯一订阅索引仅防双占位，不防陈旧升级。一次性充值包不写 subscription_id，沿 first 批次路径；发放幂等仍按订单键。payment_conflict 为**已收款未履约冲突态**，订单/运营面可查询 paid_at、金额、conflict_reason 与原业务意图，人工处置必须留审计，未处置不得重复发放或标普通 closed；不新增自动退款政策。错误码 `SUBSCRIPTION_REVISION_CONFLICT`（陈旧版本/预期空位不符）、`ORDER_REQUEST_CONFLICT`（同 business_key 对应不同下单参数或资料快照）在本节登记，支付前拒绝可重下单，支付后必须持久化 payment_conflict 而非丢弃回调。
 
 **下单与支付端点（2026-11-22 阶段 4 Q-1/Q-2/Q-3a 裁定登记）**：`POST /api/v1/orders`（下单：本阶段仅受理 `business_plan.audience='organization'`（trial/个人版本不受理，个人购买面阶段 5 复用同一机制）；建团首购/续购/升级按 §7.4.7 三项判定与 order_type 区分；purchase_context 同事务持久化（§7.4.7）；返回订单＋渠道支付凭据（code_url），console 渲染二维码＋订单状态轮询——P-12）、`GET /api/v1/orders/{id}`（状态轮询；下单账号本人或本组织 owner/admin）、`POST /api/v1/payments/callback/{channel}`（**唯一新增公开入站支付端点**（无登录态）：渠道验签→幂等（先查 fulfillment_at，再主体锁内 expected_subscription_revision）→履约事务；验签失败计数限流复用既有限流先例；伪造签名/重放拒 `PAYMENT_CALLBACK_INVALID`）、`POST /api/v1/admin/orders/{id}/conflict-resolution`（payment_conflict 人工处置，Q-1b：**仅线下处置确认**——运营线下完成退款/客户协商后在平台标记已处置（终态 closed）＋审计；平台侧零资金操作、无手动履约分支；未处置不得重复发放）。错误码本节登记（2026-11-22 阶段 4 Q-2）：`PAYMENT_CALLBACK_INVALID`（回调验签失败/重放）、`PAYMENT_CHANNEL_UNAVAILABLE`（渠道不可用/超时的明确失败，不冒充成功）、`ORDER_INVALID_STATE`（订单状态非法转换，如终态再变更/非待支付重复支付）。
 
@@ -1952,7 +1952,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 - 形态=云端 billing 域定时任务，**复用 §5.9 过期任务模式**（分批 + `FOR UPDATE SKIP LOCKED`；不新增组件、不新增出网点）。
 - 扫描条件：`auto_renew=1 AND status IN ('active','past_due') AND now < period_end AND period_end <= now + 3天`，且主体/组织仍可续费；已退订或组织 dissolved 不创建尝试。扫描取候选后重新锁主体→订阅并复验，不能用扫描快照绕过关闭自动续费。
-- 每周期最多 3 次、UTC 每日最多一次；按 subscription_id+renewal_period_end 统计**全部已创建尝试**（含进行中/失败/成功），不是只计失败。业务键固定为订阅+目标周期+日期，`uq_order_renewal_day` 与 out_trade_no 防重复；创建订单先落库再调用支付 SDK，超时先查支付状态，不生成第二笔同日扣款。
+- 每周期最多 3 次、UTC 每日最多一次；按 subscription_id+renewal_period_end 统计**全部已创建尝试**（含进行中/失败/成功），不是只计失败。业务键固定为订阅+目标周期+日期，`uq_order_renewal_day` 与 out_trade_no 防重复；创建订单先落库再调用支付 SDK（**渠道 SDK 调用移出事务与订阅行锁：建单落库提交后再外呼，2026-11-22 整改登记**），超时先查支付状态，不生成第二笔同日扣款；**在途 created 订单超过其当日窗口仍未支付→closed（business_key 随终态释放）后允许次日尝试——「进行中」以未超时为界（2026-11-22 整改登记）**。催缴通知文案引导「到控制台完成支付」（附订单轮询入口），不宣称已自动扣款（Native 扫码无代扣签约，P-R6 口径）。
 - 失败时订单 closed、订阅 past_due（仍在已付费周期）、revision+1 并通知；次日扫描 past_due 仍可重试，创建新订单记录最新 revision。成功回调版本匹配后恢复 active、顺延周期、revision+1、发批次一次。进行中订单未确认前不建下一尝试，避免延迟成功与重试双扣；若确有两笔支付成功或退订/解散后迟到成功，过期那笔转 payment_conflict 人工处置。
 - 当 now >= period_end，未续费者 canceled、auto_renew=0、revision+1；退订与组织终态立即停止后续扣款，当前周期权益及旧积分批次各按自身期限处理。通知随尝试幂等，每周期最多 3 次。批量阈值/执行限速为实现前值级验证项。
 - 席位联动（US-ENT-16）：组织订阅同一任务同一口径；催缴期间席位不回收（权益=已付费周期内不变）。
@@ -2277,7 +2277,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | 状态 | 迁移 | 操作 |
 |---|---|---|
 | pending → accepted | 被邀者完成流程 | — |
-| pending → expired | 72h 到期 | 定时任务 |
+| pending → expired | 72h 到期 | 定时任务＝每日 `InvitationExpiryJob`（`status='pending' AND expires_at<now` 置 expired；读取时惰性兜底保留；调度白名单显式四任务清单：ReconcileJob/RenewalRetryJob/SubscriptionExpiryJob/InvitationExpiryJob，不放宽任意任务——2026-11-22 整改登记补实现口径） |
 | pending → revoked | 邀请人撤销 | 立即失效 |
 | 重发 | 复用 pending 记录重置过期时间并重发邮件（同组织同邮箱仅一条 pending，部分唯一索引） | 幂等 |
 
@@ -2300,7 +2300,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 3. 上传成员清单 CSV（旧成员邮箱 + 目标角色；来源=旧 agentcore 组织成员导出）
 4. 批量生成邀请并逐个发送邮件（走 §7.4.2 一步流程）
 5. 成员陆续注册/接受；运营看板核验「名单 vs 已加入 vs 席位」差异
-6. 对未响应者重发（≤3 次）；逾期未响应名单回告客户方负责人
+6. 对未响应者重发（≤3 次）；逾期未响应名单回告客户方负责人。**重发语义（2026-11-22 整改登记）**：与组织侧重发同源——复用 InvitationService.resend（轮换 token、重置 72h、邮件正文含 `/invite/{token}` 链接）；≤3 计数口径保留在迁入侧
 7. 全员或约定截止后标记「迁入完成」，全程审计留痕
 ```
 
@@ -2372,7 +2372,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | POST | `/api/v1/invitations/{token}/accept` | 接受邀请（已注册账号路径） |
 | POST | `/api/v1/invitations/{token}/resend` · DELETE（撤销） | 邀请管理（重发重置过期幂等；**组织管理侧重发无次数限制**——≤3 次上限仅迁入工具 resend-pending（§7.4.6），两侧口径不混用） |
 | GET | `/api/v1/organizations/{id}` | 组织详情：名称/信用代码/状态＋席位三数（总量/active 已用/pending 邀请数，§7.11 口径）（2026-11-22 阶段 4 Q-1 登记） |
-| GET | `/api/v1/me/organization` | 当前会话组织归属与角色（无归属空响应）；返回体含**成员可见授权模型集摘要 `allowed_model_ids`**（member 不可读 policy 端点，授权集经本端点下发——console 企业域门控与客户端组织页/授权模型置灰视图共用数据源，US-ENT-09 界面层）（2026-11-22 阶段 4 Q-1 登记） |
+| GET | `/api/v1/me/organization` | 当前会话组织归属与角色（无归属空响应）；返回体含**成员可见授权模型集摘要 `allowed_model_ids`**（member 不可读 policy 端点，授权集经本端点下发——console 企业域门控与客户端组织页/授权模型置灰视图共用数据源，US-ENT-09 界面层）（2026-11-22 阶段 4 Q-1 登记）；**另含本人当期额度行 `quota{period,quota_credits,used_credits,remaining_credits}`**（member 不可读管理面 quota 端点，客户端组织页额度展示数据源——实现既有字段回写登记，2026-11-22 整改登记） |
 | GET | `/api/v1/organizations/{id}/members` | 成员列表（owner/admin）（2026-11-22 阶段 4 Q-1 登记） |
 | DELETE | `/api/v1/organizations/{id}/members/{account_id}` | 移除成员（US-ENT-05；owner/admin；目标 owner 拒 `ORG_OWNER_TRANSFER_REQUIRED`；active→leaving→left＋membership_version+1、席位即时释放；锁序 §7.12）（2026-11-22 阶段 4 Q-1 登记） |
 | POST | `/api/v1/organizations/{id}/leave` | 自助退出（US-ENT-06；owner 退出拒 `ORG_OWNER_TRANSFER_REQUIRED`；即时失效同 §7.12）（2026-11-22 阶段 4 Q-1 登记） |

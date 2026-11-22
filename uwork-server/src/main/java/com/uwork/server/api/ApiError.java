@@ -86,6 +86,7 @@ public final class ApiError {
     // 阶段 4 空间与订单支付域（2026-11-22 Q-2 裁定登记）
     public static final String ORG_SPACE_NAME_TAKEN = "ORG_SPACE_NAME_TAKEN"; // §8.8（同组织 active 空间名重复）
     public static final String ORDER_INVALID_STATE = "ORDER_INVALID_STATE"; // §5.12（订单状态非法转换）
+    public static final String ORG_SUBSCRIPTION_NOT_FOUND = "ORG_SUBSCRIPTION_NOT_FOUND"; // §5.3（组织无任何订阅行，存续态恢复入口；2026-11-22 整改登记）
     public static final String PAYMENT_CALLBACK_INVALID = "PAYMENT_CALLBACK_INVALID"; // §5.12（支付回调验签失败/重放）
     public static final String PAYMENT_CHANNEL_UNAVAILABLE = "PAYMENT_CHANNEL_UNAVAILABLE"; // §5.12（支付渠道不可用/超时明确失败）
     public static final String SUBSCRIPTION_REVISION_CONFLICT = "SUBSCRIPTION_REVISION_CONFLICT"; // §5.12（订阅陈旧版本/预期空位不符；既有登记随 Q-2 落码）

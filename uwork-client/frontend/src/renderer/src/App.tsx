@@ -16,6 +16,7 @@ import { OfflineBanner } from "./components/OfflineBanner";
 import { Workspace } from "./pages/Workspace";
 // 阶段 5 T-a07：会话工作台（AntD X 消息流＋打断）
 import { Chat } from "./pages/Chat";
+import Knowledge from "./pages/Knowledge";
 import { authStore, useAuthStore } from "./authStore";
 
 /** T-a07：路由参数→Chat props 适配（sessionId/agentId 由导航态携带）。 */
@@ -89,6 +90,8 @@ export function App() {
           loggedIn ? <ChatRouteWithParams /> : <Navigate to="/login" replace />
         }
       />
+      <Route path="/settings" element={loggedIn ? <Settings /> : <Navigate to="/login" replace />} />
+      <Route path="/knowledge" element={loggedIn ? <Knowledge /> : <Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </div>

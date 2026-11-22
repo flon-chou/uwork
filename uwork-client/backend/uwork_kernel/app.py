@@ -28,17 +28,29 @@ from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
 
 from uwork_kernel import runtime_paths
+from uwork_kernel.capability_registry import build_models_router, overlay_meta_of
 from uwork_kernel.db import init_databases
-from uwork_kernel.device import build_device_router
+from uwork_kernel.device import build_device_router, read_device_record
 from uwork_kernel.dream import DreamService, build_dream_router
-from uwork_kernel.identity import ticket_middleware_entry
 from uwork_kernel.interrupt import build_interrupt_router
 from uwork_kernel.memory_registry import MemoryRegistry
-from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.space_policy import (
     PermissionModeWhitelistFilter,
     build_space_policy_factory,
 )
+from uwork_kernel.kb_service import KbService, build_kb_router, default_embedding_factory
+from uwork_kernel.knowledge_base import KnowledgeBaseRegistry
+from uwork_kernel.model_guard import (
+    DiagnosticsQueue,
+    DiagnosticsUploader,
+    build_model_guard_middleware_factory,
+)
+from uwork_kernel.model_preference import (
+    PreferenceStore,
+    build_preference_middleware_factory,
+)
+from uwork_kernel.model_switch import build_model_switch_router
+from uwork_kernel.rag_hooks import SessionKbAttachments, build_rag_middleware_factory
 from uwork_kernel.spaces import SpaceWorkspaceManager, build_spaces_router
 
 BOOTSTRAP_DIR = "bootstrap"
@@ -69,13 +81,101 @@ def build_app(
         policy_factory = build_space_policy_factory(spaces_manager.policy_inputs)
     engine_db.parent.mkdir(parents=True, exist_ok=True)
     message_bus = InMemoryMessageBus()
+    # —— 泳道 c 产品中间件挂接段（T-c02/T-c05/T-c08；§9.3/§9.5/§8.12；只追加）——
+    diagnostics_sink = DiagnosticsQueue()
+    app_state_extras: dict[str, Any] = {}
+    kb_registry: KnowledgeBaseRegistry | None = None
+    kb_service: KbService | None = None
+    if account_id is not None:
+        # 嵌入工厂＝云嵌入经模型网关（Q-7）；网关凭证接线后替换为网关实例工厂
+        kb_registry = KnowledgeBaseRegistry(
+            account_dir / "knowledge_bases" / "index",
+            default_embedding_factory,
+        )
+        kb_service = KbService(account_dir, kb_registry)
+        store = PreferenceStore(account_dir / "platform.db", account_id)
+
+        def guard_meta(model_name: str) -> dict[str, object]:
+            pref = store.current_preference(model_name)
+            expected = None
+            if pref is not None:
+                if pref.thinking is not None:
+                    expected = pref.thinking
+                elif pref.level is not None:
+                    expected = pref.level != "off"
+            return {
+                "model": model_name,
+                "channel": "",
+                "expected_thinking": expected,
+                **overlay_meta_of(model_name),
+            }
+
+        preference_factory = build_preference_middleware_factory(store)
+        guard_factory = build_model_guard_middleware_factory(
+            diagnostics_sink, guard_meta
+        )
+        # T-c08：RAG 挂接（agentic 模式；与记忆中间件同点）——挂接清单内存态，
+        # 会话挂库端点/界面接线由统筹落（§8.13 /v1/kb 面就绪）
+        kb_attachments = SessionKbAttachments()
+
+        assert kb_service is not None
+
+        def kb_meta_of(kb_id: str) -> dict[str, Any]:
+            view = next(
+                (k for k in kb_service.list_kbs() if k["kb_id"] == kb_id), None
+            )
+            if view is None:
+                return {"name": kb_id, "collection": f"kb_{kb_id}",
+                        "embedding_model": "", "dimensions": 1}
+            return {
+                "name": view["name"],
+                "collection": view["collection"],
+                "embedding_model": view["embedding_model"],
+                "dimensions": view["dimensions"],
+            }
+
+        rag_factory = build_rag_middleware_factory(
+            kb_registry, kb_meta_of, kb_attachments
+        )
+
+        async def extra_agent_middlewares(
+            user_id: str, agent_id: str, session_id: str
+        ) -> list[Any]:
+            middlewares: list[Any] = []
+            # 泳道 a 空间策略（T-a04）与泳道 c 三工厂同点合成（§4 单写者合并纪律）
+            middlewares.extend(await policy_factory(user_id, agent_id, session_id))
+            middlewares.extend(await preference_factory(user_id, agent_id, session_id))
+            middlewares.extend(await guard_factory(user_id, agent_id, session_id))
+            middlewares.extend(await rag_factory(user_id, agent_id, session_id))
+            return middlewares
+
+        app_state_extras = {"kb_attachments": kb_attachments}
+        agent_middlewares: Any = extra_agent_middlewares
+    else:
+        agent_middlewares = None
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=message_bus,
         workspace_manager=LocalWorkspaceManager(basedir=str(basedir)),
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
-        extra_agent_middlewares=policy_factory,
+        extra_agent_middlewares=agent_middlewares,
     )
+    for key, value in app_state_extras.items():
+        setattr(app.state, key, value)
+    if account_id is not None:
+        # 诊断上送通道（§9.5：Bearer 由主进程注入 UWORK_KERNEL_BEARER；设备一致
+        # 校验取 §7.14 device.json；flush 时机＝设置页/登录等同步时刻，由消费方触发）
+        app.state.diagnostics_uploader = DiagnosticsUploader(
+            diagnostics_sink,
+            server_url,
+            device_id=lambda: (
+                entry.device_id
+                if (record := read_device_record()) is not None
+                and (entry := record.accounts.get(account_id)) is not None
+                else None
+            ),
+            authorization=lambda: os.environ.get("UWORK_KERNEL_BEARER"),
+        )
     if account_id is not None:
         # §8.5 L4 模式白名单：接口层拒绝 permission_mode=bypass（403）
         app.add_middleware(PermissionModeWhitelistFilter)
@@ -107,6 +207,13 @@ def build_app(
         build_proxy_router(server_url, transport=proxy_transport, on_account_ready=on_ready)
     )
     app.include_router(build_device_router())
+    # —— 泳道 c 产品路由挂接段（T-c03/T-c04；§8.13 登记；跨泳道共享文件：只追加）——
+    app.include_router(build_models_router(server_url))
+    app.include_router(build_model_switch_router())
+    if account_id is not None:
+        # —— 泳道 c 产品路由挂接段（T-c07；§8.13 登记；只追加）——
+        assert kb_service is not None
+        app.include_router(build_kb_router(kb_service))
     return app
 
 

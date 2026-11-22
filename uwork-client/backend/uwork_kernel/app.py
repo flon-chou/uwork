@@ -22,7 +22,7 @@ from typing import Any
 
 import uvicorn
 from agentscope.app import create_app
-from agentscope.app.message_bus import InMemoryMessageBus
+from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
 from agentscope.app.storage import AsyncSQLAlchemyStorage
 from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
@@ -54,20 +54,21 @@ def build_app(
         official_account: str | None = None
         basedir = data_root / BOOTSTRAP_DIR
         policy_factory = None
+        spaces_manager: SpaceWorkspaceManager | None = None
     else:
         account_dir = runtime_paths.account_dir(account_id)
         engine_db = account_dir / "engine.db"
         official_account = account_id
         basedir = account_dir
+        spaces_manager = SpaceWorkspaceManager(account_dir)
         # —— 泳道 a 中间件挂接段（T-a04；§8.4/§8.5；共享文件：只追加）——
         # 空间策略中间件工厂：按会话解析执行根与附加文件夹（None=不装配）
-        policy_factory = build_space_policy_factory(
-            SpaceWorkspaceManager(account_dir).policy_inputs
-        )
+        policy_factory = build_space_policy_factory(spaces_manager.policy_inputs)
     engine_db.parent.mkdir(parents=True, exist_ok=True)
+    message_bus = InMemoryMessageBus()
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
-        message_bus=InMemoryMessageBus(),
+        message_bus=message_bus,
         workspace_manager=LocalWorkspaceManager(basedir=str(basedir)),
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
         extra_agent_middlewares=policy_factory,
@@ -75,6 +76,18 @@ def build_app(
     if account_id is not None:
         # §8.5 L4 模式白名单：接口层拒绝 permission_mode=bypass（403）
         app.add_middleware(PermissionModeWhitelistFilter)
+        # —— 泳道 a 挂接段（T-a05；§8.6 在途 409；共享文件：只追加）——
+        # 官方会话锁探测：chat run 持锁期间迁移端点前置拒绝
+        assert spaces_manager is not None  # 账号运行时必建（上文分支）
+
+        async def _session_running(session_id: str) -> bool:
+            return await message_bus.is_locked(
+                MessageBusKeys.session_lock(session_id)
+            )
+
+        app.include_router(
+            build_spaces_router(spaces_manager, is_session_running=_session_running)
+        )
     if account_id is not None:
         # 账号运行时：账号目录与双库随装配就位（不再依赖登录回调）
         init_databases(runtime_paths.account_dir(account_id))
@@ -83,11 +96,6 @@ def build_app(
         build_proxy_router(server_url, transport=proxy_transport, on_account_ready=on_ready)
     )
     app.include_router(build_device_router())
-    if account_id is not None:
-        # —— 泳道 a 产品路由挂接段（T-a01；§8.13 登记；跨泳道共享文件：只追加）——
-        app.include_router(
-            build_spaces_router(SpaceWorkspaceManager(account_dir))
-        )
     return app
 
 

@@ -1,10 +1,11 @@
 // 对账看板（US-PLT-16 运营半边）：三口径分组＋按 reply_id 明细下钻＋每月口径页签
-// （阶段 4 T11 承接：UTC 自然月、四列分列、代开不入收入——§5.5.3 Q-5）。
+// （阶段 4 T11 承接：UTC 自然月、四列分列、代开不入收入——§5.5.3 Q-5；T15：月份经
+// DatePicker（YYYY-MM 由组件保证，不再自由文本逐键触发请求）＋读取失败渲染错误态）。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, Button, Card, Input, Space, Table, Tabs, Tag, Typography} from 'antd';
+import {Alert, Button, Card, DatePicker, Input, Space, Table, Tabs, Tag, Typography, theme} from 'antd';
 import {useState} from 'react';
-import {request} from '@/api/http';
+import {request, ApiRequestError} from '@/api/http';
 import SubjectActions from './SubjectActions';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
@@ -45,9 +46,9 @@ interface MonthlyView {
 }
 
 function MonthlyPanel() {
+  const {token} = theme.useToken();
   const now = new Date();
-  const defaultMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
-  const [month, setMonth] = useState(defaultMonth);
+  const [month, setMonth] = useState(`${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`);
   const monthly = useQuery({
     queryKey: ['reconcile-monthly', month],
     queryFn: () => request<MonthlyView>(`/api/v1/admin/reconcile/monthly?month=${month}`),
@@ -55,15 +56,33 @@ function MonthlyPanel() {
   });
   return (
     <>
-      <Space style={{marginBottom: 12}}>
-        <Input
-          placeholder="UTC 月（YYYY-MM）"
-          value={month}
-          onChange={e => setMonth(e.target.value)}
-          style={{width: 160}}
+      <Space style={{marginBottom: token.margin}} wrap>
+        {/* picker="month" 输出 YYYY-MM（组件保证格式）；选完才触发一次请求，无逐键触发 */}
+        <DatePicker
+          picker="month"
+          allowClear={false}
+          placeholder="选择 UTC 月"
+          onChange={(_, dateString) => {
+            if (typeof dateString === 'string' && dateString) {
+              setMonth(dateString);
+            }
+          }}
         />
         <Tag>月份＝UTC 自然月；订单收入按 fulfillment_at 归集；过渡代开不入收入</Tag>
       </Space>
+      {monthly.isError && (
+        <Alert
+          type="error"
+          showIcon
+          style={{marginBottom: token.margin}}
+          title="每月口径读取失败"
+          description={
+            monthly.error instanceof ApiRequestError
+              ? monthly.error.problem.detail ?? `HTTP ${monthly.error.problem.status}`
+              : '请检查网络后重试'
+          }
+        />
+      )}
       <Table
         size="small"
         pagination={false}

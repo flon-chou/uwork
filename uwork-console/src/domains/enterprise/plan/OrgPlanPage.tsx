@@ -1,14 +1,13 @@
 // 组织套餐（console-ui §5.2 套餐与用量组；US-ENT-16）：当前订阅卡/席位变更占用对照/续费/
-// 自动续费开关（到期前 7/1 天提醒口径）/支付跳转与回跳（下单→二维码＋订单轮询→成功刷新订阅）。
+// 自动续费开关（到期前 7/1 天提醒口径）/支付（共享 PaymentModal：二维码＋订单轮询＋可关闭）。
 // 组织用量与审计菜单不展示（US-ENT-12 P1）。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Button, Card, Descriptions, Modal, Popconfirm, QRCode, Space, Switch, Tag} from 'antd';
-import {useEffect, useState} from 'react';
+import {Alert, App, Button, Card, Descriptions, Popconfirm, Space, Switch, Tag, theme} from 'antd';
+import {useState} from 'react';
 import {
   cancelSubscription,
   createOrder,
-  fetchOrder,
   fetchOrganization,
   fetchOrganizationPlans,
   fetchSubscription,
@@ -16,10 +15,12 @@ import {
 } from '@/api/organization';
 import {useRunOp} from '@/api/runOp';
 import PageHeader from '@/components/PageHeader';
+import PaymentModal, {type PaymentOrder} from '../payment/PaymentModal';
 import {useMyOrganization} from '../workspace/WorkspacePage';
 
 export default function OrgPlanPage() {
   const {message} = App.useApp();
+  const {token} = theme.useToken();
   const runOp = useRunOp();
   const queryClient = useQueryClient();
   const me = useMyOrganization();
@@ -38,36 +39,8 @@ export default function OrgPlanPage() {
     enabled: !!orgId,
   });
   const plans = useQuery({queryKey: ['public-org-plans'], queryFn: fetchOrganizationPlans});
-  const [paying, setPaying] = useState<{orderId: string; codeUrl: string; amount: string} | null>(
-    null,
-  );
-  // 订单状态轮询（P-12）：react-query refetchInterval 承载（2s），paid/conflict 收敛
-  // ——全部 hooks 先于早退 return（React 钩子次序纪律）
-  const poll = useQuery({
-    queryKey: ['order-poll', paying?.orderId],
-    queryFn: () => fetchOrder(paying!.orderId),
-    enabled: !!paying,
-    refetchInterval: query => (query.state.data?.status === 'created' ? 2000 : false),
-  });
-  const pollStatus = poll.data?.status;
-  const [settled, setSettled] = useState(false);
-  useEffect(() => {
-    if (!paying) {
-      setSettled(false);
-      return;
-    }
-    if (pollStatus === 'paid' && !settled) {
-      setSettled(true);
-      setPaying(null);
-      message.success('支付成功，订阅已更新（席位即时生效）');
-      queryClient.invalidateQueries({queryKey: ['org-subscription', orgId]});
-      queryClient.invalidateQueries({queryKey: ['organization', orgId]});
-    } else if (pollStatus === 'payment_conflict' && !settled) {
-      setSettled(true);
-      setPaying(null);
-      message.error('订单进入人工处置（payment_conflict），请联系运营');
-    }
-  }, [pollStatus, paying, settled, message, orgId, queryClient]);
+  // 订单状态收敛在共享 PaymentModal 内轮询（P-R5 一能力一组件）；本页只做业务反馈与订阅刷新
+  const [paying, setPaying] = useState<PaymentOrder | null>(null);
   if (!orgId) {
     return (
       <>
@@ -168,7 +141,7 @@ export default function OrgPlanPage() {
           />
         </Card>
       )}
-      <Card title="变更与续费（在售组织套餐版本）" size="small" style={{marginTop: 16}}>
+      <Card title="变更与续费（在售组织套餐版本）" size="small" style={{marginTop: token.margin}}>
         <Space direction="vertical">
           {versions.map(v => (
             <Space key={v.plan_version_id}>
@@ -190,21 +163,24 @@ export default function OrgPlanPage() {
           />
         </Space>
       </Card>
-      <Modal
-        open={!!paying}
-        title={`支付（¥${paying?.amount ?? ''}）`}
-        footer={null}
-        onCancel={() => {
-          /* 支付跳转回跳：关闭弹窗后可经订单状态轮询继续确认；未支付订单不产生扣款 */
+      <PaymentModal
+        order={paying}
+        onClose={() => setPaying(null)}
+        onPaid={() => {
+          setPaying(null);
+          message.success('支付成功，订阅已更新（席位即时生效）');
+          queryClient.invalidateQueries({queryKey: ['org-subscription', orgId]});
+          queryClient.invalidateQueries({queryKey: ['organization', orgId]});
         }}
-      >
-        <Space direction="vertical" align="center" style={{width: '100%'}}>
-          {paying?.codeUrl && <QRCode value={paying.codeUrl} size={200} />}
-          <Tag color={paying ? 'processing' : 'default'}>
-            {paying ? '等待支付确认（订单轮询中）…' : '已停止轮询（可重新发起支付）'}
-          </Tag>
-        </Space>
-      </Modal>
+        onAborted={status => {
+          setPaying(null);
+          if (status === 'payment_conflict') {
+            message.error('订单进入人工处置（payment_conflict），请联系运营');
+          } else {
+            message.error(`订单未完成（${status}），可重新发起支付`);
+          }
+        }}
+      />
     </>
   );
 }

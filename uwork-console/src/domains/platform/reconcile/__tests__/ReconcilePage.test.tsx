@@ -24,8 +24,7 @@ beforeEach(() => {
 });
 
 describe('ReconcilePage', () => {
-  it('三口径分组渲染：每日恒等/每小时差异/未配对清单', async () => {
-    vi.stubGlobal(
+  it('三口径分组渲染：每日恒等/每小时差异/未配对清单', async () => {    vi.stubGlobal(
       'fetch',
       vi.fn(async (url: unknown) => {
         const target = String(url);
@@ -65,6 +64,45 @@ describe('ReconcilePage', () => {
     // 未配对页签
     await userEvent.click(screen.getByRole('tab', {name: /未配对清单/}));
     await waitFor(() => expect(screen.getByText('reply-1')).toBeInTheDocument());
+  });
+
+  it('每月口径页签：月份经 DatePicker（YYYY-MM 组件保证，初始 UTC 月即发一次请求）；读取失败渲染问题体 detail', async () => {
+    const now = new Date();
+    const currentMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    const monthlyCalls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.includes('reconcile/monthly')) {
+          monthlyCalls.push(path);
+          return jsonResponse(404, {
+            type: 'about:blank',
+            title: 'Not Found',
+            status: 404,
+            code: 'RECONCILE_MONTH_EMPTY',
+            detail: '该月无对账轮次（Q-5 每月口径）',
+          });
+        }
+        return jsonResponse(200, {
+          healthy: true,
+          violations: [],
+          alerts: [],
+          frozen_subjects: [],
+          items: [],
+          total: 0,
+        });
+      }),
+    );
+    renderPage(<ReconcilePage />);
+    await userEvent.click(screen.getByRole('tab', {name: /每月口径/}));
+    // 挂载即以当前 UTC 月发一次请求（YYYY-MM 由 picker 组件保证，非自由文本逐键触发）
+    await waitFor(() => expect(monthlyCalls.some(c => c.includes(`month=${currentMonth}`))).toBe(true));
+    expect(screen.getByPlaceholderText('选择 UTC 月')).toBeInTheDocument();
+    // 读取失败不静默：错误态 Alert 呈现问题体 detail
+    expect(await screen.findByText('该月无对账轮次（Q-5 每月口径）')).toBeInTheDocument();
+    expect(screen.getByText('每月口径读取失败')).toBeInTheDocument();
+    expect(monthlyCalls.length).toBe(1); // 单次请求（无逐键触发）
   });
 });
 

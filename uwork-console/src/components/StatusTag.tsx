@@ -60,6 +60,11 @@ const CLASSIFY: Record<string, Semantic> = {
   frozen: 'failed',
   retired: 'retired',
   disabled: 'retired',
+  // 终态弱化组（console-ui.md §6.1 整改登记扩适用：过期/撤销/关闭/归档）
+  expired: 'retired',
+  revoked: 'retired',
+  closed: 'retired',
+  archived: 'retired',
 };
 
 /** 原始状态值 → 界面文案（各页一致用语；未登记原样回显）。 */
@@ -73,6 +78,10 @@ const LABELS: Record<string, string> = {
   frozen: '已冻结',
   retired: '已退役',
   disabled: '已停用',
+  expired: '已过期',
+  revoked: '已撤销',
+  closed: '已关闭',
+  archived: '已归档',
 };
 
 export function classifyStatus(status: string): Semantic {

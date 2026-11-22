@@ -7,6 +7,7 @@ import {
   Alert,
   App,
   Button,
+  Input,
   Modal,
   Popconfirm,
   Radio,
@@ -15,6 +16,7 @@ import {
   Tabs,
   Tag,
   Upload,
+  theme,
 } from 'antd';
 import type {ColumnsType} from 'antd/es/table';
 import {useEffect, useState} from 'react';
@@ -83,6 +85,7 @@ interface CsvReport {
 
 function MembersTab({orgId, role}: {orgId: string; role: string}) {
   const {message} = App.useApp();
+  const {token} = theme.useToken();
   const runOp = useRunOp();
   const queryClient = useQueryClient();
   const members = useQuery({queryKey: ['org-members', orgId], queryFn: () => fetchMembers(orgId)});
@@ -134,7 +137,11 @@ function MembersTab({orgId, role}: {orgId: string; role: string}) {
   return (
     <>
       {!manager && (
-        <Alert type="info" message="成员管理操作需要组织 owner/admin 权限（当前为目录只读）" style={{marginBottom: 12}} />
+        <Alert
+          type="info"
+          message="成员管理操作需要组织 owner/admin 权限（当前为目录只读）"
+          style={{marginBottom: token.marginSM}}
+        />
       )}
       <DataTable
         rowKey="account_id"
@@ -173,10 +180,23 @@ function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
   const [report, setReport] = useState<CsvReport | null>(null);
   const [email, setEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'admin' | 'member'>('member');
+  const {token} = theme.useToken();
   const manager = role === 'owner' || role === 'admin';
   if (!manager) {
     return <Alert type="info" message="邀请管理需要组织 owner/admin 权限" />;
   }
+  // 单邀发送＝按钮与回车共用一入口（F-19：Select tags 回车/失焦后按钮永久禁用——回 Input）
+  const sendInvite = () => {
+    if (!email.includes('@')) {
+      return;
+    }
+    runOp(async () => {
+      await createInvitation(orgId, email.trim().toLowerCase(), inviteRole);
+      message.success('邀请已发送（72 小时有效）');
+      setEmail('');
+      queryClient.invalidateQueries({queryKey: ['org-invitations', orgId]});
+    });
+  };
   const downloadTemplate = () => {
     const blob = new Blob(['mail,role\nmember@example.com,member\nadmin@example.com,admin\n'], {
       type: 'text/csv',
@@ -188,8 +208,10 @@ function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
     a.click();
     URL.revokeObjectURL(url);
   };
+  // 失败清单 CSV 转义（RFC 4180）：字段含逗号/引号/换行时加引号包裹，内部双引号翻倍
+  const csvCell = (value: string) => (/[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
   const downloadFailures = (failures: CsvReport['failed']) => {
-    const csv = ['mail,reason', ...failures.map(f => `${f.email},${f.reason}`)].join('\n');
+    const csv = ['mail,reason', ...failures.map(f => `${csvCell(f.email)},${csvCell(f.reason)}`)].join('\n');
     const blob = new Blob([csv], {type: 'text/csv'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -249,16 +271,13 @@ function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
   return (
     <Space direction="vertical" style={{width: '100%'}} size="middle">
       <Space wrap>
-        <Select
-          showSearch
-          placeholder="被邀邮箱"
+        <Input
+          allowClear
+          placeholder="被邀邮箱（回车发送）"
           style={{minWidth: 240}}
-          value={email || undefined}
-          onSearch={setEmail}
-          onChange={setEmail}
-          options={[]}
-          mode="tags"
-          maxCount={1}
+          value={email}
+          onChange={e => setEmail(e.target.value)}
+          onPressEnter={sendInvite}
         />
         <Select
           value={inviteRole}
@@ -269,21 +288,7 @@ function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
           ]}
           style={{minWidth: 100}}
         />
-        <Button
-          type="primary"
-          disabled={!email.includes('@')}
-          onClick={() => {
-            if (!email.includes('@')) {
-              return;
-            }
-            runOp(async () => {
-              await createInvitation(orgId, email.trim().toLowerCase(), inviteRole);
-              message.success('邀请已发送（72 小时有效）');
-              setEmail('');
-              queryClient.invalidateQueries({queryKey: ['org-invitations', orgId]});
-            });
-          }}
-        >
+        <Button type="primary" disabled={!email.includes('@')} onClick={sendInvite}>
           发送邀请
         </Button>
         <Upload
@@ -318,7 +323,7 @@ function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
             </Button>
           }
           description={
-            <ul style={{margin: 0, paddingLeft: 16}}>
+            <ul style={{margin: 0, paddingLeft: token.margin}}>
               {report.failed.map(f => (
                 <li key={f.line}>
                   {f.email} — {f.reason}

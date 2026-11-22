@@ -3,20 +3,20 @@
 // 订单仅在支付步提交创建，退出即放弃）。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Button, Card, Col, Input, Modal, Progress, Row, Select, Space, Steps, Tag} from 'antd';
-import {useEffect, useState} from 'react';
+import {Alert, App, Button, Card, Col, Input, Progress, Row, Select, Space, Steps, Tag, theme} from 'antd';
+import {useState} from 'react';
 import {
   createOrder,
   fetchMyOrganization,
   fetchOrganization,
   fetchOrganizationPlans,
-  fetchOrder,
   fetchQuotas,
   MyOrganization,
 } from '@/api/organization';
 import {useRunOp} from '@/api/runOp';
 import MetricCard from '@/components/MetricCard';
 import PageHeader from '@/components/PageHeader';
+import PaymentModal, {type PaymentOrder} from '../payment/PaymentModal';
 
 export function useMyOrganization() {
   return useQuery({queryKey: ['me-organization'], queryFn: fetchMyOrganization});
@@ -25,6 +25,7 @@ export function useMyOrganization() {
 /** 空态开通向导（US-ENT-15 建团首购）。 */
 export function OnboardingWizard({onDone}: {onDone: () => void}) {
   const {message} = App.useApp();
+  const {token} = theme.useToken();
   const runOp = useRunOp();
   const queryClient = useQueryClient();
   const [step, setStep] = useState(0);
@@ -32,7 +33,8 @@ export function OnboardingWizard({onDone}: {onDone: () => void}) {
   const [seats, setSeats] = useState<number | null>(null);
   const [orgName, setOrgName] = useState('');
   const [creditCode, setCreditCode] = useState('');
-  const [orderId, setOrderId] = useState<string | null>(null);
+  // 订单轮询/二维码统一走共享 PaymentModal（P-R5；删向导内平行轮询实现）
+  const [order, setOrder] = useState<PaymentOrder | null>(null);
   const plans = useQuery({queryKey: ['public-org-plans'], queryFn: fetchOrganizationPlans});
   const versions = (plans.data?.plans ?? []).flatMap(p => p.versions);
 
@@ -42,43 +44,26 @@ export function OnboardingWizard({onDone}: {onDone: () => void}) {
         message.warning('组织名称必填');
         return;
       }
-      const order = await createOrder({
+      const created = await createOrder({
         plan_version_id: planVersionId!,
         seats: seats ?? undefined,
         organization_name: orgName.trim(),
         credit_code: creditCode.trim() || undefined,
       });
-      setOrderId(order.id);
+      if (!created.code_url) {
+        message.error('未获取支付凭据');
+        return;
+      }
+      setOrder({orderId: created.id, codeUrl: created.code_url, amount: String(created.amount)});
     }, '订单创建失败，请稍后重试');
 
-  // 订单状态轮询（P-12）：react-query refetchInterval 承载（2s）
-  const poll = useQuery({
-    queryKey: ['order-poll', orderId],
-    queryFn: () => fetchOrder(orderId!),
-    enabled: !!orderId,
-    refetchInterval: query => (query.state.data?.status === 'created' ? 2000 : false),
-  });
-  useEffect(() => {
-    if (!orderId) {
-      return;
-    }
-    if (poll.data?.status === 'paid') {
-      message.success('建团完成，已进入组织工作台');
-      queryClient.invalidateQueries({queryKey: ['me-organization']});
-      setOrderId(null);
-      onDone();
-    } else if (poll.data?.status === 'closed' || poll.data?.status === 'payment_conflict') {
-      message.error(`订单未完成（${poll.data.status}），可重新发起开通`);
-      setOrderId(null);
-    }
-  }, [poll.data, orderId, message, queryClient, onDone]);
   return (
     <Card>
       <Steps
         current={step}
         items={[{title: '选择套餐版本与席位'}, {title: '组织信息'}, {title: '支付'}]}
       />
-      <Space direction="vertical" style={{width: '100%', marginTop: 16}} size="large">
+      <Space direction="vertical" style={{width: '100%', marginTop: token.margin}} size="large">
         {step === 0 && (
           <Space wrap>
             <Select
@@ -133,19 +118,35 @@ export function OnboardingWizard({onDone}: {onDone: () => void}) {
             />
             <Space>
               <Button onClick={() => setStep(1)}>上一步</Button>
-              <Button type="primary" loading={!!orderId} onClick={submit}>
-                {orderId ? '等待支付确认…' : '生成订单并支付'}
+              <Button type="primary" loading={!!order} onClick={submit}>
+                {order ? '等待支付确认…' : '生成订单并支付'}
               </Button>
             </Space>
           </Space>
         )}
       </Space>
+      <PaymentModal
+        order={order}
+        onClose={() => setOrder(null)}
+        cancelHint="订单保留，可重新发起支付（未支付订单不产生扣款）"
+        onPaid={() => {
+          setOrder(null);
+          message.success('建团完成，已进入组织工作台');
+          queryClient.invalidateQueries({queryKey: ['me-organization']});
+          onDone();
+        }}
+        onAborted={status => {
+          setOrder(null);
+          message.error(`订单未完成（${status}），可重新发起开通`);
+        }}
+      />
     </Card>
   );
 }
 
 export default function WorkspacePage() {
   const me = useMyOrganization();
+  const {token} = theme.useToken();
   const org = me.data as MyOrganization | undefined;
   const orgId = org?.organization?.id ?? null;
   const detail = useQuery({
@@ -171,7 +172,7 @@ export default function WorkspacePage() {
           showIcon
           message="开通组织，与团队共享席位与积分"
           description="选择组织套餐并完成支付即可创建组织（建团首购）。"
-          style={{marginBottom: 16}}
+          style={{marginBottom: token.margin}}
         />
         <OnboardingWizard onDone={() => me.refetch()} />
       </>
@@ -185,7 +186,7 @@ export default function WorkspacePage() {
         title={org.organization!.name}
         description={`组织状态：${org.organization!.status} · 我的角色：${org.role}`}
       />
-      <Row gutter={[16, 16]}>
+      <Row gutter={[token.margin, token.margin]}>
         <Col span={8}>
           <MetricCard label="席位总量" value={seats?.total ?? '-'} />
         </Col>
@@ -196,14 +197,14 @@ export default function WorkspacePage() {
           <MetricCard label="待接受邀请" value={seats?.pending_invitations ?? '-'} />
         </Col>
       </Row>
-      <Card title="成员额度水位（当期）" style={{marginTop: 16}}>
+      <Card title="成员额度水位（当期）" style={{marginTop: token.margin}}>
         {quotaRows.length === 0 && <Alert type="info" message="暂未配置成员月度额度" />}
         {quotaRows.map(row => {
           const percent = Number(row.quota_credits)
             ? Math.round((Number(row.used_credits) / Number(row.quota_credits)) * 100)
             : 0;
           return (
-            <div key={row.account_id} style={{marginBottom: 12}}>
+            <div key={row.account_id} style={{marginBottom: token.marginSM}}>
               <Space style={{width: '100%', justifyContent: 'space-between'}}>
                 <span>{row.email}</span>
                 <Tag>

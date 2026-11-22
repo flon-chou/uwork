@@ -3,7 +3,7 @@
 // 保存反馈带「下一轮生效」时机说明。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Button, Card, InputNumber, Select, Space, Switch, Tag} from 'antd';
+import {Alert, App, Button, Card, InputNumber, Select, Space, Switch, Tag, theme} from 'antd';
 import {useEffect, useState} from 'react';
 import {fetchOrganization, fetchPolicy, updatePolicy} from '@/api/organization';
 import {useRunOp} from '@/api/runOp';
@@ -12,6 +12,7 @@ import {useMyOrganization} from '../workspace/WorkspacePage';
 
 export default function PolicyPage() {
   const {message} = App.useApp();
+  const {token} = theme.useToken();
   const runOp = useRunOp();
   const queryClient = useQueryClient();
   const me = useMyOrganization();
@@ -72,7 +73,7 @@ export default function PolicyPage() {
             }}
           />
           <Alert
-            style={{marginTop: 8}}
+            style={{marginTop: token.marginXS}}
             type="info"
             showIcon
             message={`影响面：白名单外模型将对全部 ${memberCount} 名成员三层拒绝（网关 403＋预检拒＋客户端置灰）`}

@@ -5,6 +5,7 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {fireEvent, render, screen, waitFor} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import StatusTag, {classifyStatus} from '@/components/StatusTag';
 import MembersPage from '../members/MembersPage';
 import OrgPlanPage from '../plan/OrgPlanPage';
 import {ENTERPRISE_NAV, enterpriseNavForRole} from '@/layout/AdminLayout';
@@ -212,5 +213,169 @@ describe('写操作失败反馈（F-19 静默半边；runOp 统一出口，P-R5�
     // 失败不静默：问题体 detail 直出到页面反馈（修复前此断言红）
     expect(await screen.findByText(seatFullDetail)).toBeTruthy();
     expect(screen.getByText(seatFullDetail)).toBeTruthy();
+  });
+});
+
+describe('单邀发送（T15；输入校验＋成功反馈＋失败 detail）', () => {
+  it('空值/无 @ 禁发；发送成功提示并清空输入；失败展示问题体 detail', async () => {
+    const seatFullDetail = '席位已满：active 5 名成员已达有效席位上限，请先扩容或撤回待接受邀请';
+    let postCount = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith('/api/v1/me/organization')) {
+        return Promise.resolve(jsonResponse(200, ME_ADMIN));
+      }
+      if (path.startsWith('/api/v1/organizations/org1/members')) {
+        return Promise.resolve(jsonResponse(200, {members: []}));
+      }
+      if (path === '/api/v1/organizations/org1/invitations') {
+        if (init?.method === 'POST') {
+          postCount += 1;
+          if (postCount === 1) {
+            return Promise.resolve(
+              jsonResponse(200, {
+                id: 'inv1',
+                invited_email: 'new@example.com',
+                role: 'member',
+                status: 'pending',
+                expires_at: '2026-11-29T00:00:00Z',
+                accepted_at: null,
+              }),
+            );
+          }
+          return Promise.resolve(
+            jsonResponse(409, {status: 409, code: 'ORG_SEAT_FULL', detail: seatFullDetail}),
+          );
+        }
+        return Promise.resolve(jsonResponse(200, {invitations: []}));
+      }
+      return Promise.resolve(jsonResponse(404, {detail: `unmocked ${path}`}));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<MembersPage />);
+    await userEvent.click(await screen.findByRole('tab', {name: /邀请管理/}));
+    const input = (await screen.findByPlaceholderText(/被邀邮箱/)) as HTMLInputElement;
+    const send = () => screen.getByRole('button', {name: /发送\s*邀请/}) as HTMLButtonElement;
+    // 输入校验：空值与无 @ 均禁发（单邀已回 Input，Enter 与按钮共用同一发送入口）
+    expect(send().disabled).toBe(true);
+    await userEvent.type(input, 'not-an-email');
+    expect(send().disabled).toBe(true);
+    await userEvent.clear(input);
+    await userEvent.type(input, 'new@example.com');
+    expect(send().disabled).toBe(false);
+    await userEvent.click(send());
+    // 成功反馈＋输入清空
+    expect(await screen.findByText(/邀请已发送/)).toBeTruthy();
+    await waitFor(() => expect(input.value).toBe(''));
+    // 失败路径：问题体 detail 直出（同一机制 runOp，不逐页 catch）
+    await userEvent.type(input, 'full@example.com');
+    await userEvent.click(send());
+    expect(await screen.findByText(seatFullDetail)).toBeTruthy();
+  });
+});
+
+describe('StatusTag 注册表扩充（§6.1 整改登记扩适用）', () => {
+  it('expired/revoked/closed/archived 归终态弱化语义并回显中文标签', () => {
+    render(
+      <>
+        <StatusTag status="expired" />
+        <StatusTag status="revoked" />
+        <StatusTag status="closed" />
+        <StatusTag status="archived" />
+      </>,
+    );
+    expect(screen.getByText('已过期')).toBeTruthy();
+    expect(screen.getByText('已撤销')).toBeTruthy();
+    expect(screen.getByText('已关闭')).toBeTruthy();
+    expect(screen.getByText('已归档')).toBeTruthy();
+    expect(classifyStatus('expired')).toBe('retired');
+    expect(classifyStatus('revoked')).toBe('retired');
+    expect(classifyStatus('closed')).toBe('retired');
+    expect(classifyStatus('archived')).toBe('retired');
+  });
+});
+
+describe('开通向导支付步（T15；共享 PaymentModal）', () => {
+  it('下单渲染 code_url 二维码；onCancel 可关闭并提示订单保留；paid 收敛后建团完成', async () => {
+    let orderStatus = 'created';
+    let postOrders = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith('/api/v1/me/organization')) {
+        // paid 收敛后 me 刷新 → 已归属（组织工作台替换向导）
+        return Promise.resolve(jsonResponse(200, postOrders > 0 ? ME_ADMIN : ME_NONE));
+      }
+      if (path.startsWith('/api/v1/public/plans')) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            plans: [
+              {
+                plan_id: 'pl1',
+                versions: [
+                  {
+                    plan_version_id: 'pv1',
+                    version: 1,
+                    price: 100,
+                    currency: 'CNY',
+                    billing_cycle: 'monthly',
+                    credits_included: 1000,
+                    seat_count: 5,
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+      }
+      if (path === '/api/v1/orders' && init?.method === 'POST') {
+        postOrders += 1;
+        return Promise.resolve(
+          jsonResponse(200, {
+            id: 'ord9',
+            order_type: 'first',
+            status: 'created',
+            amount: '100.00',
+            out_trade_no: 'UW9',
+            code_url: 'weixin://wxpay/bizpayurl?pr=uwork-t15',
+          }),
+        );
+      }
+      if (path.startsWith('/api/v1/orders/ord9')) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            id: 'ord9',
+            order_type: 'first',
+            status: orderStatus,
+            amount: '100.00',
+            out_trade_no: 'UW9',
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse(404, {detail: `unmocked ${path}`}));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<WorkspacePage />);
+    // 步骤 0：选组织套餐版本
+    await userEvent.click((await screen.findAllByRole('combobox'))[0]);
+    await userEvent.click((await screen.findAllByText(/¥100\/月/))[0]);
+    await userEvent.click(screen.getByRole('button', {name: /下一步/}));
+    // 步骤 1：组织信息
+    await userEvent.type(await screen.findByPlaceholderText(/组织名称/), '整测组织');
+    await userEvent.click(screen.getByRole('button', {name: /去支付/}));
+    // 步骤 2：下单 → 共享弹窗渲染 code_url 二维码＋轮询中状态（向导按钮与弹窗 Tag 同呈等待文案）
+    await userEvent.click(screen.getByRole('button', {name: /生成订单并支付/}));
+    expect(await screen.findByTestId('qr-stub')).toBeTruthy();
+    expect(screen.getAllByText(/等待支付确认/).length).toBeGreaterThan(0);
+    // onCancel 可关闭（F-19：footer=null 无法关闭——经关闭钮收口并提示订单保留）
+    await userEvent.click(screen.getByRole('button', {name: 'Close'}));
+    const modalWrap = screen.getByTestId('qr-stub').closest('.ant-modal-wrap') as HTMLElement;
+    await waitFor(() => expect(modalWrap.style.display).toBe('none'));
+    expect(screen.getAllByText(/订单保留，可重新发起支付/).length).toBeGreaterThan(0);
+    // 重新下单 → 订单收敛 paid → 建团完成（me 刷新为已归属，向导被组织工作台替换）
+    await userEvent.click(await screen.findByRole('button', {name: /生成订单并支付/}));
+    expect(await screen.findByTestId('qr-stub')).toBeTruthy();
+    orderStatus = 'paid';
+    await waitFor(() => expect(screen.getByText(/建团完成/)).toBeTruthy(), {timeout: 6000});
+    await screen.findByText(/我的角色/);
   });
 });

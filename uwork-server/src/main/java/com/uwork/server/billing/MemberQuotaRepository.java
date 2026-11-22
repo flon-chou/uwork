@@ -75,4 +75,18 @@ public class MemberQuotaRepository {
                 delta,
                 id);
     }
+
+    /** 配置写路径（T05；§5.9：幂等 upsert，新行 used=0；降低低于已用由调用方预检拒绝）。 */
+    public void upsertConfig(
+            String organizationId, String accountId, String period, BigDecimal quotaCredits) {
+        jdbc.update(
+                "INSERT INTO business_organization_member_quota (id, organization_id, account_id,"
+                        + " period, quota_credits, used_credits) VALUES (?, ?, ?, ?, ?, 0)"
+                        + " ON DUPLICATE KEY UPDATE quota_credits = VALUES(quota_credits)",
+                com.uwork.server.shared.ShortId.next(),
+                organizationId,
+                accountId,
+                period,
+                quotaCredits);
+    }
 }

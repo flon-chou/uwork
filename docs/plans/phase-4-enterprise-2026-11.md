@@ -211,8 +211,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='InvitationIT,InvitedRegisterIT,Regis
 | 额度-5 | 多成员并发消耗共享组织余额 | 双重硬上限、不超扣不双扣；尾差平台承担单列、不计成员 used、不占下月（§5.10.3 算例复验） |
 | 额度-6 | 跨月（UTC） | 新周期按新额度与本周期实扣计算；在途旧调用结算旧周期 |
 
-- [ ] 守卫/结算半边已有（GuardService/LedgerService）——本任务补配置端点与生效时机红验；不在账务锁序外写 used（CHECK used≤quota 依赖既有结算路径）。
-- [ ] 分账双主体互不侵占（组织空间消耗不参与个人预检）回归。
+- [x] 守卫/结算半边已有（GuardService/LedgerService）——本任务补配置端点与生效时机红验；不在账务锁序外写 used（CHECK used≤quota 依赖既有结算路径）。（QuotaIT 5 例首红＝端点缺失；生效时机：PUT 后新轮 admitCall 即按新值拒）
+- [x] 分账双主体互不侵占（组织空间消耗不参与个人预检）回归。（QuotaIT#个人消耗不动组织额度行：个人主体轮扣个人批次、组织额度行 used=0）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='QuotaIT,MemberQuotaGuardIT,LedgerIT' -Dgroups=it -Dsurefire.exclude.it=

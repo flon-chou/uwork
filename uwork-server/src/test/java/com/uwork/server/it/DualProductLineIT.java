@@ -141,6 +141,10 @@ class DualProductLineIT extends ItBase {
             "POST /api/v1/invitations/{token}/accept",
             "GET /invite/{token}",
             "POST /api/v1/admin/org-migrations/{orgId}/invitations",
+            // 额度配置面（§5.9，2026-11-22 阶段 4 T05 落码）
+            "GET /api/v1/organizations/{id}/quota",
+            "PUT /api/v1/organizations/{id}/quota",
+            "POST /api/v1/organizations/{id}/quota/requests",
             // 审计（§2.6.1）
             "GET /api/v1/admin/audit-events",
             "POST /api/v1/audit/events",

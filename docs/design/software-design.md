@@ -1392,7 +1392,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 - **优先级（受约束项）**：组织策略 > 账号设置 > 平台默认（求值顺序与「更严格者胜」见 §5.3，三层拒绝兜底）；纯本地项不受组织策略约束。
 - **退出登录/切换账号**：账号级设置随账号（US-CLI-61 隔离），设备级设置保留本机。
 - **缓存与写入契约**：`system_preference_cache.payload_json={model:{pref_version,value},capability:{pref_version,enabled_capability_ids}}`，两类云端版本独立；表顶层 `pref_version` 是本地缓存修订号。能力偏好云表为 `business_capability_preference`，模型偏好为 `business_model_preference`。云端保存成功后事务外刷新对应缓存；离线写入 `pending_write_json`（按域记录完整目标值、local_write_id、written_at）并置 `has_unsynced_write=1`，不能以安装行 status 替代。重连后重放当前待写目标，成功仅清除被确认的 local_write_id，避免覆盖期间新编辑丢失；失败保留并显示未同步。云端按到达顺序后写胜出，版本仅展示/排查、不作 CAS，无字段合并。离线缓存不能授予云端运行权限；设备设置仍在 `settings.device.json`。验收覆盖断网编辑、恢复重放中再编辑、多端后写覆盖及切账号隔离。
-- **能力偏好端点（2026-11-23 阶段 5 Q-1 裁定登记）**：`GET/PUT /api/v1/me/capability-preferences`（本人登录态；GET 返回 `{pref_version, enabled_capability_ids}`；PUT 全量替换数组、`pref_version+1` 后写胜出无 CAS——与模型偏好端点〔§9.10〕同契约同型）。策略外能力启用云端拒（三层拒绝第①层，§5.3/§3.11；负例断言见阶段 5 T-c01 IT）。
+- **能力偏好端点（2026-11-23 阶段 5 Q-1 裁定登记）**：`GET/PUT /api/v1/me/capability-preferences`（本人登录态；GET 返回 `{pref_version, enabled_capability_ids}`；PUT 全量替换数组、`pref_version+1` 后写胜出无 CAS——与模型偏好端点〔§9.10〕同契约同型）。策略外能力启用云端拒（三层拒绝第①层，§5.3/§3.11；负例断言见阶段 5 T-c01 IT）。版本空态语义（2026-11-23 T-c01 登记，两端点同型）：无行 GET 返回 `pref_version=0`＋空载体（能力偏好空数组、模型偏好空对象）——版本计云端已保存写次数，空态与首写（=1）版本不碰撞，多端陈旧检测据此区分「从未保存」与「已保存一轮」；PUT 恒为当前值 +1，拒绝路径不递增不落行。错误码登记（本节）：PUT 载荷非法（`enabled_capability_ids` 非字符串数组、元素含引号/控制字符）拒 `PREFERENCE_INVALID`（400，与 §9.10 模型偏好端点共用）；组织策略外能力启用拒 `CAPABILITY_POLICY_DENIED`（403，扩展成员 `rejected_capability_ids` 列策略外项；策略判定条件=账号存在 active 组织成员关系且该组织 `allowed_capability_ids` 已配置——NULL=未配置跳过判定，空数组=全禁；无组织上下文时跳过判定，个人账号无组织=全部可启用）。
 
 ## 3.12 自定义能力（REQ-CAPABILITY-06，P0）
 
@@ -2928,7 +2928,7 @@ buffer  = min(0.20, trigger - 0.05)
 
 数据：云端 `business_model_preference`（账号主键；默认档、逐模型覆盖、版本号）+ 本地 `system_preference_cache`（缓存，真相在云端）；会话参数以官方会话配置为准。
 
-接口（2026-11-23 阶段 5 Q-1 裁定登记）：`GET/PUT /api/v1/me/model-preferences`（本人登录态；GET 返回 `{pref_version, defaults, overrides}`；PUT 全量替换、`pref_version+1` 后写胜出无 CAS——§3.11.1 缓存与写入契约同型，本地缓存落 `system_preference_cache.payload_json.model` 域）。
+接口（2026-11-23 阶段 5 Q-1 裁定登记）：`GET/PUT /api/v1/me/model-preferences`（本人登录态；GET 返回 `{pref_version, defaults, overrides}`；PUT 全量替换、`pref_version+1` 后写胜出无 CAS——§3.11.1 缓存与写入契约同型，本地缓存落 `system_preference_cache.payload_json.model` 域）。空态与错误码（2026-11-23 T-c01 登记）：无行 GET 返回 `pref_version=0`＋`defaults/overrides` 空对象（版本语义与 §3.11.1 两端点同型）；PUT 载荷非法（缺 `defaults/overrides` 或非 JSON 对象）拒 `PREFERENCE_INVALID`（400，与 §3.11.1 能力偏好端点共用）——`defaults/overrides` 内部结构由客户端自持（ADR-022 无契约层），云端不做平行校验。
 
 验收：REQ-MODEL-01~07 逐条判据见 design/client.md US-CLI-22~29（全部内联展开）；关键断言——在途 PATCH 409 不中断、下一轮参数生效（会话配置快照断言）、窗口压缩三规则、思考诊断与空正文错误码、经网关的参数保真回归（PoC-1 判据集纳入 CI 冒烟，每渠道关键请求组装断言）；另加两条：①**未配置用例**——思考开关未显式传值时请求体不含该字段，产品路径不得依赖厂商默认；②**记忆链档位**——一次真实 `auto_memory`/`dream` 请求体断言注入实例的 `thinking_enable=False` 生效（§9.9 末行）。
 

@@ -1,12 +1,11 @@
 """安装器核心（T-b01；US-CLI-36/38；§3.3.1/§3.3.3/§3.5）。
 
-阶段机 ``downloading → verifying → staging → installing → committed``（§3.3.3
-唯一阶段真源）：operation 先持久化（意图事务内取得安装互斥＋建/关联安装行），
-每次磁盘变更前先落阶段；同卷 rename 切换（staging 与目标同在数据根内），
-更新保留旧版备份直到 SQL 提交后回收。rename 与 SQL 非同一事务，靠 §3.7 恢复
-协议收敛（对账器随 T-b05 落位）；随目录落位的 ``uwork-install.json`` 逐文件清单
-（§3.3.1）为解包复验依据。三防与验签在 InstallerGuard 单点；§3.18 端点面在
-installer_api（P-1 触 400 行上限拆出）。
+阶段机 ``downloading→verifying→staging→installing→committed``（§3.3.3 唯一
+真源）：operation 先持久化（意图事务取互斥＋建/关联安装行），磁盘变更前先落
+阶段；同卷 rename 切换，更新保留旧版备份至 SQL 提交后回收；rename 与 SQL 非
+同一事务，靠 §3.7 恢复协议收敛（对账器 T-b05）；随目录落位的
+``uwork-install.json`` 逐文件清单（§3.3.1）为解包复验依据。三防与验签在
+InstallerGuard 单点；§3.18 端点面在 installer_api（P-1 触 400 拆出）。
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ CAPABILITY_SAME_VERSION = "CAPABILITY_SAME_VERSION"
 CAPABILITY_OPERATION_IN_PROGRESS = "CAPABILITY_OPERATION_IN_PROGRESS"
 CAPABILITY_INSTALL_SWITCH_FAILED = "CAPABILITY_INSTALL_SWITCH_FAILED"
 CAPABILITY_ARCHIVE_LOCATION_INVALID = "CAPABILITY_ARCHIVE_LOCATION_INVALID"
-CAPABILITY_NOT_INSTALLED = "CAPABILITY_NOT_INSTALLED"
+CAPABILITY_NOT_INSTALLED = "CAPABILITY_NOT_INSTALLED"  # §4.10 复用
 
 KIND_TO_DIR = {"skill": "skills", "connector": "connectors", "plugin": "plugins"}
 ORIGINS = frozenset(
@@ -44,11 +43,6 @@ ORIGINS = frozenset(
 )
 INSTALL_MANIFEST_FILENAME = "uwork-install.json"
 _SHORT_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
-# 崩溃注入点（§3.7 验收「各阶段前后注入崩溃」的测试缝；产品路径不使用）
-CRASH_POINTS = ("after_intent", "after_verify", "after_stage",
-                "after_backup", "after_switch", "after_commit")
-
-
 @dataclass(frozen=True)
 class InstallResult:
     """安装/更新/卸载结果（§3.18 端点响应体）。"""
@@ -63,7 +57,7 @@ class InstallResult:
 
 
 class InstallError(Exception):
-    """安装域产品错误（code 为登记错误码，message 中文提示）。"""
+    """安装域产品错误（code 为登记错误码）。"""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -114,12 +108,12 @@ class CapabilityInstaller:
 
     @property
     def platform_public_key(self) -> bytes | None:
-        """市场制品 Ed25519 验签公钥（插件安装器等复用；未配置＝跳过验签）。"""
+        """市场制品 Ed25519 验签公钥（插件安装器等复用）。"""
         return self._platform_public_key
 
     @property
     def base_dir(self) -> Path:
-        """安装域基目录（设备=数据根；账号=账号目录）——视图层拼接 directory 用。"""
+        """安装域基目录（设备=数据根；账号=账号目录）——视图拼接用。"""
         return self._base_dir
 
     def db_connect(self) -> sqlite3.Connection:
@@ -278,7 +272,11 @@ class CapabilityInstaller:
                        "archive_sha256": digest, "files": digests,
                        "installed_at": _utc_now()},
                       fh, ensure_ascii=False, indent=1)
-        self._set_operation_paths(op_id, str(real_target))
+        with contextlib.closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    "UPDATE business_capability_install_operation SET target_path=?"
+                    " WHERE id=?", (str(real_target), op_id))
         self._crash("after_stage")
 
         # —— installing（先落阶段再改磁盘：旧版→备份，新版→切换）——
@@ -322,8 +320,8 @@ class CapabilityInstaller:
         conn.execute("PRAGMA foreign_keys=ON")
         return conn
 
-    def _staging_root(self, op_id: str) -> Path:
-        return self.data_root / "tmp" / f"install-{op_id}"  # §1.3：tmp/＝staging
+    def _staging_root(self, op_id: str) -> Path:  # §1.3：tmp/＝staging
+        return self.data_root / "tmp" / f"install-{op_id}"
 
     def _target_dir(self, kind: str, capability_id: str) -> Path:
         if kind not in KIND_TO_DIR:
@@ -361,10 +359,10 @@ class CapabilityInstaller:
 
     def _insert_operation(
         self, conn: sqlite3.Connection, *, op_id: str, install_id: str,
-        capability_id: str, operation_type: str, stage: str, target_version: str,
-        target_archive_sha256: str, previous_version: str | None,
-        previous_archive_sha256: str | None, target_path: str, staging_path: str,
-        backup_path: str | None = None,
+        capability_id: str, operation_type: str, stage: str,
+        target_version: str, target_archive_sha256: str,
+        previous_version: str | None, previous_archive_sha256: str | None,
+        target_path: str, staging_path: str, backup_path: str | None = None,
     ) -> None:
         now = _utc_now()
         conn.execute(
@@ -382,10 +380,7 @@ class CapabilityInstaller:
         self, op_id: str, stage: str, error: str | None = None, finished: bool = False,
         conn: sqlite3.Connection | None = None,
     ) -> None:
-        """阶段推进先落库再改磁盘（§3.3.1）；终态附 finished_at。
-
-        conn 传入＝并入调用方事务（如 committed 块），缺省自开连接。
-        """
+        """阶段推进先落库再改磁盘（§3.3.1）；conn 传入＝并入调用方事务。"""
         def _apply(target: sqlite3.Connection) -> None:
             target.execute(
                 "UPDATE business_capability_install_operation SET stage=?, error=?,"
@@ -398,13 +393,6 @@ class CapabilityInstaller:
             with own:
                 _apply(own)
 
-    def _set_operation_paths(self, op_id: str, target_path: str) -> None:
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                conn.execute(
-                    "UPDATE business_capability_install_operation SET target_path=?,"
-                    " updated_at=? WHERE id=?", (target_path, _utc_now(), op_id))
-
     def _fail(self, op_id: str, code: str, message: str) -> None:
-        """终态失败（仅元数据级证据；磁盘已回退/未变更时才可标终态，§3.3.3）。"""
+        """终态失败（仅元数据级证据，§3.3.3）。"""
         self._update_operation(op_id, "failed", f"{code}: {message}", finished=True)

@@ -150,7 +150,7 @@ def test_evidence11_negative_control_filter_only_leaves_copies(env) -> None:
 def test_evidence11_revoke_removes_both_stages(env) -> None:
     """撤销后变红：default＋各 agent 分区逐个 remove_skill，旧副本不可再调用。"""
     root, _, _ = env
-    workdir = account_dir = env[1] / "agent1"
+    workdir = env[1] / "agent1"
     workdir.mkdir(parents=True)
     _equip_workspace(env, workdir, ["agent2"])
     assert "skill-a" in _partition_skills(workdir)

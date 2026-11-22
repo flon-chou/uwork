@@ -28,15 +28,31 @@ from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
 
 from uwork_kernel import runtime_paths
+from uwork_kernel.capability_assembly import (
+    AssemblyInput,
+    _default_org_fetch,
+    _default_pref_get,
+    _default_pref_put,
+    build_enable_disable_router,
+)
 from uwork_kernel.capability_registry import build_models_router, overlay_meta_of
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router, read_device_record
 from uwork_kernel.dream import DreamService, build_dream_router
+from uwork_kernel.expert_api import build_experts_router
+from uwork_kernel.expert_sync import ExpertSync
 from uwork_kernel.identity import ticket_middleware_entry
+from uwork_kernel.installer_api import (
+    _default_org_policy_fetch,
+    build_custom_router,
+    build_installer_router,
+)
+from uwork_kernel.installer_core import CapabilityInstaller
 from uwork_kernel.interrupt import build_interrupt_router
 from uwork_kernel.kb_service import KbService, build_kb_router, default_embedding_factory
 from uwork_kernel.knowledge_base import KnowledgeBaseRegistry
 from uwork_kernel.memory_registry import MemoryRegistry
+from uwork_kernel.migration_import import build_migration_router
 from uwork_kernel.model_guard import (
     DiagnosticsQueue,
     DiagnosticsUploader,
@@ -45,22 +61,8 @@ from uwork_kernel.model_guard import (
 from uwork_kernel.model_preference import (
     PreferenceStore,
     build_preference_middleware_factory,
+)
 from uwork_kernel.model_switch import build_model_switch_router
-from uwork_kernel.capability_assembly import (
-    AssemblyInput,
-    _default_org_fetch,
-    _default_pref_get,
-    _default_pref_put,
-    build_enable_disable_router,
-from uwork_kernel.device import build_device_router, read_device_record
-from uwork_kernel.expert_api import build_experts_router
-from uwork_kernel.expert_sync import ExpertSync
-from uwork_kernel.installer_api import (
-    _default_org_policy_fetch,
-    build_custom_router,
-    build_installer_router,
-from uwork_kernel.installer_core import CapabilityInstaller
-from uwork_kernel.migration_import import build_migration_router
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.rag_hooks import SessionKbAttachments, build_rag_middleware_factory
 from uwork_kernel.space_policy import (
@@ -178,20 +180,18 @@ def build_app(
         agent_middlewares: Any = extra_agent_middlewares
     else:
         agent_middlewares = None
-    app = create_app(
-        storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
-        message_bus=message_bus,
-        # T-b04：新工作区以启用集播种（泳道 b 合并；P-10 核证：种子仅初始播种面）
-        workspace_manager=LocalWorkspaceManager(
-            basedir=str(basedir), skill_paths=skill_paths
-        ),
-
     # —— 泳道 b 装配播种段（T-b04；§3.2.1 逐能力目录，不传全根；合并自泳道 b）——
     skill_paths: list[str] | None = None
     if account_id is not None:
         init_databases(account_dir)  # 播种输入先于官方装配（表须就位）
-        # T-b04：新工作区以 skill_paths=启用集播种（逐能力目录，不传全根 §3.2.1）
-        skill_paths = [str(d) for d in AssemblyInput(
+        skill_paths = [str(d) for d in AssemblyInput(data_root, account_dir).build()] or None
+    app = create_app(
+        storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
+        message_bus=message_bus,
+        # T-b04：新工作区以启用集播种（P-10 核证：种子仅初始播种面，停用走分区撤销）
+        workspace_manager=LocalWorkspaceManager(
+            basedir=str(basedir), skill_paths=skill_paths
+        ),
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
         extra_agent_middlewares=agent_middlewares,
     )

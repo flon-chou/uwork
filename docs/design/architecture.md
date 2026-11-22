@@ -31,8 +31,7 @@
   账号数据根 accounts/<account_id>/；记忆与知识库内容留在所属账号
        ├─ HTTPS → 云端控制面：身份、组织、目录、专家、设置、消费与审计
        ├─ HTTPS → 云端模型网关：消费鉴权、实时计量、模型转发、调用记录
-       ├─ MCP → 已授权工具服务：普通连接器、栈内 MinerU 文档解析
-       └─ 本机回环 → 可选 Ollama 本地嵌入服务
+       └─ MCP → 已授权工具服务：普通连接器、栈内 MinerU 文档解析
 云端：Java 25 / Spring Boot 4.1 / MySQL 8.0+
   identity / organization / billing / pricing / catalog / expert / model_gateway / audit
   管理控制台：uwork-console（单一 Web 前端包承载企业管理与平台运营，业务与权限边界独立；平台运营入口保持内网与权限控制）

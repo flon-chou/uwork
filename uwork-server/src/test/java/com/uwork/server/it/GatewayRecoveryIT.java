@@ -352,7 +352,7 @@ class GatewayRecoveryIT extends ItBase {
         throw new AssertionError("等待超时：" + label);
     }
 
-    /** 独占子进程：test classpath 直启 UworkServerApplication（共享 uwork_cloud_it 与测试上游）。 */
+    /** 独占子进程：test classpath 直启 UworkServerApplication（共享泳道库与测试上游——环境继承）。 */
     private Process spawnAndAwait(int port, String killPoint) throws Exception {
         return spawnAndAwait(port, killPoint, killPoint == null, null);
     }

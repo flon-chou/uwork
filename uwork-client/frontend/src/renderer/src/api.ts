@@ -37,6 +37,19 @@ interface UworkBridge {
     resetConfirm: (payload: { token: string; new_password: string }) => Promise<AuthCallResult>;
   };
   app: { dataRoot: () => Promise<string> };
+  // 阶段 4 T13：邀请链与组织域（preload 白名单 IPC 类型；无凭据出入渲染层）
+  invite: {
+    registerInvited: (payload: { token: string; password: string }) => Promise<AuthCallResult>;
+    accept: (token: string) => Promise<AuthCallResult>;
+    onToken: (listener: (token: string) => void) => () => void;
+  };
+  org: {
+    me: () => Promise<AuthCallResult>;
+    detail: (orgId: string) => Promise<AuthCallResult>;
+    spaces: (orgId: string, since?: string) => Promise<AuthCallResult>;
+    createSpace: (orgId: string, name: string) => Promise<AuthCallResult>;
+    leave: (orgId: string) => Promise<AuthCallResult>;
+  };
 }
 
 declare global {

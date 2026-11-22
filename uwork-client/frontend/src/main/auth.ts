@@ -125,6 +125,43 @@ async function ensureKernel(): Promise<void> {
   await started;
 }
 
+/** 登录态 JSON 调用（Bearer 经主进程统一续期；T13 组织域/邀请复用）。 */
+export async function authedJson(
+  path: string,
+  init?: { method?: string; body?: unknown },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const accountId = active?.account_id ?? null;
+  if (accountId === null) {
+    return { status: 401, body: { detail: "未登录" } };
+  }
+  const token = await ensureAccessToken(accountId);
+  if (token === null) {
+    return { status: 401, body: { detail: "会话失效，请重新登录" } };
+  }
+  await ensureKernel();
+  const method = init?.body === undefined ? (init?.method ?? "GET") : (init?.method ?? "POST");
+  const response = await supervisor.request(path, {
+    method,
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { detail: text };
+    }
+  }
+  return { status: response.status, body: parsed };
+}
+
+/** 当前活跃账号 ID（无登录为 null；组织域 IPC 鉴别会话态用）。 */
+export function activeAccountId(): string | null {
+  return active?.account_id ?? null;
+}
+
 async function kernelJson(path: string, body?: unknown): Promise<{
   status: number;
   body: Record<string, unknown>;

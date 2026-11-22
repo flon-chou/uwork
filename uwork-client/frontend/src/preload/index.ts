@@ -21,6 +21,25 @@ const api = {
   app: {
     dataRoot: () => ipcRenderer.invoke("app:dataRoot"),
   },
+  // 阶段 4 T13：邀请链与组织域（白名单 IPC；仅 token 透传、无凭据出入渲染层）
+  invite: {
+    registerInvited: (payload: { token: string; password: string }) =>
+      ipcRenderer.invoke("invite:registerInvited", payload),
+    accept: (token: string) => ipcRenderer.invoke("invite:accept", token),
+    onToken: (listener: (token: string) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, token: string) => listener(token);
+      ipcRenderer.on("invite:token", handler);
+      return () => ipcRenderer.removeListener("invite:token", handler);
+    },
+  },
+  org: {
+    me: () => ipcRenderer.invoke("org:me"),
+    detail: (orgId: string) => ipcRenderer.invoke("org:detail", orgId),
+    spaces: (orgId: string, since?: string) => ipcRenderer.invoke("org:spaces", orgId, since),
+    createSpace: (orgId: string, name: string) =>
+      ipcRenderer.invoke("org:createSpace", orgId, name),
+    leave: (orgId: string) => ipcRenderer.invoke("org:leave", orgId),
+  },
 };
 
 export type UworkApi = typeof api;

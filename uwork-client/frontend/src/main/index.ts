@@ -71,6 +71,11 @@ void app.whenReady().then(async () => {
     return;
   }
   registerAuthIpc();
+  // 阶段 4 T13：组织域 IPC＋邀请链（uwork:// 协议唤起透传仅 token）
+  const { registerOrgIpc } = await import("./org");
+  const { registerInviteIpc, registerInviteProtocol } = await import("./invite");
+  registerOrgIpc();
+  registerInviteIpc();
   const win = new BrowserWindow({
     width: 1024,
     height: 700,
@@ -88,6 +93,7 @@ void app.whenReady().then(async () => {
       console.log(`[renderer] ${message} (${sourceId}:${line})`);
     }
   );
+  registerInviteProtocol(() => (win.isDestroyed() ? null : win));
 });
 
 app.on("window-all-closed", () => {

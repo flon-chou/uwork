@@ -383,8 +383,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='OrgMigrationFlowIT,MonthlyReportIT,R
 | 客户-4 | 自助退出 | member 退出→组织页消失、个人数据不受影响；owner 退出被阻止并提示先转让（P1 流程引导文案） |
 | 客户-5 | 组织空间 | admin/owner 创建入口；member 目录列表；archived/deleted 墓碑同步后本地空间缓存归档、拒绝新轮（US-ENT-01 离线后归档行客户端半边）；本机不执行会话（Q-4 口径，绑定/执行随阶段 5） |
 
-- [ ] 落地页无客户端环境降级为下载引导；协议唤起参数仅 token（不携凭证）。
-- [ ] renderer 零 electron 导入（GUARDRAIL-14）；`make client-check`；`pnpm --dir uwork-client/frontend smoke:identity`（随整改 T03 命令真源）。
+- [x] 落地页无客户端环境降级为下载引导；协议唤起参数仅 token（不携凭证）。（降级由服务端落地页承载〔T04〕；invite.ts tokenFromInviteUrl 仅取 token 参数，其余忽略）
+- [x] renderer 零 electron 导入（GUARDRAIL-14）；`make client-check`；`pnpm --dir uwork-client/frontend smoke:identity`（随整改 T03 命令真源）。（client-check 绿＋guardrails 全绿；renderer 组件测试需客户端测试基建〔无 vitest 配置〕——登记 T14 待人工/后续清单；smoke:identity 全量门在 T14 统一执行〔覆盖被改 auth.ts 回归〕；/me/organization 增本人额度行字段承载客户-3 数据源——歧义处置留痕）
 
 ### T14 验收门：L3/L8/L9 E2E＋红验汇总＋报告
 

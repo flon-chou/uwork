@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { Navigate, Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useNavigate } from "react-router";
 import { Home } from "./pages/Home";
 import { Login } from "./pages/Login";
 import { Forgot } from "./pages/Forgot";
 import { Register } from "./pages/Register";
+import InvitedRegister from "./pages/InvitedRegister";
+import Organization from "./pages/Organization";
 import { authStore, useAuthStore } from "./authStore";
 
 export function App() {
@@ -26,6 +28,16 @@ export function App() {
       cancelled = true;
     };
   }, []);
+  // 阶段 4 T13：uwork://invite?token=… 唤起导航（仅 token；无凭证）＋组织页路由
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
+  const navigate = useNavigate();
+  useEffect(() => {
+    const off = window.uwork.invite.onToken(token => {
+      setInviteToken(token);
+      navigate("/invite");
+    });
+    return off;
+  }, [navigate]);
   if (restoring) return null;
   return (
     <Routes>
@@ -33,7 +45,9 @@ export function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/forgot" element={<Forgot />} />
+      <Route path="/invite" element={inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />} />
       <Route path="/home" element={loggedIn ? <Home /> : <Navigate to="/login" replace />} />
+      <Route path="/organization" element={loggedIn ? <Organization /> : <Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

@@ -57,7 +57,9 @@ public class OrganizationService {
         this.provisioning = provisioning;
     }
 
-    /** GET /api/v1/me/organization：当前会话归属与角色＋成员可见授权模型集摘要（Q-1；无归属空响应）。 */
+    /** GET /api/v1/me/organization：当前会话归属与角色＋成员可见授权模型集摘要（Q-1；无归属空响应）。
+     * T13 增：本人当期额度行（period/quota/used/remaining）——客户端组织页「已用/额度」数据源
+     * （member 不可读管理面 quota 端点；返回体向后兼容增量字段）。 */
     public Map<String, Object> overview(SessionPrincipal me) {
         List<Map<String, Object>> rows =
                 jdbc.queryForList(
@@ -83,6 +85,27 @@ public class OrganizationService {
         Object allowed = row.get("allowed_model_ids");
         if (allowed != null) {
             result.put("allowed_model_ids", parseModelIds(String.valueOf(allowed)));
+        }
+        String orgId = String.valueOf(row.get("org_id"));
+        String period = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM")
+                .format(clock.now().atZone(java.time.ZoneOffset.UTC));
+        List<Map<String, Object>> quotaRows = jdbc.queryForList(
+                "SELECT period, quota_credits, used_credits FROM"
+                        + " business_organization_member_quota WHERE organization_id = ? AND"
+                        + " account_id = ? AND period = ?",
+                orgId,
+                me.accountId(),
+                period);
+        if (!quotaRows.isEmpty()) {
+            Map<String, Object> quotaRow = quotaRows.get(0);
+            Map<String, Object> quota = new LinkedHashMap<>();
+            quota.put("period", quotaRow.get("period"));
+            quota.put("quota_credits", quotaRow.get("quota_credits"));
+            quota.put("used_credits", quotaRow.get("used_credits"));
+            quota.put("remaining_credits",
+                    ((java.math.BigDecimal) quotaRow.get("quota_credits"))
+                            .subtract((java.math.BigDecimal) quotaRow.get("used_credits")));
+            result.put("quota", quota);
         }
         return result;
     }

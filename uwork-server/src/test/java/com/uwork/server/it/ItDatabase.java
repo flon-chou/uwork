@@ -46,6 +46,16 @@ final class ItDatabase {
         return "uwork_cloud_it";
     }
 
+    /** 泳道库 JDBC URL（既有内联硬编码库名统一收敛处——阶段 5 T-d02 修复既有问题）。 */
+    static String dbUrl() {
+        return DB_URL;
+    }
+
+    /** 泳道库名（CloudSchemaIT 等按库名寻址的用例共用）。 */
+    static String laneDbName() {
+        return DB;
+    }
+
     /** 清空账本流水（只追加触发器拦 DELETE：先摘后建，原样重建 cloud_schema.sql §2.7.1）。 */
     static void clearLedgerEntries(org.springframework.jdbc.core.JdbcTemplate jdbc) {
         try (Connection conn = DriverManager.getConnection(DB_URL, "uwork", "uwork");

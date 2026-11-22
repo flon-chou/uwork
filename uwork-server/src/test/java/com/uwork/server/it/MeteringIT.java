@@ -59,7 +59,7 @@ class MeteringIT extends ItBase {
         jdbc.update("DELETE FROM business_gateway_token");
         jdbc.update("DELETE FROM business_device");
         try (java.sql.Connection conn = java.sql.DriverManager.getConnection(
-                "jdbc:mysql://127.0.0.1:3306/uwork_cloud_it?connectionTimeZone=UTC", "uwork", "uwork");
+                ItDatabase.dbUrl(), "uwork", "uwork");
                 java.sql.Statement st = conn.createStatement()) {
             st.execute("DROP TRIGGER IF EXISTS ledger_no_update");
             st.execute("DROP TRIGGER IF EXISTS ledger_no_delete");

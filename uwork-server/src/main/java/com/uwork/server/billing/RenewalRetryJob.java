@@ -20,11 +20,13 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 催缴重试任务（计划 T09；US-ENT-16 P-7；§5.12/§5.9；HAZARD-24）：
- * 到期前 3 天窗口逐日扫描（auto_renew=1 且 active/past_due），每周期至多 3 次尝试
+ * 催缴重试任务（计划 T09；US-ENT-16 P-7；§5.12/§5.9；HAZARD-24；阶段 5 T-d02 扩个人主体）：
+ * 到期前 3 天窗口逐日扫描（auto_renew=1 且 active/past_due，组织与个人订阅同任务同口径——
+ * US-CLI-73 与 US-ENT-16 参数化复用，不复制实现），每周期至多 3 次尝试
  * （按全部已创建尝试计数，含进行中/成功）、UTC 每日至多一笔（uq_order_renewal_day＋业务键）；
- * 先落库再调渠道；SKIP LOCKED 领取防双实例重复；催缴通知随尝试（每周期 ≤3 封）；
- * 到期提醒 7/1 天独立计数（US-CLI-47 口径）。IT 直调方法（now 参数注入），不依赖调度触发。
+ * 先落库再调渠道；SKIP LOCKED 领取防双实例重复；催缴通知随尝试（每周期 ≤3 封——组织发
+ * owner/admin、个人发账号邮箱）；到期提醒 7/1 天独立计数（US-CLI-47 口径）。
+ * IT 直调方法（now 参数注入），不依赖调度触发。
  */
 @Component
 public class RenewalRetryJob {
@@ -67,13 +69,13 @@ public class RenewalRetryJob {
     }
 
     /**
-     * 催缴扫描（§5.12）：候选→逐主体 SKIP LOCKED 领取→锁内复验（auto_renew/状态/窗口/
+     * 催缴扫描（§5.12）：候选→逐订阅 SKIP LOCKED 领取→锁内复验（auto_renew/状态/窗口/
      * 尝试计数/当日一笔/在途订单）→先落库再调渠道→通知。返回创建的尝试数。
      */
     public int scanRenewals(Instant now) {
         List<String> candidates = jdbc.query(
-                "SELECT s.id FROM business_subscription s WHERE s.owner_type = 'organization'"
-                        + " AND s.auto_renew = 1 AND s.status IN ('active','past_due')"
+                "SELECT s.id FROM business_subscription s WHERE s.auto_renew = 1"
+                        + " AND s.status IN ('active','past_due')"
                         + " AND s.period_end > ? AND s.period_end <= ?",
                 (rs, i) -> rs.getString(1),
                 Timestamp.from(now),
@@ -94,9 +96,9 @@ public class RenewalRetryJob {
      * （终态释放键）＋past_due＋通知，下日可重试。
      */
     private String tryCreateAttempt(String subscriptionId, Instant now) {
-        String ownerId = ownerIdOf(subscriptionId);
-        if (ownerId != null) {
-            subjects.ensure("organization", ownerId); // 首触初始化在锁外（T07 F19 先例）
+        SubscriptionOwner owner = ownerOf(subscriptionId);
+        if (owner != null) {
+            subjects.ensure(owner.ownerType(), owner.ownerId()); // 首触初始化在锁外（T07 F19 先例）
         }
         PreparedAttempt attempt = tx.execute(status -> prepareAttempt(subscriptionId, now));
         if (attempt == null) {
@@ -108,7 +110,7 @@ public class RenewalRetryJob {
                     attempt.outTradeNo(),
                     attempt.amount(),
                     attempt.currency(),
-                    "UWork 组织套餐自动续费"));
+                    attempt.ownerType().equals("account") ? "UWork 个人套餐自动续费" : "UWork 组织套餐自动续费"));
         } catch (Exception e) {
             // 渠道明确失败（事务外捕获）：订单 closed＋订阅 past_due＋催缴通知（不冒充成功）
             jdbc.update(
@@ -116,27 +118,31 @@ public class RenewalRetryJob {
                             + " CONCAT(business_key, '#', id) WHERE id = ? AND status = 'created'",
                     attempt.orderId());
             markPastDue(subscriptionId);
-            sendRenewalNotice(ownerIdOf(subscriptionId), attempt.attemptNo(),
+            sendRenewalNotice(subscriptionId, attempt.attemptNo(),
                     "自动续费支付渠道暂不可用，本次尝试已关闭，请到控制台完成支付");
             return null;
         }
         // 催缴通知（P-R6；§5.12 整改登记口径）：引导「到控制台完成支付」，不宣称已自动扣款
-        sendRenewalNotice(ownerIdOf(subscriptionId), attempt.attemptNo(),
-                "组织订阅即将到期，续费订单已生成，请到控制台完成支付（第 "
+        sendRenewalNotice(subscriptionId, attempt.attemptNo(),
+                (attempt.ownerType().equals("account") ? "个人订阅" : "组织订阅")
+                        + "即将到期，续费订单已生成，请到控制台完成支付（第 "
                         + attempt.attemptNo() + "/" + MAX_ATTEMPTS_PER_CYCLE + " 次）");
         return attempt.orderId();
     }
 
     /** 建单事务产物（渠道外呼所需快照）。 */
     private record PreparedAttempt(
-            String orderId, String outTradeNo, BigDecimal amount, String currency,
-            Timestamp periodEnd, int attemptNo) {}
+            String orderId, String ownerType, String outTradeNo, BigDecimal amount,
+            String currency, Timestamp periodEnd, int attemptNo) {}
+
+    /** 订阅主体定位（组织/个人参数化）。 */
+    private record SubscriptionOwner(String ownerType, String ownerId) {}
 
     /** 建单事务体（锁内复验＋计数＋超时关单＋每日去重＋INSERT，随事务提交）。 */
     private PreparedAttempt prepareAttempt(String subscriptionId, Instant now) {
         List<Map<String, Object>> locked = jdbc.queryForList(
-                "SELECT id, owner_id, plan_version_id, status, auto_renew, period_end,"
-                        + " revision FROM business_subscription WHERE id = ?"
+                "SELECT id, owner_type, owner_id, plan_version_id, status, auto_renew,"
+                        + " period_end, revision FROM business_subscription WHERE id = ?"
                         + " FOR UPDATE SKIP LOCKED",
                 subscriptionId);
         if (locked.isEmpty()) {
@@ -216,23 +222,31 @@ public class RenewalRetryJob {
         Map<String, Object> version = jdbc.queryForMap(
                 "SELECT id, price, currency FROM business_plan_version WHERE id = ?",
                 subscription.get("plan_version_id"));
+        String ownerType = String.valueOf(subscription.get("owner_type"));
+        String ownerId = String.valueOf(subscription.get("owner_id"));
         String orderId = ShortId.next();
         String outTradeNo = "UW" + TRADE_NO_TIME.format(now)
                 + "%06d".formatted(RANDOM.nextInt(1_000_000));
         // purchase_context 走 Hutool 统一 JSON 写入（P-R5；无用户输入字段，防平行实现回潮）
         Map<String, Object> context = new java.util.LinkedHashMap<>();
         context.put("purchaser_account_id", "renewal-job");
-        context.put("organization_id", String.valueOf(subscription.get("owner_id")));
+        context.put("owner_type", ownerType);
+        if ("organization".equals(ownerType)) {
+            context.put("organization_id", ownerId);
+        } else {
+            context.put("account_id", ownerId);
+        }
         context.put("channel", "auto_renew");
         jdbc.update(
                 "INSERT INTO business_order (id, owner_type, owner_id, plan_version_id,"
                         + " out_trade_no, amount, currency, status, order_type,"
                         + " subscription_id, expected_subscription_revision, business_key,"
                         + " purchase_context, renewal_period_end, renewal_attempt_date)"
-                        + " VALUES (?, 'organization', ?, ?, ?, ?, ?, 'created', 'renewal',"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?, 'created', 'renewal',"
                         + " ?, ?, ?, ?, ?, ?)",
                 orderId,
-                subscription.get("owner_id"),
+                ownerType,
+                ownerId,
                 subscription.get("plan_version_id"),
                 outTradeNo,
                 (BigDecimal) version.get("price"),
@@ -248,6 +262,7 @@ public class RenewalRetryJob {
                 java.sql.Date.valueOf(attemptDate));
         return new PreparedAttempt(
                 orderId,
+                ownerType,
                 outTradeNo,
                 (BigDecimal) version.get("price"),
                 version.get("currency") == null ? "CNY" : String.valueOf(version.get("currency")),
@@ -273,9 +288,8 @@ public class RenewalRetryJob {
 
     private int remindAt(Instant now, Duration window, String point) {
         List<String> subscriptions = jdbc.query(
-                "SELECT s.id FROM business_subscription s WHERE s.owner_type = 'organization'"
-                        + " AND s.status IN ('active','past_due') AND s.auto_renew = 0"
-                        + " AND s.period_end > ? AND s.period_end <= ?",
+                "SELECT s.id FROM business_subscription s WHERE s.status IN ('active','past_due')"
+                        + " AND s.auto_renew = 0 AND s.period_end > ? AND s.period_end <= ?",
                 (rs, i) -> rs.getString(1),
                 Timestamp.from(now),
                 Timestamp.from(now.plus(window)));
@@ -291,13 +305,14 @@ public class RenewalRetryJob {
             if (already != null && already > 0) {
                 continue; // 幂等不重发
             }
-            String ownerId = ownerIdOf(subscriptionId);
-            for (String email : managerEmails(ownerId)) {
+            SubscriptionOwner owner = ownerOf(subscriptionId);
+            for (String email : noticeRecipients(owner)) {
                 mail.send(new MailMessage(
                         email,
                         "UWork 订阅到期提醒",
-                        "组织订阅将在 " + ("day1".equals(point) ? "1 天" : "7 天")
-                                + "内到期（订阅 " + subscriptionId + "）。到期后席位清零、已购积分批次按自身"
+                        ("organization".equals(owner.ownerType()) ? "组织订阅" : "个人订阅")
+                                + "将在 " + ("day1".equals(point) ? "1 天" : "7 天")
+                                + "内到期（订阅 " + subscriptionId + "）。到期后已购积分批次按自身"
                                 + "有效期独立保留；可随时重新购买恢复。"));
             }
             jdbc.update(
@@ -312,13 +327,32 @@ public class RenewalRetryJob {
         return sent;
     }
 
-    private void sendRenewalNotice(String organizationId, int attempt, String body) {
-        for (String email : managerEmails(organizationId)) {
+    private void sendRenewalNotice(String subscriptionId, int attempt, String body) {
+        SubscriptionOwner owner = ownerOf(subscriptionId);
+        // 组织＝组织 ID 锚定（管理者群发）；个人＝订阅 ID 锚定（账号单收）
+        String suffix = owner != null && "organization".equals(owner.ownerType())
+                ? "（组织 " + owner.ownerId() + "）"
+                : "（订阅 " + subscriptionId + "）";
+        for (String email : noticeRecipients(owner)) {
             mail.send(new MailMessage(
                     email,
                     "UWork 续费催缴（第 " + attempt + "/3 次）",
-                    body + "（组织 " + organizationId + "）"));
+                    body + suffix));
         }
+    }
+
+    /** 催缴/提醒收件人：组织＝owner/admin 管理者邮箱；个人＝账号邮箱（§5.12 参数化口径）。 */
+    private List<String> noticeRecipients(SubscriptionOwner owner) {
+        if (owner == null) {
+            return List.of();
+        }
+        if ("organization".equals(owner.ownerType())) {
+            return managerEmails(owner.ownerId());
+        }
+        return jdbc.queryForList(
+                "SELECT primary_email FROM business_account WHERE id = ?",
+                String.class,
+                owner.ownerId());
     }
 
     private List<String> managerEmails(String organizationId) {
@@ -333,11 +367,16 @@ public class RenewalRetryJob {
                 organizationId);
     }
 
-    private String ownerIdOf(String subscriptionId) {
-        List<String> ids = jdbc.queryForList(
-                "SELECT owner_id FROM business_subscription WHERE id = ?", String.class,
+    private SubscriptionOwner ownerOf(String subscriptionId) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT owner_type, owner_id FROM business_subscription WHERE id = ?",
                 subscriptionId);
-        return ids.isEmpty() ? null : ids.get(0);
+        if (rows.isEmpty()) {
+            return null;
+        }
+        return new SubscriptionOwner(
+                String.valueOf(rows.get(0).get("owner_type")),
+                String.valueOf(rows.get(0).get("owner_id")));
     }
 
     private int attemptCount(String subscriptionId, Timestamp periodEnd) {

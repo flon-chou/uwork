@@ -46,6 +46,7 @@ from uwork_kernel.installer_api import (
     build_installer_router,
 )
 from uwork_kernel.installer_core import CapabilityInstaller
+from uwork_kernel.migration_import import build_migration_router
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.spaces import SpaceWorkspaceManager, build_spaces_router
 
@@ -107,6 +108,8 @@ def build_app(
                 signing_secret=secret,
             )
         )
+        # —— 泳道 b 迁移向导端点（T-b09；§3.18；只追加）——
+        app.include_router(build_migration_router(data_root))
         # —— 泳道 b 专家域端点（T-b08；§4.9；只追加）——
         app.include_router(build_experts_router(
             ExpertSync(account_dir, data_root=data_root)))

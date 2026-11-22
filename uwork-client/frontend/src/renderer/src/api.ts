@@ -60,6 +60,11 @@ interface UworkBridge {
     versionCheck: (pairs: {expert_id: string; definition_version: number}[]) =>
       Promise<AuthCallResult>;
   };
+  // T-b09 旧能力迁移向导（preload 白名单 IPC 类型）
+  migration: {
+    scan: () => Promise<AuthCallResult>;
+    import: (ids: string[]) => Promise<AuthCallResult>;
+  };
   org: {
     me: () => Promise<AuthCallResult>;
     detail: (orgId: string) => Promise<AuthCallResult>;

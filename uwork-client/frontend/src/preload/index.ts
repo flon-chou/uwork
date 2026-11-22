@@ -66,6 +66,11 @@ const api = {
     versionCheck: (pairs: {expert_id: string; definition_version: number}[]) =>
       ipcRenderer.invoke("experts:versionCheck", pairs),
   },
+  // T-b09 旧能力迁移向导（白名单 IPC；旧根只读在内核强制）
+  migration: {
+    scan: () => ipcRenderer.invoke("migration:scan"),
+    import: (ids: string[]) => ipcRenderer.invoke("migration:import", ids),
+  },
   org: {
     me: () => ipcRenderer.invoke("org:me"),
     detail: (orgId: string) => ipcRenderer.invoke("org:detail", orgId),

@@ -8,6 +8,7 @@ import InvitedRegister from "./pages/InvitedRegister";
 import Organization from "./pages/Organization";
 import Capabilities from "./pages/Capabilities";
 import Experts from "./pages/Experts";
+import MigrationWizard from "./pages/MigrationWizard";
 import { authStore, useAuthStore } from "./authStore";
 
 export function App() {
@@ -52,6 +53,7 @@ export function App() {
       <Route path="/organization" element={loggedIn ? <Organization /> : <Navigate to="/login" replace />} />
       <Route path="/capabilities" element={loggedIn ? <Capabilities /> : <Navigate to="/login" replace />} />
       <Route path="/experts" element={loggedIn ? <Experts /> : <Navigate to="/login" replace />} />
+      <Route path="/migration" element={loggedIn ? <MigrationWizard /> : <Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

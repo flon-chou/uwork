@@ -31,6 +31,10 @@ const uworkStub: Window["uwork"] = {
     accept: () => ok({}),
     onToken: () => () => {},
   },
+  migration: {
+    scan: () => ok({}),
+    import: () => ok({}),
+  },
   org: {
     me: () => ok({}),
     detail: () => ok({}),

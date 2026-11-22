@@ -2,6 +2,7 @@
 // 文案（在途结算）/邀请失败清单渲染/套餐支付轮询状态。浏览器走查证据随 T14 报告（人工项登记）。
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {MemoryRouter} from 'react-router';
 import {fireEvent, render, screen, waitFor} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
@@ -39,7 +40,12 @@ function stubJson(url: string, body: unknown, status = 200) {
 
 function renderPage(node: React.ReactElement) {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
-  return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+  // MemoryRouter：页面组件含 useNavigate（整改 F-25 快捷入口路由化）
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/']}>{node}</MemoryRouter>
+    </QueryClientProvider>,
+  );
 }
 
 const ME_ADMIN = {organization: {id: 'org1', name: '测试组织', status: 'active', credit_code: null}, role: 'admin'};
@@ -71,16 +77,14 @@ describe('企业域角色门控（P-9）', () => {
 describe('工作台空态与开通向导（US-ENT-15；表单校验）', () => {
   it('无归属空态渲染开通向导；组织名必填才可进入支付步', async () => {
     stubJson('/api/v1/me/organization', ME_NONE);
-    stubJson('/api/v1/public/plans', {
-      plans: [
-        {
-          plan_id: 'pl1',
-          versions: [
-            {plan_version_id: 'pv1', version: 1, price: 100, currency: 'CNY', billing_cycle: 'monthly', credits_included: 1000, seat_count: 5},
-          ],
-        },
-      ],
-    });
+    stubJson('/api/v1/public/plans', [
+      {
+        plan_id: 'pl1',
+        versions: [
+          {plan_version_id: 'pv1', version: 1, price: 100, currency: 'CNY', billing_cycle: 'monthly', credits_included: 1000, seat_count: 5},
+        ],
+      },
+    ]);
     renderPage(<WorkspacePage />);
     expect(await screen.findByText(/开通组织，与团队共享席位与积分/)).toBeTruthy();
     // 第一步：未选版本不可下一步
@@ -136,14 +140,12 @@ describe('组织套餐（US-ENT-16；支付轮询状态）', () => {
       }
       if (path.startsWith('/api/v1/public/plans')) {
         return Promise.resolve(
-          jsonResponse(200, {
-            plans: [
-              {
-                plan_id: 'pl1',
-                versions: [{plan_version_id: 'pv1', version: 1, price: 100, currency: 'CNY', billing_cycle: 'monthly', credits_included: 1000, seat_count: 5}],
-              },
-            ],
-          }),
+          jsonResponse(200, [
+            {
+              plan_id: 'pl1',
+              versions: [{plan_version_id: 'pv1', version: 1, price: 100, currency: 'CNY', billing_cycle: 'monthly', credits_included: 1000, seat_count: 5}],
+            },
+          ]),
         );
       }
       if (path === '/api/v1/orders' && init?.method === 'POST') {
@@ -307,24 +309,22 @@ describe('开通向导支付步（T15；共享 PaymentModal）', () => {
       }
       if (path.startsWith('/api/v1/public/plans')) {
         return Promise.resolve(
-          jsonResponse(200, {
-            plans: [
-              {
-                plan_id: 'pl1',
-                versions: [
-                  {
-                    plan_version_id: 'pv1',
-                    version: 1,
-                    price: 100,
-                    currency: 'CNY',
-                    billing_cycle: 'monthly',
-                    credits_included: 1000,
-                    seat_count: 5,
-                  },
-                ],
-              },
-            ],
-          }),
+          jsonResponse(200, [
+            {
+              plan_id: 'pl1',
+              versions: [
+                {
+                  plan_version_id: 'pv1',
+                  version: 1,
+                  price: 100,
+                  currency: 'CNY',
+                  billing_cycle: 'monthly',
+                  credits_included: 1000,
+                  seat_count: 5,
+                },
+              ],
+            },
+          ]),
         );
       }
       if (path === '/api/v1/orders' && init?.method === 'POST') {

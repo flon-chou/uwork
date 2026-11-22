@@ -29,11 +29,56 @@ import {
 } from '@ant-design/icons';
 import {Avatar, Breadcrumb, Dropdown, Flex, Layout, Menu, Segmented, Switch, theme} from 'antd';
 import type {ItemType} from 'antd/es/menu/interface';
+import {useQuery} from '@tanstack/react-query';
 import {useMemo} from 'react';
 import type {ReactElement} from 'react';
 import {Outlet, useLocation, useNavigate} from 'react-router';
-import {accessToken, clearToken} from '../api/http';
+import {accessToken, clearToken, request} from '../api/http';
 import {useThemeMode} from '../theme/ThemeProvider';
+
+/** 企业管理域菜单 IA（§5.2：4 组；组织用量与审计不展示——US-ENT-12 P1；
+ * member 仅见工作台与空间目录，管理组须 owner/admin）。 */
+export const ENTERPRISE_NAV: Array<{group: string; icon: ReactElement; children: Array<{label: string; path: string; icon: ReactElement}>}> = [
+  {
+    group: '工作台',
+    icon: <DashboardOutlined />,
+    children: [{label: '组织工作台', path: '/ent', icon: <DashboardOutlined />}],
+  },
+  {
+    group: '成员与额度',
+    icon: <TeamOutlined />,
+    children: [
+      {label: '成员与邀请', path: '/ent/members', icon: <TeamOutlined />},
+      {label: '额度管理', path: '/ent/quota', icon: <WalletOutlined />},
+    ],
+  },
+  {
+    group: '治理',
+    icon: <SafetyOutlined />,
+    children: [
+      {label: '组织策略', path: '/ent/policy', icon: <SafetyOutlined />},
+      {label: '组织空间', path: '/ent/spaces', icon: <BookOutlined />},
+    ],
+  },
+  {
+    group: '套餐与用量',
+    icon: <BankOutlined />,
+    children: [{label: '组织套餐', path: '/ent/plan', icon: <BankOutlined />}],
+  },
+];
+
+/** 企业域角色门控：member 隐藏管理与套餐组（P-9；入口隐藏＋后端兜底）。 */
+export function enterpriseNavForRole(role: string | null | undefined) {
+  if (role === 'owner' || role === 'admin') {
+    return ENTERPRISE_NAV;
+  }
+  return ENTERPRISE_NAV.filter(
+    group => group.group === '工作台' || group.children.some(c => c.path === '/ent/spaces'),
+  ).map(group => ({
+    ...group,
+    children: group.children.filter(c => c.path === '/ent' || c.path === '/ent/spaces'),
+  }));
+}
 
 /** 平台运营域菜单 IA（§5.2：6 组产品逻辑；group label 无 US 编号/P1 标记）。 */
 export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: Array<{label: string; path: string; icon: ReactElement}>}> = [
@@ -89,8 +134,8 @@ export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: A
   },
 ];
 
-function menuItems(): ItemType[] {
-  return PLATFORM_NAV.map(group => ({
+function menuItems(nav: typeof PLATFORM_NAV): ItemType[] {
+  return nav.map(group => ({
     key: group.group,
     icon: group.icon,
     label: group.group,
@@ -103,14 +148,14 @@ function menuItems(): ItemType[] {
 }
 
 /** 面包屑（域 / 分组 / 页，§5.3）。 */
-function breadcrumbTrail(pathname: string): Array<{title: string}> {
-  for (const group of PLATFORM_NAV) {
+function breadcrumbTrail(pathname: string, nav: typeof PLATFORM_NAV, domain: string): Array<{title: string}> {
+  for (const group of nav) {
     const hit = group.children.find(item => item.path === pathname);
     if (hit) {
-      return [{title: '平台运营'}, {title: group.group}, {title: hit.label}];
+      return [{title: domain}, {title: group.group}, {title: hit.label}];
     }
   }
-  return [{title: '平台运营'}];
+  return [{title: domain}];
 }
 
 export default function AdminLayout() {
@@ -125,8 +170,20 @@ export default function AdminLayout() {
     return null;
   }
 
+  // 企业域归属/角色（§5.1 域切换：所有账号可见企业管理入口——无归属走开通向导，US-ENT-15）
+  const myOrg = useQuery({
+    queryKey: ['me-organization'],
+    queryFn: () => request<{organization: {id: string} | null; role: string | null}>('/api/v1/me/organization'),
+    retry: false,
+  });
+  const inEnterprise = location.pathname.startsWith('/ent');
+  const domain = inEnterprise ? '企业管理' : '平台运营';
+  const nav = inEnterprise
+    ? enterpriseNavForRole(myOrg.data?.role)
+    : PLATFORM_NAV;
+
   const selectedKeys = useMemo(() => [location.pathname], [location.pathname]);
-  const defaultOpen = PLATFORM_NAV.filter(group =>
+  const defaultOpen = nav.filter(group =>
     group.children.some(item => item.path === location.pathname),
   ).map(group => group.group);
 
@@ -168,20 +225,20 @@ export default function AdminLayout() {
           </span>
           <span style={{fontWeight: token.fontWeightStrong, fontSize: token.fontSizeLG}}>UWork 控制台</span>
         </div>
-        {/* 域切换器：仅多域角色可见；企业管理域阶段4落地后按 §5.1 渲染 Segmented */}
+        {/* 域切换器（§5.1）：平台运营/企业管理双域；企业管理对全部账号可达（无归属=开通向导） */}
         <div style={{paddingInline: token.paddingSM, paddingBottom: token.marginSM}}>
           <Segmented
             block
-            value="平台运营"
-            options={['平台运营']}
-            onChange={() => {
-              /* 单域锁定：阶段4企业域接入后启用切换 */
+            value={domain}
+            options={['平台运营', '企业管理']}
+            onChange={value => {
+              navigate(value === '企业管理' ? '/ent' : '/overview');
             }}
           />
         </div>
         <Menu
           mode="inline"
-          items={menuItems()}
+          items={menuItems(nav)}
           selectedKeys={selectedKeys}
           defaultOpenKeys={defaultOpen}
           onClick={({key}) => navigate(key)}
@@ -199,7 +256,7 @@ export default function AdminLayout() {
             borderBottomStyle: 'solid',
             borderBottomColor: token.colorBorderSecondary,
           }}>
-          <Breadcrumb items={breadcrumbTrail(location.pathname)} />
+          <Breadcrumb items={breadcrumbTrail(location.pathname, nav, domain)} />
           <Flex align="center" gap={token.margin}>
             <Switch
               checkedChildren={<MoonOutlined />}

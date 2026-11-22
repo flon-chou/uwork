@@ -1,5 +1,5 @@
-// 路由表（console-ui.md §2/§5.2）：登录页 + 布局壳内平台运营域各业务页（按域 React.lazy 分包）
-// + 概览域首页（/ 重定向）。企业管理域路由阶段4登记后接入（§5.2 企业 IA）。
+// 路由表（console-ui.md §2/§5.2）：登录页 + 布局壳内平台运营域与企业管理域各业务页
+// （按域 React.lazy 分包）+ 概览域首页（/ 重定向）。企业域 /ent* 六路由（Q-1/P-9 落定）。
 
 import {Spin, theme} from 'antd';
 import {Suspense, lazy} from 'react';
@@ -31,6 +31,13 @@ const OrgMigrationPage = lazy(() => import('./domains/platform/migration/OrgMigr
 const ReconcilePage = lazy(() => import('./domains/platform/reconcile/ReconcilePage'));
 const OverviewPage = lazy(() => import('./domains/platform/overview/OverviewPage'));
 const PlaceholderPage = lazy(() => import('./domains/platform/PlaceholderPage'));
+// 企业管理域（console-ui §5.2 四组；阶段 4 T12）
+const EnterpriseWorkspacePage = lazy(() => import('./domains/enterprise/workspace/WorkspacePage'));
+const EnterpriseMembersPage = lazy(() => import('./domains/enterprise/members/MembersPage'));
+const EnterpriseQuotaPage = lazy(() => import('./domains/enterprise/quota/QuotaPage'));
+const EnterprisePolicyPage = lazy(() => import('./domains/enterprise/policy/PolicyPage'));
+const EnterpriseSpacesPage = lazy(() => import('./domains/enterprise/spaces/SpacesPage'));
+const EnterprisePlanPage = lazy(() => import('./domains/enterprise/plan/OrgPlanPage'));
 
 export default function App() {
   return (
@@ -50,11 +57,16 @@ export default function App() {
           <Route path="/auth-config" element={<AuthConfigPage />} />
           <Route path="/accounts" element={<PlaceholderPage title="运营账号管理" note="运营账号管理为后续迭代计划项，本阶段不实施。" />} />
           <Route path="/platform/email" element={<EmailConfigPage />} />
-          <Route path="/orgs" element={<PlaceholderPage title="组织视图" note="组织域功能按阶段 4 计划落地（企业域）。" />} />
           <Route path="/orgs/migration" element={<OrgMigrationPage />} />
           <Route path="/migration/experts" element={<ExpertImportPage />} />
           <Route path="/audit" element={<PlaceholderPage title="审计与报表" note="审计报表为后续迭代计划项；对账看板在 /reconcile。" />} />
           <Route path="/reconcile" element={<ReconcilePage />} />
+          <Route path="/ent" element={<EnterpriseWorkspacePage />} />
+          <Route path="/ent/members" element={<EnterpriseMembersPage />} />
+          <Route path="/ent/quota" element={<EnterpriseQuotaPage />} />
+          <Route path="/ent/policy" element={<EnterprisePolicyPage />} />
+          <Route path="/ent/spaces" element={<EnterpriseSpacesPage />} />
+          <Route path="/ent/plan" element={<EnterprisePlanPage />} />
           <Route path="/" element={<Navigate to="/overview" replace />} />
         </Route>
         <Route path="*" element={<Navigate to="/overview" replace />} />

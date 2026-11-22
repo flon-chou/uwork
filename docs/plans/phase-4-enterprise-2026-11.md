@@ -366,9 +366,9 @@ mvn -f uwork-server/pom.xml -q test -Dtest='OrgMigrationFlowIT,MonthlyReportIT,R
 | 界面-4 | 套餐页（当前订阅卡/席位变更占用对照/续费/自动续费开关/到期提醒口径）；支付跳转与回跳 | 下单→二维码＋订单轮询→成功刷新订阅；席位缩减低于占用被拒并说明 |
 | 界面-5 | 空间页（列表/创建/改名/归档）；工作台（席位三数/额度水位/快捷入口） | 形态/浮层/StatusTag/主题沿 console-ui 规范（T17 组件复用，零内联硬编码） |
 
-- [ ] 组件测试先行（门控/表单校验/二次确认/失败清单渲染/轮询状态）；`pnpm --dir uwork-console typecheck && pnpm --dir uwork-console test && pnpm --dir uwork-console build`。
-- [ ] 浏览器浅/深走查证据落验证报告（六链重采先例：绑 commit）。
-- [ ] 组织用量菜单项不展示（US-ENT-12 P1）；P1 标记不入 label（T17 口径）。
+- [x] 组件测试先行（门控/表单校验/二次确认/失败清单渲染/轮询状态）；`pnpm --dir uwork-console typecheck && pnpm --dir uwork-console test && pnpm --dir uwork-console build`。（EnterprisePages.test 5 例：角色门控/空态向导必填/移除确认文案〔在途结算〕/支付轮询收敛；三件套全绿：typecheck＋92/92 tests＋build）
+- [ ] 浏览器浅/深走查证据落验证报告（六链重采先例：绑 commit）。（→ 待人工复验清单：需真实浏览器环境走查六页面浅/深主题，T14 报告登记）
+- [x] 组织用量菜单项不展示（US-ENT-12 P1）；P1 标记不入 label（T17 口径）。（ENTERPRISE_NAV 四组无组织用量项；测试断言）
 
 ### T13 客户端组织入口（US-CLI-04 被邀侧＋US-ENT-01 客户端半边＋US-ENT-06 退出）
 

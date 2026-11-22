@@ -1,4 +1,5 @@
-// 对账看板（US-PLT-16 运营半边）：三口径分组＋按 reply_id 明细下钻。
+// 对账看板（US-PLT-16 运营半边）：三口径分组＋按 reply_id 明细下钻＋每月口径页签
+// （阶段 4 T11 承接：UTC 自然月、四列分列、代开不入收入——§5.5.3 Q-5）。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {Alert, Button, Card, Input, Space, Table, Tabs, Tag, Typography} from 'antd';
@@ -34,6 +35,61 @@ interface UnpairedView {
   note?: string;
 }
 
+interface MonthlyView {
+  month: string;
+  order_revenue: string;
+  user_charged_credits: string;
+  platform_covered_credits: string;
+  upstream_cost: Array<{currency: string; cost: string}>;
+  transition_grants_excluded_from_revenue: number;
+}
+
+function MonthlyPanel() {
+  const now = new Date();
+  const defaultMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+  const [month, setMonth] = useState(defaultMonth);
+  const monthly = useQuery({
+    queryKey: ['reconcile-monthly', month],
+    queryFn: () => request<MonthlyView>(`/api/v1/admin/reconcile/monthly?month=${month}`),
+    retry: false,
+  });
+  return (
+    <>
+      <Space style={{marginBottom: 12}}>
+        <Input
+          placeholder="UTC 月（YYYY-MM）"
+          value={month}
+          onChange={e => setMonth(e.target.value)}
+          style={{width: 160}}
+        />
+        <Tag>月份＝UTC 自然月；订单收入按 fulfillment_at 归集；过渡代开不入收入</Tag>
+      </Space>
+      <Table
+        size="small"
+        pagination={false}
+        rowKey="month"
+        dataSource={monthly.data ? [monthly.data] : []}
+        columns={[
+          {title: '月份', dataIndex: 'month'},
+          {title: '月度订单收入', dataIndex: 'order_revenue'},
+          {title: '用户实扣（积分）', dataIndex: 'user_charged_credits'},
+          {title: '平台承担尾差（积分）', dataIndex: 'platform_covered_credits'},
+          {
+            title: '上游成本（原币）',
+            dataIndex: 'upstream_cost',
+            render: (rows: Array<{currency: string; cost: string}>) =>
+              rows.length === 0 ? '-' : rows.map(r => `${r.cost} ${r.currency}`).join('；'),
+          },
+          {
+            title: '代开（不入收入，审计可查）',
+            dataIndex: 'transition_grants_excluded_from_revenue',
+          },
+        ]}
+      />
+    </>
+  );
+}
+
 export default function ReconcilePage() {
   const queryClient = useQueryClient();
   const [replyId, setReplyId] = useState('');
@@ -65,11 +121,17 @@ export default function ReconcilePage() {
     <>
     <PageHeader
       title="对账看板"
-      description="三口径分组（每日恒等／每小时冻结／未配对）＋按 reply_id 轮次下钻（元数据级口径）"
+      description="每月口径＋三口径分组（每日恒等／每小时冻结／未配对）＋按 reply_id 轮次下钻（元数据级口径）"
     />
     <Card>
       <Tabs
+        defaultActiveKey="daily"
         items={[
+          {
+            key: 'monthly',
+            label: '每月口径',
+            children: <MonthlyPanel />,
+          },
           {
             key: 'daily',
             label: '每日恒等',

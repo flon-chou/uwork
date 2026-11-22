@@ -29,6 +29,9 @@ const EmailConfigPage = lazy(() => import('./domains/platform/platform/EmailConf
 const ExpertImportPage = lazy(() => import('./domains/platform/migration/ExpertImportPage'));
 const OrgMigrationPage = lazy(() => import('./domains/platform/migration/OrgMigrationPage'));
 const ReconcilePage = lazy(() => import('./domains/platform/reconcile/ReconcilePage'));
+const IneffectivenessPage = lazy(
+  () => import('./domains/platform/ineffectiveness/IneffectivenessPage'),
+);
 const OverviewPage = lazy(() => import('./domains/platform/overview/OverviewPage'));
 const PlaceholderPage = lazy(() => import('./domains/platform/PlaceholderPage'));
 // 企业管理域（console-ui §5.2 四组；阶段 4 T12）
@@ -61,6 +64,7 @@ export default function App() {
           <Route path="/migration/experts" element={<ExpertImportPage />} />
           <Route path="/audit" element={<PlaceholderPage title="审计与报表" note="审计报表为后续迭代计划项；对账看板在 /reconcile。" />} />
           <Route path="/reconcile" element={<ReconcilePage />} />
+          <Route path="/ineffectiveness" element={<IneffectivenessPage />} />
           <Route path="/ent" element={<EnterpriseWorkspacePage />} />
           <Route path="/ent/members" element={<EnterpriseMembersPage />} />
           <Route path="/ent/quota" element={<EnterpriseQuotaPage />} />

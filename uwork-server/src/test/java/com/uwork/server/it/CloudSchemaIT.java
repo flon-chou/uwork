@@ -66,6 +66,11 @@ class CloudSchemaIT {
                         declared.stream().sorted().collect(Collectors.toList()),
                         names.stream().sorted().collect(Collectors.toList()),
                         "库中表集应与脚本声明一致（软件设计 §2.6.1/§2.7.1）");
+                // 49 表=§2.6.1 云端清单登记数（阶段 5 T-c06 增 business_diagnostic_event，48→49）
+                assertEquals(
+                        49, names.size(), "云端表数应与 §2.6.1 登记一致（49 张）");
+                assertTrue(names.contains("business_diagnostic_event"),
+                        "business_diagnostic_event 必须存在（US-PLT-17 聚合，Q-5 裁定）");
                 assertTrue(
                         names.stream()
                                 .allMatch(

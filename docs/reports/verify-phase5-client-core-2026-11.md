@@ -36,6 +36,10 @@
 | 泳道 C（T-c02~c08＋P-1 拆分返工） | c | 8＋1 提交（→main 9a71b75） | kernel 154/154＋vitest 22/22＋lint 零错 | §9.3/§8.12 两处设计回写；拆分后全 ≤400 |
 | 云端尾段（T-d03 IT＋T-c06） | 云 | eb685bb/0bcb371/0fc5c0b（→main 8286df7） | TrialConversionIT 5/5＋ModelIneffectivenessIT 5/5＋console 101/101 | 云表 48→49；诊断白名单无正文红线；8 个既有 IT 硬编码库名归因修复（d94ecec） |
 | 泳道 B（T-b01~b09） | b | 10 提交（→main 4a21935＋收口 7dbc3c9） | kernel 173/173＋client 11/11 | EVIDENCE-11 双阶段撤销红验；BV-3/4/5 落；P-1 拆分 5 新文件全 ≤400；会话内测试数据事故披露（rmtree('/') 被 root 属主拦截零损害，产品面加防护） |
+| T-a08 | 统筹（集成代理起＋统筹收） | 4390a85 | e2e-l1 全链 3/3（L1FirstHalfIT＋l1＋l1b） | 体验套餐→默认空间首轮→Σ流水=余额；billing_round.py 355 行入台账 |
+| T-d06 | 统筹接管（代理异常终止后） | （本次提交） | test_e2e_l5_client 2/2＋e2e-l5 云端层绿 | 双层根因修复：billing 工厂未挂合成链（统筹一行修复）＋测试缺 provider_price 种子；billing_gate.py 355 行 |
+| 跨泳道接线 | 统筹 | （本次提交） | client-check 22 文件/109 用例 | 偏好页倍率列/Chat 消耗尾部/BV-2 迁移入口 member 隐藏（main+preload+api 三桥） |
+| Makefile 四门 | 统筹 | （本次提交） | e2e-l2 23＋l4 11＋l6 6＋l10 22 例全绿 | e2e-l2/l4/l6/l10 新门＋L1 扩全链；PersonalSubscriptionIT 时钟敏感硬化（既有缺陷归因修复） |
 | T-c02 | c | 94fc2ac（wt/lane-c） | test_model_preference 23/23＋sentinel＋guardrails 绿；红验成立（1M 模型 200K 未钳位官方构造 buffer≥trigger 抛错→钳位后过） | model_preference.py 357＋preference_store.py 277 行入台账（P-1 单文件上限拆分：中间件/钳位 vs §3.11.1 缓存契约面）；§3.11.1 四组用例齐（断网编辑/重放中再编辑/多端覆盖/切账号隔离）＋60s 缓存；压缩产品事件（context_compacted/context_compaction_failed+CONTEXT_COMPRESSION_FAILED）经队列入流；偏离点：PUT 断网暂存为 PreferenceStore 组件面（stage_offline_write/replay_pending），proxy 拦截接线留统筹 |
 | T-c03 | c | 51ecd8e（wt/lane-c） | test_capability_registry 10/10＋make client-check（typecheck＋vitest 13/13）＋guardrails 绿 | capability_registry.py 312 行＋Settings.tsx 342 行入台账；合并规则红绿例齐（sunset 覆盖 is_available、覆盖层独有模型未知态）；新增 §8.13 登记 GET /v1/models（先登记再实现）；偏离点：不可用三原因中两个商业原因在云端 DTO 现状（仅布尔）下合并展示「套餐不含或组织未授权」，细化待云端泳道；settings.* IPC 为可选域，preload/main 白名单接线待统筹 |
 | T-c04 | c | a520ee0（wt/lane-c） | test_model_switch 5/5（真起内核：空闲 200/404 失败状态不变/锁持有 409/422 独立分支/缺 type 拒）＋guardrails 绿 | model_switch.py 183 行入台账；**§9.3 已回写 2.0.12 实证口径**（exclude_unset 部分更新＋四字段全量回传为产品约定安全超集，注明 2026-11-23 核证）；实现走官方机制（ASGI 同进程转发＋票据透传，零自研平行 PATCH） |
@@ -60,17 +64,117 @@
 
 > 泳道 c 前端新增（不计内核台账）：Settings.tsx 342＋Knowledge.tsx 238＋RetrievalFailureNotice.tsx 50（组件测试另计）。
 
-## 5. 待裁与阻断清单（随发现登记）
+## 5. 待裁与阻断清单（T-z 定稿）
 
-- **已定性并解决（2026-11-23）**：GatewayRecoveryIT 2 例超时（云端泳道全量回归报告为「时钟偏差 +16h」——**归因修正**：非时钟、非代码，是泳道隔离 URL 缺 `forceConnectionTimeZoneToSession=true` 致会话时区不一致；对照实验 4/4 全绿）。**处置**：统筹曾试改主类/pom 钉 UTC 未生效已完全回退（零代码变更）；**此后所有 IT 运行统一用完整泳道 URL**：`SPRING_DATASOURCE_URL="jdbc:mysql://127.0.0.1:3306/<泳道库>?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"`（该参数组合为 test 配置既有形态，phase-4 绿基线同款）。
-- **会话事件披露**：d2b20b0（波次 1 收口提交）因 `git add -A` 意外纳入用户侧未提交文件 `docs/plans/ops-console-dual-entrance-2026-11.md`（2026-11-23 用户拍板的运营端双入口整改计划，状态=待批准，非阶段 5 范围）。为不重写已建提交保留在库；该文件内容未由本会话审定，后续以用户侧处置为准。此后本会话一律显式路径 add。
+**待裁（1 项）**：
 
-## 6. 阶段 4 补验项（BV-1~5）
-
-| # | 挂载任务 | 状态 |
+| # | 事项 | 现状与建议 |
 |---|---|---|
-| BV-1 | T-a03（a03-5） | 待执行 |
-| BV-2 | T-a05 | 待执行 |
-| BV-3 | T-b06 | 待执行 |
-| BV-4 | T-b04 | 待执行 |
-| BV-5 | T-b03 | 待执行 |
+| TC-1 | **内核预算超限**：产品层实测 **9,003 行 vs 总上限 3,500**（基线 509＋新增 8,494；单文件全 ≤400 达标） | R-1 削减优先序①②已耗尽（skill_paths 逐能力粒度/公开撤销 API 核证通过、官方无共享安装器可复用）。**待用户裁定**：上调预算 or 接受现状（功能面=43＋1 条全闭合的客观成本）or 指定瘦身轮。期间台账如实登记（计划 §7） |
+
+**阻断（Q-6 真机类＋阶段 4 沿用，移交阶段 6 发布工程）**：
+
+| # | 项 | 本机已覆盖 | 阻断部分 |
+|---|---|---|---|
+| BL-1 | US-CLI-56 真机安装/更新链 | Fake 更新源全链（提示/验签拒/确认安装/断网跳过/§1.7 数据根不动/双回滚位）8 用例 | 代码签名/公证/真实更新服务无授权环境 |
+| BL-2 | US-CLI-50 Windows 双端 | paths-check 双端常量一致性＋可访问性静态检查 | Windows 真机交互用例（本机 darwin/arm64） |
+| BL-3 | US-CLI-51 冷启动真机分布 | 本机实测中位 **430ms**（≤3s 内；3 次采样 1138/430/314ms） | Windows/低配真机分布 |
+| BL-4 | 真实支付渠道联调（阶段 4 沿用） | Fake 渠道 IT 全量（下单/回调/幂等/冲突处置） | 商户号/沙箱密钥未注入 |
+
+**已定性并解决（留痕）**：
+- GatewayRecoveryIT 2 例超时——归因修正：泳道隔离 URL 缺 `forceConnectionTimeZoneToSession=true`（非时钟非代码）；对照实验 4/4 绿；此后 IT 运行统一带 force 参数完整泳道 URL。
+- 会话事件披露：d2b20b0 因 `git add -A` 意外纳入用户侧待批准文件 `docs/plans/ops-console-dual-entrance-2026-11.md`（非阶段 5 范围；未重写历史保留在库，以用户侧处置为准；此后本会话一律显式路径 add）。
+- 会话内测试数据事故（泳道 b）：`rmtree('/')` 被 root 属主拦截实测零损害；产品面加数据根 tmp/ 包含防护＋测试数据修正。
+
+## 6. 阶段 4 补验项（BV-1~5，全部通过）
+
+| # | 挂载任务 | 证据 | 结论 |
+|---|---|---|---|
+| BV-1 | T-a03（a03-5） | test_spaces.py::test_a03_5_bv1_org_space_local_folder_execution——组织空间绑定本机文件夹→真实 chat 执行→主体=(organization, org_id)（resolveSubject 口径） | ✅ |
+| BV-2 | T-a05＋统筹接线 | 内核半边：test_a05_3（member 拒 SPACE_MIGRATE_FORBIDDEN/admin 可迁/云元数据零本地写）；组件半边：Workspace.test（member 入口隐藏/admin 可见） | ✅ |
+| BV-3 | T-b06 | test_bv3_policy_outside_enable_rejects_all_methods[6 组合]＋endpoint 直调——绕过界面直调内核六方式全 403 零落盘 | ✅ |
+| BV-4 | T-b04 | test_bv4_policy_outside_enable_rejected_at_kernel——白名单外启用内核层拒且未触达云端写 | ✅ |
+| BV-5 | T-b03 | Capabilities.test「组织未授权置灰＋安装禁用并说明」（数据源 /me/organization.allowed_capability_ids） | ✅ |
+
+**P-7 回写**：US-ENT-01/09 补验判据通过，随本报告定稿回写总纲阶段 4 验收门注记。
+
+## 7. 43＋1 条逐条 GWT 核对表（回指编号不复制判据；判据真源=client.md §各节/platform.md §3.6）
+
+**泳道 a · 会话与工作空间（11/11）**
+
+| 故事 | 承载 | 验证载体 | 结果 |
+|---|---|---|---|
+| US-CLI-11 | T-a01/a02 | test_spaces（上限/重名/默认空间三负例＋首红）＋Workspace.test | ✅ |
+| US-CLI-12 | T-a03 | a03-1~2（数据根/记忆根红线首红＋归一判重） | ✅ |
+| US-CLI-13 | T-a03 | a03-3（首绑默认主/并发唯一索引） | ✅ |
+| US-CLI-14 | T-a04 | test_space_policy 八样本逐条（3~5 官方直放→deny 红验；7/8 维持 R-1/R-2 登记）＋bypass 403 | ✅ |
+| US-CLI-15 | T-a03 | a03-4（占用列会话拒 SPACE_FOLDER_IN_USE/文件保留） | ✅ |
+| US-CLI-16 | T-a02 | Workspace.test 两组分组/空态/收起；D-09 按会话默认空间 | ✅ |
+| US-CLI-17 | T-a05 | 迁移 4 用例（在途 409/同事务/驱逐/审计） | ✅ |
+| US-CLI-18 | T-a05 | 跨空间检索零命中红验＋物理隔离负例 | ✅ |
+| US-CLI-20 | T-a04 | AGENTS.md 三态（注入/下轮生效/写改硬拒） | ✅ |
+| US-CLI-21 | T-a06 | test_dream（双形态/删后 reindex 先行）＋记忆面板零路径暴露断言 | ✅ |
+| US-CLI-53 | T-a07 | test_interrupt（interrupted 结算收尾/竞态幂等/新轮可发）＋Chat.test 终态行 | ✅ |
+
+**泳道 b · 能力安装与专家（11/11）**
+
+| 故事 | 承载 | 验证载体 | 结果 |
+|---|---|---|---|
+| US-CLI-35 | T-b03 | Capabilities.test（三 Tab/四要素/五徽标/BV-5 置灰） | ✅ |
+| US-CLI-36 | T-b01/b03 | test_installer_core（状态机/三防红验/中断恢复） | ✅ |
+| US-CLI-37 | T-b04 | test_capability_assembly（下一轮生效＋EVIDENCE-11 双阶段撤销红验） | ✅ |
+| US-CLI-38 | T-b01 | update 用例（先装新版切流量/失败回退/同版本拒） | ✅ |
+| US-CLI-39 | T-b04 | CAPABILITY_NOT_INSTALLED 整轮拒绝不回退云端代理 | ✅ |
+| US-CLI-40 | T-b06 | 三类×三方式矩阵＋未确认不落盘红验＋BV-3 | ✅ |
+| US-CLI-41 | T-b02 | SCENARIO-01~07 逐条＋链接三不变量自检＋compat 负例 | ✅ |
+| US-CLI-30 | T-b08 | test_expert_sync（schema+绑定/补装/授权三态） | ✅ |
+| US-CLI-31 | T-b08 | 越权拒绝审计可见＋CONNECTOR_AUTHORIZATION_MISSING＋徽标 | ✅ |
+| US-CLI-32 | T-b08 | 人设全数据根扫描零命中红验＋EXPERT_SYNC_FAILED 不降级＋304 分支 | ✅ |
+| US-CLI-48 | T-b09 | test_migration_import（只读源/origin=migration/重装清单/范围红线负例） | ✅ |
+
+**泳道 c · 模型偏好与知识库（10＋US-PLT-17）**
+
+| 故事 | 承载 | 验证载体 | 结果 |
+|---|---|---|---|
+| US-CLI-22 | T-c03 | test_capability_registry（官方卡基线＋覆盖合并）＋Settings.test | ✅ |
+| US-CLI-23 | T-c01/c03 | PreferenceIT（后写胜出/空态/隔离）＋断网「缓存于 <时间>」 | ✅ |
+| US-CLI-24 | T-c03 | 四控件联动/预算档「高 · 16K」/非法组合不可提交 | ✅ |
+| US-CLI-25 | T-c02 | test_model_preference（每轮应用/在途不中断/≤1 轮生效快照断言） | ✅ |
+| US-CLI-26 | T-c03 | 三态能力（置灰/锁定/预算档）＋白名单经网关 PoC 门禁（既有） | ✅ |
+| US-CLI-27 | T-c02 | 钳位公式用例＋压缩失败 CONTEXT_COMPRESSION_FAILED 不静默截断＋context_compacted | ✅ |
+| US-CLI-28 | T-c05 | test_model_guard 四防线正负例＋分型三分支＋诊断无正文扫描 | ✅ |
+| US-CLI-29 | T-c04 | test_model_switch（409 待应用/422 分支/失败状态不变；§9.3 已按 2.0.12 实证回写） | ✅ |
+| US-CLI-75 | T-c07 | test_kb_service（建库锁模型/状态机失败显式/级联/跨账号隔离/解析零外发） | ✅ |
+| US-CLI-76 | T-c08 | test_rag_hooks（工具行/失败显式重试/跨库不串/rerank 三分支/重建）＋§8.12 D-2 回写 | ✅ |
+| US-PLT-17 | T-c06 | ModelIneffectivenessIT（聚合/分型/零正文红线）＋console 聚合页 101/101 | ✅ |
+
+**泳道 d · 计费个人面与体验（11/11）**
+
+| 故事 | 承载 | 验证载体 | 结果 |
+|---|---|---|---|
+| US-CLI-42 | T-d01 | PersonalOrderIT（受理/回调/幂等/游客拒/购前告知数据面）＋PlansPurchase.test | ✅ |
+| US-CLI-43 | T-d04 | LedgerTable.test（estimated/final/类型四分/尾差单列/取整不改账本）＋Chat 消耗尾部接线 | ✅ |
+| US-CLI-44 | T-d03 | TrialConversionIT（重复阻断/转正式/回看不删）＋Billing.test 批次卡 | ✅ |
+| US-CLI-45 | T-d05 | ModelRatio.test 三处同源同值/折叠/未知/公告＋精算器 | ✅ |
+| US-CLI-46 | T-d06 | test_e2e_l5_client（三层内核拒/在途耗尽优雅收尾/充值新轮）＋CreditGuard.test＋e2e-l5 云端层 | ✅ |
+| US-CLI-73 | T-d02 | PersonalSubscriptionIT（升级折算/无降级入口/past_due→canceled/批次独立）＋MySubscription.test | ✅ |
+| US-CLI-49 | T-d09 | OfflineBanner/断网暂存标注未同步 | ✅ |
+| US-CLI-50 | T-d09 | paths-check＋a11y 走查＋对比度矩阵（Windows 真机 BL-2 阻断） | ✅（阻断部分见 §5） |
+| US-CLI-51 | T-d09 | 冷启动计时脚本（本机中位 430ms；真机分布 BL-3 阻断） | ✅（阻断部分见 §5） |
+| US-CLI-56 | T-d08 | Fake 更新源 8 用例（验签拒首红/回滚位/§1.7 断言）；真机链 BL-1 阻断 | ✅（阻断部分见 §5） |
+| US-CLI-70 | T-d07 | settings.test（三选一即时生效/token 单源/负例无壁纸 CSS）＋对比度 ≥4.5 | ✅ |
+
+**核对结论：43＋1 全闭合**（US-CLI-50/51/56 判据中「本机可真实运行部分」全过，真机类按 Q-6 记阻断不冒称）；补验 BV-1~5 全过（单列不计入 43＋1）。
+
+## 8. 完成判据终核（T-z，2026-11-23）
+
+| 判据 | 结果 |
+|---|---|
+| `make check` 退出码 0 | ✅（guardrails/paths/kernel 280/lint 36 文件/client 109/console 101/cloud 全量） |
+| `make e2e-l1/l2/l4/l5/l6/l10` 全绿 | ✅（l1=3 例全链含 l1b；l2=23；l4=11；l5 云端层；l6=6；l10=22） |
+| console 三件套 | ✅（typecheck＋101 用例＋build exit 0，产物未入库） |
+| `make client-check` | ✅（22 文件/109 用例） |
+| smoke:kernel / smoke:identity | ✅（agentscope=2.0.12 / T03 驱动器 SMOKE_PASS） |
+| 工作树干净、全部提交、未 push | ✅（定稿提交后核验） |
+| 计划复选框全勾、台账实测列齐 | ✅（本报告 §4＋计划 §7；TC-1 待裁如实标注） |
+| 预算总核算 | ⚠️ 9,003/3,500 超限——TC-1 待裁（单文件 ≤400 达标） |

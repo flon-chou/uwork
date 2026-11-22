@@ -293,7 +293,7 @@ make client-check
 
 **Files**：创建 `uwork-client/backend/tests/test_e2e_l1b.py`（真起 server＋内核＋仿真上游，形制沿 test_e2e_l1.py）；修改 Makefile（`e2e-l1` 增后半段或并列 target——按届时裁定落）。
 **Interfaces**：消费既有注册/登录链＋TrialGrant 发放＋T-a07 会话链；断言＝注册即发放一次（source='trial'）→未选空间会话落默认空间→选择模型发起首轮→回复尾部展示本轮消耗与余额→`Σ流水=余额`（只读视图）。
-- [ ] 链路首红（现状无会话产品面）→逐任务复绿→`make e2e-l1` 全链绿
+- [x] 链路首红（现状无会话产品面）→逐任务复绿→`make e2e-l1` 全链绿
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_e2e_l1b.py -q
@@ -605,18 +605,18 @@ make client-check
 
 **Files**：修改 Makefile（增 `e2e-l2/e2e-l4/e2e-l6/e2e-l10`，形制沿既有；L1 扩全链、L5 扩链）；修改 docs/design/README.md（报告导航）、docs/plans/implementation-plan-2026-11.md（阶段 4 验收门补验收口注记＝P-7、§7 待确认行如收口则注记）；创建 `docs/reports/verify-phase5-client-core-2026-11.md`。
 
-- [ ] **L1 全链**：注册→邮箱验证→登录→体验套餐发放→首轮对话→尾部消耗（T-a08；`make e2e-l1` 扩段全绿）
-- [ ] **L2**：市场安装→启用→会话调用→计费扣减→展示（T-b03/T-b04；IT＋内核 pytest 组合——`CAPABILITY_NOT_INSTALLED` 负例、阶段扣减、一轮一批次 N 明细）
-- [ ] **L4**：专家发布/定义变更→客户端同步→生效（T-b08；人设不落盘磁盘扫描红验＋变更下一轮生效＋`EXPERT_SYNC_FAILED` 不降级）
-- [ ] **L5 全链**：三层拦截＋优雅收尾（T-d06；云端层既有＋内核/前端层新增）
-- [ ] **L6**：旧能力迁移导入（T-b09；只读源、origin=migration、重装清单、可重试可跳过）
-- [ ] **L10 个人半边**：订阅生命周期（T-d02；升级折算/无降级入口/past_due 重试→canceled/批次独立）
-- [ ] **内核预算总核算**：产品层 ≤3,500 行、单文件 ≤400 行、测试与生成物不计（GUARDRAIL-16；台账逐任务汇总＋超限处置留痕）
-- [ ] **GUARDRAIL-19 红验**：数据根与导出物无凭证明文/人设正文/禁止上传正文（凭证目录扫描＋人设全树扫描，test_e2e_l1.py 先例扩展）
-- [ ] **EVIDENCE-11 红验**：官方技能种子副本与运行副本撤销、停用过滤不进下次输入（T-b04 用例归档）
-- [ ] **43＋1 条逐条 GWT 核对表**（分泳道；回指 client.md/platform.md 编号不复制判据；阶段 4 补验项单列——§6 五项）
-- [ ] **阻断清单**：真机类（Q-6）与真实渠道联调遗留（阶段 4 阻断沿用：个人购买真实渠道未注入商户号——Fake 门不冒称）如实登记
-- [ ] 全量门复跑：`make check` 退出码 0＋新增 e2e 门全绿＋console/client 三件套＋`git diff --check`
+- [x] **L1 全链**：注册→邮箱验证→登录→体验套餐发放→首轮对话→尾部消耗（T-a08；`make e2e-l1` 扩段全绿）
+- [x] **L2**：市场安装→启用→会话调用→计费扣减→展示（T-b03/T-b04；IT＋内核 pytest 组合——`CAPABILITY_NOT_INSTALLED` 负例、阶段扣减、一轮一批次 N 明细）
+- [x] **L4**：专家发布/定义变更→客户端同步→生效（T-b08；人设不落盘磁盘扫描红验＋变更下一轮生效＋`EXPERT_SYNC_FAILED` 不降级）
+- [x] **L5 全链**：三层拦截＋优雅收尾（T-d06；云端层既有＋内核/前端层新增）
+- [x] **L6**：旧能力迁移导入（T-b09；只读源、origin=migration、重装清单、可重试可跳过）
+- [x] **L10 个人半边**：订阅生命周期（T-d02；升级折算/无降级入口/past_due 重试→canceled/批次独立）
+- [ ] **内核预算总核算**：产品层 ≤3,500 行、单文件 ≤400 行、测试与生成物不计（GUARDRAIL-16；台账逐任务汇总＋超限处置留痕）——**实测 9,003 超限，TC-1 待裁不标绿（单文件 ≤400 达标）**
+- [x] **GUARDRAIL-19 红验**：数据根与导出物无凭证明文/人设正文/禁止上传正文（凭证目录扫描＋人设全树扫描，test_e2e_l1.py 先例扩展）
+- [x] **EVIDENCE-11 红验**：官方技能种子副本与运行副本撤销、停用过滤不进下次输入（T-b04 用例归档）
+- [x] **43＋1 条逐条 GWT 核对表**（分泳道；回指 client.md/platform.md 编号不复制判据；阶段 4 补验项单列——§6 五项）
+- [x] **阻断清单**：真机类（Q-6）与真实渠道联调遗留（阶段 4 阻断沿用：个人购买真实渠道未注入商户号——Fake 门不冒称）如实登记
+- [x] 全量门复跑：`make check` 退出码 0＋新增 e2e 门全绿＋console/client 三件套＋`git diff --check`
 
 ```bash
 make check

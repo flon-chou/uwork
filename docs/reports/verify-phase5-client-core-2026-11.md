@@ -31,6 +31,11 @@
 | Q-4 基建 | 统筹派发 | 58e95a3（wt/q4-vitest→main 并入） | client-check 扩段后全绿（typecheck＋vitest 1/1）＋guardrails 绿 | 依赖版本矩阵见 §2 |
 | T-a01 | a | a02e044（wt/lane-a→main 并入） | test_spaces＋sentinel 43/43、kernel 全量 81/81、lint 8 文件零错 | spaces.py 379 行入台账；偏离点：a01-2 用 BEGIN EXCLUSIVE 真锁注入、a01-4 SQL 种行模拟切主（T-a03 补 API）；bind 挂接仅 POST /v1/sessions/{id}/bind |
 | T-c01 | 云 | 6eb4062（wt/lane-cloud→main 并入） | PreferenceIT 3/3（wt 与 main 双处亲验 exit 0，库 uwork_it_cloud） | 延伸补登 PREFERENCE_INVALID/CAPABILITY_POLICY_DENIED＋空态 pref_version=0 语义（§3.11.1/§9.10）；策略判定=active 组织成员＋白名单非空（OQ-09 治理类例外口径） |
+| 泳道 A（T-a02~a07） | a | ddbadda~01d21a7（→main ef28297） | kernel 112/112 连跑 3 绿＋client 8/8＋lint 零错 | spaces 四文件拆分（1,307）；BV-1 a03-5 真实 chat 执行组织主体；跨空间零命中红验；@ant-design/x 2.10.0 引入 |
+| 泳道 D（T-d03~d09＋d01/d02/d04/d06 前端） | d | 10 提交（→main 289a20e） | vitest 70/70＋tsc 0 错＋smoke:kernel PASS＋paths-check | 冷启动本机中位 430ms；Q-6 真机类三项阻断登记；移交：T-d06 内核半边/Chat 尾部/倍率两挂接点 |
+| 泳道 C（T-c02~c08＋P-1 拆分返工） | c | 8＋1 提交（→main 9a71b75） | kernel 154/154＋vitest 22/22＋lint 零错 | §9.3/§8.12 两处设计回写；拆分后全 ≤400 |
+| 云端尾段（T-d03 IT＋T-c06） | 云 | eb685bb/0bcb371/0fc5c0b（→main 8286df7） | TrialConversionIT 5/5＋ModelIneffectivenessIT 5/5＋console 101/101 | 云表 48→49；诊断白名单无正文红线；8 个既有 IT 硬编码库名归因修复（d94ecec） |
+| 泳道 B（T-b01~b09） | b | 10 提交（→main 4a21935＋收口 7dbc3c9） | kernel 173/173＋client 11/11 | EVIDENCE-11 双阶段撤销红验；BV-3/4/5 落；P-1 拆分 5 新文件全 ≤400；会话内测试数据事故披露（rmtree('/') 被 root 属主拦截零损害，产品面加防护） |
 | T-c02 | c | 94fc2ac（wt/lane-c） | test_model_preference 23/23＋sentinel＋guardrails 绿；红验成立（1M 模型 200K 未钳位官方构造 buffer≥trigger 抛错→钳位后过） | model_preference.py 357＋preference_store.py 277 行入台账（P-1 单文件上限拆分：中间件/钳位 vs §3.11.1 缓存契约面）；§3.11.1 四组用例齐（断网编辑/重放中再编辑/多端覆盖/切账号隔离）＋60s 缓存；压缩产品事件（context_compacted/context_compaction_failed+CONTEXT_COMPRESSION_FAILED）经队列入流；偏离点：PUT 断网暂存为 PreferenceStore 组件面（stage_offline_write/replay_pending），proxy 拦截接线留统筹 |
 | T-c03 | c | 51ecd8e（wt/lane-c） | test_capability_registry 10/10＋make client-check（typecheck＋vitest 13/13）＋guardrails 绿 | capability_registry.py 312 行＋Settings.tsx 342 行入台账；合并规则红绿例齐（sunset 覆盖 is_available、覆盖层独有模型未知态）；新增 §8.13 登记 GET /v1/models（先登记再实现）；偏离点：不可用三原因中两个商业原因在云端 DTO 现状（仅布尔）下合并展示「套餐不含或组织未授权」，细化待云端泳道；settings.* IPC 为可选域，preload/main 白名单接线待统筹 |
 | T-c04 | c | a520ee0（wt/lane-c） | test_model_switch 5/5（真起内核：空闲 200/404 失败状态不变/锁持有 409/422 独立分支/缺 type 拒）＋guardrails 绿 | model_switch.py 183 行入台账；**§9.3 已回写 2.0.12 实证口径**（exclude_unset 部分更新＋四字段全量回传为产品约定安全超集，注明 2026-11-23 核证）；实现走官方机制（ASGI 同进程转发＋票据透传，零自研平行 PATCH） |
@@ -42,16 +47,16 @@
 
 | 泳道 | 模块 | 估算 | 实测 |
 |---|---|---|---|
-| a | spaces | ≈300 | 379（T-a01） |
-| a | space_policy/memory_registry/dream/interrupt | ≈340 | — |
-| b | installer_core＋guard/links/recover/connector_directory/capability_assembly/custom_capability/expert_sync/migration_import | ≈1,460 | — |
+| a | spaces 四文件 | ≈300 | 1,307（T-a01/a02/a05） |
+| a | space_policy/memory_registry/dream/interrupt | ≈340 | 343/102/235/146 |
+| b | installer_core/guard/api/links/recover＋custom（2）＋connector_directory＋capability_assembly＋expert（2）＋migration_import | ≈1,460 | 3,638 |
 | c | model_preference＋preference_store（P-1 拆分） | ≈120 | 357＋277（T-c02） |
 | c | capability_registry | ≈80 | 312（T-c03） |
 | c | model_switch（计划外列：T-c04 产品端点） | — | 183（T-c04） |
 | c | model_guard | ≈120 | 346（T-c05） |
 | c | knowledge_base＋kb_service＋kb_import（P-1 拆分） | ≈280 | 114＋396＋257＝767（T-c07，kb_service 含 /v1/kb 路由面） |
 | c | rag_hooks | ≈100 | 243（T-c08） |
-| — | **合计（产品层基线 509＋新增）** | **≈3,309/3,500** | **888＋2,419＝3,307（泳道 c 内核累计；P-1 拆分后口径）** |
+| — | **合计（产品层基线 509＋新增 8,494）** | **≈3,309/3,500** | **9,003——超限，R-1 处置：计划 §7 登记待裁；单文件全 ≤400 达标** |
 
 > 泳道 c 前端新增（不计内核台账）：Settings.tsx 342＋Knowledge.tsx 238＋RetrievalFailureNotice.tsx 50（组件测试另计）。
 

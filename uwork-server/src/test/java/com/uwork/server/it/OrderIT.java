@@ -5,7 +5,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -139,6 +147,109 @@ class OrderIT extends ItBase {
                         String.class,
                         orderId))
                 .isEqualTo(context);
+    }
+
+    // ===== 整改 T04（F-04/F-11；P-R1）：business_key 未决语义 =====
+
+    /** F-04 红验①：同参续费首月支付履约后，次月再下单→新订单且可支付履约（现状回读已付旧单）。 */
+    @Test
+    void 同参续费首月支付后次月再下单建新单并履约() throws Exception {
+        jdbc.update("UPDATE business_plan_version SET price = 100 WHERE id = ?", orgPlanVersionId());
+        // 首月续费：创建→支付（键随终态释放）
+        MvcResult month1 =
+                mvc.perform(orderBody(ownerToken, orgPlanVersionId(), 3, null, null))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        String firstId = com.jayway.jsonpath.JsonPath.read(
+                month1.getResponse().getContentAsString(), "$.id");
+        pay(firstId);
+        assertThat(jdbc.queryForObject(
+                        "SELECT status FROM business_order WHERE id = ?", String.class, firstId))
+                .isEqualTo("paid");
+        // 次月同参再续：应建新单（现状回读已付旧单——红）
+        MvcResult month2 =
+                mvc.perform(orderBody(ownerToken, orgPlanVersionId(), 3, null, null))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        String secondId = com.jayway.jsonpath.JsonPath.read(
+                month2.getResponse().getContentAsString(), "$.id");
+        assertThat(secondId).isNotEqualTo(firstId); // 回读仅命中 created 未决单
+        assertThat(jdbc.queryForObject(
+                        "SELECT status FROM business_order WHERE id = ?", String.class, secondId))
+                .isEqualTo("created");
+        pay(secondId);
+        assertThat(jdbc.queryForObject(
+                        "SELECT revision FROM business_subscription WHERE owner_type ="
+                                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                        Integer.class,
+                        ORG_ID))
+                .isEqualTo(3); // revision 1→2（首月）→3（次月）
+    }
+
+    /** F-04 红验③：并发双击同参下单 → 仅一笔 created，第二笔回读（uq_order_business 兜底）。 */
+    @Test
+    void 并发双击同参下单仅一笔created第二笔回读() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // 三组并发对（组间换席位换业务键）；每组仅一笔落库、两响应同 id
+            for (int seats = 5; seats <= 7; seats++) {
+                CountDownLatch start = new CountDownLatch(1);
+                List<Future<String>> ids = new ArrayList<>();
+                for (int i = 0; i < 2; i++) {
+                    int target = seats;
+                    ids.add(pool.submit(() -> {
+                        start.await();
+                        MvcResult result =
+                                mvc.perform(orderBody(ownerToken, upgradeVersionId, target, null, null))
+                                        .andExpect(status().isOk())
+                                        .andReturn();
+                        return com.jayway.jsonpath.JsonPath.read(
+                                result.getResponse().getContentAsString(), "$.id");
+                    }));
+                }
+                start.countDown();
+                String first = ids.get(0).get(30, TimeUnit.SECONDS);
+                String second = ids.get(1).get(30, TimeUnit.SECONDS);
+                assertThat(second).isEqualTo(first);
+                assertThat(jdbc.queryForObject(
+                                "SELECT COUNT(*) FROM business_order WHERE business_key = (SELECT"
+                                        + " business_key FROM business_order WHERE id = ?)",
+                                Integer.class,
+                                first))
+                        .isEqualTo(1);
+            }
+            assertThat(jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM business_order", Integer.class))
+                    .isEqualTo(3);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /** F-11 红验④：控制字符组织名/信用代码 → 400 ORG_NAME_INVALID（现状手拼 JSON 直落库）；引号安全转义。 */
+    @Test
+    void 组织名信用代码控制字符拒ORG_NAME_INVALID_引号安全转义() throws Exception {
+        // 控制字符组织名 → 400（以 JSON 转义形态发送，服务端解码后为真实控制字符；现状无校验直落库——红）
+        mvc.perform(orderBody(outsiderToken, orgPlanVersionId(), null, "坏组织\\u0001名", null))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ORG_NAME_INVALID"));
+        // 控制字符信用代码 → 400
+        mvc.perform(orderBody(outsiderToken, orgPlanVersionId(), null, "正常组织", "9133\\u0007X"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ORG_NAME_INVALID"));
+        // 引号组织名合法：200 且 purchase_context 经 Hutool 安全转义、可解析还原（F-11 修复面）
+        // （请求体侧以 JSON 转义形态携带引号，服务端解码后为真实引号字符）
+        MvcResult ok = mvc.perform(
+                        orderBody(outsiderToken, orgPlanVersionId(), null, "含\\\"引号\\\"的组织", null))
+                .andExpect(status().isOk())
+                .andReturn();
+        String okId = com.jayway.jsonpath.JsonPath.read(
+                ok.getResponse().getContentAsString(), "$.id");
+        String context = jdbc.queryForObject(
+                "SELECT purchase_context FROM business_order WHERE id = ?", String.class, okId);
+        var root = new tools.jackson.databind.ObjectMapper().readTree(context);
+        assertThat(root.path("organization_name").asString())
+                .isEqualTo("含\"引号\"的组织");
     }
 
     // ===== 订单-3：渠道不可用明确失败（不冒充成功；真实渠道缺钥阻断）=====
@@ -284,5 +395,33 @@ class OrderIT extends ItBase {
                         (rs, i) -> rs.getString(1),
                         ORG_ID);
         return ids.get(0);
+    }
+
+    /** 驱动 fake 渠道成功回调（金额取订单应付；整改 T03 起回调金额与应付比对）。 */
+    private void pay(String orderId) throws Exception {
+        String outTradeNo = jdbc.queryForObject(
+                "SELECT out_trade_no FROM business_order WHERE id = ?", String.class, orderId);
+        String amount = jdbc.queryForObject(
+                "SELECT amount FROM business_order WHERE id = ?", String.class, orderId);
+        String body = "{\"out_trade_no\":\"" + outTradeNo + "\",\"result\":\"SUCCESS\","
+                + "\"amount\":\"" + amount + "\"}";
+        mvc.perform(post("/api/v1/payments/callback/fake")
+                        .header("X-Fake-Signature", sign(body))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk());
+    }
+
+    private String sign(String body) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(
+                    "it-fake-channel-secret".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    "HmacSHA256"));
+            return java.util.HexFormat.of()
+                    .formatHex(mac.doFinal(body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

@@ -258,6 +258,50 @@ class FulfillmentIT extends ItBase {
                 .andExpect(status().isOk());
     }
 
+    // ===== 整改 T04（F-04；P-R1）：到期重购不撞已付首购键 =====
+
+    /** F-04 红验②：订阅 canceled 到期后同参重购（first）→ 新订单不撞原始已付首购键（现状回读旧单）。 */
+    @Test
+    void 到期重购同参first不撞已付首购键() throws Exception {
+        // 第一轮：到期（canceled）→ owner 同参 first 首购 → 支付履约（键随终态释放）
+        jdbc.update(
+                "UPDATE business_subscription SET status = 'canceled', period_end ="
+                        + " NOW(6) - INTERVAL 1 DAY WHERE owner_type = 'organization'"
+                        + " AND owner_id = ?",
+                ORG_ID);
+        String baseVersion = baseVersionId();
+        MvcResult first = order(ownerToken, baseVersion, null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.order_type").value("first"))
+                .andReturn();
+        String firstId = com.jayway.jsonpath.JsonPath.read(
+                first.getResponse().getContentAsString(), "$.id");
+        pay(firstId);
+        assertThat(statusOf(firstId)).isEqualTo("paid");
+        // 第二轮：再次到期 → 同参 first 重购 → 新订单（现状回读已付旧单——红）
+        jdbc.update(
+                "UPDATE business_subscription SET status = 'canceled', period_end ="
+                        + " NOW(6) - INTERVAL 1 DAY WHERE owner_type = 'organization'"
+                        + " AND owner_id = ?",
+                ORG_ID);
+        MvcResult second = order(ownerToken, baseVersion, null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.order_type").value("first"))
+                .andReturn();
+        String secondId = com.jayway.jsonpath.JsonPath.read(
+                second.getResponse().getContentAsString(), "$.id");
+        assertThat(secondId).isNotEqualTo(firstId); // 已付旧键已释放，回读不命中
+        assertThat(statusOf(secondId)).isEqualTo("created");
+        pay(secondId);
+        assertThat(statusOf(secondId)).isEqualTo("paid");
+        assertThat(jdbc.queryForObject(
+                        "SELECT status FROM business_subscription WHERE owner_type ="
+                                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                        String.class,
+                        ORG_ID))
+                .isEqualTo("active");
+    }
+
     // ===== 履约-3：单归属双校验——回调窗口内已归属他组织 → payment_conflict（HAZARD-25）=====
 
     @Test

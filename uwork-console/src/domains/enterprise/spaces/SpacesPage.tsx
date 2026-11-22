@@ -6,6 +6,7 @@ import {Alert, App, Button, Input, Modal, Popconfirm, Space, Tag} from 'antd';
 import type {ColumnsType} from 'antd/es/table';
 import {useState} from 'react';
 import {createSpace, fetchSpaces, updateSpace} from '@/api/organization';
+import {useRunOp} from '@/api/runOp';
 import DataTable from '@/components/DataTable';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
@@ -13,6 +14,7 @@ import {useMyOrganization} from '../workspace/WorkspacePage';
 
 export default function SpacesPage() {
   const {message} = App.useApp();
+  const runOp = useRunOp();
   const queryClient = useQueryClient();
   const me = useMyOrganization();
   const org = me.data;
@@ -44,11 +46,13 @@ export default function SpacesPage() {
                   <Popconfirm
                     title="归档该空间？"
                     description="归档后新预检拒绝；客户端同步后本地归档（不误删数据）。"
-                    onConfirm={async () => {
-                      await updateSpace(orgId!, row.id, {archive: true});
-                      message.success('已归档（version+1，墓碑下发）');
-                      queryClient.invalidateQueries({queryKey: ['org-spaces', orgId]});
-                    }}
+                    onConfirm={() =>
+                      runOp(async () => {
+                        await updateSpace(orgId!, row.id, {archive: true});
+                        message.success('已归档（version+1，墓碑下发）');
+                        queryClient.invalidateQueries({queryKey: ['org-spaces', orgId]});
+                      })
+                    }
                   >
                     <Button size="small" danger>
                       归档
@@ -84,13 +88,15 @@ export default function SpacesPage() {
         open={creating}
         title="创建组织空间"
         onCancel={() => setCreating(false)}
-        onOk={async () => {
-          await createSpace(orgId!, newName.trim());
-          message.success('已创建');
-          setCreating(false);
-          setNewName('');
-          queryClient.invalidateQueries({queryKey: ['org-spaces', orgId]});
-        }}
+        onOk={() =>
+          runOp(async () => {
+            await createSpace(orgId!, newName.trim());
+            message.success('已创建');
+            setCreating(false);
+            setNewName('');
+            queryClient.invalidateQueries({queryKey: ['org-spaces', orgId]});
+          })
+        }
       >
         <Input
           placeholder="空间名称（同组织活跃名唯一）"
@@ -102,12 +108,14 @@ export default function SpacesPage() {
         open={!!renaming}
         title="空间改名"
         onCancel={() => setRenaming(null)}
-        onOk={async () => {
-          await updateSpace(orgId!, renaming!.id, {name: renaming!.name});
-          message.success('已改名（version+1）');
-          setRenaming(null);
-          queryClient.invalidateQueries({queryKey: ['org-spaces', orgId]});
-        }}
+        onOk={() =>
+          runOp(async () => {
+            await updateSpace(orgId!, renaming!.id, {name: renaming!.name});
+            message.success('已改名（version+1）');
+            setRenaming(null);
+            queryClient.invalidateQueries({queryKey: ['org-spaces', orgId]});
+          })
+        }
       >
         <Input
           value={renaming?.name ?? ''}

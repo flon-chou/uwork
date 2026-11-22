@@ -2,7 +2,7 @@
 // 文案（在途结算）/邀请失败清单渲染/套餐支付轮询状态。浏览器走查证据随 T14 报告（人工项登记）。
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {render, screen, waitFor} from '@/test/render';
+import {fireEvent, render, screen, waitFor} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import MembersPage from '../members/MembersPage';
@@ -119,8 +119,7 @@ describe('成员管理（US-ENT-05/17；二次确认文案）', () => {
 });
 
 describe('组织套餐（US-ENT-16；支付轮询状态）', () => {
-  it('下单返回 code_url 渲染二维码与轮询中状态；paid 后刷新订阅', async () => {
-    let orderStatus = 'created';
+  it('下单返回 code_url 渲染二维码与轮询中状态；paid 后刷新订阅', async () => {    let orderStatus = 'created';
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
       if (path.startsWith('/api/v1/me/organization')) {
@@ -168,5 +167,50 @@ describe('组织套餐（US-ENT-16；支付轮询状态）', () => {
     //（antd Modal 关闭后隐藏 DOM 仍挂载，移除性断言不可靠——收敛以提示与 paying 清空为准）
     orderStatus = 'payment_conflict';
     await waitFor(() => expect(screen.getByText(/人工处置/)).toBeTruthy(), {timeout: 6000});
+  });
+});
+
+describe('写操作失败反馈（F-19 静默半边；runOp 统一出口，P-R5）', () => {
+  it('席位已满创建邀请→页面出现 ORG_SEAT_FULL 问题体 detail 文案（修复前：onClick 静默吞错＝红因）', async () => {
+    const seatFullDetail = '席位已满：active 5 名成员已达有效席位上限，请先扩容或撤回待接受邀请';
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith('/api/v1/me/organization')) {
+        return Promise.resolve(jsonResponse(200, ME_ADMIN));
+      }
+      if (path.startsWith('/api/v1/organizations/org1/members')) {
+        return Promise.resolve(jsonResponse(200, {members: []}));
+      }
+      if (path === '/api/v1/organizations/org1/invitations' && init?.method === 'POST') {
+        return Promise.resolve(
+          jsonResponse(409, {
+            type: 'https://uwork.example.com/errors/organization',
+            title: '席位配额已满',
+            status: 409,
+            code: 'ORG_SEAT_FULL',
+            detail: seatFullDetail,
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse(404, {detail: `unmocked ${path}`}));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<MembersPage />);
+    await userEvent.click(await screen.findByRole('tab', {name: /邀请管理/}));
+    // 单邀输入框：修复前为 Select tags（combobox），回 Input 后为 textbox——两阶段均按类名定位输入面
+    const input = document.querySelector<HTMLInputElement>('.ant-select-input, input[placeholder]');
+    expect(input).toBeTruthy();
+    // Select tags 的搜索输入在 jsdom 不吃键盘事件，fireEvent.change 两阶段（Select→Input）均稳定
+    fireEvent.change(input!, {target: {value: 'new@example.com'}});
+    const send = screen.getByRole('button', {name: /发送\s*邀请/}) as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+    await userEvent.click(send);
+    const postCalls = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.filter(
+      ([, i]) => (i as RequestInit | undefined)?.method === 'POST',
+    );
+    expect(postCalls.length).toBeGreaterThan(0); // 红因取证前置：确认写请求真实发出
+    // 失败不静默：问题体 detail 直出到页面反馈（修复前此断言红）
+    expect(await screen.findByText(seatFullDetail)).toBeTruthy();
+    expect(screen.getByText(seatFullDetail)).toBeTruthy();
   });
 });

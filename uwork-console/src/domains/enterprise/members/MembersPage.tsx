@@ -17,7 +17,7 @@ import {
   Upload,
 } from 'antd';
 import type {ColumnsType} from 'antd/es/table';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {
   createInvitation,
   fetchInvitations,
@@ -28,12 +28,13 @@ import {
   revokeInvitation,
   changeMemberRole,
 } from '@/api/organization';
+import {useRunOp} from '@/api/runOp';
 import DataTable from '@/components/DataTable';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
 import {useMyOrganization} from '../workspace/WorkspacePage';
 
-/** 角色变更弹窗（US-ENT-17：下拉二次确认语义；Radio 形态）。 */
+/** 角色变更弹窗（US-ENT-17：下拉二次确认语义；Radio 形态；next 随目标变更重置，防上次残留误提权）。 */
 function RoleChangeModal({
   open,
   target,
@@ -46,6 +47,12 @@ function RoleChangeModal({
   onConfirm: (role: 'admin' | 'member') => void;
 }) {
   const [next, setNext] = useState<'admin' | 'member'>('member');
+  // 每次打开＝目标当前角色（F-19：残留上次选择一次误点即提权——随 target 变更重置）
+  useEffect(() => {
+    if (open) {
+      setNext(target?.role === 'admin' ? 'admin' : 'member');
+    }
+  }, [open, target]);
   return (
     <Modal
       open={open}
@@ -76,6 +83,7 @@ interface CsvReport {
 
 function MembersTab({orgId, role}: {orgId: string; role: string}) {
   const {message} = App.useApp();
+  const runOp = useRunOp();
   const queryClient = useQueryClient();
   const members = useQuery({queryKey: ['org-members', orgId], queryFn: () => fetchMembers(orgId)});
   const [roleTarget, setRoleTarget] = useState<{accountId: string; email: string; role: string} | null>(null);
@@ -105,11 +113,13 @@ function MembersTab({orgId, role}: {orgId: string; role: string}) {
                     description="在途任务将先完成结算；成员关系即时失效，个人账号与数据不受影响。"
                     okText="移除"
                     okButtonProps={{danger: true}}
-                    onConfirm={async () => {
-                      await removeMember(orgId, row.account_id);
-                      message.success('已移除（席位即时释放）');
-                      queryClient.invalidateQueries({queryKey: ['org-members', orgId]});
-                    }}
+                    onConfirm={() =>
+                      runOp(async () => {
+                        await removeMember(orgId, row.account_id);
+                        message.success('已移除（席位即时释放）');
+                        queryClient.invalidateQueries({queryKey: ['org-members', orgId]});
+                      })
+                    }
                   >
                     <Button size="small" danger>
                       移除
@@ -136,11 +146,16 @@ function MembersTab({orgId, role}: {orgId: string; role: string}) {
         open={!!roleTarget}
         target={roleTarget}
         onClose={() => setRoleTarget(null)}
-        onConfirm={async next => {
-          await changeMemberRole(orgId, roleTarget!.accountId, next);
-          message.success('角色已变更（下一请求即按新权限校验）');
-          setRoleTarget(null);
-          queryClient.invalidateQueries({queryKey: ['org-members', orgId]});
+        onConfirm={next => {
+          if (!roleTarget) {
+            return;
+          }
+          runOp(async () => {
+            await changeMemberRole(orgId, roleTarget.accountId, next);
+            message.success('角色已变更（下一请求即按新权限校验）');
+            setRoleTarget(null);
+            queryClient.invalidateQueries({queryKey: ['org-members', orgId]});
+          });
         }}
       />
     </>
@@ -149,6 +164,7 @@ function MembersTab({orgId, role}: {orgId: string; role: string}) {
 
 function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
   const {message} = App.useApp();
+  const runOp = useRunOp();
   const queryClient = useQueryClient();
   const invitations = useQuery({
     queryKey: ['org-invitations', orgId],
@@ -200,21 +216,25 @@ function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
           <Space>
             <Button
               size="small"
-              onClick={async () => {
-                await resendInvitation(orgId, row.id);
-                message.success('已重发（重置 72 小时有效期；无次数限制）');
-                queryClient.invalidateQueries({queryKey: ['org-invitations', orgId]});
-              }}
+              onClick={() =>
+                runOp(async () => {
+                  await resendInvitation(orgId, row.id);
+                  message.success('已重发（重置 72 小时有效期；无次数限制）');
+                  queryClient.invalidateQueries({queryKey: ['org-invitations', orgId]});
+                })
+              }
             >
               重发
             </Button>
             <Popconfirm
               title="撤销该邀请？"
-              onConfirm={async () => {
-                await revokeInvitation(row.id);
-                message.success('已撤销（立即失效，记录保留）');
-                queryClient.invalidateQueries({queryKey: ['org-invitations', orgId]});
-              }}
+              onConfirm={() =>
+                runOp(async () => {
+                  await revokeInvitation(row.id);
+                  message.success('已撤销（立即失效，记录保留）');
+                  queryClient.invalidateQueries({queryKey: ['org-invitations', orgId]});
+                })
+              }
             >
               <Button size="small" danger>
                 撤销
@@ -252,11 +272,16 @@ function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
         <Button
           type="primary"
           disabled={!email.includes('@')}
-          onClick={async () => {
-            await createInvitation(orgId, email.trim().toLowerCase(), inviteRole);
-            message.success('邀请已发送（72 小时有效）');
-            setEmail('');
-            queryClient.invalidateQueries({queryKey: ['org-invitations', orgId]});
+          onClick={() => {
+            if (!email.includes('@')) {
+              return;
+            }
+            runOp(async () => {
+              await createInvitation(orgId, email.trim().toLowerCase(), inviteRole);
+              message.success('邀请已发送（72 小时有效）');
+              setEmail('');
+              queryClient.invalidateQueries({queryKey: ['org-invitations', orgId]});
+            });
           }}
         >
           发送邀请
@@ -265,15 +290,17 @@ function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
           accept=".csv"
           maxCount={1}
           showUploadList={false}
-          customRequest={async ({file}) => {
-            const result = await importInvitationsCsv(orgId, file as File);
-            setReport(result);
-            message.success(
-              `导入完成：成功 ${result.created.length}、复用 ${result.reused.length}、已是成员 ${
-                result.already_member.length
-              }、失败 ${result.failed.length}`,
-            );
-            queryClient.invalidateQueries({queryKey: ['org-invitations', orgId]});
+          customRequest={({file}) => {
+            runOp(async () => {
+              const result = await importInvitationsCsv(orgId, file as File);
+              setReport(result);
+              message.success(
+                `导入完成：成功 ${result.created.length}、复用 ${result.reused.length}、已是成员 ${
+                  result.already_member.length
+                }、失败 ${result.failed.length}`,
+              );
+              queryClient.invalidateQueries({queryKey: ['org-invitations', orgId]});
+            });
           }}
         >
           <Button>CSV 批量邀请</Button>

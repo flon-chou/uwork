@@ -14,6 +14,7 @@ import {
   fetchQuotas,
   MyOrganization,
 } from '@/api/organization';
+import {useRunOp} from '@/api/runOp';
 import MetricCard from '@/components/MetricCard';
 import PageHeader from '@/components/PageHeader';
 
@@ -24,6 +25,7 @@ export function useMyOrganization() {
 /** 空态开通向导（US-ENT-15 建团首购）。 */
 export function OnboardingWizard({onDone}: {onDone: () => void}) {
   const {message} = App.useApp();
+  const runOp = useRunOp();
   const queryClient = useQueryClient();
   const [step, setStep] = useState(0);
   const [planVersionId, setPlanVersionId] = useState<string | null>(null);
@@ -34,19 +36,20 @@ export function OnboardingWizard({onDone}: {onDone: () => void}) {
   const plans = useQuery({queryKey: ['public-org-plans'], queryFn: fetchOrganizationPlans});
   const versions = (plans.data?.plans ?? []).flatMap(p => p.versions);
 
-  const submit = async () => {
-    if (!orgName.trim()) {
-      message.warning('组织名称必填');
-      return;
-    }
-    const order = await createOrder({
-      plan_version_id: planVersionId!,
-      seats: seats ?? undefined,
-      organization_name: orgName.trim(),
-      credit_code: creditCode.trim() || undefined,
-    });
-    setOrderId(order.id);
-  };
+  const submit = () =>
+    runOp(async () => {
+      if (!orgName.trim()) {
+        message.warning('组织名称必填');
+        return;
+      }
+      const order = await createOrder({
+        plan_version_id: planVersionId!,
+        seats: seats ?? undefined,
+        organization_name: orgName.trim(),
+        credit_code: creditCode.trim() || undefined,
+      });
+      setOrderId(order.id);
+    }, '订单创建失败，请稍后重试');
 
   // 订单状态轮询（P-12）：react-query refetchInterval 承载（2s）
   const poll = useQuery({

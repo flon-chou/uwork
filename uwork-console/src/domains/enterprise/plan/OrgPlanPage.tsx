@@ -14,11 +14,13 @@ import {
   fetchSubscription,
   setAutoRenew,
 } from '@/api/organization';
+import {useRunOp} from '@/api/runOp';
 import PageHeader from '@/components/PageHeader';
 import {useMyOrganization} from '../workspace/WorkspacePage';
 
 export default function OrgPlanPage() {
   const {message} = App.useApp();
+  const runOp = useRunOp();
   const queryClient = useQueryClient();
   const me = useMyOrganization();
   const org = me.data;
@@ -82,14 +84,15 @@ export default function OrgPlanPage() {
       </>
     );
   }
-  const startPay = async (planVersionId: string, seats?: number) => {
-    const order = await createOrder({plan_version_id: planVersionId, seats});
-    if (!order.code_url) {
-      message.error('未获取支付凭据');
-      return;
-    }
-    setPaying({orderId: order.id, codeUrl: order.code_url, amount: String(order.amount)});
-  };
+  const startPay = (planVersionId: string, seats?: number) =>
+    runOp(async () => {
+      const order = await createOrder({plan_version_id: planVersionId, seats});
+      if (!order.code_url) {
+        message.error('未获取支付凭据');
+        return;
+      }
+      setPaying({orderId: order.id, codeUrl: order.code_url, amount: String(order.amount)});
+    });
   const versions = (plans.data?.plans ?? []).flatMap(p => p.versions);
   const sub = subscription.data;
   const seats = detail.data?.seats;
@@ -126,15 +129,17 @@ export default function OrgPlanPage() {
                 children: (
                   <Switch
                     checked={sub.auto_renew}
-                    onChange={async enabled => {
-                      await setAutoRenew(orgId, enabled);
-                      message.success(
-                        enabled
-                          ? '已开启（到期前 3 天窗口自动扣款，至多 3 次；到期前 7/1 天各一封提醒）'
-                          : '已关闭（权益保留至本期结束）',
-                      );
-                      queryClient.invalidateQueries({queryKey: ['org-subscription', orgId]});
-                    }}
+                    onChange={enabled =>
+                      runOp(async () => {
+                        await setAutoRenew(orgId, enabled);
+                        message.success(
+                          enabled
+                            ? '已开启（到期前 3 天窗口自动扣款，至多 3 次；到期前 7/1 天各一封提醒）'
+                            : '已关闭（权益保留至本期结束）',
+                        );
+                        queryClient.invalidateQueries({queryKey: ['org-subscription', orgId]});
+                      })
+                    }
                   />
                 ),
               },
@@ -145,11 +150,13 @@ export default function OrgPlanPage() {
                   <Popconfirm
                     title="退订（关闭自动续费）？"
                     description="不触发退款；权益保留至当前周期结束，到期后 0 席位存续。"
-                    onConfirm={async () => {
-                      await cancelSubscription(orgId);
-                      message.success('已退订（权益保留至 period_end）');
-                      queryClient.invalidateQueries({queryKey: ['org-subscription', orgId]});
-                    }}
+                    onConfirm={() =>
+                      runOp(async () => {
+                        await cancelSubscription(orgId);
+                        message.success('已退订（权益保留至 period_end）');
+                        queryClient.invalidateQueries({queryKey: ['org-subscription', orgId]});
+                      })
+                    }
                   >
                     <Button size="small" danger>
                       退订

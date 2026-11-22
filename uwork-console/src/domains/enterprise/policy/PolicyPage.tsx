@@ -6,11 +6,13 @@ import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {Alert, App, Button, Card, InputNumber, Select, Space, Switch, Tag} from 'antd';
 import {useEffect, useState} from 'react';
 import {fetchOrganization, fetchPolicy, updatePolicy} from '@/api/organization';
+import {useRunOp} from '@/api/runOp';
 import PageHeader from '@/components/PageHeader';
 import {useMyOrganization} from '../workspace/WorkspacePage';
 
 export default function PolicyPage() {
   const {message} = App.useApp();
+  const runOp = useRunOp();
   const queryClient = useQueryClient();
   const me = useMyOrganization();
   const org = me.data;
@@ -106,16 +108,18 @@ export default function PolicyPage() {
           <Button
             type="primary"
             disabled={!dirty}
-            onClick={async () => {
-              await updatePolicy(orgId, {
-                allowed_model_ids: models,
-                custom_capability_disabled: capabilitiesDisabled,
-                max_concurrent_runs: concurrency,
-              });
-              message.success('已保存，下一轮生效');
-              setDirty(false);
-              queryClient.invalidateQueries({queryKey: ['org-policy', orgId]});
-            }}
+            onClick={() =>
+              runOp(async () => {
+                await updatePolicy(orgId, {
+                  allowed_model_ids: models,
+                  custom_capability_disabled: capabilitiesDisabled,
+                  max_concurrent_runs: concurrency,
+                });
+                message.success('已保存，下一轮生效');
+                setDirty(false);
+                queryClient.invalidateQueries({queryKey: ['org-policy', orgId]});
+              })
+            }
           >
             保存策略
           </Button>

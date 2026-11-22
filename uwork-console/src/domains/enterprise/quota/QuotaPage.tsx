@@ -6,12 +6,14 @@ import {Alert, App, Button, InputNumber, Modal, Progress, Space, Tag} from 'antd
 import type {ColumnsType} from 'antd/es/table';
 import {useState} from 'react';
 import {fetchQuotas, requestQuotaIncrease, setMemberQuota} from '@/api/organization';
+import {useRunOp} from '@/api/runOp';
 import DataTable from '@/components/DataTable';
 import PageHeader from '@/components/PageHeader';
 import {useMyOrganization} from '../workspace/WorkspacePage';
 
 export default function QuotaPage() {
   const {message} = App.useApp();
+  const runOp = useRunOp();
   const queryClient = useQueryClient();
   const me = useMyOrganization();
   const org = me.data;
@@ -21,6 +23,7 @@ export default function QuotaPage() {
     null,
   );
   const [nextQuota, setNextQuota] = useState<number | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const quotas = useQuery({
     queryKey: ['org-quotas', orgId],
     queryFn: () => fetchQuotas(orgId!),
@@ -78,10 +81,12 @@ export default function QuotaPage() {
             message="额度配置需要组织 owner/admin 权限；成员可发起额度申请（邮件通知全部管理员）"
           />
           <Button
-            onClick={async () => {
-              await requestQuotaIncrease(orgId, '控制台发起：申请调整月度额度');
-              message.success('申请已提交（已邮件通知全部 owner/admin）');
-            }}
+            onClick={() =>
+              runOp(async () => {
+                await requestQuotaIncrease(orgId, '控制台发起：申请调整月度额度');
+                message.success('申请已提交（已邮件通知全部 owner/admin）');
+              })
+            }
           >
             申请调整额度
           </Button>
@@ -98,27 +103,43 @@ export default function QuotaPage() {
       <Modal
         open={!!editing}
         title={editing ? `变更 ${editing.email} 的月度额度` : ''}
-        onCancel={() => setEditing(null)}
-        onOk={async () => {
+        onCancel={() => {
+          setEditing(null);
+          setConfirming(false);
+        }}
+        onOk={() => {
           if (!editing || nextQuota === null) {
             return;
           }
-          Modal.confirm({
-            title: `确认将额度变更为 ${nextQuota}？`,
-            content: '额度为硬上限；新配置下一轮生效。降低不得低于本期已用。',
-            onOk: async () => {
-              await setMemberQuota(orgId!, editing.accountId, String(nextQuota));
-              message.success('已保存（下一轮生效）');
-              setEditing(null);
-              queryClient.invalidateQueries({queryKey: ['org-quotas', orgId]});
-            },
-          });
+          // 危险变更二次确认走受控 Modal（console-ui §6：禁静态 Modal.confirm，须吃主题 context）
+          setConfirming(true);
         }}
       >
         <Space direction="vertical">
           <Tag>当前额度：{editing?.current}</Tag>
           <InputNumber min={0} value={nextQuota} onChange={v => setNextQuota(v)} />
         </Space>
+      </Modal>
+      <Modal
+        open={confirming}
+        title={`确认将额度变更为 ${nextQuota ?? ''}？`}
+        okText="确认变更"
+        okButtonProps={{danger: true}}
+        onCancel={() => setConfirming(false)}
+        onOk={() => {
+          if (!orgId || !editing || nextQuota === null) {
+            return;
+          }
+          runOp(async () => {
+            await setMemberQuota(orgId, editing.accountId, String(nextQuota));
+            message.success('已保存（下一轮生效）');
+            setEditing(null);
+            setConfirming(false);
+            queryClient.invalidateQueries({queryKey: ['org-quotas', orgId]});
+          });
+        }}
+      >
+        额度为硬上限；新配置下一轮生效。降低不得低于本期已用。
       </Modal>
     </>
   );

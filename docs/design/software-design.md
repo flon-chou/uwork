@@ -1280,6 +1280,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 初装在意图事务创建 `uninstalled` 占位安装行（不代表可用）；更新期间安装行仍指向旧版，直到切换提交。每次磁盘变更前先落操作阶段；rename 与 SQL **不是同一事务**，靠 §3.7 日志恢复协议收敛。`archive_sha256` 保存压缩制品摘要；解包目录复验使用与该制品绑定的签名清单及逐文件摘要，不能直接用压缩包摘要比较目录字节流。
 
+**错误码登记（内核安装器域，本节；云端制品目录域码见 §3.17，2026-11-23 阶段 5 T-b01 登记）**：`CAPABILITY_ARCHIVE_INVALID`（制品不可解包/损坏/文件不存在）、`CAPABILITY_ARCHIVE_DEEP_PATH`（zip 深路径/绝对路径/路径逃逸）、`CAPABILITY_ARCHIVE_BOMB`（解包总体积/单文件/压缩比/条目数超限的炸弹判定）、`CAPABILITY_DIGEST_MISMATCH`（制品摘要与预期元数据不符）、`CAPABILITY_SIGNATURE_INVALID`（平台/自签签名验证失败）、`CAPABILITY_SAME_VERSION`（同版本重复安装或更新，US-CLI-38 同版本不可覆盖）、`CAPABILITY_OPERATION_IN_PROGRESS`（同能力存在非终态安装操作，互斥用户可见面）、`CAPABILITY_ARCHIVE_LOCATION_INVALID`（安装端点收到的制品路径不在数据根 cache/ 白名单内）、`CAPABILITY_INSTALL_SWITCH_FAILED`（同卷 rename 切换或回退失败，恢复协议接管前不猜测内容）。复用关系：制品含符号链接＝§3.17 `CAPABILITY_SYMLINK_FOUND`；清单缺失/非法＝§3.17 `CAPABILITY_MANIFEST_MISSING`/`CAPABILITY_MANIFEST_INVALID`；未安装＝§4.10 `CAPABILITY_NOT_INSTALLED`；链接创建失败＝§3.5 `CAPABILITY_LINK_FAILED`。内核本地端点按 §3.18 登记消费（安装入口收 `{capability_id, version, archive_path, archive_sha256?, origin?, scope?}`——制品下载由客户端主进程编排入 cache/ 后交内核，属 §3.18 语义的实现分工，非契约分叉）。
+
 ### 3.3.2 插件安装（七步）
 
 ```

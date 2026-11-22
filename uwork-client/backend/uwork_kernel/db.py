@@ -19,6 +19,13 @@ def init_databases(account_dir: Path) -> None:
     data_root.mkdir(parents=True, exist_ok=True)
     script = _SCHEMA_PATH.read_text(encoding="utf-8")
     _ensure_initialized(account_dir / "platform.db", script)
+    init_install_db(data_root)
+
+
+def init_install_db(data_root: Path) -> None:
+    """设备级 install.db 单独就位（安装器在无账号上下文时使用；幂等，T-b01）。"""
+    data_root.mkdir(parents=True, exist_ok=True)
+    script = _SCHEMA_PATH.read_text(encoding="utf-8")
     _ensure_initialized(data_root / "install.db", _install_script(script))
 
 

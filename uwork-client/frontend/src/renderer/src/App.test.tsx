@@ -54,6 +54,13 @@ const uworkStub: Window["uwork"] = {
     getAppearance: () => Promise.resolve({ mode: "system" }),
     setAppearance: () => Promise.resolve({ mode: "system" }),
   },
+  updater: {
+    status: () => Promise.resolve({ version: "0.1.0", channel: "stable" }),
+    checkNow: () => Promise.resolve({ status: "up-to-date" }),
+    download: () => Promise.resolve({ status: "rejected", reason: "无更新源" }),
+    installConfirmed: () => Promise.resolve({ status: "no-pending" }),
+    onEvent: () => () => {},
+  },
 };
 
 describe("App 冒烟", () => {

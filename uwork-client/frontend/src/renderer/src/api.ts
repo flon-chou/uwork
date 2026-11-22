@@ -61,6 +61,16 @@ interface UworkBridge {
     getAppearance: () => Promise<{ mode: "light" | "dark" | "system" }>;
     setAppearance: (mode: string) => Promise<{ mode: "light" | "dark" | "system" }>;
   };
+  // 阶段 5 T-d08：应用内更新（手动下载/安装；stable 通道展示）
+  updater: {
+    status: () => Promise<{ version: string; channel: string }>;
+    checkNow: () => Promise<Record<string, unknown>>;
+    download: () => Promise<Record<string, unknown>>;
+    installConfirmed: () => Promise<Record<string, unknown>>;
+    onEvent: (
+      listener: (event: { event: string; payload: Record<string, unknown> }) => void,
+    ) => () => void;
+  };
 }
 
 declare global {

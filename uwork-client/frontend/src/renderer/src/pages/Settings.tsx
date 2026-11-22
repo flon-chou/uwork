@@ -5,8 +5,9 @@
  * 负例红线：设置面不提供壁纸/拟态玻璃/自定义 CSS 注入入口（§11.1 键域只含 appearance.mode）。
  */
 
-import { Segmented, Space, Typography } from "antd";
-import { useEffect } from "react";
+import { Alert, Button, Modal, Segmented, Space, Typography } from "antd";
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { appearanceStore, useAppearanceMode } from "../appearanceStore";
 import type { AppearanceMode } from "../theme";
 
@@ -15,6 +16,104 @@ const MODE_OPTIONS: Array<{ label: string; value: AppearanceMode }> = [
   { label: "深色", value: "dark" },
   { label: "跟随系统", value: "system" },
 ];
+
+/** 关于与更新段（T-d08）：当前版本＋stable 通道展示＋手动检查/下载/确认安装。 */
+function AboutAndUpdate() {
+  const { data: status } = useQuery({
+    queryKey: ["updater-status"],
+    staleTime: Infinity,
+    queryFn: () => window.uwork.updater.status(),
+  });
+  const [available, setAvailable] = useState<{ version: string; notes: string } | null>(null);
+  const [downloaded, setDownloaded] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  // 主进程推送的发现新版本事件（启动延迟/每日检查；发现仅提示）
+  useEffect(() => {
+    const off = window.uwork.updater.onEvent((event) => {
+      if (event.event === "update-available") {
+        setAvailable({
+          version: String(event.payload.version ?? ""),
+          notes: String(event.payload.notes ?? ""),
+        });
+      }
+    });
+    return off;
+  }, []);
+
+  const checkNow = async () => {
+    setChecking(true);
+    try {
+      const result = (await window.uwork.updater.checkNow()) as {
+        status: string;
+        version?: string;
+        notes?: string;
+      };
+      if (result.status === "available") {
+        setAvailable({ version: result.version ?? "", notes: result.notes ?? "" });
+      }
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const download = async () => {
+    const result = (await window.uwork.updater.download()) as { status: string; version?: string };
+    if (result.status === "ready") {
+      setDownloaded(result.version ?? "");
+    }
+  };
+
+  return (
+    <div data-testid="about-update">
+      <Typography.Paragraph strong>关于与更新</Typography.Paragraph>
+      <Typography.Paragraph>
+        当前版本 {status?.version ?? "…"} · 更新通道 {status?.channel ?? "stable"}（MVP 仅 stable 通道）
+      </Typography.Paragraph>
+      <Button onClick={() => void checkNow()} loading={checking}>
+        检查更新
+      </Button>
+      {available !== null && (
+        <Alert
+          data-testid="update-available"
+          style={{ marginTop: 12 }}
+          type="info"
+          showIcon
+          message={`发现新版本 ${available.version}`}
+          description={
+            <Space direction="vertical">
+              <Typography.Text>{available.notes || "（无版本说明）"}</Typography.Text>
+              <Button onClick={() => void download()}>下载更新</Button>
+            </Space>
+          }
+        />
+      )}
+      {downloaded !== null && (
+        <Alert
+          data-testid="update-ready"
+          style={{ marginTop: 12 }}
+          type="success"
+          showIcon
+          message={`新版本 ${downloaded} 已下载（已通过完整性校验）`}
+          action={<Button type="primary" onClick={() => setConfirmOpen(true)}>安装更新</Button>}
+        />
+      )}
+      <Modal
+        open={confirmOpen}
+        title="确认安装更新"
+        okText="退出并安装"
+        cancelText="稍后"
+        onOk={() => void window.uwork.updater.installConfirmed()}
+        onCancel={() => setConfirmOpen(false)}
+      >
+        <Typography.Paragraph>
+          安装将退出应用并完成升级（自动保留回滚位）；本地数据与账号不受影响。
+        </Typography.Paragraph>
+      </Modal>
+    </div>
+  );
+}
 
 export function Settings() {
   const mode = useAppearanceMode();
@@ -49,6 +148,8 @@ export function Settings() {
             浅色 / 深色 / 跟随系统（跟随系统时按操作系统外观即时解析）；变更即时生效并持久化，无需重启。
           </Typography.Paragraph>
         </div>
+        {/* 阶段 5 T-d08：关于与更新（当前版本/通道/手动检查与安装确认） */}
+        <AboutAndUpdate />
         {/* 泳道 c T-c03 挂接点：模型偏好页签（默认/自定义四控件） */}
       </Space>
     </div>

@@ -21,10 +21,18 @@ function stubSettingsBridge(initialMode: "light" | "dark" | "system" = "system")
   vi.stubGlobal("uwork", {
     settings: {
       getAppearance: () => Promise.resolve({ mode }),
-      setAppearance: (next: { mode: string }) => {
-        mode = next.mode as typeof mode;
+      setAppearance: (next: string) => {
+        mode = next as typeof mode;
         return Promise.resolve({ mode });
       },
+    },
+    // T-d08：Settings 页含更新段（只读状态桩）
+    updater: {
+      status: () => Promise.resolve({ version: "0.1.0", channel: "stable" }),
+      checkNow: () => Promise.resolve({ status: "up-to-date" }),
+      download: () => Promise.resolve({ status: "rejected", reason: "无更新源" }),
+      installConfirmed: () => Promise.resolve({ status: "no-pending" }),
+      onEvent: () => () => {},
     },
   });
 }
@@ -68,6 +76,13 @@ describe("外观设置三选一（T-d07）", () => {
       settings: {
         getAppearance: () => Promise.resolve({ mode: "system" }),
         setAppearance,
+      },
+      updater: {
+        status: () => Promise.resolve({ version: "0.1.0", channel: "stable" }),
+        checkNow: () => Promise.resolve({ status: "up-to-date" }),
+        download: () => Promise.resolve({ status: "rejected", reason: "无更新源" }),
+        installConfirmed: () => Promise.resolve({ status: "no-pending" }),
+        onEvent: () => () => {},
       },
     });
     renderSettings();

@@ -66,6 +66,19 @@ const api = {
     getAppearance: () => ipcRenderer.invoke("settings:getAppearance"),
     setAppearance: (mode: string) => ipcRenderer.invoke("settings:setAppearance", mode),
   },
+  // 阶段 5 T-d08：应用内更新（发现仅提示；下载与安装均用户手动触发）
+  updater: {
+    status: () => ipcRenderer.invoke("updater:status"),
+    checkNow: () => ipcRenderer.invoke("updater:checkNow"),
+    download: () => ipcRenderer.invoke("updater:download"),
+    installConfirmed: () => ipcRenderer.invoke("updater:installConfirmed"),
+    onEvent: (listener: (event: { event: string; payload: Record<string, unknown> }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, data: { event: string; payload: Record<string, unknown> }) =>
+        listener(data);
+      ipcRenderer.on("updater:event", handler);
+      return () => ipcRenderer.removeListener("updater:event", handler);
+    },
+  },
 };
 
 export type UworkApi = typeof api;

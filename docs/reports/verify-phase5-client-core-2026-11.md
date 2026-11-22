@@ -44,7 +44,8 @@
 
 ## 5. 待裁与阻断清单（随发现登记）
 
-- **会话事件披露**：d2b20b0（波次 1 收口提交）因 `git add -A` 意外纳入用户侧未提交文件 `docs/plans/ops-console-dual-entrance-2026-11.md`（2026-11-23 用户拍板的运营端双入口整改计划，状态=待批准，非阶段 5 范围）。为不重写已建提交保留在库；该文件内容未由本会话审定，后续以用户侧处置为准。
+- **已定性并解决（2026-11-23）**：GatewayRecoveryIT 2 例超时（云端泳道全量回归报告为「时钟偏差 +16h」——**归因修正**：非时钟、非代码，是泳道隔离 URL 缺 `forceConnectionTimeZoneToSession=true` 致会话时区不一致；对照实验 4/4 全绿）。**处置**：统筹曾试改主类/pom 钉 UTC 未生效已完全回退（零代码变更）；**此后所有 IT 运行统一用完整泳道 URL**：`SPRING_DATASOURCE_URL="jdbc:mysql://127.0.0.1:3306/<泳道库>?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"`（该参数组合为 test 配置既有形态，phase-4 绿基线同款）。
+- **会话事件披露**：d2b20b0（波次 1 收口提交）因 `git add -A` 意外纳入用户侧未提交文件 `docs/plans/ops-console-dual-entrance-2026-11.md`（2026-11-23 用户拍板的运营端双入口整改计划，状态=待批准，非阶段 5 范围）。为不重写已建提交保留在库；该文件内容未由本会话审定，后续以用户侧处置为准。此后本会话一律显式路径 add。
 
 ## 6. 阶段 4 补验项（BV-1~5）
 

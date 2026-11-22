@@ -1,4 +1,4 @@
-"""轮次计费内核半边（阶段 5 T-a08；US-CLI-43；§5.5/§5.6 消费链）。
+"""轮次计费内核半边（阶段 5 T-a08/T-d06；US-CLI-43/46；§5.5/§5.6 消费链）。
 
 内核消费链最小接线（官方公开扩展面，P-10 探针先例形态）：
 
@@ -13,26 +13,24 @@
   协议：reply_id 内核生成、space_id 取本地空间关联、model_id 调用方声明；
   Bearer 经主进程注入 ``UWORK_KERNEL_BEARER``，内核不持有账号凭据）；
   云端拒绝原样透传（RFC 9457 problem 体）。
-- 轮中间件 ``BillingRoundMiddleware``：``on_reply`` 洋葱入口种入 reply_hint、
-  轮末经 ``/close`` 封账（completed/interrupted/partial_due_to_credit/error）；
-  未持登录态（未 armed）全程透传——开发/离线内核不受计费门约束，云端
-  网关仍是唯一计费真源（漏报端侧结束不影响网关收费，§5.5.2-7）。
+- 轮登记与云端端点客户端（预检/checkpoint/封账）在本模块；会话入口门与
+  逐调用守卫中间件拆至 ``billing_gate.py``（单文件 ≤400 行，P-1 拆分）。
+
+未持登录态（未 armed）＝开发/离线形态：计费门不武装、云端网关仍是唯一
+计费真源（漏报端侧结束不影响网关收费，§5.5.2-7）。
 """
 
 from __future__ import annotations
 
-import asyncio
 import os
 import secrets
 import threading
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
 from agentscope.credential import CredentialBase
-from agentscope.event import CustomEvent
-from agentscope.middleware import MiddlewareBase
 from agentscope.model import OpenAIChatModel
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, SecretStr
@@ -40,12 +38,25 @@ from pydantic import BaseModel, SecretStr
 # 错误码（§5.6 登记；内核层拒绝沿用云端同一码面）
 BILLING_PRECHECK_REQUIRED = "BILLING_PRECHECK_REQUIRED"
 BILLING_INSUFFICIENT_CREDIT = "BILLING_INSUFFICIENT_CREDIT"
+BILLING_QUOTA_EXCEEDED = "BILLING_QUOTA_EXCEEDED"
+BILLING_SUBJECT_SUSPENDED = "BILLING_SUBJECT_SUSPENDED"
+BILLING_ROUND_INVALID = "BILLING_ROUND_INVALID"
 SPACE_SESSION_UNBOUND = "SPACE_SESSION_UNBOUND"
 
 GATEWAY_CREDENTIAL_TYPE = "uwork_gateway_credential"
 
 _PRECHECK_PATH = "/api/v1/billing/rounds"
+_CHECKPOINT_PATH = "/api/v1/billing/rounds/{reply_id}/checkpoint"
 _CLOSE_PATH = "/api/v1/billing/rounds/{reply_id}/close"
+
+# checkpoint stop_reason（§5.6）→ 拒绝码
+_STOP_CODE_BY_REASON: dict[str, str] = {
+    "credit_exhausted": BILLING_INSUFFICIENT_CREDIT,
+    "quota_exhausted": BILLING_QUOTA_EXCEEDED,
+    "permission_revoked": BILLING_SUBJECT_SUSPENDED,
+    "expired": BILLING_ROUND_INVALID,
+    "error": BILLING_ROUND_INVALID,
+}
 
 SpaceStatusOf = Callable[[str], "tuple[str, str] | None"]
 
@@ -151,15 +162,6 @@ class RoundRegistry:
                 ref.state = state
 
 
-class BillingStopError(Exception):
-    """内核层计费拒绝（§5.6 三层拦截之内核层）。"""
-
-    def __init__(self, code: str, message: str, stop_reason: str | None = None) -> None:
-        super().__init__(message)
-        self.code = code
-        self.stop_reason = stop_reason
-
-
 class RoundBilling:
     """云端轮次端点客户端（Bearer 经主进程注入 ``UWORK_KERNEL_BEARER``）。"""
 
@@ -187,6 +189,32 @@ class RoundBilling:
             headers={"Authorization": self.authorization() or ""},
         )
 
+    async def checkpoint(self, reply_id: str) -> tuple[bool, str, str | None]:
+        """工具前守卫查询（§5.6 checkpoint 协议）：返回 (should_stop, code, stop_reason)。
+
+        拿不到守卫结果按拒绝新执行处理（§5.5.2-5）；非 200 映射云端 problem
+        码（409 BILLING_PRECHECK_REQUIRED=轮不存在等）。
+        """
+        auth = self.authorization()
+        if auth is None:
+            return True, BILLING_PRECHECK_REQUIRED, None
+        try:
+            response = await self._client.post(
+                _CHECKPOINT_PATH.format(reply_id=reply_id),
+                headers={"Authorization": auth},
+            )
+        except httpx.HTTPError:
+            return True, BILLING_PRECHECK_REQUIRED, None
+        if response.status_code != 200:
+            print(f"DIAG checkpoint {reply_id} -> {response.status_code} {response.text[:300]}")
+        if response.status_code == 200:
+            body = _json_of(response)
+            if body.get("should_stop"):
+                reason = str(body.get("stop_reason") or "error")
+                return True, _STOP_CODE_BY_REASON.get(reason, BILLING_ROUND_INVALID), reason
+            return False, "", None
+        return True, str(_json_of(response).get("code") or BILLING_ROUND_INVALID), None
+
     async def close(self, reply_id: str, finished_reason: str) -> None:
         """轮末封账（best-effort：失败由云端租期扫描收尾，不阻塞回复流）。"""
         auth = self.authorization()
@@ -200,76 +228,6 @@ class RoundBilling:
             )
         except httpx.HTTPError:
             return
-
-
-def _finish_reason_of(exc: BillingStopError) -> str:
-    """计费拒绝→封账 finished_reason（§5.6 收尾唯一语义；CHECK 约束四值域）。"""
-    if exc.code == BILLING_INSUFFICIENT_CREDIT:
-        return "partial_due_to_credit"
-    if exc.code == BILLING_PRECHECK_REQUIRED:
-        return "error"
-    return "error"
-
-
-class BillingRoundMiddleware(MiddlewareBase):
-    """轮归属种入＋轮末封账（on_reply 洋葱入口/出口）。"""
-
-    def __init__(self, billing: RoundBilling, registry: RoundRegistry, session_id: str) -> None:
-        self._billing = billing
-        self._registry = registry
-        self._session_id = session_id
-
-    async def on_reply(
-        self,
-        agent: Any,
-        input_kwargs: dict[str, Any],
-        next_handler: Callable[..., Any],
-    ) -> Any:
-        if not self._billing.armed():
-            async for event in next_handler(**input_kwargs):
-                yield event
-            return
-        ref = self._registry.running(self._session_id)
-        if ref is None:
-            raise BillingStopError(
-                BILLING_PRECHECK_REQUIRED,
-                "会话无预检轮：先经 POST /v1/chat/{session_id}/round 开轮（§5.6 内核层）",
-            )
-        model = getattr(agent, "model", None)
-        if isinstance(model, GatewayChatModel):
-            model.reply_hint = ref.reply_id
-        self._registry.set_state(self._session_id, "inflight")
-        finished = "completed"
-        try:
-            async for event in next_handler(**input_kwargs):
-                yield event
-        except BillingStopError as exc:
-            finished = _finish_reason_of(exc)
-            yield CustomEvent(
-                name="billing_stopped",
-                value={"code": exc.code, "stop_reason": exc.stop_reason or ""},
-            )
-            raise
-        except asyncio.CancelledError:
-            finished = "interrupted"
-            raise
-        except Exception:
-            finished = "error"
-            raise
-        finally:
-            self._registry.set_state(self._session_id, "done")
-            await self._billing.close(ref.reply_id, finished)
-
-
-def build_billing_middleware_factory(
-    billing: RoundBilling, registry: RoundRegistry
-) -> Callable[[str, str, str], Awaitable[list[Any]]]:
-    """AgentMiddlewareFactory 公开签名（create_app extra_agent_middlewares）。"""
-
-    async def factory(user_id: str, agent_id: str, session_id: str) -> list[Any]:
-        return [BillingRoundMiddleware(billing, registry, session_id)]
-
-    return factory
 
 
 class RoundPayload(BaseModel):

@@ -333,7 +333,9 @@ def test_app_wires_preference_middleware_for_account_runtime(tmp_path, monkeypat
     assert factory is not None
     middlewares = asyncio.run(factory(ACCOUNT, "agent-1", "session-1"))
     agent = _fake_agent()
-    _run_reply(middlewares[0], agent, _events("x"))
+    # 泳道合并后合成链含多中间件（计费轮在首）——按类型取偏好中间件
+    pref_mw = next(m for m in middlewares if isinstance(m, PreferenceMiddleware))
+    _run_reply(pref_mw, agent, _events("x"))
     assert agent.context_config.trigger_ratio == pytest.approx(0.40)
 
 

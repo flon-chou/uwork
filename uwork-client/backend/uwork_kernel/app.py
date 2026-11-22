@@ -28,11 +28,14 @@ from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
 
 from uwork_kernel import runtime_paths
+from uwork_kernel.billing_gate import (
+    ChatEntryBillingGate,
+    build_billing_middleware_factory,
+)
 from uwork_kernel.billing_round import (
     GatewayCredential,
     RoundBilling,
     RoundRegistry,
-    build_billing_middleware_factory,
     build_billing_router,
 )
 from uwork_kernel.capability_assembly import (
@@ -180,6 +183,9 @@ def build_app(
             middlewares: list[Any] = []
             # 泳道 a 空间策略（T-a04）与泳道 c 三工厂同点合成（§4 单写者合并纪律）；
             # policy 工厂签名多收 workspace（官方装配透传），其余三工厂三参
+            # 计费轮中间件（T-a08/T-d06）最先：on_reply 入口种 reply_hint，
+            # 后续各中间件与逐调用守卫依赖归属（billing_factory 不依赖账号分支）
+            middlewares.extend(await billing_factory(user_id, agent_id, session_id))
             middlewares.extend(
                 await policy_factory(user_id, agent_id, session_id, workspace)
             )
@@ -230,6 +236,10 @@ def build_app(
     if account_id is not None:
         # §8.5 L4 模式白名单：接口层拒绝 permission_mode=bypass（403）
         app.add_middleware(PermissionModeWhitelistFilter)
+        # —— T-d06 会话入口计费门（§5.6 三层拦截之内核层；未持登录态不武装）——
+        app.add_middleware(
+            ChatEntryBillingGate, registry=round_registry, armed=billing.armed
+        )
         # —— 泳道 a 挂接段（T-a05；§8.6 在途 409；共享文件：只追加）——
         # 官方会话锁探测：chat run 持锁期间迁移端点前置拒绝
         assert spaces_manager is not None  # 账号运行时必建（上文分支）

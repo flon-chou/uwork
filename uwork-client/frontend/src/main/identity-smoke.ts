@@ -7,6 +7,7 @@
  *
  * 覆盖：restore（无持久会话→引导运行时）→ 注册（IPC 返回体剥凭据）→
  * 账号运行时切换（accounts/<id>/engine.db＋device.json 按账号映射）→
+ * 组织链直连（org:me/org:leave/invite:registerInvited 全链服务端 ProblemDetail；整改 T11）→
  * 登出（清凭据回引导＋远端撤销确认）→ restore 不复活。
  *
  * 样本账号与凭据由测试环境注入（UWORK_SMOKE_SERVER_URL / UWORK_SMOKE_SERVER_LOG），
@@ -102,7 +103,40 @@ export async function runIdentitySmoke(): Promise<boolean> {
       "device.json 按账号索引登记云端设备",
     );
 
-    // 4. 登出：清凭据回引导；远端撤销经真实 server 确认
+    // 4. 组织链直连（整改 T11；P-R3 不经内核）：org:me／org:leave／invite:registerInvited
+    //    全链经 serverOrigin 直连真实 server。断言「服务端 ProblemDetail 带 code 字段」
+    //    ——内核代理对非白名单路径只会给出 FastAPI 裸 404（{"detail":"Not Found"}），
+    //    带 code 的 404 即「直连到达真实 server」的判别性证据。
+    const orgMe = (await pageCall(win, "window.uwork.org.me()")) as IpcResult;
+    assert(orgMe.status === 200, `org:me 直连 200（HTTP ${orgMe.status}）`);
+    assert(
+      !("organization" in orgMe.body),
+      "无归属账号 org:me 空响应（§7.8 无归属空响应）",
+    );
+    const leaveMiss = (await pageCall(
+      win,
+      'window.uwork.org.leave("smoke-no-such-org")',
+    )) as IpcResult;
+    assert(leaveMiss.status === 404, `org:leave 寻址无命中 404（HTTP ${leaveMiss.status}）`);
+    assert(
+      leaveMiss.body.code === "ORG_NOT_FOUND",
+      `org:leave 返回服务端 ORG_NOT_FOUND（实际 ${JSON.stringify(leaveMiss.body)}）`,
+    );
+    // 设密路径 IPC 回归（整改 T12 载体）：无效令牌→服务端 INVITATION_NOT_FOUND（全链到达）
+    const inviteMiss = (await pageCall(
+      win,
+      'window.uwork.invite.registerInvited({ token: "smoke-no-such-token", password: "smoke-pass-phrase" })',
+    )) as IpcResult;
+    assert(
+      inviteMiss.status === 404,
+      `registerInvited 无效令牌 404（HTTP ${inviteMiss.status}）`,
+    );
+    assert(
+      inviteMiss.body.code === "INVITATION_NOT_FOUND",
+      `registerInvited 返回服务端 INVITATION_NOT_FOUND（实际 ${JSON.stringify(inviteMiss.body)}）`,
+    );
+
+    // 5. 登出：清凭据回引导；远端撤销经真实 server 确认
     const logout = (await pageCall(win, "window.uwork.auth.logout()")) as {
       logged_out: boolean;
       remote_confirmed: boolean;
@@ -111,7 +145,7 @@ export async function runIdentitySmoke(): Promise<boolean> {
     assert(supervisor.account === null, "登出后回引导运行时");
     assert(logout.remote_confirmed === true, "远端撤销经真实 server 确认");
 
-    // 5. restore 不复活旧会话
+    // 6. restore 不复活旧会话
     const restore2 = (await pageCall(
       win,
       "window.uwork.auth.restore()",

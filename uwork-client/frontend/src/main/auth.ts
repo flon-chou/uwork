@@ -125,7 +125,8 @@ async function ensureKernel(): Promise<void> {
   await started;
 }
 
-/** 登录态 JSON 调用（Bearer 经主进程统一续期；T13 组织域/邀请复用）。 */
+/** 登录态 JSON 调用（Bearer 经主进程统一续期；认证引导面走内核代理——组织/邀请域用
+ * authedJsonDirect 直连，见 P-R3）。 */
 export async function authedJson(
   path: string,
   init?: { method?: string; body?: unknown },
@@ -160,6 +161,70 @@ export async function authedJson(
 /** 当前活跃账号 ID（无登录为 null；组织域 IPC 鉴别会话态用）。 */
 export function activeAccountId(): string | null {
   return active?.account_id ?? null;
+}
+
+/** 云端 server 直连基址（human-verification.ts 同口径：UWORK_SERVER_URL 注入）。 */
+function serverOrigin(): string {
+  return process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080";
+}
+
+/**
+ * 直连 JSON 调用基座（整改 T11；P-R3）：不经内核，直连 serverOrigin()。
+ * 路径按内核代理同口径映射（/v1/** → server /api/v1/**，proxy.py:34）；
+ * authed=true 时复用主进程统一续期换 Bearer；返回体形状与 authedJson 一致。
+ */
+async function directJson(
+  path: string,
+  authed: boolean,
+  init?: { method?: string; body?: unknown },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  let token: string | null = null;
+  if (authed) {
+    const accountId = active?.account_id ?? null;
+    if (accountId === null) {
+      return { status: 401, body: { detail: "未登录" } };
+    }
+    token = await ensureAccessToken(accountId);
+    if (token === null) {
+      return { status: 401, body: { detail: "会话失效，请重新登录" } };
+    }
+  }
+  const method = init?.body === undefined ? (init?.method ?? "GET") : (init?.method ?? "POST");
+  const upstreamPath = `/api/v1${path.slice("/v1".length)}`;
+  const response = await fetch(`${serverOrigin()}${upstreamPath}`, {
+    method,
+    headers: {
+      "content-type": "application/json",
+      ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+    },
+    body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { detail: text };
+    }
+  }
+  return { status: response.status, body: parsed };
+}
+
+/** 登录态直连 JSON（P-R3：组织域等不经内核；Bearer 复用 ensureAccessToken）。 */
+export function authedJsonDirect(
+  path: string,
+  init?: { method?: string; body?: unknown },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return directJson(path, true, init);
+}
+
+/** 匿名直连 JSON（P-R3：一步建号等无会话调用不经内核）。 */
+export function anonJsonDirect(
+  path: string,
+  init?: { method?: string; body?: unknown },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return directJson(path, false, init);
 }
 
 async function kernelJson(path: string, body?: unknown): Promise<{

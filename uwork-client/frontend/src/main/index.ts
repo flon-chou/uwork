@@ -59,6 +59,11 @@ void app.whenReady().then(async () => {
   if (smokeIdentity) {
     // T03 身份冒烟：复用同一应用、真实 preload 与 IPC；场景脚本见 tests/identity-smoke.ts
     registerAuthIpc();
+    // 整改 T11：组织链直连冒烟段需要组织域与邀请链 IPC 同面注册
+    const { registerOrgIpc } = await import("./org");
+    const { registerInviteIpc } = await import("./invite");
+    registerOrgIpc();
+    registerInviteIpc();
     try {
       const { runIdentitySmoke } = await import("./identity-smoke");
       const passed = await runIdentitySmoke();

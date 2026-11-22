@@ -1,43 +1,17 @@
 /**
- * 邀请链主进程（阶段 4 T13；P-7/US-CLI-04）：uwork:// 自定义协议注册＋落地页唤起参数透传
- * （唤起参数仅 token、不携任何凭证）；一步建号（registerInvited）与已登录接受（accept）
- * 与登录链同通道；无客户端环境降级为下载引导由服务端落地页承载（T04）。
+ * 邀请链主进程（阶段 4 T13；整改 T11/T13；P-7/US-CLI-04）：uwork:// 自定义协议注册＋
+ * 落地页唤起参数透传（唤起参数仅 token、不携任何凭证）；一步建号（registerInvited）与
+ * 已登录接受（accept）经主进程直连云端（P-R3 不经内核，见 auth.directJson）；
+ * 无客户端环境降级为下载引导由服务端落地页承载（T04）。
  */
 
 import { app, ipcMain } from "electron";
 import type { BrowserWindow } from "electron";
-import { KernelSupervisor } from "./kernel";
-
-const supervisor = new KernelSupervisor();
-let started: Promise<number> | null = null;
-
-async function ensureKernel(): Promise<number> {
-  started ??= supervisor.start(null); // 引导运行时（一步建号前无账号态）
-  return started;
-}
+import { anonJsonDirect, authedJsonDirect } from "./auth";
 
 interface IpcResult {
   status: number;
   body: Record<string, unknown>;
-}
-
-async function kernelJson(path: string, body?: unknown): Promise<IpcResult> {
-  await ensureKernel();
-  const response = await supervisor.request(path, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await response.text();
-  let parsed: Record<string, unknown> = {};
-  if (text) {
-    try {
-      parsed = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      parsed = { detail: text };
-    }
-  }
-  return { status: response.status, body: parsed };
 }
 
 /** 从唤起 URL 提取 token（仅 uwork://invite?token=…；其余参数忽略——不携凭证）。 */
@@ -109,15 +83,17 @@ export function registerInviteIpc(): void {
   ipcMain.handle(
     "invite:registerInvited",
     async (_e, payload: { token: string; password: string }): Promise<IpcResult> =>
-      kernelJson("/v1/auth/register/invited", {
-        token: payload.token,
-        password: payload.password,
+      // 一步建号无会话态：匿名直连（P-R3 不经内核，路径由 directJson 映射 /api/v1/**）
+      anonJsonDirect("/v1/auth/register/invited", {
+        body: { token: payload.token, password: payload.password },
       }),
   );
 
   // 已登录接受（邮箱不一致 INVITATION_EMAIL_MISMATCH 由服务端判定）
-  ipcMain.handle("invite:accept", async (_e, token: string): Promise<IpcResult> => {
-    const { authedJson } = await import("./auth");
-    return authedJson(`/v1/invitations/${encodeURIComponent(token)}/accept`, { method: "POST", body: {} });
-  });
+  ipcMain.handle("invite:accept", async (_e, token: string): Promise<IpcResult> =>
+    authedJsonDirect(`/v1/invitations/${encodeURIComponent(token)}/accept`, {
+      method: "POST",
+      body: {},
+    }),
+  );
 }

@@ -4,9 +4,9 @@ import {
   CaretRightOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
-import { Button, Empty, Input, List, Space, Typography, message } from "antd";
+import { Button, Checkbox, Empty, Input, List, Space, Tag, Typography, message } from "antd";
 import { useState } from "react";
-import { detailOf, type SpaceRowView } from "../api";
+import { detailOf, type FolderRowView, type SpaceRowView } from "../api";
 
 /**
  * 工作空间页（阶段 5 T-a02；US-CLI-11/16；§8.6）：左侧两组、均可收起——
@@ -38,10 +38,11 @@ interface SpaceGroupProps {
   items: SpaceRowView[];
   emptyText: string;
   actions?: (space: SpaceRowView) => React.ReactNode;
+  onSelect?: (space: SpaceRowView) => void;
 }
 
 /** 收起式分组（两组语义同口径；aria-expanded 供组件测试断言）。 */
-function SpaceGroup({ title, items, emptyText, actions }: SpaceGroupProps) {
+function SpaceGroup({ title, items, emptyText, actions, onSelect }: SpaceGroupProps) {
   const [open, setOpen] = useState(true);
   return (
     <section aria-label={title}>
@@ -68,7 +69,9 @@ function SpaceGroup({ title, items, emptyText, actions }: SpaceGroupProps) {
                 actions={actions ? [actions(space)] : undefined}
                 style={{ padding: "4px 0 4px 16px" }}
               >
-                {space.name}
+                <Button type="text" size="small" onClick={() => onSelect?.(space)}>
+                  {space.name}
+                </Button>
               </List.Item>
             )}
           />
@@ -81,12 +84,157 @@ function SpaceGroup({ title, items, emptyText, actions }: SpaceGroupProps) {
   );
 }
 
+function parseFolders(
+  result: { status: number; body: Record<string, unknown> },
+): FolderRowView[] {
+  if (result.status !== 200 || !Array.isArray(result.body.folders)) return [];
+  return result.body.folders
+    .filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null)
+    .map(
+      (row): FolderRowView => ({
+        id: String(row.id ?? ""),
+        real_path: String(row.real_path ?? ""),
+        alias: typeof row.alias === "string" ? row.alias : null,
+        mode: String(row.mode ?? "readwrite"),
+        is_primary: row.is_primary === true,
+        available: row.available !== false,
+      }),
+    )
+    .filter((row) => row.id !== "");
+}
+
+/** 空间文件夹绑定面板（T-a03；US-CLI-12/13/15；绑定/设主/解绑）。 */
+function FolderPanel({ space }: { space: SpaceRowView }) {
+  const queryClient = useQueryClient();
+  const [pathDraft, setPathDraft] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const foldersKey = ["space-folders", space.id];
+  const { data: result } = useQuery({
+    queryKey: foldersKey,
+    queryFn: () => window.uwork.workspace.folders(space.id),
+  });
+  const folders = result === undefined ? [] : parseFolders(result);
+  const invalidate = () =>
+    queryClient.invalidateQueries({ queryKey: foldersKey });
+
+  const bindFolder = useMutation({
+    mutationFn: (input: { path: string; confirmed: boolean }) =>
+      window.uwork.workspace.bindFolder(space.id, input.path, input.confirmed),
+    onSuccess: (outcome) => {
+      if (outcome.status === 200) {
+        message.success("文件夹已绑定");
+        setPathDraft("");
+        void invalidate();
+      } else {
+        message.error(detailOf(outcome));
+      }
+    },
+  });
+  const setPrimary = useMutation({
+    mutationFn: (folderId: string) => window.uwork.workspace.setPrimary(space.id, folderId),
+    onSuccess: (outcome) => {
+      if (outcome.status === 200) {
+        message.success("已设为主文件夹（新会话执行根变更，§8.3）");
+        void invalidate();
+      } else {
+        message.error(detailOf(outcome));
+      }
+    },
+  });
+  const unbind = useMutation({
+    mutationFn: (folderId: string) => window.uwork.workspace.unbind(space.id, folderId),
+    onSuccess: (outcome) => {
+      if (outcome.status === 200) {
+        message.success("已解绑（磁盘文件保留）");
+        void invalidate();
+      } else {
+        message.error(detailOf(outcome));
+      }
+    },
+  });
+
+  return (
+    <section aria-label={`${space.name} 文件夹`} style={{ marginTop: 8, padding: 12 }}>
+      <Typography.Text strong>「{space.name}」绑定文件夹</Typography.Text>
+      {folders.length > 0 ? (
+        <List
+          size="small"
+          dataSource={folders}
+          renderItem={(folder) => (
+            <List.Item
+              key={folder.id}
+              actions={[
+                folder.is_primary ? (
+                  <Tag key="primary" color="blue">
+                    主文件夹
+                  </Tag>
+                ) : (
+                  <Button
+                    key="set-primary"
+                    type="link"
+                    size="small"
+                    onClick={() => setPrimary.mutate(folder.id)}
+                  >
+                    设为主
+                  </Button>
+                ),
+                <Button
+                  key="unbind"
+                  type="link"
+                  size="small"
+                  danger
+                  onClick={() => unbind.mutate(folder.id)}
+                >
+                  解绑
+                </Button>,
+              ]}
+            >
+              <Space size="small">
+                {folder.real_path}
+                {!folder.available && <Tag color="red">已失效</Tag>}
+              </Space>
+            </List.Item>
+          )}
+        />
+      ) : (
+        <Typography.Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+          暂无绑定文件夹；无绑定时新会话执行根回落账号层空间目录（§8.2）。
+        </Typography.Text>
+      )}
+      <Space.Compact style={{ marginTop: 12, width: 360 }}>
+        <Input
+          placeholder="本机目录绝对路径"
+          value={pathDraft}
+          onChange={(event) => setPathDraft(event.target.value)}
+          aria-label="绑定目录路径"
+        />
+        <Button
+          type="primary"
+          loading={bindFolder.isPending}
+          disabled={!pathDraft.trim()}
+          onClick={() => bindFolder.mutate({ path: pathDraft.trim(), confirmed })}
+        >
+          绑定文件夹
+        </Button>
+      </Space.Compact>
+      <Checkbox
+        style={{ display: "block", marginTop: 8 }}
+        checked={confirmed}
+        onChange={(event) => setConfirmed(event.target.checked)}
+      >
+        网络盘/可移动盘已知晓路径可能失效
+      </Checkbox>
+    </section>
+  );
+}
+
 export function Workspace() {
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(null);
 
   const { data: result } = useQuery({
     queryKey: SPACES_QUERY_KEY,
@@ -95,6 +243,8 @@ export function Workspace() {
   const spaces = result === undefined ? [] : parseSpaces(result);
   const bySession = spaces.filter((space) => space.kind === "default"); // 上组：平铺
   const custom = spaces.filter((space) => space.kind === "normal"); // 下组
+  const selectedSpace =
+    spaces.find((space) => space.id === selectedSpaceId) ?? null;
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: SPACES_QUERY_KEY });
 
@@ -179,14 +329,21 @@ export function Workspace() {
     <div style={{ minHeight: "100vh", padding: 24 }}>
       <Typography.Title level={4}>工作空间</Typography.Title>
       <div style={{ maxWidth: 520 }}>
-        <SpaceGroup title="按会话" items={bySession} emptyText="暂无按会话默认空间" />
+        <SpaceGroup
+          title="按会话"
+          items={bySession}
+          emptyText="暂无按会话默认空间"
+          onSelect={(space) => setSelectedSpaceId(space.id)}
+        />
         <div style={{ height: 16 }} />
         <SpaceGroup
           title="自定义空间"
           items={custom}
           emptyText="暂无自定义空间"
           actions={customActions}
+          onSelect={(space) => setSelectedSpaceId(space.id)}
         />
+        {selectedSpace !== null && <FolderPanel space={selectedSpace} />}
         {custom.length === 0 && !creating && (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}

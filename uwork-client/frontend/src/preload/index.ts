@@ -64,6 +64,14 @@ const api = {
     convertDefault: (spaceId: string) =>
       ipcRenderer.invoke("workspace:convertDefault", spaceId),
     archive: (spaceId: string) => ipcRenderer.invoke("workspace:archive", spaceId),
+    // 阶段 5 T-a03：文件夹绑定域（追加段）
+    folders: (spaceId: string) => ipcRenderer.invoke("workspace:folders", spaceId),
+    bindFolder: (spaceId: string, realPath: string, confirmed: boolean) =>
+      ipcRenderer.invoke("workspace:bindFolder", spaceId, realPath, confirmed),
+    setPrimary: (spaceId: string, folderId: string) =>
+      ipcRenderer.invoke("workspace:setPrimary", spaceId, folderId),
+    unbind: (spaceId: string, folderId: string) =>
+      ipcRenderer.invoke("workspace:unbind", spaceId, folderId),
   },
 };
 

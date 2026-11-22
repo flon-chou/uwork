@@ -46,13 +46,17 @@ const uworkStub: Window["uwork"] = {
     createSpace: () => ok({}),
     leave: () => ok({}),
   },
-  // 阶段 5 T-a02：workspace 段加入桥签名（追加；类型完整性防接口漂移）
+  // 阶段 5 T-a02/T-a03：workspace 段加入桥签名（追加；类型完整性防接口漂移）
   workspace: {
     list: () => ok({ spaces: [] }),
     create: () => ok({}),
     rename: () => ok({}),
     convertDefault: () => ok({}),
     archive: () => ok({}),
+    folders: () => ok({ folders: [] }),
+    bindFolder: () => ok({}),
+    setPrimary: () => ok({}),
+    unbind: () => ok({}),
   },
 };
 

@@ -1,15 +1,14 @@
 """空间实体 CRUD（T-a02；US-CLI-11/16；§8.2/§8.6/§8.13）。
 
 spaces.py 续扩触 400 行的拆分产物（计划 §7 预算台账口径）：business_space
-活跃行的创建/列表/改名/转普通/归档/回收站删除与 ``/v1/spaces`` CRUD 端点落
-本模块；会话关联与执行根（SpaceWorkspaceManager 主体）仍居 spaces.py。
+活跃行的创建/列表/改名/转普通/归档/回收站删除、设备维度设施与
+``/v1/spaces`` CRUD 端点落本模块；文件夹域（spaces_folders）与会话关联域
+（spaces.py）经继承复用。
 
-- 同账号活跃名唯一＝部分索引 ``uq_space_name`` 兜底＋产品面显式校验（并发
-  撞索引映射 SPACE_NAME_TAKEN）；删除后可重建同名（索引只统计未删除行）。
+- 同账号活跃名唯一＝部分索引 ``uq_space_name`` 兜底＋产品面显式校验；删除
+  后可重建同名（索引只统计未删除行）。
 - 上限 20＝同账号活跃自定义空间（kind=normal）计数；按会话默认空间为自动
-  落位不占额（§8.6），避免限额拦住零配置会话。
-- 默认空间不可删除、只可归档（§8.6）；普通空间删除进 30 天回收站
-  （deleted_at＋purge_after，到期清理任务不在本模块）。
+  落位不占额（§8.6）。默认空间不可删除只可归档；普通空间删除进 30 天回收站。
 """
 
 from __future__ import annotations
@@ -24,10 +23,16 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from uwork_kernel.device import read_device_record
+
 # 错误码登记（软件设计 §8.2；提示语中文）
 SPACE_NAME_TAKEN = "SPACE_NAME_TAKEN"
 SPACE_LIMIT_REACHED = "SPACE_LIMIT_REACHED"
 SPACE_DELETE_FORBIDDEN = "SPACE_DELETE_FORBIDDEN"
+# §8.5 L1 红线（Q-1 补登）：数据根/记忆根等禁区绑定拒绝
+SPACE_FOLDER_OUT_OF_SCOPE = "SPACE_FOLDER_OUT_OF_SCOPE"
+# §8.3 登记：设备或执行根未就绪（设备维度设施随 CRUD 基座共用，本模块定义）
+SPACE_EXECUTION_ROOT_UNAVAILABLE = "SPACE_EXECUTION_ROOT_UNAVAILABLE"
 
 # 短 ID 规范（§2.3.1）：纯随机 60 bit、base32 小写、12 字符，表内 PK 兜底
 _SPACE_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
@@ -38,12 +43,19 @@ _SPACE_PURGE_DAYS = 30  # §8.6：普通空间删除进 30 天回收站
 
 
 class SpaceError(Exception):
-    """空间域产品错误（code 为 §8.2 登记错误码，message 中文提示）。"""
+    """空间域产品错误（code 为 §8.2 登记错误码，message 中文提示）。
 
-    def __init__(self, code: str, message: str) -> None:
+    extra 携带结构化附注（如解绑占用会话清单 occupied_by），供端点层并入
+    detail；无附注时为 None。
+    """
+
+    def __init__(
+        self, code: str, message: str, extra: dict[str, object] | None = None
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.extra = extra
 
 
 @dataclass(frozen=True)
@@ -191,6 +203,17 @@ class SpaceCrudManager:
                 )
 
     # —— 内部设施 ——
+
+    def _require_device_id(self) -> str:
+        """设备维度必落库（§8.2）；未登记显式报设备未就绪。"""
+        record = read_device_record()
+        entry = record.accounts.get(self.account_id) if record is not None else None
+        if entry is None:
+            raise SpaceError(
+                SPACE_EXECUTION_ROOT_UNAVAILABLE,
+                "设备身份未登记（先完成设备登记再绑定会话，§7.14）",
+            )
+        return entry.device_id
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._db_path)
@@ -374,7 +397,7 @@ def register_space_crud_routes(router: APIRouter, manager: SpaceCrudManager) -> 
 
 
 def _space_http(exc: SpaceError) -> HTTPException:
-    return HTTPException(
-        status_code=STATUS_BY_CODE.get(exc.code, 400),
-        detail={"code": exc.code, "message": exc.message},
-    )
+    detail: dict[str, object] = {"code": exc.code, "message": exc.message}
+    if exc.extra:
+        detail.update(exc.extra)
+    return HTTPException(status_code=STATUS_BY_CODE.get(exc.code, 400), detail=detail)

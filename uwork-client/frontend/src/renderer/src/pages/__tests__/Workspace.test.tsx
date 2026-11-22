@@ -18,6 +18,10 @@ function stubWorkspace(spaces: Array<Record<string, unknown>>) {
       rename: () => ok({}),
       convertDefault: () => ok({}),
       archive: () => ok({}),
+      folders: () => ok({ folders: [] }),
+      bindFolder: () => ok({}),
+      setPrimary: () => ok({}),
+      unbind: () => ok({}),
     },
   });
 }

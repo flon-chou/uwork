@@ -28,26 +28,37 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from uwork_kernel.device import read_device_record
 from uwork_kernel.spaces_crud import (
     SPACE_DELETE_FORBIDDEN,
+    SPACE_FOLDER_OUT_OF_SCOPE,
     SPACE_LIMIT_REACHED,
     SPACE_NAME_TAKEN,
-    SpaceCrudManager,
     SpaceError,
     SpaceRow,
     register_space_crud_routes,
 )
+from uwork_kernel.spaces_folders import (
+    SPACE_FOLDER_DUPLICATE,
+    SPACE_FOLDER_IN_USE,
+    SPACE_PRIMARY_REQUIRED,
+    SpaceFolderManager,
+    register_space_folder_routes,
+)
 
 # 错误码登记（软件设计 §8.3；提示语面向重新绑定，不静默切换执行根）
 SPACE_SESSION_UNBOUND = "SPACE_SESSION_UNBOUND"
-SPACE_EXECUTION_ROOT_UNAVAILABLE = "SPACE_EXECUTION_ROOT_UNAVAILABLE"
+# SPACE_EXECUTION_ROOT_UNAVAILABLE 定义上移 spaces_crud（设备维度设施随基座共用）
+from uwork_kernel.spaces_crud import SPACE_EXECUTION_ROOT_UNAVAILABLE  # noqa: E402
 
 __all__ = [
     "SPACE_DELETE_FORBIDDEN",
     "SPACE_EXECUTION_ROOT_UNAVAILABLE",
+    "SPACE_FOLDER_DUPLICATE",
+    "SPACE_FOLDER_IN_USE",
+    "SPACE_FOLDER_OUT_OF_SCOPE",
     "SPACE_LIMIT_REACHED",
     "SPACE_NAME_TAKEN",
+    "SPACE_PRIMARY_REQUIRED",
     "SPACE_SESSION_UNBOUND",
     "SessionBinding",
     "SpaceError",
@@ -68,9 +79,10 @@ class SessionBinding:
     created_at: str
 
 
-class SpaceWorkspaceManager(SpaceCrudManager):
+class SpaceWorkspaceManager(SpaceFolderManager):
     """账号级工作空间管理器（account_dir=runtime_paths.account_dir 产物，
-    目录名即账号键；device_id 经 §7.14 设备身份登记读取）。"""
+    目录名即账号键；device_id 经 §7.14 设备身份登记读取）。继承链：
+    CRUD（spaces_crud）→ 文件夹域（spaces_folders）→ 会话关联域（本模块）。"""
 
     # —— 产品接口 ——
 
@@ -152,17 +164,6 @@ class SpaceWorkspaceManager(SpaceCrudManager):
 
     # —— 内部设施 ——
 
-    def _require_device_id(self) -> str:
-        """设备维度必落库（§8.2）；未登记显式报设备未就绪。"""
-        record = read_device_record()
-        entry = record.accounts.get(self.account_id) if record is not None else None
-        if entry is None:
-            raise SpaceError(
-                SPACE_EXECUTION_ROOT_UNAVAILABLE,
-                "设备身份未登记（先完成设备登记再绑定会话，§7.14）",
-            )
-        return entry.device_id
-
     def _load_binding(
         self, conn: sqlite3.Connection, session_id: str
     ) -> SessionBinding | None:
@@ -233,6 +234,7 @@ def build_spaces_router(manager: SpaceWorkspaceManager) -> APIRouter:
 
     router = APIRouter()
     register_space_crud_routes(router, manager)  # T-a02：/v1/spaces CRUD（§8.13）
+    register_space_folder_routes(router, manager)  # T-a03：folders 端点族（§8.13）
 
     @router.post("/v1/sessions/{session_id}/bind")
     def bind_session(

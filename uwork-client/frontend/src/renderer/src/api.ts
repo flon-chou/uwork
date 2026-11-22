@@ -57,6 +57,11 @@ interface UworkBridge {
     rename: (spaceId: string, name: string) => Promise<AuthCallResult>;
     convertDefault: (spaceId: string) => Promise<AuthCallResult>;
     archive: (spaceId: string) => Promise<AuthCallResult>;
+    // 阶段 5 T-a03：文件夹绑定域（追加段）
+    folders: (spaceId: string) => Promise<AuthCallResult>;
+    bindFolder: (spaceId: string, realPath: string, confirmed: boolean) => Promise<AuthCallResult>;
+    setPrimary: (spaceId: string, folderId: string) => Promise<AuthCallResult>;
+    unbind: (spaceId: string, folderId: string) => Promise<AuthCallResult>;
   };
 }
 
@@ -75,6 +80,16 @@ export interface SpaceRowView {
   kind: "normal" | "default";
   status: string;
   default_session_id: string | null;
+}
+
+/** 空间文件夹行（内核 GET /v1/spaces/{id}/folders 投影；available=换机探测派生位）。 */
+export interface FolderRowView {
+  id: string;
+  real_path: string;
+  alias: string | null;
+  mode: string;
+  is_primary: boolean;
+  available: boolean;
 }
 
 export function detailOf(result: AuthCallResult): string {

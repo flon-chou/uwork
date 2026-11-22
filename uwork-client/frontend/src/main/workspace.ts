@@ -78,4 +78,41 @@ export function registerWorkspaceIpc(): void {
       body: { archived: true },
     }),
   );
+
+  // —— T-a03 文件夹绑定域（US-CLI-12/13/15；§8.2/§8.5-L1/§8.13）——
+
+  // 绑定清单（含本机可用性派生位：换机/失效即 available=false）
+  ipcMain.handle("workspace:folders", (_e, spaceId: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/folders`),
+  );
+
+  // 绑定本机目录（L1 红线/判重/上限由内核校验；confirmed=网络盘确认）
+  ipcMain.handle(
+    "workspace:bindFolder",
+    (_e, spaceId: string, realPath: string, confirmed: boolean) =>
+      kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/folders`, {
+        method: "POST",
+        body: { real_path: realPath, confirmed },
+      }),
+  );
+
+  // 设主（每设备一主；二次确认在渲染层，US-CLI-13）
+  ipcMain.handle(
+    "workspace:setPrimary",
+    (_e, spaceId: string, folderId: string) =>
+      kernelSpaceJson(
+        `/v1/spaces/${encodeURIComponent(spaceId)}/folders/${encodeURIComponent(folderId)}/primary`,
+        { method: "POST", body: {} },
+      ),
+  );
+
+  // 解绑（执行根占用/主文件夹未换主由内核拒；磁盘文件保留）
+  ipcMain.handle(
+    "workspace:unbind",
+    (_e, spaceId: string, folderId: string) =>
+      kernelSpaceJson(
+        `/v1/spaces/${encodeURIComponent(spaceId)}/folders/${encodeURIComponent(folderId)}`,
+        { method: "DELETE" },
+      ),
+  );
 }

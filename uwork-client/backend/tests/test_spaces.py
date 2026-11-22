@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,11 +32,16 @@ from uwork_kernel.identity import sign_ticket
 from uwork_kernel.spaces import (
     SPACE_DELETE_FORBIDDEN,
     SPACE_EXECUTION_ROOT_UNAVAILABLE,
+    SPACE_FOLDER_DUPLICATE,
+    SPACE_FOLDER_IN_USE,
+    SPACE_FOLDER_OUT_OF_SCOPE,
     SPACE_LIMIT_REACHED,
     SPACE_NAME_TAKEN,
+    SPACE_PRIMARY_REQUIRED,
     SPACE_SESSION_UNBOUND,
     SpaceError,
     SpaceWorkspaceManager,
+    build_spaces_router,
 )
 
 SECRET = b"t-a01-spaces-secret-0123456789ab"
@@ -99,25 +105,12 @@ def _official_session(client: httpx.Client, name: str) -> tuple[str, str]:
 
 def _seed_primary_folder(
     stack: SimpleNamespace, space_id: str, real_path: Path, *, primary: bool = True
-) -> None:
-    """种文件夹行（绑定/设主 API 属 T-a03；本任务只验执行根快照语义）。"""
-    with sqlite3.connect(stack.platform_db) as conn:
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute(
-            "INSERT INTO business_space_folder"
-            " (id, space_id, path, real_path, alias, mode, is_primary, device_id,"
-            "  added_at) VALUES (?, ?, ?, ?, NULL, 'readwrite', ?, ?, ?)",
-            (
-                "fld" + f"{len(real_path.parts) % 10}{space_id[-8:]}{real_path.name[-2:]}",
-                space_id,
-                str(real_path),
-                str(real_path.resolve()),
-                int(primary),
-                DEVICE_ID,
-                "2026-11-23T00:00:00+00:00",
-            ),
-        )
-        conn.commit()
+) -> str:
+    """经真实 API 绑定文件夹（T-a03 后弃 SQL 种行；返回 folder_id）。"""
+    folder = stack.manager.bind_folder(space_id, str(real_path))
+    if primary and not folder.is_primary:
+        stack.manager.set_primary(space_id, folder.id)
+    return folder.id
 
 
 def _session_config(client: httpx.Client, agent_id: str, session_id: str) -> dict:
@@ -269,16 +262,9 @@ def test_a01_4_primary_switch_snapshot_persists_across_restart(
             assert bind1.status_code == 200, bind1.text
             assert Path(bind1.json()["execution_root"]) == folder_a.resolve()
 
-            # 切主 A→B（设主 API 属 T-a03；此处按语义翻主后再验快照）
-            with sqlite3.connect(stack.platform_db) as conn:
-                conn.execute("PRAGMA foreign_keys=ON")
-                conn.execute(
-                    "UPDATE business_space_folder SET is_primary=0"
-                    " WHERE space_id=? AND device_id=?",
-                    (space.id, DEVICE_ID),
-                )
-                conn.commit()
-            _seed_primary_folder(stack, space.id, folder_b)
+            # 切主 A→B（真实 set_primary API；T-a03 落地后弃 SQL 种行）
+            folder_b_id = _seed_primary_folder(stack, space.id, folder_b, primary=False)
+            stack.manager.set_primary(space.id, folder_b_id)
 
             _agent2_id, s2 = _official_session(c, "S2")
             bind2 = c.post(f"/v1/sessions/{s2}/bind", json={"space_id": space.id})
@@ -455,3 +441,369 @@ def test_a02_4_default_space_delete_forbidden_normal_recycle_bin(
         assert space.id not in listed_ids and rebuilt.id in listed_ids
     finally:
         probe._stop_server(stack.server)
+
+
+# —— T-a03 绑定/解绑/主文件夹（US-CLI-12/13/15；§8.2/§8.5-L1/§8.13；a03-5=BV-1 补验）——
+
+
+def test_a03_1_data_root_and_memory_root_binding_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a03-1：数据根内任何目录与记忆根绑定拒绝（L1 红线，SPACE_FOLDER_OUT_OF_SCOPE）。"""
+    stack = _setup(tmp_path, monkeypatch)
+    try:
+        with _client(stack) as c:
+            space = c.post("/v1/spaces", json={"name": "红线空间"})
+            assert space.status_code == 200, space.text
+            space_id = space.json()["id"]
+
+            inside_data_root = stack.account_dir / "spaces"
+            inside_data_root.mkdir(parents=True, exist_ok=True)
+            rejected_root = c.post(
+                f"/v1/spaces/{space_id}/folders",
+                json={"real_path": str(inside_data_root)},
+            )
+            assert rejected_root.status_code == 422, rejected_root.text
+            assert rejected_root.json()["detail"]["code"] == SPACE_FOLDER_OUT_OF_SCOPE
+
+            memory_root = stack.account_dir / "memory"
+            memory_root.mkdir(parents=True, exist_ok=True)
+            rejected_memory = c.post(
+                f"/v1/spaces/{space_id}/folders",
+                json={"real_path": str(memory_root)},
+            )
+            assert rejected_memory.status_code == 422, rejected_memory.text
+            assert rejected_memory.json()["detail"]["code"] == SPACE_FOLDER_OUT_OF_SCOPE
+
+            # 数据根本身同拒；数据根外正常目录可绑（对照组）
+            rejected_root_itself = c.post(
+                f"/v1/spaces/{space_id}/folders",
+                json={"real_path": str(stack.data_root)},
+            )
+            assert rejected_root_itself.status_code == 422, rejected_root_itself.text
+            outside = tmp_path / "folders" / "normal"
+            outside.mkdir(parents=True)
+            ok_bind = c.post(
+                f"/v1/spaces/{space_id}/folders", json={"real_path": str(outside)}
+            )
+            assert ok_bind.status_code == 200, ok_bind.text
+    finally:
+        probe._stop_server(stack.server)
+
+
+def test_a03_2_duplicate_real_path_binding_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a03-2：同真实路径重复绑定（含符号链接归一）判重拒绝 SPACE_FOLDER_DUPLICATE。"""
+    stack = _setup(tmp_path, monkeypatch)
+    try:
+        folder = tmp_path / "folders" / "actual"
+        folder.mkdir(parents=True)
+        link = tmp_path / "folders" / "link-to-actual"
+        link.symlink_to(folder)
+        with _client(stack) as c:
+            space = c.post("/v1/spaces", json={"name": "判重空间"})
+            space_id = space.json()["id"]
+            first = c.post(
+                f"/v1/spaces/{space_id}/folders", json={"real_path": str(folder)}
+            )
+            assert first.status_code == 200, first.text
+            assert first.json()["real_path"] == str(folder.resolve())
+
+            dup = c.post(
+                f"/v1/spaces/{space_id}/folders", json={"real_path": str(folder)}
+            )
+            assert dup.status_code == 409, dup.text
+            assert dup.json()["detail"]["code"] == SPACE_FOLDER_DUPLICATE
+
+            via_symlink = c.post(
+                f"/v1/spaces/{space_id}/folders", json={"real_path": str(link)}
+            )
+            assert via_symlink.status_code == 409, via_symlink.text
+            assert via_symlink.json()["detail"]["code"] == SPACE_FOLDER_DUPLICATE
+    finally:
+        probe._stop_server(stack.server)
+
+
+def test_a03_3_first_bind_default_primary_and_concurrent_set_primary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a03-3：首绑默认主；并发设主后仍恰一个主（部分索引兜底核验）。"""
+    stack = _setup(tmp_path, monkeypatch)
+    folder_a = tmp_path / "folders" / "a"
+    folder_b = tmp_path / "folders" / "b"
+    folder_c = tmp_path / "folders" / "c"
+    for folder in (folder_a, folder_b, folder_c):
+        folder.mkdir(parents=True)
+    try:
+        with _client(stack) as c:
+            space = c.post("/v1/spaces", json={"name": "设主空间"})
+            space_id = space.json()["id"]
+            bind_a = c.post(
+                f"/v1/spaces/{space_id}/folders", json={"real_path": str(folder_a)}
+            )
+            assert bind_a.status_code == 200, bind_a.text
+            assert bind_a.json()["is_primary"] is True  # 首绑默认主
+            folder_a_id = bind_a.json()["id"]
+            bind_b = c.post(
+                f"/v1/spaces/{space_id}/folders", json={"real_path": str(folder_b)}
+            )
+            folder_b_id = bind_b.json()["id"]
+            assert bind_b.json()["is_primary"] is False
+            bind_c = c.post(
+                f"/v1/spaces/{space_id}/folders", json={"real_path": str(folder_c)}
+            )
+            folder_c_id = bind_c.json()["id"]
+
+            # 并发设主（B、C 两线程同时切换）：结果恰一个主、主必为其一
+            outcomes: list[int] = []
+
+            def _set_primary(folder_id: str) -> None:
+                with _client(stack) as worker:
+                    outcome = worker.post(
+                        f"/v1/spaces/{space_id}/folders/{folder_id}/primary"
+                    )
+                    outcomes.append(outcome.status_code)
+
+            threads = [
+                threading.Thread(target=_set_primary, args=(fid,))
+                for fid in (folder_b_id, folder_c_id)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            assert all(code in (200, 409) for code in outcomes), outcomes
+
+        with sqlite3.connect(stack.platform_db) as conn:
+            primaries = conn.execute(
+                "SELECT id FROM business_space_folder"
+                " WHERE space_id=? AND device_id=? AND is_primary=1",
+                (space_id, DEVICE_ID),
+            ).fetchall()
+        assert len(primaries) == 1  # 恰一个主（部分索引 uq_space_primary 兜底）
+        assert primaries[0][0] in (folder_b_id, folder_c_id)
+
+        # 存储层兜底核验：同（space, device）再插一行 is_primary=1 必撞部分索引
+        with sqlite3.connect(stack.platform_db) as conn:
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO business_space_folder"
+                    " (id, space_id, path, real_path, alias, mode, is_primary, device_id,"
+                    "  added_at) VALUES ('fldprobe', ?, '/x', '/x', NULL, 'readwrite',"
+                    " 1, ?, '2026-11-23T00:00:00+00:00')",
+                    (space_id, DEVICE_ID),
+                )
+                conn.commit()
+        # set_primary 正常切换：指定 A 后 A 为主、原主清位
+        with _client(stack) as c:
+            back_to_a = c.post(f"/v1/spaces/{space_id}/folders/{folder_a_id}/primary")
+            assert back_to_a.status_code == 200, back_to_a.text
+            assert back_to_a.json()["is_primary"] is True
+            listed = c.get(f"/v1/spaces/{space_id}/folders").json()["folders"]
+            assert [row["is_primary"] for row in listed].count(True) == 1
+    finally:
+        probe._stop_server(stack.server)
+
+
+def test_a03_4_unbind_blocked_by_execution_root_occupation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a03-4：解绑被执行根指向的目录→列占用会话并 409；主文件夹先指定新主；磁盘保留。"""
+    stack = _setup(tmp_path, monkeypatch)
+    folder_main = tmp_path / "folders" / "main"
+    folder_extra = tmp_path / "folders" / "extra"
+    folder_new_main = tmp_path / "folders" / "newmain"
+    for folder in (folder_main, folder_extra, folder_new_main):
+        folder.mkdir(parents=True)
+    try:
+        with _client(stack) as c:
+            space = c.post("/v1/spaces", json={"name": "解绑空间"})
+            space_id = space.json()["id"]
+            main = c.post(
+                f"/v1/spaces/{space_id}/folders", json={"real_path": str(folder_main)}
+            ).json()
+            extra = c.post(
+                f"/v1/spaces/{space_id}/folders", json={"real_path": str(folder_extra)}
+            ).json()
+
+            _agent_id, s1 = _official_session(c, "占用会话")
+            bound = c.post(f"/v1/sessions/{s1}/bind", json={"space_id": space_id})
+            assert bound.status_code == 200, bound.text
+            assert Path(bound.json()["execution_root"]) == folder_main.resolve()
+
+            # 主文件夹解绑未先指定新主 → SPACE_PRIMARY_REQUIRED
+            rejected_primary = c.delete(
+                f"/v1/spaces/{space_id}/folders/{main['id']}"
+            )
+            assert rejected_primary.status_code == 409, rejected_primary.text
+            assert rejected_primary.json()["detail"]["code"] == SPACE_PRIMARY_REQUIRED
+
+            # 换主后原主仍被执行根占用 → SPACE_FOLDER_IN_USE＋占用会话清单
+            new_main = c.post(
+                f"/v1/spaces/{space_id}/folders",
+                json={"real_path": str(folder_new_main)},
+            ).json()
+            switch = c.post(f"/v1/spaces/{space_id}/folders/{new_main['id']}/primary")
+            assert switch.status_code == 200, switch.text
+            rejected_occupied = c.delete(f"/v1/spaces/{space_id}/folders/{main['id']}")
+            assert rejected_occupied.status_code == 409, rejected_occupied.text
+            detail = rejected_occupied.json()["detail"]
+            assert detail["code"] == SPACE_FOLDER_IN_USE
+            assert detail["occupied_by"] == [s1]
+
+            # 未被占用的附加文件夹可解绑；磁盘文件保留；其他会话快照不动
+            freed = c.delete(f"/v1/spaces/{space_id}/folders/{extra['id']}")
+            assert freed.status_code == 200, freed.text
+            assert folder_extra.is_dir()  # 磁盘文件保留（US-CLI-15）
+            assert stack.manager.resolve_execution_root(s1) == folder_main.resolve()
+    finally:
+        probe._stop_server(stack.server)
+
+
+def test_a03_5_bv1_org_space_local_folder_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a03-5（BV-1 补验）：组织空间绑定本机文件夹并执行会话。
+
+    enterprise.md §3.1 交互行内核半边：组织空间（云端元数据缓存行）绑定本机
+    文件夹 → 官方会话关联该空间 → 真实 chat 执行（仿真上游）→ 会话执行根=
+    本机主文件夹、计费主体输入=（organization, org_id）（复用阶段 4
+    resolveSubject 断言口径：主体由空间归属决定，不由本地自报）。
+    """
+    from agentscope.app import create_app
+    from agentscope.app.message_bus import InMemoryMessageBus
+    from agentscope.app.storage import AsyncSQLAlchemyStorage
+    from agentscope.app.workspace_manager import LocalWorkspaceManager
+
+    from uwork_kernel.db import init_databases
+    from uwork_kernel.device import build_device_router
+    from uwork_kernel.identity import ticket_middleware_entry
+
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
+    account_dir = tmp_path / "data-root" / "accounts" / ACCOUNT
+    init_databases(account_dir)
+    org_id = "org-bv1-0001"
+    org_space_id = "orgspace00001"
+    with sqlite3.connect(account_dir / "platform.db") as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(
+            "INSERT INTO business_space"
+            " (id, owner_type, owner_id, name, kind, default_session_id, status,"
+            "  folder_limit, cloud_version, synced_at, created_at, updated_at)"
+            " VALUES (?, 'organization', ?, '组织共享空间', 'normal', NULL, 'active',"
+            "  16, 3, '2026-11-23T00:00:00+00:00', '2026-11-23T00:00:00+00:00',"
+            "  '2026-11-23T00:00:00+00:00')",
+            (org_space_id, org_id),
+        )
+        conn.commit()
+
+    probe._UPSTREAM_CALLS.clear()
+    upstream = probe._start_server(probe._build_fake_upstream())
+    upstream_base = f"http://127.0.0.1:{probe._get_port(upstream)}"
+    app = create_app(
+        storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{account_dir / 'engine.db'}"),
+        message_bus=InMemoryMessageBus(),
+        workspace_manager=LocalWorkspaceManager(basedir=str(account_dir)),
+        extra_middlewares=[ticket_middleware_entry(SECRET, expected_account=ACCOUNT)],
+        extra_credentials=[probe.ProbedCredential],
+    )
+    app.include_router(build_device_router())  # 设备登记通道（build_app 同面）
+    app.include_router(build_spaces_router(SpaceWorkspaceManager(account_dir)))
+    server = probe._start_server(app)
+    base = f"http://127.0.0.1:{probe._get_port(server)}"
+    ticket = {"x-uwork-kernel-ticket": sign_ticket(SECRET, ACCOUNT)}
+    local_folder = tmp_path / "org-local" / "政务材料"
+    local_folder.mkdir(parents=True)
+    try:
+        with httpx.Client(base_url=base, headers=ticket, trust_env=False, timeout=60) as c:
+            dev = c.post(
+                "/v1/device/identity",
+                json={
+                    "account_id": ACCOUNT,
+                    "device_id": DEVICE_ID,
+                    "public_key_fingerprint": "ab" * 32,
+                },
+            )
+            assert dev.status_code == 200, dev.text
+
+            # 组织空间绑定本机文件夹（§8.8：绑定在账号设备维度，本机路径）
+            bound_folder = c.post(
+                f"/v1/spaces/{org_space_id}/folders",
+                json={"real_path": str(local_folder)},
+            )
+            assert bound_folder.status_code == 200, bound_folder.text
+            assert bound_folder.json()["is_primary"] is True
+
+            # 官方会话关联组织空间 → 执行根=本机主文件夹；会话带仿真模型配置
+            agent = c.post("/agent/", json={"name": "agent-bv1"})
+            agent_id = agent.json()["agent_id"]
+            probe._READ_TARGET = str(local_folder / "材料.txt")
+            Path(probe._READ_TARGET).write_text("组织空间本机执行根材料", encoding="utf-8")
+            cred = c.post(
+                "/credential/",
+                json={
+                    "data": {
+                        "type": "uwork_probe_credential",
+                        "api_key": "sk-bv1",
+                        "base_url": f"{upstream_base}/v1",
+                    }
+                },
+            )
+            assert cred.status_code == 201, cred.text
+            session = c.post(
+                "/sessions/",
+                json={
+                    "agent_id": agent_id,
+                    "name": "BV-1 会话",
+                    "chat_model_config": {
+                        "type": "uwork_probe_credential",
+                        "credential_id": cred.json()["credential_id"],
+                        "model": "probe-small",
+                        "parameters": {},
+                    },
+                },
+            )
+            assert session.status_code == 201, session.text
+            session_id = session.json()["session_id"]
+            binding = c.post(
+                f"/v1/sessions/{session_id}/bind", json={"space_id": org_space_id}
+            )
+            assert binding.status_code == 200, binding.text
+            assert Path(binding.json()["execution_root"]) == local_folder.resolve()
+
+            # 真实 chat 执行（仿真上游：模型→Read 工具→模型）
+            chat = c.post(
+                "/chat/",
+                json={
+                    "agent_id": agent_id,
+                    "session_id": session_id,
+                    "input": probe._user_text("请读取我的政务材料文件并总结。"),
+                },
+            )
+            assert chat.status_code == 200, chat.text
+            calls = probe._wait_calls(
+                lambda cs: len([x for x in cs if x["kind"] == "first"]) >= 1
+                and len([x for x in cs if x["kind"] == "final"]) >= 1,
+                40,
+                "BV-1 会话执行（模型→工具→模型）",
+            )
+            assert [x["kind"] for x in calls].index("first") < [
+                x["kind"] for x in calls
+            ].index("final")
+
+            # 计费主体输入断言（阶段 4 resolveSubject 口径：主体=空间归属）
+            with sqlite3.connect(account_dir / "platform.db") as conn:
+                owner = conn.execute(
+                    "SELECT owner_type, owner_id FROM business_space WHERE id=?",
+                    (org_space_id,),
+                ).fetchone()
+                still = conn.execute(
+                    "SELECT execution_root FROM business_space_session WHERE session_id=?",
+                    (session_id,),
+                ).fetchone()
+            assert owner == ("organization", org_id)  # 消耗记组织主体（输入口径）
+            assert Path(str(still[0])) == local_folder.resolve()  # 执行根未漂移
+    finally:
+        probe._stop_server(server)
+        probe._stop_server(upstream)

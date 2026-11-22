@@ -1374,6 +1374,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 - 固定目录（技能/连接器/插件）**任何凭证不落盘**：连接器清单只存 `key_ref`（OS 钥匙串条目引用）；运行时由适配器从钥匙串取。
 - 官方 `CredentialRecord` 若实证明文落本地库 → 禁用官方明文存储、转钥匙串（§1.4 红线，实现前验证项）。
 
+错误码登记（本节，2026-11-23 阶段 5 T-b07）：`CONNECTOR_CREDENTIAL_IN_MANIFEST`（连接器清单含凭证明文——§3.10 红线在扫描面强制：适配器扫描/装载即拒）；装载不可达沿用 §3.15 `CONNECTOR_ENDPOINT_UNREACHABLE`、缺授权沿用 §4.6 `CONNECTOR_AUTHORIZATION_MISSING`。适配器类型面（2.0.12 实证）：`StdioMCPConfig(type='stdio_mcp', command, args, env, cwd)`／`HttpMCPConfig(type='http_mcp', url, headers, timeout)`／`MCPClient(name, is_stateful, mcp_config=…)`（stdio 强制 stateful）／`LocalWorkspace.add_mcp(client, *, agent_id, session_id)`（异步持久化）——P-10f 核证回写。
+
 ## 3.11 多账号可见性（设备级/账号级裁定）
 
 | 对象 | 规则 |

@@ -122,6 +122,7 @@ export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: A
     children: [
       {label: '审计与报表', path: '/audit', icon: <AuditOutlined />},
       {label: '对账看板', path: '/reconcile', icon: <ReconciliationOutlined />},
+      {label: '模型不生效率', path: '/ineffectiveness', icon: <ApiOutlined />},
     ],
   },
   {

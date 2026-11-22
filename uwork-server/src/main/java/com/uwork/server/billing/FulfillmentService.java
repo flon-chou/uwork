@@ -138,13 +138,23 @@ public class FulfillmentService {
                 ? null
                 : String.valueOf(order.get("subscription_id"));
         if (subscriptions.isEmpty()) {
-            if (orderSubscriptionId != null || expectedRevision != null) {
-                return "subscription_missing"; // 预期试用占位但行已不在（迟到翻转等）
+            if (orderSubscriptionId == null && expectedRevision == null) {
+                createAccountSubscription(ownerId, version, now);
+                grantLots("account", ownerId, order, version);
+                auditOrderFulfillment(order, "first");
+                return null;
             }
-            createAccountSubscription(ownerId, version, now);
-            grantLots("account", ownerId, order, version);
-            auditOrderFulfillment(order, "first");
-            return null;
+            // 预期试用占位但已无在期行：锚定行仍在（迟到翻转/已转化）→陈旧版本；
+            // 行彻底消失→subscription_missing（冲突原因进 payment_conflict 留痕，§5.12）
+            List<Integer> anchored = orderSubscriptionId == null
+                    ? List.of()
+                    : jdbc.queryForList(
+                            "SELECT revision FROM business_subscription WHERE id = ?",
+                            Integer.class,
+                            orderSubscriptionId);
+            return anchored.isEmpty()
+                    ? "subscription_missing"
+                    : "revision_mismatch:" + anchored.get(0);
         }
         Map<String, Object> current = subscriptions.get(0);
         int currentRevision = ((Number) current.get("revision")).intValue();

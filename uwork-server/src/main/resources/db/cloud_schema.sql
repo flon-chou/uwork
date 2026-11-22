@@ -656,6 +656,22 @@ CREATE TABLE business_expert_version (
   UNIQUE KEY uq_expert_version (expert_id, definition_version)
 ) ENGINE=InnoDB;
 
+-- ===== 诊断（US-PLT-17 聚合；2026-11-23 阶段 5 Q-5 裁定登记——D-1 闭环）=====
+CREATE TABLE business_diagnostic_event (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  account_id VARCHAR(12) NOT NULL,
+  source_device VARCHAR(12) NOT NULL,
+  event_type VARCHAR(32) NOT NULL,          -- param_ineffective / empty_output / thinking_risk（§9.5 防线枚举）
+  model_id VARCHAR(64) NOT NULL,
+  channel_id VARCHAR(32) NOT NULL,
+  finish_reason VARCHAR(32) NOT NULL,       -- 完成原因分型（timeout/interrupted/complete），不断言错因
+  detail_json JSON NOT NULL,                -- 元数据级白名单字段（如空正文两码区分、标记来源），无正文（REQ-QUALITY-04）
+  occurred_at TIMESTAMP(6) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  KEY idx_diag_model_time (model_id, occurred_at),
+  KEY idx_diag_event_type (event_type, occurred_at)
+) ENGINE=InnoDB;
+
 -- ===== 体验套餐种子（DECISION-29 初始值：1000 积分/30 天/全部公开模型——数值承载于版本行，代码不写死） =====
 -- 初始状态 draft：启用发放须运营经管理面发布（配置驱动；发布后注册自动发放，US-PLT-10/P-9）
 INSERT INTO business_plan (id, code, audience, status) VALUES ('pln0000trial', 'trial-default', 'trial', 'draft');

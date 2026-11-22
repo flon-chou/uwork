@@ -10,6 +10,7 @@ import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import cn.hutool.json.JSONUtil;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -128,7 +129,15 @@ public class PolicyService {
                     if (!entry.isTextual()) {
                         throw invalid(field + " 数组元素须为字符串");
                     }
-                    values.add(entry.asString());
+                    String element = entry.asString();
+                    // 载荷字符集校验（P-10 同源口径；整改 F-11）：引号/控制字符不入库
+                    for (int i = 0; i < element.length(); i++) {
+                        char c = element.charAt(i);
+                        if (c == '"' || Character.isISOControl(c) || c == 0x7F) {
+                            throw invalid(field + " 元素含非法字符（引号/控制字符）");
+                        }
+                    }
+                    values.add(element);
                 }
                 after.put(field, values);
             }
@@ -174,19 +183,13 @@ public class PolicyService {
         }
     }
 
+    /** 列表序列化统一 Hutool JSONUtil（转义控制字符/引号——整改 F-11：不再手拼 JSON）。 */
     private String jsonOrNull(Object value) {
         if (value == null) {
             return null;
         }
-        if (value instanceof List<?> list) {
-            StringBuilder sb = new StringBuilder("[");
-            for (int i = 0; i < list.size(); i++) {
-                if (i > 0) {
-                    sb.append(',');
-                }
-                sb.append('"').append(list.get(i)).append('"');
-            }
-            return sb.append(']').toString();
+        if (value instanceof List<?>) {
+            return JSONUtil.toJsonStr(value);
         }
         return String.valueOf(value);
     }

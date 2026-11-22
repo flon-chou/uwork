@@ -1,8 +1,7 @@
 package com.uwork.server.admin;
 
 import com.uwork.server.api.ApiException;
-import com.uwork.server.mail.MailMessage;
-import com.uwork.server.mail.MailConfigService;
+import com.uwork.server.api.ApiError;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,17 +22,14 @@ public class OrgMigrationService {
     private static final int MAX_RESEND = 3;
 
     private final JdbcTemplate jdbc;
-    private final MailConfigService mail;
     private final AdminAuditWriter audit;
     private final com.uwork.server.organization.InvitationService invitations;
 
     public OrgMigrationService(
             JdbcTemplate jdbc,
-            MailConfigService mail,
             AdminAuditWriter audit,
             com.uwork.server.organization.InvitationService invitations) {
         this.jdbc = jdbc;
-        this.mail = mail;
         this.audit = audit;
         this.invitations = invitations;
     }
@@ -107,10 +103,16 @@ public class OrgMigrationService {
                 rejected.add(rejection);
                 continue;
             }
-            mail.send(new MailMessage(
-                    String.valueOf(invitation.get("invited_email")),
-                    "UWork 组织迁入邀请（重发）",
-                    "您被邀请加入组织，请查收邀请邮件完成注册/接受。"));
+            try {
+                // 迁入重发同源（§7.4.6 整改登记）：轮换 token、重置 72h、邮件含 /invite/{token}
+                invitations.resendAsOperator(invitationId);
+            } catch (ApiException e) {
+                Map<String, Object> failure = new LinkedHashMap<>();
+                failure.put("invitation_id", invitationId);
+                failure.put("reason", "重发失败：" + e.getMessage());
+                rejected.add(failure);
+                continue;
+            }
             audit.write(
                     "admin.org-migration.resent",
                     "organization_invitation",
@@ -151,7 +153,7 @@ public class OrgMigrationService {
         Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_organization WHERE id = ?", Integer.class, orgId);
         if (count == null || count == 0) {
-            throw new ApiException(null, HttpStatus.NOT_FOUND, "组织不存在：" + orgId);
+            throw new ApiException(ApiError.ORG_NOT_FOUND, HttpStatus.NOT_FOUND, "组织不存在：" + orgId);
         }
     }
 

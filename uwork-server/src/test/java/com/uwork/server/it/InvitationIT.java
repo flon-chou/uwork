@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -38,6 +39,7 @@ class InvitationIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.organization.InvitationExpiryJob expiryJob;
 
     private String ownerToken;
     private String memberToken;
@@ -138,11 +140,12 @@ class InvitationIT extends ItBase {
                 .andExpect(jsonPath("$.code").value("ORG_ACCESS_DENIED"));
     }
 
-    // ===== 邀请-2：CSV 批量（合法＋非法＋席位中途不足；失败清单不静默丢弃）=====
+
+    // ===== 邀请-2：CSV 批量（合法＋非法行失败清单；席位满分支归 JSON 路径——F-07 起 pending 不占席，同批 CSV 不会中途撞席）=====
 
     @Test
-    void csv批量逐行生成逐个发信_失败清单列明_席位不足保留已成功部分() throws Exception {
-        // 席位 4：owner+member 已占 2 → CSV 剩余可成功 2 行，第 3 行席位不足
+    void csv批量逐行生成逐个发信_失败清单列明_席位满JSON路径拒ORG_SEAT_FULL() throws Exception {
+        // 席位 4、active 2（owner+member）：合法行全部可建（pending 不占席）；非法行走失败清单
         MockMultipartFile csv = new MockMultipartFile(
                 "file",
                 "members.csv",
@@ -155,17 +158,18 @@ class InvitationIT extends ItBase {
                 .andExpect(status().isOk())
                 .andReturn();
         String body = result.getResponse().getContentAsString();
-        assertThat(body).contains("alice@example.com").contains("bob@example.com");
-        // 失败清单：非法行＋席位不足行＋同文件重复行（幂等复用另计），不静默丢弃
-        assertThat(body).contains("bad-email").contains("ORG_SEAT_FULL").contains("carol@example.com");
-        // 已成功部分保留（alice/bob pending），不整批回滚
+        assertThat(body).contains("alice@example.com").contains("bob@example.com")
+                .contains("carol@example.com");
+        // 失败清单：仅非法行，不静默丢弃
+        assertThat(body).contains("bad-email");
+        // 已成功部分保留（alice/bob/carol pending），不整批回滚；重复行幂等复用不新建
         assertThat(jdbc.queryForObject(
                         "SELECT COUNT(*) FROM business_organization_invitation WHERE status ="
                                 + " 'pending' AND invited_email IN ('alice@example.com',"
-                                + " 'bob@example.com')",
+                                + " 'bob@example.com', 'carol@example.com')",
                         Integer.class))
-                .isEqualTo(2);
-        // 逐个发信（alice/bob 各一封邀请邮件）
+                .isEqualTo(3);
+        // 逐个发信（alice/bob/carol 各一封）
         assertThat(mailCount("alice@example.com", "邀请")).isGreaterThanOrEqualTo(1);
         assertThat(mailCount("bob@example.com", "邀请")).isGreaterThanOrEqualTo(1);
         // 全程审计
@@ -174,6 +178,15 @@ class InvitationIT extends ItBase {
                                 + " 'invitation.csv_import' AND outcome = 'success'",
                         Integer.class))
                 .isEqualTo(1);
+        // 席位满分支（F-07：仅按 active 计）——补 2 名 active 成员至 4/4，JSON 新建拒
+        seedActiveMember("p4-i-full1@example.com");
+        seedActiveMember("p4-i-full2@example.com");
+        mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"p4-i-beyond@example.com\",\"role\":\"member\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ORG_SEAT_FULL"));
     }
 
     // ===== 邀请-5：席位满时创建/接受（pending 保留，扩容后可接受）=====
@@ -299,6 +312,122 @@ class InvitationIT extends ItBase {
     }
 
     // ===== 装配助手 =====
+
+    // ===== 邀请-7：席位创建校验仅按 active 计（pending 不占席，整改 F-07；§7.11 口径）=====
+
+    @Test
+    void 席位创建仅计active成员_pending不占席_满5active仍拒ORG_SEAT_FULL() throws Exception {
+        // 席位 4→5：active 2（owner+member）＋2 名新 active＝4；另发 1 封 pending 邀请
+        jdbc.update(
+                "UPDATE business_plan_version SET seat_count = 5 WHERE id = (SELECT plan_version_id"
+                        + " FROM business_subscription WHERE owner_type = 'organization' AND owner_id"
+                        + " = ? AND status IN ('active','past_due'))",
+                ORG_ID);
+        seedActiveMember("p4-i-full1@example.com");
+        seedActiveMember("p4-i-full2@example.com");
+        ItAccounts.registerUser(mvc, mailBox, jdbc, "p4-i-waitlist@example.com");
+        mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"p4-i-waitlist@example.com\",\"role\":\"member\"}"))
+                .andExpect(status().isOk()); // pending 邀请一封（整改后不占席）
+        // F-07 红验：active 4 ＋ pending 1 → 按 active+1 判应成功（现状 active+pending+1 → 409——红）
+        mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"p4-i-newcomer@example.com\",\"role\":\"member\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("pending"));
+        // 护栏：active 5（补第 3 名 active 成员）→ 新建邀请仍拒 ORG_SEAT_FULL
+        seedActiveMember("p4-i-full3@example.com");
+        mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"p4-i-beyond@example.com\",\"role\":\"member\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ORG_SEAT_FULL"));
+    }
+    // ===== 邀请-8：有效 pending 口径（过期未扫描的 pending 不入席位三数；整改 F-08）=====
+
+    @Test
+    void 有效pending口径_过期未扫pending不入席位三数() throws Exception {
+        // 一封有效 pending（72h 内）＋一封已过期但未被每日任务扫描的 pending
+        seedPendingInvitation("fresh@example.com");
+        seedPendingInvitation("stale2@example.com");
+        jdbc.update(
+                "UPDATE business_organization_invitation SET expires_at = NOW(6) - INTERVAL 1 HOUR"
+                        + " WHERE invited_email = 'stale2@example.com'");
+        // F-08 红验：席位三数第三项按有效 pending 计（expires_at>now）→ 1（现状 2——红）
+        mvc.perform(get("/api/v1/organizations/" + ORG_ID)
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.seats.pending_invitations").value(1));
+    }
+
+    // ===== 邀请-9：到期每日任务直调（整改 F-08 补实现；§7.4.4 口径；P-6 IT 直调先例）=====
+
+    @Test
+    void 到期任务直调_过期pending批量转expired_有效pending不受影响() throws Exception {
+        seedPendingInvitation("job-a@example.com");
+        seedPendingInvitation("job-b@example.com");
+        jdbc.update(
+                "UPDATE business_organization_invitation SET expires_at = NOW(6) - INTERVAL 1 HOUR"
+                        + " WHERE invited_email IN ('job-a@example.com', 'job-b@example.com')");
+        assertThat(expiryJob.expireDue(java.time.Instant.now())).isEqualTo(2);
+        assertThat(invitationRow("job-a@example.com").get("status")).isEqualTo("expired");
+        assertThat(invitationRow("job-b@example.com").get("status")).isEqualTo("expired");
+        // 有效 pending 不被误扫（expires_at>now）
+        seedPendingInvitation("job-fresh@example.com");
+        assertThat(expiryJob.expireDue(java.time.Instant.now())).isZero();
+        assertThat(invitationRow("job-fresh@example.com").get("status")).isEqualTo("pending");
+    }
+
+    // ===== 整改 F-12/F-14 红验：发信失败行级隔离与插入回滚（CSV 不中断整批；单邀不留 pending）=====
+
+    @Test
+    void 发信失败行级隔离_单邀回滚插入_CSV失败清单不中断整批() throws Exception {
+        String mailerToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "p4-i-mailer@example.com");
+        try {
+            // 注入不可达 SMTP 配置（MailConfigIT 先例）：通道显式失败，不冒充成功
+            mvc.perform(put("/api/v1/admin/email-config")
+                            .header("Authorization", "Bearer " + mailerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"provider_type\":\"smtp\",\"connection\":{\"host\":\"127.0.0.1\",\"port\":2525,"
+                                    + "\"starttls\":false},\"from_domain\":\"mail.invalid\",\"from_display\":\"UWork\"}"))
+                    .andExpect(status().isOk());
+            // ①JSON 单邀：发信失败 → 502 EMAIL_SEND_FAILED，且插入回滚（无 pending 残留）
+            mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"mailer-fail@example.com\",\"role\":\"member\"}"))
+                    .andExpect(status().isBadGateway())
+                    .andExpect(jsonPath("$.code").value("EMAIL_SEND_FAILED"));
+            assertThat(jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM business_organization_invitation WHERE status = 'pending'"
+                                    + " AND invited_email = 'mailer-fail@example.com'",
+                            Integer.class))
+                    .isZero(); // 整改前：插入已落库不回滚——红
+            // ②CSV 三行：第二/三行发信失败 → 第一行同样失败（通道全不可达），三行均入失败清单；
+            //   关键断言＝响应 200 不整批中断＋零 pending 残留（整改前：首行异常中断整批——红）
+            MockMultipartFile csv = new MockMultipartFile(
+                    "file",
+                    "mailfail.csv",
+                    "text/csv",
+                    ("mail,role\nrow-a@example.com,member\nrow-b@example.com,member\n"
+                            + "row-c@example.com,member\n").getBytes());
+            mvc.perform(multipart("/api/v1/organizations/" + ORG_ID + "/invitations")
+                            .file(csv)
+                            .header("Authorization", "Bearer " + ownerToken))
+                    .andExpect(status().isOk()); // 整改前：502 整批中断——红
+            String body = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM business_organization_invitation WHERE status = 'pending'",
+                    Integer.class).toString();
+            assertThat(body).isEqualTo("0"); // 失败行全部回滚，无半途残留
+        } finally {
+            jdbc.update("DELETE FROM system_email_config");
+        }
+    }
+
 
     private Map<String, Object> invitationRow(String email) {
         List<Map<String, Object>> rows = jdbc.queryForList(

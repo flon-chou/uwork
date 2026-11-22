@@ -214,6 +214,47 @@ class OrgMigrationFlowIT extends ItBase {
     }
 
     // ===== 装配助手 =====
+    // ===== 整改 F-09 红验：迁入重发与组织侧重发同源（轮换 token＋重置 72h＋邮件含 /invite/{token}）=====
+
+    @Test
+    void 迁入重发同源_轮换token_重置72h_邮件含invite链接() throws Exception {
+        String invitationId = jdbc.queryForObject(
+                "SELECT id FROM business_organization_invitation WHERE invited_email ="
+                        + " 'legacy-a@example.com'",
+                String.class);
+        String tokenHashBefore = jdbc.queryForObject(
+                "SELECT token_hash FROM business_organization_invitation WHERE id = ?",
+                String.class,
+                invitationId);
+        // 人为置过期（重发须重置 72h）
+        jdbc.update(
+                "UPDATE business_organization_invitation SET expires_at = NOW(6) - INTERVAL 1 HOUR"
+                        + " WHERE id = ?",
+                invitationId);
+        mailBox.clear();
+        mvc.perform(post("/api/v1/admin/org-migrations/" + ORG_ID + "/resend-pending")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyOf(invitationId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resent[0].resend_count").value(1));
+        String tokenHashAfter = jdbc.queryForObject(
+                "SELECT token_hash FROM business_organization_invitation WHERE id = ?",
+                String.class,
+                invitationId);
+        java.sql.Timestamp expiresAt = jdbc.queryForObject(
+                "SELECT expires_at FROM business_organization_invitation WHERE id = ?",
+                java.sql.Timestamp.class,
+                invitationId);
+        // 红验三连：①token 已轮换 ②过期已重置（72h±2）③邮件正文含 /invite/{token} 且哈希吻合
+        org.assertj.core.api.Assertions.assertThat(tokenHashAfter).isNotEqualTo(tokenHashBefore);
+        long hours = (expiresAt.getTime() - System.currentTimeMillis()) / 3_600_000L;
+        org.assertj.core.api.Assertions.assertThat(hours).isBetween(70L, 73L);
+        String token = extractToken("legacy-a@example.com");
+        org.assertj.core.api.Assertions.assertThat(cn.hutool.crypto.digest.DigestUtil.sha256Hex(token))
+                .isEqualTo(tokenHashAfter);
+    }
+
 
     private String bodyOf(String invitationId) {
         return "{\"invitation_ids\":[\"" + invitationId + "\"]}";

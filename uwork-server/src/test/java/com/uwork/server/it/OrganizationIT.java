@@ -243,6 +243,40 @@ class OrganizationIT extends ItBase {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ORG_ACCESS_DENIED"));
     }
+    // ===== 整改 F-10 红验：订阅读取空态语义（§5.3 整改登记）=====
+
+    @Test
+    void 订阅空态语义_存续态canceled订阅返回200_从未订阅404ORG_SUBSCRIPTION_NOT_FOUND() throws Exception {
+        // ①存续态：active 订阅翻转为 canceled → GET subscription 返回最新行（canceled 卡）
+        jdbc.update(
+                "UPDATE business_subscription SET status = 'canceled', auto_renew = 0"
+                        + " WHERE owner_type = 'organization' AND owner_id = ?",
+                ORG_ID);
+        mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/subscription")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("canceled"))
+                .andExpect(jsonPath("$.period_end").isNotEmpty());
+        // ②从未订阅组织：运营建组织（无任何订阅行）→ 404 ORG_SUBSCRIPTION_NOT_FOUND
+        String outsiderId = jdbc.queryForObject(
+                "SELECT id FROM business_account WHERE primary_email = ?",
+                String.class,
+                "p4-outsider@example.com");
+        mvc.perform(post("/api/v1/admin/organizations")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"\u65e0\u8ba2\u9605\u7ec4\u7ec7\",\"owner_account_id\":\"" + outsiderId + "\"}"))
+                .andExpect(status().isOk());
+        String emptyOrgId = jdbc.queryForObject(
+                "SELECT id FROM business_organization WHERE owner_account_id = ?",
+                String.class,
+                outsiderId);
+        mvc.perform(get("/api/v1/organizations/" + emptyOrgId + "/subscription")
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ORG_SUBSCRIPTION_NOT_FOUND"));
+    }
+
 
     // ===== 装配助手（形制沿 RoundIT）=====
 

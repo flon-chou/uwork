@@ -84,6 +84,33 @@ class PolicyIT extends ItBase {
                 ORG_ID);
         registerDeviceWith(memberToken);
     }
+    // ===== 整改 F-11 红验：载荷含引号/控制字符 → 400 校验拒绝（不再手拼 JSON 冒充 500）=====
+
+    @Test
+    void 策略载荷引号与控制字符400校验拒绝() throws Exception {
+        // 红验①：模型 id 含双引号 → ORG_POLICY_INVALID（现状手拼 JSON 破坏 → 500——红）
+        mvc.perform(put("/api/v1/organizations/" + ORG_ID + "/policy")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"allowed_model_ids\":[\"model\\\"a\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ORG_POLICY_INVALID"));
+        // 红验②：模型 id 含控制字符 → ORG_POLICY_INVALID（现状 500——红）
+        mvc.perform(put("/api/v1/organizations/" + ORG_ID + "/policy")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"allowed_model_ids\":[\"mod\\u0001el\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ORG_POLICY_INVALID"));
+        // 护栏：合法含连字符模型 id 保存不受影响
+        mvc.perform(put("/api/v1/organizations/" + ORG_ID + "/policy")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"allowed_model_ids\":[\"model-a-v2\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.allowed_model_ids[0]").value("model-a-v2"));
+    }
+
 
     // ===== 策略-1：白名单配置保存＋审计前后值＋下一轮生效 =====
 

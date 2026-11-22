@@ -1,5 +1,6 @@
 package com.uwork.server.organization;
 
+import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
 import com.uwork.server.auth.dto.SessionPrincipal;
@@ -16,9 +17,11 @@ import org.springframework.stereotype.Service;
 public class OrgAccess {
 
     private final JdbcTemplate jdbc;
+    private final ClockHolder clock;
 
-    public OrgAccess(JdbcTemplate jdbc) {
+    public OrgAccess(JdbcTemplate jdbc, ClockHolder clock) {
         this.jdbc = jdbc;
+        this.clock = clock;
     }
 
     /** 通过校验的成员身份（role ∈ owner/admin/member；status='active'）。 */
@@ -87,12 +90,12 @@ public class OrgAccess {
         return count == null ? 0 : count;
     }
 
-    /** 席位三数之三：pending 邀请数（§7.11）。 */
+    /** 席位三数之三：有效 pending 邀请数（§7.11；口径＝status='pending' AND expires_at>now——整改 F-08）。 */
     public int pendingInvitationCount(String organizationId) {
         Integer count =
                 jdbc.queryForObject(
                         "SELECT COUNT(*) FROM business_organization_invitation WHERE organization_id = ?"
-                                + " AND status = 'pending'",
+                                + " AND status = 'pending' AND expires_at > NOW(6)",
                         Integer.class,
                         organizationId);
         return count == null ? 0 : count;

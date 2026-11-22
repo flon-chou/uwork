@@ -171,7 +171,21 @@ class DualProductLineIT extends ItBase {
             "POST /api/v1/admin/billing/subjects/{owner_type}/{owner_id}/reactivate",
             "POST /api/v1/admin/billing/adjustments",
             "GET /api/v1/admin/reconcile/monthly",   // §5.5.3 Q-1/Q-5 登记，T11 落码
-            "POST /api/v1/admin/orders/{id}/conflict-resolution"); // Q-1b，T11 落码
+            "POST /api/v1/admin/orders/{id}/conflict-resolution", // Q-1b，T11 落码
+            // 账号级偏好（§9.10/§3.11.1，2026-11-23 阶段 5 T-c01 落码）
+            "GET /api/v1/me/model-preferences",
+            "PUT /api/v1/me/model-preferences",
+            "GET /api/v1/me/capability-preferences",
+            "PUT /api/v1/me/capability-preferences",
+            // 个人计费面（§5.9/§5.3 Q-1 登记，2026-11-23 阶段 5 T-d01/T-d02 落码）
+            "GET /api/v1/me/balance",
+            "GET /api/v1/me/ledger",
+            "GET /api/v1/me/subscription",
+            "PATCH /api/v1/me/subscription/auto-renew",
+            "POST /api/v1/me/subscription/cancel",
+            // 诊断上送与聚合（§9.5 Q-5 裁定登记，2026-11-23 阶段 5 T-c06 落码）
+            "POST /api/v1/diagnostics/events",
+            "GET /api/v1/admin/model-ineffectiveness");
 
     @Autowired ApplicationContext context;
     @Autowired Environment environment;

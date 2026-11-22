@@ -1,0 +1,134 @@
+// 知识库页组件判据（T-c07；US-CLI-75；§8.12）：
+// 库卡片四要素/建库锁定明示＋云嵌入唯一档/导入云嵌入告知三分列（外发片段/
+// 目标服务/费用）＋未确认不导入/文档状态机失败显式原因/删除二次确认/
+// 重建索引派生态。桩桥按 api.ts kb 可选域构造。
+
+import {fireEvent, render, screen, waitFor} from "@testing-library/react";
+import {afterEach, describe, expect, it, vi} from "vitest";
+import Knowledge from "../Knowledge";
+import type {KbCard, KbDisclosure, KbDocsResult, KbImportResult, KbListResult} from "../../api";
+
+const card = (overrides: Partial<KbCard> = {}): KbCard => ({
+  kb_id: "kb0000000001",
+  name: "政务档案库",
+  embedding_model: "text-embedding-3-small",
+  dimensions: 1536,
+  collection: "kb_kb0000000001",
+  doc_count: 2,
+  index_status: "ready",
+  ...overrides,
+});
+
+function stubBridge(options: {
+  list?: KbListResult;
+  docs?: KbDocsResult;
+  disclosure?: KbDisclosure;
+  importRuns?: KbImportResult;
+  removed?: boolean;
+} = {}) {
+  const calls = {
+    create: vi.fn(async () => ({status: 200, body: {}})),
+    importDocs: vi.fn(async () => options.importRuns ?? {runs: []}),
+    remove: vi.fn(async () => ({status: options.removed === false ? 400 : 200, body: {}})),
+    rebuild: vi.fn(async () => ({runs: [{doc_id: "d1", filename: "a.md", status: "pending", error: null, chunks: 0}]})),
+    list: vi.fn(async () => options.list ?? {kbs: [card()]}),
+  };
+  const kb = {
+    ...calls,
+    docs: vi.fn(async () =>
+      options.docs ?? {
+        docs: [
+          {doc_id: "d1", filename: "档案A.md", status: "ready", error: null, chunks: 4},
+          {doc_id: "d2", filename: "扫描件B.pdf", status: "error", error: "ValueError: 无法解析", chunks: 0},
+        ],
+      },
+    ),
+    disclosure: vi.fn(
+      async () =>
+        options.disclosure ?? {
+          outbound: "文档分块文本片段与后续检索查询文本",
+          target_service: "云嵌入服务（模型 text-embedding-3-small，经模型网关）",
+          cost: "嵌入调用按 token 计费、独立计费项单列（经网关计量）",
+          file_count: 1,
+          requires_confirmation: true,
+        },
+    ),
+  };
+  vi.stubGlobal("uwork", {kb});
+  return {calls, kbApi: kb};
+}
+
+describe("知识库页（T-c07）", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("库卡片展示名称/嵌入模型徽标/文档数/索引状态", async () => {
+    stubBridge();
+    render(<Knowledge />);
+    expect(await screen.findByText("政务档案库")).toBeInTheDocument();
+    expect(screen.getByText("text-embedding-3-small")).toBeInTheDocument();
+    expect(screen.getByText("2 个文档")).toBeInTheDocument();
+    expect(screen.getByText("就绪")).toBeInTheDocument();
+    expect(screen.getByText(/嵌入模型建库后不可改/)).toBeInTheDocument();
+  });
+
+  it("建库表单明示嵌入模型锁定与云嵌入唯一档", async () => {
+    const {calls} = stubBridge({list: {kbs: []}});
+    render(<Knowledge />);
+    fireEvent.click(screen.getByRole("button", {name: "新建知识库"}));
+    expect(await screen.findByText("嵌入模型（云嵌入，经模型网关）")).toBeInTheDocument();
+    expect(screen.getByText(/维度建库即定，切换模型须新建库并全量重嵌入/)).toBeInTheDocument();
+    // 云嵌入唯一档：选择器锁定（无本地 Ollama 档，Q-7）
+    const combo = document.querySelector(".ant-select-disabled");
+    expect(combo).not.toBeNull();
+    expect(calls.create).not.toHaveBeenCalled();
+  });
+
+  it("查看文档：状态机状态与失败显式原因", async () => {
+    stubBridge();
+    render(<Knowledge />);
+    await screen.findByText("政务档案库");
+    fireEvent.click(screen.getByRole("button", {name: "查看文档"}));
+    expect(await screen.findByText("档案A.md")).toBeInTheDocument();
+    expect(screen.getByText("扫描件B.pdf")).toBeInTheDocument();
+    expect(screen.getByText(/失败原因：ValueError: 无法解析/)).toBeInTheDocument();
+    expect(screen.getByText("4 块")).toBeInTheDocument();
+  });
+
+  it("导入走云嵌入告知三分列；确认后才调用导入", async () => {
+    const {kbApi} = stubBridge();
+    render(<Knowledge />);
+    await screen.findByText("政务档案库");
+    fireEvent.click(screen.getByRole("button", {name: "查看文档"}));
+    await screen.findByText("档案A.md");
+    fireEvent.click(screen.getByTestId("import-trigger"));
+    expect(await screen.findByText(/外发内容：文档分块文本片段与后续检索查询文本/)).toBeInTheDocument();
+    expect(screen.getByText(/目标服务：云嵌入服务/)).toBeInTheDocument();
+    expect(screen.getByText(/费用口径：嵌入调用按 token 计费/)).toBeInTheDocument();
+    expect(screen.getByText(/本地解析阶段零外发/)).toBeInTheDocument();
+    expect(kbApi.importDocs).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", {name: "已知悉，开始导入"}));
+    await waitFor(() => expect(kbApi.importDocs).toHaveBeenCalledWith(expect.any(String), expect.any(Array), true));
+  });
+
+  it("删除走二次确认并级联清理", async () => {
+    const {kbApi} = stubBridge();
+    render(<Knowledge />);
+    await screen.findByText("政务档案库");
+    fireEvent.click(screen.getByRole("button", {name: "删 除"}));
+    expect(await screen.findByText(/将级联清理向量、文档记录与源文件/)).toBeInTheDocument();
+    expect(kbApi.remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", {name: "确认删除"}));
+    await waitFor(() => expect(kbApi.remove).toHaveBeenCalledWith("kb0000000001", true));
+  });
+
+  it("重建索引派生态（停句柄后一键重建）", async () => {
+    const {kbApi} = stubBridge();
+    render(<Knowledge />);
+    await screen.findByText("政务档案库");
+    fireEvent.click(screen.getByRole("button", {name: "重建索引"}));
+    await waitFor(() => expect(kbApi.rebuild).toHaveBeenCalledWith("kb0000000001", true));
+    expect(await screen.findByText("重建已派生（1 个文档重走管线）")).toBeInTheDocument();
+  });
+});

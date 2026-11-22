@@ -32,6 +32,8 @@ from uwork_kernel.capability_registry import build_models_router, overlay_meta_o
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router, read_device_record
 from uwork_kernel.identity import ticket_middleware_entry
+from uwork_kernel.kb_service import KbService, build_kb_router, default_embedding_factory
+from uwork_kernel.knowledge_base import KnowledgeBaseRegistry
 from uwork_kernel.model_guard import (
     DiagnosticsQueue,
     DiagnosticsUploader,
@@ -138,6 +140,19 @@ def build_app(
         # —— 泳道 a 产品路由挂接段（T-a01；§8.13 登记；跨泳道共享文件：只追加）——
         app.include_router(
             build_spaces_router(SpaceWorkspaceManager(account_dir))
+        )
+        # —— 泳道 c 产品路由挂接段（T-c07；§8.13 登记；只追加）——
+        # 嵌入工厂＝云嵌入经模型网关（Q-7）；网关凭证接线后替换为网关实例工厂
+        app.include_router(
+            build_kb_router(
+                KbService(
+                    account_dir,
+                    KnowledgeBaseRegistry(
+                        account_dir / "knowledge_bases" / "index",
+                        default_embedding_factory,
+                    ),
+                )
+            )
         )
     return app
 

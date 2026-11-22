@@ -60,6 +60,56 @@ interface UworkBridge {
       overrides: Record<string, unknown>;
     }) => Promise<AuthCallResult>;
   };
+  // 阶段 5 T-c07：本地知识库域（内核 /v1/kb 面，§8.13；可选域——接线同 settings）
+  kb?: {
+    list: () => Promise<KbListResult>;
+    create: (payload: {name: string; embedding_model: string; dimensions: number}) => Promise<AuthCallResult>;
+    docs: (kbId: string) => Promise<KbDocsResult>;
+    disclosure: (kbId: string, files: {filename: string}[]) => Promise<KbDisclosure>;
+    importDocs: (kbId: string, files: {filename: string; content: string}[], confirmed: boolean) => Promise<KbImportResult>;
+    remove: (kbId: string, confirm: boolean) => Promise<AuthCallResult>;
+    rebuild: (kbId: string, confirm: boolean) => Promise<KbImportResult>;
+  };
+}
+
+/** 知识库卡片视图（内核 GET /v1/kb）。 */
+export interface KbListResult {
+  kbs: KbCard[];
+}
+
+export interface KbCard {
+  kb_id: string;
+  name: string;
+  embedding_model: string;
+  dimensions: number;
+  collection: string;
+  doc_count: number;
+  index_status: "ready" | "indexing" | "error";
+}
+
+export interface KbDocsResult {
+  docs: KbDocRun[];
+}
+
+export interface KbDocRun {
+  doc_id: string;
+  filename: string;
+  status: "pending" | "parsing" | "chunking" | "indexing" | "ready" | "error";
+  error: string | null;
+  chunks: number;
+}
+
+/** 云嵌入告知（US-CLI-75：外发片段/目标服务/费用分别明示）。 */
+export interface KbDisclosure {
+  outbound: string;
+  target_service: string;
+  cost: string;
+  file_count: number;
+  requires_confirmation: boolean;
+}
+
+export interface KbImportResult {
+  runs: KbDocRun[];
 }
 
 /** 内核能力注册表合并视图（GET /v1/models；§9.2 合并规则）。 */

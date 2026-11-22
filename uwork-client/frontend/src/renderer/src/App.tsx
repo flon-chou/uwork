@@ -7,6 +7,7 @@ import { Register } from "./pages/Register";
 import InvitedRegister from "./pages/InvitedRegister";
 import Organization from "./pages/Organization";
 import Settings from "./pages/Settings";
+import Knowledge from "./pages/Knowledge";
 import { authStore, useAuthStore } from "./authStore";
 
 export function App() {
@@ -50,6 +51,7 @@ export function App() {
       <Route path="/home" element={loggedIn ? <Home /> : <Navigate to="/login" replace />} />
       <Route path="/organization" element={loggedIn ? <Organization /> : <Navigate to="/login" replace />} />
       <Route path="/settings" element={loggedIn ? <Settings /> : <Navigate to="/login" replace />} />
+      <Route path="/knowledge" element={loggedIn ? <Knowledge /> : <Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

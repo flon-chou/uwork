@@ -46,4 +46,28 @@ export function registerBillingIpc(): void {
       return authedJsonDirect(`/v1/orders/${encodeURIComponent(orderId)}`);
     },
   );
+
+  // 个人订阅卡（T-d02；GET /api/v1/me/subscription；空态 404 SUBSCRIPTION_NOT_FOUND 透传）
+  ipcMain.handle("billing:subscription", async (): Promise<IpcResult> => {
+    if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+    return authedJsonDirect("/v1/me/subscription");
+  });
+
+  // 自动续费开关（T-d02；PATCH /api/v1/me/subscription/auto-renew 即时落库）
+  ipcMain.handle(
+    "billing:setAutoRenew",
+    async (_e, enabled: boolean): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      return authedJsonDirect("/v1/me/subscription/auto-renew", {
+        method: "PATCH",
+        body: { enabled },
+      });
+    },
+  );
+
+  // 退订（T-d02；POST /api/v1/me/subscription/cancel＝权益保留至 period_end）
+  ipcMain.handle("billing:cancelSubscription", async (): Promise<IpcResult> => {
+    if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+    return authedJsonDirect("/v1/me/subscription/cancel", { method: "POST", body: {} });
+  });
 }

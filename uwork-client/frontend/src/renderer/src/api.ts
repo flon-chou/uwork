@@ -63,6 +63,10 @@ interface UworkBridge {
       seats?: number;
     }) => Promise<AuthCallResult>;
     getOrder: (orderId: string) => Promise<AuthCallResult>;
+    // T-d02：个人订阅（GET/PATCH/POST me/subscription；空态 404 透传）
+    subscription: () => Promise<AuthCallResult>;
+    setAutoRenew: (enabled: boolean) => Promise<AuthCallResult>;
+    cancelSubscription: () => Promise<AuthCallResult>;
   };
   // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一）
   settings: {

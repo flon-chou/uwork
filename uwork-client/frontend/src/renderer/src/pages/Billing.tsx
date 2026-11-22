@@ -17,6 +17,8 @@ import { PricingTable } from "../components/PricingTable";
 import { usePricing } from "../pricing";
 // T-d01：套餐卡与下单（公开接口；游客可浏览）
 import { PlansSection } from "../components/PlansSection";
+// T-d02：我的套餐卡（版本/周期/auto_renew/到期＋升级差价明细）
+import { MySubscriptionCard } from "../components/MySubscriptionCard";
 
 /** 批次来源文案（§5.3 source 枚举；未知来源原样展示不编造）。 */
 const LOT_SOURCE_LABELS: Record<string, string> = {
@@ -172,6 +174,8 @@ export function Billing() {
       >
         <PricingCalculator models={pricing.data?.models ?? []} />
       </Modal>
+      {/* T-d02：我的套餐卡（登录态；空态引导购买；升级差价明细；无降级入口） */}
+      {loggedIn && <MySubscriptionCard />}
       {/* T-d01：套餐卡与下单面（游客可浏览；支付二维码＋订单轮询在 PlansSection 内） */}
       <Card title="套餐" style={{ marginTop: 16 }}>
         <PlansSection />

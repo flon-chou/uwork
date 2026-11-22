@@ -65,6 +65,10 @@ const api = {
     createOrder: (body: { plan_version_id: string; channel?: string; seats?: number }) =>
       ipcRenderer.invoke("billing:createOrder", body),
     getOrder: (orderId: string) => ipcRenderer.invoke("billing:getOrder", orderId),
+    // T-d02：个人订阅卡（读/自动续费开关/退订）
+    subscription: () => ipcRenderer.invoke("billing:subscription"),
+    setAutoRenew: (enabled: boolean) => ipcRenderer.invoke("billing:setAutoRenew", enabled),
+    cancelSubscription: () => ipcRenderer.invoke("billing:cancelSubscription"),
   },
   // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一读写）
   settings: {

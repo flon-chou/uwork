@@ -52,6 +52,11 @@ const uworkStub: Window["uwork"] = {
     plans: () => Promise.resolve({ status: 200, body: [] as unknown as AuthCallResult["body"] }),
     createOrder: () => ok({}),
     getOrder: () => ok({}),
+    // T-d02：个人订阅（空态 404 透传；开关/退订桩）
+    subscription: () =>
+      Promise.resolve({ status: 404, body: { code: "SUBSCRIPTION_NOT_FOUND" } } as AuthCallResult),
+    setAutoRenew: () => ok({}),
+    cancelSubscription: () => ok({}),
   },
   settings: {
     getAppearance: () => Promise.resolve({ mode: "system" }),

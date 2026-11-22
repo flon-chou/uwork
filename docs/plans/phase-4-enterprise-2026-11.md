@@ -138,9 +138,11 @@ mvn -f uwork-server/pom.xml -q test -Dtest=CloudSchemaIT -Dgroups=it -Dsurefire.
 | 组织-4 | GET 组织详情；GET /me/organization | 席位三数（总量/active 已用/pending 邀请数）；归属+角色或无归属空响应 |
 | 组织-5 | 单归属负例 | 已占用账号被运营指定为 owner → 拒绝（唯一索引兜底＋显式错误码） |
 
-- [ ] 红验先行：suspended 组织预检现放行（resolveSubject 未读组织状态）→ 目标断言变红。
-- [ ] 过渡套餐代开＝直接建订阅＋批次＋审计（无订单链，线下收款），复用 T08 履约写入函数（T08 落地前先以私有方法承载、T08 收敛）。
-- [ ] 组织名校验仅长度/字符集（P-10 裁定，不做内容审核）；credit_code 仅登记；**同名组织允许开通**（schema 无唯一约束，负例断言「组织名与他人重复→允许」，US-ENT-15 分场景边界行）。
+- [x] 红验先行：suspended 组织预检现放行（resolveSubject 未读组织状态）→ 目标断言变红。（泳道 A 落实：摘除方案 A 后实测 403→200 红因确认，恢复复绿）
+- [x] 过渡套餐代开＝直接建订阅＋批次＋审计（无订单链，线下收款），复用 T08 履约写入函数（T08 落地前先以私有方法承载、T08 收敛）。（私有方法承载中；幂等键 transition:{subscriptionId}:{kind} 待 T08 在 §5.5.1 补登记）
+- [x] 组织名校验仅长度/字符集（P-10 裁定，不做内容审核）；credit_code 仅登记；**同名组织允许开通**（schema 无唯一约束，负例断言「组织名与他人重复→允许」，US-ENT-15 分场景边界行）。
+
+> 歧义处置摘要（mr a-T02 登记，统筹者 2026-11-22 归并）：suspend/restore 端点按 Q-1 已登记随卡补实现；suspended 预检复用 BILLING_SUBJECT_SUSPENDED；grantTransitionPlan 幂等回读不重复发放、席位权威=plan_version.seat_count；owner 不存在复用 ORG_NOT_FOUND＋detail 澄清。
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='OrganizationIT,AdminOrgIT,RoundIT' -Dgroups=it -Dsurefire.exclude.it=

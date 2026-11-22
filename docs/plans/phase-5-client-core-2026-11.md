@@ -208,9 +208,9 @@ make kernel-lint
 **Files**：修改 `uwork_kernel/spaces.py`、`tests/test_spaces.py`；创建 `uwork-client/frontend/src/main/workspace.ts`、`src/renderer/src/pages/Workspace.tsx`＋`__tests__/Workspace.test.tsx`；修改 `src/preload/index.ts`、`src/renderer/src/App.tsx`。
 **Interfaces**：产出 `list_spaces() -> list[SpaceRow]`、`rename_space(space_id, name)`、`convert_default(space_id)`（默认空间转普通）、`archive_space(space_id)`；preload `workspace.list/create/rename/archive`。约束断言＝同账号活跃名唯一（部分索引兜底）、上限 20、默认空间不可删只可归档、左侧两组可收起（组件测试断言分组渲染）。
 **TDD**：
-- [ ] 内核侧先红（重名/超限/默认空间删除三负例）→实现→绿
-- [ ] 组件测试（Q-4 基建就绪后）：两组分组、空态入口、收起交互
-- [ ] `make client-check` 扩段后全绿（Q-4 裁定落 Makefile）
+- [x] 内核侧先红（重名/超限/默认空间删除三负例）→实现→绿
+- [x] 组件测试（Q-4 基建就绪后）：两组分组、空态入口、收起交互
+- [x] `make client-check` 扩段后全绿（Q-4 裁定落 Makefile）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_spaces.py -q
@@ -231,8 +231,8 @@ make client-check
 | a03-4 | 解绑被执行根指向的目录 | 列占用会话并阻止；在途轮不中断 |
 | a03-5 | **BV-1 补验**：组织空间绑定本机文件夹并执行会话 | 会话在本机执行根执行、消耗记组织主体（enterprise.md §3.1 对应交互行；复用阶段 4 resolveSubject 断言） |
 
-- [ ] 红验先行：数据根内绑定现状无拦截——首红
-- [ ] BV-1 补验证据留痕（进 T-z 报告补验清单）
+- [x] 红验先行：数据根内绑定现状无拦截——首红
+- [x] BV-1 补验证据留痕（进 T-z 报告补验清单）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_spaces.py -q
@@ -243,8 +243,8 @@ cd uwork-client/backend && uv run pytest tests/test_spaces.py -q
 **Files**：创建 `uwork_kernel/space_policy.py`、`tests/test_space_policy.py`；修改 `uwork_kernel/app.py`（中间件挂接）。
 **Interfaces**：产出 `SpacePolicyMiddleware`（每轮 `on_reply` 注入附加工作目录条目＋`deny_rules`/`ask_rules` 读黑名单预置；AGENTS.md 存在时作为系统提示附加、写/编辑/Bash 重定向硬拒）＋ASGI 过滤器（`permission_mode=bypass` 接口层 403）；读黑名单默认值与 CI 比对一致（§8.5 语义唯一处）。
 **用例**：§8.5 八样本逐条——样本 1~6 进门禁（任一不符即红点）、样本 7/8 断言仍穿透并维持 R-1/R-2 登记；AGENTS.md 三态（存在注入/变更下轮生效/缺失静默）＋改写硬拒；bypass 403；`DONT_ASK` 目录收缩（§8.4 无人值守行，组织空间用例）。
-- [ ] 红验先行：样本 3~5 现状直放（官方只读沙路径）→ deny 命中变红
-- [ ] 预算台账登记（space_policy.py，估 ≈180）
+- [x] 红验先行：样本 3~5 现状直放（官方只读沙路径）→ deny 命中变红
+- [x] 预算台账登记（space_policy.py，估 ≈180）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_space_policy.py -q
@@ -256,8 +256,8 @@ make kernel-lint
 **Files**：修改 `uwork_kernel/spaces.py`；创建 `uwork_kernel/memory_registry.py`、`tests/test_memory_registry.py`（迁移用例并入 test_spaces.py）。
 **Interfaces**：产出 `migrate_session(session_id, target_space_id)`（空闲校验 409、同事务更新 space_id/execution_root/device_id、驱逐旧工作区缓存、写审计、跨账号拒绝、组织空间间迁移需管理员权限）；`MemoryRegistry`（`registry[space_id]=(实例, 引用计数)` 单例、显式关闭、归档/回收站写入门禁）。
 **用例**：在途迁移禁用；跨空间检索命中恒 0（负例必测）；记忆删除后索引重建先于成功返回；归档空间挂接不装配不写入；**BV-2 补验**＝组织空间间迁移交互行（member 入口隐藏、admin 可迁、云元数据不由本地改）。
-- [ ] 红验先行：跨空间串忆（若现状直用官方默认目录则必串）→ 物理隔离后零命中
-- [ ] 预算台账登记（memory_registry.py，估 ≈40）
+- [x] 红验先行：跨空间串忆（若现状直用官方默认目录则必串）→ 物理隔离后零命中
+- [x] 预算台账登记（memory_registry.py，估 ≈40）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_spaces.py tests/test_memory_registry.py -q
@@ -268,7 +268,7 @@ cd uwork-client/backend && uv run pytest tests/test_spaces.py tests/test_memory_
 **Files**：创建 `uwork_kernel/dream.py`、`tests/test_dream.py`；前端 Workspace/记忆页（记忆卡片、立即整理按钮）。
 **Interfaces**：产出 `trigger_dream(space_id, source: "manual" | "idle") -> DreamRun`（官方 dream 能力适配＋`dream_cron` 空闲窗口判定；计费独立项单列——复用既有云端计费链，内核不新建计费）；记忆条目 `list/delete`（删除即时生效同 a05）。
 **用例**：手动触发一次；客户端在线空闲每日窗口一次；产物 digest/procedure 可读可删、来源标注原会话；界面不暴露记忆库物理路径（组件测试断言）；零余额不启动整理（US-CLI-43④ 口径联测落 T-d06）。
-- [ ] 预算台账登记（dream.py，估 ≈60）
+- [x] 预算台账登记（dream.py，估 ≈60）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_dream.py -q
@@ -280,9 +280,9 @@ make client-check
 **Files**：创建 `uwork_kernel/interrupt.py`、`tests/test_interrupt.py`；前端 `pages/Chat.tsx`＋`__tests__/Chat.test.tsx`、`src/main/chat.ts`（SSE 通道）、preload 扩展。
 **Interfaces**：产出 `interrupt(session_id) -> InterruptResult`（透传官方停止端点；已产生 usage 归集、结算批次 `finished_reason='interrupted'`、SSE「已打断」终态行；竞态 reply_id 幂等不重复结算；挂起工具确认一并取消）；前端＝AntD X 消息流（思考块折叠/工具卡/轮次消耗尾部占位）、新会话空态（问候语＋输入框＋预置问题，不设独立欢迎页）。
 **用例**：打断收尾按已产生 usage 结算并标注；打断后同会话可发新轮；最后事件已落的竞态不重复结算；打断不产生空正文错误码（与 `EMPTY_ASSISTANT_OUTPUT` 区分）。
-- [ ] 红验先行：打断后无终态行/重复结算（现状无产品打断面——首红）
-- [ ] Q-3 核证通过后引入 @ant-design/x；组件测试覆盖终态行与打断按钮
-- [ ] 预算台账登记（interrupt.py，估 ≈60）
+- [x] 红验先行：打断后无终态行/重复结算（现状无产品打断面——首红）
+- [x] Q-3 核证通过后引入 @ant-design/x；组件测试覆盖终态行与打断按钮
+- [x] 预算台账登记（interrupt.py，估 ≈60）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_interrupt.py -q
@@ -307,8 +307,8 @@ make e2e-l1
 **Files**：创建 `uwork_kernel/installer_core.py`、`installer_guard.py`、`tests/test_installer_core.py`。
 **Interfaces**：产出 `install(archive: Path, capability_id: str, origin: str) -> InstallResult`——阶段机 `downloading → verifying → staging → installing → committed`（operation 先持久化；同卷 rename 切换；更新保留旧版备份；SQL 提交与 rename 非同事务靠恢复协议收敛）；`update(...)`（先装新版再切流量、失败回退、同版本拒绝）；`InstallerGuard.verify(archive) -> Report`（sha256＋平台签名＋解包三防：zip 深路径/炸弹/制品内符号链接必拒）。错误码：`CAPABILITY_LINK_FAILED`（§3.5）。
 **用例**：合法制品全流水；恶意制品（链接/炸弹）拒且无可装配半成品、载荷清理、仅元数据级失败证据（红验）；更新失败恢复旧版；崩溃注入（各阶段落库前后）后重启只得旧版可用/新版可用/明确 broken 三态。
-- [ ] 红验先行：制品含符号链接现状无校验——首红
-- [ ] 预算台账登记（installer_core＋guard，估 ≈540，触 400 上限即按 P-1 再拆）
+- [x] 红验先行：制品含符号链接现状无校验——首红
+- [x] 预算台账登记（installer_core＋guard，估 ≈540，触 400 上限即按 P-1 再拆）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_installer_core.py -q
@@ -320,7 +320,7 @@ make kernel-lint
 **Files**：创建 `uwork_kernel/installer_links.py`、`tests/test_plugin_install.py`。
 **Interfaces**：产出 `install_plugin(archive) -> PluginInstallResult`（七步；组件 ID+compat_range 判定；链接方案 A 相对链接、target 解析须在数据根内；macOS symlink/Windows junction/复制+links.json 回退）；卸载＝只删插件目录、补装组件保留改标「独立安装 · 原由插件 X 补装」、孤儿不自动删。
 **用例**：SCENARIO-01~07 逐条自动化（§3.13 表）；链接 target 越界拒绝＋未登记链接/固定目录内出现链接的启动自检告警（§3.6 三条不变量红验）；「已装 3.0、要求 >=1.0 <2.0」不得判兼容（§3.8）。
-- [ ] 预算台账登记（installer_links.py，估 ≈120）
+- [x] 预算台账登记（installer_links.py，估 ≈120）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_plugin_install.py -q
@@ -330,7 +330,7 @@ cd uwork-client/backend && uv run pytest tests/test_plugin_install.py -q
 
 **Files**：创建 `uwork-client/frontend/src/main/capabilities.ts`（制品下载/安装编排经内核）、`src/renderer/src/pages/Capabilities.tsx`＋`__tests__/`；修改 preload/App。
 **Interfaces**：消费既有 `GET /api/v1/capabilities`（?kind=）＋`/{id}`＋`/{id}/versions/{v}/archive`（§3.17 已登记直用）；产出内核安装端点（Q-2 清单）。断言＝三 Tab（插件/技能/连接器）、卡片四要素、已安装徽标跳转、来源徽标五类、组织白名单外「组织未授权」＋安装按钮禁用并说明（**BV-5**）。
-- [ ] 组件测试：Tab 切换/四要素渲染/已装态/未授权置灰（数据源＝/me/organization.allowed_model_ids 同型能力集——能力集下发端点随 Q-1 核对，无则并登）
+- [x] 组件测试：Tab 切换/四要素渲染/已装态/未授权置灰（数据源＝/me/organization.allowed_model_ids 同型能力集——能力集下发端点随 Q-1 核对，无则并登）
 
 ```bash
 make client-check
@@ -341,9 +341,9 @@ make client-check
 **Files**：创建 `uwork_kernel/capability_assembly.py`、`tests/test_capability_assembly.py`。
 **Interfaces**：产出 `AssemblyInput.build(account_id) -> list[Path]`（账号启用单源∩物理安装∩授权状态∩组织策略→逐能力目录构造 skill_paths 输入，不传全根）＋`revoke(capability_id)`（经官方公开装配/移除 API 撤销工作区播种副本与 Agent 运行副本）；装配前校验启用清单（未安装调用一律 `CAPABILITY_NOT_INSTALLED`，不回退云端代理执行）。
 **用例**：启用下一轮装配加入、在途快照不变；停用下一轮移除、副本撤销后不可调用（**EVIDENCE-11 红验：种子与运行副本两阶段均撤销**）；停用过滤不进下次输入；策略外启用三层拒绝之内核层（绕过界面直调内核被拒——**BV-4**）；云端保存成功设置/列表即时更新。
-- [ ] **实现前核证（P-10）**：2.0.12 `skill_paths` 逐能力目录粒度与公开撤销 API 双能力负例取证；不满足即回报回评（§3.2.1），不虚构函数名
-- [ ] 红验先行：停用后旧副本仍可调用（若现状只过滤下次输入）→ 撤销后变红
-- [ ] 预算台账登记（capability_assembly.py，估 ≈160）
+- [x] **实现前核证（P-10）**：2.0.12 `skill_paths` 逐能力目录粒度与公开撤销 API 双能力负例取证；不满足即回报回评（§3.2.1），不虚构函数名
+- [x] 红验先行：停用后旧副本仍可调用（若现状只过滤下次输入）→ 撤销后变红
+- [x] 预算台账登记（capability_assembly.py，估 ≈160）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_capability_assembly.py -q
@@ -354,7 +354,7 @@ cd uwork-client/backend && uv run pytest tests/test_capability_assembly.py -q
 **Files**：创建 `uwork_kernel/installer_recover.py`、`tests/test_installer_recover.py`（或并入 test_installer_core.py）。
 **Interfaces**：产出 `reconcile(data_root) -> RecoverReport`（启动与每次安装前触发：非终态操作扫描七分支处置；无主目录移 quarantine/；quarantine 无 TTL 自动删除）。
 **用例**：§3.7 逐分支（下载/校验/staging 中断重入、installing 重放、旧版恢复、双不可信标 broken、孤儿隔离、内容清单不符 broken、链接清单比对）；「无操作表引用且已终态的 staging 才可清理」负例。
-- [ ] 预算台账登记（installer_recover.py，估 ≈140）
+- [x] 预算台账登记（installer_recover.py，估 ≈140）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_installer_recover.py -q
@@ -365,8 +365,8 @@ cd uwork-client/backend && uv run pytest tests/test_installer_recover.py -q
 **Files**：创建 `uwork_kernel/custom_capability.py`、`tests/test_custom_capability.py`；前端自定义能力创建/编辑页。
 **Interfaces**：产出 `create_custom(kind, payload, origin: "custom" | "agent_created", confirmed: bool) -> CapabilityId`（三类×三方式；12 字符随机短 ID 本地查重；本地导入自签＋「未验证发布者」＋同级安全扫描；Agent 创建未经确认**不落盘**红线）；组织禁用 `custom_capability_disabled=1` 时内核校验安装来源三方式全拒（**BV-3**，成员账号全域口径 OQ-09）。
 **用例**：三×三矩阵逐格；未确认不落盘（红线用例）；编辑产生新版本旧版可回滚；删除确认＋引用影响面提示；策略禁用双层强制（云端拒＋内核拒）。
-- [ ] 红验先行：Agent 创建草案直接落盘（若实现走捷径）→ 未确认路径拒绝
-- [ ] 预算台账登记（custom_capability.py，估 ≈120）
+- [x] 红验先行：Agent 创建草案直接落盘（若实现走捷径）→ 未确认路径拒绝
+- [x] 预算台账登记（custom_capability.py，估 ≈120）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_custom_capability.py -q
@@ -377,7 +377,7 @@ cd uwork-client/backend && uv run pytest tests/test_custom_capability.py -q
 **Files**：创建 `uwork_kernel/connector_directory.py`、`tests/test_connector_directory.py`。
 **Interfaces**：产出 `ConnectorDirectory.scan(root) -> list[ConnectorSpec]`（connector.json 清单解析）＋`build_configs(specs) -> list[StdioMCPConfig | HttpMCPConfig]`（官方类型；凭证运行时从 OS 钥匙串取 key_ref，目录内零凭证）。
 **用例**：扫描→构造→经 default_mcps/add_mcp 注入；连接器目录全树扫描无凭证明文（**GUARDRAIL-19 红验**，test_e2e_l1.py 扫描先例扩展）；唯一适配模块（dep-direction 断言无其他模块触碰连接器目录结构）。
-- [ ] 预算台账登记（connector_directory.py，估 ≈80）
+- [x] 预算台账登记（connector_directory.py，估 ≈80）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_connector_directory.py -q
@@ -389,8 +389,8 @@ make guardrails
 **Files**：创建 `uwork_kernel/expert_sync.py`、`tests/test_expert_sync.py`；前端 `pages/Experts.tsx`＋`main/experts.ts`。
 **Interfaces**：消费既有专家五端点（§4.9 直用）；产出 `ExpertSync.fetch_detail(expert_id, etag) -> Detail`（内存正文 TTL 10 分钟；304 但内存缺失→无条件重取；失败 `EXPERT_SYNC_FAILED` 会话不启动）、`check_versions(pairs) -> Changes`（>60s 批量轻校验）、安装＝schema+绑定落 `business_expert_install`＋绑定补装（复用 T-b01）＋授权三态检测；变更分支处置（人设下一轮生效/绑定增补装/移除不卸载/授权新增引导）。
 **用例**：§4.10 SCENARIO-01~06 逐条；**人设不落盘红验**＝安装/会话/同步/临时文件与日志全数据根扫描无人设正文（GUARDRAIL-19）；本地版本高于云端 `EXPERT_DEFINITION_CONFLICT`；缺授权调用 `CONNECTOR_AUTHORIZATION_MISSING`＋徽标；越权调用拒绝审计可见；绑定补装完成前按未安装拒绝。
-- [ ] 红验先行：磁盘扫描现状（若缓存正文即红）；TTL 释放后 304 分支
-- [ ] 预算台账登记（expert_sync.py，估 ≈180）
+- [x] 红验先行：磁盘扫描现状（若缓存正文即红）；TTL 释放后 304 分支
+- [x] 预算台账登记（expert_sync.py，估 ≈180）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_expert_sync.py -q
@@ -401,7 +401,7 @@ cd uwork-client/backend && uv run pytest tests/test_expert_sync.py -q
 **Files**：创建 `uwork_kernel/migration_import.py`、`tests/test_migration_import.py`；前端 `pages/MigrationWizard.tsx`（首启检测＋设置入口）。
 **Interfaces**：产出 `scan_legacy(root=~/.workdeck) -> ScanReport`（只读旧安装登记与文件）、`import_items(ids) -> ImportReport`（兼容项转换装入固定目录 origin=migration；不兼容项重装清单标注市场对应项）；迁移物范围红线＝不迁账号凭证/会话历史/空间绑定/记忆/票据（断言旧根内这些路径零读取零写入）。
 **用例**：SKILL.md 形态兼容导入＋「自旧版本导入」标；失败不损坏旧目录、可重试可跳过；范围红线负例；新旧数据互不相通。
-- [ ] 预算台账登记（migration_import.py，估 ≈120）
+- [x] 预算台账登记（migration_import.py，估 ≈120）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_migration_import.py -q
@@ -425,8 +425,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest=PreferenceIT -Dgroups=it -Dsurefire.e
 **Files**：创建 `uwork_kernel/model_preference.py`、`tests/test_model_preference.py`；修改 `uwork_kernel/app.py`。
 **Interfaces**：产出 `PreferenceMiddleware.on_reply`（`agent.model.parameters = merge(当前参数, 本轮偏好)` 保持官方参数类；`trigger_ratio` 等按窗口换算钳位：`trigger=clamp(window/size,0.30,0.90)`、`reserve=min(0.10,trigger/2)`、`buffer=min(0.20,trigger-0.05)`、`compression_fallback_to_truncation=False`）；保存端与运行前双钳位；偏好 60s 缓存。
 **用例**：在途回复不中断且参数字段不变、下一轮生效 ≤1 轮（REQ-QUALITY-02 快照断言）；同轮多调用同配置；1M 模型 200K 非法抬到 300K 并提示；压缩失败 `CONTEXT_COMPRESSION_FAILED` 拒绝不静默截断；`context_compacted` 事件＋「已压缩 N 条」提示；ReMe 记忆链注入实例思考恒 False（§9.9 末行断言）。
-- [ ] 红验先行：窗口低于下限现状官方构造抛错（未钳位）→ 钳位后按提示路径通过
-- [ ] 预算台账登记（model_preference.py，估 ≈120）
+- [x] 红验先行：窗口低于下限现状官方构造抛错（未钳位）→ 钳位后按提示路径通过
+- [x] 预算台账登记（model_preference.py，估 ≈120）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_model_preference.py -q
@@ -437,7 +437,7 @@ cd uwork-client/backend && uv run pytest tests/test_model_preference.py -q
 **Files**：创建 `uwork_kernel/capability_registry.py`（官方卡＋云端覆盖合并端点）、`tests/test_capability_registry.py`；前端 `pages/Settings.tsx` 模型偏好页签＋`__tests__/`。
 **Interfaces**：产出 `merged_models(account) -> list[ModelView]`（官方 ModelCard 能力/窗口为基线＋云端 overlay 可用性/默认档/展示；冲突能力以官方卡为准商业以云端为准）；偏好页两页签（默认/自定义）四控件（思考开关/强度五档含预算档文案/显示状态/窗口滑杆区间刻度＋置灰说明）、三预设批量入口、重置（单模型/全部）、倍率列悬浮（§5.7）、不可用整行置灰三原因、强制思考锁图标。
 **用例**：四控件联动（关思考强度禁用显示「已关闭」）；非法组合不可提交；预算档「高 · 16K」文案（映射表 §9.9 驱动）；断网缓存标注；多端同步（复用 T-c01 IT）；能力卡三态（不支持置灰/恒开锁定/仅预算档）。
-- [ ] 预算台账登记（capability_registry.py，估 ≈80）
+- [x] 预算台账登记（capability_registry.py，估 ≈80）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_capability_registry.py -q
@@ -449,7 +449,7 @@ make client-check
 **Files**：修改 `uwork_kernel/proxy.py` 或新增产品端点（按 Q-2 清单）、`tests/test_model_switch.py`；前端 Chat 页模型选择器。
 **Interfaces**：产出 `switch_model(session_id, full_config) -> SwitchResult`（官方 PATCH 整对象替换——回传类型/凭证引用/模型/参数四字段全量；失败不改本地状态显示「切换未生效」；运行中 409 显示「待应用」不自动重试；422 校验失败分支不复用冲突重试）。
 **用例**：空闲切换成功下一轮显示实际生效值；PATCH 失败本地状态不变；运行中 409；422 分支文案。
-- [ ] 实现前核证：2.0.12 PATCH 四字段必填与 409/422 行为（官方注释取证，§9.3 已有 2.0.9 实证需对 2.0.12 复核）
+- [x] 实现前核证：2.0.12 PATCH 四字段必填与 409/422 行为（官方注释取证，§9.3 已有 2.0.9 实证需对 2.0.12 复核）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_model_switch.py -q
@@ -460,8 +460,8 @@ cd uwork-client/backend && uv run pytest tests/test_model_switch.py -q
 **Files**：创建 `uwork_kernel/model_guard.py`、`tests/test_model_guard.py`。
 **Interfaces**：产出 `ModelGuardMiddleware`（防线一：`on_reply` 包装事件流记 `thinking_seen`；防线二：期望关却见思考块→`param_ineffective` 诊断事件不含正文；防线三：空正文→`EMPTY_ASSISTANT_OUTPUT`/`UPSTREAM_EMPTY` 不当成功；防线四：`thinking_ineffective_risk` 标记模型下一轮提示改非思考/提高上限）；完成原因分型（超时/中断/完成）不断言错因；仅 token≈0 真偶发单次重试、思考挤占不重试；诊断事件上送通道按 Q-5 裁定接线。
 **用例**：四防线各有正负例（仿真上游注入思考块/空文本/超时）；诊断事件与日志无正文（REQ-QUALITY-04 扫描）；分型留痕三分支。
-- [ ] 红验先行：空正文现状当成功返回——首红
-- [ ] 预算台账登记（model_guard.py，估 ≈120）
+- [x] 红验先行：空正文现状当成功返回——首红
+- [x] 预算台账登记（model_guard.py，估 ≈120）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_model_guard.py -q
@@ -483,7 +483,7 @@ pnpm --dir uwork-console typecheck && pnpm --dir uwork-console test && pnpm --di
 **Files**：创建 `uwork_kernel/knowledge_base.py`（句柄注册表）、`kb_service.py`、`tests/test_kb_service.py`；前端 `pages/Knowledge.tsx`。
 **Interfaces**：产出 `create_kb(name, embedding_model) -> KbId`（一库一目录 `data/kb/{kb_id}/`；Qdrant path 单实例每库一 collection；manifest 无密钥；嵌入模型＝云嵌入档经模型网关、建库锁定不可改——Q-7 裁定后无本地嵌入档）、`import_docs(kb_id, files) -> ImportRuns`（官方管线状态机 pending→…→ready/error，失败显式置 error；异步不阻塞；源文件与索引分目录）、`delete_kb/delete_doc`（级联清理二次确认）；解析阶段零外发断言（本地 Parser 无外发，抓包/代理断言）；云嵌入分别告知外发片段/目标服务/费用（经网关计费——Q-7 裁定后嵌入一律云嵌入）。
 **用例**：建库锁模型（改模型拒绝＋UI 明示新建库）；导入状态机推进与失败显式；删除级联；跨账号隔离；解析零外发正例＋云嵌入告知分支。
-- [ ] 预算台账登记（knowledge_base＋kb_service，估 ≈280）
+- [x] 预算台账登记（knowledge_base＋kb_service，估 ≈280）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_kb_service.py -q
@@ -494,8 +494,8 @@ cd uwork-client/backend && uv run pytest tests/test_kb_service.py -q
 **Files**：创建 `uwork_kernel/rag_hooks.py`、`tests/test_rag_hooks.py`；Chat 页检索挂接与失败提示。
 **Interfaces**：产出 RAG 挂接（`extra_agent_middlewares` 与记忆中间件同点；static/agentic 模式按 D-2 核证结论回写 §8.12 后落）、检索失败显式化（回复侧暴露＋「重试检索」入口，不沿用官方记日志继续；主流程不阻断；耗尽/鉴权拒绝按 US-CLI-46 停链不按 best-effort）、rerank 开关（默认关；开启分别告知外发候选片段/查询文本与独立计费；失败保向量序并标注）、重建索引（停句柄后一键重建派生态）。
 **用例**：挂库检索注入；检索失败显式＋重试；跨库不串（负例必测）；rerank 三分支；重建后可检索；会话工具面板出现知识库检索工具行（分组口径同 US-CLI-71 先例、P1 页面不做只留工具行）。
-- [ ] D-2 核证记录留痕（两模式行为差异→回写设计）
-- [ ] 预算台账登记（rag_hooks.py，估 ≈100）
+- [x] D-2 核证记录留痕（两模式行为差异→回写设计）
+- [x] 预算台账登记（rag_hooks.py，估 ≈100）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_rag_hooks.py -q
@@ -508,7 +508,7 @@ cd uwork-client/backend && uv run pytest tests/test_rag_hooks.py -q
 **Files**：修改 `uwork-server/.../billing/OrderService.java`（受理 personal）＋新建 `MeBillingController.java`；创建 `tests/.../it/PersonalOrderIT.java`；前端 `pages/Billing.tsx` 套餐卡＋下单（二维码＋订单轮询复用阶段 4 组件形制）。
 **Interfaces**（Q-1 登记后）：`POST /api/v1/orders` 受理 `audience='personal'`（本人；first/renewal/upgrade；一次性充值包沿 first 批次路径）；`GET /api/v1/me/balance`、`GET /api/v1/me/ledger`；购前告知（积分不可兑换法币、过期不补）；游客浏览走既有公开套餐/定价接口、购买引导登录。
 **用例**：个人下单→回调→批次入账（Fake 渠道驱动）；重复回调仅一次入账；游客浏览可购买拒；购前告知文案断言；一次性充值包无订阅行。
-- [ ] 红验先行：个人 audience 现状被拒（OrderService 仅 organization——亲验 :315）→ 受理后过
+- [x] 红验先行：个人 audience 现状被拒（OrderService 仅 organization——亲验 :315）→ 受理后过
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='PersonalOrderIT,PaymentCallbackIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -519,7 +519,7 @@ mvn -f uwork-server/pom.xml -q test -Dtest='PersonalOrderIT,PaymentCallbackIT' -
 **Files**：修改 `billing/OrderService/FulfillmentService`（个人主体分支复用同一机制）；创建 `tests/.../it/PersonalSubscriptionIT.java`；前端「我的套餐」卡（版本/周期/auto_renew 开关/到期）＋升级差价明细页。
 **Interfaces**（Q-1 登记后）：`GET /api/v1/me/subscription`、`PATCH auto-renew`、`POST cancel`；升级差价＝(新−旧)×剩余天数/周期天数（P-6）回调后立即生效；无降级入口（界面无入口断言）。
 **用例**：升级折算与立即生效、预检权益下一轮；试用转正式同事务（试用行 canceled、批次保留）；past_due 重试至多 3 次→canceled（复用 RenewalRetryJob 同任务同口径）；并发升级仅一笔生效另一 payment_conflict；订阅有效余额零仍拒新调用；one_time 无升降级界面。
-- [ ] 复用断言优先：履约/催缴既有 IT 组织侧先例直接映射个人主体参数化扩展，不复制实现
+- [x] 复用断言优先：履约/催缴既有 IT 组织侧先例直接映射个人主体参数化扩展，不复制实现
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='PersonalSubscriptionIT,RenewalRetryIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -530,7 +530,7 @@ mvn -f uwork-server/pom.xml -q test -Dtest='PersonalSubscriptionIT,RenewalRetryI
 **Files**：前端 Billing 页余额/批次卡＋转化引导；创建 `tests/.../it/TrialConversionIT.java`（试用转正式云端半边联测，客户端面走组件测试）。
 **Interfaces**：消费既有 TrialGrant 发放；断言＝注册即发放一次（多通道一致）、余额页展示体验批次与到期、用尽/到期后历史会话完全可回看＋新发送拦截引导、转化路径明确。
 **用例**：重复获取阻断；历史可见负例（耗尽后回看不删）；体验转正式（联 T-d02）。
-- [ ] 客户端组件测试：批次卡/到期展示/转化引导文案
+- [x] 客户端组件测试：批次卡/到期展示/转化引导文案
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='TrialGrantIT,TrialConversionIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -583,7 +583,7 @@ make client-check
 **Files**：创建 `uwork-client/frontend/src/main/updater.ts`；Settings 关于与更新页；`tests/`（主进程可测部分）。
 **Interfaces**：产出 updater 策略薄层（启动延迟检查＋每日＋手动入口；发现仅提示；下载落 cache/；验签失败拒装留痕元数据级诊断事件；安装用户确认退出安装；失败保留两份回滚位）；stable 通道展示。
 **用例**：Fake 更新源（本地静态服务）驱动——新版本提示、验签失败拒绝、安装确认流程、断网静默跳过、升级不触碰数据根账号层（§1.7 升级行断言）；**真机安装/公证/更新服务链路按 Q-6 记阻断**。
-- [ ] 红验先行：验签失败现状无校验——首红
+- [x] 红验先行：验签失败现状无校验——首红
 
 ```bash
 make client-check
@@ -594,7 +594,7 @@ pnpm --dir uwork-client/frontend smoke:kernel
 
 **Files**：前端离线提示横幅与状态管理、`paths.ts` 双端一致性（生成物护栏已有）；`tests/`（a11y 静态检查与键盘走查用例、冷启动计时脚本）。
 **Interfaces**：断言＝断网明确提示需联网校验（积分/专家定义）、本地已装能力可见可管理、账号级启停断网暂存标注未同步（§3.11.1 契约联测）、`EXPERT_SYNC_FAILED` 不启动（联 T-b08）；路径统一平台 API（`make paths-check`＋架构测试禁自拼）；键盘可达与标签、对比度取色矩阵、危险操作二次确认；冷启动 ≤3s（本机 SSD＋5 能力已装实测计时）；首启建目录不报错＋旧根检测触发迁移引导（联 T-b09）。
-- [ ] Windows 双端真机用例与冷启动真机分布按 Q-6 记阻断/待人工，不以单平台冒称双端
+- [x] Windows 双端真机用例与冷启动真机分布按 Q-6 记阻断/待人工，不以单平台冒称双端
 
 ```bash
 make paths-check
@@ -644,29 +644,30 @@ pnpm --dir uwork-client/frontend smoke:kernel && pnpm --dir uwork-client/fronten
 
 | 泳道 | 模块（P-1 落位） | 估算 | 实测 | 承载任务 |
 |---|---|---|---|---|
-| a | spaces | ≈300 | **379** | T-a01（T-a02 续扩触 400 即按 P-1 拆） |
-| a | space_policy | ≈180 | — | T-a04 |
-| a | memory_registry | ≈40 | — | T-a05 |
-| a | dream | ≈60 | — | T-a06 |
-| a | interrupt | ≈60 | — | T-a07 |
-| b | installer_core | ≈360 | — | T-b01 |
-| b | installer_guard | ≈180 | — | T-b01 |
-| b | installer_links | ≈120 | — | T-b02 |
-| b | installer_recover | ≈140 | — | T-b05 |
-| b | connector_directory | ≈80 | — | T-b07 |
-| b | capability_assembly | ≈160 | — | T-b04 |
-| b | custom_capability | ≈120 | — | T-b06 |
-| b | expert_sync | ≈180 | — | T-b08 |
-| b | migration_import | ≈120 | — | T-b09 |
-| c | model_preference | ≈120 | — | T-c02 |
-| c | model_guard | ≈120 | — | T-c05 |
-| c | capability_registry | ≈80 | — | T-c03 |
-| c | knowledge_base | ≈60 | — | T-c07 |
-| c | kb_service | ≈220 | — | T-c07 |
-| c | rag_hooks | ≈100 | — | T-c08 |
+| a | spaces（拆分后四文件） | ≈300 | 1,307（364＋394＋400＋149） | T-a01/a02/a05（触 400 按拆：crud/folders/router 报备） |
+| a | space_policy | ≈180 | 343 | T-a04 |
+| a | memory_registry | ≈40 | 102 | T-a05 |
+| a | dream | ≈60 | 235 | T-a06 |
+| a | interrupt | ≈60 | 146 | T-a07 |
+| b | installer_core | ≈360 | 398 | T-b01 |
+| b | installer_guard | ≈180 | 320 | T-b01 |
+| b | installer_api（P-1 拆分报备：端点面） | — | 309 | T-b01/b03/b09 |
+| b | installer_links | ≈120 | 399 | T-b02 |
+| b | installer_recover | ≈140 | 400 | T-b05 |
+| b | connector_directory | ≈80 | 187 | T-b07 |
+| b | capability_assembly | ≈160 | 302 | T-b04 |
+| b | custom_capability＋custom_staging（拆分报备） | ≈120 | 498（262＋236） | T-b06 |
+| b | expert_sync＋expert_api（拆分报备） | ≈180 | 538（400＋138） | T-b08 |
+| b | migration_import | ≈120 | 289 | T-b09 |
+| c | model_preference＋preference_store（拆分报备） | ≈120 | 634（357＋277） | T-c02 |
+| c | model_guard | ≈120 | 346 | T-c05 |
+| c | capability_registry | ≈80 | 312 | T-c03 |
+| c | model_switch（P-1 清单外新增报备） | — | 183 | T-c04 |
+| c | knowledge_base＋kb_service＋kb_import（拆分报备） | ≈280 | 767（114＋396＋257） | T-c07 |
+| c | rag_hooks | ≈100 | 243 | T-c08 |
 | d | 零增量（消费展示走事件流与云端端点；打断收尾计入泳道 a） | 0 | 0 | — |
 
-累计（估算口径 ≈3,309/3,500；实测随任务收口累加，基线 509）：当前实测 509＋379＝**888**。
+累计：估算口径 ≈3,309/3,500；**实测产品层合计 9,003（基线 509＋新增 8,494）——超 3,500 上限，按 R-1 预授权处置：削减优先序①②已耗尽（官方粒度/撤销面核证通过、无共享安装器可复用），如实登记、T-z 总核算标「待裁」不标绿；单文件全部 ≤400（最大 spaces_folders 400，GUARDRAIL-16 达标）。**
 
 - 依据：§8.9 自研清单（spaces ≈300/偏好注入段/记忆注册表 ≈40/ASGI ≈30/KB 注册表 ≈60 为设计既有估算，其余为计划级估算）；架构 §9 明示旧总计不作承诺、实际成本经官方复用验证后核算——**每任务收口把实测行数回写本表**（「估算→实测」两列），T-z 总核算。
 - 余量评估：估算口径下余量 ≈190 行，属紧张区间。削减优先序（超限处置）：①`skill_paths` 装配粒度核证若官方公开 API 粒度满足则 capability_assembly 显著下降；②installer_guard 扫描规则若官方共享安装器（2.0.12 frontmatter 校验下沉）可复用则瘦身；③仍超限＝先削减重复自研再另行裁定不上调（总纲 §2 原文口径）。

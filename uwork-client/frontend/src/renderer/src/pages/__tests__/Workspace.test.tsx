@@ -10,7 +10,10 @@ import type { AuthCallResult } from "../../api";
 const ok = (body: AuthCallResult["body"]): Promise<AuthCallResult> =>
   Promise.resolve({ status: 200, body });
 
-function stubWorkspace(spaces: Array<Record<string, unknown>>) {
+function stubWorkspace(
+  spaces: Array<Record<string, unknown>>,
+  memories?: Array<Record<string, unknown>>,
+) {
   vi.stubGlobal("uwork", {
     workspace: {
       list: () => ok({ spaces }),
@@ -22,6 +25,9 @@ function stubWorkspace(spaces: Array<Record<string, unknown>>) {
       bindFolder: () => ok({}),
       setPrimary: () => ok({}),
       unbind: () => ok({}),
+      memories: () => ok({ memories: memories ?? [] }),
+      deleteMemory: () => ok({}),
+      dream: () => ok({ ran: true, reason: "已触发整理（auto_dream）" }),
     },
   });
 }
@@ -77,5 +83,35 @@ describe("Workspace 空间两组（T-a02）", () => {
     // 再点恢复展开
     fireEvent.click(screen.getByRole("button", { name: /自定义空间/ }));
     expect(screen.getByText("政务文档")).toBeInTheDocument();
+  });
+
+  it("记忆面板（T-a06）：选中空间展示记忆卡片与「立即整理记忆」；不暴露记忆库物理路径", async () => {
+    stubWorkspace(
+      [{ id: "sp-normal-1", name: "政务文档", kind: "normal", status: "active" }],
+      [
+        {
+          id: "node-001",
+          kind: "digest",
+          title: "项目口径摘要",
+          content: "# 整理产物\n\n- 项目口径：政务文档优先\n",
+          updated_at: "2026-11-23T00:00:00+00:00",
+        },
+        {
+          id: "2026-11-23",
+          kind: "daily",
+          title: "日常记忆",
+          content: "# 日常记忆\n\n- 张三偏好简洁文风\n",
+          updated_at: "2026-11-23T01:00:00+00:00",
+        },
+      ],
+    );
+    const { container } = renderWorkspace();
+    fireEvent.click(await screen.findByRole("button", { name: "政务文档" }));
+    expect(await screen.findByText("项目口径摘要")).toBeInTheDocument();
+    expect(screen.getByText("日常记忆")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /立即整理记忆/ })).toBeInTheDocument();
+    // US-CLI-21：界面不暴露记忆库物理路径（.reme/绝对路径零出现）
+    expect(container.innerHTML).not.toContain(".reme");
+    expect(container.innerHTML).not.toMatch(/\/(Users|home|memory)\//);
   });
 });

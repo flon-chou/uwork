@@ -3,10 +3,16 @@ import {
   CaretDownOutlined,
   CaretRightOutlined,
   PlusOutlined,
+  ThunderboltOutlined,
 } from "@ant-design/icons";
 import { Button, Checkbox, Empty, Input, List, Space, Tag, Typography, message } from "antd";
 import { useState } from "react";
-import { detailOf, type FolderRowView, type SpaceRowView } from "../api";
+import {
+  detailOf,
+  type FolderRowView,
+  type MemoryEntryView,
+  type SpaceRowView,
+} from "../api";
 
 /**
  * 工作空间页（阶段 5 T-a02；US-CLI-11/16；§8.6）：左侧两组、均可收起——
@@ -98,6 +104,24 @@ function parseFolders(
         mode: String(row.mode ?? "readwrite"),
         is_primary: row.is_primary === true,
         available: row.available !== false,
+      }),
+    )
+    .filter((row) => row.id !== "");
+}
+
+function parseMemories(
+  result: { status: number; body: Record<string, unknown> },
+): MemoryEntryView[] {
+  if (result.status !== 200 || !Array.isArray(result.body.memories)) return [];
+  return result.body.memories
+    .filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null)
+    .map(
+      (row): MemoryEntryView => ({
+        id: String(row.id ?? ""),
+        kind: row.kind === "digest" ? "digest" : "daily",
+        title: String(row.title ?? row.id ?? ""),
+        content: String(row.content ?? ""),
+        updated_at: String(row.updated_at ?? ""),
       }),
     )
     .filter((row) => row.id !== "");
@@ -228,6 +252,107 @@ function FolderPanel({ space }: { space: SpaceRowView }) {
   );
 }
 
+/** 记忆面板（T-a06；US-CLI-21）：记忆卡片＋立即整理；不暴露记忆库物理路径。 */
+function MemoryPanel({ space }: { space: SpaceRowView }) {
+  const queryClient = useQueryClient();
+  const memoriesKey = ["space-memories", space.id];
+  const { data: result } = useQuery({
+    queryKey: memoriesKey,
+    queryFn: () => window.uwork.workspace.memories(space.id),
+  });
+  const memories = result === undefined ? [] : parseMemories(result);
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: memoriesKey });
+
+  const dream = useMutation({
+    mutationFn: () => window.uwork.workspace.dream(space.id),
+    onSuccess: (outcome) => {
+      const body = outcome.body as { ran?: boolean; reason?: string };
+      if (outcome.status === 200 && body.ran) {
+        message.success("记忆整理已触发");
+        void invalidate();
+      } else if (outcome.status === 200) {
+        message.info(body.reason ?? "本次未触发整理");
+      } else {
+        message.error(detailOf(outcome));
+      }
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (memoryId: string) => window.uwork.workspace.deleteMemory(space.id, memoryId),
+    onSuccess: (outcome) => {
+      if (outcome.status === 200) {
+        message.success("记忆条目已删除");
+        void invalidate();
+      } else {
+        message.error(detailOf(outcome));
+      }
+    },
+  });
+
+  return (
+    <section aria-label={`${space.name} 记忆`} style={{ marginTop: 8, padding: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <Typography.Text strong>「{space.name}」记忆</Typography.Text>
+        <Button
+          size="small"
+          icon={<ThunderboltOutlined />}
+          loading={dream.isPending}
+          onClick={() => dream.mutate()}
+        >
+          立即整理记忆
+        </Button>
+      </div>
+      {memories.length > 0 ? (
+        <List
+          size="small"
+          dataSource={memories}
+          renderItem={(entry) => (
+            <List.Item
+              key={entry.id}
+              actions={[
+                <Button
+                  key="delete"
+                  type="link"
+                  size="small"
+                  danger
+                  onClick={() => remove.mutate(entry.id)}
+                >
+                  删除
+                </Button>,
+              ]}
+            >
+              <Space size="small" direction="vertical">
+                <Space size="small">
+                  <Tag color={entry.kind === "digest" ? "purple" : "green"}>
+                    {entry.kind === "digest" ? "整理产物" : "会话记忆"}
+                  </Tag>
+                  <Typography.Text strong>{entry.title}</Typography.Text>
+                </Space>
+                <Typography.Text
+                  type="secondary"
+                  style={{
+                    whiteSpace: "pre-wrap",
+                    display: "block",
+                    maxWidth: 360,
+                    maxHeight: "4.5em",
+                    overflow: "hidden",
+                  }}
+                >
+                  {entry.content}
+                </Typography.Text>
+              </Space>
+            </List.Item>
+          )}
+        />
+      ) : (
+        <Typography.Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+          暂无记忆条目；会话回写与整理产物将在此展示。
+        </Typography.Text>
+      )}
+    </section>
+  );
+}
+
 export function Workspace() {
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
@@ -344,6 +469,7 @@ export function Workspace() {
           onSelect={(space) => setSelectedSpaceId(space.id)}
         />
         {selectedSpace !== null && <FolderPanel space={selectedSpace} />}
+        {selectedSpace !== null && <MemoryPanel space={selectedSpace} />}
         {custom.length === 0 && !creating && (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}

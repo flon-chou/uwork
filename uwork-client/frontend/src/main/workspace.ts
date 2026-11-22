@@ -115,4 +115,29 @@ export function registerWorkspaceIpc(): void {
         { method: "DELETE" },
       ),
   );
+
+  // —— T-a06 记忆页与 dream 双形态（US-CLI-21；§8.7/§8.13）——
+
+  // 记忆条目清单（digest/daily 卡片投影；不暴露记忆库物理路径）
+  ipcMain.handle("workspace:memories", (_e, spaceId: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/memories`),
+  );
+
+  // 删除记忆条目（内核删卡＋reindex 先于返回）
+  ipcMain.handle(
+    "workspace:deleteMemory",
+    (_e, spaceId: string, memoryId: string) =>
+      kernelSpaceJson(
+        `/v1/spaces/${encodeURIComponent(spaceId)}/memories/${encodeURIComponent(memoryId)}`,
+        { method: "DELETE" },
+      ),
+  );
+
+  // 立即整理记忆（manual→官方 auto_dream；计费独立项经既有云端链）
+  ipcMain.handle("workspace:dream", (_e, spaceId: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}/dream`, {
+      method: "POST",
+      body: { source: "manual" },
+    }),
+  );
 }

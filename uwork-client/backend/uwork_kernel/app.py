@@ -30,7 +30,9 @@ from fastapi import FastAPI
 from uwork_kernel import runtime_paths
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router
+from uwork_kernel.dream import DreamService, build_dream_router
 from uwork_kernel.identity import ticket_middleware_entry
+from uwork_kernel.memory_registry import MemoryRegistry
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.space_policy import (
     PermissionModeWhitelistFilter,
@@ -87,6 +89,12 @@ def build_app(
 
         app.include_router(
             build_spaces_router(spaces_manager, is_session_running=_session_running)
+        )
+        # —— 泳道 a 挂接段（T-a06；§8.13 记忆/dream 端点；共享文件：只追加）——
+        app.include_router(
+            build_dream_router(
+                DreamService(MemoryRegistry(account_dir)), spaces_manager
+            )
         )
     if account_id is not None:
         # 账号运行时：账号目录与双库随装配就位（不再依赖登录回调）

@@ -72,6 +72,11 @@ const api = {
       ipcRenderer.invoke("workspace:setPrimary", spaceId, folderId),
     unbind: (spaceId: string, folderId: string) =>
       ipcRenderer.invoke("workspace:unbind", spaceId, folderId),
+    // 阶段 5 T-a06：记忆页与 dream 双形态（追加段）
+    memories: (spaceId: string) => ipcRenderer.invoke("workspace:memories", spaceId),
+    deleteMemory: (spaceId: string, memoryId: string) =>
+      ipcRenderer.invoke("workspace:deleteMemory", spaceId, memoryId),
+    dream: (spaceId: string) => ipcRenderer.invoke("workspace:dream", spaceId),
   },
 };
 

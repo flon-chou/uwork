@@ -62,6 +62,10 @@ interface UworkBridge {
     bindFolder: (spaceId: string, realPath: string, confirmed: boolean) => Promise<AuthCallResult>;
     setPrimary: (spaceId: string, folderId: string) => Promise<AuthCallResult>;
     unbind: (spaceId: string, folderId: string) => Promise<AuthCallResult>;
+    // 阶段 5 T-a06：记忆页与 dream（追加段）
+    memories: (spaceId: string) => Promise<AuthCallResult>;
+    deleteMemory: (spaceId: string, memoryId: string) => Promise<AuthCallResult>;
+    dream: (spaceId: string) => Promise<AuthCallResult>;
   };
 }
 
@@ -90,6 +94,15 @@ export interface FolderRowView {
   mode: string;
   is_primary: boolean;
   available: boolean;
+}
+
+/** 记忆条目投影（US-CLI-21：kind=digest/daily；不含记忆库物理路径）。 */
+export interface MemoryEntryView {
+  id: string;
+  kind: "digest" | "daily";
+  title: string;
+  content: string;
+  updated_at: string;
 }
 
 export function detailOf(result: AuthCallResult): string {

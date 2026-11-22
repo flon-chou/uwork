@@ -96,5 +96,9 @@ public final class ApiError {
     public static final String SUBSCRIPTION_NOT_FOUND = "SUBSCRIPTION_NOT_FOUND"; // §5.3（个人订阅空态：无任何订阅行 404，沿 ORG_SUBSCRIPTION_NOT_FOUND 先例）
     public static final String DIAGNOSTIC_EVENT_INVALID = "DIAGNOSTIC_EVENT_INVALID"; // §9.5（诊断上送载荷白名单/结构校验失败，整批拒绝，400）
 
+    // 阶段 5 账号级偏好端点（2026-11-23 T-c01 登记；§9.10/§3.11.1）
+    public static final String PREFERENCE_INVALID = "PREFERENCE_INVALID"; // §9.10/§3.11.1（偏好 PUT 载荷非法，400；两端点共用）
+    public static final String CAPABILITY_POLICY_DENIED = "CAPABILITY_POLICY_DENIED"; // §3.11.1（组织策略外能力启用拒，403；三层拒绝第①层，扩展成员 rejected_capability_ids）
+
     private ApiError() {}
 }

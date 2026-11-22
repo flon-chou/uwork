@@ -19,16 +19,19 @@ public class ReconcileAdminController {
     private final ReconcileJob job;
     private final AdjustmentService adjustments;
     private final com.uwork.server.admin.AdminAuditWriter audit;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public ReconcileAdminController(
             ReconcileQueryService query,
             ReconcileJob job,
             AdjustmentService adjustments,
-            com.uwork.server.admin.AdminAuditWriter audit) {
+            com.uwork.server.admin.AdminAuditWriter audit,
+            org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.query = query;
         this.job = job;
         this.adjustments = adjustments;
         this.audit = audit;
+        this.jdbc = jdbc;
     }
 
     @GetMapping("/reconcile/daily")
@@ -51,6 +54,42 @@ public class ReconcileAdminController {
     @GetMapping("/reconcile/rounds/{reply_id}")
     Map<String, Object> roundDetail(@PathVariable("reply_id") String replyId) {
         return query.roundDetail(replyId);
+    }
+
+    /** 每月口径报表（§5.5.3 Q-1/Q-5 登记：UTC 月；只读、元数据级）。 */
+    @GetMapping("/reconcile/monthly")
+    Map<String, Object> monthly(@RequestParam("month") String month) {
+        return query.monthly(month);
+    }
+
+    /**
+     * payment_conflict 人工处置（Q-1b：仅线下处置确认）——运营线下完成退款/客户协商后标记
+     * 已处置（终态 closed）＋审计；平台侧零资金操作、无手动履约分支；未处置不得重复发放。
+     */
+    @PostMapping("/orders/{id}/conflict-resolution")
+    Map<String, Object> resolveConflict(@PathVariable("id") String orderId) {
+        Map<String, Object> order = jdbc.queryForMap(
+                "SELECT id, status, paid_at, amount, conflict_reason FROM business_order WHERE"
+                        + " id = ?",
+                orderId);
+        if (!"payment_conflict".equals(String.valueOf(order.get("status")))) {
+            throw new com.uwork.server.api.ApiException(
+                    null, org.springframework.http.HttpStatus.CONFLICT,
+                    "仅 payment_conflict 订单可处置（当前 " + order.get("status") + "）");
+        }
+        jdbc.update(
+                "UPDATE business_order SET status = 'closed' WHERE id = ? AND status ="
+                        + " 'payment_conflict'",
+                orderId);
+        audit.write(
+                "admin.order.conflict_resolved",
+                "business_order",
+                orderId,
+                Map.of("status", "payment_conflict", "paid_at", String.valueOf(order.get("paid_at")),
+                        "amount", String.valueOf(order.get("amount")),
+                        "conflict_reason", String.valueOf(order.get("conflict_reason"))),
+                Map.of("status", "closed", "resolution", "线下处置确认（平台侧零资金操作）"));
+        return Map.of("id", orderId, "status", "closed");
     }
 
     /** frozen 主体恢复（§5.5.3 既有语义 HTTP 化：运营确认、version+1、审计、旧停止轮不复活）。 */

@@ -169,7 +169,9 @@ class DualProductLineIT extends ItBase {
             "GET /api/v1/admin/reconcile/unpaired",
             "GET /api/v1/admin/reconcile/rounds/{reply_id}",
             "POST /api/v1/admin/billing/subjects/{owner_type}/{owner_id}/reactivate",
-            "POST /api/v1/admin/billing/adjustments");
+            "POST /api/v1/admin/billing/adjustments",
+            "GET /api/v1/admin/reconcile/monthly",   // §5.5.3 Q-1/Q-5 登记，T11 落码
+            "POST /api/v1/admin/orders/{id}/conflict-resolution"); // Q-1b，T11 落码
 
     @Autowired ApplicationContext context;
     @Autowired Environment environment;

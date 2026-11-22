@@ -1,6 +1,5 @@
 package com.uwork.server.it;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -16,9 +15,10 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
 /**
- * 迁入链路（计划 T04：CSV 同源＋重发 ≤3 口径不破坏；T11 补验-1 复用本类扩全流程）。
+ * 迁入链路（计划 T04：CSV 同源＋重发 ≤3；T11 补验-1：US-PLT-12 全流程 GWT 收口）。
  */
 @Tag("it")
 @SpringBootTest
@@ -37,12 +37,15 @@ class OrgMigrationFlowIT extends ItBase {
     @BeforeEach
     void setup() throws Exception {
         jdbc.update("DELETE FROM system_audit_event");
+        jdbc.update("DELETE FROM business_usage_record");
         jdbc.update("DELETE FROM business_settle_batch");
+        jdbc.update("DELETE FROM business_gateway_call_record");
         jdbc.update("DELETE FROM business_gateway_token");
         jdbc.update("DELETE FROM business_device");
         ItDatabase.clearLedgerEntries(jdbc);
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_billing_subject");
+        jdbc.update("DELETE FROM business_order");
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
@@ -60,7 +63,7 @@ class OrgMigrationFlowIT extends ItBase {
         jdbc.update("DELETE FROM system_auth_config");
         ItAccounts.seedOrganization(mvc, mailBox, jdbc, ORG_ID, "p4-f-owner@example.com", 10);
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "p4-f-operator@example.com");
-        // 运营建组织＋过渡套餐代开（迁入步骤 1~2，T02 已落）＋CSV 邀请（步骤 3~4，本任务收口）
+        // 运营建组织＋过渡套餐代开（迁入步骤 1~2，T02 已落）＋CSV 邀请（步骤 3~4，T04 收口）
         MockMultipartFile csv = new MockMultipartFile(
                 "file",
                 "roster.csv",
@@ -77,20 +80,20 @@ class OrgMigrationFlowIT extends ItBase {
     @Test
     void 迁入csv同源建邀请_非operator拒_看板可见() throws Exception {
         // 同源：与组织侧一致的校验/发信（legacy-a/legacy-b pending＋邮件）
-        assertThat(jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM business_organization_invitation WHERE organization_id"
-                                + " = ? AND status = 'pending'",
-                        Integer.class,
-                        ORG_ID))
-                .isEqualTo(2);
-        assertThat(mailBox.bodies().stream()
+        Integer pending = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_organization_invitation WHERE organization_id = ?"
+                        + " AND status = 'pending'",
+                Integer.class,
+                ORG_ID);
+        org.assertj.core.api.Assertions.assertThat(pending).isEqualTo(2);
+        org.assertj.core.api.Assertions.assertThat(mailBox.bodies().stream()
                         .anyMatch(b -> b != null && b.contains("legacy-a@example.com"))).isTrue();
         // 非 operator 拒（ADMIN_FORBIDDEN 拦截器口径）
-        String plainToken2 = ItAccounts.registerUser(mvc, mailBox, jdbc, "p4-f-plain@example.com");
+        String plainUser = ItAccounts.registerUser(mvc, mailBox, jdbc, "p4-f-plain@example.com");
         mvc.perform(multipart("/api/v1/admin/org-migrations/" + ORG_ID + "/invitations")
                         .file(new MockMultipartFile(
                                 "file", "x.csv", "text/csv", "x@example.com,member".getBytes()))
-                        .header("Authorization", "Bearer " + plainToken2))
+                        .header("Authorization", "Bearer " + plainUser))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ADMIN_FORBIDDEN"));
         // 看板可见 CSV 产生的邀请
@@ -111,7 +114,7 @@ class OrgMigrationFlowIT extends ItBase {
             mvc.perform(post("/api/v1/admin/org-migrations/" + ORG_ID + "/resend-pending")
                             .header("Authorization", "Bearer " + operatorToken)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"invitation_ids\":[\"" + invitationId + "\"]}"))
+                            .content(bodyOf(invitationId)))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.resent[0].resend_count").value(i));
         }
@@ -119,13 +122,107 @@ class OrgMigrationFlowIT extends ItBase {
         mvc.perform(post("/api/v1/admin/org-migrations/" + ORG_ID + "/resend-pending")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"invitation_ids\":[\"" + invitationId + "\"]}"))
+                        .content(bodyOf(invitationId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rejected[0].reason").value(
                         org.hamcrest.Matchers.containsString("上限")));
     }
 
+    // ===== 补验-1：迁入全流程 GWT（US-PLT-12；阶段 3 Q-7 后置项收口）=====
+
+    @Test
+    void 迁入全流程_建组织_过渡套餐_CSV_逐步接受_看板_重发_完成标记() throws Exception {
+        // 步骤 1：运营建组织（独立 owner 账号——主 rig owner 已占用单归属）
+        ItAccounts.registerUser(mvc, mailBox, jdbc, "p4-f9-owner@example.com");
+        MvcResult created = mvc.perform(post("/api/v1/admin/organizations")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"全流程迁入组织\",\"owner_account_id\":\""
+                                + accountId("p4-f9-owner@example.com") + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String fullOrgId = com.jayway.jsonpath.JsonPath.read(
+                created.getResponse().getContentAsString(), "$.id");
+        // 步骤 2：过渡套餐（席位 2：一名已接受＋一名待接受）
+        jdbc.update(
+                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pl00000f902',"
+                        + " 'it-plan-mig-full', 'organization', 'published')");
+        jdbc.update(
+                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
+                        + " billing_cycle, credits_included, seat_count, status, published_at)"
+                        + " VALUES ('pv00000f902', 'pl00000f902', 1, 100, 'CNY', 'monthly', 1000,"
+                        + " 3, 'published', NOW(6))"); // 席位 3＝owner＋两名被邀
+        mvc.perform(post("/api/v1/admin/organizations/" + fullOrgId + "/subscriptions/grant")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"plan_version_id\":\"pv00000f902\"}"))
+                .andExpect(status().isOk());
+        // 步骤 3~4：CSV 批量邀请（两名未注册旧成员）
+        mailBox.clear();
+        mvc.perform(multipart("/api/v1/admin/org-migrations/" + fullOrgId + "/invitations")
+                        .file(new MockMultipartFile(
+                                "file", "roster.csv", "text/csv",
+                                ("mail,role\nlegacy-full-a@example.com,member\n"
+                                        + "legacy-full-b@example.com,member\n").getBytes()))
+                        .header("Authorization", "Bearer " + operatorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.created.length()").value(2));
+        // 步骤 5：逐步接受（一步建号）＋看板核验名单 vs 已加入 vs 席位
+        String tokenA = extractToken("legacy-full-a@example.com");
+        mvc.perform(post("/api/v1/auth/register/invited")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"token\":\"" + tokenA + "\",\"password\":\"sun-lamp-harbor\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/api/v1/admin/org-migrations/" + fullOrgId)
+                        .header("Authorization", "Bearer " + operatorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.listed").value(2))
+                .andExpect(jsonPath("$.summary.joined").value(1))
+                .andExpect(jsonPath("$.summary.seats").value(3));
+        // 步骤 6：对未响应者重发 ≤3（第 4 次拒）
+        String invitationId = jdbc.queryForObject(
+                "SELECT id FROM business_organization_invitation WHERE organization_id = ? AND"
+                        + " invited_email = 'legacy-full-b@example.com'",
+                String.class,
+                fullOrgId);
+        for (int i = 1; i <= 3; i++) {
+            mvc.perform(post("/api/v1/admin/org-migrations/" + fullOrgId + "/resend-pending")
+                            .header("Authorization", "Bearer " + operatorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(bodyOf(invitationId)))
+                    .andExpect(status().isOk());
+        }
+        mvc.perform(post("/api/v1/admin/org-migrations/" + fullOrgId + "/resend-pending")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bodyOf(invitationId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rejected[0].reason").value(
+                        org.hamcrest.Matchers.containsString("上限")));
+        // 步骤 7：完成标记（看板终态）
+        mvc.perform(post("/api/v1/admin/org-migrations/" + fullOrgId + "/complete")
+                        .header("Authorization", "Bearer " + operatorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.migration_completed").value(true));
+        // 红线：成员一律新注册——未响应者无账号（邀请 pending 留痕）
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM business_account WHERE primary_email IN"
+                                + " ('legacy-full-a@example.com','legacy-full-b@example.com')",
+                        Integer.class))
+                .isEqualTo(1);
+    }
+
     // ===== 装配助手 =====
+
+    private String bodyOf(String invitationId) {
+        return "{\"invitation_ids\":[\"" + invitationId + "\"]}";
+    }
+
+    private String accountId(String email) {
+        return jdbc.queryForObject(
+                "SELECT id FROM business_account WHERE primary_email = ?", String.class, email);
+    }
 
     private String extractToken(String email) {
         for (String body : mailBox.bodies()) {

@@ -345,8 +345,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='OrgSpaceIT,RoundIT' -Dgroups=it -Dsu
 | 补验-2 | 月度口径（有订单/实扣/上游成本/尾差的样本月） | 四列分列（Q-5 月份口径）；与日对账/账本恒等一致；元数据级无正文 |
 | 补验-3 | payment_conflict 处置视图 | 可查 paid_at/金额/原因；人工处置留审计；未处置不重复发放 |
 
-- [ ] 报表只读（对账查询不执行写操作——整改 T09 口径延续）。
-- [ ] 回写总纲：US-PLT-16 每月口径已补验、US-PLT-12 完整 GWT 已闭合。
+- [x] 报表只读（对账查询不执行写操作——整改 T09 口径延续）。（MonthlyReportIT 断言查询前后审计行数不变）
+- [x] 回写总纲：US-PLT-16 每月口径已补验、US-PLT-12 完整 GWT 已闭合。（implementation-plan §3 阶段 3 验收门补验收口注记，2026-11-22）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='OrgMigrationFlowIT,MonthlyReportIT,ReconcileAdminIT' -Dgroups=it -Dsurefire.exclude.it=

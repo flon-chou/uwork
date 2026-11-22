@@ -66,6 +66,52 @@ public class ReconcileQueryService {
     }
 
     /** reply_id 三源明细：网关调用记录 × usage × 账本流水按真实关联键串联（REQ-QUALITY-06；元数据级）。 */
+    /**
+     * 每月口径报表（计划 T11；§5.5.3 2026-11-22 Q-1/Q-5 登记）：月份=UTC 自然月；订单收入按
+     * fulfillment_at 月归集（代开无订单行不入收入）；四列分列＝月度订单收入/用户实扣/上游成本/
+     * 平台承担尾差；与账本/调用明细同源恒等；只读、元数据级无正文（REQ-QUALITY-04）。
+     */
+    public Map<String, Object> monthly(String month) {
+        if (month == null || !month.matches("^\\d{4}-(0[1-9]|1[0-2])$")) {
+            throw new com.uwork.server.api.ApiException(
+                    null, org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "month 须为 UTC 月格式 YYYY-MM");
+        }
+        String rangeStart = month + "-01 00:00:00";
+        String rangeEnd = "DATE_ADD('" + rangeStart + "', INTERVAL 1 MONTH)";
+        // 订单收入：已履约订单（fulfillment_at 落在本月；payment_conflict/closed 不计）
+        java.math.BigDecimal orderRevenue = jdbc.queryForObject(
+                "SELECT COALESCE(SUM(amount), 0) FROM business_order WHERE fulfillment_at >= '"
+                        + rangeStart + "' AND fulfillment_at < " + rangeEnd
+                        + " AND status = 'paid'",
+                java.math.BigDecimal.class);
+        // 用户实扣／平台承担尾差：usage 明细同源（charged/platform_covered 按入账月）
+        Map<String, Object> usage = jdbc.queryForMap(
+                "SELECT COALESCE(SUM(charged_credits), 0) AS charged, COALESCE(SUM("
+                        + "platform_covered_credits), 0) AS platform FROM business_usage_record"
+                        + " WHERE created_at >= '" + rangeStart + "' AND created_at < " + rangeEnd);
+        // 上游成本（原币；仅 deepseek USD 一档时标 currency；多币种分列）
+        var upstream = jdbc.queryForList(
+                "SELECT upstream_currency AS currency, COALESCE(SUM(upstream_cost), 0) AS cost FROM"
+                        + " business_gateway_call_record WHERE accounted_at >= '" + rangeStart
+                        + "' AND accounted_at < " + rangeEnd + " AND upstream_cost IS NOT NULL"
+                        + " GROUP BY upstream_currency");
+        // 过渡代开（不入收入，审计可查）：本月 transition_grant 流水计数
+        Integer transitionGrants = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_credit_ledger_entry WHERE entry_type = 'grant'"
+                        + " AND ref_type = 'transition_grant' AND created_at >= '" + rangeStart
+                        + "' AND created_at < " + rangeEnd,
+                Integer.class);
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("month", month);
+        result.put("order_revenue", orderRevenue);
+        result.put("user_charged_credits", usage.get("charged"));
+        result.put("platform_covered_credits", usage.get("platform"));
+        result.put("upstream_cost", upstream);
+        result.put("transition_grants_excluded_from_revenue", transitionGrants);
+        return result;
+    }
+
     public Map<String, Object> roundDetail(String replyId) {
         List<Map<String, Object>> calls = jdbc.queryForList(
                 "SELECT request_id, retry_seq, model_id, status, usage_precision, is_billable,"

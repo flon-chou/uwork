@@ -397,18 +397,17 @@ public class InvitationService {
             body.put("replayed", true);
             return new Outcome(Kind.REUSED, body, null);
         }
-        // 席位校验：active 成员＋pending 邀请＋1 ≤ 席位总量
+        // 席位校验：仅按 active 成员计（pending 不占席——§7.11 原文；整改 F-07 回登记口径）
         int active = access.activeMemberCount(organizationId);
-        int pendingCount = access.pendingInvitationCount(organizationId);
-        if (active + pendingCount + 1 > access.effectiveSeats(organizationId)) {
+        if (active + 1 > access.effectiveSeats(organizationId)) {
             if (fromCsv) {
                 return new Outcome(Kind.FAILED, null, "席位不足（ORG_SEAT_FULL，请先扩容）");
             }
             throw new ApiException(
                     ApiError.ORG_SEAT_FULL,
                     HttpStatus.CONFLICT,
-                    "组织席位已满（active " + active + " + pending " + pendingCount
-                            + " + 1 > 席位 " + access.effectiveSeats(organizationId)
+                    "组织席位已满（active " + active + " + 1 > 席位 "
+                            + access.effectiveSeats(organizationId)
                             + "），请升级套餐扩容");
         }
         InvitationTokenService.Issued issued = tokens.issue();

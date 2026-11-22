@@ -16,7 +16,8 @@
 |---|---|---|---|
 | Q-3 | @ant-design/x 与 antd ^6.7.1 兼容 | **通过**：最新稳定版 **2.10.0**，peerDependencies=`antd ^6.1.1`＋`react >=18.0.0`；本仓 antd ^6.7.1＋react ^19.3.1 满足（2026-11-23 npm registry 亲验）。引入动作落 T-a07（届时 `pnpm view` 复核最新稳定版后安装） | `npm view @ant-design/x@2.10.0 peerDependencies` |
 | Q-4 | 前端组件测试基建 | **通过**（2026-11-23）：vitest 5.1.1＋jsdom 31.0.1＋@testing-library/react 16.3.3（＋必需 peer @testing-library/dom 10.4.2）＋@testing-library/jest-dom 8.0.0＋@vitejs/plugin-react 6.3.0，均 `pnpm view` 核证最新稳定且与既有 vite ^8.3.8 栈相容（jest-dom 8 peer 恰要求 vitest ≥5，故不与 console 钉版 vitest 4 混搭）；`make client-check` 扩为 typecheck＋组件测试两门，主仓库合并后亲验全绿（1 passed/1）。冒烟=App.test.tsx（window.uwork 全量签名桩→真实渲染登录页）；electron.vite.config.ts 不存在（electron-vite 默认布局），vitest 配置零别名圈定 src/renderer/src 与构建同构 | wt/q4-vitest 58e95a3→main 并入；版本矩阵见左 |
-| P-10 | skill_paths 粒度/撤销 API/PATCH 四字段/RAG 两模式/dream 形态 | 待 T-b04/T-c04/T-c08/T-a06 实现前核证 | （待回填） |
+| P-10 | skill_paths 粒度/撤销 API（T-b04 实现前核证；2026-11-23 统筹预核证） | **成立（附一项语义修正）**：①粒度——`skill_paths: list[str]` 构造参数逐技能目录（每项须含 SKILL.md，种子按目录逐个打包，`workspace/_local_workspace.py:1644`）；②撤销——公开 API `remove_skill(name, *, agent_id=None)`（`workspace/_local_workspace.py:972`，按 agent-facing 名称删分区目录并更新 .index，删后不复活——分区存在即 equipped 标记）；③种子语义修正——`_setup_skills` 在种子模板非空时**跳过重播种**（"assume the prior run is the source of truth"，`workspace/_base.py:1633`），且 `reset()` 后 skill_paths 不重播——**skill_paths 不能作为既有工作区实例的停用过滤器**。替代机制（官方公开面内）：新会话/新工作区实例以 skill_paths=当日启用集播种；既有实例增量维护走公开 `list_skills`/`add_skill(skill_path, agent_id)`/`remove_skill(name, agent_id)`（新增启用→add_skill、停用→remove_skill）——EVIDENCE-11「种子＋运行副本」两阶段撤销对应＝default 分区＋各 agent 分区逐个 remove_skill＋新实例不再含该目录。种子目录常量 `.seed` 在私有模块 `workspace/_base.py`（SKILL_SEED_DIR），**禁导入**——产品代码只经公开方法触达 | 官方 2.0.12 源码（.venv site-packages）逐行取证，位置见左 |
+| P-10b | PATCH 四字段/409/422（T-c04）、RAG 两模式（T-c08）、dream 形态（T-a06） | 待对应任务实现前核证（由该泳道代理执行并回报） | （待回填） |
 
 ## 3. 任务执行台账
 

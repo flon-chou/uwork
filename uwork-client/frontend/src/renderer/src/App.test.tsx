@@ -1,0 +1,71 @@
+// Q-4 测试基建冒烟：App 真渲染进 jsdom——preload 桥（window.uwork）打桩，
+// restore 无持久会话 → 路由落登录页，antd 登录卡与邮箱密码表单真实渲染。
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import type { AuthCallResult } from "./api";
+
+const ok = (body: AuthCallResult["body"]): Promise<AuthCallResult> => Promise.resolve({ status: 200, body });
+
+// 桩体按 api.ts 的 UworkBridge 全量签名构造（Window["uwork"]，ADR-022 消费方自持类型），防接口漂移
+const uworkStub: Window["uwork"] = {
+  auth: {
+    getAuthConfig: () =>
+      ok({
+        version: 1,
+        login_methods: { email_password: true, phone_password: false, wechat: false },
+        registration: {
+          email: true,
+          open_registration: true,
+          email_domain_allowlist: [],
+          human_verification: "none",
+        },
+        login_page: { default_method: "email_password", method_order: ["email_password"] },
+      }),
+    requestCode: () => ok({}),
+    register: () => ok({}),
+    login: () => ok({}),
+    restore: () => Promise.resolve({ account: null }),
+    logout: () => Promise.resolve({ logged_out: true, remote_confirmed: true }),
+    reset: () => ok({}),
+    resetConfirm: () => ok({}),
+  },
+  app: { dataRoot: () => Promise.resolve("/tmp/uwork") },
+  invite: {
+    registerInvited: () => ok({}),
+    accept: () => ok({}),
+    onToken: () => () => {},
+  },
+  org: {
+    me: () => ok({}),
+    detail: () => ok({}),
+    spaces: () => ok({}),
+    createSpace: () => ok({}),
+    leave: () => ok({}),
+  },
+};
+
+describe("App 冒烟", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("restore 无持久会话时渲染登录页", async () => {
+    vi.stubGlobal("uwork", uworkStub);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("登录 UWork")).toBeInTheDocument();
+    expect(screen.getByLabelText("邮箱")).toBeInTheDocument();
+    // antd 对两字中文按钮自动插入空格（可访问名「登 录」），用正则兼容
+    expect(screen.getByRole("button", { name: /登\s*录/ })).toBeInTheDocument();
+  });
+});

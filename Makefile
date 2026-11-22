@@ -74,8 +74,9 @@ kernel-test:
 kernel-lint:
 	cd uwork-client/backend && uv run ruff check . && uv run mypy
 
+# 客户端两门（Q-4）：类型＋组件测试；形制沿 console-check（vitest 基建对齐 uwork-console 先例）
 client-check:
-	cd uwork-client/frontend && pnpm typecheck
+	cd uwork-client/frontend && pnpm typecheck && pnpm test
 
 # console 三门（P-7）：类型＋组件测试；构建门在提交前以 pnpm build 复核（防产物入库）
 console-check:

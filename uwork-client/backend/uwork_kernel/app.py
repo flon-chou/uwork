@@ -28,6 +28,13 @@ from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
 
 from uwork_kernel import runtime_paths
+from uwork_kernel.capability_assembly import (
+    AssemblyInput,
+    _default_org_fetch,
+    _default_pref_get,
+    _default_pref_put,
+    build_enable_disable_router,
+)
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router
 from uwork_kernel.identity import ticket_middleware_entry
@@ -61,10 +68,17 @@ def build_app(
         official_account = account_id
         basedir = account_dir
     engine_db.parent.mkdir(parents=True, exist_ok=True)
+    skill_paths: list[str] | None = None
+    if account_id is not None:
+        init_databases(account_dir)  # 播种输入先于官方装配（表须就位）
+        # T-b04：新工作区以 skill_paths=启用集播种（逐能力目录，不传全根 §3.2.1）
+        skill_paths = [str(d) for d in AssemblyInput(
+            data_root, account_dir).build()] or None
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=InMemoryMessageBus(),
-        workspace_manager=LocalWorkspaceManager(basedir=str(basedir)),
+        workspace_manager=LocalWorkspaceManager(
+            basedir=str(basedir), skill_paths=skill_paths),
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
     )
     if account_id is not None:
@@ -89,6 +103,15 @@ def build_app(
                 CapabilityInstaller(data_root, scope="account", account_dir=account_dir),
                 org_policy_fetch=_default_org_policy_fetch(server_url),
                 signing_secret=secret,
+            )
+        )
+        # —— 泳道 b 启停端点（T-b04；§3.18；只追加）——
+        app.include_router(
+            build_enable_disable_router(
+                AssemblyInput(data_root, account_dir),
+                pref_get=_default_pref_get(server_url),
+                pref_put=_default_pref_put(server_url),
+                org_fetch=_default_org_fetch(server_url),
             )
         )
     return app

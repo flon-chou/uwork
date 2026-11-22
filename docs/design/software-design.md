@@ -1418,7 +1418,9 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 - 组织策略 `custom_capability_disabled=1` 时：三种创建方式全部关闭（服务端+内核双层强制，内核校验安装来源），界面入口隐藏并说明。**作用域=该组织成员账号全域（含个人空间；OQ-09 已裁 2026-11-10）**——能力安装/启用为设备/账号级（§3.11），仅组织空间禁用会留下「个人空间创建→组织空间启用」的跨空间装配绕过路径。
 - 安全校验：自签+「未验证发布者」标记；导入件执行与市场件同级的安全扫描（脚本静态分析、网络域、敏感路径读取）；Agent 创建产物同样过扫描。
-- 编辑产生新版本（版本号自增，旧版可回滚）；删除需确认且被插件/专家引用时提示影响面（§3.9 孤儿规则）。
+- 编辑产生新版本（版本号自增，旧版可回滚——各版本制品存于能力目录内 `.uwork-versions/`，回滚＝以旧版内容产生新版本号）；删除需确认且被插件/专家引用时提示影响面（§3.9 孤儿规则）。
+
+**错误码登记（本节，2026-11-23 阶段 5 T-b06）**：`CAPABILITY_AGENT_CONFIRM_REQUIRED`（Agent 创建未经用户确认不落盘——内核层红线，先校验后落盘零残留）、`CAPABILITY_CUSTOM_INVALID`（创建/编辑载荷非法：字段缺失、三类形态不符、导入路径越界）、`CAPABILITY_CUSTOM_SCAN_REJECTED`（同级安全扫描拒——载荷含疑似凭证明文，§3.10 红线前置）；组织策略禁用复用 §3.11.1 `CAPABILITY_POLICY_DENIED`（内核层：经控制面以调用方令牌核验 /me/organization，`custom_capability_disabled=1` 时三方式全拒——绕过界面直调内核同样被拒）。**自签实现口径（本节）**：自签＝内核进程密钥 HMAC-SHA256 摘要签名（私钥不入数据根，§1.4；账号级钥匙串签名密钥为主进程基建演进位），安装行 `origin_ref='未验证发布者'`＋随目录清单留签名值。
 
 ## 3.13 场景期望结果表（七场景）
 
@@ -1517,7 +1519,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | POST | `/v1/capabilities/install` | 发起安装 `{capability_id, version}`：经云端制品端点下载→`InstallerGuard` 三防校验→固定目录落位→operation 先持久化（§3.3.1/§3.3.3 状态机） |
 | POST | `/v1/capabilities/{id}/uninstall` | 卸载（§3.9；界面二次确认；内核校验引用影响面） |
 | POST | `/v1/capabilities/{id}/enable` · `/disable` | 启停：写云端单源＋本地缓存（§3.11.1 契约）；装配变化下一轮生效（§3.2.1） |
-| POST | `/v1/capabilities/custom` | 创建自定义能力 `{kind, payload, origin:'custom'|'agent_created', confirmed}`（§3.12；Agent 创建未经确认不落盘红线在内核层强制） |
+| POST | `/v1/capabilities/custom` | 创建自定义能力 `{kind, payload, origin:'custom'|'agent_created', confirmed, method:'form'|'import'}`（§3.12；Agent 创建未经确认不落盘红线在内核层强制；编辑＝同 `capability_id` 再创建走更新语义新版本；删除影响面经 GET /v1/capabilities 的 references 视图；2026-11-23 T-b06 语义回写） |
 | GET | `/v1/capabilities/migration/scan` · POST `/v1/capabilities/migration/import` | 旧根只读扫描/导入（§1.8；origin=migration；范围红线负例在内核层强制） |
 | GET | `/v1/capabilities/operations` | 安装操作对账视图（§3.7 恢复协议状态：非终态操作/隔离区/quarantine） |
 
@@ -2421,7 +2423,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | POST | `/api/v1/invitations/{token}/accept` | 接受邀请（已注册账号路径） |
 | POST | `/api/v1/invitations/{token}/resend` · DELETE（撤销） | 邀请管理（重发重置过期幂等；**组织管理侧重发无次数限制**——≤3 次上限仅迁入工具 resend-pending（§7.4.6），两侧口径不混用） |
 | GET | `/api/v1/organizations/{id}` | 组织详情：名称/信用代码/状态＋席位三数（总量/active 已用/pending 邀请数，§7.11 口径）（2026-11-22 阶段 4 Q-1 登记） |
-| GET | `/api/v1/me/organization` | 当前会话组织归属与角色（无归属空响应）；返回体含**成员可见授权模型集摘要 `allowed_model_ids`**（member 不可读 policy 端点，授权集经本端点下发——console 企业域门控与客户端组织页/授权模型置灰视图共用数据源，US-ENT-09 界面层）（2026-11-22 阶段 4 Q-1 登记）；**另含本人当期额度行 `quota{period,quota_credits,used_credits,remaining_credits}`**（member 不可读管理面 quota 端点，客户端组织页额度展示数据源——实现既有字段回写登记，2026-11-22 整改登记）；**另含成员可见授权能力集摘要 `allowed_capability_ids`**（与 allowed_model_ids 同型下发——客户端市场页「组织未授权」置灰与安装禁用视图数据源，US-CLI-35/US-ENT-09 界面层；2026-11-23 阶段 5 Q-1 登记） |
+| GET | `/api/v1/me/organization` | 当前会话组织归属与角色（无归属空响应）；返回体含**成员可见授权模型集摘要 `allowed_model_ids`**（member 不可读 policy 端点，授权集经本端点下发——console 企业域门控与客户端组织页/授权模型置灰视图共用数据源，US-ENT-09 界面层）（2026-11-22 阶段 4 Q-1 登记）；**另含本人当期额度行 `quota{period,quota_credits,used_credits,remaining_credits}`**（member 不可读管理面 quota 端点，客户端组织页额度展示数据源——实现既有字段回写登记，2026-11-22 整改登记）；**另含成员可见授权能力集摘要 `allowed_capability_ids`**（与 allowed_model_ids 同型下发——客户端市场页「组织未授权」置灰与安装禁用视图数据源，US-CLI-35/US-ENT-09 界面层；2026-11-23 阶段 5 Q-1 登记）；**另含成员可见策略摘要 `custom_capability_disabled`**（§3.12.3 内核双层强制之内核层数据源——内核经控制面以调用方令牌核验后拒绝三方式创建，T-b06 绕界面直调内核负例的判定字段；2026-11-23 阶段 5 T-b06 登记） |
 | GET | `/api/v1/organizations/{id}/members` | 成员列表（owner/admin）（2026-11-22 阶段 4 Q-1 登记） |
 | DELETE | `/api/v1/organizations/{id}/members/{account_id}` | 移除成员（US-ENT-05；owner/admin；目标 owner 拒 `ORG_OWNER_TRANSFER_REQUIRED`；active→leaving→left＋membership_version+1、席位即时释放；锁序 §7.12）（2026-11-22 阶段 4 Q-1 登记） |
 | POST | `/api/v1/organizations/{id}/leave` | 自助退出（US-ENT-06；owner 退出拒 `ORG_OWNER_TRANSFER_REQUIRED`；即时失效同 §7.12）（2026-11-22 阶段 4 Q-1 登记） |

@@ -16,9 +16,18 @@ import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from uwork_kernel.custom_capability import (
+    CAPABILITY_AGENT_CONFIRM_REQUIRED,
+    CAPABILITY_CUSTOM_INVALID,
+    CAPABILITY_CUSTOM_SCAN_REJECTED,
+    CAPABILITY_POLICY_DENIED,
+    CustomCapabilityError,
+    CustomCapabilityManager,
+    OrgPolicyFetch,
+)
 from uwork_kernel.installer_core import (
     CAPABILITY_ARCHIVE_LOCATION_INVALID,
     CAPABILITY_INSTALL_SWITCH_FAILED,
@@ -215,5 +224,86 @@ def build_installer_router(
     @router.get("/v1/capabilities/operations")
     def list_operations(scope: str = "device") -> dict[str, object]:
         return {"operations": list_operations_view(_installer(scope))}
+
+    return router
+
+
+# —— T-b06：自定义能力端点（§3.18 POST /v1/capabilities/custom；扩展本路由） ——
+
+
+def _default_org_policy_fetch(server_url: str) -> OrgPolicyFetch:
+    """内核层策略核验：以调用方令牌经控制面读 /me/organization（不自报可信）。"""
+
+    def fetch(token: str) -> dict[str, object] | None:
+        import httpx
+
+        try:
+            resp = httpx.get(
+                f"{server_url}/api/v1/me/organization",
+                headers={"Authorization": token},
+                trust_env=False, timeout=10,
+            )
+        except httpx.HTTPError:
+            raise CustomCapabilityError(
+                CAPABILITY_POLICY_DENIED, "组织策略核验不可达，请联网后重试") from None
+        if resp.status_code == 200:
+            value: dict[str, object] | None = resp.json()
+            return value
+        if resp.status_code == 404:  # 无组织归属（§3.11.1：无上下文跳过判定）
+            return None
+        raise CustomCapabilityError(
+            CAPABILITY_POLICY_DENIED, f"组织策略核验失败：{resp.status_code}")
+
+    return fetch
+
+
+class CustomPayload(BaseModel):
+    """§3.18 POST /v1/capabilities/custom 请求体（语义回写见同节）。"""
+
+    kind: str
+    payload: dict[str, object]
+    origin: str = "custom"
+    confirmed: bool = False
+    method: str = "form"
+
+
+_CUSTOM_STATUS_BY_CODE: dict[str, int] = {
+    CAPABILITY_POLICY_DENIED: 403,
+    CAPABILITY_AGENT_CONFIRM_REQUIRED: 409,
+    CAPABILITY_CUSTOM_INVALID: 422,
+    CAPABILITY_CUSTOM_SCAN_REJECTED: 422,
+    CAPABILITY_MANIFEST_INVALID: 422,
+    CAPABILITY_NOT_INSTALLED: 404,
+}
+
+
+def build_custom_router(installer: CapabilityInstaller, *,
+                        org_policy_fetch: OrgPolicyFetch | None = None,
+                        signing_secret: bytes = b"",
+                        ) -> APIRouter:
+    """自定义能力路由（§3.18 custom 端点；账号运行时挂接）。
+
+    内核层策略核验令牌取 ``x-uwork-cloud-token`` 请求头（渲染层经 preload
+    白名单透传云端会话令牌；内核以之向控制面核验，不信任自报策略）。
+    """
+    manager = CustomCapabilityManager(
+        installer, org_policy_fetch=org_policy_fetch, signing_secret=signing_secret)
+    router = APIRouter()
+
+    @router.post("/v1/capabilities/custom")
+    async def create_custom(payload: CustomPayload,
+                            request: Request) -> dict[str, object]:
+        token = request.headers.get("x-uwork-cloud-token", "")
+        try:
+            result = manager.create_custom(
+                payload.payload, payload.origin, confirmed=payload.confirmed,
+                method=payload.method, cloud_token=token)
+        except CustomCapabilityError as exc:
+            raise HTTPException(
+                status_code=_CUSTOM_STATUS_BY_CODE.get(exc.code, 422),
+                detail={"code": exc.code, "message": exc.message}) from exc
+        return {"capability_id": result.capability_id, "kind": result.kind,
+                "version": result.version, "origin": result.origin,
+                "directory": result.directory}
 
     return router

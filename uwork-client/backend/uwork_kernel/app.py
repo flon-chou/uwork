@@ -31,7 +31,12 @@ from uwork_kernel import runtime_paths
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router
 from uwork_kernel.identity import ticket_middleware_entry
-from uwork_kernel.installer_api import build_installer_router
+from uwork_kernel.installer_api import (
+    _default_org_policy_fetch,
+    build_custom_router,
+    build_installer_router,
+)
+from uwork_kernel.installer_core import CapabilityInstaller
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.spaces import SpaceWorkspaceManager, build_spaces_router
 
@@ -75,9 +80,16 @@ def build_app(
         app.include_router(
             build_spaces_router(SpaceWorkspaceManager(account_dir))
         )
-        # —— 泳道 b 产品路由挂接段（T-b01；§3.18 登记；跨泳道共享文件：只追加）——
+        # —— 泳道 b 产品路由挂接段（T-b01/T-b06；§3.18 登记；跨泳道共享文件：只追加）——
         app.include_router(
             build_installer_router(data_root, account_dir=account_dir)
+        )
+        app.include_router(
+            build_custom_router(
+                CapabilityInstaller(data_root, scope="account", account_dir=account_dir),
+                org_policy_fetch=_default_org_policy_fetch(server_url),
+                signing_secret=secret,
+            )
         )
     return app
 

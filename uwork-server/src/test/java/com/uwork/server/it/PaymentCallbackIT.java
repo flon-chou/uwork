@@ -88,8 +88,11 @@ class PaymentCallbackIT extends ItBase {
                 created.getResponse().getContentAsString(), "$.id");
         String outTradeNo = jdbc.queryForObject(
                 "SELECT out_trade_no FROM business_order WHERE id = ?", String.class, orderId);
+        // 金额取订单应付（整改 T03：金额比对启用后回调须回传与应付一致，旧测试同口径修正）
+        String amount = jdbc.queryForObject(
+                "SELECT amount FROM business_order WHERE id = ?", String.class, orderId);
         String body = "{\"out_trade_no\":\"" + outTradeNo + "\",\"result\":\"SUCCESS\","
-                + "\"amount\":\"100.00\"}";
+                + "\"amount\":\"" + amount + "\"}";
         // 伪造签名 → PAYMENT_CALLBACK_INVALID
         callback("fake", body, "bogus-signature").andExpect(status().isBadRequest());
         assertThat(orderStatus(orderId)).isEqualTo("created"); // 拒绝不改单
@@ -155,7 +158,175 @@ class PaymentCallbackIT extends ItBase {
         assertThat(orderStatus(anotherId)).isEqualTo("closed");
     }
 
+    // ===== 整改 T03（F-02/F-03/F-05；P-R2）：回调状态机＋金额比对 =====
+
+    /** F-02 红验①：已处置（closed）订单渠道重投 SUCCESS → 幂等 ack，订单/订阅/批次零变化（不复活履约）。 */
+    @Test
+    void 已处置closed订单重投SUCCESS不复活履约() throws Exception {
+        MvcResult created = mvc.perform(post("/api/v1/orders")
+                        .header("Authorization", ItAccounts.bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"plan_version_id\":\"pv00000c002\",\"seats\":5}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String orderId = com.jayway.jsonpath.JsonPath.read(
+                created.getResponse().getContentAsString(), "$.id");
+        String outTradeNo = jdbc.queryForObject(
+                "SELECT out_trade_no FROM business_order WHERE id = ?", String.class, orderId);
+        // 失败回执 → closed（未履约）
+        String failBody = "{\"out_trade_no\":\"" + outTradeNo + "\",\"result\":\"FAIL\","
+                + "\"amount\":\"0\"}";
+        callback("fake", failBody, sign(failBody)).andExpect(status().isOk());
+        assertThat(orderStatus(orderId)).isEqualTo("closed");
+        int lotsBefore = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_credit_lot WHERE owner_type = 'organization'"
+                        + " AND owner_id = ?",
+                Integer.class,
+                ORG_ID);
+        // 渠道重投 SUCCESS（验签合法）：现状会复活履约——整改后仅幂等 ack
+        String replayBody = "{\"out_trade_no\":\"" + outTradeNo + "\",\"result\":\"SUCCESS\","
+                + "\"amount\":\"" + orderAmount(orderId) + "\"}";
+        callback("fake", replayBody, sign(replayBody)).andExpect(status().isOk());
+        assertThat(orderStatus(orderId)).isEqualTo("closed"); // 终态 closed 不复活
+        assertThat(jdbc.queryForObject(
+                        "SELECT paid_at IS NULL AND fulfillment_at IS NULL FROM business_order"
+                                + " WHERE id = ?",
+                        Boolean.class,
+                        orderId))
+                .isTrue(); // 零入账零履约
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM business_credit_lot WHERE owner_type ="
+                                + " 'organization' AND owner_id = ?",
+                        Integer.class,
+                        ORG_ID))
+                .isEqualTo(lotsBefore); // 批次零变化
+        assertThat(jdbc.queryForObject(
+                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
+                                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                        String.class,
+                        ORG_ID))
+                .isNotEqualTo("pv00000c002"); // 订阅版本零变化（未切换）
+    }
+
+    /** F-03 红验②：验签合法但金额与应付不等 → payment_conflict（原因「金额不符」）不入账。 */
+    @Test
+    void 金额不符合法回调转paymentConflict不入账() throws Exception {
+        MvcResult created = mvc.perform(post("/api/v1/orders")
+                        .header("Authorization", ItAccounts.bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"plan_version_id\":\"pv00000c002\",\"seats\":5}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String orderId = com.jayway.jsonpath.JsonPath.read(
+                created.getResponse().getContentAsString(), "$.id");
+        String outTradeNo = jdbc.queryForObject(
+                "SELECT out_trade_no FROM business_order WHERE id = ?", String.class, orderId);
+        int revisionBefore = jdbc.queryForObject(
+                "SELECT revision FROM business_subscription WHERE owner_type = 'organization'"
+                        + " AND owner_id = ? AND status IN ('active','past_due')",
+                Integer.class,
+                ORG_ID);
+        // 0.01 对数百级应付订单（验签合法）：现状全额履约——整改后转冲突不入账
+        String body = "{\"out_trade_no\":\"" + outTradeNo + "\",\"result\":\"SUCCESS\","
+                + "\"amount\":\"0.01\"}";
+        callback("fake", body, sign(body)).andExpect(status().isOk());
+        assertThat(orderStatus(orderId)).isEqualTo("payment_conflict");
+        assertThat(jdbc.queryForObject(
+                        "SELECT conflict_reason FROM business_order WHERE id = ?",
+                        String.class,
+                        orderId))
+                .contains("金额不符");
+        assertThat(jdbc.queryForObject(
+                        "SELECT paid_at IS NOT NULL AND fulfillment_at IS NULL FROM business_order"
+                                + " WHERE id = ?",
+                        Boolean.class,
+                        orderId))
+                .isTrue(); // 保留 paid_at、不履约
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM business_credit_lot WHERE owner_type ="
+                                + " 'organization' AND owner_id = ?",
+                        Integer.class,
+                        ORG_ID))
+                .isZero(); // 不入账
+        assertThat(jdbc.queryForObject(
+                        "SELECT revision FROM business_subscription WHERE owner_type ="
+                                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                        Integer.class,
+                        ORG_ID))
+                .isEqualTo(revisionBefore); // revision 零变化
+        assertThat(jdbc.queryForObject(
+                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
+                                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                        String.class,
+                        ORG_ID))
+                .isNotEqualTo("pv00000c002"); // 版本未切换
+    }
+
+    /** F-05 红验③：失败回执重放第二遍 → revision 不再 +1（关单未实际生效不重复 bump）。 */
+    @Test
+    void 失败回执重放不重复bump() throws Exception {
+        // 续费订单（同版本＋席位不扩＝renewal）
+        String baseVersion = subscriptionPlanVersion();
+        MvcResult created = mvc.perform(post("/api/v1/orders")
+                        .header("Authorization", ItAccounts.bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"plan_version_id\":\"" + baseVersion + "\",\"seats\":3}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String orderId = com.jayway.jsonpath.JsonPath.read(
+                created.getResponse().getContentAsString(), "$.id");
+        assertThat(jdbc.queryForObject(
+                        "SELECT order_type FROM business_order WHERE id = ?",
+                        String.class,
+                        orderId))
+                .isEqualTo("renewal");
+        String outTradeNo = jdbc.queryForObject(
+                "SELECT out_trade_no FROM business_order WHERE id = ?", String.class, orderId);
+        // 关联订阅（回调半边按 order.subscription_id 翻 past_due；API 建单不落该列，任务建单才落）
+        jdbc.update(
+                "UPDATE business_order SET subscription_id = ? WHERE id = ?",
+                subscriptionIdOf(), orderId);
+        String failBody = "{\"out_trade_no\":\"" + outTradeNo + "\",\"result\":\"FAIL\","
+                + "\"amount\":\"0\"}";
+        callback("fake", failBody, sign(failBody)).andExpect(status().isOk());
+        assertThat(orderStatus(orderId)).isEqualTo("closed");
+        int revisionAfterFirst = jdbc.queryForObject(
+                "SELECT revision FROM business_subscription WHERE owner_type = 'organization'"
+                        + " AND owner_id = ? AND status IN ('active','past_due')",
+                Integer.class,
+                ORG_ID);
+        // 重放同一失败回执：关单不再生效（已 closed）→ revision 不再 +1
+        callback("fake", failBody, sign(failBody)).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(
+                        "SELECT revision FROM business_subscription WHERE owner_type ="
+                                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                        Integer.class,
+                        ORG_ID))
+                .isEqualTo(revisionAfterFirst);
+    }
+
     // ===== 装配助手 =====
+
+    private String orderAmount(String orderId) {
+        return jdbc.queryForObject(
+                "SELECT amount FROM business_order WHERE id = ?", String.class, orderId);
+    }
+
+    private String subscriptionPlanVersion() {
+        return jdbc.queryForObject(
+                "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
+                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                String.class,
+                ORG_ID);
+    }
+
+    private String subscriptionIdOf() {
+        return jdbc.queryForObject(
+                "SELECT id FROM business_subscription WHERE owner_type = 'organization'"
+                        + " AND owner_id = ? AND status IN ('active','past_due')",
+                String.class,
+                ORG_ID);
+    }
 
     private String orderStatus(String orderId) {
         return jdbc.queryForObject(

@@ -74,7 +74,8 @@ public class ReconcileAdminController {
                 orderId);
         if (!"payment_conflict".equals(String.valueOf(order.get("status")))) {
             throw new com.uwork.server.api.ApiException(
-                    null, org.springframework.http.HttpStatus.CONFLICT,
+                    com.uwork.server.api.ApiError.ORDER_INVALID_STATE,
+                    org.springframework.http.HttpStatus.CONFLICT,
                     "仅 payment_conflict 订单可处置（当前 " + order.get("status") + "）");
         }
         jdbc.update(

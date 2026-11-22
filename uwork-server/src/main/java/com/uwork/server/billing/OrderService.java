@@ -181,7 +181,7 @@ public class OrderService {
         return orderView(order, null);
     }
 
-    /** 回调半边（PaymentCallbackController 调用；验签已过）：幂等→履约→冲突落 payment_conflict。 */
+    /** 回调半边（PaymentCallbackController 调用；验签已过）：状态机幂等→金额比对→履约→冲突留痕。 */
     public void handlePaymentCallback(String outTradeNo, boolean paid, BigDecimal amount) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT * FROM business_order WHERE out_trade_no = ?", outTradeNo);
@@ -191,24 +191,44 @@ public class OrderService {
         }
         Map<String, Object> order = rows.get(0);
         if (!paid) {
-            jdbc.update(
+            // 失败回执仅在关单实际生效（status created→closed 恰一行）时才翻 past_due/revision+1
+            // （整改 T03；F-05：重放失败回执在已关单上不再重复 bump）
+            int closed = jdbc.update(
                     "UPDATE business_order SET status = 'closed' WHERE id = ? AND status = 'created'",
                     order.get("id"));
-            // 自动续费尝试失败：订阅 past_due（仍在已付费周期）＋revision+1（§5.12）；
-            // 催缴通知随尝试在任务建单时发送（每尝试一封，≤3/周期），此处不重复发信
-            Object subscriptionId = order.get("subscription_id");
-            if ("renewal".equals(String.valueOf(order.get("order_type")))
-                    && subscriptionId != null) {
-                jdbc.update(
-                        "UPDATE business_subscription SET status = 'past_due', revision ="
-                                + " revision + 1 WHERE id = ? AND status IN ('active','past_due')",
-                        subscriptionId);
+            if (closed == 1) {
+                // 自动续费尝试失败：订阅 past_due（仍在已付费周期）＋revision+1（§5.12）；
+                // 催缴通知随尝试在任务建单时发送（每尝试一封，≤3/周期），此处不重复发信
+                Object subscriptionId = order.get("subscription_id");
+                if ("renewal".equals(String.valueOf(order.get("order_type")))
+                        && subscriptionId != null) {
+                    jdbc.update(
+                            "UPDATE business_subscription SET status = 'past_due', revision ="
+                                    + " revision + 1 WHERE id = ? AND status IN ('active','past_due')",
+                            subscriptionId);
+                }
             }
             return;
         }
         tx.executeWithoutResult(status -> {
             Map<String, Object> locked = jdbc.queryForMap(
                     "SELECT * FROM business_order WHERE id = ? FOR UPDATE", order.get("id"));
+            // 回调入账＝订单状态机判定（整改 T03；F-02；P-R2）：仅 created 可入账；
+            // paid/payment_conflict/closed 终态一律幂等 ack——不重跑履约、不改判、不复活
+            if (!"created".equals(String.valueOf(locked.get("status")))) {
+                return;
+            }
+            // 金额比对（整改 T03；F-03；§5.12）：渠道回传金额可验证且与应付不等 → payment_conflict
+            // 留痕不入账（保留 paid_at、原 conflict_reason 语义「金额不符」），受「未处置不得重复发放」约束
+            BigDecimal expected = (BigDecimal) locked.get("amount");
+            if (amount != null && expected != null && amount.compareTo(expected) != 0) {
+                jdbc.update(
+                        "UPDATE business_order SET status = 'payment_conflict', paid_at = ?,"
+                                + " conflict_reason = '金额不符' WHERE id = ?",
+                        Timestamp.from(clock.now()),
+                        locked.get("id"));
+                return;
+            }
             if (locked.get("fulfillment_at") != null) {
                 return; // 幂等：已履约只回读（重复回调/迟到重放不二次入账、不改判）
             }

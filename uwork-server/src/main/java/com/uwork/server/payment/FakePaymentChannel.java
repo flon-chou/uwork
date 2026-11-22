@@ -54,9 +54,19 @@ public class FakePaymentChannel implements PaymentChannel {
             var root = new ObjectMapper().readTree(body);
             String outTradeNo = root.path("out_trade_no").asString("");
             boolean paid = "SUCCESS".equalsIgnoreCase(root.path("result").asString(""));
-            BigDecimal amount = root.path("amount").isNumber()
-                    ? root.path("amount").decimalValue()
-                    : null;
+            // 金额：数值或文本形态都解析为 BigDecimal（文本形态强转保证金额比对不被形态差异绕过；
+            // 解析失败按不可验证处理＝null）
+            BigDecimal amount = null;
+            var amountNode = root.path("amount");
+            if (amountNode.isNumber()) {
+                amount = amountNode.decimalValue();
+            } else if (amountNode.isString()) {
+                try {
+                    amount = new BigDecimal(amountNode.asString().trim());
+                } catch (NumberFormatException ignored) {
+                    amount = null;
+                }
+            }
             if (outTradeNo.isBlank()) {
                 return new CallbackVerdict(false, null, false, null, "回调缺少 out_trade_no");
             }

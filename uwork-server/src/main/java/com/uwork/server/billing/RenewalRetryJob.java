@@ -298,8 +298,9 @@ public class RenewalRetryJob {
         return count == null ? 0 : count;
     }
 
+    /** 渠道装配选择（整改 T02；P-R4）：uwork.payment.channel 必填显式配置，缺省 fake 全删。 */
     private PaymentChannel channel() {
-        String name = environment.getProperty("uwork.payment.channel", "fake");
+        String name = environment.getRequiredProperty("uwork.payment.channel");
         return channels.stream()
                 .filter(c -> c.name().equals(name))
                 .findFirst()

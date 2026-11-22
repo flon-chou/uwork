@@ -10,6 +10,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
@@ -17,14 +18,17 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * 测试渠道（P-11：FakePaymentChannel 驱动全量 IT，可控成功/失败/迟到回调）。
  * 凭据＝fake://pay/{out_trade_no}；回调签名＝HmacSHA256(body, secret)（X-Fake-Signature 头）。
- * 密钥经配置注入（dev/test 固定值纪律；不进日志）。
+ * 整改 T02（P-R4）：仅当 uwork.payment.channel=fake 显式装配（@ConditionalOnProperty，
+ * 缺省 fake 全删）；密钥必填无缺省值，缺配置启动失败；dev/test 显式配置（fake 不入 prod——
+ * prod 由 ProdKeySeedGuard 拒启 fake）。密钥经配置注入（dev/test 固定值纪律；不进日志）。
  */
 @Component
+@ConditionalOnProperty(name = "uwork.payment.channel", havingValue = "fake")
 public class FakePaymentChannel implements PaymentChannel {
 
     private final String secret;
 
-    public FakePaymentChannel(@Value("${uwork.payment.fake.secret:it-fake-channel-secret}") String secret) {
+    public FakePaymentChannel(@Value("${uwork.payment.fake.secret}") String secret) {
         this.secret = secret;
     }
 

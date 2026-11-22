@@ -163,19 +163,16 @@ public class InvitationService {
         Map<String, Object> invitation = managed.invitation();
         String organizationId = String.valueOf(invitation.get("organization_id"));
         String email = String.valueOf(invitation.get("invited_email"));
-        jdbc.update(
-                "UPDATE business_organization_invitation SET expires_at = ? WHERE id = ?",
-                Timestamp.from(clock.now().plus(VALIDITY)),
-                invitation.get("id"));
         if (managed.plaintextToken() != null) {
+            // 组织侧复用原 token：仅重置过期（§7.4.4 幂等）
+            jdbc.update(
+                    "UPDATE business_organization_invitation SET expires_at = ? WHERE id = ?",
+                    Timestamp.from(clock.now().plus(VALIDITY)),
+                    invitation.get("id"));
             sendInvitationMail(email, managed.plaintextToken(), String.valueOf(invitation.get("role")));
         } else {
-            InvitationTokenService.Issued issued = tokens.issue();
-            jdbc.update(
-                    "UPDATE business_organization_invitation SET token_hash = ? WHERE id = ?",
-                    issued.hash(),
-                    invitation.get("id"));
-            sendInvitationMail(email, issued.plaintext(), String.valueOf(invitation.get("role")));
+            // 管理面明文不可见：轮换 token 重发（与迁入侧同一核心）
+            resendCore(invitation);
         }
         audit.append(
                 "invitation.resent",
@@ -458,16 +455,45 @@ public class InvitationService {
         return new Outcome(Kind.CREATED, body, null);
     }
 
-    /** pending 复用重发：邮件携原 token 需回读明文——不可行（仅存哈希），生成新 token 落库。 */
+    /** pending 复用重发：与迁入重发同一核心（轮换 token＋重置 72h＋链接邮件；§7.4.4/§7.4.6 同源）。 */
     private void resendPendingMail(Map<String, Object> pendingRow, String email) {
+        resendCore(pendingRow);
+    }
+
+    /**
+     * 同源重发核心（整改 F-09）：轮换 token＋重置 72h＋邮件正文含 /invite/{token}；
+     * 组织侧重发（明文不可见分支）与迁入工具重发共用本机制，不设第二套发送规则。
+     */
+    private void resendCore(Map<String, Object> invitation) {
         InvitationTokenService.Issued issued = tokens.issue();
         jdbc.update(
                 "UPDATE business_organization_invitation SET token_hash = ?, expires_at = ?"
                         + " WHERE id = ?",
                 issued.hash(),
                 Timestamp.from(clock.now().plus(VALIDITY)),
-                pendingRow.get("id"));
-        sendInvitationMail(email, issued.plaintext(), String.valueOf(pendingRow.get("role")));
+                invitation.get("id"));
+        sendInvitationMail(
+                String.valueOf(invitation.get("invited_email")),
+                issued.plaintext(),
+                String.valueOf(invitation.get("role")));
+    }
+
+    /**
+     * 迁入工具重发入口（§7.4.6 整改登记：复用 InvitationService.resend 同源语义）；
+     * ≤3 次审计计数口径保留在迁入侧（OrgMigrationService），本方法不写迁入审计。
+     */
+    public Map<String, Object> resendAsOperator(String invitationId) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, organization_id, invited_email, role, status FROM"
+                        + " business_organization_invitation WHERE id = ?",
+                invitationId);
+        if (rows.isEmpty()) {
+            throw notFound();
+        }
+        Map<String, Object> invitation = rows.get(0);
+        requirePending(invitation);
+        resendCore(invitation);
+        return summaryOf(invitation);
     }
 
     /** 邀请邮件：链接＝受控落地页（/invite/{token}，P-7），正文不含其他凭证。 */

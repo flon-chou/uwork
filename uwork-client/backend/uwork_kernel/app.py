@@ -32,14 +32,11 @@ from uwork_kernel.capability_registry import build_models_router, overlay_meta_o
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router, read_device_record
 from uwork_kernel.dream import DreamService, build_dream_router
+from uwork_kernel.identity import ticket_middleware_entry
 from uwork_kernel.interrupt import build_interrupt_router
-from uwork_kernel.memory_registry import MemoryRegistry
-from uwork_kernel.space_policy import (
-    PermissionModeWhitelistFilter,
-    build_space_policy_factory,
-)
 from uwork_kernel.kb_service import KbService, build_kb_router, default_embedding_factory
 from uwork_kernel.knowledge_base import KnowledgeBaseRegistry
+from uwork_kernel.memory_registry import MemoryRegistry
 from uwork_kernel.model_guard import (
     DiagnosticsQueue,
     DiagnosticsUploader,
@@ -50,7 +47,12 @@ from uwork_kernel.model_preference import (
     build_preference_middleware_factory,
 )
 from uwork_kernel.model_switch import build_model_switch_router
+from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.rag_hooks import SessionKbAttachments, build_rag_middleware_factory
+from uwork_kernel.space_policy import (
+    PermissionModeWhitelistFilter,
+    build_space_policy_factory,
+)
 from uwork_kernel.spaces import SpaceWorkspaceManager, build_spaces_router
 
 BOOTSTRAP_DIR = "bootstrap"
@@ -138,12 +140,21 @@ def build_app(
             kb_registry, kb_meta_of, kb_attachments
         )
 
+        # 泳道 a 工厂与本段同分支（account_id 非 None）——窄化供合成调用
+        assert policy_factory is not None
+
         async def extra_agent_middlewares(
-            user_id: str, agent_id: str, session_id: str
+            user_id: str,
+            agent_id: str,
+            session_id: str,
+            workspace: Any = None,
         ) -> list[Any]:
             middlewares: list[Any] = []
-            # 泳道 a 空间策略（T-a04）与泳道 c 三工厂同点合成（§4 单写者合并纪律）
-            middlewares.extend(await policy_factory(user_id, agent_id, session_id))
+            # 泳道 a 空间策略（T-a04）与泳道 c 三工厂同点合成（§4 单写者合并纪律）；
+            # policy 工厂签名多收 workspace（官方装配透传），其余三工厂三参
+            middlewares.extend(
+                await policy_factory(user_id, agent_id, session_id, workspace)
+            )
             middlewares.extend(await preference_factory(user_id, agent_id, session_id))
             middlewares.extend(await guard_factory(user_id, agent_id, session_id))
             middlewares.extend(await rag_factory(user_id, agent_id, session_id))

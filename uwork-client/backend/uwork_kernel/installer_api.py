@@ -29,6 +29,7 @@ from uwork_kernel.installer_core import (
     InstallError,
 )
 from uwork_kernel.installer_guard import CAPABILITY_MANIFEST_INVALID
+from uwork_kernel.installer_recover import reconcile
 
 
 class InstallPayload(BaseModel):
@@ -128,6 +129,10 @@ def build_installer_router(
     before_install: Callable[[], None] | None = None,
 ) -> APIRouter:
     """泳道 b 能力安装路由（§3.18 登记；账号运行时挂接，票据鉴权复用壳层）。"""
+
+    if before_install is None:
+        def before_install() -> None:  # §3.7：每次安装前对账（默认接线）
+            reconcile(data_root)
 
     installers: dict[str, CapabilityInstaller] = {
         "device": CapabilityInstaller(

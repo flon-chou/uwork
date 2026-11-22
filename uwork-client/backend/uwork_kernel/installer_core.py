@@ -332,8 +332,10 @@ class CapabilityInstaller:
 
     def _crash(self, point: str) -> None:
         hook = self._crash_hooks.get(point)
+        if isinstance(hook, type) and issubclass(hook, BaseException):
+            raise hook()  # 注入异常类＝直接抛出
         if hook is not None:
-            hook()  # 抛出即等价进程终止（阶段已落库在前）
+            hook()  # 注入可调用＝以抛出等价进程终止
 
     def _assert_no_active_operation(
         self, conn: sqlite3.Connection, capability_id: str

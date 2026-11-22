@@ -28,10 +28,15 @@ from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
 
 from uwork_kernel import runtime_paths
-from uwork_kernel.capability_registry import build_models_router
+from uwork_kernel.capability_registry import build_models_router, overlay_meta_of
 from uwork_kernel.db import init_databases
-from uwork_kernel.device import build_device_router
+from uwork_kernel.device import build_device_router, read_device_record
 from uwork_kernel.identity import ticket_middleware_entry
+from uwork_kernel.model_guard import (
+    DiagnosticsQueue,
+    DiagnosticsUploader,
+    build_model_guard_middleware_factory,
+)
 from uwork_kernel.model_preference import (
     PreferenceStore,
     build_preference_middleware_factory,
@@ -61,21 +66,63 @@ def build_app(
         official_account = account_id
         basedir = account_dir
     engine_db.parent.mkdir(parents=True, exist_ok=True)
-    # —— 泳道 c 产品中间件挂接段（T-c02；§9.3 与记忆中间件同点；只追加）——
-    preference_factory = (
-        build_preference_middleware_factory(
-            PreferenceStore(account_dir / "platform.db", account_id)
+    # —— 泳道 c 产品中间件挂接段（T-c02/T-c05；§9.3/§9.5 与记忆中间件同点；只追加）——
+    diagnostics_sink = DiagnosticsQueue()
+    if account_id is not None:
+        store = PreferenceStore(account_dir / "platform.db", account_id)
+
+        def guard_meta(model_name: str) -> dict[str, object]:
+            pref = store.current_preference(model_name)
+            expected = None
+            if pref is not None:
+                if pref.thinking is not None:
+                    expected = pref.thinking
+                elif pref.level is not None:
+                    expected = pref.level != "off"
+            return {
+                "model": model_name,
+                "channel": "",
+                "expected_thinking": expected,
+                **overlay_meta_of(model_name),
+            }
+
+        preference_factory = build_preference_middleware_factory(store)
+        guard_factory = build_model_guard_middleware_factory(
+            diagnostics_sink, guard_meta
         )
-        if account_id is not None
-        else None
-    )
+
+        async def extra_agent_middlewares(
+            user_id: str, agent_id: str, session_id: str
+        ) -> list[Any]:
+            middlewares: list[Any] = []
+            middlewares.extend(await preference_factory(user_id, agent_id, session_id))
+            middlewares.extend(await guard_factory(user_id, agent_id, session_id))
+            return middlewares
+
+        agent_middlewares: Any = extra_agent_middlewares
+    else:
+        agent_middlewares = None
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=InMemoryMessageBus(),
         workspace_manager=LocalWorkspaceManager(basedir=str(basedir)),
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
-        extra_agent_middlewares=preference_factory,
+        extra_agent_middlewares=agent_middlewares,
     )
+    if account_id is not None:
+        # 诊断上送通道（§9.5：Bearer 由主进程注入 UWORK_KERNEL_BEARER；设备一致
+        # 校验取 §7.14 device.json；flush 时机＝设置页/登录等同步时刻，由消费方触发）
+        app.state.diagnostics_uploader = DiagnosticsUploader(
+            diagnostics_sink,
+            server_url,
+            device_id=lambda: (
+                entry.device_id
+                if (record := read_device_record()) is not None
+                and (entry := record.accounts.get(account_id)) is not None
+                else None
+            ),
+            authorization=lambda: os.environ.get("UWORK_KERNEL_BEARER"),
+        )
     if account_id is not None:
         # 账号运行时：账号目录与双库随装配就位（不再依赖登录回调）
         init_databases(runtime_paths.account_dir(account_id))

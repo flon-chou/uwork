@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -222,9 +223,24 @@ def _ratio(overlay: dict[str, Any] | None, card: ModelCard | None) -> float:
     return min(0.90, max(0.30, value))
 
 
+# 覆盖层最近一次成功拉取的内存缓存（防线四风险位运行时视图；进程内有效）
+_OVERLAY_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def overlay_meta_of(model_id: str) -> dict[str, Any]:
+    """最近覆盖层快照的风险位等元数据（无缓存→空视图）。"""
+    row = _OVERLAY_CACHE.get(model_id)
+    if row is None:
+        return {}
+    return {
+        "thinking_ineffective_risk": bool(row.get("thinking_ineffective_risk", False))
+    }
+
+
 def build_models_router(
     server_url: str,
     transport: httpx.AsyncBaseTransport | None = None,
+    on_overlay_refreshed: Callable[[list[dict[str, Any]] | None], None] | None = None,
 ) -> APIRouter:
     """``GET /v1/models``：Authorization 透传取云端覆盖层，官方卡就地合并。"""
 
@@ -251,6 +267,14 @@ def build_models_router(
                     overlay_available = True
         except httpx.HTTPError:
             overlay_available = False
+        if overlay_rows is not None:
+            _OVERLAY_CACHE.clear()
+            for row in overlay_rows:
+                model_id = row.get("model_id")
+                if isinstance(model_id, str):
+                    _OVERLAY_CACHE[model_id] = row
+            if on_overlay_refreshed is not None:
+                on_overlay_refreshed(overlay_rows)
         views = merged_models(overlay_rows)
         return {
             "overlay_available": overlay_available,

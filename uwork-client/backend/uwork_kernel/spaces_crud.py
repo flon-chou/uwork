@@ -45,7 +45,6 @@ _DEFAULT_SPACE_NAME = "默认空间"
 SPACE_ACTIVE_LIMIT = 20  # US-CLI-11：同账号活跃自定义空间上限（默认 20）
 _SPACE_PURGE_DAYS = 30  # §8.6：普通空间删除进 30 天回收站
 
-
 class SpaceError(Exception):
     """空间域产品错误（code 为 §8.2 登记错误码，message 中文提示）。
 
@@ -60,7 +59,6 @@ class SpaceError(Exception):
         self.code = code
         self.message = message
         self.extra = extra
-
 
 @dataclass(frozen=True)
 class SpaceRow:
@@ -77,14 +75,11 @@ class SpaceRow:
     created_at: str
     updated_at: str
 
-
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
-
 def _new_space_id() -> str:
     return "".join(secrets.choice(_SPACE_ID_ALPHABET) for _ in range(_SPACE_ID_LENGTH))
-
 
 class SpaceCrudManager:
     """business_space 活跃行 CRUD 基座（account_dir=runtime_paths.account_dir
@@ -320,12 +315,10 @@ class SpaceCrudManager:
         ).fetchone() or (0,)
         return f"{_DEFAULT_SPACE_NAME} · {int(count) + 1}"
 
-
 class CreateSpacePayload(BaseModel):
     """创建请求体（§8.13：创建 kind='normal'；默认空间不走显式创建）。"""
 
     name: str
-
 
 class PatchSpacePayload(BaseModel):
     """PATCH 请求体（§8.13：重命名/转普通/归档，至少一项）。"""
@@ -334,14 +327,12 @@ class PatchSpacePayload(BaseModel):
     convert_default: bool = False
     archived: bool | None = None
 
-
 # 错误码→HTTP 状态映射（§8.13 登记语义；409=状态冲突）
 STATUS_BY_CODE: dict[str, int] = {
     SPACE_NAME_TAKEN: 409,
     SPACE_LIMIT_REACHED: 409,
     SPACE_DELETE_FORBIDDEN: 409,
 }
-
 
 def _space_view(space: SpaceRow) -> dict[str, object]:
     return {
@@ -356,7 +347,6 @@ def _space_view(space: SpaceRow) -> dict[str, object]:
         "created_at": space.created_at,
         "updated_at": space.updated_at,
     }
-
 
 def register_space_crud_routes(router: APIRouter, manager: SpaceCrudManager) -> None:
     """§8.13 空间 CRUD 端点（GET/POST /v1/spaces、PATCH /v1/spaces/{id}）。"""
@@ -377,12 +367,10 @@ def register_space_crud_routes(router: APIRouter, manager: SpaceCrudManager) -> 
     @router.patch("/v1/spaces/{space_id}")
     def patch_space(space_id: str, payload: PatchSpacePayload) -> dict[str, object]:
         if payload.name is None and not payload.convert_default and payload.archived is None:
-            raise HTTPException(
-                status_code=422, detail={"message": "PATCH 须至少携带一项变更"}
-            )
+            raise HTTPException(status_code=422, detail={"message": "PATCH 须至少携带一项变更"})
         if payload.archived is not None and not payload.archived:
             raise HTTPException(
-                status_code=422, detail={"message": "空间恢复不在本端点登记面（§8.13）"}
+                status_code=422, detail={"message": "空间恢复不在登记面（§8.13）"}
             )
         try:
             if payload.convert_default:
@@ -398,7 +386,6 @@ def register_space_crud_routes(router: APIRouter, manager: SpaceCrudManager) -> 
             raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
-
 
 def _space_http(exc: SpaceError) -> HTTPException:
     detail: dict[str, object] = {"code": exc.code, "message": exc.message}

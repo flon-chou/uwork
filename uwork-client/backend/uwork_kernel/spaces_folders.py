@@ -72,10 +72,8 @@ _SYSTEM_DIR_DENYLIST: frozenset[str] = frozenset(
     }
 )
 
-
 def _new_folder_id() -> str:
     return "fld" + "".join(secrets.choice(_SPACE_ID_ALPHABET) for _ in range(9))
-
 
 def _looks_removable(resolved: Path) -> bool:
     """网络盘/可移动盘保守启发式（darwin /Volumes 挂载点、Windows UNC/软驱）。"""
@@ -86,7 +84,6 @@ def _looks_removable(resolved: Path) -> bool:
     if raw_str.startswith("\\\\"):  # Windows UNC 网络路径
         return True
     return raw_str[:3].lower() in ("a:\\", "b:\\")  # 软驱位
-
 
 @dataclass(frozen=True)
 class FolderRow:
@@ -103,7 +100,6 @@ class FolderRow:
     added_at: str
     available: bool
 
-
 def _folder_view(row: FolderRow) -> dict[str, object]:
     return {
         "id": row.id,
@@ -117,7 +113,6 @@ def _folder_view(row: FolderRow) -> dict[str, object]:
         "added_at": row.added_at,
         "available": row.available,  # 换机/失效探测（派生，不落库）
     }
-
 
 class SpaceFolderManager(SpaceCrudManager):
     """文件夹绑定域（继承 CRUD 基座；会话关联主体仍居 spaces.py）。"""
@@ -343,13 +338,11 @@ class SpaceFolderManager(SpaceCrudManager):
             available=Path(str(row[3])).is_dir(),  # 换机探测（派生位）
         )
 
-
 class BindFolderPayload(BaseModel):
     """绑定请求体（confirmed=网络盘/可移动盘绑定确认，§8.5-L1）。"""
 
     real_path: str
     confirmed: bool = False
-
 
 def register_space_folder_routes(router: APIRouter, manager: SpaceFolderManager) -> None:
     """§8.13 文件夹端点族（GET/POST/DELETE folders、POST primary）。"""
@@ -380,7 +373,7 @@ def register_space_folder_routes(router: APIRouter, manager: SpaceFolderManager)
             raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
         except sqlite3.Error as exc:
             raise HTTPException(
-                status_code=503, detail={"message": f"绑定写入失败，可重试：{exc}"}
+                status_code=503, detail={"message": f"绑定写入失败：{exc}"}
             ) from exc
 
     @router.post("/v1/spaces/{space_id}/folders/{folder_id}/primary")
@@ -391,7 +384,7 @@ def register_space_folder_routes(router: APIRouter, manager: SpaceFolderManager)
             raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
         except sqlite3.Error as exc:
             raise HTTPException(
-                status_code=503, detail={"message": f"设主写入失败，可重试：{exc}"}
+                status_code=503, detail={"message": f"设主写入失败：{exc}"}
             ) from exc
 
     @router.delete("/v1/spaces/{space_id}/folders/{folder_id}")

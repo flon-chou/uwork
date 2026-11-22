@@ -22,7 +22,6 @@ from agentscope.embedding import EmbeddingModelBase, EmbeddingResponse
 from uwork_kernel.kb_service import (
     KB_CONFIRM_REQUIRED,
     KB_DISCLOSURE_REQUIRED,
-    KB_EMBEDDING_LOCKED,
     KB_NOT_FOUND,
     ImportFile,
     KbError,
@@ -40,7 +39,7 @@ class RecordingEmbedding(EmbeddingModelBase[str]):
     """假云嵌入：记录调用时刻（供解析零外发代理断言）。"""
 
     def __init__(self, model: str, dimensions: int) -> None:
-        from agentscope.credential import CredentialBase
+        from agentscope.credential import CredentialBase  # noqa: PLC0415
 
         class _EmptyParams(pydantic.BaseModel):
             pass
@@ -83,7 +82,9 @@ class EmbeddingRecorder:
         return sum(len(instance.calls) for instance in self.instances)
 
 
-def _service(tmp_path: Path, account: str = ACCOUNT) -> tuple[KbService, EmbeddingRecorder, KnowledgeBaseRegistry]:
+def _service(
+    tmp_path: Path, account: str = ACCOUNT
+) -> tuple[KbService, EmbeddingRecorder, KnowledgeBaseRegistry]:
     account_dir = tmp_path / "accounts" / account
     recorder = EmbeddingRecorder()
     registry = KnowledgeBaseRegistry(

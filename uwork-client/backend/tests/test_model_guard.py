@@ -271,6 +271,8 @@ def test_timeout_shape_recorded_as_timeout_class():
 
 def test_uploader_sends_batch_with_bearer_and_device_no_content():
     """假服务断言：Authorization Bearer＋device_id＋events[]＋零正文。"""
+    from typing import Any
+
     captured: dict[str, Any] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:

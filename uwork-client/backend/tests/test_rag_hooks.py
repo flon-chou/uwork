@@ -21,6 +21,11 @@ from typing import Any
 import pytest
 from agentscope.model import ChatModelBase
 
+from tests.test_kb_service import (  # 复用 T-c07 假嵌入基建
+    DIMENSIONS,
+    EMBEDDING_MODEL,
+    EmbeddingRecorder,
+)
 from uwork_kernel.kb_service import ImportFile, KbService
 from uwork_kernel.knowledge_base import KnowledgeBaseRegistry
 from uwork_kernel.model_preference import LEVEL_PARAM_DEFAULT  # noqa: F401  （映射表存在性锚）
@@ -34,13 +39,6 @@ from uwork_kernel.rag_hooks import (
     RetrievalMonitor,
     SessionKbAttachments,
     build_rag_middleware_factory,
-)
-
-from tests.test_kb_service import (  # 复用 T-c07 假嵌入基建
-    DIMENSIONS,
-    EMBEDDING_MODEL,
-    EmbeddingRecorder,
-    RecordingEmbedding,
 )
 
 ACCOUNT = "qz4m2xk7ab3c"
@@ -58,10 +56,12 @@ def _stack(tmp_path, account: str = ACCOUNT):
 
 async def _make_kb_with_doc(service: KbService, tmp_path, name: str, keyword: str):
     meta = service.create_kb(name, EMBEDDING_MODEL, DIMENSIONS)
-    doc = ImportFile(
-        path=_write(tmp_path, f"{keyword}.md", f"{keyword} 独有素材：独特内容标记 {keyword}。" * 200),
-        filename=f"{keyword}.md",
+    source = _write(
+        tmp_path,
+        f"{keyword}.md",
+        f"{keyword} 独有素材：独特内容标记 {keyword}。" * 200,
     )
+    doc = ImportFile(path=source, filename=f"{keyword}.md")
     runs = await service.import_docs(meta.kb_id, [doc], confirmed_disclosure=True)
     for run in runs:
         deadline = asyncio.get_running_loop().time() + 10
@@ -124,7 +124,7 @@ async def test_attached_kb_retrieval_and_cross_kb_isolation(tmp_path):
     """挂库检索注入＋跨库不串（负例必测）：仅命中挂接库。"""
     service, registry, _recorder = _stack(tmp_path)
     kb_a = await _make_kb_with_doc(service, tmp_path, "甲库", "AlphaMark")
-    kb_b = await _make_kb_with_doc(service, tmp_path, "乙库", "BetaMark")
+    await _make_kb_with_doc(service, tmp_path, "乙库", "BetaMark")
     attachments = SessionKbAttachments()
     attachments.attach("session-a", [kb_a.kb_id])  # 只挂甲库
     factory = build_rag_middleware_factory(registry, _meta_of(service), attachments)
@@ -175,7 +175,6 @@ async def test_retrieval_failure_explicit_retryable_event():
 async def test_retrieval_fatal_quota_and_auth_stop_chain():
     """耗尽/鉴权拒绝＝消费硬边界：fatal 事件＋不可重试（US-CLI-46 停链）。"""
     from agentscope.event import (
-        CustomEvent,
         ToolResultEndEvent,
         ToolResultTextDeltaEvent,
     )

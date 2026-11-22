@@ -20,6 +20,7 @@
   "include": [
     "src",
     "src/renderer/src",
-    "tests"
+    "tests",
+    "vitest.config.ts"
   ]
 }

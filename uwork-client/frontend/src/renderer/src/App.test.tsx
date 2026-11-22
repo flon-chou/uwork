@@ -46,6 +46,12 @@ const uworkStub: Window["uwork"] = {
     createSpace: () => ok({}),
     leave: () => ok({}),
   },
+  capabilities: {
+    market: () => ok({}),
+    installed: () => ok({}),
+    install: () => ok({}),
+    uninstall: () => ok({}),
+  },
 };
 
 describe("App 冒烟", () => {

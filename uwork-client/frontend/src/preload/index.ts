@@ -47,6 +47,15 @@ const api = {
       return () => ipcRenderer.removeListener("invite:token", handler);
     },
   },
+  // T-b03 能力市场消费面（白名单 IPC；安装编排经主进程，无凭据出入渲染层）
+  capabilities: {
+    market: (kind: string) => ipcRenderer.invoke("capabilities:market", kind),
+    installed: () => ipcRenderer.invoke("capabilities:installed"),
+    install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
+      ipcRenderer.invoke("capabilities:install", item),
+    uninstall: (capabilityId: string) =>
+      ipcRenderer.invoke("capabilities:uninstall", capabilityId),
+  },
   org: {
     me: () => ipcRenderer.invoke("org:me"),
     detail: (orgId: string) => ipcRenderer.invoke("org:detail", orgId),

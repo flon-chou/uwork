@@ -2,6 +2,7 @@ import { app, BrowserWindow } from "electron";
 import path from "node:path";
 import { registerAuthIpc } from "./auth";
 import { registerOrgIpc } from "./org";
+import { registerCapabilitiesIpc } from "./capabilities";
 import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from "./invite";
 import { KernelSupervisor } from "./kernel";
 
@@ -66,6 +67,7 @@ async function bootstrap(): Promise<void> {
     const { registerInviteIpc } = await import("./invite");
     registerOrgIpc();
     registerInviteIpc();
+    registerCapabilitiesIpc();
     try {
       const { runIdentitySmoke } = await import("./identity-smoke");
       const passed = await runIdentitySmoke();
@@ -81,6 +83,7 @@ async function bootstrap(): Promise<void> {
   // 阶段 4 T13：组织域 IPC＋邀请链 IPC（唤起协议注册已前置到 whenReady 之前）
   registerOrgIpc();
   registerInviteIpc();
+  registerCapabilitiesIpc(); // 阶段 5 T-b03：能力市场消费面 IPC
   const win = new BrowserWindow({
     width: 1024,
     height: 700,

@@ -43,6 +43,14 @@ interface UworkBridge {
     accept: (token: string) => Promise<AuthCallResult>;
     onToken: (listener: (token: string) => void) => () => void;
   };
+  // T-b03 能力市场消费面（preload 白名单 IPC 类型）
+  capabilities: {
+    market: (kind: string) => Promise<AuthCallResult>;
+    installed: () => Promise<AuthCallResult>;
+    install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
+      Promise<AuthCallResult>;
+    uninstall: (capabilityId: string) => Promise<AuthCallResult>;
+  };
   org: {
     me: () => Promise<AuthCallResult>;
     detail: (orgId: string) => Promise<AuthCallResult>;

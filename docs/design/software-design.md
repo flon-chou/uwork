@@ -2304,7 +2304,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 7. 全员或约定截止后标记「迁入完成」，全程审计留痕
 ```
 
-**迁入工具端点（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`GET /api/v1/admin/org-migrations/{org_id}`（核验看板：名单 vs 已加入 vs 席位差异＋各邀请重发计数）、`POST .../resend-pending`（对未响应者重发，单邀请 ≤3 次、超限拒绝并提示回告客户方负责人）、`POST .../complete`（标记迁入完成）。不迁移旧组织体与用户数据（红线：全程无旧数据写入路径）。
+**迁入工具端点（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`GET /api/v1/admin/org-migrations/{org_id}`（核验看板：名单 vs 已加入 vs 席位差异＋各邀请重发计数）、`POST .../resend-pending`（对未响应者重发，单邀请 ≤3 次、超限拒绝并提示回告客户方负责人）、`POST .../complete`（标记迁入完成）。**迁入 CSV 建邀请（2026-11-22 阶段 4 T04 登记，§7.4.6 步骤 3~4 的 HTTP 化）**：`POST /api/v1/admin/org-migrations/{org_id}/invitations`（multipart CSV，邮箱＋角色逐行；与组织侧 `POST /api/v1/organizations/{id}/invitations` 同源——同一 InvitationService 校验/发信/失败清单，运营侧无第二套规则；重发 ≤3 计数沿用审计行口径不变）。不迁移旧组织体与用户数据（红线：全程无旧数据写入路径）。
 
 **运营建组织与过渡套餐代开端点（2026-11-22 阶段 4 Q-1 裁定登记；operator＋写审计）**：`POST /api/v1/admin/organizations`（迁入步骤 1 的 HTTP 化：运营建组织，名称对齐旧组织体、credit_code 可选；**与建团首购（§7.4.7）为仅有的两个组织创建路径**，无免费空组织入口；可指定 owner 账号，已被占用账号拒 `ACCOUNT_ALREADY_IN_ORGANIZATION`；同名组织允许开通，见 §7.4.7）、`POST /api/v1/admin/organizations/{id}/subscriptions/grant`（迁入步骤 2：过渡套餐代开=直接建 active 订阅＋席位＋审计，**线下收款、无订单链、不入月度订单收入**（Q-5）；履约写入与建团首购收敛为同一函数，§5.12）。
 
@@ -2386,7 +2386,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | POST / DELETE | `/api/v1/admin/accounts/{id}/platform-role` | 运营角色授权 / 回收（US-PLT-18；仅 operator；回收自身拒 `OPERATOR_SELF_REVOCATION_FORBIDDEN`）（2026-11-07 设计轮增补） |
 | POST | `/api/v1/admin/accounts/{id}/disable` · `/restore` | 运营账号停用 / 恢复（两个独立动作；最后一名在任 operator 拒 `LAST_OPERATOR_PROTECTED`）（2026-11-07 设计轮增补） |
 | GET/PUT | `/api/v1/admin/auth-config` · `POST /api/v1/admin/auth-config/impact-preview` | 登录配置管理端（2026-11-20 阶段 3 Q-1 裁定登记；§7.2.1 唯一登记处为键名真源；常量项置关拒 `AUTH_CONSTANT_REQUIRED`；impact-preview=按待发布配置统计受影响存量账号数。**2026-11-20 底座整改 T01 改登记：预览改 POST**（原 GET body 违反方法语义，F36-5）；后端、消费方与测试同步切换，不留双协议） |
-| GET | `/api/v1/admin/org-migrations/{org_id}` · `POST .../resend-pending` · `POST .../complete` | 组织迁入工具端点（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计；语义见 §7.4.6：核验看板/重发 ≤3 次/标记完成，全程无旧数据写入路径） |
+| GET | `/api/v1/admin/org-migrations/{org_id}` · `POST .../resend-pending` · `POST .../complete` · `POST .../invitations` | 组织迁入工具端点（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计；语义见 §7.4.6：核验看板/重发 ≤3 次/标记完成，全程无旧数据写入路径；`POST .../invitations`＝迁入 CSV 建邀请，2026-11-22 阶段 4 T04 登记，与组织侧邀请端点同源） |
 | POST | `/api/v1/auth/logout` | 当前会话登出（2026-11-20 底座整改 T01 登记）：仅撤销当前 Bearer 对应稳定会话；本地退出先使客户端不可再执行并清除本地凭据，网络不可达时明确提示服务端撤销未确认 |
 | GET | `/api/v1/auth/human-verification` | 人机验证受控页面入口（2026-11-20 底座整改 T12 登记；所属栈托管 HTTPS 验证页，公开配置仅暴露站点标识/模式，不下发验证私钥；Electron file 页面不承载，走独立验证窗口） |
 | GET | `/api/v1/admin/mail-config/summary` | 邮件配置只读摘要（2026-11-20 底座整改 T12 登记；凭据仅返回「已配置」，永不回显） |

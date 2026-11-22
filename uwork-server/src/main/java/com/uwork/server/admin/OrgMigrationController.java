@@ -39,4 +39,14 @@ public class OrgMigrationController {
     Map<String, Object> complete(@PathVariable("orgId") String orgId) {
         return service.complete(orgId);
     }
+
+    /** 迁入 CSV 建邀请（§7.4.6 步骤 3~4；2026-11-22 T04 登记；与组织侧同源）。 */
+    @PostMapping("/{orgId}/invitations")
+    Map<String, Object> importInvitations(
+            @PathVariable("orgId") String orgId,
+            @org.springframework.web.bind.annotation.RequestPart("file")
+                    org.springframework.web.multipart.MultipartFile file)
+            throws Exception {
+        return service.importInvitations(orgId, AdminContext.operatorId(), file.getBytes());
+    }
 }

@@ -30,6 +30,7 @@ public class RegistrationService {
     private final AuthConfigService authConfig;
     private final ClockHolder clock;
     private final com.uwork.server.plan.TrialGrantService trialGrants;
+    private final com.uwork.server.organization.InvitationService invitations;
 
     public RegistrationService(
             AccountRepository accounts,
@@ -39,7 +40,8 @@ public class RegistrationService {
             AuditService audit,
             AuthConfigService authConfig,
             ClockHolder clock,
-            com.uwork.server.plan.TrialGrantService trialGrants) {
+            com.uwork.server.plan.TrialGrantService trialGrants,
+            com.uwork.server.organization.InvitationService invitations) {
         this.accounts = accounts;
         this.verificationCodes = verificationCodes;
         this.humanVerification = humanVerification;
@@ -48,6 +50,7 @@ public class RegistrationService {
         this.authConfig = authConfig;
         this.clock = clock;
         this.trialGrants = trialGrants;
+        this.invitations = invitations;
     }
 
     public void requestCode(String email, String ip, String humanVerificationToken) {
@@ -92,6 +95,55 @@ public class RegistrationService {
                 ip,
                 Map.of("channel", "email_code", "ip", ip == null ? "" : ip));
         return sessions.issue(accountId, 1);
+    }
+
+    /**
+     * 一步建号（计划 T04；§7.4.2；US-CLI-04 云端侧）：邀请 token＋密码，同事务建号
+     * （email_verified_at=now——邀请即邮箱证明）＋membership(active)＋邀请 accepted＋签发会话；
+     * 免验证码；**不受开放注册开关限制**（建号授权来自组织邀请）；失败整体回滚不留半账号。
+     * 邀请路径不发自助体验套餐（个人批次面阶段 5；歧义处置留痕于 T04 提交）。
+     */
+    @Transactional
+    public AuthSessionResponse registerInvited(String token, String password, String ip) {
+        Map<String, Object> invitation =
+                invitations.resolveForRegistration(token); // 404/到期惰性兜底/非 pending
+        String invitedEmail = String.valueOf(invitation.get("invited_email"));
+        if (accounts.existsByEmail(invitedEmail)) {
+            throw new ApiException(
+                    ApiError.ACCOUNT_EMAIL_TAKEN,
+                    HttpStatus.CONFLICT,
+                    "该邮箱已注册，请登录后在客户端接受邀请");
+        }
+        PasswordHasher.validateStrength(password);
+        String passwordHash = PasswordHasher.encode(password);
+        String accountId = ShortId.next();
+        Instant now = clock.now();
+        accounts.insert(
+                accountId,
+                invitedEmail,
+                passwordHash,
+                localPart(invitedEmail),
+                Timestamp.from(now)); // verifiedAt=now
+        invitations.bindRegisteredMember(
+                String.valueOf(invitation.get("id")),
+                String.valueOf(invitation.get("organization_id")),
+                accountId,
+                String.valueOf(invitation.get("role"))); // 席位满抛 ORG_SEAT_FULL→整体回滚
+        audit.append(
+                "account.registered_invited",
+                accountId,
+                ip,
+                Map.of(
+                        "channel", "invitation",
+                        "organization_id", String.valueOf(invitation.get("organization_id")),
+                        "ip", ip == null ? "" : ip));
+        AuthSessionResponse session = sessions.issue(accountId, 1);
+        try {
+            invitations.sendWelcomeMail(invitedEmail); // 欢迎邮件补发不阻塞流程（§7.4.2）
+        } catch (Exception ignored) {
+            // 投递失败不回滚建号（EMAIL_SEND_FAILED 语义由邮件管道另行审计）
+        }
+        return session;
     }
 
     private void checkRegistrationOpen(String normalized) {

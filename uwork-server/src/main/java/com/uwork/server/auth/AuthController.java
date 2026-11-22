@@ -79,6 +79,14 @@ public class AuthController {
                 request.email(), request.code(), request.password(), clientIp(http));
     }
 
+    /** 一步建号（§7.4.2/§7.8 登记；US-CLI-04）：token＋密码，不受开放注册开关限制。 */
+    @PostMapping("/register/invited")
+    AuthSessionResponse registerInvited(
+            @RequestBody Map<String, String> body, HttpServletRequest http) {
+        return registration.registerInvited(
+                body.get("token"), body.get("password"), clientIp(http));
+    }
+
     @PostMapping("/login/email")
     AuthSessionResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest http) {
         return loginService.login(request.email(), request.password(), clientIp(http));

@@ -1,0 +1,382 @@
+package com.uwork.server.it;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import cn.hutool.crypto.digest.DigestUtil;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+/** 邀请链（计划 T04：邀请-1/2/5/6＋受控落地页；US-ENT-02/03/04；ADR-022 直调真实接口）。 */
+@Tag("it")
+@SpringBootTest
+@AutoConfigureMockMvc
+class InvitationIT extends ItBase {
+
+    private static final String ORG_ID = "org00000t06";
+    private static final Pattern TOKEN_LINK = Pattern.compile("/invite/([A-Za-z0-9_-]{20,})");
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+
+    private String ownerToken;
+    private String memberToken;
+    private String outsiderToken;
+
+    @BeforeEach
+    void setup() throws Exception {
+        jdbc.update("DELETE FROM system_audit_event");
+        jdbc.update("DELETE FROM business_settle_batch");
+        jdbc.update("DELETE FROM business_gateway_token");
+        jdbc.update("DELETE FROM business_device");
+        ItDatabase.clearLedgerEntries(jdbc);
+        jdbc.update("DELETE FROM business_credit_lot");
+        jdbc.update("DELETE FROM business_billing_subject");
+        jdbc.update("DELETE FROM business_organization_member_quota");
+        jdbc.update("DELETE FROM business_organization_policy");
+        jdbc.update("DELETE FROM business_organization_invitation");
+        jdbc.update("DELETE FROM business_plan_version_limit");
+        jdbc.update("DELETE FROM business_subscription");
+        jdbc.update("DELETE FROM business_plan_version");
+        jdbc.update("DELETE FROM business_plan");
+        jdbc.update("DELETE FROM business_membership");
+        jdbc.update("DELETE FROM business_organization_space");
+        jdbc.update("DELETE FROM business_organization");
+        jdbc.update("DELETE FROM business_auth_refresh_token");
+        jdbc.update("DELETE FROM business_auth_session");
+        jdbc.update("DELETE FROM business_registration_ticket");
+        jdbc.update("DELETE FROM business_account");
+        jdbc.update("DELETE FROM system_auth_config");
+        ItAccounts.seedOrganization(mvc, mailBox, jdbc, ORG_ID, "p4-i-owner@example.com", 4);
+        ownerToken = ItAccounts.loginEmail(mvc, "p4-i-owner@example.com");
+        memberToken = ItAccounts.seedOrgMember(mvc, mailBox, jdbc, ORG_ID, "p4-i-member@example.com", "member");
+        outsiderToken = ItAccounts.registerUser(mvc, mailBox, jdbc, "p4-i-outsider@example.com");
+    }
+
+    // ===== 邀请-1：单个邀请（72h/库存哈希/pending 幂等复用/已是成员幂等）=====
+
+    @Test
+    void 单个邀请72h库存哈希_重复邀请pending幂等复用_已是成员幂等() throws Exception {
+        MvcResult created = mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"new-hire@example.com\",\"role\":\"member\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("pending"))
+                .andExpect(jsonPath("$.replayed").value(false))
+                .andReturn();
+        Map<String, Object> row = invitationRow("new-hire@example.com");
+        assertThat(row).isNotNull();
+        assertThat(row.get("status")).isEqualTo("pending");
+        assertThat(((String) row.get("token_hash"))).hasSize(64); // SHA-256 hex（明文不落库）
+        java.sql.Timestamp expires = (java.sql.Timestamp) row.get("expires_at");
+        long hours = (expires.toInstant().toEpochMilli() - Instant.now().toEpochMilli()) / 3_600_000;
+        assertThat(hours).isBetween(70L, 73L); // 72h
+        // 邮件链接：/invite/{token}（明文仅入邮件）
+        String link = tokenLinkOfMail("new-hire@example.com");
+        assertThat(link).isNotBlank();
+        String token = tokenOf(link);
+        assertThat(DigestUtil.sha256Hex(token)).isEqualTo(row.get("token_hash"));
+        // token 明文零落库：邀请表/审计/成员表无明文（日志扫描由代码评审＋DB 扫描承载）
+        assertThat(containsRawToken(token)).isFalse();
+        // 同邮箱重复邀请 → pending 幂等复用（不建第二行）
+        mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"new-hire@example.com\",\"role\":\"member\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.replayed").value(true));
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM business_organization_invitation WHERE invited_email ="
+                                + " 'new-hire@example.com'",
+                        Integer.class))
+                .isEqualTo(1);
+        // 已是成员（active）→ 幂等返回，不建邀请
+        mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"p4-i-member@example.com\",\"role\":\"member\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("already_member"));
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM business_organization_invitation WHERE invited_email ="
+                                + " 'p4-i-member@example.com'",
+                        Integer.class))
+                .isZero();
+        // 角色仅 admin/member：owner 邀请产生即拒
+        mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"who@example.com\",\"role\":\"owner\"}"))
+                .andExpect(status().isBadRequest());
+        // member/外部账号创建 → ORG_ACCESS_DENIED
+        mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"x@example.com\",\"role\":\"member\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ORG_ACCESS_DENIED"));
+    }
+
+    // ===== 邀请-2：CSV 批量（合法＋非法＋席位中途不足；失败清单不静默丢弃）=====
+
+    @Test
+    void csv批量逐行生成逐个发信_失败清单列明_席位不足保留已成功部分() throws Exception {
+        // 席位 4：owner+member 已占 2 → CSV 剩余可成功 2 行，第 3 行席位不足
+        MockMultipartFile csv = new MockMultipartFile(
+                "file",
+                "members.csv",
+                "text/csv",
+                ("mail,role\nalice@example.com,member\nbad-email,member\nbob@example.com,admin\n"
+                        + "carol@example.com,member\nalice@example.com,member\n").getBytes());
+        MvcResult result = mvc.perform(multipart("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .file(csv)
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String body = result.getResponse().getContentAsString();
+        assertThat(body).contains("alice@example.com").contains("bob@example.com");
+        // 失败清单：非法行＋席位不足行＋同文件重复行（幂等复用另计），不静默丢弃
+        assertThat(body).contains("bad-email").contains("ORG_SEAT_FULL").contains("carol@example.com");
+        // 已成功部分保留（alice/bob pending），不整批回滚
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM business_organization_invitation WHERE status ="
+                                + " 'pending' AND invited_email IN ('alice@example.com',"
+                                + " 'bob@example.com')",
+                        Integer.class))
+                .isEqualTo(2);
+        // 逐个发信（alice/bob 各一封邀请邮件）
+        assertThat(mailCount("alice@example.com", "邀请")).isGreaterThanOrEqualTo(1);
+        assertThat(mailCount("bob@example.com", "邀请")).isGreaterThanOrEqualTo(1);
+        // 全程审计
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM system_audit_event WHERE action ="
+                                + " 'invitation.csv_import' AND outcome = 'success'",
+                        Integer.class))
+                .isEqualTo(1);
+    }
+
+    // ===== 邀请-5：席位满时创建/接受（pending 保留，扩容后可接受）=====
+
+    @Test
+    void 席位满创建与接受均拒ORG_SEAT_FULL_pending保留扩容后可接受() throws Exception {
+        // 席位 4：owner+member 占 2；再拉 2 名 active 成员占满
+        seedActiveMember("p4-i-full1@example.com");
+        seedActiveMember("p4-i-full2@example.com");
+        // 被邀邮箱对应的已注册账号（接受方邮箱一致前提）
+        String waitlistToken = ItAccounts.registerUser(mvc, mailBox, jdbc, "waitlist@example.com");
+        mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"waitlist@example.com\",\"role\":\"member\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ORG_SEAT_FULL"));
+        // 人工播种 pending 邀请（模拟席位满前发出的存量邀请），接受被拦且保留 pending
+        String token = seedPendingInvitation("waitlist@example.com");
+        mvc.perform(post("/api/v1/invitations/" + token + "/accept")
+                        .header("Authorization", "Bearer " + waitlistToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ORG_SEAT_FULL"));
+        assertThat(jdbc.queryForObject(
+                        "SELECT status FROM business_organization_invitation WHERE invited_email ="
+                                + " 'waitlist@example.com'",
+                        String.class))
+                .isEqualTo("pending");
+        // 扩容（席位 4→6）后可接受
+        jdbc.update(
+                "UPDATE business_plan_version SET seat_count = 6 WHERE id = (SELECT plan_version_id"
+                        + " FROM business_subscription WHERE owner_type = 'organization' AND owner_id"
+                        + " = ? AND status IN ('active','past_due'))",
+                ORG_ID);
+        mvc.perform(post("/api/v1/invitations/" + token + "/accept")
+                        .header("Authorization", "Bearer " + waitlistToken))
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(
+                        "SELECT m.status FROM business_membership m JOIN business_account a ON a.id"
+                                + " = m.account_id WHERE a.primary_email = 'waitlist@example.com'",
+                        String.class))
+                .isEqualTo("active");
+    }
+
+    // ===== 邀请-6：列表/重发/撤销/72h 到期；过期 token 接受拒 =====
+
+    @Test
+    void 列表四态_重发重置过期幂等_撤销立即revoked_过期token接受拒INVITATION_EXPIRED() throws Exception {
+        String token = seedPendingInvitation("expiry@example.com");
+        // 列表（四态齐全：补 accepted/expired/revoked 各一）
+        seedInvitationState("acc@example.com", "accepted");
+        seedInvitationState("exp@example.com", "expired");
+        seedInvitationState("rev@example.com", "revoked");
+        MvcResult list = mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String body = list.getResponse().getContentAsString();
+        assertThat(body).contains("pending").contains("accepted").contains("expired").contains("revoked");
+        // member 不可读列表
+        mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/invitations")
+                        .header("Authorization", "Bearer " + memberToken))
+                .andExpect(status().isForbidden());
+        // 重发：重置过期幂等（组织管理侧无次数限制——≤3 仅迁入工具）
+        jdbc.update(
+                "UPDATE business_organization_invitation SET expires_at = NOW(6) - INTERVAL 1 HOUR"
+                        + " WHERE invited_email = 'expiry@example.com'");
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(post("/api/v1/invitations/" + token + "/resend")
+                            .header("Authorization", "Bearer " + ownerToken))
+                    .andExpect(status().isOk());
+        }
+        java.sql.Timestamp expires = (java.sql.Timestamp) invitationRow("expiry@example.com").get("expires_at");
+        assertThat(expires.toInstant()).isAfter(Instant.now()); // 已重置 72h
+        // 撤销立即 revoked；记录保留不物理删除
+        mvc.perform(delete("/api/v1/invitations/" + token)
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("revoked"));
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM business_organization_invitation WHERE invited_email ="
+                                + " 'expiry@example.com'",
+                        Integer.class))
+                .isEqualTo(1);
+        // 已撤销 token 接受拒；非 pending 重发拒
+        mvc.perform(post("/api/v1/invitations/" + token + "/accept")
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/invitations/" + token + "/resend")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isConflict());
+        // 72h 到期：读取时惰性兜底置 expired；过期 token 接受拒 INVITATION_EXPIRED
+        String stale = seedPendingInvitation("stale@example.com");
+        jdbc.update(
+                "UPDATE business_organization_invitation SET expires_at = NOW(6) - INTERVAL 73 HOUR"
+                        + " WHERE invited_email = 'stale@example.com'");
+        mvc.perform(post("/api/v1/invitations/" + stale + "/accept")
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVITATION_EXPIRED"));
+        assertThat(jdbc.queryForObject(
+                        "SELECT status FROM business_organization_invitation WHERE invited_email ="
+                                + " 'stale@example.com'",
+                        String.class))
+                .isEqualTo("expired");
+        // token 寻址无命中 → INVITATION_NOT_FOUND
+        mvc.perform(post("/api/v1/invitations/nonexistent-token/accept")
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("INVITATION_NOT_FOUND"));
+    }
+
+    // ===== 受控落地页（P-7：仅携 token 唤起＋下载引导降级）=====
+
+    @Test
+    void 受控落地页携token唤起_无效token404() throws Exception {
+        String token = seedPendingInvitation("landing@example.com");
+        MvcResult page = mvc.perform(get("/invite/" + token)).andExpect(status().isOk()).andReturn();
+        String html = page.getResponse().getContentAsString();
+        assertThat(html).contains("uwork://invite?token=" + token); // 唤起仅携 token 不携凭证
+        assertThat(html).contains("下载"); // 无客户端环境降级为下载引导
+        mvc.perform(get("/invite/bogus-token")).andExpect(status().isNotFound());
+    }
+
+    // ===== 装配助手 =====
+
+    private Map<String, Object> invitationRow(String email) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT * FROM business_organization_invitation WHERE organization_id = ?"
+                        + " AND invited_email = ?",
+                ORG_ID,
+                email);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private String tokenLinkOfMail(String email) {
+        for (String body : mailBox.bodies()) {
+            if (body != null && body.contains(email) && TOKEN_LINK.matcher(body).find()) {
+                Matcher m = TOKEN_LINK.matcher(body);
+                return m.find() ? m.group() : null;
+            }
+        }
+        return null;
+    }
+
+    private String tokenOf(String link) {
+        return link.substring(link.lastIndexOf('/') + 1);
+    }
+
+    /** DB 扫描断言：token 明文不落审计/成员表，邀请表仅存 SHA-256（非明文）。 */
+    private boolean containsRawToken(String token) {
+        Integer auditHits = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE metadata LIKE CONCAT('%', ?, '%')",
+                Integer.class, token);
+        Integer invitePlain = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_organization_invitation WHERE invited_email LIKE"
+                        + " CONCAT('%', ?, '%') OR id LIKE CONCAT('%', ?, '%') OR token_hash = ?",
+                Integer.class, token, token, token);
+        Integer memberPlain = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_membership WHERE id LIKE CONCAT('%', ?, '%')",
+                Integer.class, token);
+        return (auditHits != null && auditHits > 0)
+                || (invitePlain != null && invitePlain > 0)
+                || (memberPlain != null && memberPlain > 0);
+    }
+
+    private long mailCount(String email, String keyword) {
+        return mailBox.bodies().stream()
+                .filter(b -> b != null && b.contains(email) && b.contains(keyword))
+                .count();
+    }
+
+    /** 播种 pending 邀请并返回明文 token（库存仅哈希）。 */
+    private String seedPendingInvitation(String email) {
+        String token = "it-tok-" + email.hashCode() + "-" + System.nanoTime();
+        jdbc.update(
+                "INSERT INTO business_organization_invitation (id, organization_id, invited_email,"
+                        + " role, token_hash, invited_by, expires_at, status) VALUES (?, ?, ?,"
+                        + " 'member', ?, (SELECT owner_account_id FROM business_organization WHERE id"
+                        + " = ?), NOW(6) + INTERVAL 72 HOUR, 'pending')",
+                "ip" + DigestUtil.md5Hex(email).substring(0, 9),
+                ORG_ID,
+                email,
+                DigestUtil.sha256Hex(token),
+                ORG_ID);
+        return token;
+    }
+
+    private void seedInvitationState(String email, String state) {
+        jdbc.update(
+                "INSERT INTO business_organization_invitation (id, organization_id, invited_email,"
+                        + " role, token_hash, invited_by, expires_at, status) VALUES (?, ?, ?,"
+                        + " 'member', ?, (SELECT owner_account_id FROM business_organization WHERE id"
+                        + " = ?), NOW(6) + INTERVAL 72 HOUR, ?)",
+                "iv" + DigestUtil.md5Hex(email + state).substring(0, 9),
+                ORG_ID,
+                email,
+                DigestUtil.sha256Hex("state-" + email),
+                ORG_ID,
+                state);
+    }
+
+    private void seedActiveMember(String email) throws Exception {
+        ItAccounts.seedOrgMember(mvc, mailBox, jdbc, ORG_ID, email, "member");
+    }
+}

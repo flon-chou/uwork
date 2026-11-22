@@ -133,6 +133,14 @@ class DualProductLineIT extends ItBase {
             "DELETE /api/v1/organizations/{id}/members/{account_id}",
             "POST /api/v1/organizations/{id}/leave",
             "PATCH /api/v1/organizations/{id}/members/{account_id}/role",
+            // 邀请域（§7.4/§7.8，2026-11-22 阶段 4 T04 落码）
+            "GET /api/v1/organizations/{id}/invitations",
+            "POST /api/v1/organizations/{id}/invitations",
+            "POST /api/v1/invitations/{token}/resend",
+            "DELETE /api/v1/invitations/{token}",
+            "POST /api/v1/invitations/{token}/accept",
+            "GET /invite/{token}",
+            "POST /api/v1/admin/org-migrations/{orgId}/invitations",
             // 审计（§2.6.1）
             "GET /api/v1/admin/audit-events",
             "POST /api/v1/audit/events",

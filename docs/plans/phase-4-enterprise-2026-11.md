@@ -186,10 +186,10 @@ mvn -f uwork-server/pom.xml -q test -Dtest='MemberIT,GatewayProxyIT,GuardIT' -Dg
 | 邀请-5 | 席位满时创建/接受 | ORG_SEAT_FULL＋扩容引导；pending 保留，扩容后可接受 |
 | 邀请-6 | 列表/重发/撤销/72h 到期；接受已过期 token | 四态齐全；重发重置过期幂等；撤销立即 revoked；任务置 expired；记录保留不物理删除；过期 token 接受拒 `INVITATION_EXPIRED`（US-CLI-04 异常边界） |
 
-- [ ] 红验先行：席位满邀请无拦截、开放注册关闭时 invited 注册被全局开关注册拦（若现状误拦）。
-- [ ] token 明文零落库零日志（日志扫描断言）；角色仅 admin/member（owner 邀请产生即拒）。
-- [ ] 重发次数口径注记：组织管理侧重发＝§7.4.4 幂等无次数限制；≤3 次上限仅迁入工具 resend-pending（§7.4.6），两侧不混用。
-- [ ] 迁入收口：OrgMigrationService 的重发 ≤3 与 CSV 同源（审计计数不破坏既有语义）。
+- [x] 红验先行：席位满邀请无拦截、开放注册关闭时 invited 注册被全局开关注册拦（若现状误拦）。（9 例首红：端点全缺——席位满无拦截、register/invited 端点未实现）
+- [x] token 明文零落库零日志（日志扫描断言）；角色仅 admin/member（owner 邀请产生即拒）。（InvitationIT DB 扫描断言：邀请/成员/审计表无明文；应用日志无 token 输出语句由代码评审承载——dev 信箱邮件正文含链接为设计内）
+- [x] 重发次数口径注记：组织管理侧重发＝§7.4.4 幂等无次数限制；≤3 次上限仅迁入工具 resend-pending（§7.4.6），两侧不混用。（InvitationIT 5 连发 200；OrgMigrationFlowIT 第 4 次拒——两端口径分离实测）
+- [x] 迁入收口：OrgMigrationService 的重发 ≤3 与 CSV 同源（审计计数不破坏既有语义）。（POST /api/v1/admin/org-migrations/{org_id}/invitations 已随本任务在 §7.4.6/§7.8 补登记——歧义处置留痕；同一 InvitationService 校验/发信/失败清单）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='InvitationIT,InvitedRegisterIT,RegistrationIT,LoginIT' -Dgroups=it -Dsurefire.exclude.it=

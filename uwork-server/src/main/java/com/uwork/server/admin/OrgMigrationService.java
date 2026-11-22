@@ -25,11 +25,17 @@ public class OrgMigrationService {
     private final JdbcTemplate jdbc;
     private final MailConfigService mail;
     private final AdminAuditWriter audit;
+    private final com.uwork.server.organization.InvitationService invitations;
 
-    public OrgMigrationService(JdbcTemplate jdbc, MailConfigService mail, AdminAuditWriter audit) {
+    public OrgMigrationService(
+            JdbcTemplate jdbc,
+            MailConfigService mail,
+            AdminAuditWriter audit,
+            com.uwork.server.organization.InvitationService invitations) {
         this.jdbc = jdbc;
         this.mail = mail;
         this.audit = audit;
+        this.invitations = invitations;
     }
 
     /** 核验看板：名单 vs 已加入 vs 席位差异＋各邀请重发计数。 */
@@ -129,6 +135,16 @@ public class OrgMigrationService {
                 null,
                 Map.of("result", "migration_completed"));
         return dashboard(orgId);
+    }
+
+    /**
+     * 迁入 CSV 建邀请（§7.4.6 步骤 3~4 的 HTTP 化，2026-11-22 T04 登记）：与组织侧
+     * POST /api/v1/organizations/{id}/invitations 同源（同一 InvitationService 校验/发信/
+     * 失败清单），运营侧无第二套规则；重发 ≤3 审计计数口径不变。
+     */
+    public Map<String, Object> importInvitations(String orgId, String operator, byte[] csv) {
+        requireOrganization(orgId);
+        return invitations.importCsvAsOperator(orgId, operator, csv);
     }
 
     private void requireOrganization(String orgId) {

@@ -35,6 +35,13 @@ public class DevLogMailSender implements MailSender {
         }
     }
 
+    /** 测试取证口：全部邮件正文快照（邀请逐个发信/催缴计数等断言用，阶段 4 T04 增）。 */
+    public java.util.List<String> bodies() {
+        synchronized (inbox) {
+            return inbox.stream().map(MailMessage::body).toList();
+        }
+    }
+
     public void clear() {
         synchronized (inbox) {
             inbox.clear();

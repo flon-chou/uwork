@@ -162,6 +162,33 @@ class SpaceWorkspaceManager(SpaceFolderManager):
             )
         return root
 
+    def policy_inputs(self, session_id: str) -> tuple[Path, list[str]] | None:
+        """策略中间件输入（T-a04；§8.4）：执行根＋本设备附加文件夹清单。
+
+        无绑定/空间已删除/设备未登记返回 None（不装配策略——无归属会话
+        不运行，§8.3）；执行根快照不重读主文件夹。
+        """
+        try:
+            device_id = self._require_device_id()
+            with contextlib.closing(self._connect()) as conn:
+                row = conn.execute(
+                    "SELECT space_id, execution_root FROM business_space_session"
+                    " WHERE session_id=?",
+                    (session_id,),
+                ).fetchone()
+                if row is None:
+                    return None
+                space_id, root_text = str(row[0]), str(row[1])
+                self._load_space(conn, space_id)  # 已删除→静默不装配
+                folders = conn.execute(
+                    "SELECT real_path FROM business_space_folder"
+                    " WHERE space_id=? AND device_id=? ORDER BY added_at",
+                    (space_id, device_id),
+                ).fetchall()
+        except (SpaceError, LookupError):
+            return None
+        return Path(root_text), [str(item[0]) for item in folders]
+
     # —— 内部设施 ——
 
     def _load_binding(

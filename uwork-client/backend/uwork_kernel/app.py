@@ -32,6 +32,10 @@ from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router
 from uwork_kernel.identity import ticket_middleware_entry
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
+from uwork_kernel.space_policy import (
+    PermissionModeWhitelistFilter,
+    build_space_policy_factory,
+)
 from uwork_kernel.spaces import SpaceWorkspaceManager, build_spaces_router
 
 BOOTSTRAP_DIR = "bootstrap"
@@ -49,18 +53,28 @@ def build_app(
         engine_db = data_root / BOOTSTRAP_DIR / "engine.db"
         official_account: str | None = None
         basedir = data_root / BOOTSTRAP_DIR
+        policy_factory = None
     else:
         account_dir = runtime_paths.account_dir(account_id)
         engine_db = account_dir / "engine.db"
         official_account = account_id
         basedir = account_dir
+        # —— 泳道 a 中间件挂接段（T-a04；§8.4/§8.5；共享文件：只追加）——
+        # 空间策略中间件工厂：按会话解析执行根与附加文件夹（None=不装配）
+        policy_factory = build_space_policy_factory(
+            SpaceWorkspaceManager(account_dir).policy_inputs
+        )
     engine_db.parent.mkdir(parents=True, exist_ok=True)
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=InMemoryMessageBus(),
         workspace_manager=LocalWorkspaceManager(basedir=str(basedir)),
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
+        extra_agent_middlewares=policy_factory,
     )
+    if account_id is not None:
+        # §8.5 L4 模式白名单：接口层拒绝 permission_mode=bypass（403）
+        app.add_middleware(PermissionModeWhitelistFilter)
     if account_id is not None:
         # 账号运行时：账号目录与双库随装配就位（不再依赖登录回调）
         init_databases(runtime_paths.account_dir(account_id))

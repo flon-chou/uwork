@@ -25,16 +25,19 @@ public class FulfillmentService {
     private final BillingSubjectRepository subjects;
     private final AuditService audit;
     private final ClockHolder clock;
+    private final com.uwork.server.organization.OrganizationProvisioning provisioning;
 
     public FulfillmentService(
             JdbcTemplate jdbc,
             BillingSubjectRepository subjects,
             AuditService audit,
-            ClockHolder clock) {
+            ClockHolder clock,
+            com.uwork.server.organization.OrganizationProvisioning provisioning) {
         this.jdbc = jdbc;
         this.subjects = subjects;
         this.audit = audit;
         this.clock = clock;
+        this.provisioning = provisioning;
     }
 
     /** 履约结果：null=成功；非 null=冲突原因（payment_conflict，不履约不退款）。 */
@@ -102,50 +105,15 @@ public class FulfillmentService {
         return null;
     }
 
-    // ===== 建团首购（§7.4.7：回调事务内建组织+owner+订阅+首购批次；T08 深化抽取 Provisioning）=====
+    // ===== 建团首购（§7.4.7）：收敛至 organization.OrganizationProvisioning（T08 抽取；
+    // 过渡代开共用同一写入函数族——T02 私有承载完成收敛）=====
 
     private String provisionOrganization(
             Map<String, Object> order, Map<String, Object> version, Instant now) {
-        String purchaser = String.valueOf(order.get("owner_id"));
         Map<String, Object> context = parseContext(String.valueOf(order.get("purchase_context")));
-        String organizationName = String.valueOf(context.get("organization_name"));
-        // 回调窗口单归属双校验（P-3）：占用即冲突，不建团不退款
-        Boolean occupied = jdbc.queryForObject(
-                "SELECT COUNT(*) > 0 FROM business_membership WHERE account_id = ?"
-                        + " AND status IN ('active','suspended','leaving')",
-                Boolean.class,
-                purchaser);
-        if (Boolean.TRUE.equals(occupied)) {
-            return "account_already_in_organization";
-        }
-        String orgId = ShortId.next();
-        jdbc.update(
-                "INSERT INTO business_organization (id, name, credit_code, owner_account_id,"
-                        + " status) VALUES (?, ?, ?, ?, 'active')",
-                orgId,
-                organizationName,
-                context.get("credit_code"),
-                purchaser);
-        jdbc.update(
-                "INSERT INTO business_membership (id, organization_id, account_id, role, status,"
-                        + " membership_version, joined_at) VALUES (?, ?, ?, 'owner', 'active', 1, ?)",
-                ShortId.next(),
-                orgId,
-                purchaser,
-                Timestamp.from(now));
-        jdbc.update(
-                "INSERT INTO business_billing_subject (owner_type, owner_id) VALUES"
-                        + " ('organization', ?) ON DUPLICATE KEY UPDATE owner_id = VALUES(owner_id)",
-                orgId);
-        createSubscription(orgId, version, now);
-        grantLots("organization", orgId, order, version);
-        // 审计建团+订阅两事件（actor=发起账号，§7.4.7）
-        audit.append("organization.create", purchaser, null,
-                Map.of("organization_id", orgId, "name", organizationName, "source", "first_purchase"));
-        audit.append("subscription.fulfilled", purchaser, null,
-                Map.of("organization_id", orgId, "order_id", String.valueOf(order.get("id")),
-                        "order_type", "first"));
-        return null;
+        return provisioning.provisionFromFirstPurchase(
+                String.valueOf(order.get("owner_id")), context, version,
+                String.valueOf(order.get("id")));
     }
 
     private void createSubscription(String ownerId, Map<String, Object> version, Instant now) {
@@ -163,59 +131,13 @@ public class FulfillmentService {
                 Timestamp.from(periodEnd));
     }
 
-    /** 批次发放（幂等键 order_id:lot_kind；source='purchase'；有效期沿版本 validity_days）。 */
+    /** 批次发放（幂等键 order_id:lot_kind；写入收敛至 OrganizationProvisioning.grantPurchaseLots）。 */
     private void grantLots(
             String ownerType, String ownerId, Map<String, Object> order, Map<String, Object> version) {
-        grantLot(ownerType, ownerId, order, "first",
-                (BigDecimal) version.get("credits_included"),
-                daysFromNow(version.get("validity_days")));
-        BigDecimal bonus = (BigDecimal) version.get("bonus_credits");
-        if (bonus != null && bonus.signum() > 0) {
-            grantLot(ownerType, ownerId, order, "bonus", bonus, daysFromNow(30));
+        if (!"organization".equals(ownerType)) {
+            throw new IllegalStateException("个人主体订单批次发放随阶段 5 个人购买面落地");
         }
-    }
-
-    private void grantLot(
-            String ownerType,
-            String ownerId,
-            Map<String, Object> order,
-            String kind,
-            BigDecimal credits,
-            Timestamp expiresAt) {
-        if (credits == null || credits.signum() <= 0) {
-            return;
-        }
-        String orderId = String.valueOf(order.get("id"));
-        String idempotencyKey = IdempotencyKeys.orderGrant(orderId, kind);
-        Integer existing = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_credit_ledger_entry WHERE idempotency_key = ?",
-                Integer.class,
-                idempotencyKey);
-        if (existing != null && existing > 0) {
-            return; // 幂等：重复回调不重复发批次
-        }
-        String lotId = ShortId.next();
-        jdbc.update(
-                "INSERT INTO business_credit_lot (id, owner_type, owner_id, source, amount,"
-                        + " remaining, status, expires_at, rate_snapshot) VALUES (?, ?, ?,"
-                        + " 'purchase', ?, ?, 'active', ?, '{}')",
-                lotId,
-                ownerType,
-                ownerId,
-                credits,
-                credits,
-                expiresAt);
-        jdbc.update(
-                "INSERT INTO business_credit_ledger_entry (lot_id, owner_type, owner_id,"
-                        + " entry_type, delta, balance_after, ref_type, ref_id, rate_version,"
-                        + " idempotency_key) VALUES (?, ?, ?, 'grant', ?, ?, 'order', ?, 1, ?)",
-                lotId,
-                ownerType,
-                ownerId,
-                credits,
-                credits,
-                orderId,
-                idempotencyKey);
+        provisioning.grantPurchaseLots(ownerId, String.valueOf(order.get("id")), version);
     }
 
     private void auditOrderFulfillment(Map<String, Object> order, String orderType) {

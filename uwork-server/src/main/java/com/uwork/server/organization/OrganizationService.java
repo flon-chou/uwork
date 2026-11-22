@@ -38,6 +38,7 @@ public class OrganizationService {
     private final AdminAuditWriter adminAudit;
     private final ClockHolder clock;
     private final TransactionTemplate tx;
+    private final OrganizationProvisioning provisioning;
 
     public OrganizationService(
             JdbcTemplate jdbc,
@@ -45,13 +46,15 @@ public class OrganizationService {
             AuditService audit,
             AdminAuditWriter adminAudit,
             ClockHolder clock,
-            TransactionTemplate tx) {
+            TransactionTemplate tx,
+            OrganizationProvisioning provisioning) {
         this.jdbc = jdbc;
         this.access = access;
         this.audit = audit;
         this.adminAudit = adminAudit;
         this.clock = clock;
         this.tx = tx;
+        this.provisioning = provisioning;
     }
 
     /** GET /api/v1/me/organization：当前会话归属与角色＋成员可见授权模型集摘要（Q-1；无归属空响应）。 */
@@ -232,6 +235,78 @@ public class OrganizationService {
                                 seatCount));
     }
 
+    /** GET /api/v1/organizations/{id}/subscription：当前订阅卡（版本/席位/周期/auto_renew/到期；owner/admin）。 */
+    public Map<String, Object> subscriptionDetail(SessionPrincipal actor, String organizationId) {
+        access.requireManager(actor, organizationId);
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT s.id, s.status, s.period_start, s.period_end, s.auto_renew, s.revision,"
+                        + " pv.id AS plan_version_id, pv.seat_count, pv.billing_cycle, pv.price"
+                        + " FROM business_subscription s JOIN business_plan_version pv ON pv.id ="
+                        + " s.plan_version_id WHERE s.owner_type = 'organization' AND s.owner_id = ?"
+                        + " AND s.status IN ('active','past_due')",
+                organizationId);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", row.get("id"));
+        result.put("status", row.get("status"));
+        result.put("plan_version_id", row.get("plan_version_id"));
+        result.put("billing_cycle", row.get("billing_cycle"));
+        result.put("price", row.get("price"));
+        result.put("seats", ((Number) row.get("seat_count")).intValue());
+        result.put("period_start", row.get("period_start"));
+        result.put("period_end", row.get("period_end"));
+        Object autoRenew = row.get("auto_renew");
+        result.put("auto_renew", Boolean.TRUE.equals(autoRenew)
+                || (autoRenew instanceof Number n && n.intValue() != 0));
+        result.put("revision", row.get("revision"));
+        return result;
+    }
+
+    /** PATCH /api/v1/organizations/{id}/subscription/auto-renew：开关（owner/admin；审计前后值）。 */
+    public Map<String, Object> setAutoRenew(SessionPrincipal actor, String organizationId, boolean enabled) {
+        access.requireManager(actor, organizationId);
+        Boolean previous = jdbc.queryForObject(
+                "SELECT auto_renew <> 0 FROM business_subscription WHERE owner_type ="
+                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                Boolean.class,
+                organizationId);
+        if (previous == null) {
+            throw new ApiException(ApiError.ORG_NOT_FOUND, HttpStatus.NOT_FOUND, "组织无在期订阅");
+        }
+        jdbc.update(
+                "UPDATE business_subscription SET auto_renew = ? WHERE owner_type ="
+                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                enabled ? 1 : 0,
+                organizationId);
+        audit.append(
+                "subscription.auto_renew",
+                actor.accountId(),
+                null,
+                Map.of("organization_id", organizationId,
+                        "before", Map.of("auto_renew", previous),
+                        "after", Map.of("auto_renew", enabled)));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("auto_renew", enabled);
+        return result;
+    }
+
+    /** POST /api/v1/organizations/{id}/subscription/cancel：退订（权益保留至 period_end；无退款路径）。 */
+    public Map<String, Object> cancelSubscription(SessionPrincipal actor, String organizationId) {
+        access.requireManager(actor, organizationId);
+        jdbc.update(
+                "UPDATE business_subscription SET auto_renew = 0 WHERE owner_type ="
+                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                organizationId);
+        audit.append(
+                "subscription.cancel",
+                actor.accountId(),
+                null,
+                Map.of("organization_id", organizationId, "effect", "权益保留至 period_end"));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("status", "cancel_requested");
+        result.put("note", "权益保留至当前周期结束，到期后 0 席位存续（无退款路径）");
+        return result;
+    }
+
     /** POST .../suspend · /restore（§7.11 方案 A 配套端点，Q-1 登记；operator＋审计）。 */
     public Map<String, Object> suspend(String operator, String organizationId) {
         return setStatus(operator, organizationId, "suspended", "organization.suspend");
@@ -264,7 +339,9 @@ public class OrganizationService {
                 planVersionId,
                 Timestamp.from(now),
                 Timestamp.from(periodEnd));
-        grantLotForTransition(
+        // T08 收敛：批次写入复用 OrganizationProvisioning（幂等键 transition:{subscriptionId}:{kind}
+        // 已随 T08 在 §5.5.1 补登记；T02 私有承载删除）
+        provisioning.grantTransitionLot(
                 subscriptionId,
                 organizationId,
                 "first",
@@ -272,7 +349,8 @@ public class OrganizationService {
                 daysFromNow((Number) version.get("validity_days")));
         BigDecimal bonus = (BigDecimal) version.get("bonus_credits");
         if (bonus != null && bonus.signum() > 0) {
-            grantLotForTransition(subscriptionId, organizationId, "bonus", bonus, daysFromNow(30));
+            provisioning.grantTransitionLot(
+                    subscriptionId, organizationId, "bonus", bonus, daysFromNow(30));
         }
         jdbc.update(
                 "INSERT INTO business_billing_subject (owner_type, owner_id)"
@@ -293,42 +371,6 @@ public class OrganizationService {
         result.put("seats", Map.of("total", seatCount));
         result.put("replayed", false);
         return result;
-    }
-
-    /**
-     * 过渡代开发放（私有承载，T08 履约写入函数收敛）：批次 source='grant'＋grant 流水同事务；
-     * 幂等键 transition:{subscriptionId}:{kind}（§5.5.1 订单/试用之外的管理面代开形态——
-     * 待统筹者项：T08 收敛时随履约函数形态在 §5.5.1 补一行登记）。
-     */
-    private void grantLotForTransition(
-            String subscriptionId,
-            String organizationId,
-            String kind,
-            BigDecimal credits,
-            Timestamp expiresAt) {
-        if (credits == null || credits.signum() <= 0) {
-            return;
-        }
-        String lotId = ShortId.next();
-        jdbc.update(
-                "INSERT INTO business_credit_lot (id, owner_type, owner_id, source, amount,"
-                        + " remaining, status, expires_at, rate_snapshot) VALUES"
-                        + " (?, 'organization', ?, 'grant', ?, ?, 'active', ?, '{}')",
-                lotId,
-                organizationId,
-                credits,
-                credits,
-                expiresAt);
-        jdbc.update(
-                "INSERT INTO business_credit_ledger_entry (lot_id, owner_type, owner_id, entry_type,"
-                        + " delta, balance_after, ref_type, ref_id, rate_version, idempotency_key)"
-                        + " VALUES (?, 'organization', ?, 'grant', ?, ?, 'transition_grant', ?, 1, ?)",
-                lotId,
-                organizationId,
-                credits,
-                credits,
-                subscriptionId,
-                "transition:" + subscriptionId + ":" + kind);
     }
 
     private Map<String, Object> setStatus(

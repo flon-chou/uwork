@@ -72,7 +72,7 @@ public class OrderService {
             String organizationName,
             String creditCode) {
         Map<String, Object> version = loadOrganizationVersion(planVersionId);
-        Map<String, Object> subject = resolveSubject(principal, organizationName);
+        Map<String, Object> subject = resolveSubject(principal, organizationName, seats);
         String orderType = determineOrderType(subject, version, seats);
         BigDecimal amount = resolveAmount(orderType, subject, version);
         String businessKey = businessKey(subject, orderType, planVersionId, seats);
@@ -188,7 +188,7 @@ public class OrderService {
             Map<String, Object> locked = jdbc.queryForMap(
                     "SELECT * FROM business_order WHERE id = ? FOR UPDATE", order.get("id"));
             if (locked.get("fulfillment_at") != null) {
-                return; // 幂等：已履约只回读（重复回调/迟到重放不二次入账）
+                return; // 幂等：已履约只回读（重复回调/迟到重放不二次入账、不改判）
             }
             String ownerId = String.valueOf(locked.get("owner_id"));
             String ownerType = String.valueOf(locked.get("owner_type"));
@@ -243,7 +243,8 @@ public class OrderService {
     }
 
     /** 订单主体解析（§7.4.7 三项判定）：无归属→account 建团首购；有归属→组织（须 owner/admin）。 */
-    private Map<String, Object> resolveSubject(SessionPrincipal principal, String organizationName) {
+    private Map<String, Object> resolveSubject(
+            SessionPrincipal principal, String organizationName, Integer seats) {
         List<Map<String, Object>> memberships = jdbc.queryForList(
                 "SELECT m.organization_id, m.role FROM business_membership m"
                         + " WHERE m.account_id = ? AND m.status IN ('active','suspended','leaving')",
@@ -272,6 +273,24 @@ public class OrderService {
                     ApiError.ORG_ACCESS_DENIED,
                     HttpStatus.FORBIDDEN,
                     "组织套餐续购/升级仅限 owner/admin（US-ENT-16）");
+        }
+        if (seats != null) {
+            // 席位缩减占用校验（履约-5；§7.11）：目标 ≥ active 成员＋pending 邀请，低于占用拒
+            String orgId = String.valueOf(membership.get("organization_id"));
+            Integer occupancy = jdbc.queryForObject(
+                    "SELECT (SELECT COUNT(*) FROM business_membership WHERE organization_id = ?"
+                            + " AND status = 'active') + (SELECT COUNT(*) FROM"
+                            + " business_organization_invitation WHERE organization_id = ?"
+                            + " AND status = 'pending')",
+                    Integer.class,
+                    orgId,
+                    orgId);
+            if (occupancy != null && seats < occupancy) {
+                throw new ApiException(
+                        ApiError.ORG_SEAT_REDUCE_BLOCKED,
+                        HttpStatus.CONFLICT,
+                        "席位缩减低于占用（active 成员＋pending 邀请=" + occupancy + "），须先处理成员/邀请");
+            }
         }
         Map<String, Object> subject = new LinkedHashMap<>();
         subject.put("owner_type", "organization");

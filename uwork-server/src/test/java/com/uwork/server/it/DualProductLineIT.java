@@ -152,6 +152,10 @@ class DualProductLineIT extends ItBase {
             "POST /api/v1/orders",
             "GET /api/v1/orders/{id}",
             "POST /api/v1/payments/callback/{channel}",
+            // 订阅读取面（§7.8/§5.3 Q-1 登记，2026-11-22 阶段 4 T08 落码）
+            "GET /api/v1/organizations/{id}/subscription",
+            "PATCH /api/v1/organizations/{id}/subscription/auto-renew",
+            "POST /api/v1/organizations/{id}/subscription/cancel",
             // 审计（§2.6.1）
             "GET /api/v1/admin/audit-events",
             "POST /api/v1/audit/events",

@@ -1786,7 +1786,7 @@ platform_tail_k = increment_k - user_charge_k
 
 - `business_billing_subject` 只存主体状态与串行化版本，不存余额/欠款；余额权威值为有效 `business_credit_lot.remaining` 之和。无预扣、无冻结、无充值抵债路径。
 - lot 为唯一可变余额载体：消费/过期/已裁定划拨必须与对应追加流水同事务；remaining 不得负数。refund/reverse 结构保留但不启用，不能以对账为名新增退款业务。账本只准 SELECT/INSERT，触发器拒 UPDATE/DELETE。
-- consume 幂等键=`consume:` + SHA-256 十六进制值，散列输入为 `[reply_id,request_id,retry_seq,seq,lot_id]` 的无空白 UTF-8 JSON 数组（ID 为字符串、序号为整数），固定 72 字符，不将两个最长 64 字符 ID 直接拼入 VARCHAR(128)。订单 grant 幂等键=`order_id:lot_kind`；试用 grant 幂等键=`trial:account_id`。跨主体划拨以 transfer_group_id 成对登记，账号合并历史不改写。
+- consume 幂等键=`consume:` + SHA-256 十六进制值，散列输入为 `[reply_id,request_id,retry_seq,seq,lot_id]` 的无空白 UTF-8 JSON 数组（ID 为字符串、序号为整数），固定 72 字符，不将两个最长 64 字符 ID 直接拼入 VARCHAR(128)。订单 grant 幂等键=`order_id:lot_kind`；试用 grant 幂等键=`trial:account_id`；管理面过渡套餐代开 grant 幂等键=`transition:{subscription_id}:{lot_kind}`（2026-11-22 阶段 4 T08 登记——§7.4.6 线下代开无订单行，以代开订阅行锚定幂等；kind∈first/bonus）。跨主体划拨以 transfer_group_id 成对登记，账号合并历史不改写。
 - 一轮仅一个 `business_settle_batch`：预检成功先建 open，保存账号/设备/会话/空间/主体、成员版本/月度周期、规则与价格快照；每调用推进 accrued/settled/platform_covered 累计；close 只封账。一轮 1 批次 + N usage 明细，未产生用量的轮也保留零额生命周期记录。
 - `accrued_credits`=确认应计，`settled_credits`=用户实扣，`platform_covered_credits`=因硬边界等由平台承担的应计差额；三者恒等，平台承担不生成用户 consume、不计入成员 used。上游 `upstream_cost/currency` 照实记录（包括平台承担的失败重试），与用户售价积分分离，不伪造成本为零。
 

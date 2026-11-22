@@ -284,8 +284,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='OrderIT,PaymentCallbackIT' -Dgroups=
 | 履约-7 | 重启后回调（快照建团） | 按持久化 purchase_context 建团，不依赖内存/客户端重传 |
 | 履约-8 | 订阅 canceled 后的 0 席位存续态 | 新邀请/接受被 ORG_SEAT_FULL 拦截并引导续费；已购批次独立有效（D-03）；本组织 owner/admin 重新首购恢复订阅与席位、保留组织 ID 与成员关系（US-ENT-15 存续态 GWT） |
 
-- [ ] 红验先行：重复回调重复建团/重复发批次（幂等缺口）→ 变红。
-- [ ] 退订=权益保留至 period_end 后 canceled（无退款路径——全平台口径）；auto_renew 开关端点随订阅读取面（Q-1 登记）。
+- [x] 红验先行：重复回调重复建团/重复发批次（幂等缺口）→ 变红。（摘除 fulfillment_at 前置＋grant 幂等实测：重复回调将已履约订单改判 payment_conflict＋重复发批——断言红；恢复后复绿）
+- [x] 退订=权益保留至 period_end 后 canceled（无退款路径——全平台口径）；auto_renew 开关端点随订阅读取面（Q-1 登记）。（GET subscription/PATCH auto-renew/POST cancel 已落：退订=auto_renew=0＋status 至 period_end；到期翻转随 T09 过期任务）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='FulfillmentIT,OrgProvisioningIT,LedgerIT' -Dgroups=it -Dsurefire.exclude.it=

@@ -53,6 +53,10 @@ export function Home() {
           账号目录与本地数据库已就位。工作台能力随阶段推进接入。
         </Typography.Paragraph>
         <div style={{ display: "flex", gap: 8 }}>
+          {/* 阶段 5 T-a02：工作空间入口（左侧两组数据面） */}
+          <Button type="link" onClick={() => navigate("/workspace")}>
+            工作空间
+          </Button>
           {hasOrg && (
             <Button type="link" onClick={() => navigate("/organization")}>
               我的组织

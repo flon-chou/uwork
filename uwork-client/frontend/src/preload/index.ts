@@ -55,6 +55,16 @@ const api = {
       ipcRenderer.invoke("org:createSpace", orgId, name),
     leave: (orgId: string) => ipcRenderer.invoke("org:leave", orgId),
   },
+  // 阶段 5 T-a02：工作空间域（白名单 IPC；内核本地 /v1/spaces 票据通道，§8.13）
+  workspace: {
+    list: () => ipcRenderer.invoke("workspace:list"),
+    create: (name: string) => ipcRenderer.invoke("workspace:create", name),
+    rename: (spaceId: string, name: string) =>
+      ipcRenderer.invoke("workspace:rename", spaceId, name),
+    convertDefault: (spaceId: string) =>
+      ipcRenderer.invoke("workspace:convertDefault", spaceId),
+    archive: (spaceId: string) => ipcRenderer.invoke("workspace:archive", spaceId),
+  },
 };
 
 export type UworkApi = typeof api;

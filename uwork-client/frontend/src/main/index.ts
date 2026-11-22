@@ -4,6 +4,8 @@ import { registerAuthIpc } from "./auth";
 import { registerOrgIpc } from "./org";
 import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from "./invite";
 import { KernelSupervisor } from "./kernel";
+// 阶段 5 T-a02：工作空间域 IPC（内核本地 /v1/spaces 票据通道）
+import { registerWorkspaceIpc } from "./workspace";
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
 const smokeIdentity = process.argv.includes("--smoke-identity");
@@ -81,6 +83,8 @@ async function bootstrap(): Promise<void> {
   // 阶段 4 T13：组织域 IPC＋邀请链 IPC（唤起协议注册已前置到 whenReady 之前）
   registerOrgIpc();
   registerInviteIpc();
+  // 阶段 5 T-a02：工作空间域 IPC（追加挂接段；跨泳道共享文件不重排他人段）
+  registerWorkspaceIpc();
   const win = new BrowserWindow({
     width: 1024,
     height: 700,

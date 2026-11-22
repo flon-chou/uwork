@@ -1,0 +1,77 @@
+// T-a02 组件测试（US-CLI-11/16；§8.6）：两组分组渲染、空态入口、收起交互。
+// preload 桥（window.uwork）打桩——workspace.list 返回内核 GET /v1/spaces 投影。
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Workspace } from "../Workspace";
+import type { AuthCallResult } from "../../api";
+
+const ok = (body: AuthCallResult["body"]): Promise<AuthCallResult> =>
+  Promise.resolve({ status: 200, body });
+
+function stubWorkspace(spaces: Array<Record<string, unknown>>) {
+  vi.stubGlobal("uwork", {
+    workspace: {
+      list: () => ok({ spaces }),
+      create: () => ok({}),
+      rename: () => ok({}),
+      convertDefault: () => ok({}),
+      archive: () => ok({}),
+    },
+  });
+}
+
+function renderWorkspace() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <Workspace />
+    </QueryClientProvider>,
+  );
+}
+
+describe("Workspace 空间两组（T-a02）", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("两组分组：按会话（默认空间平铺）与自定义空间各自渲染", async () => {
+    stubWorkspace([
+      { id: "sp-default-1", name: "默认空间 · 1", kind: "default", status: "active" },
+      { id: "sp-normal-1", name: "政务文档", kind: "normal", status: "active" },
+      { id: "sp-normal-2", name: "会议纪要", kind: "normal", status: "active" },
+    ]);
+    renderWorkspace();
+    expect(await screen.findByText("默认空间 · 1")).toBeInTheDocument();
+    expect(screen.getByText("政务文档")).toBeInTheDocument();
+    expect(screen.getByText("会议纪要")).toBeInTheDocument();
+    // 两个分组标题就位（§8.6 左侧两组）
+    expect(screen.getByRole("button", { name: /按会话/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /自定义空间/ })).toBeInTheDocument();
+  });
+
+  it("空态：无自定义空间时空态文案与「新建空间」入口可见", async () => {
+    stubWorkspace([
+      { id: "sp-default-1", name: "默认空间 · 1", kind: "default", status: "active" },
+    ]);
+    renderWorkspace();
+    expect(await screen.findByText("暂无自定义空间")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /新建空间/ })).toBeInTheDocument();
+  });
+
+  it("收起交互：收起「自定义空间」后组内空间隐藏，另一组不受影响", async () => {
+    stubWorkspace([
+      { id: "sp-default-1", name: "默认空间 · 1", kind: "default", status: "active" },
+      { id: "sp-normal-1", name: "政务文档", kind: "normal", status: "active" },
+    ]);
+    renderWorkspace();
+    expect(await screen.findByText("政务文档")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /自定义空间/ }));
+    expect(screen.queryByText("政务文档")).not.toBeInTheDocument();
+    expect(screen.getByText("默认空间 · 1")).toBeInTheDocument(); // 上组不受影响
+    // 再点恢复展开
+    fireEvent.click(screen.getByRole("button", { name: /自定义空间/ }));
+    expect(screen.getByText("政务文档")).toBeInTheDocument();
+  });
+});

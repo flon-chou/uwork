@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,7 +29,10 @@ import test_official_execution_probe as probe
 from uwork_kernel.app import build_app
 from uwork_kernel.identity import sign_ticket
 from uwork_kernel.spaces import (
+    SPACE_DELETE_FORBIDDEN,
     SPACE_EXECUTION_ROOT_UNAVAILABLE,
+    SPACE_LIMIT_REACHED,
+    SPACE_NAME_TAKEN,
     SPACE_SESSION_UNBOUND,
     SpaceError,
     SpaceWorkspaceManager,
@@ -309,3 +313,145 @@ def test_a01_4_primary_switch_snapshot_persists_across_restart(
     fresh = SpaceWorkspaceManager(stack.account_dir)
     assert fresh.resolve_execution_root(s1) == folder_a.resolve()
     assert fresh.resolve_execution_root(s2) == folder_b.resolve()
+
+
+# —— T-a02 空间 CRUD 与左侧两组数据面（US-CLI-11/16；§8.2/§8.6/§8.13）——
+
+
+def test_a02_1_space_crud_endpoint_chain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a02-1 正例链：POST /v1/spaces 创建普通空间 → GET 列表 → PATCH 改名/转普通/归档。"""
+    stack = _setup(tmp_path, monkeypatch)
+    try:
+        with _client(stack) as c:
+            created = c.post("/v1/spaces", json={"name": "  政务文档  "})
+            assert created.status_code == 200, created.text
+            space = created.json()
+            assert space["kind"] == "normal"
+            assert space["status"] == "active"
+            assert space["name"] == "政务文档"  # 首尾空白归一
+
+            _agent_id, s1 = _official_session(c, "会话一")
+            bound = c.post(f"/v1/sessions/{s1}/bind", json={})
+            assert bound.status_code == 200, bound.text
+            default_id = bound.json()["space_id"]
+
+            listed = c.get("/v1/spaces")
+            assert listed.status_code == 200, listed.text
+            rows = {row["name"]: row for row in listed.json()["spaces"]}
+            assert set(rows) == {"政务文档", "默认空间 · 1"}  # 两组数据面：kind 供前端分组
+
+            renamed = c.patch(f"/v1/spaces/{space['id']}", json={"name": "政务文档二"})
+            assert renamed.status_code == 200, renamed.text
+            assert renamed.json()["name"] == "政务文档二"
+
+            # 默认空间可转普通（§8.6 转换行；归属会话标记清空）
+            converted = c.patch(f"/v1/spaces/{default_id}", json={"convert_default": True})
+            assert converted.status_code == 200, converted.text
+            assert converted.json()["kind"] == "normal"
+            assert converted.json()["default_session_id"] is None
+
+            # 默认空间不可删、只可归档（§8.6 删除行）；归档后列表默认过滤
+            archived = c.patch(f"/v1/spaces/{default_id}", json={"archived": True})
+            assert archived.status_code == 200, archived.text
+            assert archived.json()["status"] == "archived"
+            listed_again = c.get("/v1/spaces")
+            ids = {row["id"] for row in listed_again.json()["spaces"]}
+            assert default_id not in ids and space["id"] in ids
+        with sqlite3.connect(stack.platform_db) as conn:
+            kinds = conn.execute(
+                "SELECT kind, default_session_id, status FROM business_space WHERE id=?",
+                (default_id,),
+            ).fetchone()
+        assert kinds == ("normal", None, "archived")
+    finally:
+        probe._stop_server(stack.server)
+
+
+def test_a02_2_duplicate_active_name_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a02-2 负例：同账号活跃空间重名（创建/改名）拒绝 SPACE_NAME_TAKEN。"""
+    stack = _setup(tmp_path, monkeypatch)
+    try:
+        with _client(stack) as c:
+            first = c.post("/v1/spaces", json={"name": "同名空间"})
+            assert first.status_code == 200, first.text
+            dup_create = c.post("/v1/spaces", json={"name": "同名空间"})
+            assert dup_create.status_code == 409, dup_create.text
+            assert dup_create.json()["detail"]["code"] == SPACE_NAME_TAKEN
+
+            other = c.post("/v1/spaces", json={"name": "另一空间"})
+            assert other.status_code == 200, other.text
+            dup_rename = c.patch(
+                f"/v1/spaces/{other.json()['id']}", json={"name": "同名空间"}
+            )
+            assert dup_rename.status_code == 409, dup_rename.text
+            assert dup_rename.json()["detail"]["code"] == SPACE_NAME_TAKEN
+    finally:
+        probe._stop_server(stack.server)
+
+
+def test_a02_3_active_space_limit_20(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a02-3 负例：同账号活跃自定义空间达上限 20 再建拒绝；默认空间与归档不占额。"""
+    stack = _setup(tmp_path, monkeypatch)
+    try:
+        with _client(stack) as c:
+            for index in range(20):
+                created = c.post("/v1/spaces", json={"name": f"空间{index:02d}"})
+                assert created.status_code == 200, created.text
+            over = c.post("/v1/spaces", json={"name": "第21个"})
+            assert over.status_code == 409, over.text
+            assert over.json()["detail"]["code"] == SPACE_LIMIT_REACHED
+
+        # 归档释放活跃名额（活跃口径）
+        with _client(stack) as c:
+            first_id = c.get("/v1/spaces").json()["spaces"][0]["id"]
+            archived = c.patch(f"/v1/spaces/{first_id}", json={"archived": True})
+            assert archived.status_code == 200, archived.text
+            recreated = c.post("/v1/spaces", json={"name": "第21个"})
+            assert recreated.status_code == 200, recreated.text
+            # 上限不拦按会话默认空间（自动落位，非用户显式创建）
+            _agent_id, s1 = _official_session(c, "限额期会话")
+            bound = c.post(f"/v1/sessions/{s1}/bind", json={})
+            assert bound.status_code == 200, bound.text
+            assert bound.json()["kind"] == "default"
+    finally:
+        probe._stop_server(stack.server)
+
+
+def test_a02_4_default_space_delete_forbidden_normal_recycle_bin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """a02-4 负例：默认空间不可删除只可归档；普通空间删除进 30 天回收站、同名可重建。"""
+    stack = _setup(tmp_path, monkeypatch)
+    try:
+        with _client(stack) as c:
+            _agent_id, s1 = _official_session(c, "会话")
+            bound = c.post(f"/v1/sessions/{s1}/bind", json={})
+            assert bound.status_code == 200, bound.text
+            default_id = bound.json()["space_id"]
+        with pytest.raises(SpaceError) as forbidden:
+            stack.manager.delete_space(default_id)
+        assert forbidden.value.code == SPACE_DELETE_FORBIDDEN
+
+        space = stack.manager.create_space("回收站空间")
+        stack.manager.delete_space(space.id)
+        with sqlite3.connect(stack.platform_db) as conn:
+            row = conn.execute(
+                "SELECT deleted_at, purge_after FROM business_space WHERE id=?",
+                (space.id,),
+            ).fetchone()
+        assert row is not None and row[0] is not None
+        purge_gap = datetime.fromisoformat(str(row[1])) - datetime.fromisoformat(str(row[0]))
+        assert purge_gap == timedelta(days=30)
+        # 删除后可重建同名（部分索引只统计未删除行）；列表不含已删除行
+        rebuilt = stack.manager.create_space("回收站空间")
+        assert rebuilt.id != space.id
+        listed_ids = {row.id for row in stack.manager.list_spaces()}
+        assert space.id not in listed_ids and rebuilt.id in listed_ids
+    finally:
+        probe._stop_server(stack.server)

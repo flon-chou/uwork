@@ -50,6 +50,14 @@ interface UworkBridge {
     createSpace: (orgId: string, name: string) => Promise<AuthCallResult>;
     leave: (orgId: string) => Promise<AuthCallResult>;
   };
+  // 阶段 5 T-a02：工作空间域（preload 白名单 IPC 类型；§8.13 内核本地端点）
+  workspace: {
+    list: () => Promise<AuthCallResult>;
+    create: (name: string) => Promise<AuthCallResult>;
+    rename: (spaceId: string, name: string) => Promise<AuthCallResult>;
+    convertDefault: (spaceId: string) => Promise<AuthCallResult>;
+    archive: (spaceId: string) => Promise<AuthCallResult>;
+  };
 }
 
 declare global {
@@ -59,6 +67,15 @@ declare global {
 }
 
 export const authApi = (): UworkBridge["auth"] => window.uwork.auth;
+
+/** 工作空间行（内核 GET /v1/spaces 投影；kind 供左侧两组分组，§8.6）。 */
+export interface SpaceRowView {
+  id: string;
+  name: string;
+  kind: "normal" | "default";
+  status: string;
+  default_session_id: string | null;
+}
 
 export function detailOf(result: AuthCallResult): string {
   const detail = result.body.detail;

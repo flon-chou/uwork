@@ -6,6 +6,8 @@ import { Forgot } from "./pages/Forgot";
 import { Register } from "./pages/Register";
 import InvitedRegister from "./pages/InvitedRegister";
 import Organization from "./pages/Organization";
+// 阶段 5 T-a02：工作空间页（左侧两组数据面）
+import { Workspace } from "./pages/Workspace";
 import { authStore, useAuthStore } from "./authStore";
 
 export function App() {
@@ -48,6 +50,8 @@ export function App() {
       <Route path="/invite" element={inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />} />
       <Route path="/home" element={loggedIn ? <Home /> : <Navigate to="/login" replace />} />
       <Route path="/organization" element={loggedIn ? <Organization /> : <Navigate to="/login" replace />} />
+      {/* 阶段 5 T-a02：工作空间页（追加挂接段） */}
+      <Route path="/workspace" element={loggedIn ? <Workspace /> : <Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

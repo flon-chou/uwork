@@ -2552,7 +2552,7 @@ P0 云端组织空间元数据为 `business_organization_space`（DDL 唯一落�
 | 附加文件夹只读位 | `mode='read'` 预留（默认读写，MVP 不启用只读语义；需要只读时用更严权限模式或拒绝规则表达） |
 | 文件夹上限 | 单空间 16 个（既有裁定沿用） |
 
-错误码（空间域内核层，本节登记——`SPACE_SESSION_UNBOUND`/`SPACE_EXECUTION_ROOT_UNAVAILABLE` 见 §8.3）：`SPACE_FOLDER_OUT_OF_SCOPE`（绑定目标位于数据根内任何目录或记忆根等禁区，L1 红线拒绝——2026-11-23 阶段 5 Q-1 补登，路径行原缺）、`SPACE_PRIMARY_REQUIRED`（解绑主文件夹须先指定新主再解绑，否则拒绝）。
+错误码（空间域内核层，本节登记——`SPACE_SESSION_UNBOUND`/`SPACE_EXECUTION_ROOT_UNAVAILABLE` 见 §8.3）：`SPACE_FOLDER_OUT_OF_SCOPE`（绑定目标位于数据根内任何目录或记忆根等禁区，L1 红线拒绝——2026-11-23 阶段 5 Q-1 补登，路径行原缺）、`SPACE_PRIMARY_REQUIRED`（解绑主文件夹须先指定新主再解绑，否则拒绝）；新增（2026-11-23 阶段 5 T-a02 登记，本节）：`SPACE_NAME_TAKEN`（同账号活跃空间重名——创建/改名拒绝，§8.2 部分索引语义的产品面映射）、`SPACE_LIMIT_REACHED`（同账号活跃自定义空间达上限 20，显式创建拒绝；按会话默认空间为自动落位不占额）、`SPACE_DELETE_FORBIDDEN`（默认空间不可删除、只可归档，§8.6 删除行）。
 
 ## 8.3 执行根：`SpaceWorkspaceManager`
 

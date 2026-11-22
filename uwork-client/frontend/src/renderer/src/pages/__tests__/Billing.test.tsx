@@ -16,6 +16,8 @@ function renderBilling(balance: BalanceView) {
   vi.stubGlobal("uwork", {
     billing: {
       balance: () => ok(balance as unknown as AuthCallResult["body"]),
+      // T-d05：Billing 页含价格表（usePricing 同源）；空定价即可
+      pricing: () => ok({ rate_version: 1, base_model_id: "base", generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }),
     },
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

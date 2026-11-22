@@ -58,6 +58,8 @@ const api = {
   // 阶段 5 T-d03：个人计费面（白名单 IPC；只读余额与批次摘要，无凭据出入渲染层）
   billing: {
     balance: () => ipcRenderer.invoke("billing:balance"),
+    // T-d05：公开定价（免登录只读；三处倍率展示同源）
+    pricing: () => ipcRenderer.invoke("billing:pricing"),
   },
 };
 

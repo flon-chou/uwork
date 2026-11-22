@@ -53,6 +53,8 @@ interface UworkBridge {
   // 阶段 5 T-d03：个人计费面（GET /api/v1/me/balance 契约 §5.9；消费方自持类型，ADR-022）
   billing: {
     balance: () => Promise<AuthCallResult>;
+    // T-d05：公开定价（GET /api/v1/pricing 免登录；含 upcoming 公告半边）
+    pricing: () => Promise<AuthCallResult>;
   };
 }
 
@@ -80,6 +82,66 @@ export interface BalanceView {
 /** 展示层整数积分向上取整（§5.2.1：仅展示取整，不改账本精度）。 */
 export function ceilCredits(value: string | number): number {
   return Math.ceil(Number(value));
+}
+
+/** 分时规则行（§5.4.2 时段匹配：multiplier 折扣或 absolute 自带四维价）。 */
+export interface TimeBandView {
+  id: string;
+  band_start: string;
+  band_end: string;
+  weekdays: number[];
+  pricing_mode: "multiplier" | "absolute";
+  multiplier: number | null;
+  input_credits_per_ktok: string | null;
+  output_credits_per_ktok: string | null;
+  cache_read_credits_per_ktok: string | null;
+  cache_write_credits_per_ktok: string | null;
+  rate_version: number;
+  effective_from: string;
+  effective_to: string | null;
+}
+
+/** 当前价目行（四维单价＋最低费＋物化倍率＋分时规则）。 */
+export interface ModelPriceView {
+  model_id: string;
+  provider: string;
+  rate_version: number;
+  effective_from: string;
+  effective_to: string | null;
+  input_credits_per_ktok: string;
+  output_credits_per_ktok: string;
+  cache_read_credits_per_ktok: string;
+  cache_write_credits_per_ktok: string;
+  min_charge_credits: string;
+  cache_in_prompt_tokens: boolean;
+  ratio: number | null;
+  time_bands: TimeBandView[];
+}
+
+/** 公开定价视图（GET /api/v1/pricing；upcoming 无未来版本时字段缺省）。 */
+export interface PricingView {
+  rate_version: number;
+  base_model_id: string;
+  generated_at: string;
+  models: ModelPriceView[];
+  upcoming: PricingUpcomingView[];
+}
+
+/** 未来生效版本（Q-8 公告数据半边：生效时间＋新旧四维价对照）。 */
+export interface PricingUpcomingView {
+  model_id: string;
+  rate_version: number;
+  effective_from: string;
+  old_price: PricingSnapshotView;
+  new_price: PricingSnapshotView;
+}
+
+export interface PricingSnapshotView {
+  input_credits_per_ktok: string;
+  output_credits_per_ktok: string;
+  cache_read_credits_per_ktok: string;
+  cache_write_credits_per_ktok: string;
+  min_charge_credits: string;
 }
 
 export const authApi = (): UworkBridge["auth"] => window.uwork.auth;

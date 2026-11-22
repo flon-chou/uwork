@@ -5,10 +5,15 @@
  * 展示层整数积分向上取整（§5.2.1，不改账本精度）；无期限批次不展示到期行（禁假值）。
  */
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Card, Empty, List, Space, Tag, Typography } from "antd";
+import { Alert, Button, Card, Empty, List, Modal, Space, Tag, Typography } from "antd";
 import { useNavigate } from "react-router";
 import { ceilCredits, type BalanceView, type CreditLotView } from "../api";
+// T-d05：价格表（三处之三）与精算器
+import { PricingCalculator } from "../components/PricingCalculator";
+import { PricingTable } from "../components/PricingTable";
+import { usePricing } from "../pricing";
 
 /** 批次来源文案（§5.3 source 枚举；未知来源原样展示不编造）。 */
 const LOT_SOURCE_LABELS: Record<string, string> = {
@@ -69,10 +74,13 @@ function LotCard({ lot }: { lot: CreditLotView }) {
 
 export function Billing() {
   const navigate = useNavigate();
+  const [calcOpen, setCalcOpen] = useState(false);
   const { data, isLoading, isError } = useQuery({
     queryKey: ["billing-balance"],
     queryFn: () => window.uwork.billing.balance(),
   });
+  // T-d05：价格表与精算器共用同一 pricing 缓存（三处同源同值）
+  const pricing = usePricing();
   const balance =
     data !== undefined && data.status === 200 ? (data.body as unknown as BalanceView) : null;
   const exhausted = balance !== null && ceilCredits(balance.balance_credits) === 0;
@@ -138,6 +146,26 @@ export function Billing() {
           />
         </div>
       )}
+      {/* T-d05：价格表（三处之三；含 upcoming 公告条与分时规则）＋精算器入口 */}
+      <Card
+        title="价格表"
+        style={{ marginTop: 16 }}
+        extra={
+          <Button size="small" onClick={() => setCalcOpen(true)}>
+            精算器
+          </Button>
+        }
+      >
+        <PricingTable />
+      </Card>
+      <Modal
+        open={calcOpen}
+        title="精算器（预估积分）"
+        footer={null}
+        onCancel={() => setCalcOpen(false)}
+      >
+        <PricingCalculator models={pricing.data?.models ?? []} />
+      </Modal>
       {/* T-d01 落位：套餐卡与下单面挂接点（id=plans） */}
       <div id="plans" />
     </div>

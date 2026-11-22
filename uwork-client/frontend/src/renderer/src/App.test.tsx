@@ -48,6 +48,7 @@ const uworkStub: Window["uwork"] = {
   },
   billing: {
     balance: () => ok({}),
+    pricing: () => ok({}),
   },
 };
 

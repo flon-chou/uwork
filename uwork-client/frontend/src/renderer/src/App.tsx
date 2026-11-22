@@ -8,6 +8,8 @@ import InvitedRegister from "./pages/InvitedRegister";
 import Organization from "./pages/Organization";
 // 阶段 5 T-d03：计费页（余额/批次卡与转化引导）
 import { Billing } from "./pages/Billing";
+// 阶段 5 T-d07：设置页（外观三选一）
+import { Settings } from "./pages/Settings";
 import { authStore, useAuthStore } from "./authStore";
 
 export function App() {
@@ -52,6 +54,8 @@ export function App() {
       <Route path="/organization" element={loggedIn ? <Organization /> : <Navigate to="/login" replace />} />
       {/* 阶段 5 T-d03：计费页路由 */}
       <Route path="/billing" element={loggedIn ? <Billing /> : <Navigate to="/login" replace />} />
+      {/* 阶段 5 T-d07：设置页路由（外观段；泳道 c 偏好页签后续并入） */}
+      <Route path="/settings" element={loggedIn ? <Settings /> : <Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

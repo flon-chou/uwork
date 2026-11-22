@@ -5,6 +5,8 @@ import { registerOrgIpc } from "./org";
 import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from "./invite";
 // 阶段 5 T-d03：个人计费面 IPC
 import { registerBillingIpc } from "./billing";
+// 阶段 5 T-d07：设备级设置 IPC（settings.device.json）
+import { registerSettingsIpc } from "./settings-ipc";
 import { KernelSupervisor } from "./kernel";
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
@@ -85,6 +87,8 @@ async function bootstrap(): Promise<void> {
   registerInviteIpc();
   // 阶段 5 T-d03：个人计费面 IPC
   registerBillingIpc();
+  // 阶段 5 T-d07：设备级设置 IPC
+  registerSettingsIpc();
   const win = new BrowserWindow({
     width: 1024,
     height: 700,

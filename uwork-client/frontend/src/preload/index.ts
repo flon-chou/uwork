@@ -61,6 +61,11 @@ const api = {
     // T-d05：公开定价（免登录只读；三处倍率展示同源）
     pricing: () => ipcRenderer.invoke("billing:pricing"),
   },
+  // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一读写）
+  settings: {
+    getAppearance: () => ipcRenderer.invoke("settings:getAppearance"),
+    setAppearance: (mode: string) => ipcRenderer.invoke("settings:setAppearance", mode),
+  },
 };
 
 export type UworkApi = typeof api;

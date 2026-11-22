@@ -56,6 +56,11 @@ interface UworkBridge {
     // T-d05：公开定价（GET /api/v1/pricing 免登录；含 upcoming 公告半边）
     pricing: () => Promise<AuthCallResult>;
   };
+  // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一）
+  settings: {
+    getAppearance: () => Promise<{ mode: "light" | "dark" | "system" }>;
+    setAppearance: (mode: string) => Promise<{ mode: "light" | "dark" | "system" }>;
+  };
 }
 
 declare global {

@@ -50,6 +50,10 @@ const uworkStub: Window["uwork"] = {
     balance: () => ok({}),
     pricing: () => ok({}),
   },
+  settings: {
+    getAppearance: () => Promise.resolve({ mode: "system" }),
+    setAppearance: () => Promise.resolve({ mode: "system" }),
+  },
 };
 
 describe("App 冒烟", () => {

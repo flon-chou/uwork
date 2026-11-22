@@ -62,6 +62,10 @@ export function Home() {
           <Button type="link" onClick={() => navigate("/billing")}>
             计费与套餐
           </Button>
+          {/* 阶段 5 T-d07：设置入口（外观三选一） */}
+          <Button type="link" onClick={() => navigate("/settings")}>
+            设置
+          </Button>
           <Button type="link" onClick={() => void logout()}>
             退出登录
           </Button>

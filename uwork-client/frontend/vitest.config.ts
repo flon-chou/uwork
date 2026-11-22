@@ -12,7 +12,11 @@ export default defineConfig({
     testTimeout: 30000, // antd 组件树渲染较重（沿 console 先例留足裕度）
     // jsdom 默认 about:blank 为 opaque origin、localStorage 为空桩——显式给源
     environmentOptions: { jsdom: { url: "http://localhost/" } },
-    include: ["src/renderer/src/**/*.{test,spec}.{ts,tsx}"],
+    include: [
+      "src/renderer/src/**/*.{test,spec}.{ts,tsx}",
+      // T-d07/T-d08：主进程可测部分（settings/updater 纯逻辑，零 electron 导入）
+      "src/main/__tests__/**/*.{test,spec}.ts",
+    ],
     setupFiles: ["./src/renderer/src/test/setup.ts"],
   },
 });

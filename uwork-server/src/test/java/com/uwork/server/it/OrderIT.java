@@ -279,11 +279,13 @@ class OrderIT extends ItBase {
 
     @Test
     void audience仅组织_建团首购三项判定进建团分支() throws Exception {
-        // trial 拒；个人版本阶段 5 不受理
+        // trial 拒；personal 阶段 5 起受理（T-d01：主体=下单账号本人；全量个人面用例见 PersonalOrderIT）
         mvc.perform(orderBody(ownerToken, "pv00000o0t1", null, null, null))
                 .andExpect(status().isBadRequest());
         mvc.perform(orderBody(ownerToken, "pv00000o0p1", null, null, null))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.order_type").value("first"))
+                .andExpect(jsonPath("$.owner_type").value("account"));
         // 建团首购：无归属已验证个人＋organization 受众＋first → 订单主体=account、携组织资料
         MvcResult firstOrder = mvc.perform(orderBody(
                         outsiderToken,

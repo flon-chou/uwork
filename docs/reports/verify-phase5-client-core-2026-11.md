@@ -1,0 +1,48 @@
+# 阶段 5 验证报告：客户端核心能力
+
+> 文档角色：阶段 5（客户端核心能力）实施期验证报告——**实施期间增量维护**（每任务收口即回写，防会话中断丢进度）；收官（T-z）定稿。真源：[phase-5-client-core-2026-11.md](../plans/phase-5-client-core-2026-11.md)（计划）＋三端故事 GWT＋[software-design.md](../design/software-design.md)。
+> 执行方式：闲时任务·单会话统筹＋泳道并行子代理（worktree）＋共享文件串行合并（2026-11-23 开工守卫通过后回填计划头部）。
+
+## 1. 开工守卫与基线（T01）
+
+- 开工守卫：`git status --porcelain` 空＋计划 §11 自检结论齐（2026-11-23，HEAD=f40010a→887ce18）。
+- HEAD 差异核对（2026-11-23 亲验，与计划 §11 ②一致）：本地 13 表/云端 48 表全量（零 DDL 增量预期成立；Q-5 新增 `business_diagnostic_event` 为**第 49 张云端表**，设计已随 T01 登记 §2.6.1/§2.7.1，DDL 落库随 T-c06 实现）；Makefile 既有 e2e-l1/l3/l5/l7/l8/l9（l2/l4/l6/l10 为 T-z 新增）；内核 7 文件 551 行（生成物 runtime_paths.py 42 行不计）；前端 antd ^6.7.1、react ^19.3.1、无 @ant-design/x、无 vitest；ApiError.java 96 行。
+- Q-1/Q-2/Q-5 登记回写（T01，2026-11-23）：software-design §2.6.1（诊断域表行＋49 计数）、§2.7.1（business_diagnostic_event DDL）、§3.11.1（能力偏好端点）、§3.18（内核本地端点·能力安装域，新增节）、§4.9（内核本地端点·专家域）、§5.3（个人订阅读取与退订面＋SUBSCRIPTION_NOT_FOUND）、§5.9（个人计费面端点）、§5.12（下单端点扩 personal 受理）、§7.8（/me/organization 增 allowed_capability_ids）、§8.2（SPACE_FOLDER_OUT_OF_SCOPE/SPACE_PRIMARY_REQUIRED 补登）、§8.13（内核本地端点·空间/会话/记忆/知识库域，新增节）、§9.5（诊断上送与聚合通道＋DIAGNOSTIC_EVENT_INVALID＋admin 聚合端点）、§9.10（模型偏好端点）；ApiError.java 落码 2 个（SUBSCRIPTION_NOT_FOUND/DIAGNOSTIC_EVENT_INVALID）。D-1（US-PLT-17 数据通路）与 D-3（内核端点登记格式）随本轮回写闭环；D-2（RAG 两模式）留 T-c08 实现前核证；D-4 按裁定不扩。
+- docs/design/README.md §4 链路表核对：L1/L2/L4/L6/L10 判据行已齐，无需补行。
+
+## 2. 实现前核证记录（Q-x/P-10）
+
+| # | 核证项 | 结论 | 证据 |
+|---|---|---|---|
+| Q-3 | @ant-design/x 与 antd ^6.7.1 兼容 | **通过**：最新稳定版 **2.10.0**，peerDependencies=`antd ^6.1.1`＋`react >=18.0.0`；本仓 antd ^6.7.1＋react ^19.3.1 满足（2026-11-23 npm registry 亲验）。引入动作落 T-a07（届时 `pnpm view` 复核最新稳定版后安装） | `npm view @ant-design/x@2.10.0 peerDependencies` |
+| Q-4 | 前端组件测试基建 | 子代理执行中（wt/q4-vitest 泳道；vitest＋jsdom＋@testing-library/react 对齐 console 先例；Makefile client-check 扩段）——结果随合并回填本表 | （待回填） |
+| P-10 | skill_paths 粒度/撤销 API/PATCH 四字段/RAG 两模式/dream 形态 | 待 T-b04/T-c04/T-c08/T-a06 实现前核证 | （待回填） |
+
+## 3. 任务执行台账
+
+| 任务 | 泳道 | commit | 测试结果 | 备注 |
+|---|---|---|---|---|
+| T01 | 统筹 | （本笔） | guardrails＋CloudSchemaIT 绿（见下） | 登记回写 13 处＋ApiError 2 码 |
+
+## 4. 内核预算台账（估算→实测；随任务收口回填）
+
+| 泳道 | 模块 | 估算 | 实测 |
+|---|---|---|---|
+| a | spaces/space_policy/memory_registry/dream/interrupt | ≈640 | — |
+| b | installer_core＋guard/links/recover/connector_directory/capability_assembly/custom_capability/expert_sync/migration_import | ≈1,460 | — |
+| c | model_preference/model_guard/capability_registry/knowledge_base/kb_service/rag_hooks | ≈700 | — |
+| — | **合计（产品层基线 509＋新增）** | **≈3,309/3,500** | 509 |
+
+## 5. 待裁与阻断清单（随发现登记）
+
+（空——暂无）
+
+## 6. 阶段 4 补验项（BV-1~5）
+
+| # | 挂载任务 | 状态 |
+|---|---|---|
+| BV-1 | T-a03（a03-5） | 待执行 |
+| BV-2 | T-a05 | 待执行 |
+| BV-3 | T-b06 | 待执行 |
+| BV-4 | T-b04 | 待执行 |
+| BV-5 | T-b03 | 待执行 |

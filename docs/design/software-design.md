@@ -291,7 +291,7 @@
 
 ## 2.6 新表清单
 
-### 2.6.1 云端（48 张，MySQL 8）
+### 2.6.1 云端（49 张，MySQL 8）
 
 | 域 | 表 |
 |---|---|
@@ -302,6 +302,7 @@
 | 定价 | business_provider_price、business_model_price、business_model_time_band（分时计价）、business_model_overlay（含 default_level/default_window_ratio）、business_model_preference、business_billing_item、business_discount_rule、business_exchange_rate |
 | 模型网关 | business_model_channel、business_gateway_token、business_gateway_call_record、business_device |
 | 目录与专家 | business_capability_preference、business_capability、business_capability_version、business_expert、business_expert_version |
+| 诊断 | business_diagnostic_event（参数不生效聚合，US-PLT-17；2026-11-23 阶段 5 Q-5 裁定登记——D-1 闭环） |
 
 **审计查询与端侧上送关联（2026-11-20 阶段 3 Q-1 裁定登记；`system_audit_event` 唯一承载）**：管理面 `GET /api/v1/admin/audit-events`（operator 鉴权；按时间/操作人/对象筛选，响应只读元数据列白名单——不含提示词、会话与文件正文，元数据级上限 REQ-QUALITY-04）；端侧上送 `POST /api/v1/audit/events`（登录态 Bearer＋设备一致校验，形制同 §7.14 设备注册；body=设备批次 events[]，逐条校验 entry_hash/prev_hash 哈希链——断链批次整体拒绝并写告警审计）。错误码（审计域，本段登记，2026-11-20 阶段 3 裁定登记）：`AUDIT_CHAIN_BROKEN`（端侧链断链批次拒绝）。**链协议与写入边界（2026-11-20 底座整改 T01/T04 登记）**：链作用域为账号在该设备上的连续链，创世前哈希为 64 个零、`chain_index` 从 1 递增；采用明确字节协议 `SHA-256(hex_decode(prev_hash) || uint64_be(chain_index) || UTF8(payload_json))`，`payload_json` 为原始传输字符串——服务端按同一字节串验摘要，再以标准 JSON 解析器做 action 字段/类型/嵌套白名单校验与重复键检查，不手写第二套跨语言规范化算法；批次传输 `chain_index/prev_hash/entry_hash/payload_json`，在对应设备行锁下校验跨批续接并整批写入（`uq_audit_chain (source_device, chain_index)` 数据库兜底链位置唯一）；完全相同的重传只确认不追加，不同摘要占同链位置整批拒绝；白名单外的 metadata/嵌套正文整批拒绝（`AUDIT_PAYLOAD_INVALID`）且零正文落库。
 
@@ -971,6 +972,22 @@ CREATE TABLE business_expert_version (
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   UNIQUE KEY uq_expert_version (expert_id, definition_version)
 ) ENGINE=InnoDB;
+
+-- ===== 诊断（US-PLT-17 聚合；2026-11-23 阶段 5 Q-5 裁定登记——D-1 闭环）=====
+CREATE TABLE business_diagnostic_event (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  account_id VARCHAR(12) NOT NULL,
+  source_device VARCHAR(12) NOT NULL,
+  event_type VARCHAR(32) NOT NULL,          -- param_ineffective / empty_output / thinking_risk（§9.5 防线枚举）
+  model_id VARCHAR(64) NOT NULL,
+  channel_id VARCHAR(32) NOT NULL,
+  finish_reason VARCHAR(32) NOT NULL,       -- 完成原因分型（timeout/interrupted/complete），不断言错因
+  detail_json JSON NOT NULL,                -- 元数据级白名单字段（如空正文两码区分、标记来源），无正文（REQ-QUALITY-04）
+  occurred_at TIMESTAMP(6) NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  KEY idx_diag_model_time (model_id, occurred_at),
+  KEY idx_diag_event_type (event_type, occurred_at)
+) ENGINE=InnoDB;
 ```
 
 ### 2.7.2 本地 `local_schema.sql`（SQLite 方言；platform.db 全量，install.db 裁剪规则见下）
@@ -1375,6 +1392,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 - **优先级（受约束项）**：组织策略 > 账号设置 > 平台默认（求值顺序与「更严格者胜」见 §5.3，三层拒绝兜底）；纯本地项不受组织策略约束。
 - **退出登录/切换账号**：账号级设置随账号（US-CLI-61 隔离），设备级设置保留本机。
 - **缓存与写入契约**：`system_preference_cache.payload_json={model:{pref_version,value},capability:{pref_version,enabled_capability_ids}}`，两类云端版本独立；表顶层 `pref_version` 是本地缓存修订号。能力偏好云表为 `business_capability_preference`，模型偏好为 `business_model_preference`。云端保存成功后事务外刷新对应缓存；离线写入 `pending_write_json`（按域记录完整目标值、local_write_id、written_at）并置 `has_unsynced_write=1`，不能以安装行 status 替代。重连后重放当前待写目标，成功仅清除被确认的 local_write_id，避免覆盖期间新编辑丢失；失败保留并显示未同步。云端按到达顺序后写胜出，版本仅展示/排查、不作 CAS，无字段合并。离线缓存不能授予云端运行权限；设备设置仍在 `settings.device.json`。验收覆盖断网编辑、恢复重放中再编辑、多端后写覆盖及切账号隔离。
+- **能力偏好端点（2026-11-23 阶段 5 Q-1 裁定登记）**：`GET/PUT /api/v1/me/capability-preferences`（本人登录态；GET 返回 `{pref_version, enabled_capability_ids}`；PUT 全量替换数组、`pref_version+1` 后写胜出无 CAS——与模型偏好端点〔§9.10〕同契约同型）。策略外能力启用云端拒（三层拒绝第①层，§5.3/§3.11；负例断言见阶段 5 T-c01 IT）。
 
 ## 3.12 自定义能力（REQ-CAPABILITY-06，P0）
 
@@ -1484,6 +1502,20 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256） |
 
 错误码（制品目录域，本节登记，2026-11-20 阶段 3 裁定登记）：`CAPABILITY_MANIFEST_MISSING`（制品缺清单）、`CAPABILITY_MANIFEST_INVALID`（清单字段非法）、`CAPABILITY_SYMLINK_FOUND`（制品含符号链接——解析三分类，§3.6/HAZARD-11）、`CAPABILITY_VERSION_EXISTS`（同版本重复发布，HAZARD-05 版本不可变）、`CAPABILITY_NOT_FOUND`（能力或版本不存在/未发布）。
+
+## 3.18 内核本地端点登记（能力安装域；2026-11-23 阶段 5 Q-2 裁定登记——D-3 闭环）
+
+> 内核 `uwork_kernel` 产品面在本地 HTTP（Unix 域套接字/回环）暴露 `/v1/**`，仅本机渲染层经 preload 白名单通道消费；与云端 `/api/v1/**` 端点分属两套命名空间，同受「先登记再实现」铁律约束。登记格式＝方法＋路径＋语义。
+
+| 方法 | 路径 | 语义 |
+|---|---|---|
+| GET | `/v1/capabilities` | 本地安装清单（`business_capability_install` 视图：id/版本/origin/status/引用） |
+| POST | `/v1/capabilities/install` | 发起安装 `{capability_id, version}`：经云端制品端点下载→`InstallerGuard` 三防校验→固定目录落位→operation 先持久化（§3.3.1/§3.3.3 状态机） |
+| POST | `/v1/capabilities/{id}/uninstall` | 卸载（§3.9；界面二次确认；内核校验引用影响面） |
+| POST | `/v1/capabilities/{id}/enable` · `/disable` | 启停：写云端单源＋本地缓存（§3.11.1 契约）；装配变化下一轮生效（§3.2.1） |
+| POST | `/v1/capabilities/custom` | 创建自定义能力 `{kind, payload, origin:'custom'|'agent_created', confirmed}`（§3.12；Agent 创建未经确认不落盘红线在内核层强制） |
+| GET | `/v1/capabilities/migration/scan` · POST `/v1/capabilities/migration/import` | 旧根只读扫描/导入（§1.8；origin=migration；范围红线负例在内核层强制） |
+| GET | `/v1/capabilities/operations` | 安装操作对账视图（§3.7 恢复协议状态：非终态操作/隔离区/quarantine） |
 
 ---
 
@@ -1599,6 +1631,15 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 **EXPERT_NOT_PURCHASEABLE 契约位（2026-11-20 阶段 3 Q-11 裁定登记）**：MVP 已发布专家对登录账号均可用（无套餐门控面），该码保留契约位、不在本阶段实现判定；US-PLT-04 对应 GWT 以「未发布→`EXPERT_NOT_FOUND`」负例替代验证；后续引入门控时再落判定源（专家↔套餐/策略关联数据模型与专家自由定价均为 P2 演进位）。
 
+**内核本地端点（专家域；2026-11-23 阶段 5 Q-2 裁定登记——D-3 闭环；命名空间与登记格式见 §3.18 引言）**：
+
+| 方法 | 路径 | 语义 |
+|---|---|---|
+| GET | `/v1/experts` | 本地安装清单（`business_expert_install` 视图：id/definition_version/授权三态） |
+| POST | `/v1/experts/{id}/install` | 安装：拉取 detail（内存正文，§4.3）→schema+绑定落 `business_expert_install`→绑定补装（复用 §3.3 安装器）→授权三态检测（§4.6） |
+| POST | `/v1/experts/{id}/uninstall` · `/purge` | 卸载（§4.7：disabled 留 schema/绑定）/purge 二次确认后删记录（界面确认，内核校验） |
+| POST | `/v1/experts/version-check` | 批量轻校验（>60s 窗口）：读本地安装版本比对云端 `POST /api/v1/experts/version-check`，返回变更清单（§4.4 对账） |
+
 ## 4.10 场景期望结果表（六场景）
 
 | # | 场景 | 期望结果 |
@@ -1700,6 +1741,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 **组织策略配置面（2026-11-22 阶段 4 Q-1/Q-2 裁定登记）**：`GET/PUT /api/v1/organizations/{id}/policy`（owner/admin；受理字段=`business_organization_policy` 列位 allowed_capability_ids/allowed_model_ids/custom_capability_disabled/max_concurrent_runs；max_effort_level/max_window_ratio 为 D-13 预留位**不受理**、界面不展示；变更即 rules_version 递增、下一轮新快照生效，在途轮快照不热更；审计前后值；无效载荷拒 `ORG_POLICY_INVALID`——本节登记）。member 不可读本端点：成员可见授权模型集经 `GET /api/v1/me/organization` 摘要下发（§7.8）。
 
 **订阅读取与退订面（2026-11-22 阶段 4 Q-1 裁定登记）**：`GET /api/v1/organizations/{id}/subscription`（当前订阅卡：版本/席位/周期/auto_renew/到期；owner/admin）、`PATCH /api/v1/organizations/{id}/subscription/auto-renew`（开关即时落库）、`POST /api/v1/organizations/{id}/subscription/cancel`（退订=权益保留至 period_end 后 canceled，无退款路径——全平台口径；owner/admin＋审计）。**空态语义（2026-11-22 整改登记）**：存在 canceled 订阅行→返回最新行（含 status/period_end，前端渲染存续态与续费引导）；无任何订阅行→404 `ORG_SUBSCRIPTION_NOT_FOUND`（错误码随本节登记）。
+
+**个人订阅读取与退订面（2026-11-23 阶段 5 Q-1 裁定登记）**：`GET /api/v1/me/subscription`（本人登录态；当前订阅卡：版本/周期/auto_renew/到期）、`PATCH /api/v1/me/subscription/auto-renew`（开关即时落库）、`POST /api/v1/me/subscription/cancel`（退订=权益保留至 period_end 后 canceled；与组织侧同口径同机制，一次性充值包无订阅行不适用）。空态语义沿组织侧先例：存在 canceled 行→返回最新行；无任何订阅行→404 `SUBSCRIPTION_NOT_FOUND`（个人态空态码，本节登记——与 `ORG_SUBSCRIPTION_NOT_FOUND` 并列不混用）。
 
 **体验套餐（REQ-BILLING-10，用户补充 2026-11-03）**：`audience='trial'` 的版本化套餐；新账号完成注册后自动发放一次（免购买、免下单，直接创建 `source='trial'` 的积分批次与 `active` 订阅；**发放对象=账号，不区分注册通道**——邮箱注册或手机号通道完成绑定邮箱均发放，2026-11-10 同步轮对齐 US-CLI-44 判据）；额度、有效期、可用模型集、档位/窗口上限全部配置化；每账号每生命周期一次（邮箱唯一性兜底重复注册）；用尽或到期走常规不足拦截与转化引导。**初始值已定（DECISION-29，2026-11-03）**：体验额度 1000 积分、30 天有效、开放全部公开模型；后续一切数值调整经管理端套餐版本（配置驱动，不写死）。
 
@@ -1862,6 +1905,8 @@ platform_tail_k = increment_k - user_charge_k
 
 **成员额度配置面（2026-11-22 阶段 4 Q-1/Q-2 裁定登记）**：`GET/PUT /api/v1/organizations/{id}/quota`（owner/admin；按成员读/设月度额度，硬上限、无可放宽开关；设置即时可见、下一轮预检生效；降低不得低于已用（CHECK used≤quota），无效载荷拒 `ORG_QUOTA_INVALID`——本节登记）；`POST /api/v1/organizations/{id}/quota/requests`（member 申请额度：邮件通知全部 owner/admin＋审计，P-8 载体；不自动调额，处置由管理员经配置端点完成）。
 
+**个人计费面端点（2026-11-23 阶段 5 Q-1 裁定登记）**：`GET /api/v1/me/balance`（本人登录态；余额＋有效批次摘要只读——US-CLI-43 余额卡数据源）、`GET /api/v1/me/ledger`（流水分页；行含精度标注 `precision`（`estimated` 在途估算/`final` 最终实测）与类型区分（grant/consume/expire/platform_covered 尾差单列不混入消费）——US-CLI-43⑨ 明细页数据源）。均为只读端点，不产生账务变更；主体解析与既有消费链同源。
+
 ## 5.10 端到端算例（公式与每步完整；数值均为「示例」占位）
 
 **通用设定**：1 积分=¥0.01；基准模型结构单价 0.3675（输入 0.21/输出 0.84）；对轮次累计应计使用 `ceil4`，各算例最低费均不超过应计，展示层向上取整。
@@ -1946,7 +1991,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 区分与幂等（2026-11-22 整改登记修订）：同 out_trade_no 回调只处理一次；business_key 表示**未决购买意图**——回读仅命中 `status='created'` 未支付订单（防重复提交）；订单到终态（paid／失败 closed／处置 closed／在途超时 closed）即释放键（`business_key` 改写为「原键#订单ID」），此后同意图再购＝新订单；payment_conflict 未处置保留原键防同意图重复下单；并发插入以 `uq_order_business` 兜底、唯一键冲突即回读未决单。回调入账＝订单状态机判定：仅 `created` 可入账，终态（paid/payment_conflict/closed）幂等 ack 不重跑履约；人工处置为终态 closed 且不得复活（处置关闭同步释放键）；验签后渠道回传金额与订单应付不等（BigDecimal compareTo）→ payment_conflict 留痕不入账（原因「金额不符」），仍受「未处置不得重复发放」约束。先查 fulfillment_at，再在主体行锁内核对 expected_subscription_revision。唯一订阅索引仅防双占位，不防陈旧升级。一次性充值包不写 subscription_id，沿 first 批次路径；发放幂等仍按订单键。payment_conflict 为**已收款未履约冲突态**，订单/运营面可查询 paid_at、金额、conflict_reason 与原业务意图，人工处置必须留审计，未处置不得重复发放或标普通 closed；不新增自动退款政策。错误码 `SUBSCRIPTION_REVISION_CONFLICT`（陈旧版本/预期空位不符）、`ORDER_REQUEST_CONFLICT`（同 business_key 对应不同下单参数或资料快照）在本节登记，支付前拒绝可重下单，支付后必须持久化 payment_conflict 而非丢弃回调。
 
-**下单与支付端点（2026-11-22 阶段 4 Q-1/Q-2/Q-3a 裁定登记）**：`POST /api/v1/orders`（下单：本阶段仅受理 `business_plan.audience='organization'`（trial/个人版本不受理，个人购买面阶段 5 复用同一机制）；建团首购/续购/升级按 §7.4.7 三项判定与 order_type 区分；purchase_context 同事务持久化（§7.4.7）；返回订单＋渠道支付凭据（code_url），console 渲染二维码＋订单状态轮询——P-12）、`GET /api/v1/orders/{id}`（状态轮询；下单账号本人或本组织 owner/admin）、`POST /api/v1/payments/callback/{channel}`（**唯一新增公开入站支付端点**（无登录态）：渠道验签→幂等（先查 fulfillment_at，再主体锁内 expected_subscription_revision）→履约事务；验签失败计数限流复用既有限流先例；伪造签名/重放拒 `PAYMENT_CALLBACK_INVALID`）、`POST /api/v1/admin/orders/{id}/conflict-resolution`（payment_conflict 人工处置，Q-1b：**仅线下处置确认**——运营线下完成退款/客户协商后在平台标记已处置（终态 closed）＋审计；平台侧零资金操作、无手动履约分支；未处置不得重复发放）。错误码本节登记（2026-11-22 阶段 4 Q-2）：`PAYMENT_CALLBACK_INVALID`（回调验签失败/重放）、`PAYMENT_CHANNEL_UNAVAILABLE`（渠道不可用/超时的明确失败，不冒充成功）、`ORDER_INVALID_STATE`（订单状态非法转换，如终态再变更/非待支付重复支付）。
+**下单与支付端点（2026-11-22 阶段 4 Q-1/Q-2/Q-3a 裁定登记；2026-11-23 阶段 5 Q-1 扩展个人受理）**：`POST /api/v1/orders`（下单：受理 `business_plan.audience='organization'` 与 `'personal'`——阶段 5 起个人下单受理（主体=下单账号本人 `owner_type='account'`，first/renewal/upgrade 同一机制，一次性充值包沿 first 批次路径不写 subscription_id；trial 仍不受理下单）；组织侧建团首购/续购/升级按 §7.4.7 三项判定与 order_type 区分；purchase_context 同事务持久化（§7.4.7）；返回订单＋渠道支付凭据（code_url），console 渲染二维码＋订单状态轮询——P-12；客户端个人购买面同形制）、`GET /api/v1/orders/{id}`（状态轮询；下单账号本人或本组织 owner/admin）、`POST /api/v1/payments/callback/{channel}`（**唯一新增公开入站支付端点**（无登录态）：渠道验签→幂等（先查 fulfillment_at，再主体锁内 expected_subscription_revision）→履约事务；验签失败计数限流复用既有限流先例；伪造签名/重放拒 `PAYMENT_CALLBACK_INVALID`）、`POST /api/v1/admin/orders/{id}/conflict-resolution`（payment_conflict 人工处置，Q-1b：**仅线下处置确认**——运营线下完成退款/客户协商后在平台标记已处置（终态 closed）＋审计；平台侧零资金操作、无手动履约分支；未处置不得重复发放）。错误码本节登记（2026-11-22 阶段 4 Q-2）：`PAYMENT_CALLBACK_INVALID`（回调验签失败/重放）、`PAYMENT_CHANNEL_UNAVAILABLE`（渠道不可用/超时的明确失败，不冒充成功）、`ORDER_INVALID_STATE`（订单状态非法转换，如终态再变更/非待支付重复支付）。
 
 **催缴重试云端任务（P-7 已裁：到期前 3 天开始、至多 3 次、间隔 1 天；到期即停）**：
 
@@ -2372,7 +2417,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | POST | `/api/v1/invitations/{token}/accept` | 接受邀请（已注册账号路径） |
 | POST | `/api/v1/invitations/{token}/resend` · DELETE（撤销） | 邀请管理（重发重置过期幂等；**组织管理侧重发无次数限制**——≤3 次上限仅迁入工具 resend-pending（§7.4.6），两侧口径不混用） |
 | GET | `/api/v1/organizations/{id}` | 组织详情：名称/信用代码/状态＋席位三数（总量/active 已用/pending 邀请数，§7.11 口径）（2026-11-22 阶段 4 Q-1 登记） |
-| GET | `/api/v1/me/organization` | 当前会话组织归属与角色（无归属空响应）；返回体含**成员可见授权模型集摘要 `allowed_model_ids`**（member 不可读 policy 端点，授权集经本端点下发——console 企业域门控与客户端组织页/授权模型置灰视图共用数据源，US-ENT-09 界面层）（2026-11-22 阶段 4 Q-1 登记）；**另含本人当期额度行 `quota{period,quota_credits,used_credits,remaining_credits}`**（member 不可读管理面 quota 端点，客户端组织页额度展示数据源——实现既有字段回写登记，2026-11-22 整改登记） |
+| GET | `/api/v1/me/organization` | 当前会话组织归属与角色（无归属空响应）；返回体含**成员可见授权模型集摘要 `allowed_model_ids`**（member 不可读 policy 端点，授权集经本端点下发——console 企业域门控与客户端组织页/授权模型置灰视图共用数据源，US-ENT-09 界面层）（2026-11-22 阶段 4 Q-1 登记）；**另含本人当期额度行 `quota{period,quota_credits,used_credits,remaining_credits}`**（member 不可读管理面 quota 端点，客户端组织页额度展示数据源——实现既有字段回写登记，2026-11-22 整改登记）；**另含成员可见授权能力集摘要 `allowed_capability_ids`**（与 allowed_model_ids 同型下发——客户端市场页「组织未授权」置灰与安装禁用视图数据源，US-CLI-35/US-ENT-09 界面层；2026-11-23 阶段 5 Q-1 登记） |
 | GET | `/api/v1/organizations/{id}/members` | 成员列表（owner/admin）（2026-11-22 阶段 4 Q-1 登记） |
 | DELETE | `/api/v1/organizations/{id}/members/{account_id}` | 移除成员（US-ENT-05；owner/admin；目标 owner 拒 `ORG_OWNER_TRANSFER_REQUIRED`；active→leaving→left＋membership_version+1、席位即时释放；锁序 §7.12）（2026-11-22 阶段 4 Q-1 登记） |
 | POST | `/api/v1/organizations/{id}/leave` | 自助退出（US-ENT-06；owner 退出拒 `ORG_OWNER_TRANSFER_REQUIRED`；即时失效同 §7.12）（2026-11-22 阶段 4 Q-1 登记） |
@@ -2506,6 +2551,8 @@ P0 云端组织空间元数据为 `business_organization_space`（DDL 唯一落�
 | 设备维度必落库 | `device_id` 必存；换机后路径可能不存在，启动时探测并标 `broken`，不能假设路径恒有效 |
 | 附加文件夹只读位 | `mode='read'` 预留（默认读写，MVP 不启用只读语义；需要只读时用更严权限模式或拒绝规则表达） |
 | 文件夹上限 | 单空间 16 个（既有裁定沿用） |
+
+错误码（空间域内核层，本节登记——`SPACE_SESSION_UNBOUND`/`SPACE_EXECUTION_ROOT_UNAVAILABLE` 见 §8.3）：`SPACE_FOLDER_OUT_OF_SCOPE`（绑定目标位于数据根内任何目录或记忆根等禁区，L1 红线拒绝——2026-11-23 阶段 5 Q-1 补登，路径行原缺）、`SPACE_PRIMARY_REQUIRED`（解绑主文件夹须先指定新主再解绑，否则拒绝）。
 
 ## 8.3 执行根：`SpaceWorkspaceManager`
 
@@ -2680,6 +2727,26 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 清理与备份 | 账号 knowledge_bases 域纳入 US-CLI-52，整域清除含 raw 必须确认；清缓存不删 raw/manifest；停句柄后才能重建/删索引，切账号关闭句柄（§1.7）；备份只含 raw/manifest 与必要官方配置，不含可重建 index（§8.11）。 |
 | 分阶段验收 | ① 本地文件/manifest/索引位置和跨账号隔离；② 本地 Parser 阶段零外发断言（嵌入分块/检索查询走云嵌入经网关；原「Ollama 嵌入零外网」分支随 2026-11-22 阶段 5 Q-7 裁定移除），OCR 上传按 §3.15 单独验收；③ 开云嵌入与云重排分别断言告知/确认、数据范围与目标端点/计费归因，政务拒栈外；④ 网关回答阶段检索片段可随提示词发送模型，单独验收且不得宣传全会话不外发；⑤ 跨库不串、缺索引可重建、失败显式。 |
 
+## 8.13 内核本地端点登记（空间/会话/记忆/知识库域；2026-11-23 阶段 5 Q-2 裁定登记——D-3 闭环）
+
+> 命名空间与登记格式见 §3.18 引言（本地 `/v1/**`，仅本机渲染层经 preload 白名单通道消费）。
+
+| 方法 | 路径 | 语义 |
+|---|---|---|
+| GET/POST | `/v1/spaces` | 空间列表/创建（创建 `kind='normal'`；默认空间按会话自动落 §8.6，不走显式创建） |
+| PATCH | `/v1/spaces/{id}` | 重命名/转普通（`convert_default`）/归档（默认空间不可删只可归档，§8.2） |
+| GET/POST/DELETE | `/v1/spaces/{id}/folders` | 绑定清单/绑定（L1 校验与判重，§8.2/§8.5）/解绑（被执行根占用→返回占用会话清单并 409；主文件夹解绑先指定新主） |
+| POST | `/v1/spaces/{id}/folders/{fid}/primary` | 设主（每设备一主，并发唯一索引兜底） |
+| POST | `/v1/sessions/{session_id}/bind` | 会话关联空间（创建官方会话后落 `business_space_session`；`space_id` 省略=按会话默认空间，§8.6/D-09） |
+| POST | `/v1/sessions/{session_id}/migrate` | 空闲迁移（在途 409；同事务更新关联并驱逐旧工作区缓存，§8.3 迁移段） |
+| POST | `/v1/chat/{session_id}/interrupt` | 打断当前轮（透传官方停止端点；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
+| PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型（US-CLI-29：官方 PATCH 整对象替换——回传类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |
+| GET/DELETE | `/v1/spaces/{id}/memories` · `/v1/spaces/{id}/memories/{mid}` | 记忆条目查看/删除（digest/procedure 列表；不暴露记忆库物理路径，US-CLI-21） |
+| POST | `/v1/spaces/{id}/dream` | 手动触发记忆整理（官方 dream 能力适配；计费独立项经既有云端链，§8.7） |
+| GET/POST/DELETE | `/v1/kb` | 知识库清单/创建（建库锁嵌入模型）/删除（级联清理，§8.12） |
+| POST | `/v1/kb/{id}/import` · `/v1/kb/{id}/rebuild` | 文档导入（官方管线状态机）/一键重建索引（停句柄后） |
+| POST | `/v1/kb/{id}/search` | 检索（RAG 挂接同 §8.12；失败显式化——返回失败原因供回复侧暴露与重试入口） |
+
 ---
 
 # 9. 模型偏好
@@ -2807,6 +2874,8 @@ buffer  = min(0.20, trigger - 0.05)
 
 > 不用重试掩盖：思考挤占导致空正文时重试必复发；仅输出 token≈0 的真偶发允许单次重试。
 
+**诊断事件上送与聚合（Q-5 已裁 2026-11-22；2026-11-23 阶段 5 T01 登记——D-1 闭环）**：端侧（内核 `model_guard` 中间件）产生元数据级诊断事件（防线二 `param_ineffective`、防线三空正文两码等；字段＝事件类型/模型/渠道/完成原因分型/时间，**无正文**，REQ-QUALITY-04），经独立通道 `POST /api/v1/diagnostics/events`（登录态 Bearer＋设备一致校验，形制同 `POST /api/v1/audit/events` 但**不进审计哈希链**；body=批量 events[]；载荷白名单/结构校验失败整批拒 `DIAGNOSTIC_EVENT_INVALID`——本节登记）上送，云端聚合表 `business_diagnostic_event`（DDL §2.7.1）承载。管理面聚合 `GET /api/v1/admin/model-ineffectiveness`（operator；按模型聚合事件率＋`EMPTY_ASSISTANT_OUTPUT`/`UPSTREAM_EMPTY` 两码占比、完成原因分型统计（不断言错因）；时间与模型渠道过滤——US-PLT-17 数据源；告警形态 MVP=聚合视图阈值标记 P-8，不新建通知通道）。
+
 ## 9.6 显示状态
 
 | 层 | 行为 |
@@ -2858,6 +2927,8 @@ buffer  = min(0.20, trigger - 0.05)
 ## 9.10 数据与验收
 
 数据：云端 `business_model_preference`（账号主键；默认档、逐模型覆盖、版本号）+ 本地 `system_preference_cache`（缓存，真相在云端）；会话参数以官方会话配置为准。
+
+接口（2026-11-23 阶段 5 Q-1 裁定登记）：`GET/PUT /api/v1/me/model-preferences`（本人登录态；GET 返回 `{pref_version, defaults, overrides}`；PUT 全量替换、`pref_version+1` 后写胜出无 CAS——§3.11.1 缓存与写入契约同型，本地缓存落 `system_preference_cache.payload_json.model` 域）。
 
 验收：REQ-MODEL-01~07 逐条判据见 design/client.md US-CLI-22~29（全部内联展开）；关键断言——在途 PATCH 409 不中断、下一轮参数生效（会话配置快照断言）、窗口压缩三规则、思考诊断与空正文错误码、经网关的参数保真回归（PoC-1 判据集纳入 CI 冒烟，每渠道关键请求组装断言）；另加两条：①**未配置用例**——思考开关未显式传值时请求体不含该字段，产品路径不得依赖厂商默认；②**记忆链档位**——一次真实 `auto_memory`/`dream` 请求体断言注入实例的 `thinking_enable=False` 生效（§9.9 末行）。
 

@@ -171,8 +171,8 @@ T-d01 → T-d02；T-d03 独立；T-a07 ＋ T-d01 → T-d04 → T-d06；T-d05 独
 **Files**：修改 docs/design/software-design.md（§2.6.1/§2.7.1/§2.7.2 核对、§3/§4/§8/§9 各域端点与错误码增量登记）、docs/design/README.md（§4 链路表如需 L1 后半/L2/L4/L6/L10 判据补充——只补链路行不含新链路）、docs/plans/implementation-plan-2026-11.md（§7 移入 Q-7 的行如裁定收口则注记）；uwork-server/src/main/java/com/uwork/server/api/ApiError.java（已裁定码落常量，注释指向登记节）。
 **Interfaces**：无产品接口；产出＝登记完备的端点/错误码/内核端点清单。
 **TDD**：
-- [ ] Q-1/Q-2 裁定回写（含 D-1/D-3 闭环或登记延后理由）；新端点与 §3.17/§4.9/§5.9/§5.12/§7.8 既有登记无重复无冲突
-- [ ] 核对 HEAD 差异：DDL（预期零增量）、Makefile target、内核/前端包结构、ApiError 现状；新发现归入对应任务不开平行清单
+- [x] Q-1/Q-2 裁定回写（含 D-1/D-3 闭环或登记延后理由）；新端点与 §3.17/§4.9/§5.9/§5.12/§7.8 既有登记无重复无冲突
+- [x] 核对 HEAD 差异：DDL（预期零增量）、Makefile target、内核/前端包结构、ApiError 现状；新发现归入对应任务不开平行清单
 - [ ] Q-3/Q-4 核证记录留痕（版本矩阵/测试基建配置），失败如实回报不暗定
 
 ```bash

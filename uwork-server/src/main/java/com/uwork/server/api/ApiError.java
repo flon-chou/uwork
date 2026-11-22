@@ -92,5 +92,9 @@ public final class ApiError {
     public static final String SUBSCRIPTION_REVISION_CONFLICT = "SUBSCRIPTION_REVISION_CONFLICT"; // §5.12（订阅陈旧版本/预期空位不符；既有登记随 Q-2 落码）
     public static final String ORDER_REQUEST_CONFLICT = "ORDER_REQUEST_CONFLICT"; // §5.12（同 business_key 不同下单参数/资料快照；既有登记随 Q-2 落码）
 
+    // 阶段 5 个人计费与诊断域（2026-11-23 Q-1/Q-5 裁定登记）
+    public static final String SUBSCRIPTION_NOT_FOUND = "SUBSCRIPTION_NOT_FOUND"; // §5.3（个人订阅空态：无任何订阅行 404，沿 ORG_SUBSCRIPTION_NOT_FOUND 先例）
+    public static final String DIAGNOSTIC_EVENT_INVALID = "DIAGNOSTIC_EVENT_INVALID"; // §9.5（诊断上送载荷白名单/结构校验失败，整批拒绝，400）
+
     private ApiError() {}
 }

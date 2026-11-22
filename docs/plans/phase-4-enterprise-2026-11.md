@@ -236,8 +236,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest=LedgerIT -Dgroups=it -Dsurefire.exclu
 | 策略-4 | 个人空间会话 × 组织策略 | 计费/模型类策略不参与个人主体求值（OQ-09 分层）；治理类全域口径登记（配置半边，执行层 Q-4） |
 | 策略-5 | max_concurrent_runs 求值与超限 | 组织默认＝有效席位×1（整改 §3.3 基线）、显式配置只能收窄；超限拒绝含当前占用与上限；预留位界面不展示 |
 
-- [ ] 红验先行：策略变更后旧轮快照被热更（若现状如此）→ 变红；新轮命中白名单。
-- [ ] rules_version 递增与批次快照一致性（RoundService 既有链，不建第二快照源）。
+- [x] 红验先行：策略变更后旧轮快照被热更（若现状如此）→ 变红；新轮命中白名单。（现状快照本就不热更——红验落点为网关层：白名单外模型网关原 400→403 目标断言首红；另揪出 RulesResolver orgPolicyConcurrency wasNull 先于读取致 NULL 被当 0 的既有缺陷并修复）
+- [x] rules_version 递增与批次快照一致性（RoundService 既有链，不建第二快照源）。（L8PolicyChainIT 断言在途轮 rules_version 不变＋新轮按新策略）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='PolicyIT,L8PolicyChainIT,RoundIT,GatewayProxyIT' -Dgroups=it -Dsurefire.exclude.it=

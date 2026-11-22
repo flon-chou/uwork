@@ -145,6 +145,9 @@ class DualProductLineIT extends ItBase {
             "GET /api/v1/organizations/{id}/quota",
             "PUT /api/v1/organizations/{id}/quota",
             "POST /api/v1/organizations/{id}/quota/requests",
+            // 策略配置面（§5.3/§3.12.3，2026-11-22 阶段 4 T06 落码）
+            "GET /api/v1/organizations/{id}/policy",
+            "PUT /api/v1/organizations/{id}/policy",
             // 审计（§2.6.1）
             "GET /api/v1/admin/audit-events",
             "POST /api/v1/audit/events",

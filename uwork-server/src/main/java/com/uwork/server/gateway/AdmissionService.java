@@ -149,7 +149,13 @@ public class AdmissionService {
         // 3. 严格模型身份（P-3）＋当前许可复查（价格-2：撤权立即拒绝新增调用，§3.3）
         // ＋路由候选序（ChannelRouter：优先级→权重→启用状态）
         if ("organization".equals(batch.ownerType())) {
-            rules.requireModelAllowed(batch.ownerId(), model);
+            try {
+                rules.requireModelAllowed(batch.ownerId(), model);
+            } catch (IllegalArgumentException e) {
+                // T06/US-ENT-09 三层拒绝第①层：云端模型网关 403（预检层保持 400 语义不变）
+                throw new ApiException(
+                        null, HttpStatus.FORBIDDEN, "模型不在组织白名单：" + model + "（网关层拒绝）");
+            }
         } else {
             rules.requirePlanModelAllowed(batch.accountId(), model);
         }

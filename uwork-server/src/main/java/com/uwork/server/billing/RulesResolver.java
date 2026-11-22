@@ -86,7 +86,10 @@ public class RulesResolver {
     private Integer orgPolicyConcurrency(String organizationId) {
         List<Integer> rows = jdbc.query(
                 "SELECT max_concurrent_runs FROM business_organization_policy WHERE organization_id = ?",
-                (rs, i) -> rs.wasNull() ? null : rs.getInt(1),
+                (rs, i) -> {
+                    int value = rs.getInt(1);
+                    return rs.wasNull() ? null : value; // wasNull 须在读取后调用（T06 复验暴露）
+                },
                 organizationId);
         Integer value = rows.stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
         if (value == null) {

@@ -258,16 +258,25 @@ public class OrganizationService {
                                 seatCount));
     }
 
-    /** GET /api/v1/organizations/{id}/subscription：当前订阅卡（版本/席位/周期/auto_renew/到期；owner/admin）。 */
+    /** GET /api/v1/organizations/{id}/subscription：当前订阅卡（版本/席位/周期/auto_renew/到期；owner/admin）；空态＝canceled 最新行或 404 ORG_SUBSCRIPTION_NOT_FOUND（§5.3 整改登记）。 */
     public Map<String, Object> subscriptionDetail(SessionPrincipal actor, String organizationId) {
         access.requireManager(actor, organizationId);
-        Map<String, Object> row = jdbc.queryForMap(
+        List<Map<String, Object>> subRows = jdbc.queryForList(
                 "SELECT s.id, s.status, s.period_start, s.period_end, s.auto_renew, s.revision,"
                         + " pv.id AS plan_version_id, pv.seat_count, pv.billing_cycle, pv.price"
                         + " FROM business_subscription s JOIN business_plan_version pv ON pv.id ="
                         + " s.plan_version_id WHERE s.owner_type = 'organization' AND s.owner_id = ?"
-                        + " AND s.status IN ('active','past_due')",
+                        + " ORDER BY s.period_end DESC LIMIT 1",
                 organizationId);
+        // 空态语义（§5.3 整改登记；整改 F-10）：存在 canceled 订阅行→返回最新行（存续态与续费引导）；
+        // 无任何订阅行→404 ORG_SUBSCRIPTION_NOT_FOUND（不再以查询异常冒充 500）
+        if (subRows.isEmpty()) {
+            throw new ApiException(
+                    ApiError.ORG_SUBSCRIPTION_NOT_FOUND,
+                    HttpStatus.NOT_FOUND,
+                    "组织无任何订阅行");
+        }
+        Map<String, Object> row = subRows.get(0);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", row.get("id"));
         result.put("status", row.get("status"));

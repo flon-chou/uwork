@@ -55,11 +55,12 @@ class PublicPlansIT extends ItBase {
                 .andReturn();
         org.assertj.core.api.Assertions.assertThat(all.getResponse().getHeader("Cache-Control"))
                 .contains("max-age=60");
-        // audience 过滤
+        // audience 过滤；版本行含 plan_version_id 下单定位符（整改 F-28：开通向导据此下单）
         mvc.perform(get("/api/v1/public/plans").queryParam("audience", "trial"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].audience").value("trial"));
+                .andExpect(jsonPath("$[0].audience").value("trial"))
+                .andExpect(jsonPath("$[0].versions[0].plan_version_id").isNotEmpty());
         // 购买引导登录：公开面无下单端点（阶段 4/5），draft 版本不出现
         String draftPlan = createPlan("personal");
         createVersion(draftPlan, 1, 9.9);

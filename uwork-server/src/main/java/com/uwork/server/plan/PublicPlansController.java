@@ -44,6 +44,8 @@ public class PublicPlansController {
                     continue;
                 }
                 Map<String, Object> versionView = new LinkedHashMap<>();
+                // 整改 F-28：公开卡版本行携 plan_version_id（§5.12 下单定位符；开通向导据此选版）
+                versionView.put("plan_version_id", version.id());
                 versionView.put("version", version.version());
                 versionView.put("price", version.price());
                 versionView.put("currency", version.currency());

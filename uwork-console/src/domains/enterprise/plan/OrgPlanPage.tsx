@@ -66,7 +66,7 @@ export default function OrgPlanPage() {
       }
       setPaying({orderId: order.id, codeUrl: order.code_url, amount: String(order.amount)});
     });
-  const versions = (plans.data?.plans ?? []).flatMap(p => p.versions);
+  const versions = (plans.data ?? []).flatMap(p => p.versions);
   const sub = subscription.data;
   const seats = detail.data?.seats;
   return (

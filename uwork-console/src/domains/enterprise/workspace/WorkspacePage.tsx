@@ -5,6 +5,7 @@
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {Alert, App, Button, Card, Col, Input, Progress, Row, Select, Space, Steps, Tag, theme} from 'antd';
 import {useState} from 'react';
+import {useNavigate} from 'react-router';
 import {
   createOrder,
   fetchMyOrganization,
@@ -36,7 +37,7 @@ export function OnboardingWizard({onDone}: {onDone: () => void}) {
   // 订单轮询/二维码统一走共享 PaymentModal（P-R5；删向导内平行轮询实现）
   const [order, setOrder] = useState<PaymentOrder | null>(null);
   const plans = useQuery({queryKey: ['public-org-plans'], queryFn: fetchOrganizationPlans});
-  const versions = (plans.data?.plans ?? []).flatMap(p => p.versions);
+  const versions = (plans.data ?? []).flatMap(p => p.versions);
 
   const submit = () =>
     runOp(async () => {
@@ -146,6 +147,7 @@ export function OnboardingWizard({onDone}: {onDone: () => void}) {
 
 export default function WorkspacePage() {
   const me = useMyOrganization();
+  const navigate = useNavigate();
   const {token} = theme.useToken();
   const org = me.data as MyOrganization | undefined;
   const orgId = org?.organization?.id ?? null;
@@ -220,13 +222,13 @@ export default function WorkspacePage() {
         <Space wrap>
           {org.role !== 'member' && (
             <>
-              <Button href="#/ent/members">成员与邀请</Button>
-              <Button href="#/ent/quota">额度管理</Button>
-              <Button href="#/ent/policy">组织策略</Button>
-              <Button href="#/ent/plan">组织套餐</Button>
+              <Button onClick={() => navigate('/ent/members')}>成员与邀请</Button>
+              <Button onClick={() => navigate('/ent/quota')}>额度管理</Button>
+              <Button onClick={() => navigate('/ent/policy')}>组织策略</Button>
+              <Button onClick={() => navigate('/ent/plan')}>组织套餐</Button>
             </>
           )}
-          <Button href="#/ent/spaces">组织空间</Button>
+          <Button onClick={() => navigate('/ent/spaces')}>组织空间</Button>
         </Space>
       </Card>
     </>

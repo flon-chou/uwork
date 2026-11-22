@@ -233,5 +233,6 @@ export function fetchOrder(orderId: string) {
 }
 
 export function fetchOrganizationPlans() {
-  return request<{plans: PublicPlanVersion[]}>('/api/v1/public/plans?audience=organization');
+  // 公开卡为裸数组（ADR-022 直调真源；版本行含 plan_version_id——整改 F-28）
+  return request<PublicPlanVersion[]>('/api/v1/public/plans?audience=organization');
 }

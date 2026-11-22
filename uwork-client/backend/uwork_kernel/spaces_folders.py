@@ -383,9 +383,7 @@ def register_space_folder_routes(router: APIRouter, manager: SpaceFolderManager)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
         except sqlite3.Error as exc:
-            raise HTTPException(
-                status_code=503, detail={"message": f"设主写入失败：{exc}"}
-            ) from exc
+            raise HTTPException(status_code=503, detail={"message": f"设主失败：{exc}"}) from exc
 
     @router.delete("/v1/spaces/{space_id}/folders/{folder_id}")
     def unbind(space_id: str, folder_id: str) -> dict[str, object]:

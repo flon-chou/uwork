@@ -28,6 +28,13 @@ from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
 
 from uwork_kernel import runtime_paths
+from uwork_kernel.billing_round import (
+    GatewayCredential,
+    RoundBilling,
+    RoundRegistry,
+    build_billing_middleware_factory,
+    build_billing_router,
+)
 from uwork_kernel.capability_assembly import (
     AssemblyInput,
     _default_org_fetch,
@@ -104,6 +111,11 @@ def build_app(
     app_state_extras: dict[str, Any] = {}
     kb_registry: KnowledgeBaseRegistry | None = None
     kb_service: KbService | None = None
+    # —— 轮次计费内核半边（T-a08；§5.5/§5.6 消费链；共享文件：只追加）——
+    # 登录态经主进程注入 UWORK_KERNEL_BEARER；未注入＝开发/离线形态（中间件透传）
+    billing = RoundBilling(server_url)
+    round_registry = RoundRegistry()
+    billing_factory = build_billing_middleware_factory(billing, round_registry)
     if account_id is not None:
         # 嵌入工厂＝云嵌入经模型网关（Q-7）；网关凭证接线后替换为网关实例工厂
         kb_registry = KnowledgeBaseRegistry(
@@ -174,6 +186,8 @@ def build_app(
             middlewares.extend(await preference_factory(user_id, agent_id, session_id))
             middlewares.extend(await guard_factory(user_id, agent_id, session_id))
             middlewares.extend(await rag_factory(user_id, agent_id, session_id))
+            # T-a08：轮归属种入＋轮末封账（未持登录态时透传）
+            middlewares.extend(await billing_factory(user_id, agent_id, session_id))
             return middlewares
 
         app_state_extras = {"kb_attachments": kb_attachments}
@@ -192,6 +206,8 @@ def build_app(
         workspace_manager=LocalWorkspaceManager(
             basedir=str(basedir), skill_paths=skill_paths
         ),
+        # T-a08：产品网关凭据注册（官方公开面；模型出网只经云端模型网关）
+        extra_credentials=[GatewayCredential],
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
         extra_agent_middlewares=agent_middlewares,
     )
@@ -234,6 +250,10 @@ def build_app(
         )
         # —— 泳道 a 挂接段（T-a07；§8.13 打断端点；共享文件：只追加）——
         app.include_router(build_interrupt_router(lambda _session_id: account_dir))
+        # —— 轮次计费挂接段（T-a08；开轮端点；共享文件：只追加）——
+        app.include_router(
+            build_billing_router(billing, round_registry, spaces_manager.session_space_status)
+        )
     if account_id is not None:
         # 账号运行时：账号目录与双库随装配就位（不再依赖登录回调）
         init_databases(runtime_paths.account_dir(account_id))

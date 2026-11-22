@@ -188,7 +188,8 @@ def start_server(
     """起真实 uwork-server（dev profile＋显式注入隔离数据源）。
 
     数据源经命令行覆盖 dev 默认（agentcore），确保测试只写隔离库；
-    日志路径由调用方传入（不再落 /tmp 固定路径）。
+    forceConnectionTimeZoneToSession=true 与 test 配置同款（verify §5 纪律：
+    缺该参数会话时区不一致致 IT 失败）；日志路径由调用方传入。
     """
     database = _check_db_name(database)
     ensure_database(database)
@@ -196,6 +197,7 @@ def start_server(
     datasource_url = (
         f"jdbc:mysql://{mysql_params['host']}:{mysql_params['port']}/{database}"
         "?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC"
+        "&forceConnectionTimeZoneToSession=true"
         "&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci"
     )
     arguments = [

@@ -7,9 +7,10 @@ paths-check:
 	python3 tools/gen_runtime_paths.py --check
 
 # IT 过滤必须带 -Dtest=：surefire 3.5.6 下单独 -Dgroups=it 会选中 0 例且仍 BUILD SUCCESS（假绿）
+# 阶段 5 T-a08：L1 扩全链（后半＝体验套餐→默认空间会话→首轮对话→尾部消耗→Σ流水=余额）
 e2e-l1:
 	cd uwork-server && mvn -q test -Dtest=L1FirstHalfIT -Dgroups=it -Dsurefire.exclude.it=
-	cd uwork-client/backend && uv run pytest tests/test_e2e_l1.py -q
+	cd uwork-client/backend && uv run pytest tests/test_e2e_l1.py tests/test_e2e_l1b.py -q
 
 # 阶段 2 验收门：L5 云端层＋§5.11 自动化（Q-3 子集）＋REQ-BILLING-04 并发（形制对齐 e2e-l1）
 # IT 过滤必须带 -Dtest=：surefire 3.5.6 下单独 -Dgroups=it 会选中 0 例且仍 BUILD SUCCESS（假绿）

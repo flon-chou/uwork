@@ -1,6 +1,7 @@
 package com.uwork.server.admin;
 
 import com.uwork.server.api.ApiException;
+import com.uwork.server.api.ApiError;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -152,7 +153,7 @@ public class OrgMigrationService {
         Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_organization WHERE id = ?", Integer.class, orgId);
         if (count == null || count == 0) {
-            throw new ApiException(null, HttpStatus.NOT_FOUND, "组织不存在：" + orgId);
+            throw new ApiException(ApiError.ORG_NOT_FOUND, HttpStatus.NOT_FOUND, "组织不存在：" + orgId);
         }
     }
 

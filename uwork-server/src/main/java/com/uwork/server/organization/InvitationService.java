@@ -3,6 +3,7 @@ package com.uwork.server.organization;
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
 import com.uwork.server.audit.AuditService;
+import com.uwork.server.admin.AdminAuditWriter;
 import com.uwork.server.auth.dto.SessionPrincipal;
 import com.uwork.server.mail.MailMessage;
 import com.uwork.server.shared.ClockHolder;
@@ -39,6 +40,7 @@ public class InvitationService {
     private final com.uwork.server.mail.MailConfigService mail;
     private final ClockHolder clock;
     private final TransactionTemplate tx;
+    private final AdminAuditWriter adminAudit;
     private final String baseUrl;
 
     public InvitationService(
@@ -49,6 +51,7 @@ public class InvitationService {
             com.uwork.server.mail.MailConfigService mail,
             ClockHolder clock,
             TransactionTemplate tx,
+            AdminAuditWriter adminAudit,
             @Value("${uwork.invite.base-url:https://cloud.uwork.example}") String baseUrl) {
         this.jdbc = jdbc;
         this.access = access;
@@ -57,6 +60,7 @@ public class InvitationService {
         this.mail = mail;
         this.clock = clock;
         this.tx = tx;
+        this.adminAudit = adminAudit;
         this.baseUrl = baseUrl;
     }
 
@@ -64,9 +68,10 @@ public class InvitationService {
     public Map<String, Object> create(
             SessionPrincipal actor, String organizationId, String email, String role) {
         access.requireManager(actor, organizationId);
-        Outcome outcome = createOne(organizationId, actor.accountId(), email, role, false);
+        Outcome outcome = tx.execute(status -> createOne(organizationId, actor.accountId(), email, role, false));
         if (outcome.kind() == Kind.FAILED) {
-            throw new ApiException(null, HttpStatus.BAD_REQUEST, outcome.reason());
+            // 邀请载荷校验失败（角色/邮箱格式）——无邀请载荷专用登记码，组织域载荷校验统一复用 ORG_POLICY_INVALID（歧义处置留痕；新增码须先登记文档，非本泳道边界）
+            throw new ApiException(ApiError.ORG_POLICY_INVALID, HttpStatus.BAD_REQUEST, outcome.reason());
         }
         return outcome.body();
     }
@@ -75,18 +80,18 @@ public class InvitationService {
     public Map<String, Object> importCsv(
             SessionPrincipal actor, String organizationId, byte[] csvBytes) {
         access.requireManager(actor, organizationId);
-        return importCsvRows(organizationId, actor.accountId(), csvBytes);
+        return importCsvRows(organizationId, actor.accountId(), csvBytes, false);
     }
 
     /** 迁入 CSV 同源入口（§7.4.6 步骤 3~4；operator 经 OrgMigrationService 调用，无第二套规则）。 */
     public Map<String, Object> importCsvAsOperator(
             String organizationId, String operator, byte[] csvBytes) {
         access.requireOrganizationExists(organizationId);
-        return importCsvRows(organizationId, operator, csvBytes);
+        return importCsvRows(organizationId, operator, csvBytes, true);
     }
 
     private Map<String, Object> importCsvRows(
-            String organizationId, String actor, byte[] csvBytes) {
+            String organizationId, String actor, byte[] csvBytes, boolean operatorChannel) {
         List<String> lines = new String(csvBytes == null ? new byte[0] : csvBytes, StandardCharsets.UTF_8)
                 .lines()
                 .filter(line -> !line.isBlank())
@@ -105,7 +110,18 @@ public class InvitationService {
             String[] parts = line.split(",", 2);
             String email = parts[0].trim();
             String role = parts.length > 1 && !parts[1].trim().isEmpty() ? parts[1].trim() : "member";
-            Outcome outcome = createOne(organizationId, actor, email, role, true);
+            Outcome outcome;
+            try {
+                // 行级事务（整改 F-12）：发信失败回滚该行插入并计入失败清单，不中断整批
+                outcome = tx.execute(status -> createOne(organizationId, actor, email, role, true));
+            } catch (ApiException e) {
+                Map<String, Object> failure = new LinkedHashMap<>();
+                failure.put("line", line);
+                failure.put("email", email);
+                failure.put("reason", String.valueOf(e.getMessage()));
+                failed.add(failure);
+                continue;
+            }
             switch (outcome.kind) {
                 case CREATED -> created.add(email);
                 case REUSED -> reused.add(email);
@@ -124,16 +140,30 @@ public class InvitationService {
         result.put("reused", reused);
         result.put("already_member", alreadyMember);
         result.put("failed", failed);
-        audit.append(
-                "invitation.csv_import",
-                actor,
-                null,
-                Map.of(
-                        "organization_id", organizationId,
-                        "created", created.size(),
-                        "reused", reused.size(),
-                        "already_member", alreadyMember.size(),
-                        "failed", failed.size()));
+        if (operatorChannel) {
+            // 运营迁入 CSV 审计通道统一 AdminAuditWriter（actor_type=operator；P-3；整改 F-14）
+            adminAudit.write(
+                    "invitation.csv_import",
+                    "organization",
+                    organizationId,
+                    null,
+                    Map.of(
+                            "created", created.size(),
+                            "reused", reused.size(),
+                            "already_member", alreadyMember.size(),
+                            "failed", failed.size()));
+        } else {
+            audit.append(
+                    "invitation.csv_import",
+                    actor,
+                    null,
+                    Map.of(
+                            "organization_id", organizationId,
+                            "created", created.size(),
+                            "reused", reused.size(),
+                            "already_member", alreadyMember.size(),
+                            "failed", failed.size()));
+        }
         return result;
     }
 
@@ -190,7 +220,7 @@ public class InvitationService {
         String status = String.valueOf(invitation.get("status"));
         if (!"pending".equals(status) && !"revoked".equals(status)) {
             throw new ApiException(
-                    null, HttpStatus.CONFLICT, "仅待响应或已撤销邀请可执行撤销（当前 " + status + "）");
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT, "仅待响应或已撤销邀请可执行撤销（当前 " + status + "）"); // 邀请状态机冲突复用登记状态码（无邀请状态专用码，歧义处置留痕）
         }
         if ("pending".equals(status)) {
             jdbc.update(
@@ -546,7 +576,7 @@ public class InvitationService {
         String status = String.valueOf(invitation.get("status"));
         if (!"pending".equals(status)) {
             throw new ApiException(
-                    null, HttpStatus.CONFLICT, "邀请不可用（当前状态 " + status + "）");
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT, "邀请不可用（当前状态 " + status + "）"); // 非 pending 状态机冲突同上，复用登记状态码（留痕）
         }
     }
 

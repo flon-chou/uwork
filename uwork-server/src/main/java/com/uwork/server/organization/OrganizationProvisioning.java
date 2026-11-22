@@ -1,6 +1,7 @@
 package com.uwork.server.organization;
 
 import com.uwork.server.audit.AuditService;
+import com.uwork.server.billing.IdempotencyKeys;
 import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.shared.ShortId;
 import java.math.BigDecimal;
@@ -95,11 +96,13 @@ public class OrganizationProvisioning {
     /** 订单批次（幂等键 order_id:lot_kind；source='purchase'）。 */
     public void grantPurchaseLots(String organizationId, String orderId, Map<String, Object> version) {
         Timestamp expiry = validityExpiry(version.get("validity_days"));
-        grantLot("organization", organizationId, orderId + ":first",
+        grantLot("organization", organizationId,
+                IdempotencyKeys.orderGrant(orderId, "first"),
                 (BigDecimal) version.get("credits_included"), expiry);
         BigDecimal bonus = (BigDecimal) version.get("bonus_credits");
         if (bonus != null && bonus.signum() > 0) {
-            grantLot("organization", organizationId, orderId + ":bonus", bonus,
+            grantLot("organization", organizationId,
+                IdempotencyKeys.orderGrant(orderId, "bonus"), bonus,
                     Timestamp.from(clock.now().plus(Duration.ofDays(30))));
         }
     }

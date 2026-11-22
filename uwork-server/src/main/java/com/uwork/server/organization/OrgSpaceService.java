@@ -101,7 +101,7 @@ public class OrgSpaceService {
             Boolean archive) {
         access.requireManager(actor, organizationId);
         if (name == null && archive == null) {
-            throw new ApiException(null, HttpStatus.BAD_REQUEST, "name/archive 至少一个必填");
+            throw new ApiException(ApiError.ORG_POLICY_INVALID, HttpStatus.BAD_REQUEST, "name/archive 至少一个必填"); // 空间载荷校验失败复用组织域载荷码（无专用登记码，歧义处置留痕）
         }
         String validated = validateName(name);
         return tx.execute(status -> {
@@ -111,7 +111,7 @@ public class OrgSpaceService {
                     spaceId,
                     organizationId);
             if (rows.isEmpty()) {
-                throw new ApiException(null, HttpStatus.NOT_FOUND, "空间不存在或不属本组织");
+                throw new ApiException(ApiError.ORG_NOT_FOUND, HttpStatus.NOT_FOUND, "空间不存在或不属本组织"); // 空间寻址无命中复用 ORG_NOT_FOUND（adminCreate owner 账号/套餐版本先例同源）
             }
             Map<String, Object> current = rows.get(0);
             Map<String, Object> before = new LinkedHashMap<>();

@@ -21,7 +21,11 @@ public class DevLogMailSender implements MailSender {
 
     @Override
     public void send(MailMessage message) {
-        log.info("[dev-mail] to={} subject={} body={}", message.to(), message.subject(), message.body());
+        // dev 日志脱敏（P-3 明文不落日志闭环；整改 F-14）：正文 URL query 值（token 等）打码；
+        // 内存信箱保留原文供测试取证，不改真实投递通道
+        String masked = message.body() == null ? null
+                : message.body().replaceAll("(?i)(token|code|secret|password)=[^&\\s]+", "$1=***");
+        log.info("[dev-mail] to={} subject={} body={}", message.to(), message.subject(), masked);
         synchronized (inbox) {
             inbox.addLast(message);
         }

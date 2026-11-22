@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -379,6 +380,52 @@ class InvitationIT extends ItBase {
         seedPendingInvitation("job-fresh@example.com");
         assertThat(expiryJob.expireDue(java.time.Instant.now())).isZero();
         assertThat(invitationRow("job-fresh@example.com").get("status")).isEqualTo("pending");
+    }
+
+    // ===== 整改 F-12/F-14 红验：发信失败行级隔离与插入回滚（CSV 不中断整批；单邀不留 pending）=====
+
+    @Test
+    void 发信失败行级隔离_单邀回滚插入_CSV失败清单不中断整批() throws Exception {
+        String mailerToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "p4-i-mailer@example.com");
+        try {
+            // 注入不可达 SMTP 配置（MailConfigIT 先例）：通道显式失败，不冒充成功
+            mvc.perform(put("/api/v1/admin/email-config")
+                            .header("Authorization", "Bearer " + mailerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"provider_type\":\"smtp\",\"connection\":{\"host\":\"127.0.0.1\",\"port\":2525,"
+                                    + "\"starttls\":false},\"from_domain\":\"mail.invalid\",\"from_display\":\"UWork\"}"))
+                    .andExpect(status().isOk());
+            // ①JSON 单邀：发信失败 → 502 EMAIL_SEND_FAILED，且插入回滚（无 pending 残留）
+            mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"mailer-fail@example.com\",\"role\":\"member\"}"))
+                    .andExpect(status().isBadGateway())
+                    .andExpect(jsonPath("$.code").value("EMAIL_SEND_FAILED"));
+            assertThat(jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM business_organization_invitation WHERE status = 'pending'"
+                                    + " AND invited_email = 'mailer-fail@example.com'",
+                            Integer.class))
+                    .isZero(); // 整改前：插入已落库不回滚——红
+            // ②CSV 三行：第二/三行发信失败 → 第一行同样失败（通道全不可达），三行均入失败清单；
+            //   关键断言＝响应 200 不整批中断＋零 pending 残留（整改前：首行异常中断整批——红）
+            MockMultipartFile csv = new MockMultipartFile(
+                    "file",
+                    "mailfail.csv",
+                    "text/csv",
+                    ("mail,role\nrow-a@example.com,member\nrow-b@example.com,member\n"
+                            + "row-c@example.com,member\n").getBytes());
+            mvc.perform(multipart("/api/v1/organizations/" + ORG_ID + "/invitations")
+                            .file(csv)
+                            .header("Authorization", "Bearer " + ownerToken))
+                    .andExpect(status().isOk()); // 整改前：502 整批中断——红
+            String body = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM business_organization_invitation WHERE status = 'pending'",
+                    Integer.class).toString();
+            assertThat(body).isEqualTo("0"); // 失败行全部回滚，无半途残留
+        } finally {
+            jdbc.update("DELETE FROM system_email_config");
+        }
     }
 
 

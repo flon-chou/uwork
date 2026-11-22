@@ -56,6 +56,16 @@ const api = {
     uninstall: (capabilityId: string) =>
       ipcRenderer.invoke("capabilities:uninstall", capabilityId),
   },
+  // T-b08 专家域（白名单 IPC；人设只在内核内存，不经渲染层）
+  experts: {
+    market: () => ipcRenderer.invoke("experts:market"),
+    installed: () => ipcRenderer.invoke("experts:installed"),
+    install: (expertId: string) => ipcRenderer.invoke("experts:install", expertId),
+    uninstall: (expertId: string, purge: boolean) =>
+      ipcRenderer.invoke("experts:uninstall", expertId, purge),
+    versionCheck: (pairs: {expert_id: string; definition_version: number}[]) =>
+      ipcRenderer.invoke("experts:versionCheck", pairs),
+  },
   org: {
     me: () => ipcRenderer.invoke("org:me"),
     detail: (orgId: string) => ipcRenderer.invoke("org:detail", orgId),

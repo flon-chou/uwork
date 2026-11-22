@@ -52,6 +52,13 @@ const uworkStub: Window["uwork"] = {
     install: () => ok({}),
     uninstall: () => ok({}),
   },
+  experts: {
+    market: () => ok({}),
+    installed: () => ok({}),
+    install: () => ok({}),
+    uninstall: () => ok({}),
+    versionCheck: () => ok({}),
+  },
 };
 
 describe("App 冒烟", () => {

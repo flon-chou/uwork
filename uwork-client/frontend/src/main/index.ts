@@ -3,6 +3,7 @@ import path from "node:path";
 import { registerAuthIpc } from "./auth";
 import { registerOrgIpc } from "./org";
 import { registerCapabilitiesIpc } from "./capabilities";
+import { registerExpertsIpc } from "./experts";
 import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from "./invite";
 import { KernelSupervisor } from "./kernel";
 
@@ -84,6 +85,7 @@ async function bootstrap(): Promise<void> {
   registerOrgIpc();
   registerInviteIpc();
   registerCapabilitiesIpc(); // 阶段 5 T-b03：能力市场消费面 IPC
+  registerExpertsIpc(); // 阶段 5 T-b08：专家域 IPC
   const win = new BrowserWindow({
     width: 1024,
     height: 700,

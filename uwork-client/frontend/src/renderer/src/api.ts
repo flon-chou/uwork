@@ -51,6 +51,15 @@ interface UworkBridge {
       Promise<AuthCallResult>;
     uninstall: (capabilityId: string) => Promise<AuthCallResult>;
   };
+  // T-b08 专家域（preload 白名单 IPC 类型）
+  experts: {
+    market: () => Promise<AuthCallResult>;
+    installed: () => Promise<AuthCallResult>;
+    install: (expertId: string) => Promise<AuthCallResult>;
+    uninstall: (expertId: string, purge: boolean) => Promise<AuthCallResult>;
+    versionCheck: (pairs: {expert_id: string; definition_version: number}[]) =>
+      Promise<AuthCallResult>;
+  };
   org: {
     me: () => Promise<AuthCallResult>;
     detail: (orgId: string) => Promise<AuthCallResult>;

@@ -54,6 +54,13 @@ const uworkStub: Window["uwork"] = {
     createSpace: () => ok({}),
     leave: () => ok({}),
   },
+  experts: {
+    market: () => ok({}),
+    installed: () => ok({}),
+    install: () => ok({}),
+    uninstall: () => ok({}),
+    versionCheck: () => ok({}),
+  },
   capabilities: {
     market: (kind: string) => {
       marketCalls.push(kind);

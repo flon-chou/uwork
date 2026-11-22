@@ -37,6 +37,8 @@ from uwork_kernel.capability_assembly import (
 )
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router
+from uwork_kernel.expert_api import build_experts_router
+from uwork_kernel.expert_sync import ExpertSync
 from uwork_kernel.identity import ticket_middleware_entry
 from uwork_kernel.installer_api import (
     _default_org_policy_fetch,
@@ -105,6 +107,9 @@ def build_app(
                 signing_secret=secret,
             )
         )
+        # —— 泳道 b 专家域端点（T-b08；§4.9；只追加）——
+        app.include_router(build_experts_router(
+            ExpertSync(account_dir, data_root=data_root)))
         # —— 泳道 b 启停端点（T-b04；§3.18；只追加）——
         app.include_router(
             build_enable_disable_router(

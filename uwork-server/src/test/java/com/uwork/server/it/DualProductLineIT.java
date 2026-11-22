@@ -148,6 +148,10 @@ class DualProductLineIT extends ItBase {
             // 策略配置面（§5.3/§3.12.3，2026-11-22 阶段 4 T06 落码）
             "GET /api/v1/organizations/{id}/policy",
             "PUT /api/v1/organizations/{id}/policy",
+            // 订单与支付（§5.12，2026-11-22 阶段 4 T07 落码）
+            "POST /api/v1/orders",
+            "GET /api/v1/orders/{id}",
+            "POST /api/v1/payments/callback/{channel}",
             // 审计（§2.6.1）
             "GET /api/v1/admin/audit-events",
             "POST /api/v1/audit/events",

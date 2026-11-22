@@ -1,0 +1,75 @@
+package com.uwork.server.payment;
+
+import cn.hutool.crypto.digest.HMac;
+import cn.hutool.crypto.digest.HmacAlgorithm;
+import com.uwork.server.api.ApiError;
+import com.uwork.server.api.ApiException;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 测试渠道（P-11：FakePaymentChannel 驱动全量 IT，可控成功/失败/迟到回调）。
+ * 凭据＝fake://pay/{out_trade_no}；回调签名＝HmacSHA256(body, secret)（X-Fake-Signature 头）。
+ * 密钥经配置注入（dev/test 固定值纪律；不进日志）。
+ */
+@Component
+public class FakePaymentChannel implements PaymentChannel {
+
+    private final String secret;
+
+    public FakePaymentChannel(@Value("${uwork.payment.fake.secret:it-fake-channel-secret}") String secret) {
+        this.secret = secret;
+    }
+
+    @Override
+    public String name() {
+        return "fake";
+    }
+
+    @Override
+    public Credential createPayment(OrderPayment order) {
+        Map<String, Object> extras = new LinkedHashMap<>();
+        extras.put("channel", "fake");
+        return new Credential("fake://pay/" + order.outTradeNo(), extras);
+    }
+
+    @Override
+    public CallbackVerdict verifyCallback(Map<String, String> headers, String body) {
+        String signature = headers.getOrDefault("x-fake-signature", "");
+        if (signature.isBlank() || !signature.equals(sign(body))) {
+            return new CallbackVerdict(false, null, false, null, "签名校验失败");
+        }
+        try {
+            var root = new ObjectMapper().readTree(body);
+            String outTradeNo = root.path("out_trade_no").asString("");
+            boolean paid = "SUCCESS".equalsIgnoreCase(root.path("result").asString(""));
+            BigDecimal amount = root.path("amount").isNumber()
+                    ? root.path("amount").decimalValue()
+                    : null;
+            if (outTradeNo.isBlank()) {
+                return new CallbackVerdict(false, null, false, null, "回调缺少 out_trade_no");
+            }
+            return new CallbackVerdict(true, outTradeNo, paid, amount, null);
+        } catch (Exception e) {
+            return new CallbackVerdict(false, null, false, null, "回调载荷不可解析");
+        }
+    }
+
+    private String sign(String body) {
+        HMac mac = new HMac(HmacAlgorithm.HmacSHA256,
+                secret.getBytes(StandardCharsets.UTF_8));
+        return HexFormat.of().formatHex(mac.digest(body.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    static ApiException unavailable(String message) {
+        return new ApiException(
+                ApiError.PAYMENT_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE, message);
+    }
+}

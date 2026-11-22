@@ -1,0 +1,466 @@
+package com.uwork.server.billing;
+
+import com.uwork.server.api.ApiError;
+import com.uwork.server.api.ApiException;
+import com.uwork.server.audit.AuditService;
+import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.payment.PaymentChannel;
+import com.uwork.server.shared.ClockHolder;
+import com.uwork.server.shared.ShortId;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.security.SecureRandom;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * 订单下单半边（计划 T07；US-ENT-16/OQ-07；§5.12/§7.4.7）：本阶段仅受理 organization 受众；
+ * 建团首购/续购/升级三项判定；purchase_context 同事务持久化；business_key 幂等（同参回读、
+ * 异参 ORDER_REQUEST_CONFLICT）；返回渠道支付凭据（code_url，P-12）。回调半边＝
+ * handlePaymentCallback（验签后幂等→履约事务→payment_conflict 不退款）。
+ */
+@Service
+public class OrderService {
+
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final DateTimeFormatter TRADE_NO_TIME =
+            DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(java.time.ZoneOffset.UTC);
+
+    private final JdbcTemplate jdbc;
+    private final BillingSubjectRepository subjects;
+    private final FulfillmentService fulfillment;
+    private final AuditService audit;
+    private final ClockHolder clock;
+    private final TransactionTemplate tx;
+    private final List<PaymentChannel> channels;
+    private final org.springframework.core.env.Environment environment;
+
+    public OrderService(
+            JdbcTemplate jdbc,
+            BillingSubjectRepository subjects,
+            FulfillmentService fulfillment,
+            AuditService audit,
+            ClockHolder clock,
+            TransactionTemplate tx,
+            List<PaymentChannel> channels,
+            Environment environment) {
+        this.jdbc = jdbc;
+        this.subjects = subjects;
+        this.fulfillment = fulfillment;
+        this.audit = audit;
+        this.clock = clock;
+        this.tx = tx;
+        this.channels = channels;
+        this.environment = environment;
+    }
+
+    /** POST /api/v1/orders：下单（登录态；受众/判定/幂等/渠道凭据）。 */
+    public Map<String, Object> createOrder(
+            SessionPrincipal principal,
+            String planVersionId,
+            Integer seats,
+            String organizationName,
+            String creditCode) {
+        Map<String, Object> version = loadOrganizationVersion(planVersionId);
+        Map<String, Object> subject = resolveSubject(principal, organizationName);
+        String orderType = determineOrderType(subject, version, seats);
+        BigDecimal amount = resolveAmount(orderType, subject, version);
+        String businessKey = businessKey(subject, orderType, planVersionId, seats);
+        String purchaseContext = buildPurchaseContext(principal, subject, version, seats,
+                organizationName, creditCode);
+
+        // business_key 幂等：同参回读（含渠道凭据重取）；异参支付前拒绝可换参重下单
+        List<Map<String, Object>> existing = jdbc.queryForList(
+                "SELECT * FROM business_order WHERE business_key = ?", businessKey);
+        if (!existing.isEmpty()) {
+            Map<String, Object> prior = existing.get(0);
+            // 意图比对剔除 purchaser_account_id：business_key 表达组织级购买意图，
+            // 不同管理角色代下单的同参请求＝同一意图（回读），非冲突
+            boolean sameParams = intentOf(String.valueOf(prior.get("purchase_context")))
+                    .equals(intentOf(purchaseContext))
+                    && ((BigDecimal) prior.get("amount")).compareTo(amount) == 0
+                    && String.valueOf(prior.get("plan_version_id")).equals(planVersionId);
+            if (!sameParams) {
+                throw new ApiException(
+                        ApiError.ORDER_REQUEST_CONFLICT,
+                        HttpStatus.CONFLICT,
+                        "同业务意图下单参数与既有订单不同（business_key=" + businessKey + "）");
+            }
+            return orderView(prior, credentialFor(prior));
+        }
+
+        String outTradeNo = newTradeNo();
+        PaymentChannel.Credential credential = channel().createPayment(
+                new PaymentChannel.OrderPayment(
+                        null,
+                        outTradeNo,
+                        amount,
+                        String.valueOf(version.get("currency") == null ? "CNY" : version.get("currency")),
+                        "UWork 组织套餐"));
+        Integer expectedRevision = "first".equals(orderType)
+                ? null
+                : currentSubscriptionRevision(String.valueOf(subject.get("owner_id")));
+        Map<String, Object> order = tx.execute(status -> {
+            String orderId = ShortId.next();
+            jdbc.update(
+                    "INSERT INTO business_order (id, owner_type, owner_id, plan_version_id,"
+                            + " out_trade_no, amount, currency, status, order_type,"
+                            + " expected_subscription_revision, business_key, purchase_context)"
+                            + " VALUES (?, ?, ?, ?, ?, ?, 'CNY', 'created', ?, ?, ?, ?)",
+                    orderId,
+                    subject.get("owner_type"),
+                    subject.get("owner_id"),
+                    planVersionId,
+                    outTradeNo,
+                    amount,
+                    orderType,
+                    expectedRevision,
+                    businessKey,
+                    purchaseContext);
+            Map<String, Object> row = jdbc.queryForMap(
+                    "SELECT * FROM business_order WHERE id = ?", orderId);
+            audit.append(
+                    "order.created",
+                    principal.accountId(),
+                    null,
+                    Map.of(
+                            "order_id", orderId,
+                            "order_type", orderType,
+                            "amount", amount,
+                            "business_key", businessKey));
+            return row;
+        });
+        return orderView(order, credential);
+    }
+
+    /** GET /api/v1/orders/{id}：状态轮询（下单账号本人或本组织 owner/admin）。 */
+    public Map<String, Object> getOrder(SessionPrincipal principal, String orderId) {
+        Map<String, Object> order = findOrder(orderId);
+        String ownerType = String.valueOf(order.get("owner_type"));
+        String ownerId = String.valueOf(order.get("owner_id"));
+        if ("account".equals(ownerType)) {
+            if (!ownerId.equals(principal.accountId())) {
+                throw new ApiException(
+                        ApiError.ORG_ACCESS_DENIED, HttpStatus.FORBIDDEN, "仅下单账号本人可读订单");
+            }
+        } else {
+            List<String> roles = jdbc.queryForList(
+                    "SELECT role FROM business_membership WHERE organization_id = ?"
+                            + " AND account_id = ? AND status = 'active'"
+                            + " AND role IN ('owner','admin')",
+                    String.class,
+                    ownerId,
+                    principal.accountId());
+            if (roles.isEmpty()) {
+                throw new ApiException(
+                        ApiError.ORG_ACCESS_DENIED, HttpStatus.FORBIDDEN, "仅本组织 owner/admin 可读订单");
+            }
+        }
+        return orderView(order, null);
+    }
+
+    /** 回调半边（PaymentCallbackController 调用；验签已过）：幂等→履约→冲突落 payment_conflict。 */
+    public void handlePaymentCallback(String outTradeNo, boolean paid, BigDecimal amount) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT * FROM business_order WHERE out_trade_no = ?", outTradeNo);
+        if (rows.isEmpty()) {
+            throw new ApiException(
+                    ApiError.PAYMENT_CALLBACK_INVALID, HttpStatus.BAD_REQUEST, "回调指向不存在的订单");
+        }
+        Map<String, Object> order = rows.get(0);
+        if (!paid) {
+            jdbc.update(
+                    "UPDATE business_order SET status = 'closed' WHERE id = ? AND status = 'created'",
+                    order.get("id"));
+            return;
+        }
+        tx.executeWithoutResult(status -> {
+            Map<String, Object> locked = jdbc.queryForMap(
+                    "SELECT * FROM business_order WHERE id = ? FOR UPDATE", order.get("id"));
+            if (locked.get("fulfillment_at") != null) {
+                return; // 幂等：已履约只回读（重复回调/迟到重放不二次入账）
+            }
+            String ownerId = String.valueOf(locked.get("owner_id"));
+            String ownerType = String.valueOf(locked.get("owner_type"));
+            if ("organization".equals(ownerType)) {
+                subjects.ensure("organization", ownerId);
+                subjects.lock("organization", ownerId); // 主体锁内履约（§5.12）
+            } else {
+                subjects.ensure("account", ownerId);
+                subjects.lock("account", ownerId);
+            }
+            String conflict = fulfillment.fulfillInTx(locked);
+            Instant now = clock.now();
+            if (conflict == null) {
+                jdbc.update(
+                        "UPDATE business_order SET status = 'paid', paid_at = ?, fulfillment_at = ?"
+                                + " WHERE id = ?",
+                        Timestamp.from(now),
+                        Timestamp.from(now),
+                        locked.get("id"));
+            } else {
+                // 已收款未履约冲突态：留痕不退款、转人工（Q-1b：未处置不得重复发放）
+                jdbc.update(
+                        "UPDATE business_order SET status = 'payment_conflict', paid_at = ?,"
+                                + " conflict_reason = ? WHERE id = ?",
+                        Timestamp.from(now),
+                        conflict,
+                        locked.get("id"));
+            }
+        });
+    }
+
+    // ===== 内部装配 =====
+
+    private Map<String, Object> loadOrganizationVersion(String planVersionId) {
+        if (planVersionId == null || planVersionId.isBlank()) {
+            throw new ApiException(null, HttpStatus.BAD_REQUEST, "plan_version_id 必填");
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT pv.id, pv.price, pv.billing_cycle, pv.credits_included, pv.bonus_credits,"
+                        + " pv.validity_days, pv.seat_count, p.audience FROM business_plan_version pv"
+                        + " JOIN business_plan p ON p.id = pv.plan_id"
+                        + " WHERE pv.id = ? AND pv.status = 'published'",
+                planVersionId);
+        if (rows.isEmpty()) {
+            throw new ApiException(null, HttpStatus.NOT_FOUND, "套餐版本不存在或未发布");
+        }
+        if (!"organization".equals(rows.get(0).get("audience"))) {
+            throw new ApiException(
+                    null, HttpStatus.BAD_REQUEST, "本阶段仅受理 organization 受众套餐（个人面阶段 5）");
+        }
+        return rows.get(0);
+    }
+
+    /** 订单主体解析（§7.4.7 三项判定）：无归属→account 建团首购；有归属→组织（须 owner/admin）。 */
+    private Map<String, Object> resolveSubject(SessionPrincipal principal, String organizationName) {
+        List<Map<String, Object>> memberships = jdbc.queryForList(
+                "SELECT m.organization_id, m.role FROM business_membership m"
+                        + " WHERE m.account_id = ? AND m.status IN ('active','suspended','leaving')",
+                principal.accountId());
+        if (memberships.isEmpty()) {
+            if (organizationName == null || organizationName.isBlank()) {
+                throw new ApiException(
+                        null, HttpStatus.BAD_REQUEST, "建团首购须携带 organization_name（组织名称必填）");
+            }
+            Map<String, Object> subject = new LinkedHashMap<>();
+            subject.put("owner_type", "account");
+            subject.put("owner_id", principal.accountId());
+            subject.put("organization_id", null);
+            return subject;
+        }
+        Map<String, Object> membership = memberships.get(0);
+        if (organizationName != null && !organizationName.isBlank()) {
+            throw new ApiException(
+                    ApiError.ACCOUNT_ALREADY_IN_ORGANIZATION,
+                    HttpStatus.CONFLICT,
+                    "该账号已归属组织（P-3 单归属），不能再次建团");
+        }
+        String role = String.valueOf(membership.get("role"));
+        if (!"owner".equals(role) && !"admin".equals(role)) {
+            throw new ApiException(
+                    ApiError.ORG_ACCESS_DENIED,
+                    HttpStatus.FORBIDDEN,
+                    "组织套餐续购/升级仅限 owner/admin（US-ENT-16）");
+        }
+        Map<String, Object> subject = new LinkedHashMap<>();
+        subject.put("owner_type", "organization");
+        subject.put("owner_id", membership.get("organization_id"));
+        subject.put("organization_id", membership.get("organization_id"));
+        return subject;
+    }
+
+    private String determineOrderType(
+            Map<String, Object> subject, Map<String, Object> version, Integer seats) {
+        if ("account".equals(subject.get("owner_type"))) {
+            return "first"; // 三项判定：account 主体＋first＋org 受众 → 建团首购
+        }
+        List<Map<String, Object>> subscriptions = jdbc.queryForList(
+                "SELECT s.plan_version_id, pv.seat_count FROM business_subscription s"
+                        + " JOIN business_plan_version pv ON pv.id = s.plan_version_id"
+                        + " WHERE s.owner_type = 'organization' AND s.owner_id = ?"
+                        + " AND s.status IN ('active','past_due')",
+                String.valueOf(subject.get("owner_id")));
+        if (subscriptions.isEmpty()) {
+            return "first"; // 到期后重新首购（存续态恢复）
+        }
+        Map<String, Object> current = subscriptions.get(0);
+        boolean sameVersion = String.valueOf(current.get("plan_version_id"))
+                .equals(String.valueOf(version.get("id")));
+        int currentSeats = current.get("seat_count") == null
+                ? 0
+                : ((Number) current.get("seat_count")).intValue();
+        int targetSeats = seats == null
+                ? (version.get("seat_count") == null ? 0
+                        : ((Number) version.get("seat_count")).intValue())
+                : seats;
+        if (sameVersion && targetSeats <= currentSeats) {
+            return "renewal"; // 同版本再购一月
+        }
+        return "upgrade"; // 版本升级或席位扩容（P-6 差价为正）
+    }
+
+    /** 金额：first/renewal＝版本价；upgrade＝P-6 差价 (新−旧)×剩余天数/周期天数（负值拒）。 */
+    private BigDecimal resolveAmount(
+            String orderType, Map<String, Object> subject, Map<String, Object> version) {
+        BigDecimal price = (BigDecimal) version.get("price");
+        if (!"upgrade".equals(orderType)) {
+            return price;
+        }
+        Map<String, Object> current = jdbc.queryForMap(
+                "SELECT pv.price AS old_price, pv.billing_cycle AS old_cycle, s.period_end FROM"
+                        + " business_subscription s JOIN business_plan_version pv ON pv.id ="
+                        + " s.plan_version_id WHERE s.owner_type = 'organization' AND s.owner_id = ?"
+                        + " AND s.status IN ('active','past_due')",
+                String.valueOf(subject.get("owner_id")));
+        BigDecimal oldPrice = (BigDecimal) current.get("old_price");
+        Instant periodEnd = ((Timestamp) current.get("period_end")).toInstant();
+        long cycleDays = "yearly".equals(current.get("old_cycle")) ? 365 : 30;
+        long remaining = Duration.between(clock.now(), periodEnd).toDays();
+        if (remaining < 0) {
+            remaining = 0;
+        }
+        BigDecimal diff = price.subtract(oldPrice);
+        if (diff.signum() <= 0) {
+            throw new ApiException(
+                    null, HttpStatus.BAD_REQUEST, "降级不受理（P-6：差价须为正；降级走到期重购）");
+        }
+        return diff.multiply(BigDecimal.valueOf(remaining))
+                .divide(BigDecimal.valueOf(cycleDays), 2, RoundingMode.HALF_UP)
+                .max(new BigDecimal("0.01"));
+    }
+
+    private String businessKey(
+            Map<String, Object> subject, String orderType, String planVersionId, Integer seats) {
+        String ownerKey = subject.get("owner_type") + ":" + subject.get("owner_id");
+        return switch (orderType) {
+            case "first" -> "org-first:" + ownerKey + ":" + planVersionId;
+            case "upgrade" -> "org-upgrade:" + ownerKey + ":" + planVersionId + ":" + seats;
+            default -> "org-renewal:" + ownerKey + ":" + planVersionId;
+        };
+    }
+
+    private String buildPurchaseContext(
+            SessionPrincipal principal,
+            Map<String, Object> subject,
+            Map<String, Object> version,
+            Integer seats,
+            String organizationName,
+            String creditCode) {
+        int seatCount = seats != null
+                ? seats
+                : (version.get("seat_count") == null
+                        ? 0
+                        : ((Number) version.get("seat_count")).intValue());
+        StringBuilder sb = new StringBuilder("{");
+        sb.append("\"purchaser_account_id\":\"").append(principal.accountId()).append("\",");
+        sb.append("\"organization_id\":")
+                .append(subject.get("organization_id") == null
+                        ? "null"
+                        : "\"" + subject.get("organization_id") + "\"");
+        sb.append(",\"seat_count\":").append(seatCount);
+        if (organizationName != null) {
+            sb.append(",\"organization_name\":\"").append(escape(organizationName)).append("\"");
+        }
+        if (creditCode != null) {
+            sb.append(",\"credit_code\":\"").append(escape(creditCode)).append("\"");
+        }
+        sb.append(",\"plan_version_id\":\"").append(version.get("id")).append("\"");
+        return sb.append("}").toString();
+    }
+
+    private Integer currentSubscriptionRevision(String organizationId) {
+        List<Integer> revisions = jdbc.queryForList(
+                "SELECT revision FROM business_subscription WHERE owner_type = 'organization'"
+                        + " AND owner_id = ? AND status IN ('active','past_due')",
+                Integer.class,
+                organizationId);
+        return revisions.isEmpty() ? null : revisions.get(0);
+    }
+
+    private PaymentChannel channel() {
+        String name = environment.getProperty("uwork.payment.channel", "fake");
+        return channels.stream()
+                .filter(c -> c.name().equals(name))
+                .findFirst()
+                .orElseThrow(() -> new ApiException(
+                        ApiError.PAYMENT_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
+                        "支付渠道未装配：" + name));
+    }
+
+    private PaymentChannel.Credential credentialFor(Map<String, Object> order) {
+        return channel().createPayment(new PaymentChannel.OrderPayment(
+                String.valueOf(order.get("id")),
+                String.valueOf(order.get("out_trade_no")),
+                (BigDecimal) order.get("amount"),
+                String.valueOf(order.get("currency")),
+                "UWork 组织套餐"));
+    }
+
+    private Map<String, Object> orderView(Map<String, Object> order, PaymentChannel.Credential credential) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("id", order.get("id"));
+        view.put("owner_type", order.get("owner_type"));
+        view.put("owner_id", order.get("owner_id"));
+        view.put("plan_version_id", order.get("plan_version_id"));
+        view.put("out_trade_no", order.get("out_trade_no"));
+        view.put("amount", order.get("amount"));
+        view.put("currency", order.get("currency"));
+        view.put("status", order.get("status"));
+        view.put("order_type", order.get("order_type"));
+        view.put("expected_subscription_revision", order.get("expected_subscription_revision"));
+        view.put("paid_at", order.get("paid_at"));
+        view.put("fulfillment_at", order.get("fulfillment_at"));
+        view.put("conflict_reason", order.get("conflict_reason"));
+        if (credential != null) {
+            view.put("code_url", credential.codeUrl());
+            view.put("payment", credential.extras());
+        }
+        return view;
+    }
+
+    private Map<String, Object> findOrder(String orderId) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT * FROM business_order WHERE id = ?", orderId);
+        if (rows.isEmpty()) {
+            throw new ApiException(null, HttpStatus.NOT_FOUND, "订单不存在：" + orderId);
+        }
+        return rows.get(0);
+    }
+
+    private String newTradeNo() {
+        return "UW" + TRADE_NO_TIME.format(clock.now())
+                + "%06d".formatted(RANDOM.nextInt(1_000_000));
+    }
+
+    private String escape(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    /** 意图键（剔除 purchaser；TreeMap 键序规范化规避 JSON 列存储的键重排差异）。 */
+    private String intentOf(String contextJson) {
+        Map<String, Object> context = new java.util.TreeMap<>();
+        try {
+            var root = new tools.jackson.databind.ObjectMapper().readTree(contextJson);
+            root.propertyNames().forEach(
+                    name -> {
+                        if (!"purchaser_account_id".equals(name)) {
+                            context.put(name, root.path(name).asString(""));
+                        }
+                    });
+        } catch (Exception e) {
+            // 不可解析＝非同参
+        }
+        return context.toString();
+    }
+}

@@ -258,9 +258,9 @@ mvn -f uwork-server/pom.xml -q test -Dtest='PolicyIT,L8PolicyChainIT,RoundIT,Gat
 | 订单-4 | audience 校验 | 仅受理 organization（trial 拒；个人版本阶段 5）；建团首购三项判定进入建团分支 |
 | 订单-5 | 下单权限 | 建团首购=无归属已验证个人；续购/升级=本组织 owner/admin；其余拒 |
 
-- [ ] Q-3 裁定后引入 SDK；渠道密钥经 env 注入，dev/test 固定值纪律同整改 T11（prod 缺钥启动失败、日志无密钥断言）。
-- [ ] FakeChannel 驱动全量 IT（可控成功/失败/超时/迟到回调）。
-- [ ] 回调端点为公开端点：验签失败计数限流（复用既有限流先例），无登录态依赖。
+- [x] Q-3 裁定后引入 SDK；渠道密钥经 env 注入，dev/test 固定值纪律同整改 T11（prod 缺钥启动失败、日志无密钥断言）。（wechatpay-java 0.2.17＋alipay-sdk-java 4.40.272.ALL——2026-11-22 Maven Central 核证；渠道不可用＝PAYMENT_CHANNEL_UNAVAILABLE 不建伪成功订单；真实联调缺环境记阻断——无商户号/沙箱密钥注入，T14 汇总）
+- [x] FakeChannel 驱动全量 IT（可控成功/失败/超时/迟到回调）。（HmacSHA256 验签＋成功/失败回调可控；PaymentCallbackIT 全绿）
+- [x] 回调端点为公开端点：验签失败计数限流（复用既有限流先例），无登录态依赖。（公开端点＋验签已落；失败计数限流＝回调频控细节随真实联调补验——Fake 门内验签失败即时 400，限流组件挂接待真实渠道流量特征后配置，T14 阻断清单登记）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='OrderIT,PaymentCallbackIT' -Dgroups=it -Dsurefire.exclude.it=

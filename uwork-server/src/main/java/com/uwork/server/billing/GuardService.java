@@ -7,6 +7,7 @@ import com.uwork.server.billing.dto.GuardVerdict;
 import com.uwork.server.shared.ClockHolder;
 import java.math.BigDecimal;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -100,11 +101,26 @@ public class GuardService {
      * 统一裁决体（F16/F17：准入、观测、checkpoint 三路共用；须在调用方事务内执行）：
      * 主体锁内检查主体状态、实时余额、当前成员周期额度；任一不满足返回停止裁决并标停
      * （主体不活动＝permission_revoked，不抛异常——checkpoint 需要拿到停止原因而非异常）。
+     * T03（US-ENT-05/06/17 即时失效）：组织主体轮增读当前成员关系状态——移除/退出
+     * （leaving/left）即停轮 permission_revoked，同 reply 后续工具/模型调用经同裁决拒绝；
+     * 仅已发出单次模型调用沿快照收尾结算（不走本裁决）。角色变更不停模型轮（member 仍有
+     * 消费资格，管理权即时失效由 OrgAccess 逐请求校验承载）。
      */
     public GuardVerdict verdictInTx(BatchRow batch) {
         var subject = subjects.lock(batch.ownerType(), batch.ownerId());
         if (!"active".equals(subject.status())) {
             return stopVerdict(batch, "permission_revoked", BigDecimal.ZERO, null);
+        }
+        if ("organization".equals(batch.ownerType())) {
+            List<String> statuses = jdbc.queryForList(
+                    "SELECT status FROM business_membership WHERE organization_id = ?"
+                            + " AND account_id = ?",
+                    String.class,
+                    batch.ownerId(),
+                    batch.accountId());
+            if (statuses.isEmpty() || !"active".equals(statuses.get(0))) {
+                return stopVerdict(batch, "permission_revoked", BigDecimal.ZERO, null);
+            }
         }
         BigDecimal lotSum = BigDecimal.ZERO;
         for (var lot : jdbc.query(

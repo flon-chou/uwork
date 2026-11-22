@@ -128,6 +128,11 @@ class DualProductLineIT extends ItBase {
             "POST /api/v1/admin/organizations/{orgId}/subscriptions/grant",
             "POST /api/v1/admin/organizations/{orgId}/suspend",
             "POST /api/v1/admin/organizations/{orgId}/restore",
+            // 成员域（§7.8/§7.12，2026-11-22 阶段 4 T03 落码）
+            "GET /api/v1/organizations/{id}/members",
+            "DELETE /api/v1/organizations/{id}/members/{account_id}",
+            "POST /api/v1/organizations/{id}/leave",
+            "PATCH /api/v1/organizations/{id}/members/{account_id}/role",
             // 审计（§2.6.1）
             "GET /api/v1/admin/audit-events",
             "POST /api/v1/audit/events",

@@ -163,8 +163,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='OrganizationIT,AdminOrgIT,RoundIT' -
 | 成员-4 | 角色变更：目标 owner／操作者=目标／last-admin 三分支；owner 在任降唯一 admin | 前三拒（对应码）；后者允许（§7.12 集合口径） |
 | 成员-5 | 并发变更/移除交错；降级后旧令牌请求管理端点 | 行锁串行仅一笔生效；降级即时按新权限拒绝＋审计前后值 |
 
-- [ ] 红验先行：member 直调管理端点与移除后旧令牌请求（现状无组织端点——随本任务首红）。
-- [ ] 失效联动复用既有网关逐调用复验（整改 T05 价格-2 同机制），不在组织域另建第二套校验。
+- [x] 红验先行：member 直调管理端点与移除后旧令牌请求（现状无组织端点——随本任务首红）。（MemberIT 9 例首红：8×404 端点缺失＋1 并发错；同 reply 守卫停轮红验=移除后 checkpoint 原返回 should_stop=false）
+- [x] 失效联动复用既有网关逐调用复验（整改 T05 价格-2 同机制），不在组织域另建第二套校验。（GuardService.verdictInTx 组织主体轮增读成员关系状态→permission_revoked 停轮，admit/observe/checkpoint 三路共用；resolveSubject 成员缺失语义化 ORG_ACCESS_DENIED〔原先 500〕）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='MemberIT,GatewayProxyIT,GuardIT' -Dgroups=it -Dsurefire.exclude.it=

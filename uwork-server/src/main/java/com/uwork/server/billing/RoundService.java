@@ -91,12 +91,21 @@ public class RoundService {
                     HttpStatus.FORBIDDEN,
                     "组织当前状态 " + organizationStatus + "，组织空间新预检拒绝（§7.11 方案 A）");
         }
-        Map<String, Object> membership = jdbc.queryForMap(
+        // T03：成员关系读取语义化——移除/退出（leaving/left）或非成员的旧令牌新预检
+        // 即拒 ORG_ACCESS_DENIED（原先空结果为 500，非语义拒绝）
+        List<Map<String, Object>> memberships = jdbc.queryForList(
                 "SELECT membership_version FROM business_membership WHERE organization_id = ?"
                         + " AND account_id = ? AND status = 'active'",
                 organizationId,
                 principal.accountId());
-        int membershipVersion = ((Number) membership.get("membership_version")).intValue();
+        if (memberships.isEmpty()) {
+            throw new ApiException(
+                    ApiError.ORG_ACCESS_DENIED,
+                    HttpStatus.FORBIDDEN,
+                    "非本组织有效成员（成员已移除/退出或从未加入），组织空间预检拒绝");
+        }
+        int membershipVersion =
+                ((Number) memberships.get(0).get("membership_version")).intValue();
         rules.requireModelAllowed(organizationId, modelId);
         String period = PERIOD_FORMAT.format(clock.now().atZone(ZoneOffset.UTC));
         return new Subject("organization", organizationId, organizationId, membershipVersion, period);

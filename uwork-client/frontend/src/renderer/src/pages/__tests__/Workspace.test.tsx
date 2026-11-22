@@ -13,6 +13,7 @@ const ok = (body: AuthCallResult["body"]): Promise<AuthCallResult> =>
 function stubWorkspace(
   spaces: Array<Record<string, unknown>>,
   memories?: Array<Record<string, unknown>>,
+  org?: { role: string; organization_id: string } | null,
 ) {
   vi.stubGlobal("uwork", {
     workspace: {
@@ -28,6 +29,13 @@ function stubWorkspace(
       memories: () => ok({ memories: memories ?? [] }),
       deleteMemory: () => ok({}),
       dream: () => ok({ ran: true, reason: "已触发整理（auto_dream）" }),
+      migrate: () => ok({}),
+    },
+    org: {
+      me: () =>
+        org
+          ? ok(org)
+          : Promise.resolve({ status: 200, body: {} }),
     },
   });
 }
@@ -113,5 +121,28 @@ describe("Workspace 空间两组（T-a02）", () => {
     // US-CLI-21：界面不暴露记忆库物理路径（.reme/绝对路径零出现）
     expect(container.innerHTML).not.toContain(".reme");
     expect(container.innerHTML).not.toMatch(/\/(Users|home|memory)\//);
+  });
+
+  it("BV-2 迁移入口：组织 member 隐藏、无组织/管理员可见", async () => {
+    const spaces = [
+      { id: "sp-a", name: "组织空间 A", kind: "normal", status: "active" },
+      { id: "sp-b", name: "组织空间 B", kind: "normal", status: "active" },
+    ];
+    // member：入口隐藏（内核闸门 SPACE_MIGRATE_FORBIDDEN 双层之界面层）
+    const { unmount } = (() => {
+      stubWorkspace(spaces, undefined, { role: "member", organization_id: "org-1" });
+      const r = renderWorkspace();
+      return r;
+    })();
+    await screen.findByText("组织空间 A");
+    expect(screen.queryByRole("button", { name: /迁移会话到此空间/ })).toBeNull();
+    unmount();
+    // admin：入口可见
+    stubWorkspace(spaces, undefined, { role: "admin", organization_id: "org-1" });
+    renderWorkspace();
+    await screen.findByText("组织空间 A");
+    expect(
+      screen.getAllByRole("button", { name: /迁移会话到此空间/ }).length,
+    ).toBeGreaterThan(0);
   });
 });

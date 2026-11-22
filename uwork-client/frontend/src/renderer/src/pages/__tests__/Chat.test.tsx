@@ -12,6 +12,17 @@ function stubChat() {
   const send = vi.fn().mockResolvedValue({ status: 200, body: {} });
   const interrupt = vi.fn().mockResolvedValue({ status: 200, body: { settled: true } });
   vi.stubGlobal("uwork", {
+    billing: {
+      ledger: () =>
+        Promise.resolve({
+          status: 200,
+          body: {
+            items: [
+              { entry_type: "consume", credits: "12.51", precision: "final" },
+            ],
+          },
+        }),
+    },
     chat: {
       open: () => Promise.resolve({ ok: true }),
       close: () => Promise.resolve({ ok: true }),
@@ -63,7 +74,7 @@ describe("Chat 会话工作台（T-a07）", () => {
     expect(await screen.findByText(/已打断/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /打断当前轮/ })).not.toBeInTheDocument();
     // 轮次消耗尾部占位可见（数据源随计费链接入）
-    expect(screen.getByText(/本轮消耗：—— 积分/)).toBeInTheDocument();
+    expect(screen.getByText(/本轮消耗：/)).toBeInTheDocument();
   });
 
   it("预置问题点击即发送一轮", async () => {

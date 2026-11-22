@@ -125,6 +125,9 @@ const api = {
     convertDefault: (spaceId: string) =>
       ipcRenderer.invoke("workspace:convertDefault", spaceId),
     archive: (spaceId: string) => ipcRenderer.invoke("workspace:archive", spaceId),
+    // 会话迁移（BV-2 组件半边：member 隐藏；§8.13 /v1/sessions/{id}/migrate）
+    migrate: (sessionId: string, targetSpaceId: string) =>
+      ipcRenderer.invoke("workspace:migrate", sessionId, targetSpaceId),
     // 阶段 5 T-a03：文件夹绑定域（追加段）
     folders: (spaceId: string) => ipcRenderer.invoke("workspace:folders", spaceId),
     bindFolder: (spaceId: string, realPath: string, confirmed: boolean) =>

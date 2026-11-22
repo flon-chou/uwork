@@ -5,7 +5,7 @@ import {
   PlusOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
-import { Button, Checkbox, Empty, Input, List, Space, Tag, Typography, message } from "antd";
+import { Button, Checkbox, Empty, Input, List, Modal, Space, Tag, Typography, message } from "antd";
 import { useState } from "react";
 import {
   detailOf,
@@ -413,6 +413,36 @@ export function Workspace() {
     },
   });
 
+  // BV-2 组件半边：组织 member 隐藏迁移入口（内核闸门 SPACE_MIGRATE_FORBIDDEN 双层）
+  const { data: orgMe } = useQuery({
+    queryKey: ["org-me-workspace"],
+    staleTime: 60_000,
+    queryFn: () => window.uwork.org.me(),
+  });
+  const orgMeBody = (orgMe?.body ?? {}) as {
+    role?: string;
+    organization_id?: string;
+  };
+  const isOrgMember =
+    orgMeBody.role === "member" && orgMeBody.organization_id != null;
+  const [migrateOpen, setMigrateOpen] = useState(false);
+  const [migrateSession, setMigrateSession] = useState("");
+  const [migrateTarget, setMigrateTarget] = useState<string | null>(null);
+  const migrateCall = useMutation({
+    mutationFn: (input: { sessionId: string; target: string }) =>
+      window.uwork.workspace.migrate(input.sessionId, input.target),
+    onSuccess: (outcome) => {
+      if (outcome.status === 200) {
+        message.success("会话已迁移");
+        setMigrateOpen(false);
+        setMigrateSession("");
+        setMigrateTarget(null);
+      } else {
+        message.error(detailOf(outcome));
+      }
+    },
+  });
+
   const customActions = (space: SpaceRowView) => (
     <Space size="small">
       {renamingId === space.id ? (
@@ -437,6 +467,19 @@ export function Workspace() {
           }}
         >
           重命名
+        </Button>
+      )}
+      {!isOrgMember && (
+        <Button
+          type="link"
+          size="small"
+          data-testid={`migrate-entry-${space.id}`}
+          onClick={() => {
+            setMigrateTarget(space.id);
+            setMigrateOpen(true);
+          }}
+        >
+          迁移会话到此空间
         </Button>
       )}
       <Button
@@ -468,6 +511,33 @@ export function Workspace() {
           actions={customActions}
           onSelect={(space) => setSelectedSpaceId(space.id)}
         />
+        <Modal
+          title="迁移会话到其他空间"
+          open={migrateOpen}
+          onOk={() =>
+            migrateCall.mutate({
+              sessionId: migrateSession,
+              target: migrateTarget ?? "",
+            })
+          }
+          onCancel={() => setMigrateOpen(false)}
+          okText="迁移"
+        >
+          <Space direction="vertical" style={{ width: "100%" }}>
+            <Input
+              placeholder="会话 ID"
+              value={migrateSession}
+              onChange={(event) => setMigrateSession(event.target.value)}
+              aria-label="迁移会话 ID"
+            />
+            <Typography.Text type="secondary">
+              目标空间：{custom.find((sp) => sp.id === migrateTarget)?.name ?? migrateTarget ?? "—"}
+            </Typography.Text>
+            <Typography.Text type="secondary">
+              空闲会话可迁移；记忆不随迁（§8.3）；组织空间间迁移需管理员。
+            </Typography.Text>
+          </Space>
+        </Modal>
         {selectedSpace !== null && <FolderPanel space={selectedSpace} />}
         {selectedSpace !== null && <MemoryPanel space={selectedSpace} />}
         {custom.length === 0 && !creating && (

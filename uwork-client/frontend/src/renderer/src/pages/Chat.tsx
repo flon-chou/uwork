@@ -49,6 +49,8 @@ function messageToBubble(message: ChatMessage): {
 export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId: string | null }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streaming, setStreaming] = useState(false);
+  // T-d04 接线（泳道合并）：轮末查最近结算批次展示实际消耗（estimated→final 由云端标注）
+  const [roundCost, setRoundCost] = useState<string | null>(null);
   const seqRef = useRef(0);
   const nextKey = () => `m-${(seqRef.current += 1)}`;
 
@@ -76,6 +78,25 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
         }
         if (kind === "reply_finished" || kind === "reply_end") {
           setStreaming(false);
+          void window.uwork.billing.ledger(0, 1).then((result) => {
+            const body = (result.body ?? {}) as {
+              items?: Array<{
+                credits?: string | number;
+                precision?: string;
+                entry_type?: string;
+              }>;
+            };
+            const latest = body.items?.find(
+              (item) => item.entry_type === "consume",
+            );
+            if (latest != null) {
+              setRoundCost(
+                `${latest.credits ?? "—"} 积分（${
+                  latest.precision === "estimated" ? "在途估算" : "实测"
+                }）`,
+              );
+            }
+          });
           return;
         }
         const payload = (event.payload ?? {}) as Record<string, unknown>;
@@ -193,13 +214,14 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
           ) : (
             <Bubble.List items={bubbleItems} />
           )}
-          {/* 轮次消耗尾部占位：消耗视图数据源随计费链（T-d0x）接入 */}
+          {/* T-d04 轮次消耗尾部：同一 reply_id 结算批次（最近消费行，精度标注） */}
           {messages.length > 0 && (
             <Typography.Text
               type="secondary"
               style={{ display: "block", textAlign: "right", marginTop: 8 }}
+              data-testid="round-cost-tail"
             >
-              本轮消耗：—— 积分（占位，待计费链接入）
+              本轮消耗：{roundCost ?? "——（结算中）"}
             </Typography.Text>
           )}
         </div>

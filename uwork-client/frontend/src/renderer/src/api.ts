@@ -123,6 +123,7 @@ interface UworkBridge {
     rename: (spaceId: string, name: string) => Promise<AuthCallResult>;
     convertDefault: (spaceId: string) => Promise<AuthCallResult>;
     archive: (spaceId: string) => Promise<AuthCallResult>;
+    migrate: (sessionId: string, targetSpaceId: string) => Promise<AuthCallResult>;
     // 阶段 5 T-a03：文件夹绑定域（追加段）
     folders: (spaceId: string) => Promise<AuthCallResult>;
     bindFolder: (spaceId: string, realPath: string, confirmed: boolean) => Promise<AuthCallResult>;

@@ -12,6 +12,8 @@ import type { AppearanceMode } from "../theme";
 import { useEffect, useMemo, useState } from "react";
 import type {ColumnsType} from "antd/es/table";
 import type {ModelRow, OverrideEntry, PreferencesResult} from "../api";
+// T-d05 接线（泳道合并）：偏好页倍率列（三处同源之二；§5.7 展示位置②）
+import { ModelRatioColumn } from "../components/ModelRatioColumn";
 
 const MODE_OPTIONS: Array<{ label: string; value: AppearanceMode }> = [
   { label: "浅色", value: "light" },
@@ -332,6 +334,11 @@ function ModelPreferencesPage() {
           )}
         </Space>
       ),
+    },
+    {
+      title: "倍率",
+      key: "ratio",
+      render: (_: unknown, row: ModelRow) => <ModelRatioColumn modelId={row.model_id} />,
     },
     {
       title: "思考开关",

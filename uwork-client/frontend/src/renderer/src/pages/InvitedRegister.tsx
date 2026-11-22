@@ -9,7 +9,6 @@ import {useNavigate} from "react-router";
 
 
 export default function InvitedRegister({token}: {token: string}) {
-  const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [emailMismatch, setEmailMismatch] = useState(false);
   const navigate = useNavigate();
@@ -33,10 +32,12 @@ export default function InvitedRegister({token}: {token: string}) {
     })();
   }, [token, navigate]);
 
-  const submit = async () => {
+  // 整改 T12（F-16）：密码改 antd 表单接管（onFinish 值直传）——原受控 value/onChange
+  // 与 Form.Item name 并存时 antd 注入 onChange 覆盖 setPassword，submit 读 state 恒空密码。
+  const submit = async (values: {password: string}) => {
     setSubmitting(true);
     try {
-      const result = await window.uwork.invite.registerInvited({token, password});
+      const result = await window.uwork.invite.registerInvited({token, password: values.password});
       if (result.status === 200) {
         message.success("建号完成，已加入组织");
         navigate("/login", {state: {invitedJustRegistered: true}});
@@ -60,7 +61,12 @@ export default function InvitedRegister({token}: {token: string}) {
           <Button onClick={() => navigate("/login")}>切换账号</Button>
         </>
       ) : (
-        <Form layout="vertical" onFinish={submit}>
+        <Form
+          layout="vertical"
+          onFinish={(values: {password: string}) => {
+            void submit(values);
+          }}
+        >
           <Form.Item label="被邀邮箱（以邀请为准，注册后即为该邮箱）">
             <Input disabled value="——— 由邀请令牌锁定 ———" />
           </Form.Item>
@@ -72,11 +78,7 @@ export default function InvitedRegister({token}: {token: string}) {
               {min: 10, message: "至少 10 个字符"},
             ]}
           >
-            <Input.Password
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              placeholder="≥10 字符，非纯数字/纯字母"
-            />
+            <Input.Password placeholder="≥10 字符，非纯数字/纯字母" />
           </Form.Item>
           <Button type="primary" htmlType="submit" loading={submitting} block>
             完成建号并加入

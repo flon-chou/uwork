@@ -129,11 +129,11 @@ class RenewalRetryIT extends ItBase {
         Instant day4 = base.plusSeconds(4 * 86400L);
         assertThat(renewalJob.scanRenewals(day4)).isZero();
         assertThat(renewalOrderCount()).isEqualTo(3);
-        // 催缴通知随尝试（每周期 ≤3 封，owner 一人一封/次）
+        // 催缴通知随尝试（每周期 ≤3 封，owner 一人一封/次；文案为控制台引导，见整改 T05③）
         long notices = mailBox.bodies().stream()
-                .filter(b -> b != null && b.contains("自动续费") && b.contains(ORG_ID))
+                .filter(b -> b != null && b.contains("续费") && b.contains(ORG_ID))
                 .count();
-        assertThat(notices).isEqualTo(3); // 每尝试恰一封（建单通知；失败不重复发信）
+        assertThat(notices).isEqualTo(3); // 每尝试恰一封（建单通知；回调失败不重复发信）
     }
 
     // ===== 催缴-3：past_due 次日重试→成功——新订单记最新 revision、恢复 active、批次一次 =====
@@ -164,6 +164,70 @@ class RenewalRetryIT extends ItBase {
                                 + " 'subscription.fulfilled' AND metadata LIKE '%renewal%'",
                         Integer.class))
                 .isEqualTo(1);
+    }
+
+    // ===== 整改 T05（F-06；P-R6）：超时关单＋渠道失败重试＋文案引导控制台 =====
+
+    /** F-06 红验①：连续 3 日未回调 → 在途单逐日超时关闭并新建当日单（现状第二日起被在途单挡住）。 */
+    @Test
+    void 连续三日未支付在途单超时关闭并逐日新建() {
+        Instant base = periodEnd.minusSeconds(4 * 86400); // 逐日推进（均在 3 天窗口内）
+        for (int day = 1; day <= 3; day++) {
+            Instant now = base.plusSeconds(day * 86400L);
+            assertThat(renewalJob.scanRenewals(now)).isEqualTo(1);
+            assertThat(renewalOrderCount()).isEqualTo(day);
+        }
+        // 前两笔已超时关闭、仅第三笔在途；上限后不再新建
+        assertThat(renewalOrderCount("created")).isEqualTo(1);
+        assertThat(renewalOrderCount("closed")).isEqualTo(2);
+        assertThat(renewalJob.scanRenewals(base.plusSeconds(4 * 86400L))).isZero();
+        assertThat(renewalOrderCount()).isEqualTo(3);
+    }
+
+    /** 整改 T05②（行为锁）：渠道明确失败 → 建单落库后 closed（无渠道孤儿在途单）、下日可重试。 */
+    @Test
+    void 渠道明确失败订单closed无孤儿单下日可重试() throws Exception {
+        String previous = System.getProperty("uwork.payment.channel");
+        System.setProperty("uwork.payment.channel", "wechat"); // 无钥 → 渠道明确失败
+        int revisionBefore = revisionOf();
+        Instant day1 = periodEnd.minusSeconds(3 * 86400).plusSeconds(3600);
+        try {
+            assertThat(renewalJob.scanRenewals(day1)).isZero(); // 渠道失败不冒充创建成功
+            assertThat(renewalOrderCount("created")).isZero(); // 无孤儿在途单
+            assertThat(renewalOrderCount("closed")).isEqualTo(1);
+            assertThat(revisionOf()).isEqualTo(revisionBefore + 1); // past_due＋revision+1
+        } finally {
+            if (previous == null) {
+                System.clearProperty("uwork.payment.channel");
+            } else {
+                System.setProperty("uwork.payment.channel", previous);
+            }
+        }
+        // 下日（渠道恢复）可重试：新建当日单 created
+        Instant day2 = day1.plusSeconds(86400);
+        assertThat(renewalJob.scanRenewals(day2)).isEqualTo(1);
+        assertThat(renewalOrderCount("created")).isEqualTo(1);
+        assertThat(renewalOrderCount()).isEqualTo(2);
+        // 失败通知同样引导控制台完成支付（P-R6）
+        assertThat(mailBox.bodies().stream()
+                        .filter(b -> b != null && b.contains("请到控制台完成支付"))
+                        .count())
+                .isGreaterThanOrEqualTo(1);
+    }
+
+    /** F-06 红验③：催缴通知引导「请到控制台完成支付」，不宣称已自动扣款（P-R6；文案断言）。 */
+    @Test
+    void 催缴通知引导控制台完成支付不宣称已扣款() {
+        Instant now = periodEnd.minusSeconds(2 * 86400);
+        assertThat(renewalJob.scanRenewals(now)).isEqualTo(1);
+        assertThat(mailBox.bodies().stream()
+                        .filter(b -> b != null && b.contains("请到控制台完成支付"))
+                        .count())
+                .isEqualTo(1); // 建单通知恰一封且含控制台引导
+        assertThat(mailBox.bodies().stream()
+                        .filter(b -> b != null && b.contains("已发起自动续费扣款"))
+                        .count())
+                .isZero(); // 不宣称已扣款
     }
 
     // ===== 催缴-4：到期未续——canceled＋auto_renew=0＋revision+1；批次独立有效 =====
@@ -283,6 +347,25 @@ class RenewalRetryIT extends ItBase {
                 Integer.class,
                 subscriptionId);
         return count == null ? 0 : count;
+    }
+
+    /** 续费订单计数（按状态过滤；整改 T05 超时关闭/渠道失败断言用）。 */
+    private int renewalOrderCount(String status) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_order WHERE subscription_id = ? AND order_type ="
+                        + " 'renewal' AND status = ?",
+                Integer.class,
+                subscriptionId,
+                status);
+        return count == null ? 0 : count;
+    }
+
+    private int revisionOf() {
+        Integer revision = jdbc.queryForObject(
+                "SELECT revision FROM business_subscription WHERE id = ?",
+                Integer.class,
+                subscriptionId);
+        return revision == null ? 0 : revision;
     }
 
     private Map<String, Object> onlyRenewalOrder() {

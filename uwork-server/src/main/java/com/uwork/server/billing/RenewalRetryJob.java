@@ -87,120 +87,172 @@ public class RenewalRetryJob {
         return created;
     }
 
-    /** 单订阅尝试创建（SKIP LOCKED 领取；返回订单 ID 或 null＝未创建）。 */
+    /**
+     * 单订阅尝试创建（SKIP LOCKED 领取；返回订单 ID 或 null＝未创建）。
+     * 整改 T05（F-06；§5.12 登记口径）：事务仅落库（created）即提交，渠道 createPayment
+     * 调用移出事务与订阅行锁——渠道悬挂/慢调用不再长时间持锁；渠道明确失败 → 订单 closed
+     * （终态释放键）＋past_due＋通知，下日可重试。
+     */
     private String tryCreateAttempt(String subscriptionId, Instant now) {
         String ownerId = ownerIdOf(subscriptionId);
         if (ownerId != null) {
             subjects.ensure("organization", ownerId); // 首触初始化在锁外（T07 F19 先例）
         }
-        return tx.execute(status -> {
-            List<Map<String, Object>> locked = jdbc.queryForList(
-                    "SELECT id, owner_id, plan_version_id, status, auto_renew, period_end,"
-                            + " revision FROM business_subscription WHERE id = ?"
-                            + " FOR UPDATE SKIP LOCKED",
-                    subscriptionId);
-            if (locked.isEmpty()) {
-                return null; // 被其他实例领取
-            }
-            Map<String, Object> subscription = locked.get(0);
-            // 锁内复验：不能用扫描快照绕过退订/终态（§5.12）
-            Object autoRenew = subscription.get("auto_renew");
-            boolean renewOn = Boolean.TRUE.equals(autoRenew)
-                    || (autoRenew instanceof Number n && n.intValue() == 1);
-            if (!renewOn
-                    || !("active".equals(subscription.get("status"))
-                            || "past_due".equals(subscription.get("status")))) {
-                return null;
-            }
-            Timestamp periodEnd = (Timestamp) subscription.get("period_end");
-            if (periodEnd.toInstant().isBefore(now)
-                    || periodEnd.toInstant().isAfter(now.plus(Duration.ofDays(3)))) {
-                return null;
-            }
-            // 每周期至多 3 次：按全部已创建尝试计数（含进行中/成功/失败）
-            Integer attempts = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM business_order WHERE subscription_id = ?"
-                            + " AND renewal_period_end = ? AND order_type = 'renewal'",
-                    Integer.class,
-                    subscriptionId,
-                    periodEnd);
-            if (attempts != null && attempts >= MAX_ATTEMPTS_PER_CYCLE) {
-                return null;
-            }
-            // 在途订单未确认前不建下一尝试（防延迟成功与重试双扣）
-            Integer inFlight = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM business_order WHERE subscription_id = ?"
+        PreparedAttempt attempt = tx.execute(status -> prepareAttempt(subscriptionId, now));
+        if (attempt == null) {
+            return null;
+        }
+        try {
+            channel().createPayment(new PaymentChannel.OrderPayment(
+                    attempt.orderId(),
+                    attempt.outTradeNo(),
+                    attempt.amount(),
+                    attempt.currency(),
+                    "UWork 组织套餐自动续费"));
+        } catch (Exception e) {
+            // 渠道明确失败（事务外捕获）：订单 closed＋订阅 past_due＋催缴通知（不冒充成功）
+            jdbc.update(
+                    "UPDATE business_order SET status = 'closed', business_key ="
+                            + " CONCAT(business_key, '#', id) WHERE id = ? AND status = 'created'",
+                    attempt.orderId());
+            markPastDue(subscriptionId);
+            sendRenewalNotice(ownerIdOf(subscriptionId), attempt.attemptNo(),
+                    "自动续费支付渠道暂不可用，本次尝试已关闭，请到控制台完成支付");
+            return null;
+        }
+        // 催缴通知（P-R6；§5.12 整改登记口径）：引导「到控制台完成支付」，不宣称已自动扣款
+        sendRenewalNotice(ownerIdOf(subscriptionId), attempt.attemptNo(),
+                "组织订阅即将到期，续费订单已生成，请到控制台完成支付（第 "
+                        + attempt.attemptNo() + "/" + MAX_ATTEMPTS_PER_CYCLE + " 次）");
+        return attempt.orderId();
+    }
+
+    /** 建单事务产物（渠道外呼所需快照）。 */
+    private record PreparedAttempt(
+            String orderId, String outTradeNo, BigDecimal amount, String currency,
+            Timestamp periodEnd, int attemptNo) {}
+
+    /** 建单事务体（锁内复验＋计数＋超时关单＋每日去重＋INSERT，随事务提交）。 */
+    private PreparedAttempt prepareAttempt(String subscriptionId, Instant now) {
+        List<Map<String, Object>> locked = jdbc.queryForList(
+                "SELECT id, owner_id, plan_version_id, status, auto_renew, period_end,"
+                        + " revision FROM business_subscription WHERE id = ?"
+                        + " FOR UPDATE SKIP LOCKED",
+                subscriptionId);
+        if (locked.isEmpty()) {
+            return null; // 被其他实例领取
+        }
+        Map<String, Object> subscription = locked.get(0);
+        // 锁内复验：不能用扫描快照绕过退订/终态（§5.12）
+        Object autoRenew = subscription.get("auto_renew");
+        boolean renewOn = Boolean.TRUE.equals(autoRenew)
+                || (autoRenew instanceof Number n && n.intValue() == 1);
+        if (!renewOn
+                || !("active".equals(subscription.get("status"))
+                        || "past_due".equals(subscription.get("status")))) {
+            return null;
+        }
+        Timestamp periodEnd = (Timestamp) subscription.get("period_end");
+        if (periodEnd.toInstant().isBefore(now)
+                || periodEnd.toInstant().isAfter(now.plus(Duration.ofDays(3)))) {
+            return null;
+        }
+        // 每周期至多 3 次：按全部已创建尝试计数（含进行中/成功/失败）
+        Integer attempts = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_order WHERE subscription_id = ?"
+                        + " AND renewal_period_end = ? AND order_type = 'renewal'",
+                Integer.class,
+                subscriptionId,
+                periodEnd);
+        if (attempts != null && attempts >= MAX_ATTEMPTS_PER_CYCLE) {
+            return null;
+        }
+        LocalDate attemptDate = now.atZone(ZoneOffset.UTC).toLocalDate();
+        // 在途订单未确认前不建下一尝试（防延迟成功与重试双扣）；但其当日窗口已过仍未支付
+        // → 超时关闭（终态释放键第四处，P-R1）后允许当日新建——「进行中」以未超时为界
+        //（整改 T05；§5.12 登记口径）
+        Integer inFlight = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_order WHERE subscription_id = ?"
+                        + " AND renewal_period_end = ? AND order_type = 'renewal'"
+                        + " AND status = 'created'",
+                Integer.class,
+                subscriptionId,
+                periodEnd);
+        if (inFlight != null && inFlight > 0) {
+            boolean anyClosed = false;
+            List<Map<String, Object>> staleOrders = jdbc.queryForList(
+                    "SELECT id, renewal_attempt_date FROM business_order WHERE subscription_id = ?"
                             + " AND renewal_period_end = ? AND order_type = 'renewal'"
                             + " AND status = 'created'",
-                    Integer.class,
                     subscriptionId,
                     periodEnd);
-            if (inFlight != null && inFlight > 0) {
-                return null;
+            for (Map<String, Object> stale : staleOrders) {
+                java.sql.Date attemptDay = (java.sql.Date) stale.get("renewal_attempt_date");
+                if (attemptDay != null && attemptDay.toLocalDate().isBefore(attemptDate)) {
+                    jdbc.update(
+                            "UPDATE business_order SET status = 'closed', business_key ="
+                                    + " CONCAT(business_key, '#', id) WHERE id = ?"
+                                    + " AND status = 'created'",
+                            stale.get("id"));
+                    anyClosed = true;
+                }
             }
-            LocalDate attemptDate = now.atZone(ZoneOffset.UTC).toLocalDate();
-            // 每日一笔：uq_order_renewal_day 兜底＋显式预检
-            Integer todayCount = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM business_order WHERE subscription_id = ?"
-                            + " AND renewal_period_end = ? AND renewal_attempt_date = ?",
-                    Integer.class,
-                    subscriptionId,
-                    periodEnd,
-                    java.sql.Date.valueOf(attemptDate));
-            if (todayCount != null && todayCount > 0) {
-                return null;
+            if (!anyClosed) {
+                return null; // 当日在途且未超时：不建第二笔
             }
-            // 先落库（expected_revision=锁内当前值）再调渠道 SDK
-            Map<String, Object> version = jdbc.queryForMap(
-                    "SELECT id, price, currency FROM business_plan_version WHERE id = ?",
-                    subscription.get("plan_version_id"));
-            String orderId = ShortId.next();
-            String outTradeNo = "UW" + TRADE_NO_TIME.format(now)
-                    + "%06d".formatted(RANDOM.nextInt(1_000_000));
-            jdbc.update(
-                    "INSERT INTO business_order (id, owner_type, owner_id, plan_version_id,"
-                            + " out_trade_no, amount, currency, status, order_type,"
-                            + " subscription_id, expected_subscription_revision, business_key,"
-                            + " purchase_context, renewal_period_end, renewal_attempt_date)"
-                            + " VALUES (?, 'organization', ?, ?, ?, ?, ?, 'created', 'renewal',"
-                            + " ?, ?, ?, ?, ?, ?)",
-                    orderId,
-                    subscription.get("owner_id"),
-                    subscription.get("plan_version_id"),
-                    outTradeNo,
-                    (BigDecimal) version.get("price"),
-                    version.get("currency") == null ? "CNY" : version.get("currency"),
-                    subscriptionId,
-                    ((Number) subscription.get("revision")).intValue(),
-                    "renewal:" + subscriptionId + ":" + periodEnd.toInstant().getEpochSecond()
-                            + ":" + attemptDate,
-                    "{\"purchaser_account_id\":\"renewal-job\",\"organization_id\":"
-                            + "\"" + subscription.get("owner_id") + "\",\"channel\":\"auto_renew\"}",
-                    periodEnd,
-                    java.sql.Date.valueOf(attemptDate));
-            try {
-                channel().createPayment(new PaymentChannel.OrderPayment(
-                        orderId,
-                        outTradeNo,
-                        (BigDecimal) version.get("price"),
-                        "CNY",
-                        "UWork 组织套餐自动续费"));
-            } catch (Exception e) {
-                // 渠道明确失败：订单 closed＋订阅 past_due＋revision+1＋催缴通知（不冒充成功）
-                jdbc.update(
-                        "UPDATE business_order SET status = 'closed' WHERE id = ? AND status ="
-                                + " 'created'",
-                        orderId);
-                markPastDue(subscriptionId);
-                sendRenewalNotice(ownerIdOf(subscriptionId), attemptCount(subscriptionId, periodEnd),
-                        "自动续费扣款失败（渠道不可用），请尽快手动续费");
-                return null;
-            }
-            sendRenewalNotice(ownerIdOf(subscriptionId), attemptCount(subscriptionId, periodEnd),
-                    "组织订阅即将到期，已发起自动续费扣款（第 "
-                            + (attempts == null ? 1 : attempts + 1) + "/3 次）");
-            return orderId;
-        });
+        }
+        // 每日一笔：uq_order_renewal_day 兜底＋显式预检
+        Integer todayCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_order WHERE subscription_id = ?"
+                        + " AND renewal_period_end = ? AND renewal_attempt_date = ?",
+                Integer.class,
+                subscriptionId,
+                periodEnd,
+                java.sql.Date.valueOf(attemptDate));
+        if (todayCount != null && todayCount > 0) {
+            return null;
+        }
+        // 先落库（expected_revision=锁内当前值）即随事务提交；渠道调用在事务外（整改 T05）
+        Map<String, Object> version = jdbc.queryForMap(
+                "SELECT id, price, currency FROM business_plan_version WHERE id = ?",
+                subscription.get("plan_version_id"));
+        String orderId = ShortId.next();
+        String outTradeNo = "UW" + TRADE_NO_TIME.format(now)
+                + "%06d".formatted(RANDOM.nextInt(1_000_000));
+        // purchase_context 走 Hutool 统一 JSON 写入（P-R5；无用户输入字段，防平行实现回潮）
+        Map<String, Object> context = new java.util.LinkedHashMap<>();
+        context.put("purchaser_account_id", "renewal-job");
+        context.put("organization_id", String.valueOf(subscription.get("owner_id")));
+        context.put("channel", "auto_renew");
+        jdbc.update(
+                "INSERT INTO business_order (id, owner_type, owner_id, plan_version_id,"
+                        + " out_trade_no, amount, currency, status, order_type,"
+                        + " subscription_id, expected_subscription_revision, business_key,"
+                        + " purchase_context, renewal_period_end, renewal_attempt_date)"
+                        + " VALUES (?, 'organization', ?, ?, ?, ?, ?, 'created', 'renewal',"
+                        + " ?, ?, ?, ?, ?, ?)",
+                orderId,
+                subscription.get("owner_id"),
+                subscription.get("plan_version_id"),
+                outTradeNo,
+                (BigDecimal) version.get("price"),
+                version.get("currency") == null ? "CNY" : version.get("currency"),
+                subscriptionId,
+                ((Number) subscription.get("revision")).intValue(),
+                "renewal:" + subscriptionId + ":" + periodEnd.toInstant().getEpochSecond()
+                        + ":" + attemptDate,
+                cn.hutool.json.JSONUtil.toJsonStr(
+                        new cn.hutool.json.JSONObject(
+                                context, cn.hutool.json.JSONConfig.create().setOrder(true))),
+                periodEnd,
+                java.sql.Date.valueOf(attemptDate));
+        return new PreparedAttempt(
+                orderId,
+                outTradeNo,
+                (BigDecimal) version.get("price"),
+                version.get("currency") == null ? "CNY" : String.valueOf(version.get("currency")),
+                periodEnd,
+                (attempts == null ? 0 : attempts) + 1);
     }
 
     /** 渠道回调失败（FAIL）后续处理：订单 closed 由回调半边完成；这里翻 past_due＋通知。 */

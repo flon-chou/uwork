@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Button, Card, Descriptions, Typography } from "antd";
+import { Alert, Button, Card, Descriptions, Popconfirm, Typography } from "antd";
 import { useNavigate } from "react-router";
 import { authStore, useAuthStore } from "../authStore";
 
@@ -34,6 +34,13 @@ export function Home() {
     }
   };
 
+  // T-d09：旧根检测（只读）→ 迁移引导位（MigrationWizard 由泳道 b 承载，此处留挂接点）
+  const { data: migrationHint } = useQuery({
+    queryKey: ["migration-hint"],
+    staleTime: Infinity,
+    queryFn: () => window.uwork.migration.hint(),
+  });
+
   return (
     <div
       style={{
@@ -52,6 +59,16 @@ export function Home() {
         <Typography.Paragraph type="secondary" style={{ marginTop: 16 }}>
           账号目录与本地数据库已就位。工作台能力随阶段推进接入。
         </Typography.Paragraph>
+        {migrationHint?.legacy_detected === true && (
+          <Alert
+            data-testid="migration-hint"
+            style={{ marginBottom: 16 }}
+            type="info"
+            showIcon
+            message="检测到旧版本数据"
+            description="发现旧版能力安装记录，可导入到当前版本（旧目录只读，不修改）。"
+          />
+        )}
         <div style={{ display: "flex", gap: 8 }}>
           {hasOrg && (
             <Button type="link" onClick={() => navigate("/organization")}>
@@ -66,9 +83,16 @@ export function Home() {
           <Button type="link" onClick={() => navigate("/settings")}>
             设置
           </Button>
-          <Button type="link" onClick={() => void logout()}>
-            退出登录
-          </Button>
+          {/* T-d09：危险操作二次确认——退出登录需确认 */}
+          <Popconfirm
+            title="确认退出登录"
+            description="退出后将清除本地凭据，需重新登录。"
+            okText="退出"
+            cancelText="取消"
+            onConfirm={() => void logout()}
+          >
+            <Button type="link">退出登录</Button>
+          </Popconfirm>
         </div>
       </Card>
     </div>

@@ -61,6 +61,9 @@ const uworkStub: Window["uwork"] = {
     installConfirmed: () => Promise.resolve({ status: "no-pending" }),
     onEvent: () => () => {},
   },
+  migration: {
+    hint: () => Promise.resolve({ legacy_detected: false }),
+  },
 };
 
 describe("App 冒烟", () => {

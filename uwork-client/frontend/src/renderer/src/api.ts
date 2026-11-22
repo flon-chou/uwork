@@ -71,6 +71,10 @@ interface UworkBridge {
       listener: (event: { event: string; payload: Record<string, unknown> }) => void,
     ) => () => void;
   };
+  // 阶段 5 T-d09：旧根迁移引导位（只读检测）
+  migration: {
+    hint: () => Promise<{ legacy_detected: boolean }>;
+  };
 }
 
 declare global {

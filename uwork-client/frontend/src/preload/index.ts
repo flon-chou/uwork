@@ -79,6 +79,10 @@ const api = {
       return () => ipcRenderer.removeListener("updater:event", handler);
     },
   },
+  // 阶段 5 T-d09：旧根迁移引导位（只读检测；向导页由泳道 b 挂接）
+  migration: {
+    hint: () => ipcRenderer.invoke("migration:hint"),
+  },
 };
 
 export type UworkApi = typeof api;

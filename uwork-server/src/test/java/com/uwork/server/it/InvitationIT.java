@@ -38,6 +38,7 @@ class InvitationIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.organization.InvitationExpiryJob expiryJob;
 
     private String ownerToken;
     private String memberToken;
@@ -345,6 +346,41 @@ class InvitationIT extends ItBase {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ORG_SEAT_FULL"));
     }
+    // ===== 邀请-8：有效 pending 口径（过期未扫描的 pending 不入席位三数；整改 F-08）=====
+
+    @Test
+    void 有效pending口径_过期未扫pending不入席位三数() throws Exception {
+        // 一封有效 pending（72h 内）＋一封已过期但未被每日任务扫描的 pending
+        seedPendingInvitation("fresh@example.com");
+        seedPendingInvitation("stale2@example.com");
+        jdbc.update(
+                "UPDATE business_organization_invitation SET expires_at = NOW(6) - INTERVAL 1 HOUR"
+                        + " WHERE invited_email = 'stale2@example.com'");
+        // F-08 红验：席位三数第三项按有效 pending 计（expires_at>now）→ 1（现状 2——红）
+        mvc.perform(get("/api/v1/organizations/" + ORG_ID)
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.seats.pending_invitations").value(1));
+    }
+
+    // ===== 邀请-9：到期每日任务直调（整改 F-08 补实现；§7.4.4 口径；P-6 IT 直调先例）=====
+
+    @Test
+    void 到期任务直调_过期pending批量转expired_有效pending不受影响() throws Exception {
+        seedPendingInvitation("job-a@example.com");
+        seedPendingInvitation("job-b@example.com");
+        jdbc.update(
+                "UPDATE business_organization_invitation SET expires_at = NOW(6) - INTERVAL 1 HOUR"
+                        + " WHERE invited_email IN ('job-a@example.com', 'job-b@example.com')");
+        assertThat(expiryJob.expireDue(java.time.Instant.now())).isEqualTo(2);
+        assertThat(invitationRow("job-a@example.com").get("status")).isEqualTo("expired");
+        assertThat(invitationRow("job-b@example.com").get("status")).isEqualTo("expired");
+        // 有效 pending 不被误扫（expires_at>now）
+        seedPendingInvitation("job-fresh@example.com");
+        assertThat(expiryJob.expireDue(java.time.Instant.now())).isZero();
+        assertThat(invitationRow("job-fresh@example.com").get("status")).isEqualTo("pending");
+    }
+
 
     private Map<String, Object> invitationRow(String email) {
         List<Map<String, Object>> rows = jdbc.queryForList(

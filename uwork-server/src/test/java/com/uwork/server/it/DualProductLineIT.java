@@ -179,7 +179,7 @@ class DualProductLineIT extends ItBase {
     @Autowired org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping handlerMapping;
 
     private static final Set<String> SCHEDULED_JOB_WHITELIST =
-            Set.of("ReconcileJob", "RenewalRetryJob", "SubscriptionExpiryJob");
+            Set.of("ReconcileJob", "RenewalRetryJob", "SubscriptionExpiryJob", "InvitationExpiryJob");
 
     @Test
     void noAutomaticMigrationScheduledTasks() {

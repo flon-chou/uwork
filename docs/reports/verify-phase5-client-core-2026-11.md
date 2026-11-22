@@ -29,15 +29,18 @@
 |---|---|---|---|---|
 | T01 | 统筹 | 6607c99 | guardrails 三项绿＋CloudSchemaIT 1/1（exit 0） | 登记回写 13 处＋ApiError 2 码；D-1/D-3 闭环 |
 | Q-4 基建 | 统筹派发 | 58e95a3（wt/q4-vitest→main 并入） | client-check 扩段后全绿（typecheck＋vitest 1/1）＋guardrails 绿 | 依赖版本矩阵见 §2 |
+| T-a01 | a | a02e044（wt/lane-a→main 并入） | test_spaces＋sentinel 43/43、kernel 全量 81/81、lint 8 文件零错 | spaces.py 379 行入台账；偏离点：a01-2 用 BEGIN EXCLUSIVE 真锁注入、a01-4 SQL 种行模拟切主（T-a03 补 API）；bind 挂接仅 POST /v1/sessions/{id}/bind |
+| T-c01 | 云 | 6eb4062（wt/lane-cloud→main 并入） | PreferenceIT 3/3（wt 与 main 双处亲验 exit 0，库 uwork_it_cloud） | 延伸补登 PREFERENCE_INVALID/CAPABILITY_POLICY_DENIED＋空态 pref_version=0 语义（§3.11.1/§9.10）；策略判定=active 组织成员＋白名单非空（OQ-09 治理类例外口径） |
 
 ## 4. 内核预算台账（估算→实测；随任务收口回填）
 
 | 泳道 | 模块 | 估算 | 实测 |
 |---|---|---|---|
-| a | spaces/space_policy/memory_registry/dream/interrupt | ≈640 | — |
+| a | spaces | ≈300 | 379（T-a01） |
+| a | space_policy/memory_registry/dream/interrupt | ≈340 | — |
 | b | installer_core＋guard/links/recover/connector_directory/capability_assembly/custom_capability/expert_sync/migration_import | ≈1,460 | — |
 | c | model_preference/model_guard/capability_registry/knowledge_base/kb_service/rag_hooks | ≈700 | — |
-| — | **合计（产品层基线 509＋新增）** | **≈3,309/3,500** | 509 |
+| — | **合计（产品层基线 509＋新增）** | **≈3,309/3,500** | **888** |
 
 ## 5. 待裁与阻断清单（随发现登记）
 

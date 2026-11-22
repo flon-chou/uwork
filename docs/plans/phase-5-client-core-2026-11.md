@@ -195,8 +195,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest=CloudSchemaIT -Dgroups=it -Dsurefire.
 | a01-3 | 执行根失效（路径删除）后执行会话 | 提示重新绑定，不静默切主文件夹 |
 | a01-4 | S1 根 A 创建→切主到 B→新建 S2；清缓存/重启 | S1 恒用 A、S2 用 B（§8.3 固定用例） |
 
-- [ ] 红验先行：无关联会话执行被拒（现状无空间产品面——随本任务首红）
-- [ ] 预算台账登记（spaces.py 实测行数，估 ≈300）
+- [x] 红验先行：无关联会话执行被拒（现状无空间产品面——随本任务首红）
+- [x] 预算台账登记（spaces.py 实测行数，估 ≈300）→ 实测 379（§7 台账）
 
 ```bash
 cd uwork-client/backend && uv run pytest tests/test_spaces.py -q
@@ -414,7 +414,7 @@ cd uwork-client/backend && uv run pytest tests/test_migration_import.py -q
 **Files**：创建 `uwork-server/.../pricing/PreferenceController.java`、`catalog/CapabilityPreferenceController.java`＋`tests/.../it/PreferenceIT.java`；内核侧 `system_preference_cache` 读写并入 `uwork_kernel/model_preference.py`（T-c02 建）。
 **Interfaces**（Q-1 登记后实施）：`GET/PUT /api/v1/me/model-preferences`（defaults/overrides/pref_version；后写胜出无 CAS）、`GET/PUT /api/v1/me/capability-preferences`（enabled_capability_ids）；本地缓存契约＝`payload_json` 双域独立版本＋`pending_write_json` 离线暂存＋重连重放仅清被确认 local_write_id（§3.11.1 全契约）。
 **用例**：多端后写胜出收敛；断网写暂存标注未同步；恢复重放中再编辑不丢新编辑；切账号隔离；策略外能力启用云端拒。
-- [ ] 红验先行：端点缺失首红
+- [x] 红验先行：端点缺失首红
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest=PreferenceIT -Dgroups=it -Dsurefire.exclude.it=
@@ -642,12 +642,31 @@ pnpm --dir uwork-client/frontend smoke:kernel && pnpm --dir uwork-client/fronten
 
 现状基线（2026-11-22 HEAD 亲验）：`uwork_kernel` 7 文件 551 行，其中 `runtime_paths.py` 42 行为生成物不计——**产品层基线 509 行，余量 2,991 行**。
 
-| 泳道 | 新增模块（P-1 落位） | 估算行数 | 累计 |
-|---|---|---|---|
-| a | spaces ≈300＋space_policy ≈180＋memory_registry ≈40＋dream ≈60＋interrupt ≈60 | ≈640 | 1,149 |
-| b | installer_core ≈360＋installer_guard ≈180＋installer_links ≈120＋installer_recover ≈140＋connector_directory ≈80＋capability_assembly ≈160＋custom_capability ≈120＋expert_sync ≈180＋migration_import ≈120 | ≈1,460 | 2,609 |
-| c | model_preference ≈120＋model_guard ≈120＋capability_registry ≈80＋knowledge_base ≈60＋kb_service ≈220＋rag_hooks ≈100 | ≈700 | 3,309 |
-| d | 零增量（消费展示走事件流与云端端点；打断收尾计入泳道 a） | 0 | **≈3,309/3,500** |
+| 泳道 | 模块（P-1 落位） | 估算 | 实测 | 承载任务 |
+|---|---|---|---|---|
+| a | spaces | ≈300 | **379** | T-a01（T-a02 续扩触 400 即按 P-1 拆） |
+| a | space_policy | ≈180 | — | T-a04 |
+| a | memory_registry | ≈40 | — | T-a05 |
+| a | dream | ≈60 | — | T-a06 |
+| a | interrupt | ≈60 | — | T-a07 |
+| b | installer_core | ≈360 | — | T-b01 |
+| b | installer_guard | ≈180 | — | T-b01 |
+| b | installer_links | ≈120 | — | T-b02 |
+| b | installer_recover | ≈140 | — | T-b05 |
+| b | connector_directory | ≈80 | — | T-b07 |
+| b | capability_assembly | ≈160 | — | T-b04 |
+| b | custom_capability | ≈120 | — | T-b06 |
+| b | expert_sync | ≈180 | — | T-b08 |
+| b | migration_import | ≈120 | — | T-b09 |
+| c | model_preference | ≈120 | — | T-c02 |
+| c | model_guard | ≈120 | — | T-c05 |
+| c | capability_registry | ≈80 | — | T-c03 |
+| c | knowledge_base | ≈60 | — | T-c07 |
+| c | kb_service | ≈220 | — | T-c07 |
+| c | rag_hooks | ≈100 | — | T-c08 |
+| d | 零增量（消费展示走事件流与云端端点；打断收尾计入泳道 a） | 0 | 0 | — |
+
+累计（估算口径 ≈3,309/3,500；实测随任务收口累加，基线 509）：当前实测 509＋379＝**888**。
 
 - 依据：§8.9 自研清单（spaces ≈300/偏好注入段/记忆注册表 ≈40/ASGI ≈30/KB 注册表 ≈60 为设计既有估算，其余为计划级估算）；架构 §9 明示旧总计不作承诺、实际成本经官方复用验证后核算——**每任务收口把实测行数回写本表**（「估算→实测」两列），T-z 总核算。
 - 余量评估：估算口径下余量 ≈190 行，属紧张区间。削减优先序（超限处置）：①`skill_paths` 装配粒度核证若官方公开 API 粒度满足则 capability_assembly 显著下降；②installer_guard 扫描规则若官方共享安装器（2.0.12 frontmatter 校验下沉）可复用则瘦身；③仍超限＝先削减重复自研再另行裁定不上调（总纲 §2 原文口径）。

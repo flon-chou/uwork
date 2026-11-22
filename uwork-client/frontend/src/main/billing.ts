@@ -70,4 +70,13 @@ export function registerBillingIpc(): void {
     if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
     return authedJsonDirect("/v1/me/subscription/cancel", { method: "POST", body: {} });
   });
+
+  // 消费明细（T-d04；GET /api/v1/me/ledger 流水分页——US-CLI-43⑨ 明细页数据源）
+  ipcMain.handle(
+    "billing:ledger",
+    async (_e, page = 0, size = 20): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      return authedJsonDirect(`/v1/me/ledger?page=${page}&size=${size}`);
+    },
+  );
 }

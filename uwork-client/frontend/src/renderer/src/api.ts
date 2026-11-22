@@ -67,6 +67,8 @@ interface UworkBridge {
     subscription: () => Promise<AuthCallResult>;
     setAutoRenew: (enabled: boolean) => Promise<AuthCallResult>;
     cancelSubscription: () => Promise<AuthCallResult>;
+    // T-d04：消费明细（GET /api/v1/me/ledger 流水分页）
+    ledger: (page?: number, size?: number) => Promise<AuthCallResult>;
   };
   // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一）
   settings: {

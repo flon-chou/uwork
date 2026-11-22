@@ -101,6 +101,13 @@ function stubPricing(pricing: PricingView = makePricing(), balanceBody?: AuthCal
   vi.stubGlobal("uwork", {
     billing: {
       pricing: () => ok(pricing as unknown as AuthCallResult["body"]),
+      plans: () => Promise.resolve({ status: 200, body: [] as unknown as AuthCallResult["body"] }),
+      createOrder: () => ok({}),
+      getOrder: () => ok({}),
+      subscription: () => Promise.resolve({ status: 404, body: { code: "SUBSCRIPTION_NOT_FOUND" } }),
+      setAutoRenew: () => ok({}),
+      cancelSubscription: () => ok({}),
+      ledger: () => ok({ page: 0, size: 20, total: 0, items: [] }),
       balance: () =>
         ok(balanceBody ?? { account_id: "a", balance: "1.0000", lots: [] }),
     },

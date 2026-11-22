@@ -69,6 +69,8 @@ const api = {
     subscription: () => ipcRenderer.invoke("billing:subscription"),
     setAutoRenew: (enabled: boolean) => ipcRenderer.invoke("billing:setAutoRenew", enabled),
     cancelSubscription: () => ipcRenderer.invoke("billing:cancelSubscription"),
+    // T-d04：消费明细分页
+    ledger: (page?: number, size?: number) => ipcRenderer.invoke("billing:ledger", page, size),
   },
   // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一读写）
   settings: {

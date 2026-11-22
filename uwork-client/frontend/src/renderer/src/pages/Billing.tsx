@@ -19,6 +19,8 @@ import { usePricing } from "../pricing";
 import { PlansSection } from "../components/PlansSection";
 // T-d02：我的套餐卡（版本/周期/auto_renew/到期＋升级差价明细）
 import { MySubscriptionCard } from "../components/MySubscriptionCard";
+// T-d04：消费明细页（ledger 流水）
+import { LedgerTable } from "../components/LedgerTable";
 
 /** 批次来源文案（§5.3 source 枚举；未知来源原样展示不编造）。 */
 const LOT_SOURCE_LABELS: Record<string, string> = {
@@ -180,6 +182,12 @@ export function Billing() {
       <Card title="套餐" style={{ marginTop: 16 }}>
         <PlansSection />
       </Card>
+      {/* T-d04：消费明细（登录态；ledger 流水分页） */}
+      {loggedIn && (
+        <Card title="消费明细" style={{ marginTop: 16 }}>
+          <LedgerTable />
+        </Card>
+      )}
     </div>
   );
 }

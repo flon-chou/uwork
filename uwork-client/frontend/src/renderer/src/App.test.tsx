@@ -57,6 +57,7 @@ const uworkStub: Window["uwork"] = {
       Promise.resolve({ status: 404, body: { code: "SUBSCRIPTION_NOT_FOUND" } } as AuthCallResult),
     setAutoRenew: () => ok({}),
     cancelSubscription: () => ok({}),
+    ledger: () => ok({ page: 0, size: 20, total: 0, items: [] }),
   },
   settings: {
     getAppearance: () => Promise.resolve({ mode: "system" }),

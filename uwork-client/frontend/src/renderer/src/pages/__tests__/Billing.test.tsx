@@ -21,6 +21,13 @@ function renderBilling(balance: BalanceView) {
       balance: () => ok(balance as unknown as AuthCallResult["body"]),
       // T-d05：Billing 页含价格表（usePricing 同源）；空定价即可
       pricing: () => ok({ rate_version: 1, base_model_id: "base", generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }),
+      plans: () => Promise.resolve({ status: 200, body: [] as unknown as AuthCallResult["body"] }),
+      createOrder: () => ok({}),
+      getOrder: () => ok({}),
+      subscription: () => Promise.resolve({ status: 404, body: { code: "SUBSCRIPTION_NOT_FOUND" } } as AuthCallResult),
+      setAutoRenew: () => ok({}),
+      cancelSubscription: () => ok({}),
+      ledger: () => ok({ page: 0, size: 20, total: 0, items: [] }),
     },
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

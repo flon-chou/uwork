@@ -46,6 +46,9 @@ const uworkStub: Window["uwork"] = {
     createSpace: () => ok({}),
     leave: () => ok({}),
   },
+  billing: {
+    balance: () => ok({}),
+  },
 };
 
 describe("App 冒烟", () => {

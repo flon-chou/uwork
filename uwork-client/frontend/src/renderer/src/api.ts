@@ -50,12 +50,36 @@ interface UworkBridge {
     createSpace: (orgId: string, name: string) => Promise<AuthCallResult>;
     leave: (orgId: string) => Promise<AuthCallResult>;
   };
+  // 阶段 5 T-d03：个人计费面（GET /api/v1/me/balance 契约 §5.9；消费方自持类型，ADR-022）
+  billing: {
+    balance: () => Promise<AuthCallResult>;
+  };
 }
 
 declare global {
   interface Window {
     uwork: UworkBridge;
   }
+}
+
+/** 积分批次摘要行（有效批次；§5.5 lot 载体——来源/剩余/到期）。 */
+export interface CreditLotView {
+  lot_id: string;
+  source: string;
+  remaining_credits: string;
+  expires_at: string | null;
+}
+
+/** 余额卡数据源（US-CLI-43/44）：余额＋有效批次摘要只读。 */
+export interface BalanceView {
+  account_id: string;
+  balance_credits: string;
+  lots: CreditLotView[];
+}
+
+/** 展示层整数积分向上取整（§5.2.1：仅展示取整，不改账本精度）。 */
+export function ceilCredits(value: string | number): number {
+  return Math.ceil(Number(value));
 }
 
 export const authApi = (): UworkBridge["auth"] => window.uwork.auth;

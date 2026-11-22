@@ -3,6 +3,8 @@ import path from "node:path";
 import { registerAuthIpc } from "./auth";
 import { registerOrgIpc } from "./org";
 import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from "./invite";
+// 阶段 5 T-d03：个人计费面 IPC
+import { registerBillingIpc } from "./billing";
 import { KernelSupervisor } from "./kernel";
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
@@ -81,6 +83,8 @@ async function bootstrap(): Promise<void> {
   // 阶段 4 T13：组织域 IPC＋邀请链 IPC（唤起协议注册已前置到 whenReady 之前）
   registerOrgIpc();
   registerInviteIpc();
+  // 阶段 5 T-d03：个人计费面 IPC
+  registerBillingIpc();
   const win = new BrowserWindow({
     width: 1024,
     height: 700,

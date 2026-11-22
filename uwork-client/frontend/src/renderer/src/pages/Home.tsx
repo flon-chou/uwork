@@ -58,6 +58,10 @@ export function Home() {
               我的组织
             </Button>
           )}
+          {/* 阶段 5 T-d03：计费页入口（余额/批次与转化引导） */}
+          <Button type="link" onClick={() => navigate("/billing")}>
+            计费与套餐
+          </Button>
           <Button type="link" onClick={() => void logout()}>
             退出登录
           </Button>

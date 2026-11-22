@@ -55,6 +55,10 @@ const api = {
       ipcRenderer.invoke("org:createSpace", orgId, name),
     leave: (orgId: string) => ipcRenderer.invoke("org:leave", orgId),
   },
+  // 阶段 5 T-d03：个人计费面（白名单 IPC；只读余额与批次摘要，无凭据出入渲染层）
+  billing: {
+    balance: () => ipcRenderer.invoke("billing:balance"),
+  },
 };
 
 export type UworkApi = typeof api;

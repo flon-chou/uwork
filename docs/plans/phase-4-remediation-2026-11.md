@@ -1,7 +1,7 @@
 # 阶段 4 整改计划：审核发现系统化修复
 
 > **For agentic workers:** REQUIRED SUB-SKILL: 使用 `superpowers:subagent-driven-development` 或 `superpowers:executing-plans` 逐任务执行；步骤用复选框跟踪，仅在证据齐备后勾选。
-> 状态：**待批准（先审方案暂不执行）**（2026-11-22 编制；发现源自 2026-11-22 阶段 4 系统化审核，§1 发现清单即本计划判据真源；三项用户裁定已并入——business_key 按未决语义、仓库留档全部清理、本轮仅出方案）。
+> 状态：**已执行完毕**（2026-11-22 编制并获批准实施；收官证据见 [验证报告](../reports/verify-phase4-remediation-2026-11.md)；发现源自 2026-11-22 阶段 4 系统化审核，§1 发现清单即本计划判据真源；三项用户裁定已并入——business_key 按未决语义、仓库留档全部清理、本轮仅出方案）。
 
 **Goal:** 修复阶段 4 审核全部发现（高危 6＋中危 12＋低危 5，§1 编号 F-01～F-23），按根因组在机制层统一修复——一能力一机制、不加补丁不过度设计；每项修复配套红验用例，收口以全量门＋浏览器走查闭环。
 
@@ -77,13 +77,13 @@ R0 → R1 ∥ R2 → R5；R0 → R3 ∥ R4 → R5
 
 **修改文件**：docs/design/software-design.md（§5.3/§5.12/§7.4.4/§7.4.6/§7.8）、docs/design/console-ui.md（§6.1）、uwork-server/src/main/java/com/uwork/server/api/ApiError.java。
 
-- [ ] §5.12 回写四条：①business_key 未决语义（P-R1 全文：回读仅 created、终态释放键含 `#订单ID` 改写式、conflict 未处置保留键、DuplicateKeyException 回读）；②回调金额比对（验签后金额与订单应付不等→payment_conflict 原因「金额不符」，不入账）；③回调状态机（仅 created 可入账；paid/payment_conflict/closed 幂等 ack 不重跑履约；人工处置=终态 closed 不得复活）；④催缴在途单超时（当日窗口内未支付→closed 并计入尝试次数）＋催缴通知文案口径（引导控制台完成支付，不宣称已扣款——P-R6）。
-- [ ] §5.3 回写：GET subscription 空态语义——存在 canceled 行→返回最新行（含 status/period_end，前端渲染存续态与续费引导）；无任何订阅行→404 `ORG_SUBSCRIPTION_NOT_FOUND`；错误码随登记节登记。
-- [ ] §7.8 回写：/me/organization 返回体补 `quota{period,quota_credits,used_credits,remaining_credits}`（本人当期额度行，member 不可读管理面端点的数据源；字段为既有实现回写登记，F-13）。
-- [ ] §7.4.4 回写：邀请到期每日任务（InvitationExpiryJob：每日将 `status='pending' AND expires_at<now` 置 expired；读取时惰性兜底保留；DualProductLineIT 白名单扩为显式四任务清单——P-6 白名单先例，不放宽任意任务）。
-- [ ] §7.4.6 回写：迁入重发与组织侧重发同源（复用 InvitationService.resend 语义＝轮换 token、重置 72h、邮件含 `/invite/{token}`；≤3 审计计数口径保留在迁入侧）。
-- [ ] console-ui §6.1 状态注册表补：archived（已归档）/expired（已过期）/revoked（已撤销）/closed（已关闭）中文标签（StatusTag 单源消费）。
-- [ ] ApiError 增 `ORG_SUBSCRIPTION_NOT_FOUND`（404，注释指向 §5.3 登记节）；F-14 五处 code=null 调用点的补码属各实现任务。
+- [x] §5.12 回写四条：①business_key 未决语义（P-R1 全文：回读仅 created、终态释放键含 `#订单ID` 改写式、conflict 未处置保留键、DuplicateKeyException 回读）；②回调金额比对（验签后金额与订单应付不等→payment_conflict 原因「金额不符」，不入账）；③回调状态机（仅 created 可入账；paid/payment_conflict/closed 幂等 ack 不重跑履约；人工处置=终态 closed 不得复活）；④催缴在途单超时（当日窗口内未支付→closed 并计入尝试次数）＋催缴通知文案口径（引导控制台完成支付，不宣称已扣款——P-R6）。
+- [x] §5.3 回写：GET subscription 空态语义——存在 canceled 行→返回最新行（含 status/period_end，前端渲染存续态与续费引导）；无任何订阅行→404 `ORG_SUBSCRIPTION_NOT_FOUND`；错误码随登记节登记。
+- [x] §7.8 回写：/me/organization 返回体补 `quota{period,quota_credits,used_credits,remaining_credits}`（本人当期额度行，member 不可读管理面端点的数据源；字段为既有实现回写登记，F-13）。
+- [x] §7.4.4 回写：邀请到期每日任务（InvitationExpiryJob：每日将 `status='pending' AND expires_at<now` 置 expired；读取时惰性兜底保留；DualProductLineIT 白名单扩为显式四任务清单——P-6 白名单先例，不放宽任意任务）。
+- [x] §7.4.6 回写：迁入重发与组织侧重发同源（复用 InvitationService.resend 语义＝轮换 token、重置 72h、邮件含 `/invite/{token}`；≤3 审计计数口径保留在迁入侧）。
+- [x] console-ui §6.1 状态注册表补：archived（已归档）/expired（已过期）/revoked（已撤销）/closed（已关闭）中文标签（StatusTag 单源消费）。
+- [x] ApiError 增 `ORG_SUBSCRIPTION_NOT_FOUND`（404，注释指向 §5.3 登记节）；F-14 五处 code=null 调用点的补码属各实现任务。
 
 ```bash
 make guardrails
@@ -94,9 +94,9 @@ make guardrails
 **修改文件**：payment/FakePaymentChannel.java、config/ProdKeySeedGuard.java、billing/OrderService.java（channel()）、billing/RenewalRetryJob.java（channel()）、uwork-server/src/main/resources/application.yml（dev 显式 `uwork.payment.channel: fake`）、uwork-server/src/test/resources/application.yml（test 显式同上＋fake secret）。
 **测试文件**：uwork-server/src/test/java/com/uwork/server/it/PaymentChannelAssemblyIT.java（新增）。
 
-- [ ] FakePaymentChannel 改 `@ConditionalOnProperty(name="uwork.payment.channel", havingValue="fake")`；`@Value` 密钥去缺省（`${uwork.payment.fake.secret}`，缺配置启动失败）；OrderService:433 与 RenewalRetryJob:302 的 `"fake"` 缺省删除（`environment.getRequiredProperty`）。
-- [ ] ProdKeySeedGuard 扩：prod 下 `uwork.payment.channel` 缺失或不属于 {wechat,alipay} 拒启；对应渠道密钥（WECHAT_PAY_*/ALIPAY_* env 注入位）为空或等于仓库已知值拒启。
-- [ ] 红验（PaymentChannelAssemblyIT）：①prod profile＋channel=fake→上下文启动失败；②prod＋channel=wechat 无密钥→拒启；③test profile＋显式 fake→装配正常（既有 IT 全量回归依赖此态）。
+- [x] FakePaymentChannel 改 `@ConditionalOnProperty(name="uwork.payment.channel", havingValue="fake")`；`@Value` 密钥去缺省（`${uwork.payment.fake.secret}`，缺配置启动失败）；OrderService:433 与 RenewalRetryJob:302 的 `"fake"` 缺省删除（`environment.getRequiredProperty`）。
+- [x] ProdKeySeedGuard 扩：prod 下 `uwork.payment.channel` 缺失或不属于 {wechat,alipay} 拒启；对应渠道密钥（WECHAT_PAY_*/ALIPAY_* env 注入位）为空或等于仓库已知值拒启。
+- [x] 红验（PaymentChannelAssemblyIT）：①prod profile＋channel=fake→上下文启动失败；②prod＋channel=wechat 无密钥→拒启；③test profile＋显式 fake→装配正常（既有 IT 全量回归依赖此态）。
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='PaymentChannelAssemblyIT,OrderIT,PaymentCallbackIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -107,8 +107,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='PaymentChannelAssemblyIT,OrderIT,Pay
 **修改文件**：billing/OrderService.java（handlePaymentCallback）、billing/ReconcileAdminController.java（resolveConflict）。
 **测试文件**：it/PaymentCallbackIT.java、it/FulfillmentIT.java、it/MonthlyReportIT.java（扩例）。
 
-- [ ] 红验先行扩例：①已处置（closed）订单渠道重投 SUCCESS→ack 200 且订单/订阅/批次零变化（现状会复活履约——断言红）；②金额 0.01 对 999 订单的验签合法回调→payment_conflict（原因「金额不符」）不入账（现状全额履约——红）；③失败回执重放第二遍→revision 不再 +1（现状重复 bump——红）。
-- [ ] 实现：paid 路径入口先判 `locked.status`——非 `created` 直接 return（幂等 ack）；`created` 且 `amount!=null && amount.compareTo(orderAmount)!=0`→conflict 分支（原因「金额不符」，保留 paid_at）；失败回执分支仅在关单 UPDATE 影响行数=1 时才执行 past_due/revision+1。
+- [x] 红验先行扩例：①已处置（closed）订单渠道重投 SUCCESS→ack 200 且订单/订阅/批次零变化（现状会复活履约——断言红）；②金额 0.01 对 999 订单的验签合法回调→payment_conflict（原因「金额不符」）不入账（现状全额履约——红）；③失败回执重放第二遍→revision 不再 +1（现状重复 bump——红）。
+- [x] 实现：paid 路径入口先判 `locked.status`——非 `created` 直接 return（幂等 ack）；`created` 且 `amount!=null && amount.compareTo(orderAmount)!=0`→conflict 分支（原因「金额不符」，保留 paid_at）；失败回执分支仅在关单 UPDATE 影响行数=1 时才执行 past_due/revision+1。
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='PaymentCallbackIT,FulfillmentIT,MonthlyReportIT,RenewalRetryIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -119,8 +119,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='PaymentCallbackIT,FulfillmentIT,Mont
 **修改文件**：billing/OrderService.java（回读查询、三处终态 UPDATE、DuplicateKeyException 捕获、buildPurchaseContext）、billing/ReconcileAdminController.java（resolveConflict UPDATE）。
 **测试文件**：it/OrderIT.java、it/FulfillmentIT.java（扩例）。
 
-- [ ] 红验先行扩例：①同参续费第一月支付履约后，第二月再下单→生成新订单且可支付履约（现状回读旧单——红）；②订阅 canceled 后到期重购（first）→新订单不撞原始首购键（现状 ORDER_REQUEST_CONFLICT——红）；③并发双击同参下单→仅一笔 created，第二笔回读（既有 uq 兜底断言）；④含引号/控制字符的组织名/信用代码下单→400 校验错（现状 purchase_context 手拼 JSON 500——红，F-11 半边）。
-- [ ] 实现：回读查询加 `AND status='created'`；四处置 `business_key = CONCAT(business_key,'#',id)`（履约成功 UPDATE、失败关闭 UPDATE、resolveConflict 关闭 UPDATE、T05 超时关闭 UPDATE）；conflict 未处置不动键；插入捕获 DuplicateKeyException→回读未决单；buildPurchaseContext 改 `JSONUtil.toJsonStr`（LinkedHashMap 保序，P-R5）。
+- [x] 红验先行扩例：①同参续费第一月支付履约后，第二月再下单→生成新订单且可支付履约（现状回读旧单——红）；②订阅 canceled 后到期重购（first）→新订单不撞原始首购键（现状 ORDER_REQUEST_CONFLICT——红）；③并发双击同参下单→仅一笔 created，第二笔回读（既有 uq 兜底断言）；④含引号/控制字符的组织名/信用代码下单→400 校验错（现状 purchase_context 手拼 JSON 500——红，F-11 半边）。
+- [x] 实现：回读查询加 `AND status='created'`；四处置 `business_key = CONCAT(business_key,'#',id)`（履约成功 UPDATE、失败关闭 UPDATE、resolveConflict 关闭 UPDATE、T05 超时关闭 UPDATE）；conflict 未处置不动键；插入捕获 DuplicateKeyException→回读未决单；buildPurchaseContext 改 `JSONUtil.toJsonStr`（LinkedHashMap 保序，P-R5）。
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='OrderIT,FulfillmentIT,OrgProvisioningIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -131,8 +131,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='OrderIT,FulfillmentIT,OrgProvisionin
 **修改文件**：billing/RenewalRetryJob.java、mail/ 催缴模板。
 **测试文件**：it/RenewalRetryIT.java（扩例）。
 
-- [ ] 红验先行扩例：①连续 3 日失败→3 笔独立订单（现状第二日被在途单挡住仅 1 笔——红）；②SDK 抛异常→订单落库为 closed、无渠道孤儿单、下日可重试；③催缴邮件正文含「请到控制台完成支付」（现状宣称扣款——文案断言）。
-- [ ] 实现：扫描建单事务仅落库（created）即提交，渠道 `createPayment` 调用移出事务与订阅行锁；当日窗口已过且仍 created→置 closed（键消费随 T04 机制）再评是否新建当日单；邮件文案改控制台引导。
+- [x] 红验先行扩例：①连续 3 日失败→3 笔独立订单（现状第二日被在途单挡住仅 1 笔——红）；②SDK 抛异常→订单落库为 closed、无渠道孤儿单、下日可重试；③催缴邮件正文含「请到控制台完成支付」（现状宣称扣款——文案断言）。
+- [x] 实现：扫描建单事务仅落库（created）即提交，渠道 `createPayment` 调用移出事务与订阅行锁；当日窗口已过且仍 created→置 closed（键消费随 T04 机制）再评是否新建当日单；邮件文案改控制台引导。
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='RenewalRetryIT,DualProductLineIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -143,8 +143,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='RenewalRetryIT,DualProductLineIT' -D
 **修改文件**：organization/InvitationService.java（创建校验）、organization/OrgAccess.java（计数查询如需）。
 **测试文件**：it/InvitationIT.java（扩例）。
 
-- [ ] 红验先行扩例：5 席位、4 active＋1 pending→新建邀请成功（现状 ORG_SEAT_FULL——红）；5 active→拒 ORG_SEAT_FULL。
-- [ ] 实现：创建校验改 `active+1 > effectiveSeats` 拒；pending 计数仅保留给席位三数展示与缩减校验（§7.11 原文）。
+- [x] 红验先行扩例：5 席位、4 active＋1 pending→新建邀请成功（现状 ORG_SEAT_FULL——红）；5 active→拒 ORG_SEAT_FULL。
+- [x] 实现：创建校验改 `active+1 > effectiveSeats` 拒；pending 计数仅保留给席位三数展示与缩减校验（§7.11 原文）。
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='InvitationIT,OrganizationIT,MemberIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -155,9 +155,9 @@ mvn -f uwork-server/pom.xml -q test -Dtest='InvitationIT,OrganizationIT,MemberIT
 **修改文件**：organization/InvitationExpiryJob.java（新增）、organization/OrgAccess.java（pendingInvitationCount）、organization/InvitationService.java（席位相关 pending 计数点）、it/DualProductLineIT.java（白名单四任务）。
 **测试文件**：it/InvitationIT.java（扩例）。
 
-- [ ] DualProductLineIT SCHEDULED_JOB_WHITELIST 先扩为显式四任务（ReconcileJob/RenewalRetryJob/SubscriptionExpiryJob/InvitationExpiryJob）再装 @Scheduled（P-6 先例：白名单前置处置）。
-- [ ] 红验先行扩例：①固定时钟推进 pending 过 expires_at→runOnce 后置 expired、列表不再显示 pending（现状恒 pending——红）；②过期未扫描窗口内 pendingInvitationCount 不计过期行（口径＝`status='pending' AND expires_at>now`）。
-- [ ] 实现：InvitationExpiryJob 直调方法＋注入 Clock（P-6 IT 直调先例）；扫描任务量级＝单 UPDATE（`WHERE status='pending' AND expires_at<?`），不逐行锁。
+- [x] DualProductLineIT SCHEDULED_JOB_WHITELIST 先扩为显式四任务（ReconcileJob/RenewalRetryJob/SubscriptionExpiryJob/InvitationExpiryJob）再装 @Scheduled（P-6 先例：白名单前置处置）。
+- [x] 红验先行扩例：①固定时钟推进 pending 过 expires_at→runOnce 后置 expired、列表不再显示 pending（现状恒 pending——红）；②过期未扫描窗口内 pendingInvitationCount 不计过期行（口径＝`status='pending' AND expires_at>now`）。
+- [x] 实现：InvitationExpiryJob 直调方法＋注入 Clock（P-6 IT 直调先例）；扫描任务量级＝单 UPDATE（`WHERE status='pending' AND expires_at<?`），不逐行锁。
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='InvitationIT,DualProductLineIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -168,8 +168,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='InvitationIT,DualProductLineIT' -Dgr
 **修改文件**：admin/OrgMigrationService.java（resend）、organization/InvitationService.java（暴露 resend 语义入口）。
 **测试文件**：it/OrgMigrationFlowIT.java（扩例）。
 
-- [ ] 红验先行扩例：迁入重发后邀请行 token_hash 已轮换、expires_at 重置 72h、dev 信箱正文含 `/invite/{token}`（现状正文无链接且过期不重置——红）。
-- [ ] 实现：resend 委托 InvitationService（轮换/重置/发信同源）；≤3 审计计数判定保留迁入侧（§7.4.6 口径不混用）；删旧文案邮件。
+- [x] 红验先行扩例：迁入重发后邀请行 token_hash 已轮换、expires_at 重置 72h、dev 信箱正文含 `/invite/{token}`（现状正文无链接且过期不重置——红）。
+- [x] 实现：resend 委托 InvitationService（轮换/重置/发信同源）；≤3 审计计数判定保留迁入侧（§7.4.6 口径不混用）；删旧文案邮件。
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='OrgMigrationFlowIT,InvitationIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -180,8 +180,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='OrgMigrationFlowIT,InvitationIT' -Dg
 **修改文件**：organization/OrganizationService.java（subscriptionDetail）。
 **测试文件**：it/OrganizationIT.java 或 it/FulfillmentIT.java（存续态组织用例扩例）。
 
-- [ ] 红验先行扩例：①存续态组织（canceled 订阅）GET subscription→200 返回 canceled 卡（现状 500——红）；②从未订阅组织→404 `ORG_SUBSCRIPTION_NOT_FOUND`（ProblemDetail）。
-- [ ] 实现：queryForMap 改 queryForList＋`ORDER BY period_end DESC LIMIT 1`；空列表抛 `ORG_SUBSCRIPTION_NOT_FOUND`。
+- [x] 红验先行扩例：①存续态组织（canceled 订阅）GET subscription→200 返回 canceled 卡（现状 500——红）；②从未订阅组织→404 `ORG_SUBSCRIPTION_NOT_FOUND`（ProblemDetail）。
+- [x] 实现：queryForMap 改 queryForList＋`ORDER BY period_end DESC LIMIT 1`；空列表抛 `ORG_SUBSCRIPTION_NOT_FOUND`。
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='OrganizationIT,FulfillmentIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -192,8 +192,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='OrganizationIT,FulfillmentIT' -Dgrou
 **修改文件**：organization/PolicyService.java、organization/InvitationService.java、organization/OrganizationProvisioning.java、admin/OrgMigrationService.java（importCsvAsOperator 审计通道）、mail/DevLogMailSender.java。
 **测试文件**：it/PolicyIT.java、it/InvitationIT.java（扩例）。
 
-- [ ] 红验先行扩例：①含引号/控制字符的组织名与模型 id 提交→400 校验错（现状 500——红）；②CSV 三行中第二行发信失败→第一、三行成功且失败清单含第二行（现状整批中断——红）；③JSON 单邀发信失败→该邀请不留 pending（回滚插入）。
-- [ ] 实现：PolicyService 策略落库与 OrganizationProvisioning purchase_context 改 `JSONUtil.toJsonStr`（LinkedHashMap 保序）；OrganizationProvisioning 幂等键改 `IdempotencyKeys`（删手拼同键）；InvitationService：CSV 行级 try/catch 计 failed 不中断、单邀/CSV 发信失败回滚对应插入；accept 路径仅认 token 定址（invitation_id 通路删除，对齐 §7.8 登记）；importCsvAsOperator 审计改 AdminAuditWriter（actor_type=operator）；DevLogMailSender 正文 URL query 值打码（`token=…`→`token=***`，P-3「明文不落日志」闭环）；五处 code=null（InvitationService:69/196/524、OrgSpaceService:104/114 等）补既有 ApiError 或新登记码。
+- [x] 红验先行扩例：①含引号/控制字符的组织名与模型 id 提交→400 校验错（现状 500——红）；②CSV 三行中第二行发信失败→第一、三行成功且失败清单含第二行（现状整批中断——红）；③JSON 单邀发信失败→该邀请不留 pending（回滚插入）。
+- [x] 实现：PolicyService 策略落库与 OrganizationProvisioning purchase_context 改 `JSONUtil.toJsonStr`（LinkedHashMap 保序）；OrganizationProvisioning 幂等键改 `IdempotencyKeys`（删手拼同键）；InvitationService：CSV 行级 try/catch 计 failed 不中断、单邀/CSV 发信失败回滚对应插入；accept 路径仅认 token 定址（invitation_id 通路删除，对齐 §7.8 登记）；importCsvAsOperator 审计改 AdminAuditWriter（actor_type=operator）；DevLogMailSender 正文 URL query 值打码（`token=…`→`token=***`，P-3「明文不落日志」闭环）；五处 code=null（InvitationService:69/196/524、OrgSpaceService:104/114 等）补既有 ApiError 或新登记码。
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='PolicyIT,InvitationIT,InvitedRegisterIT,OrgSpaceIT,OrgMigrationFlowIT' -Dgroups=it -Dsurefire.exclude.it=
@@ -204,8 +204,8 @@ mvn -f uwork-server/pom.xml -q test -Dtest='PolicyIT,InvitationIT,InvitedRegiste
 **修改文件**：uwork-client/frontend/src/main/auth.ts（增 authedJsonDirect：serverOrigin() 直连＋Bearer 复用 ensureAccessToken，human-verification.ts:14 先例）、src/main/org.ts、src/main/invite.ts（accept/registerInvited 调用点）。
 **测试文件**：uwork-client/frontend 冒烟脚本扩展（smoke:identity 同载体增组织链段）。
 
-- [ ] 红验先行：冒烟真实 server 启动→登录→`org:me`/`org:spaces`/`org:leave` 全链 200（现状 404——红）。
-- [ ] 实现：authedJsonDirect 不经 supervisor；org.ts/invite.ts 全部切换；内核 proxy.py 零改动（P-10 不经内核）；错误体形状与现 IpcResult 一致。
+- [x] 红验先行：冒烟真实 server 启动→登录→`org:me`/`org:spaces`/`org:leave` 全链 200（现状 404——红）。
+- [x] 实现：authedJsonDirect 不经 supervisor；org.ts/invite.ts 全部切换；内核 proxy.py 零改动（P-10 不经内核）；错误体形状与现 IpcResult 一致。
 
 ```bash
 pnpm --dir uwork-client/frontend smoke:identity && make client-check
@@ -215,24 +215,24 @@ pnpm --dir uwork-client/frontend smoke:identity && make client-check
 
 **修改文件**：uwork-client/frontend/src/renderer/src/pages/InvitedRegister.tsx。
 
-- [ ] 修法：`Form onFinish={values => submit(values.password)}`，`Form.Item name="password"` 保留 rules，删受控 `password` state 与 Input.Password 的 value/onChange（antd 表单接管）；Mismatch 分支与提示不动。`make client-check` 绿＋冒烟设密路径回归（T11 冒烟段内含）。
+- [x] 修法：`Form onFinish={values => submit(values.password)}`，`Form.Item name="password"` 保留 rules，删受控 `password` state 与 Input.Password 的 value/onChange（antd 表单接管）；Mismatch 分支与提示不动。`make client-check` 绿＋冒烟设密路径回归（T11 冒烟段内含）。
 
 ### R3/T13 客户端入口/协议时机/置灰语义（F-17/F-18）
 
 **修改文件**：src/main/index.ts＋invite.ts（注册时机、单实例锁）、src/renderer/src/pages/Home.tsx（组织入口）、pages/Organization.tsx（置灰语义）。
 
-- [ ] invite.ts：`app.on('open-url')` 与 `second-instance` 注册移至 `app.whenReady()` 之前（macOS 协议冷启动 token 不丢）；`requestSingleInstanceLock()` 返回 false→`app.quit()` 并跳过启动后续。
-- [ ] Home.tsx：已登录且 org:me 返回归属时显示组织页入口（无归属不显示）。
-- [ ] Organization.tsx：授权模型视图改 `allowed.length>0` 才收窄（`[]`＝不收窄，对齐 RoundService:255）；删除未消费的 invitedJustRegistered 状态残留（F-20 客户端半项）。
-- [ ] `make client-check`＋`make guardrails`（GUARDRAIL-14 复验）。
+- [x] invite.ts：`app.on('open-url')` 与 `second-instance` 注册移至 `app.whenReady()` 之前（macOS 协议冷启动 token 不丢）；`requestSingleInstanceLock()` 返回 false→`app.quit()` 并跳过启动后续。
+- [x] Home.tsx：已登录且 org:me 返回归属时显示组织页入口（无归属不显示）。
+- [x] Organization.tsx：授权模型视图改 `allowed.length>0` 才收窄（`[]`＝不收窄，对齐 RoundService:255）；删除未消费的 invitedJustRegistered 状态残留（F-20 客户端半项）。
+- [x] `make client-check`＋`make guardrails`（GUARDRAIL-14 复验）。
 
 ### R4/T14 console 写操作错误统一（F-19 静默半边；P-R5）
 
 **修改文件**：uwork-console/src/api/http.ts 或新增 src/api/runOp.ts（一个助手：`runOp(fn)`＝try/catch→`message.error(problem.detail ?? 通用文案)`）、六页（Workspace/Members/Invitations 内嵌/Quota/Policy/Spaces/OrgPlan）onClick 接入。
 **测试文件**：src/domains/enterprise/__tests__/EnterprisePages.test.tsx（扩例）。
 
-- [ ] 红验先行扩例：席位满创建邀请→页面出现 `ORG_SEAT_FULL` detail 文案（现状静默——红）。
-- [ ] 实现：助手一个、六页统一接入；静态 `Modal.confirm`（QuotaPage:106）一并换受控 Modal 或 antd theme 感知形态（§6）。
+- [x] 红验先行扩例：席位满创建邀请→页面出现 `ORG_SEAT_FULL` detail 文案（现状静默——红）。
+- [x] 实现：助手一个、六页统一接入；静态 `Modal.confirm`（QuotaPage:106）一并换受控 Modal 或 antd theme 感知形态（§6）。
 
 ```bash
 pnpm --dir uwork-console typecheck && pnpm --dir uwork-console test
@@ -242,8 +242,8 @@ pnpm --dir uwork-console typecheck && pnpm --dir uwork-console test
 
 **修改文件**：members/MembersPage.tsx（单邀回 Input＋失败清单 CSV 转义＋角色弹窗 next 随 target 重置）、workspace/WorkspacePage.tsx＋plan/OrgPlanPage.tsx（支付弹窗抽为共享组件：QRCode＋订单轮询＋onCancel 可关闭；向导支付步复用）、components/StatusTag.tsx（消费 §6.1 注册表新增状态）、domains/platform/reconcile/ReconcilePage.tsx（月份改 DatePicker＋isError 渲染）、六页内联魔法数收敛 token。
 
-- [ ] 修法要点：单邀输入回 `Input`（Enter 提交）；支付弹窗 `onCancel` 关闭并提示「订单保留，可稍后在套餐页继续支付」；轮询组件卸载清理既有、向导复用后不再无限轮询；StatusTag 中文标签单源；月份 `YYYY-MM` 由组件保证。
-- [ ] 组件测试扩两例：邀请发送（输入校验＋成功消息＋失败 detail 展示）、向导支付（code_url 渲染二维码＋订单状态收敛后弹窗可关闭）。
+- [x] 修法要点：单邀输入回 `Input`（Enter 提交）；支付弹窗 `onCancel` 关闭并提示「订单保留，可稍后在套餐页继续支付」；轮询组件卸载清理既有、向导复用后不再无限轮询；StatusTag 中文标签单源；月份 `YYYY-MM` 由组件保证。
+- [x] 组件测试扩两例：邀请发送（输入校验＋成功消息＋失败 detail 展示）、向导支付（code_url 渲染二维码＋订单状态收敛后弹窗可关闭）。
 
 ```bash
 pnpm --dir uwork-console typecheck && pnpm --dir uwork-console test && pnpm --dir uwork-console build
@@ -261,16 +261,16 @@ make client-check && pnpm --dir uwork-client/frontend smoke:identity
 
 ### R5/T17 浏览器与真机走查（F-21；六链重采先例绑 commit）
 
-- [ ] console 六页（/ent、/ent/members〔含邀请〕、/ent/quota、/ent/policy、/ent/spaces、/ent/plan）＋平台域月度页签，浅/深主题截图绑 commit；写操作失败态（席位满/校验失败）各采一证。
-- [ ] Electron 真机：邮件链接→落地页→uwork:// 唤起→设密建号→组织页→退出（客户-1~5 界面层）；macOS 冷启动协议唤起单独一证（T13 修复项）。
+- [x] console 六页（/ent、/ent/members〔含邀请〕、/ent/quota、/ent/policy、/ent/spaces、/ent/plan）＋平台域月度页签，浅/深主题截图绑 commit；写操作失败态（席位满/校验失败）各采一证。
+- [x] Electron 真机：邮件链接→落地页→uwork:// 唤起→设密建号→组织页→退出（客户-1~5 界面层）；macOS 冷启动协议唤起单独一证（T13 修复项）。
 
 ### R5/T18 整改验证报告
 
-- [ ] docs/reports/verify-phase4-remediation-2026-11.md：逐 F 编号修复证据（红→绿）、全量门真实退出码、走查证据、F-23 注记（阶段 4 报告 IT 文件数勘误：实际 62，不回改历史报告）。
+- [x] docs/reports/verify-phase4-remediation-2026-11.md：逐 F 编号修复证据（红→绿）、全量门真实退出码、走查证据、F-23 注记（阶段 4 报告 IT 文件数勘误：实际 62，不回改历史报告）。
 
 ### R5/T19 仓库清理（F-22；用户裁定全部清理）
 
-- [ ] `git worktree remove .worktrees/p4-integration`；`git branch -d feat/phase-4-enterprise lane/a/T02`（祖先不满足时经确认内容已在 main 后用 `-D`）；删除 `.phase4-queue.archived/`。执行前 `git status` 复核无未提交改动（并行会话写入复核纪律）。
+- [x] `git worktree remove .worktrees/p4-integration`；`git branch -d feat/phase-4-enterprise lane/a/T02`（祖先不满足时经确认内容已在 main 后用 `-D`）；删除 `.phase4-queue.archived/`。执行前 `git status` 复核无未提交改动（并行会话写入复核纪律）。
 
 ## 6. 验收门
 

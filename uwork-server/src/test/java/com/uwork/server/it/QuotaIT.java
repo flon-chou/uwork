@@ -145,6 +145,39 @@ class QuotaIT extends ItBase {
     // ===== 额度-2：生效时机——变更保存后新轮守卫立即按新值（非仅保存成功）=====
 
     @Test
+    void 列表含未配置额度成员_首配入口不丢失_整改F27() throws Exception {
+        // 红因（整改 F-27）：list 仅内连额度表——未配置成员不出现，控制台无首配入口；
+        // 目标语义＝从成员表左连，全部 active 成员带额度态（未配置 0），PUT 首配可达
+        MvcResult list = mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/quota")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        String body = list.getResponse().getContentAsString();
+        // owner/admin/member 三个 active 成员全部在列，未配置额度/已用均为 0
+        assertThat(body).contains("p4-q-owner@example.com");
+        assertThat(body).contains("p4-q-admin@example.com");
+        assertThat(body).contains(memberId);
+        MvcResult parsed = mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/quota")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.members.length()").value(3))
+                .andExpect(jsonPath("$.members[?(@.email=='p4-q-member@example.com')].quota_credits")
+                        .value(0.0))
+                .andExpect(jsonPath("$.members[?(@.email=='p4-q-admin@example.com')].used_credits")
+                        .value(0.0))
+                .andReturn();
+        assertThat(parsed.getResponse().getContentAsString()).contains(period);
+        // 左连语义下 PUT 首配仍即时可见（回归半边）
+        setQuota(ownerToken, memberId, "500", null).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/quota")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.members.length()").value(3))
+                .andExpect(jsonPath("$.members[?(@.account_id=='" + memberId + "')].quota_credits")
+                        .value(500.0));
+    }
+
+    @Test
     void 额度变更保存后新轮守卫立即生效() throws Exception {
         setQuota(ownerToken, memberId, "10000", null).andExpect(status().isOk());
         precheck(memberToken, "reply-q1", SPACE_ID).andExpect(status().isOk());

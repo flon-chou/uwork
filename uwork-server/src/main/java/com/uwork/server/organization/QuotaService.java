@@ -54,15 +54,22 @@ public class QuotaService {
     public Map<String, Object> list(SessionPrincipal actor, String organizationId, String period) {
         access.requireManager(actor, organizationId);
         String effectivePeriod = normalizePeriod(period, currentPeriod());
+        // 整改 F-27：从成员表左连额度行——未配置成员也在列（额度/已用 0），控制台首配入口可达；
+        // 仅 active 成员（leaving/left 不可配置），period 统一以查询期返回
         List<Map<String, Object>> rows =
                 jdbc.queryForList(
-                        "SELECT q.account_id, a.primary_email, q.period, q.quota_credits,"
-                                + " q.used_credits FROM business_organization_member_quota q"
-                                + " JOIN business_account a ON a.id = q.account_id"
-                                + " WHERE q.organization_id = ? AND q.period = ?"
+                        "SELECT m.account_id, a.primary_email,"
+                                + " COALESCE(q.quota_credits, 0) AS quota_credits,"
+                                + " COALESCE(q.used_credits, 0) AS used_credits"
+                                + " FROM business_membership m"
+                                + " JOIN business_account a ON a.id = m.account_id"
+                                + " LEFT JOIN business_organization_member_quota q"
+                                + " ON q.organization_id = m.organization_id"
+                                + " AND q.account_id = m.account_id AND q.period = ?"
+                                + " WHERE m.organization_id = ? AND m.status = 'active'"
                                 + " ORDER BY a.primary_email",
-                        organizationId,
-                        effectivePeriod);
+                        effectivePeriod,
+                        organizationId);
         List<Map<String, Object>> members =
                 rows.stream()
                         .map(
@@ -70,7 +77,7 @@ public class QuotaService {
                                     Map<String, Object> item = new LinkedHashMap<>();
                                     item.put("account_id", row.get("account_id"));
                                     item.put("email", row.get("primary_email"));
-                                    item.put("period", row.get("period"));
+                                    item.put("period", effectivePeriod);
                                     item.put("quota_credits", row.get("quota_credits"));
                                     item.put("used_credits", row.get("used_credits"));
                                     item.put(

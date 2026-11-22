@@ -42,8 +42,36 @@ function dispatchInviteToken(token: string): void {
   }
 }
 
-/** 注册 uwork:// 协议与实例间唤起（落地页唤起第二实例→首实例接收 token）。 */
-export function registerInviteProtocol(getMainWindow: () => BrowserWindow | null): void {
+// 冷启动缓冲（整改 T13/F-17）：macOS 协议冷启动 open-url 先于窗口就绪派发——token 先入
+// 主进程缓冲，窗口就绪后补投；窗口加载完成与渲染层挂载间的竞态由 preload 缓冲兜底
+// （preload/index.ts earlyTokens，订阅即补发）。
+let pendingToken: string | null = null;
+let windowGetter: (() => BrowserWindow | null) | null = null;
+
+function sendInviteToken(token: string): void {
+  dispatchInviteToken(token);
+  const win = windowGetter?.() ?? null;
+  if (win !== null && !win.isDestroyed()) {
+    win.webContents.send("invite:token", token);
+    return;
+  }
+  pendingToken = token; // 窗口未就绪：缓冲待补投
+}
+
+/** 主窗口就绪后接管唤起 token 补投（index.ts 在 loadURL 完成后调用）。 */
+export function attachInviteWindow(getWin: () => BrowserWindow | null): void {
+  windowGetter = getWin;
+  if (pendingToken === null) return;
+  const token = pendingToken;
+  pendingToken = null;
+  sendInviteToken(token);
+}
+
+/**
+ * uwork:// 协议与实例间唤起监听（整改 T13/F-17）：必须先于 app.whenReady() 注册——
+ * macOS 冷启动 open-url 在 ready 之前派发，晚注册即丢 token。
+ */
+export function registerInviteProtocol(): void {
   if (process.defaultApp) {
     app.setAsDefaultProtocolClient("uwork", process.execPath, [process.argv[1] ?? "."]);
   } else {
@@ -53,11 +81,7 @@ export function registerInviteProtocol(getMainWindow: () => BrowserWindow | null
     event.preventDefault();
     const token = tokenFromInviteUrl(url);
     if (token !== null) {
-      dispatchInviteToken(token);
-      const win = getMainWindow();
-      if (win !== null && !win.isDestroyed()) {
-        win.webContents.send("invite:token", token);
-      }
+      sendInviteToken(token);
     }
   });
   // Windows/Linux：第二实例命令行携带唤起 URL
@@ -65,16 +89,11 @@ export function registerInviteProtocol(getMainWindow: () => BrowserWindow | null
     for (const arg of argv) {
       const token = tokenFromInviteUrl(arg);
       if (token !== null) {
-        dispatchInviteToken(token);
-        const win = getMainWindow();
-        if (win !== null && !win.isDestroyed()) {
-          win.webContents.send("invite:token", token);
-        }
+        sendInviteToken(token);
         break;
       }
     }
   });
-  app.requestSingleInstanceLock();
 }
 
 export function registerInviteIpc(): void {

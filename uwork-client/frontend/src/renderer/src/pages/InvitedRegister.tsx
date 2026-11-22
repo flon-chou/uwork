@@ -40,7 +40,8 @@ export default function InvitedRegister({token}: {token: string}) {
       const result = await window.uwork.invite.registerInvited({token, password: values.password});
       if (result.status === 200) {
         message.success("建号完成，已加入组织");
-        navigate("/login", {state: {invitedJustRegistered: true}});
+        // 整改 T13（F-20）：invitedJustRegistered 无人消费——删死状态
+        navigate("/login");
         return;
       }
       message.error(`建号失败：${String(result.body.detail ?? result.body.code ?? result.status)}（失败整体回滚，可重试）`);

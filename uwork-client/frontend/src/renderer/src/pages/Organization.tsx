@@ -130,7 +130,10 @@ export default function Organization() {
       <Card title="授权模型（组织策略）" size="small">
         <Space wrap>
           {KNOWN_MODELS.map(model => {
-            const authorized = allowed === null || allowed.includes(model);
+            // 整改 T13（F-18）：对齐 RoundService 收窄口径——allowed 非空才收窄；
+            // `[]`＝不收窄（授权全部公开模型），不再整页置灰语义反转
+            const authorized =
+              allowed === null || allowed.length === 0 || allowed.includes(model);
             return authorized ? (
               <Tag key={model} color="blue">
                 {model}

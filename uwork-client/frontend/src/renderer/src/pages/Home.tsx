@@ -14,6 +14,16 @@ export function Home() {
     queryFn: () => window.uwork.app.dataRoot(),
   });
 
+  // 整改 T13（F-17）：组织页常驻入口——org:me 返回归属才显示（无归属/查询失败不显示）
+  const { data: orgMe } = useQuery({
+    queryKey: ["org-me"],
+    queryFn: () => window.uwork.org.me(),
+  });
+  const hasOrg =
+    orgMe !== undefined &&
+    orgMe.status === 200 &&
+    Boolean((orgMe.body as { organization?: unknown }).organization);
+
   // T03：退出走命名 logout IPC（先清本地凭据与运行时，再远端撤销；远端未确认时如实提示）
   const logout = async () => {
     const result = await window.uwork.auth.logout();
@@ -42,9 +52,16 @@ export function Home() {
         <Typography.Paragraph type="secondary" style={{ marginTop: 16 }}>
           账号目录与本地数据库已就位。工作台能力随阶段推进接入。
         </Typography.Paragraph>
-        <Button type="link" onClick={() => void logout()}>
-          退出登录
-        </Button>
+        <div style={{ display: "flex", gap: 8 }}>
+          {hasOrg && (
+            <Button type="link" onClick={() => navigate("/organization")}>
+              我的组织
+            </Button>
+          )}
+          <Button type="link" onClick={() => void logout()}>
+            退出登录
+          </Button>
+        </div>
       </Card>
     </div>
   );

@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from "electron";
 
+// 冷启动补投缓冲（整改 T13）：preload 先于页面脚本执行——渲染层挂载前派发的 token
+// 缓存于此，invite.onToken 首次订阅即补发（与主进程缓冲配合关闭挂载竞态）。
+let earlyTokens: string[] = [];
+ipcRenderer.on("invite:token", (_e, token: string) => {
+  earlyTokens.push(token);
+});
+
 const api = {
   auth: {
     getAuthConfig: () => ipcRenderer.invoke("auth:getAuthConfig"),
@@ -27,7 +34,15 @@ const api = {
       ipcRenderer.invoke("invite:registerInvited", payload),
     accept: (token: string) => ipcRenderer.invoke("invite:accept", token),
     onToken: (listener: (token: string) => void) => {
-      const handler = (_e: Electron.IpcRendererEvent, token: string) => listener(token);
+      // 冷启动补投：早于本订阅到达的 token 已缓冲，订阅即补发（仅一次）
+      const buffered = earlyTokens;
+      earlyTokens = [];
+      for (const token of buffered) listener(token);
+      const handler = (_e: Electron.IpcRendererEvent, token: string) => {
+        // 常驻缓冲与本订阅同收该事件：清缓冲防重复补发
+        earlyTokens = [];
+        listener(token);
+      };
       ipcRenderer.on("invite:token", handler);
       return () => ipcRenderer.removeListener("invite:token", handler);
     },

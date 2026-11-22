@@ -1,6 +1,8 @@
 import { app, BrowserWindow } from "electron";
 import path from "node:path";
 import { registerAuthIpc } from "./auth";
+import { registerOrgIpc } from "./org";
+import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from "./invite";
 import { KernelSupervisor } from "./kernel";
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
@@ -45,7 +47,7 @@ async function runSmoke(): Promise<void> {
   }
 }
 
-void app.whenReady().then(async () => {
+async function bootstrap(): Promise<void> {
   if (smokeKernel) {
     try {
       await runSmoke();
@@ -76,9 +78,7 @@ void app.whenReady().then(async () => {
     return;
   }
   registerAuthIpc();
-  // 阶段 4 T13：组织域 IPC＋邀请链（uwork:// 协议唤起透传仅 token）
-  const { registerOrgIpc } = await import("./org");
-  const { registerInviteIpc, registerInviteProtocol } = await import("./invite");
+  // 阶段 4 T13：组织域 IPC＋邀请链 IPC（唤起协议注册已前置到 whenReady 之前）
   registerOrgIpc();
   registerInviteIpc();
   const win = new BrowserWindow({
@@ -98,8 +98,24 @@ void app.whenReady().then(async () => {
       console.log(`[renderer] ${message} (${sourceId}:${line})`);
     }
   );
-  registerInviteProtocol(() => (win.isDestroyed() ? null : win));
-});
+  // 整改 T13：主窗口就绪后接管唤起 token 补投（冷启动缓冲在页面加载完成后补发；
+  // 页面挂载竞态由 preload earlyTokens 订阅补发兜底）
+  attachInviteWindow(() => (win.isDestroyed() ? null : win));
+}
+
+// 单实例锁（整改 T13/F-17）：竞争失败＝第二实例直接退出——唤起 URL 经 second-instance
+// 转发首实例处理，不在第二实例重复起壳。
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  // uwork:// 协议与实例间唤起监听先于 whenReady 注册（整改 T13/F-17：macOS 冷启动
+  // open-url 在 ready 之前派发，晚注册即丢 token）；冒烟分支免系统级协议注册副作用，
+  // 仅产品形态注册。
+  if (!smokeKernel && !smokeIdentity) {
+    registerInviteProtocol();
+  }
+  void app.whenReady().then(bootstrap);
+}
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

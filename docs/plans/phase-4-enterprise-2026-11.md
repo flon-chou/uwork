@@ -306,9 +306,9 @@ mvn -f uwork-server/pom.xml -q test -Dtest='FulfillmentIT,OrgProvisioningIT,Ledg
 | 催缴-6 | 双实例并发扫描 | SKIP LOCKED 领取、同工作项仅一实例处理（对账任务同模式） |
 | 催缴-7 | 到期提醒（到期前 7 天与 1 天各一封邮件，US-ENT-16 续费判据引 US-CLI-47 口径） | 两时点各一次、幂等不重发；与催缴通知（每周期 ≤3 封）互不挤占计数 |
 
-- [ ] **任务面白名单扩展**：DualProductLineIT 现断言「唯一任务面＝ReconcileJob」（实测）——本任务新增 RenewalRetryJob/SubscriptionExpiryJob 前先扩其为显式三任务清单并同步断言注释，不放宽为任意任务（整改 T09 白名单先例）。
-- [ ] IT 直调方法＋固定 Clock（不依赖真实调度触发，P-6）；组织与个人订阅同任务同口径（个人面阶段 5 复用）。
-- [ ] 催缴通知随尝试幂等（每周期至多 3 封）；到期提醒独立计数（每订阅每时点一封）。
+- [x] **任务面白名单扩展**：DualProductLineIT 现断言「唯一任务面＝ReconcileJob」（实测）——本任务新增 RenewalRetryJob/SubscriptionExpiryJob 前先扩其为显式三任务清单并同步断言注释，不放宽为任意任务（整改 T09 白名单先例）。（SCHEDULED_JOB_WHITELIST 三任务清单；两新任务 @Scheduled 装配下白名单断言绿）
+- [x] IT 直调方法＋固定 Clock（不依赖真实调度触发，P-6）；组织与个人订阅同任务同口径（个人面阶段 5 复用）。（scanRenewals(now)/expireDue(now)/sendExpiryReminders(now) 参数注入时钟；催缴-1~7 全部直调推进）
+- [x] 催缴通知随尝试幂等（每周期至多 3 封）；到期提醒独立计数（每订阅每时点一封）。（建单时每尝试一封、失败不重复发信；提醒 7/1 天审计行幂等〔JSON 列归一化按双 LIKE〕）
 
 ```bash
 mvn -f uwork-server/pom.xml -q test -Dtest='RenewalRetryIT,DualProductLineIT' -Dgroups=it -Dsurefire.exclude.it=

@@ -172,10 +172,13 @@ class DualProductLineIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping handlerMapping;
 
+    private static final Set<String> SCHEDULED_JOB_WHITELIST =
+            Set.of("ReconcileJob", "RenewalRetryJob", "SubscriptionExpiryJob");
+
     @Test
     void noAutomaticMigrationScheduledTasks() {
-        // 唯一任务面＝ReconcileJob（P-13＋T09 白名单：登记的合法调度＝dailyIdentity 每日 02:30 UTC、
-        // hourlyUsage 每小时 :10、scheduledRecovery 固定延迟恢复扫描；出现其他 @Scheduled 即违规）
+        // 显式任务白名单三任务清单（P-6/计划 T09：ReconcileJob 对账三调度＋RenewalRetryJob 催缴
+        // ＋SubscriptionExpiryJob 到期翻转；不放宽为「任意任务」——出现白名单外 @Scheduled 即违规）
         Set<String> offenders = new TreeSet<>();
         for (String name : context.getBeanDefinitionNames()) {
             Class<?> type;
@@ -189,7 +192,7 @@ class DualProductLineIT extends ItBase {
             }
             for (Method method : type.getDeclaredMethods()) {
                 if (method.isAnnotationPresent(Scheduled.class)
-                        && !type.getSimpleName().equals("ReconcileJob")) {
+                        && !SCHEDULED_JOB_WHITELIST.contains(type.getSimpleName())) {
                     offenders.add(type.getSimpleName() + "." + method.getName());
                 }
             }

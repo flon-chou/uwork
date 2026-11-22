@@ -44,6 +44,7 @@ public class OrderService {
     private final TransactionTemplate tx;
     private final List<PaymentChannel> channels;
     private final org.springframework.core.env.Environment environment;
+    private final com.uwork.server.mail.MailConfigService mail;
 
     public OrderService(
             JdbcTemplate jdbc,
@@ -53,7 +54,8 @@ public class OrderService {
             ClockHolder clock,
             TransactionTemplate tx,
             List<PaymentChannel> channels,
-            Environment environment) {
+            Environment environment,
+            com.uwork.server.mail.MailConfigService mail) {
         this.jdbc = jdbc;
         this.subjects = subjects;
         this.fulfillment = fulfillment;
@@ -62,6 +64,16 @@ public class OrderService {
         this.tx = tx;
         this.channels = channels;
         this.environment = environment;
+        this.mail = mail;
+    }
+
+    private List<String> managerEmails(String organizationId) {
+        return jdbc.query(
+                "SELECT a.primary_email FROM business_membership m JOIN business_account a ON"
+                        + " a.id = m.account_id WHERE m.organization_id = ? AND m.status ="
+                        + " 'active' AND m.role IN ('owner','admin')",
+                (rs, i) -> rs.getString(1),
+                organizationId);
     }
 
     /** POST /api/v1/orders：下单（登录态；受众/判定/幂等/渠道凭据）。 */
@@ -182,6 +194,16 @@ public class OrderService {
             jdbc.update(
                     "UPDATE business_order SET status = 'closed' WHERE id = ? AND status = 'created'",
                     order.get("id"));
+            // 自动续费尝试失败：订阅 past_due（仍在已付费周期）＋revision+1（§5.12）；
+            // 催缴通知随尝试在任务建单时发送（每尝试一封，≤3/周期），此处不重复发信
+            Object subscriptionId = order.get("subscription_id");
+            if ("renewal".equals(String.valueOf(order.get("order_type")))
+                    && subscriptionId != null) {
+                jdbc.update(
+                        "UPDATE business_subscription SET status = 'past_due', revision ="
+                                + " revision + 1 WHERE id = ? AND status IN ('active','past_due')",
+                        subscriptionId);
+            }
             return;
         }
         tx.executeWithoutResult(status -> {

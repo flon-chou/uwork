@@ -1,4 +1,5 @@
-// US-PLT-01 console 半边：operator 登录成功进入布局；非 operator 403 即拒并提示（服务端为准）。
+// US-PLT-01 console 半边＋整改 F-24：登录只验凭据（operator/企业账号/无归属账号均可进入控制台）；
+// 域可见性与锁定在 AdminLayout 探测（§5.1），服务端 403 仍是权限边界。
 
 import {render, screen, waitFor} from '@/test/render';
 import userEvent from '@testing-library/user-event';
@@ -29,10 +30,7 @@ describe('Login', () => {
   });
 
   it('operator 登录成功后回调进入布局', async () => {
-    mockFetchSequence([
-      {status: 200, body: {access_token: 'tok-op'}},
-      {status: 200, body: {items: [], total: 0}},
-    ]);
+    mockFetchSequence([{status: 200, body: {access_token: 'tok-op'}}]);
     render(<Login onSuccess={onSuccess} />);
     await userEvent.type(screen.getByLabelText('邮箱'), 'op@example.com');
     await userEvent.type(screen.getByLabelText('密码'), 'secret-pass');
@@ -41,28 +39,14 @@ describe('Login', () => {
     expect(window.localStorage.getItem('console_access_token')).toBe('tok-op');
   });
 
-  it('非 operator 403 被拒：提示且不进入、不落令牌', async () => {
-    mockFetchSequence([
-      {status: 200, body: {access_token: 'tok-user'}},
-      {
-        status: 403,
-        body: {
-          type: 'about:blank',
-          title: 'Forbidden',
-          status: 403,
-          code: 'ADMIN_FORBIDDEN',
-          detail: '仅平台运营可访问管理端',
-          trace_id: 't123',
-        },
-      },
-    ]);
+  it('企业账号（非 operator）登录同样放行：域锁定移交 AdminLayout 层（整改 F-24）', async () => {
+    mockFetchSequence([{status: 200, body: {access_token: 'tok-user'}}]);
     render(<Login onSuccess={onSuccess} />);
     await userEvent.type(screen.getByLabelText('邮箱'), 'user@example.com');
     await userEvent.type(screen.getByLabelText('密码'), 'secret-pass');
     await userEvent.click(screen.getByRole('button', {name: '登 录'}));
-    await waitFor(() => expect(screen.getByText(/仅平台运营可访问管理端/)).toBeInTheDocument());
-    expect(onSuccess).not.toHaveBeenCalled();
-    expect(window.localStorage.getItem('console_access_token')).toBeNull();
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    expect(window.localStorage.getItem('console_access_token')).toBe('tok-user');
   });
 
   it('密码错误 401 不误报为权限问题', async () => {

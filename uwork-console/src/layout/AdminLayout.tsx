@@ -30,10 +30,10 @@ import {
 import {Avatar, Breadcrumb, Dropdown, Flex, Layout, Menu, Segmented, Switch, theme} from 'antd';
 import type {ItemType} from 'antd/es/menu/interface';
 import {useQuery} from '@tanstack/react-query';
-import {useMemo} from 'react';
+import {useEffect, useMemo} from 'react';
 import type {ReactElement} from 'react';
 import {Outlet, useLocation, useNavigate} from 'react-router';
-import {accessToken, clearToken, request} from '../api/http';
+import {accessToken, ApiRequestError, clearToken, request} from '../api/http';
 import {useThemeMode} from '../theme/ThemeProvider';
 
 /** 企业管理域菜单 IA（§5.2：4 组；组织用量与审计不展示——US-ENT-12 P1；
@@ -176,7 +176,23 @@ export default function AdminLayout() {
     queryFn: () => request<{organization: {id: string} | null; role: string | null}>('/api/v1/me/organization'),
     retry: false,
   });
+  // §5.1 域可见性（整改 F-24）：operator＝多域显切换器；单域账号锁定企业管理域——
+  // 探测一次 operator 专属端点（403＝非 operator），服务端 403 仍是权限边界，前端门控仅管可见性
+  const operatorProbe = useQuery({
+    queryKey: ['operator-probe'],
+    queryFn: () => request('/api/v1/admin/audit-events?page=0&size=1'),
+    retry: false,
+  });
+  const probeError = operatorProbe.error;
+  const lockedByProbe = probeError instanceof ApiRequestError && probeError.problem.status === 403;
+  const isOperator =
+    operatorProbe.isSuccess || (probeError !== undefined && !lockedByProbe);
   const inEnterprise = location.pathname.startsWith('/ent');
+  useEffect(() => {
+    if (lockedByProbe && !inEnterprise) {
+      navigate('/ent', {replace: true});
+    }
+  }, [lockedByProbe, inEnterprise, navigate]);
   const domain = inEnterprise ? '企业管理' : '平台运营';
   const nav = inEnterprise
     ? enterpriseNavForRole(myOrg.data?.role)
@@ -225,16 +241,20 @@ export default function AdminLayout() {
           </span>
           <span style={{fontWeight: token.fontWeightStrong, fontSize: token.fontSizeLG}}>UWork 控制台</span>
         </div>
-        {/* 域切换器（§5.1）：平台运营/企业管理双域；企业管理对全部账号可达（无归属=开通向导） */}
+        {/* 域切换器（§5.1）：仅多域角色（operator）可见；单域账号锁定企业管理域、不显切换器 */}
         <div style={{paddingInline: token.paddingSM, paddingBottom: token.marginSM}}>
-          <Segmented
-            block
-            value={domain}
-            options={['平台运营', '企业管理']}
-            onChange={value => {
-              navigate(value === '企业管理' ? '/ent' : '/overview');
-            }}
-          />
+          {isOperator ? (
+            <Segmented
+              block
+              value={domain}
+              options={['平台运营', '企业管理']}
+              onChange={value => {
+                navigate(value === '企业管理' ? '/ent' : '/overview');
+              }}
+            />
+          ) : (
+            <Segmented block value="企业管理" options={['企业管理']} disabled />
+          )}
         </div>
         <Menu
           mode="inline"

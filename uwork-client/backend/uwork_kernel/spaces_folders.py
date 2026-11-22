@@ -1,5 +1,4 @@
 """空间文件夹绑定/解绑/主文件夹（T-a03；US-CLI-12/13/15；§8.2/§8.5-L1/§8.13）。
-
 spaces.py 续扩触 400 行的第二个拆分产物（计划 §7 预算台账口径）：
 ``business_space_folder`` 的绑定校验（L1）、判重、设主、解绑与
 ``/v1/spaces/{id}/folders`` 端点族落本模块。
@@ -352,7 +351,7 @@ def register_space_folder_routes(router: APIRouter, manager: SpaceFolderManager)
         try:
             return {"folders": [_folder_view(row) for row in manager.list_folders(space_id)]}
         except LookupError as exc:
-            raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @router.post("/v1/spaces/{space_id}/folders")
     def bind_folder(space_id: str, payload: BindFolderPayload) -> dict[str, object]:

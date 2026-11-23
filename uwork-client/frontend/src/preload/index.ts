@@ -99,6 +99,8 @@ const api = {
     getTheme: () => ipcRenderer.invoke("settings:getTheme"),
     setTheme: (theme: string) => ipcRenderer.invoke("settings:setTheme", theme),
     models: () => ipcRenderer.invoke("settings:models"),
+    getLastModel: () => ipcRenderer.invoke("settings:getLastModel"),
+    setLastModel: (modelId: string) => ipcRenderer.invoke("settings:setLastModel", modelId),
     preferences: () => ipcRenderer.invoke("settings:preferences"),
     savePreferences: (payload: {
       defaults: Record<string, unknown>;
@@ -165,6 +167,7 @@ const api = {
       ipcRenderer.invoke("chat:history", input),
     setModel: (input: { sessionId: string; config: Record<string, unknown> }) =>
       ipcRenderer.invoke("chat:setModel", input),
+    modelConfig: (modelId: string) => ipcRenderer.invoke("chat:modelConfig", modelId),
     send: (input: {
       sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
     }) => ipcRenderer.invoke("chat:send", input),

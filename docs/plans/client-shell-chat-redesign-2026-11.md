@@ -347,13 +347,13 @@
 **Files**：新建 `src/renderer/src/components/ChatComposer.tsx`、`ModelPicker.tsx`、`components/chat-composer.css`、`components/__tests__/ChatComposer.test.tsx`、`ModelPicker.test.tsx`；修改 `src/renderer/src/pages/Chat.tsx`、`pages/chat.css`、`src/renderer/src/api.ts`；复用 `components/ModelRatioHover.tsx`。删除 `Chat.tsx` 内联 `Sender` 与 `draft` 本地状态，`ChatComposer` 是唯一输入区。
 
 **TDD**：
-- [ ] 多行增高与按键规则（含输入法组合回车不提交）
-- [ ] 回复进行中 Enter 不产生第二次 `chat:send`
-- [ ] 模型置灰与原因；倍率悬浮；草稿期选择按账号保存
-- [ ] 组织空间按 `owner_type/owner_id + allowed_model_ids` 求交集；个人空间不套组织策略
-- [ ] 五个切换结果映射四个呈现分支；每次用户操作只调用一次，409 不排队、不自动重试
-- [ ] 停止键触发打断；`REQUIRE_USER_CONFIRM` 只显示暂停态，不存在允许／拒绝按钮
-- [ ] 全部控件可键盘到达；`Chat.tsx` 只渲染一个 `ChatComposer`，内联 `<Sender` 与 `draft` 本地状态零引用
+- [x] 多行增高与按键规则（含输入法组合回车不提交）
+- [x] 回复进行中 Enter 不产生第二次 `chat:send`
+- [x] 模型置灰与原因；倍率悬浮；草稿期选择按账号保存
+- [x] 组织空间按 `owner_type/owner_id + allowed_model_ids` 求交集；个人空间不套组织策略
+- [x] 五个切换结果映射四个呈现分支；每次用户操作只调用一次，409 不排队、不自动重试
+- [x] 停止键触发打断；`REQUIRE_USER_CONFIRM` 只显示暂停态，不存在允许／拒绝按钮
+- [x] 全部控件可键盘到达；`Chat.tsx` 只渲染一个 `ChatComposer`，内联 `<Sender` 与 `draft` 本地状态零引用
 
 **验证**：`make client-check`。
 

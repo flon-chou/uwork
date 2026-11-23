@@ -29,6 +29,21 @@ export function registerSettingsIpc(): void {
     },
   );
 
+  ipcMain.handle("settings:getLastModel", async (): Promise<{ model_id: string | null }> => {
+    const accountId = activeAccountId();
+    const mapping = loadDeviceSettings(dataRoot()).settings.composer?.last_model_id ?? {};
+    return { model_id: accountId === null ? null : mapping[accountId] ?? null };
+  });
+
+  ipcMain.handle("settings:setLastModel", async (_e, modelId: string): Promise<{ ok: boolean }> => {
+    const accountId = activeAccountId();
+    if (accountId === null || typeof modelId !== "string" || modelId.trim() === "") {
+      return { ok: false };
+    }
+    saveDeviceSettings(dataRoot(), { composer: { last_model_id: { [accountId]: modelId } } });
+    return { ok: true };
+  });
+
   ipcMain.handle("settings:getTheme", async (): Promise<{ theme: string }> => {
     const { settings } = loadDeviceSettings(dataRoot());
     return { theme: settings.appearance.theme };

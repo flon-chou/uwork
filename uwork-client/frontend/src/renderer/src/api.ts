@@ -96,6 +96,8 @@ interface UworkBridge {
     // 阶段 5 T-c03＋M-4 收口：模型偏好域（内核 /v1/models 合并视图＋云端偏好读写）；
     // 成员保持可选形——消费方保留缺桥显式提示分支，页面测试以桩桥承载
     models?: () => Promise<ModelsCatalogResult>;
+    getLastModel?: () => Promise<{ model_id: string | null }>;
+    setLastModel?: (modelId: string) => Promise<{ ok: boolean }>;
     preferences?: () => Promise<PreferencesResult>;
     savePreferences?: (payload: {
       defaults: Record<string, unknown>;
@@ -148,6 +150,7 @@ interface UworkBridge {
     close: (sessionId: string) => Promise<{ ok: boolean }>;
     history: (input: { sessionId: string; agentId: string; before?: string }) => Promise<AuthCallResult>;
     setModel: (input: { sessionId: string; config: Record<string, unknown> }) => Promise<AuthCallResult>;
+    modelConfig: (modelId: string) => Promise<AuthCallResult>;
     send: (input: {
       sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
     }) => Promise<AuthCallResult>;
@@ -431,6 +434,8 @@ export interface SpaceRowView {
   kind: "normal" | "default";
   status: string;
   default_session_id: string | null;
+  owner_type?: "account" | "organization";
+  owner_id?: string;
 }
 
 /** 空间文件夹行（内核 GET /v1/spaces/{id}/folders 投影；available=换机探测派生位）。 */

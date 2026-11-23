@@ -125,21 +125,12 @@ async function createSession(
     return { session_id: existing.session_id, agent_id: (await ensureAgent()) };
   }
   if (existing !== undefined) return existing.promise;
-  const credentialId = await ensureGatewayCredential(
-    (url, init) => kernelTicketJson(url, init?.body === undefined ? undefined : JSON.parse(String(init.body))),
-    process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080",
-  );
+  const config = await gatewayConfig(modelId);
   const promise = (async () => {
     const agentId = await ensureAgent();
     const response = await kernelFetch("/sessions/", {
       method: "POST",
-      body: JSON.stringify({
-        agent_id: agentId,
-        chat_model_config: {
-          type: "uwork_gateway_credential", credential_id: credentialId,
-          model: modelId, parameters: {},
-        },
-      }),
+      body: JSON.stringify({ agent_id: agentId, chat_model_config: config }),
     });
     const body = await readJson(response);
     if ((response.status !== 200 && response.status !== 201)
@@ -190,6 +181,30 @@ async function sessionAgentId(sessionId: string): Promise<string> {
     if (found) return agentId;
   }
   throw new Error(`会话 ${sessionId} 未找到所属助手`);
+}
+
+async function sessionModelConfig(sessionId: string): Promise<Record<string, unknown> | null> {
+  const agentId = await sessionAgentId(sessionId);
+  const detail = await readJson(await kernelFetch(
+    `/sessions/?agent_id=${encodeURIComponent(agentId)}`,
+  ));
+  const current = (Array.isArray(detail.sessions) ? detail.sessions : []).find((item) =>
+    (item as { session?: { id?: string } }).session?.id === sessionId
+  ) as { session?: { config?: { chat_model_config?: Record<string, unknown> } } } | undefined;
+  return current?.session?.config?.chat_model_config ?? null;
+}
+
+async function gatewayConfig(modelId: string): Promise<Record<string, unknown>> {
+  const credentialId = await ensureGatewayCredential(
+    (url, init) => kernelTicketJson(
+      url, init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+    ),
+    process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080",
+  );
+  return {
+    type: "uwork_gateway_credential", credential_id: credentialId,
+    model: modelId, parameters: {},
+  };
 }
 
 async function openRound(sessionId: string, modelId: string): Promise<Record<string, unknown>> {
@@ -266,7 +281,16 @@ export function registerChatIpc(resolveWindow: () => BrowserWindow | null): void
     const response = await kernelFetch(
       `/sessions/${encodeURIComponent(input.sessionId)}/messages?${query}`,
     );
-    return { status: response.status, body: await readJson(response) };
+    const body = await readJson(response);
+    if (response.status === 200) {
+      try {
+        const config = await sessionModelConfig(input.sessionId);
+        if (typeof config?.model === "string") body.model_id = config.model;
+      } catch {
+        // 历史仍可展示；模型值未知时由界面回落可用目录。
+      }
+    }
+    return { status: response.status, body };
   });
   ipcMain.handle("chat:send", async (_e, input: {
     sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
@@ -286,13 +310,8 @@ export function registerChatIpc(resolveWindow: () => BrowserWindow | null): void
     try {
       return await serializeSession(sessionId, async () => {
         if (modelId === undefined) {
-          const detail = await readJson(await kernelFetch(
-            `/sessions/?agent_id=${encodeURIComponent(await sessionAgentId(sessionId as string))}`,
-          ));
-          const current = (Array.isArray(detail.sessions) ? detail.sessions : []).find((item) =>
-            (item as { session?: { id?: string } }).session?.id === sessionId
-          ) as { session?: { config?: { chat_model_config?: { model?: string } } } } | undefined;
-          modelId = current?.session?.config?.chat_model_config?.model ?? "";
+          const config = await sessionModelConfig(sessionId as string);
+          modelId = typeof config?.model === "string" ? config.model : "";
         }
         await openRound(sessionId as string, modelId);
         const agentId = await sessionAgentId(sessionId as string);
@@ -307,6 +326,17 @@ export function registerChatIpc(resolveWindow: () => BrowserWindow | null): void
       });
     } catch (error) {
       return { status: 409, body: { detail: String(error) } };
+    }
+  });
+  ipcMain.handle("chat:modelConfig", async (_e, modelId: string) => {
+    if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+    if (typeof modelId !== "string" || modelId.trim() === "") {
+      return { status: 422, body: { detail: "模型标识不能为空" } };
+    }
+    try {
+      return { status: 200, body: { config: await gatewayConfig(modelId) } };
+    } catch (error) {
+      return { status: 503, body: { detail: String(error) } };
     }
   });
   ipcMain.handle("chat:setModel", async (_e, input: {

@@ -65,6 +65,30 @@ describe("settings.device.json（T-d07）", () => {
     expect(loadDeviceSettings(root).settings.appearance.mode).toBe("system");
   });
 
+  it("按账号记住上次模型，切账号互不串用", () => {
+    const root = tempRoot();
+    saveDeviceSettings(root, { composer: { last_model_id: { "account-a": "model-a" } } });
+    saveDeviceSettings(root, { composer: { last_model_id: { "account-b": "model-b" } } });
+    const { settings } = loadDeviceSettings(root);
+    expect(settings.composer?.last_model_id).toEqual({
+      "account-a": "model-a", "account-b": "model-b",
+    });
+  });
+
+  it("非法账号模型映射忽略，不影响其他设备键", () => {
+    const root = tempRoot();
+    writeFileSync(path.join(root, "settings.device.json"), JSON.stringify({
+      schema_version: 1,
+      appearance: { mode: "dark", theme: "legacy" },
+      composer: { last_model_id: { "account-a": 7, "account-b": "model-b" } },
+      sidebar: { collapsed: true },
+    }), "utf8");
+    const { settings, recovered } = loadDeviceSettings(root);
+    expect(recovered).toBe(false);
+    expect(settings.composer?.last_model_id).toEqual({ "account-b": "model-b" });
+    expect(settings.sidebar?.collapsed).toBe(true);
+  });
+
   it("部分更新合并写回（保留其他键域）", () => {
     const root = tempRoot();
     saveDeviceSettings(root, { appearance: { mode: "light" } });

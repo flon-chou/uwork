@@ -99,6 +99,7 @@ const uworkStub: Window["uwork"] = {
     close: () => Promise.resolve({ ok: true }),
     history: () => ok({ messages: [], event_cursor: null, is_running: false, has_more: false }),
     setModel: () => ok({ status: "applied" }),
+    modelConfig: () => ok({ config: { type: "uwork_gateway_credential", credential_id: "cred", model: "model-a", parameters: {} } }),
     send: () => ok({}),
     interrupt: () => ok({ settled: true }),
     onEvent: () => () => {},

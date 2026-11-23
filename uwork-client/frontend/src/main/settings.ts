@@ -23,6 +23,8 @@ const SKIN_IDS = new Set(["default", "dai"]);
 export interface DeviceSettings {
   schema_version: number;
   appearance: { mode: AppearanceMode; theme: string };
+  composer?: { last_model_id?: Record<string, string> };
+  sidebar?: { collapsed?: boolean };
   notifications?: { enabled_types?: string[]; dnd_window?: unknown };
   tray?: { close_action?: unknown };
   network?: Record<string, unknown>;
@@ -44,6 +46,13 @@ function defaults(): DeviceSettings {
 
 function settingsPath(dataRoot: string): string {
   return path.join(dataRoot, SETTINGS_FILE);
+}
+
+function modelMap(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== "",
+  ));
 }
 
 /** 读取：不存在→默认；解析失败/schema 版本不符→回退默认（recovered=true）。 */
@@ -71,8 +80,13 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
       typeof appearance?.theme === "string" && SKIN_IDS.has(appearance.theme)
         ? appearance.theme
         : DEFAULT_SKIN_ID;
+    const composer = parsed.composer as { last_model_id?: unknown } | undefined;
     return {
-      settings: { ...defaults(), ...parsed, appearance: { mode, theme } } as DeviceSettings,
+      settings: {
+        ...defaults(), ...parsed,
+        appearance: { mode, theme },
+        composer: { last_model_id: modelMap(composer?.last_model_id) },
+      } as DeviceSettings,
       recovered: false,
     };
   } catch {
@@ -83,6 +97,8 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
 /** 部分更新面（显式键域；appearance 内逐键可选，含索引签名的类型经 Omit 会丢失具体属性）。 */
 export type DeviceSettingsPatch = {
   appearance?: Partial<DeviceSettings["appearance"]>;
+  composer?: { last_model_id?: Record<string, string> };
+  sidebar?: { collapsed?: boolean };
 } & Partial<Pick<DeviceSettings, "notifications" | "tray" | "network">>;
 
 /** 部分更新合并写回（保留其他键域；非法 mode/theme 抛错拒写）。 */
@@ -108,6 +124,15 @@ export function saveDeviceSettings(
       theme: nextTheme ?? current.appearance.theme,
     },
   };
+  if (patch.composer?.last_model_id !== undefined) {
+    const incoming = modelMap(patch.composer.last_model_id);
+    if (Object.keys(incoming).length !== Object.keys(patch.composer.last_model_id).length) {
+      throw new Error("账号模型映射不合法");
+    }
+    next.composer = {
+      last_model_id: { ...current.composer?.last_model_id, ...incoming },
+    };
+  }
   mkdirSync(dataRoot, { recursive: true });
   writeFileSync(settingsPath(dataRoot), `${JSON.stringify(next, null, 2)}\n`, "utf8");
   return next;

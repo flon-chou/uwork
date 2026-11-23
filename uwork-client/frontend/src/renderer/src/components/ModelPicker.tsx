@@ -1,0 +1,95 @@
+import { useState } from "react";
+import { Select, Tag } from "antd";
+import { ModelRatioHover } from "./ModelRatioHover";
+import type { AuthCallResult, ModelRow } from "../api";
+
+export interface ModelPolicySpace {
+  id: string;
+  name: string;
+  owner_type?: string;
+  owner_id?: string;
+  allowed_model_ids?: string[] | null;
+}
+
+export interface ModelPickerProps {
+  models: ModelRow[];
+  value: string | null;
+  onChange: (modelId: string) => void;
+  disabled?: boolean;
+}
+
+export function applySpaceModelPolicy(
+  models: ModelRow[],
+  space?: ModelPolicySpace,
+): ModelRow[] {
+  if (space?.owner_type !== "organization" || space.allowed_model_ids == null) return models;
+  const allowed = new Set(space.allowed_model_ids);
+  return models.map((model) => allowed.has(model.model_id) || !model.is_available
+    ? model
+    : { ...model, is_available: false, unavailable_reason: "组织未授权" });
+}
+
+export function resolveComposerModel(
+  models: ModelRow[],
+  lastModelId: string | null | undefined,
+  space?: ModelPolicySpace,
+): string | null {
+  const usable = applySpaceModelPolicy(models, space).filter((model) => model.is_available);
+  if (lastModelId != null && usable.some((model) => model.model_id === lastModelId)) {
+    return lastModelId;
+  }
+  return usable[0]?.model_id ?? null;
+}
+
+export function modelSwitchPresentation(result: AuthCallResult): {
+  kind: "success" | "conflict" | "invalid" | "error";
+  message: string;
+} {
+  const status = typeof result.body.status === "string" ? result.body.status : "";
+  if (status === "applied" || result.status === 200) {
+    return { kind: "success", message: "切换成功，下一轮开始生效" };
+  }
+  if (status === "conflict" || result.status === 409) {
+    return { kind: "conflict", message: "本轮不可切换，请结束后重试" };
+  }
+  if (status === "invalid" || result.status === 422) {
+    return { kind: "invalid", message: "参数无效，切换未生效" };
+  }
+  return {
+    kind: "error",
+    message: typeof result.body.message === "string" && result.body.message
+      ? result.body.message
+      : typeof result.body.detail === "string" && result.body.detail
+        ? result.body.detail
+        : "切换未生效",
+  };
+}
+
+export function ModelPicker({ models, value, onChange, disabled }: ModelPickerProps) {
+  const [open, setOpen] = useState(false);
+  const options = models.map((model) => ({
+    value: model.model_id,
+    disabled: !model.is_available,
+    label: (
+      <span className="uw-model-option">
+        <span>{model.label || model.model_id}</span>
+        <ModelRatioHover modelId={model.model_id} />
+        {!model.is_available && <Tag>{model.unavailable_reason || "不可用"}</Tag>}
+      </span>
+    ),
+  }));
+  return (
+    <Select
+      aria-label="模型"
+      size="small"
+      value={value}
+      options={options}
+      disabled={disabled}
+      open={open}
+      onOpenChange={setOpen}
+      onChange={(modelId: string) => onChange(modelId)}
+      placeholder="选择模型"
+      popupMatchSelectWidth={320}
+    />
+  );
+}

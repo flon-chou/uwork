@@ -3,6 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { dataRoot } from "./paths";
+import { isPortFree } from "./port-check";
 
 const clientRoot = path.resolve(__dirname, "..", "..");
 
@@ -44,7 +45,16 @@ export class KernelSupervisor {
    */
   async start(accountId: string | null): Promise<number> {
     await this.stop(); // 切号/重启先完全停止旧运行时（任一时刻只有一个活跃运行时）
-    const port = 18100 + Math.floor(Math.random() * 800);
+    // 残留内核进程可能占用区间内端口——预检占用、撞上换端口重试
+    let port = 0;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const candidate = 18100 + Math.floor(Math.random() * 800);
+      if (await isPortFree(candidate)) {
+        port = candidate;
+        break;
+      }
+    }
+    if (port === 0) throw new Error("端口区间 18100–18899 无空闲端口（残留内核进程过多？）");
     const kernelProject = path.resolve(clientRoot, "..", "backend");
     const root = dataRoot();
     mkdirSync(root, { recursive: true });
@@ -62,13 +72,18 @@ export class KernelSupervisor {
       args.push("--account", accountId);
     }
     this.child = spawn("uv", args, {
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "pipe"],
       env: {
         ...process.env,
         UWORK_KERNEL_SECRET: this.secret.toString("base64"),
         UWORK_DATA_ROOT: root,
         UWORK_SERVER_URL: process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080",
       },
+    });
+    // 收集内核 stderr（只留尾部），启动失败时透出真实报错而非笼统提示
+    let stderrTail = "";
+    this.child.stderr?.on("data", (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString("utf8")).slice(-4000);
     });
     this.activeAccount = accountId;
     this.port = port;
@@ -81,7 +96,10 @@ export class KernelSupervisor {
       if (this.child.exitCode !== null) {
         this.child = null;
         this.port = null;
-        throw new Error("内核进程启动后立即退出（端口冲突或装配失败）");
+        const detail = stderrTail.trim();
+        throw new Error(
+          detail ? `内核进程启动后立即退出：${detail}` : "内核进程启动后立即退出（无错误输出）",
+        );
       }
       await sleep(300);
     }

@@ -106,4 +106,17 @@ describe('CollaborationConfigPage', () => {
     );
     expect(await screen.findByRole('heading', {name: '邮件服务'})).toBeInTheDocument();
   });
+
+  it('未匹配子路径重定向到登录与注册 Tab，不留下空白内容区', async () => {
+    renderPage('/ops/collaboration/unknown');
+
+    await waitFor(() =>
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/collaboration/auth'),
+    );
+    expect(screen.getByRole('tab', {name: '登录与注册'})).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(await screen.findByRole('heading', {name: '登录注册配置'})).toBeInTheDocument();
+  });
 });

@@ -31,6 +31,7 @@ export default function CollaborationConfigPage() {
         <Route index element={<Navigate to="auth" replace />} />
         <Route path="auth" element={<AuthConfigPage />} />
         <Route path="mail" element={<EmailConfigPage />} />
+        <Route path="*" element={<Navigate to="/ops/collaboration/auth" replace />} />
       </Routes>
     </>
   );

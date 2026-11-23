@@ -5,7 +5,7 @@
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {MemoryRouter, Route, Routes} from 'react-router';
-import {cleanup, render, screen, waitFor} from '@/test/render';
+import {cleanup, render, screen, waitFor, within} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import App, {EntryRedirect} from '../App';
@@ -33,6 +33,12 @@ function expectVisible(text: string) {
 
 function expectAbsent(text: string) {
   expect(screen.queryByText(text), `不应渲染「${text}」`).toBeNull();
+}
+
+/** 面包屑按真实导航语义断言完整层级，避免菜单或页标题的同名文本掩盖缺级。 */
+function expectBreadcrumb(titles: string[]) {
+  const breadcrumb = screen.getByRole('navigation');
+  expect(within(breadcrumb).getAllByRole('listitem').map(item => item.textContent)).toEqual(titles);
 }
 
 function jsonResponse(status: number, body: unknown) {
@@ -273,17 +279,18 @@ describe('令牌域隔离与入口域门控', () => {
 });
 
 describe('协同配置路由', () => {
-  it('应用注册 /ops/collaboration/mail，深层链接恢复邮件 Tab', async () => {
+  it.each([
+    {path: '/ops/collaboration/auth', tab: '登录与注册', heading: '登录注册配置'},
+    {path: '/ops/collaboration/mail', tab: '邮件服务', heading: '邮件服务'},
+  ])('应用注册 $path，深层链接恢复 $tab 并显示页面面包屑', async ({path, tab, heading}) => {
     storeToken('tok-ops', 'ops');
     stubFetch();
-    renderApp('/ops/collaboration/mail');
+    renderApp(path);
 
-    expect(await screen.findByRole('tab', {name: '邮件服务'})).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    expect(await screen.findByRole('heading', {name: '邮件服务'})).toBeInTheDocument();
+    expect(await screen.findByRole('tab', {name: tab})).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('heading', {name: heading})).toBeInTheDocument();
     expect(screen.getByRole('menuitem', {name: /协同配置$/})).toHaveClass('ant-menu-item-selected');
+    expectBreadcrumb(['平台运营', '协同配置', tab]);
   });
 });
 

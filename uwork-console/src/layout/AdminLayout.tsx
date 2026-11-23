@@ -150,15 +150,28 @@ export function flatMenuItems(nav: typeof PLATFORM_NAV): ItemType[] {
   ]);
 }
 
+/** 菜单选中与面包屑共用最长前缀匹配，确保单入口下的子路由归属不丢失。 */
+function matchNavPath(pathname: string, nav: typeof PLATFORM_NAV) {
+  return nav
+    .flatMap(group => group.children.map(item => ({group, item})))
+    .filter(({item}) => pathname === item.path || pathname.startsWith(`${item.path}/`))
+    .sort((left, right) => right.item.path.length - left.item.path.length)[0];
+}
+
 /** 面包屑（域 / 分组 / 页，§5.3）。 */
 function breadcrumbTrail(pathname: string, nav: typeof PLATFORM_NAV, domain: string): Array<{title: string}> {
-  for (const group of nav) {
-    const hit = group.children.find(item => item.path === pathname);
-    if (hit) {
-      return [{title: domain}, {title: group.group}, {title: hit.label}];
-    }
+  const hit = matchNavPath(pathname, nav);
+  if (!hit) {
+    return [{title: domain}];
   }
-  return [{title: domain}];
+  const normalizedPath = pathname.replace(/\/+$/, '');
+  const pageTitle =
+    normalizedPath === '/ops/collaboration/auth'
+      ? '登录与注册'
+      : normalizedPath === '/ops/collaboration/mail'
+        ? '邮件服务'
+        : hit.item.label;
+  return [{title: domain}, {title: hit.group.group}, {title: pageTitle}];
 }
 
 export default function AdminLayout() {
@@ -182,11 +195,8 @@ export default function AdminLayout() {
   const nav = inOps ? PLATFORM_NAV : enterpriseNavForRole(myOrg.data?.role);
 
   const selectedKeys = useMemo(() => {
-    const selected = nav
-      .flatMap(group => group.children)
-      .filter(item => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`))
-      .sort((left, right) => right.path.length - left.path.length)[0];
-    return [selected?.path ?? location.pathname];
+    const selected = matchNavPath(location.pathname, nav);
+    return [selected?.item.path ?? location.pathname];
   }, [nav, location.pathname]);
   // 运营入口用户菜单的「修改密码」弹层（console-ui.md §5.3；企业入口不提供）
   const [passwordOpen, setPasswordOpen] = useState(false);

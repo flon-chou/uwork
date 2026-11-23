@@ -62,6 +62,8 @@ interface MockApiOptions {
   summary?: unknown;
   presets?: unknown[];
   saveResult?: unknown;
+  saveStatus?: number;
+  saveNetworkError?: Error;
   connectionResult?: unknown;
   sendResult?: unknown;
   sendStatus?: number;
@@ -78,7 +80,10 @@ function installApi(options: MockApiOptions = {}) {
       return jsonResponse(200, options.summary ?? {configured: false});
     }
     if (target === '/api/v1/admin/email-config' && method === 'PUT') {
-      return jsonResponse(200, options.saveResult ?? CONFIGURED_SUMMARY);
+      if (options.saveNetworkError) {
+        throw options.saveNetworkError;
+      }
+      return jsonResponse(options.saveStatus ?? 200, options.saveResult ?? CONFIGURED_SUMMARY);
     }
     if (target === '/api/v1/admin/email-config/connection-test' && method === 'POST') {
       return jsonResponse(
@@ -285,6 +290,60 @@ describe('EmailConfigPage', () => {
     expect(container.textContent).not.toContain('secret-token-abc');
   });
 
+  it('保存网络失败只显示脱敏提示，不暴露异常原文并保留重试状态', async () => {
+    const rawError = 'TypeError: fetch failed secret-token-abc at smtp.example.com:2525';
+    installApi({
+      summary: CONFIGURED_SUMMARY,
+      saveNetworkError: new TypeError(rawError),
+    });
+    const {baseElement} = render(<EmailConfigPage />);
+    await waitForLoaded();
+    await userEvent.type(screen.getByLabelText('凭证（留空则不变更）'), 'secret-token-abc');
+    await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+
+    const confirmButton = screen.getByRole('button', {name: '确认执行'});
+    await waitFor(() => expect(confirmButton).not.toHaveClass('ant-btn-loading'));
+    expect(baseElement.textContent).not.toContain(rawError);
+    expect(baseElement.textContent).not.toContain('secret-token-abc');
+    expect(
+      await screen.findByText('邮件配置保存失败，请检查填写内容后重试'),
+    ).toBeInTheDocument();
+    expect(confirmButton).toBeEnabled();
+    expect(screen.getByLabelText('凭证（留空则不变更）')).toHaveValue('secret-token-abc');
+  });
+
+  it('保存 5xx 失败只显示固定提示，不展示服务端异常标题与原文', async () => {
+    const rawDetail = 'java.lang.IllegalStateException: secret-token-abc at MailSender.send';
+    installApi({
+      summary: CONFIGURED_SUMMARY,
+      saveStatus: 502,
+      saveResult: {
+        type: 'about:blank',
+        title: 'Internal Server Error',
+        status: 502,
+        code: 'EMAIL_SEND_FAILED',
+        detail: rawDetail,
+        trace_id: 'trace-save-502',
+      },
+    });
+    const {baseElement} = render(<EmailConfigPage />);
+    await waitForLoaded();
+    await userEvent.type(screen.getByLabelText('凭证（留空则不变更）'), 'secret-token-abc');
+    await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+
+    const confirmButton = screen.getByRole('button', {name: '确认执行'});
+    await waitFor(() => expect(confirmButton).not.toHaveClass('ant-btn-loading'));
+    expect(baseElement.textContent).not.toContain(rawDetail);
+    expect(baseElement.textContent).not.toContain('Internal Server Error');
+    expect(baseElement.textContent).not.toContain('secret-token-abc');
+    expect(
+      await screen.findByText('邮件配置保存失败，请检查填写内容后重试'),
+    ).toBeInTheDocument();
+    expect(confirmButton).toBeEnabled();
+  });
+
   it('发件邮箱只填域名时在保存前提示且不发起保存', async () => {
     const fetchMock = installApi();
     render(<EmailConfigPage />);
@@ -349,7 +408,7 @@ describe('EmailConfigPage', () => {
     ).toEqual({to: 'ops@example.com'});
   });
 
-  it('测试邮件失败只展示脱敏详情与 trace_id', async () => {
+  it('测试邮件失败展示脱敏详情、stage、retryable 与 trace_id', async () => {
     installApi({
       summary: CONFIGURED_SUMMARY,
       sendStatus: 502,
@@ -369,10 +428,67 @@ describe('EmailConfigPage', () => {
     await userEvent.type(screen.getByLabelText('目标邮箱'), 'ops@example.com');
     await userEvent.click(screen.getByRole('button', {name: '发送测试邮件'}));
 
-    expect(await screen.findByText('测试邮件发送失败')).toBeInTheDocument();
-    expect(screen.getByText('TCP 连接失败或超时，请检查端口与网络连通性')).toBeInTheDocument();
-    expect(screen.getByText('trace-send-1')).toBeInTheDocument();
+    const failureTitle = await screen.findByText('测试邮件发送失败');
+    const failureAlert = failureTitle.closest('.ant-alert');
+    expect(failureAlert).not.toBeNull();
+    const alert = within(failureAlert as HTMLElement);
+    expect(alert.getByText('TCP 连接失败或超时，请检查端口与网络连通性')).toBeInTheDocument();
+    expect(alert.getByText(/tcp（TCP 连接）/)).toBeInTheDocument();
+    expect(alert.getByText('可重试')).toBeInTheDocument();
+    expect(alert.getByText('是')).toBeInTheDocument();
+    expect(alert.getByText('trace-send-1')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/at .*\.java|Exception:|secret-token/);
+  });
+
+  it.each([
+    {provider: 'QQ 邮箱', securityMode: 'SSL（隐式 TLS）'},
+    {provider: 'Microsoft 365 / Office 365', securityMode: 'STARTTLS（升级 TLS）'},
+  ])('$provider 预设禁用 none 明文模式', async ({provider, securityMode}) => {
+    installApi({summary: CONFIGURED_SUMMARY});
+    render(<EmailConfigPage />);
+    await waitForLoaded();
+
+    await chooseProvider(provider);
+    await userEvent.click(screen.getByRole('combobox', {name: '安全模式'}));
+    const noneOption = await screen.findByTitle('none（明文传输）');
+    expect(noneOption).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(noneOption);
+
+    expect(screen.getByRole('combobox', {name: '安全模式'}).closest('.ant-select')).toHaveTextContent(
+      securityMode,
+    );
+    expect(
+      screen.queryByRole('checkbox', {name: '我了解 none 会通过明文网络传输 SMTP 凭证'}),
+    ).not.toBeInTheDocument();
+  });
+
+  it('none 连接测试在显式接受明文风险前不发起请求', async () => {
+    const fetchMock = installApi({summary: CONFIGURED_SUMMARY});
+    render(<EmailConfigPage />);
+    await waitForLoaded();
+    await chooseSecurityMode('none（明文传输）');
+    await userEvent.type(screen.getByLabelText('凭证（留空则不变更）'), 'secret-token-abc');
+    const connectionButton = screen.getByRole('button', {name: '测试连接（不发送邮件）'});
+
+    await userEvent.click(connectionButton);
+    expect(await screen.findByText('请确认了解明文传输风险')).toBeInTheDocument();
+    expect(callsTo(fetchMock, '/api/v1/admin/email-config/connection-test', 'POST')).toHaveLength(0);
+
+    await userEvent.click(
+      screen.getByRole('checkbox', {name: '我了解 none 会通过明文网络传输 SMTP 凭证'}),
+    );
+    await userEvent.click(connectionButton);
+    await waitFor(() =>
+      expect(callsTo(fetchMock, '/api/v1/admin/email-config/connection-test', 'POST')).toHaveLength(1),
+    );
+    const body = requestBody(
+      callsTo(fetchMock, '/api/v1/admin/email-config/connection-test', 'POST')[0][1],
+    );
+    expect(body).toMatchObject({
+      connection: {security_mode: 'none'},
+      credential: 'secret-token-abc',
+    });
+    expect(await screen.findByText('trace-connection')).toBeInTheDocument();
   });
 
   it('none 明文模式仅允许自定义且须显式确认风险后才能保存', async () => {

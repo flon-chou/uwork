@@ -55,12 +55,12 @@ interface EmailConfigFormValues {
 interface DiagnosticFailure {
   detail: string;
   traceId?: string;
+  stage?: string;
+  retryable?: boolean;
 }
 
-interface SendResult {
+interface SendResult extends DiagnosticFailure {
   ok: boolean;
-  detail: string;
-  traceId?: string;
 }
 
 const INITIAL_VALUES: Partial<EmailConfigFormValues> = {
@@ -197,6 +197,13 @@ export default function EmailConfigPage() {
       setConnectionFailure(null);
       setSendResult(null);
       message.success('邮件配置已保存（后续邮件立即按新配置发送）');
+    } catch (error) {
+      // 保存错误在页面层脱敏后反馈；5xx 不信任问题体 detail，避免运行时原文进入界面。
+      const fallback = '邮件配置保存失败，请检查填写内容后重试';
+      const failure = toDiagnosticFailure(error, fallback);
+      const detail =
+        error instanceof ApiRequestError && error.problem.status >= 500 ? fallback : failure.detail;
+      message.error(detail);
     } finally {
       setSaving(false);
     }
@@ -645,7 +652,7 @@ export default function EmailConfigPage() {
             <DiagnosticAlert
               type={sendResult.ok ? 'success' : 'error'}
               title={sendResult.ok ? '服务商已受理测试邮件' : '测试邮件发送失败'}
-              failure={{detail: sendResult.detail, traceId: sendResult.traceId}}
+              failure={sendResult}
             />
           )}
         </Flex>
@@ -705,6 +712,20 @@ function DiagnosticAlert({
       description={
         <Flex vertical gap={token.marginXS}>
           <Typography.Text>{failure.detail}</Typography.Text>
+          {failure.stage && (
+            <Space size={token.marginXS}>
+              <Typography.Text type="secondary">阶段</Typography.Text>
+              <Typography.Text code>
+                {`${failure.stage}（${STAGE_LABELS[failure.stage as MailTestStage] ?? failure.stage}）`}
+              </Typography.Text>
+            </Space>
+          )}
+          {failure.retryable !== undefined && (
+            <Space size={token.marginXS}>
+              <Typography.Text type="secondary">可重试</Typography.Text>
+              <Typography.Text>{failure.retryable ? '是' : '否'}</Typography.Text>
+            </Space>
+          )}
           {failure.traceId && (
             <Space size={token.marginXS}>
               <Typography.Text type="secondary">trace_id</Typography.Text>
@@ -765,6 +786,8 @@ function toDiagnosticFailure(error: unknown, fallback: string): DiagnosticFailur
   return {
     detail: canShowDetail ? problem.detail ?? problem.title ?? fallback : fallback,
     traceId: problem.trace_id,
+    stage: problem.stage,
+    retryable: problem.retryable,
   };
 }
 

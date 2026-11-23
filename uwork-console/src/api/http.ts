@@ -9,6 +9,9 @@ export interface ApiProblem {
   code?: string;
   detail?: string;
   trace_id?: string;
+  /** 邮件诊断等端点扩展的脱敏阶段与重试判定；其他端点可省略。 */
+  stage?: string;
+  retryable?: boolean;
 }
 
 export class ApiRequestError extends Error {
@@ -111,6 +114,8 @@ export async function request<T = unknown>(path: string, options: RequestOptions
         code: typeof parsed['code'] === 'string' ? (parsed['code'] as string) : undefined,
         detail: typeof parsed['detail'] === 'string' ? (parsed['detail'] as string) : undefined,
         trace_id: typeof parsed['trace_id'] === 'string' ? (parsed['trace_id'] as string) : undefined,
+        stage: typeof parsed['stage'] === 'string' ? (parsed['stage'] as string) : undefined,
+        retryable: typeof parsed['retryable'] === 'boolean' ? (parsed['retryable'] as boolean) : undefined,
       };
     } catch {
       // 非 JSON 错误体：保留状态码

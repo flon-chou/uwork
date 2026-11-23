@@ -91,6 +91,16 @@
 			<artifactId>mysql-connector-j</artifactId>
 			<scope>runtime</scope>
 		</dependency>
+		<!-- 云端建库＝Flyway 迁移链（软件设计 §2.7.1）：starter 含自动配置模块与 flyway-core，服务启动自动迁移；
+			flyway-mysql 提供 MySQL 方言支持。版本随 Spring Boot BOM -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-flyway</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-mysql</artifactId>
+		</dependency>
 		<dependency>
 			<groupId>cn.hutool</groupId>
 			<artifactId>hutool-all</artifactId>
@@ -116,6 +126,24 @@
 				<configuration>
 					<excludedGroups>${surefire.exclude.it}</excludedGroups>
 				</configuration>
+			</plugin>
+			<!-- 命令行迁移入口（make cloud-migrate／scripts/dev/mysql.sh schema）：插件须自带数据库支持与驱动，
+				否则 migrate 找不到 MySQL 实现；插件版本随 Spring Boot BOM，插件依赖不受依赖管理约束故显式取 BOM 属性 -->
+			<plugin>
+				<groupId>org.flywaydb</groupId>
+				<artifactId>flyway-maven-plugin</artifactId>
+				<dependencies>
+					<dependency>
+						<groupId>org.flywaydb</groupId>
+						<artifactId>flyway-mysql</artifactId>
+						<version>${flyway.version}</version>
+					</dependency>
+					<dependency>
+						<groupId>com.mysql</groupId>
+						<artifactId>mysql-connector-j</artifactId>
+						<version>${mysql.version}</version>
+					</dependency>
+				</dependencies>
 			</plugin>
 		</plugins>
 	</build>

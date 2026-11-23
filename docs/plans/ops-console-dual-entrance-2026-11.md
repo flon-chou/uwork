@@ -147,10 +147,11 @@
 | # | 项 | 事实 | 处置 |
 |---|---|---|---|
 | X-2 | 批次 0「计划入库」 | 计划文件已随 `d2b20b0` 新增、`9a71b75` 升 v2 入库（已跟踪） | 无内容可提交，不建空提交；`make guardrails` 基线 EXIT=0 作为批次 0 验证 |
-| X-3 | 体验套餐种子行号 | 实际 `cloud_schema.sql` L675-679（注释 2 行＋INSERT 3 物理行），非 L661-664 | 按实际行迁出 V1 |
+| X-3 | 体验套餐种子行号 | 实际 `cloud_schema.sql` L675-680（注释 2 行＋INSERT 4 物理行），非 L661-664 | 按内容定位迁出 V1（V1 主体 673 行与设计文档 §2.7.1 镜像逐行一致，唯一差异为 V2 的 channel 行） |
 | X-4 | 「表/视图/触发器」 | 现脚本无视图；触发器 2 个（`ledger_no_update`/`ledger_no_delete`，单语句、无 DELIMITER） | V1 原样迁入 |
 | X-5 | `make cloud-test` 覆盖面 | `cloud-test`=`mvn -q test`，pom `surefire.exclude.it=it` 默认排除 `it` 组，不执行任何 `*IT` | 服务端批次收口＝`make cloud-test`＋全量 IT（`mvn -q test -Dtest='*IT' -Dgroups=it -Dsurefire.exclude.it=`）双绿，计数取 surefire 报告 |
-| X-6 | `flyway:migrate` 可用性 | 仅加 `flyway-core`/`flyway-mysql` 依赖时，命令行直调 `org.flywaydb:flyway-maven-plugin:migrate` 缺数据库支持与驱动 | pom 声明 `flyway-maven-plugin`（版本随 Boot BOM）并挂 `flyway-mysql`＋`mysql-connector-j` 插件依赖 |
+| X-6 | `flyway:migrate` 可用性 | 仅加 `flyway-core`/`flyway-mysql` 依赖时，命令行直调 `org.flywaydb:flyway-maven-plugin:migrate` 缺数据库支持与驱动；且 Maven 对插件依赖不套用依赖管理，缺版本即 POM 解析失败 | pom 声明 `flyway-maven-plugin`（版本随 Boot BOM），插件依赖 `flyway-mysql`＋`mysql-connector-j` 显式取 BOM 属性 `${flyway.version}`/`${mysql.version}` |
+| X-7 | Flyway 依赖落法 | Spring Boot 4 的 Flyway 自动配置在独立模块 `spring-boot-flyway`，仅加 `flyway-core` 不触发启动迁移 | 依赖落 `spring-boot-starter-flyway`（含自动配置模块与 flyway-core）＋`flyway-mysql`，版本均随 Boot BOM（12.4.0） |
 
 **未覆盖项的落地选择**
 
@@ -177,4 +178,5 @@
 | 批次 | 验证证据 | 备注 |
 |---|---|---|
 | 0 | `make guardrails` EXIT=0（06/12/14/16 四项通过） | 计划已入库（X-2），无提交 |
-| 1 | `make guardrails` EXIT=0（含 GUARDRAIL-12 链接检查）；三份设计文档与术语表改动逐 hunk 目检 | 回写 software-design §2.7.1/§2.8/§2.9/§5.3/§7.5/§7.8/§7.10、console-ui §2/§5.1/§5.2/§5.3/§7/§11、platform §1.2；glossary 先登记「运营账号/会话域/首个运营账号/运营入口·企业入口」 |
+| 1 | `make guardrails` EXIT=0（含 GUARDRAIL-12 链接检查）；三份设计文档与术语表改动逐 hunk 目检 | 回写 software-design §2.7.1/§2.8/§2.9/§5.3/§7.5/§7.8/§7.10、console-ui §2/§5.1/§5.2/§5.3/§7/§11、platform §1.2；glossary 先登记「运营账号/会话域/首个运营账号/运营入口·企业入口」。提交 `f6e67d4` |
+| 2 | `make cloud-test` EXIT=0（surefire 11 类 51 例，0 失败 0 错误）；全量 IT EXIT=0（surefire 67 类 365 例，0 失败 0 错误 0 跳过）；`CloudSchemaIT` 4 例含服务启动自动迁移直证；`make cloud-migrate`、`make cloud-db-reset` 实测 EXIT=0；白名单红验（`agentcore_prod` 与未确认的 `uwork_cloud` 被拒）；`pytest tests/test_e2e_l1.py` 2 passed（dev 服务启动迁移路径）；`make guardrails`、`make kernel-lint` EXIT=0 | 依赖落法见 X-6/X-7。**批次间中间态**：L1 后半 `test_e2e_l1b.py` 依赖已迁出的 trial 种子与 operator 公共令牌，批次 7 D-3 收口前为红（`make e2e-l1` 该段） |

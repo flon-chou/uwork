@@ -1,99 +1,230 @@
 package com.uwork.server.it;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
-import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.core.io.support.EncodedResource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
+import com.uwork.server.shared.PasswordHasher;
 
-/** 云端 schema 空库整脚本执行与探针（GUARDRAIL-10；真源=软件设计 §2.7.1；库名随泳道注入解析）。 */
+/**
+ * 云端迁移冒烟（GUARDRAIL-10；真源=软件设计 §2.7.1 迁移链；库名随泳道注入解析）。
+ *
+ * <p>净库等价（逐表清空，含 flyway_schema_history）后由**服务启动自动迁移**建库：本类独占一份
+ * Spring 上下文缓存键（uwork.it.context），保证上下文在此首次启动、Flyway 自动配置真实执行
+ * V1～V3——与部署形态同路径，而非仅调 Flyway API。断言迁移后表集、会话域列、首个运营账号
+ * 种子与无体验套餐种子。
+ */
 @Tag("it")
+@SpringBootTest
+@TestPropertySource(properties = "uwork.it.context=flyway-startup-migration")
 class CloudSchemaIT {
 
-    private static final String ROOT_URL = "jdbc:mysql://127.0.0.1:3306/?connectionTimeZone=UTC";
-    // 泳道库隔离（阶段 5 T-d02 修复既有问题）：注入 SPRING_DATASOURCE_URL 时从 URL 解析库名
-    //（ItDatabase 形制），不再硬编码 uwork_cloud_it（DROP DATABASE 会误伤他泳道库）
+    /** 首个运营账号种子口令（明文登记于软件设计 §7.10「部署与初始化」，D-1 裁定）。 */
+    private static final String SEED_PASSWORD = "UWork@2026";
+
     private static final String DB = ItDatabase.laneDbName();
 
-    @Test
-    void schemaScriptBuildsAllTables() throws Exception {
-        try (Connection conn = DriverManager.getConnection(ROOT_URL, "uwork", "uwork");
-                Statement st = conn.createStatement()) {
-            st.execute("DROP DATABASE IF EXISTS " + DB);
-            st.execute(
-                    "CREATE DATABASE " + DB + " CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
-        }
-        try (Connection conn =
-                DriverManager.getConnection(
-                        "jdbc:mysql://127.0.0.1:3306/" + DB + "?connectionTimeZone=UTC",
-                        "uwork",
-                        "uwork")) {
-            ScriptUtils.executeSqlScript(
-                    conn,
-                    new EncodedResource(
-                            new ClassPathResource("db/cloud_schema.sql"), StandardCharsets.UTF_8));
-            try (Statement st = conn.createStatement();
-                    ResultSet rs =
-                            st.executeQuery(
-                                    "SELECT table_name FROM information_schema.tables"
-                                            + " WHERE table_schema='"
-                                            + DB
-                                            + "' AND table_type='BASE TABLE'")) {
-                List<String> names = new ArrayList<>();
-                while (rs.next()) {
-                    names.add(rs.getString(1));
-                }
-                // 表数真源=脚本自身解析（T01：不沿用旧常量；增删表先改 §2.7.1 脚本）
-                List<String> declared = declaredTableNames();
-                assertEquals(
-                        declared.size(),
-                        names.size(),
-                        "库中表数应与脚本声明一致（软件设计 §2.6.1/§2.7.1）");
-                assertEquals(
-                        declared.stream().sorted().collect(Collectors.toList()),
-                        names.stream().sorted().collect(Collectors.toList()),
-                        "库中表集应与脚本声明一致（软件设计 §2.6.1/§2.7.1）");
-                // 49 表=§2.6.1 云端清单登记数（阶段 5 T-c06 增 business_diagnostic_event，48→49）
-                assertEquals(
-                        49, names.size(), "云端表数应与 §2.6.1 登记一致（49 张）");
-                assertTrue(names.contains("business_diagnostic_event"),
-                        "business_diagnostic_event 必须存在（US-PLT-17 聚合，Q-5 裁定）");
-                assertTrue(
-                        names.stream()
-                                .allMatch(
-                                        n ->
-                                                n.startsWith("business_")
-                                                        || n.startsWith("system_")),
-                        "全部表须为 business_/system_ 前缀（软件设计 §2.10）");
-                assertTrue(names.contains("business_credit_lot"), "business_credit_lot 必须存在");
-                assertTrue(
-                        names.contains("business_auth_refresh_token"),
-                        "business_auth_refresh_token 必须存在（T02 轮换历史）");
-                assertTrue(
-                        names.contains("system_reconcile_run"),
-                        "system_reconcile_run 必须存在（T09 对账结果）");
-            }
-        }
+    /** 净库等价：清空全部表（含迁移历史），交由上下文启动时的自动迁移重建。 */
+    @BeforeAll
+    static void cleanDatabase() throws Exception {
+        ItDatabase.dropAllTables();
     }
 
-    /** 解析 cloud_schema.sql 的 CREATE TABLE 清单（与 §2.7.1 同一真源）。 */
+    @Autowired JdbcTemplate jdbc;
+
+    @Test
+    void startupMigrationBuildsAllTables() throws Exception {
+        // 泳道库隔离（阶段 5 T-d02 修复既有问题）：库名随 ItDatabase 泳道注入解析，不硬编码
+        assertThat(ItDatabase.laneDbName()).isEqualTo(DB);
+        List<String> names = tableNames();
+        // 表数真源=V1 迁移自身解析（T01：不沿用旧常量；增删表先改 §2.7.1 并新增迁移）
+        List<String> declared = declaredTableNames();
+        assertEquals(
+                declared.size(),
+                names.size(),
+                "库中表数应与 V1 迁移声明一致（软件设计 §2.6.1/§2.7.1）");
+        assertEquals(
+                declared.stream().sorted().collect(Collectors.toList()),
+                names.stream().sorted().collect(Collectors.toList()),
+                "库中表集应与 V1 迁移声明一致（软件设计 §2.6.1/§2.7.1）");
+        // 49 表=§2.6.1 云端清单登记数（阶段 5 T-c06 增 business_diagnostic_event，48→49）
+        assertEquals(
+                49, names.size(), "云端表数应与 §2.6.1 登记一致（49 张）");
+        assertTrue(names.contains("business_diagnostic_event"),
+                "business_diagnostic_event 必须存在（US-PLT-17 聚合，Q-5 裁定）");
+        assertTrue(
+                names.stream()
+                        .allMatch(
+                                n ->
+                                        n.startsWith("business_")
+                                                        || n.startsWith("system_")),
+                        "全部业务表须为 business_/system_ 前缀（软件设计 §2.10）");
+        assertTrue(names.contains("business_credit_lot"), "business_credit_lot 必须存在");
+        assertTrue(
+                names.contains("business_auth_refresh_token"),
+                "business_auth_refresh_token 必须存在（T02 轮换历史）");
+        assertTrue(
+                names.contains("system_reconcile_run"),
+                "system_reconcile_run 必须存在（T09 对账结果）");
+        // 迁移历史：V1～V3 全部成功应用（服务启动自动迁移的直证）
+        List<Integer> versions =
+                jdbc.queryForList(
+                        "SELECT version FROM flyway_schema_history WHERE success = TRUE"
+                                + " ORDER BY installed_rank",
+                        Integer.class);
+        assertThat(versions).as("已应用的迁移版本").containsExactly(1, 2, 3);
+        // 账本只追加触发器随 V1 建立（§2.10「账本只追加」）
+        Integer triggers =
+                jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = ?",
+                        Integer.class,
+                        DB);
+        assertThat(triggers).as("ledger_no_update／ledger_no_delete").isEqualTo(2);
+        // 净库口径：库字符集与排序规则（§2.7.1 前置）
+        Map<String, Object> schema =
+                jdbc.queryForMap(
+                        "SELECT default_character_set_name, default_collation_name"
+                                + " FROM information_schema.schemata WHERE schema_name = ?",
+                        DB);
+        assertThat(String.valueOf(schema.get("DEFAULT_CHARACTER_SET_NAME"))).isEqualTo("utf8mb4");
+        assertThat(String.valueOf(schema.get("DEFAULT_COLLATION_NAME")))
+                .isEqualTo("utf8mb4_0900_ai_ci");
+    }
+
+    /** 会话域列（V2）：非空、缺省 user、仅 user/admin 两值（CHECK 约束真拦截）。 */
+    @Test
+    void sessionChannelColumnRejectsUnknownDomain() throws Exception {
+        Map<String, Object> column =
+                jdbc.queryForMap(
+                        "SELECT is_nullable, column_default, column_type FROM information_schema.columns"
+                                + " WHERE table_schema = ? AND table_name = 'business_auth_session'"
+                                + " AND column_name = 'channel'",
+                        DB);
+        assertThat(String.valueOf(column.get("IS_NULLABLE"))).isEqualTo("NO");
+        // MySQL 8 的 COLUMN_DEFAULT 对字符串缺省带引号返回（'user'），以行为断言为准
+        assertThat(String.valueOf(column.get("COLUMN_DEFAULT"))).contains("user");
+        assertThat(String.valueOf(column.get("COLUMN_TYPE"))).isEqualTo("varchar(16)");
+        Integer checks =
+                jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.table_constraints"
+                                + " WHERE constraint_schema = ? AND table_name = 'business_auth_session'"
+                                + " AND constraint_type = 'CHECK'",
+                        Integer.class,
+                        DB);
+        assertThat(checks).as("business_auth_session 的 CHECK 约束数").isEqualTo(1);
+        // 行为红验：域外取值被数据库拒绝；缺省落 user（同一事务内验证后回滚，不留行）
+        try (Connection conn = DriverManager.getConnection(ItDatabase.dbUrl(), "uwork", "uwork")) {
+            conn.setAutoCommit(false);
+            try (Statement st = conn.createStatement()) {
+                SQLException rejected =
+                        assertThrows(
+                                SQLException.class,
+                                () ->
+                                        st.executeUpdate(
+                                                "INSERT INTO business_auth_session (id, account_id, channel,"
+                                                        + " policy_version, expires_at) VALUES ('chk000000001',"
+                                                        + " 'acctest00001', 'ops', 1, NOW(6))"));
+                assertThat(rejected.getMessage()).contains("Check constraint");
+                st.executeUpdate(
+                        "INSERT INTO business_auth_session (id, account_id, policy_version, expires_at)"
+                                + " VALUES ('chk000000002', 'acctest00001', 1, NOW(6))");
+                try (var rs = st.executeQuery(
+                        "SELECT channel FROM business_auth_session WHERE id = 'chk000000002'")) {
+                    assertTrue(rs.next());
+                    assertEquals("user", rs.getString(1), "未指定域的会话缺省 user");
+                }
+            } finally {
+                conn.rollback();
+            }
+        }
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT COUNT(*) FROM business_auth_session WHERE id LIKE 'chk00000000_'",
+                                Integer.class))
+                .isZero();
+    }
+
+    /** 首个运营账号种子（V3，§7.10）：开箱可经运营入口登录；哈希与 PasswordHasher 同款。 */
+    @Test
+    void bootstrapAdminSeedIsLoginReady() {
+        Map<String, Object> seed =
+                jdbc.queryForMap(
+                        "SELECT id, primary_email, display_name, platform_role, status, password_hash,"
+                                + " email_verified_at FROM business_account WHERE id = 'ops000000001'");
+        assertThat(seed.get("PRIMARY_EMAIL")).isEqualTo("super@uwork.io");
+        assertThat(seed.get("DISPLAY_NAME")).isEqualTo("平台运营");
+        assertThat(seed.get("PLATFORM_ROLE")).isEqualTo("operator");
+        assertThat(seed.get("STATUS")).isEqualTo("active");
+        assertThat(seed.get("EMAIL_VERIFIED_AT")).isNotNull();
+        String hash = String.valueOf(seed.get("PASSWORD_HASH"));
+        // §7.5 Argon2id 唯一算法：种子口令可验、异码恒拒（哈希若与校验器不同款即红）
+        assertThat(hash).startsWith("$argon2id$");
+        assertTrue(PasswordHasher.verify(SEED_PASSWORD, hash), "种子口令须可登录");
+        assertFalse(PasswordHasher.verify(SEED_PASSWORD + "x", hash), "异码须被拒");
+        // 直接建号仅限本迁移一次：净库仅此一个账号
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_account", Integer.class))
+                .isEqualTo(1);
+        // bootstrap 审计（actor_type='system'）
+        List<Map<String, Object>> audits =
+                jdbc.queryForList(
+                        "SELECT actor_type, actor_id, action, subject_type, subject_id, outcome"
+                                + " FROM system_audit_event WHERE action = 'operator.bootstrap'");
+        assertThat(audits).hasSize(1);
+        assertThat(audits.get(0).get("ACTOR_TYPE")).isEqualTo("system");
+        assertThat(audits.get(0).get("ACTOR_ID")).isEqualTo("bootstrap");
+        assertThat(audits.get(0).get("SUBJECT_TYPE")).isEqualTo("account");
+        assertThat(audits.get(0).get("SUBJECT_ID")).isEqualTo("ops000000001");
+        assertThat(audits.get(0).get("OUTCOME")).isEqualTo("success");
+    }
+
+    /** 体验套餐种子不随库写入（§5.3 改判）：启用发放须运营经管理端建版发布。 */
+    @Test
+    void trialSeedIsNotShipped() {
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_plan", Integer.class))
+                .as("净库无任何套餐行")
+                .isZero();
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT COUNT(*) FROM business_plan_version", Integer.class))
+                .isZero();
+    }
+
+    /** 业务表清单（flyway_schema_history 为框架表豁免，§2.8）。 */
+    private List<String> tableNames() {
+        return jdbc.queryForList(
+                "SELECT table_name FROM information_schema.tables"
+                        + " WHERE table_schema = ? AND table_type = 'BASE TABLE'"
+                        + " AND table_name <> 'flyway_schema_history'",
+                String.class,
+                DB);
+    }
+
+    /** 解析 V1__init_schema.sql 的 CREATE TABLE 清单（与 §2.7.1 同一真源）。 */
     private static List<String> declaredTableNames() throws Exception {
         String sql =
                 new String(
-                        new ClassPathResource("db/cloud_schema.sql")
+                        new ClassPathResource("db/migration/V1__init_schema.sql")
                                 .getInputStream()
                                 .readAllBytes(),
                         StandardCharsets.UTF_8);
@@ -103,7 +234,7 @@ class CloudSchemaIT {
         while (matcher.find()) {
             declared.add(matcher.group(1));
         }
-        assertTrue(declared.size() >= 45, "脚本至少应声明既有 45 表");
+        assertTrue(declared.size() >= 45, "V1 迁移至少应声明既有 45 表");
         return declared;
     }
 }

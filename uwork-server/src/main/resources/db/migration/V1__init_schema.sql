@@ -1,3 +1,6 @@
+-- V1 初始结构：自原 cloud_schema.sql 全量迁入（运营端双入口计划 T1，软件设计 §2.7.1）。
+-- 原体验套餐两行种子不迁入（初始化来源改判见软件设计 §5.3）。
+-- 已应用迁移不得修改：改表一律新增 V{n}__x.sql（flyway_schema_history 校验和即变更记录）。
 -- 前置：CREATE DATABASE uwork_cloud CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 -- 约定：连接时区 UTC（time_zone='+00:00'）；InnoDB；时间列 TIMESTAMP(6) 存 UTC。
 
@@ -671,10 +674,3 @@ CREATE TABLE business_diagnostic_event (
   KEY idx_diag_model_time (model_id, occurred_at),
   KEY idx_diag_event_type (event_type, occurred_at)
 ) ENGINE=InnoDB;
-
--- ===== 体验套餐种子（DECISION-29 初始值：1000 积分/30 天/全部公开模型——数值承载于版本行，代码不写死） =====
--- 初始状态 draft：启用发放须运营经管理面发布（配置驱动；发布后注册自动发放，US-PLT-10/P-9）
-INSERT INTO business_plan (id, code, audience, status) VALUES ('pln0000trial', 'trial-default', 'trial', 'draft');
-INSERT INTO business_plan_version (id, plan_id, version, price, currency, billing_cycle,
-  credits_included, bonus_credits, validity_days, seat_count, status)
-  VALUES ('plv0000trial', 'pln0000trial', 1, 0, 'CNY', 'one_time', 1000, 0, 30, NULL, 'draft');

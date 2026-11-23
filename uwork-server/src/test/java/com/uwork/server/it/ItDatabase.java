@@ -1,21 +1,21 @@
 package com.uwork.server.it;
 
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.core.io.support.EncodedResource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.flywaydb.core.Flyway;
 
 /**
- * IT 真库设施：表级重建 uwork_cloud_it（CREATE IF NOT EXISTS＋FK 关闭逐表 DROP＋整脚本重建，
+ * IT 真库设施：表级重建 uwork_cloud_it（CREATE IF NOT EXISTS＋FK 关闭逐表 DROP＋Flyway 迁移链重放，
  * GUARDRAIL-10，ADR-022 直调真库）。不再 DROP DATABASE：库目录删除与 InnoDB 异步回收存在
  * 孤儿目录竞态（errno 3678，verify §7 登记风险、2026-11-21 审计 P1-1 实测复发）；表级 DROP
  * 语义等同空库重建且不触发库目录删除路径。短退避重试覆盖全序列（含瞬时链路中断）。
+ *
+ * 结构真源＝Flyway 迁移链（classpath:db/migration，软件设计 §2.7.1）：逐表 DROP 连同
+ * flyway_schema_history 一并清掉后重放迁移，等同净库；与服务启动自动迁移同源。
  *
  * 并行泳道库名隔离（阶段 4 S2 纪律，2026-11-22 T02 增量）：库名默认 uwork_cloud_it 不变；
  * 注入 SPRING_DATASOURCE_URL（或系统属性 spring.datasource.url）时从 JDBC URL 解析库名，
@@ -56,7 +56,7 @@ final class ItDatabase {
         return DB;
     }
 
-    /** 清空账本流水（只追加触发器拦 DELETE：先摘后建，原样重建 cloud_schema.sql §2.7.1）。 */
+    /** 清空账本流水（只追加触发器拦 DELETE：先摘后建，原样重建 V1__init_schema.sql §2.7.1）。 */
     static void clearLedgerEntries(org.springframework.jdbc.core.JdbcTemplate jdbc) {
         try (Connection conn = DriverManager.getConnection(DB_URL, "uwork", "uwork");
                 Statement st = conn.createStatement()) {
@@ -103,36 +103,45 @@ final class ItDatabase {
         }
     }
 
-    /** FK 关闭后逐表 DROP（先视图后表），再整脚本重建——语义等同 DROP/CREATE 空库重建。 */
+    /** FK 关闭后逐表 DROP（先视图后表，含 flyway_schema_history），再重放迁移链——语义等同 DROP/CREATE 空库重建。 */
     private static void rebuildTables() throws Exception {
-        try (Connection conn = DriverManager.getConnection(DB_URL, "uwork", "uwork")) {
-            try (Statement st = conn.createStatement()) {
-                st.execute("SET FOREIGN_KEY_CHECKS=0");
-                List<String> views = new ArrayList<>();
-                List<String> tables = new ArrayList<>();
-                try (ResultSet rs = st.executeQuery(
-                        "SELECT table_name, table_type FROM information_schema.tables"
-                                + " WHERE table_schema = '" + DB + "'")) {
-                    while (rs.next()) {
-                        if ("VIEW".equals(rs.getString(2))) {
-                            views.add(rs.getString(1));
-                        } else {
-                            tables.add(rs.getString(1));
-                        }
+        dropAllTables();
+        migrate();
+    }
+
+    /** 表级清空（含 flyway_schema_history）：净库等价物，不触发库目录删除路径。 */
+    static void dropAllTables() throws Exception {
+        try (Connection conn = DriverManager.getConnection(DB_URL, "uwork", "uwork");
+                Statement st = conn.createStatement()) {
+            st.execute("SET FOREIGN_KEY_CHECKS=0");
+            List<String> views = new ArrayList<>();
+            List<String> tables = new ArrayList<>();
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT table_name, table_type FROM information_schema.tables"
+                            + " WHERE table_schema = '" + DB + "'")) {
+                while (rs.next()) {
+                    if ("VIEW".equals(rs.getString(2))) {
+                        views.add(rs.getString(1));
+                    } else {
+                        tables.add(rs.getString(1));
                     }
                 }
-                for (String view : views) {
-                    st.execute("DROP VIEW IF EXISTS `" + view + "`");
-                }
-                for (String table : tables) {
-                    st.execute("DROP TABLE IF EXISTS `" + table + "`");
-                }
-                st.execute("SET FOREIGN_KEY_CHECKS=1");
             }
-            ScriptUtils.executeSqlScript(
-                    conn,
-                    new EncodedResource(
-                            new ClassPathResource("db/cloud_schema.sql"), StandardCharsets.UTF_8));
+            for (String view : views) {
+                st.execute("DROP VIEW IF EXISTS `" + view + "`");
+            }
+            for (String table : tables) {
+                st.execute("DROP TABLE IF EXISTS `" + table + "`");
+            }
+            st.execute("SET FOREIGN_KEY_CHECKS=1");
         }
+    }
+
+    /** 迁移链重放（与服务启动自动迁移同源；连接指向泳道库 URL，并行泳道下无冲突）。 */
+    static void migrate() {
+        Flyway.configure()
+                .dataSource(DB_URL, "uwork", "uwork")
+                .load()
+                .migrate();
     }
 }

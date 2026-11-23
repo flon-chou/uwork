@@ -165,6 +165,30 @@
   color: var(--uw-text-quaternary);
   padding: 2px 12px 6px 26px;
 }
+/* 列表不可用（内核未就绪/未登录）：如实提示＋重试，不伪装成空态 */
+.uw-tree-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--uw-text-tertiary);
+  padding: 2px 8px 6px 12px;
+}
+.uw-tree-retry {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--uw-border-default);
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: var(--uw-action-primary-text);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.uw-tree-retry:hover {
+  background: var(--uw-hover-bg);
+}
 .uw-srow {
   position: relative;
   display: flex;

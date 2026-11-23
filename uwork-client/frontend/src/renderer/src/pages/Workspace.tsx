@@ -15,6 +15,7 @@ import {
   type SpaceRowView,
 } from "../api";
 import { useEnterChat } from "../useEnterChat";
+import { invalidateSidebar } from "../components/SessionTree";
 import "./workspace.css";
 
 /**
@@ -372,7 +373,11 @@ export function Workspace() {
   const selectedSpace =
     spaces.find((space) => space.id === effectiveSelectedId) ?? null;
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: SPACES_QUERY_KEY });
+  // 空间变更（建/改名/归档/迁移）后同步刷新侧栏两组列表（同一数据面）
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: SPACES_QUERY_KEY });
+    invalidateSidebar(queryClient);
+  };
 
   const createSpace = useMutation({
     mutationFn: (name: string) => window.uwork.workspace.create(name),

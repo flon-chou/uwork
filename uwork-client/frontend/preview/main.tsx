@@ -137,6 +137,7 @@ const stub = {
     // US-CLI-16 侧栏两组列表（走查种子：上组两个默认会话＋下组一个空间两会话）
     listSessions: () =>
       Promise.resolve({
+        status: 200,
         by_session: [
           { session_id: "sess-stub", agent_id: "agent-stub", name: "默认空间 · 1（会话一）" },
           { session_id: "sess-d2", agent_id: "agent-stub", name: "通知口径改写" },

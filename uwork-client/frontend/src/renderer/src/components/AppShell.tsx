@@ -113,7 +113,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         <button
           type="button"
           className={`uw-newchat${inChat ? " uw-newchat-current" : ""}`}
-          onClick={() => void enterChat()}
+          // 「新会话」＝每次新建会话（fresh；各落按会话默认空间，US-CLI-16）——
+          // 此前复用最近会话，实机上永远只有一条会话（2026-11-23 审核轮复核修复）
+          onClick={() => void enterChat({ fresh: true })}
           title="新会话"
         >
           <PlusOutlined />

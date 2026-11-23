@@ -2,7 +2,7 @@
 // 在底部个人信息行（2026-11-23 用户裁定）＋「工作空间」不再作导航项。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,26 +31,43 @@ function renderShell(route = "/home") {
   );
 }
 
+const enter = vi.fn(() =>
+  Promise.resolve({ status: 200, session_id: "s-new", agent_id: "agent-1" }),
+);
+const listSessions = vi.fn(() =>
+  Promise.resolve({
+    status: 200,
+    by_session: [{ session_id: "sess-a", agent_id: "agent-1", name: "通知口径整理" }],
+    spaces: [
+      {
+        space_id: "sp-work",
+        name: "公文整理",
+        sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取" }],
+      },
+    ],
+  }),
+);
+
 beforeEach(() => {
+  enter.mockClear();
+  listSessions.mockClear();
+  listSessions.mockImplementation(() =>
+    Promise.resolve({
+      status: 200,
+      by_session: [{ session_id: "sess-a", agent_id: "agent-1", name: "通知口径整理" }],
+      spaces: [
+        {
+          space_id: "sp-work",
+          name: "公文整理",
+          sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取" }],
+        },
+      ],
+    }),
+  );
   authStore.set({ accountId: "acct-1", email: "user@example.com" });
   vi.stubGlobal("uwork", {
     org: { me: () => ok({}) },
-    chat: {
-      enter: () => Promise.resolve({ status: 200, session_id: "s-new", agent_id: "agent-1" }),
-      listSessions: () =>
-        Promise.resolve({
-          by_session: [
-            { session_id: "sess-a", agent_id: "agent-1", name: "通知口径整理" },
-          ],
-          spaces: [
-            {
-              space_id: "sp-work",
-              name: "公文整理",
-              sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取" }],
-            },
-          ],
-        }),
-    },
+    chat: { enter, listSessions },
   });
 });
 
@@ -58,12 +75,34 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("进入会话口径（复核修复）", () => {
+  it("「新会话」每次新建会话（fresh），不复用最近会话", async () => {
+    renderShell();
+    await userEvent.click(screen.getByRole("button", { name: /新会话/ }));
+    expect(enter).toHaveBeenCalledWith({ fresh: true });
+    expect(await screen.findByTestId("location")).toHaveTextContent("/chat/s-new/agent-1");
+  });
+
+  it("内核不可达时列表显示不可用与重试，不伪装成空态", async () => {
+    listSessions.mockImplementationOnce(() =>
+      Promise.resolve({ status: 503, by_session: [], spaces: [], detail: "内核未启动或不可达" }),
+    );
+    renderShell();
+    const tree = await screen.findByLabelText("会话与空间列表");
+    expect(await within(tree).findByText(/会话列表暂不可用/)).toBeInTheDocument();
+    expect(tree).not.toHaveTextContent("暂无会话");
+    await userEvent.click(within(tree).getByRole("button", { name: "重试" }));
+    expect(await within(tree).findByTitle("通知口径整理")).toBeInTheDocument();
+  });
+});
+
 describe("侧栏两组列表（US-CLI-16）", () => {
   it("展开态渲染「按会话」与「自定义空间」两组及会话行；点会话行进入对应会话路由", async () => {
     renderShell();
     const tree = await screen.findByLabelText("会话与空间列表");
-    expect(tree).toHaveTextContent("按会话");
-    expect(tree).toHaveTextContent("自定义空间");
+    // 列表先经「加载中」再落两组（异步查询），组头需等待
+    expect(await within(tree).findByText("按会话")).toBeInTheDocument();
+    expect(within(tree).getByText("自定义空间")).toBeInTheDocument();
     // 会话行与空间行经异步查询落位（findBy 等待）
     await screen.findByTitle("通知口径整理");
     await screen.findByText("公文整理");

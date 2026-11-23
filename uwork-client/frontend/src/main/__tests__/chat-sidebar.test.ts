@@ -1,8 +1,9 @@
-// US-CLI-16 侧栏两组视图聚合（composeSidebar 纯逻辑）：官方会话×空间/绑定 →
-// 上组「按会话」＋下组「自定义空间」。内核不可达时渲染层拿空视图兜底（IPC 半边）。
+// US-CLI-16 侧栏两组视图聚合（composeSidebar 纯逻辑）＋进入会话决策（planEnter）：
+// 官方会话×空间/绑定 → 上组「按会话」＋下组「自定义空间」；planEnter 决定复用还是新建、
+// 是否落绑定——任何路径都不得改变既有会话的空间归属（归属变更只走 migrate，US-CLI-17）。
 
 import { describe, expect, it } from "vitest";
-import { composeSidebar } from "../chat-sidebar";
+import { composeSidebar, planEnter } from "../chat-sidebar";
 
 const SESSION_A = { session_id: "sess-a", session: { id: "sess-a", agent_id: "agent-1", config: { name: "通知口径整理" } } };
 const SESSION_B = { agent_id: "agent-1", session: { id: "sess-b", name: "纪要提取" } };
@@ -44,7 +45,67 @@ describe("composeSidebar：两组归类", () => {
     expect(view.spaces[0].sessions).toHaveLength(0);
   });
 
-  it("空输入得到空视图（内核未就绪/无会话）", () => {
+  it("空输入得到空视图（无会话）", () => {
     expect(composeSidebar([], [], [])).toEqual({ by_session: [], spaces: [] });
+  });
+});
+
+describe("planEnter：进入会话决策（不改既有归属）", () => {
+  // 会话按新→旧；s3 属自定义空间 sp-work，s2 是自己的默认空间，s1 无归属
+  const ctx = {
+    sessions: ["s3", "s2", "s1"],
+    bindings: new Map([
+      ["s3", "sp-work"],
+      ["s2", "sp-default-2"],
+    ]),
+  };
+
+  it("fresh：总是新建；未指定空间落按会话默认空间，指定空间绑该空间", () => {
+    expect(planEnter({ fresh: true }, ctx)).toEqual({ action: "create", bind: "default" });
+    expect(planEnter({ fresh: true, spaceId: "sp-work" }, ctx)).toEqual({
+      action: "create",
+      bind: "space",
+    });
+  });
+
+  it("未指定空间：复用最近会话；它已有归属时不再绑定（内核 bind 对非本会话默认空间不幂等）", () => {
+    // 最近会话 s3 属自定义空间——回归守卫：此前实现会对它再调 bind，把它挪进新的默认空间
+    expect(planEnter({}, ctx)).toEqual({ action: "reuse", session_id: "s3", bind: "none" });
+    expect(planEnter({}, { sessions: ["s2"], bindings: ctx.bindings })).toEqual({
+      action: "reuse",
+      session_id: "s2",
+      bind: "none",
+    });
+  });
+
+  it("未指定空间：最近会话无任何归属时才落按会话默认空间（US-CLI-16 首条 GWT）", () => {
+    expect(planEnter({}, { sessions: ["s1"], bindings: ctx.bindings })).toEqual({
+      action: "reuse",
+      session_id: "s1",
+      bind: "default",
+    });
+  });
+
+  it("指定空间：复用该空间内最近的会话，不改别的会话的归属", () => {
+    expect(planEnter({ spaceId: "sp-work" }, ctx)).toEqual({
+      action: "reuse",
+      session_id: "s3",
+      bind: "none",
+    });
+  });
+
+  it("指定空间但该空间还没有会话：新建并绑定，绝不把最近的会话挪过来", () => {
+    // 回归守卫：此前实现会复用全局最近会话 s3 并把它重新绑定到目标空间
+    expect(planEnter({ spaceId: "sp-other" }, ctx)).toEqual({
+      action: "create",
+      bind: "space",
+    });
+  });
+
+  it("没有任何会话：新建", () => {
+    expect(planEnter({}, { sessions: [], bindings: new Map() })).toEqual({
+      action: "create",
+      bind: "default",
+    });
   });
 });

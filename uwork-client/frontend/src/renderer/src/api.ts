@@ -156,8 +156,11 @@ interface UworkBridge {
     onEvent: (
       listener: (sessionId: string, event: Record<string, unknown>) => void,
     ) => () => void;
-    // 侧栏两组列表数据（US-CLI-16；§8.6 界面分组）：主进程聚合官方会话×内核空间/绑定
+    // 侧栏两组列表数据（US-CLI-16；§8.6 界面分组）：主进程聚合官方会话×内核空间/绑定。
+    // status≠200（未登录/内核不可达）时渲染层按「不可用」处理，不当作空列表。
     listSessions: () => Promise<{
+      status: number;
+      detail?: string;
       by_session: SidebarSessionView[];
       spaces: SidebarSpaceView[];
     }>;

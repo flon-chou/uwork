@@ -23,6 +23,7 @@ describe('EmailConfigPage', () => {
         configured: true,
         version: 2,
         provider_type: 'smtp',
+        connection: {host: 'smtp.example.com', port: 25, starttls: false, username: 'smtp-user@example.com'},
         from_domain: 'mail.uwork.example',
         from_display: 'UWork',
         updated_by: 'op-1',
@@ -40,6 +41,7 @@ describe('EmailConfigPage', () => {
           configured: true,
           version: 2,
           provider_type: 'smtp',
+          connection: {host: 'smtp.example.com', port: 25, starttls: false, username: 'smtp-user@example.com'},
           from_domain: 'mail.uwork.example',
           from_display: 'UWork',
           updated_by: 'op-1',
@@ -51,7 +53,9 @@ describe('EmailConfigPage', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const {container} = render(<EmailConfigPage />);
+    await userEvent.clear(screen.getByLabelText('SMTP 主机'));
     await userEvent.type(screen.getByLabelText('SMTP 主机'), 'smtp.example.com');
+    await userEvent.clear(screen.getByLabelText('发件域名'));
     await userEvent.type(screen.getByLabelText('发件域名'), 'mail.uwork.example');
     await userEvent.type(await screen.findByLabelText(/凭证（留空则不变更）/), 'secret-token-abc');
     await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
@@ -67,7 +71,55 @@ describe('EmailConfigPage', () => {
       .find(([url, init]) => url === '/api/v1/admin/email-config' && init.method === 'PUT');
     expect(putCall).toBeDefined();
     expect(String(putCall![1].body)).toContain('smtp.example.com');
+    expect(String(putCall![1].body)).toContain('smtp-user@example.com');
     expect(String(putCall![1].body)).toContain('expected_version');
+  });
+
+  it('摘要中的非密钥配置预填，凭证保持空白', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(200, {
+        configured: true,
+        version: 3,
+        provider_type: 'smtp',
+        connection: {host: 'smtp.qq.com', port: 587, starttls: true, username: '463467022@qq.com'},
+        from_domain: 'qq.com',
+        from_display: 'UWork',
+        updated_by: 'ops000000001',
+        updated_at: '2026-11-24T00:00:00Z',
+        credential_configured: true,
+      })),
+    );
+    render(<EmailConfigPage />);
+
+    await waitFor(() => expect(screen.getByLabelText('SMTP 主机')).toHaveValue('smtp.qq.com'));
+    expect(screen.getByLabelText('端口')).toHaveValue('587');
+    expect(screen.getByLabelText('SMTP 用户名')).toHaveValue('463467022@qq.com');
+    expect(screen.getByLabelText('发件域名')).toHaveValue('qq.com');
+    expect(screen.getByLabelText('发件人显示名')).toHaveValue('UWork');
+    expect(screen.getByLabelText(/凭证（留空则不变更）/)).toHaveValue('');
+  });
+
+  it('发件域名填完整邮箱时在保存前提示且不发起保存', async () => {
+    const fetchMock = vi.fn(async (url: unknown, _init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith('/api/v1/admin/mail-config/summary')) {
+        return jsonResponse(200, {configured: false});
+      }
+      return jsonResponse(200, {configured: true});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<EmailConfigPage />);
+
+    await userEvent.type(screen.getByLabelText('SMTP 主机'), 'smtp.qq.com');
+    await userEvent.type(screen.getByLabelText('发件域名'), '463467022@qq.com');
+    await userEvent.type(screen.getByLabelText('凭证（密码/密钥）'), 'secret-token-abc');
+    await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
+
+    expect(await screen.findByText(/发件域名不能包含@/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: '确认执行'})).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url, init]) =>
+      String(url) === '/api/v1/admin/email-config' && init?.method === 'PUT')).toHaveLength(0);
   });
 
   it('测试发送结果即时回显（成功与失败两态）', async () => {

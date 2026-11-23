@@ -2535,8 +2535,9 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | `email.from_domain` | 发件域名 | 空 | 发件域名（SPF/DKIM 配置为部署事项） |
 | `email.from_display` | 发件人显示名 | UWork | 展示名 |
 
+- **配置校验（2026-11-24）**：`email.from_domain` 只接受邮件域名（如 `qq.com`），不接受完整邮箱；保存时按最终发件地址严格解析，非法值返回 400 且不落库，前端同步提示。
 - **存储载体（2026-11-20 阶段 3 Q-5 裁定登记）**：配置落 `system_email_config` 版本化行（DDL §2.7.1；version 递增即最新有效行的演进表达），配置键与表列一一对应（provider_type/connection/credential_cipher/from_domain/from_display）；发送器运行时读配置行（dev 日志投递器保留为未配置时兜底），变更对后续邮件立即生效（在途重试按旧配置完成）。
-- **端点**：`PUT /api/v1/admin/email-config`（保存，二次确认+审计 US-PLT-01 口径）、`POST /api/v1/admin/email-config/test`（发送测试邮件，回显结果）、`GET /api/v1/admin/mail-config/summary`（**只读配置摘要，2026-11-20 底座整改 T01/T12 登记**：凭据仅返回「已配置」，永不回显；留空编辑不误清空既有凭据）。
+- **端点**：`PUT /api/v1/admin/email-config`（保存，二次确认+审计 US-PLT-01 口径）、`POST /api/v1/admin/email-config/test`（发送测试邮件，回显结果）、`GET /api/v1/admin/mail-config/summary`（**只读配置摘要，2026-11-20 底座整改 T01/T12 登记**：白名单回显 `host/port/starttls/username` 等非密钥连接字段供表单预填；凭据仅返回「已配置」，永不回显；留空编辑不误清空既有凭据）。
 - **非开发装配边界（2026-11-20 底座整改 T01/T12 登记）**：生产装配不得强依赖开发投递器（dev 日志投递器仅 dev/test profile 装配）；非开发环境未配置邮件时显式失败（`EMAIL_SEND_FAILED`/配置未就绪），不静默降级、不冒充发送成功。
 - **统一管道**：验证码/邀请/重置/到期提醒/催缴/测试全部经本服务发送（US-CLI-57 通知事件登记表「邮件」列），不另建第二发送通道；配置变更对后续邮件立即生效（在途重试按旧配置完成）。
 - **失败口径**：投递失败显式 `EMAIL_SEND_FAILED`（用户侧可重试）+ 运营侧失败审计与异常告警；凭证永不出现在日志与导出。

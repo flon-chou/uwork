@@ -337,7 +337,7 @@ uwork-console/src/
 | `/ops/plan` PlansPage | PLT-09 | 管理列表 | DataTable（code/适用对象/状态/版本数/操作）+ expandable PlanVersionDiff（版本 9 列 + 双 Select diff，限额结构化）；新建 Modal 补 Form 校验；建版本 Modal 720 + LimitEditor | diff 状态走 StatusTag（现纯文本） |
 | `/ops/plan/trial` TrialPlanPage | PLT-10 | 只读看板 | MetricCard×3（批次/积分/账号）+ 版本 DataTable | 状态走 StatusTag（文案归一） |
 | `/ops/auth-config` AuthConfigPage | PLT-11 | 配置 | 单 Card 长 Form 9 项：Switch×5（两常量 disabled）、域名白名单/method_order Select mode=tags、Select×2；forceLogout 纳入 Form；先 POST impact-preview 再 ConfirmChange | 逗号串→多选；保存反馈说明生效时机 |
-| `/ops/platform/email` EmailConfigPage | PLT-19 | 配置 | Form（provider_type/host/port InputNumber/starttls Switch/from_domain/from_display/credential Password）+ ConfirmChange；摘要经 GET 预填（T12）；子 Card 测试发送 + 结果 Alert 结构化判成败 | port 数字、starttls 布尔；测试结果结构化 |
+| `/ops/platform/email` EmailConfigPage | PLT-19 | 配置 | Form（provider_type/host/username/port InputNumber/starttls Switch/from_domain（仅域名、禁完整邮箱）/from_display/credential Password）+ ConfirmChange；摘要经 GET 预填非密钥字段（T12）；子 Card 测试发送 + 结果 Alert 结构化判成败 | port 数字、starttls 布尔；测试结果结构化 |
 | `/ops/migration/experts` ExpertImportPage | PLT-13 | 向导 | Steps 4（步骤态完整）+ Upload.Dragger + 每项 Card（人设 Tag + 绑定 DataTable + 缺件 warning/未映射 info Alert + 导入按钮） | 导入补二次确认 |
 | `/ops/orgs/migration` OrgMigrationPage | PLT-12 | 管理列表 | Input 组织 ID 查询 + MetricCard×4 + 名单 DataTable（邮箱/状态 StatusTag/已加入/重发计数≥3 危险 Tag）；重发/完成 ConfirmChange | 状态走 StatusTag |
 | `/ops/reconcile` ReconcilePage | PLT-16 | 只读看板 | Tabs 4：每日恒等（HealthTag + violations 结构化列表）/每小时 frozen DataTable + SubjectActions/未配对分页 DataTable/轮次下钻 JsonDetail；SubjectActions 恢复消费 ConfirmChange + 正向调整 Modal | 裸 pre/ul→结构化；硬编码色清零 |

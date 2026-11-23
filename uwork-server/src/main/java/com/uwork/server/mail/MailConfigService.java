@@ -11,6 +11,8 @@ import jakarta.mail.Message;
 import jakarta.mail.PasswordAuthentication;
 import jakarta.mail.Session;
 import jakarta.mail.Transport;
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -67,6 +69,12 @@ public class MailConfigService implements MailSender {
         if (fromDomain == null || fromDomain.isBlank()) {
             throw new IllegalArgumentException("from_domain 必填");
         }
+        try {
+            new InternetAddress("noreply@" + fromDomain, true);
+        } catch (AddressException e) {
+            throw new IllegalArgumentException(
+                    "from_domain 只能填写域名（如 qq.com），不能是完整邮箱或包含非法字符", e);
+        }
         MailConfigRow before = configs.loadLatest().orElse(null);
         // T12 配置-2：旧版本更新冲突明确（并发保存不覆盖新值）
         if (expectedVersion != null && before != null && before.version() != expectedVersion) {
@@ -112,6 +120,13 @@ public class MailConfigService implements MailSender {
         view.put("configured", true);
         view.put("version", row.version());
         view.put("provider_type", row.providerType());
+        JsonNode connection = mapper.readTree(row.connectionJson());
+        Map<String, Object> safeConnection = new LinkedHashMap<>();
+        safeConnection.put("host", connection.path("host").asString(""));
+        safeConnection.put("port", connection.path("port").asInt(25));
+        safeConnection.put("starttls", connection.path("starttls").asBoolean(false));
+        safeConnection.put("username", connection.path("username").asString(""));
+        view.put("connection", safeConnection);
         view.put("from_domain", row.fromDomain());
         view.put("from_display", row.fromDisplay());
         view.put("updated_by", row.updatedBy());

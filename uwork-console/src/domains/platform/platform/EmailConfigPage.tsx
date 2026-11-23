@@ -1,7 +1,6 @@
-// 邮件服务配置页（US-PLT-19）：配置摘要（最近保存响应承载——GET 端点未登记）、凭证仅「已配置」、
-// 测试发送目标邮箱与结果即时回显。
+// 邮件服务配置页（US-PLT-19）：非密钥配置回显预填，凭证仅显示已配置，测试发送即时回显。
 
-import {Alert, App, Button, Card, Form, Input, Select, Space} from 'antd';
+import {Alert, App, Button, Card, Form, Input, Select, Space, type FormInstance} from 'antd';
 import {useEffect, useState} from 'react';
 import {ApiRequestError, request} from '@/api/http';
 import ConfirmChange from '@/components/ConfirmChange';
@@ -12,11 +11,32 @@ interface EmailConfigSummary {
   configured: boolean;
   version?: number;
   provider_type?: string;
+  connection?: {
+    host?: string;
+    port?: number;
+    starttls?: boolean;
+    username?: string;
+  };
   from_domain?: string;
   from_display?: string;
   updated_by?: string;
   updated_at?: string;
   credential_configured?: boolean;
+}
+
+function applySummary(form: FormInstance, result: EmailConfigSummary) {
+  if (!result.configured) {
+    return;
+  }
+  form.setFieldsValue({
+    provider_type: result.provider_type ?? 'smtp',
+    host: result.connection?.host ?? '',
+    port: result.connection?.port ?? 25,
+    starttls: result.connection?.starttls === true ? 'true' : 'false',
+    username: result.connection?.username ?? '',
+    from_domain: result.from_domain ?? '',
+    from_display: result.from_display ?? 'UWork',
+  });
 }
 
 export default function EmailConfigPage() {
@@ -36,6 +56,7 @@ export default function EmailConfigPage() {
         const result = await request<EmailConfigSummary>('/api/v1/admin/mail-config/summary');
         setSummary(result);
         setLoadedVersion(result.version ?? null);
+        applySummary(form, result);
       } catch {
         // 摘要读取失败不阻塞编辑（保存时以版本冲突显式暴露）
       }
@@ -54,6 +75,7 @@ export default function EmailConfigPage() {
         host: values['host'] ?? '',
         port: Number(values['port'] ?? 25),
         starttls: values['starttls'] === 'true',
+        username: values['username'] ?? '',
       },
       from_domain: values['from_domain'] ?? '',
       from_display: values['from_display'] || 'UWork',
@@ -67,6 +89,7 @@ export default function EmailConfigPage() {
     });
     setSummary(result);
     setLoadedVersion(result.version ?? null);
+    applySummary(form, result);
     setPending(null);
     message.success('邮件配置已保存（后续邮件立即按新配置发送）');
   };
@@ -131,6 +154,9 @@ export default function EmailConfigPage() {
           <Form.Item name="host" label="SMTP 主机" rules={[{required: true}]}>
             <Input placeholder="smtp.example.com" />
           </Form.Item>
+          <Form.Item name="username" label="SMTP 用户名">
+            <Input placeholder="463467022@qq.com" />
+          </Form.Item>
           <Form.Item name="port" label="端口" initialValue="25" rules={[{required: true}]}>
             <Input style={{width: 100}} />
           </Form.Item>
@@ -145,8 +171,18 @@ export default function EmailConfigPage() {
           </Form.Item>
         </Space>
         <Space wrap>
-          <Form.Item name="from_domain" label="发件域名" rules={[{required: true}]}>
-            <Input placeholder="mail.uwork.example" />
+          <Form.Item
+            name="from_domain"
+            label="发件域名"
+            extra="仅填写域名（如 qq.com），不要填写完整邮箱"
+            rules={[
+              {required: true},
+              {
+                pattern: /^[^@\s]+$/,
+                message: '发件域名不能包含@或空白，请填写 qq.com 这类域名',
+              },
+            ]}>
+            <Input placeholder="qq.com" />
           </Form.Item>
           <Form.Item name="from_display" label="发件人显示名" initialValue="UWork">
             <Input />
@@ -170,6 +206,7 @@ export default function EmailConfigPage() {
             ? [
                 {field: 'provider_type', after: pending['provider_type']},
                 {field: 'host', after: pending['host']},
+                {field: 'username', after: pending['username']},
                 {field: 'from_domain', after: pending['from_domain']},
                 {field: '凭证', after: pending['credential'] ? '更新为新凭证（不回显）' : '不变'},
               ]

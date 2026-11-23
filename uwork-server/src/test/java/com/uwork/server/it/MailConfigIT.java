@@ -1,6 +1,8 @@
 package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -73,6 +75,38 @@ class MailConfigIT extends ItBase {
     }
 
     @Test
+    void summaryEchoesNonSecretConnectionButNeverCredential() throws Exception {
+        mvc.perform(put("/api/v1/admin/email-config")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(configBody("qq.com", "smtp.qq.com", 587, true)))
+                .andExpect(status().isOk());
+
+        MvcResult result = mvc.perform(get("/api/v1/admin/mail-config/summary")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.connection.host").value("smtp.qq.com"))
+                .andExpect(jsonPath("$.connection.port").value(587))
+                .andExpect(jsonPath("$.connection.starttls").value(true))
+                .andExpect(jsonPath("$.connection.username").value("smtp-user@example.com"))
+                .andExpect(jsonPath("$.from_domain").value("qq.com"))
+                .andExpect(jsonPath("$.credential_configured").value(true))
+                .andReturn();
+        assertThat(result.getResponse().getContentAsString()).doesNotContain(SECRET);
+    }
+
+    @Test
+    void fromDomainRejectsFullEmailAddressBeforeSaving() throws Exception {
+        mvc.perform(put("/api/v1/admin/email-config")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(configBody("463467022@qq.com", "smtp.qq.com", 25)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(containsString("from_domain")));
+        assertThat(configs.loadLatest()).isEmpty();
+    }
+
+    @Test
     void testSendDeliversViaDevFallbackAndEchoesResult() throws Exception {
         MvcResult result = mvc.perform(post("/api/v1/admin/email-config/test")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
@@ -137,8 +171,12 @@ class MailConfigIT extends ItBase {
     }
 
     private static String configBody(String fromDomain, String host, int port) {
+        return configBody(fromDomain, host, port, false);
+    }
+
+    private static String configBody(String fromDomain, String host, int port, boolean starttls) {
         return "{\"provider_type\":\"smtp\",\"connection\":{\"host\":\"" + host + "\",\"port\":" + port
-                + ",\"starttls\":false},\"credential\":\"" + SECRET
-                + "\",\"from_domain\":\"" + fromDomain + "\",\"from_display\":\"UWork\"}";
+                + ",\"starttls\":" + starttls + ",\"username\":\"smtp-user@example.com\"},\"credential\":\""
+                + SECRET + "\",\"from_domain\":\"" + fromDomain + "\",\"from_display\":\"UWork\"}";
     }
 }

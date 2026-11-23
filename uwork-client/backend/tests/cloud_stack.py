@@ -178,6 +178,30 @@ def mysql_query(database: str, sql: str, params: tuple | None = None):
             return None if row is None else row[0]
 
 
+# 首个运营账号种子（uwork-server 的 V3__seed_bootstrap_admin.sql；口令明文登记于软件设计
+# §7.10「部署与初始化」）：净库开箱可经运营登录端点登录
+SEED_OPS_EMAIL = "super@uwork.io"
+SEED_OPS_PASSWORD = "UWork@2026"
+
+
+def ops_login(server_base: str) -> str:
+    """首个运营账号经运营登录端点登录，返回 Authorization 头值（含 ``Bearer ``）。
+
+    管理端只认 admin 会话域（软件设计 §7.10）：公共登录取得的令牌打管理端即 401，
+    跨端链需要运营身份时一律经本函数取令牌（不再注册后直接改库提权）。
+    """
+    import httpx
+
+    response = httpx.post(
+        f"{server_base}/api/v1/admin/auth/login",
+        json={"email": SEED_OPS_EMAIL, "password": SEED_OPS_PASSWORD},
+        trust_env=False,
+        timeout=30,
+    )
+    assert response.status_code == 200, response.text
+    return f"Bearer {response.json()['access_token']}"
+
+
 def wait_http(url: str, timeout_s: int) -> None:
     import httpx
 

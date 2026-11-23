@@ -26,7 +26,14 @@ from typing import Any
 import httpx
 import pytest
 import test_official_execution_probe as probe
-from cloud_stack import mysql_exec, mysql_query, reset_database, start_server, stop_server
+from cloud_stack import (
+    mysql_exec,
+    mysql_query,
+    ops_login,
+    reset_database,
+    start_server,
+    stop_server,
+)
 from test_e2e_l1 import KERNEL_SECRET, auth_headers, mail_code, wait_http
 
 SERVER_PORT = 18082  # 与 L1（18080/18081）分栈；跑前查端口残留
@@ -177,15 +184,9 @@ def _register_via_kernel(kernel_base: str, server_log: Path, email: str) -> dict
         return registered.json()
 
 
-def _seed_channel(upstream: Any, server_log: Path, kernel_base: str, stamp: int) -> None:
-    operator = _register_via_kernel(
-        kernel_base, server_log, f"l5c-op-{stamp}@example.com"
-    )
-    mysql_exec(
-        SERVER_DB,
-        "UPDATE business_account SET platform_role='operator' WHERE primary_email=%s",
-        (f"l5c-op-{stamp}@example.com",),
-    )
+def _seed_channel(upstream: Any) -> None:
+    # 运营前置：首个运营账号经运营登录端点登录（管理端只认 admin 会话域）
+    authorization = ops_login(SERVER_BASE)
     mysql_exec(
         SERVER_DB,
         "INSERT INTO business_provider_price (id, provider, model_id, currency,"
@@ -206,7 +207,7 @@ def _seed_channel(upstream: Any, server_log: Path, kernel_base: str, stamp: int)
     )
     channel = httpx.post(
         f"{SERVER_BASE}/api/v1/admin/channels",
-        headers={"Authorization": f"Bearer {operator['access_token']}"},
+        headers={"Authorization": authorization},
         json={
             "name": "l5c-primary",
             "provider": "deepseek",
@@ -376,7 +377,7 @@ def test_l5c_zero_balance_kernel_layer_rejection(
 ) -> None:
     """零余额：无预检直调 409；开轮后守卫在触达上游前拒发。"""
     stamp = int(time.time())
-    _seed_channel(upstream, stack["server_log"], stack["kernel"], stamp)
+    _seed_channel(upstream)
     account = _register_via_kernel(
         stack["kernel"], stack["server_log"], f"l5c-zero-{stamp}@example.com"
     )
@@ -430,7 +431,7 @@ def test_l5c_inflight_exhaustion_graceful_close_and_recharge_new_round(
     """在途耗尽：仅已发出单次调用完成；充值后只能新建轮。"""
     global _READ_TARGET
     stamp = int(time.time())
-    _seed_channel(upstream, stack["server_log"], stack["kernel"], stamp)
+    _seed_channel(upstream)
     account = _register_via_kernel(
         stack["kernel"], stack["server_log"], f"l5c-burn-{stamp}@example.com"
     )

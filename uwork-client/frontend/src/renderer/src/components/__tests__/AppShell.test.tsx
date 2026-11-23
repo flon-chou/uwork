@@ -31,9 +31,7 @@ function renderShell(route = "/home") {
   );
 }
 
-const enter = vi.fn(() =>
-  Promise.resolve({ status: 200, session_id: "s-new", agent_id: "agent-1" }),
-);
+const prepareDraft = vi.fn(() => Promise.resolve({ status: 200 }));
 const listSessions = vi.fn(() =>
   Promise.resolve({
     status: 200,
@@ -49,7 +47,7 @@ const listSessions = vi.fn(() =>
 );
 
 beforeEach(() => {
-  enter.mockClear();
+  prepareDraft.mockClear();
   listSessions.mockClear();
   listSessions.mockImplementation(() =>
     Promise.resolve({
@@ -67,7 +65,7 @@ beforeEach(() => {
   authStore.set({ accountId: "acct-1", email: "user@example.com" });
   vi.stubGlobal("uwork", {
     org: { me: () => ok({}) },
-    chat: { enter, listSessions },
+    chat: { prepareDraft, listSessions },
   });
 });
 
@@ -76,13 +74,12 @@ afterEach(() => {
 });
 
 describe("进入会话口径（复核修复）", () => {
-  it("「新会话」每次新建会话（fresh），不复用最近会话", async () => {
+  it("「新会话」只准备草稿并进入 /chat，不预建会话", async () => {
     renderShell();
     await userEvent.click(screen.getByRole("button", { name: /新会话/ }));
-    expect(enter).toHaveBeenCalledWith({ fresh: true });
-    // 导航在 click 的 act 作用域外异步完成，用可重试断言（并行满载下 findBy* 偶发取到旧值）
+    expect(prepareDraft).toHaveBeenCalledWith(undefined);
     await waitFor(() =>
-      expect(screen.getByTestId("location")).toHaveTextContent("/chat/s-new/agent-1"),
+      expect(screen.getByTestId("location")).toHaveTextContent("/chat"),
       { timeout: 5000 },
     );
   });

@@ -65,6 +65,8 @@ const CLASSIFY: Record<string, Semantic> = {
   revoked: 'retired',
   closed: 'retired',
   archived: 'retired',
+  // 账号临时锁定（登录失败锁定，锁定期满自动解除）：时钟形/警示色（2026-11-23 运营账号页登记）
+  locked: 'pending',
 };
 
 /** 原始状态值 → 界面文案（各页一致用语；未登记原样回显）。 */
@@ -82,6 +84,7 @@ const LABELS: Record<string, string> = {
   revoked: '已撤销',
   closed: '已关闭',
   archived: '已归档',
+  locked: '已锁定',
 };
 
 export function classifyStatus(status: string): Semantic {

@@ -134,6 +134,25 @@ describe('会话域（双入口，console-ui.md §2）', () => {
     expect(assign).toHaveBeenCalledWith('/ops/login');
   });
 
+  it('rawUnauthorized：以 401 表达业务否定的端点原样抛出问题体，不清令牌、不跳登录', async () => {
+    const assign = stubLocation('/ops/overview');
+    storeToken('tok-ops', 'ops');
+    vi.stubGlobal(
+      'fetch',
+      stubFetch(401, {status: 401, code: 'AUTH_INVALID_CREDENTIALS', detail: '旧密码错误'}),
+    );
+    const error = (await request('/api/v1/admin/me/password', {
+      method: 'PUT',
+      body: {old_password: 'x', new_password: 'y'},
+      rawUnauthorized: true,
+    }).catch((e: unknown) => e)) as ApiRequestError;
+    expect(error.problem.status).toBe(401);
+    expect(error.problem.code).toBe('AUTH_INVALID_CREDENTIALS');
+    expect(error.problem.detail).toBe('旧密码错误');
+    expect(accessToken('ops')).toBe('tok-ops');
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it('企业域请求只携带企业域令牌（运营域令牌不串用）', async () => {
     stubLocation('/ent');
     storeToken('tok-ops', 'ops');

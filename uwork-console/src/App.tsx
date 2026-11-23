@@ -35,6 +35,7 @@ const IneffectivenessPage = lazy(
   () => import('./domains/platform/ineffectiveness/IneffectivenessPage'),
 );
 const OverviewPage = lazy(() => import('./domains/platform/overview/OverviewPage'));
+const AccountsPage = lazy(() => import('./domains/platform/accounts/AccountsPage'));
 const PlaceholderPage = lazy(() => import('./domains/platform/PlaceholderPage'));
 // 企业管理域（console-ui §5.2 四组；阶段 4 T12）
 const EnterpriseWorkspacePage = lazy(() => import('./domains/enterprise/workspace/WorkspacePage'));
@@ -79,7 +80,7 @@ export default function App() {
           <Route path="/ops/plan" element={<PlansPage />} />
           <Route path="/ops/plan/trial" element={<TrialPlanPage />} />
           <Route path="/ops/auth-config" element={<AuthConfigPage />} />
-          <Route path="/ops/accounts" element={<PlaceholderPage title="运营账号管理" note="运营账号管理为后续迭代计划项，本阶段不实施。" />} />
+          <Route path="/ops/accounts" element={<AccountsPage />} />
           <Route path="/ops/platform/email" element={<EmailConfigPage />} />
           <Route path="/ops/orgs/migration" element={<OrgMigrationPage />} />
           <Route path="/ops/migration/experts" element={<ExpertImportPage />} />

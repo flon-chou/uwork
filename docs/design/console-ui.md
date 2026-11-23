@@ -239,7 +239,7 @@ uwork-console/src/
 
 ### 5.3 Header（`colorBgContainer`，细底边框）
 - 左：折叠触发 + **面包屑**（域 / 分组 / 页）。
-- 右：**主题切换**（浅 / 深 / 跟随系统，图标下拉，持久化 localStorage）+ 用户头像/名/角色下拉（**退出登录为正经菜单项**，弃裸 `<a>`；logout 语义见 T02）。**运营入口的用户下拉另含「修改密码」**（2026-11-23 运营端双入口 T7：Modal 三字段=旧密码/新密码/确认新密码 → `PUT /api/v1/admin/me/password`；成功反馈后引导重新登录），企业入口不提供该项。用户区名随入口域显示「平台运营」/「企业管理」。
+- 右：**主题切换**（浅 / 深 / 跟随系统，图标下拉，持久化 localStorage）+ 用户头像/名/角色下拉（**退出登录为正经菜单项**，弃裸 `<a>`；logout 语义见 T02）。**运营入口的用户下拉另含「修改密码」**（2026-11-23 运营端双入口 T7：Modal 三字段=旧密码/新密码/确认新密码 → `PUT /api/v1/admin/me/password`；成功反馈后引导重新登录；旧密码错误的 401 在弹层内原样呈现，不按会话失效登出），企业入口不提供该项。用户区名随入口域显示「平台运营」/「企业管理」。
 
 ### 5.4 Content
 - padding 24（`paddingLG`），全宽（后台不约束最大宽）。
@@ -293,8 +293,8 @@ uwork-console/src/
 | 语义状态 | 图标形状 | 颜色 token | 适用 |
 |---|---|---|---|
 | 草稿 / 默认 | 圆点/编辑形 | 中性 `colorTextTertiary` + `colorFillTertiary` | draft/default |
-| 已发布 / 生效 / 已接受 | 对勾形 | `colorSuccess` + `colorSuccessBg` | published/active/accepted |
-| 待处理 / 待接受 | 时钟形 | `colorWarning` + `colorWarningBg` | pending |
+| 已发布 / 生效 / 已接受 | 对勾形 | `colorSuccess` + `colorSuccessBg` | published/active/accepted；账号 `platform_role=operator`（账号页以 label 覆盖显示「平台运营」） |
+| 待处理 / 待接受 | 时钟形 | `colorWarning` + `colorWarningBg` | pending；账号临时锁定 `locked`（锁定期满自动解除，2026-11-23 登记） |
 | 失败 / 冻结 / 超限 | 叉/警示形 | `colorError` + `colorErrorBg` | error/frozen/over-limit |
 | 已退役 / 下架 / 停用 / 已过期 / 已撤销 / 已关闭 / 已归档（终态） | 减号形，**弱化** | 中性 `colorTextTertiary`（低饱和，≥4.5） | retired/disabled/expired/revoked/closed/archived（2026-11-22 整改登记扩适用） |
 

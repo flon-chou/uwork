@@ -175,6 +175,8 @@
 | Y-16 | 运营账号写操作的并发串行化 | `business_account.platform_role` 无索引（V1 结构不改），operator 行锁读为短事务内的全表行锁（毫秒级）；账号量大时须加索引迁移（演进位，不在本计划） |
 | Y-17 | 运营改密的旧密尝试限流 | 计划 T4 未列（最小闭环）：未加限流，仅 denied 留痕；与公共改密「同量级限流」（§7.5）的对齐登记移交 |
 | Y-18 | 运营账号列表的规模与可见范围 | 计划只定 `{items:[…]}`：已注销不列（与寻址 404 同口径）、创建时间倒序至多 200 行、前缀归一大小写不敏感——已回写 §7.8 |
+| Y-19 | 改密 401 与前端会话失效语义冲突 | T4 裁定「旧密码错 → 401 AUTH_INVALID_CREDENTIALS」，而 console HTTP 封装既有口径为「带令牌 401＝会话失效（清令牌＋跳登录）」——输错旧密码会被登出且看不到文案。处置：封装增显式选项 `rawUnauthorized`（该 401 原样抛出问题体，不清令牌不跳转），仅改密调用使用；已回写 §7.8。候选①改服务端状态码（违裁定，未选）、②前端特判（所选） |
+| Y-20 | StatusTag 注册表登记 | 账号状态 `locked` 归入「待处理」语义（时钟形/警示色，文案「已锁定」）；账号页对 `active` 以 label 覆盖为「正常」——console-ui §6.1 适用列同步 |
 
 ### 10.2 批次执行记录
 
@@ -185,4 +187,5 @@
 | 2 | `make cloud-test` EXIT=0（surefire 11 类 51 例，0 失败 0 错误）；全量 IT EXIT=0（surefire 67 类 365 例，0 失败 0 错误 0 跳过）；`CloudSchemaIT` 4 例含服务启动自动迁移直证；`make cloud-migrate`、`make cloud-db-reset` 实测 EXIT=0；白名单红验（`agentcore_prod` 与未确认的 `uwork_cloud` 被拒）；`pytest tests/test_e2e_l1.py` 2 passed（dev 服务启动迁移路径）；`make guardrails`、`make kernel-lint` EXIT=0 | 依赖落法见 X-6/X-7。**批次间中间态**：L1 后半 `test_e2e_l1b.py` 依赖已迁出的 trial 种子与 operator 公共令牌，批次 7 D-3 收口前为红（`make e2e-l1` 该段）。提交 `19d2ffb` |
 | 3 | `make cloud-test` EXIT=0（surefire 11 类 51 例）；全量 IT EXIT=0（surefire 68 类 373 例，0 失败 0 错误 0 跳过）；新增 `AdminLoginIT` 8 例；`make guardrails` EXIT=0 | 既有 35 个经 `ItAccounts.registerOperator` 取令牌的 IT 断言与用例零改动通过（Y-3）；`DualProductLineIT` 端点登记清单补 `POST /api/v1/admin/auth/login`。**判据落点说明**：「公共端点令牌调管理端 → 401」本批以既有端点 `/api/v1/admin/audit-events` 为采样（`/api/v1/admin/accounts` 于批次 4 实现，届时补该路径断言）。提交 `2dd9cc1` |
 | 4 | `make cloud-test` EXIT=0（surefire 11 类 51 例）；全量 IT EXIT=0（surefire 70 类 385 例，0 失败 0 错误 0 跳过）；新增 `AdminAccountsIT` 8 例（含并发互回收红验）、`AdminPasswordIT` 4 例；`AdminLoginIT` 补 `/api/v1/admin/accounts` 的 401 断言；`AdminPermissionIT` 全端点采样纳入 6 个新端点；`make guardrails` EXIT=0 | 自我保护两码 `OPERATOR_SELF_REVOCATION_FORBIDDEN`/`LAST_OPERATOR_PROTECTED` 为 §7.8 既有登记，本批落码；`ACCOUNT_NOT_FOUND` 按 T0 登记落码。提交 `33e59c3` |
-| 5 | `make console-check` EXIT=0（typecheck 通过；vitest 119 例全过，基线 101＋新增 18）；`pnpm build` EXIT=0（构建产物不入库）；`make guardrails` EXIT=0 | 令牌 key 取舍见 Y-11。既有 `Login.test`／`http.test` 中直接断言被改行为的用例随行为同步改写（旧「统一登录走公共端点」语义已被裁定替换）；`AdminLayout` 的 F-24 operator 探测与域切换器由入口域门控替代。Header 用户区名随入口域显示（企业入口不再误显「平台运营」）。console-ui §5.2 顺带补登既有遗漏的 `/ops/ineffectiveness`。**既有现象**：vitest 日志 107 条 jsdom `getComputedStyle(elt, pseudoElt)` 未实现报错来自既有渲染表格的测试（基线提交 `c0144ee` 同数），非本批引入 |
+| 5 | `make console-check` EXIT=0（typecheck 通过；vitest 119 例全过，基线 101＋新增 18）；`pnpm build` EXIT=0（构建产物不入库）；`make guardrails` EXIT=0 | 令牌 key 取舍见 Y-11。既有 `Login.test`／`http.test` 中直接断言被改行为的用例随行为同步改写（旧「统一登录走公共端点」语义已被裁定替换）；`AdminLayout` 的 F-24 operator 探测与域切换器由入口域门控替代。Header 用户区名随入口域显示（企业入口不再误显「平台运营」）。console-ui §5.2 顺带补登既有遗漏的 `/ops/ineffectiveness`。**既有现象**：vitest 日志 107 条 jsdom `getComputedStyle(elt, pseudoElt)` 未实现报错来自既有渲染表格的测试（基线提交 `c0144ee` 同数），非本批引入。提交 `9e817b4` |
+| 6 | `make console-check` EXIT=0（typecheck 通过；vitest 22 文件 130 例全过）；`pnpm build` EXIT=0；`make guardrails` EXIT=0（含 GUARDRAIL-14：改密弹层置共享层、布局壳挂入口，未反向导入业务域） | `/ops/accounts` 由占位转实现；运营入口用户菜单增「修改密码」。Y-19 的 401 语义冲突由组件测试暴露后处置；账号页加载失败只呈现错误与重试，不误显空态 |

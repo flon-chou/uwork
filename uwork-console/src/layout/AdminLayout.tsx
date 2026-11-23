@@ -17,6 +17,7 @@ import {
   ExportOutlined,
   InboxOutlined,
   ImportOutlined,
+  KeyOutlined,
   LogoutOutlined,
   MailOutlined,
   MoonOutlined,
@@ -32,10 +33,11 @@ import {
 import {Avatar, Breadcrumb, Dropdown, Flex, Layout, Menu, Switch, theme} from 'antd';
 import type {ItemType} from 'antd/es/menu/interface';
 import {useQuery} from '@tanstack/react-query';
-import {useMemo} from 'react';
+import {useMemo, useState} from 'react';
 import type {ReactElement} from 'react';
 import {Outlet, useLocation, useNavigate} from 'react-router';
 import {accessToken, clearToken, currentDomain, loginPath, request} from '../api/http';
+import ChangePasswordModal from '../components/ChangePasswordModal';
 import {useThemeMode} from '../theme/ThemeProvider';
 
 /** 企业管理域菜单 IA（§5.2：4 组；组织用量与审计不展示——US-ENT-12 P1；
@@ -189,6 +191,8 @@ export default function AdminLayout() {
         .map(group => group.group),
     [nav, location.pathname],
   );
+  // 运营入口用户菜单的「修改密码」弹层（console-ui.md §5.3；企业入口不提供）
+  const [passwordOpen, setPasswordOpen] = useState(false);
 
   // 前端路由守卫：当前入口域无令牌 → 回对应入口登录页（另一域令牌不认；会话语义见 T02）
   if (!accessToken(domain)) {
@@ -207,8 +211,15 @@ export default function AdminLayout() {
   };
 
   const userMenu = {
-    items: [{key: 'logout', icon: <ExportOutlined />, label: '退出登录'}],
-    onClick: () => {
+    items: [
+      ...(inOps ? [{key: 'password', icon: <KeyOutlined />, label: '修改密码'}] : []),
+      {key: 'logout', icon: <ExportOutlined />, label: '退出登录'},
+    ],
+    onClick: ({key}: {key: string}) => {
+      if (key === 'password') {
+        setPasswordOpen(true);
+        return;
+      }
       clearToken(domain);
       window.location.assign(loginPath(domain));
     },
@@ -216,6 +227,7 @@ export default function AdminLayout() {
 
   return (
     <Layout style={{minHeight: '100vh'}}>
+      {inOps && <ChangePasswordModal open={passwordOpen} onCancel={() => setPasswordOpen(false)} />}
       <Layout.Sider width={240} collapsible collapsedWidth={64} theme="light" style={{borderRightWidth: 1, borderRightStyle: 'solid', borderRightColor: token.colorBorderSecondary}}>
         <div style={{padding: token.paddingSM, display: 'flex', alignItems: 'center', gap: token.marginXS}}>
           <span

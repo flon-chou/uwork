@@ -6,6 +6,7 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {MemoryRouter, Route, Routes} from 'react-router';
 import {cleanup, render, screen, waitFor} from '@/test/render';
+import userEvent from '@testing-library/user-event';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import App, {EntryRedirect} from '../App';
 import {accessToken, clearToken, currentDomain, storeToken} from '../api/http';
@@ -186,6 +187,30 @@ describe('令牌域隔离与入口域门控', () => {
     ['概览', '市场供给', '模型与计价', '账号与访问', '治理与账务', '迁移工具', '平台运营'].forEach(expectAbsent);
     expectVisible('企业管理');
     expect(document.querySelector('.ant-segmented')).toBeNull();
+  });
+
+  it('运营入口用户菜单含「修改密码」（打开改密弹层）与「退出登录」；企业入口不提供改密', async () => {
+    storeToken('tok-ops', 'ops');
+    stubFetch();
+    renderLayout('/ops/overview');
+    await screen.findByText('ops-page-content');
+    // 用户区在 Header（面包屑亦含入口域名，取最后一处）
+    const userArea = screen.getAllByText('平台运营').at(-1) as HTMLElement;
+    await userEvent.hover(userArea);
+    expect(await screen.findByText('修改密码')).toBeInTheDocument();
+    expect(screen.getByText('退出登录')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('修改密码'));
+    expect(await screen.findByText('确认修改')).toBeInTheDocument();
+
+    cleanup();
+    stubLocation('/');
+    clearToken('ops');
+    storeToken('tok-user', 'user');
+    renderLayout('/ent');
+    await screen.findByText('ent-page-content');
+    await userEvent.hover(screen.getAllByText('企业管理').at(-1) as HTMLElement);
+    expect(await screen.findByText('退出登录')).toBeInTheDocument();
+    expect(screen.queryByText('修改密码')).toBeNull();
   });
 
   it('菜单 IA：运营组路由统一 /ops 前缀，企业组维持 /ent*，两组无交集', () => {

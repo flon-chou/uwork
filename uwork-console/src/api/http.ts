@@ -63,6 +63,11 @@ export interface RequestOptions {
   token?: string | null;
   /** 文件上传等原始体 */
   rawBody?: BodyInit;
+  /**
+   * 401 不按「会话失效」处理：不清令牌、不跳登录，把服务端问题体原样抛给调用方。
+   * 仅用于自身以 401 表达业务否定的端点（如运营改密的旧密码错误，软件设计 §7.8）。
+   */
+  rawUnauthorized?: boolean;
 }
 
 export async function request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -85,9 +90,9 @@ export async function request<T = unknown>(path: string, options: RequestOptions
   } catch (e) {
     throw new ApiRequestError({status: 0, detail: `网络错误：${String(e)}`});
   }
-  if (response.status === 401 && token) {
+  if (response.status === 401 && token && !options.rawUnauthorized) {
     // 登录态调用失效：清当前域令牌并回对应入口登录页（两域分储，另一域令牌不动）；
-    // 无令牌调用（登录/公开面）按普通错误体解析
+    // 无令牌调用（登录/公开面）与显式 rawUnauthorized 的调用按普通错误体解析
     clearToken(domain);
     const target = loginPath(domain);
     if (globalThis.location && globalThis.location.pathname !== target) {

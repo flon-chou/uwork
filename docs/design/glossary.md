@@ -157,8 +157,9 @@
 | 中文名 | 代码标识 | 定义 | 禁用同义词 | 适用面 |
 |---|---|---|---|---|
 | UWork | `uwork` | 平台产品名（用户定名 2026-11-03，待商标/域名检索确认，冲突则走 D-01-R1 换名）；包名、数据根 `~/.uwork`、开发根 `~/.uwork-dev` 同名派生 | WorkDeck Next（旧工程代号）、workdeck-next | 三处统一（产品名场景） |
-| 外观 | `appearance` | 客户端视觉两轴总称：明度（`appearance.mode`：light/dark/system）× 皮肤（`appearance.theme`）；取值真源=渲染层 theme/tokens.css 与皮肤覆盖层（client-ui.md） | 配色方案、主题模式 | 客户端设置面与设计文档 |
-| 皮肤 | `appearance.theme` | 表面族/描边/动作/选中/渐变的稀疏覆盖层（白名单见 client-ui.md）；不改文字、状态色与几何；内置「纸墨」（default）／「黛山」（dai） | 主题皮肤、配色 | 客户端设置面 |
+| 外观 | `appearance` | 客户端视觉明度偏好：`appearance.mode` 取 light/dark/system；唯一实现为明度单轴＋账户菜单外观画廊 | 配色方案、主题模式 | 客户端设置面与设计文档 |
+| 纸墨 | `paper_ink` | UWork 客户端艺术方向：暖纸表面、墨色文字、青绿主色；强调中性克制，不做政务文书主题化包装 | — | 客户端设计文档 |
+| 主题包 | `theme_package` | P2 演进位：未来可选的整套语义 token 覆盖方案；当前不实现皮肤轴、覆盖层或白名单，存量 `appearance.theme` 值仅忽略 | 皮肤、主题皮肤、配色 | 设计文档 |
 
 ### A.3 易混词簇裁定速查
 

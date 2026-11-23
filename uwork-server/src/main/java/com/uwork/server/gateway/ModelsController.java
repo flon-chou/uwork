@@ -1,6 +1,5 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.gateway.ChannelJson.CatalogEntry;
 import com.uwork.server.gateway.dto.ModelView;
 import com.uwork.server.gateway.dto.ModelView.EffectivePrice;
 import java.math.BigDecimal;

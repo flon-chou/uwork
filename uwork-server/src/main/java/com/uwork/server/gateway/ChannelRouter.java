@@ -2,7 +2,6 @@ package com.uwork.server.gateway;
 
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
-import com.uwork.server.gateway.ChannelJson.CatalogEntry;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;

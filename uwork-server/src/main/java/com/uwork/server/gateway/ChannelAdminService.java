@@ -1,6 +1,5 @@
 package com.uwork.server.gateway;
 
-import tools.jackson.databind.JsonNode;
 import com.uwork.server.admin.AdminAuditWriter;
 import com.uwork.server.shared.ShortId;
 import java.sql.Timestamp;
@@ -8,20 +7,27 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
-/** 渠道管理服务（US-PLT-05 后端半边）：密钥信封加密落库、结构校验、operator 审计（P-2/P-3 收口后鉴权由拦截器统一）。 */
+/** 渠道管理服务（US-PLT-05 后端半边）：密钥信封加密落库、结构校验、operator 审计。 */
 @Service
 public class ChannelAdminService {
 
     private final ChannelRepository channels;
     private final ChannelKeyCipher cipher;
     private final AdminAuditWriter audit;
+    private final ObjectMapper mapper;
 
     public ChannelAdminService(
-            ChannelRepository channels, ChannelKeyCipher cipher, AdminAuditWriter audit) {
+            ChannelRepository channels,
+            ChannelKeyCipher cipher,
+            AdminAuditWriter audit,
+            ObjectMapper mapper) {
         this.channels = channels;
         this.cipher = cipher;
         this.audit = audit;
+        this.mapper = mapper;
     }
 
     public ChannelRepository.ChannelRow create(
@@ -31,15 +37,20 @@ public class ChannelAdminService {
             String apiKey,
             Integer priority,
             Integer weight,
-            JsonNode retryPolicy,
-            JsonNode paramMapping,
-            JsonNode modelCatalog,
+            RetryPolicy retryPolicy,
+            ParamMapping paramMapping,
+            List<CatalogEntry> modelCatalog,
             String status) {
-        if (retryPolicy != null) {
-            ChannelJson.validateRetryPolicy(retryPolicy);
+        JsonNode retryPolicyJson = retryPolicy == null
+                ? null
+                : ChannelJson.writeRetryPolicy(retryPolicy, mapper);
+        if (retryPolicyJson != null) {
+            ChannelJson.validateRetryPolicy(retryPolicyJson);
         }
-        ChannelJson.validateParamMapping(paramMapping);
-        ChannelJson.validateModelCatalog(modelCatalog);
+        JsonNode paramMappingJson = ChannelJson.writeParamMapping(paramMapping, mapper);
+        ChannelJson.validateParamMapping(paramMappingJson);
+        JsonNode modelCatalogJson = ChannelJson.writeModelCatalog(modelCatalog, mapper);
+        ChannelJson.validateModelCatalog(modelCatalogJson);
         ChannelRepository.ChannelRow row = new ChannelRepository.ChannelRow(
                 ShortId.next(),
                 name,
@@ -48,9 +59,9 @@ public class ChannelAdminService {
                 cipher.encrypt(apiKey),
                 priority == null ? 0 : priority,
                 weight == null ? 1 : weight,
-                retryPolicy == null ? "{}" : retryPolicy.toString(),
-                paramMapping.toString(),
-                modelCatalog.toString(),
+                retryPolicyJson == null ? "{}" : retryPolicyJson.toString(),
+                paramMappingJson.toString(),
+                modelCatalogJson.toString(),
                 status == null ? "active" : status,
                 null);
         channels.insert(row);
@@ -71,18 +82,27 @@ public class ChannelAdminService {
             String apiKey,
             Integer priority,
             Integer weight,
-            JsonNode retryPolicy,
-            JsonNode paramMapping,
-            JsonNode modelCatalog,
+            RetryPolicy retryPolicy,
+            ParamMapping paramMapping,
+            List<CatalogEntry> modelCatalog,
             String status) {
-        if (retryPolicy != null) {
-            ChannelJson.validateRetryPolicy(retryPolicy);
+        JsonNode retryPolicyJson = retryPolicy == null
+                ? null
+                : ChannelJson.writeRetryPolicy(retryPolicy, mapper);
+        if (retryPolicyJson != null) {
+            ChannelJson.validateRetryPolicy(retryPolicyJson);
         }
-        if (paramMapping != null) {
-            ChannelJson.validateParamMapping(paramMapping);
+        JsonNode paramMappingJson = paramMapping == null
+                ? null
+                : ChannelJson.writeParamMapping(paramMapping, mapper);
+        if (paramMappingJson != null) {
+            ChannelJson.validateParamMapping(paramMappingJson);
         }
-        if (modelCatalog != null) {
-            ChannelJson.validateModelCatalog(modelCatalog);
+        JsonNode modelCatalogJson = modelCatalog == null
+                ? null
+                : ChannelJson.writeModelCatalog(modelCatalog, mapper);
+        if (modelCatalogJson != null) {
+            ChannelJson.validateModelCatalog(modelCatalogJson);
         }
         if (status != null && !status.equals("active") && !status.equals("disabled")) {
             throw new IllegalArgumentException("status 仅允许 active/disabled");
@@ -99,9 +119,9 @@ public class ChannelAdminService {
                 apiKey == null ? null : cipher.encrypt(apiKey),
                 priority,
                 weight,
-                retryPolicy == null ? null : retryPolicy.toString(),
-                paramMapping == null ? null : paramMapping.toString(),
-                modelCatalog == null ? null : modelCatalog.toString(),
+                retryPolicyJson == null ? null : retryPolicyJson.toString(),
+                paramMappingJson == null ? null : paramMappingJson.toString(),
+                modelCatalogJson == null ? null : modelCatalogJson.toString(),
                 status);
         if (!updated) {
             throw new IllegalArgumentException("渠道不存在：" + id);

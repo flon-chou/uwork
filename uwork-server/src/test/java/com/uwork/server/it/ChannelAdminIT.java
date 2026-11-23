@@ -47,6 +47,22 @@ class ChannelAdminIT extends ItBase {
     }
 
     @Test
+    void listsSixProductionPresetsWithoutCredentials() throws Exception {
+        MvcResult result = mvc.perform(get("/api/v1/admin/channel-presets")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(6))
+                .andExpect(jsonPath("$[0].provider").value("dashscope"))
+                .andReturn();
+
+        String response = result.getResponse().getContentAsString();
+        assertThat(response).doesNotContain("api_key", "apiKey", "credential", "secret");
+        Integer channels = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_model_channel", Integer.class);
+        assertThat(channels).isZero();
+    }
+
+    @Test
     void createChannelEncryptsKeyAndNeverEchoesIt() throws Exception {
         MvcResult result = mvc.perform(post("/api/v1/admin/channels")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
@@ -96,6 +112,83 @@ class ChannelAdminIT extends ItBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(channelBody("sk", "{\"not\":\"array\"}")))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void renameRejectsNonStringValues() throws Exception {
+        mvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(channelBody("sk", "[]")
+                                .replace("\"param_mapping\":{",
+                                        "\"param_mapping\":{\"rename\":{\"reasoning_effort\":123},")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void retryPolicyRejectsUnconsumedFields() throws Exception {
+        mvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(channelBody("sk", "[]")
+                                .replace("\"timeout_ms\":30000}",
+                                        "\"timeout_ms\":30000,\"future_strategy\":1}")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void modelCatalogRejectsNumericIdentifiers() throws Exception {
+        mvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(channelBody("sk", "[{\"model_id\":123,\"upstream_model_id\":\"m\"}]")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void typedConfigurationRoundTripsAsSnakeCaseJson() throws Exception {
+        String body = channelBody("sk-typed", "[{\"model_id\":\"m\",\"upstream_model_id\":\"upstream-m\"}]")
+                .replace("\"param_mapping\":{",
+                        "\"param_mapping\":{\"rename\":{\"reasoning_effort\":\"effort\"},"
+                                + "\"protocol\":\"openai\",");
+        MvcResult created = mvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.retry_policy.max_retries").value(2))
+                .andExpect(jsonPath("$.retry_policy.timeout_ms").value(30000))
+                .andExpect(jsonPath("$.param_mapping.protocol").value("openai"))
+                .andExpect(jsonPath("$.param_mapping.rename.reasoning_effort").value("effort"))
+                .andExpect(jsonPath("$.model_catalog[0].model_id").value("m"))
+                .andReturn();
+        String id = JSON.readTree(created.getResponse().getContentAsString()).path("id").asText();
+
+        mvc.perform(patch("/api/v1/admin/channels/" + id)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"retry_policy\":{\"max_retries\":0,\"timeout_ms\":1000},"
+                                + "\"param_mapping\":{\"passthrough_fields\":[\"model\"],"
+                                + "\"rename\":{\"model\":\"upstream_model\"},\"protocol\":\"anthropic\"},"
+                                + "\"model_catalog\":[{\"model_id\":\"m2\",\"upstream_model_id\":\"upstream-m2\"}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.retry_policy.max_retries").value(0))
+                .andExpect(jsonPath("$.retry_policy.timeout_ms").value(1000))
+                .andExpect(jsonPath("$.param_mapping.protocol").value("anthropic"))
+                .andExpect(jsonPath("$.param_mapping.rename.model").value("upstream_model"))
+                .andExpect(jsonPath("$.model_catalog[0].upstream_model_id").value("upstream-m2"));
+
+        JsonNode storedRetry = JSON.readTree(jdbc.queryForObject(
+                "SELECT retry_policy FROM business_model_channel WHERE id = ?", String.class, id));
+        JsonNode storedMapping = JSON.readTree(jdbc.queryForObject(
+                "SELECT param_mapping FROM business_model_channel WHERE id = ?", String.class, id));
+        JsonNode storedCatalog = JSON.readTree(jdbc.queryForObject(
+                "SELECT model_catalog FROM business_model_channel WHERE id = ?", String.class, id));
+        assertThat(storedRetry.path("max_retries").asInt()).isZero();
+        assertThat(storedRetry.path("timeout_ms").asInt()).isEqualTo(1000);
+        assertThat(storedMapping.path("protocol").asText()).isEqualTo("anthropic");
+        assertThat(storedMapping.path("rename").path("model").asText()).isEqualTo("upstream_model");
+        assertThat(storedCatalog.path(0).path("upstream_model_id").asText()).isEqualTo("upstream-m2");
     }
 
     @Test

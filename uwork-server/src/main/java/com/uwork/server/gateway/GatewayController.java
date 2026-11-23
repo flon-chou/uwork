@@ -39,7 +39,6 @@ public class GatewayController {
     private final AdmissionService admission;
     private final ChannelRouter router;
     private final ErrorClassifier classifier;
-    private final RetryPolicy retryPolicy;
     private final GatewayCodec codec;
     private final UpstreamClient upstream;
     private final GuardService guard;
@@ -50,7 +49,6 @@ public class GatewayController {
             AdmissionService admission,
             ChannelRouter router,
             ErrorClassifier classifier,
-            RetryPolicy retryPolicy,
             GatewayCodec codec,
             UpstreamClient upstream,
             GuardService guard,
@@ -60,7 +58,6 @@ public class GatewayController {
         this.admission = admission;
         this.router = router;
         this.classifier = classifier;
-        this.retryPolicy = retryPolicy;
         this.codec = codec;
         this.upstream = upstream;
         this.guard = guard;
@@ -350,7 +347,7 @@ public class GatewayController {
                                 "上游返回 " + failureStatus + "（" + failureName + "）")
                         .withProperty("http_status", failureStatus == null ? -1 : failureStatus);
             }
-            int maxRetries = retryPolicy.maxRetries(candidate.channel().retryPolicyJson());
+            int maxRetries = RetryPolicy.maxRetries(candidate.channel().retryPolicyJson());
             if (errorClass == Class.RETRYABLE && sameChannelRetries < maxRetries) {
                 sameChannelRetries++;
             } else {

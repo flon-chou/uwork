@@ -1,6 +1,9 @@
 package com.uwork.server.gateway.dto;
 
-import tools.jackson.databind.JsonNode;
+import com.uwork.server.gateway.CatalogEntry;
+import com.uwork.server.gateway.ParamMapping;
+import com.uwork.server.gateway.RetryPolicy;
+import java.util.List;
 
 /** 渠道局部更新请求（PATCH /api/v1/admin/channels/{id}；§6.9 登记）。null 字段保持原值。 */
 public record ChannelPatchRequest(
@@ -10,7 +13,7 @@ public record ChannelPatchRequest(
         String api_key,
         Integer priority,
         Integer weight,
-        JsonNode retry_policy,
-        JsonNode param_mapping,
-        JsonNode model_catalog,
+        RetryPolicy retry_policy,
+        ParamMapping param_mapping,
+        List<CatalogEntry> model_catalog,
         String status) {}

@@ -63,7 +63,7 @@ from uwork_kernel.model_preference import (
 from uwork_kernel.model_switch import build_model_switch_router
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.rag_hooks import SessionKbAttachments, build_rag_middleware_factory
-from uwork_kernel.runtime_auth import RuntimeAuthState, build_runtime_auth_router, runtime_auth
+from uwork_kernel.runtime_auth import RuntimeAuthState, build_runtime_auth_router
 from uwork_kernel.space_policy import (
     PermissionModeWhitelistFilter,
     build_space_policy_factory,
@@ -93,7 +93,7 @@ def build_app(
     account_id: str | None = None,
     auth_state: RuntimeAuthState | None = None,
 ) -> FastAPI:
-    auth_state = auth_state or runtime_auth
+    auth_state = auth_state or RuntimeAuthState.from_env()
     RoundBilling.configure_auth(auth_state)
     if account_id is None:
         engine_db = data_root / BOOTSTRAP_DIR / "engine.db"

@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import httpx
-import pytest
 import test_official_execution_probe as probe
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
@@ -16,7 +15,10 @@ from uwork_kernel.identity import sign_ticket
 
 SECRET = b"stream-fixture-secret-0123456789"
 ACCOUNT = "qz4m2xk7ab3c"
-FIXTURE = Path(__file__).parents[2] / "frontend" / "src" / "main" / "__tests__" / "fixtures" / "official-stream-frames.sse"
+FIXTURE = (
+    Path(__file__).parents[2]
+    / "frontend/src/main/__tests__/fixtures/official-stream-frames.sse"
+)
 
 
 def _upstream() -> FastAPI:
@@ -26,10 +28,23 @@ def _upstream() -> FastAPI:
     async def completions(request: Request) -> StreamingResponse:
         await request.json()
 
+        def frame(delta: dict, finish_reason: str | None = None) -> bytes:
+            choice = {"index": 0, "delta": delta}
+            if finish_reason is not None:
+                choice["finish_reason"] = finish_reason
+            payload = {
+                "id": "chatcmpl-fixture",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "probe-small",
+                "choices": [choice],
+            }
+            return f"data: {json.dumps(payload)}\n\n".encode()
+
         async def sse():
-            yield b'data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":0,"model":"probe-small","choices":[{"index":0,"delta":{"role":"assistant","content":"fixture"}}]}\n\n'
-            yield b'data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":0,"model":"probe-small","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
-            yield b'data: [DONE]\n\n'
+            yield frame({"role": "assistant", "content": "fixture"})
+            yield frame({}, "stop")
+            yield b"data: [DONE]\n\n"
 
         return StreamingResponse(sse(), media_type="text/event-stream")
 
@@ -103,9 +118,14 @@ def test_official_stream_fixture_matches_kernel(tmp_path, monkeypatch):
                 expected.append({key: frame[key] for key in (
                     "type", "reply_id", "block_id", "tool_call_id", "delta", "name", "value",
                     "finished_reason") if key in frame})
+        keys = (
+            "type", "reply_id", "block_id", "tool_call_id", "delta", "name", "value",
+            "finished_reason",
+        )
+
         def stable(frame):
             result = {}
-            for key in ("type", "reply_id", "block_id", "tool_call_id", "delta", "name", "value", "finished_reason"):
+            for key in keys:
                 if key not in frame:
                     continue
                 value = frame[key]

@@ -168,6 +168,21 @@ def test_gateway_model_without_token_sends_no_request(monkeypatch):
     assert captured == []
 
 
+def test_fresh_app_does_not_inherit_previous_runtime_auth(tmp_path, monkeypatch):
+    import uwork_kernel.billing_round as billing_round
+
+    monkeypatch.delenv("UWORK_KERNEL_BEARER", raising=False)
+    monkeypatch.delenv("UWORK_GATEWAY_TOKEN", raising=False)
+    state = RuntimeAuthState("login-a", "gateway-a")
+    _app(tmp_path / "first", ACCOUNT, state)
+    assert billing_round.runtime_auth is state
+    _app(tmp_path / "second", ACCOUNT)
+    assert billing_round.runtime_auth.snapshot().gateway_token is None
+    with pytest.raises(HTTPException) as exc:
+        _model([])
+    assert exc.value.status_code == 503
+
+
 def test_tokens_not_written_to_account_database(tmp_path, monkeypatch):
     monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data"))
     app = _app(tmp_path, ACCOUNT, RuntimeAuthState())

@@ -5,6 +5,7 @@ import { activeAccountId, kernelTicketJson, supervisor } from "./auth";
 import { ensureGatewayCredential } from "./gateway-credential";
 import { composeSidebar } from "./chat-sidebar";
 import { parseEventStream } from "./chat-stream";
+import { DraftSessionRegistry } from "./draft-session";
 
 interface StreamState {
   controller: AbortController;
@@ -12,11 +13,7 @@ interface StreamState {
 }
 
 const openStreams = new Map<string, StreamState>();
-const draftEntries = new Map<string, {
-  promise: Promise<{ session_id: string; agent_id: string }>;
-  session_id?: string;
-  bind_status?: number;
-}>();
+const draftSessions = new DraftSessionRegistry();
 
 function getWindow(id: number | null): BrowserWindow | null {
   if (id === null) return null;
@@ -115,18 +112,13 @@ async function bindSession(sessionId: string, spaceId?: string): Promise<number>
   return response.status;
 }
 
-async function createSession(
+function createSession(
   draftId: string,
-  spaceId: string | undefined,
+  _spaceId: string | undefined,
   modelId: string,
 ): Promise<{ session_id: string; agent_id: string }> {
-  const existing = draftEntries.get(draftId);
-  if (existing?.session_id !== undefined) {
-    return { session_id: existing.session_id, agent_id: (await ensureAgent()) };
-  }
-  if (existing !== undefined) return existing.promise;
-  const config = await gatewayConfig(modelId);
-  const promise = (async () => {
+  return draftSessions.ensure(draftId, async () => {
+    const config = await gatewayConfig(modelId);
     const agentId = await ensureAgent();
     const response = await kernelFetch("/sessions/", {
       method: "POST",
@@ -137,17 +129,8 @@ async function createSession(
         || typeof body.session_id !== "string") {
       throw new Error(`会话创建失败（${response.status}）`);
     }
-    const entry = draftEntries.get(draftId);
-    if (entry !== undefined) entry.session_id = body.session_id;
     return { session_id: body.session_id, agent_id: agentId };
-  })();
-  draftEntries.set(draftId, { promise });
-  try {
-    return await promise;
-  } catch (error) {
-    draftEntries.delete(draftId);
-    throw error;
-  }
+  });
 }
 
 async function ensureSession(input: {
@@ -155,7 +138,7 @@ async function ensureSession(input: {
 }): Promise<{ status: number; session_id?: string; agent_id?: string; detail?: string }> {
   try {
     const created = await createSession(input.draftId, input.spaceId, input.modelId);
-    const entry = draftEntries.get(input.draftId);
+    const entry = draftSessions.get(input.draftId);
     if (entry !== undefined && entry.bind_status === undefined) {
       entry.bind_status = await bindSession(created.session_id, input.spaceId);
     }

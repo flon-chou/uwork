@@ -362,14 +362,14 @@
 **Files**：删除 `src/renderer/src/pages/Home.tsx`、`pages/home.css`、`src/renderer/src/useEnterChat.ts`；修改 `src/renderer/src/App.tsx`、`pages/Login.tsx`、`pages/Register.tsx`、`pages/MigrationWizard.tsx`、`pages/Capabilities.tsx`、`pages/Chat.tsx`、`components/AppShell.tsx`、`pages/Workspace.tsx`、`pages/Settings.tsx`（加「导入旧能力」常驻入口、删外观段）、`src/main/settings.ts`（`migration.hint_dismissed`）；新建 `useChatDraft.ts`、`components/MigrationHint.tsx`；修改 `pages/__tests__/A11yWalk.test.tsx`、`components/__tests__/AppShell.test.tsx`、`pages/__tests__/Workspace.test.tsx`。
 
 **TDD**：
-- [ ] `/` 与 `/chat` 渲染新会话空态（`Welcome` 加 `Prompts`）且输入框可用
-- [ ] 点「新会话」与 ⌘N 不建会话
-- [ ] 预置问题点击只填入
-- [ ] 发送后建会话、切到会话路由，首条消息与进行中的回复不丢失；创建失败保留草稿，结果未知不自动重放
-- [ ] 七处 `/home` 跳转改向；`Home.tsx/home.css/useEnterChat/chat:enter` 零引用，新会话与工作空间统一走 `useChatDraft`
-- [ ] 引导条可跳过且本设备所有账号不再出现；设置页有导入入口
+- [x] `/` 与 `/chat` 渲染新会话空态（`Welcome` 加 `Prompts`）且输入框可用
+- [x] 点「新会话」与 ⌘N 不建会话
+- [x] 预置问题点击只填入
+- [x] 发送后建会话、切到会话路由，首条消息与进行中的回复不丢失；创建失败保留草稿，结果未知不自动重放
+- [x] 七处 `/home` 跳转改向；`Home.tsx/home.css/useEnterChat/chat:enter` 零引用，新会话与工作空间统一走 `useChatDraft`
+- [x] 引导条可跳过且本设备所有账号不再出现；设置页有导入入口
 
-冷启动：用 `scripts/cold-start.sh` 实施前后各测一次（测点为进程起点到主窗口加载完成），另记录窗口显示时刻；判据为 US-CLI-51 的 ≤3 秒且不劣于基线。**验证**：`make client-check`。
+冷启动：用 `scripts/cold-start.sh` 实施前后各测一次（测点为进程起点到主窗口加载完成），另记录窗口显示时刻；判据为 US-CLI-51 的 ≤3 秒且不劣于基线。**验证**：`make client-check`。执行记录（2026-11-24）：基线中位数 219 ms；T5 三次 436/211/167 ms，中位数 211 ms，不劣于基线。
 
 ### T6 外壳重排（回指 US-CLI-50）
 

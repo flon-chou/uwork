@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Chat } from "../Chat";
 import { authStore } from "../../authStore";
+import { useChatDraft } from "../../useChatDraft";
 
 type EventListener = (sessionId: string, event: Record<string, unknown>) => void;
 
@@ -40,6 +41,7 @@ function stubChat() {
   const setLastModel = vi.fn().mockResolvedValue({ ok: true });
   vi.stubGlobal("uwork", {
     chat: {
+      prepareDraft: vi.fn().mockImplementation(async (options?: { spaceId?: string; modelId?: string }) => ({ status: 200, ...options })),
       open, close, history, send, interrupt, setModel, modelConfig,
       onEvent: (listener: EventListener) => {
         listeners.push(listener);
@@ -94,7 +96,7 @@ describe("Chat 会话工作台", () => {
     await waitFor(() => expect(stub.history).toHaveBeenCalledWith({
       sessionId: "s-chat-1", agentId: "agent-1",
     }));
-    await waitFor(() => expect(stub.open).toHaveBeenCalledWith("s-chat-1", "agent-1", null));
+    await waitFor(() => expect(stub.open).toHaveBeenCalledWith("s-chat-1", "agent-1", "cursor-1"));
     unmount();
     expect(stub.close).toHaveBeenCalledWith("s-chat-1");
   });
@@ -126,6 +128,26 @@ describe("Chat 会话工作台", () => {
     expect(screen.queryByRole("button", { name: "拒绝" })).toBeNull();
   });
 
+  it("加载更早消息使用 before，且不覆盖最新流游标", async () => {
+    const stub = stubChat();
+    stub.history
+      .mockResolvedValueOnce({ status: 200, body: {
+        messages: [{ id: "m2", role: "user", content: "新消息" }],
+        event_cursor: "cursor-1", is_running: false, has_more: true,
+      } })
+      .mockResolvedValueOnce({ status: 200, body: {
+        messages: [{ id: "m1", role: "user", content: "更早消息" }],
+        event_cursor: null, is_running: false, has_more: false,
+      } });
+    renderChat(<Chat sessionId="s-chat-1" agentId="agent-1" />);
+    expect(await screen.findByText("新消息")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "加载更早消息" }));
+    expect(await screen.findByText("更早消息")).toBeInTheDocument();
+    expect(stub.history).toHaveBeenLastCalledWith({ sessionId: "s-chat-1", agentId: "agent-1", before: "m2" });
+    expect(stub.open).toHaveBeenCalledTimes(1);
+    expect(stub.open).toHaveBeenCalledWith("s-chat-1", "agent-1", "cursor-1");
+  });
+
   it("预置问题只填入输入框，不直接发送", async () => {
     const stub = stubChat();
     renderChat(<Chat sessionId={null} agentId={null} />);
@@ -138,6 +160,7 @@ describe("Chat 会话工作台", () => {
     const stub = stubChat();
     renderChat(<Chat sessionId={null} agentId={null} />);
     const input = await screen.findByPlaceholderText("输入内容，Enter 发送");
+    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-a"));
     fireEvent.change(input, { target: { value: "首条消息" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(stub.send).toHaveBeenCalledTimes(1));
@@ -145,6 +168,45 @@ describe("Chat 会话工作台", () => {
       text: "首条消息", modelId: "m-a", draftId: expect.any(String),
     });
     expect(await screen.findByText("会话已建立")).toBeInTheDocument();
+  });
+
+  it("发送结果未知时保留草稿且不自动重放", async () => {
+    const stub = stubChat();
+    stub.send.mockResolvedValue({ status: 409, body: { code: "CHAT_RESULT_UNKNOWN", detail: "超时" } });
+    renderChat(<Chat sessionId={null} agentId={null} />);
+    const input = await screen.findByPlaceholderText("输入内容，Enter 发送");
+    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-a"));
+    fireEvent.change(input, { target: { value: "可能已发送" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText(/发送结果未知/)).toBeInTheDocument();
+    expect(stub.send).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("会话已建立")).toBeNull();
+  });
+
+  it("工作空间入口把草稿空间与模型带入 /chat", async () => {
+    stubChat();
+    window.uwork.workspace.list = vi.fn().mockResolvedValue({ status: 200, body: {
+      spaces: [{ id: "s1", name: "空间一", kind: "normal", status: "active", owner_type: "account", owner_id: "account-a" }],
+    } });
+    function DraftEntry() {
+      const startDraft = useChatDraft();
+      return <button onClick={() => void startDraft({ spaceId: "s1", modelId: "m-b" })}>进入空间草稿</button>;
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/workspace"]}>
+          <Routes>
+            <Route path="/workspace" element={<DraftEntry />} />
+            <Route path="/chat" element={<Chat sessionId={null} agentId={null} />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "进入空间草稿" }));
+    expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("空间一"));
+    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-b"));
   });
 
   it("草稿期切换模型按账号保存，已建立会话切换失败不改本地值", async () => {

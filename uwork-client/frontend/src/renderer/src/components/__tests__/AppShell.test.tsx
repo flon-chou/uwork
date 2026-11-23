@@ -17,7 +17,7 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname}{location.search}</div>;
 }
 
-function renderShell(route = "/home") {
+function renderShell(route = "/chat") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -65,6 +65,7 @@ beforeEach(() => {
   authStore.set({ accountId: "acct-1", email: "user@example.com" });
   vi.stubGlobal("uwork", {
     org: { me: () => ok({}) },
+    migration: { hint: () => Promise.resolve({ legacy_detected: false, hint_dismissed: false }) },
     chat: { prepareDraft, listSessions },
   });
 });
@@ -82,6 +83,13 @@ describe("进入会话口径（复核修复）", () => {
       expect(screen.getByTestId("location")).toHaveTextContent("/chat"),
       { timeout: 5000 },
     );
+  });
+
+  it("⌘N 只准备草稿并进入 /chat，不预建会话", async () => {
+    renderShell("/workspace");
+    await userEvent.keyboard("{Meta>}n{/Meta}");
+    expect(prepareDraft).toHaveBeenCalledWith(undefined);
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat"));
   });
 
   it("内核不可达时列表显示不可用与重试，不伪装成空态", async () => {
@@ -157,7 +165,7 @@ describe("设置与工作空间入口位置（2026-11-23 裁定）", () => {
     renderShell();
     const nav = screen.getByLabelText("主导航");
     expect(withinNav(nav, "工作空间")).toBe(false);
-    expect(withinNav(nav, "概览")).toBe(true);
+    expect(withinNav(nav, "概览")).toBe(false);
     expect(withinNav(nav, "知识库")).toBe(true);
   });
 });

@@ -1,28 +1,17 @@
 /**
- * 设置页（阶段 5 T-d07 外观段；US-CLI-70）：外观三选一（light/dark/system），
- * 即时生效持久化无需重启；跟随系统解析 OS 偏好；token 单源见 theme.ts。
- * 泳道 c T-c03 将在本页追加「模型偏好」页签（共享文件串行合并）。
- * 负例红线：设置面不提供壁纸/拟态玻璃/自定义 CSS 注入入口（§11.1 键域只含 appearance.mode）。
+ * 设置页：模型偏好、旧能力导入与版本更新。
+ * 外观统一收口到账户菜单画廊，设置面不再提供外观或皮肤入口。
  */
 
-import { Alert, Button, Card, Modal, Segmented, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from "antd";
+import { Alert, Button, Card, Modal, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { appearanceStore, useAppearanceMode } from "../appearanceStore";
-import { themeStore, useThemeId } from "../themeStore";
-import { SKINS } from "../theme/skins";
-import type { AppearanceMode } from "../theme";
+import { useNavigate } from "react-router";
 import { useEffect, useMemo, useState } from "react";
 import type {ColumnsType} from "antd/es/table";
 import type {ModelRow, OverrideEntry, PreferencesResult} from "../api";
 // T-d05 接线（泳道合并）：偏好页倍率列（三处同源之二；§5.7 展示位置②）
 import { ModelRatioColumn } from "../components/ModelRatioColumn";
 import "./settings.css";
-
-const MODE_OPTIONS: Array<{ label: string; value: AppearanceMode }> = [
-  { label: "浅色", value: "light" },
-  { label: "深色", value: "dark" },
-  { label: "跟随系统", value: "system" },
-];
 
 /** 关于与更新段（T-d08）：当前版本＋stable 通道展示＋手动检查/下载/确认安装。 */
 function AboutAndUpdate() {
@@ -127,79 +116,24 @@ function AboutAndUpdate() {
 }
 
 export function Settings() {
-  const mode = useAppearanceMode();
-  const skinId = useThemeId();
-
-  // 恢复持久化外观（settings.device.json → store；恢复失败保持默认 system）
-  useEffect(() => {
-    // 外观恢复（settings.device.json；桩桥/偏好域单测可无此成员——防御式读取）
-    void Promise.resolve(
-      window.uwork.settings.getAppearance?.() ?? Promise.resolve({ mode: "system" }),
-    ).then((result) => {
-      if (result.mode === "light" || result.mode === "dark" || result.mode === "system") {
-        appearanceStore.set(result.mode);
-      }
-      if (typeof result.theme === "string") themeStore.set(result.theme);
-    });
-  }, []);
-
-  const change = (next: AppearanceMode) => {
-    appearanceStore.set(next);
-    void window.uwork.settings.setAppearance(next);
-  };
-
-  const changeSkin = (next: string) => {
-    themeStore.set(next);
-    void window.uwork.settings.setTheme?.(next);
-  };
-
+  const navigate = useNavigate();
   return (
     <div className="uw-page">
       <div className="uw-page-inner">
         <div className="uw-page-head">
           <div>
             <h1 className="uw-page-title">设置</h1>
-            <p className="uw-page-sub">外观、模型偏好与版本更新</p>
+            <p className="uw-page-sub">模型偏好、数据迁移与版本更新</p>
           </div>
         </div>
         <Space direction="vertical" style={{ width: "100%" }} size="large">
-          <Card title="外观" size="small">
-            <div data-testid="appearance-mode">
-              <Segmented
-                aria-label="外观模式"
-                options={MODE_OPTIONS}
-                value={mode}
-                onChange={(value) => change(value as AppearanceMode)}
-              />
-              <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
-                浅色 / 深色 / 跟随系统（跟随系统时按操作系统外观即时解析）；变更即时生效并持久化，无需重启。
+          <Card title="数据与迁移" size="small">
+            <Space direction="vertical">
+              <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                导入旧版本的能力安装记录；旧目录只读，不修改。
               </Typography.Paragraph>
-            </div>
-            <div data-testid="appearance-theme">
-              <Typography.Paragraph strong style={{ marginBottom: 8 }}>皮肤</Typography.Paragraph>
-              <div className="uw-skin-row">
-                {SKINS.map((skin) => (
-                  <button
-                    key={skin.id}
-                    type="button"
-                    aria-label={`皮肤 ${skin.name}`}
-                    aria-pressed={skinId === skin.id}
-                    className={`uw-skin-card${skinId === skin.id ? " uw-skin-card-selected" : ""}`}
-                    onClick={() => changeSkin(skin.id)}
-                  >
-                    <span className="uw-skin-swatches" aria-hidden="true">
-                      <span className="uw-skin-swatch" style={{ background: skin.preview.surface }} />
-                      <span className="uw-skin-swatch" style={{ background: skin.preview.primary }} />
-                      <span className="uw-skin-swatch" style={{ background: skin.preview.accent }} />
-                    </span>
-                    <span className="uw-skin-name">{skin.name}</span>
-                  </button>
-                ))}
-              </div>
-              <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
-                皮肤只替换表面与主色族；文字、状态色与几何保持不变，切换即时生效并持久化。
-              </Typography.Paragraph>
-            </div>
+              <Button onClick={() => navigate("/migration")}>导入旧能力</Button>
+            </Space>
           </Card>
           {/* 泳道合并：模型偏好页（T-c03）与关于与更新（T-d08）堆叠段 */}
           <ModelPreferencesPage />

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Navigate, Route, Routes, useNavigate, useParams } from "react-router";
 import { Button } from "antd";
-import { Home } from "./pages/Home";
 import { Login } from "./pages/Login";
 import { Forgot } from "./pages/Forgot";
 import { Register } from "./pages/Register";
@@ -117,12 +116,11 @@ export function App() {
 
   return (
     <Routes>
-      <Route path="/" element={<Navigate to={loggedIn ? "/home" : "/login"} replace />} />
+      <Route path="/" element={loggedIn ? <AppShell><Chat sessionId={null} agentId={null} /></AppShell> : <Navigate to="/login" replace />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/forgot" element={<Forgot />} />
       <Route path="/invite" element={inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />} />
-      <Route path="/home" element={guarded(<Home />)} />
       <Route path="/organization" element={guarded(<Organization />)} />
       {/* 阶段 5 T-d03：计费页路由（T-d01：游客可浏览套餐与价格表——购买引导登录） */}
       <Route

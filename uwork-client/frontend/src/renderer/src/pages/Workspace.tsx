@@ -352,7 +352,7 @@ function MemoryPanel({ space }: { space: SpaceRowView }) {
 
 export function Workspace() {
   const queryClient = useQueryClient();
-  const enterChat = useChatDraft();
+  const startDraft = useChatDraft();
   const [creating, setCreating] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -455,7 +455,7 @@ export function Workspace() {
         type="link"
         size="small"
         data-testid={`enter-chat-${space.id}`}
-        onClick={() => void enterChat({ spaceId: space.id })}
+        onClick={() => void startDraft({ spaceId: space.id })}
       >
         进入会话
       </Button>
@@ -517,7 +517,7 @@ export function Workspace() {
             type="primary"
             size="small"
             data-testid="enter-chat-header"
-            onClick={() => void enterChat()}
+            onClick={() => void startDraft()}
           >
             进入会话
           </Button>

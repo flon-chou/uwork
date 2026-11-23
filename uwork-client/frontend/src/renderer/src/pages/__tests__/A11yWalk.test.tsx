@@ -4,12 +4,9 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
-import { Home } from "../Home";
-import { authStore } from "../../authStore";
 
 function stubUwork() {
   vi.stubGlobal("uwork", {
@@ -55,41 +52,20 @@ function withProviders(ui: React.ReactElement) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  authStore.set(null);
 });
 
 describe("键盘走查与可访问名（T-d09）", () => {
-  it("外观三选一：radio 组可聚焦、键盘可切换（Tab＋方向走查）、组有可访问名", async () => {
+  it("设置页移除外观段，保留可访问的旧能力导入入口", async () => {
     stubUwork();
     withProviders(<Settings />);
-    const group = await screen.findByTestId("appearance-mode");
-    // 组有可访问名（aria-label）
-    const segmented = group.querySelector("[aria-label='外观模式']");
-    expect(segmented).not.toBeNull();
-    // 键盘 Tab 聚焦 radio 组；每个 radio 经可访问名可查（label 关联＝可访问名存在）
-    const radios = screen.getAllByRole("radio");
-    expect(radios.length).toBe(3);
-    for (const label of ["浅色", "深色", "跟随系统"]) {
-      expect(screen.getByRole("radio", { name: label })).toBeInTheDocument();
-    }
+    expect(await screen.findByRole("button", { name: "导入旧能力" })).toBeEnabled();
+    expect(screen.queryByTestId("appearance-mode")).toBeNull();
+    expect(screen.queryByTestId("appearance-theme")).toBeNull();
   });
 
   it("检查更新按钮可达且有可访问名（role=button）", async () => {
     stubUwork();
     withProviders(<Settings />);
     expect(await screen.findByRole("button", { name: /检查更新/ })).toBeInTheDocument();
-  });
-
-  it("危险操作二次确认：退出登录需确认（不直接退出）", async () => {
-    const user = userEvent.setup();
-    stubUwork();
-    authStore.set({ accountId: "acct00000001", email: "a@b.c" });
-    withProviders(<Home />);
-    await user.click(await screen.findByRole("button", { name: /退出登录/ }));
-    // 出现确认弹层（危险操作不直接执行）
-    expect(await screen.findByText(/确认退出登录/)).toBeInTheDocument();
-    // 取消则不退出（antd 两字中文按钮自动插空格，正则兼容）
-    await user.click(screen.getByRole("button", { name: /取\s*消/ }));
-    expect(authStore.get()).not.toBeNull();
   });
 });

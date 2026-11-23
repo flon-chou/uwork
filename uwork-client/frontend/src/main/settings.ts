@@ -24,6 +24,7 @@ export interface DeviceSettings {
   schema_version: number;
   appearance: { mode: AppearanceMode; theme: string };
   composer?: { last_model_id?: Record<string, string> };
+  migration?: { hint_dismissed?: boolean };
   sidebar?: { collapsed?: boolean };
   notifications?: { enabled_types?: string[]; dnd_window?: unknown };
   tray?: { close_action?: unknown };
@@ -81,11 +82,13 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
         ? appearance.theme
         : DEFAULT_SKIN_ID;
     const composer = parsed.composer as { last_model_id?: unknown } | undefined;
+    const migration = parsed.migration as { hint_dismissed?: unknown } | undefined;
     return {
       settings: {
         ...defaults(), ...parsed,
         appearance: { mode, theme },
         composer: { last_model_id: modelMap(composer?.last_model_id) },
+        migration: { hint_dismissed: migration?.hint_dismissed === true },
       } as DeviceSettings,
       recovered: false,
     };
@@ -98,6 +101,7 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
 export type DeviceSettingsPatch = {
   appearance?: Partial<DeviceSettings["appearance"]>;
   composer?: { last_model_id?: Record<string, string> };
+  migration?: { hint_dismissed?: boolean };
   sidebar?: { collapsed?: boolean };
 } & Partial<Pick<DeviceSettings, "notifications" | "tray" | "network">>;
 
@@ -131,6 +135,14 @@ export function saveDeviceSettings(
     }
     next.composer = {
       last_model_id: { ...current.composer?.last_model_id, ...incoming },
+    };
+  }
+  if (patch.migration?.hint_dismissed !== undefined) {
+    if (typeof patch.migration.hint_dismissed !== "boolean") {
+      throw new Error("迁移引导位须为布尔值");
+    }
+    next.migration = {
+      hint_dismissed: patch.migration.hint_dismissed,
     };
   }
   mkdirSync(dataRoot, { recursive: true });

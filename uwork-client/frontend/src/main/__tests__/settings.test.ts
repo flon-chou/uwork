@@ -89,6 +89,16 @@ describe("settings.device.json（T-d07）", () => {
     expect(settings.sidebar?.collapsed).toBe(true);
   });
 
+  it("迁移引导跳过位按设备保存，切账号仍生效", () => {
+    const root = tempRoot();
+    expect(loadDeviceSettings(root).settings.migration?.hint_dismissed).not.toBe(true);
+    saveDeviceSettings(root, { migration: { hint_dismissed: true } });
+    saveDeviceSettings(root, { composer: { last_model_id: { "account-b": "model-b" } } });
+    const { settings } = loadDeviceSettings(root);
+    expect(settings.migration?.hint_dismissed).toBe(true);
+    expect(settings.composer?.last_model_id).toEqual({ "account-b": "model-b" });
+  });
+
   it("部分更新合并写回（保留其他键域）", () => {
     const root = tempRoot();
     saveDeviceSettings(root, { appearance: { mode: "light" } });

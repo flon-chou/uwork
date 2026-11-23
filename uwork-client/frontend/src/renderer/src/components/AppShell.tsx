@@ -9,7 +9,6 @@ import {
   AppstoreOutlined,
   BankOutlined,
   BookOutlined,
-  HomeOutlined,
   LeftOutlined,
   PlusOutlined,
   RightOutlined,
@@ -19,12 +18,13 @@ import {
 } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { Tooltip } from "antd";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { useAuthStore } from "../authStore";
 import { useChatDraft } from "../useChatDraft";
 import { BrandSeal } from "./BrandSeal";
 import { OfflineBanner } from "./OfflineBanner";
+import { MigrationHint } from "./MigrationHint";
 import { SessionTree } from "./SessionTree";
 import "./shell.css";
 
@@ -40,7 +40,6 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   {
     label: "工作台",
     items: [
-      { to: "/home", label: "概览", icon: <HomeOutlined /> },
       { to: "/knowledge", label: "知识库", icon: <BookOutlined /> },
     ],
   },
@@ -61,7 +60,17 @@ const ACCOUNT_ITEMS: NavItem[] = [
 export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const email = useAuthStore((s) => s?.email ?? "");
-  const enterChat = useChatDraft();
+  const startDraft = useChatDraft();
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        void startDraft();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [startDraft]);
   const location = useLocation();
   const { data: orgMe } = useQuery({
     queryKey: ["org-me"],
@@ -115,7 +124,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           className={`uw-newchat${inChat ? " uw-newchat-current" : ""}`}
           // 「新会话」＝每次新建会话（fresh；各落按会话默认空间，US-CLI-16）——
           // 此前复用最近会话，实机上永远只有一条会话（2026-11-23 审核轮复核修复）
-          onClick={() => void enterChat()}
+          onClick={() => void startDraft()}
           title="新会话"
         >
           <PlusOutlined />
@@ -157,6 +166,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
       <div className="uw-main uw-recipe-canvas">
         <OfflineBanner />
+        <MigrationHint />
         {children}
       </div>
     </div>

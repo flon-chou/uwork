@@ -6,6 +6,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { authStore } from "./authStore";
 import type { AuthCallResult } from "./api";
 
 const ok = (body: AuthCallResult["body"]): Promise<AuthCallResult> => Promise.resolve({ status: 200, body });
@@ -71,7 +72,8 @@ const uworkStub: Window["uwork"] = {
     onEvent: () => () => {},
   },
   migration: {
-    hint: () => Promise.resolve({ legacy_detected: false }),
+    hint: () => Promise.resolve({ legacy_detected: false, hint_dismissed: false }),
+    dismissHint: () => Promise.resolve({ dismissed: true }),
     scan: () => ok({ items: [] }),
     import: () => ok({ imported: 0 }),
   },
@@ -124,6 +126,7 @@ const uworkStub: Window["uwork"] = {
 describe("App 冒烟", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    authStore.set(null);
   });
 
   it("restore 无持久会话时渲染登录页", async () => {
@@ -140,5 +143,18 @@ describe("App 冒烟", () => {
     expect(screen.getByLabelText("邮箱")).toBeInTheDocument();
     // antd 对两字中文按钮自动插入空格（可访问名「登 录」），用正则兼容
     expect(screen.getByRole("button", { name: /登\s*录/ })).toBeInTheDocument();
+  });
+
+  it.each(["/", "/chat"])("登录后 %s 直接渲染新会话空态", async (route) => {
+    vi.stubGlobal("uwork", uworkStub);
+    authStore.set({ accountId: "account-a", email: "a@example.com" });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[route]}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("输入内容，Enter 发送")).toBeEnabled();
   });
 });

@@ -116,7 +116,8 @@ interface UworkBridge {
   };
   // 阶段 5 T-d09/T-b09：迁移引导位（只读检测）＋导入向导（preload 白名单 IPC 类型）
   migration: {
-    hint: () => Promise<{ legacy_detected: boolean }>;
+    hint: () => Promise<{ legacy_detected: boolean; hint_dismissed?: boolean }>;
+    dismissHint: () => Promise<{ dismissed: boolean }>;
     scan: () => Promise<AuthCallResult>;
     import: (ids: string[]) => Promise<AuthCallResult>;
   };

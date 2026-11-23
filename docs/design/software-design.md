@@ -2709,7 +2709,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 **创建会话**：新会话点击只进入草稿态，不调用官方 `POST /sessions/`；首条消息发送时由 `ensureSession({draftId, spaceId?, modelId})` 创建，体带 `chat_model_config {type, credential_id, model, parameters:{}}`、不带 `name`（官方自动命名），再绑定空间。同进程同 `draftId` 复用同一 Promise；维护 `draftId → {session_id, bind_status}`，绑定失败重试只补绑定。
 
-**草稿五态**：`draft`（可编辑/选空间/选模型，无 session_id）→`creating`（禁重复发送，单飞创建）→`active`（路由切会话页，空间只读）；明确失败→`create_failed`（保留草稿并重试）；超时/响应丢失→`create_unknown`（不自动重放，提示刷新并披露可能空会话）。进程重启不重放未确认 `draftId`。官方 `POST /sessions/` 仍不把业务 space_id 传为官方 workspace_id，cwd 保持空；业务关联与 execution_root 由绑定端点落库。
+**草稿五态**：`draft`（可编辑/选空间/选模型，无 session_id）→`creating`（禁重复发送，单飞创建）→`active`（路由切会话页，空间只读）；明确失败→`create_failed`（保留草稿并重试）；超时/响应丢失→`create_unknown`（不自动重放，提示刷新并披露可能空会话）。进程重启不重放未确认 `draftId`。官方 `POST /sessions/` 仍不把业务 space_id 传为官方 workspace_id，cwd 保持空；业务关联与 execution_root 由绑定端点落库。主进程发送错误码：`CHAT_SEND_FAILED`＝尚未尝试投递；`CHAT_RESULT_UNKNOWN`＝已尝试投递但响应丢失，界面禁止自动重发并提示刷新会话列表。
 
 ## 8.7 记忆：空间目录 + 单例注册表
 

@@ -99,7 +99,7 @@ export default function MigrationWizard() {
                   <Button type="primary" loading={busy} onClick={() => void detect()}>
                     开始检测
                   </Button>
-                  <Button onClick={() => navigate("/home")}>跳过，全新开始</Button>
+                  <Button onClick={() => navigate("/")}>跳过，全新开始</Button>
                 </Space>
               </Space>
             </Card>
@@ -151,7 +151,7 @@ export default function MigrationWizard() {
                   onClick={() => void runImport()}>
                   导入所选（{selected.size}）
                 </Button>
-                <Button onClick={() => navigate("/home")}>跳过，稍后再说</Button>
+                <Button onClick={() => navigate("/")}>跳过，稍后再说</Button>
               </Space>
             </Card>
           )}

@@ -105,7 +105,7 @@ function EmailPasswordForm({ navigate }: { navigate: ReturnType<typeof useNaviga
         accountId: String(result.body.account_id ?? ""),
         email: values.email,
       });
-      navigate("/home");
+      navigate("/");
       return;
     }
     setError(detailOf(result));

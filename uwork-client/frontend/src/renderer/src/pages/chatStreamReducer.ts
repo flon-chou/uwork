@@ -113,7 +113,7 @@ export function applyStreamEvent(
   }
   if (event.type === "TRANSPORT_ERROR") {
     return upsert({ ...state, running: false }, `${replyId}:transport`, "system",
-      "连接中断，请重新打开会话", "terminal");
+      event.message ?? "连接中断，请重新打开会话", "terminal");
   }
   return state;
 }

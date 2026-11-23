@@ -124,6 +124,7 @@ const api = {
   migration: {
     // T-d09 旧根只读检测（引导位）＋T-b09 导入向导（白名单 IPC；旧根只读在内核强制）
     hint: () => ipcRenderer.invoke("migration:hint"),
+    dismissHint: () => ipcRenderer.invoke("migration:dismissHint"),
     scan: () => ipcRenderer.invoke("migration:scan"),
     import: (ids: string[]) => ipcRenderer.invoke("migration:import", ids),
   },

@@ -11,7 +11,7 @@ import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from ".
 import { registerBillingIpc } from "./billing";
 // 阶段 5 T-d07：设备级设置 IPC（settings.device.json）
 import { registerSettingsIpc, registerModelPreferencesIpc } from "./settings-ipc";
-import { loadDeviceSettings } from "./settings";
+import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 面）
 import { registerKbIpc } from "./kb";
 // 阶段 5 T-d08：应用内更新（策略层＋安装链挂接）
@@ -121,7 +121,12 @@ async function bootstrap(): Promise<void> {
   ensureDataRoot(dataRoot());
   ipcMain.handle("migration:hint", () => ({
     legacy_detected: legacyRootHint(defaultLegacyRoot(homedir())),
+    hint_dismissed: loadDeviceSettings(dataRoot()).settings.migration?.hint_dismissed === true,
   }));
+  ipcMain.handle("migration:dismissHint", () => {
+    saveDeviceSettings(dataRoot(), { migration: { hint_dismissed: true } });
+    return { dismissed: true };
+  });
   // 阶段 5 T-a02：工作空间域 IPC（追加挂接段；跨泳道共享文件不重排他人段）
   registerWorkspaceIpc();
   // 阶段 5 T-a07：会话工作台 IPC（SSE 转发＋打断；窗口解析沿 invite 形制）

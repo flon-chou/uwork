@@ -206,7 +206,7 @@ export default function Capabilities() {
           onCancel={() => setDetail(null)}
           onOk={() => {
             setDetail(null);
-            void navigate("/home");
+            void navigate("/");
           }}
           okText="前往管理"
           cancelText="关闭"

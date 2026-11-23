@@ -307,6 +307,7 @@ export function registerChatIpc(resolveWindow: () => BrowserWindow | null): void
       if (ensured.status !== 200 || ensured.session_id === undefined) return ensured;
       sessionId = ensured.session_id;
     }
+    let dispatchAttempted = false;
     try {
       return await serializeSession(sessionId, async () => {
         if (modelId === undefined) {
@@ -315,6 +316,7 @@ export function registerChatIpc(resolveWindow: () => BrowserWindow | null): void
         }
         await openRound(sessionId as string, modelId);
         const agentId = await sessionAgentId(sessionId as string);
+        dispatchAttempted = true;
         const response = await kernelFetch("/chat/", {
           method: "POST",
           body: JSON.stringify({
@@ -325,7 +327,13 @@ export function registerChatIpc(resolveWindow: () => BrowserWindow | null): void
         return { status: response.status, body: await readJson(response) };
       });
     } catch (error) {
-      return { status: 409, body: { detail: String(error) } };
+      return {
+        status: 409,
+        body: {
+          detail: String(error),
+          code: dispatchAttempted ? "CHAT_RESULT_UNKNOWN" : "CHAT_SEND_FAILED",
+        },
+      };
     }
   });
   ipcMain.handle("chat:modelConfig", async (_e, modelId: string) => {

@@ -43,13 +43,26 @@ public class LoginService {
         this.clock = clock;
     }
 
+    /** 公共登录：签发 user 会话域（管理端接口不接受本域会话，软件设计 §7.10）。 */
     public AuthSessionResponse login(String email, String password, String ip) {
+        AccountRow account = authenticate(email, password, ip, AuditService.AUDIT_LOGIN);
+        audit.append(
+                AuditService.AUDIT_LOGIN, account.id(), ip, Map.of("method", "email_password"));
+        return sessions.issue(account.id(), account.policyVersion(), SessionService.CHANNEL_USER);
+    }
+
+    /**
+     * 凭据校验（公共登录与运营登录共用，软件设计 §7.5）：邮箱归一、入口 IP 限流、账号锁定、
+     * 密码校验与失败锁定；失败一律 401／423 并落 denied 审计（审计 action 与 IP 限流按入口，
+     * 账号失败锁定两入口合计）。成功返回账号行，由调用方按入口写成功审计并签发对应会话域。
+     */
+    AccountRow authenticate(String email, String password, String ip, String auditAction) {
         String normalized = RegistrationService.normalize(email);
         RegistrationService.assertEmailFormat(normalized);
-        rateLimiter.checkIp(ip);
+        rateLimiter.checkIp(ip, auditAction);
         AccountRow account = accounts.findByEmail(normalized).orElse(null);
         if (account == null) {
-            audit.appendDenied("auth.login", normalized, ip, Map.of("reason", "no_account"));
+            audit.appendDenied(auditAction, normalized, ip, Map.of("reason", "no_account"));
             throw new ApiException(
                     ApiError.AUTH_INVALID_CREDENTIALS, HttpStatus.UNAUTHORIZED,
                     GENERIC_CREDENTIALS_ERROR);
@@ -66,22 +79,20 @@ public class LoginService {
             accounts.unlock(account.id());
         }
         if (account.passwordHash() == null) {
-            audit.appendDenied(
-                    "auth.login", account.id(), ip, Map.of("reason", "no_password"));
+            audit.appendDenied(auditAction, account.id(), ip, Map.of("reason", "no_password"));
             throw new ApiException(
                             ApiError.AUTH_INVALID_CREDENTIALS, HttpStatus.UNAUTHORIZED,
                             GENERIC_CREDENTIALS_ERROR)
                     .withProperty("set_password_guidance", true);
         }
         if (!"active".equals(account.status())) {
-            audit.appendDenied(
-                    "auth.login", account.id(), ip, Map.of("reason", account.status()));
+            audit.appendDenied(auditAction, account.id(), ip, Map.of("reason", account.status()));
             throw new ApiException(
                     ApiError.AUTH_INVALID_CREDENTIALS, HttpStatus.UNAUTHORIZED,
                     GENERIC_CREDENTIALS_ERROR);
         }
         if (!PasswordHasher.verify(password, account.passwordHash())) {
-            audit.appendDenied("auth.login", account.id(), ip, Map.of("reason", "bad_password"));
+            audit.appendDenied(auditAction, account.id(), ip, Map.of("reason", "bad_password"));
             if (rateLimiter.shouldLockAccount(account.id())) {
                 accounts.lock(account.id(), clock.now().plus(LoginRateLimiter.ACCOUNT_FAILURE_WINDOW));
                 audit.append(
@@ -103,7 +114,6 @@ public class LoginService {
                     ApiError.AUTH_INVALID_CREDENTIALS, HttpStatus.UNAUTHORIZED,
                     GENERIC_CREDENTIALS_ERROR);
         }
-        audit.append("auth.login", account.id(), ip, Map.of("method", "email_password"));
-        return sessions.issue(account.id(), account.policyVersion());
+        return account;
     }
 }

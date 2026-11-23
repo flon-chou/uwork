@@ -4,6 +4,7 @@ import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
 import com.uwork.server.auth.AccountRepository;
 import com.uwork.server.auth.SessionAuth;
+import com.uwork.server.auth.SessionService;
 import com.uwork.server.auth.dto.SessionPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -16,6 +17,10 @@ import org.springframework.web.servlet.HandlerInterceptor;
  * （软件设计 §7.10 校验顺序①；阶段 2 P-9「无鉴权面（dev）」就此收口）。
  * 无凭证/无效令牌＝401 AUTH_INVALID_CREDENTIALS（沿用登录态语义）；非 operator＝403 ADMIN_FORBIDDEN
  * （§7.8，2026-11-20 阶段 3 Q-2 裁定登记）并写 denied 审计。
+ *
+ * <p>会话域校验（§7.8/§7.10，运营端双入口计划 T2）：管理端只认运营登录端点签发的 admin 域会话——
+ * operator 的公共会话（域 user）一律 401 AUTH_INVALID_CREDENTIALS 并写 denied 审计；
+ * 校验序＝角色先、域后（非 operator 的既有 403 口径不变）。
  */
 @Component
 public class AdminAuthInterceptor implements HandlerInterceptor {
@@ -37,6 +42,13 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
         if (!"operator".equals(role)) {
             auditWriter.deniedAccess(principal.accountId(), request.getRequestURI());
             throw new ApiException(ApiError.ADMIN_FORBIDDEN, HttpStatus.FORBIDDEN, "仅平台运营可访问管理端");
+        }
+        if (!SessionService.CHANNEL_ADMIN.equals(principal.channel())) {
+            auditWriter.deniedAccess(principal.accountId(), request.getRequestURI());
+            throw new ApiException(
+                    ApiError.AUTH_INVALID_CREDENTIALS,
+                    HttpStatus.UNAUTHORIZED,
+                    "仅接受运营入口的登录会话，请经运营入口重新登录");
         }
         AdminContext.setOperator(principal.accountId());
         return true;

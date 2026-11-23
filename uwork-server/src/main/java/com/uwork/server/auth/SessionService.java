@@ -15,11 +15,20 @@ import org.springframework.transaction.annotation.Transactional;
  * 不使在途轮失效；轮换历史在 business_auth_refresh_token（token_hash 唯一，原子消费）。
  * 轮换核心事务在 {@link SessionRotationCore}；失效/复用的会话撤销在核心事务回滚、
  * 行锁释放后以独立事务执行，再返回 401——撤销不随异常回滚。
+ *
+ * <p>会话域（软件设计 §7.10）：签发时随入口定域——公共登录方式固定 {@link #CHANNEL_USER}，
+ * 运营登录端点 {@link #CHANNEL_ADMIN}；轮换沿稳定会话行续签，域不漂移。
  */
 @Service
 public class SessionService {
 
     public static final java.time.Duration REFRESH_TTL = java.time.Duration.ofDays(30);
+
+    /** 公共会话域：公共登录方式与注册签发（管理端接口不接受）。 */
+    public static final String CHANNEL_USER = "user";
+
+    /** 运营会话域：运营登录端点签发（管理端接口唯一接受的域）。 */
+    public static final String CHANNEL_ADMIN = "admin";
 
     private final AuthSessionRepository sessions;
     private final RefreshTokenRepository refreshTokens;
@@ -40,11 +49,12 @@ public class SessionService {
         this.clock = clock;
     }
 
+    /** 签发稳定会话（会话域随入口传入：{@link #CHANNEL_USER}／{@link #CHANNEL_ADMIN}）。 */
     @Transactional
-    public AuthSessionResponse issue(String accountId, int policyVersion) {
+    public AuthSessionResponse issue(String accountId, int policyVersion, String channel) {
         Instant now = clock.now();
         String sessionId = ShortId.next();
-        sessions.insert(sessionId, accountId, policyVersion, now.plus(REFRESH_TTL));
+        sessions.insert(sessionId, accountId, channel, policyVersion, now.plus(REFRESH_TTL));
         String refresh = Tokens.newRefresh();
         refreshTokens.insert(
                 ShortId.next(), sessionId, sessions.hashOf(refresh), null, now.plus(REFRESH_TTL));

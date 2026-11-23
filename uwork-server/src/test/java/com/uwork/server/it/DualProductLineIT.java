@@ -115,6 +115,8 @@ class DualProductLineIT extends ItBase {
             "PUT /api/v1/admin/email-config",
             "POST /api/v1/admin/email-config/test",
             "GET /api/v1/admin/mail-config/summary",
+            // 运营登录（§7.8/§7.10，2026-11-23 运营端双入口计划 T2 落码）
+            "POST /api/v1/admin/auth/login",
             "GET /api/v1/auth/human-verification",
             // 组织迁入（§7.4.6/§7.8）
             "GET /api/v1/admin/org-migrations/{org_id}",

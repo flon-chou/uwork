@@ -16,7 +16,8 @@ public final class ItAccounts {
 
     private static final Pattern CODE_PATTERN = Pattern.compile("\\b(\\d{6})\\b");
     private static final Pattern ACCESS_PATTERN = Pattern.compile("\"access_token\":\"([^\"]+)\"");
-    private static final String IT_PASSWORD = "it-pass-phrase";
+    /** IT 播种账号的统一口令（同包用例经运营登录端点验密时复用）。 */
+    static final String IT_PASSWORD = "it-pass-phrase";
 
     private ItAccounts() {}
 
@@ -75,7 +76,11 @@ public final class ItAccounts {
                 : loginEmail(mvc, email);
     }
 
-    /** operator 播种（P-8 回归改造共用）：账号在册则直登、否则注册，随后提为 operator（幂等）。 */
+    /**
+     * operator 播种（P-8 回归改造共用）：账号在册则跳过注册、否则注册，随后提为 operator（幂等），
+     * 再经运营登录端点换取 **admin 会话域** 令牌——管理端接口自运营端双入口 T2 起只认运营入口会话，
+     * 公共登录取得的令牌打管理端即 401（软件设计 §7.10）。
+     */
     public static String registerOperator(
             MockMvc mvc, DevLogMailSender mailBox, JdbcTemplate jdbc, String email) throws Exception {
         List<String> existing =
@@ -83,13 +88,30 @@ public final class ItAccounts {
                         "SELECT id FROM business_account WHERE primary_email = ?",
                         (rs, i) -> rs.getString(1),
                         email);
-        String token =
-                existing.isEmpty()
-                        ? registerAndLogin(mvc, mailBox, email)
-                        : loginEmail(mvc, email);
+        if (existing.isEmpty()) {
+            registerAndLogin(mvc, mailBox, email);
+        }
         jdbc.update(
                 "UPDATE business_account SET platform_role = 'operator' WHERE primary_email = ?", email);
-        return token;
+        return adminLogin(mvc, email);
+    }
+
+    /** 运营登录（admin 会话域令牌；密码口径同上）。失败时回显状态与响应体便于定位。 */
+    public static String adminLogin(MockMvc mvc, String email) throws Exception {
+        MvcResult result =
+                mvc.perform(post("/api/v1/admin/auth/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"email\":\"" + email + "\",\"password\":\""
+                                        + IT_PASSWORD + "\"}"))
+                        .andReturn();
+        String body = result.getResponse().getContentAsString();
+        Matcher access = ACCESS_PATTERN.matcher(body);
+        if (!access.find()) {
+            throw new IllegalStateException(
+                    "运营登录未返回 access_token：" + email + "（HTTP "
+                            + result.getResponse().getStatus() + "：" + body + "）");
+        }
+        return access.group(1);
     }
 
     /** Bearer 头快捷拼装。 */

@@ -94,7 +94,7 @@ public class RegistrationService {
                 accountId,
                 ip,
                 Map.of("channel", "email_code", "ip", ip == null ? "" : ip));
-        return sessions.issue(accountId, 1);
+        return sessions.issue(accountId, 1, SessionService.CHANNEL_USER);
     }
 
     /**
@@ -137,7 +137,7 @@ public class RegistrationService {
                         "channel", "invitation",
                         "organization_id", String.valueOf(invitation.get("organization_id")),
                         "ip", ip == null ? "" : ip));
-        AuthSessionResponse session = sessions.issue(accountId, 1);
+        AuthSessionResponse session = sessions.issue(accountId, 1, SessionService.CHANNEL_USER);
         try {
             invitations.sendWelcomeMail(invitedEmail); // 欢迎邮件补发不阻塞流程（§7.4.2）
         } catch (Exception ignored) {

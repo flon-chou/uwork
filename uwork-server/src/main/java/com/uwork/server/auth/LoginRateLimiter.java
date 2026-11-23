@@ -5,11 +5,14 @@ import com.uwork.server.api.ApiException;
 import com.uwork.server.audit.AuditService;
 import com.uwork.server.shared.ClockHolder;
 import java.time.Duration;
-import java.time.Instant;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-/** 登录限流（软件设计 §7.5：单账号 5 次/15 分钟锁定；单 IP 20 次/小时）。 */
+/**
+ * 登录限流（软件设计 §7.5：单账号 5 次/15 分钟锁定；单 IP 20 次/小时）。
+ * 公共登录与运营登录同口径（§7.10）：IP 计数按入口分别统计（审计 action 随入口），
+ * 账号失败锁定按两入口合计——同一密码面，换入口不清零。
+ */
 @Service
 public class LoginRateLimiter {
 
@@ -26,17 +29,19 @@ public class LoginRateLimiter {
         this.clock = clock;
     }
 
-    public void checkIp(String ip) {
-        if (audit.countLoginAttemptsFromIp(clock.now().minus(IP_WINDOW), ip) >= IP_ATTEMPT_LIMIT) {
+    /** 入口 IP 限流：按登录入口（审计 action）分别计数。 */
+    public void checkIp(String ip, String auditAction) {
+        if (audit.countLoginAttemptsFromIp(auditAction, clock.now().minus(IP_WINDOW), ip)
+                >= IP_ATTEMPT_LIMIT) {
             throw new ApiException(
                     ApiError.AUTH_LOCKED, HttpStatus.TOO_MANY_REQUESTS,
                     "该网络登录尝试过于频繁，请一小时后再试");
         }
     }
 
+    /** 账号失败锁定：两入口失败合计。 */
     public boolean shouldLockAccount(String accountId) {
-        return audit.countDeniedSince(
-                        "auth.login", accountId, clock.now().minus(ACCOUNT_FAILURE_WINDOW))
+        return audit.countLoginDeniedSince(accountId, clock.now().minus(ACCOUNT_FAILURE_WINDOW))
                 >= ACCOUNT_FAILURE_LIMIT;
     }
 }

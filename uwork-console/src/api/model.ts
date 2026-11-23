@@ -2,6 +2,27 @@
 
 import {request} from './http';
 
+export type ChannelStatus = 'active' | 'disabled';
+export type ChannelProtocol = 'openai' | 'anthropic';
+
+/** 与后端 RetryPolicy 对齐；PATCH 中 null 表示保持原值。 */
+export interface RetryPolicy {
+  max_retries: number | null;
+  timeout_ms: number | null;
+}
+
+/** 与后端 ParamMapping 对齐；protocol 是运行时实际消费的转发协议。 */
+export interface ParamMapping {
+  passthrough_fields: string[] | null;
+  rename: Record<string, string> | null;
+  protocol: ChannelProtocol | null;
+}
+
+export interface CatalogEntry {
+  model_id: string;
+  upstream_model_id: string;
+}
+
 export interface Channel {
   id: string;
   name: string;
@@ -9,12 +30,46 @@ export interface Channel {
   base_url: string;
   priority: number;
   weight: number;
-  retry_policy: unknown;
-  param_mapping: unknown;
-  model_catalog: unknown;
-  status: 'active' | 'disabled';
+  retry_policy: RetryPolicy;
+  param_mapping: ParamMapping;
+  model_catalog: CatalogEntry[];
+  status: ChannelStatus;
   api_key_configured: boolean;
   updated_at?: string | null;
+}
+
+export interface ChannelPreset {
+  provider: string;
+  label: string;
+  base_url: string;
+  param_mapping: ParamMapping;
+  thinking: string;
+}
+
+export interface ChannelCreateRequest {
+  name: string;
+  provider: string;
+  base_url: string;
+  api_key: string;
+  priority?: number | null;
+  weight?: number | null;
+  retry_policy?: RetryPolicy | null;
+  param_mapping?: ParamMapping | null;
+  model_catalog?: CatalogEntry[] | null;
+  status?: ChannelStatus | null;
+}
+
+export interface ChannelPatchRequest {
+  name?: string | null;
+  provider?: string | null;
+  base_url?: string | null;
+  api_key?: string | null;
+  priority?: number | null;
+  weight?: number | null;
+  retry_policy?: RetryPolicy | null;
+  param_mapping?: ParamMapping | null;
+  model_catalog?: CatalogEntry[] | null;
+  status?: ChannelStatus | null;
 }
 
 export interface ProbeResult {
@@ -86,10 +141,13 @@ export interface PricingView {
 
 export const listChannels = () => request<Channel[]>('/api/v1/admin/channels');
 
-export const createChannel = (body: Record<string, unknown>) =>
+export const listChannelPresets = () =>
+  request<ChannelPreset[]>('/api/v1/admin/channel-presets');
+
+export const createChannel = (body: ChannelCreateRequest) =>
   request<Channel>('/api/v1/admin/channels', {method: 'POST', body});
 
-export const patchChannel = (id: string, body: Record<string, unknown>) =>
+export const patchChannel = (id: string, body: ChannelPatchRequest) =>
   request<Channel>(`/api/v1/admin/channels/${id}`, {method: 'PATCH', body});
 
 export const probeChannel = (id: string) =>

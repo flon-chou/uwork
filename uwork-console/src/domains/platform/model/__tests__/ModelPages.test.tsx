@@ -28,33 +28,114 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
+const deepseekPreset = {
+  provider: 'deepseek',
+  label: 'DeepSeek',
+  base_url: 'https://api.deepseek.com/v1',
+  param_mapping: {
+    passthrough_fields: ['model', 'messages', 'reasoning_effort'],
+    rename: {},
+    protocol: 'openai',
+  },
+  thinking: '按模型后缀显式设置',
+};
+
+function channelFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'ch1',
+    name: '主渠道',
+    provider: 'deepseek',
+    base_url: 'http://upstream/v1',
+    priority: 0,
+    weight: 1,
+    retry_policy: {max_retries: 2, timeout_ms: 30000},
+    param_mapping: {
+      passthrough_fields: ['model', 'messages'],
+      rename: {reasoning_effort: 'effort'},
+      protocol: 'openai',
+    },
+    model_catalog: [{model_id: 'deepseek-chat', upstream_model_id: 'deepseek-chat'}],
+    status: 'active',
+    api_key_configured: true,
+    updated_at: '2026-11-20T00:00:00Z',
+    ...overrides,
+  };
+}
+
+function requestBody(call: [string, RequestInit]): Record<string, unknown> {
+  return JSON.parse(String(call[1].body)) as Record<string, unknown>;
+}
+
 describe('ChannelsPage（US-PLT-05）', () => {
-  it('密钥仅「已配置」标签，任何渲染路径无明文（红线）', async () => {
+  it('新建渠道先选预设且策略区无 JSON TextArea', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        jsonResponse(200, [
-          {
-            id: 'ch1',
-            name: '主渠道',
-            provider: 'deepseek',
-            base_url: 'http://upstream/v1',
-            priority: 0,
-            weight: 1,
-            retry_policy: {},
-            param_mapping: {},
-            model_catalog: [],
-            status: 'active',
-            api_key_configured: true,
-            updated_at: '2026-11-20T00:00:00Z',
-          },
-        ]),
+      vi.fn(async (url: unknown) =>
+        jsonResponse(200, String(url).includes('/channel-presets') ? [deepseekPreset] : []),
       ),
     );
+    renderPage(<ChannelsPage />);
+    await userEvent.click(screen.getByRole('button', {name: '新建渠道'}));
+    await userEvent.click(await screen.findByText('DeepSeek'));
+    expect(screen.getByLabelText('供应商')).toHaveValue('deepseek');
+    expect(screen.getByLabelText('API 地址')).toHaveValue('https://api.deepseek.com/v1');
+    expect(screen.getByLabelText('API 密钥')).toHaveValue('');
+    expect(document.querySelector('textarea')).toBeNull();
+  });
+
+  it('短创建提交连接与预设默认，成功后打开结构化 Drawer', async () => {
+    let createBody: Record<string, unknown> | undefined;
+    const created = channelFixture({
+      name: 'DeepSeek 生产',
+      base_url: deepseekPreset.base_url,
+      param_mapping: deepseekPreset.param_mapping,
+      retry_policy: {max_retries: 1, timeout_ms: 120000},
+      model_catalog: [],
+    });
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.includes('/channel-presets')) {
+        return jsonResponse(200, [deepseekPreset]);
+      }
+      if (init?.method === 'POST') {
+        createBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse(200, created);
+      }
+      return jsonResponse(200, []);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const {container} = renderPage(<ChannelsPage />);
+    await userEvent.click(screen.getByRole('button', {name: '新建渠道'}));
+    await userEvent.click(await screen.findByText('DeepSeek'));
+    await userEvent.type(screen.getByLabelText('名称'), 'DeepSeek 生产');
+    await userEvent.type(screen.getByLabelText('API 密钥'), 'sk-create-only');
+    await userEvent.click(screen.getByRole('button', {name: '创建并继续配置'}));
+
+    expect(await screen.findByText('配置渠道 · DeepSeek 生产')).toBeInTheDocument();
+    expect(screen.getByRole('tab', {name: '连接'})).toBeInTheDocument();
+    expect(screen.getByRole('tab', {name: '模型'})).toBeInTheDocument();
+    expect(screen.getByRole('tab', {name: '策略'})).toBeInTheDocument();
+    expect(createBody).toEqual({
+      name: 'DeepSeek 生产',
+      provider: 'deepseek',
+      base_url: 'https://api.deepseek.com/v1',
+      api_key: 'sk-create-only',
+      priority: 0,
+      weight: 1,
+      retry_policy: {max_retries: 1, timeout_ms: 120000},
+      param_mapping: deepseekPreset.param_mapping,
+      model_catalog: [],
+    });
+    expect(screen.getByLabelText('API 密钥（留空则不变更）')).toHaveValue('');
+    expect(container.innerHTML).not.toContain('sk-create-only');
+    expect(document.querySelector('textarea')).toBeNull();
+  });
+
+  it('密钥仅「已配置」标签，任何渲染路径无明文（红线）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [channelFixture()])));
     const {container} = renderPage(<ChannelsPage />);
     expect(await screen.findByText('主渠道')).toBeInTheDocument();
     expect(screen.getByText('已配置')).toBeInTheDocument();
-    // 红线：任何渲染路径不出现密钥明文值（sk- 前缀样本）
     expect(container.textContent).not.toContain('sk-live');
     expect(container.textContent).not.toContain('sk-');
   });
@@ -70,21 +151,7 @@ describe('ChannelsPage（US-PLT-05）', () => {
           checked_at: '2026-11-20T01:23:45Z',
         });
       }
-      return jsonResponse(200, [
-        {
-          id: 'ch1',
-          name: '主渠道',
-          provider: 'deepseek',
-          base_url: 'http://upstream/v1',
-          priority: 0,
-          weight: 1,
-          retry_policy: {},
-          param_mapping: {},
-          model_catalog: [],
-          status: 'active',
-          api_key_configured: true,
-        },
-      ]);
+      return jsonResponse(200, [channelFixture()]);
     });
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ChannelsPage />);
@@ -96,53 +163,159 @@ describe('ChannelsPage（US-PLT-05）', () => {
     expect(screen.getByText(/不发用户流量/)).toBeInTheDocument();
   });
 
-  // T13 页面-2 组件半边：编辑目标 ID 来自选中记录（此前表单未注册 id 字段，values.id 恒 undefined
-  // → 编辑误走创建分支，新增同名渠道）。
-  it('编辑渠道（密钥留空）走 PATCH 且目标 ID 来自选中记录，不发生创建', async () => {
+  it('普通编辑在 Drawer 内单次 PATCH，不叠确认 Modal 且密钥留空不变更', async () => {
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (init?.method === 'PATCH') {
-        return jsonResponse(200, {id: 'ch1'});
+        return jsonResponse(200, channelFixture({name: '主渠道（新）'}));
       }
-      return jsonResponse(200, [
-        {
-          id: 'ch1',
-          name: '主渠道',
-          provider: 'deepseek',
-          base_url: 'http://upstream/v1',
-          priority: 0,
-          weight: 1,
-          retry_policy: {},
-          param_mapping: {},
-          model_catalog: [],
-          status: 'active',
-          api_key_configured: true,
-          updated_at: '2026-11-20T00:00:00Z',
-        },
-      ]);
+      return jsonResponse(200, [channelFixture()]);
     });
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByText('编辑'));
-    // 密钥留空直接保存
-    await userEvent.click(screen.getByRole('button', {name: '保存（二次确认）'}));
-    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+    expect(await screen.findByText('配置渠道 · 主渠道')).toBeInTheDocument();
+    expect(screen.getByLabelText('API 密钥（留空则不变更）')).toHaveValue('');
+    await userEvent.clear(screen.getByLabelText('名称'));
+    await userEvent.type(screen.getByLabelText('名称'), '主渠道（新）');
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         '/api/v1/admin/channels/ch1',
         expect.objectContaining({method: 'PATCH'}),
       ),
     );
-    // 密钥留空＝不变更：PATCH 体不含 api_key
+    expect(screen.queryByText(/二次确认：/)).not.toBeInTheDocument();
     const patchCall = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.find(
       ([, i]) => (i as RequestInit | undefined)?.method === 'PATCH',
     ) as [string, RequestInit];
-    expect(String(patchCall[1].body)).not.toContain('api_key');
-    // 全程无创建 POST（不含探活）
+    expect(requestBody(patchCall)).toEqual({name: '主渠道（新）'});
     const postCalls = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.filter(
       ([, i]) => (i as RequestInit | undefined)?.method === 'POST',
     );
     expect(postCalls).toHaveLength(0);
+  });
+
+  it('模型目录与策略均以结构化控件编辑，PATCH 保留未改嵌套字段', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(200, channelFixture());
+      }
+      return jsonResponse(200, [channelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    expect(document.querySelector('textarea')).toBeNull();
+
+    await userEvent.click(screen.getByRole('tab', {name: '策略'}));
+    const retries = screen.getByLabelText('最大重试次数');
+    await userEvent.clear(retries);
+    await userEvent.type(retries, '3');
+    await userEvent.click(screen.getByLabelText('转发协议'));
+    await userEvent.click(await screen.findByText('Anthropic'));
+    const passthrough = screen.getByLabelText('透传字段');
+    await userEvent.type(passthrough, 'temperature');
+    await userEvent.keyboard('{Enter}');
+    await userEvent.click(screen.getByRole('button', {name: '添加映射'}));
+    const sourceInputs = screen.getAllByLabelText('原字段');
+    const targetInputs = screen.getAllByLabelText('目标字段');
+    await userEvent.type(sourceInputs[1], 'enable_thinking');
+    await userEvent.type(targetInputs[1], 'thinking');
+
+    await userEvent.click(screen.getByRole('tab', {name: '模型'}));
+    expect(screen.getByText(/模型同步尚未接入/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: /同步/})).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: '添加模型'}));
+    await userEvent.type(screen.getByLabelText('平台模型 ID（第 2 行）'), 'claude-test');
+    await userEvent.type(screen.getByLabelText('上游模型 ID（第 2 行）'), 'claude-upstream');
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/admin/channels/ch1',
+        expect.objectContaining({method: 'PATCH'}),
+      ),
+    );
+    const patchCall = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([, i]) => (i as RequestInit | undefined)?.method === 'PATCH',
+    ) as [string, RequestInit];
+    expect(requestBody(patchCall)).toEqual({
+      retry_policy: {max_retries: 3, timeout_ms: null},
+      param_mapping: {
+        passthrough_fields: ['model', 'messages', 'temperature'],
+        rename: {reasoning_effort: 'effort', enable_thinking: 'thinking'},
+        protocol: 'anthropic',
+      },
+      model_catalog: [
+        {model_id: 'deepseek-chat', upstream_model_id: 'deepseek-chat'},
+        {model_id: 'claude-test', upstream_model_id: 'claude-upstream'},
+      ],
+    });
+  });
+
+  it('密钥轮换单独走 ConfirmChange，确认前后不回显明文', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(200, channelFixture({updated_at: '2026-11-21T00:00:00Z'}));
+      }
+      return jsonResponse(200, [channelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const {container} = renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.type(screen.getByLabelText('API 密钥（留空则不变更）'), 'sk-rotate-only');
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+    expect(await screen.findByText('二次确认：轮换渠道密钥')).toBeInTheDocument();
+    expect(screen.getByText(/轮换为新密钥（不回显）/)).toBeInTheDocument();
+    expect(container.textContent).not.toContain('sk-rotate-only');
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/admin/channels/ch1',
+        expect.objectContaining({method: 'PATCH'}),
+      ),
+    );
+    const patchCall = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([, i]) => (i as RequestInit | undefined)?.method === 'PATCH',
+    ) as [string, RequestInit];
+    expect(requestBody(patchCall)).toEqual({api_key: 'sk-rotate-only'});
+    expect(await screen.findByLabelText('API 密钥（留空则不变更）')).toHaveValue('');
+    expect(container.innerHTML).not.toContain('sk-rotate-only');
+  });
+
+  it('停用渠道单独走 ConfirmChange，仅提交状态字段', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(200, channelFixture({status: 'disabled'}));
+      }
+      return jsonResponse(200, [channelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.click(screen.getByRole('button', {name: '停用渠道'}));
+    expect(await screen.findByText('二次确认：停用渠道')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/admin/channels/ch1',
+        expect.objectContaining({method: 'PATCH'}),
+      ),
+    );
+    const patchCall = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([, i]) => (i as RequestInit | undefined)?.method === 'PATCH',
+    ) as [string, RequestInit];
+    expect(requestBody(patchCall)).toEqual({status: 'disabled'});
   });
 });
 

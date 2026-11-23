@@ -61,6 +61,11 @@ def build_spaces_router(
     register_space_crud_routes(router, manager)  # T-a02：/v1/spaces CRUD（§8.13）
     register_space_folder_routes(router, manager)  # T-a03：folders 端点族（§8.13）
 
+    @router.get("/v1/sessions/bindings")
+    def list_bindings() -> dict[str, object]:
+        """会话→空间归属全量清单（US-CLI-16 侧栏两组列表的数据半边；§8.13）。"""
+        return {"bindings": manager.list_bindings()}
+
     @router.post("/v1/sessions/{session_id}/bind")
     def bind_session(
         session_id: str, payload: BindSessionPayload | None = None

@@ -2771,6 +2771,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | GET/POST/DELETE | `/v1/spaces/{id}/folders` | 绑定清单/绑定（L1 校验与判重，§8.2/§8.5）/解绑（被执行根占用→返回占用会话清单并 409；主文件夹解绑先指定新主） |
 | POST | `/v1/spaces/{id}/folders/{fid}/primary` | 设主（每设备一主，并发唯一索引兜底） |
 | POST | `/v1/sessions/{session_id}/bind` | 会话关联空间（创建官方会话后落 `business_space_session`；`space_id` 省略=按会话默认空间，§8.6/D-09） |
+| GET | `/v1/sessions/bindings` | 会话→空间归属全量清单（`{bindings:[{session_id,space_id}]}`；US-CLI-16 侧栏两组列表的数据半边，主进程聚合官方会话列表后供渲染层，2026-11-23 审核轮登记） |
 | POST | `/v1/sessions/{session_id}/migrate` | 空闲迁移（在途 409；同事务更新关联并驱逐旧工作区缓存，§8.3 迁移段） |
 | POST | `/v1/chat/{session_id}/interrupt` | 打断当前轮（透传官方停止端点；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
 | PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型（US-CLI-29：官方 PATCH 整对象替换——回传类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |

@@ -2,13 +2,13 @@
  * 应用外壳（登录态）：锚色侧栏＋环露主卡。
  * 分区靠表面色阶差承担；导航选中＝品牌淡染底＋字重＋左缘指示条（双通道）。
  * macOS 红绿灯内嵌侧栏顶部拖拽区（主进程 trafficLightPosition 16,18）。
+ * 侧栏结构（US-CLI-16）：新会话 → 会话/空间两组列表（SessionTree）→ 分组导航 → 底部账户行（含设置入口，2026-11-23 用户裁定）。
  */
 
 import {
   AppstoreOutlined,
   BankOutlined,
   BookOutlined,
-  FolderOutlined,
   HomeOutlined,
   LeftOutlined,
   PlusOutlined,
@@ -25,6 +25,7 @@ import { useAuthStore } from "../authStore";
 import { useEnterChat } from "../useEnterChat";
 import { BrandSeal } from "./BrandSeal";
 import { OfflineBanner } from "./OfflineBanner";
+import { SessionTree } from "./SessionTree";
 import "./shell.css";
 
 const IS_MAC = typeof navigator !== "undefined" && navigator.userAgent.includes("Macintosh");
@@ -40,7 +41,6 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     label: "工作台",
     items: [
       { to: "/home", label: "概览", icon: <HomeOutlined /> },
-      { to: "/workspace", label: "工作空间", icon: <FolderOutlined /> },
       { to: "/knowledge", label: "知识库", icon: <BookOutlined /> },
     ],
   },
@@ -53,9 +53,9 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   },
 ];
 
+// 设置入口在底部个人信息行（2026-11-23 用户裁定）；账号组只留计费与组织
 const ACCOUNT_ITEMS: NavItem[] = [
   { to: "/billing", label: "计费与套餐", icon: <WalletOutlined /> },
-  { to: "/settings", label: "设置", icon: <SettingOutlined /> },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -72,7 +72,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     orgMe.status === 200 &&
     Boolean((orgMe.body as { organization?: unknown }).organization);
   const accountItems = hasOrg
-    ? [ACCOUNT_ITEMS[0], { to: "/organization", label: "我的组织", icon: <BankOutlined /> }, ACCOUNT_ITEMS[1]]
+    ? [...ACCOUNT_ITEMS, { to: "/organization", label: "我的组织", icon: <BankOutlined /> }]
     : ACCOUNT_ITEMS;
   const inChat = location.pathname.startsWith("/chat");
 
@@ -113,12 +113,15 @@ export function AppShell({ children }: { children: ReactNode }) {
         <button
           type="button"
           className={`uw-newchat${inChat ? " uw-newchat-current" : ""}`}
-          onClick={() => void enterChat()}
+          // 「新会话」＝每次新建会话（fresh；各落按会话默认空间，US-CLI-16）——
+          // 此前复用最近会话，实机上永远只有一条会话（2026-11-23 审核轮复核修复）
+          onClick={() => void enterChat({ fresh: true })}
           title="新会话"
         >
           <PlusOutlined />
           {!collapsed && <span>新会话</span>}
         </button>
+        <SessionTree collapsed={collapsed} />
         <nav className="uw-nav" aria-label="主导航">
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="uw-nav-group">
@@ -140,6 +143,16 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="uw-account-email">{email}</span>
             </Tooltip>
           )}
+          <NavLink
+            to="/settings"
+            aria-label="设置"
+            title={collapsed ? "设置" : undefined}
+            className={({ isActive }) =>
+              `uw-foot-settings${isActive ? " uw-foot-settings-active" : ""}`
+            }
+          >
+            <SettingOutlined />
+          </NavLink>
         </div>
       </aside>
       <div className="uw-main uw-recipe-canvas">

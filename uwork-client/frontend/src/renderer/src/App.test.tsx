@@ -100,6 +100,8 @@ const uworkStub: Window["uwork"] = {
     send: () => ok({}),
     interrupt: () => ok({ settled: true }),
     onEvent: () => () => {},
+    // US-CLI-16 侧栏两组列表（AppShell/SessionTree 消费；空态即可）
+    listSessions: () => Promise.resolve({ status: 200, by_session: [], spaces: [] }),
   },
   capabilities: {
     market: () => ok({}),

@@ -14,7 +14,7 @@
 ## 2. 应用外壳与窗口
 
 - 结构：锚色侧栏 232px（折叠 64px）＋主卡（四边 6px 间隙环露 sunken 底板、圆角 14、1px 描边、xs 影）。分区靠色阶差，不由分隔线承担。
-- 侧栏：顶部 48px 拖拽区（macOS 红绿灯内嵌，主进程 `trafficLightPosition {x:16,y:18}`）→ 品牌行（朱砂印＋字标）→「新会话」实底主钮 → 分组导航（工作台／能力／账号）→ 底部账户 chip。
+- 侧栏：顶部 48px 拖拽区（macOS 红绿灯内嵌，主进程 `trafficLightPosition {x:16,y:18}`）→ 品牌行（朱砂印＋字标）→「新会话」实底主钮（每次新建会话，各落按会话默认空间）→ 会话/空间两组列表（US-CLI-16：上组「按会话」平铺、下组「自定义空间」可展开，两组头部可收起；空间行带管理入口进 `/workspace?space=`；折叠态不渲染；内核不可达时显式报不可用并可重试，不伪装空态）→ 分组导航（工作台／能力／账号）→ 底部账户行（头像＋邮箱＋行尾设置图标入口，2026-11-23 用户裁定；折叠态纵向堆叠）。
 - 窗口：1280×820、min 960×640；macOS `titleBarStyle: hidden`；`backgroundColor` 同步当前皮肤 sunken 值；首帧种子经建窗 URL `uwBrightness/uwTheme` 传入，index.html 内联脚本首帧前落 data 属性。
 - 游客面（计费公开浏览）：slim 顶栏＋主卡，无侧栏。
 - 浮层（Modal/Dropdown/Popover/Tooltip）一律 `-webkit-app-region: no-drag`。
@@ -26,7 +26,8 @@
 - 皮肤＝稀疏覆盖层 `theme/skins/<id>.css`，**白名单**＝`theme/skins.ts` `SURFACE_TOKENS`（表面族/描边/动作/选中/面级悬停/渐变/氛围）；文字、状态色、图表色、几何不开放覆盖。内置：纸墨（default）、黛山（dai）。
 - antd 桥接（`theme.ts`）：algorithm 按明度；`colorPrimary`＝皮肤种子（暗档喂校准量）；alias 钉 `var(--uw-bg-container/elevated/canvas/mask/tooltip)`、描边、链接、`boxShadowSecondary`；组件层 Button 只钉字重 500（外观单一真相＝算法＋种子）。
 - 对比度断言面：`APPEARANCE_TOKEN_MATRIX`（默认皮肤四值）正文/次级文本对容器/页面背景 ≥4.5（WCAG AA），测试看守。
-- 表面递进（亮轴灰阶相邻可辨）：sidebar → sunken → canvas → container，画布→卡 Δ≈12；暗轴描边补形。
+- 表面梯规范（A-1 重设计 2026-11-23）：两轴各锚定单一色相（亮轴暖纸、暗轴墨绿；皮肤暗轴随其主色相——黛山靛蓝），表面六档 sunken→layout→sidebar→canvas→container→elevated 相邻 ΔL*≥2（暗轴 2.0~5.3），海拔只升不降；侧栏为独立锚面、与画布 ΔL*≥2.5（修正前暗轴两者仅差 0.4，整窗糊成一片——「深黑块」观感的结构性根因）。亮轴海拔差由阴影补强（elevated 档 ΔL 小为常态）；暗轴 hero 带取 container→canvas 间洗染、与画布可辨。遮罩与提示底为功能件，不入表面梯。
+- 暗轴表面梯取值：默认皮肤 #131813→#171c16→#1d231c→#232921→#2b332a→#343d32；黛山 #10131c→#141826→#1a1f31→#1f2539→#28304a→#323b59。亮轴经同规范复核达标，取值不变。
 - 主色双职分离：填充用 `--uw-action-primary`，文字/图标用 `--uw-action-primary-text`；divider 恒 `color-mix(in srgb, var(--uw-text-primary) 10%, transparent)`。
 - 持久化：`settings.device.json` `appearance.mode`/`appearance.theme`（§11.1）；App 启动同批恢复；设置页即时生效。
 
@@ -43,9 +44,9 @@
 - 共享容器（`components/shell.css`）：`.uw-page`（滚动）→ `.uw-page-inner`（1080）／`.uw-page-inner-narrow`（760）；页头 `.uw-page-head`＋`.uw-page-title`（20/650）＋`.uw-page-sub`（13 tertiary）。
 - 概览：hero 带（同屏唯一渐变面）＋快捷入口网格（3 列，面级 hover）＋账号与数据卡。
 - 会话工作台：860px 阅读列单源（消息列与输入壳同读）；用户气泡实底靠右（圆角 14/14/4/14）；AI 裸排画布（无底无边无影）；思考/工具过程＝outlined 弱化小条；终态行弱化文字；输入壳容器底＋focus 双层环（边框主色＋4px soft 外圈）；轮末消耗行右对齐 12px tabular-nums。
-- 工作空间：双栏（左 300px 列表＋右详情）；行选中双通道；详情面板＝容器底卡（文件夹绑定/记忆）。
+- 工作空间＝空间管理详情面（入口＝侧栏空间行管理钮 `/workspace?space=`，不再是导航项）：双栏（左 300px 空间列表＋右详情，支持 ?space= 预选）；行选中双通道；详情面板＝容器底卡（文件夹绑定/记忆）。
 - 认证页：双栏（左品牌面 44% 纸底＋淡极光＋印章水印标语；右表单面 320px 列）；主 CTA 44px 渐变主钮＋keylight；窄窗（<860px）收品牌面。
-- 设置：外观段＝明度三选一（Segmented，radio 语义）＋皮肤预设卡（预览三色＋aria-pressed）；模型偏好与关于更新段堆叠。
+- 设置：外观段＝明度三选一（Segmented，radio 语义）＋皮肤预设卡（预览三色＋aria-pressed）；模型偏好与关于更新段堆叠；页面入口＝侧栏底部账户行行尾图标钮（2026-11-23 用户裁定）。
 
 ## 6. 字体、几何与动效
 
@@ -58,7 +59,7 @@
 
 - 设置面禁壁纸/拟态玻璃/自定义 CSS 注入入口（§11.1）；皮肤＝内置预设稀疏覆盖，不是用户样式注入。
 - 全仓零 backdrop-filter（§1 例外件除外）；零色值字面量（组件层）。
-- 对比度分角色：正文 ≥4.5、图形与控件边界 ≥3:1；皮肤覆盖不得破坏文字对比（文字不在白名单）。
+- 对比度分角色：正文 ≥4.5；控件边界经底色差＋阴影多通道可辨，边框色不单独承担 3:1（2026-11-23 A-5 用户裁定改措辞——边框取值偏浅属有意为之，分区由表面递进承担）；皮肤覆盖不得破坏文字对比（文字不在白名单）。
 - 主题/皮肤切换布局位移必须为 0；antd 轴与 CSS 轴同档（同一次 effect 落属性）。
 - 渲染层禁导入 electron；窗口/平台能力经主进程与 preload 白名单。
 

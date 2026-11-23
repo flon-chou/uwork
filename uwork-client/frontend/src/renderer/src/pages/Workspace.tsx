@@ -7,6 +7,7 @@ import {
 } from "@ant-design/icons";
 import { Button, Checkbox, Empty, Input, List, Modal, Space, Tag, Typography, message } from "antd";
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 import {
   detailOf,
   type FolderRowView,
@@ -14,6 +15,7 @@ import {
   type SpaceRowView,
 } from "../api";
 import { useEnterChat } from "../useEnterChat";
+import { invalidateSidebar } from "../components/SessionTree";
 import "./workspace.css";
 
 /**
@@ -356,6 +358,10 @@ export function Workspace() {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(null);
+  // 侧栏空间行「管理」入口携带 ?space= 预选目标空间（US-CLI-16 空间管理入口迁移）
+  const [searchParams] = useSearchParams();
+  const focusSpace = searchParams.get("space");
+  const effectiveSelectedId = focusSpace ?? selectedSpaceId;
 
   const { data: result } = useQuery({
     queryKey: SPACES_QUERY_KEY,
@@ -365,9 +371,13 @@ export function Workspace() {
   const bySession = spaces.filter((space) => space.kind === "default"); // 上组：平铺
   const custom = spaces.filter((space) => space.kind === "normal"); // 下组
   const selectedSpace =
-    spaces.find((space) => space.id === selectedSpaceId) ?? null;
+    spaces.find((space) => space.id === effectiveSelectedId) ?? null;
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: SPACES_QUERY_KEY });
+  // 空间变更（建/改名/归档/迁移）后同步刷新侧栏两组列表（同一数据面）
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: SPACES_QUERY_KEY });
+    invalidateSidebar(queryClient);
+  };
 
   const createSpace = useMutation({
     mutationFn: (name: string) => window.uwork.workspace.create(name),

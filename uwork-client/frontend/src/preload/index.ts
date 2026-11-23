@@ -163,6 +163,8 @@ const api = {
       ipcRenderer.invoke("chat:send", sessionId, agentId, text),
     interrupt: (sessionId: string, agentId: string) =>
       ipcRenderer.invoke("chat:interrupt", sessionId, agentId),
+    // 侧栏两组列表（US-CLI-16）：主进程聚合官方会话×内核空间/绑定
+    listSessions: () => ipcRenderer.invoke("chat:listSessions"),
     onEvent: (
       listener: (sessionId: string, event: Record<string, unknown>) => void,
     ) => {

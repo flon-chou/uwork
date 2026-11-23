@@ -8,6 +8,7 @@
 
 import { theme } from "antd";
 import { skinById } from "./theme/skins";
+import { effectiveSolids } from "./theme/solids";
 
 export type AppearanceMode = "light" | "dark" | "system";
 export type EffectiveAppearance = "light" | "dark";
@@ -26,8 +27,8 @@ export const APPEARANCE_TOKEN_MATRIX: Record<
   dark: {
     colorText: "#edeae2",
     colorTextSecondary: "#b9c0ba",
-    colorBgContainer: "#1d2622",
-    colorBgLayout: "#101512",
+    colorBgContainer: "#2b332a",
+    colorBgLayout: "#232921",
   },
 };
 
@@ -79,25 +80,52 @@ export function resolveAppearanceMode(mode: AppearanceMode, prefersDark: boolean
   return mode;
 }
 
-/** ConfigProvider 主题（token 单源：算法＋矩阵＋皮肤种子；AntD v6 默认 CSS 变量下发）。 */
+/** 纸白／墨黑双常量：实底反白文字候选（按对主色的对比度择优，2026-11-23 修复）。 */
+const SOLID_TEXT_PAPER = "#ffffff";
+const SOLID_TEXT_INK = "#08130f";
+
+/**
+ * 实底（主色底）文字色：在纸白与墨黑间取对 seed 主色对比度更高者。
+ * 背景：暗档黛青/亮蓝主色较亮，白字对比不足 4.5（如 #3fae94 白字仅 2.7），
+ * 与自绘按钮的墨字语言（--uw-text-on-primary）对齐；亮蓝皮肤（#3469ff）则
+ * 白字更高——按对比度择优，四种组合全部 ≥4.5（等值测试看守）。
+ */
+export function solidTextOnPrimary(primary: string): string {
+  const paper = contrastRatio(SOLID_TEXT_PAPER, primary);
+  const ink = contrastRatio(SOLID_TEXT_INK, primary);
+  return paper >= ink ? SOLID_TEXT_PAPER : SOLID_TEXT_INK;
+}
+
+/**
+ * ConfigProvider 主题（token 单源：算法＋实色种子＋皮肤；AntD v6 默认 CSS 变量下发）。
+ *
+ * 2026-11-23 修复：种子不再喂 var(--uw-*)——antd 会对部分种子做取色运算
+ * （FastColor 解析失败按黑算，实测 colorLink 派生 #000000/#030303、
+ * colorSplit rgba(0,0,0,0.01)）；参与运算的种子一律喂 theme/solids.ts 实色
+ * （与 tokens.css/skins/*.css 逐键相等，等值测试看守）。var() 只保留给
+ * antd 原样透传不参与运算的别名（阴影/组件层桥接）。
+ */
 export function themeForAppearance(appearance: EffectiveAppearance, skinId = "default") {
-  const matrix = APPEARANCE_TOKEN_MATRIX[appearance];
   const skin = skinById(skinId);
+  const solids = effectiveSolids(appearance, skin.solids?.[appearance]);
+  const primary = skin.seedPrimary[appearance];
   return {
     algorithm: appearance === "dark" ? theme.darkAlgorithm : theme.defaultAlgorithm,
     token: {
-      ...matrix,
-      colorPrimary: skin.seedPrimary[appearance],
-      colorTextBase: matrix.colorText,
-      colorBgContainer: "var(--uw-bg-container)",
-      colorBgElevated: "var(--uw-bg-elevated)",
-      colorBgLayout: "var(--uw-bg-canvas)",
-      colorBgMask: "var(--uw-bg-mask)",
-      colorBgSpotlight: "var(--uw-bg-tooltip)",
-      colorBorder: "var(--uw-border-default)",
-      colorBorderSecondary: "var(--uw-border-subtle)",
-      colorLink: "var(--uw-action-primary-text)",
-      colorLinkHover: "var(--uw-action-primary-hover)",
+      colorPrimary: primary,
+      colorText: solids.textPrimary,
+      colorTextSecondary: solids.textSecondary,
+      colorTextBase: solids.textPrimary,
+      colorTextLightSolid: solidTextOnPrimary(primary),
+      colorBgContainer: solids.bgContainer,
+      colorBgElevated: solids.bgElevated,
+      colorBgLayout: solids.bgCanvas,
+      colorBgMask: solids.bgMask,
+      colorBgSpotlight: solids.bgTooltip,
+      colorBorder: solids.borderDefault,
+      colorBorderSecondary: solids.borderSubtle,
+      colorLink: solids.actionPrimaryText,
+      colorLinkHover: solids.actionPrimaryHover,
       colorSuccess: appearance === "dark" ? "#4ade80" : "#1a8a4a",
       colorWarning: appearance === "dark" ? "#fbbf24" : "#b97d10",
       colorError: appearance === "dark" ? "#f87171" : "#cf3f3f",

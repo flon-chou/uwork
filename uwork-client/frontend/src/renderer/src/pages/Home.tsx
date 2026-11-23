@@ -104,7 +104,7 @@ export function Home() {
             <div className="uw-home-hero-sub">从一份会议纪要、一则通知开始，或继续上次的空间。</div>
           </div>
           <div className="uw-home-hero-actions">
-            <Button type="primary" size="large" onClick={() => void enterChat()}>
+            <Button type="primary" size="large" onClick={() => void enterChat({ fresh: true })}>
               开始新会话
             </Button>
             <Button size="large" onClick={() => navigate("/workspace")}>

@@ -11,7 +11,7 @@ export default function PlaceholderPage({title, note}: {title: string; note?: st
       <PageHeader title={title} />
       <Card>
         <Empty description={note ?? '本页面对应能力随后续阶段落地。'}>
-          <Button type="primary" onClick={() => navigate('/overview')}>
+          <Button type="primary" onClick={() => navigate('/ops/overview')}>
             返回概览
           </Button>
         </Empty>

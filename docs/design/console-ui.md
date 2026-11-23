@@ -224,7 +224,7 @@ uwork-console/src/
 | 市场供给 | 制品目录 `/ops/catalog`、专家定义 `/ops/experts` |
 | 模型与计价 | 模型渠道 `/ops/model/channels`、能力与默认档 `/ops/model/overlays`、价格与倍率 `/ops/model/prices`、分时计价 `/ops/model/time-bands`、套餐与版本 `/ops/plan`、体验套餐 `/ops/plan/trial` |
 | 账号与访问 | 登录注册配置 `/ops/auth-config`、运营账号管理 `/ops/accounts`（US-PLT-18，2026-11-23 由占位转实现）、邮件服务 `/ops/platform/email` |
-| 治理与账务 | 审计与报表 `/ops/audit`（P1）、对账看板 `/ops/reconcile` |
+| 治理与账务 | 审计与报表 `/ops/audit`（P1）、对账看板 `/ops/reconcile`、模型不生效率 `/ops/ineffectiveness`（阶段 5 Q-5 落地页，随 `/ops` 前缀统一补登） |
 | 迁移工具 | 旧智能体定义导入 `/ops/migration/experts`、组织迁入 `/ops/orgs/migration` |
 
 **企业管理域**（组织 admin/owner；4 组，阶段 4 落地；路由命名已随 2026-11-22 阶段 4 Q-1/P-9 裁定落定，接口登记见 software-design §7.8/§5.3/§5.9/§5.12/§8.8）：

@@ -1,5 +1,6 @@
 // 统一 HTTP 封装：RFC 9457 错误体解析（{type,title,status,code,detail,trace_id}）；
-// 401 跳登录、403 抛无权限错误（页面层提示）——成功响应直接返回资源 JSON（ADR-022，无包装层）。
+// 401 跳当前入口域的登录页、403 抛无权限错误（页面层提示）——成功响应直接返回资源 JSON
+//（ADR-022，无包装层）。令牌按入口域分储携带（console-ui.md §2 双入口：企业域 user／运营域 ops）。
 
 export interface ApiProblem {
   type?: string;
@@ -20,29 +21,53 @@ export class ApiRequestError extends Error {
   }
 }
 
+/** 入口域：user=企业入口（公共登录方式签发），ops=运营入口（运营登录端点签发）。 */
+export type SessionDomain = 'user' | 'ops';
+
+/** 会话域 → 令牌存储键（两域分储互不串用）。 */
+const TOKEN_KEYS: Record<SessionDomain, string> = {
+  user: 'console_access_token',
+  ops: 'console_ops_access_token',
+};
+
+/** 当前入口域：URL 落 /ops 前缀即运营域，其余为企业域。 */
+export function currentDomain(
+  pathname: string | undefined = globalThis.location?.pathname,
+): SessionDomain {
+  return pathname === '/ops' || (pathname !== undefined && pathname.startsWith('/ops/'))
+    ? 'ops'
+    : 'user';
+}
+
+/** 入口域对应的登录页路径。 */
+export function loginPath(domain: SessionDomain): string {
+  return domain === 'ops' ? '/ops/login' : '/login';
+}
+
+export function accessToken(domain: SessionDomain = currentDomain()): string | null {
+  return globalThis.localStorage?.getItem(TOKEN_KEYS[domain]) ?? null;
+}
+
+export function storeToken(token: string, domain: SessionDomain = currentDomain()) {
+  globalThis.localStorage?.setItem(TOKEN_KEYS[domain], token);
+}
+
+export function clearToken(domain: SessionDomain = currentDomain()) {
+  globalThis.localStorage?.removeItem(TOKEN_KEYS[domain]);
+}
+
 export interface RequestOptions {
   method?: string;
   body?: unknown;
-  /** 登录态令牌；不传则读会话存储 */
+  /** 登录态令牌；不传则读当前入口域的会话存储 */
   token?: string | null;
   /** 文件上传等原始体 */
   rawBody?: BodyInit;
 }
 
-export function accessToken(): string | null {
-  return globalThis.localStorage?.getItem('console_access_token') ?? null;
-}
-
-export function storeToken(token: string) {
-  globalThis.localStorage?.setItem('console_access_token', token);
-}
-
-export function clearToken() {
-  globalThis.localStorage?.removeItem('console_access_token');
-}
-
 export async function request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
-  const token = options.token === undefined ? accessToken() : options.token;
+  const domain = currentDomain();
+  const token = options.token === undefined ? accessToken(domain) : options.token;
   const headers: Record<string, string> = {};
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
@@ -61,10 +86,12 @@ export async function request<T = unknown>(path: string, options: RequestOptions
     throw new ApiRequestError({status: 0, detail: `网络错误：${String(e)}`});
   }
   if (response.status === 401 && token) {
-    // 登录态调用失效：清令牌并回登录页；无令牌调用（登录/公开面）按普通错误体解析
-    clearToken();
-    if (globalThis.location && globalThis.location.pathname !== '/login') {
-      globalThis.location.assign('/login');
+    // 登录态调用失效：清当前域令牌并回对应入口登录页（两域分储，另一域令牌不动）；
+    // 无令牌调用（登录/公开面）按普通错误体解析
+    clearToken(domain);
+    const target = loginPath(domain);
+    if (globalThis.location && globalThis.location.pathname !== target) {
+      globalThis.location.assign(target);
     }
     throw new ApiRequestError({status: 401, code: 'AUTH_INVALID_CREDENTIALS', detail: '登录已失效，请重新登录'});
   }

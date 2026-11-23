@@ -1,7 +1,9 @@
-// 管理端布局壳（console-ui.md §5）：浅色 Sider 240＋品牌区＋当前域分组菜单（6 组 IA＋图标，
-// label 清 US 编号/P1）＋Header（折叠触发＋面包屑＋主题切换＋用户区）。
-// 域切换器仅多域角色可见（企业管理域阶段4落地，当前单域不渲染，§5.1）。
-// 前端路由守卫：仅无 token 跳登录（呈现层；越权兜底靠后端鉴权，§2）。
+// 管理端布局壳（console-ui.md §5）：浅色 Sider 240＋品牌区＋入口域分组菜单（图标，label 清 US 编号）
+// ＋Header（面包屑＋主题切换＋用户区）。
+// 双入口（console-ui.md §2；软件设计 §7.10）：布局壳按入口域只渲染所属域菜单——运营入口（/ops*）
+// 只渲染平台运营组，企业入口（/ent*）只渲染企业管理组；不设域切换器（两域无互链）。
+// 前端路由守卫：当前入口域无令牌即回对应入口登录页（持另一域令牌访问亦同；呈现层，
+// 越权兜底靠后端鉴权，§2）。
 
 import {
   ApiOutlined,
@@ -27,13 +29,13 @@ import {
   UserOutlined,
   WalletOutlined,
 } from '@ant-design/icons';
-import {Avatar, Breadcrumb, Dropdown, Flex, Layout, Menu, Segmented, Switch, theme} from 'antd';
+import {Avatar, Breadcrumb, Dropdown, Flex, Layout, Menu, Switch, theme} from 'antd';
 import type {ItemType} from 'antd/es/menu/interface';
 import {useQuery} from '@tanstack/react-query';
-import {useEffect, useMemo} from 'react';
+import {useMemo} from 'react';
 import type {ReactElement} from 'react';
 import {Outlet, useLocation, useNavigate} from 'react-router';
-import {accessToken, ApiRequestError, clearToken, request} from '../api/http';
+import {accessToken, clearToken, currentDomain, loginPath, request} from '../api/http';
 import {useThemeMode} from '../theme/ThemeProvider';
 
 /** 企业管理域菜单 IA（§5.2：4 组；组织用量与审计不展示——US-ENT-12 P1；
@@ -80,57 +82,57 @@ export function enterpriseNavForRole(role: string | null | undefined) {
   }));
 }
 
-/** 平台运营域菜单 IA（§5.2：6 组产品逻辑；group label 无 US 编号/P1 标记）。 */
+/** 平台运营域菜单 IA（§5.2：6 组产品逻辑；group label 无 US 编号/P1 标记；路由统一 /ops 前缀）。 */
 export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: Array<{label: string; path: string; icon: ReactElement}>}> = [
   {
     group: '概览',
     icon: <DashboardOutlined />,
-    children: [{label: '运营概览', path: '/overview', icon: <DashboardOutlined />}],
+    children: [{label: '运营概览', path: '/ops/overview', icon: <DashboardOutlined />}],
   },
   {
     group: '市场供给',
     icon: <AppstoreOutlined />,
     children: [
-      {label: '制品目录', path: '/catalog', icon: <InboxOutlined />},
-      {label: '专家定义', path: '/experts', icon: <BookOutlined />},
+      {label: '制品目录', path: '/ops/catalog', icon: <InboxOutlined />},
+      {label: '专家定义', path: '/ops/experts', icon: <BookOutlined />},
     ],
   },
   {
     group: '模型与计价',
     icon: <ApiOutlined />,
     children: [
-      {label: '模型渠道', path: '/model/channels', icon: <ApiOutlined />},
-      {label: '能力与默认档', path: '/model/overlays', icon: <StarOutlined />},
-      {label: '价格与倍率', path: '/model/prices', icon: <WalletOutlined />},
-      {label: '分时计价', path: '/model/time-bands', icon: <ClockCircleOutlined />},
-      {label: '套餐与版本', path: '/plan', icon: <BankOutlined />},
-      {label: '体验套餐', path: '/plan/trial', icon: <StarOutlined />},
+      {label: '模型渠道', path: '/ops/model/channels', icon: <ApiOutlined />},
+      {label: '能力与默认档', path: '/ops/model/overlays', icon: <StarOutlined />},
+      {label: '价格与倍率', path: '/ops/model/prices', icon: <WalletOutlined />},
+      {label: '分时计价', path: '/ops/model/time-bands', icon: <ClockCircleOutlined />},
+      {label: '套餐与版本', path: '/ops/plan', icon: <BankOutlined />},
+      {label: '体验套餐', path: '/ops/plan/trial', icon: <StarOutlined />},
     ],
   },
   {
     group: '账号与访问',
     icon: <SafetyOutlined />,
     children: [
-      {label: '登录注册配置', path: '/auth-config', icon: <SafetyOutlined />},
-      {label: '运营账号管理', path: '/accounts', icon: <UserOutlined />},
-      {label: '邮件服务', path: '/platform/email', icon: <MailOutlined />},
+      {label: '登录注册配置', path: '/ops/auth-config', icon: <SafetyOutlined />},
+      {label: '运营账号管理', path: '/ops/accounts', icon: <UserOutlined />},
+      {label: '邮件服务', path: '/ops/platform/email', icon: <MailOutlined />},
     ],
   },
   {
     group: '治理与账务',
     icon: <AuditOutlined />,
     children: [
-      {label: '审计与报表', path: '/audit', icon: <AuditOutlined />},
-      {label: '对账看板', path: '/reconcile', icon: <ReconciliationOutlined />},
-      {label: '模型不生效率', path: '/ineffectiveness', icon: <ApiOutlined />},
+      {label: '审计与报表', path: '/ops/audit', icon: <AuditOutlined />},
+      {label: '对账看板', path: '/ops/reconcile', icon: <ReconciliationOutlined />},
+      {label: '模型不生效率', path: '/ops/ineffectiveness', icon: <ApiOutlined />},
     ],
   },
   {
     group: '迁移工具',
     icon: <SwapOutlined />,
     children: [
-      {label: '旧智能体定义导入', path: '/migration/experts', icon: <ImportOutlined />},
-      {label: '组织迁入', path: '/orgs/migration', icon: <TeamOutlined />},
+      {label: '旧智能体定义导入', path: '/ops/migration/experts', icon: <ImportOutlined />},
+      {label: '组织迁入', path: '/ops/orgs/migration', icon: <TeamOutlined />},
     ],
   },
 ];
@@ -165,44 +167,34 @@ export default function AdminLayout() {
   const {mode, resolved, setMode} = useThemeMode();
   const {token} = theme.useToken();
 
-  // 前端路由守卫：无 token 跳登录（非安全边界；会话语义见 T02）
-  if (!accessToken()) {
-    window.location.assign('/login');
-    return null;
-  }
+  // 入口域由 URL 决定（/ops 前缀＝运营入口，其余＝企业入口），与 HTTP 封装的令牌域同口径
+  const domain = currentDomain(location.pathname);
+  const inOps = domain === 'ops';
 
-  // 企业域归属/角色（§5.1 域切换：所有账号可见企业管理入口——无归属走开通向导，US-ENT-15）
+  // 企业域归属/角色（管理组须 owner/admin；无归属走开通向导，US-ENT-15）——仅企业入口查询
   const myOrg = useQuery({
     queryKey: ['me-organization'],
     queryFn: () => request<{organization: {id: string} | null; role: string | null}>('/api/v1/me/organization'),
     retry: false,
+    enabled: !inOps,
   });
-  // §5.1 域可见性（整改 F-24）：operator＝多域显切换器；单域账号锁定企业管理域——
-  // 探测一次 operator 专属端点（403＝非 operator），服务端 403 仍是权限边界，前端门控仅管可见性
-  const operatorProbe = useQuery({
-    queryKey: ['operator-probe'],
-    queryFn: () => request('/api/v1/admin/audit-events?page=0&size=1'),
-    retry: false,
-  });
-  const probeError = operatorProbe.error;
-  const lockedByProbe = probeError instanceof ApiRequestError && probeError.problem.status === 403;
-  const isOperator =
-    operatorProbe.isSuccess || (probeError !== undefined && !lockedByProbe);
-  const inEnterprise = location.pathname.startsWith('/ent');
-  useEffect(() => {
-    if (lockedByProbe && !inEnterprise) {
-      navigate('/ent', {replace: true});
-    }
-  }, [lockedByProbe, inEnterprise, navigate]);
-  const domain = inEnterprise ? '企业管理' : '平台运营';
-  const nav = inEnterprise
-    ? enterpriseNavForRole(myOrg.data?.role)
-    : PLATFORM_NAV;
+  const domainLabel = inOps ? '平台运营' : '企业管理';
+  const nav = inOps ? PLATFORM_NAV : enterpriseNavForRole(myOrg.data?.role);
 
   const selectedKeys = useMemo(() => [location.pathname], [location.pathname]);
-  const defaultOpen = nav.filter(group =>
-    group.children.some(item => item.path === location.pathname),
-  ).map(group => group.group);
+  const defaultOpen = useMemo(
+    () =>
+      nav
+        .filter(group => group.children.some(item => item.path === location.pathname))
+        .map(group => group.group),
+    [nav, location.pathname],
+  );
+
+  // 前端路由守卫：当前入口域无令牌 → 回对应入口登录页（另一域令牌不认；会话语义见 T02）
+  if (!accessToken(domain)) {
+    window.location.assign(loginPath(domain));
+    return null;
+  }
 
   const themeMenu = {
     items: [
@@ -217,8 +209,8 @@ export default function AdminLayout() {
   const userMenu = {
     items: [{key: 'logout', icon: <ExportOutlined />, label: '退出登录'}],
     onClick: () => {
-      clearToken();
-      window.location.assign('/login');
+      clearToken(domain);
+      window.location.assign(loginPath(domain));
     },
   };
 
@@ -242,21 +234,7 @@ export default function AdminLayout() {
           </span>
           <span style={{fontWeight: token.fontWeightStrong, fontSize: token.fontSizeLG}}>UWork 控制台</span>
         </div>
-        {/* 域切换器（§5.1）：仅多域角色（operator）可见；单域账号锁定企业管理域、不显切换器 */}
-        <div style={{paddingInline: token.paddingSM, paddingBottom: token.marginSM}}>
-          {isOperator ? (
-            <Segmented
-              block
-              value={domain}
-              options={['平台运营', '企业管理']}
-              onChange={value => {
-                navigate(value === '企业管理' ? '/ent' : '/overview');
-              }}
-            />
-          ) : (
-            <Segmented block value="企业管理" options={['企业管理']} disabled />
-          )}
-        </div>
+        {/* 入口域单一菜单（§5.1）：运营入口只渲染平台运营组，企业入口只渲染企业管理组；无域切换器 */}
         <Menu
           mode="inline"
           items={menuItems(nav)}
@@ -277,7 +255,7 @@ export default function AdminLayout() {
             borderBottomStyle: 'solid',
             borderBottomColor: token.colorBorderSecondary,
           }}>
-          <Breadcrumb items={breadcrumbTrail(location.pathname, nav, domain)} />
+          <Breadcrumb items={breadcrumbTrail(location.pathname, nav, domainLabel)} />
           <Flex align="center" gap={token.margin}>
             <Switch
               checkedChildren={<MoonOutlined />}
@@ -294,7 +272,7 @@ export default function AdminLayout() {
             <Dropdown menu={userMenu} placement="bottomRight">
               <Flex align="center" gap={8} style={{cursor: 'pointer'}}>
                 <Avatar size="small" icon={<UserOutlined />} />
-                <span>平台运营</span>
+                <span>{domainLabel}</span>
               </Flex>
             </Dropdown>
           </Flex>

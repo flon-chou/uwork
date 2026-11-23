@@ -1,10 +1,18 @@
-// http 封装：RFC 9457 错误体解析（code/title/detail/trace_id）；401 清令牌并跳登录。
+// http 封装：RFC 9457 错误体解析（code/title/detail/trace_id）；401 清当前域令牌并跳对应入口登录页；
+// 双入口会话域（console-ui.md §2）：两域令牌分储互不串用、按当前所在域携带。
 
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {ApiRequestError, accessToken, request, storeToken} from '../http';
+import {
+  ApiRequestError,
+  accessToken,
+  clearToken,
+  currentDomain,
+  request,
+  storeToken,
+} from '../http';
 
 function stubFetch(status: number, body: unknown) {
-  return vi.fn(async () =>
+  return vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
     new Response(JSON.stringify(body), {
       status,
       headers: {'Content-Type': 'application/json'},
@@ -12,19 +20,41 @@ function stubFetch(status: number, body: unknown) {
   );
 }
 
+/** 固定当前路径（入口域判定依据）并捕获跳转。 */
+function stubLocation(pathname: string) {
+  const assign = vi.fn();
+  Object.defineProperty(window, 'location', {
+    writable: true,
+    value: {pathname, assign},
+  });
+  return assign;
+}
+
+/** 取第 index 次调用的请求 URL 与 Authorization 头。 */
+function requestOf(fetchMock: ReturnType<typeof stubFetch>, index = 0) {
+  const [url, init] = fetchMock.mock.calls[index] as unknown as [string, RequestInit];
+  return {
+    url: String(url),
+    authorization: (init.headers as Record<string, string>)['Authorization'],
+  };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
+  stubLocation('/');
   window.localStorage.clear();
 });
 
 describe('http.request', () => {
   it('成功响应直接返回资源 JSON（无包装层）', async () => {
+    stubLocation('/ops/model/channels');
     vi.stubGlobal('fetch', stubFetch(200, {id: 'ch1', name: 'primary'}));
     const result = await request<{id: string; name: string}>('/api/v1/admin/channels');
     expect(result).toEqual({id: 'ch1', name: 'primary'});
   });
 
   it('错误响应解析 RFC 9457 体并抛 ApiRequestError', async () => {
+    stubLocation('/ops/catalog');
     vi.stubGlobal(
       'fetch',
       stubFetch(409, {
@@ -36,7 +66,7 @@ describe('http.request', () => {
         trace_id: 'trace-9',
       }),
     );
-    const error = await request('/api/v1/admin/capabilities/x/versions/1/publish', {method: 'POST'}).catch(
+    const error = await request('/api/v1/admin/capabilities/x/versions/1.0.0/publish', {method: 'POST'}).catch(
       (e: unknown) => e,
     );
     expect(error).toBeInstanceOf(ApiRequestError);
@@ -49,25 +79,17 @@ describe('http.request', () => {
   });
 
   it('401 清除令牌并跳转登录页', async () => {
+    const assign = stubLocation('/ent/members');
     storeToken('stale-token');
     expect(accessToken()).toBe('stale-token');
-    const assign = vi.fn();
-    Object.defineProperty(window, 'location', {
-      writable: true,
-      value: {pathname: '/catalog', assign},
-    });
     vi.stubGlobal('fetch', stubFetch(401, {status: 401, code: 'AUTH_INVALID_CREDENTIALS'}));
-    await expect(request('/api/v1/admin/channels')).rejects.toBeInstanceOf(ApiRequestError);
+    await expect(request('/api/v1/me/organization')).rejects.toBeInstanceOf(ApiRequestError);
     expect(accessToken()).toBeNull();
     expect(assign).toHaveBeenCalledWith('/login');
   });
 
   it('403 不跳转（页面层提示无权限），错误体可读', async () => {
-    const assign = vi.fn();
-    Object.defineProperty(window, 'location', {
-      writable: true,
-      value: {pathname: '/catalog', assign},
-    });
+    const assign = stubLocation('/ops/model/channels');
     vi.stubGlobal(
       'fetch',
       stubFetch(403, {status: 403, code: 'ADMIN_FORBIDDEN', detail: '仅平台运营可访问管理端'}),
@@ -75,5 +97,50 @@ describe('http.request', () => {
     const error = (await request('/api/v1/admin/channels').catch((e: unknown) => e)) as ApiRequestError;
     expect(error.problem.code).toBe('ADMIN_FORBIDDEN');
     expect(assign).not.toHaveBeenCalled();
+  });
+});
+
+describe('会话域（双入口，console-ui.md §2）', () => {
+  it('当前入口域由 URL 判定：/ops 前缀为运营域，其余为企业域', () => {
+    expect(currentDomain('/ops/overview')).toBe('ops');
+    expect(currentDomain('/ops')).toBe('ops');
+    expect(currentDomain('/ops/login')).toBe('ops');
+    expect(currentDomain('/ent')).toBe('user');
+    expect(currentDomain('/ent/plan')).toBe('user');
+    expect(currentDomain('/login')).toBe('user');
+    expect(currentDomain('/')).toBe('user');
+  });
+
+  it('两域令牌分储互不串用：清一域不动另一域', () => {
+    storeToken('tok-ops', 'ops');
+    storeToken('tok-user', 'user');
+    expect(accessToken('ops')).toBe('tok-ops');
+    expect(accessToken('user')).toBe('tok-user');
+    clearToken('ops');
+    expect(accessToken('ops')).toBeNull();
+    expect(accessToken('user')).toBe('tok-user');
+  });
+
+  it('运营域请求携带运营域令牌；401 只清运营域令牌并回运营入口登录页', async () => {
+    const assign = stubLocation('/ops/catalog');
+    storeToken('tok-ops', 'ops');
+    storeToken('tok-user', 'user');
+    const fetchMock = stubFetch(401, {status: 401, code: 'AUTH_INVALID_CREDENTIALS'});
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(request('/api/v1/admin/channels')).rejects.toBeInstanceOf(ApiRequestError);
+    expect(requestOf(fetchMock).authorization).toBe('Bearer tok-ops');
+    expect(accessToken('ops')).toBeNull();
+    expect(accessToken('user')).toBe('tok-user');
+    expect(assign).toHaveBeenCalledWith('/ops/login');
+  });
+
+  it('企业域请求只携带企业域令牌（运营域令牌不串用）', async () => {
+    stubLocation('/ent');
+    storeToken('tok-ops', 'ops');
+    storeToken('tok-user', 'user');
+    const fetchMock = stubFetch(200, {organization: null, role: null});
+    vi.stubGlobal('fetch', fetchMock);
+    await request('/api/v1/me/organization');
+    expect(requestOf(fetchMock).authorization).toBe('Bearer tok-user');
   });
 });

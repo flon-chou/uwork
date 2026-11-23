@@ -1,0 +1,237 @@
+// 双入口路由与令牌域（console-ui.md §2/§5.1；运营端双入口计划 T5 组件测试）：
+// 双入口分流、两域令牌分储互不串用（持错域令牌访问被引导至对应登录页）、入口域单一菜单
+//（无域切换器）、/ 与未匹配路径按已持有的域令牌回落、旧无前缀运营路由不留兼容。
+// 前端门控只是呈现层，服务端鉴权（角色＋会话域）仍是权限边界。
+
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {MemoryRouter, Route, Routes} from 'react-router';
+import {cleanup, render, screen, waitFor} from '@/test/render';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import App, {EntryRedirect} from '../App';
+import {accessToken, clearToken, currentDomain, storeToken} from '../api/http';
+import AdminLayout, {ENTERPRISE_NAV, PLATFORM_NAV} from '../layout/AdminLayout';
+
+const OPS_TOKEN = 'console_ops_access_token';
+const USER_TOKEN = 'console_access_token';
+
+/** 固定当前路径并捕获整页跳转（jsdom 未实现导航，经桩断言目标）。 */
+function stubLocation(pathname = '/') {
+  const assign = vi.fn();
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    writable: true,
+    value: {pathname, assign},
+  });
+  return assign;
+}
+
+/** 菜单项与面包屑会重复同一文案：只断言「存在／不存在」，不数个数。 */
+function expectVisible(text: string) {
+  expect(screen.queryAllByText(text).length, `应渲染「${text}」`).toBeGreaterThan(0);
+}
+
+function expectAbsent(text: string) {
+  expect(screen.queryByText(text), `不应渲染「${text}」`).toBeNull();
+}
+
+function jsonResponse(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {'Content-Type': 'application/json'},
+  });
+}
+
+/** 仅 /api/v1/me/organization 有响应（布局壳企业入口的归属查询）；其余一律 404 以暴露意外请求。 */
+function stubFetch() {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path.startsWith('/api/v1/me/organization')) {
+      return Promise.resolve(
+        jsonResponse(200, {organization: {id: 'org1', name: '测试组织', status: 'active', credit_code: null}, role: 'admin'}),
+      );
+    }
+    return Promise.resolve(jsonResponse(404, {detail: `unmocked ${path}`}));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function renderLayout(path: string) {
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route element={<AdminLayout />}>
+            <Route path="/ops/overview" element={<div>ops-page-content</div>} />
+            <Route path="/ops/accounts" element={<div>ops-page-content-accounts</div>} />
+            <Route path="/ent" element={<div>ent-page-content</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function renderApp(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <App />
+    </MemoryRouter>,
+  );
+}
+
+/** 回落目标的探针路由（EntryRedirect 自身不含页面，以占位文本呈现落点）。 */
+function renderEntryRedirect() {
+  return render(
+    <MemoryRouter initialEntries={['/']}>
+      <Routes>
+        <Route path="/" element={<EntryRedirect />} />
+        <Route path="*" element={<EntryRedirect />} />
+        <Route path="/ops/overview" element={<div>landed-ops-overview</div>} />
+        <Route path="/ent" element={<div>landed-ent</div>} />
+        <Route path="/login" element={<div>landed-login</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  vi.unstubAllGlobals();
+  stubLocation('/');
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  stubLocation('/');
+  window.localStorage.clear();
+});
+
+describe('双入口分流', () => {
+  it('/login 为企业入口、/ops/login 为运营入口（两份登录页形态，无互链）', async () => {
+    const view = renderApp('/login');
+    expect(await screen.findByText('UWork 企业管理')).toBeInTheDocument();
+    expect(screen.queryByText('UWork 平台运营')).toBeNull();
+    view.unmount();
+    cleanup();
+
+    renderApp('/ops/login');
+    expect(await screen.findByText('UWork 平台运营')).toBeInTheDocument();
+    expect(screen.queryByText('UWork 企业管理')).toBeNull();
+    // 入口域判定与路由一致
+    expect(currentDomain('/ops/login')).toBe('ops');
+    expect(currentDomain('/login')).toBe('user');
+  });
+
+  it('旧无前缀运营路由不留兼容：落未匹配路径并按令牌回落（不渲染运营页）', async () => {
+    renderApp('/catalog');
+    expect(await screen.findByText('UWork 企业管理')).toBeInTheDocument();
+    expect(screen.queryByText('制品目录')).toBeNull();
+  });
+});
+
+describe('令牌域隔离与入口域门控', () => {
+  it('企业令牌访问运营路由：被引导至运营入口登录页，不渲染运营内容', () => {
+    storeToken('tok-user', 'user');
+    const assign = stubLocation('/ops/overview');
+    renderLayout('/ops/overview');
+    expect(assign).toHaveBeenCalledWith('/ops/login');
+    expect(screen.queryByText('ops-page-content')).toBeNull();
+    // 企业域令牌原样保留（未被误清）
+    expect(accessToken('user')).toBe('tok-user');
+  });
+
+  it('运营令牌访问企业路由：被引导至企业入口登录页', () => {
+    storeToken('tok-ops', 'ops');
+    const assign = stubLocation('/ent');
+    renderLayout('/ent');
+    expect(assign).toHaveBeenCalledWith('/login');
+    expect(screen.queryByText('ent-page-content')).toBeNull();
+  });
+
+  it('无任何令牌访问运营路由：回运营入口登录页', () => {
+    const assign = stubLocation('/ops/accounts');
+    renderLayout('/ops/accounts');
+    expect(assign).toHaveBeenCalledWith('/ops/login');
+  });
+
+  it('运营入口：只渲染平台运营菜单（含 /ops/accounts），不查企业归属，用户区显示「平台运营」', async () => {
+    storeToken('tok-ops', 'ops');
+    const fetchMock = stubFetch();
+    renderLayout('/ops/accounts');
+    expect(await screen.findByText('ops-page-content-accounts')).toBeInTheDocument();
+    // 平台运营 6 组标题均在；当前页所在组已展开（「运营账号管理」见菜单与面包屑）
+    ['概览', '市场供给', '模型与计价', '账号与访问', '治理与账务', '迁移工具', '运营账号管理'].forEach(expectVisible);
+    // 企业管理 4 组标题均不出现；用户区显示入口域名
+    ['工作台', '成员与额度', '套餐与用量', '企业管理'].forEach(expectAbsent);
+    expectVisible('平台运营');
+    // 运营入口不查询企业归属，也不发任何业务请求（页面内容为静态探针）
+    expect(fetchMock).not.toHaveBeenCalled();
+    // 无域切换器（两域无互链）
+    expect(document.querySelector('.ant-segmented')).toBeNull();
+  });
+
+  it('企业入口：只渲染企业管理菜单，用户区显示「企业管理」', async () => {
+    storeToken('tok-user', 'user');
+    stubFetch(); // 企业归属查询（admin）——门控数据源
+    renderLayout('/ent');
+    expect(await screen.findByText('ent-page-content')).toBeInTheDocument();
+    // 企业管理 4 组标题均在（归属查询返回 admin 后渲染管理组；组织角色门控由 enterpriseNavForRole
+    // 承担，另见企业页测试）；当前页所在「工作台」组已展开
+    await waitFor(() => {
+      ['工作台', '成员与额度', '治理', '套餐与用量', '组织工作台'].forEach(expectVisible);
+    });
+    // 平台运营 6 组标题均不出现
+    ['概览', '市场供给', '模型与计价', '账号与访问', '治理与账务', '迁移工具', '平台运营'].forEach(expectAbsent);
+    expectVisible('企业管理');
+    expect(document.querySelector('.ant-segmented')).toBeNull();
+  });
+
+  it('菜单 IA：运营组路由统一 /ops 前缀，企业组维持 /ent*，两组无交集', () => {
+    const opsPaths = PLATFORM_NAV.flatMap(group => group.children.map(item => item.path));
+    const entPaths = ENTERPRISE_NAV.flatMap(group => group.children.map(item => item.path));
+    expect(opsPaths.length).toBeGreaterThan(0);
+    expect(opsPaths.every(path => path.startsWith('/ops/'))).toBe(true);
+    expect(entPaths.every(path => path.startsWith('/ent'))).toBe(true);
+    expect(opsPaths).toContain('/ops/accounts');
+    expect(opsPaths).toContain('/ops/overview');
+    expect(opsPaths.filter(path => entPaths.includes(path))).toEqual([]);
+  });
+});
+
+describe('/ 与未匹配路径的回落（EntryRedirect）', () => {
+  it('仅有运营域令牌 → 运营概览', () => {
+    storeToken('tok-ops', 'ops');
+    renderEntryRedirect();
+    expect(screen.getByText('landed-ops-overview')).toBeInTheDocument();
+  });
+
+  it('仅有企业域令牌 → 企业工作台', () => {
+    storeToken('tok-user', 'user');
+    renderEntryRedirect();
+    expect(screen.getByText('landed-ent')).toBeInTheDocument();
+  });
+
+  it('两域令牌并存 → 运营概览（运营域优先）', () => {
+    storeToken('tok-ops', 'ops');
+    storeToken('tok-user', 'user');
+    renderEntryRedirect();
+    expect(screen.getByText('landed-ops-overview')).toBeInTheDocument();
+  });
+
+  it('无令牌 → 企业入口登录页', () => {
+    renderEntryRedirect();
+    expect(screen.getByText('landed-login')).toBeInTheDocument();
+  });
+
+  it('清域后回落随令牌变化（分储互不影响）', () => {
+    storeToken('tok-ops', 'ops');
+    storeToken('tok-user', 'user');
+    clearToken('ops');
+    expect(window.localStorage.getItem(OPS_TOKEN)).toBeNull();
+    expect(window.localStorage.getItem(USER_TOKEN)).toBe('tok-user');
+    renderEntryRedirect();
+    expect(screen.getByText('landed-ent')).toBeInTheDocument();
+  });
+});

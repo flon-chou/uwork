@@ -8,9 +8,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import cn.hutool.json.JSONUtil;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -21,8 +25,8 @@ import org.springframework.test.web.servlet.MvcResult;
 import com.uwork.server.mail.DevLogMailSender;
 
 /**
- * 邮件配置管理面（US-PLT-19 后端）：凭证永不回显（红负例）、测试发送经 dev 投递器收件、
- * 配置变更立即切通道、失败注入 EMAIL_SEND_FAILED＋审计、审计行无凭证（白名单断言）。
+ * 邮件配置管理面（US-PLT-19 后端）：完整发件邮箱严格校验、凭证永不回显（红负例）、
+ * 测试发送经 dev 投递器收件、配置变更立即切通道、失败注入 EMAIL_SEND_FAILED＋审计。
  */
 @Tag("it")
 @SpringBootTest
@@ -47,18 +51,32 @@ class MailConfigIT extends ItBase {
     }
 
     @Test
+    void savesFullSenderEmailAndEchoesItWithoutCredential() throws Exception {
+        mvc.perform(put("/api/v1/admin/email-config")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(configBody("463467022@qq.com", "smtp.qq.com", 587, "starttls")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.from_email").value("463467022@qq.com"))
+                .andExpect(jsonPath("$.from_domain").doesNotExist());
+        assertThat(configs.loadLatest().orElseThrow().fromEmail()).isEqualTo("463467022@qq.com");
+    }
+
+    @Test
     void savedCredentialNeverEchoesInAnyResponse() throws Exception {
         MvcResult result = mvc.perform(put("/api/v1/admin/email-config")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(configBody("mail.uwork.example", "127.0.0.1", 25)))
+                        .content(configBody("sender@mail.uwork.example", "127.0.0.1", 25, "none")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.configured").value(true))
                 .andExpect(jsonPath("$.provider_type").value("smtp"))
                 .andExpect(jsonPath("$.credential_configured").value(true))
                 .andReturn();
-        // 红负例：响应全文不含凭证串
-        assertThat(result.getResponse().getContentAsString()).doesNotContain(SECRET);
+        // 红负例：响应全文不含凭证串，也不保留旧字段别名
+        assertThat(result.getResponse().getContentAsString())
+                .doesNotContain(SECRET)
+                .doesNotContain("from_domain");
         // 落库为信封密文
         byte[] stored = configs.loadLatest().orElseThrow().credentialCipher();
         assertThat(new String(stored)).doesNotContain(SECRET);
@@ -66,8 +84,8 @@ class MailConfigIT extends ItBase {
         String metadata = jdbc.queryForObject(
                 "SELECT metadata FROM system_audit_event WHERE action = 'admin.email-config.updated'",
                 String.class);
-        assertThat(metadata).doesNotContain(SECRET);
-        assertThat(metadata).contains("\"after\"").contains("from_domain");
+        assertThat(metadata).doesNotContain(SECRET).doesNotContain("from_domain");
+        assertThat(metadata).contains("\"after\"").contains("from_email");
         String actorId = jdbc.queryForObject(
                 "SELECT actor_id FROM system_audit_event WHERE action = 'admin.email-config.updated'",
                 String.class);
@@ -79,7 +97,7 @@ class MailConfigIT extends ItBase {
         mvc.perform(put("/api/v1/admin/email-config")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(configBody("qq.com", "smtp.qq.com", 587, true)))
+                        .content(configBody("sender@qq.com", "smtp.qq.com", 587, "starttls")))
                 .andExpect(status().isOk());
 
         MvcResult result = mvc.perform(get("/api/v1/admin/mail-config/summary")
@@ -89,20 +107,43 @@ class MailConfigIT extends ItBase {
                 .andExpect(jsonPath("$.connection.port").value(587))
                 .andExpect(jsonPath("$.connection.starttls").value(true))
                 .andExpect(jsonPath("$.connection.username").value("smtp-user@example.com"))
-                .andExpect(jsonPath("$.from_domain").value("qq.com"))
+                .andExpect(jsonPath("$.from_email").value("sender@qq.com"))
+                .andExpect(jsonPath("$.from_domain").doesNotExist())
                 .andExpect(jsonPath("$.credential_configured").value(true))
                 .andReturn();
         assertThat(result.getResponse().getContentAsString()).doesNotContain(SECRET);
     }
 
-    @Test
-    void fromDomainRejectsFullEmailAddressBeforeSaving() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "qq.com",
+        "sender@@qq.com",
+        "UWork <sender@qq.com>",
+        " sender@qq.com ",
+        "sender@qq.com\r\nBcc: victim@example.com"
+    })
+    void fromEmailRejectsInvalidAddressBeforeSaving(String fromEmail) throws Exception {
         mvc.perform(put("/api/v1/admin/email-config")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(configBody("463467022@qq.com", "smtp.qq.com", 25)))
+                        .content(configBody(fromEmail, "smtp.qq.com", 25, "none")))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.detail").value(containsString("from_domain")));
+                .andExpect(jsonPath("$.detail").value(containsString("from_email")));
+        assertThat(configs.loadLatest()).isEmpty();
+    }
+
+    @Test
+    void legacyFromDomainAliasIsRejectedBeforeSaving() throws Exception {
+        mvc.perform(put("/api/v1/admin/email-config")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JSONUtil.toJsonStr(Map.of(
+                                "provider_type", "smtp",
+                                "connection", Map.of("host", "smtp.qq.com", "port", 25),
+                                "from_domain", "sender@qq.com",
+                                "from_display", "UWork"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(containsString("from_email")));
         assertThat(configs.loadLatest()).isEmpty();
     }
 
@@ -135,7 +176,7 @@ class MailConfigIT extends ItBase {
         mvc.perform(put("/api/v1/admin/email-config")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(configBody("mail.uwork.example", "127.0.0.1", 2525)))
+                        .content(configBody("sender@mail.uwork.example", "127.0.0.1", 2525)))
                 .andExpect(status().isOk());
         mailBox.clear();
         mvc.perform(post("/api/v1/auth/register/email/request-code")
@@ -156,7 +197,7 @@ class MailConfigIT extends ItBase {
         mvc.perform(put("/api/v1/admin/email-config")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(configBody("mail.uwork.example", "127.0.0.1", 2526)))
+                        .content(configBody("sender@mail.uwork.example", "127.0.0.1", 2526)))
                 .andExpect(status().isOk());
         mvc.perform(post("/api/v1/admin/email-config/test")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
@@ -170,13 +211,20 @@ class MailConfigIT extends ItBase {
         assertThat(failed).isEqualTo(1);
     }
 
-    private static String configBody(String fromDomain, String host, int port) {
-        return configBody(fromDomain, host, port, false);
+    private static String configBody(String fromEmail, String host, int port) {
+        return configBody(fromEmail, host, port, "none");
     }
 
-    private static String configBody(String fromDomain, String host, int port, boolean starttls) {
-        return "{\"provider_type\":\"smtp\",\"connection\":{\"host\":\"" + host + "\",\"port\":" + port
-                + ",\"starttls\":" + starttls + ",\"username\":\"smtp-user@example.com\"},\"credential\":\""
-                + SECRET + "\",\"from_domain\":\"" + fromDomain + "\",\"from_display\":\"UWork\"}";
+    private static String configBody(String fromEmail, String host, int port, String securityMode) {
+        return JSONUtil.toJsonStr(Map.of(
+                "provider_type", "smtp",
+                "connection", Map.of(
+                        "host", host,
+                        "port", port,
+                        "starttls", "starttls".equals(securityMode),
+                        "username", "smtp-user@example.com"),
+                "credential", SECRET,
+                "from_email", fromEmail,
+                "from_display", "UWork"));
     }
 }

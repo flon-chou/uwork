@@ -25,7 +25,7 @@ public class MailConfigAdminController {
                 body.path("provider_type").asString(null),
                 body.path("connection"),
                 body.path("credential").asString(null),
-                body.path("from_domain").asString(null),
+                body.path("from_email").asString(null),
                 body.path("from_display").asString(null),
                 body.path("expected_version").isNumber() ? body.path("expected_version").asInt() : null);
     }

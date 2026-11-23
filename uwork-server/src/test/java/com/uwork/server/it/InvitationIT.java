@@ -393,7 +393,7 @@ class InvitationIT extends ItBase {
                             .header("Authorization", "Bearer " + mailerToken)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"provider_type\":\"smtp\",\"connection\":{\"host\":\"127.0.0.1\",\"port\":2525,"
-                                    + "\"starttls\":false},\"from_domain\":\"mail.invalid\",\"from_display\":\"UWork\"}"))
+                                    + "\"starttls\":false},\"from_email\":\"sender@mail.invalid\",\"from_display\":\"UWork\"}"))
                     .andExpect(status().isOk());
             // ①JSON 单邀：发信失败 → 502 EMAIL_SEND_FAILED，且插入回滚（无 pending 残留）
             mvc.perform(post("/api/v1/organizations/" + ORG_ID + "/invitations")

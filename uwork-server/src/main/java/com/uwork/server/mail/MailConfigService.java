@@ -60,20 +60,26 @@ public class MailConfigService implements MailSender {
             String providerType,
             JsonNode connection,
             String credential,
-            String fromDomain,
+            String fromEmail,
             String fromDisplay,
             Integer expectedVersion) {
         if (providerType == null || !"smtp".equals(providerType) && !"api".equals(providerType)) {
             throw new IllegalArgumentException("provider_type 仅允许 smtp/api");
         }
-        if (fromDomain == null || fromDomain.isBlank()) {
-            throw new IllegalArgumentException("from_domain 必填");
+        if (fromEmail == null || fromEmail.isBlank()) {
+            throw new IllegalArgumentException("from_email 必填");
+        }
+        if (fromEmail.length() > 320 || !fromEmail.equals(fromEmail.strip())) {
+            throw new IllegalArgumentException("from_email 必须是完整发件邮箱");
         }
         try {
-            new InternetAddress("noreply@" + fromDomain, true);
+            InternetAddress address = new InternetAddress(fromEmail, true);
+            String parsed = address.getAddress();
+            if (parsed == null || !fromEmail.equals(parsed) || parsed.lastIndexOf('@') <= 0) {
+                throw new IllegalArgumentException("from_email 必须是完整发件邮箱");
+            }
         } catch (AddressException e) {
-            throw new IllegalArgumentException(
-                    "from_domain 只能填写域名（如 qq.com），不能是完整邮箱或包含非法字符", e);
+            throw new IllegalArgumentException("from_email 必须是完整发件邮箱", e);
         }
         MailConfigRow before = configs.loadLatest().orElse(null);
         // T12 配置-2：旧版本更新冲突明确（并发保存不覆盖新值）
@@ -96,7 +102,7 @@ public class MailConfigService implements MailSender {
                         providerType,
                         connection == null ? "{}" : connection.toString(),
                         cipher.encrypt(credentialToStore),
-                        fromDomain,
+                        fromEmail,
                         fromDisplay == null || fromDisplay.isBlank() ? "UWork" : fromDisplay,
                         AdminContext.operatorIdOrNull() == null ? "unknown" : AdminContext.operatorIdOrNull(),
                         null));
@@ -127,7 +133,7 @@ public class MailConfigService implements MailSender {
         safeConnection.put("starttls", connection.path("starttls").asBoolean(false));
         safeConnection.put("username", connection.path("username").asString(""));
         view.put("connection", safeConnection);
-        view.put("from_domain", row.fromDomain());
+        view.put("from_email", row.fromEmail());
         view.put("from_display", row.fromDisplay());
         view.put("updated_by", row.updatedBy());
         view.put("updated_at", row.updatedAt() == null ? null : row.updatedAt().toInstant());
@@ -201,7 +207,9 @@ public class MailConfigService implements MailSender {
                 });
             }
             MimeMessage mime = new MimeMessage(session);
-            mime.setFrom(row.fromDisplay() + " <noreply@" + row.fromDomain() + ">");
+            InternetAddress from = new InternetAddress(row.fromEmail(), true);
+            from.setPersonal(row.fromDisplay(), "UTF-8");
+            mime.setFrom(from);
             mime.setRecipients(Message.RecipientType.TO, message.to());
             mime.setSubject(message.subject(), "UTF-8");
             mime.setText(message.body(), "UTF-8");

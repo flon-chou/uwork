@@ -1,9 +1,9 @@
-# 客户端外壳与对话工作台整改计划 v1.3（2026-11）
+# 客户端外壳与对话工作台整改计划 v1.4（2026-11）
 
-> 状态＝**12 项裁定已全部确认（2026-11-24，见 §0.2），待用户指示开工**｜参考基准＝WorkDeck 仓 `dev@265d4dd1`（client 0.5.6；本机已装的 WorkDeck.app 为 0.5.5，比仓库旧，不采用）
+> 状态＝**12 项裁定已全部确认（2026-11-24，见 §0.2）；v1.4 已按审核意见闭合三项开工阻断并补齐重要契约，待用户指示开工**｜参考基准＝WorkDeck 仓 `dev@265d4dd1`（client 0.5.6；本机已装的 WorkDeck.app 为 0.5.5，比仓库旧，不采用）
 > 裁定链＝2026-11-24 用户五项整改要求（①左侧导航布局参考 WorkDeck 最新版 ②主题参考 WorkDeck 方式、不再多套色系 ③会话列表样式 ④默认页改为对话窗口页 ⑤输入区支持选模型、多行文本；已选工作空间的会话不允许更改工作空间）＋同日补充「要注意使用官方能力，不要过多自研」＋沿用 2026-11-23 既有裁定（设置入口在左下角个人信息行；A-1 Token 重设计；A-6 Chat 模型选择按组织策略过滤；A-8 渲染层接线单列小计划）
-> 基线＝分支 `feat/phase1-6-audit-2026-11` 末端 `95eea10`（该分支本身待用户审后合并）
-> 关联=[client-ui.md](../design/client-ui.md)、[client.md](../design/client.md)（US-CLI-14/16/17/22/27/29/45/48/51/53/59/70/72）、[software-design.md](../design/software-design.md)（§1.4/§3.10/§5.6/§7.1/§8.5/§8.6/§8.13/§9.3/§11.1）、[glossary.md](../design/glossary.md) A.2.8、[implementation-plan-2026-11.md](implementation-plan-2026-11.md) §2/§5/§8、[审核报告](../reports/audit-phase1-6-full-2026-11.md) §12
+> 代码基线＝分支 `feat/phase1-6-audit-2026-11` 的 `95eea10`；v1.4 仅修订计划，不新增代码改动
+> 关联=[client-ui.md](../design/client-ui.md)、[client.md](../design/client.md)（US-CLI-16/17/22/27/29/45/48/51/52/53/54/59/70/72/83）、[software-design.md](../design/software-design.md)（§1.4/§3.10/§5.6/§7.1/§8.5/§8.6/§8.13/§9.3/§11.1）、[glossary.md](../design/glossary.md) A.2.8、[implementation-plan-2026-11.md](implementation-plan-2026-11.md) §2/§5/§8、[审核报告](../reports/audit-phase1-6-full-2026-11.md) §10
 
 ## 0. 裁定与边界
 
@@ -17,26 +17,27 @@
 | 裁定-4 | 凭证红线不让步：官方凭证存储已实证明文落库（§1 D6），按 software-design §1.4／§3.10 的预定口径「禁用官方明文存储、产品层转钥匙串」处置 |
 | 裁定-5 | **官方能力优先**（用户 2026-11-24 补充）：官方框架与组件库已有的机制直接装配使用，不自研平行实现。落实点见 §0.1.1 |
 | 边界-1 | 内核改动经 Q12 批准，范围限定为「运行时认证状态」一处系统化机制（§2.1.2），约 25～35 行；预算处置＝先在内核削减等量重复代码，不足部分上调并回写总纲。除此之外内核零新增；实施中若发现别的内核改动需求，停下上报 |
-| 边界-2 | 不搬 WorkDeck 的以下要素：壁纸主题、字体大小档位、消息渠道页签、命令面板与搜索、标签页面板、悬停预览卡、「显示更多」截断、`@`／`/` 触发、自绘应用菜单。前两项 UWork 判据明确不提供（client.md:1647、:1650），其余无对应需求 |
-| 边界-3 | A-8「渲染层接线」只吸收与本计划直接相关的部分（Chat 消费内核产品事件、挂载 CreditGuard／RetrievalFailureNotice、模型选择、最小工具确认卡）；专家选择器、能力启停界面等仍留 A-8 小计划 |
+| 边界-2 | 不搬 WorkDeck 的以下要素：壁纸主题、字体大小档位、消息渠道页签、命令面板与搜索、标签页面板、悬停预览卡、「显示更多」截断、`@`／`/` 触发、自绘应用菜单。前两项 UWork 判据明确不提供，其余无对应需求 |
+| 边界-3 | A-8「渲染层接线」只吸收与本计划直接相关的部分（Chat 消费内核产品事件、挂载 CreditGuard／RetrievalFailureNotice、模型选择）；专家选择器、能力启停界面等仍留 A-8 小计划 |
 | 边界-4 | 会话行菜单只提前其容器部分（US-CLI-54 仍 P1）；**附件整体移交 P1**（US-CLI-59 已是完整故事：引用式落点、50 项上限、拖拽与目录绑定提示），本期输入区不放附件入口 |
+| 边界-5 | **通用工具确认卡整体移出本期**。当前 `REQUIRE_USER_CONFIRM` 恢复走 `/chat/`，而计费中间件在 Agent 暂停时已把轮次封账，确认请求会被入口门 409；修复需要独立的 HITL 计费轮生命周期设计并另行批准，不能借 Q12 混入认证状态改动。本期只显示「等待确认」暂停态并保留停止入口，不提供允许／拒绝，不把确认卡列入验收 |
 
 #### 0.1.1 官方能力优先的落实点
 
 | 需求 | 用什么 | 不自研什么 |
 |---|---|---|
 | 会话标题 | 官方自动命名：建会话不带 `name`，首轮后由官方生成标题（`SessionNaming.auto`） | 不自拟「取首句前若干字」规则 |
-| 会话列表 | AntD X `Conversations`（已装 2.10.0）：分组、可折叠、在位态、悬停与右键菜单由组件提供 | 不自绘整列行与菜单 |
-| 新会话空态 | AntD X `Welcome` 与 `Prompts` | 不自绘问候与预置问题卡 |
+| 会话列表 | AntD X `Conversations`（已装 2.10.0）：分组、折叠、在位态、悬停点击菜单与数字快捷键由组件提供 | 不自绘整列行；右键菜单与完整键盘漫游不是组件能力，只补最小可访问性包装 |
+| 新会话空态 | AntD X `Welcome` 与 `Prompts` | 不自绘问候与预置问题卡；点击提示只填入输入框由产品层回调完成 |
 | 输入区 | AntD X `Sender`（含发送／停止键、自动增高、组合输入处理） | 不自写按键与增高逻辑 |
 | 消息流 | AntD X `Bubble.List`（已在用） | 不自建气泡 |
 | 历史与流 | 官方 `GET /sessions/{id}/messages`、`/stream` | 不另建缓存层 |
-| 模型目录与切换 | 内核已有 `GET /v1/models`、`PATCH /v1/sessions/{id}/model` | 不新增内核端点 |
+| 模型目录与切换 | 内核已有 `GET /v1/models`、`PATCH /v1/sessions/{id}/model`；组织授权集取 `org.me()` | 不新增内核端点；组织策略仅过滤组织空间会话 |
 | 凭证 | 官方 `/credential/` 接口 | 不另建凭证存储 |
 | 密钥落盘 | Electron `safeStorage`（已在用） | 不引入新加密方案 |
 | 主题 | antd `ConfigProvider` 与 AntD X 组件 token | 不引入第二套主题系统 |
 
-官方能力覆盖不到、需要产品层补的只有一处：内核运行时认证状态（§2.1.2）。原因是官方凭证类的密钥字段都是必填实值、无环境变量回退，而登录令牌 14 分钟一换。
+官方能力覆盖不到、需要产品层补的机制包括：内核运行时认证状态（§2.1.2）、会话草稿与首轮创建状态机（§2.1.1）、组织空间模型过滤（§2.6）和 `Conversations` 的最小键盘可访问性包装（§2.4）。这些补的是产品状态与接入，不另起一套组件或存储实现。登录 access token 有效期为 15 分钟，客户端在 14 分钟进入刷新窗口；网关令牌没有 TTL，只在失效时重签并吊销旧令牌。
 
 ### 0.2 裁定结果（2026-11-24，用户逐项确认）
 
@@ -61,11 +62,11 @@
 |---|---|
 | D-1 | 账户行：保留 2026-11-23 裁定的行尾设置齿轮直达设置；另加账户按钮弹菜单（账号信息、我的组织、外观、设置、退出登录） |
 | D-2 | 侧栏折叠状态设备级持久化（UWork 的载体是设备级文件，账号级设置不经此文件） |
-| D-3 | 最小工具确认卡纳入本期：收到官方 `REQUIRE_USER_CONFIRM` 显示卡片，「允许」「拒绝」仅本次生效，经 `POST /chat/` 回传官方确认结果事件；否则一轮会挂起（US-CLI-14） |
+| D-3 | 通用工具确认卡移出本期（边界-5）；收到 `REQUIRE_USER_CONFIRM` 只显示暂停态与停止入口，不回传确认结果 |
 | D-4 | Windows 保留系统标题栏，侧栏顶部留一行折叠钮；不照搬 WorkDeck 的 32px 自绘顶条 |
-| D-5 | 新会话默认模型：记住用户上次选择（设备级），无记录取目录第一个可用模型 |
+| D-5 | 新会话默认模型：设备级文件按账号保存上次选择；切账号互不串用，取值须重新通过当前目录与组织策略校验，不可用时取首个可用模型 |
 | D-6 | 发送键：Enter 发送、Shift+Enter 换行、输入法组合中的回车不发送（Sender 默认行为，只加用例看守） |
-| D-7 | 流式分帧优先用成熟解析库，不手写 |
+| D-7 | 流式分帧使用 `eventsource-parser@4.1.3` 的 `createParser().feed()`；该版本要求 Node ≥22.12，当前 Electron/Node 环境满足 |
 | D-8 | 品牌行照 WorkDeck 用中性字标「UWork」，去掉朱砂印章与「政务文档工作台」副题（随 Q2 调整）；认证页品牌面本轮不动，另行裁定 |
 | D-9 | 真链路验收门在内核武装形态下经真实网关跑，且包含开轮步骤；做不出来按阻断上报，不降级为走查清单（总纲 §2「跨层链路必有集成用例」） |
 | D-10 | 回复进行中硬禁发送（Sender 的 `loading` 态，只保留停止键） |
@@ -80,11 +81,11 @@
 | D2 | **会话没有模型配置** | `main/chat.ts` 建 Agent 时写死模型名，建会话体只有 `{agent_id, name}`；主进程无网关令牌与内核凭证引导代码。内核侧完整正确流程见 `uwork-client/backend/tests/test_e2e_l1b.py`：:374 注入登录态、:363-425 网关凭证与建会话、:427-437 绑定与开轮。实测：不带配置的会话可建可触发，但状态停在 `running` | 真实环境对话跑不出结果 |
 | D3 | **内核从未持有登录态** | `main/kernel.ts` 启动内核只注入密钥、数据根、云端地址，未注入 `UWORK_KERNEL_BEARER`；内核在该变量缺失时按开发形态透传计费门（`uwork-client/backend/uwork_kernel/billing_round.py:174-184`、`billing_gate.py:1-12`） | 计费门形同虚设；模型调用缺轮次标识会被云端网关拒 |
 | D4 | **发送前没有开轮** | 内核持登录态时 `POST /chat/` 无预检轮直接 409（`billing_gate.py` 入口门）；主进程 `chat:send` 直调官方 `/chat/`；前端对 `/round` 零引用。标准写法见 `test_e2e_l1b.py:432-437` | 武装后对话必然被拒 |
-| D5 | **登录态续期机制缺失，且读法分散** | 登录令牌 14 分钟一换（`main/auth.ts:47`）；内核在两处各自读环境变量（`billing_round.py:176`、`app.py:248`），无更新通道；软件设计未规定 | 武装后十几分钟即失效 |
+| D5 | **登录态续期机制缺失，且读法分散** | 登录 access token 有效期为 15 分钟，客户端在 14 分钟进入刷新窗口（`main/auth.ts:47`）；内核在两处各自读环境变量（`billing_round.py:176`、`app.py:248`），无更新通道；软件设计未规定 | 武装后过期即失效 |
 | D6 | **官方凭证明文落库** | 探针实测：经 `POST /credential/` 写入的密钥在账号库 `accounts/<account_id>/engine.db` 里可直接读出（`strings` 命中）。红线原文 software-design.md:90、:1387；GUARDRAIL-19 要求数据根无凭证明文 | 网关令牌若照内核测试的写法建凭证，即触红线 |
 | D7 | 打开有历史的会话显示空态 | `Chat.tsx:52` 消息初值为空；无历史消息桥。官方 `GET /sessions/{id}/messages` 可用（实测 200），带游标与分页字段 | 历史会话不可回看 |
 | D8 | 历史与流重放没有衔接 | 官方流接口带 `after` 游标，不带则重放当前轮整段日志；`main/chat.ts` 打流时不带游标 | 末条回复会重复渲染；长会话只有最近 50 条 |
-| D9 | 工具请求确认时无承接面 | 官方有 `REQUIRE_USER_CONFIRM` 帧；对话页无确认卡；US-CLI-14（P0）要求询问卡片 | 一轮挂起，用户只能停止 |
+| D9 | 工具请求确认与计费轮生命周期冲突 | 官方 `REQUIRE_USER_CONFIRM` 暂停后，计费中间件已封账；确认仍走 `/chat/`，入口门会 409。当前对话页也无承接面 | 通用确认卡不能直接纳入本期，需独立 HITL 计费轮设计（边界-5） |
 | D10 | 默认页是概览页 | `renderer/src/App.tsx:120` `/` 转 `/home`；「概览」在需求判据零命中，client.md:41 早已裁定默认进新会话空态 | 与裁定相反 |
 | D11 | 概览页挂着四项唯一入口 | 退出登录 `pages/Home.tsx:52-59,89-97`（全渲染层唯一）；旧数据导入引导 `:116-130`（设置页也无入口）；数据根展示 `:150-156`；工作空间页入口 `:69,110`（无自定义空间时该页不可达） | 删页前须安置 |
 | D12 | 两套色系与判据不一致 | `theme/skins.ts`、`main/settings.ts:20`；US-CLI-70:1650 写明主题包「本故事不实现，仅登记」。该皮肤机制移植自 WorkDeck（注册表、白名单、覆盖层同构） | 去掉多套色系即回到判据原位 |
@@ -99,43 +100,56 @@
 
 真实可用的一条回复需要完整走通：
 
-1. 主进程取网关令牌（云端 `POST /api/v1/gateway-tokens`，直连；密文经 Electron safeStorage 存 Electron userData 下的账号专属文件，按 `auth-session-store` 形制原子替换），登出与清除本地数据时删除。
-2. 登录后主进程启动内核时注入登录令牌与网关令牌；令牌变化后经 §2.1.2 的端点推给内核。
+1. 主进程取网关令牌（云端 `POST /api/v1/gateway-tokens`，直连；`{id, token}` 经 Electron safeStorage 存 Electron userData 下的账号专属文件，按 `auth-session-store` 形制原子替换）。重签时先推送新令牌，再调 `DELETE /api/v1/gateway-tokens/{old_id}` 吊销旧令牌（404 视为已吊销）；其他吊销失败显式保留旧记录并上报，不静默双活。登出与清除本地数据时删除。
+2. 登录后主进程启动**账号运行时**并注入登录令牌与网关令牌；令牌变化后经 §2.1.2 的端点推给内核。引导运行时不注册也不调用该产品端点。
 3. 在内核建立或复用网关凭证：官方 `GET`／`POST /credential/`，类型 `uwork_gateway_credential`，落库的密钥字段只存占位串，真实令牌由内核运行时认证状态提供（裁定-4）。
-4. 首条消息发送时建会话：`POST /sessions/` 带 `chat_model_config {type, credential_id, model, parameters:{}}`，不带 `name`（官方自动命名），再绑定空间。
-5. 每轮发送：会话无归属的先补绑定，再 `POST /v1/chat/{session_id}/round {model_id}` 开轮得到 `reply_id`，再 `POST /chat/`；开轮被拒时把原因显式呈现（US-CLI-46）。回复进行中硬禁发送（D-10）。
-6. 流式帧由主进程归一为内部事件，渲染层按 `reply_id`、`block_id` 归并；打流带历史游标避免重放重复；`REPLY_END` 收尾并刷新列表。
-7. 打开会话先加载历史（官方 `GET /sessions/{id}/messages`，默认 50 条，可加载更早）。
-8. 工具请求确认时显示确认卡（D-3）；内核产品事件按 §2.1.3 处理表承接。
+4. 点击「新会话」只进入草稿态；首条消息发送时才调用 `ensureSession`：`POST /sessions/` 带 `chat_model_config {type, credential_id, model, parameters:{}}`，不带 `name`（官方自动命名），再绑定空间。
+5. 每轮发送：`ensureSession`→无归属会话补绑定→`POST /v1/chat/{session_id}/round {model_id}` 开轮得到 `reply_id`→`POST /chat/`。开轮被拒时把原因显式呈现（US-CLI-46）；回复进行中硬禁发送（D-10）。
+6. 流式帧用 `eventsource-parser@4.1.3` 分帧后由主进程归一；renderer 按 `reply_id + block_id`（文本／思考／数据）或 `reply_id + tool_call_id`（工具）归并。打流带最新历史页的 `event_cursor`，避免重放重复；`REPLY_END` 收尾并刷新列表。
+7. 打开会话先加载最新历史页（官方 `GET /sessions/{id}/messages?agent_id=...`，默认 50 条），保存 `event_cursor/is_running/has_more`；加载更早页使用 `before`，返回的 `event_cursor=null` 不得覆盖流游标。
+8. 断线时刷新最新历史页：若已结束则按历史结果收尾，否则显示「连接中断，请重新打开会话」；本期不承诺自动续传。产品事件按 §2.1.3 承接；`REQUIRE_USER_CONFIRM` 只显示暂停态和停止入口（边界-5）。
+
+#### 2.1.1 会话草稿与首轮创建状态机
+
+| 状态 | 触发 | 允许操作 | 结果 |
+|---|---|---|---|
+| `draft` | 点新会话／⌘N／进入 `/chat` | 编辑首条消息、选工作空间与模型；不调 `POST /sessions/` | 仍无 `session_id` |
+| `creating` | 草稿首次发送 | 禁重复发送；以 `draftId` 复用同一个 `ensureSession` Promise | 创建并绑定成功后进入 `active` |
+| `active` | 拿到 `session_id` | 工作空间只读；模型按 US-CLI-29 切换；正常开轮发送 | 路由切到会话页，首条消息与流不丢 |
+| `create_failed` | 建会话／绑定明确失败 | 保留消息、空间、模型与 `draftId`，允许重试 | 不丢草稿、不静默吞错；已建会话但绑定失败时重试只补绑定 |
+| `create_unknown` | 建会话请求超时或响应丢失 | 不自动重放；提示刷新会话列表，由用户决定是否重试 | 明确披露可能产生空会话，不假装幂等 |
+
+进程重启不重放未确认的 `draftId`；同一进程内重复发送必须只创建一个会话。`ensureSession` 保存 `draftId → {session_id, bind_status}`，创建成功但绑定失败时复用同一 `session_id`。T0 将该状态机登记到软件设计，并在 client.md 新增 US-CLI-83「会话草稿与首轮创建」。
 
 #### 2.1.2 内核运行时认证状态（唯一的内核改动，Q12）
 
 现状是两处各自读环境变量、互不相干，再加一个网关令牌就会变成第三处——这是打补丁。改为单一机制：
 
-- 内核新增一个运行时认证状态对象，作为登录令牌与网关令牌的**唯一来源**：进程启动时从环境变量取初值；计费、诊断上送、网关模型三处消费都从它取，不再各自读环境变量。
-- 对主进程暴露**一个**受票据门保护的更新端点，同时更新两种令牌。
-- 网关凭证落库只存占位串；构造网关模型时用认证状态里的真实令牌替换占位。
-- 主进程侧对应只有一个「推送认证状态」的调用点：登录、令牌续期、网关令牌重签时调用。
+- 新建 `runtime_auth.py`，以 `RuntimeAuthState` 作为登录令牌与网关令牌的**唯一来源**：进程启动时从 `UWORK_KERNEL_BEARER`、`UWORK_GATEWAY_TOKEN` 取初值；计费、诊断上送、网关模型三处消费都从它取，不再各自读环境变量。
+- 对主进程暴露**一个**受票据门保护的 `PUT /v1/kernel/auth`，请求体 `{login_token?: string, gateway_token?: string}`：至少一个非空字段；省略表示不更新；空串／`null`／非法类型返回 422 `KERNEL_AUTH_INVALID`；双字段在锁内原子更新；响应只返回 `{revision}`，不返回令牌、不写日志。
+- 主进程调用必须显式带 `x-uwork-kernel-ticket`；无票据 401，他账号票据 401。该端点只供账号运行时使用，注册在本地产品路由层，不加入免票据前缀。
+- 网关凭证落库只存占位串；每次构造 `GatewayChatModel` 时从认证状态取真实令牌。已构造模型实例固定使用构造时令牌，因此网关重签只在会话空闲期执行；在途因旧令牌失败时本轮显式失败，下一轮前完成重签、吊销与状态推送。
+- 主进程侧只有一个「推送认证状态」的调用点：登录、access token 刷新、网关令牌重签时调用。access token 15 分钟过期、14 分钟进入刷新窗口；网关令牌没有 TTL，不按时间续期。
 
 #### 2.1.3 事件处理表
 
 | 事件 | 处理 |
 |---|---|
-| `REPLY_START`／`REPLY_END` | 开始、收尾；`finished_reason` 四值与 `error` 分别给终态文案 |
-| `TEXT_BLOCK_*`／`THINKING_BLOCK_*` | 按 `block_id` 归并增量；思考过程折叠展示 |
-| `TOOL_CALL_*`／`TOOL_RESULT_*` | 过程行 |
-| `DATA_BLOCK_*`（模型或工具返回的图片） | 渲染为图片 |
+| `REPLY_START`／`REPLY_END` | 开始、收尾；`finished_reason` 四值与 `error` 分别给终态文案，`partial_round` 映射 CreditGuard 的部分轮次态 |
+| `TEXT_BLOCK_*`／`THINKING_BLOCK_*`／`DATA_BLOCK_*` | 按 `reply_id + block_id` 归并增量；思考折叠，数据块按 `data` 或 `url` 渲染 |
+| `TOOL_CALL_*`／`TOOL_RESULT_*` | 按 `reply_id + tool_call_id` 归并；工具结果数据块另按 `block_id` 归并 |
 | `MODEL_CALL_END` | 用量信息 |
-| `REQUIRE_USER_CONFIRM` | 确认卡；回传只带「是否允许」与对应工具调用，不带长期允许规则 |
+| `REQUIRE_USER_CONFIRM` | 「等待工具确认」暂停态＋停止入口；不提供允许／拒绝，不回传确认结果（边界-5） |
 | `USER_INTERRUPT` | 已打断终态行；与主进程合成的打断事件去重 |
-| 官方 `chat_input_failed`／`chat_input_cancelled`（不带 `REPLY_END` 的失败通知） | 错误行，用户消息不静默丢失 |
-| 产品 `billing_stopped` | CreditGuard |
-| 产品 `retrieval_failed`／`rerank_failed`／`retrieval_fatal` | RetrievalFailureNotice |
-| 产品 `context_compacted` | 「已压缩 N 条历史」提示 |
-| 产品 `context_compaction_failed` | 错误行，建议新建会话（US-CLI-27） |
-| 产品 `assistant_output_rejected` | 错误行，不当成功（US-CLI-28） |
-| 产品 `assistant_output_retry`、`param_ineffective`、`thinking_ineffective_risk` | 仅诊断，不打扰用户 |
-| `HINT_BLOCK`、队列变化、超迭代数 | 忽略 |
+| `CUSTOM.name=chat_input_failed`／`chat_input_cancelled` | 错误行，用户消息不静默丢失 |
+| `CUSTOM.name=billing_stopped` | 按 `code` 映射 CreditGuard；部分轮次终态只认 `REPLY_END.finished_reason=partial_round` |
+| `CUSTOM.name=retrieval_failed`／`retrieval_fatal` | RetrievalFailureNotice；仅展示，本期不提供未接线的“重试”动作 |
+| `CUSTOM.name=rerank_failed` | 独立「重排失败」错误行，不混用 RetrievalFailureNotice |
+| `CUSTOM.name=context_compacted` | 「已压缩 N 条历史」提示 |
+| `CUSTOM.name=context_compaction_failed` | 错误行，建议新建会话（US-CLI-27） |
+| `CUSTOM.name=assistant_output_rejected` | 错误行，不当成功（US-CLI-28） |
+| `CUSTOM.name=assistant_output_retry`／`param_ineffective`／`thinking_ineffective_risk` | 仅诊断，不打扰用户 |
+| `HINT_BLOCK`、`CUSTOM.name=chat_queue_changed`、已废弃的超迭代事件 | 忽略；轮次是否结束只认 `REPLY_END` |
 
 ### 2.2 外壳（①）
 
@@ -160,9 +174,9 @@
 
 ### 2.4 会话列表（③）
 
-- 基座＝AntD X `Conversations`：分组、折叠、在位态、悬停与右键菜单、键盘导航全部用组件能力；外观经组件 token 调到 WorkDeck 的密度（行最小高 32px、标题 13px），不自绘行。
+- 基座＝AntD X `Conversations`：分组、折叠、在位态、悬停点击菜单与数字快捷键使用组件能力；外观经组件 token 调到 WorkDeck 的密度（行最小高 32px、标题 13px），不自绘行。组件当前不支持右键触发与完整键盘漫游，产品层只补 `tabIndex/role/onKeyDown` 与分组标题按钮语义，不重写列表。
 - 分组：上组「按会话」、下组「自定义空间」，均可收起（裁定-2）。下组内空间与其会话的具体映射，在 T7 首步按组件实际 API 定稿；组件确实不支持的（如无会话的空空间行）用最小自定义项补。
-- 每行附带最近更新时间（今天 HH:mm，更早 MM/DD）与状态：`running` 显示进行中标记并隐去时间；等待确认时显示「待确认」，点击进入该会话处理确认卡。
+- 每行附带最近更新时间（今天 HH:mm，更早 MM/DD）与状态：`running` 显示进行中标记并隐去时间；等待确认时显示「待确认」，点击进入该会话查看暂停态和停止入口，不提供确认卡。
 - 菜单本期一项「迁移到空间…」（Q7、Q10）。
 - 排序：按最近更新倒序。上组内不做时间分组（判据写明平铺）。
 - 加载中、不可用（可重试）、空三种状态沿用现状。
@@ -178,101 +192,115 @@
 
 - 底部悬浮卡：与阅读列同宽（860px）、圆角 10（面档）、无边框、sm 影、容器底，保留现有聚焦双层环；消息列从卡后滚过并在输入面上缘渐隐。
 - 文本框：AntD X `Sender`，`autoSize` 3～6 行；按键规则见 D-6；回复进行中进入 `loading` 态（D-10）。
-- 卡头：确认卡。工具条：左「工作空间」chip；右「模型」pill、发送／停止。无附件入口（Q11）。
-- 模型 pill：目录来自 `GET /v1/models`，按组织策略过滤（A-6），不可用置灰并给原因，行悬浮倍率卡（US-CLI-45）；草稿期本地暂存、建会话时带入。
-- 会话中切换模型的状态机（US-CLI-29）：成功→pill 立即显示新模型，下一轮生效；409→pill 回落到实际生效模型并标「待应用」，不自动重试；422／404／其他失败→「切换未生效」并给原因，不改本地状态；下一轮 `REPLY_START` 时 pill 一律显示实际生效值。
+- 卡头：暂停／失败等轮内状态行，不放确认卡。工具条：左「工作空间」chip；右「模型」pill、发送／停止。无附件入口（Q11）。
+- 模型 pill：目录来自 `GET /v1/models`；仅当所选空间 `owner_type=organization` 且 `owner_id=org.me().organization.id`，且摘要含 `allowed_model_ids` 时按交集过滤；字段缺失＝未配置，不额外收窄，个人空间不套组织策略。不可用置灰并给原因，行悬浮倍率卡（US-CLI-45）；草稿期按账号保存到设备级缓存，建会话时带入。
+- 会话中切换模型有五个接口结果、四个用户呈现分支：`applied`→成功，pill 立即显示新模型、下一轮生效；`conflict`→「本轮不可切换，请结束后重试」，回落到实际模型且不排队；`invalid`→「参数无效」；`not_found/failed`→「切换未生效」并给原因。后三类不改本地状态；下一轮 `REPLY_START` 时 pill 一律显示实际生效值。
 - 工作空间 chip：草稿期可选自定义空间或「默认空间」；会话建立后只读显示所属空间并说明不可更改（Q10）。
 
 ## 3. 设计回写清单（T0 先行）
 
 | 文档 | 回写内容 |
 |---|---|
-| client-ui.md | §1 艺术方向去主题化：删「政务文书」表述与朱砂印的品牌职责，改写为中性的「纸墨」（暖纸表面、墨色文字、青绿主色），取值不动；§2 外壳按 §2.2 重写（含 macOS 与 Windows 差异、拖拽区、展开钮避让量）；§3 改为单套 token 加明度，删皮肤覆盖层与白名单；§5 删「概览」，按真源用语「新会话空态」登记对话页、会话列表、输入区形制（注明基座为 AntD X `Conversations`、`Welcome`、`Prompts`、`Sender`），设置页删外观段；§7、§9 相应改写；§8「皮肤扩展流程」整节删除，改为「主题演进位（P2）」说明 |
-| software-design.md | §1.4 与 §3.10：把「实现前验证项」改写为已验证结论（官方凭证明文落库）与产品层处置；§5.6 或 §7.1 登记内核运行时认证状态机制（单一来源、更新端点、占位解析）；§8.13 补登 `POST /v1/chat/{session_id}/round`（D16）与认证状态更新端点，并注明客户端消费官方 `/credential/`、`/sessions/{id}/messages`；§8.13 模型切换行「整对象替换」措辞与 §9.3 统一；§11.1 键域去 `appearance.theme`（存量值忽略、不报损坏），增 `composer.last_model_id`、`migration.hint_dismissed`、`sidebar.collapsed`（均设备级） |
-| client.md | US-CLI-70 入口措辞（:37 信息架构树、:1641 故事句、:1657 分场景表）；US-CLI-72 外观行注明新入口（:1696-1712）；US-CLI-54 增「行菜单容器提前」注记；US-CLI-29:734 交叉引用由 46 改 45 |
-| glossary.md | A.2.8「外观」去掉皮肤轴表述；「皮肤」条改为 P2 演进位登记。回写时避开术语表登记的禁用同义词 |
-| implementation-plan-2026-11.md | §5 P1 表为 US-CLI-54 留「容器部分提前」痕；Q12 若上调预算，§2 内核预算行同步 |
+| client-ui.md | §1 艺术方向去主题化：删「政务文书」表述与朱砂印的品牌职责，改写为中性的「纸墨」（暖纸表面、墨色文字、青绿主色），取值不动；§2 外壳按 §2.2 重写（含 Q6 导航归位、macOS 与 Windows 差异、拖拽区、展开钮避让量）；§3 改为单套 token 加明度，删皮肤覆盖层与白名单；§5 删「概览」，按真源用语「新会话空态」登记对话页、会话列表、输入区形制（注明 `Conversations` 能力边界、`Welcome`、`Prompts`、`Sender`），设置页删外观段；§7、§9 相应改写；§8「皮肤扩展流程」整节删除，改为「主题演进位（P2）」说明 |
+| software-design.md | §1.4 与 §3.10：把「实现前验证项」改写为已验证结论（官方凭证明文落库）与产品层处置，含存量网关凭证原位清成占位串；§5.6 或 §7.1 登记 `RuntimeAuthState`、`PUT /v1/kernel/auth` 的字段／校验／原子性／错误码／票据门与占位解析（含 `KERNEL_AUTH_INVALID`、`KERNEL_AUTH_UNAVAILABLE`）；§3/§11 登记账号专属网关令牌文件、原子替换、重签吊销与清理矩阵；§8.13 补登开轮端点、认证更新端点、历史与流游标语义；登记会话草稿五态与 `draftId` 边界；§8.13/§9.3 统一模型切换五结果与四呈现分支，并登记 `ROUND_MODEL_MISMATCH`；§5.3 明确组织模型策略仅作用于组织空间；§8.10 注明本期只提前迁移菜单容器；§3.11.1/§11.1 登记三个设备键：`composer.last_model_id` 为按账号键控的映射，`migration.hint_dismissed` 为本设备所有账号一次性布尔值，`sidebar.collapsed` 为设备级布尔值 |
+| client.md | :37 信息架构树按 Q6 改写；US-CLI-48 改为登录后一次性引导条＋设置常驻入口；US-CLI-52/61 补账户菜单、数据根与退出登录落点；US-CLI-54 增「行菜单容器提前」；US-CLI-70/72 同步外观入口与设备设置清单；US-CLI-22 补“按账号记住默认模型并重新校验”；新增 US-CLI-83「会话草稿与首轮创建」（含 §2.1.1 五态 GWT）；US-CLI-29 补五结果／四呈现分支，:734 交叉引用由 46 改 45 |
+| glossary.md | A.2.8「外观」去掉皮肤轴表述；「皮肤」条改为 P2 演进位登记；新增或保留「纸墨」作为艺术方向定义；统一「账号」标准词。回写时避开术语表登记的禁用同义词 |
+| implementation-plan-2026-11.md | §5 P1 表为 US-CLI-54 留「容器部分提前」痕；登记“HITL 工具确认与计费轮生命周期”后续整改及其独立设计前置；统一阶段 5 内核预算口径，消除 3500/9600 双值；Q12 若上调预算，§2 同步 |
 | docs/design/README.md | :28 对 client-ui.md 的描述同步 |
-| 审核报告 | §10 增补勘误：对话链路在前端半边未接通，阶段 5 相关「通过」结论对前端不成立 |
+| 审核报告 | §10 增补勘误：对话链路在前端半边未接通，阶段 5 相关「通过」结论对前端不成立；关联引用由 §12 改 §10 |
 
 ## 4. 任务分解
 
-执行方式：主会话统筹、TDD 串行。T1～T7 共同修改 `preload/index.ts`、`renderer/src/api.ts`、`App.tsx`、`main/settings.ts`，**不得并行派发**；仅 T8 中纯 `theme/` 目录内的新测试可派子代理。新增用例须保持默认测试集不超过 60 秒。路径省略前缀 `uwork-client/frontend/`。
+执行方式：主会话统筹、TDD 串行。T1～T7 共同修改 `preload/index.ts`、`renderer/src/api.ts`、`App.tsx`、`main/settings.ts`，**不得并行派发**；仅 T8 中纯 `theme/` 目录内的新测试可派子代理。前端 Vitest 默认测试集不超过 60 秒；内核真实链路用例按 `make kernel-test` 单独计时，不混入前端时限。路径省略前缀 `uwork-client/frontend/`。
 
 ### T0 设计回写与登记
 
-**依赖**：用户指示开工。**Files**：§3 表中七份文档。**验证**：`make guardrails`。
+**依赖**：用户指示开工。**Files**：§3 表中七份文档。
+
+**TDD**：
+- [ ] US-CLI-83、草稿五态、认证端点契约、模型切换五结果、组织策略作用域、三个设备键均能在真源正文检索到
+- [ ] 旧口径冲突清零：`每次新建会话`、完整四项右键菜单、3500/9600 双预算值、审核报告 §12 关联均清除；`appearance.theme` 不再作为生效键域，只允许存量忽略说明
+- [ ] 逐条核对 Q1～Q12 与 §2 各目标有需求／设计／任务／验收落点
+
+**验证**：`make guardrails`；另人工核对章节锚点与交叉引用（GUARDRAIL-12 只验证文件存在）。
 
 ### T1 内核：运行时认证状态（Q12，回指 US-CLI-52 凭证红线）
 
-**Files**：修改 `uwork-client/backend/uwork_kernel/billing_round.py`（认证状态对象、更新端点、占位解析）、`uwork-client/backend/uwork_kernel/app.py`（诊断上送改为从认证状态取，路由装配）；新建 `uwork-client/backend/tests/test_runtime_auth.py`；预算削减所涉文件由 T1 首步盘点确定。
+**Files**：新建 `uwork-client/backend/uwork_kernel/runtime_auth.py`、`uwork-client/backend/tests/test_runtime_auth.py`；修改 `uwork-client/backend/uwork_kernel/billing_round.py`（消费认证状态、构造模型时解析占位）、`uwork-client/backend/uwork_kernel/app.py`（诊断上送消费认证状态、装配本地路由）；预算削减所涉文件由 T1 首步盘点确定。`billing_round.py` 当前已触 400 行单文件门，新增行数必须由删除重复代码等量抵销。
 
 **Interfaces**：
-- 运行时认证状态：进程启动时从 `UWORK_KERNEL_BEARER`、`UWORK_GATEWAY_TOKEN` 取初值；提供登录授权头与网关令牌两个读取面；`RoundBilling.authorization()` 与诊断上送的授权回调都改为从它取。
-- 更新端点：`PUT /v1/kernel/auth`，请求体 `{ login_token?: string; gateway_token?: string }`，票据门内，无票据 401；注册在转发云端的代理路由之前。
-- 网关凭证落库的密钥字段存占位串；构造网关模型时用认证状态里的网关令牌替换占位。
+- `RuntimeAuthState`：启动时从 `UWORK_KERNEL_BEARER`、`UWORK_GATEWAY_TOKEN` 取初值；`snapshot()` 提供登录授权头与网关令牌；`update(login_token?, gateway_token?)` 在锁内原子更新并递增 `revision`。
+- `PUT /v1/kernel/auth`：请求体 `{ login_token?: string; gateway_token?: string }`；至少一个非空字段，省略不更新，空串／`null`／非法类型返回 422 `KERNEL_AUTH_INVALID`；响应 `{revision}`；无票据或他账号票据 401；不记录令牌。
+- `RoundBilling.authorization()` 与诊断上送授权回调改从同一状态取；网关模型只在构造时读取真实令牌，缺失时返回 503 `KERNEL_AUTH_UNAVAILABLE`，绝不把占位串发往网关；已建实例不热更换令牌。
+- 该路由只注册到账号运行时，位于全局票据中间件之后、官方代理之前；引导运行时不可达。
 
 **TDD**：
 - [ ] 首步盘点可削减的重复与样板（如 `spaces_router.py` 中绑定与迁移两处相同的异常映射），列出削减清单与行数
-- [ ] 无票据调用更新端点返回 401；更新后计费与诊断两处都读到新令牌
-- [ ] 用占位串建网关凭证后，账号库文件中搜不到真实令牌（红验）；模型调用携带的是真实令牌
-- [ ] `make guardrails` 的预算计数不高于批准的口径
+- [ ] 无票据／他账号票据 401；空载荷、空串、`null`、非法类型 422；部分更新保留另一字段；双字段原子更新且响应不含令牌
+- [ ] 更新后计费与诊断两处都读到新登录令牌；日志与账号库检索不到真实登录令牌和网关令牌
+- [ ] 占位串建网关凭证后模型请求携带真实令牌；运行时无网关令牌时 503 `KERNEL_AUTH_UNAVAILABLE` 且请求不发出；重签后下一轮新建模型使用新令牌，在途实例不被误称为热更新
+- [ ] `make guardrails` 的预算与单文件行数不高于批准口径
 
 **验证**：`make kernel-test`、`make kernel-lint`、`make guardrails`。
 
-### T2 主进程：令牌获取、凭证引导与建会话（回指 US-CLI-22/29）
+### T2 主进程：令牌获取、凭证引导与首轮建会话（回指 US-CLI-22/29/83）
 
-**Files**：新建 `src/main/gateway-token.ts`、`src/main/gateway-credential.ts`、`src/main/__tests__/gateway-credential.test.ts`；修改 `src/main/kernel.ts`、`src/main/auth.ts`、`src/main/chat.ts`、`src/main/chat-sidebar.ts`、`src/preload/index.ts`、`src/renderer/src/api.ts`、`src/main/__tests__/chat-sidebar.test.ts`。
+**Files**：新建 `src/main/gateway-token.ts`、`src/main/gateway-credential.ts`、`src/main/__tests__/gateway-token.test.ts`、`src/main/__tests__/gateway-credential.test.ts`；修改 `src/main/kernel.ts`、`src/main/auth.ts`、`src/main/chat.ts`、`src/main/chat-sidebar.ts`、`src/preload/index.ts`、`src/renderer/src/api.ts`、`src/main/__tests__/chat-sidebar.test.ts`。
 
 **Interfaces**：
-- 网关令牌：按账号存 Electron userData 下的 safeStorage 密文文件（文件名带账号标识，原子替换，后端不可用时不落盘）；登出与清除本地数据时删除；云端返回 `GATEWAY_TOKEN_INVALID` 时重签。
-- `supervisor.start(accountId, { loginToken, gatewayToken })` 注入内核环境；令牌变化后调用 T1 的更新端点。
-- `ensureGatewayCredential(): Promise<string>`——`GET /credential/` 找 `type === "uwork_gateway_credential"`，无则 `POST /credential/`（请求体 `{data:{type, api_key:<占位串>, base_url}}`，`base_url` 为 `{cloud}/api/v1/model-gateway/v1`）→ 返回 `credential_id`。
-- `chat.enter(options?: { fresh?: boolean; spaceId?: string; modelId?: string })`：fresh 分支保证凭证、取模型（D-5）、建会话带 `chat_model_config` 且不带 `name`、绑定。去掉 Agent 创建体里写死的模型名。
-- `resolveDefaultModel(catalog, lastModelId)`：纯函数。
+- 网关令牌：按账号存 Electron userData 下的 safeStorage 密文文件，内容为 `{id, token}`，原子替换，后端不可用时不落盘；登出与清除本地数据时删除。`GATEWAY_TOKEN_INVALID` 时仅空闲会话重签：签发新令牌→推送内核→`DELETE /api/v1/gateway-tokens/{old_id}`（404 视为已吊销）；其他吊销失败显式上报。
+- `supervisor.start(accountId, { loginToken, gatewayToken })` 注入账号运行时环境；`pushAuthState(partial)` 显式带 `x-uwork-kernel-ticket` 调 T1 端点。access token 刷新与网关重签共用该调用点。
+- `ensureGatewayCredential(): Promise<string>`——`GET /credential/` 找 `type === "uwork_gateway_credential"`；无则 `POST /credential/`，已有则直接调 `PATCH /credential/{id}` 原位替换为占位串（幂等），失败即停并上报，绝不复用明文凭证。请求体 `{data:{type, api_key:"uwork-runtime-gateway-token", base_url}}`，`base_url` 为 `{cloud}/api/v1/model-gateway/v1`，返回 `credential_id`。
+- `chat.prepareDraft(options?: {spaceId?: string; modelId?: string})` 只返回草稿上下文，不创建会话；`chat.ensureSession({draftId, spaceId?, modelId})` 才取模型、建会话、绑定并返回 `session_id`。同一 `draftId` 的在途创建复用同一 Promise；维护 `draftId → {session_id, bind_status}`，绑定失败后重试只补绑定。
+- `planEnter` 的 `fresh` 与“指定空间但无会话”分支返回 `draft`；既有会话复用与不改归属逻辑不变。去掉 Agent 创建体里写死的模型名。
+- `resolveDefaultModel(catalog, lastModelId, policyContext)`：纯函数；`lastModelId` 按账号隔离，并重新校验当前目录与组织空间策略。
 
 **TDD**：
-- [ ] 凭证引导决策纯逻辑先红后绿
-- [ ] `planEnter` 增 `modelId` 透传
-- [ ] 真机验证一次取令牌、建凭证；建会话后官方自动命名生效
+- [ ] 凭证引导决策纯逻辑先红后绿；存量真实密钥经 `PATCH /credential/{id}` 清成占位串，失败即停；密文文件不含明文，重签按“先推送后吊销”顺序，吊销失败不静默
+- [ ] 点新会话与 `fresh` 分支不产生 `POST /sessions/`；首次发送只创建一个会话，重复 `draftId` 复用创建 Promise
+- [ ] 建会话带 `chat_model_config`、不带 `name`；绑定失败保留草稿且重试只补绑定；官方自动命名在首轮后生效
+- [ ] 切账号不串用上次模型；组织空间按 `allowed_model_ids` 交集，个人空间不过滤
+- [ ] 真机验证一次取令牌、建凭证、首轮建会话
 
 **验证**：`make client-check`。
 
-### T3 流式适配、开轮发送与历史加载（回指 US-CLI-27/28/46/53）
+### T3 流式适配、开轮发送与历史加载（回指 US-CLI-27/28/46/53/83）
 
-**Files**：新建 `src/main/chat-stream.ts`、`src/main/__tests__/chat-stream.test.ts`、`src/main/__tests__/fixtures/official-stream-frames.sse`、`src/renderer/src/pages/chatStreamReducer.ts`、`src/renderer/src/pages/__tests__/chatStreamReducer.test.ts`、`uwork-client/backend/tests/test_official_stream_frames.py`；修改 `src/main/chat.ts`、`src/preload/index.ts`、`src/renderer/src/api.ts`、`src/renderer/src/pages/Chat.tsx`、`src/renderer/src/pages/__tests__/Chat.test.tsx`；分帧解析引入成熟库（`package.json`）。
+**Files**：新建 `src/main/chat-stream.ts`、`src/main/__tests__/chat-stream.test.ts`、`src/main/__tests__/fixtures/official-stream-frames.sse`、`src/renderer/src/pages/chatStreamReducer.ts`、`src/renderer/src/pages/__tests__/chatStreamReducer.test.ts`、`uwork-client/backend/tests/test_official_stream_frames.py`；修改 `src/main/chat.ts`、`src/preload/index.ts`、`src/renderer/src/api.ts`、`src/renderer/src/pages/Chat.tsx`、`src/renderer/src/pages/__tests__/Chat.test.tsx`、`package.json`、`pnpm-lock.yaml`（加入 `eventsource-parser@4.1.3`）。
 
 **Interfaces**：
-- 分帧用成熟库，不自写。
-- `normalizeStreamFrame(raw: unknown): StreamEvent | null`，事件集合按 §2.1.3 处理表。
-- `applyStreamEvent(state, event): ChatStreamState`。
-- IPC：`chat:send` 流程改为「补绑定→开轮→`/chat/`」，开轮失败返回结构化原因；`chat:history` 返回 `messages`、`event_cursor`、`is_running`、`has_more`；`chat:open` 增 `after` 游标；`chat:confirm`、`chat:setModel`（结果 `applied|conflict|invalid|not_found|failed`）。
+- 分帧用 `createParser({onEvent})`，对 fetch 流的每个 `Uint8Array` 调 `parser.feed()`；注释心跳不产生业务事件，`data:` JSON 解析失败归入传输错误，不静默丢帧。
+- `normalizeStreamFrame(raw: unknown): StreamEvent | null`：顶层按 `type` 分发；`CUSTOM` 按 `name/value` 分发；工具事件用 `tool_call_id`，文本／思考／数据块用 `block_id`。
+- `applyStreamEvent(state, event): ChatStreamState`：按 `reply_id + block_id` 或 `reply_id + tool_call_id` 归并；`REPLY_END` 是唯一正常轮次收尾。
+- IPC：`chat:send({sessionId?, draftId?, text, spaceId?, modelId?})` 流程为「无会话则 `ensureSession`→补绑定→开轮→`/chat/`」；开轮失败返回结构化原因。同一会话的发送与切模型在主进程串行，开轮后不允许切模型插入；开轮返回的 `model_id` 与请求不一致时返回 `ROUND_MODEL_MISMATCH` 且不发 `/chat/`。`chat:history({sessionId, agentId, before?})` 返回 `messages/event_cursor/is_running/has_more`；`chat:open` 增 `after` 游标；`chat:setModel({sessionId, agentId, config})` 传完整 `chat_model_config`，返回 `applied|conflict|invalid|not_found|failed`。不提供 `chat:confirm`。
+- 最新历史页的 `event_cursor` 单独保存为 `streamCursor`；加载更早页不得覆盖。断线刷新最新历史并显示重开提示，不自动续传。
 
 **TDD**：
 - [ ] 后端测试起真实内核加仿真上游，把原始 SSE 字节转储与入库夹具比对（不一致即红，防官方升级后形状漂移）
-- [ ] 适配器用例直接读入库夹具；§2.1.3 处理表逐行有例
+- [ ] 适配器用例直接读入库夹具；覆盖分块、注释心跳、`CUSTOM.name`、工具 `tool_call_id` 与 §2.1.3 处理表
 - [ ] reducer：增量拼接、工具行、四种结束原因与错误收尾、历史已含某 `reply_id` 时重放不重复
-- [ ] 未绑定空间的会话首次发送前自动补绑定
-- [ ] `Chat.test.tsx` 改用真实帧形状
+- [ ] 最新页游标用于打流；更早页 `event_cursor=null` 不覆盖；断线不自动重放
+- [ ] 草稿发送先建会话再开轮；未绑定空间的会话首次发送前自动补绑定；开轮与切模型串行，模型不一致时 `ROUND_MODEL_MISMATCH` 且不发消息
+- [ ] `Chat.test.tsx` 改用真实帧形状；`REQUIRE_USER_CONFIRM` 只断言暂停态与停止，不断言确认回传
 
 **验证**：`make client-check`、`make kernel-test`。
 
-### T4 输入区（回指 US-CLI-14/29/45/53）
+### T4 输入区与模型选择（回指 US-CLI-29/45/53/83）
 
-**Files**：新建 `src/renderer/src/components/ChatComposer.tsx`、`ModelPicker.tsx`、`ConfirmCard.tsx`、`components/chat-composer.css`、`components/__tests__/ChatComposer.test.tsx`、`ModelPicker.test.tsx`、`ConfirmCard.test.tsx`；修改 `src/renderer/src/pages/Chat.tsx`、`pages/chat.css`、`src/renderer/src/api.ts`；复用 `components/ModelRatioHover.tsx`。
+**Files**：新建 `src/renderer/src/components/ChatComposer.tsx`、`ModelPicker.tsx`、`components/chat-composer.css`、`components/__tests__/ChatComposer.test.tsx`、`ModelPicker.test.tsx`；修改 `src/renderer/src/pages/Chat.tsx`、`pages/chat.css`、`src/renderer/src/api.ts`；复用 `components/ModelRatioHover.tsx`。
 
 **TDD**：
 - [ ] 多行增高与按键规则（含输入法组合回车不提交）
 - [ ] 回复进行中 Enter 不产生第二次 `chat:send`
-- [ ] 模型置灰与原因；倍率悬浮；草稿期选择只存本地
-- [ ] 切换状态机四态与「切换调用次数恒为 1」
-- [ ] 停止键触发打断
-- [ ] 确认卡允许与拒绝各回传一次，且载荷不含长期允许规则（负例）
+- [ ] 模型置灰与原因；倍率悬浮；草稿期选择按账号保存
+- [ ] 组织空间按 `owner_type/owner_id + allowed_model_ids` 求交集；个人空间不套组织策略
+- [ ] 五个切换结果映射四个呈现分支；每次用户操作只调用一次，409 不排队、不自动重试
+- [ ] 停止键触发打断；`REQUIRE_USER_CONFIRM` 只显示暂停态，不存在允许／拒绝按钮
 - [ ] 全部控件可键盘到达
 
 **验证**：`make client-check`。
 
-### T5 默认页、新会话空态与概览页退役（回指 US-CLI-48/51）
+### T5 默认页、新会话空态与概览页退役（回指 US-CLI-48/51/83）
 
 **Files**：删除 `src/renderer/src/pages/Home.tsx`、`pages/home.css`；修改 `src/renderer/src/App.tsx`、`pages/Login.tsx`、`pages/Register.tsx`、`pages/MigrationWizard.tsx`、`pages/Capabilities.tsx`、`pages/Chat.tsx`、`useEnterChat.ts`、`components/AppShell.tsx`、`pages/Settings.tsx`（加「导入旧能力」常驻入口、删外观段）、`src/main/settings.ts`（`migration.hint_dismissed`）；新建 `components/MigrationHint.tsx`；修改 `pages/__tests__/A11yWalk.test.tsx`、`components/__tests__/AppShell.test.tsx`。
 
@@ -280,9 +308,9 @@
 - [ ] `/` 与 `/chat` 渲染新会话空态（`Welcome` 加 `Prompts`）且输入框可用
 - [ ] 点「新会话」与 ⌘N 不建会话
 - [ ] 预置问题点击只填入
-- [ ] 发送后建会话、切到会话路由，首条消息与进行中的回复不丢失
+- [ ] 发送后建会话、切到会话路由，首条消息与进行中的回复不丢失；创建失败保留草稿，结果未知不自动重放
 - [ ] 七处 `/home` 跳转改向
-- [ ] 引导条可跳过且不再出现；设置页有导入入口
+- [ ] 引导条可跳过且本设备所有账号不再出现；设置页有导入入口
 
 冷启动：用 `scripts/cold-start.sh` 实施前后各测一次（测点为进程起点到主窗口加载完成），另记录窗口显示时刻；判据为 US-CLI-51 的 ≤3 秒且不劣于基线。**验证**：`make client-check`。
 
@@ -302,21 +330,23 @@
 
 **Files**：重写 `src/renderer/src/components/SessionTree.tsx`（基座换成 AntD X `Conversations`）；修改 `components/shell.css`、`src/main/chat-sidebar.ts`、`src/renderer/src/api.ts`、`pages/Workspace.tsx`（迁移弹窗由手填会话 ID 改为从会话下拉选择）、`pages/__tests__/Workspace.test.tsx`、`src/main/__tests__/chat-sidebar.test.ts`；新建 `components/__tests__/SessionList.test.tsx`（从 AppShell.test 拆出）。
 
-**Interfaces**：会话行视图增 `updated_at`、`status`、`model`。
+**Interfaces**：会话行视图增 `updated_at`、`status`、`model`；`status=awaiting_confirmation` 只映射暂停态，不映射确认卡。分组、折叠、点击菜单与数字快捷键用 `Conversations`；键盘可达性只补最小包装。
 
 **TDD**：
-- [ ] 首步按 `Conversations` 实际 API 定稿两组映射与菜单配置，记入计划执行记录
+- [ ] 首步按 `Conversations` 实际 API 定稿两组映射与菜单配置，记入计划执行记录；不承诺右键触发
 - [ ] 两组均可收起；在位态随路由
-- [ ] 时间与两种状态标记
+- [ ] 时间与两种状态标记；等待确认行点击后可见暂停态和停止入口
+- [ ] 会话项 Tab 可达、Enter/Space 激活；分组标题按钮语义完整；不重绘行
 - [ ] 菜单内选目标空间完成迁移；非空闲禁用并说明
 - [ ] `REPLY_START`／`REPLY_END` 后刷新列表
 
 ### T8 主题收敛（回指 US-CLI-70/50）
 
-**Files**：删除 `src/renderer/src/theme/skins/`、`theme/skins.ts`、`src/renderer/src/themeStore.ts`、`pages/settings.css`；修改 `theme/tokens.css`、`theme/solids.ts`、`src/renderer/src/theme.ts`、`main.tsx`、`App.tsx`、`api.ts`、`pages/Settings.tsx`、`renderer/index.html`、`src/main/settings.ts`、`main/settings-ipc.ts`、`main/index.ts`、`src/preload/index.ts`、`preview/main.tsx`、`preview/index.html`、`components/BrandSeal.tsx`（注释）、`components/shell.css`（注释）；新建 `components/AppearanceGallery.tsx`、`components/__tests__/AppearanceGallery.test.tsx`、`theme/__tests__/surface-ramp.test.ts`、`theme/__tests__/color-literal-ratchet.test.ts`；修改 `theme/__tests__/theme-solids.test.ts`、`pages/__tests__/Appearance.test.tsx`、`pages/__tests__/A11yWalk.test.tsx`、`src/main/__tests__/settings.test.ts`。
+**Files**：删除 `src/renderer/src/theme/skins/`、`theme/skins.ts`、`src/renderer/src/themeStore.ts`、`pages/settings.css`；修改 `theme/tokens.css`、`theme/solids.ts`、`src/renderer/src/theme.ts`、`main.tsx`、`App.tsx`、`api.ts`、`pages/Settings.tsx`、`pages/Chat.tsx`、`renderer/index.html`、`src/main/settings.ts`、`main/settings-ipc.ts`、`main/index.ts`、`src/preload/index.ts`、`preview/main.tsx`、`preview/index.html`、`components/shell.css`（去印章相关样式）；新建 `components/AppearanceGallery.tsx`、`components/__tests__/AppearanceGallery.test.tsx`、`theme/__tests__/surface-ramp.test.ts`、`theme/__tests__/color-literal-ratchet.test.ts`；修改 `theme/__tests__/theme-solids.test.ts`、`pages/__tests__/Appearance.test.tsx`、`pages/__tests__/A11yWalk.test.tsx`、`src/main/__tests__/settings.test.ts`。`BrandSeal.tsx` 与 `AuthLayout.tsx` 不改，认证页继续使用印章。
 
 **TDD**：
 - [ ] 存量皮肤值读取不报损坏并回落
+- [ ] 外壳、Chat 与游客框不再使用印章；认证页仍使用 `BrandSeal`，截图与 DOM 负例守住边界
 - [ ] 画廊三卡即时生效并持久化、可访问名符合 §2.3；画廊负例
 - [ ] 表面梯相邻 ΔL*≥2、侧栏与画布≥2.5
 - [ ] 色值字面量棘轮：`src/renderer/src` 内 `theme/tokens.css` 之外冻结现状、只减不增
@@ -324,7 +354,7 @@
 
 ### T9 真链路冒烟、走查与收尾
 
-- 真链路冒烟（D-9）。前提按 `uwork-client/backend/tests/test_e2e_l1b.py` 的经网关链路：起仿真上游（:91-159）、管理端建渠道与价格（:272-322）、发布体验套餐（:176-210）；冒烟分支注册聊天相关 IPC（`src/main/index.ts` 加入 Files）。判据：内核武装→凭证→建会话→开轮→发送→经真实网关收到 `REPLY_END` 且 `finished_reason=completed`、文本非空、标题由官方自动生成。做不出来按阻断上报。
+- 真链路冒烟（D-9）。前提按 `uwork-client/backend/tests/test_e2e_l1b.py` 的经网关链路：起仿真上游（:91-159）、管理端建渠道与价格（:272-322）、发布体验套餐（:176-210）；冒烟分支注册聊天相关 IPC（`src/main/index.ts` 加入 Files）。判据：点击新会话不产生官方会话→首轮发送才建会话→武装内核→凭证→开轮→发送→经真实网关收到 `REPLY_END` 且 `finished_reason=completed`、文本非空、标题由官方自动生成；access token 刷新后仍可开轮；网关重签在空闲期完成后下一轮使用新令牌；历史打开不重复；模型切换五结果映射四呈现；组织空间与个人空间策略分流正确。`REQUIRE_USER_CONFIRM` 只验证暂停态与停止，不验证放行。做不出来按阻断上报。
 - 更新预览桩 `preview/main.tsx`：补新桥成员、改用真实帧形状；`pnpm exec vite --config preview/vite.config.ts --port 5297 --strictPort`（5199 可能被占用）。
 - 亮暗两档全页截图入 `docs/reports/assets/client-shell-chat-redesign-2026-11/`；DOM 对比度审计脚本入库为 `scripts/dom-audit.js`。
 - 收尾门：`make guardrails`、`make client-check`、`make kernel-test`、`make kernel-lint`、`pnpm smoke:kernel`；收尾报告 `docs/reports/verify-client-shell-chat-redesign-2026-11.md`；`docs/README.md` 加索引。
@@ -334,11 +364,11 @@
 | 门 | 判据 |
 |---|---|
 | 凭证红线 | 账号库与数据根内搜不到登录令牌与网关令牌明文（GUARDRAIL-19 红验） |
-| 真链路 | 内核武装形态下经真实网关：登录→建会话→开轮→发送→收到 `REPLY_END`→助手文本完整渲染；令牌续期后仍可开轮；历史会话打开可见消息且不重复；切换模型四态正确；工具确认卡可放行（D-9） |
+| 真链路 | 内核武装形态下经真实网关：新会话不预建→首轮建会话→开轮→发送→收到 `REPLY_END`→助手文本完整渲染；access token 刷新与空闲期网关重签后下一轮可用；历史可见且不重复；模型五结果／四呈现正确；组织策略仅命中组织空间；确认事件仅暂停与停止 |
 | 五项目标 | §2.2～§2.6 逐条对照截图与 DOM 审计，低对比清零 |
-| 官方能力优先 | 裁定-5 落实点逐项核对：无平行自研实现 |
-| 回指故事 | US-CLI-14/16/17/22/29/45/48/53/70 的前端判据逐条核对并附用例位置 |
-| 自动化 | `make client-check` 全绿；新增看守测试（表面梯、字面量棘轮、帧夹具比对）在列；默认测试集不超过 60 秒 |
+| 官方能力优先 | 裁定-5 落实点逐项核对：无平行组件／存储实现；`Conversations` 只补最小键盘包装，右键菜单不冒充官方能力 |
+| 回指故事 | US-CLI-16/17/22/29/45/48/51/52/53/54/70/72/83 的前端判据逐条核对并附用例位置；通用工具确认不计入本期闭环 |
+| 自动化 | `make client-check` 全绿；新增看守测试（表面梯、字面量棘轮、帧夹具比对）在列；前端 Vitest 默认测试集不超过 60 秒 |
 | 内核 | `make guardrails` 通过；预算以 Q12 批准的口径为准 |
 | 冷启动 | 实测 ≤3 秒且不劣于基线 |
 
@@ -348,6 +378,9 @@
 |---|---|
 | 内核削减凑不够等量行 | 如实上报，由用户裁定是否上调；不为凑数删有效代码 |
 | 网关令牌签发或凭证引导在真实账号下失败 | T2 在真机验证一次；失败即停并上报，不绕过 |
+| 网关重签后旧令牌吊销失败 | 保留旧记录并显式上报；不静默双活，不将失败当成功 |
+| 草稿建会话响应丢失 | 进入 `create_unknown`，不自动重放；提示刷新列表并披露可能产生空会话 |
+| 通用工具确认仍需独立内核整改 | 本期不提供放行；后续计划先完成 HITL 计费轮生命周期设计并获批准 |
 | 输入法组合回车被当作发送 | T4 用例看守（现有 Sender 已在组合态拦下回车，防回归） |
 | 存量无模型配置或无空间归属的会话不可用 | 打开时模型 pill 显示「未设置模型」，首次发送前写入模型配置并补绑定 |
 | 官方自动命名使列表标题在首轮后才出现 | 首轮前显示官方默认名；不做客户端临时标题 |
@@ -362,11 +395,11 @@
 
 ## 8. 本期不做
 
-附件整体（US-CLI-59，P1）；壁纸与主题包（P2）；重命名／归档／删除会话（US-CLI-54 余项）；会话搜索与命令面板；标签页面板；`@`／`/` 触发；字体大小档位；Windows 自绘顶条；专家选择器与能力启停界面（A-8 余项）；边界-1 之外的任何内核新增。
+附件整体（US-CLI-59，P1）；壁纸与主题包（P2）；重命名／归档／删除会话（US-CLI-54 余项）；通用工具确认卡与确认回传（需独立 HITL 计费轮整改）；流式断线自动续传；会话搜索与命令面板；标签页面板；`@`／`/` 触发；字体大小档位；Windows 自绘顶条；专家选择器与能力启停界面（A-8 余项）；边界-1 之外的任何内核新增。
 
 ## 9. 计划评审与裁定记录（2026-11-24）
 
-两路独立只读评审（可行性与真源合规；需求覆盖与测试方案），主会话逐条核实后修订为 v1.1、v1.2；12 项裁定经用户逐项确认后修订为 v1.3。
+两路独立只读评审（可行性与真源合规；需求覆盖与测试方案），主会话逐条核实后修订为 v1.1、v1.2；12 项裁定经用户逐项确认后修订为 v1.3；第三轮源码级审核后修订为 v1.4。
 
 | 级别 | 发现 | 处置 |
 |---|---|---|
@@ -374,16 +407,23 @@
 | 阻断 | 官方凭证存储明文落库，网关令牌会触凭证红线 | 用探针留下的临时库实测坐实；增补 D6、裁定-4、占位方案 |
 | 重要 | 主题解读的事实陈述不完整（WorkDeck 画廊含壁纸组，壁纸主题本身换色系） | Q1～Q3 拆分，事实写全 |
 | 重要 | 「已选空间不可更改」留了迁移路径却列为已定 | 移入 Q10 请用户裁定 |
-| 重要 | 概览页退役后导入向导无设置入口；工具确认无承接；模型切换只测文案 | Q8 补常驻入口；D-3 确认卡；§2.6 状态机四态 |
+| 重要 | 概览页退役后导入向导无设置入口；工具确认无承接；模型切换只测文案 | Q8 补常驻入口；v1.4 将确认卡移出本期；§2.6 改为五结果／四呈现 |
 | 重要 | 流式帧夹具来源未定；历史与重放未衔接；失败类事件被忽略 | 夹具入库加比对看守；游标字段；§2.1.3 处理表 |
-| 重要 | 进行中再发会被判无预检轮；首条消息跨路由丢失；确认卡不得带长期允许规则 | D-10；T5 路由合并；T4 负例 |
+| 重要 | 进行中再发会被判无预检轮；首条消息跨路由丢失；确认卡不得带长期允许规则 | D-10；T5 路由合并；v1.4 确认回传随确认卡移出本期 |
 | 重要 | 真链路冒烟前提不清、「不可用则走查」与总纲相抵 | D-9、T9 改为阻断上报 |
 | 重要 | 折叠到 0 宽后红绿灯压展开钮、非对话页无拖拽区；折叠持久化与设备级载体冲突；外观移出设置页与 US-CLI-72 相抵 | §2.2 补避让量与拖拽区；D-2 改设备级；Q4 补回写 |
 | 重要 | 附件：图片内联会被网关估算误判、路径信任边界未定 | 用户裁定附件整体留 P1，本期不做，问题随 P1 处置 |
 | 裁定 | 用户补充「使用官方能力，不要过多自研」 | 增补裁定-5 与 §0.1.1：会话标题、会话列表、新会话空态、分帧改用官方或成熟实现；内核两处改动合并为单一机制（§2.1.2） |
 | 次要 | 引用行号漂移、用语（新会话空态）、字号与圆角单源、冷启动测点、字面量棘轮范围、复选框、测试集时限等 | 已逐项订正 |
+| 阻断 | 工具确认恢复会被已封账的计费轮 409 拒绝 | v1.4 将通用确认卡移出本期（边界-5），只保留暂停态；后续独立设计 HITL 计费轮生命周期 |
+| 阻断 | Q9 懒创建与 T2/T3 任务链互相冲突 | v1.4 新增 §2.1.1 五态、`prepareDraft/ensureSession` 与 `draftId` 边界；T2/T3/T5/T9 同步 |
+| 阻断 | T0 未覆盖 Q6～Q10 与新增状态／接口真源 | v1.4 扩展 §3/T0，新增 US-CLI-83 登记与冲突清零检查 |
+| 重要 | `Conversations` 被误称支持右键与完整键盘导航 | v1.4 降级为点击菜单＋数字快捷键，只补最小键盘包装 |
+| 重要 | 组织模型策略误用于所有会话；409 被误称“待应用”；SSE 选型与游标语义不全 | v1.4 限定组织空间，五结果／四呈现，选定 `eventsource-parser@4.1.3`，补齐历史游标与断线策略 |
+| 重要 | 运行时认证缺少校验、票据头、重签吊销与实例生命周期；共享 `BrandSeal` 与认证页不动冲突 | v1.4 补 T1/T2 契约；T8 保留认证页印章，只移除外壳等使用 |
+| 次要 | US-CLI-14 被误作通用工具确认；审核报告关联 §12 应为 §10；设备键跨账号语义不明 | v1.4 修正引用；`composer.last_model_id` 按账号键控，`migration.hint_dismissed` 明确为本设备所有账号一次性 |
 
-遗留：内核削减的目标行数要到 T1 首步盘点后才能确认。
+遗留：内核削减的目标行数要到 T1 首步盘点后才能确认；通用工具确认待独立 HITL 计费轮计划完成。
 
 ## 附录 A　WorkDeck 参考事实摘录（路径相对 WorkDeck 仓 `client/src/`）
 

@@ -333,12 +333,12 @@
 - 删除 `chat.ts` 手写逐行分帧、`Chat.tsx` 的 `event.kind/payload` 分支与旧位置参数 `chat.send`；`chat-stream`＋reducer 是唯一事件路径，对象参数 `chat:send` 是唯一发送契约。
 
 **TDD**：
-- [ ] 后端测试起真实内核加仿真上游，把原始 SSE 字节转储与入库夹具比对（不一致即红，防官方升级后形状漂移）
-- [ ] 适配器用例直接读入库夹具；覆盖分块、注释心跳、`CUSTOM.name`、工具 `tool_call_id` 与 §2.1.3 处理表
-- [ ] reducer：增量拼接、工具行、四种结束原因与错误收尾、历史已含某 `reply_id` 时重放不重复
-- [ ] 最新页游标用于打流；更早页 `event_cursor=null` 不覆盖；断线不自动重放
-- [ ] 草稿发送先建会话再开轮；未绑定空间的会话首次发送前自动补绑定；开轮与切模型串行，模型不一致时 `ROUND_MODEL_MISMATCH` 且不发消息
-- [ ] `Chat.test.tsx` 改用真实帧形状；旧 `ChatMessage/event.kind/payload/reply_started/reply_finished` 零引用；`REQUIRE_USER_CONFIRM` 只断言暂停态与停止，不断言确认回传
+- [x] 后端测试起真实内核加仿真上游，把原始 SSE 字节转储与入库夹具比对（不一致即红，防官方升级后形状漂移）
+- [x] 适配器用例直接读入库夹具；覆盖分块、注释心跳、`CUSTOM.name`、工具 `tool_call_id` 与 §2.1.3 处理表
+- [x] reducer：增量拼接、工具行、四种结束原因与错误收尾、历史已含某 `reply_id` 时重放不重复
+- [x] 最新页游标用于打流；更早页 `event_cursor=null` 不覆盖；断线不自动重放
+- [x] 草稿发送先建会话再开轮；未绑定空间的会话首次发送前自动补绑定；开轮与切模型串行，模型不一致时 `ROUND_MODEL_MISMATCH` 且不发消息
+- [x] `Chat.test.tsx` 改用真实帧形状；旧 `ChatMessage/event.kind/payload/reply_started/reply_finished` 零引用；`REQUIRE_USER_CONFIRM` 只断言暂停态与停止，不断言确认回传
 
 **验证**：`make client-check`、`make kernel-test`。
 

@@ -147,6 +147,7 @@ interface UworkBridge {
     open: (sessionId: string, agentId: string, after?: string | null) => Promise<{ ok: boolean }>;
     close: (sessionId: string) => Promise<{ ok: boolean }>;
     history: (input: { sessionId: string; agentId: string; before?: string }) => Promise<AuthCallResult>;
+    setModel: (input: { sessionId: string; config: Record<string, unknown> }) => Promise<AuthCallResult>;
     send: (input: {
       sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
     }) => Promise<AuthCallResult>;

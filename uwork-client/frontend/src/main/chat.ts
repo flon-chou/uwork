@@ -4,6 +4,7 @@ import { ipcMain, BrowserWindow } from "electron";
 import { activeAccountId, kernelTicketJson, supervisor } from "./auth";
 import { ensureGatewayCredential } from "./gateway-credential";
 import { composeSidebar } from "./chat-sidebar";
+import { parseEventStream } from "./chat-stream";
 
 interface StreamState {
   controller: AbortController;
@@ -54,30 +55,9 @@ async function openStream(
       { signal: controller.signal },
     );
     if (response.body === null) return;
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let index = buffer.indexOf("\n");
-      while (index >= 0) {
-        const line = buffer.slice(0, index).trim();
-        buffer = buffer.slice(index + 1);
-        index = buffer.indexOf("\n");
-        if (!line.startsWith("data:")) continue;
-        const text = line.slice(5).trim();
-        if (!text || text === "[DONE]") continue;
-        try {
-          win.webContents.send("chat:event", { sessionKey, event: JSON.parse(text) });
-        } catch {
-          win.webContents.send("chat:event", {
-            sessionKey, event: { type: "TRANSPORT_ERROR", message: text },
-          });
-        }
-      }
-    }
+    await parseEventStream(response.body, (event) => {
+      win.webContents.send("chat:event", { sessionKey, event: event.raw });
+    });
   } catch {
     // 主动关闭不重复报错；非主动断线由渲染层历史刷新判定。
   } finally {
@@ -101,6 +81,16 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   } catch {
     return { detail: raw };
   }
+}
+
+const sessionQueues = new Map<string, Promise<unknown>>();
+function serializeSession<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+  const previous = sessionQueues.get(sessionId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(operation);
+  sessionQueues.set(sessionId, next);
+  return next.finally(() => {
+    if (sessionQueues.get(sessionId) === next) sessionQueues.delete(sessionId);
+  });
 }
 
 async function ensureAgent(): Promise<string> {
@@ -184,6 +174,38 @@ async function ensureSession(input: {
   }
 }
 
+async function sessionAgentId(sessionId: string): Promise<string> {
+  const agents = await readJson(await kernelFetch("/agent/"));
+  for (const entry of Array.isArray(agents.agents) ? agents.agents : []) {
+    const agent = entry as { agent_id?: string; id?: string };
+    const agentId = agent.agent_id ?? agent.id;
+    if (typeof agentId !== "string") continue;
+    const sessions = await readJson(await kernelFetch(
+      `/sessions/?agent_id=${encodeURIComponent(agentId)}`,
+    ));
+    const found = (Array.isArray(sessions.sessions) ? sessions.sessions : []).some((item) => {
+      const row = item as { session_id?: string; session?: { id?: string } };
+      return row.session_id === sessionId || row.session?.id === sessionId;
+    });
+    if (found) return agentId;
+  }
+  throw new Error(`会话 ${sessionId} 未找到所属助手`);
+}
+
+async function openRound(sessionId: string, modelId: string): Promise<Record<string, unknown>> {
+  const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/round`, {
+    method: "POST", body: JSON.stringify({ model_id: modelId }),
+  });
+  const body = await readJson(response);
+  if (response.status !== 200) {
+    throw new Error(String(body.detail ?? body.message ?? `开轮失败（${response.status}）`));
+  }
+  if (body.model_id !== modelId) {
+    throw new Error(`ROUND_MODEL_MISMATCH：请求 ${modelId}，实际 ${String(body.model_id)}`);
+  }
+  return body;
+}
+
 async function listSessions() {
   const [agentsResponse, spacesResponse, bindingsResponse] = await Promise.all([
     kernelFetch("/agent/"), kernelFetch("/v1/spaces"), kernelFetch("/v1/sessions/bindings"),
@@ -250,25 +272,53 @@ export function registerChatIpc(resolveWindow: () => BrowserWindow | null): void
     sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
   }) => {
     let sessionId = input.sessionId;
+    let modelId = input.modelId;
     if (sessionId === undefined) {
-      if (input.draftId === undefined || input.modelId === undefined) {
+      if (input.draftId === undefined || modelId === undefined) {
         return { status: 422, body: { detail: "草稿发送缺少 draftId 或 modelId" } };
       }
       const ensured = await ensureSession({
-        draftId: input.draftId, spaceId: input.spaceId, modelId: input.modelId,
+        draftId: input.draftId, spaceId: input.spaceId, modelId,
       });
       if (ensured.status !== 200 || ensured.session_id === undefined) return ensured;
       sessionId = ensured.session_id;
     }
-    const response = await kernelFetch("/chat/", {
-      method: "POST",
-      body: JSON.stringify({
-        session_id: sessionId,
-        input: { name: "user", role: "user", content: [{ type: "text", text: input.text }] },
+    try {
+      return await serializeSession(sessionId, async () => {
+        if (modelId === undefined) {
+          const detail = await readJson(await kernelFetch(
+            `/sessions/?agent_id=${encodeURIComponent(await sessionAgentId(sessionId as string))}`,
+          ));
+          const current = (Array.isArray(detail.sessions) ? detail.sessions : []).find((item) =>
+            (item as { session?: { id?: string } }).session?.id === sessionId
+          ) as { session?: { config?: { chat_model_config?: { model?: string } } } } | undefined;
+          modelId = current?.session?.config?.chat_model_config?.model ?? "";
+        }
+        await openRound(sessionId as string, modelId);
+        const agentId = await sessionAgentId(sessionId as string);
+        const response = await kernelFetch("/chat/", {
+          method: "POST",
+          body: JSON.stringify({
+            agent_id: agentId, session_id: sessionId,
+            input: { name: "user", role: "user", content: [{ type: "text", text: input.text }] },
+          }),
+        });
+        return { status: response.status, body: await readJson(response) };
+      });
+    } catch (error) {
+      return { status: 409, body: { detail: String(error) } };
+    }
+  });
+  ipcMain.handle("chat:setModel", async (_e, input: {
+    sessionId: string; config: Record<string, unknown>;
+  }) => serializeSession(input.sessionId, async () => {
+    const response = await kernelFetch(`/v1/sessions/${encodeURIComponent(input.sessionId)}/model`, {
+      method: "PATCH", body: JSON.stringify({
+        agent_id: await sessionAgentId(input.sessionId), config: input.config,
       }),
     });
     return { status: response.status, body: await readJson(response) };
-  });
+  }));
   ipcMain.handle("chat:interrupt", async (_e, sessionId: string, agentId: string) => {
     const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/interrupt`, {
       method: "POST", body: JSON.stringify({ agent_id: agentId }),

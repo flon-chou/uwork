@@ -98,6 +98,7 @@ const uworkStub: Window["uwork"] = {
     open: () => Promise.resolve({ ok: true }),
     close: () => Promise.resolve({ ok: true }),
     history: () => ok({ messages: [], event_cursor: null, is_running: false, has_more: false }),
+    setModel: () => ok({ status: "applied" }),
     send: () => ok({}),
     interrupt: () => ok({ settled: true }),
     onEvent: () => () => {},

@@ -163,6 +163,8 @@ const api = {
     close: (sessionId: string) => ipcRenderer.invoke("chat:close", sessionId),
     history: (input: { sessionId: string; agentId: string; before?: string }) =>
       ipcRenderer.invoke("chat:history", input),
+    setModel: (input: { sessionId: string; config: Record<string, unknown> }) =>
+      ipcRenderer.invoke("chat:setModel", input),
     send: (input: {
       sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
     }) => ipcRenderer.invoke("chat:send", input),

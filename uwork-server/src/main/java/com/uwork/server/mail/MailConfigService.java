@@ -6,6 +6,7 @@ import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
 import com.uwork.server.gateway.ChannelKeyCipher;
 import com.uwork.server.mail.MailConfigRepository.MailConfigRow;
+import com.uwork.server.shared.ShortId;
 import jakarta.mail.Authenticator;
 import jakarta.mail.Message;
 import jakarta.mail.PasswordAuthentication;
@@ -17,6 +18,8 @@ import jakarta.mail.internet.MimeMessage;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -29,6 +32,8 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Service
 public class MailConfigService implements MailSender {
+
+    private static final Logger log = LoggerFactory.getLogger(MailConfigService.class);
 
     private final MailConfigRepository configs;
     /** dev 投递器兜底（仅 default/dev/test profile 装配；生产未配置显式失败，不冒充成功）。 */
@@ -63,9 +68,12 @@ public class MailConfigService implements MailSender {
             String fromEmail,
             String fromDisplay,
             Integer expectedVersion) {
-        if (providerType == null || !"smtp".equals(providerType) && !"api".equals(providerType)) {
-            throw new IllegalArgumentException("provider_type 仅允许 smtp/api");
+        if (!"smtp".equals(providerType)) {
+            throw new IllegalArgumentException("provider_type 仅允许 smtp");
         }
+        EmailConnection emailConnection = connectionFrom(connection);
+        MailConnectionTester.validateConnection(emailConnection);
+        String canonicalConnection = mapper.writeValueAsString(connectionView(emailConnection));
         if (fromEmail == null || fromEmail.isBlank()) {
             throw new IllegalArgumentException("from_email 必填");
         }
@@ -99,7 +107,7 @@ public class MailConfigService implements MailSender {
                 new MailConfigRow(
                         nextVersion,
                         providerType,
-                        connection == null ? "{}" : connection.toString(),
+                        canonicalConnection,
                         credentialCipher,
                         fromEmail,
                         fromDisplay == null || fromDisplay.isBlank() ? "UWork" : fromDisplay,
@@ -126,12 +134,7 @@ public class MailConfigService implements MailSender {
         view.put("version", row.version());
         view.put("provider_type", row.providerType());
         JsonNode connection = mapper.readTree(row.connectionJson());
-        Map<String, Object> safeConnection = new LinkedHashMap<>();
-        safeConnection.put("host", connection.path("host").asString(""));
-        safeConnection.put("port", connection.path("port").asInt(25));
-        safeConnection.put("starttls", connection.path("starttls").asBoolean(false));
-        safeConnection.put("username", connection.path("username").asString(""));
-        view.put("connection", safeConnection);
+        view.put("connection", connectionView(storedConnection(connection)));
         view.put("from_email", row.fromEmail());
         view.put("from_display", row.fromDisplay());
         view.put("updated_by", row.updatedBy());
@@ -171,40 +174,82 @@ public class MailConfigService implements MailSender {
                 deliver(row, message);
             }
             audit.write("admin.email-config.tested", "email_config", "test",
-                    null, Map.of("to", to, "ok", true));
-            return Map.of("ok", true, "detail", "测试邮件已投递（当前通道："
-                    + (row == null ? "dev 日志投递器兜底" : row.providerType()) + "）");
+                    null, Map.of("ok", true));
+            String detail = row == null
+                    ? "测试邮件已交由 dev 日志投递器兜底，不代表收件箱送达"
+                    : "服务商已受理测试邮件，不代表收件箱送达（当前通道：" + row.providerType() + "）";
+            return Map.of("ok", true, "detail", detail);
         } catch (RuntimeException e) {
-            audit.write("admin.email-config.test-failed", "email_config", "test",
-                    null, Map.of("to", to, "reason", String.valueOf(e.getMessage())));
+            Map<String, Object> failure = new LinkedHashMap<>();
+            if (e instanceof ApiException api
+                    && ApiError.EMAIL_SEND_FAILED.equals(api.code())
+                    && api.extraProperties().containsKey("trace_id")) {
+                failure.put("stage", api.extraProperties().getOrDefault("stage", "smtp"));
+                failure.put("trace_id", api.extraProperties().get("trace_id"));
+                failure.put("exception_type", e.getClass().getSimpleName());
+            } else {
+                failure.put("stage", "smtp");
+                failure.put("exception_type", e.getClass().getSimpleName());
+            }
+            audit.write("admin.email-config.test-failed", "email_config", "test", null, failure);
             throw e;
         }
     }
 
+    private EmailConnection connectionFrom(JsonNode connection) {
+        return new EmailConnection(
+                connection.path("provider").asString(null),
+                connection.path("host").asString(null),
+                connection.path("port").asInt(0),
+                connection.path("security_mode").asString(null),
+                connection.path("username").asString(null));
+    }
+
+    /** 兼容 V4 之前仅保存 starttls 布尔值的旧配置行；新保存统一写 security_mode。 */
+    private EmailConnection storedConnection(JsonNode connection) {
+        String securityMode = connection.path("security_mode").asString(null);
+        if (securityMode == null) {
+            securityMode = connection.path("starttls").asBoolean(false) ? "starttls" : "none";
+        }
+        return new EmailConnection(
+                connection.path("provider").asString("custom"),
+                connection.path("host").asString(""),
+                connection.path("port").asInt(25),
+                securityMode,
+                connection.path("username").asString(""));
+    }
+
+    /** 连接字段白名单：凭证及任何未登记嵌套字段均不落库、不回显、不审计。 */
+    private Map<String, Object> connectionView(EmailConnection connection) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("provider", connection.provider());
+        view.put("host", connection.host());
+        view.put("port", connection.port());
+        view.put("security_mode", connection.securityMode());
+        view.put("username", connection.username());
+        return view;
+    }
+
     private void deliver(MailConfigRow row, MailMessage message) {
+        String traceId = ShortId.next();
+        String host = "";
+        int port = 0;
         try {
             JsonNode connection = mapper.readTree(row.connectionJson());
-            Properties props = new Properties();
-            props.put("mail.smtp.host", connection.path("host").asString("localhost"));
-            props.put("mail.smtp.port", String.valueOf(connection.path("port").asInt(25)));
-            if (connection.path("starttls").asBoolean(false)) {
-                props.put("mail.smtp.starttls.enable", "true");
-            }
-            props.put("mail.smtp.connectiontimeout", "5000");
-            props.put("mail.smtp.timeout", "10000");
+            EmailConnection emailConnection = storedConnection(connection);
+            MailConnectionTester.validateConnection(emailConnection);
+            host = emailConnection.host();
+            port = emailConnection.port();
+            Properties props = MailConnectionTester.smtpProperties(emailConnection);
             String credential = cipher.decrypt(row.credentialCipher());
-            Session session;
-            if (credential == null || credential.isBlank()) {
-                session = Session.getInstance(props);
-            } else {
-                String username = connection.path("username").asString("");
-                session = Session.getInstance(props, new Authenticator() {
-                    @Override
-                    protected PasswordAuthentication getPasswordAuthentication() {
-                        return new PasswordAuthentication(username, credential);
-                    }
-                });
-            }
+            String username = emailConnection.username();
+            String password = credential == null ? "" : credential;
+            Session session = Session.getInstance(props, new Authenticator() {
+                @Override
+                protected PasswordAuthentication getPasswordAuthentication() {
+                    return new PasswordAuthentication(username, password);
+                }
+            });
             MimeMessage mime = new MimeMessage(session);
             InternetAddress from = new InternetAddress(row.fromEmail(), true);
             from.setPersonal(row.fromDisplay(), "UTF-8");
@@ -214,16 +259,29 @@ public class MailConfigService implements MailSender {
             mime.setText(message.body(), "UTF-8");
             Transport.send(mime);
         } catch (Exception e) {
+            String stage = MailConnectionTester.stageOf(e);
+            boolean retryable = MailConnectionTester.retryable(stage, e);
+            String exceptionType = e.getClass().getSimpleName();
+            log.warn(
+                    "邮件投递失败 trace_id={} stage={} host={} port={} exception={}",
+                    traceId,
+                    stage,
+                    host,
+                    port,
+                    exceptionType);
             audit.write(
                     "admin.email.delivery-failed",
                     "email_config",
                     "delivery",
                     null,
-                    Map.of("to", message.to(), "subject", message.subject()));
+                    Map.of("stage", stage, "trace_id", traceId, "exception_type", exceptionType));
             throw new ApiException(
                     ApiError.EMAIL_SEND_FAILED,
                     HttpStatus.BAD_GATEWAY,
-                    "邮件投递失败（可重试）：" + e.getMessage());
+                    MailConnectionTester.detailOf(stage))
+                    .withProperty("stage", stage)
+                    .withProperty("retryable", retryable)
+                    .withProperty("trace_id", traceId);
         }
     }
 }

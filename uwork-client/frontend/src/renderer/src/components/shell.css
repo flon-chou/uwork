@@ -456,6 +456,14 @@
   font-weight: 600;
 }
 
+/* 激活页签文字走文字职（双职分离；antd v6 默认取 colorPrimary 填充色系——
+   黛山深色档实测 2.92:1，2026-11-23 审核轮修复；墨条仍走填充职；
+   选择器比 antd :where 外四类高一档才能覆盖） */
+.uw-main .ant-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn,
+.uw-main .ant-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn:hover {
+  color: var(--uw-action-primary-text);
+}
+
 /* 统计卡数值（hero 档仅限数值/空态） */
 .uw-stat-value {
   font-size: 28px;

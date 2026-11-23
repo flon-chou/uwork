@@ -144,8 +144,8 @@ async function bootstrap(): Promise<void> {
     titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
     trafficLightPosition: { x: 16, y: 18 },
     backgroundColor: appearanceSeed.theme === "dai"
-      ? (appearanceSeed.mode === "dark" ? "#0a0d14" : "#edeff4")
-      : (appearanceSeed.mode === "dark" ? "#0c110e" : "#ece8df"),
+      ? (appearanceSeed.mode === "dark" ? "#10131c" : "#edeff4")
+      : (appearanceSeed.mode === "dark" ? "#131813" : "#ece8df"),
     webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js") },
   });
   const rendererUrl = process.env.ELECTRON_RENDERER_URL;

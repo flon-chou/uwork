@@ -27,8 +27,8 @@ export const APPEARANCE_TOKEN_MATRIX: Record<
   dark: {
     colorText: "#edeae2",
     colorTextSecondary: "#b9c0ba",
-    colorBgContainer: "#1d2622",
-    colorBgLayout: "#101512",
+    colorBgContainer: "#2b332a",
+    colorBgLayout: "#232921",
   },
 };
 

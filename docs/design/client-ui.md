@@ -26,7 +26,8 @@
 - 皮肤＝稀疏覆盖层 `theme/skins/<id>.css`，**白名单**＝`theme/skins.ts` `SURFACE_TOKENS`（表面族/描边/动作/选中/面级悬停/渐变/氛围）；文字、状态色、图表色、几何不开放覆盖。内置：纸墨（default）、黛山（dai）。
 - antd 桥接（`theme.ts`）：algorithm 按明度；`colorPrimary`＝皮肤种子（暗档喂校准量）；alias 钉 `var(--uw-bg-container/elevated/canvas/mask/tooltip)`、描边、链接、`boxShadowSecondary`；组件层 Button 只钉字重 500（外观单一真相＝算法＋种子）。
 - 对比度断言面：`APPEARANCE_TOKEN_MATRIX`（默认皮肤四值）正文/次级文本对容器/页面背景 ≥4.5（WCAG AA），测试看守。
-- 表面递进（亮轴灰阶相邻可辨）：sidebar → sunken → canvas → container，画布→卡 Δ≈12；暗轴描边补形。
+- 表面梯规范（A-1 重设计 2026-11-23）：两轴各锚定单一色相（亮轴暖纸、暗轴墨绿；皮肤暗轴随其主色相——黛山靛蓝），表面六档 sunken→layout→sidebar→canvas→container→elevated 相邻 ΔL*≥2（暗轴 2.0~5.3），海拔只升不降；侧栏为独立锚面、与画布 ΔL*≥2.5（修正前暗轴两者仅差 0.4，整窗糊成一片——「深黑块」观感的结构性根因）。亮轴海拔差由阴影补强（elevated 档 ΔL 小为常态）；暗轴 hero 带取 container→canvas 间洗染、与画布可辨。遮罩与提示底为功能件，不入表面梯。
+- 暗轴表面梯取值：默认皮肤 #131813→#171c16→#1d231c→#232921→#2b332a→#343d32；黛山 #10131c→#141826→#1a1f31→#1f2539→#28304a→#323b59。亮轴经同规范复核达标，取值不变。
 - 主色双职分离：填充用 `--uw-action-primary`，文字/图标用 `--uw-action-primary-text`；divider 恒 `color-mix(in srgb, var(--uw-text-primary) 10%, transparent)`。
 - 持久化：`settings.device.json` `appearance.mode`/`appearance.theme`（§11.1）；App 启动同批恢复；设置页即时生效。
 

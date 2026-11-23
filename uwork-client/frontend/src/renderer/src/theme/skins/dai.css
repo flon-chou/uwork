@@ -41,26 +41,27 @@
 }
 
 [data-uw-theme="dai"][data-uw-brightness="dark"] {
-  --uw-bg-layout: #0f1218;
-  --uw-bg-elevated: #1f2940;
-  --uw-bg-container: #171e2e;
-  --uw-bg-sidebar: #141a26;
-  --uw-bg-sunken: #0a0d14;
-  --uw-bg-canvas: #10141f;
+  /* 暗轴夜青（A-1 重设计 2026-11-23）：靛蓝锚点，梯形与默认皮肤同规范（相邻 ΔL*≈2.5~5） */
+  --uw-bg-layout: #141826;
+  --uw-bg-elevated: #323b59;
+  --uw-bg-container: #28304a;
+  --uw-bg-sidebar: #1a1f31;
+  --uw-bg-sunken: #10131c;
+  --uw-bg-canvas: #1f2539;
   --uw-bg-subtle: rgba(255, 255, 255, 0.06);
-  --uw-bg-skeleton: #262e42;
+  --uw-bg-skeleton: #2e3650;
   --uw-bg-shimmer: rgba(91, 140, 255, 0.14);
-  --uw-border-default: #3a4050;
-  --uw-border-subtle: #2a2f3a;
-  --uw-border-strong: #4b5262;
+  --uw-border-default: #414a63;
+  --uw-border-subtle: #2e3548;
+  --uw-border-strong: #525c78;
   --uw-action-primary: #2f5cdc;
-  --uw-action-primary-text: #8eaaff;
+  --uw-action-primary-text: #9bb4ff;
   --uw-action-primary-hover: #416ae8;
   --uw-action-primary-active: #1d4ee4;
   --uw-action-primary-soft: rgba(91, 140, 255, 0.16);
   --uw-action-ring: rgba(91, 140, 255, 0.45);
   --uw-action-gradient-primary: linear-gradient(180deg, #456aee, #2c50d0);
-  --uw-action-disabled-bg: #1a2230;
+  --uw-action-disabled-bg: #222a3e;
   --uw-selected-bg: rgba(91, 140, 255, 0.2);
   --uw-selected-fg: #9dbaff;
   --uw-selected-indicator: 2px solid #5b8cff;
@@ -68,9 +69,9 @@
   --uw-selected-solid-fg: #0b1220;
   --uw-hover-brand: rgba(91, 140, 255, 0.1);
   --uw-ambient-field:
-    radial-gradient(56% 42% at 12% 0%, rgba(25, 42, 118, 0.6), transparent 70%),
-    radial-gradient(50% 46% at 88% 100%, rgba(58, 28, 108, 0.45), transparent 72%);
-  --uw-gradient-hero: linear-gradient(135deg, #1d3a7a, #0e1b3c);
+    radial-gradient(56% 42% at 12% 0%, rgba(31, 54, 132, 0.3), transparent 70%),
+    radial-gradient(50% 46% at 88% 100%, rgba(70, 34, 124, 0.24), transparent 72%);
+  --uw-gradient-hero: linear-gradient(135deg, #303d66, #1e2743);
   --uw-gradient-text: linear-gradient(135deg, #7aa3ff, #9dbcff);
   --uw-gradient-avatar-teal: linear-gradient(135deg, #2f5cdc, #1d5a74);
   --uw-gradient-avatar-seal: linear-gradient(135deg, #2f5cdc, #453c6b);

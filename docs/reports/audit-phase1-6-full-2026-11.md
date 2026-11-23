@@ -230,6 +230,16 @@ DeviceIT 首轮失败归因（如实版）：三种复现尝试均未复现—�
 
 未做（如实登记）：Electron 真机端到端（新侧栏数据通道的 pytest＋单测＋类型检查已覆盖，未起真客户端走通全链）；console 浏览器走查（见 §8 移交）；A-1～A-8 已裁定（见 §8 裁定结果表）。
 
+### A-1 实施记录（Token 重设计轮，2026-11-23 用户裁定后同日实施）
+
+**诊断（结构性根因）**：暗轴侧栏 #151c18 与画布 #131a16 亮度仅差 ΔL*0.4——整窗糊成一片深色；各档表面亮度差无规律（0.4~4.9）；hero 渐变与画布不可辨。「深黑块」观感主要来自这三处，而非单纯取值太深。
+
+**重设计规范**（回写 client-ui §3）：两轴各锚定单一色相；表面六档（sunken→layout→sidebar→canvas→container→elevated）相邻 ΔL*≥2、海拔只升不降；侧栏为独立锚面（与画布 ΔL*≥2.5）；hero 带取 container→canvas 间洗染。亮轴经同规范复核达标，取值不变（设计判断：亮轴系统性健全，不为改而改）。
+
+**实施**：默认皮肤暗轴六档重推导 #131813→#171c16→#1d231c→#232921→#2b332a→#343d32（实测 ΔL* 2.0/3.3/2.9/4.5/4.4）；黛山暗轴同法 #10131c→#141826→#1a1f31→#1f2539→#28304a→#323b59（ΔL* 2.7/3.6/2.9/5.3/5.1）；连带更新描边三档、骨架、代码底、disabled、ambient、hero 渐变；JS 镜像四处同步（solids.ts／skins.ts／theme.ts 取色矩阵／主进程首帧底色 index.ts——首帧 backgroundColor 与 sunken 逐键相等）；黛山暗档链接种子 #8eaaff→#9bb4ff（容器提亮后 antd 派生 colorLink 4.42→≥4.5）。
+
+**验证**：theme-solids 10 例（CSS↔JS 等值＋四组合角色对比度＋antd 派生健康）全绿；client-check 26 文件 152 例全绿；DOM 审计（新暗轴 home）lowContrast=0，各面取值与设计梯逐键一致；截图 7 张入 assets（redesign-dark-*.png）。**待用户目检**：执行模型无图像输入，观感结论（是否仍偏深、对比是否舒适）以用户看图为准，可按梯微调单档而不动规范。
+
 收尾门实测（全部退出码 0）：make client-check（26 文件 144 例，含本轮新增 20 例）｜make kernel-test｜make kernel-lint（ruff+mypy strict）｜make console-check｜make cloud-test｜make guardrails（四项，含 GUARDRAIL-16 内核预算——本轮内核新增约 40 行后仍达标）。
 
 执行环境收尾：本轮起用的两个走查服务（5298/5299）与无头浏览器会话已关闭（用户自起的 5199 服务未动）；worktree 已清理（分支保留），门禁与走查日志存 `/tmp/uwork-audit-gates/`（仓外临时，重启即失）。

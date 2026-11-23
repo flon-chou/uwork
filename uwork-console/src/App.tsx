@@ -26,8 +26,9 @@ const PricesPage = lazy(() => import('./domains/platform/model/PricesPage'));
 const TimeBandsPage = lazy(() => import('./domains/platform/model/TimeBandsPage'));
 const PlansPage = lazy(() => import('./domains/platform/plan/PlansPage'));
 const TrialPlanPage = lazy(() => import('./domains/platform/plan/TrialPlanPage'));
-const AuthConfigPage = lazy(() => import('./domains/platform/authconfig/AuthConfigPage'));
-const EmailConfigPage = lazy(() => import('./domains/platform/platform/EmailConfigPage'));
+const CollaborationConfigPage = lazy(
+  () => import('./domains/platform/collaboration/CollaborationConfigPage'),
+);
 const ExpertImportPage = lazy(() => import('./domains/platform/migration/ExpertImportPage'));
 const OrgMigrationPage = lazy(() => import('./domains/platform/migration/OrgMigrationPage'));
 const ReconcilePage = lazy(() => import('./domains/platform/reconcile/ReconcilePage'));
@@ -79,9 +80,8 @@ export default function App() {
           <Route path="/ops/model/time-bands" element={<TimeBandsPage />} />
           <Route path="/ops/plan" element={<PlansPage />} />
           <Route path="/ops/plan/trial" element={<TrialPlanPage />} />
-          <Route path="/ops/auth-config" element={<AuthConfigPage />} />
+          <Route path="/ops/collaboration/*" element={<CollaborationConfigPage />} />
           <Route path="/ops/accounts" element={<AccountsPage />} />
-          <Route path="/ops/platform/email" element={<EmailConfigPage />} />
           <Route path="/ops/orgs/migration" element={<OrgMigrationPage />} />
           <Route path="/ops/migration/experts" element={<ExpertImportPage />} />
           <Route path="/ops/audit" element={<PlaceholderPage title="审计与报表" note="审计报表为后续迭代计划项；对账看板在 /ops/reconcile。" />} />

@@ -1,4 +1,4 @@
-// 管理端布局壳（console-ui.md §5）：浅色 Sider 240＋品牌区＋入口域分组菜单（图标，label 清 US 编号）
+// 管理端布局壳（console-ui.md §5）：浅色 Sider 240＋品牌区＋入口域扁平分组菜单（分组仅标签）
 // ＋Header（面包屑＋主题切换＋用户区）。
 // 双入口（console-ui.md §2；软件设计 §7.10）：布局壳按入口域只渲染所属域菜单——运营入口（/ops*）
 // 只渲染平台运营组，企业入口（/ent*）只渲染企业管理组；不设域切换器（两域无互链）。
@@ -19,7 +19,6 @@ import {
   ImportOutlined,
   KeyOutlined,
   LogoutOutlined,
-  MailOutlined,
   MoonOutlined,
   ReconciliationOutlined,
   SafetyOutlined,
@@ -84,7 +83,7 @@ export function enterpriseNavForRole(role: string | null | undefined) {
   }));
 }
 
-/** 平台运营域菜单 IA（§5.2：6 组产品逻辑；group label 无 US 编号/P1 标记；路由统一 /ops 前缀）。 */
+/** 平台运营域菜单 IA（§5.2：产品逻辑分组；group label 无 US 编号/P1 标记；路由统一 /ops 前缀）。 */
 export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: Array<{label: string; path: string; icon: ReactElement}>}> = [
   {
     group: '概览',
@@ -112,13 +111,14 @@ export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: A
     ],
   },
   {
-    group: '账号与访问',
+    group: '协同配置',
     icon: <SafetyOutlined />,
-    children: [
-      {label: '登录注册配置', path: '/ops/auth-config', icon: <SafetyOutlined />},
-      {label: '运营账号管理', path: '/ops/accounts', icon: <UserOutlined />},
-      {label: '邮件服务', path: '/ops/platform/email', icon: <MailOutlined />},
-    ],
+    children: [{label: '协同配置', path: '/ops/collaboration', icon: <SafetyOutlined />}],
+  },
+  {
+    group: '运营账号',
+    icon: <UserOutlined />,
+    children: [{label: '运营账号管理', path: '/ops/accounts', icon: <UserOutlined />}],
   },
   {
     group: '治理与账务',
@@ -139,17 +139,15 @@ export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: A
   },
 ];
 
-function menuItems(nav: typeof PLATFORM_NAV): ItemType[] {
-  return nav.map(group => ({
-    key: group.group,
-    icon: group.icon,
-    label: group.group,
-    children: group.children.map(item => ({
+export function flatMenuItems(nav: typeof PLATFORM_NAV): ItemType[] {
+  return nav.flatMap<ItemType>(group => [
+    {key: `group-${group.group}`, type: 'group', label: group.group},
+    ...group.children.map(item => ({
       key: item.path,
       icon: item.icon,
       label: item.label,
     })),
-  }));
+  ]);
 }
 
 /** 面包屑（域 / 分组 / 页，§5.3）。 */
@@ -183,14 +181,13 @@ export default function AdminLayout() {
   const domainLabel = inOps ? '平台运营' : '企业管理';
   const nav = inOps ? PLATFORM_NAV : enterpriseNavForRole(myOrg.data?.role);
 
-  const selectedKeys = useMemo(() => [location.pathname], [location.pathname]);
-  const defaultOpen = useMemo(
-    () =>
-      nav
-        .filter(group => group.children.some(item => item.path === location.pathname))
-        .map(group => group.group),
-    [nav, location.pathname],
-  );
+  const selectedKeys = useMemo(() => {
+    const selected = nav
+      .flatMap(group => group.children)
+      .filter(item => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`))
+      .sort((left, right) => right.path.length - left.path.length)[0];
+    return [selected?.path ?? location.pathname];
+  }, [nav, location.pathname]);
   // 运营入口用户菜单的「修改密码」弹层（console-ui.md §5.3；企业入口不提供）
   const [passwordOpen, setPasswordOpen] = useState(false);
 
@@ -249,9 +246,8 @@ export default function AdminLayout() {
         {/* 入口域单一菜单（§5.1）：运营入口只渲染平台运营组，企业入口只渲染企业管理组；无域切换器 */}
         <Menu
           mode="inline"
-          items={menuItems(nav)}
+          items={flatMenuItems(nav)}
           selectedKeys={selectedKeys}
-          defaultOpenKeys={defaultOpen}
           onClick={({key}) => navigate(key)}
           style={{borderInlineEnd: 'none'}}
         />

@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 上游客户端（P-1：JDK java.net.http.HttpClient，不引 WebFlux/Reactor）。
- * T08 恢复-5：HTTP 请求超时（REQUEST_TIMEOUT，约束到收到响应头）与 InputStream 体流超时
+ * T08 恢复-5：HTTP 请求超时（按渠道配置，约束到收到响应头）与 InputStream 体流超时
  * （体流空闲无进度超过 BODY_IDLE_MS 即以 JDK 公开 close() 关闭——关闭即取消底层连接）
  * 是两种不同超时：前者防无头响应，后者防「已发头不再发数据/慢流挂死」；进度（任意成功 read）
  * 即重置空闲计时，正常长回复不被误截断。调度线程与任务在流关闭后归零，无永久占用。
@@ -26,7 +26,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class UpstreamClient {
 
-    /** 已登记请求超时（§3.4：调用超时沿用已登记渠道/请求超时）。 */
+    /** 未显式传请求超时时的兼容缺省值；网关按渠道 retry_policy.timeout_ms 显式传入。 */
     public static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(120);
 
     /** 体流空闲超时（毫秒）：无读进度超过该值即关闭；技术参数，测试可注入短值。 */
@@ -64,10 +64,17 @@ public class UpstreamClient {
     public UpstreamResponse send(
             String baseUrl, String apiKey, byte[] body, boolean stream, boolean anthropicProtocol)
             throws IOException, InterruptedException {
+        return send(baseUrl, apiKey, body, stream, anthropicProtocol, REQUEST_TIMEOUT);
+    }
+
+    /** 按渠道请求超时发送；该超时只约束响应头，响应体的空闲语义仍由独立看守负责。 */
+    public UpstreamResponse send(
+            String baseUrl, String apiKey, byte[] body, boolean stream, boolean anthropicProtocol,
+            Duration requestTimeout) throws IOException, InterruptedException {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(stripTrailingSlash(baseUrl)
                         + (anthropicProtocol ? "/v1/messages" : "/chat/completions")))
-                .timeout(REQUEST_TIMEOUT)
+                .timeout(requestTimeout)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body));
         if (anthropicProtocol) {

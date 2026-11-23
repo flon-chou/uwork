@@ -10,6 +10,7 @@ import com.uwork.server.gateway.ChannelRouter.Candidate;
 import com.uwork.server.gateway.ErrorClassifier.Class;
 import com.uwork.server.gateway.UpstreamClient.UpstreamResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -326,7 +327,8 @@ public class GatewayController {
                         admission.decryptKey(candidate.channel()),
                         upstreamBody,
                         stream,
-                        anthropicProtocol);
+                        anthropicProtocol,
+                        Duration.ofMillis(RetryPolicy.timeoutMs(candidate.channel().retryPolicyJson())));
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
                     failureStatus = response.statusCode();
                     failureName = "HTTP_" + failureStatus;

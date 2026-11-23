@@ -90,18 +90,17 @@ public class MailConfigService implements MailSender {
                     "邮件配置版本冲突（当前 " + before.version() + "，请求基于 " + expectedVersion + "）");
         }
         int nextVersion = (before == null ? 0 : before.version()) + 1;
-        // 留空编辑不误清空：credential 缺省沿用既有密文
-        String credentialToStore =
+        // 留空编辑不误清空：credential 缺省直接沿用既有密文，不再次加密
+        byte[] credentialCipher =
                 (credential == null || credential.isBlank())
-                        ? (before == null ? "" : java.util.Base64.getEncoder()
-                                .encodeToString(before.credentialCipher()))
-                        : credential;
+                        ? (before == null ? cipher.encrypt("") : before.credentialCipher())
+                        : cipher.encrypt(credential);
         configs.insert(
                 new MailConfigRow(
                         nextVersion,
                         providerType,
                         connection == null ? "{}" : connection.toString(),
-                        cipher.encrypt(credentialToStore),
+                        credentialCipher,
                         fromEmail,
                         fromDisplay == null || fromDisplay.isBlank() ? "UWork" : fromDisplay,
                         AdminContext.operatorIdOrNull() == null ? "unknown" : AdminContext.operatorIdOrNull(),

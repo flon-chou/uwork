@@ -9,11 +9,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.hutool.json.JSONUtil;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -38,6 +40,7 @@ class MailConfigIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired DevLogMailSender mailBox;
+    @Autowired com.uwork.server.gateway.ChannelKeyCipher cipher;
     @Autowired com.uwork.server.mail.MailConfigRepository configs;
 
     String operatorToken;
@@ -90,6 +93,33 @@ class MailConfigIT extends ItBase {
                 "SELECT actor_id FROM system_audit_event WHERE action = 'admin.email-config.updated'",
                 String.class);
         assertThat(actorId).isNotBlank();
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = "   ")
+    void omittedOrBlankCredentialPreservesStoredEnvelope(String credential) throws Exception {
+        mvc.perform(put("/api/v1/admin/email-config")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(configBody("sender@mail.uwork.example", "127.0.0.1", 25)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1));
+        byte[] originalCipher = configs.loadLatest().orElseThrow().credentialCipher();
+        assertThat(cipher.decrypt(originalCipher)).isEqualTo(SECRET);
+
+        mvc.perform(put("/api/v1/admin/email-config")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(configBody(
+                                "sender@mail.uwork.example", "127.0.0.1", 25, "none", credential)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.credential_configured").value(true));
+
+        byte[] storedCipher = configs.loadLatest().orElseThrow().credentialCipher();
+        assertThat(storedCipher).containsExactly(originalCipher);
+        assertThat(cipher.decrypt(storedCipher)).isEqualTo(SECRET);
     }
 
     @Test
@@ -216,15 +246,23 @@ class MailConfigIT extends ItBase {
     }
 
     private static String configBody(String fromEmail, String host, int port, String securityMode) {
-        return JSONUtil.toJsonStr(Map.of(
-                "provider_type", "smtp",
-                "connection", Map.of(
-                        "host", host,
-                        "port", port,
-                        "starttls", "starttls".equals(securityMode),
-                        "username", "smtp-user@example.com"),
-                "credential", SECRET,
-                "from_email", fromEmail,
-                "from_display", "UWork"));
+        return configBody(fromEmail, host, port, securityMode, SECRET);
+    }
+
+    private static String configBody(
+            String fromEmail, String host, int port, String securityMode, String credential) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("provider_type", "smtp");
+        body.put("connection", Map.of(
+                "host", host,
+                "port", port,
+                "starttls", "starttls".equals(securityMode),
+                "username", "smtp-user@example.com"));
+        if (credential != null) {
+            body.put("credential", credential);
+        }
+        body.put("from_email", fromEmail);
+        body.put("from_display", "UWork");
+        return JSONUtil.toJsonStr(body);
     }
 }

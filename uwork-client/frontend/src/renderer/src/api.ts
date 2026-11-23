@@ -98,6 +98,8 @@ interface UworkBridge {
     models?: () => Promise<ModelsCatalogResult>;
     getLastModel?: () => Promise<{ model_id: string | null }>;
     setLastModel?: (modelId: string) => Promise<{ ok: boolean }>;
+    getSidebarCollapsed?: () => Promise<{ collapsed: boolean }>;
+    setSidebarCollapsed?: (collapsed: boolean) => Promise<{ collapsed: boolean }>;
     preferences?: () => Promise<PreferencesResult>;
     savePreferences?: (payload: {
       defaults: Record<string, unknown>;

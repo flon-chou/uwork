@@ -89,6 +89,14 @@ describe("settings.device.json（T-d07）", () => {
     expect(settings.sidebar?.collapsed).toBe(true);
   });
 
+  it("侧栏折叠位按设备持久化", () => {
+    const root = tempRoot();
+    saveDeviceSettings(root, { sidebar: { collapsed: true } });
+    expect(loadDeviceSettings(root).settings.sidebar?.collapsed).toBe(true);
+    saveDeviceSettings(root, { sidebar: { collapsed: false } });
+    expect(loadDeviceSettings(root).settings.sidebar?.collapsed).toBe(false);
+  });
+
   it("迁移引导跳过位按设备保存，切账号仍生效", () => {
     const root = tempRoot();
     expect(loadDeviceSettings(root).settings.migration?.hint_dismissed).not.toBe(true);

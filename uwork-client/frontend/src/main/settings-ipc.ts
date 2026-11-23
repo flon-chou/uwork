@@ -29,6 +29,16 @@ export function registerSettingsIpc(): void {
     },
   );
 
+  ipcMain.handle("settings:getSidebarCollapsed", async (): Promise<{ collapsed: boolean }> => ({
+    collapsed: loadDeviceSettings(dataRoot()).settings.sidebar?.collapsed === true,
+  }));
+
+  ipcMain.handle("settings:setSidebarCollapsed", async (_e, collapsed: boolean): Promise<{ collapsed: boolean }> => {
+    if (typeof collapsed !== "boolean") throw new Error("侧栏折叠位须为布尔值");
+    saveDeviceSettings(dataRoot(), { sidebar: { collapsed } });
+    return { collapsed };
+  });
+
   ipcMain.handle("settings:getLastModel", async (): Promise<{ model_id: string | null }> => {
     const accountId = activeAccountId();
     const mapping = loadDeviceSettings(dataRoot()).settings.composer?.last_model_id ?? {};

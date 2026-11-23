@@ -6,7 +6,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppShell } from "../AppShell";
+import { AppShell, sidebarExpandLeft } from "../AppShell";
 import { authStore } from "../../authStore";
 import type { AuthCallResult } from "../../api";
 
@@ -64,14 +64,30 @@ beforeEach(() => {
   );
   authStore.set({ accountId: "acct-1", email: "user@example.com" });
   vi.stubGlobal("uwork", {
+    auth: { logout: () => Promise.resolve({ logged_out: true, remote_confirmed: true }) },
+    app: { dataRoot: () => Promise.resolve("/tmp/uwork") },
     org: { me: () => ok({}) },
     migration: { hint: () => Promise.resolve({ legacy_detected: false, hint_dismissed: false }) },
+    settings: {
+      getSidebarCollapsed: () => Promise.resolve({ collapsed: false }),
+      setSidebarCollapsed: vi.fn().mockImplementation(async (collapsed: boolean) => ({ collapsed })),
+      getAppearance: () => Promise.resolve({ mode: "system" }),
+      setAppearance: vi.fn().mockResolvedValue({ mode: "dark" }),
+    },
     chat: { prepareDraft, listSessions },
   });
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("展开钮避让", () => {
+  it("macOS 非全屏与全屏分别留 116/48 px", () => {
+    expect(sidebarExpandLeft(true, false)).toBe(116);
+    expect(sidebarExpandLeft(true, true)).toBe(48);
+    expect(sidebarExpandLeft(false, false)).toBe(12);
+  });
 });
 
 describe("进入会话口径（复核修复）", () => {
@@ -141,32 +157,40 @@ describe("侧栏两组列表（US-CLI-16）", () => {
     expect(spacesHead).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("折叠侧栏后会话树不渲染，设置入口仍可达", async () => {
+  it("折叠到 0 宽并持久化，悬浮展开钮可恢复", async () => {
     renderShell();
     await screen.findByLabelText("会话与空间列表");
     await userEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
-    expect(screen.queryByLabelText("会话与空间列表")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "设置" })).toBeInTheDocument();
+    const sidebar = screen.getByLabelText("侧栏");
+    expect(sidebar).toHaveAttribute("data-collapsed", "true");
+    expect(sidebar).toHaveAttribute("aria-hidden", "true");
+    expect(window.uwork.settings.setSidebarCollapsed).toHaveBeenCalledWith(true);
+    await userEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
+    await waitFor(() => expect(sidebar).toHaveAttribute("data-collapsed", "false"));
+    expect(window.uwork.settings.setSidebarCollapsed).toHaveBeenCalledWith(false);
   });
 });
 
-describe("设置与工作空间入口位置（2026-11-23 裁定）", () => {
-  it("设置入口在底部个人信息行；「账号」导航组不再含设置项", async () => {
+describe("外壳导航（Q6/Q13）", () => {
+  it("底部四项平铺锚定，无分组标题与概览", async () => {
+    renderShell();
+    const nav = screen.getByLabelText("主导航");
+    expect(await screen.findByRole("link", { name: /知识库/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /工作空间/ })).toBeInTheDocument();
+    for (const label of ["专家", "能力市场", "知识库", "计费与套餐"]) {
+      expect(withinNav(nav, label)).toBe(true);
+    }
+    expect(withinNav(nav, "概览")).toBe(false);
+    expect(withinNav(nav, "工作空间")).toBe(false);
+    expect(nav.querySelector(".uw-nav-group-label")).toBeNull();
+  });
+
+  it("设置齿轮仍在底部账户行，账户菜单与用量入口可达", async () => {
     renderShell();
     const settings = await screen.findByRole("link", { name: "设置" });
     expect(settings.closest(".uw-side-foot")).not.toBeNull();
-    const nav = screen.getByLabelText("主导航");
-    expect(nav).not.toContainElement(settings);
-    expect(withinNav(nav, "设置")).toBe(false);
-    expect(withinNav(nav, "计费与套餐")).toBe(true);
-  });
-
-  it("「工作台」导航组不再含「工作空间」独立入口", () => {
-    renderShell();
-    const nav = screen.getByLabelText("主导航");
-    expect(withinNav(nav, "工作空间")).toBe(false);
-    expect(withinNav(nav, "概览")).toBe(false);
-    expect(withinNav(nav, "知识库")).toBe(true);
+    expect(await screen.findByRole("button", { name: "账户菜单" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "我的用量" })).toHaveAttribute("href", "/billing");
   });
 });
 

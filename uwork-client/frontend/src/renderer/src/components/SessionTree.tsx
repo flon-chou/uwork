@@ -53,7 +53,7 @@ function GroupHead({
 }
 
 export function SessionTree({ collapsed }: { collapsed: boolean }) {
-  // 折叠态（64px）不渲染会话树：两组列表是展开态侧栏的内容面
+  // 折叠到 0 宽时不渲染会话树，避免不可见内容继续参与键盘顺序。
   const { data, isPending, error, refetch } = useQuery({
     queryKey: SIDEBAR_QUERY_KEY,
     queryFn: async () => {

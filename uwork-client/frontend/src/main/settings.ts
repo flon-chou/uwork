@@ -83,12 +83,14 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
         : DEFAULT_SKIN_ID;
     const composer = parsed.composer as { last_model_id?: unknown } | undefined;
     const migration = parsed.migration as { hint_dismissed?: unknown } | undefined;
+    const sidebar = parsed.sidebar as { collapsed?: unknown } | undefined;
     return {
       settings: {
         ...defaults(), ...parsed,
         appearance: { mode, theme },
         composer: { last_model_id: modelMap(composer?.last_model_id) },
         migration: { hint_dismissed: migration?.hint_dismissed === true },
+        sidebar: { collapsed: sidebar?.collapsed === true },
       } as DeviceSettings,
       recovered: false,
     };
@@ -144,6 +146,12 @@ export function saveDeviceSettings(
     next.migration = {
       hint_dismissed: patch.migration.hint_dismissed,
     };
+  }
+  if (patch.sidebar?.collapsed !== undefined) {
+    if (typeof patch.sidebar.collapsed !== "boolean") {
+      throw new Error("侧栏折叠位须为布尔值");
+    }
+    next.sidebar = { collapsed: patch.sidebar.collapsed };
   }
   mkdirSync(dataRoot, { recursive: true });
   writeFileSync(settingsPath(dataRoot), `${JSON.stringify(next, null, 2)}\n`, "utf8");

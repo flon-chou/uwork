@@ -376,12 +376,12 @@
 **Files**：新建 `src/renderer/src/routes.ts`、`components/AccountMenu.tsx`、`components/__tests__/AccountMenu.test.tsx`；修改 `src/renderer/src/components/AppShell.tsx`（品牌行、区域顺序、从 `routes.ts` 派生导航）、`components/shell.css`、`components/__tests__/AppShell.test.tsx`、`src/main/settings.ts`（`sidebar.collapsed`）、`src/renderer/src/App.tsx`（游客框间隙）；各页页头样式。删除 `NAV_GROUPS/ACCOUNT_ITEMS`、`uw-sidebar-collapsed` 与 64px 规则，折叠只用 `data-collapsed`＋0 宽。
 
 **TDD**：
-- [ ] 区域顺序与导航条目（Q6/Q13）：底部四项无分组平铺、锚定底部；无“工作台／能力／账号”组标题；账户行有用量入口与设置齿轮
-- [ ] 悬停与在位同形、在位字重 500
-- [ ] 折叠到 0 宽；展开钮位置避让红绿灯（全屏与非全屏各一例）；设备级持久化；旧 64px class／规则零引用
-- [ ] 非对话页有可拖拽的页头
-- [ ] ⌘N／Ctrl N 回新会话空态
-- [ ] 账户菜单条目与退出确认；无「概览」项
+- [x] 区域顺序与导航条目（Q6/Q13）：底部四项无分组平铺、锚定底部；无“工作台／能力／账号”组标题；账户行有用量入口与设置齿轮
+- [x] 悬停与在位同形、在位字重 500
+- [x] 折叠到 0 宽；展开钮位置避让红绿灯（全屏与非全屏各一例）；设备级持久化；旧 64px class／规则零引用
+- [x] 非对话页有可拖拽的页头
+- [x] ⌘N／Ctrl N 回新会话空态
+- [x] 账户菜单条目与退出确认；无「概览」项
 
 ### T7 会话列表（回指 US-CLI-16/17）
 

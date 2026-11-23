@@ -101,6 +101,8 @@ const api = {
     models: () => ipcRenderer.invoke("settings:models"),
     getLastModel: () => ipcRenderer.invoke("settings:getLastModel"),
     setLastModel: (modelId: string) => ipcRenderer.invoke("settings:setLastModel", modelId),
+    getSidebarCollapsed: () => ipcRenderer.invoke("settings:getSidebarCollapsed"),
+    setSidebarCollapsed: (collapsed: boolean) => ipcRenderer.invoke("settings:setSidebarCollapsed", collapsed),
     preferences: () => ipcRenderer.invoke("settings:preferences"),
     savePreferences: (payload: {
       defaults: Record<string, unknown>;

@@ -77,6 +77,13 @@ class AdminPermissionIT extends ItBase {
             {"GET", "/api/v1/admin/reconcile/rounds/reply-1"},
             {"POST", "/api/v1/admin/billing/subjects/account/x/reactivate"},
             {"POST", "/api/v1/admin/billing/adjustments"},
+            // 运营账号管理与改密（2026-11-23 运营端双入口计划 T3/T4 落码，纳入全端点采样）
+            {"GET", "/api/v1/admin/accounts"},
+            {"POST", "/api/v1/admin/accounts/x/platform-role"},
+            {"DELETE", "/api/v1/admin/accounts/x/platform-role"},
+            {"POST", "/api/v1/admin/accounts/x/disable"},
+            {"POST", "/api/v1/admin/accounts/x/restore"},
+            {"PUT", "/api/v1/admin/me/password"},
     };
 
     @BeforeEach

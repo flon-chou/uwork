@@ -100,5 +100,10 @@ public final class ApiError {
     public static final String PREFERENCE_INVALID = "PREFERENCE_INVALID"; // §9.10/§3.11.1（偏好 PUT 载荷非法，400；两端点共用）
     public static final String CAPABILITY_POLICY_DENIED = "CAPABILITY_POLICY_DENIED"; // §3.11.1（组织策略外能力启用拒，403；三层拒绝第①层，扩展成员 rejected_capability_ids）
 
+    // 运营账号管理（§7.8/§7.10，2026-11-23 运营端双入口计划 T3/T4 落码；自我保护两码为 2026-11-07 既有登记）
+    public static final String ACCOUNT_NOT_FOUND = "ACCOUNT_NOT_FOUND"; // §7.8（运营账号管理寻址无命中或目标已注销，404）
+    public static final String OPERATOR_SELF_REVOCATION_FORBIDDEN = "OPERATOR_SELF_REVOCATION_FORBIDDEN"; // §7.8（回收自身运营角色，403）
+    public static final String LAST_OPERATOR_PROTECTED = "LAST_OPERATOR_PROTECTED"; // §7.8（停用/回收将致无在任运营账号，403）
+
     private ApiError() {}
 }

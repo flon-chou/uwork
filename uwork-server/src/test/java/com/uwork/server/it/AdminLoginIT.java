@@ -101,7 +101,10 @@ class AdminLoginIT extends ItBase {
                 .andExpect(jsonPath("$.code").value("ADMIN_FORBIDDEN"));
     }
 
-    /** 计划判据：公共端点令牌调管理端 → 401（operator 的公共会话亦然，管理端只认运营入口会话）。 */
+    /**
+     * 计划判据：公共端点令牌调管理端 → 401（operator 的公共会话亦然，管理端只认运营入口会话）。
+     * 采样＝计划原文路径 /api/v1/admin/accounts（T3 实现）＋既有只读端点。
+     */
     @Test
     void operatorPublicTokenIsRejectedByAdminApi() throws Exception {
         ItAccounts.registerOperator(mvc, mailBox, jdbc, "login-op@example.com");
@@ -110,14 +113,19 @@ class AdminLoginIT extends ItBase {
         assertThat(channelsOf(accountIdOf("login-op@example.com")))
                 .containsExactlyInAnyOrder("user", "admin", "user");
         int deniedBefore = adminAccessDeniedCount();
-        mvc.perform(get(ADMIN_PROBE_PATH).header("Authorization", ItAccounts.bearer(operatorPublicToken)))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("AUTH_INVALID_CREDENTIALS"));
-        assertThat(adminAccessDeniedCount()).isEqualTo(deniedBefore + 1);
+        for (String path : List.of("/api/v1/admin/accounts", ADMIN_PROBE_PATH)) {
+            mvc.perform(get(path).header("Authorization", ItAccounts.bearer(operatorPublicToken)))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("AUTH_INVALID_CREDENTIALS"));
+        }
+        assertThat(adminAccessDeniedCount()).isEqualTo(deniedBefore + 2);
         // 同一账号经运营入口的会话照常可用
         String adminToken = ItAccounts.adminLogin(mvc, "login-op@example.com");
         mvc.perform(get(ADMIN_PROBE_PATH).header("Authorization", ItAccounts.bearer(adminToken)))
                 .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/admin/accounts").header("Authorization", ItAccounts.bearer(adminToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isArray());
     }
 
     @Test

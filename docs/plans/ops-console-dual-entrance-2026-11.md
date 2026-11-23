@@ -172,6 +172,9 @@
 | Y-13 | 种子凭证明文落点 | software-design 无独立「部署说明节」：落 §7.10「部署与初始化」 |
 | Y-14 | 运营入口登录方式 | 运营登录端点 body 固定 `{email,password}`：`/ops/login` 仅邮箱密码，不按 auth-config 渲染其他方式 |
 | Y-15 | platform.md §1.2 IA 示意 | 引用 `/overview` 与旧登录口径，为直接受影响的需求侧示意：同步两行（T0 清单外） |
+| Y-16 | 运营账号写操作的并发串行化 | `business_account.platform_role` 无索引（V1 结构不改），operator 行锁读为短事务内的全表行锁（毫秒级）；账号量大时须加索引迁移（演进位，不在本计划） |
+| Y-17 | 运营改密的旧密尝试限流 | 计划 T4 未列（最小闭环）：未加限流，仅 denied 留痕；与公共改密「同量级限流」（§7.5）的对齐登记移交 |
+| Y-18 | 运营账号列表的规模与可见范围 | 计划只定 `{items:[…]}`：已注销不列（与寻址 404 同口径）、创建时间倒序至多 200 行、前缀归一大小写不敏感——已回写 §7.8 |
 
 ### 10.2 批次执行记录
 
@@ -180,4 +183,5 @@
 | 0 | `make guardrails` EXIT=0（06/12/14/16 四项通过） | 计划已入库（X-2），无提交 |
 | 1 | `make guardrails` EXIT=0（含 GUARDRAIL-12 链接检查）；三份设计文档与术语表改动逐 hunk 目检 | 回写 software-design §2.7.1/§2.8/§2.9/§5.3/§7.5/§7.8/§7.10、console-ui §2/§5.1/§5.2/§5.3/§7/§11、platform §1.2；glossary 先登记「运营账号/会话域/首个运营账号/运营入口·企业入口」。提交 `f6e67d4` |
 | 2 | `make cloud-test` EXIT=0（surefire 11 类 51 例，0 失败 0 错误）；全量 IT EXIT=0（surefire 67 类 365 例，0 失败 0 错误 0 跳过）；`CloudSchemaIT` 4 例含服务启动自动迁移直证；`make cloud-migrate`、`make cloud-db-reset` 实测 EXIT=0；白名单红验（`agentcore_prod` 与未确认的 `uwork_cloud` 被拒）；`pytest tests/test_e2e_l1.py` 2 passed（dev 服务启动迁移路径）；`make guardrails`、`make kernel-lint` EXIT=0 | 依赖落法见 X-6/X-7。**批次间中间态**：L1 后半 `test_e2e_l1b.py` 依赖已迁出的 trial 种子与 operator 公共令牌，批次 7 D-3 收口前为红（`make e2e-l1` 该段）。提交 `19d2ffb` |
-| 3 | `make cloud-test` EXIT=0（surefire 11 类 51 例）；全量 IT EXIT=0（surefire 68 类 373 例，0 失败 0 错误 0 跳过）；新增 `AdminLoginIT` 8 例；`make guardrails` EXIT=0 | 既有 35 个经 `ItAccounts.registerOperator` 取令牌的 IT 断言与用例零改动通过（Y-3）；`DualProductLineIT` 端点登记清单补 `POST /api/v1/admin/auth/login`。**判据落点说明**：「公共端点令牌调管理端 → 401」本批以既有端点 `/api/v1/admin/audit-events` 为采样（`/api/v1/admin/accounts` 于批次 4 实现，届时补该路径断言） |
+| 3 | `make cloud-test` EXIT=0（surefire 11 类 51 例）；全量 IT EXIT=0（surefire 68 类 373 例，0 失败 0 错误 0 跳过）；新增 `AdminLoginIT` 8 例；`make guardrails` EXIT=0 | 既有 35 个经 `ItAccounts.registerOperator` 取令牌的 IT 断言与用例零改动通过（Y-3）；`DualProductLineIT` 端点登记清单补 `POST /api/v1/admin/auth/login`。**判据落点说明**：「公共端点令牌调管理端 → 401」本批以既有端点 `/api/v1/admin/audit-events` 为采样（`/api/v1/admin/accounts` 于批次 4 实现，届时补该路径断言）。提交 `2dd9cc1` |
+| 4 | `make cloud-test` EXIT=0（surefire 11 类 51 例）；全量 IT EXIT=0（surefire 70 类 385 例，0 失败 0 错误 0 跳过）；新增 `AdminAccountsIT` 8 例（含并发互回收红验）、`AdminPasswordIT` 4 例；`AdminLoginIT` 补 `/api/v1/admin/accounts` 的 401 断言；`AdminPermissionIT` 全端点采样纳入 6 个新端点；`make guardrails` EXIT=0 | 自我保护两码 `OPERATOR_SELF_REVOCATION_FORBIDDEN`/`LAST_OPERATOR_PROTECTED` 为 §7.8 既有登记，本批落码；`ACCOUNT_NOT_FOUND` 按 T0 登记落码 |

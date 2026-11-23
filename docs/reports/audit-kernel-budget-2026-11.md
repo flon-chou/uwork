@@ -237,3 +237,27 @@ $ wc -l uwork_kernel/*.py | tail -1
 | 不改产品与测试代码 | 零 `.py`/`.java`/`.ts` 改动（`git diff --stat` 核对仅 7 文档文件） |
 | 不勾选复选框 | 计划 §10 T-z 预算行维持 `- [ ]` 未勾（仅勘误数字） |
 | 不改写已有提交／不 push | 本轮仅新增提交两笔，无 rebase/amend/push |
+
+## 8. 实施轮记录（2026-11-23 用户裁定选项 B 后同日落地）
+
+**裁定**：用户采纳选项 B（上调 9,600＋GUARDRAIL-16 脚本化＋轻量瘦身轮）。
+
+**瘦身轮实际落地**（全部低风险项；280/280 pytest＋mypy 零错＋ruff 全绿验证）：
+
+| 项 | 内容 | 实际效果 |
+|---|---|---|
+| a4 | 八域错误类收敛 `CodeMessageError` 基类（errors.py）＋SpaceError 特殊形制 | 9 类去构造型 |
+| a5 | `connect_db`/`tx_db` 连接样板（db.py）替换 29 处双层包裹＋删 4 个 `_connect`；installer_core `db_connect` 直连内联 | 最大单项 |
+| a1/a2 | `error_to_http` 公共映射（errors.py）统一 spaces_crud/spaces_router/spaces_folders 三处两函数＋两内联块；空间域两状态表合一 | 重复映射消除 |
+| c16/c17 | installer_api 两视图字典推导化；spaces_crud `_row_to_space`＋`asdict` 视图 | 视图层收敛 |
+| c18/c19/c22 | model_guard `_requeue`×3；installer_guard `_report`×6；space_policy `_rule`×4 段 | 构造器收敛 |
+| c25/c26 | billing_round DIAG print 残留与 SPACE_SESSION_UNBOUND 双定义去重；interrupt 恒等式 | 残留清除 |
+| §4.1 | capability_assembly `skill_name_of` 换官方 `LocalSkillLoader`（frontmatter 严格解析；协程面适配） | 官方复用 |
+| a10 | installer_links `_plugin_row` 死连接块 | 死代码清除 |
+| c23 | app.py:188/196 `billing_factory` 双注册＝T-d06 合并残留（196 处位置违反「计费中间件最先」顺序语义），归因后删除 | **语义缺陷修复**（轮中间件重复注册/潜在双重封账） |
+
+**数字**：产品层 9,540 → **9,449**（−91）；单文件最大 400（installer_recover）≤400 达标。
+
+**与 §4.4 估算的偏差说明**：估算 −285 未计入公共件新文件成本（errors.py＋31/db.py＋35）与跳过项——a3（dream ×3 结构动）、a6（ids/times 净 −4）、a7（staging 负收益）、a8（云通道净 −5 且 org-fetch 语义敏感）、a9（installer_core 无容量）、a11（ASGI util 净 0）、c20/c21（中风险不入）、c23/c24（c23 已作缺陷修复单独处置、c24 幂等冗余保守保留）、c27（docstring 压缩损判据追溯性）。净 −91 为诚实口径。
+
+**门禁落地**：`scripts/guardrails/kernel_budget.py`（上限 9,600/单文件 400/生成物剔除内置）挂入 `make guardrails` 第四项；架构 §9/A-3/ADR-004/GUARDRAIL-16、总纲 §2 与头部注记、计划 §7/§10、验证报告 §5/§8、AGENTS.md 已同步；TC-1 复选框已勾选收口。

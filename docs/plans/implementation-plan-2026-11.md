@@ -4,7 +4,7 @@
 > 授权沿革：R-Q（2026-11-18）裁定删除旧实施计划后重新编写，本文件即该计划；架构 §13.2「新实施计划须在本基线稳定后另行编写」的前提已满足（设计基线同步至 2026-11-18）。
 > 真源声明：需求范围与验收判据以三端故事 GWT 为准（[client.md](../design/client.md) / [enterprise.md](../design/enterprise.md) / [platform.md](../design/platform.md)，索引见 [design/README.md](../design/README.md) §2）；模块、表、接口、状态机与错误码以 [software-design.md](../design/software-design.md) 为准；术语以 [glossary.md](../design/glossary.md) 为准。本文件只做阶段编排与映射，不复制判据；与真源冲突时以真源为准并回改本文件。
 > 排期纪律：阶段以验收门推进，不设日历排期与工作量承诺（架构 §9）；产品优先级不绑定工程排期（overview §1）。
-> 当前准入（2026-11-22 更新）：阶段 4 已收口（验收门 T14 收口＋整改轮 F-01～F-28 全修复、收官门全绿；验证报告 [verify-phase4-enterprise-2026-11.md](../reports/verify-phase4-enterprise-2026-11.md) 与 [verify-phase4-remediation-2026-11.md](../reports/verify-phase4-remediation-2026-11.md)）；阶段 5 计划已裁定落盘（[phase-5-client-core-2026-11.md](phase-5-client-core-2026-11.md)，Q-1～Q-7 与 P-1～P-10 于 2026-11-22 全裁定）；**阶段 5 已收官（2026-11-23 闲时任务终裁轮：43＋1 条全闭合、BV-1~5 补验收口、e2e-l1/l2/l4/l5/l6/l10 全绿与 `make check` 退出码 0，验证报告 [verify-phase5-client-core-2026-11.md](../reports/verify-phase5-client-core-2026-11.md)；遗留=内核预算 9,540/3,500 超限待裁〔TC-1，勘误 2026-11-23：原 9,003 漏计 billing 530＋db 增量 7，见 audit-kernel-budget-2026-11.md〕与 Q-6 真机类/真实渠道阻断移交阶段 6**。六家供应商功能实测与七天账单核算维持运营按需，不阻断任何阶段。历史阶段通过记录不代替回归验收。
+> 当前准入（2026-11-22 更新）：阶段 4 已收口（验收门 T14 收口＋整改轮 F-01～F-28 全修复、收官门全绿；验证报告 [verify-phase4-enterprise-2026-11.md](../reports/verify-phase4-enterprise-2026-11.md) 与 [verify-phase4-remediation-2026-11.md](../reports/verify-phase4-remediation-2026-11.md)）；阶段 5 计划已裁定落盘（[phase-5-client-core-2026-11.md](phase-5-client-core-2026-11.md)，Q-1～Q-7 与 P-1～P-10 于 2026-11-22 全裁定）；**阶段 5 已收官（2026-11-23 闲时任务终裁轮：43＋1 条全闭合、BV-1~5 补验收口、e2e-l1/l2/l4/l5/l6/l10 全绿与 `make check` 退出码 0，验证报告 [verify-phase5-client-core-2026-11.md](../reports/verify-phase5-client-core-2026-11.md)；遗留=内核预算 TC-1 已裁定收口（2026-11-23 选项 B：上限上调 9,600＋GUARDRAIL-16 脚本化＋瘦身轮 9,540→9,449，见 audit-kernel-budget-2026-11.md）与 Q-6 真机类/真实渠道阻断移交阶段 6**。六家供应商功能实测与七天账单核算维持运营按需，不阻断任何阶段。历史阶段通过记录不代替回归验收。
 
 ## 1. 目标与交付主线
 
@@ -19,7 +19,7 @@
 | 类别 | 约束 | 出处 |
 |---|---|---|
 | 钉版 | `agentscope==2.0.12`；Python 3.12（ruff + mypy strict）；Java 25 / Spring Boot 4.1（api/domain/infra 分层）；MySQL 8.0+；Electron + React 19 + Vite + TanStack Query + antd 6（2026-11-20 Q-4 裁定，与客户端实装 6.7.1 同版本族）+ AntD X；TypeScript strict 禁 any | 架构 §2/§13.3 |
-| 内核预算 | 内核产品层 ≤3,500 行、单文件 ≤400 行；超限先削减重复自研，仍超限另行裁定不上调 | 架构 §9/ADR-004 |
+| 内核预算 | 内核产品层 ≤9,600 行（2026-11-23 TC-1 裁定选项 B 上调，机械门=GUARDRAIL-16 脚本）、单文件 ≤400 行；超限先削减重复自研，仍超限另行裁定不上调 | 架构 §9/ADR-004 |
 | 依赖方向 | uwork-client/frontend/src/renderer → uwork-client/frontend/src/main → uwork-client/backend → agentscope；uwork-client/backend → uwork-server；uwork-console → uwork-server；禁反向与跨向依赖、禁官方私有模块 | 架构 §3/GUARDRAIL-14 |
 | 官方边界 | 不修改、不 monkeypatch 官方源码；37 项哨兵与关键行为验证共同约束升级 | 架构 §8/ADR-002 |
 | 接口对接 | 产品接口以后端实现为真源、消费方直接对接并自持类型，不建 schema 契约管线、不设契约测试类别；接口兼容性由直调真实接口的集成测试暴露；统一错误体 RFC 9457；错误码只在软件设计所属模块登记 | 架构 §4/ADR-022 |

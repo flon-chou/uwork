@@ -19,7 +19,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 
 | 命令 | 作用 |
 |---|---|
-| `make guardrails` | 文档护栏三项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、依赖方向（GUARDRAIL-14） |
+| `make guardrails` | 护栏四项：禁用词（GUARDRAIL-06）、文档链接（GUARDRAIL-12）、依赖方向（GUARDRAIL-14）、内核预算门（GUARDRAIL-16，2026-11-23 TC-1 裁定后脚本化） |
 | `make kernel-test` / `make kernel-lint` | 内核 pytest / ruff + mypy |
 | `make client-check` | 客户端 `tsc --noEmit` |
 | `make console-check` | 控制台类型检查与组件测试 |

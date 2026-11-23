@@ -1,16 +1,15 @@
 package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.uwork.server.admin.AdminAuditWriter;
+import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
 import com.uwork.server.gateway.ChannelKeyCipher;
 import com.uwork.server.mail.DevLogMailSender;
 import com.uwork.server.mail.MailConfigService;
 import com.uwork.server.mail.MailConfigRepository;
 import com.uwork.server.mail.MailMessage;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
@@ -55,15 +54,24 @@ class NonDevConfigurationIT {
                 environment,
                 new ChannelKeyCipher("cEctvwGLXtPnMQ2sJh3Nq1bF0yTaWzDeRkVmQ9HgLmQ="),
                 new AdminAuditWriter(new com.uwork.server.audit.AuditService(new JdbcTemplate(dataSource))),
-                new tools.jackson.databind.ObjectMapper());
+                new tools.jackson.databind.ObjectMapper(),
+                new com.uwork.server.mail.MailConnectionTester());
     }
 
     @Test
     void 非dev未配置发送显式失败不冒充成功() {
         MailConfigService prod = serviceFor("prod");
-        assertThatThrownBy(() -> prod.send(new MailMessage("to@example.com", "s", "b")))
-                .isInstanceOf(ApiException.class)
-                .hasMessageContaining("邮件通道未配置");
+        ApiException failure = org.assertj.core.api.Assertions.catchThrowableOfType(
+                () -> prod.send(new MailMessage("to@example.com", "s", "b")), ApiException.class);
+        assertThat(failure).isNotNull();
+        assertThat(failure.code()).isEqualTo(ApiError.EMAIL_SEND_FAILED);
+        assertThat(failure.status()).isEqualTo(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(failure.getMessage()).contains("邮件通道未配置");
+        assertThat(failure.extraProperties())
+                .containsEntry("stage", "config")
+                .containsEntry("retryable", false)
+                .containsKey("trace_id");
+        assertThat(failure.extraProperties().get("trace_id").toString()).isNotBlank();
     }
 
     @Test

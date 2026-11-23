@@ -73,6 +73,7 @@ class MailConfigIT extends ItBase {
                 .andExpect(jsonPath("$[1].port").value(465))
                 .andExpect(jsonPath("$[1].security_mode").value("ssl"))
                 .andExpect(jsonPath("$[2].provider").value("outlook"))
+                .andExpect(jsonPath("$[2].label").value("Microsoft 365 / Office 365"))
                 .andExpect(jsonPath("$[2].host").value("smtp.office365.com"))
                 .andExpect(jsonPath("$[2].port").value(587))
                 .andExpect(jsonPath("$[2].security_mode").value("starttls"))
@@ -121,6 +122,63 @@ class MailConfigIT extends ItBase {
                     .andExpect(jsonPath("$.detail").value(containsString("不代表收件箱送达")));
             assertThat(smtp.mailCommands()).isZero();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{}",
+        "null",
+        "{\"provider\":\"custom\",\"host\":\"127.0.0.1\",\"port\":25,\"security_mode\":\"none\"}",
+        "{\"provider\":\"custom\",\"host\":\"127.0.0.1\",\"port\":25,\"username\":\"user@example.com\"}",
+        "{\"host\":\"127.0.0.1\",\"port\":25,\"security_mode\":\"none\",\"username\":\"user@example.com\"}"
+    })
+    void missingConnectionFieldsReturnBadRequestInsteadOfServerError(String connectionJson) throws Exception {
+        String body = "{\"provider_type\":\"smtp\",\"connection\":" + connectionJson
+                + ",\"credential\":\"" + SECRET + "\",\"from_email\":\"sender@example.com\"}";
+        mvc.perform(put("/api/v1/admin/email-config")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").isNotEmpty());
+        mvc.perform(post("/api/v1/admin/email-config/connection-test")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"connection\":" + connectionJson + ",\"credential\":\"" + SECRET + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").isNotEmpty());
+        assertThat(configs.loadLatest()).isEmpty();
+    }
+
+    @Test
+    void legacyRowWithoutUsernameIsIncompleteAndDiagnosedBeforeSending() throws Exception {
+        mvc.perform(put("/api/v1/admin/email-config")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(configBody("sender@example.com", "127.0.0.1", 25)))
+                .andExpect(status().isOk());
+        jdbc.update("UPDATE system_email_config SET connection = JSON_REMOVE(connection, '$.username')");
+
+        mvc.perform(get("/api/v1/admin/mail-config/summary")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.configured").value(false))
+                .andExpect(jsonPath("$.missing_fields[0]").value("username"))
+                .andExpect(jsonPath("$.detail").value(containsString("username")));
+        MvcResult result = mvc.perform(post("/api/v1/admin/email-config/test")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"to\":\"ops@example.com\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("EMAIL_SEND_FAILED"))
+                .andExpect(jsonPath("$.stage").value("config"))
+                .andExpect(jsonPath("$.retryable").value(false))
+                .andExpect(jsonPath("$.trace_id").isNotEmpty())
+                .andReturn();
+        assertThat(result.getResponse().getContentAsString())
+                .contains("username")
+                .doesNotContain(SECRET)
+                .doesNotContain("ops@example.com");
     }
 
     @Test

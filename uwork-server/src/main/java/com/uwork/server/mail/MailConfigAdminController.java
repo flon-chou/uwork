@@ -36,6 +36,7 @@ public class MailConfigAdminController {
 
     @PutMapping("/email-config")
     Map<String, Object> save(@RequestBody JsonNode body) {
+        requireBody(body);
         return service.save(
                 body.path("provider_type").asString(null),
                 body.path("connection"),
@@ -55,6 +56,7 @@ public class MailConfigAdminController {
     /** 仅建立 SMTP 认证会话，不发送业务邮件。 */
     @PostMapping("/email-config/connection-test")
     MailTestResult connectionTest(@RequestBody JsonNode body) {
+        requireBody(body);
         JsonNode connection = body.path("connection");
         return connectionTester.testConnection(
                 new EmailConnection(
@@ -68,6 +70,13 @@ public class MailConfigAdminController {
 
     @PostMapping("/email-config/test")
     Map<String, Object> test(@RequestBody JsonNode body) {
+        requireBody(body);
         return service.testSend(body.path("to").asString(null));
+    }
+
+    private static void requireBody(JsonNode body) {
+        if (body == null || body.isNull()) {
+            throw new IllegalArgumentException("请求体必填");
+        }
     }
 }

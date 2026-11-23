@@ -20,8 +20,8 @@ class EmailPresetServiceTest {
                 .extracting(EmailPreset::host, EmailPreset::port, EmailPreset::securityMode)
                 .containsExactly("smtp.163.com", 465, "ssl");
         assertThat(presets.get(2))
-                .extracting(EmailPreset::host, EmailPreset::port, EmailPreset::securityMode)
-                .containsExactly("smtp.office365.com", 587, "starttls");
+                .extracting(EmailPreset::label, EmailPreset::host, EmailPreset::port, EmailPreset::securityMode)
+                .containsExactly("Microsoft 365 / Office 365", "smtp.office365.com", 587, "starttls");
         assertThat(presets.get(3)).extracting(EmailPreset::host, EmailPreset::port, EmailPreset::securityMode)
                 .containsExactly(null, null, null);
     }

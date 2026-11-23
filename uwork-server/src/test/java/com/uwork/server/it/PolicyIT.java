@@ -120,9 +120,11 @@ class PolicyIT extends ItBase {
                         .header("Authorization", "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"allowed_model_ids\":[\"model-a\"],"
+                                + "\"allowed_capability_ids\":[\"cap-a\"],"
                                 + "\"custom_capability_disabled\":true}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.allowed_model_ids[0]").value("model-a"))
+                .andExpect(jsonPath("$.allowed_capability_ids[0]").value("cap-a"))
                 .andExpect(jsonPath("$.custom_capability_disabled").value(true));
         // GET 回读（owner/admin）；member 不可读 policy 端点（Q-1：授权集经 /me/organization 下发）
         mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/policy")
@@ -133,6 +135,15 @@ class PolicyIT extends ItBase {
                         .header("Authorization", "Bearer " + memberToken))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ORG_ACCESS_DENIED"));
+        // 成员可见摘要经 /me/organization 下发（§7.4 登记：allowed_model_ids/
+        // allowed_capability_ids/custom_capability_disabled——2026-11-23 审核轮补断言：
+        // BV-3/4/5 数据源；修复前该三字段缺失）
+        mvc.perform(get("/api/v1/me/organization")
+                        .header("Authorization", "Bearer " + memberToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.allowed_model_ids[0]").value("model-a"))
+                .andExpect(jsonPath("$.allowed_capability_ids[0]").value("cap-a"))
+                .andExpect(jsonPath("$.custom_capability_disabled").value(true));
         mvc.perform(put("/api/v1/organizations/" + ORG_ID + "/policy")
                         .header("Authorization", "Bearer " + memberToken)
                         .contentType(MediaType.APPLICATION_JSON)

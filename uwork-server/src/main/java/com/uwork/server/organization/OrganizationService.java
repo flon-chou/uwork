@@ -59,12 +59,16 @@ public class OrganizationService {
 
     /** GET /api/v1/me/organization：当前会话归属与角色＋成员可见授权模型集摘要（Q-1；无归属空响应）。
      * T13 增：本人当期额度行（period/quota/used/remaining）——客户端组织页「已用/额度」数据源
-     * （member 不可读管理面 quota 端点；返回体向后兼容增量字段）。 */
+     * （member 不可读管理面 quota 端点；返回体向后兼容增量字段）。
+     * 2026-11-23 审核轮补：成员可见授权能力集摘要 allowed_capability_ids 与策略摘要
+     * custom_capability_disabled（§7.4 表登记、阶段 5 Q-1/T-b06——BV-3 内核强制与
+     * BV-4/5 界面置灰的数据源；修复前两字段缺失致三层拦截在真实后端下不生效）。 */
     public Map<String, Object> overview(SessionPrincipal me) {
         List<Map<String, Object>> rows =
                 jdbc.queryForList(
                         "SELECT m.role, o.id AS org_id, o.name, o.status, o.credit_code,"
-                                + " p.allowed_model_ids FROM business_membership m"
+                                + " p.allowed_model_ids, p.allowed_capability_ids,"
+                                + " p.custom_capability_disabled FROM business_membership m"
                                 + " JOIN business_organization o ON o.id = m.organization_id"
                                 + " LEFT JOIN business_organization_policy p ON p.organization_id = o.id"
                                 + " WHERE m.account_id = ? AND m.status = 'active'"
@@ -86,6 +90,15 @@ public class OrganizationService {
         if (allowed != null) {
             result.put("allowed_model_ids", parseModelIds(String.valueOf(allowed)));
         }
+        Object allowedCapabilities = row.get("allowed_capability_ids");
+        if (allowedCapabilities != null) {
+            result.put("allowed_capability_ids",
+                    parseModelIds(String.valueOf(allowedCapabilities)));
+        }
+        Object customDisabled = row.get("custom_capability_disabled");
+        result.put("custom_capability_disabled",
+                Boolean.TRUE.equals(customDisabled)
+                        || (customDisabled instanceof Number n && n.intValue() != 0));
         String orgId = String.valueOf(row.get("org_id"));
         String period = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM")
                 .format(clock.now().atZone(java.time.ZoneOffset.UTC));

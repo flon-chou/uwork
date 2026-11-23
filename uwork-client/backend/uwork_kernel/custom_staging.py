@@ -19,6 +19,7 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
+from uwork_kernel.errors import CodeMessageError
 from uwork_kernel.installer_guard import (
     CAPABILITY_MANIFEST_INVALID,
     GuardViolation,
@@ -31,13 +32,8 @@ CAPABILITY_CUSTOM_INVALID = "CAPABILITY_CUSTOM_INVALID"
 CAPABILITY_CUSTOM_SCAN_REJECTED = "CAPABILITY_CUSTOM_SCAN_REJECTED"
 
 
-class CustomCapabilityError(Exception):
+class CustomCapabilityError(CodeMessageError):
     """自定义能力域产品错误（code 为登记错误码）。"""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
 
 
 _SECRET_PATTERNS = (

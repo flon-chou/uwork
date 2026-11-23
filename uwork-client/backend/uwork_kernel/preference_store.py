@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 import json
 import secrets
@@ -23,6 +22,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from uwork_kernel.db import connect_db, tx_db
 
 # 偏好内存缓存时长（§9.3：中间件工厂按账号取偏好，60s 缓存）
 PREFERENCE_TTL_SECONDS = 60.0
@@ -210,13 +211,8 @@ class PreferenceStore:
 
     # —— SQLite 基础 ——
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path)
-        conn.execute("PRAGMA foreign_keys=ON")
-        return conn
-
     def _row(self) -> sqlite3.Row | None:
-        with contextlib.closing(self._connect()) as conn:
+        with connect_db(self._db_path) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 "SELECT * FROM system_preference_cache WHERE account_id=?",
@@ -246,32 +242,30 @@ class PreferenceStore:
         )
 
     def _mutate(self, fn: Callable[[dict[str, Any]], None]) -> None:
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                self._ensure_row(conn)
-                payload = json.loads(
-                    conn.execute(
-                        "SELECT payload_json FROM system_preference_cache"
-                        " WHERE account_id=?",
-                        (self._account_id,),
-                    ).fetchone()[0]
-                )
-                fn(payload)
+        with tx_db(self._db_path) as conn:
+            self._ensure_row(conn)
+            payload = json.loads(
                 conn.execute(
-                    "UPDATE system_preference_cache SET payload_json=?"
+                    "SELECT payload_json FROM system_preference_cache"
                     " WHERE account_id=?",
-                    (json.dumps(payload, ensure_ascii=False), self._account_id),
-                )
+                    (self._account_id,),
+                ).fetchone()[0]
+            )
+            fn(payload)
+            conn.execute(
+                "UPDATE system_preference_cache SET payload_json=?"
+                " WHERE account_id=?",
+                (json.dumps(payload, ensure_ascii=False), self._account_id),
+            )
 
     def _mutate_columns(self, **columns: Any) -> None:
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                self._ensure_row(conn)
-                sets = ", ".join(f"{k}=?" for k in columns)
-                conn.execute(
-                    f"UPDATE system_preference_cache SET {sets} WHERE account_id=?",
-                    (*columns.values(), self._account_id),
-                )
+        with tx_db(self._db_path) as conn:
+            self._ensure_row(conn)
+            sets = ", ".join(f"{k}=?" for k in columns)
+            conn.execute(
+                f"UPDATE system_preference_cache SET {sets} WHERE account_id=?",
+                (*columns.values(), self._account_id),
+            )
 
 
 # ---------------------------------------------------------------------------

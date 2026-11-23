@@ -19,7 +19,6 @@ SpaceWorkspaceManager 主体：向官方 ``workspace.workdir`` 提供会话执�
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import secrets
@@ -28,6 +27,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from uwork_kernel.db import connect_db, tx_db
 from uwork_kernel.spaces_crud import (
     SPACE_DELETE_FORBIDDEN,
     SPACE_EXECUTION_ROOT_UNAVAILABLE,
@@ -74,42 +74,41 @@ class SpaceWorkspaceManager(SpaceFolderManager):
         - 空间与关联同一事务：写入失败零残留、可幂等补齐（a01-2 判据）。
         """
         device_id = self._require_device_id()
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                existing = self._load_binding(conn, session_id)
-                if space_id is None:
-                    if existing is not None and self._is_own_default(
-                        conn, existing.space_id, session_id
-                    ):
-                        return existing  # 本会话默认空间幂等补齐
-                    space = self._insert_space(
-                        conn, self._next_default_name(conn), "default", session_id
-                    )
-                    target = space.id
-                else:
-                    self._load_space(conn, space_id)  # 校验空间存在且未删除
-                    if existing is not None and existing.space_id == space_id:
-                        return existing  # 同空间幂等：不动旧快照
-                    target = space_id
-                root = self._resolve_root_for_bind(conn, target, device_id)
-                now = datetime.now(UTC).isoformat()
-                conn.execute(
-                    "INSERT INTO business_space_session"
-                    " (session_id, space_id, execution_root, device_id, created_at)"
-                    " VALUES (?, ?, ?, ?, ?)"
-                    " ON CONFLICT(session_id) DO UPDATE SET"
-                    "  space_id=excluded.space_id,"
-                    "  execution_root=excluded.execution_root,"
-                    "  device_id=excluded.device_id",
-                    (session_id, target, str(root), device_id, now),
+        with tx_db(self._db_path) as conn:
+            existing = self._load_binding(conn, session_id)
+            if space_id is None:
+                if existing is not None and self._is_own_default(
+                    conn, existing.space_id, session_id
+                ):
+                    return existing  # 本会话默认空间幂等补齐
+                space = self._insert_space(
+                    conn, self._next_default_name(conn), "default", session_id
                 )
-                return SessionBinding(
-                    session_id=session_id,
-                    space_id=target,
-                    execution_root=str(root),
-                    device_id=device_id,
-                    created_at=now,
-                )
+                target = space.id
+            else:
+                self._load_space(conn, space_id)  # 校验空间存在且未删除
+                if existing is not None and existing.space_id == space_id:
+                    return existing  # 同空间幂等：不动旧快照
+                target = space_id
+            root = self._resolve_root_for_bind(conn, target, device_id)
+            now = datetime.now(UTC).isoformat()
+            conn.execute(
+                "INSERT INTO business_space_session"
+                " (session_id, space_id, execution_root, device_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(session_id) DO UPDATE SET"
+                "  space_id=excluded.space_id,"
+                "  execution_root=excluded.execution_root,"
+                "  device_id=excluded.device_id",
+                (session_id, target, str(root), device_id, now),
+            )
+            return SessionBinding(
+                session_id=session_id,
+                space_id=target,
+                execution_root=str(root),
+                device_id=device_id,
+                created_at=now,
+            )
 
     def resolve_execution_root(self, session_id: str) -> Path:
         """按已验证账号和 session_id 读取执行根快照（§8.3 恢复或执行会话）。
@@ -117,7 +116,7 @@ class SpaceWorkspaceManager(SpaceFolderManager):
         不重新读取当前主文件夹；设备或根未就绪显式报错提示重新绑定。
         """
         device_id = self._require_device_id()
-        with contextlib.closing(self._connect()) as conn:
+        with connect_db(self._db_path) as conn:
             row = conn.execute(
                 "SELECT execution_root, device_id FROM business_space_session"
                 " WHERE session_id=?",
@@ -150,7 +149,7 @@ class SpaceWorkspaceManager(SpaceFolderManager):
         """
         try:
             device_id = self._require_device_id()
-            with contextlib.closing(self._connect()) as conn:
+            with connect_db(self._db_path) as conn:
                 row = conn.execute(
                     "SELECT space_id, execution_root FROM business_space_session"
                     " WHERE session_id=?",
@@ -177,7 +176,7 @@ class SpaceWorkspaceManager(SpaceFolderManager):
         供记忆注册表装配门禁（§8.7 写入门禁按空间状态判定）。
         """
         try:
-            with contextlib.closing(self._connect()) as conn:
+            with connect_db(self._db_path) as conn:
                 row = conn.execute(
                     "SELECT space_id FROM business_space_session WHERE session_id=?",
                     (session_id,),
@@ -205,57 +204,56 @@ class SpaceWorkspaceManager(SpaceFolderManager):
         迁移动作修改（本方法只写 business_space_session 与审计表）。
         """
         device_id = self._require_device_id()
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                binding = self._load_binding(conn, session_id)
-                if binding is None:
+        with tx_db(self._db_path) as conn:
+            binding = self._load_binding(conn, session_id)
+            if binding is None:
+                raise SpaceError(
+                    SPACE_SESSION_UNBOUND,
+                    f"会话未建立空间关联：{session_id}（请先绑定空间，§8.3）",
+                )
+            target = self._load_space(conn, target_space_id)
+            if target.status != "active":
+                raise ValueError("目标空间已归档，不可迁入（§8.6）")
+            source = self._load_space(conn, binding.space_id)
+            for space in (source, target):
+                if space.owner_type == "account" and space.owner_id != self.account_id:
                     raise SpaceError(
-                        SPACE_SESSION_UNBOUND,
-                        f"会话未建立空间关联：{session_id}（请先绑定空间，§8.3）",
+                        SPACE_MIGRATE_FORBIDDEN, "跨账号空间迁移拒绝（§8.6）"
                     )
-                target = self._load_space(conn, target_space_id)
-                if target.status != "active":
-                    raise ValueError("目标空间已归档，不可迁入（§8.6）")
-                source = self._load_space(conn, binding.space_id)
-                for space in (source, target):
-                    if space.owner_type == "account" and space.owner_id != self.account_id:
-                        raise SpaceError(
-                            SPACE_MIGRATE_FORBIDDEN, "跨账号空间迁移拒绝（§8.6）"
-                        )
-                if (
-                    source.owner_type == "organization"
-                    or target.owner_type == "organization"
-                ) and not org_admin:
-                    raise SpaceError(
-                        SPACE_MIGRATE_FORBIDDEN,
-                        "涉及组织空间的迁移须管理员权限（§8.6；member 入口隐藏）",
-                    )
-                new_root = self._resolve_root_for_bind(conn, target_space_id, device_id)
-                now = datetime.now(UTC).isoformat()
-                conn.execute(
-                    "UPDATE business_space_session"
-                    " SET space_id=?, execution_root=?, device_id=? WHERE session_id=?",
-                    (target_space_id, str(new_root), device_id, session_id),
+            if (
+                source.owner_type == "organization"
+                or target.owner_type == "organization"
+            ) and not org_admin:
+                raise SpaceError(
+                    SPACE_MIGRATE_FORBIDDEN,
+                    "涉及组织空间的迁移须管理员权限（§8.6；member 入口隐藏）",
                 )
-                self._append_audit(
-                    conn,
-                    "space.session.migrated",
-                    {
-                        "session_id": session_id,
-                        "from_space_id": source.id,
-                        "to_space_id": target.id,
-                        "execution_root": str(new_root),
-                        "device_id": device_id,
-                        "occurred_at": now,
-                    },
-                )
-                return SessionBinding(
-                    session_id=session_id,
-                    space_id=target_space_id,
-                    execution_root=str(new_root),
-                    device_id=device_id,
-                    created_at=binding.created_at,
-                )
+            new_root = self._resolve_root_for_bind(conn, target_space_id, device_id)
+            now = datetime.now(UTC).isoformat()
+            conn.execute(
+                "UPDATE business_space_session"
+                " SET space_id=?, execution_root=?, device_id=? WHERE session_id=?",
+                (target_space_id, str(new_root), device_id, session_id),
+            )
+            self._append_audit(
+                conn,
+                "space.session.migrated",
+                {
+                    "session_id": session_id,
+                    "from_space_id": source.id,
+                    "to_space_id": target.id,
+                    "execution_root": str(new_root),
+                    "device_id": device_id,
+                    "occurred_at": now,
+                },
+            )
+            return SessionBinding(
+                session_id=session_id,
+                space_id=target_space_id,
+                execution_root=str(new_root),
+                device_id=device_id,
+                created_at=binding.created_at,
+            )
 
     def _append_audit(
         self, conn: sqlite3.Connection, event_type: str, payload: dict[str, object]

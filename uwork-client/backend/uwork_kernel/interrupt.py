@@ -131,7 +131,7 @@ def build_interrupt_router(account_dir_of: Any) -> APIRouter:
         result = InterruptResult(
             session_id=session_id,
             accepted=True,
-            reply_id=reply_id if settled else (reply_id if reply_id is not None else None),
+            reply_id=reply_id,  # 两分支展开同为 reply_id（settled 或竞态幂等均原样回传）
             settled=settled,
             reason=reason,
         )

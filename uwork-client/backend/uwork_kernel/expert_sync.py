@@ -13,7 +13,6 @@ CONNECTOR_AUTHORIZATION_MISSING）；uninstall disabled 留 schema/绑定；purg
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import secrets
@@ -23,6 +22,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from uwork_kernel.db import connect_db, tx_db
+from uwork_kernel.errors import CodeMessageError
 from uwork_kernel.installer_core import (
     CAPABILITY_NOT_INSTALLED,
     CapabilityInstaller,
@@ -51,13 +52,8 @@ CredentialCheck = Callable[[str], bool]
 _AUDIT = logging.getLogger("uwork_kernel.expert_audit")
 
 
-class ExpertSyncError(Exception):
+class ExpertSyncError(CodeMessageError):
     """专家域产品错误（code 为登记错误码）。"""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
 
 
 @dataclass
@@ -192,40 +188,39 @@ class ExpertSync:
                   if any(item["state"] != "authorized" for item in statuses)
                   else "installed")
         now = _utc_now()
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                existing = conn.execute(
-                    "SELECT id FROM business_expert_install WHERE expert_id=?"
-                    " AND deleted_at IS NULL", (expert_id,)).fetchone()
-                values = (str(body.get("name", expert_id)),
-                          body.get("icon_url"), str(body.get("summary", "")),
-                          _as_int(body.get("definition_version")),
-                          str(body.get("definition_hash", "")),
-                          json.dumps(bindings, ensure_ascii=False),
-                          json.dumps(body.get("permissions", {}),
-                                     ensure_ascii=False),
-                          json.dumps(body.get("authorization_requirements", []),
-                                     ensure_ascii=False),
-                          json.dumps(body.get("team_summary"), ensure_ascii=False)
-                          if body.get("team_summary") else None,
-                          status)
-                if existing is None:
-                    conn.execute(
-                        "INSERT INTO business_expert_install"
-                        " (id, expert_id, name, icon_url, summary,"
-                        "  definition_version, definition_hash, bindings_json,"
-                        "  permissions_json, authorization_requirements_json,"
-                        "  team_summary_json, status, installed_at, updated_at)"
-                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (_new_id(), expert_id, *values, now, now))
-                else:
-                    conn.execute(
-                        "UPDATE business_expert_install SET name=?, icon_url=?,"
-                        " summary=?, definition_version=?, definition_hash=?,"
-                        " bindings_json=?, permissions_json=?,"
-                        " authorization_requirements_json=?, team_summary_json=?,"
-                        " status=?, updated_at=? WHERE expert_id=? AND deleted_at"
-                        " IS NULL", (*values, now, expert_id))
+        with tx_db(self.account_dir / "platform.db") as conn:
+            existing = conn.execute(
+                "SELECT id FROM business_expert_install WHERE expert_id=?"
+                " AND deleted_at IS NULL", (expert_id,)).fetchone()
+            values = (str(body.get("name", expert_id)),
+                      body.get("icon_url"), str(body.get("summary", "")),
+                      _as_int(body.get("definition_version")),
+                      str(body.get("definition_hash", "")),
+                      json.dumps(bindings, ensure_ascii=False),
+                      json.dumps(body.get("permissions", {}),
+                                 ensure_ascii=False),
+                      json.dumps(body.get("authorization_requirements", []),
+                                 ensure_ascii=False),
+                      json.dumps(body.get("team_summary"), ensure_ascii=False)
+                      if body.get("team_summary") else None,
+                      status)
+            if existing is None:
+                conn.execute(
+                    "INSERT INTO business_expert_install"
+                    " (id, expert_id, name, icon_url, summary,"
+                    "  definition_version, definition_hash, bindings_json,"
+                    "  permissions_json, authorization_requirements_json,"
+                    "  team_summary_json, status, installed_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (_new_id(), expert_id, *values, now, now))
+            else:
+                conn.execute(
+                    "UPDATE business_expert_install SET name=?, icon_url=?,"
+                    " summary=?, definition_version=?, definition_hash=?,"
+                    " bindings_json=?, permissions_json=?,"
+                    " authorization_requirements_json=?, team_summary_json=?,"
+                    " status=?, updated_at=? WHERE expert_id=? AND deleted_at"
+                    " IS NULL", (*values, now, expert_id))
         return InstallReport(expert_id, _as_int(body.get("definition_version")),
                              status, backfilled, statuses)
 
@@ -256,28 +251,26 @@ class ExpertSync:
 
     def uninstall(self, expert_id: str) -> None:
         """卸载＝disabled 留 schema/绑定（§4.7）；绑定能力一律保留。"""
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                updated = conn.execute(
-                    "UPDATE business_expert_install SET status='disabled',"
-                    " updated_at=? WHERE expert_id=? AND deleted_at IS NULL",
-                    (_utc_now(), expert_id)).rowcount
+        with tx_db(self.account_dir / "platform.db") as conn:
+            updated = conn.execute(
+                "UPDATE business_expert_install SET status='disabled',"
+                " updated_at=? WHERE expert_id=? AND deleted_at IS NULL",
+                (_utc_now(), expert_id)).rowcount
         if updated == 0:
             raise ExpertSyncError(EXPERT_NOT_FOUND, f"专家未安装：{expert_id}")
         self._entries.pop(expert_id, None)  # 释放内存正文
 
     def purge(self, expert_id: str) -> None:
         """purge（界面二次确认后）：删记录并释放引用。"""
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                conn.execute(
-                    "UPDATE business_expert_install SET deleted_at=?, status="
-                    "'disabled' WHERE expert_id=? AND deleted_at IS NULL",
-                    (_utc_now(), expert_id))
+        with tx_db(self.account_dir / "platform.db") as conn:
+            conn.execute(
+                "UPDATE business_expert_install SET deleted_at=?, status="
+                "'disabled' WHERE expert_id=? AND deleted_at IS NULL",
+                (_utc_now(), expert_id))
         self._entries.pop(expert_id, None)
 
     def list_installed(self) -> list[dict[str, object]]:
-        with contextlib.closing(self._connect()) as conn:
+        with connect_db(self.account_dir / "platform.db") as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 "SELECT expert_id, name, summary, definition_version, status,"
@@ -301,13 +294,8 @@ class ExpertSync:
 
     # —— 内部设施 ——
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.account_dir / "platform.db")
-        conn.execute("PRAGMA foreign_keys=ON")
-        return conn
-
     def _row(self, expert_id: str) -> sqlite3.Row | None:
-        with contextlib.closing(self._connect()) as conn:
+        with connect_db(self.account_dir / "platform.db") as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 "SELECT * FROM business_expert_install WHERE expert_id=?"

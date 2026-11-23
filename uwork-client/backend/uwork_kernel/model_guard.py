@@ -120,6 +120,16 @@ class DiagnosticsUploader:
         self._device_id = device_id
         self._authorization = authorization
 
+    def _requeue(self, events: list[dict[str, Any]]) -> None:
+        """事件按原字段回灌队列（无登录态/发送失败/非 2xx 均保留，不静默丢）。"""
+        for event in events:
+            self._queue.append(
+                event["event_type"],
+                event["model"],
+                event["channel"],
+                event["finished_reason_class"],
+            )
+
     async def flush(self) -> dict[str, int]:
         events = self._queue.drain()
         if not events:
@@ -128,13 +138,7 @@ class DiagnosticsUploader:
         token = self._authorization()
         if device_id is None or token is None:
             # 无登录态/设备身份：保留待下次（不静默丢）
-            for event in events:
-                self._queue.append(
-                    event["event_type"],
-                    event["model"],
-                    event["channel"],
-                    event["finished_reason_class"],
-                )
+            self._requeue(events)
             return {"sent": 0, "kept": len(events)}
         headers = {"Authorization": token if " " in token else f"Bearer {token}"}
         try:
@@ -144,23 +148,11 @@ class DiagnosticsUploader:
                 headers=headers,
             )
         except httpx.HTTPError:
-            for event in events:
-                self._queue.append(
-                    event["event_type"],
-                    event["model"],
-                    event["channel"],
-                    event["finished_reason_class"],
-                )
+            self._requeue(events)
             return {"sent": 0, "kept": len(events)}
         if response.status_code // 100 == 2:
             return {"sent": len(events), "kept": 0}
-        for event in events:
-            self._queue.append(
-                event["event_type"],
-                event["model"],
-                event["channel"],
-                event["finished_reason_class"],
-            )
+        self._requeue(events)
         return {"sent": 0, "kept": len(events)}
 
 

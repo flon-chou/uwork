@@ -16,7 +16,6 @@ spaces.py 续扩触 400 行的第二个拆分产物（计划 §7 预算台账口
 
 from __future__ import annotations
 
-import contextlib
 import os
 import secrets
 import sqlite3
@@ -28,6 +27,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from uwork_kernel import runtime_paths
+from uwork_kernel.db import connect_db, tx_db
+from uwork_kernel.errors import error_to_http
 from uwork_kernel.spaces_crud import (
     _SPACE_ID_ALPHABET,
     SPACE_FOLDER_OUT_OF_SCOPE,
@@ -140,44 +141,43 @@ class SpaceFolderManager(SpaceCrudManager):
             raise ValueError(
                 "网络盘/可移动盘绑定后路径可能失效，请确认后携带 confirmed 重试"
             )
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                space = self._load_space(conn, space_id)  # 组织缓存行同样可绑（§8.8）
-                dup = conn.execute(
+        with tx_db(self._db_path) as conn:
+            space = self._load_space(conn, space_id)  # 组织缓存行同样可绑（§8.8）
+            dup = conn.execute(
+                "SELECT 1 FROM business_space_folder"
+                " WHERE space_id=? AND device_id=? AND real_path=?",
+                (space_id, device_id, str(resolved)),
+            ).fetchone()
+            if dup is not None:
+                raise SpaceError(
+                    SPACE_FOLDER_DUPLICATE,
+                    f"同真实路径已绑定本空间：{resolved}（§8.2 判重）",
+                )
+            (count,) = conn.execute(
+                "SELECT COUNT(*) FROM business_space_folder WHERE space_id=?",
+                (space_id,),
+            ).fetchone() or (0,)
+            if int(count) >= space.folder_limit:
+                raise SpaceError(
+                    SPACE_LIMIT_REACHED,
+                    f"空间文件夹已达上限 {space.folder_limit} 个（§8.2）",
+                )
+            has_primary = (
+                conn.execute(
                     "SELECT 1 FROM business_space_folder"
-                    " WHERE space_id=? AND device_id=? AND real_path=?",
-                    (space_id, device_id, str(resolved)),
+                    " WHERE space_id=? AND device_id=? AND is_primary=1",
+                    (space_id, device_id),
                 ).fetchone()
-                if dup is not None:
-                    raise SpaceError(
-                        SPACE_FOLDER_DUPLICATE,
-                        f"同真实路径已绑定本空间：{resolved}（§8.2 判重）",
-                    )
-                (count,) = conn.execute(
-                    "SELECT COUNT(*) FROM business_space_folder WHERE space_id=?",
-                    (space_id,),
-                ).fetchone() or (0,)
-                if int(count) >= space.folder_limit:
-                    raise SpaceError(
-                        SPACE_LIMIT_REACHED,
-                        f"空间文件夹已达上限 {space.folder_limit} 个（§8.2）",
-                    )
-                has_primary = (
-                    conn.execute(
-                        "SELECT 1 FROM business_space_folder"
-                        " WHERE space_id=? AND device_id=? AND is_primary=1",
-                        (space_id, device_id),
-                    ).fetchone()
-                    is not None
-                )
-                return self._insert_folder(
-                    conn, space_id, str(raw), str(resolved), device_id,
-                    is_primary=not has_primary,
-                )
+                is not None
+            )
+            return self._insert_folder(
+                conn, space_id, str(raw), str(resolved), device_id,
+                is_primary=not has_primary,
+            )
 
     def list_folders(self, space_id: str) -> list[FolderRow]:
         """绑定清单（含本机可用性派生：换机/失效即 available=False）。"""
-        with contextlib.closing(self._connect()) as conn:
+        with connect_db(self._db_path) as conn:
             self._load_space(conn, space_id)
             rows = conn.execute(
                 "SELECT id, space_id, path, real_path, alias, mode, is_primary,"
@@ -189,18 +189,17 @@ class SpaceFolderManager(SpaceCrudManager):
 
     def set_primary(self, space_id: str, folder_id: str) -> FolderRow:
         """设主（每设备一主）：同事务清位＋置位；并发兜底=部分索引。"""
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                folder = self._load_folder(conn, space_id, folder_id)
-                conn.execute(
-                    "UPDATE business_space_folder SET is_primary=0"
-                    " WHERE space_id=? AND device_id=? AND is_primary=1",
-                    (space_id, folder.device_id),
-                )
-                conn.execute(
-                    "UPDATE business_space_folder SET is_primary=1 WHERE id=?",
-                    (folder_id,),
-                )
+        with tx_db(self._db_path) as conn:
+            folder = self._load_folder(conn, space_id, folder_id)
+            conn.execute(
+                "UPDATE business_space_folder SET is_primary=0"
+                " WHERE space_id=? AND device_id=? AND is_primary=1",
+                (space_id, folder.device_id),
+            )
+            conn.execute(
+                "UPDATE business_space_folder SET is_primary=1 WHERE id=?",
+                (folder_id,),
+            )
             return self._folder_row(
                 conn.execute(
                     "SELECT id, space_id, path, real_path, alias, mode, is_primary,"
@@ -211,35 +210,34 @@ class SpaceFolderManager(SpaceCrudManager):
 
     def unbind(self, space_id: str, folder_id: str) -> None:
         """解绑（磁盘文件保留）：主文件夹先指定新主；执行根占用列会话拒绝。"""
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                folder = self._load_folder(conn, space_id, folder_id)
-                if folder.is_primary:
-                    raise SpaceError(
-                        SPACE_PRIMARY_REQUIRED,
-                        "解绑主文件夹前须先指定新主文件夹（§8.2）",
-                    )
-                sessions = conn.execute(
-                    "SELECT session_id, execution_root FROM business_space_session"
-                    " WHERE space_id=?",
-                    (space_id,),
-                ).fetchall()
-                normalized = Path(folder.real_path)
-                occupied = [
-                    str(row[0])
-                    for row in sessions
-                    if Path(str(row[1])).resolve() == normalized
-                ]
-                if occupied:
-                    raise SpaceError(
-                        SPACE_FOLDER_IN_USE,
-                        f"文件夹被执行根占用（{len(occupied)} 个会话）："
-                        "请先迁移会话再解绑（§8.3）",
-                        extra={"occupied_by": occupied},
-                    )
-                conn.execute(
-                    "DELETE FROM business_space_folder WHERE id=?", (folder_id,)
+        with tx_db(self._db_path) as conn:
+            folder = self._load_folder(conn, space_id, folder_id)
+            if folder.is_primary:
+                raise SpaceError(
+                    SPACE_PRIMARY_REQUIRED,
+                    "解绑主文件夹前须先指定新主文件夹（§8.2）",
                 )
+            sessions = conn.execute(
+                "SELECT session_id, execution_root FROM business_space_session"
+                " WHERE space_id=?",
+                (space_id,),
+            ).fetchall()
+            normalized = Path(folder.real_path)
+            occupied = [
+                str(row[0])
+                for row in sessions
+                if Path(str(row[1])).resolve() == normalized
+            ]
+            if occupied:
+                raise SpaceError(
+                    SPACE_FOLDER_IN_USE,
+                    f"文件夹被执行根占用（{len(occupied)} 个会话）："
+                    "请先迁移会话再解绑（§8.3）",
+                    extra={"occupied_by": occupied},
+                )
+            conn.execute(
+                "DELETE FROM business_space_folder WHERE id=?", (folder_id,)
+            )
 
     # —— 内部设施 ——
 
@@ -360,12 +358,7 @@ def register_space_folder_routes(router: APIRouter, manager: SpaceFolderManager)
                 manager.bind_folder(space_id, payload.real_path, confirmed=payload.confirmed)
             )
         except SpaceError as exc:
-            detail: dict[str, object] = {"code": exc.code, "message": exc.message}
-            if exc.extra:
-                detail.update(exc.extra)
-            raise HTTPException(
-                status_code=FOLDER_STATUS_BY_CODE.get(exc.code, 400), detail=detail
-            ) from exc
+            raise error_to_http(exc, FOLDER_STATUS_BY_CODE) from exc
         except LookupError as exc:
             raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
         except ValueError as exc:
@@ -390,11 +383,6 @@ def register_space_folder_routes(router: APIRouter, manager: SpaceFolderManager)
             manager.unbind(space_id, folder_id)
             return {"deleted": True}
         except SpaceError as exc:
-            detail: dict[str, object] = {"code": exc.code, "message": exc.message}
-            if exc.extra:
-                detail.update(exc.extra)
-            raise HTTPException(
-                status_code=FOLDER_STATUS_BY_CODE.get(exc.code, 400), detail=detail
-            ) from exc
+            raise error_to_http(exc, FOLDER_STATUS_BY_CODE) from exc
         except LookupError as exc:
             raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc

@@ -82,17 +82,13 @@ def list_installed_view(installer: CapabilityInstaller) -> list[dict[str, object
         ).fetchall()
     return [
         {
-            "capability_id": str(r["capability_id"]),
-            "kind": str(r["kind"]),
-            "version": str(r["version"]),
-            "origin": str(r["origin"]),
-            "status": str(r["status"]),
+            **{k: str(r[k]) for k in (
+                "capability_id", "kind", "version", "origin", "status",
+                "archive_sha256", "installed_at")},
             "directory": str(installer.base_dir / str(r["directory"])),
-            "archive_sha256": str(r["archive_sha256"]),
             "conflict": r["conflict"],
             "links": json.loads(str(r["links_json"])),
             "references": json.loads(str(r["references_json"])),
-            "installed_at": str(r["installed_at"]),
         }
         for r in rows
     ]
@@ -112,18 +108,12 @@ def list_operations_view(installer: CapabilityInstaller) -> list[dict[str, objec
         ).fetchall()
     return [
         {
-            "id": str(r["id"]),
-            "capability_id": str(r["capability_id"]),
-            "operation_type": str(r["operation_type"]),
-            "stage": str(r["stage"]),
-            "target_version": str(r["target_version"]),
+            **{k: str(r[k]) for k in (
+                "id", "capability_id", "operation_type", "stage", "target_version",
+                "target_path", "staging_path", "created_at", "updated_at")},
             "previous_version": r["previous_version"],
-            "target_path": str(r["target_path"]),
-            "staging_path": str(r["staging_path"]),
             "backup_path": r["backup_path"],
             "error": r["error"],
-            "created_at": str(r["created_at"]),
-            "updated_at": str(r["updated_at"]),
             "finished_at": r["finished_at"],
         }
         for r in rows

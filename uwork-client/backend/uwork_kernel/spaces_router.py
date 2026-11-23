@@ -20,11 +20,10 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from uwork_kernel.errors import error_to_http
 from uwork_kernel.spaces_crud import (
-    SPACE_EXECUTION_ROOT_UNAVAILABLE,
-    SPACE_MIGRATE_FORBIDDEN,
     SPACE_SESSION_BUSY,
-    SPACE_SESSION_UNBOUND,
+    STATUS_BY_CODE,
     SpaceError,
     register_space_crud_routes,
 )
@@ -50,22 +49,6 @@ class MigrateSessionPayload(BaseModel):
     org_admin: bool = False
 
 
-# 错误码→HTTP 状态映射（内核本地端点沿 §8.13 登记语义；409=状态冲突）
-_STATUS_BY_CODE: dict[str, int] = {
-    SPACE_SESSION_UNBOUND: 409,
-    SPACE_EXECUTION_ROOT_UNAVAILABLE: 409,
-    SPACE_SESSION_BUSY: 409,
-    SPACE_MIGRATE_FORBIDDEN: 409,
-}
-
-
-def _space_http(exc: SpaceError) -> HTTPException:
-    detail: dict[str, object] = {"code": exc.code, "message": exc.message}
-    if exc.extra:
-        detail.update(exc.extra)
-    return HTTPException(status_code=_STATUS_BY_CODE.get(exc.code, 400), detail=detail)
-
-
 def build_spaces_router(
     manager: SpaceWorkspaceManager,
     *,
@@ -88,7 +71,7 @@ def build_spaces_router(
             )
             space = manager.get_space(binding.space_id)
         except SpaceError as exc:
-            raise _space_http(exc) from exc
+            raise error_to_http(exc, STATUS_BY_CODE) from exc
         except LookupError as exc:
             raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
         except ValueError as exc:
@@ -128,7 +111,7 @@ def build_spaces_router(
             if evict_session_workspace is not None:
                 await evict_session_workspace(session_id)  # 事务提交后驱逐（§8.3）
         except SpaceError as exc:
-            raise _space_http(exc) from exc
+            raise error_to_http(exc, STATUS_BY_CODE) from exc
         except LookupError as exc:
             raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
         except ValueError as exc:

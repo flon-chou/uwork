@@ -13,17 +13,18 @@ spaces.py 续扩触 400 行的拆分产物（计划 §7 预算台账口径）：
 
 from __future__ import annotations
 
-import contextlib
 import secrets
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from uwork_kernel.db import connect_db, tx_db
 from uwork_kernel.device import read_device_record
+from uwork_kernel.errors import CodeMessageError, error_to_http
 
 # 错误码登记（软件设计 §8.2；提示语中文）
 SPACE_NAME_TAKEN = "SPACE_NAME_TAKEN"
@@ -45,20 +46,12 @@ _DEFAULT_SPACE_NAME = "默认空间"
 SPACE_ACTIVE_LIMIT = 20  # US-CLI-11：同账号活跃自定义空间上限（默认 20）
 _SPACE_PURGE_DAYS = 30  # §8.6：普通空间删除进 30 天回收站
 
-class SpaceError(Exception):
+class SpaceError(CodeMessageError):
     """空间域产品错误（code 为 §8.2 登记错误码，message 中文提示）。
 
     extra 携带结构化附注（如解绑占用会话清单 occupied_by），供端点层并入
     detail；无附注时为 None。
     """
-
-    def __init__(
-        self, code: str, message: str, extra: dict[str, object] | None = None
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.extra = extra
 
 @dataclass(frozen=True)
 class SpaceRow:
@@ -81,6 +74,20 @@ def _utc_now() -> str:
 def _new_space_id() -> str:
     return "".join(secrets.choice(_SPACE_ID_ALPHABET) for _ in range(_SPACE_ID_LENGTH))
 
+def _row_to_space(row: tuple[object, ...]) -> SpaceRow:
+    return SpaceRow(
+        id=str(row[0]),
+        owner_type=str(row[1]),
+        owner_id=str(row[2]),
+        name=str(row[3]),
+        kind=str(row[4]),
+        default_session_id=None if row[5] is None else str(row[5]),
+        status=str(row[6]),
+        folder_limit=int(str(row[7])),
+        created_at=str(row[8]),
+        updated_at=str(row[9]),
+    )
+
 class SpaceCrudManager:
     """business_space 活跃行 CRUD 基座（account_dir=runtime_paths.account_dir
     产物，目录名即账号键）；SpaceWorkspaceManager 继承本类获得实体面。"""
@@ -99,15 +106,14 @@ class SpaceCrudManager:
         clean = name.strip()
         if not clean:
             raise ValueError("空间名不能为空")
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                self._ensure_within_limit(conn)
-                self._ensure_name_free(conn, clean)
-                return self._insert_space(conn, clean, "normal", None)
+        with tx_db(self._db_path) as conn:
+            self._ensure_within_limit(conn)
+            self._ensure_name_free(conn, clean)
+            return self._insert_space(conn, clean, "normal", None)
 
     def get_space(self, space_id: str) -> SpaceRow:
         """读取活跃空间行（不存在或已删除→LookupError）。"""
-        with contextlib.closing(self._connect()) as conn:
+        with connect_db(self._db_path) as conn:
             return self._load_space(conn, space_id)
 
     def list_spaces(self, *, include_archived: bool = False) -> list[SpaceRow]:
@@ -120,86 +126,68 @@ class SpaceCrudManager:
         if not include_archived:
             query += " AND status='active'"
         query += " ORDER BY created_at"
-        with contextlib.closing(self._connect()) as conn:
+        with connect_db(self._db_path) as conn:
             rows = conn.execute(query, (self.account_id,)).fetchall()
-        return [
-            SpaceRow(
-                id=str(row[0]),
-                owner_type=str(row[1]),
-                owner_id=str(row[2]),
-                name=str(row[3]),
-                kind=str(row[4]),
-                default_session_id=None if row[5] is None else str(row[5]),
-                status=str(row[6]),
-                folder_limit=int(row[7]),
-                created_at=str(row[8]),
-                updated_at=str(row[9]),
-            )
-            for row in rows
-        ]
+        return [_row_to_space(row) for row in rows]
 
     def rename_space(self, space_id: str, name: str) -> SpaceRow:
         """重命名（含默认空间，§8.6 命名行）；活跃名唯一（§8.2）。"""
         clean = name.strip()
         if not clean:
             raise ValueError("空间名不能为空")
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                self._load_space(conn, space_id)
-                self._ensure_name_free(conn, clean, exclude_id=space_id)
-                conn.execute(
-                    "UPDATE business_space SET name=?, updated_at=?"
-                    " WHERE id=? AND deleted_at IS NULL",
-                    (clean, _utc_now(), space_id),
-                )
+        with tx_db(self._db_path) as conn:
+            self._load_space(conn, space_id)
+            self._ensure_name_free(conn, clean, exclude_id=space_id)
+            conn.execute(
+                "UPDATE business_space SET name=?, updated_at=?"
+                " WHERE id=? AND deleted_at IS NULL",
+                (clean, _utc_now(), space_id),
+            )
             return self._load_space(conn, space_id)
 
     def convert_default(self, space_id: str) -> SpaceRow:
         """默认空间转普通（§8.6 转换行；归属会话标记清空）。"""
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                row = self._load_space(conn, space_id)
-                if row.kind != "default":
-                    raise ValueError("仅默认空间可转普通空间（§8.6）")
-                conn.execute(
-                    "UPDATE business_space SET kind='normal', default_session_id=NULL,"
-                    " updated_at=? WHERE id=? AND deleted_at IS NULL",
-                    (_utc_now(), space_id),
-                )
+        with tx_db(self._db_path) as conn:
+            row = self._load_space(conn, space_id)
+            if row.kind != "default":
+                raise ValueError("仅默认空间可转普通空间（§8.6）")
+            conn.execute(
+                "UPDATE business_space SET kind='normal', default_session_id=NULL,"
+                " updated_at=? WHERE id=? AND deleted_at IS NULL",
+                (_utc_now(), space_id),
+            )
             return self._load_space(conn, space_id)
 
     def archive_space(self, space_id: str) -> SpaceRow:
         """归档（默认与普通空间同口径：不可删只可归档/进回收站，§8.6）。"""
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                self._load_space(conn, space_id)
-                conn.execute(
-                    "UPDATE business_space SET status='archived', updated_at=?"
-                    " WHERE id=? AND deleted_at IS NULL",
-                    (_utc_now(), space_id),
-                )
+        with tx_db(self._db_path) as conn:
+            self._load_space(conn, space_id)
+            conn.execute(
+                "UPDATE business_space SET status='archived', updated_at=?"
+                " WHERE id=? AND deleted_at IS NULL",
+                (_utc_now(), space_id),
+            )
             return self._load_space(conn, space_id)
 
     def delete_space(self, space_id: str) -> None:
         """删除：默认空间拒绝（§8.6）；普通空间进 30 天回收站（软删）。"""
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                row = self._load_space(conn, space_id)
-                if row.kind == "default":
-                    raise SpaceError(
-                        SPACE_DELETE_FORBIDDEN, "默认空间不可删除，只能归档（§8.6）"
-                    )
-                now = datetime.now(UTC)
-                conn.execute(
-                    "UPDATE business_space SET deleted_at=?, purge_after=?, updated_at=?"
-                    " WHERE id=? AND deleted_at IS NULL",
-                    (
-                        now.isoformat(),
-                        (now + timedelta(days=_SPACE_PURGE_DAYS)).isoformat(),
-                        now.isoformat(),
-                        space_id,
-                    ),
+        with tx_db(self._db_path) as conn:
+            row = self._load_space(conn, space_id)
+            if row.kind == "default":
+                raise SpaceError(
+                    SPACE_DELETE_FORBIDDEN, "默认空间不可删除，只能归档（§8.6）"
                 )
+            now = datetime.now(UTC)
+            conn.execute(
+                "UPDATE business_space SET deleted_at=?, purge_after=?, updated_at=?"
+                " WHERE id=? AND deleted_at IS NULL",
+                (
+                    now.isoformat(),
+                    (now + timedelta(days=_SPACE_PURGE_DAYS)).isoformat(),
+                    now.isoformat(),
+                    space_id,
+                ),
+            )
 
     # —— 内部设施 ——
 
@@ -213,11 +201,6 @@ class SpaceCrudManager:
                 "设备身份未登记（先完成设备登记再绑定会话，§7.14）",
             )
         return entry.device_id
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path)
-        conn.execute("PRAGMA foreign_keys=ON")
-        return conn
 
     def _ensure_within_limit(self, conn: sqlite3.Connection) -> None:
         (count,) = conn.execute(
@@ -294,18 +277,7 @@ class SpaceCrudManager:
         ).fetchone()
         if row is None:
             raise LookupError(f"空间不存在或已删除：{space_id}")
-        return SpaceRow(
-            id=str(row[0]),
-            owner_type=str(row[1]),
-            owner_id=str(row[2]),
-            name=str(row[3]),
-            kind=str(row[4]),
-            default_session_id=None if row[5] is None else str(row[5]),
-            status=str(row[6]),
-            folder_limit=int(row[7]),
-            created_at=str(row[8]),
-            updated_at=str(row[9]),
-        )
+        return _row_to_space(row)
 
     def _next_default_name(self, conn: sqlite3.Connection) -> str:
         (count,) = conn.execute(
@@ -332,21 +304,16 @@ STATUS_BY_CODE: dict[str, int] = {
     SPACE_NAME_TAKEN: 409,
     SPACE_LIMIT_REACHED: 409,
     SPACE_DELETE_FORBIDDEN: 409,
+    # 会话关联与迁移域（路由拆分至 spaces_router，码随基座共用；409=状态冲突）
+    SPACE_SESSION_UNBOUND: 409,
+    SPACE_EXECUTION_ROOT_UNAVAILABLE: 409,
+    SPACE_SESSION_BUSY: 409,
+    SPACE_MIGRATE_FORBIDDEN: 409,
 }
 
 def _space_view(space: SpaceRow) -> dict[str, object]:
-    return {
-        "id": space.id,
-        "owner_type": space.owner_type,
-        "owner_id": space.owner_id,
-        "name": space.name,
-        "kind": space.kind,
-        "default_session_id": space.default_session_id,
-        "status": space.status,
-        "folder_limit": space.folder_limit,
-        "created_at": space.created_at,
-        "updated_at": space.updated_at,
-    }
+    # frozen dataclass 字段名与 §8.13 响应键一一对应，asdict 即视图
+    return asdict(space)
 
 def register_space_crud_routes(router: APIRouter, manager: SpaceCrudManager) -> None:
     """§8.13 空间 CRUD 端点（GET/POST /v1/spaces、PATCH /v1/spaces/{id}）。"""
@@ -360,7 +327,7 @@ def register_space_crud_routes(router: APIRouter, manager: SpaceCrudManager) -> 
         try:
             return _space_view(manager.create_space(payload.name))
         except SpaceError as exc:
-            raise _space_http(exc) from exc
+            raise error_to_http(exc, STATUS_BY_CODE) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
 
@@ -381,14 +348,9 @@ def register_space_crud_routes(router: APIRouter, manager: SpaceCrudManager) -> 
                 return _space_view(manager.rename_space(space_id, payload.name))
             return _space_view(manager.get_space(space_id))
         except SpaceError as exc:
-            raise _space_http(exc) from exc
+            raise error_to_http(exc, STATUS_BY_CODE) from exc
         except LookupError as exc:
             raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
 
-def _space_http(exc: SpaceError) -> HTTPException:
-    detail: dict[str, object] = {"code": exc.code, "message": exc.message}
-    if exc.extra:
-        detail.update(exc.extra)
-    return HTTPException(status_code=STATUS_BY_CODE.get(exc.code, 400), detail=detail)

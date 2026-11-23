@@ -23,6 +23,8 @@ from pathlib import Path
 
 from agentscope.mcp import HttpMCPConfig, MCPClient, StdioMCPConfig
 
+from uwork_kernel.errors import CodeMessageError
+
 CONNECTOR_CREDENTIAL_IN_MANIFEST = "CONNECTOR_CREDENTIAL_IN_MANIFEST"
 MANIFEST_FILENAME = "connector.json"
 _SECRET_PATTERNS = (
@@ -32,13 +34,8 @@ _SECRET_PATTERNS = (
 SecretFetch = Callable[[str], str]
 
 
-class ConnectorError(Exception):
+class ConnectorError(CodeMessageError):
     """连接器适配域错误（code 为登记错误码）。"""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
 
 
 @dataclass(frozen=True)

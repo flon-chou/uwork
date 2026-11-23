@@ -41,7 +41,8 @@ BILLING_INSUFFICIENT_CREDIT = "BILLING_INSUFFICIENT_CREDIT"
 BILLING_QUOTA_EXCEEDED = "BILLING_QUOTA_EXCEEDED"
 BILLING_SUBJECT_SUSPENDED = "BILLING_SUBJECT_SUSPENDED"
 BILLING_ROUND_INVALID = "BILLING_ROUND_INVALID"
-SPACE_SESSION_UNBOUND = "SPACE_SESSION_UNBOUND"
+# SPACE_SESSION_UNBOUND 复用空间域登记码（spaces_crud 为定义源，去重 2026-11-23 瘦身轮）
+from uwork_kernel.spaces_crud import SPACE_SESSION_UNBOUND  # noqa: E402
 
 GATEWAY_CREDENTIAL_TYPE = "uwork_gateway_credential"
 
@@ -205,8 +206,6 @@ class RoundBilling:
             )
         except httpx.HTTPError:
             return True, BILLING_PRECHECK_REQUIRED, None
-        if response.status_code != 200:
-            print(f"DIAG checkpoint {reply_id} -> {response.status_code} {response.text[:300]}")
         if response.status_code == 200:
             body = _json_of(response)
             if body.get("should_stop"):

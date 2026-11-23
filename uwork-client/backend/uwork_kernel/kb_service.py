@@ -27,6 +27,7 @@ from typing import Any, cast
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from uwork_kernel.errors import CodeMessageError
 from uwork_kernel.kb_import import (
     DOCS_FILE,
     IMPORT_STATES,
@@ -67,13 +68,8 @@ KB_ID_LENGTH = 12
 MANIFEST_FILE = "manifest.json"
 
 
-class KbError(Exception):
+class KbError(CodeMessageError):
     """知识库域产品错误（code＋中文提示）。"""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
 
 
 @dataclass

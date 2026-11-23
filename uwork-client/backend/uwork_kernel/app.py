@@ -192,8 +192,6 @@ def build_app(
             middlewares.extend(await preference_factory(user_id, agent_id, session_id))
             middlewares.extend(await guard_factory(user_id, agent_id, session_id))
             middlewares.extend(await rag_factory(user_id, agent_id, session_id))
-            # T-a08：轮归属种入＋轮末封账（未持登录态时透传）
-            middlewares.extend(await billing_factory(user_id, agent_id, session_id))
             return middlewares
 
         app_state_extras = {"kb_attachments": kb_attachments}

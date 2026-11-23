@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import cast
 
+from uwork_kernel.errors import CodeMessageError
 from uwork_kernel.installer_core import CapabilityInstaller, InstallError
 from uwork_kernel.installer_guard import InstallerGuard, satisfies_range, sha256_file
 
@@ -33,13 +34,8 @@ _VERSION_RE = re.compile(r"^\d+(?:\.\d+){0,3}$")
 _RANGE_TOKEN_RE = re.compile(r"^(>=|<=|>|<|=)?\s*(" + _VERSION_RE.pattern[1:-1] + r")$")
 
 
-class PluginInstallError(Exception):
+class PluginInstallError(CodeMessageError):
     """插件域产品错误（code 为登记错误码）。"""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
 
 
 @dataclass(frozen=True)
@@ -196,8 +192,6 @@ class PluginInstaller:
             hook()
 
     def _plugin_row(self, plugin_id: str) -> sqlite3.Row | None:
-        with contextlib.closing(self.installer.db_connect()) as conn:
-            conn.row_factory = sqlite3.Row
         return self._active_row(plugin_id)
 
     def _component_row(self, cid: str) -> sqlite3.Row | None:

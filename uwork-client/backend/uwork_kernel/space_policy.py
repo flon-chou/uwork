@@ -77,44 +77,32 @@ def read_deny_preset(data_root: Path) -> list[PermissionRule]:
         str(accounts_root / "*/memory/*"),
         str(accounts_root / "*/memory"),
     ]
-    rules = [
-        PermissionRule(
-            tool_name=tool,
-            rule_content=pattern,
-            behavior=PermissionBehavior.DENY,
+    def _rule(tool_name: str, rule_content: str, behavior: PermissionBehavior) -> PermissionRule:
+        return PermissionRule(
+            tool_name=tool_name,
+            rule_content=rule_content,
+            behavior=behavior,
             source=SPACE_RULE_SOURCE,
         )
+
+    rules = [
+        _rule(tool, pattern, PermissionBehavior.DENY)
         for tool in ("Read", "Write", "Edit", "Grep")
         for pattern in file_deny
     ]
     # Glob：路径/名称搜索同样吃硬 deny（§8.5「未命中其他硬 deny 时走 ask」），
     # 仅 *.pem 让位给 ask（保留样本 6 用户确认语义）
     rules += [
-        PermissionRule(
-            tool_name="Glob",
-            rule_content=pattern,
-            behavior=PermissionBehavior.DENY,
-            source=SPACE_RULE_SOURCE,
-        )
+        _rule("Glob", pattern, PermissionBehavior.DENY)
         for pattern in file_deny
         if pattern != "*.pem"
     ]
     rules += [
-        PermissionRule(
-            tool_name="Bash",
-            rule_content=substring,
-            behavior=PermissionBehavior.DENY,
-            source=SPACE_RULE_SOURCE,
-        )
+        _rule("Bash", substring, PermissionBehavior.DENY)
         for substring in BASH_SUBSTRING_DENY
     ]
     rules += [
-        PermissionRule(
-            tool_name="Glob",
-            rule_content=pattern,
-            behavior=PermissionBehavior.ASK,
-            source=SPACE_RULE_SOURCE,
-        )
+        _rule("Glob", pattern, PermissionBehavior.ASK)
         for pattern in GLOB_ASK_PATTERNS
     ]
     return rules

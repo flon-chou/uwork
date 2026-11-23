@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
+from agentscope.skill import LocalSkillLoader
 from fastapi import APIRouter, HTTPException, Request
+
+from uwork_kernel.errors import CodeMessageError
 
 CAPABILITY_NOT_INSTALLED = "CAPABILITY_NOT_INSTALLED"      # §4.10 复用
 CAPABILITY_POLICY_DENIED = "CAPABILITY_POLICY_DENIED"      # §3.11.1 复用
@@ -36,25 +38,21 @@ PREFERENCE_SYNC_FAILED = "PREFERENCE_SYNC_FAILED"          # §3.11.1（T-b04 �
 PrefGet = Callable[[str], dict[str, object]]
 PrefPut = Callable[[str, dict[str, object]], dict[str, object]]
 OrgFetch = Callable[[str], dict[str, object] | None]
-_FRONTMATTER_NAME_RE = re.compile(r"^name:\s*(\S+)\s*$", re.MULTILINE)
 
 
-class AssemblyError(Exception):
+class AssemblyError(CodeMessageError):
     """装配域产品错误（code 为登记错误码）。"""
 
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
 
+async def skill_name_of(capability_dir: Path) -> str | None:
+    """读能力目录 SKILL.md frontmatter 的 agent-facing 名称（remove_skill 键）。
 
-def skill_name_of(capability_dir: Path) -> str | None:
-    """读能力目录 SKILL.md frontmatter 的 agent-facing 名称（remove_skill 键）。"""
-    skill_md = capability_dir / "SKILL.md"
-    if not skill_md.is_file():
-        return None
-    match = _FRONTMATTER_NAME_RE.search(skill_md.read_text(encoding="utf-8"))
-    return match.group(1) if match else None
+    官方 ``LocalSkillLoader``（frontmatter 严格解析，name 缺失即跳过）替换
+    自研正则——目录无 SKILL.md 或 frontmatter 无 name 时返回 None；
+    官方加载器为协程面，本函数随之异步化。
+    """
+    skills = await LocalSkillLoader(str(capability_dir)).list_skills()
+    return skills[0].name if skills else None
 
 
 def _partitions(workdir: Path) -> list[str]:
@@ -80,7 +78,7 @@ def revoke_skill_copies(capability_dir: Path, workdirs: list[Path]) -> list[str]
         from agentscope.workspace import LocalWorkspace
 
         revoked: list[str] = []
-        name = skill_name_of(capability_dir)
+        name = await skill_name_of(capability_dir)
         if name is None:
             return revoked
         for workdir in workdirs:

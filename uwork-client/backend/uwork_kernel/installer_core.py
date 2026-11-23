@@ -10,7 +10,6 @@ InstallerGuard 单点；§3.18 端点面在 installer_api（P-1 触 400 拆出�
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import secrets
@@ -22,7 +21,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
-from uwork_kernel.db import init_install_db
+from uwork_kernel.db import init_install_db, tx_db
+from uwork_kernel.errors import CodeMessageError
 from uwork_kernel.installer_guard import (
     CAPABILITY_MANIFEST_INVALID,
     GuardViolation,
@@ -56,13 +56,8 @@ class InstallResult:
     archive_sha256: str
 
 
-class InstallError(Exception):
+class InstallError(CodeMessageError):
     """安装域产品错误（code 为登记错误码）。"""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
 
 
 def _utc_now() -> str:
@@ -117,8 +112,10 @@ class CapabilityInstaller:
         return self._base_dir
 
     def db_connect(self) -> sqlite3.Connection:
-        """只读视图/对账器共用连接（PRAGMA 与产品写入一致）。"""
-        return self._connect()
+        """只读视图/对账器共用连接（PRAGMA 与产品写入一致；调用方自管关闭）。"""
+        conn = sqlite3.connect(self._db_path)
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
 
     # —— 产品接口 ——
 
@@ -142,35 +139,33 @@ class CapabilityInstaller:
 
     def uninstall(self, capability_id: str) -> InstallResult:
         """卸载：先持久化 operation，再移备份位、写 uninstalled、确认回收（§3.9）。"""
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                self._assert_no_active_operation(conn, capability_id)
-                row = self._load_active(conn, capability_id)
-                if row is None:
-                    raise InstallError(CAPABILITY_NOT_INSTALLED, f"能力未安装：{capability_id}")
-                install_id, directory = str(row["id"]), str(row["directory"])
-                version, sha, kind, row_origin = (str(row["version"]),
-                                                  str(row["archive_sha256"]),
-                                                  str(row["kind"]), str(row["origin"]))
-                op_id = _new_id()
-                staging_root = self._staging_root(op_id)
-                self._insert_operation(
-                    conn, op_id=op_id, install_id=install_id, capability_id=capability_id,
-                    operation_type="uninstall", stage="staging", target_version=version,
-                    target_archive_sha256=sha, previous_version=version,
-                    previous_archive_sha256=sha, target_path=directory,
-                    staging_path=str(staging_root / "backup"),
-                )
+        with tx_db(self._db_path) as conn:
+            self._assert_no_active_operation(conn, capability_id)
+            row = self._load_active(conn, capability_id)
+            if row is None:
+                raise InstallError(CAPABILITY_NOT_INSTALLED, f"能力未安装：{capability_id}")
+            install_id, directory = str(row["id"]), str(row["directory"])
+            version, sha, kind, row_origin = (str(row["version"]),
+                                              str(row["archive_sha256"]),
+                                              str(row["kind"]), str(row["origin"]))
+            op_id = _new_id()
+            staging_root = self._staging_root(op_id)
+            self._insert_operation(
+                conn, op_id=op_id, install_id=install_id, capability_id=capability_id,
+                operation_type="uninstall", stage="staging", target_version=version,
+                target_archive_sha256=sha, previous_version=version,
+                previous_archive_sha256=sha, target_path=directory,
+                staging_path=str(staging_root / "backup"),
+            )
         target = self._base_dir / directory
         staging_root.mkdir(parents=True, exist_ok=True)
         if target.exists():
             os.rename(target, staging_root / "backup")  # 先持久化 operation 后改磁盘
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                conn.execute(
-                    "UPDATE business_capability_install SET status='uninstalled'"
-                    " WHERE id=?", (install_id,))
-                self._update_operation(op_id, "committed", conn=conn)
+        with tx_db(self._db_path) as conn:
+            conn.execute(
+                "UPDATE business_capability_install SET status='uninstalled'"
+                " WHERE id=?", (install_id,))
+            self._update_operation(op_id, "committed", conn=conn)
         shutil.rmtree(staging_root, ignore_errors=True)  # 终态后确认回收
         return InstallResult(install_id, capability_id, kind, version, row_origin,
                              "uninstalled", str(target), sha)
@@ -206,38 +201,37 @@ class CapabilityInstaller:
                 CAPABILITY_MANIFEST_INVALID,
                 f"清单 capability_id 与请求不符：{peeked.capability_id}≠{capability_id}")
         # —— 意图事务：安装互斥＋占位/关联安装行＋operation 先持久化（downloading）——
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                conn.execute("BEGIN IMMEDIATE")
-                self._assert_no_active_operation(conn, capability_id)
-                existing = self._load_active(conn, capability_id)
-                if existing is not None and not require_existing:
-                    operation_type = "update"  # 既有安装自动走更新语义
-                if existing is None and require_existing:
-                    raise InstallError(CAPABILITY_NOT_INSTALLED,
-                                       f"能力未安装，无从更新：{capability_id}")
-                install_id = str(existing["id"]) if existing is not None else _new_id()
-                if existing is None:
-                    conn.execute(
-                        "INSERT INTO business_capability_install"
-                        " (id, capability_id, kind, version, origin, origin_ref,"
-                        "  scope, status, directory, archive_sha256, installed_at)"
-                        " VALUES (?, ?, ?, ?, ?, ?, ?, 'uninstalled', '', ?, ?)",
-                        (install_id, capability_id, peeked.kind, peeked.version,
-                         origin, origin_ref, self.scope, digest, _utc_now()))
-                op_id = _new_id()
-                staging_root = self._staging_root(op_id)
-                self._insert_operation(
-                    conn, op_id=op_id, install_id=install_id, capability_id=capability_id,
-                    operation_type=operation_type, stage="downloading",
-                    target_version=peeked.version, target_archive_sha256=digest,
-                    previous_version=None if existing is None else str(existing["version"]),
-                    previous_archive_sha256=(
-                        None if existing is None else str(existing["archive_sha256"])),
-                    target_path=str(self._base_dir / "capabilities" / "_pending"
-                                    / capability_id),
-                    staging_path=str(staging_root / "payload"),
-                    backup_path=str(staging_root / "backup"))
+        with tx_db(self._db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._assert_no_active_operation(conn, capability_id)
+            existing = self._load_active(conn, capability_id)
+            if existing is not None and not require_existing:
+                operation_type = "update"  # 既有安装自动走更新语义
+            if existing is None and require_existing:
+                raise InstallError(CAPABILITY_NOT_INSTALLED,
+                                   f"能力未安装，无从更新：{capability_id}")
+            install_id = str(existing["id"]) if existing is not None else _new_id()
+            if existing is None:
+                conn.execute(
+                    "INSERT INTO business_capability_install"
+                    " (id, capability_id, kind, version, origin, origin_ref,"
+                    "  scope, status, directory, archive_sha256, installed_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, 'uninstalled', '', ?, ?)",
+                    (install_id, capability_id, peeked.kind, peeked.version,
+                     origin, origin_ref, self.scope, digest, _utc_now()))
+            op_id = _new_id()
+            staging_root = self._staging_root(op_id)
+            self._insert_operation(
+                conn, op_id=op_id, install_id=install_id, capability_id=capability_id,
+                operation_type=operation_type, stage="downloading",
+                target_version=peeked.version, target_archive_sha256=digest,
+                previous_version=None if existing is None else str(existing["version"]),
+                previous_archive_sha256=(
+                    None if existing is None else str(existing["archive_sha256"])),
+                target_path=str(self._base_dir / "capabilities" / "_pending"
+                                / capability_id),
+                staging_path=str(staging_root / "payload"),
+                backup_path=str(staging_root / "backup"))
         self._crash("after_intent")
 
         # —— verifying（签名/摘要/三防扫描/清单结构）——
@@ -272,11 +266,10 @@ class CapabilityInstaller:
                        "archive_sha256": digest, "files": digests,
                        "installed_at": _utc_now()},
                       fh, ensure_ascii=False, indent=1)
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                conn.execute(
-                    "UPDATE business_capability_install_operation SET target_path=?"
-                    " WHERE id=?", (str(real_target), op_id))
+        with tx_db(self._db_path) as conn:
+            conn.execute(
+                "UPDATE business_capability_install_operation SET target_path=?"
+                " WHERE id=?", (str(real_target), op_id))
         self._crash("after_stage")
 
         # —— installing（先落阶段再改磁盘：旧版→备份，新版→切换）——
@@ -299,26 +292,20 @@ class CapabilityInstaller:
 
         # —— committed（SQL 事务：安装行终态＋operation committed）——
         relative = real_target.relative_to(self._base_dir).as_posix()
-        with contextlib.closing(self._connect()) as conn:
-            with conn:
-                conn.execute(
-                    "UPDATE business_capability_install SET kind=?, version=?, origin=?,"
-                    " origin_ref=?, status='installed', directory=?, archive_sha256=?,"
-                    " installed_at=? WHERE id=?",
-                    (manifest.kind, manifest.version, origin, origin_ref, relative,
-                     digest, _utc_now(), install_id))
-                self._update_operation(op_id, "committed", conn=conn)
+        with tx_db(self._db_path) as conn:
+            conn.execute(
+                "UPDATE business_capability_install SET kind=?, version=?, origin=?,"
+                " origin_ref=?, status='installed', directory=?, archive_sha256=?,"
+                " installed_at=? WHERE id=?",
+                (manifest.kind, manifest.version, origin, origin_ref, relative,
+                 digest, _utc_now(), install_id))
+            self._update_operation(op_id, "committed", conn=conn)
         shutil.rmtree(staging_root, ignore_errors=True)  # SQL 已提交，备份可回收
         self._crash("after_commit")
         return InstallResult(install_id, capability_id, manifest.kind, manifest.version,
                              origin, "installed", str(real_target), digest)
 
     # —— 内部设施 ——
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self._db_path)
-        conn.execute("PRAGMA foreign_keys=ON")
-        return conn
 
     def _staging_root(self, op_id: str) -> Path:  # §1.3：tmp/＝staging
         return self.data_root / "tmp" / f"install-{op_id}"
@@ -389,9 +376,8 @@ class CapabilityInstaller:
         if conn is not None:
             _apply(conn)
             return
-        with contextlib.closing(self._connect()) as own:
-            with own:
-                _apply(own)
+        with tx_db(self._db_path) as own:
+            _apply(own)
 
     def _fail(self, op_id: str, code: str, message: str) -> None:
         """终态失败（仅元数据级证据，§3.3.3）。"""

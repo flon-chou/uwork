@@ -165,7 +165,8 @@ def test_evidence11_revoke_removes_both_stages(env) -> None:
 
 def test_skill_name_of_reads_frontmatter(env) -> None:
     root, _, _ = env
-    assert skill_name_of(root / "capabilities" / "skills" / SKILL_A) == "skill-a"
+    # 官方 LocalSkillLoader 为协程面（瘦身轮替换自研正则），断言面不变
+    assert asyncio.run(skill_name_of(root / "capabilities" / "skills" / SKILL_A)) == "skill-a"
 
 
 # —— 启停端点（§3.18；§3.11.1 契约） ——

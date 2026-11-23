@@ -163,16 +163,25 @@ class InstallerGuard:
         public_key: bytes | None = None,
     ) -> GuardReport:
         """sha256＋签名＋三防扫描＋清单结构校验（不解包）。"""
+
+        def _report(
+            ok: bool,
+            code: str | None,
+            message: str,
+            digest: str,
+            signature_verified: bool,
+            manifest: CapabilityManifest | None = None,
+            entries: tuple[str, ...] = (),
+        ) -> GuardReport:
+            return GuardReport(ok, code, message, digest, signature_verified, manifest, entries)
         if not archive.is_file():
-            return GuardReport(
-                False, CAPABILITY_ARCHIVE_INVALID, f"制品文件不存在：{archive}",
-                "", False, None, (),
+            return _report(
+                False, CAPABILITY_ARCHIVE_INVALID, f"制品文件不存在：{archive}", "", False
             )
         digest = sha256_file(archive)
         if expected_sha256 is not None and digest != expected_sha256:
-            return GuardReport(
-                False, CAPABILITY_DIGEST_MISMATCH, "制品摘要与预期元数据不符",
-                digest, False, None, (),
+            return _report(
+                False, CAPABILITY_DIGEST_MISMATCH, "制品摘要与预期元数据不符", digest, False
             )
         signature_verified = False
         if signature is not None and public_key is not None:
@@ -181,9 +190,8 @@ class InstallerGuard:
                     signature, archive.read_bytes()
                 )
             except (InvalidSignature, ValueError) as exc:
-                return GuardReport(
-                    False, CAPABILITY_SIGNATURE_INVALID, f"签名验证失败：{exc}",
-                    digest, False, None, (),
+                return _report(
+                    False, CAPABILITY_SIGNATURE_INVALID, f"签名验证失败：{exc}", digest, False
                 )
             signature_verified = True
         try:
@@ -191,16 +199,15 @@ class InstallerGuard:
                 entries = self._scan(zf)
                 manifest = self._read_manifest(zf, entries)
         except GuardViolation as exc:
-            return GuardReport(
-                False, exc.code, exc.message, digest, signature_verified, None, ()
-            )
+            return _report(False, exc.code, exc.message, digest, signature_verified)
         except (zipfile.BadZipFile, OSError) as exc:
-            return GuardReport(
+            return _report(
                 False, CAPABILITY_ARCHIVE_INVALID, f"制品不可解包：{exc}",
-                digest, signature_verified, None, (),
+                digest, signature_verified,
             )
-        return GuardReport(
-            True, None, "校验通过", digest, signature_verified, manifest, entries
+        return _report(
+            True, None, "校验通过", digest, signature_verified,
+            manifest, entries,
         )
 
     def peek_manifest(self, archive: Path) -> CapabilityManifest:

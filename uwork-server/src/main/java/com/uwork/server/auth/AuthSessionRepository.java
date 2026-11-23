@@ -12,6 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * business_auth_session 读写：稳定会话（一次登录生命周期一行；T02/§3.1 整改计划）。
  * 轮换历史见 {@link RefreshTokenRepository}；正常刷新不撤销会话，仅滚动推进 expires_at。
+ * 会话域（channel，V2 增列，软件设计 §7.10）记在稳定会话行：user=公共登录方式签发，
+ * admin=运营登录端点签发；轮换沿会话行续签，域不漂移。
  */
 @Repository
 public class AuthSessionRepository {
@@ -23,21 +25,23 @@ public class AuthSessionRepository {
     }
 
     public record SessionRow(
-            String id, String accountId, String deviceId, int policyVersion,
+            String id, String accountId, String channel, String deviceId, int policyVersion,
             Timestamp expiresAt, Timestamp revokedAt) {}
 
-    public void insert(String id, String accountId, int policyVersion, Instant expiresAt) {
+    public void insert(
+            String id, String accountId, String channel, int policyVersion, Instant expiresAt) {
         jdbc.update(
-                "INSERT INTO business_auth_session (id, account_id, device_id, policy_version,"
-                        + " expires_at) VALUES (?, ?, NULL, ?, ?)",
+                "INSERT INTO business_auth_session (id, account_id, channel, device_id,"
+                        + " policy_version, expires_at) VALUES (?, ?, ?, NULL, ?, ?)",
                 id,
                 accountId,
+                channel,
                 policyVersion,
                 Timestamp.from(expiresAt));
     }
 
     private static final String SELECT_COLUMNS =
-            "SELECT id, account_id, device_id, policy_version, expires_at, revoked_at";
+            "SELECT id, account_id, channel, device_id, policy_version, expires_at, revoked_at";
 
     public Optional<SessionRow> findById(String id) {
         List<SessionRow> rows =
@@ -102,9 +106,10 @@ public class AuthSessionRepository {
                 rs.getString(1),
                 rs.getString(2),
                 rs.getString(3),
-                rs.getInt(4),
-                rs.getTimestamp(5),
-                rs.getTimestamp(6));
+                rs.getString(4),
+                rs.getInt(5),
+                rs.getTimestamp(6),
+                rs.getTimestamp(7));
     }
 
     public String hashOf(String refreshToken) {

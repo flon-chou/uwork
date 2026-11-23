@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-budget kernel-test kernel-lint client-check console-check cloud-test check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check poc-gateway
+.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-budget kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -107,5 +107,17 @@ console-check:
 
 cloud-test:
 	cd uwork-server && mvn -q test
+
+# 云端库迁移与重建（Flyway 迁移链为唯一结构真源，软件设计 §2.7.1；底层走 scripts/dev/mysql.sh 的白名单校验）。
+# CLOUD_DB 默认测试库 uwork_cloud_it；dev 库 uwork_cloud 属销毁性重建，须库名与确认值双要素：
+#   UWORK_DEV_DB_CONFIRM=uwork_cloud make cloud-db-reset CLOUD_DB=uwork_cloud
+# 存量库首次切换到 Flyway（无 flyway_schema_history）须先重建，否则迁移被拒（不开 baseline）。
+CLOUD_DB ?= uwork_cloud_it
+
+cloud-migrate:
+	scripts/dev/mysql.sh schema $(CLOUD_DB)
+
+cloud-db-reset:
+	scripts/dev/mysql.sh reset $(CLOUD_DB)
 
 check: guardrails paths-check kernel-test kernel-lint client-check console-check cloud-test

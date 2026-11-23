@@ -1,14 +1,18 @@
 """统一测试栈（T01）：真实 server 启动/关闭、数据源注入与日志路径传递。
 
 仅测试设施，不承担产品运行职责（计划 §5 T01）。库按用途隔离：
-- Java IT：`uwork_cloud_it`（ItDatabase 自管表级重建＋整脚本重建）；
+- Java IT：`uwork_cloud_it`（ItDatabase 自管表级清空＋Flyway 迁移链重放）；
 - L1 跨端链：`uwork_e2e_l1`（本模块重置，可重复建）；
 - 新跨端链：`uwork_e2e_foundation`；
 - PoC/七天样本：`uwork_poc_<window_id>`（只创建/检查版本，不默认重置）。
 
-安全边界：库名白名单前缀校验，拒绝操作 `agentcore`/`uwork_cloud` 及一切
-非测试库名；连接参数默认本机 MySQL（uwork/uwork），可经
-UWORK_TEST_MYSQL_HOST/PORT/USER/PASSWORD 覆盖。
+结构真源＝云端 Flyway 迁移链（uwork-server/src/main/resources/db/migration，软件设计 §2.7.1）：
+建结构一律经 `run_schema` 重放迁移，server 启动时的自动迁移对其为幂等空操作。
+
+安全边界：库名白名单校验，测试默认路径只放行测试库，拒绝操作 `agentcore` 及一切
+非测试库名；dev 库 `uwork_cloud` 仅经显式确认通道可达（环境变量 UWORK_DEV_DB_CONFIRM
+等于库名，双要素——`make cloud-db-reset CLOUD_DB=uwork_cloud` 的 dev 重建入口）。
+连接参数默认本机 MySQL（uwork/uwork），可经 UWORK_TEST_MYSQL_HOST/PORT/USER/PASSWORD 覆盖。
 """
 
 from __future__ import annotations
@@ -20,12 +24,24 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]  # tests/ → backend → uwork-client → 仓库根
 
-_FORBIDDEN_EXACT = {"agentcore", "uwork_cloud", "mysql", "information_schema"}
+_FORBIDDEN_EXACT = {"agentcore", "mysql", "information_schema"}
 _ALLOWED_EXACT = {"uwork_cloud_it"}
 _ALLOWED_PREFIXES = ("uwork_e2e_", "uwork_poc_")
+_DEV_DATABASE = "uwork_cloud"
+_DEV_CONFIRM_ENV = "UWORK_DEV_DB_CONFIRM"
 
 
 def _check_db_name(name: str) -> str:
+    if name in _FORBIDDEN_EXACT:
+        raise ValueError(f"拒绝操作非测试数据库 {name!r}")
+    if name == _DEV_DATABASE:
+        # dev 库重建属销毁性操作（计划 T1：存量库一次性重建）：须环境变量显式点名确认
+        if os.environ.get(_DEV_CONFIRM_ENV) == name:
+            return name
+        raise ValueError(
+            f"拒绝操作 dev 库 {name!r}：重建会销毁本地数据，须显式确认"
+            f"（{_DEV_CONFIRM_ENV}={name}）"
+        )
     if name in _ALLOWED_EXACT or (
         name.startswith(_ALLOWED_PREFIXES) and len(name) > len(_ALLOWED_PREFIXES[0])
     ):
@@ -77,9 +93,10 @@ def ensure_database(name: str) -> None:
 def reset_database(name: str) -> None:
     """重建测试库 schema（仅白名单瞬时库；PoC 窗口库禁用）。
 
-    表级 DROP＋整脚本重建，不再 DROP DATABASE——库目录删除与 InnoDB 异步回收存在
-    孤儿目录竞态（errno 3678，verify §7 登记风险、2026-11-21 审计 P1-1 实测复发）；
-    与 ItDatabase.reset 同口径（FK 关闭逐表 DROP，语义等同空库重建）。
+    表级 DROP（含 flyway_schema_history）＋Flyway 迁移链重放，不再 DROP DATABASE——
+    库目录删除与 InnoDB 异步回收存在孤儿目录竞态（errno 3678，verify §7 登记风险、
+    2026-11-21 审计 P1-1 实测复发）；与 ItDatabase.reset 同口径（FK 关闭逐表 DROP，
+    迁移历史一并清掉后重放，语义等同净库）。
     """
     name = _check_db_name(name)
     if name.startswith("uwork_poc_"):
@@ -101,43 +118,39 @@ def reset_database(name: str) -> None:
 
 
 def run_schema(name: str) -> None:
-    """对测试库执行 cloud_schema.sql（连接时区 UTC，与 ItDatabase 同口径）。"""
+    """对库重放 Flyway 迁移链（结构唯一真源，软件设计 §2.7.1）。
+
+    经 uwork-server 的 Maven wrapper 调 flyway-maven-plugin（与服务启动自动迁移同一迁移
+    目录，连接参数复用 ``_mysql_params`` 口径、会话时区 UTC）；未应用的迁移被执行，已应用
+    的校验和须一致。非空且无迁移历史的存量库会被拒（不开 baseline，须先重建）。
+    """
     name = _check_db_name(name)
-    sql = (
-        REPO / "uwork-server" / "src" / "main" / "resources" / "db" / "cloud_schema.sql"
-    ).read_text(encoding="utf-8")
-    import pymysql.cursors
-
-    conn = pymysql.connect(
-        **_mysql_params(),
-        database=name,
-        charset="utf8mb4",
-        cursorclass=pymysql.cursors.Cursor,
-        init_command="SET time_zone='+00:00'",
+    params = _mysql_params()
+    datasource_url = (
+        f"jdbc:mysql://{params['host']}:{params['port']}/{name}"
+        "?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC"
+        "&forceConnectionTimeZoneToSession=true"
+        "&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci"
     )
-    try:
-        with conn.cursor() as cur:
-            for statement in _split_statements(sql):
-                cur.execute(statement)
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def _split_statements(sql: str) -> list[str]:
-    statements = []
-    buffer: list[str] = []
-    for line in sql.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("--") or not stripped:
-            continue
-        buffer.append(line)
-        if stripped.endswith(";"):
-            statements.append("\n".join(buffer))
-            buffer = []
-    if buffer:
-        statements.append("\n".join(buffer))
-    return statements
+    result = subprocess.run(
+        [
+            "./mvnw",
+            "-q",
+            "org.flywaydb:flyway-maven-plugin:migrate",
+            f"-Dflyway.url={datasource_url}",
+            f"-Dflyway.user={params['user']}",
+            f"-Dflyway.password={params['password']}",
+        ],
+        cwd=REPO / "uwork-server",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Flyway 迁移失败（库 {name}，退出码 {result.returncode}）：\n"
+            f"{result.stdout}\n{result.stderr}"
+        )
 
 
 def mysql_exec(database: str, sql: str, params: tuple | None = None) -> None:
@@ -165,6 +178,30 @@ def mysql_query(database: str, sql: str, params: tuple | None = None):
             return None if row is None else row[0]
 
 
+# 首个运营账号种子（uwork-server 的 V3__seed_bootstrap_admin.sql；口令明文登记于软件设计
+# §7.10「部署与初始化」）：净库开箱可经运营登录端点登录
+SEED_OPS_EMAIL = "super@uwork.io"
+SEED_OPS_PASSWORD = "UWork@2026"
+
+
+def ops_login(server_base: str) -> str:
+    """首个运营账号经运营登录端点登录，返回 Authorization 头值（含 ``Bearer ``）。
+
+    管理端只认 admin 会话域（软件设计 §7.10）：公共登录取得的令牌打管理端即 401，
+    跨端链需要运营身份时一律经本函数取令牌（不再注册后直接改库提权）。
+    """
+    import httpx
+
+    response = httpx.post(
+        f"{server_base}/api/v1/admin/auth/login",
+        json={"email": SEED_OPS_EMAIL, "password": SEED_OPS_PASSWORD},
+        trust_env=False,
+        timeout=30,
+    )
+    assert response.status_code == 200, response.text
+    return f"Bearer {response.json()['access_token']}"
+
+
 def wait_http(url: str, timeout_s: int) -> None:
     import httpx
 
@@ -187,7 +224,8 @@ def start_server(
 ) -> subprocess.Popen:
     """起真实 uwork-server（dev profile＋显式注入隔离数据源）。
 
-    数据源经命令行覆盖 dev 默认（agentcore），确保测试只写隔离库；
+    数据源经命令行覆盖 dev 默认库（uwork_cloud），确保测试只写隔离库；server 启动时
+    Flyway 自动迁移（迁移目录为唯一结构真源，对已重放迁移的库为幂等空操作）；
     forceConnectionTimeZoneToSession=true 与 test 配置同款（verify §5 纪律：
     缺该参数会话时区不一致致 IT 失败）；日志路径由调用方传入。
     """

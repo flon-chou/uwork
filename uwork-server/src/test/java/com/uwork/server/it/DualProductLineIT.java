@@ -115,6 +115,15 @@ class DualProductLineIT extends ItBase {
             "PUT /api/v1/admin/email-config",
             "POST /api/v1/admin/email-config/test",
             "GET /api/v1/admin/mail-config/summary",
+            // 运营登录（§7.8/§7.10，2026-11-23 运营端双入口计划 T2 落码）
+            "POST /api/v1/admin/auth/login",
+            // 运营账号管理与改密（§7.8/§7.10，2026-11-23 运营端双入口计划 T3/T4 落码）
+            "GET /api/v1/admin/accounts",
+            "POST /api/v1/admin/accounts/{id}/platform-role",
+            "DELETE /api/v1/admin/accounts/{id}/platform-role",
+            "POST /api/v1/admin/accounts/{id}/disable",
+            "POST /api/v1/admin/accounts/{id}/restore",
+            "PUT /api/v1/admin/me/password",
             "GET /api/v1/auth/human-verification",
             // 组织迁入（§7.4.6/§7.8）
             "GET /api/v1/admin/org-migrations/{org_id}",

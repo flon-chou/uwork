@@ -48,15 +48,15 @@ export default function OverviewPage() {
   const todos = [
     ...capItems
       .filter(item => item.status === 'draft')
-      .map(item => ({kind: 'draft' as const, text: `制品「${item.display_name}」待上传/发布`, path: '/catalog'})),
+      .map(item => ({kind: 'draft' as const, text: `制品「${item.display_name}」待上传/发布`, path: '/ops/catalog'})),
     ...expertItems
       .filter(item => item.status === 'draft')
-      .map(item => ({kind: 'draft' as const, text: `专家「${item.display_name}」待发布`, path: '/experts'})),
-    ...violations.map(text => ({kind: 'failed' as const, text: `每日对账差异：${text}`, path: '/reconcile'})),
+      .map(item => ({kind: 'draft' as const, text: `专家「${item.display_name}」待发布`, path: '/ops/experts'})),
+    ...violations.map(text => ({kind: 'failed' as const, text: `每日对账差异：${text}`, path: '/ops/reconcile'})),
     ...frozenSubjects.map(subject => ({
       kind: 'failed' as const,
       text: `冻结主体 ${subject.owner_type}/${subject.owner_id}（v${subject.version}）`,
-      path: '/reconcile',
+      path: '/ops/reconcile',
     })),
   ];
 
@@ -80,28 +80,28 @@ export default function OverviewPage() {
             label="已发布制品"
             value={capabilities.isLoading ? '—' : publishedCapabilities}
             loading={capabilities.isLoading}
-            onClick={() => navigate('/catalog')}
+            onClick={() => navigate('/ops/catalog')}
             hint="市场供给"
           />
           <MetricCard
             label="草稿制品"
             value={capabilities.isLoading ? '—' : draftCapabilities}
             loading={capabilities.isLoading}
-            onClick={() => navigate('/catalog')}
+            onClick={() => navigate('/ops/catalog')}
             hint="待发布"
           />
           <MetricCard
             label="已发布专家"
             value={experts.isLoading ? '—' : publishedExperts}
             loading={experts.isLoading}
-            onClick={() => navigate('/experts')}
+            onClick={() => navigate('/ops/experts')}
             hint="市场供给"
           />
           <MetricCard
             label="草稿专家"
             value={experts.isLoading ? '—' : draftExperts}
             loading={experts.isLoading}
-            onClick={() => navigate('/experts')}
+            onClick={() => navigate('/ops/experts')}
             hint="待发布"
           />
           <MetricCard
@@ -109,21 +109,21 @@ export default function OverviewPage() {
             value={channels.isLoading ? '—' : `${activeChannels} / ${channelItems.length}`}
             suffix="启用"
             loading={channels.isLoading}
-            onClick={() => navigate('/model/channels')}
+            onClick={() => navigate('/ops/model/channels')}
             hint="启用 / 总数"
           />
           <MetricCard
             label="生效价格版本"
             value={pricing.data?.rate_version ?? '—'}
             loading={pricing.isLoading}
-            onClick={() => navigate('/model/prices')}
+            onClick={() => navigate('/ops/model/prices')}
             hint="rate_version"
           />
           <MetricCard
             label="在售套餐"
             value={plans.isLoading ? '—' : onSalePlans}
             loading={plans.isLoading}
-            onClick={() => navigate('/plan')}
+            onClick={() => navigate('/ops/plan')}
             hint="已发布套餐数"
           />
           <MetricCard
@@ -137,21 +137,21 @@ export default function OverviewPage() {
             label="每日对账"
             value={daily.data ? (daily.data.healthy ? '恒等' : '差异') : '—'}
             loading={daily.isLoading}
-            onClick={() => navigate('/reconcile')}
+            onClick={() => navigate('/ops/reconcile')}
             hint={daily.data?.healthy ? '恒等通过' : `${violations.length} 条差异`}
           />
           <MetricCard
             label="冻结主体"
             value={hourly.isLoading ? '—' : frozenSubjects.length}
             loading={hourly.isLoading}
-            onClick={() => navigate('/reconcile')}
+            onClick={() => navigate('/ops/reconcile')}
             hint="按小时口径"
           />
           <MetricCard
             label="未配对告警"
             value={unpaired.isLoading ? '—' : (unpaired.data?.total ?? 0)}
             loading={unpaired.isLoading}
-            onClick={() => navigate('/reconcile')}
+            onClick={() => navigate('/ops/reconcile')}
             hint="计量关联缺失"
           />
         </Flex>
@@ -179,10 +179,10 @@ export default function OverviewPage() {
             <List
               size="small"
               dataSource={[
-                {label: '上传制品版本', path: '/catalog'},
-                {label: '发布专家定义', path: '/experts'},
-                {label: '调整价格与倍率', path: '/model/prices'},
-                {label: '打开对账看板', path: '/reconcile'},
+                {label: '上传制品版本', path: '/ops/catalog'},
+                {label: '发布专家定义', path: '/ops/experts'},
+                {label: '调整价格与倍率', path: '/ops/model/prices'},
+                {label: '打开对账看板', path: '/ops/reconcile'},
               ]}
               renderItem={item => (
                 <List.Item style={{cursor: 'pointer'}} onClick={() => navigate(item.path)}>

@@ -16,6 +16,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AuditService {
 
+    /** 登录入口审计 action：公共登录／运营登录（§7.10；IP 限流按入口分别计，账号失败锁定合计）。 */
+    public static final String AUDIT_LOGIN = "auth.login";
+
+    public static final String AUDIT_ADMIN_LOGIN = "auth.admin_login";
+
     /** 端侧批次事件（链已校验；T04：chainIndex 为跨批续接的绝对链位置）。 */
     public record DeviceEventEntry(
             String actorId, String action, Instant occurredAt, String entryHash,
@@ -227,26 +232,31 @@ public class AuditService {
         }
     }
 
-    /** 15 分钟窗口内某账号登录失败次数（锁定判定依据；软件设计 §7.5「限流」行）。 */
-    public int countDeniedSince(String action, String accountId, Instant since) {
+    /**
+     * 15 分钟窗口内某账号登录失败次数（锁定判定依据；软件设计 §7.5「限流」行）：
+     * 公共登录与运营登录两入口失败合计（同一密码面，换入口不清零）。
+     */
+    public int countLoginDeniedSince(String accountId, Instant since) {
         Integer count =
                 jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM system_audit_event WHERE action = ?"
+                        "SELECT COUNT(*) FROM system_audit_event WHERE action IN (?, ?)"
                                 + " AND outcome = 'denied' AND actor_id = ? AND occurred_at > ?",
                         Integer.class,
-                        action,
+                        AUDIT_LOGIN,
+                        AUDIT_ADMIN_LOGIN,
                         accountId,
                         Timestamp.from(since));
         return count == null ? 0 : count;
     }
 
-    /** 小时窗口内某 IP 登录尝试次数（单 IP 20 次/小时；软件设计 §7.5）。 */
-    public int countLoginAttemptsFromIp(Instant since, String ip) {
+    /** 小时窗口内某 IP 经指定登录入口的尝试次数（单 IP 20 次/小时；软件设计 §7.5；按入口分别计）。 */
+    public int countLoginAttemptsFromIp(String auditAction, Instant since, String ip) {
         Integer count =
                 jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM system_audit_event WHERE action = 'auth.login'"
+                        "SELECT COUNT(*) FROM system_audit_event WHERE action = ?"
                                 + " AND occurred_at > ? AND metadata->>'$.ip' = ?",
                         Integer.class,
+                        auditAction,
                         Timestamp.from(since),
                         ip);
         return count == null ? 0 : count;

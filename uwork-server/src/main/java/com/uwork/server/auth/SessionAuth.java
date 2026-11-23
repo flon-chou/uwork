@@ -61,7 +61,8 @@ public class SessionAuth {
         if (currentPolicyVersion != policyVersion) {
             throw unauthorized("访问令牌策略版本已过期，请刷新");
         }
-        return new SessionPrincipal(accountId, sessionId, row.deviceId(), policyVersion);
+        // 会话域随稳定会话行带出（管理端访问权由拦截器按域校验，§7.10）；本层不设域限制——公共端点行为不变
+        return new SessionPrincipal(accountId, sessionId, row.channel(), row.deviceId(), policyVersion);
     }
 
     private static ApiException unauthorized(String detail) {

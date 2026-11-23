@@ -4,7 +4,7 @@ spring:
   datasource:
     # 直连默认口径（dev/prod 同款）：内网 MySQL 关闭 TLS 并允许公钥检索（caching_sha2_password 非 SSL 首连必需）；
     # 数据库侧启用 TLS 后改回 useSSL=true 即可
-    url: jdbc:mysql://${MYSQL_HOST:mysql}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:agentcore}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci
+    url: jdbc:mysql://${MYSQL_HOST:mysql}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:uwork_cloud}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci
     username: ${MYSQL_USER}
     password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -15,6 +15,11 @@ spring:
       connection-timeout: ${MYSQL_CONNECTION_TIMEOUT:30000}
       idle-timeout: ${MYSQL_IDLE_TIMEOUT:600000}
       max-lifetime: ${MYSQL_MAX_LIFETIME:1800000}
+  flyway:
+    # 云端建库＝Flyway 迁移链（迁移目录为唯一结构真源，软件设计 §2.7.1）：服务启动自动迁移。
+    # 不开 baseline-on-migrate：未发布，全环境自净库起，存量 dev/test 库一次性重建
+    locations: classpath:db/migration
+    baseline-on-migrate: false
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
 

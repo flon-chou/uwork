@@ -23,7 +23,8 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 | `make kernel-test` / `make kernel-lint` | 内核 pytest / ruff + mypy |
 | `make client-check` | 客户端 `tsc --noEmit` |
 | `make console-check` | 控制台类型检查与组件测试 |
-| `make cloud-test` | 云端 `mvn -q test` |
+| `make cloud-test` | 云端 `mvn -q test`（默认不含 `it` 组；全量 IT 见 Makefile 注释口径） |
+| `make cloud-migrate` / `make cloud-db-reset` | 云端库 Flyway 迁移 / 清空并重放迁移链（`CLOUD_DB` 默认测试库 `uwork_cloud_it`；dev 库须显式双要素确认，见 Makefile） |
 | `make check` | 以上全量门禁 |
 
 命令的完整定义以 [Makefile](Makefile) 为真源；改命令先改 Makefile，本文只做速查。uwork-client/frontend 另有 `pnpm dev`（开发）、`pnpm smoke:kernel`（内核冒烟）。
@@ -47,6 +48,7 @@ UWork：以通用「专家工作台」为底座、主聚焦政务文档整理的
 ### uwork-server（云端后台服务）
 
 - Java 25 + Spring Boot；测试 `make cloud-test`。
+- 库结构唯一真源＝Flyway 迁移链（`src/main/resources/db/migration`，软件设计 §2.7.1）：改表先登记再新增 `V{n}__x.sql`，已应用迁移不修改；本地库经 `make cloud-db-reset` 重建，服务启动自动迁移。
 - 错误体统一 RFC 9457（`{type,title,status,code,detail,trace_id}`，ProblemDetail 实现，`GlobalExceptionHandler` 已落）；成功响应直接返回资源 JSON，无 `{code,message,data}` 包装（架构 §4、ADR-022）。
 - 字符串/集合/日期/加密/脱敏等通用操作优先用 Hutool，禁自造工具轮子。
 - 禁止引用 uwork-client 资产，跨端只走接口（GUARDRAIL-14 扫描）。

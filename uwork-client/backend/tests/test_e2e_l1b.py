@@ -1,8 +1,10 @@
 """L1 后半链路（T-a08；内核侧 E2E）：体验套餐→默认空间会话→首轮对话→尾部消耗。
 
 形制沿 test_e2e_l1.py（真起 server＋内核＋仿真上游；复用其会话级 stack 与
-注册/登录代理链）。链路：注册即发放体验批次一次（source='trial'，TrialGrantIT
-先例的 Python 侧消费）→ 未选空间会话落默认空间（bind 省缺 space_id，D-09）
+注册/登录代理链）。链路：首个运营账号（Flyway V3 种子）经运营登录端点登录
+→ 经管理端建体验套餐与版本并发布（无种子前置，D-3；US-PLT-10 真实流程）
+→ 注册即发放体验批次一次（source='trial'，TrialGrantIT 先例的 Python 侧消费）
+→ 未选空间会话落默认空间（bind 省缺 space_id，D-09）
 → 选择模型经 ``POST /v1/chat/{id}/round`` 开轮（内核代发云端预检）→ 官方
 ``POST /chat/`` 首轮对话（模型出网只经云端模型网关，渠道指向仿真上游）→
 回复尾部消耗与余额（只读视图，GET /api/v1/me/balance 与 /api/v1/me/ledger）
@@ -24,7 +26,14 @@ from typing import Any
 import httpx
 import pytest
 import test_official_execution_probe as probe
-from cloud_stack import mysql_exec, mysql_query, reset_database, start_server, stop_server
+from cloud_stack import (
+    mysql_exec,
+    mysql_query,
+    ops_login,
+    reset_database,
+    start_server,
+    stop_server,
+)
 from test_e2e_l1 import KERNEL_SECRET, auth_headers, mail_code, wait_http
 
 SERVER_PORT = 18081  # 与 L1 前半（18080）分栈；跑前查端口残留
@@ -161,7 +170,44 @@ def _register_via_kernel(kernel_base: str, server_log: Path, email: str) -> dict
             json={"email": email, "code": code, "password": "sun-lamp-harbor"},
         )
         assert registered.status_code == 200, registered.text
-        return registered.json()
+    return registered.json()
+
+
+def _publish_trial_plan(bearer: str) -> str:
+    """经管理端建体验套餐与版本并发布（D-3：净库无体验套餐种子，发放由在售版本驱动）。"""
+    headers = {"Authorization": bearer}
+    plan = httpx.post(
+        f"{SERVER_BASE}/api/v1/admin/plans",
+        headers=headers,
+        json={"code": "trial-default", "audience": "trial"},
+        trust_env=False,
+        timeout=30,
+    )
+    assert plan.status_code == 200, plan.text
+    plan_id = plan.json()["plan_id"]
+    version = httpx.post(
+        f"{SERVER_BASE}/api/v1/admin/plans/{plan_id}/versions",
+        headers=headers,
+        json={
+            "version": 1,
+            "price": 0,
+            "billing_cycle": "one_time",
+            "credits_included": 1000,
+            "bonus_credits": 0,
+            "validity_days": 30,
+        },
+        trust_env=False,
+        timeout=30,
+    )
+    assert version.status_code == 200, version.text
+    published = httpx.post(
+        f"{SERVER_BASE}/api/v1/admin/plans/{plan_id}/versions/1/publish",
+        headers=headers,
+        trust_env=False,
+        timeout=30,
+    )
+    assert published.status_code == 200, published.text
+    return plan_id
 
 
 def _wait_round_finished(reply_id: str, timeout_s: int = 60) -> dict:
@@ -221,18 +267,9 @@ def test_l1_second_half_trial_default_space_round_consumption(
     kernel_base = stack["kernel"]
     stamp = int(time.time())
 
-    # —— 播种：渠道（指向仿真上游）→ 价格 → 体验套餐（operator 先注册不占发放）——
-    operator = _register_via_kernel(
-        kernel_base, server_log, f"l1b-op-{stamp}@example.com"
-    )
-    mysql_exec(
-        SERVER_DB,
-        "UPDATE business_account SET platform_role='operator'"
-        " WHERE primary_email=%s",
-        (f"l1b-op-{stamp}@example.com",),
-    )
+    # —— 运营前置：首个运营账号经运营登录端点登录（管理端只认 admin 会话域）——
+    operator_bearer = ops_login(SERVER_BASE)
     upstream_base = f"http://127.0.0.1:{probe._get_port(upstream)}"
-    operator_bearer = f"Bearer {operator['access_token']}"
     channel = httpx.post(
         f"{SERVER_BASE}/api/v1/admin/channels",
         headers={"Authorization": operator_bearer},
@@ -283,17 +320,9 @@ def test_l1_second_half_trial_default_space_round_consumption(
         " 'model-a', 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
         " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
     )
-    # 体验套餐：schema 种子（DECISION-29 draft）发布为在售（TrialGrantIT 同口径——
-    # 发放由配置驱动：published trial 版本存在即注册发放）
-    mysql_exec(
-        SERVER_DB,
-        "UPDATE business_plan SET status='published' WHERE id='pln0000trial'",
-    )
-    mysql_exec(
-        SERVER_DB,
-        "UPDATE business_plan_version SET status='published', published_at=NOW(6)"
-        " WHERE id='plv0000trial'",
-    )
+    # 体验套餐：净库无种子（DECISION-29 数值为运营建版参考）——经管理端建 trial 套餐与版本并发布
+    # （D-3，US-PLT-10 真实流程；发放由配置驱动：published trial 版本存在即注册发放）
+    _publish_trial_plan(operator_bearer)
 
     # —— 注册即发放一次（source='trial'；经内核代理注册链）——
     user = _register_via_kernel(

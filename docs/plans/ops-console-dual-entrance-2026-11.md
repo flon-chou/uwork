@@ -1,6 +1,6 @@
 # 运营端双入口与运营账号管理整改计划 v2（2026-11）
 
-> 状态=待批准 ｜ v1=双入口＋脚本 bootstrap（已废）；v2 按用户细化要求重写：**数据库 Flyway 迁移化、去「体验套餐」种子、种子化超管运营账号、任务细化到文件级**
+> 状态=已实施（2026-11-23；分支 `feat/ops-dual-entrance`，未合并、未推送，移交用户裁定。执行审核与计划—代码偏差处置见 §10，验证证据见 [verify-ops-console-dual-entrance-2026-11.md](../reports/verify-ops-console-dual-entrance-2026-11.md)） ｜ v1=双入口＋脚本 bootstrap（已废）；v2 按用户细化要求重写：**数据库 Flyway 迁移化、去「体验套餐」种子、种子化超管运营账号、任务细化到文件级**
 > 裁定链=2026-11-23 ①前后端双入口＋管理端改密/授权能力 ②DB 去脏种子＋Flyway＋超管初始化数据
 > 关联=[software-design.md §2.7.1/§7.8/§7.10](../design/software-design.md)、[console-ui.md §2/§5.1/§5.2](../design/console-ui.md)
 
@@ -129,3 +129,64 @@
 | refresh 轮换 channel 漂移 | T2 显式核对轮换路径＋AdminLoginIT 断言刷新后仍 admin 域 |
 | 存量 dev/test 库无 flyway_schema_history | 未发布无兼容包袱：一次性重建（边界已裁定） |
 | e2e/其它用例隐性依赖 trial 种子 | 测试矩阵全量跑绿即证；排查项已列 |
+
+## 10. 执行审核（实施代理逐批登记，2026-11-23）
+
+> 本节为执行期审核记录，不改写 §0～§9 裁定正文。落点复核发现的计划—代码事实偏差逐项登记（证据＋候选处置＋所选项与理由）；批次执行记录按批追加，提交哈希汇总见收尾报告 `docs/reports/verify-ops-console-dual-entrance-2026-11.md`。
+
+### 10.1 落点复核结论
+
+**矛盾项（计划判据与代码事实不一致）**
+
+| # | 项 | 证据 | 候选处置 | 所选与理由 |
+|---|---|---|---|---|
+| X-1 | V3 种子哈希算法 | 计划 §1 V3 与 D-1 写 `BCrypt(UWork@2026)`；代码事实 `PasswordHasher`=`Argon2PasswordEncoder(16,32,4,65536,3)`（`uwork-server/src/main/java/com/uwork/server/shared/PasswordHasher.java`），software-design §7.5 登记「Argon2id 唯一算法、无旧 BCrypt 兼容升级路径」；`Argon2PasswordEncoder.matches` 对非 `$argon2` 前缀的哈希恒为假 | ① 字面落 BCrypt 哈希；② 落 Argon2id 同款哈希（`PasswordHasher.encode` 生成）；③ 给校验加 BCrypt 兼容分支 | **选 ②**。① 使首个运营账号无法登录（§7 `AdminLoginIT`「种子超登登录成功」与 V-终验首步即败）；③ 直接违反 §7.5 既有设计。任务书 §5 的指令为条件式（「先读 `PasswordHasher` 配置，用同款生成」），读后同款即 Argon2id。② 保持 D-1 裁定值（凭证 `super@uwork.io`/`UWork@2026`＋开箱可登＋首登后改密）不变，仅把计划对算法的误述对齐设计真源；§7.10「部署与初始化」如实登记。**回退成本**：V3 一行哈希＋重建库 |
+
+**偏差项（事实性偏差，不涉裁定值）**
+
+| # | 项 | 事实 | 处置 |
+|---|---|---|---|
+| X-2 | 批次 0「计划入库」 | 计划文件已随 `d2b20b0` 新增、`9a71b75` 升 v2 入库（已跟踪） | 无内容可提交，不建空提交；`make guardrails` 基线 EXIT=0 作为批次 0 验证 |
+| X-3 | 体验套餐种子行号 | 实际 `cloud_schema.sql` L675-680（注释 2 行＋INSERT 4 物理行），非 L661-664 | 按内容定位迁出 V1（V1 主体 673 行与设计文档 §2.7.1 镜像逐行一致，唯一差异为 V2 的 channel 行） |
+| X-4 | 「表/视图/触发器」 | 现脚本无视图；触发器 2 个（`ledger_no_update`/`ledger_no_delete`，单语句、无 DELIMITER） | V1 原样迁入 |
+| X-5 | `make cloud-test` 覆盖面 | `cloud-test`=`mvn -q test`，pom `surefire.exclude.it=it` 默认排除 `it` 组，不执行任何 `*IT` | 服务端批次收口＝`make cloud-test`＋全量 IT（`mvn -q test -Dtest='*IT' -Dgroups=it -Dsurefire.exclude.it=`）双绿，计数取 surefire 报告 |
+| X-6 | `flyway:migrate` 可用性 | 仅加 `flyway-core`/`flyway-mysql` 依赖时，命令行直调 `org.flywaydb:flyway-maven-plugin:migrate` 缺数据库支持与驱动；且 Maven 对插件依赖不套用依赖管理，缺版本即 POM 解析失败 | pom 声明 `flyway-maven-plugin`（版本随 Boot BOM），插件依赖 `flyway-mysql`＋`mysql-connector-j` 显式取 BOM 属性 `${flyway.version}`/`${mysql.version}` |
+| X-7 | Flyway 依赖落法 | Spring Boot 4 的 Flyway 自动配置在独立模块 `spring-boot-flyway`，仅加 `flyway-core` 不触发启动迁移 | 依赖落 `spring-boot-starter-flyway`（含自动配置模块与 flyway-core）＋`flyway-mysql`，版本均随 Boot BOM（12.4.0） |
+
+**未覆盖项的落地选择**
+
+| # | 项 | 所选与理由 |
+|---|---|---|
+| Y-1 | 拦截器与运营登录端点 | 拦截器挂 `/api/v1/admin/**`，不排除登录端点则自锁：`excludePathPatterns("/api/v1/admin/auth/login")` |
+| Y-2 | 拦截器校验顺序 | role 先（非 operator → 403 `ADMIN_FORBIDDEN`，§7.8 既有登记与既有 IT 断言不变）、channel 后（operator＋非 `admin` 域 → 401） |
+| Y-3 | 既有 IT 的 operator 令牌 | 35 个 IT 经 `ItAccounts.registerOperator` 取公共令牌调管理端，T2 后必 401：改共享助手经运营登录端点换 `admin` 域令牌，既有 IT 断言与用例零改动 |
+| Y-4 | 限流计数口径 | IP 限流按入口分别计（合并会把既有 IT 推过 20 次/小时阈值）；账号失败锁定按两入口合计（更严、零波及） |
+| Y-5 | 运营改密的会话语义 | 既有 `updatePasswordAndBumpPolicy` 必递增 `policy_version`（会话即失效），与 T4「当前会话不强制失效」冲突：新增不递增的 `updatePassword` |
+| Y-6 | 目标账号不存在的错误码 | §7.8 无账号寻址码：T0 补登记 `ACCOUNT_NOT_FOUND`（404；已注销并入，不暴露存在性） |
+| Y-7 | 停用后的残留会话 | `SessionAuth` 不校验账号 status，停用不撤会话则残留管理端 access 最长 15 分钟可用：停用同事务撤销该账号全部稳定会话 |
+| Y-8 | 「最后一名在任 operator」判定 | 仅当操作减少在任集合时判定（操作后在任计数须 ≥ 1）；operator 行锁串行化 |
+| Y-9 | `cloud-db-reset` 白名单与 dev 库 | 计划并写「白名单限测试库」与「dev 库走此目标」：测试库默认放行，dev 库须 `CLOUD_DB=uwork_cloud`＋`UWORK_DEV_DB_CONFIRM=uwork_cloud` 双要素；「drop＋recreate」按既有表级 DROP 口径（不 DROP DATABASE，errno 3678 竞态） |
+| Y-10 | T3 审计 action 命名 | `operator.role.granted`/`operator.role.revoked`/`operator.disabled`/`operator.restored` |
+| Y-11 | console 令牌 key | 企业域沿用 `console_access_token`（企业入口即原公共登录路径），运营域 `console_ops_access_token` |
+| Y-12 | 公共端点对 `admin` 域会话 | 不校验 channel（最小闭环；边界-2 公共端点行为不变） |
+| Y-13 | 种子凭证明文落点 | software-design 无独立「部署说明节」：落 §7.10「部署与初始化」 |
+| Y-14 | 运营入口登录方式 | 运营登录端点 body 固定 `{email,password}`：`/ops/login` 仅邮箱密码，不按 auth-config 渲染其他方式 |
+| Y-15 | platform.md §1.2 IA 示意 | 引用 `/overview` 与旧登录口径，为直接受影响的需求侧示意：同步两行（T0 清单外） |
+| Y-16 | 运营账号写操作的并发串行化 | `business_account.platform_role` 无索引（V1 结构不改），operator 行锁读为短事务内的全表行锁（毫秒级）；账号量大时须加索引迁移（演进位，不在本计划） |
+| Y-17 | 运营改密的旧密尝试限流 | 计划 T4 未列（最小闭环）：未加限流，仅 denied 留痕；与公共改密「同量级限流」（§7.5）的对齐登记移交 |
+| Y-18 | 运营账号列表的规模与可见范围 | 计划只定 `{items:[…]}`：已注销不列（与寻址 404 同口径）、创建时间倒序至多 200 行、前缀归一大小写不敏感——已回写 §7.8 |
+| Y-19 | 改密 401 与前端会话失效语义冲突 | T4 裁定「旧密码错 → 401 AUTH_INVALID_CREDENTIALS」，而 console HTTP 封装既有口径为「带令牌 401＝会话失效（清令牌＋跳登录）」——输错旧密码会被登出且看不到文案。处置：封装增显式选项 `rawUnauthorized`（该 401 原样抛出问题体，不清令牌不跳转），仅改密调用使用；已回写 §7.8。候选①改服务端状态码（违裁定，未选）、②前端特判（所选） |
+| Y-20 | StatusTag 注册表登记 | 账号状态 `locked` 归入「待处理」语义（时钟形/警示色，文案「已锁定」）；账号页对 `active` 以 label 覆盖为「正常」——console-ui §6.1 适用列同步 |
+
+### 10.2 批次执行记录
+
+| 批次 | 验证证据 | 备注 |
+|---|---|---|
+| 0 | `make guardrails` EXIT=0（06/12/14/16 四项通过） | 计划已入库（X-2），无提交 |
+| 1 | `make guardrails` EXIT=0（含 GUARDRAIL-12 链接检查）；三份设计文档与术语表改动逐 hunk 目检 | 回写 software-design §2.7.1/§2.8/§2.9/§5.3/§7.5/§7.8/§7.10、console-ui §2/§5.1/§5.2/§5.3/§7/§11、platform §1.2；glossary 先登记「运营账号/会话域/首个运营账号/运营入口·企业入口」。提交 `f6e67d4` |
+| 2 | `make cloud-test` EXIT=0（surefire 11 类 51 例，0 失败 0 错误）；全量 IT EXIT=0（surefire 67 类 365 例，0 失败 0 错误 0 跳过）；`CloudSchemaIT` 4 例含服务启动自动迁移直证；`make cloud-migrate`、`make cloud-db-reset` 实测 EXIT=0；白名单红验（`agentcore_prod` 与未确认的 `uwork_cloud` 被拒）；`pytest tests/test_e2e_l1.py` 2 passed（dev 服务启动迁移路径）；`make guardrails`、`make kernel-lint` EXIT=0 | 依赖落法见 X-6/X-7。**批次间中间态**：L1 后半 `test_e2e_l1b.py` 依赖已迁出的 trial 种子与 operator 公共令牌，批次 7 D-3 收口前为红（`make e2e-l1` 该段）。提交 `19d2ffb` |
+| 3 | `make cloud-test` EXIT=0（surefire 11 类 51 例）；全量 IT EXIT=0（surefire 68 类 373 例，0 失败 0 错误 0 跳过）；新增 `AdminLoginIT` 8 例；`make guardrails` EXIT=0 | 既有 35 个经 `ItAccounts.registerOperator` 取令牌的 IT 断言与用例零改动通过（Y-3）；`DualProductLineIT` 端点登记清单补 `POST /api/v1/admin/auth/login`。**判据落点说明**：「公共端点令牌调管理端 → 401」本批以既有端点 `/api/v1/admin/audit-events` 为采样（`/api/v1/admin/accounts` 于批次 4 实现，届时补该路径断言）。提交 `2dd9cc1` |
+| 4 | `make cloud-test` EXIT=0（surefire 11 类 51 例）；全量 IT EXIT=0（surefire 70 类 385 例，0 失败 0 错误 0 跳过）；新增 `AdminAccountsIT` 8 例（含并发互回收红验）、`AdminPasswordIT` 4 例；`AdminLoginIT` 补 `/api/v1/admin/accounts` 的 401 断言；`AdminPermissionIT` 全端点采样纳入 6 个新端点；`make guardrails` EXIT=0 | 自我保护两码 `OPERATOR_SELF_REVOCATION_FORBIDDEN`/`LAST_OPERATOR_PROTECTED` 为 §7.8 既有登记，本批落码；`ACCOUNT_NOT_FOUND` 按 T0 登记落码。提交 `33e59c3` |
+| 5 | `make console-check` EXIT=0（typecheck 通过；vitest 119 例全过，基线 101＋新增 18）；`pnpm build` EXIT=0（构建产物不入库）；`make guardrails` EXIT=0 | 令牌 key 取舍见 Y-11。既有 `Login.test`／`http.test` 中直接断言被改行为的用例随行为同步改写（旧「统一登录走公共端点」语义已被裁定替换）；`AdminLayout` 的 F-24 operator 探测与域切换器由入口域门控替代。Header 用户区名随入口域显示（企业入口不再误显「平台运营」）。console-ui §5.2 顺带补登既有遗漏的 `/ops/ineffectiveness`。**既有现象**：vitest 日志 107 条 jsdom `getComputedStyle(elt, pseudoElt)` 未实现报错来自既有渲染表格的测试（基线提交 `c0144ee` 同数），非本批引入。提交 `9e817b4` |
+| 6 | `make console-check` EXIT=0（typecheck 通过；vitest 22 文件 130 例全过）；`pnpm build` EXIT=0；`make guardrails` EXIT=0（含 GUARDRAIL-14：改密弹层置共享层、布局壳挂入口，未反向导入业务域） | `/ops/accounts` 由占位转实现；运营入口用户菜单增「修改密码」。Y-19 的 401 语义冲突由组件测试暴露后处置；账号页加载失败只呈现错误与重试，不误显空态。提交 `238202d` |
+| 7 | `make check` EXIT=0（护栏四项、paths-check、kernel-test 296 例、kernel-lint、client-check 125 例、console-check 130 例、cloud-test）；`make e2e-l1` EXIT=0（L1 前半 IT 1 例＋跨端链 3 例）；清空报告目录后复取纯净计数：cloud-test 11 类 51 例、全量 IT 71 类 386 例（0 失败 0 跳过）；`make guardrails` EXIT=0 | D-3：`test_e2e_l1b.py` 改为首个运营账号经运营登录端点登录、经管理端建体验套餐与版本并发布。**全量门禁暴露的隐性依赖**：`make check` 首跑 kernel-test 红 2 例——`test_e2e_l5_client.py` 以 operator 公共令牌调管理端（被会话域校验拒），同样改经运营登录端点取令牌（共享助手 `cloud_stack.ops_login`）后复跑通过。V-终验整链落 `OpsConsoleFlowIT`（真机浏览器走查剔除，移交） |

@@ -16,9 +16,11 @@
 
 **签到功能**：用户已裁定不需要（2026-11-23，定性过度设计）。全仓代码、文档、全部提交历史预检零命中；本轮审核亦未发现确属签到的残留。**无残留**。
 
+**复核轮（同日晚间，报告初稿后自查纠错）**：初稿提交后主会话复查自身工作，发现并修复 4 项——①初轮修复引入回归：进入会话对复用的最近会话无条件重绑，而内核 bind 对已归属会话不幂等（会把自定义空间里的会话挪走）——改为 `planEnter` 纯函数决策，铁律「任何路径不改既有会话归属」，8 例测试先红后绿；②侧栏「新会话」/首页「开始新会话」此前语义是复用最近会话（实机恒一条），改 `fresh` 真新建；③侧栏列表数据来源失败时改显式「不可用＋重试」（fail-closed），不伪装空态；④初轮漏跑的门补齐（详见 §12）。初稿中三处写得比证据强的表述已在正文改写（DeviceIT 归因、主题测试红锚点、抽样数量）。
+
 ## 2. 阶段 1～5 逐条核对表
 
-六份取证底稿（含每条 GWT 的实现位置、用例位置与断言内容）由子代理产出、主会话复核；下表为总表，GWT 级明细见各阶段要点。复核方式：全部「不通过」逐条验据；「部分」中影响面最大的 8 条验据（阶段 1 四条、US-ENT-09、US-CLI-16、CreditGuard 未挂载、Login 缓存值偏差）；「通过」抽 3 条验据（US-PLT-16/US-PLT-19/US-ENT-02，断言实质核实）。
+六份取证底稿（含每条 GWT 的实现位置、用例位置与断言内容）由子代理产出、主会话复核；下表为总表，GWT 级明细见各阶段要点。复核方式：全部「不通过」逐条验据；「部分」中影响面最大的 8 条验据（阶段 1 四条、US-ENT-09、US-CLI-16、CreditGuard 未挂载、Login 缓存值偏差）；「通过」抽 5 条验据（US-PLT-16/US-PLT-19/US-ENT-02/US-PLT-09/US-CLI-46，断言实质核实；11%）。
 
 ### 2.1 阶段 1（US-CLI-01/02/03/05）——4 条全部「部分」
 
@@ -59,7 +61,7 @@ skip 纪律：密钥缺失固定 skip，`test_gate_summary.py:15-25` 六家全�
 
 | 编号 | 结论 | 要点 |
 |---|---|---|
-| US-ENT-09 组织策略 | 部分→**本轮已修复** | `GET /api/v1/me/organization` 缺已登记的 `allowed_capability_ids` 与 `custom_capability_disabled`（software-design §7.4 表 2026-11-23 登记；OrganizationService.overview 只返回 allowed_model_ids＋quota）。后果：BV-3 内核强制恒跳过（custom_capability.py:164）、BV-4 内核层恒跳过（capability_assembly.py:230，云端①层保底）、BV-5 市场置灰恒不触发（Capabilities.tsx:89）；内核/前端用例全部 stub 该端点、服务端 IT 无字段断言——阶段 5「BV-1~5 全部补验通过」仅 stub 口径成立。主会话已亲验两端（登记 vs 实现）并修复：OrganizationService.java 补两字段（TINYINT 兼容 Boolean 分支）＋PolicyIT 成员可见摘要断言先红后绿（commit 6f77878） |
+| US-ENT-09 组织策略 | 部分→**本轮已修复** | `GET /api/v1/me/organization` 缺已登记的 `allowed_capability_ids` 与 `custom_capability_disabled`（software-design §7.4 表 2026-11-23 登记；OrganizationService.overview 只返回 allowed_model_ids＋quota）。后果：BV-3 内核强制恒跳过（custom_capability.py:164）、BV-4 内核层恒跳过（capability_assembly.py:230，云端①层保底）、BV-5 市场置灰恒不触发（Capabilities.tsx:89）；内核/前端用例全部 stub 该端点、服务端 IT 无字段断言——阶段 5「BV-1~5 全部补验通过」仅 stub 口径成立。主会话已亲验两端（登记 vs 实现）并修复：OrganizationService.java 补两字段（TINYINT 兼容 Boolean 分支）＋PolicyIT 成员可见摘要断言先红后绿（commit 6f77878）；复核轮补验内核消费端——custom_capability.py:164 与 capability_assembly.py:230 确从本响应取键，修复前守卫恒跳过属实 |
 
 其余：BV-1/BV-2 补验属实（test_spaces.py:665-809/:947-1000＋Workspace.test.tsx:141-162）；US-ENT-01/09 执行层判据（Q-4 五项）收口属实。③层「模型列表置灰」仅落组织页视图、Chat 入口无过滤（判据弱化，待裁定 A-6 相关）；客户端 Organization/InvitedRegister 无组件测试（verify-phase4 §6.3 已登记 P1 技术债）。
 
@@ -69,7 +71,7 @@ skip 纪律：密钥缺失固定 skip，`test_gate_summary.py:15-25` 六家全�
 
 | 关键条目 | 结论 | 要点 |
 |---|---|---|
-| US-CLI-16 默认空间与左侧两组列表 | 不通过→**本轮已修复** | 判据＝应用侧栏分两组（client.md:451/458/466「打开侧栏」；§8.6「左侧会话/任务列表两组」）；实现把两组放在 Workspace 页面左栏（Workspace.tsx:502 aside.uw-ws-side，:516-530 分组），AppShell 侧栏只有导航（:38-59）；Workspace.test 只断言页面分组且渲染裸 Workspace 不经 AppShell——测试锁的是页面不是侧栏。根源＝文档双口径（client.md §1.2 vs client-ui.md 旧文），实现取了后者。连带缺陷：main/chat.ts 仅显式 spaceId 才 bind，零配置「进入会话」不触发按会话默认空间落位，「按会话」组实机恒空（Workspace.test:190-211 固化该行为）。**修复**（commit 5e22805）：SessionTree 组件落侧栏两组（上组平铺/下组可展开，两组可收起，空间行管理入口 `/workspace?space=`）；主进程 `chat:listSessions` 聚合（官方 agent×会话×内核 /v1/spaces×新端点 GET /v1/sessions/bindings——§8.13 登记）；enterChat 进入会话后总是 bind（省略＝按会话默认空间，幂等）；「工作空间」退出导航组；测试 AppShell 6 例＋composeSidebar 3 例＋内核 bindings 1 例（先红后绿） |
+| US-CLI-16 默认空间与左侧两组列表 | 不通过→**本轮已修复** | 判据＝应用侧栏分两组（client.md:451/458/466「打开侧栏」；§8.6「左侧会话/任务列表两组」）；实现把两组放在 Workspace 页面左栏（Workspace.tsx:502 aside.uw-ws-side，:516-530 分组），AppShell 侧栏只有导航（:38-59）；Workspace.test 只断言页面分组且渲染裸 Workspace 不经 AppShell——测试锁的是页面不是侧栏。根源＝文档双口径（client.md §1.2 vs client-ui.md 旧文），实现取了后者。连带缺陷：main/chat.ts 仅显式 spaceId 才 bind，零配置「进入会话」不触发按会话默认空间落位，「按会话」组实机恒空（Workspace.test:190-211 固化该行为）。**修复**（commit 5e22805）：SessionTree 组件落侧栏两组（上组平铺/下组可展开，两组可收起，空间行管理入口 `/workspace?space=`）；主进程 `chat:listSessions` 聚合（官方 agent×会话×内核 /v1/spaces×新端点 GET /v1/sessions/bindings——§8.13 登记）；enterChat 进入会话后总是 bind（省略＝按会话默认空间，幂等）；「工作空间」退出导航组；测试 AppShell 6 例＋composeSidebar 3 例＋内核 bindings 1 例（先红后绿）。**复核轮修正**（commit 3188142）：初轮「总是 bind」对复用会话引入改归属回归——改 `planEnter` 纯函数决策（复用不动归属、仅无归属会话落默认空间、指定空间在空间内复用/新建）；「新会话」「开始新会话」改 fresh 真新建；列表来源失败显式不可用＋重试（fail-closed） |
 | 前端半边整缺 | 部分 | US-CLI-37 启停、40 自定义能力创建、41 卸载按钮、31 专家选择器、30 权限声明确认页——preload 能力面仅 4 方法（preload/index.ts:50-58） |
 | 无实现判据 | 部分 | US-CLI-11②「当前空间」、38③ 权限扩大重新确认、30⑥ 专家策略白名单内核层（expert_sync/expert_api 零策略闸）、14④ 未登记符号链接写必拒 |
 | 无用例判据 | 部分 | 12④ 网络盘确认分支、39③ 事件流审计 state∈{denied,error}、18③ 记忆写入带 space_id/来源会话（memory_registry.py:38 仅目录名） |
@@ -117,13 +119,14 @@ skip 纪律：密钥缺失固定 skip，`test_gate_summary.py:15-25` 六家全�
 | make e2e-l1 | 0 | L1FirstHalfIT＋test_e2e_l1/l1b |
 | make e2e-l2 ~ e2e-l10 | 0 | 逐门单独执行，全绿 |
 | make e2e-foundation | 0 | 1 例（1.42s，单文件大用例为既有形制） |
-| 全量 IT（首轮，未清库） | 1 | 386 例 1 失败：DeviceIT.指纹与公钥不一致拒绝:104 期望 400 得 200 |
+| 全量 IT（首轮，未清库） | 1 | 386 例 1 失败：DeviceIT.指纹与公钥不一致拒绝:104 期望 400 得 200（根因未定位，见下） |
 | DeviceIT 单独复跑 | 0 | 4/4 绿 |
 | 全量 IT（清库后重跑） | **0** | **71 类 386 例 0 失败 0 跳过**（`make cloud-db-reset CLOUD_DB=uwork_cloud_it` 后） |
+| 全量 IT（复核轮，分支末端再清库重跑） | 0 | 71 类 386 例 0 失败（服务端修复入库后复验） |
 | console build | 0 | — |
 | make poc-gateway | 未执行 | 需上游密钥（既有阻断口径） |
 
-DeviceIT 归因：共享测试库 `uwork_cloud_it` 跨类残留（首轮前 e2e 门已在该库留数据；指纹判重负例被先前类留下的同指纹行影响）。代码无缺陷；Makefile 全量 IT 无前置清库步骤为可改进点（M-6，未擅改）。
+DeviceIT 首轮失败归因（如实版）：三种复现尝试均未复现——单跑绿；全量跑完的脏库上单跑绿；清库→跑 L1FirstHalfIT（设备域同源数据）→单跑仍绿。初稿曾写「归因为共享库跨类残留」，该推测被上述实验否定，根因未定位；按一次性波动登记待观察（若复现，按 GUARDRAIL-07 走修复前失败回归流程）。相关改进见 M-6。
 
 ## 6. 阶段 6 就绪度表（只审计，未开工）
 
@@ -148,7 +151,7 @@ DeviceIT 归因：共享测试库 `uwork_cloud_it` 跨类残留（首轮前 e2e 
 | M-3 | 中 | CreditGuard/RetrievalFailureNotice 零挂载；Chat 不消费内核产品事件、无模型选择器 | 登记未修（渲染层接线，涉 US-CLI-27/29/43/46/76 判据载体设计） |
 | M-4 | 中 | 阶段 1 前端用例空白（Login/Register/Forgot）；Login 断网缓存值偏差 | 登记未修 |
 | M-5 | 中 | PoC 载体形态缺口五项（PoC-1 高档单档/弱断言、PoC-2 无 assert＋模型清单过期、PoC-3 混合流与延迟、PoC-4 阈值、PoC-6 后台路径） | 登记未修（多需密钥注入后才有意义） |
-| M-6 | 中 | Makefile 全量 IT 无前置清库，跨类残留致 DeviceIT 假红 | 登记未修（改命令属工程口径，待裁定 A-7） |
+| M-6 | 中 | DeviceIT 首轮出现一次未定位失败（三种复现尝试均绿）；另全量 IT 无前置清库惯例，首轮曾混入历史脏数据变量 | 登记待观察（清库前置属工程口径，待裁定 A-7） |
 | L-1 | 低 | MeteringIT.java:101 注释错位；e2e-l5 门不含 GatewayProxyIT 等主落点；HAZARD-22 红绿日志仅存 /tmp | 登记未修 |
 | L-2 | 低 | workspace.ts:109 注释与实现不符；重复回调用例 2 次 vs 判据 3 次；US-CLI-23 文案 | 登记未修 |
 | L-3 | 低 | border-default 对 canvas ≈1.2:1（§7「控件边界 ≥3:1」字面与实际多通道设计不符） | 待裁定 A-5（建议改条款措辞） |
@@ -179,7 +182,7 @@ DeviceIT 归因：共享测试库 `uwork_cloud_it` 跨类残留（首轮前 e2e 
 - 根因一（主）：`themeForAppearance` 把 `var(--uw-*)` 喂 antd 种子，antd 对部分种子做取色运算（FastColor 解析失败按黑算）——探针与 DOM 双实证（H-1）。修复：`theme/solids.ts` 实色单源（默认皮肤与 tokens.css、黛山覆盖与 skins/dai.css **逐键相等，等值测试看守**）；九个参与运算的种子全部实色化；var() 仅保留给原样透传面（阴影/组件桥接）。
 - 根因二：暗档主按钮白字 2.7:1（M-1）——colorTextLightSolid 在纸白/墨黑间按对主色对比度择优（默认暗档墨字，与自绘按钮同语言；黛山亮蓝白字 4.55）。
 - 根因三：黛山深色激活页签 2.92:1（M-2）——CSS 轴覆盖至 `--uw-action-primary-text`（文字职）。
-- 断言面扩展：theme-solids.test 10 例——CSS↔JS 等值（2）＋四组合×角色对比度（正文/次级 ≥4.5、元信息 ≥3、链接 ≥4.5、实底 ≥4.5、选中前景对合成底 ≥4.5）（4）＋antd 派生回归（colorLink/colorLinkActive/colorSplit 健康性、种子面零 var()、实底达标）（4）。修复前该测试组红（colorLink #000000 等锚点）。
+- 断言面扩展：theme-solids.test 10 例——CSS↔JS 等值（2）＋四组合×角色对比度（正文/次级 ≥4.5、元信息 ≥3、链接 ≥4.5、实底 ≥4.5、选中前景对合成底 ≥4.5）（4）＋antd 派生回归（colorLink/colorLinkActive/colorSplit 健康性、种子面零 var()、实底达标）（4）。缺陷本体的实证方式＝antd `getDesignToken` 直接探针（浅色 colorLink=#000000、深色 #030303、colorSplit rgba(0,0,0,0.01) 等派生值系探针实测，非测试回放）；新测试锁定修复后的行为，未在旧代码上回放。
 - 视觉走查：preview 桩桥（5298=基线 before／5299=修复后 after），四组合×全页面截图 56 张（临时目录），关键 10 张压缩入库 `docs/reports/assets/phase1-6-audit-2026-11/`；DOM 计算样式审计（亮度<0.09 且面积>1.5 万 px² 深块、叶子文本 fg×有效背景 <3.0）：before 浅色 Billing 2 条深块命中（rgb(1,1,1)/rgb(2,2,2)），after 四组合全部页面 darkBlocks=0、lowContrast=0（深色档深块为设计底板正常取值；认证页渐变载体为审计口径限制，经 token 对计算达标）。**局限声明：本轮执行模型无图像输入，截图未经模型目检，结论以计算审计＋等值测试为准；截图供人工过目。**
 
 ## 10. 历史结论勘误
@@ -200,7 +203,19 @@ DeviceIT 归因：共享测试库 `uwork_cloud_it` 跨类残留（首轮前 e2e 
 | 4d496e2 | fix(client): antd 种子实色化（黑派生与按钮对比） |
 | 6f77878 | fix(server): me/organization 补齐两登记字段（PolicyIT 先红后绿） |
 | f8c5df8 | fix(client): 激活页签文字职＋截图入库 |
-| （收尾） | docs: 审核报告定稿＋README 索引 |
+| 3188142 | fix(client): 复核轮——planEnter 不改既有归属＋新会话真新建＋列表不可用态（8 例先红后绿，前端 152 全绿） |
+| （收尾） | docs: 审核报告定稿＋README 索引＋复核轮勘误 |
+
+## 12. 复核轮记录（报告初稿后的自查纠错，2026-11-23）
+
+初稿提交（ad5b8ce）后，主会话按「进度检查」要求复查自身工作，发现以下问题并处置：
+
+1. **初轮修复引入回归（H-2 附带）**：enterChat「总是 bind」对复用的最近会话无条件重绑；内核 bind 对已归属会话不幂等（bind_session 只对本会话自己的默认空间幂等，其余路径会改绑并换执行根，spaces.py:69-111）——从首页进入即可能把自定义空间里的会话挪走。修复＝`planEnter` 纯函数（chat-sidebar.ts）＋主进程按决策执行＋归属清单 fail-closed；8 例测试先红后绿（planEnter 6＋新会话 fresh 1＋不可用态 1），前端全量 152 例绿。
+2. **「新会话」语义**：既有实现是「复用该 Agent 最近会话」（官方列表 newest first），侧栏列表在实机上只会有一条——用户点名的「会话任务记录没有」只解决了一半。修复＝侧栏「新会话」与首页「开始新会话」传 `fresh:true`；工作空间页头入口保持 H-4 复用语义（其测试断言未动）。
+3. **漏跑的门补齐**：服务端修复（6f77878）后未整跑过全量 IT——复核轮清库重跑 71 类 386 例 0 失败；动了内核联调面未跑 `pnpm smoke:kernel`——补跑 SMOKE_PASS（agentscope 2.0.12）；文档提交后的 guardrails——补跑四项全过，**GUARDRAIL-16 内核预算 9593/9600，仅余 7 行**（后续内核改动极易触门，需留意）。
+4. **初稿三处表述强于证据，已改写**：DeviceIT 归因（推测→三种复现实验否定，根因未定位）；主题「测试修复前红」（实为探针实证，测试未回放旧代码）；通过项抽样 3 条→补至 5 条（11%）。
+
+未做（如实登记）：Electron 真机端到端（新侧栏数据通道的 pytest＋单测＋类型检查已覆盖，未起真客户端走通全链）；console 浏览器走查（见 §8 移交）；A-1～A-8 待用户裁定。
 
 收尾门实测（全部退出码 0）：make client-check（26 文件 144 例，含本轮新增 20 例）｜make kernel-test｜make kernel-lint（ruff+mypy strict）｜make console-check｜make cloud-test｜make guardrails（四项，含 GUARDRAIL-16 内核预算——本轮内核新增约 40 行后仍达标）。
 

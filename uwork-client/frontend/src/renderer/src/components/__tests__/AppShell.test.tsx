@@ -2,7 +2,7 @@
 // 在底部个人信息行（2026-11-23 用户裁定）＋「工作空间」不再作导航项。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -80,7 +80,11 @@ describe("进入会话口径（复核修复）", () => {
     renderShell();
     await userEvent.click(screen.getByRole("button", { name: /新会话/ }));
     expect(enter).toHaveBeenCalledWith({ fresh: true });
-    expect(await screen.findByTestId("location")).toHaveTextContent("/chat/s-new/agent-1");
+    // 导航在 click 的 act 作用域外异步完成，用可重试断言（并行满载下 findBy* 偶发取到旧值）
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent("/chat/s-new/agent-1"),
+      { timeout: 5000 },
+    );
   });
 
   it("内核不可达时列表显示不可用与重试，不伪装成空态", async () => {

@@ -53,7 +53,9 @@ FOLDER_STATUS_BY_CODE: dict[str, int] = {
     SPACE_NAME_TAKEN: 409,
 }
 
-# L1 系统目录黑名单（§8.5「非系统目录」；posix/darwin 保守集，根目录自身同拒）
+# L1 系统目录黑名单（§8.5「非系统目录」；posix/darwin 保守集，根目录自身同拒）。
+# M-6：macOS symlink 双形态并收（/tmp→/private/tmp、/var→/private/var）——
+# 绑定按 resolve 后路径比对，原形态与 resolve 形态都在表内即命中。
 _SYSTEM_DIR_DENYLIST: frozenset[str] = frozenset(
     {
         "/",
@@ -66,6 +68,9 @@ _SYSTEM_DIR_DENYLIST: frozenset[str] = frozenset(
         "/bin",
         "/sbin",
         "/var",
+        "/private/var",
+        "/tmp",
+        "/private/tmp",
         "/dev",
         "/proc",
         "/sys",

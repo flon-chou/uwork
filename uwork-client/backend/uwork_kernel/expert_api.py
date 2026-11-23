@@ -24,7 +24,8 @@ from uwork_kernel.expert_sync import (
 
 CloudDetail = Callable[[str, str | None], tuple[int, dict[str, object], str]]
 CloudVersionCheck = Callable[[list[dict[str, object]]], list[dict[str, object]]]
-CloudArchive = Callable[[dict[str, object]], bytes]
+# H-2：市场补装随制品回签名（x-uwork-signature 头，base64；缺失/非法＝None）
+CloudArchive = Callable[[dict[str, object]], tuple[bytes, bytes | None]]
 
 
 def _as_int(value: object) -> int:
@@ -62,7 +63,9 @@ def _default_version_check(server_url: str) -> CloudVersionCheck:
 
 
 def _default_archive(server_url: str, bearer: str) -> CloudArchive:
-    def archive(binding: dict[str, object]) -> bytes:
+    def archive(binding: dict[str, object]) -> tuple[bytes, bytes | None]:
+        import base64
+
         import httpx
 
         cid = str(binding["capability_id"])
@@ -72,7 +75,12 @@ def _default_archive(server_url: str, bearer: str) -> CloudArchive:
             headers={"Authorization": bearer}, trust_env=False, timeout=60)
         if response.status_code != 200:
             raise OSError(f"制品下载失败：{response.status_code}")
-        return response.content
+        raw = response.headers.get("x-uwork-signature", "")
+        try:  # 非法 base64 视同未提供（阶段机 fail-closed 拒，不虚构通过）
+            signature = base64.b64decode(raw, validate=True) if raw else None
+        except ValueError:
+            signature = None
+        return response.content, signature
 
     return archive
 

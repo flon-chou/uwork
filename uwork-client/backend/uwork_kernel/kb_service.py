@@ -5,11 +5,10 @@
   ``knowledge_bases/index/``）；manifest 只存库名/嵌入模型/collection/
   chunker/维度/schema_version（无密钥）；嵌入模型建库锁定不可改（换模型＝
   新建库，UI 明示）。
-- ``import_docs``：确认 ``cloud_embedding_disclosure`` 后派发导入；管线
-  状态机由 ``uwork_kernel.kb_import.ImportPipeline`` 承载（单文件上限
-  拆分，随泳道 c）——本模块重导出其公共面保持既有接口不变。
-- ``delete_kb``：级联清理（向量＋记录＋源文件），二次确认。
-- ``rebuild_index``：停句柄后一键重建派生态。
+- ``import_docs``：确认 ``cloud_embedding_disclosure`` 后派发导入（H-1：b64
+  物化时点在告知确认之后）；状态机由 kb_import.ImportPipeline 承载（单文件
+  上限拆分，随泳道 c）——本模块重导出其公共面保持既有接口不变。
+- ``delete_kb``：级联清理（向量＋记录＋源文件），二次确认；rebuild 重建派生态。
 """
 
 from __future__ import annotations
@@ -44,7 +43,9 @@ from uwork_kernel.kb_import import (
     read_docs,
     write_docs,
 )
-from uwork_kernel.knowledge_base import KnowledgeBaseRegistry
+from uwork_kernel.knowledge_base import (
+    KnowledgeBaseRegistry,
+)
 from uwork_kernel.knowledge_base import (
     default_embedding_factory as default_embedding_factory,
 )
@@ -61,6 +62,14 @@ KB_NOT_FOUND = "KB_NOT_FOUND"
 KB_EMBEDDING_LOCKED = "KB_EMBEDDING_LOCKED"
 KB_CONFIRM_REQUIRED = "KB_CONFIRM_REQUIRED"
 KB_DISCLOSURE_REQUIRED = "KB_DISCLOSURE_REQUIRED"
+
+
+def require_disclosure(confirmed: bool) -> None:
+    """云嵌入告知确认门（H-1：b64 物化前先过门，未确认零落盘）。"""
+    if confirmed:
+        return
+    raise KbError(KB_DISCLOSURE_REQUIRED,
+                  "云嵌入告知未确认：须先确认外发片段/目标服务/费用（US-CLI-75）")
 
 MANIFEST_SCHEMA_VERSION = 1
 KB_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
@@ -84,10 +93,6 @@ class KbMeta:
     chunker: str = "approx_token"
     schema_version: int = MANIFEST_SCHEMA_VERSION
     created_at: float = 0.0
-
-
-def _now() -> float:
-    return time.time()
 
 
 def _new_kb_id() -> str:
@@ -129,7 +134,7 @@ class KbService:
         (kb_dir / RAW_DIR).mkdir(parents=True, exist_ok=True)
         meta = KbMeta(
             kb_id=kb_id, name=clean, embedding_model=embedding_model,
-            dimensions=dimensions, collection=f"kb_{kb_id}", created_at=_now(),
+            dimensions=dimensions, collection=f"kb_{kb_id}", created_at=time.time(),
         )
         self._write_manifest(kb_dir, meta)
         write_docs(kb_dir, {})
@@ -205,11 +210,7 @@ class KbService:
         confirmed_disclosure: bool,
     ) -> list[ImportRun]:
         """异步导入：派发管线（不阻塞调用方）；失败显式 error。"""
-        if not confirmed_disclosure:
-            raise KbError(
-                KB_DISCLOSURE_REQUIRED,
-                "云嵌入告知未确认：须先确认外发片段/目标服务/费用（US-CLI-75）",
-            )
+        require_disclosure(confirmed_disclosure)
         runs = self._pipeline.stage(kb_id, files)
         self._pipeline.spawn(self._target(kb_id), runs)
         return runs
@@ -312,8 +313,7 @@ def build_kb_router(service: KbService) -> APIRouter:
     router = APIRouter()
 
     async def _guard(call: Callable[[], Any]) -> dict[str, Any]:
-        # 形制同 spaces 先例：KbError → HTTPException(detail={code,message})；
-        # 兼容同步与协程调用（isawaitable 判定）
+        # 形制同 spaces 先例：KbError→HTTPException(detail={code,message})；兼容同步与协程
         try:
             result = call()
             if inspect.isawaitable(result):
@@ -366,21 +366,25 @@ def build_kb_router(service: KbService) -> APIRouter:
 
     @router.post("/v1/kb/{kb_id}/import")
     async def import_docs(kb_id: str, body: KbImportRequest) -> dict[str, Any]:
-        staged = materialize_b64(
-            [(item.filename, item.content_b64) for item in body.files]
-        )
-        payload = await _guard(
-            lambda: {"runs": service.import_docs(
-                kb_id, staged, confirmed_disclosure=body.confirmed_disclosure
-            )}
-        )
+        async def call() -> dict[str, Any]:  # H-1：确认门先行，b64 物化后移至门后
+            require_disclosure(body.confirmed_disclosure)
+            staged = materialize_b64(
+                [(item.filename, item.content_b64) for item in body.files])
+            return {"runs": await service.import_docs(
+                kb_id, staged, confirmed_disclosure=True)}
+
+        try:
+            payload = await _guard(call)
+        except ValueError as exc:  # 非法文件名拒（422，零落盘）
+            raise HTTPException(422, detail={"message": str(exc)}) from exc
         return {"runs": [asdoc(run) for run in payload["runs"]]}
 
     @router.post("/v1/kb/{kb_id}/rebuild")
     async def rebuild(kb_id: str, body: KbConfirmRequest) -> dict[str, Any]:
-        payload = await _guard(
-            lambda: {"runs": service.rebuild_index(kb_id, confirm=body.confirm)}
-        )
+        async def call() -> dict[str, Any]:  # 协程在 _guard 内先 await 再装帧
+            return {"runs": await service.rebuild_index(kb_id, confirm=body.confirm)}
+
+        payload = await _guard(call)
         return {"runs": [asdoc(run) for run in payload["runs"]]}
 
     @router.post("/v1/kb/{kb_id}/search")

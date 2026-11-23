@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import sqlite3
 import zipfile
@@ -39,9 +40,19 @@ from uwork_kernel.installer_guard import (
     CAPABILITY_SYMLINK_FOUND,
     GuardLimits,
     InstallerGuard,
+    sha256_file,
 )
 
 CID = "ab3cdefghijk"  # 合法 12 字符短 ID（§2.3.1）
+
+# H-2：marketplace 源强制验签的测试签名面（公钥随安装器注入＋制品签名）
+_SIGNING = Ed25519PrivateKey.generate()
+_PUB = _SIGNING.public_key().public_bytes_raw()
+
+
+def _signed(archive: Path) -> bytes:
+    """对制品 sha256 摘要签名（与云端 ArtifactSigner 同约定；marketplace 判据共用）。"""
+    return _SIGNING.sign(bytes.fromhex(sha256_file(Path(archive))))
 
 
 class Crash(Exception):
@@ -117,8 +128,8 @@ def test_legal_archive_full_pipeline(data_root: Path, tmp_path: Path) -> None:
     from uwork_kernel.installer_core import CapabilityInstaller
 
     archive = _write_archive(tmp_path / "demo.zip")
-    installer = CapabilityInstaller(data_root)
-    result = installer.install(archive, CID, "marketplace")
+    installer = CapabilityInstaller(data_root, platform_public_key=_PUB)
+    result = installer.install(archive, CID, "marketplace", signature=_signed(archive))
 
     target = data_root / "capabilities" / "skills" / CID
     assert (target / "SKILL.md").read_bytes().startswith(b"---")
@@ -150,7 +161,7 @@ def test_symlink_archive_rejected_no_half_artifact(
     archive = _write_archive(tmp_path / "evil.zip", symlink="evil-link")
     installer = CapabilityInstaller(data_root)
     with pytest.raises(InstallError) as ei:
-        installer.install(archive, CID, "marketplace")
+        installer.install(archive, CID, "organization")
     assert ei.value.code == CAPABILITY_SYMLINK_FOUND
 
     # 无可装配半成品；载荷清理；仅元数据级失败证据
@@ -174,7 +185,7 @@ def test_zip_bomb_rejected(data_root: Path, tmp_path: Path) -> None:
     )
     installer = CapabilityInstaller(data_root, guard=guard)
     with pytest.raises(InstallError) as ei:
-        installer.install(archive, CID, "marketplace")
+        installer.install(archive, CID, "organization")
     assert ei.value.code == CAPABILITY_ARCHIVE_BOMB
     assert not (data_root / "capabilities" / "skills" / CID).exists()
 
@@ -190,7 +201,7 @@ def test_deep_path_rejected(data_root: Path, tmp_path: Path) -> None:
     )
     installer = CapabilityInstaller(data_root)
     with pytest.raises(InstallError) as ei:
-        installer.install(archive, CID, "marketplace")
+        installer.install(archive, CID, "organization")
     assert ei.value.code == CAPABILITY_ARCHIVE_DEEP_PATH
     assert not (tmp_path / "etc").exists() and not (tmp_path.parent / "etc").exists()
 
@@ -205,7 +216,7 @@ def test_digest_mismatch_rejected(data_root: Path, tmp_path: Path) -> None:
     installer = CapabilityInstaller(data_root)
     with pytest.raises(InstallError) as ei:
         installer.install(
-            archive, CID, "marketplace", expected_sha256="0" * 64
+            archive, CID, "organization", expected_sha256="0" * 64
         )
     assert ei.value.code == CAPABILITY_DIGEST_MISMATCH
 
@@ -218,7 +229,7 @@ def test_platform_signature(data_root: Path, tmp_path: Path) -> None:
 
     signing = Ed25519PrivateKey.generate()
     archive = _write_archive(tmp_path / "demo.zip")
-    signature = signing.sign(archive.read_bytes())
+    signature = signing.sign(bytes.fromhex(sha256_file(archive)))
     installer = CapabilityInstaller(
         data_root, platform_public_key=signing.public_key().public_bytes_raw()
     )
@@ -243,15 +254,14 @@ def test_platform_signature(data_root: Path, tmp_path: Path) -> None:
 def test_update_keeps_backup_until_commit(data_root: Path, tmp_path: Path) -> None:
     from uwork_kernel.installer_core import CapabilityInstaller
 
-    installer = CapabilityInstaller(data_root)
-    installer.install(_write_archive(tmp_path / "v1.zip"), CID, "marketplace")
+    installer = CapabilityInstaller(data_root, platform_public_key=_PUB)
+    installer.install(_write_archive(tmp_path / "v1.zip"), CID, "marketplace",
+                      signature=_signed(tmp_path / "v1.zip"))
     target = data_root / "capabilities" / "skills" / CID
 
-    result = installer.update(
-        _write_archive(tmp_path / "v2.zip", files={"capability.json": _manifest(version="2.0.0")}),
-        CID,
-        "marketplace",
-    )
+    v2 = _write_archive(
+        tmp_path / "v2.zip", files={"capability.json": _manifest(version="2.0.0")})
+    result = installer.update(v2, CID, "marketplace", signature=_signed(v2))
     assert result.version == "2.0.0"
     rows = _install_rows(data_root)
     assert len(rows) == 1 and rows[0]["version"] == "2.0.0"
@@ -268,12 +278,12 @@ def test_same_version_rejected(data_root: Path, tmp_path: Path) -> None:
     from uwork_kernel.installer_core import CapabilityInstaller
 
     installer = CapabilityInstaller(data_root)
-    installer.install(_write_archive(tmp_path / "v1.zip"), CID, "marketplace")
+    installer.install(_write_archive(tmp_path / "v1.zip"), CID, "organization")
     target = data_root / "capabilities" / "skills" / CID
     before = (target / "SKILL.md").read_bytes()
 
     with pytest.raises(InstallError) as ei:
-        installer.update(_write_archive(tmp_path / "v1b.zip"), CID, "marketplace")
+        installer.update(_write_archive(tmp_path / "v1b.zip"), CID, "organization")
     assert ei.value.code == CAPABILITY_SAME_VERSION
     # 磁盘不动、安装行不动
     assert (target / "SKILL.md").read_bytes() == before
@@ -285,13 +295,13 @@ def test_failed_update_keeps_old_version(data_root: Path, tmp_path: Path) -> Non
     from uwork_kernel.installer_core import CapabilityInstaller
 
     installer = CapabilityInstaller(data_root)
-    installer.install(_write_archive(tmp_path / "v1.zip"), CID, "marketplace")
+    installer.install(_write_archive(tmp_path / "v1.zip"), CID, "organization")
     target = data_root / "capabilities" / "skills" / CID
 
     # 新版制品含符号链接 → 校验失败 → 旧版仍完整可用（先装新版再切流量的失败分支）
     with pytest.raises(InstallError):
         installer.update(
-            _write_archive(tmp_path / "v2-evil.zip", symlink="x"), CID, "marketplace"
+            _write_archive(tmp_path / "v2-evil.zip", symlink="x"), CID, "organization"
         )
     assert (target / "SKILL.md").is_file()
     assert _install_rows(data_root)[0]["version"] == "1.0.0"
@@ -332,7 +342,7 @@ def test_crash_after_switch_target_has_new_version(
     from uwork_kernel.installer_core import CapabilityInstaller
 
     installer = CapabilityInstaller(data_root)
-    installer.install(_write_archive(tmp_path / "v1.zip"), CID, "marketplace")
+    installer.install(_write_archive(tmp_path / "v1.zip"), CID, "organization")
 
     def crash() -> None:
         raise Crash
@@ -345,7 +355,7 @@ def test_crash_after_switch_target_has_new_version(
                 files={"capability.json": _manifest(version="2.0.0")},
             ),
             CID,
-            "marketplace",
+            "organization",
         )
     # 新版已切换（rename 先于 SQL）：目标符合新版本内容，SQL 未提交
     target = data_root / "capabilities" / "skills" / CID
@@ -361,7 +371,7 @@ def test_operation_mutex(data_root: Path, tmp_path: Path) -> None:
     from uwork_kernel.installer_core import CapabilityInstaller
 
     installer = CapabilityInstaller(data_root)
-    installer.install(_write_archive(tmp_path / "v1.zip"), CID, "marketplace")
+    installer.install(_write_archive(tmp_path / "v1.zip"), CID, "organization")
     # 直接落一条非终态操作模拟崩溃残留
     with sqlite3.connect(data_root / "install.db") as conn:
         conn.execute(
@@ -381,7 +391,7 @@ def test_operation_mutex(data_root: Path, tmp_path: Path) -> None:
                 files={"capability.json": _manifest(version="2.0.0")},
             ),
             CID,
-            "marketplace",
+            "organization",
         )
     assert ei.value.code == CAPABILITY_OPERATION_IN_PROGRESS
 
@@ -395,7 +405,7 @@ def test_uninstall_persists_operation_then_recycles(
     from uwork_kernel.installer_core import CapabilityInstaller
 
     installer = CapabilityInstaller(data_root)
-    installer.install(_write_archive(tmp_path / "demo.zip"), CID, "marketplace")
+    installer.install(_write_archive(tmp_path / "demo.zip"), CID, "organization")
     target = data_root / "capabilities" / "skills" / CID
 
     installer.uninstall(CID)
@@ -418,7 +428,7 @@ def test_installer_endpoints(data_root: Path, tmp_path: Path) -> None:
     cache.mkdir(parents=True)
     archive = _write_archive(cache / "demo.zip")
     app = FastAPI()
-    app.include_router(build_installer_router(data_root))
+    app.include_router(build_installer_router(data_root, platform_public_key=_PUB))
     client = TestClient(app)
 
     listed = client.get("/v1/capabilities")
@@ -431,6 +441,7 @@ def test_installer_endpoints(data_root: Path, tmp_path: Path) -> None:
             "version": "1.0.0",
             "archive_path": str(archive),
             "origin": "marketplace",
+            "signature": base64.b64encode(_signed(archive)).decode(),
         },
     )
     assert resp.status_code == 200, resp.text

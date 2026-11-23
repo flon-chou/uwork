@@ -84,6 +84,22 @@ from uwork_kernel.spaces import SpaceWorkspaceManager, build_spaces_router
 BOOTSTRAP_DIR = "bootstrap"
 
 
+def load_platform_public_key() -> bytes | None:
+    """读 env ``UWORK_PLATFORM_PUBLIC_KEY``（Ed25519 公钥 base64，主进程注入）。
+
+    H-2 裁定：读取/解码失败视同未注入——marketplace 源拒装（fail-closed），
+    非市场源不受影响。
+    """
+    raw = os.environ.get("UWORK_PLATFORM_PUBLIC_KEY")
+    if not raw:
+        return None
+    try:
+        key = base64.b64decode(raw, validate=True)
+    except ValueError:
+        return None
+    return key if len(key) == 32 else None  # Ed25519 公钥定长 32 字节
+
+
 def build_app(
     data_root: Path,
     secret: bytes,
@@ -278,8 +294,10 @@ def build_app(
         assert kb_service is not None
         app.include_router(build_kb_router(kb_service))
         # —— 泳道 b 产品路由挂接段（T-b01/T-b06；§3.18 登记；跨泳道共享文件：只追加）——
+        platform_public_key = load_platform_public_key()  # H-2：市场验签公钥
         app.include_router(
-            build_installer_router(data_root, account_dir=account_dir)
+            build_installer_router(data_root, account_dir=account_dir,
+                                   platform_public_key=platform_public_key)
         )
         app.include_router(
             build_custom_router(
@@ -292,7 +310,8 @@ def build_app(
         app.include_router(build_migration_router(data_root))
         # —— 泳道 b 专家域端点（T-b08；§4.9；只追加）——
         app.include_router(build_experts_router(
-            ExpertSync(account_dir, data_root=data_root)))
+            ExpertSync(account_dir, data_root=data_root,
+                       platform_public_key=platform_public_key)))
         # —— 泳道 b 启停端点（T-b04；§3.18；只追加）——
         app.include_router(
             build_enable_disable_router(

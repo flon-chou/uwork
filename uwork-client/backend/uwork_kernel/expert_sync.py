@@ -46,7 +46,8 @@ VERSION_CHECK_WINDOW = 60.0  # §4.3：每轮前距上次校验 >60s 才批量�
 
 CloudDetail = Callable[[str, str | None], tuple[int, dict[str, object], str]]
 CloudVersionCheck = Callable[[list[dict[str, object]]], list[dict[str, object]]]
-CloudArchive = Callable[[dict[str, object]], bytes]
+# H-2：市场补装制品下载同时回签名（archive 字节，Ed25519 签名；无签名＝None）
+CloudArchive = Callable[[dict[str, object]], tuple[bytes, bytes | None]]
 CredentialCheck = Callable[[str], bool]
 
 _AUDIT = logging.getLogger("uwork_kernel.expert_audit")
@@ -87,15 +88,17 @@ class ExpertSync:
                  cloud_version_check: CloudVersionCheck | None = None,
                  cloud_archive: CloudArchive | None = None,
                  credential_check: CredentialCheck | None = None,
-                 data_root: Path | None = None) -> None:
+                 data_root: Path | None = None,
+                 platform_public_key: bytes | None = None) -> None:
         self.account_dir = account_dir
         self._cloud_detail = cloud_detail or _offline_detail_stub
         self._cloud_version_check = (
             cloud_version_check or _offline_version_check_stub)
         self._cloud_archive = cloud_archive
         self._credential_check = credential_check
-        self._installer = (CapabilityInstaller(data_root) if data_root is not None
-                           else None)
+        self._installer = (
+            CapabilityInstaller(data_root, platform_public_key=platform_public_key)
+            if data_root is not None else None)
         self._entries: dict[str, _Entry] = {}
         self._last_version_check = 0.0
 
@@ -327,17 +330,21 @@ class ExpertSync:
         return found
 
     def _backfill(self, binding: dict[str, object]) -> None:
-        """绑定补装（复用 T-b01 阶段机；云端制品经注入通道下载入 cache/）。"""
+        """绑定补装（复用 T-b01 阶段机；云端制品经注入通道下载入 cache/）。
+
+        H-2：市场补装路径带 signature（云通道随制品回签名；缺签在阶段机
+        fail-closed 拒 ``CAPABILITY_SIGNATURE_REQUIRED``）。
+        """
         if self._installer is None or self._cloud_archive is None:
             return
-        data = self._cloud_archive(binding)
+        data, signature = self._cloud_archive(binding)
         cid = str(binding["capability_id"])
         staging = self._installer.data_root / "cache" / "custom-staging"
         staging.mkdir(parents=True, exist_ok=True)
         archive = staging / f"binding-{cid}-{secrets.token_hex(4)}.zip"
         archive.write_bytes(data)
         try:
-            self._installer.install(archive, cid, "marketplace")
+            self._installer.install(archive, cid, "marketplace", signature=signature)
         except InstallError as exc:
             if exc.code != "CAPABILITY_SAME_VERSION":
                 raise ExpertSyncError(exc.code, exc.message) from exc

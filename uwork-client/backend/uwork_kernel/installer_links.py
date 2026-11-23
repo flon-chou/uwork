@@ -92,9 +92,10 @@ class PluginInstaller:
         shutil.rmtree(staging_root, ignore_errors=True)
         staging_root.mkdir(parents=True)
         payload = staging_root / "payload"
-        try:  # 第 1/2 步：校验＋三防解包
+        try:  # 第 1/2 步：校验＋三防解包（H-2：marketplace 源 fail-closed 验签）
             report = self._guard.verify(archive, signature=signature,
-                                        public_key=self.installer.platform_public_key)
+                                        public_key=self.installer.platform_public_key,
+                                        require_signature=origin == "marketplace")
             if not report.ok or report.manifest is None:
                 raise PluginInstallError(report.code or "CAPABILITY_ARCHIVE_INVALID",
                                          report.message)

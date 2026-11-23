@@ -73,7 +73,8 @@ class CapabilityInstaller:
 
     guard 可注入（三防阈值定制）；before_install 钩子供安装前对账接线
     （§3.7「每次安装前触发」，T-b05）；platform_public_key 为市场制品
-    Ed25519 验签公钥（未配置＝跳过验签并如实上报，不虚构通过）。
+    Ed25519 验签公钥（H-2：marketplace 源缺签名/公钥即拒，fail-closed；
+    非市场源未配置＝跳过验签并如实上报，不虚构通过）。
     """
 
     def __init__(self, data_root: Path, *, scope: str = "device",
@@ -238,7 +239,8 @@ class CapabilityInstaller:
         self._update_operation(op_id, "verifying")
         report = self._guard.verify(archive, expected_sha256=expected_sha256,
                                     signature=signature,
-                                    public_key=self._platform_public_key)
+                                    public_key=self._platform_public_key,
+                                    require_signature=origin == "marketplace")
         if not report.ok or report.manifest is None:
             code = report.code or "CAPABILITY_ARCHIVE_INVALID"
             self._fail(op_id, code, report.message)

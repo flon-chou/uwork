@@ -21,6 +21,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
 import secrets
 import zipfile
@@ -80,6 +81,8 @@ class ImportReport:
     reinstall: tuple[LegacyItem, ...] = ()
     skipped: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
+    # M-7：拒收的符号链接明细（相对路径；不入制品、不中断整体导入）
+    skipped_symlinks: list[str] = field(default_factory=list)
 
 
 def _item_id(legacy_path: str) -> str:
@@ -178,6 +181,7 @@ class MigrationImport:
         imported: list[ImportEntry] = []
         skipped: list[str] = []
         failed: list[str] = []
+        skipped_symlinks: list[str] = []
         for item_id in ids:
             item = by_id.get(item_id)
             if item is None or not item.compatible:
@@ -187,14 +191,18 @@ class MigrationImport:
                 skipped.append(item_id)  # 重试幂等（origin_ref 溯源）
                 continue
             try:
-                cid = self._install_item(item)
+                cid, rejected = self._install_item(item)
             except Exception as exc:  # 逐项失败不阻断向导（可重试）
                 failed.append(item_id)  # 失败不损坏旧目录，可重试
                 _AUDIT.warning("迁移导入失败（%s）：%s", item.legacy_path, exc)
                 continue
+            # M-7：符号链接拒收明细（记 skipped，不中断整体导入）
+            skipped_symlinks.extend(
+                f"{item.legacy_path}/{rel}" for rel in rejected)
             imported.append(ImportEntry(cid, item.kind, item.legacy_path,
                                         item.display_name))
-        return ImportReport(tuple(imported), scan.reinstall, skipped, failed)
+        return ImportReport(tuple(imported), scan.reinstall, skipped, failed,
+                            skipped_symlinks)
 
     # —— 内部设施 ——
 
@@ -207,15 +215,27 @@ class MigrationImport:
                 (marker,)).fetchone()
         return row is not None
 
-    def _install_item(self, item: LegacyItem) -> str:
+    def _install_item(self, item: LegacyItem) -> tuple[str, list[str]]:
         legacy_root = (self.legacy_root if self.legacy_root is not None
                        else Path.home() / DEFAULT_LEGACY_ROOT)
         source = legacy_root / item.legacy_path
         cid = _new_capability_id()
+        rejected: list[str] = []
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as zf:
-            for child in sorted(source.rglob("*")):
-                if child.is_file():
+            # M-7：不跟随符号链接（os.walk followlinks=False）；链接目录/文件
+            # 一律拒收记明细——链接目标内容（如 ~/.ssh 文件）不得打进制品。
+            for root, dirnames, filenames in os.walk(source):
+                base = Path(root)
+                for name in sorted(dirnames):
+                    if (base / name).is_symlink():
+                        rejected.append(
+                            (base / name).relative_to(source).as_posix())
+                for name in sorted(filenames):
+                    child = base / name
+                    if child.is_symlink():
+                        rejected.append(child.relative_to(source).as_posix())
+                        continue
                     zf.writestr(child.relative_to(source).as_posix(),
                                 child.read_bytes())
             zf.writestr("capability.json", json.dumps({
@@ -229,7 +249,7 @@ class MigrationImport:
         self.installer.install(
             archive, cid, "migration",
             origin_ref=f"{MIGRATION_ORIGIN_REF}:{item.legacy_path}")
-        return cid
+        return cid, rejected
 
 
 def _new_capability_id() -> str:
@@ -281,6 +301,7 @@ def build_migration_router(data_root: Path) -> APIRouter:
                 "market_hint": item.market_hint,
             } for item in report.reinstall],
             "skipped": report.skipped, "failed": report.failed,
+            "skipped_symlinks": report.skipped_symlinks,
         }
 
     return router

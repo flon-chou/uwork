@@ -48,7 +48,7 @@ def _install_skill(data_root: Path, cid: str, name: str, installer: CapabilityIn
             {"capability_id": cid, "kind": "skill", "version": "1.0.0",
              "display_name": name}).encode())
         zf.writestr("SKILL.md", _skill_md(name))
-    installer.install(archive, cid, "marketplace")
+    installer.install(archive, cid, "organization")
 
 
 @pytest.fixture

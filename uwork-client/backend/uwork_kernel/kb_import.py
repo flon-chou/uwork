@@ -8,6 +8,8 @@
 - 云嵌入告知（US-CLI-75 边界）：``disclosure`` 分别明示外发片段/目标
   服务/费用；确认门槛由服务层 ``KB_DISCLOSURE_REQUIRED`` 把守。
 - 源文件先落 ``raw/``（删索引可留原件；索引可重建）。
+- filename 净化（H-1）：``sanitize_filename`` 统一 raw/ 与 b64 物化两处落盘，
+  物化时点在云嵌入告知确认之后（kb_service 端点先过确认门）。
 """
 
 from __future__ import annotations
@@ -45,6 +47,30 @@ LOCAL_PARSERS = (
 IMPORT_STATES = ("pending", "parsing", "chunking", "indexing", "ready", "error")
 
 RAW_DIR = "raw"
+
+MAX_FILENAME_BYTES = 255  # 与制品三防 max_name_bytes 同口径（§3.3.1）
+
+
+def sanitize_filename(filename: str) -> str:
+    """导入文件名净化（H-1：IPC 载体 filename 不可信，两处落盘点共用）。
+
+    取纯 basename；含 ``/``、``\\``、``..``、控制字符或超 255 字节即拒
+    （防绝对路径替换前缀、目录穿越与不可见名落盘，非法即拒不降级改名）。
+    """
+    if (
+        not filename
+        or "/" in filename
+        or "\\" in filename
+        or ".." in filename
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in filename)
+        or len(filename.encode("utf-8")) > MAX_FILENAME_BYTES
+    ):
+        raise ValueError(
+            f"非法导入文件名（含路径分隔/穿越/控制字符或超长）：{filename!r}")
+    name = Path(filename).name  # 纯 basename（双保险：形态异常同名拒）
+    if name != filename or name in (".", ".."):
+        raise ValueError(f"非法导入文件名：{filename!r}")
+    return name
 
 
 @dataclass
@@ -104,10 +130,11 @@ class ImportPipeline:
         docs = self._read_docs(kb_id)
         runs: list[ImportRun] = []
         for file in files:
+            clean = sanitize_filename(file.filename)  # H-1：raw/ 落盘名净化
             doc_id = secrets.token_hex(8)
             run = ImportRun(
                 doc_id=doc_id,
-                filename=file.filename,
+                filename=clean,
                 status="pending",
                 started_at=time.time(),
             )
@@ -226,16 +253,17 @@ def index_status_of(docs: dict[str, Any]) -> str:
 
 
 def materialize_b64(items: list[tuple[str, str]]) -> list[ImportFile]:
-    """IPC b64 载体物化为临时文件（preload 白名单通道形制）。"""
+    """IPC b64 载体物化为临时文件（preload 白名单通道形制；H-1 名单净化先行）。"""
     import base64
     import tempfile
 
     staged: list[ImportFile] = []
     for filename, content_b64 in items:
+        clean = sanitize_filename(filename)  # H-1：先净化后建临时目录（非法零落盘）
         temp_dir = Path(tempfile.mkdtemp(prefix="uwork-kb-import-"))
-        path = temp_dir / filename
+        path = temp_dir / clean
         path.write_bytes(base64.b64decode(content_b64))
-        staged.append(ImportFile(path=path, filename=filename))
+        staged.append(ImportFile(path=path, filename=clean))
     return staged
 
 

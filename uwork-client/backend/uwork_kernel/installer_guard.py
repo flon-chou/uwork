@@ -2,8 +2,9 @@
 
 单点封装「扫描→校验→安全解包」：
 - sha256 摘要（与市场元数据预期比对，``CAPABILITY_DIGEST_MISMATCH``）；
-- 平台 Ed25519 签名验证（市场/组织分发制品；公钥由装配注入，未配置时如实
-  上报 ``signature_verified=False``，不虚构通过）；
+- 平台 Ed25519 签名验证（市场/组织分发制品；公钥由装配注入；H-2 裁定：
+  marketplace 源签名/公钥任一缺失即拒 ``CAPABILITY_SIGNATURE_REQUIRED``
+  fail-closed 不降级放行；非市场源未配置时如实上报 ``signature_verified=False``）；
 - 解包三防（§3.3.1 staging）：zip 深路径/绝对路径/路径逃逸
   （``CAPABILITY_ARCHIVE_DEEP_PATH``）、炸弹＝总体积/单文件/压缩比/条目数
   超限（``CAPABILITY_ARCHIVE_BOMB``）、制品内符号链接必拒
@@ -36,6 +37,7 @@ CAPABILITY_ARCHIVE_DEEP_PATH = "CAPABILITY_ARCHIVE_DEEP_PATH"
 CAPABILITY_ARCHIVE_BOMB = "CAPABILITY_ARCHIVE_BOMB"
 CAPABILITY_DIGEST_MISMATCH = "CAPABILITY_DIGEST_MISMATCH"
 CAPABILITY_SIGNATURE_INVALID = "CAPABILITY_SIGNATURE_INVALID"
+CAPABILITY_SIGNATURE_REQUIRED = "CAPABILITY_SIGNATURE_REQUIRED"  # H-2 新码（§3.3.1）
 
 MANIFEST_FILENAME = "capability.json"
 KIND_ENTRY_FILES: dict[str, str] = {
@@ -161,8 +163,13 @@ class InstallerGuard:
         expected_sha256: str | None = None,
         signature: bytes | None = None,
         public_key: bytes | None = None,
+        require_signature: bool = False,
     ) -> GuardReport:
-        """sha256＋签名＋三防扫描＋清单结构校验（不解包）。"""
+        """sha256＋签名＋三防扫描＋清单结构校验（不解包）。
+
+        H-2 fail-closed：``require_signature``（origin=marketplace 装配传入）时
+        签名/公钥任一缺失即拒 ``CAPABILITY_SIGNATURE_REQUIRED``，不降级放行。
+        """
 
         def _report(
             ok: bool,
@@ -178,6 +185,12 @@ class InstallerGuard:
             return _report(
                 False, CAPABILITY_ARCHIVE_INVALID, f"制品文件不存在：{archive}", "", False
             )
+        if require_signature and (signature is None or public_key is None):
+            missing = "制品签名" if signature is None else "平台公钥"
+            return _report(
+                False, CAPABILITY_SIGNATURE_REQUIRED,
+                f"市场制品强制验签（fail-closed）：缺{missing}", "", False,
+            )
         digest = sha256_file(archive)
         if expected_sha256 is not None and digest != expected_sha256:
             return _report(
@@ -186,8 +199,9 @@ class InstallerGuard:
         signature_verified = False
         if signature is not None and public_key is not None:
             try:
+                # 签名覆盖面＝制品 sha256 摘要字节（hex→bytes，与云端 ArtifactSigner 同约定）
                 Ed25519PublicKey.from_public_bytes(public_key).verify(
-                    signature, archive.read_bytes()
+                    signature, bytes.fromhex(digest)
                 )
             except (InvalidSignature, ValueError) as exc:
                 return _report(

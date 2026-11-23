@@ -83,7 +83,7 @@ def _row(data_root: Path, cid: str) -> sqlite3.Row:
 def test_r1_staging_interrupt_marks_retryable(data_root: Path, tmp_path: Path) -> None:
     installer = CapabilityInstaller(data_root, crash_hooks={"after_stage": Crash})
     with pytest.raises(Crash):
-        installer.install(_archive(tmp_path / "a.zip"), CID, "marketplace")
+        installer.install(_archive(tmp_path / "a.zip"), CID, "organization")
     staging = Path(_ops(data_root)[0]["staging_path"]).parent
     assert staging.exists()
 
@@ -100,11 +100,11 @@ def test_r1_staging_interrupt_marks_retryable(data_root: Path, tmp_path: Path) -
 
 def test_r2_replay_commit_new_version(data_root: Path, tmp_path: Path) -> None:
     installer = CapabilityInstaller(data_root)
-    installer.install(_archive(tmp_path / "v1.zip"), CID, "marketplace")
+    installer.install(_archive(tmp_path / "v1.zip"), CID, "organization")
     updater = CapabilityInstaller(data_root, crash_hooks={"after_switch": Crash})
     with pytest.raises(Crash):
         updater.update(_archive(tmp_path / "v2.zip", version="2.0.0",
-                                body=b"new-body"), CID, "marketplace")
+                                body=b"new-body"), CID, "organization")
     target = data_root / "capabilities" / "skills" / CID
     assert (target / "SKILL.md").read_bytes() == b"new-body"  # 切换已发生
 
@@ -123,11 +123,11 @@ def test_r2_replay_commit_new_version(data_root: Path, tmp_path: Path) -> None:
 
 def test_r3_restore_old_version(data_root: Path, tmp_path: Path) -> None:
     installer = CapabilityInstaller(data_root)
-    installer.install(_archive(tmp_path / "v1.zip"), CID, "marketplace")
+    installer.install(_archive(tmp_path / "v1.zip"), CID, "organization")
     updater = CapabilityInstaller(data_root, crash_hooks={"after_backup": Crash})
     with pytest.raises(Crash):
         updater.update(_archive(tmp_path / "v2.zip", version="2.0.0",
-                                body=b"new-body"), CID, "marketplace")
+                                body=b"new-body"), CID, "organization")
     target = data_root / "capabilities" / "skills" / CID
     assert not target.exists()  # 旧版已移备份
 
@@ -143,11 +143,11 @@ def test_r3_restore_old_version(data_root: Path, tmp_path: Path) -> None:
 
 def test_r4_both_untrusted_marks_broken(data_root: Path, tmp_path: Path) -> None:
     installer = CapabilityInstaller(data_root)
-    installer.install(_archive(tmp_path / "v1.zip"), CID, "marketplace")
+    installer.install(_archive(tmp_path / "v1.zip"), CID, "organization")
     updater = CapabilityInstaller(data_root, crash_hooks={"after_switch": Crash})
     with pytest.raises(Crash):
         updater.update(_archive(tmp_path / "v2.zip", version="2.0.0",
-                                body=b"new-body"), CID, "marketplace")
+                                body=b"new-body"), CID, "organization")
     target = data_root / "capabilities" / "skills" / CID
     (target / "SKILL.md").write_bytes(b"corrupted")  # 双侧摘要均不符
 
@@ -182,7 +182,7 @@ def test_r5_orphan_quarantined_not_deleted(data_root: Path) -> None:
 
 def test_r6_content_mismatch_marks_broken(data_root: Path, tmp_path: Path) -> None:
     installer = CapabilityInstaller(data_root)
-    installer.install(_archive(tmp_path / "a.zip"), CID, "marketplace")
+    installer.install(_archive(tmp_path / "a.zip"), CID, "organization")
     target = data_root / "capabilities" / "skills" / CID
     (target / "SKILL.md").write_bytes(b"tampered")
 
@@ -203,7 +203,7 @@ def test_r7_unregistered_link_marks_plugin_broken(
             {"capability_id": PID, "kind": "plugin", "version": "1.0.0",
              "display_name": "P"}))
         zf.writestr("plugin.json", json.dumps({"skills": [], "connectors": []}))
-    plugins.install_plugin(tmp_path / "p.zip", PID, "marketplace")
+    plugins.install_plugin(tmp_path / "p.zip", PID, "organization")
     rogue = data_root / "capabilities" / "plugins" / PID / "links" / "roguelink222"
     rogue.symlink_to("../../../../../outside")
 
@@ -217,7 +217,7 @@ def test_r7_unregistered_link_marks_plugin_broken(
 
 def test_r8_terminal_staging_cleaned(data_root: Path, tmp_path: Path) -> None:
     installer = CapabilityInstaller(data_root)
-    installer.install(_archive(tmp_path / "a.zip"), CID, "marketplace")
+    installer.install(_archive(tmp_path / "a.zip"), CID, "organization")
     stale = data_root / "tmp" / "install-staleop0001"
     stale.mkdir(parents=True)
     (stale / "payload.txt").write_bytes(b"x")
@@ -232,7 +232,7 @@ def test_r8_terminal_staging_cleaned(data_root: Path, tmp_path: Path) -> None:
 
 def test_r9_uninstall_replay(data_root: Path, tmp_path: Path) -> None:
     installer = CapabilityInstaller(data_root)
-    installer.install(_archive(tmp_path / "a.zip"), CID, "marketplace")
+    installer.install(_archive(tmp_path / "a.zip"), CID, "organization")
     target = data_root / "capabilities" / "skills" / CID
     with sqlite3.connect(data_root / "install.db") as conn:  # 模拟卸载中断
         install_id = _row(data_root, CID)["id"]
@@ -287,7 +287,8 @@ def test_r10_endpoint_reconciles_before_install(
     app.include_router(build_installer_router(data_root))
     resp = TestClient(app).post(
         "/v1/capabilities/install",
-        json={"capability_id": CID, "archive_path": str(archive)},
+        json={"capability_id": CID, "archive_path": str(archive),
+              "origin": "organization"},  # H-2：marketplace 缺签即拒（r10 只判对账）
     )
     assert resp.status_code == 200, resp.text  # 先对账收敛 stale 操作再安装
     assert resp.json()["version"] == "1.0.0"

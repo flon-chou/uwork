@@ -10,6 +10,7 @@ cache/ 后交内核（§3.18 语义的实现分工）。
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import sqlite3
@@ -37,17 +38,21 @@ from uwork_kernel.installer_core import (
     CapabilityInstaller,
     InstallError,
 )
-from uwork_kernel.installer_guard import CAPABILITY_MANIFEST_INVALID
+from uwork_kernel.installer_guard import (
+    CAPABILITY_MANIFEST_INVALID,
+    CAPABILITY_SIGNATURE_REQUIRED,
+)
 from uwork_kernel.installer_recover import reconcile
 
 
 class InstallPayload(BaseModel):
-    """§3.18 install 请求体。"""
+    """§3.18 install 请求体（signature?：marketplace 源必填，H-2 裁定）。"""
 
     capability_id: str
     version: str | None = None
     archive_path: str
     archive_sha256: str | None = None
+    signature: str | None = None  # Ed25519 签名 base64（市场源必填）
     origin: str = "marketplace"
     scope: str = "device"
 
@@ -57,6 +62,7 @@ _STATUS_BY_CODE: dict[str, int] = {
     CAPABILITY_OPERATION_IN_PROGRESS: 409,
     CAPABILITY_NOT_INSTALLED: 404,
     CAPABILITY_ARCHIVE_LOCATION_INVALID: 422,
+    CAPABILITY_SIGNATURE_REQUIRED: 422,
     CAPABILITY_INSTALL_SWITCH_FAILED: 500,
 }
 
@@ -130,8 +136,8 @@ def build_installer_router(
     """泳道 b 能力安装路由（§3.18 登记；账号运行时挂接，票据鉴权复用壳层）。"""
 
     if before_install is None:
-        def before_install() -> None:  # §3.7：每次安装前对账（默认接线）
-            reconcile(data_root)
+        def before_install() -> None:  # §3.7：每次安装前对账（默认接线；M-5 双库）
+            reconcile(data_root, account_dir)
 
     installers: dict[str, CapabilityInstaller] = {
         "device": CapabilityInstaller(
@@ -167,6 +173,16 @@ def build_installer_router(
             )
         return archive
 
+    def _signature_of(payload: InstallPayload) -> bytes | None:
+        # H-2：marketplace 源必带 signature（base64；非法 base64 按缺签拒）
+        if payload.signature is None:
+            return None
+        try:
+            return base64.b64decode(payload.signature, validate=True)
+        except ValueError:
+            raise InstallError(
+                CAPABILITY_SIGNATURE_REQUIRED, "制品签名不是合法 base64") from None
+
     @router.get("/v1/capabilities")
     def list_capabilities(scope: str = "device") -> dict[str, object]:
         return {"capabilities": list_installed_view(_installer(scope))}
@@ -180,6 +196,7 @@ def build_installer_router(
                 payload.capability_id,
                 payload.origin,
                 expected_sha256=payload.archive_sha256,
+                signature=_signature_of(payload),
             )
             if payload.version is not None and payload.version != result.version:
                 raise InstallError(

@@ -1,13 +1,11 @@
 """安装中断恢复与幂等修复（T-b02/T-b05；§3.7；US-CLI-36）。
 
-reconcile（启动与每次安装前触发）：扫描非终态操作按 §3.7 七分支处置——
-①下载/校验/staging 中断→标记可重试 failed＋回收 staging（不误认无主目录）；
-②installing 且目标符合新摘要→重放 SQL 提交；③目标符合旧摘要且 staging 符合
-新摘要→重放切换；④目标缺失而备份符合旧摘要→恢复旧版＋failed；⑤旧新均不可
-信→broken＋证据保留；⑥无主目录→移设备级 quarantine/（无 TTL 自动删除——
-只准用户确认清理）；⑦已提交内容与清单不符→broken＋告警。插件链接清单比对
-（§3.7 末分支）联动 check_link_invariants：未登记/越界→插件置 broken。
-「无操作表引用且已终态的 staging 才可清理」；卸载中断按重放完成/还原收敛。
+reconcile（启动/每次安装前触发）按 §3.7 七分支处置非终态操作：①未动磁盘→
+failed 可重试＋回收 staging；②目标符合新摘要→重放 SQL 提交；③旧在位＋staging
+符合新摘要→重放切换；④备份符合旧摘要→恢复旧版；⑤旧新均不可信→broken＋证据
+保留；⑥无主目录→quarantine/（无 TTL，只准用户确认清理）；⑦已提交内容与清单
+不符→broken＋告警。插件链接比对联动 check_link_invariants；卸载中断按重放
+完成/还原收敛。M-5：账号域（platform.db）与设备域（install.db）两库都清点。
 """
 
 from __future__ import annotations
@@ -19,6 +17,7 @@ import os
 import shutil
 import sqlite3
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 CAPABILITY_LINK_UNREGISTERED = "CAPABILITY_LINK_UNREGISTERED"  # §3.6②
@@ -54,8 +53,7 @@ class RecoverReport:
 def check_link_invariants(data_root: Path) -> list[InvariantViolation]:
     """§3.6 三条不变量启动自检（①越界②未登记/target 变更③固定目录禁链接）。
 
-    只报告不改状态；置 broken 由对账器（T-b05 reconcile）按本清单处置。
-    """
+    只报告不改状态；置 broken 由对账器（T-b05 reconcile）按本清单处置。"""
     violations: list[InvariantViolation] = []
     for kind in ("skills", "connectors"):  # ③：固定目录内禁止任何链接
         fixed_root = data_root / "capabilities" / kind
@@ -65,8 +63,7 @@ def check_link_invariants(data_root: Path) -> list[InvariantViolation]:
             if path.is_symlink():
                 violations.append(InvariantViolation(
                     CAPABILITY_LINK_IN_FIXED_DIR,
-                    f"固定目录内出现链接（Agent 读取路径纯净性违例）：{path}",
-                    None))
+                    f"固定目录内出现链接（Agent 读取路径纯净性违例）：{path}"))
     plugins_root = data_root / "capabilities" / "plugins"
     if not plugins_root.is_dir():
         return violations
@@ -85,17 +82,16 @@ def check_link_invariants(data_root: Path) -> list[InvariantViolation]:
                     resolved = path.resolve()
                     if data_root.resolve() not in resolved.parents:
                         violations.append(InvariantViolation(
-                            CAPABILITY_LINK_ESCAPE,
-                            f"插件链接 target 越出数据根：{path} → {resolved}",
-                            plugin_dir.name))
+                            CAPABILITY_LINK_ESCAPE, f"插件链接 target 越出数据根："
+                            f"{path} → {resolved}", plugin_dir.name))
                     entry = registered.get(path.name)
                     if entry is not None:
                         expected = (links_dir / entry["target"]).resolve()
                         if resolved != expected:  # ②：登记 target 已变更
                             violations.append(InvariantViolation(
-                                CAPABILITY_LINK_UNREGISTERED,
-                                f"插件链接 target 已变更：{path} → {resolved}"
-                                f"（登记：{expected}）", plugin_dir.name))
+                                CAPABILITY_LINK_UNREGISTERED, f"插件链接 target"
+                                f" 已变更：{path} → {resolved}（登记：{expected}）",
+                                plugin_dir.name))
         for name in sorted(actual - set(registered)):  # ②：未登记链接
             violations.append(InvariantViolation(
                 CAPABILITY_LINK_UNREGISTERED, f"插件目录存在未登记链接：{name}",
@@ -117,34 +113,28 @@ def _registered_links(data_root: Path, plugin_dir: Path) -> dict[str, dict[str, 
     try:
         with contextlib.closing(sqlite3.connect(db_path)) as conn:
             row = conn.execute(
-                "SELECT links_json FROM business_capability_install"
-                " WHERE capability_id=? AND status!='uninstalled'"
+                "SELECT links_json FROM business_capability_install WHERE"
+                " capability_id=? AND status!='uninstalled'"
                 " AND deleted_at IS NULL", (plugin_dir.name,)).fetchone()
     except sqlite3.Error:
         return {}
-    if row is None or not row[0]:
-        return {}
     try:
-        raw = json.loads(str(row[0]))
+        raw = json.loads(str(row[0])) if row is not None and row[0] else []
     except json.JSONDecodeError:
         return {}
     if not isinstance(raw, list):
         return {}
-    return {
-        str(item.get("component_id")): {
-            "type": str(item.get("type", "symlink")),
-            "target": str(item.get("target", "")),
-        }
-        for item in raw
-        if isinstance(item, dict) and item.get("component_id")
-    }
+    return {str(item.get("component_id")): {
+                "type": str(item.get("type", "symlink")),
+                "target": str(item.get("target", ""))}
+            for item in raw
+            if isinstance(item, dict) and item.get("component_id")}
 
 
 def _dir_state(directory: Path, expected_sha: str | None = None) -> str | None:
     """目录可信性：读 uwork-install.json 逐文件摘要复验（§3.3.1）。
 
-    返回 'new'/'old'/None：expected_sha 匹配清单 archive_sha256 且逐文件一致
-    → 匹配语义由调用方命名；不匹配或清单缺失 → None（不可信）。
+    返回 'trusted'/None；expected_sha 不匹配或清单缺失/不符 → None（不可信）。
     """
     manifest_path = directory / INSTALL_MANIFEST_FILENAME
     if not manifest_path.is_file():
@@ -187,8 +177,6 @@ def _prune(path: Path, data_root: Path) -> None:
 
 
 def _finish_op(conn: sqlite3.Connection, op_id: str, stage: str, error: str) -> None:
-    from datetime import UTC, datetime  # 局部导入避免头部噪音
-
     now = datetime.now(UTC).isoformat()
     conn.execute(
         "UPDATE business_capability_install_operation SET stage=?, error=?,"
@@ -197,7 +185,7 @@ def _finish_op(conn: sqlite3.Connection, op_id: str, stage: str, error: str) -> 
 
 def _commit_install_row(conn: sqlite3.Connection, op_id: str, directory: Path,
                          base_dir: Path) -> None:
-    """分支②/③的 SQL 重放：安装行终态＋operation committed。"""
+    """分支②/③的 SQL 重放：安装行终态＋operation committed（M-5 基目录参数化）。"""
     op = conn.execute(
         "SELECT install_id, capability_id, target_version, target_archive_sha256"
         " FROM business_capability_install_operation WHERE id=?",
@@ -206,63 +194,40 @@ def _commit_install_row(conn: sqlite3.Connection, op_id: str, directory: Path,
     conn.execute(
         "UPDATE business_capability_install SET status='installed', version=?,"
         " directory=?, archive_sha256=? WHERE id=?",
-        (op[1] and str(op[2]), relative, str(op[3]), str(op[0])))
-    conn.execute(
-        "UPDATE business_capability_install SET version=? WHERE id=? AND kind!=''",
-        (str(op[2]), str(op[0])))
+        (str(op[2]), relative, str(op[3]), str(op[0])))
     _finish_op(conn, op_id, "committed", "")
 
 
 def reconcile(data_root: Path, account_dir: Path | None = None) -> RecoverReport:
-    """启动/安装前对账（§3.7）：七分支处置＋孤儿隔离＋链接不变量联动。"""
+    """启动/安装前对账（§3.7）：七分支处置＋孤儿隔离＋链接不变量联动。
+
+    M-5：账号域安装状态落 platform.db——account_dir 提供即两库都清点
+    （账号域崩溃滞留 in_progress 的操作按同协议收敛，不再永久滞留）。
+    """
     actions: list[RecoverAction] = []
-    quarantined: list[Path] = []
-    cleaned: list[Path] = []
     broken: list[str] = []
     db_path = data_root / "install.db"
-    if not db_path.is_file():
-        # 无库＝无任何记录归属（§1.4：记录丢失，能力文件成孤儿）——仍扫孤儿与链接
-        actions, quarantined, cleaned, broken = _scan_orphans(data_root, set())
-        violations = check_link_invariants(data_root)
-        return RecoverReport(tuple(actions), tuple(quarantined), tuple(cleaned),
-                             tuple(broken), tuple(violations))
+    if not db_path.is_file():  # 无库＝记录丢失（§1.4）——仍扫孤儿与链接
+        found = _scan_orphans(data_root, set())
+        return RecoverReport(tuple(found[0]), tuple(found[1]), tuple(found[2]),
+                             tuple(found[3]), tuple(check_link_invariants(data_root)))
+    referenced = _reconcile_ops(db_path, data_root, "device", data_root,
+                                actions, broken)
+    if account_dir is not None and (account_dir / "platform.db").is_file():
+        # M-5：账号库同协议对账（staging 一律在数据根 tmp/，基目录换账号目录）
+        referenced |= _reconcile_ops(account_dir / "platform.db", data_root,
+                                     "account", account_dir, actions, broken)
+    quarantined: list[Path] = []
+    cleaned: list[Path] = []
+    # ⑥ 无主目录 → quarantine（无 TTL 自动删除，只准用户确认清理）
     with contextlib.closing(sqlite3.connect(db_path)) as conn:
-        conn.row_factory = sqlite3.Row
-        ops = conn.execute(
-            "SELECT * FROM business_capability_install_operation"
-            " WHERE stage NOT IN ('committed','failed') ORDER BY created_at"
-        ).fetchall()
-        active_targets = {str(op["target_path"]) for op in ops}
-        with conn:
-            for op in ops:
-                actions.extend(_recover_operation(conn, data_root, op))
-            # ⑦ 已提交安装内容与制品内容清单不符 → broken＋告警
-            for row in conn.execute(
-                "SELECT capability_id, directory, archive_sha256 FROM"
-                " business_capability_install WHERE scope='device'"
-                " AND status='installed' AND deleted_at IS NULL"
-            ).fetchall():
-                directory = data_root / str(row["directory"])
-                if directory.is_dir() and _dir_state(
-                        directory, str(row["archive_sha256"])) is None:
-                    conn.execute(
-                        "UPDATE business_capability_install SET status='broken'"
-                        " WHERE capability_id=? AND scope='device'",
-                        (str(row["capability_id"]),))
-                    broken.append(str(row["capability_id"]))
-                    actions.append(RecoverAction(
-                        None, str(row["capability_id"]), "content_mismatch",
-                        "已提交内容与制品内容清单不符（§3.7 分支⑦）"))
-        # ⑥ 无主目录 → quarantine（无 TTL 自动删除，只准用户确认清理）
-        referenced = set(active_targets)
         for row in conn.execute(
-            "SELECT directory FROM business_capability_install"
-            " WHERE scope='device' AND deleted_at IS NULL"
-        ).fetchall():
+            "SELECT directory FROM business_capability_install WHERE"
+            " scope='device' AND deleted_at IS NULL").fetchall():
             referenced.add(str(data_root / str(row[0])))
-        found = _scan_orphans(data_root, referenced)
-        quarantined.extend(q for q in found[1])
-        actions.extend(a for a in found[0])
+    found = _scan_orphans(data_root, referenced)
+    quarantined.extend(q for q in found[1])
+    actions.extend(a for a in found[0])
     # 已终态且无操作表引用的 staging 才可清理（§1.4/§3.7 负例：非终态不清理）
     tmp_root = data_root / "tmp"
     if tmp_root.is_dir():
@@ -295,6 +260,41 @@ def reconcile(data_root: Path, account_dir: Path | None = None) -> RecoverReport
                          tuple(broken), tuple(violations))
 
 
+def _reconcile_ops(db_path: Path, data_root: Path, scope: str, base_dir: Path,
+                   actions: list[RecoverAction], broken: list[str]) -> set[str]:
+    """单库非终态操作七分支处置＋⑦内容复验（device=install.db／account=
+    platform.db，M-5）；actions/broken 就地累积，返回活跃目标路径集。"""
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        ops = conn.execute(
+            "SELECT * FROM business_capability_install_operation"
+            " WHERE stage NOT IN ('committed','failed') ORDER BY created_at"
+        ).fetchall()
+        active_targets = {str(op["target_path"]) for op in ops}
+        with conn:
+            for op in ops:
+                actions.extend(
+                    _recover_operation(conn, data_root, scope, base_dir, op))
+            # ⑦ 已提交安装内容与制品内容清单不符 → broken＋告警
+            for row in conn.execute(
+                "SELECT capability_id, directory, archive_sha256 FROM"
+                " business_capability_install WHERE scope=?"
+                " AND status='installed' AND deleted_at IS NULL", (scope,)
+            ).fetchall():
+                directory = base_dir / str(row["directory"])
+                if directory.is_dir() and _dir_state(
+                        directory, str(row["archive_sha256"])) is None:
+                    conn.execute(
+                        "UPDATE business_capability_install SET status='broken'"
+                        " WHERE capability_id=? AND scope=?",
+                        (str(row["capability_id"]), scope))
+                    broken.append(str(row["capability_id"]))
+                    actions.append(RecoverAction(
+                        None, str(row["capability_id"]), "content_mismatch",
+                        "已提交内容与制品内容清单不符（§3.7 分支⑦）"))
+    return active_targets
+
+
 def _scan_orphans(data_root: Path, referenced: set[str]
                   ) -> tuple[list[RecoverAction], list[Path], list[Path], list[str]]:
     """⑥ 无主目录扫描：移设备级 quarantine/；顺带清理无引用 tmp 残留。"""
@@ -320,9 +320,9 @@ def _scan_orphans(data_root: Path, referenced: set[str]
     return actions, quarantined, cleaned, []
 
 
-def _recover_operation(conn: sqlite3.Connection, data_root: Path,
-                       op: sqlite3.Row) -> list[RecoverAction]:
-    """单操作七分支处置（§3.7 前六分支；⑦在 reconcile 主体扫描）。"""
+def _recover_operation(conn: sqlite3.Connection, data_root: Path, scope: str,
+                       base_dir: Path, op: sqlite3.Row) -> list[RecoverAction]:
+    """单操作七分支处置（§3.7 前六分支；⑦在 _reconcile_ops；M-5 域参数化）。"""
     op_id, cid = str(op["id"]), str(op["capability_id"])
     stage, op_type = str(op["stage"]), str(op["operation_type"])
     target = Path(str(op["target_path"]))
@@ -337,7 +337,7 @@ def _recover_operation(conn: sqlite3.Connection, data_root: Path,
         if not target.exists():
             conn.execute(
                 "UPDATE business_capability_install SET status='uninstalled'"
-                " WHERE capability_id=? AND scope='device'", (cid,))
+                " WHERE capability_id=? AND scope=?", (cid, scope))
             _finish_op(conn, op_id, "committed", "")
             actions.append(RecoverAction(op_id, cid, "replay_uninstall", "卸载重放完成"))
         else:
@@ -365,7 +365,7 @@ def _recover_operation(conn: sqlite3.Connection, data_root: Path,
         and _dir_state(backup, str(op["previous_archive_sha256"])) is not None
 
     if new_ok:  # ②重放 SQL 提交（唯一操作键保证不重复安装）
-        _commit_install_row(conn, op_id, target, data_root)
+        _commit_install_row(conn, op_id, target, base_dir)
         _prune(staging.parent, data_root)
         actions.append(RecoverAction(op_id, cid, "replay_commit", "目标符合新摘要"))
         return actions
@@ -373,7 +373,7 @@ def _recover_operation(conn: sqlite3.Connection, data_root: Path,
         try:
             os.rename(target, staging.parent / "backup")
             os.rename(staging, target)
-            _commit_install_row(conn, op_id, target, data_root)
+            _commit_install_row(conn, op_id, target, base_dir)
             _prune(staging.parent, data_root)
             actions.append(RecoverAction(op_id, cid, "replay_switch", "重放切换"))
         except OSError as exc:  # 失败还原旧版
@@ -394,7 +394,7 @@ def _recover_operation(conn: sqlite3.Connection, data_root: Path,
     # ⑤旧新均不可信 → broken＋证据保留
     conn.execute(
         "UPDATE business_capability_install SET status='broken'"
-        " WHERE capability_id=? AND scope='device'", (cid,))
+        " WHERE capability_id=? AND scope=?", (cid, scope))
     fail("旧新目标均不可信，标 broken 并保留证据（§3.7 分支⑤）")
     actions.append(RecoverAction(op_id, cid, "broken", "双侧摘要不符"))
     return actions

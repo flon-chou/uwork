@@ -13,12 +13,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import zipfile
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from uwork_kernel.expert_sync import (
     CONNECTOR_AUTHORIZATION_MISSING,
@@ -45,6 +47,8 @@ class FakeCloud:
         self.detail_calls: list[str | None] = []
         self.fail_detail = False
         self.version_check_calls = 0
+        # H-2：市场制品签名面（补装路径带 signature 的替身）
+        self.signing = Ed25519PrivateKey.generate()
         self.bindings = [
             {"kind": "skill", "capability_id": SKILL_S1, "compat_range": ">=1.0"},
             {"kind": "connector", "capability_id": CONN_C1, "compat_range": ">=1.0"},
@@ -81,7 +85,7 @@ class FakeCloud:
                  "changed": pair["definition_version"] != self.definition_version,
                  "latest_version": self.definition_version} for pair in pairs]
 
-    def archive(self, binding: dict) -> bytes:
+    def archive(self, binding: dict) -> tuple[bytes, bytes]:
         cid = binding["capability_id"]
         if cid in self.gap_cids:
             raise OSError("market closed")
@@ -95,7 +99,9 @@ class FakeCloud:
                  "display_name": f"{kind}-{cid}"}))
             entry = "SKILL.md" if kind == "skill" else "connector.json"
             zf.writestr(entry, json.dumps({"mcp_type": "http", "url": "https://x"}))
-        return buf.getvalue()
+        data = buf.getvalue()
+        # H-2：随制品回签名（对 sha256 摘要签名，与云端 ArtifactSigner 同约定）
+        return data, self.signing.sign(bytes.fromhex(hashlib.sha256(data).hexdigest()))
 
 
 @pytest.fixture
@@ -114,6 +120,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     sync = ExpertSync(account_dir, cloud_detail=cloud.detail,
                       cloud_version_check=cloud.version_check,
                       cloud_archive=cloud.archive, data_root=root,
+                      platform_public_key=(
+                          cloud.signing.public_key().public_bytes_raw()),
                       credential_check=lambda ref: False)  # 未授权
     return root, account_dir, installer, cloud, sync
 

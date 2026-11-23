@@ -102,7 +102,7 @@ def _row(data_root: Path, cid: str) -> sqlite3.Row:
 
 def test_scenario_01_first_install(data_root: Path, tmp_path: Path) -> None:
     archive = _plugin_archive(tmp_path / "p.zip")
-    result = _installer(data_root).install_plugin(archive, PID, "marketplace")
+    result = _installer(data_root).install_plugin(archive, PID, "organization")
 
     assert result.already_installed is False
     by_cid = {c.capability_id: c for c in result.components}
@@ -134,13 +134,13 @@ def test_scenario_01_first_install(data_root: Path, tmp_path: Path) -> None:
 
 def test_scenario_02_idempotent_reinstall(data_root: Path, tmp_path: Path) -> None:
     installer = _installer(data_root)
-    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "marketplace")
+    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "organization")
     s1_dir = data_root / "capabilities" / "skills" / S1
     marker_before = (s1_dir / "payload.txt").read_bytes()
     mtime = (s1_dir / "payload.txt").stat().st_mtime_ns
 
     result = installer.install_plugin(
-        _plugin_archive(tmp_path / "p2.zip"), PID, "marketplace"
+        _plugin_archive(tmp_path / "p2.zip"), PID, "organization"
     )
     assert result.already_installed is True
     assert all(c.action == "skipped" for c in result.components)
@@ -153,10 +153,10 @@ def test_scenario_02_idempotent_reinstall(data_root: Path, tmp_path: Path) -> No
 
 def test_scenario_03_shared_component(data_root: Path, tmp_path: Path) -> None:
     installer = _installer(data_root)
-    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "marketplace")
+    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "organization")
 
     result = installer.install_plugin(
-        _plugin_archive(tmp_path / "q.zip", pid=QID), QID, "marketplace"
+        _plugin_archive(tmp_path / "q.zip", pid=QID), QID, "organization"
     )
     by_cid = {c.capability_id: c for c in result.components}
     assert by_cid[S1].action == "skipped"  # 已由 P 补装（版本兼容）
@@ -174,7 +174,7 @@ def test_scenario_03_shared_component(data_root: Path, tmp_path: Path) -> None:
 
 def test_scenario_04_version_conflict(data_root: Path, tmp_path: Path) -> None:
     installer = _installer(data_root)
-    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "marketplace")
+    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "organization")
 
     result = installer.install_plugin(
         _plugin_archive(
@@ -182,7 +182,7 @@ def test_scenario_04_version_conflict(data_root: Path, tmp_path: Path) -> None:
             components=[{"capability_id": S1, "kind": "skill", "version": "2.1.0",
                          "compat_range": ">=2.0", "path": f"skills/{S1}"}],
         ),
-        QID, "marketplace",
+        QID, "organization",
     )
     # 本机 1.5 场景用降版制品复现：先手工落 1.5 再要求 >=2.0
     by_cid = {c.capability_id: c for c in result.components}
@@ -201,8 +201,8 @@ def test_scenario_04_version_conflict(data_root: Path, tmp_path: Path) -> None:
 
 def test_scenario_05_uninstall_keeps_components(data_root: Path, tmp_path: Path) -> None:
     installer = _installer(data_root)
-    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "marketplace")
-    installer.install_plugin(_plugin_archive(tmp_path / "q.zip", pid=QID), QID, "marketplace")
+    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "organization")
+    installer.install_plugin(_plugin_archive(tmp_path / "q.zip", pid=QID), QID, "organization")
 
     report = installer.uninstall_plugin(PID)
     assert not (data_root / "capabilities" / "plugins" / PID).exists()  # 只删插件目录
@@ -229,7 +229,7 @@ def test_scenario_06_crash_keeps_orphan_components(data_root: Path, tmp_path: Pa
         CapabilityInstaller(data_root), crash_hooks={"after_components": Crash}
     )
     with pytest.raises(Crash):
-        installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "marketplace")
+        installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "organization")
     # 已提交组件保留（待确认孤儿，不误删）；插件本体未提交不可装配
     assert (data_root / "capabilities" / "skills" / S1 / "SKILL.md").is_file()
     assert _row(data_root, S1)["status"] == "installed"
@@ -245,7 +245,7 @@ def test_scenario_07_link_fallback_copy(data_root: Path, tmp_path: Path) -> None
     installer = PluginInstaller(
         CapabilityInstaller(data_root), link_mode="copy"
     )
-    result = installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "marketplace")
+    result = installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "organization")
     links_dir = data_root / "capabilities" / "plugins" / PID / "links"
     assert (links_dir / S1).is_dir()  # 复制副本
     assert (links_dir / S1 / "SKILL.md").is_file()
@@ -273,7 +273,7 @@ def test_compat_range_evaluation() -> None:
 def test_installed_3_requires_lt2_not_compatible(data_root: Path, tmp_path: Path) -> None:
     """§3.8 验收：已装 3.0、插件要求 >=1.0 <2.0 → 冲突而非兼容跳过。"""
     installer = _installer(data_root)
-    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "marketplace")
+    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "organization")
     # 本地 s1=3.0：直接更新行版本模拟
     with sqlite3.connect(data_root / "install.db") as conn:
         conn.execute(
@@ -285,7 +285,7 @@ def test_installed_3_requires_lt2_not_compatible(data_root: Path, tmp_path: Path
             components=[{"capability_id": S1, "kind": "skill", "version": "1.5.0",
                          "compat_range": ">=1.0 <2.0", "path": f"skills/{S1}"}],
         ),
-        QID, "marketplace",
+        QID, "organization",
     )
     assert result.components[0].action == "conflict"
 
@@ -295,7 +295,7 @@ def test_installed_3_requires_lt2_not_compatible(data_root: Path, tmp_path: Path
 
 def test_invariant_unregistered_link_alerts(data_root: Path, tmp_path: Path) -> None:
     installer = _installer(data_root)
-    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "marketplace")
+    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "organization")
     # 注入未登记链接（模拟篡改）
     rogue = data_root / "capabilities" / "plugins" / PID / "links" / "rogue"
     rogue.symlink_to("../../../../../outside")
@@ -305,7 +305,7 @@ def test_invariant_unregistered_link_alerts(data_root: Path, tmp_path: Path) -> 
 
 def test_invariant_link_escape_rejected(data_root: Path, tmp_path: Path) -> None:
     installer = _installer(data_root)
-    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "marketplace")
+    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "organization")
     # 登记一个越界 target（links_json 篡改模拟）→ 自检告警拒绝
     with sqlite3.connect(data_root / "install.db") as conn:
         row = conn.execute(
@@ -322,7 +322,7 @@ def test_invariant_link_escape_rejected(data_root: Path, tmp_path: Path) -> None
 
 def test_invariant_fixed_dir_link_alerts(data_root: Path, tmp_path: Path) -> None:
     installer = _installer(data_root)
-    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "marketplace")
+    installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "organization")
     # 固定目录内出现链接 → 纯净性不变量告警
     evil = data_root / "capabilities" / "skills" / "evilaaaaa222"
     evil.mkdir()
@@ -340,5 +340,5 @@ def test_link_creation_failure_raises(data_root: Path, tmp_path: Path,
     monkeypatch.setattr("uwork_kernel.installer_links.os.symlink", _fail)
     installer = _installer(data_root)
     with pytest.raises(PluginInstallError) as ei:
-        installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "marketplace")
+        installer.install_plugin(_plugin_archive(tmp_path / "p.zip"), PID, "organization")
     assert ei.value.code == "CAPABILITY_LINK_FAILED"

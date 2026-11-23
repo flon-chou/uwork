@@ -1,6 +1,6 @@
 # 运营端双入口与运营账号管理整改计划 v2（2026-11）
 
-> 状态=已实施（2026-11-23；分支 `feat/ops-dual-entrance`，未合并、未推送，移交用户裁定。执行审核与计划—代码偏差处置见 §10，验证证据见 [verify-ops-console-dual-entrance-2026-11.md](../reports/verify-ops-console-dual-entrance-2026-11.md)） ｜ v1=双入口＋脚本 bootstrap（已废）；v2 按用户细化要求重写：**数据库 Flyway 迁移化、去「体验套餐」种子、种子化超管运营账号、任务细化到文件级**
+> 状态=已实施并并入 main（2026-11-23；分支 `feat/ops-dual-entrance` 经不快进合并为 `b925445`，合并后 main 的树与已验证的分支 HEAD `aede22d` 一致；dev 库重建、真机浏览器走查仍待执行。执行审核与计划—代码偏差处置见 §10，验证证据见 [verify-ops-console-dual-entrance-2026-11.md](../reports/verify-ops-console-dual-entrance-2026-11.md)） ｜ v1=双入口＋脚本 bootstrap（已废）；v2 按用户细化要求重写：**数据库 Flyway 迁移化、去「体验套餐」种子、种子化超管运营账号、任务细化到文件级**
 > 裁定链=2026-11-23 ①前后端双入口＋管理端改密/授权能力 ②DB 去脏种子＋Flyway＋超管初始化数据
 > 关联=[software-design.md §2.7.1/§7.8/§7.10](../design/software-design.md)、[console-ui.md §2/§5.1/§5.2](../design/console-ui.md)
 
@@ -190,3 +190,4 @@
 | 5 | `make console-check` EXIT=0（typecheck 通过；vitest 119 例全过，基线 101＋新增 18）；`pnpm build` EXIT=0（构建产物不入库）；`make guardrails` EXIT=0 | 令牌 key 取舍见 Y-11。既有 `Login.test`／`http.test` 中直接断言被改行为的用例随行为同步改写（旧「统一登录走公共端点」语义已被裁定替换）；`AdminLayout` 的 F-24 operator 探测与域切换器由入口域门控替代。Header 用户区名随入口域显示（企业入口不再误显「平台运营」）。console-ui §5.2 顺带补登既有遗漏的 `/ops/ineffectiveness`。**既有现象**：vitest 日志 107 条 jsdom `getComputedStyle(elt, pseudoElt)` 未实现报错来自既有渲染表格的测试（基线提交 `c0144ee` 同数），非本批引入。提交 `9e817b4` |
 | 6 | `make console-check` EXIT=0（typecheck 通过；vitest 22 文件 130 例全过）；`pnpm build` EXIT=0；`make guardrails` EXIT=0（含 GUARDRAIL-14：改密弹层置共享层、布局壳挂入口，未反向导入业务域） | `/ops/accounts` 由占位转实现；运营入口用户菜单增「修改密码」。Y-19 的 401 语义冲突由组件测试暴露后处置；账号页加载失败只呈现错误与重试，不误显空态。提交 `238202d` |
 | 7 | `make check` EXIT=0（护栏四项、paths-check、kernel-test 296 例、kernel-lint、client-check 125 例、console-check 130 例、cloud-test）；`make e2e-l1` EXIT=0（L1 前半 IT 1 例＋跨端链 3 例）；清空报告目录后复取纯净计数：cloud-test 11 类 51 例、全量 IT 71 类 386 例（0 失败 0 跳过）；`make guardrails` EXIT=0 | D-3：`test_e2e_l1b.py` 改为首个运营账号经运营登录端点登录、经管理端建体验套餐与版本并发布。**全量门禁暴露的隐性依赖**：`make check` 首跑 kernel-test 红 2 例——`test_e2e_l5_client.py` 以 operator 公共令牌调管理端（被会话域校验拒），同样改经运营登录端点取令牌（共享助手 `cloud_stack.ops_login`）后复跑通过。V-终验整链落 `OpsConsoleFlowIT`（真机浏览器走查剔除，移交） |
+| 合并 | 2026-11-23 用户裁定后以不快进方式并入 main：合并提交 `b925445`（父 `c0144ee`＋`aede22d`），无冲突；`git diff --quiet aede22d main` 退出码 0（树一致，分支 HEAD 上的验证证据直接适用，未重跑）。仓库未配置远端，无推送动作 | 首个运营账号哈希算法的处置（X-1）用户尚未单独表态 |

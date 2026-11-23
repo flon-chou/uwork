@@ -3,7 +3,7 @@
 | 目录 | 内容与权威来源 |
 |---|---|
 | [design/](design/README.md) | 需求与设计：需求总纲、唯一术语表、三端用户故事与裁定（REQ 判据真源=三端故事 GWT）、架构与软件设计及其派生图示；表、字段、状态与接口在软件设计登记。 |
-| [plans/](plans/implementation-plan-2026-11.md) | 实施计划总纲与阶段级任务计划；范围映射与验收门在总纲。[阶段 4：企业端管理能力](plans/phase-4-enterprise-2026-11.md)已实施完毕（2026-11-22 单代理轮，验收门全绿、报告见 [verify-phase4](reports/verify-phase4-enterprise-2026-11.md)；真实支付渠道联调阻断待密钥注入）；[阶段 0～3 底座整改与真实链路复验](plans/phase-0-3-foundation-remediation-2026-11.md)已完结留档。 |
+| [plans/](plans/implementation-plan-2026-11.md) | 实施计划总纲与阶段级任务计划；范围映射与验收门在总纲。[阶段 4：企业端管理能力](plans/phase-4-enterprise-2026-11.md)已实施完毕（2026-11-22 单代理轮，验收门全绿、报告见 [verify-phase4](reports/verify-phase4-enterprise-2026-11.md)；真实支付渠道联调阻断待密钥注入）；[运营端双入口与运营账号管理整改](plans/ops-console-dual-entrance-2026-11.md)已实施并并入 main（2026-11-23，验收门全绿、报告见 [verify-ops-console-dual-entrance](reports/verify-ops-console-dual-entrance-2026-11.md)；dev 库重建与真机浏览器走查移交）；[阶段 0～3 底座整改与真实链路复验](plans/phase-0-3-foundation-remediation-2026-11.md)已完结留档。 |
 | reports/ | 调研与过程记录，保留形成决策的证据；不是当前需求、设计或完成状态的替代来源。 |
 | runbooks/ | 运营操作手册级文档（Q-9 裁定载体，2026-11-20 起）：[双产品线边界](runbooks/dual-product-line.md)。 |
 

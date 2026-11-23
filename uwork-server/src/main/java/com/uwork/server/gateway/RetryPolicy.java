@@ -47,14 +47,16 @@ public record RetryPolicy(
         @Override
         public RetryPolicy deserialize(JsonParser parser, DeserializationContext context) {
             JsonNode node = parser.readValueAsTree();
-            ChannelJson.validateRetryPolicy(node);
+            ChannelJson.validateRetryPolicyInput(node);
+            JsonNode maxRetries = node.path("max_retries");
+            JsonNode timeoutMs = node.path("timeout_ms");
             return new RetryPolicy(
-                    node.path("max_retries").isMissingNode()
+                    maxRetries.isMissingNode() || maxRetries.isNull()
                             ? null
-                            : node.path("max_retries").intValue(),
-                    node.path("timeout_ms").isMissingNode()
+                            : maxRetries.intValue(),
+                    timeoutMs.isMissingNode() || timeoutMs.isNull()
                             ? null
-                            : node.path("timeout_ms").intValue());
+                            : timeoutMs.intValue());
         }
     }
 }

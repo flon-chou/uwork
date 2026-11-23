@@ -62,8 +62,25 @@ function channelFixture(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function anthropicChannelFixture(overrides: Record<string, unknown> = {}) {
+  return channelFixture({
+    param_mapping: {
+      passthrough_fields: ['model', 'messages'],
+      rename: {reasoning_effort: 'effort'},
+      protocol: 'anthropic',
+    },
+    ...overrides,
+  });
+}
+
 function requestBody(call: [string, RequestInit]): Record<string, unknown> {
   return JSON.parse(String(call[1].body)) as Record<string, unknown>;
+}
+
+function patchCalls(fetchMock: ReturnType<typeof vi.fn>): Array<[string, RequestInit]> {
+  return (fetchMock.mock.calls as Array<[string, RequestInit]>).filter(
+    ([, init]) => init?.method === 'PATCH',
+  );
 }
 
 describe('ChannelsPage（US-PLT-05）', () => {
@@ -131,6 +148,65 @@ describe('ChannelsPage（US-PLT-05）', () => {
     expect(document.querySelector('textarea')).toBeNull();
   });
 
+  it('创建网络异常不展示凭证原文，并保留已填写密钥', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.includes('/channel-presets')) {
+        return jsonResponse(200, [deepseekPreset]);
+      }
+      if (init?.method === 'POST') {
+        throw new Error('request failed Authorization: Bearer sk-create-network-secret');
+      }
+      return jsonResponse(200, []);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const {container} = renderPage(<ChannelsPage />);
+    await userEvent.click(screen.getByRole('button', {name: '新建渠道'}));
+    await userEvent.click(await screen.findByText('DeepSeek'));
+    await userEvent.type(screen.getByLabelText('名称'), 'DeepSeek 生产');
+    await userEvent.type(screen.getByLabelText('API 密钥'), 'sk-create-network-secret');
+    await userEvent.click(screen.getByRole('button', {name: '创建并继续配置'}));
+
+    expect(
+      await screen.findByText('渠道创建失败，请检查填写内容后重试'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('API 密钥')).toHaveValue('sk-create-network-secret');
+    expect(container.textContent).not.toContain('sk-create-network-secret');
+    expect(container.textContent).not.toContain('request failed');
+  });
+
+  it('创建 502 隐藏上游原始详情并展示 trace_id', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.includes('/channel-presets')) {
+        return jsonResponse(200, [deepseekPreset]);
+      }
+      if (init?.method === 'POST') {
+        return jsonResponse(502, {
+          status: 502,
+          code: 'INTERNAL_ERROR',
+          detail: 'raw upstream response: api_key=sk-create-upstream-secret',
+          trace_id: 'trace-create-502',
+        });
+      }
+      return jsonResponse(200, []);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const {container} = renderPage(<ChannelsPage />);
+    await userEvent.click(screen.getByRole('button', {name: '新建渠道'}));
+    await userEvent.click(await screen.findByText('DeepSeek'));
+    await userEvent.type(screen.getByLabelText('名称'), 'DeepSeek 生产');
+    await userEvent.type(screen.getByLabelText('API 密钥'), 'sk-create-input');
+    await userEvent.click(screen.getByRole('button', {name: '创建并继续配置'}));
+
+    expect(
+      await screen.findByText(/渠道创建失败，请检查填写内容后重试.*trace-create-502/),
+    ).toBeInTheDocument();
+    expect(container.textContent).not.toContain('sk-create-upstream-secret');
+    expect(container.textContent).not.toContain('raw upstream response');
+    expect(screen.getByLabelText('API 密钥')).toHaveValue('sk-create-input');
+  });
+
   it('密钥仅「已配置」标签，任何渲染路径无明文（红线）', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [channelFixture()])));
     const {container} = renderPage(<ChannelsPage />);
@@ -163,12 +239,36 @@ describe('ChannelsPage（US-PLT-05）', () => {
     expect(screen.getByText(/不发用户流量/)).toBeInTheDocument();
   });
 
+  it('探活 502 隐藏原始详情并展示 trace_id', async () => {
+    const fetchMock = vi.fn(async (url: unknown) => {
+      if (String(url).includes('/probe')) {
+        return jsonResponse(502, {
+          status: 502,
+          code: 'INTERNAL_ERROR',
+          detail: 'raw probe failure: api_key=sk-probe-upstream-secret',
+          trace_id: 'trace-probe-502',
+        });
+      }
+      return jsonResponse(200, [channelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const {container} = renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('探活'));
+
+    expect(
+      await screen.findByText(/渠道探活失败，请稍后重试.*trace-probe-502/),
+    ).toBeInTheDocument();
+    expect(container.textContent).not.toContain('sk-probe-upstream-secret');
+    expect(container.textContent).not.toContain('raw probe failure');
+  });
+
   it('普通编辑在 Drawer 内单次 PATCH，不叠确认 Modal 且密钥留空不变更', async () => {
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (init?.method === 'PATCH') {
-        return jsonResponse(200, channelFixture({name: '主渠道（新）'}));
+        return jsonResponse(200, anthropicChannelFixture({name: '主渠道（新）'}));
       }
-      return jsonResponse(200, [channelFixture()]);
+      return jsonResponse(200, [anthropicChannelFixture()]);
     });
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ChannelsPage />);
@@ -191,6 +291,8 @@ describe('ChannelsPage（US-PLT-05）', () => {
       ([, i]) => (i as RequestInit | undefined)?.method === 'PATCH',
     ) as [string, RequestInit];
     expect(requestBody(patchCall)).toEqual({name: '主渠道（新）'});
+    await screen.findByText('渠道已更新');
+    expect(screen.getByText('Anthropic')).toBeInTheDocument();
     const postCalls = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.filter(
       ([, i]) => (i as RequestInit | undefined)?.method === 'POST',
     );
@@ -257,6 +359,156 @@ describe('ChannelsPage（US-PLT-05）', () => {
     });
   });
 
+  it('仅改重试策略时 PATCH 保留转发协议与参数映射', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(
+          200,
+          anthropicChannelFixture({retry_policy: {max_retries: 3, timeout_ms: 30000}}),
+        );
+      }
+      return jsonResponse(200, [anthropicChannelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.click(screen.getByRole('tab', {name: '策略'}));
+    const retries = screen.getByLabelText('最大重试次数');
+    await userEvent.clear(retries);
+    await userEvent.type(retries, '3');
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+
+    await waitFor(() => expect(patchCalls(fetchMock)).toHaveLength(1));
+    expect(requestBody(patchCalls(fetchMock)[0])).toEqual({
+      retry_policy: {max_retries: 3, timeout_ms: null},
+    });
+    await screen.findByText('渠道已更新');
+    expect(screen.getByText('Anthropic')).toBeInTheDocument();
+  });
+
+  it('仅改透传字段时 param_mapping 用 null 保留 rename 与 protocol', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(200, anthropicChannelFixture());
+      }
+      return jsonResponse(200, [anthropicChannelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.click(screen.getByRole('tab', {name: '策略'}));
+    const passthrough = screen.getByLabelText('透传字段');
+    await userEvent.type(passthrough, 'temperature');
+    await userEvent.keyboard('{Enter}');
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+
+    await waitFor(() => expect(patchCalls(fetchMock)).toHaveLength(1));
+    expect(requestBody(patchCalls(fetchMock)[0])).toEqual({
+      param_mapping: {
+        passthrough_fields: ['model', 'messages', 'temperature'],
+        rename: null,
+        protocol: null,
+      },
+    });
+  });
+
+  it('仅改模型目录时 PATCH 保留转发协议与参数映射', async () => {
+    const updatedCatalog = [
+      {model_id: 'deepseek-chat', upstream_model_id: 'deepseek-chat'},
+      {model_id: 'claude-test', upstream_model_id: 'claude-upstream'},
+    ];
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(200, anthropicChannelFixture({model_catalog: updatedCatalog}));
+      }
+      return jsonResponse(200, [anthropicChannelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.click(screen.getByRole('tab', {name: '模型'}));
+    await userEvent.click(screen.getByRole('button', {name: '添加模型'}));
+    await userEvent.type(screen.getByLabelText('平台模型 ID（第 2 行）'), 'claude-test');
+    await userEvent.type(screen.getByLabelText('上游模型 ID（第 2 行）'), 'claude-upstream');
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+
+    await waitFor(() => expect(patchCalls(fetchMock)).toHaveLength(1));
+    expect(requestBody(patchCalls(fetchMock)[0])).toEqual({model_catalog: updatedCatalog});
+    await screen.findByText('渠道已更新');
+    expect(screen.getByText('Anthropic')).toBeInTheDocument();
+  });
+
+  it('模型目录移除后按整表替换提交剩余模型', async () => {
+    const remaining = [{model_id: 'deepseek-pro', upstream_model_id: 'deepseek-pro'}];
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(200, anthropicChannelFixture({model_catalog: remaining}));
+      }
+      return jsonResponse(200, [
+        anthropicChannelFixture({
+          model_catalog: [
+            {model_id: 'deepseek-chat', upstream_model_id: 'deepseek-chat'},
+            ...remaining,
+          ],
+        }),
+      ]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.click(screen.getByRole('tab', {name: '模型'}));
+    await userEvent.click(screen.getByRole('button', {name: '移除模型 1'}));
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+
+    await waitFor(() => expect(patchCalls(fetchMock)).toHaveLength(1));
+    expect(requestBody(patchCalls(fetchMock)[0])).toEqual({model_catalog: remaining});
+  });
+
+  it('移除最后一个模型后允许提交空目录', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(200, anthropicChannelFixture({model_catalog: []}));
+      }
+      return jsonResponse(200, [anthropicChannelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.click(screen.getByRole('tab', {name: '模型'}));
+    await userEvent.click(screen.getByRole('button', {name: '移除模型 1'}));
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+
+    await waitFor(() => expect(patchCalls(fetchMock)).toHaveLength(1));
+    expect(requestBody(patchCalls(fetchMock)[0])).toEqual({model_catalog: []});
+  });
+
+  it('模型目录平台 ID 重复时阻止保存并就地提示', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, [anthropicChannelFixture()]));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.click(screen.getByRole('tab', {name: '模型'}));
+    await userEvent.click(screen.getByRole('button', {name: '添加模型'}));
+    await userEvent.type(screen.getByLabelText('平台模型 ID（第 2 行）'), 'deepseek-chat');
+    await userEvent.type(screen.getByLabelText('上游模型 ID（第 2 行）'), 'other-upstream');
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+
+    expect(await screen.findByText('平台模型 ID 不能重复')).toBeInTheDocument();
+    expect(patchCalls(fetchMock)).toHaveLength(0);
+  });
+
   it('密钥轮换单独走 ConfirmChange，确认前后不回显明文', async () => {
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (init?.method === 'PATCH') {
@@ -288,6 +540,37 @@ describe('ChannelsPage（US-PLT-05）', () => {
     expect(requestBody(patchCall)).toEqual({api_key: 'sk-rotate-only'});
     expect(await screen.findByLabelText('API 密钥（留空则不变更）')).toHaveValue('');
     expect(container.innerHTML).not.toContain('sk-rotate-only');
+  });
+
+  it('密钥轮换 502 在抽屉与 ConfirmChange 中均脱敏并保留 trace_id', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(502, {
+          status: 502,
+          code: 'INTERNAL_ERROR',
+          detail: 'raw save failure: api_key=sk-save-upstream-secret',
+          trace_id: 'trace-save-502',
+        });
+      }
+      return jsonResponse(200, [channelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.type(screen.getByLabelText('API 密钥（留空则不变更）'), 'sk-rotate-secret');
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+
+    expect(
+      await screen.findByText(/渠道保存失败，请稍后重试.*trace-save-502/),
+    ).toBeInTheDocument();
+    expect((await screen.findAllByText(/trace-save-502/)).length).toBeGreaterThanOrEqual(2);
+    expect(document.body.innerHTML).not.toContain('sk-save-upstream-secret');
+    expect(document.body.innerHTML).not.toContain('raw save failure');
+    expect(screen.getByLabelText('API 密钥（留空则不变更）')).toHaveValue('sk-rotate-secret');
+    expect(screen.getByText('二次确认：轮换渠道密钥')).toBeInTheDocument();
   });
 
   it('停用渠道单独走 ConfirmChange，仅提交状态字段', async () => {

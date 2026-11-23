@@ -27,18 +27,24 @@ public final class ChannelJson {
         validateParamMapping(node, true);
     }
 
-    /** 请求解码允许 PATCH 省略嵌套字段；创建写入前仍按完整结构校验。 */
+    /** 请求解码允许 PATCH 省略嵌套字段或显式传 null；创建写入前仍按完整结构校验。 */
     public static void validateParamMappingInput(JsonNode node) {
-        validateParamMapping(node, false);
+        validateParamMapping(node, false, true);
     }
 
     private static void validateParamMapping(JsonNode node, boolean requireWhitelist) {
+        validateParamMapping(node, requireWhitelist, false);
+    }
+
+    private static void validateParamMapping(JsonNode node, boolean requireWhitelist, boolean allowNull) {
         if (node == null || !node.isObject()) {
             throw new IllegalArgumentException("param_mapping 必须是 JSON 对象");
         }
         rejectUnknownFields(node, PARAM_MAPPING_FIELDS, "param_mapping");
         JsonNode fields = node.path("passthrough_fields");
-        if (fields.isMissingNode()) {
+        if (fields.isNull() && allowNull) {
+            // PATCH 显式 null 与省略同义，保留库中旧值。
+        } else if (fields.isMissingNode()) {
             if (requireWhitelist) {
                 throw new IllegalArgumentException("param_mapping 缺少非空 passthrough_fields 数组");
             }
@@ -53,7 +59,7 @@ public final class ChannelJson {
             }
         }
         JsonNode rename = node.path("rename");
-        if (!rename.isMissingNode()) {
+        if (!rename.isMissingNode() && !(rename.isNull() && allowNull)) {
             if (!rename.isObject()) {
                 throw new IllegalArgumentException("param_mapping.rename 必须是 JSON 对象");
             }
@@ -67,6 +73,7 @@ public final class ChannelJson {
         }
         JsonNode protocol = node.path("protocol");
         if (!protocol.isMissingNode()
+                && !(protocol.isNull() && allowNull)
                 && (!protocol.isTextual()
                         || (!ParamMapping.OPENAI.equals(protocol.asText())
                                 && !ParamMapping.ANTHROPIC.equals(protocol.asText())))) {
@@ -106,12 +113,24 @@ public final class ChannelJson {
 
     /** retry_policy 仅开放运行时已登记字段；缺省字段由记录构造补默认值。 */
     public static void validateRetryPolicy(JsonNode node) {
+        validateRetryPolicy(node, false);
+    }
+
+    /** PATCH 显式 null 与字段省略同义，保留库中旧值。 */
+    public static void validateRetryPolicyInput(JsonNode node) {
+        validateRetryPolicy(node, true);
+    }
+
+    private static void validateRetryPolicy(JsonNode node, boolean allowNull) {
         if (node == null || !node.isObject()) {
             throw new IllegalArgumentException("retry_policy 必须是 JSON 对象");
         }
         rejectUnknownFields(node, RETRY_POLICY_FIELDS, "retry_policy");
         for (Map.Entry<String, JsonNode> entry : node.properties()) {
             JsonNode value = entry.getValue();
+            if (value.isNull() && allowNull) {
+                continue;
+            }
             if (!value.isInt() && !value.isLong()) {
                 throw new IllegalArgumentException("retry_policy." + entry.getKey() + " 必须是整数");
             }

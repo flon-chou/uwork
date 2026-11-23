@@ -25,7 +25,7 @@ import {
   type Channel,
   type ChannelCreateRequest,
 } from '@/api/model';
-import {ApiRequestError} from '@/api/http';
+import {formatApiError} from '@/api/http';
 import DataTable from '@/components/DataTable';
 import PageHeader from '@/components/PageHeader';
 import SecretConfiguredTag from '@/components/SecretConfiguredTag';
@@ -117,10 +117,13 @@ export default function ChannelsPage() {
       setDrawerChannel(created);
       setDrawerOpen(true);
     } catch (cause) {
+      const failure = formatApiError(cause, '渠道创建失败，请检查填写内容后重试');
+      const metadata = [
+        failure.code,
+        failure.traceId ? `trace_id: ${failure.traceId}` : undefined,
+      ].filter(Boolean);
       setCreateError(
-        cause instanceof ApiRequestError
-          ? cause.problem.detail || cause.problem.title || `HTTP ${cause.problem.status}`
-          : '网络异常，请重试',
+        `${failure.detail}${metadata.length > 0 ? `（${metadata.join('，')}）` : ''}`,
       );
     } finally {
       setCreating(false);
@@ -136,10 +139,14 @@ export default function ChannelsPage() {
         [id]: `${result.ok ? '连通' : '失败'}（HTTP ${result.http_status ?? '-'}，${result.latency_ms}ms，${result.checked_at}）`,
       }));
     } catch (cause) {
-      const detail =
-        cause instanceof ApiRequestError
-          ? cause.problem.detail || cause.problem.title || `HTTP ${cause.problem.status}`
-          : '网络异常，请重试';
+      const failure = formatApiError(cause, '渠道探活失败，请稍后重试');
+      const metadata = [
+        failure.code,
+        failure.traceId ? `trace_id: ${failure.traceId}` : undefined,
+      ].filter(Boolean);
+      const detail = `${failure.detail}${
+        metadata.length > 0 ? `（${metadata.join('，')}）` : ''
+      }`;
       setProbes(previous => ({
         ...previous,
         [id]: `失败（${detail}，${new Date().toISOString()}）`,

@@ -85,21 +85,26 @@ public record ParamMapping(
             JsonNode node = parser.readValueAsTree();
             ChannelJson.validateParamMappingInput(node);
             List<String> fields = null;
-            if (!node.path("passthrough_fields").isMissingNode()) {
+            JsonNode fieldsNode = node.path("passthrough_fields");
+            if (!fieldsNode.isMissingNode() && !fieldsNode.isNull()) {
                 fields = new ArrayList<>();
-                for (JsonNode field : node.path("passthrough_fields")) {
+                for (JsonNode field : fieldsNode) {
                     fields.add(field.asText());
                 }
             }
             Map<String, String> rename = null;
-            if (!node.path("rename").isMissingNode()) {
+            JsonNode renameNode = node.path("rename");
+            if (!renameNode.isMissingNode() && !renameNode.isNull()) {
                 rename = new LinkedHashMap<>();
-                for (Map.Entry<String, JsonNode> entry : node.path("rename").properties()) {
+                for (Map.Entry<String, JsonNode> entry : renameNode.properties()) {
                     rename.put(entry.getKey(), entry.getValue().asText());
                 }
             }
             JsonNode protocol = node.path("protocol");
-            return new ParamMapping(fields, rename, protocol.isMissingNode() ? null : protocol.asText());
+            return new ParamMapping(
+                    fields,
+                    rename,
+                    protocol.isMissingNode() || protocol.isNull() ? null : protocol.asText());
         }
     }
 }

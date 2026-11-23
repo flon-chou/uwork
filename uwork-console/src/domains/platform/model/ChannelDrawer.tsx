@@ -25,7 +25,7 @@ import {
   type ChannelProtocol,
   type RetryPolicy,
 } from '@/api/model';
-import {ApiRequestError} from '@/api/http';
+import {formatApiError, sanitizeApiError} from '@/api/http';
 import ConfirmChange, {type DiffRow} from '@/components/ConfirmChange';
 import DataTable from '@/components/DataTable';
 import DetailDrawer from '@/components/DetailDrawer';
@@ -115,12 +115,13 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
       setPending(null);
       onSaved(updated);
     } catch (cause) {
-      const detail =
-        cause instanceof ApiRequestError
-          ? cause.problem.detail || cause.problem.title || `HTTP ${cause.problem.status}`
-          : '网络异常，请重试';
-      setError(`渠道保存失败：${detail}`);
-      throw cause;
+      const failure = formatApiError(cause, '渠道保存失败，请稍后重试');
+      const metadata = [
+        failure.code,
+        failure.traceId ? `trace_id: ${failure.traceId}` : undefined,
+      ].filter(Boolean);
+      setError(`${failure.detail}${metadata.length > 0 ? `（${metadata.join('，')}）` : ''}`);
+      throw sanitizeApiError(cause, '请稍后重试');
     } finally {
       setSaving(false);
     }

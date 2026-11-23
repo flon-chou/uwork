@@ -251,6 +251,55 @@ class ChannelAdminIT extends ItBase {
     }
 
     @Test
+    void partialRetryPolicyPatchPreservesExplicitNullFields() throws Exception {
+        String id = createAnthropicChannel();
+        mvc.perform(patch("/api/v1/admin/channels/" + id)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"retry_policy\":{\"max_retries\":6,\"timeout_ms\":null}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.retry_policy.max_retries").value(6))
+                .andExpect(jsonPath("$.retry_policy.timeout_ms").value(45000));
+
+        JsonNode storedRetry = JSON.readTree(jdbc.queryForObject(
+                "SELECT retry_policy FROM business_model_channel WHERE id = ?", String.class, id));
+        assertThat(storedRetry.path("max_retries").asInt()).isEqualTo(6);
+        assertThat(storedRetry.path("timeout_ms").asInt()).isEqualTo(45000);
+    }
+
+    @Test
+    void partialParamMappingPatchPreservesExplicitNullFields() throws Exception {
+        String id = createAnthropicChannel();
+        mvc.perform(patch("/api/v1/admin/channels/" + id)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"param_mapping\":{\"passthrough_fields\":null,"
+                                + "\"rename\":{\"model\":\"upstream_model\"},\"protocol\":null}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.param_mapping.passthrough_fields[0]").value("model"))
+                .andExpect(jsonPath("$.param_mapping.rename.model").value("upstream_model"))
+                .andExpect(jsonPath("$.param_mapping.rename.reasoning_effort").doesNotExist())
+                .andExpect(jsonPath("$.param_mapping.protocol").value("anthropic"));
+
+        mvc.perform(patch("/api/v1/admin/channels/" + id)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"param_mapping\":{\"passthrough_fields\":[\"messages\"],"
+                                + "\"rename\":null,\"protocol\":null}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.param_mapping.passthrough_fields.length()").value(1))
+                .andExpect(jsonPath("$.param_mapping.passthrough_fields[0]").value("messages"))
+                .andExpect(jsonPath("$.param_mapping.rename.model").value("upstream_model"))
+                .andExpect(jsonPath("$.param_mapping.protocol").value("anthropic"));
+
+        JsonNode storedMapping = JSON.readTree(jdbc.queryForObject(
+                "SELECT param_mapping FROM business_model_channel WHERE id = ?", String.class, id));
+        assertThat(storedMapping.path("passthrough_fields").path(0).asText()).isEqualTo("messages");
+        assertThat(storedMapping.path("rename").path("model").asText()).isEqualTo("upstream_model");
+        assertThat(storedMapping.path("protocol").asText()).isEqualTo("anthropic");
+    }
+
+    @Test
     void typedConfigurationRoundTripsAsSnakeCaseJson() throws Exception {
         String body = channelBody("sk-typed", "[{\"model_id\":\"m\",\"upstream_model_id\":\"upstream-m\"}]")
                 .replace("\"param_mapping\":{",

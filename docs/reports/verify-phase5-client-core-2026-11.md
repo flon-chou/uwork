@@ -37,7 +37,7 @@
 | 云端尾段（T-d03 IT＋T-c06） | 云 | eb685bb/0bcb371/0fc5c0b（→main 8286df7） | TrialConversionIT 5/5＋ModelIneffectivenessIT 5/5＋console 101/101 | 云表 48→49；诊断白名单无正文红线；8 个既有 IT 硬编码库名归因修复（d94ecec） |
 | 泳道 B（T-b01~b09） | b | 10 提交（→main 4a21935＋收口 7dbc3c9） | kernel 173/173＋client 11/11 | EVIDENCE-11 双阶段撤销红验；BV-3/4/5 落；P-1 拆分 5 新文件全 ≤400；会话内测试数据事故披露（rmtree('/') 被 root 属主拦截零损害，产品面加防护） |
 | T-a08 | 统筹（集成代理起＋统筹收） | 4390a85 | e2e-l1 全链 3/3（L1FirstHalfIT＋l1＋l1b） | 体验套餐→默认空间首轮→Σ流水=余额；billing_round.py 355 行入台账 |
-| T-d06 | 统筹接管（代理异常终止后） | （本次提交） | test_e2e_l5_client 2/2＋e2e-l5 云端层绿 | 双层根因修复：billing 工厂未挂合成链（统筹一行修复）＋测试缺 provider_price 种子；billing_gate.py 355 行 |
+| T-d06 | 统筹接管（代理异常终止后） | （本次提交） | test_e2e_l5_client 2/2＋e2e-l5 云端层绿 | 双层根因修复：billing 工厂未挂合成链（统筹一行修复）＋测试缺 provider_price 种子；billing_gate.py 217 行（勘误 2026-11-23：原登记 355 为笔误，2c16bfd 提交时实测 217；同提交 billing_round 355→313） |
 | 跨泳道接线 | 统筹 | （本次提交） | client-check 22 文件/109 用例 | 偏好页倍率列/Chat 消耗尾部/BV-2 迁移入口 member 隐藏（main+preload+api 三桥） |
 | Makefile 四门 | 统筹 | （本次提交） | e2e-l2 23＋l4 11＋l6 6＋l10 22 例全绿 | e2e-l2/l4/l6/l10 新门＋L1 扩全链；PersonalSubscriptionIT 时钟敏感硬化（既有缺陷归因修复） |
 | T-c02 | c | 94fc2ac（wt/lane-c） | test_model_preference 23/23＋sentinel＋guardrails 绿；红验成立（1M 模型 200K 未钳位官方构造 buffer≥trigger 抛错→钳位后过） | model_preference.py 357＋preference_store.py 277 行入台账（P-1 单文件上限拆分：中间件/钳位 vs §3.11.1 缓存契约面）；§3.11.1 四组用例齐（断网编辑/重放中再编辑/多端覆盖/切账号隔离）＋60s 缓存；压缩产品事件（context_compacted/context_compaction_failed+CONTEXT_COMPRESSION_FAILED）经队列入流；偏离点：PUT 断网暂存为 PreferenceStore 组件面（stage_offline_write/replay_pending），proxy 拦截接线留统筹 |
@@ -53,14 +53,15 @@
 |---|---|---|---|
 | a | spaces 四文件 | ≈300 | 1,307（T-a01/a02/a05） |
 | a | space_policy/memory_registry/dream/interrupt | ≈340 | 343/102/235/146 |
-| b | installer_core/guard/api/links/recover＋custom（2）＋connector_directory＋capability_assembly＋expert（2）＋migration_import | ≈1,460 | 3,638 |
+| b | installer_core/guard/api/links/recover＋custom（2）＋connector_directory＋capability_assembly＋expert（2）＋migration_import | ≈1,460 | 3,640（勘误 2026-11-23：原小计 3,638 为求和笔误） |
 | c | model_preference＋preference_store（P-1 拆分） | ≈120 | 357＋277（T-c02） |
 | c | capability_registry | ≈80 | 312（T-c03） |
 | c | model_switch（计划外列：T-c04 产品端点） | — | 183（T-c04） |
 | c | model_guard | ≈120 | 346（T-c05） |
 | c | knowledge_base＋kb_service＋kb_import（P-1 拆分） | ≈280 | 114＋396＋257＝767（T-c07，kb_service 含 /v1/kb 路由面） |
 | c | rag_hooks | ≈100 | 243（T-c08） |
-| — | **合计（产品层基线 509＋新增 8,494）** | **≈3,309/3,500** | **9,003——超限，R-1 处置：计划 §7 登记待裁；单文件全 ≤400 达标** |
+| 统筹 | billing_round＋billing_gate（计划外新增；勘误补登 2026-11-23，T-z 时漏登） | — | 313＋217＝530（T-a08/T-d06） |
+| — | **合计（产品层基线 509＋新增 9,031；勘误 2026-11-23：原 9,003/8,494 漏计 billing 530 与 db.py 增量 7，另基线 app.py 扩写 236 已含、identity/device/proxy 零变化）** | **≈3,309/3,500** | **9,540——超限，R-1 处置：计划 §7 登记待裁；单文件全 ≤400 达标** |
 
 > 泳道 c 前端新增（不计内核台账）：Settings.tsx 342＋Knowledge.tsx 238＋RetrievalFailureNotice.tsx 50（组件测试另计）。
 
@@ -70,7 +71,7 @@
 
 | # | 事项 | 现状与建议 |
 |---|---|---|
-| TC-1 | **内核预算超限**：产品层实测 **9,003 行 vs 总上限 3,500**（基线 509＋新增 8,494；单文件全 ≤400 达标） | R-1 削减优先序①②已耗尽（skill_paths 逐能力粒度/公开撤销 API 核证通过、官方无共享安装器可复用）。**待用户裁定**：上调预算 or 接受现状（功能面=43＋1 条全闭合的客观成本）or 指定瘦身轮。期间台账如实登记（计划 §7） |
+| TC-1 | **内核预算超限**：产品层实测 **9,540 行 vs 总上限 3,500**（基线 509＋新增 9,031；勘误 2026-11-23 见 §4 注；单文件全 ≤400 达标） | R-1 削减优先序①②已耗尽（skill_paths 逐能力粒度/公开撤销 API 核证通过、官方无共享安装器可复用）。**待用户裁定**：上调预算 or 接受现状（功能面=43＋1 条全闭合的客观成本）or 指定瘦身轮。期间台账如实登记（计划 §7） |
 
 **阻断（Q-6 真机类＋阶段 4 沿用，移交阶段 6 发布工程）**：
 
@@ -177,4 +178,4 @@
 | smoke:kernel / smoke:identity | ✅（agentscope=2.0.12 / T03 驱动器 SMOKE_PASS） |
 | 工作树干净、全部提交、未 push | ✅（定稿提交后核验） |
 | 计划复选框全勾、台账实测列齐 | ✅（本报告 §4＋计划 §7；TC-1 待裁如实标注） |
-| 预算总核算 | ⚠️ 9,003/3,500 超限——TC-1 待裁（单文件 ≤400 达标） |
+| 预算总核算 | ⚠️ 9,540/3,500 超限——TC-1 待裁（单文件 ≤400 达标；勘误后口径） |

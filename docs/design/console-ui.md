@@ -1,6 +1,6 @@
 # console 统一界面设计（平台运营 + 企业管理）
 
-> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v2（2026-11-20 用户审阅反馈修订：菜单 IA 重做、增概览页/企业工作台、补页面形态与浮层选型规范、与整改计划去重）｜更新=2026-11-20
+> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v2（2026-11-20 用户审阅反馈修订：菜单 IA 重做、增概览页/企业工作台、补页面形态与浮层选型规范、与整改计划去重）｜更新=2026-11-23（运营端双入口 IA 回写，裁定见 [ops-console-dual-entrance-2026-11.md](../plans/ops-console-dual-entrance-2026-11.md)；基线 v2=2026-11-20）
 > 上游真源：[architecture.md](architecture.md) §13.5（界面规范）、[glossary.md](glossary.md)（术语）、[README.md](README.md) §1（分端与工程结构）
 > 关联：[software-design.md](software-design.md) §7（接口唯一登记）、[platform.md](platform.md)（US-PLT 判据）、[enterprise.md](enterprise.md)（US-ENT 判据）、[../plans/phase-0-3-foundation-remediation-2026-11.md](../plans/phase-0-3-foundation-remediation-2026-11.md)（T17 执行载体）
 > 本文是 §13.5 在 console 的**落地细化**，不推翻 §13.5；如有冲突以 §13.5 为准并回写正文，不另立平行口径。
@@ -8,7 +8,7 @@
 ## 0. 文档角色与范围
 
 - **范围**：uwork-console 全量现有页重设计 + 平台运营/企业管理**双域共用设计系统** + **平台运营概览页**。企业管理域当前零代码（仅 `/orgs` 占位，阶段4暂停），本文给出其布局壳/组件/信息架构/工作台规范，供阶段4直接套用。
-- **工程结构裁定**：一个工程两套业务（AGENTS.md、uwork-console/README.md、本目录 README §1 三处一致），**不拆独立前端包**；边界靠域目录 + 角色门控路由 + 后端鉴权表达。
+- **工程结构裁定**：一个工程两套业务（AGENTS.md、uwork-console/README.md、本目录 README §1 三处一致），**不拆独立前端包**；边界靠域目录 + **双入口**（企业入口与运营入口各自登录、会话域分离）+ 入口域门控路由 + 后端鉴权表达。
 - **与整改计划分工（去重）**：本文只承载计划**未覆盖**的视觉/IA/概览/形态规范，执行落 **T17**（进阶段4解禁门）。下列**已由整改计划覆盖，本文引用不重复**：
   - 登录接线/会话/刷新/logout 加固 → T02；operator/普通/过期三态走页面 → T13；真实浏览器复验 → T14。
   - 邮件配置摘要 GET → T01 登记 / T12 实现（F35）。
@@ -44,16 +44,25 @@ uwork-console/src/
 │   ├── presets.ts    可切换预设(默认 petrol-graphite；预留改主色/中性/圆角/密度)
 │   └── ThemeProvider.tsx  ConfigProvider(theme+cssVar)+App+三态切换+持久化
 ├── components/       共享设计系统组件(两域共用，见 §6)
-├── layout/           AdminLayout 壳 + 域导航配置 + 角色门控(见 §5)
+├── layout/           AdminLayout 壳 + 域导航配置 + 入口域门控(见 §5)
 ├── domains/
 │   ├── platform/     平台运营 pages/api/routes(现有页迁入 + overview 概览页)
 │   └── enterprise/   企业管理(阶段4按本文规范建，现占位)
 ├── api/              共享 client(RFC9457 错误体解析)+各域 api
-└── App.tsx           路由按域 React.lazy 懒加载 + 角色门控；/ 重定向概览
+└── App.tsx           路由按域 React.lazy 懒加载 + 入口域门控（双入口）；/ 按已持有的域令牌回落
 ```
 
-- **懒加载**：路由按域 `React.lazy` 分包，按角色只加载所属域 chunk（解单包体积）。
-- **角色门控**：平台运营组仅 `platform_role='operator'` 可见；企业管理组仅组织 admin/owner 可见（无组织归属显示开通入口）。前端门控是呈现层，**越权兜底靠后端鉴权**（ADR-022 后端真源）。**前端路由守卫**（无 token 跳登录、过期处理）属本文视觉/交互整改，会话语义本身见 T02。
+- **懒加载**：路由按域 `React.lazy` 分包，按所属域只加载对应域 chunk（解单包体积）。
+- **双入口与会话域分离（2026-11-23 运营端双入口裁定；后端口径见 software-design §7.10）**：
+
+  | 入口 | 路由 | 登录端点 | 成功落地 | 令牌存储 |
+  |---|---|---|---|---|
+  | 企业入口 | `/login` | `POST /api/v1/auth/login/email`（公共登录方式） | `/ent`（无组织归属→开通向导） | `console_access_token` |
+  | 运营入口 | `/ops/login` | `POST /api/v1/admin/auth/login`（独立运营登录端点，签发 admin 会话域） | `/ops/overview` | `console_ops_access_token` |
+
+  - 两域令牌**分储互不串用**：HTTP 封装按当前所在域（URL 是否 `/ops` 前缀）携带对应令牌；**两域无互链**（operator 兼任组织成员时须分别经两入口登录，不设域切换器）。
+  - `/` 与未匹配路径按已持有的域令牌回落：有运营域令牌→`/ops/overview`，否则有企业域令牌→`/ent`，否则→`/login`。旧无前缀运营路由（`/overview`、`/catalog` 等）**删除，不留兼容重定向**（未发布）。
+- **入口域门控**：运营入口组仅持运营域令牌可达（服务端校验 `platform_role='operator'`＋会话域 `admin`）；企业管理域仅持企业域令牌可达（管理组按组织角色门控，见 §5.2；无组织归属显示开通入口）；持错域令牌或无令牌访问 → 前端路由守卫引导至对应入口登录页。前端门控是呈现层，**越权兜底靠后端鉴权**（ADR-022 后端真源）。**前端路由守卫**（无 token 跳登录、过期处理）属本文视觉/交互整改，会话语义本身见 T02。
 - **依赖方向**：domains → components/theme/api/layout 单向；禁反向引用（GUARDRAIL-14）。
 
 ## 3. 色彩系统
@@ -201,22 +210,22 @@ uwork-console/src/
 ### 5.1 Sider（宽 240，浅色，可折叠）
 - 弃默认深 Sider + 白 Header 拼色；改**浅色 Sider**（`colorBgContainer`）+ 右侧 `colorBorderSecondary` 细边框。
 - 顶部品牌区：petrol 品牌标识 + 「UWork 控制台」字标（`fontWeightStrong`）。
-- **域切换器**：品牌区下 `Segmented`（平台运营 / 企业管理），**仅多域角色可见**；单域角色自动锁定其域、不显切换器。
+- **入口域单一菜单（2026-11-23 运营端双入口裁定，替代原「域切换器」）**：布局壳按入口域只渲染所属域的分组菜单——运营入口（`/ops*`）只渲染平台运营组，企业入口（`/ent*`）只渲染企业管理组；**不设域切换器**（两域无互链，operator 兼任组织成员须分别经两入口登录）；持错域令牌进入时守卫引导至对应入口登录页（§2）。
 - 下方为**当前域分组菜单**（`Menu` inline，**补图标体系**，装 `@ant-design/icons`）；选中态＝`colorPrimaryBg` 淡染 pill + 选中文字（浅 `itemSelectedColor=colorPrimaryActive`、深 `darkItemSelectedColor=colorPrimaryText`，§3.7）；折叠态留图标 + Tooltip。
 
 ### 5.2 菜单信息架构（平台运营域 6 组产品逻辑，label 清除 US 编号与 P1 标记）
 
 > 重做依据 [platform.md](platform.md) §1.1 平台供给侧叙事「有货/有价/有规则/有账/有退路」，按运营心智模型分组，而非平铺功能清单。每组配图标，概览为域首页。
 
-**平台运营域**（`platform_role='operator'`）：
+**平台运营域**（运营入口；`platform_role='operator'`；路由统一 `/ops` 前缀——2026-11-23 运营端双入口裁定，旧无前缀运营路由删除、不留兼容）：
 | 分组 | 菜单项 → 路由 |
 |---|---|
-| 概览 | 运营概览 `/overview`（域首页，`/` 重定向至此） |
-| 市场供给 | 制品目录 `/catalog`、专家定义 `/experts` |
-| 模型与计价 | 模型渠道 `/model/channels`、能力与默认档 `/model/overlays`、价格与倍率 `/model/prices`、分时计价 `/model/time-bands`、套餐与版本 `/plan`、体验套餐 `/plan/trial` |
-| 账号与访问 | 登录注册配置 `/auth-config`、运营账号管理 `/accounts`（P1）、邮件服务 `/platform/email` |
-| 治理与账务 | 审计与报表 `/audit`（P1）、对账看板 `/reconcile` |
-| 迁移工具 | 旧智能体定义导入 `/migration/experts`、组织迁入 `/orgs/migration` |
+| 概览 | 运营概览 `/ops/overview`（域首页，`/ops` 重定向至此） |
+| 市场供给 | 制品目录 `/ops/catalog`、专家定义 `/ops/experts` |
+| 模型与计价 | 模型渠道 `/ops/model/channels`、能力与默认档 `/ops/model/overlays`、价格与倍率 `/ops/model/prices`、分时计价 `/ops/model/time-bands`、套餐与版本 `/ops/plan`、体验套餐 `/ops/plan/trial` |
+| 账号与访问 | 登录注册配置 `/ops/auth-config`、运营账号管理 `/ops/accounts`（US-PLT-18，2026-11-23 由占位转实现）、邮件服务 `/ops/platform/email` |
+| 治理与账务 | 审计与报表 `/ops/audit`（P1）、对账看板 `/ops/reconcile` |
+| 迁移工具 | 旧智能体定义导入 `/ops/migration/experts`、组织迁入 `/ops/orgs/migration` |
 
 **企业管理域**（组织 admin/owner；4 组，阶段 4 落地；路由命名已随 2026-11-22 阶段 4 Q-1/P-9 裁定落定，接口登记见 software-design §7.8/§5.3/§5.9/§5.12/§8.8）：
 | 分组 | 菜单项 → 路由 |
@@ -230,7 +239,7 @@ uwork-console/src/
 
 ### 5.3 Header（`colorBgContainer`，细底边框）
 - 左：折叠触发 + **面包屑**（域 / 分组 / 页）。
-- 右：**主题切换**（浅 / 深 / 跟随系统，图标下拉，持久化 localStorage）+ 用户头像/名/角色下拉（**退出登录为正经菜单项**，弃裸 `<a>`；logout 语义见 T02）。
+- 右：**主题切换**（浅 / 深 / 跟随系统，图标下拉，持久化 localStorage）+ 用户头像/名/角色下拉（**退出登录为正经菜单项**，弃裸 `<a>`；logout 语义见 T02）。**运营入口的用户下拉另含「修改密码」**（2026-11-23 运营端双入口 T7：Modal 三字段=旧密码/新密码/确认新密码 → `PUT /api/v1/admin/me/password`；成功反馈后引导重新登录），企业入口不提供该项。用户区名随入口域显示「平台运营」/「企业管理」。
 
 ### 5.4 Content
 - padding 24（`paddingLG`），全宽（后台不约束最大宽）。
@@ -297,9 +306,9 @@ uwork-console/src/
 > 每页：PageHeader + 内容卡片；表格走 DataTable；详情走 DetailDrawer；变更走 ConfirmChange + Feedback；状态走 StatusTag；形态按 §5.5/§5.6。
 > **功能接线整改**（创建入口可达/编辑目标ID/专家版本/套餐发布/导入全文/GET body→POST/邮件GET预填）已由整改计划 **T13/T12** 承载，本表只定**视觉与形态**，不重复其功能验收。US 回指 [platform.md](platform.md)。
 
-### 7.1 运营概览页 `/overview`（新增，域首页）
+### 7.1 运营概览页 `/ops/overview`（新增，域首页）
 
-- **形态**：概览（指标卡网格 + 健康/待办 + 快捷入口）。`/` 重定向至此（弃原重定向 `/catalog`）。
+- **形态**：概览（指标卡网格 + 健康/待办 + 快捷入口）。`/ops` 重定向至此（`/` 与未匹配路径按已持有的域令牌回落，§2）。
 - **内容（元数据级，禁会话正文/提示词/文件正文，REQ-QUALITY-04；指标均须有现成只读源，无源不放）**：
   - 供给指标卡：已发布制品数、草稿制品数（`listCapabilities` 按 status）、已发布专家数、草稿专家数（`listExperts` 按 status）。
   - 模型卡：模型渠道总数、启用渠道数（`listChannels` 按 status）。
@@ -316,25 +325,26 @@ uwork-console/src/
 
 | 路由 / 文件 | US | 形态 | 布局与关键组件 | 视觉/形态整改（功能接线见 T13/T12） |
 |---|---|---|---|---|
-| `/catalog` CapabilitiesPage | PLT-02/03 | 管理列表 | PageHeader（上传新版本主操作）+ 筛选 Select + DataTable（名称/类型/发布者/状态/操作）+ expandable 版本子表 | 操作列裸 `<a>`→Button link；状态走 StatusTag；版本详情走 DetailDrawer |
+| `/ops/catalog` CapabilitiesPage | PLT-02/03 | 管理列表 | PageHeader（上传新版本主操作）+ 筛选 Select + DataTable（名称/类型/发布者/状态/操作）+ expandable 版本子表 | 操作列裸 `<a>`→Button link；状态走 StatusTag；版本详情走 DetailDrawer |
 | └ VersionUploadWizard | PLT-02 | 向导 | Modal 720 + Steps 4 步（步骤态完整）+ Form（semver 校验）+ Upload.Dragger；成功 Alert 扫描结论 + sha256/签名等宽 | 发布走 ConfirmChange |
-| `/experts` ExpertsPage | PLT-04 | 管理列表 | PageHeader + DataTable（名称/类型/发布者/状态/版本数/操作） | 状态走 StatusTag |
+| `/ops/experts` ExpertsPage | PLT-04 | 管理列表 | PageHeader + DataTable（名称/类型/发布者/状态/版本数/操作） | 状态走 StatusTag |
 | └ VersionHistory | PLT-04 | 详情 | **DetailDrawer**：版本 DataTable + 双 Select 结构化 diff | 弃页内追加 Card；diff 可读化 |
 | └ DefinitionEditor | PLT-04 | 详情/编辑 | **DetailDrawer** 720 + Alert 披露 + Tabs（人设 TextArea；bindings/permissions/authorization/team 带校验结构化编辑）；kind 用 Select | 裸 JSON→结构化/带校验 |
-| `/model/channels` ChannelsPage | PLT-05 | 管理列表 | PageHeader + Alert 红线 + DataTable（名称/供应商/base_url/优先级权重/状态/密钥 SecretConfiguredTag/探活·编辑）+ 探活结果 Alert；编辑 Modal：api_key 留空不改、JSON 带校验、priority/weight InputNumber | 数字/JSON 控件整改；创建走 ConfirmChange |
-| `/model/overlays` OverlayPage | PLT-06 | 管理列表 | DataTable（模型/官方卡窗口/思考 Tag/覆盖可用/默认档窗口比/配置覆盖）；编辑 Modal：Switch×2、sort_order InputNumber、default_level Select、window_ratio 校验、level_map 带校验 | 数字/JSON 整改 |
-| `/model/prices` PricesPage | PLT-07 | 只读看板+配置 | 三 Card：价格 DataTable 8 列（模型+基准 Tag/rate_version/四维单价/最低计费/物化倍率）+ upcoming 子 Card warning Alert + Tabs（发布 Form InputNumber×5 + DatePicker、精算预览可选模型、公告提前天数） | 「保存（二次确认）」改真确认；术语用「倍率」 |
-| `/model/time-bands` TimeBandsPage | PLT-08 | 管理列表+配置 | 时段 DataTable（模型/时段带+跨零点 Tag/星期/模式/rate_version）+ 发布 Form；weekdays 多选控件、HH:mm TimePicker、absolute 字段 label 中文化、409 Alert | 逗号串→多选；label 中文化 |
-| `/plan` PlansPage | PLT-09 | 管理列表 | DataTable（code/适用对象/状态/版本数/操作）+ expandable PlanVersionDiff（版本 9 列 + 双 Select diff，限额结构化）；新建 Modal 补 Form 校验；建版本 Modal 720 + LimitEditor | diff 状态走 StatusTag（现纯文本） |
-| `/plan/trial` TrialPlanPage | PLT-10 | 只读看板 | MetricCard×3（批次/积分/账号）+ 版本 DataTable | 状态走 StatusTag（文案归一） |
-| `/auth-config` AuthConfigPage | PLT-11 | 配置 | 单 Card 长 Form 9 项：Switch×5（两常量 disabled）、域名白名单/method_order Select mode=tags、Select×2；forceLogout 纳入 Form；先 POST impact-preview 再 ConfirmChange | 逗号串→多选；保存反馈说明生效时机 |
-| `/platform/email` EmailConfigPage | PLT-19 | 配置 | Form（provider_type/host/port InputNumber/starttls Switch/from_domain/from_display/credential Password）+ ConfirmChange；摘要经 GET 预填（T12）；子 Card 测试发送 + 结果 Alert 结构化判成败 | port 数字、starttls 布尔；测试结果结构化 |
-| `/migration/experts` ExpertImportPage | PLT-13 | 向导 | Steps 4（步骤态完整）+ Upload.Dragger + 每项 Card（人设 Tag + 绑定 DataTable + 缺件 warning/未映射 info Alert + 导入按钮） | 导入补二次确认 |
-| `/orgs/migration` OrgMigrationPage | PLT-12 | 管理列表 | Input 组织 ID 查询 + MetricCard×4 + 名单 DataTable（邮箱/状态 StatusTag/已加入/重发计数≥3 危险 Tag）；重发/完成 ConfirmChange | 状态走 StatusTag |
-| `/reconcile` ReconcilePage | PLT-16 | 只读看板 | Tabs 4：每日恒等（HealthTag + violations 结构化列表）/每小时 frozen DataTable + SubjectActions/未配对分页 DataTable/轮次下钻 JsonDetail；SubjectActions 恢复消费 ConfirmChange + 正向调整 Modal | 裸 pre/ul→结构化；硬编码色清零 |
-| `/login` Login | PLT-11 | 配置（公开） | 全屏居中品牌 Card（petrol 标识 + 字标）+ Form（邮箱/密码）+ error Alert + loading Button；**按公开 auth-config 渲染登录方式**；前端路由守卫 | 补品牌视觉；按配置渲染（现 380 白卡无品牌） |
-| `/accounts` 占位 | PLT-18(P1) | 占位 | PageHeader + EmptyState（说明 P1 + 必要动作） | 占位规范化 |
-| `/audit` 占位 | PLT-15(P1) | 占位 | 同上 | 占位规范化 |
+| `/ops/model/channels` ChannelsPage | PLT-05 | 管理列表 | PageHeader + Alert 红线 + DataTable（名称/供应商/base_url/优先级权重/状态/密钥 SecretConfiguredTag/探活·编辑）+ 探活结果 Alert；编辑 Modal：api_key 留空不改、JSON 带校验、priority/weight InputNumber | 数字/JSON 控件整改；创建走 ConfirmChange |
+| `/ops/model/overlays` OverlayPage | PLT-06 | 管理列表 | DataTable（模型/官方卡窗口/思考 Tag/覆盖可用/默认档窗口比/配置覆盖）；编辑 Modal：Switch×2、sort_order InputNumber、default_level Select、window_ratio 校验、level_map 带校验 | 数字/JSON 整改 |
+| `/ops/model/prices` PricesPage | PLT-07 | 只读看板+配置 | 三 Card：价格 DataTable 8 列（模型+基准 Tag/rate_version/四维单价/最低计费/物化倍率）+ upcoming 子 Card warning Alert + Tabs（发布 Form InputNumber×5 + DatePicker、精算预览可选模型、公告提前天数） | 「保存（二次确认）」改真确认；术语用「倍率」 |
+| `/ops/model/time-bands` TimeBandsPage | PLT-08 | 管理列表+配置 | 时段 DataTable（模型/时段带+跨零点 Tag/星期/模式/rate_version）+ 发布 Form；weekdays 多选控件、HH:mm TimePicker、absolute 字段 label 中文化、409 Alert | 逗号串→多选；label 中文化 |
+| `/ops/plan` PlansPage | PLT-09 | 管理列表 | DataTable（code/适用对象/状态/版本数/操作）+ expandable PlanVersionDiff（版本 9 列 + 双 Select diff，限额结构化）；新建 Modal 补 Form 校验；建版本 Modal 720 + LimitEditor | diff 状态走 StatusTag（现纯文本） |
+| `/ops/plan/trial` TrialPlanPage | PLT-10 | 只读看板 | MetricCard×3（批次/积分/账号）+ 版本 DataTable | 状态走 StatusTag（文案归一） |
+| `/ops/auth-config` AuthConfigPage | PLT-11 | 配置 | 单 Card 长 Form 9 项：Switch×5（两常量 disabled）、域名白名单/method_order Select mode=tags、Select×2；forceLogout 纳入 Form；先 POST impact-preview 再 ConfirmChange | 逗号串→多选；保存反馈说明生效时机 |
+| `/ops/platform/email` EmailConfigPage | PLT-19 | 配置 | Form（provider_type/host/port InputNumber/starttls Switch/from_domain/from_display/credential Password）+ ConfirmChange；摘要经 GET 预填（T12）；子 Card 测试发送 + 结果 Alert 结构化判成败 | port 数字、starttls 布尔；测试结果结构化 |
+| `/ops/migration/experts` ExpertImportPage | PLT-13 | 向导 | Steps 4（步骤态完整）+ Upload.Dragger + 每项 Card（人设 Tag + 绑定 DataTable + 缺件 warning/未映射 info Alert + 导入按钮） | 导入补二次确认 |
+| `/ops/orgs/migration` OrgMigrationPage | PLT-12 | 管理列表 | Input 组织 ID 查询 + MetricCard×4 + 名单 DataTable（邮箱/状态 StatusTag/已加入/重发计数≥3 危险 Tag）；重发/完成 ConfirmChange | 状态走 StatusTag |
+| `/ops/reconcile` ReconcilePage | PLT-16 | 只读看板 | Tabs 4：每日恒等（HealthTag + violations 结构化列表）/每小时 frozen DataTable + SubjectActions/未配对分页 DataTable/轮次下钻 JsonDetail；SubjectActions 恢复消费 ConfirmChange + 正向调整 Modal | 裸 pre/ul→结构化；硬编码色清零 |
+| `/login` 企业入口登录 | PLT-11 | 配置（公开） | 全屏居中品牌 Card（petrol 标识 + 字标「UWork 企业管理」+ 副题）+ Form（邮箱/密码）+ error Alert + loading Button；登录调公共端点 `POST /api/v1/auth/login/email`，成功落 `/ent`（无组织归属→开通向导）；**按公开 auth-config 渲染登录方式**；前端路由守卫 | 补品牌视觉；按配置渲染（现 380 白卡无品牌）；2026-11-23 双入口：原统一登录页收敛为企业入口 |
+| `/ops/login` 运营入口登录 | PLT-01 | 配置（公开可达；建议仅内网，部署项） | 与企业入口同构的全屏居中品牌 Card（字标「UWork 平台运营」+ 副题）+ Form（邮箱/密码）+ error Alert + loading Button；登录调独立运营登录端点 `POST /api/v1/admin/auth/login`（**仅邮箱密码**，不按 auth-config 渲染其他登录方式），成功落 `/ops/overview`；非 operator 的 403 `ADMIN_FORBIDDEN` 以 Alert 呈现「仅平台运营可登录」；两入口无互链 | 2026-11-23 双入口新增 |
+| `/ops/accounts` 运营账号管理 | PLT-18 | 管理列表 | PageHeader + 邮箱前缀检索 + DataTable（邮箱/姓名/状态 StatusTag/platform_role/创建时间）+ 行操作授权/回收/停用/恢复；变更一律 ConfirmChange（impact + 前后值）；负例错误码（`OPERATOR_SELF_REVOCATION_FORBIDDEN`/`LAST_OPERATOR_PROTECTED`）经 RFC 9457 `detail`＋`code` 透传展示；数据源 `GET /api/v1/admin/accounts` | 2026-11-23 由占位转实现（T6） |
+| `/ops/audit` 占位 | PLT-15(P1) | 占位 | 同上 | 占位规范化 |
 | `/ent` 企业域（原 `/orgs` 占位收回） | US-ENT(阶段4) | 工作台 | 企业管理域入口，按 §5.2 企业 IA（`/ent`、`/ent/members`、`/ent/quota`、`/ent/policy`、`/ent/spaces`、`/ent/plan`，2026-11-22 Q-1 落定）+ §7.1 工作台规范阶段 4 建（T12） | — |
 
 ## 8. 状态与反馈总则
@@ -370,7 +380,7 @@ uwork-console/src/
 | UI-1 | GUARDRAIL-20：token 单源 + 浅/深各页关键配对渲染对比度 ≥4.5（浅 Menu=Active、深 Menu=PrimaryText；终态文字=Tertiary；暗描述提亮）；对比度断言用 `theme.getDesignToken` 派生，**不抄色阶常量**（避免第二 token 源） | 自动化对比度脚本 + 逐页走查（浅/深各一遍） |
 | UI-2 | 零内联硬编码样式、零自定义 CSS 文件 | grep 内联 style/硬编码色 + 文件扫描 |
 | UI-3 | 浅/深/跟随三态可用且持久化 | 切换 + 刷新走查 |
-| UI-4 | 菜单 6 组 IA + 域切换 + 角色门控 + 图标 + 清标签 | 走查 + 角色切换 |
+| UI-4 | 菜单 6 组 IA + 入口域门控（双入口：两域令牌分储、持错域令牌被引导至对应登录页、无域切换器；2026-11-23 改判）+ 图标 + 清标签 | 走查 + 两入口分别登录 |
 | UI-5 | 概览页指标/健康/待办/快捷入口渲染真实数据（元数据级，无正文），钻取可达 | 真实 dev 走查 |
 | UI-6 | 形态/浮层规范：列表 DataTable、详情 Drawer、确认 Modal、配置页内；行高 40/48、标题省略、空态精简、表单标签在上/错误在下/保存反馈说明生效时机 | 逐页走查 |
 | UI-7 | 键盘可达 + focus 可见 + reduced-motion | 键盘走查 + 系统减弱设置 |

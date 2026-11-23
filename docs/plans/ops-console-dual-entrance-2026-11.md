@@ -129,3 +129,52 @@
 | refresh 轮换 channel 漂移 | T2 显式核对轮换路径＋AdminLoginIT 断言刷新后仍 admin 域 |
 | 存量 dev/test 库无 flyway_schema_history | 未发布无兼容包袱：一次性重建（边界已裁定） |
 | e2e/其它用例隐性依赖 trial 种子 | 测试矩阵全量跑绿即证；排查项已列 |
+
+## 10. 执行审核（实施代理逐批登记，2026-11-23）
+
+> 本节为执行期审核记录，不改写 §0～§9 裁定正文。落点复核发现的计划—代码事实偏差逐项登记（证据＋候选处置＋所选项与理由）；批次执行记录按批追加，提交哈希汇总见收尾报告 `docs/reports/verify-ops-console-dual-entrance-2026-11.md`。
+
+### 10.1 落点复核结论
+
+**矛盾项（计划判据与代码事实不一致）**
+
+| # | 项 | 证据 | 候选处置 | 所选与理由 |
+|---|---|---|---|---|
+| X-1 | V3 种子哈希算法 | 计划 §1 V3 与 D-1 写 `BCrypt(UWork@2026)`；代码事实 `PasswordHasher`=`Argon2PasswordEncoder(16,32,4,65536,3)`（`uwork-server/src/main/java/com/uwork/server/shared/PasswordHasher.java`），software-design §7.5 登记「Argon2id 唯一算法、无旧 BCrypt 兼容升级路径」；`Argon2PasswordEncoder.matches` 对非 `$argon2` 前缀的哈希恒为假 | ① 字面落 BCrypt 哈希；② 落 Argon2id 同款哈希（`PasswordHasher.encode` 生成）；③ 给校验加 BCrypt 兼容分支 | **选 ②**。① 使首个运营账号无法登录（§7 `AdminLoginIT`「种子超登登录成功」与 V-终验首步即败）；③ 直接违反 §7.5 既有设计。任务书 §5 的指令为条件式（「先读 `PasswordHasher` 配置，用同款生成」），读后同款即 Argon2id。② 保持 D-1 裁定值（凭证 `super@uwork.io`/`UWork@2026`＋开箱可登＋首登后改密）不变，仅把计划对算法的误述对齐设计真源；§7.10「部署与初始化」如实登记。**回退成本**：V3 一行哈希＋重建库 |
+
+**偏差项（事实性偏差，不涉裁定值）**
+
+| # | 项 | 事实 | 处置 |
+|---|---|---|---|
+| X-2 | 批次 0「计划入库」 | 计划文件已随 `d2b20b0` 新增、`9a71b75` 升 v2 入库（已跟踪） | 无内容可提交，不建空提交；`make guardrails` 基线 EXIT=0 作为批次 0 验证 |
+| X-3 | 体验套餐种子行号 | 实际 `cloud_schema.sql` L675-679（注释 2 行＋INSERT 3 物理行），非 L661-664 | 按实际行迁出 V1 |
+| X-4 | 「表/视图/触发器」 | 现脚本无视图；触发器 2 个（`ledger_no_update`/`ledger_no_delete`，单语句、无 DELIMITER） | V1 原样迁入 |
+| X-5 | `make cloud-test` 覆盖面 | `cloud-test`=`mvn -q test`，pom `surefire.exclude.it=it` 默认排除 `it` 组，不执行任何 `*IT` | 服务端批次收口＝`make cloud-test`＋全量 IT（`mvn -q test -Dtest='*IT' -Dgroups=it -Dsurefire.exclude.it=`）双绿，计数取 surefire 报告 |
+| X-6 | `flyway:migrate` 可用性 | 仅加 `flyway-core`/`flyway-mysql` 依赖时，命令行直调 `org.flywaydb:flyway-maven-plugin:migrate` 缺数据库支持与驱动 | pom 声明 `flyway-maven-plugin`（版本随 Boot BOM）并挂 `flyway-mysql`＋`mysql-connector-j` 插件依赖 |
+
+**未覆盖项的落地选择**
+
+| # | 项 | 所选与理由 |
+|---|---|---|
+| Y-1 | 拦截器与运营登录端点 | 拦截器挂 `/api/v1/admin/**`，不排除登录端点则自锁：`excludePathPatterns("/api/v1/admin/auth/login")` |
+| Y-2 | 拦截器校验顺序 | role 先（非 operator → 403 `ADMIN_FORBIDDEN`，§7.8 既有登记与既有 IT 断言不变）、channel 后（operator＋非 `admin` 域 → 401） |
+| Y-3 | 既有 IT 的 operator 令牌 | 35 个 IT 经 `ItAccounts.registerOperator` 取公共令牌调管理端，T2 后必 401：改共享助手经运营登录端点换 `admin` 域令牌，既有 IT 断言与用例零改动 |
+| Y-4 | 限流计数口径 | IP 限流按入口分别计（合并会把既有 IT 推过 20 次/小时阈值）；账号失败锁定按两入口合计（更严、零波及） |
+| Y-5 | 运营改密的会话语义 | 既有 `updatePasswordAndBumpPolicy` 必递增 `policy_version`（会话即失效），与 T4「当前会话不强制失效」冲突：新增不递增的 `updatePassword` |
+| Y-6 | 目标账号不存在的错误码 | §7.8 无账号寻址码：T0 补登记 `ACCOUNT_NOT_FOUND`（404；已注销并入，不暴露存在性） |
+| Y-7 | 停用后的残留会话 | `SessionAuth` 不校验账号 status，停用不撤会话则残留管理端 access 最长 15 分钟可用：停用同事务撤销该账号全部稳定会话 |
+| Y-8 | 「最后一名在任 operator」判定 | 仅当操作减少在任集合时判定（操作后在任计数须 ≥ 1）；operator 行锁串行化 |
+| Y-9 | `cloud-db-reset` 白名单与 dev 库 | 计划并写「白名单限测试库」与「dev 库走此目标」：测试库默认放行，dev 库须 `CLOUD_DB=uwork_cloud`＋`UWORK_DEV_DB_CONFIRM=uwork_cloud` 双要素；「drop＋recreate」按既有表级 DROP 口径（不 DROP DATABASE，errno 3678 竞态） |
+| Y-10 | T3 审计 action 命名 | `operator.role.granted`/`operator.role.revoked`/`operator.disabled`/`operator.restored` |
+| Y-11 | console 令牌 key | 企业域沿用 `console_access_token`（企业入口即原公共登录路径），运营域 `console_ops_access_token` |
+| Y-12 | 公共端点对 `admin` 域会话 | 不校验 channel（最小闭环；边界-2 公共端点行为不变） |
+| Y-13 | 种子凭证明文落点 | software-design 无独立「部署说明节」：落 §7.10「部署与初始化」 |
+| Y-14 | 运营入口登录方式 | 运营登录端点 body 固定 `{email,password}`：`/ops/login` 仅邮箱密码，不按 auth-config 渲染其他方式 |
+| Y-15 | platform.md §1.2 IA 示意 | 引用 `/overview` 与旧登录口径，为直接受影响的需求侧示意：同步两行（T0 清单外） |
+
+### 10.2 批次执行记录
+
+| 批次 | 验证证据 | 备注 |
+|---|---|---|
+| 0 | `make guardrails` EXIT=0（06/12/14/16 四项通过） | 计划已入库（X-2），无提交 |
+| 1 | `make guardrails` EXIT=0（含 GUARDRAIL-12 链接检查）；三份设计文档与术语表改动逐 hunk 目检 | 回写 software-design §2.7.1/§2.8/§2.9/§5.3/§7.5/§7.8/§7.10、console-ui §2/§5.1/§5.2/§5.3/§7/§11、platform §1.2；glossary 先登记「运营账号/会话域/首个运营账号/运营入口·企业入口」 |

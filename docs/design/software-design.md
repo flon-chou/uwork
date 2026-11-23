@@ -310,9 +310,19 @@
 
 business_space、business_space_folder、business_space_session、business_space_member（P1 位）、business_capability_install、business_capability_install_operation、business_expert_install、business_pending_reply、business_settle_outbox、**business_audit_outbox（审计哈希链）**、system_preference_cache、business_automation_task_definition（P1）、business_automation_task_occurrence（P1）。
 
-## 2.7 初始化脚本（每库一个；开发期改表=改脚本重建库）
+## 2.7 初始化与迁移（云端 Flyway 迁移链；本地每库一个脚本）
 
-### 2.7.1 云端 `cloud_schema.sql`（MySQL 8 方言）
+### 2.7.1 云端建库：Flyway 迁移链（MySQL 8 方言；迁移目录为唯一真源）
+
+**建库方式（2026-11-23 运营端双入口计划 T1 改判，裁定见 [ops-console-dual-entrance-2026-11.md](../plans/ops-console-dual-entrance-2026-11.md)）**：云端库结构由 Flyway 迁移链建立，迁移目录 `uwork-server/src/main/resources/db/migration/` 为唯一结构真源（原 `cloud_schema.sql` 删除，不留平行副本）；服务启动自动迁移（`spring.flyway.locations=classpath:db/migration`），**不开 baseline-on-migrate**——未发布，全环境自净库起，存量 dev/test 库一次性重建。
+
+| 迁移 | 内容 |
+|---|---|
+| `V1__init_schema.sql` | 下列 DDL 全量（业务表与账本只追加触发器），自原 `cloud_schema.sql` 迁入；原体验套餐两行种子**不迁入**（初始化来源改判见 §5.3） |
+| `V2__admin_session_channel.sql` | `business_auth_session` 增 `channel` 列（会话域，§7.10） |
+| `V3__seed_bootstrap_admin.sql` | 首个运营账号种子行＋bootstrap 审计行（§7.10） |
+
+下列 DDL 为迁移后的**当前态镜像**（阅读用）。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
 ```sql
 -- 前置：CREATE DATABASE uwork_cloud CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -435,6 +445,7 @@ CREATE TABLE business_registration_ticket (
 CREATE TABLE business_auth_session (
   id VARCHAR(12) PRIMARY KEY,            -- 一次登录生命周期的稳定标识（2026-11-20 底座整改 T02）
   account_id VARCHAR(12) NOT NULL,
+  channel VARCHAR(16) NOT NULL DEFAULT 'user' CHECK (channel IN ('user','admin')),  -- 会话域（V2 增列）：user=公共登录方式签发，admin=运营登录端点签发；刷新轮换沿会话行不漂移（§7.10）
   device_id VARCHAR(12),                 -- 桌面会话必填，网关拒绝无设备绑定的会话
   policy_version INT NOT NULL,           -- 会话签发时策略版本；正常刷新不更新
   expires_at TIMESTAMP(6) NOT NULL,      -- 30 天滚动推进（与 refresh 消费同事务更新）
@@ -1184,13 +1195,14 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 |---|---|---|
 | 官方组件表（engine 库；2.0.11 为 13 张，2.0.12 新增 `voice_profiles` 成 14 张） | 不改名、不改结构、不加前缀 | 平台只经官方接口读写；本地脚本不含；库文件名中性 `engine.db`。表数属版本相关事实，钉版升级须按官方 `app/storage/_sql/_tables.py` 重数，不沿用旧计数 |
 | 模型网关 | 无第三方表（自研裁定） | — |
+| `flyway_schema_history`（Flyway 迁移历史，2026-11-23 §2.7.1 改判登记） | 不改名、不改结构、不加前缀 | 由 Flyway 独占读写；与业务表同库；不计入 §2.6.1 的 49 张业务表，测试库表级重建随表一并 DROP 后重放迁移 |
 
 ## 2.9 演进策略与规约联动
 
-- 开发期：改表=改 `cloud_schema.sql`（MySQL）/`local_schema.sql`（SQLite）并重建库；diff 即变更记录。
-- 首个生产版本后（DECISION-28 已决）：初始化脚本冻结为「新建库专用」，演进走增量迁移链（每库一条，重启往返/幂等门禁=GUARDRAIL-10）。
+- 开发期：云端改表=新增 `V{n}__x.sql` 迁移并重建库（§2.7.1；已应用迁移不修改，校验和即变更记录）；本地改表=改 `local_schema.sql`（SQLite）并重建库。
+- 首个生产版本后（DECISION-28 已决）：初始化脚本冻结为「新建库专用」，演进走增量迁移链（每库一条，重启往返/幂等门禁=GUARDRAIL-10）——云端部分已随 2026-11-23 §2.7.1 改判提前落地为 Flyway 迁移链，本地仍按原口径。
 - 初始化脚本验证：从本文 SQL 围栏提取 DDL，分别在 SQLite 内存库执行 platform.db 全量与 install.db 裁剪脚本，验证状态、唯一键、外键、事务回滚、`integrity_check` 和 `foreign_key_check`。内存验证不覆盖 WAL 持久性、磁盘 rename 崩溃恢复或调度器实现；实际结果随验证记录报告，不在设计正文维护检查项计数副本。
-- `cloud_schema.sql`（MySQL 方言）本轮**未执行**；MySQL 8 空库建表、主体/成员行锁与并发记账、支付回调、官方框架钩子及真实供应商用量均须实现前/集成期验证，不把 SQLite 或公式检查当成这些机制已实测的证据。
+- 云端迁移链（MySQL 方言）以真库迁移冒烟为门禁：`CloudSchemaIT` 自净库重放 `V1`～`V3`，断言表集、`business_auth_session.channel` 列与首个运营账号种子行；MySQL 8 空库建表、主体/成员行锁与并发记账、支付回调、官方框架钩子及真实供应商用量均以集成测试实测为据，不把 SQLite 或公式检查当成这些机制已实测的证据。
 - **上游成本侧时段价取舍**：`business_provider_price` 不另设时段带表——上游厂商公告的时段价（若有）按「生效区间多行」承载（一行=一个价格区间，近似时段粒度）；与平台售价侧 `business_model_time_band` 的精确时段带分离，避免把上游公告粒度误当成平台承诺粒度；毛利核算按两张表实际命中行计算。
 
 ## 2.10 验收判据
@@ -1752,7 +1764,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 **个人订阅读取与退订面（2026-11-23 阶段 5 Q-1 裁定登记）**：`GET /api/v1/me/subscription`（本人登录态；当前订阅卡：版本/周期/auto_renew/到期）、`PATCH /api/v1/me/subscription/auto-renew`（开关即时落库）、`POST /api/v1/me/subscription/cancel`（退订=权益保留至 period_end 后 canceled；与组织侧同口径同机制，一次性充值包无订阅行不适用）。空态语义沿组织侧先例：存在 canceled 行→返回最新行；无任何订阅行→404 `SUBSCRIPTION_NOT_FOUND`（个人态空态码，本节登记——与 `ORG_SUBSCRIPTION_NOT_FOUND` 并列不混用）。
 
-**体验套餐（REQ-BILLING-10，用户补充 2026-11-03）**：`audience='trial'` 的版本化套餐；新账号完成注册后自动发放一次（免购买、免下单，直接创建 `source='trial'` 的积分批次与 `active` 订阅；**发放对象=账号，不区分注册通道**——邮箱注册或手机号通道完成绑定邮箱均发放，2026-11-10 同步轮对齐 US-CLI-44 判据）；额度、有效期、可用模型集、档位/窗口上限全部配置化；每账号每生命周期一次（邮箱唯一性兜底重复注册）；用尽或到期走常规不足拦截与转化引导。**初始值已定（DECISION-29，2026-11-03）**：体验额度 1000 积分、30 天有效、开放全部公开模型；后续一切数值调整经管理端套餐版本（配置驱动，不写死）。
+**体验套餐（REQ-BILLING-10，用户补充 2026-11-03）**：`audience='trial'` 的版本化套餐；新账号完成注册后自动发放一次（免购买、免下单，直接创建 `source='trial'` 的积分批次与 `active` 订阅；**发放对象=账号，不区分注册通道**——邮箱注册或手机号通道完成绑定邮箱均发放，2026-11-10 同步轮对齐 US-CLI-44 判据）；额度、有效期、可用模型集、档位/窗口上限全部配置化；每账号每生命周期一次（邮箱唯一性兜底重复注册）；用尽或到期走常规不足拦截与转化引导。**初始值已定（DECISION-29，2026-11-03）**：体验额度 1000 积分、30 天有效、开放全部公开模型；后续一切数值调整经管理端套餐版本（配置驱动，不写死）。**初始化来源改判（2026-11-23 运营端双入口计划 T1）**：体验套餐**不再随库种子写入**（原建库脚本的两行 trial 种子删除，净库无体验套餐）；启用发放须运营经管理端建 trial 套餐与版本并发布（`POST /api/v1/admin/plans` → `.../versions` → `.../versions/{v}/publish`，US-PLT-10 真实流程；DECISION-29 数值为运营建版的初始参考，发放口径不变——无已发布 trial 版本时注册不发放、不报错，配置驱动）。
 
 **订阅生命周期与变更生效（US-CLI-73/US-ENT-16；2026-11-07 源文档同步增补，值级口径=refine-prd-2026-11 §6.1 裁定 P-5/P-6/P-7/P-8）**：
 
@@ -2381,9 +2393,9 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 |---|---|
 | 哈希 | **Argon2id（memory 64MB / iterations 3 / parallelism 4）唯一算法**；新平台账号全部新哈希，**无旧 BCrypt 兼容升级路径**（旧账号不迁入） |
 | 强度 | ≥10 字符、禁纯数字/纯字母、弱口令表校验；不强制定期改密 |
-| 限流 | 单账号 5 次/15 分钟、单 IP 20 次/小时；超限锁定并邮件通知 |
-| 会话 | access 15 分钟（含账号 id/受众/`policy_version`）；refresh 30 天轮换+复用检测；客户端 refresh 由桌面主进程经 OS 保护密钥加密存 `auth-session.enc`（§3.2 整改计划，2026-11-20 登记；renderer 不可得）。**稳定会话与轮换历史分离（2026-11-20 底座整改 T02）**：`business_auth_session.id` 为一次登录生命周期的稳定标识，正常刷新不撤销会话、不使在途轮失效；轮换历史独立于 `business_auth_refresh_token`（`token_hash` 唯一、`parent_id` 链、`consumed_at` 原子消费）；会话与 refresh 均 30 天滚动推进；写锁序统一为账号→稳定会话→refresh 历史；网关新准入同时复核会话撤销/到期与账号当前 `policy_version`/状态，不能只修刷新接口 |
-| 失效 | 改密/重置/被移除组织/策略版本变更 → `policy_version+1`，旧 refresh 立即失效（按新会话结构撤销稳定会话整体；复用已消费 token 的撤销先提交再返回 401，不随异常回滚） |
+| 限流 | 单账号 5 次/15 分钟、单 IP 20 次/小时；超限锁定并邮件通知。运营登录入口（§7.10）同口径：IP 计数按入口分别统计（公共 `auth.login`／运营 `auth.admin_login`），账号失败锁定按两入口合计（同一密码面，换入口不清零） |
+| 会话 | access 15 分钟（含账号 id/受众/`policy_version`）；refresh 30 天轮换+复用检测；客户端 refresh 由桌面主进程经 OS 保护密钥加密存 `auth-session.enc`（§3.2 整改计划，2026-11-20 登记；renderer 不可得）。**稳定会话与轮换历史分离（2026-11-20 底座整改 T02）**：`business_auth_session.id` 为一次登录生命周期的稳定标识，正常刷新不撤销会话、不使在途轮失效；轮换历史独立于 `business_auth_refresh_token`（`token_hash` 唯一、`parent_id` 链、`consumed_at` 原子消费）；会话与 refresh 均 30 天滚动推进；写锁序统一为账号→稳定会话→refresh 历史；网关新准入同时复核会话撤销/到期与账号当前 `policy_version`/状态，不能只修刷新接口。**会话域（2026-11-23 运营端双入口计划 T2 登记）**：稳定会话行记 `channel`（`user`=公共登录方式签发，`admin`=运营登录端点签发）；refresh 轮换沿稳定会话行续签，域不漂移；管理端接口仅接受 `admin` 域（§7.10） |
+| 失效 | 改密/重置/被移除组织/策略版本变更 → `policy_version+1`，旧 refresh 立即失效（按新会话结构撤销稳定会话整体；复用已消费 token 的撤销先提交再返回 401，不随异常回滚）。例外：运营入口改密为最小闭环，当前会话不强制失效（§7.10） |
 | 防枚举 | 注册/找回/登录错误文案不区分「不存在」与「密码错」 |
 | 审计 | 登录成功/失败/锁定/改密/邀请接受全量记录（IP/方式/结果） |
 | 登录态改密 | 旧密码验证+新密码强度规则同注册+须异于当前密码；成功后 `policy_version+1` 全部会话失效（含其他设备）；无密码账号走「设置密码」流程（`/password/set`，邮箱验证码确认，免旧密）——US-CLI-74（2026-11-10 同步轮增补；尝试与登录同量级限流） |
@@ -2437,8 +2449,11 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | POST | `/api/v1/admin/orders/{id}/conflict-resolution` | payment_conflict 人工处置（Q-1b：仅线下处置确认——运营线下完成退款/客户协商后标记已处置（终态 closed）＋审计；平台侧零资金操作、无手动履约分支；语义 §5.12）（2026-11-22 阶段 4 Q-1 登记） |
 | POST | `/api/v1/organizations` | 组织开通-建团首购（US-ENT-15；2026-11-07 调研轮改判=付费前置）：不再作为免费直调端点——由 organization 套餐下单/支付回调链触发，回调事务内同事务建组织+owner 成员关系+订阅（幂等，同 `out_trade_no` 仅一次建团）；单归属校验（P-3，下单+回调双重）失败返回 `ACCOUNT_ALREADY_IN_ORGANIZATION`（2026-11-07 设计轮增补，2026-11-07 调研轮改写语义） |
 | PATCH | `/api/v1/organizations/{id}` | 组织信息维护（改名/补 `credit_code`；owner/admin；审计前后值；credit_code 仅登记不校验，P-4）（2026-11-07 设计轮增补） |
-| POST / DELETE | `/api/v1/admin/accounts/{id}/platform-role` | 运营角色授权 / 回收（US-PLT-18；仅 operator；回收自身拒 `OPERATOR_SELF_REVOCATION_FORBIDDEN`）（2026-11-07 设计轮增补） |
-| POST | `/api/v1/admin/accounts/{id}/disable` · `/restore` | 运营账号停用 / 恢复（两个独立动作；最后一名在任 operator 拒 `LAST_OPERATOR_PROTECTED`）（2026-11-07 设计轮增补） |
+| POST | `/api/v1/admin/auth/login` | 运营登录端点（2026-11-23 运营端双入口计划 T2 登记；console 运营入口 `/ops/login` 的唯一会话来源，管理端不再消费公共登录会话）：body `{email,password}`；复用公共登录的凭据校验、账号锁定与限流口径（§7.5）；凭据有效但非 operator → 403 `ADMIN_FORBIDDEN`；成功签发**会话域 `admin`** 的稳定会话（access/refresh 语义同公共会话，刷新沿会话行续签、域不漂移）并写审计 `auth.admin_login`；**管理端鉴权拦截器对本路径豁免**（登录前无 admin 域令牌），爆破面凭限流与账号锁定收敛 |
+| GET | `/api/v1/admin/accounts?query=<邮箱前缀>` | 运营账号列表（US-PLT-18；2026-11-23 运营端双入口计划 T3 登记）：`{items:[{id,primary_email,display_name,status,platform_role,created_at}]}`，邮箱前缀检索；console `/ops/accounts` 数据源 |
+| POST / DELETE | `/api/v1/admin/accounts/{id}/platform-role` | 运营角色授权 / 回收（US-PLT-18；仅 operator；回收自身拒 `OPERATOR_SELF_REVOCATION_FORBIDDEN`）（2026-11-07 设计轮增补；2026-11-23 运营端双入口计划 T3 实现收口）：授权=对**已注册账号**置 `platform_role='operator'`（不建号，D-04 不动），已是 operator 幂等；回收=置回 `none`；目标不存在或已注销 → 404 `ACCOUNT_NOT_FOUND`；回收将致无在任 operator → `LAST_OPERATOR_PROTECTED`；校验顺序见 §7.10；写审计 `operator.role.granted` / `operator.role.revoked`（before/after） |
+| POST | `/api/v1/admin/accounts/{id}/disable` · `/restore` | 运营账号停用 / 恢复（两个独立动作；最后一名在任 operator 拒 `LAST_OPERATOR_PROTECTED`）（2026-11-07 设计轮增补；2026-11-23 运营端双入口计划 T3 实现收口）：停用=`status` 置 `disabled` 并撤销该账号全部稳定会话（残留 access 即时失效），恢复=置回 `active`（会话不复活，须重新登录）；目标不存在或已注销 → 404 `ACCOUNT_NOT_FOUND`；停用后平台须仍有在任 operator，否则 `LAST_OPERATOR_PROTECTED`；写审计 `operator.disabled` / `operator.restored`（before/after） |
+| PUT | `/api/v1/admin/me/password` | 运营改密（US-PLT-18；2026-11-23 运营端双入口计划 T4 登记）：body `{old_password,new_password}`；旧密码错 → 401 `AUTH_INVALID_CREDENTIALS`；强度规则同注册（§7.5，违规 400 `WEAK_PASSWORD`）；**最小闭环——不递增 `policy_version`，当前会话不强制失效**（区别于公共 `/api/v1/auth/password/change` 的全会话失效）；写审计 `operator.password_change`（不记新旧密码） |
 | GET/PUT | `/api/v1/admin/auth-config` · `POST /api/v1/admin/auth-config/impact-preview` | 登录配置管理端（2026-11-20 阶段 3 Q-1 裁定登记；§7.2.1 唯一登记处为键名真源；常量项置关拒 `AUTH_CONSTANT_REQUIRED`；impact-preview=按待发布配置统计受影响存量账号数。**2026-11-20 底座整改 T01 改登记：预览改 POST**（原 GET body 违反方法语义，F36-5）；后端、消费方与测试同步切换，不留双协议） |
 | GET | `/api/v1/admin/org-migrations/{org_id}` · `POST .../resend-pending` · `POST .../complete` · `POST .../invitations` | 组织迁入工具端点（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计；语义见 §7.4.6：核验看板/重发 ≤3 次/标记完成，全程无旧数据写入路径；`POST .../invitations`＝迁入 CSV 建邀请，2026-11-22 阶段 4 T04 登记，与组织侧邀请端点同源） |
 | POST | `/api/v1/auth/logout` | 当前会话登出（2026-11-20 底座整改 T01 登记）：仅撤销当前 Bearer 对应稳定会话；本地退出先使客户端不可再执行并清除本地凭据，网络不可达时明确提示服务端撤销未确认 |
@@ -2446,6 +2461,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | GET | `/api/v1/admin/mail-config/summary` | 邮件配置只读摘要（2026-11-20 底座整改 T12 登记；凭据仅返回「已配置」，永不回显） |
 
 错误码：`AUTH_METHOD_DISABLED`、`REGISTRATION_CLOSED`、`REGISTRATION_DOMAIN_BLOCKED`、`ACCOUNT_EMAIL_TAKEN`、`INVITATION_EMAIL_MISMATCH`、`INVITATION_EXPIRED`、`ORG_SEAT_FULL`（`AUTH_EMAIL_NOT_VERIFIED` 已于 2026-11-10 删除——现流程不存在未验证邮箱账号态，无产生路径）；新增（2026-11-07 设计轮增补，本节登记）：`ACCOUNT_ALREADY_IN_ORGANIZATION`（已归属其他组织时建团首购开通组织/接受第二个组织邀请，P-3 落地拒绝码）、`OPERATOR_SELF_REVOCATION_FORBIDDEN`、`LAST_OPERATOR_PROTECTED`（US-PLT-18 自我保护负例）；新增（2026-11-10 同步轮增补，US-ENT-17/US-CLI-74/US-CLI-10 承载，见 audit-us-2026-11 §3 裁定）：`ORG_ROLE_SELF_CHANGE_FORBIDDEN`（成员角色变更操作者=目标）、`ORG_LAST_ADMIN_REQUIRED`（降级将致组织无 admin 且无 owner 在任）；`ORG_OWNER_TRANSFER_REQUIRED` 复用扩展语义=owner 角色不可直接变更、须先经转让（US-ENT-17）；新增（2026-11-18 阶段 1 计划审核轮登记，承载 US-CLI-01/02/03）：`VERIFICATION_CODE_INVALID`（验证码错误/过期）、`VERIFICATION_CODE_RATE_LIMITED`（60s 冷却与每日上限）、`WEAK_PASSWORD`（注册与重置的强度规则拒绝）、`AUTH_INVALID_CREDENTIALS`（登录失败统一文案，防枚举）、`AUTH_LOCKED`（连续失败锁定，含剩余时间）、`AUTH_RESET_TOKEN_INVALID`（重置链接过期/已用）；新增（2026-11-20 阶段 3 裁定登记，Q-2）：`ADMIN_FORBIDDEN`（非 operator 访问 `/api/v1/admin/**` 全端点一律 403，拦截器口径），`AUTH_CONSTANT_REQUIRED`（登录配置常量项〔§7.2.3〕配置为关被拒）；新增（2026-11-22 阶段 4 Q-2 裁定登记，本节）：`ORG_ACCESS_DENIED`（组织端点鉴权统一拒绝——非本组织成员/成员非 active/无所需 owner/admin 管理角色；P-2=服务层逐请求实时校验 membership 当前 status＋role，不引角色缓存、不做网关旁路）、`ORG_NOT_FOUND`（组织寻址无命中）、`ORG_MEMBER_NOT_FOUND`（目标成员不存在或不属本组织）。其余阶段 4 新增码分域落节：`INVITATION_NOT_FOUND`（§7.4.5）、`ORG_NAME_INVALID`（§7.4.7）、`ORG_POLICY_INVALID`（§5.3）、`ORG_QUOTA_INVALID`（§5.9）、`ORG_SEAT_REDUCE_BLOCKED`（§7.11）、`ORG_SPACE_NAME_TAKEN`（§8.8）、`ORDER_INVALID_STATE`/`PAYMENT_CALLBACK_INVALID`/`PAYMENT_CHANNEL_UNAVAILABLE`（§5.12）。
+
+新增（2026-11-23 运营端双入口计划 T3 登记，本节）：`ACCOUNT_NOT_FOUND`（运营账号管理寻址无命中或目标已注销，404；与 `ORG_NOT_FOUND` 等寻址码并列，不暴露已注销账号的存在性）。**管理端会话域口径（同轮 T2 登记）**：`/api/v1/admin/**`（运营登录端点除外）统一校验 `platform_role='operator'`＋会话域 `admin`——非 operator 一律 403 `ADMIN_FORBIDDEN`（既有口径不变）；operator 的公共会话（会话域 `user`）→ 401 `AUTH_INVALID_CREDENTIALS`（公共令牌打管理端即被拒，见 §7.10）。
 
 **新增（2026-11-20 底座整改 T01 登记；优先复用已有同义码，无同义码才具名）**：`BILLING_CONCURRENCY_LIMIT`（顶层执行并发准入超限，429；detail 含当前占用与上限——§3.3 整改计划）、`ORG_ENTITLEMENT_NOT_READY`（组织新执行时缺有效组织订阅/席位或策略缺省不可继承，409——§3.3）、`AUDIT_PAYLOAD_INVALID`（审计批次载荷白名单/结构校验失败，400；与断链 `AUDIT_CHAIN_BROKEN` 互补——§3.5）、`HUMAN_VERIFICATION_REQUIRED`（人机验证缺失或验证失败，400——§3.6）、`HUMAN_VERIFICATION_UNAVAILABLE`（人机验证服务不可达/未就绪，503——§3.6；离线或未获准公网部署拒绝启用验证，不静默降级为 off）、`PUBLISH_STATE_CONFLICT`（发布/退役的预期状态 CAS 转换失败，409；复用于 catalog/expert/plan 及价格/登录/邮件发布——§3.6）。非法并发配置（`max_concurrent_runs` 为 0/负数）复用 `GATEWAY_PARAM_REJECTED` 不另立码。
 
@@ -2462,13 +2479,20 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 ## 7.10 运营账号生命周期（US-PLT-18，P1；2026-11-07 源文档同步增补）
 
-- **bootstrap（P-1 已裁）**：首个运营账号由**部署初始化脚本写入**（确定性/可重复/可审计），不设人工提升入口；审计记 `actor_type='system'`。
-- **授权/回收**：在任 operator 将已注册账号 `platform_role` 置 `operator`/`none`，二次确认+写审计（操作人/对象/前后值，US-PLT-01 口径）；被授权者重新登录后可进入管理端；回收后管理端访问即时拒绝（登录校验含 `platform_role`），已登录管理端会话在下次请求被拒（会话令牌校验含 `policy_version` 口径，§7.5）。
-- **停用/恢复**：`business_account.status` 置 `disabled` → 该账号全端登录与令牌刷新被拒（复用登录路径 status 校验）；恢复=置回 `active` 并写审计。**停用（影响全端）与角色回收（仅影响管理端）为两个独立动作**。
+- **bootstrap（P-1 已裁；2026-11-23 运营端双入口计划 T1 改判）**：首个运营账号由**Flyway 种子迁移 `V3__seed_bootstrap_admin.sql` 写入**（替代原「部署初始化脚本」方案；`scripts/dev/operator.sh` 随之退役删除），确定性/可重复/可审计；开箱可经运营入口登录。人工提升入口仍不设——**后续运营账号的产生与收回走管理端 `/ops/accounts`**（对已注册账号授权/回收 `platform_role`，端点见 §7.8）；bootstrap 审计记 `actor_type='system'`、`actor_id='bootstrap'`、`action='operator.bootstrap'`。凭证与部署事项见本节末「部署与初始化」。
+- **运营登录与管理端访问（2026-11-23 运营端双入口计划 T2 登记）**：运营入口（console `/ops/login`）调独立运营登录端点 `POST /api/v1/admin/auth/login`——凭据校验、账号锁定、限流同公共登录（§7.5），凭据有效后校验 `platform_role='operator'`（非 operator 拒 403 `ADMIN_FORBIDDEN`），成功签发**会话域 `admin`** 的稳定会话并写审计 `auth.admin_login`。管理端接口（`/api/v1/admin/**`，登录端点除外）统一校验「operator＋会话域 `admin`」：operator 经公共登录方式取得的会话（域 `user`）打管理端一律 401 `AUTH_INVALID_CREDENTIALS`——公共端点行为不变、客户端登录不受影响，operator 兼任普通账号/组织成员不冲突。
+- **运营改密（2026-11-23 运营端双入口计划 T4 登记）**：运营入口用户菜单「修改密码」→ `PUT /api/v1/admin/me/password`（旧密验证＋强度规则同注册）；最小闭环——不递增 `policy_version`、当前会话不强制失效（console 成功后主动引导重新登录）；写审计 `operator.password_change`。
+- **授权/回收**：在任 operator 将已注册账号 `platform_role` 置 `operator`/`none`，二次确认+写审计（操作人/对象/前后值，US-PLT-01 口径；审计 `operator.role.granted` / `operator.role.revoked`）；被授权者经运营入口重新登录后方可进入管理端（登录端点签发 admin 会话域）；回收后管理端访问即时拒绝——拦截器逐请求校验 `platform_role`（§7.8 会话域口径），已登录管理端会话在下次请求被拒。
+- **停用/恢复**：`business_account.status` 置 `disabled` → 该账号全端登录与令牌刷新被拒（复用登录路径 status 校验），**并撤销该账号全部稳定会话**（已签发 access 即时失效；2026-11-23 运营端双入口计划 T3 登记——否则残留管理端会话在 access 有效期内仍可操作）；恢复=置回 `active` 并写审计（会话不复活，须重新登录）。**停用（影响全端）与角色回收（仅影响管理端）为两个独立动作**。
 - **自我保护负例**：① 不能回收自身 operator 角色（须由其他在任 operator 操作）；② 不能停用或回收**最后一名在任 operator**（拒绝并说明，防管理端失管）。
 - **权限模型**：MVP 单一 `operator` 角色（DDL 仅 `none/operator` 两态）；细分运营角色（只读运营/审计员）=P2 演进位（源未登记，不引入）。`platform_role` 与组织 `membership` 正交（operator 兼任组织成员不冲突）。
 - **审计查询**：全部变更（授权/回收/停用/恢复）入 `system_audit_event`，可按时间/操作人筛选（US-PLT-01 管道复用）；被停用账号的历史审计记录保留。
 - **服务端校验顺序（自我保护负例；2026-11-07 设计轮增补 US-PLT-18）**：全部运营账号操作按「① 操作者为在任 operator（`platform_role` 校验，US-PLT-01）→ ② 目标账号存在且未注销 → ③ 自我保护负例（回收类：目标 ≠ 操作者；停用/回收类：在任 operator 计数 > 1，按 `platform_role='operator' AND status='active'` 统计）→ ④ 执行+写审计」顺序；负例在写库前拒绝（错误码见 §7.8），不产生半执行状态。
+- **「最后一名在任 operator」判定口径（2026-11-23 运营端双入口计划 T3 实现收口）**：仅当操作会减少在任 operator 集合（目标本身为在任 operator）时触发——回收或停用在任 operator 后，按 `platform_role='operator' AND status='active'` 统计的在任计数须 ≥ 1，否则拒 `LAST_OPERATOR_PROTECTED`；对非 operator 账号或非 active 的 operator 账号操作不减少在任集合、不触发该负例（仍受目标存在且未注销校验）。并发互相回收/停用经 operator 行锁串行化，后到事务按已提交状态重新计数。
+- **部署与初始化（2026-11-23 运营端双入口计划，D-1 裁定）**：
+  - 首个运营账号（`V3` 种子）：账号 `ops000000001`、邮箱 `super@uwork.io`、初始密码 `UWork@2026`（哈希沿 §7.5 Argon2id 唯一算法，由 `PasswordHasher` 同款参数生成后落迁移；明文仅登记于本节，属未发布期初始化值）。**首登后立即经运营入口「修改密码」**。
+  - 运营入口（console `/ops/login`）与 `/api/v1/admin/**` 建议仅政务网/内网可达（网络层访问控制，属部署事项，不作本计划验收项）。
+  - 建库：服务启动自动迁移（§2.7.1）。测试库重建 `make cloud-db-reset`；开发库 `uwork_cloud` 一次性重建须双要素显式确认（销毁本地数据）：`UWORK_DEV_DB_CONFIRM=uwork_cloud make cloud-db-reset CLOUD_DB=uwork_cloud`。
 
 ---
 

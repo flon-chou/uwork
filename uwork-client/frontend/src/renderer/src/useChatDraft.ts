@@ -10,16 +10,16 @@ import { invalidateSidebar } from "./components/SessionTree";
  * - spaceId：进入该空间的会话（复用该空间最近会话，没有则新建并绑定）。
  * 进入成功后刷新侧栏列表（新会话落位、归属变化）。
  */
-export function useEnterChat() {
+export function useChatDraft() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  return async (options?: { fresh?: boolean; spaceId?: string }) => {
-    const result = await window.uwork.chat.enter(options);
-    if (result.status === 200 && result.session_id && result.agent_id) {
-      invalidateSidebar(queryClient);
-      navigate(`/chat/${encodeURIComponent(result.session_id)}/${encodeURIComponent(result.agent_id)}`);
-      return;
+  return async (options?: { spaceId?: string; modelId?: string }) => {
+    const result = await window.uwork.chat.prepareDraft(options);
+    if (result.status !== 200) {
+      message.error("无法进入新会话草稿，请稍后重试");
+      return null;
     }
-    message.error(`进入会话失败：${result.detail ?? "本地内核未就绪，请稍后重试"}`);
+    navigate("/chat");
+    return result;
   };
 }

@@ -172,7 +172,7 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
       { key: nextKey(), role: "user", content: text },
     ]);
     setStreaming(true);
-    const outcome = await window.uwork.chat.send(sessionId, agentId, text);
+    const outcome = await window.uwork.chat.send({ sessionId, text });
     if (outcome.status !== 200) {
       setStreaming(false);
       setMessages((prev) => [

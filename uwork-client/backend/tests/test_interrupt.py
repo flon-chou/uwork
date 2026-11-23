@@ -147,6 +147,10 @@ async def test_interrupt_running_round_settles_and_allows_new_round(
                 },
             )
             assert dev.status_code == 200, dev.text
+            armed = await c.put(
+                "/v1/kernel/auth", json={"login_token": "interrupt-login"}
+            )
+            assert armed.status_code == 200, armed.text
             bound = await c.post("/v1/sessions/s-a07/bind", json={})
             assert bound.status_code == 200, bound.text
 
@@ -183,8 +187,11 @@ async def test_interrupt_running_round_settles_and_allows_new_round(
             )
             assert bind.status_code == 200, bind.text
 
-            # 种在途 reply 行（计费中间件轮起契约，泳道 d； billed=已结算明细）
+            # 种在途 reply 行并注册正式预检轮
             reply_id = "reply-a07-0001"
+            app.state.round_registry.open(
+                session_id, reply_id, bind.json()["space_id"], "probe-small"
+            )
             with sqlite3.connect(platform_db) as conn:
                 conn.execute(
                     "INSERT INTO business_pending_reply"
@@ -243,11 +250,14 @@ async def test_interrupt_running_round_settles_and_allows_new_round(
             assert payload["finished_reason"] == "interrupted"
             assert "EMPTY_ASSISTANT_OUTPUT" not in outbox[0][1]  # 非空正文错误码路径
 
-            # 打断后同会话可发新轮（官方清理路径完成，会话锁释放）
+            # 打断后同会话可发新轮：该单测无真实云端，直接注册下一预检轮
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 listed = await c.get("/sessions/", params={"agent_id": agent_id})
                 assert listed.status_code == 200, listed.text
+                app.state.round_registry.open(
+                    session_id, "reply-a07-0002", bind.json()["space_id"], "probe-small"
+                )
                 again = await c.post(
                     "/chat/",
                     json={

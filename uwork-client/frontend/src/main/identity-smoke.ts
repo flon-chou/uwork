@@ -86,8 +86,14 @@ export async function runIdentitySmoke(): Promise<boolean> {
     const accountId = String(registered.body.account_id ?? "");
     assert(accountId.length > 0, "返回账号展示 ID");
 
-    // 3. 账号运行时：accounts/<id>/engine.db；device.json 按账号映射、无凭据
+    // 3. 账号运行时：网关令牌密文、占位凭证与账号库就位
     assert(supervisor.account === accountId, "登录后切换为账号运行时");
+    const { existsSync: tokenExists } = await import("node:fs");
+    assert(tokenExists(path.join(app.getPath("userData"), "gateway-tokens", `${accountId}.enc`)),
+      "账号专属网关令牌密文已落盘");
+    const credentialScan = await pageCall(win,
+      `window.uwork.chat.prepareDraft({ modelId: "model-a" })`);
+    assert((credentialScan as { status: number }).status === 200, "草稿准备可用");
     assert(
       existsSync(path.join(dataRoot(), "accounts", accountId, "engine.db")),
       "账号根 engine.db 就位（§3.2）",
@@ -142,6 +148,8 @@ export async function runIdentitySmoke(): Promise<boolean> {
       remote_confirmed: boolean;
     };
     assert(logout.logged_out === true, "登出完成");
+    assert(!tokenExists(path.join(app.getPath("userData"), "gateway-tokens", `${accountId}.enc`)),
+      "登出删除网关令牌密文");
     assert(supervisor.account === null, "登出后回引导运行时");
     assert(logout.remote_confirmed === true, "远端撤销经真实 server 确认");
 

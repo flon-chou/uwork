@@ -90,6 +90,8 @@ async function bootstrap(): Promise<void> {
     registerOrgIpc();
     registerInviteIpc();
     registerCapabilitiesIpc();
+    const { registerChatIpc } = await import("./chat");
+    registerChatIpc(() => null);
     try {
       const { runIdentitySmoke } = await import("./identity-smoke");
       const passed = await runIdentitySmoke();

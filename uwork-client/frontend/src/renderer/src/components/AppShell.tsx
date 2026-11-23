@@ -22,7 +22,7 @@ import { Tooltip } from "antd";
 import { useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { useAuthStore } from "../authStore";
-import { useEnterChat } from "../useEnterChat";
+import { useChatDraft } from "../useChatDraft";
 import { BrandSeal } from "./BrandSeal";
 import { OfflineBanner } from "./OfflineBanner";
 import { SessionTree } from "./SessionTree";
@@ -61,7 +61,7 @@ const ACCOUNT_ITEMS: NavItem[] = [
 export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const email = useAuthStore((s) => s?.email ?? "");
-  const enterChat = useEnterChat();
+  const enterChat = useChatDraft();
   const location = useLocation();
   const { data: orgMe } = useQuery({
     queryKey: ["org-me"],
@@ -115,7 +115,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           className={`uw-newchat${inChat ? " uw-newchat-current" : ""}`}
           // 「新会话」＝每次新建会话（fresh；各落按会话默认空间，US-CLI-16）——
           // 此前复用最近会话，实机上永远只有一条会话（2026-11-23 审核轮复核修复）
-          onClick={() => void enterChat({ fresh: true })}
+          onClick={() => void enterChat()}
           title="新会话"
         >
           <PlusOutlined />

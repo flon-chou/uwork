@@ -14,7 +14,7 @@ import { Alert, Button, Card, Descriptions, Popconfirm } from "antd";
 import { useNavigate } from "react-router";
 import { authStore, useAuthStore } from "../authStore";
 import { BrandSeal } from "../components/BrandSeal";
-import { useEnterChat } from "../useEnterChat";
+import { useChatDraft } from "../useChatDraft";
 import "./home.css";
 
 function greeting(): string {
@@ -31,7 +31,7 @@ export function Home() {
   const navigate = useNavigate();
   const email = useAuthStore((s) => s?.email ?? "");
   const accountId = useAuthStore((s) => s?.accountId ?? "");
-  const enterChat = useEnterChat();
+  const enterChat = useChatDraft();
   const { data: dataRoot } = useQuery({
     queryKey: ["data-root"],
     staleTime: Infinity,
@@ -104,7 +104,7 @@ export function Home() {
             <div className="uw-home-hero-sub">从一份会议纪要、一则通知开始，或继续上次的空间。</div>
           </div>
           <div className="uw-home-hero-actions">
-            <Button type="primary" size="large" onClick={() => void enterChat({ fresh: true })}>
+            <Button type="primary" size="large" onClick={() => void enterChat()}>
               开始新会话
             </Button>
             <Button size="large" onClick={() => navigate("/workspace")}>

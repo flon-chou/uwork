@@ -138,20 +138,18 @@ interface UworkBridge {
   };
   // 阶段 5 T-a07＋H-4 生产接线：会话工作台（enter＝创建/复用会话；SSE 通道＋发送＋打断；§8.13）
   chat: {
-    enter: (options?: { fresh?: boolean; spaceId?: string }) => Promise<{
-      status: number;
-      session_id?: string;
-      agent_id?: string;
-      created?: boolean;
-      detail?: string;
+    prepareDraft: (options?: { spaceId?: string; modelId?: string }) => Promise<{
+      status: number; spaceId?: string; modelId?: string;
     }>;
-    open: (sessionId: string, agentId: string) => Promise<{ ok: boolean }>;
+    ensureSession: (input: { draftId: string; spaceId?: string; modelId: string }) => Promise<{
+      status: number; session_id?: string; agent_id?: string; detail?: string;
+    }>;
+    open: (sessionId: string, agentId: string, after?: string | null) => Promise<{ ok: boolean }>;
     close: (sessionId: string) => Promise<{ ok: boolean }>;
-    send: (
-      sessionId: string,
-      agentId: string,
-      text: string,
-    ) => Promise<AuthCallResult>;
+    history: (input: { sessionId: string; agentId: string; before?: string }) => Promise<AuthCallResult>;
+    send: (input: {
+      sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
+    }) => Promise<AuthCallResult>;
     interrupt: (sessionId: string, agentId: string) => Promise<AuthCallResult>;
     onEvent: (
       listener: (sessionId: string, event: Record<string, unknown>) => void,

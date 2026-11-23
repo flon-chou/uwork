@@ -1,16 +1,4 @@
-"""内核正式装配入口（Task 10；T03 单账号运行时：§3.2 底座整改计划）。
-
-两种形态（account_id 参数区分）：
-- 引导运行时（account_id=None）：只装配控制面代理 /v1/**（认证引导＋设备透传），
-  官方业务执行面不开放；不创建任何账号共享官方库（bootstrap 库独立于 accounts/）。
-- 账号运行时（account_id=活跃账号）：按账号根装配官方 create_app
-  （storage=accounts/<account_id>/engine.db，workspace=同账号根）；票据校验
-  绑定本运行时账号——官方业务面不接受其他账号票据（§3.2 单账号运行时）。
-
-env：UWORK_KERNEL_SECRET（必需，主进程 spawn 注入）、UWORK_DATA_ROOT
-（缺省 ~/.uwork-dev）、UWORK_SERVER_URL（缺省本机 8080）、
-UWORK_ACTIVE_ACCOUNT（账号运行时的活跃账号，CLI --account 覆盖）。
-"""
+"""内核装配入口：引导运行时只开认证/设备面，账号运行时装配官方业务面。"""
 
 from __future__ import annotations
 
@@ -75,6 +63,7 @@ from uwork_kernel.model_preference import (
 from uwork_kernel.model_switch import build_model_switch_router
 from uwork_kernel.proxy import account_ready_hook, build_proxy_router
 from uwork_kernel.rag_hooks import SessionKbAttachments, build_rag_middleware_factory
+from uwork_kernel.runtime_auth import RuntimeAuthState, build_runtime_auth_router, runtime_auth
 from uwork_kernel.space_policy import (
     PermissionModeWhitelistFilter,
     build_space_policy_factory,
@@ -85,11 +74,7 @@ BOOTSTRAP_DIR = "bootstrap"
 
 
 def load_platform_public_key() -> bytes | None:
-    """读 env ``UWORK_PLATFORM_PUBLIC_KEY``（Ed25519 公钥 base64，主进程注入）。
-
-    H-2 裁定：读取/解码失败视同未注入——marketplace 源拒装（fail-closed），
-    非市场源不受影响。
-    """
+    """读取平台公钥；缺失或非法时市场源拒装。"""
     raw = os.environ.get("UWORK_PLATFORM_PUBLIC_KEY")
     if not raw:
         return None
@@ -106,9 +91,11 @@ def build_app(
     server_url: str = "http://127.0.0.1:8080",
     proxy_transport: Any = None,
     account_id: str | None = None,
+    auth_state: RuntimeAuthState | None = None,
 ) -> FastAPI:
+    auth_state = auth_state or runtime_auth
+    RoundBilling.configure_auth(auth_state)
     if account_id is None:
-        # 引导运行时：独立 bootstrap 库（不与任何账号共享；登录后即弃）
         engine_db = data_root / BOOTSTRAP_DIR / "engine.db"
         official_account: str | None = None
         basedir = data_root / BOOTSTRAP_DIR
@@ -127,13 +114,13 @@ def build_app(
     message_bus = InMemoryMessageBus()
     # —— 泳道 c 产品中间件挂接段（T-c02/T-c05/T-c08；§9.3/§9.5/§8.12；只追加）——
     diagnostics_sink = DiagnosticsQueue()
-    app_state_extras: dict[str, Any] = {}
     kb_registry: KnowledgeBaseRegistry | None = None
     kb_service: KbService | None = None
     # —— 轮次计费内核半边（T-a08；§5.5/§5.6 消费链；共享文件：只追加）——
     # 登录态经主进程注入 UWORK_KERNEL_BEARER；未注入＝开发/离线形态（中间件透传）
-    billing = RoundBilling(server_url)
     round_registry = RoundRegistry()
+    billing = RoundBilling(server_url, auth_state=auth_state)
+    app_state_extras: dict[str, Any] = {"round_registry": round_registry}
     billing_factory = build_billing_middleware_factory(billing, round_registry)
     if account_id is not None:
         # 嵌入工厂＝云嵌入经模型网关（Q-7）；网关凭证接线后替换为网关实例工厂
@@ -210,14 +197,14 @@ def build_app(
             middlewares.extend(await rag_factory(user_id, agent_id, session_id))
             return middlewares
 
-        app_state_extras = {"kb_attachments": kb_attachments}
+        app_state_extras["kb_attachments"] = kb_attachments
         agent_middlewares: Any = extra_agent_middlewares
     else:
         agent_middlewares = None
-    # —— 泳道 b 装配播种段（T-b04；§3.2.1 逐能力目录，不传全根；合并自泳道 b）——
     skill_paths: list[str] | None = None
     if account_id is not None:
-        init_databases(account_dir)  # 播种输入先于官方装配（表须就位）
+        account_dir = runtime_paths.account_dir(account_id)
+        init_databases(account_dir)
         skill_paths = [str(d) for d in AssemblyInput(data_root, account_dir).build()] or None
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
@@ -234,67 +221,50 @@ def build_app(
     for key, value in app_state_extras.items():
         setattr(app.state, key, value)
     if account_id is not None:
-        # 诊断上送通道（§9.5：Bearer 由主进程注入 UWORK_KERNEL_BEARER；设备一致
-        # 校验取 §7.14 device.json；flush 时机＝设置页/登录等同步时刻，由消费方触发）
         app.state.diagnostics_uploader = DiagnosticsUploader(
-            diagnostics_sink,
-            server_url,
+            diagnostics_sink, server_url,
             device_id=lambda: (
                 entry.device_id
                 if (record := read_device_record()) is not None
                 and (entry := record.accounts.get(account_id)) is not None
                 else None
             ),
-            authorization=lambda: os.environ.get("UWORK_KERNEL_BEARER"),
+            authorization=auth_state.authorization,
         )
     if account_id is not None:
-        # §8.5 L4 模式白名单：接口层拒绝 permission_mode=bypass（403）
         app.add_middleware(PermissionModeWhitelistFilter)
-        # —— T-d06 会话入口计费门（§5.6 三层拦截之内核层；未持登录态不武装）——
         app.add_middleware(
             ChatEntryBillingGate, registry=round_registry, armed=billing.armed
         )
-        # —— 泳道 a 挂接段（T-a05；§8.6 在途 409；共享文件：只追加）——
-        # 官方会话锁探测：chat run 持锁期间迁移端点前置拒绝
+        # 官方会话锁探测：在途迁移前置拒绝
         assert spaces_manager is not None  # 账号运行时必建（上文分支）
 
         async def _session_running(session_id: str) -> bool:
-            return await message_bus.is_locked(
-                MessageBusKeys.session_lock(session_id)
-            )
+            return await message_bus.is_locked(MessageBusKeys.session_lock(session_id))
 
         app.include_router(
             build_spaces_router(spaces_manager, is_session_running=_session_running)
         )
-        # —— 泳道 a 挂接段（T-a06；§8.13 记忆/dream 端点；共享文件：只追加）——
         app.include_router(
-            build_dream_router(
-                DreamService(MemoryRegistry(account_dir)), spaces_manager
-            )
+            build_dream_router(DreamService(MemoryRegistry(account_dir)), spaces_manager)
         )
-        # —— 泳道 a 挂接段（T-a07；§8.13 打断端点；共享文件：只追加）——
         app.include_router(build_interrupt_router(lambda _session_id: account_dir))
-        # —— 轮次计费挂接段（T-a08；开轮端点；共享文件：只追加）——
         app.include_router(
             build_billing_router(billing, round_registry, spaces_manager.session_space_status)
         )
-    if account_id is not None:
-        # 账号运行时：账号目录与双库随装配就位（不再依赖登录回调）
-        init_databases(runtime_paths.account_dir(account_id))
+        app.include_router(build_runtime_auth_router(auth_state))
+    # 账号目录与双库已在装配前初始化；登录成功回调只做幂等补齐
     on_ready = account_ready_hook(runtime_paths.account_dir, init_databases)
     app.include_router(
         build_proxy_router(server_url, transport=proxy_transport, on_account_ready=on_ready)
     )
     app.include_router(build_device_router())
-    # —— 泳道 c 产品路由挂接段（T-c03/T-c04；§8.13 登记；跨泳道共享文件：只追加）——
     app.include_router(build_models_router(server_url))
     app.include_router(build_model_switch_router())
     if account_id is not None:
-        # —— 泳道 c 产品路由挂接段（T-c07；§8.13 登记；只追加）——
         assert kb_service is not None
         app.include_router(build_kb_router(kb_service))
-        # —— 泳道 b 产品路由挂接段（T-b01/T-b06；§3.18 登记；跨泳道共享文件：只追加）——
-        platform_public_key = load_platform_public_key()  # H-2：市场验签公钥
+        platform_public_key = load_platform_public_key()
         app.include_router(
             build_installer_router(data_root, account_dir=account_dir,
                                    platform_public_key=platform_public_key)
@@ -306,13 +276,10 @@ def build_app(
                 signing_secret=secret,
             )
         )
-        # —— 泳道 b 迁移向导端点（T-b09；§3.18；只追加）——
         app.include_router(build_migration_router(data_root))
-        # —— 泳道 b 专家域端点（T-b08；§4.9；只追加）——
-        app.include_router(build_experts_router(
-            ExpertSync(account_dir, data_root=data_root,
-                       platform_public_key=platform_public_key)))
-        # —— 泳道 b 启停端点（T-b04；§3.18；只追加）——
+        expert_sync = ExpertSync(account_dir, data_root=data_root,
+                                 platform_public_key=platform_public_key)
+        app.include_router(build_experts_router(expert_sync))
         app.include_router(
             build_enable_disable_router(
                 AssemblyInput(data_root, account_dir),

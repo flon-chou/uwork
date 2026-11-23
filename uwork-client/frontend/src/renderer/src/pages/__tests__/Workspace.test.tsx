@@ -161,52 +161,35 @@ describe("Workspace 空间两组（T-a02）", () => {
     ).toBeGreaterThan(0);
   });
 
-  it("H-4 进入会话：空间行入口带 spaceId 调 chat.enter 并进参数路由", async () => {
+  it("空间行入口只准备草稿并进入 /chat，不预建会话", async () => {
     stubWorkspace([
       { id: "sp-normal-1", name: "政务文档", kind: "normal", status: "active" },
     ]);
-    const enter = vi.fn().mockResolvedValue({
-      status: 200,
-      session_id: "sess-w1",
-      agent_id: "agent-w1",
-      created: true,
-      bind_status: 200,
-    });
-    (window.uwork as unknown as { chat: { enter: typeof enter } }).chat = { enter };
+    const prepareDraft = vi.fn().mockResolvedValue({ status: 200, spaceId: "sp-normal-1" });
+    (window.uwork as unknown as { chat: { prepareDraft: typeof prepareDraft } }).chat = { prepareDraft };
     renderWorkspace(
       <Routes>
         <Route path="/" element={<Workspace />} />
-        <Route
-          path="/chat/:sessionId/:agentId"
-          element={<div data-testid="chat-route-reached">会话工作台路由</div>}
-        />
+        <Route path="/chat" element={<div data-testid="chat-route-reached">新会话草稿</div>} />
       </Routes>,
     );
     fireEvent.click(await screen.findByTestId("enter-chat-sp-normal-1"));
-    await waitFor(() => expect(enter).toHaveBeenCalledWith({ spaceId: "sp-normal-1" }));
+    await waitFor(() => expect(prepareDraft).toHaveBeenCalledWith({ spaceId: "sp-normal-1" }));
     expect(await screen.findByTestId("chat-route-reached")).toBeInTheDocument();
   });
 
-  it("H-4 进入会话：页头入口不带空间绑定，同样进参数路由", async () => {
+  it("页头入口只准备无空间草稿", async () => {
     stubWorkspace([]);
-    const enter = vi.fn().mockResolvedValue({
-      status: 200,
-      session_id: "sess-w2",
-      agent_id: "agent-w2",
-      created: false,
-    });
-    (window.uwork as unknown as { chat: { enter: typeof enter } }).chat = { enter };
+    const prepareDraft = vi.fn().mockResolvedValue({ status: 200 });
+    (window.uwork as unknown as { chat: { prepareDraft: typeof prepareDraft } }).chat = { prepareDraft };
     renderWorkspace(
       <Routes>
         <Route path="/" element={<Workspace />} />
-        <Route
-          path="/chat/:sessionId/:agentId"
-          element={<div data-testid="chat-route-reached">会话工作台路由</div>}
-        />
+        <Route path="/chat" element={<div data-testid="chat-route-reached">新会话草稿</div>} />
       </Routes>,
     );
     fireEvent.click(await screen.findByTestId("enter-chat-header"));
-    await waitFor(() => expect(enter).toHaveBeenCalledWith(undefined));
+    await waitFor(() => expect(prepareDraft).toHaveBeenCalledWith(undefined));
     expect(await screen.findByTestId("chat-route-reached")).toBeInTheDocument();
   });
 });

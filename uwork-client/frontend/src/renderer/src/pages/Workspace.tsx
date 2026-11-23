@@ -14,7 +14,7 @@ import {
   type MemoryEntryView,
   type SpaceRowView,
 } from "../api";
-import { useEnterChat } from "../useEnterChat";
+import { useChatDraft } from "../useChatDraft";
 import { invalidateSidebar } from "../components/SessionTree";
 import "./workspace.css";
 
@@ -352,7 +352,7 @@ function MemoryPanel({ space }: { space: SpaceRowView }) {
 
 export function Workspace() {
   const queryClient = useQueryClient();
-  const enterChat = useEnterChat();
+  const enterChat = useChatDraft();
   const [creating, setCreating] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);

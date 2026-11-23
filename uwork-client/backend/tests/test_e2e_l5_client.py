@@ -276,7 +276,6 @@ def _armed_kernel(
 ) -> tuple[str, Any]:
     """进程内真起账号运行时内核（计费门武装），返回 (base, 探针服务句柄)。"""
     monkeypatch.setenv("UWORK_DATA_ROOT", str(stack["data_root"]))
-    monkeypatch.setenv("UWORK_KERNEL_BEARER", account["access_token"])
     from uwork_kernel.app import build_app
 
     app = build_app(
@@ -290,6 +289,11 @@ def _armed_kernel(
 
 
 def _setup_session(c: httpx.Client, account: dict, gateway_token: str) -> dict:
+    armed = c.put(
+        "/v1/kernel/auth",
+        json={"login_token": account["access_token"], "gateway_token": gateway_token},
+    )
+    assert armed.status_code == 200, armed.text
     identity = c.post(
         "/v1/device/identity",
         json={
@@ -306,7 +310,7 @@ def _setup_session(c: httpx.Client, account: dict, gateway_token: str) -> dict:
         json={
             "data": {
                 "type": "uwork_gateway_credential",
-                "api_key": gateway_token,
+                "api_key": "uwork-runtime-gateway-token",
                 "base_url": f"{SERVER_BASE}/api/v1/model-gateway/v1",
             }
         },

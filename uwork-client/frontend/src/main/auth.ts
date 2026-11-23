@@ -15,11 +15,20 @@ import {
   openHumanVerificationWindow,
   submitHumanVerificationToken,
 } from "./human-verification";
-import { ipcMain, safeStorage } from "electron";
+import { ipcMain, safeStorage, app } from "electron";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { ensureDeviceRegistered } from "./device";
 import { KernelSupervisor } from "./kernel";
 import { dataRoot } from "./paths";
 import { clearSession, loadSession, saveSession } from "./auth-session-store";
+import {
+  decryptGatewayToken,
+  encryptGatewayToken,
+  issueGatewayToken,
+  revokeGatewayToken,
+} from "./gateway-token";
+import { ensureGatewayCredential } from "./gateway-credential";
 
 const supervisor = new KernelSupervisor();
 let started: Promise<number> | null = null;
@@ -249,6 +258,49 @@ async function kernelJson(path: string, body?: unknown): Promise<{
   return { status: response.status, body: parsed };
 }
 
+function readDeviceId(accountId: string): string {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(dataRoot(), "device.json"), "utf8")) as {
+      accounts?: Record<string, { device_id?: string }>;
+    };
+    return raw.accounts?.[accountId]?.device_id ?? accountId;
+  } catch {
+    return accountId;
+  }
+}
+
+function accessExpiry(expiresIn: unknown): number {
+  return typeof expiresIn === "number" && expiresIn > 0
+    ? Date.now() + expiresIn * 1000
+    : Date.now() + ACCESS_TTL_MS;
+}
+
+async function establishAccountRuntime(
+  accountId: string,
+  loginToken: string,
+  email: string,
+  deviceId: string,
+): Promise<void> {
+  const root = app.getPath("userData");
+  const previous = decryptGatewayToken(root, accountId, (value) => safeStorage.decryptString(value));
+  let gatewayToken = previous?.token ?? null;
+  if (gatewayToken === null) {
+    const issued = await issueGatewayToken(
+      accountId, serverOrigin(), loginToken, deviceId, fetch, async () => {},
+    );
+    gatewayToken = issued.token;
+    encryptGatewayToken(root, accountId, issued, (value) => safeStorage.encryptString(value));
+  }
+  await supervisor.start(accountId, { loginToken, gatewayToken });
+  await supervisor.pushAuthState({ loginToken, gatewayToken });
+  const credentialId = await ensureGatewayCredential(
+    (url, init) => kernelTicketJson(url, init?.body === undefined ? undefined : JSON.parse(String(init.body))),
+    serverOrigin(),
+  );
+  active = { account_id: accountId, email, runtime: "account" };
+  return;
+}
+
 /**
  * 登录会话建立：设备幂等登记/绑定（§7.14/§3.2，失败不阻断登录、下次登录重试）→
  * 持久化加密会话 → 停引导运行时 → 按账号根装配账号运行时（§3.2）。
@@ -259,9 +311,10 @@ async function establishSession(body: Record<string, unknown>): Promise<void> {
   if (typeof accountId !== "string" || typeof refreshToken !== "string") return;
   const email = typeof body.email === "string" ? body.email : accountId;
   const accessToken = typeof body.access_token === "string" ? body.access_token : null;
+  let deviceId = accountId;
   try {
     if (accessToken !== null) {
-      await ensureDeviceRegistered(supervisor, accountId, accessToken);
+      deviceId = (await ensureDeviceRegistered(supervisor, accountId, accessToken)).device_id;
     }
   } catch (error) {
     console.warn("[device] 设备身份注册未完成（下次登录重试）：", error);
@@ -269,13 +322,13 @@ async function establishSession(body: Record<string, unknown>): Promise<void> {
   await saveSession({ account_id: accountId, email, refresh_token: refreshToken });
   access = {
     accessToken: accessToken ?? "",
-    expiresAt: accessToken === null ? 0 : Date.now() + ACCESS_TTL_MS,
+    expiresAt: accessExpiry(body.expires_in),
     generation: generationOf(accountId),
   };
-  // 切账号运行时（§3.2：任一时刻只有一个活跃账号运行时；stop 先行）
-  await supervisor.start(accountId);
-  started = null; // 旧引导启动 promise 失效；后续 ensureKernel 按需重建
-  active = { account_id: accountId, email, runtime: "account" };
+  const loginToken = accessToken ?? await ensureAccessToken(accountId);
+  if (loginToken === null) throw new Error("无法建立账号运行时：登录态不可用");
+  await establishAccountRuntime(accountId, loginToken, email, deviceId);
+  started = null;
 }
 
 /** 退出：先取远端撤销所需令牌（T14 接棒修复：原实现先清会话再 ensureAccessToken，
@@ -304,7 +357,9 @@ async function logoutCurrent(): Promise<{ logged_out: boolean; remote_confirmed:
       }
     }
   }
-  bumpGeneration(persisted?.account_id ?? "");
+  const accountId = persisted?.account_id ?? "";
+  bumpGeneration(accountId);
+  if (accountId !== "") revokeGatewayToken(app.getPath("userData"), accountId);
   await clearSession();
   access = null;
   active = null;
@@ -329,12 +384,10 @@ async function restoreSession(): Promise<ActiveAccountInfo | null> {
   const persisted = await loadSession();
   if (persisted === null) return null;
   const token = await ensureAccessToken(persisted.account_id);
-  if (token === null) {
-    await clearSession(); // 续期失败＝会话已失效（复用检测/过期），明确重新登录
-    return null;
-  }
+  if (token === null) return null;
   try {
-    await supervisor.start(persisted.account_id);
+    await establishAccountRuntime(persisted.account_id, token, persisted.email,
+      readDeviceId(persisted.account_id));
   } catch (error) {
     console.warn("[runtime] 账号运行时恢复失败：", error);
     return null;

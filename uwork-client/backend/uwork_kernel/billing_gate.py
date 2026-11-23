@@ -1,14 +1,4 @@
-"""计费拦截内核层（阶段 5 T-d06；US-CLI-46；§5.6 三层拦截之内核层）。
-
-- 会话入口校验 ``ChatEntryBillingGate``：``POST /chat/`` 无预检轮直接 409
-  ``BILLING_PRECHECK_REQUIRED``（绕过前端直调内核被拒——三层拦截之内核拒；
-  未持登录态不武装，开发/离线内核不受门约束）。
-- 逐调用守卫 ``on_model_call``：前置 checkpoint（§5.6 工具前守卫协议），
-  should_stop 即抛 ``BillingStopError`` 收束——仅已发出的单次模型调用完成
-  （优雅收尾）；守卫结果不可得按拒绝新执行处理（§5.5.2-5）。
-- 轮中间件 ``on_reply``：归属种入（reply_hint）＋轮末经 ``/close`` 封账
-  （finished_reason＝completed/interrupted/partial_due_to_credit/error）。
-"""
+"""计费内核层：入口无轮拒绝、逐调用守卫与轮末封账（§5.6）。"""
 
 from __future__ import annotations
 

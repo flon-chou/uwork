@@ -1,243 +1,773 @@
-// 邮件服务配置页（US-PLT-19）：非密钥配置回显预填，凭证仅显示已配置，测试发送即时回显。
+// 邮件服务配置页（US-PLT-19）：预设与 V4 非密钥配置预填，凭证永不回显，连接诊断与测试发送分离。
 
-import {Alert, App, Button, Card, Form, Input, Select, Space, type FormInstance} from 'antd';
-import {useEffect, useState} from 'react';
-import {ApiRequestError, request} from '@/api/http';
+import {
+  Alert,
+  App,
+  Button,
+  Checkbox,
+  Col,
+  Descriptions,
+  Divider,
+  Flex,
+  Form,
+  type FormInstance,
+  Input,
+  InputNumber,
+  Row,
+  Select,
+  Space,
+  Typography,
+  theme,
+} from 'antd';
+import {useEffect, useId, useMemo, useState, type ReactNode} from 'react';
+import {
+  getEmailConfigSummary,
+  listEmailPresets,
+  saveEmailConfig,
+  sendTestEmail,
+  testEmailConnection,
+  type EmailConfigBody,
+  type EmailConfigSummary,
+  type EmailConnection,
+  type EmailPreset,
+  type EmailProvider,
+  type EmailSecurityMode,
+  type MailTestResult,
+  type MailTestStage,
+} from '@/api/email';
+import {ApiRequestError} from '@/api/http';
 import ConfirmChange from '@/components/ConfirmChange';
-import SecretConfiguredTag from '@/components/SecretConfiguredTag';
 import PageHeader from '@/components/PageHeader';
+import SecretConfiguredTag from '@/components/SecretConfiguredTag';
 
-interface EmailConfigSummary {
-  configured: boolean;
-  version?: number;
-  provider_type?: string;
-  connection?: {
-    host?: string;
-    port?: number;
-    starttls?: boolean;
-    username?: string;
-  };
-  from_domain?: string;
+interface EmailConfigFormValues {
+  provider: EmailProvider;
+  host: string;
+  port: number;
+  security_mode: EmailSecurityMode;
+  username: string;
+  from_email: string;
   from_display?: string;
-  updated_by?: string;
-  updated_at?: string;
-  credential_configured?: boolean;
+  credential?: string;
+  accept_plaintext?: boolean;
 }
 
-function applySummary(form: FormInstance, result: EmailConfigSummary) {
-  if (!result.configured) {
-    return;
-  }
-  form.setFieldsValue({
-    provider_type: result.provider_type ?? 'smtp',
-    host: result.connection?.host ?? '',
-    port: result.connection?.port ?? 25,
-    starttls: result.connection?.starttls === true ? 'true' : 'false',
-    username: result.connection?.username ?? '',
-    from_domain: result.from_domain ?? '',
-    from_display: result.from_display ?? 'UWork',
-  });
+interface DiagnosticFailure {
+  detail: string;
+  traceId?: string;
 }
+
+interface SendResult {
+  ok: boolean;
+  detail: string;
+  traceId?: string;
+}
+
+const INITIAL_VALUES: Partial<EmailConfigFormValues> = {
+  provider: 'custom',
+  from_display: 'UWork',
+};
+
+const CONNECTION_FIELDS = [
+  'provider',
+  'host',
+  'port',
+  'security_mode',
+  'username',
+  'credential',
+  'accept_plaintext',
+] as const;
+const CONNECTION_FIELD_NAMES: ReadonlySet<string> = new Set(CONNECTION_FIELDS);
+
+const SECURITY_OPTIONS: Array<{value: EmailSecurityMode; label: string}> = [
+  {value: 'ssl', label: 'SSL（隐式 TLS）'},
+  {value: 'starttls', label: 'STARTTLS（升级 TLS）'},
+  {value: 'none', label: 'none（明文传输）'},
+];
+
+const STAGE_LABELS: Record<MailTestStage, string> = {
+  dns: 'DNS 解析',
+  tcp: 'TCP 连接',
+  tls: 'TLS 协商',
+  auth: '认证',
+  smtp: 'SMTP 会话',
+  config: '配置校验',
+};
+
+const MISSING_FIELD_LABELS: Record<string, string> = {
+  username: 'SMTP 用户名',
+  connection: '连接参数',
+};
 
 export default function EmailConfigPage() {
-  const {message} = App.useApp(); // 反馈走 hook 版（禁静态 message，吃主题 context，UI-13）
+  const {message} = App.useApp(); // 反馈走 hook 版，确保主题与上下文一致。
+  const {token} = theme.useToken();
+  const [form] = Form.useForm<EmailConfigFormValues>();
+  const [testForm] = Form.useForm<{to: string}>();
   const [summary, setSummary] = useState<EmailConfigSummary | null>(null);
+  const [presets, setPresets] = useState<EmailPreset[]>([]);
   const [loadedVersion, setLoadedVersion] = useState<number | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<string | null>(null);
-  const [form] = Form.useForm();
+  const [loading, setLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState(false);
+  const [presetError, setPresetError] = useState(false);
+  const [pending, setPending] = useState<EmailConfigFormValues | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [connectionTesting, setConnectionTesting] = useState(false);
+  const [connectionResult, setConnectionResult] = useState<MailTestResult | null>(null);
+  const [connectionFailure, setConnectionFailure] = useState<DiagnosticFailure | null>(null);
+  const [sending, setSending] = useState(false);
+  const [sendResult, setSendResult] = useState<SendResult | null>(null);
 
-  const [pending, setPending] = useState<Record<string, string> | null>(null);
+  const selectedProvider = Form.useWatch('provider', form) as EmailProvider | undefined;
+  const selectedSecurityMode = Form.useWatch('security_mode', form) as EmailSecurityMode | undefined;
+  const plaintextSelected = selectedProvider === 'custom' && selectedSecurityMode === 'none';
 
-  // 挂载即取摘要（T12 配置-2：GET 端点已登记；旧版本号用于并发保存冲突判定）
   useEffect(() => {
-    (async () => {
-      try {
-        const result = await request<EmailConfigSummary>('/api/v1/admin/mail-config/summary');
-        setSummary(result);
-        setLoadedVersion(result.version ?? null);
-        applySummary(form, result);
-      } catch {
-        // 摘要读取失败不阻塞编辑（保存时以版本冲突显式暴露）
-      }
-    })();
-  }, []);
+    let active = true;
+    setLoading(true);
+    void Promise.allSettled([listEmailPresets(), getEmailConfigSummary()]).then(
+      ([presetResult, summaryResult]) => {
+        if (!active) {
+          return;
+        }
+        if (presetResult.status === 'fulfilled') {
+          setPresets(presetResult.value);
+          setPresetError(false);
+        } else {
+          setPresetError(true);
+        }
+        if (summaryResult.status === 'fulfilled') {
+          const result = summaryResult.value;
+          setSummary(result);
+          setLoadedVersion(result.version ?? null);
+          applySummary(form, result);
+          setSummaryError(false);
+        } else {
+          setSummaryError(true);
+        }
+        setLoading(false);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [form]);
+
+  const securityOptions = useMemo(
+    () =>
+      SECURITY_OPTIONS.map(option =>
+        option.value === 'none' && selectedProvider !== 'custom'
+          ? {...option, disabled: true}
+          : option,
+      ),
+    [selectedProvider],
+  );
+
+  const applyPreset = (provider: EmailProvider) => {
+    const preset = presets.find(item => item.provider === provider);
+    form.setFieldsValue({
+      host: preset?.host ?? undefined,
+      port: preset?.port ?? undefined,
+      security_mode: preset?.security_mode ?? undefined,
+      accept_plaintext: false,
+    });
+    setConnectionResult(null);
+    setConnectionFailure(null);
+  };
+
+  const clearConnectionDiagnosis = (changed: Partial<EmailConfigFormValues>) => {
+    if (Object.keys(changed).some(field => CONNECTION_FIELD_NAMES.has(field))) {
+      setConnectionResult(null);
+      setConnectionFailure(null);
+    }
+  };
 
   const save = async () => {
     if (!pending) {
       return;
     }
-    const values = pending;
-    const body: Record<string, unknown> = {
-      provider_type: values['provider_type'] ?? 'smtp',
-      expected_version: loadedVersion ?? undefined,
-      connection: {
-        host: values['host'] ?? '',
-        port: Number(values['port'] ?? 25),
-        starttls: values['starttls'] === 'true',
-        username: values['username'] ?? '',
-      },
-      from_domain: values['from_domain'] ?? '',
-      from_display: values['from_display'] || 'UWork',
-    };
-    if (values['credential']) {
-      body['credential'] = values['credential'];
+    setSaving(true);
+    try {
+      const result = await saveEmailConfig(toConfigBody(pending, loadedVersion));
+      setSummary(result);
+      setLoadedVersion(result.version ?? null);
+      applySummary(form, result);
+      setPending(null);
+      setConnectionResult(null);
+      setConnectionFailure(null);
+      setSendResult(null);
+      message.success('邮件配置已保存（后续邮件立即按新配置发送）');
+    } finally {
+      setSaving(false);
     }
-    const result = await request<EmailConfigSummary>('/api/v1/admin/email-config', {
-      method: 'PUT',
-      body,
-    });
-    setSummary(result);
-    setLoadedVersion(result.version ?? null);
-    applySummary(form, result);
-    setPending(null);
-    message.success('邮件配置已保存（后续邮件立即按新配置发送）');
   };
 
-  const runTest = async ({to}: {to: string}) => {
-    setTesting(true);
-    setTestResult(null);
+  const runConnectionTest = async () => {
+    setConnectionTesting(true);
+    setConnectionResult(null);
+    setConnectionFailure(null);
     try {
-      const result = await request<{ok: boolean; detail: string}>('/api/v1/admin/email-config/test', {
-        method: 'POST',
-        body: {to},
+      await form.validateFields([...CONNECTION_FIELDS]);
+      const values = form.getFieldsValue([...CONNECTION_FIELDS]) as EmailConfigFormValues;
+      if (!values.credential) {
+        message.error('连接测试需重新填写凭证；留空沿用仅适用于保存配置');
+        return;
+      }
+      const result = await testEmailConnection({
+        connection: toConnection(values),
+        credential: values.credential,
       });
-      setTestResult(`发送成功：${result.detail}`);
-    } catch (e) {
-      setTestResult(
-        `发送失败：${e instanceof ApiRequestError ? e.problem.detail ?? e.problem.code : '未知错误'}（可重试）`,
-      );
+      setConnectionResult(result);
+    } catch (error) {
+      // 字段校验错误已由 Form 就地展示；请求错误只呈现服务端脱敏摘要与 trace_id。
+      if (error instanceof ApiRequestError) {
+        setConnectionFailure(toDiagnosticFailure(error, '连接测试失败，请稍后重试'));
+      } else if (!hasFieldErrors(error)) {
+        setConnectionFailure({detail: '连接测试失败，请检查填写内容后重试'});
+      }
     } finally {
-      setTesting(false);
+      setConnectionTesting(false);
     }
   };
+
+  const runSendTest = async ({to}: {to: string}) => {
+    if (!summary?.configured) {
+      message.warning('邮件配置尚未就绪，请补全并保存后再发送测试邮件');
+      return;
+    }
+    setSending(true);
+    setSendResult(null);
+    try {
+      const result = await sendTestEmail(to.trim());
+      setSendResult({ok: result.ok, detail: result.detail});
+    } catch (error) {
+      setSendResult({
+        ok: false,
+        ...toDiagnosticFailure(error, '测试邮件发送失败，请稍后重试'),
+      });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const providerLabel = (provider?: EmailProvider) =>
+    presets.find(item => item.provider === provider)?.label ?? provider ?? '—';
+  const securityLabel = (mode?: EmailSecurityMode) =>
+    SECURITY_OPTIONS.find(item => item.value === mode)?.label ?? mode ?? '—';
+  const missingText = summary?.missing_fields?.length
+    ? `缺少字段：${summary.missing_fields
+        .map(field => `${field}（${MISSING_FIELD_LABELS[field] ?? field}）`)
+        .join('、')}`
+    : null;
 
   return (
     <>
-    <PageHeader
-      title="邮件服务"
-      description="平台级单配置：验证码/邀请/重置/到期提醒/催缴/测试全部经本管道发送（凭据信封加密，永不回显）"
-    />
-    <Card>
-      <Alert
-        type="info"
-        showIcon
-        style={{marginBottom: 16}}
-        title="平台级单配置：验证码/邀请/重置/到期提醒/催缴/测试全部经本管道发送。凭证信封加密存储，界面永不回显明文。"
+      <PageHeader
+        title="邮件服务"
+        description="平台级单配置；预设只填非密钥默认值，凭证信封加密存储且永不回显"
       />
-      {summary?.configured && (
-        <Space size={24} style={{marginBottom: 16}}>
-          <span>服务商：{summary.provider_type}</span>
-          <span>发件域名：{summary.from_domain}</span>
-          <span>最近变更操作人：{summary.updated_by}</span>
-          <span>
-            凭证：
-            <SecretConfiguredTag
-              configured={Boolean(summary.credential_configured)}
-              updatedAt={summary.updated_at}
-              updatedAtLabel="配置时间"
-            />
-          </span>
-        </Space>
+      {loading && (
+        <Alert
+          type="info"
+          showIcon
+          title="正在读取邮件配置与服务商预设…"
+          style={{marginBottom: token.marginLG}}
+        />
       )}
-      <Form form={form} layout="vertical" onFinish={values => setPending(values)}>
-        <Space wrap>
-          <Form.Item name="provider_type" label="服务商接入形态" initialValue="smtp">
-            <Select
-              style={{width: 140}}
-              options={[
-                {value: 'smtp', label: 'SMTP'},
-                {value: 'api', label: 'API 形态'},
-              ]}
+      {presetError && (
+        <Alert
+          type="error"
+          showIcon
+          title="服务商预设读取失败"
+          description="请刷新页面后重试；界面不会用本地猜测值替代后端预设。"
+          style={{marginBottom: token.margin}}
+        />
+      )}
+      {summaryError && (
+        <Alert
+          type="error"
+          showIcon
+          title="邮件配置摘要读取失败"
+          description="保存与测试发送已停用，请刷新页面后重试。"
+          style={{marginBottom: token.margin}}
+        />
+      )}
+      {!loading && summary && !summary.configured && (
+        <Alert
+          type="warning"
+          showIcon
+          title={missingText ? '邮件配置不完整，测试发送已停用' : '邮件服务尚未配置'}
+          description={
+            <Flex vertical gap={token.marginXS}>
+              {missingText && <Typography.Text>{missingText}</Typography.Text>}
+              <Typography.Text>
+                {summary.detail ?? '请选择服务商并补全配置，保存后再发送测试邮件。'}
+              </Typography.Text>
+            </Flex>
+          }
+          style={{marginBottom: token.marginLG}}
+        />
+      )}
+      {!loading && summary && (
+        <Descriptions
+          size="small"
+          column={2}
+          style={{marginBottom: token.marginLG}}
+          items={[
+            {
+              key: 'provider',
+              label: '当前服务商',
+              children: providerLabel(summary.connection?.provider),
+            },
+            {key: 'from', label: '发件邮箱', children: summary.from_email ?? '—'},
+            {
+              key: 'version',
+              label: '配置版本',
+              children: summary.version === undefined ? '—' : `v${summary.version}`,
+            },
+            {
+              key: 'updated',
+              label: '最近变更',
+              children: summary.updated_by
+                ? `${summary.updated_by}${summary.updated_at ? ` · ${summary.updated_at}` : ''}`
+                : '—',
+            },
+            {
+              key: 'credential',
+              label: '凭证状态',
+              children: (
+                <SecretConfiguredTag
+                  configured={Boolean(summary.credential_configured)}
+                  updatedAt={summary.updated_at}
+                  updatedAtLabel="配置时间"
+                />
+              ),
+            },
+          ]}
+        />
+      )}
+
+      <Form<EmailConfigFormValues>
+        form={form}
+        layout="vertical"
+        initialValues={INITIAL_VALUES}
+        disabled={loading}
+        onValuesChange={clearConnectionDiagnosis}
+        onFinish={values => setPending(values)}>
+        <ConfigSection
+          title="服务商与连接"
+          description="选择服务商仅回填主机、端口与安全模式；用户名需按实际账号填写。">
+          <Row gutter={[token.marginLG, 0]}>
+            <Col xs={24} md={8}>
+              <Form.Item name="provider" label="服务商" rules={[{required: true}]}>
+                <Select
+                  loading={loading}
+                  disabled={presetError}
+                  onChange={applyPreset}
+                  options={presets.map(preset => ({
+                    value: preset.provider,
+                    label: preset.label,
+                  }))}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={10}>
+              <Form.Item
+                name="host"
+                label="SMTP 主机"
+                rules={[
+                  {required: true, whitespace: true, message: '请输入 SMTP 主机'},
+                  {
+                    pattern: /^[A-Za-z0-9.-]+$/,
+                    message: '主机只能是 DNS 主机名或 IPv4 地址，不能包含协议、端口或凭证',
+                  },
+                ]}>
+                <Input placeholder="smtp.example.com" autoComplete="off" />
+              </Form.Item>
+            </Col>
+            <Col xs={12} md={6}>
+              <Form.Item
+                name="port"
+                label="端口"
+                dependencies={['security_mode']}
+                rules={[
+                  {required: true, message: '请输入端口'},
+                  {type: 'number', min: 1, max: 65535, message: '端口必须在 1-65535 之间'},
+                ]}>
+                <InputNumber min={1} max={65535} precision={0} style={{width: '100%'}} />
+              </Form.Item>
+            </Col>
+            <Col xs={12} md={6}>
+              <Form.Item
+                name="security_mode"
+                label="安全模式"
+                dependencies={['provider', 'port']}
+                rules={[{required: true, message: '请选择安全模式'}]}>
+                <Select placeholder="请选择安全模式" options={securityOptions} />
+              </Form.Item>
+            </Col>
+            <Col xs={24}>
+              <Form.Item
+                name="username"
+                label="SMTP 用户名"
+                rules={[
+                  {required: true, whitespace: true, message: '请输入 SMTP 用户名'},
+                  {
+                    pattern: /^[^\u0000-\u001F\u007F]+$/,
+                    message: 'SMTP 用户名不能包含控制字符',
+                  },
+                ]}>
+                <Input placeholder="name@example.com" autoComplete="off" />
+              </Form.Item>
+            </Col>
+          </Row>
+          {plaintextSelected && (
+            <Alert
+              type="warning"
+              showIcon
+              title="明文传输风险"
+              description="none 会跳过 TLS 加密；保存与连接测试前均须显式确认。"
+              style={{marginBottom: token.marginLG}}
             />
-          </Form.Item>
-          <Form.Item name="host" label="SMTP 主机" rules={[{required: true}]}>
-            <Input placeholder="smtp.example.com" />
-          </Form.Item>
-          <Form.Item name="username" label="SMTP 用户名">
-            <Input placeholder="463467022@qq.com" />
-          </Form.Item>
-          <Form.Item name="port" label="端口" initialValue="25" rules={[{required: true}]}>
-            <Input style={{width: 100}} />
-          </Form.Item>
-          <Form.Item name="starttls" label="STARTTLS" initialValue="false">
-            <Select
-              style={{width: 100}}
-              options={[
-                {value: 'false', label: '关闭'},
-                {value: 'true', label: '开启'},
-              ]}
-            />
-          </Form.Item>
-        </Space>
-        <Space wrap>
-          <Form.Item
-            name="from_domain"
-            label="发件域名"
-            extra="仅填写域名（如 qq.com），不要填写完整邮箱"
-            rules={[
-              {required: true},
-              {
-                pattern: /^[^@\s]+$/,
-                message: '发件域名不能包含@或空白，请填写 qq.com 这类域名',
-              },
-            ]}>
-            <Input placeholder="qq.com" />
-          </Form.Item>
-          <Form.Item name="from_display" label="发件人显示名" initialValue="UWork">
-            <Input />
-          </Form.Item>
+          )}
+          {plaintextSelected && (
+            <Form.Item
+              name="accept_plaintext"
+              valuePropName="checked"
+              rules={[
+                {
+                  validator: async (_rule, checked) => {
+                    if (!checked) {
+                      throw new Error('请确认了解明文传输风险');
+                    }
+                  },
+                },
+              ]}>
+              <Checkbox>我了解 none 会通过明文网络传输 SMTP 凭证</Checkbox>
+            </Form.Item>
+          )}
+        </ConfigSection>
+
+        <ConfigSection title="发件身份" description="填写完整发件邮箱；不再用域名拼接固定发件地址。">
+          <Row gutter={token.marginLG}>
+            <Col xs={24} md={14}>
+              <Form.Item
+                name="from_email"
+                label="发件邮箱"
+                rules={[
+                  {required: true, whitespace: true, message: '请输入完整发件邮箱（如 name@qq.com）'},
+                  {type: 'email', max: 320, message: '请输入完整发件邮箱（如 name@qq.com）'},
+                ]}>
+                <Input placeholder="name@qq.com" autoComplete="email" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={10}>
+              <Form.Item name="from_display" label="发件人显示名">
+                <Input placeholder="UWork" />
+              </Form.Item>
+            </Col>
+          </Row>
+        </ConfigSection>
+
+        <ConfigSection
+          title="凭证"
+          description="密码或授权码只通过独立字段提交；摘要、预设、确认 diff 与诊断结果均不回显。"
+          divider>
           <Form.Item
             name="credential"
             label={summary?.credential_configured ? '凭证（留空则不变更）' : '凭证（密码/密钥）'}
-            rules={summary?.credential_configured ? [] : [{required: true}]}>
-            <Input.Password placeholder={summary?.credential_configured ? '已配置——留空保持不变' : ''} />
+            rules={
+              summary?.credential_configured
+                ? []
+                : [{required: true, whitespace: true, message: '请输入凭证'}]
+            }
+            extra="连接测试必须重新填写凭证；保存时留空可沿用既有密文。">
+            <Input.Password
+              autoComplete="new-password"
+              placeholder={summary?.credential_configured ? '已配置——留空保持不变' : ''}
+            />
           </Form.Item>
-        </Space>
-        <Button type="primary" htmlType="submit">
-          保存（二次确认）
-        </Button>
+          <Flex align="center" gap={token.margin} wrap="wrap">
+            <Button
+              type="primary"
+              htmlType="submit"
+              loading={saving}
+              disabled={!summary || summaryError}>
+              保存（二次确认）
+            </Button>
+            <Typography.Text type="secondary">
+              配置变更对后续邮件立即生效；在途重试按旧配置完成。
+            </Typography.Text>
+          </Flex>
+        </ConfigSection>
       </Form>
+
       <ConfirmChange
         open={pending !== null}
         title="保存邮件配置"
         diffRows={
           pending
             ? [
-                {field: 'provider_type', after: pending['provider_type']},
-                {field: 'host', after: pending['host']},
-                {field: 'username', after: pending['username']},
-                {field: 'from_domain', after: pending['from_domain']},
-                {field: '凭证', after: pending['credential'] ? '更新为新凭证（不回显）' : '不变'},
+                {
+                  field: '服务商',
+                  before: providerLabel(summary?.connection?.provider),
+                  after: providerLabel(pending.provider),
+                },
+                {
+                  field: 'SMTP 主机',
+                  before: summary?.connection?.host,
+                  after: pending.host,
+                },
+                {field: '端口', before: summary?.connection?.port, after: pending.port},
+                {
+                  field: '安全模式',
+                  before: securityLabel(summary?.connection?.security_mode),
+                  after: securityLabel(pending.security_mode),
+                },
+                {
+                  field: 'SMTP 用户名',
+                  before: summary?.connection?.username,
+                  after: pending.username,
+                },
+                {field: '发件邮箱', before: summary?.from_email, after: pending.from_email},
+                {
+                  field: '发件人显示名',
+                  before: summary?.from_display,
+                  after: pending.from_display || 'UWork',
+                },
+                {
+                  field: '凭证',
+                  after: pending.credential ? '更新为新凭证（不回显）' : '不变',
+                },
               ]
             : []
         }
         impact={[
           '配置变更对后续邮件立即生效（在途重试按旧配置完成）',
           '凭证信封加密落库，任何界面与日志不回显明文',
+          ...(pending?.security_mode === 'none'
+            ? ['当前为 none 明文模式，SMTP 凭证将通过网络明文传输']
+            : []),
         ]}
         onConfirm={save}
         onCancel={() => setPending(null)}
       />
-      <Card size="small" title="发送测试邮件" style={{marginTop: 24}}>
-        <Form layout="inline" onFinish={runTest}>
-          <Form.Item name="to" label="目标邮箱" rules={[{required: true, type: 'email'}]}>
-            <Input style={{width: 260}} />
-          </Form.Item>
-          <Button htmlType="submit" loading={testing}>
-            发送测试邮件
-          </Button>
-        </Form>
-        {testResult && (
-          <Alert
-            style={{marginTop: 12}}
-            type={testResult.startsWith('发送成功') ? 'success' : 'error'}
-            showIcon
-            title={testResult}
-          />
-        )}
-      </Card>
-    </Card>
+
+      <ConfigSection
+        title="诊断"
+        description="连接测试只建立 SMTP 认证会话；测试邮件才实际发送，两者结果独立展示。"
+        divider={false}>
+        <Flex vertical gap={token.marginLG}>
+          <Flex align="center" gap={token.margin} wrap="wrap">
+            <Button
+              onClick={runConnectionTest}
+              loading={connectionTesting}
+              disabled={loading || presetError}>
+              测试连接（不发送邮件）
+            </Button>
+            <Typography.Text type="secondary">
+              使用当前表单参数与本次填写的凭证，不读取或回显已保存凭证。
+            </Typography.Text>
+          </Flex>
+          {connectionResult && (
+            <>
+              <Alert
+                type={connectionResult.ok ? 'success' : 'error'}
+                showIcon
+                title={connectionResult.ok ? '服务商已受理连接请求' : '连接测试未通过'}
+                description={connectionResult.detail}
+              />
+              <Descriptions
+                size="small"
+                column={2}
+                items={[
+                  {
+                    key: 'stage',
+                    label: '阶段',
+                    children: `${connectionResult.stage}（${STAGE_LABELS[connectionResult.stage] ?? connectionResult.stage}）`,
+                  },
+                  {
+                    key: 'latency',
+                    label: '耗时',
+                    children: `${connectionResult.latency_ms} ms`,
+                  },
+                  {
+                    key: 'trace',
+                    label: 'trace_id',
+                    children: <Typography.Text code>{connectionResult.trace_id}</Typography.Text>,
+                  },
+                  {
+                    key: 'retryable',
+                    label: '可重试',
+                    children: connectionResult.retryable ? '是' : '否',
+                  },
+                ]}
+              />
+            </>
+          )}
+          {connectionFailure && (
+            <DiagnosticAlert
+              type="error"
+              title="连接测试失败"
+              failure={connectionFailure}
+            />
+          )}
+
+          <Divider titlePlacement="left" style={{margin: 0}}>
+            测试邮件
+          </Divider>
+          <Form<{to: string}>
+            form={testForm}
+            layout="vertical"
+            onFinish={runSendTest}
+            disabled={sending}>
+            <Form.Item
+              name="to"
+              label="目标邮箱"
+              rules={[{required: true, type: 'email', message: '请输入有效目标邮箱'}]}>
+              <Input style={{maxWidth: 480}} autoComplete="off" placeholder="ops@example.com" />
+            </Form.Item>
+            <Space orientation="vertical" size={token.marginXS}>
+              <Button
+                htmlType="submit"
+                loading={sending}
+                disabled={!summary?.configured || sending}>
+                发送测试邮件
+              </Button>
+              <Typography.Text type="secondary">
+                {summary?.configured
+                  ? '仅使用已保存配置；当前未保存修改不会影响测试邮件。成功只表示服务商已受理，不代表收件箱送达。'
+                  : '配置尚未就绪；补全并保存后方可发送测试邮件。'}
+              </Typography.Text>
+            </Space>
+          </Form>
+          {sendResult && (
+            <DiagnosticAlert
+              type={sendResult.ok ? 'success' : 'error'}
+              title={sendResult.ok ? '服务商已受理测试邮件' : '测试邮件发送失败'}
+              failure={{detail: sendResult.detail, traceId: sendResult.traceId}}
+            />
+          )}
+        </Flex>
+      </ConfigSection>
     </>
   );
+}
+
+function ConfigSection({
+  title,
+  description,
+  children,
+  divider = true,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+  divider?: boolean;
+}) {
+  const {token} = theme.useToken();
+  const titleId = useId();
+  return (
+    <section aria-labelledby={titleId}>
+      <Typography.Title
+        id={titleId}
+        level={2}
+        style={{
+          fontSize: token.fontSizeLG,
+          lineHeight: 1.4,
+          marginTop: 0,
+          marginBottom: token.marginXS,
+        }}>
+        {title}
+      </Typography.Title>
+      {description && <Typography.Text type="secondary">{description}</Typography.Text>}
+      <div style={{marginTop: token.marginLG}}>{children}</div>
+      {divider && <Divider style={{margin: `${token.marginLG} 0`}} />}
+    </section>
+  );
+}
+
+function DiagnosticAlert({
+  type,
+  title,
+  failure,
+}: {
+  type: 'error' | 'success';
+  title: string;
+  failure: DiagnosticFailure;
+}) {
+  const {token} = theme.useToken();
+  return (
+    <Alert
+      type={type}
+      showIcon
+      title={title}
+      description={
+        <Flex vertical gap={token.marginXS}>
+          <Typography.Text>{failure.detail}</Typography.Text>
+          {failure.traceId && (
+            <Space size={token.marginXS}>
+              <Typography.Text type="secondary">trace_id</Typography.Text>
+              <Typography.Text code>{failure.traceId}</Typography.Text>
+            </Space>
+          )}
+        </Flex>
+      }
+    />
+  );
+}
+
+function applySummary(form: FormInstance<EmailConfigFormValues>, result: EmailConfigSummary) {
+  form.setFieldsValue({
+    provider: result.connection?.provider ?? 'custom',
+    host: result.connection?.host,
+    port: result.connection?.port,
+    security_mode: result.connection?.security_mode,
+    username: result.connection?.username,
+    from_email: result.from_email,
+    from_display: result.from_display ?? 'UWork',
+    credential: undefined,
+    accept_plaintext: false,
+  });
+}
+
+function toConnection(values: EmailConfigFormValues): EmailConnection {
+  return {
+    provider: values.provider,
+    host: values.host.trim(),
+    port: Number(values.port),
+    security_mode: values.security_mode,
+    username: values.username.trim(),
+  };
+}
+
+function toConfigBody(
+  values: EmailConfigFormValues,
+  expectedVersion: number | null,
+): EmailConfigBody {
+  return {
+    provider_type: 'smtp',
+    expected_version: expectedVersion ?? undefined,
+    connection: toConnection(values),
+    from_email: values.from_email.trim(),
+    from_display: values.from_display?.trim() || 'UWork',
+    credential: values.credential || undefined,
+  };
+}
+
+function toDiagnosticFailure(error: unknown, fallback: string): DiagnosticFailure {
+  if (!(error instanceof ApiRequestError)) {
+    return {detail: fallback};
+  }
+  const problem = error.problem;
+  // 网络错误与未登记的 5xx 可能携带运行时原文；仅展示固定提示，避免异常栈或敏感片段进入界面。
+  const canShowDetail = problem.status > 0 && (problem.status < 500 || problem.code === 'EMAIL_SEND_FAILED');
+  return {
+    detail: canShowDetail ? problem.detail ?? problem.title ?? fallback : fallback,
+    traceId: problem.trace_id,
+  };
+}
+
+function hasFieldErrors(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'errorFields' in error;
 }

@@ -43,11 +43,12 @@ public class ChannelAdminService {
             String status) {
         JsonNode retryPolicyJson = retryPolicy == null
                 ? null
-                : ChannelJson.writeRetryPolicy(retryPolicy, mapper);
+                : ChannelJson.writeRetryPolicy(retryPolicy.withDefaults(), mapper);
         if (retryPolicyJson != null) {
             ChannelJson.validateRetryPolicy(retryPolicyJson);
         }
-        JsonNode paramMappingJson = ChannelJson.writeParamMapping(paramMapping, mapper);
+        JsonNode paramMappingJson = ChannelJson.writeParamMapping(
+                paramMapping == null ? null : paramMapping.withDefaults(), mapper);
         ChannelJson.validateParamMapping(paramMappingJson);
         JsonNode modelCatalogJson = ChannelJson.writeModelCatalog(modelCatalog, mapper);
         ChannelJson.validateModelCatalog(modelCatalogJson);
@@ -86,24 +87,6 @@ public class ChannelAdminService {
             ParamMapping paramMapping,
             List<CatalogEntry> modelCatalog,
             String status) {
-        JsonNode retryPolicyJson = retryPolicy == null
-                ? null
-                : ChannelJson.writeRetryPolicy(retryPolicy, mapper);
-        if (retryPolicyJson != null) {
-            ChannelJson.validateRetryPolicy(retryPolicyJson);
-        }
-        JsonNode paramMappingJson = paramMapping == null
-                ? null
-                : ChannelJson.writeParamMapping(paramMapping, mapper);
-        if (paramMappingJson != null) {
-            ChannelJson.validateParamMapping(paramMappingJson);
-        }
-        JsonNode modelCatalogJson = modelCatalog == null
-                ? null
-                : ChannelJson.writeModelCatalog(modelCatalog, mapper);
-        if (modelCatalogJson != null) {
-            ChannelJson.validateModelCatalog(modelCatalogJson);
-        }
         if (status != null && !status.equals("active") && !status.equals("disabled")) {
             throw new IllegalArgumentException("status 仅允许 active/disabled");
         }
@@ -111,6 +94,18 @@ public class ChannelAdminService {
                 .filter(row -> row.id().equals(id))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("渠道不存在：" + id));
+        JsonNode retryPolicyJson = retryPolicy == null
+                ? null
+                : ChannelJson.mergeRetryPolicy(before.retryPolicyJson(), retryPolicy, mapper);
+        JsonNode paramMappingJson = paramMapping == null
+                ? null
+                : ChannelJson.mergeParamMapping(before.paramMappingJson(), paramMapping, mapper);
+        JsonNode modelCatalogJson = modelCatalog == null
+                ? null
+                : ChannelJson.writeModelCatalog(modelCatalog, mapper);
+        if (modelCatalogJson != null) {
+            ChannelJson.validateModelCatalog(modelCatalogJson);
+        }
         boolean updated = channels.patch(
                 id,
                 name,

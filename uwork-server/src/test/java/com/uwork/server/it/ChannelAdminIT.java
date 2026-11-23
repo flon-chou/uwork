@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -146,6 +148,109 @@ class ChannelAdminIT extends ItBase {
     }
 
     @Test
+    void createAppliesNestedConfigurationDefaults() throws Exception {
+        String body = channelBody("sk-defaults", "[]")
+                .replace("\"retry_policy\":{\"max_retries\":2,\"timeout_ms\":30000}",
+                        "\"retry_policy\":{}");
+        MvcResult created = mvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.retry_policy.max_retries").value(1))
+                .andExpect(jsonPath("$.retry_policy.timeout_ms").value(120000))
+                .andExpect(jsonPath("$.param_mapping.protocol").value("openai"))
+                .andReturn();
+        String id = JSON.readTree(created.getResponse().getContentAsString()).path("id").asText();
+
+        JsonNode storedRetry = JSON.readTree(jdbc.queryForObject(
+                "SELECT retry_policy FROM business_model_channel WHERE id = ?", String.class, id));
+        JsonNode storedMapping = JSON.readTree(jdbc.queryForObject(
+                "SELECT param_mapping FROM business_model_channel WHERE id = ?", String.class, id));
+        assertThat(storedRetry.path("max_retries").asInt()).isEqualTo(1);
+        assertThat(storedRetry.path("timeout_ms").asInt()).isEqualTo(120000);
+        assertThat(storedMapping.path("protocol").asText()).isEqualTo("openai");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " ", "unknown", "OPENAI", "OpenAI", "ANTHROPIC", "Anthropic"})
+    void createRejectsInvalidProtocol(String protocol) throws Exception {
+        mvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(channelBody("sk-invalid-protocol", "[]")
+                                .replace("\"param_mapping\":{",
+                                        "\"param_mapping\":{\"protocol\":\"" + protocol + "\",")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " ", "unknown", "OPENAI", "OpenAI", "ANTHROPIC", "Anthropic"})
+    void patchRejectsInvalidProtocol(String protocol) throws Exception {
+        String id = createAnthropicChannel();
+        mvc.perform(patch("/api/v1/admin/channels/" + id)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"param_mapping\":{\"passthrough_fields\":[\"model\"],"
+                                + "\"protocol\":\"" + protocol + "\"}}"))
+                .andExpect(status().isBadRequest());
+        JsonNode storedMapping = JSON.readTree(jdbc.queryForObject(
+                "SELECT param_mapping FROM business_model_channel WHERE id = ?", String.class, id));
+        assertThat(storedMapping.path("protocol").asText()).isEqualTo("anthropic");
+    }
+
+    @Test
+    void partialParamMappingPatchPreservesOmittedFields() throws Exception {
+        String id = createAnthropicChannel();
+        mvc.perform(patch("/api/v1/admin/channels/" + id)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"param_mapping\":{\"rename\":{\"model\":\"upstream_model\"}}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.param_mapping.protocol").value("anthropic"))
+                .andExpect(jsonPath("$.param_mapping.passthrough_fields[0]").value("model"))
+                .andExpect(jsonPath("$.param_mapping.rename.model").value("upstream_model"))
+                .andExpect(jsonPath("$.param_mapping.rename.reasoning_effort").doesNotExist())
+                .andExpect(jsonPath("$.retry_policy.max_retries").value(4))
+                .andExpect(jsonPath("$.retry_policy.timeout_ms").value(45000));
+
+        mvc.perform(patch("/api/v1/admin/channels/" + id)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"param_mapping\":{\"passthrough_fields\":[\"messages\"]}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.param_mapping.protocol").value("anthropic"))
+                .andExpect(jsonPath("$.param_mapping.passthrough_fields.length()").value(1))
+                .andExpect(jsonPath("$.param_mapping.passthrough_fields[0]").value("messages"))
+                .andExpect(jsonPath("$.param_mapping.rename.model").value("upstream_model"));
+    }
+
+    @Test
+    void partialRetryPolicyPatchPreservesOmittedFields() throws Exception {
+        String id = createChannel("sk-partial-retry");
+        mvc.perform(patch("/api/v1/admin/channels/" + id)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"retry_policy\":{\"max_retries\":6}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.retry_policy.max_retries").value(6))
+                .andExpect(jsonPath("$.retry_policy.timeout_ms").value(30000));
+
+        mvc.perform(patch("/api/v1/admin/channels/" + id)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"retry_policy\":{\"timeout_ms\":9000}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.retry_policy.max_retries").value(6))
+                .andExpect(jsonPath("$.retry_policy.timeout_ms").value(9000));
+
+        JsonNode storedRetry = JSON.readTree(jdbc.queryForObject(
+                "SELECT retry_policy FROM business_model_channel WHERE id = ?", String.class, id));
+        assertThat(storedRetry.path("max_retries").asInt()).isEqualTo(6);
+        assertThat(storedRetry.path("timeout_ms").asInt()).isEqualTo(9000);
+    }
+
+    @Test
     void typedConfigurationRoundTripsAsSnakeCaseJson() throws Exception {
         String body = channelBody("sk-typed", "[{\"model_id\":\"m\",\"upstream_model_id\":\"upstream-m\"}]")
                 .replace("\"param_mapping\":{",
@@ -270,6 +375,25 @@ class ChannelAdminIT extends ItBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(channelBody(apiKey, "[]").replace("http://upstream.invalid/v1", baseUrl)))
                 .andExpect(status().isOk())
+                .andReturn();
+        return JSON.readTree(result.getResponse().getContentAsString()).path("id").asText();
+    }
+
+    private String createAnthropicChannel() throws Exception {
+        String body = channelBody("sk-anthropic", "[]")
+                .replace("\"param_mapping\":{",
+                        "\"param_mapping\":{\"protocol\":\"anthropic\","
+                                + "\"rename\":{\"reasoning_effort\":\"effort\"},")
+                .replace("\"retry_policy\":{\"max_retries\":2,\"timeout_ms\":30000}",
+                        "\"retry_policy\":{\"max_retries\":4,\"timeout_ms\":45000}");
+        MvcResult result = mvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.param_mapping.protocol").value("anthropic"))
+                .andExpect(jsonPath("$.retry_policy.max_retries").value(4))
+                .andExpect(jsonPath("$.retry_policy.timeout_ms").value(45000))
                 .andReturn();
         return JSON.readTree(result.getResponse().getContentAsString()).path("id").asText();
     }

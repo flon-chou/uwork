@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /** 渠道 param_mapping / model_catalog / retry_policy 的 JSON 结构校验与强类型转换。 */
 public final class ChannelJson {
@@ -23,17 +24,32 @@ public final class ChannelJson {
      * passthrough_fields＝该渠道允许透传的顶层请求字段白名单；rename 与 protocol 可选。
      */
     public static void validateParamMapping(JsonNode node) {
+        validateParamMapping(node, true);
+    }
+
+    /** 请求解码允许 PATCH 省略嵌套字段；创建写入前仍按完整结构校验。 */
+    public static void validateParamMappingInput(JsonNode node) {
+        validateParamMapping(node, false);
+    }
+
+    private static void validateParamMapping(JsonNode node, boolean requireWhitelist) {
         if (node == null || !node.isObject()) {
             throw new IllegalArgumentException("param_mapping 必须是 JSON 对象");
         }
         rejectUnknownFields(node, PARAM_MAPPING_FIELDS, "param_mapping");
         JsonNode fields = node.path("passthrough_fields");
-        if (!fields.isArray() || fields.isEmpty()) {
-            throw new IllegalArgumentException("param_mapping 缺少非空 passthrough_fields 数组");
-        }
-        for (JsonNode field : fields) {
-            if (!field.isTextual() || field.asText().isBlank()) {
-                throw new IllegalArgumentException("passthrough_fields 元素必须是非空字符串");
+        if (fields.isMissingNode()) {
+            if (requireWhitelist) {
+                throw new IllegalArgumentException("param_mapping 缺少非空 passthrough_fields 数组");
+            }
+        } else {
+            if (!fields.isArray() || fields.isEmpty()) {
+                throw new IllegalArgumentException("param_mapping 缺少非空 passthrough_fields 数组");
+            }
+            for (JsonNode field : fields) {
+                if (!field.isTextual() || field.asText().isBlank()) {
+                    throw new IllegalArgumentException("passthrough_fields 元素必须是非空字符串");
+                }
             }
         }
         JsonNode rename = node.path("rename");
@@ -50,8 +66,11 @@ public final class ChannelJson {
             }
         }
         JsonNode protocol = node.path("protocol");
-        if (!protocol.isMissingNode() && !protocol.isTextual()) {
-            throw new IllegalArgumentException("param_mapping.protocol 必须是字符串");
+        if (!protocol.isMissingNode()
+                && (!protocol.isTextual()
+                        || (!ParamMapping.OPENAI.equals(protocol.asText())
+                                && !ParamMapping.ANTHROPIC.equals(protocol.asText())))) {
+            throw new IllegalArgumentException("param_mapping.protocol 仅允许精确的 openai/anthropic");
         }
     }
 
@@ -115,6 +134,45 @@ public final class ChannelJson {
         return mapper.valueToTree(catalog);
     }
 
+    /** PATCH 仅替换已提供的重试字段，其余字段原样保留库中 JSON。 */
+    public static JsonNode mergeRetryPolicy(
+            String storedJson, RetryPolicy patch, ObjectMapper mapper) {
+        JsonNode patchNode = mapper.valueToTree(patch);
+        validateRetryPolicy(patchNode);
+        return mergeProvidedFields(storedJson, patchNode, mapper);
+    }
+
+    /** PATCH 仅替换已提供的映射字段；model_catalog 不走此合并路径。 */
+    public static JsonNode mergeParamMapping(
+            String storedJson, ParamMapping patch, ObjectMapper mapper) {
+        JsonNode patchNode = mapper.valueToTree(patch);
+        validateParamMappingInput(patchNode);
+        return mergeProvidedFields(storedJson, patchNode, mapper);
+    }
+
+    private static JsonNode mergeProvidedFields(
+            String storedJson, JsonNode patchNode, ObjectMapper mapper) {
+        ObjectNode merged = storedObject(storedJson, mapper);
+        for (Map.Entry<String, JsonNode> entry : patchNode.properties()) {
+            if (!entry.getValue().isNull()) {
+                merged.set(entry.getKey(), entry.getValue().deepCopy());
+            }
+        }
+        return merged;
+    }
+
+    private static ObjectNode storedObject(String storedJson, ObjectMapper mapper) {
+        try {
+            JsonNode node = mapper.readTree(storedJson);
+            if (node != null && node.isObject()) {
+                return (ObjectNode) node.deepCopy();
+            }
+        } catch (Exception ignored) {
+            // 损坏的旧 JSON 无可保留字段；从空对象开始应用本次已校验字段。
+        }
+        return mapper.createObjectNode();
+    }
+
     /** 读取库中既有 JSON；非法值回落缺省，保持网关既有容错语义。 */
     public static RetryPolicy readRetryPolicy(String retryPolicyJson, ObjectMapper mapper) {
         try {
@@ -131,7 +189,7 @@ public final class ChannelJson {
     }
 
     public static ParamMapping readParamMapping(JsonNode node, ObjectMapper mapper) {
-        return mapper.treeToValue(node, ParamMapping.class);
+        return mapper.treeToValue(node, ParamMapping.class).withDefaults();
     }
 
     /** 目录条目（平台模型 → 渠道上游模型）；兼容读取既有库中仅使用已登记字段的记录。 */

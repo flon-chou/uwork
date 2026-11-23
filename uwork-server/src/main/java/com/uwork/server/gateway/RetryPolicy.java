@@ -1,5 +1,6 @@
 package com.uwork.server.gateway;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import tools.jackson.core.JsonParser;
 import tools.jackson.databind.DeserializationContext;
@@ -10,24 +11,33 @@ import tools.jackson.databind.deser.std.StdDeserializer;
 
 /**
  * 渠道重试策略（business_model_channel.retry_policy：{"max_retries": N, "timeout_ms": N}）。
+ * 字段缺省在创建时补齐；PATCH 中 null 表示省略并从库中原 JSON 保留。
  * max_retries 由网关实时消费；timeout_ms 的请求超时消费由 Task 8 接入。
  */
+@JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonDeserialize(using = RetryPolicy.Deserializer.class)
 public record RetryPolicy(
-        @JsonProperty("max_retries") int maxRetries,
-        @JsonProperty("timeout_ms") int timeoutMs) {
+        @JsonProperty("max_retries") Integer maxRetries,
+        @JsonProperty("timeout_ms") Integer timeoutMs) {
 
     public static final int DEFAULT_MAX_RETRIES = 1;
     public static final int DEFAULT_TIMEOUT_MS = 120000;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** 创建请求补齐缺省字段；局部更新不得调用此方法覆盖库中已省略字段。 */
+    public RetryPolicy withDefaults() {
+        return new RetryPolicy(
+                maxRetries == null ? DEFAULT_MAX_RETRIES : maxRetries,
+                timeoutMs == null ? DEFAULT_TIMEOUT_MS : timeoutMs);
+    }
+
     /** 同渠道最大重试次数（不含首次）；缺省 1，负值按既有运行时语义收敛为 0。 */
     public static int maxRetries(String retryPolicyJson) {
         return Math.max(0, ChannelJson.readRetryPolicy(retryPolicyJson, MAPPER).maxRetries());
     }
 
-    /** 严格解码并补缺省值；未知策略字段显式拒绝，防止出现有写无读字段。 */
+    /** 严格解码并保留字段缺省状态；未知策略字段显式拒绝，防止出现有写无读字段。 */
     public static final class Deserializer extends StdDeserializer<RetryPolicy> {
 
         public Deserializer() {
@@ -40,10 +50,10 @@ public record RetryPolicy(
             ChannelJson.validateRetryPolicy(node);
             return new RetryPolicy(
                     node.path("max_retries").isMissingNode()
-                            ? DEFAULT_MAX_RETRIES
+                            ? null
                             : node.path("max_retries").intValue(),
                     node.path("timeout_ms").isMissingNode()
-                            ? DEFAULT_TIMEOUT_MS
+                            ? null
                             : node.path("timeout_ms").intValue());
         }
     }

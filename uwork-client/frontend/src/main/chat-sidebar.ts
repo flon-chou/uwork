@@ -1,0 +1,88 @@
+/**
+ * 侧栏两组视图聚合（US-CLI-16；软件设计 §8.6 界面分组）——纯逻辑、零 electron
+ * 导入（主进程测试圈定口径），供 chat.ts 的 IPC 装配与单测共用。
+ *
+ * 输入＝官方会话列表（按 agent 分组）×内核空间视图（/v1/spaces）×内核会话
+ * 绑定清单（/v1/sessions/bindings）；输出＝上组「按会话」（未绑自定义空间的
+ * 会话，含按会话默认空间归属者）＋下组「自定义空间」（normal 空间及其会话）。
+ */
+
+/** 侧栏会话行视图（渲染层 api.ts 同形；ADR-022 消费方自持类型）。 */
+export interface SidebarSessionRow {
+  session_id: string;
+  agent_id: string;
+  name: string;
+}
+
+export interface SidebarSpaceRow {
+  space_id: string;
+  name: string;
+  sessions: SidebarSessionRow[];
+}
+
+export interface SidebarView {
+  by_session: SidebarSessionRow[];
+  spaces: SidebarSpaceRow[];
+}
+
+interface OfficialSessionItem {
+  session_id?: unknown;
+  agent_id?: unknown;
+  session?: {
+    id?: unknown;
+    agent_id?: unknown;
+    name?: unknown;
+    config?: { name?: unknown };
+  };
+}
+
+export function composeSidebar(
+  listsByAgent: Array<{ agent_id: string; items: unknown[] }>,
+  spaces: Array<Record<string, unknown>>,
+  bindings: Array<{ session_id: string; space_id: string }>,
+): SidebarView {
+  const rows: SidebarSessionRow[] = [];
+  for (const { agent_id, items } of listsByAgent) {
+    for (const item of items) {
+      const wrapped = item as OfficialSessionItem;
+      const record = wrapped.session ?? {};
+      const sessionId =
+        typeof wrapped.session_id === "string"
+          ? wrapped.session_id
+          : typeof record.id === "string"
+            ? record.id
+            : null;
+      if (sessionId === null) continue;
+      const rowAgentId =
+        typeof wrapped.agent_id === "string"
+          ? wrapped.agent_id
+          : typeof record.agent_id === "string"
+            ? record.agent_id
+            : agent_id;
+      const name =
+        typeof record.config?.name === "string"
+          ? record.config.name
+          : typeof record.name === "string"
+            ? record.name
+            : "";
+      rows.push({ session_id: sessionId, agent_id: rowAgentId, name });
+    }
+  }
+  const boundSpaceOf = new Map(bindings.map((b) => [b.session_id, b.space_id]));
+  const customSpaces: SidebarSpaceRow[] = spaces
+    .filter((space) => space.kind === "normal" && space.status === "active")
+    .map((space) => ({
+      space_id: String(space.id),
+      name: String(space.name),
+      sessions: [] as SidebarSessionRow[],
+    }));
+  const customById = new Map(customSpaces.map((space) => [space.space_id, space]));
+  const bySession: SidebarSessionRow[] = [];
+  for (const row of rows) {
+    const spaceId = boundSpaceOf.get(row.session_id);
+    const target = spaceId !== undefined ? customById.get(spaceId) : undefined;
+    if (target !== undefined) target.sessions.push(row);
+    else bySession.push(row);
+  }
+  return { by_session: bySession, spaces: customSpaces };
+}

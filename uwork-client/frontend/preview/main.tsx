@@ -134,6 +134,24 @@ const stub = {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    // US-CLI-16 侧栏两组列表（走查种子：上组两个默认会话＋下组一个空间两会话）
+    listSessions: () =>
+      Promise.resolve({
+        by_session: [
+          { session_id: "sess-stub", agent_id: "agent-stub", name: "默认空间 · 1（会话一）" },
+          { session_id: "sess-d2", agent_id: "agent-stub", name: "通知口径改写" },
+        ],
+        spaces: [
+          {
+            space_id: "sp-normal-1",
+            name: "公文整理",
+            sessions: [
+              { session_id: "sess-w1", agent_id: "agent-stub", name: "季度总结素材汇编" },
+              { session_id: "sess-w2", agent_id: "agent-stub", name: "处室周报合并" },
+            ],
+          },
+        ],
+      }),
   },
   capabilities: {
     market: () =>

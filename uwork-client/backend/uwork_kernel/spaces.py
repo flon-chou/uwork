@@ -110,6 +110,19 @@ class SpaceWorkspaceManager(SpaceFolderManager):
                 created_at=now,
             )
 
+    def list_bindings(self) -> list[dict[str, str]]:
+        """会话→空间归属全量清单（US-CLI-16 侧栏半边；§8.13 登记端点的数据面）。
+
+        只读 business_space_session 行（session_id→space_id）；空间删除态由
+        消费侧组合 /v1/spaces 视图时过滤。
+        """
+        with connect_db(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT session_id, space_id FROM business_space_session"
+                " ORDER BY created_at"
+            ).fetchall()
+        return [{"session_id": str(r[0]), "space_id": str(r[1])} for r in rows]
+
     def resolve_execution_root(self, session_id: str) -> Path:
         """按已验证账号和 session_id 读取执行根快照（§8.3 恢复或执行会话）。
 

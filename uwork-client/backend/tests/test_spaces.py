@@ -172,6 +172,34 @@ def test_a01_1_unspecified_space_falls_to_per_session_default(
         probe._stop_server(stack.server)
 
 
+def test_sidebar_bindings_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """US-CLI-16 侧栏半边：GET /v1/sessions/bindings 返回会话→空间归属全量清单。"""
+    stack = _setup(tmp_path, monkeypatch)
+    try:
+        with _client(stack) as c:
+            _agent1_id, s1 = _official_session(c, "会话一")
+            _agent2_id, s2 = _official_session(c, "会话二")
+            space = stack.manager.create_space("公文整理")
+            default_bind = c.post(f"/v1/sessions/{s1}/bind", json={})
+            assert default_bind.status_code == 200, default_bind.text
+            custom_bind = c.post(
+                f"/v1/sessions/{s2}/bind", json={"space_id": space.id}
+            )
+            assert custom_bind.status_code == 200, custom_bind.text
+
+            listed = c.get("/v1/sessions/bindings")
+            assert listed.status_code == 200, listed.text
+            rows = listed.json()["bindings"]
+            space_of = {row["session_id"]: row["space_id"] for row in rows}
+            assert space_of[s2] == space.id
+            assert stack.manager.get_space(space_of[s1]).kind == "default"
+            assert len(rows) == 2
+    finally:
+        probe._stop_server(stack.server)
+
+
 def test_a01_2_write_failure_explicit_then_idempotent_repair(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

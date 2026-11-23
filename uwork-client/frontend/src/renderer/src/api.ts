@@ -156,6 +156,11 @@ interface UworkBridge {
     onEvent: (
       listener: (sessionId: string, event: Record<string, unknown>) => void,
     ) => () => void;
+    // 侧栏两组列表数据（US-CLI-16；§8.6 界面分组）：主进程聚合官方会话×内核空间/绑定
+    listSessions: () => Promise<{
+      by_session: SidebarSessionView[];
+      spaces: SidebarSpaceView[];
+    }>;
   };
 
   // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC；
@@ -174,6 +179,20 @@ interface UworkBridge {
 /** 知识库卡片视图（内核 GET /v1/kb）。 */
 export interface KbListResult {
   kbs: KbCard[];
+}
+
+/** 侧栏会话行视图（主进程聚合官方会话记录）。 */
+export interface SidebarSessionView {
+  session_id: string;
+  agent_id: string;
+  name: string;
+}
+
+/** 侧栏空间节点视图（含该空间会话；US-CLI-16 下组）。 */
+export interface SidebarSpaceView {
+  space_id: string;
+  name: string;
+  sessions: SidebarSessionView[];
 }
 
 export interface KbCard {

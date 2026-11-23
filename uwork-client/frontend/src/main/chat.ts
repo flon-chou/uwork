@@ -9,6 +9,7 @@
 
 import { ipcMain, BrowserWindow } from "electron";
 import { activeAccountId, supervisor } from "./auth";
+import { composeSidebar } from "./chat-sidebar";
 
 export interface ChatEventView {
   kind: string;
@@ -113,8 +114,10 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
 
 /**
  * 进入会话（H-4 生产接线；US-CLI-53）：确保工作台助手 Agent（复用既有或创建）→
- * 复用该 Agent 最近会话（官方列表 newest first）或创建新会话 → 可选绑定空间
- * （§8.13 /v1/sessions/{id}/bind）。返回 sessionId/agentId 供渲染层构造参数路由。
+ * 复用该 Agent 最近会话（官方列表 newest first）或创建新会话 → 绑定空间
+ * （§8.13 /v1/sessions/{id}/bind）：显式 spaceId 绑指定空间，省略＝按会话默认
+ * 空间（US-CLI-16：未指定空间的会话各自落一个 kind=default；幂等）。返回
+ * sessionId/agentId 供渲染层构造参数路由。
  */
 async function enterChat(options?: {
   fresh?: boolean;
@@ -171,7 +174,11 @@ async function enterChat(options?: {
             : typeof record.id === "string"
               ? record.id
               : null;
-      if (sessionId !== null) return { status: 200, session_id: sessionId, agent_id: agentId, created: false };
+      if (sessionId !== null) {
+        // 复用既有会话同样补齐绑定（幂等：已有默认/指定绑定则原样返回）
+        const bindStatus = await bindAfterEnter(sessionId, options?.spaceId);
+        return { status: 200, session_id: sessionId, agent_id: agentId, created: false, bind_status: bindStatus };
+      }
     }
   }
   const sessionResponse = await kernelFetch("/sessions/", {
@@ -185,23 +192,28 @@ async function enterChat(options?: {
   const sessionId =
     typeof sessionBody.session_id === "string" ? sessionBody.session_id : null;
   if (sessionId === null) return { status: 502 };
-  // 可选绑定空间（§8.13 bind 行；绑定失败不阻断进入——如实带 bind_status）
-  let bindStatus: number | null = null;
-  if (typeof options?.spaceId === "string" && options.spaceId !== "") {
-    const bindResponse = await kernelFetch(
-      `/v1/sessions/${encodeURIComponent(sessionId)}/bind`,
-      { method: "POST", body: JSON.stringify({ space_id: options.spaceId }) },
-    );
-    bindStatus = bindResponse.status;
-  }
+  const bindStatus = await bindAfterEnter(sessionId, options?.spaceId);
   return {
     status: 200,
     session_id: sessionId,
     agent_id: agentId,
     created: true,
     ...(createdAgent ? { agent_created: true } : {}),
-    ...(bindStatus === null ? {} : { bind_status: bindStatus }),
+    bind_status: bindStatus,
   };
+}
+
+/** 进入会话后落空间绑定：显式空间或按会话默认空间（US-CLI-16）；失败不阻断进入。 */
+async function bindAfterEnter(sessionId: string, spaceId?: string): Promise<number> {
+  const body =
+    typeof spaceId === "string" && spaceId !== ""
+      ? { space_id: spaceId }
+      : {};
+  const bindResponse = await kernelFetch(
+    `/v1/sessions/${encodeURIComponent(sessionId)}/bind`,
+    { method: "POST", body: JSON.stringify(body) },
+  );
+  return bindResponse.status;
 }
 
 export function registerChatIpc(resolveWindow: () => BrowserWindow | null): void {
@@ -217,6 +229,54 @@ export function registerChatIpc(resolveWindow: () => BrowserWindow | null): void
       }
     },
   );
+
+  // 侧栏两组列表数据（US-CLI-16 §8.6）：官方 agent×会话列表＋内核空间/绑定聚合
+  ipcMain.handle("chat:listSessions", async () => {
+    if (activeAccountId() === null) {
+      return { status: 401, by_session: [], spaces: [] };
+    }
+    try {
+      const [agentsResponse, spacesResponse, bindingsResponse] = await Promise.all([
+        kernelFetch("/agent/"),
+        kernelFetch("/v1/spaces"),
+        kernelFetch("/v1/sessions/bindings"),
+      ]);
+      const agents = (await readJson(agentsResponse)).agents;
+      const spacesBody = await readJson(spacesResponse);
+      const bindingsBody = await readJson(bindingsResponse);
+      const agentIds = (Array.isArray(agents) ? agents : [])
+        .map((entry) => {
+          const record = entry as { agent_id?: unknown; id?: unknown };
+          return typeof record.agent_id === "string"
+            ? record.agent_id
+            : typeof record.id === "string"
+              ? record.id
+              : null;
+        })
+        .filter((id): id is string => id !== null);
+      const listsByAgent = await Promise.all(
+        agentIds.map(async (agentId) => {
+          const response = await kernelFetch(
+            `/sessions/?agent_id=${encodeURIComponent(agentId)}`,
+          );
+          const body = await readJson(response);
+          return { agent_id: agentId, items: Array.isArray(body.sessions) ? body.sessions : [] };
+        }),
+      );
+      return {
+        status: 200,
+        ...composeSidebar(
+          listsByAgent,
+          Array.isArray(spacesBody.spaces) ? (spacesBody.spaces as Array<Record<string, unknown>>) : [],
+          Array.isArray(bindingsBody.bindings)
+            ? (bindingsBody.bindings as Array<{ session_id: string; space_id: string }>)
+            : [],
+        ),
+      };
+    } catch (err) {
+      return { status: 503, by_session: [], spaces: [], detail: `内核未启动或不可达: ${String(err)}` };
+    }
+  });
 
   // 打开/关闭 SSE 通道
   ipcMain.handle(

@@ -14,7 +14,7 @@
 ## 2. 应用外壳与窗口
 
 - 结构：锚色侧栏 232px（折叠 64px）＋主卡（四边 6px 间隙环露 sunken 底板、圆角 14、1px 描边、xs 影）。分区靠色阶差，不由分隔线承担。
-- 侧栏：顶部 48px 拖拽区（macOS 红绿灯内嵌，主进程 `trafficLightPosition {x:16,y:18}`）→ 品牌行（朱砂印＋字标）→「新会话」实底主钮 → 分组导航（工作台／能力／账号）→ 底部账户 chip。
+- 侧栏：顶部 48px 拖拽区（macOS 红绿灯内嵌，主进程 `trafficLightPosition {x:16,y:18}`）→ 品牌行（朱砂印＋字标）→「新会话」实底主钮 → 会话/空间两组列表（US-CLI-16：上组「按会话」平铺、下组「自定义空间」可展开，两组头部可收起；空间行带管理入口进 `/workspace?space=`；折叠态不渲染）→ 分组导航（工作台／能力／账号）→ 底部账户行（头像＋邮箱＋行尾设置图标入口，2026-11-23 用户裁定；折叠态纵向堆叠）。
 - 窗口：1280×820、min 960×640；macOS `titleBarStyle: hidden`；`backgroundColor` 同步当前皮肤 sunken 值；首帧种子经建窗 URL `uwBrightness/uwTheme` 传入，index.html 内联脚本首帧前落 data 属性。
 - 游客面（计费公开浏览）：slim 顶栏＋主卡，无侧栏。
 - 浮层（Modal/Dropdown/Popover/Tooltip）一律 `-webkit-app-region: no-drag`。
@@ -43,9 +43,9 @@
 - 共享容器（`components/shell.css`）：`.uw-page`（滚动）→ `.uw-page-inner`（1080）／`.uw-page-inner-narrow`（760）；页头 `.uw-page-head`＋`.uw-page-title`（20/650）＋`.uw-page-sub`（13 tertiary）。
 - 概览：hero 带（同屏唯一渐变面）＋快捷入口网格（3 列，面级 hover）＋账号与数据卡。
 - 会话工作台：860px 阅读列单源（消息列与输入壳同读）；用户气泡实底靠右（圆角 14/14/4/14）；AI 裸排画布（无底无边无影）；思考/工具过程＝outlined 弱化小条；终态行弱化文字；输入壳容器底＋focus 双层环（边框主色＋4px soft 外圈）；轮末消耗行右对齐 12px tabular-nums。
-- 工作空间：双栏（左 300px 列表＋右详情）；行选中双通道；详情面板＝容器底卡（文件夹绑定/记忆）。
+- 工作空间＝空间管理详情面（入口＝侧栏空间行管理钮 `/workspace?space=`，不再是导航项）：双栏（左 300px 空间列表＋右详情，支持 ?space= 预选）；行选中双通道；详情面板＝容器底卡（文件夹绑定/记忆）。
 - 认证页：双栏（左品牌面 44% 纸底＋淡极光＋印章水印标语；右表单面 320px 列）；主 CTA 44px 渐变主钮＋keylight；窄窗（<860px）收品牌面。
-- 设置：外观段＝明度三选一（Segmented，radio 语义）＋皮肤预设卡（预览三色＋aria-pressed）；模型偏好与关于更新段堆叠。
+- 设置：外观段＝明度三选一（Segmented，radio 语义）＋皮肤预设卡（预览三色＋aria-pressed）；模型偏好与关于更新段堆叠；页面入口＝侧栏底部账户行行尾图标钮（2026-11-23 用户裁定）。
 
 ## 6. 字体、几何与动效
 

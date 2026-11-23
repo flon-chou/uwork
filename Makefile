@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-budget kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check poc-gateway
+.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-budget kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check full-it poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -63,10 +63,15 @@ poc-gateway:
 e2e-foundation:
 	cd uwork-client/backend && uv run pytest tests/test_e2e_foundation.py -q
 
-# T14 汇总门：默认门＋全量 IT＋LedgerIT 单跑＋L1/L5/L7＋e2e-foundation＋console 构建＋双冒烟。
-# 各段串行、失败即停（make 语义）；全量 IT 与清库门串行（-Dtest='*IT' 防单独 -Dgroups=it 0 选中假绿）
-foundation-check: check
+# 全量 IT 门（A-7 裁定 2026-11-23）：前置清空测试库（默认 uwork_cloud_it，白名单内）防跨类残留变量。
+# -Dtest='*IT' 防单独 -Dgroups=it 0 选中假绿（surefire 3.5.6 既有教训）
+full-it: cloud-db-reset
 	cd uwork-server && mvn -q test -Dtest='*IT' -Dgroups=it -Dsurefire.exclude.it=
+
+# T14 汇总门：默认门＋全量 IT＋LedgerIT 单跑＋L1/L5/L7＋e2e-foundation＋console 构建＋双冒烟。
+# 各段串行、失败即停（make 语义）；全量 IT 经 full-it（含前置清库，A-7）
+foundation-check: check
+	$(MAKE) full-it
 	cd uwork-server && mvn -q test -Dtest=LedgerIT -Dgroups=it -Dsurefire.exclude.it=
 	$(MAKE) e2e-l1
 	$(MAKE) e2e-l5

@@ -164,6 +164,22 @@ public class ChannelAdminService {
                 .orElseThrow(() -> new IllegalArgumentException("渠道不存在：" + id));
     }
 
+    /** 模型目录读改写在调用方事务内锁定渠道行，避免并发批量添加互相覆盖。 */
+    ChannelRepository.ChannelRow findForUpdate(String id) {
+        return channels.findForUpdate(id);
+    }
+
+    /** 仅替换模型目录；审计与幂等判定由模型管理服务统一负责。 */
+    void replaceModelCatalog(String id, List<CatalogEntry> modelCatalog) {
+        JsonNode modelCatalogJson = ChannelJson.writeModelCatalog(modelCatalog, mapper);
+        ChannelJson.validateModelCatalog(modelCatalogJson);
+        boolean updated = channels.patch(
+                id, null, null, null, null, null, null, null, null, modelCatalogJson.toString(), null);
+        if (!updated) {
+            throw new IllegalArgumentException("渠道不存在：" + id);
+        }
+    }
+
     public Timestamp updatedAtOf(ChannelRepository.ChannelRow row) {
         return row.updatedAt();
     }

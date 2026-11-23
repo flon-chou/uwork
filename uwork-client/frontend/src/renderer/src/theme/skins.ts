@@ -4,6 +4,8 @@
  * 文字、状态色、图表色、几何不开放覆盖（对比度与语义稳定性 invariant）。
  */
 
+import type { SolidOverrides } from "./solids";
+
 export interface SkinManifest {
   id: string;
   name: string;
@@ -11,6 +13,11 @@ export interface SkinManifest {
   seedPrimary: { light: string; dark: string };
   /** 设置页皮肤预览三色（底/主/点缀） */
   preview: { surface: string; primary: string; accent: string };
+  /**
+   * antd 种子实色覆盖（2026-11-23 审核轮）：与 skins/<id>.css 对同键的覆盖
+   * 逐键相等（等值测试看守）；未覆盖键用默认皮肤基底。var() 不再喂种子。
+   */
+  solids?: { light: SolidOverrides; dark: SolidOverrides };
 }
 
 export const SKINS: SkinManifest[] = [
@@ -25,6 +32,32 @@ export const SKINS: SkinManifest[] = [
     name: "黛山",
     seedPrimary: { light: "#2f5ce6", dark: "#3469ff" },
     preview: { surface: "#f2f4f8", primary: "#2f5ce6", accent: "#7c5cd6" },
+    solids: {
+      light: {
+        bgContainer: "#ffffff",
+        bgElevated: "#fdfdff",
+        bgCanvas: "#f2f4f8",
+        borderDefault: "#dfe3ea",
+        borderSubtle: "#eceff3",
+        actionPrimary: "#2f5ce6",
+        actionPrimaryText: "#1e4bd0",
+        actionPrimaryHover: "#1e4bd0",
+        selectedFg: "#133db9",
+        selectedBg: "rgba(47, 92, 230, 0.1)",
+      },
+      dark: {
+        bgContainer: "#171e2e",
+        bgElevated: "#1f2940",
+        bgCanvas: "#10141f",
+        borderDefault: "#3a4050",
+        borderSubtle: "#2a2f3a",
+        actionPrimary: "#2f5cdc",
+        actionPrimaryText: "#8eaaff",
+        actionPrimaryHover: "#416ae8",
+        selectedFg: "#9dbaff",
+        selectedBg: "rgba(91, 140, 255, 0.2)",
+      },
+    },
   },
 ];
 

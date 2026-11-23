@@ -15,10 +15,14 @@ export type AppearanceMode = "light" | "dark" | "system";
 export const DEFAULT_APPEARANCE_MODE: AppearanceMode = "system";
 const APPEARANCE_MODES = new Set<AppearanceMode>(["light", "dark", "system"]);
 
+/** 皮肤键域（§11.1 appearance.theme；注册表真源在渲染层 theme/skins.ts，此处只校验已知 id）。 */
+export const DEFAULT_SKIN_ID = "default";
+const SKIN_IDS = new Set(["default", "dai"]);
+
 /** 键域结构（仅约束已知键；未知键域透传保留——schema 版本化升级不丢数据）。 */
 export interface DeviceSettings {
   schema_version: number;
-  appearance: { mode: AppearanceMode };
+  appearance: { mode: AppearanceMode; theme: string };
   notifications?: { enabled_types?: string[]; dnd_window?: unknown };
   tray?: { close_action?: unknown };
   network?: Record<string, unknown>;
@@ -32,7 +36,10 @@ export interface LoadResult {
 }
 
 function defaults(): DeviceSettings {
-  return { schema_version: SETTINGS_SCHEMA_VERSION, appearance: { mode: DEFAULT_APPEARANCE_MODE } };
+  return {
+    schema_version: SETTINGS_SCHEMA_VERSION,
+    appearance: { mode: DEFAULT_APPEARANCE_MODE, theme: DEFAULT_SKIN_ID },
+  };
 }
 
 function settingsPath(dataRoot: string): string {
@@ -54,13 +61,18 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
     ) {
       return { settings: defaults(), recovered: true };
     }
-    const appearance = parsed.appearance as { mode?: unknown } | undefined;
+    const appearance = parsed.appearance as { mode?: unknown; theme?: unknown } | undefined;
     const mode = appearance?.mode;
     if (typeof mode !== "string" || !APPEARANCE_MODES.has(mode as AppearanceMode)) {
       return { settings: defaults(), recovered: true };
     }
+    // 旧载体无 theme 键＝默认皮肤（不算损坏）；非法 id 回落默认
+    const theme =
+      typeof appearance?.theme === "string" && SKIN_IDS.has(appearance.theme)
+        ? appearance.theme
+        : DEFAULT_SKIN_ID;
     return {
-      settings: { ...defaults(), ...parsed, appearance: { mode } } as DeviceSettings,
+      settings: { ...defaults(), ...parsed, appearance: { mode, theme } } as DeviceSettings,
       recovered: false,
     };
   } catch {
@@ -68,12 +80,12 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
   }
 }
 
-/** 部分更新面（显式键域；含索引签名的类型经 Omit 会丢失具体属性，故显式 Pick）。 */
-export type DeviceSettingsPatch = Partial<
-  Pick<DeviceSettings, "appearance" | "notifications" | "tray" | "network">
->;
+/** 部分更新面（显式键域；appearance 内逐键可选，含索引签名的类型经 Omit 会丢失具体属性）。 */
+export type DeviceSettingsPatch = {
+  appearance?: Partial<DeviceSettings["appearance"]>;
+} & Partial<Pick<DeviceSettings, "notifications" | "tray" | "network">>;
 
-/** 部分更新合并写回（保留其他键域；非法 mode 抛错拒写）。 */
+/** 部分更新合并写回（保留其他键域；非法 mode/theme 抛错拒写）。 */
 export function saveDeviceSettings(
   dataRoot: string,
   patch: DeviceSettingsPatch,
@@ -83,11 +95,18 @@ export function saveDeviceSettings(
   if (nextMode !== undefined && !APPEARANCE_MODES.has(nextMode)) {
     throw new Error(`非法外观模式（须 light/dark/system）：${String(nextMode)}`);
   }
+  const nextTheme = patch.appearance?.theme;
+  if (nextTheme !== undefined && !SKIN_IDS.has(nextTheme)) {
+    throw new Error(`非法皮肤：${String(nextTheme)}`);
+  }
   const next: DeviceSettings = {
     ...current,
     ...patch,
     schema_version: SETTINGS_SCHEMA_VERSION,
-    appearance: { mode: nextMode ?? current.appearance.mode },
+    appearance: {
+      mode: nextMode ?? current.appearance.mode,
+      theme: nextTheme ?? current.appearance.theme,
+    },
   };
   mkdirSync(dataRoot, { recursive: true });
   writeFileSync(settingsPath(dataRoot), `${JSON.stringify(next, null, 2)}\n`, "utf8");

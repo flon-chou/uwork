@@ -60,6 +60,8 @@ export function registerCapabilitiesIpc(): void {
         Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
         createWriteStream(archivePath),
       );
+      // H-2：平台签名随下载头透传，内核对制品 sha256 摘要验签（marketplace fail-closed）
+      const signature = response.headers.get("x-uwork-signature");
       return kernelTicketJson("/v1/capabilities/install", {
         capability_id: item.capability_id,
         version: item.version,
@@ -67,6 +69,7 @@ export function registerCapabilitiesIpc(): void {
         archive_sha256: item.archive_sha256 ?? null,
         origin: "marketplace",
         scope: "device",
+        signature: signature ?? null,
       });
     },
   );

@@ -125,114 +125,125 @@ export default function Knowledge() {
   };
 
   return (
-    <Card style={{maxWidth: 960, margin: "24px auto"}}>
-      <Typography.Title level={4}>知识库</Typography.Title>
-      {!window.uwork.kb && (
-        <Alert type="info" message="知识库通道未接线（内核 IPC 白名单待统筹合并）" style={{marginBottom: 12}} />
-      )}
-      <Space style={{marginBottom: 12}}>
-        <Button type="primary" onClick={() => setCreating(true)}>新建知识库</Button>
-      </Space>
-      <List
-        dataSource={kbs}
-        locale={{emptyText: "暂无知识库"}}
-        renderItem={(card) => (
-          <List.Item
-            actions={[
-              <Button key="open" size="small" onClick={() => void openDocs(card)}>查看文档</Button>,
-              <Button key="rebuild" size="small" onClick={() => void rebuild(card)}>重建索引</Button>,
-              <Button key="delete" size="small" danger onClick={() => removeKb(card)}>删除</Button>,
-            ]}
-          >
-            <List.Item.Meta
-              title={
-                <Space>
-                  <span>{card.name}</span>
-                  <Tag color="geekblue">{card.embedding_model}</Tag>
-                  <Tag>{card.doc_count} 个文档</Tag>
-                  <Tag color={STATUS_TAG[card.index_status]?.color}>{STATUS_TAG[card.index_status]?.text ?? card.index_status}</Tag>
-                </Space>
-              }
-              description={`嵌入维度 ${card.dimensions} · collection ${card.collection}（嵌入模型建库后不可改，切换模型＝新建库）`}
-            />
-          </List.Item>
-        )}
-      />
-
-      <Modal
-        title="新建知识库"
-        open={creating}
-        onOk={() => void createKb()}
-        onCancel={() => setCreating(false)}
-        okText="创建"
-        cancelText="取消"
-      >
-        <Form form={form} layout="vertical" initialValues={{embedding_model: "text-embedding-3-small"}}>
-          <Form.Item name="name" label="库名" rules={[{required: true, message: "库名不能为空"}]}>
-            <Input placeholder="例如：政务档案库" />
-          </Form.Item>
-          <Form.Item name="embedding_model" label="嵌入模型（云嵌入，经模型网关）">
-            <Select options={CLOUD_EMBEDDING_OPTIONS} disabled />
-          </Form.Item>
+    <div className="uw-page">
+      <div className="uw-page-inner">
+        <div className="uw-page-head">
+          <div>
+            <h1 className="uw-page-title">知识库</h1>
+            <p className="uw-page-sub">本地库与云嵌入检索</p>
+          </div>
+          <Button type="primary" onClick={() => setCreating(true)}>新建知识库</Button>
+        </div>
+        {!window.uwork.kb && (
           <Alert
             type="warning"
-            message="嵌入模型建库后不可更改：维度建库即定，切换模型须新建库并全量重嵌入。"
+            message="知识库通道不可用（本地内核通道未就绪），列表与建库暂不可用。"
+            style={{marginBottom: 12}}
           />
-        </Form>
-      </Modal>
-
-      <Modal
-        title={`文档 · ${selected?.name ?? ""}`}
-        open={selected !== null}
-        footer={null}
-        onCancel={() => setSelected(null)}
-        width={720}
-      >
-        <Space direction="vertical" style={{width: "100%"}}>
-          <Button size="small" onClick={() => void startImport([{filename: "示例文档.md"}])} data-testid="import-trigger">
-            导入文档
-          </Button>
+        )}
+        <Card>
           <List
-            size="small"
-            dataSource={docs}
-            locale={{emptyText: "暂无文档"}}
-            renderItem={(run) => (
-              <List.Item>
-                <Space direction="vertical" size={0}>
-                  <Space>
-                    <span>{run.filename}</span>
-                    <Tag color={STATUS_TAG[run.status]?.color}>{STATUS_TAG[run.status]?.text ?? run.status}</Tag>
-                    {run.status === "ready" && <Tag>{run.chunks} 块</Tag>}
-                  </Space>
-                  {run.status === "error" && (
-                    <Typography.Text type="danger" style={{fontSize: 12}}>失败原因：{run.error}</Typography.Text>
-                  )}
-                </Space>
+            dataSource={kbs}
+            locale={{emptyText: "暂无知识库"}}
+            renderItem={(card) => (
+              <List.Item
+                actions={[
+                  <Button key="open" size="small" onClick={() => void openDocs(card)}>查看文档</Button>,
+                  <Button key="rebuild" size="small" onClick={() => void rebuild(card)}>重建索引</Button>,
+                  <Button key="delete" size="small" danger onClick={() => removeKb(card)}>删除</Button>,
+                ]}
+              >
+                <List.Item.Meta
+                  title={
+                    <Space>
+                      <span>{card.name}</span>
+                      <Tag color="geekblue">{card.embedding_model}</Tag>
+                      <Tag>{card.doc_count} 个文档</Tag>
+                      <Tag color={STATUS_TAG[card.index_status]?.color}>{STATUS_TAG[card.index_status]?.text ?? card.index_status}</Tag>
+                    </Space>
+                  }
+                  description={`嵌入维度 ${card.dimensions} · collection ${card.collection}（嵌入模型建库后不可改，切换模型＝新建库）`}
+                />
               </List.Item>
             )}
           />
-        </Space>
-      </Modal>
+        </Card>
 
-      <Modal
-        title="云嵌入数据告知"
-        open={disclosure !== null}
-        okText="已知悉，开始导入"
-        cancelText="取消"
-        onOk={() => void confirmImport([{filename: "示例文档.md", content: ""}])}
-        onCancel={() => setDisclosure(null)}
-      >
-        {disclosure && (
+        <Modal
+          title="新建知识库"
+          open={creating}
+          onOk={() => void createKb()}
+          onCancel={() => setCreating(false)}
+          okText="创建"
+          cancelText="取消"
+        >
+          <Form form={form} layout="vertical" initialValues={{embedding_model: "text-embedding-3-small"}}>
+            <Form.Item name="name" label="库名" rules={[{required: true, message: "库名不能为空"}]}>
+              <Input placeholder="例如：政务档案库" />
+            </Form.Item>
+            <Form.Item name="embedding_model" label="嵌入模型（云嵌入，经模型网关）">
+              <Select options={CLOUD_EMBEDDING_OPTIONS} disabled />
+            </Form.Item>
+            <Alert
+              type="warning"
+              message="嵌入模型建库后不可更改：维度建库即定，切换模型须新建库并全量重嵌入。"
+            />
+          </Form>
+        </Modal>
+
+        <Modal
+          title={`文档 · ${selected?.name ?? ""}`}
+          open={selected !== null}
+          footer={null}
+          onCancel={() => setSelected(null)}
+          width={720}
+        >
           <Space direction="vertical" style={{width: "100%"}}>
-            <Alert type="warning" message={`外发内容：${disclosure.outbound}`} />
-            <Alert type="info" message={`目标服务：${disclosure.target_service}`} />
-            <Alert type="info" message={`费用口径：${disclosure.cost}`} />
-            <Typography.Text type="secondary">
-              本地解析阶段零外发；仅分块与检索查询经云嵌入外发（{disclosure.file_count} 个文件）。
-            </Typography.Text>
+            <Button size="small" onClick={() => void startImport([{filename: "示例文档.md"}])} data-testid="import-trigger">
+              导入文档
+            </Button>
+            <List
+              size="small"
+              dataSource={docs}
+              locale={{emptyText: "暂无文档"}}
+              renderItem={(run) => (
+                <List.Item>
+                  <Space direction="vertical" size={0}>
+                    <Space>
+                      <span>{run.filename}</span>
+                      <Tag color={STATUS_TAG[run.status]?.color}>{STATUS_TAG[run.status]?.text ?? run.status}</Tag>
+                      {run.status === "ready" && <Tag>{run.chunks} 块</Tag>}
+                    </Space>
+                    {run.status === "error" && (
+                      <Typography.Text type="danger" style={{fontSize: 12}}>失败原因：{run.error}</Typography.Text>
+                    )}
+                  </Space>
+                </List.Item>
+              )}
+            />
           </Space>
-        )}
-      </Modal>
-    </Card>
+        </Modal>
+
+        <Modal
+          title="云嵌入数据告知"
+          open={disclosure !== null}
+          okText="已知悉，开始导入"
+          cancelText="取消"
+          onOk={() => void confirmImport([{filename: "示例文档.md", content: ""}])}
+          onCancel={() => setDisclosure(null)}
+        >
+          {disclosure && (
+            <Space direction="vertical" style={{width: "100%"}}>
+              <Alert type="warning" message={`外发内容：${disclosure.outbound}`} />
+              <Alert type="info" message={`目标服务：${disclosure.target_service}`} />
+              <Alert type="info" message={`费用口径：${disclosure.cost}`} />
+              <Typography.Text type="secondary">
+                本地解析阶段零外发；仅分块与检索查询经云嵌入外发（{disclosure.file_count} 个文件）。
+              </Typography.Text>
+            </Space>
+          )}
+        </Modal>
+      </div>
+    </div>
   );
 }

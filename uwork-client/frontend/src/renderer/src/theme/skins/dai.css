@@ -1,0 +1,77 @@
+/**
+ * 皮肤「黛山」（dai）：靛蓝冷调覆盖层。
+ * 只覆盖白名单键（表面族/描边/动作/选中/面级悬停/渐变/氛围），
+ * 文字、状态色、图表色、几何不开放覆盖（见 skins.ts SURFACE_TOKENS）。
+ */
+
+[data-uw-theme="dai"][data-uw-brightness="light"] {
+  --uw-bg-layout: #f2f4f8;
+  --uw-bg-elevated: #fdfdff;
+  --uw-bg-container: #ffffff;
+  --uw-bg-sidebar: #e6e9f2;
+  --uw-bg-sunken: #edeff4;
+  --uw-bg-canvas: #f2f4f8;
+  --uw-bg-subtle: rgba(15, 23, 42, 0.05);
+  --uw-bg-skeleton: #e8ebf1;
+  --uw-bg-shimmer: rgba(47, 92, 230, 0.05);
+  --uw-border-default: #dfe3ea;
+  --uw-border-subtle: #eceff3;
+  --uw-border-strong: #d2d8e2;
+  --uw-action-primary: #2f5ce6;
+  --uw-action-primary-text: #1e4bd0;
+  --uw-action-primary-hover: #1e4bd0;
+  --uw-action-primary-active: #133db9;
+  --uw-action-primary-soft: rgba(47, 92, 230, 0.1);
+  --uw-action-ring: rgba(47, 92, 230, 0.4);
+  --uw-action-gradient-primary: linear-gradient(180deg, #416cef, #234fd0);
+  --uw-action-disabled-bg: #f3f5f9;
+  --uw-selected-bg: rgba(47, 92, 230, 0.1);
+  --uw-selected-fg: #133db9;
+  --uw-selected-indicator: 2px solid #2f5ce6;
+  --uw-selected-solid-bg: #2f5ce6;
+  --uw-selected-solid-fg: #ffffff;
+  --uw-hover-brand: rgba(47, 92, 230, 0.06);
+  --uw-ambient-field:
+    radial-gradient(56% 42% at 12% 0%, rgba(47, 92, 230, 0.07), transparent 70%),
+    radial-gradient(50% 46% at 88% 100%, rgba(124, 92, 214, 0.05), transparent 72%);
+  --uw-gradient-hero: linear-gradient(135deg, #edf0f7, #f7f8fc);
+  --uw-gradient-text: linear-gradient(135deg, #1e4bd0, #4268ec);
+  --uw-gradient-avatar-teal: linear-gradient(135deg, #2f5ce6, #0e8a9d);
+  --uw-gradient-avatar-seal: linear-gradient(135deg, #2f5ce6, #7c5cd6);
+}
+
+[data-uw-theme="dai"][data-uw-brightness="dark"] {
+  --uw-bg-layout: #0f1218;
+  --uw-bg-elevated: #1f2940;
+  --uw-bg-container: #171e2e;
+  --uw-bg-sidebar: #141a26;
+  --uw-bg-sunken: #0a0d14;
+  --uw-bg-canvas: #10141f;
+  --uw-bg-subtle: rgba(255, 255, 255, 0.06);
+  --uw-bg-skeleton: #262e42;
+  --uw-bg-shimmer: rgba(91, 140, 255, 0.14);
+  --uw-border-default: #3a4050;
+  --uw-border-subtle: #2a2f3a;
+  --uw-border-strong: #4b5262;
+  --uw-action-primary: #2f5cdc;
+  --uw-action-primary-text: #8eaaff;
+  --uw-action-primary-hover: #416ae8;
+  --uw-action-primary-active: #1d4ee4;
+  --uw-action-primary-soft: rgba(91, 140, 255, 0.16);
+  --uw-action-ring: rgba(91, 140, 255, 0.45);
+  --uw-action-gradient-primary: linear-gradient(180deg, #456aee, #2c50d0);
+  --uw-action-disabled-bg: #1a2230;
+  --uw-selected-bg: rgba(91, 140, 255, 0.2);
+  --uw-selected-fg: #9dbaff;
+  --uw-selected-indicator: 2px solid #5b8cff;
+  --uw-selected-solid-bg: #5b8cff;
+  --uw-selected-solid-fg: #0b1220;
+  --uw-hover-brand: rgba(91, 140, 255, 0.1);
+  --uw-ambient-field:
+    radial-gradient(56% 42% at 12% 0%, rgba(25, 42, 118, 0.6), transparent 70%),
+    radial-gradient(50% 46% at 88% 100%, rgba(58, 28, 108, 0.45), transparent 72%);
+  --uw-gradient-hero: linear-gradient(135deg, #1d3a7a, #0e1b3c);
+  --uw-gradient-text: linear-gradient(135deg, #7aa3ff, #9dbcff);
+  --uw-gradient-avatar-teal: linear-gradient(135deg, #2f5cdc, #1d5a74);
+  --uw-gradient-avatar-seal: linear-gradient(135deg, #2f5cdc, #453c6b);
+}

@@ -1,0 +1,95 @@
+/**
+ * 表面配方（L3 组件只挂配方类，不自挂背景色）。
+ * 分区靠色阶差＋间隙环露承担，不由分隔线承担；暗轴描边补形。
+ */
+
+.uw-recipe-shell {
+  background: var(--uw-bg-sunken);
+}
+
+.uw-recipe-nav {
+  background: var(--uw-bg-sidebar);
+}
+
+.uw-recipe-canvas {
+  background: var(--uw-ambient-field) var(--uw-bg-canvas) fixed;
+}
+
+.uw-recipe-float {
+  background: var(--uw-bg-elevated);
+  border: 1px solid var(--uw-border-default);
+  box-shadow: var(--uw-shadow-sm);
+}
+
+.uw-recipe-modal {
+  background: var(--uw-bg-elevated);
+  border: 1px solid var(--uw-border-default);
+  box-shadow: var(--uw-shadow-xl);
+}
+
+/* 窗口拖拽区（macOS hidden 标题栏）；交互子元素一律 no-drag */
+.uw-drag {
+  -webkit-app-region: drag;
+}
+.uw-drag button,
+.uw-drag input,
+.uw-drag a,
+.uw-drag .ant-segmented,
+.uw-drag .ant-tabs-nav {
+  -webkit-app-region: no-drag;
+}
+.ant-modal-mask,
+.ant-modal-wrap,
+.ant-dropdown,
+.ant-popover,
+.ant-select-dropdown,
+.ant-picker-dropdown,
+.ant-tooltip,
+.ant-message,
+.ant-notification {
+  -webkit-app-region: no-drag;
+}
+
+/* 焦点环统一 */
+:focus-visible {
+  outline: 2px solid var(--uw-action-ring);
+  outline-offset: 1px;
+}
+
+/* 滚动条：细轨、令牌取色、hover 加深（保留滚动功能） */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--uw-border-strong) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--uw-border-strong);
+  border-radius: var(--uw-radius-pill);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--uw-text-quaternary);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --uw-t-fast: 0ms;
+    --uw-t-mid: 0ms;
+    --uw-t-slow: 0ms;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

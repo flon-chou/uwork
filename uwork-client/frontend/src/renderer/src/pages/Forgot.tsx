@@ -1,7 +1,8 @@
-import { Alert, Button, Card, Form, Input, Typography } from "antd";
+import { Alert, Button, Form, Input, Typography } from "antd";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { authApi, detailOf } from "../api";
+import { AuthLayout } from "../components/AuthLayout";
 
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -38,9 +39,8 @@ export function Forgot() {
   };
 
   return (
-    <Center>
-      <Card title="找回密码" style={{ width: 360 }}>
-        <Form layout="vertical" onFinish={requestReset}>
+    <AuthLayout title="找回密码" subtitle="通过注册邮箱收取一次性重置令牌。">
+      <Form layout="vertical" onFinish={requestReset}>
           <Form.Item
             label="注册邮箱"
             name="email"
@@ -96,23 +96,7 @@ export function Forgot() {
         <Button type="link" size="small" block onClick={() => navigate("/login")}>
           返回登录
         </Button>
-      </Card>
-    </Center>
-  );
-}
-
-function Center({ children }: { children: React.ReactNode }) {
-  return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      {children}
-    </div>
+    </AuthLayout>
   );
 }
 

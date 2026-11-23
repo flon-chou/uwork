@@ -174,6 +174,18 @@ describe("模型偏好页（T-c03）", () => {
     vi.restoreAllMocks();
   });
 
+  it("M-4 缺桥分支：偏好桥缺失时显式提示（不静默空白）", async () => {
+    vi.stubGlobal("uwork", {
+      settings: {
+        getAppearance: () => Promise.resolve({mode: "system"}),
+        setAppearance: () => Promise.resolve({mode: "system"}),
+      },
+    });
+    renderSettings();
+    expect(await screen.findByTestId("preferences-bridge-missing")).toBeInTheDocument();
+    expect(screen.getByText(/模型偏好通道不可用/)).toBeInTheDocument();
+  });
+
   it("渲染两页签（默认/自定义）与表格列", async () => {
     stubBridge();
     renderSettings();

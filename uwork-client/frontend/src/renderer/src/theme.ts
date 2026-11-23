@@ -2,9 +2,12 @@
  * 外观主题单源（T-d07；US-CLI-70）：AntD ConfigProvider token 只在此定义一次，
  * 两主题（light/dark）取色矩阵显式登记并作对比度断言（WCAG AA ≥4.5，联 T-d09）。
  * 取色原则：正文与次级文本对容器/页面背景对比度 ≥4.5；色值十六进制（供亮度计算）。
+ * 视觉真源在 theme/tokens.css（--uw-* 语义层）；本矩阵是默认皮肤「纸墨」的
+ * antd 轴取值面，皮肤种子见 theme/skins.ts（换肤只改种子与 CSS 覆盖层）。
  */
 
 import { theme } from "antd";
+import { skinById } from "./theme/skins";
 
 export type AppearanceMode = "light" | "dark" | "system";
 export type EffectiveAppearance = "light" | "dark";
@@ -15,16 +18,16 @@ export const APPEARANCE_TOKEN_MATRIX: Record<
   { colorText: string; colorTextSecondary: string; colorBgContainer: string; colorBgLayout: string }
 > = {
   light: {
-    colorText: "rgba(0, 0, 0, 0.88)",
-    colorTextSecondary: "rgba(0, 0, 0, 0.65)",
-    colorBgContainer: "#ffffff",
-    colorBgLayout: "#f5f5f5",
+    colorText: "#262b26",
+    colorTextSecondary: "#4c544e",
+    colorBgContainer: "#fdfcf9",
+    colorBgLayout: "#f3f0e9",
   },
   dark: {
-    colorText: "rgba(255, 255, 255, 0.92)",
-    colorTextSecondary: "rgba(255, 255, 255, 0.72)",
-    colorBgContainer: "#141414",
-    colorBgLayout: "#000000",
+    colorText: "#edeae2",
+    colorTextSecondary: "#b9c0ba",
+    colorBgContainer: "#1d2622",
+    colorBgLayout: "#101512",
   },
 };
 
@@ -76,11 +79,53 @@ export function resolveAppearanceMode(mode: AppearanceMode, prefersDark: boolean
   return mode;
 }
 
-/** ConfigProvider 主题（token 单源：算法＋矩阵显式色；AntD v6 默认 CSS 变量下发）。 */
-export function themeForAppearance(appearance: EffectiveAppearance) {
+/** ConfigProvider 主题（token 单源：算法＋矩阵＋皮肤种子；AntD v6 默认 CSS 变量下发）。 */
+export function themeForAppearance(appearance: EffectiveAppearance, skinId = "default") {
+  const matrix = APPEARANCE_TOKEN_MATRIX[appearance];
+  const skin = skinById(skinId);
   return {
     algorithm: appearance === "dark" ? theme.darkAlgorithm : theme.defaultAlgorithm,
-    token: APPEARANCE_TOKEN_MATRIX[appearance],
+    token: {
+      ...matrix,
+      colorPrimary: skin.seedPrimary[appearance],
+      colorTextBase: matrix.colorText,
+      colorBgContainer: "var(--uw-bg-container)",
+      colorBgElevated: "var(--uw-bg-elevated)",
+      colorBgLayout: "var(--uw-bg-canvas)",
+      colorBgMask: "var(--uw-bg-mask)",
+      colorBgSpotlight: "var(--uw-bg-tooltip)",
+      colorBorder: "var(--uw-border-default)",
+      colorBorderSecondary: "var(--uw-border-subtle)",
+      colorLink: "var(--uw-action-primary-text)",
+      colorLinkHover: "var(--uw-action-primary-hover)",
+      colorSuccess: appearance === "dark" ? "#4ade80" : "#1a8a4a",
+      colorWarning: appearance === "dark" ? "#fbbf24" : "#b97d10",
+      colorError: appearance === "dark" ? "#f87171" : "#cf3f3f",
+      colorInfo: appearance === "dark" ? "#38bdf8" : "#2b7ea1",
+      boxShadowSecondary: "var(--uw-shadow-sm)",
+      borderRadius: 8,
+      borderRadiusLG: 12,
+      fontFamily:
+        '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif',
+    },
+    components: {
+      Button: { fontWeight: 500 },
+      Card: { borderRadiusLG: 12 },
+      Menu: {
+        itemSelectedBg: "var(--uw-selected-bg)",
+        itemSelectedColor: "var(--uw-selected-fg)",
+        itemHoverBg: "var(--uw-hover-bg)",
+      },
+      Segmented: {
+        itemSelectedBg: "var(--uw-bg-container)",
+        trackBg: "var(--uw-bg-subtle)",
+      },
+      Table: {
+        headerBg: "var(--uw-bg-subtle)",
+        rowHoverBg: "var(--uw-hover-bg)",
+      },
+      Tabs: { inkBarColor: "var(--uw-action-primary)" },
+    },
   };
 }
 

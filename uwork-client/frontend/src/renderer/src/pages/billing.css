@@ -1,0 +1,7 @@
+/* 计费页：余额统计行（基线对齐，数值走共享统计档） */
+
+.uw-billing-balance {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}

@@ -1,0 +1,34 @@
+/* 全局基座：reset／字体／正文密度（token 声明一律在 theme/tokens.css） */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--uw-font-sans);
+  font-size: 14px;
+  letter-spacing: -0.005em;
+  color: var(--uw-text-primary);
+  background: var(--uw-bg-sunken);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+code,
+pre,
+kbd {
+  font-family: var(--uw-font-mono);
+}
+
+::selection {
+  background: var(--uw-action-primary-soft);
+}

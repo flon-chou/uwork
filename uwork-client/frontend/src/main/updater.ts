@@ -1,16 +1,19 @@
 /**
- * 应用内更新策略层（阶段 5 T-d08；§11.3/P-9；US-CLI-56）：electron-updater 形态的策略薄层
- * ——检查时机（启动延迟＋每日＋手动）、发现仅提示、下载落 cache/、sha256 验签失败拒装
- * ＋元数据级诊断事件、安装用户确认、失败保留两份回滚位、stable 通道（MVP 唯一通道）。
- * 本文件为纯 node 逻辑（零 electron 导入，Fake 更新源可测）；electron-updater 挂接见
+ * 应用内更新策略层（阶段 5 T-d08；§11.3/P-9；US-CLI-56）：检查时机（启动延迟＋
+ * 每日＋手动）、发现仅提示、下载落 cache/、Ed25519 平台签名＋sha256 辅证校验
+ * （2026-11-23 复审轮 M-1 落地：feed 签名对规范化串校验，防同源自证）失败拒装
+ * ＋元数据级诊断事件、包 URL 限 https（显式开关放行 http/file 仅供 Fake 源测试）、
+ * 二次拉取带超时、安装用户确认（确认后退出进程并拉起已验签安装器——M-2）、
+ * 失败保留两份回滚位、stable 通道（MVP 唯一通道）。
+ * 本文件为纯 node 逻辑（零 electron 导入，Fake 更新源可测）；electron 挂接见
  * updater-ipc.ts。真机签名/公证/更新服务链路无授权环境——按 Q-6 记阻断不冒称。
  */
 
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify as edVerify } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-/** 当前应用版本（electron-updater 生产形态取 app.getVersion()；策略层以常量注入测试）。 */
+/** 当前应用版本（生产形态取 app.getVersion()；策略层以常量注入测试）。 */
 export const CURRENT_VERSION = "0.1.0";
 /** MVP 唯一通道（P-9；§11.3 值级遗留：通道集合与灰度为阶段 6 演进位）。 */
 export const UPDATE_CHANNEL = "stable";
@@ -20,6 +23,22 @@ export const STARTUP_DELAY_MS = 30_000;
 const DAILY_MS = 24 * 3600 * 1000;
 /** 失败回滚位数量（§1.7 升级行：更新器保留两份应用回滚位）。 */
 export const ROLLBACK_SLOTS = 2;
+/** 更新包二次拉取超时（§11.3：二次拉取带超时；测试可注入短时限）。 */
+export const PACKAGE_FETCH_TIMEOUT_MS = 60_000;
+
+/**
+ * 平台公钥（§11.3 签名形态：随客户端分发的内置常量，SPKI DER 的 base64 形态）。
+ * 私钥平台侧保管；此处内置的是测试密钥对之公钥（生产发布前置换正式公钥——
+ * 私钥仅存在于测试工具 src/main/__tests__/updater-keys.ts）。
+ */
+export const PLATFORM_PUBLIC_KEY =
+  "MCowBQYDK2VwAyEAqPUoD4g2GNZ0Re1pX/whAqt6dllGRirTasak/dlO+EM=";
+
+/**
+ * 显式不安全协议开关：仅 Fake 更新源/本地开发允许 http:/file: 包地址。
+ * 生产不设置（缺省即 https-only）；开关不落任何持久配置，仅环境变量即时生效。
+ */
+export const INSECURE_URL_SWITCH = "UWORK_UPDATER_ALLOW_INSECURE_URL";
 
 /** 通道校验：非 stable 拒绝（MVP 不提供灰度通道）。 */
 export function channelOf(channel: string): string {
@@ -35,6 +54,61 @@ export interface FeedEntry {
   notes: string;
   url: string;
   sha256: string;
+  /** 平台 Ed25519 签名（base64；对前五字段规范化串签名，§11.3）。 */
+  signature: string;
+}
+
+/**
+ * feed 规范化串（签名对象）：固定键序的 JSON 序列化——平台侧与客户端对同一串
+ * 签名/验签，避免键序差异导致校验漂移。
+ */
+export function canonicalFeedString(
+  entry: Omit<FeedEntry, "signature">,
+): string {
+  return JSON.stringify({
+    version: entry.version,
+    channel: entry.channel,
+    notes: entry.notes,
+    url: entry.url,
+    sha256: entry.sha256,
+  });
+}
+
+/** 平台签名校验（Ed25519；公钥缺省取内置常量）。任何异常按校验失败处理。 */
+export function verifyFeedSignature(entry: FeedEntry, publicKeyBase64?: string): boolean {
+  try {
+    const key = createPublicKey({
+      key: Buffer.from(publicKeyBase64 ?? PLATFORM_PUBLIC_KEY, "base64"),
+      format: "der",
+      type: "spki",
+    });
+    return edVerify(
+      null,
+      Buffer.from(canonicalFeedString(entry), "utf8"),
+      key,
+      Buffer.from(entry.signature, "base64"),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** 包 URL 协议白名单：仅 https；显式测试开关（INSECURE_URL_SWITCH=1）放行 http/file。 */
+export function isAllowedPackageUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "https:") return true;
+  if (
+    process.env[INSECURE_URL_SWITCH] === "1" &&
+    (parsed.protocol === "http:" || parsed.protocol === "file:")
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export type CheckResult =
@@ -52,12 +126,14 @@ export function isNewer(current: string, candidate: string): boolean {
   return npa > cpa;
 }
 
-/** 检查更新（发现仅提示，不自动下载；断网/不可达静默跳过）。 */
+/** 检查更新（发现仅提示，不自动下载；断网/不可达/签名不过的 feed 静默跳过）。 */
 export async function checkForUpdate(feedUrl: string, currentVersion: string): Promise<CheckResult> {
   try {
     const response = await fetch(feedUrl, { signal: AbortSignal.timeout(5000) });
     if (!response.ok) return { status: "silent-skip" };
     const entry = (await response.json()) as FeedEntry;
+    // 平台签名先于一切展示判定：验不过的 feed 不提示（§11.3 验签口径）
+    if (!verifyFeedSignature(entry)) return { status: "silent-skip" };
     if (entry.channel !== UPDATE_CHANNEL) return { status: "silent-skip" };
     if (!isNewer(currentVersion, entry.version)) return { status: "up-to-date" };
     return {
@@ -104,33 +180,61 @@ export type DownloadResult =
   | { status: "rejected"; version: string; reason: string };
 
 /**
- * 下载更新包并验签（sha256；§11.3 更新包平台签名＋哈希校验）。
+ * 下载更新包并验签（§11.3：Ed25519 平台签名为主、sha256 为完整性辅证——
+ * 包 URL 与哈希同出一 feed 的自证形态已废除；签名对 feed 规范化串校验）。
  * 校验失败：拒装（产物清除）＋诊断事件留痕；成功：落 cache/updates 待用户确认。
+ * 二次拉取带超时（默认 PACKAGE_FETCH_TIMEOUT_MS，测试可注入）。
  */
-export async function downloadAndVerify(feedUrl: string, cacheDir: string): Promise<DownloadResult> {
+export async function downloadAndVerify(
+  feedUrl: string,
+  cacheDir: string,
+  options?: { packageTimeoutMs?: number },
+): Promise<DownloadResult> {
   const updatesDir = path.join(cacheDir, "updates");
   mkdirSync(updatesDir, { recursive: true });
+  const clearUpdates = () => {
+    for (const file of readdirSync(updatesDir)) rmSync(path.join(updatesDir, file));
+  };
+  const reject = (version: string, reason: string): DownloadResult => {
+    // 拒装：清除一切半成品，不留可安装产物
+    clearUpdates();
+    recordDiagnostic(cacheDir, { at: new Date().toISOString(), version, reason });
+    return { status: "rejected", version, reason };
+  };
   let entry: FeedEntry;
   try {
     const response = await fetch(feedUrl, { signal: AbortSignal.timeout(10000) });
     if (!response.ok) {
-      recordDiagnostic(cacheDir, { at: new Date().toISOString(), version: "unknown", reason: `feed 不可达: ${response.status}` });
-      return { status: "rejected", version: "unknown", reason: `feed 不可达: ${response.status}` };
+      return reject("unknown", `feed 不可达: ${response.status}`);
     }
     entry = (await response.json()) as FeedEntry;
   } catch (err) {
-    const reason = `feed 获取失败: ${String(err)}`;
-    recordDiagnostic(cacheDir, { at: new Date().toISOString(), version: "unknown", reason });
-    return { status: "rejected", version: "unknown", reason };
+    return reject("unknown", `feed 获取失败: ${String(err)}`);
   }
-  const body = Buffer.from(await (await fetch(entry.url)).arrayBuffer());
+  // 平台签名（对 feed 规范化串）：验不过即拒装——篡改 feed 攻击面在此闭合
+  if (!verifyFeedSignature(entry)) {
+    return reject(entry.version, "平台签名校验失败（Ed25519，feed 可能被篡改）");
+  }
+  // 包 URL 协议白名单：仅 https（显式测试开关放行 http/file 供 Fake 源）
+  if (!isAllowedPackageUrl(entry.url)) {
+    return reject(entry.version, `更新包 URL 协议不在白名单（仅 https）: ${entry.url}`);
+  }
+  let response: Response;
+  try {
+    response = await fetch(entry.url, {
+      signal: AbortSignal.timeout(options?.packageTimeoutMs ?? PACKAGE_FETCH_TIMEOUT_MS),
+    });
+  } catch (err) {
+    return reject(entry.version, `更新包拉取失败（超时 ${options?.packageTimeoutMs ?? PACKAGE_FETCH_TIMEOUT_MS}ms 或网络异常）: ${String(err)}`);
+  }
+  if (!response.ok) {
+    return reject(entry.version, `更新包拉取失败: ${response.status}`);
+  }
+  const body = Buffer.from(await response.arrayBuffer());
   const actual = createHash("sha256").update(body).digest("hex");
   if (actual !== entry.sha256) {
     const reason = `sha256 校验失败（期望 ${entry.sha256.slice(0, 8)}… 实得 ${actual.slice(0, 8)}…）`;
-    // 拒装：清除一切半成品，不留可安装产物
-    for (const file of readdirSync(updatesDir)) rmSync(path.join(updatesDir, file));
-    recordDiagnostic(cacheDir, { at: new Date().toISOString(), version: entry.version, reason });
-    return { status: "rejected", version: entry.version, reason };
+    return reject(entry.version, reason);
   }
   const file = path.join(updatesDir, `uwork-${entry.version}.zip`);
   writeFileSync(file, body);

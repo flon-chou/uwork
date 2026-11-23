@@ -91,10 +91,19 @@ const api = {
     // T-d04：消费明细分页
     ledger: (page?: number, size?: number) => ipcRenderer.invoke("billing:ledger", page, size),
   },
-  // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一读写）
+  // 阶段 5 T-d07：设备级设置（settings.device.json）＋泳道 c 模型偏好（M-4 收口：
+  // 内核 /v1/models 合并视图＋云端偏好读写；断网回退快照带 cached_at 标注）
   settings: {
     getAppearance: () => ipcRenderer.invoke("settings:getAppearance"),
     setAppearance: (mode: string) => ipcRenderer.invoke("settings:setAppearance", mode),
+    getTheme: () => ipcRenderer.invoke("settings:getTheme"),
+    setTheme: (theme: string) => ipcRenderer.invoke("settings:setTheme", theme),
+    models: () => ipcRenderer.invoke("settings:models"),
+    preferences: () => ipcRenderer.invoke("settings:preferences"),
+    savePreferences: (payload: {
+      defaults: Record<string, unknown>;
+      overrides: Record<string, unknown>;
+    }) => ipcRenderer.invoke("settings:savePreferences", payload),
   },
   // 阶段 5 T-d08：应用内更新（发现仅提示；下载与安装均用户手动触发）
   updater: {
@@ -142,8 +151,11 @@ const api = {
       ipcRenderer.invoke("workspace:deleteMemory", spaceId, memoryId),
     dream: (spaceId: string) => ipcRenderer.invoke("workspace:dream", spaceId),
   },
-  // 阶段 5 T-a07：会话工作台（SSE 通道＋发送＋打断；§8.13 interrupt 行）
+  // 阶段 5 T-a07：会话工作台（SSE 通道＋发送＋打断；§8.13 interrupt 行）＋
+  // H-4 生产接线：enter＝创建/复用会话（官方 /agent/、/sessions/；可选绑定空间）
   chat: {
+    enter: (options?: { fresh?: boolean; spaceId?: string }) =>
+      ipcRenderer.invoke("chat:enter", options),
     open: (sessionId: string, agentId: string) =>
       ipcRenderer.invoke("chat:open", sessionId, agentId),
     close: (sessionId: string) => ipcRenderer.invoke("chat:close", sessionId),
@@ -161,6 +173,22 @@ const api = {
       ipcRenderer.on("chat:event", handler);
       return () => ipcRenderer.removeListener("chat:event", handler);
     },
+  },
+  // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC）
+  kb: {
+    list: () => ipcRenderer.invoke("kb:list"),
+    create: (payload: { name: string; embedding_model: string; dimensions: number }) =>
+      ipcRenderer.invoke("kb:create", payload),
+    docs: (kbId: string) => ipcRenderer.invoke("kb:docs", kbId),
+    disclosure: (kbId: string, files: { filename: string }[]) =>
+      ipcRenderer.invoke("kb:disclosure", kbId, files),
+    importDocs: (
+      kbId: string,
+      files: { filename: string; content: string }[],
+      confirmed: boolean,
+    ) => ipcRenderer.invoke("kb:importDocs", kbId, files, confirmed),
+    remove: (kbId: string, confirm: boolean) => ipcRenderer.invoke("kb:remove", kbId, confirm),
+    rebuild: (kbId: string, confirm: boolean) => ipcRenderer.invoke("kb:rebuild", kbId, confirm),
   },
 };
 

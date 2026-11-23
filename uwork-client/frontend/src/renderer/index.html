@@ -1,8 +1,20 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-uw-brightness="light" data-uw-theme="default">
   <head>
     <meta charset="UTF-8" />
     <title>UWork</title>
+    <script>
+      // 首帧种子：主进程建窗 URL 携带外观/皮肤偏好，bundle 加载前落 data 属性防错肤闪烁
+      (function () {
+        try {
+          var q = new URLSearchParams(window.location.search);
+          var b = q.get("uwBrightness");
+          var t = q.get("uwTheme");
+          if (b === "light" || b === "dark") document.documentElement.dataset.uwBrightness = b;
+          if (t) document.documentElement.dataset.uwTheme = t;
+        } catch (e) { /* 种子失败回落默认亮色 */ }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

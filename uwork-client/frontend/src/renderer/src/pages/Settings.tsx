@@ -8,12 +8,15 @@
 import { Alert, Button, Card, Modal, Segmented, Space, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { appearanceStore, useAppearanceMode } from "../appearanceStore";
+import { themeStore, useThemeId } from "../themeStore";
+import { SKINS } from "../theme/skins";
 import type { AppearanceMode } from "../theme";
 import { useEffect, useMemo, useState } from "react";
 import type {ColumnsType} from "antd/es/table";
 import type {ModelRow, OverrideEntry, PreferencesResult} from "../api";
 // T-d05 接线（泳道合并）：偏好页倍率列（三处同源之二；§5.7 展示位置②）
 import { ModelRatioColumn } from "../components/ModelRatioColumn";
+import "./settings.css";
 
 const MODE_OPTIONS: Array<{ label: string; value: AppearanceMode }> = [
   { label: "浅色", value: "light" },
@@ -102,7 +105,7 @@ function AboutAndUpdate() {
           style={{ marginTop: 12 }}
           type="success"
           showIcon
-          message={`新版本 ${downloaded} 已下载（已通过完整性校验）`}
+          message={`新版本 ${downloaded} 已下载（已通过平台签名与完整性校验）`}
           action={<Button type="primary" onClick={() => setConfirmOpen(true)}>安装更新</Button>}
         />
       )}
@@ -115,7 +118,8 @@ function AboutAndUpdate() {
         onCancel={() => setConfirmOpen(false)}
       >
         <Typography.Paragraph>
-          安装将退出应用并完成升级（自动保留回滚位）；本地数据与账号不受影响。
+          确认后将退出应用并拉起已通过验签的安装器完成升级；本地数据与账号数据不受影响，
+          安装失败可保留旧版重试。
         </Typography.Paragraph>
       </Modal>
     </div>
@@ -124,6 +128,7 @@ function AboutAndUpdate() {
 
 export function Settings() {
   const mode = useAppearanceMode();
+  const skinId = useThemeId();
 
   // 恢复持久化外观（settings.device.json → store；恢复失败保持默认 system）
   useEffect(() => {
@@ -134,6 +139,7 @@ export function Settings() {
       if (result.mode === "light" || result.mode === "dark" || result.mode === "system") {
         appearanceStore.set(result.mode);
       }
+      if (typeof result.theme === "string") themeStore.set(result.theme);
     });
   }, []);
 
@@ -142,26 +148,66 @@ export function Settings() {
     void window.uwork.settings.setAppearance(next);
   };
 
+  const changeSkin = (next: string) => {
+    themeStore.set(next);
+    void window.uwork.settings.setTheme?.(next);
+  };
+
   return (
-    <div style={{ maxWidth: 720, margin: "0 auto", padding: 24 }}>
-      <Typography.Title level={3}>设置</Typography.Title>
-      <Space direction="vertical" style={{ width: "100%" }} size="large">
-        <div data-testid="appearance-mode">
-          <Typography.Paragraph strong>外观</Typography.Paragraph>
-          <Segmented
-            aria-label="外观模式"
-            options={MODE_OPTIONS}
-            value={mode}
-            onChange={(value) => change(value as AppearanceMode)}
-          />
-          <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
-            浅色 / 深色 / 跟随系统（跟随系统时按操作系统外观即时解析）；变更即时生效并持久化，无需重启。
-          </Typography.Paragraph>
+    <div className="uw-page">
+      <div className="uw-page-inner">
+        <div className="uw-page-head">
+          <div>
+            <h1 className="uw-page-title">设置</h1>
+            <p className="uw-page-sub">外观、模型偏好与版本更新</p>
+          </div>
         </div>
-        {/* 泳道合并：模型偏好页（T-c03）与关于与更新（T-d08）堆叠段 */}
-        <ModelPreferencesPage />
-        <AboutAndUpdate />
-      </Space>
+        <Space direction="vertical" style={{ width: "100%" }} size="large">
+          <Card title="外观" size="small">
+            <div data-testid="appearance-mode">
+              <Segmented
+                aria-label="外观模式"
+                options={MODE_OPTIONS}
+                value={mode}
+                onChange={(value) => change(value as AppearanceMode)}
+              />
+              <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
+                浅色 / 深色 / 跟随系统（跟随系统时按操作系统外观即时解析）；变更即时生效并持久化，无需重启。
+              </Typography.Paragraph>
+            </div>
+            <div data-testid="appearance-theme">
+              <Typography.Paragraph strong style={{ marginBottom: 8 }}>皮肤</Typography.Paragraph>
+              <div className="uw-skin-row">
+                {SKINS.map((skin) => (
+                  <button
+                    key={skin.id}
+                    type="button"
+                    aria-label={`皮肤 ${skin.name}`}
+                    aria-pressed={skinId === skin.id}
+                    className={`uw-skin-card${skinId === skin.id ? " uw-skin-card-selected" : ""}`}
+                    onClick={() => changeSkin(skin.id)}
+                  >
+                    <span className="uw-skin-swatches" aria-hidden="true">
+                      <span className="uw-skin-swatch" style={{ background: skin.preview.surface }} />
+                      <span className="uw-skin-swatch" style={{ background: skin.preview.primary }} />
+                      <span className="uw-skin-swatch" style={{ background: skin.preview.accent }} />
+                    </span>
+                    <span className="uw-skin-name">{skin.name}</span>
+                  </button>
+                ))}
+              </div>
+              <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
+                皮肤只替换表面与主色族；文字、状态色与几何保持不变，切换即时生效并持久化。
+              </Typography.Paragraph>
+            </div>
+          </Card>
+          {/* 泳道合并：模型偏好页（T-c03）与关于与更新（T-d08）堆叠段 */}
+          <ModelPreferencesPage />
+          <Card size="small">
+            <AboutAndUpdate />
+          </Card>
+        </Space>
+      </div>
     </div>
   );
 }
@@ -217,6 +263,7 @@ const kfmt = (tokens: number): string => (tokens >= 1000 ? `${Math.round(tokens 
 function ModelPreferencesPage() {
   const [models, setModels] = useState<ModelRow[]>([]);
   const [prefs, setPrefs] = useState<PreferencesResult | null>(null);
+  const [bridgeMissing, setBridgeMissing] = useState(false);
   const [tab, setTab] = useState<string>("default");
   const [edits, setEdits] = useState<Record<string, EditState>>({});
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -224,7 +271,11 @@ function ModelPreferencesPage() {
   useEffect(() => {
     void (async () => {
       const settings = window.uwork.settings;
-      if (!settings.models || !settings.preferences) return;
+      // 缺桥显式提示分支（M-4 后真实桥已就位；保留分支防降级/异常形态静默空白）
+      if (!settings.models || !settings.preferences) {
+        setBridgeMissing(true);
+        return;
+      }
       const catalog = await settings.models();
       setModels(catalog.models);
       setPrefs(await settings.preferences());
@@ -465,6 +516,14 @@ function ModelPreferencesPage() {
   return (
     <Card style={{maxWidth: 1080, margin: "24px auto"}}>
       <Typography.Title level={4}>模型偏好</Typography.Title>
+      {bridgeMissing && (
+        <Alert
+          type="warning"
+          message="模型偏好通道不可用（本地内核通道未就绪），偏好设置暂不可用。"
+          style={{marginBottom: 12}}
+          data-testid="preferences-bridge-missing"
+        />
+      )}
       {prefs?.cached_at && (
         <Alert type="warning" message={`云端不可达：正在使用本地缓存（缓存于 ${prefs.cached_at}），修改将标注未同步`} style={{marginBottom: 12}} />
       )}

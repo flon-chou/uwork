@@ -91,8 +91,10 @@ const uworkStub: Window["uwork"] = {
     dream: () => ok({ ran: false, reason: "stub" }),
     migrate: () => ok({}),
   },
-  // 阶段 5 T-a07：会话工作台（追加）
+  // 阶段 5 T-a07＋H-4：会话工作台（追加 enter——创建/复用会话入口）
   chat: {
+    enter: () =>
+      Promise.resolve({ status: 200, session_id: "sess-stub", agent_id: "agent-stub", created: false }),
     open: () => Promise.resolve({ ok: true }),
     close: () => Promise.resolve({ ok: true }),
     send: () => ok({}),

@@ -1280,7 +1280,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 初装在意图事务创建 `uninstalled` 占位安装行（不代表可用）；更新期间安装行仍指向旧版，直到切换提交。每次磁盘变更前先落操作阶段；rename 与 SQL **不是同一事务**，靠 §3.7 日志恢复协议收敛。`archive_sha256` 保存压缩制品摘要；解包目录复验使用与该制品绑定的签名清单及逐文件摘要，不能直接用压缩包摘要比较目录字节流。
 
-**错误码登记（内核安装器域，本节；云端制品目录域码见 §3.17，2026-11-23 阶段 5 T-b01 登记）**：`CAPABILITY_ARCHIVE_INVALID`（制品不可解包/损坏/文件不存在）、`CAPABILITY_ARCHIVE_DEEP_PATH`（zip 深路径/绝对路径/路径逃逸）、`CAPABILITY_ARCHIVE_BOMB`（解包总体积/单文件/压缩比/条目数超限的炸弹判定）、`CAPABILITY_DIGEST_MISMATCH`（制品摘要与预期元数据不符）、`CAPABILITY_SIGNATURE_INVALID`（平台/自签签名验证失败）、`CAPABILITY_SAME_VERSION`（同版本重复安装或更新，US-CLI-38 同版本不可覆盖）、`CAPABILITY_OPERATION_IN_PROGRESS`（同能力存在非终态安装操作，互斥用户可见面）、`CAPABILITY_ARCHIVE_LOCATION_INVALID`（安装端点收到的制品路径不在数据根 cache/ 白名单内）、`CAPABILITY_INSTALL_SWITCH_FAILED`（同卷 rename 切换或回退失败，恢复协议接管前不猜测内容）。复用关系：制品含符号链接＝§3.17 `CAPABILITY_SYMLINK_FOUND`；清单缺失/非法＝§3.17 `CAPABILITY_MANIFEST_MISSING`/`CAPABILITY_MANIFEST_INVALID`；未安装＝§4.10 `CAPABILITY_NOT_INSTALLED`；链接创建失败＝§3.5 `CAPABILITY_LINK_FAILED`。内核本地端点按 §3.18 登记消费（安装入口收 `{capability_id, version, archive_path, archive_sha256?, origin?, scope?}`——制品下载由客户端主进程编排入 cache/ 后交内核，属 §3.18 语义的实现分工，非契约分叉）。
+**错误码登记（内核安装器域，本节；云端制品目录域码见 §3.17，2026-11-23 阶段 5 T-b01 登记）**：`CAPABILITY_ARCHIVE_INVALID`（制品不可解包/损坏/文件不存在）、`CAPABILITY_ARCHIVE_DEEP_PATH`（zip 深路径/绝对路径/路径逃逸）、`CAPABILITY_ARCHIVE_BOMB`（解包总体积/单文件/压缩比/条目数超限的炸弹判定）、`CAPABILITY_DIGEST_MISMATCH`（制品摘要与预期元数据不符）、`CAPABILITY_SIGNATURE_INVALID`（平台/自签签名验证失败）、`CAPABILITY_SAME_VERSION`（同版本重复安装或更新，US-CLI-38 同版本不可覆盖）、`CAPABILITY_OPERATION_IN_PROGRESS`（同能力存在非终态安装操作，互斥用户可见面）、`CAPABILITY_ARCHIVE_LOCATION_INVALID`（安装端点收到的制品路径不在数据根 cache/ 白名单内）、`CAPABILITY_INSTALL_SWITCH_FAILED`（同卷 rename 切换或回退失败，恢复协议接管前不猜测内容）。复用关系：制品含符号链接＝§3.17 `CAPABILITY_SYMLINK_FOUND`；清单缺失/非法＝§3.17 `CAPABILITY_MANIFEST_MISSING`/`CAPABILITY_MANIFEST_INVALID`；未安装＝§4.10 `CAPABILITY_NOT_INSTALLED`；链接创建失败＝§3.5 `CAPABILITY_LINK_FAILED`。内核本地端点按 §3.18 登记消费（安装入口收 `{capability_id, version, archive_path, archive_sha256?, origin?, scope?}`——制品下载由客户端主进程编排入 cache/ 后交内核，属 §3.18 语义的实现分工，非契约分叉）。**签名强制口径（2026-11-23 复审轮 H-2 裁定登记）**：origin=marketplace 的安装必须携带制品 `signature` 且装配已注入平台公钥（env `UWORK_PLATFORM_PUBLIC_KEY`〔Ed25519 公钥 base64〕，主进程启动注入），任一缺失拒 `CAPABILITY_SIGNATURE_REQUIRED`（本节新码；fail-closed 不降级放行）；非市场源（local/custom/migration）不要求签名、按原路径校验。签名覆盖面＝制品 **sha256 摘要字节**（hex→bytes；云端 ArtifactSigner 与内核验签同约定，跨域一致性由两侧测试共锚）。安装入口载荷相应增 `signature?` 字段（marketplace 源必填；客户端下载编排自制品下载响应头 `X-UWork-Signature` 透传）。
 
 ### 3.3.2 插件安装（七步）
 
@@ -1507,7 +1507,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | POST | `/api/v1/admin/capabilities/{id}/retire` | 能力下架（`business_capability.status→retired`，市场接口不再返回；版本行与制品文件不动，§3.3.3） |
 | GET | `/api/v1/capabilities`（`?kind=` 分页） | 消费面市场列表（仅 published 能力与其 published 版本，元数据分页） |
 | GET | `/api/v1/capabilities/{id}` | 能力详情＋版本列表 |
-| GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256） |
+| GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256；**签名下发（2026-11-23 复审轮 H-2 登记补充）**：响应头 `X-UWork-Signature` 与版本 DTO `signature` 字段随制品下发发布侧签名，内核 marketplace 源凭其验签〔§3.17 签名强制口径〕） |
 
 错误码（制品目录域，本节登记，2026-11-20 阶段 3 裁定登记）：`CAPABILITY_MANIFEST_MISSING`（制品缺清单）、`CAPABILITY_MANIFEST_INVALID`（清单字段非法）、`CAPABILITY_SYMLINK_FOUND`（制品含符号链接——解析三分类，§3.6/HAZARD-11）、`CAPABILITY_VERSION_EXISTS`（同版本重复发布，HAZARD-05 版本不可变）、`CAPABILITY_NOT_FOUND`（能力或版本不存在/未发布）。
 
@@ -1766,6 +1766,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 ```
 
   算例（数值均为「示例」占位，风格对齐 §5.10）：月付订阅按 30 天计，A 版本 ¥100/月、B 版本 ¥300/月。第 10 天自 A 升 B：剩余 20 天，差价 = (300−100) × 20/30 = **¥133.33（示例）**，补收支付回调后立即按 B 版本生效（B 版本积分即时入账，批次有效期自入账日起按其 `validity_days` 独立计算）；已入账的 A 版本批次不因升级收回（D-03 批次独立）。
+  **计价时点（2026-11-23 复审轮 M-8 裁定登记：「一切未完成付款的，都不做数」）**：下单时展示金额仅为预览、不构成锁定；差价以**支付回调时点**复算剩余天数入账——实付金额与复算值不一致时置 `payment_conflict` 人工处置（先例 HAZARD-25 资金显式待人工），不按预览值入账。
 - **降级（2026-11-07 用户裁定改写：不提供降级变更入口，无差价退补）**：产品面**不提供**「降级登记期末生效」变更操作；引导路径=**关闭自动续费（或退订）→ 当前周期权益保留至 `period_end` → 到期后重新购买所需低档版本**（彼时无活跃订阅，按当时在售版本首购，走 `first` 订单）。P-6 折算公式**仅适用于升级/席位扩容补收**（差价为正）；原「同公式反向退补」与 `downgrade_settle` 订单类型随本裁定废止。续费按当时在售版本计价（已售版本不可原地修改，US-PLT-09）。
 - **组织开通与到期存续（2026-11-07 调研轮改判：付费前置建团，用户裁定参考 Qoder/WorkBuddy）**：organization 套餐支持**建团首购**——无组织归属的已验证个人账号下单（订单主体=下单账号 `owner_type='account'`，`business_plan.audience='organization'`（通过 plan_version.plan_id 关联）、`order_type='first'` 且订单主体为 account 三项同时满足时进入建团首购分支：同事务建组织+owner 成员关系+订阅+首购批次，席位即时生效，机制见 §7.4.7）；到期未续 `canceled` 后组织进**无套餐 0 席位存续态**（新邀请 `ORG_SEAT_FULL` 拦截、已购批次独立有效 D-03、重新首购按彼时在售版本恢复）。
 - **试用转正式（P0）**：已付费 first 回调在同一主体行锁事务内校验试用订阅 ID 与 revision，先将试用订阅置 canceled、auto_renew=0、revision+1，后建正式 active 订阅并发首购批次；试用积分按自身 expires_at 保留，不收回。不得先插正式订阅而撞唯一位。
@@ -3064,7 +3065,7 @@ buffer  = min(0.20, trigger - 0.05)
 | browser tabs 浏览器标签 | Electron `WebContentsView` | 标签管理+导航拦截 ≈220 | US-CLI-68 |
 | tray/窗口 | Electron Tray/窗口 API | 菜单+关闭策略 ≈100 | US-CLI-55 |
 
-- **设备级设置载体**：`settings.device.json`（数据根，§1.3/§1.4 已登记）——键域：`appearance.mode`（US-CLI-70）、`notifications.enabled_types` / `notifications.dnd_window`（US-CLI-57）、`tray.close_action`（US-CLI-55）、`network.proxy` / `network.trusted_certs`（US-CLI-66，P2）。主进程读写、schema 版本化、文件损坏回退默认值并提示；账号级设置不经此文件（§3.11.1）。
+- **设备级设置载体**：`settings.device.json`（数据根，§1.3/§1.4 已登记）——键域：`appearance.mode`（US-CLI-70）、`appearance.theme`（皮肤 id，枚举与白名单见 client-ui.md；2026-11-23 客户端 UI 重设计轮增补）、`notifications.enabled_types` / `notifications.dnd_window`（US-CLI-57）、`tray.close_action`（US-CLI-55）、`network.proxy` / `network.trusted_certs`（US-CLI-66，P2）。主进程读写、schema 版本化、文件损坏回退默认值并提示；账号级设置不经此文件（§3.11.1）。设置面红线不变：禁壁纸/拟态玻璃/自定义 CSS 注入入口——皮肤为内置预设稀疏覆盖，非用户自定义样式。
 
 ## 11.2 托盘与窗口生命周期（US-CLI-55，P1）
 
@@ -3077,8 +3078,8 @@ buffer  = min(0.20, trigger - 0.05)
 ## 11.3 应用内自动更新（US-CLI-56，P0）
 
 - 检查时机：启动后延迟检查【示例 30s】+ 每日定时 + 设置页手动「检查更新」；断网静默跳过（不阻塞使用、不报错弹窗）。**发现新版本仅提示**（版本说明+更新入口），**下载与安装均由用户手动触发，不自动下载、不静默安装**（2026-11-07 用户裁定）。
-- 下载落 `cache/`（§1.3「可随时删」语义）；**验签**：更新包平台签名+哈希校验，失败拒绝安装并留痕（诊断事件，元数据级：版本号+失败原因）。
-- 安装：用户确认 → 退出安装；**不触碰数据根账号层**（§1.7 升级行：仅清无活动/恢复操作占用的 `tmp/`、账号数据不动）；安装失败保留旧版可回滚（两份回滚位，§1.7）+ 提示重试。
+- 下载落 `cache/`（§1.3「可随时删」语义）；**验签**：更新包平台签名+哈希校验，失败拒绝安装并留痕（诊断事件，元数据级：版本号+失败原因）。签名形态（2026-11-23 复审轮 M-1 落地登记）：feed 携带 Ed25519 签名（私钥平台侧保管，公钥为随客户端分发的内置常量，feed 内 sha256 仅作完整性辅证）；包 URL 限 https 且二次拉取带超时。
+- 安装：用户确认 → 退出安装；**不触碰数据根账号层**（§1.7 升级行：仅清无活动/恢复操作占用的 `tmp/`、账号数据不动）；安装失败保留旧版可回滚（两份回滚位，§1.7）+ 提示重试。安装形态（2026-11-23 复审轮 M-2 裁定真接）：确认后退出进程并拉起已验签安装器；打包态真机安装验收随阶段 6 BL-1 阻断解除后补。
 - **更新通道**：设置页显示当前版本与通道；MVP=仅 `stable` 通道全量发布（通道集合与阶段灰度发布源未登记——P2 演进位，【值级遗留：通道枚举与灰度口径确认】）；企业受控环境可配置关闭自动检查（联动 US-CLI-66）。
 - 版本说明随更新提示展示；更新过程与 §11.8 内核监管协同（安装退出前先优雅停内核）。
 

@@ -1,30 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Card, Form, Input, Tabs } from "antd";
+import { Alert, Button, Form, Input, Skeleton, Tabs } from "antd";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { authStore } from "../authStore";
 import { authApi, detailOf, type AuthConfig } from "../api";
+import { AuthLayout } from "../components/AuthLayout";
 
 const METHOD_LABELS: Record<string, string> = {
   email_password: "邮箱密码登录",
   phone_password: "手机号登录",
   wechat: "微信登录",
 };
-
-function Center({ children }: { children: React.ReactNode }) {
-  return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      {children}
-    </div>
-  );
-}
 
 /** 登录页（US-CLI-02/05：按公开配置渲染，默认方式与顺序按 login_page，缓存 ≤60s）。 */
 export function Login() {
@@ -41,20 +27,23 @@ export function Login() {
 
   let body: React.ReactNode;
   if (isLoading) {
-    body = <Card loading style={{ width: 360 }} />;
+    body = <Skeleton active paragraph={{ rows: 4 }} />;
   } else if (isError || !data) {
-    body = (
-      <Card style={{ width: 360 }}>
-        <Alert type="error" message="配置加载失败" description="网络异常，请稍后重试" />
-      </Card>
-    );
+    body = <Alert type="error" message="配置加载失败" description="网络异常，请稍后重试" />;
   } else {
-    body = <ConfiguredLoginCard config={data} navigate={navigate} />;
+    body = <ConfiguredLogin config={data} navigate={navigate} />;
   }
-  return <Center>{body}</Center>;
+  return (
+    <AuthLayout
+      title={isLoading ? "" : "登录 UWork"}
+      subtitle={isLoading ? undefined : "欢迎回来，继续整理你的政务文档。"}
+    >
+      {body}
+    </AuthLayout>
+  );
 }
 
-function ConfiguredLoginCard({
+function ConfiguredLogin({
   config,
   navigate,
 }: {
@@ -71,7 +60,7 @@ function ConfiguredLoginCard({
     children: method === "email_password" ? <EmailPasswordForm navigate={navigate} /> : null,
   }));
   return (
-    <Card title="登录 UWork" style={{ width: 360 }}>
+    <>
       {enabled.length === 0 ? (
         <Alert
           type="warning"
@@ -90,7 +79,7 @@ function ConfiguredLoginCard({
           message={`${METHOD_LABELS[method] ?? method}暂未开放`}
         />
       ))}
-      <div style={{ marginTop: 16, display: "flex", justifyContent: "space-between" }}>
+      <div className="uw-auth-links">
         <Button type="link" size="small" onClick={() => navigate("/register")}>
           注册新账号
         </Button>
@@ -98,7 +87,7 @@ function ConfiguredLoginCard({
           忘记密码
         </Button>
       </div>
-    </Card>
+    </>
   );
 }
 

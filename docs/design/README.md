@@ -25,6 +25,7 @@
 | [architecture.md](architecture.md) | 系统边界、部署、数据处理、官方复用、自研职责、架构决策与验收约束。 |
 | [software-design.md](software-design.md) | 运行时目录、数据模型、接口、状态机、事务、失败路径和模块验收的唯一定义。 |
 | [console-ui.md](console-ui.md) | console（平台运营＋企业管理）统一界面设计：设计 token／布局壳／共享组件／逐页规格／验收判据；architecture §13.5 的 console 落地细化。 |
+| [client-ui.md](client-ui.md) | 客户端统一 UI&UX 设计：纸墨艺术方向／token 两轴与换肤白名单／外壳与页面形制／交互态与红线；architecture §13.5 的客户端落地细化。 |
 | [uwork-architecture.html](uwork-architecture.html) | 架构的派生视图，不作为独立技术或数据边界定义。 |
 | [uwork-panorama.html](uwork-panorama.html) | 产品能力与交付范围的派生视图；演进位不代表已实现。 |
 
@@ -34,6 +35,7 @@
 |---|---|---|
 | [verify-phase4-enterprise-2026-11.md](../reports/verify-phase4-enterprise-2026-11.md) | 验证报告 | 2026-11-22 阶段 4 企业端管理能力验收：T02～T14 红绿记录、US-ENT P0 14＋US-CLI-04 逐条 GWT 核对、HAZARD-24/25 红验、L3/L8/L9 门、阻断与待人工清单（Q-4 补验项单列） |
 | [verify-phase5-client-core-2026-11.md](../reports/verify-phase5-client-core-2026-11.md) | 验证报告 | 2026-11-23 阶段 5 客户端核心能力验收：五泳道红绿记录、43＋1 条逐条 GWT 核对、BV-1~5 补验收口、实现前核证（P-10 系列）、e2e-l1/l2/l4/l5/l6/l10 门、预算总核算（9,540/3,500 超限 TC-1 待裁，2026-11-23 勘误后口径）与阻断清单 |
+| [audit-phase5-client-core-2026-11.md](../reports/audit-phase5-client-core-2026-11.md) | 审核报告 | 2026-11-23 阶段 5 全面复审：十门独立复现全绿、5 高＋8 中＋13 低发现（KB 导入路径劫持/制品验签零接线/计费双挂接/会话工作台未接线/消耗尾部字段错配等）、验证报告口径修正 3 处（生产接线缺口建议补登遗留）、环境事件归因 3 项 |
 | [refine-prd-2026-11.md](../reports/refine-prd-2026-11.md) | 审核报告 | 2026-11-06 系统化审核与需求完善：问题清单、处置说明、待裁定清单（§6.1=P-1~P-10 裁定记录 2026-11-07） |
 | [sync-design-2026-11.md](../reports/sync-design-2026-11.md) | 同步报告 | 2026-11-07 源文档增量同步：5 条完善增补故事与 P-1~P-10 裁定值落入架构/软件设计/实施计划 |
 | [design-pass-prd-2026-11.md](../reports/design-pass-prd-2026-11.md) | 设计补全报告 | 2026-11-07 需求驱动设计轮：107 条故事设计覆盖矩阵、16 项机制缺口补全（自动任务 §10/客户端基础设施 §11/订阅订单 §5.12/组织生命周期 §7.11 等）、新增标识符清单（已确认）、预算增量（硬上限经用户裁定上调至 3,500）、遗留值级收口；**§10 交互轮裁定：全平台不支持退款、降级=关自动续费+到期重购（PRD 侧已于 2026-11-10 同步）** |

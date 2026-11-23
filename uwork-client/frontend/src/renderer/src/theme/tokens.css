@@ -1,0 +1,236 @@
+/**
+ * UWork 设计 token 单一真相（L2 语义层，--uw-*）。
+ * 两轴：data-uw-brightness（light/dark）× data-uw-theme（皮肤，稀疏覆盖见 skins/）。
+ * 组件只引用本表 token，禁色值字面量、禁 isDark 分支；皮肤覆盖白名单见 skins.ts。
+ * 表面递进（亮轴灰阶）：sidebar → sunken → canvas → container，相邻可辨、画布→卡 Δ≈12。
+ */
+
+:root {
+  --uw-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  --uw-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --uw-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --uw-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --uw-t-fast: 120ms;
+  --uw-t-mid: 180ms;
+  --uw-t-slow: 280ms;
+  --uw-radius-sm: 6px;
+  --uw-radius-md: 10px;
+  --uw-radius-lg: 14px;
+  --uw-radius-pill: 999px;
+  --uw-mask-solid: #000;
+}
+
+[data-uw-brightness="light"] {
+  /* 文本（墨） */
+  --uw-text-primary: #262b26;
+  --uw-text-secondary: #4c544e;
+  --uw-text-nav: #3a423c;
+  --uw-text-tertiary: #67706a;
+  --uw-text-quaternary: #838c86;
+  --uw-text-disabled: rgba(38, 43, 38, 0.38);
+  --uw-text-on-primary: #ffffff;
+  --uw-text-on-status: #ffffff;
+  --uw-text-on-tooltip: #ffffff;
+  --uw-text-link: var(--uw-action-primary-text);
+
+  /* 表面（纸） */
+  --uw-bg-layout: #f3f0e9;
+  --uw-bg-elevated: #fffefa;
+  --uw-bg-container: #fdfcf9;
+  --uw-bg-sidebar: #e7e2d8;
+  --uw-bg-sunken: #ece8df;
+  --uw-bg-canvas: #f3f0e9;
+  --uw-bg-subtle: rgba(31, 42, 36, 0.05);
+  --uw-icon-plate-bg: #ffffff;
+  --uw-icon-plate-fg: #0b5e4e;
+  --uw-code-bg: #f6f4ee;
+  --uw-code-fg: #2a2f2a;
+  --uw-bg-mask: rgba(20, 18, 12, 0.5);
+  --uw-bg-skeleton: #eae6dc;
+  --uw-bg-tooltip: rgba(24, 28, 25, 0.9);
+  --uw-bg-shimmer: rgba(14, 111, 92, 0.05);
+
+  /* 描边 */
+  --uw-border-default: #ddd6c8;
+  --uw-border-subtle: #e8e3d7;
+  --uw-border-strong: #cfc7b6;
+  --uw-border-divider: color-mix(in srgb, var(--uw-text-primary) 10%, transparent);
+
+  /* 动作（黛青：填充与文字双职分离） */
+  --uw-action-primary: #0e6f5c;
+  --uw-action-primary-text: #0b5e4e;
+  --uw-action-primary-hover: #0a5a4a;
+  --uw-action-primary-active: #084a3d;
+  --uw-action-primary-soft: rgba(14, 111, 92, 0.1);
+  --uw-action-ring: rgba(14, 111, 92, 0.4);
+  --uw-action-gradient-primary: linear-gradient(180deg, #12816b, #0a5a4a);
+  --uw-action-disabled-bg: #f1ede4;
+  --uw-action-keylight: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+
+  /* 选中（双通道：底色＋字重/指示条） */
+  --uw-selected-bg: rgba(14, 111, 92, 0.1);
+  --uw-selected-fg: #084a3d;
+  --uw-selected-ring: none;
+  --uw-selected-indicator: 2px solid #0e6f5c;
+  --uw-selected-weight: 500;
+  --uw-selected-solid-bg: #0e6f5c;
+  --uw-selected-solid-fg: #ffffff;
+
+  /* 悬停与按下（控件级中性洗染；面级品牌淡染） */
+  --uw-hover-bg: rgba(31, 42, 36, 0.045);
+  --uw-nav-item-bg: rgba(31, 42, 36, 0.06);
+  --uw-hover-brand: rgba(14, 111, 92, 0.06);
+  --uw-pressed-bg: rgba(31, 42, 36, 0.08);
+
+  /* 状态色容器 */
+  --uw-status-success-icon: #1a8a4a;
+  --uw-status-success-bg: #edf7ef;
+  --uw-status-success-border: #b5dfc0;
+  --uw-status-warning-icon: #b97d10;
+  --uw-status-warning-bg: #fdf6e3;
+  --uw-status-warning-border: #ecd9a0;
+  --uw-status-error-icon: #cf3f3f;
+  --uw-status-error-bg: #fbeeec;
+  --uw-status-error-border: #f0c4be;
+  --uw-status-info-icon: #2b7ea1;
+  --uw-status-info-bg: #eef6f9;
+  --uw-status-info-border: #bcdde8;
+  --uw-status-neutral-icon: #5a6156;
+  --uw-status-neutral-bg: rgba(31, 42, 36, 0.06);
+  --uw-status-neutral-border: rgba(31, 42, 36, 0.16);
+
+  /* 品牌点缀（朱砂印／鎏金：仅品牌装饰与图表，不承担语义错误） */
+  --uw-accent-seal: #c2492f;
+  --uw-accent-seal-bg: #faf0ec;
+  --uw-accent-seal-border: #ecc9bd;
+  --uw-accent-gold: #a87b12;
+  --uw-accent-gold-bg: #faf4e4;
+  --uw-accent-gold-border: #e6d3a0;
+
+  /* 图表色板（仅数据可视化） */
+  --uw-chart-teal: #0e6f5c;
+  --uw-chart-blue: #2563eb;
+  --uw-chart-amber: #b97d10;
+  --uw-chart-seal: #c2492f;
+  --uw-chart-violet: #7c5cd6;
+  --uw-chart-cyan: #0e8a9d;
+
+  /* 深度（阴影是层级主通道；禁 backdrop-filter） */
+  --uw-shadow-xs: 0 1px 2px rgba(40, 36, 24, 0.06);
+  --uw-shadow-sm: 0 2px 4px rgba(40, 36, 24, 0.1);
+  --uw-shadow-md: 0 4px 12px rgba(40, 36, 24, 0.15);
+  --uw-shadow-lg: 0 8px 20px rgba(40, 36, 24, 0.18);
+  --uw-shadow-xl: 0 16px 24px rgba(40, 36, 24, 0.2);
+  --uw-glow-primary: none;
+  --uw-ambient-field:
+    radial-gradient(56% 42% at 12% 0%, rgba(14, 111, 92, 0.07), transparent 70%),
+    radial-gradient(50% 46% at 88% 100%, rgba(194, 73, 47, 0.05), transparent 72%);
+
+  /* 渐变（配额制：同屏 hero ≤1；导航/侧栏/气泡/表格零渐变） */
+  --uw-gradient-hero: linear-gradient(135deg, #eef0e9, #f8f6f0);
+  --uw-gradient-text: linear-gradient(135deg, #0b5e4e, #12816b);
+  --uw-gradient-avatar-teal: linear-gradient(135deg, #0e6f5c, #2b7ea1);
+  --uw-gradient-avatar-seal: linear-gradient(135deg, #0e6f5c, #c2492f);
+}
+
+[data-uw-brightness="dark"] {
+  --uw-text-primary: #edeae2;
+  --uw-text-secondary: #b9c0ba;
+  --uw-text-nav: #cfd5cf;
+  --uw-text-tertiary: #939c96;
+  --uw-text-quaternary: #7d8680;
+  --uw-text-disabled: rgba(237, 234, 226, 0.34);
+  --uw-text-on-primary: #08130f;
+  --uw-text-on-status: #0b1210;
+  --uw-text-on-tooltip: #101512;
+  --uw-text-link: var(--uw-action-primary-text);
+
+  --uw-bg-layout: #101512;
+  --uw-bg-elevated: #242f2a;
+  --uw-bg-container: #1d2622;
+  --uw-bg-sidebar: #151c18;
+  --uw-bg-sunken: #0c110e;
+  --uw-bg-canvas: #131a16;
+  --uw-bg-subtle: rgba(237, 234, 226, 0.06);
+  --uw-icon-plate-bg: #ffffff;
+  --uw-icon-plate-fg: #0b5e4e;
+  --uw-code-bg: #10140f;
+  --uw-code-fg: #d6d2c6;
+  --uw-bg-mask: rgba(4, 8, 6, 0.62);
+  --uw-bg-skeleton: #2a342e;
+  --uw-bg-tooltip: rgba(240, 238, 230, 0.94);
+  --uw-bg-shimmer: rgba(63, 174, 148, 0.14);
+
+  --uw-border-default: #35403a;
+  --uw-border-subtle: #26302b;
+  --uw-border-strong: #46534c;
+  --uw-border-divider: color-mix(in srgb, var(--uw-text-primary) 10%, transparent);
+
+  --uw-action-primary: #2f9d84;
+  --uw-action-primary-text: #6fd0b8;
+  --uw-action-primary-hover: #3fae94;
+  --uw-action-primary-active: #4cc0a6;
+  --uw-action-primary-soft: rgba(63, 174, 148, 0.16);
+  --uw-action-ring: rgba(63, 174, 148, 0.45);
+  --uw-action-gradient-primary: linear-gradient(180deg, #35a68c, #237a66);
+  --uw-action-disabled-bg: #1a221e;
+  --uw-action-keylight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+
+  --uw-selected-bg: rgba(63, 174, 148, 0.18);
+  --uw-selected-fg: #8fdcc6;
+  --uw-selected-ring: none;
+  --uw-selected-indicator: 2px solid #3fae94;
+  --uw-selected-weight: 500;
+  --uw-selected-solid-bg: #3fae94;
+  --uw-selected-solid-fg: #08130f;
+
+  --uw-hover-bg: rgba(237, 234, 226, 0.06);
+  --uw-nav-item-bg: rgba(237, 234, 226, 0.08);
+  --uw-hover-brand: rgba(63, 174, 148, 0.1);
+  --uw-pressed-bg: rgba(237, 234, 226, 0.1);
+
+  --uw-status-success-icon: #4ade80;
+  --uw-status-success-bg: rgba(74, 222, 128, 0.12);
+  --uw-status-success-border: rgba(74, 222, 128, 0.35);
+  --uw-status-warning-icon: #fbbf24;
+  --uw-status-warning-bg: rgba(251, 191, 36, 0.12);
+  --uw-status-warning-border: rgba(251, 191, 36, 0.35);
+  --uw-status-error-icon: #f87171;
+  --uw-status-error-bg: rgba(248, 113, 113, 0.12);
+  --uw-status-error-border: rgba(248, 113, 113, 0.28);
+  --uw-status-info-icon: #38bdf8;
+  --uw-status-info-bg: rgba(56, 189, 248, 0.12);
+  --uw-status-info-border: rgba(56, 189, 248, 0.35);
+  --uw-status-neutral-icon: #aeb5ad;
+  --uw-status-neutral-bg: rgba(237, 234, 226, 0.1);
+  --uw-status-neutral-border: rgba(237, 234, 226, 0.24);
+
+  --uw-accent-seal: #e0705a;
+  --uw-accent-seal-bg: rgba(224, 112, 90, 0.12);
+  --uw-accent-seal-border: rgba(224, 112, 90, 0.35);
+  --uw-accent-gold: #d9a514;
+  --uw-accent-gold-bg: rgba(217, 165, 20, 0.12);
+  --uw-accent-gold-border: rgba(217, 165, 20, 0.35);
+
+  --uw-chart-teal: #34d399;
+  --uw-chart-blue: #60a5fa;
+  --uw-chart-amber: #fbbf24;
+  --uw-chart-seal: #f87171;
+  --uw-chart-violet: #c084fc;
+  --uw-chart-cyan: #22d3ee;
+
+  --uw-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --uw-shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.45);
+  --uw-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
+  --uw-shadow-lg: 0 8px 20px rgba(0, 0, 0, 0.55);
+  --uw-shadow-xl: 0 16px 24px rgba(0, 0, 0, 0.6);
+  --uw-glow-primary: 0 0 14px rgba(63, 174, 148, 0.2);
+  --uw-ambient-field:
+    radial-gradient(56% 42% at 12% 0%, rgba(20, 60, 50, 0.55), transparent 70%),
+    radial-gradient(50% 46% at 88% 100%, rgba(70, 30, 20, 0.4), transparent 72%);
+
+  --uw-gradient-hero: linear-gradient(135deg, #14231e, #0f1a16);
+  --uw-gradient-text: linear-gradient(135deg, #6fd0b8, #9adfc9);
+  --uw-gradient-avatar-teal: linear-gradient(135deg, #237a66, #1d5a74);
+  --uw-gradient-avatar-seal: linear-gradient(135deg, #237a66, #8a3a2a);
+}

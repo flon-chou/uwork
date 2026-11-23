@@ -1,0 +1,122 @@
+/**
+ * 本地知识库 IPC 面（阶段 5 M-4「留统筹」收口；US-CLI-75；§8.13 /v1/kb 面）：
+ * renderer → preload → main → 内核本地 /v1/kb 端点族（票据通道，形制沿 workspace.ts）。
+ * 文件经 b64 载体过 IPC（渲染层 content 文本 → content_b64）；云嵌入告知先于导入
+ * （confirmed_disclosure 由渲染层确认后置真）。渲染层零 electron 导入（GUARDRAIL-14）。
+ */
+
+import { ipcMain } from "electron";
+import { activeAccountId, supervisor } from "./auth";
+
+interface IpcResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+/** 内核本地 /v1/kb 调用（票据通道；登录门沿 workspace.ts 形制）。 */
+async function kernelKbJson(
+  path: string,
+  init?: { method?: string; body?: unknown },
+): Promise<IpcResult> {
+  const accountId = activeAccountId();
+  if (accountId === null) return { status: 401, body: { detail: "未登录" } };
+  const method =
+    init?.body === undefined ? (init?.method ?? "GET") : (init?.method ?? "POST");
+  let response: Response;
+  try {
+    response = await supervisor.request(path, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        "x-uwork-kernel-ticket": supervisor.ticket(accountId),
+      },
+      body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  } catch {
+    return { status: 503, body: { detail: "内核未启动或不可达" } };
+  }
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { detail: text };
+    }
+  }
+  return { status: response.status, body: parsed };
+}
+
+/** 渲染层文件载荷（utf-8 文本）→ 内核 b64 载体。 */
+function toB64Files(files: { filename: string; content: string }[]): {
+  filename: string;
+  content_b64: string;
+}[] {
+  return files.map((file) => ({
+    filename: file.filename,
+    content_b64: Buffer.from(file.content, "utf8").toString("base64"),
+  }));
+}
+
+export function registerKbIpc(): void {
+  // 知识库清单（GET /v1/kb；§8.13）
+  ipcMain.handle("kb:list", () => kernelKbJson("/v1/kb"));
+
+  // 建库（POST /v1/kb；嵌入模型建库锁定，§8.12）
+  ipcMain.handle(
+    "kb:create",
+    (_e, payload: { name: string; embedding_model: string; dimensions: number }) => {
+      if (
+        typeof payload?.name !== "string" ||
+        !payload.name.trim() ||
+        typeof payload?.embedding_model !== "string" ||
+        !payload.embedding_model ||
+        typeof payload?.dimensions !== "number"
+      ) {
+        return Promise.resolve({ status: 422, body: { detail: "建库参数不合法" } });
+      }
+      return kernelKbJson("/v1/kb", { method: "POST", body: payload });
+    },
+  );
+
+  // 删除（DELETE /v1/kb/{id}；级联清理，确认随体）
+  ipcMain.handle("kb:remove", (_e, kbId: string, confirm: boolean) =>
+    kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}`, {
+      method: "DELETE",
+      body: { confirm: confirm === true },
+    }),
+  );
+
+  // 文档清单（GET /v1/kb/{id}/docs；状态机状态与失败原因）
+  ipcMain.handle("kb:docs", (_e, kbId: string) =>
+    kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}/docs`),
+  );
+
+  // 云嵌入告知（POST /v1/kb/{id}/disclosure；先告知后导入，US-CLI-75）
+  ipcMain.handle(
+    "kb:disclosure",
+    (_e, kbId: string, files: { filename: string }[]) =>
+      kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}/disclosure`, {
+        method: "POST",
+        body: { files: toB64Files((files ?? []).map((f) => ({ ...f, content: "" }))), confirmed_disclosure: false },
+      }),
+  );
+
+  // 文档导入（POST /v1/kb/{id}/import；告知确认后置真）
+  ipcMain.handle(
+    "kb:importDocs",
+    (_e, kbId: string, files: { filename: string; content: string }[], confirmed: boolean) =>
+      kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}/import`, {
+        method: "POST",
+        body: { files: toB64Files(files ?? []), confirmed_disclosure: confirmed === true },
+      }),
+  );
+
+  // 一键重建索引（POST /v1/kb/{id}/rebuild；停句柄后派生）
+  ipcMain.handle("kb:rebuild", (_e, kbId: string, confirm: boolean) =>
+    kernelKbJson(`/v1/kb/${encodeURIComponent(kbId)}/rebuild`, {
+      method: "POST",
+      body: { confirm: confirm === true },
+    }),
+  );
+}

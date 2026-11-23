@@ -85,6 +85,23 @@ describe("知识库页（T-c07）", () => {
     expect(calls.create).not.toHaveBeenCalled();
   });
 
+  it("M-4 建库经真实桥：表单提交带名称/嵌入模型/维度调 kb.create", async () => {
+    const {calls} = stubBridge({list: {kbs: []}});
+    render(<Knowledge />);
+    fireEvent.click(screen.getByRole("button", {name: "新建知识库"}));
+    const nameInput = await screen.findByRole("textbox");
+    fireEvent.change(nameInput, {target: {value: "政务档案库"}});
+    fireEvent.click(screen.getByRole("button", {name: "创 建"}));
+    await waitFor(() =>
+      expect(calls.create).toHaveBeenCalledWith({
+        name: "政务档案库",
+        embedding_model: "text-embedding-3-small",
+        dimensions: 1536,
+      }),
+    );
+    expect(await screen.findByText(/知识库已创建/)).toBeInTheDocument();
+  });
+
   it("查看文档：状态机状态与失败显式原因", async () => {
     stubBridge();
     render(<Knowledge />);

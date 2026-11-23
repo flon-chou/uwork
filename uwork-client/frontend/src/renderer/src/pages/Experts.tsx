@@ -5,6 +5,7 @@
 
 import {Alert, Badge, Button, Card, List, Modal, Space, Typography, message} from "antd";
 import {useEffect, useState} from "react";
+import "./experts.css";
 
 interface InstalledExpert {
   expert_id: string;
@@ -113,80 +114,84 @@ export default function Experts() {
   const installedIds = new Set((installed ?? []).map((expert) => expert.expert_id));
 
   return (
-    <Space direction="vertical" style={{width: "100%"}} size="middle">
-      <Typography.Title level={3} style={{margin: 0}}>专家</Typography.Title>
-      {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
-      <Typography.Text type="secondary">
-        专家人设存储在云端并在会话中实时下发，不在本地磁盘留存。
-      </Typography.Text>
-      <Space>
-        <Button onClick={() => void onVersionCheck()}>检查定义更新</Button>
-      </Space>
-      <Typography.Title level={5} style={{margin: 0}}>已安装</Typography.Title>
-      <List
-        grid={{gutter: 12, column: 2}}
-        dataSource={installed ?? []}
-        locale={{emptyText: installed === null ? "加载中…" : "暂无已安装专家"}}
-        renderItem={(expert) => (
-          <List.Item>
-            <Card
-              title={
-                <Space>
-                  <span>{expert.name}</span>
-                  {expert.status === "disabled" && <Badge count="已停用" style={{backgroundColor: "#999"}} />}
-                  {expert.authorization_statuses.some((item) => item.state !== "authorized") && (
-                    <Badge count="缺授权" style={{backgroundColor: "#faad14"}}
-                      data-testid={`auth-${expert.expert_id}`} />
+    <div className="uw-page">
+      <div className="uw-page-inner">
+        <div className="uw-page-head">
+          <div>
+            <h1 className="uw-page-title">专家</h1>
+            <p className="uw-page-sub">专家人设存储在云端并在会话中实时下发，不在本地磁盘留存。</p>
+          </div>
+          <Button onClick={() => void onVersionCheck()}>检查定义更新</Button>
+        </div>
+        {error && <Alert style={{marginBottom: 12}} type="error" showIcon message={error} closable onClose={() => setError(null)} />}
+        <h2 className="uw-section-title">已安装</h2>
+        <List
+          className="uw-expert-grid"
+          grid={{gutter: 12, column: 2}}
+          dataSource={installed ?? []}
+          locale={{emptyText: installed === null ? "加载中…" : "暂无已安装专家"}}
+          renderItem={(expert) => (
+            <List.Item>
+              <Card
+                title={
+                  <Space>
+                    <span>{expert.name}</span>
+                    {expert.status === "disabled" && <Badge count="已停用" style={{backgroundColor: "var(--uw-text-tertiary)"}} />}
+                    {expert.authorization_statuses.some((item) => item.state !== "authorized") && (
+                      <Badge count="缺授权" style={{backgroundColor: "var(--uw-status-warning-icon)"}}
+                        data-testid={`auth-${expert.expert_id}`} />
+                    )}
+                  </Space>
+                }
+                extra={<Typography.Text type="secondary">v{expert.definition_version}</Typography.Text>}
+              >
+                <Typography.Paragraph type="secondary" ellipsis={{rows: 2}}>
+                  {expert.summary}
+                </Typography.Paragraph>
+                <Typography.Text type="secondary">
+                  绑定 {expert.bindings.length} 项能力
+                </Typography.Text>
+                <Space style={{marginTop: 12, width: "100%", justifyContent: "flex-end"}}>
+                  {expert.status === "disabled" ? (
+                    <Button size="small" onClick={() => void onInstall(expert.expert_id)}>
+                      恢复
+                    </Button>
+                  ) : (
+                    <Button size="small" onClick={() => onUninstall(expert, false)}>停用</Button>
                   )}
+                  <Button size="small" danger onClick={() => onUninstall(expert, true)}>移除</Button>
                 </Space>
-              }
-              extra={<Typography.Text type="secondary">v{expert.definition_version}</Typography.Text>}
-            >
-              <Typography.Paragraph type="secondary" ellipsis={{rows: 2}}>
-                {expert.summary}
-              </Typography.Paragraph>
-              <Typography.Text type="secondary">
-                绑定 {expert.bindings.length} 项能力
-              </Typography.Text>
-              <Space style={{marginTop: 12, width: "100%", justifyContent: "flex-end"}}>
-                {expert.status === "disabled" ? (
-                  <Button size="small" onClick={() => void onInstall(expert.expert_id)}>
-                    恢复
+              </Card>
+            </List.Item>
+          )}
+        />
+        <h2 className="uw-section-title">市场</h2>
+        <List
+          className="uw-expert-grid"
+          grid={{gutter: 12, column: 2}}
+          dataSource={market.filter((expert) => !installedIds.has(expert.expert_id))}
+          locale={{emptyText: "暂无可安装专家"}}
+          renderItem={(expert) => (
+            <List.Item>
+              <Card title={expert.name} extra={<Typography.Text type="secondary">v{expert.definition_version}</Typography.Text>}>
+                <Typography.Paragraph type="secondary" ellipsis={{rows: 2}}>
+                  {expert.summary ?? "（无简介）"}
+                </Typography.Paragraph>
+                <Space style={{marginTop: 8, width: "100%", justifyContent: "flex-end"}}>
+                  <Button
+                    type="primary"
+                    loading={installing === expert.expert_id}
+                    disabled={installing !== null}
+                    onClick={() => void onInstall(expert.expert_id)}
+                  >
+                    安装
                   </Button>
-                ) : (
-                  <Button size="small" onClick={() => onUninstall(expert, false)}>停用</Button>
-                )}
-                <Button size="small" danger onClick={() => onUninstall(expert, true)}>移除</Button>
-              </Space>
-            </Card>
-          </List.Item>
-        )}
-      />
-      <Typography.Title level={5} style={{margin: 0}}>市场</Typography.Title>
-      <List
-        grid={{gutter: 12, column: 2}}
-        dataSource={market.filter((expert) => !installedIds.has(expert.expert_id))}
-        locale={{emptyText: "暂无可安装专家"}}
-        renderItem={(expert) => (
-          <List.Item>
-            <Card title={expert.name} extra={<Typography.Text type="secondary">v{expert.definition_version}</Typography.Text>}>
-              <Typography.Paragraph type="secondary" ellipsis={{rows: 2}}>
-                {expert.summary ?? "（无简介）"}
-              </Typography.Paragraph>
-              <Space style={{marginTop: 8, width: "100%", justifyContent: "flex-end"}}>
-                <Button
-                  type="primary"
-                  loading={installing === expert.expert_id}
-                  disabled={installing !== null}
-                  onClick={() => void onInstall(expert.expert_id)}
-                >
-                  安装
-                </Button>
-              </Space>
-            </Card>
-          </List.Item>
-        )}
-      />
-    </Space>
+                </Space>
+              </Card>
+            </List.Item>
+          )}
+        />
+      </div>
+    </div>
   );
 }

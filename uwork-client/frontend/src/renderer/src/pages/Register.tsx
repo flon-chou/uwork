@@ -1,8 +1,9 @@
-import { Alert, Button, Card, Form, Input } from "antd";
+import { Alert, Button, Form, Input } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { authStore } from "../authStore";
 import { authApi, detailOf } from "../api";
+import { AuthLayout } from "../components/AuthLayout";
 
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -52,9 +53,8 @@ export function Register() {
   };
 
   return (
-    <Center>
-      <Card title="注册 UWork 账号" style={{ width: 360 }}>
-        <Form layout="vertical" form={form} onFinish={onFinish}>
+    <AuthLayout title="注册 UWork 账号" subtitle="邮箱验证后即可开始使用本地工作台。">
+      <Form layout="vertical" form={form} onFinish={onFinish}>
           <Form.Item
             label="邮箱"
             name="email"
@@ -117,24 +117,8 @@ export function Register() {
           <Button type="link" size="small" block onClick={() => navigate("/login")}>
             已有账号，去登录
           </Button>
-        </Form>
-      </Card>
-    </Center>
-  );
-}
-
-function Center({ children }: { children: React.ReactNode }) {
-  return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      {children}
-    </div>
+      </Form>
+    </AuthLayout>
   );
 }
 

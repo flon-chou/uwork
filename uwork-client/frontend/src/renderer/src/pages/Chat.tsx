@@ -1,7 +1,9 @@
-import { StrictMode, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Space, Typography } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, Typography } from "antd";
 import { Bubble, Prompts, Sender, XProvider } from "@ant-design/x";
-import { StopOutlined } from "@ant-design/icons";
+import { StopOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { BrandSeal } from "../components/BrandSeal";
+import "./chat.css";
 
 /**
  * 会话工作台（阶段 5 T-a07；US-CLI-53；ADR-009/P-2）。
@@ -42,17 +44,29 @@ function messageToBubble(message: ChatMessage): {
         ? "outlined"
         : message.role === "user"
           ? "filled"
-          : "shadow";
+          : "borderless";
   return { key: message.key, role: message.role, content: message.content, variant };
 }
 
 export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId: string | null }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streaming, setStreaming] = useState(false);
+  const [draft, setDraft] = useState("");
+  const bodyRef = useRef<HTMLDivElement>(null);
   // T-d04 接线（泳道合并）：轮末查最近结算批次展示实际消耗（estimated→final 由云端标注）
   const [roundCost, setRoundCost] = useState<string | null>(null);
   const seqRef = useRef(0);
   const nextKey = () => `m-${(seqRef.current += 1)}`;
+
+  // H-4 生产接线：挂载按路由参数开启官方 SSE 流；卸载（切页/退出）关闭流
+  useEffect(() => {
+    if (sessionId === null || agentId === null) return;
+    const chat = window.uwork.chat; // 捕获引用：卸载清理不依赖运行期桥是否仍可用
+    void chat.open(sessionId, agentId);
+    return () => {
+      void chat.close(sessionId);
+    };
+  }, [sessionId, agentId]);
 
   useEffect(() => {
     const off = window.uwork.chat.onEvent(
@@ -83,12 +97,11 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
               items?: Array<{
                 credits?: string | number;
                 precision?: string;
-                entry_type?: string;
+                type?: string;
               }>;
             };
-            const latest = body.items?.find(
-              (item) => item.entry_type === "consume",
-            );
+            // H-5：服务端真形为 entry_type AS type（MeBillingController §5.9）——按 type 匹配
+            const latest = body.items?.find((item) => item.type === "consume");
             if (latest != null) {
               setRoundCost(
                 `${latest.credits ?? "—"} 积分（${
@@ -145,8 +158,15 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
 
   const bubbleItems = useMemo(() => messages.map(messageToBubble), [messages]);
 
+  // 消息/结算行变化后滚到底（尾行不被输入壳遮蔽）
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, roundCost]);
+
   const send = async (text: string) => {
     if (!sessionId || !agentId || !text.trim()) return;
+    setDraft("");
     setMessages((prev) => [
       ...prev,
       { key: nextKey(), role: "user", content: text },
@@ -178,11 +198,11 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
 
   return (
     <XProvider>
-      <div style={{ display: "flex", flexDirection: "column", height: "100vh", padding: 16 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <Typography.Title level={5} style={{ margin: 0 }}>
-            {sessionId === null ? "新会话" : "会话工作台"}
-          </Typography.Title>
+      <div className="uw-chat">
+        <div className="uw-chat-head uw-drag">
+          <span className={`uw-chat-dot${streaming ? "" : " uw-chat-dot-idle"}`} aria-hidden="true" />
+          <span className="uw-chat-title">{sessionId === null ? "新会话" : "会话工作台"}</span>
+          <span className="uw-chat-head-spacer" />
           {streaming && (
             <Button
               danger
@@ -195,43 +215,60 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
             </Button>
           )}
         </div>
-        <div style={{ flex: 1, overflowY: "auto", marginTop: 12 }}>
-          {empty ? (
-            <div aria-label="新会话空态" style={{ padding: "48px 8px" }}>
-              <Typography.Paragraph>
-                你好，我是 UWork 工作台助手。选择左侧空间后直接开始，或从下面的问题入手。
-              </Typography.Paragraph>
-              <Prompts
-                title="预置问题"
-                items={PRESET_QUESTIONS}
-                onItemClick={(info: { data: { label?: unknown } }) => {
-                  const label = info.data.label;
-                  if (typeof label === "string" && label) void send(label);
+        <div className="uw-chat-body" ref={bodyRef}>
+          <div className="uw-chat-col">
+            {empty ? (
+              <div aria-label="新会话空态" className="uw-chat-empty">
+                <BrandSeal size={56} />
+                <Typography.Paragraph className="uw-chat-empty-greet">
+                  你好，我是 UWork 工作台助手。选择左侧空间后直接开始，或从下面的问题入手。
+                </Typography.Paragraph>
+                <Prompts
+                  title="预置问题"
+                  items={PRESET_QUESTIONS}
+                  onItemClick={(info: { data: { label?: unknown } }) => {
+                    const label = info.data.label;
+                    if (typeof label === "string" && label) void send(label);
+                  }}
+                  vertical
+                />
+              </div>
+            ) : (
+              <Bubble.List
+                items={bubbleItems}
+                role={{
+                  user: { placement: "end" },
+                  assistant: {
+                    placement: "start",
+                    avatar: (
+                      <span className="uw-chat-ai-avatar">
+                        <ThunderboltOutlined />
+                      </span>
+                    ),
+                  },
+                  system: { placement: "start" },
                 }}
-                vertical
               />
-            </div>
-          ) : (
-            <Bubble.List items={bubbleItems} />
-          )}
-          {/* T-d04 轮次消耗尾部：同一 reply_id 结算批次（最近消费行，精度标注） */}
-          {messages.length > 0 && (
-            <Typography.Text
-              type="secondary"
-              style={{ display: "block", textAlign: "right", marginTop: 8 }}
-              data-testid="round-cost-tail"
-            >
-              本轮消耗：{roundCost ?? "——（结算中）"}
-            </Typography.Text>
-          )}
+            )}
+            {/* T-d04 轮次消耗尾部：同一 reply_id 结算批次（最近消费行，精度标注） */}
+            {messages.length > 0 && (
+              <Typography.Text className="uw-round-cost" data-testid="round-cost-tail">
+                本轮消耗：{roundCost ?? "——（结算中）"}
+              </Typography.Text>
+            )}
+          </div>
         </div>
-        <Space.Compact style={{ marginTop: 12 }} block>
-          <Sender
-            placeholder={sessionId === null ? "请先选择或创建会话" : "输入内容，Enter 发送"}
-            disabled={sessionId === null || agentId === null}
-            onSubmit={(value) => void send(value)}
-          />
-        </Space.Compact>
+        <div className="uw-chat-composer">
+          <div className="uw-composer-shell">
+            <Sender
+              value={draft}
+              onChange={setDraft}
+              placeholder={sessionId === null ? "请先选择或创建会话" : "输入内容，Enter 发送"}
+              disabled={sessionId === null || agentId === null}
+              onSubmit={(value) => void send(value)}
+            />
+          </div>
+        </div>
       </div>
     </XProvider>
   );

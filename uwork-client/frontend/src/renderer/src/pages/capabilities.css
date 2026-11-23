@@ -1,0 +1,8 @@
+/* 能力市场：网格卡片等高（摘要两行截断后底边对齐） */
+
+.uw-cap-grid .ant-col > .ant-list-item {
+  height: 100%;
+}
+.uw-cap-grid .ant-card {
+  height: 100%;
+}

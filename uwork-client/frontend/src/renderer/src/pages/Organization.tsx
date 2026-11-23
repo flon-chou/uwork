@@ -4,7 +4,7 @@
 // 自助退出（member；owner 阻止并提示先转让——P1 流程引导文案）。
 // 渲染层零 electron 导入；数据经 preload 白名单 org.* IPC（主进程 HTTP）。
 
-import {Alert, Button, Card, List, Modal, Progress, Space, Tag, Typography, message} from "antd";
+import {Alert, Button, Card, Input, List, Modal, Progress, Space, Tag, Typography, message} from "antd";
 import {useEffect, useState} from "react";
 import {useNavigate} from "react-router";
 
@@ -59,10 +59,14 @@ export default function Organization() {
   }
   if (me.organization === null) {
     return (
-      <Card style={{maxWidth: 520, margin: "48px auto"}}>
-        <Typography.Title level={4}>组织</Typography.Title>
-        <Alert type="info" message="当前账号未加入组织；可通过邮件邀请链接加入，或在控制台开通组织。" />
-      </Card>
+      <div className="uw-page">
+        <div className="uw-page-inner-narrow">
+          <Card>
+            <Typography.Title level={4}>组织</Typography.Title>
+            <Alert type="info" message="当前账号未加入组织；可通过邮件邀请链接加入，或在控制台开通组织。" />
+          </Card>
+        </div>
+      </div>
     );
   }
   const orgId = me.organization.id;
@@ -99,101 +103,111 @@ export default function Organization() {
   };
 
   return (
-    <Space direction="vertical" size="middle" style={{width: "100%", padding: 24}}>
-      <Card title={`组织 · ${me.organization.name}`} extra={<Tag>{me.role}</Tag>}>
-        <Space size="large" wrap>
-          <span>席位：{seats ? `${seats.active_used}/${seats.total}` : "-"}（待接受 {seats?.pending_invitations ?? "-"}）</span>
-          <span>状态：{me.organization.status}</span>
-          <Button danger={me.role !== "owner"} onClick={leave}>
-            退出组织
-          </Button>
-        </Space>
-      </Card>
-      <Card title={`个人额度（${quota?.period ?? "当期"}）`} size="small">
-        {quota ? (
-          <>
-            <Progress
-              percent={
-                Number(quota.quota_credits)
-                  ? Math.round((Number(quota.used_credits) / Number(quota.quota_credits)) * 100)
-                  : 0
-              }
-            />
-            <Typography.Text type="secondary">
-              已用 {quota.used_credits} / 额度 {quota.quota_credits}（余量 {quota.remaining_credits}；硬上限，无可放宽开关）
-            </Typography.Text>
-          </>
-        ) : (
-          <Alert type="info" message="管理员尚未为你配置当期月度额度" />
-        )}
-      </Card>
-      <Card title="授权模型（组织策略）" size="small">
-        <Space wrap>
-          {KNOWN_MODELS.map(model => {
-            // 整改 T13（F-18）：对齐 RoundService 收窄口径——allowed 非空才收窄；
-            // `[]`＝不收窄（授权全部公开模型），不再整页置灰语义反转
-            const authorized =
-              allowed === null || allowed.length === 0 || allowed.includes(model);
-            return authorized ? (
-              <Tag key={model} color="blue">
-                {model}
-              </Tag>
+    <div className="uw-page">
+      <div className="uw-page-inner">
+        <div className="uw-page-head">
+          <div>
+            <h1 className="uw-page-title">我的组织</h1>
+            <p className="uw-page-sub">额度、授权模型与组织空间</p>
+          </div>
+        </div>
+        <Space direction="vertical" size="middle" style={{width: "100%"}}>
+          <Card title={`组织 · ${me.organization.name}`} extra={<Tag>{me.role}</Tag>}>
+            <Space size="large" wrap>
+              <span>席位：{seats ? `${seats.active_used}/${seats.total}` : "-"}（待接受 {seats?.pending_invitations ?? "-"}）</span>
+              <span>状态：{me.organization.status}</span>
+              <Button danger={me.role !== "owner"} onClick={leave}>
+                退出组织
+              </Button>
+            </Space>
+          </Card>
+          <Card title={`个人额度（${quota?.period ?? "当期"}）`} size="small">
+            {quota ? (
+              <>
+                <Progress
+                  percent={
+                    Number(quota.quota_credits)
+                      ? Math.round((Number(quota.used_credits) / Number(quota.quota_credits)) * 100)
+                      : 0
+                  }
+                />
+                <Typography.Text type="secondary">
+                  已用 {quota.used_credits} / 额度 {quota.quota_credits}（余量 {quota.remaining_credits}；硬上限，无可放宽开关）
+                </Typography.Text>
+              </>
             ) : (
-              <Tag key={model} title="组织未授权">
-                {model}（组织未授权）
-              </Tag>
-            );
-          })}
-        </Space>
-        <Typography.Paragraph type="secondary" style={{marginTop: 8, marginBottom: 0}}>
-          灰置模型不可发起会话（三层拒绝：网关 403／预检拒／本页置灰）；白名单由组织管理员配置。
-        </Typography.Paragraph>
-      </Card>
-      <Card
-        title="组织空间"
-        size="small"
-        extra={
-          me.role === "owner" || me.role === "admin" ? (
-            <Button size="small" onClick={() => setCreating(true)}>
-              创建空间
-            </Button>
-          ) : null
-        }
-      >
-        <List
-          size="small"
-          dataSource={spaces}
-          renderItem={space => (
-            <List.Item>
-              <Space>
-                <span>{space.name}</span>
-                {space.status !== "active" ? (
-                  <Tag color="default">已归档（本地缓存归档，拒绝新轮）</Tag>
+              <Alert type="info" message="管理员尚未为你配置当期月度额度" />
+            )}
+          </Card>
+          <Card title="授权模型（组织策略）" size="small">
+            <Space wrap>
+              {KNOWN_MODELS.map(model => {
+                // 整改 T13（F-18）：对齐 RoundService 收窄口径——allowed 非空才收窄；
+                // `[]`＝不收窄（授权全部公开模型），不再整页置灰语义反转
+                const authorized =
+                  allowed === null || allowed.length === 0 || allowed.includes(model);
+                return authorized ? (
+                  <Tag key={model} color="blue">
+                    {model}
+                  </Tag>
                 ) : (
-                  <Tag color="green">可用</Tag>
-                )}
-                <Typography.Text type="secondary">v{space.version}</Typography.Text>
-              </Space>
-            </List.Item>
-          )}
-        />
-        <Typography.Paragraph type="secondary" style={{marginTop: 8, marginBottom: 0}}>
-          空间为云端目录；本机执行会话与文件夹绑定随阶段 5 工作空间落地（Q-4 口径）。
-        </Typography.Paragraph>
-      </Card>
-      <Modal
-        open={creating}
-        title="创建组织空间"
-        onCancel={() => setCreating(false)}
-        onOk={createSpace}
-      >
-        <input
-          placeholder="空间名称"
-          value={newName}
-          onChange={e => setNewName(e.target.value)}
-          style={{width: "100%", padding: 6}}
-        />
-      </Modal>
-    </Space>
+                  <Tag key={model} title="组织未授权">
+                    {model}（组织未授权）
+                  </Tag>
+                );
+              })}
+            </Space>
+            <Typography.Paragraph type="secondary" style={{marginTop: 8, marginBottom: 0}}>
+              灰置模型不可发起会话（三层拒绝：网关 403／预检拒／本页置灰）；白名单由组织管理员配置。
+            </Typography.Paragraph>
+          </Card>
+          <Card
+            title="组织空间"
+            size="small"
+            extra={
+              me.role === "owner" || me.role === "admin" ? (
+                <Button size="small" onClick={() => setCreating(true)}>
+                  创建空间
+                </Button>
+              ) : null
+            }
+          >
+            <List
+              size="small"
+              dataSource={spaces}
+              renderItem={space => (
+                <List.Item>
+                  <Space>
+                    <span>{space.name}</span>
+                    {space.status !== "active" ? (
+                      <Tag color="default">已归档（本地缓存归档，拒绝新轮）</Tag>
+                    ) : (
+                      <Tag color="green">可用</Tag>
+                    )}
+                    <Typography.Text type="secondary">v{space.version}</Typography.Text>
+                  </Space>
+                </List.Item>
+              )}
+            />
+            <Typography.Paragraph type="secondary" style={{marginTop: 8, marginBottom: 0}}>
+              空间为云端目录；本机执行会话与文件夹绑定随阶段 5 工作空间落地（Q-4 口径）。
+            </Typography.Paragraph>
+          </Card>
+          <Modal
+            open={creating}
+            title="创建组织空间"
+            onCancel={() => setCreating(false)}
+            onOk={createSpace}
+          >
+            <Input
+              placeholder="空间名称"
+              aria-label="空间名称"
+              value={newName}
+              onChange={e => setNewName(e.target.value)}
+            />
+          </Modal>
+        </Space>
+      </div>
+    </div>
   );
 }

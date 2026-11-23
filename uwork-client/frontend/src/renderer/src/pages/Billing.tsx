@@ -5,10 +5,10 @@
  * 展示层整数积分向上取整（§5.2.1，不改账本精度）；无期限批次不展示到期行（禁假值）。
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Card, Empty, List, Modal, Space, Tag, Typography } from "antd";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { ceilCredits, type BalanceView, type CreditLotView } from "../api";
 import { useAuthStore } from "../authStore";
 // T-d05：价格表（三处之三）与精算器
@@ -21,6 +21,7 @@ import { PlansSection } from "../components/PlansSection";
 import { MySubscriptionCard } from "../components/MySubscriptionCard";
 // T-d04：消费明细页（ledger 流水）
 import { LedgerTable } from "../components/LedgerTable";
+import "./billing.css";
 
 /** 批次来源文案（§5.3 source 枚举；未知来源原样展示不编造）。 */
 const LOT_SOURCE_LABELS: Record<string, string> = {
@@ -81,7 +82,14 @@ function LotCard({ lot }: { lot: CreditLotView }) {
 
 export function Billing() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [calcOpen, setCalcOpen] = useState(false);
+  // 锚点修复：/billing#plans 定位到套餐卡（同页跳转也生效）
+  useEffect(() => {
+    if (location.hash === "#plans") {
+      document.getElementById("plans")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [location.hash]);
   // T-d01：登录态才查余额（游客可浏览套餐与价格表）
   const loggedIn = useAuthStore((s) => s !== null);
   const { data, isLoading, isError } = useQuery({
@@ -97,97 +105,105 @@ export function Billing() {
   const hasTrialLot = balance?.lots.some((lot) => lot.source === "trial") ?? false;
 
   return (
-    <div style={{ maxWidth: 720, margin: "0 auto", padding: 24 }}>
-      <Typography.Title level={3}>计费与套餐</Typography.Title>
-      <Card title="积分余额" loading={isLoading}>
-        {isError || (data !== undefined && data.status !== 200) ? (
-          <Typography.Text type="danger">余额读取失败，请稍后重试。</Typography.Text>
-        ) : balance === null ? (
-          <Typography.Text>…</Typography.Text>
-        ) : (
-          <Typography.Paragraph>
-            当前余额 <strong style={{ fontSize: 28 }}>{ceilCredits(balance.balance)}</strong>{" "}
-            积分
-          </Typography.Paragraph>
+    <div className="uw-page">
+      <div className="uw-page-inner-narrow">
+        <div className="uw-page-head">
+          <div>
+            <h1 className="uw-page-title">计费与套餐</h1>
+            <p className="uw-page-sub">积分余额与消费明细</p>
+          </div>
+        </div>
+        <Card title="积分余额" loading={isLoading}>
+          {isError || (data !== undefined && data.status !== 200) ? (
+            <Typography.Text type="danger">余额读取失败，请稍后重试。</Typography.Text>
+          ) : balance === null ? (
+            <Typography.Text>…</Typography.Text>
+          ) : (
+            <div className="uw-billing-balance">
+              <span className="uw-stat-label">当前余额</span>
+              <span className="uw-stat-value">{ceilCredits(balance.balance)}</span>
+              <span className="uw-stat-label">积分</span>
+            </div>
+          )}
+        </Card>
+        {balance !== null && balance.lots.length > 0 && (
+          <Card title="积分批次" style={{ marginTop: 16 }}>
+            <List
+              dataSource={balance.lots}
+              renderItem={(lot) => <LotCard lot={lot} />}
+              rowKey={(lot) => lot.lot_id}
+            />
+          </Card>
         )}
-      </Card>
-      {balance !== null && balance.lots.length > 0 && (
-        <Card title="积分批次" style={{ marginTop: 16 }}>
-          <List
-            dataSource={balance.lots}
-            renderItem={(lot) => <LotCard lot={lot} />}
-            rowKey={(lot) => lot.lot_id}
-          />
-        </Card>
-      )}
-      {balance !== null && balance.lots.length === 0 && !exhausted && (
-        <Card style={{ marginTop: 16 }}>
-          <Empty description="暂无有效积分批次" />
-        </Card>
-      )}
-      {hasTrialLot && !exhausted && (
-        <div data-testid="trial-conversion" style={{ marginTop: 16 }}>
-          <Alert
-            type="info"
-            message="体验套餐进行中"
-            description="当前使用体验积分。体验积分用尽或到期后，可购买正式套餐转正式，历史会话保留。"
-            action={
-              <Button size="small" onClick={() => navigate("/billing#plans")}>
-                了解正式套餐
-              </Button>
-            }
-          />
-        </div>
-      )}
-      {exhausted && (
-        <div data-testid="exhausted-guide" style={{ marginTop: 16 }}>
-          <Alert
-            type="warning"
-            message="积分已用尽或已到期，发送新消息将被拦截"
-            description={
-              <Space direction="vertical">
-                <Typography.Text>历史会话仍可完整回看，不受影响。</Typography.Text>
-                <Typography.Text>购买正式套餐或充值后即可继续发送新消息。</Typography.Text>
-                <Button type="primary" onClick={() => navigate("/billing#plans")}>
-                  购买正式套餐
+        {balance !== null && balance.lots.length === 0 && !exhausted && (
+          <Card style={{ marginTop: 16 }}>
+            <Empty description="暂无有效积分批次" />
+          </Card>
+        )}
+        {hasTrialLot && !exhausted && (
+          <div data-testid="trial-conversion" style={{ marginTop: 16 }}>
+            <Alert
+              type="info"
+              message="体验套餐进行中"
+              description="当前使用体验积分。体验积分用尽或到期后，可购买正式套餐转正式，历史会话保留。"
+              action={
+                <Button size="small" onClick={() => navigate("/billing#plans")}>
+                  了解正式套餐
                 </Button>
-              </Space>
-            }
-          />
-        </div>
-      )}
-      {/* T-d05：价格表（三处之三；含 upcoming 公告条与分时规则）＋精算器入口 */}
-      <Card
-        title="价格表"
-        style={{ marginTop: 16 }}
-        extra={
-          <Button size="small" onClick={() => setCalcOpen(true)}>
-            精算器
-          </Button>
-        }
-      >
-        <PricingTable />
-      </Card>
-      <Modal
-        open={calcOpen}
-        title="精算器（预估积分）"
-        footer={null}
-        onCancel={() => setCalcOpen(false)}
-      >
-        <PricingCalculator models={pricing.data?.models ?? []} />
-      </Modal>
-      {/* T-d02：我的套餐卡（登录态；空态引导购买；升级差价明细；无降级入口） */}
-      {loggedIn && <MySubscriptionCard />}
-      {/* T-d01：套餐卡与下单面（游客可浏览；支付二维码＋订单轮询在 PlansSection 内） */}
-      <Card title="套餐" style={{ marginTop: 16 }}>
-        <PlansSection />
-      </Card>
-      {/* T-d04：消费明细（登录态；ledger 流水分页） */}
-      {loggedIn && (
-        <Card title="消费明细" style={{ marginTop: 16 }}>
-          <LedgerTable />
+              }
+            />
+          </div>
+        )}
+        {exhausted && (
+          <div data-testid="exhausted-guide" style={{ marginTop: 16 }}>
+            <Alert
+              type="warning"
+              message="积分已用尽或已到期，发送新消息将被拦截"
+              description={
+                <Space direction="vertical">
+                  <Typography.Text>历史会话仍可完整回看，不受影响。</Typography.Text>
+                  <Typography.Text>购买正式套餐或充值后即可继续发送新消息。</Typography.Text>
+                  <Button type="primary" onClick={() => navigate("/billing#plans")}>
+                    购买正式套餐
+                  </Button>
+                </Space>
+              }
+            />
+          </div>
+        )}
+        {/* T-d05：价格表（三处之三；含 upcoming 公告条与分时规则）＋精算器入口 */}
+        <Card
+          title="价格表"
+          style={{ marginTop: 16 }}
+          extra={
+            <Button size="small" onClick={() => setCalcOpen(true)}>
+              精算器
+            </Button>
+          }
+        >
+          <PricingTable />
         </Card>
-      )}
+        <Modal
+          open={calcOpen}
+          title="精算器（预估积分）"
+          footer={null}
+          onCancel={() => setCalcOpen(false)}
+        >
+          <PricingCalculator models={pricing.data?.models ?? []} />
+        </Modal>
+        {/* T-d02：我的套餐卡（登录态；空态引导购买；升级差价明细；无降级入口） */}
+        {loggedIn && <MySubscriptionCard />}
+        {/* T-d01：套餐卡与下单面（游客可浏览；支付二维码＋订单轮询在 PlansSection 内） */}
+        <Card title="套餐" id="plans" style={{ marginTop: 16 }}>
+          <PlansSection />
+        </Card>
+        {/* T-d04：消费明细（登录态；ledger 流水分页） */}
+        {loggedIn && (
+          <Card title="消费明细" style={{ marginTop: 16 }}>
+            <LedgerTable />
+          </Card>
+        )}
+      </div>
     </div>
   );
 }

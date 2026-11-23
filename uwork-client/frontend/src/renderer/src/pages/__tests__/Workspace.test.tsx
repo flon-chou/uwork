@@ -1,8 +1,10 @@
 // T-a02 组件测试（US-CLI-11/16；§8.6）：两组分组渲染、空态入口、收起交互。
 // preload 桥（window.uwork）打桩——workspace.list 返回内核 GET /v1/spaces 投影。
+// H-4 生产接线：工作空间页「进入会话」创建（或复用）会话后进参数路由。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Workspace } from "../Workspace";
 import type { AuthCallResult } from "../../api";
@@ -37,14 +39,27 @@ function stubWorkspace(
           ? ok(org)
           : Promise.resolve({ status: 200, body: {} }),
     },
+    // H-4：进入会话桩（创建/复用会话→参数路由）
+    chat: {
+      enter: (options?: { spaceId?: string }) =>
+        Promise.resolve({
+          status: 200,
+          session_id: "sess-w1",
+          agent_id: "agent-w1",
+          created: true,
+          ...(options?.spaceId !== undefined ? { bind_status: 200 } : {}),
+        }),
+    },
   });
 }
 
-function renderWorkspace() {
+function renderWorkspace(ui?: React.ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <Workspace />
+      <MemoryRouter>
+        {ui ?? <Workspace />}
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -144,5 +159,54 @@ describe("Workspace 空间两组（T-a02）", () => {
     expect(
       screen.getAllByRole("button", { name: /迁移会话到此空间/ }).length,
     ).toBeGreaterThan(0);
+  });
+
+  it("H-4 进入会话：空间行入口带 spaceId 调 chat.enter 并进参数路由", async () => {
+    stubWorkspace([
+      { id: "sp-normal-1", name: "政务文档", kind: "normal", status: "active" },
+    ]);
+    const enter = vi.fn().mockResolvedValue({
+      status: 200,
+      session_id: "sess-w1",
+      agent_id: "agent-w1",
+      created: true,
+      bind_status: 200,
+    });
+    (window.uwork as unknown as { chat: { enter: typeof enter } }).chat = { enter };
+    renderWorkspace(
+      <Routes>
+        <Route path="/" element={<Workspace />} />
+        <Route
+          path="/chat/:sessionId/:agentId"
+          element={<div data-testid="chat-route-reached">会话工作台路由</div>}
+        />
+      </Routes>,
+    );
+    fireEvent.click(await screen.findByTestId("enter-chat-sp-normal-1"));
+    await waitFor(() => expect(enter).toHaveBeenCalledWith({ spaceId: "sp-normal-1" }));
+    expect(await screen.findByTestId("chat-route-reached")).toBeInTheDocument();
+  });
+
+  it("H-4 进入会话：页头入口不带空间绑定，同样进参数路由", async () => {
+    stubWorkspace([]);
+    const enter = vi.fn().mockResolvedValue({
+      status: 200,
+      session_id: "sess-w2",
+      agent_id: "agent-w2",
+      created: false,
+    });
+    (window.uwork as unknown as { chat: { enter: typeof enter } }).chat = { enter };
+    renderWorkspace(
+      <Routes>
+        <Route path="/" element={<Workspace />} />
+        <Route
+          path="/chat/:sessionId/:agentId"
+          element={<div data-testid="chat-route-reached">会话工作台路由</div>}
+        />
+      </Routes>,
+    );
+    fireEvent.click(await screen.findByTestId("enter-chat-header"));
+    await waitFor(() => expect(enter).toHaveBeenCalledWith(undefined));
+    expect(await screen.findByTestId("chat-route-reached")).toBeInTheDocument();
   });
 });

@@ -27,10 +27,24 @@ const SUBSCRIPTION = {
   revision: 1,
 };
 
-function stubBridge(opts?: { subscriptionStatus?: number; subscription?: unknown }) {
+function stubBridge(opts?: { subscriptionStatus?: number; subscription?: unknown; orderStatus?: string }) {
   const setAutoRenew = vi.fn().mockImplementation((_enabled: boolean) => ok({ auto_renew: false }));
   const cancelSubscription = vi.fn().mockImplementation(() =>
     ok({ status: "cancel_requested", note: "权益保留至当前周期结束" }),
+  );
+  const orderStatus = opts?.orderStatus ?? "paid";
+  const createOrder = vi.fn().mockImplementation(() =>
+    ok({
+      id: "o1",
+      order_type: "upgrade",
+      status: "created",
+      amount: "13.33",
+      out_trade_no: "T1",
+      code_url: "weixin://wxpay/bizpayurl?pr=upgrade",
+    }),
+  );
+  const getOrder = vi.fn().mockImplementation(() =>
+    ok({ id: "o1", status: orderStatus, amount: "13.33", out_trade_no: "T1" }),
   );
   vi.stubGlobal("uwork", {
     billing: {
@@ -71,8 +85,8 @@ function stubBridge(opts?: { subscriptionStatus?: number; subscription?: unknown
             ],
           },
         ]),
-      createOrder: () => ok({ id: "o1", order_type: "upgrade", status: "paid", amount: "26.61", out_trade_no: "T1" }),
-      getOrder: () => ok({ id: "o1", status: "paid" }),
+      createOrder,
+      getOrder,
       subscription: () =>
         opts?.subscriptionStatus !== undefined && opts.subscriptionStatus !== 200
           ? Promise.resolve({ status: opts.subscriptionStatus, body: { code: "SUBSCRIPTION_NOT_FOUND" } })
@@ -82,7 +96,7 @@ function stubBridge(opts?: { subscriptionStatus?: number; subscription?: unknown
     },
   });
   authStore.set({ accountId: "acct00000001", email: "a@b.c" });
-  return { setAutoRenew, cancelSubscription };
+  return { setAutoRenew, cancelSubscription, createOrder, getOrder };
 }
 
 function renderBilling() {
@@ -157,6 +171,43 @@ describe("我的套餐卡（T-d02 前端半边）", () => {
     const detail = await screen.findByTestId("upgrade-detail");
     expect(within(detail).getByText(/差价/)).toBeInTheDocument();
     expect(within(detail).getByText(/支付回调后立即生效/)).toBeInTheDocument();
+  });
+
+  it("M-3 升级支付闭环：下单带渠道与目标版本 → 二维码弹窗 → 轮询收敛 paid", async () => {
+    const user = userEvent.setup();
+    const { createOrder, getOrder } = stubBridge();
+    renderBilling();
+    const card = await screen.findByTestId("my-subscription");
+    await user.click(within(card).getByRole("button", { name: /升\s*级/ }));
+    await user.click(await screen.findByRole("button", { name: /支付差价升级/ }));
+    // 下单不丢 code_url：直接进支付二维码弹窗（与套餐购买同一 PaymentQrModal）
+    expect(createOrder).toHaveBeenCalledWith({
+      plan_version_id: "pv0000000002",
+      channel: "wechat",
+    });
+    const modal = await screen.findByTestId("payment-modal");
+    expect(within(modal).getByText(/等待支付确认|支付成功/)).toBeInTheDocument();
+    // 轮询收敛 paid → 成功反馈
+    expect(await screen.findByTestId("payment-paid")).toBeInTheDocument();
+    expect(getOrder).toHaveBeenCalledWith("o1");
+  });
+
+  it("M-3 升级下单失败：如实提示未产生扣款，不弹支付二维码", async () => {
+    const user = userEvent.setup();
+    stubBridge();
+    renderBilling();
+    const card = await screen.findByTestId("my-subscription");
+    vi.stubGlobal("uwork", {
+      ...window.uwork,
+      billing: {
+        ...window.uwork.billing,
+        createOrder: () => Promise.resolve({ status: 429, body: { detail: "请求过于频繁" } }),
+      },
+    });
+    await user.click(within(card).getByRole("button", { name: /升\s*级/ }));
+    await user.click(await screen.findByRole("button", { name: /支付差价升级/ }));
+    expect(await screen.findByText(/下单失败/)).toBeInTheDocument();
+    expect(screen.queryByTestId("payment-modal")).not.toBeInTheDocument();
   });
 
   it("负例：界面无降级入口（无「降级」操作按钮；引导＝关闭自动续费到期重购）", async () => {

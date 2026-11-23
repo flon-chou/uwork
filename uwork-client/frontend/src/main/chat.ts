@@ -100,7 +100,124 @@ function closeStream(sessionKey: string): void {
   }
 }
 
+/** JSON 响应解析（透传非 JSON 体为 detail）。 */
+async function readJson(response: Response): Promise<Record<string, unknown>> {
+  const raw = await response.text();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return { detail: raw };
+  }
+}
+
+/**
+ * 进入会话（H-4 生产接线；US-CLI-53）：确保工作台助手 Agent（复用既有或创建）→
+ * 复用该 Agent 最近会话（官方列表 newest first）或创建新会话 → 可选绑定空间
+ * （§8.13 /v1/sessions/{id}/bind）。返回 sessionId/agentId 供渲染层构造参数路由。
+ */
+async function enterChat(options?: {
+  fresh?: boolean;
+  spaceId?: string;
+}): Promise<{
+  status: number;
+  session_id?: string;
+  agent_id?: string;
+  created?: boolean;
+  agent_created?: boolean;
+  bind_status?: number;
+  detail?: string;
+}> {
+  // Agent：官方 GET /agent/ 复用首个；无则按冒烟同形态创建默认工作台助手
+  const agentsResponse = await kernelFetch("/agent/");
+  const agents = (await readJson(agentsResponse)).agents;
+  let agentId: string | null = null;
+  if (Array.isArray(agents) && agents.length > 0) {
+    const first = agents[0] as { agent_id?: unknown; id?: unknown };
+    agentId = typeof first.agent_id === "string" ? first.agent_id : typeof first.id === "string" ? first.id : null;
+  }
+  let createdAgent = false;
+  if (agentId === null) {
+    const agentResponse = await kernelFetch("/agent/", {
+      method: "POST",
+      body: JSON.stringify({ name: "UWork 工作台助手", model: "dashscope/qwen-plus" }),
+    });
+    const body = await readJson(agentResponse);
+    if (typeof body.agent_id === "string") {
+      agentId = body.agent_id;
+      createdAgent = true;
+    } else {
+      return { status: 502 };
+    }
+  }
+  // Session：非 fresh 复用最近会话（官方列表 newest first；记录 id 见 _RecordBase）；
+  // 否则官方 POST /sessions/
+  if (options?.fresh !== true) {
+    const listResponse = await kernelFetch(
+      `/sessions/?agent_id=${encodeURIComponent(agentId)}`,
+    );
+    const list = await readJson(listResponse);
+    if (Array.isArray(list.sessions) && list.sessions.length > 0) {
+      const newest = list.sessions[0] as {
+        session_id?: unknown;
+        session?: { id?: unknown; session_id?: unknown };
+      };
+      const record = newest.session ?? {};
+      const sessionId =
+        typeof newest.session_id === "string"
+          ? newest.session_id
+          : typeof record.session_id === "string"
+            ? record.session_id
+            : typeof record.id === "string"
+              ? record.id
+              : null;
+      if (sessionId !== null) return { status: 200, session_id: sessionId, agent_id: agentId, created: false };
+    }
+  }
+  const sessionResponse = await kernelFetch("/sessions/", {
+    method: "POST",
+    body: JSON.stringify({ agent_id: agentId, name: "工作台会话" }),
+  });
+  const sessionBody = await readJson(sessionResponse);
+  if (sessionResponse.status !== 200 && sessionResponse.status !== 201) {
+    return { status: sessionResponse.status };
+  }
+  const sessionId =
+    typeof sessionBody.session_id === "string" ? sessionBody.session_id : null;
+  if (sessionId === null) return { status: 502 };
+  // 可选绑定空间（§8.13 bind 行；绑定失败不阻断进入——如实带 bind_status）
+  let bindStatus: number | null = null;
+  if (typeof options?.spaceId === "string" && options.spaceId !== "") {
+    const bindResponse = await kernelFetch(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/bind`,
+      { method: "POST", body: JSON.stringify({ space_id: options.spaceId }) },
+    );
+    bindStatus = bindResponse.status;
+  }
+  return {
+    status: 200,
+    session_id: sessionId,
+    agent_id: agentId,
+    created: true,
+    ...(createdAgent ? { agent_created: true } : {}),
+    ...(bindStatus === null ? {} : { bind_status: bindStatus }),
+  };
+}
+
 export function registerChatIpc(resolveWindow: () => BrowserWindow | null): void {
+  // 进入会话（登录门＋创建/复用会话；渲染层据此构造 /chat/:sessionId/:agentId）
+  ipcMain.handle(
+    "chat:enter",
+    async (_e, options?: { fresh?: boolean; spaceId?: string }) => {
+      if (activeAccountId() === null) return { status: 401, detail: "未登录" };
+      try {
+        return await enterChat(options);
+      } catch (err) {
+        return { status: 503, detail: `内核未启动或不可达: ${String(err)}` };
+      }
+    },
+  );
+
   // 打开/关闭 SSE 通道
   ipcMain.handle(
     "chat:open",

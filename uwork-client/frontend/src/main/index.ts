@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
 import { homedir } from "node:os";
 import path from "node:path";
 import { registerAuthIpc } from "./auth";
@@ -10,8 +10,11 @@ import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from ".
 // 阶段 5 T-d03：个人计费面 IPC
 import { registerBillingIpc } from "./billing";
 // 阶段 5 T-d07：设备级设置 IPC（settings.device.json）
-import { registerSettingsIpc } from "./settings-ipc";
-// 阶段 5 T-d08：应用内更新（策略层＋electron-updater 挂接）
+import { registerSettingsIpc, registerModelPreferencesIpc } from "./settings-ipc";
+import { loadDeviceSettings } from "./settings";
+// 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 面）
+import { registerKbIpc } from "./kb";
+// 阶段 5 T-d08：应用内更新（策略层＋安装链挂接）
 import { registerUpdaterIpc, scheduleUpdateChecks } from "./updater-ipc";
 // 阶段 5 T-d09：首启建目录＋旧根检测（迁移引导位；MigrationWizard 由泳道 b 承载）
 import { defaultLegacyRoot, ensureDataRoot, legacyRootHint } from "./first-run";
@@ -104,8 +107,11 @@ async function bootstrap(): Promise<void> {
   registerInviteIpc();
   // 阶段 5 T-d03：个人计费面 IPC
   registerBillingIpc();
-  // 阶段 5 T-d07：设备级设置 IPC
+  // 阶段 5 T-d07：设备级设置 IPC ＋泳道 c 模型偏好段（M-4 收口）
   registerSettingsIpc();
+  registerModelPreferencesIpc();
+  // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 票据通道）
+  registerKbIpc();
   // 阶段 5 T-d08：更新 IPC＋启动延迟/每日检查调度
   registerUpdaterIpc();
   scheduleUpdateChecks();
@@ -121,16 +127,40 @@ async function bootstrap(): Promise<void> {
   registerCapabilitiesIpc(); // 阶段 5 T-b03：能力市场消费面 IPC
   registerExpertsIpc(); // 阶段 5 T-b08：专家域 IPC
   registerMigrationIpc(); // 阶段 5 T-b09：旧能力迁移向导 IPC
+  // 首帧种子：外观/皮肤偏好经 URL 传入渲染层（index.html 内联脚本首帧前落 data 属性）
+  const persisted = loadDeviceSettings(dataRoot()).settings.appearance;
+  const appearanceSeed = {
+    mode: persisted.mode === "system"
+      ? (nativeTheme.shouldUseDarkColors ? "dark" : "light")
+      : persisted.mode,
+    theme: persisted.theme,
+  };
   const win = new BrowserWindow({
-    width: 1024,
-    height: 700,
+    width: 1280,
+    height: 820,
+    minWidth: 960,
+    minHeight: 640,
+    // macOS 红绿灯内嵌侧栏顶部拖拽区；其余平台保留系统框
+    titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
+    trafficLightPosition: { x: 16, y: 18 },
+    backgroundColor: appearanceSeed.theme === "dai"
+      ? (appearanceSeed.mode === "dark" ? "#0a0d14" : "#edeff4")
+      : (appearanceSeed.mode === "dark" ? "#0c110e" : "#ece8df"),
     webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js") },
   });
   const rendererUrl = process.env.ELECTRON_RENDERER_URL;
   if (rendererUrl) {
-    await win.loadURL(rendererUrl);
+    const url = new URL(rendererUrl);
+    url.searchParams.set("uwBrightness", appearanceSeed.mode);
+    url.searchParams.set("uwTheme", appearanceSeed.theme);
+    await win.loadURL(url.toString());
   } else {
-    await win.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
+    await win.loadFile(path.join(__dirname, "..", "renderer", "index.html"), {
+      query: {
+        uwBrightness: appearanceSeed.mode,
+        uwTheme: appearanceSeed.theme,
+      },
+    });
   }
   win.webContents.on(
     "console-message",

@@ -8,6 +8,7 @@
 import {Alert, Badge, Button, Card, List, Modal, Space, Spin, Tabs, Tag, Typography, message} from "antd";
 import {useEffect, useState} from "react";
 import {useNavigate} from "react-router";
+import "./capabilities.css";
 
 interface MarketItem {
   capability_id: string;
@@ -122,96 +123,104 @@ export default function Capabilities() {
   };
 
   return (
-    <Space direction="vertical" style={{width: "100%"}} size="middle">
-      <Typography.Title level={3} style={{margin: 0}}>能力市场</Typography.Title>
-      {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
-      <Tabs
-        activeKey={kind}
-        onChange={(key) => setKind(key as MarketItem["kind"])}
-        items={KIND_TABS.map((tab) => ({
-          key: tab.key,
-          label: <span>{tab.label}</span>,
-        }))}
-      />
-      <List
-        grid={{gutter: 12, column: 2}}
-        dataSource={items ?? []}
-        locale={{emptyText: items === null ? <Spin /> : "暂无能力"}}
-        renderItem={(item) => {
-          const existing = installedOf(item.capability_id);
-          const blocked = unauthorized(item.capability_id);
-          const latest = item.versions[0]?.version ?? "";
-          return (
-            <List.Item>
-              <Card
-                title={
-                  <Space>
-                    {existing ? (
-                      <Badge count="已安装" style={{backgroundColor: "#52c41a"}}
-                        data-testid={`installed-${item.capability_id}`}>
-                        <Button type="link" size="small" style={{padding: 0}}
-                          onClick={() => setDetail(existing)}>
-                          {item.display_name}
-                        </Button>
-                      </Badge>
-                    ) : (
-                      <span>{item.display_name}</span>
-                    )}
-                    <Tag>{ORIGIN_LABELS[existing?.origin ?? "marketplace"]}</Tag>
+    <div className="uw-page">
+      <div className="uw-page-inner">
+        <div className="uw-page-head">
+          <div>
+            <h1 className="uw-page-title">能力市场</h1>
+            <p className="uw-page-sub">插件 · 技能 · 连接器</p>
+          </div>
+        </div>
+        {error && <Alert style={{marginBottom: 12}} type="error" showIcon message={error} closable onClose={() => setError(null)} />}
+        <Tabs
+          activeKey={kind}
+          onChange={(key) => setKind(key as MarketItem["kind"])}
+          items={KIND_TABS.map((tab) => ({
+            key: tab.key,
+            label: <span>{tab.label}</span>,
+          }))}
+        />
+        <List
+          className="uw-cap-grid"
+          grid={{gutter: 12, column: 2}}
+          dataSource={items ?? []}
+          locale={{emptyText: items === null ? <Spin /> : "暂无能力"}}
+          renderItem={(item) => {
+            const existing = installedOf(item.capability_id);
+            const blocked = unauthorized(item.capability_id);
+            const latest = item.versions[0]?.version ?? "";
+            return (
+              <List.Item>
+                <Card
+                  title={
+                    <Space>
+                      {existing ? (
+                        <Badge count="已安装" style={{backgroundColor: "var(--uw-status-success-icon)"}}
+                          data-testid={`installed-${item.capability_id}`}>
+                          <Button type="link" size="small" style={{padding: 0}}
+                            onClick={() => setDetail(existing)}>
+                            {item.display_name}
+                          </Button>
+                        </Badge>
+                      ) : (
+                        <span>{item.display_name}</span>
+                      )}
+                      <Tag>{ORIGIN_LABELS[existing?.origin ?? "marketplace"]}</Tag>
+                    </Space>
+                  }
+                >
+                  {/* 四要素：名称（标题）/摘要/发布者/版本 */}
+                  <Typography.Paragraph type="secondary" ellipsis={{rows: 2}} style={{marginBottom: 8}}>
+                    {item.summary ?? "（无摘要）"}
+                  </Typography.Paragraph>
+                  <Space direction="vertical" size={2}>
+                    <Typography.Text type="secondary">发布者：{item.publisher}</Typography.Text>
+                    <Typography.Text type="secondary">版本：{latest}</Typography.Text>
                   </Space>
-                }
-              >
-                {/* 四要素：名称（标题）/摘要/发布者/版本 */}
-                <Typography.Paragraph type="secondary" ellipsis={{rows: 2}} style={{marginBottom: 8}}>
-                  {item.summary ?? "（无摘要）"}
-                </Typography.Paragraph>
-                <Space direction="vertical" size={2}>
-                  <Typography.Text type="secondary">发布者：{item.publisher}</Typography.Text>
-                  <Typography.Text type="secondary">版本：{latest}</Typography.Text>
-                </Space>
-                <Space style={{marginTop: 12, width: "100%", justifyContent: "space-between"}}>
-                  {blocked ? (
-                    <>
-                      <Typography.Text type="warning">组织未授权</Typography.Text>
-                      <TooltipLink>安装需组织管理员授权</TooltipLink>
-                    </>
-                  ) : (
-                    <Typography.Text type="secondary">&nbsp;</Typography.Text>
-                  )}
-                  <Button
-                    type="primary"
-                    disabled={blocked || existing !== undefined || installing !== null}
-                    loading={installing === item.capability_id}
-                    onClick={() => void onInstall(item)}
-                  >
-                    {existing ? "已安装" : "安装"}
-                  </Button>
-                </Space>
-              </Card>
-            </List.Item>
-          );
-        }}
-      />
-      <Modal
-        open={detail !== null}
-        title={detail ? `已安装 · ${detail.capability_id}` : ""}
-        onCancel={() => setDetail(null)}
-        onOk={() => {
-          setDetail(null);
-          void navigate("/home");
-        }}
-        okText="前往管理"
-        cancelText="关闭"
-      >
-        {detail && (
-          <Space direction="vertical">
-            <Typography.Text>版本：{detail.version}</Typography.Text>
-            <Typography.Text>来源：{ORIGIN_LABELS[detail.origin] ?? detail.origin}</Typography.Text>
-            <Typography.Text code style={{fontSize: 12}}>{detail.directory}</Typography.Text>
-          </Space>
-        )}
-      </Modal>
-    </Space>
+                  <Space style={{marginTop: 12, width: "100%", justifyContent: "space-between"}}>
+                    {blocked ? (
+                      <>
+                        <Typography.Text type="warning">组织未授权</Typography.Text>
+                        <TooltipLink>安装需组织管理员授权</TooltipLink>
+                      </>
+                    ) : (
+                      <Typography.Text type="secondary">&nbsp;</Typography.Text>
+                    )}
+                    <Button
+                      type="primary"
+                      disabled={blocked || existing !== undefined || installing !== null}
+                      loading={installing === item.capability_id}
+                      onClick={() => void onInstall(item)}
+                    >
+                      {existing ? "已安装" : "安装"}
+                    </Button>
+                  </Space>
+                </Card>
+              </List.Item>
+            );
+          }}
+        />
+        <Modal
+          open={detail !== null}
+          title={detail ? `已安装 · ${detail.capability_id}` : ""}
+          onCancel={() => setDetail(null)}
+          onOk={() => {
+            setDetail(null);
+            void navigate("/home");
+          }}
+          okText="前往管理"
+          cancelText="关闭"
+        >
+          {detail && (
+            <Space direction="vertical">
+              <Typography.Text>版本：{detail.version}</Typography.Text>
+              <Typography.Text>来源：{ORIGIN_LABELS[detail.origin] ?? detail.origin}</Typography.Text>
+              <Typography.Text code style={{fontSize: 12}}>{detail.directory}</Typography.Text>
+            </Space>
+          )}
+        </Modal>
+      </div>
+    </div>
   );
 }
 

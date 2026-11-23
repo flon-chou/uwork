@@ -1,16 +1,21 @@
 /**
- * 设备级设置 IPC 面（阶段 5 T-d07）：外观三选一的读写通道。
- * settings.ts 保持纯逻辑（可测）；本文件只做 electron 挂接。渲染层零 electron 导入。
+ * 设置域 IPC 面（阶段 5 T-d07 外观段＋M-4「留统筹」收口泳道 c 模型偏好段）：
+ * - 外观三选一：settings.device.json 读写（settings.ts 纯逻辑可测）。
+ * - 模型目录：内核本地 GET /v1/models（§8.13；票据＋Bearer 透传取云端覆盖层）。
+ * - 模型偏好：云端 GET/PUT /v1/me/model-preferences（§9.10；直连形制沿 billing.ts），
+ *   断网回退主进程内最近一次成功快照并带 cached_at 标注（§3.11.1 展示口径）。
+ * 本文件只做 electron 挂接；渲染层零 electron 导入。
  */
 
 import { ipcMain } from "electron";
 import { dataRoot } from "./paths";
 import { loadDeviceSettings, saveDeviceSettings, type AppearanceMode } from "./settings";
+import { activeAccountId, authedJsonDirect, currentBearerToken, supervisor } from "./auth";
 
 export function registerSettingsIpc(): void {
-  ipcMain.handle("settings:getAppearance", async (): Promise<{ mode: AppearanceMode }> => {
+  ipcMain.handle("settings:getAppearance", async (): Promise<{ mode: AppearanceMode; theme: string }> => {
     const { settings } = loadDeviceSettings(dataRoot());
-    return { mode: settings.appearance.mode };
+    return { mode: settings.appearance.mode, theme: settings.appearance.theme };
   });
 
   ipcMain.handle(
@@ -21,6 +26,119 @@ export function registerSettingsIpc(): void {
       }
       saveDeviceSettings(dataRoot(), { appearance: { mode } });
       return { mode, recovered: false };
+    },
+  );
+
+  ipcMain.handle("settings:getTheme", async (): Promise<{ theme: string }> => {
+    const { settings } = loadDeviceSettings(dataRoot());
+    return { theme: settings.appearance.theme };
+  });
+
+  ipcMain.handle("settings:setTheme", async (_e, theme: string): Promise<{ theme: string }> => {
+    saveDeviceSettings(dataRoot(), { appearance: { theme } });
+    return { theme };
+  });
+}
+
+// —— 泳道 c 模型偏好段（M-4 收口；US-CLI-22/23/24；§8.13/§9.10）——
+// 返回形态对齐渲染层自持类型（api.ts）：models＝内核合并视图本体（降级＝
+// overlay_available=false＋仅官方卡）；preferences＝带 status 的扁平视图。
+
+/** 偏好最近一次成功快照（主进程内；断网回退用，含缓存时间标注）。 */
+let preferenceSnapshot: { pref_version: number; defaults: Record<string, unknown>; overrides: Record<string, unknown>; cached_at: string } | null =
+  null;
+
+function rememberSnapshot(view: Record<string, unknown>): void {
+  preferenceSnapshot = {
+    pref_version: typeof view.pref_version === "number" ? view.pref_version : 0,
+    defaults:
+      view.defaults !== undefined && typeof view.defaults === "object" && view.defaults !== null
+        ? (view.defaults as Record<string, unknown>)
+        : {},
+    overrides:
+      view.overrides !== undefined && typeof view.overrides === "object" && view.overrides !== null
+        ? (view.overrides as Record<string, unknown>)
+        : {},
+    cached_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+  };
+}
+
+export function registerModelPreferencesIpc(): void {
+  // 模型目录（内核 GET /v1/models；Authorization 透传取云端覆盖层，§8.13 T-c03 登记；
+  // 内核不可达＝降级空目录＋overlay_available=false，与内核自身降级形态同型）
+  ipcMain.handle("settings:models", async () => {
+    const accountId = activeAccountId();
+    if (accountId === null) return { overlay_available: false, models: [] };
+    const token = await currentBearerToken();
+    try {
+      const response = await supervisor.request("/v1/models", {
+        headers: {
+          accept: "application/json",
+          ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+          "x-uwork-kernel-ticket": supervisor.ticket(accountId),
+        },
+      });
+      if (!response.ok) return { overlay_available: false, models: [] };
+      const body = (await response.json()) as Record<string, unknown>;
+      return {
+        overlay_available: body.overlay_available === true,
+        models: Array.isArray(body.models) ? body.models : [],
+      };
+    } catch {
+      return { overlay_available: false, models: [] };
+    }
+  });
+
+  // 偏好读（云端 GET /v1/me/model-preferences；断网回退快照＋cached_at 标注，§3.11.1）
+  ipcMain.handle("settings:preferences", async () => {
+    const degraded = (status: number): Record<string, unknown> =>
+      preferenceSnapshot !== null
+        ? { status, ...preferenceSnapshot }
+        : { status, pref_version: 0, defaults: {}, overrides: {} };
+    if (activeAccountId() === null) return degraded(401);
+    let result;
+    try {
+      result = await authedJsonDirect("/v1/me/model-preferences");
+    } catch (err) {
+      result = { status: 502, body: { detail: `云端不可达: ${String(err)}` } };
+    }
+    if (result.status === 200) {
+      rememberSnapshot(result.body);
+      return { status: 200, ...result.body };
+    }
+    // 失败不静默假装：带快照则回退展示（cached_at 标注），无快照如实带空态
+    return degraded(result.status);
+  });
+
+  // 偏好写（云端 PUT /v1/me/model-preferences；全量替换、后写胜出，§9.10）
+  ipcMain.handle(
+    "settings:savePreferences",
+    async (
+      _e,
+      payload: { defaults: Record<string, unknown>; overrides: Record<string, unknown> },
+    ) => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      if (
+        payload === null ||
+        typeof payload !== "object" ||
+        typeof payload.defaults !== "object" ||
+        typeof payload.overrides !== "object" ||
+        payload.defaults === null ||
+        payload.overrides === null
+      ) {
+        return { status: 422, body: { detail: "偏好载荷不合法（须含 defaults/overrides 对象）" } };
+      }
+      let result;
+      try {
+        result = await authedJsonDirect("/v1/me/model-preferences", {
+          method: "PUT",
+          body: payload,
+        });
+      } catch (err) {
+        return { status: 502, body: { detail: `云端不可达: ${String(err)}` } };
+      }
+      if (result.status === 200) rememberSnapshot(result.body);
+      return result;
     },
   );
 }

@@ -1,0 +1,97 @@
+/* 概览页：hero 带（同屏唯一渐变面）＋快捷入口网格 */
+
+.uw-home-hero {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 22px 24px;
+  margin-bottom: 16px;
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-lg);
+  background: var(--uw-gradient-hero);
+  box-shadow: var(--uw-shadow-xs);
+}
+.uw-home-hero-text {
+  flex: 1;
+  min-width: 0;
+}
+.uw-home-hero-title {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--uw-text-primary);
+}
+.uw-home-hero-sub {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--uw-text-secondary);
+}
+.uw-home-hero-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.uw-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+@media (max-width: 1100px) {
+  .uw-quick-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.uw-quick-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+  box-shadow: var(--uw-shadow-xs);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background var(--uw-t-fast) var(--uw-ease), border-color var(--uw-t-fast) var(--uw-ease);
+}
+.uw-quick-card:hover {
+  background: var(--uw-hover-brand);
+  border-color: var(--uw-border-default);
+}
+.uw-quick-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: var(--uw-action-primary-soft);
+  color: var(--uw-action-primary-text);
+  font-size: 16px;
+}
+.uw-quick-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.uw-quick-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--uw-text-primary);
+}
+.uw-quick-desc {
+  font-size: 12px;
+  color: var(--uw-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.uw-quick-arrow {
+  font-size: 11px;
+  color: var(--uw-text-quaternary);
+}

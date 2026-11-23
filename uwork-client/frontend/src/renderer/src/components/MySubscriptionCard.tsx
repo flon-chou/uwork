@@ -1,14 +1,16 @@
 /**
  * 「我的套餐」卡（T-d02 前端半边；US-CLI-73）：版本/周期/auto_renew 开关/到期；
- * 升级入口带差价明细（P-6 折算＋立即生效说明）；退订二次确认（权益保留至 period_end，
- * 无退款路径）；一次性充值包无订阅行（空态引导购买）。无降级入口（§5.3 裁定：
- * 引导＝关闭自动续费 → 到期重购，界面不提供降级操作）。
+ * 升级入口带差价明细（P-6 折算＋立即生效说明）＋M-3 支付闭环（复用 PlansSection
+ * 同一 PaymentQrModal：下单成功弹二维码轮询，与套餐购买一致）；退订二次确认
+ * （权益保留至 period_end，无退款路径）；一次性充值包无订阅行（空态引导购买）。
+ * 无降级入口（§5.3 裁定：引导＝关闭自动续费 → 到期重购，界面不提供降级操作）。
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Descriptions, Modal, Popconfirm, Space, Switch, Tag, Typography } from "antd";
+import { Button, Card, Descriptions, Modal, Popconfirm, Space, Switch, Tag, Typography, message } from "antd";
 import { useState } from "react";
-import type { PublicPlanView } from "../api";
+import type { OrderView, PublicPlanView } from "../api";
+import { PaymentQrModal } from "./PaymentQrModal";
 import {
   cycleDays,
   remainingDays,
@@ -41,6 +43,9 @@ export function MySubscriptionCard() {
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeTarget, setUpgradeTarget] = useState<string | null>(null);
   const [cancelNote, setCancelNote] = useState<string | null>(null);
+  // M-3：升级订单（下单成功弹二维码轮询——与 PlansSection 同一支付链）
+  const [upgradeOrder, setUpgradeOrder] = useState<OrderView | null>(null);
+  const [upgrading, setUpgrading] = useState(false);
   const { data, refetch } = useQuery({
     queryKey: ["me-subscription"],
     staleTime: 60_000,
@@ -146,14 +151,25 @@ export function MySubscriptionCard() {
         title="升级套餐（差价明细）"
         okText="支付差价升级"
         cancelText="取消"
+        confirmLoading={upgrading}
         onOk={() => {
-          setUpgradeOpen(false);
-          if (upgradeTarget !== null) {
-            void window.uwork.billing.createOrder({
-              plan_version_id: upgradeTarget,
-              channel: "wechat",
-            });
+          if (upgradeTarget === null) {
+            setUpgradeOpen(false);
+            return;
           }
+          // M-3：下单成功弹二维码轮询（code_url 不再丢弃）；失败如实提示可重试
+          setUpgrading(true);
+          void window.uwork.billing
+            .createOrder({ plan_version_id: upgradeTarget, channel: "wechat" })
+            .then((result) => {
+              if (result.status === 200 || result.status === 201) {
+                setUpgradeOpen(false);
+                setUpgradeOrder(result.body as unknown as OrderView);
+              } else {
+                message.error("下单失败，请稍后重试（未产生扣款）");
+              }
+            })
+            .finally(() => setUpgrading(false));
         }}
         onCancel={() => setUpgradeOpen(false)}
       >
@@ -177,6 +193,8 @@ export function MySubscriptionCard() {
           );
         })()}
       </Modal>
+      {/* M-3：升级支付闭环（二维码＋订单轮询；与套餐购买同一 PaymentQrModal） */}
+      <PaymentQrModal order={upgradeOrder} onClose={() => setUpgradeOrder(null)} />
     </Card>
   );
 }

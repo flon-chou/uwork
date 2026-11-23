@@ -1,7 +1,8 @@
 /**
- * 更新器 electron 挂接（阶段 5 T-d08）：策略层（updater.ts）经 IPC 面向渲染层；
- * 生产形态桥接 electron-updater（autoUpdater：setAutoDownload(false)/setAutoInstallOnAppQuit(false)
- * ——下载与安装均用户手动触发，2026-11-07 裁定）。下载落数据根 cache/。
+ * 更新器 electron 挂接（阶段 5 T-d08；M-2 真接安装链 2026-11-23）：策略层
+ * （updater.ts）经 IPC 面向渲染层。下载落数据根 cache/；安装＝用户确认后
+ * 退出进程并 detached 拉起已验签安装器（installer-launch.ts 平台分派——
+ * 下载与安装均用户手动触发，2026-11-07 裁定）。退出前先优雅停内核（§11.8 协同）。
  * 检查时机＝启动延迟 30s＋每日（decideNextCheck）＋设置页手动入口。
  * 真机安装链路（签名/公证/更新服务）无授权环境——Q-6 记阻断；本挂接以本地 Fake feed
  * （UWORK_UPDATE_FEED env）驱动自动化，不冒称真机验证。
@@ -10,6 +11,8 @@
 import { app, BrowserWindow, ipcMain } from "electron";
 import path from "node:path";
 import { dataRoot } from "./paths";
+import { supervisor } from "./auth";
+import { launchInstaller } from "./installer-launch";
 import {
   CURRENT_VERSION,
   STARTUP_DELAY_MS,
@@ -69,9 +72,16 @@ export function registerUpdaterIpc(): void {
     return result;
   });
 
-  // 安装确认（用户确认退出安装；electron-updater quitAndInstall 生产形态——真机链路阻断）
+  // 安装确认（§11.3 安装形态：退出进程并拉起已验签安装器；退出前优雅停内核）
   ipcMain.handle("updater:installConfirmed", async () => {
     if (pendingFile === null) return { status: "no-pending" };
+    const launch = launchInstaller(process.platform, pendingFile);
+    if (!launch.ok) {
+      // 拉起失败不退出应用（旧版保持可用，可重试）
+      return { status: "failed", reason: launch.reason ?? "安装器拉起失败" };
+    }
+    await supervisor.stop(); // §11.3/§11.8：安装退出前先优雅停内核
+    app.quit();
     return { status: "confirmed", file: pendingFile };
   });
 

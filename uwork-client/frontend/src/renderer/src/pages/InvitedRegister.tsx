@@ -3,9 +3,10 @@
 // 已登录账号则为接受路径（邮箱不一致给 INVITATION_EMAIL_MISMATCH 提示与换号引导）。
 // 渲染层零 electron 导入（GUARDRAIL-14），全部经 preload 白名单 IPC。
 
-import {Button, Card, Form, Input, Typography, message} from "antd";
+import {Button, Form, Input, Typography, message} from "antd";
 import {useEffect, useState} from "react";
 import {useNavigate} from "react-router";
+import {AuthLayout} from "../components/AuthLayout";
 
 
 export default function InvitedRegister({token}: {token: string}) {
@@ -51,8 +52,7 @@ export default function InvitedRegister({token}: {token: string}) {
   };
 
   return (
-    <Card style={{maxWidth: 420, margin: "48px auto"}}>
-      <Typography.Title level={4}>接受组织邀请</Typography.Title>
+    <AuthLayout title="接受组织邀请" subtitle="设置密码后一步建号并加入组织。">
       {emailMismatch ? (
         <>
           <Typography.Paragraph type="warning">
@@ -86,6 +86,6 @@ export default function InvitedRegister({token}: {token: string}) {
           </Button>
         </Form>
       )}
-    </Card>
+    </AuthLayout>
   );
 }

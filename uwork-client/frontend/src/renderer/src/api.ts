@@ -87,12 +87,14 @@ interface UworkBridge {
     // T-d04：消费明细（GET /api/v1/me/ledger 流水分页）
     ledger: (page?: number, size?: number) => Promise<AuthCallResult>;
   };
-  // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一）
+  // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一＋皮肤）
   settings: {
-    getAppearance: () => Promise<{ mode: "light" | "dark" | "system" }>;
+    getAppearance: () => Promise<{ mode: "light" | "dark" | "system"; theme?: string }>;
     setAppearance: (mode: string) => Promise<{ mode: "light" | "dark" | "system" }>;
-    // 阶段 5 T-c03：模型偏好域（内核 /v1/models 合并视图＋云端偏好读写；
-    // 可选成员——preload 白名单通道接线由统筹落，页面测试以桩桥承载）
+    getTheme?: () => Promise<{ theme: string }>;
+    setTheme?: (theme: string) => Promise<{ theme: string }>;
+    // 阶段 5 T-c03＋M-4 收口：模型偏好域（内核 /v1/models 合并视图＋云端偏好读写）；
+    // 成员保持可选形——消费方保留缺桥显式提示分支，页面测试以桩桥承载
     models?: () => Promise<ModelsCatalogResult>;
     preferences?: () => Promise<PreferencesResult>;
     savePreferences?: (payload: {
@@ -134,8 +136,15 @@ interface UworkBridge {
     deleteMemory: (spaceId: string, memoryId: string) => Promise<AuthCallResult>;
     dream: (spaceId: string) => Promise<AuthCallResult>;
   };
-  // 阶段 5 T-a07：会话工作台（SSE 通道＋发送＋打断；§8.13 interrupt 行）
+  // 阶段 5 T-a07＋H-4 生产接线：会话工作台（enter＝创建/复用会话；SSE 通道＋发送＋打断；§8.13）
   chat: {
+    enter: (options?: { fresh?: boolean; spaceId?: string }) => Promise<{
+      status: number;
+      session_id?: string;
+      agent_id?: string;
+      created?: boolean;
+      detail?: string;
+    }>;
     open: (sessionId: string, agentId: string) => Promise<{ ok: boolean }>;
     close: (sessionId: string) => Promise<{ ok: boolean }>;
     send: (
@@ -149,7 +158,8 @@ interface UworkBridge {
     ) => () => void;
   };
 
-  // 阶段 5 T-c07：本地知识库域（内核 /v1/kb 面，§8.13；可选域——接线同 settings）
+  // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC；
+  // 成员保持可选形——消费方保留缺桥显式提示分支）
   kb?: {
     list: () => Promise<KbListResult>;
     create: (payload: {name: string; embedding_model: string; dimensions: number}) => Promise<AuthCallResult>;

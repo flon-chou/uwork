@@ -13,6 +13,8 @@ import {
   type MemoryEntryView,
   type SpaceRowView,
 } from "../api";
+import { useEnterChat } from "../useEnterChat";
+import "./workspace.css";
 
 /**
  * 工作空间页（阶段 5 T-a02；US-CLI-11/16；§8.6）：左侧两组、均可收起——
@@ -43,16 +45,17 @@ interface SpaceGroupProps {
   title: string;
   items: SpaceRowView[];
   emptyText: string;
+  selectedId?: string | null;
   actions?: (space: SpaceRowView) => React.ReactNode;
   onSelect?: (space: SpaceRowView) => void;
 }
 
 /** 收起式分组（两组语义同口径；aria-expanded 供组件测试断言）。 */
-function SpaceGroup({ title, items, emptyText, actions, onSelect }: SpaceGroupProps) {
+function SpaceGroup({ title, items, emptyText, selectedId, actions, onSelect }: SpaceGroupProps) {
   const [open, setOpen] = useState(true);
   return (
-    <section aria-label={title}>
-      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+    <section aria-label={title} className="uw-ws-group">
+      <div className="uw-ws-group-head">
         <Button
           type="text"
           size="small"
@@ -62,27 +65,28 @@ function SpaceGroup({ title, items, emptyText, actions, onSelect }: SpaceGroupPr
         >
           {title}
         </Button>
-        <Typography.Text type="secondary">{items.length}</Typography.Text>
+        <span className="uw-ws-count">{items.length}</span>
       </div>
       {open &&
         (items.length > 0 ? (
-          <List
-            size="small"
-            dataSource={items}
-            renderItem={(space) => (
-              <List.Item
-                key={space.id}
-                actions={actions ? [actions(space)] : undefined}
-                style={{ padding: "4px 0 4px 16px" }}
+          items.map((space) => (
+            <div
+              key={space.id}
+              className={`uw-ws-row${selectedId === space.id ? " uw-ws-row-selected" : ""}`}
+            >
+              <Button
+                type="text"
+                size="small"
+                className="uw-ws-name"
+                onClick={() => onSelect?.(space)}
               >
-                <Button type="text" size="small" onClick={() => onSelect?.(space)}>
-                  {space.name}
-                </Button>
-              </List.Item>
-            )}
-          />
+                {space.name}
+              </Button>
+              {actions && <div className="uw-ws-row-actions">{actions(space)}</div>}
+            </div>
+          ))
         ) : (
-          <Typography.Text type="secondary" style={{ display: "block", padding: "4px 0 4px 16px" }}>
+          <Typography.Text type="secondary" className="uw-ws-empty-text">
             {emptyText}
           </Typography.Text>
         ))}
@@ -178,7 +182,7 @@ function FolderPanel({ space }: { space: SpaceRowView }) {
   });
 
   return (
-    <section aria-label={`${space.name} 文件夹`} style={{ marginTop: 8, padding: 12 }}>
+    <section aria-label={`${space.name} 文件夹`} className="uw-ws-panel">
       <Typography.Text strong>「{space.name}」绑定文件夹</Typography.Text>
       {folders.length > 0 ? (
         <List
@@ -189,7 +193,7 @@ function FolderPanel({ space }: { space: SpaceRowView }) {
               key={folder.id}
               actions={[
                 folder.is_primary ? (
-                  <Tag key="primary" color="blue">
+                  <Tag key="primary" className="uw-tag-primary">
                     主文件夹
                   </Tag>
                 ) : (
@@ -215,7 +219,7 @@ function FolderPanel({ space }: { space: SpaceRowView }) {
             >
               <Space size="small">
                 {folder.real_path}
-                {!folder.available && <Tag color="red">已失效</Tag>}
+                {!folder.available && <Tag className="uw-tag-error">已失效</Tag>}
               </Space>
             </List.Item>
           )}
@@ -290,7 +294,7 @@ function MemoryPanel({ space }: { space: SpaceRowView }) {
   });
 
   return (
-    <section aria-label={`${space.name} 记忆`} style={{ marginTop: 8, padding: 12 }}>
+    <section aria-label={`${space.name} 记忆`} className="uw-ws-panel">
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <Typography.Text strong>「{space.name}」记忆</Typography.Text>
         <Button
@@ -323,21 +327,12 @@ function MemoryPanel({ space }: { space: SpaceRowView }) {
             >
               <Space size="small" direction="vertical">
                 <Space size="small">
-                  <Tag color={entry.kind === "digest" ? "purple" : "green"}>
+                  <Tag className={entry.kind === "digest" ? "uw-tag-gold" : "uw-tag-success"}>
                     {entry.kind === "digest" ? "整理产物" : "会话记忆"}
                   </Tag>
                   <Typography.Text strong>{entry.title}</Typography.Text>
                 </Space>
-                <Typography.Text
-                  type="secondary"
-                  style={{
-                    whiteSpace: "pre-wrap",
-                    display: "block",
-                    maxWidth: 360,
-                    maxHeight: "4.5em",
-                    overflow: "hidden",
-                  }}
-                >
+                <Typography.Text type="secondary" className="uw-memory-content">
                   {entry.content}
                 </Typography.Text>
               </Space>
@@ -355,6 +350,7 @@ function MemoryPanel({ space }: { space: SpaceRowView }) {
 
 export function Workspace() {
   const queryClient = useQueryClient();
+  const enterChat = useEnterChat();
   const [creating, setCreating] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -445,6 +441,14 @@ export function Workspace() {
 
   const customActions = (space: SpaceRowView) => (
     <Space size="small">
+      <Button
+        type="link"
+        size="small"
+        data-testid={`enter-chat-${space.id}`}
+        onClick={() => void enterChat({ spaceId: space.id })}
+      >
+        进入会话
+      </Button>
       {renamingId === space.id ? (
         <Input
           size="small"
@@ -494,87 +498,114 @@ export function Workspace() {
   );
 
   return (
-    <div style={{ minHeight: "100vh", padding: 24 }}>
-      <Typography.Title level={4}>工作空间</Typography.Title>
-      <div style={{ maxWidth: 520 }}>
-        <SpaceGroup
-          title="按会话"
-          items={bySession}
-          emptyText="暂无按会话默认空间"
-          onSelect={(space) => setSelectedSpaceId(space.id)}
-        />
-        <div style={{ height: 16 }} />
-        <SpaceGroup
-          title="自定义空间"
-          items={custom}
-          emptyText="暂无自定义空间"
-          actions={customActions}
-          onSelect={(space) => setSelectedSpaceId(space.id)}
-        />
-        <Modal
-          title="迁移会话到其他空间"
-          open={migrateOpen}
-          onOk={() =>
-            migrateCall.mutate({
-              sessionId: migrateSession,
-              target: migrateTarget ?? "",
-            })
-          }
-          onCancel={() => setMigrateOpen(false)}
-          okText="迁移"
-        >
-          <Space direction="vertical" style={{ width: "100%" }}>
-            <Input
-              placeholder="会话 ID"
-              value={migrateSession}
-              onChange={(event) => setMigrateSession(event.target.value)}
-              aria-label="迁移会话 ID"
-            />
-            <Typography.Text type="secondary">
-              目标空间：{custom.find((sp) => sp.id === migrateTarget)?.name ?? migrateTarget ?? "—"}
-            </Typography.Text>
-            <Typography.Text type="secondary">
-              空闲会话可迁移；记忆不随迁（§8.3）；组织空间间迁移需管理员。
-            </Typography.Text>
-          </Space>
-        </Modal>
-        {selectedSpace !== null && <FolderPanel space={selectedSpace} />}
-        {selectedSpace !== null && <MemoryPanel space={selectedSpace} />}
-        {custom.length === 0 && !creating && (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="用工作空间组织会话、文件夹与记忆，不同任务的上下文互不干扰"
-            style={{ marginTop: 16 }}
+    <div className="uw-ws">
+      <aside className="uw-ws-side">
+        <div className="uw-ws-side-head">
+          <span className="uw-ws-side-title">工作空间</span>
+          {/* H-4：页头进入会话（不绑定空间） */}
+          <Button
+            type="primary"
+            size="small"
+            data-testid="enter-chat-header"
+            onClick={() => void enterChat()}
           >
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => setCreating(true)}
+            进入会话
+          </Button>
+        </div>
+        <div className="uw-ws-side-scroll">
+          <SpaceGroup
+            title="按会话"
+            items={bySession}
+            emptyText="暂无按会话默认空间"
+            selectedId={selectedSpaceId}
+            onSelect={(space) => setSelectedSpaceId(space.id)}
+          />
+          <SpaceGroup
+            title="自定义空间"
+            items={custom}
+            emptyText="暂无自定义空间"
+            selectedId={selectedSpaceId}
+            actions={customActions}
+            onSelect={(space) => setSelectedSpaceId(space.id)}
+          />
+          {custom.length === 0 && !creating && (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="用工作空间组织会话、文件夹与记忆，不同任务的上下文互不干扰"
+              style={{ marginTop: 16 }}
             >
-              新建空间
-            </Button>
-          </Empty>
-        )}
-        {(creating || custom.length > 0) && (
-          <Space.Compact style={{ marginTop: 16, width: 320 }}>
-            <Input
-              placeholder="新空间名称"
-              value={draftName}
-              onChange={(event) => setDraftName(event.target.value)}
-              onPressEnter={() => draftName.trim() && createSpace.mutate(draftName.trim())}
-              aria-label="新空间名称"
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => setCreating(true)}
+              >
+                新建空间
+              </Button>
+            </Empty>
+          )}
+          {(creating || custom.length > 0) && (
+            <Space.Compact style={{ marginTop: 16, width: "100%" }}>
+              <Input
+                placeholder="新空间名称"
+                value={draftName}
+                onChange={(event) => setDraftName(event.target.value)}
+                onPressEnter={() => draftName.trim() && createSpace.mutate(draftName.trim())}
+                aria-label="新空间名称"
+              />
+              <Button
+                type="primary"
+                loading={createSpace.isPending}
+                disabled={!draftName.trim()}
+                onClick={() => createSpace.mutate(draftName.trim())}
+              >
+                新建空间
+              </Button>
+            </Space.Compact>
+          )}
+        </div>
+      </aside>
+      <div className="uw-ws-detail">
+        {selectedSpace !== null ? (
+          <div className="uw-ws-detail-inner">
+            <FolderPanel space={selectedSpace} />
+            <MemoryPanel space={selectedSpace} />
+          </div>
+        ) : (
+          <div className="uw-ws-detail-empty">
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="选择左侧空间，查看绑定文件夹与记忆"
             />
-            <Button
-              type="primary"
-              loading={createSpace.isPending}
-              disabled={!draftName.trim()}
-              onClick={() => createSpace.mutate(draftName.trim())}
-            >
-              新建空间
-            </Button>
-          </Space.Compact>
+          </div>
         )}
       </div>
+      <Modal
+        title="迁移会话到其他空间"
+        open={migrateOpen}
+        onOk={() =>
+          migrateCall.mutate({
+            sessionId: migrateSession,
+            target: migrateTarget ?? "",
+          })
+        }
+        onCancel={() => setMigrateOpen(false)}
+        okText="迁移"
+      >
+        <Space direction="vertical" style={{ width: "100%" }}>
+          <Input
+            placeholder="会话 ID"
+            value={migrateSession}
+            onChange={(event) => setMigrateSession(event.target.value)}
+            aria-label="迁移会话 ID"
+          />
+          <Typography.Text type="secondary">
+            目标空间：{custom.find((sp) => sp.id === migrateTarget)?.name ?? migrateTarget ?? "—"}
+          </Typography.Text>
+          <Typography.Text type="secondary">
+            空闲会话可迁移；记忆不随迁（§8.3）；组织空间间迁移需管理员。
+          </Typography.Text>
+        </Space>
+      </Modal>
     </div>
   );
 }

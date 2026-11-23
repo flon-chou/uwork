@@ -34,7 +34,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 路径不写 subscription_id；trial 仍不受理下单）；组织侧建团首购/续购/升级按三项判定；
  * purchase_context 同事务持久化；business_key 幂等（同参回读、异参 ORDER_REQUEST_CONFLICT）；
  * 返回渠道支付凭据（code_url，P-12）。回调半边＝handlePaymentCallback（验签后幂等→
- * 履约事务→payment_conflict 不退款）。
+ * 履约事务→payment_conflict 不退款）；升级差价计价时点＝§5.3 2026-11-23 M-8 裁定：
+ * 下单金额仅为预览不锁定，支付回调时点复算剩余天数入账，实付与复算不符置 payment_conflict。
  */
 @Service
 public class OrderService {
@@ -273,16 +274,43 @@ public class OrderService {
             if (!"created".equals(String.valueOf(locked.get("status")))) {
                 return;
             }
-            // 金额比对（整改 T03；F-03；§5.12）：渠道回传金额可验证且与应付不等 → payment_conflict
-            // 留痕不入账（保留 paid_at、原 conflict_reason 语义「金额不符」），受「未处置不得重复发放」约束
-            BigDecimal expected = (BigDecimal) locked.get("amount");
-            if (amount != null && expected != null && amount.compareTo(expected) != 0) {
+            // 金额比对（整改 T03；F-03；§5.12＋M-8 计价时点裁定 §5.3）：应付基准＝
+            // payableAtCallback——upgrade 订单以支付回调时点复算差价（下单金额仅预览不锁定，
+            // 剩余天数按回调 clock 计、公式不变）；revision 与下单期望不一致的陈旧单不复算
+            // （金额面不动，交履约侧 revision_mismatch 处置，防冲突原因被金额面改写）。
+            // 渠道回传金额可验证且与应付不等 → payment_conflict 留痕不入账（复算不符携带
+            // 应付/实付供人工定差，先例 HAZARD-25 资金显式待人工），受「未处置不得重复发放」约束
+            Payable payable = payableAtCallback(locked);
+            if (amount != null && payable.amount() != null
+                    && amount.compareTo(payable.amount()) != 0) {
+                String reason = payable.recalculated()
+                        ? "金额不符（差价复算应付=" + payable.amount().toPlainString()
+                                + "，实付=" + amount.toPlainString() + "）"
+                        : "金额不符";
                 jdbc.update(
                         "UPDATE business_order SET status = 'payment_conflict', paid_at = ?,"
-                                + " conflict_reason = '金额不符' WHERE id = ?",
+                                + " conflict_reason = ? WHERE id = ?",
                         Timestamp.from(clock.now()),
+                        reason,
                         locked.get("id"));
                 return;
+            }
+            // 复算一致且异于下单预览：按复算值入账（不按预览值入账，M-8）＋审计留痕
+            BigDecimal previewAmount = (BigDecimal) locked.get("amount");
+            if (payable.recalculated() && payable.amount().compareTo(previewAmount) != 0) {
+                jdbc.update(
+                        "UPDATE business_order SET amount = ? WHERE id = ?",
+                        payable.amount(),
+                        locked.get("id"));
+                locked.put("amount", payable.amount());
+                audit.append(
+                        "order.amount_reconciled",
+                        purchaserOf(String.valueOf(locked.get("purchase_context"))),
+                        null,
+                        Map.of(
+                                "order_id", String.valueOf(locked.get("id")),
+                                "preview_amount", previewAmount,
+                                "paid_amount", payable.amount()));
             }
             if (locked.get("fulfillment_at") != null) {
                 return; // 幂等：已履约只回读（重复回调/迟到重放不二次入账、不改判）
@@ -504,7 +532,10 @@ public class OrderService {
         return "upgrade"; // 版本升级或席位扩容（P-6 差价为正）
     }
 
-    /** 金额：first/renewal＝版本价；upgrade＝P-6 差价 (新−旧)×剩余天数/周期天数（负值拒）。 */
+    /**
+     * 金额（下单半边＝预览，M-8 §5.3 计价时点：不构成锁定）：first/renewal＝版本价；
+     * upgrade＝P-6 差价 (新−旧)×剩余天数/周期天数（负值拒）。支付回调时点复算见 payableAtCallback。
+     */
     private BigDecimal resolveAmount(
             String orderType,
             Map<String, Object> subject,
@@ -536,20 +567,88 @@ public class OrderService {
                     false);
         }
         BigDecimal oldPrice = current.price();
-        long cycleDays = "yearly".equals(current.billingCycle()) ? 365 : 30;
-        long remaining = Duration.between(clock.now(), current.periodEnd().toInstant()).toDays();
-        if (remaining < 0) {
-            remaining = 0;
-        }
         BigDecimal diff = price.subtract(oldPrice);
         if (diff.signum() <= 0) {
             throw new ApiException(
                     ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST,
                     "降级不受理（P-6：差价须为正；降级走到期重购）");
         }
-        return diff.multiply(BigDecimal.valueOf(remaining))
+        return proratedUpgradeDiff(price, oldPrice, current.billingCycle(), clock.now(),
+                current.periodEnd().toInstant());
+    }
+
+    /**
+     * P-6 差价算式（§5.3 公式，不随计价时点变化；下单预览与回调复算共用同一算式）：
+     * (新−旧)×剩余天数/周期总天数，剩余天数=period_end−计价时点（不足一日截断），2 位 HALF_UP，下限 0.01。
+     */
+    private static BigDecimal proratedUpgradeDiff(
+            BigDecimal newPrice,
+            BigDecimal oldPrice,
+            String oldBillingCycle,
+            Instant now,
+            Instant periodEnd) {
+        long cycleDays = "yearly".equals(oldBillingCycle) ? 365 : 30;
+        long remaining = Duration.between(now, periodEnd).toDays();
+        if (remaining < 0) {
+            remaining = 0;
+        }
+        return newPrice.subtract(oldPrice)
+                .multiply(BigDecimal.valueOf(remaining))
                 .divide(BigDecimal.valueOf(cycleDays), 2, RoundingMode.HALF_UP)
                 .max(new BigDecimal("0.01"));
+    }
+
+    /** 回调应付基准（M-8 §5.3 计价时点）：upgrade＝回调时点复算差价；其余＝订单存续金额。 */
+    private record Payable(BigDecimal amount, boolean recalculated) {}
+
+    /**
+     * 支付回调时点应付复算：upgrade 且当前在期订阅 revision 与下单期望一致时，按回调 clock
+     * 复算 P-6 差价（旧价/周期/period_end 取自该在期订阅，新价取订单目标版本——已发布版本
+     * 不可变，价基与下单预览同源）；revision 不一致或无在期订阅时不复算（返回订单存续金额，
+     * 陈旧/缺订阅交履约侧 revision_mismatch/subscription_missing 冲突处置）。
+     */
+    private Payable payableAtCallback(Map<String, Object> order) {
+        BigDecimal stored = (BigDecimal) order.get("amount");
+        if (!"upgrade".equals(String.valueOf(order.get("order_type")))) {
+            return new Payable(stored, false); // first/renewal 无时间依赖，版本价即应付
+        }
+        List<Map<String, Object>> subs = jdbc.queryForList(
+                "SELECT s.revision, s.period_end, pv.price AS old_price, pv.billing_cycle AS"
+                        + " old_cycle FROM business_subscription s JOIN business_plan_version pv"
+                        + " ON pv.id = s.plan_version_id WHERE s.owner_type = ? AND s.owner_id = ?"
+                        + " AND s.status IN ('active','past_due')",
+                order.get("owner_type"),
+                order.get("owner_id"));
+        if (subs.isEmpty()) {
+            return new Payable(stored, false);
+        }
+        Map<String, Object> sub = subs.get(0);
+        Integer expected = (Integer) order.get("expected_subscription_revision");
+        if (expected == null || ((Number) sub.get("revision")).intValue() != expected) {
+            return new Payable(stored, false);
+        }
+        BigDecimal newPrice = jdbc.queryForObject(
+                "SELECT price FROM business_plan_version WHERE id = ?",
+                BigDecimal.class,
+                order.get("plan_version_id"));
+        return new Payable(
+                proratedUpgradeDiff(
+                        newPrice,
+                        (BigDecimal) sub.get("old_price"),
+                        String.valueOf(sub.get("old_cycle")),
+                        clock.now(),
+                        ((Timestamp) sub.get("period_end")).toInstant()),
+                true);
+    }
+
+    /** 审计 actor＝下单账号（purchase_context.purchaser_account_id，与履约审计同口径）。 */
+    private static String purchaserOf(String contextJson) {
+        try {
+            String purchaser = JSONUtil.parseObj(contextJson).getStr("purchaser_account_id");
+            return purchaser == null ? "system" : purchaser;
+        } catch (Exception e) {
+            return "system"; // 载荷不可解析按系统动作留痕（不阻断入账）
+        }
     }
 
     private String businessKey(

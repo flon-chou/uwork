@@ -87,6 +87,9 @@ public class CapabilityMarketController {
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_LENGTH, String.valueOf(length))
                 .header("X-UWork-Archive-Sha256", row.archiveSha256())
+                // 签名随制品一并下发（H-2 云端半边）：内核凭 signature＋archive_sha256 做
+                // Ed25519 验签（§3.3.1 verifying 口径），客户端主进程下载编排须原样转交
+                .header("X-UWork-Signature", row.signature())
                 .contentType(MediaType.parseMediaType("application/zip"))
                 .body(new FileSystemResource(file));
     }
@@ -116,6 +119,8 @@ public class CapabilityMarketController {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("version", row.version());
         view.put("archive_sha256", row.archiveSha256());
+        // 版本元数据同源下发签名（H-2 云端半边）：与下载响应头一致，供客户端装配验签参数
+        view.put("signature", row.signature());
         view.put("published_at", row.publishedAt() == null ? null : row.publishedAt().toInstant());
         return view;
     }

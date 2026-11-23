@@ -244,6 +244,148 @@ class PersonalSubscriptionIT extends ItBase {
         assertThat(remainings.get(1)).isEqualByComparingTo("9000");
     }
 
+    // ===== M-8 计价时点（§5.3 2026-11-23 裁定）：下单仅预览，回调时点复算差额 =====
+
+    /** 拖延数日后回调：复算一致 → 履约入账且订单金额回写复算值（不按预览值入账）。 */
+    @Test
+    void 升级下单金额仅预览_拖延回调复算一致按复算值入账() throws Exception {
+        String token = newUser("t-d02-m8-ok@example.com");
+        String accountId = accountId("t-d02-m8-ok@example.com");
+        pay(createdId(order(token, V1)));
+        seedRemainingWithGuard(accountId);
+        // 下单＝预览：(90−30)×20/30=40.00（仅为预览不锁定，展示面同旧）
+        MvcResult created = mvc.perform(order(token, V2))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.order_type").value("upgrade"))
+                .andReturn();
+        String orderId = com.jayway.jsonpath.JsonPath.read(
+                created.getResponse().getContentAsString(), "$.id");
+        assertThat((Double) com.jayway.jsonpath.JsonPath.read(
+                        created.getResponse().getContentAsString(), "$.amount"))
+                .isEqualTo(40.0);
+        // 拖延 5 日后支付：复算 (90−30)×15/30=30.00，实付与复算一致 → 履约
+        delayFiveDays(accountId);
+        payWithAmount(orderId, "30.00");
+        assertThat(statusOf(orderId)).isEqualTo("paid");
+        // 入账金额＝复算值（预览 40.00 不入账）＋复算审计留痕（资金显式）
+        assertThat(jdbc.queryForObject(
+                        "SELECT amount FROM business_order WHERE id = ?",
+                        BigDecimal.class,
+                        orderId))
+                .isEqualByComparingTo("30.00");
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM system_audit_event WHERE action ="
+                                + " 'order.amount_reconciled'",
+                        Integer.class))
+                .isEqualTo(1);
+        // 履约生效：版本切换＋revision+1＋新批次 9000（旧批次 3000 不收回，D-03）
+        var subscription = jdbc.queryForMap(
+                "SELECT plan_version_id, revision FROM business_subscription WHERE"
+                        + " owner_type = 'account' AND owner_id = ? AND status IN"
+                        + " ('active','past_due')",
+                accountId);
+        assertThat(String.valueOf(subscription.get("plan_version_id"))).isEqualTo(V2);
+        assertThat(((Number) subscription.get("revision")).intValue()).isEqualTo(2);
+        List<BigDecimal> remainings = jdbc.query(
+                "SELECT remaining FROM business_credit_lot WHERE owner_type = 'account' AND"
+                        + " owner_id = ? ORDER BY remaining",
+                (rs, i) -> rs.getBigDecimal(1),
+                accountId);
+        assertThat(remainings).hasSize(2);
+        assertThat(remainings.get(0)).isEqualByComparingTo("3000");
+        assertThat(remainings.get(1)).isEqualByComparingTo("9000");
+    }
+
+    /** 拖延数日后金额不符（多收/少收两向）→ payment_conflict 不履约，原因携带复算应付与实付。 */
+    @Test
+    void 升级拖延回调金额不符_多收少收两向paymentConflict() throws Exception {
+        // 多收向：按下单预览 40.00 支付，回调复算应付 30.00（剩余天数随拖延衰减）
+        String overToken = newUser("t-d02-m8-over@example.com");
+        String overAccount = accountId("t-d02-m8-over@example.com");
+        pay(createdId(order(overToken, V1)));
+        seedRemainingWithGuard(overAccount);
+        String overId = createdId(order(overToken, V2));
+        assertThat(jdbc.queryForObject(
+                        "SELECT amount FROM business_order WHERE id = ?",
+                        BigDecimal.class,
+                        overId))
+                .isEqualByComparingTo("40.00"); // 预览金额（渠道凭据按此收款）
+        delayFiveDays(overAccount);
+        payWithAmount(overId, "40.00");
+        assertThat(statusOf(overId)).isEqualTo("payment_conflict");
+        assertThat(jdbc.queryForObject(
+                        "SELECT conflict_reason FROM business_order WHERE id = ?",
+                        String.class,
+                        overId))
+                .contains("金额不符")
+                .contains("复算应付=30.00")
+                .contains("实付=40.00");
+        // 不履约：订阅未切换/revision 不变/无新批次；paid_at 留痕（HAZARD-25 资金显式待人工）
+        assertThat(jdbc.queryForObject(
+                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
+                                + " 'account' AND owner_id = ? AND status IN ('active','past_due')",
+                        String.class,
+                        overAccount))
+                .isEqualTo(V1);
+        assertThat(jdbc.queryForObject(
+                        "SELECT revision FROM business_subscription WHERE owner_type = 'account'"
+                                + " AND owner_id = ? AND status IN ('active','past_due')",
+                        Integer.class,
+                        overAccount))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM business_credit_lot WHERE owner_type = 'account'"
+                                + " AND owner_id = ?",
+                        Integer.class,
+                        overAccount))
+                .isEqualTo(1); // 仅首购批次，升级批次未发放
+        assertThat(jdbc.queryForObject(
+                        "SELECT paid_at IS NOT NULL AND fulfillment_at IS NULL FROM"
+                                + " business_order WHERE id = ?",
+                        Boolean.class,
+                        overId))
+                .isTrue();
+        // 少收向：实付 25.00 < 复算 30.00 → 同置 payment_conflict（方向不放宽）
+        String underToken = newUser("t-d02-m8-under@example.com");
+        String underAccount = accountId("t-d02-m8-under@example.com");
+        pay(createdId(order(underToken, V1)));
+        seedRemainingWithGuard(underAccount);
+        String underId = createdId(order(underToken, V2));
+        delayFiveDays(underAccount);
+        payWithAmount(underId, "25.00");
+        assertThat(statusOf(underId)).isEqualTo("payment_conflict");
+        assertThat(jdbc.queryForObject(
+                        "SELECT conflict_reason FROM business_order WHERE id = ?",
+                        String.class,
+                        underId))
+                .contains("复算应付=30.00")
+                .contains("实付=25.00");
+        assertThat(jdbc.queryForObject(
+                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
+                                + " 'account' AND owner_id = ? AND status IN ('active','past_due')",
+                        String.class,
+                        underAccount))
+                .isEqualTo(V1);
+    }
+
+    /** M-8 用例基底：剩余 20 天＋12 小时余量——floor 截断对毫秒级库/JVM 时钟差稳定（预览恒 40.00）。 */
+    private void seedRemainingWithGuard(String accountId) {
+        jdbc.update(
+                "UPDATE business_subscription SET period_start = NOW(6) - INTERVAL 10 DAY,"
+                        + " period_end = NOW(6) + INTERVAL 20 DAY + INTERVAL 12 HOUR WHERE"
+                        + " owner_type = 'account' AND owner_id = ?",
+                accountId);
+    }
+
+    /** M-8 拖延等价：period_end 回拨 5 日（剩余 20→15 天，复算应付 40.00→30.00）。 */
+    private void delayFiveDays(String accountId) {
+        jdbc.update(
+                "UPDATE business_subscription SET period_start = period_start - INTERVAL 5 DAY,"
+                        + " period_end = period_end - INTERVAL 5 DAY WHERE owner_type = 'account'"
+                        + " AND owner_id = ?",
+                accountId);
+    }
+
     // ===== 试用转正式：同事务（试用行 canceled/auto_renew=0/revision+1；批次保留）=====
 
     @Test
@@ -545,6 +687,19 @@ class PersonalSubscriptionIT extends ItBase {
 
     private void pay(String orderId) throws Exception {
         callback(orderId, true);
+    }
+
+    /** 驱动 fake 渠道成功回调（显式实付金额——M-8 复算用例按复算值/陈旧预览值构造）。 */
+    private void payWithAmount(String orderId, String amount) throws Exception {
+        String outTradeNo = jdbc.queryForObject(
+                "SELECT out_trade_no FROM business_order WHERE id = ?", String.class, orderId);
+        String body = "{\"out_trade_no\":\"" + outTradeNo + "\",\"result\":\"SUCCESS\","
+                + "\"amount\":\"" + amount + "\"}";
+        mvc.perform(post("/api/v1/payments/callback/fake")
+                        .header("X-Fake-Signature", sign(body))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk());
     }
 
     /** 设备登记并绑定当前会话（GuardIT 先例形制）。 */

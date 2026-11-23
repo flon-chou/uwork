@@ -109,6 +109,41 @@ class CapabilityMarketIT extends ItBase {
                 .andExpect(status().isOk());
     }
 
+    /** H-2 云端半边：消费面完整下发 signature＋archive_sha256（内核凭此做 Ed25519 验签）。 */
+    @Test
+    void 消费面完整下发签名与摘要() throws Exception {
+        String capabilityId = createCapability("skill");
+        String version = "1.0.0";
+        upload(capabilityId, "skill", version);
+        publish(capabilityId, version);
+        var record = jdbc.queryForMap(
+                "SELECT archive_sha256, signature FROM business_capability_version"
+                        + " WHERE capability_id = ? AND version = ?",
+                capabilityId,
+                version);
+        // 详情版本 DTO：signature 与库行一致（非仅非空断言），摘要同源
+        mvc.perform(get("/api/v1/capabilities/" + capabilityId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.versions[0].signature").value(record.get("signature")))
+                .andExpect(jsonPath("$.versions[0].archive_sha256")
+                        .value(record.get("archive_sha256")));
+        // 列表版本摘要同源（versionSummary 单一映射）
+        mvc.perform(get("/api/v1/capabilities"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].versions[0].signature")
+                        .value(record.get("signature")));
+        // 下载响应头：sha256＋signature 完整下发且与库一致（客户端主进程转交内核验签）
+        var response = mvc.perform(get("/api/v1/capabilities/" + capabilityId
+                        + "/versions/" + version + "/archive")
+                        .header("Authorization", ItAccounts.bearer(userToken)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse();
+        assertThat(response.getHeader("X-UWork-Archive-Sha256"))
+                .isEqualTo(record.get("archive_sha256"));
+        assertThat(response.getHeader("X-UWork-Signature"))
+                .isEqualTo(record.get("signature"));
+    }
+
     /** T11 制品-3：固定测试密钥签名可被正确公钥验证；两把密钥签名不同；错误格式/缺钥路径不泄露密钥。 */
     @Test
     void artifactSignatureVerifiableAndKeyConfidential() throws Exception {

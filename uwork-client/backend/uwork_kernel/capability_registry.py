@@ -95,11 +95,11 @@ class MergedModelView:
 
 
 def official_cards() -> list[ModelCard]:
-    """官方能力卡全集（按 (model_class, name) 去重）。"""
-    seen: dict[tuple[str, str], ModelCard] = {}
+    """官方能力卡全集（按 name 去重：跨类同名保留先出现类，目录 model_id 唯一）。"""
+    seen: dict[str, ModelCard] = {}
     for cls in OFFICIAL_MODEL_CLASSES:
         for card in cls.list_models():
-            seen.setdefault((card.model_class, card.name), card)
+            seen.setdefault(card.name, card)
     return list(seen.values())
 
 

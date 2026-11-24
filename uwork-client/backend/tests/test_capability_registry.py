@@ -52,6 +52,13 @@ def test_official_cards_cover_known_flagships():
     assert "kimi-k3" in names
 
 
+def test_official_cards_dedupe_cross_class_same_name():
+    """跨类同名官方卡（如百炼与官方端点都提供同一模型）按名去重，目录唯一。"""
+    cards = official_cards()
+    names = [c.name for c in cards]
+    assert len(names) == len(set(names)), "同名模型在目录中必须唯一"
+
+
 def test_merge_capability_from_official_card_commercial_from_overlay():
     views = merged_models([_overlay()])
     view = next(v for v in views if v.model_id == "qwen3.5-plus")

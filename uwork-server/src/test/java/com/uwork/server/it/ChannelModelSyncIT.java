@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.sun.net.httpserver.HttpServer;
 import com.uwork.server.gateway.ChannelAdminService;
 import com.uwork.server.gateway.ChannelKeyCipher;
+import com.uwork.server.gateway.ChannelModelSyncService;
 import com.uwork.server.mail.DevLogMailSender;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -18,14 +19,17 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,7 +49,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** 渠道模型同步、选择性批量添加与移除（US-PLT-05；真实 API/MySQL＋本地 HTTP 上游）。 */
 @Tag("it")
-@SpringBootTest
+@SpringBootTest(properties = "uwork.channel-model-sync.body-read-timeout-ms=1000")
 @AutoConfigureMockMvc
 class ChannelModelSyncIT extends ItBase {
 
@@ -57,6 +61,7 @@ class ChannelModelSyncIT extends ItBase {
     @Autowired DevLogMailSender mailBox;
     @Autowired ChannelAdminService channelAdmin;
     @Autowired ChannelKeyCipher cipher;
+    @Autowired ChannelModelSyncService syncService;
 
     String operatorToken;
     ModelListServer upstream;
@@ -98,6 +103,7 @@ class ChannelModelSyncIT extends ItBase {
         assertThat(channelAdmin.find(channelId).status()).isEqualTo("active");
         assertThat(channelAdmin.updatedAtOf(channelAdmin.find(channelId))).isEqualTo(before);
         assertThat(upstream.hits.get()).isEqualTo(1);
+        assertThat(syncService.activeBodyDeadlines()).isZero();
         assertThat(upstream.method.get()).isEqualTo("GET");
         assertThat(upstream.authorization.get()).isEqualTo("Bearer " + TEST_KEY);
         assertThat(result.getResponse().getContentAsString())
@@ -238,6 +244,59 @@ class ChannelModelSyncIT extends ItBase {
                 .doesNotContain(TEST_KEY, "ConnectException", "127.0.0.1");
         JsonNode failureAudit = JSON.readTree(auditMetadata("admin.channel.models.sync_failed"));
         assertThat(failureAudit.path("after").path("http_status").asInt()).isEqualTo(-1);
+    }
+
+    @Test
+    void syncStalledBodyReturns502WithinDeadlineWithoutLeakingTasksOrThreads() throws Exception {
+        jdbc.update("UPDATE business_model_channel SET retry_policy = JSON_SET(retry_policy, '$.timeout_ms', 120000)"
+                + " WHERE id = ?", channelId);
+        upstream.stall();
+        long baselineBodyDeadlines = syncService.activeBodyDeadlines();
+        Set<Thread> baselineDeadlineThreads = bodyDeadlineThreads();
+        ExecutorService executor = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "channel-model-sync-it-request");
+            thread.setDaemon(true);
+            return thread;
+        });
+        Future<MvcResult> request = executor.submit(() -> mvc.perform(
+                        post("/api/v1/admin/channels/{id}/models/sync", channelId)
+                                .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andReturn());
+        long started = System.nanoTime();
+        try {
+            assertThat(upstream.bodyStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            MvcResult result;
+            try {
+                result = request.get(5, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                throw new AssertionError("响应头之后的停滞响应体未在总有界时间内返回", e);
+            }
+            assertThat((System.nanoTime() - started) / 1_000_000).isLessThan(5_000);
+            assertThat(result.getResponse().getStatus()).isEqualTo(502);
+            assertThat(result.getResponse().getContentAsString())
+                    .contains("GATEWAY_UPSTREAM_ERROR")
+                    .contains("\"http_status\":200")
+                    .doesNotContain(TEST_KEY, "127.0.0.1", "IOException");
+            assertThat(upstream.releaseBody.getCount()).isEqualTo(1);
+            assertThat(syncService.activeBodyDeadlines()).isEqualTo(baselineBodyDeadlines);
+            assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo("[]");
+            JsonNode failureAudit = JSON.readTree(auditMetadata("admin.channel.models.sync_failed"));
+            assertThat(failureAudit.path("after").path("http_status").asInt()).isEqualTo(200);
+        } finally {
+            upstream.releaseBody.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            Set<Thread> remainingDeadlineThreads = bodyDeadlineThreads();
+            for (Thread thread : remainingDeadlineThreads) {
+                if (!baselineDeadlineThreads.contains(thread)) {
+                    thread.join(2_000);
+                }
+            }
+            Set<Thread> unexpectedDeadlineThreads = bodyDeadlineThreads().stream()
+                    .filter(thread -> !baselineDeadlineThreads.contains(thread))
+                    .collect(Collectors.toSet());
+            assertThat(unexpectedDeadlineThreads).isEmpty();
+        }
     }
 
     @Test
@@ -613,6 +672,12 @@ class ChannelModelSyncIT extends ItBase {
                 + " FOR EACH ROW BEGIN DO SLEEP(0.25); END");
     }
 
+    private Set<Thread> bodyDeadlineThreads() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> thread.getName().startsWith("channel-model-body-deadline"))
+                .collect(Collectors.toSet());
+    }
+
     private List<MvcResult> runConcurrently(Callable<MvcResult> action) throws Exception {
         ExecutorService executor = Executors.newFixedThreadPool(2);
         CountDownLatch ready = new CountDownLatch(2);
@@ -685,8 +750,11 @@ class ChannelModelSyncIT extends ItBase {
         private final AtomicInteger hits = new AtomicInteger();
         private final AtomicReference<String> method = new AtomicReference<>();
         private final AtomicReference<String> authorization = new AtomicReference<>();
+        private final CountDownLatch bodyStarted = new CountDownLatch(1);
+        private final CountDownLatch releaseBody = new CountDownLatch(1);
         private volatile int responseStatus = 200;
         private volatile String responseBody;
+        private volatile boolean stallResponse;
 
         private ModelListServer(String responseBody) throws IOException {
             this.responseBody = responseBody;
@@ -695,8 +763,30 @@ class ChannelModelSyncIT extends ItBase {
                 hits.incrementAndGet();
                 method.set(exchange.getRequestMethod());
                 authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
-                byte[] body = this.responseBody.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
+                if (stallResponse) {
+                    try {
+                        exchange.sendResponseHeaders(responseStatus, 0);
+                        try (var body = exchange.getResponseBody()) {
+                            body.write("{\"data\":[".getBytes(StandardCharsets.UTF_8));
+                            body.flush();
+                            bodyStarted.countDown();
+                            if (!releaseBody.await(30, TimeUnit.SECONDS)) {
+                                throw new IOException("stalled body fixture was not released");
+                            }
+                            body.write("{\"id\":\"model-a\"}]}".getBytes(StandardCharsets.UTF_8));
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } catch (IOException expected) {
+                        // 客户端取消后写剩余正文会断开；释放闩锁后夹具必须自行收尾。
+                    } finally {
+                        bodyStarted.countDown();
+                        exchange.close();
+                    }
+                    return;
+                }
+                byte[] body = this.responseBody.getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(responseStatus, body.length);
                 exchange.getResponseBody().write(body);
                 exchange.close();
@@ -711,6 +801,10 @@ class ChannelModelSyncIT extends ItBase {
         private void respond(int status, String body) {
             responseStatus = status;
             responseBody = body;
+        }
+
+        private void stall() {
+            stallResponse = true;
         }
 
         private void stop() {

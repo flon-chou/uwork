@@ -19,13 +19,22 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 渠道模型同步与目录变更：同步只读上游，批量添加幂等，移除显式提示路由影响并落 operator 审计。 */
+/**
+ * 渠道模型同步与目录变更：同步只读上游，批量添加幂等，移除显式提示路由影响并落 operator 审计。
+ * 模型列表正文从收到响应头起受独立总截止时间约束，到期关闭流；调度线程空闲后自动回收。
+ */
 @Service
 public class ChannelModelSyncService {
 
@@ -39,12 +48,30 @@ public class ChannelModelSyncService {
     private final AdminAuditWriter audit;
     private final ObjectMapper mapper;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final long bodyReadTimeoutMs;
+    private final AtomicLong activeBodyDeadlines = new AtomicLong();
+    private final ScheduledThreadPoolExecutor bodyDeadlineScheduler = new ScheduledThreadPoolExecutor(
+            1, task -> {
+                Thread thread = new Thread(task, "channel-model-body-deadline");
+                thread.setDaemon(true);
+                return thread;
+            });
 
     public ChannelModelSyncService(
-            ChannelAdminService admin, AdminAuditWriter audit, ObjectMapper mapper) {
+            ChannelAdminService admin,
+            AdminAuditWriter audit,
+            ObjectMapper mapper,
+            @Value("${uwork.channel-model-sync.body-read-timeout-ms:30000}") long bodyReadTimeoutMs) {
+        if (bodyReadTimeoutMs <= 0) {
+            throw new IllegalArgumentException("模型列表正文读取超时必须为正数");
+        }
         this.admin = admin;
         this.audit = audit;
         this.mapper = mapper;
+        this.bodyReadTimeoutMs = bodyReadTimeoutMs;
+        bodyDeadlineScheduler.setRemoveOnCancelPolicy(true);
+        bodyDeadlineScheduler.setKeepAliveTime(1, TimeUnit.SECONDS);
+        bodyDeadlineScheduler.allowCoreThreadTimeOut(true);
     }
 
     /** 仅对已核证的 OpenAI 兼容协议请求 /models；任何失败都不改写渠道目录或启用状态。 */
@@ -271,12 +298,49 @@ public class ChannelModelSyncService {
         return catalog.stream().map(CatalogEntry::modelId).toList();
     }
 
-    private static String readBoundedBody(InputStream input) throws IOException {
-        byte[] body = input.readNBytes(MAX_RESPONSE_BYTES + 1);
-        if (body.length > MAX_RESPONSE_BYTES) {
-            throw new ResponseLimitException();
+    /** 从收到响应头起对整个正文读取设总截止时间；到期关闭流以取消底层连接并唤醒阻塞读取。 */
+    private String readBoundedBody(InputStream input) throws IOException {
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(bodyReadTimeoutMs);
+        activeBodyDeadlines.incrementAndGet();
+        AtomicBoolean accounted = new AtomicBoolean();
+        Runnable releaseDeadline = () -> {
+            if (accounted.compareAndSet(false, true)) {
+                activeBodyDeadlines.decrementAndGet();
+            }
+        };
+        ScheduledFuture<?> deadline;
+        try {
+            deadline = bodyDeadlineScheduler.schedule(() -> {
+                try {
+                    input.close();
+                } catch (IOException ignored) {
+                    // 关闭失败仍由读取线程的既有失败边界收敛为脱敏 502。
+                } finally {
+                    releaseDeadline.run();
+                }
+            }, bodyReadTimeoutMs, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException e) {
+            releaseDeadline.run();
+            throw e;
         }
-        return new String(body, StandardCharsets.UTF_8);
+        try {
+            byte[] body = input.readNBytes(MAX_RESPONSE_BYTES + 1);
+            if (System.nanoTime() >= deadlineNanos) {
+                throw new BodyReadTimeoutException();
+            }
+            if (body.length > MAX_RESPONSE_BYTES) {
+                throw new ResponseLimitException();
+            }
+            return new String(body, StandardCharsets.UTF_8);
+        } finally {
+            deadline.cancel(false);
+            releaseDeadline.run();
+        }
+    }
+
+    /** 活跃正文截止任务数（资源归零断言用）。 */
+    public long activeBodyDeadlines() {
+        return activeBodyDeadlines.get();
     }
 
     private void recordSyncFailure(String channelId, int httpStatus, long start) {
@@ -314,6 +378,12 @@ public class ChannelModelSyncService {
     private static final class ResponseLimitException extends IOException {
         private ResponseLimitException() {
             super("上游模型列表响应超过大小上限");
+        }
+    }
+
+    private static final class BodyReadTimeoutException extends IOException {
+        private BodyReadTimeoutException() {
+            super("上游模型列表正文读取超过总截止时间");
         }
     }
 

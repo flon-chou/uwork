@@ -1,6 +1,6 @@
 # console 统一界面设计（平台运营 + 企业管理）
 
-> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v2（2026-11-20 用户审阅反馈修订：菜单 IA 重做、增概览页/企业工作台、补页面形态与浮层选型规范、与整改计划去重）｜更新=2026-11-23（运营端双入口 IA 回写，裁定见 [ops-console-dual-entrance-2026-11.md](../plans/ops-console-dual-entrance-2026-11.md)；基线 v2=2026-11-20）
+> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v3（2026-11-24 配置域结构性整改：全局重置、扁平分组、协同配置、渠道预设/模型同步、结构化表单与单一浮层）｜更新=2026-11-24（运营端双入口 IA 保留，裁定见 [ops-console-dual-entrance-2026-11.md](../plans/ops-console-dual-entrance-2026-11.md)）
 > 上游真源：[architecture.md](architecture.md) §13.5（界面规范）、[glossary.md](glossary.md)（术语）、[README.md](README.md) §1（分端与工程结构）
 > 关联：[software-design.md](software-design.md) §7（接口唯一登记）、[platform.md](platform.md)（US-PLT 判据）、[enterprise.md](enterprise.md)（US-ENT 判据）、[../plans/phase-0-3-foundation-remediation-2026-11.md](../plans/phase-0-3-foundation-remediation-2026-11.md)（T17 执行载体）
 > 本文是 §13.5 在 console 的**落地细化**，不推翻 §13.5；如有冲突以 §13.5 为准并回写正文，不另立平行口径。
@@ -211,7 +211,8 @@ uwork-console/src/
 - 弃默认深 Sider + 白 Header 拼色；改**浅色 Sider**（`colorBgContainer`）+ 右侧 `colorBorderSecondary` 细边框。
 - 顶部品牌区：petrol 品牌标识 + 「UWork 控制台」字标（`fontWeightStrong`）。
 - **入口域单一菜单（2026-11-23 运营端双入口裁定，替代原「域切换器」）**：布局壳按入口域只渲染所属域的分组菜单——运营入口（`/ops*`）只渲染平台运营组，企业入口（`/ent*`）只渲染企业管理组；**不设域切换器**（两域无互链，operator 兼任组织成员须分别经两入口登录）；持错域令牌进入时守卫引导至对应入口登录页（§2）。
-- 下方为**当前域分组菜单**（`Menu` inline，**补图标体系**，装 `@ant-design/icons`）；选中态＝`colorPrimaryBg` 淡染 pill + 选中文字（浅 `itemSelectedColor=colorPrimaryActive`、深 `darkItemSelectedColor=colorPrimaryText`，§3.7）；折叠态留图标 + Tooltip。
+- 下方为**当前域扁平分组菜单**：分组只显示标签，菜单项直接平铺，不展开二级、不维护 openKeys；选中态＝`colorPrimaryBg` 淡染 pill + 选中文字（浅 `itemSelectedColor=colorPrimaryActive`、深 `darkItemSelectedColor=colorPrimaryText`，§3.7）；折叠态留图标 + Tooltip。
+- 全局重置 `html/body/#root` 的 margin、width、height 与 body 背景，消除浏览器默认 8px 白边；布局高度由 `#root` 单源承载。
 
 ### 5.2 菜单信息架构（平台运营域 6 组产品逻辑，label 清除 US 编号与 P1 标记）
 
@@ -223,7 +224,8 @@ uwork-console/src/
 | 概览 | 运营概览 `/ops/overview`（域首页，`/ops` 重定向至此） |
 | 市场供给 | 制品目录 `/ops/catalog`、专家定义 `/ops/experts` |
 | 模型与计价 | 模型渠道 `/ops/model/channels`、能力与默认档 `/ops/model/overlays`、价格与倍率 `/ops/model/prices`、分时计价 `/ops/model/time-bands`、套餐与版本 `/ops/plan`、体验套餐 `/ops/plan/trial` |
-| 账号与访问 | 登录注册配置 `/ops/auth-config`、运营账号管理 `/ops/accounts`（US-PLT-18，2026-11-23 由占位转实现）、邮件服务 `/ops/platform/email` |
+| 协同配置 | 协同配置 `/ops/collaboration`（页内 Tab：登录与注册 `/ops/collaboration/auth`、邮件服务 `/ops/collaboration/mail`） |
+| 运营账号 | 运营账号管理 `/ops/accounts`（US-PLT-18，2026-11-23 由占位转实现） |
 | 治理与账务 | 审计与报表 `/ops/audit`（P1）、对账看板 `/ops/reconcile`、模型不生效率 `/ops/ineffectiveness`（阶段 5 Q-5 落地页，随 `/ops` 前缀统一补登） |
 | 迁移工具 | 旧智能体定义导入 `/ops/migration/experts`、组织迁入 `/ops/orgs/migration` |
 
@@ -243,7 +245,8 @@ uwork-console/src/
 
 ### 5.4 Content
 - padding 24（`paddingLG`），全宽（后台不约束最大宽）。
-- 每页以 **`PageHeader`** 开头（标题 20/600 单行省略 + 描述 + 右侧主操作），弃长 Card title；下接内容卡片。概览页用指标卡网格（§5.5、§7.1）。
+- 每页以 **`PageHeader`** 开头（标题 20/600 单行省略 + 描述 + 右侧主操作），弃长 Card title。
+- 配置页不再套整页 Card：用分区标题、分隔线与表单组承载；状态摘要置顶，危险操作与测试结果就近展示。概览页用指标卡网格（§5.5、§7.1）。
 
 ### 5.5 页面形态规范（什么页面用什么布局）
 
@@ -251,7 +254,7 @@ uwork-console/src/
 |---|---|---|
 | **概览/工作台** | 平台运营概览、企业工作台 | 指标卡网格（MetricCard）+ 健康/待办列表卡 + 快捷入口；不放大表格 |
 | **管理列表** | 制品/专家/渠道/默认档/套餐/成员/审计/对账名单 | PageHeader（主操作）+ 筛选区 + DataTable；详情走 Drawer |
-| **配置** | 登录注册配置/邮件/组织策略/公告 | 单 Card + Form（竖排标签）；保存反馈说明生效时机 |
+| **配置** | 协同配置/组织策略/公告 | 状态摘要 + 分区 Form（竖排标签）+ 就地测试/影响预览；不套整页 Card，保存反馈说明生效时机 |
 | **详情/版本/diff** | 版本历史、定义 diff、轮次下钻 | **Drawer**（保留列表上下文）或页内 Descriptions；弃页内追加 Card |
 | **向导** | 上传制品、旧智能体导入 | 多步 Modal（≤720）或独立页；步骤态完整 |
 | **只读看板** | 体验套餐、对账看板 | Tabs + DataTable/指标卡 + JsonDetail |
@@ -261,13 +264,18 @@ uwork-console/src/
 | 场景 | 选型 | 宽度 | 理由 |
 |---|---|---|---|
 | 二次确认 / 破坏性操作 | **Modal**（ConfirmChange） | ≤480 | 聚焦阻断，展示 impact + diff |
-| 短表单创建/编辑 | **Modal** | ≤720 | 单一任务聚焦 |
-| 详情查看 / 长编辑 / 版本 diff | **Drawer**（右侧滑出） | 480–720 | 保留列表上下文，可对照 |
+| 短表单创建/编辑 | **Modal** | ≤720 | 仅连接信息等短任务；不承载模型目录或多步策略 |
+| 详情查看 / 长编辑 / 版本 diff | **Drawer**（右侧滑出） | 480–720 | 保留列表上下文，可对照；一次只打开一个操作层 |
 | 复杂配置 / 多 Tab 详情 | **页内** | 全宽 | 空间充足，非浮层 |
-| 多步向导 | **大 Modal** 或独立页 | 720 | 步骤态完整 |
+| 多步向导 | **独立页或大 Modal** | 720 | 步骤态完整；不在 Modal 上再叠确认 Modal |
 
-- 规则：查看/编辑详情**优先 Drawer**（现 VersionHistory/DefinitionEditor 页内追加 Card 与裸 JSON 改 Drawer + 结构化编辑）；破坏性确认一律 Modal；短创建 Modal；复杂配置页内。
+- 规则：查看/编辑详情**优先 Drawer**；密钥轮换、停用、批量删除等高风险动作才用 ConfirmChange；普通编辑在 Drawer/页内展示变更摘要并单次提交，不叠浮层。原生 JSON 仅作为高级逃生口，默认界面必须由强类型结构化控件承载。
 - 浮层表面 `colorBgElevated` + `boxShadowSecondary`；蒙层 `colorBgMask`；焦点管理走 AntD 既有能力。
+
+### 5.7 协同配置域
+- 侧栏仅一个「协同配置」入口；页内 Tab 为「登录与注册」「邮件服务」，Tab 状态写入 URL，刷新可恢复。
+- 两页共享状态摘要、版本/操作人、保存反馈与风险确认样式，但接口与权限边界独立，不合成一个后端大接口。
+- 邮件服务预设只填非密钥默认值；实际凭证始终单独输入、加密存储、永不回显。
 
 ## 6. 共享组件规范（两域共用，单源）
 
@@ -330,14 +338,14 @@ uwork-console/src/
 | `/ops/experts` ExpertsPage | PLT-04 | 管理列表 | PageHeader + DataTable（名称/类型/发布者/状态/版本数/操作） | 状态走 StatusTag |
 | └ VersionHistory | PLT-04 | 详情 | **DetailDrawer**：版本 DataTable + 双 Select 结构化 diff | 弃页内追加 Card；diff 可读化 |
 | └ DefinitionEditor | PLT-04 | 详情/编辑 | **DetailDrawer** 720 + Alert 披露 + Tabs（人设 TextArea；bindings/permissions/authorization/team 带校验结构化编辑）；kind 用 Select | 裸 JSON→结构化/带校验 |
-| `/ops/model/channels` ChannelsPage | PLT-05 | 管理列表 | PageHeader + Alert 红线 + DataTable（名称/供应商/base_url/优先级权重/状态/密钥 SecretConfiguredTag/探活·编辑）+ 探活结果 Alert；编辑 Modal：api_key 留空不改、JSON 带校验、priority/weight InputNumber | 数字/JSON 控件整改；创建走 ConfirmChange |
+| `/ops/model/channels` ChannelsPage | PLT-05 | 管理列表 | PageHeader + DataTable（供应商预设/状态/模型数/密钥/探活）；新建 Modal 只收连接信息，随后 Drawer 分步配置「连接→模型→策略」；模型同步后搜索勾选批量添加；重试/透传/映射/目录均为强类型控件 | 去裸 JSON；不叠 Modal；高风险变更才 ConfirmChange |
 | `/ops/model/overlays` OverlayPage | PLT-06 | 管理列表 | DataTable（模型/官方卡窗口/思考 Tag/覆盖可用/默认档窗口比/配置覆盖）；编辑 Modal：Switch×2、sort_order InputNumber、default_level Select、window_ratio 校验、level_map 带校验 | 数字/JSON 整改 |
 | `/ops/model/prices` PricesPage | PLT-07 | 只读看板+配置 | 三 Card：价格 DataTable 8 列（模型+基准 Tag/rate_version/四维单价/最低计费/物化倍率）+ upcoming 子 Card warning Alert + Tabs（发布 Form InputNumber×5 + DatePicker、精算预览可选模型、公告提前天数） | 「保存（二次确认）」改真确认；术语用「倍率」 |
 | `/ops/model/time-bands` TimeBandsPage | PLT-08 | 管理列表+配置 | 时段 DataTable（模型/时段带+跨零点 Tag/星期/模式/rate_version）+ 发布 Form；weekdays 多选控件、HH:mm TimePicker、absolute 字段 label 中文化、409 Alert | 逗号串→多选；label 中文化 |
 | `/ops/plan` PlansPage | PLT-09 | 管理列表 | DataTable（code/适用对象/状态/版本数/操作）+ expandable PlanVersionDiff（版本 9 列 + 双 Select diff，限额结构化）；新建 Modal 补 Form 校验；建版本 Modal 720 + LimitEditor | diff 状态走 StatusTag（现纯文本） |
 | `/ops/plan/trial` TrialPlanPage | PLT-10 | 只读看板 | MetricCard×3（批次/积分/账号）+ 版本 DataTable | 状态走 StatusTag（文案归一） |
-| `/ops/auth-config` AuthConfigPage | PLT-11 | 配置 | 单 Card 长 Form 9 项：Switch×5（两常量 disabled）、域名白名单/method_order Select mode=tags、Select×2；forceLogout 纳入 Form；先 POST impact-preview 再 ConfirmChange | 逗号串→多选；保存反馈说明生效时机 |
-| `/ops/platform/email` EmailConfigPage | PLT-19 | 配置 | Form（provider_type/host/username/port InputNumber/starttls Switch/from_domain（仅域名、禁完整邮箱）/from_display/credential Password）+ ConfirmChange；摘要经 GET 预填非密钥字段（T12）；子 Card 测试发送 + 结果 Alert 结构化判成败 | port 数字、starttls 布尔；测试结果结构化 |
+| `/ops/collaboration/auth` AuthConfigPage | PLT-11 | 协同配置 | 页内 Tab；状态摘要 + 分区 Form（登录方式/注册规则/登录页）；域名白名单与方式顺序用结构化控件；影响预览后就地展示差异并发布 | 不套 Card；高风险发布保留确认 |
+| `/ops/collaboration/mail` EmailConfigPage | PLT-19 | 协同配置 | 页内 Tab；服务商预设联动 host/port/security_mode；完整发件邮箱 + 显示名；连接测试与测试邮件分离；结果显示阶段、耗时、trace_id 与可重试性 | 成功只称「服务商已受理」；无原始异常堆栈 |
 | `/ops/migration/experts` ExpertImportPage | PLT-13 | 向导 | Steps 4（步骤态完整）+ Upload.Dragger + 每项 Card（人设 Tag + 绑定 DataTable + 缺件 warning/未映射 info Alert + 导入按钮） | 导入补二次确认 |
 | `/ops/orgs/migration` OrgMigrationPage | PLT-12 | 管理列表 | Input 组织 ID 查询 + MetricCard×4 + 名单 DataTable（邮箱/状态 StatusTag/已加入/重发计数≥3 危险 Tag）；重发/完成 ConfirmChange | 状态走 StatusTag |
 | `/ops/reconcile` ReconcilePage | PLT-16 | 只读看板 | Tabs 4：每日恒等（HealthTag + violations 结构化列表）/每小时 frozen DataTable + SubjectActions/未配对分页 DataTable/轮次下钻 JsonDetail；SubjectActions 恢复消费 ConfirmChange + 正向调整 Modal | 裸 pre/ul→结构化；硬编码色清零 |
@@ -378,11 +386,11 @@ uwork-console/src/
 | 编号 | 判据 | 验证方式 |
 |---|---|---|
 | UI-1 | GUARDRAIL-20：token 单源 + 浅/深各页关键配对渲染对比度 ≥4.5（浅 Menu=Active、深 Menu=PrimaryText；终态文字=Tertiary；暗描述提亮）；对比度断言用 `theme.getDesignToken` 派生，**不抄色阶常量**（避免第二 token 源） | 自动化对比度脚本 + 逐页走查（浅/深各一遍） |
-| UI-2 | 零内联硬编码样式、零自定义 CSS 文件 | grep 内联 style/硬编码色 + 文件扫描 |
+| UI-2 | 零内联硬编码样式；自定义 CSS 仅限全局重置文件，其余样式走 token/组件 | grep 内联 style/硬编码色 + 文件扫描 |
 | UI-3 | 浅/深/跟随三态可用且持久化 | 切换 + 刷新走查 |
-| UI-4 | 菜单 6 组 IA + 入口域门控（双入口：两域令牌分储、持错域令牌被引导至对应登录页、无域切换器；2026-11-23 改判）+ 图标 + 清标签 | 走查 + 两入口分别登录 |
+| UI-4 | 菜单扁平分组 + 入口域门控（双入口：两域令牌分储、持错域令牌被引导至对应登录页、无域切换器；2026-11-23 改判）+ 图标 + 清标签 | 走查 + 两入口分别登录 |
 | UI-5 | 概览页指标/健康/待办/快捷入口渲染真实数据（元数据级，无正文），钻取可达 | 真实 dev 走查 |
-| UI-6 | 形态/浮层规范：列表 DataTable、详情 Drawer、确认 Modal、配置页内；行高 40/48、标题省略、空态精简、表单标签在上/错误在下/保存反馈说明生效时机 | 逐页走查 |
+| UI-6 | 形态/浮层规范：列表 DataTable、长编辑 Drawer、配置页内、高风险确认 Modal；不得 Modal 套 Modal；行高 40/48、标题省略、空态精简、表单标签在上/错误在下/保存反馈说明生效时机 | 逐页走查 |
 | UI-7 | 键盘可达 + focus 可见 + reduced-motion | 键盘走查 + 系统减弱设置 |
 | UI-8 | 状态色/图标单源（StatusTag），6 处重复映射清零 | grep STATUS_TAG 残留 |
 | UI-9 | mutation 失败不静默、展示 RFC9457 detail | 断网/错误注入走查 |
@@ -390,6 +398,7 @@ uwork-console/src/
 | UI-11 | 术语禁用词零命中 | `make guardrails` terms |
 | UI-12 | 逐页验收回指 US-PLT 编号 | 走查记录对回 platform.md GWT |
 | UI-13 | 无静态 message/Modal.confirm/notification 残留 | grep 扫描 |
+| UI-14 | 协同配置为单入口 + 页内 Tab；邮件预设/完整发件邮箱/分阶段测试可用；渠道预设/模型同步/选择性添加/结构化策略可用；无裸 JSON 主编辑面 | 真实接口 + 浏览器走查 |
 
 ## 12. 依赖与缺口登记
 

@@ -1,6 +1,6 @@
 import {
   AppstoreOutlined, BookOutlined, FolderOutlined, LeftOutlined, PlusOutlined,
-  RightOutlined, SettingOutlined, TeamOutlined, WalletOutlined,
+  RightOutlined, SettingOutlined, TeamOutlined,
 } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { message } from "antd";
@@ -16,10 +16,13 @@ import { SessionTree } from "./SessionTree";
 import { UsagePopover } from "./UsagePopover";
 import "./shell.css";
 
-const IS_MAC = typeof navigator !== "undefined" && navigator.userAgent.includes("Macintosh");
+export function isMacPlatform(): boolean {
+  return typeof navigator !== "undefined" && navigator.userAgent.includes("Macintosh");
+}
+
 const ICONS: Record<RouteIcon, ReactNode> = {
   folder: <FolderOutlined />, book: <BookOutlined />, appstore: <AppstoreOutlined />,
-  team: <TeamOutlined />, wallet: <WalletOutlined />,
+  team: <TeamOutlined />,
 };
 
 export function sidebarExpandLeft(isMac: boolean, isFullscreen: boolean): number {
@@ -28,6 +31,7 @@ export function sidebarExpandLeft(isMac: boolean, isFullscreen: boolean): number
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const isMac = isMacPlatform();
   const [collapsed, setCollapsed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const email = useAuthStore((session) => session?.email ?? "");
@@ -87,17 +91,22 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div className="uw-shell uw-recipe-shell">
+    <div className="uw-shell uw-recipe-shell"
+      data-mac={isMac ? "true" : undefined}
+      data-collapsed={collapsed}
+      style={{ "--uw-traffic-left": `${sidebarExpandLeft(isMac, isFullscreen)}px` } as CSSProperties}>
       <aside className="uw-sidebar uw-recipe-nav" aria-label="侧栏"
         data-collapsed={collapsed} aria-hidden={collapsed} inert={collapsed}>
-        <div className={`uw-side-top uw-drag${IS_MAC ? " uw-side-top-mac" : ""}`}>
+        <div className={`uw-side-top uw-drag${isMac ? " uw-side-top-mac" : ""}`}>
           <button type="button" className="uw-collapse-btn" aria-label="折叠侧栏"
             onClick={() => toggle(true)}><LeftOutlined /></button>
         </div>
         <div className="uw-brand"><span className="uw-brand-name">UWork</span></div>
         <button type="button" className={`uw-newchat${inChat ? " uw-newchat-current" : ""}`}
           onClick={() => void startDraft()} title="新会话">
-          <PlusOutlined />{!collapsed && <span>新会话</span>}
+          <PlusOutlined />
+          {!collapsed && <span className="uw-newchat-label">新会话</span>}
+          {!collapsed && <span className="uw-newchat-key" aria-hidden="true">{isMac ? "⌘N" : "Ctrl N"}</span>}
         </button>
         <nav className="uw-nav-top" aria-label="上部导航">
           {navigationItems("top").map(renderItem)}
@@ -117,7 +126,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
       {collapsed && (
         <button type="button" className="uw-sidebar-expand" aria-label="展开侧栏"
-          style={{ "--uw-expand-left": `${sidebarExpandLeft(IS_MAC, isFullscreen)}px` } as CSSProperties}
+          style={{ "--uw-expand-left": `${sidebarExpandLeft(isMac, isFullscreen)}px` } as CSSProperties}
           onClick={() => toggle(false)}><RightOutlined /></button>
       )}
       <div className={`uw-main uw-recipe-canvas${inChat ? "" : " uw-main-nonchat"}`}>

@@ -54,7 +54,7 @@ beforeEach(() => vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe("SessionList（Conversations）", () => {
-  it("渲染两组、时间、运行与等待确认标记", async () => {
+  it("渲染两组、时间、运行与等待确认标记，行内不带模型名", async () => {
     renderList();
     expect(await screen.findByText("按会话")).toBeInTheDocument();
     expect(await screen.findByText("自定义空间")).toBeInTheDocument();
@@ -62,7 +62,14 @@ describe("SessionList（Conversations）", () => {
     expect(screen.getByText("运行中")).toBeInTheDocument();
     expect(screen.getAllByText("等待确认").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/11-24/).length).toBeGreaterThan(0);
-    expect(screen.getByText("model-a")).toBeInTheDocument();
+    expect(screen.queryByText("model-a")).toBeNull();
+  });
+
+  it("迁移触发钮是图标钮且仅随悬停浮出", async () => {
+    renderList();
+    const trigger = await screen.findByRole("button", { name: "迁移会话 按会话一" });
+    expect(trigger).toHaveClass("uw-row-menu");
+    expect(trigger.textContent).toBe("");
   });
 
   it("两组均可收起，分组标题是带 aria-expanded 的按钮", async () => {

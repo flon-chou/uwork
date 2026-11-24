@@ -1,5 +1,6 @@
+import { DashboardOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Popover, Space, Typography } from "antd";
+import { Button, Popover, Typography } from "antd";
 import { Link } from "react-router";
 import type { BalanceView, LedgerView, PublicPlanView } from "../api";
 import type { SubscriptionView } from "../subscription";
@@ -49,28 +50,46 @@ export function UsagePopover() {
   };
   const content = (
     <div className="uw-usage-popover" aria-label="我的用量摘要">
-      <Typography.Title level={5}>我的用量</Typography.Title>
+      <div className="uw-usage-head">
+        <span className="uw-usage-title">我的用量</span>
+        <Link to="/billing" className="uw-usage-more">查看详情</Link>
+      </div>
       {failed ? (
-        <Space direction="vertical">
+        <div className="uw-usage-body">
           <Typography.Text type="danger">用量读取失败</Typography.Text>
           <Button size="small" onClick={retry}>重试</Button>
-        </Space>
+        </div>
       ) : !summary.available ? (
         <Typography.Text type="secondary">用量加载中…</Typography.Text>
       ) : (
-        <Space direction="vertical">
-          <Typography.Text>总额 <strong>{summary.total}</strong> 积分</Typography.Text>
-          <Typography.Text>套餐额度 {summary.plan_credits ?? "暂不可归因"}</Typography.Text>
-          <Typography.Text>资源包 {summary.resource_pack ?? "暂不可归因"}</Typography.Text>
-          {summary.expires_at !== null && <Typography.Text type="secondary">到期 {summary.expires_at.slice(0, 10)}</Typography.Text>}
-          <Link to="/billing">查看详情</Link>
-        </Space>
+        <div className="uw-usage-body">
+          <div className="uw-usage-total">
+            <span className="uw-stat-value">{summary.total}</span>
+            <span className="uw-stat-label">积分</span>
+          </div>
+          <div className="uw-usage-row">
+            <span>套餐内</span>
+            <span className="uw-usage-row-val">{summary.plan_credits ?? "暂不可归因"}</span>
+          </div>
+          <div className="uw-usage-row">
+            <span>资源包</span>
+            <span className="uw-usage-row-val">{summary.resource_pack ?? "暂不可归因"}</span>
+          </div>
+          {summary.expires_at !== null && (
+            <div className="uw-usage-row">
+              <span>到期日</span>
+              <span className="uw-usage-row-val">{summary.expires_at.slice(0, 10)}</span>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
   return (
-    <Popover content={content} title="用量" trigger="click" placement="topRight">
-      <button type="button" className="uw-usage-link" aria-label="我的用量">用量</button>
+    <Popover content={content} trigger="click" placement="topRight">
+      <button type="button" className="uw-foot-usage" aria-label="我的用量" title="我的用量">
+        <DashboardOutlined aria-hidden="true" />
+      </button>
     </Popover>
   );
 }

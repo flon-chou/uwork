@@ -307,19 +307,21 @@ declare global {
   }
 }
 
-/** 积分批次摘要行（有效批次；§5.5 lot 载体——来源/剩余/到期；字段对齐 MeBillingController）。 */
+/** 积分批次摘要行（有效批次；§5.5 lot 载体——来源/剩余/到期；字段对齐 MeBillingController。
+ * remaining 实测为 BigDecimal 序列化的 JSON number，字符串仅为兼容口径）。 */
 export interface CreditLotView {
   lot_id: string;
   source: string;
-  remaining: string;
+  remaining: string | number;
   expires_at: string | null;
   plan_version_id?: string | null;
 }
 
-/** 余额卡数据源（US-CLI-43/44）：余额＋有效批次摘要只读（GET /api/v1/me/balance）。 */
+/** 余额卡数据源（US-CLI-43/44）：余额＋有效批次摘要只读（GET /api/v1/me/balance）。
+ * balance 实测为 BigDecimal 序列化的 JSON number，字符串仅为兼容口径。 */
 export interface BalanceView {
   account_id: string;
-  balance: string;
+  balance: string | number;
   lots: CreditLotView[];
 }
 

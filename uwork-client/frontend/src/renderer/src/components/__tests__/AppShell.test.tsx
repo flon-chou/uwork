@@ -140,17 +140,34 @@ describe("侧栏折叠（US-CLI-16）", () => {
     await waitFor(() => expect(sidebar).toHaveAttribute("data-collapsed", "false"));
     expect(window.uwork.settings.setSidebarCollapsed).toHaveBeenCalledWith(false);
   });
+
+  it("mac 折叠态：展开钮带红绿灯避让量且可点击恢复", async () => {
+    Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
+    Object.defineProperty(window, "outerWidth", { value: 1280, configurable: true });
+    Object.defineProperty(window, "outerHeight", { value: 800, configurable: true });
+    Object.defineProperty(window.screen, "availWidth", { value: 1440, configurable: true });
+    Object.defineProperty(window.screen, "availHeight", { value: 900, configurable: true });
+    renderShell();
+    await screen.findByLabelText("会话与空间列表");
+    await userEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
+    const expand = screen.getByRole("button", { name: "展开侧栏" });
+    expect(expand.style.getPropertyValue("--uw-expand-left")).toBe("116px");
+    await userEvent.click(expand);
+    await waitFor(() =>
+      expect(screen.getByLabelText("侧栏")).toHaveAttribute("data-collapsed", "false"));
+  });
 });
 
 describe("外壳导航（Q6/Q13）", () => {
-  it("底部四项平铺锚定，无分组标题与概览", async () => {
+  it("底部三项平铺锚定，无分组标题与概览；计费入口不在导航", async () => {
     renderShell();
     const nav = screen.getByLabelText("主导航");
     expect(await screen.findByRole("link", { name: /知识库/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /工作空间/ })).toBeInTheDocument();
-    for (const label of ["专家", "能力市场", "知识库", "计费与套餐"]) {
+    for (const label of ["专家", "能力市场", "知识库"]) {
       expect(withinNav(nav, label)).toBe(true);
     }
+    expect(withinNav(nav, "计费与套餐")).toBe(false);
     expect(withinNav(nav, "概览")).toBe(false);
     expect(withinNav(nav, "工作空间")).toBe(false);
     expect(nav.querySelector(".uw-nav-group-label")).toBeNull();
@@ -162,6 +179,27 @@ describe("外壳导航（Q6/Q13）", () => {
     expect(settings.closest(".uw-side-foot")).not.toBeNull();
     expect(await screen.findByRole("button", { name: "账户菜单" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "我的用量" })).toBeInTheDocument();
+  });
+});
+
+describe("新会话导航行与折叠避让（client-ui §2）", () => {
+  it("新会话是普通导航行并带快捷键提示", () => {
+    Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
+    renderShell();
+    const btn = screen.getByRole("button", { name: /新会话/ });
+    expect(btn.textContent).toContain("⌘N");
+  });
+
+  it("mac 壳层携带红绿灯避让量供折叠态页头避让", () => {
+    Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
+    Object.defineProperty(window, "outerWidth", { value: 1280, configurable: true });
+    Object.defineProperty(window, "outerHeight", { value: 800, configurable: true });
+    Object.defineProperty(window.screen, "availWidth", { value: 1440, configurable: true });
+    Object.defineProperty(window.screen, "availHeight", { value: 900, configurable: true });
+    renderShell();
+    const shell = screen.getByLabelText("侧栏").parentElement;
+    expect(shell).toHaveAttribute("data-mac", "true");
+    expect(shell?.style.getPropertyValue("--uw-traffic-left")).toBe("116px");
   });
 });
 

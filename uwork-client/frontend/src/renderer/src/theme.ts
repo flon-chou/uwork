@@ -118,14 +118,26 @@ export function themeForAppearance(appearance: EffectiveAppearance) {
       colorError: appearance === "dark" ? "#f87171" : "#cf3f3f",
       colorInfo: appearance === "dark" ? "#38bdf8" : "#2b7ea1",
       boxShadowSecondary: "var(--uw-shadow-sm)",
-      borderRadius: 8,
-      borderRadiusLG: 12,
+      controlOutline: "0 0 0 2px var(--uw-action-ring)",
+      borderRadius: 6,
+      borderRadiusLG: 10,
       fontFamily:
         '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif',
     },
     components: {
-      Button: { fontWeight: 500 },
-      Card: { borderRadiusLG: 12 },
+      Button: {
+        fontWeight: 500,
+        primaryShadow: "var(--uw-shadow-xs)",
+        defaultShadow: "none",
+        dangerShadow: "none",
+        defaultBg: "var(--uw-bg-elevated)",
+      },
+      Card: { borderRadiusLG: 10 },
+      Input: { hoverBorderColor: "var(--uw-border-strong)" },
+      Select: {
+        optionSelectedBg: "var(--uw-selected-bg)",
+        optionSelectedColor: "var(--uw-selected-fg)",
+      },
       Menu: {
         itemSelectedBg: "var(--uw-selected-bg)",
         itemSelectedColor: "var(--uw-selected-fg)",

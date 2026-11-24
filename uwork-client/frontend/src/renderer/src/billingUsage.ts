@@ -11,8 +11,8 @@ export interface UsageSummary {
   subscription_status: string | null;
 }
 
-function sum(values: string[]): string {
-  const total = values.reduce((acc, value) => acc + Number(value), 0);
+function sum(values: Array<string | number>): string {
+  const total = values.reduce<number>((acc, value) => acc + Number(value), 0);
   return Number.isFinite(total) ? String(Number(total.toFixed(4))) : "0";
 }
 
@@ -30,6 +30,11 @@ export function buildUsageSummary(
     };
   }
   const lots = Array.isArray(balance.lots) ? balance.lots : [];
+  // 服务端 balance 为 BigDecimal 序列化的 JSON number（字符串仅兼容口径）；空串/缺失按不可用降级
+  const rawTotal = balance.balance;
+  const total = typeof rawTotal === "number"
+    ? String(rawTotal)
+    : typeof rawTotal === "string" && rawTotal !== "" ? rawTotal : null;
   const planLots = subscription === null
     ? []
     : lots.filter((lot) => lot.plan_version_id === subscription.plan_version_id);
@@ -37,7 +42,7 @@ export function buildUsageSummary(
   const resourceReliable = lots.every((lot) => knownSources.has(lot.source));
   return {
     available: true,
-    total: typeof balance.balance === "string" ? balance.balance : null,
+    total,
     plan_credits: planLots.length === 0 ? null : sum(planLots.map((lot) => lot.remaining)),
     resource_pack: resourceReliable
       ? sum(lots.filter((lot) => lot.source === "purchase").map((lot) => lot.remaining))

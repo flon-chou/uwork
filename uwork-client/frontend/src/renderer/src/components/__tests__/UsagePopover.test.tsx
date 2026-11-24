@@ -32,6 +32,13 @@ afterEach(() => {
 });
 
 describe("UsagePopover", () => {
+  it("触发钮是行尾速度计图标钮，不带文字", () => {
+    renderUsage();
+    const trigger = screen.getByRole("button", { name: "我的用量" });
+    expect(trigger).toHaveClass("uw-foot-usage");
+    expect(trigger.textContent).toBe("");
+  });
+
   it("键盘可达，展示总额、套餐额度、资源包与详情入口", async () => {
     renderUsage();
     const trigger = screen.getByRole("button", { name: "我的用量" });

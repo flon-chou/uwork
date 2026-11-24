@@ -1,4 +1,4 @@
-export type RouteIcon = "folder" | "book" | "appstore" | "team" | "wallet";
+export type RouteIcon = "folder" | "book" | "appstore" | "team";
 export type NavPlacement = "top" | "bottom";
 
 export interface RouteItem {
@@ -14,7 +14,8 @@ export const routeItems: RouteItem[] = [
   { path: "/experts", label: "专家", icon: "team", placement: "bottom" },
   { path: "/capabilities", label: "能力市场", icon: "appstore", placement: "bottom" },
   { path: "/knowledge", label: "知识库", icon: "book", placement: "bottom" },
-  { path: "/billing", label: "计费与套餐", icon: "wallet", placement: "bottom" },
+  // 计费与套餐已移出底部导航（2026-11-24 裁定修订 Q6）：入口收敛到账户区用量浮窗「查看详情」
+  { path: "/billing", label: "计费与套餐" },
   { path: "/organization", label: "我的组织" },
   { path: "/settings", label: "设置" },
   { path: "/migration", label: "导入旧能力" },

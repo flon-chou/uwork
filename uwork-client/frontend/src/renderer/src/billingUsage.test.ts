@@ -48,4 +48,18 @@ describe("buildUsageSummary", () => {
     }, subscription, plans, ledger);
     expect(summary.resource_pack).toBeNull();
   });
+
+  it("服务端 BigDecimal 数值形状（balance/remaining 为 number）同样可归因", () => {
+    const numeric: BalanceView = {
+      account_id: "account-a", balance: 80,
+      lots: [
+        { lot_id: "l1", source: "purchase", remaining: 30, expires_at: null },
+        { lot_id: "l2", source: "first", remaining: 50, expires_at: "2026-12-01", plan_version_id: "pv1" },
+      ],
+    };
+    const summary = buildUsageSummary(numeric, subscription, plans, ledger);
+    expect(summary).toMatchObject({
+      available: true, total: "80", plan_credits: "50", resource_pack: "30",
+    });
+  });
 });

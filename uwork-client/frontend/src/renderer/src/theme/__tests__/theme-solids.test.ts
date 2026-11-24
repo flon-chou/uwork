@@ -84,5 +84,17 @@ describe("明度单轴实色单源", () => {
       expect(token.colorBorderSecondary).toBe(solids.borderSubtle);
       expect(contrastRatio(String(token.colorTextLightSolid), String(token.colorPrimary))).toBeGreaterThanOrEqual(4.5);
     });
+
+    it(`${brightness}：控件几何、焦点环与下拉选中态对齐规格（client-ui §4/§7）`, () => {
+      const config = themeForAppearance(brightness);
+      expect(config.token.borderRadius).toBe(6);
+      expect(config.token.borderRadiusLG).toBe(10);
+      expect(config.token.controlOutline).toBe("0 0 0 2px var(--uw-action-ring)");
+      expect(config.components.Card?.borderRadiusLG).toBe(10);
+      expect(config.components.Select?.optionSelectedBg).toBe("var(--uw-selected-bg)");
+      expect(config.components.Select?.optionSelectedColor).toBe("var(--uw-selected-fg)");
+      expect(config.components.Input?.hoverBorderColor).toBe("var(--uw-border-strong)");
+      expect(config.components.Button?.fontWeight).toBe(500);
+    });
   }
 });

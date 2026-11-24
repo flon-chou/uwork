@@ -71,7 +71,3 @@ kbd {
   background: var(--uw-selected-solid-bg) !important;
   color: var(--uw-selected-solid-fg) !important;
 }
-.uw-usage-link {
-  color: var(--uw-selected-solid-fg) !important;
-  background: var(--uw-selected-solid-bg) !important;
-}

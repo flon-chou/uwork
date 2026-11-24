@@ -1,4 +1,4 @@
-import { FolderOutlined, MessageOutlined, StopOutlined } from "@ant-design/icons";
+import { EllipsisOutlined, FolderOutlined, MessageOutlined, StopOutlined } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Tag, Typography, message } from "antd";
@@ -105,12 +105,9 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     label: (
       <span className="uw-session-label">
         <span className="uw-session-name">{sessionLabel(session)}</span>
-        <span className="uw-session-meta">
-          <span>{sessionTime(session.updated_at)}</span>
-          {session.model !== "" && <span>{session.model}</span>}
-          {session.status === "running" && <Tag color="processing">运行中</Tag>}
-          {session.status === "awaiting_confirmation" && <Tag color="warning">等待确认</Tag>}
-        </span>
+        {session.status === "running" ? <Tag color="processing">运行中</Tag>
+          : session.status === "awaiting_confirmation" ? <Tag color="warning">等待确认</Tag>
+            : <span className="uw-session-meta">{sessionTime(session.updated_at)}</span>}
       </span>
     ),
   });
@@ -150,7 +147,8 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         onClick: () => migrate.mutate({ sessionId: session.session_id, target: space.space_id }),
       })),
       trigger: (
-        <Button size="small" type="text" aria-label={`迁移会话 ${sessionLabel(session)}`}>迁移</Button>
+        <Button size="small" type="text" className="uw-row-menu" icon={<EllipsisOutlined />}
+          aria-label={`迁移会话 ${sessionLabel(session)}`} />
       ),
     };
   };

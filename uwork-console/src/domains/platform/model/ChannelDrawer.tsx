@@ -76,6 +76,10 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
   const {message} = App.useApp();
   const {token} = theme.useToken();
   const [form] = Form.useForm<ChannelDrawerValues>();
+  const watchedBaseUrl = Form.useWatch('base_url', form);
+  const apiAddressChanged = Boolean(
+    channel && typeof watchedBaseUrl === 'string' && watchedBaseUrl.trim() !== channel.base_url,
+  );
   const mappingRef = useRef<ParamMappingFieldsHandle>(null);
   const [activeTab, setActiveTab] = useState('connection');
   const [draft, setDraft] = useState<ChannelDrawerValues | null>(null);
@@ -134,12 +138,15 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
     }
     const patch = buildPatch(channel, values, mapping);
     if (patch.api_key) {
+      const addressChanged = patch.base_url !== undefined;
       setPending({
-        title: '轮换渠道密钥',
+        title: addressChanged ? '更新渠道地址与密钥' : '轮换渠道密钥',
         patch,
         rows: buildDiffRows(channel, values, mapping),
-        impact: ['新密钥立即生效，旧密钥立即失效', '轮换期间可能导致正在发起的上游请求失败'],
-        successText: '渠道密钥已轮换',
+        impact: addressChanged
+          ? ['新密钥仅用于新 API 地址，旧密钥不会转发到新地址', '地址与密钥保存后立即生效']
+          : ['新密钥立即生效，旧密钥立即失效', '轮换期间可能导致正在发起的上游请求失败'],
+        successText: addressChanged ? '渠道地址与密钥已更新' : '渠道密钥已轮换',
       });
       return;
     }
@@ -255,7 +262,7 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
                     <Alert
                       type="info"
                       showIcon
-                      title="密钥只在云端加密存储，界面永不回显明文；留空不会变更现有密钥。"
+                      title="密钥只在云端加密存储，界面永不回显明文；普通修改留空保持不变，修改 API 地址必须重新输入新密钥。"
                     />
                     <Flex justify="space-between" align="center">
                       <Typography.Text type="secondary">当前状态</Typography.Text>
@@ -282,7 +289,9 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
                           validator: (_, value: string | undefined) =>
                             !value || isHttpUrl(value)
                               ? Promise.resolve()
-                              : Promise.reject(new Error('请输入合法的 HTTP(S) 地址')),
+                              : Promise.reject(
+                                  new Error('请输入不含凭据、查询串或片段的合法 HTTP(S) 地址'),
+                                ),
                         },
                       ]}>
                       <Input />
@@ -310,21 +319,37 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
                     <Form.Item
                       name="api_key"
                       label="API 密钥（留空则不变更）"
-                      extra="填写新密钥并保存将进入高风险二次确认；确认前后均不展示明文。"
+                      dependencies={['base_url']}
+                      extra={
+                        apiAddressChanged
+                          ? 'API 地址已修改，必须重新输入新密钥；旧密钥不会转发到新地址。'
+                          : '填写新密钥并保存将进入高风险二次确认；确认前后均不展示明文。'
+                      }
                       rules={[
                         {
-                          validator: (_, value: string | undefined) =>
-                            !value || value.trim()
-                              ? Promise.resolve()
-                              : Promise.reject(new Error('API 密钥不能仅为空白')),
+                          validator: (_, value: string | undefined) => {
+                            if (apiAddressChanged && !value?.trim()) {
+                              return Promise.reject(
+                                new Error('修改 API 地址必须重新输入 API 密钥'),
+                              );
+                            }
+                            if (value && (!value.trim() || !isHeaderSafeApiKey(value))) {
+                              return Promise.reject(
+                                new Error('API 密钥不能为空白或包含控制字符'),
+                              );
+                            }
+                            return Promise.resolve();
+                          },
                         },
                       ]}>
                       <Input.Password
                         autoComplete="new-password"
                         placeholder={
-                          channel.api_key_configured
-                            ? '已配置——留空保持不变'
-                            : '请输入 API 密钥'
+                          apiAddressChanged
+                            ? '请输入新 API 地址对应的新密钥'
+                            : channel.api_key_configured
+                              ? '已配置——留空保持不变'
+                              : '请输入 API 密钥'
                         }
                       />
                     </Form.Item>
@@ -692,10 +717,22 @@ function setIfChanged<K extends keyof ChannelPatchRequest>(
 function isHttpUrl(value: string) {
   try {
     const url = new URL(value);
-    return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname);
+    return (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      Boolean(url.hostname) &&
+      !url.username &&
+      !url.password &&
+      !/^https?:\/\/[^/?#]*@/i.test(value) &&
+      !value.includes('?') &&
+      !value.includes('#')
+    );
   } catch {
     return false;
   }
+}
+
+function isHeaderSafeApiKey(value: string) {
+  return value === value.trim() && /^[\x20-\x7e]+$/.test(value);
 }
 
 function toCatalogEntries(value: unknown): CatalogEntry[] {

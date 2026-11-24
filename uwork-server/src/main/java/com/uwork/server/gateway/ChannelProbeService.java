@@ -1,7 +1,6 @@
 package com.uwork.server.gateway;
 
 import com.uwork.server.admin.AdminAuditWriter;
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -32,20 +31,20 @@ public class ChannelProbeService {
         String error = null;
         try {
             String key = admin.decryptKey(channel);
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(stripTrailingSlash(channel.baseUrl()) + "/models"))
-                    .header("Authorization", "Bearer " + key)
-                    .timeout(Duration.ofSeconds(10))
-                    .GET()
-                    .build();
+            HttpRequest request = ChannelUpstreamRequest.modelsRequest(
+                    channel.baseUrl(), key, Duration.ofSeconds(10));
             HttpResponse<Void> response = http.send(request, HttpResponse.BodyHandlers.discarding());
             httpStatus = response.statusCode();
             ok = response.statusCode() >= 200 && response.statusCode() < 300;
             if (!ok) {
                 error = "上游返回 " + response.statusCode();
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            error = "渠道连接配置无效或上游请求失败";
         } catch (Exception e) {
-            error = e.getClass().getSimpleName() + ": " + e.getMessage();
+            // 异常消息可能包含请求头或存储值，只对外返回固定失败文案。
+            error = "渠道连接配置无效或上游请求失败";
         }
         long latencyMs = (System.nanoTime() - start) / 1_000_000;
         audit.write(
@@ -58,10 +57,6 @@ public class ChannelProbeService {
                         "http_status", httpStatus == null ? -1 : httpStatus,
                         "latency_ms", latencyMs));
         return new ProbeResult(ok, httpStatus, latencyMs, checkedAt, error);
-    }
-
-    private static String stripTrailingSlash(String url) {
-        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }
 
     public record ProbeResult(boolean ok, Integer http_status, long latency_ms, Instant checked_at, String error) {}

@@ -1,11 +1,14 @@
 package com.uwork.server.gateway;
 
 import com.uwork.server.admin.AdminAuditWriter;
+import com.uwork.server.api.ApiError;
+import com.uwork.server.api.ApiException;
 import com.uwork.server.shared.ShortId;
 import java.sql.Timestamp;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -41,6 +44,8 @@ public class ChannelAdminService {
             ParamMapping paramMapping,
             List<CatalogEntry> modelCatalog,
             String status) {
+        ChannelUpstreamRequest.validateBaseUrl(baseUrl);
+        ChannelUpstreamRequest.validateApiKey(apiKey);
         JsonNode retryPolicyJson = retryPolicy == null
                 ? null
                 : ChannelJson.writeRetryPolicy(retryPolicy.withDefaults(), mapper);
@@ -94,6 +99,18 @@ public class ChannelAdminService {
                 .filter(row -> row.id().equals(id))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("渠道不存在：" + id));
+        if (baseUrl != null) {
+            ChannelUpstreamRequest.validateBaseUrl(baseUrl);
+            if (!baseUrl.equals(before.baseUrl()) && (apiKey == null || apiKey.isBlank())) {
+                throw new ApiException(
+                        ApiError.GATEWAY_PARAM_REJECTED,
+                        HttpStatus.BAD_REQUEST,
+                        "修改 API 地址必须同时提供非空新密钥");
+            }
+        }
+        if (apiKey != null) {
+            ChannelUpstreamRequest.validateApiKey(apiKey);
+        }
         JsonNode retryPolicyJson = retryPolicy == null
                 ? null
                 : ChannelJson.mergeRetryPolicy(before.retryPolicyJson(), retryPolicy, mapper);

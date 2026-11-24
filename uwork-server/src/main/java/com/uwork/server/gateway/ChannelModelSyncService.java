@@ -7,10 +7,11 @@ import com.uwork.server.api.ApiException;
 import com.uwork.server.gateway.ChannelRepository.ChannelRow;
 import com.uwork.server.gateway.dto.ModelCandidate;
 import java.io.IOException;
-import java.net.URI;
+import java.io.InputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -28,6 +29,12 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class ChannelModelSyncService {
 
+    private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
+    private static final int MAX_CANDIDATES = 1000;
+    private static final int MAX_MODEL_ID_LENGTH = 512;
+    private static final String SYNC_ACTION = "admin.channel.models.sync";
+    private static final String SYNC_FAILED_ACTION = "admin.channel.models.sync_failed";
+
     private final ChannelAdminService admin;
     private final AdminAuditWriter audit;
     private final ObjectMapper mapper;
@@ -42,30 +49,67 @@ public class ChannelModelSyncService {
 
     /** 仅对已核证的 OpenAI 兼容协议请求 /models；任何失败都不改写渠道目录或启用状态。 */
     public SyncResult syncModels(String channelId) {
-        ChannelRow channel = admin.find(channelId);
-        requireOpenAIProtocol(channel);
-        List<CatalogEntry> catalog = readCatalogStrict(channel.modelCatalogJson());
-        String apiKey = admin.decryptKey(channel);
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(stripTrailingSlash(channel.baseUrl()) + "/models"))
-                .header("Authorization", "Bearer " + apiKey)
-                .timeout(Duration.ofMillis(RetryPolicy.timeoutMs(channel.retryPolicyJson())))
-                .GET()
-                .build();
-        HttpResponse<String> response;
+        long start = System.nanoTime();
+        final ChannelRow channel;
         try {
-            response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            channel = admin.find(channelId);
+        } catch (RuntimeException e) {
+            recordSyncFailure(channelId, -1, start);
+            throw e;
+        }
+
+        final List<CatalogEntry> catalog;
+        try {
+            requireOpenAIProtocol(channel);
+            catalog = readCatalogStrict(channel.modelCatalogJson());
+        } catch (RuntimeException e) {
+            recordSyncFailure(channelId, -1, start);
+            throw e;
+        }
+
+        int httpStatus = -1;
+        final List<ModelCandidate> candidates;
+        try {
+            // 解密、URL/密钥校验与请求头构造都必须处于统一失败边界内，避免存储值进入异常响应。
+            String apiKey = admin.decryptKey(channel);
+            HttpRequest request = ChannelUpstreamRequest.modelsRequest(
+                    channel.baseUrl(), apiKey, Duration.ofMillis(RetryPolicy.timeoutMs(channel.retryPolicyJson())));
+            HttpResponse<InputStream> response =
+                    http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            httpStatus = response.statusCode();
+            try (InputStream body = response.body()) {
+                if (httpStatus < 200 || httpStatus >= 300) {
+                    throw upstreamError("上游模型列表返回 HTTP " + httpStatus, httpStatus);
+                }
+                String boundedBody = readBoundedBody(body);
+                candidates = parseCandidates(boundedBody, catalog, httpStatus);
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw upstreamError("上游模型列表请求失败，请检查渠道连接或手动添加模型");
-        } catch (IOException e) {
-            throw upstreamError("上游模型列表请求失败，请检查渠道连接或手动添加模型");
+            throw recordSyncFailure(channelId, -1, start,
+                    upstreamError("上游模型列表请求失败，请检查渠道连接或手动添加模型", -1));
+        } catch (ApiException e) {
+            ApiException failure = ApiError.GATEWAY_UPSTREAM_ERROR.equals(e.code())
+                    ? e
+                    : upstreamError("上游模型列表请求失败，请检查渠道连接或手动添加模型", -1);
+            throw recordSyncFailure(channelId, statusOf(failure), start, failure);
+        } catch (Exception e) {
+            throw recordSyncFailure(channelId, httpStatus, start,
+                    upstreamError("上游模型列表请求失败，请检查渠道连接或手动添加模型", httpStatus));
         }
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw upstreamError("上游模型列表返回 HTTP " + response.statusCode())
-                    .withProperty("http_status", response.statusCode());
-        }
-        return new SyncResult(channel.id(), Instant.now(), parseCandidates(response.body(), catalog));
+
+        long latencyMs = elapsedMs(start);
+        audit.write(
+                SYNC_ACTION,
+                "model_channel",
+                channel.id(),
+                null,
+                Map.of(
+                        "ok", true,
+                        "http_status", httpStatus,
+                        "candidate_count", candidates.size(),
+                        "latency_ms", latencyMs));
+        return new SyncResult(channel.id(), Instant.now(), candidates);
     }
 
     /** 行锁串行化读改写；同 model_id 或同 upstream_model_id 均跳过，重复请求不写库、不追加审计。 */
@@ -139,26 +183,33 @@ public class ChannelModelSyncService {
         return new RemoveResult(channel.id(), modelId, remaining.size(), routingEnabled, warning);
     }
 
-    private List<ModelCandidate> parseCandidates(String body, List<CatalogEntry> catalog) {
+    private List<ModelCandidate> parseCandidates(
+            String body, List<CatalogEntry> catalog, int httpStatus) {
         final JsonNode root;
         try {
             root = mapper.readTree(body);
         } catch (Exception e) {
-            throw upstreamError("上游模型列表响应格式无效");
+            throw upstreamError("上游模型列表响应格式无效", httpStatus);
         }
         if (root == null || !root.isObject() || !root.path("data").isArray()) {
-            throw upstreamError("上游模型列表响应格式无效");
+            throw upstreamError("上游模型列表响应格式无效", httpStatus);
         }
         JsonNode data = root.path("data");
         if (data.isEmpty()) {
-            throw upstreamError("上游模型列表为空");
+            throw upstreamError("上游模型列表为空", httpStatus);
+        }
+        if (data.size() > MAX_CANDIDATES) {
+            throw upstreamError("上游模型列表候选数量超过上限", httpStatus);
         }
         Set<String> seen = new LinkedHashSet<>();
         List<ModelCandidate> candidates = new ArrayList<>();
         for (JsonNode model : data) {
+            if (!model.isObject()) {
+                throw upstreamError("上游模型列表响应格式无效", httpStatus);
+            }
             JsonNode id = model.path("id");
-            if (!model.isObject() || !id.isTextual() || id.asText().isBlank()) {
-                throw upstreamError("上游模型列表响应格式无效");
+            if (!id.isTextual() || id.asText().isBlank() || id.asText().length() > MAX_MODEL_ID_LENGTH) {
+                throw upstreamError("上游模型列表响应格式无效", httpStatus);
             }
             String normalized = id.asText().strip();
             if (!seen.add(normalized)) {
@@ -220,12 +271,50 @@ public class ChannelModelSyncService {
         return catalog.stream().map(CatalogEntry::modelId).toList();
     }
 
-    private static ApiException upstreamError(String detail) {
-        return new ApiException(ApiError.GATEWAY_UPSTREAM_ERROR, HttpStatus.BAD_REQUEST, detail);
+    private static String readBoundedBody(InputStream input) throws IOException {
+        byte[] body = input.readNBytes(MAX_RESPONSE_BYTES + 1);
+        if (body.length > MAX_RESPONSE_BYTES) {
+            throw new ResponseLimitException();
+        }
+        return new String(body, StandardCharsets.UTF_8);
     }
 
-    private static String stripTrailingSlash(String url) {
-        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+    private void recordSyncFailure(String channelId, int httpStatus, long start) {
+        audit.write(
+                SYNC_FAILED_ACTION,
+                "model_channel",
+                channelId,
+                null,
+                Map.of(
+                        "ok", false,
+                        "http_status", httpStatus,
+                        "latency_ms", elapsedMs(start)));
+    }
+
+    private ApiException recordSyncFailure(
+            String channelId, int httpStatus, long start, ApiException failure) {
+        recordSyncFailure(channelId, httpStatus, start);
+        return failure;
+    }
+
+    private static int statusOf(ApiException failure) {
+        Object status = failure.extraProperties().get("http_status");
+        return status instanceof Integer value ? value : -1;
+    }
+
+    private static long elapsedMs(long start) {
+        return (System.nanoTime() - start) / 1_000_000;
+    }
+
+    private static ApiException upstreamError(String detail, int httpStatus) {
+        return new ApiException(ApiError.GATEWAY_UPSTREAM_ERROR, HttpStatus.BAD_GATEWAY, detail)
+                .withProperty("http_status", httpStatus);
+    }
+
+    private static final class ResponseLimitException extends IOException {
+        private ResponseLimitException() {
+            super("上游模型列表响应超过大小上限");
+        }
     }
 
     public record SyncResult(String channel_id, Instant synced_at, List<ModelCandidate> candidates) {}

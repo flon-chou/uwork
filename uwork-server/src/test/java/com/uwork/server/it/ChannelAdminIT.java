@@ -12,6 +12,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -33,6 +34,7 @@ import org.springframework.test.web.servlet.MvcResult;
 class ChannelAdminIT extends ItBase {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String INVALID_KEY_MARKER = "sk-invalid-header-secret";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -87,6 +89,146 @@ class ChannelAdminIT extends ItBase {
                 "SELECT COUNT(*) FROM system_audit_event WHERE action = 'admin.channel.created'",
                 Integer.class);
         assertThat(audit).isEqualTo(1);
+    }
+
+    @Test
+    void createRejectsMalformedApiKeysWithoutEchoingValues() throws Exception {
+        for (String malformed : malformedKeys()) {
+            String body = channelBody("sk", "[]").replace(
+                    "\"api_key\":\"sk\"",
+                    "\"api_key\":" + JSON.writeValueAsString(malformed));
+
+            MvcResult result = mvc.perform(post("/api/v1/admin/channels")
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"))
+                    .andReturn();
+
+            assertThat(result.getResponse().getContentAsString())
+                    .doesNotContain(INVALID_KEY_MARKER, "X-Injected", "invalid header");
+        }
+        Integer channels = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_model_channel", Integer.class);
+        assertThat(channels).isZero();
+    }
+
+    @Test
+    void patchRejectsMalformedApiKeyWithoutEchoOrWrite() throws Exception {
+        String id = createChannel("sk-original");
+        byte[] before = jdbc.queryForObject(
+                "SELECT api_key_cipher FROM business_model_channel WHERE id = ?", byte[].class, id);
+
+        for (String malformed : malformedKeys()) {
+            MvcResult result = mvc.perform(patch("/api/v1/admin/channels/" + id)
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"api_key\":" + JSON.writeValueAsString(malformed) + "}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"))
+                    .andReturn();
+
+            assertThat(result.getResponse().getContentAsString())
+                    .doesNotContain(INVALID_KEY_MARKER, "X-Injected", "invalid header");
+        }
+        byte[] after = jdbc.queryForObject(
+                "SELECT api_key_cipher FROM business_model_channel WHERE id = ?", byte[].class, id);
+        assertThat(after).isEqualTo(before);
+        assertThat(cipher.decrypt(after)).isEqualTo("sk-original");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "ftp://upstream.invalid/v1",
+        "https://user:password@upstream.invalid/v1",
+        "https://upstream.invalid/v1?token=sk-url-secret",
+        "https://upstream.invalid/v1#sk-url-secret",
+        "http:///v1",
+        "http://upstream.invalid:99999/v1",
+        "http://upstream.invalid:/v1",
+        "http://upstream.invalid:0/v1",
+        "http://upstream.invalid:abc/v1",
+        "http://upstream.invalid/%zz",
+        "/relative/v1",
+        "http://upstream.invalid/a b"
+    })
+    void createRejectsInvalidBaseUrlsWithoutEcho(String baseUrl) throws Exception {
+        String body = channelBody("sk", "[]").replace(
+                "\"base_url\":\"http://upstream.invalid/v1\"",
+                "\"base_url\":" + JSON.writeValueAsString(baseUrl));
+
+        MvcResult result = mvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"))
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString())
+                .doesNotContain("sk-url-secret", "user:password", baseUrl);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "ftp://upstream.invalid/v1",
+        "https://user:password@upstream.invalid/v1",
+        "https://upstream.invalid/v1?token=sk-url-secret",
+        "https://upstream.invalid/v1#sk-url-secret",
+        "http://upstream.invalid:99999/v1"
+    })
+    void patchRejectsInvalidBaseUrlWithoutWrite(String baseUrl) throws Exception {
+        String id = createChannel("sk-original");
+        MvcResult result = mvc.perform(patch("/api/v1/admin/channels/" + id)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"base_url\":" + JSON.writeValueAsString(baseUrl)
+                                + ",\"api_key\":\"sk-new\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"))
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString())
+                .doesNotContain("sk-url-secret", "user:password", baseUrl);
+        assertThat(channelAdminBaseUrl(id)).isEqualTo("http://upstream.invalid/v1");
+        assertThat(cipher.decrypt(jdbc.queryForObject(
+                "SELECT api_key_cipher FROM business_model_channel WHERE id = ?", byte[].class, id)))
+                .isEqualTo("sk-original");
+    }
+
+    @Test
+    void baseUrlChangeRequiresNonblankNewApiKey() throws Exception {
+        String id = createChannel("sk-original");
+        for (String apiKey : new String[] {null, "", " ", "\t"}) {
+            String apiKeyJson = apiKey == null ? "null" : JSON.writeValueAsString(apiKey);
+            MvcResult result = mvc.perform(patch("/api/v1/admin/channels/" + id)
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"base_url\":\"https://new-origin.invalid/v1\",\"api_key\":"
+                                    + apiKeyJson + "}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"))
+                    .andReturn();
+
+            assertThat(result.getResponse().getContentAsString()).doesNotContain("sk-original");
+        }
+        assertThat(channelAdminBaseUrl(id)).isEqualTo("http://upstream.invalid/v1");
+        assertThat(cipher.decrypt(jdbc.queryForObject(
+                "SELECT api_key_cipher FROM business_model_channel WHERE id = ?", byte[].class, id)))
+                .isEqualTo("sk-original");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "http://10.20.30.40:8080/v1",
+        "http://model-gateway.internal/v1",
+        "http://127.0.0.1:8080/v1",
+        "http://[::1]:8080/v1"
+    })
+    void privateAndIntranetBaseUrlsRemainSupported(String baseUrl) throws Exception {
+        String id = createChannel("sk-private", baseUrl);
+        assertThat(channelAdminBaseUrl(id)).isEqualTo(baseUrl);
     }
 
     @Test
@@ -400,6 +542,29 @@ class ChannelAdminIT extends ItBase {
         }
     }
 
+    @Test
+    void probeMalformedStoredKeyReturnsGenericFailureWithoutLeak() throws Exception {
+        String id = createChannel("sk-probe");
+        String malformed = INVALID_KEY_MARKER + "\r\nX-Injected: yes";
+        jdbc.update(
+                "UPDATE business_model_channel SET api_key_cipher = ? WHERE id = ?",
+                cipher.encrypt(malformed),
+                id);
+
+        MvcResult result = mvc.perform(post("/api/v1/admin/channels/" + id + "/probe")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(false))
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString())
+                .doesNotContain(INVALID_KEY_MARKER, "X-Injected", "IllegalArgumentException", "invalid header");
+        String metadata = jdbc.queryForObject(
+                "SELECT metadata FROM system_audit_event WHERE action = 'admin.channel.probed'",
+                String.class);
+        assertThat(metadata).doesNotContain(INVALID_KEY_MARKER, "X-Injected");
+    }
+
     private HttpServer startFakeUpstream(AtomicInteger hits) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/models", exchange -> {
@@ -426,6 +591,22 @@ class ChannelAdminIT extends ItBase {
                 .andExpect(status().isOk())
                 .andReturn();
         return JSON.readTree(result.getResponse().getContentAsString()).path("id").asText();
+    }
+
+    private String channelAdminBaseUrl(String id) {
+        return jdbc.queryForObject(
+                "SELECT base_url FROM business_model_channel WHERE id = ?", String.class, id);
+    }
+
+    private static List<String> malformedKeys() {
+        String marker = INVALID_KEY_MARKER;
+        return List.of(
+                marker + "\r\nX-Injected: yes",
+                marker + "\nX-Injected: yes",
+                marker + "\tsegment",
+                marker + (char) 0,
+                marker + (char) 127,
+                marker + "é");
     }
 
     private String createAnthropicChannel() throws Exception {

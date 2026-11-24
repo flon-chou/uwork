@@ -1,6 +1,7 @@
 package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -9,14 +10,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.sun.net.httpserver.HttpServer;
 import com.uwork.server.gateway.ChannelAdminService;
+import com.uwork.server.gateway.ChannelKeyCipher;
 import com.uwork.server.mail.DevLogMailSender;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -46,6 +56,7 @@ class ChannelModelSyncIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired DevLogMailSender mailBox;
     @Autowired ChannelAdminService channelAdmin;
+    @Autowired ChannelKeyCipher cipher;
 
     String operatorToken;
     ModelListServer upstream;
@@ -61,7 +72,9 @@ class ChannelModelSyncIT extends ItBase {
     }
 
     @AfterEach
-    void teardown() {
+    void teardown() throws Exception {
+        jdbc.update("DROP TRIGGER IF EXISTS channel_model_update_delay");
+        jdbc.update("DROP TRIGGER IF EXISTS channel_model_audit_fail");
         if (upstream != null) {
             upstream.stop();
         }
@@ -89,6 +102,12 @@ class ChannelModelSyncIT extends ItBase {
         assertThat(upstream.authorization.get()).isEqualTo("Bearer " + TEST_KEY);
         assertThat(result.getResponse().getContentAsString())
                 .doesNotContain(TEST_KEY, "api_key", "credential", "secret");
+        assertThat(auditCount("admin.channel.models.sync")).isEqualTo(1);
+        JsonNode syncAudit = JSON.readTree(auditMetadata("admin.channel.models.sync"));
+        assertThat(syncAudit.path("after").path("ok").asBoolean()).isTrue();
+        assertThat(syncAudit.path("after").path("candidate_count").asInt()).isEqualTo(1);
+        assertThat(auditMetadata("admin.channel.models.sync"))
+                .doesNotContain(TEST_KEY, "api_key", "cipher", "response_body", "model-a");
     }
 
     @Test
@@ -138,6 +157,9 @@ class ChannelModelSyncIT extends ItBase {
         assertThat(result.getResponse().getContentAsString()).contains("手动添加").doesNotContain(TEST_KEY);
         assertThat(upstream.hits.get()).isZero();
         assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo("[]");
+        assertThat(auditCount("admin.channel.models.sync_failed")).isEqualTo(1);
+        assertThat(auditMetadata("admin.channel.models.sync_failed"))
+                .doesNotContain(TEST_KEY, "api_key", "cipher", protocol);
     }
 
     @Test
@@ -165,13 +187,19 @@ class ChannelModelSyncIT extends ItBase {
 
         MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isBadRequest())
+                .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
                 .andExpect(jsonPath("$.http_status").value(503))
                 .andReturn();
 
         assertThat(result.getResponse().getContentAsString()).doesNotContain(TEST_KEY);
         assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo("[]");
+        assertThat(auditCount("admin.channel.models.sync_failed")).isEqualTo(1);
+        JsonNode failureAudit = JSON.readTree(auditMetadata("admin.channel.models.sync_failed"));
+        assertThat(failureAudit.path("after").path("ok").asBoolean()).isFalse();
+        assertThat(failureAudit.path("after").path("http_status").asInt()).isEqualTo(503);
+        assertThat(auditMetadata("admin.channel.models.sync_failed"))
+                .doesNotContain(TEST_KEY, "api_key", "cipher", "response_body");
     }
 
     @ParameterizedTest
@@ -188,10 +216,140 @@ class ChannelModelSyncIT extends ItBase {
 
         mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"));
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(jsonPath("$.http_status").value(200));
 
         assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo("[]");
+    }
+
+    @Test
+    void syncNetworkFailureReturns502WithNoResponseStatus() throws Exception {
+        upstream.stop();
+
+        MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(jsonPath("$.http_status").value(-1))
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString())
+                .doesNotContain(TEST_KEY, "ConnectException", "127.0.0.1");
+        JsonNode failureAudit = JSON.readTree(auditMetadata("admin.channel.models.sync_failed"));
+        assertThat(failureAudit.path("after").path("http_status").asInt()).isEqualTo(-1);
+    }
+
+    @Test
+    void syncOversizeBodyReturns502WithoutReadingUnboundedResponse() throws Exception {
+        upstream.respond(200, "{\"data\":[{\"id\":\"model-a\"}],\"padding\":\""
+                + "x".repeat(1_048_577) + "\"}");
+
+        mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(jsonPath("$.http_status").value(200));
+
+        assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo("[]");
+    }
+
+    @Test
+    void syncTooManyCandidatesReturns502() throws Exception {
+        upstream.respond(200, "{\"data\":["
+                + "{\"id\":\"model-0\"},".repeat(1_000)
+                + "{\"id\":\"model-1000\"}]}");
+
+        mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(jsonPath("$.http_status").value(200));
+    }
+
+    @Test
+    void syncOversizeIdentifierReturns502() throws Exception {
+        upstream.respond(200, "{\"data\":[{\"id\":\""
+                + "m".repeat(513) + "\"}]}");
+
+        MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(jsonPath("$.http_status").value(200))
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString()).doesNotContain("mmm");
+    }
+
+    @Test
+    void syncMalformedStoredKeyReturnsGeneric502WithoutLeakOrUpstreamCall() throws Exception {
+        String marker = "sk-stored-malformed-secret";
+        jdbc.update(
+                "UPDATE business_model_channel SET api_key_cipher = ? WHERE id = ?",
+                cipher.encrypt(marker + "\r\nX-Injected: yes"),
+                channelId);
+
+        MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(jsonPath("$.http_status").value(-1))
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString())
+                .doesNotContain(marker, "X-Injected", "IllegalArgumentException", "invalid header");
+        assertThat(upstream.hits.get()).isZero();
+        assertThat(auditMetadata("admin.channel.models.sync_failed"))
+                .doesNotContain(marker, "X-Injected", "api_key", "cipher");
+    }
+
+    @Test
+    void syncMalformedStoredUrlReturnsGeneric502WithoutLeak() throws Exception {
+        String marker = "stored-url-secret";
+        jdbc.update(
+                "UPDATE business_model_channel SET base_url = ? WHERE id = ?",
+                "https://user:" + marker + "@127.0.0.1:" + upstream.port() + "/v1?token=" + marker,
+                channelId);
+
+        MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(jsonPath("$.http_status").value(-1))
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString()).doesNotContain(marker, "userinfo");
+        assertThat(upstream.hits.get()).isZero();
+    }
+
+    @Test
+    void baseUrlChangeWithNewKeyUsesOnlyNewCredentialAtNewOrigin() throws Exception {
+        ModelListServer replacement = new ModelListServer("{\"data\":[{\"id\":\"replacement-model\"}]}");
+        try {
+            String newKey = "sk-new-origin-key";
+            mvc.perform(patch("/api/v1/admin/channels/{id}", channelId)
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"base_url\":\"http://127.0.0.1:" + replacement.port()
+                                    + "/v1\",\"api_key\":\"" + newKey + "\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(result -> assertThat(result.getResponse().getContentAsString())
+                            .doesNotContain(TEST_KEY, newKey));
+
+            mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
+                            .header("Authorization", ItAccounts.bearer(operatorToken)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.candidates[0].upstream_model_id").value("replacement-model"));
+
+            assertThat(replacement.hits.get()).isEqualTo(1);
+            assertThat(replacement.authorization.get()).isEqualTo("Bearer " + newKey);
+            assertThat(replacement.authorization.get()).doesNotContain(TEST_KEY);
+            assertThat(upstream.hits.get()).isZero();
+            assertThat(channelAdmin.decryptKey(channelAdmin.find(channelId))).isEqualTo(newKey);
+        } finally {
+            replacement.stop();
+        }
     }
 
     @Test
@@ -359,6 +517,123 @@ class ChannelModelSyncIT extends ItBase {
         assertThat(storedCatalog(channelId)).isEqualTo(JSON.readTree(
                 "[{\"model_id\":\"platform-b\",\"upstream_model_id\":\"model-b\"}]"));
         assertThat(auditCount("admin.channel.models.removed")).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentDuplicateAddsAreSerializedByRealMySqlRowLock() throws Exception {
+        String body = "{\"models\":[{\"model_id\":\"platform-a\",\"upstream_model_id\":\"model-a\"}]}";
+        createChannelUpdateDelayTrigger();
+        List<MvcResult> results;
+        try {
+            results = runConcurrently(() -> mvc.perform(post("/api/v1/admin/channels/{id}/models", channelId)
+                    .header("Authorization", ItAccounts.bearer(operatorToken))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(body))
+                    .andReturn());
+        } finally {
+            jdbc.update("DROP TRIGGER IF EXISTS channel_model_update_delay");
+        }
+
+        assertThat(results).allSatisfy(result -> assertThat(result.getResponse().getStatus()).isEqualTo(200));
+        List<Integer> added = results.stream()
+                .map(result -> JSON.readTree(new String(
+                        result.getResponse().getContentAsByteArray(), StandardCharsets.UTF_8))
+                        .path("added").asInt())
+                .toList();
+        assertThat(added).containsExactlyInAnyOrder(1, 0);
+        assertThat(storedCatalog(channelId)).isEqualTo(JSON.readTree(
+                "[{\"model_id\":\"platform-a\",\"upstream_model_id\":\"model-a\"}]"));
+        assertThat(auditCount("admin.channel.models.added")).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentDuplicateRemovesAllowExactlyOneSuccess() throws Exception {
+        addModels(channelId,
+                "{\"models\":[{\"model_id\":\"platform-a\",\"upstream_model_id\":\"model-a\"}]}");
+        jdbc.update("DELETE FROM system_audit_event");
+        createChannelUpdateDelayTrigger();
+        List<MvcResult> results;
+        try {
+            results = runConcurrently(() -> mvc.perform(
+                    delete("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+                            .header("Authorization", ItAccounts.bearer(operatorToken)))
+                    .andReturn());
+        } finally {
+            jdbc.update("DROP TRIGGER IF EXISTS channel_model_update_delay");
+        }
+
+        assertThat(results.stream().map(result -> result.getResponse().getStatus()).toList())
+                .containsExactlyInAnyOrder(200, 404);
+        assertThat(storedCatalog(channelId)).isEqualTo(JSON.readTree("[]"));
+        assertThat(auditCount("admin.channel.models.removed")).isEqualTo(1);
+    }
+
+    @Test
+    void auditFailureRollsBackCatalogAddAndRemove() throws Exception {
+        String seed = "{\"models\":[{\"model_id\":\"platform-seed\",\"upstream_model_id\":\"model-seed\"}]}";
+        addModels(channelId, seed);
+        jdbc.update("DELETE FROM system_audit_event");
+        JsonNode before = storedCatalog(channelId);
+        jdbc.execute("CREATE TRIGGER channel_model_audit_fail BEFORE INSERT ON system_audit_event"
+                + " FOR EACH ROW BEGIN"
+                + " IF NEW.action IN ('admin.channel.models.added', 'admin.channel.models.removed') THEN"
+                + " SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'channel model audit failure fixture';"
+                + " END IF; END");
+        try {
+            assertThatThrownBy(() -> mvc.perform(post("/api/v1/admin/channels/{id}/models", channelId)
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"models\":[{\"model_id\":\"platform-new\","
+                                    + "\"upstream_model_id\":\"model-new\"}]}")))
+                    .isInstanceOf(ServletException.class)
+                    .hasRootCauseMessage("channel model audit failure fixture");
+            assertThat(storedCatalog(channelId)).isEqualTo(before);
+
+            assertThatThrownBy(() -> mvc.perform(
+                    delete("/api/v1/admin/channels/{id}/models/{model_id}",
+                            channelId, "platform-seed")
+                            .header("Authorization", ItAccounts.bearer(operatorToken))))
+                    .isInstanceOf(ServletException.class)
+                    .hasRootCauseMessage("channel model audit failure fixture");
+            assertThat(storedCatalog(channelId)).isEqualTo(before);
+            assertThat(auditCount("admin.channel.models.added")).isZero();
+            assertThat(auditCount("admin.channel.models.removed")).isZero();
+        } finally {
+            jdbc.update("DROP TRIGGER IF EXISTS channel_model_audit_fail");
+        }
+
+        addModels(channelId,
+                "{\"models\":[{\"model_id\":\"platform-after\",\"upstream_model_id\":\"model-after\"}]}");
+        assertThat(storedCatalog(channelId).size()).isEqualTo(2);
+    }
+
+    private void createChannelUpdateDelayTrigger() {
+        jdbc.update("DROP TRIGGER IF EXISTS channel_model_update_delay");
+        jdbc.execute("CREATE TRIGGER channel_model_update_delay BEFORE UPDATE ON business_model_channel"
+                + " FOR EACH ROW BEGIN DO SLEEP(0.25); END");
+    }
+
+    private List<MvcResult> runConcurrently(Callable<MvcResult> action) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Callable<MvcResult> synchronizedAction = () -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("并发测试启动超时");
+                }
+                return action.call();
+            };
+            Future<MvcResult> first = executor.submit(synchronizedAction);
+            Future<MvcResult> second = executor.submit(synchronizedAction);
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            return List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
     }
 
     private void addModels(String id, String body) throws Exception {

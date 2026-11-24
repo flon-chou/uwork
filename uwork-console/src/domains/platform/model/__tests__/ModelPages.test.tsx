@@ -299,6 +299,85 @@ describe('ChannelsPage（US-PLT-05）', () => {
     expect(postCalls).toHaveLength(0);
   });
 
+  it('修改 API 地址未重新输入密钥时阻止保存且不转发旧密钥', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, [channelFixture()]));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    const address = screen.getByLabelText('API 地址');
+    await userEvent.clear(address);
+    await userEvent.type(address, 'https://new-origin.example/v1');
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+
+    expect(
+      await screen.findByText('修改 API 地址必须重新输入 API 密钥'),
+    ).toBeInTheDocument();
+    expect(patchCalls(fetchMock)).toHaveLength(0);
+    expect(screen.getByLabelText('API 密钥（留空则不变更）')).toHaveValue('');
+  });
+
+  it('修改 API 地址并输入新密钥时只提交新密钥', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(
+          200,
+          channelFixture({base_url: 'https://new-origin.example/v1'}),
+        );
+      }
+      return jsonResponse(200, [channelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const {container} = renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    const address = screen.getByLabelText('API 地址');
+    await userEvent.clear(address);
+    await userEvent.type(address, 'https://new-origin.example/v1');
+    await userEvent.type(
+      screen.getByLabelText('API 密钥（留空则不变更）'),
+      'sk-new-origin-only',
+    );
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+
+    expect(
+      await screen.findByText('二次确认：更新渠道地址与密钥'),
+    ).toBeInTheDocument();
+    expect(container.textContent).not.toContain('sk-new-origin-only');
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+
+    await waitFor(() => expect(patchCalls(fetchMock)).toHaveLength(1));
+    expect(requestBody(patchCalls(fetchMock)[0])).toEqual({
+      base_url: 'https://new-origin.example/v1',
+      api_key: 'sk-new-origin-only',
+    });
+    expect(container.innerHTML).not.toContain('sk-new-origin-only');
+  });
+
+  it('API 地址拒绝凭据、查询串与片段', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, [channelFixture()]));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    const address = screen.getByLabelText('API 地址');
+    await userEvent.clear(address);
+    await userEvent.type(address, 'https://user:password@upstream.example/v1?token=secret#frag');
+    await userEvent.type(
+      screen.getByLabelText('API 密钥（留空则不变更）'),
+      'sk-new-origin',
+    );
+    await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
+
+    expect(
+      await screen.findByText('请输入不含凭据、查询串或片段的合法 HTTP(S) 地址'),
+    ).toBeInTheDocument();
+    expect(patchCalls(fetchMock)).toHaveLength(0);
+  });
+
   it('模型目录与策略均以结构化控件编辑，PATCH 保留未改嵌套字段', async () => {
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (init?.method === 'PATCH') {

@@ -305,6 +305,7 @@ class GatewayProxyIT extends ItBase {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"base_url\":\"http://127.0.0.1:"
                                     + delayed.getAddress().getPort() + "/v1\","
+                                    + "\"api_key\":\"sk-timeout-new-origin\","
                                     + "\"retry_policy\":{\"max_retries\":1,\"timeout_ms\":1000}}"))
                     .andExpect(status().isOk());
 

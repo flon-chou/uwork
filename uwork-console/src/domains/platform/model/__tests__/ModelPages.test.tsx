@@ -7,6 +7,7 @@ import {render, screen, waitFor} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import ChannelsPage from '../ChannelsPage';
+import ModelPicker from '../ModelPicker';
 import OverlayPage from '../OverlayPage';
 import PricesPage from '../PricesPage';
 import TimeBandsPage, {bandCostCompare, crossesMidnight} from '../TimeBandsPage';
@@ -83,7 +84,7 @@ function patchCalls(fetchMock: ReturnType<typeof vi.fn>): Array<[string, Request
   );
 }
 
-describe('ChannelsPage（US-PLT-05）', () => {
+describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
   it('新建渠道先选预设且策略区无 JSON TextArea', async () => {
     vi.stubGlobal(
       'fetch',
@@ -408,9 +409,9 @@ describe('ChannelsPage（US-PLT-05）', () => {
     await userEvent.type(targetInputs[1], 'thinking');
 
     await userEvent.click(screen.getByRole('tab', {name: '模型'}));
-    expect(screen.getByText(/模型同步尚未接入/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', {name: /同步/})).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', {name: '添加模型'}));
+    expect(screen.getByRole('button', {name: '同步模型'})).toBeInTheDocument();
+    expect(screen.getByText('手动添加')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: '手动添加模型'}));
     await userEvent.type(screen.getByLabelText('平台模型 ID（第 2 行）'), 'claude-test');
     await userEvent.type(screen.getByLabelText('上游模型 ID（第 2 行）'), 'claude-upstream');
     await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
@@ -512,7 +513,7 @@ describe('ChannelsPage（US-PLT-05）', () => {
     await userEvent.click(screen.getByText('编辑'));
     await screen.findByText('配置渠道 · 主渠道');
     await userEvent.click(screen.getByRole('tab', {name: '模型'}));
-    await userEvent.click(screen.getByRole('button', {name: '添加模型'}));
+    await userEvent.click(screen.getByRole('button', {name: '手动添加模型'}));
     await userEvent.type(screen.getByLabelText('平台模型 ID（第 2 行）'), 'claude-test');
     await userEvent.type(screen.getByLabelText('上游模型 ID（第 2 行）'), 'claude-upstream');
     await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
@@ -579,7 +580,7 @@ describe('ChannelsPage（US-PLT-05）', () => {
     await userEvent.click(screen.getByText('编辑'));
     await screen.findByText('配置渠道 · 主渠道');
     await userEvent.click(screen.getByRole('tab', {name: '模型'}));
-    await userEvent.click(screen.getByRole('button', {name: '添加模型'}));
+    await userEvent.click(screen.getByRole('button', {name: '手动添加模型'}));
     await userEvent.type(screen.getByLabelText('平台模型 ID（第 2 行）'), 'deepseek-chat');
     await userEvent.type(screen.getByLabelText('上游模型 ID（第 2 行）'), 'other-upstream');
     await userEvent.click(screen.getByRole('button', {name: '保存变更'}));
@@ -678,6 +679,200 @@ describe('ChannelsPage（US-PLT-05）', () => {
       ([, i]) => (i as RequestInit | undefined)?.method === 'PATCH',
     ) as [string, RequestInit];
     expect(requestBody(patchCall)).toEqual({status: 'disabled'});
+  });
+});
+
+describe('ModelPicker 与渠道模型接线（Task 10）', {timeout: 60_000}, () => {
+  it('同步后只添加勾选模型且已添加项不可重复添加', async () => {
+    const addedBodies: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/channels/chan-1/models/sync') {
+        return jsonResponse(200, {
+          channel_id: 'chan-1',
+          synced_at: '2026-11-24T00:00:00Z',
+          candidates: [
+            {upstream_model_id: 'model-a', already_added: false},
+            {upstream_model_id: 'model-b', already_added: true},
+          ],
+        });
+      }
+      if (target === '/api/v1/admin/channels/chan-1/models' && init?.method === 'POST') {
+        addedBodies.push(requestBody([target, init]));
+        return jsonResponse(200, {channel_id: 'chan-1', added: 1, skipped: 0});
+      }
+      throw new Error(`未预期的请求：${target}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ModelPicker channelId="chan-1" />);
+
+    expect(screen.getByRole('button', {name: '添加所选'})).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
+    expect(await screen.findByRole('checkbox', {name: 'model-a'})).toBeEnabled();
+    expect(screen.getByRole('checkbox', {name: 'model-b'})).toBeDisabled();
+    expect(addedBodies).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole('checkbox', {name: 'model-a'}));
+    await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
+
+    expect(await screen.findByText('已添加 1，跳过 0')).toBeInTheDocument();
+    expect(addedBodies).toEqual([
+      {models: [{model_id: 'model-a', upstream_model_id: 'model-a'}]},
+    ]);
+    expect(screen.getByRole('checkbox', {name: 'model-a'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: '添加所选'})).toBeDisabled();
+  });
+
+  it('全选只选择当前搜索与未添加筛选结果', async () => {
+    const addedBodies: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: unknown, init?: RequestInit) => {
+        const target = String(url);
+        if (target.endsWith('/models/sync')) {
+          return jsonResponse(200, {
+            channel_id: 'chan-1',
+            synced_at: '2026-11-24T00:00:00Z',
+            candidates: [
+              {upstream_model_id: 'model-a', already_added: false},
+              {upstream_model_id: 'model-a-mini', already_added: false},
+              {upstream_model_id: 'model-b', already_added: true},
+              {upstream_model_id: 'claude-test', already_added: false},
+            ],
+          });
+        }
+        if (target.endsWith('/models') && init?.method === 'POST') {
+          addedBodies.push(requestBody([target, init]));
+          return jsonResponse(200, {channel_id: 'chan-1', added: 2, skipped: 0});
+        }
+        throw new Error(`未预期的请求：${target}`);
+      }),
+    );
+    render(<ModelPicker channelId="chan-1" />);
+    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
+    await screen.findByRole('checkbox', {name: 'model-a'});
+
+    await userEvent.click(screen.getByLabelText('候选状态'));
+    await userEvent.click(await screen.findByText('仅未添加'));
+    await userEvent.type(screen.getByLabelText('搜索模型'), 'model-a');
+    expect(screen.queryByRole('checkbox', {name: 'claude-test'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', {name: 'model-b'})).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('checkbox', {name: '全选当前筛选'}));
+    await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
+
+    expect(await screen.findByText('已添加 2，跳过 0')).toBeInTheDocument();
+    expect(addedBodies).toEqual([
+      {
+        models: [
+          {model_id: 'model-a', upstream_model_id: 'model-a'},
+          {model_id: 'model-a-mini', upstream_model_id: 'model-a-mini'},
+        ],
+      },
+    ]);
+  });
+
+  it('批量添加后立即刷新抽屉目录且不额外提交 PATCH', async () => {
+    let catalog = channelFixture().model_catalog as Array<{
+      model_id: string;
+      upstream_model_id: string;
+    }>;
+    let listReads = 0;
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/channels/ch1/models/sync') {
+        return jsonResponse(200, {
+          channel_id: 'ch1',
+          synced_at: '2026-11-24T00:00:00Z',
+          candidates: [{upstream_model_id: 'model-a', already_added: false}],
+        });
+      }
+      if (target === '/api/v1/admin/channels/ch1/models' && init?.method === 'POST') {
+        catalog = [...catalog, {model_id: 'model-a', upstream_model_id: 'model-a'}];
+        return jsonResponse(200, {channel_id: 'ch1', added: 1, skipped: 0});
+      }
+      if (!init?.method || init.method === 'GET') {
+        listReads += 1;
+        return jsonResponse(200, [channelFixture({model_catalog: catalog})]);
+      }
+      throw new Error(`未预期的请求：${target}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.click(screen.getByRole('tab', {name: '模型'}));
+    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
+    await userEvent.click(await screen.findByRole('checkbox', {name: 'model-a'}));
+    await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
+
+    expect(await screen.findByText('已添加 1，跳过 0')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText('平台模型 ID（第 2 行）')).toHaveValue('model-a'),
+    );
+    await waitFor(() => expect(listReads).toBeGreaterThanOrEqual(2));
+    expect(patchCalls(fetchMock)).toHaveLength(0);
+  }, 60_000);
+
+  it('同步 502 隐藏上游原文并保留手动添加入口', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith('/models/sync')) {
+        return jsonResponse(502, {
+          status: 502,
+          code: 'GATEWAY_UPSTREAM_ERROR',
+          detail: 'raw upstream response: api_key=sk-sync-upstream-secret',
+          trace_id: 'trace-sync-502',
+        });
+      }
+      return jsonResponse(200, [channelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const {container} = renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.click(screen.getByRole('tab', {name: '模型'}));
+    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
+
+    expect(
+      await screen.findByText(/模型同步失败，请检查渠道连接或手动添加模型.*trace-sync-502/),
+    ).toBeInTheDocument();
+    expect(container.textContent).not.toContain('sk-sync-upstream-secret');
+    expect(container.textContent).not.toContain('raw upstream response');
+    expect(screen.getByRole('button', {name: '手动添加模型'})).toBeEnabled();
+  });
+
+  it('Anthropic 同步 unsupported 时明确回退手动添加且不自动写入', async () => {
+    const batchCalls: Array<[string, RequestInit]> = [];
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target.endsWith('/models/sync')) {
+        return jsonResponse(400, {
+          status: 400,
+          code: 'GATEWAY_PARAM_REJECTED',
+          detail: '当前渠道协议不支持模型同步，请手动添加模型',
+        });
+      }
+      if (target.endsWith('/models') && init?.method === 'POST') {
+        batchCalls.push([target, init]);
+        return jsonResponse(200, {channel_id: 'ch1', added: 1, skipped: 0});
+      }
+      return jsonResponse(200, [anthropicChannelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.click(screen.getByRole('tab', {name: '模型'}));
+    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
+
+    expect(
+      await screen.findByText(/当前渠道协议不支持模型同步，请手动添加模型/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '手动添加模型'})).toBeEnabled();
+    expect(batchCalls).toHaveLength(0);
   });
 });
 

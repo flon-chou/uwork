@@ -1,4 +1,4 @@
-// 渠道结构化配置 Drawer：连接、手动模型目录与策略分页签编辑。
+// 渠道结构化配置 Drawer：连接、模型同步与手动目录、策略分页签编辑。
 // 普通变更在抽屉内展示摘要并单次 PATCH；仅密钥轮换与停用使用 ConfirmChange。
 
 import {PlusOutlined} from '@ant-design/icons';
@@ -16,6 +16,7 @@ import {
   theme,
   Typography,
 } from 'antd';
+import {useQueryClient} from '@tanstack/react-query';
 import {useEffect, useRef, useState} from 'react';
 import {
   patchChannel,
@@ -31,6 +32,7 @@ import DataTable from '@/components/DataTable';
 import DetailDrawer from '@/components/DetailDrawer';
 import SecretConfiguredTag from '@/components/SecretConfiguredTag';
 import StatusTag from '@/components/StatusTag';
+import ModelPicker from './ModelPicker';
 import ParamMappingFields, {
   type ParamMappingFieldsHandle,
   type ParamMappingFieldsValue,
@@ -75,6 +77,7 @@ const DEFAULT_PASSTHROUGH = ['model', 'messages', 'stream'];
 export default function ChannelDrawer({open, channel, onClose, onSaved}: ChannelDrawerProps) {
   const {message} = App.useApp();
   const {token} = theme.useToken();
+  const queryClient = useQueryClient();
   const [form] = Form.useForm<ChannelDrawerValues>();
   const watchedBaseUrl = Form.useWatch('base_url', form);
   const apiAddressChanged = Boolean(
@@ -82,6 +85,7 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
   );
   const mappingRef = useRef<ParamMappingFieldsHandle>(null);
   const [activeTab, setActiveTab] = useState('connection');
+  const [modelPickerMounted, setModelPickerMounted] = useState(false);
   const [draft, setDraft] = useState<ChannelDrawerValues | null>(null);
   const [mapping, setMapping] = useState<ParamMappingFieldsValue>({
     passthroughFields: [],
@@ -99,6 +103,7 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
     setDraft(values);
     setMapping(toMappingValue(channel));
     setActiveTab('connection');
+    setModelPickerMounted(false);
     setError(null);
     setPending(null);
     form.setFieldsValue(values);
@@ -201,6 +206,28 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
     onClose();
   };
 
+  const handleModelsAdded = (models: CatalogEntry[]) => {
+    // 批量接口已立即写库；合并当前草稿而不是重置整个表单，避免覆盖尚未保存的连接或策略修改。
+    const current = toCatalogEntries(form.getFieldValue('model_catalog'));
+    const identifiers = new Set(
+      current.flatMap(entry => [entry.model_id?.trim(), entry.upstream_model_id?.trim()]),
+    );
+    const additions = models.filter(model => {
+      const modelId = model.model_id.trim();
+      const upstreamId = model.upstream_model_id.trim();
+      if (!modelId || !upstreamId || identifiers.has(modelId) || identifiers.has(upstreamId)) {
+        return false;
+      }
+      identifiers.add(modelId);
+      identifiers.add(upstreamId);
+      return true;
+    });
+    const nextCatalog = [...current, ...additions];
+    form.setFieldsValue({model_catalog: nextCatalog});
+    setDraft(previous => (previous ? {...previous, model_catalog: nextCatalog} : previous));
+    void queryClient.invalidateQueries({queryKey: ['channels']});
+  };
+
   // 密钥轮换的 diff 只出现在高风险确认中，抽屉摘要始终不重复展示敏感字段。
   const currentRows = draft
     ? buildDiffRows(channel, draft, mapping).filter(row => row.field !== 'API 密钥')
@@ -251,7 +278,12 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
           onFinish={submit}>
           <Tabs
             activeKey={activeTab}
-            onChange={setActiveTab}
+            onChange={key => {
+              setActiveTab(key);
+              if (key === 'models') {
+                setModelPickerMounted(true);
+              }
+            }}
             items={[
               {
                 key: 'connection',
@@ -362,12 +394,22 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
                 forceRender: true,
                 children: (
                   <Flex vertical gap={token.marginLG}>
-                    <Alert
-                      type="info"
-                      showIcon
-                      title="手动模型目录"
-                      description="模型同步尚未接入；当前通过表格维护平台模型与上游模型标识映射，不展示伪同步成功。"
-                    />
+                    <Typography.Title level={5} style={{marginBottom: 0}}>
+                      模型同步
+                    </Typography.Title>
+                    {modelPickerMounted && (
+                      <ModelPicker
+                        key={channel.id}
+                        channelId={channel.id}
+                        onAdded={handleModelsAdded}
+                      />
+                    )}
+                    <Typography.Title level={5} style={{marginBottom: 0}}>
+                      手动添加
+                    </Typography.Title>
+                    <Typography.Paragraph type="secondary" style={{marginBottom: 0}}>
+                      用于 Anthropic、未知协议或同步失败；平台模型 ID 与上游模型 ID 可分别维护。
+                    </Typography.Paragraph>
                     <Form.List
                       name="model_catalog"
                       rules={[
@@ -458,7 +500,7 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
                               </span>
                             }
                             onClick={() => add({model_id: '', upstream_model_id: ''})}>
-                            添加模型
+                            手动添加模型
                           </Button>
                         </>
                       )}

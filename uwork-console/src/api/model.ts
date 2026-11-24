@@ -23,6 +23,24 @@ export interface CatalogEntry {
   upstream_model_id: string;
 }
 
+/** 上游同步候选只包含模型标识与目录状态，不携带渠道凭据。 */
+export interface ChannelModelCandidate {
+  upstream_model_id: string;
+  already_added: boolean;
+}
+
+export interface ChannelModelSyncResult {
+  channel_id: string;
+  synced_at: string;
+  candidates: ChannelModelCandidate[];
+}
+
+export interface ChannelModelBatchResult {
+  channel_id: string;
+  added: number;
+  skipped: number;
+}
+
 export interface Channel {
   id: string;
   name: string;
@@ -152,6 +170,15 @@ export const patchChannel = (id: string, body: ChannelPatchRequest) =>
 
 export const probeChannel = (id: string) =>
   request<ProbeResult>(`/api/v1/admin/channels/${id}/probe`, {method: 'POST'});
+
+export const syncChannelModels = (id: string) =>
+  request<ChannelModelSyncResult>(`/api/v1/admin/channels/${id}/models/sync`, {method: 'POST'});
+
+export const addChannelModels = (id: string, models: CatalogEntry[]) =>
+  request<ChannelModelBatchResult>(`/api/v1/admin/channels/${id}/models`, {
+    method: 'POST',
+    body: {models},
+  });
 
 export const listModels = () => request<ModelView[]>('/api/v1/models');
 

@@ -444,13 +444,13 @@
 - active 升级复用差价订单；canceled 重新下单；past_due 走恢复续订引导；非 200 显示错误与重试，不伪装空态。
 
 **TDD**：
-- [ ] 速度计入口键盘可达，浮层展示总额、订阅额度、刷新／到期与详情入口；不可归因资源包不伪造 0
-- [ ] 套餐请求失败、订阅 404 与 500、流水失败分别呈现正确状态
-- [ ] 无订阅、active、past_due、canceled 四态按钮只调用同一 `PlanPurchaseFlow`；取消后不把自动续费开关当恢复入口
-- [ ] 月付／年付卡片只使用真实套餐字段；不存在季度付、团队套餐或独立升级页入口
-- [ ] renderer 中 `window.uwork.billing.createOrder(` 调用点只在 `PlanPurchaseFlow.tsx`；`PlansSection/MySubscriptionCard` 无订单状态与二维码实例
-- [ ] 支付成功后同时失效余额、订阅、套餐与流水查询
-- [ ] 轮次消耗按当前 `reply_id` 取流水，不取全局最近一条
+- [x] 速度计入口键盘可达，浮层展示总额、订阅额度、刷新／到期与详情入口；不可归因资源包不伪造 0
+- [x] 套餐请求失败、订阅 404 与 500、流水失败分别呈现正确状态
+- [x] 无订阅、active、past_due、canceled 四态按钮只调用同一 `PlanPurchaseFlow`；取消后不把自动续费开关当恢复入口
+- [x] 月付／年付卡片只使用真实套餐字段；不存在季度付、团队套餐或独立升级页入口
+- [x] renderer 中 `window.uwork.billing.createOrder(` 调用点只在 `PlanPurchaseFlow.tsx`；`PlansSection/MySubscriptionCard` 无订单状态与二维码实例
+- [x] 支付成功后同时失效余额、订阅、套餐与流水查询
+- [x] 轮次消耗按当前 `reply_id` 取流水，不取全局最近一条
 
 **验证**：`make client-check`；涉及云端读契约时补 `make cloud-test` 对应只读用例。
 

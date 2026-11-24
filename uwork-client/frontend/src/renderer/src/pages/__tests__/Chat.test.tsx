@@ -54,6 +54,7 @@ function stubChat() {
     },
     org: { me: vi.fn().mockResolvedValue({ status: 200, body: { organization: null } }) },
     workspace: { list: vi.fn().mockResolvedValue({ status: 200, body: { spaces: [] } }) },
+    billing: { ledger: vi.fn().mockResolvedValue({ status: 200, body: { page: 0, size: 20, total: 0, items: [] } }) },
   });
   const emit = (sessionId: string, event: Record<string, unknown>) => {
     for (const listener of listeners) listener(sessionId, event);

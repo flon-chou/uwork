@@ -9,9 +9,9 @@
 
 import type React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Table, Tag, Typography } from "antd";
+import { Alert, Button, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { ceilCredits, type LedgerEntryView } from "../api";
+import { ceilCredits, type LedgerEntryView, type LedgerView } from "../api";
 
 const TYPE_TAGS: Record<string, { label: string; color: string }> = {
   grant: { label: "发放", color: "green" },
@@ -84,17 +84,36 @@ const COLUMNS: ColumnsType<LedgerEntryView> = [
   },
 ];
 
-export function LedgerTable() {
-  const { data, isLoading } = useQuery({
-    queryKey: ["me-ledger"],
-    staleTime: 30_000,
-    queryFn: async () => {
+export function RoundCostTail({ replyId }: { replyId: string }) {
+  const { data, isError } = useQuery({
+    queryKey: ["me-ledger"], staleTime: 5_000,
+    queryFn: async (): Promise<LedgerView> => {
       const result = await window.uwork.billing.ledger();
-      return result.status === 200
-        ? (result.body as unknown as { page: number; size: number; total: number; items: LedgerEntryView[] })
-        : null;
+      if (result.status !== 200) throw new Error("流水读取失败");
+      return result.body as unknown as LedgerView;
     },
   });
+  if (isError) return <Typography.Text type="danger">本轮消耗读取失败</Typography.Text>;
+  const entries = (data?.items ?? []).filter((entry) =>
+    entry.ref_id === replyId && entry.type === "consume");
+  if (entries.length === 0) return <span className="uw-round-cost">本轮消耗结算中</span>;
+  const total = entries.reduce((acc, entry) => acc + Math.abs(Number(entry.credits)), 0);
+  return <span className="uw-round-cost">本轮消耗 {ceilCredits(total)} 积分</span>;
+}
+
+export function LedgerTable() {
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["me-ledger"],
+    staleTime: 30_000,
+    queryFn: async (): Promise<LedgerView> => {
+      const result = await window.uwork.billing.ledger();
+      if (result.status !== 200) throw new Error("流水读取失败");
+      return result.body as unknown as LedgerView;
+    },
+  });
+  if (isError) {
+    return <Alert type="error" showIcon title="消费明细读取失败" action={<Button onClick={() => void refetch()}>重试</Button>} />;
+  }
   return (
     <div data-testid="ledger-table">
       <Table

@@ -92,16 +92,18 @@ export function Billing() {
   }, [location.hash]);
   // T-d01：登录态才查余额（游客可浏览套餐与价格表）
   const loggedIn = useAuthStore((s) => s !== null);
-  const { data, isLoading, isError } = useQuery({
+  const { data: balance, isLoading, isError, refetch } = useQuery({
     queryKey: ["billing-balance"],
     enabled: loggedIn,
-    queryFn: () => window.uwork.billing.balance(),
+    queryFn: async (): Promise<BalanceView> => {
+      const result = await window.uwork.billing.balance();
+      if (result.status !== 200) throw new Error("余额读取失败");
+      return result.body as unknown as BalanceView;
+    },
   });
   // T-d05：价格表与精算器共用同一 pricing 缓存（三处同源同值）
   const pricing = usePricing();
-  const balance =
-    data !== undefined && data.status === 200 ? (data.body as unknown as BalanceView) : null;
-  const exhausted = balance !== null && ceilCredits(balance.balance) === 0;
+  const exhausted = balance !== undefined && ceilCredits(balance.balance) === 0;
   const hasTrialLot = balance?.lots.some((lot) => lot.source === "trial") ?? false;
 
   return (
@@ -114,9 +116,9 @@ export function Billing() {
           </div>
         </div>
         <Card title="积分余额" loading={isLoading}>
-          {isError || (data !== undefined && data.status !== 200) ? (
-            <Typography.Text type="danger">余额读取失败，请稍后重试。</Typography.Text>
-          ) : balance === null ? (
+          {isError ? (
+            <Alert type="error" showIcon title="余额读取失败" action={<Button onClick={() => void refetch()}>重试</Button>} />
+          ) : balance === undefined ? (
             <Typography.Text>…</Typography.Text>
           ) : (
             <div className="uw-billing-balance">
@@ -126,7 +128,7 @@ export function Billing() {
             </div>
           )}
         </Card>
-        {balance !== null && balance.lots.length > 0 && (
+        {balance !== undefined && balance.lots.length > 0 && (
           <Card title="积分批次" style={{ marginTop: 16 }}>
             <List
               dataSource={balance.lots}
@@ -135,7 +137,7 @@ export function Billing() {
             />
           </Card>
         )}
-        {balance !== null && balance.lots.length === 0 && !exhausted && (
+        {balance !== undefined && balance.lots.length === 0 && !exhausted && (
           <Card style={{ marginTop: 16 }}>
             <Empty description="暂无有效积分批次" />
           </Card>

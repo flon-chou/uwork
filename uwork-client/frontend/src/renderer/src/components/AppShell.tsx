@@ -13,6 +13,7 @@ import { AccountMenu } from "./AccountMenu";
 import { OfflineBanner } from "./OfflineBanner";
 import { MigrationHint } from "./MigrationHint";
 import { SessionTree } from "./SessionTree";
+import { UsagePopover } from "./UsagePopover";
 import "./shell.css";
 
 const IS_MAC = typeof navigator !== "undefined" && navigator.userAgent.includes("Macintosh");
@@ -107,7 +108,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
         <div className="uw-side-foot">
           <AccountMenu email={email} accountId={accountId} hasOrg={hasOrg} />
-          <NavLink to="/billing" className="uw-usage-link" aria-label="我的用量">用量</NavLink>
+          <UsagePopover />
           <NavLink to="/settings" aria-label="设置" title="设置"
             className={({ isActive }) => `uw-foot-settings${isActive ? " uw-foot-settings-active" : ""}`}>
             <SettingOutlined />

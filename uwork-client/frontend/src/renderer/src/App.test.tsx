@@ -50,7 +50,7 @@ const uworkStub: Window["uwork"] = {
     leave: () => ok({}),
   },
   billing: {
-    balance: () => ok({}),
+    balance: () => ok({ account_id: "account-a", balance: "0", lots: [] }),
     pricing: () => ok({ rate_version: 1, base_model_id: "b", generated_at: "2026-11-24T00:00:00Z", models: [], upcoming: [] }),
     plans: () => Promise.resolve({ status: 200, body: [] as unknown as AuthCallResult["body"] }),
     createOrder: () => ok({}),

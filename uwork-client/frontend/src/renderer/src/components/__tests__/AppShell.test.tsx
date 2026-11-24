@@ -67,6 +67,12 @@ beforeEach(() => {
     auth: { logout: () => Promise.resolve({ logged_out: true, remote_confirmed: true }) },
     app: { dataRoot: () => Promise.resolve("/tmp/uwork") },
     org: { me: () => ok({}) },
+    billing: {
+      balance: () => ok({ account_id: "acct-1", balance: "0", lots: [] }),
+      subscription: () => Promise.resolve({ status: 404, body: {} }),
+      plans: () => Promise.resolve({ status: 200, body: [] as unknown as Record<string, unknown> }),
+      ledger: () => ok({ page: 0, size: 20, total: 0, items: [] }),
+    },
     migration: { hint: () => Promise.resolve({ legacy_detected: false, hint_dismissed: false }) },
     settings: {
       getSidebarCollapsed: () => Promise.resolve({ collapsed: false }),
@@ -155,7 +161,7 @@ describe("外壳导航（Q6/Q13）", () => {
     const settings = await screen.findByRole("link", { name: "设置" });
     expect(settings.closest(".uw-side-foot")).not.toBeNull();
     expect(await screen.findByRole("button", { name: "账户菜单" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "我的用量" })).toHaveAttribute("href", "/billing");
+    expect(await screen.findByRole("button", { name: "我的用量" })).toBeInTheDocument();
   });
 });
 

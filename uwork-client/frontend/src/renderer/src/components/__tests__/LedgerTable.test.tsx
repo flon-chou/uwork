@@ -8,6 +8,7 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Billing } from "../../pages/Billing";
+import { RoundCostTail } from "../LedgerTable";
 import { authStore } from "../../authStore";
 import type { AuthCallResult } from "../../api";
 
@@ -100,6 +101,17 @@ describe("消费明细页（T-d04 半边）", () => {
     // 普通消费行无「记忆整理」标注
     const usageRow = screen.getByTestId("ledger-row-r6-usage");
     expect(within(usageRow).queryByText("记忆整理")).not.toBeInTheDocument();
+  });
+
+  it("轮次消耗只按当前 reply_id 汇总，不取全局最近一条", async () => {
+    stubLedger([
+      { occurred_at: "2026-11-23T01:00:00Z", type: "consume", credits: "-2.0000", lot_id: "l1", ref_type: "usage", ref_id: "reply-current", precision: "final" },
+      { occurred_at: "2026-11-23T02:00:00Z", type: "consume", credits: "-99.0000", lot_id: "l1", ref_type: "usage", ref_id: "reply-other", precision: "final" },
+    ]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><RoundCostTail replyId="reply-current" /></QueryClientProvider>);
+    expect(await screen.findByText("本轮消耗 2 积分")).toBeInTheDocument();
+    expect(screen.queryByText(/99/)).toBeNull();
   });
 
   it("分页信息展示（page/size/total）", async () => {

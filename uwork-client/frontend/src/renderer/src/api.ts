@@ -313,6 +313,7 @@ export interface CreditLotView {
   source: string;
   remaining: string;
   expires_at: string | null;
+  plan_version_id?: string | null;
 }
 
 /** 余额卡数据源（US-CLI-43/44）：余额＋有效批次摘要只读（GET /api/v1/me/balance）。 */

@@ -9,6 +9,7 @@ import {
 } from "./chatStreamReducer";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
 import { invalidateSidebar } from "../components/SessionTree";
+import { RoundCostTail } from "../components/LedgerTable";
 import {
   applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
 } from "../components/ModelPicker";
@@ -311,6 +312,7 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
                 system: { placement: "start" },
               }} />
             )}
+            {sessionId !== null && stream.replyId !== null && <RoundCostTail replyId={stream.replyId} />}
           </div>
         </div>
         <ChatComposer

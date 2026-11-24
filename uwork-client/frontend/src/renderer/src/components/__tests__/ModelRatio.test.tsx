@@ -204,6 +204,15 @@ describe("倍率三处同源同值（T-d05）", () => {
     expect(screen.queryByTestId("pricing-announce")).not.toBeInTheDocument();
   });
 
+  it("线上缺省形态（响应无 upcoming 字段，Q-8）时公告条不渲染且不崩", async () => {
+    const bare = makePricing();
+    delete (bare as Partial<PricingView>).upcoming;
+    stubPricing(bare);
+    withProviders(<PricingTable />);
+    await screen.findByTestId("price-row-model-a");
+    expect(screen.queryByTestId("pricing-announce")).not.toBeInTheDocument();
+  });
+
   it("精算器按四维单价估算积分（输入/输出/缓存读/缓存写）", async () => {
     const user = userEvent.setup();
     render(<PricingCalculator models={makePricing().models} />);

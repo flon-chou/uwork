@@ -16,7 +16,7 @@ function formatDate(iso: string): string {
 
 export function PricingAnnounce() {
   const { data } = usePricing();
-  if (data === null || data === undefined || data.upcoming.length === 0) return null;
+  if (data === null || data === undefined || (data.upcoming?.length ?? 0) === 0) return null;
   return (
     <Alert
       data-testid="pricing-announce"
@@ -25,7 +25,7 @@ export function PricingAnnounce() {
       message="价格变更公告"
       description={
         <div>
-          {data.upcoming.map((item) => (
+          {data.upcoming?.map((item) => (
             <Typography.Paragraph key={`${item.model_id}-${item.rate_version}`} style={{ marginBottom: 2 }}>
               {item.model_id}：{formatDate(item.effective_from)} 起 输入{" "}
               {item.old_price.input_credits_per_ktok} → {item.new_price.input_credits_per_ktok}、

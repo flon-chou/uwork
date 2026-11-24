@@ -386,7 +386,7 @@ export interface PricingView {
   base_model_id: string;
   generated_at: string;
   models: ModelPriceView[];
-  upcoming: PricingUpcomingView[];
+  upcoming?: PricingUpcomingView[];
 }
 
 /** 未来生效版本（Q-8 公告数据半边：生效时间＋新旧四维价对照）。 */

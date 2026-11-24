@@ -20,6 +20,8 @@ import Knowledge from "./pages/Knowledge";
 import Capabilities from "./pages/Capabilities";
 import Experts from "./pages/Experts";
 import MigrationWizard from "./pages/MigrationWizard";
+import { NotFound } from "./pages/NotFound";
+import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
@@ -114,28 +116,32 @@ export function App() {
   const guarded = (page: React.ReactNode) =>
     loggedIn ? <AppShell>{page}</AppShell> : <Navigate to="/login" replace />;
 
+  const elementFor = (path: string): React.ReactNode => {
+    switch (path) {
+      case "/": return loggedIn ? <AppShell><Chat sessionId={null} agentId={null} /></AppShell> : <Navigate to="/login" replace />;
+      case "/login": return <Login />;
+      case "/register": return <Register />;
+      case "/forgot": return <Forgot />;
+      case "/invite": return inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />;
+      case "/organization": return guarded(<Organization />);
+      case "/billing": return loggedIn ? <AppShell><Billing /></AppShell> : <GuestFrame><Billing /></GuestFrame>;
+      case "/settings": return guarded(<Settings />);
+      case "/workspace": return guarded(<Workspace />);
+      case "/chat": return guarded(<Chat sessionId={null} agentId={null} />);
+      case "/chat/:sessionId/:agentId": return guarded(<ChatRouteWithParams />);
+      case "/knowledge": return guarded(<Knowledge />);
+      case "/capabilities": return guarded(<Capabilities />);
+      case "/experts": return guarded(<Experts />);
+      case "/migration": return guarded(<MigrationWizard />);
+      default: return <NotFound />;
+    }
+  };
+
   return (
     <Routes>
-      <Route path="/" element={loggedIn ? <AppShell><Chat sessionId={null} agentId={null} /></AppShell> : <Navigate to="/login" replace />} />
-      <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Register />} />
-      <Route path="/forgot" element={<Forgot />} />
-      <Route path="/invite" element={inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />} />
-      <Route path="/organization" element={guarded(<Organization />)} />
-      {/* 阶段 5 T-d03：计费页路由（T-d01：游客可浏览套餐与价格表——购买引导登录） */}
-      <Route
-        path="/billing"
-        element={loggedIn ? <AppShell><Billing /></AppShell> : <GuestFrame><Billing /></GuestFrame>}
-      />
-      <Route path="/settings" element={guarded(<Settings />)} />
-      <Route path="/workspace" element={guarded(<Workspace />)} />
-      <Route path="/chat" element={guarded(<Chat sessionId={null} agentId={null} />)} />
-      <Route path="/chat/:sessionId/:agentId" element={guarded(<ChatRouteWithParams />)} />
-      <Route path="/knowledge" element={guarded(<Knowledge />)} />
-      <Route path="/capabilities" element={guarded(<Capabilities />)} />
-      <Route path="/experts" element={guarded(<Experts />)} />
-      <Route path="/migration" element={guarded(<MigrationWizard />)} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      {routeItems.map((item) => (
+        <Route key={item.path} path={item.path} element={elementFor(item.path)} />
+      ))}
     </Routes>
   );
 }

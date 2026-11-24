@@ -143,6 +143,8 @@ describe("Capabilities 市场页", () => {
     fireEvent.click(badge.querySelector("button")!);
     expect(await screen.findByText(/已安装 · skillaaaa222/)).toBeInTheDocument();
     expect(screen.getByText("来源：市场")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", {name: /前往管理/}));
+    expect(await screen.findByRole("button", {name: /卸\s*载/})).toBeInTheDocument();
   });
 
   it("BV-5：组织白名单外「组织未授权」＋安装按钮禁用并说明；白名单内可安装", async () => {

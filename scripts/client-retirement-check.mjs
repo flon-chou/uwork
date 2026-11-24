@@ -1,0 +1,74 @@
+import { readdirSync, readFileSync, existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const frontend = path.join(root, "uwork-client/frontend");
+const scanRoots = ["src/main", "src/preload", "src/renderer/src"].map((item) =>
+  path.join(frontend, item),
+);
+const failures = [];
+
+function files(directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) return entry.name === "__tests__" ? [] : files(full);
+    if (/\.test\.(ts|tsx)$/.test(entry.name)) return [];
+    return /\.(ts|tsx|css|html)$/.test(entry.name) ? [full] : [];
+  });
+}
+
+const productionFiles = scanRoots.flatMap(files);
+const forbidden = [
+  ["ChatMessage", /\bChatMessage\b/],
+  ["旧事件字段", /\bevent\.(kind|payload)\b/],
+  ["旧流事件", /\b(reply_started|reply_finished)\b/],
+  ["旧会话 IPC", /\bchat:enter\b|\benterChat\s*\(|\buseEnterChat\b|\bplanEnter\b/],
+  ["旧位置参数发送", /\bchat\.send\(\s*(?:sessionId\s*,|["'\d])/],
+  ["概览页", /\/home\b|Home\.tsx|home\.css/],
+  ["旧导航常量", /\b(NAV_GROUPS|ACCOUNT_ITEMS)\b/],
+  ["旧侧栏折叠", /uw-sidebar-collapsed|width:\s*64px/],
+  ["皮肤轴", /theme\/skins|\bskins\.ts\b|\bthemeStore\b|settings\.css|appearance\.theme/],
+  ["独立升级页", /\bPlanUpgrade\b/],
+];
+
+for (const file of productionFiles) {
+  const source = readFileSync(file, "utf8");
+  const relative = path.relative(root, file);
+  for (const [label, pattern] of forbidden) {
+    if (label === "旧事件字段" && relative.endsWith("pages/Chat.tsx") === false) continue;
+    if (pattern.test(source)) failures.push(`${relative}: 退役项仍存在（${label}）`);
+  }
+  if (relative !== "uwork-client/frontend/src/renderer/src/routes.ts"
+      && /<Route\b[\s\S]*?\bpath\s*=\s*["']/.test(source)) {
+    failures.push(`${relative}: routes.ts 之外存在字面路由声明`);
+  }
+  if (relative.endsWith("App.tsx") === false
+      && relative.includes("src/renderer/src")
+      && source.includes("window.uwork.auth.restore(")) {
+    failures.push(`${relative}: 业务页面直接调用 auth.restore`);
+  }
+  if (source.includes("window.uwork.billing.createOrder(")
+      && relative !== "uwork-client/frontend/src/renderer/src/components/PlanPurchaseFlow.tsx") {
+    failures.push(`${relative}: 套餐下单调用点不在 PlanPurchaseFlow`);
+  }
+}
+
+for (const retired of [
+  "uwork-client/frontend/src/renderer/src/pages/Home.tsx",
+  "uwork-client/frontend/src/renderer/src/pages/home.css",
+  "uwork-client/frontend/src/renderer/src/themeStore.ts",
+  "uwork-client/frontend/src/renderer/src/theme/skins.ts",
+  "uwork-client/frontend/src/renderer/src/theme/skins",
+  "uwork-client/frontend/src/renderer/src/pages/settings.css",
+  "uwork-client/frontend/src/renderer/src/pages/PlanUpgrade.tsx",
+]) {
+  if (existsSync(path.join(root, retired))) failures.push(`${retired}: 退役文件仍存在`);
+}
+
+if (failures.length > 0) {
+  console.error("客户端零双轨门失败：");
+  for (const failure of failures) console.error(`- ${failure}`);
+  process.exit(1);
+}
+console.log("客户端零双轨门通过：生产源码旧引用为零，购买与路由入口唯一。");

@@ -120,13 +120,17 @@ describe("知识库页（T-c07）", () => {
     fireEvent.click(screen.getByRole("button", {name: "查看文档"}));
     await screen.findByText("档案A.md");
     fireEvent.click(screen.getByTestId("import-trigger"));
+    const fileInput = screen.getByLabelText("选择导入文档");
+    fireEvent.change(fileInput, {target: {files: [new File(["hello"], "真实文档.md", {type: "text/markdown"})]}});
     expect(await screen.findByText(/外发内容：文档分块文本片段与后续检索查询文本/)).toBeInTheDocument();
     expect(screen.getByText(/目标服务：云嵌入服务/)).toBeInTheDocument();
     expect(screen.getByText(/费用口径：嵌入调用按 token 计费/)).toBeInTheDocument();
     expect(screen.getByText(/本地解析阶段零外发/)).toBeInTheDocument();
     expect(kbApi.importDocs).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", {name: "已知悉，开始导入"}));
-    await waitFor(() => expect(kbApi.importDocs).toHaveBeenCalledWith(expect.any(String), expect.any(Array), true));
+    await waitFor(() => expect(kbApi.importDocs).toHaveBeenCalledWith(
+      expect.any(String), [{filename: "真实文档.md", content: btoa("hello")}], true,
+    ));
   });
 
   it("删除走二次确认并级联清理", async () => {

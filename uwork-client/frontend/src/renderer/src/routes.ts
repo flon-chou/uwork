@@ -9,6 +9,7 @@ export interface RouteItem {
 }
 
 export const routeItems: RouteItem[] = [
+  { path: "/", label: "新会话" },
   { path: "/workspace", label: "工作空间", icon: "folder", placement: "top" },
   { path: "/experts", label: "专家", icon: "team", placement: "bottom" },
   { path: "/capabilities", label: "能力市场", icon: "appstore", placement: "bottom" },
@@ -18,10 +19,12 @@ export const routeItems: RouteItem[] = [
   { path: "/settings", label: "设置" },
   { path: "/migration", label: "导入旧能力" },
   { path: "/chat", label: "新会话" },
+  { path: "/chat/:sessionId/:agentId", label: "会话" },
   { path: "/login", label: "登录" },
   { path: "/register", label: "注册" },
   { path: "/forgot", label: "找回密码" },
   { path: "/invite", label: "邀请注册" },
+  { path: "*", label: "页面不存在" },
 ];
 
 export function navigationItems(placement: NavPlacement): RouteItem[] {

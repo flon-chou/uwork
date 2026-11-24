@@ -465,12 +465,14 @@
 - 页面错误状态与空态分离；网络失败保留重试入口与原因。
 
 **TDD**：
-- [ ] 路由清单逐项渲染，主导航无死链；`/home` 与未知路径不形成循环；`routes.ts` 之外零 `<Route path>`
-- [ ] `Capabilities` 管理入口与迁移向导入口统一进 `/capabilities?view=installed`；知识库固定示例导入动作删除且无假按钮
-- [ ] 套餐／订阅／流水／组织页的 404、500、网络异常不显示为空白或“暂无”
-- [ ] 关键按钮点击后无未处理 Promise、无控制台 error、无缺失 IPC
-- [ ] `node scripts/client-retirement-check.mjs` 通过：§3.1 旧符号零引用，套餐购买编排唯一
-- [ ] 用户补充的具体报错页面追加到执行记录并补回归用例
+- [x] 路由清单逐项渲染，主导航无死链；`/home` 与未知路径不形成循环；`routes.ts` 之外零 `<Route path>`
+- [x] `Capabilities` 管理入口与迁移向导入口统一进 `/capabilities?view=installed`；知识库固定示例导入动作删除且无假按钮
+- [x] 套餐／订阅／流水／组织页的 404、500、网络异常不显示为空白或“暂无”
+- [x] 关键按钮点击后无未处理 Promise、无控制台 error、无缺失 IPC
+- [x] `node scripts/client-retirement-check.mjs` 通过：§3.1 旧符号零引用，套餐购买编排唯一
+- [x] 用户补充的具体报错页面追加到执行记录并补回归用例
+
+执行记录（2026-11-24）：`App` 只按 `routes.ts` 映射页面元素，新增 `/chat/:sessionId/:agentId` 与 `*` 清单项；未知路径渲染 404 并提供返回新会话。能力已装管理面收敛到 `/capabilities?view=installed`，支持卸载；知识库导入改为真实文件选择，上传内容经 base64 IPC 载体，固定示例空导入删除。组织页 500／网络失败显式提示并重试，不伪装为无组织。本次未新增用户补充报错页；静态门按本节规则落库。
 
 **验证**：`make client-check`、`node scripts/client-retirement-check.mjs`；预览桩逐页走查并记录控制台。
 

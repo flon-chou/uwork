@@ -6,7 +6,7 @@
 // 数据经 kb.* IPC（内核 /v1/kb 面，§8.13）；渲染层零 electron 导入。
 
 import {Alert, Button, Card, Form, Input, List, Modal, Select, Space, Tag, Typography, message} from "antd";
-import {useEffect, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import type {KbCard, KbDisclosure, KbDocRun} from "../api";
 
 /** 云嵌入唯一档（Q-7：本地 Ollama 嵌入不支持、留演进位）。 */
@@ -35,6 +35,8 @@ export default function Knowledge() {
   const [selected, setSelected] = useState<KbCard | null>(null);
   const [docs, setDocs] = useState<KbDocRun[]>([]);
   const [disclosure, setDisclosure] = useState<KbDisclosure | null>(null);
+  const [pendingImport, setPendingImport] = useState<{filename: string; content: string}[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [form] = Form.useForm<{name: string; embedding_model: string}>();
 
   const refresh = async () => {
@@ -81,6 +83,27 @@ export default function Knowledge() {
     if (!kb) return;
     // 云嵌入告知：分别明示外发片段/目标服务/费用（不以收费提示代替数据告知）
     setDisclosure(await kb.disclosure(selected.kb_id, files));
+  };
+
+  const onFiles = async (files: FileList | null) => {
+    if (files === null || files.length === 0) return;
+    try {
+      const pending = await Promise.all(Array.from(files).map((file) => new Promise<{filename: string; content: string}>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result ?? "");
+          const content = dataUrl.slice(dataUrl.indexOf(",") + 1);
+          if (!dataUrl.includes(",")) reject(new Error("文件读取失败"));
+          else resolve({filename: file.name, content});
+        };
+        reader.onerror = () => reject(reader.error ?? new Error("文件读取失败"));
+        reader.readAsDataURL(file);
+      })));
+      setPendingImport(pending);
+      await startImport(pending);
+    } catch {
+      message.error("文件读取失败，请重试");
+    }
   };
 
   const confirmImport = async (files: {filename: string; content: string}[]) => {
@@ -199,7 +222,9 @@ export default function Knowledge() {
           width={720}
         >
           <Space direction="vertical" style={{width: "100%"}}>
-            <Button size="small" onClick={() => void startImport([{filename: "示例文档.md"}])} data-testid="import-trigger">
+            <input ref={fileInput} type="file" multiple hidden aria-label="选择导入文档"
+              onChange={(event) => { void onFiles(event.target.files); event.target.value = ""; }} />
+            <Button size="small" onClick={() => fileInput.current?.click()} data-testid="import-trigger">
               导入文档
             </Button>
             <List
@@ -229,8 +254,8 @@ export default function Knowledge() {
           open={disclosure !== null}
           okText="已知悉，开始导入"
           cancelText="取消"
-          onOk={() => void confirmImport([{filename: "示例文档.md", content: ""}])}
-          onCancel={() => setDisclosure(null)}
+          onOk={() => void confirmImport(pendingImport)}
+          onCancel={() => { setDisclosure(null); setPendingImport([]); }}
         >
           {disclosure && (
             <Space direction="vertical" style={{width: "100%"}}>

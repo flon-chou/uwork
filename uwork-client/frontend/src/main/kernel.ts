@@ -22,6 +22,15 @@ export class KernelSupervisor {
   private port: number | null = null;
   private readonly secret: Buffer = randomBytes(32);
   private activeAccount: string | null = null;
+  // 生命周期串行化：并发 start/stop 会互杀对方刚 spawn 的子进程（uv 被 SIGTERM 后
+  // 以 exit 143 干净退出、stderr 为空，轮询侧会误判为「内核启动即崩」），故入口互斥
+  private lifecycle: Promise<unknown> = Promise.resolve();
+
+  private enqueue<T>(op: () => Promise<T>): Promise<T> {
+    const result = this.lifecycle.then(op, op);
+    this.lifecycle = result.catch(() => undefined);
+    return result;
+  }
 
   ticket(accountId: string, ttlSeconds = 300): string {
     return signTicket(this.secret, accountId, ttlSeconds);
@@ -47,7 +56,15 @@ export class KernelSupervisor {
     accountId: string | null,
     auth: { loginToken?: string; gatewayToken?: string } = {},
   ): Promise<number> {
-    await this.stop(); // 切号/重启先完全停止旧运行时（任一时刻只有一个活跃运行时）
+    return this.enqueue(() => this.startLocked(accountId, auth));
+  }
+
+  /** 串行化后的启动实现（stop 先走 stopLocked，避免对 enqueue 自等待）。 */
+  private async startLocked(
+    accountId: string | null,
+    auth: { loginToken?: string; gatewayToken?: string } = {},
+  ): Promise<number> {
+    await this.stopLocked(); // 切号/重启先完全停止旧运行时（任一时刻只有一个活跃运行时）
     // 残留内核进程可能占用区间内端口——预检占用、撞上换端口重试
     let port = 0;
     for (let attempt = 0; attempt < 10; attempt++) {
@@ -99,11 +116,15 @@ export class KernelSupervisor {
     while (Date.now() < deadline) {
       if (await this.healthy(port)) return port;
       if (this.child.exitCode !== null) {
+        const exitCode = this.child.exitCode;
         this.child = null;
         this.port = null;
         const detail = stderrTail.trim();
+        const exitHint = `exit=${exitCode}`;
         throw new Error(
-          detail ? `内核进程启动后立即退出：${detail}` : "内核进程启动后立即退出（无错误输出）",
+          detail
+            ? `内核进程启动后立即退出（${exitHint}）：${detail}`
+            : `内核进程启动后立即退出（${exitHint}，无错误输出）`,
         );
       }
       await sleep(300);
@@ -143,6 +164,10 @@ export class KernelSupervisor {
 
   /** 停止并等待被监管进程退出（§3.2：切号前完全停止旧运行时）。 */
   async stop(): Promise<void> {
+    return this.enqueue(() => this.stopLocked());
+  }
+
+  private async stopLocked(): Promise<void> {
     if (this.child !== null) {
       const child = this.child;
       child.kill();

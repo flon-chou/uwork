@@ -1,31 +1,18 @@
-/**
- * 侧栏会话/空间两组列表（US-CLI-16；软件设计 §8.6 界面分组）：
- * 上组「按会话」＝未选空间的默认会话（平铺，不支持分组）；下组「自定义空间」＝
- * 用户所建空间及其会话（可展开）。两组头部均可收起；行点击进入对应会话。
- * 数据＝主进程聚合（官方会话列表×内核空间/绑定），渲染层自持类型（ADR-022）。
- * 加载中与不可用如实呈现：status≠200（未登录/内核不可达）按不可用处理并可重试，
- * 不把「拿不到数据」伪装成「暂无会话」。
- */
-
-import {
-  DownOutlined,
-  FolderOutlined,
-  MessageOutlined,
-  MoreOutlined,
-} from "@ant-design/icons";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { FolderOutlined, MessageOutlined, StopOutlined } from "@ant-design/icons";
+import { Conversations } from "@ant-design/x";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button, Tag, Typography, message } from "antd";
+import { useState, type ComponentProps, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import type { SidebarSessionView, SidebarSpaceView } from "../api";
 
 type SidebarView = { by_session: SidebarSessionView[]; spaces: SidebarSpaceView[] };
+type ConversationItems = NonNullable<ComponentProps<typeof Conversations>["items"]>;
 
 const EMPTY_VIEW: SidebarView = { by_session: [], spaces: [] };
-
-/** 侧栏列表查询键；进入会话、空间变更后经 invalidateSidebar 刷新。 */
 export const SIDEBAR_QUERY_KEY = ["chat", "sidebar"] as const;
 
-export function invalidateSidebar(queryClient: QueryClient): void {
+export function invalidateSidebar(queryClient: ReturnType<typeof useQueryClient>): void {
   void queryClient.invalidateQueries({ queryKey: SIDEBAR_QUERY_KEY });
 }
 
@@ -33,166 +20,167 @@ function sessionLabel(session: SidebarSessionView): string {
   return session.name === "" ? "未命名会话" : session.name;
 }
 
-function GroupHead({
-  label,
-  open,
-  onToggle,
-}: {
-  label: string;
-  open: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button type="button" className="uw-tree-head" aria-expanded={open} onClick={onToggle}>
-      <span className="uw-chev">
-        <DownOutlined />
-      </span>
-      <span>{label}</span>
-    </button>
-  );
+function sessionTime(value: string): string {
+  if (value === "") return "时间未知";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "时间未知";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function allSessions(view: SidebarView): SidebarSessionView[] {
+  return [...view.by_session, ...view.spaces.flatMap((space) => space.sessions)];
 }
 
 export function SessionTree({ collapsed }: { collapsed: boolean }) {
-  // 折叠到 0 宽时不渲染会话树，避免不可见内容继续参与键盘顺序。
+  const queryClient = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [expandedKeys, setExpandedKeys] = useState(["按会话", "自定义空间"]);
   const { data, isPending, error, refetch } = useQuery({
     queryKey: SIDEBAR_QUERY_KEY,
     queryFn: async () => {
       const result = await window.uwork.chat.listSessions();
-      if (result.status !== 200) {
-        throw new Error(result.detail ?? "本地内核未就绪");
-      }
+      if (result.status !== 200) throw new Error(result.detail ?? "本地内核未就绪");
       return result;
     },
   });
-  const location = useLocation();
-  const navigate = useNavigate();
-  const [byOpen, setByOpen] = useState(true);
-  const [spacesOpen, setSpacesOpen] = useState(true);
-  const [openSpaces, setOpenSpaces] = useState<Record<string, boolean>>({});
-  if (collapsed) return null;
+  const migrate = useMutation({
+    mutationFn: (input: { sessionId: string; target: string }) =>
+      window.uwork.workspace.migrate(input.sessionId, input.target),
+    onSuccess: (outcome) => {
+      if (outcome.status === 200) {
+        message.success("会话已迁移");
+        invalidateSidebar(queryClient);
+      } else {
+        message.error(String(outcome.body.detail ?? "迁移失败"));
+      }
+    },
+    onError: (cause) => message.error(`迁移失败：${String(cause)}`),
+  });
 
-  let body: ReactNode;
-  if (isPending) {
-    body = <div className="uw-tree-empty">会话列表加载中…</div>;
-  } else if (error !== null) {
-    body = (
-      <div className="uw-tree-error" role="status">
-        <span>会话列表暂不可用</span>
-        <button type="button" className="uw-tree-retry" onClick={() => void refetch()}>
-          重试
-        </button>
+  if (collapsed) return null;
+  if (isPending) return <div className="uw-tree" aria-label="会话与空间列表">会话列表加载中…</div>;
+  if (error !== null) {
+    return (
+      <div className="uw-tree" aria-label="会话与空间列表">
+        <div className="uw-tree-error" role="status">
+          <span>会话列表暂不可用</span>
+          <button type="button" className="uw-tree-retry" onClick={() => void refetch()}>重试</button>
+        </div>
       </div>
     );
-  } else {
-    body = renderGroups(data ?? EMPTY_VIEW);
   }
+
+  const view = data ?? EMPTY_VIEW;
+  const currentSession = /^\/chat\/([^/]+)\/([^/]+)/.exec(location.pathname)?.[1] ?? null;
+  const waiting = allSessions(view).find((session) =>
+    session.session_id === currentSession && session.status === "awaiting_confirmation");
+  const currentSpaceOf = (sessionId: string) => view.spaces.find((space) =>
+    space.sessions.some((session) => session.session_id === sessionId))?.space_id;
+
+  const activate = (key: string) => {
+    if (key.startsWith("space:")) {
+      navigate(`/workspace?space=${encodeURIComponent(key.slice(6))}`);
+      return;
+    }
+    const session = allSessions(view).find((item) => item.session_id === key);
+    if (session !== undefined) navigate(`/chat/${session.session_id}/${session.agent_id}`);
+  };
+  const onItemKeyDown = (event: KeyboardEvent<HTMLLIElement>, key: string) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      activate(key);
+    }
+  };
+  const sessionItem = (session: SidebarSessionView, group: string): ConversationItems[number] => ({
+    key: session.session_id,
+    group,
+    icon: <MessageOutlined />,
+    tabIndex: 0,
+    role: "button",
+    "aria-current": session.session_id === currentSession ? "true" : undefined,
+    "aria-label": sessionLabel(session),
+    onKeyDown: (event) => onItemKeyDown(event, session.session_id),
+    label: (
+      <span className="uw-session-label">
+        <span className="uw-session-name">{sessionLabel(session)}</span>
+        <span className="uw-session-meta">
+          <span>{sessionTime(session.updated_at)}</span>
+          {session.model !== "" && <span>{session.model}</span>}
+          {session.status === "running" && <Tag color="processing">运行中</Tag>}
+          {session.status === "awaiting_confirmation" && <Tag color="warning">等待确认</Tag>}
+        </span>
+      </span>
+    ),
+  });
+
+  const items: ConversationItems = view.by_session.length === 0
+    ? [{ key: "empty-by", group: "按会话", disabled: true, label: "暂无会话，点「新会话」开始" }]
+    : view.by_session.map((session) => sessionItem(session, "按会话"));
+  if (view.spaces.length === 0) {
+    items.push({ key: "empty-spaces", group: "自定义空间", disabled: true, label: "暂无自定义空间" });
+  } else {
+    for (const space of view.spaces) {
+      const key = `space:${space.space_id}`;
+      items.push({
+        key, group: "自定义空间", icon: <FolderOutlined />, tabIndex: 0, role: "button",
+        "aria-label": `管理空间 ${space.name}`,
+        onKeyDown: (event) => onItemKeyDown(event, key),
+        label: <span className="uw-space-node-label">{space.name}<span>{space.sessions.length}</span></span>,
+      });
+      for (const session of space.sessions) items.push(sessionItem(session, "自定义空间"));
+    }
+  }
+
+  const menu = (conversation: { key: string }) => {
+    if (conversation.key.startsWith("space:")) {
+      return { items: [{ key: "manage", label: "管理空间", onClick: () => activate(conversation.key) }] };
+    }
+    const session = allSessions(view).find((item) => item.session_id === conversation.key);
+    if (session === undefined) return { items: [] };
+    const currentSpace = currentSpaceOf(session.session_id);
+    const busyReason = session.status === "running" ? "会话运行中，不能迁移" : "等待工具确认，不能迁移";
+    return {
+      items: view.spaces.map((space) => ({
+        key: space.space_id,
+        label: `迁移到 ${space.name}`,
+        disabled: session.status !== "idle" || currentSpace === space.space_id,
+        title: session.status !== "idle" ? busyReason : currentSpace === space.space_id ? "已在该空间" : undefined,
+        onClick: () => migrate.mutate({ sessionId: session.session_id, target: space.space_id }),
+      })),
+      trigger: (
+        <Button size="small" type="text" aria-label={`迁移会话 ${sessionLabel(session)}`}>迁移</Button>
+      ),
+    };
+  };
 
   return (
-    <div
-      className="uw-tree"
-      aria-label="会话与空间列表"
-      aria-busy={isPending || undefined}
-    >
-      {body}
+    <div className="uw-tree" aria-label="会话与空间列表" aria-busy={isPending || undefined}>
+      <Conversations
+        items={items}
+        activeKey={currentSession ?? undefined}
+        onActiveChange={(key) => activate(key)}
+        groupable={{
+          collapsible: true,
+          expandedKeys,
+          onExpand: setExpandedKeys,
+          label: (name) => (
+            <button type="button" aria-expanded={expandedKeys.includes(name)}>{name}</button>
+          ),
+        }}
+        shortcutKeys={{ items: ["Alt", "number"] }}
+        menu={menu}
+      />
+      {waiting !== undefined && (
+        <div className="uw-session-waiting" role="status">
+          <Typography.Text type="warning">等待工具确认</Typography.Text>
+          <Button size="small" danger icon={<StopOutlined />} aria-label="打断当前轮"
+            onClick={() => void window.uwork.chat.interrupt(waiting.session_id, waiting.agent_id)}>
+            停止
+          </Button>
+        </div>
+      )}
     </div>
   );
-
-  function renderGroups(view: SidebarView): ReactNode {
-    const currentSession =
-      /^\/chat\/([^/]+)\/([^/]+)/.exec(location.pathname)?.[1] ?? null;
-
-    const sessionRow = (session: SidebarSessionView, indented: boolean) => {
-      const active = session.session_id === currentSession;
-      return (
-        <button
-          key={`${indented ? "sp" : "by"}-${session.session_id}`}
-          type="button"
-          className={`uw-srow${indented ? " uw-srow-indent" : ""}${active ? " uw-srow-active" : ""}`}
-          aria-current={active ? "true" : undefined}
-          title={sessionLabel(session)}
-          onClick={() => navigate(`/chat/${session.session_id}/${session.agent_id}`)}
-        >
-          <span className="uw-sicon">
-            <MessageOutlined />
-          </span>
-          <span className="uw-sname">{sessionLabel(session)}</span>
-        </button>
-      );
-    };
-
-    return (
-      <>
-        <div className="uw-tree-group">
-          <GroupHead label="按会话" open={byOpen} onToggle={() => setByOpen((v) => !v)} />
-          {byOpen &&
-            (view.by_session.length > 0 ? (
-              <div className="uw-tree-body">
-                {view.by_session.map((s) => sessionRow(s, false))}
-              </div>
-            ) : (
-              <div className="uw-tree-empty">暂无会话，点「新会话」开始</div>
-            ))}
-        </div>
-        <div className="uw-tree-group">
-          <GroupHead
-            label="自定义空间"
-            open={spacesOpen}
-            onToggle={() => setSpacesOpen((v) => !v)}
-          />
-          {spacesOpen &&
-            (view.spaces.length > 0 ? (
-              <div className="uw-tree-body">
-                {view.spaces.map((space) => {
-                  const open = openSpaces[space.space_id] === true;
-                  return (
-                    <div key={space.space_id} className="uw-space-node">
-                      <div className="uw-space-row">
-                        <button
-                          type="button"
-                          className={`uw-srow uw-space-toggle${open ? " uw-space-open" : ""}`}
-                          aria-expanded={open}
-                          onClick={() =>
-                            setOpenSpaces((v) => ({ ...v, [space.space_id]: !open }))
-                          }
-                          title={space.name}
-                        >
-                          <span className="uw-chev uw-chev-sm">
-                            <DownOutlined />
-                          </span>
-                          <span className="uw-sicon">
-                            <FolderOutlined />
-                          </span>
-                          <span className="uw-sname">{space.name}</span>
-                          <span className="uw-space-count">{space.sessions.length}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="uw-space-manage"
-                          aria-label={`管理空间 ${space.name}`}
-                          title="空间管理（文件夹/记忆/归档）"
-                          onClick={() => navigate(`/workspace?space=${space.space_id}`)}
-                        >
-                          <MoreOutlined />
-                        </button>
-                      </div>
-                      {open && (
-                        <div className="uw-space-children">
-                          {space.sessions.length > 0 ? (
-                            space.sessions.map((s) => sessionRow(s, true))
-                          ) : (
-                            <div className="uw-tree-empty">空间内暂无会话</div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="uw-tree-empty">暂无自定义空间</div>
-            ))}
-        </div>
-      </>
-    );
-  }
 }

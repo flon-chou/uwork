@@ -390,12 +390,14 @@
 **Interfaces**：会话行视图增 `updated_at`、`status`、`model`；`status=awaiting_confirmation` 只映射暂停态，不映射确认卡。分组、折叠、点击菜单与数字快捷键用 `Conversations`；键盘可达性只补最小包装。
 
 **TDD**：
-- [ ] 首步按 `Conversations` 实际 API 定稿两组映射与菜单配置，记入计划执行记录；不承诺右键触发
-- [ ] 两组均可收起；在位态随路由
-- [ ] 时间与两种状态标记；等待确认行点击后可见暂停态和停止入口
-- [ ] 会话项 Tab 可达、Enter/Space 激活；分组标题按钮语义完整；不重绘行
-- [ ] 菜单内选目标空间完成迁移；非空闲禁用并说明
-- [ ] `REPLY_START`／`REPLY_END` 后刷新列表
+- [x] 首步按 `Conversations` 实际 API 定稿两组映射与菜单配置，记入计划执行记录；不承诺右键触发
+- [x] 两组均可收起；在位态随路由
+- [x] 时间与两种状态标记；等待确认行点击后可见暂停态和停止入口
+- [x] 会话项 Tab 可达、Enter/Space 激活；分组标题按钮语义完整；不重绘行
+- [x] 菜单内选目标空间完成迁移；非空闲禁用并说明
+- [x] `REPLY_START`／`REPLY_END` 后刷新列表
+
+执行记录（2026-11-24）：`Conversations.groupable` 用 `group="按会话"／"自定义空间"` 两组，空间本身作为可激活管理项，会话使用稳定 `session_id` key；`menu` 使用点击触发与自定义“迁移”按钮，不承诺右键；数字快捷键使用官方 `Alt+number`。官方分组标题默认是 `div`，因此受控 `expandedKeys` 并在 `label` 内补 `button/aria-expanded`；官方会话项默认不可聚焦，因此补 `role=button/tabIndex/Enter/Space`。工作空间迁移弹窗改用官方会话列表下拉，非空闲项禁用。
 
 ### T8 主题收敛（回指 US-CLI-70/50）
 

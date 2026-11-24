@@ -194,6 +194,9 @@ export interface SidebarSessionView {
   session_id: string;
   agent_id: string;
   name: string;
+  updated_at: string;
+  status: "idle" | "running" | "awaiting_confirmation";
+  model: string;
 }
 
 /** 侧栏空间节点视图（含该空间会话；US-CLI-16 下组）。 */

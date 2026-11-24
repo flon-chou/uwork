@@ -1,0 +1,113 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SessionTree } from "../SessionTree";
+
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{location.pathname}</div>;
+}
+
+const sessions = {
+  status: 200,
+  by_session: [
+    { session_id: "s1", agent_id: "a1", name: "按会话一", updated_at: "2026-11-24T07:05:00Z", status: "idle", model: "model-a" },
+    { session_id: "s2", agent_id: "a1", name: "等待确认", updated_at: "2026-11-24T07:06:00Z", status: "awaiting_confirmation", model: "model-b" },
+  ],
+  spaces: [{
+    space_id: "sp1", name: "公文整理", sessions: [
+      { session_id: "s3", agent_id: "a1", name: "空间会话", updated_at: "2026-11-24T07:07:00Z", status: "running", model: "model-c" },
+    ],
+  }],
+};
+
+function renderList(route = "/chat") {
+  const migrate = vi.fn().mockResolvedValue({ status: 200, body: {} });
+  const interrupt = vi.fn().mockResolvedValue({ status: 200, body: {} });
+  vi.stubGlobal("uwork", {
+    chat: {
+      listSessions: vi.fn().mockResolvedValue(sessions),
+      interrupt,
+    },
+    workspace: { migrate },
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[route]}>
+        <Routes>
+          <Route path="/chat" element={<SessionTree collapsed={false} />} />
+          <Route path="/chat/:sessionId/:agentId" element={<SessionTree collapsed={false} />} />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return { migrate, interrupt };
+}
+
+beforeEach(() => vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
+  matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+}))));
+afterEach(() => vi.unstubAllGlobals());
+
+describe("SessionList（Conversations）", () => {
+  it("渲染两组、时间、运行与等待确认标记", async () => {
+    renderList();
+    expect(await screen.findByText("按会话")).toBeInTheDocument();
+    expect(await screen.findByText("自定义空间")).toBeInTheDocument();
+    expect(await screen.findByText("公文整理")).toBeInTheDocument();
+    expect(screen.getByText("运行中")).toBeInTheDocument();
+    expect(screen.getAllByText("等待确认").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/11-24/).length).toBeGreaterThan(0);
+    expect(screen.getByText("model-a")).toBeInTheDocument();
+  });
+
+  it("两组均可收起，分组标题是带 aria-expanded 的按钮", async () => {
+    renderList();
+    const by = await screen.findByRole("button", { name: "按会话" });
+    const custom = screen.getByRole("button", { name: "自定义空间" });
+    expect(by).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(by);
+    expect(by).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(custom);
+    expect(custom).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("Tab 可达会话项，Enter 激活且不重绘行", async () => {
+    renderList();
+    const label = await screen.findByText("按会话一");
+    const row = label.closest("li");
+    expect(row).not.toBeNull();
+    expect(row).toHaveAttribute("tabindex", "0");
+    fireEvent.keyDown(row as Element, { key: "Enter" });
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat/s1/a1"));
+    expect(label.closest("li")).toBe(row);
+  });
+
+  it("等待确认会话显示暂停态与停止入口，不提供确认按钮", async () => {
+    const { interrupt } = renderList("/chat/s2/a1");
+    expect(await screen.findByText("等待工具确认")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "打断当前轮" }));
+    expect(interrupt).toHaveBeenCalledWith("s2", "a1");
+    expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "拒绝" })).toBeNull();
+  });
+
+  it("会话菜单可选择目标空间完成迁移", async () => {
+    const { migrate } = renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "迁移会话 按会话一" }));
+    await userEvent.click(await screen.findByText("迁移到 公文整理"));
+    await waitFor(() => expect(migrate).toHaveBeenCalledWith("s1", "sp1"));
+  });
+
+  it("非空闲会话的迁移菜单禁用并说明原因", async () => {
+    renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "迁移会话 空间会话" }));
+    const item = await screen.findByText("迁移到 公文整理");
+    expect(item.closest("[aria-disabled='true']")).not.toBeNull();
+    expect(item.closest("[aria-disabled='true']")).toHaveAttribute("title", "会话运行中，不能迁移");
+  });
+});

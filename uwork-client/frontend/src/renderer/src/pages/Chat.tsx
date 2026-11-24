@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Typography, Button } from "antd";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
 import { Bubble, Prompts, Welcome, XProvider } from "@ant-design/x";
 import { ThunderboltOutlined } from "@ant-design/icons";
@@ -8,6 +8,7 @@ import {
   applyStreamEvent, initialChatStreamState, appendUserMessage, type StreamEvent,
 } from "./chatStreamReducer";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
+import { invalidateSidebar } from "../components/SessionTree";
 import {
   applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
 } from "../components/ModelPicker";
@@ -61,6 +62,7 @@ function historyItems(messages: unknown[], prefix: string) {
 
 export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId: string | null }) {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
+  const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
   const [stream, setStream] = useState(initialChatStreamState);
@@ -175,11 +177,12 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
 
   useEffect(() => window.uwork.chat.onEvent((sessionIdOfEvent, raw) => {
     if (sessionIdOfEvent !== sessionId) return;
+    if (raw.type === "REPLY_START" || raw.type === "REPLY_END") invalidateSidebar(queryClient);
     const normalized = raw.type === "CUSTOM"
       ? { ...raw, type: `CUSTOM:${String(raw.name ?? "")}` } as unknown as StreamEvent
       : raw as unknown as StreamEvent;
     setStream((previous) => applyStreamEvent(previous, normalized));
-  }), [sessionId]);
+  }), [sessionId, queryClient]);
 
   const bubbleItems = useMemo(() => stream.items.map((item) => ({
     key: item.key, role: item.role, content: item.content,

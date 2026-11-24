@@ -35,12 +35,12 @@ const prepareDraft = vi.fn(() => Promise.resolve({ status: 200 }));
 const listSessions = vi.fn(() =>
   Promise.resolve({
     status: 200,
-    by_session: [{ session_id: "sess-a", agent_id: "agent-1", name: "通知口径整理" }],
+    by_session: [{ session_id: "sess-a", agent_id: "agent-1", name: "通知口径整理", updated_at: "2026-11-24T07:00:00Z", status: "idle", model: "model-a" }],
     spaces: [
       {
         space_id: "sp-work",
         name: "公文整理",
-        sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取" }],
+        sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取", updated_at: "2026-11-24T07:01:00Z", status: "idle", model: "model-a" }],
       },
     ],
   }),
@@ -52,12 +52,12 @@ beforeEach(() => {
   listSessions.mockImplementation(() =>
     Promise.resolve({
       status: 200,
-      by_session: [{ session_id: "sess-a", agent_id: "agent-1", name: "通知口径整理" }],
+      by_session: [{ session_id: "sess-a", agent_id: "agent-1", name: "通知口径整理", updated_at: "2026-11-24T07:00:00Z", status: "idle", model: "model-a" }],
       spaces: [
         {
           space_id: "sp-work",
           name: "公文整理",
-          sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取" }],
+          sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取", updated_at: "2026-11-24T07:01:00Z", status: "idle", model: "model-a" }],
         },
       ],
     }),
@@ -117,46 +117,11 @@ describe("进入会话口径（复核修复）", () => {
     expect(await within(tree).findByText(/会话列表暂不可用/)).toBeInTheDocument();
     expect(tree).not.toHaveTextContent("暂无会话");
     await userEvent.click(within(tree).getByRole("button", { name: "重试" }));
-    expect(await within(tree).findByTitle("通知口径整理")).toBeInTheDocument();
+    expect(await within(tree).findByText("通知口径整理")).toBeInTheDocument();
   });
 });
 
-describe("侧栏两组列表（US-CLI-16）", () => {
-  it("展开态渲染「按会话」与「自定义空间」两组及会话行；点会话行进入对应会话路由", async () => {
-    renderShell();
-    const tree = await screen.findByLabelText("会话与空间列表");
-    // 列表先经「加载中」再落两组（异步查询），组头需等待
-    expect(await within(tree).findByText("按会话")).toBeInTheDocument();
-    expect(within(tree).getByText("自定义空间")).toBeInTheDocument();
-    // 会话行与空间行经异步查询落位（findBy 等待）
-    await screen.findByTitle("通知口径整理");
-    await screen.findByText("公文整理");
-
-    await userEvent.click(screen.getByTitle("通知口径整理"));
-    expect(screen.getByTestId("location")).toHaveTextContent("/chat/sess-a/agent-1");
-  });
-
-  it("空间行展开见其会话；「管理空间」入口跳 /workspace?space=", async () => {
-    renderShell();
-    await screen.findByText("公文整理");
-    await userEvent.click(screen.getByTitle("公文整理"));
-    expect(screen.getByTitle("纪要提取")).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "管理空间 公文整理" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/workspace?space=sp-work");
-  });
-
-  it("两组头部均可收起（aria-expanded 翻转）", async () => {
-    renderShell();
-    const byHead = await screen.findByRole("button", { name: /按会话/ });
-    expect(byHead).toHaveAttribute("aria-expanded", "true");
-    await userEvent.click(byHead);
-    expect(byHead).toHaveAttribute("aria-expanded", "false");
-    const spacesHead = screen.getByRole("button", { name: /自定义空间/ });
-    await userEvent.click(spacesHead);
-    expect(spacesHead).toHaveAttribute("aria-expanded", "false");
-  });
-
+describe("侧栏折叠（US-CLI-16）", () => {
   it("折叠到 0 宽并持久化，悬浮展开钮可恢复", async () => {
     renderShell();
     await screen.findByLabelText("会话与空间列表");

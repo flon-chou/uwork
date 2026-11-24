@@ -3,7 +3,8 @@
 // H-4 生产接线：工作空间页「进入会话」创建（或复用）会话后进参数路由。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Workspace } from "../Workspace";
@@ -17,6 +18,7 @@ function stubWorkspace(
   memories?: Array<Record<string, unknown>>,
   org?: { role: string; organization_id: string } | null,
 ) {
+  const migrate = vi.fn().mockResolvedValue(ok({}));
   vi.stubGlobal("uwork", {
     workspace: {
       list: () => ok({ spaces }),
@@ -31,7 +33,7 @@ function stubWorkspace(
       memories: () => ok({ memories: memories ?? [] }),
       deleteMemory: () => ok({}),
       dream: () => ok({ ran: true, reason: "已触发整理（auto_dream）" }),
-      migrate: () => ok({}),
+      migrate,
     },
     org: {
       me: () =>
@@ -39,18 +41,16 @@ function stubWorkspace(
           ? ok(org)
           : Promise.resolve({ status: 200, body: {} }),
     },
-    // H-4：进入会话桩（创建/复用会话→参数路由）
     chat: {
-      enter: (options?: { spaceId?: string }) =>
-        Promise.resolve({
-          status: 200,
-          session_id: "sess-w1",
-          agent_id: "agent-w1",
-          created: true,
-          ...(options?.spaceId !== undefined ? { bind_status: 200 } : {}),
-        }),
+      prepareDraft: () => Promise.resolve({ status: 200 }),
+      listSessions: () => Promise.resolve({
+        status: 200,
+        by_session: [{ session_id: "sess-w1", agent_id: "agent-w1", name: "可迁移会话", updated_at: "2026-11-24T07:00:00Z", status: "idle", model: "model-a" }],
+        spaces: [],
+      }),
     },
   });
+  return { migrate };
 }
 
 function renderWorkspace(ui?: React.ReactElement) {
@@ -159,6 +159,32 @@ describe("Workspace 空间两组（T-a02）", () => {
     expect(
       screen.getAllByRole("button", { name: /迁移会话到此空间/ }).length,
     ).toBeGreaterThan(0);
+  });
+
+  it("迁移弹窗从会话下拉选择，不再手填会话 ID", async () => {
+    const { migrate } = stubWorkspace([
+      { id: "sp-a", name: "组织空间 A", kind: "normal", status: "active" },
+      { id: "sp-b", name: "组织空间 B", kind: "normal", status: "active" },
+    ]);
+    renderWorkspace();
+    await userEvent.click((await screen.findAllByTestId("migrate-entry-sp-a"))[0]);
+    const select = await screen.findByLabelText("迁移会话");
+    await userEvent.click(select);
+    await userEvent.click(await screen.findByText("可迁移会话"));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /迁\s*移/ }));
+    await waitFor(() => expect(migrate).toHaveBeenCalledWith("sess-w1", "sp-a"));
+    expect(screen.queryByLabelText("迁移会话 ID")).toBeNull();
+  });
+
+  it("迁移会话来源不可达时显示失败，不伪装为空态", async () => {
+    stubWorkspace([{ id: "sp-a", name: "组织空间 A", kind: "normal", status: "active" }]);
+    window.uwork.chat.listSessions = vi.fn().mockResolvedValue({
+      status: 503, by_session: [], spaces: [], detail: "内核不可达",
+    });
+    renderWorkspace();
+    await userEvent.click((await screen.findAllByTestId("migrate-entry-sp-a"))[0]);
+    expect(await screen.findByText("会话列表加载失败，请关闭后重试")).toBeInTheDocument();
+    expect(screen.queryByText("暂无可迁移会话")).toBeNull();
   });
 
   it("空间行入口只准备草稿并进入 /chat，不预建会话", async () => {

@@ -12,6 +12,9 @@ export interface SidebarSessionRow {
   session_id: string;
   agent_id: string;
   name: string;
+  updated_at: string;
+  status: "idle" | "running" | "awaiting_confirmation";
+  model: string;
 }
 
 export interface SidebarSpaceRow {
@@ -28,11 +31,17 @@ export interface SidebarView {
 interface OfficialSessionItem {
   session_id?: unknown;
   agent_id?: unknown;
+  is_running?: unknown;
+  status?: unknown;
   session?: {
     id?: unknown;
     agent_id?: unknown;
     name?: unknown;
-    config?: { name?: unknown };
+    updated_at?: unknown;
+    config?: {
+      name?: unknown;
+      chat_model_config?: { model?: unknown };
+    };
   };
 }
 
@@ -65,7 +74,22 @@ export function composeSidebar(
           : typeof record.name === "string"
             ? record.name
             : "";
-      rows.push({ session_id: sessionId, agent_id: rowAgentId, name });
+      const rawStatus = wrapped.status;
+      const status = wrapped.is_running === true || rawStatus === "running"
+        ? "running"
+        : rawStatus === "awaiting_permission" || rawStatus === "awaiting_confirmation"
+          ? "awaiting_confirmation"
+          : "idle";
+      rows.push({
+        session_id: sessionId,
+        agent_id: rowAgentId,
+        name,
+        updated_at: typeof record.updated_at === "string" ? record.updated_at : "",
+        status,
+        model: typeof record.config?.chat_model_config?.model === "string"
+          ? record.config.chat_model_config.model
+          : "",
+      });
     }
   }
   const boundSpaceOf = new Map(bindings.map((b) => [b.session_id, b.space_id]));

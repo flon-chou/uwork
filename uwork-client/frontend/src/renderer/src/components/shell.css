@@ -116,6 +116,92 @@
   gap: 2px;
 }
 
+.uw-tree .ant-conversations {
+  background: transparent;
+  color: var(--uw-text-nav);
+}
+.uw-tree .ant-conversations-item {
+  min-height: 38px;
+  padding: 5px 8px;
+  border-radius: var(--uw-radius-sm);
+  color: var(--uw-text-nav);
+}
+.uw-tree .ant-conversations-item:hover {
+  background: var(--uw-nav-item-bg);
+  color: var(--uw-text-primary);
+}
+.uw-tree .ant-conversations-item-active,
+.uw-tree .ant-conversations-item-active:hover {
+  background: var(--uw-selected-bg);
+  color: var(--uw-selected-fg);
+  font-weight: var(--uw-selected-weight);
+}
+.uw-tree .ant-conversations-group-title {
+  padding: 6px 8px 2px;
+  color: var(--uw-text-tertiary);
+  cursor: pointer;
+}
+.uw-tree .ant-conversations-group-label button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.uw-session-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.uw-session-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.uw-session-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--uw-text-tertiary);
+  font-size: 10px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.uw-session-meta .ant-tag {
+  margin: 0;
+  font-size: 10px;
+  line-height: 16px;
+}
+.uw-space-node-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 500;
+}
+.uw-space-node-label > span {
+  color: var(--uw-text-quaternary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.uw-session-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 8px 8px;
+  padding: 6px 8px;
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-status-warning-bg);
+}
+
 /* —— 会话/空间两组列表（US-CLI-16 侧栏形态；§8.6 界面分组） —— */
 .uw-tree {
   flex: none;

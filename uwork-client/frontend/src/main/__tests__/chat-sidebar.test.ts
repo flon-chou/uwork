@@ -3,8 +3,8 @@
 import { describe, expect, it } from "vitest";
 import { composeSidebar, planChatEntry } from "../chat-sidebar";
 
-const SESSION_A = { session_id: "sess-a", session: { id: "sess-a", agent_id: "agent-1", config: { name: "通知口径整理" } } };
-const SESSION_B = { agent_id: "agent-1", session: { id: "sess-b", name: "纪要提取" } };
+const SESSION_A = { session_id: "sess-a", is_running: true, session: { id: "sess-a", agent_id: "agent-1", updated_at: "2026-11-24T07:05:00Z", config: { name: "通知口径整理", chat_model_config: { model: "model-a" } } } };
+const SESSION_B = { agent_id: "agent-1", status: "awaiting_permission", session: { id: "sess-b", name: "纪要提取", updated_at: "2026-11-24T07:06:00Z", config: { chat_model_config: { model: "model-b" } } } };
 const SESSION_C = { session_id: "sess-c", agent_id: "agent-2", session: { id: "sess-c", config: { name: "" } } };
 
 const SPACES = [
@@ -24,13 +24,21 @@ describe("composeSidebar：两组归类", () => {
       ],
     );
     expect(view.by_session.map((s) => s.session_id)).toEqual(["sess-a", "sess-c"]);
-    expect(view.by_session[0]).toMatchObject({ agent_id: "agent-1", name: "通知口径整理" });
+    expect(view.by_session[0]).toMatchObject({
+      agent_id: "agent-1", name: "通知口径整理", updated_at: "2026-11-24T07:05:00Z",
+      status: "running", model: "model-a",
+    });
     // 包装项缺 session_id/agent_id 时回退嵌套字段；空名保留原值由渲染层兜底
-    expect(view.by_session[1]).toMatchObject({ agent_id: "agent-2", name: "" });
+    expect(view.by_session[1]).toMatchObject({
+      agent_id: "agent-2", name: "", status: "idle", model: "", updated_at: "",
+    });
     expect(view.spaces).toHaveLength(1); // 归档空间与默认空间不进下组
     expect(view.spaces[0]).toMatchObject({ space_id: "sp-work", name: "公文整理" });
     expect(view.spaces[0].sessions.map((s) => s.session_id)).toEqual(["sess-b"]);
-    expect(view.spaces[0].sessions[0].name).toBe("纪要提取");
+    expect(view.spaces[0].sessions[0]).toMatchObject({
+      name: "纪要提取", status: "awaiting_confirmation", model: "model-b",
+      updated_at: "2026-11-24T07:06:00Z",
+    });
   });
 
   it("绑定指向不存在/非 normal 空间时按「按会话」兜底，不丢会话", () => {

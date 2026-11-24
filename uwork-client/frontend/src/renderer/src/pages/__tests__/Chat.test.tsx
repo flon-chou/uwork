@@ -63,7 +63,7 @@ function stubChat() {
 
 function renderChat(ui: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  return { ...render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/chat"]}>
         <Routes>
@@ -72,7 +72,7 @@ function renderChat(ui: React.ReactNode) {
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
-  );
+  ), queryClient: client };
 }
 
 describe("Chat 会话工作台", () => {
@@ -113,6 +113,18 @@ describe("Chat 会话工作台", () => {
     expect((await screen.findAllByText("正在生成回复")).length).toBeGreaterThan(0);
     act(() => stub.emit("s-chat-1", { type: "REPLY_END", reply_id: "r1", finished_reason: "completed" }));
     expect(screen.queryByText("正在生成回复")).toBeInTheDocument();
+  });
+
+  it("REPLY_START 与 REPLY_END 都会刷新侧栏会话状态", async () => {
+    const stub = stubChat();
+    const { queryClient } = renderChat(<Chat sessionId="s-chat-1" agentId="agent-1" />);
+    queryClient.setQueryData(["chat", "sidebar"], { status: 200, by_session: [], spaces: [] });
+    await waitFor(() => expect(stub.open).toHaveBeenCalled());
+    act(() => stub.emit("s-chat-1", { type: "REPLY_START", reply_id: "r1" }));
+    await waitFor(() => expect(queryClient.getQueryState(["chat", "sidebar"])?.isInvalidated).toBe(true));
+    queryClient.setQueryData(["chat", "sidebar"], { status: 200, by_session: [], spaces: [] });
+    act(() => stub.emit("s-chat-1", { type: "REPLY_END", reply_id: "r1", finished_reason: "completed" }));
+    await waitFor(() => expect(queryClient.getQueryState(["chat", "sidebar"])?.isInvalidated).toBe(true));
   });
 
   it("REQUIRE_USER_CONFIRM 只显示暂停态与停止，不提供确认按钮", async () => {

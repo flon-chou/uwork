@@ -5,7 +5,7 @@ import {
   PlusOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
-import { Button, Checkbox, Empty, Input, List, Modal, Space, Tag, Typography, message } from "antd";
+import { Button, Checkbox, Empty, Input, List, Modal, Select, Space, Tag, Typography, message } from "antd";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import {
@@ -434,6 +434,24 @@ export function Workspace() {
   const [migrateOpen, setMigrateOpen] = useState(false);
   const [migrateSession, setMigrateSession] = useState("");
   const [migrateTarget, setMigrateTarget] = useState<string | null>(null);
+  const { data: migrateSessions, isPending: sessionsPending, error: sessionsError } = useQuery({
+    queryKey: ["workspace-migrate-sessions"],
+    enabled: migrateOpen,
+    queryFn: async () => {
+      const result = await window.uwork.chat.listSessions();
+      if (result.status !== 200) throw new Error(result.detail ?? "会话列表不可用");
+      return result;
+    },
+  });
+  const sessionOptions = [
+    ...(migrateSessions?.by_session ?? []),
+    ...(migrateSessions?.spaces ?? []).flatMap((space) => space.sessions),
+  ].map((session) => ({
+    value: session.session_id,
+    label: session.name || "未命名会话",
+    disabled: session.status !== "idle",
+    title: session.status !== "idle" ? "仅空闲会话可迁移" : undefined,
+  }));
   const migrateCall = useMutation({
     mutationFn: (input: { sessionId: string; target: string }) =>
       window.uwork.workspace.migrate(input.sessionId, input.target),
@@ -490,6 +508,7 @@ export function Workspace() {
           data-testid={`migrate-entry-${space.id}`}
           onClick={() => {
             setMigrateTarget(space.id);
+            setMigrateSession("");
             setMigrateOpen(true);
           }}
         >
@@ -600,14 +619,22 @@ export function Workspace() {
         }
         onCancel={() => setMigrateOpen(false)}
         okText="迁移"
+        okButtonProps={{ disabled: migrateSession === "" || migrateTarget === null || sessionsPending }}
       >
         <Space direction="vertical" style={{ width: "100%" }}>
-          <Input
-            placeholder="会话 ID"
-            value={migrateSession}
-            onChange={(event) => setMigrateSession(event.target.value)}
-            aria-label="迁移会话 ID"
+          <Select
+            aria-label="迁移会话"
+            placeholder={sessionsPending ? "会话加载中…" : "选择空闲会话"}
+            value={migrateSession || undefined}
+            options={sessionOptions}
+            onChange={setMigrateSession}
+            loading={sessionsPending}
+            status={sessionsError ? "error" : undefined}
+            notFoundContent={sessionsError ? "会话列表加载失败" : "暂无可迁移会话"}
           />
+          {sessionsError !== null && (
+            <Typography.Text type="danger">会话列表加载失败，请关闭后重试</Typography.Text>
+          )}
           <Typography.Text type="secondary">
             目标空间：{custom.find((sp) => sp.id === migrateTarget)?.name ?? migrateTarget ?? "—"}
           </Typography.Text>

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useNavigate, useParams } from "react-router";
-import { Button } from "antd";
+import { Alert, Button } from "antd";
 import { Login } from "./pages/Login";
 import { Forgot } from "./pages/Forgot";
 import { Register } from "./pages/Register";
@@ -21,7 +21,7 @@ import Capabilities from "./pages/Capabilities";
 import Experts from "./pages/Experts";
 import MigrationWizard from "./pages/MigrationWizard";
 import { AppShell } from "./components/AppShell";
-import { authStore, useAuthStore } from "./authStore";
+import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
 
 /** T-a07：路由参数→Chat props 适配（sessionId/agentId 由导航态携带）。 */
@@ -66,35 +66,28 @@ function GuestFrame({ children }: { children: React.ReactNode }) {
 
 export function App() {
   const loggedIn = useAuthStore((s) => s !== null);
-  // T03：启动时经命名 restore IPC 恢复持久会话（加密载体；失败＝重新登录，§3.2）
-  // 外观同批恢复（首帧种子见 index.html；此处落 store 驱动 antd 轴）
-  const [restoring, setRestoring] = useState(true);
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
+  const restoreStatus = useRestoreStatus();
+  const runRestore = useCallback(async () => {
+    authStore.setRestoreStatus("restoring");
+    try {
       const [result, appearance] = await Promise.all([
         window.uwork.auth.restore(),
-        // 防御式读取：桩桥可无外观成员
         Promise.resolve(window.uwork.settings.getAppearance?.() ?? null).catch(() => null),
       ]);
-      if (cancelled) return;
-      if (appearance !== null) {
-        if (appearance.mode === "light" || appearance.mode === "dark" || appearance.mode === "system") {
-          appearanceStore.set(appearance.mode);
-        }
+      if (appearance !== null && (appearance.mode === "light" || appearance.mode === "dark" || appearance.mode === "system")) {
+        appearanceStore.set(appearance.mode);
       }
-      if (result.account !== null) {
-        authStore.set({
-          accountId: result.account.account_id,
-          email: result.account.email,
-        });
+      authStore.setRestoreStatus(result.restore_status);
+      if (result.account !== null && result.restore_status === "restored") {
+        authStore.set({ accountId: result.account.account_id, email: result.account.email });
+      } else if (result.restore_status === "logged_out") {
+        authStore.set(null);
       }
-      setRestoring(false);
-    })();
-    return () => {
-      cancelled = true;
-    };
+    } catch {
+      authStore.setRestoreStatus("unavailable");
+    }
   }, []);
+  useEffect(() => { void runRestore(); }, [runRestore]);
   // 阶段 4 T13：uwork://invite?token=… 唤起导航（仅 token；无凭证）＋组织页路由
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -105,7 +98,18 @@ export function App() {
     });
     return off;
   }, [navigate]);
-  if (restoring) return null;
+  if (restoreStatus === "restoring" || restoreStatus === "idle") return null;
+  if (restoreStatus === "unavailable") {
+    return (
+      <div className="uw-page">
+        <div className="uw-page-inner-narrow">
+          <Alert type="warning" showIcon title="登录状态暂时无法恢复"
+            description="持久会话已保留。请检查网络或本地内核后重试。" />
+          <Button style={{ marginTop: 12 }} onClick={() => void runRestore()}>重试恢复</Button>
+        </div>
+      </div>
+    );
+  }
 
   const guarded = (page: React.ReactNode) =>
     loggedIn ? <AppShell>{page}</AppShell> : <Navigate to="/login" replace />;

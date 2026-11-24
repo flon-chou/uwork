@@ -19,6 +19,8 @@ export interface AuthConfig {
   };
 }
 
+export type RestoreStatus = "restored" | "logged_out" | "unavailable";
+
 export interface AuthCallResult {
   status: number;
   body: Record<string, unknown> & { detail?: string; code?: string };
@@ -31,7 +33,13 @@ interface UworkBridge {
     register: (payload: { email: string; code: string; password: string }) => Promise<AuthCallResult>;
     login: (payload: { email: string; password: string }) => Promise<AuthCallResult>;
     // T03 命名操作：恢复/登出只返回账号展示信息与就绪/失败状态（§3.2 IPC 边界）
-    restore: () => Promise<{ account: { account_id: string; email: string } | null }>;
+    restore: () => Promise<{
+      account: { account_id: string; email: string } | null;
+      restore_status: RestoreStatus;
+      detail?: string;
+      session_persistence?: "encrypted" | "memory_only";
+    }>;
+    getLastAccount: () => Promise<{ email: string | null }>;
     logout: () => Promise<{ logged_out: boolean; remote_confirmed: boolean }>;
     reset: (email: string) => Promise<AuthCallResult>;
     resetConfirm: (payload: { token: string; new_password: string }) => Promise<AuthCallResult>;

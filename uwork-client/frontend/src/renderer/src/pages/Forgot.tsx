@@ -1,4 +1,5 @@
-import { Alert, Button, Form, Input, Typography } from "antd";
+import { Alert, Button, Form, Input, Skeleton, Typography } from "antd";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { authApi, detailOf } from "../api";
@@ -13,6 +14,13 @@ export function Forgot() {
   const [error, setError] = useState<string | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const { data: lastAccount, isLoading: lastAccountLoading } = useQuery({
+    queryKey: ["last-account"], staleTime: Infinity, queryFn: () => authApi().getLastAccount(),
+  });
+
+  if (lastAccountLoading) {
+    return <AuthLayout title="找回密码"><Skeleton active /></AuthLayout>;
+  }
 
   const requestReset = async (values: { email: string }) => {
     setSubmitting(true);
@@ -40,7 +48,7 @@ export function Forgot() {
 
   return (
     <AuthLayout title="找回密码" subtitle="通过注册邮箱收取一次性重置令牌。">
-      <Form layout="vertical" onFinish={requestReset}>
+      <Form layout="vertical" onFinish={requestReset} initialValues={{ email: lastAccount?.email ?? "" }}>
           <Form.Item
             label="注册邮箱"
             name="email"

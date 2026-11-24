@@ -26,6 +26,7 @@ export function AccountMenu({ email, accountId, hasOrg }: AccountMenuProps) {
     try {
       const result = await window.uwork.auth.logout();
       authStore.set(null);
+      authStore.setRestoreStatus("logged_out");
       navigate("/login");
       if (!result.remote_confirmed) {
         message.warning("本地已退出，服务端会话撤销尚未确认");

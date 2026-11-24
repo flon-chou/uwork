@@ -3,6 +3,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -29,7 +30,8 @@ const uworkStub: Window["uwork"] = {
     requestCode: () => ok({}),
     register: () => ok({}),
     login: () => ok({}),
-    restore: () => Promise.resolve({ account: null }),
+    restore: () => Promise.resolve({ account: null, restore_status: "logged_out" as const }),
+    getLastAccount: () => Promise.resolve({ email: null }),
     logout: () => Promise.resolve({ logged_out: true, remote_confirmed: true }),
     reset: () => ok({}),
     resetConfirm: () => ok({}),
@@ -127,6 +129,7 @@ describe("App 冒烟", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     authStore.set(null);
+    authStore.setRestoreStatus("idle");
   });
 
   it("restore 无持久会话时渲染登录页", async () => {
@@ -166,9 +169,30 @@ describe("App 冒烟", () => {
     expect(document.querySelector(seal)).not.toBeNull();
   });
 
+  it("恢复不可达时保留会话提示并允许重试", async () => {
+    const restore = vi.fn()
+      .mockResolvedValueOnce({ account: null, restore_status: "unavailable", detail: "offline" })
+      .mockResolvedValueOnce({ account: { account_id: "account-a", email: "a@example.com" }, restore_status: "restored" });
+    vi.stubGlobal("uwork", { ...uworkStub, auth: { ...uworkStub.auth, restore } });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={queryClient}><MemoryRouter><App /></MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByText("登录状态暂时无法恢复")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "重试恢复" }));
+    expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
+    expect(restore).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["/", "/chat"])("登录后 %s 直接渲染新会话空态", async (route) => {
-    vi.stubGlobal("uwork", uworkStub);
-    authStore.set({ accountId: "account-a", email: "a@example.com" });
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      auth: {
+        ...uworkStub.auth,
+        restore: () => Promise.resolve({
+          account: { account_id: "account-a", email: "a@example.com" },
+          restore_status: "restored" as const,
+        }),
+      },
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>

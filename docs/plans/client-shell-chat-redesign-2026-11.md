@@ -423,12 +423,12 @@
 - `saveSession=false` 时返回 `session_persistence:"memory_only"`，渲染层提示“仅本次登录有效”；access 有效期采用服务端 `expires_in`。
 
 **TDD**：
-- [ ] 有效 refresh＋在线冷启动无需输入账号密码直接恢复；离线／内核故障保留会话并显示重试
-- [ ] 明确认证失效才清 `auth-session.enc`；损坏文件按需重新登录且不泄露内容
-- [ ] 退出与刷新并发时旧响应不得落盘或复活账号；切号同样校验 generation
-- [ ] 登录后重启／退出，登录页自动回填真实邮箱且密码为空；恢复后的邮箱不退化为 `account_id`；渲染层与偏好文件不含密码和令牌
-- [ ] `safeStorage` 不降明文，并明确提示仅本次登录有效
-- [ ] 认证 401 统一跳登录一次，网络错误不登出；邀请页在 `unavailable` 时显示重试而非注册表单，业务页面零直接 `auth.restore` 调用
+- [x] 有效 refresh＋在线冷启动无需输入账号密码直接恢复；离线／内核故障保留会话并显示重试
+- [x] 明确认证失效才清 `auth-session.enc`；损坏文件按需重新登录且不泄露内容
+- [x] 退出与刷新并发时旧响应不得落盘或复活账号；切号同样校验 generation
+- [x] 登录后重启／退出，登录页自动回填真实邮箱且密码为空；恢复后的邮箱不退化为 `account_id`；渲染层与偏好文件不含密码和令牌
+- [x] `safeStorage` 不降明文，并明确提示仅本次登录有效
+- [x] 认证 401 统一跳登录一次，网络错误不登出；邀请页在 `unavailable` 时显示重试而非注册表单，业务页面零直接 `auth.restore` 调用
 
 **验证**：`make client-check`、`pnpm smoke:identity`。
 

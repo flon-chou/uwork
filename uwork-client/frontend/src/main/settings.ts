@@ -20,6 +20,7 @@ export interface DeviceSettings {
   schema_version: number;
   appearance: { mode: AppearanceMode };
   composer?: { last_model_id?: Record<string, string> };
+  auth?: { last_account_email?: string };
   migration?: { hint_dismissed?: boolean };
   sidebar?: { collapsed?: boolean };
   notifications?: { enabled_types?: string[]; dnd_window?: unknown };
@@ -75,12 +76,17 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
     // 旧载体主题键只忽略，不作为损坏，也不形成第二外观轴。
     const composer = parsed.composer as { last_model_id?: unknown } | undefined;
     const migration = parsed.migration as { hint_dismissed?: unknown } | undefined;
+    const auth = parsed.auth as { last_account_email?: unknown } | undefined;
+    const lastEmail = typeof auth?.last_account_email === "string"
+      ? auth.last_account_email.trim().toLowerCase()
+      : "";
     const sidebar = parsed.sidebar as { collapsed?: unknown } | undefined;
     return {
       settings: {
         ...defaults(), ...parsed,
         appearance: { mode },
         composer: { last_model_id: modelMap(composer?.last_model_id) },
+        auth: { last_account_email: lastEmail || undefined },
         migration: { hint_dismissed: migration?.hint_dismissed === true },
         sidebar: { collapsed: sidebar?.collapsed === true },
       } as DeviceSettings,
@@ -95,6 +101,7 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
 export type DeviceSettingsPatch = {
   appearance?: Partial<DeviceSettings["appearance"]>;
   composer?: { last_model_id?: Record<string, string> };
+  auth?: { last_account_email?: string };
   migration?: { hint_dismissed?: boolean };
   sidebar?: { collapsed?: boolean };
 } & Partial<Pick<DeviceSettings, "notifications" | "tray" | "network">>;
@@ -131,6 +138,10 @@ export function saveDeviceSettings(
     next.migration = {
       hint_dismissed: patch.migration.hint_dismissed,
     };
+  }
+  if (patch.auth?.last_account_email !== undefined) {
+    if (typeof patch.auth.last_account_email !== "string") throw new Error("登录邮箱须为字符串");
+    next.auth = { last_account_email: patch.auth.last_account_email.trim().toLowerCase() };
   }
   if (patch.sidebar?.collapsed !== undefined) {
     if (typeof patch.sidebar.collapsed !== "boolean") {

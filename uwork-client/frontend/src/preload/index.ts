@@ -19,6 +19,7 @@ const api = {
     // T03 命名操作：恢复/登出只返回账号展示信息与就绪/失败状态（§3.2 IPC 边界；
     // renderer 拿不到 access/refresh/私钥/票据密钥）
     restore: () => ipcRenderer.invoke("auth:restore"),
+    getLastAccount: () => ipcRenderer.invoke("auth:getLastAccount"),
     logout: () => ipcRenderer.invoke("auth:logout"),
     reset: (email: string, humanVerificationToken?: string) =>
       ipcRenderer.invoke("auth:reset", email, humanVerificationToken),

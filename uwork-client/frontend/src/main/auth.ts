@@ -29,6 +29,8 @@ import {
   revokeGatewayToken,
 } from "./gateway-token";
 import { ensureGatewayCredential } from "./gateway-credential";
+import { refreshPersistedSession, restoreAccount, type RestoreResult } from "./auth-restore";
+import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 
 const supervisor = new KernelSupervisor();
 let started: Promise<number> | null = null;
@@ -53,10 +55,24 @@ let access: AccessState | null = null;
 let refreshInFlight: Promise<{ accessToken: string; generation: number } | null> | null =
   null;
 let refreshAccountId: string | null = null;
+let restoreInFlight: Promise<RestoreResult> | null = null;
 const ACCESS_TTL_MS = 14 * 60 * 1000; // 服务端 15 分钟；提前 1 分钟进入续期窗口
 
 function accessValid(): boolean {
   return access !== null && Date.now() < access.expiresAt;
+}
+
+async function refreshRequest(
+  path: string,
+  init: { method: string; headers: Record<string, string>; body: string },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const response = await supervisor.request(path, init);
+  const text = await response.text();
+  try {
+    return { status: response.status, body: text ? JSON.parse(text) as Record<string, unknown> : {} };
+  } catch {
+    return { status: response.status, body: { detail: text } };
+  }
 }
 
 /** 主进程统一续期：同一会话并发只发一次 refresh，等待者共享结果。 */
@@ -64,54 +80,37 @@ async function ensureAccessToken(accountId: string): Promise<string | null> {
   if (access !== null && access.generation === generationOf(accountId) && accessValid()) {
     return access.accessToken;
   }
+  await ensureKernel();
   const persisted = await loadSession();
-  if (persisted === null || persisted.account_id !== accountId) {
-    return null; // 无持久会话或账号不符：明确重新登录，不盲重放旧 refresh
-  }
+  if (persisted === null || persisted.account_id !== accountId) return null;
   if (refreshInFlight !== null && refreshAccountId === accountId) {
-    return (await refreshInFlight)?.accessToken ?? null; // 等待者共享同一次刷新
+    return (await refreshInFlight)?.accessToken ?? null;
   }
+  const generation = generationOf(accountId);
   refreshAccountId = accountId;
   refreshInFlight = (async () => {
-    try {
-      const response = await supervisor.request("/v1/auth/refresh", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ refresh_token: persisted.refresh_token }),
-      });
-      if (response.status !== 200) {
-        // 复用检测/策略升级等：撤销已提交，本地会话不再有效
-        await clearSession();
-        return null;
-      }
-      const body = (await response.json()) as {
-        access_token?: string;
-        refresh_token?: string;
-      };
-      if (typeof body.access_token !== "string" || typeof body.refresh_token !== "string") {
-        return null;
-      }
-      // 新密文原子替换旧密文（服务端轮换后旧 refresh 已消费）
-      await saveSession({
-        account_id: accountId,
-        email: persisted.email,
-        refresh_token: body.refresh_token,
-      });
-      access = {
-        accessToken: body.access_token,
-        expiresAt: Date.now() + ACCESS_TTL_MS,
-        generation: generationOf(accountId),
-      };
-      return { accessToken: body.access_token, generation: access.generation };
-    } catch {
-      // 刷新响应丢失（网络断等）：不盲重放已可能消费的旧 refresh——明确重新登录
-      return null;
-    } finally {
-      refreshInFlight = null;
-      refreshAccountId = null;
-    }
+    const outcome = await refreshPersistedSession(persisted, {
+      request: refreshRequest,
+      saveSession,
+      clearSession,
+      ensureKernel,
+      establishRuntime: async () => {},
+      now: Date.now,
+    }, generation, () => generationOf(accountId) === generation);
+    if (outcome.kind !== "refreshed") return null;
+    access = {
+      accessToken: outcome.access_token,
+      expiresAt: outcome.expires_at,
+      generation,
+    };
+    return { accessToken: outcome.access_token, generation };
   })();
-  return (await refreshInFlight)?.accessToken ?? null;
+  try {
+    return (await refreshInFlight)?.accessToken ?? null;
+  } finally {
+    refreshInFlight = null;
+    refreshAccountId = null;
+  }
 }
 
 // 会话代际：切号/退出即失效旧续期结果与内存 access（迟到响应不复活旧账号）
@@ -305,11 +304,21 @@ async function establishAccountRuntime(
  * 登录会话建立：设备幂等登记/绑定（§7.14/§3.2，失败不阻断登录、下次登录重试）→
  * 持久化加密会话 → 停引导运行时 → 按账号根装配账号运行时（§3.2）。
  */
-async function establishSession(body: Record<string, unknown>): Promise<void> {
+function normalizeEmail(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+async function establishSession(
+  body: Record<string, unknown>,
+  emailHint?: string,
+): Promise<"encrypted" | "memory_only"> {
   const accountId = body.account_id;
   const refreshToken = body.refresh_token;
-  if (typeof accountId !== "string" || typeof refreshToken !== "string") return;
-  const email = typeof body.email === "string" ? body.email : accountId;
+  if (typeof accountId !== "string" || typeof refreshToken !== "string") {
+    throw new Error("登录响应缺少账号或刷新令牌");
+  }
+  bumpGeneration(accountId);
+  const email = normalizeEmail(emailHint) || normalizeEmail(body.email);
   const accessToken = typeof body.access_token === "string" ? body.access_token : null;
   let deviceId = accountId;
   try {
@@ -319,7 +328,10 @@ async function establishSession(body: Record<string, unknown>): Promise<void> {
   } catch (error) {
     console.warn("[device] 设备身份注册未完成（下次登录重试）：", error);
   }
-  await saveSession({ account_id: accountId, email, refresh_token: refreshToken });
+  const persisted = await saveSession({ account_id: accountId, email, refresh_token: refreshToken });
+  if (email !== "") {
+    saveDeviceSettings(dataRoot(), { auth: { last_account_email: email } });
+  }
   access = {
     accessToken: accessToken ?? "",
     expiresAt: accessExpiry(body.expires_in),
@@ -329,6 +341,7 @@ async function establishSession(body: Record<string, unknown>): Promise<void> {
   if (loginToken === null) throw new Error("无法建立账号运行时：登录态不可用");
   await establishAccountRuntime(accountId, loginToken, email, deviceId);
   started = null;
+  return persisted ? "encrypted" : "memory_only";
 }
 
 /** 退出：先取远端撤销所需令牌（T14 接棒修复：原实现先清会话再 ensureAccessToken，
@@ -336,29 +349,28 @@ async function establishSession(body: Record<string, unknown>): Promise<void> {
  * 后远端撤销；网络不可达时如实返回未确认。 */
 async function logoutCurrent(): Promise<{ logged_out: boolean; remote_confirmed: boolean }> {
   const persisted = await loadSession();
+  const accountId = persisted?.account_id ?? "";
   let revocationToken: string | null = null;
-  if (persisted !== null) {
-    if (access !== null && access.generation === generationOf(persisted.account_id) && accessValid()) {
-      revocationToken = access.accessToken;
-    } else {
-      // 内存令牌不可用：用清库前仍在手的 refresh 换新（同一稳定会话）
-      try {
-        const response = await supervisor.request("/v1/auth/refresh", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ refresh_token: persisted.refresh_token }),
-        });
-        if (response.status === 200) {
-          const body = (await response.json()) as { access_token: string };
-          revocationToken = body.access_token;
-        }
-      } catch {
-        revocationToken = null;
+  if (persisted !== null && access !== null
+      && access.generation === generationOf(accountId) && accessValid()) {
+    revocationToken = access.accessToken;
+  }
+  bumpGeneration(accountId);
+  if (persisted !== null && revocationToken === null) {
+    try {
+      const response = await supervisor.request("/v1/auth/refresh", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ refresh_token: persisted.refresh_token }),
+      });
+      if (response.status === 200) {
+        const body = (await response.json()) as { access_token: string };
+        revocationToken = body.access_token;
       }
+    } catch {
+      revocationToken = null;
     }
   }
-  const accountId = persisted?.account_id ?? "";
-  bumpGeneration(accountId);
   if (accountId !== "") revokeGatewayToken(app.getPath("userData"), accountId);
   await clearSession();
   access = null;
@@ -379,25 +391,43 @@ async function logoutCurrent(): Promise<{ logged_out: boolean; remote_confirmed:
   return { logged_out: true, remote_confirmed: remoteConfirmed };
 }
 
-/** 重启恢复（restore）：有持久会话即重建账号运行时并静默续期。 */
-async function restoreSession(): Promise<ActiveAccountInfo | null> {
-  const persisted = await loadSession();
-  if (persisted === null) return null;
-  const token = await ensureAccessToken(persisted.account_id);
-  if (token === null) return null;
+/** 重启恢复：先启动内核再刷新；并发调用共享同一次恢复。 */
+async function restoreSession(): Promise<RestoreResult> {
+  if (restoreInFlight !== null) return restoreInFlight;
+  const run = (async (): Promise<RestoreResult> => {
+    const persisted = await loadSession();
+    if (persisted === null) return { account: null, restore_status: "logged_out" };
+    const generation = generationOf(persisted.account_id);
+    const isCurrent = () => generationOf(persisted.account_id) === generation;
+    const result = await restoreAccount(persisted, {
+      request: refreshRequest,
+      saveSession,
+      clearSession,
+      ensureKernel,
+      establishRuntime: async (input) => {
+        await establishAccountRuntime(
+          input.account_id, input.access_token, input.email, readDeviceId(input.account_id),
+        );
+        if (isCurrent()) {
+          access = {
+            accessToken: input.access_token, expiresAt: input.expires_at, generation,
+          };
+        }
+      },
+      now: Date.now,
+    }, generation, isCurrent);
+    if (result.restore_status === "restored" && result.account !== null) {
+      active = { ...result.account, runtime: "account" };
+      started = null;
+    }
+    return result;
+  })();
+  restoreInFlight = run;
   try {
-    await establishAccountRuntime(persisted.account_id, token, persisted.email,
-      readDeviceId(persisted.account_id));
-  } catch (error) {
-    console.warn("[runtime] 账号运行时恢复失败：", error);
-    return null;
+    return await run;
+  } finally {
+    if (restoreInFlight === run) restoreInFlight = null;
   }
-  active = {
-    account_id: persisted.account_id,
-    email: persisted.email,
-    runtime: "account",
-  };
-  return active;
 }
 
 export function registerAuthIpc(): void {
@@ -436,24 +466,24 @@ export function registerAuthIpc(): void {
 
   ipcMain.handle("auth:register", async (_e, payload: Record<string, string>) => {
     const result = await kernelJson("/v1/auth/register/email", payload);
-    if (result.status === 200) {
-      await establishSession(result.body);
-    }
-    return accountView(result);
+    const persistence = result.status === 200
+      ? await establishSession(result.body, payload.email)
+      : "encrypted";
+    return accountView(result, persistence);
   });
 
   ipcMain.handle("auth:login", async (_e, payload: Record<string, string>) => {
     const result = await kernelJson("/v1/auth/login/email", payload);
-    if (result.status === 200) {
-      await establishSession(result.body);
-    }
-    return accountView(result);
+    const persistence = result.status === 200
+      ? await establishSession(result.body, payload.email)
+      : "encrypted";
+    return accountView(result, persistence);
   });
 
-  ipcMain.handle("auth:restore", async () => {
-    const restored = await restoreSession();
-    return { account: restored };
-  });
+  ipcMain.handle("auth:restore", async () => restoreSession());
+  ipcMain.handle("auth:getLastAccount", async () => ({
+    email: loadDeviceSettings(dataRoot()).settings.auth?.last_account_email ?? null,
+  }));
 
   ipcMain.handle("auth:logout", async () => logoutCurrent());
 
@@ -469,7 +499,10 @@ export function registerAuthIpc(): void {
 }
 
 /** 登录/注册响应投影：剥除全部凭据字段，仅保留账号展示信息＋就绪状态（§3.2 IPC 边界）。 */
-function accountView(result: { status: number; body: Record<string, unknown> }): {
+function accountView(
+  result: { status: number; body: Record<string, unknown> },
+  persistence: "encrypted" | "memory_only",
+): {
   status: number;
   body: Record<string, unknown>;
 } {
@@ -479,8 +512,9 @@ function accountView(result: { status: number; body: Record<string, unknown> }):
     status: result.status,
     body: {
       account_id,
-      email: email ?? account_id,
+      email: typeof email === "string" ? email : "",
       runtime: "account",
+      session_persistence: persistence,
     },
   };
 }

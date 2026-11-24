@@ -89,6 +89,16 @@ describe("settings.device.json（T-d07）", () => {
     expect(settings.sidebar?.collapsed).toBe(true);
   });
 
+  it("记住的登录邮箱只存规范化邮箱，非法值忽略", () => {
+    const root = tempRoot();
+    saveDeviceSettings(root, { auth: { last_account_email: "User@Example.com" } });
+    expect(loadDeviceSettings(root).settings.auth?.last_account_email).toBe("user@example.com");
+    writeFileSync(path.join(root, "settings.device.json"), JSON.stringify({
+      schema_version: 1, appearance: { mode: "dark" }, auth: { last_account_email: 7 },
+    }), "utf8");
+    expect(loadDeviceSettings(root).settings.auth?.last_account_email).toBeUndefined();
+  });
+
   it("存量 appearance.theme 只忽略，不报损坏也不形成第二外观轴", () => {
     const root = tempRoot();
     writeFileSync(path.join(root, "settings.device.json"), JSON.stringify({

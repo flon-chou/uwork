@@ -1022,6 +1022,7 @@ CREATE TABLE business_space (
   status TEXT NOT NULL CHECK (status IN ('active','archived')),
   folder_limit INTEGER NOT NULL DEFAULT 16,
   cloud_version INTEGER, synced_at TEXT, -- 组织空间为云元数据缓存；个人空间 NULL
+  icon TEXT, color TEXT,               -- 工作空间展示元数据：图标/色板编号（登记集合见 §8.6）；NULL=缺省
   deleted_at TEXT, purge_after TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   CHECK (owner_type <> 'organization' OR cloud_version IS NOT NULL)
@@ -2627,7 +2628,7 @@ P0 云端组织空间元数据为 `business_organization_space`（DDL 唯一落�
 | 附加文件夹只读位 | `mode='read'` 预留（默认读写，MVP 不启用只读语义；需要只读时用更严权限模式或拒绝规则表达） |
 | 文件夹上限 | 单空间 16 个（既有裁定沿用） |
 
-错误码（空间域内核层，本节登记——`SPACE_SESSION_UNBOUND`/`SPACE_EXECUTION_ROOT_UNAVAILABLE` 见 §8.3）：`SPACE_FOLDER_OUT_OF_SCOPE`（绑定目标位于数据根内任何目录或记忆根等禁区，L1 红线拒绝——2026-11-23 阶段 5 Q-1 补登，路径行原缺）、`SPACE_PRIMARY_REQUIRED`（解绑主文件夹须先指定新主再解绑，否则拒绝）；新增（2026-11-23 阶段 5 T-a02 登记，本节）：`SPACE_NAME_TAKEN`（同账号活跃空间重名——创建/改名拒绝，§8.2 部分索引语义的产品面映射）、`SPACE_LIMIT_REACHED`（上限类拒绝统一码：同账号活跃自定义空间达上限 20〔按会话默认空间为自动落位不占额〕或单空间文件夹达 folder_limit=16）、`SPACE_DELETE_FORBIDDEN`（默认空间不可删除、只可归档，§8.6 删除行）；新增（2026-11-23 阶段 5 T-a03 登记，本节）：`SPACE_FOLDER_DUPLICATE`（同空间同设备真实路径归一后重复绑定——判重拒绝，§8.2 文件夹不重复约束的产品面映射）、`SPACE_FOLDER_IN_USE`（解绑被执行根持久化引用的文件夹——409 附占用会话清单，§8.13 解绑行）；新增（2026-11-23 阶段 5 T-a05 登记，本节）：`SPACE_SESSION_BUSY`（会话在途〔官方会话锁持有中〕——迁移禁用 409，§8.6 迁移行）、`SPACE_MIGRATE_FORBIDDEN`（迁移拒绝统一码：跨账号空间，或涉及组织空间而缺少管理员权限声明——权限事实由客户端经云端核验后声明，内核不越权自判云端角色，§8.6/§8.8）。
+错误码（空间域内核层，本节登记——`SPACE_SESSION_UNBOUND`/`SPACE_EXECUTION_ROOT_UNAVAILABLE` 见 §8.3）：`SPACE_FOLDER_OUT_OF_SCOPE`（绑定目标位于数据根内任何目录或记忆根等禁区，L1 红线拒绝——2026-11-23 阶段 5 Q-1 补登，路径行原缺）、`SPACE_PRIMARY_REQUIRED`（解绑主文件夹须先指定新主再解绑，否则拒绝）；新增（2026-11-23 阶段 5 T-a02 登记，本节）：`SPACE_NAME_TAKEN`（同账号活跃空间重名——创建/改名拒绝，§8.2 部分索引语义的产品面映射）、`SPACE_LIMIT_REACHED`（上限类拒绝统一码：同账号活跃自定义空间达上限 20〔按会话默认空间为自动落位不占额〕或单空间文件夹达 folder_limit=16）、`SPACE_DELETE_FORBIDDEN`（默认空间不可删除、只可归档，§8.6 删除行）；新增（2026-11-23 阶段 5 T-a03 登记，本节）：`SPACE_FOLDER_DUPLICATE`（同空间同设备真实路径归一后重复绑定——判重拒绝，§8.2 文件夹不重复约束的产品面映射）、`SPACE_FOLDER_IN_USE`（解绑被执行根持久化引用的文件夹——409 附占用会话清单，§8.13 解绑行）；新增（2026-11-23 阶段 5 T-a05 登记，本节）：`SPACE_SESSION_BUSY`（会话在途〔官方会话锁持有中〕——迁移禁用 409，§8.6 迁移行）、`SPACE_MIGRATE_FORBIDDEN`（迁移拒绝统一码：跨账号空间，或涉及组织空间而缺少管理员权限声明——权限事实由客户端经云端核验后声明，内核不越权自判云端角色，§8.6/§8.8）；新增（2026-11-25 登记，本节）：`SPACE_FOLDER_CONFIRM_REQUIRED`（绑定或随创建绑定首文件夹时，目录被判为网络盘/可移动盘而未携带 `confirmed`——422，携带 `confirmed` 重试；取代原裸提示文本，供客户端区分确认分支，US-CLI-12/86）。
 
 ## 8.3 执行根：`SpaceWorkspaceManager`
 
@@ -2725,6 +2726,9 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 转换 | 可改名、绑定文件夹、转普通空间（`kind='normal'`） |
 | 删除 | 默认空间不可删除，只能归档；普通空间删除进 30 天回收站（`deleted_at` + `purge_after`，到期清理任务执行） |
 | 界面分组 | 左侧会话/任务列表两组、均可收起：上组=「按会话」（未选空间的默认会话，**平铺不支持分组**），下组=「自定义空间」（用户所建空间及其会话）（D-09 裁定，REQ-WORKSPACE-06⑤） |
+| 展示元数据 | `icon`（图标编号八选一：`folder/doc/table/chart/seal/robot/bell/experiment`，缺省 `folder`）与 `color`（色板编号八选一：`teal/blue/amber/seal/violet/cyan/rose/slate`，缺省 `teal`）；仅展示用途，不参与能力与权限判定；PATCH 可改，越界编号 422（2026-11-24 登记） |
+| 创建与首文件夹 | `POST /v1/spaces` 可带 `folder{real_path,confirmed}`：先做绑定校验（存在且为目录、可读、红线、网络盘/可移动盘确认），通过后同一事务落空间行与首文件夹并设为主；校验失败不落空间行（2026-11-24 登记） |
+| 选择与维护入口 | 选择与新建唯一入口＝输入卡工作空间 chip 与弹层（US-CLI-86），会话建立后锁定；无独立工作空间页，维护面＝设置中心工作空间页与记忆页（2026-11-24 修订） |
 
 **会话迁移**：仅空闲会话可迁移（在途返回 409）。执行根更新与缓存驱逐唯一机制见 §8.3：校验目标根，同事务更新会话的 space_id/execution_root/device_id，再驱逐该会话旧工作区；不改其他会话快照。记忆不迁移，旧空间记忆留在旧空间。迁移不可跨账号；涉及组织空间须当前管理员权限，云元数据不由本地迁移动作修改；全程审计。
 
@@ -2810,9 +2814,9 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 | 方法 | 路径 | 语义 |
 |---|---|---|
-| GET/POST | `/v1/spaces` | 空间列表/创建（创建 `kind='normal'`；默认空间按会话自动落 §8.6，不走显式创建） |
-| PATCH | `/v1/spaces/{id}` | 重命名/转普通（`convert_default`）/归档（默认空间不可删只可归档，§8.2） |
-| GET/POST/DELETE | `/v1/spaces/{id}/folders` | 绑定清单/绑定（L1 校验与判重，§8.2/§8.5）/解绑（被执行根占用→返回占用会话清单并 409；主文件夹解绑先指定新主） |
+| GET/POST | `/v1/spaces` | 空间列表/创建（创建 `kind='normal'`；默认空间按会话自动落 §8.6，不走显式创建）。创建载荷可带 `icon`/`color` 与可选 `folder{real_path,confirmed}`：带文件夹时校验与落库同事务，校验不过不落空间行（2026-11-24 登记） |
+| PATCH | `/v1/spaces/{id}` | 重命名/改图标与颜色（`icon`/`color`，2026-11-24 登记）/转普通（`convert_default`）/归档（默认空间不可删只可归档，§8.2） |
+| GET/POST/DELETE | `/v1/spaces/{id}/folders` | 绑定清单/绑定（L1 校验与判重，§8.2/§8.5；网络盘/可移动盘未确认→422 `SPACE_FOLDER_CONFIRM_REQUIRED`，2026-11-25 登记）/解绑（被执行根占用→返回占用会话清单并 409；主文件夹解绑先指定新主） |
 | POST | `/v1/spaces/{id}/folders/{fid}/primary` | 设主（每设备一主，并发唯一索引兜底） |
 | POST | `/v1/sessions/{session_id}/bind` | 会话关联空间（创建官方会话后落 `business_space_session`；`space_id` 省略=按会话默认空间，§8.6/D-09） |
 | GET | `/v1/sessions/bindings` | 会话→空间归属全量清单（`{bindings:[{session_id,space_id}]}`；US-CLI-16 侧栏两组列表的数据半边，主进程聚合官方会话列表后供渲染层，2026-11-23 审核轮登记） |
@@ -2823,7 +2827,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | GET | `/sessions/{session_id}/messages?agent_id=...&before?` | 官方历史最新页/更早页；返回 `messages/event_cursor/is_running/has_more`；更早页 `event_cursor=null` 不覆盖流游标 |
 | GET | `/sessions/{session_id}/stream?agent_id=...&after?` | 官方流；`after` 用最新历史页 `event_cursor`，只认 `REPLY_END` 收尾 |
 | PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型（US-CLI-29：官方 PATCH 整对象替换——回传类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |
-| GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记） |
+| GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记；云端可达而模型不在目录→不可用、原因「未配置模型渠道」——2026-11-24 登记） |
 | GET/DELETE | `/v1/spaces/{id}/memories` · `/v1/spaces/{id}/memories/{mid}` | 记忆条目查看/删除（digest/procedure 列表；不暴露记忆库物理路径，US-CLI-21） |
 | POST | `/v1/spaces/{id}/dream` | 手动触发记忆整理（官方 dream 能力适配；计费独立项经既有云端链，§8.7） |
 | GET/POST/DELETE | `/v1/kb` | 知识库清单/创建（建库锁嵌入模型）/删除（级联清理，§8.12） |
@@ -2881,7 +2885,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | `display_group` / `sort_order` | 产品展示 | 分组与排序 |
 | `default_level` + `default_window_ratio` + `level_map` | 产品默认与档位归一 | **逐模型默认档（D-15）**；仅无原生档位的厂商需要 level_map |
 
-**合并规则**：客户端展示 = 官方卡（能力/窗口）+ 云端覆盖（可用性/价格/展示/默认档）。冲突时**能力以官方卡为准，商业以云端为准**。
+**合并规则**：客户端展示 = 官方卡（能力/窗口）+ 云端覆盖（可用性/价格/展示/默认档）。冲突时**能力以官方卡为准，商业以云端为准**。云端可达但官方卡在目录无覆盖行＝平台未部署该模型，`is_available=false`、原因「未配置模型渠道」；仅云端不可达（`overlay_rows=None`）时降级为官方卡可用并标注 `overlay_available=false`（2026-11-24 修订：无渠道环境不得出现可选模型）。
 
 **模型为平台级统一管理**（用户裁定 2026-11-03）：不同供应商的模型由平台统一目录（网关渠道 `model_catalog` + 覆盖层）管理与计价；客户端自定义模型为 P2 演进位（覆盖表 `source='custom'` 预留，本期不实现）。
 
@@ -2977,7 +2981,7 @@ buffer  = min(0.20, trigger - 0.05)
 - **表格列**：模型（图标+名称）、思考开关、强度下拉（五档；预算型显示「高 · 16K」）、显示状态开关、窗口滑杆（区间刻度 + 「占模型上限 x%」）。
 - **默认档**：逐模型配置（`default_level` + `default_window_ratio`，管理端可调，D-15）；三预设（极速=关/off/关/0.30×、均衡=开/medium/开/0.50×、深度=开/high/开/0.75×）降级为**用户可选的批量设置入口**（一键套用后仍可逐模型改）。
 - **倍率列**（§5.7）：来自 `GET /api/v1/pricing`，悬浮展开四维单价与分时价。
-- **交互**：不可用模型整行置灰 + 原因（套餐不含/组织未授权/模型下线）；保存反馈「已保存，下一轮生效」，在途附「当前轮仍使用旧设置」；非法组合不可提交；强制思考模型开关锁定显示锁图标。
+- **交互**：不可用模型整行置灰 + 原因（套餐不含/组织未授权/模型下线/未配置模型渠道）；保存反馈「已保存，下一轮生效」，在途附「当前轮仍使用旧设置」；非法组合不可提交；强制思考模型开关锁定显示锁图标。
 
 ## 9.8 与计费联动（思考档位系数唯一落点）
 
@@ -3283,5 +3287,13 @@ buffer  = min(0.20, trigger - 0.05)
 - 会话 IPC 唯一契约＝`prepareDraft/ensureSession`、`planChatEntry`、`useChatDraft` 与对象参数 `chat:send({sessionId?, draftId?, text, spaceId?, modelId?})`；删除 `chat:enter/enterChat/useEnterChat` 与位置参数发送。
 - `/billing` 是唯一计费、套餐、升级页面；`PlanPurchaseFlow` 是唯一持有 `channel/order/paymentQr` 并调用 `createOrder/getOrder` 的组件。
 - 明度单轴＋`AppearanceGallery`；删除皮肤目录、注册表、themeStore、settings.css 与 `appearance.theme` 生效键。
+
+## 11.15 工作空间选择与设置中心（2026-11-24）
+
+- 工作空间不占导航：`routes.ts` 删除 `/workspace`；选择与新建入口唯一落点＝输入卡工作空间 chip 与弹层（US-CLI-86），维护面唯一落点＝设置中心工作空间页与记忆页。
+- 设置中心为多页：`routes.ts` 登记 `/settings` 与六个子页（外观、模型、记忆、工作空间、数据与迁移、关于与更新），`App.tsx` 按清单映射，`AppShell` 在 `/settings/*` 下原位切换左栏为设置导航；页面清单之外不出现占位路由。
+- 图标与颜色是编号不是值：内核按 §8.6 登记集合校验并落 `icon`/`color`；渲染层编号到色值的映射只在 token 表，组件零色值字面量。
+- 系统目录选择经主进程：新增白名单 IPC `workspace:pickFolder`（`dialog.showOpenDialog`，仅目录、可新建），只回传 `{canceled, path}`；渲染层不接触 electron。手输绝对路径的绑定入口删除。
+- 输入卡只列可用模型：`settings:models` 的 `overlay_available=false` 或无 `is_available` 行时，模型 pill 为禁用态、发送置灰；界面须在发送前拦住，不把主进程草稿发送缺模型的 422 呈现给用户。
 
 ---

@@ -56,6 +56,7 @@ describe('ConfirmChange UI-9 失败反馈', () => {
         code: 'PUBLISH_STATE_CONFLICT',
         title: 'Conflict',
         detail: '发布状态冲突（合法前态 draft→published；版本不可变）：x@1，当前 published',
+        trace_id: 'trace-conflict',
       });
     });
     render(
@@ -66,7 +67,41 @@ describe('ConfirmChange UI-9 失败反馈', () => {
       expect(screen.getByText(/发布状态冲突（合法前态 draft→published；版本不可变）/)).toBeInTheDocument(),
     );
     expect(screen.getByText(/PUBLISH_STATE_CONFLICT/)).toBeInTheDocument();
+    expect(screen.getByText(/trace-conflict/)).toBeInTheDocument();
     expect(screen.getByRole('button', {name: '确认执行'})).toBeInTheDocument();
+  });
+
+  it('onConfirm 抛 status-0 凭证异常：只展示固定提示', async () => {
+    const onConfirm = vi.fn(async () => {
+      throw new ApiRequestError({
+        status: 0,
+        detail: '网络错误：request failed Authorization: Bearer sk-confirm-secret',
+      });
+    });
+    render(<ConfirmChange open title="轮换密钥" onConfirm={onConfirm} onCancel={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+
+    await vi.waitFor(() => expect(screen.getByText(/执行失败：/)).toBeInTheDocument());
+    expect(document.body.innerHTML).not.toContain('sk-confirm-secret');
+    expect(screen.queryByText(/request failed/)).not.toBeInTheDocument();
+  });
+
+  it('onConfirm 抛非安全白名单 502：隐藏原始 detail 并保留 trace_id', async () => {
+    const onConfirm = vi.fn(async () => {
+      throw new ApiRequestError({
+        status: 502,
+        code: 'INTERNAL_ERROR',
+        detail: 'raw upstream detail: api_key=sk-upstream-secret',
+        trace_id: 'trace-confirm-502',
+      });
+    });
+    render(<ConfirmChange open title="停用渠道" onConfirm={onConfirm} onCancel={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+
+    await vi.waitFor(() => expect(screen.getByText(/trace-confirm-502/)).toBeInTheDocument());
+    expect(document.body.innerHTML).not.toContain('sk-upstream-secret');
+    expect(document.body.innerHTML).not.toContain('raw upstream detail');
+    expect(screen.getByText(/INTERNAL_ERROR/)).toBeInTheDocument();
   });
 
   it('onConfirm 抛非问题体错误：兜底文案呈现', async () => {

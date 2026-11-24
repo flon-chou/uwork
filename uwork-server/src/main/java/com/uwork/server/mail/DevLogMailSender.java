@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 开发/集成测试邮件实现（P-5：验证码写日志与内存信箱供测试取码；
- * 生产 profile 须配 SmtpMailSender（uwork.mail.provider=smtp），否则缺 bean 快速失败）。
+ * 生产投递由 MailConfigService 读 system_email_config 配置行执行，本类仅作 dev 兜底）。
  */
 @Component
 @Profile({"default", "dev", "test"})

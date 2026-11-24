@@ -5,6 +5,7 @@ import com.uwork.server.gateway.ChannelProbeService.ProbeResult;
 import com.uwork.server.gateway.ChannelRepository.ChannelRow;
 import com.uwork.server.gateway.dto.ChannelCreateRequest;
 import com.uwork.server.gateway.dto.ChannelPatchRequest;
+import com.uwork.server.gateway.dto.ChannelPresetView;
 import com.uwork.server.gateway.dto.ChannelResponse;
 import com.uwork.server.gateway.dto.OverlayUpsertRequest;
 import com.uwork.server.pricing.PriceAdminService;
@@ -34,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminControllers {
 
     private final ChannelAdminService channelAdmin;
+    private final ChannelPresetService channelPresets;
     private final ChannelProbeService probeService;
     private final OverlayAdminService overlayAdmin;
     private final PriceAdminService priceAdmin;
@@ -42,12 +44,14 @@ public class AdminControllers {
 
     public AdminControllers(
             ChannelAdminService channelAdmin,
+            ChannelPresetService channelPresets,
             ChannelProbeService probeService,
             OverlayAdminService overlayAdmin,
             PriceAdminService priceAdmin,
             TimeBandAdminService timeBandAdmin,
             tools.jackson.databind.ObjectMapper mapper) {
         this.channelAdmin = channelAdmin;
+        this.channelPresets = channelPresets;
         this.probeService = probeService;
         this.overlayAdmin = overlayAdmin;
         this.priceAdmin = priceAdmin;
@@ -74,6 +78,11 @@ public class AdminControllers {
     @GetMapping("/channels")
     List<ChannelResponse> listChannels() {
         return channelAdmin.listAll().stream().map(this::toResponse).toList();
+    }
+
+    @GetMapping("/channel-presets")
+    List<ChannelPresetView> listChannelPresets() {
+        return channelPresets.list();
     }
 
     @PatchMapping("/channels/{id}")

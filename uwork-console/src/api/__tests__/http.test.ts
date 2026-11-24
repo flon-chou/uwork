@@ -7,7 +7,9 @@ import {
   accessToken,
   clearToken,
   currentDomain,
+  formatApiError,
   request,
+  sanitizeApiError,
   storeToken,
 } from '../http';
 
@@ -97,6 +99,94 @@ describe('http.request', () => {
     const error = (await request('/api/v1/admin/channels').catch((e: unknown) => e)) as ApiRequestError;
     expect(error.problem.code).toBe('ADMIN_FORBIDDEN');
     expect(assign).not.toHaveBeenCalled();
+  });
+});
+
+describe('formatApiError', () => {
+  it('status-0 网络异常只返回固定提示，不暴露凭证或异常原文', () => {
+    const result = formatApiError(
+      new ApiRequestError({
+        status: 0,
+        detail: '网络错误：request failed Authorization: Bearer sk-network-secret',
+      }),
+      '渠道创建失败，请检查填写内容后重试',
+    );
+
+    expect(result.detail).toBe('渠道创建失败，请检查填写内容后重试');
+    expect(result.detail).not.toContain('sk-network-secret');
+  });
+
+  it('非安全白名单 5xx 隐藏原始 detail，但保留 trace_id 与错误码', () => {
+    const result = formatApiError(
+      new ApiRequestError({
+        status: 502,
+        code: 'INTERNAL_ERROR',
+        title: 'Bad Gateway',
+        detail: 'upstream raw response: api_key=sk-upstream-secret',
+        trace_id: 'trace-502',
+      }),
+      '渠道保存失败，请稍后重试',
+    );
+
+    expect(result).toEqual({
+      detail: '渠道保存失败，请稍后重试',
+      code: 'INTERNAL_ERROR',
+      traceId: 'trace-502',
+    });
+  });
+
+  it('已登记且服务端脱敏的 5xx detail 可展示并保留 trace_id', () => {
+    const result = formatApiError(
+      new ApiRequestError({
+        status: 503,
+        code: 'EMAIL_SEND_FAILED',
+        detail: '认证阶段失败，请检查发件凭证',
+        trace_id: 'trace-mail',
+      }),
+      '邮件发送失败，请稍后重试',
+    );
+
+    expect(result).toEqual({
+      detail: '认证阶段失败，请检查发件凭证',
+      code: 'EMAIL_SEND_FAILED',
+      traceId: 'trace-mail',
+    });
+  });
+
+  it('4xx 校验详情与 trace_id 可展示', () => {
+    const result = formatApiError(
+      new ApiRequestError({
+        status: 400,
+        detail: 'retry_policy.timeout_ms 必须是整数',
+        trace_id: 'trace-400',
+      }),
+      '渠道保存失败，请稍后重试',
+    );
+
+    expect(result).toEqual({
+      detail: 'retry_policy.timeout_ms 必须是整数',
+      traceId: 'trace-400',
+    });
+  });
+
+  it('sanitizeApiError 移除 5xx 原文并保留诊断元数据', () => {
+    const error = sanitizeApiError(
+      new ApiRequestError({
+        status: 502,
+        code: 'INTERNAL_ERROR',
+        detail: 'raw upstream detail: api_key=sk-sanitize-secret',
+        trace_id: 'trace-sanitize-502',
+      }),
+      '请稍后重试',
+    );
+
+    expect(error.problem).toEqual({
+      status: 502,
+      code: 'INTERNAL_ERROR',
+      detail: '请稍后重试',
+      trace_id: 'trace-sanitize-502',
+    });
+    expect(error.message).not.toContain('sk-sanitize-secret');
   });
 });
 

@@ -9,6 +9,9 @@ export interface ApiProblem {
   code?: string;
   detail?: string;
   trace_id?: string;
+  /** 邮件诊断等端点扩展的脱敏阶段与重试判定；其他端点可省略。 */
+  stage?: string;
+  retryable?: boolean;
 }
 
 export class ApiRequestError extends Error {
@@ -19,6 +22,44 @@ export class ApiRequestError extends Error {
     this.name = 'ApiRequestError';
     this.problem = problem;
   }
+}
+
+export interface FormattedApiError {
+  detail: string;
+  code?: string;
+  traceId?: string;
+}
+
+// 仅允许服务端已保证脱敏的 5xx 错误码展示 detail；其余 5xx 可能含运行时原文。
+const SAFE_5XX_DETAIL_CODES = new Set(['EMAIL_SEND_FAILED']);
+
+/** 统一安全错误文案：4xx 保留业务详情，status-0 与非安全白名单 5xx 只展示固定提示。 */
+export function formatApiError(error: unknown, fallback: string): FormattedApiError {
+  if (!(error instanceof ApiRequestError)) {
+    return {detail: fallback};
+  }
+  const {problem} = error;
+  const canShowDetail =
+    (problem.status >= 400 && problem.status < 500) ||
+    (problem.status >= 500 &&
+      problem.code !== undefined &&
+      SAFE_5XX_DETAIL_CODES.has(problem.code));
+  return {
+    detail: canShowDetail ? problem.detail || problem.title || fallback : fallback,
+    ...(problem.code ? {code: problem.code} : {}),
+    ...(problem.trace_id ? {traceId: problem.trace_id} : {}),
+  };
+}
+
+/** 抛出前去除不可信原文，确保 ConfirmChange 等下游只收到已脱敏错误。 */
+export function sanitizeApiError(error: unknown, fallback: string): ApiRequestError {
+  const formatted = formatApiError(error, fallback);
+  return new ApiRequestError({
+    status: error instanceof ApiRequestError ? error.problem.status : 0,
+    detail: formatted.detail,
+    ...(formatted.code ? {code: formatted.code} : {}),
+    ...(formatted.traceId ? {trace_id: formatted.traceId} : {}),
+  });
 }
 
 /** 入口域：user=企业入口（公共登录方式签发），ops=运营入口（运营登录端点签发）。 */
@@ -111,6 +152,8 @@ export async function request<T = unknown>(path: string, options: RequestOptions
         code: typeof parsed['code'] === 'string' ? (parsed['code'] as string) : undefined,
         detail: typeof parsed['detail'] === 'string' ? (parsed['detail'] as string) : undefined,
         trace_id: typeof parsed['trace_id'] === 'string' ? (parsed['trace_id'] as string) : undefined,
+        stage: typeof parsed['stage'] === 'string' ? (parsed['stage'] as string) : undefined,
+        retryable: typeof parsed['retryable'] === 'boolean' ? (parsed['retryable'] as boolean) : undefined,
       };
     } catch {
       // 非 JSON 错误体：保留状态码

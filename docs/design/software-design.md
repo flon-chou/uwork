@@ -323,6 +323,7 @@ business_space、business_space_folder、business_space_session、business_space
 | `V1__init_schema.sql` | 下列 DDL 全量（业务表与账本只追加触发器），自原 `cloud_schema.sql` 迁入；原体验套餐两行种子**不迁入**（初始化来源改判见 §5.3） |
 | `V2__admin_session_channel.sql` | `business_auth_session` 增 `channel` 列（会话域，§7.10） |
 | `V3__seed_bootstrap_admin.sql` | 首个运营账号种子行＋bootstrap 审计行（§7.10） |
+| `V4__email_from_address.sql` | `system_email_config.from_domain` 改为完整 `from_email`；旧域名行迁移为 `noreply@域名`，旧完整邮箱原样保留（§7.13） |
 
 下列 DDL 为迁移后的**当前态镜像**（阅读用）。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
@@ -363,9 +364,9 @@ CREATE INDEX ix_audit_batch ON system_audit_event (batch_id, chain_index);
 CREATE TABLE system_email_config (              -- 邮件配置（US-PLT-19；2026-11-20 阶段 3 Q-5 裁定登记）
   version INT PRIMARY KEY,                      -- 版本化行：version 递增，最新行即当前生效配置
   provider_type VARCHAR(16) NOT NULL CHECK (provider_type IN ('smtp','api')),
-  connection JSON NOT NULL,                     -- host/port 等连接参数（§7.13 email.connection）
+  connection JSON NOT NULL,                     -- provider/host/port/security_mode/username（§7.13 email.connection）
   credential_cipher BLOB NOT NULL,              -- 信封加密凭证，永不回显（先例 api_key_cipher）
-  from_domain VARCHAR(253) NOT NULL,
+  from_email VARCHAR(320) NOT NULL,              -- 完整发件邮箱；域名由严格地址解析提取校验
   from_display VARCHAR(64) NOT NULL,
   updated_by VARCHAR(64) NOT NULL,
   updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
@@ -2189,6 +2190,19 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 - new-api 实证的三个坑作为反面约束：① 不做「非特定模型族强制丢弃参数」的全局门；② 跨协议转换不得只认单一字段（qwen 方言与 effort 并存时按渠道映射表转换）；③ 厂商新增参数（如 `thinking_display`）走 DTO 白名单登记制，未登记字段显式拒绝并提示待渠道验证，不能静默丢弃或绕过白名单。
 - **验收仍以 PoC 实测为准**（§6.7），不接受文档推断（旧仓教训：参数已发但上游未生效曾被误判为网络问题）。
 
+### 6.5.4 渠道预设与强类型配置（2026-11-24 配置域整改）
+- `channel_param_mapping_seeds.json` 的六家供应商映射升为唯一预设资源，经 `ChannelPresetService` 生产加载；预设只含供应商标识、显示名、base_url、协议、字段映射与能力说明，不含密钥，也不自动创建渠道。
+- 管理面以强类型 DTO 表达 `retry_policy`、`param_mapping`、`model_catalog`；数据库仍存 JSON，但接口与前端不再以自由 JSON 字符串作为主编辑契约。`retry_policy` 只开放运行时真实消费的字段；新增任何策略字段必须同轮实现消费与测试，禁止“有写无读”。
+- 创建时 `retry_policy` 缺省 `max_retries=1/timeout_ms=120000`，`param_mapping.protocol` 缺省 `openai`；PATCH 对这两个嵌套对象按字段保留旧值，`model_catalog` 仍为整表替换。`protocol` 严格枚举 `openai|anthropic`，不接受空白、大小写变体或未知文本。
+- `param_mapping.passthrough_fields` 用多选控件，`rename` 用动态键值行；`model_catalog` 用表格/选择器。原生 JSON 仅高级逃生口，默认路径禁止裸 TextArea。
+- 渠道 `base_url` 只允许合法 HTTP(S) origin/path，拒绝 userinfo、query、fragment；变更 Origin 必须同请求提供新密钥，旧密钥不得跨 Origin 转发。私网地址继续支持政务内网部署，生产 egress ACL/网络策略是 SSRF 边界。
+- 渠道密钥拒绝 CR/LF 与控制字符；探活与模型同步共用安全请求构造，异常不回显密钥或原始异常。模型同步响应体、候选数量与模型 ID 长度必须有上限，上游失败统一 502 `GATEWAY_UPSTREAM_ERROR` 并附 `http_status`（无响应为 -1）。
+
+### 6.5.5 模型同步与选择性添加（2026-11-24 配置域整改）
+- 同步只读上游 `/models`，归一为候选列表后返回，不写目录、不自动启用；运营搜索/筛选/勾选后批量添加，已存在模型幂等跳过。
+- 首批按 OpenAI 兼容 `/models` 适配；供应商无列表接口时允许手动添加。AgentCore 等新预设须先核证官方端点与鉴权契约，再登记适配器，不凭旧实现猜接口。
+- 渠道创建先保存连接信息，再在 Drawer 依次完成连接测试、模型同步/选择、策略配置；模型目录与复杂策略不得塞进同一个长 Modal。
+
 ## 6.6 结论（已裁定）与子决策（均已决，2026-11-03）
 
 **结论：维持自研。模型网关为平台云端 model-gateway 域：复用旧 agentcore 出口网关代码起点，新建渠道聚合/路由/重试/密钥轮换，请求 DTO 白名单与日志字段面按 §6.5.2 借鉴 new-api 实证设计。不引入任何外部网关进程。**
@@ -2233,6 +2247,9 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | POST | `/api/v1/gateway-tokens` · DELETE `/api/v1/gateway-tokens/{id}` | 网关令牌签发与吊销（技术凭证，非登录态） |
 | GET | `/api/v1/models` | 模型目录消费面（覆盖层＋生效价；登录态） |
 | GET/POST/PATCH | `/api/v1/admin/channels`（`PATCH /{id}` 渠道更新；`POST /{id}/probe` 探活） | 模型渠道管理后端（US-PLT-05；探活不发用户流量，R16） |
+| GET | `/api/v1/admin/channel-presets` | 供应商预设只读列表（非密钥默认连接与映射，US-PLT-05） |
+| POST | `/api/v1/admin/channels/{id}/models/sync` | 同步上游模型候选列表；只读、不写目录、不自动启用 |
+| POST/DELETE | `/api/v1/admin/channels/{id}/models`（批量添加）、`/api/v1/admin/channels/{id}/models/{model_id}`（移除） | 选择性添加/移除渠道模型；批量添加幂等 |
 | GET/POST/PUT | `/api/v1/admin/model-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/model-overlays/{model_id}`（覆盖层发布走 PUT）、`/api/v1/admin/provider-prices`、`/api/v1/admin/billing-items` | 单价/分时/覆盖/供应商基准价/计费项管理后端（US-PLT-07/08） |
 
 请求头：`X-UWork-Reply-Id`（轮标识）、`X-UWork-Request-Id`（单次模型调用标识，重试不变更）。基准模型指定载体：配置键 `pricing.base_model_id`（倍率=1 的基准模型，倍率口径 §5.2.2）。
@@ -2543,25 +2560,29 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 - **并发与最后管理者**：角色变更/移除/退出/转让均锁组织主体→组织行→目标成员，统计 active 的 owner 或 admin **集合**；变更不得使集合为空（`ORG_LAST_ADMIN_REQUIRED`）。不能只锁各自目标行，否则同时移除不同管理员可绕过计数。owner 在任时不因无 admin 错拒；全程审计。验收同时降级两个管理员、owner 单独管理、暂停/移除后直调端点及在途调用收尾。
 - **落点关联**：OQ-06（原 owner 降 member 后「由新 owner 单独授 admin」）的操作落点即本节；需求判据=US-ENT-17（client/enterprise 侧均为已裁决口径，零改判）。
 
-## 7.13 邮件发送服务：平台级配置（US-PLT-19，P0；2026-11-10 同步轮增补）
+## 7.13 邮件发送服务：平台级配置（US-PLT-19，P0；2026-11-24 配置域整改）
 
 配置形态同 §7.2.1 配置键模式（**平台级单配置**：整个平台一份、不按企业分设，OQ-08 用户裁定 2026-11-10——管理端可配置便于维护）：
 
 | 配置键 | 取值 | 默认 | 说明 |
 |---|---|---|---|
-| `email.provider_type` | smtp / api 形态枚举 | smtp | 服务商接入形态（具体服务商选型为部署选型事项，不入需求定值） |
-| `email.connection` | host/port 等连接配置 | 空 | 连接参数 |
+| `email.provider_type` | `smtp` | smtp | 当前只开放已实现的 SMTP；API 邮件适配器验收前直接从可选面移除 |
+| `email.connection.provider` | `qq` / `163` / `outlook` / `custom` | custom | 服务商预设标识；预设只含非密钥默认值 |
+| `email.connection` | host/port/security_mode/username | 空 | `security_mode`＝`starttls` / `ssl` / `none`；明文须显式风险确认 |
 | `email.credential_cipher` | 加密凭证 | 空 | **信封加密存储，界面永不回显明文**（先例 `api_key_cipher`，US-PLT-05） |
-| `email.from_domain` | 发件域名 | 空 | 发件域名（SPF/DKIM 配置为部署事项） |
+| `email.from_email` | 完整发件邮箱 | 空 | 严格解析真实发件地址并提取域名；不再用固定 `noreply@域名` 拼装 |
 | `email.from_display` | 发件人显示名 | UWork | 展示名 |
 
-- **配置校验（2026-11-24）**：`email.from_domain` 只接受邮件域名（如 `qq.com`），不接受完整邮箱；保存时按最终发件地址严格解析，非法值返回 400 且不落库，前端同步提示。
-- **存储载体（2026-11-20 阶段 3 Q-5 裁定登记）**：配置落 `system_email_config` 版本化行（DDL §2.7.1；version 递增即最新有效行的演进表达），配置键与表列一一对应（provider_type/connection/credential_cipher/from_domain/from_display）；发送器运行时读配置行（dev 日志投递器保留为未配置时兜底），变更对后续邮件立即生效（在途重试按旧配置完成）。
-- **端点**：`PUT /api/v1/admin/email-config`（保存，二次确认+审计 US-PLT-01 口径）、`POST /api/v1/admin/email-config/test`（发送测试邮件，回显结果）、`GET /api/v1/admin/mail-config/summary`（**只读配置摘要，2026-11-20 底座整改 T01/T12 登记**：白名单回显 `host/port/starttls/username` 等非密钥连接字段供表单预填；凭据仅返回「已配置」，永不回显；留空编辑不误清空既有凭据）。
-- **非开发装配边界（2026-11-20 底座整改 T01/T12 登记）**：生产装配不得强依赖开发投递器（dev 日志投递器仅 dev/test profile 装配）；非开发环境未配置邮件时显式失败（`EMAIL_SEND_FAILED`/配置未就绪），不静默降级、不冒充发送成功。
+- **服务商预设**：QQ 邮箱、163、Outlook 与自定义 SMTP 进入同一预设注册表；选择预设只自动回填 host/port/security_mode，实际用户名、发件邮箱与凭证仍由运营填写。预设值以服务商官方文档为准并登记版本。
+- **配置校验**：`from_email` 必须是严格地址，`security_mode` 与端口组合必须合法；`none` 仅允许自定义服务商并二次确认。非法值返回 400 且不落库。存量行缺少用户名等必要非密钥字段时，摘要返回 `configured=false` 与 `missing_fields`，发送在联网前以 `stage=config` 失败，提示重新保存。
+- **存储与迁移**：配置落 `system_email_config` 版本化行；`V4__email_from_address.sql` 将旧 `from_domain` 改为 `from_email`，旧域名迁移为 `noreply@域名`，旧完整邮箱原样保留。开发/测试库经既有重建流程重放迁移链。
+- **非开发装配边界**：生产装配不得强依赖开发投递器；非开发环境未配置邮件时显式失败（`EMAIL_SEND_FAILED`/配置未就绪），不静默降级、不冒充发送成功。
 - **统一管道**：验证码/邀请/重置/到期提醒/催缴/测试全部经本服务发送（US-CLI-57 通知事件登记表「邮件」列），不另建第二发送通道；配置变更对后续邮件立即生效（在途重试按旧配置完成）。
-- **失败口径**：投递失败显式 `EMAIL_SEND_FAILED`（用户侧可重试）+ 运营侧失败审计与异常告警；凭证永不出现在日志与导出。
-- **错误码增补（2026-11-10 同步轮）**：`EMAIL_SEND_FAILED`（邮件投递失败）。
+- **连接测试与发送分离**：`POST /api/v1/admin/email-config/connection-test` 不发送业务邮件，按 DNS→TCP→TLS→认证→SMTP 会话阶段返回 `ok/stage/latency_ms/trace_id/retryable/detail`；`POST /api/v1/admin/email-config/test` 才实际发送测试邮件。
+- **发送语义**：SMTP/API 返回成功只表示「服务商已受理」，不得写成“已送达”；退信、投诉与最终送达须由回执或 webhook 证明，未实现前不宣称。
+- **失败与观测**：统一 `EMAIL_SEND_FAILED`，ProblemDetail 附加 `stage/retryable/trace_id`；用户侧展示阶段化脱敏摘要，服务端写 WARN（含 trace_id、阶段、异常类型，不含凭证/正文/完整邮件地址）。运营侧保留失败审计与告警。
+- **端点**：`GET /api/v1/admin/email-presets`（预设只读列表）、`PUT /api/v1/admin/email-config`（保存，版本冲突保护，审计 US-PLT-01 口径）、`GET /api/v1/admin/mail-config/summary`（白名单回显非密钥连接字段与完整发件邮箱；凭据仅返回「已配置」）、`POST /api/v1/admin/email-config/connection-test`、`POST /api/v1/admin/email-config/test`。
+- **凭证不变量**：凭证不明文回显、不进入日志/审计/导出；留空编辑沿用既有密文不误清空，凭证轮换以再次保存完成（本阶段不设独立移除凭证端点）。
 
 ## 7.14 设备身份与注册协议（2026-11-19 阶段 2 裁定 Q-6：完整协议本阶段落地；US-CLI-67 用户面仍 P2）
 

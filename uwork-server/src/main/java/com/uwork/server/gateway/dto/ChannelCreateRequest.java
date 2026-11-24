@@ -1,7 +1,10 @@
 package com.uwork.server.gateway.dto;
 
-import tools.jackson.databind.JsonNode;
+import com.uwork.server.gateway.CatalogEntry;
+import com.uwork.server.gateway.ParamMapping;
+import com.uwork.server.gateway.RetryPolicy;
 import jakarta.validation.constraints.NotBlank;
+import java.util.List;
 
 /** 渠道创建请求（POST /api/v1/admin/channels；§6.9 登记）。api_key 仅写入、永不回显。 */
 public record ChannelCreateRequest(
@@ -11,7 +14,7 @@ public record ChannelCreateRequest(
         @NotBlank String api_key,
         Integer priority,
         Integer weight,
-        JsonNode retry_policy,
-        JsonNode param_mapping,
-        JsonNode model_catalog,
+        RetryPolicy retry_policy,
+        ParamMapping param_mapping,
+        List<CatalogEntry> model_catalog,
         String status) {}

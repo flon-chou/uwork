@@ -1,122 +1,168 @@
-// 渠道管理页（US-PLT-05 界面）：CRUD＋探活＋JSON 编辑；密钥仅「已配置＋更新时间」（红线：永不回显明文）。
+// 渠道管理页：短创建只收集连接信息，随后进入结构化 Drawer 配置模型与策略。
+// 预设仅填充非敏感默认值；密钥只在创建或显式轮换时提交，界面永不回显明文。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Button, Form, Input, InputNumber, Modal, Space} from 'antd';
+import {
+  Alert,
+  App,
+  Button,
+  Flex,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Radio,
+  Space,
+  theme,
+  Typography,
+} from 'antd';
 import {useState} from 'react';
 import {
-  Channel,
   createChannel,
+  listChannelPresets,
   listChannels,
-  patchChannel,
   probeChannel,
+  type Channel,
+  type ChannelCreateRequest,
 } from '@/api/model';
-import ConfirmChange from '@/components/ConfirmChange';
+import {formatApiError} from '@/api/http';
 import DataTable from '@/components/DataTable';
-import StatusTag from '@/components/StatusTag';
 import PageHeader from '@/components/PageHeader';
 import SecretConfiguredTag from '@/components/SecretConfiguredTag';
+import StatusTag from '@/components/StatusTag';
+import ChannelDrawer from './ChannelDrawer';
 
-interface ChannelForm {
-  id?: string;
+interface ChannelCreateForm {
   name: string;
   provider: string;
   base_url: string;
-  api_key?: string;
-  priority: number;
-  weight: number;
-  retry_policy: string;
-  param_mapping: string;
-  model_catalog: string;
+  api_key: string;
+  priority: number | null;
+  weight: number | null;
 }
 
-/** JSON 字段校验：语法错误在字段下即时呈现（§6 Form 规范）。 */
-function validateJson(value: string | undefined, field: string): Promise<void> {
-  try {
-    JSON.parse(value || '{}');
-    return Promise.resolve();
-  } catch {
-    return Promise.reject(new Error(`${field} 不是合法 JSON`));
-  }
-}
+const INITIAL_CREATE: ChannelCreateForm = {
+  name: '',
+  provider: '',
+  base_url: '',
+  api_key: '',
+  priority: 0,
+  weight: 1,
+};
+
+const CUSTOM_PROVIDER = '__custom__';
+const DEFAULT_RETRY = {max_retries: 1, timeout_ms: 120000};
+const DEFAULT_MAPPING = {
+  passthrough_fields: ['model', 'messages', 'stream'],
+  rename: {},
+  protocol: 'openai' as const,
+};
 
 export default function ChannelsPage() {
-  const {message} = App.useApp(); // 反馈走 hook 版（禁静态 message，吃主题 context，UI-13）
+  const {message} = App.useApp();
+  const {token} = theme.useToken();
   const queryClient = useQueryClient();
-  const [editing, setEditing] = useState<ChannelForm | null>(null);
+  const [createForm] = Form.useForm<ChannelCreateForm>();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [selectedPreset, setSelectedPreset] = useState(CUSTOM_PROVIDER);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerChannel, setDrawerChannel] = useState<Channel | null>(null);
   const [probes, setProbes] = useState<Record<string, string>>({});
+  const [probing, setProbing] = useState<string | null>(null);
   const list = useQuery({queryKey: ['channels'], queryFn: listChannels});
+  const presets = useQuery({queryKey: ['channel-presets'], queryFn: listChannelPresets});
+  const selectedPresetDefinition = presets.data?.find(item => item.provider === selectedPreset);
 
-  // 待确认载荷：编辑目标 ID 来自选中记录（state），不依赖表单字段（表单不注册 id 字段）
-  const [pending, setPending] = useState<{id: string; values: ChannelForm} | null>(null);
+  const openCreate = () => {
+    createForm.resetFields();
+    setSelectedPreset(CUSTOM_PROVIDER);
+    setCreateError(null);
+    setCreateOpen(true);
+  };
 
-  const buildBody = (values: ChannelForm): Record<string, unknown> => {
-    const body: Record<string, unknown> = {
-      name: values.name,
-      provider: values.provider,
-      base_url: values.base_url,
-      priority: Number(values.priority ?? 0),
-      weight: Number(values.weight ?? 1),
-      retry_policy: JSON.parse(values.retry_policy || '{}'),
-      param_mapping: JSON.parse(values.param_mapping || '{}'),
-      model_catalog: JSON.parse(values.model_catalog || '[]'),
+  const choosePreset = (value: string) => {
+    setSelectedPreset(value);
+    const preset = presets.data?.find(item => item.provider === value);
+    createForm.setFieldsValue({
+      provider: preset?.provider ?? '',
+      base_url: preset?.base_url ?? '',
+    });
+    // 不触碰 api_key，也不在此提交创建；预设选择与创建动作保持分离。
+  };
+
+  const submitCreate = async (values: ChannelCreateForm) => {
+    const preset =
+      selectedPresetDefinition?.provider === values.provider.trim() ? selectedPresetDefinition : undefined;
+    const body: ChannelCreateRequest = {
+      name: values.name.trim(),
+      provider: values.provider.trim(),
+      base_url: values.base_url.trim(),
+      api_key: values.api_key,
+      priority: values.priority ?? 0,
+      weight: values.weight ?? 1,
+      retry_policy: {...DEFAULT_RETRY},
+      param_mapping: preset?.param_mapping ?? {...DEFAULT_MAPPING, rename: {}},
+      model_catalog: [],
     };
-    if (values.api_key) {
-      body['api_key'] = values.api_key;
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const created = await createChannel(body);
+      message.success('渠道已创建，请继续配置模型与策略');
+      void queryClient.invalidateQueries({queryKey: ['channels']});
+      setCreateOpen(false);
+      createForm.resetFields();
+      setDrawerChannel(created);
+      setDrawerOpen(true);
+    } catch (cause) {
+      const failure = formatApiError(cause, '渠道创建失败，请检查填写内容后重试');
+      const metadata = [
+        failure.code,
+        failure.traceId ? `trace_id: ${failure.traceId}` : undefined,
+      ].filter(Boolean);
+      setCreateError(
+        `${failure.detail}${metadata.length > 0 ? `（${metadata.join('，')}）` : ''}`,
+      );
+    } finally {
+      setCreating(false);
     }
-    return body;
-  };
-
-  const submit = async (values: ChannelForm) => {
-    if (editing?.id) {
-      // 变更类操作走二次确认（US-PLT-01）；目标 ID 取选中记录，不取表单值
-      setPending({id: editing.id, values});
-      return;
-    }
-    await createChannel(buildBody(values));
-    message.success('渠道已创建');
-    setEditing(null);
-    queryClient.invalidateQueries({queryKey: ['channels']});
-  };
-
-  const confirmSave = async () => {
-    if (!pending) {
-      return;
-    }
-    await patchChannel(pending.id, buildBody(pending.values));
-    message.success('渠道已更新');
-    setPending(null);
-    setEditing(null);
-    queryClient.invalidateQueries({queryKey: ['channels']});
   };
 
   const probe = async (id: string) => {
-    const result = await probeChannel(id);
-    setProbes(previous => ({
-      ...previous,
-      [id]: `${result.ok ? '连通' : '失败'}（HTTP ${result.http_status ?? '-'}，${result.latency_ms}ms，${result.checked_at}）`,
-    }));
+    setProbing(id);
+    try {
+      const result = await probeChannel(id);
+      setProbes(previous => ({
+        ...previous,
+        [id]: `${result.ok ? '连通' : '失败'}（HTTP ${result.http_status ?? '-'}，${result.latency_ms}ms，${result.checked_at}）`,
+      }));
+    } catch (cause) {
+      const failure = formatApiError(cause, '渠道探活失败，请稍后重试');
+      const metadata = [
+        failure.code,
+        failure.traceId ? `trace_id: ${failure.traceId}` : undefined,
+      ].filter(Boolean);
+      const detail = `${failure.detail}${
+        metadata.length > 0 ? `（${metadata.join('，')}）` : ''
+      }`;
+      setProbes(previous => ({
+        ...previous,
+        [id]: `失败（${detail}，${new Date().toISOString()}）`,
+      }));
+    } finally {
+      setProbing(null);
+    }
   };
 
   return (
     <>
       <PageHeader
         title="模型渠道"
-        description="上游渠道接入：路由优先级/权重、透传白名单、密钥信封加密（界面永不回显明文）"
+        description="上游渠道接入：路由优先级/权重、结构化透传白名单、密钥信封加密（界面永不回显明文）"
         actions={
-          <Button
-            type="primary"
-            onClick={() =>
-              setEditing({
-              name: '',
-              provider: '',
-              base_url: '',
-              priority: 0,
-              weight: 1,
-              retry_policy: '{"max_retries":2,"timeout_ms":30000}',
-              param_mapping: '{"passthrough_fields":["model","messages","stream","enable_thinking","thinking_budget","reasoning_effort"]}',
-              model_catalog: '[]',
-            })
-          }>
+          <Button type="primary" onClick={openCreate}>
             新建渠道
           </Button>
         }
@@ -124,7 +170,7 @@ export default function ChannelsPage() {
       <Alert
         type="info"
         showIcon
-        style={{marginBottom: 16}}
+        style={{marginBottom: token.marginLG}}
         title="密钥只在云端加密存储，界面永不回显明文（仅显示「已配置」与更新时间）。"
       />
       <DataTable<Channel>
@@ -135,13 +181,13 @@ export default function ChannelsPage() {
         columns={[
           {title: '名称', dataIndex: 'name', key: 'name', ellipsis: true},
           {title: '供应商', dataIndex: 'provider', key: 'provider'},
-          {title: 'base_url', dataIndex: 'base_url', key: 'base_url'},
+          {title: 'API 地址', dataIndex: 'base_url', key: 'base_url', ellipsis: true},
           {title: '优先级/权重', key: 'pw', render: (_, c) => `${c.priority} / ${c.weight}`},
           {
             title: '状态',
             dataIndex: 'status',
             key: 'status',
-            render: (value: string) => <StatusTag status={value} />,
+            render: (value: Channel['status']) => <StatusTag status={value} />,
           },
           {
             title: '密钥',
@@ -155,25 +201,20 @@ export default function ChannelsPage() {
             key: 'actions',
             render: (_, c) => (
               <Space>
-                <Button type="link" size="small" onClick={() => probe(c.id)}>
+                <Button
+                  type="link"
+                  size="small"
+                  loading={probing === c.id}
+                  onClick={() => probe(c.id)}>
                   探活
                 </Button>
                 <Button
                   type="link"
                   size="small"
-                  onClick={() =>
-                    setEditing({
-                      id: c.id,
-                      name: c.name,
-                      provider: c.provider,
-                      base_url: c.base_url,
-                      priority: c.priority,
-                      weight: c.weight,
-                      retry_policy: JSON.stringify(c.retry_policy, null, 0),
-                      param_mapping: JSON.stringify(c.param_mapping, null, 0),
-                      model_catalog: JSON.stringify(c.model_catalog, null, 0),
-                    })
-                  }>
+                  onClick={() => {
+                    setDrawerChannel(c);
+                    setDrawerOpen(true);
+                  }}>
                   编辑
                 </Button>
               </Space>
@@ -184,87 +225,133 @@ export default function ChannelsPage() {
       {Object.entries(probes).map(([id, result]) => (
         <Alert
           key={id}
-          style={{marginTop: 8}}
-          type={result.includes('连通') ? 'success' : 'error'}
+          style={{marginTop: token.marginXS}}
+          type={result.startsWith('连通') ? 'success' : 'error'}
           showIcon
           title={`渠道 ${id} 最近探活：${result}（探活仅做上游连通性检查，不发用户流量）`}
         />
       ))}
       <Modal
-        open={editing !== null}
-        title={editing?.id ? '编辑渠道' : '新建渠道'}
+        open={createOpen}
+        title="新建渠道"
+        width={560}
         footer={null}
-        onCancel={() => setEditing(null)}>
-        {editing && (
-          <Form layout="vertical" onFinish={submit} initialValues={editing} key={editing.id ?? 'new'}>
-            <Form.Item name="name" label="名称" rules={[{required: true}]}>
-              <Input />
-            </Form.Item>
-            <Form.Item name="provider" label="供应商" rules={[{required: true}]}>
-              <Input />
-            </Form.Item>
-            <Form.Item name="base_url" label="base_url" rules={[{required: true}]}>
-              <Input />
+        onCancel={() => setCreateOpen(false)}
+        destroyOnHidden>
+        <Form
+          form={createForm}
+          layout="vertical"
+          disabled={creating}
+          preserve={false}
+          initialValues={INITIAL_CREATE}
+          onFinish={submitCreate}>
+          <Alert
+            type="info"
+            showIcon
+            title="先选择供应商预设；预设只填充非敏感默认值，不会自动创建渠道。"
+            style={{marginBottom: token.marginLG}}
+          />
+          {presets.isError && (
+            <Alert
+              type="error"
+              showIcon
+              title="供应商预设加载失败，可先选择自定义供应商后重试。"
+              style={{marginBottom: token.marginMD}}
+            />
+          )}
+          <Form.Item label="供应商预设" required>
+            <Radio.Group
+              aria-label="供应商预设"
+              value={selectedPreset}
+              onChange={event => choosePreset(String(event.target.value))}
+              disabled={creating || presets.isLoading}>
+              <Space wrap direction="vertical" size={token.marginXS}>
+                {(presets.data ?? []).map(preset => (
+                  <Radio.Button key={preset.provider} value={preset.provider}>
+                    {preset.label}
+                  </Radio.Button>
+                ))}
+                <Radio.Button value={CUSTOM_PROVIDER}>自定义</Radio.Button>
+              </Space>
+            </Radio.Group>
+          </Form.Item>
+          {selectedPresetDefinition && (
+            <Typography.Paragraph type="secondary">
+              {selectedPresetDefinition.thinking}
+            </Typography.Paragraph>
+          )}
+          <Form.Item
+            name="name"
+            label="名称"
+            rules={[{required: true, whitespace: true, message: '请输入渠道名称'}]}>
+            <Input />
+          </Form.Item>
+          <Form.Item
+            name="provider"
+            label="供应商"
+            rules={[{required: true, whitespace: true, message: '请输入供应商标识'}]}>
+            <Input placeholder="例如 deepseek，自定义供应商在此填写" />
+          </Form.Item>
+          <Form.Item
+            name="base_url"
+            label="API 地址"
+            rules={[
+              {required: true, whitespace: true, message: '请输入 API 地址'},
+              {
+                validator: (_, value: string | undefined) =>
+                  !value || isHttpUrl(value)
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('请输入合法的 HTTP(S) 地址')),
+              },
+            ]}>
+            <Input placeholder="https://api.example.com/v1" />
+          </Form.Item>
+          <Form.Item
+            name="api_key"
+            label="API 密钥"
+            rules={[{required: true, whitespace: true, message: '请输入 API 密钥'}]}>
+            <Input.Password autoComplete="new-password" />
+          </Form.Item>
+          <Flex gap={token.marginLG}>
+            <Form.Item
+              name="priority"
+              label="优先级"
+              rules={[{required: true, message: '请输入优先级'}]}>
+              <InputNumber min={0} precision={0} style={{width: 120}} />
             </Form.Item>
             <Form.Item
-              name="api_key"
-              label={editing.id ? 'API 密钥（留空则不变更）' : 'API 密钥'}
-              rules={[{required: !editing.id}]}>
-              <Input.Password placeholder={editing.id ? '已配置——留空保持不变' : ''} />
+              name="weight"
+              label="权重"
+              rules={[{required: true, message: '请输入权重'}]}>
+              <InputNumber min={1} precision={0} style={{width: 120}} />
             </Form.Item>
-            <Space>
-              <Form.Item name="priority" label="优先级" initialValue={0}>
-                <InputNumber min={0} style={{width: 120}} />
-              </Form.Item>
-              <Form.Item name="weight" label="权重" initialValue={1}>
-                <InputNumber min={1} style={{width: 120}} />
-              </Form.Item>
-            </Space>
-            <Form.Item
-              name="retry_policy"
-              label="retry_policy JSON"
-              rules={[
-                {required: true},
-                {validator: (_, value) => validateJson(value, 'retry_policy')},
-              ]}>
-              <Input.TextArea rows={2} />
-            </Form.Item>
-            <Form.Item
-              name="param_mapping"
-              label="param_mapping JSON（透传白名单＋原生映射）"
-              rules={[
-                {required: true},
-                {validator: (_, value) => validateJson(value, 'param_mapping')},
-              ]}>
-              <Input.TextArea rows={3} />
-            </Form.Item>
-            <Form.Item
-              name="model_catalog"
-              label="model_catalog JSON（平台统一目录）"
-              rules={[
-                {required: true},
-                {validator: (_, value) => validateJson(value, 'model_catalog')},
-              ]}>
-              <Input.TextArea rows={3} />
-            </Form.Item>
-            <Button type="primary" htmlType="submit">
-              {editing.id ? '保存（二次确认）' : '创建'}
-            </Button>
-          </Form>
-        )}
+          </Flex>
+          {createError && (
+            <Alert type="error" showIcon title={createError} style={{marginBottom: token.marginMD}} />
+          )}
+          <Button type="primary" htmlType="submit" loading={creating}>
+            创建并继续配置
+          </Button>
+        </Form>
       </Modal>
-      <ConfirmChange
-        open={pending !== null}
-        title="保存渠道变更"
-        diffRows={[
-          {field: '密钥', before: '已配置（不回显）', after: pending?.values.api_key ? '轮换为新密钥' : '不变'},
-          {field: '优先级/权重', after: `${pending?.values.priority} / ${pending?.values.weight}`},
-          {field: 'param_mapping', after: pending ? '见表单（JSON 结构校验已过）' : undefined},
-        ]}
-        impact={['渠道变更对新调用生效（路由优先级/权重）', '密钥轮换后旧密钥立即失效']}
-        onConfirm={confirmSave}
-        onCancel={() => setPending(null)}
+      <ChannelDrawer
+        open={drawerOpen}
+        channel={drawerChannel}
+        onClose={() => setDrawerOpen(false)}
+        onSaved={updated => {
+          setDrawerChannel(updated);
+          void queryClient.invalidateQueries({queryKey: ['channels']});
+        }}
       />
     </>
   );
+}
+
+function isHttpUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname);
+  } catch {
+    return false;
+  }
 }

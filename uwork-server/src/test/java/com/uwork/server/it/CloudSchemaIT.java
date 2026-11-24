@@ -24,6 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.context.TestPropertySource;
 import com.uwork.server.shared.PasswordHasher;
 
@@ -32,8 +33,8 @@ import com.uwork.server.shared.PasswordHasher;
  *
  * <p>净库等价（逐表清空，含 flyway_schema_history）后由**服务启动自动迁移**建库：本类独占一份
  * Spring 上下文缓存键（uwork.it.context），保证上下文在此首次启动、Flyway 自动配置真实执行
- * V1～V3——与部署形态同路径，而非仅调 Flyway API。断言迁移后表集、会话域列、首个运营账号
- * 种子与无体验套餐种子。
+ * V1～V4——与部署形态同路径，而非仅调 Flyway API。断言迁移后表集、完整发件邮箱列、旧值迁移、
+ * 会话域列、首个运营账号种子与无体验套餐种子。
  */
 @Tag("it")
 @SpringBootTest
@@ -87,13 +88,13 @@ class CloudSchemaIT {
         assertTrue(
                 names.contains("system_reconcile_run"),
                 "system_reconcile_run 必须存在（T09 对账结果）");
-        // 迁移历史：V1～V3 全部成功应用（服务启动自动迁移的直证）
+        // 迁移历史：V1～V4 全部成功应用（服务启动自动迁移的直证）
         List<Integer> versions =
                 jdbc.queryForList(
                         "SELECT version FROM flyway_schema_history WHERE success = TRUE"
                                 + " ORDER BY installed_rank",
                         Integer.class);
-        assertThat(versions).as("已应用的迁移版本").containsExactly(1, 2, 3);
+        assertThat(versions).as("已应用的迁移版本").containsExactly(1, 2, 3, 4);
         // 账本只追加触发器随 V1 建立（§2.10「账本只追加」）
         Integer triggers =
                 jdbc.queryForObject(
@@ -110,6 +111,69 @@ class CloudSchemaIT {
         assertThat(String.valueOf(schema.get("DEFAULT_CHARACTER_SET_NAME"))).isEqualTo("utf8mb4");
         assertThat(String.valueOf(schema.get("DEFAULT_COLLATION_NAME")))
                 .isEqualTo("utf8mb4_0900_ai_ci");
+    }
+
+    /** V4 当前态：完整发件邮箱为非空 VARCHAR(320)，旧域名列已移除。 */
+    @Test
+    void emailConfigUsesFullSenderAddressColumn() {
+        Map<String, Object> column =
+                jdbc.queryForMap(
+                        "SELECT is_nullable, column_type FROM information_schema.columns"
+                                + " WHERE table_schema = ? AND table_name = 'system_email_config'"
+                                + " AND column_name = 'from_email'",
+                        DB);
+        assertThat(String.valueOf(column.get("IS_NULLABLE"))).isEqualTo("NO");
+        assertThat(String.valueOf(column.get("COLUMN_TYPE"))).isEqualTo("varchar(320)");
+        Integer legacyColumns =
+                jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.columns"
+                                + " WHERE table_schema = ? AND table_name = 'system_email_config'"
+                                + " AND column_name = 'from_domain'",
+                        Integer.class,
+                        DB);
+        assertThat(legacyColumns).isZero();
+    }
+
+    /** V4 旧值行为：域名补 noreply@，已有完整邮箱原样保留；直接执行真实迁移脚本。 */
+    @Test
+    void v4MigrationPreservesFullEmailAndPrefixesLegacyDomain() throws Exception {
+        try (Connection conn = DriverManager.getConnection(ItDatabase.dbUrl(), "uwork", "uwork");
+                Statement st = conn.createStatement()) {
+            try {
+                // 临时表遮蔽同名真实表，既执行未改写的 V4 脚本，又不破坏当前态迁移结果
+                st.execute("CREATE TEMPORARY TABLE system_email_config ("
+                        + "version INT PRIMARY KEY, from_domain VARCHAR(253) NOT NULL)");
+                st.executeUpdate("INSERT INTO system_email_config (version, from_domain) VALUES"
+                        + " (1, 'legacy.example'), (2, 'sender@example.com')");
+
+                ScriptUtils.executeSqlScript(
+                        conn, new ClassPathResource("db/migration/V4__email_from_address.sql"));
+
+                List<String> migrated = new ArrayList<>();
+                try (var rs = st.executeQuery(
+                        "SELECT from_email FROM system_email_config ORDER BY version")) {
+                    while (rs.next()) {
+                        migrated.add(rs.getString(1));
+                    }
+                }
+                assertThat(migrated)
+                        .containsExactly("noreply@legacy.example", "sender@example.com");
+
+                List<String> columns = new ArrayList<>();
+                try (var rs = st.executeQuery("SHOW COLUMNS FROM system_email_config")) {
+                    while (rs.next()) {
+                        columns.add(rs.getString("Field"));
+                        if ("from_email".equals(rs.getString("Field"))) {
+                            assertThat(rs.getString("Type")).isEqualTo("varchar(320)");
+                            assertThat(rs.getString("Null")).isEqualTo("NO");
+                        }
+                    }
+                }
+                assertThat(columns).containsExactly("version", "from_email");
+            } finally {
+                st.execute("DROP TEMPORARY TABLE IF EXISTS system_email_config");
+            }
+        }
     }
 
     /** 会话域列（V2）：非空、缺省 user、仅 user/admin 两值（CHECK 约束真拦截）。 */

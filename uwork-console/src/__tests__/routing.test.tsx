@@ -5,7 +5,7 @@
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {MemoryRouter, Route, Routes} from 'react-router';
-import {cleanup, render, screen, waitFor} from '@/test/render';
+import {cleanup, render, screen, waitFor, within} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import App, {EntryRedirect} from '../App';
@@ -35,6 +35,12 @@ function expectAbsent(text: string) {
   expect(screen.queryByText(text), `不应渲染「${text}」`).toBeNull();
 }
 
+/** 面包屑按真实导航语义断言完整层级，避免菜单或页标题的同名文本掩盖缺级。 */
+function expectBreadcrumb(titles: string[]) {
+  const breadcrumb = screen.getByRole('navigation');
+  expect(within(breadcrumb).getAllByRole('listitem').map(item => item.textContent)).toEqual(titles);
+}
+
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
     status,
@@ -42,7 +48,7 @@ function jsonResponse(status: number, body: unknown) {
   });
 }
 
-/** 仅 /api/v1/me/organization 有响应（布局壳企业入口的归属查询）；其余一律 404 以暴露意外请求。 */
+/** 布局壳归属查询与协同配置子页有响应；其余一律 404 以暴露意外请求。 */
 function stubFetch() {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const path = String(input);
@@ -50,6 +56,23 @@ function stubFetch() {
       return Promise.resolve(
         jsonResponse(200, {organization: {id: 'org1', name: '测试组织', status: 'active', credit_code: null}, role: 'admin'}),
       );
+    }
+    if (path === '/api/v1/admin/auth-config') {
+      return Promise.resolve(jsonResponse(200, {
+        version: 1,
+        login_methods: {email_password: true, phone_password: false, wechat: false},
+        registration: {
+          email: true,
+          open_registration: true,
+          email_domain_allowlist: [],
+          human_verification: 'off',
+        },
+        login_page: {default_method: 'email_password', method_order: ['email_password']},
+        updated_by: 'op-1',
+      }));
+    }
+    if (path === '/api/v1/admin/mail-config/summary') {
+      return Promise.resolve(jsonResponse(200, {configured: false}));
     }
     return Promise.resolve(jsonResponse(404, {detail: `unmocked ${path}`}));
   });
@@ -66,6 +89,7 @@ function renderLayout(path: string) {
           <Route element={<AdminLayout />}>
             <Route path="/ops/overview" element={<div>ops-page-content</div>} />
             <Route path="/ops/accounts" element={<div>ops-page-content-accounts</div>} />
+            <Route path="/ops/collaboration/mail" element={<div>ops-page-content-collaboration</div>} />
             <Route path="/ent" element={<div>ent-page-content</div>} />
           </Route>
         </Routes>
@@ -75,10 +99,13 @@ function renderLayout(path: string) {
 }
 
 function renderApp(path: string) {
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      <App />
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -162,8 +189,19 @@ describe('令牌域隔离与入口域门控', () => {
     const fetchMock = stubFetch();
     renderLayout('/ops/accounts');
     expect(await screen.findByText('ops-page-content-accounts')).toBeInTheDocument();
-    // 平台运营 6 组标题均在；当前页所在组已展开（「运营账号管理」见菜单与面包屑）
-    ['概览', '市场供给', '模型与计价', '账号与访问', '治理与账务', '迁移工具', '运营账号管理'].forEach(expectVisible);
+    // 平台运营分组标题与菜单项均直接平铺；协同配置不再展开登录/邮件二级菜单
+    [
+      '概览',
+      '市场供给',
+      '模型与计价',
+      '协同配置',
+      '运营账号',
+      '治理与账务',
+      '迁移工具',
+      '运营账号管理',
+    ].forEach(expectVisible);
+    expect(document.querySelector('.ant-menu-submenu')).toBeNull();
+    expect(document.querySelector('.ant-menu-submenu-arrow')).toBeNull();
     // 企业管理 4 组标题均不出现；用户区显示入口域名
     ['工作台', '成员与额度', '套餐与用量', '企业管理'].forEach(expectAbsent);
     expectVisible('平台运营');
@@ -173,18 +211,30 @@ describe('令牌域隔离与入口域门控', () => {
     expect(document.querySelector('.ant-segmented')).toBeNull();
   });
 
+  it('协同配置子路由保持侧栏单入口选中，且不渲染二级菜单', async () => {
+    storeToken('tok-ops', 'ops');
+    stubFetch();
+    renderLayout('/ops/collaboration/mail');
+
+    expect(await screen.findByText('ops-page-content-collaboration')).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', {name: /协同配置$/})).toHaveClass('ant-menu-item-selected');
+    expect(document.querySelector('.ant-menu-submenu')).toBeNull();
+    expect(document.querySelector('.ant-menu-submenu-arrow')).toBeNull();
+  });
+
   it('企业入口：只渲染企业管理菜单，用户区显示「企业管理」', async () => {
     storeToken('tok-user', 'user');
     stubFetch(); // 企业归属查询（admin）——门控数据源
     renderLayout('/ent');
     expect(await screen.findByText('ent-page-content')).toBeInTheDocument();
-    // 企业管理 4 组标题均在（归属查询返回 admin 后渲染管理组；组织角色门控由 enterpriseNavForRole
-    // 承担，另见企业页测试）；当前页所在「工作台」组已展开
+    // 企业管理 4 组标题与菜单项均直接平铺（归属查询返回 admin 后渲染管理组）
     await waitFor(() => {
       ['工作台', '成员与额度', '治理', '套餐与用量', '组织工作台'].forEach(expectVisible);
     });
-    // 平台运营 6 组标题均不出现
-    ['概览', '市场供给', '模型与计价', '账号与访问', '治理与账务', '迁移工具', '平台运营'].forEach(expectAbsent);
+    expect(document.querySelector('.ant-menu-submenu')).toBeNull();
+    expect(document.querySelector('.ant-menu-submenu-arrow')).toBeNull();
+    // 平台运营分组标题均不出现
+    ['概览', '市场供给', '模型与计价', '协同配置', '运营账号', '治理与账务', '迁移工具', '平台运营'].forEach(expectAbsent);
     expectVisible('企业管理');
     expect(document.querySelector('.ant-segmented')).toBeNull();
   });
@@ -221,7 +271,26 @@ describe('令牌域隔离与入口域门控', () => {
     expect(entPaths.every(path => path.startsWith('/ent'))).toBe(true);
     expect(opsPaths).toContain('/ops/accounts');
     expect(opsPaths).toContain('/ops/overview');
+    expect(opsPaths).toContain('/ops/collaboration');
+    expect(opsPaths).not.toContain('/ops/auth-config');
+    expect(opsPaths).not.toContain('/ops/platform/email');
     expect(opsPaths.filter(path => entPaths.includes(path))).toEqual([]);
+  });
+});
+
+describe('协同配置路由', () => {
+  it.each([
+    {path: '/ops/collaboration/auth', tab: '登录与注册', heading: '登录注册配置'},
+    {path: '/ops/collaboration/mail', tab: '邮件服务', heading: '邮件服务'},
+  ])('应用注册 $path，深层链接恢复 $tab 并显示页面面包屑', async ({path, tab, heading}) => {
+    storeToken('tok-ops', 'ops');
+    stubFetch();
+    renderApp(path);
+
+    expect(await screen.findByRole('tab', {name: tab})).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('heading', {name: heading})).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', {name: /协同配置$/})).toHaveClass('ant-menu-item-selected');
+    expectBreadcrumb(['平台运营', '协同配置', tab]);
   });
 });
 

@@ -10,6 +10,7 @@ import com.uwork.server.gateway.ChannelRouter.Candidate;
 import com.uwork.server.gateway.ErrorClassifier.Class;
 import com.uwork.server.gateway.UpstreamClient.UpstreamResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -39,7 +40,6 @@ public class GatewayController {
     private final AdmissionService admission;
     private final ChannelRouter router;
     private final ErrorClassifier classifier;
-    private final RetryPolicy retryPolicy;
     private final GatewayCodec codec;
     private final UpstreamClient upstream;
     private final GuardService guard;
@@ -50,7 +50,6 @@ public class GatewayController {
             AdmissionService admission,
             ChannelRouter router,
             ErrorClassifier classifier,
-            RetryPolicy retryPolicy,
             GatewayCodec codec,
             UpstreamClient upstream,
             GuardService guard,
@@ -60,7 +59,6 @@ public class GatewayController {
         this.admission = admission;
         this.router = router;
         this.classifier = classifier;
-        this.retryPolicy = retryPolicy;
         this.codec = codec;
         this.upstream = upstream;
         this.guard = guard;
@@ -329,7 +327,8 @@ public class GatewayController {
                         admission.decryptKey(candidate.channel()),
                         upstreamBody,
                         stream,
-                        anthropicProtocol);
+                        anthropicProtocol,
+                        Duration.ofMillis(RetryPolicy.timeoutMs(candidate.channel().retryPolicyJson())));
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
                     failureStatus = response.statusCode();
                     failureName = "HTTP_" + failureStatus;
@@ -350,7 +349,7 @@ public class GatewayController {
                                 "上游返回 " + failureStatus + "（" + failureName + "）")
                         .withProperty("http_status", failureStatus == null ? -1 : failureStatus);
             }
-            int maxRetries = retryPolicy.maxRetries(candidate.channel().retryPolicyJson());
+            int maxRetries = RetryPolicy.maxRetries(candidate.channel().retryPolicyJson());
             if (errorClass == Class.RETRYABLE && sameChannelRetries < maxRetries) {
                 sameChannelRetries++;
             } else {

@@ -2,16 +2,25 @@ package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.hutool.crypto.digest.DigestUtil;
+import com.sun.net.httpserver.HttpServer;
 import com.uwork.server.it.support.FakeUpstreamServer;
 import com.uwork.server.it.support.GatewayProvision;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -257,6 +266,81 @@ class GatewayProxyIT extends ItBase {
                 "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-dead'",
                 Integer.class);
         assertThat(traced).isEqualTo(2);
+    }
+
+    @Test
+    void 渠道一秒请求超时按既有重试耗尽且失败尝试不计费() throws Exception {
+        AtomicInteger delayedHits = new AtomicInteger();
+        ExecutorService executor = Executors.newCachedThreadPool();
+        HttpServer delayed = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        delayed.setExecutor(executor);
+        delayed.createContext("/v1/chat/completions", exchange -> {
+            delayedHits.incrementAndGet();
+            exchange.getRequestBody().readAllBytes();
+            try {
+                Thread.sleep(3000); // 响应头延迟高于渠道 1 秒超时；固定 120 秒则会成功返回
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                exchange.close();
+                return;
+            }
+            byte[] response = ("{\"id\":\"delayed\",\"choices\":[{\"message\":{\"role\":\"assistant\","
+                    + "\"content\":\"hi\"},\"finish_reason\":\"stop\"}],"
+                    + "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}")
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            try (OutputStream out = exchange.getResponseBody()) {
+                exchange.sendResponseHeaders(200, response.length);
+                out.write(response);
+            } catch (IOException ignored) {
+                // 渠道超时后客户端已取消连接，延迟响应不再可达。
+            }
+        });
+        delayed.start();
+        try {
+            String channelId = jdbc.queryForObject(
+                    "SELECT id FROM business_model_channel LIMIT 1", String.class);
+            mvc.perform(patch("/api/v1/admin/channels/" + channelId)
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"base_url\":\"http://127.0.0.1:"
+                                    + delayed.getAddress().getPort() + "/v1\","
+                                    + "\"api_key\":\"sk-timeout-new-origin\","
+                                    + "\"retry_policy\":{\"max_retries\":1,\"timeout_ms\":1000}}"))
+                    .andExpect(status().isOk());
+
+            long started = System.nanoTime();
+            MvcResult result = mvc.perform(post(URL)
+                            .header("Authorization", "Bearer " + gatewayToken)
+                            .header("X-UWork-Reply-Id", replyId)
+                            .header("X-UWork-Request-Id", "req-timeout")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(chatBody(null)))
+                    .andReturn();
+            if (result.getRequest().isAsyncStarted()) {
+                result = mvc.perform(asyncDispatch(result)).andReturn();
+            }
+            long elapsed = System.nanoTime() - started;
+
+            assertThat(result.getResponse().getStatus()).isEqualTo(503);
+            assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                    .contains("GATEWAY_CHANNEL_UNAVAILABLE");
+            assertThat(Duration.ofNanos(elapsed)).isLessThan(Duration.ofSeconds(5));
+            assertThat(delayedHits.get()).isEqualTo(2); // 首次＋既有同渠道重试一次
+            assertThat(upstream.requestCount()).isZero();
+            Integer failedAttempts = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-timeout'"
+                            + " AND status = 'failed' AND is_billable = 0"
+                            + " AND error_class = 'HttpTimeoutException'",
+                    Integer.class);
+            assertThat(failedAttempts).isEqualTo(2);
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM business_usage_record WHERE request_id = 'req-timeout'",
+                    Integer.class)).isZero();
+        } finally {
+            delayed.stop(0);
+            executor.shutdownNow();
+        }
     }
 
     @Test

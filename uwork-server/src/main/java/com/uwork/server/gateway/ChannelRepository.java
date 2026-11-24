@@ -3,6 +3,7 @@ package com.uwork.server.gateway;
 import java.sql.Timestamp;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 /** business_model_channel 读写（DDL §2.7.1；api_key_cipher 信封密文永不回显）。 */
@@ -32,6 +33,21 @@ public class ChannelRepository {
     private static final String COLUMNS =
             "id, name, provider, base_url, api_key_cipher, priority, weight, retry_policy,"
                     + " param_mapping, model_catalog, status, updated_at";
+
+    private static final RowMapper<ChannelRow> ROW_MAPPER = (rs, i) ->
+            new ChannelRow(
+                    rs.getString(1),
+                    rs.getString(2),
+                    rs.getString(3),
+                    rs.getString(4),
+                    rs.getBytes(5),
+                    rs.getInt(6),
+                    rs.getInt(7),
+                    rs.getString(8),
+                    rs.getString(9),
+                    rs.getString(10),
+                    rs.getString(11),
+                    rs.getTimestamp(12));
 
     public void insert(ChannelRow row) {
         jdbc.update(
@@ -98,23 +114,19 @@ public class ChannelRepository {
         return count != null && count > 0;
     }
 
+    /** 供模型目录读改写使用；必须在调用方事务内持锁至提交。 */
+    public ChannelRow findForUpdate(String id) {
+        List<ChannelRow> rows = jdbc.query(
+                "SELECT " + COLUMNS + " FROM business_model_channel WHERE id = ? FOR UPDATE", ROW_MAPPER, id);
+        if (rows.isEmpty()) {
+            throw new IllegalArgumentException("渠道不存在：" + id);
+        }
+        return rows.get(0);
+    }
+
     public List<ChannelRow> list() {
         return jdbc.query(
-                "SELECT " + COLUMNS + " FROM business_model_channel ORDER BY priority DESC, id",
-                (rs, i) ->
-                        new ChannelRow(
-                                rs.getString(1),
-                                rs.getString(2),
-                                rs.getString(3),
-                                rs.getString(4),
-                                rs.getBytes(5),
-                                rs.getInt(6),
-                                rs.getInt(7),
-                                rs.getString(8),
-                                rs.getString(9),
-                                rs.getString(10),
-                                rs.getString(11),
-                                rs.getTimestamp(12)));
+                "SELECT " + COLUMNS + " FROM business_model_channel ORDER BY priority DESC, id", ROW_MAPPER);
     }
 
     public List<ChannelRow> listActive() {

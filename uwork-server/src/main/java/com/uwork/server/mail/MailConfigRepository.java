@@ -14,7 +14,7 @@ public class MailConfigRepository {
             String providerType,
             String connectionJson,
             byte[] credentialCipher,
-            String fromDomain,
+            String fromEmail,
             String fromDisplay,
             String updatedBy,
             java.sql.Timestamp updatedAt) {}
@@ -28,7 +28,7 @@ public class MailConfigRepository {
     public Optional<MailConfigRow> loadLatest() {
         List<MailConfigRow> rows =
                 jdbc.query(
-                        "SELECT version, provider_type, connection, credential_cipher, from_domain,"
+                        "SELECT version, provider_type, connection, credential_cipher, from_email,"
                                 + " from_display, updated_by, updated_at FROM system_email_config"
                                 + " ORDER BY version DESC LIMIT 1",
                         (rs, i) ->
@@ -47,13 +47,13 @@ public class MailConfigRepository {
     public void insert(MailConfigRow row) {
         jdbc.update(
                 "INSERT INTO system_email_config (version, provider_type, connection,"
-                        + " credential_cipher, from_domain, from_display, updated_by) VALUES (?, ?, ?,"
+                        + " credential_cipher, from_email, from_display, updated_by) VALUES (?, ?, ?,"
                         + " ?, ?, ?, ?)",
                 row.version(),
                 row.providerType(),
                 row.connectionJson(),
                 row.credentialCipher(),
-                row.fromDomain(),
+                row.fromEmail(),
                 row.fromDisplay(),
                 row.updatedBy());
     }

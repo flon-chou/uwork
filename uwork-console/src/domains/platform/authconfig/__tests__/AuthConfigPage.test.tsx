@@ -1,7 +1,7 @@
 // US-PLT-11 界面：常量项开关禁用、影响预览展示、二次确认 diff。
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {render, screen, waitFor} from '@/test/render';
+import {render, screen, waitFor, within} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import AuthConfigPage from '../AuthConfigPage';
@@ -40,6 +40,52 @@ beforeEach(() => {
 });
 
 describe('AuthConfigPage', () => {
+  it('协同配置登录 Tab 不渲染整页 Card', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, CONFIG)));
+    const {container} = renderPage();
+
+    await screen.findByText(/当前版本 v3/);
+    expect(container.querySelector('.ant-card-body')).toBeNull();
+  });
+
+  it('九项配置归入状态摘要、登录方式、注册规则、登录页四个语义分区', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, CONFIG)));
+    renderPage();
+    await screen.findByText(/当前版本 v3/);
+
+    const sections = [
+      {
+        name: '状态摘要',
+        texts: [/当前版本 v3/, /最近变更操作人：op-123/],
+      },
+      {
+        name: '登录方式',
+        texts: ['邮箱+密码登录（常量，恒开）', '手机号+密码登录', '微信登录'],
+      },
+      {
+        name: '注册规则',
+        texts: [
+          '邮箱注册（常量，恒开）',
+          '开放注册总开关',
+          '邮箱域名白名单（空＝不限）',
+          '人机验证',
+        ],
+      },
+      {
+        name: '登录页',
+        texts: ['登录页默认方式', '展示顺序'],
+      },
+    ];
+
+    for (const section of sections) {
+      const region = screen.getByRole('region', {name: section.name});
+      expect(within(region).getByRole('heading', {name: section.name, level: 2})).toBeInTheDocument();
+      for (const text of section.texts) {
+        expect(within(region).getByText(text)).toBeInTheDocument();
+      }
+    }
+  });
+
   it('展示版本与最近变更操作人；常量项开关禁用', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, CONFIG)));
     renderPage();

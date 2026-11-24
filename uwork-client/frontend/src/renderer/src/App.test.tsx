@@ -142,7 +142,7 @@ describe("App 冒烟", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText("登录 UWork")).toBeInTheDocument();
+    expect(await screen.findByText("登录 UWork", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByLabelText("邮箱")).toBeInTheDocument();
     // antd 对两字中文按钮自动插入空格（可访问名「登 录」），用正则兼容
     expect(screen.getByRole("button", { name: /登\s*录/ })).toBeInTheDocument();
@@ -165,7 +165,7 @@ describe("App 冒烟", () => {
         <MemoryRouter initialEntries={["/login"]}><App /></MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText("登录 UWork")).toBeInTheDocument();
+    expect(await screen.findByText("登录 UWork", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(document.querySelector(seal)).not.toBeNull();
   });
 

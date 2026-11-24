@@ -486,6 +486,8 @@
 - 亮暗两档全页截图入 `docs/reports/assets/client-shell-chat-redesign-2026-11/`；DOM 对比度审计脚本入库为 `scripts/dom-audit.js`。
 - 收尾门：`make check`、`node scripts/client-retirement-check.mjs`、`pnpm smoke:kernel`；收尾报告 `docs/reports/verify-client-shell-chat-redesign-2026-11.md`；`docs/README.md` 加索引。
 
+执行记录（2026-11-24）：`make check` 通过（内核 313、客户端 252、console 132、云端无失败退出）；零双轨门与 `smoke:kernel` 通过；`test_e2e_l1b.py` 通过；身份冒烟驱动器通过；预览桩补齐新桥与真实帧形状；`scripts/dom-audit.js` 完成 9 条路由亮暗截图、对比度与控制台审计，0 违规。**Electron 真实窗口逐键聊天冒烟未执行**，不作为通过证据，已在收尾报告列为阻断待补。
+
 ## 5. 验收门
 
 | 门 | 判据 |

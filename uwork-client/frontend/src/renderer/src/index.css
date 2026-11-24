@@ -32,3 +32,46 @@ kbd {
 ::selection {
   background: var(--uw-action-primary-soft);
 }
+
+/* 对比度收口：AntD 次级文字、状态标签与危险动作统一走语义 token */
+.ant-typography-secondary,
+.ant-empty-description,
+.ant-descriptions-item-label,
+.ant-list-item-meta-description,
+.ant-steps-item-title,
+.ant-list-empty-text {
+  color: var(--uw-text-secondary) !important;
+}
+.ant-tag-success,
+.ant-tag-processing,
+.ant-tag-warning,
+.ant-tag-error,
+.ant-tag-green,
+.ant-tag-geekblue {
+  color: var(--uw-text-primary) !important;
+  background: var(--uw-bg-container) !important;
+  border-color: var(--uw-border-default) !important;
+}
+.ant-tag-success { background: var(--uw-status-success-bg) !important; border-color: var(--uw-status-success-border) !important; }
+.ant-tag-processing { background: var(--uw-status-info-bg) !important; border-color: var(--uw-status-info-border) !important; }
+.ant-tag-warning { background: var(--uw-status-warning-bg) !important; border-color: var(--uw-status-warning-border) !important; }
+.ant-tag-error { background: var(--uw-status-error-bg) !important; border-color: var(--uw-status-error-border) !important; }
+.ant-btn-dangerous.ant-btn-default,
+.ant-btn-dangerous.ant-btn-link,
+.ant-dropdown-menu-item-danger {
+  color: var(--uw-text-primary);
+  background: var(--uw-bg-container);
+  border-color: var(--uw-status-error-border);
+}
+.ant-typography-success,
+.ant-typography-danger {
+  color: var(--uw-text-primary) !important;
+}
+.ant-badge-count {
+  background: var(--uw-selected-solid-bg) !important;
+  color: var(--uw-selected-solid-fg) !important;
+}
+.uw-usage-link {
+  color: var(--uw-selected-solid-fg) !important;
+  background: var(--uw-selected-solid-bg) !important;
+}

@@ -89,10 +89,8 @@ interface UworkBridge {
   };
   // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一＋皮肤）
   settings: {
-    getAppearance: () => Promise<{ mode: "light" | "dark" | "system"; theme?: string }>;
+    getAppearance: () => Promise<{ mode: "light" | "dark" | "system" }>;
     setAppearance: (mode: string) => Promise<{ mode: "light" | "dark" | "system" }>;
-    getTheme?: () => Promise<{ theme: string }>;
-    setTheme?: (theme: string) => Promise<{ theme: string }>;
     // 阶段 5 T-c03＋M-4 收口：模型偏好域（内核 /v1/models 合并视图＋云端偏好读写）；
     // 成员保持可选形——消费方保留缺桥显式提示分支，页面测试以桩桥承载
     models?: () => Promise<ModelsCatalogResult>;

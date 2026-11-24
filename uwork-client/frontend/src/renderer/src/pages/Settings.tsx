@@ -11,7 +11,6 @@ import type {ColumnsType} from "antd/es/table";
 import type {ModelRow, OverrideEntry, PreferencesResult} from "../api";
 // T-d05 接线（泳道合并）：偏好页倍率列（三处同源之二；§5.7 展示位置②）
 import { ModelRatioColumn } from "../components/ModelRatioColumn";
-import "./settings.css";
 
 /** 关于与更新段（T-d08）：当前版本＋stable 通道展示＋手动检查/下载/确认安装。 */
 function AboutAndUpdate() {

@@ -21,10 +21,8 @@ import Capabilities from "./pages/Capabilities";
 import Experts from "./pages/Experts";
 import MigrationWizard from "./pages/MigrationWizard";
 import { AppShell } from "./components/AppShell";
-import { BrandSeal } from "./components/BrandSeal";
 import { authStore, useAuthStore } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
-import { themeStore } from "./themeStore";
 
 /** T-a07：路由参数→Chat props 适配（sessionId/agentId 由导航态携带）。 */
 function ChatRouteWithParams() {
@@ -53,7 +51,6 @@ function GuestFrame({ children }: { children: React.ReactNode }) {
           flex: "none",
         }}
       >
-        <BrandSeal size={24} />
         <span style={{ fontSize: 15, fontWeight: 700 }}>UWork</span>
         <span style={{ flex: 1 }} />
         <Button type="primary" size="small" onClick={() => navigate("/login")}>
@@ -70,7 +67,7 @@ function GuestFrame({ children }: { children: React.ReactNode }) {
 export function App() {
   const loggedIn = useAuthStore((s) => s !== null);
   // T03：启动时经命名 restore IPC 恢复持久会话（加密载体；失败＝重新登录，§3.2）
-  // 外观/皮肤同批恢复（首帧种子见 index.html；此处落 store 驱动 antd 轴）
+  // 外观同批恢复（首帧种子见 index.html；此处落 store 驱动 antd 轴）
   const [restoring, setRestoring] = useState(true);
   useEffect(() => {
     let cancelled = false;
@@ -85,7 +82,6 @@ export function App() {
         if (appearance.mode === "light" || appearance.mode === "dark" || appearance.mode === "system") {
           appearanceStore.set(appearance.mode);
         }
-        if (typeof appearance.theme === "string") themeStore.set(appearance.theme);
       }
       if (result.account !== null) {
         authStore.set({

@@ -64,8 +64,8 @@ describe("AccountMenu", () => {
     renderMenu();
     await userEvent.click(await screen.findByRole("button", { name: "账户菜单" }));
     await userEvent.click(await screen.findByText("外观"));
-    expect(await screen.findByRole("radio", { name: "深色" })).toBeInTheDocument();
-    await userEvent.click(screen.getByText("深色"));
+    expect(await screen.findByRole("radio", { name: "深色外观" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("radio", { name: "深色外观" }));
     await waitFor(() => expect(window.uwork.settings.setAppearance).toHaveBeenCalledWith("dark"));
   });
 });

@@ -15,14 +15,10 @@ export type AppearanceMode = "light" | "dark" | "system";
 export const DEFAULT_APPEARANCE_MODE: AppearanceMode = "system";
 const APPEARANCE_MODES = new Set<AppearanceMode>(["light", "dark", "system"]);
 
-/** 皮肤键域（§11.1 appearance.theme；注册表真源在渲染层 theme/skins.ts，此处只校验已知 id）。 */
-export const DEFAULT_SKIN_ID = "default";
-const SKIN_IDS = new Set(["default", "dai"]);
-
 /** 键域结构（仅约束已知键；未知键域透传保留——schema 版本化升级不丢数据）。 */
 export interface DeviceSettings {
   schema_version: number;
-  appearance: { mode: AppearanceMode; theme: string };
+  appearance: { mode: AppearanceMode };
   composer?: { last_model_id?: Record<string, string> };
   migration?: { hint_dismissed?: boolean };
   sidebar?: { collapsed?: boolean };
@@ -41,7 +37,7 @@ export interface LoadResult {
 function defaults(): DeviceSettings {
   return {
     schema_version: SETTINGS_SCHEMA_VERSION,
-    appearance: { mode: DEFAULT_APPEARANCE_MODE, theme: DEFAULT_SKIN_ID },
+    appearance: { mode: DEFAULT_APPEARANCE_MODE },
   };
 }
 
@@ -76,18 +72,14 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
     if (typeof mode !== "string" || !APPEARANCE_MODES.has(mode as AppearanceMode)) {
       return { settings: defaults(), recovered: true };
     }
-    // 旧载体无 theme 键＝默认皮肤（不算损坏）；非法 id 回落默认
-    const theme =
-      typeof appearance?.theme === "string" && SKIN_IDS.has(appearance.theme)
-        ? appearance.theme
-        : DEFAULT_SKIN_ID;
+    // 旧载体主题键只忽略，不作为损坏，也不形成第二外观轴。
     const composer = parsed.composer as { last_model_id?: unknown } | undefined;
     const migration = parsed.migration as { hint_dismissed?: unknown } | undefined;
     const sidebar = parsed.sidebar as { collapsed?: unknown } | undefined;
     return {
       settings: {
         ...defaults(), ...parsed,
-        appearance: { mode, theme },
+        appearance: { mode },
         composer: { last_model_id: modelMap(composer?.last_model_id) },
         migration: { hint_dismissed: migration?.hint_dismissed === true },
         sidebar: { collapsed: sidebar?.collapsed === true },
@@ -117,18 +109,11 @@ export function saveDeviceSettings(
   if (nextMode !== undefined && !APPEARANCE_MODES.has(nextMode)) {
     throw new Error(`非法外观模式（须 light/dark/system）：${String(nextMode)}`);
   }
-  const nextTheme = patch.appearance?.theme;
-  if (nextTheme !== undefined && !SKIN_IDS.has(nextTheme)) {
-    throw new Error(`非法皮肤：${String(nextTheme)}`);
-  }
   const next: DeviceSettings = {
     ...current,
     ...patch,
     schema_version: SETTINGS_SCHEMA_VERSION,
-    appearance: {
-      mode: nextMode ?? current.appearance.mode,
-      theme: nextTheme ?? current.appearance.theme,
-    },
+    appearance: { mode: nextMode ?? current.appearance.mode },
   };
   if (patch.composer?.last_model_id !== undefined) {
     const incoming = modelMap(patch.composer.last_model_id);

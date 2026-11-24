@@ -7,9 +7,8 @@ const emit = (sessionId: string, event: Record<string, unknown>) => {
   listeners.forEach((fn) => fn(sessionId, event));
 };
 
-// 桩持久化：记住外观/皮肤选择（模拟 settings.device.json；跨文档重载保留）
+// 桩持久化：只记住明度选择（模拟 settings.device.json；跨文档重载保留）
 let appearanceMode = localStorage.getItem("uw-qa-mode") ?? "light";
-let skinId = localStorage.getItem("uw-qa-skin") ?? "default";
 
 function replyScript(sessionId: string) {
   const steps: Array<[number, Record<string, unknown>]> = [
@@ -61,17 +60,11 @@ const stub = {
     ledger: () => ok({ page: 0, size: 20, total: 1, items: [{ occurred_at: "2026-11-23T13:40:00", type: "consume", credits: "12.51", lot_id: null, ref_type: "session", ref_id: "sess-stub", precision: "final" }] }),
   },
   settings: {
-    getAppearance: () => Promise.resolve({ mode: appearanceMode, theme: skinId }),
+    getAppearance: () => Promise.resolve({ mode: appearanceMode }),
     setAppearance: (mode: string) => {
       appearanceMode = mode;
       localStorage.setItem("uw-qa-mode", mode);
       return Promise.resolve({ mode });
-    },
-    getTheme: () => Promise.resolve({ theme: skinId }),
-    setTheme: (theme: string) => {
-      skinId = theme;
-      localStorage.setItem("uw-qa-skin", theme);
-      return Promise.resolve({ theme });
     },
   },
   updater: {

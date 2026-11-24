@@ -1,7 +1,7 @@
 /**
  * UWork 设计 token 单一真相（L2 语义层，--uw-*）。
- * 两轴：data-uw-brightness（light/dark）× data-uw-theme（皮肤，稀疏覆盖见 skins/）。
- * 组件只引用本表 token，禁色值字面量、禁 isDark 分支；皮肤覆盖白名单见 skins.ts。
+ * 单轴：data-uw-brightness（light/dark）。
+ * 组件只引用本表 token，禁色值字面量、禁 isDark 分支。
  * 表面递进（亮轴灰阶）：sidebar → sunken → canvas → container，相邻可辨、画布→卡 Δ≈12。
  */
 
@@ -36,7 +36,7 @@
   /* 表面（纸） */
   --uw-bg-layout: #f3f0e9;
   --uw-bg-elevated: #fffefa;
-  --uw-bg-container: #fdfcf9;
+  --uw-bg-container: #f8f6ef;
   --uw-bg-sidebar: #e7e2d8;
   --uw-bg-sunken: #ece8df;
   --uw-bg-canvas: #f3f0e9;
@@ -148,7 +148,7 @@
   --uw-text-on-tooltip: #101512;
   --uw-text-link: var(--uw-action-primary-text);
 
-  --uw-bg-layout: #171c16;
+  --uw-bg-layout: #181e17;
   --uw-bg-elevated: #343d32;
   --uw-bg-container: #2b332a;
   --uw-bg-sidebar: #1d231c;

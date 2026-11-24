@@ -134,14 +134,11 @@ async function bootstrap(): Promise<void> {
   registerCapabilitiesIpc(); // 阶段 5 T-b03：能力市场消费面 IPC
   registerExpertsIpc(); // 阶段 5 T-b08：专家域 IPC
   registerMigrationIpc(); // 阶段 5 T-b09：旧能力迁移向导 IPC
-  // 首帧种子：外观/皮肤偏好经 URL 传入渲染层（index.html 内联脚本首帧前落 data 属性）
+  // 首帧种子只带明度，避免第二外观轴。
   const persisted = loadDeviceSettings(dataRoot()).settings.appearance;
-  const appearanceSeed = {
-    mode: persisted.mode === "system"
-      ? (nativeTheme.shouldUseDarkColors ? "dark" : "light")
-      : persisted.mode,
-    theme: persisted.theme,
-  };
+  const appearanceSeed = persisted.mode === "system"
+    ? (nativeTheme.shouldUseDarkColors ? "dark" : "light")
+    : persisted.mode;
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -150,22 +147,18 @@ async function bootstrap(): Promise<void> {
     // macOS 红绿灯内嵌侧栏顶部拖拽区；其余平台保留系统框
     titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
     trafficLightPosition: { x: 16, y: 18 },
-    backgroundColor: appearanceSeed.theme === "dai"
-      ? (appearanceSeed.mode === "dark" ? "#10131c" : "#edeff4")
-      : (appearanceSeed.mode === "dark" ? "#131813" : "#ece8df"),
+    backgroundColor: appearanceSeed === "dark" ? "#131813" : "#ece8df",
     webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js") },
   });
   const rendererUrl = process.env.ELECTRON_RENDERER_URL;
   if (rendererUrl) {
     const url = new URL(rendererUrl);
-    url.searchParams.set("uwBrightness", appearanceSeed.mode);
-    url.searchParams.set("uwTheme", appearanceSeed.theme);
+    url.searchParams.set("uwBrightness", appearanceSeed);
     await win.loadURL(url.toString());
   } else {
     await win.loadFile(path.join(__dirname, "..", "renderer", "index.html"), {
       query: {
-        uwBrightness: appearanceSeed.mode,
-        uwTheme: appearanceSeed.theme,
+        uwBrightness: appearanceSeed,
       },
     });
   }

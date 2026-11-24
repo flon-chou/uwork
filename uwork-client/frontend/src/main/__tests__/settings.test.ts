@@ -89,6 +89,16 @@ describe("settings.device.json（T-d07）", () => {
     expect(settings.sidebar?.collapsed).toBe(true);
   });
 
+  it("存量 appearance.theme 只忽略，不报损坏也不形成第二外观轴", () => {
+    const root = tempRoot();
+    writeFileSync(path.join(root, "settings.device.json"), JSON.stringify({
+      schema_version: 1, appearance: { mode: "dark", theme: "dai" },
+    }), "utf8");
+    const { settings, recovered } = loadDeviceSettings(root);
+    expect(recovered).toBe(false);
+    expect(settings.appearance).toEqual({ mode: "dark" });
+  });
+
   it("侧栏折叠位按设备持久化", () => {
     const root = tempRoot();
     saveDeviceSettings(root, { sidebar: { collapsed: true } });

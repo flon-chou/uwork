@@ -49,7 +49,7 @@ const uworkStub: Window["uwork"] = {
   },
   billing: {
     balance: () => ok({}),
-    pricing: () => ok({}),
+    pricing: () => ok({ rate_version: 1, base_model_id: "b", generated_at: "2026-11-24T00:00:00Z", models: [], upcoming: [] }),
     plans: () => Promise.resolve({ status: 200, body: [] as unknown as AuthCallResult["body"] }),
     createOrder: () => ok({}),
     getOrder: () => ok({}),
@@ -143,6 +143,27 @@ describe("App 冒烟", () => {
     expect(screen.getByLabelText("邮箱")).toBeInTheDocument();
     // antd 对两字中文按钮自动插入空格（可访问名「登 录」），用正则兼容
     expect(screen.getByRole("button", { name: /登\s*录/ })).toBeInTheDocument();
+  });
+
+  it("外壳与游客框不使用印章，认证页保留印章", async () => {
+    vi.stubGlobal("uwork", uworkStub);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const seal = "svg rect[fill='var(--uw-accent-seal)']";
+    const guest = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/billing"]}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("button", { name: /登\s*录/ });
+    expect(document.querySelector(seal)).toBeNull();
+    guest.unmount();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/login"]}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("登录 UWork")).toBeInTheDocument();
+    expect(document.querySelector(seal)).not.toBeNull();
   });
 
   it.each(["/", "/chat"])("登录后 %s 直接渲染新会话空态", async (route) => {

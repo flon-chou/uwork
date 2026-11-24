@@ -404,12 +404,12 @@
 **Files**：删除 `src/renderer/src/theme/skins/`、`theme/skins.ts`、`src/renderer/src/themeStore.ts`、`pages/settings.css`；修改 `theme/tokens.css`、`theme/solids.ts`、`src/renderer/src/theme.ts`、`main.tsx`、`App.tsx`、`api.ts`、`pages/Settings.tsx`、`pages/Chat.tsx`、`renderer/index.html`、`src/main/settings.ts`、`main/settings-ipc.ts`、`main/index.ts`、`src/preload/index.ts`、`preview/main.tsx`、`preview/index.html`、`components/shell.css`（去印章相关样式）；新建 `components/AppearanceGallery.tsx`、`components/__tests__/AppearanceGallery.test.tsx`、`theme/__tests__/surface-ramp.test.ts`、`theme/__tests__/color-literal-ratchet.test.ts`；修改 `theme/__tests__/theme-solids.test.ts`、`pages/__tests__/Appearance.test.tsx`、`pages/__tests__/A11yWalk.test.tsx`、`src/main/__tests__/settings.test.ts`。`BrandSeal.tsx` 与 `AuthLayout.tsx` 不改，认证页继续使用印章。
 
 **TDD**：
-- [ ] 存量皮肤值读取不报损坏并回落
-- [ ] 外壳、Chat 与游客框不再使用印章；认证页仍使用 `BrandSeal`，截图与 DOM 负例守住边界
-- [ ] 画廊三卡即时生效并持久化、可访问名符合 §2.3；画廊负例
-- [ ] 表面梯相邻 ΔL*≥2、侧栏与画布≥2.5
-- [ ] 色值字面量棘轮：`src/renderer/src` 内 `theme/tokens.css` 之外冻结现状、只减不增
-- [ ] 首帧种子只带明度、明度轴与 antd 算法一致
+- [x] 存量皮肤值读取不报损坏并回落
+- [x] 外壳、Chat 与游客框不再使用印章；认证页仍使用 `BrandSeal`，截图与 DOM 负例守住边界
+- [x] 画廊三卡即时生效并持久化、可访问名符合 §2.3；画廊负例
+- [x] 表面梯相邻 ΔL*≥2、侧栏与画布≥2.5
+- [x] 色值字面量棘轮：`src/renderer/src` 内 `theme/tokens.css` 之外冻结现状、只减不增
+- [x] 首帧种子只带明度、明度轴与 antd 算法一致
 
 ### T10 登录记忆与冷启动恢复（回指 US-CLI-02/52/61/84）
 

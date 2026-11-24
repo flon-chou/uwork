@@ -96,8 +96,6 @@ const api = {
   settings: {
     getAppearance: () => ipcRenderer.invoke("settings:getAppearance"),
     setAppearance: (mode: string) => ipcRenderer.invoke("settings:setAppearance", mode),
-    getTheme: () => ipcRenderer.invoke("settings:getTheme"),
-    setTheme: (theme: string) => ipcRenderer.invoke("settings:setTheme", theme),
     models: () => ipcRenderer.invoke("settings:models"),
     getLastModel: () => ipcRenderer.invoke("settings:getLastModel"),
     setLastModel: (modelId: string) => ipcRenderer.invoke("settings:setLastModel", modelId),

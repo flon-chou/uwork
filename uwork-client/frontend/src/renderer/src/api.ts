@@ -19,6 +19,8 @@ export interface AuthConfig {
   };
 }
 
+export type RestoreStatus = "restored" | "logged_out" | "unavailable";
+
 export interface AuthCallResult {
   status: number;
   body: Record<string, unknown> & { detail?: string; code?: string };
@@ -31,7 +33,13 @@ interface UworkBridge {
     register: (payload: { email: string; code: string; password: string }) => Promise<AuthCallResult>;
     login: (payload: { email: string; password: string }) => Promise<AuthCallResult>;
     // T03 命名操作：恢复/登出只返回账号展示信息与就绪/失败状态（§3.2 IPC 边界）
-    restore: () => Promise<{ account: { account_id: string; email: string } | null }>;
+    restore: () => Promise<{
+      account: { account_id: string; email: string } | null;
+      restore_status: RestoreStatus;
+      detail?: string;
+      session_persistence?: "encrypted" | "memory_only";
+    }>;
+    getLastAccount: () => Promise<{ email: string | null }>;
     logout: () => Promise<{ logged_out: boolean; remote_confirmed: boolean }>;
     reset: (email: string) => Promise<AuthCallResult>;
     resetConfirm: (payload: { token: string; new_password: string }) => Promise<AuthCallResult>;
@@ -89,13 +97,15 @@ interface UworkBridge {
   };
   // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一＋皮肤）
   settings: {
-    getAppearance: () => Promise<{ mode: "light" | "dark" | "system"; theme?: string }>;
+    getAppearance: () => Promise<{ mode: "light" | "dark" | "system" }>;
     setAppearance: (mode: string) => Promise<{ mode: "light" | "dark" | "system" }>;
-    getTheme?: () => Promise<{ theme: string }>;
-    setTheme?: (theme: string) => Promise<{ theme: string }>;
     // 阶段 5 T-c03＋M-4 收口：模型偏好域（内核 /v1/models 合并视图＋云端偏好读写）；
     // 成员保持可选形——消费方保留缺桥显式提示分支，页面测试以桩桥承载
     models?: () => Promise<ModelsCatalogResult>;
+    getLastModel?: () => Promise<{ model_id: string | null }>;
+    setLastModel?: (modelId: string) => Promise<{ ok: boolean }>;
+    getSidebarCollapsed?: () => Promise<{ collapsed: boolean }>;
+    setSidebarCollapsed?: (collapsed: boolean) => Promise<{ collapsed: boolean }>;
     preferences?: () => Promise<PreferencesResult>;
     savePreferences?: (payload: {
       defaults: Record<string, unknown>;
@@ -114,7 +124,8 @@ interface UworkBridge {
   };
   // 阶段 5 T-d09/T-b09：迁移引导位（只读检测）＋导入向导（preload 白名单 IPC 类型）
   migration: {
-    hint: () => Promise<{ legacy_detected: boolean }>;
+    hint: () => Promise<{ legacy_detected: boolean; hint_dismissed?: boolean }>;
+    dismissHint: () => Promise<{ dismissed: boolean }>;
     scan: () => Promise<AuthCallResult>;
     import: (ids: string[]) => Promise<AuthCallResult>;
   };
@@ -138,20 +149,20 @@ interface UworkBridge {
   };
   // 阶段 5 T-a07＋H-4 生产接线：会话工作台（enter＝创建/复用会话；SSE 通道＋发送＋打断；§8.13）
   chat: {
-    enter: (options?: { fresh?: boolean; spaceId?: string }) => Promise<{
-      status: number;
-      session_id?: string;
-      agent_id?: string;
-      created?: boolean;
-      detail?: string;
+    prepareDraft: (options?: { spaceId?: string; modelId?: string }) => Promise<{
+      status: number; spaceId?: string; modelId?: string;
     }>;
-    open: (sessionId: string, agentId: string) => Promise<{ ok: boolean }>;
+    ensureSession: (input: { draftId: string; spaceId?: string; modelId: string }) => Promise<{
+      status: number; session_id?: string; agent_id?: string; detail?: string;
+    }>;
+    open: (sessionId: string, agentId: string, after?: string | null) => Promise<{ ok: boolean }>;
     close: (sessionId: string) => Promise<{ ok: boolean }>;
-    send: (
-      sessionId: string,
-      agentId: string,
-      text: string,
-    ) => Promise<AuthCallResult>;
+    history: (input: { sessionId: string; agentId: string; before?: string }) => Promise<AuthCallResult>;
+    setModel: (input: { sessionId: string; config: Record<string, unknown> }) => Promise<AuthCallResult>;
+    modelConfig: (modelId: string) => Promise<AuthCallResult>;
+    send: (input: {
+      sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
+    }) => Promise<AuthCallResult>;
     interrupt: (sessionId: string, agentId: string) => Promise<AuthCallResult>;
     onEvent: (
       listener: (sessionId: string, event: Record<string, unknown>) => void,
@@ -189,6 +200,9 @@ export interface SidebarSessionView {
   session_id: string;
   agent_id: string;
   name: string;
+  updated_at: string;
+  status: "idle" | "running" | "awaiting_confirmation";
+  model: string;
 }
 
 /** 侧栏空间节点视图（含该空间会话；US-CLI-16 下组）。 */
@@ -299,6 +313,7 @@ export interface CreditLotView {
   source: string;
   remaining: string;
   expires_at: string | null;
+  plan_version_id?: string | null;
 }
 
 /** 余额卡数据源（US-CLI-43/44）：余额＋有效批次摘要只读（GET /api/v1/me/balance）。 */
@@ -432,6 +447,8 @@ export interface SpaceRowView {
   kind: "normal" | "default";
   status: string;
   default_session_id: string | null;
+  owner_type?: "account" | "organization";
+  owner_id?: string;
 }
 
 /** 空间文件夹行（内核 GET /v1/spaces/{id}/folders 投影；available=换机探测派生位）。 */

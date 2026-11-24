@@ -1,0 +1,126 @@
+export interface PersistedAuthSession {
+  account_id: string;
+  email: string;
+  refresh_token: string;
+}
+
+export interface SessionRefreshDeps {
+  request: (path: string, init: {
+    method: string; headers: Record<string, string>; body: string;
+  }) => Promise<{ status: number; body: Record<string, unknown> }>;
+  saveSession: (session: PersistedAuthSession) => Promise<boolean>;
+  clearSession: () => Promise<void>;
+  ensureKernel: () => Promise<void>;
+  establishRuntime: (input: {
+    account_id: string; email: string; access_token: string; expires_at: number;
+  }) => Promise<void>;
+  now: () => number;
+}
+
+export type RefreshOutcome =
+  | {
+    kind: "refreshed";
+    access_token: string;
+    refresh_token: string;
+    expires_at: number;
+    session_persistence: "encrypted" | "memory_only";
+  }
+  | { kind: "unauthenticated" }
+  | { kind: "unavailable"; detail: string }
+  | { kind: "stale" };
+
+export interface RestoreResult {
+  account: { account_id: string; email: string } | null;
+  restore_status: "restored" | "logged_out" | "unavailable";
+  detail?: string;
+  session_persistence?: "encrypted" | "memory_only";
+}
+
+function accessExpiry(body: Record<string, unknown>, now: number): number {
+  return typeof body.expires_in === "number" && body.expires_in > 0
+    ? now + body.expires_in * 1000
+    : now + 14 * 60 * 1000;
+}
+
+export async function refreshPersistedSession(
+  session: PersistedAuthSession,
+  deps: SessionRefreshDeps,
+  _generation: number,
+  isCurrent: () => boolean,
+): Promise<RefreshOutcome> {
+  let response: { status: number; body: Record<string, unknown> };
+  try {
+    response = await deps.request("/v1/auth/refresh", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refresh_token: session.refresh_token }),
+    });
+  } catch {
+    return isCurrent()
+      ? { kind: "unavailable", detail: "网络或内核不可达，持久会话已保留" }
+      : { kind: "stale" };
+  }
+  if (!isCurrent()) return { kind: "stale" };
+  if (response.status === 401) {
+    await deps.clearSession();
+    return { kind: "unauthenticated" };
+  }
+  if (response.status !== 200) {
+    return { kind: "unavailable", detail: `刷新失败（${response.status}），持久会话已保留` };
+  }
+  const accessToken = response.body.access_token;
+  const refreshToken = response.body.refresh_token;
+  if (typeof accessToken !== "string" || typeof refreshToken !== "string") {
+    return { kind: "unavailable", detail: "刷新响应缺少令牌，持久会话已保留" };
+  }
+  const persisted = await deps.saveSession({
+    account_id: session.account_id, email: session.email, refresh_token: refreshToken,
+  });
+  if (!isCurrent()) return { kind: "stale" };
+  return {
+    kind: "refreshed",
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    expires_at: accessExpiry(response.body, deps.now()),
+    session_persistence: persisted ? "encrypted" : "memory_only",
+  };
+}
+
+export async function restoreAccount(
+  session: PersistedAuthSession,
+  deps: SessionRefreshDeps,
+  generation: number,
+  isCurrent: () => boolean,
+): Promise<RestoreResult> {
+  try {
+    await deps.ensureKernel();
+  } catch {
+    return { account: null, restore_status: "unavailable", detail: "本地内核启动失败，持久会话已保留" };
+  }
+  const refreshed = await refreshPersistedSession(session, deps, generation, isCurrent);
+  if (refreshed.kind === "unauthenticated") {
+    return { account: null, restore_status: "logged_out" };
+  }
+  if (refreshed.kind === "unavailable") {
+    return { account: null, restore_status: "unavailable", detail: refreshed.detail };
+  }
+  if (refreshed.kind === "stale") {
+    return { account: null, restore_status: "unavailable", detail: "会话已切换，旧恢复结果已忽略" };
+  }
+  try {
+    await deps.establishRuntime({
+      account_id: session.account_id, email: session.email, access_token: refreshed.access_token,
+      expires_at: refreshed.expires_at,
+    });
+  } catch {
+    return { account: null, restore_status: "unavailable", detail: "账号运行时恢复失败，持久会话已保留" };
+  }
+  if (!isCurrent()) {
+    return { account: null, restore_status: "unavailable", detail: "会话已切换，旧恢复结果已忽略" };
+  }
+  return {
+    account: { account_id: session.account_id, email: session.email },
+    restore_status: "restored",
+    session_persistence: refreshed.session_persistence,
+  };
+}

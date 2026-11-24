@@ -7,12 +7,13 @@
 import {fireEvent, render, screen, waitFor} from "@testing-library/react";
 // 泳道合并后设置页含关于与更新段（useQuery）——补 QueryClientProvider 包裹
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router";
 
 const renderSettings = () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <Settings />
+      <MemoryRouter><Settings /></MemoryRouter>
     </QueryClientProvider>,
   );
 };

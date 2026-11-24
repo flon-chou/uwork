@@ -1,19 +1,7 @@
-"""空间产品面路由（T-a01/T-a02/T-a03/T-a05；§8.13 登记）。
-
-spaces.py 触 400 行的第三个拆分产物（计划 §7 预算台账口径）：会话关联域
-端点（bind/migrate）与路由装配落本模块；CRUD（spaces_crud）与文件夹域
-（spaces_folders）端点族经注册函数并入同一路由。
-
-migrate 端点运行钩子（可注入，app.py 装配）：
-- ``is_session_running(session_id)``：官方会话锁探测（MessageBusKeys.
-  session_lock）；在途返回 409 SPACE_SESSION_BUSY（§8.6）。
-- ``evict_session_workspace(session_id)``：迁移成功后驱逐旧工作区缓存
-  （§8.3 迁移段；次序＝事务提交后、响应返回前）。
-"""
+"""空间产品面路由：CRUD、文件夹、会话绑定与迁移（§8.13）。"""
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
@@ -49,6 +37,19 @@ class MigrateSessionPayload(BaseModel):
     org_admin: bool = False
 
 
+def _space_http(exc: Exception) -> HTTPException:
+    if isinstance(exc, SpaceError):
+        return error_to_http(exc, STATUS_BY_CODE)
+    if isinstance(exc, LookupError):
+        return HTTPException(status_code=404, detail={"message": str(exc)})
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=422, detail={"message": str(exc)})
+    return HTTPException(
+        status_code=503,
+        detail={"message": f"本地关联写入失败，可重试补齐：{exc}"},
+    )
+
+
 def build_spaces_router(
     manager: SpaceWorkspaceManager,
     *,
@@ -75,18 +76,8 @@ def build_spaces_router(
                 session_id, payload.space_id if payload is not None else None
             )
             space = manager.get_space(binding.space_id)
-        except SpaceError as exc:
-            raise error_to_http(exc, STATUS_BY_CODE) from exc
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
-        except sqlite3.Error as exc:
-            # a01-2：本地关联写入失败（注入中断）显式报错，客户端可幂等补齐
-            raise HTTPException(
-                status_code=503,
-                detail={"message": f"本地关联写入失败，可重试补齐：{exc}"},
-            ) from exc
+        except Exception as exc:
+            raise _space_http(exc) from exc
         return {
             "session_id": binding.session_id,
             "space_id": binding.space_id,
@@ -115,17 +106,8 @@ def build_spaces_router(
             )
             if evict_session_workspace is not None:
                 await evict_session_workspace(session_id)  # 事务提交后驱逐（§8.3）
-        except SpaceError as exc:
-            raise error_to_http(exc, STATUS_BY_CODE) from exc
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
-        except sqlite3.Error as exc:
-            raise HTTPException(
-                status_code=503,
-                detail={"message": f"迁移写入失败，可重试：{exc}"},
-            ) from exc
+        except Exception as exc:
+            raise _space_http(exc) from exc
         return {
             "session_id": binding.session_id,
             "space_id": binding.space_id,

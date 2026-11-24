@@ -1,14 +1,10 @@
 /**
- * 外观主题单源（T-d07；US-CLI-70）：AntD ConfigProvider token 只在此定义一次，
- * 两主题（light/dark）取色矩阵显式登记并作对比度断言（WCAG AA ≥4.5，联 T-d09）。
- * 取色原则：正文与次级文本对容器/页面背景对比度 ≥4.5；色值十六进制（供亮度计算）。
- * 视觉真源在 theme/tokens.css（--uw-* 语义层）；本矩阵是默认皮肤「纸墨」的
- * antd 轴取值面，皮肤种子见 theme/skins.ts（换肤只改种子与 CSS 覆盖层）。
+ * 明度单轴主题单源：AntD ConfigProvider token 只在此定义一次。
+ * 视觉真源在 theme/tokens.css，本矩阵是 antd 轴取值面。
  */
 
 import { theme } from "antd";
-import { skinById } from "./theme/skins";
-import { effectiveSolids } from "./theme/solids";
+import { BASE_SOLIDS } from "./theme/solids";
 
 export type AppearanceMode = "light" | "dark" | "system";
 export type EffectiveAppearance = "light" | "dark";
@@ -21,7 +17,7 @@ export const APPEARANCE_TOKEN_MATRIX: Record<
   light: {
     colorText: "#262b26",
     colorTextSecondary: "#4c544e",
-    colorBgContainer: "#fdfcf9",
+    colorBgContainer: "#f8f6ef",
     colorBgLayout: "#f3f0e9",
   },
   dark: {
@@ -82,13 +78,10 @@ export function resolveAppearanceMode(mode: AppearanceMode, prefersDark: boolean
 
 /** 纸白／墨黑双常量：实底反白文字候选（按对主色的对比度择优，2026-11-23 修复）。 */
 const SOLID_TEXT_PAPER = "#ffffff";
-const SOLID_TEXT_INK = "#08130f";
+const SOLID_TEXT_INK = "#020806";
 
 /**
- * 实底（主色底）文字色：在纸白与墨黑间取对 seed 主色对比度更高者。
- * 背景：暗档黛青/亮蓝主色较亮，白字对比不足 4.5（如 #3fae94 白字仅 2.7），
- * 与自绘按钮的墨字语言（--uw-text-on-primary）对齐；亮蓝皮肤（#3469ff）则
- * 白字更高——按对比度择优，四种组合全部 ≥4.5（等值测试看守）。
+ * 实底（主色底）文字色：在纸白与墨黑间取对主色对比度更高者。
  */
 export function solidTextOnPrimary(primary: string): string {
   const paper = contrastRatio(SOLID_TEXT_PAPER, primary);
@@ -97,18 +90,12 @@ export function solidTextOnPrimary(primary: string): string {
 }
 
 /**
- * ConfigProvider 主题（token 单源：算法＋实色种子＋皮肤；AntD v6 默认 CSS 变量下发）。
- *
- * 2026-11-23 修复：种子不再喂 var(--uw-*)——antd 会对部分种子做取色运算
- * （FastColor 解析失败按黑算，实测 colorLink 派生 #000000/#030303、
- * colorSplit rgba(0,0,0,0.01)）；参与运算的种子一律喂 theme/solids.ts 实色
- * （与 tokens.css/skins/*.css 逐键相等，等值测试看守）。var() 只保留给
- * antd 原样透传不参与运算的别名（阴影/组件层桥接）。
+ * ConfigProvider 主题（算法＋实色种子；AntD v6 默认 CSS 变量下发）。
+ * 参与取色运算的种子一律喂 theme/solids.ts 实色，var() 只用于原样透传的组件层桥接。
  */
-export function themeForAppearance(appearance: EffectiveAppearance, skinId = "default") {
-  const skin = skinById(skinId);
-  const solids = effectiveSolids(appearance, skin.solids?.[appearance]);
-  const primary = skin.seedPrimary[appearance];
+export function themeForAppearance(appearance: EffectiveAppearance) {
+  const solids = BASE_SOLIDS[appearance];
+  const primary = solids.actionPrimary;
   return {
     algorithm: appearance === "dark" ? theme.darkAlgorithm : theme.defaultAlgorithm,
     token: {

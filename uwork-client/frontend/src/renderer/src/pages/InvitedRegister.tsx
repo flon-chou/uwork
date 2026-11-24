@@ -3,35 +3,34 @@
 // 已登录账号则为接受路径（邮箱不一致给 INVITATION_EMAIL_MISMATCH 提示与换号引导）。
 // 渲染层零 electron 导入（GUARDRAIL-14），全部经 preload 白名单 IPC。
 
-import {Button, Form, Input, Typography, message} from "antd";
+import {Alert, Button, Form, Input, Typography, message} from "antd";
 import {useEffect, useState} from "react";
 import {useNavigate} from "react-router";
 import {AuthLayout} from "../components/AuthLayout";
+import {useAuthStore, useRestoreStatus} from "../authStore";
 
 
 export default function InvitedRegister({token}: {token: string}) {
   const [submitting, setSubmitting] = useState(false);
   const [emailMismatch, setEmailMismatch] = useState(false);
   const navigate = useNavigate();
+  const restoreStatus = useRestoreStatus();
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
 
   useEffect(() => {
-    // 已登录会话：链接默认走接受路径；INVITATION_EMAIL_MISMATCH 提示换号
+    if (restoreStatus !== "restored" || accountId === null) return;
     void (async () => {
-      const restore = await window.uwork.auth.restore();
-      if (restore.account !== null) {
-        const result = await window.uwork.invite.accept(token);
-        if (result.status === 200) {
-          message.success("已接受邀请，进入组织页");
-          navigate("/organization");
-          return;
-        }
-        if (result.body.code === "INVITATION_EMAIL_MISMATCH") {
-          setEmailMismatch(true);
-          return;
-        }
+      const result = await window.uwork.invite.accept(token);
+      if (result.status === 200) {
+        message.success("已接受邀请，进入组织页");
+        navigate("/organization");
+        return;
+      }
+      if (result.body.code === "INVITATION_EMAIL_MISMATCH") {
+        setEmailMismatch(true);
       }
     })();
-  }, [token, navigate]);
+  }, [token, navigate, restoreStatus, accountId]);
 
   // 整改 T12（F-16）：密码改 antd 表单接管（onFinish 值直传）——原受控 value/onChange
   // 与 Form.Item name 并存时 antd 注入 onChange 覆盖 setPassword，submit 读 state 恒空密码。
@@ -50,6 +49,18 @@ export default function InvitedRegister({token}: {token: string}) {
       setSubmitting(false);
     }
   };
+
+  if (restoreStatus === "restoring" || restoreStatus === "idle") {
+    return <AuthLayout title="接受组织邀请"><Typography.Text>正在恢复登录状态…</Typography.Text></AuthLayout>;
+  }
+  if (restoreStatus === "unavailable") {
+    return (
+      <AuthLayout title="接受组织邀请">
+        <Alert type="warning" showIcon title="登录状态暂时无法恢复"
+          description="持久会话已保留，请在网络或本地内核恢复后重试。" />
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout title="接受组织邀请" subtitle="设置密码后一步建号并加入组织。">

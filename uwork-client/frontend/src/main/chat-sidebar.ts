@@ -12,6 +12,9 @@ export interface SidebarSessionRow {
   session_id: string;
   agent_id: string;
   name: string;
+  updated_at: string;
+  status: "idle" | "running" | "awaiting_confirmation";
+  model: string;
 }
 
 export interface SidebarSpaceRow {
@@ -28,11 +31,17 @@ export interface SidebarView {
 interface OfficialSessionItem {
   session_id?: unknown;
   agent_id?: unknown;
+  is_running?: unknown;
+  status?: unknown;
   session?: {
     id?: unknown;
     agent_id?: unknown;
     name?: unknown;
-    config?: { name?: unknown };
+    updated_at?: unknown;
+    config?: {
+      name?: unknown;
+      chat_model_config?: { model?: unknown };
+    };
   };
 }
 
@@ -65,7 +74,22 @@ export function composeSidebar(
           : typeof record.name === "string"
             ? record.name
             : "";
-      rows.push({ session_id: sessionId, agent_id: rowAgentId, name });
+      const rawStatus = wrapped.status;
+      const status = wrapped.is_running === true || rawStatus === "running"
+        ? "running"
+        : rawStatus === "awaiting_permission" || rawStatus === "awaiting_confirmation"
+          ? "awaiting_confirmation"
+          : "idle";
+      rows.push({
+        session_id: sessionId,
+        agent_id: rowAgentId,
+        name,
+        updated_at: typeof record.updated_at === "string" ? record.updated_at : "",
+        status,
+        model: typeof record.config?.chat_model_config?.model === "string"
+          ? record.config.chat_model_config.model
+          : "",
+      });
     }
   }
   const boundSpaceOf = new Map(bindings.map((b) => [b.session_id, b.space_id]));
@@ -93,50 +117,42 @@ export interface EnterContext {
   bindings: Map<string, string>;
 }
 
-/**
- * 进入会话的决策结果：复用哪个会话、要不要落绑定。
- * bind=none 表示不得调用绑定端点；default＝落按会话默认空间；space＝绑指定空间。
- */
-export type EnterPlan =
-  | { action: "reuse"; session_id: string; bind: "default" | "none" }
-  | { action: "create"; bind: "default" | "space" };
+export type ChatEntryPlan =
+  | { action: "draft" }
+  | { action: "reuse"; session_id: string };
 
-/**
- * 进入会话决策（纯逻辑；chat.ts 的 IPC 装配消费）。
- *
- * 铁律：任何路径都不改变既有会话的空间归属——内核 bind 对「已属于别的空间的会话」
- * 不幂等（会新建默认空间并改绑、换执行根），归属变更只能走 migrate（US-CLI-17，
- * 带在途校验与审计）。2026-11-23 审核轮复核修复：此前实现对复用的最近会话无条件
- * 重新绑定，会把自定义空间里的会话挪走。
- *
- * - fresh：总是新建；指定空间则绑该空间，否则落按会话默认空间（US-CLI-16）。
- * - 未指定空间：复用最近会话；仅当它尚无任何归属时才落默认空间。
- * - 指定空间：复用该空间内最近的会话；该空间没有会话则新建并绑定。
- */
-export function planEnter(
+/** 新会话与指定空空间只进草稿；既有空间会话复用且不改归属。 */
+export function planChatEntry(
   options: { fresh?: boolean; spaceId?: string },
   context: EnterContext,
-): EnterPlan {
+): ChatEntryPlan {
   const spaceId = typeof options.spaceId === "string" ? options.spaceId : "";
-  if (options.fresh === true) {
-    return { action: "create", bind: spaceId !== "" ? "space" : "default" };
-  }
-  if (spaceId !== "") {
-    const inSpace = context.sessions.find(
-      (sessionId) => context.bindings.get(sessionId) === spaceId,
-    );
-    if (inSpace !== undefined) {
-      return { action: "reuse", session_id: inSpace, bind: "none" };
-    }
-    return { action: "create", bind: "space" };
-  }
-  const newest = context.sessions[0];
-  if (newest !== undefined) {
-    return {
-      action: "reuse",
-      session_id: newest,
-      bind: context.bindings.has(newest) ? "none" : "default",
-    };
-  }
-  return { action: "create", bind: "default" };
+  if (options.fresh === true || spaceId === "") return { action: "draft" };
+  const inSpace = context.sessions.find(
+    (sessionId) => context.bindings.get(sessionId) === spaceId,
+  );
+  return inSpace === undefined ? { action: "draft" } : { action: "reuse", session_id: inSpace };
+}
+
+export interface ModelCatalogItem {
+  id?: string;
+  model_id?: string;
+  is_available?: boolean;
+}
+
+export function resolveDefaultModel(
+  catalog: ModelCatalogItem[],
+  lastModelId: string | null | undefined,
+  policy: { allowed: string[] | null },
+): string | null {
+  const available = catalog.filter((item) => item.is_available !== false);
+  const allowed = policy.allowed === null ? null : new Set(policy.allowed);
+  const usable = allowed === null ? available : available.filter((item) => {
+    const id = item.id ?? item.model_id;
+    return id !== undefined && allowed.has(id);
+  });
+  const idOf = (item: ModelCatalogItem) => item.id ?? item.model_id;
+  if (lastModelId !== null && lastModelId !== undefined
+      && usable.some((item) => idOf(item) === lastModelId)) return lastModelId;
+  return usable.length === 0 ? null : idOf(usable[0]) ?? null;
 }

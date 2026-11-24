@@ -1,0 +1,30 @@
+# 官方 AgentScope 2.0.12 SSE 帧形状看守夹具
+# 由 tests/test_official_stream_frames.py 起真实内核与仿真上游后生成；动态 ID 在比对前归一。
+
+event: message
+data: {"type":"CUSTOM","name":"chat_input_started","value":{"queue_item_id":"<queue-id>"}}
+
+event: message
+data: {"type":"REPLY_START","reply_id":"<reply-id>","name":"<agent-id>"}
+
+event: message
+data: {"type":"HINT_BLOCK","reply_id":"<reply-id>","block_id":"<block-id>"}
+
+event: message
+data: {"type":"MODEL_CALL_START","reply_id":"<reply-id>"}
+
+event: message
+data: {"type":"TEXT_BLOCK_START","reply_id":"<reply-id>","block_id":"<block-id>"}
+
+event: message
+data: {"type":"TEXT_BLOCK_DELTA","reply_id":"<reply-id>","block_id":"<block-id>","delta":"fixture"}
+
+event: message
+data: {"type":"TEXT_BLOCK_END","reply_id":"<reply-id>","block_id":"<block-id>"}
+
+event: message
+data: {"type":"MODEL_CALL_END","reply_id":"<reply-id>","finished_reason":"completed"}
+
+event: message
+data: {"type":"REPLY_END","reply_id":"<reply-id>","finished_reason":"completed"}
+

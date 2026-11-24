@@ -1,0 +1,100 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  refreshPersistedSession,
+  restoreAccount,
+  type PersistedAuthSession,
+  type SessionRefreshDeps,
+} from "../auth-restore";
+
+const session: PersistedAuthSession = {
+  account_id: "account-a", email: "a@example.com", refresh_token: "refresh-old",
+};
+
+function deps(overrides: Partial<SessionRefreshDeps> = {}): SessionRefreshDeps {
+  return {
+    request: vi.fn().mockResolvedValue({
+      status: 200,
+      body: { access_token: "access-new", refresh_token: "refresh-new", expires_in: 600 },
+    }),
+    saveSession: vi.fn().mockResolvedValue(true),
+    clearSession: vi.fn().mockResolvedValue(undefined),
+    ensureKernel: vi.fn().mockResolvedValue(undefined),
+    establishRuntime: vi.fn().mockResolvedValue(undefined),
+    now: () => 1_000_000,
+    ...overrides,
+  };
+}
+
+describe("refreshPersistedSession", () => {
+  it("在线刷新保存轮换令牌并按 expires_in 计算有效期", async () => {
+    const d = deps();
+    const result = await refreshPersistedSession(session, d, 1, () => true);
+    expect(result).toMatchObject({
+      kind: "refreshed", access_token: "access-new", refresh_token: "refresh-new",
+      expires_at: 1_600_000, session_persistence: "encrypted",
+    });
+    expect(d.saveSession).toHaveBeenCalledWith({
+      account_id: "account-a", email: "a@example.com", refresh_token: "refresh-new",
+    });
+  });
+
+  it("5xx 与网络故障保留会话并返回 unavailable", async () => {
+    for (const request of [
+      vi.fn().mockResolvedValue({ status: 500, body: {} }),
+      vi.fn().mockRejectedValue(new Error("offline")),
+    ]) {
+      const d = deps({ request });
+      const result = await refreshPersistedSession(session, d, 1, () => true);
+      expect(result.kind).toBe("unavailable");
+      expect(d.clearSession).not.toHaveBeenCalled();
+      expect(d.saveSession).not.toHaveBeenCalled();
+    }
+  });
+
+  it("明确 401 才清会话并返回 logged_out", async () => {
+    const d = deps({ request: vi.fn().mockResolvedValue({ status: 401, body: {} }) });
+    const result = await refreshPersistedSession(session, d, 1, () => true);
+    expect(result.kind).toBe("unauthenticated");
+    expect(d.clearSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("generation 失效的迟到响应不落盘、不返回新令牌", async () => {
+    const d = deps();
+    const result = await refreshPersistedSession(session, d, 1, () => false);
+    expect(result.kind).toBe("stale");
+    expect(d.saveSession).not.toHaveBeenCalled();
+  });
+
+  it("安全存储不可用时仅本次登录有效，不降明文", async () => {
+    const d = deps({ saveSession: vi.fn().mockResolvedValue(false) });
+    const result = await refreshPersistedSession(session, d, 1, () => true);
+    expect(result).toMatchObject({ kind: "refreshed", session_persistence: "memory_only" });
+  });
+});
+
+describe("restoreAccount", () => {
+  it("先启动内核再刷新，恢复成功返回账号展示信息", async () => {
+    const calls: string[] = [];
+    const d = deps({
+      ensureKernel: vi.fn(async () => { calls.push("kernel"); }),
+      request: vi.fn(async () => {
+        calls.push("refresh");
+        return { status: 200, body: { access_token: "a", refresh_token: "r", expires_in: 60 } };
+      }),
+      establishRuntime: vi.fn(async () => { calls.push("runtime"); }),
+    });
+    const result = await restoreAccount(session, d, 1, () => true);
+    expect(calls).toEqual(["kernel", "refresh", "runtime"]);
+    expect(result).toMatchObject({
+      restore_status: "restored", account: { account_id: "account-a", email: "a@example.com" },
+    });
+  });
+
+  it("内核故障返回 unavailable 且不刷新", async () => {
+    const d = deps({ ensureKernel: vi.fn().mockRejectedValue(new Error("kernel down")) });
+    const result = await restoreAccount(session, d, 1, () => true);
+    expect(result.restore_status).toBe("unavailable");
+    expect(d.request).not.toHaveBeenCalled();
+    expect(d.clearSession).not.toHaveBeenCalled();
+  });
+});

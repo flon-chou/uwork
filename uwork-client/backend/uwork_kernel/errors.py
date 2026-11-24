@@ -1,10 +1,4 @@
-"""域产品错误基类（code＋message 形制共享面）。
-
-阶段 5 瘦身轮（audit-kernel-budget-2026-11.md §4.3-4）：八域同构
-``__init__(code, message)`` 错误类收敛为单一基类；实例面 ``.code``/
-``.message``（＋可选 ``.extra`` 结构化附注）为端点层 detail 映射与测试
-断言的共享面，域子类只声明 docstring 与码语义。
-"""
+"""域产品错误基类与统一 HTTP 映射（code/message/extra）。"""
 
 from __future__ import annotations
 

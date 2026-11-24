@@ -1,8 +1,4 @@
-"""内核票据签发与校验（P-6；glossary「内核票据」、SELFBUILD-09、HAZARD-18）。
-
-票据 = base64(account_id) + "." + expiry_epoch + "." + hmac_sha256(secret, 前两段)。
-中间件验签后注入官方 ``x-user-id``；入站明文 ``x-user-id`` 一律剥离（HAZARD-18）。
-"""
+"""内核票据签发/校验；验签后注入 x-user-id 并剥离入站明文头。"""
 
 from __future__ import annotations
 
@@ -48,14 +44,7 @@ def verify_ticket(secret: bytes, ticket: str | None) -> str | None:
 
 
 class TicketMiddleware:
-    """产品壳级 ASGI 中间件（T03 单账号运行时，§3.2）。
-
-    - expected_account 非空（账号运行时）：白名单前缀免票据；其余路径强制内核
-      票据且主体必须匹配本运行时账号——官方业务面不接受其他账号票据。
-    - expected_account 为空（引导运行时）：同上白名单＋设备通道票据可用；
-      官方业务执行面（其余路径）一律 401，不开放（§3.2「未登录时只运行认证
-      引导代理」）。
-    """
+    """票据门：账号运行时校验主体，引导运行时封锁官方业务面。"""
 
     def __init__(
         self,

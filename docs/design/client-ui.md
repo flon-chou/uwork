@@ -1,77 +1,102 @@
 # 客户端统一 UI&UX 设计（client-ui）
 
-> 文档角色：uwork-client 渲染层视觉与交互的唯一真源｜状态：基线 v1（2026-11-23 重设计轮）｜上游：[architecture.md](architecture.md) §13.5、[software-design.md](software-design.md) §11.1｜平行文档：[console-ui.md](console-ui.md)（console 端，不共用本表 token）。
-> 术语口径：[glossary.md](glossary.md) A.2.8「外观／皮肤」。需求判据仍回指 [client.md](client.md) 三端故事 Given/When/Then。
+> 文档角色：uwork-client 渲染层视觉与交互的唯一真源｜状态：v1.6 整改基线（2026-11-24）｜上游：[architecture.md](architecture.md) §13.5、[software-design.md](software-design.md) §11.1｜平行文档：[console-ui.md](console-ui.md)（不共用本表 token）。
+> 术语口径：[glossary.md](glossary.md) A.2.8「外观／主题包」。需求判据回指 [client.md](client.md) 三端故事 Given/When/Then。
 
 ## 1. 艺术方向与原则
 
-- **纸墨方向**：政务文书的纸感——暖米白表面族＋墨色文本＋黛青主色＋朱砂印点缀。朱砂只承担品牌印章与装饰（标识、认证页氛围、头像渐变），**不承担语义错误**（错误另有状态色）。
+- **纸墨方向**：暖纸表面族＋墨色文字＋青绿主色，强调中性、克制、可读；不做「政务文书」主题化包装，不设朱砂印章品牌职责。认证页既有印章保留，不承担外壳品牌识别。
 - 去 Web 管理端化：桌面高密度（正文 14、元信息 ≥12、字距 -0.005em）；无面包屑；每页一个主任务、一个视觉入口。
-- 实色表面＋阴影层级＋氛围光池承担分区与深度；**全仓禁 backdrop-filter/vibrancy**（唯一例外：认证页品牌面装饰极光的 blur 滤镜）。
+- 实色表面＋阴影层级承担分区与深度；全仓禁 backdrop-filter/vibrancy（唯一例外：认证页品牌面装饰极光的 blur 滤镜）。
 - 渐变配额制：同屏 hero 渐变 ≤1、渐变文字 ≤1 且不同屏；导航/侧栏/气泡/表格零渐变。
-- 对标取证（2026-11-23 源码级）：WorkDeck（token 两轴与表面递进）、QwenPaw（暖中性画布＋accent 克制＋单行工具卡）、Octop（双属性换肤＋过程折叠条）、CodeX 桌面端（纸感极简与阅读列宽）。借鉴机制不搬消费级配色。
+- 对标只借结构与机制：WorkDeck 的侧栏密度、会话行与输入卡；QwenPaw 的暖中性画布；不搬消费级配色、壁纸或命令面板。
 
 ## 2. 应用外壳与窗口
 
-- 结构：锚色侧栏 232px（折叠 64px）＋主卡（四边 6px 间隙环露 sunken 底板、圆角 14、1px 描边、xs 影）。分区靠色阶差，不由分隔线承担。
-- 侧栏：顶部 48px 拖拽区（macOS 红绿灯内嵌，主进程 `trafficLightPosition {x:16,y:18}`）→ 品牌行（朱砂印＋字标）→「新会话」实底主钮（每次新建会话，各落按会话默认空间）→ 会话/空间两组列表（US-CLI-16：上组「按会话」平铺、下组「自定义空间」可展开，两组头部可收起；空间行带管理入口进 `/workspace?space=`；折叠态不渲染；内核不可达时显式报不可用并可重试，不伪装空态）→ 分组导航（工作台／能力／账号）→ 底部账户行（头像＋邮箱＋行尾设置图标入口，2026-11-23 用户裁定；折叠态纵向堆叠）。
-- 窗口：1280×820、min 960×640；macOS `titleBarStyle: hidden`；`backgroundColor` 同步当前皮肤 sunken 值；首帧种子经建窗 URL `uwBrightness/uwTheme` 传入，index.html 内联脚本首帧前落 data 属性。
-- 游客面（计费公开浏览）：slim 顶栏＋主卡，无侧栏。
-- 浮层（Modal/Dropdown/Popover/Tooltip）一律 `-webkit-app-region: no-drag`。
+- 结构：侧栏 232px（折叠到 **0 宽**）＋主卡（四边 4px 间隙环、圆角 14、1px 描边、xs 影）；侧栏无分隔线，分区靠表面色阶差。
+- 顶部：macOS 48px 拖拽区，红绿灯内嵌（`trafficLightPosition {x:16,y:18}`）；Windows 保留系统标题栏，侧栏顶部留一行折叠钮，不做自绘顶条。浮层一律 `-webkit-app-region: no-drag`。
+- 品牌行：中性字标「UWork」，无印章、无副题。
+- 上部导航：新会话（普通行＋快捷键提示）、工作空间；新会话只进草稿空态，不预建官方会话。
+- 会话列表：占满中部、独立滚动；上组「按会话」平铺、下组「自定义空间」，均可收起。基座用 AntD X `Conversations`，产品层只补最小键盘包装与迁移菜单容器。
+- 底部导航：专家、能力市场、知识库、计费与套餐；无分组标题、平铺、锚定底部。账户菜单含账号信息、我的组织、外观、设置、退出登录。
+- 账户区：头像＋邮箱＋用量速度计＋设置齿轮；用量浮层见 §2.8。
+- 折叠：`data-collapsed` ＋0 宽，不保留 64px 分支；主卡左上角悬浮展开钮。macOS 非全屏左侧留 116px、全屏留 48px 以避让红绿灯。状态设备级持久化。
+- 导航态：悬停与在位同形（底色加主文字色），在位额外字重 500；无指示条、无品牌淡染。
+- 窗口：1280×820、min 960×640；macOS `titleBarStyle: hidden`；首帧只带明度种子，窗口 `show:false` 到就绪再显示。非对话页页头兼作拖拽区。
+- 游客框：slim 顶栏＋四边 4px 间隙主卡，无侧栏。
 
-## 3. Token 体系与换肤
+## 3. Token 体系与明度
 
-- 四层：L0 种子 → L1 antd 算法派生（禁自造色阶）→ L2 语义 token `--uw-*`（**唯一声明处 `src/renderer/src/theme/tokens.css`**）→ L3 组件只引用 L2/L1。**组件零色值字面量、零 isDark 分支**。
-- 两轴：`data-uw-brightness="light|dark"` × `data-uw-theme="<皮肤id>"`，挂 `<html>`；切换只改属性与 ConfigProvider 种子，不重渲染业务树。
-- 皮肤＝稀疏覆盖层 `theme/skins/<id>.css`，**白名单**＝`theme/skins.ts` `SURFACE_TOKENS`（表面族/描边/动作/选中/面级悬停/渐变/氛围）；文字、状态色、图表色、几何不开放覆盖。内置：纸墨（default）、黛山（dai）。
-- antd 桥接（`theme.ts`）：algorithm 按明度；`colorPrimary`＝皮肤种子（暗档喂校准量）；alias 钉 `var(--uw-bg-container/elevated/canvas/mask/tooltip)`、描边、链接、`boxShadowSecondary`；组件层 Button 只钉字重 500（外观单一真相＝算法＋种子）。
-- 对比度断言面：`APPEARANCE_TOKEN_MATRIX`（默认皮肤四值）正文/次级文本对容器/页面背景 ≥4.5（WCAG AA），测试看守。
-- 表面梯规范（A-1 重设计 2026-11-23）：两轴各锚定单一色相（亮轴暖纸、暗轴墨绿；皮肤暗轴随其主色相——黛山靛蓝），表面六档 sunken→layout→sidebar→canvas→container→elevated 相邻 ΔL*≥2（暗轴 2.0~5.3），海拔只升不降；侧栏为独立锚面、与画布 ΔL*≥2.5（修正前暗轴两者仅差 0.4，整窗糊成一片——「深黑块」观感的结构性根因）。亮轴海拔差由阴影补强（elevated 档 ΔL 小为常态）；暗轴 hero 带取 container→canvas 间洗染、与画布可辨。遮罩与提示底为功能件，不入表面梯。
-- 暗轴表面梯取值：默认皮肤 #131813→#171c16→#1d231c→#232921→#2b332a→#343d32；黛山 #10131c→#141826→#1a1f31→#1f2539→#28304a→#323b59。亮轴经同规范复核达标，取值不变。
+- 四层：L0 实色种子 → L1 antd 算法派生 → L2 语义 token `--uw-*`（唯一声明处 `theme/tokens.css`）→ L3 组件只引用 L2/L1。组件零色值字面量、零 isDark 分支。
+- 唯一轴：`data-uw-brightness="light|dark"`；`appearance.mode=light|dark|system`。删除皮肤轴、覆盖层、白名单与 `appearance.theme` 生效键；存量值只忽略，不报损坏。
+- antd 桥接：algorithm 按明度；实色种子不喂 `var()`；alias 钉语义 token，Button 只钉字重 500。
+- 对比度：`APPEARANCE_TOKEN_MATRIX` 正文/次级文本对容器/页面背景 ≥4.5；实际渲染取色复验。
+- 表面梯：sunken→layout→sidebar→canvas→container→elevated 相邻 ΔL*≥2，侧栏与画布 ΔL*≥2.5；海拔只升不降。遮罩与提示底为功能件，不入表面梯。
+- 默认纸墨暗轴六档：#131813→#171c16→#1d231c→#232921→#2b332a→#343d32；亮轴取值不变。
 - 主色双职分离：填充用 `--uw-action-primary`，文字/图标用 `--uw-action-primary-text`；divider 恒 `color-mix(in srgb, var(--uw-text-primary) 10%, transparent)`。
-- 持久化：`settings.device.json` `appearance.mode`/`appearance.theme`（§11.1）；App 启动同批恢复；设置页即时生效。
+- 持久化：`settings.device.json` 仅 `appearance.mode`；App 启动同批恢复，主进程首帧设 `nativeTheme.themeSource`。
 
 ## 4. 交互态
 
-- 选中双通道：底色＋至少一个非颜色通道（字重 500／左缘指示条）；侧栏与列表行选中＝`--uw-selected-bg`＋`--uw-selected-fg`＋字重＋指示条。
-- hover ≠ selected：面级（卡片）用 `--uw-hover-brand` 品牌淡染；控件级用 `--uw-hover-bg` 中性洗染；侧栏行 hover 用 `--uw-nav-item-bg`。
+- 选中双通道：侧栏与列表行＝`--uw-selected-bg`＋`--uw-selected-fg`＋字重 500；不用指示条。
+- hover ≠ selected：面级用 `--uw-hover-brand`，控件级用 `--uw-hover-bg`，侧栏行用 `--uw-nav-item-bg`。
 - 焦点环统一 `:focus-visible` → `--uw-action-ring`；禁裸 `:focus`。
 - 按钮三档同层级同高（页面 36／卡片 32／行内 24）；点击目标 ≥24×24。
-- 危险操作二次确认（退出登录/退订/删除）；终态提示用气泡内弱化文字，禁顶部横幅与 Alert 框（离线横幅为既有边界提示例外）。
+- 危险操作二次确认；对话终态用气泡内弱化文字，不用 Alert 框或顶部横幅。
 
 ## 5. 页面形制
 
-- 共享容器（`components/shell.css`）：`.uw-page`（滚动）→ `.uw-page-inner`（1080）／`.uw-page-inner-narrow`（760）；页头 `.uw-page-head`＋`.uw-page-title`（20/650）＋`.uw-page-sub`（13 tertiary）。
-- 概览：hero 带（同屏唯一渐变面）＋快捷入口网格（3 列，面级 hover）＋账号与数据卡。
-- 会话工作台：860px 阅读列单源（消息列与输入壳同读）；用户气泡实底靠右（圆角 14/14/4/14）；AI 裸排画布（无底无边无影）；思考/工具过程＝outlined 弱化小条；终态行弱化文字；输入壳容器底＋focus 双层环（边框主色＋4px soft 外圈）；轮末消耗行右对齐 12px tabular-nums。
-- 工作空间＝空间管理详情面（入口＝侧栏空间行管理钮 `/workspace?space=`，不再是导航项）：双栏（左 300px 空间列表＋右详情，支持 ?space= 预选）；行选中双通道；详情面板＝容器底卡（文件夹绑定/记忆）。
-- 认证页：双栏（左品牌面 44% 纸底＋淡极光＋印章水印标语；右表单面 320px 列）；主 CTA 44px 渐变主钮＋keylight；窄窗（<860px）收品牌面。
-- 设置：外观段＝明度三选一（Segmented，radio 语义）＋皮肤预设卡（预览三色＋aria-pressed）；模型偏好与关于更新段堆叠；页面入口＝侧栏底部账户行行尾图标钮（2026-11-23 用户裁定）。
+- 共享容器：`.uw-page`（滚动）→ `.uw-page-inner`（1080）／`.uw-page-inner-narrow`（760）；页头兼作拖拽区。
+- **新会话空态**：AntD X `Welcome` 一句按时段问候＋`Prompts` 预置问题＋居中输入卡；点击提示只填入，不发送；无独立欢迎页或概览页。
+- 会话工作台：860px 阅读列单源；用户气泡实底靠右，AI 裸排画布；思考折叠、工具过程弱化、终态行弱化。消息流唯一状态源为 `chatStreamReducer`，输入唯一载体为 `ChatComposer`。
+- 会话列表：`Conversations` 提供分组、折叠、在位态、点击菜单与数字快捷键；行最小高 32px、标题 13px，附时间或运行/待确认状态。本期菜单仅「迁移到空间…」。
+- 输入区：底部悬浮卡与阅读列同宽、圆角 10、无边框、sm 影；`Sender` 自动增高 3～6 行，Enter 发送、Shift+Enter 换行、组合输入回车不发送；回复中 `loading` 硬禁发送。工具条左工作空间 chip、右模型 pill 与发送/停止；无附件入口。
+- 工作空间：空间列表＋详情双栏，支持 `?space=` 预选；入口在上部导航与空间行管理钮。
+- 计费与套餐：`/billing` 唯一页面；用量浮层、个人月付/年付套餐、订阅四态与现有订单统一呈现，不设独立升级页。
+- 认证页：双栏品牌面＋表单面，既有 `BrandSeal` 保留；窄窗收品牌面。
+- 设置：模型偏好、账号与安全、本地数据、通知、网络、内核与诊断、关于更新；常驻「导入旧能力」入口；**不保留外观段**，外观只在账户菜单画廊。
 
-## 6. 字体、几何与动效
+## 6. 登录记忆、用量与页面完整性
 
-- 字体栈：系统栈（PingFang SC 优先）；等宽＝ui-monospace 族。字号阶梯 11/12/13/14/16/20/28；hero 档仅限统计数值与空态。
+### 2.7 登录记忆与恢复
+
+- 登录/注册成功后自动缓存规范化邮箱；登录页异步回填，密码为空；退出保留邮箱，不存密码或令牌。
+- App 是唯一启动恢复调用点，结果写 `authStore.restoreStatus`；邀请注册页只读统一状态。先启动引导内核，再刷新 access，成功切账号运行时。
+- 401／refresh 复用／会话撤销才清持久会话；网络、5xx、内核或安全存储故障保留会话并显示重试。退出/切号使旧刷新代际失效，迟到响应不得复活账号。
+- 安全存储不可用时仅本次内存登录有效，明确提示，绝不降为明文。
+
+### 2.8 用量摘要与套餐升级
+
+- 速度计打开「我的用量」：套餐内 Credits、资源包、刷新日/到期日与「查看详情」；不可靠归因时资源包分项为空，降级为总额＋订阅摘要，不伪造 0。
+- `PlanPurchaseFlow` 是唯一持有渠道、订单、二维码并调用下单/轮询的组件；套餐卡与订阅卡只展示数据并回调。
+- 只展示个人套餐与月付/年付；标题和权益取真实字段。无订阅立即订阅、active 差价升级、past_due 恢复续订、canceled 重新下单。
+
+### 2.9 页面与操作完整性
+
+- `routes.ts` 是路由与导航清单唯一真源；App 只映射页面元素，AppShell 只派生导航；未知路径 404，不回首页循环。
+- 管理/迁移入口统一 `/capabilities?view=installed`；知识库固定示例导入按钮删除。非 200、网络异常与空态分开，动作失败给可重试原因。
+
+## 7. 字体、几何与动效
+
+- 字体栈：系统栈（PingFang SC 优先）；等宽＝ui-monospace。字号阶梯 11/12/13/14/16/20/28。
 - 圆角单源：控件 6／面 10／窗口主卡与认证大控件 14／胶囊 999。
-- 动效：120/180/280ms 三档＋两条 easing；`prefers-reduced-motion` 全归零；hover 只换背景色，不用 transform 浮动。
-- 滚动条：细轨（8px）令牌取色、thumb 圆角胶囊、hover 加深；保留滚动功能。
+- 动效：120/180/280ms 三档；`prefers-reduced-motion` 全归零；hover 只换背景色。
+- 滚动条始终不可见但保留滚动能力。
 
-## 7. 红线
+## 8. 红线
 
-- 设置面禁壁纸/拟态玻璃/自定义 CSS 注入入口（§11.1）；皮肤＝内置预设稀疏覆盖，不是用户样式注入。
-- 全仓零 backdrop-filter（§1 例外件除外）；零色值字面量（组件层）。
-- 对比度分角色：正文 ≥4.5；控件边界经底色差＋阴影多通道可辨，边框色不单独承担 3:1（2026-11-23 A-5 用户裁定改措辞——边框取值偏浅属有意为之，分区由表面递进承担）；皮肤覆盖不得破坏文字对比（文字不在白名单）。
-- 主题/皮肤切换布局位移必须为 0；antd 轴与 CSS 轴同档（同一次 effect 落属性）。
+- 设置与外观画廊禁壁纸、拟态玻璃、自定义 CSS 注入；主题包为 P2 演进位，本期不实现。
+- 全仓零 backdrop-filter（认证页例外件除外）；组件层零色值字面量。
+- 正文对比度 ≥4.5；控件边界经底色差＋阴影多通道可辨，边框色不单独承担 3:1。
+- 明度切换布局位移为 0；antd 轴与 CSS 轴同次生效。
 - 渲染层禁导入 electron；窗口/平台能力经主进程与 preload 白名单。
 
-## 8. 皮肤扩展流程
+## 9. 主题演进位（P2）
 
-1. `theme/skins/<id>.css`：仅白名单键、两明度各一段选择器 `[data-uw-theme="<id>"][data-uw-brightness="…"]`。
-2. `theme/skins.ts`：manifest 登记 `{id,name,seedPrimary,preview}`。
-3. 主进程 `settings.ts` `SKIN_IDS` 登记 id（键域枚举真源 §11.1）。
-4. 验收：对比度断言过、皮肤切换位移 0、设置页预览卡可见可选。
+主题包只登记为未来可选扩展位；当前不设皮肤注册表、覆盖层、白名单或用户样式注入。若后续立项，须先回写本文件与软件设计，再实现独立验收。
 
-## 9. 验收判据（回指测试）
+## 10. 验收判据（回指测试）
 
-- 外观三 radio（浅色/深色/跟随系统）＋皮肤卡 aria-pressed；设置面负例（壁纸/玻璃/自定义 CSS 文案零命中）。
-- `APPEARANCE_TOKEN_MATRIX` 三对 fg/bg 对比度 ≥4.5；dark/light algorithm 不同。
-- 各页测试锚点（data-testid/精确文案/role）以 client.md 故事与现有组件测试为准，重设计不得破坏。
+- 外观画廊三项 radio（浅色/深色/跟随系统）可键盘操作、即时持久化；设置面与画廊无壁纸/玻璃/CSS 入口。
+- 两明度角色对比度 ≥4.5，表面梯与色值字面量棘轮通过。
+- 新会话空态、会话列表、输入区、0 宽折叠、用量浮层、套餐四态、登录恢复与 404 均有组件/真实浏览器证据。

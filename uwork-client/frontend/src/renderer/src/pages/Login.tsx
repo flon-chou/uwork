@@ -25,13 +25,19 @@ export function Login() {
     },
   });
 
+  const { data: lastAccount, isLoading: lastAccountLoading } = useQuery({
+    queryKey: ["last-account"],
+    staleTime: Infinity,
+    queryFn: () => authApi().getLastAccount(),
+  });
+
   let body: React.ReactNode;
-  if (isLoading) {
+  if (isLoading || lastAccountLoading) {
     body = <Skeleton active paragraph={{ rows: 4 }} />;
   } else if (isError || !data) {
     body = <Alert type="error" message="配置加载失败" description="网络异常，请稍后重试" />;
   } else {
-    body = <ConfiguredLogin config={data} navigate={navigate} />;
+    body = <ConfiguredLogin config={data} navigate={navigate} defaultEmail={lastAccount?.email ?? ""} />;
   }
   return (
     <AuthLayout
@@ -46,9 +52,11 @@ export function Login() {
 function ConfiguredLogin({
   config,
   navigate,
+  defaultEmail,
 }: {
   config: AuthConfig;
   navigate: ReturnType<typeof useNavigate>;
+  defaultEmail: string;
 }) {
   const flags = config.login_methods as unknown as Record<string, boolean>;
   const order = config.login_page.method_order;
@@ -57,7 +65,9 @@ function ConfiguredLogin({
   const items = enabled.map((method) => ({
     key: method,
     label: METHOD_LABELS[method] ?? method,
-    children: method === "email_password" ? <EmailPasswordForm navigate={navigate} /> : null,
+    children: method === "email_password"
+      ? <EmailPasswordForm navigate={navigate} defaultEmail={defaultEmail} />
+      : null,
   }));
   return (
     <>
@@ -92,8 +102,11 @@ function ConfiguredLogin({
 }
 
 /** 错误文案直接展示后端 detail（服务端已做防枚举统一，前端不区分账号/密码错）。 */
-function EmailPasswordForm({ navigate }: { navigate: ReturnType<typeof useNavigate> }) {
+function EmailPasswordForm({ navigate, defaultEmail }: {
+  navigate: ReturnType<typeof useNavigate>; defaultEmail: string;
+}) {
   const [error, setError] = useState<string | null>(null);
+  const [memoryOnly, setMemoryOnly] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const onFinish = async (values: { email: string; password: string }) => {
     setSubmitting(true);
@@ -101,17 +114,21 @@ function EmailPasswordForm({ navigate }: { navigate: ReturnType<typeof useNaviga
     const result = await authApi().login({ email: values.email, password: values.password });
     setSubmitting(false);
     if (result.status === 200) {
+      setMemoryOnly(result.body.session_persistence === "memory_only");
       authStore.set({
         accountId: String(result.body.account_id ?? ""),
-        email: values.email,
+        email: typeof result.body.email === "string" && result.body.email
+          ? result.body.email : values.email,
       });
-      navigate("/home");
+      authStore.setRestoreStatus("restored");
+      navigate("/");
       return;
     }
     setError(detailOf(result));
   };
   return (
-    <Form layout="vertical" onFinish={onFinish}>
+    <Form layout="vertical" onFinish={onFinish} initialValues={{ email: defaultEmail }}>
+      {memoryOnly && <Alert type="warning" showIcon message="仅本次登录有效" description="安全存储不可用，退出后需重新登录。" />}
       <Form.Item
         label="邮箱"
         name="email"

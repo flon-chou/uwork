@@ -369,9 +369,8 @@ def test_l1_second_half_trial_default_space_round_consumption(
     )
     assert gateway_token.status_code == 200, gateway_token.text
 
-    # —— 账号运行时内核（进程内真起：票据同密钥；Bearer 注入计费门）——
+    # —— 账号运行时内核（进程内真起：票据同密钥；认证经正式端点推送）——
     monkeypatch.setenv("UWORK_DATA_ROOT", str(data_root))
-    monkeypatch.setenv("UWORK_KERNEL_BEARER", user["access_token"])
     from uwork_kernel.app import build_app
 
     app = build_app(
@@ -385,6 +384,14 @@ def test_l1_second_half_trial_default_space_round_consumption(
     ticket = auth_headers(account_id)
     try:
         with httpx.Client(base_url=base, headers=ticket, trust_env=False, timeout=60) as c:
+            armed = c.put(
+                "/v1/kernel/auth",
+                json={
+                    "login_token": user["access_token"],
+                    "gateway_token": gateway_token.json()["token"],
+                },
+            )
+            assert armed.status_code == 200, armed.text
             identity = c.post(
                 "/v1/device/identity",
                 json={
@@ -402,7 +409,7 @@ def test_l1_second_half_trial_default_space_round_consumption(
                 json={
                     "data": {
                         "type": "uwork_gateway_credential",
-                        "api_key": gateway_token.json()["token"],
+                        "api_key": "uwork-runtime-gateway-token",
                         "base_url": f"{SERVER_BASE}/api/v1/model-gateway/v1",
                     }
                 },

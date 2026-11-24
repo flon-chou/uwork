@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useNavigate, useParams } from "react-router";
-import { Button } from "antd";
-import { Home } from "./pages/Home";
+import { Alert, Button } from "antd";
 import { Login } from "./pages/Login";
 import { Forgot } from "./pages/Forgot";
 import { Register } from "./pages/Register";
@@ -21,11 +20,11 @@ import Knowledge from "./pages/Knowledge";
 import Capabilities from "./pages/Capabilities";
 import Experts from "./pages/Experts";
 import MigrationWizard from "./pages/MigrationWizard";
+import { NotFound } from "./pages/NotFound";
+import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
-import { BrandSeal } from "./components/BrandSeal";
-import { authStore, useAuthStore } from "./authStore";
+import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
-import { themeStore } from "./themeStore";
 
 /** T-a07：路由参数→Chat props 适配（sessionId/agentId 由导航态携带）。 */
 function ChatRouteWithParams() {
@@ -54,7 +53,6 @@ function GuestFrame({ children }: { children: React.ReactNode }) {
           flex: "none",
         }}
       >
-        <BrandSeal size={24} />
         <span style={{ fontSize: 15, fontWeight: 700 }}>UWork</span>
         <span style={{ flex: 1 }} />
         <Button type="primary" size="small" onClick={() => navigate("/login")}>
@@ -70,36 +68,28 @@ function GuestFrame({ children }: { children: React.ReactNode }) {
 
 export function App() {
   const loggedIn = useAuthStore((s) => s !== null);
-  // T03：启动时经命名 restore IPC 恢复持久会话（加密载体；失败＝重新登录，§3.2）
-  // 外观/皮肤同批恢复（首帧种子见 index.html；此处落 store 驱动 antd 轴）
-  const [restoring, setRestoring] = useState(true);
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
+  const restoreStatus = useRestoreStatus();
+  const runRestore = useCallback(async () => {
+    authStore.setRestoreStatus("restoring");
+    try {
       const [result, appearance] = await Promise.all([
         window.uwork.auth.restore(),
-        // 防御式读取：桩桥可无外观成员
         Promise.resolve(window.uwork.settings.getAppearance?.() ?? null).catch(() => null),
       ]);
-      if (cancelled) return;
-      if (appearance !== null) {
-        if (appearance.mode === "light" || appearance.mode === "dark" || appearance.mode === "system") {
-          appearanceStore.set(appearance.mode);
-        }
-        if (typeof appearance.theme === "string") themeStore.set(appearance.theme);
+      if (appearance !== null && (appearance.mode === "light" || appearance.mode === "dark" || appearance.mode === "system")) {
+        appearanceStore.set(appearance.mode);
       }
-      if (result.account !== null) {
-        authStore.set({
-          accountId: result.account.account_id,
-          email: result.account.email,
-        });
+      authStore.setRestoreStatus(result.restore_status);
+      if (result.account !== null && result.restore_status === "restored") {
+        authStore.set({ accountId: result.account.account_id, email: result.account.email });
+      } else if (result.restore_status === "logged_out") {
+        authStore.set(null);
       }
-      setRestoring(false);
-    })();
-    return () => {
-      cancelled = true;
-    };
+    } catch {
+      authStore.setRestoreStatus("unavailable");
+    }
   }, []);
+  useEffect(() => { void runRestore(); }, [runRestore]);
   // 阶段 4 T13：uwork://invite?token=… 唤起导航（仅 token；无凭证）＋组织页路由
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -110,34 +100,48 @@ export function App() {
     });
     return off;
   }, [navigate]);
-  if (restoring) return null;
+  if (restoreStatus === "restoring" || restoreStatus === "idle") return null;
+  if (restoreStatus === "unavailable") {
+    return (
+      <div className="uw-page">
+        <div className="uw-page-inner-narrow">
+          <Alert type="warning" showIcon title="登录状态暂时无法恢复"
+            description="持久会话已保留。请检查网络或本地内核后重试。" />
+          <Button style={{ marginTop: 12 }} onClick={() => void runRestore()}>重试恢复</Button>
+        </div>
+      </div>
+    );
+  }
 
   const guarded = (page: React.ReactNode) =>
     loggedIn ? <AppShell>{page}</AppShell> : <Navigate to="/login" replace />;
 
+  const elementFor = (path: string): React.ReactNode => {
+    switch (path) {
+      case "/": return loggedIn ? <AppShell><Chat sessionId={null} agentId={null} /></AppShell> : <Navigate to="/login" replace />;
+      case "/login": return <Login />;
+      case "/register": return <Register />;
+      case "/forgot": return <Forgot />;
+      case "/invite": return inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />;
+      case "/organization": return guarded(<Organization />);
+      case "/billing": return loggedIn ? <AppShell><Billing /></AppShell> : <GuestFrame><Billing /></GuestFrame>;
+      case "/settings": return guarded(<Settings />);
+      case "/workspace": return guarded(<Workspace />);
+      case "/chat": return guarded(<Chat sessionId={null} agentId={null} />);
+      case "/chat/:sessionId/:agentId": return guarded(<ChatRouteWithParams />);
+      case "/knowledge": return guarded(<Knowledge />);
+      case "/capabilities": return guarded(<Capabilities />);
+      case "/experts": return guarded(<Experts />);
+      case "/migration": return guarded(<MigrationWizard />);
+      default: return <NotFound />;
+    }
+  };
+
   return (
     <Routes>
-      <Route path="/" element={<Navigate to={loggedIn ? "/home" : "/login"} replace />} />
-      <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Register />} />
-      <Route path="/forgot" element={<Forgot />} />
-      <Route path="/invite" element={inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />} />
-      <Route path="/home" element={guarded(<Home />)} />
-      <Route path="/organization" element={guarded(<Organization />)} />
-      {/* 阶段 5 T-d03：计费页路由（T-d01：游客可浏览套餐与价格表——购买引导登录） */}
-      <Route
-        path="/billing"
-        element={loggedIn ? <AppShell><Billing /></AppShell> : <GuestFrame><Billing /></GuestFrame>}
-      />
-      <Route path="/settings" element={guarded(<Settings />)} />
-      <Route path="/workspace" element={guarded(<Workspace />)} />
-      <Route path="/chat" element={guarded(<Chat sessionId={null} agentId={null} />)} />
-      <Route path="/chat/:sessionId/:agentId" element={guarded(<ChatRouteWithParams />)} />
-      <Route path="/knowledge" element={guarded(<Knowledge />)} />
-      <Route path="/capabilities" element={guarded(<Capabilities />)} />
-      <Route path="/experts" element={guarded(<Experts />)} />
-      <Route path="/migration" element={guarded(<MigrationWizard />)} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      {routeItems.map((item) => (
+        <Route key={item.path} path={item.path} element={elementFor(item.path)} />
+      ))}
     </Routes>
   );
 }

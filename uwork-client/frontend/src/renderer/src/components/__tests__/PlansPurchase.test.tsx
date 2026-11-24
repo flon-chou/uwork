@@ -86,7 +86,7 @@ describe("套餐浏览与购买（T-d01 前端半边）", () => {
     renderBilling();
     const card = await screen.findByTestId("plan-card-pv0000000001");
     expect(within(card).getByText(/19\.90/)).toBeInTheDocument();
-    expect(within(card).getByText(/按月/)).toBeInTheDocument();
+    expect(within(card).getByText(/月付/)).toBeInTheDocument();
     expect(within(card).getByText(/2,000/)).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: /购\s*买/ })).toBeInTheDocument();
   });
@@ -105,6 +105,7 @@ describe("套餐浏览与购买（T-d01 前端半边）", () => {
     renderBilling();
     const card = await screen.findByTestId("plan-card-pv0000000001");
     await user.click(within(card).getByRole("button", { name: /购\s*买/ }));
+    await user.click(await screen.findByRole("button", { name: /确\s*认\s*下\s*单/ }));
     // 下单调起（渠道默认微信）
     expect(createOrder).toHaveBeenCalledWith(
       expect.objectContaining({ plan_version_id: "pv0000000001" }),
@@ -123,11 +124,12 @@ describe("套餐浏览与购买（T-d01 前端半边）", () => {
     renderBilling();
     const card = await screen.findByTestId("plan-card-pv0000000001");
     await user.click(within(card).getByRole("button", { name: /购\s*买/ }));
+    await user.click(await screen.findByRole("button", { name: /确\s*认\s*下\s*单/ }));
     const modal = await screen.findByTestId("payment-modal");
     expect(modal).toBeInTheDocument();
     // 关闭按钮在 Modal footer（门户渲染，与内容区不同层级）
     await user.click(screen.getByTestId("payment-close"));
-    expect(await screen.findByTestId("payment-kept")).toBeInTheDocument();
+    expect((await screen.findAllByText(/订单保留，可稍后在套餐页继续支付/)).length).toBeGreaterThan(0);
   });
 
   it("游客可浏览：未登录显示套餐与「登录后购买」引导（购买不发起下单）", async () => {

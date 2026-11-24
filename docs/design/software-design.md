@@ -55,7 +55,7 @@
 ├── quarantine/                            # 设备级隔离区；禁止自动删除，清理须用户确认
 ├── install.db                             # 设备级安装记录与持久化安装操作
 ├── device.json                            # 设备身份（设备 ID+公钥指纹；私钥在 OS 钥匙串）
-├── settings.device.json                   # 设备级设置（外观/通知/托盘/网络；2026-11-07 设计轮增补 US-CLI-72/57/55/66/70，见 §11.1）
+├── settings.device.json                   # 设备级设置（明度/通知/托盘/网络/侧栏；见 §11.1）
 ├── logs/                                  # 日志（滚动，容量上限）
 ├── crash/                                 # 崩溃转储（上传后保留 7 天【示例】）
 ├── cache/                                 # 缓存（模型卡片、HTTP 缓存、更新包下载；可随时删）
@@ -65,6 +65,7 @@
 - 内核端口握手与单实例锁为进程临时文件，放 `tmp/`（重启即失效）。
 - 同机多账号：能力共享与私有边界见 §3.11。
 - 浏览器标签确认下载落 `cache/browser-downloads/`（2026-11-07 设计轮增补 US-CLI-68；cache/「可随时删」语义内，见 §11.10）。
+- 网关令牌密文落 Electron `userData/gateway-tokens/<account_id>.enc`，不在数据根；safeStorage 不可用时不落盘，登出/清本地数据时删除。内容 `{id, token}`，临时文件＋rename 原子替换。
 
 ## 1.4 目录属性表
 
@@ -73,7 +74,8 @@
 | `capabilities/**`（设备） | 安装记录 | 内核 | 能力安装 | 卸载/孤儿清理 | 可（走卸载流程） | 中（技能正文明文） | 无硬限，面板可视 |
 | `install.db` | 本文件 | 内核 | 首次安装 | — | 删=安装记录丢失（能力文件成孤儿，对账转隔离区） | 中 | — |
 | `device.json` | 云端设备注册 | 内核 | 首次启动 | 注销设备 | 删=设备身份重建（云端旧身份吊销） | 中 | — |
-| `settings.device.json` | §3.11.1/§11.1（2026-11-07 设计轮增补 US-CLI-72） | 主进程 | 首次启动 | 随「清除本地数据」重置默认 | 可（重置为默认值并提示） | 低（不含凭证与账号业务数据） | — |
+| `settings.device.json` | §3.11.1/§11.1 | 主进程 | 首次启动 | 随「清除本地数据」重置默认 | 可（重置为默认值并提示） | 低（不含凭证与账号业务数据） | — |
+| Electron `userData/gateway-tokens/<account_id>.enc` | 主进程网关令牌存储 | 主进程 | 登录/令牌签发 | 登出/切号/清本地数据 | 可（safeStorage 密文） | 高（凭证密文） | 单账号一个当前令牌 |
 | `logs/`、`crash/` | — | 主进程+内核 | 启动 | 滚动/7 天 | 可 | 中（脱敏后仍含元数据） | 日志 ≤500MB、转储 ≤1GB【示例】 |
 | `accounts/<key>/platform.db` | 本文件 | 内核 | 首次登录 | 退出登录可选清除 | 删=本地业务数据丢失 | 高 | — |
 | `accounts/<key>/engine.db` | 官方组件 | 内核（经官方接口） | 首次会话 | 随账号数据 | 删=会话与官方记录丢失 | 高（会话正文） | — |
@@ -87,7 +89,7 @@
 | `quarantine/` | 孤儿文件/异常制品，非缓存 | 内核 | 对账隔离 | 仅用户逐项确认 | 不自动删除；含账号内容时按账号隔离展示 | 高 | 达水位仅告警 |
 | `tmp/`（staging、锁） | 安装操作表/进程锁 | 内核 | 按需 | 操作已终态且无恢复/回滚引用后回收 | 活动操作及待恢复操作占用者不可扫 | 中 | ≤2GB【示例，超限告警】 |
 
-**凭证**：OS 钥匙串为唯一真相（macOS 钥匙串 / Windows 凭据管理器）；数据库只存 `key_ref` 引用；**任何凭证明文不落数据根**（红线）。官方凭证记录若实证明文落 engine 库 → 禁用官方存储、产品层转钥匙串（§3.10，实现前验证项）。
+**凭证（已验证结论）**：OS 钥匙串为唯一真相；任何凭证明文不落数据根。2026-11-24 探针实测官方 `CredentialRecord` 将 `POST /credential/` 的密钥明文写入账号 `engine.db`，因此禁用官方明文存储：产品层网关凭证的 `api_key` 只存占位串 `uwork-runtime-gateway-token`，真实令牌由 §7.1 `RuntimeAuthState` 提供；存量真实密钥必须经官方 `PATCH /credential/{id}` 原位清成占位串，失败即停并上报，不复用明文。
 
 ## 1.5 账号键与切换
 
@@ -106,7 +108,7 @@
 |---|---|---|---|---|---|---|
 | 卸载应用 | 停止操作后询问删或保留 | 逐账号确认，默认可保留 | 逐账号确认 | 无活动/恢复引用才删 | 单列清单确认，不能随 tmp 清空 | 应用安装目录由卸载器移除；用户文件不动 |
 | 清除本地数据 | 明确选中设备能力才清；重建设备身份前终止安装并恢复一致态 | 二次确认范围；含 raw/manifest/索引、平台与官方记录 | 未选中不动 | 仅回收无占用缓存/staging | 单独确认，禁止连带删除 | 不动 |
-| 切账号 / 退出 | 实体不动，清内存授权与账号装配 | 关闭句柄、保留；可选清除须确认含 KB 原始文件 | 目标目录激活 / 不动 | 保护安装操作占用路径 | 不动 | 不动 |
+| 切账号 / 退出 | 实体不动，清内存授权与账号装配；删除退出账号的网关令牌密文 | 关闭句柄、保留；可选清除须确认含 KB 原始文件 | 目标目录激活 / 不动 | 保护安装操作占用路径 | 不动 | 不动 |
 | 应用升级 | 不动；与能力安装互斥切换 | 不动 | 不动 | 仅清无活动/恢复引用 tmp | 不动 | 更新器保留两份应用回滚位 |
 | 首次启动 | 只读检测旧根并引导能力迁移 | 登录后按 account_id 创建 | 不动 | 按需创建 | 对账发现孤儿才创建 | 旧根只读 |
 | 备份导出（§8.11） | 不导出凭证或设备身份 | 空间配置/记忆/附件引用；可含 KB raw+manifest，不含派生索引 | 不涉及 | 不备份 | 不自动纳入 | 仅用户选择的导出目的地写入；绑定文件不改 |
@@ -1384,7 +1386,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 ## 3.10 凭证（红线）
 
 - 固定目录（技能/连接器/插件）**任何凭证不落盘**：连接器清单只存 `key_ref`（OS 钥匙串条目引用）；运行时由适配器从钥匙串取。
-- 官方 `CredentialRecord` 若实证明文落本地库 → 禁用官方明文存储、转钥匙串（§1.4 红线，实现前验证项）。
+- 官方 `CredentialRecord` 已实证明文落本地库（§1.4）：禁用官方明文存储。网关凭证只存占位串，真实令牌由 `RuntimeAuthState` 在构造模型时解析；连接器凭证仍按 OS 钥匙串引用。
 
 错误码登记（本节，2026-11-23 阶段 5 T-b07）：`CONNECTOR_CREDENTIAL_IN_MANIFEST`（连接器清单含凭证明文——§3.10 红线在扫描面强制：适配器扫描/装载即拒）；装载不可达沿用 §3.15 `CONNECTOR_ENDPOINT_UNREACHABLE`、缺授权沿用 §4.6 `CONNECTOR_AUTHORIZATION_MISSING`。适配器类型面（2.0.12 实证）：`StdioMCPConfig(type='stdio_mcp', command, args, env, cwd)`／`HttpMCPConfig(type='http_mcp', url, headers, timeout)`／`MCPClient(name, is_stateful, mcp_config=…)`（stdio 强制 stateful）／`LocalWorkspace.add_mcp(client, *, agent_id, session_id)`（异步持久化）——P-10f 核证回写。
 
@@ -1404,7 +1406,9 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | 层级 | 设置项 | 存储 | 生效 | 同步与冲突 |
 |---|---|---|---|---|
 | 账号级（云端单源） | 模型偏好（`business_model_preference`）、能力启停（US-CLI-37/71 同一账号级单源） | 云端为准+本地缓存（`system_preference_cache`，表已登记） | 下一轮（各主责故事口径） | 登录时/每日/进入设置页拉取；多端并发修改**后写胜出**（云端单值，无字段级合并、无版本冲突界面） |
-| 设备级（本地独立） | 外观（US-CLI-70）、通知（US-CLI-57）、网络（US-CLI-66）、窗口与托盘（US-CLI-55） | 本地配置，不参与同步 | 即时或重连 | 各设备独立；**外观/通知=设备级已裁（P-9 2026-11-07）**：「跟随系统」按各设备系统设置解析、OS 通知权限本身按设备授予 |
+| 设备级（本地独立） | 明度（US-CLI-70）、通知（US-CLI-57）、网络（US-CLI-66）、窗口与托盘（US-CLI-55）、侧栏折叠 | 本地配置，不参与同步 | 即时或重连 | 各设备独立；明度按设备系统解析；侧栏折叠为设备级布尔值 |
+
+- **设备键（2026-11-24 客户端整改登记）**：`composer.last_model_id`＝按 `account_id` 键控的映射；`migration.hint_dismissed`＝本设备所有账号一次性布尔值；`sidebar.collapsed`＝设备级布尔值；`auth.last_account_email`＝只存规范化邮箱。`appearance.mode` 为唯一外观生效键；存量 `appearance.theme` 仅忽略，不读取、不双轨。
 
 - **云端不可达**：读=用本地缓存并标注「缓存于 <时间>」（不静默假装已同步）；写=本地暂存并明确标注未同步（不静默丢失）。
 - **优先级（受约束项）**：组织策略 > 账号设置 > 平台默认（求值顺序与「更严格者胜」见 §5.3，三层拒绝兜底）；纯本地项不受组织策略约束。
@@ -1749,7 +1753,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | 席位 | 无 | 有（按席位计价/限额） | 组织套餐按 `seat_count` 计 |
 | 积分有效期 | 建议 12 个月，按批次过期 | 建议合同期内有效，可配置 | 组织客户对「过期」敏感 |
 | 赠送策略 | 注册赠送 + 活动赠送 | 首购赠送 + 续费赠送 | 赠送批次单独有效期（建议 30 天） |
-| 模型范围 | 全部公开模型 | 可由管理员收窄（白名单） | 组织可控成本 |
+| 模型范围 | 全部公开模型 | 可由管理员收窄（白名单） | 客户端输入区仅在所选空间 `owner_type=organization` 且 `owner_id` 等于当前 `org.me().organization.id`，且摘要含 `allowed_model_ids` 时按交集过滤；字段缺失＝未配置，个人空间不套组织策略 |
 | 思考档位/窗口上限 | 不限制（D-13 已决） | 预留位不启用（D-13 已决） | 预检系数仍按档位上调（成本预估） |
 | 并发会话 | 1–2 | 按席位 × 系数 | 防滥用 |
 | 耗尽边界 | 余额归零即停止新调用/工具 | 组织余额或成员月度额度任一归零即停止 | 不预扣、不冻结；仅已发出的单次模型调用可完成，尾差平台承担 |
@@ -1912,6 +1916,8 @@ platform_tail_k = increment_k - user_charge_k
 思考强度与上下文窗口直接放大消耗：预估提示按档位系数上调、按窗口比例上调（预检系数是成本预估，不是约束——D-13 已决不约束档位与窗口）；偏好面板在强度与窗口控件旁展示「成本影响」提示（如「高强度约使输出 token 增加 ~1.8×【示例系数】」）；D-13 已决不约束档位与窗口，组织策略表保留预留位不启用。压缩调用单列计费项（`compaction`）。
 
 ## 5.9 额度、充值、过期、退款与冲正（D-03 已决：可充值+按批次过期）
+
+**客户端用量摘要只读契约（2026-11-24）**：`buildUsageSummary(balance, subscription, plans, ledger)` 从现有只读响应归因，不新增支付通道：`plan_credits` 仅在订阅版本 `credits_included` 与有效批次可可靠关联时给出；`resource_pack` 仅在非订阅来源批次可可靠区分时给出，否则为 `null`；`refresh_at` 取订阅周期刷新日，`expires_at` 取当前订阅 `period_end`。数据不可用整体返回不可用状态，UI 显示重试；无法可靠归因时按 D-13 降级为总额＋订阅摘要，不伪造分项或 0。轮次消耗按 `reply_id` 匹配流水，不取全局最近一条。
 
 | 项 | 口径 |
 |---|---|
@@ -2252,6 +2258,20 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 - 实体：`business_account` / `business_account_identity`（登录方式凭证）/ `business_organization` / `business_membership` / `business_organization_invitation`（DDL 见 §2.7.1）。
 - 不变式：`business_account` 行恒有已验证邮箱；手机号/微信注册在邮箱验证前只存在 `business_registration_ticket` 临时凭证（TTL 30 分钟，不入账号表）。
 - 个人/组织是「账号 + 归属」两个维度；不存在「个人账号转组织账号」的操作。
+
+### 7.1.1 内核运行时认证状态（Q12，2026-11-24）
+
+`RuntimeAuthState` 是登录令牌与网关令牌的唯一来源：启动从 `UWORK_KERNEL_BEARER`、`UWORK_GATEWAY_TOKEN` 取初值；`snapshot()` 提供登录授权头与网关令牌；`update(login_token?, gateway_token?)` 在锁内原子更新并递增 `revision`。计费、诊断上送、网关模型构造均消费该状态，不再各自读环境变量。
+
+本地端点 `PUT /v1/kernel/auth` 只注册到账号运行时，位于全局票据中间件之后、官方代理之前；引导运行时不可达。请求必须显式带 `x-uwork-kernel-ticket`，无票据或他账号票据返回 401。请求体 `{login_token?: string, gateway_token?: string}` 至少一个非空字段；省略表示不更新；空串、`null`、非法类型返回 422 `KERNEL_AUTH_INVALID`；双字段锁内原子更新。响应只返回 `{revision}`，不返回令牌、不写日志。
+
+`RoundBilling.authorization()` 与诊断上送授权回调从同一状态取。网关模型只在构造时读取真实令牌；缺失返回 503 `KERNEL_AUTH_UNAVAILABLE`，绝不把占位串发往网关。已构造模型实例固定使用构造时令牌，不热更换；重签只在会话空闲期执行，在途旧令牌失败时本轮显式失败，下一轮前完成重签、吊销与状态推送。
+
+### 7.1.2 登录恢复编排（US-CLI-84）
+
+`auth.restore()` 返回 `{account, restore_status:"restored"|"logged_out"|"unavailable", detail?}`。App 是唯一启动恢复调用点，结果写 `authStore.restoreStatus`；邀请注册页只读统一状态，重试复用单飞 `restoreSession()`。顺序＝`ensureKernel()` 启动引导运行时→刷新 access→切换账号运行时。明确 401、refresh 复用、会话撤销才清 `auth-session.enc`；网络、5xx、内核启动、安全存储故障保留密文会话并返回 `unavailable`。
+
+刷新开始记录 generation，响应落盘前复核账号与 generation；退出/切号使旧刷新失效。`saveSession=false` 时继续本次内存登录并返回 `session_persistence:"memory_only"`，渲染层提示「仅本次登录有效」，绝不降明文。access 有效期采用服务端 `expires_in`。认证 401 统一清内存登录态并通知渲染层跳登录一次；网络错误不登出。
 
 ## 7.2 登录与注册方式：平台可配置
 
@@ -2687,7 +2707,9 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 **会话迁移**：仅空闲会话可迁移（在途返回 409）。执行根更新与缓存驱逐唯一机制见 §8.3：校验目标根，同事务更新会话的 space_id/execution_root/device_id，再驱逐该会话旧工作区；不改其他会话快照。记忆不迁移，旧空间记忆留在旧空间。迁移不可跨账号；涉及组织空间须当前管理员权限，云元数据不由本地迁移动作修改；全程审计。
 
-**创建会话**：经官方 `POST /sessions/` 创建，不把业务 space_id 传为官方 workspace_id，cwd 保持空。按 §8.3 保存业务空间关联、设备与 execution_root，成功后才允许执行；SpaceWorkspaceManager 从持久化关联提供 workdir。
+**创建会话**：新会话点击只进入草稿态，不调用官方 `POST /sessions/`；首条消息发送时由 `ensureSession({draftId, spaceId?, modelId})` 创建，体带 `chat_model_config {type, credential_id, model, parameters:{}}`、不带 `name`（官方自动命名），再绑定空间。同进程同 `draftId` 复用同一 Promise；维护 `draftId → {session_id, bind_status}`，绑定失败重试只补绑定。
+
+**草稿五态**：`draft`（可编辑/选空间/选模型，无 session_id）→`creating`（禁重复发送，单飞创建）→`active`（路由切会话页，空间只读）；明确失败→`create_failed`（保留草稿并重试）；超时/响应丢失→`create_unknown`（不自动重放，提示刷新并披露可能空会话）。进程重启不重放未确认 `draftId`。官方 `POST /sessions/` 仍不把业务 space_id 传为官方 workspace_id，cwd 保持空；业务关联与 execution_root 由绑定端点落库。主进程发送错误码：`CHAT_SEND_FAILED`＝尚未尝试投递；`CHAT_RESULT_UNKNOWN`＝已尝试投递但响应丢失，界面禁止自动重发并提示刷新会话列表。
 
 ## 8.7 记忆：空间目录 + 单例注册表
 
@@ -2731,7 +2753,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 归档 | 本地 `business_space_session.archived_at` 置位（字段见 §2.7.2）；列表默认过滤，可筛选查看/恢复（置空即恢复） | 归档会话不参与记忆写入（§8.7 写入门禁同口径：按空间状态判定不变）；在途会话归档入口禁用（409，同 §8.6 迁移口径） |
 | 删除 | 二次确认 → 官方会话删除接口 + 删 `business_space_session` 行 + 该会话附件引用清单随会话数据目录清理（§11.6） | 计费流水与结算批次**保留**（账本只追加，不随会话删除）；被删会话为某「按会话默认空间」的归属会话（D-09）→ 该默认空间转归档态（默认空间不可删原则维持）；删除幂等（重复删返回成功） |
 
-右键菜单（重命名/归档/删除/迁移到空间）为界面聚合；迁移机制归 §8.6（US-CLI-17），本节不重复。列表操作经内核产品接口（platform.db 归内核所有，§1.4），客户端不直写本地库。
+本期只提前会话行「迁移到空间…」菜单容器；重命名/归档/删除仍为 P1。完整右键菜单为 P1 界面聚合；迁移机制归 §8.6（US-CLI-17），本节不重复。列表操作经内核产品接口（platform.db 归内核所有，§1.4），客户端不直写本地库。
 
 ## 8.11 备份导出与换机迁移（US-CLI-64；2026-11-07 设计轮增补）
 
@@ -2775,6 +2797,10 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | GET | `/v1/sessions/bindings` | 会话→空间归属全量清单（`{bindings:[{session_id,space_id}]}`；US-CLI-16 侧栏两组列表的数据半边，主进程聚合官方会话列表后供渲染层，2026-11-23 审核轮登记） |
 | POST | `/v1/sessions/{session_id}/migrate` | 空闲迁移（在途 409；同事务更新关联并驱逐旧工作区缓存，§8.3 迁移段） |
 | POST | `/v1/chat/{session_id}/interrupt` | 打断当前轮（透传官方停止端点；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
+| POST | `/v1/chat/{session_id}/round` | 开轮（body `{model_id}`；返回 `reply_id`；入口无预检轮 409 `BILLING_PRECHECK_REQUIRED`；模型不一致不发消息） |
+| PUT | `/v1/kernel/auth` | 运行时认证状态更新（仅账号运行时；票据门；字段/错误码/原子性见 §7.1.1） |
+| GET | `/sessions/{session_id}/messages?agent_id=...&before?` | 官方历史最新页/更早页；返回 `messages/event_cursor/is_running/has_more`；更早页 `event_cursor=null` 不覆盖流游标 |
+| GET | `/sessions/{session_id}/stream?agent_id=...&after?` | 官方流；`after` 用最新历史页 `event_cursor`，只认 `REPLY_END` 收尾 |
 | PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型（US-CLI-29：官方 PATCH 整对象替换——回传类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |
 | GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记） |
 | GET/DELETE | `/v1/spaces/{id}/memories` · `/v1/spaces/{id}/memories/{mid}` | 记忆条目查看/删除（digest/procedure 列表；不暴露记忆库物理路径，US-CLI-21） |
@@ -2856,7 +2882,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 **为什么成立**：官方每轮重建 Agent 与模型实例（`_chat.py:1162`）；模型参数在调用时读取（如 `_dashscope/_model.py:258`）；在 `next_handler()` 之前改写即生效。
 
-**模型切换（用户改选模型）是唯一例外**：仍走官方 PATCH。**产品约定回传完整**聊天模型配置（类型/凭证引用/模型/参数四核心字段＋``model_class`` 默认空串）——与 ``exclude_unset`` 部分更新语义兼容的安全超集（2026-11-23 核证：模型块 ``ChatModelConfig={type, credential_id, model, model_class(默认"")， parameters}``，「四字段」指四个必填核心）；失败时不改本地状态，界面显示「切换未生效」。**不做** 409 自动重试（运行结束持久化期间会话锁仍被持有，重试大概率再 409）；官方对无法表达的配置返回 **422**（合并后 ``SessionConfig.model_validate`` 失败；含请求体校验失败），属校验失败而非在途冲突，客户端须分支处理且不得复用冲突重试；界面在下一轮开始前显示「待应用」，运行开始后显示实际值。
+**模型切换（用户改选模型）是唯一例外**：仍走官方 PATCH。产品约定回传完整聊天模型配置（类型/凭证引用/模型/参数四核心字段＋`model_class` 默认空串）——与 `exclude_unset` 部分更新语义兼容的安全超集。主进程返回五结果 `applied|conflict|invalid|not_found|failed`；开轮返回模型与请求不一致时返回 `ROUND_MODEL_MISMATCH` 且不发 `/chat/`。客户端四呈现：`applied`→立即显示新模型、下一轮生效；`conflict`→「本轮不可切换，请结束后重试」并回落实际值；`invalid`→「参数无效」；`not_found/failed`→「切换未生效」及原因。后三类不改本地状态、不排队、不自动重试；下一轮 `REPLY_START` 一律显示实际值。
 
 ## 9.4 上下文窗口：换算与钳位
 
@@ -3091,7 +3117,8 @@ buffer  = min(0.20, trigger - 0.05)
 | browser tabs 浏览器标签 | Electron `WebContentsView` | 标签管理+导航拦截 ≈220 | US-CLI-68 |
 | tray/窗口 | Electron Tray/窗口 API | 菜单+关闭策略 ≈100 | US-CLI-55 |
 
-- **设备级设置载体**：`settings.device.json`（数据根，§1.3/§1.4 已登记）——键域：`appearance.mode`（US-CLI-70）、`appearance.theme`（皮肤 id，枚举与白名单见 client-ui.md；2026-11-23 客户端 UI 重设计轮增补）、`notifications.enabled_types` / `notifications.dnd_window`（US-CLI-57）、`tray.close_action`（US-CLI-55）、`network.proxy` / `network.trusted_certs`（US-CLI-66，P2）。主进程读写、schema 版本化、文件损坏回退默认值并提示；账号级设置不经此文件（§3.11.1）。设置面红线不变：禁壁纸/拟态玻璃/自定义 CSS 注入入口——皮肤为内置预设稀疏覆盖，非用户自定义样式。
+- **设备级设置载体**：`settings.device.json`（数据根，§1.3/§1.4 已登记）——键域：`appearance.mode`（US-CLI-70）、`sidebar.collapsed`、`composer.last_model_id`（按账号映射）、`migration.hint_dismissed`、`auth.last_account_email`、`notifications.enabled_types` / `notifications.dnd_window`（US-CLI-57）、`tray.close_action`（US-CLI-55）、`network.proxy` / `network.trusted_certs`（US-CLI-66，P2）。主进程读写、schema 版本化、损坏回退默认并提示；账号级设置不经此文件（§3.11.1）。设置面禁壁纸/拟态玻璃/自定义 CSS 注入；主题包为 P2，存量 `appearance.theme` 只忽略。
+- **网关令牌载体**：Electron `userData/gateway-tokens/<account_id>.enc`，safeStorage 密文、原子替换；内容 `{id, token}`。签发后先推送 `RuntimeAuthState`，空闲期再 `DELETE /api/v1/gateway-tokens/{old_id}`；404 视为已吊销，其他失败显式上报并保留旧记录，不静默双活。退出/切号/清本地数据删除。
 
 ## 11.2 托盘与窗口生命周期（US-CLI-55，P1）
 
@@ -3227,5 +3254,13 @@ buffer  = min(0.20, trigger - 0.05)
 | 11.13-b | 授权知情 | 首次触发有上传披露且可取消；未确认前不发起转写请求。 |
 | 11.13-c | 计量归因 | 每次转写在网关闭环取得用量并关联 `reply_id`/`request_id`，`source=asr`；网关日志缺失即不扣费且不显示为「已计费」。 |
 | 11.13-d | 空结果不冒充 | 空文本返回时界面显示失败/为空，输入框不被写成成功态。 |
+
+## 11.14 客户端外壳与对话工作台（2026-11-24）
+
+- `routes.ts` 是路由与导航清单唯一真源；`App.tsx` 只按清单映射页面元素，`AppShell` 只从清单派生导航。未知路径统一 404，不回退首页。
+- Chat 唯一状态路径＝`chatStreamReducer`；唯一输入区＝`ChatComposer`。删除 `ChatMessage` 旧状态、`event.kind/payload`、`reply_started/reply_finished` 与 Chat 内联 Sender/draft。
+- 会话 IPC 唯一契约＝`prepareDraft/ensureSession`、`planChatEntry`、`useChatDraft` 与对象参数 `chat:send({sessionId?, draftId?, text, spaceId?, modelId?})`；删除 `chat:enter/enterChat/useEnterChat` 与位置参数发送。
+- `/billing` 是唯一计费、套餐、升级页面；`PlanPurchaseFlow` 是唯一持有 `channel/order/paymentQr` 并调用 `createOrder/getOrder` 的组件。
+- 明度单轴＋`AppearanceGallery`；删除皮肤目录、注册表、themeStore、settings.css 与 `appearance.theme` 生效键。
 
 ---

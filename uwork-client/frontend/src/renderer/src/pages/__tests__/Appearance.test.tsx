@@ -4,7 +4,6 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
@@ -54,41 +53,20 @@ afterEach(() => {
 });
 
 describe("外观设置三选一（T-d07）", () => {
-  it("三选一 Segmented 渲染且即时切换生效（store 更新＝即时，无需重启）", async () => {
-    const user = userEvent.setup();
+  it("设置页移除外观与皮肤入口，只保留旧能力导入", async () => {
     stubSettingsBridge("system");
     renderSettings();
-    const group = await screen.findByTestId("appearance-mode");
-    expect(group).toBeInTheDocument();
-    expect(appearanceStore.get()).toBe("system");
-    await user.click(screen.getByText("深色"));
-    expect(appearanceStore.get()).toBe("dark");
-    await user.click(screen.getByText("浅色"));
-    expect(appearanceStore.get()).toBe("light");
-    await user.click(screen.getByText("跟随系统"));
-    expect(appearanceStore.get()).toBe("system");
+    expect(await screen.findByRole("button", { name: "导入旧能力" })).toBeEnabled();
+    expect(screen.queryByTestId("appearance-mode")).toBeNull();
+    expect(screen.queryByTestId("appearance-theme")).toBeNull();
   });
 
-  it("切换持久化（经 settings.setAppearance IPC 落 settings.device.json）", async () => {
-    const user = userEvent.setup();
-    const setAppearance = vi.fn().mockResolvedValue({ mode: "dark" });
-    vi.stubGlobal("uwork", {
-      settings: {
-        getAppearance: () => Promise.resolve({ mode: "system" }),
-        setAppearance,
-      },
-      updater: {
-        status: () => Promise.resolve({ version: "0.1.0", channel: "stable" }),
-        checkNow: () => Promise.resolve({ status: "up-to-date" }),
-        download: () => Promise.resolve({ status: "rejected", reason: "无更新源" }),
-        installConfirmed: () => Promise.resolve({ status: "no-pending" }),
-        onEvent: () => () => {},
-      },
-    });
-    renderSettings();
-    await screen.findByTestId("appearance-mode");
-    await user.click(screen.getByText("深色"));
-    expect(setAppearance).toHaveBeenCalledWith("dark");
+  it("明度单轴 store 即时更新，不恢复第二套外观状态", () => {
+    appearanceStore.set("dark");
+    expect(appearanceStore.get()).toBe("dark");
+    expect(effectiveAppearance("dark")).toBe("dark");
+    appearanceStore.set("light");
+    expect(appearanceStore.get()).toBe("light");
   });
 
   it("跟随系统解析 OS 偏好（prefers-color-scheme）", () => {
@@ -101,7 +79,7 @@ describe("外观设置三选一（T-d07）", () => {
   it("负例：设置面无壁纸/拟态玻璃/自定义 CSS 注入入口", async () => {
     stubSettingsBridge();
     renderSettings();
-    await screen.findByTestId("appearance-mode");
+    await screen.findByRole("button", { name: "导入旧能力" });
     for (const banned of ["壁纸", "玻璃", "自定义 CSS", "CSS 注入"]) {
       expect(screen.queryByText(new RegExp(banned))).not.toBeInTheDocument();
     }

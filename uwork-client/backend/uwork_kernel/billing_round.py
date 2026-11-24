@@ -1,28 +1,7 @@
-"""轮次计费内核半边（阶段 5 T-a08/T-d06；US-CLI-43/46；§5.5/§5.6 消费链）。
-
-内核消费链最小接线（官方公开扩展面，P-10 探针先例形态）：
-
-- 产品网关凭据 ``uwork_gateway_credential``：经官方 ``create_app(
-  extra_credentials=...)`` 注册面装配；模型子类 ``GatewayChatModel`` 在
-  ``__call__``（主链/工具循环）与 ``generate_structured_output``（标题/
-  压缩）两条调用路径逐调用注入 ``X-UWork-Reply-Id``/``X-UWork-Request-Id``
-  （§5.6 协议头）——模型出网只经云端模型网关（架构铁律），轮归属经实例
-  属性 ``reply_hint`` 传递（探针实证：标题/压缩调用不经 on_model_call，
-  归属只能经模型实例属性覆盖）。
-- 开轮端点 ``POST /v1/chat/{session_id}/round``：内核代发云端预检（§5.6
-  协议：reply_id 内核生成、space_id 取本地空间关联、model_id 调用方声明；
-  Bearer 经主进程注入 ``UWORK_KERNEL_BEARER``，内核不持有账号凭据）；
-  云端拒绝原样透传（RFC 9457 problem 体）。
-- 轮登记与云端端点客户端（预检/checkpoint/封账）在本模块；会话入口门与
-  逐调用守卫中间件拆至 ``billing_gate.py``（单文件 ≤400 行，P-1 拆分）。
-
-未持登录态（未 armed）＝开发/离线形态：计费门不武装、云端网关仍是唯一
-计费真源（漏报端侧结束不影响网关收费，§5.5.2-7）。
-"""
+"""轮次计费：官方网关凭证、轮登记与云端预检/守卫/封账（§5.5/§5.6）。"""
 
 from __future__ import annotations
 
-import os
 import secrets
 import threading
 from collections.abc import Callable
@@ -34,6 +13,13 @@ from agentscope.credential import CredentialBase
 from agentscope.model import OpenAIChatModel
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, SecretStr
+
+from uwork_kernel.runtime_auth import (
+    GATEWAY_TOKEN_PLACEHOLDER,
+    KERNEL_AUTH_UNAVAILABLE,
+    RuntimeAuthState,
+    runtime_auth,
+)
 
 # 错误码（§5.6 登记；内核层拒绝沿用云端同一码面）
 BILLING_PRECHECK_REQUIRED = "BILLING_PRECHECK_REQUIRED"
@@ -63,12 +49,7 @@ SpaceStatusOf = Callable[[str], "tuple[str, str] | None"]
 
 
 class GatewayCredential(CredentialBase):
-    """产品网关凭据（官方 extra_credentials 注册面；探针先例字段形态）。
-
-    ``api_key``＝网关令牌（OS 钥匙串经客户端写入官方凭据存储）；
-    ``base_url``＝云端模型网关 OpenAI 出口基址
-    （``<server>/api/v1/model-gateway/v1``）。
-    """
+    """官方凭证注册面；api_key 只存占位串，真实令牌构造模型时解析。"""
 
     model_config = {"title": "UWork Model Gateway"}
 
@@ -91,8 +72,22 @@ class GatewayChatModel(OpenAIChatModel):
     reply_hint: str = "unattributed"
 
     def __init__(self, **kwargs: Any) -> None:
-        # 官方 get_model 不传 context_size 时构造默认压过子类字段——探针同款兜底
         kwargs.setdefault("context_size", 100000)
+        credential = kwargs.get("credential")
+        if (
+            isinstance(credential, GatewayCredential)
+            and credential.api_key.get_secret_value() == GATEWAY_TOKEN_PLACEHOLDER
+        ):
+            token = runtime_auth.snapshot().gateway_token
+            if not token:
+                raise HTTPException(
+                    status_code=503,
+                    detail={"code": KERNEL_AUTH_UNAVAILABLE,
+                            "message": "内核未持有网关令牌"},
+                )
+            kwargs["credential"] = credential.model_copy(
+                update={"api_key": SecretStr(token)}
+            )
         super().__init__(**kwargs)
 
     def _gateway_headers(self) -> dict[str, str]:
@@ -164,24 +159,29 @@ class RoundRegistry:
 
 
 class RoundBilling:
-    """云端轮次端点客户端（Bearer 经主进程注入 ``UWORK_KERNEL_BEARER``）。"""
+    """云端轮次端点客户端（认证状态由 RuntimeAuthState 提供）。"""
 
-    def __init__(self, server_url: str, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        server_url: str,
+        transport: httpx.AsyncBaseTransport | None = None,
+        auth_state: RuntimeAuthState | None = None,
+    ) -> None:
         self._client = httpx.AsyncClient(
             base_url=server_url, trust_env=False, transport=transport, timeout=15
         )
-
-    @staticmethod
-    def authorization() -> str | None:
-        token = os.environ.get("UWORK_KERNEL_BEARER")
-        if not token:
-            return None
-        return token if " " in token else f"Bearer {token}"
+        self._auth = auth_state or runtime_auth
 
     @classmethod
-    def armed(cls) -> bool:
-        """计费门武装条件：内核持有登录态（无登录态＝开发/离线形态，透传）。"""
-        return cls.authorization() is not None
+    def configure_auth(cls, state: RuntimeAuthState) -> None:
+        global runtime_auth
+        runtime_auth = state
+
+    def authorization(self) -> str | None:
+        return self._auth.authorization()
+
+    def armed(self) -> bool:
+        return self.authorization() is not None
 
     async def precheck(self, reply_id: str, space_id: str, model_id: str) -> httpx.Response:
         return await self._client.post(
@@ -191,11 +191,7 @@ class RoundBilling:
         )
 
     async def checkpoint(self, reply_id: str) -> tuple[bool, str, str | None]:
-        """工具前守卫查询（§5.6 checkpoint 协议）：返回 (should_stop, code, stop_reason)。
-
-        拿不到守卫结果按拒绝新执行处理（§5.5.2-5）；非 200 映射云端 problem
-        码（409 BILLING_PRECHECK_REQUIRED=轮不存在等）。
-        """
+        """工具前守卫：拿不到结果按拒绝新执行处理。"""
         auth = self.authorization()
         if auth is None:
             return True, BILLING_PRECHECK_REQUIRED, None
@@ -215,7 +211,7 @@ class RoundBilling:
         return True, str(_json_of(response).get("code") or BILLING_ROUND_INVALID), None
 
     async def close(self, reply_id: str, finished_reason: str) -> None:
-        """轮末封账（best-effort：失败由云端租期扫描收尾，不阻塞回复流）。"""
+        """轮末封账；失败由云端租期扫描收尾。"""
         auth = self.authorization()
         if auth is None:
             return
@@ -248,7 +244,7 @@ def build_billing_router(
     registry: RoundRegistry,
     space_status_of: SpaceStatusOf,
 ) -> APIRouter:
-    """开轮端点（POST /v1/chat/{session_id}/round；票据鉴权复用壳层）。"""
+    """开轮端点（§8.13）；票据鉴权复用壳层。"""
 
     router = APIRouter()
 
@@ -264,15 +260,15 @@ def build_billing_router(
                     "message": "内核未持有登录态（UWORK_KERNEL_BEARER 未注入），无法预检开轮",
                 },
             )
-        existing = registry.running(session_id)
-        if existing is not None:
-            # 幂等重放：云端预检同 reply_id 幂等（touch 活跃），返回在途轮
+        ref = registry.running(session_id)
+        if ref is not None:
+            # 同 reply_id 云端预检幂等
             return {
                 "session_id": session_id,
-                "reply_id": existing.reply_id,
-                "space_id": existing.space_id,
-                "model_id": existing.model_id,
-                "state": existing.state,
+                "reply_id": ref.reply_id,
+                "space_id": ref.space_id,
+                "model_id": ref.model_id,
+                "state": ref.state,
             }
         space = space_status_of(session_id)
         if space is None:

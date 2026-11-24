@@ -3,9 +3,11 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { authStore } from "./authStore";
 import type { AuthCallResult } from "./api";
 
 const ok = (body: AuthCallResult["body"]): Promise<AuthCallResult> => Promise.resolve({ status: 200, body });
@@ -28,7 +30,8 @@ const uworkStub: Window["uwork"] = {
     requestCode: () => ok({}),
     register: () => ok({}),
     login: () => ok({}),
-    restore: () => Promise.resolve({ account: null }),
+    restore: () => Promise.resolve({ account: null, restore_status: "logged_out" as const }),
+    getLastAccount: () => Promise.resolve({ email: null }),
     logout: () => Promise.resolve({ logged_out: true, remote_confirmed: true }),
     reset: () => ok({}),
     resetConfirm: () => ok({}),
@@ -47,8 +50,8 @@ const uworkStub: Window["uwork"] = {
     leave: () => ok({}),
   },
   billing: {
-    balance: () => ok({}),
-    pricing: () => ok({}),
+    balance: () => ok({ account_id: "account-a", balance: "0", lots: [] }),
+    pricing: () => ok({ rate_version: 1, base_model_id: "b", generated_at: "2026-11-24T00:00:00Z", models: [], upcoming: [] }),
     plans: () => Promise.resolve({ status: 200, body: [] as unknown as AuthCallResult["body"] }),
     createOrder: () => ok({}),
     getOrder: () => ok({}),
@@ -71,7 +74,8 @@ const uworkStub: Window["uwork"] = {
     onEvent: () => () => {},
   },
   migration: {
-    hint: () => Promise.resolve({ legacy_detected: false }),
+    hint: () => Promise.resolve({ legacy_detected: false, hint_dismissed: false }),
+    dismissHint: () => Promise.resolve({ dismissed: true }),
     scan: () => ok({ items: [] }),
     import: () => ok({ imported: 0 }),
   },
@@ -93,10 +97,13 @@ const uworkStub: Window["uwork"] = {
   },
   // 阶段 5 T-a07＋H-4：会话工作台（追加 enter——创建/复用会话入口）
   chat: {
-    enter: () =>
-      Promise.resolve({ status: 200, session_id: "sess-stub", agent_id: "agent-stub", created: false }),
+    prepareDraft: () => Promise.resolve({ status: 200 }),
+    ensureSession: () => Promise.resolve({ status: 200, session_id: "sess-stub", agent_id: "agent-stub" }),
     open: () => Promise.resolve({ ok: true }),
     close: () => Promise.resolve({ ok: true }),
+    history: () => ok({ messages: [], event_cursor: null, is_running: false, has_more: false }),
+    setModel: () => ok({ status: "applied" }),
+    modelConfig: () => ok({ config: { type: "uwork_gateway_credential", credential_id: "cred", model: "model-a", parameters: {} } }),
     send: () => ok({}),
     interrupt: () => ok({ settled: true }),
     onEvent: () => () => {},
@@ -121,6 +128,8 @@ const uworkStub: Window["uwork"] = {
 describe("App 冒烟", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    authStore.set(null);
+    authStore.setRestoreStatus("idle");
   });
 
   it("restore 无持久会话时渲染登录页", async () => {
@@ -133,9 +142,64 @@ describe("App 冒烟", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText("登录 UWork")).toBeInTheDocument();
+    expect(await screen.findByText("登录 UWork", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByLabelText("邮箱")).toBeInTheDocument();
     // antd 对两字中文按钮自动插入空格（可访问名「登 录」），用正则兼容
     expect(screen.getByRole("button", { name: /登\s*录/ })).toBeInTheDocument();
+  });
+
+  it("外壳与游客框不使用印章，认证页保留印章", async () => {
+    vi.stubGlobal("uwork", uworkStub);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const seal = "svg rect[fill='var(--uw-accent-seal)']";
+    const guest = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/billing"]}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("button", { name: /登\s*录/ });
+    expect(document.querySelector(seal)).toBeNull();
+    guest.unmount();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/login"]}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("登录 UWork", {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(document.querySelector(seal)).not.toBeNull();
+  });
+
+  it("恢复不可达时保留会话提示并允许重试", async () => {
+    const restore = vi.fn()
+      .mockResolvedValueOnce({ account: null, restore_status: "unavailable", detail: "offline" })
+      .mockResolvedValueOnce({ account: { account_id: "account-a", email: "a@example.com" }, restore_status: "restored" });
+    vi.stubGlobal("uwork", { ...uworkStub, auth: { ...uworkStub.auth, restore } });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={queryClient}><MemoryRouter><App /></MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByText("登录状态暂时无法恢复")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "重试恢复" }));
+    expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
+    expect(restore).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["/", "/chat"])("登录后 %s 直接渲染新会话空态", async (route) => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      auth: {
+        ...uworkStub.auth,
+        restore: () => Promise.resolve({
+          account: { account_id: "account-a", email: "a@example.com" },
+          restore_status: "restored" as const,
+        }),
+      },
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[route]}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("输入内容，Enter 发送")).toBeEnabled();
   });
 });

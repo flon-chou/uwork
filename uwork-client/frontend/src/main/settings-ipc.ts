@@ -13,9 +13,9 @@ import { loadDeviceSettings, saveDeviceSettings, type AppearanceMode } from "./s
 import { activeAccountId, authedJsonDirect, currentBearerToken, supervisor } from "./auth";
 
 export function registerSettingsIpc(): void {
-  ipcMain.handle("settings:getAppearance", async (): Promise<{ mode: AppearanceMode; theme: string }> => {
+  ipcMain.handle("settings:getAppearance", async (): Promise<{ mode: AppearanceMode }> => {
     const { settings } = loadDeviceSettings(dataRoot());
-    return { mode: settings.appearance.mode, theme: settings.appearance.theme };
+    return { mode: settings.appearance.mode };
   });
 
   ipcMain.handle(
@@ -29,15 +29,31 @@ export function registerSettingsIpc(): void {
     },
   );
 
-  ipcMain.handle("settings:getTheme", async (): Promise<{ theme: string }> => {
-    const { settings } = loadDeviceSettings(dataRoot());
-    return { theme: settings.appearance.theme };
+  ipcMain.handle("settings:getSidebarCollapsed", async (): Promise<{ collapsed: boolean }> => ({
+    collapsed: loadDeviceSettings(dataRoot()).settings.sidebar?.collapsed === true,
+  }));
+
+  ipcMain.handle("settings:setSidebarCollapsed", async (_e, collapsed: boolean): Promise<{ collapsed: boolean }> => {
+    if (typeof collapsed !== "boolean") throw new Error("侧栏折叠位须为布尔值");
+    saveDeviceSettings(dataRoot(), { sidebar: { collapsed } });
+    return { collapsed };
   });
 
-  ipcMain.handle("settings:setTheme", async (_e, theme: string): Promise<{ theme: string }> => {
-    saveDeviceSettings(dataRoot(), { appearance: { theme } });
-    return { theme };
+  ipcMain.handle("settings:getLastModel", async (): Promise<{ model_id: string | null }> => {
+    const accountId = activeAccountId();
+    const mapping = loadDeviceSettings(dataRoot()).settings.composer?.last_model_id ?? {};
+    return { model_id: accountId === null ? null : mapping[accountId] ?? null };
   });
+
+  ipcMain.handle("settings:setLastModel", async (_e, modelId: string): Promise<{ ok: boolean }> => {
+    const accountId = activeAccountId();
+    if (accountId === null || typeof modelId !== "string" || modelId.trim() === "") {
+      return { ok: false };
+    }
+    saveDeviceSettings(dataRoot(), { composer: { last_model_id: { [accountId]: modelId } } });
+    return { ok: true };
+  });
+
 }
 
 // —— 泳道 c 模型偏好段（M-4 收口；US-CLI-22/23/24；§8.13/§9.10）——

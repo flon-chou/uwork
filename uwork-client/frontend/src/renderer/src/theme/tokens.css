@@ -1,7 +1,7 @@
 /**
  * UWork 设计 token 单一真相（L2 语义层，--uw-*）。
- * 两轴：data-uw-brightness（light/dark）× data-uw-theme（皮肤，稀疏覆盖见 skins/）。
- * 组件只引用本表 token，禁色值字面量、禁 isDark 分支；皮肤覆盖白名单见 skins.ts。
+ * 单轴：data-uw-brightness（light/dark）。
+ * 组件只引用本表 token，禁色值字面量、禁 isDark 分支。
  * 表面递进（亮轴灰阶）：sidebar → sunken → canvas → container，相邻可辨、画布→卡 Δ≈12。
  */
 
@@ -25,8 +25,8 @@
   --uw-text-primary: #262b26;
   --uw-text-secondary: #4c544e;
   --uw-text-nav: #3a423c;
-  --uw-text-tertiary: #67706a;
-  --uw-text-quaternary: #838c86;
+  --uw-text-tertiary: #5d665f;
+  --uw-text-quaternary: #5d665f;
   --uw-text-disabled: rgba(38, 43, 38, 0.38);
   --uw-text-on-primary: #ffffff;
   --uw-text-on-status: #ffffff;
@@ -36,7 +36,7 @@
   /* 表面（纸） */
   --uw-bg-layout: #f3f0e9;
   --uw-bg-elevated: #fffefa;
-  --uw-bg-container: #fdfcf9;
+  --uw-bg-container: #f8f6ef;
   --uw-bg-sidebar: #e7e2d8;
   --uw-bg-sunken: #ece8df;
   --uw-bg-canvas: #f3f0e9;
@@ -141,14 +141,14 @@
   --uw-text-secondary: #b9c0ba;
   --uw-text-nav: #cfd5cf;
   --uw-text-tertiary: #939c96;
-  --uw-text-quaternary: #7d8680;
+  --uw-text-quaternary: #8e978f;
   --uw-text-disabled: rgba(237, 234, 226, 0.34);
   --uw-text-on-primary: #08130f;
   --uw-text-on-status: #0b1210;
   --uw-text-on-tooltip: #101512;
   --uw-text-link: var(--uw-action-primary-text);
 
-  --uw-bg-layout: #171c16;
+  --uw-bg-layout: #181e17;
   --uw-bg-elevated: #343d32;
   --uw-bg-container: #2b332a;
   --uw-bg-sidebar: #1d231c;

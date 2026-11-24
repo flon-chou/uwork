@@ -32,30 +32,54 @@ export default function Organization() {
   const [spaces, setSpaces] = useState<SpaceRow[]>([]);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  const [loadError, setLoadError] = useState(false);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    void (async () => {
+  const loadMe = async () => {
+    setLoadError(false);
+    try {
       const result = await window.uwork.org.me();
-      if (result.status !== 200 || !result.body.organization) {
+      if (result.status !== 200) {
+        setMe({organization: null, role: null});
+        setLoadError(true);
+        return;
+      }
+      if (!result.body.organization) {
         setMe({organization: null, role: null});
         return;
       }
       const meOrg = result.body as unknown as MeOrg;
       setMe(meOrg);
       const detail = await window.uwork.org.detail(String(meOrg.organization!.id));
-      if (detail.status === 200) {
-        setSeats(detail.body.seats as typeof seats);
-      }
+      if (detail.status === 200) setSeats(detail.body.seats as typeof seats);
       const spaceList = await window.uwork.org.spaces(String(meOrg.organization!.id));
-      if (spaceList.status === 200) {
-        setSpaces((spaceList.body.spaces as SpaceRow[]) ?? []);
-      }
-    })();
+      if (spaceList.status === 200) setSpaces((spaceList.body.spaces as SpaceRow[]) ?? []);
+    } catch {
+      setMe({organization: null, role: null});
+      setLoadError(true);
+    }
+  };
+
+  useEffect(() => {
+    void loadMe();
   }, []);
 
   if (me === null) {
     return null;
+  }
+  if (me.organization === null && loadError) {
+    return (
+      <div className="uw-page">
+        <div className="uw-page-inner-narrow">
+          <Card>
+            <Typography.Title level={4}>组织</Typography.Title>
+            <Alert type="error" showIcon title="组织信息读取失败"
+              description="网络或服务暂不可用；已保留页面上下文，不会误判为无组织。" />
+            <Button style={{marginTop: 12}} onClick={() => void loadMe()}>重试</Button>
+          </Card>
+        </div>
+      </div>
+    );
   }
   if (me.organization === null) {
     return (

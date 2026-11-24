@@ -7,7 +7,7 @@
 
 import {Alert, Badge, Button, Card, List, Modal, Space, Spin, Tabs, Tag, Typography, message} from "antd";
 import {useEffect, useState} from "react";
-import {useNavigate} from "react-router";
+import {useNavigate, useSearchParams} from "react-router";
 import "./capabilities.css";
 
 interface MarketItem {
@@ -58,6 +58,8 @@ export default function Capabilities() {
   const [detail, setDetail] = useState<InstalledItem | null>(null);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = searchParams.get("view") === "installed" ? "installed" : kind;
 
   useEffect(() => {
     setItems(null);
@@ -122,6 +124,21 @@ export default function Capabilities() {
     }
   };
 
+  const refreshInstalled = async () => {
+    const local = await window.uwork.capabilities.installed();
+    if (local.status === 200) setInstalled((local.body.capabilities as InstalledItem[]) ?? []);
+  };
+
+  const onUninstall = async (item: InstalledItem) => {
+    const result = await window.uwork.capabilities.uninstall(item.capability_id);
+    if (result.status === 200) {
+      message.success(`已卸载 ${item.capability_id}`);
+      await refreshInstalled();
+    } else {
+      message.error(`卸载失败（${result.status}）`);
+    }
+  };
+
   return (
     <div className="uw-page">
       <div className="uw-page-inner">
@@ -133,13 +150,34 @@ export default function Capabilities() {
         </div>
         {error && <Alert style={{marginBottom: 12}} type="error" showIcon message={error} closable onClose={() => setError(null)} />}
         <Tabs
-          activeKey={kind}
-          onChange={(key) => setKind(key as MarketItem["kind"])}
-          items={KIND_TABS.map((tab) => ({
-            key: tab.key,
-            label: <span>{tab.label}</span>,
-          }))}
+          activeKey={view}
+          onChange={(key) => {
+            if (key === "installed") {
+              setSearchParams({view: "installed"});
+            } else {
+              setKind(key as MarketItem["kind"]);
+              setSearchParams({});
+            }
+          }}
+          items={[...KIND_TABS.map((tab) => ({key: tab.key, label: tab.label})),
+            {key: "installed", label: "已安装"}]}
         />
+        {view === "installed" ? (
+          <List
+            className="uw-cap-grid"
+            grid={{gutter: 12, column: 2}}
+            dataSource={installed}
+            locale={{emptyText: "暂无已安装能力"}}
+            renderItem={(item) => (
+              <List.Item key={item.capability_id}>
+                <Card title={item.capability_id} extra={<Tag>{ORIGIN_LABELS[item.origin] ?? item.origin}</Tag>}>
+                  <Typography.Text type="secondary">版本：{item.version}</Typography.Text>
+                  <Button danger style={{marginTop: 12}} onClick={() => void onUninstall(item)}>卸载</Button>
+                </Card>
+              </List.Item>
+            )}
+          />
+        ) : (
         <List
           className="uw-cap-grid"
           grid={{gutter: 12, column: 2}}
@@ -200,13 +238,14 @@ export default function Capabilities() {
             );
           }}
         />
+        )}
         <Modal
           open={detail !== null}
           title={detail ? `已安装 · ${detail.capability_id}` : ""}
           onCancel={() => setDetail(null)}
           onOk={() => {
             setDetail(null);
-            void navigate("/home");
+            void navigate("/capabilities?view=installed");
           }}
           okText="前往管理"
           cancelText="关闭"

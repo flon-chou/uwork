@@ -120,7 +120,7 @@ describe("我的套餐卡（T-d02 前端半边）", () => {
     stubBridge();
     renderBilling();
     const card = await screen.findByTestId("my-subscription");
-    expect(within(card).getByText(/按月/)).toBeInTheDocument();
+    expect(within(card).getByText(/月付/)).toBeInTheDocument();
     expect(within(card).getByText(/19\.90/)).toBeInTheDocument();
     expect(within(card).getByText(/2026-12-01/)).toBeInTheDocument();
     expect(within(card).getByRole("switch", { name: /自动续费/ })).toBeInTheDocument();
@@ -179,7 +179,7 @@ describe("我的套餐卡（T-d02 前端半边）", () => {
     renderBilling();
     const card = await screen.findByTestId("my-subscription");
     await user.click(within(card).getByRole("button", { name: /升\s*级/ }));
-    await user.click(await screen.findByRole("button", { name: /支付差价升级/ }));
+    await user.click(await screen.findByRole("button", { name: /确\s*认\s*下\s*单/ }));
     // 下单不丢 code_url：直接进支付二维码弹窗（与套餐购买同一 PaymentQrModal）
     expect(createOrder).toHaveBeenCalledWith({
       plan_version_id: "pv0000000002",
@@ -205,7 +205,7 @@ describe("我的套餐卡（T-d02 前端半边）", () => {
       },
     });
     await user.click(within(card).getByRole("button", { name: /升\s*级/ }));
-    await user.click(await screen.findByRole("button", { name: /支付差价升级/ }));
+    await user.click(await screen.findByRole("button", { name: /确\s*认\s*下\s*单/ }));
     expect(await screen.findByText(/下单失败/)).toBeInTheDocument();
     expect(screen.queryByTestId("payment-modal")).not.toBeInTheDocument();
   });

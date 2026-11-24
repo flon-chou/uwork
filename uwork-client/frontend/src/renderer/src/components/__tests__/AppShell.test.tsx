@@ -6,7 +6,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppShell } from "../AppShell";
+import { AppShell, sidebarExpandLeft } from "../AppShell";
 import { authStore } from "../../authStore";
 import type { AuthCallResult } from "../../api";
 
@@ -17,7 +17,7 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname}{location.search}</div>;
 }
 
-function renderShell(route = "/home") {
+function renderShell(route = "/chat") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -31,43 +31,56 @@ function renderShell(route = "/home") {
   );
 }
 
-const enter = vi.fn(() =>
-  Promise.resolve({ status: 200, session_id: "s-new", agent_id: "agent-1" }),
-);
+const prepareDraft = vi.fn(() => Promise.resolve({ status: 200 }));
 const listSessions = vi.fn(() =>
   Promise.resolve({
     status: 200,
-    by_session: [{ session_id: "sess-a", agent_id: "agent-1", name: "通知口径整理" }],
+    by_session: [{ session_id: "sess-a", agent_id: "agent-1", name: "通知口径整理", updated_at: "2026-11-24T07:00:00Z", status: "idle", model: "model-a" }],
     spaces: [
       {
         space_id: "sp-work",
         name: "公文整理",
-        sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取" }],
+        sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取", updated_at: "2026-11-24T07:01:00Z", status: "idle", model: "model-a" }],
       },
     ],
   }),
 );
 
 beforeEach(() => {
-  enter.mockClear();
+  prepareDraft.mockClear();
   listSessions.mockClear();
   listSessions.mockImplementation(() =>
     Promise.resolve({
       status: 200,
-      by_session: [{ session_id: "sess-a", agent_id: "agent-1", name: "通知口径整理" }],
+      by_session: [{ session_id: "sess-a", agent_id: "agent-1", name: "通知口径整理", updated_at: "2026-11-24T07:00:00Z", status: "idle", model: "model-a" }],
       spaces: [
         {
           space_id: "sp-work",
           name: "公文整理",
-          sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取" }],
+          sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取", updated_at: "2026-11-24T07:01:00Z", status: "idle", model: "model-a" }],
         },
       ],
     }),
   );
   authStore.set({ accountId: "acct-1", email: "user@example.com" });
   vi.stubGlobal("uwork", {
+    auth: { logout: () => Promise.resolve({ logged_out: true, remote_confirmed: true }) },
+    app: { dataRoot: () => Promise.resolve("/tmp/uwork") },
     org: { me: () => ok({}) },
-    chat: { enter, listSessions },
+    billing: {
+      balance: () => ok({ account_id: "acct-1", balance: "0", lots: [] }),
+      subscription: () => Promise.resolve({ status: 404, body: {} }),
+      plans: () => Promise.resolve({ status: 200, body: [] as unknown as Record<string, unknown> }),
+      ledger: () => ok({ page: 0, size: 20, total: 0, items: [] }),
+    },
+    migration: { hint: () => Promise.resolve({ legacy_detected: false, hint_dismissed: false }) },
+    settings: {
+      getSidebarCollapsed: () => Promise.resolve({ collapsed: false }),
+      setSidebarCollapsed: vi.fn().mockImplementation(async (collapsed: boolean) => ({ collapsed })),
+      getAppearance: () => Promise.resolve({ mode: "system" }),
+      setAppearance: vi.fn().mockResolvedValue({ mode: "dark" }),
+    },
+    chat: { prepareDraft, listSessions },
   });
 });
 
@@ -75,16 +88,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("展开钮避让", () => {
+  it("macOS 非全屏与全屏分别留 116/48 px", () => {
+    expect(sidebarExpandLeft(true, false)).toBe(116);
+    expect(sidebarExpandLeft(true, true)).toBe(48);
+    expect(sidebarExpandLeft(false, false)).toBe(12);
+  });
+});
+
 describe("进入会话口径（复核修复）", () => {
-  it("「新会话」每次新建会话（fresh），不复用最近会话", async () => {
+  it("「新会话」只准备草稿并进入 /chat，不预建会话", async () => {
     renderShell();
     await userEvent.click(screen.getByRole("button", { name: /新会话/ }));
-    expect(enter).toHaveBeenCalledWith({ fresh: true });
-    // 导航在 click 的 act 作用域外异步完成，用可重试断言（并行满载下 findBy* 偶发取到旧值）
+    expect(prepareDraft).toHaveBeenCalledWith(undefined);
     await waitFor(() =>
-      expect(screen.getByTestId("location")).toHaveTextContent("/chat/s-new/agent-1"),
+      expect(screen.getByTestId("location")).toHaveTextContent("/chat"),
       { timeout: 5000 },
     );
+  });
+
+  it("⌘N 只准备草稿并进入 /chat，不预建会话", async () => {
+    renderShell("/workspace");
+    await userEvent.keyboard("{Meta>}n{/Meta}");
+    expect(prepareDraft).toHaveBeenCalledWith(undefined);
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat"));
   });
 
   it("内核不可达时列表显示不可用与重试，不伪装成空态", async () => {
@@ -96,72 +123,45 @@ describe("进入会话口径（复核修复）", () => {
     expect(await within(tree).findByText(/会话列表暂不可用/)).toBeInTheDocument();
     expect(tree).not.toHaveTextContent("暂无会话");
     await userEvent.click(within(tree).getByRole("button", { name: "重试" }));
-    expect(await within(tree).findByTitle("通知口径整理")).toBeInTheDocument();
+    expect(await within(tree).findByText("通知口径整理")).toBeInTheDocument();
   });
 });
 
-describe("侧栏两组列表（US-CLI-16）", () => {
-  it("展开态渲染「按会话」与「自定义空间」两组及会话行；点会话行进入对应会话路由", async () => {
-    renderShell();
-    const tree = await screen.findByLabelText("会话与空间列表");
-    // 列表先经「加载中」再落两组（异步查询），组头需等待
-    expect(await within(tree).findByText("按会话")).toBeInTheDocument();
-    expect(within(tree).getByText("自定义空间")).toBeInTheDocument();
-    // 会话行与空间行经异步查询落位（findBy 等待）
-    await screen.findByTitle("通知口径整理");
-    await screen.findByText("公文整理");
-
-    await userEvent.click(screen.getByTitle("通知口径整理"));
-    expect(screen.getByTestId("location")).toHaveTextContent("/chat/sess-a/agent-1");
-  });
-
-  it("空间行展开见其会话；「管理空间」入口跳 /workspace?space=", async () => {
-    renderShell();
-    await screen.findByText("公文整理");
-    await userEvent.click(screen.getByTitle("公文整理"));
-    expect(screen.getByTitle("纪要提取")).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "管理空间 公文整理" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/workspace?space=sp-work");
-  });
-
-  it("两组头部均可收起（aria-expanded 翻转）", async () => {
-    renderShell();
-    const byHead = await screen.findByRole("button", { name: /按会话/ });
-    expect(byHead).toHaveAttribute("aria-expanded", "true");
-    await userEvent.click(byHead);
-    expect(byHead).toHaveAttribute("aria-expanded", "false");
-    const spacesHead = screen.getByRole("button", { name: /自定义空间/ });
-    await userEvent.click(spacesHead);
-    expect(spacesHead).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("折叠侧栏后会话树不渲染，设置入口仍可达", async () => {
+describe("侧栏折叠（US-CLI-16）", () => {
+  it("折叠到 0 宽并持久化，悬浮展开钮可恢复", async () => {
     renderShell();
     await screen.findByLabelText("会话与空间列表");
     await userEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
-    expect(screen.queryByLabelText("会话与空间列表")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "设置" })).toBeInTheDocument();
+    const sidebar = screen.getByLabelText("侧栏");
+    expect(sidebar).toHaveAttribute("data-collapsed", "true");
+    expect(sidebar).toHaveAttribute("aria-hidden", "true");
+    expect(window.uwork.settings.setSidebarCollapsed).toHaveBeenCalledWith(true);
+    await userEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
+    await waitFor(() => expect(sidebar).toHaveAttribute("data-collapsed", "false"));
+    expect(window.uwork.settings.setSidebarCollapsed).toHaveBeenCalledWith(false);
   });
 });
 
-describe("设置与工作空间入口位置（2026-11-23 裁定）", () => {
-  it("设置入口在底部个人信息行；「账号」导航组不再含设置项", async () => {
+describe("外壳导航（Q6/Q13）", () => {
+  it("底部四项平铺锚定，无分组标题与概览", async () => {
+    renderShell();
+    const nav = screen.getByLabelText("主导航");
+    expect(await screen.findByRole("link", { name: /知识库/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /工作空间/ })).toBeInTheDocument();
+    for (const label of ["专家", "能力市场", "知识库", "计费与套餐"]) {
+      expect(withinNav(nav, label)).toBe(true);
+    }
+    expect(withinNav(nav, "概览")).toBe(false);
+    expect(withinNav(nav, "工作空间")).toBe(false);
+    expect(nav.querySelector(".uw-nav-group-label")).toBeNull();
+  });
+
+  it("设置齿轮仍在底部账户行，账户菜单与用量入口可达", async () => {
     renderShell();
     const settings = await screen.findByRole("link", { name: "设置" });
     expect(settings.closest(".uw-side-foot")).not.toBeNull();
-    const nav = screen.getByLabelText("主导航");
-    expect(nav).not.toContainElement(settings);
-    expect(withinNav(nav, "设置")).toBe(false);
-    expect(withinNav(nav, "计费与套餐")).toBe(true);
-  });
-
-  it("「工作台」导航组不再含「工作空间」独立入口", () => {
-    renderShell();
-    const nav = screen.getByLabelText("主导航");
-    expect(withinNav(nav, "工作空间")).toBe(false);
-    expect(withinNav(nav, "概览")).toBe(true);
-    expect(withinNav(nav, "知识库")).toBe(true);
+    expect(await screen.findByRole("button", { name: "账户菜单" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "我的用量" })).toBeInTheDocument();
   });
 });
 

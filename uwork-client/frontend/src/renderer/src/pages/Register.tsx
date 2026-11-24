@@ -1,4 +1,5 @@
-import { Alert, Button, Form, Input } from "antd";
+import { Alert, Button, Form, Input, Skeleton } from "antd";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { authStore } from "../authStore";
@@ -14,6 +15,10 @@ export function Register() {
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [memoryOnly, setMemoryOnly] = useState(false);
+  const { data: lastAccount, isLoading: lastAccountLoading } = useQuery({
+    queryKey: ["last-account"], staleTime: Infinity, queryFn: () => authApi().getLastAccount(),
+  });
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -42,19 +47,26 @@ export function Register() {
     const result = await authApi().register(values);
     setSubmitting(false);
     if (result.status === 200) {
+      setMemoryOnly(result.body.session_persistence === "memory_only");
       authStore.set({
         accountId: String(result.body.account_id ?? ""),
         email: values.email,
       });
-      navigate("/home");
+      authStore.setRestoreStatus("restored");
+      navigate("/");
       return;
     }
     setError(detailOf(result));
   };
 
+  if (lastAccountLoading) {
+    return <AuthLayout title="注册 UWork 账号"><Skeleton active /></AuthLayout>;
+  }
+
   return (
     <AuthLayout title="注册 UWork 账号" subtitle="邮箱验证后即可开始使用本地工作台。">
-      <Form layout="vertical" form={form} onFinish={onFinish}>
+      <Form layout="vertical" form={form} onFinish={onFinish} initialValues={{ email: lastAccount?.email ?? "" }}>
+        {memoryOnly && <Alert type="warning" showIcon title="仅本次登录有效" description="安全存储不可用，退出后需重新登录。" />}
           <Form.Item
             label="邮箱"
             name="email"

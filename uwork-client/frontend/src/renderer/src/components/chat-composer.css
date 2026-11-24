@@ -1,0 +1,68 @@
+.uw-chat-composer {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 0 4px;
+  background: linear-gradient(to bottom, transparent, var(--uw-bg-canvas) 24%);
+}
+
+.uw-composer-shell {
+  width: min(860px, 100%);
+  margin: 0 auto;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--uw-radius-surface);
+  background: var(--uw-bg-container);
+  box-shadow: var(--uw-shadow-sm);
+}
+
+.uw-composer-shell:focus-within {
+  outline: 1px solid var(--uw-action-primary);
+  outline-offset: 4px;
+}
+
+.uw-composer-shell .ant-sender {
+  border: none;
+  box-shadow: none;
+  background: transparent;
+}
+
+.uw-composer-shell .ant-sender-content {
+  font-size: 13px;
+}
+
+.uw-composer-shell .ant-sender-actions-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--uw-action-primary);
+  color: var(--uw-text-on-primary);
+}
+
+.uw-composer-shell .ant-sender-actions-btn:disabled {
+  background: var(--uw-action-disabled-bg);
+  color: var(--uw-text-disabled);
+}
+
+.uw-composer-status {
+  margin-bottom: 8px;
+}
+
+.uw-composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.uw-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.uw-model-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

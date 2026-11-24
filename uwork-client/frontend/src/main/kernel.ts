@@ -43,7 +43,10 @@ export class KernelSupervisor {
    * - accountId=活跃账号：账号运行时（按账号根装配官方 create_app）。
    * 每次启动生成新的票据密钥（实例内随机；旧端口/旧密钥不跨启动复用）。
    */
-  async start(accountId: string | null): Promise<number> {
+  async start(
+    accountId: string | null,
+    auth: { loginToken?: string; gatewayToken?: string } = {},
+  ): Promise<number> {
     await this.stop(); // 切号/重启先完全停止旧运行时（任一时刻只有一个活跃运行时）
     // 残留内核进程可能占用区间内端口——预检占用、撞上换端口重试
     let port = 0;
@@ -78,6 +81,8 @@ export class KernelSupervisor {
         UWORK_KERNEL_SECRET: this.secret.toString("base64"),
         UWORK_DATA_ROOT: root,
         UWORK_SERVER_URL: process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080",
+        ...(auth.loginToken === undefined ? {} : { UWORK_KERNEL_BEARER: auth.loginToken }),
+        ...(auth.gatewayToken === undefined ? {} : { UWORK_GATEWAY_TOKEN: auth.gatewayToken }),
       },
     });
     // 收集内核 stderr（只留尾部），启动失败时透出真实报错而非笼统提示
@@ -116,6 +121,24 @@ export class KernelSupervisor {
     } catch {
       return false;
     }
+  }
+
+  /** 认证状态唯一推送点；登录刷新与网关重签共用。 */
+  async pushAuthState(partial: { loginToken?: string; gatewayToken?: string }): Promise<void> {
+    const accountId = this.activeAccount;
+    if (accountId === null) throw new Error("账号运行时未启动");
+    const response = await this.request("/v1/kernel/auth", {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        "x-uwork-kernel-ticket": this.ticket(accountId),
+      },
+      body: JSON.stringify({
+        ...(partial.loginToken === undefined ? {} : { login_token: partial.loginToken }),
+        ...(partial.gatewayToken === undefined ? {} : { gateway_token: partial.gatewayToken }),
+      }),
+    });
+    if (!response.ok) throw new Error(`内核认证状态推送失败（${response.status}）`);
   }
 
   /** 停止并等待被监管进程退出（§3.2：切号前完全停止旧运行时）。 */

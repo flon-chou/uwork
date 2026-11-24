@@ -19,6 +19,7 @@ const api = {
     // T03 命名操作：恢复/登出只返回账号展示信息与就绪/失败状态（§3.2 IPC 边界；
     // renderer 拿不到 access/refresh/私钥/票据密钥）
     restore: () => ipcRenderer.invoke("auth:restore"),
+    getLastAccount: () => ipcRenderer.invoke("auth:getLastAccount"),
     logout: () => ipcRenderer.invoke("auth:logout"),
     reset: (email: string, humanVerificationToken?: string) =>
       ipcRenderer.invoke("auth:reset", email, humanVerificationToken),
@@ -96,9 +97,11 @@ const api = {
   settings: {
     getAppearance: () => ipcRenderer.invoke("settings:getAppearance"),
     setAppearance: (mode: string) => ipcRenderer.invoke("settings:setAppearance", mode),
-    getTheme: () => ipcRenderer.invoke("settings:getTheme"),
-    setTheme: (theme: string) => ipcRenderer.invoke("settings:setTheme", theme),
     models: () => ipcRenderer.invoke("settings:models"),
+    getLastModel: () => ipcRenderer.invoke("settings:getLastModel"),
+    setLastModel: (modelId: string) => ipcRenderer.invoke("settings:setLastModel", modelId),
+    getSidebarCollapsed: () => ipcRenderer.invoke("settings:getSidebarCollapsed"),
+    setSidebarCollapsed: (collapsed: boolean) => ipcRenderer.invoke("settings:setSidebarCollapsed", collapsed),
     preferences: () => ipcRenderer.invoke("settings:preferences"),
     savePreferences: (payload: {
       defaults: Record<string, unknown>;
@@ -122,6 +125,7 @@ const api = {
   migration: {
     // T-d09 旧根只读检测（引导位）＋T-b09 导入向导（白名单 IPC；旧根只读在内核强制）
     hint: () => ipcRenderer.invoke("migration:hint"),
+    dismissHint: () => ipcRenderer.invoke("migration:dismissHint"),
     scan: () => ipcRenderer.invoke("migration:scan"),
     import: (ids: string[]) => ipcRenderer.invoke("migration:import", ids),
   },
@@ -154,13 +158,21 @@ const api = {
   // 阶段 5 T-a07：会话工作台（SSE 通道＋发送＋打断；§8.13 interrupt 行）＋
   // H-4 生产接线：enter＝创建/复用会话（官方 /agent/、/sessions/；可选绑定空间）
   chat: {
-    enter: (options?: { fresh?: boolean; spaceId?: string }) =>
-      ipcRenderer.invoke("chat:enter", options),
-    open: (sessionId: string, agentId: string) =>
-      ipcRenderer.invoke("chat:open", sessionId, agentId),
+    prepareDraft: (options?: { spaceId?: string; modelId?: string }) =>
+      ipcRenderer.invoke("chat:prepareDraft", options),
+    ensureSession: (input: { draftId: string; spaceId?: string; modelId: string }) =>
+      ipcRenderer.invoke("chat:ensureSession", input),
+    open: (sessionId: string, agentId: string, after?: string | null) =>
+      ipcRenderer.invoke("chat:open", sessionId, agentId, after),
     close: (sessionId: string) => ipcRenderer.invoke("chat:close", sessionId),
-    send: (sessionId: string, agentId: string, text: string) =>
-      ipcRenderer.invoke("chat:send", sessionId, agentId, text),
+    history: (input: { sessionId: string; agentId: string; before?: string }) =>
+      ipcRenderer.invoke("chat:history", input),
+    setModel: (input: { sessionId: string; config: Record<string, unknown> }) =>
+      ipcRenderer.invoke("chat:setModel", input),
+    modelConfig: (modelId: string) => ipcRenderer.invoke("chat:modelConfig", modelId),
+    send: (input: {
+      sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
+    }) => ipcRenderer.invoke("chat:send", input),
     interrupt: (sessionId: string, agentId: string) =>
       ipcRenderer.invoke("chat:interrupt", sessionId, agentId),
     // 侧栏两组列表（US-CLI-16）：主进程聚合官方会话×内核空间/绑定

@@ -14,8 +14,10 @@
   transition: width var(--uw-t-mid) var(--uw-ease);
   overflow: hidden;
 }
-.uw-sidebar-collapsed {
-  width: 64px;
+.uw-sidebar[data-collapsed="true"] {
+  width: 0;
+  border-width: 0;
+  box-shadow: none;
 }
 
 .uw-side-top {
@@ -53,10 +55,6 @@
   align-items: center;
   gap: 10px;
   padding: 2px 16px 12px;
-}
-.uw-sidebar-collapsed .uw-brand {
-  justify-content: center;
-  padding: 2px 0 12px;
 }
 .uw-brand-text {
   display: flex;
@@ -100,17 +98,178 @@
 .uw-newchat:active {
   background: var(--uw-action-primary-active);
 }
-.uw-sidebar-collapsed .uw-newchat {
-  margin: 0 14px 10px;
-}
-
-.uw-nav {
-  flex: 1;
-  overflow-y: auto;
-  padding: 0 8px;
+.uw-nav-top {
+  flex: none;
+  padding: 0 8px 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.uw-nav {
+  flex: none;
+  margin-top: auto;
+  overflow-y: auto;
+  padding: 8px 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.uw-tree .ant-conversations {
+  background: transparent;
+  color: var(--uw-text-nav);
+}
+.uw-tree .ant-conversations-item {
+  min-height: 38px;
+  padding: 5px 8px;
+  border-radius: var(--uw-radius-sm);
+  color: var(--uw-text-nav);
+}
+.uw-tree .ant-conversations-item:hover {
+  background: var(--uw-nav-item-bg);
+  color: var(--uw-text-primary);
+}
+.uw-tree .ant-conversations-item-active,
+.uw-tree .ant-conversations-item-active:hover {
+  background: var(--uw-selected-bg);
+  color: var(--uw-selected-fg);
+  font-weight: var(--uw-selected-weight);
+}
+.uw-tree .ant-conversations-group-title {
+  padding: 6px 8px 2px;
+  color: var(--uw-text-tertiary);
+  cursor: pointer;
+}
+.uw-tree .ant-conversations-group-label button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.uw-session-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.uw-session-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.uw-session-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--uw-text-tertiary);
+  font-size: 10px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.uw-session-meta .ant-tag {
+  margin: 0;
+  font-size: 10px;
+  line-height: 16px;
+}
+.uw-space-node-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 500;
+}
+.uw-space-node-label > span {
+  color: var(--uw-text-quaternary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.uw-session-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 8px 8px;
+  padding: 6px 8px;
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-status-warning-bg);
+}
+
+.uw-appearance-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.uw-appearance-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--uw-border-default);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+  color: var(--uw-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.uw-appearance-card:hover {
+  border-color: var(--uw-action-primary);
+}
+.uw-appearance-card-selected {
+  border-color: var(--uw-action-primary);
+  color: var(--uw-action-primary-text);
+  box-shadow: 0 0 0 2px var(--uw-action-primary-soft);
+}
+.uw-appearance-card > .anticon {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+}
+.uw-appearance-preview {
+  height: 76px;
+  display: grid;
+  grid-template-columns: 28% 1fr;
+  grid-template-rows: 18px 1fr;
+  gap: 5px;
+  padding: 6px;
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-bg-canvas);
+}
+.uw-appearance-preview i {
+  grid-row: 1 / 3;
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-bg-sidebar);
+}
+.uw-appearance-preview b {
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-bg-container);
+}
+.uw-appearance-preview em {
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-action-primary);
+}
+.uw-appearance-preview-system {
+  display: flex;
+  gap: 3px;
+  padding: 0;
+  overflow: hidden;
+}
+.uw-appearance-preview-system > span {
+  width: 50%;
+  display: grid;
+  grid-template-columns: 28% 1fr;
+  grid-template-rows: 18px 1fr;
+  gap: 5px;
+  padding: 6px;
+  background: var(--uw-bg-canvas);
 }
 
 /* —— 会话/空间两组列表（US-CLI-16 侧栏形态；§8.6 界面分组） —— */
@@ -293,21 +452,6 @@
   gap: 2px;
   padding-left: 14px;
 }
-.uw-sidebar-collapsed .uw-tree {
-  display: none;
-}
-.uw-nav-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.uw-nav-group-label {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--uw-text-tertiary);
-  padding: 12px 12px 4px;
-  letter-spacing: 0.02em;
-}
 .uw-nav-item {
   position: relative;
   display: flex;
@@ -350,14 +494,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.uw-sidebar-collapsed .uw-nav-item {
-  justify-content: center;
-  padding: 8px 0;
-}
-.uw-sidebar-collapsed .uw-nav-item-active::before {
-  top: 10px;
-  bottom: 10px;
-}
 
 .uw-side-foot {
   flex: none;
@@ -366,11 +502,6 @@
   gap: 8px;
   padding: 10px 14px;
   border-top: 1px solid var(--uw-border-divider);
-}
-.uw-sidebar-collapsed .uw-side-foot {
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 0;
 }
 /* 设置入口（2026-11-23 用户裁定）：账户行行尾图标钮；位于设置页呈选中态 */
 .uw-foot-settings {
@@ -415,6 +546,65 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.uw-account-trigger {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.uw-account-trigger:hover {
+  background: var(--uw-hover-brand);
+}
+.uw-account-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 280px;
+}
+.uw-account-info .ant-typography {
+  overflow-wrap: anywhere;
+}
+.uw-usage-link {
+  flex: none;
+  padding: 4px 6px;
+  border-radius: var(--uw-radius-sm);
+  color: var(--uw-action-primary-text);
+  font-size: 12px;
+  text-decoration: none;
+}
+.uw-usage-link:hover {
+  background: var(--uw-hover-brand);
+}
+.uw-sidebar-expand {
+  position: fixed;
+  z-index: 20;
+  top: 18px;
+  left: var(--uw-expand-left);
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--uw-border-default);
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-bg-container);
+  color: var(--uw-text-secondary);
+  box-shadow: var(--uw-shadow-sm);
+  cursor: pointer;
+}
+.uw-sidebar-expand:hover {
+  color: var(--uw-action-primary-text);
+  border-color: var(--uw-action-primary);
+}
 
 .uw-main {
   flex: 1;
@@ -441,6 +631,14 @@
 .uw-page-inner-narrow {
   max-width: 760px;
   margin: 0 auto;
+}
+.uw-main-nonchat .uw-page-head {
+  -webkit-app-region: drag;
+}
+.uw-main-nonchat .uw-page-head button,
+.uw-main-nonchat .uw-page-head a,
+.uw-main-nonchat .uw-page-head input {
+  -webkit-app-region: no-drag;
 }
 .uw-page-head {
   display: flex;

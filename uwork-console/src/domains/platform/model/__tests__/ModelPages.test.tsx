@@ -468,6 +468,25 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     expect(screen.getByText('Anthropic')).toBeInTheDocument();
   });
 
+  it('请求超时帮助文案与网关消费口径一致：范围 1000–120000、默认 120000', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, [channelFixture()]));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByText('编辑'));
+    await screen.findByText('配置渠道 · 主渠道');
+    await userEvent.click(screen.getByRole('tab', {name: '策略'}));
+
+    expect(
+      screen.getByText(
+        '请求超时由网关与模型同步实时消费；有效范围 1000–120000 毫秒，越界值由服务端收敛，默认 120000 毫秒。',
+      ),
+    ).toBeInTheDocument();
+    // 旧口径「字段已登记；运行时消费由后续任务接入」不得回归。
+    expect(screen.queryByText(/后续任务接入/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/字段已登记/)).not.toBeInTheDocument();
+  });
+
   it('仅改透传字段时 param_mapping 用 null 保留 rename 与 protocol', async () => {
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (init?.method === 'PATCH') {

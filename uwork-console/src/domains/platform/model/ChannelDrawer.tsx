@@ -528,7 +528,7 @@ export default function ChannelDrawer({open, channel, onClose, onSaved}: Channel
                       <Form.Item
                         name={['retry_policy', 'timeout_ms']}
                         label="请求超时（毫秒）"
-                        extra="字段已登记；请求超时运行时消费由后续任务接入。"
+                        extra="请求超时由网关与模型同步实时消费；有效范围 1000–120000 毫秒，越界值由服务端收敛，默认 120000 毫秒。"
                         rules={[{required: true, message: '请输入请求超时'}]}>
                         <InputNumber min={1} precision={0} step={1000} style={{width: 180}} />
                       </Form.Item>

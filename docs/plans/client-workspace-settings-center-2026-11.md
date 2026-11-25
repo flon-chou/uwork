@@ -838,9 +838,9 @@ T12 会把类型扩为六项，并在「偏好」与「应用」之间插入「�
 
 ### T13 集成收尾门
 
-- [ ] `make check && node scripts/client-retirement-check.mjs`；gate 红先归因，不绕过钩子。
-- [ ] `cd uwork-client/frontend && pnpm smoke:kernel`。
-- [ ] 真实 Electron 走查前确认 T5 的本地库重建已由用户备份并执行；未确认不启动依赖新列的真实验收。
+- [x] `make check && node scripts/client-retirement-check.mjs`；gate 红先归因，不绕过钩子。
+- [x] `cd uwork-client/frontend && pnpm smoke:kernel`。
+- [ ] 真实 Electron 走查前确认 T5 的本地库重建已由用户备份并执行；未确认不启动依赖新列的真实验收。（阻断：未确认）
 - [ ] 真实 Electron 七步走查：
   1. 无渠道账号：模型 pill 禁用、发送置灰、Enter 给内联提示。
   2. 有模型：圆角 16、聚焦柔光、单一发送/停止；首轮后空间 chip 锁定。
@@ -849,8 +849,11 @@ T12 会把类型扩为六项，并在「偏好」与「应用」之间插入「�
   5. 设置中心：返回、三组六页；外观入口唯一；记忆查看/删除/整理；工作空间设主/解绑/归档。
   6. 会话列表：左线、无行图标、hover/focus 相对时间、状态常显。
   7. 全部路由与关键按钮无控制台 error、缺失 IPC、未处理 Promise。
-- [ ] 亮暗截图入 `docs/reports/assets/client-workspace-settings-center-2026-11/`，视觉核对后写 `docs/reports/verify-client-workspace-settings-center-2026-11.md`，`docs/README.md` 加索引；未执行项标阻断。
-- [ ] 已授权才提交。
+  （阻断：既有账号库缺 `icon/color` 列，七步均未执行。）
+- [ ] 亮暗截图入 `docs/reports/assets/client-workspace-settings-center-2026-11/`，视觉核对后写 `docs/reports/verify-client-workspace-settings-center-2026-11.md`，`docs/README.md` 加索引；未执行项标阻断。（部分完成：报告与索引已写，最终亮暗截图阻断。）
+- [x] 已授权才提交。
+
+> T13 实施记录（2026-11-25）：`make check` 退出码 0（内核 319 项、客户端 318 项、控制台 182 项、云端 Maven 测试通过），零双轨门通过，`pnpm smoke:kernel` 返回 `SMOKE_PASS agentscope=2.0.12`。只读核对 6 个既有 `platform.db`，`business_space` 均为 14 列且缺 `icon/color`；未改库，真实 Electron 七步保持阻断。验收报告与 `docs/README.md` 索引已落，阶段 A 三张截图仅作为既有证据引用。
 
 ---
 

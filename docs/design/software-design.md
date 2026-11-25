@@ -300,7 +300,7 @@
 | 系统 | system_auth_config、system_audit_event（含链校验列）、system_email_config（2026-11-20 阶段 3 Q-5 裁定登记）、system_pricing_config（公告配置，2026-11-20 底座整改 T12 登记）、system_reconcile_run（对账任务结果，2026-11-20 底座整改 T09 登记） |
 | 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_auth_refresh_token（轮换历史，2026-11-20 底座整改 T02 登记）、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
 | 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
-| 计费 | business_plan、business_plan_version、business_plan_version_limit、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
+| 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
 | 定价 | business_provider_price、business_model_price、business_model_time_band（分时计价）、business_model_overlay（含 default_level/default_window_ratio）、business_model_preference、business_billing_item、business_discount_rule、business_exchange_rate |
 | 模型网关 | business_model_channel、business_gateway_token、business_gateway_call_record、business_device |
 | 目录与专家 | business_capability_preference、business_capability、business_capability_version、business_expert、business_expert_version |
@@ -320,12 +320,13 @@ business_space、business_space_folder、business_space_session、business_space
 
 | 迁移 | 内容 |
 |---|---|
-| `V1__init_schema.sql` | 下列 DDL 全量（业务表与账本只追加触发器），自原 `cloud_schema.sql` 迁入；原体验套餐两行种子**不迁入**（初始化来源改判见 §5.3） |
+| `V1__init_schema.sql` | 非商业化域 DDL 全量；原体验套餐种子不迁入，商业化域由 V5 清空并重建 |
 | `V2__admin_session_channel.sql` | `business_auth_session` 增 `channel` 列（会话域，§7.10） |
 | `V3__seed_bootstrap_admin.sql` | 首个运营账号种子行＋bootstrap 审计行（§7.10） |
 | `V4__email_from_address.sql` | `system_email_config.from_domain` 改为完整 `from_email`；旧域名行迁移为 `noreply@域名`，旧完整邮箱原样保留（§7.13） |
+| `V5__rebuild_commercial_domain.sql` | 显式守卫的商业化域清空与重建；普通启动和普通迁移必须拒绝，结构与重置边界见 §2.7.1.1 |
 
-下列 DDL 为迁移后的**当前态镜像**（阅读用）。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。框架表 `flyway_schema_history` 的豁免见 §2.8。
+下列 DDL 为非商业化域的当前态镜像；商业化域以 V5 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
 ```sql
 -- 前置：CREATE DATABASE uwork_cloud CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -578,39 +579,54 @@ CREATE TABLE business_organization_member_quota (
 CREATE TABLE business_plan (
   id VARCHAR(12) PRIMARY KEY,
   code VARCHAR(64) NOT NULL,
+  name VARCHAR(128) NOT NULL,
   audience VARCHAR(16) NOT NULL CHECK (audience IN ('personal','organization','trial')),
-  status VARCHAR(16) NOT NULL CHECK (status IN ('draft','published','retired')),
-  UNIQUE KEY uq_plan_code (code)
-) ENGINE=InnoDB;
-
-CREATE TABLE business_plan_version (
-  id VARCHAR(12) PRIMARY KEY,
-  plan_id VARCHAR(12) NOT NULL,
-  version INT NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'disabled' CHECK (status IN ('active','disabled')),
   price DECIMAL(12,2) NOT NULL,
-  currency CHAR(3) NOT NULL DEFAULT 'CNY',
+  currency CHAR(3) NOT NULL DEFAULT 'CNY' CHECK (currency = 'CNY'),
   billing_cycle VARCHAR(16) NOT NULL CHECK (billing_cycle IN ('one_time','monthly','yearly')),
   credits_included DECIMAL(20,4) NOT NULL,
   bonus_credits DECIMAL(20,4) NOT NULL DEFAULT 0,
-  validity_days INT, seat_count INT,
-  status VARCHAR(16) NOT NULL CHECK (status IN ('draft','published','retired')),
-  published_at TIMESTAMP(6),
-  UNIQUE KEY uq_plan_version (plan_id, version)
+  validity_days INT,
+  seat_count INT,
+  config_version INT NOT NULL DEFAULT 1 CHECK (config_version >= 1),
+  active_trial VARCHAR(12) GENERATED ALWAYS AS
+    (IF(audience = 'trial' AND status = 'active', id, NULL)) STORED,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_plan_code (code),
+  UNIQUE KEY uq_plan_active_trial (active_trial),
+  CHECK ((audience = 'organization' AND seat_count > 0) OR (audience <> 'organization' AND seat_count IS NULL))
 ) ENGINE=InnoDB;
 
-CREATE TABLE business_plan_version_limit (
+CREATE TABLE business_plan_snapshot (
   id VARCHAR(12) PRIMARY KEY,
-  plan_version_id VARCHAR(12) NOT NULL,
-  limit_key VARCHAR(64) NOT NULL,
-  limit_value DECIMAL(12,4) NOT NULL,
-  UNIQUE KEY uq_plan_limit (plan_version_id, limit_key)
+  plan_id VARCHAR(12) NOT NULL,
+  config_version INT NOT NULL CHECK (config_version >= 1),
+  code VARCHAR(64) NOT NULL,
+  name VARCHAR(128) NOT NULL,
+  audience VARCHAR(16) NOT NULL CHECK (audience IN ('personal','organization','trial')),
+  price DECIMAL(12,2) NOT NULL,
+  currency CHAR(3) NOT NULL CHECK (currency = 'CNY'),
+  billing_cycle VARCHAR(16) NOT NULL CHECK (billing_cycle IN ('one_time','monthly','yearly')),
+  credits_included DECIMAL(20,4) NOT NULL,
+  bonus_credits DECIMAL(20,4) NOT NULL DEFAULT 0,
+  validity_days INT,
+  seat_count INT,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CHECK ((audience = 'organization' AND seat_count > 0) OR (audience <> 'organization' AND seat_count IS NULL))
 ) ENGINE=InnoDB;
+
+CREATE TRIGGER plan_snapshot_no_update BEFORE UPDATE ON business_plan_snapshot
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'business_plan_snapshot is immutable';
+CREATE TRIGGER plan_snapshot_no_delete BEFORE DELETE ON business_plan_snapshot
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'business_plan_snapshot is immutable';
 
 CREATE TABLE business_subscription (
   id VARCHAR(12) PRIMARY KEY,
   owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
   owner_id VARCHAR(12) NOT NULL,
-  plan_version_id VARCHAR(12) NOT NULL,
+  plan_snapshot_id VARCHAR(12) NOT NULL,
   status VARCHAR(16) NOT NULL CHECK (status IN ('active','past_due','canceled','expired')),
   period_start TIMESTAMP(6), period_end TIMESTAMP(6),
   auto_renew TINYINT(1) NOT NULL DEFAULT 0,
@@ -624,7 +640,7 @@ CREATE TABLE business_order (
   id VARCHAR(12) PRIMARY KEY,
   owner_type VARCHAR(16) NOT NULL CHECK (owner_type IN ('account','organization')),
   owner_id VARCHAR(12) NOT NULL,
-  plan_version_id VARCHAR(12) NOT NULL,
+  plan_snapshot_id VARCHAR(12) NOT NULL,
   out_trade_no VARCHAR(64) NOT NULL,
   amount DECIMAL(12,2) NOT NULL,
   currency CHAR(3) NOT NULL DEFAULT 'CNY',
@@ -687,8 +703,10 @@ CREATE TABLE business_credit_lot (
   status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','void','expired')),
   expires_at TIMESTAMP(6),
   rate_snapshot JSON NOT NULL,
+  plan_snapshot_id VARCHAR(12),
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-  INDEX ix_credit_lot_owner_expiry (owner_type, owner_id, expires_at)
+  INDEX ix_credit_lot_owner_expiry (owner_type, owner_id, expires_at),
+  INDEX ix_credit_lot_plan_snapshot (plan_snapshot_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_credit_ledger_entry (
@@ -777,8 +795,6 @@ CREATE TABLE business_provider_price (
 CREATE TABLE business_model_price (
   id VARCHAR(12) PRIMARY KEY,
   model_id VARCHAR(96) NOT NULL,
-  provider VARCHAR(32) NOT NULL,
-  cache_in_prompt_tokens TINYINT(1) NOT NULL DEFAULT 0,
   rate_version INT NOT NULL,
   input_credits_per_ktok DECIMAL(12,4) NOT NULL,
   output_credits_per_ktok DECIMAL(12,4) NOT NULL,
@@ -814,13 +830,10 @@ CREATE TABLE business_model_time_band (   -- 分时计价规则（REQ-BILLING-11
 
 CREATE TABLE business_model_overlay (
   model_id VARCHAR(96) PRIMARY KEY,
-  is_available TINYINT(1) NOT NULL DEFAULT 1,
-  source VARCHAR(16) NOT NULL DEFAULT 'platform' CHECK (source IN ('platform','custom')),
-  display_group VARCHAR(32), sort_order INT NOT NULL DEFAULT 0,
-  default_level VARCHAR(8) NOT NULL DEFAULT 'medium',       -- 逐模型默认档（D-15：管理端可配）
-  default_window_ratio DECIMAL(4,2) NOT NULL DEFAULT 0.50,  -- 逐模型默认窗口比例（D-15 新增）
-  level_map JSON NOT NULL,
-  thinking_ineffective_risk TINYINT(1) NOT NULL DEFAULT 0,
+  is_available TINYINT(1) NOT NULL DEFAULT 0,
+  default_level VARCHAR(8) NOT NULL DEFAULT 'medium',
+  default_window_ratio DECIMAL(4,2) NOT NULL DEFAULT 0.50
+    CHECK (default_window_ratio BETWEEN 0.30 AND 0.90),
   updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
 ) ENGINE=InnoDB;
 
@@ -873,15 +886,19 @@ CREATE TABLE business_model_channel (
   id VARCHAR(12) PRIMARY KEY,
   name VARCHAR(64) NOT NULL,
   provider VARCHAR(32) NOT NULL,
-  base_url VARCHAR(512) NOT NULL,
-  api_key_cipher VARBINARY(1024) NOT NULL,             -- 信封加密，永不回显
-  priority INT NOT NULL DEFAULT 0,
-  weight INT NOT NULL DEFAULT 1,
-  retry_policy JSON NOT NULL,
-  param_mapping JSON NOT NULL,                         -- 思考参数白名单与原生映射（数据非代码）
-  model_catalog JSON NOT NULL,                         -- 承载 model_id 列表（平台统一目录）
+  custom_base_url VARCHAR(512),
+  custom_protocol VARCHAR(16) CHECK (custom_protocol IN ('openai','anthropic')),
+  api_key_cipher VARBINARY(1024) NOT NULL,
+  model_catalog JSON NOT NULL,
   status VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
-  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+  last_probe_at TIMESTAMP(6),
+  last_probe_ok TINYINT(1),
+  last_probe_http_status INT,
+  last_probe_latency_ms INT,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  CHECK ((custom_base_url IS NULL AND custom_protocol IS NULL)
+      OR (custom_base_url IS NOT NULL AND custom_protocol IS NOT NULL))
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_gateway_token (
@@ -1003,6 +1020,20 @@ CREATE TABLE business_diagnostic_event (
   KEY idx_diag_event_type (event_type, occurred_at)
 ) ENGINE=InnoDB;
 ```
+
+### 2.7.1.1 商业化域目标结构与破坏性重建（2026-11-25 裁定）
+
+- **配置归属**：供应商地址、协议、重试默认值与参数映射由代码拥有的模型适配器提供；模型族显示信息、上下文窗口、思考档位映射与已知风险由代码拥有的模型适配元数据提供。管理接口不受理这些技术字段，也不受理覆盖层的展示分组、排序、`level_map` 与风险标记。
+- **渠道**：`business_model_channel` 仅保留 `id/name/provider/custom_base_url/custom_protocol/api_key_cipher/model_catalog/status/last_probe_*/created_at/updated_at`。删除 `base_url/priority/weight/retry_policy/param_mapping`；预设渠道运行配置由适配器解析，自定义渠道使用统一默认重试与超时。
+- **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/default_window_ratio/updated_at`；窗口比例约束为 `0.30～0.90`，非法值拒绝，不静默钳位。展示分组与排序由系统计算。
+- **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。同一时间只允许一个在售体验套餐，激活第二个返回 409 `ORDER_INVALID_STATE`。
+- **套餐快照**：下单、续费、升级与体验发放在同一事务内锁定当前配置并生成 `business_plan_snapshot`；订单、订阅与积分批次引用 `plan_snapshot_id`，非套餐来源批次该字段为空。快照创建后不可变，UPDATE/DELETE 由触发器拒绝，仓储只暴露插入与查询。
+- **删除结构**：删除 `business_plan_version` 与 `business_plan_version_limit`；不保留旧字段兼容、旧接口回放、双写或历史迁移逻辑。
+- **价格双轨**：`business_model_price` 与 `business_model_time_band` 维护用户四维价格、最低计费与分时价；`business_provider_price` 按供应商维护四维成本价与生效区间，仅供成本与毛利核算。候选渠道缺生效成本价时不得参与路由。
+- **迁移守卫**：V5 位于默认迁移目录，通过 Flyway placeholder `commercial_reset_authorized` 强制守卫；普通启动与普通迁移该值为 `false`，V5 必须报错退出且不清数据。仅专用 `cloud-commercial-reset` 命令在停机窗口、目标库与环境确认、备份与恢复方案齐备后允许授权执行；dev 库同时满足 `UWORK_DEV_DB_CONFIRM` 守卫。
+- **清空范围**：模型渠道、覆盖、偏好、用户价格、分时价、供应商成本价、计费项、折扣与汇率；套餐、快照、订单、退款、发票、订阅、结算批次；积分批次、账本、计费主体缓存、用量；网关调用、模型诊断与 `system_reconcile_run`。组织策略旧模型白名单清空，成员额度行保留但 `used_credits` 清零。
+- **保留范围**：账号、身份、登录会话、注册与账号治理数据；组织、成员、邀请、空间、组织策略与成员额度；设备与网关令牌；能力、专家与制品；系统配置、引导管理员与审计链。重置后账号余额、组织席位均为 0，净库不自动写入体验套餐。
+- **未知支付回调**：重置前关闭所有未决支付单。未知但验签合法的回调只写审计/告警并返回成功 ack，不触发履约；非法签名仍拒绝。MySQL DDL 非事务化，执行与恢复步骤见 Task 14 runbook。
 
 ### 2.7.2 本地 `local_schema.sql`（SQLite 方言；platform.db 全量，install.db 裁剪规则见下）
 
@@ -1691,7 +1722,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 # 5. 积分计费
 
-> 元信息：角色=域设计·套餐与积分｜状态=基线 v2 起草（细化自基线 `04`）｜更新=2026-11-18
+> 元信息：角色=域设计·套餐与积分｜状态=已批准，商业化域重构 v3｜更新=2026-11-25
 > 上游：design README §2（REQ-BILLING↔US 索引）、本文 §6（自研网关边界）｜下游：§2.7（DDL 唯一落点）、workspace（计费主体解析）、§9.8（档位系数唯一落点）
 > 本文不含最终定价数值：倍率与价格为商业决策（DECISION-29），数值用标注「示例」的占位演示口径，填入即可运行。
 
@@ -1703,7 +1734,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 |---|---|---|
 | B-1 | 用户可预期 | 轮前预估，运行中标实际/估算；结束展示用户实扣、平台承担与余额，未知用量不冒充精确值 |
 | B-2 | 账实一致 | 任意时刻 `Σ流水 = 余额`；冲正只追加不改历史 |
-| B-3 | 成本可消化 | 上游调价只发 `business_model_price` 新版本；积分口径与历史账单不变 |
+| B-3 | 成本可消化 | 用户价格与供应商成本价双轨维护；新价格只影响后续调用，历史账单不变 |
 | B-4 | 个人/组织分账 | 双主体物理分账，互不侵占 |
 | B-5 | 拦截在服务端 | 云端预检、网关每调用/重试与内核每工具前守卫，前端仅展示 |
 | B-6 | 并发安全 | 同主体并发扣减不超扣不双扣 |
@@ -1743,56 +1774,43 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 价格表提供「精算器」入口：输入预估 token 结构（输入/输出/缓存读/缓存写），按四维单价直接算积分。
 
-## 5.3 套餐实体与个人/组织差异
+## 5.3 套餐当前配置、快照与个人/组织差异
 
-实体：`business_plan` → `business_plan_version`（价格/含积分/赠送/有效期/限额，发布后不可变只能发新版）→ `business_plan_version_limit`（限额字段化）；`business_subscription`（订购关系，owner 二选一）；`business_credit_lot`（批次：来源/数量/剩余/到期/口径快照）。
+**实体与不变量**：`business_plan` 保存当前可编辑商品配置；`business_plan_snapshot` 保存下单、续费、升级或体验发放时锁定的不可变权益；`business_subscription` 是计费主体与快照的订购关系；`business_order` 与 `business_credit_lot` 通过 `plan_snapshot_id` 归因。运营编辑套餐只影响新订单与后续续费，当前周期、已发放批次和历史账单不变。
 
-个人/组织差异轴（全部由 `business_plan_version_limit` + `business_organization_policy` 配置驱动，**禁止代码写 `if (isOrganization)`**）：
-
-| 差异轴 | 个人 | 组织 | 说明 |
+| 差异轴 | 个人 | 组织 | 体验 |
 |---|---|---|---|
-| 计费主体 | 账号 | 组织（可再分成员额度） | 决定发票与对账口径 |
-| 席位 | 无 | 有（按席位计价/限额） | 组织套餐按 `seat_count` 计 |
-| 积分有效期 | 建议 12 个月，按批次过期 | 建议合同期内有效，可配置 | 组织客户对「过期」敏感 |
-| 赠送策略 | 注册赠送 + 活动赠送 | 首购赠送 + 续费赠送 | 赠送批次单独有效期（建议 30 天） |
-| 模型范围 | 全部公开模型 | 可由管理员收窄（白名单） | 客户端输入区仅在所选空间 `owner_type=organization` 且 `owner_id` 等于当前 `org.me().organization.id`，且摘要含 `allowed_model_ids` 时按交集过滤；字段缺失＝未配置，个人空间不套组织策略 |
-| 思考档位/窗口上限 | 不限制（D-13 已决） | 预留位不启用（D-13 已决） | 预检系数仍按档位上调（成本预估） |
-| 并发会话 | 1–2 | 按席位 × 系数 | 防滥用 |
-| 耗尽边界 | 余额归零即停止新调用/工具 | 组织余额或成员月度额度任一归零即停止 | 不预扣、不冻结；仅已发出的单次模型调用可完成，尾差平台承担 |
-| 退款 | **不支持**（2026-11-07 用户裁定：购买后不允许退费退款） | 按合同（合同约定走线下处理，产品面不提供退款入口） | — |
-| 发票 | 电子普票 | 专票 | — |
+| 计费主体 | 账号 | 组织（可再分成员额度） | 账号 |
+| 席位 | 无 | 固定为套餐要素；不同席位做成不同套餐 | 无 |
+| 商品字段 | 名称、价格、周期、积分、赠送、有效期、上下架 | 同个人，另含固定席位 | 仅积分、有效期与上下架 |
+| 积分有效期 | 按批次配置；一次性充值包 12 个月 | 按套餐配置，合同约定走线下 | 按体验套餐配置 |
+| 赠送策略 | 活动赠送 | 首购/续费赠送 | 不配置赠送 |
+| 思考档位/窗口上限 | 不限制（D-13） | 预留位不启用（D-13） | 不限制（D-13） |
+| 模型权限 | 模型上架状态与就绪检查 | 模型上架状态、就绪检查与组织策略收窄 | 同个人 |
+| 并发上限 | 平台默认 2 | 套餐快照席位为基础值，组织策略只可收窄 | 平台默认 2 |
+| 耗尽边界 | 余额归零即停止新调用/工具 | 组织余额或成员月度额度任一归零即停止 | 同个人 |
+| 退款 / 发票 | 不支持退款；电子普票 | 产品面不支持退款，合同约定走线下；专票 | 不适用 |
 
-规则求值顺序与「更严格者胜」：`platform_default → plan_version.limits → organization_policy → member_quota`；冲突时更严格者胜，余额与成员月度额度是硬边界，没有超额放宽例外。求值结果缓存在云端并带 `rules_version` 快照下发预检；内核预检拿到的是求值后的快照，**不自己合并规则**（避免双份逻辑）。**作用域分层（OQ-09 已裁 2026-11-10）**：组织策略进入求值链的前提=计费主体解析为组织（组织空间会话）；个人空间会话按个人主体求值（平台默认→套餐限额），组织策略不参与。治理类例外：`custom_capability_disabled` 与能力白名单的启用校验为**成员账号全域**强制（内核+服务端双层，§3.12.3）——防「个人空间创建→组织空间启用」的装配绕过（能力启用为账号级单源）。
+规则求值顺序为 `platform_default → plan_snapshot.seat_count（仅组织） → organization_policy → member_quota`，冲突时更严格者胜；套餐不再承载模型白名单或并发限额键值。求值结果带 `rules_version` 快照下发预检，内核不自行合并规则。组织策略仅作用于组织计费主体；能力白名单与自定义能力禁用为成员账号全域治理规则。
 
-**组织策略配置面（2026-11-22 阶段 4 Q-1/Q-2 裁定登记）**：`GET/PUT /api/v1/organizations/{id}/policy`（owner/admin；受理字段=`business_organization_policy` 列位 allowed_capability_ids/allowed_model_ids/custom_capability_disabled/max_concurrent_runs；max_effort_level/max_window_ratio 为 D-13 预留位**不受理**、界面不展示；变更即 rules_version 递增、下一轮新快照生效，在途轮快照不热更；审计前后值；无效载荷拒 `ORG_POLICY_INVALID`——本节登记）。member 不可读本端点：成员可见授权模型集经 `GET /api/v1/me/organization` 摘要下发（§7.8）。
+**组织策略配置面**：`GET/PUT /api/v1/organizations/{id}/policy`（owner/admin；受理 `allowed_capability_ids/allowed_model_ids/custom_capability_disabled/max_concurrent_runs`；`max_effort_level/max_window_ratio` 为 D-13 预留位，不受理、界面不展示）。变更递增 `rules_version`，下一轮新快照生效，在途轮不热更；审计前后值，无效载荷拒 `ORG_POLICY_INVALID`。member 不可读本端点，成员可见授权模型集经 `GET /api/v1/me/organization` 摘要下发。
 
-**订阅读取与退订面（2026-11-22 阶段 4 Q-1 裁定登记）**：`GET /api/v1/organizations/{id}/subscription`（当前订阅卡：版本/席位/周期/auto_renew/到期；owner/admin）、`PATCH /api/v1/organizations/{id}/subscription/auto-renew`（开关即时落库）、`POST /api/v1/organizations/{id}/subscription/cancel`（退订=权益保留至 period_end 后 canceled，无退款路径——全平台口径；owner/admin＋审计）。**空态语义（2026-11-22 整改登记）**：存在 canceled 订阅行→返回最新行（含 status/period_end，前端渲染存续态与续费引导）；无任何订阅行→404 `ORG_SUBSCRIPTION_NOT_FOUND`（错误码随本节登记）。
+**套餐管理面（operator 鉴权＋写审计）**：`GET/POST /api/v1/admin/plans` 返回与创建当前商品配置，`code` 由服务端自动生成；`PATCH /api/v1/admin/plans/{id}` 必须携带 `expected_config_version`，不一致返回 409 `PLAN_CONFIG_CHANGED`。状态仅 `active/disabled`，新建默认下架；删除版本创建、发布、退役与限额接口。`GET /api/v1/admin/trial-metrics` 返回体验发放摘要。公开面 `GET /api/v1/public/plans` 平铺返回 `plan_id/config_version` 与当前商品要素，不返回 `plan_version_id` 或 `versions`。
 
-**个人订阅读取与退订面（2026-11-23 阶段 5 Q-1 裁定登记）**：`GET /api/v1/me/subscription`（本人登录态；当前订阅卡：版本/周期/auto_renew/到期）、`PATCH /api/v1/me/subscription/auto-renew`（开关即时落库）、`POST /api/v1/me/subscription/cancel`（退订=权益保留至 period_end 后 canceled；与组织侧同口径同机制，一次性充值包无订阅行不适用）。空态语义沿组织侧先例：存在 canceled 行→返回最新行；无任何订阅行→404 `SUBSCRIPTION_NOT_FOUND`（个人态空态码，本节登记——与 `ORG_SUBSCRIPTION_NOT_FOUND` 并列不混用）。
+**体验套餐**：`audience='trial'` 的当前套餐仅配置积分、有效期与在售状态；同一时间只允许一个在售体验套餐。新账号注册后在同事务内锁定当前在售体验套餐并生成快照，创建 `source='trial'` 积分批次与订阅；无在售体验套餐时不发放、不报错。净库不写入体验套餐，运营创建并上架后才发生注册发放。每账号每生命周期仅发放一次。
 
-**体验套餐（REQ-BILLING-10，用户补充 2026-11-03）**：`audience='trial'` 的版本化套餐；新账号完成注册后自动发放一次（免购买、免下单，直接创建 `source='trial'` 的积分批次与 `active` 订阅；**发放对象=账号，不区分注册通道**——邮箱注册或手机号通道完成绑定邮箱均发放，2026-11-10 同步轮对齐 US-CLI-44 判据）；额度、有效期、可用模型集、档位/窗口上限全部配置化；每账号每生命周期一次（邮箱唯一性兜底重复注册）；用尽或到期走常规不足拦截与转化引导。**初始值已定（DECISION-29，2026-11-03）**：体验额度 1000 积分、30 天有效、开放全部公开模型；后续一切数值调整经管理端套餐版本（配置驱动，不写死）。**初始化来源改判（2026-11-23 运营端双入口计划 T1）**：体验套餐**不再随库种子写入**（原建库脚本的两行 trial 种子删除，净库无体验套餐）；启用发放须运营经管理端建 trial 套餐与版本并发布（`POST /api/v1/admin/plans` → `.../versions` → `.../versions/{v}/publish`，US-PLT-10 真实流程；DECISION-29 数值为运营建版的初始参考，发放口径不变——无已发布 trial 版本时注册不发放、不报错，配置驱动）。
+**订阅读取与退订面**：`GET /api/v1/organizations/{id}/subscription` 与 `GET /api/v1/me/subscription` 返回当前订阅的 `plan_snapshot_id`、快照商品要素、周期、自动续费与到期时间；`PATCH .../subscription/auto-renew` 控制开关，`POST .../subscription/cancel` 保留权益至 `period_end` 后置 `canceled`，不退款。存在 canceled 行返回最新行；无任何订阅行分别返回 `ORG_SUBSCRIPTION_NOT_FOUND` 或 `SUBSCRIPTION_NOT_FOUND`。
 
-**订阅生命周期与变更生效（US-CLI-73/US-ENT-16；2026-11-07 源文档同步增补，值级口径=refine-prd-2026-11 §6.1 裁定 P-5/P-6/P-7/P-8）**：
+**订阅生命周期**：`monthly/yearly` 适用升级、续费与退订；`one_time` 购买即批次，无订阅变更；体验套餐不自动续费，转正式时结束体验订阅并保留旧批次。`active → past_due → active` 或 `active/past_due → canceled`；`past_due` 仅表示已付费周期内扣款失败重试中，到期即停，无权益宽限期。到期前 3 天开始重试至多 3 次、每日一次并催缴；已购积分批次按自身有效期独立计算。
 
-- **上架范围（P-8 已裁）**：MVP 上架订阅型个人套餐（`billing_cycle='monthly'/'yearly'`，US-CLI-73 全量纳入 P0（MVP））；一次性充值包（`one_time`）购买即批次、无订阅变更语义；体验套餐（`trial`）不自动续费，转正式按本节主体锁事务处理；组织订阅（`owner_type='organization'`）由 US-ENT-16 承载（席位场景）。购买发起权限（P-5 已裁）：组织侧 owner 与 admin 均可+全量审计；个人侧=本人。
-- **状态机（DDL 枚举照旧，不新增值）**：`active → past_due → active`（重试成功）或 `active/past_due → canceled`（到期未续）；`past_due`=**已付费周期内**「自动扣款失败、重试中」过渡态；**到期即停（P-7 已裁，消费级预付费订阅模型）**：权益不超出已付费周期，**无「延长权益宽限期」**——自动续费在到期前 3 天开始重试至多 3 次（间隔 1 天）并催缴通知，已付费周期结束仍未成功置 `canceled` 停服（DDL 中 `expired` 为已登记保留值，MVP 到期未续统一置 `canceled`，不启用区分）；退订=权益保留至 `period_end` 后置 `canceled`。**已购积分批次按自身 `expires_at` 独立计算（D-03），不随订阅状态变更提前失效**（2026-11-07 用户裁定：不支持退款，批次仅经过期路径失效，无收回）。
-- **升级与席位扩容（P-6 已裁：按天比例折算）**：支付回调后**立即生效**（新版本 `credits_included` 即时入账为新批次，限额即时切换；预检权益下一轮生效）；差价公式：
+- **升级**：新订单快照价格与当前订阅快照价格计算差价，`差价 = (新快照价 − 旧快照价) × 剩余天数 / 周期总天数`。下单预览不锁定金额，支付回调时点按既有 M-8 口径复算；不一致进入 `payment_conflict` 人工处置。回调成功后原子切换订阅快照、延长周期并发放新批次，旧批次不回收。
+- **续费**：手动与自动续费均使用下单时的当前在售套餐生成新快照；回调成功后切换订阅快照并顺延周期。套餐下架阻止新首购、升级与手动/自动续费，当前已付费周期不变。
+- **降级**：不提供降级变更入口；关闭自动续费或退订，当前周期结束后重新购买所需套餐，无差价退补。
+- **组织开通**：无组织归属的已验证账号可选择固定席位的 organization 套餐首购；订单主体为账号，套餐快照受众为 organization。回调同事务创建组织、owner 成员关系、组织订阅与首购批次，席位即时生效。到期未续进入无套餐 0 席位存续态，重新购买只恢复订阅与席位，不重建组织。
+- **体验转正式**：在主体行锁内结束体验订阅，再创建正式订阅与新批次；旧体验批次不收回。
+- **并发与幂等**：active/past_due 均占 `uq_subscription_active`；订单保存目标订阅与预期 revision。回调锁主体、订阅与订单，重复回调仅履约一次；已收款但资格或 revision 失效的订单进入 `payment_conflict`，不静默丢款、不自动退款。
 
-```
-差价 = (新版本价 − 旧版本价) × 剩余天数 / 周期总天数
-剩余天数 = period_end − 变更支付日（按自然日计）
-```
-
-  算例（数值均为「示例」占位，风格对齐 §5.10）：月付订阅按 30 天计，A 版本 ¥100/月、B 版本 ¥300/月。第 10 天自 A 升 B：剩余 20 天，差价 = (300−100) × 20/30 = **¥133.33（示例）**，补收支付回调后立即按 B 版本生效（B 版本积分即时入账，批次有效期自入账日起按其 `validity_days` 独立计算）；已入账的 A 版本批次不因升级收回（D-03 批次独立）。
-  **计价时点（2026-11-23 复审轮 M-8 裁定登记：「一切未完成付款的，都不做数」）**：下单时展示金额仅为预览、不构成锁定；差价以**支付回调时点**复算剩余天数入账——实付金额与复算值不一致时置 `payment_conflict` 人工处置（先例 HAZARD-25 资金显式待人工），不按预览值入账。
-- **降级（2026-11-07 用户裁定改写：不提供降级变更入口，无差价退补）**：产品面**不提供**「降级登记期末生效」变更操作；引导路径=**关闭自动续费（或退订）→ 当前周期权益保留至 `period_end` → 到期后重新购买所需低档版本**（彼时无活跃订阅，按当时在售版本首购，走 `first` 订单）。P-6 折算公式**仅适用于升级/席位扩容补收**（差价为正）；原「同公式反向退补」与 `downgrade_settle` 订单类型随本裁定废止。续费按当时在售版本计价（已售版本不可原地修改，US-PLT-09）。
-- **组织开通与到期存续（2026-11-07 调研轮改判：付费前置建团，用户裁定参考 Qoder/WorkBuddy）**：organization 套餐支持**建团首购**——无组织归属的已验证个人账号下单（订单主体=下单账号 `owner_type='account'`，`business_plan.audience='organization'`（通过 plan_version.plan_id 关联）、`order_type='first'` 且订单主体为 account 三项同时满足时进入建团首购分支：同事务建组织+owner 成员关系+订阅+首购批次，席位即时生效，机制见 §7.4.7）；到期未续 `canceled` 后组织进**无套餐 0 席位存续态**（新邀请 `ORG_SEAT_FULL` 拦截、已购批次独立有效 D-03、重新首购按彼时在售版本恢复）。
-- **试用转正式（P0）**：已付费 first 回调在同一主体行锁事务内校验试用订阅 ID 与 revision，先将试用订阅置 canceled、auto_renew=0、revision+1，后建正式 active 订阅并发首购批次；试用积分按自身 expires_at 保留，不收回。不得先插正式订阅而撞唯一位。
-- **并发与幂等**：active/past_due 均占 `uq_subscription_active`；唯一索引不能保护同一行的陈旧升级。下单存 `subscription_id + expected_subscription_revision`（无占用订阅 first 为 NULL 预期空位）。回调锁主体、订阅与订单，校验版本/资格后变更 revision+1、按订单业务键发批次与 grant 流水、写 fulfillment_at，全部同事务。两个不同订单都已付款时，过期版本那笔置 `payment_conflict`、保留 paid_at/金额/冲突原因并进入运营人工处置；不重复发批次、不静默丢款、不擅自退款。退订、到期、续费、升级与组织终态均增加 revision，旧订单不能覆盖新状态。详情与验收见 §5.12。
-
-**套餐管理面（2026-11-20 阶段 3 Q-1 裁定登记；operator 鉴权＋写审计）**：`POST/GET /api/v1/admin/plans`（audience=personal/organization/trial）、`POST /api/v1/admin/plans/{id}/versions`（版本全要素＋`business_plan_version_limit` 限额键值行——差异由限额驱动，禁止代码分支）、`POST .../versions/{v}/publish`、`POST .../versions/{v}/retire`（状态流转 draft→published→retired）、`POST /api/v1/admin/plans/{id}/retire`（套餐级下架：实体 draft/published→retired 并级联未退役版本，同事务 CAS＋审计；2026-11-21 审计补登——实现先行未登记路径行）；`GET /api/v1/admin/trial-metrics`（体验套餐发放中批次总量水位）。已发布/已售版本不可原地修改（`uq_plan_version` 兜底；显式 `PLAN_VERSION_IMMUTABLE`，错误码本节登记，2026-11-20 阶段 3 裁定登记）。公开面 `GET /api/v1/public/plans` 已登记于 §5.9。
-
-**正向积分调整口径（2026-11-20 阶段 3 Q-6 裁定登记）**：对账确认的重复/错误扣减按既有 adjust 科目追加正向积分调整＝账本 `entry_type='adjust'`＋新批次 `source='compensation'`（`business_credit_lot.source` 枚举已含该值，§2.7.1）；不改历史流水、不启用退款/reverse（处置语义见 §5.5.3）。
+**正向积分调整口径**：对账确认的重复/错误扣减按 `entry_type='adjust'` 追加正向流水，并生成 `source='compensation'` 新批次；不改历史流水、不启用退款/reverse（§5.5.3）。
 
 ## 5.4 计价模型：三张表 + 一个公式 + 维度全覆盖
 
@@ -1800,7 +1818,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 | 表 | 用途 |
 |---|---|
-| `business_provider_price` | 上游成本（按币种/生效区间，供定价推导与毛利核算） |
+| `business_provider_price` | 供应商成本（按供应商/模型/币种/生效区间，仅供成本与毛利核算；候选渠道缺生效成本价不得路由） |
 | `business_model_price` | 平台售价：四维单价（输入/输出/缓存读/缓存写，积分/千 token）+ 最低计费 + `rate_version` + 生效区间 |
 | `business_billing_item` | 非 token 计费项（统一折点：联网搜索、按次计费模型、工具调用若计费） |
 
@@ -1919,7 +1937,7 @@ platform_tail_k = increment_k - user_charge_k
 
 ## 5.9 额度、充值、过期、退款与冲正（D-03 已决：可充值+按批次过期）
 
-**客户端用量摘要只读契约（2026-11-24）**：`buildUsageSummary(balance, subscription, plans, ledger)` 从现有只读响应归因，不新增支付通道：`plan_credits` 仅在订阅版本 `credits_included` 与有效批次可可靠关联时给出；`resource_pack` 仅在非订阅来源批次可可靠区分时给出，否则为 `null`；`refresh_at` 取订阅周期刷新日，`expires_at` 取当前订阅 `period_end`。数据不可用整体返回不可用状态，UI 显示重试；无法可靠归因时按 D-13 降级为总额＋订阅摘要，不伪造分项或 0。轮次消耗按 `reply_id` 匹配流水，不取全局最近一条。
+**客户端用量摘要只读契约（2026-11-25）**：`buildUsageSummary(balance, subscription, plans, ledger)` 的 `plan_credits` 统计所有 `plan_snapshot_id` 非空的有效批次，不只当前订阅快照；`resource_pack` 仅在非套餐来源批次可可靠区分时给出，否则为 `null`；`refresh_at` 取当前订阅周期刷新日，`expires_at` 取当前订阅 `period_end`。当前订阅与权益展示读取订单/订阅快照，不读取当前套餐。数据不可用整体返回不可用状态，无法可靠归因时不伪造分项或 0。轮次消耗按 `reply_id` 匹配流水，不取全局最近一条。
 
 | 项 | 口径 |
 |---|---|
@@ -1929,7 +1947,7 @@ platform_tail_k = increment_k - user_charge_k
 | 订阅到期与续费失败 | **到期即停（P-7 已裁 2026-11-07）**：到期前 3 天开始重试至多 3 次（间隔 1 天）+催缴通知；`past_due`=已付费周期内重试中过渡态；已付费周期结束未成功置 `canceled` 停服；已购批次按自身 `expires_at` 独立计算（D-03，不提前失效）；个人（US-CLI-73）与组织（US-ENT-16）同口径，状态机见 §5.3 |
 | 退款 | **不支持**（2026-11-07 用户裁定：购买后不允许退费退款；原「7 天未使用可退」口径废止）——`business_refund` 表与 `reverse` 流水类型**保留登记不启用**（先例同订阅状态 `expired`）；批次唯一失效路径=过期（`expire` 流水） |
 | 冲正 | reverse 保留未启用，不设新用户补扣/退款入口；已裁定合并/划拨走 `transfer`（出/入双条共享 `transfer_group_id`），对账按组聚合不按主体直接相加（否则重复计）；每日对账恒等式=`Σ流水=余额` 且 `Σ批次剩余=余额`（两侧独立算） |
-| 公开套餐浏览 | `GET /api/v1/public/plans` 免登录返回在售套餐卡与价格表（同 `GET /api/v1/pricing` 公开口径与版本缓存；版本行含 `plan_version_id` 下单定位符——2026-11-22 整改登记 F-28，开通向导据此选版下单）——US-CLI-42 游客判据承载（2026-11-10 同步轮增补）；购买动作引导登录，服务端拒绝未登录下单 |
+| 公开套餐浏览 | `GET /api/v1/public/plans` 免登录平铺返回当前在售套餐与 `plan_id/config_version`，不返回版本集合；购买动作引导登录，服务端拒绝未登录下单 |
 | 支付渠道 | 自助购买=**微信支付+支付宝双渠道**（OQ-07 已裁 2026-11-10）；对公=线下承接（企业合同口径+运营代开通 US-PLT-12 先例），产品面无对公自助入口、不经线上回调；回调验签按渠道 SDK 口径，幂等同 `out_trade_no`（§5.5） |
 
 **成员额度配置面（2026-11-22 阶段 4 Q-1/Q-2 裁定登记）**：`GET/PUT /api/v1/organizations/{id}/quota`（owner/admin；按成员读/设月度额度，硬上限、无可放宽开关；设置即时可见、下一轮预检生效；降低不得低于已用（CHECK used≤quota），无效载荷拒 `ORG_QUOTA_INVALID`——本节登记）；`POST /api/v1/organizations/{id}/quota/requests`（member 申请额度：邮件通知全部 owner/admin＋审计，P-8 载体；不自动调额，处置由管理员经配置端点完成）。
@@ -2014,13 +2032,13 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 |---|---|---|
 | `first` | 无占用订阅首购或试用转正式 | 支付回调 → 订阅 `active` + 首个积分批次入账（§5.3） |
 | `renewal` | 手动续费 / 自动续费扣款（**含催缴重试的每次尝试**） | 回调成功 → `period_start/end` 顺延 + 新批次；尝试失败 → 订单置 `closed` 留痕（未支付，不可开票） |
-| `upgrade` | 升级 / 席位扩容补收（P-6 差价为正） | 回调 → **立即生效**：新版本批次入账 + 订阅 `plan_version_id` 切换 + 限额/席位切换（席位即时、预检权益下一轮，§5.3） |
+| `upgrade` | 升级 / 固定席位套餐补收（P-6 差价为正） | 回调 → **立即生效**：新快照批次入账 + 订阅 `plan_snapshot_id` 切换 + 快照席位切换（席位即时、预检权益下一轮，§5.3） |
 
-**降级路径（2026-11-07 用户裁定）**：不提供降级变更入口、无 `downgrade_settle` 订单——引导「关闭自动续费 → 权益保留至 `period_end` → 到期后重新购买低档版本（`first` 订单）」。
+**降级路径（2026-11-07 用户裁定）**：不提供降级变更入口、无 `downgrade_settle` 订单——引导「关闭自动续费 → 权益保留至 `period_end` → 到期后重新购买所需低档套餐（`first` 订单）」。
 
 区分与幂等（2026-11-22 整改登记修订）：同 out_trade_no 回调只处理一次；business_key 表示**未决购买意图**——回读仅命中 `status='created'` 未支付订单（防重复提交）；订单到终态（paid／失败 closed／处置 closed／在途超时 closed）即释放键（`business_key` 改写为「原键#订单ID」），此后同意图再购＝新订单；payment_conflict 未处置保留原键防同意图重复下单；并发插入以 `uq_order_business` 兜底、唯一键冲突即回读未决单。回调入账＝订单状态机判定：仅 `created` 可入账，终态（paid/payment_conflict/closed）幂等 ack 不重跑履约；人工处置为终态 closed 且不得复活（处置关闭同步释放键）；验签后渠道回传金额与订单应付不等（BigDecimal compareTo）→ payment_conflict 留痕不入账（原因「金额不符」），仍受「未处置不得重复发放」约束。先查 fulfillment_at，再在主体行锁内核对 expected_subscription_revision。唯一订阅索引仅防双占位，不防陈旧升级。一次性充值包不写 subscription_id，沿 first 批次路径；发放幂等仍按订单键。payment_conflict 为**已收款未履约冲突态**，订单/运营面可查询 paid_at、金额、conflict_reason 与原业务意图，人工处置必须留审计，未处置不得重复发放或标普通 closed；不新增自动退款政策。错误码 `SUBSCRIPTION_REVISION_CONFLICT`（陈旧版本/预期空位不符）、`ORDER_REQUEST_CONFLICT`（同 business_key 对应不同下单参数或资料快照）在本节登记，支付前拒绝可重下单，支付后必须持久化 payment_conflict 而非丢弃回调。
 
-**下单与支付端点（2026-11-22 阶段 4 Q-1/Q-2/Q-3a 裁定登记；2026-11-23 阶段 5 Q-1 扩展个人受理）**：`POST /api/v1/orders`（下单：受理 `business_plan.audience='organization'` 与 `'personal'`——阶段 5 起个人下单受理（主体=下单账号本人 `owner_type='account'`，first/renewal/upgrade 同一机制，一次性充值包沿 first 批次路径不写 subscription_id；trial 仍不受理下单）；组织侧建团首购/续购/升级按 §7.4.7 三项判定与 order_type 区分；purchase_context 同事务持久化（§7.4.7）；返回订单＋渠道支付凭据（code_url），console 渲染二维码＋订单状态轮询——P-12；客户端个人购买面同形制）、`GET /api/v1/orders/{id}`（状态轮询；下单账号本人或本组织 owner/admin）、`POST /api/v1/payments/callback/{channel}`（**唯一新增公开入站支付端点**（无登录态）：渠道验签→幂等（先查 fulfillment_at，再主体锁内 expected_subscription_revision）→履约事务；验签失败计数限流复用既有限流先例；伪造签名/重放拒 `PAYMENT_CALLBACK_INVALID`）、`POST /api/v1/admin/orders/{id}/conflict-resolution`（payment_conflict 人工处置，Q-1b：**仅线下处置确认**——运营线下完成退款/客户协商后在平台标记已处置（终态 closed）＋审计；平台侧零资金操作、无手动履约分支；未处置不得重复发放）。错误码本节登记（2026-11-22 阶段 4 Q-2）：`PAYMENT_CALLBACK_INVALID`（回调验签失败/重放）、`PAYMENT_CHANNEL_UNAVAILABLE`（渠道不可用/超时的明确失败，不冒充成功）、`ORDER_INVALID_STATE`（订单状态非法转换，如终态再变更/非待支付重复支付）。
+**下单与支付端点**：`POST /api/v1/orders` 受理个人与组织套餐的 `plan_id + config_version`，不接收 `seats/channel`；服务端锁定套餐并校验配置版本，不一致返回 409 `PLAN_CONFIG_CHANGED`，校验通过后同事务生成快照。个人主体为下单账号，一次性充值包不写 subscription_id；组织建团首购/续购/升级按 §7.4.7 判定 order_type，purchase_context 同事务持久化。返回订单与渠道支付凭据，控制台渲染二维码并轮询。`GET /api/v1/orders/{id}` 供下单账号或本组织 owner/admin 轮询；`POST /api/v1/payments/callback/{channel}` 为公开入站支付端点，验签、幂等后进入履约事务；未知订单的合法回调只写审计/告警并返回成功 ack，不触发履约，非法签名仍拒绝；`POST /api/v1/admin/orders/{id}/conflict-resolution` 仅供运营线下处置确认，平台侧不执行资金操作或手动履约。错误码：`PAYMENT_CALLBACK_INVALID`（验签失败/重放）、`PAYMENT_CHANNEL_UNAVAILABLE`（渠道不可用/超时）、`ORDER_INVALID_STATE`（订单状态非法转换）、`PLAN_CONFIG_CHANGED`（套餐配置版本不匹配）。
 
 **催缴重试云端任务（P-7 已裁：到期前 3 天开始、至多 3 次、间隔 1 天；到期即停）**：
 
@@ -2160,16 +2178,16 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
    ▼
 平台云端（Java 25 / Spring Boot 4.1）· model-gateway 域（自研）
    ├─ 通道鉴权（设备令牌+登录会话、账号/设备/轮次归属与当前权限）
-   ├─ 模型路由：模型标识 → 模型渠道（优先级/权重/启用状态）
-   ├─ 上游适配：OpenAI 报文 → 上游原生/兼容端点（思考参数白名单透传，见 §6.5.3）
-   ├─ 重试与故障转移：渠道级错误分类重试、按权重切换
+   ├─ 模型路由：模型标识 → 单请求候选快照（上架/协议/启用/价格/成本过滤，等权随机）
+   ├─ 上游适配：OpenAI 报文 → 模型适配器提供的上游端点与参数映射
+   ├─ 重试与故障转移：适配器错误分类重试，失败切换复用同一候选快照
    ├─ 密钥管理：渠道密钥（云端 KMS/加密存储）、轮换
    └─ 计量与守卫：持久化尝试、实时观测、统一并发/余额守卫、每调用幂等记账
    同库（MySQL 8）：账号/组织/登录配置、积分账本+倍率（business_model_price）、管理端
 ```
 
 - 预检走既有控制面，模型调用走既有网关；网关不是只转发，必须校验有效轮与权限、守卫余额/额度/并发并驱动实际用量扣减（§5.5）；三个真源（账号、积分账本、计价倍率）天然全部在平台侧，**不存在双真源问题**。
-- 起点复用：旧 agentcore 出口网关（OpenAI 报文编解码、严格模型身份、调用留痕、归因三键）**代码平移**（overview.md §6.4）；**新建**：渠道聚合模型、优先级/权重路由、错误分类重试、密钥轮换、渠道管理界面。
+- 起点复用：旧 agentcore 出口网关（OpenAI 报文编解码、严格模型身份、调用留痕、归因三键）**代码平移**（overview.md §6.4）；**新建**：渠道聚合模型、单请求候选快照与等权随机、适配器错误分类重试、密钥轮换、渠道管理界面。
 - 部署：无额外 Go 服务，运维面比集成方案更简；管理端「模型渠道」配置页对平台运营开放（内网与权限控制）。
 
 ### 6.5.2 从 new-api 借鉴的能力清单（对照源码实证）
@@ -2177,7 +2195,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | 借鉴项 | 参照（new-api 实证） | 自研落点 |
 |---|---|---|
 | 强类型请求 DTO + 字段白名单透传 | 入口反序列化为 DTO 再重序列化，已声明字段保真（`relaykit/dto/openai_request.go:39-136`） | 网关入口同样的 DTO 白名单：`reasoning_effort`、`enable_thinking`、`thinking_budget`、嵌套 `reasoning`、`think` 等全部声明，杜绝「未知字段静默丢弃」 |
-| 渠道优先级/权重/重试 | 渠道模型含优先级、权重、重试次数 | `business_model_channel` 表 + 路由器（错误分类：可重试/不可重试/可切换） |
+| 故障转移与重试 | 参照 new-api 的渠道优先级/权重/重试【实证】 | 自研落点=模型适配器提供重试默认值，同模型启用渠道等权随机，复用单请求候选快照；不暴露优先级/权重 |
 | 请求级日志字段面 | prompt/completion tokens、渠道、令牌、request_id、upstream_request_id、缓存明细入 other（`model/log.go:57-79`） | `business_gateway_call_record`（承旧仓留痕表演进）：加缓存四类 token 明细列（不塞 JSON）、错误分类、时长 |
 | 注册/登录配置的开关形态 | 注册设置（开放注册、白名单、人机验证）整页开关 | 平台登录配置（REQ-ACCOUNT-08/REQ-ADMIN-08）的配置项形态参照 |
 | 倍率配置的版本化思想 | 模型倍率按输入/输出分设 | 已有 `business_model_price` 版本化设计（§5.4），不需要其美元倍率语义 |
@@ -2187,22 +2205,23 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 ### 6.5.3 思考参数保真（自研方案设计约束）
 
-- 依据 §9.9 厂商映射表（唯一权威表）逐厂商适配：**每渠道声明「透传字段白名单 + 原生字段映射」**，映射是数据（配置表），不是代码分支。
-- new-api 实证的三个坑作为反面约束：① 不做「非特定模型族强制丢弃参数」的全局门；② 跨协议转换不得只认单一字段（qwen 方言与 effort 并存时按渠道映射表转换）；③ 厂商新增参数（如 `thinking_display`）走 DTO 白名单登记制，未登记字段显式拒绝并提示待渠道验证，不能静默丢弃或绕过白名单。
-- **验收仍以 PoC 实测为准**（§6.7），不接受文档推断（旧仓教训：参数已发但上游未生效曾被误判为网络问题）。
+- 参数映射由代码拥有的模型适配器与模型适配元数据提供，管理端不编辑协议映射、透传白名单或原始限额键值。
+- 不做「非特定模型族强制丢弃参数」的全局门；跨协议转换按适配器定义执行；未登记字段显式拒绝，不静默丢弃。
+- 适配器变更通过代码评审与上游契约测试发布；验收仍以 PoC 实测为准，不接受文档推断。
 
-### 6.5.4 渠道预设与强类型配置（2026-11-24 配置域整改）
-- `channel_param_mapping_seeds.json` 的六家供应商映射升为唯一预设资源，经 `ChannelPresetService` 生产加载；预设只含供应商标识、显示名、base_url、协议、字段映射与能力说明，不含密钥，也不自动创建渠道。
-- 管理面以强类型 DTO 表达 `retry_policy`、`param_mapping`、`model_catalog`；数据库仍存 JSON，但接口与前端不再以自由 JSON 字符串作为主编辑契约。`retry_policy` 只开放运行时真实消费的字段；新增任何策略字段必须同轮实现消费与测试，禁止“有写无读”。
-- 创建时 `retry_policy` 缺省 `max_retries=1/timeout_ms=120000`，`param_mapping.protocol` 缺省 `openai`；PATCH 对这两个嵌套对象按字段保留旧值，`model_catalog` 仍为整表替换。`protocol` 严格枚举 `openai|anthropic`，不接受空白、大小写变体或未知文本。
-- `param_mapping.passthrough_fields` 用多选控件，`rename` 用动态键值行；`model_catalog` 用表格/选择器。原生 JSON 仅高级逃生口，默认路径禁止裸 TextArea。
-- 渠道 `base_url` 只允许合法 HTTP(S) origin/path，拒绝 userinfo、query、fragment；变更 Origin 必须同请求提供新密钥，旧密钥不得跨 Origin 转发。私网地址继续支持政务内网部署，生产 egress ACL/网络策略是 SSRF 边界。
-- 渠道密钥拒绝 CR/LF 与控制字符；探活与模型同步共用安全请求构造，异常不回显密钥或原始异常。模型同步响应体、候选数量与模型 ID 长度必须有上限，上游失败统一 502 `GATEWAY_UPSTREAM_ERROR` 并附 `http_status`（无响应为 -1）。
+### 6.5.4 模型适配器与渠道运行配置（2026-11-25 重构）
 
-### 6.5.5 模型同步与选择性添加（2026-11-24 配置域整改）
-- 同步只读上游 `/models`，归一为候选列表后返回，不写目录、不自动启用；运营搜索/筛选/勾选后批量添加，已存在模型幂等跳过。
-- 首批按 OpenAI 兼容 `/models` 适配；供应商无列表接口时允许手动添加。AgentCore 等新预设须先核证官方端点与鉴权契约，再登记适配器，不凭旧实现猜接口。
-- 渠道创建先保存连接信息，再在 Drawer 依次完成连接测试、模型同步/选择、策略配置；模型目录与复杂策略不得塞进同一个长 Modal。
+- 六家预设百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI 收口为代码资产，由 `ChannelAdapterService` 加载；适配器定义供应商标识、显示名、默认地址、协议、重试默认值与参数映射，不含密钥。模型族元数据由 `db/model_adapter_seeds.json` 与 `ModelAdapterService` 加载，承载显示信息、上下文窗口、思考档位映射与已知风险。
+- 预设渠道创建只提交供应商、名称与密钥，服务端解析适配器生成运行配置；自定义渠道提交地址与协议，服务端补统一默认策略。删除渠道表的 `priority/weight/retry_policy/param_mapping`，管理端不提供这些字段。
+- 自定义地址允许政务内网私网部署；应用层校验 URL 语法、用户信息、查询串、片段、链路本地/metadata 地址与重定向，生产 SSRF 边界由 egress ACL/网络策略共同保证。地址变化必须同时提供新密钥，旧密钥不得转发到新地址。
+- 密钥只写不回显，不进入日志、审计 metadata、异常响应或前端持久化。连接预检、创建复检、同步与探活均不记录密钥或原始上游响应。
+
+### 6.5.5 模型同步、单请求候选与可用性（2026-11-25 重构）
+
+- 同步只读上游模型列表，候选支持「新增平台模型」或「关联已有平台模型」；新增时平台模型 ID 默认为上游 ID 且允许创建前修改，创建后只读。同一平台模型可映射多个上游 ID，不同平台模型不得按上游字符串合并。编辑请求只受理 `upstream_model_id`，不出现平台模型 ID，因此不需要 `CHANNEL_MODEL_ID_LOCKED` 错误码。
+- 每个请求只生成一次候选列表，筛选模型 ID、入口协议、渠道启用、模型上架、用户价格与候选渠道供应商成本价；随机洗牌一次并贯穿协议校验、准入记录与实际发送。同模型启用渠道等权随机，失败切换复用同一快照；准入记录的首渠道、上游 ID 与成本必须等于实际首次发送。
+- 模型状态按 `disabled → pending_config → missing_metadata → missing_channel → missing_price → ready` 顺序推导。元数据、展示分组、排序与思考风险由代码资产或系统计算，覆盖层只保存上架状态、默认思考档与默认窗口比例。
+- 模型上架状态进入预检与每次新调用准入：预检返回 `MODEL_NOT_READY`，网关返回 `GATEWAY_MODEL_NOT_FOUND` 并标注下线原因。已打开轮次的下一次新调用同样检查；已发出的单次上游请求按既有收尾规则完成，不中断在途响应。
 
 ## 6.6 结论（已裁定）与子决策（均已决，2026-11-03）
 
@@ -2225,7 +2244,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | PoC-2 | 用量与上游账单偏差 | 7 天样本：网关原生 usage/账本 vs 上游账单，内核事件仅对账 | 输入/输出/缓存 token 偏差 ≤0.5%（缓存口径归一后） |
 | PoC-3 | 流式保真 | 长回复+工具调用+思考块混合流 | 首 token 延迟、分块顺序、思考/正文/工具事件无丢失错序 |
 | PoC-4 | 延迟开销 | 同请求直连上游 vs 经自研网关 | P50 新增 ≤50ms、P99 新增 ≤150ms【示例阈值，可调】 |
-| PoC-5 | 渠道故障转移 | 主渠道注入 5xx/超时 | 切换前重新检查轮次/余额/额度；未停止时按权重切换，每次实际尝试独立 retry_seq，重复用量不重复计费；已停止不得重试，错误显式 |
+| PoC-5 | 渠道故障转移 | 主渠道注入 5xx/超时 | 切换前重新检查轮次/余额/额度；同模型启用渠道等权随机且复用候选快照，每次实际尝试独立 retry_seq，重复用量不重复计费；已停止不得重试，错误显式 |
 | PoC-6 | 官方扩展点与归因链 | 实现前验证官方公开 metadata/header 扩展能传 reply_id/request_id，且模型调用前、每次工具执行前均可挂云端守卫；覆盖标题/压缩/记忆等后台路径 | 伪归属、旧轮与漏预检均拒绝；耗尽后零新工具/模型/总结，仅已发出单次调用完成；公开钩子未核证或覆盖不全不得宣称通过，不另造 SDK 或第二网关 |
 
 ## 6.8 风险与缓解
@@ -2238,26 +2257,35 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | 网关单点 | 云端同部署面无特殊单点；渠道级故障转移缓解上游侧；多实例随云端整体弹性（P2 评估） |
 | 日志与结算偏差 | 每小时对账告警（§5.5.3）；`business_gateway_call_record` 与 usage_record 以 request_id/reply_id 双键关联 |
 
-## 6.9 接口登记（2026-11-19 阶段 2 执行前置回写；端点唯一登记处）
+## 6.9 接口登记（端点唯一登记处；2026-11-25 商业化域重构）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/v1/model-gateway/v1/chat/completions` | 网关出口（OpenAI 编解码；内核 base_url=`<网关>/api/v1/model-gateway/v1`；四关联鉴权 §5.5.2） |
-| POST | `/api/v1/model-gateway/anthropic/v1/messages` | 网关出口（Anthropic 编解码；2026-11-22 用户裁定网关兼容 Anthropic 协议；内核 base_url=`<网关>/api/v1/model-gateway/anthropic`，官方 Anthropic 协议类（如 `MiniMaxChatModel`）直指此 base_url；鉴权双头 `x-api-key`/`Authorization: Bearer` 任一；四关联鉴权 §5.5.2 同上） |
-| POST | `/api/v1/devices` | 设备注册（登录态；名称/平台/公钥/指纹，协议见 §7.14） |
-| POST | `/api/v1/gateway-tokens` · DELETE `/api/v1/gateway-tokens/{id}` | 网关令牌签发与吊销（技术凭证，非登录态） |
-| GET | `/api/v1/models` | 模型目录消费面（覆盖层＋生效价；登录态） |
-| GET/POST/PATCH | `/api/v1/admin/channels`（`PATCH /{id}` 渠道更新；`POST /{id}/probe` 探活） | 模型渠道管理后端（US-PLT-05；探活不发用户流量，R16） |
-| GET | `/api/v1/admin/channel-presets` | 供应商预设只读列表（非密钥默认连接与映射，US-PLT-05） |
-| POST | `/api/v1/admin/channels/{id}/models/sync` | 同步上游模型候选列表；只读、不写目录、不自动启用 |
-| POST/DELETE | `/api/v1/admin/channels/{id}/models`（批量添加）、`/api/v1/admin/channels/{id}/models/{model_id}`（移除） | 选择性添加/移除渠道模型；批量添加幂等 |
-| GET/POST/PUT | `/api/v1/admin/model-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/model-overlays/{model_id}`（覆盖层发布走 PUT）、`/api/v1/admin/provider-prices`、`/api/v1/admin/billing-items` | 单价/分时/覆盖/供应商基准价/计费项管理后端（US-PLT-07/08） |
+| POST | `/api/v1/model-gateway/v1/chat/completions` | OpenAI 协议网关出口；四关联鉴权与计量见 §5.5.2 |
+| POST | `/api/v1/model-gateway/anthropic/v1/messages` | Anthropic 协议网关出口；鉴权双头兼容，协议与用量映射沿用既有契约 |
+| POST / DELETE | `/api/v1/devices`、`/api/v1/gateway-tokens`、`/api/v1/gateway-tokens/{id}` | 设备注册、网关令牌签发与吊销 |
+| GET | `/api/v1/models` | 登录态模型目录：业务默认值、系统计算的适配元数据与生效用户价格 |
+| GET / POST | `/api/v1/admin/channels` | 渠道卡片列表与创建；创建落库前强制连接预检 |
+| POST | `/api/v1/admin/channels/preflight` | 保存密钥前的一次性连接预检，不落库、不保存密钥 |
+| PATCH | `/api/v1/admin/channels/{id}` | 重命名、轮换密钥、启停；自定义渠道可改地址与协议 |
+| POST | `/api/v1/admin/channels/{id}/probe` | 探活并持久化时间、结果、HTTP 状态与耗时 |
+| POST | `/api/v1/admin/channels/{id}/models/sync` | 只读同步候选，不自动写目录或上架 |
+| POST / DELETE | `/api/v1/admin/channels/{id}/models`、`/api/v1/admin/channels/{id}/models/{model_id}` | 批量添加与单条移除；重复提交幂等跳过 |
+| PATCH | `/api/v1/admin/channels/{id}/models/{model_id}` | 只编辑 `upstream_model_id`；平台模型 ID 不在请求中出现 |
+| GET | `/api/v1/admin/channel-presets` | 六家供应商适配器摘要，不含连接技术字段编辑能力 |
+| GET | `/api/v1/admin/models` | 聚合模型状态、业务默认值、只读适配元数据、用户价格与供应商成本价 |
+| PUT | `/api/v1/admin/models/{model_id}/defaults` | 只受理 `is_available/default_level/default_window_ratio` |
+| POST | `/api/v1/admin/model-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/provider-prices`、`/api/v1/admin/billing-items` | 用户价格、分时价、供应商成本价与计费项；前两类在模型配置抽屉维护，成本价默认收起 |
+| GET / POST / PATCH | `/api/v1/admin/plans`、`/api/v1/admin/plans/{id}` | 当前套餐商品要素与上下架；PATCH 必须携带 `expected_config_version` |
+| GET | `/api/v1/admin/trial-metrics` | 体验发放摘要 |
+| GET | `/api/v1/public/plans` | 免登录返回当前在售套餐平铺字段与 `plan_id/config_version`，不返回版本集合 |
+| POST | `/api/v1/orders` | 提交 `plan_id + config_version`；组织首购另提交组织名称与可选信用代码，不提交 `seats/channel` |
 
-请求头：`X-UWork-Reply-Id`（轮标识）、`X-UWork-Request-Id`（单次模型调用标识，重试不变更）。基准模型指定载体：配置键 `pricing.base_model_id`（倍率=1 的基准模型，倍率口径 §5.2.2）。
+请求头沿用 `X-UWork-Reply-Id` 与 `X-UWork-Request-Id`。基准模型指定载体为配置键 `pricing.base_model_id`（倍率=1 的基准模型，§5.2.2）。渠道管理响应包含非敏感的 `custom_base_url/custom_protocol/model_catalog/last_probe_*`，不返回运行地址、优先级、权重、重试策略或参数映射；`model_catalog` 为 `{model_id, upstream_model_id}` 对象数组，平台模型 ID 创建后不可修改。
 
-协议与字段面（2026-11-22 登记）：Anthropic 出口鉴权双头兼容（Anthropic 官方 API 语义）——`x-api-key` 优先，回落 `Authorization: Bearer`（钉版 anthropic SDK 的 api_key 实发 Bearer，实测核证）；`X-UWork-Reply-Id/X-UWork-Request-Id` 两口同义。渠道 `param_mapping.protocol` 选择上游转发路径（缺省 `openai`→`{base_url}/chat/completions`；`anthropic`→`{base_url}/v1/messages`，转发附 `anthropic-version: 2023-06-01`，鉴权经 `x-api-key` 头携带渠道密钥）；入口协议与首选渠道协议须一致，不一致显式 400 拒绝。Anthropic 请求 DTO 白名单：`model/messages/system/max_tokens/stream/thinking/temperature/top_p`（严格解码，白名单外顶层字段显式拒绝，§6.5.3-③ 语义不变）。用量映射：Anthropic `input_tokens/output_tokens`→计量域 `prompt_tokens/completion_tokens`，`cache_read_input_tokens/cache_creation_input_tokens`→计量域缓存读/写对应字段（流式 `message_start` 持 input、`message_delta` 持 output，网关帧边界归并；缓存字段随帧吸收）。
+Anthropic 出口鉴权双头兼容：`x-api-key` 优先，回落 `Authorization: Bearer`；两类请求头在两口同义。上游协议由模型适配器解析，`openai` 转发至 `{base_url}/chat/completions`，`anthropic` 转发至 `{base_url}/v1/messages` 并附 `anthropic-version: 2023-06-01`，鉴权使用渠道密钥。入口协议与候选渠道协议必须一致，不一致显式 400 拒绝。Anthropic 请求 DTO 白名单为 `model/messages/system/max_tokens/stream/thinking/temperature/top_p`，白名单外顶层字段显式拒绝。用量映射为 `input_tokens/output_tokens → prompt_tokens/completion_tokens`、`cache_read_input_tokens/cache_creation_input_tokens → 缓存读/写`；流式在 `message_start` 吸收输入与缓存字段，在 `message_delta` 归并输出字段。
 
-错误码（网关域，本节登记）：`GATEWAY_TOKEN_INVALID`（令牌无效/吊销/过期）、`GATEWAY_MODEL_NOT_FOUND`（模型不在平台目录）、`GATEWAY_CHANNEL_UNAVAILABLE`（无可用渠道/切换穷尽）、`GATEWAY_PARAM_REJECTED`（白名单外字段显式拒绝，§6.5.3-③）、`GATEWAY_UPSTREAM_ERROR`（上游错误透传，附 http_status）。
+错误码（唯一登记）：`GATEWAY_TOKEN_INVALID`（401）、`GATEWAY_MODEL_NOT_FOUND`（404，模型不在可用目录或已下架并附原因）、`GATEWAY_CHANNEL_UNAVAILABLE`（503，无可用渠道或切换穷尽）、`GATEWAY_PARAM_REJECTED`（400，白名单外字段）、`GATEWAY_UPSTREAM_ERROR`（502，附 `http_status`）、`MODEL_NOT_READY`（409，模型未上架或缺适配元数据、启用渠道、用户价格或供应商成本价）、`PLAN_CONFIG_CHANGED`（409，套餐配置在浏览与下单或编辑之间变化）。
 
 ---
 
@@ -2414,12 +2442,12 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 ### 7.4.7 自助开通组织（US-ENT-15，P0；2026-11-07 源文档同步增补；2026-11-07 调研轮改判=付费前置建团）
 
-- **入口与前置（2026-11-07 调研轮改判，用户裁定：参考 Qoder/WorkBuddy 付费建团口径）**：已登录且邮箱已验证、**当前无组织归属**的个人账号在 uwork-console 企业管理入口「开通组织」发起**建团首购**：选择 organization 套餐版本→支付（下单/回调链同 US-CLI-42 与 US-ENT-16）；**不再提供免费空组织路径**。组织名称必填，统一社会信用代码 `credit_code` 可选登记（字段已登记于 DDL）。**认证口径（P-4 已裁，不变）**：MVP 仅登记，不做唯一性/真实性校验、不阻塞任何功能、不引入审核流与外部集成；正式认证=P2 演进位。**数量/频率限制不引入**（Qoder/WorkBuddy 均未查得公开数量上限与频率限制；付费即门槛与留痕；调研与裁定记录见 research-org-onboarding-2026-11.md）。
-- **下单资料快照**：发起支付前，订单、business_key 与 `business_order.purchase_context` 必须同事务持久化。purchase_context 为购买资料快照，purchaser_account_id 由已验证登录身份写入；建团与续购仍按既有订单主体、order_type 和套餐 audience 判定。组织订单保存现有 organization_id 或建团所需 organization_name、可选 credit_code，以及已校验的 seat_count。个人订单的组织字段为空。名称/信用代码/席位按既有约束校验，不存凭证。快照创建后不可修改；同 business_key 参数不同拒绝，参数相同回读原订单。异步回调只读取订单快照，不依赖进程内存、客户端再次提交或支付渠道回传组织资料；重启、重试和重复回调均使用同一快照。
-- **回调建团（单事务）**：支付回调验签+幂等通过后同事务创建 `business_organization`（`status='active'`）+ 发起者 `business_membership`（`role='owner', status='active'`）+ 组织订阅（`active`）+ 首购批次入账，**席位即时生效**；写审计（建团+订阅两事件，actor=发起账号）。**订单承载**：建团首购订单以下单账号为主体（`business_order.owner_type='account'`、`owner_id`=下单账号），仅在 `business_plan.audience='organization'`（通过 plan_version.plan_id 关联）、`order_type='first'` 且订单主体为 account 三项同时满足时进入建团首购分支；订阅与计费主体在回调事务内落到新组织（`owner_type='organization'`）。与 §7.4.2 一步流程同库同约束。
-- **现有组织续购**：由本组织 active 的 owner/admin 发起，订单主体为 `organization`、owner_id 为原组织 ID；不套用建团首购的“无组织归属”前提。订阅到期后的 first 订单在组织主体锁内校验无 active/past_due 占位，再创建新订阅与积分批次、恢复席位；组织 ID、所有者与成员关系原样保留，不再次创建组织。有效期内续费走 renewal，版本和支付幂等同 §5.12。
+- **入口与前置（2026-11-07 调研轮改判，用户裁定：参考 Qoder/WorkBuddy 付费建团口径）**：已登录且邮箱已验证、**当前无组织归属**的个人账号在 uwork-console 企业管理入口「开通组织」发起**建团首购**：选择固定席位的 organization 套餐→支付（下单/回调链同 US-CLI-42 与 US-ENT-16）；**不再提供免费空组织路径**。组织名称必填，统一社会信用代码 `credit_code` 可选登记（字段已登记于 DDL）。**认证口径（P-4 已裁，不变）**：MVP 仅登记，不做唯一性/真实性校验、不阻塞任何功能、不引入审核流与外部集成；正式认证=P2 演进位。**数量/频率限制不引入**（Qoder/WorkBuddy 均未查得公开数量上限与频率限制；付费即门槛与留痕；调研与裁定记录见 research-org-onboarding-2026-11.md）。
+- **下单资料快照**：发起支付前，订单、business_key 与 `business_order.purchase_context` 必须同事务持久化。purchase_context 为购买资料快照，purchaser_account_id 由已验证登录身份写入；建团与续购仍按既有订单主体、order_type 和套餐 audience 判定。组织订单保存现有 organization_id 或建团所需 organization_name、可选 credit_code；席位来自所选套餐快照，请求不接收 `seats`。个人订单的组织字段为空。名称/信用代码/席位按既有约束校验，不存凭证。快照创建后不可修改；同 business_key 参数不同拒绝，参数相同回读原订单。异步回调只读取订单快照，不依赖进程内存、客户端再次提交或支付渠道回传组织资料；重启、重试和重复回调均使用同一快照。
+- **回调建团（单事务）**：支付回调验签+幂等通过后同事务创建 `business_organization`（`status='active'`）+ 发起者 `business_membership`（`role='owner', status='active'`）+ 组织订阅（`active`）+ 首购批次入账，**席位即时生效**；写审计（建团+订阅两事件，actor=发起账号）。**订单承载**：建团首购订单以下单账号为主体（`business_order.owner_type='account'`、`owner_id`=下单账号），仅在 `business_plan.audience='organization'`（由套餐快照受众判定）、`order_type='first'` 且订单主体为 account 三项同时满足时进入建团首购分支；订阅与计费主体在回调事务内落到新组织（`owner_type='organization'`）。与 §7.4.2 一步流程同库同约束。
+- **现有组织续购**：由本组织 active 的 owner/admin 发起，订单主体为 `organization`、owner_id 为原组织 ID；不套用建团首购的“无组织归属”前提。订阅到期后的 first 订单在组织主体锁内校验无 active/past_due 占位，再创建新订阅与积分批次、恢复席位；组织 ID、所有者与成员关系原样保留，不再次创建组织。有效期内续费走 renewal，配置版本和支付幂等同 §5.12。
 - **归属校验（P-3 已裁，不变）**：MVP 一账号同一时刻至多归属一个组织——`uq_membership_one_org_per_account` 账号级唯一约束兜底（DDL 见 §2.7.1；占用态=active/suspended/leaving，invited/left 不占用）；**下单时与回调时双重校验**，已有归属拒绝 `ACCOUNT_ALREADY_IN_ORGANIZATION`（既有码，接受第二个组织邀请同拒）；多组织归属=P2 演进位。回调时校验失败（极小概率：支付窗口内账号经邀请归属了他组织）→ 订单置 payment_conflict（保留 paid_at/金额/原因），不发积分不建团、转人工处置（US-PLT-15 可查），不自动原路退回。
-- **存续态（订阅到期未续 `canceled`，P-7 到期即停）**：组织回到**无套餐 0 席位**——既有「未购套餐」机制原样保留为到期后存续态：新邀请被 `ORG_SEAT_FULL` 拦截并引导续费/重新购买；已购积分批次按自身有效期独立计算（D-03）；组织空间消耗按预检拦截口径照旧（US-CLI-46）；重新购买按彼时在售版本首购恢复（同 US-CLI-73「降级=到期重购」口径精神）。席位/暂停/解散机制（§7.11）不变。
+- **存续态（订阅到期未续 `canceled`，P-7 到期即停）**：组织回到**无套餐 0 席位**——既有「未购套餐」机制原样保留为到期后存续态：新邀请被 `ORG_SEAT_FULL` 拦截并引导续费/重新购买；已购积分批次按自身有效期独立计算（D-03）；组织空间消耗按预检拦截口径照旧（US-CLI-46）；重新购买按彼时在售套餐首购恢复（同 US-CLI-73「降级=到期重购」口径精神）。席位/暂停/解散机制（§7.11）不变。
 - **组织名称（P-10 已裁，不变）**：仅长度/字符集校验（失败拒 `ORG_NAME_INVALID`，2026-11-22 阶段 4 Q-2 登记），不做内容审核；**同名组织允许开通**（schema 无唯一约束，US-ENT-15 分场景边界行）；命名滥用走举报与运营处置（审计可查、账号停用）。改名/补充信用代码=owner/admin 操作，写审计（前后值）。
 - **双路径（P-2 已裁：US-ENT-15 升 P0，GA 出口必须，不变）**：新客自助**付费开通**（本节）与旧企业客户运营迁入（4.6）为并行双路径；两侧创建的组织同构（同一实体与约束），迁入专用流程不复用自助开通入口。
 - **协议条款（2026-11-07 调研轮配套）**：用户协议须包含禁止恶意注册、批量注册与滥用开通组织的条款（业界惯例，钉钉/飞书/企业微信/扣子/Trae 等均有对应条款；条款文本随法务，不在本文展开）。
@@ -2536,7 +2564,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 ## 7.11 组织生命周期：席位、转让、解散与暂停实现位（US-ENT-07/13/14/15；2026-11-07 设计轮增补）
 
-**席位口径（US-ENT-07）**：占用=该组织 `status='active'` 的成员数（pending 邀请**不占**席位；邀请**接受**时校验 `active 成员数 + 1 ≤ seat_count`，满则 `ORG_SEAT_FULL` 且邀请保留 pending 可重试）；成员移除/退出即时释放（membership 置 left 即减占）；席位缩减（US-ENT-16）校验目标 ≥ active 成员数 + pending 邀请数（低于占用拒 `ORG_SEAT_REDUCE_BLOCKED`——2026-11-22 阶段 4 Q-2 登记）；未购套餐组织 `seat_count=0`，一切接受被拦截并引导购套餐（§7.4.7）。
+**席位口径（US-ENT-07）**：占用=该组织 `status='active'` 的成员数；邀请接受时校验 `active 成员数 + 1 ≤ 当前订阅快照.seat_count`，满则 `ORG_SEAT_FULL` 且邀请保留 pending 可重试；成员移除/退出即时释放。扩容或缩减通过选择不同固定席位的在售组织套餐升级实现，不接受任意 `seats` 输入；目标快照席位低于 active 成员数与 pending 邀请数之和时拒 `ORG_SEAT_REDUCE_BLOCKED`。未购套餐或订阅已取消的组织席位为 0，一切接受被拦截并引导购买在售套餐（§7.4.7）。
 
 **组织转让（US-ENT-13）**：owner 发起、目标为同组织 active 成员，双方确认（有效期 72h，既有裁定）。完成时锁组织对应计费主体→组织行→双方成员行，重验当前 owner 与目标资格；同一事务内**先降旧 owner 为 member，再升新 owner**，更新 organization.owner_account_id、双方 membership_version 并写审计，避免即时唯一索引撞双 owner。转让事务对外不可见无 owner 的中间态。并发转让在同组织锁下串行，第二笔重验发起者已非 owner 后拒绝；唯一索引仅兜底，不代替业务锁。验收并发转让/移除/降级交错，提交后恰好一个 owner 且 owner_account_id 一致。
 
@@ -2876,18 +2904,18 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 每厂商 `_models/*.yaml` 是官方已核实的数据（例：旗舰恒开思考的卡片把开关字段标 `hidden: true`；轻量模型的思考预算上限 393216）。
 
-平台只加四类覆盖（`business_model_overlay`，DDL 见 §2.7.1）：
+平台覆盖仅保留两类业务配置（`business_model_overlay`，DDL 见 §2.7.1）：
 
 | 覆盖字段 | 为什么官方没有 | 内容 |
 |---|---|---|
-| `is_available` / 套餐与组织可见性 | 商业化规则 | 布尔 + 可见集 |
-| 价格 | 定价 | 指向 `business_model_price`（§5.4） |
-| `display_group` / `sort_order` | 产品展示 | 分组与排序 |
-| `default_level` + `default_window_ratio` + `level_map` | 产品默认与档位归一 | **逐模型默认档（D-15）**；仅无原生档位的厂商需要 level_map |
+| `is_available` | 商业化规则 | 平台运营上架/下架 |
+| `default_level` + `default_window_ratio` | 产品默认体验 | 默认思考档与 `0.30～0.90` 默认窗口比例 |
 
-**合并规则**：客户端展示 = 官方卡（能力/窗口）+ 云端覆盖（可用性/价格/展示/默认档）。冲突时**能力以官方卡为准，商业以云端为准**。云端可达但官方卡在目录无覆盖行＝平台未部署该模型，`is_available=false`、原因「未配置模型渠道」；仅云端不可达（`overlay_rows=None`）时降级为官方卡可用并标注 `overlay_available=false`（2026-11-24 修订：无渠道环境不得出现可选模型）。
+模型展示分组、排序、思考档位映射与已知风险由代码拥有的模型适配元数据计算，不再存入覆盖表。用户价格与供应商成本价按 §5.4 双轨维护。
 
-**模型为平台级统一管理**（用户裁定 2026-11-03）：不同供应商的模型由平台统一目录（网关渠道 `model_catalog` + 覆盖层）管理与计价；客户端自定义模型为 P2 演进位（覆盖表 `source='custom'` 预留，本期不实现）。
+**合并规则**：客户端展示 = 官方能力卡（能力/窗口的最终真源）+ 云端覆盖（上架/价格/默认档）+ 模型适配元数据（展示与映射）。冲突时能力以官方卡为准，商业配置以云端为准。云端可达但模型未上架或缺就绪条件时不可选；仅云端不可达时沿用既有明确失败口径，不把不可达伪装成可用目录。
+
+**模型为平台级统一管理**（用户裁定 2026-11-03）：不同供应商的模型由平台统一目录（网关渠道 `model_catalog` + 覆盖层）管理与计价；客户端自定义模型为 P2 演进位，本期不实现。
 
 ## 9.3 生效时机：中间件每轮应用，不用 PATCH
 
@@ -2996,7 +3024,7 @@ buffer  = min(0.20, trigger - 0.05)
 
 ## 9.9 厂商思考参数映射表（唯一权威表）
 
-平台档位：`off / low / medium / high / max`。映射是**数据**（覆盖表 `level_map` + 网关渠道 `param_mapping`，§2.7.1），不是代码分支；新增厂商只加数据行。经自研网关的保真以渠道白名单透传 + PoC 门禁保证（§6.5.3/§6.7）。
+平台档位：`off / low / medium / high / max`。供应商协议与字段映射由模型适配器提供，模型族档位映射由模型适配元数据提供，均为代码资产；新增供应商或模型族通过代码评审与上游契约测试发布，不在管理端编辑。经自研网关的保真以白名单透传与 PoC 门禁保证（§6.5.3/§6.7）。
 
 | 厂商（官方字段） | off | low | medium | high | max | 网关映射 |
 |---|---|---|---|---|---|---|

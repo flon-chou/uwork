@@ -51,6 +51,10 @@ public final class ApiError {
     // 套餐域（§5.3，2026-11-20 阶段 3 Q-2 裁定登记）
     public static final String PLAN_VERSION_IMMUTABLE = "PLAN_VERSION_IMMUTABLE"; // §5.3（已发布/已售版本不可原地修改）
 
+    // 模型商业化域（软件设计 §5.3/§6.9，2026-11-25 重构登记）
+    public static final String PLAN_CONFIG_CHANGED = "PLAN_CONFIG_CHANGED"; // §5.3（套餐配置版本已变化，409）
+    public static final String MODEL_NOT_READY = "MODEL_NOT_READY"; // §6.9（模型未上架或缺就绪条件，409）
+
     // 登录配置域（§7.8，2026-11-20 阶段 3 Q-2 裁定登记）
     public static final String AUTH_CONSTANT_REQUIRED = "AUTH_CONSTANT_REQUIRED"; // §7.8（常量项配置为关被拒，§7.2.3）
 

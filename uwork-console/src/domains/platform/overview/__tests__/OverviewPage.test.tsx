@@ -67,7 +67,7 @@ describe('OverviewPage（UI-5）', () => {
           return jsonResponse(200, [{id: 'ch1', status: 'active'}]);
         }
         if (target === '/api/v1/admin/plans') {
-          return jsonResponse(200, [{plan_id: 'p1', status: 'published'}]);
+          return jsonResponse(200, [{plan_id: 'p1', status: 'active'}]);
         }
         if (target === '/api/v1/pricing') {
           return jsonResponse(200, {rate_version: 3, models: []});
@@ -124,7 +124,7 @@ describe('OverviewPage（UI-5）', () => {
           return jsonResponse(200, [{id: 'ch1', status: 'active'}]);
         }
         if (target === '/api/v1/admin/plans') {
-          return jsonResponse(200, [{plan_id: 'p1', status: 'published'}]);
+          return jsonResponse(200, [{plan_id: 'p1', status: 'active'}]);
         }
         if (target === '/api/v1/pricing') {
           return jsonResponse(200, {rate_version: 3, models: []});

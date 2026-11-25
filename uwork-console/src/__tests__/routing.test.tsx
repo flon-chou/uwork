@@ -272,9 +272,24 @@ describe('令牌域隔离与入口域门控', () => {
     expect(opsPaths).toContain('/ops/accounts');
     expect(opsPaths).toContain('/ops/overview');
     expect(opsPaths).toContain('/ops/collaboration');
+    expect(opsPaths).toContain('/ops/plan');
+    expect(opsPaths).not.toContain('/ops/plan/trial');
+    expect(PLATFORM_NAV.flatMap(group => group.children.map(item => item.label))).toContain('套餐管理');
+    expect(PLATFORM_NAV.flatMap(group => group.children.map(item => item.label))).not.toContain('体验套餐');
     expect(opsPaths).not.toContain('/ops/auth-config');
     expect(opsPaths).not.toContain('/ops/platform/email');
     expect(opsPaths.filter(path => entPaths.includes(path))).toEqual([]);
+  });
+});
+
+describe('套餐路由', () => {
+  it('旧独立体验套餐路由按未匹配路径回落，不渲染体验页', async () => {
+    storeToken('tok-ops', 'ops');
+    stubFetch();
+    renderApp('/ops/plan/trial');
+
+    expect(await screen.findByRole('heading', {name: '运营概览'})).toBeInTheDocument();
+    expect(screen.queryByRole('heading', {name: '体验套餐'})).toBeNull();
   });
 });
 

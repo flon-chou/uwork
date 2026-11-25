@@ -106,8 +106,7 @@ export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: A
       {label: '能力与默认档', path: '/ops/model/overlays', icon: <StarOutlined />},
       {label: '价格与倍率', path: '/ops/model/prices', icon: <WalletOutlined />},
       {label: '分时计价', path: '/ops/model/time-bands', icon: <ClockCircleOutlined />},
-      {label: '套餐与版本', path: '/ops/plan', icon: <BankOutlined />},
-      {label: '体验套餐', path: '/ops/plan/trial', icon: <StarOutlined />},
+      {label: '套餐管理', path: '/ops/plan', icon: <BankOutlined />},
     ],
   },
   {

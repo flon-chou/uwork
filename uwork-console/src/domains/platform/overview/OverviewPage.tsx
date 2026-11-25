@@ -39,7 +39,7 @@ export default function OverviewPage() {
   const draftExperts = expertItems.filter(item => item.status === 'draft').length;
   const channelItems = channels.data ?? [];
   const activeChannels = channelItems.filter(item => item.status === 'active').length;
-  const onSalePlans = (plans.data ?? []).filter(plan => plan.status === 'published').length;
+  const onSalePlans = (plans.data ?? []).filter(plan => plan.status === 'active').length;
   const frozenSubjects = hourly.data?.frozen_subjects ?? [];
   const violations = daily.data?.violations ?? [];
 
@@ -124,7 +124,7 @@ export default function OverviewPage() {
             value={plans.isLoading ? '—' : onSalePlans}
             loading={plans.isLoading}
             onClick={() => navigate('/ops/plan')}
-            hint="已发布套餐数"
+            hint="在售套餐数"
           />
           <MetricCard
             label="公告提前天数"

@@ -1,18 +1,19 @@
-// 组织套餐（console-ui §5.2 套餐与用量组；US-ENT-16）：当前订阅卡/席位变更占用对照/续费/
-// 自动续费开关（到期前 7/1 天提醒口径）/支付（共享 PaymentModal：二维码＋订单轮询＋可关闭）。
-// 组织用量与审计菜单不展示（US-ENT-12 P1）。
+// 组织套餐（console-ui §5.2 套餐与用量组；US-ENT-16）：订阅快照权益、固定席位套餐变更、
+// 续费与自动续费开关；支付统一走共享 PaymentModal。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Button, Card, Descriptions, Popconfirm, Space, Switch, Tag, theme} from 'antd';
+import {Alert, App, Button, Card, Col, Descriptions, Popconfirm, Row, Space, Switch, Tag, theme} from 'antd';
 import {useState} from 'react';
 import {
   cancelSubscription,
   createOrder,
   fetchOrganization,
-  fetchOrganizationPlans,
   fetchSubscription,
+  listPublicPlans,
+  type PublicPlan,
   setAutoRenew,
 } from '@/api/organization';
+import {ApiRequestError} from '@/api/http';
 import {useRunOp} from '@/api/runOp';
 import PageHeader from '@/components/PageHeader';
 import PaymentModal, {type PaymentOrder} from '../payment/PaymentModal';
@@ -38,7 +39,7 @@ export default function OrgPlanPage() {
     queryFn: () => fetchOrganization(orgId!),
     enabled: !!orgId,
   });
-  const plans = useQuery({queryKey: ['public-org-plans'], queryFn: fetchOrganizationPlans});
+  const plans = useQuery({queryKey: ['public-org-plans'], queryFn: () => listPublicPlans('organization')});
   // 订单状态收敛在共享 PaymentModal 内轮询（P-R5 一能力一组件）；本页只做业务反馈与订阅刷新
   const [paying, setPaying] = useState<PaymentOrder | null>(null);
   if (!orgId) {
@@ -57,27 +58,35 @@ export default function OrgPlanPage() {
       </>
     );
   }
-  const startPay = (planVersionId: string, seats?: number) =>
+  const startPay = (plan: PublicPlan) =>
     runOp(async () => {
-      const order = await createOrder({plan_version_id: planVersionId, seats});
-      if (!order.code_url) {
-        message.error('未获取支付凭据');
-        return;
+      try {
+        const order = await createOrder({plan_id: plan.plan_id, config_version: plan.config_version});
+        if (!order.code_url) {
+          message.error('未获取支付凭据');
+          return;
+        }
+        setPaying({orderId: order.id, codeUrl: order.code_url, amount: String(order.amount)});
+      } catch (cause) {
+        if (cause instanceof ApiRequestError && cause.problem.code === 'PLAN_CONFIG_CHANGED') {
+          await plans.refetch();
+          message.warning('套餐配置已变化，已刷新，请重新确认');
+          return;
+        }
+        throw cause;
       }
-      setPaying({orderId: order.id, codeUrl: order.code_url, amount: String(order.amount)});
     });
-  const versions = (plans.data ?? []).flatMap(p => p.versions);
   const sub = subscription.data;
   const seats = detail.data?.seats;
   return (
     <>
-      <PageHeader title="组织套餐" description="订阅卡/席位变更/续费与自动续费" />
+      <PageHeader title="组织套餐" description="订阅快照权益、固定席位套餐变更与续费" />
       {subscription.isError && (
         <Alert
           type="warning"
           showIcon
           message="组织当前无在期订阅（到期 0 席位存续态）"
-          description="已购积分批次按自身有效期独立有效；重新购买按在售版本首购恢复席位（组织与成员关系保留）。"
+          description="已购积分批次按自身有效期独立有效；重新购买在售套餐可恢复席位（组织与成员关系保留）。"
         />
       )}
       {sub && (
@@ -87,12 +96,14 @@ export default function OrgPlanPage() {
             size="small"
             items={[
               {key: 'status', label: '状态', children: <Tag>{sub.status}</Tag>},
+              {key: 'snapshot', label: '套餐快照', children: sub.plan_snapshot_id},
               {key: 'cycle', label: '周期', children: `${sub.billing_cycle} · ¥${sub.price}`},
+              {key: 'credits', label: '快照积分', children: `${sub.credits_included}（赠送 ${sub.bonus_credits}）`},
               {key: 'period', label: '有效期', children: `${sub.period_start} ~ ${sub.period_end}`},
               {
                 key: 'seats',
                 label: '席位（占用对照）',
-                children: `${sub.seats} 席 · 已用 ${seats?.active_used ?? '-'} · 待接受 ${
+                children: `${sub.seat_count} 席 · 已用 ${seats?.active_used ?? '-'} · 待接受 ${
                   seats?.pending_invitations ?? '-'
                 }`,
               },
@@ -141,19 +152,24 @@ export default function OrgPlanPage() {
           />
         </Card>
       )}
-      <Card title="变更与续费（在售组织套餐版本）" size="small" style={{marginTop: token.margin}}>
-        <Space direction="vertical">
-          {versions.map(v => (
-            <Space key={v.plan_version_id}>
-              <Tag color="blue">
-                v{v.version} · ¥{v.price}/{v.billing_cycle === 'monthly' ? '月' : '年'} ·{' '}
-                {v.credits_included} 积分 · {v.seat_count ?? '-'} 席
-              </Tag>
-              <Button size="small" onClick={() => startPay(v.plan_version_id)}>
-                {sub && sub.plan_version_id === v.plan_version_id ? '续费' : '升级/购买'}
-              </Button>
-            </Space>
-          ))}
+      <Card title="变更与续费（在售组织套餐）" size="small" style={{marginTop: token.margin}}>
+        <Space orientation="vertical" style={{width: '100%'}}>
+          <Row gutter={[token.margin, token.margin]}>
+            {(plans.data ?? []).map(plan => (
+              <Col key={plan.plan_id} xs={24} sm={12} xl={8}>
+                <Card size="small" title={plan.name} styles={{body: {display: 'flex', flexDirection: 'column', gap: token.marginSM}}}>
+                  <Space orientation="vertical" size={4}>
+                    <Tag color="blue">固定 {plan.seat_count} 席</Tag>
+                    <span>¥{plan.price} / {plan.billing_cycle === 'monthly' ? '月' : plan.billing_cycle === 'yearly' ? '年' : '次'}</span>
+                    <span>{plan.credits_included} 积分 · 赠送 {plan.bonus_credits}</span>
+                    <Button type="primary" style={{marginTop: 'auto'}} onClick={() => startPay(plan)}>
+                      {sub && ['active', 'past_due'].includes(sub.status) ? '续费/升级' : '购买'}
+                    </Button>
+                  </Space>
+                </Card>
+              </Col>
+            ))}
+          </Row>
           <Alert
             type="info"
             showIcon

@@ -25,7 +25,6 @@ const OverlayPage = lazy(() => import('./domains/platform/model/OverlayPage'));
 const PricesPage = lazy(() => import('./domains/platform/model/PricesPage'));
 const TimeBandsPage = lazy(() => import('./domains/platform/model/TimeBandsPage'));
 const PlansPage = lazy(() => import('./domains/platform/plan/PlansPage'));
-const TrialPlanPage = lazy(() => import('./domains/platform/plan/TrialPlanPage'));
 const CollaborationConfigPage = lazy(
   () => import('./domains/platform/collaboration/CollaborationConfigPage'),
 );
@@ -79,7 +78,6 @@ export default function App() {
           <Route path="/ops/model/prices" element={<PricesPage />} />
           <Route path="/ops/model/time-bands" element={<TimeBandsPage />} />
           <Route path="/ops/plan" element={<PlansPage />} />
-          <Route path="/ops/plan/trial" element={<TrialPlanPage />} />
           <Route path="/ops/collaboration/*" element={<CollaborationConfigPage />} />
           <Route path="/ops/accounts" element={<AccountsPage />} />
           <Route path="/ops/orgs/migration" element={<OrgMigrationPage />} />

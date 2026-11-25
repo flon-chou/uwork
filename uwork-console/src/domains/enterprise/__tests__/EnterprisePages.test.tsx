@@ -1,5 +1,4 @@
-// 阶段 4 T12 界面判据（组件测试先行）：企业域角色门控/开通向导表单校验/成员移除二次确认
-// 文案（在途结算）/邀请失败清单渲染/套餐支付轮询状态。浏览器走查证据随 T14 报告（人工项登记）。
+// 阶段 4 T12 界面判据：企业域角色门控、固定席位套餐、组织首购、订阅快照与支付轮询。
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {MemoryRouter} from 'react-router';
@@ -12,7 +11,6 @@ import OrgPlanPage from '../plan/OrgPlanPage';
 import {ENTERPRISE_NAV, enterpriseNavForRole} from '@/layout/AdminLayout';
 import WorkspacePage from '../workspace/WorkspacePage';
 
-// jsdom 无 canvas：antd QRCode 打桩（二维码内容断言经 code_url 文案承载）
 vi.mock('antd', async importOriginal => {
   const actual = await importOriginal<typeof import('antd')>();
   return {...actual, QRCode: () => <div data-testid="qr-stub" />};
@@ -40,7 +38,6 @@ function stubJson(url: string, body: unknown, status = 200) {
 
 function renderPage(node: React.ReactElement) {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
-  // MemoryRouter：页面组件含 useNavigate（整改 F-25 快捷入口路由化）
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/']}>{node}</MemoryRouter>
@@ -51,6 +48,36 @@ function renderPage(node: React.ReactElement) {
 const ME_ADMIN = {organization: {id: 'org1', name: '测试组织', status: 'active', credit_code: null}, role: 'admin'};
 const ME_MEMBER = {organization: {id: 'org1', name: '测试组织', status: 'active', credit_code: null}, role: 'member'};
 const ME_NONE = {organization: null, role: null};
+const ORG_PLAN = {
+  plan_id: 'pl1',
+  name: '组织 5 席',
+  audience: 'organization',
+  status: 'active',
+  price: 100,
+  currency: 'CNY',
+  billing_cycle: 'monthly',
+  credits_included: 1000,
+  bonus_credits: 100,
+  validity_days: 365,
+  seat_count: 5,
+  config_version: 4,
+};
+const SUBSCRIPTION = {
+  id: 'sub1',
+  status: 'active',
+  plan_snapshot_id: 'snap1',
+  billing_cycle: 'monthly',
+  price: '100.00',
+  currency: 'CNY',
+  credits_included: 1000,
+  bonus_credits: 100,
+  validity_days: 365,
+  seat_count: 5,
+  period_start: '2026-11-01T00:00:00Z',
+  period_end: '2026-12-01T00:00:00Z',
+  auto_renew: true,
+  revision: 2,
+};
 
 beforeEach(() => {
   vi.unstubAllGlobals();
@@ -63,7 +90,6 @@ describe('企业域角色门控（P-9）', () => {
     const memberNav = enterpriseNavForRole('member');
     expect(memberNav.map(g => g.group)).toEqual(['工作台', '治理']);
     expect(memberNav.flatMap(g => g.children.map(c => c.path))).toEqual(['/ent', '/ent/spaces']);
-    // 组织用量菜单项不展示（US-ENT-12 P1）
     expect(ENTERPRISE_NAV.some(g => g.group === '组织用量')).toBe(false);
   });
 
@@ -74,20 +100,20 @@ describe('企业域角色门控（P-9）', () => {
   });
 });
 
-describe('工作台空态与开通向导（US-ENT-15；表单校验）', () => {
-  it('无归属空态渲染开通向导；组织名必填才可进入支付步', async () => {
-    stubJson('/api/v1/me/organization', ME_NONE);
-    stubJson('/api/v1/public/plans', [
-      {
-        plan_id: 'pl1',
-        versions: [
-          {plan_version_id: 'pv1', version: 1, price: 100, currency: 'CNY', billing_cycle: 'monthly', credits_included: 1000, seat_count: 5},
-        ],
-      },
-    ]);
+describe('工作台空态与开通向导（US-ENT-15）', () => {
+  it('无归属空态只提供固定席位套餐选择，组织名必填才可进入支付步', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) =>
+        String(input).startsWith('/api/v1/me/organization')
+          ? Promise.resolve(jsonResponse(200, ME_NONE))
+          : Promise.resolve(jsonResponse(200, [ORG_PLAN])),
+      ),
+    );
     renderPage(<WorkspacePage />);
     expect(await screen.findByText(/开通组织，与团队共享席位与积分/)).toBeTruthy();
-    // 第一步：未选版本不可下一步
+    expect(screen.getAllByText('选择组织套餐').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
     expect(screen.getByRole('button', {name: /下一步/})).toBeDisabled();
   });
 });
@@ -114,24 +140,23 @@ describe('成员管理（US-ENT-05/17；二次确认文案）', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<MembersPage />);
     expect(await screen.findByText('member@example.com')).toBeTruthy();
-    // owner 行不提供移除/角色变更
     expect(screen.getByText('owner 须经转让变更')).toBeTruthy();
-    // antd 双字按钮自动插入字间距空格（渲染为「移 除」）——按正则定位后冒泡点击
-    const remove = screen.getByText(/移\s*除/);
-    await userEvent.click(remove);
+    await userEvent.click(screen.getByText(/移\s*除/));
     expect(await screen.findByText(/在途任务将先完成结算/)).toBeTruthy();
   });
 });
 
-describe('组织套餐（US-ENT-16；支付轮询状态）', () => {
-  it('下单返回 code_url 渲染二维码与轮询中状态；paid 后刷新订阅', async () => {    let orderStatus = 'created';
+describe('组织套餐（US-ENT-16；订阅快照与支付轮询）', () => {
+  it('展示快照权益，下单提交 plan_id/config_version 且不提交 seats', async () => {
+    let orderStatus = 'created';
+    let orderBody: Record<string, unknown> | undefined;
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
       if (path.startsWith('/api/v1/me/organization')) {
         return Promise.resolve(jsonResponse(200, ME_ADMIN));
       }
       if (path.startsWith('/api/v1/organizations/org1/subscription')) {
-        return Promise.reject(new TypeError('404 simulated'));
+        return Promise.resolve(jsonResponse(200, SUBSCRIPTION));
       }
       if (path.startsWith('/api/v1/organizations/org1')) {
         return Promise.resolve(
@@ -139,42 +164,69 @@ describe('组织套餐（US-ENT-16；支付轮询状态）', () => {
         );
       }
       if (path.startsWith('/api/v1/public/plans')) {
-        return Promise.resolve(
-          jsonResponse(200, [
-            {
-              plan_id: 'pl1',
-              versions: [{plan_version_id: 'pv1', version: 1, price: 100, currency: 'CNY', billing_cycle: 'monthly', credits_included: 1000, seat_count: 5}],
-            },
-          ]),
-        );
+        return Promise.resolve(jsonResponse(200, [ORG_PLAN]));
       }
       if (path === '/api/v1/orders' && init?.method === 'POST') {
+        orderBody = JSON.parse(String(init.body)) as Record<string, unknown>;
         return Promise.resolve(
-          jsonResponse(200, {id: 'ord1', order_type: 'first', status: 'created', amount: '100.00', out_trade_no: 'UW1', code_url: 'fake://pay/UW1'}),
+          jsonResponse(200, {id: 'ord1', order_type: 'renewal', status: 'created', amount: '100.00', out_trade_no: 'UW1', code_url: 'fake://pay/UW1'}),
         );
       }
       if (path.startsWith('/api/v1/orders/')) {
-        return Promise.resolve(jsonResponse(200, {id: 'ord1', order_type: 'first', status: orderStatus, amount: '100.00', out_trade_no: 'UW1', code_url: 'fake://pay/UW1'}));
+        return Promise.resolve(jsonResponse(200, {id: 'ord1', order_type: 'renewal', status: orderStatus, amount: '100.00', out_trade_no: 'UW1', code_url: 'fake://pay/UW1'}));
       }
       return Promise.resolve(jsonResponse(404, {detail: `unmocked ${path}`}));
     });
-    orderStatus = 'created';
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<OrgPlanPage />);
-    const buy = await screen.findByRole('button', {name: /升级/});
-    await userEvent.click(buy);
-    // 二维码（code_url 桩）与轮询中状态
+
+    expect(await screen.findByText('snap1')).toBeTruthy();
+    expect(screen.getByText(/5 席 · 已用 1 · 待接受 0/)).toBeTruthy();
+    await userEvent.click(await screen.findByRole('button', {name: /续费\/升级/}));
     expect(await screen.findByText(/等待支付确认/)).toBeTruthy();
     expect(screen.getByTestId('qr-stub')).toBeTruthy();
-    // 轮询收敛：回调返回 payment_conflict → 弹窗收敛＋人工处置提示
-    //（antd Modal 关闭后隐藏 DOM 仍挂载，移除性断言不可靠——收敛以提示与 paying 清空为准）
+    expect(orderBody).toEqual({plan_id: 'pl1', config_version: 4});
+
     orderStatus = 'payment_conflict';
     await waitFor(() => expect(screen.getByText(/人工处置/)).toBeTruthy(), {timeout: 6000});
   });
+
+  it('下单配置冲突后刷新在售套餐并要求重新选择', async () => {
+    let planReads = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith('/api/v1/me/organization')) {
+        return Promise.resolve(jsonResponse(200, ME_ADMIN));
+      }
+      if (path.startsWith('/api/v1/organizations/org1/subscription')) {
+        return Promise.resolve(jsonResponse(200, SUBSCRIPTION));
+      }
+      if (path.startsWith('/api/v1/organizations/org1')) {
+        return Promise.resolve(
+          jsonResponse(200, {id: 'org1', name: '测试组织', credit_code: null, status: 'active', seats: {total: 5, active_used: 1, pending_invitations: 0}}),
+        );
+      }
+      if (path.startsWith('/api/v1/public/plans')) {
+        planReads += 1;
+        return Promise.resolve(jsonResponse(200, [{...ORG_PLAN, config_version: planReads > 1 ? 5 : 4}]));
+      }
+      if (path === '/api/v1/orders' && init?.method === 'POST') {
+        return Promise.resolve(jsonResponse(409, {status: 409, code: 'PLAN_CONFIG_CHANGED', detail: '套餐配置已变化'}));
+      }
+      return Promise.resolve(jsonResponse(404, {detail: `unmocked ${path}`}));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<OrgPlanPage />);
+    await userEvent.click(await screen.findByRole('button', {name: /续费\/升级/}));
+
+    expect(await screen.findByText(/套餐配置已变化/)).toBeTruthy();
+    await waitFor(() => expect(planReads).toBeGreaterThanOrEqual(2));
+    expect(screen.queryByTestId('qr-stub')).toBeNull();
+  });
 });
 
-describe('写操作失败反馈（F-19 静默半边；runOp 统一出口，P-R5）', () => {
-  it('席位已满创建邀请→页面出现 ORG_SEAT_FULL 问题体 detail 文案（修复前：onClick 静默吞错＝红因）', async () => {
+describe('写操作失败反馈（F-19；runOp 统一出口）', () => {
+  it('席位已满创建邀请→页面出现 ORG_SEAT_FULL 问题体 detail 文案', async () => {
     const seatFullDetail = '席位已满：active 5 名成员已达有效席位上限，请先扩容或撤回待接受邀请';
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
@@ -200,21 +252,13 @@ describe('写操作失败反馈（F-19 静默半边；runOp 统一出口，P-R5�
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<MembersPage />);
     await userEvent.click(await screen.findByRole('tab', {name: /邀请管理/}));
-    // 单邀输入框：修复前为 Select tags（combobox），回 Input 后为 textbox——两阶段均按类名定位输入面
     const input = document.querySelector<HTMLInputElement>('.ant-select-input, input[placeholder]');
     expect(input).toBeTruthy();
-    // Select tags 的搜索输入在 jsdom 不吃键盘事件，fireEvent.change 两阶段（Select→Input）均稳定
     fireEvent.change(input!, {target: {value: 'new@example.com'}});
     const send = screen.getByRole('button', {name: /发送\s*邀请/}) as HTMLButtonElement;
     expect(send.disabled).toBe(false);
     await userEvent.click(send);
-    const postCalls = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.filter(
-      ([, i]) => (i as RequestInit | undefined)?.method === 'POST',
-    );
-    expect(postCalls.length).toBeGreaterThan(0); // 红因取证前置：确认写请求真实发出
-    // 失败不静默：问题体 detail 直出到页面反馈（修复前此断言红）
     expect(await screen.findByText(seatFullDetail)).toBeTruthy();
-    expect(screen.getByText(seatFullDetail)).toBeTruthy();
   });
 });
 
@@ -258,7 +302,6 @@ describe('单邀发送（T15；输入校验＋成功反馈＋失败 detail）', 
     await userEvent.click(await screen.findByRole('tab', {name: /邀请管理/}));
     const input = (await screen.findByPlaceholderText(/被邀邮箱/)) as HTMLInputElement;
     const send = () => screen.getByRole('button', {name: /发送\s*邀请/}) as HTMLButtonElement;
-    // 输入校验：空值与无 @ 均禁发（单邀已回 Input，Enter 与按钮共用同一发送入口）
     expect(send().disabled).toBe(true);
     await userEvent.type(input, 'not-an-email');
     expect(send().disabled).toBe(true);
@@ -266,17 +309,15 @@ describe('单邀发送（T15；输入校验＋成功反馈＋失败 detail）', 
     await userEvent.type(input, 'new@example.com');
     expect(send().disabled).toBe(false);
     await userEvent.click(send());
-    // 成功反馈＋输入清空
     expect(await screen.findByText(/邀请已发送/)).toBeTruthy();
     await waitFor(() => expect(input.value).toBe(''));
-    // 失败路径：问题体 detail 直出（同一机制 runOp，不逐页 catch）
     await userEvent.type(input, 'full@example.com');
     await userEvent.click(send());
     expect(await screen.findByText(seatFullDetail)).toBeTruthy();
   });
 });
 
-describe('StatusTag 注册表扩充（§6.1 整改登记扩适用）', () => {
+describe('StatusTag 注册表扩充', () => {
   it('expired/revoked/closed/archived 归终态弱化语义并回显中文标签', () => {
     render(
       <>
@@ -298,37 +339,21 @@ describe('StatusTag 注册表扩充（§6.1 整改登记扩适用）', () => {
 });
 
 describe('开通向导支付步（T15；共享 PaymentModal）', () => {
-  it('下单渲染 code_url 二维码；onCancel 可关闭并提示订单保留；paid 收敛后建团完成', async () => {
+  it('下单提交当前套餐与组织信息，不提交席位；paid 收敛后建团完成', async () => {
     let orderStatus = 'created';
     let postOrders = 0;
+    let orderBody: Record<string, unknown> | undefined;
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
       if (path.startsWith('/api/v1/me/organization')) {
-        // paid 收敛后 me 刷新 → 已归属（组织工作台替换向导）
         return Promise.resolve(jsonResponse(200, postOrders > 0 ? ME_ADMIN : ME_NONE));
       }
       if (path.startsWith('/api/v1/public/plans')) {
-        return Promise.resolve(
-          jsonResponse(200, [
-            {
-              plan_id: 'pl1',
-              versions: [
-                {
-                  plan_version_id: 'pv1',
-                  version: 1,
-                  price: 100,
-                  currency: 'CNY',
-                  billing_cycle: 'monthly',
-                  credits_included: 1000,
-                  seat_count: 5,
-                },
-              ],
-            },
-          ]),
-        );
+        return Promise.resolve(jsonResponse(200, [ORG_PLAN]));
       }
       if (path === '/api/v1/orders' && init?.method === 'POST') {
         postOrders += 1;
+        orderBody = JSON.parse(String(init.body)) as Record<string, unknown>;
         return Promise.resolve(
           jsonResponse(200, {
             id: 'ord9',
@@ -355,23 +380,26 @@ describe('开通向导支付步（T15；共享 PaymentModal）', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<WorkspacePage />);
-    // 步骤 0：选组织套餐版本
     await userEvent.click((await screen.findAllByRole('combobox'))[0]);
-    await userEvent.click((await screen.findAllByText(/¥100\/月/))[0]);
+    await userEvent.click((await screen.findAllByText(/组织 5 席/))[0]);
     await userEvent.click(screen.getByRole('button', {name: /下一步/}));
-    // 步骤 1：组织信息
     await userEvent.type(await screen.findByPlaceholderText(/组织名称/), '整测组织');
+    await userEvent.type(await screen.findByPlaceholderText(/统一社会信用代码/), '91310000MA1EXAMPLE');
     await userEvent.click(screen.getByRole('button', {name: /去支付/}));
-    // 步骤 2：下单 → 共享弹窗渲染 code_url 二维码＋轮询中状态（向导按钮与弹窗 Tag 同呈等待文案）
     await userEvent.click(screen.getByRole('button', {name: /生成订单并支付/}));
     expect(await screen.findByTestId('qr-stub')).toBeTruthy();
-    expect(screen.getAllByText(/等待支付确认/).length).toBeGreaterThan(0);
-    // onCancel 可关闭（F-19：footer=null 无法关闭——经关闭钮收口并提示订单保留）
+    expect(orderBody).toEqual({
+      plan_id: 'pl1',
+      config_version: 4,
+      organization_name: '整测组织',
+      credit_code: '91310000MA1EXAMPLE',
+    });
+    expect(orderBody).not.toHaveProperty('seats');
+
     await userEvent.click(screen.getByRole('button', {name: 'Close'}));
     const modalWrap = screen.getByTestId('qr-stub').closest('.ant-modal-wrap') as HTMLElement;
     await waitFor(() => expect(modalWrap.style.display).toBe('none'));
     expect(screen.getAllByText(/订单保留，可重新发起支付/).length).toBeGreaterThan(0);
-    // 重新下单 → 订单收敛 paid → 建团完成（me 刷新为已归属，向导被组织工作台替换）
     await userEvent.click(await screen.findByRole('button', {name: /生成订单并支付/}));
     expect(await screen.findByTestId('qr-stub')).toBeTruthy();
     orderStatus = 'paid';

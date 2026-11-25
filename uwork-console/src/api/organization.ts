@@ -62,10 +62,14 @@ export interface OrgSpaceRow {
 export interface OrgSubscription {
   id: string;
   status: string;
-  plan_version_id: string;
+  plan_snapshot_id: string;
   billing_cycle: string;
   price: string;
-  seats: number;
+  currency: 'CNY';
+  credits_included: number;
+  bonus_credits: number;
+  validity_days: number | null;
+  seat_count: number;
   period_start: string;
   period_end: string;
   auto_renew: boolean;
@@ -80,21 +84,6 @@ export interface OrderView {
   out_trade_no: string;
   code_url?: string;
   conflict_reason?: string | null;
-}
-
-export interface PublicPlanVersion {
-  plan_id: string;
-  plan_code?: string;
-  versions: Array<{
-    plan_version_id: string;
-    version: number;
-    price: number;
-    currency: string;
-    billing_cycle: string;
-    credits_included: number;
-    bonus_credits?: number;
-    seat_count: number | null;
-  }>;
 }
 
 export interface PublicPlan {
@@ -115,13 +104,6 @@ export interface PublicPlan {
 export interface CreateOrderInput {
   plan_id: string;
   config_version: number;
-  organization_name?: string;
-  credit_code?: string;
-}
-
-export interface LegacyCreateOrderInput {
-  plan_version_id: string;
-  seats?: number;
   organization_name?: string;
   credit_code?: string;
 }
@@ -248,19 +230,12 @@ export function cancelSubscription(orgId: string) {
   return request(`/api/v1/organizations/${orgId}/subscription/cancel`, {method: 'POST'});
 }
 
-export function createOrder(body: CreateOrderInput): Promise<OrderView>;
-export function createOrder(body: LegacyCreateOrderInput): Promise<OrderView>;
-export function createOrder(body: CreateOrderInput | LegacyCreateOrderInput) {
+export function createOrder(body: CreateOrderInput) {
   return request<OrderView>('/api/v1/orders', {method: 'POST', body});
 }
 
 export function fetchOrder(orderId: string) {
   return request<OrderView>(`/api/v1/orders/${orderId}`);
-}
-
-export function fetchOrganizationPlans() {
-  // 公开卡为裸数组（ADR-022 直调真源；版本行含 plan_version_id——整改 F-28）
-  return request<PublicPlanVersion[]>('/api/v1/public/plans?audience=organization');
 }
 
 export function listPublicPlans(audience?: 'personal' | 'organization' | 'trial') {

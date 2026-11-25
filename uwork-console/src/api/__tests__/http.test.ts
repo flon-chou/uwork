@@ -188,8 +188,7 @@ describe('模型商业化域 API', () => {
     code: 'personal-monthly',
     name: '个人月付',
     audience: 'personal',
-    status: 'published',
-    versions: [],
+    status: 'active',
     price: 29.9,
     currency: 'CNY',
     billing_cycle: 'monthly',
@@ -360,16 +359,6 @@ describe('模型商业化域 API', () => {
     expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PATCH');
     expect(requestBody(fetchMock, 1)).toEqual({expected_config_version: 2, price: 39.9, status: 'active'});
     expectTypeOf<NonNullable<Plan['price']>>().toEqualTypeOf<number>();
-  });
-
-  it('旧套餐创建签名仍可提交 code 与 audience', async () => {
-    stubLocation('/ops/plan');
-    const fetchMock = stubFetch(200, plan);
-    vi.stubGlobal('fetch', fetchMock);
-
-    await createPlan('legacy-code', 'personal');
-
-    expect(requestBody(fetchMock)).toEqual({code: 'legacy-code', audience: 'personal'});
   });
 
   it('公开组织套餐返回平铺当前配置', async () => {

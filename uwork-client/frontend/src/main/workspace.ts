@@ -4,12 +4,34 @@
  * 渲染层零 electron 导入（GUARDRAIL-14）；IPC 返回体不含凭据。
  */
 
-import { ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from "electron";
 import { activeAccountId, supervisor } from "./auth";
 
 interface IpcResult {
   status: number;
   body: Record<string, unknown>;
+}
+
+interface WorkspaceCreateOptions {
+  icon?: string;
+  color?: string;
+  folder?: { real_path: string; confirmed: boolean };
+}
+
+interface WorkspaceUpdatePatch {
+  name?: string;
+  icon?: string;
+  color?: string;
+}
+
+async function pickFolder(win: BrowserWindow | null): Promise<{ canceled: boolean; path: string | null }> {
+  if (win === null) return { canceled: true, path: null };
+  const result = await dialog.showOpenDialog(win, {
+    title: "选择工作空间文件夹",
+    defaultPath: app.getPath("home"),
+    properties: ["openDirectory", "createDirectory"],
+  });
+  return { canceled: result.canceled, path: result.canceled ? null : (result.filePaths[0] ?? null) };
 }
 
 /** 内核本地产品端点调用（票据通道；活跃账号运行时就位后可用）。 */
@@ -50,17 +72,24 @@ export function registerWorkspaceIpc(): void {
   // 空间列表（左侧两组数据面：kind 供「按会话/自定义空间」分组，§8.6）
   ipcMain.handle("workspace:list", () => kernelSpaceJson("/v1/spaces"));
 
-  // 创建自定义空间（上限 20/活跃名唯一由内核校验，§8.2）
-  ipcMain.handle("workspace:create", (_e, name: string) =>
-    kernelSpaceJson("/v1/spaces", { method: "POST", body: { name } }),
+  ipcMain.handle("workspace:pickFolder", (event: IpcMainInvokeEvent) =>
+    pickFolder(BrowserWindow.fromWebContents(event.sender)),
   );
 
-  // 重命名（含默认空间，§8.6 命名行）
-  ipcMain.handle("workspace:rename", (_e, spaceId: string, name: string) =>
-    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}`, {
-      method: "PATCH",
-      body: { name },
-    }),
+  // 创建自定义空间；folder 与空间行由内核同事务写入（§8.6）。
+  ipcMain.handle(
+    "workspace:create",
+    (_e, name: string, options: WorkspaceCreateOptions = {}) =>
+      kernelSpaceJson("/v1/spaces", { method: "POST", body: { name, ...options } }),
+  );
+
+  ipcMain.handle(
+    "workspace:update",
+    (_e, spaceId: string, patch: WorkspaceUpdatePatch) =>
+      kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}`, {
+        method: "PATCH",
+        body: patch,
+      }),
   );
 
   // 默认空间转普通（§8.6 转换行）

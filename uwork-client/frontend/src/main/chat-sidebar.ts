@@ -20,6 +20,8 @@ export interface SidebarSessionRow {
 export interface SidebarSpaceRow {
   space_id: string;
   name: string;
+  icon: string | null;
+  color: string | null;
   sessions: SidebarSessionRow[];
 }
 
@@ -98,6 +100,8 @@ export function composeSidebar(
     .map((space) => ({
       space_id: String(space.id),
       name: String(space.name),
+      icon: typeof space.icon === "string" ? space.icon : null,
+      color: typeof space.color === "string" ? space.color : null,
       sessions: [] as SidebarSessionRow[],
     }));
   const customById = new Map(customSpaces.map((space) => [space.space_id, space]));

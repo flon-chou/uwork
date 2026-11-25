@@ -2,6 +2,18 @@ import { contextBridge, ipcRenderer } from "electron";
 
 // 冷启动补投缓冲（整改 T13）：preload 先于页面脚本执行——渲染层挂载前派发的 token
 // 缓存于此，invite.onToken 首次订阅即补发（与主进程缓冲配合关闭挂载竞态）。
+interface WorkspaceCreateOptions {
+  icon?: string;
+  color?: string;
+  folder?: { real_path: string; confirmed: boolean };
+}
+
+interface WorkspaceUpdatePatch {
+  name?: string;
+  icon?: string;
+  color?: string;
+}
+
 let earlyTokens: string[] = [];
 ipcRenderer.on("invite:token", (_e, token: string) => {
   earlyTokens.push(token);
@@ -132,9 +144,11 @@ const api = {
   // 阶段 5 T-a02：工作空间域（白名单 IPC；内核本地 /v1/spaces 票据通道，§8.13）
   workspace: {
     list: () => ipcRenderer.invoke("workspace:list"),
-    create: (name: string) => ipcRenderer.invoke("workspace:create", name),
-    rename: (spaceId: string, name: string) =>
-      ipcRenderer.invoke("workspace:rename", spaceId, name),
+    pickFolder: () => ipcRenderer.invoke("workspace:pickFolder"),
+    create: (name: string, options?: WorkspaceCreateOptions) =>
+      ipcRenderer.invoke("workspace:create", name, options),
+    update: (spaceId: string, patch: WorkspaceUpdatePatch) =>
+      ipcRenderer.invoke("workspace:update", spaceId, patch),
     convertDefault: (spaceId: string) =>
       ipcRenderer.invoke("workspace:convertDefault", spaceId),
     archive: (spaceId: string) => ipcRenderer.invoke("workspace:archive", spaceId),

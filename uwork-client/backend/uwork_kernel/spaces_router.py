@@ -14,14 +14,27 @@ from uwork_kernel.spaces_crud import (
     STATUS_BY_CODE,
     SpaceError,
     register_space_crud_routes,
+    space_view,
 )
-from uwork_kernel.spaces_folders import register_space_folder_routes
+from uwork_kernel.spaces_folders import FOLDER_STATUS_BY_CODE, register_space_folder_routes
 
 if TYPE_CHECKING:
     from uwork_kernel.spaces import SpaceWorkspaceManager
 
 RunningCheck = Callable[[str], Awaitable[bool]]
 EvictHook = Callable[[str], Awaitable[None]]
+
+
+class FolderPayload(BaseModel):
+    real_path: str
+    confirmed: bool = False
+
+
+class CreateSpacePayload(BaseModel):
+    name: str
+    icon: str | None = None
+    color: str | None = None
+    folder: FolderPayload | None = None
 
 
 class BindSessionPayload(BaseModel):
@@ -39,7 +52,7 @@ class MigrateSessionPayload(BaseModel):
 
 def _space_http(exc: Exception) -> HTTPException:
     if isinstance(exc, SpaceError):
-        return error_to_http(exc, STATUS_BY_CODE)
+        return error_to_http(exc, STATUS_BY_CODE | FOLDER_STATUS_BY_CODE)
     if isinstance(exc, LookupError):
         return HTTPException(status_code=404, detail={"message": str(exc)})
     if isinstance(exc, ValueError):
@@ -59,8 +72,25 @@ def build_spaces_router(
     """泳道 a 空间产品面路由（§8.13 登记；账号运行时挂接，票据鉴权复用壳层）。"""
 
     router = APIRouter()
-    register_space_crud_routes(router, manager)  # T-a02：/v1/spaces CRUD（§8.13）
+    register_space_crud_routes(router, manager)  # T-a02：/v1/spaces 读取/更新（§8.13）
     register_space_folder_routes(router, manager)  # T-a03：folders 端点族（§8.13）
+
+    @router.post("/v1/spaces")
+    def create_space(payload: CreateSpacePayload) -> dict[str, object]:
+        try:
+            if payload.folder is None:
+                row = manager.create_space(payload.name, icon=payload.icon, color=payload.color)
+            else:
+                row = manager.create_with_folder(
+                    payload.name,
+                    payload.folder.real_path,
+                    confirmed=payload.folder.confirmed,
+                    icon=payload.icon,
+                    color=payload.color,
+                )
+            return space_view(row)
+        except Exception as exc:
+            raise _space_http(exc) from exc
 
     @router.get("/v1/sessions/bindings")
     def list_bindings() -> dict[str, object]:

@@ -472,6 +472,107 @@ def test_a02_4_default_space_delete_forbidden_normal_recycle_bin(
         probe._stop_server(stack.server)
 
 
+def test_ws_meta_create_with_first_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """元数据校验与首文件夹同事务：失败不落空间，成功首文件夹为主。"""
+    stack = _setup(tmp_path, monkeypatch)
+    folder = tmp_path / "folders" / "meta"
+    folder.mkdir(parents=True)
+    try:
+        with _client(stack) as c:
+            invalid_icon = c.post(
+                "/v1/spaces",
+                json={
+                    "name": "元数据空间",
+                    "icon": "invalid",
+                    "folder": {"real_path": str(folder), "confirmed": False},
+                },
+            )
+            assert invalid_icon.status_code == 422, invalid_icon.text
+            assert c.get("/v1/spaces").json()["spaces"] == []
+
+            missing_folder = c.post(
+                "/v1/spaces",
+                json={
+                    "name": "元数据空间",
+                    "folder": {"real_path": str(tmp_path / "missing"), "confirmed": False},
+                },
+            )
+            assert missing_folder.status_code == 422, missing_folder.text
+            assert c.get("/v1/spaces").json()["spaces"] == []
+
+            created = c.post(
+                "/v1/spaces",
+                json={
+                    "name": "元数据空间",
+                    "icon": "doc",
+                    "color": "seal",
+                    "folder": {"real_path": str(folder), "confirmed": False},
+                },
+            )
+            assert created.status_code == 200, created.text
+            space = created.json()
+            assert space["icon"] == "doc"
+            assert space["color"] == "seal"
+            folders = c.get(f"/v1/spaces/{space['id']}/folders").json()["folders"]
+            assert len(folders) == 1
+            assert folders[0]["is_primary"] is True
+            assert folders[0]["real_path"] == str(folder.resolve())
+
+            patched = c.patch(
+                f"/v1/spaces/{space['id']}", json={"icon": "table", "color": "blue"}
+            )
+            assert patched.status_code == 200, patched.text
+            assert patched.json()["name"] == "元数据空间"
+            assert patched.json()["icon"] == "table"
+            assert patched.json()["color"] == "blue"
+
+            invalid_color = c.patch(
+                f"/v1/spaces/{space['id']}", json={"color": "invalid"}
+            )
+            assert invalid_color.status_code == 422, invalid_color.text
+    finally:
+        probe._stop_server(stack.server)
+
+
+def test_ws_removable_folder_requires_confirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """可移动盘未确认返回新错误码且不落空间，确认后同事务创建并设主。"""
+    stack = _setup(tmp_path, monkeypatch)
+    folder = tmp_path / "folders" / "removable"
+    folder.mkdir(parents=True)
+    monkeypatch.setattr("uwork_kernel.spaces_folders._looks_removable", lambda _path: True)
+    try:
+        with _client(stack) as c:
+            rejected = c.post(
+                "/v1/spaces",
+                json={
+                    "name": "可移动盘空间",
+                    "folder": {"real_path": str(folder), "confirmed": False},
+                },
+            )
+            assert rejected.status_code == 422, rejected.text
+            assert rejected.json()["detail"]["code"] == "SPACE_FOLDER_CONFIRM_REQUIRED"
+            assert c.get("/v1/spaces").json()["spaces"] == []
+
+            created = c.post(
+                "/v1/spaces",
+                json={
+                    "name": "可移动盘空间",
+                    "folder": {"real_path": str(folder), "confirmed": True},
+                },
+            )
+            assert created.status_code == 200, created.text
+            space_id = created.json()["id"]
+            folders = c.get(f"/v1/spaces/{space_id}/folders").json()["folders"]
+            assert len(folders) == 1
+            assert folders[0]["is_primary"] is True
+    finally:
+        probe._stop_server(stack.server)
+
+
 # —— T-a03 绑定/解绑/主文件夹（US-CLI-12/13/15；§8.2/§8.5-L1/§8.13；a03-5=BV-1 补验）——
 
 

@@ -116,6 +116,16 @@
   --uw-chart-violet: #7c5cd6;
   --uw-chart-cyan: #0e8a9d;
 
+  /* 工作空间展示色板（编号映射，仅 token 声明色值） */
+  --uw-ws-teal: var(--uw-action-primary);
+  --uw-ws-blue: var(--uw-chart-blue);
+  --uw-ws-amber: var(--uw-chart-amber);
+  --uw-ws-seal: var(--uw-chart-seal);
+  --uw-ws-violet: var(--uw-chart-violet);
+  --uw-ws-cyan: var(--uw-chart-cyan);
+  --uw-ws-rose: #bd4567;
+  --uw-ws-slate: #5b6670;
+
   /* 深度（阴影是层级主通道；禁 backdrop-filter） */
   --uw-shadow-xs: 0 1px 2px rgba(40, 36, 24, 0.06);
   --uw-shadow-sm: 0 2px 4px rgba(40, 36, 24, 0.1);
@@ -222,6 +232,15 @@
   --uw-chart-seal: #f87171;
   --uw-chart-violet: #c084fc;
   --uw-chart-cyan: #22d3ee;
+
+  --uw-ws-teal: var(--uw-action-primary);
+  --uw-ws-blue: var(--uw-chart-blue);
+  --uw-ws-amber: var(--uw-chart-amber);
+  --uw-ws-seal: var(--uw-chart-seal);
+  --uw-ws-violet: var(--uw-chart-violet);
+  --uw-ws-cyan: var(--uw-chart-cyan);
+  --uw-ws-rose: #f286a6;
+  --uw-ws-slate: #9aa7b1;
 
   --uw-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
   --uw-shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.45);

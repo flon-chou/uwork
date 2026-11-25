@@ -11,6 +11,7 @@ CREATE TABLE business_space (
   status TEXT NOT NULL CHECK (status IN ('active','archived')),
   folder_limit INTEGER NOT NULL DEFAULT 16,
   cloud_version INTEGER, synced_at TEXT, -- 组织空间为云元数据缓存；个人空间 NULL
+  icon TEXT, color TEXT,               -- 展示元数据：图标/色板编号，NULL=缺省
   deleted_at TEXT, purge_after TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   CHECK (owner_type <> 'organization' OR cloud_version IS NOT NULL)

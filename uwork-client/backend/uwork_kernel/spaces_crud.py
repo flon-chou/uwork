@@ -1,20 +1,14 @@
-"""空间实体 CRUD（T-a02；US-CLI-11/16；§8.2/§8.6/§8.13）。
+"""空间实体 CRUD（US-CLI-11/16；§8.2/§8.6/§8.13）。
 
-spaces.py 续扩触 400 行的拆分产物（计划 §7 预算台账口径）：business_space
-活跃行的创建/列表/改名/转普通/归档/回收站删除、设备维度设施与
-``/v1/spaces`` CRUD 端点落本模块；文件夹域（spaces_folders）与会话关联域
-（spaces.py）经继承复用。
-
-- 同账号活跃名唯一＝部分索引 ``uq_space_name`` 兜底＋产品面显式校验；删除
-  后可重建同名（索引只统计未删除行）。
-- 上限 20＝同账号活跃自定义空间（kind=normal）计数；按会话默认空间为自动
-  落位不占额（§8.6）。默认空间不可删除只可归档；普通空间删除进 30 天回收站。
+实体、文件夹与会话关联按域拆分；显式创建仅普通空间，默认空间按会话自动落位。
+活跃名唯一、自定义空间上限 20、默认空间不可删只可归档。
 """
 
 from __future__ import annotations
 
 import secrets
 import sqlite3
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -38,6 +32,14 @@ SPACE_EXECUTION_ROOT_UNAVAILABLE = "SPACE_EXECUTION_ROOT_UNAVAILABLE"
 SPACE_SESSION_UNBOUND = "SPACE_SESSION_UNBOUND"
 SPACE_SESSION_BUSY = "SPACE_SESSION_BUSY"
 SPACE_MIGRATE_FORBIDDEN = "SPACE_MIGRATE_FORBIDDEN"
+SPACE_FOLDER_CONFIRM_REQUIRED = "SPACE_FOLDER_CONFIRM_REQUIRED"
+
+SPACE_ICONS = frozenset(
+    {"folder", "doc", "table", "chart", "seal", "robot", "bell", "experiment"}
+)
+SPACE_COLORS = frozenset(
+    {"teal", "blue", "amber", "seal", "violet", "cyan", "rose", "slate"}
+)
 
 # 短 ID 规范（§2.3.1）：纯随机 60 bit、base32 小写、12 字符，表内 PK 兜底
 _SPACE_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
@@ -47,11 +49,7 @@ SPACE_ACTIVE_LIMIT = 20  # US-CLI-11：同账号活跃自定义空间上限（�
 _SPACE_PURGE_DAYS = 30  # §8.6：普通空间删除进 30 天回收站
 
 class SpaceError(CodeMessageError):
-    """空间域产品错误（code 为 §8.2 登记错误码，message 中文提示）。
-
-    extra 携带结构化附注（如解绑占用会话清单 occupied_by），供端点层并入
-    detail；无附注时为 None。
-    """
+    """空间域产品错误；extra 携带端点层合并进 detail 的结构化附注。"""
 
 @dataclass(frozen=True)
 class SpaceRow:
@@ -67,6 +65,8 @@ class SpaceRow:
     folder_limit: int
     created_at: str
     updated_at: str
+    icon: str | None
+    color: str | None
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
@@ -86,7 +86,15 @@ def _row_to_space(row: tuple[object, ...]) -> SpaceRow:
         folder_limit=int(str(row[7])),
         created_at=str(row[8]),
         updated_at=str(row[9]),
+        icon=None if row[10] is None else str(row[10]),
+        color=None if row[11] is None else str(row[11]),
     )
+
+def _check_meta(icon: str | None, color: str | None) -> None:
+    if icon is not None and icon not in SPACE_ICONS:
+        raise ValueError(f"非法空间图标编号：{icon}")
+    if color is not None and color not in SPACE_COLORS:
+        raise ValueError(f"非法空间颜色编号：{color}")
 
 class SpaceCrudManager:
     """business_space 活跃行 CRUD 基座（account_dir=runtime_paths.account_dir
@@ -99,17 +107,28 @@ class SpaceCrudManager:
 
     # —— 产品接口 ——
 
-    def create_space(self, name: str, kind: str = "normal") -> SpaceRow:
-        """显式创建普通空间（默认空间按会话自动落位，§8.6/§8.13）。"""
-        if kind != "normal":
-            raise ValueError("默认空间由会话关联自动落位（§8.6），不走显式创建")
+    def create_space(
+        self,
+        name: str,
+        *,
+        icon: str | None = None,
+        color: str | None = None,
+        bind: Callable[[sqlite3.Connection, str], None] | None = None,
+    ) -> SpaceRow:
+        """显式创建普通空间；bind＝同事务后续写入（§8.6）。"""
         clean = name.strip()
         if not clean:
             raise ValueError("空间名不能为空")
+        _check_meta(icon, color)
         with tx_db(self._db_path) as conn:
             self._ensure_within_limit(conn)
             self._ensure_name_free(conn, clean)
-            return self._insert_space(conn, clean, "normal", None)
+            row = self._insert_space(
+                conn, clean, "normal", None, icon=icon, color=color
+            )
+            if bind is not None:
+                bind(conn, row.id)
+            return row
 
     def get_space(self, space_id: str) -> SpaceRow:
         """读取活跃空间行（不存在或已删除→LookupError）。"""
@@ -120,7 +139,7 @@ class SpaceCrudManager:
         """空间列表（左侧两组数据面：kind 供「按会话/自定义空间」分组）。"""
         query = (
             "SELECT id, owner_type, owner_id, name, kind, default_session_id,"
-            " status, folder_limit, created_at, updated_at FROM business_space"
+            " status, folder_limit, created_at, updated_at, icon, color FROM business_space"
             " WHERE owner_type='account' AND owner_id=? AND deleted_at IS NULL"
         )
         if not include_archived:
@@ -130,18 +149,30 @@ class SpaceCrudManager:
             rows = conn.execute(query, (self.account_id,)).fetchall()
         return [_row_to_space(row) for row in rows]
 
-    def rename_space(self, space_id: str, name: str) -> SpaceRow:
-        """重命名（含默认空间，§8.6 命名行）；活跃名唯一（§8.2）。"""
-        clean = name.strip()
-        if not clean:
+    def update_space(
+        self,
+        space_id: str,
+        *,
+        name: str | None = None,
+        icon: str | None = None,
+        color: str | None = None,
+    ) -> SpaceRow:
+        """更新名称或展示元数据；未带字段保持原值（§8.6）。"""
+        clean = name.strip() if name is not None else None
+        if name is not None and not clean:
             raise ValueError("空间名不能为空")
+        if clean is None and icon is None and color is None:
+            raise ValueError("空间更新须至少携带一项变更")
+        _check_meta(icon, color)
         with tx_db(self._db_path) as conn:
             self._load_space(conn, space_id)
-            self._ensure_name_free(conn, clean, exclude_id=space_id)
+            if clean is not None:
+                self._ensure_name_free(conn, clean, exclude_id=space_id)
             conn.execute(
-                "UPDATE business_space SET name=?, updated_at=?"
+                "UPDATE business_space SET name=COALESCE(?,name),"
+                " icon=COALESCE(?,icon), color=COALESCE(?,color), updated_at=?"
                 " WHERE id=? AND deleted_at IS NULL",
-                (clean, _utc_now(), space_id),
+                (clean, icon, color, _utc_now(), space_id),
             )
             return self._load_space(conn, space_id)
 
@@ -233,6 +264,9 @@ class SpaceCrudManager:
         name: str,
         kind: str,
         default_session_id: str | None,
+        *,
+        icon: str | None = None,
+        color: str | None = None,
     ) -> SpaceRow:
         now = _utc_now()
         while True:
@@ -246,32 +280,22 @@ class SpaceCrudManager:
             conn.execute(
                 "INSERT INTO business_space"
                 " (id, owner_type, owner_id, name, kind, default_session_id, status,"
-                "  folder_limit, created_at, updated_at)"
-                " VALUES (?, 'account', ?, ?, ?, ?, 'active', 16, ?, ?)",
-                (space_id, self.account_id, name, kind, default_session_id, now, now),
+                "  folder_limit, created_at, updated_at, icon, color)"
+                " VALUES (?, 'account', ?, ?, ?, ?, 'active', 16, ?, ?, ?, ?)",
+                (space_id, self.account_id, name, kind, default_session_id, now, now,
+                 icon, color),
             )
         except sqlite3.IntegrityError as exc:
-            # 并发撞 uq_space_name 部分索引（§8.2 兜底）→ 产品码统一映射
+            # 并发撞 uq_space_name 部分索引 → 产品码统一映射。
             raise SpaceError(
                 SPACE_NAME_TAKEN, f"已存在同名活跃空间：{name}"
             ) from exc
-        return SpaceRow(
-            id=space_id,
-            owner_type="account",
-            owner_id=self.account_id,
-            name=name,
-            kind=kind,
-            default_session_id=default_session_id,
-            status="active",
-            folder_limit=16,
-            created_at=now,
-            updated_at=now,
-        )
+        return self._load_space(conn, space_id)
 
     def _load_space(self, conn: sqlite3.Connection, space_id: str) -> SpaceRow:
         row = conn.execute(
             "SELECT id, owner_type, owner_id, name, kind, default_session_id,"
-            " status, folder_limit, created_at, updated_at"
+            " status, folder_limit, created_at, updated_at, icon, color"
             " FROM business_space WHERE id=? AND deleted_at IS NULL",
             (space_id,),
         ).fetchone()
@@ -287,15 +311,12 @@ class SpaceCrudManager:
         ).fetchone() or (0,)
         return f"{_DEFAULT_SPACE_NAME} · {int(count) + 1}"
 
-class CreateSpacePayload(BaseModel):
-    """创建请求体（§8.13：创建 kind='normal'；默认空间不走显式创建）。"""
-
-    name: str
-
 class PatchSpacePayload(BaseModel):
-    """PATCH 请求体（§8.13：重命名/转普通/归档，至少一项）。"""
+    """PATCH 请求体（§8.13：名称/展示元数据/转普通/归档，至少一项）。"""
 
     name: str | None = None
+    icon: str | None = None
+    color: str | None = None
     convert_default: bool = False
     archived: bool | None = None
 
@@ -309,31 +330,29 @@ STATUS_BY_CODE: dict[str, int] = {
     SPACE_EXECUTION_ROOT_UNAVAILABLE: 409,
     SPACE_SESSION_BUSY: 409,
     SPACE_MIGRATE_FORBIDDEN: 409,
+    SPACE_FOLDER_CONFIRM_REQUIRED: 422,
 }
 
-def _space_view(space: SpaceRow) -> dict[str, object]:
+def space_view(space: SpaceRow) -> dict[str, object]:
     # frozen dataclass 字段名与 §8.13 响应键一一对应，asdict 即视图
     return asdict(space)
 
 def register_space_crud_routes(router: APIRouter, manager: SpaceCrudManager) -> None:
-    """§8.13 空间 CRUD 端点（GET/POST /v1/spaces、PATCH /v1/spaces/{id}）。"""
+    """§8.13 空间读取/更新端点（POST 在 spaces_router 组合创建）。"""
 
     @router.get("/v1/spaces")
     def list_spaces() -> dict[str, object]:
-        return {"spaces": [_space_view(row) for row in manager.list_spaces()]}
-
-    @router.post("/v1/spaces")
-    def create_space(payload: CreateSpacePayload) -> dict[str, object]:
-        try:
-            return _space_view(manager.create_space(payload.name))
-        except SpaceError as exc:
-            raise error_to_http(exc, STATUS_BY_CODE) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
+        return {"spaces": [space_view(row) for row in manager.list_spaces()]}
 
     @router.patch("/v1/spaces/{space_id}")
     def patch_space(space_id: str, payload: PatchSpacePayload) -> dict[str, object]:
-        if payload.name is None and not payload.convert_default and payload.archived is None:
+        if (
+            payload.name is None
+            and payload.icon is None
+            and payload.color is None
+            and not payload.convert_default
+            and payload.archived is None
+        ):
             raise HTTPException(status_code=422, detail={"message": "PATCH 须至少携带一项变更"})
         if payload.archived is not None and not payload.archived:
             raise HTTPException(
@@ -344,9 +363,11 @@ def register_space_crud_routes(router: APIRouter, manager: SpaceCrudManager) -> 
                 manager.convert_default(space_id)
             if payload.archived:
                 manager.archive_space(space_id)
-            if payload.name is not None:
-                return _space_view(manager.rename_space(space_id, payload.name))
-            return _space_view(manager.get_space(space_id))
+            if payload.name is not None or payload.icon is not None or payload.color is not None:
+                return space_view(manager.update_space(
+                    space_id, name=payload.name, icon=payload.icon, color=payload.color
+                ))
+            return space_view(manager.get_space(space_id))
         except SpaceError as exc:
             raise error_to_http(exc, STATUS_BY_CODE) from exc
         except LookupError as exc:

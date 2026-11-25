@@ -22,8 +22,9 @@ function stubWorkspace(
   vi.stubGlobal("uwork", {
     workspace: {
       list: () => ok({ spaces }),
+      pickFolder: () => Promise.resolve({ canceled: true, path: null }),
       create: () => ok({}),
-      rename: () => ok({}),
+      update: () => ok({}),
       convertDefault: () => ok({}),
       archive: () => ok({}),
       folders: () => ok({ folders: [] }),

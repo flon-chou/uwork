@@ -38,6 +38,9 @@ function parseSpaces(result: { status: number; body: Record<string, unknown> }):
         status: String(row.status ?? "active"),
         default_session_id:
           typeof row.default_session_id === "string" ? row.default_session_id : null,
+        icon: typeof row.icon === "string" ? row.icon : null,
+        color: typeof row.color === "string" ? row.color : null,
+        updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
       }),
     )
     .filter((row) => row.id !== "" && row.status === "active");
@@ -395,7 +398,7 @@ export function Workspace() {
 
   const renameSpace = useMutation({
     mutationFn: (input: { id: string; name: string }) =>
-      window.uwork.workspace.rename(input.id, input.name),
+      window.uwork.workspace.update(input.id, { name: input.name }),
     onSuccess: (outcome) => {
       if (outcome.status === 200) {
         message.success("已重命名");

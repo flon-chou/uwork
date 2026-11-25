@@ -82,8 +82,9 @@ const uworkStub: Window["uwork"] = {
   // 阶段 5 T-a02/T-a03/T-a06：workspace 段加入桥签名（追加；类型完整性防接口漂移）
   workspace: {
     list: () => ok({ spaces: [] }),
+    pickFolder: () => Promise.resolve({ canceled: true, path: null }),
     create: () => ok({}),
-    rename: () => ok({}),
+    update: () => ok({}),
     convertDefault: () => ok({}),
     archive: () => ok({}),
     folders: () => ok({ folders: [] }),

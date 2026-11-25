@@ -99,13 +99,14 @@ const stub = {
     list: () =>
       ok({
         spaces: [
-          { id: "sp-default-1", name: "默认会话空间", kind: "default", status: "active", default_session_id: "sess-stub" },
-          { id: "sp-normal-1", name: "公文整理", kind: "normal", status: "active", default_session_id: null },
-          { id: "sp-normal-2", name: "会议纪要专项", kind: "normal", status: "active", default_session_id: null },
+          { id: "sp-default-1", name: "默认会话空间", kind: "default", status: "active", default_session_id: "sess-stub", icon: null, color: null, updated_at: "2026-11-24T09:30:00Z" },
+          { id: "sp-normal-1", name: "公文整理", kind: "normal", status: "active", default_session_id: null, icon: "doc", color: "seal", updated_at: "2026-11-24T09:30:00Z" },
+          { id: "sp-normal-2", name: "会议纪要专项", kind: "normal", status: "active", default_session_id: null, icon: "table", color: "blue", updated_at: "2026-11-23T09:30:00Z" },
         ],
       }),
+    pickFolder: () => Promise.resolve({ canceled: true, path: null }),
     create: () => ok({}),
-    rename: () => ok({}),
+    update: () => ok({}),
     convertDefault: () => ok({}),
     archive: () => ok({}),
     folders: () =>
@@ -163,7 +164,7 @@ const stub = {
           { session_id: "sess-d2", agent_id: "agent-stub", name: "通知口径改写", updated_at: "2026-11-24T09:20:00Z", status: "running", model: "model-a" },
         ],
         spaces: [{
-          space_id: "sp-normal-1", name: "公文整理", sessions: [
+          space_id: "sp-normal-1", name: "公文整理", icon: "doc", color: "seal", sessions: [
             { session_id: "sess-w1", agent_id: "agent-stub", name: "等待工具确认", updated_at: "2026-11-24T09:10:00Z", status: "awaiting_confirmation", model: "model-a" },
             { session_id: "sess-w2", agent_id: "agent-stub", name: "处室周报合并", updated_at: "2026-11-24T09:00:00Z", status: "idle", model: "model-a" },
           ],

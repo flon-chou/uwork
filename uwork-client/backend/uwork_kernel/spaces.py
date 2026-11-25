@@ -1,20 +1,7 @@
-"""工作空间执行根与会话关联（T-a01/T-a02；US-CLI-11；§8.3/§8.6/§8.13）。
+"""工作空间执行根、会话关联与原子创建（US-CLI-11；§8.3/§8.6/§8.13）。
 
-SpaceWorkspaceManager 主体：向官方 ``workspace.workdir`` 提供会话执行根
-（§8.3 解析算法，非官方方法签名）。实体 CRUD（创建/列表/改名/转普通/归档/
-回收站删除）触 400 行拆分至 spaces_crud.py（计划 §7 台账口径），本模块经
-继承持有该面并再导出公共符号（测试与挂接方按本模块导入不变）。
-
-- ``bind_session``：官方会话创建（``POST /sessions/``，不传 cwd、不把
-  space_id 传为官方 workspace_id，§8.6）之后落业务关联；space_id 省缺＝
-  按会话默认空间（D-09：kind=default、命名「默认空间 · <序号>」、执行根=
-  账号层 spaces/<space_id>/）。空间与关联同一事务写入：中断零残留，可幂等补齐。
-- ``resolve_execution_root``：读持久化快照，不重新读取当前主文件夹；
-  无关联报 SPACE_SESSION_UNBOUND；设备或执行根未就绪报
-  SPACE_EXECUTION_ROOT_UNAVAILABLE（提示重新绑定，不静默切账号层目录）。
-
-本地端点按 §8.13 登记：``POST /v1/sessions/{session_id}/bind``（会话关联）
-＋spaces_crud 注册的 ``/v1/spaces`` CRUD。
+实体 CRUD 与文件夹域由父类持有；本模块负责建空间＋首文件夹、会话绑定/迁移。
+执行根使用持久化快照，不随主文件夹切换漂移。
 """
 
 from __future__ import annotations
@@ -31,6 +18,7 @@ from uwork_kernel.db import connect_db, tx_db
 from uwork_kernel.spaces_crud import (
     SPACE_DELETE_FORBIDDEN,
     SPACE_EXECUTION_ROOT_UNAVAILABLE,
+    SPACE_FOLDER_CONFIRM_REQUIRED,
     SPACE_FOLDER_OUT_OF_SCOPE,
     SPACE_LIMIT_REACHED,
     SPACE_MIGRATE_FORBIDDEN,
@@ -65,6 +53,26 @@ class SpaceWorkspaceManager(SpaceFolderManager):
     CRUD（spaces_crud）→ 文件夹域（spaces_folders）→ 会话关联域（本模块）。"""
 
     # —— 产品接口 ——
+
+    def create_with_folder(
+        self,
+        name: str,
+        real_path: str,
+        *,
+        confirmed: bool = False,
+        icon: str | None = None,
+        color: str | None = None,
+    ) -> SpaceRow:
+        """建空间＋绑首文件夹（设为主）同事务；校验不过不落空间行（§8.6）。"""
+        device_id = self._require_device_id()
+        raw, resolved = self._check_folder(real_path, confirmed)
+
+        def bind(conn: sqlite3.Connection, space_id: str) -> None:
+            self._insert_folder(
+                conn, space_id, str(raw), str(resolved), device_id, is_primary=True,
+            )
+
+        return self.create_space(name, icon=icon, color=color, bind=bind)
 
     def bind_session(self, session_id: str, space_id: str | None = None) -> SessionBinding:
         """会话关联空间：官方会话已建（§8.6 消费形态）后落业务关联。
@@ -208,14 +216,7 @@ class SpaceWorkspaceManager(SpaceFolderManager):
         *,
         org_admin: bool = False,
     ) -> SessionBinding:
-        """空闲会话迁移（T-a05；§8.6/§8.3 迁移段；在途校验由端点层前置）。
-
-        同一 platform.db 事务内：校验目标根→更新 space_id/execution_root/
-        device_id→写审计；不改其他会话快照；记忆不迁移（旧空间记忆留在旧
-        空间）。跨账号空间拒绝；涉及组织空间须管理员权限声明（角色事实由
-        客户端经云端核验，内核不自判云端角色，§8.8）；云元数据不由本地
-        迁移动作修改（本方法只写 business_space_session 与审计表）。
-        """
+        """空闲迁移：同事务更新关联/执行根并写审计；记忆不迁移，云元数据不改。"""
         device_id = self._require_device_id()
         with tx_db(self._db_path) as conn:
             binding = self._load_binding(conn, session_id)
@@ -271,9 +272,7 @@ class SpaceWorkspaceManager(SpaceFolderManager):
     def _append_audit(
         self, conn: sqlite3.Connection, event_type: str, payload: dict[str, object]
     ) -> None:
-        """端侧审计哈希链追加（business_audit_outbox，DDL 口径：元数据级、
-        无正文；entry_hash=sha256(prev_hash||chain_index||payload)，创世 prev
-        为 64 个 0）。与业务更新同事务写入。"""
+        """端侧审计哈希链追加；元数据级、无正文，与业务更新同事务写入。"""
         row = conn.execute(
             "SELECT chain_index, entry_hash FROM business_audit_outbox"
             " ORDER BY chain_index DESC LIMIT 1"
@@ -351,13 +350,13 @@ class SpaceWorkspaceManager(SpaceFolderManager):
         return root
 
 
-# 路由装配拆分至 spaces_router.py（spaces.py 触 400 行拆分，计划 §7 台账口径）；
-# 经本模块再导出（app.py 与测试按 uwork_kernel.spaces 导入不变）
+# 路由装配拆分至 spaces_router.py；经本模块再导出供 app.py 与测试使用。
 from uwork_kernel.spaces_router import build_spaces_router  # noqa: E402
 
 __all__ = [
     "SPACE_DELETE_FORBIDDEN",
     "SPACE_EXECUTION_ROOT_UNAVAILABLE",
+    "SPACE_FOLDER_CONFIRM_REQUIRED",
     "SPACE_FOLDER_DUPLICATE",
     "SPACE_FOLDER_IN_USE",
     "SPACE_FOLDER_OUT_OF_SCOPE",

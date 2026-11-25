@@ -1,17 +1,7 @@
-"""空间文件夹绑定/解绑/主文件夹（T-a03；US-CLI-12/13/15；§8.2/§8.5-L1/§8.13）。
-spaces.py 续扩触 400 行的第二个拆分产物（计划 §7 预算台账口径）：
-``business_space_folder`` 的绑定校验（L1）、判重、设主、解绑与
-``/v1/spaces/{id}/folders`` 端点族落本模块。
+"""空间文件夹绑定/解绑/主文件夹（US-CLI-12/13/15；§8.2/§8.5/§8.13）。
 
-- L1 红线（§8.5）：存在/可读/非数据根内任何目录/非记忆根/非系统目录；
-  真实路径归一（``Path.resolve()``，符号链接归一）后判重。
-- 首绑默认主（§8.2 一空间一主按设备；并发首绑撞部分索引回落非主）；
-  设主＝同事务清位＋置位，并发不变量由 ``uq_space_primary`` 部分索引兜底。
-- 解绑：主文件夹须先指定新主（SPACE_PRIMARY_REQUIRED）；被执行根持久化
-  引用的文件夹拒绝并附占用会话清单（SPACE_FOLDER_IN_USE，§8.3「查询持久化
-  execution_root 引用，不以缓存是否命中判断占用」）；磁盘文件一律保留。
-- 换机探测标 broken＝列表时按本机路径存在性派生 ``available``（DDL 零增量，
-  不落库）。网络盘/可移动盘绑定需确认（``confirmed``），探测为保守启发式。
+绑定校验、真实路径判重、每设备唯一主文件夹与执行根占用检查落在本模块。
+网络盘/可移动盘需确认；列表可用性按本机路径派生，不落库。
 """
 
 from __future__ import annotations
@@ -31,6 +21,7 @@ from uwork_kernel.db import connect_db, tx_db
 from uwork_kernel.errors import error_to_http
 from uwork_kernel.spaces_crud import (
     _SPACE_ID_ALPHABET,
+    SPACE_FOLDER_CONFIRM_REQUIRED,
     SPACE_FOLDER_OUT_OF_SCOPE,
     SPACE_LIMIT_REACHED,
     SPACE_NAME_TAKEN,
@@ -46,6 +37,7 @@ SPACE_PRIMARY_REQUIRED = "SPACE_PRIMARY_REQUIRED"
 # 错误码→HTTP 状态映射（§8.13 登记语义；422=红线校验、409=状态冲突）
 FOLDER_STATUS_BY_CODE: dict[str, int] = {
     SPACE_FOLDER_OUT_OF_SCOPE: 422,
+    SPACE_FOLDER_CONFIRM_REQUIRED: 422,
     SPACE_FOLDER_DUPLICATE: 409,
     SPACE_FOLDER_IN_USE: 409,
     SPACE_PRIMARY_REQUIRED: 409,
@@ -133,19 +125,7 @@ class SpaceFolderManager(SpaceCrudManager):
         """绑定本机目录（L1 校验＋归一判重＋上限；首绑默认主，§8.5/§8.2）。"""
         if device_id is None:
             device_id = self._require_device_id()
-        raw = Path(real_path).expanduser()
-        if not raw.is_dir():
-            raise SpaceError(
-                SPACE_FOLDER_OUT_OF_SCOPE, f"绑定目标不存在或不是目录：{real_path}"
-            )
-        resolved = raw.resolve()
-        if not os.access(resolved, os.R_OK):
-            raise SpaceError(SPACE_FOLDER_OUT_OF_SCOPE, f"绑定目标不可读：{resolved}")
-        self._ensure_out_of_redline(resolved)
-        if _looks_removable(resolved) and not confirmed:
-            raise ValueError(
-                "网络盘/可移动盘绑定后路径可能失效，请确认后携带 confirmed 重试"
-            )
+        raw, resolved = self._check_folder(real_path, confirmed)
         with tx_db(self._db_path) as conn:
             space = self._load_space(conn, space_id)  # 组织缓存行同样可绑（§8.8）
             dup = conn.execute(
@@ -245,6 +225,23 @@ class SpaceFolderManager(SpaceCrudManager):
             )
 
     # —— 内部设施 ——
+
+    def _check_folder(self, real_path: str, confirmed: bool) -> tuple[Path, Path]:
+        raw = Path(real_path).expanduser()
+        if not raw.is_dir():
+            raise SpaceError(
+                SPACE_FOLDER_OUT_OF_SCOPE, f"绑定目标不存在或不是目录：{real_path}"
+            )
+        resolved = raw.resolve()
+        if not os.access(resolved, os.R_OK):
+            raise SpaceError(SPACE_FOLDER_OUT_OF_SCOPE, f"绑定目标不可读：{resolved}")
+        self._ensure_out_of_redline(resolved)
+        if _looks_removable(resolved) and not confirmed:
+            raise SpaceError(
+                SPACE_FOLDER_CONFIRM_REQUIRED,
+                "网络盘/可移动盘绑定后路径可能失效，请确认后携带 confirmed 重试",
+            )
+        return raw, resolved
 
     def _ensure_out_of_redline(self, resolved: Path) -> None:
         """L1 红线（§8.5）：数据根内任何目录、记忆根、系统目录不可绑定。"""

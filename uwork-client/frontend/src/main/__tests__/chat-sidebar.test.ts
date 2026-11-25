@@ -9,7 +9,7 @@ const SESSION_C = { session_id: "sess-c", agent_id: "agent-2", session: { id: "s
 
 const SPACES = [
   { id: "sp-default", kind: "default", status: "active", name: "默认空间 · 1" },
-  { id: "sp-work", kind: "normal", status: "active", name: "公文整理" },
+  { id: "sp-work", kind: "normal", status: "active", name: "公文整理", icon: "doc", color: "seal" },
   { id: "sp-arch", kind: "normal", status: "archived", name: "已归档空间" },
 ];
 
@@ -33,7 +33,9 @@ describe("composeSidebar：两组归类", () => {
       agent_id: "agent-2", name: "", status: "idle", model: "", updated_at: "",
     });
     expect(view.spaces).toHaveLength(1); // 归档空间与默认空间不进下组
-    expect(view.spaces[0]).toMatchObject({ space_id: "sp-work", name: "公文整理" });
+    expect(view.spaces[0]).toMatchObject({
+      space_id: "sp-work", name: "公文整理", icon: "doc", color: "seal",
+    });
     expect(view.spaces[0].sessions.map((s) => s.session_id)).toEqual(["sess-b"]);
     expect(view.spaces[0].sessions[0]).toMatchObject({
       name: "纪要提取", status: "awaiting_confirmation", model: "model-b",

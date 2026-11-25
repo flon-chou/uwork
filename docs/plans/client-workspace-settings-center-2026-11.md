@@ -467,12 +467,12 @@ export interface WorkspaceUpdatePatch {
 - `POST /v1/spaces` 载荷 `{name, icon?, color?, folder?:{real_path,confirmed}}`；`PATCH` 支持 name/icon/color。
 - 新码 `SPACE_FOLDER_CONFIRM_REQUIRED`（422），定义在 `spaces_crud.py`，由 `spaces_folders.py` 导入。
 
-- [ ] **Step 1: 失败测试**
+- [x] **Step 1: 失败测试**
   - `test_ws_meta_create_with_first_folder`：非法 icon 422 且不落行；不存在目录 422 且列表为空；合法载荷 200、icon/color 正确、唯一首文件夹 is_primary=true；PATCH 只改 icon/color 时名称不变；越界色 422。
   - `test_ws_removable_folder_requires_confirmed`：mock `_looks_removable=True`；首次 422 且 code 为新码、列表为空；`confirmed:true` 重试 200。
   - 运行 `uv run pytest tests/test_spaces.py -q`，确认失败。
 
-- [ ] **Step 2: DDL 与 CRUD**
+- [x] **Step 2: DDL 与 CRUD**
   - DDL 加 `icon TEXT, color TEXT`。开发期既有 `platform.db` 不会自动加列（`db.py` 对已有库跳过初始化）；本任务不自动删库。真实验收前由用户确认备份并重建对应账号 `platform.db`，未确认则阻断真实验收，不偷偷改库。
   - `spaces_crud.py` 加 `from collections.abc import Callable`，登记集合：
     ```python
@@ -508,7 +508,7 @@ export interface WorkspaceUpdatePatch {
   - `rename_space` 换 `update_space`：name 非空时判重；SQL `name=COALESCE(?,name), icon=COALESCE(?,icon), color=COALESCE(?,color), updated_at=?`；未带字段不改。
   - `_space_view` 改名 `space_view`；删 `CreateSpacePayload` 与 POST 路由；Patch 载荷加 icon/color，空载荷条件与更新调用同步。
 
-- [ ] **Step 3: 绑定校验与组合创建**
+- [x] **Step 3: 绑定校验与组合创建**
   - `spaces_folders.py` 从 `bind_folder` 抽出 `_check_folder`，保留既有校验文案与顺序：存在且目录→可读→红线→可移动盘确认；确认不足抛 `SpaceError(SPACE_FOLDER_CONFIRM_REQUIRED, ...)`。
   - `bind_folder` 改为 `raw,resolved=self._check_folder(...)`，后续判重/上限/设主不变。
   - `spaces.py` 的 `SpaceWorkspaceManager` 加：
@@ -531,13 +531,16 @@ export interface WorkspaceUpdatePatch {
   - `spaces_router.py` 模块级定义 FolderPayload/CreateSpacePayload；`build_spaces_router` 内注册 POST：无 folder 调 create_space，有 folder 调 create_with_folder；异常映射沿用 SpaceError/ValueError/LookupError 分支。
   - `STATUS_BY_CODE` 与 `FOLDER_STATUS_BY_CODE` 均加新码→422。
 
-- [ ] **Step 4: 验证与预算**
+- [x] **Step 4: 验证与预算**
   ```bash
   cd uwork-client/backend && uv run pytest tests/test_spaces.py tests/test_capability_registry.py -q
+  make kernel-test
   make kernel-lint
   make guardrails
   ```
   预期 `spaces_folders.py`、`spaces_crud.py` ≤400，总量 ≤9,650；超限即停并上报。
+
+> T5 实施记录（2026-11-25）：新增两条 HTTP 用例先确认红灯；实现后目标 2 项通过，`make kernel-test` 319 项通过，ruff/mypy 全绿，四门护栏通过。产品层 9,649/9,650，`spaces_crud.py` 377、`spaces_folders.py` 390、`spaces.py` 374、`spaces_router.py` 149；为守住预算仅压缩本域注释与文档串，未删有效逻辑。既有 `platform.db` 未改动，真实验收仍须用户确认备份并重建账号库。
 
 ### T6 主进程与渲染层契约（阶段 B 契约层）
 
@@ -545,10 +548,10 @@ export interface WorkspaceUpdatePatch {
 
 **Interfaces:** 见 §3.2。两个 Options/Patch 类型在 preload 模块本地声明，api.ts 自持同形声明。
 
-- [ ] **Step 1: 失败测试**
+- [x] **Step 1: 失败测试**
   - `chat-sidebar.test.ts` fixture 空间加 `icon:"doc",color:"seal"`，断言 `composeSidebar` 透传；运行确认失败。
 
-- [ ] **Step 2: 主进程 IPC**
+- [x] **Step 2: 主进程 IPC**
   - `workspace.ts` 导入 `app/BrowserWindow/dialog` 与 `type IpcMainInvokeEvent`，并在本模块声明同形 `WorkspaceCreateOptions/WorkspaceUpdatePatch`（main、preload、api.ts 三层各自持有，不跨层 import）：
     ```ts
     async function pickFolder(win: BrowserWindow | null): Promise<{ canceled: boolean; path: string | null }> {
@@ -576,25 +579,27 @@ export interface WorkspaceUpdatePatch {
     ```
   - 删除 `workspace:rename` 处理器，不保留别名。
 
-- [ ] **Step 3: 桥与数据**
+- [x] **Step 3: 桥与数据**
   - `preload/index.ts` 与 `api.ts` 用 `pickFolder/create/update` 替换 rename。
   - `SpaceRowView` 加 icon/color/updated_at；`SidebarSpaceView` 加 icon/color。
   - `codeOf/detailOf` 按 §3.2 实现；对象 detail 的真实 message 必须显示，不能落回通用兜底。
   - `chat-sidebar.ts` 的 `SidebarSpaceRow` 加 icon/color，映射 `typeof space.icon==="string" ? ... : null`。
   - `preview/main.tsx` 空间 fixture 补 icon/color/updated_at；`App.test.tsx` 桩同步替换。
 
-- [ ] **Step 4: 验证**
+- [x] **Step 4: 验证**
   ```bash
   cd uwork-client/frontend && pnpm exec vitest run \
     src/main/__tests__/chat-sidebar.test.ts src/renderer/src/App.test.tsx
   make client-check
   ```
 
+> T6 实施记录（2026-11-25）：侧栏元数据与错误投影测试先确认红灯；目标 3 个文件 14 项通过，`make client-check` 类型检查与 53 个文件 281 项测试全绿。main/preload/api.ts 三层各自持有同形类型；`workspace:rename`/`workspace.rename` 已删除，旧 Workspace 页消费点先行改为 `workspace.update`，页面本体仍按计划在 T12 退役。`codeOf/detailOf` 新增对象 detail 用例，真实 message 不再落通用兜底。
+
 ### T7 工作空间图标、色板与共享字段组件（阶段 B 契约层）
 
 **Files:** 新建 `components/WorkspaceIcon.tsx`、`WorkspaceMetaFields.tsx`、`components/workspace.css`；修改 `theme/tokens.css`；测试两组件。
 
-- [ ] **Step 1: 图标核验**
+- [x] **Step 1: 图标核验**
   ```bash
   cd uwork-client/frontend
   ls node_modules/@ant-design/icons/es/icons | grep -E \
@@ -602,24 +607,26 @@ export interface WorkspaceUpdatePatch {
   ```
   预期八项齐全；`FlaskOutlined` 不存在，禁用。
 
-- [ ] **Step 2: WorkspaceIcon**
+- [x] **Step 2: WorkspaceIcon**
   - 映射：folder→FolderOutlined、doc→FileTextOutlined、table→TableOutlined、chart→PieChartOutlined、seal→SolutionOutlined、robot→RobotOutlined、bell→BellOutlined、experiment→ExperimentOutlined。
   - 导出 `WORKSPACE_ICON_IDS/COLOR_IDS` 与中文 `*_LABELS`。
   - 未知 icon 回落 Folder，未知 color 回落 teal；输出 `<span className="uw-ws-icon uw-ws-color-${color??"teal"}"><Glyph/></span>`。
 
-- [ ] **Step 3: WorkspaceMetaFields**
+- [x] **Step 3: WorkspaceMetaFields**
   - props：`{icon,color,onIconChange,onColorChange}`。
   - 两个 radiogroup：图标选项 36×36 按钮＋WorkspaceIcon；颜色选项圆点按钮；`aria-checked`、可访问名、选中描边齐全。
   - T8 与 T12 共用，不复制两套 radio 结构。
 
-- [ ] **Step 4: token 与样式**
-  - `tokens.css` 亮暗块：teal 引用 action-primary；blue/amber/seal/violet/cyan 引用 chart 同色；新增 rose/slate 亮轴 `#c2496b/#5b6670`、暗轴 `#f286a6/#9aa7b1`，实现后对比度复验。
+- [x] **Step 4: token 与样式**
+  - `tokens.css` 亮暗块：teal 引用 action-primary；blue/amber/seal/violet/cyan 引用 chart 同色；新增 rose/slate 亮暗轴并做对比度复验（亮色 rose 最终 `#bd4567`， slate `#5b6670`；暗色 `#f286a6/#9aa7b1`）。
   - `workspace.css`：`.uw-ws-color-* { --uw-ws-tone: var(--uw-ws-*) }`；`.uw-ws-icon` 18×18、圆角 6、`color-mix(in srgb,var(--uw-ws-tone) 14%,transparent)` 底、token 前景。
 
-- [ ] **Step 5: 失败测试与验证**
+- [x] **Step 5: 失败测试与验证**
   - WorkspaceIcon：已登记 icon/color 正确；未知编号回落 folder/teal。
   - WorkspaceMetaFields：点击图标/颜色各只回调一次；`aria-checked` 随选择变化；Tab/Enter 可达。
   - 运行新增测试、color-literal-ratchet、theme-solids；`make client-check`。
+
+> T7 实施记录（2026-11-25）：八个官方图标全部核验存在；新增组件测试先因模块缺失失败，实现后组件＋主题门 12 项通过，`make client-check` 55 个文件 285 项全绿。亮色 rose 初值 4.36:1 未达标，调整为 `#bd4567` 后 4.61:1；亮/暗 slate 分别 5.43/5.30:1，其余复用 token 不新增字面量。
 
 ### T8 新建工作空间弹窗（阶段 B 渲染层 W）
 

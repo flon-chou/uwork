@@ -41,6 +41,9 @@ function parseSpaces(result: AuthCallResult): SpaceRowView[] {
       default_session_id: typeof row.default_session_id === "string" ? row.default_session_id : null,
       owner_type: row.owner_type === "organization" ? "organization" : "account",
       owner_id: typeof row.owner_id === "string" ? row.owner_id : undefined,
+      icon: typeof row.icon === "string" ? row.icon : null,
+      color: typeof row.color === "string" ? row.color : null,
+      updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
     }))
     .filter((row) => row.id !== "" && row.status === "active");
 }

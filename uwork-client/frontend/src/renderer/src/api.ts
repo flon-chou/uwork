@@ -23,7 +23,22 @@ export type RestoreStatus = "restored" | "logged_out" | "unavailable";
 
 export interface AuthCallResult {
   status: number;
-  body: Record<string, unknown> & { detail?: string; code?: string };
+  body: Record<string, unknown> & {
+    detail?: string | { code?: string; message?: string };
+    code?: string;
+  };
+}
+
+export interface WorkspaceCreateOptions {
+  icon?: string;
+  color?: string;
+  folder?: { real_path: string; confirmed: boolean };
+}
+
+export interface WorkspaceUpdatePatch {
+  name?: string;
+  icon?: string;
+  color?: string;
 }
 
 interface UworkBridge {
@@ -132,8 +147,9 @@ interface UworkBridge {
   // 阶段 5 T-a02：工作空间域（preload 白名单 IPC 类型；§8.13 内核本地端点）
   workspace: {
     list: () => Promise<AuthCallResult>;
-    create: (name: string) => Promise<AuthCallResult>;
-    rename: (spaceId: string, name: string) => Promise<AuthCallResult>;
+    pickFolder: () => Promise<{ canceled: boolean; path: string | null }>;
+    create: (name: string, options?: WorkspaceCreateOptions) => Promise<AuthCallResult>;
+    update: (spaceId: string, patch: WorkspaceUpdatePatch) => Promise<AuthCallResult>;
     convertDefault: (spaceId: string) => Promise<AuthCallResult>;
     archive: (spaceId: string) => Promise<AuthCallResult>;
     migrate: (sessionId: string, targetSpaceId: string) => Promise<AuthCallResult>;
@@ -209,6 +225,8 @@ export interface SidebarSessionView {
 export interface SidebarSpaceView {
   space_id: string;
   name: string;
+  icon: string | null;
+  color: string | null;
   sessions: SidebarSessionView[];
 }
 
@@ -451,6 +469,9 @@ export interface SpaceRowView {
   default_session_id: string | null;
   owner_type?: "account" | "organization";
   owner_id?: string;
+  icon: string | null;
+  color: string | null;
+  updated_at: string;
 }
 
 /** 空间文件夹行（内核 GET /v1/spaces/{id}/folders 投影；available=换机探测派生位）。 */
@@ -472,7 +493,19 @@ export interface MemoryEntryView {
   updated_at: string;
 }
 
+export function codeOf(result: AuthCallResult): string | undefined {
+  const detail = result.body.detail;
+  if (typeof detail === "object" && detail !== null && typeof detail.code === "string") {
+    return detail.code;
+  }
+  return typeof result.body.code === "string" ? result.body.code : undefined;
+}
+
 export function detailOf(result: AuthCallResult): string {
   const detail = result.body.detail;
-  return typeof detail === "string" && detail ? detail : "请求失败，请稍后重试";
+  if (typeof detail === "string" && detail) return detail;
+  if (typeof detail === "object" && detail !== null && typeof detail.message === "string") {
+    return detail.message;
+  }
+  return "请求失败，请稍后重试";
 }

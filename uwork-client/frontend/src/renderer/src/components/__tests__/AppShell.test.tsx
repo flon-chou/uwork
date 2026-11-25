@@ -40,6 +40,8 @@ const listSessions = vi.fn(() =>
       {
         space_id: "sp-work",
         name: "公文整理",
+        icon: "doc",
+        color: "seal",
         sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取", updated_at: "2026-11-24T07:01:00Z", status: "idle", model: "model-a" }],
       },
     ],
@@ -57,6 +59,8 @@ beforeEach(() => {
         {
           space_id: "sp-work",
           name: "公文整理",
+          icon: "doc",
+          color: "seal",
           sessions: [{ session_id: "sess-b", agent_id: "agent-1", name: "纪要提取", updated_at: "2026-11-24T07:01:00Z", status: "idle", model: "model-a" }],
         },
       ],

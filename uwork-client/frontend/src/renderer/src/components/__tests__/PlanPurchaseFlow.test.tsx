@@ -1,16 +1,26 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 import { PlanPurchaseFlow } from "../PlanPurchaseFlow";
 import { authStore } from "../../authStore";
 
-function renderFlow(createOrder = vi.fn(), getOrder = vi.fn()) {
+function renderFlow(
+  createOrder = vi.fn(),
+  getOrder = vi.fn(),
+  props: { planId?: string; configVersion?: number } = {},
+) {
   vi.stubGlobal("uwork", { billing: { createOrder, getOrder } });
   authStore.set({ accountId: "account-a", email: "a@example.com" });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><MemoryRouter><PlanPurchaseFlow versionId="pv1" label="购买套餐" /></MemoryRouter></QueryClientProvider>);
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <PlanPurchaseFlow planId={props.planId ?? "pln1"} configVersion={props.configVersion ?? 3} label="购买套餐" />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
   return { client, createOrder, getOrder };
 }
 
@@ -21,11 +31,23 @@ const order = {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+  focusManager.setFocused(undefined);
   authStore.set(null);
 });
 
 describe("PlanPurchaseFlow", () => {
-  it("唯一编排渠道、下单、二维码与订单轮询", async () => {
+  it("下单提交当前套餐与配置版本", async () => {
+    const createOrder = vi.fn().mockResolvedValue({ status: 201, body: order });
+    renderFlow(createOrder, vi.fn(), { planId: "pln1", configVersion: 3 });
+    await userEvent.click(screen.getByRole("button", { name: "购买套餐" }));
+    await userEvent.click(screen.getByRole("button", { name: /确\s*认\s*下\s*单/ }));
+    await waitFor(() => expect(createOrder).toHaveBeenCalledWith({
+      plan_id: "pln1", config_version: 3,
+    }));
+  });
+
+  it("支付成功后轮询订单并刷新余额、订阅、套餐与明细", async () => {
     const createOrder = vi.fn().mockResolvedValue({ status: 201, body: order });
     const getOrder = vi.fn().mockResolvedValue({ status: 200, body: { ...order, status: "paid" } });
     const { client } = renderFlow(createOrder, getOrder);
@@ -34,13 +56,45 @@ describe("PlanPurchaseFlow", () => {
     }
     await userEvent.click(screen.getByRole("button", { name: "购买套餐" }));
     await userEvent.click(screen.getByRole("button", { name: /确\s*认\s*下\s*单/ }));
-    await waitFor(() => expect(createOrder).toHaveBeenCalledWith({ plan_version_id: "pv1", channel: "wechat" }));
     expect(await screen.findByText("支付成功")).toBeInTheDocument();
     await waitFor(() => expect(getOrder).toHaveBeenCalledWith("order1"));
     await waitFor(() => expect(client.getQueryState(["billing-balance"])?.isInvalidated).toBe(true));
     expect(client.getQueryState(["me-subscription"])?.isInvalidated).toBe(true);
     expect(client.getQueryState(["billing-plans"])?.isInvalidated).toBe(true);
     expect(client.getQueryState(["me-ledger"])?.isInvalidated).toBe(true);
+  });
+
+  it("页面失焦时继续轮询直到支付成功", async () => {
+    vi.useFakeTimers();
+    focusManager.setFocused(false);
+    const createOrder = vi.fn().mockResolvedValue({ status: 201, body: order });
+    const getOrder = vi.fn()
+      .mockResolvedValueOnce({ status: 200, body: order })
+      .mockResolvedValueOnce({ status: 200, body: { ...order, status: "paid" } });
+    renderFlow(createOrder, getOrder);
+    fireEvent.click(screen.getByRole("button", { name: "购买套餐" }));
+    fireEvent.click(screen.getByRole("button", { name: /确\s*认\s*下\s*单/ }));
+    await act(async () => {});
+    expect(getOrder).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(getOrder).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("支付成功")).toBeInTheDocument();
+  });
+
+  it("套餐配置冲突时失效化套餐并提示重新确认", async () => {
+    const createOrder = vi.fn().mockResolvedValue({
+      status: 409, body: { code: "PLAN_CONFIG_CHANGED" },
+    });
+    const { client } = renderFlow(createOrder, vi.fn());
+    client.setQueryData(["billing-plans"], { status: 200, body: [] });
+    await userEvent.click(screen.getByRole("button", { name: "购买套餐" }));
+    await userEvent.click(screen.getByRole("button", { name: /确\s*认\s*下\s*单/ }));
+    expect(await screen.findByText("套餐配置已变更，请刷新后重试")).toBeInTheDocument();
+    expect(client.getQueryState(["billing-plans"])?.isInvalidated).toBe(true);
+    expect(screen.queryByRole("button", { name: /重\s*试/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("payment-modal")).not.toBeInTheDocument();
   });
 
   it("下单失败显示错误并允许重试，不伪装成功", async () => {

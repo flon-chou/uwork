@@ -21,6 +21,11 @@ export interface AuthConfig {
 
 export type RestoreStatus = "restored" | "logged_out" | "unavailable";
 
+export interface CreateOrderInput {
+  plan_id: string;
+  config_version: number;
+}
+
 export interface AuthCallResult {
   status: number;
   body: Record<string, unknown> & {
@@ -97,11 +102,7 @@ interface UworkBridge {
     pricing: () => Promise<AuthCallResult>;
     // T-d01：公开套餐（GET /api/v1/public/plans 免登录）＋下单/轮询（POST /api/v1/orders）
     plans: () => Promise<AuthCallResult>;
-    createOrder: (body: {
-      plan_version_id: string;
-      channel?: string;
-      seats?: number;
-    }) => Promise<AuthCallResult>;
+    createOrder: (body: CreateOrderInput) => Promise<AuthCallResult>;
     getOrder: (orderId: string) => Promise<AuthCallResult>;
     // T-d02：个人订阅（GET/PATCH/POST me/subscription；空态 404 透传）
     subscription: () => Promise<AuthCallResult>;
@@ -332,7 +333,7 @@ export interface CreditLotView {
   source: string;
   remaining: string | number;
   expires_at: string | null;
-  plan_version_id?: string | null;
+  plan_snapshot_id?: string | null;
 }
 
 /** 余额卡数据源（US-CLI-43/44）：余额＋有效批次摘要只读（GET /api/v1/me/balance）。
@@ -426,25 +427,20 @@ export interface PricingSnapshotView {
   min_charge_credits: string;
 }
 
-/** 公开套餐版本行（GET /api/v1/public/plans；F-28：plan_version_id 为下单定位符）。 */
-export interface PublicPlanVersionView {
-  plan_version_id: string;
-  version: number;
-  price: string;
-  currency: string;
-  billing_cycle: "monthly" | "yearly" | "one_time" | string;
-  credits_included: number;
-  bonus_credits?: number;
-  validity_days: number;
-  seat_count: number | null;
-  limits: Array<{ limit_key: string; limit_value: string }>;
-}
-
+/** 当前公开套餐（GET /api/v1/public/plans；下单锁定 plan_id 与 config_version）。 */
 export interface PublicPlanView {
   plan_id: string;
-  code: string;
+  name: string;
   audience: "personal" | "organization" | "trial" | string;
-  versions: PublicPlanVersionView[];
+  status: "active" | "disabled";
+  price: number;
+  currency: string;
+  billing_cycle: "one_time" | "monthly" | "yearly" | string;
+  credits_included: number;
+  bonus_credits: number;
+  validity_days: number | null;
+  seat_count: number | null;
+  config_version: number;
 }
 
 /** 订单视图（§5.12；个人面同机制）。 */

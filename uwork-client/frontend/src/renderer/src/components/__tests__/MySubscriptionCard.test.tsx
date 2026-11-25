@@ -1,30 +1,46 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MySubscriptionCard } from "../MySubscriptionCard";
 import { authStore } from "../../authStore";
 
-const plans = [{
-  plan_id: "p1", code: "personal", audience: "personal", versions: [
-    { plan_version_id: "pv1", version: 1, price: "10", currency: "CNY", billing_cycle: "monthly", credits_included: 50, validity_days: 30, seat_count: 1, limits: [] },
-    { plan_version_id: "pv2", version: 2, price: "20", currency: "CNY", billing_cycle: "monthly", credits_included: 100, validity_days: 30, seat_count: 1, limits: [] },
-  ],
-}];
+const plans = [
+  {
+    plan_id: "p1", name: "个人月付", audience: "personal", status: "active", price: 10,
+    currency: "CNY", billing_cycle: "monthly", credits_included: 50, bonus_credits: 0,
+    validity_days: 30, seat_count: null, config_version: 1,
+  },
+  {
+    plan_id: "p2", name: "个人进阶月付", audience: "personal", status: "active", price: 20,
+    currency: "CNY", billing_cycle: "monthly", credits_included: 100, bonus_credits: 0,
+    validity_days: 30, seat_count: null, config_version: 2,
+  },
+];
 
 function renderCard(status: string | null, httpStatus = 200) {
+  const order = {
+    id: "o1", order_type: "first", status: "created", amount: "10",
+    out_trade_no: "T1", code_url: "https://pay.example/qr",
+  };
+  const createOrder = vi.fn().mockResolvedValue({ status: 201, body: order });
+  const getOrder = vi.fn().mockResolvedValue({ status: 200, body: order });
   vi.stubGlobal("uwork", { billing: {
     plans: () => Promise.resolve({ status: 200, body: plans }),
     subscription: () => Promise.resolve(status === null
       ? { status: 404, body: {} }
       : { status: httpStatus, body: {
-        id: "s1", status, plan_version_id: "pv1", billing_cycle: "monthly", price: "10",
+        id: "s1", status, plan_snapshot_id: "snap-old", billing_cycle: "monthly", price: 10,
         period_start: "2026-11-01", period_end: "2026-12-01", auto_renew: true, revision: 1,
       } }),
+    createOrder,
+    getOrder,
   } });
   authStore.set({ accountId: "a", email: "a@example.com" });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><MemoryRouter><MySubscriptionCard /></MemoryRouter></QueryClientProvider>);
+  return { createOrder, getOrder };
 }
 
 afterEach(() => {
@@ -43,14 +59,22 @@ describe("MySubscriptionCard 四态", () => {
     expect(await screen.findByRole("button", { name: /升\s*级/ })).toBeInTheDocument();
   });
 
-  it("past_due 显示恢复续订", async () => {
-    renderCard("past_due");
-    expect(await screen.findByRole("button", { name: "恢复续订" })).toBeInTheDocument();
+  it("past_due 使用当前公开套餐恢复续订", async () => {
+    const { createOrder } = renderCard("past_due");
+    await userEvent.click(await screen.findByRole("button", { name: "恢复续订" }));
+    await userEvent.click(screen.getByRole("button", { name: /确\s*认\s*下\s*单/ }));
+    await waitFor(() => expect(createOrder).toHaveBeenCalledWith({
+      plan_id: "p1", config_version: 1,
+    }));
   });
 
-  it("canceled 显示重新购买", async () => {
-    renderCard("canceled");
-    expect(await screen.findByRole("button", { name: "重新购买" })).toBeInTheDocument();
+  it("canceled 使用当前公开套餐重新购买", async () => {
+    const { createOrder } = renderCard("canceled");
+    await userEvent.click(await screen.findByRole("button", { name: "重新购买" }));
+    await userEvent.click(screen.getByRole("button", { name: /确\s*认\s*下\s*单/ }));
+    await waitFor(() => expect(createOrder).toHaveBeenCalledWith({
+      plan_id: "p1", config_version: 1,
+    }));
   });
 
   it("订阅 500 显示错误与重试，不伪装空态", async () => {

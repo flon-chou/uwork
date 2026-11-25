@@ -35,9 +35,8 @@ export function buildUsageSummary(
   const total = typeof rawTotal === "number"
     ? String(rawTotal)
     : typeof rawTotal === "string" && rawTotal !== "" ? rawTotal : null;
-  const planLots = subscription === null
-    ? []
-    : lots.filter((lot) => lot.plan_version_id === subscription.plan_version_id);
+  const planLots = lots.filter((lot) => lot.plan_snapshot_id != null);
+  const resourceLots = lots.filter((lot) => lot.plan_snapshot_id == null);
   const knownSources = new Set(["purchase", "first", "renewal", "upgrade", "trial", "bonus", "compensation", "transition"]);
   const resourceReliable = lots.every((lot) => knownSources.has(lot.source));
   return {
@@ -45,7 +44,7 @@ export function buildUsageSummary(
     total,
     plan_credits: planLots.length === 0 ? null : sum(planLots.map((lot) => lot.remaining)),
     resource_pack: resourceReliable
-      ? sum(lots.filter((lot) => lot.source === "purchase").map((lot) => lot.remaining))
+      ? sum(resourceLots.filter((lot) => lot.source === "purchase").map((lot) => lot.remaining))
       : null,
     refresh_at: subscription?.period_end ?? null,
     expires_at: subscription?.period_end ?? null,

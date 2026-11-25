@@ -1,15 +1,11 @@
-/**
- * 个人订阅视图与升级差价（T-d02；US-CLI-73）：契约对齐 MeBillingController
- * （GET /api/v1/me/subscription 等，2026-11-23 登记）。差价公式＝P-6：
- * 差价 = (新版本价 − 旧版本价) × 剩余天数 / 周期总天数（仅适用升级，无降级退补）。
- */
+/** 个人订阅快照与升级差价（US-CLI-73）：差价按新套餐价与当前快照价折算。 */
 
 export interface SubscriptionView {
   id: string;
   status: string;
-  plan_version_id: string;
+  plan_snapshot_id: string;
   billing_cycle: string;
-  price: string;
+  price: number;
   period_start: string;
   period_end: string;
   auto_renew: boolean;
@@ -31,8 +27,8 @@ export function remainingDays(periodEnd: string, now = new Date()): number {
 
 /** 升级差价（两位小数、四舍五入到分；§5.3 算例口径）。 */
 export function upgradeDue(
-  oldPrice: string,
-  newPrice: string,
+  oldPrice: number,
+  newPrice: number,
   daysLeft: number,
   totalDays: number,
 ): string {

@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { ChatComposer, type ChatComposerProps } from "../ChatComposer";
 import type { ModelRow } from "../../api";
@@ -17,15 +18,21 @@ const model = (id: string, available = true): ModelRow => ({
   slider_bounds: null, level_labels: {}, has_official_card: true,
 });
 
+const pickerSpace = (id: string, name: string) => ({
+  id, name, icon: "doc", color: "seal", updated_at: "2026-11-24T09:30:00Z",
+  folderPath: `/Users/u/${name}`, folderAvailable: true,
+});
+
 const baseProps: ChatComposerProps = {
   value: "", onChange: () => {}, onSubmit: () => {}, onInterrupt: () => {},
   models: [], modelId: null, onModelChange: () => {}, spaces: [], spaceId: null,
-  onSpaceChange: () => {}, spaceLocked: false, running: false, awaitingConfirmation: false,
+  onSpaceChange: () => {}, onSpacesChanged: () => {}, spaceLocked: false,
+  running: false, awaitingConfirmation: false,
 };
 
 function wrapper(ui: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>);
 }
 
 function StatefulComposer(props: Partial<ChatComposerProps>) {
@@ -93,15 +100,15 @@ describe("ChatComposer", () => {
   });
 
   it("会话建立后工作空间只读", () => {
-    wrapper(<ChatComposer {...baseProps} spaces={[{ id: "s1", name: "空间一" }]}
+    wrapper(<ChatComposer {...baseProps} spaces={[pickerSpace("s1", "空间一")]}
       spaceId="s1" spaceLocked />);
     expect(screen.getByLabelText("工作空间")).toBeDisabled();
   });
 
   it("全部控件可键盘到达", async () => {
     wrapper(<ChatComposer {...baseProps} models={[model("m-a")]} modelId="m-a"
-      spaces={[{ id: "s1", name: "空间一" }]} spaceId="s1" />);
-    expect(screen.getByRole("combobox", { name: "工作空间" })).toBeEnabled();
+      spaces={[pickerSpace("s1", "空间一")]} spaceId="s1" />);
+    expect(screen.getByRole("button", { name: "工作空间" })).toBeEnabled();
     expect(screen.getByRole("combobox", { name: "模型" })).toBeEnabled();
     expect(screen.getByPlaceholderText("输入内容，Enter 发送").tabIndex).toBe(0);
   });

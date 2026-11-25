@@ -634,12 +634,12 @@ export interface WorkspaceUpdatePatch {
 
 **Interfaces:** `CreateWorkspaceModal({open,onCancel,onCreated(spaceId)})`；消费 T6 的 pickFolder/create 与 T7 的 WorkspaceMetaFields。
 
-- [ ] **Step 1: 测试夹具**
+- [x] **Step 1: 测试夹具**
   - `pickFolder` 默认 `{canceled:false,path:"/Users/u/政务材料"}`；`create` 默认 200 `{id:"sp-new"}`。
   - 失败用例：未选目录创建 disabled；选后名称自动取末级目录名；提交载荷含 name/icon/color/folder；成功 onCreated("sp-new")；422 新码出现确认 Checkbox，未勾选 disabled、勾选后重试 confirmed=true；409 重名显示真实 message、保留弹窗与已填内容、不回调成功。
   - 运行测试确认失败。
 
-- [ ] **Step 2: 组件实现**
+- [x] **Step 2: 组件实现**
   - `Modal width=560`，title 新建工作空间、okText 创建、cancelText 取消。
   - 状态：folderPath/name/icon/color/needConfirm/confirmed/error/submitting；`baseName` 为目录末级名，`effectiveName = name.trim() || baseName`；`canCreate = folderPath!==null && effectiveName!=="" && (!needConfirm||confirmed) && !submitting`。
   - 源文件夹：虚线按钮 `.uw-ws-drop`，FolderOutlined＋路径或「点击添加可读写文件夹」；点击调 pickFolder，IPC 拒绝时显示「文件夹选择失败，请重试」。
@@ -655,8 +655,10 @@ export interface WorkspaceUpdatePatch {
   - `close/reset` 清空全部状态；onCancel 与成功后都 reset。
   - 样式：标签 13/600、组间距 20、拖放区高 120/圆角 12、选中描边主色、色点 18。
 
-- [ ] **Step 3: 验证**
+- [x] **Step 3: 验证**
   `pnpm exec vitest run src/renderer/src/components/__tests__/CreateWorkspaceModal.test.tsx && make client-check`。
+
+> T8 实施记录（2026-11-25）：新建弹窗测试先因模块缺失失败；修正文件夹按钮可访问名选择器后 5 项通过，`make client-check` 56 个文件 290 项全绿。目录回填、元数据载荷、确认重试、重名真实消息与 IPC 拒绝均有覆盖；失败保留表单，成功 reset 后回调新空间。
 
 ### T9 工作空间切换弹层（阶段 B 渲染层 W）
 
@@ -676,7 +678,7 @@ export interface WorkspacePickerProps {
 }
 ```
 
-- [ ] **Step 1: 失败测试**
+- [x] **Step 1: 失败测试**
   - 未选→chip「不指定工作空间」、展开首项 `aria-selected=true`；点选回调 id。
   - 搜索 `minutes` 命中 `/Users/u/minutes`，不命中名称→过滤；无结果文案。
   - `folderAvailable=null` 表示文件夹状态加载中/查询失败，与 `false`（真实失效）分开；两者都禁用，但 title 分别为「文件夹状态暂不可用」「文件夹不可用」。测试覆盖 null 与 false 两态。弹层加载中显示「工作空间加载中…」，失败显示「工作空间加载失败」与重试按钮，不伪装成无空间。
@@ -684,7 +686,7 @@ export interface WorkspacePickerProps {
   - disabled→chip disabled、title 会话建立后不可更改；Tab 可达、Enter/Space 可选。
   - 运行测试确认失败。
 
-- [ ] **Step 2: 组件实现**
+- [x] **Step 2: 组件实现**
   - antd `Popover`（click、topLeft、宽 280、圆角 16、rootClassName `uw-ws-popover`）＋受控 open；内容根 `role="dialog" aria-label="选择工作空间"`。
   - 触发器：button `.uw-ws-chip`、`aria-label="工作空间"`、`aria-haspopup="dialog"`、`aria-expanded`；WorkspaceIcon 或 FolderOutlined＋名称＋DownOutlined；null 显示不指定；loading/loadError 有独立文案。
   - 内容：搜索 Input（allowClear、SearchOutlined、placeholder「搜索名称或路径」、aria-label）→listbox 首项不指定→工作区列表→空态→「＋ 新建工作空间」；loading/loadError 分支替代列表并提供重试。
@@ -693,14 +695,16 @@ export interface WorkspacePickerProps {
   - 新建按钮关弹层并打开 T8 Modal；成功后先 onCreated 刷新，再 onChange 新 id。
   - 样式：选项高 36、列表 max-height 360 可滚、选中右对齐 CheckOutlined、菜单 24×24 透明底 hover `--uw-hover-bg`、失效 opacity .45。
 
-- [ ] **Step 3: 验证**
+- [x] **Step 3: 验证**
   `pnpm exec vitest run src/renderer/src/components/__tests__/WorkspacePicker.test.tsx && make client-check`。
+
+> T9 实施记录（2026-11-25）：弹层测试先因模块缺失失败；修正 AntD 两字按钮空格与离场动画断言后 9 项通过，`make client-check` 首次出现既有 `Settings.test.tsx` teardown 错误，单跑 13 项通过且原命令复跑后 57 个文件 299 项全绿。搜索、不指定、失效/未知、加载/失败、重命名、管理、禁用、键盘与新建成功均有覆盖；行内菜单未使用嵌套 portal Dropdown。
 
 ### T10 输入卡接线与共享解析（阶段 B 渲染层 W）
 
 **Files:** 新建 `renderer/src/workspaceSpaces.ts`；修改 `pages/Chat.tsx`、`components/ChatComposer.tsx`；测试 Chat/ChatComposer。
 
-- [ ] **Step 1: 共享解析**
+- [x] **Step 1: 共享解析**
   ```ts
   export function parseSpaces(result: AuthCallResult | undefined): SpaceRowView[] {
     if (result === undefined || result.status !== 200 || !Array.isArray(result.body.spaces)) return [];
@@ -722,21 +726,23 @@ export interface WorkspacePickerProps {
   ```
   `parseFolders` 从旧 Workspace 页原样迁入；删除 Chat 内本地 parseSpaces。
 
-- [ ] **Step 2: Chat 派生**
+- [x] **Step 2: Chat 派生**
   - 空间查询用共享 parse，非 200 抛错（不返回空数组）；`useQueries` 对每个 space 查 `workspace.folders(space.id)`，非 200 同样抛错。
   - `pickerSpaces` 取主文件夹（无主取首项）：folderPath；查询 pending/error 时 folderAvailable=null，无绑定时 true，有绑定时取 primary.available；把 spacesQuery 的 isPending/isError/refetch 传给 Picker 的 loading/loadError/onRetry。
   - 组织模型策略继续从原 `spaces` 的 owner_type/owner_id＋org.allowed_model_ids 派生，不塞进 picker 类型。
 
-- [ ] **Step 3: Composer 换装**
+- [x] **Step 3: Composer 换装**
   - `ChatComposerProps`：`spaces: PickerSpace[]`、`onSpaceChange:(string|null)=>void`、`onSpacesChanged:()=>void`、`spacesLoading?:boolean`、`spacesLoadError?:boolean`、`onSpacesRetry?:()=>void`；删除工作空间 Select 导入。
   - 工具条左侧换 `<WorkspacePicker spaces={spaces} value={spaceId} onChange={onSpaceChange} onRenamed={onSpacesChanged} onCreated={onSpacesChanged} disabled={spaceLocked} loading={spacesLoading} loadError={spacesLoadError} onRetry={onSpacesRetry} />`。
   - Chat 传 pickerSpaces 与 `spacesLoading={spacesQuery.isPending}`、`spacesLoadError={spacesQuery.isError}`、`onSpacesRetry={() => void spacesQuery.refetch()}`；onSpacesChanged 做 `spacesQuery.refetch()`＋`invalidateSidebar(queryClient)`。
   - ChatComposer 旧测试：只读改查 `button[name=工作空间]`；键盘可达去掉 combobox 断言。
 
-- [ ] **Step 4: 新测试与验证**
+- [x] **Step 4: 新测试与验证**
   - Chat：选择「公文整理」后首轮发送 `chat.send` body 含 `spaceId:"sp-1"`；创建后 chip disabled。
   - Picker 创建成功后新空间成为当前选择并刷新侧栏；空间列表/文件夹查询失败时显示失败与重试，不显示「暂无工作空间」或可选行。
   - `make client-check`。
+
+> T10 实施记录（2026-11-25）：共享解析与输入卡契约测试先确认红灯；修正 Composer 单测 Router 上下文与 Chat 错误文案作用域后，目标 3 个文件 26 项通过，`make client-check` 58 个文件 305 项全绿。旧 Workspace 页已改用共享解析；Chat 对空间/文件夹非 200 显式抛错，失效与状态未知分别映射 false/null，首轮发送携带所选 spaceId。
 
 ### T11 设置中心第一步：路由、外壳与四个已有页（阶段 B 渲染层 S）
 

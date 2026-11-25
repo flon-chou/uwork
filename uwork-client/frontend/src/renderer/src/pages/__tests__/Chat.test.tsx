@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -42,6 +42,8 @@ function stubChat() {
   const models = vi.fn().mockResolvedValue({
     overlay_available: true, models: [model("m-a"), model("m-b")],
   });
+  const listSpaces = vi.fn().mockResolvedValue({ status: 200, body: { spaces: [] } });
+  const folders = vi.fn().mockResolvedValue({ status: 200, body: { folders: [] } });
   vi.stubGlobal("uwork", {
     chat: {
       prepareDraft: vi.fn().mockImplementation(async (options?: { spaceId?: string; modelId?: string }) => ({ status: 200, ...options })),
@@ -55,13 +57,13 @@ function stubChat() {
       models, getLastModel, setLastModel,
     },
     org: { me: vi.fn().mockResolvedValue({ status: 200, body: { organization: null } }) },
-    workspace: { list: vi.fn().mockResolvedValue({ status: 200, body: { spaces: [] } }) },
+    workspace: { list: listSpaces, folders },
     billing: { ledger: vi.fn().mockResolvedValue({ status: 200, body: { page: 0, size: 20, total: 0, items: [] } }) },
   });
   const emit = (sessionId: string, event: Record<string, unknown>) => {
     for (const listener of listeners) listener(sessionId, event);
   };
-  return { open, close, history, send, interrupt, setModel, modelConfig, getLastModel, setLastModel, models, emit };
+  return { open, close, history, send, interrupt, setModel, modelConfig, getLastModel, setLastModel, models, listSpaces, folders, emit };
 }
 
 function renderChat(ui: React.ReactNode) {
@@ -181,6 +183,57 @@ describe("Chat 会话工作台", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(stub.send).not.toHaveBeenCalled();
     expect(await screen.findByText("暂无可用模型，暂时无法发送")).toBeInTheDocument();
+  });
+
+  it("选择工作空间后首轮发送携带 spaceId", async () => {
+    const stub = stubChat();
+    stub.listSpaces.mockResolvedValue({ status: 200, body: {
+      spaces: [{
+        id: "sp-1", name: "公文整理", kind: "normal", status: "active",
+        owner_type: "account", owner_id: "account-a", icon: "doc", color: "seal",
+        updated_at: "2026-11-24T09:30:00Z",
+      }],
+    } });
+    stub.folders.mockResolvedValue({ status: 200, body: {
+      folders: [{ id: "f1", real_path: "/Users/u/公文", is_primary: true, available: true }],
+    } });
+    renderChat(<Chat sessionId={null} agentId={null} />);
+    await userEvent.click(await screen.findByRole("button", { name: "工作空间" }));
+    await userEvent.click(await screen.findByRole("option", { name: /公文整理/ }));
+    const input = screen.getByPlaceholderText("输入内容，Enter 发送");
+    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-a"));
+    fireEvent.change(input, { target: { value: "首条消息" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(stub.send).toHaveBeenCalledTimes(1));
+    expect(stub.send.mock.calls[0][0]).toMatchObject({ spaceId: "sp-1", modelId: "m-a" });
+  });
+
+  it("空间列表失败显示失败与重试，不伪装成空列表", async () => {
+    const stub = stubChat();
+    stub.listSpaces.mockResolvedValue({ status: 503, body: { detail: "内核不可达" } });
+    renderChat(<Chat sessionId={null} agentId={null} />);
+    await userEvent.click(await screen.findByRole("button", { name: "工作空间" }));
+    const dialog = await screen.findByRole("dialog", { name: "选择工作空间" });
+    expect(within(dialog).getByText("工作空间加载失败")).toBeInTheDocument();
+    expect(within(dialog).queryByText("没有匹配的工作空间")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: /重\s*试/ })).toBeInTheDocument();
+  });
+
+  it("文件夹查询失败时空间禁用但提示状态未知", async () => {
+    const stub = stubChat();
+    stub.listSpaces.mockResolvedValue({ status: 200, body: {
+      spaces: [{
+        id: "sp-1", name: "公文整理", kind: "normal", status: "active",
+        owner_type: "account", owner_id: "account-a", icon: "doc", color: "seal",
+        updated_at: "2026-11-24T09:30:00Z",
+      }],
+    } });
+    stub.folders.mockResolvedValue({ status: 503, body: { detail: "文件夹查询失败" } });
+    renderChat(<Chat sessionId={null} agentId={null} />);
+    await userEvent.click(await screen.findByRole("button", { name: "工作空间" }));
+    const option = await screen.findByRole("option", { name: /公文整理/ });
+    expect(option).toHaveAttribute("aria-disabled", "true");
+    expect(option).toHaveAttribute("title", "文件夹状态暂不可用");
   });
 
   it("草稿发送携带 draftId 与模型，建立后进入会话路由", async () => {

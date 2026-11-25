@@ -10,10 +10,10 @@ import { useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   detailOf,
-  type FolderRowView,
   type MemoryEntryView,
   type SpaceRowView,
 } from "../api";
+import { parseFolders, parseSpaces } from "../workspaceSpaces";
 import { useChatDraft } from "../useChatDraft";
 import { invalidateSidebar } from "../components/SessionTree";
 import "./workspace.css";
@@ -25,26 +25,6 @@ import "./workspace.css";
  */
 
 const SPACES_QUERY_KEY = ["workspace-spaces"];
-
-function parseSpaces(result: { status: number; body: Record<string, unknown> }): SpaceRowView[] {
-  if (result.status !== 200 || !Array.isArray(result.body.spaces)) return [];
-  return result.body.spaces
-    .filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null)
-    .map(
-      (row): SpaceRowView => ({
-        id: String(row.id ?? ""),
-        name: String(row.name ?? ""),
-        kind: row.kind === "default" ? "default" : "normal",
-        status: String(row.status ?? "active"),
-        default_session_id:
-          typeof row.default_session_id === "string" ? row.default_session_id : null,
-        icon: typeof row.icon === "string" ? row.icon : null,
-        color: typeof row.color === "string" ? row.color : null,
-        updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
-      }),
-    )
-    .filter((row) => row.id !== "" && row.status === "active");
-}
 
 interface SpaceGroupProps {
   title: string;
@@ -97,25 +77,6 @@ function SpaceGroup({ title, items, emptyText, selectedId, actions, onSelect }: 
         ))}
     </section>
   );
-}
-
-function parseFolders(
-  result: { status: number; body: Record<string, unknown> },
-): FolderRowView[] {
-  if (result.status !== 200 || !Array.isArray(result.body.folders)) return [];
-  return result.body.folders
-    .filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null)
-    .map(
-      (row): FolderRowView => ({
-        id: String(row.id ?? ""),
-        real_path: String(row.real_path ?? ""),
-        alias: typeof row.alias === "string" ? row.alias : null,
-        mode: String(row.mode ?? "readwrite"),
-        is_primary: row.is_primary === true,
-        available: row.available !== false,
-      }),
-    )
-    .filter((row) => row.id !== "");
 }
 
 function parseMemories(

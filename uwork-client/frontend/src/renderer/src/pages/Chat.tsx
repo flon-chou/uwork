@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Typography, Button } from "antd";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
 import { Bubble, Prompts, Welcome, XProvider } from "@ant-design/x";
 import { ThunderboltOutlined } from "@ant-design/icons";
@@ -8,13 +8,15 @@ import {
   applyStreamEvent, initialChatStreamState, appendUserMessage, type StreamEvent,
 } from "./chatStreamReducer";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
+import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
 import { RoundCostTail } from "../components/LedgerTable";
 import {
   applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
 } from "../components/ModelPicker";
 import { useAuthStore } from "../authStore";
-import type { AuthCallResult, ModelRow, ModelsCatalogResult, SpaceRowView } from "../api";
+import { detailOf, type AuthCallResult, type ModelRow, type ModelsCatalogResult, type SpaceRowView } from "../api";
+import { parseFolders, parseSpaces } from "../workspaceSpaces";
 import "./chat.css";
 
 const PRESET_QUESTIONS = [
@@ -29,23 +31,6 @@ function greeting(): string {
   if (hour < 12) return "早上好，今天从哪份材料开始？";
   if (hour < 18) return "下午好，需要我帮你处理什么？";
   return "晚上好，需要我帮你整理什么？";
-}
-
-function parseSpaces(result: AuthCallResult): SpaceRowView[] {
-  if (result.status !== 200 || !Array.isArray(result.body.spaces)) return [];
-  return result.body.spaces
-    .filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null)
-    .map((row): SpaceRowView => ({
-      id: String(row.id ?? ""), name: String(row.name ?? ""),
-      kind: row.kind === "default" ? "default" : "normal", status: String(row.status ?? "active"),
-      default_session_id: typeof row.default_session_id === "string" ? row.default_session_id : null,
-      owner_type: row.owner_type === "organization" ? "organization" : "account",
-      owner_id: typeof row.owner_id === "string" ? row.owner_id : undefined,
-      icon: typeof row.icon === "string" ? row.icon : null,
-      color: typeof row.color === "string" ? row.color : null,
-      updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
-    }))
-    .filter((row) => row.id !== "" && row.status === "active");
 }
 
 interface DraftContext {
@@ -93,8 +78,20 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
     queryKey: ["composer-spaces", accountId],
     queryFn: async (): Promise<SpaceRowView[]> => {
       const result = await window.uwork.workspace?.list();
-      return result === undefined ? [] : parseSpaces(result);
+      if (result === undefined) throw new Error("工作空间桥不可用");
+      if (result.status !== 200) throw new Error(detailOf(result));
+      return parseSpaces(result);
     },
+  });
+  const folderQueries = useQueries({
+    queries: (spacesQuery.data ?? []).map((space) => ({
+      queryKey: ["composer-space-folders", accountId, space.id],
+      queryFn: async () => {
+        const result = await window.uwork.workspace.folders(space.id);
+        if (result.status !== 200) throw new Error(detailOf(result));
+        return parseFolders(result);
+      },
+    })),
   });
   const orgQuery = useQuery({
     queryKey: ["composer-org-policy", accountId],
@@ -117,6 +114,22 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
     allowed_model_ids: space.owner_type === "organization"
       && space.owner_id === org?.organization?.id ? org?.allowed_model_ids : undefined,
   })), [spacesQuery.data, org]);
+  const pickerSpaces = useMemo<PickerSpace[]>(() => (spacesQuery.data ?? []).map((space, index) => {
+    const query = folderQueries[index];
+    const folders = query?.data ?? [];
+    const primary = folders.find((folder) => folder.is_primary) ?? folders[0];
+    return {
+      id: space.id,
+      name: space.name,
+      icon: space.icon,
+      color: space.color,
+      updated_at: space.updated_at,
+      folderPath: primary?.real_path ?? null,
+      folderAvailable: query?.isPending || query?.isError
+        ? null
+        : primary ? primary.available : true,
+    };
+  }), [spacesQuery.data, folderQueries]);
   const selectedSpace = spaces.find((space) => space.id === spaceId);
   const catalogUnavailable = modelsQuery.data?.overlay_available === false;
   const visibleModels = useMemo(
@@ -336,7 +349,13 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
             }
           }}
           models={visibleModels} modelId={modelId} onModelChange={(next) => void changeModel(next)}
-          spaces={spaces} spaceId={spaceId} onSpaceChange={(next) => setSpaceId(next || null)}
+          spaces={pickerSpaces} spaceId={spaceId} onSpaceChange={setSpaceId}
+          onSpacesChanged={() => {
+            void spacesQuery.refetch();
+            invalidateSidebar(queryClient);
+          }}
+          spacesLoading={spacesQuery.isPending} spacesLoadError={spacesQuery.isError}
+          onSpacesRetry={() => void spacesQuery.refetch()}
           spaceLocked={sessionId !== null} running={stream.running}
           awaitingConfirmation={stream.awaitingConfirmation} modelSwitching={switchingModel}
           catalogUnavailable={catalogUnavailable} loading={modelsQuery.isPending}

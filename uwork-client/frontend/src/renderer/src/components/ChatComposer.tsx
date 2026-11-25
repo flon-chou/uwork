@@ -1,8 +1,9 @@
 import { useRef, type KeyboardEvent } from "react";
 import { Sender } from "@ant-design/x";
-import { Button, Select, Typography } from "antd";
+import { Button, Typography } from "antd";
 import { ArrowUpOutlined, StopOutlined } from "@ant-design/icons";
 import { ModelPicker, type ModelPolicySpace } from "./ModelPicker";
+import { WorkspacePicker, type PickerSpace } from "./WorkspacePicker";
 import type { ModelRow } from "../api";
 import "./chat-composer.css";
 
@@ -16,9 +17,13 @@ export interface ChatComposerProps {
   models: ModelRow[];
   modelId: string | null;
   onModelChange: (modelId: string) => void;
-  spaces: ComposerSpace[];
+  spaces: PickerSpace[];
   spaceId: string | null;
-  onSpaceChange: (spaceId: string) => void;
+  onSpaceChange: (spaceId: string | null) => void;
+  onSpacesChanged: () => void;
+  spacesLoading?: boolean;
+  spacesLoadError?: boolean;
+  onSpacesRetry?: () => void;
   spaceLocked: boolean;
   running: boolean;
   awaitingConfirmation: boolean;
@@ -29,7 +34,8 @@ export interface ChatComposerProps {
 
 export function ChatComposer(props: ChatComposerProps) {
   const { value, onChange, onSubmit, onInterrupt, models, modelId, onModelChange,
-    spaces, spaceId, onSpaceChange, spaceLocked, running, awaitingConfirmation,
+    spaces, spaceId, onSpaceChange, onSpacesChanged, spacesLoading = false,
+    spacesLoadError = false, onSpacesRetry, spaceLocked, running, awaitingConfirmation,
     modelSwitching = false, catalogUnavailable = false, loading = false } = props;
   const composing = useRef(false);
   const busy = running || awaitingConfirmation;
@@ -66,16 +72,16 @@ export function ChatComposer(props: ChatComposerProps) {
           placeholder="输入内容，Enter 发送"
         />
         <div className="uw-composer-toolbar">
-          <Select
-            aria-label="工作空间"
-            size="small"
+          <WorkspacePicker
+            spaces={spaces}
             value={spaceId}
-            disabled={spaceLocked}
             onChange={onSpaceChange}
-            options={[{ value: "", label: "默认空间" }, ...spaces.map((space) => ({
-              value: space.id, label: space.name,
-            }))]}
-            title={spaceLocked ? "会话建立后不可更改工作空间" : undefined}
+            onRenamed={onSpacesChanged}
+            onCreated={onSpacesChanged}
+            disabled={spaceLocked}
+            loading={spacesLoading}
+            loadError={spacesLoadError}
+            onRetry={onSpacesRetry}
           />
           <div className="uw-composer-actions">
             <ModelPicker models={models} value={modelId} onChange={onModelChange}

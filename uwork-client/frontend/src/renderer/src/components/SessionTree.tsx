@@ -1,10 +1,12 @@
-import { EllipsisOutlined, FolderOutlined, StopOutlined } from "@ant-design/icons";
+import { EllipsisOutlined, StopOutlined } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Tag, Typography, message } from "antd";
+import { Button, Input, Tag, Typography, message } from "antd";
 import { useState, type ComponentProps, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
-import type { SidebarSessionView, SidebarSpaceView } from "../api";
+import { detailOf, type SidebarSessionView, type SidebarSpaceView } from "../api";
+import { useChatDraft } from "../useChatDraft";
+import { WorkspaceIcon } from "./WorkspaceIcon";
 import { relativeTime } from "./relativeTime";
 
 type SidebarView = { by_session: SidebarSessionView[]; spaces: SidebarSpaceView[] };
@@ -29,7 +31,10 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
+  const startDraft = useChatDraft();
   const [expandedKeys, setExpandedKeys] = useState(["按会话", "自定义空间"]);
+  const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
   const { data, isPending, error, refetch } = useQuery({
     queryKey: SIDEBAR_QUERY_KEY,
     queryFn: async () => {
@@ -50,6 +55,20 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
       }
     },
     onError: (cause) => message.error(`迁移失败：${String(cause)}`),
+  });
+  const renameSpace = useMutation({
+    mutationFn: (input: { id: string; name: string }) =>
+      window.uwork.workspace.update(input.id, { name: input.name }),
+    onSuccess: (outcome) => {
+      if (outcome.status === 200) {
+        message.success("工作空间已重命名");
+        setRenamingSpaceId(null);
+        invalidateSidebar(queryClient);
+      } else {
+        message.error(detailOf(outcome));
+      }
+    },
+    onError: () => message.error("工作空间重命名失败，请重试"),
   });
 
   if (collapsed) return null;
@@ -74,7 +93,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
 
   const activate = (key: string) => {
     if (key.startsWith("space:")) {
-      navigate(`/workspace?space=${encodeURIComponent(key.slice(6))}`);
+      void startDraft({ spaceId: key.slice(6) });
       return;
     }
     const session = allSessions(view).find((item) => item.session_id === key);
@@ -113,10 +132,36 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     for (const space of view.spaces) {
       const key = `space:${space.space_id}`;
       items.push({
-        key, group: "自定义空间", icon: <FolderOutlined />, tabIndex: 0, role: "button",
-        "aria-label": `管理空间 ${space.name}`,
+        key, group: "自定义空间", icon: <WorkspaceIcon icon={space.icon} color={space.color} />,
+        tabIndex: 0, role: "button", "aria-label": `进入工作空间 ${space.name}`,
         onKeyDown: (event) => onItemKeyDown(event, key),
-        label: <span className="uw-space-node-label">{space.name}<span>{space.sessions.length}</span></span>,
+        label: renamingSpaceId === space.space_id ? (
+          <Input
+            autoFocus
+            size="small"
+            className="uw-space-rename"
+            aria-label="空间重命名输入"
+            value={renameValue}
+            onChange={(event) => setRenameValue(event.target.value)}
+            onClick={(event) => event.stopPropagation()}
+            onBlur={() => setRenamingSpaceId(null)}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Enter") {
+                event.preventDefault();
+                if (renameValue.trim() !== "") {
+                  renameSpace.mutate({ id: space.space_id, name: renameValue.trim() });
+                }
+              }
+              if (event.key === "Escape") setRenamingSpaceId(null);
+            }}
+          />
+        ) : (
+          <span className="uw-space-node-label">
+            <span className="uw-space-node-name">{space.name}</span>
+            <span className="uw-space-node-count">{space.sessions.length}</span>
+          </span>
+        ),
       });
       for (const session of space.sessions) items.push(sessionItem(session, "自定义空间"));
     }
@@ -124,7 +169,29 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
 
   const menu = (conversation: { key: string }) => {
     if (conversation.key.startsWith("space:")) {
-      return { items: [{ key: "manage", label: "管理空间", onClick: () => activate(conversation.key) }] };
+      const space = view.spaces.find((item) => `space:${item.space_id}` === conversation.key);
+      if (space === undefined) return { items: [] };
+      return {
+        items: [
+          {
+            key: "rename",
+            label: "重命名",
+            onClick: () => {
+              setRenamingSpaceId(space.space_id);
+              setRenameValue(space.name);
+            },
+          },
+          {
+            key: "manage",
+            label: "在设置中管理",
+            onClick: () => navigate(`/settings/workspaces?space=${encodeURIComponent(space.space_id)}`),
+          },
+        ],
+        trigger: (
+          <Button size="small" type="text" className="uw-row-menu" icon={<EllipsisOutlined />}
+            aria-label={`空间操作 ${space.name}`} />
+        ),
+      };
     }
     const session = allSessions(view).find((item) => item.session_id === conversation.key);
     if (session === undefined) return { items: [] };

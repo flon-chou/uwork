@@ -275,9 +275,9 @@ describe("Chat 会话工作台", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/workspace"]}>
+        <MemoryRouter initialEntries={["/settings/workspaces"]}>
           <Routes>
-            <Route path="/workspace" element={<DraftEntry />} />
+            <Route path="/settings/workspaces" element={<DraftEntry />} />
             <Route path="/chat" element={<Chat sessionId={null} agentId={null} />} />
           </Routes>
         </MemoryRouter>

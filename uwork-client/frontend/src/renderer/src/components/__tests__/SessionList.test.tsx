@@ -7,7 +7,7 @@ import { SessionTree } from "../SessionTree";
 
 function LocationProbe() {
   const location = useLocation();
-  return <div data-testid="location">{location.pathname}</div>;
+  return <div data-testid="location">{location.pathname}{location.search}</div>;
 }
 
 const sessions = {
@@ -17,7 +17,7 @@ const sessions = {
     { session_id: "s2", agent_id: "a1", name: "等待确认", updated_at: "2026-11-24T07:06:00Z", status: "awaiting_confirmation", model: "model-b" },
   ],
   spaces: [{
-    space_id: "sp1", name: "公文整理", sessions: [
+    space_id: "sp1", name: "公文整理", icon: "doc", color: "seal", sessions: [
       { session_id: "s3", agent_id: "a1", name: "空间会话", updated_at: "2026-11-24T07:07:00Z", status: "running", model: "model-c" },
     ],
   }],
@@ -26,12 +26,15 @@ const sessions = {
 function renderList(route = "/chat") {
   const migrate = vi.fn().mockResolvedValue({ status: 200, body: {} });
   const interrupt = vi.fn().mockResolvedValue({ status: 200, body: {} });
+  const prepareDraft = vi.fn().mockResolvedValue({ status: 200 });
+  const update = vi.fn().mockResolvedValue({ status: 200, body: {} });
   vi.stubGlobal("uwork", {
     chat: {
       listSessions: vi.fn().mockResolvedValue(sessions),
       interrupt,
+      prepareDraft,
     },
-    workspace: { migrate },
+    workspace: { migrate, update },
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -45,7 +48,7 @@ function renderList(route = "/chat") {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { migrate, interrupt };
+  return { migrate, interrupt, prepareDraft, update };
 }
 
 beforeEach(() => vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
@@ -110,6 +113,27 @@ describe("SessionList（Conversations）", () => {
     expect(interrupt).toHaveBeenCalledWith("s2", "a1");
     expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
     expect(screen.queryByRole("button", { name: "拒绝" })).toBeNull();
+  });
+
+  it("空间行点击只准备该空间草稿", async () => {
+    const { prepareDraft } = renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "进入工作空间 公文整理" }));
+    expect(prepareDraft).toHaveBeenCalledWith({ spaceId: "sp1" });
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat"));
+  });
+
+  it("空间行菜单支持重命名与设置中心管理", async () => {
+    const { update } = renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "空间操作 公文整理" }));
+    await userEvent.click(await screen.findByText("重命名"));
+    const input = screen.getByLabelText("空间重命名输入");
+    await userEvent.clear(input);
+    await userEvent.type(input, "公文整理二");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(update).toHaveBeenCalledWith("sp1", { name: "公文整理二" }));
+    await userEvent.click(screen.getByRole("button", { name: "空间操作 公文整理" }));
+    await userEvent.click(await screen.findByText("在设置中管理"));
+    expect(screen.getByTestId("location")).toHaveTextContent("/settings/workspaces?space=sp1");
   });
 
   it("会话菜单可选择目标空间完成迁移", async () => {

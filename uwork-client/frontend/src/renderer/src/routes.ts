@@ -19,6 +19,8 @@ export const routeItems: RouteItem[] = [
   { path: "/settings", label: "设置" },
   { path: "/settings/appearance", label: "外观" },
   { path: "/settings/models", label: "模型" },
+  { path: "/settings/memory", label: "记忆" },
+  { path: "/settings/workspaces", label: "工作空间" },
   { path: "/settings/data", label: "数据与迁移" },
   { path: "/settings/about", label: "关于与更新" },
   { path: "/migration", label: "导入旧能力" },

@@ -7,6 +7,67 @@
 .uw-ws-color-rose { --uw-ws-tone: var(--uw-ws-rose); }
 .uw-ws-color-slate { --uw-ws-tone: var(--uw-ws-slate); }
 
+.uw-ws-group {
+  margin-bottom: 10px;
+}
+
+.uw-ws-group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.uw-ws-group-head .ant-btn {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--uw-text-secondary);
+}
+
+.uw-ws-count {
+  font-size: 11px;
+  color: var(--uw-text-quaternary);
+  font-variant-numeric: tabular-nums;
+}
+
+.uw-ws-empty-text {
+  display: block;
+  padding: 4px 0 4px 16px;
+  font-size: 12.5px;
+}
+
+.uw-ws-row {
+  margin-bottom: 2px;
+  padding: 2px 6px;
+  border-radius: var(--uw-radius-sm);
+  transition: background var(--uw-t-fast) var(--uw-ease);
+}
+
+.uw-ws-row:hover {
+  background: var(--uw-hover-bg);
+}
+
+.uw-ws-row-selected,
+.uw-ws-row-selected:hover {
+  background: var(--uw-selected-bg);
+}
+
+.uw-ws-name.ant-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  justify-content: flex-start;
+  padding: 4px 8px;
+  color: var(--uw-text-primary);
+  font-size: 13px;
+  text-align: left;
+}
+
+.uw-ws-row-selected .uw-ws-name.ant-btn {
+  color: var(--uw-selected-fg);
+  font-weight: var(--uw-selected-weight);
+}
+
 .uw-ws-icon {
   display: inline-flex;
   align-items: center;

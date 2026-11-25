@@ -13,7 +13,7 @@ describe("导航清单", () => {
 
   it("工作空间独立页退役，设置中心与四个子路由已登记", () => {
     expect(routeItems.some((item) => item.path === "/workspace")).toBe(false);
-    for (const path of ["/settings", "/settings/appearance", "/settings/models", "/settings/data", "/settings/about"]) {
+    for (const path of ["/settings", "/settings/appearance", "/settings/models", "/settings/memory", "/settings/workspaces", "/settings/data", "/settings/about"]) {
       expect(routeItems.some((item) => item.path === path)).toBe(true);
     }
   });

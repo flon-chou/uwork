@@ -795,35 +795,35 @@ T12 会把类型扩为六项，并在「偏好」与「应用」之间插入「�
 
 **Interfaces:** settingsSections 扩为六项，新增 icon 类型 `database/folder`；工作空间组＝记忆、工作空间；两页左列空间清单＋右侧详情。
 
-- [ ] **Step 1: 失败测试**
+- [x] **Step 1: 失败测试**
   - MemoryPage：选空间后记忆卡片可见；dream 调 `(spaceId)`；删除单条二次确认。
   - WorkspacesPage：选空间后名称/图标/颜色可保存；添加文件夹走 pickFolder→bindFolder(id,path,false)，无手输路径；确认分支携带 true；归档二次确认。
   - SessionList：空间 fixture 带 icon/color；点击空间 prepareDraft 收到 spaceId；管理跳 `/settings/workspaces?space=...`。
   - 路由：六子路由存在；设置导航三组六链接；旧 `/workspace` 不存在。
   - 运行测试确认失败。
 
-- [ ] **Step 2: 迁移共享组件**
+- [x] **Step 2: 迁移共享组件**
   - 两页的空间清单 queryFn 都必须先判 `status===200`，非 200 抛错后再 parse；不得直接用「非 200 返回 []」的 parse 结果伪装空态。
   - `SpaceGroup` 从旧 Workspace 页原样迁入；`MemoryPanel` 保留查询键与 memories/deleteMemory/dream、卡片字段，不暴露物理路径；useQuery 失败时显示错误与重试，不把失败当空态（旧页缺此分支，本任务补齐）。
   - `settings.css`：两栏 grid（左 240、右 1fr），左列独立滚动；窄窗单列。
 
-- [ ] **Step 3: 记忆页**
+- [x] **Step 3: 记忆页**
   - 左列自定义空间＋按会话两组；右侧选中空间 MemoryPanel；未选 Empty「选择左侧空间，查看记忆」。
   - 删除单条二次确认；立即整理保留原反馈。
 
-- [ ] **Step 4: 工作空间页**
+- [x] **Step 4: 工作空间页**
   - 左列只列 normal 空间，`?space=` 预选；右侧名称与 WorkspaceMetaFields 组成一个表单，底部单一「保存更改」按钮一次提交 `workspace.update(id,{name,icon,color})`；选中空间变化时用 useEffect 重置三字段与错误态。详情另含 FolderPanel 与归档。
   - FolderPanel：列主/普通文件夹；设主与解绑均二次确认（设主说明影响新会话执行根；解绑说明磁盘文件保留）；添加改 pickFolder→bindFolder；新码时内联确认后 confirmed=true 重试；查询/动作失败显示原因与重试；删除手输路径表单。
   - WorkspacesPage 的空间清单查询失败时显示错误与重试，不显示空清单；记忆页同理。
   - 归档用 Modal 二次确认，文案「只归档空间，不删除磁盘文件」；成功失效空间与侧栏查询。
 
-- [ ] **Step 5: 路由、空间行与退役**
+- [x] **Step 5: 路由、空间行与退役**
   - settingsSections 增加 memory/workspaces 与 database/folder 图标；SettingsGroup 扩为 `"偏好" | "工作空间" | "应用"`；Settings 壳加两分支；SettingsNav 自动出现工作空间组。
   - SessionTree 空间行：图标改 WorkspaceIcon；点击 `startDraft({spaceId})`；菜单重命名（行内 Input，Enter 调 update）与在设置中管理（跳带 space）；会话迁移菜单不变。
   - 删除旧 Workspace 页/CSS/测试；`client-retirement-check.mjs` 加 `workspace:rename|workspace.rename(`、手输路径、退役文件清单。
   - App.test 移除 `/workspace` 路由与旧桩。
 
-- [ ] **Step 6: 验证**
+- [x] **Step 6: 验证**
   ```bash
   cd uwork-client/frontend && pnpm exec vitest run \
     src/renderer/src/pages/__tests__/MemoryPage.test.tsx \
@@ -833,6 +833,8 @@ T12 会把类型扩为六项，并在「偏好」与「应用」之间插入「�
   node scripts/client-retirement-check.mjs
   make client-check
   ```
+
+> T12 实施记录（2026-11-25）：记忆与工作空间维护页、三组六页路由、侧栏空间草稿/重命名/管理入口已接通；旧 Workspace 页/CSS/测试删除，生产 `/workspace`、rename IPC、手输路径为零。目标 6 文件 28 项通过；`make client-check` 类型检查通过、60 文件 318 项通过；零双轨门通过。裁定：新 `pages/settings.css` 复用原路径，退役门改禁旧皮肤模块而非文件名；窄窗双栏转单列。真实 Electron 走查留 T13。
 
 ### T13 集成收尾门
 

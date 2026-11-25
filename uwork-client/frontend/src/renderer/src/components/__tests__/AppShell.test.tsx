@@ -112,7 +112,7 @@ describe("进入会话口径（复核修复）", () => {
   });
 
   it("⌘N 只准备草稿并进入 /chat，不预建会话", async () => {
-    renderShell("/workspace");
+    renderShell("/settings/workspaces");
     await userEvent.keyboard("{Meta>}n{/Meta}");
     expect(prepareDraft).toHaveBeenCalledWith(undefined);
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat"));

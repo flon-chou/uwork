@@ -62,7 +62,7 @@ export function WorkspaceIcon({ icon, color, className }: WorkspaceIconProps) {
     ? color
     : "teal";
   return (
-    <span className={["uw-ws-icon", `uw-ws-color-${tone}`, className].filter(Boolean).join(" ")}>
+    <span aria-hidden="true" className={["uw-ws-icon", `uw-ws-color-${tone}`, className].filter(Boolean).join(" ")}>
       <Glyph />
     </span>
   );

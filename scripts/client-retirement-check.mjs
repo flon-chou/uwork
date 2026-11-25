@@ -28,11 +28,14 @@ const forbidden = [
   ["概览页", /\/home\b|Home\.tsx|home\.css/],
   ["旧导航常量", /\b(NAV_GROUPS|ACCOUNT_ITEMS)\b/],
   ["旧侧栏折叠", /uw-sidebar-collapsed|width:\s*64px/],
-  ["皮肤轴", /theme\/skins|\bskins\.ts\b|\bthemeStore\b|settings\.css|appearance\.theme/],
+  ["皮肤轴", /theme\/skins|\bskins\.ts\b|\bthemeStore\b|appearance\.theme/],
   ["独立升级页", /\bPlanUpgrade\b/],
   ["旧输入卡圆角变量", /--uw-radius-surface/],
   ["旧 Enter 发送标签", /<Tag\b[^>]*>\s*Enter 发送\s*<\/Tag>/],
   ["旧 Sender 动作按钮", /ant-sender-actions-btn/],
+  ["旧工作空间重命名 IPC", /\bworkspace:rename\b|\bworkspace\.rename\s*\(/],
+  ["手输工作空间文件夹路径", /绑定目录路径|本机目录绝对路径/],
+  ["旧工作空间独立页", /["'`]\/workspace(?:[?"'`#]|$)|pages\/Workspace\.tsx|pages\/workspace\.css/],
 ];
 
 for (const file of productionFiles) {
@@ -63,8 +66,10 @@ for (const retired of [
   "uwork-client/frontend/src/renderer/src/themeStore.ts",
   "uwork-client/frontend/src/renderer/src/theme/skins.ts",
   "uwork-client/frontend/src/renderer/src/theme/skins",
-  "uwork-client/frontend/src/renderer/src/pages/settings.css",
   "uwork-client/frontend/src/renderer/src/pages/PlanUpgrade.tsx",
+  "uwork-client/frontend/src/renderer/src/pages/Workspace.tsx",
+  "uwork-client/frontend/src/renderer/src/pages/workspace.css",
+  "uwork-client/frontend/src/renderer/src/pages/__tests__/Workspace.test.tsx",
 ]) {
   if (existsSync(path.join(root, retired))) failures.push(`${retired}: 退役文件仍存在`);
 }

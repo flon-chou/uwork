@@ -5,13 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 import { SettingsNav, settingsSections } from "../SettingsNav";
 
 describe("SettingsNav", () => {
-  it("渲染偏好与应用两组、四个链接及选中态", () => {
+  it("渲染偏好、工作空间与应用三组、六个链接及选中态", () => {
     render(
       <MemoryRouter initialEntries={["/settings/models"]}>
         <SettingsNav onBack={vi.fn()} />
       </MemoryRouter>,
     );
     expect(screen.getByText("偏好")).toBeInTheDocument();
+    expect(screen.getByText("工作空间", { selector: ".uw-settings-nav-group-label" })).toBeInTheDocument();
     expect(screen.getByText("应用")).toBeInTheDocument();
     for (const section of settingsSections) {
       expect(screen.getByRole("link", { name: section.label })).toBeInTheDocument();

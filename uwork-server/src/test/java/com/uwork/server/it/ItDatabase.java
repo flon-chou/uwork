@@ -6,6 +6,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.flywaydb.core.Flyway;
 
 /**
@@ -137,10 +138,11 @@ final class ItDatabase {
         }
     }
 
-    /** 迁移链重放（与服务启动自动迁移同源；连接指向泳道库 URL，并行泳道下无冲突）。 */
+    /** 迁移链重放与启动同源；隔离 IT 显式授权 V5，生产默认守卫不变。 */
     static void migrate() {
         Flyway.configure()
                 .dataSource(DB_URL, "uwork", "uwork")
+                .placeholders(Map.of("commercial_reset_authorized", "true"))
                 .load()
                 .migrate();
     }

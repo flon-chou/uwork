@@ -16,17 +16,22 @@ usage() {
   ensure <库名>   创建库（已存在则不动）
   reset  <库名>   清空库内全部表并重放 Flyway 迁移链（拒绝 uwork_poc_*）
   schema <库名>   对已存在库重放 Flyway 迁移链（幂等：已应用迁移的校验和须一致）
+  commercial-reset <库名>
+                  显式清空商业化域并重建（确认值须与库名一致，拒绝 uwork_poc_*）
   list            列出本机 MySQL 中的测试库
 连接参数：UWORK_TEST_MYSQL_HOST/PORT/USER/PASSWORD（默认 127.0.0.1:3306 uwork/uwork）
 dev 库 uwork_cloud：须另设 UWORK_DEV_DB_CONFIRM=uwork_cloud，例如
   UWORK_DEV_DB_CONFIRM=uwork_cloud make cloud-db-reset CLOUD_DB=uwork_cloud
+商业化域重置还须由调用者设置 UWORK_COMMERCIAL_RESET_CONFIRM=<库名>，例如
+  UWORK_COMMERCIAL_RESET_CONFIRM=uwork_e2e_commercial_reset make cloud-commercial-reset CLOUD_DB=uwork_e2e_commercial_reset
 EOF
 }
 
 case "${1:-}" in
-  ensure|reset|schema)
+  ensure|reset|schema|commercial-reset)
     [ $# -eq 2 ] || { usage >&2; exit 2; }
     exec $PY - "$1" "$2" <<'PYEOF'
+import os
 import sys
 
 sys.path.insert(0, "uwork-client/backend/tests")
@@ -39,6 +44,15 @@ if action == "ensure":
 elif action == "reset":
     cloud_stack.reset_database(name)
     print(f"已清空并重放 Flyway 迁移链：{name}")
+elif action == "commercial-reset":
+    if name.startswith("uwork_poc_"):
+        raise ValueError(f"PoC 窗口库 {name!r} 全窗保留，不允许商业化域重置")
+    if os.environ.get("UWORK_COMMERCIAL_RESET_CONFIRM") != name:
+        raise ValueError(
+            f"商业化域重置须显式确认：UWORK_COMMERCIAL_RESET_CONFIRM={name}"
+        )
+    cloud_stack.run_schema(name, commercial_reset_authorized=True, repair_failed=True)
+    print(f"已显式重置商业化域并重放 Flyway 迁移链：{name}")
 else:
     cloud_stack.run_schema(name)
     print(f"已对 {name} 重放 Flyway 迁移链")

@@ -1,7 +1,7 @@
-import { useRef } from "react";
+import { useRef, type KeyboardEvent } from "react";
 import { Sender } from "@ant-design/x";
-import { Button, Select, Tag, Typography } from "antd";
-import { StopOutlined } from "@ant-design/icons";
+import { Button, Select, Typography } from "antd";
+import { ArrowUpOutlined, StopOutlined } from "@ant-design/icons";
 import { ModelPicker, type ModelPolicySpace } from "./ModelPicker";
 import type { ModelRow } from "../api";
 import "./chat-composer.css";
@@ -23,13 +23,26 @@ export interface ChatComposerProps {
   running: boolean;
   awaitingConfirmation: boolean;
   modelSwitching?: boolean;
+  catalogUnavailable?: boolean;
+  loading?: boolean;
 }
 
 export function ChatComposer(props: ChatComposerProps) {
   const { value, onChange, onSubmit, onInterrupt, models, modelId, onModelChange,
     spaces, spaceId, onSpaceChange, spaceLocked, running, awaitingConfirmation,
-    modelSwitching = false } = props;
+    modelSwitching = false, catalogUnavailable = false, loading = false } = props;
   const composing = useRef(false);
+  const busy = running || awaitingConfirmation;
+  const canSend = value.trim() !== "" && !busy && modelId !== null;
+  // AntD X 2.10 在 suffix=false 时不再更新内部提交状态，Enter 由工具条外交接。
+  const handleKeyDown = (event: KeyboardEvent<Element>) => {
+    if (event.key !== "Enter") return;
+    if (composing.current || event.nativeEvent.isComposing) return false;
+    if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    if (!busy && value.trim() !== "") onSubmit(value);
+    return false;
+  };
   return (
     <div className="uw-chat-composer">
       <div className="uw-composer-shell"
@@ -45,8 +58,10 @@ export function ChatComposer(props: ChatComposerProps) {
         <Sender
           value={value}
           onChange={onChange}
-          onSubmit={(text) => { if (!running && !composing.current) onSubmit(text); }}
+          onSubmit={(text) => { if (!busy && !composing.current) onSubmit(text); }}
+          onKeyDown={handleKeyDown}
           loading={running}
+          suffix={false}
           autoSize={{ minRows: 3, maxRows: 6 }}
           placeholder="输入内容，Enter 发送"
         />
@@ -64,11 +79,13 @@ export function ChatComposer(props: ChatComposerProps) {
           />
           <div className="uw-composer-actions">
             <ModelPicker models={models} value={modelId} onChange={onModelChange}
-              disabled={running || modelSwitching} />
-            {running || awaitingConfirmation ? (
+              disabled={running || modelSwitching} loading={loading}
+              catalogUnavailable={catalogUnavailable} />
+            {busy ? (
               <Button danger icon={<StopOutlined />} aria-label="打断当前轮" onClick={onInterrupt} />
             ) : (
-              <Tag color="green">Enter 发送</Tag>
+              <Button type="primary" className="uw-composer-send" icon={<ArrowUpOutlined />}
+                aria-label="发送" disabled={!canSend} onClick={() => onSubmit(value)} />
             )}
           </div>
         </div>

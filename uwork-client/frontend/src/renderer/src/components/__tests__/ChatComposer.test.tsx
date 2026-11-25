@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -45,6 +46,13 @@ describe("ChatComposer", () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
+  it("空输入按 Enter 不提交", () => {
+    const submit = vi.fn();
+    wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a" onSubmit={submit} />);
+    fireEvent.keyDown(screen.getByPlaceholderText("输入内容，Enter 发送"), { key: "Enter" });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it("输入法组合回车不提交", () => {
     const submit = vi.fn();
     wrapper(<StatefulComposer value="你好" onSubmit={submit} />);
@@ -55,15 +63,33 @@ describe("ChatComposer", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it("无可用模型时发送与模型均禁用，且只有一个发送控件", () => {
+    wrapper(<ChatComposer {...baseProps} value="你好" models={[]} modelId={null} />);
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "暂无可用模型" })).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: /^(发送|打断当前轮)$/ })).toHaveLength(1);
+    expect(screen.queryByText("Enter 发送")).toBeNull();
+  });
+
   it("回复进行中只提供停止，不产生第二次发送", async () => {
     const submit = vi.fn();
     const interrupt = vi.fn();
     wrapper(<ChatComposer {...baseProps} value="第二条" onSubmit={submit}
       onInterrupt={interrupt} running />);
-    expect(screen.getByRole("button", { name: "打断当前轮" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "打断当前轮" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "发送" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "打断当前轮" }));
     expect(interrupt).toHaveBeenCalledTimes(1);
     expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("输入卡样式使用 16px 圆角与描边柔光，不留旧双轨样式", () => {
+    const css = readFileSync(
+      `${process.cwd()}/src/renderer/src/components/chat-composer.css`, "utf8",
+    );
+    expect(css).not.toMatch(/--uw-radius-surface|outline|ant-sender-actions-btn/);
+    expect(css).toContain("--uw-radius-xl");
+    expect(css).toMatch(/\.uw-composer-shell:focus-within\s*\{[^}]*--uw-action-ring/s);
   });
 
   it("会话建立后工作空间只读", () => {

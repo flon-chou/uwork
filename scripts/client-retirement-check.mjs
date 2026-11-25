@@ -30,6 +30,9 @@ const forbidden = [
   ["旧侧栏折叠", /uw-sidebar-collapsed|width:\s*64px/],
   ["皮肤轴", /theme\/skins|\bskins\.ts\b|\bthemeStore\b|settings\.css|appearance\.theme/],
   ["独立升级页", /\bPlanUpgrade\b/],
+  ["旧输入卡圆角变量", /--uw-radius-surface/],
+  ["旧 Enter 发送标签", /<Tag\b[^>]*>\s*Enter 发送\s*<\/Tag>/],
+  ["旧 Sender 动作按钮", /ant-sender-actions-btn/],
 ];
 
 for (const file of productionFiles) {

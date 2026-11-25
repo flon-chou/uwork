@@ -26,16 +26,34 @@ function wrapper(ui: React.ReactNode) {
 }
 
 describe("ModelPicker", () => {
-  it("不可用模型置灰并说明原因，点击不回调", async () => {
+  it("不可用模型不进入下拉，点击可用模型才回调", async () => {
     const change = vi.fn();
     wrapper(<ModelPicker models={[model("m-a"), model("m-b", false)]} value="m-a" onChange={change} />);
     await userEvent.click(screen.getByLabelText("模型"));
-    expect(await screen.findByText("模型下线")).toBeInTheDocument();
-    expect(screen.getAllByTestId("ratio-hover-m-a").length).toBeGreaterThan(0);
-    const option = document.querySelector(".ant-select-item-option-disabled");
-    expect(option).not.toBeNull();
-    await userEvent.click(option as Element);
+    expect(document.querySelector(".ant-select-item-option")).toHaveTextContent("m-a");
+    expect(screen.queryByText("m-b")).toBeNull();
+    expect(screen.queryByText("模型下线")).toBeNull();
+    expect(document.querySelector(".ant-select-item-option-disabled")).toBeNull();
     expect(change).not.toHaveBeenCalled();
+  });
+
+  it("加载中显示禁用模型态", () => {
+    wrapper(<ModelPicker models={[]} value={null} onChange={vi.fn()} loading />);
+    expect(screen.getByRole("button", { name: "模型加载中…" })).toBeDisabled();
+  });
+
+  it("空目录区分平台未配置与目录不可达", () => {
+    const { unmount } = wrapper(
+      <ModelPicker models={[]} value={null} onChange={vi.fn()} catalogUnavailable={false} />,
+    );
+    expect(screen.getByRole("button", { name: "暂无可用模型" })).toHaveAttribute(
+      "title", "平台尚未配置可用模型",
+    );
+    unmount();
+    wrapper(<ModelPicker models={[]} value={null} onChange={vi.fn()} catalogUnavailable />);
+    expect(screen.getByRole("button", { name: "暂无可用模型" })).toHaveAttribute(
+      "title", "模型目录暂不可达，请检查网络后重试",
+    );
   });
 
   it("每次可用模型选择只回调一次", async () => {

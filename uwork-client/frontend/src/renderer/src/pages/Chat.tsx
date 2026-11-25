@@ -14,7 +14,7 @@ import {
   applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
 } from "../components/ModelPicker";
 import { useAuthStore } from "../authStore";
-import type { AuthCallResult, ModelRow, SpaceRowView } from "../api";
+import type { AuthCallResult, ModelRow, ModelsCatalogResult, SpaceRowView } from "../api";
 import "./chat.css";
 
 const PRESET_QUESTIONS = [
@@ -83,10 +83,8 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
 
   const modelsQuery = useQuery({
     queryKey: ["composer-models", accountId],
-    queryFn: async (): Promise<ModelRow[]> => {
-      const result = await window.uwork.settings.models?.();
-      return result?.models ?? [];
-    },
+    queryFn: async (): Promise<ModelsCatalogResult> =>
+      (await window.uwork.settings.models?.()) ?? { overlay_available: false, models: [] },
   });
   const spacesQuery = useQuery({
     queryKey: ["composer-spaces", accountId],
@@ -117,8 +115,9 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
       && space.owner_id === org?.organization?.id ? org?.allowed_model_ids : undefined,
   })), [spacesQuery.data, org]);
   const selectedSpace = spaces.find((space) => space.id === spaceId);
+  const catalogUnavailable = modelsQuery.data?.overlay_available === false;
   const visibleModels = useMemo(
-    () => applySpaceModelPolicy(modelsQuery.data ?? [], selectedSpace),
+    () => applySpaceModelPolicy(modelsQuery.data?.models ?? [], selectedSpace),
     [modelsQuery.data, selectedSpace],
   );
 
@@ -259,7 +258,18 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
   };
 
   const send = async (text: string) => {
-    if (!text.trim() || stream.running || switchingModel || modelId === null) return;
+    if (!text.trim() || stream.running || switchingModel) return;
+    if (modelsQuery.isPending) {
+      setModelNotice({ kind: "warning", text: "模型加载中，请稍候" });
+      return;
+    }
+    if (modelId === null || !visibleModels.some(
+      (model) => model.model_id === modelId && model.is_available,
+    )) {
+      setModelNotice({ kind: "error", text: "暂无可用模型，暂时无法发送" });
+      return;
+    }
+    setModelNotice(null);
     if (draftIdRef.current === "") draftIdRef.current = crypto.randomUUID();
     setValue("");
     setStream((previous) => appendUserMessage(previous, text));
@@ -326,6 +336,7 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
           spaces={spaces} spaceId={spaceId} onSpaceChange={(next) => setSpaceId(next || null)}
           spaceLocked={sessionId !== null} running={stream.running}
           awaitingConfirmation={stream.awaitingConfirmation} modelSwitching={switchingModel}
+          catalogUnavailable={catalogUnavailable} loading={modelsQuery.isPending}
         />
         {modelNotice !== null && (
           <Typography.Text className="uw-chat-model-notice" type={modelNotice.kind === "error" ? "danger" : "secondary"}>

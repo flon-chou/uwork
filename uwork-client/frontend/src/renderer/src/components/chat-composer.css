@@ -9,15 +9,16 @@
   width: min(860px, 100%);
   margin: 0 auto;
   padding: 12px;
-  border: 0;
-  border-radius: var(--uw-radius-surface);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-xl);
   background: var(--uw-bg-container);
   box-shadow: var(--uw-shadow-sm);
+  transition: border-color var(--uw-t-fast) var(--uw-ease), box-shadow var(--uw-t-fast) var(--uw-ease);
 }
 
 .uw-composer-shell:focus-within {
-  outline: 1px solid var(--uw-action-primary);
-  outline-offset: 4px;
+  border-color: var(--uw-action-primary);
+  box-shadow: var(--uw-shadow-sm), 0 0 0 3px var(--uw-action-ring);
 }
 
 .uw-composer-shell .ant-sender {
@@ -26,26 +27,9 @@
   background: transparent;
 }
 
-.uw-composer-shell .ant-sender-content {
-  font-size: 13px;
-}
+.uw-composer-shell .ant-sender-content { font-size: 13px; }
 
-.uw-composer-shell .ant-sender-actions-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--uw-action-primary);
-  color: var(--uw-text-on-primary);
-}
-
-.uw-composer-shell .ant-sender-actions-btn:disabled {
-  background: var(--uw-action-disabled-bg);
-  color: var(--uw-text-disabled);
-}
-
-.uw-composer-status {
-  margin-bottom: 8px;
-}
+.uw-composer-status { margin-bottom: 8px; }
 
 .uw-composer-toolbar {
   display: flex;
@@ -60,6 +44,15 @@
   align-items: center;
   gap: 8px;
 }
+
+.uw-composer-send {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+}
+
+.uw-composer-model-empty { color: var(--uw-text-tertiary); }
 
 .uw-model-option {
   display: inline-flex;

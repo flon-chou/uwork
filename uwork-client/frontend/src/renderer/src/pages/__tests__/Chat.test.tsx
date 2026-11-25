@@ -39,6 +39,9 @@ function stubChat() {
   } });
   const getLastModel = vi.fn().mockResolvedValue({ model_id: null });
   const setLastModel = vi.fn().mockResolvedValue({ ok: true });
+  const models = vi.fn().mockResolvedValue({
+    overlay_available: true, models: [model("m-a"), model("m-b")],
+  });
   vi.stubGlobal("uwork", {
     chat: {
       prepareDraft: vi.fn().mockImplementation(async (options?: { spaceId?: string; modelId?: string }) => ({ status: 200, ...options })),
@@ -49,8 +52,7 @@ function stubChat() {
       },
     },
     settings: {
-      models: vi.fn().mockResolvedValue({ overlay_available: true, models: [model("m-a"), model("m-b")] }),
-      getLastModel, setLastModel,
+      models, getLastModel, setLastModel,
     },
     org: { me: vi.fn().mockResolvedValue({ status: 200, body: { organization: null } }) },
     workspace: { list: vi.fn().mockResolvedValue({ status: 200, body: { spaces: [] } }) },
@@ -59,7 +61,7 @@ function stubChat() {
   const emit = (sessionId: string, event: Record<string, unknown>) => {
     for (const listener of listeners) listener(sessionId, event);
   };
-  return { open, close, history, send, interrupt, setModel, modelConfig, getLastModel, setLastModel, emit };
+  return { open, close, history, send, interrupt, setModel, modelConfig, getLastModel, setLastModel, models, emit };
 }
 
 function renderChat(ui: React.ReactNode) {
@@ -167,6 +169,18 @@ describe("Chat 会话工作台", () => {
     fireEvent.click(await screen.findByText("把这份通知改写为正式公文口径"));
     expect(screen.getByPlaceholderText("输入内容，Enter 发送")).toHaveValue("把这份通知改写为正式公文口径");
     expect(stub.send).not.toHaveBeenCalled();
+  });
+
+  it("无可用模型时 Enter 不发送并显示内联原因", async () => {
+    const stub = stubChat();
+    stub.models.mockResolvedValue({ overlay_available: true, models: [] });
+    renderChat(<Chat sessionId={null} agentId={null} />);
+    expect(await screen.findByRole("button", { name: "暂无可用模型" })).toBeDisabled();
+    const input = screen.getByPlaceholderText("输入内容，Enter 发送");
+    fireEvent.change(input, { target: { value: "首条消息" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(stub.send).not.toHaveBeenCalled();
+    expect(await screen.findByText("暂无可用模型，暂时无法发送")).toBeInTheDocument();
   });
 
   it("草稿发送携带 draftId 与模型，建立后进入会话路由", async () => {

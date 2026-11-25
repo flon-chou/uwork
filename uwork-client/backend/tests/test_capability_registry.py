@@ -18,6 +18,7 @@ from uwork_kernel.app import build_app
 from uwork_kernel.capability_registry import (
     BUDGET_LEVEL_LABELS,
     REASON_COMMERCIAL,
+    REASON_NOT_DEPLOYED,
     REASON_SUNSET,
     merged_models,
     official_cards,
@@ -99,6 +100,51 @@ def test_unavailable_overlay_marks_commercial_reason():
     assert view.unavailable_reason == REASON_COMMERCIAL
 
 
+def test_reachable_cloud_without_catalog_row_marks_not_deployed():
+    card = ModelCard(
+        name="catalog-empty-model",
+        label="未部署模型",
+        status="active",
+        context_size=131072,
+        output_size=8192,
+        parameter_schema={"properties": {}},
+        parameters_overrides={},
+    )
+    views = merged_models([], [card])
+    assert len(views) == 1
+    assert views[0].is_available is False
+    assert views[0].unavailable_reason == REASON_NOT_DEPLOYED
+
+
+def test_reachable_cloud_keeps_catalog_rows_selectable():
+    catalog_card = ModelCard(
+        name="catalog-model",
+        label="已部署模型",
+        status="active",
+        context_size=131072,
+        output_size=8192,
+        parameter_schema={"properties": {}},
+        parameters_overrides={},
+    )
+    other_card = ModelCard(
+        name="other-model",
+        label="未部署模型",
+        status="active",
+        context_size=131072,
+        output_size=8192,
+        parameter_schema={"properties": {}},
+        parameters_overrides={},
+    )
+    views = merged_models(
+        [_overlay(model_id="catalog-model")], [catalog_card, other_card]
+    )
+    by_id = {view.model_id: view for view in views}
+    assert by_id["catalog-model"].is_available is True
+    assert by_id["catalog-model"].unavailable_reason is None
+    assert by_id["other-model"].is_available is False
+    assert by_id["other-model"].unavailable_reason == REASON_NOT_DEPLOYED
+
+
 def test_three_capability_states():
     cards = official_cards()
     views = merged_models(None, cards)
@@ -177,6 +223,33 @@ def test_models_endpoint_forwards_authorization_and_merges(tmp_path):
     assert glm["default_level"] == "high"
     assert glm["thinking_ineffective_risk"] is True
     assert glm["slider_bounds"] == [300_000, 900_000]
+
+
+def test_models_endpoint_empty_catalog_available_but_unselectable():
+    import asyncio
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[])
+
+    from uwork_kernel.capability_registry import build_models_router
+
+    transport = httpx.ASGITransport(
+        app=_mount(build_models_router(
+            "http://cloud.test", transport=httpx.MockTransport(handler)
+        ))
+    )
+
+    async def call() -> httpx.Response:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://kernel", trust_env=False
+        ) as client:
+            return await client.get("/v1/models")
+
+    response = asyncio.run(call())
+    body = response.json()
+    assert body["overlay_available"] is True
+    assert body["models"]
+    assert all(model["is_available"] is False for model in body["models"])
 
 
 def test_models_endpoint_offline_marks_overlay_unavailable(tmp_path):

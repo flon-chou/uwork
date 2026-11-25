@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Select, Tag } from "antd";
+import { Button, Select } from "antd";
 import { ModelRatioHover } from "./ModelRatioHover";
 import type { AuthCallResult, ModelRow } from "../api";
 
@@ -16,6 +16,8 @@ export interface ModelPickerProps {
   value: string | null;
   onChange: (modelId: string) => void;
   disabled?: boolean;
+  catalogUnavailable?: boolean;
+  loading?: boolean;
 }
 
 export function applySpaceModelPolicy(
@@ -65,16 +67,28 @@ export function modelSwitchPresentation(result: AuthCallResult): {
   };
 }
 
-export function ModelPicker({ models, value, onChange, disabled }: ModelPickerProps) {
+export function ModelPicker({
+  models, value, onChange, disabled, catalogUnavailable = false, loading = false,
+}: ModelPickerProps) {
   const [open, setOpen] = useState(false);
-  const options = models.map((model) => ({
+  if (loading) {
+    return <Button size="small" disabled className="uw-composer-model-empty">模型加载中…</Button>;
+  }
+  const selectable = models.filter((model) => model.is_available);
+  if (selectable.length === 0) {
+    return (
+      <Button size="small" disabled className="uw-composer-model-empty"
+        title={catalogUnavailable ? "模型目录暂不可达，请检查网络后重试" : "平台尚未配置可用模型"}>
+        暂无可用模型
+      </Button>
+    );
+  }
+  const options = selectable.map((model) => ({
     value: model.model_id,
-    disabled: !model.is_available,
     label: (
       <span className="uw-model-option">
         <span>{model.label || model.model_id}</span>
         <ModelRatioHover modelId={model.model_id} />
-        {!model.is_available && <Tag>{model.unavailable_reason || "不可用"}</Tag>}
       </span>
     ),
   }));

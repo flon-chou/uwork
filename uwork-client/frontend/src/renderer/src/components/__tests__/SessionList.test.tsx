@@ -51,17 +51,26 @@ function renderList(route = "/chat") {
 beforeEach(() => vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
   matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
 }))));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("SessionList（Conversations）", () => {
-  it("渲染两组、时间、运行与等待确认标记，行内不带模型名", async () => {
+  it("渲染两组、相对时间与状态，会话行无图标而空间行保留图标", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-24T07:30:00Z"));
     renderList();
     expect(await screen.findByText("按会话")).toBeInTheDocument();
     expect(await screen.findByText("自定义空间")).toBeInTheDocument();
-    expect(await screen.findByText("公文整理")).toBeInTheDocument();
+    const spaceLabel = await screen.findByText("公文整理");
     expect(screen.getByText("运行中")).toBeInTheDocument();
     expect(screen.getAllByText("等待确认").length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/11-24/).length).toBeGreaterThan(0);
+    expect(screen.getByText("25分钟前")).toBeInTheDocument();
+    const sessionRow = screen.getByText("按会话一").closest("li");
+    const spaceRow = spaceLabel.closest("li");
+    expect(sessionRow?.querySelector(".ant-conversations-icon")).toBeNull();
+    expect(spaceRow?.querySelector(".ant-conversations-icon")).not.toBeNull();
     expect(screen.queryByText("model-a")).toBeNull();
   });
 

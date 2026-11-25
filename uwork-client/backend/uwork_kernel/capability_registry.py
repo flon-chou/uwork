@@ -65,6 +65,7 @@ BUDGET_LEVEL_LABELS = {
 # 不可用三原因（§9.7）：下线来自官方卡；商业两原因在云端 DTO 现状下合并展示
 REASON_SUNSET = "模型下线"
 REASON_COMMERCIAL = "套餐不含或组织未授权"
+REASON_NOT_DEPLOYED = "未配置模型渠道"
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,8 @@ def merged_models(
 
     冲突裁定：能力字段（supports_thinking/context_size/三态）只取官方卡；
     商业字段（is_available/默认档/展示/风险位/价格）只取覆盖层。覆盖层独有
-    （无官方卡）的目录模型照发——能力字段置未知态，窗口滑杆不可用。
+    （无官方卡）的目录模型照发——能力字段置未知态，窗口滑杆不可用。云端可达
+    而无覆盖行＝平台未部署，不可用。
     """
     cards = cards if cards is not None else official_cards()
     overlay_by_id = {row.get("model_id"): row for row in (overlay_rows or [])}
@@ -138,14 +140,15 @@ def merged_models(
         commercial_blocked = overlay is not None and not overlay.get(
             "is_available", True
         )
-        is_available = (overlay is None or overlay.get("is_available", True)) and (
-            not sunset
-        )
+        not_in_catalog = overlay_rows is not None and overlay is None
+        is_available = not sunset and not commercial_blocked and not not_in_catalog
         reason = None
         if sunset:
             reason = REASON_SUNSET
         elif commercial_blocked:
             reason = REASON_COMMERCIAL
+        elif not_in_catalog:
+            reason = REASON_NOT_DEPLOYED
         ratio = _ratio(overlay, card)
         views.append(
             MergedModelView(

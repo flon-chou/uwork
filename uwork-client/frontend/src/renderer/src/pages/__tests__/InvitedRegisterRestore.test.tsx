@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import InvitedRegister from "../InvitedRegister";
 import { authStore } from "../../authStore";
@@ -13,7 +13,16 @@ function renderInvite() {
     invite: { accept, registerInvited: vi.fn() },
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><MemoryRouter><InvitedRegister token="invite-a" /></MemoryRouter></QueryClientProvider>);
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/invite"]}>
+        <Routes>
+          <Route path="/invite" element={<InvitedRegister token="invite-a" />} />
+          <Route path="/organization" element={<div>组织页</div>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
   return { restore, accept };
 }
 
@@ -38,6 +47,7 @@ describe("邀请页统一恢复状态", () => {
     const { restore, accept } = renderInvite();
     await screen.findByText("接受组织邀请");
     await vi.waitFor(() => expect(accept).toHaveBeenCalledWith("invite-a"));
+    expect(await screen.findByText("组织页")).toBeInTheDocument();
     expect(restore).not.toHaveBeenCalled();
   });
 });

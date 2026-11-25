@@ -1,10 +1,11 @@
-import { EllipsisOutlined, FolderOutlined, MessageOutlined, StopOutlined } from "@ant-design/icons";
+import { EllipsisOutlined, FolderOutlined, StopOutlined } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Tag, Typography, message } from "antd";
 import { useState, type ComponentProps, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import type { SidebarSessionView, SidebarSpaceView } from "../api";
+import { relativeTime } from "./relativeTime";
 
 type SidebarView = { by_session: SidebarSessionView[]; spaces: SidebarSpaceView[] };
 type ConversationItems = NonNullable<ComponentProps<typeof Conversations>["items"]>;
@@ -18,14 +19,6 @@ export function invalidateSidebar(queryClient: ReturnType<typeof useQueryClient>
 
 function sessionLabel(session: SidebarSessionView): string {
   return session.name === "" ? "未命名会话" : session.name;
-}
-
-function sessionTime(value: string): string {
-  if (value === "") return "时间未知";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "时间未知";
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function allSessions(view: SidebarView): SidebarSessionView[] {
@@ -96,7 +89,6 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const sessionItem = (session: SidebarSessionView, group: string): ConversationItems[number] => ({
     key: session.session_id,
     group,
-    icon: <MessageOutlined />,
     tabIndex: 0,
     role: "button",
     "aria-current": session.session_id === currentSession ? "true" : undefined,
@@ -107,7 +99,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         <span className="uw-session-name">{sessionLabel(session)}</span>
         {session.status === "running" ? <Tag color="processing">运行中</Tag>
           : session.status === "awaiting_confirmation" ? <Tag color="warning">等待确认</Tag>
-            : <span className="uw-session-meta">{sessionTime(session.updated_at)}</span>}
+            : <span className="uw-session-meta">{relativeTime(session.updated_at)}</span>}
       </span>
     ),
   });

@@ -21,9 +21,7 @@ function SuspenseFallback() {
 const CapabilitiesPage = lazy(() => import('./domains/platform/catalog/CapabilitiesPage'));
 const ExpertsPage = lazy(() => import('./domains/platform/expert/ExpertsPage'));
 const ChannelsPage = lazy(() => import('./domains/platform/model/ChannelsPage'));
-const OverlayPage = lazy(() => import('./domains/platform/model/OverlayPage'));
-const PricesPage = lazy(() => import('./domains/platform/model/PricesPage'));
-const TimeBandsPage = lazy(() => import('./domains/platform/model/TimeBandsPage'));
+const ModelsPage = lazy(() => import('./domains/platform/model/ModelsPage'));
 const PlansPage = lazy(() => import('./domains/platform/plan/PlansPage'));
 const CollaborationConfigPage = lazy(
   () => import('./domains/platform/collaboration/CollaborationConfigPage'),
@@ -74,9 +72,7 @@ export default function App() {
           <Route path="/ops/catalog" element={<CapabilitiesPage />} />
           <Route path="/ops/experts" element={<ExpertsPage />} />
           <Route path="/ops/model/channels" element={<ChannelsPage />} />
-          <Route path="/ops/model/overlays" element={<OverlayPage />} />
-          <Route path="/ops/model/prices" element={<PricesPage />} />
-          <Route path="/ops/model/time-bands" element={<TimeBandsPage />} />
+          <Route path="/ops/models" element={<ModelsPage />} />
           <Route path="/ops/plan" element={<PlansPage />} />
           <Route path="/ops/collaboration/*" element={<CollaborationConfigPage />} />
           <Route path="/ops/accounts" element={<AccountsPage />} />

@@ -74,6 +74,9 @@ function stubFetch() {
     if (path === '/api/v1/admin/mail-config/summary') {
       return Promise.resolve(jsonResponse(200, {configured: false}));
     }
+    if (path === '/api/v1/admin/models') {
+      return Promise.resolve(jsonResponse(200, []));
+    }
     return Promise.resolve(jsonResponse(404, {detail: `unmocked ${path}`}));
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -272,6 +275,10 @@ describe('令牌域隔离与入口域门控', () => {
     expect(opsPaths).toContain('/ops/accounts');
     expect(opsPaths).toContain('/ops/overview');
     expect(opsPaths).toContain('/ops/collaboration');
+    expect(opsPaths).toContain('/ops/models');
+    expect(opsPaths).not.toContain('/ops/model/overlays');
+    expect(opsPaths).not.toContain('/ops/model/prices');
+    expect(opsPaths).not.toContain('/ops/model/time-bands');
     expect(opsPaths).toContain('/ops/plan');
     expect(opsPaths).not.toContain('/ops/plan/trial');
     expect(PLATFORM_NAV.flatMap(group => group.children.map(item => item.label))).toContain('套餐管理');
@@ -280,6 +287,32 @@ describe('令牌域隔离与入口域门控', () => {
     expect(opsPaths).not.toContain('/ops/platform/email');
     expect(opsPaths.filter(path => entPaths.includes(path))).toEqual([]);
   });
+});
+
+describe('模型配置路由', () => {
+  it('/ops/models 注册模型配置页并恢复菜单与面包屑', async () => {
+    storeToken('tok-ops', 'ops');
+    stubFetch();
+    renderApp('/ops/models');
+
+    expect(await screen.findByRole('heading', {name: '模型配置'})).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', {name: /模型配置$/})).toHaveClass('ant-menu-item-selected');
+    expectBreadcrumb(['平台运营', '模型与计价', '模型配置']);
+  });
+
+  it.each(['/ops/model/overlays', '/ops/model/prices', '/ops/model/time-bands'])(
+    '旧路径 %s 未注册并按未匹配路径回落',
+    async path => {
+      storeToken('tok-ops', 'ops');
+      stubFetch();
+      renderApp(path);
+
+      expect(await screen.findByRole('heading', {name: '运营概览'})).toBeInTheDocument();
+      expect(screen.queryByRole('heading', {name: '能力与默认档'})).toBeNull();
+      expect(screen.queryByRole('heading', {name: '价格与倍率'})).toBeNull();
+      expect(screen.queryByRole('heading', {name: '分时计价'})).toBeNull();
+    },
+  );
 });
 
 describe('套餐路由', () => {

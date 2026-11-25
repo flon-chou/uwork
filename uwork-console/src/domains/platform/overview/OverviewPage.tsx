@@ -1,5 +1,5 @@
 // 运营概览页（console-ui.md §7.1；UI-5）：域首页——只读源指标卡网格 + 待办 + 快捷入口。
-// 数据约束：只调列表/只读 GET（catalog/experts/channels/plans/pricing/pricing-config/
+// 数据约束：只调列表/只读 GET（catalog/experts/channels/plans/pricing/
 // reconcile daily·hourly·unpaired）；禁专家/制品 detail（人设/bindings 正文）与 POST 探活（副作用）；
 // 指标元数据级，不含会话正文/提示词/文件正文（REQ-QUALITY-04）。
 
@@ -14,7 +14,7 @@ import {listCapabilities} from '@/api/catalog';
 import {listExperts} from '@/api/expert';
 import {listChannels} from '@/api/model';
 import {listPlans} from '@/api/plan';
-import {getPricing, getPricingConfig} from '@/api/model';
+import {getPricing} from '@/api/model';
 import {getReconcileDaily, getReconcileHourly, getReconcileUnpaired} from '@/api/reconcile';
 
 export default function OverviewPage() {
@@ -26,7 +26,6 @@ export default function OverviewPage() {
   const channels = useQuery({queryKey: ['channels'], queryFn: listChannels});
   const plans = useQuery({queryKey: ['plans'], queryFn: () => listPlans()});
   const pricing = useQuery({queryKey: ['pricing'], queryFn: getPricing});
-  const pricingConfig = useQuery({queryKey: ['pricing-config'], queryFn: getPricingConfig});
   const daily = useQuery({queryKey: ['reconcile-daily'], queryFn: getReconcileDaily});
   const hourly = useQuery({queryKey: ['reconcile-hourly'], queryFn: getReconcileHourly});
   const unpaired = useQuery({queryKey: ['reconcile-unpaired'], queryFn: getReconcileUnpaired});
@@ -116,7 +115,7 @@ export default function OverviewPage() {
             label="生效价格版本"
             value={pricing.data?.rate_version ?? '—'}
             loading={pricing.isLoading}
-            onClick={() => navigate('/ops/model/prices')}
+            onClick={() => navigate('/ops/models')}
             hint="rate_version"
           />
           <MetricCard
@@ -125,13 +124,6 @@ export default function OverviewPage() {
             loading={plans.isLoading}
             onClick={() => navigate('/ops/plan')}
             hint="在售套餐数"
-          />
-          <MetricCard
-            label="公告提前天数"
-            value={pricingConfig.data?.announce_lead_days ?? '—'}
-            suffix="天"
-            loading={pricingConfig.isLoading}
-            hint="价格变更公告窗口"
           />
           <MetricCard
             label="每日对账"
@@ -181,7 +173,7 @@ export default function OverviewPage() {
               dataSource={[
                 {label: '上传制品版本', path: '/ops/catalog'},
                 {label: '发布专家定义', path: '/ops/experts'},
-                {label: '调整价格与倍率', path: '/ops/model/prices'},
+                {label: '配置模型与价格', path: '/ops/models'},
                 {label: '打开对账看板', path: '/ops/reconcile'},
               ]}
               renderItem={item => (

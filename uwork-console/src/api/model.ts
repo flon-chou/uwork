@@ -121,27 +121,6 @@ export interface ProbeResult {
   error?: string | null;
 }
 
-export interface OverlayRow {
-  model_id: string;
-  is_available: boolean;
-  display_group?: string | null;
-  sort_order: number;
-  default_level: string;
-  default_window_ratio: number;
-  level_map: unknown;
-  thinking_ineffective_risk: boolean;
-}
-
-export interface ModelView {
-  model_id: string;
-  provider?: string;
-  is_available?: boolean;
-  context_size?: number | null;
-  thinking_supported?: boolean;
-  forced_thinking?: boolean;
-  [key: string]: unknown;
-}
-
 export interface PricingModel {
   model_id: string;
   rate_version: number;
@@ -201,6 +180,34 @@ export interface ProviderPricePublishInput {
   cache_read_per_mtok: number;
   cache_write_per_mtok: number;
   source_url?: string | null;
+  effective_from: string;
+  effective_to?: string | null;
+}
+
+export interface ModelPricePublishInput {
+  model_id: string;
+  provider?: string | null;
+  cache_in_prompt_tokens?: boolean | null;
+  input_credits_per_ktok: number;
+  output_credits_per_ktok: number;
+  cache_read_credits_per_ktok: number;
+  cache_write_credits_per_ktok: number;
+  min_charge_credits: number;
+  effective_from: string;
+  effective_to?: string | null;
+}
+
+export interface TimeBandPublishInput {
+  model_id: string;
+  band_start: string;
+  band_end: string;
+  weekdays: number[];
+  pricing_mode: 'multiplier' | 'absolute';
+  multiplier?: number | null;
+  input_credits_per_ktok?: number | null;
+  output_credits_per_ktok?: number | null;
+  cache_read_credits_per_ktok?: number | null;
+  cache_write_credits_per_ktok?: number | null;
   effective_from: string;
   effective_to?: string | null;
 }
@@ -298,27 +305,13 @@ export const updateModelDefaults = (modelId: string, body: ModelDefaultsRequest)
     body,
   });
 
-export const listModels = () => request<ModelView[]>('/api/v1/models');
-
-export const publishOverlay = (modelId: string, body: Record<string, unknown>) =>
-  request(`/api/v1/admin/model-overlays/${encodeURIComponent(modelId)}`, {method: 'PUT', body});
-
-export const publishModelPrice = (body: Record<string, unknown>) =>
+export const publishModelPrice = (body: ModelPricePublishInput) =>
   request('/api/v1/admin/model-prices', {method: 'POST', body});
 
 export const publishProviderPrice = (body: ProviderPricePublishInput) =>
   request<{published: boolean}>('/api/v1/admin/provider-prices', {method: 'POST', body});
 
-export const publishTimeBand = (body: Record<string, unknown>) =>
+export const publishTimeBand = (body: TimeBandPublishInput) =>
   request('/api/v1/admin/time-bands', {method: 'POST', body});
 
 export const getPricing = () => request<PricingView>('/api/v1/pricing');
-
-export const getPricingConfig = () =>
-  request<{announce_lead_days: number}>('/api/v1/admin/pricing-config');
-
-export const putPricingConfig = (announceLeadDays: number) =>
-  request<{announce_lead_days: number}>('/api/v1/admin/pricing-config', {
-    method: 'PUT',
-    body: {announce_lead_days: announceLeadDays},
-  });

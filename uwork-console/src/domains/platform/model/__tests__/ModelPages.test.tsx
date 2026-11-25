@@ -1,13 +1,11 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {render, screen, waitFor, within} from '@/test/render';
+import {fireEvent, render, screen, waitFor, within} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import type {AdminModel} from '@/api/model';
 import ChannelsPage from '../ChannelsPage';
 import ModelPicker from '../ModelPicker';
-import OverlayPage from '../OverlayPage';
-import PricesPage from '../PricesPage';
-import TimeBandsPage, {bandCostCompare, crossesMidnight} from '../TimeBandsPage';
+import ModelsPage from '../ModelsPage';
 import {BASE_STRUCTURE_PRICE, estimateRound, ratio, ratioDisplay} from '../pricingMath';
 
 function jsonResponse(status: number, body: unknown) {
@@ -785,211 +783,264 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
   });
 });
 
-describe('OverlayPage（US-PLT-06）', () => {
-  it('官方卡字段与平台覆盖值并列；合并口径提示（能力官方卡为准、商业以云端为准）', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        jsonResponse(200, [
-          {
-            model_id: 'model-a',
-            context_size: 131072,
-            thinking_supported: true,
-            is_available: true,
-            default_level: 'medium',
-            default_window_ratio: 0.5,
-          },
-        ]),
-      ),
-    );
-    renderPage(<OverlayPage />);
-    expect(await screen.findByText('model-a')).toBeInTheDocument();
-    expect(screen.getByText('131072')).toBeInTheDocument();
-    expect(screen.getByText('支持')).toBeInTheDocument();
-    expect(screen.getByText(/能力以官方卡为准，商业以云端为准/)).toBeInTheDocument();
-  });
-
-  it('修改既有模型覆盖：PUT 目标为选中记录 model_id，非 undefined', async () => {
-    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_000}, () => {
+  async function openModel(model: AdminModel = adminModelFixture()) {
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
       if (init?.method === 'PUT') {
-        return jsonResponse(200, {});
+        return jsonResponse(200, model);
       }
-      return jsonResponse(200, [
-        {
-          model_id: 'model-a',
-          context_size: 131072,
-          thinking_supported: true,
-          is_available: true,
-          default_level: 'medium',
-          default_window_ratio: 0.5,
-        },
-      ]);
+      if (init?.method === 'POST') {
+        return jsonResponse(200, {published: true});
+      }
+      return jsonResponse(200, [model]);
     });
     vi.stubGlobal('fetch', fetchMock);
-    renderPage(<OverlayPage />);
-    await screen.findByText('model-a');
-    await userEvent.click(screen.getByText('配置覆盖'));
-    await userEvent.click(screen.getByRole('button', {name: '保存（二次确认）'}));
-    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        '/api/v1/admin/model-overlays/model-a',
-        expect.objectContaining({method: 'PUT'}),
-      ),
-    );
-  });
-});
+    renderPage(<ModelsPage />);
+    await screen.findByText(model.label);
+    await userEvent.click(screen.getByRole('button', {name: '配置'}));
+    await screen.findByLabelText('上架状态');
+    return fetchMock;
+  }
 
-describe('PricesPage（US-PLT-07）', () => {
-  it('基准模型行标注；倍率物化展示（§5.10 算例 1：6.9×）', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: unknown) => {
-        const target = String(url);
-        if (target.includes('pricing-config')) {
-          return jsonResponse(200, {announce_lead_days: 7});
-        }
-        return jsonResponse(200, {
-          rate_version: 1,
-          base_model_id: 'model-c',
-          models: [
-            {
-              model_id: 'model-a',
-              rate_version: 1,
-              input_credits_per_ktok: 1.7,
-              output_credits_per_ktok: 5.1,
-              cache_read_credits_per_ktok: 0.17,
-              cache_write_credits_per_ktok: 2.0,
-              min_charge_credits: 0,
-              cache_in_prompt_tokens: true,
-              ratio: 6.9286,
-            },
-            {
-              model_id: 'model-c',
-              rate_version: 1,
-              input_credits_per_ktok: 0.21,
-              output_credits_per_ktok: 0.84,
-              cache_read_credits_per_ktok: 0,
-              cache_write_credits_per_ktok: 0,
-              min_charge_credits: 0,
-              cache_in_prompt_tokens: false,
-              ratio: 1,
-            },
-          ],
-        });
-      }),
-    );
-    renderPage(<PricesPage />);
-    expect(await screen.findByText('基准模型')).toBeInTheDocument();
-    expect(screen.getAllByText('6.9×').length).toBeGreaterThan(0);
-  });
+  async function expandAdvanced() {
+    await userEvent.click(screen.getByText('高级价格与财务选项'));
+    expect(await screen.findByLabelText('最低计费')).toBeInTheDocument();
+  }
 
-  it('精算预览数值＝§5.10 算例 1 同值（82.25 积分）', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: unknown) => {
-        const target = String(url);
-        if (target.includes('pricing-config')) {
-          return jsonResponse(200, {announce_lead_days: 7});
-        }
-        return jsonResponse(200, {
-          rate_version: 1,
-          base_model_id: 'model-c',
-          models: [
-            {
-              model_id: 'model-a',
-              rate_version: 1,
-              input_credits_per_ktok: 1.7,
-              output_credits_per_ktok: 5.1,
-              cache_read_credits_per_ktok: 0.17,
-              cache_write_credits_per_ktok: 2.0,
-              min_charge_credits: 0,
-              cache_in_prompt_tokens: true,
-            },
-          ],
-        });
-      }),
-    );
-    renderPage(<PricesPage />);
-    await screen.findByText('model-a');
-    await userEvent.click(screen.getByRole('tab', {name: /精算预览/}));
-    await waitFor(() =>
-      expect(screen.getByText(/典型会话成本（首个模型 model-a）：82\.25 积分/)).toBeInTheDocument(),
-    );
-  });
-});
-
-describe('TimeBandsPage（US-PLT-08）', () => {
-  it('跨零点区间渲染为「跨零点」标签', async () => {
+  it('列表使用固定七列并展示服务端推导的六种状态', async () => {
+    const states: Array<[AdminModel['state'], string]> = [
+      ['disabled', '已下架'],
+      ['pending_config', '待配置'],
+      ['missing_metadata', '待适配'],
+      ['missing_channel', '缺渠道'],
+      ['missing_price', '缺价格'],
+      ['ready', '可用'],
+    ];
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
-        jsonResponse(200, {
-          rate_version: 1,
-          models: [
-            {
-              model_id: 'model-a',
-              time_bands: [
-                {
-                  id: 'b1',
-                  band_start: '23:30',
-                  band_end: '00:10',
-                  weekdays: [],
-                  pricing_mode: 'multiplier',
-                  multiplier: 0.5,
-                  rate_version: 1,
-                },
-                {
-                  id: 'b2',
-                  band_start: '09:00',
-                  band_end: '18:00',
-                  weekdays: [1, 2, 3, 4, 5],
-                  pricing_mode: 'multiplier',
-                  multiplier: 1.2,
-                  rate_version: 1,
-                },
-              ],
-            },
-          ],
-        }),
+        jsonResponse(
+          200,
+          states.map(([state], index) =>
+            adminModelFixture({
+              model_id: `model-${index}`,
+              label: `模型 ${index}`,
+              state,
+              channel_ids: state === 'ready' ? ['ch1', 'ch2'] : [],
+              upcoming_effective_from: state === 'ready' ? '2026-12-01T00:00:00Z' : null,
+            }),
+          ),
+        ),
       ),
     );
-    renderPage(<TimeBandsPage />);
-    expect(await screen.findByText('23:30–00:10')).toBeInTheDocument();
-    expect(screen.getByText('跨零点')).toBeInTheDocument();
-    expect(screen.getByText('09:00–18:00')).toBeInTheDocument();
-    expect(screen.queryByText('18:00–09:00')).toBeNull();
-    expect(screen.getByText('1,2,3,4,5')).toBeInTheDocument();
-    expect(screen.getByText('每日')).toBeInTheDocument();
+    renderPage(<ModelsPage />);
+
+    expect(await screen.findByText('模型 0')).toBeInTheDocument();
+    ['模型', '状态', '默认思考', '默认窗口', '当前价格摘要', '可路由渠道', '操作'].forEach(name => {
+      expect(screen.getByRole('columnheader', {name})).toBeInTheDocument();
+    });
+    states.forEach(([, label]) => expect(screen.getByText(label)).toBeInTheDocument());
+    expect(screen.getByText('待生效')).toBeInTheDocument();
+    expect(screen.getByText('2 个渠道')).toBeInTheDocument();
+    expect(screen.getAllByText(/输入 1.*输出 2.*缓存读 0.1.*缓存写 1.2/)).toHaveLength(6);
+    expect(screen.queryByText(/level_map|thinking_ineffective_risk|display_group|sort_order/)).toBeNull();
   });
 
-  it('重叠发布错误按服务端拦截呈现（界面只呈现）', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: unknown) => {
-        const target = String(url);
-        if (target.includes('/api/v1/admin/time-bands')) {
-          return jsonResponse(400, {
-            status: 400,
-            code: 'INTERNAL_ERROR',
-            detail: '时段带重叠：与既有 00:00–08:00 重叠，发布被拦截',
-          });
-        }
-        return jsonResponse(200, {rate_version: 1, models: []});
+  it('抽屉只读展示适配元数据、支持档位与 30～90 窗口，高级财务默认收起', async () => {
+    await openModel(
+      adminModelFixture({
+        state: 'pending_config',
+        supported_levels: ['off', 'high', 'max'],
+        default_level: 'high',
+        default_window_ratio: 0.6,
       }),
     );
-    renderPage(<TimeBandsPage />);
-    await screen.findByText('发布分时规则');
-    await userEvent.type(screen.getByLabelText('model_id'), 'model-a');
-    await userEvent.type(
-      screen.getByLabelText(/生效时间/),
-      '2026-12-01T00:00:00Z',
+
+    expect(screen.getByText(/131,072/)).toBeInTheDocument();
+    expect(screen.getByText('deepseek')).toBeInTheDocument();
+    expect(screen.getByLabelText('上架状态')).toBeInTheDocument();
+    expect(screen.getByLabelText('默认思考档')).toBeInTheDocument();
+    const windowSlider = screen.getByRole('slider', {name: '默认窗口比例'});
+    expect(windowSlider).toHaveAttribute('aria-valuemin', '30');
+    expect(windowSlider).toHaveAttribute('aria-valuemax', '90');
+    expect(windowSlider).toHaveAttribute('aria-valuenow', '60');
+    expect(screen.queryByLabelText('level_map')).toBeNull();
+    expect(screen.queryByLabelText('思考风险')).toBeNull();
+    expect(screen.queryByLabelText('展示分组')).toBeNull();
+    expect(screen.queryByLabelText('排序')).toBeNull();
+
+    await userEvent.click(screen.getByLabelText('默认思考档'));
+    expect(await screen.findByRole('option', {name: 'high'})).toBeInTheDocument();
+    expect(screen.queryByRole('option', {name: 'low'})).toBeNull();
+    await userEvent.click(screen.getByRole('option', {name: 'high'}));
+
+    expect(screen.queryByLabelText('最低计费')).toBeNull();
+    expect(screen.queryByLabelText('供应商成本价')).toBeNull();
+    await expandAdvanced();
+    expect(screen.getByText('供应商成本价')).toBeInTheDocument();
+    expect(screen.queryByLabelText('输入成本（元/百万 token）')).toBeNull();
+    await userEvent.click(screen.getByText('供应商成本价'));
+    expect(await screen.findByLabelText('输入成本（元/百万 token）')).toBeInTheDocument();
+  });
+
+  it('普通默认值调整直接保存且只提交三个业务字段', async () => {
+    const fetchMock = await openModel(adminModelFixture({supported_levels: ['medium', 'high']}));
+    await userEvent.click(screen.getByLabelText('默认思考档'));
+    await userEvent.click(
+      await screen.findByText('high', {selector: '.ant-select-item-option-content'}),
     );
-    await userEvent.click(screen.getByRole('button', {name: /发布（二次确认）/}));
+    const slider = screen.getByRole('slider', {name: '默认窗口比例'});
+    fireEvent.keyDown(slider, {key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, which: 39});
+    expect(slider).toHaveAttribute('aria-valuenow', '61');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
+    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toEqual({
+      is_available: true,
+      default_level: 'high',
+      default_window_ratio: 0.61,
+    });
+    expect(screen.queryByRole('button', {name: '确认执行'})).toBeNull();
+  });
+
+  it('非法窗口比例拒绝保存且不静默钳位', async () => {
+    const fetchMock = await openModel(adminModelFixture({default_window_ratio: 0.2}));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    expect(
+      await screen.findByText('默认窗口比例必须在 30%～90% 之间'),
+    ).toBeInTheDocument();
+    expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(0);
+  });
+
+  it('下架保存前展示影响确认', async () => {
+    const fetchMock = await openModel();
+    await userEvent.click(screen.getByLabelText('上架状态'));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    expect(await screen.findByText('二次确认：下架现有模型')).toBeInTheDocument();
+    expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
+    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toMatchObject({is_available: false});
+  });
+
+  it('用户价格变更走影响确认且不再暴露模型、供应商或版本输入', async () => {
+    const fetchMock = await openModel();
+    expect(screen.queryByLabelText('model_id')).toBeNull();
+    expect(screen.queryByLabelText('provider')).toBeNull();
+    expect(screen.queryByLabelText('rate_version')).toBeNull();
+    const input = screen.getByLabelText('输入价格（积分/千 token）');
+    await userEvent.clear(input);
+    await userEvent.type(input, '3');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    expect(await screen.findByText('二次确认：发布现有模型用户价格')).toBeInTheDocument();
+    expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
+    const body = requestBody(callsWithMethod(fetchMock, 'POST')[0]);
+    expect(body).toMatchObject({
+      model_id: 'existing-model',
+      provider: 'deepseek',
+      cache_in_prompt_tokens: true,
+      input_credits_per_ktok: 3,
+      output_credits_per_ktok: 2,
+      cache_read_credits_per_ktok: 0.1,
+      cache_write_credits_per_ktok: 1.2,
+      min_charge_credits: 0,
+    });
+    expect(body).not.toHaveProperty('rate_version');
+    expect(Number.isNaN(Date.parse(String(body.effective_from)))).toBe(false);
+  });
+
+  it('指定时间生效的用户价格提交 ISO 时间', async () => {
+    const fetchMock = await openModel();
+    await userEvent.click(screen.getByLabelText('指定时间'));
+    await userEvent.type(screen.getByLabelText('用户价格生效时间'), '2026-12-01T00:00');
+    const input = screen.getByLabelText('输入价格（积分/千 token）');
+    await userEvent.clear(input);
+    await userEvent.type(input, '3');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
     await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
-    await waitFor(() =>
-      expect(screen.getAllByText(/时段带重叠/).length).toBeGreaterThan(0),
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
+    expect(requestBody(callsWithMethod(fetchMock, 'POST')[0]).effective_from).toBe(
+      new Date('2026-12-01T00:00').toISOString(),
     );
+  });
+
+  it('高级区可维护最低计费与分时价并提交对应发布请求', async () => {
+    const fetchMock = await openModel();
+    await expandAdvanced();
+    const minimum = screen.getByLabelText('最低计费');
+    await userEvent.clear(minimum);
+    await userEvent.type(minimum, '2');
+    await userEvent.type(screen.getByLabelText('起始时刻'), '23:30');
+    await userEvent.type(screen.getByLabelText('结束时刻'), '00:10');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(2));
+    const posts = callsWithMethod(fetchMock, 'POST');
+    expect(posts.map(([url]) => url)).toEqual([
+      '/api/v1/admin/model-prices',
+      '/api/v1/admin/time-bands',
+    ]);
+    expect(requestBody(posts[0])).toMatchObject({min_charge_credits: 2});
+    expect(requestBody(posts[1])).toMatchObject({
+      model_id: 'existing-model',
+      band_start: '23:30',
+      band_end: '00:10',
+      weekdays: [],
+      pricing_mode: 'multiplier',
+      multiplier: 0.8,
+    });
+    expect(requestBody(posts[1])).not.toHaveProperty('rate_version');
+  });
+
+  it('供应商成本价默认收起且变更走影响确认', async () => {
+    const fetchMock = await openModel();
+    await expandAdvanced();
+    await userEvent.click(screen.getByText('供应商成本价'));
+    const input = await screen.findByLabelText('输入成本（元/百万 token）');
+    await userEvent.clear(input);
+    await userEvent.type(input, '2');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    expect(await screen.findByText('二次确认：发布现有模型供应商成本价')).toBeInTheDocument();
+    expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
+    const [url, init] = callsWithMethod(fetchMock, 'POST')[0];
+    expect(url).toBe('/api/v1/admin/provider-prices');
+    expect(requestBody([url, init])).toMatchObject({
+      provider: 'deepseek',
+      model_id: 'existing-model',
+      currency: 'CNY',
+      input_per_mtok: 2,
+      output_per_mtok: 0,
+      cache_read_per_mtok: 0,
+      cache_write_per_mtok: 0,
+      effective_to: null,
+    });
+  });
+
+  it('空列表与加载失败都有明确反馈', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, []));
+    vi.stubGlobal('fetch', fetchMock);
+    const view = renderPage(<ModelsPage />);
+    expect(await screen.findByText('暂无模型配置')).toBeInTheDocument();
+    view.unmount();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(500, {status: 500, code: 'INTERNAL_ERROR', detail: '模型列表读取失败'}),
+      ),
+    );
+    renderPage(<ModelsPage />);
+    expect(await screen.findByText(/模型列表加载失败，请稍后重试/)).toBeInTheDocument();
   });
 });
 
@@ -1019,11 +1070,4 @@ describe('计价公式单测（真源=软件设计 §5.2.2/§5.2.3/§5.10，注�
     expect(cost).toBe(82.25);
   });
 
-  it('跨零点判定与典型轮成本对比', () => {
-    expect(crossesMidnight('23:30', '00:10')).toBe(true);
-    expect(crossesMidnight('09:00', '18:00')).toBe(false);
-    const compare = bandCostCompare({pricing_mode: 'multiplier', multiplier: 0.5}, {input: 25.5, output: 40.8});
-    expect(compare.base).toBeCloseTo(66.3, 6);
-    expect(compare.banded).toBeCloseTo(33.15, 6);
-  });
 });

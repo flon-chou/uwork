@@ -11,7 +11,6 @@ import {
   AuditOutlined,
   BankOutlined,
   BookOutlined,
-  ClockCircleOutlined,
   DashboardOutlined,
   DesktopOutlined,
   ExportOutlined,
@@ -103,9 +102,7 @@ export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: A
     icon: <ApiOutlined />,
     children: [
       {label: '模型渠道', path: '/ops/model/channels', icon: <ApiOutlined />},
-      {label: '能力与默认档', path: '/ops/model/overlays', icon: <StarOutlined />},
-      {label: '价格与倍率', path: '/ops/model/prices', icon: <WalletOutlined />},
-      {label: '分时计价', path: '/ops/model/time-bands', icon: <ClockCircleOutlined />},
+      {label: '模型配置', path: '/ops/models', icon: <StarOutlined />},
       {label: '套餐管理', path: '/ops/plan', icon: <BankOutlined />},
     ],
   },

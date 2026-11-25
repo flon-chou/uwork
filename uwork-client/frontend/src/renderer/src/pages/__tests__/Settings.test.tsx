@@ -9,11 +9,11 @@ import {fireEvent, render, screen, waitFor} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 
-const renderSettings = () => {
+const renderSettings = (section?: "appearance" | "models" | "data" | "about") => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter><Settings /></MemoryRouter>
+      <MemoryRouter><Settings section={section} /></MemoryRouter>
     </QueryClientProvider>,
   );
 };
@@ -165,6 +165,36 @@ function stubBridge(options: {
   vi.stubGlobal("uwork", {...current, settings: current.settings});
   return {save};
 }
+
+describe("设置中心四页", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("默认显示模型页", async () => {
+    stubBridge();
+    renderSettings();
+    expect(await screen.findByText("GLM 5.2")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "导入旧能力" })).toBeNull();
+  });
+
+  it("数据页显示导入旧能力", async () => {
+    renderSettings("data");
+    expect(await screen.findByRole("button", { name: "导入旧能力" })).toBeEnabled();
+  });
+
+  it("外观页显示三选一", async () => {
+    renderSettings("appearance");
+    expect(await screen.findByRole("radio", { name: "浅色外观" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "深色外观" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "跟随系统外观" })).toBeInTheDocument();
+  });
+
+  it("关于页显示更新入口", async () => {
+    stubBridge();
+    renderSettings("about");
+    expect(await screen.findByTestId("about-update")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /检查更新/ })).toBeInTheDocument();
+  });
+});
 
 describe("模型偏好页（T-c03）", () => {
   beforeEach(() => {

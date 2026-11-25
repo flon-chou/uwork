@@ -60,12 +60,10 @@ describe("AccountMenu", () => {
     expect(authStore.get()).toBeNull();
   });
 
-  it("外观入口使用明度单轴并持久化", async () => {
+  it("账户菜单不再提供外观入口", async () => {
     renderMenu();
     await userEvent.click(await screen.findByRole("button", { name: "账户菜单" }));
-    await userEvent.click(await screen.findByText("外观"));
-    expect(await screen.findByRole("radio", { name: "深色外观" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("radio", { name: "深色外观" }));
-    await waitFor(() => expect(window.uwork.settings.setAppearance).toHaveBeenCalledWith("dark"));
+    expect(screen.queryByText("外观")).toBeNull();
+    expect(screen.queryByRole("radio", { name: "深色外观" })).toBeNull();
   });
 });

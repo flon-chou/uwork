@@ -764,7 +764,7 @@ export const SETTINGS_HOME = "/settings/models";
 ```
 T12 会把类型扩为六项，并在「偏好」与「应用」之间插入「工作空间」组；本任务不提前引用 Memory/Workspaces 页面。
 
-- [ ] **Step 1: 失败测试**
+- [x] **Step 1: 失败测试**
   - routes：top 导航为空；`/workspace` 不存在；`/settings` 与四个子路由存在。
   - AppShell：`/settings/models` 显示设置导航、无会话列表/新会话；返回应用可回应用路由。
   - SettingsNav：三组中的偏好/应用可见、四链接、选中 active。
@@ -772,20 +772,22 @@ T12 会把类型扩为六项，并在「偏好」与「应用」之间插入「�
   - AccountMenu：打开后不再出现「外观」。
   - 运行测试确认失败。
 
-- [ ] **Step 2: 路由与导航**
+- [x] **Step 2: 路由与导航**
   - `routeItems` 删 `/workspace` 与 top placement；`RouteIcon` 删除已无消费者的 `folder`（设置导航的 `SettingsIcon.folder` 独立保留）；加 `/settings` 和四子路由；`navigationItems("top")` 为空。
   - `App.tsx` `/settings` 重定向 SETTINGS_HOME；默认分支从 settingsSections 找路径，命中 `guarded(<Settings section={id}/>)`，否则 404。
   - `SettingsNav({onBack}:{onBack:()=>void})` 用 ArrowLeft/Skin/Robot/Import/InfoCircleOutlined；顶部「返回应用」按钮调 onBack，组名固定；复用 `.uw-nav-item` 与选中双通道。
   - `AppShell` 删除 `.uw-nav-top` 渲染与对应 CSS，并删 `FolderOutlined` 导入与 `ICONS.folder`；导入 useRef/useNavigate，记录最近非设置路由；`inSettings` 时 aside 用 SettingsNav，否则原品牌/新会话/列表/底部导航；账户区不变；返回回最近应用路由，无则 `/`。
 
-- [ ] **Step 3: 设置壳与页面迁移**
+- [x] **Step 3: 设置壳与页面迁移**
   - `Settings({section="models"})` 保留名称与 default 导出；页头标题/说明来自 sections；models 用 1080 容器，其余 760。
   - 原 ModelPreferencesPage＋Lock/常量迁 `ModelsPreferencesPage.tsx`（Card 去自挂宽度）；AboutAndUpdate 迁 AboutPage（保留 testid）；新建 AppearancePage（Gallery＋testid）、DataPage（导入旧能力）。
   - `AccountMenu` 删除 SkinOutlined、appearanceOpen、Gallery/Modal、appearance 项；其余不变。
 
-- [ ] **Step 4: 旧测试同步**
+- [x] **Step 4: 旧测试同步**
   - Settings.test 保持 `<Settings/>`；AboutUpdate 改 section=about；Appearance 改 section=appearance；A11yWalk 导入入口改 section=data，外观负例改外观页正例；AccountMenu 外观用例改负例。
   - `make client-check`。
+
+> T11 实施记录（2026-11-25）：路由、外壳、导航、四页与账户菜单测试先确认红灯；修正图标污染可访问名、关于页测试桩与真实设置跳转链后，目标 8 个文件 50 项通过，`make client-check` 59 个文件 314 项全绿。`/workspace` 路由与顶部导航已移除，旧 Workspace 页按依赖保留至 T12 迁移完成后删除；外观入口唯一落在设置中心。
 
 ### T12 设置中心第二步：记忆/工作空间页与旧页退役（阶段 B 渲染层 S）
 

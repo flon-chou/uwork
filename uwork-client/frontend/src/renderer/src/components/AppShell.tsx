@@ -1,11 +1,11 @@
 import {
-  AppstoreOutlined, BookOutlined, FolderOutlined, LeftOutlined, PlusOutlined,
+  AppstoreOutlined, BookOutlined, LeftOutlined, PlusOutlined,
   RightOutlined, SettingOutlined, TeamOutlined,
 } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { message } from "antd";
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { NavLink, useLocation } from "react-router";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { NavLink, useLocation, useNavigate } from "react-router";
 import { useAuthStore } from "../authStore";
 import { useChatDraft } from "../useChatDraft";
 import { navigationItems, type RouteIcon } from "../routes";
@@ -13,6 +13,7 @@ import { AccountMenu } from "./AccountMenu";
 import { OfflineBanner } from "./OfflineBanner";
 import { MigrationHint } from "./MigrationHint";
 import { SessionTree } from "./SessionTree";
+import { SettingsNav } from "./SettingsNav";
 import { UsagePopover } from "./UsagePopover";
 import "./shell.css";
 
@@ -21,8 +22,7 @@ export function isMacPlatform(): boolean {
 }
 
 const ICONS: Record<RouteIcon, ReactNode> = {
-  folder: <FolderOutlined />, book: <BookOutlined />, appstore: <AppstoreOutlined />,
-  team: <TeamOutlined />,
+  book: <BookOutlined />, appstore: <AppstoreOutlined />, team: <TeamOutlined />,
 };
 
 export function sidebarExpandLeft(isMac: boolean, isFullscreen: boolean): number {
@@ -38,6 +38,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const accountId = useAuthStore((session) => session?.accountId ?? "");
   const startDraft = useChatDraft();
   const location = useLocation();
+  const navigate = useNavigate();
+  const lastAppRoute = useRef("/");
+  const inSettings = location.pathname.startsWith("/settings");
   const { data: persistedCollapsed } = useQuery({
     queryKey: ["sidebar-collapsed"], queryFn: async () => {
       const result = await window.uwork.settings.getSidebarCollapsed?.();
@@ -55,6 +58,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
   }, []);
+  useEffect(() => {
+    if (!inSettings) lastAppRoute.current = `${location.pathname}${location.search}`;
+  }, [inSettings, location.pathname, location.search]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
@@ -101,20 +107,23 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button type="button" className="uw-collapse-btn" aria-label="折叠侧栏"
             onClick={() => toggle(true)}><LeftOutlined /></button>
         </div>
-        <div className="uw-brand"><span className="uw-brand-name">UWork</span></div>
-        <button type="button" className={`uw-newchat${inChat ? " uw-newchat-current" : ""}`}
-          onClick={() => void startDraft()} title="新会话">
-          <PlusOutlined />
-          {!collapsed && <span className="uw-newchat-label">新会话</span>}
-          {!collapsed && <span className="uw-newchat-key" aria-hidden="true">{isMac ? "⌘N" : "Ctrl N"}</span>}
-        </button>
-        <nav className="uw-nav-top" aria-label="上部导航">
-          {navigationItems("top").map(renderItem)}
-        </nav>
-        <SessionTree collapsed={collapsed} />
-        <nav className="uw-nav" aria-label="主导航">
-          {navigationItems("bottom").map(renderItem)}
-        </nav>
+        {inSettings ? (
+          <SettingsNav onBack={() => navigate(lastAppRoute.current)} />
+        ) : (
+          <>
+            <div className="uw-brand"><span className="uw-brand-name">UWork</span></div>
+            <button type="button" className={`uw-newchat${inChat ? " uw-newchat-current" : ""}`}
+              onClick={() => void startDraft()} title="新会话">
+              <PlusOutlined />
+              {!collapsed && <span className="uw-newchat-label">新会话</span>}
+              {!collapsed && <span className="uw-newchat-key" aria-hidden="true">{isMac ? "⌘N" : "Ctrl N"}</span>}
+            </button>
+            <SessionTree collapsed={collapsed} />
+            <nav className="uw-nav" aria-label="主导航">
+              {navigationItems("bottom").map(renderItem)}
+            </nav>
+          </>
+        )}
         <div className="uw-side-foot">
           <AccountMenu email={email} accountId={accountId} hasOrg={hasOrg} />
           <UsagePopover />

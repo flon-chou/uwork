@@ -41,7 +41,7 @@ function renderSettings() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <Settings />
+        <Settings section="appearance" />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -53,12 +53,13 @@ afterEach(() => {
 });
 
 describe("外观设置三选一（T-d07）", () => {
-  it("设置页移除外观与皮肤入口，只保留旧能力导入", async () => {
+  it("外观页显示三选一且不再提供皮肤入口", async () => {
     stubSettingsBridge("system");
     renderSettings();
-    expect(await screen.findByRole("button", { name: "导入旧能力" })).toBeEnabled();
-    expect(screen.queryByTestId("appearance-mode")).toBeNull();
+    expect(await screen.findByTestId("appearance-mode")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "浅色外观" })).toBeInTheDocument();
     expect(screen.queryByTestId("appearance-theme")).toBeNull();
+    expect(screen.queryByRole("button", { name: "导入旧能力" })).toBeNull();
   });
 
   it("明度单轴 store 即时更新，不恢复第二套外观状态", () => {
@@ -79,7 +80,7 @@ describe("外观设置三选一（T-d07）", () => {
   it("负例：设置面无壁纸/拟态玻璃/自定义 CSS 注入入口", async () => {
     stubSettingsBridge();
     renderSettings();
-    await screen.findByRole("button", { name: "导入旧能力" });
+    await screen.findByTestId("appearance-mode");
     for (const banned of ["壁纸", "玻璃", "自定义 CSS", "CSS 注入"]) {
       expect(screen.queryByText(new RegExp(banned))).not.toBeInTheDocument();
     }

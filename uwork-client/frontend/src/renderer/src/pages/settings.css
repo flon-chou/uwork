@@ -1,0 +1,8 @@
+.uw-page-inner > .ant-card,
+.uw-page-inner-narrow > .ant-card {
+  width: 100%;
+}
+
+.uw-page-head {
+  margin-bottom: 16px;
+}

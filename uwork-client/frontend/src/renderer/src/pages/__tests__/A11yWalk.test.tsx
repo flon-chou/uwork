@@ -57,7 +57,7 @@ afterEach(() => {
 describe("键盘走查与可访问名（T-d09）", () => {
   it("设置页移除外观段，保留可访问的旧能力导入入口", async () => {
     stubUwork();
-    withProviders(<Settings />);
+    withProviders(<Settings section="data" />);
     expect(await screen.findByRole("button", { name: "导入旧能力" })).toBeEnabled();
     expect(screen.queryByTestId("appearance-mode")).toBeNull();
     expect(screen.queryByTestId("appearance-theme")).toBeNull();
@@ -65,7 +65,7 @@ describe("键盘走查与可访问名（T-d09）", () => {
 
   it("检查更新按钮可达且有可访问名（role=button）", async () => {
     stubUwork();
-    withProviders(<Settings />);
+    withProviders(<Settings section="about" />);
     expect(await screen.findByRole("button", { name: /检查更新/ })).toBeInTheDocument();
   });
 });

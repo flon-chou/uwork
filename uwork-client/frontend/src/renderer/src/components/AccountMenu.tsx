@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import {
-  BankOutlined, LogoutOutlined, SettingOutlined, SkinOutlined,
+  BankOutlined, LogoutOutlined, SettingOutlined,
 } from "@ant-design/icons";
 import { Button, Dropdown, Modal, Typography, message } from "antd";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { authStore } from "../authStore";
-import { AppearanceGallery } from "./AppearanceGallery";
 
 export interface AccountMenuProps {
   email: string;
@@ -17,7 +16,6 @@ export interface AccountMenuProps {
 export function AccountMenu({ email, accountId, hasOrg }: AccountMenuProps) {
   const navigate = useNavigate();
   const [logoutOpen, setLogoutOpen] = useState(false);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const { data: dataRoot } = useQuery({
     queryKey: ["data-root"], staleTime: Infinity, queryFn: () => window.uwork.app.dataRoot(),
   });
@@ -47,7 +45,6 @@ export function AccountMenu({ email, accountId, hasOrg }: AccountMenuProps) {
       ),
     },
     ...(hasOrg ? [{ key: "org", icon: <BankOutlined />, label: "我的组织", onClick: () => navigate("/organization") }] : []),
-    { key: "appearance", icon: <SkinOutlined />, label: "外观", onClick: () => setAppearanceOpen(true) },
     { key: "settings", icon: <SettingOutlined />, label: "设置", onClick: () => navigate("/settings") },
     { key: "logout", icon: <LogoutOutlined />, danger: true, label: "退出登录", onClick: () => setLogoutOpen(true) },
   ];
@@ -63,9 +60,6 @@ export function AccountMenu({ email, accountId, hasOrg }: AccountMenuProps) {
       <Modal open={logoutOpen} title="确认退出登录" okText="退出" cancelText="取消"
         onOk={() => void logout()} onCancel={() => setLogoutOpen(false)}>
         退出后将清除本地凭据，需重新登录。
-      </Modal>
-      <Modal open={appearanceOpen} title="外观" footer={null} onCancel={() => setAppearanceOpen(false)}>
-        <AppearanceGallery />
       </Modal>
     </>
   );

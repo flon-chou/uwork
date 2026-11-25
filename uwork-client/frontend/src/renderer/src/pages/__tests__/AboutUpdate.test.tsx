@@ -32,7 +32,7 @@ function renderSettings() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <Settings />
+        <Settings section="about" />
       </MemoryRouter>
     </QueryClientProvider>,
   );

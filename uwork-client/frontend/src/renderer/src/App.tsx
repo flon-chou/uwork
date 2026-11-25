@@ -12,8 +12,6 @@ import { Billing } from "./pages/Billing";
 import { Settings } from "./pages/Settings";
 // 阶段 5 T-d09：离线横幅（断网边界提示；登录态在外壳主卡内常挂）
 import { OfflineBanner } from "./components/OfflineBanner";
-// 阶段 5 T-a02：工作空间页（左侧两组数据面）
-import { Workspace } from "./pages/Workspace";
 // 阶段 5 T-a07：会话工作台（AntD X 消息流＋打断）
 import { Chat } from "./pages/Chat";
 import Knowledge from "./pages/Knowledge";
@@ -25,6 +23,7 @@ import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
+import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
 
 /** T-a07：路由参数→Chat props 适配（sessionId/agentId 由导航态携带）。 */
 function ChatRouteWithParams() {
@@ -117,6 +116,9 @@ export function App() {
     loggedIn ? <AppShell>{page}</AppShell> : <Navigate to="/login" replace />;
 
   const elementFor = (path: string): React.ReactNode => {
+    if (path === "/settings") return <Navigate to={SETTINGS_HOME} replace />;
+    const settingsSection = settingsSections.find((section) => settingsPath(section.id) === path);
+    if (settingsSection !== undefined) return guarded(<Settings section={settingsSection.id} />);
     switch (path) {
       case "/": return loggedIn ? <AppShell><Chat sessionId={null} agentId={null} /></AppShell> : <Navigate to="/login" replace />;
       case "/login": return <Login />;
@@ -125,8 +127,6 @@ export function App() {
       case "/invite": return inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />;
       case "/organization": return guarded(<Organization />);
       case "/billing": return loggedIn ? <AppShell><Billing /></AppShell> : <GuestFrame><Billing /></GuestFrame>;
-      case "/settings": return guarded(<Settings />);
-      case "/workspace": return guarded(<Workspace />);
       case "/chat": return guarded(<Chat sessionId={null} agentId={null} />);
       case "/chat/:sessionId/:agentId": return guarded(<ChatRouteWithParams />);
       case "/knowledge": return guarded(<Knowledge />);

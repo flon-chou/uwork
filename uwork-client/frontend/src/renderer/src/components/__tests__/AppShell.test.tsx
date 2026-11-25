@@ -17,11 +17,11 @@ function LocationProbe() {
   return <div data-testid="location">{location.pathname}{location.search}</div>;
 }
 
-function renderShell(route = "/chat") {
+function renderShell(route = "/chat", initialEntries?: string[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[route]}>
+      <MemoryRouter initialEntries={initialEntries ?? [route]}>
         <Routes>
           <Route path="*" element={<AppShell><p>页面</p></AppShell>} />
         </Routes>
@@ -162,12 +162,29 @@ describe("侧栏折叠（US-CLI-16）", () => {
   });
 });
 
+describe("设置中心外壳", () => {
+  it("设置路由切换左栏导航，不渲染会话列表与新会话", async () => {
+    renderShell("/settings/models");
+    expect(await screen.findByRole("navigation", { name: "设置导航" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("会话与空间列表")).toBeNull();
+    expect(screen.queryByRole("button", { name: /新会话/ })).toBeNull();
+  });
+
+  it("返回应用回到进入设置前的路由", async () => {
+    renderShell("/chat");
+    await userEvent.click(await screen.findByRole("link", { name: "设置" }));
+    await screen.findByRole("navigation", { name: "设置导航" });
+    await userEvent.click(screen.getByRole("button", { name: "返回应用" }));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat"));
+  });
+});
+
 describe("外壳导航（Q6/Q13）", () => {
   it("底部三项平铺锚定，无分组标题与概览；计费入口不在导航", async () => {
     renderShell();
     const nav = screen.getByLabelText("主导航");
     expect(await screen.findByRole("link", { name: /知识库/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /工作空间/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /工作空间/ })).toBeNull();
     for (const label of ["专家", "能力市场", "知识库"]) {
       expect(withinNav(nav, label)).toBe(true);
     }

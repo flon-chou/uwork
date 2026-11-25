@@ -1,4 +1,4 @@
-export type RouteIcon = "folder" | "book" | "appstore" | "team";
+export type RouteIcon = "book" | "appstore" | "team";
 export type NavPlacement = "top" | "bottom";
 
 export interface RouteItem {
@@ -10,7 +10,6 @@ export interface RouteItem {
 
 export const routeItems: RouteItem[] = [
   { path: "/", label: "新会话" },
-  { path: "/workspace", label: "工作空间", icon: "folder", placement: "top" },
   { path: "/experts", label: "专家", icon: "team", placement: "bottom" },
   { path: "/capabilities", label: "能力市场", icon: "appstore", placement: "bottom" },
   { path: "/knowledge", label: "知识库", icon: "book", placement: "bottom" },
@@ -18,6 +17,10 @@ export const routeItems: RouteItem[] = [
   { path: "/billing", label: "计费与套餐" },
   { path: "/organization", label: "我的组织" },
   { path: "/settings", label: "设置" },
+  { path: "/settings/appearance", label: "外观" },
+  { path: "/settings/models", label: "模型" },
+  { path: "/settings/data", label: "数据与迁移" },
+  { path: "/settings/about", label: "关于与更新" },
   { path: "/migration", label: "导入旧能力" },
   { path: "/chat", label: "新会话" },
   { path: "/chat/:sessionId/:agentId", label: "会话" },

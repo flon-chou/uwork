@@ -57,18 +57,31 @@ final class ChannelUpstreamRequest {
     }
 
     static HttpRequest modelsRequest(String baseUrl, String apiKey, Duration timeout) {
+        return preflightRequest(baseUrl, apiKey, ParamMapping.OPENAI, timeout);
+    }
+
+    static HttpRequest preflightRequest(
+            String baseUrl, String apiKey, String protocol, Duration timeout) {
         validateBaseUrl(baseUrl);
         validateApiKey(apiKey);
+        if (!ParamMapping.OPENAI.equals(protocol) && !ParamMapping.ANTHROPIC.equals(protocol)) {
+            throw parameterRejected("渠道协议仅允许 openai/anthropic");
+        }
         String normalizedBase = baseUrl;
         while (normalizedBase.endsWith("/")) {
             normalizedBase = normalizedBase.substring(0, normalizedBase.length() - 1);
         }
-        return HttpRequest.newBuilder()
-                .uri(URI.create(normalizedBase + "/models"))
-                .header("Authorization", "Bearer " + apiKey)
+        boolean anthropic = ParamMapping.ANTHROPIC.equals(protocol);
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create(normalizedBase + (anthropic ? "/v1/models" : "/models")))
                 .timeout(timeout)
-                .GET()
-                .build();
+                .GET();
+        if (anthropic) {
+            builder.header("x-api-key", apiKey).header("anthropic-version", "2023-06-01");
+        } else {
+            builder.header("Authorization", "Bearer " + apiKey);
+        }
+        return builder.build();
     }
 
     private static boolean containsControl(String value) {

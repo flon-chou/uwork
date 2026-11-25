@@ -5,6 +5,9 @@
       "provider": "dashscope",
       "label": "百炼（OpenAI 兼容模式）",
       "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "protocol": "openai",
+      "max_retries": 1,
+      "timeout_ms": 120000,
       "param_mapping": {
         "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "enable_thinking", "thinking_budget"]
       },
@@ -14,6 +17,9 @@
       "provider": "deepseek",
       "label": "DeepSeek",
       "base_url": "https://api.deepseek.com/v1",
+      "protocol": "openai",
+      "max_retries": 1,
+      "timeout_ms": 120000,
       "param_mapping": {
         "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "reasoning_effort"]
       },
@@ -23,6 +29,9 @@
       "provider": "zhipu",
       "label": "智谱 GLM（兼容端点，无官方模型类）",
       "base_url": "https://open.bigmodel.cn/api/paas/v4",
+      "protocol": "openai",
+      "max_retries": 1,
+      "timeout_ms": 120000,
       "param_mapping": {
         "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "enable_thinking", "thinking_budget", "reasoning_effort"]
       },
@@ -32,6 +41,9 @@
       "provider": "moonshot",
       "label": "Kimi",
       "base_url": "https://api.moonshot.cn/v1",
+      "protocol": "openai",
+      "max_retries": 1,
+      "timeout_ms": 120000,
       "param_mapping": {
         "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "reasoning_effort", "enable_thinking"]
       },
@@ -41,6 +53,9 @@
       "provider": "minimax",
       "label": "MiniMax（官方类 MiniMaxChatModel）",
       "base_url": "https://api.minimax.chat/v1",
+      "protocol": "openai",
+      "max_retries": 1,
+      "timeout_ms": 120000,
       "param_mapping": {
         "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "thinking_enable", "thinking"]
       },
@@ -50,6 +65,9 @@
       "provider": "openai",
       "label": "OpenAI",
       "base_url": "https://api.openai.com/v1",
+      "protocol": "openai",
+      "max_retries": 1,
+      "timeout_ms": 120000,
       "param_mapping": {
         "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "response_format", "reasoning_effort"]
       },

@@ -2,7 +2,6 @@ package com.uwork.server.gateway;
 
 import cn.hutool.crypto.digest.DigestUtil;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Component;
@@ -50,13 +49,13 @@ public class GatewayCodec {
 
     /** 上游请求体：白名单过滤＋渠道字段映射（param_mapping 数据驱动）＋上游模型名替换。 */
     public byte[] encodeUpstream(
-            GatewayChatRequest request, Map<String, Object> paramMapping, String upstreamModelId) {
+            GatewayChatRequest request, ParamMapping paramMapping, String upstreamModelId) {
         return whitelistEncode(presentFields(request), paramMapping, upstreamModelId);
     }
 
     /** Anthropic 上游请求体（§6.9 协议字段面）：同一白名单/映射/模型名替换语义。 */
     public byte[] encodeAnthropicUpstream(
-            AnthropicMessagesRequest request, Map<String, Object> paramMapping, String upstreamModelId) {
+            AnthropicMessagesRequest request, ParamMapping paramMapping, String upstreamModelId) {
         Map<String, Object> present = new LinkedHashMap<>();
         if (request.messages() != null) present.put("messages", request.messages());
         if (request.system() != null) present.put("system", request.system());
@@ -70,13 +69,9 @@ public class GatewayCodec {
 
     /** 白名单编码共用体：present＝显式出现过的字段（null＝未配置不下发，§9.10-①）。 */
     private byte[] whitelistEncode(
-            Map<String, Object> present, Map<String, Object> paramMapping, String upstreamModelId) {
-        @SuppressWarnings("unchecked")
-        List<String> passthrough = (List<String>) paramMapping.getOrDefault("passthrough_fields", List.of());
-        @SuppressWarnings("unchecked")
-        Map<String, String> rename =
-                (Map<String, String>) paramMapping.getOrDefault("rename", Map.of());
-        Set<String> allowed = Set.copyOf(passthrough);
+            Map<String, Object> present, ParamMapping paramMapping, String upstreamModelId) {
+        Set<String> allowed = Set.copyOf(paramMapping.passthroughFields());
+        Map<String, String> rename = paramMapping.rename() == null ? Map.of() : paramMapping.rename();
         Map<String, Object> out = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : present.entrySet()) {
             if (!allowed.contains(entry.getKey())) {

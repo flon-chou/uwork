@@ -12,7 +12,7 @@ import com.sun.net.httpserver.HttpServer;
 import com.uwork.server.gateway.ChannelAdminService;
 import com.uwork.server.gateway.ChannelKeyCipher;
 import com.uwork.server.gateway.ChannelModelSyncService;
-import com.uwork.server.mail.DevLogMailSender;
+import com.uwork.server.it.support.GatewayProvision;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -58,7 +58,6 @@ class ChannelModelSyncIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired DevLogMailSender mailBox;
     @Autowired ChannelAdminService channelAdmin;
     @Autowired ChannelKeyCipher cipher;
     @Autowired ChannelModelSyncService syncService;
@@ -71,9 +70,10 @@ class ChannelModelSyncIT extends ItBase {
     void setup() throws Exception {
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_model_channel");
-        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "channel-model-sync-op@example.com");
+        operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
         upstream = new ModelListServer("{\"data\":[{\"id\":\"model-a\"}]}");
         channelId = createChannel("openai", "active", "[]");
+        upstream.hits.set(0);
     }
 
     @AfterEach
@@ -87,7 +87,7 @@ class ChannelModelSyncIT extends ItBase {
 
     @Test
     void syncReturnsCandidatesWithoutWritingCatalog() throws Exception {
-        Timestamp before = channelAdmin.updatedAtOf(channelAdmin.find(channelId));
+        Timestamp before = channelAdmin.find(channelId).updatedAt();
 
         MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
@@ -101,7 +101,7 @@ class ChannelModelSyncIT extends ItBase {
 
         assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo("[]");
         assertThat(channelAdmin.find(channelId).status()).isEqualTo("active");
-        assertThat(channelAdmin.updatedAtOf(channelAdmin.find(channelId))).isEqualTo(before);
+        assertThat(channelAdmin.find(channelId).updatedAt()).isEqualTo(before);
         assertThat(upstream.hits.get()).isEqualTo(1);
         assertThat(syncService.activeBodyDeadlines()).isZero();
         assertThat(upstream.method.get()).isEqualTo("GET");
@@ -120,11 +120,7 @@ class ChannelModelSyncIT extends ItBase {
     void syncNormalizesDeduplicatesAndMarksExistingCandidates() throws Exception {
         String catalog = "[{\"model_id\":\"platform-existing\",\"upstream_model_id\":\"model-existing-upstream\"},"
                 + "{\"model_id\":\"model-b\",\"upstream_model_id\":\"other-b\"}]";
-        mvc.perform(patch("/api/v1/admin/channels/{id}", channelId)
-                        .header("Authorization", ItAccounts.bearer(operatorToken))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model_catalog\":" + catalog + "}"))
-                .andExpect(status().isOk());
+        addModels(channelId, "{\"models\":" + catalog + "}");
         String before = channelAdmin.find(channelId).modelCatalogJson();
         upstream.respond(200, "{\"data\":[{\"id\":\" model-a \",\"ignored\":true},"
                 + "{\"id\":\"model-a\"},{\"id\":\"model-b\"},"
@@ -144,13 +140,11 @@ class ChannelModelSyncIT extends ItBase {
         assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo(before);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"anthropic", "future-protocol"})
-    void unsupportedProtocolsReturnManualFallbackWithoutUpstreamCall(String protocol) throws Exception {
+    @Test
+    void unsupportedProtocolReturnsManualFallbackWithoutUpstreamCall() throws Exception {
         jdbc.update(
-                "UPDATE business_model_channel SET param_mapping = JSON_SET(param_mapping, '$.protocol', ?)"
-                        + " WHERE id = ?",
-                protocol,
+                "UPDATE business_model_channel SET custom_protocol = ? WHERE id = ?",
+                "anthropic",
                 channelId);
 
         MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
@@ -165,14 +159,13 @@ class ChannelModelSyncIT extends ItBase {
         assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo("[]");
         assertThat(auditCount("admin.channel.models.sync_failed")).isEqualTo(1);
         assertThat(auditMetadata("admin.channel.models.sync_failed"))
-                .doesNotContain(TEST_KEY, "api_key", "cipher", protocol);
+                .doesNotContain(TEST_KEY, "api_key", "cipher", "anthropic");
     }
 
     @Test
     void unsupportedProtocolKeepsManualAddFallback() throws Exception {
         jdbc.update(
-                "UPDATE business_model_channel SET param_mapping = JSON_SET(param_mapping, '$.protocol', 'anthropic')"
-                        + " WHERE id = ?",
+                "UPDATE business_model_channel SET custom_protocol = 'anthropic' WHERE id = ?",
                 channelId);
 
         mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
@@ -248,8 +241,6 @@ class ChannelModelSyncIT extends ItBase {
 
     @Test
     void syncStalledBodyReturns502WithinDeadlineWithoutLeakingTasksOrThreads() throws Exception {
-        jdbc.update("UPDATE business_model_channel SET retry_policy = JSON_SET(retry_policy, '$.timeout_ms', 120000)"
-                + " WHERE id = ?", channelId);
         upstream.stall();
         long baselineBodyDeadlines = syncService.activeBodyDeadlines();
         Set<Thread> baselineDeadlineThreads = bodyDeadlineThreads();
@@ -367,7 +358,7 @@ class ChannelModelSyncIT extends ItBase {
     void syncMalformedStoredUrlReturnsGeneric502WithoutLeak() throws Exception {
         String marker = "stored-url-secret";
         jdbc.update(
-                "UPDATE business_model_channel SET base_url = ? WHERE id = ?",
+                "UPDATE business_model_channel SET custom_base_url = ? WHERE id = ?",
                 "https://user:" + marker + "@127.0.0.1:" + upstream.port() + "/v1?token=" + marker,
                 channelId);
 
@@ -390,7 +381,7 @@ class ChannelModelSyncIT extends ItBase {
             mvc.perform(patch("/api/v1/admin/channels/{id}", channelId)
                             .header("Authorization", ItAccounts.bearer(operatorToken))
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"base_url\":\"http://127.0.0.1:" + replacement.port()
+                            .content("{\"custom_base_url\":\"http://127.0.0.1:" + replacement.port()
                                     + "/v1\",\"api_key\":\"" + newKey + "\"}"))
                     .andExpect(status().isOk())
                     .andExpect(result -> assertThat(result.getResponse().getContentAsString())
@@ -426,7 +417,8 @@ class ChannelModelSyncIT extends ItBase {
 
     @Test
     void modelEndpointsRequireOperator() throws Exception {
-        String userToken = ItAccounts.registerUser(mvc, mailBox, jdbc, "channel-model-sync-user@example.com");
+        String userToken = GatewayProvision.seedAccountAndLogin(
+                mvc, jdbc, "channel-model-sync-user@example.com");
         String batch = "{\"models\":[{\"model_id\":\"platform-a\",\"upstream_model_id\":\"model-a\"}]}";
 
         mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
@@ -441,6 +433,11 @@ class ChannelModelSyncIT extends ItBase {
         mvc.perform(delete("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
                         .header("Authorization", ItAccounts.bearer(userToken)))
                 .andExpect(status().isForbidden());
+        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+                        .header("Authorization", ItAccounts.bearer(userToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"upstream_model_id\":\"upstream-a\"}"))
+                .andExpect(status().isForbidden());
         mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId))
                 .andExpect(status().isUnauthorized());
 
@@ -451,7 +448,7 @@ class ChannelModelSyncIT extends ItBase {
     }
 
     @Test
-    void batchAddIsIdempotentByModelAndUpstreamIdentifiers() throws Exception {
+    void batchAddIsIdempotentByPlatformModelWithoutMergingEqualUpstreamIds() throws Exception {
         addModels(channelId,
                 "{\"models\":[{\"model_id\":\"platform-existing\",\"upstream_model_id\":\"upstream-existing\"}]}");
         jdbc.update("DELETE FROM system_audit_event");
@@ -468,12 +465,14 @@ class ChannelModelSyncIT extends ItBase {
                         .content(batch))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.channel_id").value(channelId))
-                .andExpect(jsonPath("$.added").value(1))
-                .andExpect(jsonPath("$.skipped").value(4));
+                .andExpect(jsonPath("$.added").value(3))
+                .andExpect(jsonPath("$.skipped").value(2));
 
         JsonNode expected = JSON.readTree("[{\"model_id\":\"platform-existing\","
                 + "\"upstream_model_id\":\"upstream-existing\"},"
-                + "{\"model_id\":\"platform-a\",\"upstream_model_id\":\"upstream-a\"}]");
+                + "{\"model_id\":\"platform-a\",\"upstream_model_id\":\"upstream-a\"},"
+                + "{\"model_id\":\"platform-new\",\"upstream_model_id\":\"upstream-existing\"},"
+                + "{\"model_id\":\"platform-duplicate\",\"upstream_model_id\":\"upstream-a\"}]");
         assertThat(storedCatalog(channelId)).isEqualTo(expected);
         assertThat(auditCount("admin.channel.models.added")).isEqualTo(1);
         assertThat(auditMetadata("admin.channel.models.added"))
@@ -483,7 +482,7 @@ class ChannelModelSyncIT extends ItBase {
                         + " WHERE action = 'admin.channel.models.added'");
         assertThat(addedAudit.get("actor_type")).isEqualTo("operator");
         assertThat(addedAudit.get("subject_id")).isEqualTo(channelId);
-        Timestamp beforeRepeat = channelAdmin.updatedAtOf(channelAdmin.find(channelId));
+        Timestamp beforeRepeat = channelAdmin.find(channelId).updatedAt();
 
         mvc.perform(post("/api/v1/admin/channels/{id}/models", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken))
@@ -494,7 +493,7 @@ class ChannelModelSyncIT extends ItBase {
                 .andExpect(jsonPath("$.skipped").value(5));
 
         assertThat(storedCatalog(channelId)).isEqualTo(expected);
-        assertThat(channelAdmin.updatedAtOf(channelAdmin.find(channelId))).isEqualTo(beforeRepeat);
+        assertThat(channelAdmin.find(channelId).updatedAt()).isEqualTo(beforeRepeat);
         assertThat(auditCount("admin.channel.models.added")).isEqualTo(1);
     }
 
@@ -516,6 +515,34 @@ class ChannelModelSyncIT extends ItBase {
 
         assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo("[]");
         assertThat(auditCount("admin.channel.models.added")).isZero();
+    }
+
+    @Test
+    void upstreamIdCanBeEditedButPlatformIdIsNotAccepted() throws Exception {
+        addModels(channelId,
+                "{\"models\":[{\"model_id\":\"platform-a\",\"upstream_model_id\":\"upstream-a\"}]}");
+
+        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}",
+                        channelId, "platform-a")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"upstream_model_id\":\"upstream-renamed\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.model_catalog[0].model_id").value("platform-a"))
+                .andExpect(jsonPath("$.model_catalog[0].upstream_model_id").value("upstream-renamed"));
+        JsonNode before = storedCatalog(channelId);
+
+        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}",
+                        channelId, "platform-a")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model_id\":\"platform-b\",\"upstream_model_id\":\"upstream-b\"}"))
+                .andExpect(status().isBadRequest());
+        assertThat(storedCatalog(channelId)).isEqualTo(before);
+        assertThat(auditCount("admin.channel.models.updated")).isEqualTo(1);
+        assertThat(auditMetadata("admin.channel.models.updated"))
+                .contains("platform-a")
+                .doesNotContain(TEST_KEY, "api_key", "cipher");
     }
 
     @Test
@@ -727,21 +754,27 @@ class ChannelModelSyncIT extends ItBase {
         String body = "{"
                 + "\"name\":\"sync-channel\","
                 + "\"provider\":\"deepseek\","
-                + "\"base_url\":\"http://127.0.0.1:" + upstream.port() + "/v1/\","
-                + "\"api_key\":\"" + TEST_KEY + "\","
-                + "\"priority\":0,\"weight\":1,"
-                + "\"retry_policy\":{\"max_retries\":1,\"timeout_ms\":2000},"
-                + "\"param_mapping\":{\"passthrough_fields\":[\"model\"],\"protocol\":\""
-                + protocol + "\"},"
-                + "\"model_catalog\":" + catalogJson + ","
-                + "\"status\":\"" + status + "\"}";
+                + "\"custom_base_url\":\"http://127.0.0.1:" + upstream.port() + "/v1/\","
+                + "\"custom_protocol\":\"" + protocol + "\","
+                + "\"api_key\":\"" + TEST_KEY + "\"}";
         MvcResult result = mvc.perform(post("/api/v1/admin/channels")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
                 .andReturn();
-        return JSON.readTree(result.getResponse().getContentAsString()).path("id").asText();
+        String id = JSON.readTree(result.getResponse().getContentAsString()).path("id").asText();
+        if (!"[]".equals(catalogJson)) {
+            addModels(id, "{\"models\":" + catalogJson + "}");
+        }
+        if (!"active".equals(status)) {
+            mvc.perform(patch("/api/v1/admin/channels/{id}", id)
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\":\"" + status + "\"}"))
+                    .andExpect(status().isOk());
+        }
+        return id;
     }
 
     /** 本地模型列表夹具：只监听回环地址，响应内容可由每个用例精确替换。 */

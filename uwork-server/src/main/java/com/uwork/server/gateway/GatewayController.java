@@ -39,6 +39,7 @@ public class GatewayController {
 
     private final AdmissionService admission;
     private final ChannelRouter router;
+    private final ChannelAdapterService adapters;
     private final ErrorClassifier classifier;
     private final GatewayCodec codec;
     private final UpstreamClient upstream;
@@ -49,6 +50,7 @@ public class GatewayController {
     public GatewayController(
             AdmissionService admission,
             ChannelRouter router,
+            ChannelAdapterService adapters,
             ErrorClassifier classifier,
             GatewayCodec codec,
             UpstreamClient upstream,
@@ -58,6 +60,7 @@ public class GatewayController {
                     com.uwork.server.RecoveryProbeAccessor recoveryProbe) {
         this.admission = admission;
         this.router = router;
+        this.adapters = adapters;
         this.classifier = classifier;
         this.codec = codec;
         this.upstream = upstream;
@@ -129,29 +132,17 @@ public class GatewayController {
         String model = anthropic ? anthropicRequest.model() : openaiRequest.model();
         boolean stream = Boolean.TRUE.equals(anthropic ? anthropicRequest.stream() : openaiRequest.stream());
         String digest = GatewayCodec.digestOf(rawBody);
-        // 渠道级参数映射干跑校验（T05：显式 400 先于 admit 的资价校验；只校验不发送）；
-        // 协议一致性同段核验（§6.9）：入口协议与渠道 param_mapping.protocol 须匹配，不静默错协议转发
-        var precheckCandidates = router.route(model);
-        boolean channelAnthropic = isAnthropicChannel(precheckCandidates.get(0).channel());
-        if (channelAnthropic != anthropic) {
-            throw new ApiException(
-                    ApiError.GATEWAY_PARAM_REJECTED,
-                    HttpStatus.BAD_REQUEST,
-                    "入口协议与渠道 param_mapping.protocol 不匹配（该模型首选渠道协议＝"
-                            + (channelAnthropic ? "anthropic" : "openai") + "）");
-        }
+        String requiredProtocol = anthropic ? ParamMapping.ANTHROPIC : ParamMapping.OPENAI;
+        List<Candidate> candidates = router.route(model, requiredProtocol);
+        Candidate first = candidates.get(0);
+        ChannelRuntimeConfig firstConfig = adapters.resolve(first.channel());
         if (anthropic) {
             codec.encodeAnthropicUpstream(
-                    anthropicRequest,
-                    paramMappingOf(precheckCandidates.get(0).channel()),
-                    precheckCandidates.get(0).upstreamModelId());
+                    anthropicRequest, firstConfig.paramMapping(), first.upstreamModelId());
         } else {
-            codec.encodeUpstream(
-                    openaiRequest,
-                    paramMappingOf(precheckCandidates.get(0).channel()),
-                    precheckCandidates.get(0).upstreamModelId());
+            codec.encodeUpstream(openaiRequest, firstConfig.paramMapping(), first.upstreamModelId());
         }
-        Admission adm = admission.admit(token, replyId, requestId, model, digest, stream);
+        Admission adm = admission.admit(token, replyId, requestId, model, digest, stream, candidates);
         if (adm.replayed()) {
             StreamingResponseBody body = out -> out.write(replayMarker(requestId));
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
@@ -160,15 +151,18 @@ public class GatewayController {
             recoveryProbe.blockAt("ADMITTED_BEFORE_SEND"); // T08 恢复-1 注入点：已准入、未发送
         }
 
-        List<Candidate> candidates = router.route(model);
         final GatewayChatRequest openaiReq = openaiRequest;
         final AnthropicMessagesRequest anthropicReq = anthropicRequest;
         java.util.function.Function<Candidate, byte[]> encodeCandidate = anthropic
                 ? candidate -> codec.encodeAnthropicUpstream(
-                        anthropicReq, paramMappingOf(candidate.channel()), candidate.upstreamModelId())
+                        anthropicReq,
+                        adapters.resolve(candidate.channel()).paramMapping(),
+                        candidate.upstreamModelId())
                 : candidate -> codec.encodeUpstream(
-                        openaiReq, paramMappingOf(candidate.channel()), candidate.upstreamModelId());
-        SentAttempt sent = sendWithFailover(adm, candidates, encodeCandidate, stream, anthropic);
+                        openaiReq,
+                        adapters.resolve(candidate.channel()).paramMapping(),
+                        candidate.upstreamModelId());
+        SentAttempt sent = sendWithFailover(adm, candidates, encodeCandidate, stream);
         String upstreamRequestId =
                 sent.response().headers().firstValue("x-request-id").orElse(null);
         metering.onUpstreamAccepted(adm.requestId(), sent.retrySeq(), upstreamRequestId, stream);
@@ -304,8 +298,7 @@ public class GatewayController {
             Admission adm,
             List<Candidate> candidates,
             java.util.function.Function<Candidate, byte[]> encodeCandidate,
-            boolean stream,
-            boolean anthropicProtocol) {
+            boolean stream) {
         int candidateIndex = 0;
         int retrySeq = 0;
         int sameChannelRetries = 0;
@@ -321,14 +314,15 @@ public class GatewayController {
             UpstreamResponse response = null;
             Integer failureStatus = null;
             String failureName = null;
+            ChannelRuntimeConfig config = adapters.resolve(candidate.channel());
             try {
                 response = upstream.send(
-                        candidate.channel().baseUrl(),
+                        config.baseUrl(),
                         admission.decryptKey(candidate.channel()),
                         upstreamBody,
                         stream,
-                        anthropicProtocol,
-                        Duration.ofMillis(RetryPolicy.timeoutMs(candidate.channel().retryPolicyJson())));
+                        ParamMapping.ANTHROPIC.equals(config.protocol()),
+                        Duration.ofMillis(config.timeoutMs()));
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
                     failureStatus = response.statusCode();
                     failureName = "HTTP_" + failureStatus;
@@ -349,7 +343,7 @@ public class GatewayController {
                                 "上游返回 " + failureStatus + "（" + failureName + "）")
                         .withProperty("http_status", failureStatus == null ? -1 : failureStatus);
             }
-            int maxRetries = RetryPolicy.maxRetries(candidate.channel().retryPolicyJson());
+            int maxRetries = config.maxRetries();
             if (errorClass == Class.RETRYABLE && sameChannelRetries < maxRetries) {
                 sameChannelRetries++;
             } else {
@@ -370,19 +364,6 @@ public class GatewayController {
                     candidates.get(candidateIndex).channel(),
                     candidates.get(candidateIndex).upstreamModelId());
         }
-    }
-
-    private Map<String, Object> paramMappingOf(ChannelRepository.ChannelRow channel) {
-        try {
-            return new tools.jackson.databind.ObjectMapper().readValue(channel.paramMappingJson(), Map.class);
-        } catch (Exception e) {
-            return Map.of();
-        }
-    }
-
-    /** 渠道协议（§6.9 2026-11-22）：param_mapping.protocol＝anthropic 走 Anthropic 转发，缺省 openai。 */
-    private boolean isAnthropicChannel(ChannelRepository.ChannelRow channel) {
-        return "anthropic".equals(paramMappingOf(channel).get("protocol"));
     }
 
     private static byte[] replayMarker(String requestId) {

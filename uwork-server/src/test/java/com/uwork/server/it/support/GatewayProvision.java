@@ -4,6 +4,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.hutool.crypto.digest.DigestUtil;
+import com.uwork.server.shared.PasswordHasher;
+import com.uwork.server.shared.ShortId;
 import java.security.KeyPairGenerator;
 import java.util.Base64;
 import org.springframework.http.MediaType;
@@ -14,13 +16,50 @@ import org.springframework.test.web.servlet.MvcResult;
 /** 网关链 IT 共享开通设施：账号→设备→网关令牌→价格→渠道→批次→预检。 */
 public final class GatewayProvision {
 
+    private static final String IT_PASSWORD = "it-pass-phrase";
+
     private GatewayProvision() {}
 
     public record Provisioned(String accessToken, String gatewayToken) {}
 
+    public static String bootstrapOperator(MockMvc mvc, JdbcTemplate jdbc) throws Exception {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_account WHERE primary_email = 'super@uwork.io'",
+                Integer.class);
+        if (count == null || count == 0) {
+            jdbc.update(
+                    "INSERT INTO business_account (id, primary_email, email_verified_at, password_hash,"
+                            + " display_name, platform_role, status) VALUES ('ops000000001', 'super@uwork.io',"
+                            + " NOW(6), ?, '平台运营', 'operator', 'active')",
+                    PasswordHasher.encode("UWork@2026"));
+        }
+        MvcResult result = mvc.perform(post("/api/v1/admin/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"super@uwork.io\",\"password\":\"UWork@2026\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        return com.jayway.jsonpath.JsonPath.read(
+                result.getResponse().getContentAsString(), "$.access_token");
+    }
+
+    public static String seedAccountAndLogin(MockMvc mvc, JdbcTemplate jdbc, String email) throws Exception {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_account WHERE primary_email = ?", Integer.class, email);
+        if (count == null || count == 0) {
+            jdbc.update(
+                    "INSERT INTO business_account (id, primary_email, email_verified_at, password_hash,"
+                            + " display_name, status) VALUES (?, ?, NOW(6), ?, ?, 'active')",
+                    ShortId.next(),
+                    email,
+                    PasswordHasher.encode(IT_PASSWORD),
+                    "IT用户");
+        }
+        return com.uwork.server.it.ItAccounts.loginEmail(mvc, email);
+    }
+
     public static Provisioned registerLoginDeviceToken(MockMvc mvc, JdbcTemplate jdbc,
             com.uwork.server.mail.DevLogMailSender mailBox, String email) throws Exception {
-        String access = com.uwork.server.it.ItAccounts.registerAndLogin(mvc, mailBox, email);
+        String access = seedAccountAndLogin(mvc, jdbc, email);
         String gatewayToken = issueGatewayToken(mvc, jdbc, access);
         return new Provisioned(access, gatewayToken);
     }
@@ -55,7 +94,6 @@ public final class GatewayProvision {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
                         + " effective_from) VALUES ('prc00000000z', 'model-a', 'deepseek', 1, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, " + minCharge + ", '2026-01-01 00:00:00')");
-        // T05：供应商成本行（逐尝试冻结成本快照的种子；provider 与 seedChannel 对齐）
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
@@ -65,14 +103,25 @@ public final class GatewayProvision {
     }
 
     public static void seedChannel(MockMvc mvc, String operatorToken, String baseUrl) throws Exception {
-        mvc.perform(post("/api/v1/admin/channels")
+        seedChannel(mvc, operatorToken, baseUrl, "openai");
+    }
+
+    public static void seedChannel(
+            MockMvc mvc, String operatorToken, String baseUrl, String protocol) throws Exception {
+        MvcResult created = mvc.perform(post("/api/v1/admin/channels")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"z-primary\",\"provider\":\"deepseek\",\"base_url\":\""
-                                + baseUrl + "\",\"api_key\":\"sk-z\",\"retry_policy\":{\"max_retries\":0},"
-                                + "\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\","
-                                + "\"stream\",\"enable_thinking\",\"thinking_budget\",\"reasoning_effort\"]},"
-                                + "\"model_catalog\":[{\"model_id\":\"model-a\","
+                        .content("{\"name\":\"it-channel\",\"provider\":\"deepseek\",\"api_key\":\"sk-z\","
+                                + "\"custom_base_url\":\"" + baseUrl + "\",\"custom_protocol\":\""
+                                + protocol + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String channelId = com.jayway.jsonpath.JsonPath.read(
+                created.getResponse().getContentAsString(), "$.id");
+        mvc.perform(post("/api/v1/admin/channels/" + channelId + "/models")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"models\":[{\"model_id\":\"model-a\","
                                 + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
                 .andExpect(status().isOk());
     }

@@ -85,9 +85,16 @@ public class ChannelModelSyncService {
             throw e;
         }
 
+        final ChannelRuntimeConfig config;
+        try {
+            config = admin.runtimeConfig(channel);
+        } catch (RuntimeException e) {
+            throw recordSyncFailure(channelId, -1, start,
+                    upstreamError("上游模型列表请求失败，请检查渠道连接或手动添加模型", -1));
+        }
         final List<CatalogEntry> catalog;
         try {
-            requireOpenAIProtocol(channel);
+            requireOpenAIProtocol(config);
             catalog = readCatalogStrict(channel.modelCatalogJson());
         } catch (RuntimeException e) {
             recordSyncFailure(channelId, -1, start);
@@ -100,7 +107,7 @@ public class ChannelModelSyncService {
             // 解密、URL/密钥校验与请求头构造都必须处于统一失败边界内，避免存储值进入异常响应。
             String apiKey = admin.decryptKey(channel);
             HttpRequest request = ChannelUpstreamRequest.modelsRequest(
-                    channel.baseUrl(), apiKey, Duration.ofMillis(RetryPolicy.timeoutMs(channel.retryPolicyJson())));
+                    config.baseUrl(), apiKey, Duration.ofMillis(config.timeoutMs()));
             HttpResponse<InputStream> response =
                     http.send(request, HttpResponse.BodyHandlers.ofInputStream());
             httpStatus = response.statusCode();
@@ -139,7 +146,7 @@ public class ChannelModelSyncService {
         return new SyncResult(channel.id(), Instant.now(), candidates);
     }
 
-    /** 行锁串行化读改写；同 model_id 或同 upstream_model_id 均跳过，重复请求不写库、不追加审计。 */
+    /** 行锁串行化读改写；平台模型 ID 是幂等身份，不同平台模型不因上游字符串相同而合并。 */
     @Transactional
     public BatchResult addModels(String channelId, List<CatalogEntry> requested) {
         ChannelRow channel = admin.findForUpdate(channelId);
@@ -152,7 +159,7 @@ public class ChannelModelSyncService {
                 throw new IllegalArgumentException("models 元素必须是非空对象");
             }
             CatalogEntry entry = new CatalogEntry(model.modelId(), model.upstreamModelId());
-            boolean duplicate = merged.stream().anyMatch(existing -> sameIdentifier(existing, entry));
+            boolean duplicate = merged.stream().anyMatch(existing -> existing.modelId().equals(entry.modelId()));
             if (duplicate) {
                 skipped++;
             } else {
@@ -175,6 +182,34 @@ public class ChannelModelSyncService {
                             "skipped", skipped));
         }
         return new BatchResult(channel.id(), added, skipped);
+    }
+
+    /** 只替换上游模型标识，平台模型 ID 由路径寻址且不可修改。 */
+    @Transactional
+    public void updateUpstreamModelId(String channelId, String modelId, String upstreamModelId) {
+        CatalogEntry replacement = new CatalogEntry(modelId, upstreamModelId);
+        ChannelRow channel = admin.findForUpdate(channelId);
+        List<CatalogEntry> catalog = readCatalogStrict(channel.modelCatalogJson());
+        CatalogEntry before = catalog.stream()
+                .filter(entry -> entry.modelId().equals(modelId))
+                .findFirst()
+                .orElseThrow(() -> new ApiException(
+                        ApiError.GATEWAY_MODEL_NOT_FOUND, HttpStatus.NOT_FOUND, "渠道模型不存在：" + modelId));
+        List<CatalogEntry> updated = catalog.stream()
+                .map(entry -> entry.modelId().equals(modelId) ? replacement : entry)
+                .toList();
+        admin.replaceModelCatalog(channel.id(), updated);
+        audit.write(
+                "admin.channel.models.updated",
+                "model_channel",
+                channel.id(),
+                catalogSnapshot(catalog),
+                Map.of(
+                        "model_count", updated.size(),
+                        "model_ids", modelIds(updated),
+                        "model_id", modelId,
+                        "before_upstream_model_id", before.upstreamModelId(),
+                        "after_upstream_model_id", upstreamModelId));
     }
 
     /** 移除平台模型映射；空目录明确不再参与路由，审计只记录模型标识与数量，不记录密钥。 */
@@ -249,21 +284,8 @@ public class ChannelModelSyncService {
         return List.copyOf(candidates);
     }
 
-    private void requireOpenAIProtocol(ChannelRow channel) {
-        String protocol = ParamMapping.OPENAI;
-        try {
-            JsonNode mapping = mapper.readTree(channel.paramMappingJson());
-            if (mapping == null || !mapping.isObject()) {
-                throw new IllegalArgumentException("渠道参数映射无效");
-            }
-            JsonNode value = mapping.path("protocol");
-            if (!value.isMissingNode() && !value.isNull()) {
-                protocol = value.asText();
-            }
-        } catch (Exception ignored) {
-            throw unsupportedSync();
-        }
-        if (!ParamMapping.OPENAI.equals(protocol)) {
+    private void requireOpenAIProtocol(ChannelRuntimeConfig config) {
+        if (!ParamMapping.OPENAI.equals(config.protocol())) {
             throw unsupportedSync();
         }
     }
@@ -284,10 +306,6 @@ public class ChannelModelSyncService {
         } catch (Exception e) {
             throw new IllegalArgumentException("渠道模型目录无效，请先修复后再操作");
         }
-    }
-
-    private static boolean sameIdentifier(CatalogEntry left, CatalogEntry right) {
-        return left.modelId().equals(right.modelId()) || left.upstreamModelId().equals(right.upstreamModelId());
     }
 
     private static Map<String, Object> catalogSnapshot(List<CatalogEntry> catalog) {

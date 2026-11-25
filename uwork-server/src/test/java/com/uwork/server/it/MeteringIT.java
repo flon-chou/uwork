@@ -9,6 +9,7 @@ import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.billing.CallAccountService;
 import com.uwork.server.billing.ReconcileJob;
 import com.uwork.server.it.support.FakeUpstreamServer;
+import com.uwork.server.it.support.GatewayProvision;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
@@ -39,7 +40,6 @@ class MeteringIT extends ItBase {
     @Autowired CallAccountService accounting;
     @Autowired ReconcileJob reconcile;
     @Autowired com.uwork.server.gateway.MeteringEndpoint metering;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
     String operatorToken;
 
     private FakeUpstreamServer upstream;
@@ -81,9 +81,9 @@ class MeteringIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         upstream = FakeUpstreamServer.start();
-        accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "metering-user@example.com");
+        accessToken = GatewayProvision.seedAccountAndLogin(mvc, jdbc, "metering-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
-        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "metering-op@example.com");
+        operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
         seedPrice();
         registerDeviceAndIssueToken();
         seedChannel();
@@ -499,17 +499,7 @@ class MeteringIT extends ItBase {
 
 
     private void seedChannel() throws Exception {
-        mvc.perform(post("/api/v1/admin/channels")
-                .header("Authorization", ItAccounts.bearer(operatorToken))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"mt-primary\",\"provider\":\"deepseek\",\"base_url\":\""
-                                + upstream.baseUrl() + "\",\"api_key\":\"sk-upstream-it\","
-                                + "\"retry_policy\":{\"max_retries\":0},"
-                                + "\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\","
-                                + "\"stream\"]},"
-                                + "\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
-                .andExpect(status().isOk());
+        GatewayProvision.seedChannel(mvc, operatorToken, upstream.baseUrl());
     }
 
     private void seedLot(String amount) {

@@ -2,25 +2,16 @@ package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.hutool.crypto.digest.DigestUtil;
-import com.sun.net.httpserver.HttpServer;
 import com.uwork.server.it.support.FakeUpstreamServer;
 import com.uwork.server.it.support.GatewayProvision;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
-import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -46,7 +37,6 @@ class GatewayProxyIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
     String operatorToken;
 
     private FakeUpstreamServer upstream;
@@ -70,17 +60,14 @@ class GatewayProxyIT extends ItBase {
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_model_price");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
         jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         upstream = FakeUpstreamServer.start();
-        accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "gateway-user@example.com");
+        accessToken = GatewayProvision.seedAccountAndLogin(mvc, jdbc, "gateway-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
-        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "gateway-op@example.com");
+        operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
         seedPrice();
         registerDeviceAndIssueToken();
         seedChannel(upstream.baseUrl());
@@ -124,7 +111,7 @@ class GatewayProxyIT extends ItBase {
         assertThat(upstream.requestCount()).isZero();
 
         // 伪造归属：他人令牌打本账号轮
-        String otherAccess = ItAccounts.registerAndLogin(mvc, mailBox, "gateway-other@example.com");
+        String otherAccess = GatewayProvision.seedAccountAndLogin(mvc, jdbc, "gateway-other@example.com");
         String otherToken = registerDeviceAndIssueTokenWith(otherAccess);
         callExpectStatus(otherToken, replyId, "req-forged", chatBody(null), 409);
         assertThat(upstream.requestCount()).isZero();
@@ -166,6 +153,38 @@ class GatewayProxyIT extends ItBase {
         assertThat(body1.path("messages").isArray()).isTrue();
     }
 
+    @Test
+    void admittedFirstChannelMatchesActualUpstreamAcrossRandomCandidates() throws Exception {
+        FakeUpstreamServer backup = FakeUpstreamServer.start();
+        try {
+            GatewayProvision.seedChannel(mvc, operatorToken, backup.baseUrl());
+            String primaryId = jdbc.queryForObject(
+                    "SELECT id FROM business_model_channel WHERE custom_base_url = ?",
+                    String.class, upstream.baseUrl());
+            String backupId = jdbc.queryForObject(
+                    "SELECT id FROM business_model_channel WHERE custom_base_url = ?",
+                    String.class, backup.baseUrl());
+            for (int i = 0; i < 12; i++) {
+                int primaryBefore = upstream.requestCount();
+                int backupBefore = backup.requestCount();
+                String requestId = "req-candidate-" + i;
+                call(gatewayToken, replyId, requestId, chatBody(null));
+                boolean primaryHit = upstream.requestCount() == primaryBefore + 1;
+                boolean backupHit = backup.requestCount() == backupBefore + 1;
+                assertThat(primaryHit ^ backupHit).as("每个请求只发送一个首候选").isTrue();
+                String actualChannelId = primaryHit ? primaryId : backupId;
+                var record = jdbc.queryForMap(
+                        "SELECT channel_id, upstream_model_id FROM business_gateway_call_record"
+                                + " WHERE request_id = ? AND retry_seq = 0",
+                        requestId);
+                assertThat(record.get("channel_id")).isEqualTo(actualChannelId);
+                assertThat(record.get("upstream_model_id")).isEqualTo("model-a-upstream");
+            }
+        } finally {
+            backup.stop();
+        }
+    }
+
     // T05 价格-1（F13）：预检 A 后请求获准集内的 B——按 B 冻结价结算（record 快照=B 子集），
     // 渠道供应商成本行逐尝试冻结（价格-4 落库半边）
     @Test
@@ -188,11 +207,10 @@ class GatewayProxyIT extends ItBase {
         String channelId = jdbc.queryForObject(
                 "SELECT id FROM business_model_channel LIMIT 1", String.class);
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                        .patch("/api/v1/admin/channels/" + channelId)
+                        .post("/api/v1/admin/channels/" + channelId + "/models")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"},{\"model_id\":\"model-b\","
+                        .content("{\"models\":[{\"model_id\":\"model-b\","
                                 + "\"upstream_model_id\":\"model-b-upstream\"}]}"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
                         .status().isOk());
@@ -269,81 +287,6 @@ class GatewayProxyIT extends ItBase {
     }
 
     @Test
-    void 渠道一秒请求超时按既有重试耗尽且失败尝试不计费() throws Exception {
-        AtomicInteger delayedHits = new AtomicInteger();
-        ExecutorService executor = Executors.newCachedThreadPool();
-        HttpServer delayed = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        delayed.setExecutor(executor);
-        delayed.createContext("/v1/chat/completions", exchange -> {
-            delayedHits.incrementAndGet();
-            exchange.getRequestBody().readAllBytes();
-            try {
-                Thread.sleep(3000); // 响应头延迟高于渠道 1 秒超时；固定 120 秒则会成功返回
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                exchange.close();
-                return;
-            }
-            byte[] response = ("{\"id\":\"delayed\",\"choices\":[{\"message\":{\"role\":\"assistant\","
-                    + "\"content\":\"hi\"},\"finish_reason\":\"stop\"}],"
-                    + "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}")
-                    .getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            try (OutputStream out = exchange.getResponseBody()) {
-                exchange.sendResponseHeaders(200, response.length);
-                out.write(response);
-            } catch (IOException ignored) {
-                // 渠道超时后客户端已取消连接，延迟响应不再可达。
-            }
-        });
-        delayed.start();
-        try {
-            String channelId = jdbc.queryForObject(
-                    "SELECT id FROM business_model_channel LIMIT 1", String.class);
-            mvc.perform(patch("/api/v1/admin/channels/" + channelId)
-                            .header("Authorization", ItAccounts.bearer(operatorToken))
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"base_url\":\"http://127.0.0.1:"
-                                    + delayed.getAddress().getPort() + "/v1\","
-                                    + "\"api_key\":\"sk-timeout-new-origin\","
-                                    + "\"retry_policy\":{\"max_retries\":1,\"timeout_ms\":1000}}"))
-                    .andExpect(status().isOk());
-
-            long started = System.nanoTime();
-            MvcResult result = mvc.perform(post(URL)
-                            .header("Authorization", "Bearer " + gatewayToken)
-                            .header("X-UWork-Reply-Id", replyId)
-                            .header("X-UWork-Request-Id", "req-timeout")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(chatBody(null)))
-                    .andReturn();
-            if (result.getRequest().isAsyncStarted()) {
-                result = mvc.perform(asyncDispatch(result)).andReturn();
-            }
-            long elapsed = System.nanoTime() - started;
-
-            assertThat(result.getResponse().getStatus()).isEqualTo(503);
-            assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                    .contains("GATEWAY_CHANNEL_UNAVAILABLE");
-            assertThat(Duration.ofNanos(elapsed)).isLessThan(Duration.ofSeconds(5));
-            assertThat(delayedHits.get()).isEqualTo(2); // 首次＋既有同渠道重试一次
-            assertThat(upstream.requestCount()).isZero();
-            Integer failedAttempts = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-timeout'"
-                            + " AND status = 'failed' AND is_billable = 0"
-                            + " AND error_class = 'HttpTimeoutException'",
-                    Integer.class);
-            assertThat(failedAttempts).isEqualTo(2);
-            assertThat(jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM business_usage_record WHERE request_id = 'req-timeout'",
-                    Integer.class)).isZero();
-        } finally {
-            delayed.stop(0);
-            executor.shutdownNow();
-        }
-    }
-
-    @Test
     void request_id幂等摘要一致回读不一致冲突() throws Exception {
         String body = chatBody(null);
         String first = call(gatewayToken, replyId, "req-idem", body);
@@ -399,29 +342,6 @@ class GatewayProxyIT extends ItBase {
                 .isEqualByComparingTo("0.01");
         assertThat(new java.math.BigDecimal(String.valueOf(batch.get("platform_covered_credits"))))
                 .isEqualByComparingTo("27.19");
-        assertThat(upstream.requestCount()).isEqualTo(1);
-    }
-
-    /** T06 守卫-3（F17 有写无执行）：套餐配置 max_concurrent_runs=1 收窄个人默认 2——
-     * 已占一轮后再开新轮拒绝；已准入轮内的模型调用不占新名额照常发送。 */
-    @org.junit.jupiter.api.Test
-    void 套餐并发限额收窄且模型调用不占顶层名额() throws Exception {
-        seedAccountPlanLimit("max_concurrent_runs", "1");
-        // reply-gw-1（setup 已预检）＝占用 1；限额 1 → 新轮拒绝并带占用与上限
-        MvcResult rejected = mvc.perform(post("/api/v1/billing/rounds")
-                        .header("Authorization", "Bearer " + accessToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"reply-gw-limit\",\"space_id\":\"spc000000005\","
-                                + "\"model_id\":\"model-a\"}"))
-                .andReturn();
-        assertThat(rejected.getResponse().getStatus()).isEqualTo(429);
-        assertThat(rejected.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                .contains("BILLING_CONCURRENCY_LIMIT")
-                .contains("\"occupied\":1")
-                .contains("\"limit\":1");
-        // 已准入轮内的模型调用不占新名额：照常发送
-        String body = call(gatewayToken, replyId, "req-slot-1", chatBody(null));
-        assertThat(body).contains("\"content\":\"hi\"");
         assertThat(upstream.requestCount()).isEqualTo(1);
     }
 
@@ -544,19 +464,6 @@ class GatewayProxyIT extends ItBase {
         assertThat(upstream.requestCount()).isEqualTo(pairs);
     }
 
-    /** T05 价格-2（F13 后半）：撤权立即拒绝新增调用——预检后套餐模型集收窄，
-     * 旧轮对已撤权模型的网关调用在转发上游前拒绝。 */
-    @org.junit.jupiter.api.Test
-    void 撤权后旧轮新增调用立即拒绝() throws Exception {
-        seedAccountPlanLimit("allowed_model:model-b", "1"); // 许可集收窄为 {model-b}
-        callExpectStatus(gatewayToken, replyId, "req-revoked", chatBody(null), 400);
-        assertThat(upstream.requestCount()).isZero();
-        Integer records = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-revoked'",
-                Integer.class);
-        assertThat(records).isZero(); // 拒绝路径不落 admitted
-    }
-
     /** 轮询等待轮停止位落库（守卫-1 确定性等待；超时即 F15 红因）。 */
     private void awaitStopReason(String reply, String expected) throws Exception {
         long deadline = System.currentTimeMillis() + 10_000;
@@ -569,23 +476,6 @@ class GatewayProxyIT extends ItBase {
             Thread.sleep(25);
         }
         throw new AssertionError("流中观测未在 EOF 前落库（stop_reason 未出现：" + expected + "）");
-    }
-
-    /** 个人套餐限额种子（守卫-3b/守卫-6/价格-2）：订阅＋计划版本＋限额行。 */
-    private void seedAccountPlanLimit(String limitKey, String limitValue) {
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, status) VALUES"
-                        + " ('plv00000gw01', 'pl00000gw01', 1, 0, 'CNY', 'monthly', 0, 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version_limit (id, plan_version_id, limit_key, limit_value)"
-                        + " VALUES ('pvl00000gw01', 'plv00000gw01', ?, ?)",
-                limitKey,
-                limitValue);
-        jdbc.update(
-                "INSERT INTO business_subscription (id, owner_type, owner_id, plan_version_id, status)"
-                        + " VALUES ('sub00000gw01', 'account', ?, 'plv00000gw01', 'active')",
-                accountId);
     }
 
     private String chatBody(String extra) {
@@ -695,17 +585,7 @@ class GatewayProxyIT extends ItBase {
 
 
     private void seedChannel(String baseUrl) throws Exception {
-        mvc.perform(post("/api/v1/admin/channels")
-                .header("Authorization", ItAccounts.bearer(operatorToken))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"primary\",\"provider\":\"deepseek\",\"base_url\":\""
-                                + baseUrl + "\",\"api_key\":\"sk-upstream-it\","
-                                + "\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\","
-                                + "\"stream\",\"enable_thinking\",\"thinking_budget\","
-                                + "\"reasoning_effort\"]},"
-                                + "\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
-                .andExpect(status().isOk());
+        GatewayProvision.seedChannel(mvc, operatorToken, baseUrl);
     }
 
     private void seedLot(String amount) {

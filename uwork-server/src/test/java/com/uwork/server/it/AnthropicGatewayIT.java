@@ -59,9 +59,6 @@ class AnthropicGatewayIT extends ItBase {
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_model_price");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
@@ -76,21 +73,8 @@ class AnthropicGatewayIT extends ItBase {
         gatewayToken = provisioned.gatewayToken();
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
         GatewayProvision.seedPrice(jdbc, 0.1);
-        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "ant-operator@example.com");
-        // Anthropic 协议渠道：param_mapping.protocol=anthropic（§6.9）；provider 仅关联
-        // 供应商成本价（T05 准入），与 seedPrice 的 deepseek 行对齐；上游模型名替换 model-a→model-a-upstream
-        mvc.perform(post("/api/v1/admin/channels")
-                        .header("Authorization", "Bearer " + operatorToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"ant-primary\",\"provider\":\"deepseek\",\"base_url\":\""
-                                + upstream.anthropicBaseUrl() + "\",\"api_key\":\"sk-z\","
-                                + "\"retry_policy\":{\"max_retries\":0},"
-                                + "\"param_mapping\":{\"protocol\":\"anthropic\",\"passthrough_fields\":"
-                                + "[\"model\",\"messages\",\"system\",\"max_tokens\",\"stream\","
-                                + "\"thinking\",\"temperature\",\"top_p\"]},"
-                                + "\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
-                .andExpect(status().isOk());
+        operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
+        GatewayProvision.seedChannel(mvc, operatorToken, upstream.anthropicBaseUrl(), "anthropic");
     }
 
     @AfterEach
@@ -264,9 +248,9 @@ class AnthropicGatewayIT extends ItBase {
         assertThat(row.get("output_tokens")).isNull();
     }
 
-    /** 协议路由边界：Anthropic 入口命中缺省 openai 协议渠道＝显式拒绝，不静默错协议转发。 */
+    /** 协议路由边界：Anthropic 入口没有协议一致候选＝明确无可用渠道。 */
     @Test
-    void anthropic入口命中openai渠道显式拒绝() throws Exception {
+    void anthropic入口命中openai渠道返回无可用渠道() throws Exception {
         jdbc.update("DELETE FROM business_model_channel");
         GatewayProvision.seedChannel(mvc, operatorToken, upstream.baseUrl()); // 缺省 openai 协议
         // 拒绝发生在干跑校验阶段（先于准入），无需开轮
@@ -278,9 +262,9 @@ class AnthropicGatewayIT extends ItBase {
                         .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":10}"))
                 .andReturn();
-        assertThat(mismatch.getResponse().getStatus()).isEqualTo(400);
+        assertThat(mismatch.getResponse().getStatus()).isEqualTo(503);
         assertThat(mismatch.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                .contains("GATEWAY_PARAM_REJECTED");
+                .contains("GATEWAY_CHANNEL_UNAVAILABLE");
         assertThat(upstream.requestCount()).isZero();
     }
 }

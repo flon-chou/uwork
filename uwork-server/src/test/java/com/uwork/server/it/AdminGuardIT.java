@@ -19,7 +19,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import com.uwork.server.audit.AuditQueryService;
-import com.uwork.server.mail.DevLogMailSender;
+import com.uwork.server.it.support.FakeUpstreamServer;
+import com.uwork.server.it.support.GatewayProvision;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -37,7 +38,6 @@ class AdminGuardIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired DevLogMailSender mailBox;
 
     String operatorToken;
     String operatorAccountId;
@@ -46,16 +46,16 @@ class AdminGuardIT extends ItBase {
     void clean() throws Exception {
         jdbc.update("DELETE FROM system_audit_event");
         jdbc.update("DELETE FROM business_model_channel");
-        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "guard-operator@example.com");
+        operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
         operatorAccountId =
                 jdbc.queryForObject(
-                        "SELECT id FROM business_account WHERE primary_email = 'guard-operator@example.com'",
+                        "SELECT id FROM business_account WHERE primary_email = 'super@uwork.io'",
                         String.class);
     }
 
     @Test
     void nonOperatorIsForbiddenWithDeniedAuditAndNoSideEffect() throws Exception {
-        String token = ItAccounts.registerAndLogin(mvc, mailBox, "guard-user@example.com");
+        String token = GatewayProvision.seedAccountAndLogin(mvc, jdbc, "guard-user@example.com");
         mvc.perform(post("/api/v1/admin/channels")
                         .header("Authorization", ItAccounts.bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -91,17 +91,21 @@ class AdminGuardIT extends ItBase {
         mvc.perform(patch("/api/v1/admin/channels/" + channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"api_key\":\"sk-guard-2\",\"priority\":5}"))
+                        .content("{\"api_key\":\"sk-guard-2\",\"name\":\"guarded\",\"status\":\"disabled\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.priority").value(5));
+                .andExpect(jsonPath("$.name").value("guarded"))
+                .andExpect(jsonPath("$.status").value("disabled"));
         String auditJson =
                 jdbc.queryForObject(
                         "SELECT metadata FROM system_audit_event WHERE action = 'admin.channel.updated'",
                         String.class);
         JsonNode metadata = JSON.readTree(auditJson);
-        assertThat(metadata.path("before").path("priority").asInt()).isZero();
-        assertThat(metadata.path("after").path("priority").asInt()).isEqualTo(5);
+        assertThat(metadata.path("before").path("name").asText()).isEqualTo("primary");
+        assertThat(metadata.path("after").path("name").asText()).isEqualTo("guarded");
+        assertThat(metadata.path("after").path("status").asText()).isEqualTo("disabled");
         assertThat(metadata.path("after").path("api_key_rotated").asBoolean()).isTrue();
+        assertThat(metadata.toString()).doesNotContain("sk-guard-2", "priority", "weight",
+                "retry_policy", "param_mapping");
         var actor =
                 jdbc.queryForMap(
                         "SELECT actor_type, actor_id, subject_type, subject_id, outcome FROM"
@@ -127,7 +131,7 @@ class AdminGuardIT extends ItBase {
                 .andExpect(jsonPath("$.items[0].actor_type").value("operator"))
                 .andExpect(jsonPath("$.items[0].metadata.after.provider").value("deepseek"));
         // 非命名筛选维度的其他操作人不出现
-        ItAccounts.registerAndLogin(mvc, mailBox, "guard-other@example.com");
+        GatewayProvision.seedAccountAndLogin(mvc, jdbc, "guard-other@example.com");
         MvcResult result =
                 mvc.perform(get("/api/v1/admin/audit-events")
                                 .header("Authorization", ItAccounts.bearer(operatorToken))
@@ -156,31 +160,34 @@ class AdminGuardIT extends ItBase {
 
     @Test
     void auditQueryIsOperatorOnly() throws Exception {
-        String token = ItAccounts.registerAndLogin(mvc, mailBox, "guard-query@example.com");
+        String token = GatewayProvision.seedAccountAndLogin(mvc, jdbc, "guard-query@example.com");
         mvc.perform(get("/api/v1/admin/audit-events").header("Authorization", ItAccounts.bearer(token)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ADMIN_FORBIDDEN"));
     }
 
     private String createChannel(String apiKey) throws Exception {
-        MvcResult result =
-                mvc.perform(post("/api/v1/admin/channels")
-                                .header("Authorization", ItAccounts.bearer(operatorToken))
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(channelBody().replace("sk-live-X", apiKey)))
-                        .andExpect(status().isOk())
-                        .andReturn();
-        return JSON.readTree(result.getResponse().getContentAsString()).path("id").asText();
+        FakeUpstreamServer upstream = FakeUpstreamServer.start();
+        try {
+            String body = "{\"name\":\"primary\",\"provider\":\"deepseek\","
+                    + "\"custom_base_url\":\"" + upstream.baseUrl() + "\","
+                    + "\"custom_protocol\":\"openai\",\"api_key\":"
+                    + JSON.writeValueAsString(apiKey) + "}";
+            MvcResult result = mvc.perform(post("/api/v1/admin/channels")
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            return JSON.readTree(result.getResponse().getContentAsString()).path("id").asText();
+        } finally {
+            upstream.stop();
+        }
     }
 
     private static String channelBody() {
         return "{\"name\":\"primary\",\"provider\":\"deepseek\","
-                + "\"base_url\":\"http://upstream.invalid/v1\","
-                + "\"api_key\":\"sk-live-X\","
-                + "\"priority\":0,\"weight\":1,"
-                + "\"retry_policy\":{\"max_retries\":2,\"timeout_ms\":30000},"
-                + "\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\",\"stream\","
-                + "\"enable_thinking\",\"thinking_budget\",\"reasoning_effort\"]},"
-                + "\"model_catalog\":[]}";
+                + "\"custom_base_url\":\"http://127.0.0.1:9/v1\","
+                + "\"custom_protocol\":\"openai\",\"api_key\":\"sk-live-X\"}";
     }
 }

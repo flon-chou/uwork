@@ -54,7 +54,6 @@ class GatewayRecoveryIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
     @Autowired ReconcileJob recovery;
     @Autowired com.uwork.server.gateway.UpstreamClient upstreamClient;
     String operatorToken;
@@ -82,9 +81,9 @@ class GatewayRecoveryIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         upstream = FakeUpstreamServer.start();
-        accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "recovery-user@example.com");
+        accessToken = GatewayProvision.seedAccountAndLogin(mvc, jdbc, "recovery-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
-        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "recovery-op@example.com");
+        operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
         seedPrice();
         registerDeviceAndIssueToken();
         seedLot("1000");
@@ -323,6 +322,13 @@ class GatewayRecoveryIT extends ItBase {
 
     private HttpServer startStallUpstream() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/models", exchange -> {
+            byte[] body = "{\"data\":[]}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
         server.createContext("/v1/chat/completions", (HttpExchange exchange) -> {
             exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
             exchange.sendResponseHeaders(200, 0);
@@ -481,29 +487,11 @@ class GatewayRecoveryIT extends ItBase {
     }
 
     private void seedChannel() throws Exception {
-        mvc.perform(post("/api/v1/admin/channels")
-                .header("Authorization", com.uwork.server.it.ItAccounts.bearer(operatorToken))
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"rc-primary\",\"provider\":\"deepseek\",\"base_url\":\""
-                                + upstream.baseUrl() + "\",\"api_key\":\"sk-rc\",\"priority\":10,"
-                                + "\"weight\":9,\"retry_policy\":{\"max_retries\":0},"
-                                + "\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\","
-                                + "\"stream\"]},\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
-                .andExpect(status().isOk());
+        GatewayProvision.seedChannel(mvc, operatorToken, upstream.baseUrl());
     }
 
     private void seedExtraChannel(String name, String baseUrl) throws Exception {
-        mvc.perform(post("/api/v1/admin/channels")
-                .header("Authorization", com.uwork.server.it.ItAccounts.bearer(operatorToken))
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"" + name + "\",\"provider\":\"deepseek\",\"base_url\":\""
-                                + baseUrl + "\",\"api_key\":\"sk-rc\",\"priority\":10,"
-                                + "\"weight\":9,\"retry_policy\":{\"max_retries\":0},"
-                                + "\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\","
-                                + "\"stream\"]},\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
-                .andExpect(status().isOk());
+        GatewayProvision.seedChannel(mvc, operatorToken, baseUrl);
     }
 
     private void seedLot(String amount) {

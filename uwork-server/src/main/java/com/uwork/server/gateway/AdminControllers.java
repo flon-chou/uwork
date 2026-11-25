@@ -5,6 +5,7 @@ import com.uwork.server.gateway.ChannelProbeService.ProbeResult;
 import com.uwork.server.gateway.ChannelRepository.ChannelRow;
 import com.uwork.server.gateway.dto.ChannelCreateRequest;
 import com.uwork.server.gateway.dto.ChannelPatchRequest;
+import com.uwork.server.gateway.dto.ChannelPreflightRequest;
 import com.uwork.server.gateway.dto.ChannelPresetView;
 import com.uwork.server.gateway.dto.ChannelResponse;
 import com.uwork.server.gateway.dto.OverlayUpsertRequest;
@@ -37,6 +38,7 @@ public class AdminControllers {
     private final ChannelAdminService channelAdmin;
     private final ChannelPresetService channelPresets;
     private final ChannelProbeService probeService;
+    private final ChannelPreflightService preflightService;
     private final OverlayAdminService overlayAdmin;
     private final PriceAdminService priceAdmin;
     private final TimeBandAdminService timeBandAdmin;
@@ -46,6 +48,7 @@ public class AdminControllers {
             ChannelAdminService channelAdmin,
             ChannelPresetService channelPresets,
             ChannelProbeService probeService,
+            ChannelPreflightService preflightService,
             OverlayAdminService overlayAdmin,
             PriceAdminService priceAdmin,
             TimeBandAdminService timeBandAdmin,
@@ -53,6 +56,7 @@ public class AdminControllers {
         this.channelAdmin = channelAdmin;
         this.channelPresets = channelPresets;
         this.probeService = probeService;
+        this.preflightService = preflightService;
         this.overlayAdmin = overlayAdmin;
         this.priceAdmin = priceAdmin;
         this.timeBandAdmin = timeBandAdmin;
@@ -64,14 +68,9 @@ public class AdminControllers {
         ChannelRow row = channelAdmin.create(
                 request.name(),
                 request.provider(),
-                request.base_url(),
                 request.api_key(),
-                request.priority(),
-                request.weight(),
-                request.retry_policy(),
-                request.param_mapping(),
-                request.model_catalog(),
-                request.status());
+                request.custom_base_url(),
+                request.custom_protocol());
         return toResponse(channelAdmin.find(row.id()));
     }
 
@@ -85,19 +84,24 @@ public class AdminControllers {
         return channelPresets.list();
     }
 
+    @PostMapping("/channels/preflight")
+    ChannelPreflightService.PreflightResult preflightChannel(
+            @Valid @RequestBody ChannelPreflightRequest request) {
+        return preflightService.preflight(
+                request.provider(),
+                request.api_key(),
+                request.custom_base_url(),
+                request.custom_protocol());
+    }
+
     @PatchMapping("/channels/{id}")
-    ChannelResponse patchChannel(@PathVariable String id, @RequestBody ChannelPatchRequest request) {
+    ChannelResponse patchChannel(@PathVariable String id, @Valid @RequestBody ChannelPatchRequest request) {
         ChannelRow row = channelAdmin.patch(
                 id,
                 request.name(),
-                request.provider(),
-                request.base_url(),
                 request.api_key(),
-                request.priority(),
-                request.weight(),
-                request.retry_policy(),
-                request.param_mapping(),
-                request.model_catalog(),
+                request.custom_base_url(),
+                request.custom_protocol(),
                 request.status());
         return toResponse(row);
     }
@@ -211,18 +215,6 @@ public class AdminControllers {
     }
 
     private ChannelResponse toResponse(ChannelRow row) {
-        return new ChannelResponse(
-                row.id(),
-                row.name(),
-                row.provider(),
-                row.baseUrl(),
-                row.priority(),
-                row.weight(),
-                readTree(row.retryPolicyJson()),
-                readTree(row.paramMappingJson()),
-                readTree(row.modelCatalogJson()),
-                row.status(),
-                row.apiKeyCipher() != null && row.apiKeyCipher().length > 0,
-                row.updatedAt() == null ? null : row.updatedAt().toInstant());
+        return ChannelResponse.of(row, channelAdmin.providerLabel(row.provider()), mapper);
     }
 }

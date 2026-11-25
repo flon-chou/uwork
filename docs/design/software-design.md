@@ -325,8 +325,9 @@ business_space、business_space_folder、business_space_session、business_space
 | `V3__seed_bootstrap_admin.sql` | 首个运营账号种子行＋bootstrap 审计行（§7.10） |
 | `V4__email_from_address.sql` | `system_email_config.from_domain` 改为完整 `from_email`；旧域名行迁移为 `noreply@域名`，旧完整邮箱原样保留（§7.13） |
 | `V5__rebuild_commercial_domain.sql` | 显式守卫的商业化域清空与重建；普通启动和普通迁移必须拒绝，结构与重置边界见 §2.7.1.1 |
+| `V6__plan_snapshot_contract.sql` | 补齐套餐快照内部 `code` 与唯一在售体验套餐约束，使 V5 落地结构与 §2.7.1.1 目标一致 |
 
-下列 DDL 为非商业化域的当前态镜像；商业化域以 V5 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。框架表 `flyway_schema_history` 的豁免见 §2.8。
+下列 DDL 为非商业化域的当前态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
 ```sql
 -- 前置：CREATE DATABASE uwork_cloud CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -590,8 +591,8 @@ CREATE TABLE business_plan (
   validity_days INT,
   seat_count INT,
   config_version INT NOT NULL DEFAULT 1 CHECK (config_version >= 1),
-  active_trial VARCHAR(12) GENERATED ALWAYS AS
-    (IF(audience = 'trial' AND status = 'active', id, NULL)) STORED,
+  active_trial TINYINT GENERATED ALWAYS AS
+    (IF(audience = 'trial' AND status = 'active', 1, NULL)) STORED,
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
   UNIQUE KEY uq_plan_code (code),

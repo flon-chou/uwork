@@ -22,12 +22,49 @@ export interface PlanVersion {
   limits: PlanLimit[];
 }
 
+export type PlanAudience = 'personal' | 'organization' | 'trial';
+export type PlanStatus = 'active' | 'disabled';
+export type PlanBillingCycle = 'one_time' | 'monthly' | 'yearly';
+
 export interface Plan {
   plan_id: string;
   code: string;
-  audience: 'personal' | 'organization' | 'trial';
-  status: 'draft' | 'published' | 'retired';
+  name?: string;
+  audience: PlanAudience;
+  status: PlanStatus | 'draft' | 'published' | 'retired';
+  price?: number;
+  currency?: 'CNY';
+  billing_cycle?: PlanBillingCycle;
+  credits_included?: number;
+  bonus_credits?: number;
+  validity_days?: number | null;
+  seat_count?: number | null;
+  config_version?: number;
   versions: PlanVersion[];
+}
+
+export interface PlanCreateInput {
+  name: string;
+  audience: PlanAudience;
+  price: number;
+  billing_cycle: PlanBillingCycle;
+  credits_included: number;
+  bonus_credits?: number;
+  validity_days?: number | null;
+  seat_count?: number | null;
+  status?: PlanStatus;
+}
+
+export interface PlanPatchRequest {
+  expected_config_version: number;
+  name?: string;
+  price?: number;
+  billing_cycle?: PlanBillingCycle;
+  credits_included?: number;
+  bonus_credits?: number;
+  validity_days?: number | null;
+  seat_count?: number | null;
+  status?: PlanStatus;
 }
 
 export interface TrialMetrics {
@@ -37,10 +74,20 @@ export interface TrialMetrics {
 }
 
 export const listPlans = (audience?: string) =>
-  request<Plan[]>(`/api/v1/admin/plans${audience ? `?audience=${audience}` : ''}`);
+  request<Plan[]>(`/api/v1/admin/plans${audience ? `?audience=${encodeURIComponent(audience)}` : ''}`);
 
-export const createPlan = (code: string, audience: string) =>
-  request<Plan>('/api/v1/admin/plans', {method: 'POST', body: {code, audience}});
+export function createPlan(body: PlanCreateInput): Promise<Plan>;
+export function createPlan(code: string, audience: string): Promise<Plan>;
+export function createPlan(bodyOrCode: PlanCreateInput | string, audience?: string) {
+  const body =
+    typeof bodyOrCode === 'string'
+      ? {code: bodyOrCode, audience}
+      : bodyOrCode;
+  return request<Plan>('/api/v1/admin/plans', {method: 'POST', body});
+}
+
+export const updatePlan = (planId: string, body: PlanPatchRequest) =>
+  request<Plan>(`/api/v1/admin/plans/${encodeURIComponent(planId)}`, {method: 'PATCH', body});
 
 export const createPlanVersion = (
   planId: string,

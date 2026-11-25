@@ -45,36 +45,46 @@ export interface Channel {
   id: string;
   name: string;
   provider: string;
+  provider_label: string;
   base_url: string;
   priority: number;
   weight: number;
   retry_policy: RetryPolicy;
   param_mapping: ParamMapping;
   model_catalog: CatalogEntry[];
+  model_count: number;
+  custom_base_url: string | null;
+  custom_protocol: ChannelProtocol | null;
   status: ChannelStatus;
   api_key_configured: boolean;
+  last_probe_at: string | null;
+  last_probe_ok: boolean | null;
+  last_probe_http_status: number | null;
+  last_probe_latency_ms: number | null;
   updated_at?: string | null;
 }
 
 export interface ChannelPreset {
   provider: string;
   label: string;
-  base_url: string;
-  param_mapping: ParamMapping;
+  base_url?: string;
+  param_mapping?: ParamMapping;
   thinking: string;
 }
 
 export interface ChannelCreateRequest {
   name: string;
   provider: string;
-  base_url: string;
   api_key: string;
+  base_url?: string;
   priority?: number | null;
   weight?: number | null;
   retry_policy?: RetryPolicy | null;
   param_mapping?: ParamMapping | null;
   model_catalog?: CatalogEntry[] | null;
   status?: ChannelStatus | null;
+  custom_base_url?: string | null;
+  custom_protocol?: ChannelProtocol | null;
 }
 
 export interface ChannelPatchRequest {
@@ -88,6 +98,19 @@ export interface ChannelPatchRequest {
   param_mapping?: ParamMapping | null;
   model_catalog?: CatalogEntry[] | null;
   status?: ChannelStatus | null;
+  custom_base_url?: string | null;
+  custom_protocol?: ChannelProtocol | null;
+}
+
+export interface ChannelPreflightRequest {
+  provider: string;
+  api_key: string;
+  custom_base_url?: string | null;
+  custom_protocol?: ChannelProtocol | null;
+}
+
+export interface ChannelModelPatchRequest {
+  upstream_model_id: string;
 }
 
 export interface ProbeResult {
@@ -139,7 +162,76 @@ export interface TimeBand {
   weekdays: number[];
   pricing_mode: 'multiplier' | 'absolute';
   multiplier?: number | null;
+  input_credits_per_ktok?: number | null;
+  output_credits_per_ktok?: number | null;
+  cache_read_credits_per_ktok?: number | null;
+  cache_write_credits_per_ktok?: number | null;
   rate_version: number;
+  effective_from?: string | null;
+  effective_to?: string | null;
+  status?: 'active' | 'disabled';
+}
+
+export type AdminModelState =
+  | 'ready'
+  | 'pending_config'
+  | 'missing_metadata'
+  | 'missing_channel'
+  | 'missing_price'
+  | 'disabled';
+
+export interface ProviderCost {
+  provider: string;
+  model_id: string;
+  currency: string;
+  input_per_mtok: number;
+  output_per_mtok: number;
+  cache_read_per_mtok: number;
+  cache_write_per_mtok: number;
+  effective_from: string;
+  effective_to: string | null;
+}
+
+export interface ProviderPricePublishInput {
+  provider: string;
+  model_id: string;
+  currency: string;
+  input_per_mtok: number;
+  output_per_mtok: number;
+  cache_read_per_mtok: number;
+  cache_write_per_mtok: number;
+  source_url?: string | null;
+  effective_from: string;
+  effective_to?: string | null;
+}
+
+export interface AdminModel {
+  model_id: string;
+  label: string;
+  provider: string;
+  context_size: number | null;
+  supported_levels: string[];
+  state: AdminModelState;
+  is_available: boolean;
+  default_level: string;
+  default_window_ratio: number;
+  min_charge_credits: number | null;
+  rate_version: number | null;
+  ratio: number | null;
+  input_credits_per_ktok: number | null;
+  output_credits_per_ktok: number | null;
+  cache_read_credits_per_ktok: number | null;
+  cache_write_credits_per_ktok: number | null;
+  upcoming_effective_from: string | null;
+  time_bands: TimeBand[];
+  provider_costs: ProviderCost[];
+  channel_ids: string[];
+}
+
+export interface ModelDefaultsRequest {
+  is_available: boolean;
+  default_level: string;
+  default_window_ratio: number;
 }
 
 export interface UpcomingEntry {
@@ -162,6 +254,9 @@ export const listChannels = () => request<Channel[]>('/api/v1/admin/channels');
 export const listChannelPresets = () =>
   request<ChannelPreset[]>('/api/v1/admin/channel-presets');
 
+export const preflightChannel = (body: ChannelPreflightRequest) =>
+  request<ProbeResult>('/api/v1/admin/channels/preflight', {method: 'POST', body});
+
 export const createChannel = (body: ChannelCreateRequest) =>
   request<Channel>('/api/v1/admin/channels', {method: 'POST', body});
 
@@ -180,6 +275,29 @@ export const addChannelModels = (id: string, models: CatalogEntry[]) =>
     body: {models},
   });
 
+export const updateChannelModel = (
+  id: string,
+  modelId: string,
+  body: ChannelModelPatchRequest,
+) =>
+  request<Channel>(`/api/v1/admin/channels/${encodeURIComponent(id)}/models/${encodeURIComponent(modelId)}`, {
+    method: 'PATCH',
+    body,
+  });
+
+export const removeChannelModel = (id: string, modelId: string) =>
+  request<void>(`/api/v1/admin/channels/${encodeURIComponent(id)}/models/${encodeURIComponent(modelId)}`, {
+    method: 'DELETE',
+  });
+
+export const listAdminModels = () => request<AdminModel[]>('/api/v1/admin/models');
+
+export const updateModelDefaults = (modelId: string, body: ModelDefaultsRequest) =>
+  request<AdminModel>(`/api/v1/admin/models/${encodeURIComponent(modelId)}/defaults`, {
+    method: 'PUT',
+    body,
+  });
+
 export const listModels = () => request<ModelView[]>('/api/v1/models');
 
 export const publishOverlay = (modelId: string, body: Record<string, unknown>) =>
@@ -187,6 +305,9 @@ export const publishOverlay = (modelId: string, body: Record<string, unknown>) =
 
 export const publishModelPrice = (body: Record<string, unknown>) =>
   request('/api/v1/admin/model-prices', {method: 'POST', body});
+
+export const publishProviderPrice = (body: ProviderPricePublishInput) =>
+  request<{published: boolean}>('/api/v1/admin/provider-prices', {method: 'POST', body});
 
 export const publishTimeBand = (body: Record<string, unknown>) =>
   request('/api/v1/admin/time-bands', {method: 'POST', body});

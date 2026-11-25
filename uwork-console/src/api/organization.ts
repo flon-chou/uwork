@@ -97,6 +97,35 @@ export interface PublicPlanVersion {
   }>;
 }
 
+export interface PublicPlan {
+  plan_id: string;
+  name: string;
+  audience: 'personal' | 'organization' | 'trial';
+  status: 'active' | 'disabled';
+  price: number;
+  currency: 'CNY';
+  billing_cycle: 'one_time' | 'monthly' | 'yearly';
+  credits_included: number;
+  bonus_credits: number;
+  validity_days: number | null;
+  seat_count: number | null;
+  config_version: number;
+}
+
+export interface CreateOrderInput {
+  plan_id: string;
+  config_version: number;
+  organization_name?: string;
+  credit_code?: string;
+}
+
+export interface LegacyCreateOrderInput {
+  plan_version_id: string;
+  seats?: number;
+  organization_name?: string;
+  credit_code?: string;
+}
+
 export function fetchMyOrganization() {
   return request<MyOrganization>('/api/v1/me/organization');
 }
@@ -219,12 +248,9 @@ export function cancelSubscription(orgId: string) {
   return request(`/api/v1/organizations/${orgId}/subscription/cancel`, {method: 'POST'});
 }
 
-export function createOrder(body: {
-  plan_version_id: string;
-  seats?: number;
-  organization_name?: string;
-  credit_code?: string;
-}) {
+export function createOrder(body: CreateOrderInput): Promise<OrderView>;
+export function createOrder(body: LegacyCreateOrderInput): Promise<OrderView>;
+export function createOrder(body: CreateOrderInput | LegacyCreateOrderInput) {
   return request<OrderView>('/api/v1/orders', {method: 'POST', body});
 }
 
@@ -235,4 +261,9 @@ export function fetchOrder(orderId: string) {
 export function fetchOrganizationPlans() {
   // 公开卡为裸数组（ADR-022 直调真源；版本行含 plan_version_id——整改 F-28）
   return request<PublicPlanVersion[]>('/api/v1/public/plans?audience=organization');
+}
+
+export function listPublicPlans(audience?: 'personal' | 'organization' | 'trial') {
+  const suffix = audience ? `?audience=${encodeURIComponent(audience)}` : '';
+  return request<PublicPlan[]>(`/api/v1/public/plans${suffix}`);
 }

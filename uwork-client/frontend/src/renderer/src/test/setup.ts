@@ -1,21 +1,23 @@
 // Vitest jsdom 环境：antd 组件渲染所需的全局 API 桩（jsdom 未实现 matchMedia/ResizeObserver）。
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { act, cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
 
 afterEach(async () => {
   cleanup();
   // antd message/notification 渲染在组件树外的 body 门户，cleanup 不会移除——经官方 API 销毁防跨用例串扰
-  await import("antd").then(({ message, notification }) => {
-    message.destroy();
-    notification.destroy();
+  await act(async () => {
+    await import("antd").then(({ message, notification }) => {
+      message.destroy();
+      notification.destroy();
+    });
+    // 等待组件/门户/任务真实结束：销毁等卸载动作自身会再排 React 调度任务，
+    // 故排空放在最后——同原语（setImmediate）链式多轮，直至待办真实触达完成（不吞回调）
+    for (let round = 0; round < 24; round += 1) {
+      await new Promise<void>((resolve) => setImmediate(() => resolve()));
+    }
   });
-  // 等待组件/门户/任务真实结束：销毁等卸载动作自身会再排 React 调度任务，
-  // 故排空放在最后——同原语（setImmediate）链式多轮，直至待办真实触达完成（不吞回调）
-  for (let round = 0; round < 24; round += 1) {
-    await new Promise<void>((resolve) => setImmediate(() => resolve()));
-  }
 });
 
 // Node ≥25 自带惰性 localStorage 占位对象（无方法），vitest 合并全局时会盖过 jsdom 的实现

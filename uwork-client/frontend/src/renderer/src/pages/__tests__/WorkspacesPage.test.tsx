@@ -24,14 +24,16 @@ function setup(listResult: AuthCallResult = ok({ spaces })) {
   const setPrimary = vi.fn().mockResolvedValue(ok({}));
   const unbind = vi.fn().mockResolvedValue(ok({}));
   const archive = vi.fn().mockResolvedValue(ok({}));
-  vi.stubGlobal("uwork", { workspace: { list, update, folders, pickFolder, bindFolder, setPrimary, unbind, archive } });
+  const convertDefault = vi.fn().mockResolvedValue(ok({}));
+  const create = vi.fn().mockResolvedValue(ok({ id: "sp-new" }));
+  vi.stubGlobal("uwork", { workspace: { list, update, folders, pickFolder, bindFolder, setPrimary, unbind, archive, convertDefault, create } });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/settings/workspaces?space=sp-work"]}><WorkspacesPage /></MemoryRouter>
     </QueryClientProvider>,
   );
-  return { ...view, list, update, folders, pickFolder, bindFolder, setPrimary, unbind, archive };
+  return { ...view, list, update, folders, pickFolder, bindFolder, setPrimary, unbind, archive, convertDefault, create };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -45,10 +47,10 @@ describe("WorkspacesPage", () => {
     expect(screen.getByRole("button", { name: /重\s*试/ })).toBeInTheDocument();
   });
 
-  it("只列普通空间，名称/图标/颜色一次保存", async () => {
+  it("同时列出普通与默认空间，名称/图标/颜色一次保存", async () => {
     const { update } = setup();
     expect(await screen.findByRole("button", { name: "公文整理" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "默认空间 · 1" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "默认空间 · 1" })).toBeInTheDocument();
     const name = screen.getByLabelText("名称");
     await userEvent.clear(name);
     await userEvent.type(name, "公文整理二");
@@ -60,6 +62,24 @@ describe("WorkspacesPage", () => {
     }));
   });
 
+  it("直接进入默认选中第一项，默认空间可转普通且无删除入口", async () => {
+    const { convertDefault } = setup(ok({ spaces }));
+    await userEvent.click(await screen.findByRole("button", { name: "默认空间 · 1" }));
+    expect(screen.getByLabelText("名称")).toHaveValue("默认空间 · 1");
+    expect(screen.queryByRole("button", { name: "删除空间" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "转为普通空间" }));
+    await waitFor(() => expect(convertDefault).toHaveBeenCalledWith("sp-default"));
+  });
+
+  it("有未保存改动时切换空间先确认", async () => {
+    setup();
+    const name = await screen.findByLabelText("名称");
+    await userEvent.type(name, "修改");
+    await userEvent.click(screen.getByRole("button", { name: "默认空间 · 1" }));
+    expect(await screen.findByText("有未保存的更改")).toBeInTheDocument();
+    expect(screen.getByLabelText("名称")).toHaveValue("公文整理修改");
+  });
+
   it("添加文件夹走系统选择器，不提供手输路径", async () => {
     const { pickFolder, bindFolder } = setup();
     await screen.findByRole("button", { name: "公文整理" });
@@ -67,6 +87,7 @@ describe("WorkspacesPage", () => {
     await waitFor(() => expect(pickFolder).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(bindFolder).toHaveBeenCalledWith("sp-work", "/Users/u/新材料", false));
     expect(screen.queryByLabelText("绑定目录路径")).toBeNull();
+    await waitFor(() => expect(screen.queryAllByText("/Users/u/新材料")).toHaveLength(0));
   });
 
   it("确认错误码显示内联确认，勾选后携带 true 重试", async () => {

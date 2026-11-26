@@ -1,50 +1,35 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Card, Descriptions, Popconfirm, Space, Switch, Tag, Typography, message } from "antd";
+import { useQueryClient } from "@tanstack/react-query";
+import { Alert, Button, Card, Descriptions, Space, Switch, Tag, Typography, message } from "antd";
 import type { PublicPlanView } from "../api";
+import { billingCycleLabel, subscriptionStatusLabel } from "../copy/labels";
+import { formatDate } from "../format/datetime";
+import { usePlans, useSubscription } from "../queries/billing";
+import { useAuthStore } from "../authStore";
+import { accountKey } from "../queries/keys";
+import { DangerButton } from "./ui/DangerButton";
 import { PlanPurchaseFlow } from "./PlanPurchaseFlow";
 import {
   cycleDays, remainingDays, upgradeDue, type SubscriptionView,
 } from "../subscription";
 
-const CYCLE_LABELS: Record<string, string> = { monthly: "月付", yearly: "年付" };
-
-function formatDate(iso: string): string {
-  const date = new Date(iso);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
 export function MySubscriptionCard() {
   const queryClient = useQueryClient();
-  const { data: plans, isLoading: plansLoading } = useQuery({
-    queryKey: ["billing-plans"], staleTime: 60_000,
-    queryFn: async (): Promise<PublicPlanView[]> => {
-      const result = await window.uwork.billing.plans();
-      if (result.status !== 200) throw new Error("套餐读取失败");
-      return result.body as unknown as PublicPlanView[];
-    },
-  });
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["me-subscription"], staleTime: 60_000,
-    queryFn: async (): Promise<SubscriptionView | null> => {
-      const result = await window.uwork.billing.subscription();
-      if (result.status === 404) return null;
-      if (result.status !== 200) throw new Error("订阅读取失败");
-      return result.body as unknown as SubscriptionView;
-    },
-  });
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  const { data: plans, isLoading: plansLoading } = usePlans();
+  const { data, isLoading, isError, refetch } = useSubscription();
 
-  if (isLoading || plansLoading || (data === undefined && !isError)) return <Card title="我的套餐" loading style={{ marginTop: 16 }} />;
+  if (isLoading || plansLoading || (data === undefined && !isError)) return <Card title="我的套餐" loading className="uw-subscription-card" />;
   if (isError) {
     return (
-      <Card title="我的套餐" style={{ marginTop: 16 }}>
+      <Card title="我的套餐" className="uw-subscription-card">
         <Alert type="error" showIcon title="订阅读取失败" />
-        <Button style={{ marginTop: 8 }} onClick={() => void refetch()}>重试</Button>
+        <Button className="uw-subscription-danger" onClick={() => void refetch()}>重试</Button>
       </Card>
     );
   }
   if (data === null) {
     return (
-      <Card data-testid="subscription-empty" style={{ marginTop: 16 }}>
+      <Card data-testid="subscription-empty" className="uw-subscription-card">
         <Space>
           <Typography.Text>暂无订阅（一次性充值包无订阅行；体验套餐用尽或到期后可转正式）。</Typography.Text>
           <Typography.Link href="#plans">购买套餐</Typography.Link>
@@ -72,20 +57,24 @@ export function MySubscriptionCard() {
     const result = await window.uwork.billing.cancelSubscription();
     if (result.status === 200) {
       message.success("已退订，权益保留至当前周期结束");
-      await queryClient.invalidateQueries({ queryKey: ["me-subscription"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: accountKey(accountId, "subscription") }),
+        queryClient.invalidateQueries({ queryKey: accountKey(accountId, "balance") }),
+        queryClient.invalidateQueries({ queryKey: accountKey(accountId, "ledger") }),
+      ]);
     } else {
       message.error("退订失败，请重试");
     }
   };
 
   return (
-    <Card data-testid="my-subscription" title="我的套餐" style={{ marginTop: 16 }}
+    <Card data-testid="my-subscription" title="我的套餐" className="uw-subscription-card"
       extra={data.status === "active" && upgrade !== undefined ? (
         <PlanPurchaseFlow planId={upgrade.plan_id} configVersion={upgrade.config_version}
           label="升级" title="升级套餐（差价明细）"
           description={(
             <div data-testid="upgrade-detail">
-              <Typography.Paragraph>当前套餐 ¥{data.price.toFixed(2)} → 新套餐 ¥{upgrade.price.toFixed(2)}（{CYCLE_LABELS[data.billing_cycle]}）</Typography.Paragraph>
+              <Typography.Paragraph>当前套餐 ¥{data.price.toFixed(2)} → 新套餐 ¥{upgrade.price.toFixed(2)}（{billingCycleLabel(data.billing_cycle)}）</Typography.Paragraph>
               <Typography.Paragraph>差价 = (¥{upgrade.price.toFixed(2)} − ¥{data.price.toFixed(2)}) × {daysLeft}/{totalDays} 天 = <strong>¥{due}</strong></Typography.Paragraph>
               <Typography.Paragraph type="secondary">支付回调后立即生效；已入账批次不收回。</Typography.Paragraph>
             </div>
@@ -96,15 +85,14 @@ export function MySubscriptionCard() {
         <PlanPurchaseFlow planId={renewal.plan_id} configVersion={renewal.config_version} label="重新购买" />
       ) : null}>
       <Descriptions column={2} size="small">
-        <Descriptions.Item label="套餐">{data.name}（{data.code}）</Descriptions.Item>
-        <Descriptions.Item label="套餐快照">{data.plan_snapshot_id}</Descriptions.Item>
-        <Descriptions.Item label="周期">{CYCLE_LABELS[data.billing_cycle] ?? data.billing_cycle}</Descriptions.Item>
+        <Descriptions.Item label="套餐">{data.name}</Descriptions.Item>
+        <Descriptions.Item label="周期">{billingCycleLabel(data.billing_cycle)}</Descriptions.Item>
         <Descriptions.Item label="价格">{data.currency} {data.price.toFixed(2)}</Descriptions.Item>
         <Descriptions.Item label="快照积分">{data.credits_included}（赠送 {data.bonus_credits}）</Descriptions.Item>
         <Descriptions.Item label="积分有效期">{data.validity_days == null ? "长期有效" : `${data.validity_days} 天`}</Descriptions.Item>
         <Descriptions.Item label="到期">{formatDate(data.period_end)}</Descriptions.Item>
         <Descriptions.Item label="状态">
-          <Tag color={data.status === "active" ? "success" : data.status === "past_due" ? "warning" : "default"}>{data.status}</Tag>
+          <Tag color={data.status === "active" ? "success" : data.status === "past_due" ? "warning" : "default"}>{subscriptionStatusLabel(data.status)}</Tag>
         </Descriptions.Item>
         {data.status === "active" && (
           <Descriptions.Item label="自动续费">
@@ -117,10 +105,11 @@ export function MySubscriptionCard() {
         )}
       </Descriptions>
       {(data.status === "active" || data.status === "past_due") && (
-        <Popconfirm title="确认退订" description="退订后权益保留至当前周期结束，到期停用；不支持退款。"
-          okText="确定" cancelText="取消" onConfirm={() => void cancel()}>
-          <Button danger size="small" style={{ marginTop: 8 }}>退订</Button>
-        </Popconfirm>
+        <div className="uw-subscription-danger">
+          <DangerButton size="small" confirmTitle="确认退订"
+            confirmDescription="退订后权益保留至当前周期结束，到期停用；不支持退款。"
+            okText="确认退订" onConfirm={cancel}>退订</DangerButton>
+        </div>
       )}
     </Card>
   );

@@ -140,11 +140,9 @@ describe("Capabilities 市场页", () => {
     await screen.findByText("会议纪要技能");
     const badge = screen.getByTestId("installed-skillaaaa222");
     expect(screen.getAllByText("已安装").length).toBeGreaterThan(0);
-    fireEvent.click(badge.querySelector("button")!);
-    expect(await screen.findByText(/已安装 · skillaaaa222/)).toBeInTheDocument();
-    expect(screen.getByText("来源：市场")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", {name: /前往管理/}));
-    expect(await screen.findByRole("button", {name: /卸\s*载/})).toBeInTheDocument();
+    fireEvent.click(badge);
+    expect(await screen.findByText("来源：能力市场")).toBeInTheDocument();
+    expect(screen.getAllByText("版本：1.2.0").length).toBeGreaterThan(0);
   });
 
   it("BV-5：组织白名单外「组织未授权」＋安装按钮禁用并说明；白名单内可安装", async () => {

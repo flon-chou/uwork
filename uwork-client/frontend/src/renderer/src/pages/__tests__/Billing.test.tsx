@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Billing } from "../Billing";
+import { BillingPage } from "../billing/BillingPage";
 import { authStore } from "../../authStore";
 import type { AuthCallResult, BalanceView } from "../../api";
 
@@ -33,8 +33,8 @@ function renderBilling(balance: BalanceView) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <Billing />
+      <MemoryRouter initialEntries={["/billing?tab=usage"]}>
+        <BillingPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -63,11 +63,11 @@ describe("Billing 余额与批次卡（T-d03）", () => {
     const lotCard = await screen.findByTestId("lot-card-lot000000001");
     // 余额卡整数向上取整（999.1000 → 1000；账本精度不改，仅展示取整）——限定余额卡范围，
     // 批次卡同值不参与断言（两处各自取整展示）
-    const balanceCard = screen.getByText("积分余额").closest(".ant-card") as HTMLElement;
+    const balanceCard = screen.getByText("当前余额").closest(".ant-card") as HTMLElement;
     expect(within(balanceCard).getByText("1000")).toBeInTheDocument();
     // 批次卡：体验来源徽标 + 剩余（同样向上取整）
-    expect(within(lotCard).getByText("体验")).toBeInTheDocument();
-    expect(within(lotCard).getByText("1000")).toBeInTheDocument();
+    expect(within(lotCard).getByText("体验套餐")).toBeInTheDocument();
+    expect(within(lotCard).getByText(/剩余 1000 积分/)).toBeInTheDocument();
     // 到期日期展示（UTC ISO → 本地日期 YYYY-MM-DD）
     expect(within(lotCard).getByText(/2026-12-\d{2}/)).toBeInTheDocument();
   });
@@ -105,7 +105,7 @@ describe("Billing 余额与批次卡（T-d03）", () => {
     expect(within(guide).getByText(/历史会话仍可完整回看/)).toBeInTheDocument();
     expect(within(guide).getByText(/发送新消息将被拦截/)).toBeInTheDocument();
     // 转化路径明确：购买正式套餐入口
-    expect(within(guide).getByRole("button", { name: /购买正式套餐/ })).toBeInTheDocument();
+    expect(within(guide).getByRole("link", { name: /购买正式套餐/ })).toBeInTheDocument();
   });
 
   it("存在体验批次时展示体验套餐转化引导文案（转正式说明）", async () => {

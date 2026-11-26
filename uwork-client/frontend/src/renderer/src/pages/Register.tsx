@@ -1,10 +1,11 @@
-import { Alert, Button, Form, Input, Skeleton } from "antd";
-import { useQuery } from "@tanstack/react-query";
+import { Alert, Button, Form, Input, Skeleton, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { authStore } from "../authStore";
 import { authApi, detailOf } from "../api";
 import { AuthLayout } from "../components/AuthLayout";
+import { PASSWORD_RULE_TEXT, passwordProblems } from "../auth/passwordRule";
+import { useLastAccount } from "../queries/identity";
 
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -14,11 +15,10 @@ export function Register() {
   const [form] = Form.useForm<{ email: string; code: string; password: string }>();
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [codeSent, setCodeSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [memoryOnly, setMemoryOnly] = useState(false);
-  const { data: lastAccount, isLoading: lastAccountLoading } = useQuery({
-    queryKey: ["last-account"], staleTime: Infinity, queryFn: () => authApi().getLastAccount(),
-  });
+  const { isLoading: lastAccountLoading } = useLastAccount();
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -32,31 +32,32 @@ export function Register() {
       form.validateFields(["email"]);
       return;
     }
-    const result = await authApi().requestCode(email);
-    if (result.status !== 200) {
-      setError(detailOf(result));
-      return;
-    }
-    setError(null);
-    setCountdown(60);
+    try {
+      const result = await authApi().requestCode(email);
+      if (result.status !== 200) { setError(detailOf(result)); return; }
+      setError(null); setCodeSent(true); setCountdown(60);
+    } catch { setError("验证码发送失败，请稍后重试"); }
   };
 
   const onFinish = async (values: { email: string; code: string; password: string }) => {
     setSubmitting(true);
     setError(null);
-    const result = await authApi().register(values);
-    setSubmitting(false);
-    if (result.status === 200) {
+    try {
+      const result = await authApi().register(values);
+      if (result.status === 200) {
       setMemoryOnly(result.body.session_persistence === "memory_only");
       authStore.set({
         accountId: String(result.body.account_id ?? ""),
         email: values.email,
+        sessionPersistence: result.body.session_persistence === "memory_only" ? "memory_only" : "encrypted",
       });
       authStore.setRestoreStatus("restored");
-      navigate("/");
-      return;
-    }
-    setError(detailOf(result));
+        navigate("/");
+        return;
+      }
+      setError(detailOf(result));
+    } catch { setError("注册失败，请检查网络后重试"); }
+    finally { setSubmitting(false); }
   };
 
   if (lastAccountLoading) {
@@ -65,7 +66,7 @@ export function Register() {
 
   return (
     <AuthLayout title="注册 UWork 账号" subtitle="邮箱验证后即可开始使用本地工作台。">
-      <Form layout="vertical" form={form} onFinish={onFinish} initialValues={{ email: lastAccount?.email ?? "" }}>
+      <Form layout="vertical" form={form} onFinish={onFinish}>
         {memoryOnly && <Alert type="warning" showIcon title="仅本次登录有效" description="安全存储不可用，退出后需重新登录。" />}
           <Form.Item
             label="邮箱"
@@ -96,6 +97,7 @@ export function Register() {
               }
             />
           </Form.Item>
+          {codeSent && <Typography.Text type="success">验证码已发送，请查收邮件。</Typography.Text>}
           <Form.Item
             label="设置密码"
             name="password"
@@ -105,7 +107,7 @@ export function Register() {
               {
                 validator: (_rule, value: string) => {
                   if (!value) return Promise.resolve();
-                  const problems = passwordStrength(value);
+                  const problems = passwordProblems(value);
                   return problems.length === 0
                     ? Promise.resolve()
                     : Promise.reject(new Error(problems.join("；")));
@@ -114,13 +116,13 @@ export function Register() {
             ]}
           >
             <Input.Password
-              placeholder="至少 10 个字符"
+              placeholder={PASSWORD_RULE_TEXT}
               autoComplete="new-password"
             />
           </Form.Item>
           {error && (
             <Form.Item>
-              <Alert type="error" showIcon message={error} />
+              <Alert type="error" showIcon title={error} />
             </Form.Item>
           )}
           <Button type="primary" htmlType="submit" block loading={submitting}>
@@ -132,13 +134,4 @@ export function Register() {
       </Form>
     </AuthLayout>
   );
-}
-
-/** 与服务端同规则（§7.5）：≥10 字符、禁纯数字/纯字母。弱口令表服务端校验为准。 */
-function passwordStrength(value: string): string[] {
-  const problems: string[] = [];
-  if (value.length < 10) problems.push("至少 10 个字符");
-  if (/^[0-9]+$/.test(value)) problems.push("不能是纯数字");
-  if (/^[a-zA-Z]+$/.test(value)) problems.push("不能是纯字母");
-  return problems;
 }

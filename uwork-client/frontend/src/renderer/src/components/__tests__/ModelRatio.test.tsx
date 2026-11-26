@@ -10,10 +10,9 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelRatioHover, RatioDetail } from "../ModelRatioHover";
-import { ModelRatioColumn } from "../ModelRatioColumn";
 import { PricingTable } from "../PricingTable";
 import { PricingCalculator } from "../PricingCalculator";
-import { Billing } from "../../pages/Billing";
+import { BillingPage } from "../../pages/billing/BillingPage";
 import type { AuthCallResult, PricingView } from "../../api";
 import { formatRatio } from "../../pricing";
 
@@ -114,11 +113,11 @@ function stubPricing(pricing: PricingView = makePricing(), balanceBody?: AuthCal
   });
 }
 
-function withProviders(ui: React.ReactElement) {
+function withProviders(ui: React.ReactElement, route = "/") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter initialEntries={[route]}>{ui}</MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -132,15 +131,15 @@ describe("倍率三处同源同值（T-d05）", () => {
     stubPricing();
     withProviders(
       <div>
-        <ModelRatioHover modelId="model-a" />
-        <ModelRatioColumn modelId="model-a" />
+        <div data-testid="ratio-composer"><ModelRatioHover modelId="model-a" /></div>
+        <div data-testid="ratio-preference"><ModelRatioHover modelId="model-a" /></div>
         <PricingTable />
       </div>,
     );
     // 等价格表数据行出现（三处都已渲染完成）
     const row = await screen.findByTestId("price-row-model-a");
-    const hoverValue = screen.getByTestId("ratio-hover-model-a").querySelector(".ratio-value");
-    const columnValue = screen.getByTestId("ratio-col-model-a").querySelector(".ratio-value");
+    const hoverValue = within(screen.getByTestId("ratio-composer")).getByTestId("ratio-hover-model-a").querySelector(".ratio-value");
+    const columnValue = within(screen.getByTestId("ratio-preference")).getByTestId("ratio-hover-model-a").querySelector(".ratio-value");
     const tableValue = row.querySelector(".ratio-value");
     expect(hoverValue?.textContent).toBe("6.9×");
     expect(columnValue?.textContent).toBe("6.9×");
@@ -176,14 +175,13 @@ describe("倍率三处同源同值（T-d05）", () => {
     stubPricing();
     withProviders(
       <div>
-        <ModelRatioHover modelId="model-zz" />
-        <ModelRatioColumn modelId="model-zz" />
+        <div data-testid="ratio-composer"><ModelRatioHover modelId="model-zz" /></div>
+        <div data-testid="ratio-preference"><ModelRatioHover modelId="model-zz" /></div>
         <PricingTable />
       </div>,
     );
-    const hover = await screen.findByTestId("ratio-hover-model-zz");
-    expect(within(hover).getByText("未知")).toBeInTheDocument();
-    expect(within(screen.getByTestId("ratio-col-model-zz")).getByText("未知")).toBeInTheDocument();
+    expect(await within(screen.getByTestId("ratio-composer")).findByText("定价暂不可用")).toBeInTheDocument();
+    expect(within(screen.getByTestId("ratio-preference")).getByText("定价暂不可用")).toBeInTheDocument();
   });
 
   it("价格表展示 upcoming 公告条（新旧四维价对照）", async () => {
@@ -227,14 +225,14 @@ describe("倍率三处同源同值（T-d05）", () => {
 
   it("Billing 页含价格表与精算器入口", async () => {
     stubPricing();
-    withProviders(<Billing />);
+    withProviders(<BillingPage />, "/billing?tab=plans");
     expect(await screen.findByTestId("price-row-model-a")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /精算器/ })).toBeInTheDocument();
+    expect(screen.getByTestId("pricing-calculator")).toBeInTheDocument();
   });
 
-  it("倍率格式化：6.9 → 6.9×；1 → 1.0×；null → 未知", () => {
+  it("倍率格式化：6.9 → 6.9×；1 → 1.0×；缺失值明确不可用", () => {
     expect(formatRatio(6.9)).toBe("6.9×");
     expect(formatRatio(1)).toBe("1.0×");
-    expect(formatRatio(null)).toBe("未知");
+    expect(formatRatio(null)).toBe("定价暂不可用");
   });
 });

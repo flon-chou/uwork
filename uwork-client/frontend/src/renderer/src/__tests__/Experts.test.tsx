@@ -100,7 +100,7 @@ describe("Experts 专家页", () => {
     vi.stubGlobal("uwork", uworkStub);
     renderPage();
     expect(
-      await screen.findByText(/人设存储在云端并在会话中实时下发/),
+      await screen.findByText(/人设存储在云端并实时下发/),
     ).toBeInTheDocument();
     expect(await screen.findByText("会议纪要专家")).toBeInTheDocument();
     const button = screen.getByRole("button", {name: /安\s*装/});

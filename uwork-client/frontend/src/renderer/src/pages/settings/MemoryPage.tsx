@@ -1,21 +1,12 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Button, Empty, Typography } from "antd";
-import { detailOf } from "../../api";
-import { parseSpaces } from "../../workspaceSpaces";
+import { useWorkspaces } from "../../queries/workspace";
 import { MemoryPanel } from "./MemoryPanel";
 import { SpaceGroup } from "./SpaceGroup";
 
 export function MemoryPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const { data, isPending, error, refetch } = useQuery({
-    queryKey: ["workspace-spaces"],
-    queryFn: async () => {
-      const result = await window.uwork.workspace.list();
-      if (result.status !== 200) throw new Error(detailOf(result));
-      return parseSpaces(result);
-    },
-  });
+  const { data, isPending, error, refetch } = useWorkspaces();
   const spaces = data ?? [];
   const selected = spaces.find((space) => space.id === selectedId) ?? null;
 

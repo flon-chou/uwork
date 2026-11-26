@@ -5,7 +5,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Billing } from "../../pages/Billing";
+import { BillingPage } from "../../pages/billing/BillingPage";
 import { authStore } from "../../authStore";
 
 const ok = (body: unknown) => Promise.resolve({ status: 200, body: body as Record<string, unknown> });
@@ -39,7 +39,7 @@ function stubBillingBridge(opts?: {
     out_trade_no: "T123",
     code_url: "weixin://wxpay/bizpayurl?pr=test",
   };
-  const createOrder = vi.fn().mockImplementation(() => ok(order));
+  const createOrder = vi.fn().mockImplementation(() => ok({ ...order, status: "created" }));
   const getOrder = vi.fn().mockImplementation(() => ok({ ...order, status: opts?.orderStatus ?? "paid" }));
   vi.stubGlobal("uwork", {
     billing: {
@@ -60,7 +60,7 @@ function renderBilling() {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <Billing />
+        <BillingPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );

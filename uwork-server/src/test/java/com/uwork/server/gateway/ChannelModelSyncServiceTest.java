@@ -8,6 +8,7 @@ import com.sun.net.httpserver.HttpServer;
 import com.uwork.server.admin.AdminAuditWriter;
 import com.uwork.server.gateway.ChannelRepository.ChannelRow;
 import com.uwork.server.gateway.dto.ModelCandidate;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -37,12 +38,14 @@ class ChannelModelSyncServiceTest {
                     + "\"upstream_model_id\":\"shared-upstream\"}]");
             when(admin.find("ch1")).thenReturn(channel);
             when(admin.runtimeConfig(channel)).thenReturn(new ChannelRuntimeConfig(
-                    "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
+                    "http://channel.test:" + server.getAddress().getPort() + "/v1",
                     ParamMapping.OPENAI, 1, 120_000,
                     new ParamMapping(List.of("model"), null)));
             when(admin.decryptKey(channel)).thenReturn("sk-test");
+            SafeUpstreamHttp http = new SafeUpstreamHttp(new SafeDns(
+                    hostname -> List.of(InetAddress.getByName("127.0.0.1"))));
             ChannelModelSyncService service = new ChannelModelSyncService(
-                    admin, mock(AdminAuditWriter.class), mapper, 1000);
+                    admin, mock(AdminAuditWriter.class), mapper, http, 1000);
 
             List<ModelCandidate> candidates = service.syncModels("ch1").candidates();
             JsonNode candidate = mapper.valueToTree(candidates.getFirst());
@@ -61,7 +64,7 @@ class ChannelModelSyncServiceTest {
         ChannelRow channel = channel("[]");
         when(admin.findForUpdate("ch1")).thenReturn(channel);
         ChannelModelSyncService service = new ChannelModelSyncService(
-                admin, mock(AdminAuditWriter.class), mapper, 1000);
+                admin, mock(AdminAuditWriter.class), mapper, new SafeUpstreamHttp(), 1000);
 
         ChannelModelSyncService.BatchResult result = service.addModels("ch1", List.of(
                 new CatalogEntry("platform-a", "shared-upstream"),

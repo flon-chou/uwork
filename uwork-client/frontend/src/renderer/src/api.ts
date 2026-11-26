@@ -210,13 +210,13 @@ interface UworkBridge {
   // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC；
   // 成员保持可选形——消费方保留缺桥显式提示分支）
   kb?: {
-    list: () => Promise<KbListResult>;
+    list: () => Promise<AuthCallResult>;
     create: (payload: {name: string; embedding_model: string; dimensions: number}) => Promise<AuthCallResult>;
-    docs: (kbId: string) => Promise<KbDocsResult>;
-    disclosure: (kbId: string, files: {filename: string}[]) => Promise<KbDisclosure>;
-    importDocs: (kbId: string, files: {filename: string; content: string}[], confirmed: boolean) => Promise<KbImportResult>;
+    docs: (kbId: string) => Promise<AuthCallResult>;
+    disclosure: (kbId: string, files: {filename: string}[]) => Promise<AuthCallResult>;
+    importDocs: (kbId: string, files: {filename: string; content: string}[], confirmed: boolean) => Promise<AuthCallResult>;
     remove: (kbId: string, confirm: boolean) => Promise<AuthCallResult>;
-    rebuild: (kbId: string, confirm: boolean) => Promise<KbImportResult>;
+    rebuild: (kbId: string, confirm: boolean) => Promise<AuthCallResult>;
   };
 }
 

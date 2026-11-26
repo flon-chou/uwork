@@ -96,6 +96,19 @@ describe("Experts 专家页", () => {
     expect(screen.getByText("绑定 1 项能力")).toBeInTheDocument();
   });
 
+  it("已安装专家清单读取失败时显示失败与重试，不伪装成空态", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      experts: {
+        ...uworkStub.experts,
+        installed: () => Promise.resolve({ status: 503, body: { detail: "内核不可达" } }),
+      },
+    });
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent("专家清单读取失败");
+    expect(screen.queryByText("暂无内容")).not.toBeInTheDocument();
+  });
+
   it("市场安装动作经 IPC；人设不落渲染层说明", async () => {
     vi.stubGlobal("uwork", uworkStub);
     renderPage();

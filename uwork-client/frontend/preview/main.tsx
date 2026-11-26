@@ -352,21 +352,18 @@ const stub = {
     versionCheck: () => ok({ changes: [] }),
   },
   kb: {
-    list: () =>
-      Promise.resolve({
-        kbs: [
-          { kb_id: "kb1", name: "公文模板库", embedding_model: "text-embedding-3-small", dimensions: 1536, collection: "kb1", doc_count: 2, index_status: "ready" },
-        ],
-      }),
-    docs: () => Promise.resolve({ docs: [
+    list: () => ok({ kbs: [
+      { kb_id: "kb1", name: "公文模板库", embedding_model: "text-embedding-3-small", dimensions: 1536, collection: "kb1", doc_count: 2, index_status: "ready" },
+    ] }),
+    docs: () => ok({ docs: [
       { doc_id: "doc-1", filename: "政务公文写作规范.md", status: "ready", error: null, chunks: 18 },
       { doc_id: "doc-2", filename: "历史档案扫描样本.pdf", status: "error", error: "文档解析服务暂不可用", chunks: 0 },
     ] }),
     create: () => ok({}),
-    disclosure: () => Promise.resolve({ outbound: "文档分块文本片段与后续检索查询文本", target_service: "云嵌入服务", cost: "嵌入调用按 token 计费", file_count: 0, requires_confirmation: true }),
+    disclosure: () => ok({ outbound: "文档分块文本片段与后续检索查询文本", target_service: "云嵌入服务", cost: "嵌入调用按 token 计费", file_count: 0, requires_confirmation: true }),
     importDocs: () => ok({ runs: [] }),
     remove: () => ok({}),
-    rebuild: () => Promise.resolve({ runs: [] }),
+    rebuild: () => ok({ runs: [] }),
   },
 };
 

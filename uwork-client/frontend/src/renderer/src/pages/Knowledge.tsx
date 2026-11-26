@@ -1,6 +1,6 @@
 import { Alert, Button, Card, Drawer, Form, Input, Modal, Space, Tag, Typography, message } from "antd";
 import { useRef, useState } from "react";
-import type { KbCard, KbDisclosure, KbDocRun } from "../api";
+import type { KbCard, KbDisclosure, KbImportResult } from "../api";
 import { useKbDocs, useKnowledgeBases } from "../queries/kb";
 import { QueryState } from "../components/QueryState";
 import { DataList } from "../components/ui/DataList";
@@ -34,12 +34,20 @@ export default function Knowledge() {
       reader.readAsDataURL(file);
     })));
     setPendingImport(pending);
-    setDisclosure(await window.uwork.kb?.disclosure(selected.kb_id, pending) ?? null);
+    const result = await window.uwork.kb?.disclosure(selected.kb_id, pending);
+    if (result?.status === 200) setDisclosure(result.body as unknown as KbDisclosure);
+    else { setPendingImport([]); message.error("导入告知读取失败，请重试"); }
   };
   const confirmImport = async () => {
     if (selected === null) return;
     const result = await window.uwork.kb?.importDocs(selected.kb_id, pendingImport, true);
-    if (result !== undefined) { message.info(`已提交 ${result.runs.length} 个文档导入`); setDisclosure(null); setPendingImport([]); await refresh(); }
+    if (result?.status === 200) {
+      const body = result.body as unknown as KbImportResult;
+      message.info(`已提交 ${body.runs.length} 个文档导入`);
+      setDisclosure(null);
+      setPendingImport([]);
+      await refresh();
+    } else message.error("文档导入提交失败，请重试");
   };
   const removeKb = async (card: KbCard) => {
     const result = await window.uwork.kb?.remove(card.kb_id, true);
@@ -49,7 +57,12 @@ export default function Knowledge() {
   const rebuild = async () => {
     if (rebuildTarget === null) return;
     const result = await window.uwork.kb?.rebuild(rebuildTarget.kb_id, true);
-    if (result !== undefined) { message.info(`已提交 ${result.runs.length} 个文档重建`); setRebuildTarget(null); await refresh(); }
+    if (result?.status === 200) {
+      const body = result.body as unknown as KbImportResult;
+      message.info(`已提交 ${body.runs.length} 个文档重建`);
+      setRebuildTarget(null);
+      await refresh();
+    } else message.error("重建索引提交失败，请重试");
   };
   return (
     <div className="uw-page"><div className="uw-page-inner">

@@ -29,31 +29,26 @@ function stubBridge(options: {
 } = {}) {
   const calls = {
     create: vi.fn(async () => ({status: 200, body: {}})),
-    importDocs: vi.fn(async () => options.importRuns ?? {runs: []}),
+    importDocs: vi.fn(async () => ({status: 200, body: options.importRuns ?? {runs: []}})),
     remove: vi.fn(async () => ({status: options.removed === false ? 400 : 200, body: {}})),
-    rebuild: vi.fn(async () => ({runs: [{doc_id: "d1", filename: "a.md", status: "pending", error: null, chunks: 0}]})),
-    list: vi.fn(async () => options.list ?? {kbs: [card()]}),
+    rebuild: vi.fn(async () => ({status: 200, body: {runs: [{doc_id: "d1", filename: "a.md", status: "pending", error: null, chunks: 0}]}})),
+    list: vi.fn(async () => ({status: 200, body: options.list ?? {kbs: [card()]}})),
   };
   const kb = {
     ...calls,
-    docs: vi.fn(async () =>
-      options.docs ?? {
-        docs: [
-          {doc_id: "d1", filename: "档案A.md", status: "ready", error: null, chunks: 4},
-          {doc_id: "d2", filename: "扫描件B.pdf", status: "error", error: "ValueError: 无法解析", chunks: 0},
-        ],
-      },
-    ),
-    disclosure: vi.fn(
-      async () =>
-        options.disclosure ?? {
-          outbound: "文档分块文本片段与后续检索查询文本",
-          target_service: "云嵌入服务（模型 text-embedding-3-small，经模型网关）",
-          cost: "嵌入调用按 token 计费、独立计费项单列（经网关计量）",
-          file_count: 1,
-          requires_confirmation: true,
-        },
-    ),
+    docs: vi.fn(async () => ({status: 200, body: options.docs ?? {
+      docs: [
+        {doc_id: "d1", filename: "档案A.md", status: "ready", error: null, chunks: 4},
+        {doc_id: "d2", filename: "扫描件B.pdf", status: "error", error: "ValueError: 无法解析", chunks: 0},
+      ],
+    }})),
+    disclosure: vi.fn(async () => ({status: 200, body: options.disclosure ?? {
+      outbound: "文档分块文本片段与后续检索查询文本",
+      target_service: "云嵌入服务（模型 text-embedding-3-small，经模型网关）",
+      cost: "嵌入调用按 token 计费、独立计费项单列（经网关计量）",
+      file_count: 1,
+      requires_confirmation: true,
+    }})),
   };
   vi.stubGlobal("uwork", {kb});
   return {calls, kbApi: kb};
@@ -77,6 +72,14 @@ describe("知识库页（T-c07）", () => {
     expect(screen.getByText("2 个文档")).toBeInTheDocument();
     expect(screen.getByText("就绪")).toBeInTheDocument();
     expect(screen.getByText(/嵌入模型建库后不可改/)).toBeInTheDocument();
+  });
+
+  it("知识库清单读取失败时显示失败与重试，不伪装成空态", async () => {
+    const {kbApi} = stubBridge();
+    vi.stubGlobal("uwork", {kb: {...kbApi, list: () => Promise.resolve({status: 503, body: {detail: "内核不可达"}})}});
+    renderKnowledge();
+    expect(await screen.findByText("知识库读取失败")).toBeInTheDocument();
+    expect(screen.queryByText("暂无内容")).not.toBeInTheDocument();
   });
 
   it("建库表单明示嵌入模型锁定与云嵌入唯一档", async () => {

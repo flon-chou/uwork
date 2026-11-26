@@ -2,7 +2,7 @@
 
 ## 结论
 
-计划 T0～T23 已在独立工作树 `feat/client-ui-systematic-remediation-2026-11` 实施收口。客户端类型检查、81 个测试文件／410 个用例、仓库护栏、21 条路由亮暗界面审计、真实内核帧看守、真实 Electron 内核冒烟和隔离账号聊天冒烟均通过。
+计划 T0～T23 已在独立工作树 `feat/client-ui-systematic-remediation-2026-11` 实施收口。客户端类型检查、81 个测试文件／413 个用例、仓库护栏、21 条路由亮暗界面审计、真实内核帧看守、真实 Electron 内核冒烟和隔离账号聊天冒烟均通过。
 
 既有账号库的七步真机走查仍未执行：该库缺工作空间元数据列，用户尚未确认已备份并重建。本报告不把隔离账号运行时证据冒充既有账号库证据，也不声明 Windows 端已验收。
 
@@ -20,7 +20,7 @@
 | 命令 | 结果 |
 |---|---|
 | `pnpm typecheck`（客户端） | 通过 |
-| `pnpm test`（客户端） | 81 个文件、410 个用例全部通过 |
+| `pnpm test`（客户端） | 81 个文件、413 个用例全部通过 |
 | `uv run --offline pytest tests/test_official_stream_frames.py -q` | 1 个真实内核帧看守通过 |
 | `make guardrails` | 禁用词、文档链接、依赖方向、内核预算、客户端退役门全部通过 |
 | `git diff --check` | 通过 |

@@ -159,6 +159,20 @@ describe("Capabilities 市场页", () => {
     expect(screen.getAllByText("已安装").length).toBeGreaterThan(0);
   });
 
+  it("已安装清单读取失败时显示失败与重试，不伪装成空态", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      capabilities: {
+        ...uworkStub.capabilities,
+        installed: () => Promise.resolve({ status: 503, body: { detail: "内核不可达" } }),
+      },
+    });
+    renderPage();
+    fireEvent.click(screen.getByRole("tab", {name: /已\s*安\s*装/}));
+    expect(await screen.findByRole("alert")).toHaveTextContent("本地能力清单读取失败");
+    expect(screen.queryByText("暂无内容")).not.toBeInTheDocument();
+  });
+
   it("安装动作经 IPC 编排（主进程下载＋内核安装）", async () => {
     vi.stubGlobal("uwork", uworkStub);
     renderPage();

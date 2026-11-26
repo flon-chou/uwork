@@ -1,6 +1,5 @@
 package com.uwork.server.gateway;
 
-import tools.jackson.databind.JsonNode;
 import com.uwork.server.gateway.ChannelProbeService.ProbeResult;
 import com.uwork.server.gateway.ChannelRepository.ChannelRow;
 import com.uwork.server.gateway.dto.ChannelCreateRequest;
@@ -8,7 +7,6 @@ import com.uwork.server.gateway.dto.ChannelPatchRequest;
 import com.uwork.server.gateway.dto.ChannelPreflightRequest;
 import com.uwork.server.gateway.dto.ChannelPresetView;
 import com.uwork.server.gateway.dto.ChannelResponse;
-import com.uwork.server.gateway.dto.OverlayUpsertRequest;
 import com.uwork.server.pricing.PriceAdminService;
 import com.uwork.server.pricing.TimeBandAdminService;
 import com.uwork.server.pricing.dto.BillingItemPublishRequest;
@@ -22,7 +20,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -39,7 +36,6 @@ public class AdminControllers {
     private final ChannelPresetService channelPresets;
     private final ChannelProbeService probeService;
     private final ChannelPreflightService preflightService;
-    private final OverlayAdminService overlayAdmin;
     private final PriceAdminService priceAdmin;
     private final TimeBandAdminService timeBandAdmin;
     private final tools.jackson.databind.ObjectMapper mapper;
@@ -49,7 +45,6 @@ public class AdminControllers {
             ChannelPresetService channelPresets,
             ChannelProbeService probeService,
             ChannelPreflightService preflightService,
-            OverlayAdminService overlayAdmin,
             PriceAdminService priceAdmin,
             TimeBandAdminService timeBandAdmin,
             tools.jackson.databind.ObjectMapper mapper) {
@@ -57,7 +52,6 @@ public class AdminControllers {
         this.channelPresets = channelPresets;
         this.probeService = probeService;
         this.preflightService = preflightService;
-        this.overlayAdmin = overlayAdmin;
         this.priceAdmin = priceAdmin;
         this.timeBandAdmin = timeBandAdmin;
         this.mapper = mapper;
@@ -181,37 +175,6 @@ public class AdminControllers {
                 "model_id", row.modelId(),
                 "rate_version", row.rateVersion(),
                 "band", row.bandStart() + "-" + row.bandEnd());
-    }
-
-    @PutMapping("/model-overlays/{model_id}")
-    Map<String, Object> publishOverlay(
-            @PathVariable("model_id") String modelId, @RequestBody OverlayUpsertRequest request) {
-        OverlayRepository.OverlayRow row = overlayAdmin.publish(
-                modelId,
-                request.is_available(),
-                request.display_group(),
-                request.sort_order(),
-                request.default_level(),
-                request.default_window_ratio(),
-                request.level_map(),
-                request.thinking_ineffective_risk());
-        return Map.of(
-                "model_id", row.modelId(),
-                "is_available", row.isAvailable(),
-                "display_group", row.displayGroup() == null ? "" : row.displayGroup(),
-                "sort_order", row.sortOrder(),
-                "default_level", row.defaultLevel(),
-                "default_window_ratio", row.defaultWindowRatio(),
-                "level_map", readTree(row.levelMapJson()),
-                "thinking_ineffective_risk", row.thinkingIneffectiveRisk());
-    }
-
-    private JsonNode readTree(String json) {
-        try {
-            return mapper.readTree(json);
-        } catch (Exception e) {
-            return mapper.createObjectNode();
-        }
     }
 
     private ChannelResponse toResponse(ChannelRow row) {

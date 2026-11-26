@@ -51,6 +51,7 @@ public class AdmissionService {
     private final GatewayTokenRepository tokens;
     private final DeviceRepository devices;
     private final ChannelAdminService channelAdmin;
+    private final ModelAdapterService models;
     private final SettleBatchRepository batches;
     private final GuardService guard;
     private final PriceRepository prices;
@@ -65,6 +66,7 @@ public class AdmissionService {
             GatewayTokenRepository tokens,
             DeviceRepository devices,
             ChannelAdminService channelAdmin,
+            ModelAdapterService models,
             SettleBatchRepository batches,
             GuardService guard,
             PriceRepository prices,
@@ -77,6 +79,7 @@ public class AdmissionService {
         this.tokens = tokens;
         this.devices = devices;
         this.channelAdmin = channelAdmin;
+        this.models = models;
         this.batches = batches;
         this.guard = guard;
         this.prices = prices;
@@ -148,6 +151,8 @@ public class AdmissionService {
                     HttpStatus.UNAUTHORIZED,
                     "登录会话已失效（网关拒绝无设备绑定的会话）");
         }
+
+        models.requireGatewayReady(model);
 
         // 3. 严格模型身份（P-3）＋当前许可复查（价格-2：撤权立即拒绝新增调用，§3.3）
         // ＋调用方传入的单请求候选快照，首项与实际首发送一致。
@@ -296,7 +301,7 @@ public class AdmissionService {
         var cost = prices.findEffectiveProvider(channel.provider(), modelId, clock.now())
                 .orElseThrow(() -> new ApiException(
                         ApiError.GATEWAY_MODEL_NOT_FOUND,
-                        HttpStatus.CONFLICT,
+                        HttpStatus.NOT_FOUND,
                         "渠道无该模型的生效供应商成本价（provider=" + channel.provider()
                                 + " model=" + modelId + "）"));
         String costJson = new PricingSnapshot.ProviderCost(

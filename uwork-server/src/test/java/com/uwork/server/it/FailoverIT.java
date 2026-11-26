@@ -101,7 +101,7 @@ class FailoverIT extends ItBase {
         upstream.failRequestsBeforeSuccess(2);
 
         String response = call(gatewayToken, replyId, "req-fo-1",
-                "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
         assertThat(response).contains("\"content\":\"hi\"");
         assertThat(upstream.requestCount()).isEqualTo(3);
 
@@ -127,7 +127,7 @@ class FailoverIT extends ItBase {
         precheck(replyId);
 
         MvcResult result = callExpectStatus(gatewayToken, replyId, "req-fo-2",
-                "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 409);
+                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 409);
         assertThat(result.getResponse().getContentAsString()).contains("BILLING_ROUND_INVALID");
         Integer attempts = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-fo-2'",
@@ -143,7 +143,7 @@ class FailoverIT extends ItBase {
         upstream.setFailStatus(503);
 
         MvcResult result = callExpectStatus(gatewayToken, replyId, "req-fo-3",
-                "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
+                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
         assertThat(result.getResponse().getContentAsString()).contains("GATEWAY_CHANNEL_UNAVAILABLE");
         Integer failedAttempts = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-fo-3'"
@@ -160,7 +160,7 @@ class FailoverIT extends ItBase {
         upstream.setFailStatus(400);
 
         MvcResult result = callExpectStatus(gatewayToken, replyId, "req-fo-4",
-                "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 502);
+                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 502);
         assertThat(result.getResponse().getContentAsString()).contains("GATEWAY_UPSTREAM_ERROR");
         assertThat(upstream.requestCount()).isEqualTo(1);
         Integer attempts = jdbc.queryForObject(
@@ -182,10 +182,10 @@ class FailoverIT extends ItBase {
                         .content("{\"status\":\"disabled\"}"))
                 .andExpect(status().isOk());
 
-        assertThat(router.route("model-a", "openai"))
+        assertThat(router.route("deepseek-chat", "openai"))
                 .extracting(candidate -> candidate.channel().id())
                 .containsExactly(openaiId);
-        assertThat(router.route("model-a", "anthropic"))
+        assertThat(router.route("deepseek-chat", "anthropic"))
                 .extracting(candidate -> candidate.channel().id())
                 .containsExactly(anthropicId);
         assertThatThrownBy(() -> router.route("missing", "openai"))
@@ -227,8 +227,8 @@ class FailoverIT extends ItBase {
         mvc.perform(post("/api/v1/admin/channels/" + id + "/models")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"models\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
+                        .content("{\"models\":[{\"model_id\":\"deepseek-chat\","
+                                + "\"upstream_model_id\":\"deepseek-chat-upstream\"}]}"))
                 .andExpect(status().isOk());
         return id;
     }

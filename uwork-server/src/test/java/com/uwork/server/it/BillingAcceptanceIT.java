@@ -115,7 +115,7 @@ class BillingAcceptanceIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ac-2")
                         .header("X-UWork-Request-Id", "req-ac-2")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}"))
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}"))
                 .andReturn();
         if (denied.getRequest().isAsyncStarted()) {
             denied = mvc.perform(asyncDispatch(denied)).andReturn();
@@ -142,12 +142,12 @@ class BillingAcceptanceIT extends ItBase {
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000ac02', 'model-b', 'deepseek', 0, 1,"
+                        + " effective_from) VALUES ('prc00000ac02', 'deepseek-reasoner', 'deepseek', 0, 1,"
                         + " 0.21, 0.84, 0, 0, 0, '2026-01-01 00:00:00')");
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr00000ac02', 'deepseek', 'model-b', 'USD',"
+                        + " effective_from) VALUES ('ppr00000ac02', 'deepseek', 'deepseek-reasoner', 'USD',"
                         + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
                         + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
         String channelId = jdbc.queryForObject(
@@ -156,15 +156,16 @@ class BillingAcceptanceIT extends ItBase {
                         .post("/api/v1/admin/channels/" + channelId + "/models")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"models\":[{\"model_id\":\"model-b\","
-                                + "\"upstream_model_id\":\"model-b-upstream\"}]}"))
+                        .content("{\"models\":[{\"model_id\":\"deepseek-reasoner\","
+                                + "\"upstream_model_id\":\"deepseek-reasoner-upstream\"}]}"))
                 .andExpect(status().isOk());
+        GatewayProvision.seedOverlay(jdbc, "deepseek-reasoner");
         GatewayProvision.seedLot(jdbc, "lot0000ac02a", "account", accountId, "50", true);
         upstream.setJsonBody(usageBody(12000, 600, 0, 0));
-        precheckModel("reply-ac-3", "spc000000032", "model-b");
-        callModel("reply-ac-3", "req-ac-3", "model-b");
+        precheckModel("reply-ac-3", "spc000000032", "deepseek-reasoner");
+        callModel("reply-ac-3", "req-ac-3", "deepseek-reasoner");
         upstream.setJsonBody(usageBody(13000, 900, 0, 0));
-        callModel("reply-ac-3", "req-ac-4", "model-b");
+        callModel("reply-ac-3", "req-ac-4", "deepseek-reasoner");
         // cost = ceil4(2.52 + 0.504 + 2.73 + 0.756) = ceil4(6.51) = 6.51（§5.10.2，非 token 项在单测归集）
         assertThat(settledOf("reply-ac-3").compareTo(new BigDecimal("6.51"))).isZero();
     }
@@ -176,7 +177,7 @@ class BillingAcceptanceIT extends ItBase {
         jdbc.update(
                 "INSERT INTO business_model_time_band (id, model_id, band_start, band_end, weekdays,"
                         + " pricing_mode, multiplier, rate_version, effective_from, status)"
-                        + " VALUES ('tbd0000ac04', 'model-a', '00:00', '23:59', '[]', 'multiplier', 0.5,"
+                        + " VALUES ('tbd0000ac04', 'deepseek-chat', '00:00', '23:59', '[]', 'multiplier', 0.5,"
                         + " 1, '2026-01-01 00:00:00', 'active')");
         upstream.setJsonBody(usageBody(20000, 3000, 0, 0));
         GatewayProvision.precheck(mvc, accessToken, "reply-ac-4", "spc000000033");
@@ -199,19 +200,19 @@ class BillingAcceptanceIT extends ItBase {
         mvc.perform(post("/api/v1/admin/time-bands")
                 .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model_id\":\"model-a\",\"band_start\":\"00:00\","
+                        .content("{\"model_id\":\"deepseek-chat\",\"band_start\":\"00:00\","
                                 + "\"band_end\":\"08:00\",\"weekdays\":[],\"pricing_mode\":\"multiplier\","
                                 + "\"multiplier\":0.5,\"effective_from\":\"2026-01-01T00:00:00Z\"}"))
                 .andExpect(status().isOk());
         mvc.perform(post("/api/v1/admin/time-bands")
                 .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model_id\":\"model-a\",\"band_start\":\"02:00\","
+                        .content("{\"model_id\":\"deepseek-chat\",\"band_start\":\"02:00\","
                                 + "\"band_end\":\"06:00\",\"weekdays\":[],\"pricing_mode\":\"multiplier\","
                                 + "\"multiplier\":0.3,\"effective_from\":\"2026-01-01T00:00:00Z\"}"))
                 .andExpect(status().isBadRequest());
         // 预检按当前时段估价：命中 00:00–08:00 半价
-        var prices = priceAdmin.currentPrices("model-a", Instant.now());
+        var prices = priceAdmin.currentPrices("deepseek-chat", Instant.now());
         java.time.LocalTime now = java.time.LocalTime.now(ZoneOffset.UTC);
         boolean inBand = !now.isBefore(java.time.LocalTime.of(0, 0)) && now.isBefore(java.time.LocalTime.of(8, 0));
         assertThat(prices.inputPerKtok().doubleValue())
@@ -222,17 +223,17 @@ class BillingAcceptanceIT extends ItBase {
      * B(min 10) 先结算后 A(min 1, raw 27.2) 结算：总应计 27.2（红：按 A 自身最低费重算 → 36.2）。 */
     @Test
     void 账务5_多模型最低费按已确认应计累计不重复收取() throws Exception {
-        jdbc.update("UPDATE business_model_price SET min_charge_credits = 1 WHERE model_id = 'model-a'");
+        jdbc.update("UPDATE business_model_price SET min_charge_credits = 1 WHERE model_id = 'deepseek-chat'");
         jdbc.update(
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000ac05', 'model-b', 'deepseek', 0, 1,"
+                        + " effective_from) VALUES ('prc00000ac05', 'deepseek-reasoner', 'deepseek', 0, 1,"
                         + " 0.21, 0.84, 0, 0, 10, '2026-01-01 00:00:00')");
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr00000ac05', 'deepseek', 'model-b', 'USD',"
+                        + " effective_from) VALUES ('ppr00000ac05', 'deepseek', 'deepseek-reasoner', 'USD',"
                         + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
                         + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
         String channelId = jdbc.queryForObject("SELECT id FROM business_model_channel", String.class);
@@ -240,18 +241,19 @@ class BillingAcceptanceIT extends ItBase {
                         .post("/api/v1/admin/channels/" + channelId + "/models")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"models\":[{\"model_id\":\"model-b\","
-                                + "\"upstream_model_id\":\"model-b-upstream\"}]}"))
+                        .content("{\"models\":[{\"model_id\":\"deepseek-reasoner\","
+                                + "\"upstream_model_id\":\"deepseek-reasoner-upstream\"}]}"))
                 .andExpect(status().isOk());
+        GatewayProvision.seedOverlay(jdbc, "deepseek-reasoner");
         GatewayProvision.seedLot(jdbc, "lot0000ac05a", "account", accountId, "1000", true);
         // 先 B：raw 0.0063 → 轮最低费 10
         upstream.setJsonBody(usageBody(10, 5, 0, 0));
-        precheckModel("reply-ac-6", "spc000000036", "model-b");
-        callModel("reply-ac-6", "req-ac-b1", "model-b");
+        precheckModel("reply-ac-6", "spc000000036", "deepseek-reasoner");
+        callModel("reply-ac-6", "req-ac-b1", "deepseek-reasoner");
         assertThat(settledOf("reply-ac-6").compareTo(new BigDecimal("10"))).isZero();
         // 后 A：raw 27.2 → Σraw 27.2063 → 总应计 ceil4 = 27.2063（增量 17.2063，最低费不按 A 自身 1 重算）
         upstream.setJsonBody(usageBody(10000, 2000, 0, 0));
-        callModel("reply-ac-6", "req-ac-a1", "model-a");
+        callModel("reply-ac-6", "req-ac-a1", "deepseek-chat");
         assertThat(settledOf("reply-ac-6").compareTo(new BigDecimal("27.2063"))).isZero();
     }
 
@@ -303,7 +305,7 @@ class BillingAcceptanceIT extends ItBase {
                         .header("X-UWork-Reply-Id", replyId)
                         .header("X-UWork-Request-Id", requestId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
                 .andReturn();
         if (result.getRequest().isAsyncStarted()) {
             result = mvc.perform(asyncDispatch(result)).andReturn();

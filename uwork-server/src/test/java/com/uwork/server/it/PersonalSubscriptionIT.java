@@ -541,14 +541,15 @@ class PersonalSubscriptionIT extends ItBase {
                         + " cache_in_prompt_tokens, rate_version, input_credits_per_ktok,"
                         + " output_credits_per_ktok, cache_read_credits_per_ktok,"
                         + " cache_write_credits_per_ktok, min_charge_credits, effective_from)"
-                        + " VALUES ('prc000ms0g', 'model-a', 'deepseek', 0, 1, 1.7, 5.1, 0.17,"
+                        + " VALUES ('prc000ms0g', 'deepseek-chat', 'deepseek', 0, 1, 1.7, 5.1, 0.17,"
                         + " 2.0, 0.1, '2026-01-01 00:00:00')");
+        com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         registerDevice(token);
         mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"rep-ms-zero\",\"space_id\":\"spc000ms0001\","
-                                + "\"model_id\":\"model-a\"}"))
+                                + "\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isOk()); // 预检登记（准入在守卫）
         assertThatThrownBy(() -> guard.admitCall("rep-ms-zero", "req-ms-zero-1"))
                 .isInstanceOf(ApiException.class)

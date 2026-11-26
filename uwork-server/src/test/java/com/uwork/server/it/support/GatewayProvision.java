@@ -92,14 +92,43 @@ public final class GatewayProvision {
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000000z', 'model-a', 'deepseek', 1, 1,"
+                        + " effective_from) VALUES ('prc00000000z', 'deepseek-chat', 'deepseek', 1, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, " + minCharge + ", '2026-01-01 00:00:00')");
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr00000000z', 'deepseek', 'model-a', 'USD',"
+                        + " effective_from) VALUES ('ppr00000000z', 'deepseek', 'deepseek-chat', 'USD',"
                         + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
                         + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
+        seedOverlay(jdbc, "deepseek-chat");
+    }
+
+    /** 预检就绪夹具：真实元数据模型＋启用目录＋供应商成本；不提供可发送的上游密钥。 */
+    public static void seedReadinessFixture(JdbcTemplate jdbc, String modelId) {
+        jdbc.update(
+                "INSERT INTO business_model_channel (id, name, provider, api_key_cipher,"
+                        + " model_catalog, status) VALUES (?, 'readiness-channel', 'deepseek', X'01',"
+                        + " ?, 'active') ON DUPLICATE KEY UPDATE model_catalog = VALUES(model_catalog),"
+                        + " status = 'active', provider = 'deepseek'",
+                String.format("chn%08x", modelId.hashCode()),
+                "[{\"model_id\":\"" + modelId + "\",\"upstream_model_id\":\"" + modelId + "\"}]");
+        jdbc.update(
+                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
+                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
+                        + " effective_from) VALUES (?, 'deepseek', ?, 'USD', 0.27, 1.1, 0.027, 0.27,"
+                        + " '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE"
+                        + " effective_from = VALUES(effective_from)",
+                ShortId.next(), modelId);
+        seedOverlay(jdbc, modelId);
+    }
+
+    public static void seedOverlay(JdbcTemplate jdbc, String modelId) {
+        jdbc.update(
+                "INSERT INTO business_model_overlay (model_id, is_available, default_level,"
+                        + " default_window_ratio) VALUES (?, 1, 'high', 0.50)"
+                        + " ON DUPLICATE KEY UPDATE is_available = 1, default_level = 'high',"
+                        + " default_window_ratio = 0.50",
+                modelId);
     }
 
     public static void seedChannel(MockMvc mvc, JdbcTemplate jdbc, String operatorToken,
@@ -129,15 +158,15 @@ public final class GatewayProvision {
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
-                        + " cache_write_per_mtok, effective_from) VALUES (?, ?, 'model-a',"
+                        + " cache_write_per_mtok, effective_from) VALUES (?, ?, 'deepseek-chat',"
                         + " 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
                         + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
                 ShortId.next(), provider);
         mvc.perform(post("/api/v1/admin/channels/" + channelId + "/models")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"models\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
+                        .content("{\"models\":[{\"model_id\":\"deepseek-chat\","
+                                + "\"upstream_model_id\":\"deepseek-chat-upstream\"}]}"))
                 .andExpect(status().isOk());
     }
 
@@ -171,7 +200,7 @@ public final class GatewayProvision {
                         .header("Authorization", "Bearer " + access)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
-                                + "\",\"model_id\":\"model-a\"}"))
+                                + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isOk());
     }
 }

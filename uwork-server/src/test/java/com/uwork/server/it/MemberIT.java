@@ -73,7 +73,8 @@ class MemberIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         jdbc.update("DELETE FROM business_model_price");
-        seedPrice("model-a");
+        seedPrice("deepseek-chat");
+        com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         ItAccounts.seedOrganization(mvc, mailBox, jdbc, ORG_ID, "p4-m-owner@example.com", 3);
         ownerToken = ItAccounts.loginEmail(mvc, "p4-m-owner@example.com");
         adminToken = ItAccounts.seedOrgMember(mvc, mailBox, jdbc, ORG_ID, "p4-m-admin@example.com", "admin");
@@ -431,7 +432,7 @@ class MemberIT extends ItBase {
                 .header("Authorization", "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
-                        + "\",\"model_id\":\"model-a\"}"));
+                        + "\",\"model_id\":\"deepseek-chat\"}"));
     }
 
     private void registerDeviceWith(String access) throws Exception {
@@ -491,7 +492,7 @@ class MemberIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok,"
                         + " min_charge_credits, effective_from) VALUES (?, ?, 'deepseek', 0, 1, '1.7',"
                         + " '5.1', '0.17', '2.0', 0.1, '2026-01-01 00:00:00')",
-                "prc" + modelId + 1,
+                com.uwork.server.shared.ShortId.next(),
                 modelId);
     }
 }

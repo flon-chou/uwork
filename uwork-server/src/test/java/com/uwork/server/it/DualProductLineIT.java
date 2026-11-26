@@ -72,7 +72,8 @@ class DualProductLineIT extends ItBase {
             "POST /api/v1/admin/provider-prices",
             "POST /api/v1/admin/billing-items",
             "POST /api/v1/admin/time-bands",
-            "PUT /api/v1/admin/model-overlays/{model_id}",
+            "GET /api/v1/admin/models",
+            "PUT /api/v1/admin/models/{model_id}/defaults",
             "GET /api/v1/admin/pricing-config",
             "PUT /api/v1/admin/pricing-config",
             // 制品目录（§3.17）

@@ -138,7 +138,7 @@ class L5CloudIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-l5-so")
                         .header("X-UWork-Request-Id", "req-l5-so-1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"stream\":true,"
                                 + "\"stream_options\":{\"include_usage\":true}}"))
                 .andReturn();
@@ -153,7 +153,7 @@ class L5CloudIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-l5-so")
                         .header("X-UWork-Request-Id", "req-l5-so-2")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"totally_unknown_field\":1}"))
                 .andReturn();
         assertThat(rejected.getResponse().getStatus()).isEqualTo(400);
@@ -267,7 +267,7 @@ class L5CloudIT extends ItBase {
                         .header("X-UWork-Reply-Id", replyId)
                         .header("X-UWork-Request-Id", requestId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
                 .andReturn();
         if (result.getRequest().isAsyncStarted()) {
             result = mvc.perform(asyncDispatch(result)).andReturn();
@@ -285,7 +285,7 @@ class L5CloudIT extends ItBase {
                         .header("X-UWork-Reply-Id", replyId)
                         .header("X-UWork-Request-Id", requestId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
                 .andReturn();
         if (result.getRequest().isAsyncStarted()) {
             result = mvc.perform(asyncDispatch(result)).andReturn();

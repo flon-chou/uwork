@@ -39,6 +39,7 @@ public class GatewayController {
 
     private final AdmissionService admission;
     private final ChannelRouter router;
+    private final ModelAdapterService models;
     private final ChannelAdapterService adapters;
     private final ErrorClassifier classifier;
     private final GatewayCodec codec;
@@ -50,6 +51,7 @@ public class GatewayController {
     public GatewayController(
             AdmissionService admission,
             ChannelRouter router,
+            ModelAdapterService models,
             ChannelAdapterService adapters,
             ErrorClassifier classifier,
             GatewayCodec codec,
@@ -60,6 +62,7 @@ public class GatewayController {
                     com.uwork.server.RecoveryProbeAccessor recoveryProbe) {
         this.admission = admission;
         this.router = router;
+        this.models = models;
         this.adapters = adapters;
         this.classifier = classifier;
         this.codec = codec;
@@ -133,6 +136,7 @@ public class GatewayController {
         boolean stream = Boolean.TRUE.equals(anthropic ? anthropicRequest.stream() : openaiRequest.stream());
         String digest = GatewayCodec.digestOf(rawBody);
         String requiredProtocol = anthropic ? ParamMapping.ANTHROPIC : ParamMapping.OPENAI;
+        models.requireGatewayReady(model);
         List<Candidate> candidates = router.route(model, requiredProtocol);
         Candidate first = candidates.get(0);
         ChannelRuntimeConfig firstConfig = adapters.resolve(first.channel());

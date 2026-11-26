@@ -1,69 +1,64 @@
 package com.uwork.server.gateway;
 
-import tools.jackson.databind.JsonNode;
 import com.uwork.server.admin.AdminAuditWriter;
+import com.uwork.server.api.ApiError;
+import com.uwork.server.api.ApiException;
 import java.math.BigDecimal;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-/** 覆盖层发布（US-PLT-06 后端半边；§9.2 四类覆盖：可用性/价格指针外的展示与默认档；能力以官方卡为准）。 */
+/** 模型业务默认值发布：只维护上架状态、默认思考档与窗口比例。 */
 @Service
 public class OverlayAdminService {
 
     private static final Set<String> LEVELS = Set.of("off", "low", "medium", "high", "max");
+    private static final BigDecimal MIN_WINDOW_RATIO = new BigDecimal("0.30");
+    private static final BigDecimal MAX_WINDOW_RATIO = new BigDecimal("0.90");
 
     private final OverlayRepository overlays;
+    private final ModelAdapterService models;
     private final AdminAuditWriter audit;
 
-    public OverlayAdminService(OverlayRepository overlays, AdminAuditWriter audit) {
+    public OverlayAdminService(OverlayRepository overlays, ModelAdapterService models, AdminAuditWriter audit) {
         this.overlays = overlays;
+        this.models = models;
         this.audit = audit;
     }
 
     public OverlayRepository.OverlayRow publish(
-            String modelId,
-            Boolean isAvailable,
-            String displayGroup,
-            Integer sortOrder,
-            String defaultLevel,
-            BigDecimal defaultWindowRatio,
-            JsonNode levelMap,
-            Boolean thinkingIneffectiveRisk) {
+            String modelId, Boolean isAvailable, String defaultLevel, BigDecimal defaultWindowRatio) {
         if (modelId == null || modelId.isBlank()) {
-            throw new IllegalArgumentException("model_id 必须是非空字符串");
+            throw rejected("model_id 必须是非空字符串");
         }
-        if (defaultLevel != null && !LEVELS.contains(defaultLevel)) {
-            throw new IllegalArgumentException("default_level 仅允许 off/low/medium/high/max");
+        if (isAvailable == null) {
+            throw rejected("is_available 必须是布尔值");
         }
-        if (defaultWindowRatio != null
-                && (defaultWindowRatio.signum() <= 0 || defaultWindowRatio.compareTo(BigDecimal.ONE) > 0)) {
-            throw new IllegalArgumentException("default_window_ratio 必须在 (0, 1] 内");
+        if (defaultLevel == null || !LEVELS.contains(defaultLevel)) {
+            throw rejected("default_level 仅允许 off/low/medium/high/max");
         }
-        if (levelMap != null && !levelMap.isObject()) {
-            throw new IllegalArgumentException("level_map 必须是 JSON 对象");
+        models.metadata(modelId).ifPresent(metadata -> {
+            if (!metadata.supportedLevels().contains(defaultLevel)) {
+                throw rejected("default_level 不在模型真实支持档位内：" + modelId);
+            }
+        });
+        if (defaultWindowRatio == null
+                || defaultWindowRatio.compareTo(MIN_WINDOW_RATIO) < 0
+                || defaultWindowRatio.compareTo(MAX_WINDOW_RATIO) > 0) {
+            throw rejected("default_window_ratio 必须在 0.30～0.90 内");
         }
-        Map<String, Object> before = overlays.list().stream()
-                .filter(existing -> existing.modelId().equals(modelId))
-                .findFirst()
+        Map<String, Object> before = overlays.find(modelId)
                 .map(existing -> Map.<String, Object>of(
                         "is_available", existing.isAvailable(),
                         "default_level", existing.defaultLevel(),
                         "default_window_ratio", existing.defaultWindowRatio()))
                 .orElse(null);
         OverlayRepository.OverlayRow row = new OverlayRepository.OverlayRow(
-                modelId,
-                isAvailable == null || isAvailable,
-                displayGroup,
-                sortOrder == null ? 0 : sortOrder,
-                defaultLevel == null ? "medium" : defaultLevel,
-                defaultWindowRatio == null ? new BigDecimal("0.50") : defaultWindowRatio,
-                levelMap == null ? "{}" : levelMap.toString(),
-                thinkingIneffectiveRisk != null && thinkingIneffectiveRisk,
-                null);
+                modelId, isAvailable, defaultLevel, defaultWindowRatio, null);
         overlays.upsert(row);
         audit.write(
-                "admin.overlay.published",
+                "admin.model.defaults.updated",
                 "model_overlay",
                 modelId,
                 before,
@@ -72,5 +67,9 @@ public class OverlayAdminService {
                         "default_level", row.defaultLevel(),
                         "default_window_ratio", row.defaultWindowRatio()));
         return row;
+    }
+
+    private static ApiException rejected(String detail) {
+        return new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, detail);
     }
 }

@@ -61,8 +61,10 @@ class PolicyIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         jdbc.update("DELETE FROM business_model_price");
-        seedPrice("model-a");
-        seedPrice("model-b");
+        seedPrice("deepseek-chat");
+        seedPrice("deepseek-reasoner");
+        com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
+        com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-reasoner");
         ItAccounts.seedOrganization(mvc, mailBox, jdbc, ORG_ID, "p4-p-owner@example.com", 2);
         ownerToken = ItAccounts.loginEmail(mvc, "p4-p-owner@example.com");
         memberToken = ItAccounts.seedOrgMember(mvc, mailBox, jdbc, ORG_ID, "p4-p-member@example.com", "member");
@@ -103,9 +105,9 @@ class PolicyIT extends ItBase {
         mvc.perform(put("/api/v1/organizations/" + ORG_ID + "/policy")
                         .header("Authorization", "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"allowed_model_ids\":[\"model-a-v2\"]}"))
+                        .content("{\"allowed_model_ids\":[\"deepseek-chat-v2\"]}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.allowed_model_ids[0]").value("model-a-v2"));
+                .andExpect(jsonPath("$.allowed_model_ids[0]").value("deepseek-chat-v2"));
     }
 
 
@@ -116,18 +118,18 @@ class PolicyIT extends ItBase {
         mvc.perform(put("/api/v1/organizations/" + ORG_ID + "/policy")
                         .header("Authorization", "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"allowed_model_ids\":[\"model-a\"],"
+                        .content("{\"allowed_model_ids\":[\"deepseek-chat\"],"
                                 + "\"allowed_capability_ids\":[\"cap-a\"],"
                                 + "\"custom_capability_disabled\":true}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.allowed_model_ids[0]").value("model-a"))
+                .andExpect(jsonPath("$.allowed_model_ids[0]").value("deepseek-chat"))
                 .andExpect(jsonPath("$.allowed_capability_ids[0]").value("cap-a"))
                 .andExpect(jsonPath("$.custom_capability_disabled").value(true));
         // GET 回读（owner/admin）；member 不可读 policy 端点（Q-1：授权集经 /me/organization 下发）
         mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/policy")
                         .header("Authorization", "Bearer " + ownerToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.allowed_model_ids[0]").value("model-a"));
+                .andExpect(jsonPath("$.allowed_model_ids[0]").value("deepseek-chat"));
         mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/policy")
                         .header("Authorization", "Bearer " + memberToken))
                 .andExpect(status().isForbidden())
@@ -138,7 +140,7 @@ class PolicyIT extends ItBase {
         mvc.perform(get("/api/v1/me/organization")
                         .header("Authorization", "Bearer " + memberToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.allowed_model_ids[0]").value("model-a"))
+                .andExpect(jsonPath("$.allowed_model_ids[0]").value("deepseek-chat"))
                 .andExpect(jsonPath("$.allowed_capability_ids[0]").value("cap-a"))
                 .andExpect(jsonPath("$.custom_capability_disabled").value(true));
         mvc.perform(put("/api/v1/organizations/" + ORG_ID + "/policy")
@@ -151,10 +153,10 @@ class PolicyIT extends ItBase {
                 "SELECT metadata FROM system_audit_event WHERE action = 'policy.update'"
                         + " AND outcome = 'success'");
         String metadata = String.valueOf(audit.get("metadata"));
-        assertThat(metadata).contains("allowed_model_ids").contains("model-a").contains("before");
+        assertThat(metadata).contains("allowed_model_ids").contains("deepseek-chat").contains("before");
         // 下一轮生效（生效时机必测）：白名单内模型可预检；白名单外预检拒
-        precheck(memberToken, "reply-p1", SPACE_ID, "model-a").andExpect(status().isOk());
-        precheck(memberToken, "reply-p2", SPACE_ID, "model-b").andExpect(status().isBadRequest());
+        precheck(memberToken, "reply-p1", SPACE_ID, "deepseek-chat").andExpect(status().isOk());
+        precheck(memberToken, "reply-p2", SPACE_ID, "deepseek-reasoner").andExpect(status().isBadRequest());
     }
 
     // ===== 策略-4：个人空间会话 × 组织策略（OQ-09 分层：计费/模型类不参与个人主体求值）=====
@@ -164,17 +166,17 @@ class PolicyIT extends ItBase {
         mvc.perform(put("/api/v1/organizations/" + ORG_ID + "/policy")
                         .header("Authorization", "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"allowed_model_ids\":[\"model-a\"]}"))
+                        .content("{\"allowed_model_ids\":[\"deepseek-chat\"]}"))
                 .andExpect(status().isOk());
-        // 组织空间：model-b 拒
-        precheck(memberToken, "reply-p3", SPACE_ID, "model-b").andExpect(status().isBadRequest());
-        // 个人空间（个人主体）：model-b 放行——组织策略不参与个人主体求值
+        // 组织空间：deepseek-reasoner 拒
+        precheck(memberToken, "reply-p3", SPACE_ID, "deepseek-reasoner").andExpect(status().isBadRequest());
+        // 个人空间（个人主体）：deepseek-reasoner 放行——组织策略不参与个人主体求值
         jdbc.update(
                 "INSERT INTO business_credit_lot (id, owner_type, owner_id, source, amount,"
                         + " remaining, rate_snapshot) VALUES ('lot00000p02', 'account', ?,"
                         + " 'purchase', 500, 500, '{}')",
                 memberId);
-        precheck(memberToken, "reply-p4", "spcpersonal4", "model-b").andExpect(status().isOk());
+        precheck(memberToken, "reply-p4", "spcpersonal4", "deepseek-reasoner").andExpect(status().isOk());
     }
 
     // ===== 策略-5：max_concurrent_runs（默认=席位、只能收窄、超限带占用与上限、预留位不受理）=====
@@ -182,13 +184,13 @@ class PolicyIT extends ItBase {
     @Test
     void 并发上限默认席位_显式配置只能收窄_预留位不受理() throws Exception {
         // 默认＝有效席位（2）：两轮可开、第三轮 429 带占用与上限
-        precheck(memberToken, "reply-p5a", SPACE_ID, "model-a").andExpect(status().isOk());
-        precheck(memberToken, "reply-p5b", SPACE_ID, "model-a").andExpect(status().isOk());
+        precheck(memberToken, "reply-p5a", SPACE_ID, "deepseek-chat").andExpect(status().isOk());
+        precheck(memberToken, "reply-p5b", SPACE_ID, "deepseek-chat").andExpect(status().isOk());
         MvcResult third = mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + memberToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"reply-p5c\",\"space_id\":\"" + SPACE_ID
-                                + "\",\"model_id\":\"model-a\"}"))
+                                + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isTooManyRequests())
                 .andReturn();
         assertThat(third.getResponse().getContentAsString())
@@ -205,7 +207,7 @@ class PolicyIT extends ItBase {
                         .header("Authorization", "Bearer " + memberToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"reply-p5d\",\"space_id\":\"" + SPACE_ID
-                                + "\",\"model_id\":\"model-a\"}"))
+                                + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isTooManyRequests())
                 .andReturn();
         assertThat(over.getResponse().getContentAsString()).contains("\"limit\":1");
@@ -227,7 +229,7 @@ class PolicyIT extends ItBase {
         mvc.perform(put("/api/v1/organizations/" + ORG_ID + "/policy")
                         .header("Authorization", "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"allowed_model_ids\":\"model-a\"}"))
+                        .content("{\"allowed_model_ids\":\"deepseek-chat\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("ORG_POLICY_INVALID"));
     }
@@ -275,7 +277,7 @@ class PolicyIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok,"
                         + " min_charge_credits, effective_from) VALUES (?, ?, 'deepseek', 0, 1, '1.7',"
                         + " '5.1', '0.17', '2.0', 0.1, '2026-01-01 00:00:00')",
-                "prcp" + modelId,
+                com.uwork.server.shared.ShortId.next(),
                 modelId);
     }
 }

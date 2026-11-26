@@ -60,16 +60,21 @@ class RoundIT extends ItBase {
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
+        jdbc.update("DELETE FROM business_model_time_band");
+        jdbc.update("DELETE FROM business_provider_price");
+        jdbc.update("DELETE FROM business_model_overlay");
+        jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_model_price");
         accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "round-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
-        seedPrice("model-a", 1, "1.7", "5.1", "0.17", "2.0");
+        seedPrice("deepseek-chat", 1, "1.7", "5.1", "0.17", "2.0");
+        GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
     }
 
     @Test
     void 预检先open重复预检幂等回读一轮恒一批次() throws Exception {
         String deviceId = registerDevice();
-        MvcResult first = precheck("reply-r1", "spc000000002", "model-a")
+        MvcResult first = precheck("reply-r1", "spc000000002", "deepseek-chat")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("open"))
                 .andExpect(jsonPath("$.rules_version").value(1))
@@ -78,7 +83,7 @@ class RoundIT extends ItBase {
                 .andExpect(jsonPath("$.expires_at").isString())
                 .andReturn();
         String firstBody = first.getResponse().getContentAsString();
-        precheck("reply-r1", "spc000000002", "model-a")
+        precheck("reply-r1", "spc000000002", "deepseek-chat")
                 .andExpect(status().isOk())
                 .andExpect(result -> assertThat(result.getResponse().getContentAsString())
                         .isEqualTo(firstBody));
@@ -89,14 +94,28 @@ class RoundIT extends ItBase {
     }
 
     @Test
+    void 下架模型预检返回MODEL_NOT_READY且不创建批次() throws Exception {
+        registerDevice();
+        jdbc.update("UPDATE business_model_overlay SET is_available = 0 WHERE model_id = 'deepseek-chat'");
+
+        precheck("reply-down", "spc000000002", "deepseek-chat")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MODEL_NOT_READY"));
+
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_settle_batch WHERE reply_id = 'reply-down'", Integer.class);
+        assertThat(count).isZero();
+    }
+
+    @Test
     void 会话未绑定设备预检拒绝() throws Exception {
-        precheck("reply-nodev", "spc000000002", "model-a").andExpect(status().isConflict());
+        precheck("reply-nodev", "spc000000002", "deepseek-chat").andExpect(status().isConflict());
     }
 
     @Test
     void closing后收尾closed重放拒绝且重复结束不双扣() throws Exception {
         registerDevice();
-        precheck("reply-r2", "spc000000002", "model-a").andExpect(status().isOk());
+        precheck("reply-r2", "spc000000002", "deepseek-chat").andExpect(status().isOk());
         // 结束请求只进入 closing（T08 恢复-3）
         mvc.perform(post("/api/v1/billing/rounds/reply-r2/close")
                         .header("Authorization", "Bearer " + accessToken)
@@ -115,7 +134,7 @@ class RoundIT extends ItBase {
                 .andExpect(jsonPath("$.status").value("closed"))
                 .andExpect(jsonPath("$.settled_credits").value(0));
         // closed 后再预检拒绝
-        precheck("reply-r2", "spc000000002", "model-a").andExpect(status().isConflict());
+        precheck("reply-r2", "spc000000002", "deepseek-chat").andExpect(status().isConflict());
         Integer rows = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_settle_batch WHERE reply_id = 'reply-r2'", Integer.class);
         assertThat(rows).isEqualTo(1);
@@ -124,7 +143,7 @@ class RoundIT extends ItBase {
     @Test
     void 伪造归属他人replyId拒绝() throws Exception {
         registerDevice();
-        precheck("reply-r3", "spc000000002", "model-a").andExpect(status().isOk());
+        precheck("reply-r3", "spc000000002", "deepseek-chat").andExpect(status().isOk());
         // 另一账号（本人设备/会话）重放他人 reply_id
         String otherAccess = ItAccounts.registerAndLogin(mvc, mailBox, "round-other@example.com");
         registerDeviceWith(otherAccess);
@@ -132,7 +151,7 @@ class RoundIT extends ItBase {
                         .header("Authorization", "Bearer " + otherAccess)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"reply-r3\",\"space_id\":\"spc000000002\","
-                                + "\"model_id\":\"model-a\"}"))
+                                + "\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("BILLING_ROUND_INVALID"));
     }
@@ -149,8 +168,8 @@ class RoundIT extends ItBase {
     @Test
     void 组织主体从组织空间行解析并校验模型许可() throws Exception {
         registerDevice();
-        seedOrganization("model-a", null);
-        precheck("reply-org1", "spc000000001", "model-a")
+        seedOrganization("deepseek-chat", null);
+        precheck("reply-org1", "spc000000001", "deepseek-chat")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rules_version").value(1));
         String ownerType = jdbc.queryForObject(
@@ -169,20 +188,20 @@ class RoundIT extends ItBase {
         jdbc.update(
                 "INSERT INTO business_organization_policy (organization_id, allowed_model_ids)"
                         + " VALUES ('org000000001', '[\"other-model\"]')");
-        precheck("reply-org2", "spc000000001", "model-a").andExpect(status().isBadRequest());
+        precheck("reply-org2", "spc000000001", "deepseek-chat").andExpect(status().isBadRequest());
     }
 
     @Test
     void 改价后新轮新快照旧轮不追溯() throws Exception {
         registerDevice();
-        precheck("reply-old", "spc000000002", "model-a")
+        precheck("reply-old", "spc000000002", "deepseek-chat")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rate_version").value(1));
-        seedPrice("model-a", 2, "2.0", "6.0", "0.20", "2.4");
+        seedPrice("deepseek-chat", 2, "2.0", "6.0", "0.20", "2.4");
         jdbc.update(
-                "UPDATE business_model_price SET effective_to = NOW(6) WHERE model_id = 'model-a'"
+                "UPDATE business_model_price SET effective_to = NOW(6) WHERE model_id = 'deepseek-chat'"
                         + " AND rate_version = 1 AND effective_to IS NULL");
-        precheck("reply-new", "spc000000002", "model-a")
+        precheck("reply-new", "spc000000002", "deepseek-chat")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rate_version").value(2));
         Integer oldVersion = jdbc.queryForObject(
@@ -197,7 +216,7 @@ class RoundIT extends ItBase {
     void 恢复3_结束请求先closing再closed且不提前释放名额() throws Exception {
         registerDevice();
         seedOrganization(null, null);
-        precheck("reply-cl", "spc000000002", "model-a")
+        precheck("reply-cl", "spc000000002", "deepseek-chat")
                 .andExpect(status().isOk());
         GatewayProvision.seedLot(jdbc, "lot0000000cl", "account", accountId, "100", true);
         // 结束请求：open → closing（返回批次资源，消费方须识别 closing）
@@ -216,9 +235,9 @@ class RoundIT extends ItBase {
                 .isInstanceOf(Exception.class)
                 .hasMessageContaining("closing");
         // 不提前释放执行名额：closing 仍占用（第二新轮可开＝占满 2；第三轮 429）
-        precheck("reply-cl-2", "spc000000002", "model-a")
+        precheck("reply-cl-2", "spc000000002", "deepseek-chat")
                 .andExpect(status().isOk());
-        precheck("reply-cl-3", "spc000000002", "model-a")
+        precheck("reply-cl-3", "spc000000002", "deepseek-chat")
                 .andExpect(status().isTooManyRequests());
         // 重复 close 幂等：仍 closing、finished_reason 稳定
         mvc.perform(post("/api/v1/billing/rounds/reply-cl/close")
@@ -243,7 +262,7 @@ class RoundIT extends ItBase {
         assertThat(String.valueOf(again.get("usage_digest"))).isEqualTo(digestFirst);
         assertThat(((java.math.BigDecimal) again.get("settled_credits")).signum()).isZero();
         // 名额释放：closed 后不再占用（第四轮准入）
-        precheck("reply-cl-4", "spc000000002", "model-a")
+        precheck("reply-cl-4", "spc000000002", "deepseek-chat")
                 .andExpect(status().isOk());
     }
 
@@ -251,7 +270,7 @@ class RoundIT extends ItBase {
     void checkpoint协议个人额度为空() throws Exception {
         registerDevice();
         seedLot("account", accountId, "100");
-        precheck("reply-ckpt", "spc000000002", "model-a").andExpect(status().isOk());
+        precheck("reply-ckpt", "spc000000002", "deepseek-chat").andExpect(status().isOk());
         mvc.perform(post("/api/v1/billing/rounds/reply-ckpt/checkpoint")
                         .header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
@@ -265,7 +284,7 @@ class RoundIT extends ItBase {
     @Test
     void open租期超时扫描interrupted零额封账() throws Exception {
         registerDevice();
-        precheck("reply-stale", "spc000000002", "model-a").andExpect(status().isOk());
+        precheck("reply-stale", "spc000000002", "deepseek-chat").andExpect(status().isOk());
         jdbc.update(
                 "UPDATE business_settle_batch SET expires_at = '2020-01-01 00:00:00'"
                         + " WHERE reply_id = 'reply-stale'");
@@ -322,7 +341,7 @@ class RoundIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
                         + " effective_from) VALUES (?, ?, 'deepseek', 0, ?, ?, ?, ?, ?, 0.1,"
                         + " '2026-01-01 00:00:00')",
-                "prc" + modelId + rateVersion,
+                com.uwork.server.shared.ShortId.next(),
                 modelId,
                 rateVersion,
                 in,

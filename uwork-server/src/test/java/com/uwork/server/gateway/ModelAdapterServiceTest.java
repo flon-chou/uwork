@@ -1,0 +1,97 @@
+package com.uwork.server.gateway;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+
+import com.uwork.server.pricing.PriceRepository;
+import com.uwork.server.shared.ClockHolder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.core.io.FileSystemResource;
+import tools.jackson.databind.ObjectMapper;
+
+/** 模型适配元数据代码资产与启动校验。 */
+class ModelAdapterServiceTest {
+
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    @Test
+    void knownModelMetadataIsCodeOwned() {
+        ModelAdapterService models = service();
+
+        ModelAdapterMetadata metadata = models.metadata("deepseek-chat").orElseThrow();
+
+        assertThat(metadata.supportedLevels()).containsExactly("off", "high", "max");
+        assertThat(metadata.contextSize()).isPositive();
+        assertThat(metadata.levelMap()).isNotEmpty();
+        assertThat(models.metadata("missing-model")).isEmpty();
+    }
+
+    @Test
+    void duplicateModelIdFailsStartup(@TempDir Path tempDir) throws Exception {
+        Path seeds = tempDir.resolve("seeds.json");
+        Files.writeString(seeds, """
+                {"models":[
+                  {"model_id":"duplicate","label":"甲","provider":"deepseek","context_size":1000,
+                   "supported_levels":["off"],"default_level":"off","default_window_ratio":0.5,
+                   "level_map":{"off":{}},"thinking_ineffective_risk":false},
+                  {"model_id":"duplicate","label":"乙","provider":"deepseek","context_size":2000,
+                   "supported_levels":["off"],"default_level":"off","default_window_ratio":0.5,
+                   "level_map":{"off":{}},"thinking_ineffective_risk":false}
+                ]}
+                """);
+
+        assertThatThrownBy(() -> service(new FileSystemResource(seeds)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("重复");
+    }
+
+    @Test
+    void unsupportedLevelFailsStartup(@TempDir Path tempDir) throws Exception {
+        Path seeds = tempDir.resolve("seeds.json");
+        Files.writeString(seeds, """
+                {"models":[
+                  {"model_id":"bad-level","label":"甲","provider":"deepseek","context_size":1000,
+                   "supported_levels":["ultra"],"default_level":"ultra","default_window_ratio":0.5,
+                   "level_map":{"ultra":{}},"thinking_ineffective_risk":false}
+                ]}
+                """);
+
+        assertThatThrownBy(() -> service(new FileSystemResource(seeds)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("档位");
+    }
+
+    @Test
+    void windowRatioOutsideBoundsFailsStartup(@TempDir Path tempDir) throws Exception {
+        for (String ratio : new String[] {"0.29", "0.91"}) {
+            Path seeds = tempDir.resolve("seeds-" + ratio + ".json");
+            Files.writeString(seeds, """
+                    {"models":[
+                      {"model_id":"bad-ratio","label":"甲","provider":"deepseek","context_size":1000,
+                       "supported_levels":["off"],"default_level":"off","default_window_ratio":%s,
+                       "level_map":{"off":{}},"thinking_ineffective_risk":false}
+                    ]}
+                    """.formatted(ratio));
+
+            assertThatThrownBy(() -> service(new FileSystemResource(seeds)))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("窗口比例");
+        }
+    }
+
+    private ModelAdapterService service() {
+        return new ModelAdapterService(
+                mapper, mock(OverlayRepository.class), mock(ChannelRepository.class),
+                mock(PriceRepository.class), ClockHolder.system());
+    }
+
+    private ModelAdapterService service(org.springframework.core.io.Resource seeds) {
+        return new ModelAdapterService(
+                seeds, mapper, mock(OverlayRepository.class), mock(ChannelRepository.class),
+                mock(PriceRepository.class), ClockHolder.system());
+    }
+}

@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.uwork.server.api.ApiException;
 import com.uwork.server.billing.GuardService;
 import com.uwork.server.billing.dto.GuardVerdict;
+import com.uwork.server.it.support.GatewayProvision;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -55,10 +56,15 @@ class GuardIT extends ItBase {
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
+        jdbc.update("DELETE FROM business_model_time_band");
+        jdbc.update("DELETE FROM business_provider_price");
+        jdbc.update("DELETE FROM business_model_overlay");
+        jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_model_price");
         accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "guard-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
         seedPrice();
+        GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         registerDeviceAndPrecheck("reply-g1");
     }
 
@@ -134,7 +140,7 @@ class GuardIT extends ItBase {
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"reply-g2\",\"space_id\":\"spc000000003\","
-                                + "\"model_id\":\"model-a\"}"))
+                                + "\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
                         .isForbidden());
     }
@@ -205,7 +211,7 @@ class GuardIT extends ItBase {
                                 .header("Authorization", "Bearer " + token)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("{\"reply_id\":\"" + reply + "\",\"space_id\":\"spc000000002\","
-                                        + "\"model_id\":\"model-a\"}"))
+                                        + "\"model_id\":\"deepseek-chat\"}"))
                         .andReturn();
                 return result.getResponse().getStatus();
             }));
@@ -283,8 +289,8 @@ class GuardIT extends ItBase {
                         + " upstream_model_id, request_id, request_digest, retry_seq, status,"
                         + " usage_precision, input_tokens, output_tokens, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000000g', 'ses00000000g', 'organization',"
-                        + " 'org000000001', ?, 'chn00000000g', 'model-a', 'model-a', ?, 'digestold1', 0,"
-                        + " 'ended', 'measured', 1000, 1000, '{\"models\":{\"model-a\":{\"rate_version\":1,"
+                        + " 'org000000001', ?, 'chn00000000g', 'deepseek-chat', 'deepseek-chat', ?, 'digestold1', 0,"
+                        + " 'ended', 'measured', 1000, 1000, '{\"models\":{\"deepseek-chat\":{\"rate_version\":1,"
                         + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":\"1.7\","
                         + "\"output_credits_per_ktok\":\"5.1\",\"cache_read_credits_per_ktok\":\"0.17\","
                         + "\"cache_write_credits_per_ktok\":\"2.0\",\"min_charge_credits\":\"0.1\","
@@ -410,7 +416,7 @@ class GuardIT extends ItBase {
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
-                                + "\",\"model_id\":\"model-a\"}"))
+                                + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andReturn();
         if (result.getResponse().getStatus() != 200) {
             throw new IllegalStateException("预检失败：" + result.getResponse().getContentAsString());
@@ -424,7 +430,7 @@ class GuardIT extends ItBase {
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
-                                + "\",\"model_id\":\"model-a\"}"))
+                                + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andReturn();
     }
 
@@ -465,13 +471,13 @@ class GuardIT extends ItBase {
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000000g', 'model-a', 'deepseek', 0, 1,"
+                        + " effective_from) VALUES ('prc00000000g', 'deepseek-chat', 'deepseek', 0, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
         // T05：供应商成本行种子（逐尝试冻结成本快照）
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr00000000g', 'deepseek', 'model-a', 'USD', 0.27,"
+                        + " effective_from) VALUES ('ppr00000000g', 'deepseek', 'deepseek-chat', 'USD', 0.27,"
                         + " 1.1, 0.027, 0.27, '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE"
                         + " effective_from = VALUES(effective_from)");
     }
@@ -500,7 +506,7 @@ class GuardIT extends ItBase {
                         + " auth_session_id, owner_type, owner_id, channel_id, model_id, request_id,"
                         + " request_digest, status, usage_precision, observed_credits, pricing_snapshot,"
                         + " is_billable) VALUES (?, ?, ?, 'dev00000000g', 'ses00000000g', ?, ?,"
-                        + " 'chn00000000g', 'model-a', ?, ?, 'streaming', 'estimated', ?, '{}', 1)",
+                        + " 'chn00000000g', 'deepseek-chat', ?, ?, 'streaming', 'estimated', ?, '{}', 1)",
                 "cal" + seq,
                 replyId,
                 accountId,
@@ -568,7 +574,7 @@ class GuardIT extends ItBase {
                         + " pricing_snapshot, opened_at, expires_at, last_activity_at)"
                         + " VALUES (?, ?, 'dev00000000g', 'ses00000000g', 'spc000000004',"
                         + " 'organization', 'org000000001', 1, ?, 'open', 1, 1, '{}',"
-                        + " '{\"models\":{\"model-a\":{\"rate_version\":1,\"cache_in_prompt_tokens\":false,"
+                        + " '{\"models\":{\"deepseek-chat\":{\"rate_version\":1,\"cache_in_prompt_tokens\":false,"
                         + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
                         + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":"
                         + "\"2.0\",\"min_charge_credits\":\"0.1\",\"bands\":[]}}}',"

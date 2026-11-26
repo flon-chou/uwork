@@ -62,17 +62,10 @@ class L7PricingIT extends ItBase {
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "l7-op@example.com");
         // 基线价格：基准模型＋模型 A（v1）
         seedPrice("model-base", 1, "0.21", "0.84", "0", "0");
-        seedPrice("model-a", 1, "1.7", "5.1", "0.17", "2.0");
+        seedPrice("deepseek-chat", 1, "1.7", "5.1", "0.17", "2.0");
         var provisioned = GatewayProvision.registerLoginDeviceToken(mvc, jdbc, mailBox, "l7-user@example.com");
         accessToken = provisioned.accessToken();
-        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, "http://upstream.invalid/v1");
-        // 覆盖行（models 价格指针以覆盖层存在为前提——§9.2 覆盖层＋生效价格指针）
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                        .put("/api/v1/admin/model-overlays/model-a")
-                        .header("Authorization", ItAccounts.bearer(operatorToken))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
-                .andExpect(status().isOk());
+        GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         GatewayProvision.seedLot(jdbc, "lot-l7-1", "account",
                 jdbc.queryForObject("SELECT id FROM business_account WHERE primary_email = 'l7-user@example.com'",
                         String.class),
@@ -82,7 +75,7 @@ class L7PricingIT extends ItBase {
     @Test
     void publishPropagatesSameSourceSameValuesAndNewRoundsTakeNewRateVersion() throws Exception {
         // 预检（发布前）：v1 快照
-        precheck("l7-reply-1", "model-a");
+        precheck("l7-reply-1", "deepseek-chat");
         assertThat(jdbc.queryForObject(
                 "SELECT rate_version FROM business_settle_batch WHERE reply_id = 'l7-reply-1'", Integer.class))
                 .isEqualTo(1);
@@ -90,7 +83,7 @@ class L7PricingIT extends ItBase {
         mvc.perform(post("/api/v1/admin/model-prices")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model_id\":\"model-a\",\"provider\":\"deepseek\","
+                        .content("{\"model_id\":\"deepseek-chat\",\"provider\":\"deepseek\","
                                 + "\"input_credits_per_ktok\":2.0,\"output_credits_per_ktok\":6.0,"
                                 + "\"cache_read_credits_per_ktok\":0.2,\"cache_write_credits_per_ktok\":2.4,"
                                 + "\"effective_from\":\"2026-01-01T00:00:00Z\"}"))
@@ -102,8 +95,8 @@ class L7PricingIT extends ItBase {
         JsonNode models = JSON.readTree(mvc.perform(get("/api/v1/models")
                         .header("Authorization", ItAccounts.bearer(accessToken)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
-        JsonNode pricingA = findModel(pricing.path("models"), "model-a");
-        JsonNode modelsA = findModel(models, "model-a");
+        JsonNode pricingA = findModel(pricing.path("models"), "deepseek-chat");
+        JsonNode modelsA = findModel(models, "deepseek-chat");
         assertThat(pricingA.path("rate_version").asInt()).isEqualTo(2);
         assertThat(modelsA.path("price").path("rate_version").asInt()).isEqualTo(2);
         for (String field : new String[] {
@@ -120,7 +113,7 @@ class L7PricingIT extends ItBase {
                 "SELECT rate_version FROM business_settle_batch WHERE reply_id = 'l7-reply-1'", Integer.class))
                 .isEqualTo(1);
         // 新预检轮取 v2
-        precheck("l7-reply-2", "model-a");
+        precheck("l7-reply-2", "deepseek-chat");
         assertThat(jdbc.queryForObject(
                 "SELECT rate_version FROM business_settle_batch WHERE reply_id = 'l7-reply-2'", Integer.class))
                 .isEqualTo(2);
@@ -129,7 +122,7 @@ class L7PricingIT extends ItBase {
     @Test
     void timeBandPublishAffectsNewRoundsOnlyAndOverlapIsRejected() throws Exception {
         // 发布前预检（无分时基础价）；快照须在分时发布前取样，才能断言「发布后旧轮不回写」
-        precheck("l7-reply-t1", "model-a");
+        precheck("l7-reply-t1", "deepseek-chat");
         String snapshotBeforePublish = jdbc.queryForObject(
                 "SELECT pricing_snapshot FROM business_settle_batch WHERE reply_id = 'l7-reply-t1'",
                 String.class);
@@ -137,17 +130,17 @@ class L7PricingIT extends ItBase {
         mvc.perform(post("/api/v1/admin/time-bands")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model_id\":\"model-a\",\"band_start\":\"00:00\","
+                        .content("{\"model_id\":\"deepseek-chat\",\"band_start\":\"00:00\","
                                 + "\"band_end\":\"08:00\",\"weekdays\":[],\"pricing_mode\":\"multiplier\","
                                 + "\"multiplier\":0.5,\"effective_from\":\"2026-01-01T00:00:00Z\"}"))
                 .andExpect(status().isOk());
         // 新轮（当前时刻命中时段→快照含半价）
-        precheck("l7-reply-t2", "model-a");
+        precheck("l7-reply-t2", "deepseek-chat");
         String snapshot2 = jdbc.queryForObject(
                 "SELECT pricing_snapshot FROM business_settle_batch WHERE reply_id = 'l7-reply-t2'",
                 String.class);
         // 快照含时段价命中（模型 A 输入按 0.5×1.7=0.85 或基础价，视当前时刻；断言快照内含 time_band 信息或基础价）
-        assertThat(snapshot2).contains("model-a");
+        assertThat(snapshot2).contains("deepseek-chat");
         // 旧轮不变（快照不回写）：分时发布后重读旧轮，仍＝发布前取样（T14 修复自等断言——
         // 原 assertThat(snapshot1).isEqualTo(snapshot1) 为恒真式，无法检出快照被新价改写）
         String snapshot1 = jdbc.queryForObject(
@@ -158,7 +151,7 @@ class L7PricingIT extends ItBase {
         mvc.perform(post("/api/v1/admin/time-bands")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model_id\":\"model-a\",\"band_start\":\"02:00\","
+                        .content("{\"model_id\":\"deepseek-chat\",\"band_start\":\"02:00\","
                                 + "\"band_end\":\"06:00\",\"weekdays\":[],\"pricing_mode\":\"multiplier\","
                                 + "\"multiplier\":0.3,\"effective_from\":\"2026-01-01T00:00:00Z\"}"))
                 .andExpect(status().isBadRequest());
@@ -171,7 +164,7 @@ class L7PricingIT extends ItBase {
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc-l7-f', 'model-a', 'deepseek', 0, 2, 2.0, 6.0,"
+                        + " effective_from) VALUES ('prc-l7-f', 'deepseek-chat', 'deepseek', 0, 2, 2.0, 6.0,"
                         + " 0.2, 2.4, 0, TIMESTAMPADD(DAY, 3, UTC_TIMESTAMP(6)))");
         MvcResult result = mvc.perform(get("/api/v1/pricing"))
                 .andExpect(status().isOk())
@@ -179,7 +172,7 @@ class L7PricingIT extends ItBase {
                 .andReturn();
         JsonNode upcoming = JSON.readTree(result.getResponse().getContentAsString()).path("upcoming");
         assertThat(upcoming.size()).isEqualTo(1);
-        assertThat(upcoming.get(0).path("model_id").asString()).isEqualTo("model-a");
+        assertThat(upcoming.get(0).path("model_id").asString()).isEqualTo("deepseek-chat");
         assertThat(upcoming.get(0).path("old_price").path("input_credits_per_ktok").decimalValue()
                 .doubleValue()).isEqualTo(1.7);
         assertThat(upcoming.get(0).path("new_price").path("input_credits_per_ktok").decimalValue()
@@ -187,7 +180,12 @@ class L7PricingIT extends ItBase {
     }
 
     private void precheck(String replyId, String modelId) throws Exception {
-        GatewayProvision.precheck(mvc, accessToken, replyId, modelId);
+        mvc.perform(post("/api/v1/billing/rounds")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"spc000000002\","
+                                + "\"model_id\":\"" + modelId + "\"}"))
+                .andExpect(status().isOk());
     }
 
     private static JsonNode findModel(JsonNode array, String modelId) {

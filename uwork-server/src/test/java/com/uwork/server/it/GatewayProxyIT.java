@@ -60,6 +60,9 @@ class GatewayProxyIT extends ItBase {
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");
+        jdbc.update("DELETE FROM business_model_time_band");
+        jdbc.update("DELETE FROM business_provider_price");
+        jdbc.update("DELETE FROM business_model_overlay");
         jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_model_price");
         jdbc.update("DELETE FROM business_auth_refresh_token");
@@ -73,6 +76,7 @@ class GatewayProxyIT extends ItBase {
         seedPrice();
         registerDeviceAndIssueToken();
         seedChannel(upstream.baseUrl());
+        GatewayProvision.seedOverlay(jdbc, "deepseek-chat");
         seedLot("1000");
         precheck(replyId, "spc000000005");
     }
@@ -105,6 +109,28 @@ class GatewayProxyIT extends ItBase {
                 .andExpect(status().isOk());
         callExpectStatus(gatewayToken, replyId, "req-revoked", chatBody(null), 401);
         assertThat(upstream.requestCount()).isZero();
+    }
+
+    @Test
+    void 下架模型新调用返回404且上游零请求() throws Exception {
+        int before = upstream.requestCount();
+        jdbc.update("UPDATE business_model_overlay SET is_available = 0 WHERE model_id = 'deepseek-chat'");
+
+        mvc.perform(post(URL)
+                        .header("Authorization", "Bearer " + gatewayToken)
+                        .header("X-UWork-Reply-Id", replyId)
+                        .header("X-UWork-Request-Id", "req-down")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(chatBody(null)))
+                .andExpect(status().isNotFound())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                        .value("GATEWAY_MODEL_NOT_FOUND"));
+
+        assertThat(upstream.requestCount()).isEqualTo(before);
+        Integer records = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-down'",
+                Integer.class);
+        assertThat(records).isZero();
     }
 
     @Test
@@ -151,7 +177,7 @@ class GatewayProxyIT extends ItBase {
         assertThat(body4.has("reasoning_effort")).isFalse();
         assertThat(body4.has("thinking_budget")).isFalse();
         // ⑤ 模型名替换为渠道上游模型（严格身份 P-3 的目录映射）
-        assertThat(body1.path("model").asText()).isEqualTo("model-a-upstream");
+        assertThat(body1.path("model").asText()).isEqualTo("deepseek-chat-upstream");
         assertThat(body1.path("messages").isArray()).isTrue();
     }
 
@@ -180,7 +206,7 @@ class GatewayProxyIT extends ItBase {
                                 + " WHERE request_id = ? AND retry_seq = 0",
                         requestId);
                 assertThat(record.get("channel_id")).isEqualTo(actualChannelId);
-                assertThat(record.get("upstream_model_id")).isEqualTo("model-a-upstream");
+                assertThat(record.get("upstream_model_id")).isEqualTo("deepseek-chat-upstream");
             }
         } finally {
             backup.stop();
@@ -196,29 +222,30 @@ class GatewayProxyIT extends ItBase {
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc0000000b2', 'model-b', 'deepseek', 0, 1,"
+                        + " effective_from) VALUES ('prc0000000b2', 'deepseek-reasoner', 'deepseek', 0, 1,"
                         + " 0.21, 0.84, 0, 0, 0, '2026-01-01 00:00:00')"
                         + " ON DUPLICATE KEY UPDATE input_credits_per_ktok = VALUES(input_credits_per_ktok)");
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr0000000b2', 'deepseek', 'model-b', 'USD',"
+                        + " effective_from) VALUES ('ppr0000000b2', 'deepseek', 'deepseek-reasoner', 'USD',"
                         + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
                         + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
-        // 渠道目录登记 model-b 映射（严格身份 P-3）
+        // 渠道目录登记 deepseek-reasoner 映射（严格身份 P-3）
         String channelId = jdbc.queryForObject(
                 "SELECT id FROM business_model_channel LIMIT 1", String.class);
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                         .post("/api/v1/admin/channels/" + channelId + "/models")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"models\":[{\"model_id\":\"model-b\","
-                                + "\"upstream_model_id\":\"model-b-upstream\"}]}"))
+                        .content("{\"models\":[{\"model_id\":\"deepseek-reasoner\","
+                                + "\"upstream_model_id\":\"deepseek-reasoner-upstream\"}]}"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
                         .status().isOk());
+        GatewayProvision.seedOverlay(jdbc, "deepseek-reasoner");
         String replyB = replyId + "-pb";
         precheck(replyB, "spc000000005");
-        String body = "{\"model\":\"model-b\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        String body = "{\"model\":\"deepseek-reasoner\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
         call(gatewayToken, replyB, "req-bprice", body);
 
         // record 快照=B 模型不可变子集＋供应商成本（price_id 可追溯）
@@ -226,7 +253,7 @@ class GatewayProxyIT extends ItBase {
                 "SELECT pricing_snapshot FROM business_gateway_call_record"
                         + " WHERE request_id = 'req-bprice' AND retry_seq = 0",
                 String.class);
-        assertThat(recordSnapshot).contains("\"model-b\"").doesNotContain("\"model-a\"");
+        assertThat(recordSnapshot).contains("\"deepseek-reasoner\"").doesNotContain("\"deepseek-chat\"");
         assertThat(recordSnapshot).contains("0.21").contains("ppr0000000b2");
         // 结算按 B 冻结价（仿真上游 usage=10/5：raw=10/1000×0.21+5/1000×0.84=0.0063；
         // 若错用 A 价 1.7/5.1 则得 0.0255——两价数值可区分）
@@ -240,10 +267,10 @@ class GatewayProxyIT extends ItBase {
 
     @Test
     void 白名单外顶层字段显式400() throws Exception {
-        String body = "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
+        String body = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
                 + "\"future_vendor_param\":true}";
         callExpectStatus(gatewayToken, replyId, "req-reject-1", body, 400);
-        String withUnsupported = "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
+        String withUnsupported = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
                 + "\"n\":2}";
         jdbc.update("UPDATE business_model_channel SET custom_base_url = NULL, custom_protocol = NULL");
         callExpectStatus(gatewayToken, replyId, "req-reject-2", withUnsupported, 400);
@@ -260,7 +287,7 @@ class GatewayProxyIT extends ItBase {
                 "data: [DONE]\n\n");
         upstream.setSseScript(frames);
         String response = call(gatewayToken, replyId, "req-sse",
-                "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}");
+                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true}");
         int thinking1 = response.indexOf("思考第一段");
         int thinking2 = response.indexOf("思考第二段");
         int contentA = response.indexOf("正文A");
@@ -280,19 +307,19 @@ class GatewayProxyIT extends ItBase {
         channels.insert(new com.uwork.server.gateway.ChannelRepository.ChannelRow(
                 com.uwork.server.shared.ShortId.next(), "it-dead", "deepseek",
                 "http://127.0.0.1:9/v1", "openai", channelKeyCipher.encrypt("sk-z"),
-                "[{\"model_id\":\"model-a\","
-                        + "\"upstream_model_id\":\"model-a-upstream\"}]",
+                "[{\"model_id\":\"deepseek-chat\","
+                        + "\"upstream_model_id\":\"deepseek-chat-upstream\"}]",
                 "active", null, null, null, null, null));
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
                         + " cache_write_per_mtok, effective_from) VALUES ('pprdead00001',"
-                        + " 'deepseek', 'model-a', 'USD', 0.27, 1.1, 0.027, 0.27,"
+                        + " 'deepseek', 'deepseek-chat', 'USD', 0.27, 1.1, 0.027, 0.27,"
                         + " '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE effective_from ="
                         + " VALUES(effective_from)");
         precheck(replyId + "b", "spc000000006");
         callExpectStatus(gatewayToken, replyId + "b", "req-dead",
-                "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
+                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
         // 留痕判据＝先落库的调用行存在；缺省同渠道重试 1 次→两次实际尝试各独立 retry_seq（PoC-5）
         Integer traced = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-dead'",
@@ -331,7 +358,7 @@ class GatewayProxyIT extends ItBase {
                         .header("X-UWork-Reply-Id", replyId)
                         .header("X-UWork-Request-Id", "req-stream-1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"stream\":true}"))
                 .andReturn();
         try {
@@ -493,14 +520,14 @@ class GatewayProxyIT extends ItBase {
     }
 
     private String chatBody(String extra) {
-        String base = "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\""
+        String base = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\""
                 + (extra == null ? "hi" : extra) + "\"}]}";
         return base;
     }
 
     private JsonNode upstreamBodyOf(String requestId, String thinkingJson) throws Exception {
         String inner = thinkingJson == null ? "" : "," + thinkingJson.substring(1, thinkingJson.length() - 1);
-        String body = "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]"
+        String body = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]"
                 + inner + "}";
         call(gatewayToken, replyId, requestId, body);
         FakeUpstreamServer.Captured last = upstream.capturedRequests().get(upstream.requestCount() - 1);
@@ -572,7 +599,7 @@ class GatewayProxyIT extends ItBase {
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
-                                + "\",\"model_id\":\"model-a\"}"))
+                                + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isOk());
     }
 
@@ -581,9 +608,9 @@ class GatewayProxyIT extends ItBase {
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000000w', 'model-a', 'deepseek', 0, 1,"
+                        + " effective_from) VALUES ('prc00000000w', 'deepseek-chat', 'deepseek', 0, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
-        seedProviderPrice("ppr00000000w", "deepseek", "model-a");
+        seedProviderPrice("ppr00000000w", "deepseek", "deepseek-chat");
     }
 
     /** T05：供应商成本行种子（逐尝试冻结成本快照；provider 与渠道种子对齐）。 */
@@ -603,7 +630,7 @@ class GatewayProxyIT extends ItBase {
         channels.patch(
                 jdbc.queryForObject("SELECT id FROM business_model_channel", String.class),
                 null, null, null, null,
-                "[{\"model_id\":\"model-a\",\"upstream_model_id\":\"model-a-upstream\"}]",
+                "[{\"model_id\":\"deepseek-chat\",\"upstream_model_id\":\"deepseek-chat-upstream\"}]",
                 null);
         jdbc.update("UPDATE business_model_channel SET custom_base_url = NULL, custom_protocol = NULL");
         // 该用例只验证字段拒绝；其余用例仍使用本地自定义渠道。

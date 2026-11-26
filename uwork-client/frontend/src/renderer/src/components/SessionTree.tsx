@@ -1,22 +1,24 @@
 import { EllipsisOutlined, StopOutlined } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Input, Tag, Typography, message } from "antd";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Button, Input, Typography, message } from "antd";
 import { useState, type ComponentProps, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { detailOf, type SidebarSessionView, type SidebarSpaceView } from "../api";
 import { useChatDraft } from "../useChatDraft";
 import { WorkspaceIcon } from "./WorkspaceIcon";
-import { relativeTime } from "./relativeTime";
+import { useAuthStore } from "../authStore";
+import { useSidebarSessions } from "../queries/identity";
+import { SessionDetails } from "./SessionDetails";
+import { sessionStatusClass } from "./sessionStatus";
 
 type SidebarView = { by_session: SidebarSessionView[]; spaces: SidebarSpaceView[] };
 type ConversationItems = NonNullable<ComponentProps<typeof Conversations>["items"]>;
 
 const EMPTY_VIEW: SidebarView = { by_session: [], spaces: [] };
-export const SIDEBAR_QUERY_KEY = ["chat", "sidebar"] as const;
 
 export function invalidateSidebar(queryClient: ReturnType<typeof useQueryClient>): void {
-  void queryClient.invalidateQueries({ queryKey: SIDEBAR_QUERY_KEY });
+  void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "account" && query.queryKey[2] === "sidebar" });
 }
 
 function sessionLabel(session: SidebarSessionView): string {
@@ -32,17 +34,11 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const location = useLocation();
   const navigate = useNavigate();
   const startDraft = useChatDraft();
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
   const [expandedKeys, setExpandedKeys] = useState(["按会话", "自定义空间"]);
   const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const { data, isPending, error, refetch } = useQuery({
-    queryKey: SIDEBAR_QUERY_KEY,
-    queryFn: async () => {
-      const result = await window.uwork.chat.listSessions();
-      if (result.status !== 200) throw new Error(result.detail ?? "本地内核未就绪");
-      return result;
-    },
-  });
+  const { data, isPending, error, refetch } = useSidebarSessions();
   const migrate = useMutation({
     mutationFn: (input: { sessionId: string; target: string }) =>
       window.uwork.workspace.migrate(input.sessionId, input.target),
@@ -51,7 +47,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         message.success("会话已迁移");
         invalidateSidebar(queryClient);
       } else {
-        message.error(String(outcome.body.detail ?? "迁移失败"));
+        message.error(detailOf(outcome));
       }
     },
     onError: (cause) => message.error(`迁移失败：${String(cause)}`),
@@ -115,20 +111,17 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     onKeyDown: (event) => onItemKeyDown(event, session.session_id),
     label: (
       <span className="uw-session-label">
-        <span className="uw-session-name">{sessionLabel(session)}</span>
-        {session.status === "running" ? <Tag color="processing">运行中</Tag>
-          : session.status === "awaiting_confirmation" ? <Tag color="warning">等待确认</Tag>
-            : <span className="uw-session-meta">{relativeTime(session.updated_at)}</span>}
+        <SessionDetails session={session} spaceName={view.spaces.find((space) =>
+          space.sessions.some((item) => item.session_id === session.session_id))?.name}>
+          <span className="uw-session-name">{sessionLabel(session)}</span>
+        </SessionDetails>
+        {session.status !== "idle" && <span className={sessionStatusClass(session.status)} aria-hidden="true" />}
       </span>
     ),
   });
 
-  const items: ConversationItems = view.by_session.length === 0
-    ? [{ key: "empty-by", group: "按会话", disabled: true, label: "暂无会话，点「新会话」开始" }]
-    : view.by_session.map((session) => sessionItem(session, "按会话"));
-  if (view.spaces.length === 0) {
-    items.push({ key: "empty-spaces", group: "自定义空间", disabled: true, label: "暂无自定义空间" });
-  } else {
+  const items: ConversationItems = view.by_session.map((session) => sessionItem(session, "按会话"));
+  if (view.spaces.length > 0) {
     for (const space of view.spaces) {
       const key = `space:${space.space_id}`;
       items.push({
@@ -195,6 +188,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     }
     const session = allSessions(view).find((item) => item.session_id === conversation.key);
     if (session === undefined) return { items: [] };
+    if (view.spaces.length === 0) return undefined;
     const currentSpace = currentSpaceOf(session.session_id);
     const busyReason = session.status === "running" ? "会话运行中，不能迁移" : "等待工具确认，不能迁移";
     return {
@@ -227,12 +221,15 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           ),
         }}
         shortcutKeys={{ items: ["Alt", "number"] }}
-        menu={menu}
+        {...(view.spaces.length === 0 ? {} : { menu })}
+        styles={{ item: { height: 32, minHeight: 32, paddingInlineStart: 12 } }}
+        classNames={{ group: "uw-session-group" }}
       />
+      {items.length === 0 && <div className="uw-tree-empty">暂无会话，点「新会话」开始</div>}
       {waiting !== undefined && (
         <div className="uw-session-waiting" role="status">
           <Typography.Text type="warning">等待工具确认</Typography.Text>
-          <Button size="small" danger icon={<StopOutlined />} aria-label="打断当前轮"
+          <Button size="small" icon={<StopOutlined />} aria-label="打断当前轮"
             onClick={() => void window.uwork.chat.interrupt(waiting.session_id, waiting.agent_id)}>
             停止
           </Button>

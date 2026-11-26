@@ -18,13 +18,13 @@
 }
 
 .uw-ws-group-head .ant-btn {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--uw-text-secondary);
 }
 
 .uw-ws-count {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--uw-text-quaternary);
   font-variant-numeric: tabular-nums;
 }
@@ -32,7 +32,7 @@
 .uw-ws-empty-text {
   display: block;
   padding: 4px 0 4px 16px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .uw-ws-row {
@@ -149,7 +149,7 @@
   min-height: 120px;
   padding: 16px;
   border: 1px dashed var(--uw-border-strong);
-  border-radius: 12px;
+  border-radius: var(--uw-radius-md);
   background: transparent;
   color: var(--uw-text-secondary);
   cursor: pointer;
@@ -242,7 +242,7 @@
 
 .uw-ws-picker-name small {
   color: var(--uw-text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 

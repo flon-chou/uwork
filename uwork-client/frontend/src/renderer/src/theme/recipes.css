@@ -15,18 +15,6 @@
   background: var(--uw-ambient-field) var(--uw-bg-canvas) fixed;
 }
 
-.uw-recipe-float {
-  background: var(--uw-bg-elevated);
-  border: 1px solid var(--uw-border-default);
-  box-shadow: var(--uw-shadow-sm);
-}
-
-.uw-recipe-modal {
-  background: var(--uw-bg-elevated);
-  border: 1px solid var(--uw-border-default);
-  box-shadow: var(--uw-shadow-xl);
-}
-
 /* 窗口拖拽区（macOS hidden 标题栏）；交互子元素一律 no-drag */
 .uw-drag {
   -webkit-app-region: drag;
@@ -56,28 +44,17 @@
   outline-offset: 1px;
 }
 
-/* 滚动条：细轨、令牌取色、hover 加深（保留滚动功能） */
+/* 滚动条始终不可见但保留滚动功能 */
 * {
-  scrollbar-width: thin;
-  scrollbar-color: var(--uw-border-strong) transparent;
+  scrollbar-width: none;
 }
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 0;
+  height: 0;
 }
-::-webkit-scrollbar-track {
-  background: transparent;
-}
+::-webkit-scrollbar-track,
 ::-webkit-scrollbar-thumb {
-  background: var(--uw-border-strong);
-  border-radius: var(--uw-radius-pill);
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--uw-text-quaternary);
-  border: 2px solid transparent;
-  background-clip: content-box;
+  background: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -89,7 +66,7 @@
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms;
+    transition-duration: 0.01ms;
   }
 }

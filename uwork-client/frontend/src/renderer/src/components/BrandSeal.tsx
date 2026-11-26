@@ -9,7 +9,7 @@ export function BrandSeal({ size = 28 }: { size?: number }) {
       height={size}
       viewBox="0 0 32 32"
       aria-hidden="true"
-      style={{ display: "block", flex: "none", transform: "rotate(-3deg)" }}
+      className="uw-brand-seal"
     >
       <rect x="1.5" y="1.5" width="29" height="29" rx="7" fill="var(--uw-accent-seal)" />
       <rect

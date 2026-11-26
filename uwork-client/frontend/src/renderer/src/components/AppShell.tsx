@@ -2,16 +2,17 @@ import {
   AppstoreOutlined, BookOutlined, LeftOutlined, PlusOutlined,
   RightOutlined, SettingOutlined, TeamOutlined,
 } from "@ant-design/icons";
-import { useQuery } from "@tanstack/react-query";
 import { message } from "antd";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { useAuthStore } from "../authStore";
 import { useChatDraft } from "../useChatDraft";
+import { useOrgMe } from "../queries/identity";
+import { useSidebarCollapsed } from "../queries/settings";
 import { navigationItems, type RouteIcon } from "../routes";
 import { AccountMenu } from "./AccountMenu";
+import { AppErrorBoundary } from "./AppErrorBoundary";
 import { OfflineBanner } from "./OfflineBanner";
-import { MigrationHint } from "./MigrationHint";
 import { SessionTree } from "./SessionTree";
 import { SettingsNav } from "./SettingsNav";
 import { UsagePopover } from "./UsagePopover";
@@ -36,17 +37,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const email = useAuthStore((session) => session?.email ?? "");
   const accountId = useAuthStore((session) => session?.accountId ?? "");
+  const memoryOnly = useAuthStore((session) => session?.sessionPersistence === "memory_only");
   const startDraft = useChatDraft();
   const location = useLocation();
   const navigate = useNavigate();
   const lastAppRoute = useRef("/");
   const inSettings = location.pathname.startsWith("/settings");
-  const { data: persistedCollapsed } = useQuery({
-    queryKey: ["sidebar-collapsed"], queryFn: async () => {
-      const result = await window.uwork.settings.getSidebarCollapsed?.();
-      return result?.collapsed === true;
-    },
-  });
+  const { data: persistedCollapsed } = useSidebarCollapsed();
   useEffect(() => {
     if (persistedCollapsed !== undefined) setCollapsed(persistedCollapsed);
   }, [persistedCollapsed]);
@@ -72,12 +69,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [startDraft]);
 
-  const { data: orgMe } = useQuery({
-    queryKey: ["org-me"], queryFn: () => window.uwork.org.me(),
-  });
+  const { data: orgMe } = useOrgMe();
   const hasOrg = orgMe?.status === 200
     && Boolean((orgMe.body as { organization?: unknown }).organization);
-  const inChat = location.pathname.startsWith("/chat");
+  const inChat = location.pathname === "/" || location.pathname === "/chat";
   const toggle = (next: boolean) => {
     setCollapsed(next);
     void window.uwork.settings.setSidebarCollapsed?.(next).then((result) => {
@@ -100,6 +95,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="uw-shell uw-recipe-shell"
       data-mac={isMac ? "true" : undefined}
       data-collapsed={collapsed}
+      data-style-dynamic="交通灯位置随平台与全屏状态变化"
       style={{ "--uw-traffic-left": `${sidebarExpandLeft(isMac, isFullscreen)}px` } as CSSProperties}>
       <aside className="uw-sidebar uw-recipe-nav" aria-label="侧栏"
         data-collapsed={collapsed} aria-hidden={collapsed} inert={collapsed}>
@@ -125,7 +121,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </>
         )}
         <div className="uw-side-foot">
-          <AccountMenu email={email} accountId={accountId} hasOrg={hasOrg} />
+          <AccountMenu email={email} accountId={accountId} hasOrg={hasOrg} memoryOnly={memoryOnly} />
           <UsagePopover />
           <NavLink to="/settings" aria-label="设置" title="设置"
             className={({ isActive }) => `uw-foot-settings${isActive ? " uw-foot-settings-active" : ""}`}>
@@ -135,13 +131,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
       {collapsed && (
         <button type="button" className="uw-sidebar-expand" aria-label="展开侧栏"
+          data-style-dynamic="折叠按钮位置随平台与全屏状态变化"
           style={{ "--uw-expand-left": `${sidebarExpandLeft(isMac, isFullscreen)}px` } as CSSProperties}
           onClick={() => toggle(false)}><RightOutlined /></button>
       )}
       <div className={`uw-main uw-recipe-canvas${inChat ? "" : " uw-main-nonchat"}`}>
         <OfflineBanner />
-        <MigrationHint />
-        {children}
+        <AppErrorBoundary level="card">{children}</AppErrorBoundary>
       </div>
     </div>
   );

@@ -16,7 +16,7 @@ export function OfflineBanner() {
       type="warning"
       showIcon
       banner
-      message="当前处于离线状态"
+      title="当前处于离线状态"
       description="积分余额与专家定义需联网校验，暂不可用；本地已安装的能力仍可查看与管理，启停等变更将暂存并标注「未同步」，联网后自动同步。"
     />
   );

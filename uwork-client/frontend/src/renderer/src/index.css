@@ -1,5 +1,3 @@
-/* 全局基座：reset／字体／正文密度（token 声明一律在 theme/tokens.css） */
-
 *,
 *::before,
 *::after {
@@ -33,41 +31,48 @@ kbd {
   background: var(--uw-action-primary-soft);
 }
 
-/* 对比度收口：AntD 次级文字、状态标签与危险动作统一走语义 token */
 .ant-typography-secondary,
 .ant-empty-description,
 .ant-descriptions-item-label,
 .ant-list-item-meta-description,
 .ant-steps-item-title,
 .ant-list-empty-text {
-  color: var(--uw-text-secondary) !important;
+  color: var(--uw-text-secondary);
 }
-.ant-tag-success,
-.ant-tag-processing,
-.ant-tag-warning,
-.ant-tag-error,
-.ant-tag-green,
-.ant-tag-geekblue {
-  color: var(--uw-text-primary) !important;
-  background: var(--uw-bg-container) !important;
-  border-color: var(--uw-border-default) !important;
+
+:root[data-uw-brightness] .ant-tag.ant-tag-success {
+  color: var(--uw-status-success-text);
+  background: var(--uw-status-success-bg);
+  border-color: var(--uw-status-success-border);
 }
-.ant-tag-success { background: var(--uw-status-success-bg) !important; border-color: var(--uw-status-success-border) !important; }
-.ant-tag-processing { background: var(--uw-status-info-bg) !important; border-color: var(--uw-status-info-border) !important; }
-.ant-tag-warning { background: var(--uw-status-warning-bg) !important; border-color: var(--uw-status-warning-border) !important; }
-.ant-tag-error { background: var(--uw-status-error-bg) !important; border-color: var(--uw-status-error-border) !important; }
-.ant-btn-dangerous.ant-btn-default,
-.ant-btn-dangerous.ant-btn-link,
-.ant-dropdown-menu-item-danger {
-  color: var(--uw-text-primary);
-  background: var(--uw-bg-container);
+
+:root[data-uw-brightness] .ant-tag.ant-tag-processing {
+  color: var(--uw-status-info-text);
+  background: var(--uw-status-info-bg);
+  border-color: var(--uw-status-info-border);
+}
+
+:root[data-uw-brightness] .ant-tag.ant-tag-warning {
+  color: var(--uw-status-warning-text);
+  background: var(--uw-status-warning-bg);
+  border-color: var(--uw-status-warning-border);
+}
+
+:root[data-uw-brightness] .ant-tag.ant-tag-error {
+  color: var(--uw-status-error-text);
+  background: var(--uw-status-error-bg);
   border-color: var(--uw-status-error-border);
 }
-.ant-typography-success,
-.ant-typography-danger {
-  color: var(--uw-text-primary) !important;
+
+.ant-typography-success {
+  color: var(--uw-status-success-text);
 }
+
+.ant-typography-danger {
+  color: var(--uw-status-error-text);
+}
+
 .ant-badge-count {
-  background: var(--uw-selected-solid-bg) !important;
-  color: var(--uw-selected-solid-fg) !important;
+  background: var(--uw-selected-solid-bg);
+  color: var(--uw-selected-solid-fg);
 }

@@ -39,7 +39,7 @@ export function ChatComposer(props: ChatComposerProps) {
     modelSwitching = false, catalogUnavailable = false, loading = false } = props;
   const composing = useRef(false);
   const busy = running || awaitingConfirmation;
-  const canSend = value.trim() !== "" && !busy && modelId !== null;
+  const canSend = value.trim() !== "" && !busy && !loading && modelId !== null && models.some((model) => model.model_id === modelId && model.is_available);
   // AntD X 2.10 在 suffix=false 时不再更新内部提交状态，Enter 由工具条外交接。
   const handleKeyDown = (event: KeyboardEvent<Element>) => {
     if (event.key !== "Enter") return;
@@ -54,6 +54,11 @@ export function ChatComposer(props: ChatComposerProps) {
       <div className="uw-composer-shell"
         onCompositionStart={() => { composing.current = true; }}
         onCompositionEnd={() => { composing.current = false; }}>
+        {models.length === 0 && !loading && (
+          <Typography.Text type="secondary" className="uw-composer-inline-notice">
+            {catalogUnavailable ? "模型目录暂不可达，请检查网络后重试。" : "暂无可用模型，暂时无法发送。"}
+          </Typography.Text>
+        )}
         {(running || awaitingConfirmation) && (
           <div className="uw-composer-status">
             <Typography.Text type={awaitingConfirmation ? "warning" : "secondary"}>
@@ -69,7 +74,7 @@ export function ChatComposer(props: ChatComposerProps) {
           loading={running}
           suffix={false}
           autoSize={{ minRows: 3, maxRows: 6 }}
-          placeholder="输入内容，Enter 发送"
+          placeholder="输入内容"
         />
         <div className="uw-composer-toolbar">
           <WorkspacePicker
@@ -88,7 +93,7 @@ export function ChatComposer(props: ChatComposerProps) {
               disabled={running || modelSwitching} loading={loading}
               catalogUnavailable={catalogUnavailable} />
             {busy ? (
-              <Button danger icon={<StopOutlined />} aria-label="打断当前轮" onClick={onInterrupt} />
+              <Button className="uw-composer-send" icon={<StopOutlined />} aria-label="打断当前轮" onClick={onInterrupt} />
             ) : (
               <Button type="primary" className="uw-composer-send" icon={<ArrowUpOutlined />}
                 aria-label="发送" disabled={!canSend} onClick={() => onSubmit(value)} />

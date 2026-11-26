@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, Select } from "antd";
 import { ModelRatioHover } from "./ModelRatioHover";
 import type { AuthCallResult, ModelRow } from "../api";
+import { errorMessage } from "../copy/errors";
 
 export interface ModelPolicySpace {
   id: string;
@@ -57,14 +58,7 @@ export function modelSwitchPresentation(result: AuthCallResult): {
   if (status === "invalid" || result.status === 422) {
     return { kind: "invalid", message: "参数无效，切换未生效" };
   }
-  return {
-    kind: "error",
-    message: typeof result.body.message === "string" && result.body.message
-      ? result.body.message
-      : typeof result.body.detail === "string" && result.body.detail
-        ? result.body.detail
-        : "切换未生效",
-  };
+  return { kind: "error", message: errorMessage(result) };
 }
 
 export function ModelPicker({

@@ -2854,7 +2854,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | POST | `/v1/chat/{session_id}/round` | 开轮（body `{model_id}`；返回 `reply_id`；入口无预检轮 409 `BILLING_PRECHECK_REQUIRED`；模型不一致不发消息） |
 | PUT | `/v1/kernel/auth` | 运行时认证状态更新（仅账号运行时；票据门；字段/错误码/原子性见 §7.1.1） |
 | GET | `/sessions/{session_id}/messages?agent_id=...&before?` | 官方历史最新页/更早页；返回 `messages/event_cursor/is_running/has_more`；更早页 `event_cursor=null` 不覆盖流游标 |
-| GET | `/sessions/{session_id}/stream?agent_id=...&after?` | 官方流；`after` 用最新历史页 `event_cursor`，只认 `REPLY_END` 收尾 |
+| GET | `/sessions/{session_id}/stream?agent_id=...&after?` | 官方流；`after` 用最新历史页 `event_cursor`。`REPLY_END` 为正常收尾；回复挂起时没有 `REPLY_END`，计费轮已在收尾处完成并封账。人工确认恢复需另立「计费轮生命周期」设计，当前界面只呈现暂停态 |
 | PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型（US-CLI-29：官方 PATCH 整对象替换——回传类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |
 | GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记；云端可达而模型不在目录→不可用、原因「未配置模型渠道」——2026-11-24 登记） |
 | GET/DELETE | `/v1/spaces/{id}/memories` · `/v1/spaces/{id}/memories/{mid}` | 记忆条目查看/删除（digest/procedure 列表；不暴露记忆库物理路径，US-CLI-21） |
@@ -3312,9 +3312,11 @@ buffer  = min(0.20, trigger - 0.05)
 ## 11.14 客户端外壳与对话工作台（2026-11-24）
 
 - `routes.ts` 是路由与导航清单唯一真源；`App.tsx` 只按清单映射页面元素，`AppShell` 只从清单派生导航。未知路径统一 404，不回退首页。
-- Chat 唯一状态路径＝`chatStreamReducer`；唯一输入区＝`ChatComposer`。删除 `ChatMessage` 旧状态、`event.kind/payload`、`reply_started/reply_finished` 与 Chat 内联 Sender/draft。
+- 历史与流统一归到 `pages/chat/` 块模型：文本、思考、工具、提示四类；渲染只认块类型。删除 `ChatMessage` 旧状态、`event.kind/payload`、`reply_started/reply_finished` 与 Chat 内联 Sender/draft。
 - 会话 IPC 唯一契约＝`prepareDraft/ensureSession`、`planChatEntry`、`useChatDraft` 与对象参数 `chat:send({sessionId?, draftId?, text, spaceId?, modelId?})`；删除 `chat:enter/enterChat/useEnterChat` 与位置参数发送。
-- `/billing` 是唯一计费、套餐、升级页面；`PlanPurchaseFlow` 是唯一持有 `channel/order/paymentQr` 并调用 `createOrder/getOrder` 的组件。
+- `chat:event` 载荷为 `{sessionKey, event}`；`event` 是 `src/shared/chat-events.ts` 单一声明的扁平归一事件，不含 `raw`。`CUSTOM` 折叠为 `CUSTOM:<name>`，工具帧使用 `tool_call_id`、`tool_call_name`、`state`。
+- `chat:send` 返回 `{status, session_id?, agent_id?, bind_status?, code?, detail?, body}`；草稿路径只要会话已创建就带回标识，失败信息放顶层 `code`/`detail`，官方返回体只放 `body`。绑定失败重试只补绑定，不重复建会话。
+- `/billing` 是唯一计费、套餐、升级页面；`?tab=usage|plans` 承载页签，有有效套餐时默认用量，无套餐时默认套餐；`PlanPurchaseFlow` 是唯一持有 `channel/order/paymentQr` 并调用 `createOrder/getOrder` 的组件。
 - 明度单轴＋`AppearanceGallery`；删除皮肤目录、注册表、themeStore、settings.css 与 `appearance.theme` 生效键。
 
 ## 11.15 工作空间选择与设置中心（2026-11-24）

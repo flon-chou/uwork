@@ -1,5 +1,8 @@
 /** window.uwork IPC 面类型与调用封装（消费方自持类型，ADR-022；渲染层零 electron 导入）。 */
 
+import { errorMessage } from "./copy/errors";
+import type { StreamEvent } from "../../shared/chat-events";
+
 export interface AuthConfig {
   version: number;
   login_methods: {
@@ -32,6 +35,16 @@ export interface AuthCallResult {
     detail?: string | { code?: string; message?: string };
     code?: string;
   };
+}
+
+export interface ChatSendResult {
+  status: number;
+  session_id?: string;
+  agent_id?: string;
+  bind_status?: number;
+  code?: string;
+  detail?: string;
+  body: Record<string, unknown>;
 }
 
 export interface WorkspaceCreateOptions {
@@ -179,10 +192,10 @@ interface UworkBridge {
     modelConfig: (modelId: string) => Promise<AuthCallResult>;
     send: (input: {
       sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
-    }) => Promise<AuthCallResult>;
+    }) => Promise<ChatSendResult>;
     interrupt: (sessionId: string, agentId: string) => Promise<AuthCallResult>;
     onEvent: (
-      listener: (sessionId: string, event: Record<string, unknown>) => void,
+      listener: (sessionId: string, event: StreamEvent) => void,
     ) => () => void;
     // 侧栏两组列表数据（US-CLI-16；§8.6 界面分组）：主进程聚合官方会话×内核空间/绑定。
     // status≠200（未登录/内核不可达）时渲染层按「不可用」处理，不当作空列表。
@@ -498,10 +511,5 @@ export function codeOf(result: AuthCallResult): string | undefined {
 }
 
 export function detailOf(result: AuthCallResult): string {
-  const detail = result.body.detail;
-  if (typeof detail === "string" && detail) return detail;
-  if (typeof detail === "object" && detail !== null && typeof detail.message === "string") {
-    return detail.message;
-  }
-  return "请求失败，请稍后重试";
+  return errorMessage(result);
 }

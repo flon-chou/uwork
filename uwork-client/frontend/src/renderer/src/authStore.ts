@@ -6,6 +6,7 @@ export type AuthRestoreStatus = RestoreStatus | "idle" | "restoring";
 export interface Session {
   accountId: string;
   email: string;
+  sessionPersistence?: "encrypted" | "memory_only";
 }
 
 let session: Session | null = null;

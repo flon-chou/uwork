@@ -21,12 +21,13 @@ FIXTURE = (
 )
 
 
-def _upstream() -> FastAPI:
+def _upstream(read_target: Path) -> FastAPI:
     app = FastAPI()
 
     @app.post("/v1/chat/completions")
     async def completions(request: Request) -> StreamingResponse:
-        await request.json()
+        body = await request.json()
+        first_call = not any(message.get("role") == "tool" for message in body.get("messages", []))
 
         def frame(delta: dict, finish_reason: str | None = None) -> bytes:
             choice = {"index": 0, "delta": delta}
@@ -42,7 +43,18 @@ def _upstream() -> FastAPI:
             return f"data: {json.dumps(payload)}\n\n".encode()
 
         async def sse():
-            yield frame({"role": "assistant", "content": "fixture"})
+            if first_call:
+                yield frame({"tool_calls": [{
+                    "index": 0,
+                    "id": "call-read",
+                    "type": "function",
+                    "function": {
+                        "name": "Read",
+                        "arguments": json.dumps({"file_path": str(read_target)}),
+                    },
+                }]})
+            else:
+                yield frame({"role": "assistant", "content": "fixture"})
             yield frame({}, "stop")
             yield b"data: [DONE]\n\n"
 
@@ -53,7 +65,9 @@ def _upstream() -> FastAPI:
 
 def test_official_stream_fixture_matches_kernel(tmp_path, monkeypatch):
     monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data"))
-    upstream = probe._start_server(_upstream())
+    read_target = tmp_path / "fixture-note.txt"
+    read_target.write_text("fixture tool content", encoding="utf-8")
+    upstream = probe._start_server(_upstream(read_target))
     upstream_base = f"http://127.0.0.1:{probe._get_port(upstream)}/v1"
     app = build_app(tmp_path / "data", secret=SECRET,
                     server_url="http://127.0.0.1:1", account_id=ACCOUNT)
@@ -107,8 +121,8 @@ def test_official_stream_fixture_matches_kernel(tmp_path, monkeypatch):
             if data and data != "[DONE]":
                 frame = json.loads(data)
                 frames.append({key: frame[key] for key in (
-                    "type", "reply_id", "block_id", "tool_call_id", "delta", "name", "value",
-                    "finished_reason") if key in frame})
+                    "type", "reply_id", "block_id", "tool_call_id", "tool_call_name", "state",
+                    "delta", "name", "value", "finished_reason") if key in frame})
         expected = []
         for block in FIXTURE.read_text().split("\n\n"):
             data = next((line[5:].strip() for line in block.splitlines()
@@ -116,11 +130,11 @@ def test_official_stream_fixture_matches_kernel(tmp_path, monkeypatch):
             if data:
                 frame = json.loads(data)
                 expected.append({key: frame[key] for key in (
-                    "type", "reply_id", "block_id", "tool_call_id", "delta", "name", "value",
-                    "finished_reason") if key in frame})
+                    "type", "reply_id", "block_id", "tool_call_id", "tool_call_name", "state",
+                    "delta", "name", "value", "finished_reason") if key in frame})
         keys = (
-            "type", "reply_id", "block_id", "tool_call_id", "delta", "name", "value",
-            "finished_reason",
+            "type", "reply_id", "block_id", "tool_call_id", "tool_call_name", "state",
+            "delta", "name", "value", "finished_reason",
         )
 
         def stable(frame):
@@ -135,6 +149,10 @@ def test_official_stream_fixture_matches_kernel(tmp_path, monkeypatch):
                     value = "<agent-id>"
                 if key == "value" and frame.get("name") == "chat_input_started":
                     value = {"queue_item_id": "<queue-id>"}
+                if key == "delta" and frame.get("type") == "TOOL_CALL_DELTA":
+                    payload = json.loads(value)
+                    payload["file_path"] = "<path>"
+                    value = json.dumps(payload, ensure_ascii=False)
                 result[key] = value
             return result
 

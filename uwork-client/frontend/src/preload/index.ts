@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { StreamEvent } from "../shared/chat-events";
 
 // 冷启动补投缓冲（整改 T13）：preload 先于页面脚本执行——渲染层挂载前派发的 token
 // 缓存于此，invite.onToken 首次订阅即补发（与主进程缓冲配合关闭挂载竞态）。
@@ -192,11 +193,11 @@ const api = {
     // 侧栏两组列表（US-CLI-16）：主进程聚合官方会话×内核空间/绑定
     listSessions: () => ipcRenderer.invoke("chat:listSessions"),
     onEvent: (
-      listener: (sessionId: string, event: Record<string, unknown>) => void,
+      listener: (sessionId: string, event: StreamEvent) => void,
     ) => {
       const handler = (
         _e: Electron.IpcRendererEvent,
-        envelope: { sessionKey: string; event: Record<string, unknown> },
+        envelope: { sessionKey: string; event: StreamEvent },
       ) => listener(envelope.sessionKey, envelope.event);
       ipcRenderer.on("chat:event", handler);
       return () => ipcRenderer.removeListener("chat:event", handler);

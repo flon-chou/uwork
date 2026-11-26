@@ -79,7 +79,7 @@ describe("CreateWorkspaceModal", () => {
     const { onCreated } = renderModal();
     await chooseFolder();
     await userEvent.click(screen.getByRole("button", { name: /创\s*建/ }));
-    expect(await screen.findByText("已存在同名活跃空间：政务材料")).toBeInTheDocument();
+    expect(await screen.findByText("工作空间名称已存在，请换一个名称。")).toBeInTheDocument();
     expect(screen.getByLabelText("名称")).toHaveValue("政务材料");
     expect(onCreated).not.toHaveBeenCalled();
   });

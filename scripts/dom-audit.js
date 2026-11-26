@@ -1,57 +1,109 @@
-/**
- * DOM 对比度与控制台审计（T13）：连接已开启 remote-debugging 的 Chromium。
- * 用法：CHROME_DEVTOOLS_HTTP_URL=http://127.0.0.1:9222 node scripts/dom-audit.js \
- *        --url http://localhost:5297 --out docs/reports/assets/client-shell-chat-redesign-2026-11
- * 产出：每条路由亮/暗截图、审计 JSON；对比度 <4.5 或控制台错误时退出码 1。
- */
-
-import { mkdirSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-function arg(name, fallback) {
-  const index = process.argv.indexOf(`--${name}`);
-  return index >= 0 && process.argv[index + 1] !== undefined ? process.argv[index + 1] : fallback;
-}
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const frontend = path.join(root, "uwork-client/frontend");
+const targetUrl = process.env.CLIENT_UI_AUDIT_URL ?? "http://127.0.0.1:5199";
+const outDir = path.resolve(root, process.env.CLIENT_UI_AUDIT_OUT ?? "docs/reports/assets/client-ui-systematic-remediation-2026-11");
+const chromeBin = process.env.CHROME_BIN ?? [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  "/usr/bin/chromium",
+  "/usr/bin/google-chrome",
+].find((candidate) => existsSync(candidate));
 
-const httpUrl = process.env.CHROME_DEVTOOLS_HTTP_URL;
-if (!httpUrl) throw new Error("CHROME_DEVTOOLS_HTTP_URL 未设置（Chromium remote debugging 地址）");
-const targetUrl = arg("url", "http://localhost:5297");
-const outDir = arg("out", "docs/reports/assets/client-shell-chat-redesign-2026-11");
-const routes = arg("routes", "/,/workspace,/billing,/settings,/knowledge,/capabilities,/experts,/migration,/organization").split(",");
+if (!chromeBin) throw new Error("未找到 Chromium；请设置 CHROME_BIN");
 mkdirSync(outDir, { recursive: true });
 
-const targets = await fetch(`${httpUrl}/json`).then((r) => r.json());
-const target = targets.find((item) => item.type === "page" && item.url.startsWith(targetUrl.split("/").slice(0, 3).join("/")))
-  ?? targets.find((item) => item.type === "page");
-if (!target) throw new Error("Chromium 没有可用页面");
-const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => {
-  ws.addEventListener("open", resolve, { once: true });
-  ws.addEventListener("error", reject, { once: true });
-});
+const routeSource = readFileSync(path.join(frontend, "src/renderer/src/routes.ts"), "utf8");
+const declaredPaths = [...routeSource.matchAll(/path:\s*"([^"]+)"/g)].map((match) => match[1]);
+const expandRoute = (route) => route
+  .replace("/chat/:sessionId/:agentId", "/chat/sess-stub/agent-stub")
+  .replace("*", "/not-found");
+const routes = declaredPaths.filter((route) => route !== "/settings").map(expandRoute)
+  .flatMap((route) => route === "/billing" ? ["/billing?tab=usage", "/billing?tab=plans"] : [route])
+  .map((route) => ["/login", "/register", "/forgot", "/invite"].includes(route) ? `${route}?qa=guest` : route);
+const missingRoutes = declaredPaths.filter((route) => route !== "/settings")
+  .filter((route) => !routes.some((candidate) => candidate.split("?")[0] === expandRoute(route)));
+if (missingRoutes.length > 0) throw new Error(`审计路由缺少：${missingRoutes.join(", ")}`);
 
+const profile = mkdtempSync(path.join(os.tmpdir(), "uwork-ui-audit-"));
+const server = spawn("pnpm", ["exec", "vite", "--config", "preview/vite.config.ts", "--host", "127.0.0.1"], {
+  cwd: frontend,
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let serverOutput = "";
+server.stdout.on("data", (chunk) => { serverOutput += chunk.toString(); });
+server.stderr.on("data", (chunk) => { serverOutput += chunk.toString(); });
+
+let chrome;
+let ws;
 let messageId = 0;
 const pending = new Map();
 const consoleErrors = [];
-ws.addEventListener("message", (event) => {
-  const message = JSON.parse(event.data);
-  if (message.id !== undefined && pending.has(message.id)) {
-    const { resolve, reject } = pending.get(message.id);
-    pending.delete(message.id);
-    if (message.error) reject(new Error(message.error.message));
-    else resolve(message.result);
-    return;
-  }
-  if (message.method === "Runtime.consoleAPICalled" && message.params.type === "error") {
-    const text = message.params.args.map((arg) => JSON.stringify(arg.value ?? arg.description ?? arg)).join(" ");
-    if (!text.includes("Warning: [antd") && !text.includes("[antd:")) {
-      consoleErrors.push({ route: currentRoute, text });
+let currentRoute = "/";
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForServer() {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (server.exitCode !== null) throw new Error(`预览服务启动失败：${serverOutput}`);
+    try {
+      const response = await fetch(targetUrl);
+      if (response.ok) return;
+    } catch {
+      // 服务仍在启动。
     }
+    await delay(100);
   }
-  if (message.method === "Runtime.exceptionThrown") {
-    consoleErrors.push({ route: currentRoute, text: message.params.exceptionDetails.text ?? "uncaught exception" });
-  }
-});
+  throw new Error(`预览服务启动超时：${serverOutput}`);
+}
+
+async function launchChrome() {
+  chrome = spawn(chromeBin, [
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--hide-scrollbars",
+    "--force-device-scale-factor=1",
+    "--window-size=1440,1000",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${profile}`,
+    "about:blank",
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+  let launchOutput = "";
+  const endpoint = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`Chrome 启动超时：${launchOutput}`)), 15000);
+    chrome.stderr.on("data", (chunk) => {
+      launchOutput += chunk.toString();
+      const match = launchOutput.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (match !== null) {
+        clearTimeout(timeout);
+        resolve(match[1]);
+      }
+    });
+    chrome.on("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Chrome 提前退出（${code}）：${launchOutput}`));
+    });
+  });
+  const port = new URL(endpoint).port;
+  const targets = await fetch(`http://127.0.0.1:${port}/json`).then((response) => response.json());
+  const target = targets.find((item) => item.type === "page");
+  if (target === undefined) throw new Error("Chrome 没有可用页面");
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", reject, { once: true });
+  });
+}
 
 function send(method, params = {}) {
   const id = ++messageId;
@@ -61,13 +113,38 @@ function send(method, params = {}) {
   });
 }
 
-let currentRoute = "/";
-await send("Runtime.enable");
-await send("Page.enable");
-await send("Runtime.evaluate", { expression: `location.href = ${JSON.stringify(targetUrl)}`, awaitPromise: true });
-await new Promise((resolve) => setTimeout(resolve, 800));
-await send("Page.reload", { ignoreCache: true });
-await new Promise((resolve) => setTimeout(resolve, 800));
+async function evaluate(expression) {
+  const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  if (result.exceptionDetails !== undefined) throw new Error(result.exceptionDetails.text ?? "页面脚本执行失败");
+  return result.result.value;
+}
+
+async function waitFor(expression, timeout = 8000) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    if (await evaluate(`Boolean(${expression})`)) return;
+    await delay(100);
+  }
+  throw new Error(`页面等待超时：${expression}`);
+}
+
+async function navigate(route, brightness) {
+  currentRoute = route;
+  const origin = await evaluate("location.origin");
+  if (origin !== new URL(targetUrl).origin) {
+    await send("Page.navigate", { url: targetUrl });
+    await waitFor(`document.readyState === "complete" && location.origin === ${JSON.stringify(new URL(targetUrl).origin)}`);
+  }
+  await evaluate(`localStorage.setItem("uw-qa-mode", ${JSON.stringify(brightness)})`);
+  await send("Page.navigate", { url: `${targetUrl}${route}` });
+  await waitFor(`document.readyState === "complete" && document.querySelector("#root")?.childElementCount > 0 && document.body.innerText.trim().length > 0`);
+  await delay(450);
+}
+
+async function screenshot(name) {
+  const result = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+  writeFileSync(path.join(outDir, name), Buffer.from(result.data, "base64"));
+}
 
 const auditFunction = `() => {
   const parseColor = (value) => {
@@ -76,118 +153,294 @@ const auditFunction = `() => {
     const parts = match[1].split(/[\\s,\\/]+/).map(Number);
     return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
   };
+  const gradientColors = (value) => Array.from(value.matchAll(/rgba?\\(([^)]+)\\)/g))
+    .map((match) => parseColor(match[0]))
+    .filter((color) => color && color.a > 0);
   const composite = (fg, bg) => ({
     r: Math.round(fg.a * fg.r + (1 - fg.a) * bg.r),
     g: Math.round(fg.a * fg.g + (1 - fg.a) * bg.g),
-    b: Math.round(fg.a * fg.b + (1 - fg.a) * bg.b), a: 1,
+    b: Math.round(fg.a * fg.b + (1 - fg.a) * bg.b),
+    a: 1,
   });
   const luminance = ({ r, g, b }) => {
-    const [lr, lg, lb] = [r, g, b].map((v) => {
-      const channel = v / 255;
+    const [lr, lg, lb] = [r, g, b].map((value) => {
+      const channel = value / 255;
       return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
     });
     return 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
   };
   const ratio = (a, b) => {
-    const l1 = luminance(a); const l2 = luminance(b);
+    const l1 = luminance(a);
+    const l2 = luminance(b);
     return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
   };
-  const violations = [];
-  for (const element of document.querySelectorAll("body *")) {
+  const visible = (element) => {
     const style = getComputedStyle(element);
-    if (style.visibility === "hidden" || style.display === "none" || element.getAttribute("aria-hidden") === "true") continue;
-    if (!(element.offsetWidth || element.offsetHeight || element.getClientRects().length)) continue;
-    if (element instanceof HTMLButtonElement && element.disabled) continue;
+    return style.visibility !== "hidden" && style.display !== "none" && element.getAttribute("aria-hidden") !== "true"
+      && Boolean(element.offsetWidth || element.offsetHeight || element.getClientRects().length);
+  };
+  const violations = [];
+  const geometry = [];
+  for (const element of document.querySelectorAll("body *")) {
+    if (!visible(element)) continue;
     const control = element.closest('button, a, input, textarea, select, [role="button"]');
-    if (control) {
-      const fgAlpha = parseColor(getComputedStyle(control).color)?.a ?? 1;
-      if (fgAlpha < 0.35 || (control instanceof HTMLButtonElement && control.disabled)) continue;
-    }
+    if (control instanceof HTMLButtonElement && control.disabled) continue;
     if (element.getAttribute("aria-disabled") === "true") continue;
-    const ownText = Array.from(element.childNodes).filter((node) => node.nodeType === 3).map((node) => node.textContent?.trim()).join("");
+    const ownText = Array.from(element.childNodes)
+      .filter((node) => node.nodeType === 3)
+      .map((node) => node.textContent?.trim())
+      .join("");
     if (!ownText) continue;
-    let fg = parseColor(style.color);
-    if (!fg) continue;
-    let node = element; let bg = null;
+    const style = getComputedStyle(element);
+    const textGradient = style.backgroundClip === "text" || style.webkitBackgroundClip === "text";
+    const foregrounds = textGradient ? gradientColors(style.backgroundImage) : [parseColor(style.color)];
+    if (foregrounds.length === 0 || foregrounds[0] === null) continue;
+    const layers = [];
+    const gradients = [];
+    let node = element;
     while (node && node !== document.documentElement) {
-      const value = parseColor(getComputedStyle(node).backgroundColor);
-      if (value && value.a > 0) {
-        bg = bg === null ? value : composite(value, bg);
-        if (bg.a >= 1) break;
-      }
+      const nodeStyle = getComputedStyle(node);
+      const value = parseColor(nodeStyle.backgroundColor);
+      if (value && value.a > 0) layers.push(value);
+      const nodeGradients = nodeStyle.backgroundImage !== "none" && !(node === element && textGradient)
+        ? gradientColors(nodeStyle.backgroundImage)
+        : [];
+      gradients.push(...nodeGradients);
+      if ((value && value.a >= 1) || nodeGradients.some((color) => color.a >= 1)) break;
       node = node.parentElement;
     }
-    if (!bg) bg = { r: 255, g: 255, b: 255, a: 1 };
-    if (fg.a < 1) fg = composite(fg, bg);
-    const value = ratio(fg, bg);
+    let bg = { r: 255, g: 255, b: 255, a: 1 };
+    for (let index = layers.length - 1; index >= 0; index -= 1) bg = composite(layers[index], bg);
+    const backgrounds = gradients.length > 0 ? gradients.map((color) => composite(color, bg)) : [bg];
+    const value = Math.min(...foregrounds.flatMap((foreground) => backgrounds.map((background) => {
+      const solid = foreground.a < 1 ? composite(foreground, background) : foreground;
+      return ratio(solid, background);
+    })));
     const fontSize = Number.parseFloat(style.fontSize);
     const bold = Number.parseInt(style.fontWeight, 10) >= 600;
     const threshold = fontSize >= 24 || (fontSize >= 18.66 && bold) ? 3 : 4.5;
-    if (value < threshold) violations.push({ text: ownText.slice(0, 60), fg: style.color, bg: style.backgroundColor, ratio: Number(value.toFixed(2)), threshold });
+    if (value < threshold) violations.push({ text: ownText.slice(0, 80), fg: style.color, bg: style.backgroundColor, ratio: Number(value.toFixed(2)), threshold });
   }
+  const rows = Array.from(document.querySelectorAll(".ant-conversations-item")).filter(visible);
+  for (const row of rows) {
+    const rect = row.getBoundingClientRect();
+    const style = getComputedStyle(row);
+    const title = row.querySelector(".uw-session-name");
+    const titleRect = title?.getBoundingClientRect();
+    geometry.push({
+      kind: "session-row",
+      height: Number(rect.height.toFixed(2)),
+      paddingInlineStart: Number.parseFloat(style.paddingInlineStart),
+      titleCenterDelta: titleRect ? Number(Math.abs((titleRect.top + titleRect.bottom) / 2 - (rect.top + rect.bottom) / 2).toFixed(2)) : null,
+      hasInlineTime: Boolean(row.querySelector(".uw-session-meta, time")),
+    });
+  }
+  for (const item of Array.from(document.querySelectorAll(".uw-nav-item")).filter(visible)) {
+    const icon = item.querySelector(".uw-nav-icon")?.getBoundingClientRect();
+    const label = item.querySelector(".uw-nav-label")?.getBoundingClientRect();
+    if (icon && label) geometry.push({ kind: "nav-alignment", delta: Number(Math.abs((icon.top + icon.bottom) / 2 - (label.top + label.bottom) / 2).toFixed(2)) });
+  }
+  const buttonSizes = { small: [], default: [], large: [] };
+  for (const button of Array.from(document.querySelectorAll(".ant-btn")).filter(visible)) {
+    if (button.closest(".uw-auth-form")) continue;
+    const size = button.classList.contains("ant-btn-sm") ? "small" : button.classList.contains("ant-btn-lg") ? "large" : "default";
+    buttonSizes[size].push(Number(button.getBoundingClientRect().height.toFixed(2)));
+  }
+  const scroller = document.querySelector(".ant-bubble-list-scroll-box") ?? document.querySelector(".uw-chat-body");
+  const reverse = scroller ? getComputedStyle(scroller).flexDirection === "column-reverse" : false;
+  const scroll = scroller ? {
+    top: scroller.scrollTop,
+    height: scroller.clientHeight,
+    contentHeight: scroller.scrollHeight,
+    reverse,
+    atBottom: reverse ? Math.abs(scroller.scrollTop) <= 4 : scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 4,
+  } : null;
   return {
     brightness: document.documentElement.dataset.uwBrightness,
-    title: document.title,
-    textLength: document.body.innerText.length,
-    navItems: Array.from(document.querySelectorAll(".uw-nav a")).map((a) => a.textContent?.trim()),
-    composer: Boolean(document.querySelector("textarea[placeholder='输入内容，Enter 发送']")),
+    textLength: document.body.innerText.trim().length,
     violations,
+    geometry,
+    buttonSizes,
+    scroll,
+    composer: document.querySelector("textarea")?.getAttribute("placeholder") ?? null,
   };
 }`;
 
-async function setBrightness(mode) {
-  await send("Runtime.evaluate", {
-    expression: `(async () => {
-      document.querySelector('[aria-label="账户菜单"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      const item = Array.from(document.querySelectorAll(".ant-dropdown-menu-item")).find((node) => node.textContent?.includes("外观"));
-      item?.click();
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      document.querySelector('[aria-label="${mode === "dark" ? "深色外观" : "浅色外观"}"]')?.click();
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      document.querySelector(".ant-modal-close")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      return document.documentElement.dataset.uwBrightness;
-    })()`,
-    awaitPromise: true,
+async function interactionState(route, name) {
+  let expression = "false";
+  let screenshotName = null;
+  if (route === "/") {
+    expression = `(() => {
+      const trigger = document.querySelector(".uw-session-details-trigger");
+      if (!trigger) return false;
+      trigger.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      return true;
+    })()`;
+    screenshotName = `${name}-session-popover.png`;
+  } else if (route === "/chat/sess-stub/agent-stub") {
+    expression = `(() => {
+      const trigger = document.querySelector('[data-testid="ratio-hover-model-a"]');
+      if (!trigger) return false;
+      trigger.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      return true;
+    })()`;
+    screenshotName = `${name}-ratio-popover.png`;
+  } else if (route === "/billing?tab=plans") {
+    expression = `(() => {
+      const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.replace(/\\s/g, "") === "购买");
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`;
+    screenshotName = `${name}-purchase-modal.png`;
+  } else if (route === "/knowledge") {
+    expression = `(() => {
+      const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.includes("查看文档"));
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`;
+    screenshotName = `${name}-documents-drawer.png`;
+  } else if (route === "/capabilities") {
+    expression = `(() => {
+      const button = document.querySelector(".uw-card-title-button");
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`;
+    screenshotName = `${name}-detail-drawer.png`;
+  } else if (route === "/organization") {
+    expression = `(() => {
+      const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.includes("退出组织"));
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`;
+    screenshotName = `${name}-danger-modal.png`;
+  }
+  if (expression === "false") return null;
+  await evaluate(expression);
+  await waitFor(`document.querySelector(".ant-popover, .ant-modal, .ant-drawer")`);
+  await delay(250);
+  if (screenshotName !== null) await screenshot(screenshotName);
+  const overlayAudit = await evaluate(`(${auditFunction})()`);
+  await evaluate(`document.querySelector(".ant-modal-close, .ant-drawer-close")?.click()`);
+  await delay(200);
+  return { route, screenshot: screenshotName, audit: overlayAudit };
+}
+
+try {
+  await waitForServer();
+  await launchChrome();
+  ws.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    if (message.id !== undefined && pending.has(message.id)) {
+      const { resolve, reject } = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error !== undefined) reject(new Error(message.error.message));
+      else resolve(message.result);
+      return;
+    }
+    if (message.method === "Runtime.consoleAPICalled" && ["error", "warning"].includes(message.params.type)) {
+      const text = message.params.args.map((arg) => arg.value ?? arg.description ?? "").join(" ");
+      const deprecated = message.params.type === "warning" && /deprecated|deprecation|\[antd:/i.test(text);
+      if (message.params.type === "error" || deprecated) consoleErrors.push({ route: currentRoute, type: message.params.type, text });
+    }
+    if (message.method === "Runtime.exceptionThrown") {
+      consoleErrors.push({ route: currentRoute, type: "exception", text: message.params.exceptionDetails.text ?? "uncaught exception" });
+    }
+    if (message.method === "Log.entryAdded" && message.params.entry.level === "error") {
+      consoleErrors.push({ route: currentRoute, type: "log", text: message.params.entry.text });
+    }
   });
-}
+  await send("Runtime.enable");
+  await send("Page.enable");
+  await send("Log.enable");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await navigate("/", "light");
 
-async function goto(route) {
-  currentRoute = route;
-  await send("Runtime.evaluate", { expression: `location.href = ${JSON.stringify(`${targetUrl.replace(/\/$/, "")}${route}`)}`, awaitPromise: true });
-  await new Promise((resolve) => setTimeout(resolve, 600));
-  await send("Page.reload", { ignoreCache: true });
-  await new Promise((resolve) => setTimeout(resolve, 600));
-}
+  const results = [];
+  const interactions = [];
+  for (const route of routes) {
+    for (const brightness of ["light", "dark"]) {
+      await navigate(route, brightness);
+      const name = `${route === "/" ? "root" : route.replace(/[?&]/g, "-").replace(/[^a-zA-Z0-9\u4e00-\u9fff-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "")}-${brightness}`;
+      await screenshot(`${name}.png`);
+      const audit = await evaluate(`(${auditFunction})()`);
+      results.push({ route, brightness, screenshot: `${name}.png`, audit });
+      if (brightness === "light") {
+        const interaction = await interactionState(route, name);
+        if (interaction !== null) interactions.push(interaction);
+      }
+    }
+  }
 
-async function screenshot(name) {
-  const result = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
-  writeFileSync(path.join(outDir, name), Buffer.from(result.data, "base64"));
-}
+  const chatResult = results.find((result) => result.route === "/chat/sess-stub/agent-stub" && result.brightness === "light");
+  let scrollFollow = null;
+  if (chatResult !== null) {
+    await navigate("/chat/sess-stub/agent-stub", "light");
+    await waitFor(`(() => { const element = document.querySelector(".ant-bubble-list-scroll-box"); return element && element.scrollHeight > element.clientHeight; })()`);
+    const before = await evaluate(`(() => {
+      const element = document.querySelector(".ant-bubble-list-scroll-box");
+      const reverse = getComputedStyle(element).flexDirection === "column-reverse";
+      const initialTop = element.scrollTop;
+      element.scrollTop = reverse ? -500 : 0;
+      element.dispatchEvent(new Event("scroll", { bubbles: true }));
+      return { initialTop, top: element.scrollTop, height: element.clientHeight, contentHeight: element.scrollHeight, reverse };
+    })()`);
+    await delay(600);
+    const after = await evaluate(`document.querySelector(".ant-bubble-list-scroll-box").scrollTop`);
+    scrollFollow = { ...before, afterUpwardScroll: after, preserved: before.reverse ? Math.abs(after + 500) < 50 : after < 50 };
+  }
 
-const results = [];
-for (const route of routes) {
-  await goto(route);
-  await screenshot(`${route === "/" ? "root" : route.replace(/\//g, "-").slice(1)}-light.png`);
-  const light = await send("Runtime.evaluate", { expression: `(() => ({ token: getComputedStyle(document.documentElement).getPropertyValue("--uw-text-tertiary"), brightness: document.documentElement.dataset.uwBrightness, ...(${auditFunction})() }))()`, returnByValue: true });
-  await setBrightness("dark");
-  await screenshot(`${route === "/" ? "root" : route.replace(/\//g, "-").slice(1)}-dark.png`);
-  const dark = await send("Runtime.evaluate", { expression: `(${auditFunction})()`, returnByValue: true });
-  await setBrightness("light");
-  results.push({ route, light: light.result.value, dark: dark.result.value });
-}
+  const failures = [];
+  for (const result of results) {
+    if (result.audit.textLength < 10) failures.push(`${result.route} ${result.brightness}: 页面为空`);
+    if (result.audit.brightness !== result.brightness) failures.push(`${result.route}: 明度未切换为 ${result.brightness}`);
+    for (const violation of result.audit.violations) failures.push(`${result.route} ${result.brightness}: 对比度 ${violation.ratio} < ${violation.threshold}（${violation.text}）`);
+    for (const item of result.audit.geometry) {
+      if (item.kind === "session-row") {
+        if (item.height !== 32) failures.push(`${result.route}: 会话行高 ${item.height} ≠ 32`);
+        if (item.paddingInlineStart !== 12) failures.push(`${result.route}: 会话行左内边距 ${item.paddingInlineStart} ≠ 12`);
+        if (item.titleCenterDelta !== null && item.titleCenterDelta > 1) failures.push(`${result.route}: 会话标题未与行中线同线`);
+        if (item.hasInlineTime) failures.push(`${result.route}: 会话行仍显示行内时间`);
+      } else if (item.delta > 1) failures.push(`${result.route}: 导航标题与图标未同线`);
+    }
+    const expectedHeights = { small: 24, default: 32, large: 36 };
+    for (const [size, heights] of Object.entries(result.audit.buttonSizes)) {
+      for (const height of heights) if (height !== expectedHeights[size]) failures.push(`${result.route} ${result.brightness}: ${size} 按钮高 ${height} ≠ ${expectedHeights[size]}`);
+    }
+  }
+  for (const interaction of interactions) {
+    for (const violation of interaction.audit.violations) failures.push(`${interaction.route} 浮层: 对比度 ${violation.ratio} < ${violation.threshold}（${violation.text}）`);
+  }
+  if (chatResult?.audit.scroll?.atBottom !== true) failures.push("会话滚动跟随：初始加载未停在最新消息底部");
+  if (scrollFollow === null || !scrollFollow.preserved) failures.push("会话滚动跟随：上翻后被新内容拽回或未产生可滚动内容");
+  const seenButtonSizes = new Set(results.flatMap((result) => Object.entries(result.audit.buttonSizes).filter(([, heights]) => heights.length > 0).map(([size]) => size)));
+  for (const size of ["small", "default", "large"]) if (!seenButtonSizes.has(size)) failures.push(`按钮三档审计缺少 ${size} 样本`);
+  failures.push(...consoleErrors.map((item) => `${item.route}: 控制台 ${item.type} ${item.text}`));
 
-const violations = results.flatMap((result) => [
-  ...result.light.violations.map((item) => ({ route: result.route, brightness: "light", ...item })),
-  ...result.dark.violations.map((item) => ({ route: result.route, brightness: "dark", ...item })),
-]);
-const report = { targetUrl, routes, results, violations, consoleErrors };
-writeFileSync(path.join(outDir, "dom-audit.json"), `${JSON.stringify(report, null, 2)}\n`);
-ws.close();
-if (violations.length > 0 || consoleErrors.length > 0) {
-  console.error(`DOM 审计失败：对比度 ${violations.length} 项，控制台错误 ${consoleErrors.length} 项`);
-  console.error(JSON.stringify({ violations, consoleErrors }, null, 2));
-  process.exit(1);
+  const report = {
+    targetUrl,
+    routes,
+    results,
+    interactions,
+    scrollFollow,
+    consoleErrors,
+    failures,
+  };
+  writeFileSync(path.join(outDir, "dom-audit.json"), `${JSON.stringify(report, null, 2)}\n`);
+  if (failures.length > 0) {
+    console.error(`DOM 审计失败：${failures.length} 项`);
+    for (const failure of failures) console.error(`- ${failure}`);
+    process.exitCode = 1;
+  } else {
+    console.log(`DOM 审计通过：${routes.length} 条路由，亮暗截图、几何、滚动、浮层与控制台检查完成。`);
+  }
+} finally {
+  ws?.close();
+  if (chrome !== undefined && chrome.exitCode === null) chrome.kill("SIGTERM");
+  if (server.exitCode === null) server.kill("SIGTERM");
+  await delay(200);
+  rmSync(profile, { recursive: true, force: true });
 }
-console.log(`DOM 审计通过：${routes.length} 条路由，亮暗截图与对比度、控制台错误检查完成。`);

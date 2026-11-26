@@ -1,17 +1,22 @@
 import type { CreateOrderInput, OrderView, PublicPlanView } from "../src/renderer/src/api";
+import { normalizeStreamEvent, type StreamEvent } from "../src/shared/chat-events";
 import type { SubscriptionView } from "../src/renderer/src/subscription";
 
 // 视觉走查桩桥：种子数据驱动真实页面渲染（dev 专用，不进产品构建）
 const ok = (body: unknown) => Promise.resolve({ status: 200, body });
 
-type Listener = (sessionId: string, event: Record<string, unknown>) => void;
+type Listener = (sessionId: string, event: StreamEvent) => void;
 const listeners = new Set<Listener>();
-const emit = (sessionId: string, event: Record<string, unknown>) => {
-  listeners.forEach((fn) => fn(sessionId, event));
+const emit = (sessionId: string, frame: Record<string, unknown>) => {
+  const event = normalizeStreamEvent(frame);
+  if (event !== null) listeners.forEach((fn) => fn(sessionId, event));
 };
 
 // 桩持久化：只记住明度选择（模拟 settings.device.json；跨文档重载保留）
 let appearanceMode = localStorage.getItem("uw-qa-mode") ?? "light";
+const qaFlags = new URLSearchParams(location.search);
+const guest = qaFlags.get("qa") === "guest";
+const collapsed = qaFlags.get("qa") === "collapsed";
 
 const publicPlans: PublicPlanView[] = [
   {
@@ -91,7 +96,7 @@ function replyScript(sessionId: string, agentId = "agent-stub") {
   const steps: Array<[number, Record<string, unknown>]> = [
     [50, { type: "REPLY_START", reply_id: replyId, name: agentId }],
     [300, { type: "THINKING_BLOCK_DELTA", reply_id: replyId, block_id: "th1", delta: "先识别文种与行文方向。" }],
-    [700, { type: "TOOL_CALL_START", reply_id: replyId, tool_call_id: "t1", raw: { name: "Read" } }],
+    [700, { type: "TOOL_CALL_START", reply_id: replyId, tool_call_id: "t1", tool_call_name: "Read" }],
     [900, { type: "TOOL_CALL_END", reply_id: replyId, tool_call_id: "t1" }],
     [1100, { type: "TEXT_BLOCK_START", reply_id: replyId, block_id: "b1" }],
     [1200, { type: "TEXT_BLOCK_DELTA", reply_id: replyId, block_id: "b1", delta: "已按公文口径整理完成：" }],
@@ -113,18 +118,30 @@ const stub = {
     requestCode: () => ok({}),
     register: () => ok({}),
     login: () => ok({ account_id: "rz5smlrf7xcn" }),
-    restore: () => Promise.resolve({ account: { account_id: "rz5smlrf7xcn", email: "flonchou@163.com" }, restore_status: "restored" }),
-    getLastAccount: () => Promise.resolve({ email: "flonchou@163.com" }),
+    restore: () => Promise.resolve(guest
+      ? { account: null, restore_status: "logged_out", session_persistence: "none" }
+      : { account: { account_id: "rz5smlrf7xcn", email: "preview@example.com" }, restore_status: "restored", session_persistence: "persistent" }),
+    getLastAccount: () => Promise.resolve({ email: "preview@example.com" }),
     logout: () => Promise.resolve({ logged_out: true, remote_confirmed: true }),
     reset: () => ok({}),
     resetConfirm: () => ok({}),
   },
-  app: { dataRoot: () => Promise.resolve("/Users/flonchou/.uwork-dev") },
-  invite: { registerInvited: () => ok({}), accept: () => ok({}), onToken: () => () => {} },
+  app: { dataRoot: () => Promise.resolve("/tmp/uwork-preview") },
+  invite: { registerInvited: () => ok({}), accept: () => ok({}), onToken: (listener: (token: string) => void) => {
+    if (location.pathname === "/invite") setTimeout(() => listener("preview-invite-token"), 0);
+    return () => {};
+  } },
   org: {
-    me: () => ok({ organization: { id: "org1", name: "省办公厅文档处", status: "active" }, role: "admin", organization_id: "org1" }),
+    me: () => ok({
+      organization: { id: "org1", name: "省办公厅文档处", status: "active" },
+      role: "admin", organization_id: "org1", allowed_model_ids: ["model-a", "model-b"],
+      quota: { period: "2026-11", quota_credits: "10000", used_credits: "3200", remaining_credits: "6800" },
+    }),
     detail: () => ok({ organization: { name: "省办公厅文档处" }, seats: { total: 10, active_used: 3, pending_invitations: 1 }, quota: { used: 3200, limit: 10000 }, models: ["glm-5.2", "kimi-k3"], spaces: [] }),
-    spaces: () => ok({ spaces: [] }),
+    spaces: () => ok({ spaces: [
+      { id: "org-sp-1", name: "政务材料整理", status: "active", version: 1 },
+      { id: "org-sp-2", name: "历史档案数字化", status: "active", version: 2 },
+    ] }),
     createSpace: () => ok({}),
     leave: () => ok({}),
   },
@@ -134,14 +151,39 @@ const stub = {
       { lot_id: "lot-renewal", source: "renewal", remaining: 50, expires_at: "2027-01-01", plan_snapshot_id: "snap-old" },
       { lot_id: "lot-resource", source: "purchase", remaining: 50, expires_at: "2027-11-24", plan_snapshot_id: null },
     ] }),
-    pricing: () => ok({ models: [], upcoming: [] }),
+    pricing: () => ok({
+      rate_version: 3, base_model_id: "model-a", generated_at: "2026-11-24T00:00:00Z",
+      models: [
+        { model_id: "model-a", provider: "gateway", rate_version: 3, effective_from: "2026-11-01T00:00:00Z", effective_to: null,
+          input_credits_per_ktok: "2.1", output_credits_per_ktok: "8.4", cache_read_credits_per_ktok: "0.21", cache_write_credits_per_ktok: "0.42",
+          min_charge_credits: "0.1", cache_in_prompt_tokens: true, ratio: 6.9,
+          time_bands: [{ id: "band-1", band_start: "00:00", band_end: "08:00", weekdays: [0,1,2,3,4,5,6], pricing_mode: "multiplier", multiplier: 0.5, input_credits_per_ktok: null, output_credits_per_ktok: null, cache_read_credits_per_ktok: null, cache_write_credits_per_ktok: null, rate_version: 3, effective_from: "2026-11-01T00:00:00Z", effective_to: null }] },
+        { model_id: "model-b", provider: "gateway", rate_version: 3, effective_from: "2026-11-01T00:00:00Z", effective_to: null,
+          input_credits_per_ktok: "0.21", output_credits_per_ktok: "0.84", cache_read_credits_per_ktok: "0.021", cache_write_credits_per_ktok: "0.042",
+          min_charge_credits: "0.05", cache_in_prompt_tokens: false, ratio: 1, time_bands: [] },
+      ],
+      upcoming: [{ model_id: "model-a", rate_version: 4, effective_from: "2026-12-01T00:00:00Z",
+        old_price: { input_credits_per_ktok: "2.1", output_credits_per_ktok: "8.4", cache_read_credits_per_ktok: "0.21", cache_write_credits_per_ktok: "0.42", min_charge_credits: "0.1" },
+        new_price: { input_credits_per_ktok: "2.5", output_credits_per_ktok: "9.0", cache_read_credits_per_ktok: "0.25", cache_write_credits_per_ktok: "0.5", min_charge_credits: "0.1" } }],
+    }),
     plans: () => ok(publicPlans),
     createOrder: createPreviewOrder,
     getOrder: getPreviewOrder,
     subscription: () => ok(subscription),
     setAutoRenew: () => ok({}),
     cancelSubscription: () => ok({}),
-    ledger: () => ok({ page: 0, size: 20, total: 1, items: [{ occurred_at: "2026-11-23T13:40:00", type: "consume", credits: "12.51", lot_id: null, ref_type: "session", ref_id: "sess-stub", precision: "final" }] }),
+    ledger: (page: number, size: number) => {
+      const items = Array.from({ length: 45 }, (_, index) => ({
+        occurred_at: `2026-11-${String(24 - Math.floor(index / 2)).padStart(2, "0")}T${String(13 - index % 6).padStart(2, "0")}:40:00Z`,
+        type: index % 5 === 0 ? "grant" : index % 7 === 0 ? "expire" : "consume",
+        credits: index % 5 === 0 ? "2000.0000" : `${(12.51 + index).toFixed(4)}`,
+        lot_id: index % 5 === 0 ? "lot-trial" : null,
+        ref_type: index % 5 === 0 ? "order" : index % 7 === 0 ? "lot" : "session",
+        ref_id: index % 5 === 0 ? `order-${index}` : index % 7 === 0 ? "lot-trial" : `sess-${index}`,
+        precision: index % 3 === 0 ? "estimated" : "final",
+      }));
+      return ok({ page, size, total: items.length, items: items.slice(page * size, (page + 1) * size) });
+    },
   },
   settings: {
     getAppearance: () => Promise.resolve({ mode: appearanceMode }),
@@ -151,13 +193,15 @@ const stub = {
       return Promise.resolve({ mode });
     },
     models: () => Promise.resolve({ overlay_available: true, models: [
-      { model_id: "model-a", model_class: "openai_chat", label: "公文模型 A", status: "active", context_size: 128000, output_size: 8192, supports_thinking: false, thinking_forced: false, budget_only: false, is_available: true, unavailable_reason: null, display_group: "推荐", sort_order: 0, default_level: "off", default_window_ratio: 0.8, level_map: {}, thinking_ineffective_risk: false, price: null, slider_bounds: null, level_labels: {}, has_official_card: true },
-      { model_id: "model-b", model_class: "openai_chat", label: "长文模型 B", status: "active", context_size: 200000, output_size: 8192, supports_thinking: true, thinking_forced: false, budget_only: false, is_available: true, unavailable_reason: null, display_group: "推荐", sort_order: 1, default_level: "medium", default_window_ratio: 0.8, level_map: {}, thinking_ineffective_risk: false, price: null, slider_bounds: null, level_labels: {}, has_official_card: true },
+      { model_id: "model-a", model_class: "openai_chat", label: "公文模型 A", status: "active", context_size: 128000, output_size: 8192, supports_thinking: false, thinking_forced: false, budget_only: false, is_available: true, unavailable_reason: null, display_group: "推荐", sort_order: 0, default_level: "off", default_window_ratio: 0.8, level_map: {}, thinking_ineffective_risk: false, price: { rate_version: 3, input_credits_per_ktok: "2.1", output_credits_per_ktok: "8.4" }, slider_bounds: [32000, 96000], level_labels: {}, has_official_card: true },
+      { model_id: "model-b", model_class: "openai_chat", label: "长文模型 B", status: "active", context_size: 200000, output_size: 8192, supports_thinking: true, thinking_forced: false, budget_only: false, is_available: true, unavailable_reason: null, display_group: "推荐", sort_order: 1, default_level: "medium", default_window_ratio: 0.8, level_map: {}, thinking_ineffective_risk: false, price: { rate_version: 3, input_credits_per_ktok: "0.21", output_credits_per_ktok: "0.84" }, slider_bounds: [50000, 160000], level_labels: { off: "关", low: "低 · 4K", medium: "中 · 8K", high: "高 · 16K", max: "最高 · 32K" }, has_official_card: true },
     ] }),
+    preferences: () => Promise.resolve({ status: 200, pref_version: 1, defaults: {}, overrides: {} }),
+    savePreferences: () => Promise.resolve({ status: 200, body: {} }),
     getLastModel: () => Promise.resolve({ model_id: "model-a" }),
     setLastModel: () => Promise.resolve({ ok: true }),
-    getSidebarCollapsed: () => Promise.resolve({ collapsed: false }),
-    setSidebarCollapsed: () => Promise.resolve({ collapsed: false }),
+    getSidebarCollapsed: () => Promise.resolve({ collapsed }),
+    setSidebarCollapsed: (value: boolean) => Promise.resolve({ collapsed: value }),
   },
   updater: {
     status: () => Promise.resolve({ version: "0.1.0", channel: "stable" }),
@@ -169,8 +213,11 @@ const stub = {
   migration: {
     hint: () => Promise.resolve({ legacy_detected: true, hint_dismissed: false }),
     dismissHint: () => Promise.resolve({ dismissed: true }),
-    scan: () => ok({ items: [] }),
-    import: () => ok({ imported: 0 }),
+    scan: () => ok({ items: [
+      { id: "legacy-skill-1", kind: "skill", legacy_path: "~/.workdeck/skills/公文整理", display_name: "公文整理", compatible: true, reason: "", market_hint: "" },
+      { id: "legacy-connector-1", kind: "connector", legacy_path: "~/.workdeck/connectors/文档连接器", display_name: "文档连接器", compatible: true, reason: "", market_hint: "" },
+    ], reinstall: [{ legacy_path: "~/.workdeck/skills/旧检索", reason: "接口已变更", market_hint: "能力市场" }], skipped_residue: [] }),
+    import: () => ok({ imported: [{ capability_id: "migrated-1", legacy_path: "~/.workdeck/skills/公文整理", display_name: "公文整理", badge: "自旧版本导入" }], reinstall: [], skipped: [], failed: [] }),
   },
   workspace: {
     list: () =>
@@ -189,7 +236,7 @@ const stub = {
     folders: () =>
       ok({
         folders: [
-          { id: "f1", real_path: "/Users/flonchou/Documents/公文", alias: "公文夹", mode: "readwrite", is_primary: true, available: true },
+          { id: "f1", real_path: "/tmp/uwork-preview/公文", alias: "公文夹", mode: "readwrite", is_primary: true, available: true },
         ],
       }),
     bindFolder: () => ok({}),
@@ -216,17 +263,29 @@ const stub = {
     setModel: () => Promise.resolve({ status: 200, body: {
       status: "applied", message: "切换成功，下一轮开始生效", effective: { model: "model-a" },
     } }),
-    open: (sessionId: string, agentId: string) => {
-      replyScript(sessionId, agentId);
-      return Promise.resolve({ ok: true });
-    },
+    open: () => Promise.resolve({ ok: true }),
     close: () => Promise.resolve({ ok: true }),
     history: () => Promise.resolve({ status: 200, body: {
-      messages: [], event_cursor: null, is_running: false, has_more: false, model_id: "model-a",
+      messages: [
+        { id: "m1", role: "user", content: "请整理这份会议纪要，并列出待办事项与责任处室。" },
+        { id: "m2", role: "assistant", content: [
+          { type: "thinking", thinking: "先识别文种、责任主体与时间要求，再按公文口径改写。", finished_at: "2026-11-24T09:31:00Z" },
+          { type: "tool_call", id: "t1", name: "Read", input: "{\"file_path\":\"/公文/会议纪要.md\"}", state: "success" },
+          { type: "tool_result", id: "t1", name: "Read", output: [{ type: "text", text: "已读取会议纪要，共 3 项待办。" }], state: "success" },
+          { type: "text", text: "## 会议纪要整理结果\n\n1. **政策口径核对**：综合处本周五前完成。\n2. **材料修订**：文档处同步更新附件。\n3. **归档入库**：办公室下周完成归档。\n\n> 本回复仅用于界面走查，不代表真实模型输出。" },
+        ] },
+        ...Array.from({ length: 10 }, (_, index) => [
+          { id: `u-${index}`, role: "user", content: `请补充第 ${index + 1} 条材料的整理口径。` },
+          { id: `a-${index}`, role: "assistant", content: [
+            { type: "text", text: `### 材料 ${index + 1}\n\n已按政务文档结构整理为“基本情况—主要问题—下一步安排”三段式。\n\n- 责任主体：综合处\n- 完成时限：本周五前\n- 需补充附件：原始记录与 revised 稿\n\n${"长文本用于验证阅读区滚动跟随与上翻不被拽回。".repeat(6)}` },
+          ] },
+        ]).flat(),
+      ],
+      event_cursor: null, is_running: false, has_more: false, model_id: "model-a",
     } }),
     send: (input: { sessionId?: string; draftId?: string }) => {
       replyScript(input.sessionId ?? input.draftId ?? "sess-stub", "agent-stub");
-      return ok({});
+      return ok({ session_id: input.sessionId ?? "sess-stub", agent_id: "agent-stub", bind_status: 200 });
     },
     interrupt: () => ok({ settled: true }),
     onEvent: (fn: Listener) => {
@@ -237,7 +296,7 @@ const stub = {
       Promise.resolve({
         status: 200,
         by_session: [
-          { session_id: "sess-stub", agent_id: "agent-stub", name: "新会话草稿", updated_at: "2026-11-24T09:30:00Z", status: "idle", model: "model-a" },
+          { session_id: "sess-stub", agent_id: "agent-stub", name: "省厅季度工作会议材料整理与待办跟踪", updated_at: "2026-11-24T09:30:00Z", status: "idle", model: "model-a" },
           { session_id: "sess-d2", agent_id: "agent-stub", name: "通知口径改写", updated_at: "2026-11-24T09:20:00Z", status: "running", model: "model-a" },
         ],
         spaces: [{
@@ -259,6 +318,14 @@ const stub = {
             summary: "会议纪要待办提取与通知口径改写",
             publisher: "政务整理组",
             versions: [{ version: "1.2.0", archive_sha256: "stub" }],
+          },
+          {
+            capability_id: "pluginbbbb333",
+            kind: "plugin",
+            display_name: "档案材料批量预检工具",
+            summary: "对批量档案材料进行结构检查、缺失项提示与版本比对，适用于集中整理前的质量复核。",
+            publisher: "文档工程组",
+            versions: [{ version: "2.0.1", archive_sha256: "stub" }],
           },
         ],
       }),
@@ -291,7 +358,10 @@ const stub = {
           { kb_id: "kb1", name: "公文模板库", embedding_model: "text-embedding-3-small", dimensions: 1536, collection: "kb1", doc_count: 2, index_status: "ready" },
         ],
       }),
-    docs: () => Promise.resolve({ docs: [] }),
+    docs: () => Promise.resolve({ docs: [
+      { doc_id: "doc-1", filename: "政务公文写作规范.md", status: "ready", error: null, chunks: 18 },
+      { doc_id: "doc-2", filename: "历史档案扫描样本.pdf", status: "error", error: "文档解析服务暂不可用", chunks: 0 },
+    ] }),
     create: () => ok({}),
     disclosure: () => Promise.resolve({ outbound: "文档分块文本片段与后续检索查询文本", target_service: "云嵌入服务", cost: "嵌入调用按 token 计费", file_count: 0, requires_confirmation: true }),
     importDocs: () => ok({ runs: [] }),

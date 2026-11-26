@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails terms doc-links dep-direction kernel-budget kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset cloud-commercial-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check full-it poc-gateway
+.PHONY: bootstrap guardrails client-retirement client-ui-audit terms doc-links dep-direction kernel-budget kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset cloud-commercial-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check full-it poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -82,7 +82,13 @@ foundation-check: check
 	# 身份冒烟经 T03 驱动器：隔离库 uwork_e2e_foundation＋真实 server（18085）＋env 注入
 	cd uwork-client/frontend && node --experimental-strip-types tests/identity-smoke.ts
 
-guardrails: terms doc-links dep-direction kernel-budget
+client-retirement:
+	node scripts/client-retirement-check.mjs
+
+client-ui-audit:
+	node scripts/dom-audit.js
+
+guardrails: terms doc-links dep-direction kernel-budget client-retirement
 
 terms:
 	python3 scripts/guardrails/terms.py

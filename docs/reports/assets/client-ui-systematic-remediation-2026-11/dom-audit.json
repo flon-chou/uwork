@@ -1,0 +1,2814 @@
+{
+  "targetUrl": "http://127.0.0.1:5199",
+  "routes": [
+    "/",
+    "/experts",
+    "/capabilities",
+    "/knowledge",
+    "/billing?tab=usage",
+    "/billing?tab=plans",
+    "/organization",
+    "/settings/appearance",
+    "/settings/models",
+    "/settings/memory",
+    "/settings/workspaces",
+    "/settings/data",
+    "/settings/about",
+    "/migration",
+    "/chat",
+    "/chat/sess-stub/agent-stub",
+    "/login?qa=guest",
+    "/register?qa=guest",
+    "/forgot?qa=guest",
+    "/invite?qa=guest",
+    "/not-found"
+  ],
+  "results": [
+    {
+      "route": "/",
+      "brightness": "light",
+      "screenshot": "root-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 208,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": {
+          "top": 0,
+          "height": 756,
+          "contentHeight": 756,
+          "reverse": false,
+          "atBottom": true
+        },
+        "composer": "输入内容"
+      }
+    },
+    {
+      "route": "/",
+      "brightness": "dark",
+      "screenshot": "root-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 208,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": {
+          "top": 0,
+          "height": 756,
+          "contentHeight": 756,
+          "reverse": false,
+          "atBottom": true
+        },
+        "composer": "输入内容"
+      }
+    },
+    {
+      "route": "/experts",
+      "brightness": "light",
+      "screenshot": "experts-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 176,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/experts",
+      "brightness": "dark",
+      "screenshot": "experts-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 176,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/capabilities",
+      "brightness": "light",
+      "screenshot": "capabilities-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 269,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/capabilities",
+      "brightness": "dark",
+      "screenshot": "capabilities-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 269,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/knowledge",
+      "brightness": "light",
+      "screenshot": "knowledge-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 256,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/knowledge",
+      "brightness": "dark",
+      "screenshot": "knowledge-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 256,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/billing?tab=usage",
+      "brightness": "light",
+      "screenshot": "billing-tab-usage-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 148,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/billing?tab=usage",
+      "brightness": "dark",
+      "screenshot": "billing-tab-usage-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 148,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/billing?tab=plans",
+      "brightness": "light",
+      "screenshot": "billing-tab-plans-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 785,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            32,
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/billing?tab=plans",
+      "brightness": "dark",
+      "screenshot": "billing-tab-plans-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 785,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            32,
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/organization",
+      "brightness": "light",
+      "screenshot": "organization-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 296,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/organization",
+      "brightness": "dark",
+      "screenshot": "organization-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 296,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/appearance",
+      "brightness": "light",
+      "screenshot": "settings-appearance-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 119,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/appearance",
+      "brightness": "dark",
+      "screenshot": "settings-appearance-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 119,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/models",
+      "brightness": "light",
+      "screenshot": "settings-models-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 353,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/models",
+      "brightness": "dark",
+      "screenshot": "settings-models-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 353,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/memory",
+      "brightness": "light",
+      "screenshot": "settings-memory-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 200,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/memory",
+      "brightness": "dark",
+      "screenshot": "settings-memory-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 200,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/workspaces",
+      "brightness": "light",
+      "screenshot": "settings-workspaces-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 204,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            32,
+            32,
+            32,
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/workspaces",
+      "brightness": "dark",
+      "screenshot": "settings-workspaces-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 204,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            32,
+            32,
+            32,
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/data",
+      "brightness": "light",
+      "screenshot": "settings-data-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 124,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/data",
+      "brightness": "dark",
+      "screenshot": "settings-data-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 124,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/about",
+      "brightness": "light",
+      "screenshot": "settings-about-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 115,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/settings/about",
+      "brightness": "dark",
+      "screenshot": "settings-about-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 115,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/migration",
+      "brightness": "light",
+      "screenshot": "migration-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 213,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/migration",
+      "brightness": "dark",
+      "screenshot": "migration-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 213,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/chat",
+      "brightness": "light",
+      "screenshot": "chat-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 208,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": {
+          "top": 0,
+          "height": 756,
+          "contentHeight": 756,
+          "reverse": false,
+          "atBottom": true
+        },
+        "composer": "输入内容"
+      }
+    },
+    {
+      "route": "/chat",
+      "brightness": "dark",
+      "screenshot": "chat-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 208,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": {
+          "top": 0,
+          "height": 756,
+          "contentHeight": 756,
+          "reverse": false,
+          "atBottom": true
+        },
+        "composer": "输入内容"
+      }
+    },
+    {
+      "route": "/chat/sess-stub/agent-stub",
+      "brightness": "light",
+      "screenshot": "chat-sess-stub-agent-stub-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 2669,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": {
+          "top": 0,
+          "height": 730,
+          "contentHeight": 4327,
+          "reverse": true,
+          "atBottom": true
+        },
+        "composer": "输入内容"
+      }
+    },
+    {
+      "route": "/chat/sess-stub/agent-stub",
+      "brightness": "dark",
+      "screenshot": "chat-sess-stub-agent-stub-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 2669,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": {
+          "top": 0,
+          "height": 730,
+          "contentHeight": 4327,
+          "reverse": true,
+          "atBottom": true
+        },
+        "composer": "输入内容"
+      }
+    },
+    {
+      "route": "/login?qa=guest",
+      "brightness": "light",
+      "screenshot": "login-qa-guest-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 124,
+        "violations": [],
+        "geometry": [],
+        "buttonSizes": {
+          "small": [],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/login?qa=guest",
+      "brightness": "dark",
+      "screenshot": "login-qa-guest-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 124,
+        "violations": [],
+        "geometry": [],
+        "buttonSizes": {
+          "small": [],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/register?qa=guest",
+      "brightness": "light",
+      "screenshot": "register-qa-guest-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 140,
+        "violations": [],
+        "geometry": [],
+        "buttonSizes": {
+          "small": [],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/register?qa=guest",
+      "brightness": "dark",
+      "screenshot": "register-qa-guest-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 140,
+        "violations": [],
+        "geometry": [],
+        "buttonSizes": {
+          "small": [],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/forgot?qa=guest",
+      "brightness": "light",
+      "screenshot": "forgot-qa-guest-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 116,
+        "violations": [],
+        "geometry": [],
+        "buttonSizes": {
+          "small": [],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/forgot?qa=guest",
+      "brightness": "dark",
+      "screenshot": "forgot-qa-guest-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 116,
+        "violations": [],
+        "geometry": [],
+        "buttonSizes": {
+          "small": [],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/invite?qa=guest",
+      "brightness": "light",
+      "screenshot": "invite-qa-guest-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 134,
+        "violations": [],
+        "geometry": [],
+        "buttonSizes": {
+          "small": [],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/invite?qa=guest",
+      "brightness": "dark",
+      "screenshot": "invite-qa-guest-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 134,
+        "violations": [],
+        "geometry": [],
+        "buttonSizes": {
+          "small": [],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/not-found",
+      "brightness": "light",
+      "screenshot": "not-found-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 31,
+        "violations": [],
+        "geometry": [],
+        "buttonSizes": {
+          "small": [],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/not-found",
+      "brightness": "dark",
+      "screenshot": "not-found-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 31,
+        "violations": [],
+        "geometry": [],
+        "buttonSizes": {
+          "small": [],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    }
+  ],
+  "interactions": [
+    {
+      "route": "/",
+      "screenshot": "root-light-session-popover.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 302,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": {
+          "top": 0,
+          "height": 756,
+          "contentHeight": 756,
+          "reverse": false,
+          "atBottom": true
+        },
+        "composer": "输入内容"
+      }
+    },
+    {
+      "route": "/capabilities",
+      "screenshot": "capabilities-light-detail-drawer.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 309,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/knowledge",
+      "screenshot": "knowledge-light-documents-drawer.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 370,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/billing?tab=plans",
+      "screenshot": "billing-tab-plans-light-purchase-modal.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 799,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            32,
+            32,
+            31.93,
+            31.93
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/organization",
+      "screenshot": "organization-light-danger-modal.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 337,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            31.97,
+            31.97
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null
+      }
+    },
+    {
+      "route": "/chat/sess-stub/agent-stub",
+      "screenshot": "chat-sess-stub-agent-stub-light-ratio-popover.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 2755,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": {
+          "top": 0,
+          "height": 730,
+          "contentHeight": 4327,
+          "reverse": true,
+          "atBottom": true
+        },
+        "composer": "输入内容"
+      }
+    }
+  ],
+  "scrollFollow": {
+    "initialTop": 0,
+    "top": -500,
+    "height": 730,
+    "contentHeight": 4327,
+    "reverse": true,
+    "afterUpwardScroll": -500,
+    "preserved": true
+  },
+  "consoleErrors": [],
+  "failures": []
+}

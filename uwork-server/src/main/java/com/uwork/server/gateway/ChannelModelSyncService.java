@@ -275,8 +275,12 @@ public class ChannelModelSyncService {
                 continue;
             }
             boolean alreadyAdded = catalog.stream().anyMatch(
-                    entry -> normalized.equals(entry.modelId()) || normalized.equals(entry.upstreamModelId()));
-            candidates.add(new ModelCandidate(normalized, alreadyAdded));
+                    entry -> normalized.equals(entry.modelId()));
+            List<String> mappedModelIds = catalog.stream()
+                    .filter(entry -> normalized.equals(entry.upstreamModelId()))
+                    .map(entry -> entry.modelId())
+                    .toList();
+            candidates.add(new ModelCandidate(normalized, alreadyAdded, mappedModelIds));
         }
         return List.copyOf(candidates);
     }

@@ -10,10 +10,11 @@ export interface CatalogEntry {
   upstream_model_id: string;
 }
 
-/** 上游同步候选只包含模型标识与目录状态，不携带渠道凭据。 */
+/** 上游同步候选包含模型标识、平台映射与目录状态，不携带渠道凭据。 */
 export interface ChannelModelCandidate {
   upstream_model_id: string;
   already_added: boolean;
+  model_ids: string[];
 }
 
 export interface ChannelModelSyncResult {
@@ -163,8 +164,17 @@ export interface ModelPricePublishInput {
   effective_to?: string | null;
 }
 
+export interface ModelPricePublishResult {
+  id: string;
+  model_id: string;
+  rate_version: number;
+  effective_from: string;
+  effective_to?: string | null;
+}
+
 export interface TimeBandPublishInput {
   model_id: string;
+  rate_version?: number | null;
   band_start: string;
   band_end: string;
   weekdays: number[];
@@ -188,6 +198,8 @@ export interface AdminModel {
   is_available: boolean;
   default_level: string;
   default_window_ratio: number;
+  system_default_level: string | null;
+  system_default_window_ratio: number | null;
   min_charge_credits: number | null;
   rate_version: number | null;
   ratio: number | null;
@@ -195,6 +207,7 @@ export interface AdminModel {
   output_credits_per_ktok: number | null;
   cache_read_credits_per_ktok: number | null;
   cache_write_credits_per_ktok: number | null;
+  cache_in_prompt_tokens: boolean | null;
   upcoming_effective_from: string | null;
   time_bands: TimeBand[];
   provider_costs: ProviderCost[];
@@ -272,7 +285,7 @@ export const updateModelDefaults = (modelId: string, body: ModelDefaultsRequest)
   });
 
 export const publishModelPrice = (body: ModelPricePublishInput) =>
-  request('/api/v1/admin/model-prices', {method: 'POST', body});
+  request<ModelPricePublishResult>('/api/v1/admin/model-prices', {method: 'POST', body});
 
 export const publishProviderPrice = (body: ProviderPricePublishInput) =>
   request<{published: boolean}>('/api/v1/admin/provider-prices', {method: 'POST', body});

@@ -22,7 +22,7 @@ public class ChannelAdapterService {
             "model", "messages", "stream", "stream_options", "temperature", "top_p", "max_tokens",
             "stop", "presence_penalty", "frequency_penalty", "user", "n", "seed", "response_format",
             "tools", "tool_choice", "logprobs", "top_logprobs", "reasoning_effort", "enable_thinking",
-            "thinking_budget", "thinking_token_budget", "thinking_display", "bidirectional", "think",
+            "thinking_enable", "thinking_budget", "thinking_token_budget", "thinking_display", "bidirectional", "think",
             "reasoning");
     private static final List<String> CUSTOM_ANTHROPIC_FIELDS = List.of(
             "model", "messages", "system", "max_tokens", "stream", "thinking", "temperature", "top_p");

@@ -12,7 +12,7 @@ import {
   Switch,
   Typography,
 } from 'antd';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {
   publishModelPrice,
   publishProviderPrice,
@@ -52,6 +52,7 @@ export interface ModelConfigDrawerProps {
   model: AdminModel | null;
   onClose: () => void;
   onSaved: () => void;
+  onRefresh?: () => void;
 }
 
 interface DrawerValues extends UserPriceValues, AdvancedPriceValues, ProviderCostValues {
@@ -59,6 +60,15 @@ interface DrawerValues extends UserPriceValues, AdvancedPriceValues, ProviderCos
   default_level: string;
   default_window_ratio: number;
 }
+
+type SaveStep = 'defaults' | 'price' | 'timeBand' | 'providerCost';
+
+const SAVE_STEP_LABELS: Record<SaveStep, string> = {
+  defaults: '默认体验',
+  price: '用户价格',
+  timeBand: '分时价',
+  providerCost: '供应商成本价',
+};
 
 interface PendingChange {
   title: string;
@@ -85,12 +95,16 @@ export default function ModelConfigDrawer({
   model,
   onClose,
   onSaved,
+  onRefresh,
 }: ModelConfigDrawerProps) {
   const {message} = App.useApp();
   const [form] = Form.useForm<DrawerValues>();
   const [pending, setPending] = useState<PendingChange | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [partialSuccess, setPartialSuccess] = useState<string[]>([]);
+  const completedSteps = useRef(new Set<SaveStep>());
+  const publishedRateVersion = useRef<number | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -98,6 +112,9 @@ export default function ModelConfigDrawer({
     }
     setPending(null);
     setError(null);
+    setPartialSuccess([]);
+    completedSteps.current.clear();
+    publishedRateVersion.current = null;
   }, [model?.model_id, open]);
 
   if (!model) {
@@ -131,6 +148,9 @@ export default function ModelConfigDrawer({
       return;
     }
     const change = buildChange(model, values, defaultsChanged, defaults, price, timeBand, providerCost);
+    completedSteps.current.clear();
+    publishedRateVersion.current = null;
+    setPartialSuccess([]);
     if (change.impact.length > 0) {
       setPending(change);
       return;
@@ -145,24 +165,53 @@ export default function ModelConfigDrawer({
   const persist = async (change: PendingChange) => {
     setSaving(true);
     setError(null);
+    const runStep = async <T,>(step: SaveStep, action: () => Promise<T>): Promise<T | undefined> => {
+      if (completedSteps.current.has(step)) {
+        return undefined;
+      }
+      const result = await action();
+      completedSteps.current.add(step);
+      return result;
+    };
     try {
       if (change.defaultsChanged) {
-        await updateModelDefaults(model.model_id, change.defaults);
+        await runStep('defaults', () => updateModelDefaults(model.model_id, change.defaults));
       }
       if (change.price) {
-        await publishModelPrice(change.price);
+        const published = await runStep('price', () => publishModelPrice(change.price!));
+        if (published) {
+          publishedRateVersion.current = published.rate_version;
+        }
       }
       if (change.timeBand) {
-        await publishTimeBand(change.timeBand);
+        const rateVersion = publishedRateVersion.current ?? change.timeBand.rate_version;
+        await runStep('timeBand', () =>
+          publishTimeBand({
+            ...change.timeBand!,
+            ...(rateVersion == null ? {} : {rate_version: rateVersion}),
+          }),
+        );
       }
       if (change.providerCost) {
-        await publishProviderPrice(change.providerCost);
+        await runStep('providerCost', () => publishProviderPrice(change.providerCost!));
       }
       message.success('模型配置已保存');
+      setPartialSuccess([]);
       setPending(null);
       onSaved();
     } catch (cause) {
-      setError(formatFailure(cause, '模型配置保存失败，请稍后重试'));
+      const completed = [...completedSteps.current].map(step => SAVE_STEP_LABELS[step]);
+      const failure = formatFailure(cause, '模型配置保存失败，请稍后重试');
+      setPartialSuccess(completed);
+      setError(
+        completed.length > 0
+          ? `${failure}；重试将跳过已保存步骤。`
+          : failure,
+      );
+      if (completed.length > 0) {
+        message.warning(`部分保存成功：${completed.join('、')}`);
+        onRefresh?.();
+      }
       throw cause;
     } finally {
       setSaving(false);
@@ -205,6 +254,14 @@ export default function ModelConfigDrawer({
           initialValues={initialValues(model)}
           onFinish={submit}
           disabled={saving}>
+          {partialSuccess.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              title={`部分保存成功：${partialSuccess.join('、')}。重试将跳过这些步骤。`}
+              style={{marginBottom: 16}}
+            />
+          )}
           {error && (
             <Alert
               type="error"
@@ -283,10 +340,11 @@ export default function ModelConfigDrawer({
               </Form.Item>
               <Button
                 style={{alignSelf: 'flex-start'}}
+                disabled={model.system_default_level == null || model.system_default_window_ratio == null}
                 onClick={() =>
                   form.setFieldsValue({
-                    default_level: model.default_level,
-                    default_window_ratio: model.default_window_ratio * 100,
+                    default_level: model.system_default_level ?? undefined,
+                    default_window_ratio: (model.system_default_window_ratio ?? 0) * 100,
                   })
                 }>
                 恢复系统默认

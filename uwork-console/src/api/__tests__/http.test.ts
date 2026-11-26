@@ -153,6 +153,8 @@ describe('模型商业化域 API', () => {
     is_available: true,
     default_level: 'high',
     default_window_ratio: 0.7,
+    system_default_level: 'high',
+    system_default_window_ratio: 0.5,
     min_charge_credits: 1,
     rate_version: 3,
     ratio: 1.2,
@@ -160,6 +162,7 @@ describe('模型商业化域 API', () => {
     output_credits_per_ktok: 8,
     cache_read_credits_per_ktok: 0.5,
     cache_write_credits_per_ktok: 2.5,
+    cache_in_prompt_tokens: false,
     upcoming_effective_from: null,
     time_bands: [],
     provider_costs: [

@@ -51,6 +51,16 @@ const USER_PRICE_FIELDS = [
   {name: 'cache_write_credits_per_ktok', label: '缓存写入价格（积分/千 token）'},
 ] as const;
 
+const WEEKDAY_LABELS: Record<number, string> = {
+  1: '周一',
+  2: '周二',
+  3: '周三',
+  4: '周四',
+  5: '周五',
+  6: '周六',
+  7: '周日',
+};
+
 const ABSOLUTE_BAND_FIELDS = [
   {name: 'band_input_credits_per_ktok', label: '分时输入价（积分/千 token）'},
   {name: 'band_output_credits_per_ktok', label: '分时输出价（积分/千 token）'},
@@ -112,7 +122,7 @@ export function buildModelPriceInput(
   return {
     model_id: model.model_id,
     provider: model.provider,
-    cache_in_prompt_tokens: true,
+    cache_in_prompt_tokens: model.cache_in_prompt_tokens ?? true,
     input_credits_per_ktok: values.input_credits_per_ktok,
     output_credits_per_ktok: values.output_credits_per_ktok,
     cache_read_credits_per_ktok: values.cache_read_credits_per_ktok,
@@ -125,12 +135,14 @@ export function buildModelPriceInput(
 export function buildTimeBandInput(
   model: AdminModel,
   values: AdvancedPriceValues,
+  rateVersion?: number | null,
 ): TimeBandPublishInput | null {
   if (!hasTimeBandDraft(values)) {
     return null;
   }
   return {
     model_id: model.model_id,
+    rate_version: rateVersion ?? undefined,
     band_start: values.band_start,
     band_end: values.band_end,
     weekdays: values.band_weekdays,
@@ -246,7 +258,10 @@ export function ModelAdvancedPriceForm({model}: {model: AdminModel}) {
             {
               title: '星期',
               key: 'weekdays',
-              render: (_, band) => (band.weekdays.length === 0 ? '每日' : band.weekdays.join('、')),
+              render: (_, band) =>
+                band.weekdays.length === 0
+                  ? '每日'
+                  : band.weekdays.map(day => WEEKDAY_LABELS[day] ?? String(day)).join('、'),
             },
             {
               title: '计价',
@@ -285,9 +300,9 @@ export function ModelAdvancedPriceForm({model}: {model: AdminModel}) {
             maxTagCount="responsive"
             placeholder="留空表示每日"
             style={{minWidth: 220}}
-            options={[1, 2, 3, 4, 5, 6, 0].map(day => ({
+            options={[1, 2, 3, 4, 5, 6, 7].map(day => ({
               value: day,
-              label: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][day],
+              label: WEEKDAY_LABELS[day],
             }))}
           />
         </Form.Item>

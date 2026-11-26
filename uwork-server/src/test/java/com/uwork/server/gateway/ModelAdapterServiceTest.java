@@ -66,6 +66,38 @@ class ModelAdapterServiceTest {
     }
 
     @Test
+    void metadataFieldMissingFromGatewayEntryFailsStartup(@TempDir Path tempDir) throws Exception {
+        Path seeds = tempDir.resolve("unknown-field.json");
+        Files.writeString(seeds, """
+                {"models":[
+                  {"model_id":"bad-field","label":"甲","provider":"deepseek","context_size":1000,
+                   "supported_levels":["off"],"default_level":"off","default_window_ratio":0.5,
+                   "level_map":{"off":{"unknown_thinking_field":true}},"thinking_ineffective_risk":false}
+                ]}
+                """);
+
+        assertThatThrownBy(() -> service(new FileSystemResource(seeds)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("网关入口");
+    }
+
+    @Test
+    void metadataFieldMissingFromProviderWhitelistFailsStartup(@TempDir Path tempDir) throws Exception {
+        Path seeds = tempDir.resolve("provider-field.json");
+        Files.writeString(seeds, """
+                {"models":[
+                  {"model_id":"bad-provider-field","label":"甲","provider":"deepseek","context_size":1000,
+                   "supported_levels":["off"],"default_level":"off","default_window_ratio":0.5,
+                   "level_map":{"off":{"thinking_enable":false}},"thinking_ineffective_risk":false}
+                ]}
+                """);
+
+        assertThatThrownBy(() -> service(new FileSystemResource(seeds)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("供应商白名单");
+    }
+
+    @Test
     void windowRatioOutsideBoundsFailsStartup(@TempDir Path tempDir) throws Exception {
         for (String ratio : new String[] {"0.29", "0.91"}) {
             Path seeds = tempDir.resolve("seeds-" + ratio + ".json");
@@ -86,12 +118,14 @@ class ModelAdapterServiceTest {
     private ModelAdapterService service() {
         return new ModelAdapterService(
                 mapper, mock(OverlayRepository.class), mock(ChannelRepository.class),
-                mock(PriceRepository.class), ClockHolder.system());
+                mock(PriceRepository.class), ClockHolder.system(),
+                new ChannelAdapterService(mapper));
     }
 
     private ModelAdapterService service(org.springframework.core.io.Resource seeds) {
         return new ModelAdapterService(
                 seeds, mapper, mock(OverlayRepository.class), mock(ChannelRepository.class),
-                mock(PriceRepository.class), ClockHolder.system());
+                mock(PriceRepository.class), ClockHolder.system(),
+                new ChannelAdapterService(mapper));
     }
 }

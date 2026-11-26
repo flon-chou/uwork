@@ -102,11 +102,11 @@
       "default_level": "high",
       "default_window_ratio": 0.50,
       "level_map": {
-        "off": {"thinking_enable": false},
-        "low": {"thinking_enable": true},
-        "medium": {"thinking_enable": true},
-        "high": {"thinking_enable": true},
-        "max": {"thinking_enable": true}
+        "off": {"enable_thinking": false},
+        "low": {"enable_thinking": true},
+        "medium": {"enable_thinking": true},
+        "high": {"enable_thinking": true},
+        "max": {"enable_thinking": true}
       },
       "thinking_ineffective_risk": false
     },

@@ -21,7 +21,8 @@ export default function ModelsPage() {
   const {token} = theme.useToken();
   const queryClient = useQueryClient();
   const models = useQuery({queryKey: ['admin-models'], queryFn: listAdminModels});
-  const [selected, setSelected] = useState<AdminModel | null>(null);
+  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
+  const selected = models.data?.find(model => model.model_id === selectedModelId) ?? null;
 
   return (
     <>
@@ -106,7 +107,7 @@ export default function ModelsPage() {
             key: 'actions',
             width: 90,
             render: (_, model) => (
-              <Button type="link" onClick={() => setSelected(model)}>
+              <Button type="link" onClick={() => setSelectedModelId(model.model_id)}>
                 配置
               </Button>
             ),
@@ -117,11 +118,12 @@ export default function ModelsPage() {
         key={selected?.model_id ?? 'closed'}
         open={selected !== null}
         model={selected}
-        onClose={() => setSelected(null)}
+        onClose={() => setSelectedModelId(null)}
         onSaved={() => {
-          setSelected(null);
+          setSelectedModelId(null);
           void queryClient.invalidateQueries({queryKey: ['admin-models']});
         }}
+        onRefresh={() => void queryClient.invalidateQueries({queryKey: ['admin-models']})}
       />
     </>
   );

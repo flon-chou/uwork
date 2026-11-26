@@ -119,15 +119,12 @@ export default function ChannelSetupDrawer({
     if (!currentChannel) {
       return;
     }
-    const known = new Set(
-      currentChannel.model_catalog.flatMap(entry => [entry.model_id, entry.upstream_model_id]),
-    );
+    const known = new Set(currentChannel.model_catalog.map(entry => entry.model_id));
     const additions = models.filter(model => {
-      if (known.has(model.model_id) || known.has(model.upstream_model_id)) {
+      if (known.has(model.model_id)) {
         return false;
       }
       known.add(model.model_id);
-      known.add(model.upstream_model_id);
       return true;
     });
     const modelCatalog = [...currentChannel.model_catalog, ...additions];

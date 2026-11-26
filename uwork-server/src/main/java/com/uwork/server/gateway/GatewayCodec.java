@@ -124,6 +124,7 @@ public class GatewayCodec {
         if (request.top_logprobs() != null) fields.put("top_logprobs", request.top_logprobs());
         if (request.reasoning_effort() != null) fields.put("reasoning_effort", request.reasoning_effort());
         if (request.enable_thinking() != null) fields.put("enable_thinking", request.enable_thinking());
+        if (request.thinking_enable() != null) fields.put("thinking_enable", request.thinking_enable());
         if (request.thinking_budget() != null) fields.put("thinking_budget", request.thinking_budget());
         if (request.thinking_token_budget() != null) {
             fields.put("thinking_token_budget", request.thinking_token_budget());

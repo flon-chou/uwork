@@ -75,6 +75,33 @@ class TimeBandAdminIT extends ItBase {
     }
 
     @Test
+    void sundayBandBindsToFuturePriceVersionResolvedByEffectiveFrom() throws Exception {
+        seedPrice();
+        jdbc.update("UPDATE business_model_price SET effective_to = '2026-12-06 00:00:00'"
+                + " WHERE model_id = 'model-a' AND rate_version = 1");
+        jdbc.update("INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
+                + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
+                + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
+                + " effective_from) VALUES ('prc00000002', 'model-a', 'deepseek', 1, 2,"
+                + " 2.0, 6.0, 0.2, 2.4, 0.1, '2026-12-06 00:00:00')");
+        String futureSunday = "{\"model_id\":\"model-a\",\"band_start\":\"09:00\","
+                + "\"band_end\":\"10:00\",\"weekdays\":[7],\"pricing_mode\":\"multiplier\","
+                + "\"multiplier\":0.8,\"effective_from\":\"2026-12-06T00:00:00Z\"}";
+
+        postBand(futureSunday)
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.rate_version").value(2));
+        Integer stored = jdbc.queryForObject(
+                "SELECT rate_version FROM business_model_time_band WHERE model_id = 'model-a'",
+                Integer.class);
+        assertThat(stored).isEqualTo(2);
+
+        postBand(futureSunday.replace("\"effective_from\"", "\"rate_version\":1,\"effective_from\""))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void publishIsAudited() throws Exception {
         seedPrice();
         postBand(nightBand("00:00", "08:00", "[]")).andExpect(status().isOk());

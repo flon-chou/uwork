@@ -66,6 +66,8 @@ class ModelAdminIT extends ItBase {
         assertThat(pending.path("is_available").asBoolean()).isFalse();
         assertThat(pending.path("default_level").asText()).isEqualTo("high");
         assertThat(pending.path("default_window_ratio").asDouble()).isEqualTo(0.5);
+        assertThat(pending.path("system_default_level").asText()).isEqualTo("high");
+        assertThat(pending.path("system_default_window_ratio").asDouble()).isEqualTo(0.5);
 
         mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
@@ -91,6 +93,9 @@ class ModelAdminIT extends ItBase {
         assertThat(ready.path("context_size").asLong()).isEqualTo(1_000_000);
         assertThat(ready.path("rate_version").asInt()).isEqualTo(1);
         assertThat(ready.path("min_charge_credits").asDouble()).isEqualTo(0.1);
+        assertThat(ready.path("cache_in_prompt_tokens").asBoolean()).isFalse();
+        assertThat(ready.path("system_default_level").asText()).isEqualTo("high");
+        assertThat(ready.path("system_default_window_ratio").asDouble()).isEqualTo(0.5);
         assertThat(ready.path("input_credits_per_ktok").asDouble()).isEqualTo(1.7);
         assertThat(ready.path("ratio").asDouble()).isEqualTo(6.9388);
         assertThat(ready.path("time_bands").isArray()).isTrue();

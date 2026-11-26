@@ -12,7 +12,7 @@ import {
   theme,
   Typography,
 } from 'antd';
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   addChannelModels,
   listAdminModels,
@@ -28,6 +28,7 @@ export interface ModelPickerProps {
   channelId: string;
   candidates?: ChannelModelCandidate[];
   onAdded?: (models: CatalogEntry[], result: ChannelModelBatchResult) => void;
+  autoSync?: boolean;
 }
 
 type CandidateStatusFilter = 'all' | 'unadded' | 'added';
@@ -38,7 +39,12 @@ interface CandidateDraft {
   modelId: string;
 }
 
-export default function ModelPicker({channelId, candidates, onAdded}: ModelPickerProps) {
+export default function ModelPicker({
+  channelId,
+  candidates,
+  onAdded,
+  autoSync = true,
+}: ModelPickerProps) {
   const {token} = theme.useToken();
   const queryClient = useQueryClient();
   const platformModels = useQuery({queryKey: ['admin-models'], queryFn: listAdminModels});
@@ -56,6 +62,7 @@ export default function ModelPicker({channelId, candidates, onAdded}: ModelPicke
   const [manualUpstream, setManualUpstream] = useState('');
   const [manualMode, setManualMode] = useState<AddMode>('create');
   const [manualModelId, setManualModelId] = useState('');
+  const autoSyncedChannel = useRef<string | null>(null);
 
   useEffect(() => {
     const next = candidates ?? [];
@@ -113,6 +120,19 @@ export default function ModelPicker({channelId, candidates, onAdded}: ModelPicke
     }
   };
 
+  useEffect(() => {
+    if (
+      !autoSync ||
+      candidates !== undefined ||
+      !channelId ||
+      autoSyncedChannel.current === channelId
+    ) {
+      return;
+    }
+    autoSyncedChannel.current = channelId;
+    void sync();
+  }, [autoSync, candidates, channelId]);
+
   const addSelected = async () => {
     if (busy || selectedCandidates.length === 0) {
       return;
@@ -149,18 +169,30 @@ export default function ModelPicker({channelId, candidates, onAdded}: ModelPicke
   };
 
   const addModels = async (models: CatalogEntry[], manual = false) => {
-    const requestedIds = new Set(models.map(model => model.upstream_model_id));
+    const requestedByUpstream = new Map<string, string[]>();
+    for (const model of models) {
+      requestedByUpstream.set(model.upstream_model_id, [
+        ...(requestedByUpstream.get(model.upstream_model_id) ?? []),
+        model.model_id,
+      ]);
+    }
     setAdding(true);
     setAddError(null);
     setResult(null);
     try {
       const added = await addChannelModels(channelId, models);
       setItems(previous =>
-        previous.map(candidate =>
-          requestedIds.has(candidate.upstream_model_id)
-            ? {...candidate, already_added: true}
-            : candidate,
-        ),
+        previous.map(candidate => {
+          const modelIds = [...new Set([
+            ...candidate.model_ids,
+            ...(requestedByUpstream.get(candidate.upstream_model_id) ?? []),
+          ])];
+          return {
+            ...candidate,
+            model_ids: modelIds,
+            already_added: modelIds.includes(candidate.upstream_model_id),
+          };
+        }),
       );
       setSelected(new Set());
       setResult(added);
@@ -384,7 +416,7 @@ export default function ModelPicker({channelId, candidates, onAdded}: ModelPicke
               render: (_, candidate) => {
                 const draft = drafts[candidate.upstream_model_id] ?? toDraft(candidate);
                 if (candidate.already_added) {
-                  return <Tag>已添加</Tag>;
+                  return <Tag>平台 ID 已存在</Tag>;
                 }
                 return (
                   <Radio.Group
@@ -414,31 +446,40 @@ export default function ModelPicker({channelId, candidates, onAdded}: ModelPicke
               render: (_, candidate) => {
                 const draft = drafts[candidate.upstream_model_id] ?? toDraft(candidate);
                 if (candidate.already_added) {
-                  return <Typography.Text type="secondary">已添加</Typography.Text>;
+                  return <Typography.Text type="secondary">平台 ID 已存在</Typography.Text>;
                 }
-                return draft.mode === 'create' ? (
-                  <Input
-                    aria-label={`${candidate.upstream_model_id} 平台模型 ID`}
-                    value={draft.modelId}
-                    disabled={busy}
-                    onChange={event =>
-                      updateDraft(candidate.upstream_model_id, {modelId: event.target.value})
-                    }
-                    placeholder="平台统一模型标识"
-                  />
-                ) : (
-                  <Select
-                    aria-label={`${candidate.upstream_model_id} 关联平台模型`}
-                    value={draft.modelId || undefined}
-                    disabled={busy}
-                    onChange={value => updateDraft(candidate.upstream_model_id, {modelId: value})}
-                    placeholder="选择已有平台模型"
-                    options={(platformModels.data ?? []).map(model => ({
-                      value: model.model_id,
-                      label: `${model.label}（${model.model_id}）`,
-                    }))}
-                    style={{width: '100%'}}
-                  />
+                return (
+                  <Flex vertical gap={token.marginXS}>
+                    {candidate.model_ids.length > 0 && (
+                      <Typography.Text type="secondary">
+                        已关联：{candidate.model_ids.join('、')}
+                      </Typography.Text>
+                    )}
+                    {draft.mode === 'create' ? (
+                      <Input
+                        aria-label={`${candidate.upstream_model_id} 平台模型 ID`}
+                        value={draft.modelId}
+                        disabled={busy}
+                        onChange={event =>
+                          updateDraft(candidate.upstream_model_id, {modelId: event.target.value})
+                        }
+                        placeholder="平台统一模型标识"
+                      />
+                    ) : (
+                      <Select
+                        aria-label={`${candidate.upstream_model_id} 关联平台模型`}
+                        value={draft.modelId || undefined}
+                        disabled={busy}
+                        onChange={value => updateDraft(candidate.upstream_model_id, {modelId: value})}
+                        placeholder="选择已有平台模型"
+                        options={(platformModels.data ?? []).map(model => ({
+                          value: model.model_id,
+                          label: `${model.label}（${model.model_id}）`,
+                        }))}
+                        style={{width: '100%'}}
+                      />
+                    )}
+                  </Flex>
                 );
               },
             },

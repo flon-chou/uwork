@@ -2,7 +2,6 @@ package com.uwork.server.pricing;
 
 import com.uwork.server.admin.AdminAuditWriter;
 import com.uwork.server.pricing.PriceRepository.BandRow;
-import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.shared.ShortId;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -18,12 +17,10 @@ public class TimeBandAdminService {
 
     private final PriceRepository prices;
     private final AdminAuditWriter audit;
-    private final ClockHolder clock;
 
-    public TimeBandAdminService(PriceRepository prices, AdminAuditWriter audit, ClockHolder clock) {
+    public TimeBandAdminService(PriceRepository prices, AdminAuditWriter audit) {
         this.prices = prices;
         this.audit = audit;
-        this.clock = clock;
     }
 
     public BandRow publish(
@@ -78,7 +75,7 @@ public class TimeBandAdminService {
         if (effectiveFrom == null) {
             throw new IllegalArgumentException("effective_from 必填");
         }
-        int version = resolveRateVersion(modelId, rateVersion);
+        int version = resolveRateVersion(modelId, rateVersion, effectiveFrom);
 
         List<BandRow> candidates = prices.listBandsOverlappingWindow(modelId, version, effectiveFrom, effectiveTo);
         for (BandRow existing : candidates) {
@@ -119,15 +116,17 @@ public class TimeBandAdminService {
         return row;
     }
 
-    private int resolveRateVersion(String modelId, Integer rateVersion) {
-        if (rateVersion != null) {
-            return rateVersion;
-        }
-        return prices
-                .findEffective(modelId, clock.now())
+    private int resolveRateVersion(String modelId, Integer rateVersion, Instant effectiveFrom) {
+        int effectiveVersion = prices
+                .findEffective(modelId, effectiveFrom)
                 .map(PriceRepository.PriceRow::rateVersion)
                 .orElseThrow(
-                        () -> new IllegalArgumentException("模型无生效价格版本，分时带须显式指定 rate_version：" + modelId));
+                        () -> new IllegalArgumentException("模型在分时价生效时刻无价格版本：" + modelId));
+        if (rateVersion != null && rateVersion != effectiveVersion) {
+            throw new IllegalArgumentException(
+                    "rate_version 与分时价生效时刻的价格版本不一致：" + modelId);
+        }
+        return effectiveVersion;
     }
 
     /** 时间区间相交（跨零点展平比较：[s,e) 展为 [s,24)∪[0,e)）。 */

@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -17,6 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
@@ -33,12 +35,17 @@ public class ModelAdapterService {
     private static final Set<String> LEVELS = Set.of("off", "low", "medium", "high", "max");
     private static final BigDecimal MIN_WINDOW_RATIO = new BigDecimal("0.30");
     private static final BigDecimal MAX_WINDOW_RATIO = new BigDecimal("0.90");
+    private static final Set<String> GATEWAY_REQUEST_FIELDS = Arrays
+            .stream(GatewayChatRequest.class.getRecordComponents())
+            .map(component -> component.getName())
+            .collect(Collectors.toUnmodifiableSet());
 
     private final ObjectMapper mapper;
     private final OverlayRepository overlays;
     private final ChannelRepository channels;
     private final PriceRepository prices;
     private final ClockHolder clock;
+    private final ChannelAdapterService channelAdapters;
     private final Map<String, ModelAdapterMetadata> metadata;
     private final List<String> metadataOrder;
 
@@ -48,8 +55,9 @@ public class ModelAdapterService {
             OverlayRepository overlays,
             ChannelRepository channels,
             PriceRepository prices,
-            ClockHolder clock) {
-        this(SEEDS, mapper, overlays, channels, prices, clock);
+            ClockHolder clock,
+            ChannelAdapterService channelAdapters) {
+        this(SEEDS, mapper, overlays, channels, prices, clock, channelAdapters);
     }
 
     ModelAdapterService(
@@ -58,12 +66,14 @@ public class ModelAdapterService {
             OverlayRepository overlays,
             ChannelRepository channels,
             PriceRepository prices,
-            ClockHolder clock) {
+            ClockHolder clock,
+            ChannelAdapterService channelAdapters) {
         this.mapper = mapper;
         this.overlays = overlays;
         this.channels = channels;
         this.prices = prices;
         this.clock = clock;
+        this.channelAdapters = channelAdapters;
         Map<String, ModelAdapterMetadata> loaded = new LinkedHashMap<>();
         JsonNode root;
         try (InputStream input = seeds.getInputStream()) {
@@ -276,11 +286,24 @@ public class ModelAdapterService {
         if (!levelMap.isObject() || levelMap.size() != supported.size()) {
             throw new IllegalStateException("模型适配元数据 level_map 必须覆盖全部支持档位：" + modelId);
         }
+        Set<String> providerFields = Set.copyOf(channelAdapters.find(provider)
+                .orElseThrow(() -> new IllegalStateException("模型适配元数据供应商未登记：" + provider))
+                .paramMapping().passthroughFields());
         Map<String, Object> mappings = new LinkedHashMap<>();
         for (String level : supported) {
             JsonNode mapping = levelMap.path(level);
             if (!mapping.isObject()) {
                 throw new IllegalStateException("模型适配元数据 level_map 档位必须是对象：" + modelId + "/" + level);
+            }
+            for (String field : mapping.propertyNames()) {
+                if (!GATEWAY_REQUEST_FIELDS.contains(field)) {
+                    throw new IllegalStateException(
+                            "模型适配元数据字段未在网关入口登记：" + modelId + "/" + level + "/" + field);
+                }
+                if (!providerFields.contains(field)) {
+                    throw new IllegalStateException(
+                            "模型适配元数据字段未在供应商白名单登记：" + modelId + "/" + level + "/" + field);
+                }
             }
             mappings.put(level, mapper.convertValue(mapping, Object.class));
         }

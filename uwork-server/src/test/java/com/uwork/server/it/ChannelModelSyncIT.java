@@ -135,7 +135,8 @@ class ChannelModelSyncIT extends ItBase {
                 .andExpect(jsonPath("$.candidates[1].upstream_model_id").value("model-b"))
                 .andExpect(jsonPath("$.candidates[1].already_added").value(true))
                 .andExpect(jsonPath("$.candidates[2].upstream_model_id").value("model-existing-upstream"))
-                .andExpect(jsonPath("$.candidates[2].already_added").value(true));
+                .andExpect(jsonPath("$.candidates[2].already_added").value(false))
+                .andExpect(jsonPath("$.candidates[2].model_ids[0]").value("platform-existing"));
 
         assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo(before);
     }

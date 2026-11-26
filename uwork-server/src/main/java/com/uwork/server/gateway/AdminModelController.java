@@ -106,6 +106,8 @@ public class AdminModelController {
                 overlay != null && overlay.isAvailable(),
                 defaultLevel,
                 defaultWindowRatio,
+                metadata == null ? null : metadata.defaultLevel(),
+                metadata == null ? null : metadata.defaultWindowRatio(),
                 price == null ? null : price.minChargeCredits(),
                 price == null ? null : price.rateVersion(),
                 price == null || basePrice == null
@@ -115,6 +117,7 @@ public class AdminModelController {
                 price == null ? null : price.outputPerKtok(),
                 price == null ? null : price.cacheReadPerKtok(),
                 price == null ? null : price.cacheWritePerKtok(),
+                price == null ? null : price.cacheInPromptTokens(),
                 prices.findNextUpcoming(snapshot.modelId(), now)
                         .map(PriceRepository.PriceRow::effectiveFrom)
                         .orElse(null),

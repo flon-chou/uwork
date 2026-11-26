@@ -6,6 +6,7 @@ import type {AdminModel} from '@/api/model';
 import ChannelsPage from '../ChannelsPage';
 import ModelPicker from '../ModelPicker';
 import ModelsPage from '../ModelsPage';
+import {buildModelPriceInput, userPriceInitialValues} from '../ModelPriceForm';
 import {BASE_STRUCTURE_PRICE, estimateRound, ratio, ratioDisplay} from '../pricingMath';
 
 function jsonResponse(status: number, body: unknown) {
@@ -75,6 +76,8 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
     is_available: true,
     default_level: 'medium',
     default_window_ratio: 0.6,
+    system_default_level: 'high',
+    system_default_window_ratio: 0.5,
     min_charge_credits: 0,
     rate_version: 1,
     ratio: 1,
@@ -82,6 +85,7 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
     output_credits_per_ktok: 2,
     cache_read_credits_per_ktok: 0.1,
     cache_write_credits_per_ktok: 1.2,
+    cache_in_prompt_tokens: false,
     upcoming_effective_from: null,
     time_bands: [],
     provider_costs: [],
@@ -547,7 +551,129 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
 });
 
 describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, () => {
-  it('同步候选可修改新增平台模型 ID，已添加项不可重复选择', async () => {
+  it('进入模型步骤自动同步一次，失败后可手动重试', async () => {
+    let syncAttempts = 0;
+    const fetchMock = vi.fn(async (url: unknown) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/models') {
+        return jsonResponse(200, []);
+      }
+      if (target.endsWith('/models/sync')) {
+        syncAttempts++;
+        return syncAttempts === 1
+          ? jsonResponse(502, {
+              status: 502,
+              code: 'GATEWAY_UPSTREAM_ERROR',
+              detail: 'raw upstream response',
+            })
+          : jsonResponse(200, {
+              channel_id: 'chan-1',
+              synced_at: '2026-11-24T00:00:00Z',
+              candidates: [{upstream_model_id: 'model-a', already_added: false, model_ids: []}],
+            });
+      }
+      throw new Error(`未预期的请求：${target}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ModelPicker channelId="chan-1" />);
+
+    expect(await screen.findByText(/模型同步失败，请检查渠道连接或手动添加模型/)).toBeInTheDocument();
+    expect(syncAttempts).toBe(1);
+    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
+    expect(await screen.findByRole('checkbox', {name: 'model-a'})).toBeEnabled();
+    expect(syncAttempts).toBe(2);
+  });
+
+  it('同一上游 ID 可继续关联不同平台模型，不按上游 ID 禁用', async () => {
+    const addedBodies: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/models') {
+        return jsonResponse(200, []);
+      }
+      if (target.endsWith('/models/sync')) {
+        return jsonResponse(200, {
+          channel_id: 'chan-1',
+          synced_at: '2026-11-24T00:00:00Z',
+          candidates: [{
+            upstream_model_id: 'shared-upstream',
+            already_added: false,
+            model_ids: ['platform-a'],
+          }],
+        });
+      }
+      if (target.endsWith('/models') && init?.method === 'POST') {
+        addedBodies.push(requestBody([target, init]));
+        return jsonResponse(200, {channel_id: 'chan-1', added: 1, skipped: 0});
+      }
+      throw new Error(`未预期的请求：${target}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
+    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
+    await userEvent.click(await screen.findByRole('checkbox', {name: 'shared-upstream'}));
+    const platformId = screen.getByLabelText('shared-upstream 平台模型 ID');
+    await userEvent.clear(platformId);
+    await userEvent.type(platformId, 'platform-a');
+    await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
+    expect(await screen.findByText('已添加 1，跳过 0')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', {name: 'shared-upstream'})).toBeEnabled();
+
+    await userEvent.click(screen.getByRole('checkbox', {name: 'shared-upstream'}));
+    await userEvent.clear(platformId);
+    await userEvent.type(platformId, 'platform-b');
+    await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
+    await waitFor(() => expect(addedBodies).toHaveLength(2));
+    expect(addedBodies[1]).toEqual({
+      models: [{model_id: 'platform-b', upstream_model_id: 'shared-upstream'}],
+    });
+  });
+
+  it('渠道抽屉合并目录时只按平台模型 ID 去重', async () => {
+    let catalog: Array<{model_id: string; upstream_model_id: string}> = [];
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/models') {
+        return jsonResponse(200, []);
+      }
+      if (target.endsWith('/models/sync')) {
+        return jsonResponse(200, {
+          channel_id: 'ch1',
+          synced_at: '2026-11-24T00:00:00Z',
+          candidates: [],
+        });
+      }
+      if (target === '/api/v1/admin/channels/ch1/models' && init?.method === 'POST') {
+        const body = requestBody([target, init]);
+        const models = body.models as Array<{model_id: string; upstream_model_id: string}>;
+        catalog = [...catalog, ...models];
+        return jsonResponse(200, {channel_id: 'ch1', added: models.length, skipped: 0});
+      }
+      if (!init?.method || init.method === 'GET') {
+        return jsonResponse(200, [channelFixture({model_catalog: catalog, model_count: catalog.length})]);
+      }
+      throw new Error(`未预期的请求：${target}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByRole('button', {name: '管理'}));
+    await userEvent.click(await screen.findByRole('button', {name: '手动添加模型'}));
+    await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'shared-upstream');
+    await userEvent.clear(screen.getByLabelText('手动平台模型 ID'));
+    await userEvent.type(screen.getByLabelText('手动平台模型 ID'), 'platform-a');
+    await userEvent.click(screen.getByRole('button', {name: '添加手动模型'}));
+    expect(await screen.findByLabelText('平台模型 ID platform-a')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', {name: '手动添加模型'}));
+    await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'shared-upstream');
+    await userEvent.clear(screen.getByLabelText('手动平台模型 ID'));
+    await userEvent.type(screen.getByLabelText('手动平台模型 ID'), 'platform-b');
+    await userEvent.click(screen.getByRole('button', {name: '添加手动模型'}));
+    expect(await screen.findByLabelText('平台模型 ID platform-b')).toBeInTheDocument();
+  });
+
+  it('同步候选可修改平台模型 ID，仅平台 ID 已存在项禁用', async () => {
     const addedBodies: Record<string, unknown>[] = [];
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       const target = String(url);
@@ -559,8 +685,8 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
           channel_id: 'chan-1',
           synced_at: '2026-11-24T00:00:00Z',
           candidates: [
-            {upstream_model_id: 'model-a', already_added: false},
-            {upstream_model_id: 'model-b', already_added: true},
+            {upstream_model_id: 'model-a', already_added: false, model_ids: []},
+            {upstream_model_id: 'model-b', already_added: true, model_ids: ['model-b']},
           ],
         });
       }
@@ -571,7 +697,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       throw new Error(`未预期的请求：${target}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelPicker channelId="chan-1" />);
+    renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
 
     expect(screen.getByRole('button', {name: '添加所选'})).toBeDisabled();
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
@@ -589,7 +715,8 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     expect(addedBodies).toEqual([
       {models: [{model_id: 'platform-a', upstream_model_id: 'model-a'}]},
     ]);
-    expect(screen.getByRole('checkbox', {name: 'model-a'})).toBeDisabled();
+    expect(screen.getByRole('checkbox', {name: 'model-a'})).toBeEnabled();
+    expect(screen.getByRole('checkbox', {name: 'model-b'})).toBeDisabled();
   });
 
   it('候选可关联已有平台模型并保持不同上游 ID', async () => {
@@ -603,7 +730,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
         return jsonResponse(200, {
           channel_id: 'chan-1',
           synced_at: '2026-11-24T00:00:00Z',
-          candidates: [{upstream_model_id: 'vendor-model', already_added: false}],
+          candidates: [{upstream_model_id: 'vendor-model', already_added: false, model_ids: []}],
         });
       }
       if (target.endsWith('/models') && init?.method === 'POST') {
@@ -613,7 +740,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       throw new Error(`未预期的请求：${target}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelPicker channelId="chan-1" />);
+    renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
     const checkbox = await screen.findByRole('checkbox', {name: 'vendor-model'});
     await userEvent.click(checkbox);
@@ -641,10 +768,10 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
           channel_id: 'chan-1',
           synced_at: '2026-11-24T00:00:00Z',
           candidates: [
-            {upstream_model_id: 'model-a', already_added: false},
-            {upstream_model_id: 'model-a-mini', already_added: false},
-            {upstream_model_id: 'model-b', already_added: true},
-            {upstream_model_id: 'claude-test', already_added: false},
+            {upstream_model_id: 'model-a', already_added: false, model_ids: []},
+            {upstream_model_id: 'model-a-mini', already_added: false, model_ids: []},
+            {upstream_model_id: 'model-b', already_added: true, model_ids: ['model-b']},
+            {upstream_model_id: 'claude-test', already_added: false, model_ids: []},
           ],
         });
       }
@@ -655,7 +782,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       throw new Error(`未预期的请求：${target}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelPicker channelId="chan-1" />);
+    renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
     await screen.findByRole('checkbox', {name: 'model-a'});
 
@@ -699,7 +826,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       throw new Error(`未预期的请求：${target}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelPicker channelId="chan-1" />);
+    renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
     expect(
       await screen.findByText(/当前渠道协议不支持模型同步，请手动添加模型/),
@@ -730,7 +857,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
         return jsonResponse(200, {
           channel_id: 'ch1',
           synced_at: '2026-11-24T00:00:00Z',
-          candidates: [{upstream_model_id: 'model-a', already_added: false}],
+          candidates: [{upstream_model_id: 'model-a', already_added: false, model_ids: []}],
         });
       }
       if (target === '/api/v1/admin/channels/ch1/models' && init?.method === 'POST') {
@@ -771,7 +898,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       return jsonResponse(200, []);
     });
     vi.stubGlobal('fetch', fetchMock);
-    const {container} = renderPage(<ModelPicker channelId="chan-1" />);
+    const {container} = renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
 
     expect(
@@ -785,11 +912,20 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
 
 describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_000}, () => {
   async function openModel(model: AdminModel = adminModelFixture()) {
-    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (init?.method === 'PUT') {
         return jsonResponse(200, model);
       }
       if (init?.method === 'POST') {
+        if (String(url).endsWith('/model-prices')) {
+          return jsonResponse(200, {
+            id: 'price-next',
+            model_id: model.model_id,
+            rate_version: (model.rate_version ?? 0) + 1,
+            effective_from: '2026-11-26T00:00:00Z',
+            effective_to: null,
+          });
+        }
         return jsonResponse(200, {published: true});
       }
       return jsonResponse(200, [model]);
@@ -925,6 +1061,109 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toMatchObject({is_available: false});
   });
 
+  it('价格发布保留已有缓存输入口径，不静默改为 true', () => {
+    const model = {...adminModelFixture(), cache_in_prompt_tokens: false};
+    const values = {...userPriceInitialValues(model), min_charge_credits: 0};
+
+    expect(buildModelPriceInput(model, values).cache_in_prompt_tokens).toBe(false);
+  });
+
+  it('恢复系统默认使用适配元数据而非当前覆盖值', async () => {
+    const model = {
+      ...adminModelFixture({
+        supported_levels: ['low', 'high'],
+        default_level: 'low',
+        default_window_ratio: 0.7,
+      }),
+      system_default_level: 'high',
+      system_default_window_ratio: 0.5,
+    };
+    const fetchMock = await openModel(model);
+    await userEvent.click(screen.getByRole('button', {name: '恢复系统默认'}));
+
+    expect(screen.getByRole('slider', {name: '默认窗口比例'})).toHaveAttribute(
+      'aria-valuenow',
+      '50',
+    );
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
+    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toEqual({
+      is_available: true,
+      default_level: 'high',
+      default_window_ratio: 0.5,
+    });
+  });
+
+  it('分时价星期使用 ISO 1..7，周日提交为 7', async () => {
+    const fetchMock = await openModel();
+    await expandAdvanced();
+    await userEvent.type(screen.getByLabelText('起始时刻'), '09:00');
+    await userEvent.type(screen.getByLabelText('结束时刻'), '10:00');
+    await userEvent.click(screen.getByLabelText('生效星期'));
+    await userEvent.click(
+      await screen.findByText('周日', {selector: '.ant-select-item-option-content'}),
+    );
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
+    expect(requestBody(callsWithMethod(fetchMock, 'POST')[0]).weekdays).toEqual([7]);
+  });
+
+  it('分时价失败后展示部分成功并刷新，重试跳过已发布价格', async () => {
+    let bandAttempts = 0;
+    let listReads = 0;
+    const model = adminModelFixture();
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/models' && (!init?.method || init.method === 'GET')) {
+        listReads++;
+        return jsonResponse(200, [model]);
+      }
+      if (target === '/api/v1/admin/model-prices' && init?.method === 'POST') {
+        return jsonResponse(200, {id: 'price-2', model_id: model.model_id, rate_version: 7});
+      }
+      if (target === '/api/v1/admin/time-bands' && init?.method === 'POST') {
+        bandAttempts++;
+        return bandAttempts === 1
+          ? jsonResponse(500, {
+              status: 500,
+              code: 'INTERNAL_ERROR',
+              detail: 'raw upstream response must stay hidden',
+            })
+          : jsonResponse(200, {published: true});
+      }
+      throw new Error(`未预期的请求：${target}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ModelsPage />);
+    await screen.findByText(model.label);
+    await userEvent.click(screen.getByRole('button', {name: '配置'}));
+    await expandAdvanced();
+    const input = screen.getByLabelText('输入价格（积分/千 token）');
+    await userEvent.clear(input);
+    await userEvent.type(input, '3');
+    await userEvent.type(screen.getByLabelText('起始时刻'), '09:00');
+    await userEvent.type(screen.getByLabelText('结束时刻'), '10:00');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+
+    expect((await screen.findAllByText(/部分保存成功/)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(listReads).toBeGreaterThan(1));
+    expect(callsWithMethod(fetchMock, 'POST').filter(([url]) =>
+      String(url) === '/api/v1/admin/model-prices',
+    )).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await waitFor(() => expect(bandAttempts).toBe(2));
+    expect(callsWithMethod(fetchMock, 'POST').filter(([url]) =>
+      String(url) === '/api/v1/admin/model-prices',
+    )).toHaveLength(1);
+    const bandBody = requestBody(callsWithMethod(fetchMock, 'POST').filter(([url]) =>
+      String(url) === '/api/v1/admin/time-bands',
+    )[1]);
+    expect(bandBody.rate_version).toBe(7);
+  });
+
   it('用户价格变更走影响确认且不再暴露模型、供应商或版本输入', async () => {
     const fetchMock = await openModel();
     expect(screen.queryByLabelText('model_id')).toBeNull();
@@ -943,7 +1182,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(body).toMatchObject({
       model_id: 'existing-model',
       provider: 'deepseek',
-      cache_in_prompt_tokens: true,
+      cache_in_prompt_tokens: false,
       input_credits_per_ktok: 3,
       output_credits_per_ktok: 2,
       cache_read_credits_per_ktok: 0.1,
@@ -996,7 +1235,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
       pricing_mode: 'multiplier',
       multiplier: 0.8,
     });
-    expect(requestBody(posts[1])).not.toHaveProperty('rate_version');
+    expect(requestBody(posts[1]).rate_version).toBe(2);
   });
 
   it('供应商成本价默认收起且变更走影响确认', async () => {

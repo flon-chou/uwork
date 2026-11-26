@@ -2,7 +2,7 @@
 # 本机 MySQL 库管理（T01；替代已删除的容器版 mysql.sh）。
 # 结构一律经云端 Flyway 迁移链建立（软件设计 §2.7.1，迁移目录为唯一真源）。
 # 白名单：uwork_cloud_it、uwork_e2e_*（可建可重置）、uwork_poc_*（PoC 窗口库全窗保留，仅可创建）。
-# dev 库 uwork_cloud 禁止普通 reset；仅 cloud-commercial-reset 双要素确认通道可达。
+# dev 库 uwork 禁止普通 reset；仅 cloud-commercial-reset 双要素确认通道可达。
 # 禁止操作 agentcore 及一切非白名单库名。
 set -euo pipefail
 
@@ -20,9 +20,9 @@ usage() {
                   显式清空商业化域并重建（确认值须与库名一致，拒绝 uwork_poc_*）
   list            列出本机 MySQL 中的测试库
 连接参数：UWORK_TEST_MYSQL_HOST/PORT/USER/PASSWORD（默认 127.0.0.1:3306 uwork/uwork）
-dev 库 uwork_cloud：普通 reset 一律拒绝；仅专用商业化域重置可显式确认，例如
-  UWORK_DEV_DB_CONFIRM=uwork_cloud UWORK_COMMERCIAL_RESET_CONFIRM=uwork_cloud \
-    make cloud-commercial-reset CLOUD_DB=uwork_cloud
+dev 库 uwork：普通 reset 一律拒绝；仅专用商业化域重置可显式确认，例如
+  UWORK_DEV_DB_CONFIRM=uwork UWORK_COMMERCIAL_RESET_CONFIRM=uwork \
+    make cloud-commercial-reset CLOUD_DB=uwork
 商业化域重置还须由调用者设置 UWORK_COMMERCIAL_RESET_CONFIRM=<库名>，例如
   UWORK_COMMERCIAL_RESET_CONFIRM=uwork_e2e_commercial_reset make cloud-commercial-reset CLOUD_DB=uwork_e2e_commercial_reset
 EOF

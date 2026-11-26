@@ -18,11 +18,11 @@ def test_reset_database_rejects_dev_before_any_table_or_data_change(monkeypatch)
 
     for confirmed in (False, True):
         if confirmed:
-            monkeypatch.setenv("UWORK_DEV_DB_CONFIRM", "uwork_cloud")
+            monkeypatch.setenv("UWORK_DEV_DB_CONFIRM", "uwork")
         else:
             monkeypatch.delenv("UWORK_DEV_DB_CONFIRM", raising=False)
         with pytest.raises(ValueError, match="cloud-commercial-reset"):
-            cloud_stack.reset_database("uwork_cloud")
+            cloud_stack.reset_database("uwork")
 
     assert calls == []
 

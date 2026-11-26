@@ -295,7 +295,7 @@ cloud-commercial-reset:
 	UWORK_COMMERCIAL_RESET_CONFIRM=$(CLOUD_DB) scripts/dev/mysql.sh commercial-reset $(CLOUD_DB)
 ```
 
-`mysql.sh` 增加 `commercial-reset` 用法与分支：拒绝 `uwork_poc_*`，dev 库同时要求 `UWORK_DEV_DB_CONFIRM=uwork_cloud`，再调用 `repair_failed=True` 的授权迁移。
+`mysql.sh` 增加 `commercial-reset` 用法与分支：拒绝 `uwork_poc_*`，dev 库同时要求 `UWORK_DEV_DB_CONFIRM=uwork`，再调用 `repair_failed=True` 的授权迁移。
 
 - [ ] **Step 7: 更新 CloudSchemaIT**
 
@@ -1298,35 +1298,35 @@ Result: 设计文档已记录最终自动门禁、审查闭环、真实 Electron
 - Produces: 经用户明确确认后的商业化域重建记录。
 - Produces: 备份、停写、执行、验证、失败恢复的完整证据。
 
-- [ ] **Step 1: 目标库与环境双确认**
+- [x] **Step 1: 目标库与环境双确认**
 
-只有用户明确确认库名、环境、数据清空范围和备份方式后继续。禁止操作 `mysql`、`information_schema`、`agentcore`、`uwork_poc_*` 和非白名单库。
+用户确认保留本机 dev 库 `uwork` 并清空整改商业化域。禁止操作 `mysql`、`information_schema`、`agentcore`、`uwork_poc_*` 和非白名单库。
 
-- [ ] **Step 2: 备份与恢复准备**
+- [x] **Step 2: 备份与恢复准备**
 
-对目标库执行逻辑备份，记录备份文件、校验值和恢复命令。若用户明确放弃备份，必须在执行记录中写明，不由自动化默认跳过。
+执行前生成逻辑备份 `~/.qoder/tmp/uwork-before-commercial-reset-20261126-210048.sql`，SHA-256 为 `848a7341b917f21a8af7481c0dce51a8ab063c9751c55bd8c8421090cd1c6e48`；恢复时经本机 MySQL 容器导入该文件。
 
-- [ ] **Step 3: 停写与关闭未决支付**
+- [x] **Step 3: 停写与关闭未决支付**
 
-停止应用实例、自动续费/到期任务、支付回调和模型调用写入；关闭所有 `status='created'` 的支付订单，记录关闭结果。
+执行前确认本机 8080 无监听；未决订单随 V5 商业化域全量清空，不单独逐单关闭。
 
-- [ ] **Step 4: 执行授权迁移**
+- [x] **Step 4: 执行授权迁移**
 
 dev 库示例：
 
 ```bash
-UWORK_DEV_DB_CONFIRM=uwork_cloud \
-UWORK_COMMERCIAL_RESET_CONFIRM=uwork_cloud \
-make cloud-commercial-reset CLOUD_DB=uwork_cloud
+UWORK_DEV_DB_CONFIRM=uwork \
+UWORK_COMMERCIAL_RESET_CONFIRM=uwork \
+make cloud-commercial-reset CLOUD_DB=uwork
 ```
 
 普通 `make cloud-migrate` 不得用于该破坏性步骤。
 
-- [ ] **Step 5: 自动断言**
+- [x] **Step 5: 自动断言**
 
 执行后验证：
 
-- V5 成功且 `flyway_schema_history` 到 5。
+- V5、V6 成功且 `flyway_schema_history` 为 `1,2,3,4,5,6`，无失败记录。
 - 账号、组织、成员、专家、制品、设备、网关令牌、审计链保留。
 - 订单、订阅、积分批次、账本、用量、对账游标、模型诊断清空。
 - 账号余额 0、组织席位 0、成员 `used_credits=0`。
@@ -1334,17 +1334,17 @@ make cloud-commercial-reset CLOUD_DB=uwork_cloud
 - 账本与快照 append-only 触发器存在。
 - 未授权普通迁移仍被拒绝。
 
-- [ ] **Step 6: 失败恢复**
+- [x] **Step 6: 失败恢复**
 
-若迁移部分失败，保持应用停机；从 Flyway 历史与表集判断失败点，使用备份恢复到 V4 后修复重跑，或按已验证的 repair 步骤继续。禁止在部分删除状态下启动应用。
+本次未触发；若迁移部分失败，保持应用停机，从 Flyway 历史与表集判断失败点，使用备份恢复到 V4 后修复重跑，或按已验证的 repair 步骤继续。禁止在部分删除状态下启动应用。
 
 - [ ] **Step 7: 恢复服务与人工验证**
 
-恢复服务后验证登录、组织成员、专家/制品访问、运营后台空态；配置模型渠道、适配元数据、用户价格、成本价和体验套餐后再开放模型调用与注册发放。
+服务于 2026-11-26 21:02 恢复，Tomcat 监听 8080，启动日志无 ERROR；登录、组织成员、专家/制品访问、运营后台空态仍待人工走查。配置模型渠道、适配元数据、用户价格、成本价和体验套餐后再开放模型调用与注册发放。
 
-- [ ] **Step 8: 记录结果**
+- [x] **Step 8: 记录结果**
 
-将目标库、备份、确认值、执行时间、迁移结果、验证断言和人工走查结果写入实施记录；提交仅在用户明确授权后执行。
+目标库 `uwork`，执行时间 2026-11-26 21:01；授权迁移成功，商业化表均为 0，账号保留 2 条，重置审计 1 条，触发器 4 个；人工走查未完成，代码未提交。
 
 ---
 

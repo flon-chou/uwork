@@ -115,8 +115,8 @@ cloud-test:
 
 # 云端库迁移与重建（Flyway 迁移链为唯一结构真源，软件设计 §2.7.1；底层走 scripts/dev/mysql.sh 的白名单校验）。
 # CLOUD_DB 默认测试库 uwork_cloud_it；dev 库禁止普通 reset，只允许专用商业化域重置：
-#   UWORK_DEV_DB_CONFIRM=uwork_cloud UWORK_COMMERCIAL_RESET_CONFIRM=uwork_cloud \
-#     make cloud-commercial-reset CLOUD_DB=uwork_cloud
+#   UWORK_DEV_DB_CONFIRM=uwork UWORK_COMMERCIAL_RESET_CONFIRM=uwork \
+#     make cloud-commercial-reset CLOUD_DB=uwork
 # 存量库首次切换到 Flyway（无 flyway_schema_history）须先重建，否则迁移被拒（不开 baseline）。
 CLOUD_DB ?= uwork_cloud_it
 export CLOUD_DB

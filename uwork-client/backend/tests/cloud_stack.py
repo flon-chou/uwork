@@ -10,7 +10,7 @@
 建结构一律经 `run_schema` 重放迁移，server 启动时的自动迁移对其为幂等空操作。
 
 安全边界：库名白名单校验，测试默认路径只放行测试库，拒绝操作 `agentcore` 及一切
-非测试库名；dev 库 `uwork_cloud` 禁止普通 reset，仅经 `cloud-commercial-reset` 双要素确认通道可达。
+非测试库名；dev 库 `uwork` 禁止普通 reset，仅经 `cloud-commercial-reset` 双要素确认通道可达。
 连接参数默认本机 MySQL（uwork/uwork），可经 UWORK_TEST_MYSQL_HOST/PORT/USER/PASSWORD 覆盖。
 """
 
@@ -26,7 +26,7 @@ REPO = Path(__file__).resolve().parents[3]  # tests/ → backend → uwork-clien
 _FORBIDDEN_EXACT = {"agentcore", "mysql", "information_schema"}
 _ALLOWED_EXACT = {"uwork_cloud_it"}
 _ALLOWED_PREFIXES = ("uwork_e2e_", "uwork_poc_")
-_DEV_DATABASE = "uwork_cloud"
+_DEV_DATABASE = "uwork"
 _DEV_CONFIRM_ENV = "UWORK_DEV_DB_CONFIRM"
 
 
@@ -246,7 +246,7 @@ def start_server(
 ) -> subprocess.Popen:
     """起真实 uwork-server（dev profile＋显式注入隔离数据源）。
 
-    数据源经命令行覆盖 dev 默认库（uwork_cloud），确保测试只写隔离库；server 启动时
+    数据源经命令行覆盖 dev 默认库（uwork），确保测试只写隔离库；server 启动时
     Flyway 自动迁移（迁移目录为唯一结构真源，对已重放迁移的库为幂等空操作）；
     forceConnectionTimeZoneToSession=true 与 test 配置同款（verify §5 纪律：
     缺该参数会话时区不一致致 IT 失败）；日志路径由调用方传入。

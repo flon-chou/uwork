@@ -330,7 +330,7 @@ business_space、business_space_folder、business_space_session、business_space
 下列 DDL 为非商业化域的当前态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
 ```sql
--- 前置：CREATE DATABASE uwork_cloud CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+-- 前置：CREATE DATABASE uwork CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 -- 约定：连接时区 UTC（time_zone='+00:00'）；InnoDB；时间列 TIMESTAMP(6) 存 UTC。
 
 -- ===== 系统 =====
@@ -2559,7 +2559,7 @@ Anthropic 出口鉴权双头兼容：`x-api-key` 优先，回落 `Authorization:
 - **部署与初始化（2026-11-23 运营端双入口计划，D-1 裁定）**：
   - 首个运营账号（`V3` 种子）：账号 `ops000000001`、邮箱 `super@uwork.io`、初始密码 `UWork@2026`（哈希沿 §7.5 Argon2id 唯一算法，由 `PasswordHasher` 同款参数生成后落迁移；明文仅登记于本节，属未发布期初始化值）。**首登后立即经运营入口「修改密码」**。
   - 运营入口（console `/ops/login`）与 `/api/v1/admin/**` 建议仅政务网/内网可达（网络层访问控制，属部署事项，不作本计划验收项）。
-  - 建库：服务启动自动迁移（§2.7.1）。测试库重建 `make cloud-db-reset`；开发库 `uwork_cloud` 禁止普通 reset，在任何 DROP 前直接拒绝。仅专用商业化域重置可在双要素确认后执行：`UWORK_DEV_DB_CONFIRM=uwork_cloud UWORK_COMMERCIAL_RESET_CONFIRM=uwork_cloud make cloud-commercial-reset CLOUD_DB=uwork_cloud`。
+  - 建库：服务启动自动迁移（§2.7.1）。测试库重建 `make cloud-db-reset`；开发库 `uwork` 禁止普通 reset，在任何 DROP 前直接拒绝。仅专用商业化域重置可在双要素确认后执行：`UWORK_DEV_DB_CONFIRM=uwork UWORK_COMMERCIAL_RESET_CONFIRM=uwork make cloud-commercial-reset CLOUD_DB=uwork`。
 
 ---
 

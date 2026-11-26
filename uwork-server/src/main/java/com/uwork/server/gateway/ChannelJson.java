@@ -7,14 +7,12 @@ import java.util.Map;
 import java.util.Set;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ObjectNode;
 
-/** 渠道 param_mapping / model_catalog / retry_policy 的 JSON 结构校验与强类型转换。 */
+/** 模型适配器 param_mapping 与 model_catalog 的 JSON 结构校验与强类型转换。 */
 public final class ChannelJson {
 
     private static final Set<String> PARAM_MAPPING_FIELDS =
             Set.of("passthrough_fields", "rename", "protocol");
-    private static final Set<String> RETRY_POLICY_FIELDS = Set.of("max_retries", "timeout_ms");
     private static final Set<String> CATALOG_ENTRY_FIELDS = Set.of("model_id", "upstream_model_id");
 
     private ChannelJson() {}
@@ -27,7 +25,7 @@ public final class ChannelJson {
         validateParamMapping(node, true);
     }
 
-    /** 请求解码允许 PATCH 省略嵌套字段或显式传 null；创建写入前仍按完整结构校验。 */
+    /** 适配器资产解码允许省略可选字段或显式传 null；完整种子仍按完整结构校验。 */
     public static void validateParamMappingInput(JsonNode node) {
         validateParamMapping(node, false, true);
     }
@@ -43,7 +41,7 @@ public final class ChannelJson {
         rejectUnknownFields(node, PARAM_MAPPING_FIELDS, "param_mapping");
         JsonNode fields = node.path("passthrough_fields");
         if (fields.isNull() && allowNull) {
-            // PATCH 显式 null 与省略同义，保留库中旧值。
+            // 适配器资产可省略白名单，由运行时默认值补齐。
         } else if (fields.isMissingNode()) {
             if (requireWhitelist) {
                 throw new IllegalArgumentException("param_mapping 缺少非空 passthrough_fields 数组");
@@ -111,100 +109,8 @@ public final class ChannelJson {
         }
     }
 
-    /** retry_policy 仅开放运行时已登记字段；缺省字段由记录构造补默认值。 */
-    public static void validateRetryPolicy(JsonNode node) {
-        validateRetryPolicy(node, false);
-    }
-
-    /** PATCH 显式 null 与字段省略同义，保留库中旧值。 */
-    public static void validateRetryPolicyInput(JsonNode node) {
-        validateRetryPolicy(node, true);
-    }
-
-    private static void validateRetryPolicy(JsonNode node, boolean allowNull) {
-        if (node == null || !node.isObject()) {
-            throw new IllegalArgumentException("retry_policy 必须是 JSON 对象");
-        }
-        rejectUnknownFields(node, RETRY_POLICY_FIELDS, "retry_policy");
-        for (Map.Entry<String, JsonNode> entry : node.properties()) {
-            JsonNode value = entry.getValue();
-            if (value.isNull() && allowNull) {
-                continue;
-            }
-            if (!value.isInt() && !value.isLong()) {
-                throw new IllegalArgumentException("retry_policy." + entry.getKey() + " 必须是整数");
-            }
-            long integer = value.longValue();
-            if (integer < Integer.MIN_VALUE || integer > Integer.MAX_VALUE) {
-                throw new IllegalArgumentException("retry_policy." + entry.getKey() + " 超出整数范围");
-            }
-        }
-    }
-
-    public static JsonNode writeRetryPolicy(RetryPolicy policy, ObjectMapper mapper) {
-        return mapper.valueToTree(policy);
-    }
-
-    public static JsonNode writeParamMapping(ParamMapping mapping, ObjectMapper mapper) {
-        return mapper.valueToTree(mapping);
-    }
-
     public static JsonNode writeModelCatalog(List<CatalogEntry> catalog, ObjectMapper mapper) {
         return mapper.valueToTree(catalog);
-    }
-
-    /** PATCH 仅替换已提供的重试字段，其余字段原样保留库中 JSON。 */
-    public static JsonNode mergeRetryPolicy(
-            String storedJson, RetryPolicy patch, ObjectMapper mapper) {
-        JsonNode patchNode = mapper.valueToTree(patch);
-        validateRetryPolicy(patchNode);
-        return mergeProvidedFields(storedJson, patchNode, mapper);
-    }
-
-    /** PATCH 仅替换已提供的映射字段；model_catalog 不走此合并路径。 */
-    public static JsonNode mergeParamMapping(
-            String storedJson, ParamMapping patch, ObjectMapper mapper) {
-        JsonNode patchNode = mapper.valueToTree(patch);
-        validateParamMappingInput(patchNode);
-        return mergeProvidedFields(storedJson, patchNode, mapper);
-    }
-
-    private static JsonNode mergeProvidedFields(
-            String storedJson, JsonNode patchNode, ObjectMapper mapper) {
-        ObjectNode merged = storedObject(storedJson, mapper);
-        for (Map.Entry<String, JsonNode> entry : patchNode.properties()) {
-            if (!entry.getValue().isNull()) {
-                merged.set(entry.getKey(), entry.getValue().deepCopy());
-            }
-        }
-        return merged;
-    }
-
-    private static ObjectNode storedObject(String storedJson, ObjectMapper mapper) {
-        try {
-            JsonNode node = mapper.readTree(storedJson);
-            if (node != null && node.isObject()) {
-                return (ObjectNode) node.deepCopy();
-            }
-        } catch (Exception ignored) {
-            // 损坏的旧 JSON 无可保留字段；从空对象开始应用本次已校验字段。
-        }
-        return mapper.createObjectNode();
-    }
-
-    /** 读取库中既有 JSON；非法值回落缺省，保持网关既有容错语义。 */
-    public static RetryPolicy readRetryPolicy(String retryPolicyJson, ObjectMapper mapper) {
-        try {
-            JsonNode node = mapper.readTree(retryPolicyJson);
-            if (node == null || !node.isObject()) {
-                return new RetryPolicy(RetryPolicy.DEFAULT_MAX_RETRIES, RetryPolicy.DEFAULT_TIMEOUT_MS);
-            }
-            return new RetryPolicy(
-                    integerOr(node.path("max_retries"), RetryPolicy.DEFAULT_MAX_RETRIES),
-                    integerOr(node.path("timeout_ms"), RetryPolicy.DEFAULT_TIMEOUT_MS));
-        } catch (Exception e) {
-            return new RetryPolicy(RetryPolicy.DEFAULT_MAX_RETRIES, RetryPolicy.DEFAULT_TIMEOUT_MS);
-        }
     }
 
     public static ParamMapping readParamMapping(JsonNode node, ObjectMapper mapper) {
@@ -235,14 +141,6 @@ public final class ChannelJson {
                 throw new IllegalArgumentException(path + " 含未登记字段：" + field);
             }
         }
-    }
-
-    private static int integerOr(JsonNode node, int fallback) {
-        if ((!node.isInt() && !node.isLong())) {
-            return fallback;
-        }
-        long value = node.longValue();
-        return value < Integer.MIN_VALUE || value > Integer.MAX_VALUE ? fallback : (int) value;
     }
 
     private static String textOrNull(JsonNode node) {

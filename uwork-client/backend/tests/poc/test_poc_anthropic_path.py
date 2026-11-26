@@ -66,6 +66,14 @@ class _AnthropicUpstream:
                 self.end_headers()
                 self.wfile.write(payload)
 
+            def do_GET(self) -> None:  # noqa: N802
+                body = b'{"object":"list","data":[]}'
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
             def log_message(self, *args: object) -> None:
                 pass
 
@@ -92,16 +100,6 @@ def test_poc_anthropic_官方类经网关思考透传并归并用量结算(sessi
             "sk-ant-fake",
             MODEL_ID,
             UPSTREAM_MODEL,
-            passthrough=[
-                "model",
-                "messages",
-                "system",
-                "max_tokens",
-                "stream",
-                "thinking",
-                "temperature",
-                "top_p",
-            ],
             protocol="anthropic",
         )
         reply_id = session.unique_reply("reply-poc-ant")

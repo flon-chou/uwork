@@ -102,10 +102,6 @@ class DualProductLineIT extends ItBase {
             // 套餐（§5.3/§5.9）
             "POST /api/v1/admin/plans",
             "GET /api/v1/admin/plans",
-            "POST /api/v1/admin/plans/{id}/versions",
-            "POST /api/v1/admin/plans/{id}/versions/{v}/publish",
-            "POST /api/v1/admin/plans/{id}/versions/{v}/retire",
-            "POST /api/v1/admin/plans/{id}/retire",
             "GET /api/v1/admin/trial-metrics",
             "GET /api/v1/public/plans",
             // 登录配置（§7.2.2）

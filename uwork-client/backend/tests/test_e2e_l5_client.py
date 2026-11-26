@@ -211,33 +211,23 @@ def _seed_channel(upstream: Any) -> None:
         json={
             "name": "l5c-primary",
             "provider": "deepseek",
-            "base_url": f"http://127.0.0.1:{probe._get_port(upstream)}/v1",
+            "custom_base_url": f"http://127.0.0.1:{probe._get_port(upstream)}/v1",
+            "custom_protocol": "openai",
             "api_key": "sk-l5c",
-            "retry_policy": {"max_retries": 0},
-            "param_mapping": {
-                "passthrough_fields": [
-                    "model",
-                    "messages",
-                    "stream",
-                    "stream_options",
-                    "tools",
-                    "tool_choice",
-                    "temperature",
-                    "top_p",
-                    "max_tokens",
-                    "enable_thinking",
-                    "thinking_budget",
-                    "reasoning_effort",
-                ]
-            },
-            "model_catalog": [
-                {"model_id": MODEL_ID, "upstream_model_id": f"{MODEL_ID}-upstream"}
-            ],
         },
         trust_env=False,
         timeout=30,
     )
     assert channel.status_code == 200, channel.text
+    channel_id = channel.json()["id"]
+    added = httpx.post(
+        f"{SERVER_BASE}/api/v1/admin/channels/{channel_id}/models",
+        headers={"Authorization": authorization},
+        json={"models": [{"model_id": MODEL_ID, "upstream_model_id": f"{MODEL_ID}-upstream"}]},
+        trust_env=False,
+        timeout=30,
+    )
+    assert added.status_code == 200, added.text
 
 
 def _seed_lot(lot_id: str, account_id: str, amount: str) -> None:

@@ -64,7 +64,7 @@ public class GatewayCodec {
         return lenient.writeValueAsBytes(request);
     }
 
-    /** 上游请求体：白名单过滤＋渠道字段映射（param_mapping 数据驱动）＋上游模型名替换。 */
+    /** 上游请求体：白名单过滤＋模型适配器字段映射＋上游模型名替换。 */
     public byte[] encodeUpstream(
             GatewayChatRequest request, ParamMapping paramMapping, String upstreamModelId) {
         return whitelistEncode(presentFields(request), paramMapping, upstreamModelId);

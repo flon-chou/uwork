@@ -292,17 +292,17 @@
 - `config_version`。
 - `created_at`、`updated_at`。
 
-`code` 为内部稳定标识，新建时自动生成；运营只维护名称。`status` 仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅 `audience='organization'` 允许非空。
+`code` 为内部稳定标识，新建时自动生成；运营只维护名称。`status` 仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅 `audience='organization'` 允许非空。V6 增加生成列 `active_trial`（仅 `audience='trial' AND status='active'` 时取值 1）与唯一索引 `uq_plan_active_trial`，由数据库强制同一时间最多一个在售体验套餐。
 
 ### 7.4 套餐快照
 
 新增 `business_plan_snapshot`：
 
-- `id`、`plan_id`、`config_version`。
+- `id`、`plan_id`、`code`、`config_version`。
 - 与当前套餐相同的商品字段。
 - `created_at`。
 
-快照创建后不可修改，并增加 UPDATE/DELETE 拒绝触发器。`business_order`、`business_subscription` 与 `business_credit_lot` 使用 `plan_snapshot_id`；非套餐来源的积分批次该字段为空。删除 `business_plan_version` 与 `business_plan_version_limit`。
+V6 `V6__plan_snapshot_contract.sql` 为快照补入内部 `code`，按 `plan_id` 从当前套餐回填后改为非空；后续快照生成必须同时写入套餐稳定标识。快照创建后不可修改，并增加 UPDATE/DELETE 拒绝触发器。`business_order`、`business_subscription` 与 `business_credit_lot` 使用 `plan_snapshot_id`；非套餐来源的积分批次该字段为空。删除 `business_plan_version` 与 `business_plan_version_limit`。
 
 ## 8. 商业化域清空与重建
 

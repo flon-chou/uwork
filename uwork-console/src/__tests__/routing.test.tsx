@@ -276,6 +276,15 @@ describe('令牌域隔离与入口域门控', () => {
     expect(opsPaths).toContain('/ops/overview');
     expect(opsPaths).toContain('/ops/collaboration');
     expect(opsPaths).toContain('/ops/models');
+    const modelNav = PLATFORM_NAV.find(group =>
+      group.children.some(item => item.path === '/ops/model/channels'),
+    );
+    expect(modelNav?.children.map(item => item.label)).toEqual(['模型渠道', '模型配置', '套餐管理']);
+    expect(modelNav?.children.map(item => item.path)).toEqual([
+      '/ops/model/channels',
+      '/ops/models',
+      '/ops/plan',
+    ]);
     expect(opsPaths).not.toContain('/ops/model/overlays');
     expect(opsPaths).not.toContain('/ops/model/prices');
     expect(opsPaths).not.toContain('/ops/model/time-bands');

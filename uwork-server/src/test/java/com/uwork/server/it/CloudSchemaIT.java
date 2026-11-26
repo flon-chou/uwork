@@ -299,6 +299,29 @@ class CloudSchemaIT {
                 .isZero();
     }
 
+    /** V6 当前态：快照保留内部 code，并强制同一时间仅一个在售体验套餐。 */
+    @Test
+    void planSnapshotContractIncludesCodeAndUniqueActiveTrial() {
+        Map<String, Object> snapshotCode =
+                jdbc.queryForMap(
+                        "SELECT is_nullable, column_type FROM information_schema.columns"
+                                + " WHERE table_schema = ? AND table_name = 'business_plan_snapshot'"
+                                + " AND column_name = 'code'",
+                        DB);
+        assertThat(String.valueOf(snapshotCode.get("IS_NULLABLE"))).isEqualTo("NO");
+        assertThat(String.valueOf(snapshotCode.get("COLUMN_TYPE"))).isEqualTo("varchar(64)");
+
+        Map<String, Object> activeTrial =
+                jdbc.queryForMap(
+                        "SELECT non_unique, column_name FROM information_schema.statistics"
+                                + " WHERE table_schema = ? AND table_name = 'business_plan'"
+                                + " AND index_name = 'uq_plan_active_trial'"
+                                + " AND column_name = 'active_trial'",
+                        DB);
+        assertThat(((Number) activeTrial.get("NON_UNIQUE")).intValue()).isZero();
+        assertThat(activeTrial.get("COLUMN_NAME")).isEqualTo("active_trial");
+    }
+
     /** 业务表清单（flyway_schema_history 为框架表豁免，§2.8）。 */
     private List<String> tableNames() {
         return jdbc.queryForList(

@@ -5,19 +5,6 @@ import {request} from './http';
 export type ChannelStatus = 'active' | 'disabled';
 export type ChannelProtocol = 'openai' | 'anthropic';
 
-/** 与后端 RetryPolicy 对齐；PATCH 中 null 表示保持原值。 */
-export interface RetryPolicy {
-  max_retries: number | null;
-  timeout_ms: number | null;
-}
-
-/** 与后端 ParamMapping 对齐；protocol 是运行时实际消费的转发协议。 */
-export interface ParamMapping {
-  passthrough_fields: string[] | null;
-  rename: Record<string, string> | null;
-  protocol: ChannelProtocol | null;
-}
-
 export interface CatalogEntry {
   model_id: string;
   upstream_model_id: string;
@@ -46,11 +33,6 @@ export interface Channel {
   name: string;
   provider: string;
   provider_label: string;
-  base_url: string;
-  priority: number;
-  weight: number;
-  retry_policy: RetryPolicy;
-  param_mapping: ParamMapping;
   model_catalog: CatalogEntry[];
   model_count: number;
   custom_base_url: string | null;
@@ -67,8 +49,6 @@ export interface Channel {
 export interface ChannelPreset {
   provider: string;
   label: string;
-  base_url?: string;
-  param_mapping?: ParamMapping;
   thinking: string;
 }
 
@@ -76,27 +56,13 @@ export interface ChannelCreateRequest {
   name: string;
   provider: string;
   api_key: string;
-  base_url?: string;
-  priority?: number | null;
-  weight?: number | null;
-  retry_policy?: RetryPolicy | null;
-  param_mapping?: ParamMapping | null;
-  model_catalog?: CatalogEntry[] | null;
-  status?: ChannelStatus | null;
   custom_base_url?: string | null;
   custom_protocol?: ChannelProtocol | null;
 }
 
 export interface ChannelPatchRequest {
   name?: string | null;
-  provider?: string | null;
-  base_url?: string | null;
   api_key?: string | null;
-  priority?: number | null;
-  weight?: number | null;
-  retry_policy?: RetryPolicy | null;
-  param_mapping?: ParamMapping | null;
-  model_catalog?: CatalogEntry[] | null;
   status?: ChannelStatus | null;
   custom_base_url?: string | null;
   custom_protocol?: ChannelProtocol | null;

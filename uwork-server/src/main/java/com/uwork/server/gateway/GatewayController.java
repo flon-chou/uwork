@@ -28,7 +28,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
  * 网关兼容 Anthropic 协议；官方 Anthropic 协议类直指后者，鉴权双头 x-api-key 优先/回落
  * Authorization Bearer——钉版 anthropic SDK 的 api_key 实发 Bearer）。
  * 链路：令牌鉴权→四关联→严格模型（ChannelRouter 候选序）→守卫→admitted 先落库→
- * param_mapping→上游发送→错误分类重试/按权重切换（PoC-5：切换前守卫复检、失败尝试不计费、
+ * 适配器参数映射→上游发送→错误分类重试/等权候选快照切换（PoC-5：切换前守卫复检、失败尝试不计费、
  * 每次实际尝试独立 retry_seq、穷尽显式错误）→SSE 逐帧中继（StreamingResponseBody）。
  * 两口共用同一准入/守卫/结算链；协议差异收敛在解码、上游编码/发送与用量帧归并三个分支点。
  */
@@ -297,7 +297,7 @@ public class GatewayController {
     }
 
     /** 错误分类重试与故障转移（PoC-5 语义）；返回最终成功尝试与其 retry_seq。
-     * encodeCandidate 按渠道的 param_mapping 编码（协议差异在调用侧闭包收敛）。 */
+     * encodeCandidate 按模型适配器的 param_mapping 编码（协议差异在调用侧闭包收敛）。 */
     private SentAttempt sendWithFailover(
             Admission adm,
             List<Candidate> candidates,

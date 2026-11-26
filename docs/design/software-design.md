@@ -1027,8 +1027,8 @@ CREATE TABLE business_diagnostic_event (
 - **配置归属**：供应商地址、协议、重试默认值与参数映射由代码拥有的模型适配器提供；模型族显示信息、上下文窗口、思考档位映射与已知风险由代码拥有的模型适配元数据提供。管理接口不受理这些技术字段，也不受理覆盖层的展示分组、排序、`level_map` 与风险标记。
 - **渠道**：`business_model_channel` 仅保留 `id/name/provider/custom_base_url/custom_protocol/api_key_cipher/model_catalog/status/last_probe_*/created_at/updated_at`。删除 `base_url/priority/weight/retry_policy/param_mapping`；预设渠道运行配置由适配器解析，自定义渠道使用统一默认重试与超时。
 - **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/default_window_ratio/updated_at`；窗口比例约束为 `0.30～0.90`，非法值拒绝，不静默钳位。展示分组与排序由系统计算。
-- **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。同一时间只允许一个在售体验套餐，激活第二个返回 409 `ORDER_INVALID_STATE`。
-- **套餐快照**：下单、续费、升级与体验发放在同一事务内锁定当前配置并生成 `business_plan_snapshot`；订单、订阅与积分批次引用 `plan_snapshot_id`，非套餐来源批次该字段为空。快照创建后不可变，UPDATE/DELETE 由触发器拒绝，仓储只暴露插入与查询。
+- **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。V6 增加生成列 `active_trial` 与唯一索引 `uq_plan_active_trial`，数据库强制同一时间最多一个在售体验套餐；激活第二个返回 409 `ORDER_INVALID_STATE`。
+- **套餐快照**：下单、续费、升级与体验发放在同一事务内锁定当前配置并生成 `business_plan_snapshot`；快照保存内部稳定 `code`，V6 按 `plan_id` 回填当前套餐 `code` 后改为非空。订单、订阅与积分批次引用 `plan_snapshot_id`，非套餐来源批次该字段为空。快照创建后不可变，UPDATE/DELETE 由触发器拒绝，仓储只暴露插入与查询。
 - **删除结构**：删除 `business_plan_version` 与 `business_plan_version_limit`；不保留旧字段兼容、旧接口回放、双写或历史迁移逻辑。
 - **价格双轨**：`business_model_price` 与 `business_model_time_band` 维护用户四维价格、最低计费与分时价；`business_provider_price` 按供应商维护四维成本价与生效区间，仅供成本与毛利核算。候选渠道缺生效成本价时不得参与路由。
 - **迁移守卫**：V5 位于默认迁移目录，通过 Flyway placeholder `commercial_reset_authorized` 强制守卫；普通启动与普通迁移该值为 `false`，V5 必须报错退出且不清数据。仅专用 `cloud-commercial-reset` 命令在停机窗口、目标库与环境确认、备份与恢复方案齐备后允许授权执行；dev 库同时满足 `UWORK_DEV_DB_CONFIRM` 守卫。

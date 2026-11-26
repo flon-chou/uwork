@@ -130,11 +130,6 @@ describe('模型商业化域 API', () => {
     name: 'DeepSeek 生产',
     provider: 'deepseek',
     provider_label: 'DeepSeek',
-    base_url: 'https://api.deepseek.com/v1',
-    priority: 0,
-    weight: 1,
-    retry_policy: {max_retries: 1, timeout_ms: 120000},
-    param_mapping: {passthrough_fields: ['model', 'messages', 'stream'], rename: {}, protocol: 'openai'},
     model_catalog: [{model_id: 'deepseek-chat', upstream_model_id: 'deepseek-chat'}],
     model_count: 1,
     custom_base_url: null,
@@ -449,14 +444,14 @@ describe('formatApiError', () => {
     const result = formatApiError(
       new ApiRequestError({
         status: 400,
-        detail: 'retry_policy.timeout_ms 必须是整数',
+        detail: '渠道 API 地址格式无效',
         trace_id: 'trace-400',
       }),
       '渠道保存失败，请稍后重试',
     );
 
     expect(result).toEqual({
-      detail: 'retry_policy.timeout_ms 必须是整数',
+      detail: '渠道 API 地址格式无效',
       traceId: 'trace-400',
     });
   });

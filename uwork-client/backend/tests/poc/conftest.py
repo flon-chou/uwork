@@ -261,44 +261,29 @@ class GatewaySession:
         api_key: str,
         model_id: str,
         upstream_model_id: str,
-        priority: int = 10,
-        passthrough: list[str] | None = None,
-        protocol: str | None = None,
+        protocol: str = "openai",
     ) -> str:
-        fields = passthrough or [
-            "model",
-            "messages",
-            "stream",
-            "stream_options",
-            "temperature",
-            "top_p",
-            "max_tokens",
-            "enable_thinking",
-            "thinking_budget",
-            "reasoning_effort",
-            "thinking_enable",
-            "thinking",
-        ]
-        mapping = {"passthrough_fields": fields}
-        if protocol:
-            # §6.9：param_mapping.protocol 选择上游转发路径（anthropic→{base_url}/v1/messages）
-            mapping["protocol"] = protocol
+        headers = {"Authorization": f"Bearer {operator_bearer(self.server_log)}"}
         created = self.http.post(
             "/api/v1/admin/channels",
-            headers={"Authorization": f"Bearer {operator_bearer(self.server_log)}"},
+            headers=headers,
             json={
                 "name": name,
                 "provider": "poc",
-                "base_url": base_url,
+                "custom_base_url": base_url,
+                "custom_protocol": protocol,
                 "api_key": api_key,
-                "priority": priority,
-                "retry_policy": {"max_retries": 0},
-                "param_mapping": mapping,
-                "model_catalog": [{"model_id": model_id, "upstream_model_id": upstream_model_id}],
             },
         )
         created.raise_for_status()
-        return created.json()["id"]
+        channel_id = created.json()["id"]
+        added = self.http.post(
+            f"/api/v1/admin/channels/{channel_id}/models",
+            headers=headers,
+            json={"models": [{"model_id": model_id, "upstream_model_id": upstream_model_id}]},
+        )
+        added.raise_for_status()
+        return channel_id
 
     def unique_request(self, prefix: str) -> str:
         """跨运行唯一 request id（同上：窗口库持久，账号限定）。"""

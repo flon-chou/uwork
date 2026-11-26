@@ -26,7 +26,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class UpstreamClient {
 
-    /** 未显式传请求超时时的兼容缺省值；网关按渠道 retry_policy.timeout_ms 显式传入。 */
+    /** 未显式传请求超时时的默认值；网关按模型适配器超时显式传入。 */
     public static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(120);
 
     /** 体流空闲超时（毫秒）：无读进度超过该值即关闭；技术参数，测试可注入短值。 */

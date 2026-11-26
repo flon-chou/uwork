@@ -1,0 +1,44 @@
+package com.uwork.server.gateway.dto;
+
+import com.uwork.server.pricing.dto.PricingView.TimeBandEntry;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
+/** 管理端模型聚合视图：业务配置、适配元数据、用户价格与供应商成本。 */
+public record AdminModelView(
+        String model_id,
+        String label,
+        String provider,
+        Long context_size,
+        List<String> supported_levels,
+        String state,
+        boolean is_available,
+        String default_level,
+        BigDecimal default_window_ratio,
+        String system_default_level,
+        BigDecimal system_default_window_ratio,
+        BigDecimal min_charge_credits,
+        Integer rate_version,
+        BigDecimal ratio,
+        BigDecimal input_credits_per_ktok,
+        BigDecimal output_credits_per_ktok,
+        BigDecimal cache_read_credits_per_ktok,
+        BigDecimal cache_write_credits_per_ktok,
+        Boolean cache_in_prompt_tokens,
+        Instant upcoming_effective_from,
+        List<TimeBandEntry> time_bands,
+        List<ProviderCost> provider_costs,
+        List<String> channel_ids) {
+
+    public record ProviderCost(
+            String provider,
+            String model_id,
+            String currency,
+            BigDecimal input_per_mtok,
+            BigDecimal output_per_mtok,
+            BigDecimal cache_read_per_mtok,
+            BigDecimal cache_write_per_mtok,
+            Instant effective_from,
+            Instant effective_to) {}
+}

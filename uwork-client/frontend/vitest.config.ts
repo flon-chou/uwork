@@ -9,6 +9,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: "jsdom",
+    maxWorkers: 2,
     testTimeout: 30000, // antd 组件树渲染较重（沿 console 先例留足裕度）
     // jsdom 默认 about:blank 为 opaque origin、localStorage 为空桩——显式给源
     environmentOptions: { jsdom: { url: "http://localhost/" } },

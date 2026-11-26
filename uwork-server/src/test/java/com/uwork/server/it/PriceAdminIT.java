@@ -70,6 +70,19 @@ class PriceAdminIT extends ItBase {
     }
 
     @Test
+    void publishResponseReturnsRateVersionForSubsequentTimeBand() throws Exception {
+        mvc.perform(post("/api/v1/admin/model-prices")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model_id\":\"model-a\",\"provider\":\"deepseek\","
+                                + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":1.7,"
+                                + "\"output_credits_per_ktok\":5.1,\"effective_from\":"
+                                + "\"2026-12-06T00:00:00Z\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rate_version").value(1));
+    }
+
+    @Test
     void pricingViewIsPublicAndMaterializesRatios() throws Exception {
         publishPrice("model-c", "0.21", "0.84", "0", "0", Instant.now().minusSeconds(3600), null);
         publishPrice("model-a", "1.7", "5.1", "0.17", "2.0", Instant.now().minusSeconds(3600), null);

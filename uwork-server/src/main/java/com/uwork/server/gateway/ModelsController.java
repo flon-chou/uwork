@@ -1,129 +1,85 @@
 package com.uwork.server.gateway;
 
+import com.uwork.server.auth.SessionAuth;
+import com.uwork.server.gateway.ModelAdapterService.ModelSnapshot;
 import com.uwork.server.gateway.dto.ModelView;
 import com.uwork.server.gateway.dto.ModelView.EffectivePrice;
-import java.math.BigDecimal;
-import java.util.ArrayList;
+import com.uwork.server.pricing.PriceRepository;
+import com.uwork.server.shared.ClockHolder;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * 模型目录消费面（GET /api/v1/models；§6.9 登记、登录态——鉴权随 Task 5 SessionAuth 接入）。
- * 视图＝覆盖层（§9.2）＋生效价格指针；官方能力卡字段由客户端合并，本接口不伪造。
- * 登录态门自 Task 5 起接入（SessionAuth，§6.9 登记「登录态」）。
- */
+/** 模型目录消费面：业务默认值、平台适配元数据与生效价格。 */
 @RestController
 public class ModelsController {
 
-    private final ChannelAdminService channelAdmin;
-    private final OverlayRepository overlays;
-    private final JdbcTemplate jdbc;
-    private final tools.jackson.databind.ObjectMapper mapper;
-    private final com.uwork.server.auth.SessionAuth sessionAuth;
+    private final ModelAdapterService models;
+    private final PriceRepository prices;
+    private final ClockHolder clock;
+    private final SessionAuth sessionAuth;
 
     public ModelsController(
-            ChannelAdminService channelAdmin,
-            OverlayRepository overlays,
-            JdbcTemplate jdbc,
-            tools.jackson.databind.ObjectMapper mapper,
-            com.uwork.server.auth.SessionAuth sessionAuth) {
-        this.channelAdmin = channelAdmin;
-        this.overlays = overlays;
-        this.jdbc = jdbc;
-        this.mapper = mapper;
+            ModelAdapterService models,
+            PriceRepository prices,
+            ClockHolder clock,
+            SessionAuth sessionAuth) {
+        this.models = models;
+        this.prices = prices;
+        this.clock = clock;
         this.sessionAuth = sessionAuth;
     }
 
     @GetMapping("/api/v1/models")
     List<ModelView> listModels(
-            @org.springframework.web.bind.annotation.RequestHeader(
-                            value = "Authorization",
-                            required = false)
-                    String authorization) {
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
         sessionAuth.resolve(authorization);
-        Map<String, OverlayRepository.OverlayRow> overlayByModel = new LinkedHashMap<>();
-        for (OverlayRepository.OverlayRow row : overlays.list()) {
-            overlayByModel.put(row.modelId(), row);
-        }
-        Map<String, EffectivePrice> priceByModel = effectivePrices(overlayByModel.keySet());
-
-        Map<String, ModelView> views = new LinkedHashMap<>();
-        for (OverlayRepository.OverlayRow row : overlayByModel.values()) {
-            views.put(row.modelId(), toView(row, priceByModel.get(row.modelId())));
-        }
-        // 渠道目录承载的平台统一模型（P-3）纳入视图；无覆盖行按平台默认展示
-        for (ChannelRepository.ChannelRow channel : channelAdmin.listActive()) {
-            for (CatalogEntry entry : ChannelJson.readCatalog(channel.modelCatalogJson(), mapper)) {
-                views.computeIfAbsent(entry.modelId(), id -> defaultView(id, priceByModel.get(id)));
-            }
-        }
-        return new ArrayList<>(views.values());
+        Map<String, EffectivePrice> priceByModel = effectivePrices();
+        return models.snapshots().stream()
+                .map(snapshot -> toView(snapshot, priceByModel.get(snapshot.modelId())))
+                .toList();
     }
 
-    private ModelView toView(OverlayRepository.OverlayRow row, EffectivePrice price) {
+    private ModelView toView(ModelSnapshot snapshot, EffectivePrice price) {
+        ModelAdapterMetadata metadata = snapshot.metadata();
+        OverlayRepository.OverlayRow overlay = snapshot.overlay();
+        String defaultLevel = overlay == null
+                ? metadata == null ? "medium" : metadata.defaultLevel()
+                : overlay.defaultLevel();
+        java.math.BigDecimal defaultWindowRatio = overlay == null
+                ? metadata == null ? new java.math.BigDecimal("0.50") : metadata.defaultWindowRatio()
+                : overlay.defaultWindowRatio();
+        String displayGroup = metadata == null ? snapshot.provider() : metadata.provider();
         return new ModelView(
-                row.modelId(),
-                row.isAvailable(),
-                row.displayGroup(),
-                row.sortOrder(),
-                row.defaultLevel(),
-                row.defaultWindowRatio(),
-                readTree(row.levelMapJson()),
-                row.thinkingIneffectiveRisk(),
+                snapshot.modelId(),
+                metadata == null ? snapshot.modelId() : metadata.label(),
+                snapshot.provider(),
+                metadata == null ? null : metadata.contextSize(),
+                metadata == null ? List.of() : metadata.supportedLevels(),
+                "ready".equals(snapshot.state()),
+                displayGroup == null || displayGroup.isBlank() ? null : displayGroup,
+                snapshot.sortOrder(),
+                defaultLevel,
+                defaultWindowRatio,
+                metadata == null ? Map.of() : metadata.levelMap(),
+                metadata != null && metadata.thinkingIneffectiveRisk(),
                 price);
     }
 
-    private ModelView defaultView(String modelId, EffectivePrice price) {
-        return new ModelView(
-                modelId, true, null, 0, "medium", new BigDecimal("0.50"), Map.of(), false, price);
-    }
-
-    /** 当前生效的模型价（effective_from <= now < effective_to，取最高 rate_version；§5.4.1）。 */
-    private Map<String, EffectivePrice> effectivePrices(java.util.Set<String> modelIds) {
+    private Map<String, EffectivePrice> effectivePrices() {
         Map<String, EffectivePrice> result = new LinkedHashMap<>();
-        if (modelIds.isEmpty()) {
-            return result;
-        }
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT model_id, rate_version, input_credits_per_ktok, output_credits_per_ktok,"
-                        + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " cache_in_prompt_tokens FROM business_model_price"
-                        + " WHERE effective_from <= NOW(6) AND (effective_to IS NULL OR effective_to > NOW(6))");
-        for (Map<String, Object> row : rows) {
-            String modelId = (String) row.get("model_id");
+        for (PriceRepository.PriceRow row : prices.listEffective(clock.now())) {
             EffectivePrice candidate = new EffectivePrice(
-                    intOf(row.get("rate_version")),
-                    (BigDecimal) row.get("input_credits_per_ktok"),
-                    (BigDecimal) row.get("output_credits_per_ktok"),
-                    (BigDecimal) row.get("cache_read_credits_per_ktok"),
-                    (BigDecimal) row.get("cache_write_credits_per_ktok"),
-                    (BigDecimal) row.get("min_charge_credits"),
-                    intOf(row.get("cache_in_prompt_tokens")) == 1);
-            EffectivePrice existing = result.get(modelId);
+                    row.rateVersion(), row.inputPerKtok(), row.outputPerKtok(), row.cacheReadPerKtok(),
+                    row.cacheWritePerKtok(), row.minChargeCredits(), row.cacheInPromptTokens());
+            EffectivePrice existing = result.get(row.modelId());
             if (existing == null || candidate.rate_version() > existing.rate_version()) {
-                result.put(modelId, candidate);
+                result.put(row.modelId(), candidate);
             }
         }
-        return result;
-    }
-
-    /** MySQL TINYINT(1) 经 queryForList 返回 Boolean，统一转 int。 */
-    private static int intOf(Object value) {
-        if (value instanceof Boolean b) {
-            return b ? 1 : 0;
-        }
-        return ((Number) value).intValue();
-    }
-
-    private Object readTree(String json) {
-        try {
-            return mapper.readTree(json);
-        } catch (Exception e) {
-            return Map.of();
-        }
+        return new LinkedHashMap<>(result);
     }
 }

@@ -178,6 +178,7 @@ class ConcurrencyIT extends ItBase {
     void 同轮重复预检与调用结算并发固定锁序无死锁() throws Exception {
         jdbc.update("DELETE FROM business_model_price");
         GatewayProvision.seedPrice(jdbc, 0.1);
+        GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         GatewayProvision.seedLot(jdbc, "lot00000dl01", "account", accountId, "1000", true);
         SessionPrincipal principal = new SessionPrincipal(accountId, "ses00000c01", "dev00000c01", 0);
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -200,7 +201,7 @@ class ConcurrencyIT extends ItBase {
                 awaitLockWait(blocker, 1, settle);
                 Future<?> precheck = pool.submit(() -> swallowDeadlock(
                         deadlocks,
-                        () -> roundService.precheck(principal, replyId, "spc000000020", "model-a")));
+                        () -> roundService.precheck(principal, replyId, "spc000000020", "deepseek-chat")));
                 awaitLockWait(blocker, 2, settle, precheck);
                 blocker.commit(); // 释放交错点，两向成环时由 InnoDB 检出回滚一方
                 settle.get(60, TimeUnit.SECONDS);
@@ -273,17 +274,17 @@ class ConcurrencyIT extends ItBase {
     @Test
     void 最低费参与集仅含最终确认可收费调用() {
         jdbc.update("DELETE FROM business_model_price");
-        GatewayProvision.seedPrice(jdbc, 1); // model-a 最低费 1
-        // model-b 最低费 10（不在任何已确认参与集内时不得提高轮最低费）
+        GatewayProvision.seedPrice(jdbc, 1); // deepseek-chat 最低费 1
+        // deepseek-reasoner 最低费 10（不在任何已确认参与集内时不得提高轮最低费）
         jdbc.update(
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000dl04', 'model-b', 'deepseek', 0, 1,"
+                        + " effective_from) VALUES ('prc00000dl04', 'deepseek-reasoner', 'deepseek', 0, 1,"
                         + " 0.21, 0.84, 0, 0, 10, '2026-01-01 00:00:00')");
         GatewayProvision.seedLot(jdbc, "lot00000dl04", "account", accountId, "1000", true);
         seedBatch("reply-dl-5");
-        seedCallRecord("cdl0000dl05", "reply-dl-5", "req-dl-5a", 1000L, 1000L); // model-a raw 6.8
+        seedCallRecord("cdl0000dl05", "reply-dl-5", "req-dl-5a", 1000L, 1000L); // deepseek-chat raw 6.8
         // B 的三种未确认形态：自动重试失败（is_billable=0）、unknown、只获准未调用（无记录）
         jdbc.update(
                 "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
@@ -291,7 +292,7 @@ class ConcurrencyIT extends ItBase {
                         + " upstream_model_id, request_id, request_digest, retry_seq, status,"
                         + " usage_precision, input_tokens, output_tokens, pricing_snapshot, is_billable)"
                         + " VALUES ('cdl0000dl06', 'reply-dl-5', ?, 'dev00000c01', 'ses00000c01',"
-                        + " 'account', ?, 'chn00000c01', 'model-b', 'model-b', 'req-dl-5f', 'dgf', 0,"
+                        + " 'account', ?, 'chn00000c01', 'deepseek-reasoner', 'deepseek-reasoner', 'req-dl-5f', 'dgf', 0,"
                         + " 'failed', 'measured', 100000, 100000, '{}', 0)",
                 accountId,
                 accountId);
@@ -301,12 +302,12 @@ class ConcurrencyIT extends ItBase {
                         + " upstream_model_id, request_id, request_digest, retry_seq, status,"
                         + " usage_precision, pricing_snapshot, is_billable)"
                         + " VALUES ('cdl0000dl07', 'reply-dl-5', ?, 'dev00000c01', 'ses00000c01',"
-                        + " 'account', ?, 'chn00000c01', 'model-b', 'model-b', 'req-dl-5u', 'dgu', 0,"
+                        + " 'account', ?, 'chn00000c01', 'deepseek-reasoner', 'deepseek-reasoner', 'req-dl-5u', 'dgu', 0,"
                         + " 'ended', 'unknown', '{}', 1)",
                 accountId,
                 accountId);
         var result = accounting.settleCall("req-dl-5a", 0);
-        // 轮最低费只由已确认可收费的 model-a（min 1）参与：due = ceil4(max(6.8, 1)) = 6.8
+        // 轮最低费只由已确认可收费的 deepseek-chat（min 1）参与：due = ceil4(max(6.8, 1)) = 6.8
         assertThat(result.increment().compareTo(new BigDecimal("6.8"))).isZero();
     }
 
@@ -363,7 +364,7 @@ class ConcurrencyIT extends ItBase {
                         + " space_id, owner_type, owner_id, rate_version, rules_version,"
                         + " rules_snapshot, pricing_snapshot, opened_at, expires_at, last_activity_at)"
                         + " VALUES (?, ?, 'dev00000c01', 'ses00000c01', 'spc000000020', 'account', ?, 1, 1,"
-                        + " '{}', '{\"model_id\":\"model-a\",\"rate_version\":1,"
+                        + " '{}', '{\"model_id\":\"deepseek-chat\",\"rate_version\":1,"
                         + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":\"1.7000\","
                         + "\"output_credits_per_ktok\":\"5.1000\",\"cache_read_credits_per_ktok\":"
                         + "\"0.1700\",\"cache_write_credits_per_ktok\":\"2.0000\","
@@ -382,8 +383,8 @@ class ConcurrencyIT extends ItBase {
                         + " upstream_model_id, request_id, request_digest, retry_seq, status,"
                         + " usage_precision, input_tokens, output_tokens, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000c01', 'ses00000c01', 'account', ?,"
-                        + " 'chn00000c01', 'model-a', 'model-a-up', ?, 'digest0000c01', 0, 'ended',"
-                        + " 'measured', ?, ?, '{\"models\":{\"model-a\":{\"rate_version\":1,"
+                        + " 'chn00000c01', 'deepseek-chat', 'deepseek-chat-up', ?, 'digest0000c01', 0, 'ended',"
+                        + " 'measured', ?, ?, '{\"models\":{\"deepseek-chat\":{\"rate_version\":1,"
                         + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":\"1.7000\","
                         + "\"output_credits_per_ktok\":\"5.1000\",\"cache_read_credits_per_ktok\":"
                         + "\"0.1700\",\"cache_write_credits_per_ktok\":\"2.0000\","

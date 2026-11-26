@@ -33,12 +33,15 @@ import com.uwork.server.shared.PasswordHasher;
  *
  * <p>净库等价（逐表清空，含 flyway_schema_history）后由**服务启动自动迁移**建库：本类独占一份
  * Spring 上下文缓存键（uwork.it.context），保证上下文在此首次启动、Flyway 自动配置真实执行
- * V1～V4——与部署形态同路径，而非仅调 Flyway API。断言迁移后表集、完整发件邮箱列、旧值迁移、
- * 会话域列、首个运营账号种子与无体验套餐种子。
+ * V1～V6——与部署形态同路径，而非仅调 Flyway API。断言迁移后表集、完整发件邮箱列、旧值迁移、
+ * 会话域列、首个运营账号种子、套餐快照与无体验套餐种子。
  */
 @Tag("it")
 @SpringBootTest
-@TestPropertySource(properties = "uwork.it.context=flyway-startup-migration")
+@TestPropertySource(properties = {
+    "uwork.it.context=flyway-startup-migration",
+    "spring.flyway.placeholders.commercial_reset_authorized=true"
+})
 class CloudSchemaIT {
 
     /** 首个运营账号种子口令（明文登记于软件设计 §7.10「部署与初始化」，D-1 裁定）。 */
@@ -59,19 +62,19 @@ class CloudSchemaIT {
         // 泳道库隔离（阶段 5 T-d02 修复既有问题）：库名随 ItDatabase 泳道注入解析，不硬编码
         assertThat(ItDatabase.laneDbName()).isEqualTo(DB);
         List<String> names = tableNames();
-        // 表数真源=V1 迁移自身解析（T01：不沿用旧常量；增删表先改 §2.7.1 并新增迁移）
+        // 表数真源=V1 建表与 V5 删表/建表的合并结果；V6 只改列与索引，不改变表集
         List<String> declared = declaredTableNames();
         assertEquals(
                 declared.size(),
                 names.size(),
-                "库中表数应与 V1 迁移声明一致（软件设计 §2.6.1/§2.7.1）");
+                "库中表数应与 V1＋V5 合并结果一致（软件设计 §2.6.1/§2.7.1）");
         assertEquals(
                 declared.stream().sorted().collect(Collectors.toList()),
                 names.stream().sorted().collect(Collectors.toList()),
-                "库中表集应与 V1 迁移声明一致（软件设计 §2.6.1/§2.7.1）");
-        // 49 表=§2.6.1 云端清单登记数（阶段 5 T-c06 增 business_diagnostic_event，48→49）
-        assertEquals(
-                49, names.size(), "云端表数应与 §2.6.1 登记一致（49 张）");
+                "库中表集应与 V1＋V5 合并结果一致（软件设计 §2.6.1/§2.7.1）");
+        assertFalse(names.contains("business_plan_version"), "旧套餐版本表必须删除");
+        assertFalse(names.contains("business_plan_version_limit"), "旧套餐限额表必须删除");
+        assertTrue(names.contains("business_plan_snapshot"), "business_plan_snapshot 必须存在");
         assertTrue(names.contains("business_diagnostic_event"),
                 "business_diagnostic_event 必须存在（US-PLT-17 聚合，Q-5 裁定）");
         assertTrue(
@@ -88,20 +91,46 @@ class CloudSchemaIT {
         assertTrue(
                 names.contains("system_reconcile_run"),
                 "system_reconcile_run 必须存在（T09 对账结果）");
-        // 迁移历史：V1～V4 全部成功应用（服务启动自动迁移的直证）
+        for (String table : List.of("business_order", "business_subscription", "business_credit_lot")) {
+            Integer snapshotColumns =
+                    jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.columns"
+                                    + " WHERE table_schema = ? AND table_name = ?"
+                                    + " AND column_name = 'plan_snapshot_id'",
+                            Integer.class,
+                            DB,
+                            table);
+            assertThat(snapshotColumns).as(table + " 的 plan_snapshot_id 列").isEqualTo(1);
+            Integer legacyColumns =
+                    jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM information_schema.columns"
+                                    + " WHERE table_schema = ? AND table_name = ?"
+                                    + " AND column_name = 'plan_version_id'",
+                            Integer.class,
+                            DB,
+                            table);
+            assertThat(legacyColumns).as(table + " 不得保留 plan_version_id").isZero();
+        }
+        // 迁移历史：V1～V6 全部成功应用（服务启动自动迁移的直证）
         List<Integer> versions =
                 jdbc.queryForList(
                         "SELECT version FROM flyway_schema_history WHERE success = TRUE"
                                 + " ORDER BY installed_rank",
                         Integer.class);
-        assertThat(versions).as("已应用的迁移版本").containsExactly(1, 2, 3, 4);
-        // 账本只追加触发器随 V1 建立（§2.10「账本只追加」）
-        Integer triggers =
-                jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = ?",
-                        Integer.class,
+        assertThat(versions).as("已应用的迁移版本").containsExactly(1, 2, 3, 4, 5, 6);
+        List<String> triggerNames =
+                jdbc.queryForList(
+                        "SELECT trigger_name FROM information_schema.triggers"
+                                + " WHERE trigger_schema = ? ORDER BY trigger_name",
+                        String.class,
                         DB);
-        assertThat(triggers).as("ledger_no_update／ledger_no_delete").isEqualTo(2);
+        assertThat(triggerNames)
+                .as("账本与快照各保留 UPDATE/DELETE 拒绝触发器")
+                .containsExactlyInAnyOrder(
+                        "ledger_no_update",
+                        "ledger_no_delete",
+                        "plan_snapshot_no_update",
+                        "plan_snapshot_no_delete");
         // 净库口径：库字符集与排序规则（§2.7.1 前置）
         Map<String, Object> schema =
                 jdbc.queryForMap(
@@ -262,16 +291,35 @@ class CloudSchemaIT {
         assertThat(audits.get(0).get("OUTCOME")).isEqualTo("success");
     }
 
-    /** 体验套餐种子不随库写入（§5.3 改判）：启用发放须运营经管理端建版发布。 */
+    /** 体验套餐种子不随库写入（§5.3 改判）：运营创建并上架后才启用发放。 */
     @Test
     void trialSeedIsNotShipped() {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_plan", Integer.class))
                 .as("净库无任何套餐行")
                 .isZero();
-        assertThat(
-                        jdbc.queryForObject(
-                                "SELECT COUNT(*) FROM business_plan_version", Integer.class))
-                .isZero();
+    }
+
+    /** V6 当前态：快照保留内部 code，并强制同一时间仅一个在售体验套餐。 */
+    @Test
+    void planSnapshotContractIncludesCodeAndUniqueActiveTrial() {
+        Map<String, Object> snapshotCode =
+                jdbc.queryForMap(
+                        "SELECT is_nullable, column_type FROM information_schema.columns"
+                                + " WHERE table_schema = ? AND table_name = 'business_plan_snapshot'"
+                                + " AND column_name = 'code'",
+                        DB);
+        assertThat(String.valueOf(snapshotCode.get("IS_NULLABLE"))).isEqualTo("NO");
+        assertThat(String.valueOf(snapshotCode.get("COLUMN_TYPE"))).isEqualTo("varchar(64)");
+
+        Map<String, Object> activeTrial =
+                jdbc.queryForMap(
+                        "SELECT non_unique, column_name FROM information_schema.statistics"
+                                + " WHERE table_schema = ? AND table_name = 'business_plan'"
+                                + " AND index_name = 'uq_plan_active_trial'"
+                                + " AND column_name = 'active_trial'",
+                        DB);
+        assertThat(((Number) activeTrial.get("NON_UNIQUE")).intValue()).isZero();
+        assertThat(activeTrial.get("COLUMN_NAME")).isEqualTo("active_trial");
     }
 
     /** 业务表清单（flyway_schema_history 为框架表豁免，§2.8）。 */
@@ -284,21 +332,37 @@ class CloudSchemaIT {
                 DB);
     }
 
-    /** 解析 V1__init_schema.sql 的 CREATE TABLE 清单（与 §2.7.1 同一真源）。 */
+    /** 解析 V1 建表清单，并按 V5 的删表/建表顺序合并为当前表集。 */
     private static List<String> declaredTableNames() throws Exception {
-        String sql =
+        String v1 =
                 new String(
                         new ClassPathResource("db/migration/V1__init_schema.sql")
                                 .getInputStream()
                                 .readAllBytes(),
                         StandardCharsets.UTF_8);
-        Pattern pattern = Pattern.compile("(?m)^CREATE TABLE (\\w+)");
-        Matcher matcher = pattern.matcher(sql);
+        Matcher matcher = Pattern.compile("(?m)^CREATE TABLE (\\w+)").matcher(v1);
         List<String> declared = new ArrayList<>();
         while (matcher.find()) {
             declared.add(matcher.group(1));
         }
         assertTrue(declared.size() >= 45, "V1 迁移至少应声明既有 45 表");
+
+        String v5 =
+                new String(
+                        new ClassPathResource("db/migration/V5__rebuild_commercial_domain.sql")
+                                .getInputStream()
+                                .readAllBytes(),
+                        StandardCharsets.UTF_8);
+        matcher = Pattern.compile("(?m)^DROP TABLE IF EXISTS (\\w+);").matcher(v5);
+        while (matcher.find()) {
+            declared.remove(matcher.group(1));
+        }
+        matcher = Pattern.compile("(?m)^CREATE TABLE (\\w+)").matcher(v5);
+        while (matcher.find()) {
+            if (!declared.contains(matcher.group(1))) {
+                declared.add(matcher.group(1));
+            }
+        }
         return declared;
     }
 }

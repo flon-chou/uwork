@@ -7,15 +7,18 @@ import { UsagePopover } from "../UsagePopover";
 import { authStore } from "../../authStore";
 
 function renderUsage(balanceBody = {
-  account_id: "a", balance: "80", lots: [
-    { lot_id: "l1", source: "purchase", remaining: "30", expires_at: null },
-    { lot_id: "l2", source: "first", remaining: "50", expires_at: "2026-12-01", plan_version_id: "pv1" },
+  account_id: "a", balance: "100", lots: [
+    { lot_id: "l1", source: "purchase", remaining: "30", expires_at: null, plan_snapshot_id: null },
+    { lot_id: "l2", source: "first", remaining: "50", expires_at: "2026-12-01", plan_snapshot_id: "snap-current" },
+    { lot_id: "l3", source: "renewal", remaining: "20", expires_at: "2027-01-01", plan_snapshot_id: "snap-old" },
   ],
 }) {
   vi.stubGlobal("uwork", { billing: {
     balance: () => Promise.resolve({ status: 200, body: balanceBody }),
     subscription: () => Promise.resolve({ status: 200, body: {
-      id: "s1", status: "active", plan_version_id: "pv1", billing_cycle: "monthly", price: "10",
+      id: "s1", status: "active", plan_snapshot_id: "snap-current", plan_id: "p1",
+      code: "personal-code", name: "个人套餐", billing_cycle: "monthly", price: 10, currency: "CNY",
+      credits_included: 50, bonus_credits: 0, validity_days: 30, seat_count: null,
       period_start: "2026-11-01", period_end: "2026-12-01", auto_renew: true, revision: 1,
     } }),
     plans: () => Promise.resolve({ status: 200, body: [] }),
@@ -44,15 +47,15 @@ describe("UsagePopover", () => {
     const trigger = screen.getByRole("button", { name: "我的用量" });
     expect(trigger.tabIndex).toBe(0);
     await userEvent.click(trigger);
-    expect(await screen.findByText(/80/)).toBeInTheDocument();
-    expect(await screen.findByText(/50/)).toBeInTheDocument();
+    expect(await screen.findByText(/100/)).toBeInTheDocument();
+    expect(await screen.findByText(/70/)).toBeInTheDocument();
     expect(await screen.findByText(/30/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "查看详情" })).toHaveAttribute("href", "/billing");
   });
 
   it("资源包无法归因时不伪造 0", async () => {
     renderUsage({
-      account_id: "a", balance: "30", lots: [{ lot_id: "l1", source: "unknown", remaining: "30", expires_at: null }],
+      account_id: "a", balance: "30", lots: [{ lot_id: "l1", source: "unknown", remaining: "30", expires_at: null, plan_snapshot_id: null }],
     });
     await userEvent.click(screen.getByRole("button", { name: "我的用量" }));
     expect((await screen.findAllByText(/暂不可归因/)).length).toBeGreaterThan(0);

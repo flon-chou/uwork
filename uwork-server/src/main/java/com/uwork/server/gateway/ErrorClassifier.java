@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 public class ErrorClassifier {
 
     public enum Class {
-        /** 同渠道可重试（网络类：连接失败/超时）。 */
+        /** 同渠道可重试（网络类、限流与上游临时错误）。 */
         RETRYABLE,
         /** 切换渠道（上游 5xx/限流）。 */
         SWITCHABLE,
@@ -20,7 +20,7 @@ public class ErrorClassifier {
             return error == null ? Class.PASS_THROUGH : Class.RETRYABLE;
         }
         if (httpStatus == 408 || httpStatus == 429 || httpStatus >= 500) {
-            return Class.SWITCHABLE;
+            return Class.RETRYABLE;
         }
         return Class.PASS_THROUGH;
     }

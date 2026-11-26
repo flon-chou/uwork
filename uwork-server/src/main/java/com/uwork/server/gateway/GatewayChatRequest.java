@@ -30,6 +30,7 @@ public record GatewayChatRequest(
         // ===== 思考参数族（§6.5.2/§9.9）=====
         String reasoning_effort,
         Boolean enable_thinking,
+        Boolean thinking_enable,
         Integer thinking_budget,
         Integer thinking_token_budget,
         Boolean thinking_display,

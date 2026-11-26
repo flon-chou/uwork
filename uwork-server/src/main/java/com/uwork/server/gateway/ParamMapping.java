@@ -14,8 +14,8 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.deser.std.StdDeserializer;
 
 /**
- * 渠道参数映射（param_mapping）：透传白名单、原生字段重命名与已登记的转发协议。
- * 字段缺省在创建时补齐；PATCH 中 null 表示省略并从库中原 JSON 保留。
+ * 模型适配器参数映射（param_mapping）：透传白名单、原生字段重命名与已登记的转发协议。
+ * 字段缺省由适配器默认值补齐，不来自渠道存储。
  * protocol 仅允许精确的 openai/anthropic，缺省按 OpenAI 兼容协议处理。
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)

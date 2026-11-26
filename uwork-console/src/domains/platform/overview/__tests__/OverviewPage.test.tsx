@@ -22,7 +22,6 @@ const ALLOWED = new Set([
   '/api/v1/admin/channels',
   '/api/v1/admin/plans',
   '/api/v1/pricing',
-  '/api/v1/admin/pricing-config',
   '/api/v1/admin/reconcile/daily',
   '/api/v1/admin/reconcile/hourly',
   '/api/v1/admin/reconcile/unpaired',
@@ -67,13 +66,10 @@ describe('OverviewPage（UI-5）', () => {
           return jsonResponse(200, [{id: 'ch1', status: 'active'}]);
         }
         if (target === '/api/v1/admin/plans') {
-          return jsonResponse(200, [{plan_id: 'p1', status: 'published'}]);
+          return jsonResponse(200, [{plan_id: 'p1', status: 'active'}]);
         }
         if (target === '/api/v1/pricing') {
           return jsonResponse(200, {rate_version: 3, models: []});
-        }
-        if (target === '/api/v1/admin/pricing-config') {
-          return jsonResponse(200, {announce_lead_days: 7});
         }
         if (target === '/api/v1/admin/reconcile/daily') {
           return jsonResponse(200, {healthy: true, violations: []});
@@ -124,13 +120,10 @@ describe('OverviewPage（UI-5）', () => {
           return jsonResponse(200, [{id: 'ch1', status: 'active'}]);
         }
         if (target === '/api/v1/admin/plans') {
-          return jsonResponse(200, [{plan_id: 'p1', status: 'published'}]);
+          return jsonResponse(200, [{plan_id: 'p1', status: 'active'}]);
         }
         if (target === '/api/v1/pricing') {
           return jsonResponse(200, {rate_version: 3, models: []});
-        }
-        if (target === '/api/v1/admin/pricing-config') {
-          return jsonResponse(200, {announce_lead_days: 7});
         }
         if (target === '/api/v1/admin/reconcile/daily') {
           return jsonResponse(200, {healthy: true, violations: []});
@@ -181,9 +174,6 @@ describe('OverviewPage（UI-5）', () => {
         }
         if (target === '/api/v1/pricing') {
           return jsonResponse(200, {rate_version: 1, models: []});
-        }
-        if (target === '/api/v1/admin/pricing-config') {
-          return jsonResponse(200, {announce_lead_days: 7});
         }
         if (target === '/api/v1/admin/reconcile/hourly') {
           return jsonResponse(200, {healthy: true, alerts: [], frozen_subjects: []});

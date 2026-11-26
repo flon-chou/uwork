@@ -1,7 +1,4 @@
-// T-d02 前端半边（US-CLI-73 个人订阅生命周期）：「我的套餐」卡——版本/周期/auto_renew
-// 开关/到期（GET /api/v1/me/subscription）；升级差价明细（P-6：(新−旧)×剩余天数/周期天数）；
-// 退订＝权益保留至 period_end；无降级入口（界面不提供降级操作——负例断言）。
-// 端点契约对齐 MeBillingController（2026-11-23 云端泳道并入）。
+// 个人订阅生命周期：快照周期、自动续费、到期、升级差价与退订；购买使用当前公开套餐。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
@@ -18,9 +15,17 @@ const ok = (body: unknown) => Promise.resolve({ status: 200, body: body as Recor
 const SUBSCRIPTION = {
   id: "sub000000001",
   status: "active",
-  plan_version_id: "pv0000000001",
+  plan_snapshot_id: "snap000000001",
+  plan_id: "pl000000001",
+  code: "personal-code",
+  name: "个人套餐",
   billing_cycle: "monthly",
-  price: "19.90",
+  price: 19.9,
+  currency: "CNY",
+  credits_included: 3000,
+  bonus_credits: 300,
+  validity_days: 365,
+  seat_count: null,
   period_start: "2026-11-01T00:00:00Z",
   period_end: "2026-12-01T00:00:00Z",
   auto_renew: true,
@@ -54,35 +59,32 @@ function stubBridge(opts?: { subscriptionStatus?: number; subscription?: unknown
       plans: () =>
         ok([
           {
-            plan_id: "p1",
-            code: "personal-monthly",
+            plan_id: "plan00000001",
+            name: "个人月付",
             audience: "personal",
-            versions: [
-              {
-                plan_version_id: "pv0000000001",
-                version: 1,
-                price: "19.90",
-                currency: "CNY",
-                billing_cycle: "monthly",
-                credits_included: 2000,
-                bonus_credits: 200,
-                validity_days: 365,
-                seat_count: null,
-                limits: [],
-              },
-              {
-                plan_version_id: "pv0000000002",
-                version: 2,
-                price: "59.90",
-                currency: "CNY",
-                billing_cycle: "monthly",
-                credits_included: 8000,
-                bonus_credits: 800,
-                validity_days: 365,
-                seat_count: null,
-                limits: [],
-              },
-            ],
+            status: "active",
+            price: 19.9,
+            currency: "CNY",
+            billing_cycle: "monthly",
+            credits_included: 2000,
+            bonus_credits: 200,
+            validity_days: 365,
+            seat_count: null,
+            config_version: 1,
+          },
+          {
+            plan_id: "plan00000002",
+            name: "个人进阶月付",
+            audience: "personal",
+            status: "active",
+            price: 59.9,
+            currency: "CNY",
+            billing_cycle: "monthly",
+            credits_included: 8000,
+            bonus_credits: 800,
+            validity_days: 365,
+            seat_count: null,
+            config_version: 2,
           },
         ]),
       createOrder,
@@ -157,9 +159,9 @@ describe("我的套餐卡（T-d02 前端半边）", () => {
 
   it("升级差价明细（P-6：(新−旧)×剩余天数/周期天数）", () => {
     // 示例：旧 ¥19.90/月、新 ¥59.90/月、剩余 10/30 天 → (59.90−19.90)×10/30 = 13.33
-    expect(upgradeDue("19.90", "59.90", 10, 30)).toBe("13.33");
+    expect(upgradeDue(19.9, 59.9, 10, 30)).toBe("13.33");
     // §5.3 算例：¥100 → ¥300、剩余 20/30 天 → 133.33
-    expect(upgradeDue("100", "300", 20, 30)).toBe("133.33");
+    expect(upgradeDue(100, 300, 20, 30)).toBe("133.33");
   });
 
   it("升级入口有差价明细弹层（展示折算与立即生效说明）", async () => {
@@ -173,7 +175,7 @@ describe("我的套餐卡（T-d02 前端半边）", () => {
     expect(within(detail).getByText(/支付回调后立即生效/)).toBeInTheDocument();
   });
 
-  it("M-3 升级支付闭环：下单带渠道与目标版本 → 二维码弹窗 → 轮询收敛 paid", async () => {
+  it("升级支付闭环：下单带当前套餐与配置版本 → 二维码弹窗 → 轮询收敛 paid", async () => {
     const user = userEvent.setup();
     const { createOrder, getOrder } = stubBridge();
     renderBilling();
@@ -182,8 +184,8 @@ describe("我的套餐卡（T-d02 前端半边）", () => {
     await user.click(await screen.findByRole("button", { name: /确\s*认\s*下\s*单/ }));
     // 下单不丢 code_url：直接进支付二维码弹窗（与套餐购买同一 PaymentQrModal）
     expect(createOrder).toHaveBeenCalledWith({
-      plan_version_id: "pv0000000002",
-      channel: "wechat",
+      plan_id: "plan00000002",
+      config_version: 2,
     });
     const modal = await screen.findByTestId("payment-modal");
     expect(within(modal).getByText(/等待支付确认|支付成功/)).toBeInTheDocument();

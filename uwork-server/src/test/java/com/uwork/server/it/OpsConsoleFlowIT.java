@@ -35,7 +35,10 @@ import tools.jackson.databind.ObjectMapper;
 @Tag("it")
 @SpringBootTest
 @AutoConfigureMockMvc
-@TestPropertySource(properties = "uwork.it.context=ops-console-acceptance-flow")
+@TestPropertySource(properties = {
+    "uwork.it.context=ops-console-acceptance-flow",
+    "spring.flyway.placeholders.commercial_reset_authorized=true"
+})
 class OpsConsoleFlowIT {
 
     private static final String SEED_ACCOUNT_ID = "ops000000001";
@@ -59,13 +62,13 @@ class OpsConsoleFlowIT {
 
     @Test
     void acceptanceFlowFromCleanDatabase() throws Exception {
-        // 0. 净库建库：服务启动自动迁移应用 V1～V3，仅首个运营账号一个账号、无套餐
+        // 0. 净库建库：服务启动自动迁移应用 V1～V6，仅首个运营账号一个账号、无套餐
         assertThat(
                         jdbc.queryForList(
                                 "SELECT version FROM flyway_schema_history WHERE success = TRUE"
                                         + " ORDER BY installed_rank",
                                 Integer.class))
-                .containsExactly(1, 2, 3);
+                .containsExactly(1, 2, 3, 4, 5, 6);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_account", Integer.class))
                 .isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_plan", Integer.class)).isZero();

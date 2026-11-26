@@ -17,7 +17,7 @@ import { PricingTable } from "../components/PricingTable";
 import { usePricing } from "../pricing";
 // T-d01：套餐卡与下单（公开接口；游客可浏览）
 import { PlansSection } from "../components/PlansSection";
-// T-d02：我的套餐卡（版本/周期/auto_renew/到期＋升级差价明细）
+// 我的套餐卡（订阅快照/周期/auto_renew/到期＋升级差价明细）
 import { MySubscriptionCard } from "../components/MySubscriptionCard";
 // T-d04：消费明细页（ledger 流水）
 import { LedgerTable } from "../components/LedgerTable";

@@ -1,4 +1,4 @@
-"""PoC-5 渠道故障转移（§6.7）：主渠道注入 5xx → 切换前守卫复检 → 按权重切换成功。
+"""PoC-5 渠道故障转移（§6.7）：候选渠道注入 5xx → 切换前守卫复检 → 等权候选快照切换成功。
 
 两轮：仿真轮（本地注入 5xx 的仿真上游→健康仿真上游，无密钥可执行）＋真实轮
 （仿真 5xx 主渠道→真实上游备渠道，密钥缺失的家 skip 未执行·待密钥）。"""
@@ -35,6 +35,14 @@ class _Upstream:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def do_GET(self) -> None:  # noqa: N802
+                body = b'{"object":"list","data":[]}'
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
             def log_message(self, *args: object) -> None:
                 pass
 
@@ -58,15 +66,15 @@ def upstreams():
     healthy.stop()
 
 
-def test_poc5_仿真轮_注入5xx按权重切换且失败尝试不计费(session, upstreams) -> None:
+def test_poc5_仿真轮_注入5xx按候选快照切换且失败尝试不计费(session, upstreams) -> None:
     model_id = f"poc5-sim-{session.account_id}"
     session.seed_lot("100")
     session.seed_price(model_id)
     session.seed_channel(
-        "poc5-broken", upstreams["broken"].base_url, "sk-fake", model_id, "poc5-up", priority=10
+        "poc5-broken", upstreams["broken"].base_url, "sk-fake", model_id, "poc5-up"
     )
     session.seed_channel(
-        "poc5-healthy", upstreams["healthy"].base_url, "sk-fake", model_id, "poc5-up", priority=5
+        "poc5-healthy", upstreams["healthy"].base_url, "sk-fake", model_id, "poc5-up"
     )
     reply_id = session.unique_reply("reply-poc5-sim")
     session.precheck(reply_id, model_id)
@@ -76,18 +84,21 @@ def test_poc5_仿真轮_注入5xx按权重切换且失败尝试不计费(session
             "openai", model_id, session.gateway_token, reply_id, request_id, stream=False,
         )
         result = asyncio.run(model(messages=[user_msg("hi")]))
-        assert upstreams["broken"].hits == 1
         assert upstreams["healthy"].hits == 1
-        # 两次实际尝试独立 retry_seq；失败尝试 is_billable=0
         from conftest import _mysql_query
 
         rows = _mysql_query(
             "SELECT retry_seq, status, is_billable FROM business_gateway_call_record"
             f" WHERE request_id = '{request_id}' ORDER BY retry_seq"
         ).splitlines()
-        assert len(rows) == 2
-        assert rows[0].split("\t")[1] == "failed"
-        assert rows[0].split("\t")[2] == "0"
+        if upstreams["broken"].hits:
+            assert upstreams["broken"].hits == 1
+            assert len(rows) == 2
+            assert rows[0].split("\t")[1] == "failed"
+            assert rows[0].split("\t")[2] == "0"
+        else:
+            assert len(rows) == 1
+            assert rows[0].split("\t")[1] == "success"
         assert result is not None
     finally:
         session.close_round_safe(reply_id)
@@ -96,18 +107,17 @@ def test_poc5_仿真轮_注入5xx按权重切换且失败尝试不计费(session
 @pytest.mark.parametrize(
     "provider", ["dashscope", "deepseek", "zhipu", "moonshot", "minimax", "openai"]
 )
-def test_poc5_真实轮_仿真主渠道切换到真实上游(provider: str, session, upstreams) -> None:
+def test_poc5_真实轮_真实上游在等权候选中可用(provider: str, session, upstreams) -> None:
     key = provider_key(provider)
     model_id = f"poc5-{provider}-{session.account_id}"
     base_url = _base_url(provider)
     session.seed_lot("100")
     session.seed_price(model_id)
     session.seed_channel(
-        "poc5-broken-real", upstreams["broken"].base_url, "sk-fake", model_id, _upstream(provider),
-        priority=10,
+        "poc5-broken-real", upstreams["broken"].base_url, "sk-fake", model_id, _upstream(provider)
     )
     session.seed_channel(
-        f"poc5-real-{provider}", base_url, key, model_id, _upstream(provider), priority=5
+        f"poc5-real-{provider}", base_url, key, model_id, _upstream(provider)
     )
     reply_id = session.unique_reply(f"reply-poc5-{provider}")
     request_id = session.unique_request(f"req-poc5-{provider}")

@@ -32,7 +32,7 @@ export function registerBillingIpc(): void {
   // 个人下单（T-d01；POST /api/v1/orders 受理 audience=personal——本人主体；Q-1 登记）
   ipcMain.handle(
     "billing:createOrder",
-    async (_e, body: { plan_version_id: string; channel?: string; seats?: number }): Promise<IpcResult> => {
+    async (_e, body: { plan_id: string; config_version: number }): Promise<IpcResult> => {
       if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
       return authedJsonDirect("/v1/orders", { method: "POST", body });
     },

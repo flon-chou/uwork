@@ -39,9 +39,7 @@ class PreferenceIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_registration_ticket");

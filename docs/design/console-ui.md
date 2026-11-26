@@ -223,7 +223,7 @@ uwork-console/src/
 |---|---|
 | 概览 | 运营概览 `/ops/overview`（域首页，`/ops` 重定向至此） |
 | 市场供给 | 制品目录 `/ops/catalog`、专家定义 `/ops/experts` |
-| 模型与计价 | 模型渠道 `/ops/model/channels`、能力与默认档 `/ops/model/overlays`、价格与倍率 `/ops/model/prices`、分时计价 `/ops/model/time-bands`、套餐与版本 `/ops/plan`、体验套餐 `/ops/plan/trial` |
+| 模型与计价 | 模型渠道 `/ops/model/channels`、模型配置 `/ops/models`、套餐管理 `/ops/plan` |
 | 协同配置 | 协同配置 `/ops/collaboration`（页内 Tab：登录与注册 `/ops/collaboration/auth`、邮件服务 `/ops/collaboration/mail`） |
 | 运营账号 | 运营账号管理 `/ops/accounts`（US-PLT-18，2026-11-23 由占位转实现） |
 | 治理与账务 | 审计与报表 `/ops/audit`（P1）、对账看板 `/ops/reconcile`、模型不生效率 `/ops/ineffectiveness`（阶段 5 Q-5 落地页，随 `/ops` 前缀统一补登） |
@@ -232,7 +232,7 @@ uwork-console/src/
 **企业管理域**（组织 admin/owner；4 组，阶段 4 落地；路由命名已随 2026-11-22 阶段 4 Q-1/P-9 裁定落定，接口登记见 software-design §7.8/§5.3/§5.9/§5.12/§8.8）：
 | 分组 | 菜单项 → 路由 |
 |---|---|
-| 工作台 | 组织工作台 `/ent`（域首页＝组织总览：组织信息/席位三数/额度水位/快捷入口；未加入组织时空态=开通向导——选套餐版本与席位→组织信息→支付，US-ENT-15 建团首购） |
+| 工作台 | 组织工作台 `/ent`（域首页＝组织总览：组织信息/席位三数/额度水位/快捷入口；未加入组织时空态=开通向导——选固定席位套餐→组织信息→支付，US-ENT-15 建团首购） |
 | 成员与额度 | 成员管理 `/ent/members`（含邀请管理子视图：单个/CSV 向导/四态/重发撤销，不另立顶层路由）、额度管理 `/ent/quota` |
 | 治理 | 组织策略 `/ent/policy`、组织空间 `/ent/spaces` |
 | 套餐与用量 | 组织套餐 `/ent/plan`（当前订阅卡/席位变更/续费/自动续费开关/支付跳转回跳）；组织用量与审计**菜单不展示**（US-ENT-12 P1） |
@@ -253,21 +253,23 @@ uwork-console/src/
 | 形态 | 适用页面 | 容器与结构 |
 |---|---|---|
 | **概览/工作台** | 平台运营概览、企业工作台 | 指标卡网格（MetricCard）+ 健康/待办列表卡 + 快捷入口；不放大表格 |
-| **管理列表** | 制品/专家/渠道/默认档/套餐/成员/审计/对账名单 | PageHeader（主操作）+ 筛选区 + DataTable；详情走 Drawer |
+| **管理列表** | 制品/专家/成员/审计/对账名单 | PageHeader（主操作）+ 筛选区 + DataTable；详情走 Drawer |
+| **商业配置** | 模型渠道/模型配置/套餐管理 | PageHeader + 筛选 + 卡片或模型表格；创建与编辑走单个 Drawer |
 | **配置** | 协同配置/组织策略/公告 | 状态摘要 + 分区 Form（竖排标签）+ 就地测试/影响预览；不套整页 Card，保存反馈说明生效时机 |
 | **详情/版本/diff** | 版本历史、定义 diff、轮次下钻 | **Drawer**（保留列表上下文）或页内 Descriptions；弃页内追加 Card |
 | **向导** | 上传制品、旧智能体导入 | 多步 Modal（≤720）或独立页；步骤态完整 |
-| **只读看板** | 体验套餐、对账看板 | Tabs + DataTable/指标卡 + JsonDetail |
+| **只读看板** | 对账看板 | Tabs + DataTable/指标卡 + JsonDetail |
 
 ### 5.6 浮层选型规范（Modal / Drawer / 页内）
 
 | 场景 | 选型 | 宽度 | 理由 |
 |---|---|---|---|
 | 二次确认 / 破坏性操作 | **Modal**（ConfirmChange） | ≤480 | 聚焦阻断，展示 impact + diff |
-| 短表单创建/编辑 | **Modal** | ≤720 | 仅连接信息等短任务；不承载模型目录或多步策略 |
+| 短表单创建/编辑 | **Modal** | ≤720 | 非商业域的短任务；不承载模型目录或多步策略 |
+| 商业配置创建/编辑 | **Drawer** | 720 | 渠道三步、模型配置与套餐共用任务内单抽屉，不叠 Modal |
 | 详情查看 / 长编辑 / 版本 diff | **Drawer**（右侧滑出） | 480–720 | 保留列表上下文，可对照；一次只打开一个操作层 |
 | 复杂配置 / 多 Tab 详情 | **页内** | 全宽 | 空间充足，非浮层 |
-| 多步向导 | **独立页或大 Modal** | 720 | 步骤态完整；不在 Modal 上再叠确认 Modal |
+| 商业多步向导 | **Drawer 内 Steps** | 720 | 渠道新建使用一个抽屉；不在 Modal 上再叠确认 Modal |
 
 - 规则：查看/编辑详情**优先 Drawer**；密钥轮换、停用、批量删除等高风险动作才用 ConfirmChange；普通编辑在 Drawer/页内展示变更摘要并单次提交，不叠浮层。原生 JSON 仅作为高级逃生口，默认界面必须由强类型结构化控件承载。
 - 浮层表面 `colorBgElevated` + `boxShadowSecondary`；蒙层 `colorBgMask`；焦点管理走 AntD 既有能力。
@@ -311,7 +313,7 @@ uwork-console/src/
 
 ## 7. 逐页规格（平台运营域）
 
-> 每页：PageHeader + 内容卡片；表格走 DataTable；详情走 DetailDrawer；变更走 ConfirmChange + Feedback；状态走 StatusTag；形态按 §5.5/§5.6。
+> 每页：PageHeader + 业务内容；表格走 DataTable，商业配置卡片/模型表格配单个 DetailDrawer；高风险变更走 ConfirmChange + Feedback；状态走 StatusTag；形态按 §5.5/§5.6。
 > **功能接线整改**（创建入口可达/编辑目标ID/专家版本/套餐发布/导入全文/GET body→POST/邮件GET预填）已由整改计划 **T13/T12** 承载，本表只定**视觉与形态**，不重复其功能验收。US 回指 [platform.md](platform.md)。
 
 ### 7.1 运营概览页 `/ops/overview`（新增，域首页）
@@ -338,12 +340,9 @@ uwork-console/src/
 | `/ops/experts` ExpertsPage | PLT-04 | 管理列表 | PageHeader + DataTable（名称/类型/发布者/状态/版本数/操作） | 状态走 StatusTag |
 | └ VersionHistory | PLT-04 | 详情 | **DetailDrawer**：版本 DataTable + 双 Select 结构化 diff | 弃页内追加 Card；diff 可读化 |
 | └ DefinitionEditor | PLT-04 | 详情/编辑 | **DetailDrawer** 720 + Alert 披露 + Tabs（人设 TextArea；bindings/permissions/authorization/team 带校验结构化编辑）；kind 用 Select | 裸 JSON→结构化/带校验 |
-| `/ops/model/channels` ChannelsPage | PLT-05 | 管理列表 | PageHeader + DataTable（供应商预设/状态/模型数/密钥/探活）；新建 Modal 只收连接信息，随后 Drawer 分步配置「连接→模型→策略」；模型同步后搜索勾选批量添加；重试/透传/映射/目录均为强类型控件 | 去裸 JSON；不叠 Modal；高风险变更才 ConfirmChange |
-| `/ops/model/overlays` OverlayPage | PLT-06 | 管理列表 | DataTable（模型/官方卡窗口/思考 Tag/覆盖可用/默认档窗口比/配置覆盖）；编辑 Modal：Switch×2、sort_order InputNumber、default_level Select、window_ratio 校验、level_map 带校验 | 数字/JSON 整改 |
-| `/ops/model/prices` PricesPage | PLT-07 | 只读看板+配置 | 三 Card：价格 DataTable 8 列（模型+基准 Tag/rate_version/四维单价/最低计费/物化倍率）+ upcoming 子 Card warning Alert + Tabs（发布 Form InputNumber×5 + DatePicker、精算预览可选模型、公告提前天数） | 「保存（二次确认）」改真确认；术语用「倍率」 |
-| `/ops/model/time-bands` TimeBandsPage | PLT-08 | 管理列表+配置 | 时段 DataTable（模型/时段带+跨零点 Tag/星期/模式/rate_version）+ 发布 Form；weekdays 多选控件、HH:mm TimePicker、absolute 字段 label 中文化、409 Alert | 逗号串→多选；label 中文化 |
-| `/ops/plan` PlansPage | PLT-09 | 管理列表 | DataTable（code/适用对象/状态/版本数/操作）+ expandable PlanVersionDiff（版本 9 列 + 双 Select diff，限额结构化）；新建 Modal 补 Form 校验；建版本 Modal 720 + LimitEditor | diff 状态走 StatusTag（现纯文本） |
-| `/ops/plan/trial` TrialPlanPage | PLT-10 | 只读看板 | MetricCard×3（批次/积分/账号）+ 版本 DataTable | 状态走 StatusTag（文案归一） |
+| `/ops/model/channels` ChannelsPage | PLT-05 | 卡片列表 | PageHeader + 新建动作 + Card 网格；卡片显示供应商/名称/启停/密钥已配置/模型数/最近探活；空态只提供新建 | 状态走 StatusTag，密钥零回显 |
+| `/ops/models` ModelsPage | PLT-06/07/08 | 模型列表 | 固定列：模型/状态/默认思考/默认窗口/当前价格摘要/可路由渠道/操作；配置走单 Drawer | 六态文字＋图标＋颜色；无旧覆盖/价格/分时路由 |
+| `/ops/plan` PlansPage | PLT-09/10 | 卡片列表 | PageHeader + 个人/组织/体验筛选 + Card 网格；编辑走单 Drawer；体验筛选上方 MetricCard×3 | 无版本号、限额键值与独立体验页 |
 | `/ops/collaboration/auth` AuthConfigPage | PLT-11 | 协同配置 | 页内 Tab；状态摘要 + 分区 Form（登录方式/注册规则/登录页）；域名白名单与方式顺序用结构化控件；影响预览后就地展示差异并发布 | 不套 Card；高风险发布保留确认 |
 | `/ops/collaboration/mail` EmailConfigPage | PLT-19 | 协同配置 | 页内 Tab；服务商预设联动 host/port/security_mode；完整发件邮箱 + 显示名；连接测试与测试邮件分离；结果显示阶段、耗时、trace_id 与可重试性 | 成功只称「服务商已受理」；无原始异常堆栈 |
 | `/ops/migration/experts` ExpertImportPage | PLT-13 | 向导 | Steps 4（步骤态完整）+ Upload.Dragger + 每项 Card（人设 Tag + 绑定 DataTable + 缺件 warning/未映射 info Alert + 导入按钮） | 导入补二次确认 |
@@ -354,6 +353,40 @@ uwork-console/src/
 | `/ops/accounts` 运营账号管理 | PLT-18 | 管理列表 | PageHeader + 邮箱前缀检索 + DataTable（邮箱/姓名/状态 StatusTag/platform_role/创建时间）+ 行操作授权/回收/停用/恢复；变更一律 ConfirmChange（impact + 前后值）；负例错误码（`OPERATOR_SELF_REVOCATION_FORBIDDEN`/`LAST_OPERATOR_PROTECTED`）经 RFC 9457 `detail`＋`code` 透传展示；数据源 `GET /api/v1/admin/accounts` | 2026-11-23 由占位转实现（T6） |
 | `/ops/audit` 占位 | PLT-15(P1) | 占位 | 同上 | 占位规范化 |
 | `/ent` 企业域（原 `/orgs` 占位收回） | US-ENT(阶段4) | 工作台 | 企业管理域入口，按 §5.2 企业 IA（`/ent`、`/ent/members`、`/ent/quota`、`/ent/policy`、`/ent/spaces`、`/ent/plan`，2026-11-22 Q-1 落定）+ §7.1 工作台规范阶段 4 建（T12） | — |
+
+### 7.3 模型商业化三页规格（2026-11-25 重构）
+
+#### 7.3.1 模型渠道 `/ops/model/channels`
+
+- **卡片**：供应商与渠道名、已启用/已停用、密钥「已配置」、渠道模型数量、最近探活时间/结果/HTTP 状态；零模型显示「待完善」。不显示未配置密钥渠道，不展示优先级、权重、重试或参数映射。
+- **新建抽屉**：`Steps` 依次为「选择供应商 → 配置连接 → 添加渠道模型」。供应商卡片仅名称与简短能力说明；预设只填名称与密钥，自定义另填供应商标识、地址与协议。
+- **连接动作**：「测试连接」为一次性预检，不创建渠道、不保存密钥、不显示原始异常；创建按钮在服务端再次预检。密钥创建必填、不支持删除，编辑留空表示不变更。
+- **模型选择**：支持搜索、全选、批量添加；每个候选提供「新增平台模型」或「关联已有平台模型」。新增时平台 ID 创建前可改，创建后只读；已添加项不可重复选择。
+- **编辑复用**：直接进入渠道模型区，顶部为连接摘要，支持重命名、轮换密钥、探活、启停、同步、编辑上游 ID 与移除。响应必须提供非敏感的 `custom_base_url/custom_protocol/model_catalog`。
+
+#### 7.3.2 模型配置 `/ops/models`
+
+- **列表状态**：已下架、待配置、待适配、缺渠道、缺价格、可用；状态同时使用文字、图标与颜色，不能只靠颜色。
+- **单抽屉分区**：
+  1. 基础配置：上架开关；模型标识、供应商、上下文窗口、思考能力只读。
+  2. 默认体验：仅显示真实支持档位；窗口滑杆为模型上限 `30%～90%`，非法值拒绝，不静默钳位；提供「恢复系统默认」。
+  3. 用户价格：四维价格、最低计费、立即/指定时间生效；倍率服务端计算且只读；定时价格显示「待生效」。
+  4. 高级价格与财务选项：默认收起；分时价的时段/星期/折扣系数或四维绝对价，以及按供应商维护的四维成本价与生效时间。
+- **禁止编辑**：`level_map`、思考风险、展示分组、排序、渠道技术字段；普通默认值直接保存，下架、用户价格与成本价变更显示影响确认。
+
+#### 7.3.3 套餐管理 `/ops/plan`
+
+- **卡片与筛选**：个人/组织/体验三个筛选；卡片显示名称、受众、在售状态、价格/周期、包含积分/赠送/有效期，仅组织显示固定席位。
+- **编辑抽屉**：通用字段为名称、受众、价格、周期、积分、赠送、有效期、在售开关；组织增加固定席位，个人/体验隐藏席位；体验隐藏价格、周期、赠送与席位，只保留积分、有效期、在售开关与「新注册自动发放一次」说明。
+- **当前配置**：新建默认下架；保存携带 `expected_config_version`，409 `PLAN_CONFIG_CHANGED` 时刷新并重新确认。确认文案说明只影响新订单与后续续费。
+- **体验摘要**：体验筛选上方显示发放中批次、累计发放积分、获发账号数；数据来自套餐快照批次。
+- **删除概念**：不显示版本号、`limit_key`、限额键值行、草稿、发布、退役、版本 diff 或任意 `seats` 输入。
+
+#### 7.3.4 企业组织套餐 `/ent/plan` 与开通向导
+
+- 组织套餐卡只展示当前在售 organization 套餐及固定席位；不同席位通过不同套餐选择。
+- 开通向导提交 `plan_id/config_version/organization_name/可选 credit_code`，不提交 `seats`；配置冲突时刷新套餐。
+- 当前订阅卡显示 `plan_snapshot_id`、快照席位/积分/周期/自动续费/到期时间；续费与升级使用当前在售套餐，权益历史不读取当前套餐。
 
 ## 8. 状态与反馈总则
 

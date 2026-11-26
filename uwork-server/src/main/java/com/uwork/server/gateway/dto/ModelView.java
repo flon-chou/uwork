@@ -1,16 +1,22 @@
 package com.uwork.server.gateway.dto;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 
-/** 模型目录消费面视图（GET /api/v1/models；覆盖层＋生效价格指针；官方卡字段由客户端合并、本接口不伪造，§9.2）。 */
+/** 模型目录消费面视图：业务默认值、平台适配元数据与生效用户价格。 */
 public record ModelView(
         String model_id,
+        String label,
+        String provider,
+        Long context_size,
+        List<String> supported_levels,
         boolean is_available,
         String display_group,
         int sort_order,
         String default_level,
         BigDecimal default_window_ratio,
-        Object level_map,
+        Map<String, Object> level_map,
         boolean thinking_ineffective_risk,
         EffectivePrice price) {
 

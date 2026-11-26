@@ -66,13 +66,16 @@ class DualProductLineIT extends ItBase {
             // 管理面：网关与定价（§6.9/§5.7）
             "GET /api/v1/admin/channels",
             "POST /api/v1/admin/channels",
+            "GET /api/v1/admin/channel-presets",
+            "POST /api/v1/admin/channels/preflight",
             "PATCH /api/v1/admin/channels/{id}",
             "POST /api/v1/admin/channels/{id}/probe",
             "POST /api/v1/admin/model-prices",
             "POST /api/v1/admin/provider-prices",
             "POST /api/v1/admin/billing-items",
             "POST /api/v1/admin/time-bands",
-            "PUT /api/v1/admin/model-overlays/{model_id}",
+            "GET /api/v1/admin/models",
+            "PUT /api/v1/admin/models/{model_id}/defaults",
             "GET /api/v1/admin/pricing-config",
             "PUT /api/v1/admin/pricing-config",
             // 制品目录（§3.17）
@@ -101,10 +104,6 @@ class DualProductLineIT extends ItBase {
             // 套餐（§5.3/§5.9）
             "POST /api/v1/admin/plans",
             "GET /api/v1/admin/plans",
-            "POST /api/v1/admin/plans/{id}/versions",
-            "POST /api/v1/admin/plans/{id}/versions/{v}/publish",
-            "POST /api/v1/admin/plans/{id}/versions/{v}/retire",
-            "POST /api/v1/admin/plans/{id}/retire",
             "GET /api/v1/admin/trial-metrics",
             "GET /api/v1/public/plans",
             // 登录配置（§7.2.2）
@@ -113,6 +112,8 @@ class DualProductLineIT extends ItBase {
             "POST /api/v1/admin/auth-config/impact-preview",
             // 邮件配置（§7.13）
             "PUT /api/v1/admin/email-config",
+            "GET /api/v1/admin/email-presets",
+            "POST /api/v1/admin/email-config/connection-test",
             "POST /api/v1/admin/email-config/test",
             "GET /api/v1/admin/mail-config/summary",
             // 运营登录（§7.8/§7.10，2026-11-23 运营端双入口计划 T2 落码）

@@ -68,6 +68,10 @@ def _fake_args_for_schema(schema: dict) -> str:
 def _build_fake_upstream() -> FastAPI:
     app = FastAPI()
 
+    @app.get("/v1/models")
+    async def models():
+        return {"object": "list", "data": []}
+
     @app.post("/v1/chat/completions")
     async def completions(request: Request):
         body = await request.json()

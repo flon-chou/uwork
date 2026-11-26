@@ -38,6 +38,7 @@ public class RoundService {
     private final CreditLotRepository lots;
     private final MemberQuotaRepository quotas;
     private final PriceRepository prices;
+    private final com.uwork.server.gateway.ModelAdapterService models;
     private final RulesResolver rules;
     private final GuardService guard;
     private final TransactionTemplate tx;
@@ -51,6 +52,7 @@ public class RoundService {
             CreditLotRepository lots,
             MemberQuotaRepository quotas,
             PriceRepository prices,
+            com.uwork.server.gateway.ModelAdapterService models,
             RulesResolver rules,
             GuardService guard,
             TransactionTemplate tx,
@@ -63,6 +65,7 @@ public class RoundService {
         this.lots = lots;
         this.quotas = quotas;
         this.prices = prices;
+        this.models = models;
         this.rules = rules;
         this.guard = guard;
         this.tx = tx;
@@ -127,12 +130,9 @@ public class RoundService {
                     HttpStatus.CONFLICT,
                     "登录会话未绑定设备（§2.7.1 桌面会话必填）");
         }
+        models.requireReady(modelId);
         Instant now = clock.now();
         Subject subject = resolveSubjectFor(principal, spaceId, modelId);
-        if ("account".equals(subject.ownerType())) {
-            // 套餐模型集收窄（§5.3：无集合行＝全部公开模型；体验套餐限额同链——T8）
-            rules.requirePlanModelAllowed(subject.ownerId(), modelId);
-        }
         PriceRow price = prices
                 .findEffective(modelId, now)
                 .orElseThrow(() -> new ApiException(

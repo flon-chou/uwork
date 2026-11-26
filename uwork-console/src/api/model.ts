@@ -5,28 +5,16 @@ import {request} from './http';
 export type ChannelStatus = 'active' | 'disabled';
 export type ChannelProtocol = 'openai' | 'anthropic';
 
-/** 与后端 RetryPolicy 对齐；PATCH 中 null 表示保持原值。 */
-export interface RetryPolicy {
-  max_retries: number | null;
-  timeout_ms: number | null;
-}
-
-/** 与后端 ParamMapping 对齐；protocol 是运行时实际消费的转发协议。 */
-export interface ParamMapping {
-  passthrough_fields: string[] | null;
-  rename: Record<string, string> | null;
-  protocol: ChannelProtocol | null;
-}
-
 export interface CatalogEntry {
   model_id: string;
   upstream_model_id: string;
 }
 
-/** 上游同步候选只包含模型标识与目录状态，不携带渠道凭据。 */
+/** 上游同步候选包含模型标识、平台映射与目录状态，不携带渠道凭据。 */
 export interface ChannelModelCandidate {
   upstream_model_id: string;
   already_added: boolean;
+  model_ids: string[];
 }
 
 export interface ChannelModelSyncResult {
@@ -45,49 +33,51 @@ export interface Channel {
   id: string;
   name: string;
   provider: string;
-  base_url: string;
-  priority: number;
-  weight: number;
-  retry_policy: RetryPolicy;
-  param_mapping: ParamMapping;
+  provider_label: string;
   model_catalog: CatalogEntry[];
+  model_count: number;
+  custom_base_url: string | null;
+  custom_protocol: ChannelProtocol | null;
   status: ChannelStatus;
   api_key_configured: boolean;
+  last_probe_at: string | null;
+  last_probe_ok: boolean | null;
+  last_probe_http_status: number | null;
+  last_probe_latency_ms: number | null;
   updated_at?: string | null;
 }
 
 export interface ChannelPreset {
   provider: string;
   label: string;
-  base_url: string;
-  param_mapping: ParamMapping;
   thinking: string;
 }
 
 export interface ChannelCreateRequest {
   name: string;
   provider: string;
-  base_url: string;
   api_key: string;
-  priority?: number | null;
-  weight?: number | null;
-  retry_policy?: RetryPolicy | null;
-  param_mapping?: ParamMapping | null;
-  model_catalog?: CatalogEntry[] | null;
-  status?: ChannelStatus | null;
+  custom_base_url?: string | null;
+  custom_protocol?: ChannelProtocol | null;
 }
 
 export interface ChannelPatchRequest {
   name?: string | null;
-  provider?: string | null;
-  base_url?: string | null;
   api_key?: string | null;
-  priority?: number | null;
-  weight?: number | null;
-  retry_policy?: RetryPolicy | null;
-  param_mapping?: ParamMapping | null;
-  model_catalog?: CatalogEntry[] | null;
   status?: ChannelStatus | null;
+  custom_base_url?: string | null;
+  custom_protocol?: ChannelProtocol | null;
+}
+
+export interface ChannelPreflightRequest {
+  provider: string;
+  api_key: string;
+  custom_base_url?: string | null;
+  custom_protocol?: ChannelProtocol | null;
+}
+
+export interface ChannelModelPatchRequest {
+  upstream_model_id: string;
 }
 
 export interface ProbeResult {
@@ -96,27 +86,6 @@ export interface ProbeResult {
   latency_ms: number;
   checked_at: string;
   error?: string | null;
-}
-
-export interface OverlayRow {
-  model_id: string;
-  is_available: boolean;
-  display_group?: string | null;
-  sort_order: number;
-  default_level: string;
-  default_window_ratio: number;
-  level_map: unknown;
-  thinking_ineffective_risk: boolean;
-}
-
-export interface ModelView {
-  model_id: string;
-  provider?: string;
-  is_available?: boolean;
-  context_size?: number | null;
-  thinking_supported?: boolean;
-  forced_thinking?: boolean;
-  [key: string]: unknown;
 }
 
 export interface PricingModel {
@@ -139,7 +108,116 @@ export interface TimeBand {
   weekdays: number[];
   pricing_mode: 'multiplier' | 'absolute';
   multiplier?: number | null;
+  input_credits_per_ktok?: number | null;
+  output_credits_per_ktok?: number | null;
+  cache_read_credits_per_ktok?: number | null;
+  cache_write_credits_per_ktok?: number | null;
   rate_version: number;
+  effective_from?: string | null;
+  effective_to?: string | null;
+  status?: 'active' | 'disabled';
+}
+
+export type AdminModelState =
+  | 'ready'
+  | 'pending_config'
+  | 'missing_metadata'
+  | 'missing_channel'
+  | 'missing_price'
+  | 'disabled';
+
+export interface ProviderCost {
+  provider: string;
+  model_id: string;
+  currency: string;
+  input_per_mtok: number;
+  output_per_mtok: number;
+  cache_read_per_mtok: number;
+  cache_write_per_mtok: number;
+  effective_from: string;
+  effective_to: string | null;
+}
+
+export interface ProviderPricePublishInput {
+  provider: string;
+  model_id: string;
+  currency: string;
+  input_per_mtok: number;
+  output_per_mtok: number;
+  cache_read_per_mtok: number;
+  cache_write_per_mtok: number;
+  source_url?: string | null;
+  effective_from: string;
+  effective_to?: string | null;
+}
+
+export interface ModelPricePublishInput {
+  model_id: string;
+  provider?: string | null;
+  cache_in_prompt_tokens?: boolean | null;
+  input_credits_per_ktok: number;
+  output_credits_per_ktok: number;
+  cache_read_credits_per_ktok: number;
+  cache_write_credits_per_ktok: number;
+  min_charge_credits: number;
+  effective_from: string;
+  effective_to?: string | null;
+}
+
+export interface ModelPricePublishResult {
+  id: string;
+  model_id: string;
+  rate_version: number;
+  effective_from: string;
+  effective_to?: string | null;
+}
+
+export interface TimeBandPublishInput {
+  model_id: string;
+  rate_version?: number | null;
+  band_start: string;
+  band_end: string;
+  weekdays: number[];
+  pricing_mode: 'multiplier' | 'absolute';
+  multiplier?: number | null;
+  input_credits_per_ktok?: number | null;
+  output_credits_per_ktok?: number | null;
+  cache_read_credits_per_ktok?: number | null;
+  cache_write_credits_per_ktok?: number | null;
+  effective_from: string;
+  effective_to?: string | null;
+}
+
+export interface AdminModel {
+  model_id: string;
+  label: string;
+  provider: string;
+  context_size: number | null;
+  supported_levels: string[];
+  state: AdminModelState;
+  is_available: boolean;
+  default_level: string;
+  default_window_ratio: number;
+  system_default_level: string | null;
+  system_default_window_ratio: number | null;
+  min_charge_credits: number | null;
+  rate_version: number | null;
+  ratio: number | null;
+  input_credits_per_ktok: number | null;
+  output_credits_per_ktok: number | null;
+  cache_read_credits_per_ktok: number | null;
+  cache_write_credits_per_ktok: number | null;
+  cache_in_prompt_tokens: boolean | null;
+  upcoming_effective_from: string | null;
+  time_bands: TimeBand[];
+  provider_costs: ProviderCost[];
+  channel_ids: string[];
+}
+
+export interface ModelDefaultsRequest {
+  is_available: boolean;
+  default_level: string;
+  default_window_ratio: number;
 }
 
 export interface UpcomingEntry {
@@ -162,6 +240,9 @@ export const listChannels = () => request<Channel[]>('/api/v1/admin/channels');
 export const listChannelPresets = () =>
   request<ChannelPreset[]>('/api/v1/admin/channel-presets');
 
+export const preflightChannel = (body: ChannelPreflightRequest) =>
+  request<ProbeResult>('/api/v1/admin/channels/preflight', {method: 'POST', body});
+
 export const createChannel = (body: ChannelCreateRequest) =>
   request<Channel>('/api/v1/admin/channels', {method: 'POST', body});
 
@@ -180,24 +261,36 @@ export const addChannelModels = (id: string, models: CatalogEntry[]) =>
     body: {models},
   });
 
-export const listModels = () => request<ModelView[]>('/api/v1/models');
+export const updateChannelModel = (
+  id: string,
+  modelId: string,
+  body: ChannelModelPatchRequest,
+) =>
+  request<Channel>(`/api/v1/admin/channels/${encodeURIComponent(id)}/models/${encodeURIComponent(modelId)}`, {
+    method: 'PATCH',
+    body,
+  });
 
-export const publishOverlay = (modelId: string, body: Record<string, unknown>) =>
-  request(`/api/v1/admin/model-overlays/${encodeURIComponent(modelId)}`, {method: 'PUT', body});
+export const removeChannelModel = (id: string, modelId: string) =>
+  request<void>(`/api/v1/admin/channels/${encodeURIComponent(id)}/models/${encodeURIComponent(modelId)}`, {
+    method: 'DELETE',
+  });
 
-export const publishModelPrice = (body: Record<string, unknown>) =>
-  request('/api/v1/admin/model-prices', {method: 'POST', body});
+export const listAdminModels = () => request<AdminModel[]>('/api/v1/admin/models');
 
-export const publishTimeBand = (body: Record<string, unknown>) =>
+export const updateModelDefaults = (modelId: string, body: ModelDefaultsRequest) =>
+  request<AdminModel>(`/api/v1/admin/models/${encodeURIComponent(modelId)}/defaults`, {
+    method: 'PUT',
+    body,
+  });
+
+export const publishModelPrice = (body: ModelPricePublishInput) =>
+  request<ModelPricePublishResult>('/api/v1/admin/model-prices', {method: 'POST', body});
+
+export const publishProviderPrice = (body: ProviderPricePublishInput) =>
+  request<{published: boolean}>('/api/v1/admin/provider-prices', {method: 'POST', body});
+
+export const publishTimeBand = (body: TimeBandPublishInput) =>
   request('/api/v1/admin/time-bands', {method: 'POST', body});
 
 export const getPricing = () => request<PricingView>('/api/v1/pricing');
-
-export const getPricingConfig = () =>
-  request<{announce_lead_days: number}>('/api/v1/admin/pricing-config');
-
-export const putPricingConfig = (announceLeadDays: number) =>
-  request<{announce_lead_days: number}>('/api/v1/admin/pricing-config', {
-    method: 'PUT',
-    body: {announce_lead_days: announceLeadDays},
-  });

@@ -3,276 +3,309 @@ package com.uwork.server.plan;
 import com.uwork.server.admin.AdminAuditWriter;
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
-import com.uwork.server.plan.PlanRepository.LimitRow;
 import com.uwork.server.plan.PlanRepository.PlanRow;
-import com.uwork.server.plan.PlanRepository.PlanVersionRow;
 import com.uwork.server.shared.ShortId;
 import java.math.BigDecimal;
-import java.util.ArrayList;
+import java.sql.Timestamp;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
-/**
- * 套餐管理面（US-PLT-09/10 后端；§5.3 Q-1 裁定登记）：plan＋版本全要素＋限额键值行；
- * 状态流转 draft→published→retired；已发布/已售版本不可原地修改（显式 PLAN_VERSION_IMMUTABLE，
- * uq_plan_version 兜底）——差异由限额驱动，禁止代码分支（§5.3）。
- */
+/** 套餐当前商品配置管理：code 自动生成，编辑按 config_version 乐观锁。 */
 @Service
 public class PlanAdminService {
 
     private static final Set<String> AUDIENCES = Set.of("personal", "organization", "trial");
+    private static final Set<String> STATUSES = Set.of("active", "disabled");
     private static final Set<String> CYCLES = Set.of("one_time", "monthly", "yearly");
-
-    /** 已登记消费者限额键（§5.3/§5.5.2-0 T06 消费面）与预留键（无消费者，不得展示为已生效）。 */
-    private static final Set<String> CONSUMED_LIMIT_KEYS = Set.of("max_concurrent_runs");
-    private static final Set<String> RESERVED_LIMIT_KEYS = Set.of("monthly_credit_limit");
-    private static final String MODEL_LIMIT_PREFIX = "allowed_model:";
-    private static final BigDecimal LIMIT_VALUE_MAX = new BigDecimal("999999999999");
+    private static final Set<String> CREATE_FIELDS = Set.of(
+            "name", "audience", "status", "price", "currency", "billing_cycle",
+            "credits_included", "bonus_credits", "validity_days", "seat_count");
+    private static final Set<String> UPDATE_FIELDS = Set.of(
+            "expected_config_version", "name", "audience", "status", "price", "currency",
+            "billing_cycle", "credits_included", "bonus_credits", "validity_days", "seat_count");
 
     private final PlanRepository plans;
     private final AdminAuditWriter audit;
-    private final org.springframework.transaction.support.TransactionTemplate tx;
+    private final TransactionTemplate tx;
 
-    public PlanAdminService(
-            PlanRepository plans,
-            AdminAuditWriter audit,
-            org.springframework.transaction.support.TransactionTemplate tx) {
+    public PlanAdminService(PlanRepository plans, AdminAuditWriter audit, TransactionTemplate tx) {
         this.plans = plans;
         this.audit = audit;
         this.tx = tx;
     }
 
-    public Map<String, Object> create(String code, String audience) {
-        if (code == null || code.isBlank()) {
-            throw new IllegalArgumentException("code 必填");
-        }
+    public Map<String, Object> create(JsonNode body) {
+        rejectUnknownFields(body, CREATE_FIELDS);
+        String name = requireText(body, "name");
+        String audience = requireText(body, "audience");
         if (!AUDIENCES.contains(audience)) {
             throw new IllegalArgumentException("audience 仅允许 personal/organization/trial");
         }
-        if (plans.listPlans(null).stream().anyMatch(p -> p.code().equals(code))) {
-            throw new IllegalArgumentException("code 已存在：" + code);
-        }
-        PlanRow row = new PlanRow(ShortId.next(), code, audience, "draft");
-        plans.insertPlan(row);
-        audit.write(
-                "admin.plan.created", "plan", row.id(), null,
-                Map.of("code", code, "audience", audience));
-        return planView(row);
-    }
-
-    public List<Map<String, Object>> list(String audience) {
-        return plans.listPlans(audience).stream().map(this::planView).toList();
-    }
-
-    /** 建版本（全要素＋限额键值行）。同版本已存在：已发布/已退役→PLAN_VERSION_IMMUTABLE；草稿→400。 */
-    public Map<String, Object> createVersion(
-            String planId,
-            JsonNode body) {
-        PlanRow plan = requirePlan(planId);
-        int version = body.path("version").asInt(0);
-        if (version < 1) {
-            throw new IllegalArgumentException("version 必填（正整数）");
-        }
-        if (plans.versionExists(planId, version)) {
-            plans.findVersion(planId, version).ifPresent(existing -> {
-                if ("draft".equals(existing.status())) {
-                    throw new IllegalArgumentException(
-                            "同版本草稿已存在（如需修改请删除重建草稿或递增版本）：" + version);
-                }
-                throw new ApiException(
-                        ApiError.PLAN_VERSION_IMMUTABLE,
-                        HttpStatus.CONFLICT,
-                        "已发布/已售版本不可原地修改，只能新建版本（US-PLT-09）：" + planId + "@" + version);
-            });
-        }
-        BigDecimal price = requireDecimal(body, "price");
-        BigDecimal credits = requireDecimal(body, "credits_included");
-        if (credits.signum() <= 0) {
-            throw new IllegalArgumentException("credits_included 必须为正");
-        }
-        String cycle = body.path("billing_cycle").asString("one_time");
+        String status = body.path("status").asString("disabled");
+        validateStatus(status);
+        validateCurrency(body);
+        boolean trial = "trial".equals(audience);
+        BigDecimal price = trial ? BigDecimal.ZERO : requireDecimal(body, "price", false);
+        String cycle = trial ? "one_time" : requireText(body, "billing_cycle");
         if (!CYCLES.contains(cycle)) {
             throw new IllegalArgumentException("billing_cycle 仅允许 one_time/monthly/yearly");
         }
-        PlanVersionRow row = new PlanVersionRow(
+        BigDecimal credits = requireDecimal(body, "credits_included", true);
+        BigDecimal bonus = trial ? BigDecimal.ZERO : optionalDecimal(body, "bonus_credits", false);
+        Integer validityDays = nullablePositiveInt(body, "validity_days");
+        Integer seatCount = nullablePositiveInt(body, "seat_count");
+        validateSeats(audience, seatCount);
+        PlanRow row = new PlanRow(
                 ShortId.next(),
-                planId,
-                version,
+                ShortId.next(),
+                name,
+                audience,
+                status,
                 price,
-                body.path("currency").asString("CNY"),
+                "CNY",
                 cycle,
                 credits,
-                body.path("bonus_credits").asDecimal(BigDecimal.ZERO),
-                body.path("validity_days").canConvertToInt() ? body.path("validity_days").asInt() : null,
-                body.path("seat_count").canConvertToInt() ? body.path("seat_count").asInt() : null,
-                "draft",
+                bonus,
+                validityDays,
+                seatCount,
+                1,
+                null,
                 null);
-        // T10 发布-1：先完整校验所有限额行（键登记/长度/取值/重复），再单事务写版本＋限额＋审计——
-        // 任一行失败无残留版本/限额/成功审计，相同版本可正确重试
-        List<LimitRow> limits = new ArrayList<>();
-        java.util.Set<String> seenKeys = new java.util.HashSet<>();
-        JsonNode limitsNode = body.path("limits");
-        if (limitsNode.isArray()) {
-            for (JsonNode item : limitsNode) {
-                String key = item.path("limit_key").asString(null);
-                BigDecimal value = item.path("limit_value").asDecimal(null);
-                if (key == null || key.isBlank()) {
-                    throw new IllegalArgumentException("限额行须含 limit_key");
-                }
-                if (key.length() > 64) {
-                    throw new IllegalArgumentException("limit_key 超长（≤64）：" + key);
-                }
-                boolean registered = CONSUMED_LIMIT_KEYS.contains(key)
-                        || RESERVED_LIMIT_KEYS.contains(key)
-                        || (key.startsWith(MODEL_LIMIT_PREFIX) && key.length() > MODEL_LIMIT_PREFIX.length());
-                if (!registered) {
-                    throw new IllegalArgumentException("限额键无已登记消费者：" + key);
-                }
-                if (value == null || value.signum() < 0 || value.compareTo(LIMIT_VALUE_MAX) > 0
-                        || value.scale() > 4) {
-                    throw new IllegalArgumentException("limit_value 非法（非负、≤4 位小数、<10^12）：" + value);
-                }
-                if (!seenKeys.add(key)) {
-                    throw new IllegalArgumentException("限额键重复：" + key);
-                }
-                limits.add(new LimitRow(ShortId.next(), row.id(), key, value));
+        return tx.execute(statusTx -> {
+            if (trial && "active".equals(status)) {
+                ensureNoOtherActiveTrial(null);
             }
+            try {
+                plans.insertPlan(row);
+            } catch (DuplicateKeyException e) {
+                throw activeTrialConflict(e);
+            }
+            PlanRow stored = requirePlan(row.id());
+            audit.write("admin.plan.created", "plan", stored.id(), null, planView(stored));
+            return planView(stored);
+        });
+    }
+
+    public List<Map<String, Object>> list(String audience) {
+        if (audience != null && !audience.isBlank() && !AUDIENCES.contains(audience)) {
+            throw new IllegalArgumentException("audience 仅允许 personal/organization/trial");
         }
-        tx.executeWithoutResult(status -> {
-            plans.insertVersion(row);
-            if (!limits.isEmpty()) {
-                plans.insertLimits(row.id(), limits);
-            }
-            audit.write(
-                    "admin.plan.version.created", "plan_version", planId + "@" + version, null,
-                    Map.of("price", price, "credits_included", credits, "limit_rows", limits.size()));
-        });
-        return versionView(plan, plans.findVersion(planId, version).orElse(row));
+        return plans.listPlans(audience).stream().map(this::planView).toList();
     }
 
-    /** 发布（T10 发布-2：合法前态 draft→published；CAS 影响行数判定，冲突＝PUBLISH_STATE_CONFLICT；
-     * 版本状态/父实体状态/成功审计同事务，失败全回滚）。 */
-    public Map<String, Object> publish(String planId, int version) {
-        PlanRow plan = requirePlan(planId);
-        PlanVersionRow row = requireVersion(planId, version);
-        return tx.execute(status -> {
-            int updated = plans.casVersionStatus(planId, version, "draft", "published");
-            if (updated == 0) {
-                // 并发/重复/已退役：唯一合法成功转换，其余按已登记冲突码拒绝
+    public Map<String, Object> update(String planId, JsonNode body) {
+        rejectUnknownFields(body, UPDATE_FIELDS);
+        int expectedVersion = body.path("expected_config_version").canConvertToInt()
+                ? body.path("expected_config_version").asInt()
+                : -1;
+        if (expectedVersion < 0) {
+            throw new IllegalArgumentException("expected_config_version 必填且为整数");
+        }
+        validateCurrency(body);
+        return tx.execute(statusTx -> {
+            PlanRow current = plans.lockById(planId)
+                    .orElseThrow(() -> new ApiException(
+                            ApiError.ORDER_INVALID_STATE, HttpStatus.NOT_FOUND, "套餐不存在"));
+            if (expectedVersion != current.configVersion()) {
                 throw new ApiException(
-                        ApiError.PUBLISH_STATE_CONFLICT,
-                        org.springframework.http.HttpStatus.CONFLICT,
-                        "发布状态冲突（合法前态 draft→published）：" + planId + "@" + version
-                                + "，当前 " + row.status());
+                        ApiError.PLAN_CONFIG_CHANGED, HttpStatus.CONFLICT, "套餐配置已变更");
             }
-            if ("draft".equals(plan.status())) {
-                plans.casPlanStatus(planId, "draft", "published");
+            String name = body.has("name") ? requireText(body, "name") : current.name();
+            if (body.has("audience") && !current.audience().equals(requireText(body, "audience"))) {
+                throw new IllegalArgumentException("套餐受众创建后不可修改");
             }
-            audit.write(
-                    "admin.plan.version.published", "plan_version", planId + "@" + version,
-                    Map.of("status", row.status()), Map.of("status", "published"));
-            return versionView(plan, requireVersion(planId, version));
-        });
-    }
-
-    /** 退役（T10：合法前态 draft/published→retired；retired 终态不可再转；CAS＋同事务审计）。 */
-    public Map<String, Object> retireVersion(String planId, int version) {
-        PlanRow plan = requirePlan(planId);
-        PlanVersionRow row = requireVersion(planId, version);
-        return tx.execute(status -> {
-            int updated = plans.casVersionStatusMulti(planId, version,
-                    java.util.List.of("draft", "published"), "retired");
-            if (updated == 0) {
+            String audience = current.audience();
+            String status = body.has("status")
+                    ? body.path("status").asString(null)
+                    : current.status();
+            validateStatus(status);
+            boolean trial = "trial".equals(audience);
+            BigDecimal price = trial
+                    ? BigDecimal.ZERO
+                    : body.has("price")
+                            ? requireDecimal(body, "price", false)
+                            : current.price();
+            String cycle = trial
+                    ? "one_time"
+                    : body.has("billing_cycle")
+                            ? requireText(body, "billing_cycle")
+                            : current.billingCycle();
+            if (!CYCLES.contains(cycle)) {
+                throw new IllegalArgumentException("billing_cycle 仅允许 one_time/monthly/yearly");
+            }
+            if (!cycle.equals(current.billingCycle()) && plans.hasCommercialReferences(planId)) {
                 throw new ApiException(
-                        ApiError.PUBLISH_STATE_CONFLICT,
-                        org.springframework.http.HttpStatus.CONFLICT,
-                        "退役状态冲突（retired 为终态）：" + planId + "@" + version);
+                        ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT,
+                        "已有订阅或订单的套餐不可修改计费周期");
             }
-            audit.write(
-                    "admin.plan.version.retired", "plan_version", planId + "@" + version,
-                    Map.of("status", row.status()), Map.of("status", "retired"));
-            return versionView(plan, requireVersion(planId, version));
-        });
-    }
-
-    /** 套餐下架（全部版本不可再见）。 */
-    public Map<String, Object> retirePlan(String planId) {
-        PlanRow row = requirePlan(planId);
-        tx.executeWithoutResult(status -> {
-            plans.casPlanStatusMulti(planId, java.util.List.of("draft", "published"), "retired");
-            for (PlanVersionRow version : plans.listVersions(planId)) {
-                if (!"retired".equals(version.status())) {
-                    plans.casVersionStatusMulti(planId, version.version(),
-                            java.util.List.of("draft", "published"), "retired");
-                }
+            BigDecimal credits = body.has("credits_included")
+                    ? requireDecimal(body, "credits_included", true)
+                    : current.creditsIncluded();
+            BigDecimal bonus = trial
+                    ? BigDecimal.ZERO
+                    : body.has("bonus_credits")
+                            ? requireDecimal(body, "bonus_credits", false)
+                            : current.bonusCredits();
+            Integer validityDays = body.has("validity_days")
+                    ? nullablePositiveInt(body, "validity_days")
+                    : current.validityDays();
+            Integer seatCount = body.has("seat_count")
+                    ? nullablePositiveInt(body, "seat_count")
+                    : current.seatCount();
+            validateSeats(audience, seatCount);
+            if (trial && "active".equals(status)) {
+                ensureNoOtherActiveTrial(planId);
             }
+            PlanRow updated = new PlanRow(
+                    current.id(),
+                    current.code(),
+                    name,
+                    audience,
+                    status,
+                    price,
+                    "CNY",
+                    cycle,
+                    credits,
+                    bonus,
+                    validityDays,
+                    seatCount,
+                    current.configVersion(),
+                    current.createdAt(),
+                    current.updatedAt());
+            int changed;
+            try {
+                changed = plans.update(updated);
+            } catch (DuplicateKeyException e) {
+                throw activeTrialConflict(e);
+            }
+            if (changed == 0) {
+                throw new ApiException(
+                        ApiError.PLAN_CONFIG_CHANGED, HttpStatus.CONFLICT, "套餐配置已变更");
+            }
+            PlanRow stored = requirePlan(planId);
             audit.write(
-                    "admin.plan.retired", "plan", planId, Map.of("status", row.status()),
-                    Map.of("status", "retired"));
+                    "admin.plan.updated", "plan", planId, planView(current), planView(stored));
+            return planView(stored);
         });
-        return planView(requirePlan(planId));
     }
 
     public PlanRow requirePlan(String planId) {
         return plans.findPlan(planId)
-                .orElseThrow(() -> new IllegalArgumentException("套餐不存在：" + planId));
+                .orElseThrow(() -> new ApiException(
+                        ApiError.ORDER_INVALID_STATE, HttpStatus.NOT_FOUND, "套餐不存在"));
     }
 
-    public PlanVersionRow requireVersion(String planId, int version) {
-        return plans.findVersion(planId, version)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "套餐版本不存在：" + planId + "@" + version));
+    private void ensureNoOtherActiveTrial(String excludePlanId) {
+        PlanRow active = plans.findActiveTrial().orElse(null);
+        if (active != null && !active.id().equals(excludePlanId)) {
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT, "同一时间仅允许一个在售体验套餐");
+        }
+    }
+
+    private static RuntimeException activeTrialConflict(DuplicateKeyException e) {
+        if (e.getMessage() != null && e.getMessage().contains("uq_plan_active_trial")) {
+            return new ApiException(
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT, "同一时间仅允许一个在售体验套餐");
+        }
+        return e;
     }
 
     private Map<String, Object> planView(PlanRow plan) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("plan_id", plan.id());
         view.put("code", plan.code());
+        view.put("name", plan.name());
         view.put("audience", plan.audience());
         view.put("status", plan.status());
-        view.put("versions", plans.listVersions(plan.id()).stream()
-                .map(version -> versionView(plan, version)).toList());
+        view.put("price", plan.price());
+        view.put("currency", plan.currency());
+        view.put("billing_cycle", plan.billingCycle());
+        view.put("credits_included", plan.creditsIncluded());
+        view.put("bonus_credits", plan.bonusCredits());
+        view.put("validity_days", plan.validityDays());
+        view.put("seat_count", plan.seatCount());
+        view.put("config_version", plan.configVersion());
+        view.put("created_at", timestampText(plan.createdAt()));
+        view.put("updated_at", timestampText(plan.updatedAt()));
         return view;
     }
 
-    private Map<String, Object> versionView(PlanRow plan, PlanVersionRow version) {
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("plan_id", plan.id());
-        view.put("version", version.version());
-        view.put("price", version.price());
-        view.put("currency", version.currency());
-        view.put("billing_cycle", version.billingCycle());
-        view.put("credits_included", version.creditsIncluded());
-        view.put("bonus_credits", version.bonusCredits());
-        view.put("validity_days", version.validityDays());
-        view.put("seat_count", version.seatCount());
-        view.put("status", version.status());
-        view.put("published_at", version.publishedAt() == null ? null : version.publishedAt().toInstant());
-        // T10：预留键（无已登记消费者）不得展示为已生效——effective=false
-        view.put("limits", plans.listLimits(version.id()).stream()
-                .map(limit -> {
-                    String key = limit.limitKey();
-                    boolean effective = CONSUMED_LIMIT_KEYS.contains(key)
-                            || key.startsWith(MODEL_LIMIT_PREFIX);
-                    return Map.of(
-                            "limit_key", (Object) key,
-                            "limit_value", (Object) limit.limitValue(),
-                            "effective", (Object) effective);
-                })
-                .toList());
-        return view;
+    private static String timestampText(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toInstant().toString();
     }
 
-    private static BigDecimal requireDecimal(JsonNode body, String field) {
-        BigDecimal value = body.path(field).asDecimal(null);
-        if (value == null || value.signum() < 0) {
-            throw new IllegalArgumentException(field + " 必填且非负");
+    private static void rejectUnknownFields(JsonNode body, Set<String> allowed) {
+        for (String field : body.propertyNames()) {
+            if (!allowed.contains(field)) {
+                throw new IllegalArgumentException("套餐请求含未受理字段：" + field);
+            }
+        }
+    }
+
+    private static void validateStatus(String status) {
+        if (status == null || !STATUSES.contains(status)) {
+            throw new IllegalArgumentException("status 仅允许 active/disabled");
+        }
+    }
+
+    private static void validateCurrency(JsonNode body) {
+        if (body.has("currency") && !"CNY".equals(body.path("currency").asString(null))) {
+            throw new IllegalArgumentException("currency 固定为 CNY");
+        }
+    }
+
+    private static void validateSeats(String audience, Integer seatCount) {
+        if ("organization".equals(audience)) {
+            if (seatCount == null || seatCount <= 0) {
+                throw new IllegalArgumentException("组织套餐必须配置正数固定席位");
+            }
+        } else if (seatCount != null) {
+            throw new IllegalArgumentException("仅组织套餐可配置固定席位");
+        }
+    }
+
+    private static String requireText(JsonNode body, String field) {
+        String value = body.path(field).asString(null);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(field + " 必填");
+        }
+        if (value.length() > 128) {
+            throw new IllegalArgumentException(field + " 超长（≤128）");
         }
         return value;
+    }
+
+    private static BigDecimal requireDecimal(JsonNode body, String field, boolean positive) {
+        BigDecimal value = body.path(field).asDecimal(null);
+        if (value == null || value.signum() < 0 || (positive && value.signum() == 0)) {
+            throw new IllegalArgumentException(field + (positive ? " 必填且为正" : " 必填且非负"));
+        }
+        return value;
+    }
+
+    private static BigDecimal optionalDecimal(JsonNode body, String field, boolean positive) {
+        if (!body.has(field) || body.path(field).isNull()) {
+            return BigDecimal.ZERO;
+        }
+        return requireDecimal(body, field, positive);
+    }
+
+    private static Integer nullablePositiveInt(JsonNode body, String field) {
+        JsonNode value = body.path(field);
+        if (value.isMissingNode() || value.isNull()) {
+            return null;
+        }
+        if (!value.canConvertToInt() || value.asInt() <= 0) {
+            throw new IllegalArgumentException(field + " 必须为正整数");
+        }
+        return value.asInt();
     }
 }

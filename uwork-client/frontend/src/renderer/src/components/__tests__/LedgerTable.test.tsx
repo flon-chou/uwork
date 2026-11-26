@@ -44,6 +44,7 @@ function renderBilling() {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   authStore.set(null);
 });
@@ -66,6 +67,17 @@ describe("消费明细页（T-d04 半边）", () => {
     const tailRow = within(table).getByTestId("ledger-row-r1-settle_batch");
     expect(within(tailRow).getByText("平台尾差")).toBeInTheDocument();
     expect(within(tailRow).queryByText(/^消费$/)).not.toBeInTheDocument();
+  });
+
+  it("同一订单的多条发放流水按积分批次区分行键", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    stubLedger([
+      { occurred_at: "2026-11-23T01:00:00Z", type: "grant", credits: "800.0000", lot_id: "lot-a", ref_type: "order", ref_id: "order-1", precision: "final" },
+      { occurred_at: "2026-11-23T01:00:00Z", type: "grant", credits: "8000.0000", lot_id: "lot-b", ref_type: "order", ref_id: "order-1", precision: "final" },
+    ]);
+    renderBilling();
+    await screen.findAllByText("发放");
+    expect(consoleError.mock.calls.flat().join(" ")).not.toContain("same key");
   });
 
   it("在途估算与最终实测区分标注（precision）", async () => {

@@ -49,10 +49,7 @@ class PaymentCallbackIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -62,15 +59,28 @@ class PaymentCallbackIT extends ItBase {
         jdbc.update("DELETE FROM business_account");
         ItAccounts.seedOrganization(mvc, mailBox, jdbc, ORG_ID, "p4-c-owner@example.com", 3);
         ownerToken = ItAccounts.loginEmail(mvc, "p4-c-owner@example.com");
-        // 续费版本（同套餐再购一月）与升级版本
+        // 升级套餐（席位 3→5）
         jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status, published_at)"
-                        + " SELECT 'pv00000c002', plan_id, 2, 200, 'CNY', 'monthly', 2000, 5,"
-                        + " 'published', NOW(6) FROM business_plan_version WHERE id = (SELECT"
-                        + " plan_version_id FROM business_subscription WHERE owner_type ="
-                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due'))",
-                ORG_ID);
+                "INSERT INTO business_plan (id, code, name, audience, status, price, currency,"
+                        + " billing_cycle, credits_included, bonus_credits, seat_count, config_version)"
+                        + " VALUES ('pl00000c002', 'it-upgrade-c15', 'IT组织升级套餐', 'organization',"
+                        + " 'active', 200, 'CNY', 'monthly', 2000, 0, 5, 1)");
+    }
+
+    @Test
+    void 未知合法支付回调审计并ack不触发履约() throws Exception {
+        String ghost = "{\"out_trade_no\":\"NO-SUCH-TRADE\",\"result\":\"SUCCESS\","
+                + "\"amount\":\"1.00\"}";
+        callback("fake", ghost, sign(ghost)).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE action ="
+                        + " 'payment.callback_unknown' AND outcome = 'success'",
+                Integer.class))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_order", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_credit_lot", Integer.class)).isZero();
     }
 
     // ===== 订单-2：回调验签＋同 out_trade_no 三次仅一次入账 =====
@@ -81,7 +91,7 @@ class PaymentCallbackIT extends ItBase {
         MvcResult created = mvc.perform(post("/api/v1/orders")
                         .header("Authorization", ItAccounts.bearer(ownerToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000c002\",\"seats\":5}"))
+                        .content("{\"plan_id\":\"pl00000c002\",\"config_version\":1}"))
                 .andExpect(status().isOk())
                 .andReturn();
         String orderId = com.jayway.jsonpath.JsonPath.read(
@@ -96,10 +106,10 @@ class PaymentCallbackIT extends ItBase {
         // 伪造签名 → PAYMENT_CALLBACK_INVALID
         callback("fake", body, "bogus-signature").andExpect(status().isBadRequest());
         assertThat(orderStatus(orderId)).isEqualTo("created"); // 拒绝不改单
-        // 伪造 out_trade_no（验签通过但订单不存在）→ PAYMENT_CALLBACK_INVALID
+        // 伪造 out_trade_no（验签通过但订单不存在）→ ack 并审计
         String ghost = "{\"out_trade_no\":\"NO-SUCH-TRADE\",\"result\":\"SUCCESS\","
                 + "\"amount\":\"1.00\"}";
-        callback("fake", ghost, sign(ghost)).andExpect(status().isBadRequest());
+        callback("fake", ghost, sign(ghost)).andExpect(status().isOk());
         // 未知渠道 → 400
         callback("unknown", body, sign(body)).andExpect(status().isBadRequest());
         // 同 out_trade_no 三次成功回调 → 仅一次入账（批次/流水各一，revision 恰 +1）
@@ -130,22 +140,26 @@ class PaymentCallbackIT extends ItBase {
                         orderId + ":first"))
                 .isEqualTo(1); // grant 流水仅一条
         assertThat(jdbc.queryForObject(
-                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
+                        "SELECT plan_id FROM business_plan_snapshot WHERE id = (SELECT"
+                                + " plan_snapshot_id FROM business_subscription WHERE owner_type ="
                                 + " 'organization' AND owner_id = ? AND status IN"
-                                + " ('active','past_due')",
+                                + " ('active','past_due'))",
                         String.class,
                         ORG_ID))
-                .isEqualTo("pv00000c002"); // 版本切换
+                .isEqualTo("pl00000c002");
         assertThat(jdbc.queryForObject(
-                        "SELECT seat_count FROM business_plan_version WHERE id ="
-                                + " 'pv00000c002'",
-                        Integer.class))
-                .isEqualTo(5); // 席位即时（版本切换即 5）
+                        "SELECT seat_count FROM business_plan_snapshot WHERE id = (SELECT"
+                                + " plan_snapshot_id FROM business_subscription WHERE owner_type ="
+                                + " 'organization' AND owner_id = ? AND status IN"
+                                + " ('active','past_due'))",
+                        Integer.class,
+                        ORG_ID))
+                .isEqualTo(5);
         // 失败回调（另单）：明确失败 → closed 不冒充成功
         MvcResult another = mvc.perform(post("/api/v1/orders")
                         .header("Authorization", ItAccounts.bearer(ownerToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000c002\",\"seats\":5}"))
+                        .content("{\"plan_id\":\"pl00000c002\",\"config_version\":1}"))
                 .andExpect(status().isOk())
                 .andReturn();
         String anotherId = com.jayway.jsonpath.JsonPath.read(
@@ -166,7 +180,7 @@ class PaymentCallbackIT extends ItBase {
         MvcResult created = mvc.perform(post("/api/v1/orders")
                         .header("Authorization", ItAccounts.bearer(ownerToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000c002\",\"seats\":5}"))
+                        .content("{\"plan_id\":\"pl00000c002\",\"config_version\":1}"))
                 .andExpect(status().isOk())
                 .andReturn();
         String orderId = com.jayway.jsonpath.JsonPath.read(
@@ -201,11 +215,12 @@ class PaymentCallbackIT extends ItBase {
                         ORG_ID))
                 .isEqualTo(lotsBefore); // 批次零变化
         assertThat(jdbc.queryForObject(
-                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
-                                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                        "SELECT plan_id FROM business_plan_snapshot WHERE id = (SELECT"
+                                + " plan_snapshot_id FROM business_subscription WHERE owner_type ="
+                                + " 'organization' AND owner_id = ? AND status IN ('active','past_due'))",
                         String.class,
                         ORG_ID))
-                .isNotEqualTo("pv00000c002"); // 订阅版本零变化（未切换）
+                .isNotEqualTo("pl00000c002"); // 订阅快照零变化（未切换）
     }
 
     /** F-03 红验②：验签合法但金额与应付不等 → payment_conflict（原因「金额不符」）不入账。 */
@@ -214,7 +229,7 @@ class PaymentCallbackIT extends ItBase {
         MvcResult created = mvc.perform(post("/api/v1/orders")
                         .header("Authorization", ItAccounts.bearer(ownerToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000c002\",\"seats\":5}"))
+                        .content("{\"plan_id\":\"pl00000c002\",\"config_version\":1}"))
                 .andExpect(status().isOk())
                 .andReturn();
         String orderId = com.jayway.jsonpath.JsonPath.read(
@@ -255,22 +270,23 @@ class PaymentCallbackIT extends ItBase {
                         ORG_ID))
                 .isEqualTo(revisionBefore); // revision 零变化
         assertThat(jdbc.queryForObject(
-                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
-                                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                        "SELECT plan_id FROM business_plan_snapshot WHERE id = (SELECT"
+                                + " plan_snapshot_id FROM business_subscription WHERE owner_type ="
+                                + " 'organization' AND owner_id = ? AND status IN ('active','past_due'))",
                         String.class,
                         ORG_ID))
-                .isNotEqualTo("pv00000c002"); // 版本未切换
+                .isNotEqualTo("pl00000c002"); // 快照未切换
     }
 
     /** F-05 红验③：失败回执重放第二遍 → revision 不再 +1（关单未实际生效不重复 bump）。 */
     @Test
     void 失败回执重放不重复bump() throws Exception {
         // 续费订单（同版本＋席位不扩＝renewal）
-        String baseVersion = subscriptionPlanVersion();
+        String basePlan = subscriptionPlanId();
         MvcResult created = mvc.perform(post("/api/v1/orders")
                         .header("Authorization", ItAccounts.bearer(ownerToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"" + baseVersion + "\",\"seats\":3}"))
+                        .content("{\"plan_id\":\"" + basePlan + "\",\"config_version\":1}"))
                 .andExpect(status().isOk())
                 .andReturn();
         String orderId = com.jayway.jsonpath.JsonPath.read(
@@ -312,10 +328,11 @@ class PaymentCallbackIT extends ItBase {
                 "SELECT amount FROM business_order WHERE id = ?", String.class, orderId);
     }
 
-    private String subscriptionPlanVersion() {
+    private String subscriptionPlanId() {
         return jdbc.queryForObject(
-                "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
-                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                "SELECT ps.plan_id FROM business_subscription s JOIN business_plan_snapshot ps"
+                        + " ON ps.id = s.plan_snapshot_id WHERE s.owner_type = 'organization'"
+                        + " AND s.owner_id = ? AND status IN ('active','past_due')",
                 String.class,
                 ORG_ID);
     }

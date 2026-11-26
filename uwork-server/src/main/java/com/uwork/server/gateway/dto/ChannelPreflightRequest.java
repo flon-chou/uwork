@@ -1,0 +1,38 @@
+package com.uwork.server.gateway.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import java.util.Set;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.deser.std.StdDeserializer;
+
+/** 一次性连接预检请求，不创建渠道也不保存密钥。 */
+@JsonDeserialize(using = ChannelPreflightRequest.Deserializer.class)
+public record ChannelPreflightRequest(
+        @NotBlank String provider,
+        @NotBlank String api_key,
+        String custom_base_url,
+        String custom_protocol) {
+
+    public static final class Deserializer extends StdDeserializer<ChannelPreflightRequest> {
+        private static final Set<String> FIELDS = Set.of(
+                "provider", "api_key", "custom_base_url", "custom_protocol");
+
+        public Deserializer() {
+            super(ChannelPreflightRequest.class);
+        }
+
+        @Override
+        public ChannelPreflightRequest deserialize(JsonParser parser, DeserializationContext context) {
+            JsonNode node = parser.readValueAsTree();
+            StrictDtoFields.validate(node, FIELDS);
+            return new ChannelPreflightRequest(
+                    StrictDtoFields.text(node, "provider"),
+                    StrictDtoFields.text(node, "api_key"),
+                    StrictDtoFields.text(node, "custom_base_url"),
+                    StrictDtoFields.text(node, "custom_protocol"));
+        }
+    }
+}

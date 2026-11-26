@@ -142,21 +142,27 @@ public final class ItAccounts {
                         + " status, membership_version, joined_at) VALUES (?, ?, ?, 'owner',"
                         + " 'active', 1, NOW(6))",
                 "mw" + sfx, orgId, ownerId);
+        Integer planExists = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_plan WHERE id = ?", Integer.class, "pl" + sfx);
+        if (planExists == null || planExists == 0) {
+            ItPlans.insertPlan(jdbc, "pl" + sfx, "organization", java.math.BigDecimal.ZERO,
+                    "monthly", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null, seats,
+                    "active");
+        }
+        String snapshotId = "ps" + sfx;
         jdbc.update(
-                "INSERT IGNORE INTO business_plan (id, code, audience, status) VALUES (?, ?,"
-                        + " 'organization', 'published')",
-                "pl" + sfx, "it-plan-" + sfx);
-        jdbc.update(
-                "INSERT IGNORE INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status, published_at)"
-                        + " VALUES (?, ?, 1, 0, 'CNY', 'monthly', 0, ?, 'published', NOW(6))",
-                "pv" + sfx, "pl" + sfx, seats);
+                "INSERT IGNORE INTO business_plan_snapshot (id, plan_id, code, config_version, name,"
+                        + " audience, price, currency, billing_cycle, credits_included, bonus_credits,"
+                        + " seat_count) SELECT ?, id, code, config_version, name, audience, price,"
+                        + " currency, billing_cycle, credits_included, bonus_credits, seat_count"
+                        + " FROM business_plan WHERE id = ?",
+                snapshotId, "pl" + sfx);
         jdbc.update(
                 "INSERT IGNORE INTO business_subscription (id, owner_type, owner_id,"
-                        + " plan_version_id, status, period_start, period_end, auto_renew)"
+                        + " plan_snapshot_id, status, period_start, period_end, auto_renew)"
                         + " VALUES (?, 'organization', ?, ?, 'active', NOW(6),"
                         + " NOW(6) + INTERVAL 30 DAY, 1)",
-                "sb" + sfx, orgId, "pv" + sfx);
+                "sb" + sfx, orgId, snapshotId);
         return new OrgRig(orgId, ownerToken);
     }
 

@@ -6,6 +6,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.flywaydb.core.Flyway;
 
 /**
@@ -74,6 +75,41 @@ final class ItDatabase {
         }
     }
 
+    /** 清空商业化测试数据，仅在测试准备阶段暂时移除不可变触发器。 */
+    static void clearCommercialData(org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        try (Connection conn = DriverManager.getConnection(DB_URL, "uwork", "uwork");
+                Statement st = conn.createStatement()) {
+            st.execute("DROP TRIGGER IF EXISTS plan_snapshot_no_update");
+            st.execute("DROP TRIGGER IF EXISTS plan_snapshot_no_delete");
+            st.execute("DROP TRIGGER IF EXISTS ledger_no_update");
+            st.execute("DROP TRIGGER IF EXISTS ledger_no_delete");
+            jdbc.update("DELETE FROM business_credit_ledger_entry");
+            jdbc.update("DELETE FROM business_credit_lot");
+            jdbc.update("DELETE FROM business_billing_subject");
+            jdbc.update("DELETE FROM business_order");
+            jdbc.update("DELETE FROM business_organization_member_quota");
+            jdbc.update("DELETE FROM business_organization_policy");
+            jdbc.update("DELETE FROM business_organization_invitation");
+            jdbc.update("DELETE FROM business_subscription");
+            jdbc.update("DELETE FROM business_plan_snapshot");
+            jdbc.update("DELETE FROM business_plan");
+            st.execute("CREATE TRIGGER ledger_no_update BEFORE UPDATE ON business_credit_ledger_entry"
+                    + " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT ="
+                    + " 'business_credit_ledger_entry is append-only'");
+            st.execute("CREATE TRIGGER ledger_no_delete BEFORE DELETE ON business_credit_ledger_entry"
+                    + " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT ="
+                    + " 'business_credit_ledger_entry is append-only'");
+            st.execute("CREATE TRIGGER plan_snapshot_no_update BEFORE UPDATE ON business_plan_snapshot"
+                    + " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT ="
+                    + " 'business_plan_snapshot is immutable'");
+            st.execute("CREATE TRIGGER plan_snapshot_no_delete BEFORE DELETE ON business_plan_snapshot"
+                    + " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT ="
+                    + " 'business_plan_snapshot is immutable'");
+        } catch (Exception e) {
+            throw new IllegalStateException("商业化测试数据清理失败", e);
+        }
+    }
+
     static synchronized void reset() {
         IllegalStateException lastFailure = null;
         for (int attempt = 0; attempt < 4; attempt++) {
@@ -137,10 +173,11 @@ final class ItDatabase {
         }
     }
 
-    /** 迁移链重放（与服务启动自动迁移同源；连接指向泳道库 URL，并行泳道下无冲突）。 */
+    /** 迁移链重放与启动同源；隔离 IT 显式授权 V5，生产默认守卫不变。 */
     static void migrate() {
         Flyway.configure()
                 .dataSource(DB_URL, "uwork", "uwork")
+                .placeholders(Map.of("commercial_reset_authorized", "true"))
                 .load()
                 .migrate();
     }

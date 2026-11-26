@@ -1,3 +1,6 @@
+import type { CreateOrderInput, OrderView, PublicPlanView } from "../src/renderer/src/api";
+import type { SubscriptionView } from "../src/renderer/src/subscription";
+
 // 视觉走查桩桥：种子数据驱动真实页面渲染（dev 专用，不进产品构建）
 const ok = (body: unknown) => Promise.resolve({ status: 200, body });
 
@@ -9,6 +12,79 @@ const emit = (sessionId: string, event: Record<string, unknown>) => {
 
 // 桩持久化：只记住明度选择（模拟 settings.device.json；跨文档重载保留）
 let appearanceMode = localStorage.getItem("uw-qa-mode") ?? "light";
+
+const publicPlans: PublicPlanView[] = [
+  {
+    plan_id: "plan-personal-monthly", name: "个人月付", audience: "personal", status: "active",
+    price: 19.9, currency: "CNY", billing_cycle: "monthly", credits_included: 2000,
+    bonus_credits: 200, validity_days: 365, seat_count: null, config_version: 1,
+  },
+  {
+    plan_id: "plan-personal-advanced", name: "个人进阶月付", audience: "personal", status: "active",
+    price: 59.9, currency: "CNY", billing_cycle: "monthly", credits_included: 8000,
+    bonus_credits: 800, validity_days: 365, seat_count: null, config_version: 1,
+  },
+  {
+    plan_id: "plan-personal-yearly", name: "个人年付", audience: "personal", status: "active",
+    price: 199, currency: "CNY", billing_cycle: "yearly", credits_included: 24000,
+    bonus_credits: 2400, validity_days: 365, seat_count: null, config_version: 1,
+  },
+  {
+    plan_id: "plan-org-5", name: "组织 5 席", audience: "organization", status: "active",
+    price: 499, currency: "CNY", billing_cycle: "monthly", credits_included: 10000,
+    bonus_credits: 1000, validity_days: 365, seat_count: 5, config_version: 1,
+  },
+  {
+    plan_id: "plan-org-10", name: "组织 10 席", audience: "organization", status: "active",
+    price: 899, currency: "CNY", billing_cycle: "monthly", credits_included: 20000,
+    bonus_credits: 2000, validity_days: 365, seat_count: 10, config_version: 1,
+  },
+];
+
+const subscription: SubscriptionView = {
+  id: "sub-preview", status: "active", plan_snapshot_id: "snap-current",
+  plan_id: "plan-personal-monthly", code: "personal-monthly", name: "个人月付",
+  billing_cycle: "monthly", price: 19.9, currency: "CNY", credits_included: 2000,
+  bonus_credits: 200, validity_days: 365, seat_count: null,
+  period_start: "2026-11-01T00:00:00Z", period_end: "2026-12-01T00:00:00Z",
+  auto_renew: true, revision: 1,
+};
+const orders = new Map<string, OrderView>();
+const orderPolls = new Map<string, number>();
+
+function createPreviewOrder(body: CreateOrderInput) {
+  const plan = publicPlans.find((item) => item.plan_id === body.plan_id);
+  if (plan === undefined) {
+    return Promise.resolve({ status: 404, body: { code: "ORDER_INVALID_STATE" } });
+  }
+  if (plan.config_version !== body.config_version) {
+    return Promise.resolve({ status: 409, body: { code: "PLAN_CONFIG_CHANGED" } });
+  }
+  const id = `ord-preview-${orders.size + 1}`;
+  const order: OrderView = {
+    id,
+    order_type: plan.billing_cycle === subscription.billing_cycle && plan.price > subscription.price
+      ? "upgrade" : "first",
+    status: "created",
+    amount: plan.price.toFixed(2),
+    out_trade_no: `preview-${id}`,
+    code_url: `https://pay.example/qr?order=${id}`,
+  };
+  orders.set(id, order);
+  return Promise.resolve({ status: 201, body: order });
+}
+
+function getPreviewOrder(orderId: string) {
+  const order = orders.get(orderId);
+  if (order === undefined) {
+    return Promise.resolve({ status: 404, body: { code: "ORDER_NOT_FOUND" } });
+  }
+  const polls = (orderPolls.get(orderId) ?? 0) + 1;
+  orderPolls.set(orderId, polls);
+  const current = polls >= 2 ? { ...order, status: "paid" as const } : order;
+  orders.set(orderId, current);
+  return Promise.resolve({ status: 200, body: current });
+}
 
 function replyScript(sessionId: string, agentId = "agent-stub") {
   const replyId = `reply-${sessionId}`;
@@ -53,15 +129,16 @@ const stub = {
     leave: () => ok({}),
   },
   billing: {
-    balance: () => ok({ account_id: "rz5smlrf7xcn", balance: "128.50", lots: [
-      { lot_id: "lot1", source: "trial", remaining: "28.50", expires_at: "2026-12-31", plan_version_id: "pv-stub" },
-      { lot_id: "lot2", source: "purchase", remaining: "100.00", expires_at: "2027-11-24", plan_version_id: null },
+    balance: () => ok({ account_id: "rz5smlrf7xcn", balance: 128.5, lots: [
+      { lot_id: "lot-trial", source: "trial", remaining: 28.5, expires_at: "2026-12-31", plan_snapshot_id: "snap-trial" },
+      { lot_id: "lot-renewal", source: "renewal", remaining: 50, expires_at: "2027-01-01", plan_snapshot_id: "snap-old" },
+      { lot_id: "lot-resource", source: "purchase", remaining: 50, expires_at: "2027-11-24", plan_snapshot_id: null },
     ] }),
     pricing: () => ok({ models: [], upcoming: [] }),
-    plans: () => Promise.resolve({ status: 200, body: [] }),
-    createOrder: () => ok({}),
-    getOrder: () => ok({}),
-    subscription: () => Promise.resolve({ status: 404, body: { code: "SUBSCRIPTION_NOT_FOUND" } }),
+    plans: () => ok(publicPlans),
+    createOrder: createPreviewOrder,
+    getOrder: getPreviewOrder,
+    subscription: () => ok(subscription),
     setAutoRenew: () => ok({}),
     cancelSubscription: () => ok({}),
     ledger: () => ok({ page: 0, size: 20, total: 1, items: [{ occurred_at: "2026-11-23T13:40:00", type: "consume", credits: "12.51", lot_id: null, ref_type: "session", ref_id: "sess-stub", precision: "final" }] }),

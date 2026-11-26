@@ -6,6 +6,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
 import java.util.List;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -51,10 +54,7 @@ class FulfillmentIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -63,32 +63,29 @@ class FulfillmentIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         ItAccounts.seedOrganization(mvc, mailBox, jdbc, ORG_ID, "p4-f8-owner@example.com", 3);
+        String basePlanId = ItPlans.snapshotPlanId(jdbc, "organization", ORG_ID);
+        try (Connection conn = DriverManager.getConnection(ItDatabase.dbUrl(), "uwork", "uwork");
+                Statement st = conn.createStatement()) {
+            st.execute("DROP TRIGGER IF EXISTS plan_snapshot_no_update");
+            jdbc.update("UPDATE business_plan_snapshot SET price = 100 WHERE plan_id = ?", basePlanId);
+            st.execute("CREATE TRIGGER plan_snapshot_no_update BEFORE UPDATE ON business_plan_snapshot"
+                    + " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT ="
+                    + " 'business_plan_snapshot is immutable'");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
         ownerToken = ItAccounts.loginEmail(mvc, "p4-f8-owner@example.com");
         ItAccounts.seedOrgMember(mvc, mailBox, jdbc, ORG_ID, "p4-f8-member@example.com", "member");
         outsiderToken = ItAccounts.registerUser(mvc, mailBox, jdbc, "p4-f8-outsider@example.com");
-        // 升级版本 v2（价格 200、席位 5）与 v3（价格 300、席位 8）
+        ItPlans.insertPlan(jdbc, "pl00000f802", "organization", new java.math.BigDecimal("200"),
+                "monthly", new java.math.BigDecimal("2000"), java.math.BigDecimal.ZERO, null, 5,
+                "active");
+        ItPlans.insertPlan(jdbc, "pl00000f803", "organization", new java.math.BigDecimal("300"),
+                "monthly", new java.math.BigDecimal("3000"), java.math.BigDecimal.ZERO, null, 8,
+                "active");
         jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status, published_at)"
-                        + " SELECT 'pv00000f802', plan_id, 2, 200, 'CNY', 'monthly', 2000, 5,"
-                        + " 'published', NOW(6) FROM business_plan_version WHERE id = (SELECT"
-                        + " plan_version_id FROM business_subscription WHERE owner_type ="
-                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due'))",
-                ORG_ID);
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status, published_at)"
-                        + " SELECT 'pv00000f803', plan_id, 3, 300, 'CNY', 'monthly', 3000, 8,"
-                        + " 'published', NOW(6) FROM business_plan_version WHERE id = (SELECT"
-                        + " plan_version_id FROM business_subscription WHERE owner_type ="
-                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due'))",
-                ORG_ID);
-        // 基线版本价 100（差价断言基底）＋剩余约 15 天（运行时按同公式核对，避免边界抖动）
-        jdbc.update(
-                "UPDATE business_plan_version SET price = 100 WHERE id = (SELECT"
-                        + " plan_version_id FROM business_subscription WHERE owner_type ="
-                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due'))",
-                ORG_ID);
+                "UPDATE business_plan SET price = 100 WHERE id = ?",
+                ItPlans.snapshotPlanId(jdbc, "organization", ORG_ID));
         jdbc.update(
                 "UPDATE business_subscription SET period_start = NOW(6) - INTERVAL 15 DAY,"
                         + " period_end = NOW(6) + INTERVAL 15 DAY WHERE owner_type ="
@@ -100,7 +97,7 @@ class FulfillmentIT extends ItBase {
 
     @Test
     void 升级回调P6差价公式_席位即时_旧批次不收回() throws Exception {
-        MvcResult created = order(ownerToken, "pv00000f802", 5)
+        MvcResult created = order(ownerToken, "pl00000f802", 1)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.order_type").value("upgrade"))
                 .andReturn();
@@ -124,13 +121,13 @@ class FulfillmentIT extends ItBase {
         pay(orderId);
         // 版本切换＋新批次（2000）＋旧批次保留
         assertThat(jdbc.queryForObject(
-                        "SELECT pv.id FROM business_subscription s JOIN business_plan_version pv"
-                                + " ON pv.id = s.plan_version_id WHERE s.owner_type ="
+                        "SELECT ps.plan_id FROM business_subscription s JOIN business_plan_snapshot ps"
+                                + " ON ps.id = s.plan_snapshot_id WHERE s.owner_type ="
                                 + " 'organization' AND s.owner_id = ? AND s.status IN"
                                 + " ('active','past_due')",
                         String.class,
                         ORG_ID))
-                .isEqualTo("pv00000f802");
+                .isEqualTo("pl00000f802");
         assertThat(jdbc.queryForObject(
                         "SELECT COUNT(*) FROM business_credit_lot WHERE owner_type ="
                                 + " 'organization' AND owner_id = ?",
@@ -150,12 +147,91 @@ class FulfillmentIT extends ItBase {
     // ===== 履业-5：席位缩减占用校验 =====
 
     @Test
-    void 席位缩减低于占用拒ORG_SEAT_REDUCE_BLOCKED_不低于占用允许() throws Exception {
-        // 占用=owner+member（2 active）
-        order(ownerToken, "pv00000f802", 1)
+    void 不同席位套餐独立配置_低席位套餐不改变当前订阅() throws Exception {
+        try (Connection conn = DriverManager.getConnection(ItDatabase.dbUrl(), "uwork", "uwork");
+                Statement st = conn.createStatement()) {
+            st.execute("DROP TRIGGER IF EXISTS plan_snapshot_no_update");
+            jdbc.update("DELETE FROM business_order");
+            jdbc.update("UPDATE business_subscription SET status = 'active', revision = 1"
+                    + " WHERE owner_type = 'organization' AND owner_id = ?", ORG_ID);
+            st.execute("CREATE TRIGGER plan_snapshot_no_update BEFORE UPDATE ON business_plan_snapshot"
+                    + " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT ="
+                    + " 'business_plan_snapshot is immutable'");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        ItPlans.insertPlan(jdbc, "pl00000f8s2", "organization", new java.math.BigDecimal("150"),
+                "monthly", new java.math.BigDecimal("2000"), java.math.BigDecimal.ZERO, null, 2,
+                "active");
+        order(ownerToken, "pl00000f8s2", ItPlans.configVersion(jdbc, "pl00000f8s2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.order_type").value("upgrade"));
+        assertThat(ItPlans.snapshotPlanId(jdbc, "organization", ORG_ID))
+                .isNotEqualTo("pl00000f8s2");
+    }
+
+    @Test
+    void 下单拒绝目标席位低于active成员加pending邀请() throws Exception {
+        seedPending("inv00000f8s1", "seat-order-1@example.com");
+        ItPlans.insertPlan(jdbc, "pl00000f8s2", "organization", new java.math.BigDecimal("150"),
+                "monthly", new java.math.BigDecimal("2000"), java.math.BigDecimal.ZERO, null, 2,
+                "active");
+        order(ownerToken, "pl00000f8s2", 1)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ORG_SEAT_REDUCE_BLOCKED"));
-        order(ownerToken, "pv00000f802", 2).andExpect(status().isOk()); // 不低于占用允许
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_order", Integer.class)).isZero();
+    }
+
+    @Test
+    void 履约锁内复查席位不足时已付款订单转人工冲突且不发权益() throws Exception {
+        ItPlans.insertPlan(jdbc, "pl00000f8s3", "organization", new java.math.BigDecimal("200"),
+                "monthly", new java.math.BigDecimal("2000"), java.math.BigDecimal.ZERO, null, 3,
+                "active");
+        MvcResult created = order(ownerToken, "pl00000f8s3", 1)
+                .andExpect(status().isOk())
+                .andReturn();
+        String orderId = com.jayway.jsonpath.JsonPath.read(
+                created.getResponse().getContentAsString(), "$.id");
+        seedPending("inv00000f8s2", "seat-callback-1@example.com");
+        seedPending("inv00000f8s3", "seat-callback-2@example.com");
+
+        pay(orderId);
+
+        assertThat(statusOf(orderId)).isEqualTo("payment_conflict");
+        assertThat(jdbc.queryForObject(
+                "SELECT conflict_reason FROM business_order WHERE id = ?", String.class, orderId))
+                .contains("ORG_SEAT_REDUCE_BLOCKED");
+        assertThat(ItPlans.snapshotPlanId(jdbc, "organization", ORG_ID))
+                .isNotEqualTo("pl00000f8s3");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_credit_lot WHERE owner_type = 'organization'"
+                        + " AND owner_id = ?", Integer.class, ORG_ID))
+                .isZero();
+    }
+
+    @Test
+    void 履约前拒绝套餐受众与订单主体类型不匹配() throws Exception {
+        ItPlans.insertPlan(jdbc, "pl00000f8p1", "personal", new java.math.BigDecimal("30"),
+                "monthly", new java.math.BigDecimal("3000"), java.math.BigDecimal.ZERO, 30, null,
+                "active");
+        MvcResult created = order(outsiderToken, "pl00000f8p1", 1)
+                .andExpect(status().isOk())
+                .andReturn();
+        String orderId = com.jayway.jsonpath.JsonPath.read(
+                created.getResponse().getContentAsString(), "$.id");
+        jdbc.update("UPDATE business_order SET owner_type = 'organization', owner_id = ? WHERE id = ?",
+                ORG_ID, orderId);
+
+        pay(orderId);
+
+        assertThat(statusOf(orderId)).isEqualTo("payment_conflict");
+        assertThat(jdbc.queryForObject(
+                "SELECT conflict_reason FROM business_order WHERE id = ?", String.class, orderId))
+                .contains("snapshot_owner_type_mismatch");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_credit_lot WHERE owner_type = 'organization'"
+                        + " AND owner_id = ?", Integer.class, ORG_ID))
+                .isZero();
     }
 
     // ===== 履约-6：并发升级两笔已付款——仅一笔履约，另一笔 payment_conflict =====
@@ -163,8 +239,8 @@ class FulfillmentIT extends ItBase {
     @Test
     void 并发升级两笔已付款_revision匹配仅一笔履约() throws Exception {
         // 两笔不同目标版本的升级订单（expected_revision 均=1）
-        MvcResult first = order(ownerToken, "pv00000f802", 5).andExpect(status().isOk()).andReturn();
-        MvcResult second = order(ownerToken, "pv00000f803", 8).andExpect(status().isOk()).andReturn();
+        MvcResult first = order(ownerToken, "pl00000f802", 1).andExpect(status().isOk()).andReturn();
+        MvcResult second = order(ownerToken, "pl00000f803", 1).andExpect(status().isOk()).andReturn();
         String firstId = com.jayway.jsonpath.JsonPath.read(
                 first.getResponse().getContentAsString(), "$.id");
         String secondId = com.jayway.jsonpath.JsonPath.read(
@@ -186,18 +262,20 @@ class FulfillmentIT extends ItBase {
                 ORG_ID);
         assertThat(lots).isEqualTo(1);
         assertThat(jdbc.queryForObject(
-                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
-                                + " 'organization' AND owner_id = ? AND status IN"
+                        "SELECT ps.plan_id FROM business_subscription s JOIN business_plan_snapshot ps"
+                                + " ON ps.id = s.plan_snapshot_id WHERE s.owner_type ="
+                                + " 'organization' AND s.owner_id = ? AND status IN"
                                 + " ('active','past_due')",
                         String.class,
                         ORG_ID))
-                .isEqualTo("pv00000f802");
+                .isEqualTo("pl00000f802");
     }
 
     // ===== 履约-1＋履约-8：到期 canceled 存续态＋重新首购恢复 =====
 
     @Test
     void canceled存续态零席位拦截_批次独立_重新首购恢复保留组织与成员() throws Exception {
+        String basePlan = basePlanId();
         // 已购批次（存续态判定基底）
         jdbc.update(
                 "INSERT INTO business_credit_lot (id, owner_type, owner_id, source, amount,"
@@ -223,8 +301,7 @@ class FulfillmentIT extends ItBase {
                         java.math.BigDecimal.class))
                 .isEqualByComparingTo("500");
         // 重新首购（first）：恢复订阅与席位、保留组织 ID 与成员关系
-        String baseVersion = baseVersionId();
-        MvcResult repurchase = order(ownerToken, baseVersion, null)
+        MvcResult repurchase = order(ownerToken, basePlan, ItPlans.configVersion(jdbc, basePlan))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.order_type").value("first"))
                 .andReturn();
@@ -269,8 +346,8 @@ class FulfillmentIT extends ItBase {
                         + " NOW(6) - INTERVAL 1 DAY WHERE owner_type = 'organization'"
                         + " AND owner_id = ?",
                 ORG_ID);
-        String baseVersion = baseVersionId();
-        MvcResult first = order(ownerToken, baseVersion, null)
+        String basePlan = basePlanId();
+        MvcResult first = order(ownerToken, basePlan, ItPlans.configVersion(jdbc, basePlan))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.order_type").value("first"))
                 .andReturn();
@@ -278,19 +355,18 @@ class FulfillmentIT extends ItBase {
                 first.getResponse().getContentAsString(), "$.id");
         pay(firstId);
         assertThat(statusOf(firstId)).isEqualTo("paid");
-        // 第二轮：再次到期 → 同参 first 重购 → 新订单（现状回读已付旧单——红）
         jdbc.update(
                 "UPDATE business_subscription SET status = 'canceled', period_end ="
                         + " NOW(6) - INTERVAL 1 DAY WHERE owner_type = 'organization'"
                         + " AND owner_id = ?",
                 ORG_ID);
-        MvcResult second = order(ownerToken, baseVersion, null)
+        MvcResult second = order(ownerToken, basePlan, ItPlans.configVersion(jdbc, basePlan))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.order_type").value("first"))
                 .andReturn();
         String secondId = com.jayway.jsonpath.JsonPath.read(
                 second.getResponse().getContentAsString(), "$.id");
-        assertThat(secondId).isNotEqualTo(firstId); // 已付旧键已释放，回读不命中
+        assertThat(secondId).isNotEqualTo(firstId);
         assertThat(statusOf(secondId)).isEqualTo("created");
         pay(secondId);
         assertThat(statusOf(secondId)).isEqualTo("paid");
@@ -306,7 +382,8 @@ class FulfillmentIT extends ItBase {
 
     @Test
     void 建团回调窗口内账号已归属他组织_payment_conflict不建团不退款() throws Exception {
-        MvcResult created = order(outsiderToken, baseVersionId(), null, "将冲突的团队", null)
+        String basePlan = basePlanId();
+        MvcResult created = order(outsiderToken, basePlan, ItPlans.configVersion(jdbc, basePlan), "将冲突的团队", null)
                 .andExpect(status().isOk())
                 .andReturn();
         String orderId = com.jayway.jsonpath.JsonPath.read(
@@ -342,6 +419,27 @@ class FulfillmentIT extends ItBase {
     }
 
     // ===== 退订面：订阅卡/auto-renew/退订（权益保留至 period_end）=====
+
+    @Test
+    void 组织自动续费拒绝个人受众快照() throws Exception {
+        ItPlans.insertPlan(jdbc, "pl00000f8p2", "personal", new java.math.BigDecimal("30"),
+                "monthly", new java.math.BigDecimal("3000"), java.math.BigDecimal.ZERO, 30, null,
+                "active");
+        String snapshotId = ItPlans.insertSnapshot(jdbc, "ps00000f8p2", "pl00000f8p2");
+        jdbc.update("UPDATE business_subscription SET plan_snapshot_id = ?, auto_renew = 0"
+                + " WHERE owner_type = 'organization' AND owner_id = ?", snapshotId, ORG_ID);
+
+        mvc.perform(patch("/api/v1/organizations/" + ORG_ID + "/subscription/auto-renew")
+                        .header("Authorization", ItAccounts.bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ORDER_INVALID_STATE"));
+        assertThat(jdbc.queryForObject(
+                "SELECT auto_renew FROM business_subscription WHERE owner_type = 'organization'"
+                        + " AND owner_id = ?", Integer.class, ORG_ID))
+                .isZero();
+    }
 
     @Test
     void 订阅卡_autoRenew开关审计_退订保留权益至期末() throws Exception {
@@ -383,14 +481,19 @@ class FulfillmentIT extends ItBase {
 
     // ===== 装配助手 =====
 
-    private String baseVersionId() {
-        List<String> ids =
-                jdbc.query(
-                        "SELECT s.plan_version_id FROM business_subscription s WHERE s.owner_type"
-                                + " = 'organization' AND s.owner_id = ? LIMIT 1",
-                        (rs, i) -> rs.getString(1),
-                        ORG_ID);
-        return ids.get(0);
+    private void seedPending(String invitationId, String email) {
+        jdbc.update(
+                "INSERT INTO business_organization_invitation (id, organization_id, invited_email,"
+                        + " role, token_hash, invited_by, expires_at, status) VALUES"
+                        + " (?, ?, ?, 'member', ?, (SELECT id FROM business_account WHERE"
+                        + " primary_email = 'p4-f8-owner@example.com'), NOW(6) + INTERVAL 72 HOUR,"
+                        + " 'pending')",
+                invitationId, ORG_ID, email,
+                cn.hutool.crypto.digest.DigestUtil.sha256Hex(invitationId));
+    }
+
+    private String basePlanId() {
+        return ItPlans.snapshotPlanId(jdbc, "organization", ORG_ID, false);
     }
 
     private String statusOf(String orderId) {
@@ -399,10 +502,10 @@ class FulfillmentIT extends ItBase {
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder orderBody(
-            String token, String planVersionId, Integer seats, String orgName) {
-        StringBuilder body = new StringBuilder("{\"plan_version_id\":\"" + planVersionId + "\"");
-        if (seats != null) {
-            body.append(",\"seats\":").append(seats);
+            String token, String planId, Integer configVersion, String orgName) {
+        StringBuilder body = new StringBuilder("{\"plan_id\":\"" + planId + "\"");
+        if (configVersion != null) {
+            body.append(",\"config_version\":").append(configVersion);
         }
         if (orgName != null) {
             body.append(",\"organization_name\":\"").append(orgName).append("\"");
@@ -414,14 +517,14 @@ class FulfillmentIT extends ItBase {
     }
 
     private org.springframework.test.web.servlet.ResultActions order(
-            String token, String planVersionId, Integer seats) throws Exception {
-        return mvc.perform(orderBody(token, planVersionId, seats, null));
+            String token, String planId, Integer configVersion) throws Exception {
+        return mvc.perform(orderBody(token, planId, configVersion, null));
     }
 
     private org.springframework.test.web.servlet.ResultActions order(
-            String token, String planVersionId, Integer seats, String orgName, String creditCode)
+            String token, String planId, Integer configVersion, String orgName, String creditCode)
             throws Exception {
-        return mvc.perform(orderBody(token, planVersionId, seats, orgName));
+        return mvc.perform(orderBody(token, planId, configVersion, orgName));
     }
 
     private void pay(String orderId) throws Exception {

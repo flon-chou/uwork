@@ -1,19 +1,50 @@
 package com.uwork.server.gateway.dto;
 
-import tools.jackson.databind.JsonNode;
+import com.uwork.server.gateway.ChannelRepository.ChannelRow;
 import java.time.Instant;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
-/** 渠道视图（api_key 永不回显——只回「已配置」＋更新时间；软件设计 §6.9）。 */
+/** 渠道卡片与编辑抽屉视图，密钥只回已配置状态。 */
 public record ChannelResponse(
         String id,
         String name,
         String provider,
-        String base_url,
-        int priority,
-        int weight,
-        JsonNode retry_policy,
-        JsonNode param_mapping,
-        JsonNode model_catalog,
+        String provider_label,
         String status,
         boolean api_key_configured,
-        Instant updated_at) {}
+        int model_count,
+        String custom_base_url,
+        String custom_protocol,
+        JsonNode model_catalog,
+        Instant last_probe_at,
+        Boolean last_probe_ok,
+        Integer last_probe_http_status,
+        Integer last_probe_latency_ms,
+        Instant updated_at) {
+
+    public static ChannelResponse of(ChannelRow row, String providerLabel, ObjectMapper mapper) {
+        JsonNode catalog;
+        try {
+            catalog = mapper.readTree(row.modelCatalogJson());
+        } catch (Exception e) {
+            catalog = mapper.createArrayNode();
+        }
+        return new ChannelResponse(
+                row.id(),
+                row.name(),
+                row.provider(),
+                providerLabel,
+                row.status(),
+                row.apiKeyCipher() != null && row.apiKeyCipher().length > 0,
+                catalog.size(),
+                row.customBaseUrl(),
+                row.customProtocol(),
+                catalog,
+                row.lastProbeAt() == null ? null : row.lastProbeAt().toInstant(),
+                row.lastProbeOk(),
+                row.lastProbeHttpStatus(),
+                row.lastProbeLatencyMs(),
+                row.updatedAt() == null ? null : row.updatedAt().toInstant());
+    }
+}

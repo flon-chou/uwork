@@ -40,22 +40,16 @@ class OrgMigrationIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_invitation");
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         mailBox.clear();
-        // 直插组织＋邀请（名单 3：1 已加入、2 待响应）；席位经订阅版本行表达（10）
+        // 直插组织＋邀请（名单 3：1 已加入、2 待响应）；席位经订阅快照表达（10）。
         jdbc.update("INSERT INTO business_organization (id, name, owner_account_id, status)"
                 + " VALUES (?, '旧企业客户甲', 'acc0000000o', 'active')", ORG);
-        jdbc.update("INSERT INTO business_plan (id, code, audience, status)"
-                + " VALUES ('pln0000000o', 'org-transitional', 'organization', 'published')");
-        jdbc.update("INSERT INTO business_plan_version (id, plan_id, version, price, billing_cycle,"
-                + " credits_included, seat_count, status) VALUES ('plv0000000o', 'pln0000000o', 1, 0,"
-                + " 'monthly', 10000, 10, 'published')");
-        jdbc.update("INSERT INTO business_subscription (id, owner_type, owner_id, plan_version_id,"
-                + " status, period_start, period_end) VALUES ('sub0000000o', 'organization', ?,"
-                + " 'plv0000000o', 'active', NOW(6), DATE_ADD(NOW(6), INTERVAL 30 DAY))", ORG);
+        ItPlans.insertPlan(jdbc, "pln0000000o", "organization", java.math.BigDecimal.ZERO,
+                "monthly", new java.math.BigDecimal("10000"), java.math.BigDecimal.ZERO, null,
+                10, "active");
+        ItPlans.insertSubscription(jdbc, "sub0000000o", "organization", ORG,
+                ItPlans.insertSnapshot(jdbc, "psn0000000o", "pln0000000o"));
         insertInvitation("inv00000001", "joined@example.com", "accepted", "acc0000000j");
         insertInvitation("inv00000002", "pending1@example.com", "pending", null);
         insertInvitation("inv00000003", "pending2@example.com", "pending", null);

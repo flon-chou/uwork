@@ -1,0 +1,161 @@
+{
+  "models": [
+    {
+      "model_id": "qwen-flash",
+      "label": "Qwen-Flash",
+      "provider": "dashscope",
+      "context_size": 1000000,
+      "supported_levels": ["off", "low", "medium", "high", "max"],
+      "default_level": "medium",
+      "default_window_ratio": 0.50,
+      "level_map": {
+        "off": {"enable_thinking": false},
+        "low": {"enable_thinking": true, "thinking_budget": 4096},
+        "medium": {"enable_thinking": true, "thinking_budget": 8192},
+        "high": {"enable_thinking": true, "thinking_budget": 16384},
+        "max": {"enable_thinking": true, "thinking_budget": 32768}
+      },
+      "thinking_ineffective_risk": false
+    },
+    {
+      "model_id": "qwen-plus",
+      "label": "Qwen-Plus",
+      "provider": "dashscope",
+      "context_size": 1000000,
+      "supported_levels": ["off", "low", "medium", "high", "max"],
+      "default_level": "medium",
+      "default_window_ratio": 0.50,
+      "level_map": {
+        "off": {"enable_thinking": false},
+        "low": {"enable_thinking": true, "thinking_budget": 4096},
+        "medium": {"enable_thinking": true, "thinking_budget": 8192},
+        "high": {"enable_thinking": true, "thinking_budget": 16384},
+        "max": {"enable_thinking": true, "thinking_budget": 32768}
+      },
+      "thinking_ineffective_risk": false
+    },
+    {
+      "model_id": "deepseek-chat",
+      "label": "DeepSeek Chat",
+      "provider": "deepseek",
+      "context_size": 1000000,
+      "supported_levels": ["off", "high", "max"],
+      "default_level": "high",
+      "default_window_ratio": 0.50,
+      "level_map": {
+        "off": {"reasoning_effort": null},
+        "high": {"reasoning_effort": "high"},
+        "max": {"reasoning_effort": "max"}
+      },
+      "thinking_ineffective_risk": false
+    },
+    {
+      "model_id": "deepseek-reasoner",
+      "label": "DeepSeek Reasoner",
+      "provider": "deepseek",
+      "context_size": 1000000,
+      "supported_levels": ["high", "max"],
+      "default_level": "high",
+      "default_window_ratio": 0.50,
+      "level_map": {
+        "high": {"reasoning_effort": "high"},
+        "max": {"reasoning_effort": "max"}
+      },
+      "thinking_ineffective_risk": false
+    },
+    {
+      "model_id": "glm-4-flash",
+      "label": "GLM-4-Flash",
+      "provider": "zhipu",
+      "context_size": 128000,
+      "supported_levels": ["off", "low", "medium", "high", "max"],
+      "default_level": "high",
+      "default_window_ratio": 0.50,
+      "level_map": {
+        "off": {"enable_thinking": false},
+        "low": {"enable_thinking": true, "reasoning_effort": "low"},
+        "medium": {"enable_thinking": true, "reasoning_effort": "high"},
+        "high": {"enable_thinking": true, "reasoning_effort": "high"},
+        "max": {"enable_thinking": true, "reasoning_effort": "max"}
+      },
+      "thinking_ineffective_risk": true
+    },
+    {
+      "model_id": "moonshot-v1-8k",
+      "label": "Kimi Moonshot v1 8K",
+      "provider": "moonshot",
+      "context_size": 8192,
+      "supported_levels": ["off"],
+      "default_level": "off",
+      "default_window_ratio": 0.50,
+      "level_map": {
+        "off": {"reasoning_effort": null}
+      },
+      "thinking_ineffective_risk": false
+    },
+    {
+      "model_id": "kimi-k2.5",
+      "label": "Kimi K2.5",
+      "provider": "moonshot",
+      "context_size": 262144,
+      "supported_levels": ["off", "low", "medium", "high", "max"],
+      "default_level": "high",
+      "default_window_ratio": 0.50,
+      "level_map": {
+        "off": {"enable_thinking": false},
+        "low": {"enable_thinking": true},
+        "medium": {"enable_thinking": true},
+        "high": {"enable_thinking": true},
+        "max": {"enable_thinking": true}
+      },
+      "thinking_ineffective_risk": false
+    },
+    {
+      "model_id": "MiniMax-M2.7",
+      "label": "MiniMax M2.7",
+      "provider": "minimax",
+      "context_size": 204800,
+      "supported_levels": ["off", "low", "medium", "high", "max"],
+      "default_level": "medium",
+      "default_window_ratio": 0.50,
+      "level_map": {
+        "off": {"thinking_enable": false},
+        "low": {"thinking_enable": true},
+        "medium": {"thinking_enable": true},
+        "high": {"thinking_enable": true},
+        "max": {"thinking_enable": true}
+      },
+      "thinking_ineffective_risk": false
+    },
+    {
+      "model_id": "gpt-4o-mini",
+      "label": "GPT-4o Mini",
+      "provider": "openai",
+      "context_size": 128000,
+      "supported_levels": ["off"],
+      "default_level": "off",
+      "default_window_ratio": 0.50,
+      "level_map": {
+        "off": {"reasoning_effort": null}
+      },
+      "thinking_ineffective_risk": false
+    },
+    {
+      "model_id": "o4-mini",
+      "label": "o4-mini",
+      "provider": "openai",
+      "context_size": 200000,
+      "supported_levels": ["off", "low", "medium", "high", "max"],
+      "default_level": "medium",
+      "default_window_ratio": 0.50,
+      "level_map": {
+        "off": {"reasoning_effort": "none"},
+        "low": {"reasoning_effort": "low"},
+        "medium": {"reasoning_effort": "medium"},
+        "high": {"reasoning_effort": "high"},
+        "max": {"reasoning_effort": "xhigh"}
+      },
+      "thinking_ineffective_risk": false
+    }
+  ]
+}

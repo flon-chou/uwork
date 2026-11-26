@@ -31,6 +31,7 @@ public final class FakeUpstreamServer {
             + "{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":\"stop\"}],"
             + "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}";
     private volatile int failStatus = 0;
+    private final AtomicInteger failRequestsRemaining = new AtomicInteger();
     // 闩锁流（T06 守卫-1）：先发 beforePause 后阻塞在 latch，放行后发 afterResume——确定性竞争窗口，
     // 不用随机 sleep 猜测流中观测时序
     private volatile CountDownLatch pauseLatch = null;
@@ -65,9 +66,11 @@ public final class FakeUpstreamServer {
                 exchange.getRequestURI().getPath(),
                 new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8),
                 exchange.getRequestHeaders()));
-        if (failStatus > 0) {
+        int sequencedFailure = failRequestsRemaining.getAndUpdate(value -> Math.max(0, value - 1));
+        int responseFailureStatus = sequencedFailure > 0 ? 500 : failStatus;
+        if (responseFailureStatus > 0) {
             byte[] body = "{\"error\":{\"message\":\"injected\"}}".getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(failStatus, body.length);
+            exchange.sendResponseHeaders(responseFailureStatus, body.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(body);
             }
@@ -144,6 +147,10 @@ public final class FakeUpstreamServer {
 
     public void setFailStatus(int status) {
         this.failStatus = status;
+    }
+
+    public void failRequestsBeforeSuccess(int count) {
+        failRequestsRemaining.set(count);
     }
 
     public int requestCount() {

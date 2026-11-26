@@ -55,13 +55,12 @@ export function MySubscriptionCard() {
 
   const daysLeft = remainingDays(data.period_end);
   const totalDays = cycleDays(data.billing_cycle);
-  const currentPrice = Number(data.price);
-  const candidates = (plans ?? [])
-    .filter((plan) => plan.audience === "personal")
-    .flatMap((plan) => plan.versions)
-    .filter((version) => (version.billing_cycle === "monthly" || version.billing_cycle === "yearly")
-      && version.billing_cycle === data.billing_cycle && Number(version.price) > currentPrice);
-  const upgrade = candidates[0];
+  const currentPrice = data.price;
+  const currentPlans = (plans ?? []).filter((plan) => plan.audience === "personal" && plan.status === "active"
+    && (plan.billing_cycle === "monthly" || plan.billing_cycle === "yearly")
+    && plan.billing_cycle === data.billing_cycle);
+  const renewal = currentPlans.find((plan) => plan.price === currentPrice) ?? currentPlans[0];
+  const upgrade = currentPlans.find((plan) => plan.price > currentPrice);
   const due = upgrade === undefined ? null : upgradeDue(data.price, upgrade.price, daysLeft, totalDays);
 
   const toggleAutoRenew = async (enabled: boolean) => {
@@ -82,22 +81,27 @@ export function MySubscriptionCard() {
   return (
     <Card data-testid="my-subscription" title="我的套餐" style={{ marginTop: 16 }}
       extra={data.status === "active" && upgrade !== undefined ? (
-        <PlanPurchaseFlow versionId={upgrade.plan_version_id} label="升级" title="升级套餐（差价明细）"
+        <PlanPurchaseFlow planId={upgrade.plan_id} configVersion={upgrade.config_version}
+          label="升级" title="升级套餐（差价明细）"
           description={(
             <div data-testid="upgrade-detail">
-              <Typography.Paragraph>当前版本 ¥{data.price} → 新版本 ¥{upgrade.price}（{CYCLE_LABELS[data.billing_cycle]}）</Typography.Paragraph>
-              <Typography.Paragraph>差价 = (¥{upgrade.price} − ¥{data.price}) × {daysLeft}/{totalDays} 天 = <strong>¥{due}</strong></Typography.Paragraph>
+              <Typography.Paragraph>当前套餐 ¥{data.price.toFixed(2)} → 新套餐 ¥{upgrade.price.toFixed(2)}（{CYCLE_LABELS[data.billing_cycle]}）</Typography.Paragraph>
+              <Typography.Paragraph>差价 = (¥{upgrade.price.toFixed(2)} − ¥{data.price.toFixed(2)}) × {daysLeft}/{totalDays} 天 = <strong>¥{due}</strong></Typography.Paragraph>
               <Typography.Paragraph type="secondary">支付回调后立即生效；已入账批次不收回。</Typography.Paragraph>
             </div>
           )} />
-      ) : data.status === "past_due" ? (
-        <PlanPurchaseFlow versionId={data.plan_version_id} label="恢复续订" />
-      ) : data.status === "canceled" ? (
-        <PlanPurchaseFlow versionId={data.plan_version_id} label="重新购买" />
+      ) : data.status === "past_due" && renewal !== undefined ? (
+        <PlanPurchaseFlow planId={renewal.plan_id} configVersion={renewal.config_version} label="恢复续订" />
+      ) : data.status === "canceled" && renewal !== undefined ? (
+        <PlanPurchaseFlow planId={renewal.plan_id} configVersion={renewal.config_version} label="重新购买" />
       ) : null}>
       <Descriptions column={2} size="small">
+        <Descriptions.Item label="套餐">{data.name}（{data.code}）</Descriptions.Item>
+        <Descriptions.Item label="套餐快照">{data.plan_snapshot_id}</Descriptions.Item>
         <Descriptions.Item label="周期">{CYCLE_LABELS[data.billing_cycle] ?? data.billing_cycle}</Descriptions.Item>
-        <Descriptions.Item label="价格">¥{data.price}</Descriptions.Item>
+        <Descriptions.Item label="价格">{data.currency} {data.price.toFixed(2)}</Descriptions.Item>
+        <Descriptions.Item label="快照积分">{data.credits_included}（赠送 {data.bonus_credits}）</Descriptions.Item>
+        <Descriptions.Item label="积分有效期">{data.validity_days == null ? "长期有效" : `${data.validity_days} 天`}</Descriptions.Item>
         <Descriptions.Item label="到期">{formatDate(data.period_end)}</Descriptions.Item>
         <Descriptions.Item label="状态">
           <Tag color={data.status === "active" ? "success" : data.status === "past_due" ? "warning" : "default"}>{data.status}</Tag>

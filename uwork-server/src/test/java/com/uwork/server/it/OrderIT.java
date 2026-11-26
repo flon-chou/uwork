@@ -41,7 +41,7 @@ class OrderIT extends ItBase {
     private String adminToken;
     private String memberToken;
     private String outsiderToken;
-    private String upgradeVersionId;
+    private String upgradePlanId;
 
     @BeforeEach
     void setup() throws Exception {
@@ -58,10 +58,7 @@ class OrderIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -70,44 +67,57 @@ class OrderIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         ItAccounts.seedOrganization(mvc, mailBox, jdbc, ORG_ID, "p4-o-owner@example.com", 3);
+        jdbc.update("UPDATE business_plan SET price = 100 WHERE id = ?",
+                ItPlans.snapshotPlanId(jdbc, "organization", ORG_ID));
         ownerToken = ItAccounts.loginEmail(mvc, "p4-o-owner@example.com");
         adminToken = ItAccounts.seedOrgMember(mvc, mailBox, jdbc, ORG_ID, "p4-o-admin@example.com", "admin");
         memberToken = ItAccounts.seedOrgMember(mvc, mailBox, jdbc, ORG_ID, "p4-o-member@example.com", "member");
         outsiderToken = ItAccounts.registerUser(mvc, mailBox, jdbc, "p4-o-outsider@example.com");
-        // 同套餐升级版本 v2（席位 3→5、价格 100→200）
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status, published_at)"
-                        + " SELECT 'pv00000o002', plan_id, 2, 200, 'CNY', 'monthly', 2000, 5,"
-                        + " 'published', NOW(6) FROM business_plan_version WHERE id = (SELECT"
-                        + " plan_version_id FROM business_subscription WHERE owner_type ="
-                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due'))",
-                ORG_ID);
-        upgradeVersionId = "pv00000o002";
-        // 试用与个人受众版本（audience 负例）
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pl00000o0t1',"
-                        + " 'it-plan-trial-t14', 'trial', 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status, published_at)"
-                        + " VALUES ('pv00000o0t1', 'pl00000o0t1', 1, 0, 'CNY', 'monthly', 10, 1,"
-                        + " 'published', NOW(6))");
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pl00000o0p1',"
-                        + " 'it-plan-personal-t14', 'personal', 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, status, published_at) VALUES"
-                        + " ('pv00000o0p1', 'pl00000o0p1', 1, 30, 'CNY', 'monthly', 3000,"
-                        + " 'published', NOW(6))");
+        // 同套餐升级配置（席位 3→5、价格 100→200）
+        upgradePlanId = "pl00000o002";
+        ItPlans.insertPlan(jdbc, upgradePlanId, "organization", new java.math.BigDecimal("200"),
+                "monthly", new java.math.BigDecimal("2000"), java.math.BigDecimal.ZERO, null, 5,
+                "active");
+        // 试用与个人受众套餐（audience 负例）
+        ItPlans.insertPlan(jdbc, "pl00000o0t1", "trial", java.math.BigDecimal.ZERO, "monthly",
+                java.math.BigDecimal.TEN, java.math.BigDecimal.ZERO, null, null, "active");
+        ItPlans.insertPlan(jdbc, "pl00000o0p1", "personal", new java.math.BigDecimal("30"),
+                "monthly", new java.math.BigDecimal("3000"), java.math.BigDecimal.ZERO, null,
+                null, "active");
+    }
+
+    @Test
+    void 下单生成当前套餐快照并拒绝过期配置版本() throws Exception {
+        String planId = orgPlanId();
+        int version = ItPlans.configVersion(jdbc, planId);
+        mvc.perform(orderBody(ownerToken, planId, version, null, null))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.plan_snapshot_id").isNotEmpty());
+        jdbc.update("UPDATE business_plan SET price = 399, config_version = config_version + 1 WHERE id = ?", planId);
+        jdbc.update("DELETE FROM business_order");
+        mvc.perform(orderBody(ownerToken, planId, version, null, null))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PLAN_CONFIG_CHANGED"));
+    }
+
+    @Test
+    void 下单拒绝席位与支付渠道字段() throws Exception {
+        mvc.perform(post("/api/v1/orders")
+                        .header("Authorization", ItAccounts.bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"plan_id\":\"" + orgPlanId() + "\",\"config_version\":1,"
+                                + "\"seats\":3,\"channel\":\"fake\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ORDER_INVALID_STATE"));
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_order", Integer.class)).isZero();
     }
 
     // ===== 订单-1：资料快照＋business_key 幂等（同参回读/异参拒）=====
 
     @Test
     void 下单资料快照持久化_同键同参回读_异参ORDER_REQUEST_CONFLICT() throws Exception {
-        MvcResult created = upgradeOrder(ownerToken, 5)
+        MvcResult created = upgradeOrder(ownerToken, 1)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.order_type").value("upgrade"))
                 .andExpect(jsonPath("$.status").value("created"))
@@ -130,17 +140,24 @@ class OrderIT extends ItBase {
                         orderId))
                 .isEqualTo(1);
         // 同键同参 → 回读原订单（不建第二行）
-        MvcResult replay = upgradeOrder(ownerToken, 5).andExpect(status().isOk()).andReturn();
+        MvcResult replay = upgradeOrder(ownerToken, 1).andExpect(status().isOk()).andReturn();
         assertThat((String) com.jayway.jsonpath.JsonPath.read(
                         replay.getResponse().getContentAsString(), "$.id"))
                 .isEqualTo(orderId);
-        // 同键异参 → ORDER_REQUEST_CONFLICT（支付前拒绝，可换参重下单）——建团意图换组织名
-        String firstVersionId = orgPlanVersionId();
-        mvc.perform(orderBody(outsiderToken, firstVersionId, null, "组织甲", null))
+        // 不同组织名称属于不同购买意图，分别建单。
+        String firstVersionId = orgPlanId();
+        int firstConfigVersion = ItPlans.configVersion(jdbc, firstVersionId);
+        mvc.perform(orderBody(outsiderToken, firstVersionId, firstConfigVersion, "组织甲", null))
                 .andExpect(status().isOk());
-        mvc.perform(orderBody(outsiderToken, firstVersionId, null, "组织乙", null))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("ORDER_REQUEST_CONFLICT"));
+        mvc.perform(orderBody(outsiderToken, firstVersionId, firstConfigVersion, "组织乙", null))
+                .andExpect(status().isOk());
+        String outsiderId = jdbc.queryForObject(
+                "SELECT id FROM business_account WHERE primary_email = 'p4-o-outsider@example.com'",
+                String.class);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_order WHERE owner_id = ? AND purchase_context LIKE"
+                        + " '%组织%'", Integer.class, outsiderId))
+                .isEqualTo(2);
         // 快照不可修改：异参拒绝后原行 purchase_context 不变
         assertThat(jdbc.queryForObject(
                         "SELECT purchase_context FROM business_order WHERE id = ?",
@@ -154,10 +171,13 @@ class OrderIT extends ItBase {
     /** F-04 红验①：同参续费首月支付履约后，次月再下单→新订单且可支付履约（现状回读已付旧单）。 */
     @Test
     void 同参续费首月支付后次月再下单建新单并履约() throws Exception {
-        jdbc.update("UPDATE business_plan_version SET price = 100 WHERE id = ?", orgPlanVersionId());
+        jdbc.update("UPDATE business_plan SET price = 100 WHERE id = ?", orgPlanId());
+        jdbc.update("UPDATE business_plan SET config_version = config_version + 1 WHERE id = ?", orgPlanId());
+        jdbc.update("DELETE FROM business_order");
+        int configVersion = ItPlans.configVersion(jdbc, orgPlanId());
         // 首月续费：创建→支付（键随终态释放）
         MvcResult month1 =
-                mvc.perform(orderBody(ownerToken, orgPlanVersionId(), 3, null, null))
+                mvc.perform(orderBody(ownerToken, orgPlanId(), configVersion, null, null))
                         .andExpect(status().isOk())
                         .andReturn();
         String firstId = com.jayway.jsonpath.JsonPath.read(
@@ -168,7 +188,7 @@ class OrderIT extends ItBase {
                 .isEqualTo("paid");
         // 次月同参再续：应建新单（现状回读已付旧单——红）
         MvcResult month2 =
-                mvc.perform(orderBody(ownerToken, orgPlanVersionId(), 3, null, null))
+                mvc.perform(orderBody(ownerToken, orgPlanId(), configVersion, null, null))
                         .andExpect(status().isOk())
                         .andReturn();
         String secondId = com.jayway.jsonpath.JsonPath.read(
@@ -191,22 +211,25 @@ class OrderIT extends ItBase {
     void 并发双击同参下单仅一笔created第二笔回读() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            // 三组并发对（组间换席位换业务键）；每组仅一笔落库、两响应同 id
-            for (int seats = 5; seats <= 7; seats++) {
-                CountDownLatch start = new CountDownLatch(1);
-                List<Future<String>> ids = new ArrayList<>();
-                for (int i = 0; i < 2; i++) {
-                    int target = seats;
-                    ids.add(pool.submit(() -> {
-                        start.await();
-                        MvcResult result =
-                                mvc.perform(orderBody(ownerToken, upgradeVersionId, target, null, null))
-                                        .andExpect(status().isOk())
-                                        .andReturn();
-                        return com.jayway.jsonpath.JsonPath.read(
-                                result.getResponse().getContentAsString(), "$.id");
-                    }));
-                }
+        // 三组不同套餐并发对；每组仅一笔落库、两响应同 id
+        for (int seatCount = 5; seatCount <= 7; seatCount++) {
+            String planId = "pl00000up" + seatCount;
+            ItPlans.insertPlan(jdbc, planId, "organization", new java.math.BigDecimal("200"),
+                    "monthly", new java.math.BigDecimal("2000"), java.math.BigDecimal.ZERO, null,
+                    seatCount, "active");
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<String>> ids = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                ids.add(pool.submit(() -> {
+                    start.await();
+                    MvcResult result =
+                            mvc.perform(orderBody(ownerToken, planId, 1, null, null))
+                                    .andExpect(status().isOk())
+                                    .andReturn();
+                    return com.jayway.jsonpath.JsonPath.read(
+                            result.getResponse().getContentAsString(), "$.id");
+                }));
+            }
                 start.countDown();
                 String first = ids.get(0).get(30, TimeUnit.SECONDS);
                 String second = ids.get(1).get(30, TimeUnit.SECONDS);
@@ -230,17 +253,17 @@ class OrderIT extends ItBase {
     @Test
     void 组织名信用代码控制字符拒ORG_NAME_INVALID_引号安全转义() throws Exception {
         // 控制字符组织名 → 400（以 JSON 转义形态发送，服务端解码后为真实控制字符；现状无校验直落库——红）
-        mvc.perform(orderBody(outsiderToken, orgPlanVersionId(), null, "坏组织\\u0001名", null))
+        mvc.perform(orderBody(outsiderToken, orgPlanId(), ItPlans.configVersion(jdbc, orgPlanId()), "坏组织\\u0001名", null))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("ORG_NAME_INVALID"));
         // 控制字符信用代码 → 400
-        mvc.perform(orderBody(outsiderToken, orgPlanVersionId(), null, "正常组织", "9133\\u0007X"))
+        mvc.perform(orderBody(outsiderToken, orgPlanId(), ItPlans.configVersion(jdbc, orgPlanId()), "正常组织", "9133\\u0007X"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("ORG_NAME_INVALID"));
         // 引号组织名合法：200 且 purchase_context 经 Hutool 安全转义、可解析还原（F-11 修复面）
         // （请求体侧以 JSON 转义形态携带引号，服务端解码后为真实引号字符）
         MvcResult ok = mvc.perform(
-                        orderBody(outsiderToken, orgPlanVersionId(), null, "含\\\"引号\\\"的组织", null))
+                        orderBody(outsiderToken, orgPlanId(), ItPlans.configVersion(jdbc, orgPlanId()), "含\\\"引号\\\"的组织", null))
                 .andExpect(status().isOk())
                 .andReturn();
         String okId = com.jayway.jsonpath.JsonPath.read(
@@ -260,7 +283,7 @@ class OrderIT extends ItBase {
         String previous = System.getProperty("uwork.payment.channel");
         System.setProperty("uwork.payment.channel", "wechat");
         try {
-            upgradeOrder(ownerToken, 5)
+            upgradeOrder(ownerToken, 1)
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.code").value("PAYMENT_CHANNEL_UNAVAILABLE"));
             assertThat(jdbc.queryForObject(
@@ -280,17 +303,17 @@ class OrderIT extends ItBase {
     @Test
     void audience仅组织_建团首购三项判定进建团分支() throws Exception {
         // trial 拒；personal 阶段 5 起受理（T-d01：主体=下单账号本人；全量个人面用例见 PersonalOrderIT）
-        mvc.perform(orderBody(ownerToken, "pv00000o0t1", null, null, null))
+        mvc.perform(orderBody(ownerToken, "pl00000o0t1", 1, null, null))
                 .andExpect(status().isBadRequest());
-        mvc.perform(orderBody(ownerToken, "pv00000o0p1", null, null, null))
+        mvc.perform(orderBody(ownerToken, "pl00000o0p1", 1, null, null))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.order_type").value("first"))
                 .andExpect(jsonPath("$.owner_type").value("account"));
         // 建团首购：无归属已验证个人＋organization 受众＋first → 订单主体=account、携组织资料
         MvcResult firstOrder = mvc.perform(orderBody(
                         outsiderToken,
-                        orgPlanVersionId(),
-                        null,
+                        orgPlanId(),
+                        ItPlans.configVersion(jdbc, orgPlanId()),
                         "新建团队组织",
                         "91330100MA2TEST02"))
                 .andExpect(status().isOk())
@@ -302,10 +325,11 @@ class OrderIT extends ItBase {
         assertThat(order.ownerType).isEqualTo("account"); // 三项判定：account 主体＋first＋org 受众
         assertThat(String.valueOf(order.purchaseContext)).contains("新建团队组织");
         // 建团首购缺组织名 → 400
-        mvc.perform(orderBody(outsiderToken, orgPlanVersionId(), null, null, null))
+        mvc.perform(orderBody(outsiderToken, orgPlanId(),
+                ItPlans.configVersion(jdbc, orgPlanId()), null, null))
                 .andExpect(status().isBadRequest());
         // 有归属账号（owner）不携组织信息下单 → 主体=本组织（续购/升级分支）
-        MvcResult orgOrder = mvc.perform(orderBody(ownerToken, upgradeVersionId, 5, null, null))
+        MvcResult orgOrder = mvc.perform(orderBody(ownerToken, upgradePlanId, 1, null, null))
                 .andExpect(status().isOk())
                 .andReturn();
         String orgOrderId = com.jayway.jsonpath.JsonPath.read(
@@ -318,18 +342,19 @@ class OrderIT extends ItBase {
     @Test
     void 下单权限_建团无归属个人_组织变更owner或admin_member拒() throws Exception {
         // member（非管理角色）续购/升级 → ORG_ACCESS_DENIED
-        mvc.perform(orderBody(memberToken, upgradeVersionId, 5, null, null))
+        mvc.perform(orderBody(memberToken, upgradePlanId, 1, null, null))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ORG_ACCESS_DENIED"));
         // admin 可下单
-        mvc.perform(orderBody(adminToken, upgradeVersionId, 5, null, null))
+        mvc.perform(orderBody(adminToken, upgradePlanId, 1, null, null))
                 .andExpect(status().isOk());
         // 已归属账号尝试建团首购（携组织名）→ 拒（已有归属，ACCOUNT_ALREADY_IN_ORGANIZATION）
-        mvc.perform(orderBody(ownerToken, orgPlanVersionId(), null, "重复建团", null))
+        mvc.perform(orderBody(ownerToken, orgPlanId(), ItPlans.configVersion(jdbc, orgPlanId()),
+                "重复建团", null))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ACCOUNT_ALREADY_IN_ORGANIZATION"));
         // 订单轮询：下单账号本人可读
-        MvcResult created = upgradeOrder(ownerToken, 5).andExpect(status().isOk()).andReturn();
+        MvcResult created = upgradeOrder(ownerToken, 1).andExpect(status().isOk()).andReturn();
         String orderId = com.jayway.jsonpath.JsonPath.read(
                 created.getResponse().getContentAsString(), "$.id");
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
@@ -338,7 +363,7 @@ class OrderIT extends ItBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(orderId));
         // member 也可读（本组织 owner/admin 或下单本人——此处 admin 下单人读取）
-        MvcResult adminOrder = mvc.perform(orderBody(adminToken, upgradeVersionId, 5, null, null))
+        MvcResult adminOrder = mvc.perform(orderBody(adminToken, upgradePlanId, 1, null, null))
                 .andExpect(status().isOk())
                 .andReturn();
         String adminOrderId = com.jayway.jsonpath.JsonPath.read(
@@ -366,10 +391,10 @@ class OrderIT extends ItBase {
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder orderBody(
-            String token, String planVersionId, Integer seats, String orgName, String creditCode) {
-        StringBuilder body = new StringBuilder("{\"plan_version_id\":\"" + planVersionId + "\"");
-        if (seats != null) {
-            body.append(",\"seats\":").append(seats);
+            String token, String planId, Integer configVersion, String orgName, String creditCode) {
+        StringBuilder body = new StringBuilder("{\"plan_id\":\"" + planId + "\"");
+        if (configVersion != null) {
+            body.append(",\"config_version\":").append(configVersion);
         }
         if (orgName != null) {
             body.append(",\"organization_name\":\"").append(orgName).append("\"");
@@ -385,18 +410,17 @@ class OrderIT extends ItBase {
     }
 
     private org.springframework.test.web.servlet.ResultActions upgradeOrder(
-            String token, int seats) throws Exception {
-        return mvc.perform(orderBody(token, upgradeVersionId, seats, null, null));
+            String token, Integer configVersion) throws Exception {
+        return mvc.perform(orderBody(token, upgradePlanId, configVersion, null, null));
     }
 
-    private String orgPlanVersionId() {
-        List<String> ids =
-                jdbc.query(
-                        "SELECT s.plan_version_id FROM business_subscription s WHERE s.owner_type ="
-                                + " 'organization' AND s.owner_id = ? LIMIT 1",
-                        (rs, i) -> rs.getString(1),
-                        ORG_ID);
-        return ids.get(0);
+    private String orgPlanId() {
+        return jdbc.queryForObject(
+                "SELECT ps.plan_id FROM business_subscription s JOIN business_plan_snapshot ps"
+                        + " ON ps.id = s.plan_snapshot_id WHERE s.owner_type = 'organization'"
+                        + " AND s.owner_id = ? LIMIT 1",
+                String.class,
+                ORG_ID);
     }
 
     /** 驱动 fake 渠道成功回调（金额取订单应付；整改 T03 起回调金额与应付比对）。 */

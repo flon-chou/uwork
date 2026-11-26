@@ -1,8 +1,11 @@
 package com.uwork.server.gateway;
 
+import com.uwork.server.gateway.dto.ChannelModelPatchRequest;
+import com.uwork.server.gateway.dto.ChannelResponse;
 import com.uwork.server.gateway.dto.ModelBatchRequest;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -15,9 +18,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class ChannelModelController {
 
     private final ChannelModelSyncService syncService;
+    private final ChannelAdminService channelAdmin;
+    private final tools.jackson.databind.ObjectMapper mapper;
 
-    public ChannelModelController(ChannelModelSyncService syncService) {
+    public ChannelModelController(
+            ChannelModelSyncService syncService,
+            ChannelAdminService channelAdmin,
+            tools.jackson.databind.ObjectMapper mapper) {
         this.syncService = syncService;
+        this.channelAdmin = channelAdmin;
+        this.mapper = mapper;
     }
 
     @PostMapping("/sync")
@@ -29,6 +39,16 @@ public class ChannelModelController {
     ChannelModelSyncService.BatchResult add(
             @PathVariable String id, @Valid @RequestBody ModelBatchRequest request) {
         return syncService.addModels(id, request.models());
+    }
+
+    @PatchMapping("/{model_id}")
+    ChannelResponse updateUpstreamId(
+            @PathVariable String id,
+            @PathVariable("model_id") String modelId,
+            @Valid @RequestBody ChannelModelPatchRequest request) {
+        syncService.updateUpstreamModelId(id, modelId, request.upstream_model_id());
+        ChannelRepository.ChannelRow row = channelAdmin.find(id);
+        return ChannelResponse.of(row, channelAdmin.providerLabel(row.provider()), mapper);
     }
 
     @DeleteMapping("/{model_id}")

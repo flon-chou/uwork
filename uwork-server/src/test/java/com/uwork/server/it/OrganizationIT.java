@@ -54,10 +54,7 @@ class OrganizationIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -66,7 +63,8 @@ class OrganizationIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         jdbc.update("DELETE FROM business_model_price");
-        seedPrice("model-a", 1, "1.7", "5.1", "0.17", "2.0");
+        seedPrice("deepseek-chat", 1, "1.7", "5.1", "0.17", "2.0");
+        com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         ItAccounts.seedOrganization(mvc, mailBox, jdbc, ORG_ID, "p4-org-owner@example.com", 3);
         ownerToken = ItAccounts.loginEmail(mvc, "p4-org-owner@example.com");
         memberToken =
@@ -87,7 +85,7 @@ class OrganizationIT extends ItBase {
     @Test
     void suspended组织预检即拒restore后新轮可预检已停止轮不复活() throws Exception {
         registerDeviceWith(ownerToken);
-        precheck("reply-p4-1", SPACE_ID, "model-a").andExpect(status().isOk());
+        precheck("reply-p4-1", SPACE_ID, "deepseek-chat").andExpect(status().isOk());
         // 置 suspended（经 Q-1 登记的运营端点）
         mvc.perform(post("/api/v1/admin/organizations/" + ORG_ID + "/suspend")
                         .header("Authorization", "Bearer " + operatorToken))
@@ -95,10 +93,10 @@ class OrganizationIT extends ItBase {
                 .andExpect(jsonPath("$.status").value("suspended"));
         // 红验先行（2026-11-22）：resolveSubject 原未读组织状态，suspended 后预检现放行 →
         // 目标断言「预检 403 BILLING_SUBJECT_SUSPENDED」先红后绿（方案 A：主体解析即读组织状态）
-        precheck("reply-p4-1", SPACE_ID, "model-a")
+        precheck("reply-p4-1", SPACE_ID, "deepseek-chat")
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("BILLING_SUBJECT_SUSPENDED"));
-        precheck("reply-p4-2", SPACE_ID, "model-a")
+        precheck("reply-p4-2", SPACE_ID, "deepseek-chat")
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("BILLING_SUBJECT_SUSPENDED"));
         Integer rowsDuringSuspension = jdbc.queryForObject(
@@ -109,13 +107,13 @@ class OrganizationIT extends ItBase {
                         .header("Authorization", "Bearer " + operatorToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("active"));
-        precheck("reply-p4-2", SPACE_ID, "model-a").andExpect(status().isOk());
+        precheck("reply-p4-2", SPACE_ID, "deepseek-chat").andExpect(status().isOk());
         // 已停止轮不复活：旧轮到期扫描封账后，restore 也不重开
         jdbc.update(
                 "UPDATE business_settle_batch SET expires_at = '2020-01-01 00:00:00'"
                         + " WHERE reply_id = 'reply-p4-1'");
         roundService.sweepExpired();
-        precheck("reply-p4-1", SPACE_ID, "model-a").andExpect(status().isConflict());
+        precheck("reply-p4-1", SPACE_ID, "deepseek-chat").andExpect(status().isConflict());
         // 暂停/恢复均写 operator 审计
         Integer auditRows = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM system_audit_event WHERE action IN"
@@ -203,7 +201,7 @@ class OrganizationIT extends ItBase {
         // 授权模型集（member 不可读 policy 端点，经 /me/organization 摘要下发——Q-1）
         jdbc.update(
                 "INSERT INTO business_organization_policy (organization_id, allowed_model_ids)"
-                        + " VALUES (?, '[\"model-a\"]')",
+                        + " VALUES (?, '[\"deepseek-chat\"]')",
                 ORG_ID);
         // owner 视角：组织详情＋席位三数（总量 3 / active 已用 2 / pending 邀请 1）
         mvc.perform(get("/api/v1/organizations/" + ORG_ID)
@@ -225,7 +223,7 @@ class OrganizationIT extends ItBase {
                 .andExpect(jsonPath("$.organization.id").value(ORG_ID))
                 .andExpect(jsonPath("$.role").value("member"))
                 .andReturn();
-        assertThat(me.getResponse().getContentAsString()).contains("model-a");
+        assertThat(me.getResponse().getContentAsString()).contains("deepseek-chat");
         // owner 视角角色
         mvc.perform(get("/api/v1/me/organization")
                         .header("Authorization", "Bearer " + ownerToken))
@@ -243,6 +241,34 @@ class OrganizationIT extends ItBase {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ORG_ACCESS_DENIED"));
     }
+    @Test
+    void 组织订阅卡返回不可变快照完整商品要素且不随当前套餐编辑变化() throws Exception {
+        String planId = "pl00000orgsn";
+        ItPlans.insertPlan(jdbc, planId, "organization", new java.math.BigDecimal("77"),
+                "yearly", new java.math.BigDecimal("1200"), new java.math.BigDecimal("80"), 45, 4,
+                "active");
+        String snapshotId = ItPlans.insertSnapshot(jdbc, "ps00000orgsn", planId);
+        jdbc.update("UPDATE business_subscription SET plan_snapshot_id = ? WHERE owner_type ="
+                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                snapshotId, ORG_ID);
+        jdbc.update("UPDATE business_plan SET name = '当前已改', credits_included = 9999,"
+                + " bonus_credits = 999, validity_days = 1, seat_count = 9,"
+                + " config_version = config_version + 1 WHERE id = ?", planId);
+
+        mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/subscription")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.plan_snapshot_id").value(snapshotId))
+                .andExpect(jsonPath("$.plan_id").value(planId))
+                .andExpect(jsonPath("$.code").value("it-" + planId))
+                .andExpect(jsonPath("$.name").value("IT套餐-" + planId))
+                .andExpect(jsonPath("$.credits_included").value(1200))
+                .andExpect(jsonPath("$.bonus_credits").value(80))
+                .andExpect(jsonPath("$.validity_days").value(45))
+                .andExpect(jsonPath("$.seat_count").value(4))
+                .andExpect(jsonPath("$.currency").value("CNY"));
+    }
+
     // ===== 整改 F-10 红验：订阅读取空态语义（§5.3 整改登记）=====
 
     @Test
@@ -309,7 +335,7 @@ class OrganizationIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
                         + " effective_from) VALUES (?, ?, 'deepseek', 0, ?, ?, ?, ?, ?, 0.1,"
                         + " '2026-01-01 00:00:00')",
-                "prc" + modelId + rateVersion,
+                com.uwork.server.shared.ShortId.next(),
                 modelId,
                 rateVersion,
                 in,

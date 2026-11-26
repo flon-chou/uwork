@@ -42,6 +42,7 @@ class PricingPublicIT extends ItBase {
         jdbc.update("DELETE FROM business_account");
         accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "pricing-user@example.com");
         jdbc.update("DELETE FROM system_audit_event");
+        jdbc.update("DELETE FROM business_provider_price");
         jdbc.update("DELETE FROM business_model_price");
         jdbc.update("DELETE FROM business_model_time_band");
         jdbc.update("DELETE FROM business_model_overlay");
@@ -152,18 +153,31 @@ class PricingPublicIT extends ItBase {
     }
 
     @Test
-    void timeBandDoesNotAffectModelAvailability() throws Exception {
-        seedPrice("model-a", 1, "1.7", "5.1", "0.17", "2.0");
-        seedBand("model-a", "00:00", "08:00", 0.5);
-        jdbc.update(
-                "INSERT INTO business_model_overlay (model_id, is_available, level_map)"
-                        + " VALUES ('model-a', 1, '{}')");
+    void modelsWithoutOverlayExposeAdapterDefaultsAndRemainUnavailable() throws Exception {
+        seedPrice("deepseek-chat", 1, "1.7", "5.1", "0.17", "2.0");
+        com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
+        jdbc.update("DELETE FROM business_model_overlay WHERE model_id = 'deepseek-chat'");
+
         mvc.perform(get("/api/v1/models").header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.model_id=='model-a')].is_available").value(true));
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].label").value("DeepSeek Chat"))
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].context_size").value(1_000_000))
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_level").value("high"))
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_window_ratio").value(0.5))
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].is_available").value(false));
+    }
+
+    @Test
+    void timeBandDoesNotAffectModelAvailability() throws Exception {
+        seedPrice("deepseek-chat", 1, "1.7", "5.1", "0.17", "2.0");
+        seedBand("deepseek-chat", "00:00", "08:00", 0.5);
+        com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
+        mvc.perform(get("/api/v1/models").header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].is_available").value(true));
         // 白天时段模型照常可计价（无命中回落基础价，无拦截）
         DimensionPrices day = priceAdmin.currentPrices(
-                "model-a", LocalDate.of(2026, 11, 20).atTime(12, 0).toInstant(ZoneOffset.UTC));
+                "deepseek-chat", LocalDate.of(2026, 11, 20).atTime(12, 0).toInstant(ZoneOffset.UTC));
         assertThat(day.outputPerKtok().doubleValue()).isEqualTo(5.1);
     }
 
@@ -175,7 +189,7 @@ class PricingPublicIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
                         + " effective_from) VALUES (?, ?, 'deepseek', 0, ?, ?, ?, ?, ?, 0,"
                         + " '2026-01-01 00:00:00')",
-                "prc" + modelId + rateVersion,
+                com.uwork.server.shared.ShortId.next(),
                 modelId,
                 rateVersion,
                 in,

@@ -34,7 +34,7 @@ class MemberQuotaGuardIT extends ItBase {
     private static final String SPACE_ID = "spc00000t11";
     /** §5.10.1 算例 1 用量：15000 计费输入/8000 输出/35000 缓存读/5000 缓存写 → 82.25。 */
     private static final String PRICING =
-            "{\"models\":{\"model-a\":{\"rate_version\":1,\"cache_in_prompt_tokens\":false,"
+            "{\"models\":{\"deepseek-chat\":{\"rate_version\":1,\"cache_in_prompt_tokens\":false,"
                     + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
                     + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":"
                     + "\"2.0\",\"min_charge_credits\":\"0.1\",\"bands\":[]}}}";
@@ -63,10 +63,7 @@ class MemberQuotaGuardIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -79,9 +76,10 @@ class MemberQuotaGuardIT extends ItBase {
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok,"
-                        + " min_charge_credits, effective_from) VALUES ('prcmq000001', 'model-a',"
+                        + " min_charge_credits, effective_from) VALUES ('prcmq000001', 'deepseek-chat',"
                         + " 'deepseek', 0, 1, '1.7', '5.1', '0.17', '2.0', 0.1,"
                         + " '2026-01-01 00:00:00')");
+        com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         ItAccounts.seedOrganization(mvc, mailBox, jdbc, ORG_ID, "p4-mq-owner@example.com", 5);
         memberToken = ItAccounts.seedOrgMember(mvc, mailBox, jdbc, ORG_ID, "p4-mq-member@example.com", "member");
         memberId = accountId("p4-mq-member@example.com");
@@ -219,7 +217,7 @@ class MemberQuotaGuardIT extends ItBase {
                         + " status, usage_precision, input_tokens, output_tokens,"
                         + " cache_read_tokens, cache_write_tokens, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000mq1', 'ses00000mq1', 'organization', ?, ?,"
-                        + " 'chn000000mq', 'model-a', 'model-a', ?, 'digestmq01', 0, 'ended',"
+                        + " 'chn000000mq', 'deepseek-chat', 'deepseek-chat', ?, 'digestmq01', 0, 'ended',"
                         + " 'measured', ?, ?, ?, ?, ?, 1)",
                 id,
                 replyId,
@@ -240,7 +238,7 @@ class MemberQuotaGuardIT extends ItBase {
                         .header("Authorization", "Bearer " + memberToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
-                                + "\",\"model_id\":\"model-a\"}"))
+                                + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
                         .isOk());
     }

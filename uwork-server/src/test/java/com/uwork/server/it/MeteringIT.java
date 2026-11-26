@@ -9,6 +9,7 @@ import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.billing.CallAccountService;
 import com.uwork.server.billing.ReconcileJob;
 import com.uwork.server.it.support.FakeUpstreamServer;
+import com.uwork.server.it.support.GatewayProvision;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
@@ -39,7 +40,6 @@ class MeteringIT extends ItBase {
     @Autowired CallAccountService accounting;
     @Autowired ReconcileJob reconcile;
     @Autowired com.uwork.server.gateway.MeteringEndpoint metering;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
     String operatorToken;
 
     private FakeUpstreamServer upstream;
@@ -81,12 +81,13 @@ class MeteringIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         upstream = FakeUpstreamServer.start();
-        accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "metering-user@example.com");
+        accessToken = GatewayProvision.seedAccountAndLogin(mvc, jdbc, "metering-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
-        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "metering-op@example.com");
+        operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
         seedPrice();
         registerDeviceAndIssueToken();
         seedChannel();
+        GatewayProvision.seedOverlay(jdbc, "deepseek-chat");
         seedLot("100");
         precheck(replyId);
     }
@@ -309,7 +310,7 @@ class MeteringIT extends ItBase {
     @Test
     void 恢复6_已记账unknown迟到measured只追加修订与成本不追扣() throws Exception {
         // 逐尝试成本快照（T05）：供应商成本入冻结子集，迟到证据可核实补齐
-        String snapshot = "{\"models\":{\"model-a\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
+        String snapshot = "{\"models\":{\"deepseek-chat\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
                 + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
                 + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":\"2.0\","
                 + "\"min_charge_credits\":\"0.1\",\"bands\":[],"
@@ -323,7 +324,7 @@ class MeteringIT extends ItBase {
                         + " request_id, upstream_request_id, request_digest, retry_seq, status,"
                         + " usage_precision, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000000m', 'ses00000000m', 'account', ?, 'chn00000000m',"
-                        + " 'model-a', 'model-a-upstream', 'req-mt-10', 'up-1000', ?, 0, 'ended',"
+                        + " 'deepseek-chat', 'deepseek-chat-upstream', 'req-mt-10', 'up-1000', ?, 0, 'ended',"
                         + " 'unknown', ?, 1)",
                 "cal" + seq,
                 replyId,
@@ -408,7 +409,7 @@ class MeteringIT extends ItBase {
                         + " request_id, upstream_request_id, request_digest, retry_seq, status,"
                         + " usage_precision, input_tokens, output_tokens, pricing_snapshot, is_billable)"
                         + " VALUES (?, ?, ?, 'dev00000000m', 'ses00000000m', 'account', ?, 'chn00000000m',"
-                        + " 'model-a', 'model-a-upstream', ?, ?, ?, 0, ?, ?, ?, ?, ?, 1)",
+                        + " 'deepseek-chat', 'deepseek-chat-upstream', ?, ?, ?, 0, ?, ?, ?, ?, ?, 1)",
                 "cal" + seq,
                 replyId,
                 accountId,
@@ -421,7 +422,7 @@ class MeteringIT extends ItBase {
                 input,
                 output,
                 // T05：种子记录持模型 A 冻结子集快照（结算只读快照，F14）
-                "{\"models\":{\"model-a\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
+                "{\"models\":{\"deepseek-chat\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
                         + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
                         + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":\"2.0\","
                         + "\"min_charge_credits\":\"0.1\",\"bands\":[]}}}");
@@ -433,7 +434,7 @@ class MeteringIT extends ItBase {
                         .header("X-UWork-Reply-Id", replyId)
                         .header("X-UWork-Request-Id", requestId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
                 .andReturn();
         if (result.getRequest().isAsyncStarted()) {
             result = mvc.perform(asyncDispatch(result)).andReturn();
@@ -472,7 +473,7 @@ class MeteringIT extends ItBase {
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"spc000000008\","
-                                + "\"model_id\":\"model-a\"}"))
+                                + "\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isOk());
     }
 
@@ -481,9 +482,9 @@ class MeteringIT extends ItBase {
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc00000000m', 'model-a', 'deepseek', 0, 1,"
+                        + " effective_from) VALUES ('prc00000000m', 'deepseek-chat', 'deepseek', 0, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
-        seedProviderPrice("ppr00000000m", "deepseek", "model-a");
+        seedProviderPrice("ppr00000000m", "deepseek", "deepseek-chat");
     }
 
     /** T05：供应商成本行种子（逐尝试冻结成本快照；provider 与渠道种子对齐）。 */
@@ -499,17 +500,7 @@ class MeteringIT extends ItBase {
 
 
     private void seedChannel() throws Exception {
-        mvc.perform(post("/api/v1/admin/channels")
-                .header("Authorization", ItAccounts.bearer(operatorToken))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"mt-primary\",\"provider\":\"deepseek\",\"base_url\":\""
-                                + upstream.baseUrl() + "\",\"api_key\":\"sk-upstream-it\","
-                                + "\"retry_policy\":{\"max_retries\":0},"
-                                + "\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\","
-                                + "\"stream\"]},"
-                                + "\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
-                .andExpect(status().isOk());
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.baseUrl());
     }
 
     private void seedLot(String amount) {

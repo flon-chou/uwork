@@ -65,6 +65,13 @@ public class WechatPayChannel implements PaymentChannel {
     }
 
     @Override
+    public void validatePayment() {
+        if (!configured()) {
+            throw FakePaymentChannel.unavailable("微信支付渠道未配置商户密钥（env 注入缺失）");
+        }
+    }
+
+    @Override
     public Credential createPayment(OrderPayment order) {
         if (!configured()) {
             throw FakePaymentChannel.unavailable("微信支付渠道未配置商户密钥（env 注入缺失）");

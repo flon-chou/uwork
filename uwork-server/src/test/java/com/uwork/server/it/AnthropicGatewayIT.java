@@ -59,9 +59,6 @@ class AnthropicGatewayIT extends ItBase {
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_model_price");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
@@ -76,21 +73,8 @@ class AnthropicGatewayIT extends ItBase {
         gatewayToken = provisioned.gatewayToken();
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
         GatewayProvision.seedPrice(jdbc, 0.1);
-        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "ant-operator@example.com");
-        // Anthropic 协议渠道：param_mapping.protocol=anthropic（§6.9）；provider 仅关联
-        // 供应商成本价（T05 准入），与 seedPrice 的 deepseek 行对齐；上游模型名替换 model-a→model-a-upstream
-        mvc.perform(post("/api/v1/admin/channels")
-                        .header("Authorization", "Bearer " + operatorToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"ant-primary\",\"provider\":\"deepseek\",\"base_url\":\""
-                                + upstream.anthropicBaseUrl() + "\",\"api_key\":\"sk-z\","
-                                + "\"retry_policy\":{\"max_retries\":0},"
-                                + "\"param_mapping\":{\"protocol\":\"anthropic\",\"passthrough_fields\":"
-                                + "[\"model\",\"messages\",\"system\",\"max_tokens\",\"stream\","
-                                + "\"thinking\",\"temperature\",\"top_p\"]},"
-                                + "\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
-                .andExpect(status().isOk());
+        operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.anthropicBaseUrl(), "anthropic");
     }
 
     @AfterEach
@@ -126,7 +110,7 @@ class AnthropicGatewayIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ant-1")
                         .header("X-UWork-Request-Id", "req-ant-1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":100,\"stream\":true,"
                                 + "\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":2048}}"))
                 .andReturn();
@@ -138,7 +122,7 @@ class AnthropicGatewayIT extends ItBase {
         // 上游收到：Anthropic 路径＋thinking 白名单透传＋模型名替换＋x-api-key/anthropic-version 头
         FakeUpstreamServer.Captured sent = upstream.lastRequest();
         assertThat(sent.path()).isEqualTo("/v1/messages");
-        assertThat(sent.body()).contains("\"model\":\"model-a-upstream\"");
+        assertThat(sent.body()).contains("\"model\":\"deepseek-chat-upstream\"");
         assertThat(sent.body()).contains("\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":2048}");
         assertThat(headerValue(sent.headers(), "x-api-key")).isEqualTo("sk-z");
         assertThat(headerValue(sent.headers(), "anthropic-version")).isEqualTo("2023-06-01");
@@ -175,7 +159,7 @@ class AnthropicGatewayIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ant-2")
                         .header("X-UWork-Request-Id", "req-ant-2")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":10,"
                                 + "\"stream_options\":{\"include_usage\":true}}"))
                 .andReturn();
@@ -192,7 +176,7 @@ class AnthropicGatewayIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ant-3")
                         .header("X-UWork-Request-Id", "req-ant-3")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":10}"))
                 .andReturn();
         assertThat(noKey.getResponse().getStatus()).isEqualTo(401);
@@ -204,7 +188,7 @@ class AnthropicGatewayIT extends ItBase {
     @Test
     void anthropic非流式完整响应吸收顶层usage结算() throws Exception {
         upstream.setJsonBody("{\"id\":\"msg_2\",\"type\":\"message\",\"role\":\"assistant\","
-                + "\"content\":[{\"type\":\"text\",\"text\":\"好\"}],\"model\":\"model-a-upstream\","
+                + "\"content\":[{\"type\":\"text\",\"text\":\"好\"}],\"model\":\"deepseek-chat-upstream\","
                 + "\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":30,\"output_tokens\":18,"
                 + "\"cache_read_input_tokens\":5,\"cache_creation_input_tokens\":3}}");
         GatewayProvision.seedLot(jdbc, "lot0000ant04", "account", accountId, "50", false);
@@ -214,7 +198,7 @@ class AnthropicGatewayIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ant-5")
                         .header("X-UWork-Request-Id", "req-ant-5")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":100}"))
                 .andReturn();
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
@@ -248,7 +232,7 @@ class AnthropicGatewayIT extends ItBase {
                         .header("X-UWork-Reply-Id", "reply-ant-6")
                         .header("X-UWork-Request-Id", "req-ant-6")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":100,\"stream\":true}"))
                 .andReturn();
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
@@ -264,23 +248,23 @@ class AnthropicGatewayIT extends ItBase {
         assertThat(row.get("output_tokens")).isNull();
     }
 
-    /** 协议路由边界：Anthropic 入口命中缺省 openai 协议渠道＝显式拒绝，不静默错协议转发。 */
+    /** 协议路由边界：Anthropic 入口没有协议一致候选＝明确无可用渠道。 */
     @Test
-    void anthropic入口命中openai渠道显式拒绝() throws Exception {
+    void anthropic入口命中openai渠道返回无可用渠道() throws Exception {
         jdbc.update("DELETE FROM business_model_channel");
-        GatewayProvision.seedChannel(mvc, operatorToken, upstream.baseUrl()); // 缺省 openai 协议
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.baseUrl()); // 缺省 openai 协议
         // 拒绝发生在干跑校验阶段（先于准入），无需开轮
         MvcResult mismatch = mvc.perform(post(URL)
                         .header("x-api-key", gatewayToken)
                         .header("X-UWork-Reply-Id", "reply-ant-4")
                         .header("X-UWork-Request-Id", "req-ant-4")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}],\"max_tokens\":10}"))
                 .andReturn();
-        assertThat(mismatch.getResponse().getStatus()).isEqualTo(400);
+        assertThat(mismatch.getResponse().getStatus()).isEqualTo(503);
         assertThat(mismatch.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                .contains("GATEWAY_PARAM_REJECTED");
+                .contains("GATEWAY_CHANNEL_UNAVAILABLE");
         assertThat(upstream.requestCount()).isZero();
     }
 }

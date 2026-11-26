@@ -48,7 +48,7 @@ public class MeBillingController {
         SessionPrincipal me = sessionAuth.resolve(authorization);
         // 有效批次（与 LedgerService.lockEffective 同口径：active＋未过期＋剩余>0，FIFO 序）
         List<Map<String, Object>> lots = jdbc.queryForList(
-                "SELECT id, source, remaining, expires_at FROM business_credit_lot"
+                "SELECT id, source, remaining, expires_at, plan_snapshot_id FROM business_credit_lot"
                         + " WHERE owner_type = 'account' AND owner_id = ? AND status = 'active'"
                         + " AND remaining > 0 AND (expires_at IS NULL OR expires_at > NOW(6))"
                         + " ORDER BY expires_at IS NULL, expires_at, created_at, id",
@@ -66,6 +66,7 @@ public class MeBillingController {
             item.put("source", lot.get("source"));
             item.put("remaining", lot.get("remaining"));
             item.put("expires_at", lot.get("expires_at"));
+            item.put("plan_snapshot_id", lot.get("plan_snapshot_id"));
             return item;
         }).toList());
         return view;
@@ -125,9 +126,11 @@ public class MeBillingController {
         SessionPrincipal me = sessionAuth.resolve(authorization);
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT s.id, s.status, s.period_start, s.period_end, s.auto_renew, s.revision,"
-                        + " pv.id AS plan_version_id, pv.billing_cycle, pv.price FROM"
-                        + " business_subscription s JOIN business_plan_version pv ON pv.id ="
-                        + " s.plan_version_id WHERE s.owner_type = 'account' AND s.owner_id = ?"
+                        + " s.plan_snapshot_id, ps.plan_id, ps.code, ps.name, ps.billing_cycle,"
+                        + " ps.price, ps.currency, ps.credits_included, ps.bonus_credits,"
+                        + " ps.validity_days, ps.seat_count FROM"
+                        + " business_subscription s JOIN business_plan_snapshot ps ON ps.id ="
+                        + " s.plan_snapshot_id WHERE s.owner_type = 'account' AND s.owner_id = ?"
                         + " ORDER BY s.period_end DESC LIMIT 1",
                 me.accountId());
         // 空态语义（§5.3 沿组织侧先例）：canceled 行→返回最新行（存续态渲染）；无行→404
@@ -141,9 +144,17 @@ public class MeBillingController {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", row.get("id"));
         view.put("status", row.get("status"));
-        view.put("plan_version_id", row.get("plan_version_id"));
+        view.put("plan_snapshot_id", row.get("plan_snapshot_id"));
+        view.put("plan_id", row.get("plan_id"));
+        view.put("code", row.get("code"));
+        view.put("name", row.get("name"));
         view.put("billing_cycle", row.get("billing_cycle"));
         view.put("price", row.get("price"));
+        view.put("currency", row.get("currency"));
+        view.put("credits_included", row.get("credits_included"));
+        view.put("bonus_credits", row.get("bonus_credits"));
+        view.put("validity_days", row.get("validity_days"));
+        view.put("seat_count", row.get("seat_count"));
         view.put("period_start", row.get("period_start"));
         view.put("period_end", row.get("period_end"));
         Object autoRenew = row.get("auto_renew");
@@ -160,16 +171,21 @@ public class MeBillingController {
             @RequestBody tools.jackson.databind.JsonNode body) {
         SessionPrincipal me = sessionAuth.resolve(authorization);
         boolean enabled = body.path("enabled").asBoolean(false);
-        List<Boolean> previousRows = jdbc.queryForList(
-                "SELECT auto_renew <> 0 FROM business_subscription WHERE owner_type = 'account'"
-                        + " AND owner_id = ? AND status IN ('active','past_due')",
-                Boolean.class,
+        List<Map<String, Object>> previousRows = jdbc.queryForList(
+                "SELECT s.auto_renew <> 0 AS renew_enabled, ps.audience, ps.billing_cycle"
+                        + " FROM business_subscription s JOIN business_plan_snapshot ps ON ps.id ="
+                        + " s.plan_snapshot_id WHERE s.owner_type = 'account' AND s.owner_id = ?"
+                        + " AND s.status IN ('active','past_due')",
                 me.accountId());
         if (previousRows.isEmpty()) {
             throw new ApiException(
                     ApiError.SUBSCRIPTION_NOT_FOUND, HttpStatus.NOT_FOUND, "账号无在期订阅");
         }
-        boolean previous = previousRows.get(0);
+        Map<String, Object> current = previousRows.get(0);
+        SubscriptionRenewalPolicy.requireRenewable(
+                "account", String.valueOf(current.get("audience")),
+                String.valueOf(current.get("billing_cycle")));
+        boolean previous = Boolean.TRUE.equals(current.get("renew_enabled"));
         jdbc.update(
                 "UPDATE business_subscription SET auto_renew = ? WHERE owner_type = 'account'"
                         + " AND owner_id = ? AND status IN ('active','past_due')",

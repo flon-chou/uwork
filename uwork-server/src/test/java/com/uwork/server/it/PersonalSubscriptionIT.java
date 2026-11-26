@@ -44,10 +44,10 @@ import org.springframework.test.web.servlet.MvcResult;
 class PersonalSubscriptionIT extends ItBase {
 
     private static final String FAKE_SECRET = "it-fake-channel-secret";
-    private static final String V1 = "pv00000ms01"; // ¥30/3000 月付
-    private static final String V2 = "pv00000ms02"; // ¥90/9000 月付（升级目标 A）
-    private static final String V3 = "pv00000ms03"; // ¥150/15000 月付（升级目标 B）
-    private static final String ONE_TIME = "pv00000ms0c"; // ¥10/1000 充值包
+    private static final String V1 = "pl00000ms01";
+    private static final String V2 = "pl00000ms02";
+    private static final String V3 = "pl00000ms03";
+    private static final String ONE_TIME = "pl00000ms0c";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -68,10 +68,7 @@ class PersonalSubscriptionIT extends ItBase {
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_order");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization");
         jdbc.update("DELETE FROM business_auth_refresh_token");
@@ -79,41 +76,17 @@ class PersonalSubscriptionIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         jdbc.update("DELETE FROM business_model_price");
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pl00000ms01',"
-                        + " 'it-plan-personal-ms', 'personal', 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, validity_days, status, published_at)"
-                        + " VALUES (?, 'pl00000ms01', 1, 30, 'CNY', 'monthly', 3000, 30,"
-                        + " 'published', NOW(6))",
-                V1);
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, validity_days, status, published_at)"
-                        + " VALUES (?, 'pl00000ms01', 2, 90, 'CNY', 'monthly', 9000, 30,"
-                        + " 'published', NOW(6))",
-                V2);
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, validity_days, status, published_at)"
-                        + " VALUES (?, 'pl00000ms01', 3, 150, 'CNY', 'monthly', 15000, 30,"
-                        + " 'published', NOW(6))",
-                V3);
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, validity_days, status, published_at)"
-                        + " VALUES (?, 'pl00000ms01', 4, 10, 'CNY', 'one_time', 1000, 365,"
-                        + " 'published', NOW(6))",
-                ONE_TIME);
-        // 体验套餐种子（draft：仅试用转正式用例内发布，避免注册自动发放干扰其余基线）
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pl00000ms0t',"
-                        + " 'it-plan-trial-ms', 'trial', 'draft')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, validity_days, status) VALUES"
-                        + " ('pv00000ms0t', 'pl00000ms0t', 1, 0, 'CNY', 'one_time', 100, 30, 'draft')");
+        ItPlans.insertPlan(jdbc, V1, "personal", new BigDecimal("30"), "monthly",
+                new BigDecimal("3000"), BigDecimal.ZERO, 30, null, "active");
+        ItPlans.insertPlan(jdbc, V2, "personal", new BigDecimal("90"), "monthly",
+                new BigDecimal("9000"), BigDecimal.ZERO, 30, null, "active");
+        ItPlans.insertPlan(jdbc, V3, "personal", new BigDecimal("150"), "monthly",
+                new BigDecimal("15000"), BigDecimal.ZERO, 30, null, "active");
+        ItPlans.insertPlan(jdbc, ONE_TIME, "personal", new BigDecimal("10"), "one_time",
+                new BigDecimal("1000"), BigDecimal.ZERO, 365, null, "active");
+        // 体验套餐保持下架，仅试用转正式用例内激活。
+        ItPlans.insertPlan(jdbc, "pl00000ms0t", "trial", BigDecimal.ZERO, "one_time",
+                new BigDecimal("100"), BigDecimal.ZERO, 30, null, "disabled");
     }
 
     // ===== 订阅卡/退订面：空态 404 → 购后订阅卡 → auto-renew 审计 → 退订保留权益 =====
@@ -130,7 +103,14 @@ class PersonalSubscriptionIT extends ItBase {
         mvc.perform(get("/api/v1/me/subscription").header("Authorization", bearer(token)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("active"))
-                .andExpect(jsonPath("$.plan_version_id").value(V1))
+                .andExpect(jsonPath("$.plan_snapshot_id").isNotEmpty())
+                .andExpect(jsonPath("$.plan_id").value(V1))
+                .andExpect(jsonPath("$.code").value("it-" + V1))
+                .andExpect(jsonPath("$.name").value("IT套餐-" + V1))
+                .andExpect(jsonPath("$.credits_included").value(3000))
+                .andExpect(jsonPath("$.bonus_credits").value(0))
+                .andExpect(jsonPath("$.validity_days").value(30))
+                .andExpect(jsonPath("$.currency").value("CNY"))
                 .andExpect(jsonPath("$.billing_cycle").value("monthly"))
                 .andExpect(jsonPath("$.auto_renew").value(false))
                 .andExpect(jsonPath("$.period_end").isNotEmpty());
@@ -184,6 +164,32 @@ class PersonalSubscriptionIT extends ItBase {
                 .andExpect(jsonPath("$.status").value("canceled"));
     }
 
+    @Test
+    void 自动续费拒绝一次性周期与账号主体不匹配的组织快照() throws Exception {
+        String token = newUser("t-d02-renew-guard@example.com");
+        String accountId = accountId("t-d02-renew-guard@example.com");
+        pay(createdId(order(token, V1)));
+        ItPlans.insertPlan(jdbc, "pl00000msg01", "organization", new BigDecimal("50"),
+                "monthly", new BigDecimal("5000"), BigDecimal.ZERO, 30, 3, "active");
+        List<String> planIds = List.of(ONE_TIME, "pl00000msg01");
+        for (int index = 0; index < planIds.size(); index++) {
+            String snapshotId = ItPlans.insertSnapshot(
+                    jdbc, "ps00000msg0" + index, planIds.get(index));
+            jdbc.update("UPDATE business_subscription SET plan_snapshot_id = ?, auto_renew = 0"
+                    + " WHERE owner_type = 'account' AND owner_id = ?", snapshotId, accountId);
+            mvc.perform(patch("/api/v1/me/subscription/auto-renew")
+                            .header("Authorization", bearer(token))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"enabled\":true}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("ORDER_INVALID_STATE"));
+            assertThat(jdbc.queryForObject(
+                    "SELECT auto_renew FROM business_subscription WHERE owner_type = 'account'"
+                            + " AND owner_id = ?", Integer.class, accountId))
+                    .isZero();
+        }
+    }
+
     // ===== 升级差价 P-6：回调后立即生效（版本切换＋新批次＋旧批次不收回）=====
 
     @Test
@@ -228,11 +234,12 @@ class PersonalSubscriptionIT extends ItBase {
         pay(upgradeId);
         // 立即生效：版本切换＋revision+1＋新批次 9000；旧批次 3000 不收回（D-03）
         var subscription = jdbc.queryForMap(
-                "SELECT plan_version_id, revision, status FROM business_subscription WHERE"
+                "SELECT plan_snapshot_id, revision, status FROM business_subscription WHERE"
                         + " owner_type = 'account' AND owner_id = ? AND status IN"
                         + " ('active','past_due')",
                 accountId);
-        assertThat(String.valueOf(subscription.get("plan_version_id"))).isEqualTo(V2);
+        assertThat(ItPlans.snapshot(jdbc, String.valueOf(subscription.get("plan_snapshot_id")))
+                .get("plan_id")).isEqualTo(V2);
         assertThat(((Number) subscription.get("revision")).intValue()).isEqualTo(2);
         List<BigDecimal> remainings = jdbc.query(
                 "SELECT remaining FROM business_credit_lot WHERE owner_type = 'account' AND"
@@ -280,11 +287,12 @@ class PersonalSubscriptionIT extends ItBase {
                 .isEqualTo(1);
         // 履约生效：版本切换＋revision+1＋新批次 9000（旧批次 3000 不收回，D-03）
         var subscription = jdbc.queryForMap(
-                "SELECT plan_version_id, revision FROM business_subscription WHERE"
+                "SELECT plan_snapshot_id, revision FROM business_subscription WHERE"
                         + " owner_type = 'account' AND owner_id = ? AND status IN"
                         + " ('active','past_due')",
                 accountId);
-        assertThat(String.valueOf(subscription.get("plan_version_id"))).isEqualTo(V2);
+        assertThat(ItPlans.snapshot(jdbc, String.valueOf(subscription.get("plan_snapshot_id")))
+                .get("plan_id")).isEqualTo(V2);
         assertThat(((Number) subscription.get("revision")).intValue()).isEqualTo(2);
         List<BigDecimal> remainings = jdbc.query(
                 "SELECT remaining FROM business_credit_lot WHERE owner_type = 'account' AND"
@@ -321,12 +329,7 @@ class PersonalSubscriptionIT extends ItBase {
                 .contains("复算应付=30.00")
                 .contains("实付=40.00");
         // 不履约：订阅未切换/revision 不变/无新批次；paid_at 留痕（HAZARD-25 资金显式待人工）
-        assertThat(jdbc.queryForObject(
-                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
-                                + " 'account' AND owner_id = ? AND status IN ('active','past_due')",
-                        String.class,
-                        overAccount))
-                .isEqualTo(V1);
+        assertThat(ItPlans.snapshotPlanId(jdbc, "account", overAccount)).isEqualTo(V1);
         assertThat(jdbc.queryForObject(
                         "SELECT revision FROM business_subscription WHERE owner_type = 'account'"
                                 + " AND owner_id = ? AND status IN ('active','past_due')",
@@ -360,12 +363,7 @@ class PersonalSubscriptionIT extends ItBase {
                         underId))
                 .contains("复算应付=30.00")
                 .contains("实付=25.00");
-        assertThat(jdbc.queryForObject(
-                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
-                                + " 'account' AND owner_id = ? AND status IN ('active','past_due')",
-                        String.class,
-                        underAccount))
-                .isEqualTo(V1);
+        assertThat(ItPlans.snapshotPlanId(jdbc, "account", underAccount)).isEqualTo(V1);
     }
 
     /** M-8 用例基底：剩余 20 天＋12 小时余量——floor 截断对毫秒级库/JVM 时钟差稳定（预览恒 40.00）。 */
@@ -390,9 +388,7 @@ class PersonalSubscriptionIT extends ItBase {
 
     @Test
     void 试用转正式同事务_试用行canceled_批次保留() throws Exception {
-        jdbc.update("UPDATE business_plan_version SET status = 'published' WHERE id ="
-                + " 'pv00000ms0t'");
-        jdbc.update("UPDATE business_plan SET status = 'published' WHERE id = 'pl00000ms0t'");
+        jdbc.update("UPDATE business_plan SET status = 'active' WHERE id = 'pl00000ms0t'");
         String token = newUser("t-d02-trial@example.com"); // 注册即发放（source='trial'）
         String accountId = accountId("t-d02-trial@example.com");
         String trialSubscriptionId = jdbc.queryForObject(
@@ -426,11 +422,12 @@ class PersonalSubscriptionIT extends ItBase {
         assertThat(intOf(trial.get("auto_renew"))).isZero();
         assertThat(((Number) trial.get("revision")).intValue()).isEqualTo(2);
         var formal = jdbc.queryForMap(
-                "SELECT status, plan_version_id FROM business_subscription WHERE owner_type ="
+                "SELECT status, plan_snapshot_id FROM business_subscription WHERE owner_type ="
                         + " 'account' AND owner_id = ? AND status IN ('active','past_due')",
                 accountId);
         assertThat(formal.get("status")).isEqualTo("active");
-        assertThat(String.valueOf(formal.get("plan_version_id"))).isEqualTo(V1);
+        assertThat(ItPlans.snapshot(jdbc, String.valueOf(formal.get("plan_snapshot_id"))).get("plan_id"))
+                .isEqualTo(V1);
         // 批次保留：试用 100 不失效（D-03 独立 expires_at）＋首购 3000
         List<BigDecimal> remainings = jdbc.query(
                 "SELECT remaining FROM business_credit_lot WHERE owner_type = 'account' AND"
@@ -444,7 +441,7 @@ class PersonalSubscriptionIT extends ItBase {
         mvc.perform(get("/api/v1/me/subscription").header("Authorization", bearer(token)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("active"))
-                .andExpect(jsonPath("$.plan_version_id").value(V1));
+                .andExpect(jsonPath("$.plan_snapshot_id").isNotEmpty());
     }
 
     // ===== past_due：重试至多 3 次（同任务同口径参数化）→ 到期 canceled =====
@@ -525,12 +522,7 @@ class PersonalSubscriptionIT extends ItBase {
                         Integer.class,
                         accountId))
                 .isEqualTo(2);
-        assertThat(jdbc.queryForObject(
-                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
-                                + " 'account' AND owner_id = ? AND status IN ('active','past_due')",
-                        String.class,
-                        accountId))
-                .isEqualTo(V2);
+        assertThat(ItPlans.snapshotPlanId(jdbc, "account", accountId)).isEqualTo(V2);
     }
 
     // ===== 无降级入口：低价版本拒（服务端无降级订单类型）；one_time 无升降级 =====
@@ -582,14 +574,15 @@ class PersonalSubscriptionIT extends ItBase {
                         + " cache_in_prompt_tokens, rate_version, input_credits_per_ktok,"
                         + " output_credits_per_ktok, cache_read_credits_per_ktok,"
                         + " cache_write_credits_per_ktok, min_charge_credits, effective_from)"
-                        + " VALUES ('prc000ms0g', 'model-a', 'deepseek', 0, 1, 1.7, 5.1, 0.17,"
+                        + " VALUES ('prc000ms0g', 'deepseek-chat', 'deepseek', 0, 1, 1.7, 5.1, 0.17,"
                         + " 2.0, 0.1, '2026-01-01 00:00:00')");
+        com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         registerDevice(token);
         mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"rep-ms-zero\",\"space_id\":\"spc000ms0001\","
-                                + "\"model_id\":\"model-a\"}"))
+                                + "\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isOk()); // 预检登记（准入在守卫）
         assertThatThrownBy(() -> guard.admitCall("rep-ms-zero", "req-ms-zero-1"))
                 .isInstanceOf(ApiException.class)
@@ -628,11 +621,11 @@ class PersonalSubscriptionIT extends ItBase {
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder order(
-            String token, String planVersionId) {
+            String token, String planId) {
         return post("/api/v1/orders")
                 .header("Authorization", bearer(token))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"plan_version_id\":\"" + planVersionId + "\"}");
+                .content(ItPlans.orderJson(planId, 1));
     }
 
     private String createdId(

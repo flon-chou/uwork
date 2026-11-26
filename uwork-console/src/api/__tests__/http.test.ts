@@ -1,7 +1,24 @@
 // http 封装：RFC 9457 错误体解析（code/title/detail/trace_id）；401 清当前域令牌并跳对应入口登录页；
 // 双入口会话域（console-ui.md §2）：两域令牌分储互不串用、按当前所在域携带。
 
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, describe, expect, expectTypeOf, it, vi} from 'vitest';
+import {
+  listAdminModels,
+  preflightChannel,
+  publishProviderPrice,
+  removeChannelModel,
+  updateChannelModel,
+  updateModelDefaults,
+  type AdminModel,
+  type Channel,
+} from '../model';
+import {createPlan, updatePlan, type Plan} from '../plan';
+import {
+  createOrder,
+  listPublicPlans,
+  type CreateOrderInput,
+  type PublicPlan,
+} from '../organization';
 import {
   ApiRequestError,
   accessToken,
@@ -39,6 +56,11 @@ function requestOf(fetchMock: ReturnType<typeof stubFetch>, index = 0) {
     url: String(url),
     authorization: (init.headers as Record<string, string>)['Authorization'],
   };
+}
+
+function requestBody(fetchMock: ReturnType<typeof stubFetch>, index = 0) {
+  const [, init] = fetchMock.mock.calls[index] as unknown as [string, RequestInit];
+  return JSON.parse(String(init.body)) as Record<string, unknown>;
 }
 
 afterEach(() => {
@@ -102,6 +124,274 @@ describe('http.request', () => {
   });
 });
 
+describe('模型商业化域 API', () => {
+  const channel: Channel = {
+    id: 'ch1',
+    name: 'DeepSeek 生产',
+    provider: 'deepseek',
+    provider_label: 'DeepSeek',
+    model_catalog: [{model_id: 'deepseek-chat', upstream_model_id: 'deepseek-chat'}],
+    model_count: 1,
+    custom_base_url: null,
+    custom_protocol: null,
+    status: 'active',
+    api_key_configured: true,
+    last_probe_at: '2026-11-25T00:00:00Z',
+    last_probe_ok: true,
+    last_probe_http_status: 200,
+    last_probe_latency_ms: 86,
+    updated_at: '2026-11-25T00:00:00Z',
+  };
+
+  const adminModel: AdminModel = {
+    model_id: 'deepseek-chat',
+    label: 'DeepSeek Chat',
+    provider: 'deepseek',
+    context_size: 128000,
+    supported_levels: ['off', 'high'],
+    state: 'ready',
+    is_available: true,
+    default_level: 'high',
+    default_window_ratio: 0.7,
+    system_default_level: 'high',
+    system_default_window_ratio: 0.5,
+    min_charge_credits: 1,
+    rate_version: 3,
+    ratio: 1.2,
+    input_credits_per_ktok: 2,
+    output_credits_per_ktok: 8,
+    cache_read_credits_per_ktok: 0.5,
+    cache_write_credits_per_ktok: 2.5,
+    cache_in_prompt_tokens: false,
+    upcoming_effective_from: null,
+    time_bands: [],
+    provider_costs: [
+      {
+        provider: 'deepseek',
+        model_id: 'deepseek-chat',
+        currency: 'CNY',
+        input_per_mtok: 1,
+        output_per_mtok: 4,
+        cache_read_per_mtok: 0.2,
+        cache_write_per_mtok: 1.5,
+        effective_from: '2026-11-01T00:00:00Z',
+        effective_to: null,
+      },
+    ],
+    channel_ids: ['ch1'],
+  };
+
+  const plan: Plan = {
+    plan_id: 'pln1',
+    code: 'personal-monthly',
+    name: '个人月付',
+    audience: 'personal',
+    status: 'active',
+    price: 29.9,
+    currency: 'CNY',
+    billing_cycle: 'monthly',
+    credits_included: 3000,
+    bonus_credits: 300,
+    validity_days: 365,
+    seat_count: null,
+    config_version: 2,
+  };
+
+  const publicPlan: PublicPlan = {
+    plan_id: 'pln-org',
+    name: '组织月付',
+    audience: 'organization',
+    status: 'active',
+    price: 99,
+    currency: 'CNY',
+    billing_cycle: 'monthly',
+    credits_included: 10000,
+    bonus_credits: 1000,
+    validity_days: 365,
+    seat_count: 10,
+    config_version: 4,
+  };
+
+  it('渠道编辑响应包含非敏感模型目录与探活延迟', () => {
+    expect(channel.model_catalog).toHaveLength(1);
+    expect(channel.custom_base_url).toBeNull();
+    expect(channel.custom_protocol).toBeNull();
+    expect(channel.last_probe_latency_ms).toBe(86);
+    expectTypeOf<Channel['model_catalog']>().toEqualTypeOf<
+      Array<{model_id: string; upstream_model_id: string}>
+    >();
+    expectTypeOf<Channel['last_probe_latency_ms']>().toEqualTypeOf<number | null>();
+  });
+
+  it('渠道预检提交精简连接信息并返回探活结果', async () => {
+    stubLocation('/ops/model/channels');
+    const fetchMock = stubFetch(200, {
+      ok: true,
+      http_status: 200,
+      latency_ms: 42,
+      checked_at: '2026-11-25T00:00:00Z',
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await preflightChannel({
+      provider: 'deepseek',
+      api_key: 'sk-preflight-only',
+    });
+
+    expect(result.latency_ms).toBe(42);
+    expect(requestOf(fetchMock).url).toBe('/api/v1/admin/channels/preflight');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(requestBody(fetchMock)).toEqual({provider: 'deepseek', api_key: 'sk-preflight-only'});
+  });
+
+  it('管理模型列表返回六态、用户价格、成本价与可路由渠道', async () => {
+    stubLocation('/ops/models');
+    const fetchMock = stubFetch(200, [adminModel]);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await listAdminModels();
+
+    expect(result).toEqual([adminModel]);
+    expect(requestOf(fetchMock).url).toBe('/api/v1/admin/models');
+    expectTypeOf<AdminModel['state']>().toEqualTypeOf<
+      'ready' | 'pending_config' | 'missing_metadata' | 'missing_channel' | 'missing_price' | 'disabled'
+    >();
+    expectTypeOf<AdminModel['provider_costs']>().toEqualTypeOf<
+      Array<{
+        provider: string;
+        model_id: string;
+        currency: string;
+        input_per_mtok: number;
+        output_per_mtok: number;
+        cache_read_per_mtok: number;
+        cache_write_per_mtok: number;
+        effective_from: string;
+        effective_to: string | null;
+      }>
+    >();
+  });
+
+  it('模型默认值更新只提交三个业务字段', async () => {
+    stubLocation('/ops/models');
+    const fetchMock = stubFetch(200, adminModel);
+    vi.stubGlobal('fetch', fetchMock);
+    const defaults = {is_available: true, default_level: 'high', default_window_ratio: 0.7};
+
+    await updateModelDefaults('deepseek/chat', defaults);
+
+    expect(requestOf(fetchMock).url).toBe('/api/v1/admin/models/deepseek%2Fchat/defaults');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('PUT');
+    expect(requestBody(fetchMock)).toEqual(defaults);
+  });
+
+  it('渠道模型更新与移除使用平台模型维度路径', async () => {
+    stubLocation('/ops/model/channels');
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'DELETE'
+        ? new Response(null, {status: 204})
+        : new Response(JSON.stringify(channel), {
+            status: 200,
+            headers: {'Content-Type': 'application/json'},
+          }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await updateChannelModel('ch1', 'deepseek/chat', {upstream_model_id: 'deepseek-reasoner'});
+    await removeChannelModel('ch1', 'deepseek/chat');
+
+    expect(requestOf(fetchMock, 0).url).toBe('/api/v1/admin/channels/ch1/models/deepseek%2Fchat');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('PATCH');
+    expect(requestBody(fetchMock, 0)).toEqual({upstream_model_id: 'deepseek-reasoner'});
+    expect(requestOf(fetchMock, 1).url).toBe('/api/v1/admin/channels/ch1/models/deepseek%2Fchat');
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('DELETE');
+  });
+
+  it('供应商成本价发布提交四维成本与生效时间', async () => {
+    stubLocation('/ops/models');
+    const fetchMock = stubFetch(200, {published: true});
+    vi.stubGlobal('fetch', fetchMock);
+    const body = {
+      provider: 'deepseek',
+      model_id: 'deepseek-chat',
+      currency: 'CNY' as const,
+      input_per_mtok: 1,
+      output_per_mtok: 4,
+      cache_read_per_mtok: 0.2,
+      cache_write_per_mtok: 1.5,
+      source_url: 'https://api.deepseek.com/v1',
+      effective_from: '2026-11-01T00:00:00Z',
+      effective_to: null,
+    };
+
+    await expect(publishProviderPrice(body)).resolves.toEqual({published: true});
+
+    expect(requestOf(fetchMock).url).toBe('/api/v1/admin/provider-prices');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(requestBody(fetchMock)).toEqual(body);
+  });
+
+  it('套餐创建提交当前商品要素并可携带配置版本更新', async () => {
+    stubLocation('/ops/plan');
+    const fetchMock = stubFetch(200, plan);
+    vi.stubGlobal('fetch', fetchMock);
+    const body = {
+      name: '个人月付',
+      audience: 'personal' as const,
+      price: 29.9,
+      billing_cycle: 'monthly' as const,
+      credits_included: 3000,
+      bonus_credits: 300,
+      validity_days: 365,
+      seat_count: null,
+      status: 'disabled' as const,
+    };
+
+    await createPlan(body);
+    await updatePlan('pln1', {expected_config_version: 2, price: 39.9, status: 'active'});
+
+    expect(requestOf(fetchMock, 0).url).toBe('/api/v1/admin/plans');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(requestBody(fetchMock, 0)).toEqual(body);
+    expect(requestBody(fetchMock, 0)).not.toHaveProperty('code');
+    expect(requestOf(fetchMock, 1).url).toBe('/api/v1/admin/plans/pln1');
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PATCH');
+    expect(requestBody(fetchMock, 1)).toEqual({expected_config_version: 2, price: 39.9, status: 'active'});
+    expectTypeOf<NonNullable<Plan['price']>>().toEqualTypeOf<number>();
+  });
+
+  it('公开组织套餐返回平铺当前配置', async () => {
+    stubLocation('/ent/plan');
+    const fetchMock = stubFetch(200, [publicPlan]);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await listPublicPlans('organization');
+
+    expect(result).toEqual([publicPlan]);
+    expect(requestOf(fetchMock).url).toBe('/api/v1/public/plans?audience=organization');
+    expectTypeOf<PublicPlan['price']>().toEqualTypeOf<number>();
+    expectTypeOf<PublicPlan['config_version']>().toEqualTypeOf<number>();
+  });
+
+  it('新下单提交套餐与配置版本且不携带席位或支付渠道', async () => {
+    stubLocation('/ent/workspace');
+    const fetchMock = stubFetch(201, {id: 'ord1', order_type: 'first', status: 'pending', amount: '99.00', out_trade_no: 'trade-1'});
+    vi.stubGlobal('fetch', fetchMock);
+    const body: CreateOrderInput = {
+      plan_id: 'pln-org',
+      config_version: 4,
+      organization_name: '示例组织',
+      credit_code: '91310000MA1EXAMPLE',
+    };
+
+    await createOrder(body);
+
+    expect(requestOf(fetchMock).url).toBe('/api/v1/orders');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(requestBody(fetchMock)).toEqual(body);
+    expectTypeOf<Extract<keyof CreateOrderInput, 'seats' | 'channel'>>().toEqualTypeOf<never>();
+  });
+});
+
 describe('formatApiError', () => {
   it('status-0 网络异常只返回固定提示，不暴露凭证或异常原文', () => {
     const result = formatApiError(
@@ -157,14 +447,14 @@ describe('formatApiError', () => {
     const result = formatApiError(
       new ApiRequestError({
         status: 400,
-        detail: 'retry_policy.timeout_ms 必须是整数',
+        detail: '渠道 API 地址格式无效',
         trace_id: 'trace-400',
       }),
       '渠道保存失败，请稍后重试',
     );
 
     expect(result).toEqual({
-      detail: 'retry_policy.timeout_ms 必须是整数',
+      detail: '渠道 API 地址格式无效',
       traceId: 'trace-400',
     });
   });

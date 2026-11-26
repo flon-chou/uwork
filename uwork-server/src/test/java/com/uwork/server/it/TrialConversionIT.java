@@ -40,7 +40,7 @@ import org.springframework.test.web.servlet.MvcResult;
 class TrialConversionIT extends ItBase {
 
     private static final String FAKE_SECRET = "it-fake-channel-secret";
-    private static final String PERSONAL_V1 = "pv00000tc01"; // ¥30/3000 月付
+    private static final String PERSONAL_V1 = "pl00000tc01";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -62,10 +62,7 @@ class TrialConversionIT extends ItBase {
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_order");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization");
         jdbc.update("DELETE FROM business_auth_refresh_token");
@@ -73,25 +70,13 @@ class TrialConversionIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         jdbc.update("DELETE FROM business_model_price");
-        // 体验套餐 published（注册即发放，US-CLI-44 主路径）
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pln0000trial',"
-                        + " 'trial-default', 'trial', 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, bonus_credits, validity_days,"
-                        + " status, published_at) VALUES ('plv0000trial', 'pln0000trial', 1, 0,"
-                        + " 'CNY', 'one_time', 100, 0, 30, 'published', NOW(6))");
-        // 个人正式套餐（转化目标）
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pl00000tc01',"
-                        + " 'it-plan-personal-tc', 'personal', 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, validity_days, status, published_at)"
-                        + " VALUES (?, 'pl00000tc01', 1, 30, 'CNY', 'monthly', 3000, 30,"
-                        + " 'published', NOW(6))",
-                PERSONAL_V1);
+        // 体验套餐 active，注册即发放。
+        ItPlans.insertPlan(jdbc, "pln0000trial", "trial", java.math.BigDecimal.ZERO, "one_time",
+                new java.math.BigDecimal("100"), java.math.BigDecimal.ZERO, 30, null, "active");
+        // 个人正式套餐（转化目标）。
+        ItPlans.insertPlan(jdbc, PERSONAL_V1, "personal", new java.math.BigDecimal("30"),
+                "monthly", new java.math.BigDecimal("3000"), java.math.BigDecimal.ZERO, 30,
+                null, "active");
     }
 
     // ===== 重复获取阻断：注册发放一次（幂等键＋邮箱唯一双保险）=====
@@ -149,12 +134,7 @@ class TrialConversionIT extends ItBase {
                         String.class,
                         trialSubscriptionId))
                 .isEqualTo("canceled");
-        assertThat(jdbc.queryForObject(
-                        "SELECT plan_version_id FROM business_subscription WHERE owner_type ="
-                                + " 'account' AND owner_id = ? AND status IN ('active','past_due')",
-                        String.class,
-                        accountId))
-                .isEqualTo(PERSONAL_V1);
+        assertThat(ItPlans.snapshotPlanId(jdbc, "account", accountId)).isEqualTo(PERSONAL_V1);
         List<BigDecimal> remainings = jdbc.query(
                 "SELECT remaining FROM business_credit_lot WHERE owner_type = 'account' AND"
                         + " owner_id = ? ORDER BY remaining",
@@ -172,7 +152,7 @@ class TrialConversionIT extends ItBase {
                         .header("Authorization", ItAccounts.bearer(token)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("active"))
-                .andExpect(jsonPath("$.plan_version_id").value(PERSONAL_V1));
+                .andExpect(jsonPath("$.plan_snapshot_id").isNotEmpty());
     }
 
     // ===== 到期翻转与迟到成功交错：陈旧转化订单转 payment_conflict（不吞款不误转化）=====
@@ -257,14 +237,15 @@ class TrialConversionIT extends ItBase {
                         + " cache_in_prompt_tokens, rate_version, input_credits_per_ktok,"
                         + " output_credits_per_ktok, cache_read_credits_per_ktok,"
                         + " cache_write_credits_per_ktok, min_charge_credits, effective_from)"
-                        + " VALUES ('prc000tc0g', 'model-a', 'deepseek', 0, 1, 1.7, 5.1, 0.17,"
+                        + " VALUES ('prc000tc0g', 'deepseek-chat', 'deepseek', 0, 1, 1.7, 5.1, 0.17,"
                         + " 2.0, 0.1, '2026-01-01 00:00:00')");
+        com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         registerDevice(token);
         mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", ItAccounts.bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reply_id\":\"rep-tc-used\",\"space_id\":\"spc000tc0001\","
-                                + "\"model_id\":\"model-a\"}"))
+                                + "\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isOk());
         assertThatThrownBy(() -> guard.admitCall("rep-tc-used", "req-tc-used-1"))
                 .isInstanceOf(ApiException.class)
@@ -353,11 +334,11 @@ class TrialConversionIT extends ItBase {
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder order(
-            String token, String planVersionId) {
+            String token, String planId) {
         return post("/api/v1/orders")
                 .header("Authorization", ItAccounts.bearer(token))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"plan_version_id\":\"" + planVersionId + "\"}");
+                .content(ItPlans.orderJson(planId, 1));
     }
 
     private void pay(String orderId) throws Exception {

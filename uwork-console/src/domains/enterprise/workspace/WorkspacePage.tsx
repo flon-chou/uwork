@@ -1,6 +1,5 @@
 // 组织工作台（console-ui §5.2 工作台组；US-ENT-15）：组织信息/席位三数/额度水位/快捷入口；
-// 无归属空态＝开通向导（两步：选套餐版本与席位→组织信息→支付；中途退出不残留订单——
-// 订单仅在支付步提交创建，退出即放弃）。
+// 无归属空态＝开通向导（选择固定席位套餐→组织信息→支付；订单仅在支付步提交创建）。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {Alert, App, Button, Card, Col, Input, Progress, Row, Select, Space, Steps, Tag, theme} from 'antd';
@@ -10,10 +9,11 @@ import {
   createOrder,
   fetchMyOrganization,
   fetchOrganization,
-  fetchOrganizationPlans,
   fetchQuotas,
+  listPublicPlans,
   MyOrganization,
 } from '@/api/organization';
+import {ApiRequestError} from '@/api/http';
 import {useRunOp} from '@/api/runOp';
 import MetricCard from '@/components/MetricCard';
 import PageHeader from '@/components/PageHeader';
@@ -30,14 +30,13 @@ export function OnboardingWizard({onDone}: {onDone: () => void}) {
   const runOp = useRunOp();
   const queryClient = useQueryClient();
   const [step, setStep] = useState(0);
-  const [planVersionId, setPlanVersionId] = useState<string | null>(null);
-  const [seats, setSeats] = useState<number | null>(null);
+  const [planId, setPlanId] = useState<string | null>(null);
   const [orgName, setOrgName] = useState('');
   const [creditCode, setCreditCode] = useState('');
   // 订单轮询/二维码统一走共享 PaymentModal（P-R5；删向导内平行轮询实现）
   const [order, setOrder] = useState<PaymentOrder | null>(null);
-  const plans = useQuery({queryKey: ['public-org-plans'], queryFn: fetchOrganizationPlans});
-  const versions = (plans.data ?? []).flatMap(p => p.versions);
+  const plans = useQuery({queryKey: ['public-org-plans'], queryFn: () => listPublicPlans('organization')});
+  const selectedPlan = plans.data?.find(plan => plan.plan_id === planId);
 
   const submit = () =>
     runOp(async () => {
@@ -45,48 +44,56 @@ export function OnboardingWizard({onDone}: {onDone: () => void}) {
         message.warning('组织名称必填');
         return;
       }
-      const created = await createOrder({
-        plan_version_id: planVersionId!,
-        seats: seats ?? undefined,
-        organization_name: orgName.trim(),
-        credit_code: creditCode.trim() || undefined,
-      });
-      if (!created.code_url) {
-        message.error('未获取支付凭据');
+      if (!selectedPlan) {
+        message.warning('请选择组织套餐');
         return;
       }
-      setOrder({orderId: created.id, codeUrl: created.code_url, amount: String(created.amount)});
+      try {
+        const created = await createOrder({
+          plan_id: selectedPlan.plan_id,
+          config_version: selectedPlan.config_version,
+          organization_name: orgName.trim(),
+          credit_code: creditCode.trim() || undefined,
+        });
+        if (!created.code_url) {
+          message.error('未获取支付凭据');
+          return;
+        }
+        setOrder({orderId: created.id, codeUrl: created.code_url, amount: String(created.amount)});
+      } catch (cause) {
+        if (cause instanceof ApiRequestError && cause.problem.code === 'PLAN_CONFIG_CHANGED') {
+          await plans.refetch();
+          setPlanId(null);
+          setStep(0);
+          message.warning('套餐配置已变化，已刷新，请重新选择');
+          return;
+        }
+        throw cause;
+      }
     }, '订单创建失败，请稍后重试');
 
   return (
     <Card>
       <Steps
         current={step}
-        items={[{title: '选择套餐版本与席位'}, {title: '组织信息'}, {title: '支付'}]}
+        items={[{title: '选择组织套餐'}, {title: '组织信息'}, {title: '支付'}]}
       />
       <Space direction="vertical" style={{width: '100%', marginTop: token.margin}} size="large">
         {step === 0 && (
           <Space wrap>
             <Select
-              placeholder="选择组织套餐版本"
-              style={{minWidth: 280}}
-              value={planVersionId}
-              onChange={value => setPlanVersionId(value)}
-              options={versions.map(v => ({
-                value: v.plan_version_id,
-                label: `¥${v.price}/${v.billing_cycle === 'monthly' ? '月' : '年'} · ${
-                  v.credits_included
-                } 积分 · ${v.seat_count ?? '-'} 席位`,
+              placeholder="选择组织套餐"
+              style={{minWidth: 320}}
+              value={planId}
+              onChange={setPlanId}
+              options={(plans.data ?? []).map(plan => ({
+                value: plan.plan_id,
+                label: `${plan.name} · ¥${plan.price}/${
+                  plan.billing_cycle === 'monthly' ? '月' : plan.billing_cycle === 'yearly' ? '年' : '次'
+                } · ${plan.credits_included} 积分 · ${plan.seat_count} 席`,
               }))}
             />
-            <Select
-              placeholder="席位"
-              style={{minWidth: 120}}
-              value={seats}
-              onChange={setSeats}
-              options={[1, 2, 3, 5, 10, 20].map(n => ({value: n, label: `${n} 席`}))}
-            />
-            <Button type="primary" disabled={!planVersionId} onClick={() => setStep(1)}>
+            <Button type="primary" disabled={!planId} onClick={() => setStep(1)}>
               下一步
             </Button>
           </Space>

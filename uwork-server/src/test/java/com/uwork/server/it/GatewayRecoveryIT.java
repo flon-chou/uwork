@@ -54,7 +54,6 @@ class GatewayRecoveryIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
     @Autowired ReconcileJob recovery;
     @Autowired com.uwork.server.gateway.UpstreamClient upstreamClient;
     String operatorToken;
@@ -82,13 +81,14 @@ class GatewayRecoveryIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         upstream = FakeUpstreamServer.start();
-        accessToken = ItAccounts.registerAndLogin(mvc, mailBox, "recovery-user@example.com");
+        accessToken = GatewayProvision.seedAccountAndLogin(mvc, jdbc, "recovery-user@example.com");
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
-        operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "recovery-op@example.com");
+        operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
         seedPrice();
         registerDeviceAndIssueToken();
         seedLot("1000");
         seedChannel();
+        GatewayProvision.seedOverlay(jdbc, "deepseek-chat");
     }
 
     @AfterEach
@@ -255,7 +255,7 @@ class GatewayRecoveryIT extends ItBase {
                     .header("X-UWork-Request-Id", "req-rc-8")
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(
-                            "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                            "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
                                     + "\"content\":\"hi\"}],\"stream\":true}"))
                     .build();
             try {
@@ -323,6 +323,13 @@ class GatewayRecoveryIT extends ItBase {
 
     private HttpServer startStallUpstream() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/models", exchange -> {
+            byte[] body = "{\"data\":[]}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
         server.createContext("/v1/chat/completions", (HttpExchange exchange) -> {
             exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
             exchange.sendResponseHeaders(200, 0);
@@ -412,7 +419,7 @@ class GatewayRecoveryIT extends ItBase {
                 .header("X-UWork-Request-Id", requestId)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(
-                        "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+                        "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
                 .build();
         try {
             client.send(request, HttpResponse.BodyHandlers.discarding());
@@ -428,7 +435,7 @@ class GatewayRecoveryIT extends ItBase {
                         .header("X-UWork-Reply-Id", replyId)
                         .header("X-UWork-Request-Id", requestId)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\","
+                        .content("{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\","
                                 + "\"content\":\"hi\"}]}"))
                 .andReturn();
         if (result.getRequest().isAsyncStarted()) {
@@ -470,40 +477,22 @@ class GatewayRecoveryIT extends ItBase {
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
-                        + " effective_from) VALUES ('prc0000000rc', 'model-a', 'deepseek', 0, 1,"
+                        + " effective_from) VALUES ('prc0000000rc', 'deepseek-chat', 'deepseek', 0, 1,"
                         + " 1.7, 5.1, 0.17, 2.0, 0.1, '2026-01-01 00:00:00')");
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok,"
-                        + " effective_from) VALUES ('ppr0000000rc', 'deepseek', 'model-a', 'USD', 0.27,"
+                        + " effective_from) VALUES ('ppr0000000rc', 'deepseek', 'deepseek-chat', 'USD', 0.27,"
                         + " 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
                         + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
     }
 
     private void seedChannel() throws Exception {
-        mvc.perform(post("/api/v1/admin/channels")
-                .header("Authorization", com.uwork.server.it.ItAccounts.bearer(operatorToken))
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"rc-primary\",\"provider\":\"deepseek\",\"base_url\":\""
-                                + upstream.baseUrl() + "\",\"api_key\":\"sk-rc\",\"priority\":10,"
-                                + "\"weight\":9,\"retry_policy\":{\"max_retries\":0},"
-                                + "\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\","
-                                + "\"stream\"]},\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
-                .andExpect(status().isOk());
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.baseUrl());
     }
 
     private void seedExtraChannel(String name, String baseUrl) throws Exception {
-        mvc.perform(post("/api/v1/admin/channels")
-                .header("Authorization", com.uwork.server.it.ItAccounts.bearer(operatorToken))
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"" + name + "\",\"provider\":\"deepseek\",\"base_url\":\""
-                                + baseUrl + "\",\"api_key\":\"sk-rc\",\"priority\":10,"
-                                + "\"weight\":9,\"retry_policy\":{\"max_retries\":0},"
-                                + "\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\","
-                                + "\"stream\"]},\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"}]}"))
-                .andExpect(status().isOk());
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, baseUrl);
     }
 
     private void seedLot(String amount) {

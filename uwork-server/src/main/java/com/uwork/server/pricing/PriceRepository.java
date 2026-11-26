@@ -50,6 +50,13 @@ public class PriceRepository {
         this.jdbc = jdbc;
     }
 
+    public List<String> listModelIds() {
+        return jdbc.queryForList(
+                "SELECT model_id FROM business_model_price UNION SELECT model_id FROM business_provider_price"
+                        + " ORDER BY model_id",
+                String.class);
+    }
+
     public int nextRateVersion(String modelId) {
         Integer max = jdbc.queryForObject(
                 "SELECT MAX(rate_version) FROM business_model_price WHERE model_id = ?",
@@ -130,6 +137,33 @@ public class PriceRepository {
                                 rs.getTimestamp(12) == null ? null : rs.getTimestamp(12).toInstant()),
                 Timestamp.from(from),
                 Timestamp.from(to));
+    }
+
+    public Optional<PriceRow> findNextUpcoming(String modelId, Instant from) {
+        return jdbc.query(
+                        "SELECT id, model_id, provider, cache_in_prompt_tokens, rate_version,"
+                                + " input_credits_per_ktok, output_credits_per_ktok, cache_read_credits_per_ktok,"
+                                + " cache_write_credits_per_ktok, min_charge_credits, effective_from, effective_to"
+                                + " FROM business_model_price WHERE model_id = ? AND effective_from > ?"
+                                + " ORDER BY effective_from ASC LIMIT 1",
+                        (rs, i) ->
+                                new PriceRow(
+                                        rs.getString(1),
+                                        rs.getString(2),
+                                        rs.getString(3),
+                                        rs.getBoolean(4),
+                                        rs.getInt(5),
+                                        rs.getBigDecimal(6),
+                                        rs.getBigDecimal(7),
+                                        rs.getBigDecimal(8),
+                                        rs.getBigDecimal(9),
+                                        rs.getBigDecimal(10),
+                                        rs.getTimestamp(11).toInstant(),
+                                        rs.getTimestamp(12) == null ? null : rs.getTimestamp(12).toInstant()),
+                        modelId,
+                        Timestamp.from(from))
+                .stream()
+                .findFirst();
     }
 
     private List<PriceRow> queryPrices(String where, Instant at, String modelId) {
@@ -257,25 +291,44 @@ public class PriceRepository {
             String provider, String modelId, Instant at) {
         java.util.List<ProviderPriceRow> rows = jdbc.query(
                 "SELECT id, provider, model_id, currency, input_per_mtok, output_per_mtok,"
-                        + " cache_read_per_mtok, cache_write_per_mtok FROM business_provider_price"
-                        + " WHERE provider = ? AND model_id = ? AND effective_from <= ?"
-                        + " AND (effective_to IS NULL OR effective_to > ?)"
+                        + " cache_read_per_mtok, cache_write_per_mtok, effective_from, effective_to"
+                        + " FROM business_provider_price WHERE provider = ? AND model_id = ?"
+                        + " AND effective_from <= ? AND (effective_to IS NULL OR effective_to > ?)"
                         + " ORDER BY effective_from DESC LIMIT 1",
-                (rs, i) ->
-                        new ProviderPriceRow(
-                                rs.getString(1),
-                                rs.getString(2),
-                                rs.getString(3),
-                                rs.getString(4),
-                                rs.getBigDecimal(5),
-                                rs.getBigDecimal(6),
-                                rs.getBigDecimal(7),
-                                rs.getBigDecimal(8)),
+                PriceRepository::providerPriceRow,
                 provider,
                 modelId,
                 java.sql.Timestamp.from(at),
                 java.sql.Timestamp.from(at));
         return rows.stream().findFirst();
+    }
+
+    public List<ProviderPriceRow> listCurrentAndUpcomingProviderPrices(String modelId, Instant at) {
+        return jdbc.query(
+                "SELECT id, provider, model_id, currency, input_per_mtok, output_per_mtok,"
+                        + " cache_read_per_mtok, cache_write_per_mtok, effective_from, effective_to"
+                        + " FROM business_provider_price WHERE model_id = ?"
+                        + " AND (effective_to IS NULL OR effective_to > ?)"
+                        + " ORDER BY (effective_from <= ?) DESC, effective_from DESC",
+                PriceRepository::providerPriceRow,
+                modelId,
+                Timestamp.from(at),
+                Timestamp.from(at));
+    }
+
+    private static ProviderPriceRow providerPriceRow(java.sql.ResultSet rs, int rowNum)
+            throws java.sql.SQLException {
+        return new ProviderPriceRow(
+                rs.getString(1),
+                rs.getString(2),
+                rs.getString(3),
+                rs.getString(4),
+                rs.getBigDecimal(5),
+                rs.getBigDecimal(6),
+                rs.getBigDecimal(7),
+                rs.getBigDecimal(8),
+                rs.getTimestamp(9).toInstant(),
+                rs.getTimestamp(10) == null ? null : rs.getTimestamp(10).toInstant());
     }
 
     public record ProviderPriceRow(
@@ -286,7 +339,9 @@ public class PriceRepository {
             java.math.BigDecimal inputPerMtok,
             java.math.BigDecimal outputPerMtok,
             java.math.BigDecimal cacheReadPerMtok,
-            java.math.BigDecimal cacheWritePerMtok) {}
+            java.math.BigDecimal cacheWritePerMtok,
+            Instant effectiveFrom,
+            Instant effectiveTo) {}
 
     public List<BandRow> listEffectiveBands(String modelId, int rateVersion, Instant at) {
         return queryBands(

@@ -2,7 +2,6 @@ package com.uwork.server.gateway;
 
 import cn.hutool.crypto.digest.DigestUtil;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Component;
@@ -24,6 +23,23 @@ public class GatewayCodec {
 
     /** 严格解码：白名单外顶层字段显式拒绝（§6.5.3-③）。 */
     public GatewayChatRequest decode(byte[] rawBody) {
+        tools.jackson.databind.JsonNode root;
+        try {
+            root = lenient.readTree(rawBody);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("请求体不是合法 JSON：" + e.getMessage());
+        }
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("请求体必须是 JSON 对象");
+        }
+        var knownFields = java.util.Arrays.stream(GatewayChatRequest.class.getRecordComponents())
+                .map(java.lang.reflect.RecordComponent::getName)
+                .collect(java.util.stream.Collectors.toSet());
+        for (String field : root.propertyNames()) {
+            if (!knownFields.contains(field)) {
+                throw new IllegalArgumentException("请求含未登记顶层字段：" + field);
+            }
+        }
         try {
             return strict.readValue(rawBody, GatewayChatRequest.class);
         } catch (DatabindException e) {
@@ -48,15 +64,15 @@ public class GatewayCodec {
         return lenient.writeValueAsBytes(request);
     }
 
-    /** 上游请求体：白名单过滤＋渠道字段映射（param_mapping 数据驱动）＋上游模型名替换。 */
+    /** 上游请求体：白名单过滤＋模型适配器字段映射＋上游模型名替换。 */
     public byte[] encodeUpstream(
-            GatewayChatRequest request, Map<String, Object> paramMapping, String upstreamModelId) {
+            GatewayChatRequest request, ParamMapping paramMapping, String upstreamModelId) {
         return whitelistEncode(presentFields(request), paramMapping, upstreamModelId);
     }
 
     /** Anthropic 上游请求体（§6.9 协议字段面）：同一白名单/映射/模型名替换语义。 */
     public byte[] encodeAnthropicUpstream(
-            AnthropicMessagesRequest request, Map<String, Object> paramMapping, String upstreamModelId) {
+            AnthropicMessagesRequest request, ParamMapping paramMapping, String upstreamModelId) {
         Map<String, Object> present = new LinkedHashMap<>();
         if (request.messages() != null) present.put("messages", request.messages());
         if (request.system() != null) present.put("system", request.system());
@@ -70,13 +86,9 @@ public class GatewayCodec {
 
     /** 白名单编码共用体：present＝显式出现过的字段（null＝未配置不下发，§9.10-①）。 */
     private byte[] whitelistEncode(
-            Map<String, Object> present, Map<String, Object> paramMapping, String upstreamModelId) {
-        @SuppressWarnings("unchecked")
-        List<String> passthrough = (List<String>) paramMapping.getOrDefault("passthrough_fields", List.of());
-        @SuppressWarnings("unchecked")
-        Map<String, String> rename =
-                (Map<String, String>) paramMapping.getOrDefault("rename", Map.of());
-        Set<String> allowed = Set.copyOf(passthrough);
+            Map<String, Object> present, ParamMapping paramMapping, String upstreamModelId) {
+        Set<String> allowed = Set.copyOf(paramMapping.passthroughFields());
+        Map<String, String> rename = paramMapping.rename() == null ? Map.of() : paramMapping.rename();
         Map<String, Object> out = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : present.entrySet()) {
             if (!allowed.contains(entry.getKey())) {
@@ -112,6 +124,7 @@ public class GatewayCodec {
         if (request.top_logprobs() != null) fields.put("top_logprobs", request.top_logprobs());
         if (request.reasoning_effort() != null) fields.put("reasoning_effort", request.reasoning_effort());
         if (request.enable_thinking() != null) fields.put("enable_thinking", request.enable_thinking());
+        if (request.thinking_enable() != null) fields.put("thinking_enable", request.thinking_enable());
         if (request.thinking_budget() != null) fields.put("thinking_budget", request.thinking_budget());
         if (request.thinking_token_budget() != null) {
             fields.put("thinking_token_budget", request.thinking_token_budget());

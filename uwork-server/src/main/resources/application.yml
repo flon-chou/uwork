@@ -20,6 +20,8 @@ spring:
     # 不开 baseline-on-migrate：未发布，全环境自净库起，存量 dev/test 库一次性重建
     locations: classpath:db/migration
     baseline-on-migrate: false
+    placeholders:
+      commercial_reset_authorized: ${COMMERCIAL_RESET_AUTHORIZED:false}
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
 

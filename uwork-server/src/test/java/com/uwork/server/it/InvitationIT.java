@@ -57,10 +57,7 @@ class InvitationIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -215,12 +212,14 @@ class InvitationIT extends ItBase {
                                 + " 'waitlist@example.com'",
                         String.class))
                 .isEqualTo("pending");
-        // 扩容（席位 4→6）后可接受
-        jdbc.update(
-                "UPDATE business_plan_version SET seat_count = 6 WHERE id = (SELECT plan_version_id"
-                        + " FROM business_subscription WHERE owner_type = 'organization' AND owner_id"
-                        + " = ? AND status IN ('active','past_due'))",
-                ORG_ID);
+        // 固定席位升级：创建 6 席套餐并生成新快照，当前订阅切到新快照。
+        ItPlans.insertPlan(jdbc, "pl00000inv06", "organization", java.math.BigDecimal.ZERO,
+                "monthly", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null, 6,
+                "active");
+        String expandedSnapshot = ItPlans.insertSnapshot(jdbc, "ps00000inv06", "pl00000inv06");
+        jdbc.update("UPDATE business_subscription SET plan_snapshot_id = ? WHERE owner_type ="
+                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                expandedSnapshot, ORG_ID);
         mvc.perform(post("/api/v1/invitations/" + token + "/accept")
                         .header("Authorization", "Bearer " + waitlistToken))
                 .andExpect(status().isOk());
@@ -318,11 +317,14 @@ class InvitationIT extends ItBase {
     @Test
     void 席位创建仅计active成员_pending不占席_满5active仍拒ORG_SEAT_FULL() throws Exception {
         // 席位 4→5：active 2（owner+member）＋2 名新 active＝4；另发 1 封 pending 邀请
-        jdbc.update(
-                "UPDATE business_plan_version SET seat_count = 5 WHERE id = (SELECT plan_version_id"
-                        + " FROM business_subscription WHERE owner_type = 'organization' AND owner_id"
-                        + " = ? AND status IN ('active','past_due'))",
-                ORG_ID);
+        // 固定席位升级：创建 5 席套餐并生成新快照。
+        ItPlans.insertPlan(jdbc, "pl00000inv05", "organization", java.math.BigDecimal.ZERO,
+                "monthly", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null, 5,
+                "active");
+        String expandedSnapshot = ItPlans.insertSnapshot(jdbc, "ps00000inv05", "pl00000inv05");
+        jdbc.update("UPDATE business_subscription SET plan_snapshot_id = ? WHERE owner_type ="
+                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                expandedSnapshot, ORG_ID);
         seedActiveMember("p4-i-full1@example.com");
         seedActiveMember("p4-i-full2@example.com");
         ItAccounts.registerUser(mvc, mailBox, jdbc, "p4-i-waitlist@example.com");

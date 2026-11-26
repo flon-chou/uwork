@@ -8,9 +8,6 @@ import com.uwork.server.gateway.ChannelRepository.ChannelRow;
 import com.uwork.server.gateway.dto.ModelCandidate;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -47,7 +44,7 @@ public class ChannelModelSyncService {
     private final ChannelAdminService admin;
     private final AdminAuditWriter audit;
     private final ObjectMapper mapper;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final SafeUpstreamHttp http;
     private final long bodyReadTimeoutMs;
     private final AtomicLong activeBodyDeadlines = new AtomicLong();
     private final ScheduledThreadPoolExecutor bodyDeadlineScheduler = new ScheduledThreadPoolExecutor(
@@ -61,6 +58,7 @@ public class ChannelModelSyncService {
             ChannelAdminService admin,
             AdminAuditWriter audit,
             ObjectMapper mapper,
+            SafeUpstreamHttp http,
             @Value("${uwork.channel-model-sync.body-read-timeout-ms:30000}") long bodyReadTimeoutMs) {
         if (bodyReadTimeoutMs <= 0) {
             throw new IllegalArgumentException("模型列表正文读取超时必须为正数");
@@ -68,6 +66,7 @@ public class ChannelModelSyncService {
         this.admin = admin;
         this.audit = audit;
         this.mapper = mapper;
+        this.http = http;
         this.bodyReadTimeoutMs = bodyReadTimeoutMs;
         bodyDeadlineScheduler.setRemoveOnCancelPolicy(true);
         bodyDeadlineScheduler.setKeepAliveTime(1, TimeUnit.SECONDS);
@@ -85,9 +84,16 @@ public class ChannelModelSyncService {
             throw e;
         }
 
+        final ChannelRuntimeConfig config;
+        try {
+            config = admin.runtimeConfig(channel);
+        } catch (RuntimeException e) {
+            throw recordSyncFailure(channelId, -1, start,
+                    upstreamError("上游模型列表请求失败，请检查渠道连接或手动添加模型", -1));
+        }
         final List<CatalogEntry> catalog;
         try {
-            requireOpenAIProtocol(channel);
+            requireOpenAIProtocol(config);
             catalog = readCatalogStrict(channel.modelCatalogJson());
         } catch (RuntimeException e) {
             recordSyncFailure(channelId, -1, start);
@@ -99,22 +105,20 @@ public class ChannelModelSyncService {
         try {
             // 解密、URL/密钥校验与请求头构造都必须处于统一失败边界内，避免存储值进入异常响应。
             String apiKey = admin.decryptKey(channel);
-            HttpRequest request = ChannelUpstreamRequest.modelsRequest(
-                    channel.baseUrl(), apiKey, Duration.ofMillis(RetryPolicy.timeoutMs(channel.retryPolicyJson())));
-            HttpResponse<InputStream> response =
-                    http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            httpStatus = response.statusCode();
-            try (InputStream body = response.body()) {
-                if (httpStatus < 200 || httpStatus >= 300) {
-                    throw upstreamError("上游模型列表返回 HTTP " + httpStatus, httpStatus);
+            var request = ChannelUpstreamRequest.modelsRequest(config.baseUrl(), apiKey);
+            try (SafeUpstreamHttp.Handle response = http.send(
+                    request, Duration.ofMillis(config.timeoutMs()))) {
+                httpStatus = response.code();
+                try (InputStream body = response.body() == null
+                        ? InputStream.nullInputStream()
+                        : response.body().byteStream()) {
+                    if (httpStatus < 200 || httpStatus >= 300) {
+                        throw upstreamError("上游模型列表返回 HTTP " + httpStatus, httpStatus);
+                    }
+                    String boundedBody = readBoundedBody(body, response::close);
+                    candidates = parseCandidates(boundedBody, catalog, httpStatus);
                 }
-                String boundedBody = readBoundedBody(body);
-                candidates = parseCandidates(boundedBody, catalog, httpStatus);
             }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw recordSyncFailure(channelId, -1, start,
-                    upstreamError("上游模型列表请求失败，请检查渠道连接或手动添加模型", -1));
         } catch (ApiException e) {
             ApiException failure = ApiError.GATEWAY_UPSTREAM_ERROR.equals(e.code())
                     ? e
@@ -139,7 +143,7 @@ public class ChannelModelSyncService {
         return new SyncResult(channel.id(), Instant.now(), candidates);
     }
 
-    /** 行锁串行化读改写；同 model_id 或同 upstream_model_id 均跳过，重复请求不写库、不追加审计。 */
+    /** 行锁串行化读改写；平台模型 ID 是幂等身份，不同平台模型不因上游字符串相同而合并。 */
     @Transactional
     public BatchResult addModels(String channelId, List<CatalogEntry> requested) {
         ChannelRow channel = admin.findForUpdate(channelId);
@@ -152,7 +156,7 @@ public class ChannelModelSyncService {
                 throw new IllegalArgumentException("models 元素必须是非空对象");
             }
             CatalogEntry entry = new CatalogEntry(model.modelId(), model.upstreamModelId());
-            boolean duplicate = merged.stream().anyMatch(existing -> sameIdentifier(existing, entry));
+            boolean duplicate = merged.stream().anyMatch(existing -> existing.modelId().equals(entry.modelId()));
             if (duplicate) {
                 skipped++;
             } else {
@@ -175,6 +179,34 @@ public class ChannelModelSyncService {
                             "skipped", skipped));
         }
         return new BatchResult(channel.id(), added, skipped);
+    }
+
+    /** 只替换上游模型标识，平台模型 ID 由路径寻址且不可修改。 */
+    @Transactional
+    public void updateUpstreamModelId(String channelId, String modelId, String upstreamModelId) {
+        CatalogEntry replacement = new CatalogEntry(modelId, upstreamModelId);
+        ChannelRow channel = admin.findForUpdate(channelId);
+        List<CatalogEntry> catalog = readCatalogStrict(channel.modelCatalogJson());
+        CatalogEntry before = catalog.stream()
+                .filter(entry -> entry.modelId().equals(modelId))
+                .findFirst()
+                .orElseThrow(() -> new ApiException(
+                        ApiError.GATEWAY_MODEL_NOT_FOUND, HttpStatus.NOT_FOUND, "渠道模型不存在：" + modelId));
+        List<CatalogEntry> updated = catalog.stream()
+                .map(entry -> entry.modelId().equals(modelId) ? replacement : entry)
+                .toList();
+        admin.replaceModelCatalog(channel.id(), updated);
+        audit.write(
+                "admin.channel.models.updated",
+                "model_channel",
+                channel.id(),
+                catalogSnapshot(catalog),
+                Map.of(
+                        "model_count", updated.size(),
+                        "model_ids", modelIds(updated),
+                        "model_id", modelId,
+                        "before_upstream_model_id", before.upstreamModelId(),
+                        "after_upstream_model_id", upstreamModelId));
     }
 
     /** 移除平台模型映射；空目录明确不再参与路由，审计只记录模型标识与数量，不记录密钥。 */
@@ -243,27 +275,18 @@ public class ChannelModelSyncService {
                 continue;
             }
             boolean alreadyAdded = catalog.stream().anyMatch(
-                    entry -> normalized.equals(entry.modelId()) || normalized.equals(entry.upstreamModelId()));
-            candidates.add(new ModelCandidate(normalized, alreadyAdded));
+                    entry -> normalized.equals(entry.modelId()));
+            List<String> mappedModelIds = catalog.stream()
+                    .filter(entry -> normalized.equals(entry.upstreamModelId()))
+                    .map(entry -> entry.modelId())
+                    .toList();
+            candidates.add(new ModelCandidate(normalized, alreadyAdded, mappedModelIds));
         }
         return List.copyOf(candidates);
     }
 
-    private void requireOpenAIProtocol(ChannelRow channel) {
-        String protocol = ParamMapping.OPENAI;
-        try {
-            JsonNode mapping = mapper.readTree(channel.paramMappingJson());
-            if (mapping == null || !mapping.isObject()) {
-                throw new IllegalArgumentException("渠道参数映射无效");
-            }
-            JsonNode value = mapping.path("protocol");
-            if (!value.isMissingNode() && !value.isNull()) {
-                protocol = value.asText();
-            }
-        } catch (Exception ignored) {
-            throw unsupportedSync();
-        }
-        if (!ParamMapping.OPENAI.equals(protocol)) {
+    private void requireOpenAIProtocol(ChannelRuntimeConfig config) {
+        if (!ParamMapping.OPENAI.equals(config.protocol())) {
             throw unsupportedSync();
         }
     }
@@ -286,10 +309,6 @@ public class ChannelModelSyncService {
         }
     }
 
-    private static boolean sameIdentifier(CatalogEntry left, CatalogEntry right) {
-        return left.modelId().equals(right.modelId()) || left.upstreamModelId().equals(right.upstreamModelId());
-    }
-
     private static Map<String, Object> catalogSnapshot(List<CatalogEntry> catalog) {
         return Map.of("model_count", catalog.size(), "model_ids", modelIds(catalog));
     }
@@ -299,7 +318,7 @@ public class ChannelModelSyncService {
     }
 
     /** 从收到响应头起对整个正文读取设总截止时间；到期关闭流以取消底层连接并唤醒阻塞读取。 */
-    private String readBoundedBody(InputStream input) throws IOException {
+    private String readBoundedBody(InputStream input, Runnable closeResponse) throws IOException {
         long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(bodyReadTimeoutMs);
         activeBodyDeadlines.incrementAndGet();
         AtomicBoolean accounted = new AtomicBoolean();
@@ -311,6 +330,7 @@ public class ChannelModelSyncService {
         ScheduledFuture<?> deadline;
         try {
             deadline = bodyDeadlineScheduler.schedule(() -> {
+                closeResponse.run();
                 try {
                     input.close();
                 } catch (IOException ignored) {

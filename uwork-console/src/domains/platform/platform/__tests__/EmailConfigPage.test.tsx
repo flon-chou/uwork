@@ -292,7 +292,7 @@ describe('EmailConfigPage', () => {
 
   it('保存网络失败只显示脱敏提示，不暴露异常原文并保留重试状态', async () => {
     const rawError = 'TypeError: fetch failed secret-token-abc at smtp.example.com:2525';
-    installApi({
+    const fetchMock = installApi({
       summary: CONFIGURED_SUMMARY,
       saveNetworkError: new TypeError(rawError),
     });
@@ -302,14 +302,14 @@ describe('EmailConfigPage', () => {
     await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
     await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
 
+    expect(
+      await screen.findByText('邮件配置保存失败，请检查填写内容后重试', {}, {timeout: 5000}),
+    ).toBeInTheDocument();
     const confirmButton = screen.getByRole('button', {name: '确认执行'});
-    await waitFor(() => expect(confirmButton).not.toHaveClass('ant-btn-loading'));
+    await waitFor(() => expect(confirmButton).toBeEnabled(), {timeout: 5000});
+    expect(callsTo(fetchMock, '/api/v1/admin/email-config', 'PUT')).toHaveLength(1);
     expect(baseElement.textContent).not.toContain(rawError);
     expect(baseElement.textContent).not.toContain('secret-token-abc');
-    expect(
-      await screen.findByText('邮件配置保存失败，请检查填写内容后重试'),
-    ).toBeInTheDocument();
-    expect(confirmButton).toBeEnabled();
     expect(screen.getByLabelText('凭证（留空则不变更）')).toHaveValue('secret-token-abc');
   });
 

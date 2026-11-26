@@ -94,7 +94,7 @@ const api = {
     pricing: () => ipcRenderer.invoke("billing:pricing"),
     // T-d01：公开套餐（游客可浏览）＋下单与订单轮询（购买登录态）
     plans: () => ipcRenderer.invoke("billing:plans"),
-    createOrder: (body: { plan_version_id: string; channel?: string; seats?: number }) =>
+    createOrder: (body: { plan_id: string; config_version: number }) =>
       ipcRenderer.invoke("billing:createOrder", body),
     getOrder: (orderId: string) => ipcRenderer.invoke("billing:getOrder", orderId),
     // T-d02：个人订阅卡（读/自动续费开关/退订）

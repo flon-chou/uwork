@@ -55,10 +55,7 @@ class MonthlyReportIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -70,14 +67,9 @@ class MonthlyReportIT extends ItBase {
         ownerToken = ItAccounts.loginEmail(mvc, "p4-mr-owner@example.com");
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "p4-mr-op@example.com");
         month = DateTimeFormatter.ofPattern("yyyy-MM").format(Instant.now().atZone(ZoneOffset.UTC));
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status, published_at)"
-                        + " SELECT 'pv00000mr02', plan_id, 2, 200, 'CNY', 'monthly', 2000, 5,"
-                        + " 'published', NOW(6) FROM business_plan_version WHERE id = (SELECT"
-                        + " plan_version_id FROM business_subscription WHERE owner_type ="
-                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due'))",
-                ORG_ID);
+        ItPlans.insertPlan(jdbc, "pl00000mr02", "organization", new java.math.BigDecimal("200"),
+                "monthly", new java.math.BigDecimal("2000"), java.math.BigDecimal.ZERO, null, 5,
+                "active");
         jdbc.update(
                 "UPDATE business_subscription SET period_start = NOW(6) - INTERVAL 15 DAY,"
                         + " period_end = NOW(6) + INTERVAL 15 DAY WHERE owner_type ="
@@ -93,7 +85,7 @@ class MonthlyReportIT extends ItBase {
         MvcResult order = mvc.perform(post("/api/v1/orders")
                         .header("Authorization", ItAccounts.bearer(ownerToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000mr02\",\"seats\":5}"))
+                        .content(ItPlans.orderJson("pl00000mr02", 1)))
                 .andExpect(status().isOk())
                 .andReturn();
         String orderId = com.jayway.jsonpath.JsonPath.read(
@@ -105,18 +97,13 @@ class MonthlyReportIT extends ItBase {
         jdbc.update(
                 "INSERT INTO business_organization (id, name, owner_account_id, status) VALUES"
                         + " ('org00000t22', '代开组织', 'x', 'active')");
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pl00000mr0t',"
-                        + " 'it-plan-mr-t', 'organization', 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, bonus_credits, seat_count, status,"
-                        + " published_at) VALUES ('pv00000mr0t', 'pl00000mr0t', 1, 50, 'CNY',"
-                        + " 'monthly', 500, 50, 2, 'published', NOW(6))");
+        ItPlans.insertPlan(jdbc, "pl00000mr0t", "organization", new java.math.BigDecimal("50"),
+                "monthly", new java.math.BigDecimal("500"), new java.math.BigDecimal("50"),
+                null, 2, "active");
         mvc.perform(post("/api/v1/admin/organizations/org00000t22/subscriptions/grant")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000mr0t\"}"))
+                        .content("{\"plan_id\":\"pl00000mr0t\"}"))
                 .andExpect(status().isOk());
         // 消耗链样本：组织批次＋measured 调用（上游成本 USD 0.27×…、平台尾差）
         String memberId = jdbc.queryForObject(
@@ -162,13 +149,16 @@ class MonthlyReportIT extends ItBase {
         MvcResult first = mvc.perform(post("/api/v1/orders")
                         .header("Authorization", ItAccounts.bearer(ownerToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000mr02\",\"seats\":5}"))
+                        .content(ItPlans.orderJson("pl00000mr02", 1)))
                 .andExpect(status().isOk())
                 .andReturn();
+        ItPlans.insertPlan(jdbc, "pl00000mr06", "organization", new java.math.BigDecimal("300"),
+                "monthly", new java.math.BigDecimal("3000"), java.math.BigDecimal.ZERO, null, 6,
+                "active");
         MvcResult second = mvc.perform(post("/api/v1/orders")
                         .header("Authorization", ItAccounts.bearer(ownerToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000mr02\",\"seats\":6}"))
+                        .content(ItPlans.orderJson("pl00000mr06", 1)))
                 .andExpect(status().isOk())
                 .andReturn();
         String firstId = com.jayway.jsonpath.JsonPath.read(

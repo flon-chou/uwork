@@ -38,10 +38,7 @@ class AdminOrgIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -87,20 +84,14 @@ class AdminOrgIT extends ItBase {
                 Integer.class,
                 orgId);
         assertThat(createAudit).isEqualTo(1);
-        // 过渡套餐代开：published organization 版本（席位 3、含积分 500＋赠送 100）
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES"
-                        + " ('pl00000ad01', 'it-transition-plan', 'organization', 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, bonus_credits, validity_days,"
-                        + " seat_count, status, published_at) VALUES"
-                        + " ('plv0000ad01', 'pl00000ad01', 1, 100, 'CNY', 'monthly', 500, 100, 30,"
-                        + " 3, 'published', NOW(6))");
+        // 组织套餐固定 3 席，含积分 500＋赠送 100。
+        ItPlans.insertPlan(jdbc, "pl00000ad01", "organization", new java.math.BigDecimal("100"),
+                "monthly", new java.math.BigDecimal("500"), new java.math.BigDecimal("100"),
+                30, 3, "active");
         mvc.perform(post("/api/v1/admin/organizations/" + orgId + "/subscriptions/grant")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"plv0000ad01\",\"seats\":3}"))
+                        .content("{\"plan_id\":\"pl00000ad01\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.subscription.status").value("active"))
                 .andExpect(jsonPath("$.seats.total").value(3));
@@ -142,16 +133,10 @@ class AdminOrgIT extends ItBase {
                 .andExpect(status().isOk());
         String orgId = jdbc.queryForObject(
                 "SELECT id FROM business_organization WHERE name = '幂等组织'", String.class);
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES"
-                        + " ('pl00000ad02', 'it-transition-plan-2', 'organization', 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, bonus_credits, validity_days,"
-                        + " seat_count, status, published_at) VALUES"
-                        + " ('plv0000ad02', 'pl00000ad02', 1, 100, 'CNY', 'monthly', 500, 0, 30,"
-                        + " 3, 'published', NOW(6))");
-        String body = "{\"plan_version_id\":\"plv0000ad02\",\"seats\":3}";
+        ItPlans.insertPlan(jdbc, "pl00000ad02", "organization", new java.math.BigDecimal("100"),
+                "monthly", new java.math.BigDecimal("500"), java.math.BigDecimal.ZERO, 30, 3,
+                "active");
+        String body = "{\"plan_id\":\"pl00000ad02\"}";
         mvc.perform(post("/api/v1/admin/organizations/" + orgId + "/subscriptions/grant")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)

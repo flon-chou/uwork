@@ -35,7 +35,7 @@ class OrgProvisioningIT extends ItBase {
     private String operatorToken;
     private String outsiderToken;
     private String outsiderId;
-    private String orgPlanVersionId;
+    private String orgPlanId;
 
     @BeforeEach
     void setup() throws Exception {
@@ -52,10 +52,7 @@ class OrgProvisioningIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -63,16 +60,10 @@ class OrgProvisioningIT extends ItBase {
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
-        // 组织受众在售版本（100 积分/5 席/100 元、bonus 20）
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pl00000g801',"
-                        + " 'it-plan-org-t17', 'organization', 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, bonus_credits, seat_count, status,"
-                        + " published_at) VALUES ('pv00000g801', 'pl00000g801', 1, 100, 'CNY',"
-                        + " 'monthly', 1000, 20, 5, 'published', NOW(6))");
-        orgPlanVersionId = "pv00000g801";
+        ItPlans.insertPlan(jdbc, "pl00000g801", "organization", new java.math.BigDecimal("100"),
+                "monthly", new java.math.BigDecimal("1000"), new java.math.BigDecimal("20"),
+                null, 5, "active");
+        orgPlanId = "pl00000g801";
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "p4-g8-op@example.com");
         outsiderToken = ItAccounts.registerUser(mvc, mailBox, jdbc, "p4-g8-founder@example.com");
         outsiderId = accountId("p4-g8-founder@example.com");
@@ -85,7 +76,7 @@ class OrgProvisioningIT extends ItBase {
         MvcResult created = mvc.perform(post("/api/v1/orders")
                         .header("Authorization", ItAccounts.bearer(outsiderToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000g801\","
+                        .content("{\"plan_id\":\"pl00000g801\",\"config_version\":1,"
                                 + "\"organization_name\":\"首购建团组织\","
                                 + "\"credit_code\":\"91330100MA2G8T001\"}"))
                 .andExpect(status().isOk())
@@ -162,17 +153,20 @@ class OrgProvisioningIT extends ItBase {
     @Test
     void 重启后回调按快照建团() throws Exception {
         // 直接 SQL 落订单（模拟下单进程已重启/无内存）：purchase_context 持久化快照
+        String snapshotId = "ps00000g801";
+        ItPlans.insertSnapshot(jdbc, snapshotId, "pl00000g801");
         jdbc.update(
-                "INSERT INTO business_order (id, owner_type, owner_id, plan_version_id,"
+                "INSERT INTO business_order (id, owner_type, owner_id, plan_snapshot_id,"
                         + " out_trade_no, amount, currency, status, order_type,"
                         + " expected_subscription_revision, business_key, purchase_context)"
-                        + " VALUES ('ord00000g801', 'account', ?, 'pv00000g801', 'UW20261122G801',"
+                        + " VALUES ('ord00000g801', 'account', ?, ?, 'UW20261122G801',"
                         + " 100, 'CNY', 'created', 'first', NULL, 'org-first:account:"
                         + " snapshot-01', ?)",
                 outsiderId,
+                snapshotId,
                 "{\"purchaser_account_id\":\"" + outsiderId + "\",\"organization_id\":null,"
                         + "\"seat_count\":5,\"organization_name\":\"快照建团组织\","
-                        + "\"plan_version_id\":\"pv00000g801\"}");
+                        + "\"plan_id\":\"pl00000g801\",\"plan_snapshot_id\":\"" + snapshotId + "\"}");
         pay("ord00000g801");
         Map<String, Object> orgRow = jdbc.queryForMap(
                 "SELECT id, name FROM business_organization WHERE owner_account_id = ?", outsiderId);
@@ -201,7 +195,7 @@ class OrgProvisioningIT extends ItBase {
         mvc.perform(post("/api/v1/admin/organizations/" + orgId + "/subscriptions/grant")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000g801\"}"))
+                        .content("{\"plan_id\":\"pl00000g801\"}"))
                 .andExpect(status().isOk())
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
@@ -228,7 +222,7 @@ class OrgProvisioningIT extends ItBase {
         mvc.perform(post("/api/v1/admin/organizations/" + orgId + "/subscriptions/grant")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000g801\"}"))
+                        .content("{\"plan_id\":\"pl00000g801\"}"))
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
                         .jsonPath("$.replayed").value(true));

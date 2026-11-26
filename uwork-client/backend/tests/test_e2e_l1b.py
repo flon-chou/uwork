@@ -2,7 +2,7 @@
 
 形制沿 test_e2e_l1.py（真起 server＋内核＋仿真上游；复用其会话级 stack 与
 注册/登录代理链）。链路：首个运营账号（Flyway V3 种子）经运营登录端点登录
-→ 经管理端建体验套餐与版本并发布（无种子前置，D-3；US-PLT-10 真实流程）
+→ 经管理端创建并上架体验套餐（无种子前置，D-3；US-PLT-10 真实流程）
 → 注册即发放体验批次一次（source='trial'，TrialGrantIT 先例的 Python 侧消费）
 → 未选空间会话落默认空间（bind 省缺 space_id，D-09）
 → 选择模型经 ``POST /v1/chat/{id}/round`` 开轮（内核代发云端预检）→ 官方
@@ -174,40 +174,26 @@ def _register_via_kernel(kernel_base: str, server_log: Path, email: str) -> dict
 
 
 def _publish_trial_plan(bearer: str) -> str:
-    """经管理端建体验套餐与版本并发布（D-3：净库无体验套餐种子，发放由在售版本驱动）。"""
+    """经管理端创建并上架体验套餐。"""
     headers = {"Authorization": bearer}
     plan = httpx.post(
         f"{SERVER_BASE}/api/v1/admin/plans",
         headers=headers,
-        json={"code": "trial-default", "audience": "trial"},
-        trust_env=False,
-        timeout=30,
-    )
-    assert plan.status_code == 200, plan.text
-    plan_id = plan.json()["plan_id"]
-    version = httpx.post(
-        f"{SERVER_BASE}/api/v1/admin/plans/{plan_id}/versions",
-        headers=headers,
         json={
-            "version": 1,
+            "name": "L1 体验套餐",
+            "audience": "trial",
             "price": 0,
             "billing_cycle": "one_time",
             "credits_included": 1000,
             "bonus_credits": 0,
             "validity_days": 30,
+            "status": "active",
         },
         trust_env=False,
         timeout=30,
     )
-    assert version.status_code == 200, version.text
-    published = httpx.post(
-        f"{SERVER_BASE}/api/v1/admin/plans/{plan_id}/versions/1/publish",
-        headers=headers,
-        trust_env=False,
-        timeout=30,
-    )
-    assert published.status_code == 200, published.text
-    return plan_id
+    assert plan.status_code == 200, plan.text
+    return plan.json()["plan_id"]
 
 
 def _wait_round_finished(reply_id: str, timeout_s: int = 60) -> dict:
@@ -276,33 +262,23 @@ def test_l1_second_half_trial_default_space_round_consumption(
         json={
             "name": "l1b-primary",
             "provider": "deepseek",
-            "base_url": f"{upstream_base}/v1",
+            "custom_base_url": f"{upstream_base}/v1",
+            "custom_protocol": "openai",
             "api_key": "sk-l1b",
-            "retry_policy": {"max_retries": 0},
-            "param_mapping": {
-                "passthrough_fields": [
-                    "model",
-                    "messages",
-                    "stream",
-                    "stream_options",
-                    "tools",
-                    "tool_choice",
-                    "temperature",
-                    "top_p",
-                    "max_tokens",
-                    "enable_thinking",
-                    "thinking_budget",
-                    "reasoning_effort",
-                ]
-            },
-            "model_catalog": [
-                {"model_id": MODEL_ID, "upstream_model_id": f"{MODEL_ID}-upstream"}
-            ],
         },
         trust_env=False,
         timeout=30,
     )
     assert channel.status_code == 200, channel.text
+    channel_id = channel.json()["id"]
+    added = httpx.post(
+        f"{SERVER_BASE}/api/v1/admin/channels/{channel_id}/models",
+        headers={"Authorization": operator_bearer},
+        json={"models": [{"model_id": MODEL_ID, "upstream_model_id": f"{MODEL_ID}-upstream"}]},
+        trust_env=False,
+        timeout=30,
+    )
+    assert added.status_code == 200, added.text
     mysql_exec(
         SERVER_DB,
         "INSERT INTO business_model_price (id, model_id, provider,"
@@ -320,8 +296,7 @@ def test_l1_second_half_trial_default_space_round_consumption(
         " 'model-a', 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
         " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
     )
-    # 体验套餐：净库无种子（DECISION-29 数值为运营建版参考）——经管理端建 trial 套餐与版本并发布
-    # （D-3，US-PLT-10 真实流程；发放由配置驱动：published trial 版本存在即注册发放）
+    # 体验套餐：净库无种子——创建并上架后注册发放。
     _publish_trial_plan(operator_bearer)
 
     # —— 注册即发放一次（source='trial'；经内核代理注册链）——

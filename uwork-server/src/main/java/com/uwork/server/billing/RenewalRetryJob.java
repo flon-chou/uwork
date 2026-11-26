@@ -2,6 +2,10 @@ package com.uwork.server.billing;
 
 import com.uwork.server.mail.MailMessage;
 import com.uwork.server.payment.PaymentChannel;
+import com.uwork.server.plan.PlanRepository.PlanRow;
+import com.uwork.server.plan.PlanRepository;
+import com.uwork.server.plan.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.plan.PlanSnapshotService;
 import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.shared.ShortId;
 import java.math.BigDecimal;
@@ -43,6 +47,8 @@ public class RenewalRetryJob {
     private final com.uwork.server.mail.MailConfigService mail;
     private final ClockHolder clock;
     private final org.springframework.core.env.Environment environment;
+    private final PlanRepository plans;
+    private final PlanSnapshotService snapshots;
 
     public RenewalRetryJob(
             JdbcTemplate jdbc,
@@ -51,7 +57,9 @@ public class RenewalRetryJob {
             List<PaymentChannel> channels,
             com.uwork.server.mail.MailConfigService mail,
             ClockHolder clock,
-            org.springframework.core.env.Environment environment) {
+            org.springframework.core.env.Environment environment,
+            PlanRepository plans,
+            PlanSnapshotService snapshots) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.subjects = subjects;
@@ -59,6 +67,8 @@ public class RenewalRetryJob {
         this.mail = mail;
         this.clock = clock;
         this.environment = environment;
+        this.plans = plans;
+        this.snapshots = snapshots;
     }
 
     /** 调度入口（每小时 ：40 UTC 窗口扫描；P-6）。 */
@@ -141,8 +151,9 @@ public class RenewalRetryJob {
     /** 建单事务体（锁内复验＋计数＋超时关单＋每日去重＋INSERT，随事务提交）。 */
     private PreparedAttempt prepareAttempt(String subscriptionId, Instant now) {
         List<Map<String, Object>> locked = jdbc.queryForList(
-                "SELECT id, owner_type, owner_id, plan_version_id, status, auto_renew,"
-                        + " period_end, revision FROM business_subscription WHERE id = ?"
+                "SELECT s.id, s.owner_type, s.owner_id, ps.plan_id, s.status, s.auto_renew,"
+                        + " s.period_end, s.revision FROM business_subscription s"
+                        + " JOIN business_plan_snapshot ps ON ps.id = s.plan_snapshot_id WHERE s.id = ?"
                         + " FOR UPDATE SKIP LOCKED",
                 subscriptionId);
         if (locked.isEmpty()) {
@@ -219,9 +230,14 @@ public class RenewalRetryJob {
             return null;
         }
         // 先落库（expected_revision=锁内当前值）即随事务提交；渠道调用在事务外（整改 T05）
-        Map<String, Object> version = jdbc.queryForMap(
-                "SELECT id, price, currency FROM business_plan_version WHERE id = ?",
-                subscription.get("plan_version_id"));
+        PlanRow plan = plans.findPlan(String.valueOf(subscription.get("plan_id"))).orElse(null);
+        if (plan == null || !"active".equals(plan.status())) {
+            markPastDue(subscriptionId);
+            sendRenewalNotice(subscriptionId, 1,
+                    "当前套餐已下架，自动续费未建单，请选择在售套餐恢复");
+            return null;
+        }
+        PlanSnapshotRow snapshot = snapshots.snapshotCurrent(plan.id());
         String ownerType = String.valueOf(subscription.get("owner_type"));
         String ownerId = String.valueOf(subscription.get("owner_id"));
         String orderId = ShortId.next();
@@ -238,7 +254,7 @@ public class RenewalRetryJob {
         }
         context.put("channel", "auto_renew");
         jdbc.update(
-                "INSERT INTO business_order (id, owner_type, owner_id, plan_version_id,"
+                "INSERT INTO business_order (id, owner_type, owner_id, plan_snapshot_id,"
                         + " out_trade_no, amount, currency, status, order_type,"
                         + " subscription_id, expected_subscription_revision, business_key,"
                         + " purchase_context, renewal_period_end, renewal_attempt_date)"
@@ -247,10 +263,10 @@ public class RenewalRetryJob {
                 orderId,
                 ownerType,
                 ownerId,
-                subscription.get("plan_version_id"),
+                snapshot.id(),
                 outTradeNo,
-                (BigDecimal) version.get("price"),
-                version.get("currency") == null ? "CNY" : version.get("currency"),
+                snapshot.price(),
+                snapshot.currency(),
                 subscriptionId,
                 ((Number) subscription.get("revision")).intValue(),
                 "renewal:" + subscriptionId + ":" + periodEnd.toInstant().getEpochSecond()
@@ -264,8 +280,8 @@ public class RenewalRetryJob {
                 orderId,
                 ownerType,
                 outTradeNo,
-                (BigDecimal) version.get("price"),
-                version.get("currency") == null ? "CNY" : String.valueOf(version.get("currency")),
+                snapshot.price(),
+                snapshot.currency() == null ? "CNY" : snapshot.currency(),
                 periodEnd,
                 (attempts == null ? 0 : attempts) + 1);
     }
@@ -377,16 +393,6 @@ public class RenewalRetryJob {
         return new SubscriptionOwner(
                 String.valueOf(rows.get(0).get("owner_type")),
                 String.valueOf(rows.get(0).get("owner_id")));
-    }
-
-    private int attemptCount(String subscriptionId, Timestamp periodEnd) {
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_order WHERE subscription_id = ? AND"
-                        + " renewal_period_end = ? AND order_type = 'renewal'",
-                Integer.class,
-                subscriptionId,
-                periodEnd);
-        return count == null ? 0 : count;
     }
 
     /** 渠道装配选择（整改 T02；P-R4）：uwork.payment.channel 必填显式配置，缺省 fake 全删。 */

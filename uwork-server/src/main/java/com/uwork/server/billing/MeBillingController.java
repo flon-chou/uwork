@@ -48,7 +48,7 @@ public class MeBillingController {
         SessionPrincipal me = sessionAuth.resolve(authorization);
         // 有效批次（与 LedgerService.lockEffective 同口径：active＋未过期＋剩余>0，FIFO 序）
         List<Map<String, Object>> lots = jdbc.queryForList(
-                "SELECT id, source, remaining, expires_at FROM business_credit_lot"
+                "SELECT id, source, remaining, expires_at, plan_snapshot_id FROM business_credit_lot"
                         + " WHERE owner_type = 'account' AND owner_id = ? AND status = 'active'"
                         + " AND remaining > 0 AND (expires_at IS NULL OR expires_at > NOW(6))"
                         + " ORDER BY expires_at IS NULL, expires_at, created_at, id",
@@ -66,6 +66,7 @@ public class MeBillingController {
             item.put("source", lot.get("source"));
             item.put("remaining", lot.get("remaining"));
             item.put("expires_at", lot.get("expires_at"));
+            item.put("plan_snapshot_id", lot.get("plan_snapshot_id"));
             return item;
         }).toList());
         return view;
@@ -125,9 +126,9 @@ public class MeBillingController {
         SessionPrincipal me = sessionAuth.resolve(authorization);
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT s.id, s.status, s.period_start, s.period_end, s.auto_renew, s.revision,"
-                        + " pv.id AS plan_version_id, pv.billing_cycle, pv.price FROM"
-                        + " business_subscription s JOIN business_plan_version pv ON pv.id ="
-                        + " s.plan_version_id WHERE s.owner_type = 'account' AND s.owner_id = ?"
+                        + " s.plan_snapshot_id, ps.billing_cycle, ps.price FROM"
+                        + " business_subscription s JOIN business_plan_snapshot ps ON ps.id ="
+                        + " s.plan_snapshot_id WHERE s.owner_type = 'account' AND s.owner_id = ?"
                         + " ORDER BY s.period_end DESC LIMIT 1",
                 me.accountId());
         // 空态语义（§5.3 沿组织侧先例）：canceled 行→返回最新行（存续态渲染）；无行→404
@@ -141,7 +142,7 @@ public class MeBillingController {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", row.get("id"));
         view.put("status", row.get("status"));
-        view.put("plan_version_id", row.get("plan_version_id"));
+        view.put("plan_snapshot_id", row.get("plan_snapshot_id"));
         view.put("billing_cycle", row.get("billing_cycle"));
         view.put("price", row.get("price"));
         view.put("period_start", row.get("period_start"));

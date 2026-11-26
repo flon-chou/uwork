@@ -26,6 +26,9 @@ public interface PaymentChannel {
     /** 下单：返回支付凭据；渠道不可用/超时抛 PAYMENT_CHANNEL_UNAVAILABLE（不冒充成功）。 */
     Credential createPayment(OrderPayment order);
 
+    /** 下单前确认渠道可用，不创建渠道侧支付单。 */
+    default void validatePayment() {}
+
     /** 回调验签结果：valid=false 拒 PAYMENT_CALLBACK_INVALID；业务结果含 out_trade_no 与是否支付成功。 */
     record CallbackVerdict(
             boolean valid, String outTradeNo, boolean paid, BigDecimal amount, String failReason) {}

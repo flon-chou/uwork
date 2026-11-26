@@ -499,7 +499,7 @@ class MeteringIT extends ItBase {
 
 
     private void seedChannel() throws Exception {
-        GatewayProvision.seedChannel(mvc, operatorToken, upstream.baseUrl());
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.baseUrl());
     }
 
     private void seedLot(String amount) {

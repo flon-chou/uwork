@@ -42,12 +42,10 @@ class TrialGrantIT extends ItBase {
 
     @BeforeEach
     void clean() throws Exception {
-        jdbc.update("DELETE FROM business_subscription");
+        ItPlans.clear(jdbc);
         ItDatabase.clearLedgerEntries(jdbc);
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_billing_subject");
-        clearSnapshots();
-        jdbc.update("DELETE FROM business_plan");
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "trial-op@example.com");
         trialPlanId = createTrialPlan(1000, 30);
         assertThat(jdbc.queryForObject(
@@ -199,19 +197,4 @@ class TrialGrantIT extends ItBase {
                 String.class, accountId);
     }
 
-    private void clearSnapshots() throws Exception {
-        try (java.sql.Connection conn = java.sql.DriverManager.getConnection(
-                ItDatabase.dbUrl(), "uwork", "uwork");
-                java.sql.Statement st = conn.createStatement()) {
-            st.execute("DROP TRIGGER IF EXISTS plan_snapshot_no_update");
-            st.execute("DROP TRIGGER IF EXISTS plan_snapshot_no_delete");
-            jdbc.update("DELETE FROM business_plan_snapshot");
-            st.execute("CREATE TRIGGER plan_snapshot_no_update BEFORE UPDATE ON business_plan_snapshot"
-                    + " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT ="
-                    + " 'business_plan_snapshot is immutable'");
-            st.execute("CREATE TRIGGER plan_snapshot_no_delete BEFORE DELETE ON business_plan_snapshot"
-                    + " FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT ="
-                    + " 'business_plan_snapshot is immutable'");
-        }
-    }
 }

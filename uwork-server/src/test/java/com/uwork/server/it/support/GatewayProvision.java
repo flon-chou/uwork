@@ -102,22 +102,37 @@ public final class GatewayProvision {
                         + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
     }
 
-    public static void seedChannel(MockMvc mvc, String operatorToken, String baseUrl) throws Exception {
-        seedChannel(mvc, operatorToken, baseUrl, "openai");
+    public static void seedChannel(MockMvc mvc, JdbcTemplate jdbc, String operatorToken,
+            String baseUrl) throws Exception {
+        seedChannel(mvc, jdbc, operatorToken, baseUrl, "openai");
     }
 
     public static void seedChannel(
-            MockMvc mvc, String operatorToken, String baseUrl, String protocol) throws Exception {
+            MockMvc mvc, JdbcTemplate jdbc, String operatorToken, String baseUrl, String protocol)
+            throws Exception {
+        seedChannel(mvc, jdbc, operatorToken, "deepseek", baseUrl, protocol);
+    }
+
+    public static void seedChannel(
+            MockMvc mvc, JdbcTemplate jdbc, String operatorToken, String provider, String baseUrl,
+            String protocol) throws Exception {
         MvcResult created = mvc.perform(post("/api/v1/admin/channels")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"it-channel\",\"provider\":\"deepseek\",\"api_key\":\"sk-z\","
-                                + "\"custom_base_url\":\"" + baseUrl + "\",\"custom_protocol\":\""
-                                + protocol + "\"}"))
+                        .content("{\"name\":\"it-channel\",\"provider\":\"" + provider
+                                + "\",\"api_key\":\"sk-z\",\"custom_base_url\":\"" + baseUrl
+                                + "\",\"custom_protocol\":\"" + protocol + "\"}"))
                 .andExpect(status().isOk())
                 .andReturn();
         String channelId = com.jayway.jsonpath.JsonPath.read(
                 created.getResponse().getContentAsString(), "$.id");
+        jdbc.update(
+                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
+                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
+                        + " cache_write_per_mtok, effective_from) VALUES (?, ?, 'model-a',"
+                        + " 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
+                        + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
+                ShortId.next(), provider);
         mvc.perform(post("/api/v1/admin/channels/" + channelId + "/models")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)

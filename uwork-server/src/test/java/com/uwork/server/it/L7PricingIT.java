@@ -65,7 +65,7 @@ class L7PricingIT extends ItBase {
         seedPrice("model-a", 1, "1.7", "5.1", "0.17", "2.0");
         var provisioned = GatewayProvision.registerLoginDeviceToken(mvc, jdbc, mailBox, "l7-user@example.com");
         accessToken = provisioned.accessToken();
-        GatewayProvision.seedChannel(mvc, operatorToken, "http://upstream.invalid/v1");
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, "http://upstream.invalid/v1");
         // 覆盖行（models 价格指针以覆盖层存在为前提——§9.2 覆盖层＋生效价格指针）
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                         .put("/api/v1/admin/model-overlays/model-a")

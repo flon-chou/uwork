@@ -74,7 +74,7 @@ class AnthropicGatewayIT extends ItBase {
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
         GatewayProvision.seedPrice(jdbc, 0.1);
         operatorToken = GatewayProvision.bootstrapOperator(mvc, jdbc);
-        GatewayProvision.seedChannel(mvc, operatorToken, upstream.anthropicBaseUrl(), "anthropic");
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.anthropicBaseUrl(), "anthropic");
     }
 
     @AfterEach
@@ -252,7 +252,7 @@ class AnthropicGatewayIT extends ItBase {
     @Test
     void anthropic入口命中openai渠道返回无可用渠道() throws Exception {
         jdbc.update("DELETE FROM business_model_channel");
-        GatewayProvision.seedChannel(mvc, operatorToken, upstream.baseUrl()); // 缺省 openai 协议
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.baseUrl()); // 缺省 openai 协议
         // 拒绝发生在干跑校验阶段（先于准入），无需开轮
         MvcResult mismatch = mvc.perform(post(URL)
                         .header("x-api-key", gatewayToken)

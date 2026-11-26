@@ -47,8 +47,8 @@ public class OrgMigrationService {
         long pending = invitations.stream().filter(i -> "pending".equals(i.get("status"))).count();
         long accepted = invitations.stream().filter(i -> "accepted".equals(i.get("status"))).count();
         Integer seats = jdbc.queryForObject(
-                "SELECT COALESCE(SUM(v.seat_count), 0) FROM business_subscription s"
-                        + " JOIN business_plan_version v ON v.id = s.plan_version_id"
+                "SELECT COALESCE(SUM(ps.seat_count), 0) FROM business_subscription s"
+                        + " JOIN business_plan_snapshot ps ON ps.id = s.plan_snapshot_id"
                         + " WHERE s.owner_type = 'organization' AND s.owner_id = ?"
                         + " AND s.status IN ('active','past_due')",
                 Integer.class, orgId);

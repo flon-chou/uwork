@@ -64,10 +64,7 @@ class L8PolicyChainIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -161,27 +158,31 @@ class L8PolicyChainIT extends ItBase {
                 .contains("BILLING_QUOTA_EXCEEDED");
     }
 
-    // ===== 策略-3：逐层收紧——更严格者胜（套餐限额 < 席位；策略仅可再收窄；额度无放宽例外）=====
+    // ===== 策略-3：组织策略在快照席位基础上只可收窄 =====
 
     @Test
-    void 逐层收紧更严格者胜_套餐限额小于席位_策略再收窄_额度硬边界() throws Exception {
-        // 席位 3；套餐限额 max_concurrent_runs=1 → 有效 1（套餐层比席位更严）
-        seedPlanConcurrencyLimit("1");
+    void 组织策略只可收窄快照席位_额度硬边界() throws Exception {
+        jdbc.update(
+                "INSERT INTO business_organization_policy (organization_id, max_concurrent_runs)"
+                        + " VALUES (?, 1)",
+                ORG_ID);
         precheck("reply-l8e", "model-a").andExpect(status().isOk());
         MvcResult second = precheckRaw("reply-l8f", "model-a");
         assertThat(second.getResponse().getStatus()).isEqualTo(429);
         assertThat(second.getResponse().getContentAsString(StandardCharsets.UTF_8))
                 .contains("\"limit\":1");
-        // 组织策略配 3（>套餐）→ 仍有效 1（更严格者胜，策略只能收窄不能放宽）
         jdbc.update(
-                "INSERT INTO business_organization_policy (organization_id, max_concurrent_runs)"
-                        + " VALUES (?, 3)",
+                "UPDATE business_organization_policy SET max_concurrent_runs = 3"
+                        + " WHERE organization_id = ?",
                 ORG_ID);
         MvcResult third = precheckRaw("reply-l8g", "model-a");
-        assertThat(third.getResponse().getStatus()).isEqualTo(429);
-        assertThat(third.getResponse().getContentAsString(StandardCharsets.UTF_8))
+        assertThat(third.getResponse().getStatus()).isEqualTo(200);
+        jdbc.update("UPDATE business_organization_policy SET max_concurrent_runs = 1"
+                + " WHERE organization_id = ?", ORG_ID);
+        MvcResult narrowed = precheckRaw("reply-l8h", "model-a");
+        assertThat(narrowed.getResponse().getStatus()).isEqualTo(429);
+        assertThat(narrowed.getResponse().getContentAsString(StandardCharsets.UTF_8))
                 .contains("\"limit\":1");
-        // 成员额度无放宽例外：额度清零后在途轮新调用即拒（网关 402，无放宽例外）
         jdbc.update(
                 "UPDATE business_organization_member_quota SET quota_credits = used_credits"
                         + " WHERE id = 'mqt00000l81'");
@@ -197,16 +198,6 @@ class L8PolicyChainIT extends ItBase {
                         + " VALUES (?, ?)",
                 ORG_ID,
                 json);
-    }
-
-    private void seedPlanConcurrencyLimit(String value) {
-        jdbc.update(
-                "INSERT INTO business_plan_version_limit (id, plan_version_id, limit_key,"
-                        + " limit_value) SELECT 'pll00000l81', plan_version_id,"
-                        + " 'max_concurrent_runs', ? FROM business_subscription WHERE owner_type ="
-                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
-                java.math.BigDecimal.valueOf(Long.parseLong(value)),
-                ORG_ID);
     }
 
     private org.springframework.test.web.servlet.ResultActions precheck(
@@ -273,16 +264,17 @@ class L8PolicyChainIT extends ItBase {
         mvc.perform(post("/api/v1/admin/channels")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"l8-primary\",\"provider\":\"deepseek\",\"base_url\":\""
-                                + upstream.baseUrl() + "\",\"api_key\":\"sk-upstream-it\","
-                                + "\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\","
-                                + "\"stream\",\"enable_thinking\",\"thinking_budget\","
-                                + "\"reasoning_effort\"]},"
-                                + "\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"},"
-                                + "{\"model_id\":\"model-b\","
-                                + "\"upstream_model_id\":\"model-b-upstream\"}]}"))
-                .andExpect(status().isOk());
+                        .content("{\"name\":\"l8-primary\",\"provider\":\"deepseek\","
+                                + "\"custom_base_url\":\"" + upstream.baseUrl() + "\","
+                                + "\"custom_protocol\":\"openai\",\"api_key\":\"sk-upstream-it\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String channelId = jdbc.queryForObject("SELECT id FROM business_model_channel", String.class);
+        jdbc.update(
+                "UPDATE business_model_channel SET model_catalog = ? WHERE id = ?",
+                "[{\"model_id\":\"model-a\",\"upstream_model_id\":\"model-a-upstream\"},"
+                        + "{\"model_id\":\"model-b\",\"upstream_model_id\":\"model-b-upstream\"}]",
+                channelId);
     }
 
     private void seedPrice(String modelId) {

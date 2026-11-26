@@ -49,10 +49,7 @@ class OrgMigrationFlowIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_organization_policy");
         jdbc.update("DELETE FROM business_organization_invitation");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -144,18 +141,13 @@ class OrgMigrationFlowIT extends ItBase {
         String fullOrgId = com.jayway.jsonpath.JsonPath.read(
                 created.getResponse().getContentAsString(), "$.id");
         // 步骤 2：过渡套餐（席位 2：一名已接受＋一名待接受）
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pl00000f902',"
-                        + " 'it-plan-mig-full', 'organization', 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status, published_at)"
-                        + " VALUES ('pv00000f902', 'pl00000f902', 1, 100, 'CNY', 'monthly', 1000,"
-                        + " 3, 'published', NOW(6))"); // 席位 3＝owner＋两名被邀
+        ItPlans.insertPlan(jdbc, "pl00000f902", "organization", new java.math.BigDecimal("100"),
+                "monthly", new java.math.BigDecimal("1000"), java.math.BigDecimal.ZERO, null, 3,
+                "active");
         mvc.perform(post("/api/v1/admin/organizations/" + fullOrgId + "/subscriptions/grant")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"pv00000f902\"}"))
+                        .content("{\"plan_id\":\"pl00000f902\"}"))
                 .andExpect(status().isOk());
         // 步骤 3~4：CSV 批量邀请（两名未注册旧成员）
         mailBox.clear();

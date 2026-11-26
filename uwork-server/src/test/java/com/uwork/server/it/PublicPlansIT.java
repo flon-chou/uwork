@@ -38,7 +38,7 @@ class PublicPlansIT extends ItBase {
 
     @BeforeEach
     void clean() throws Exception {
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "pubplan-op@example.com");
     }
 

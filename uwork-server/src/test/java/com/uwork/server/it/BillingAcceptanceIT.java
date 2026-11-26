@@ -59,9 +59,7 @@ class BillingAcceptanceIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_organization_policy");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -79,7 +77,7 @@ class BillingAcceptanceIT extends ItBase {
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
         GatewayProvision.seedPrice(jdbc, 0.1);
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "billing-op@example.com");
-        GatewayProvision.seedChannel(mvc, operatorToken, upstream.baseUrl());
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.baseUrl());
         seedOrganization();
         orgAccountId = accountId; // 组织 owner 即本人
     }
@@ -155,11 +153,10 @@ class BillingAcceptanceIT extends ItBase {
         String channelId = jdbc.queryForObject(
                 "SELECT id FROM business_model_channel", String.class);
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                        .patch("/api/v1/admin/channels/" + channelId)
+                        .post("/api/v1/admin/channels/" + channelId + "/models")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"},{\"model_id\":\"model-b\","
+                        .content("{\"models\":[{\"model_id\":\"model-b\","
                                 + "\"upstream_model_id\":\"model-b-upstream\"}]}"))
                 .andExpect(status().isOk());
         GatewayProvision.seedLot(jdbc, "lot0000ac02a", "account", accountId, "50", true);
@@ -240,11 +237,10 @@ class BillingAcceptanceIT extends ItBase {
                         + " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)");
         String channelId = jdbc.queryForObject("SELECT id FROM business_model_channel", String.class);
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                        .patch("/api/v1/admin/channels/" + channelId)
+                        .post("/api/v1/admin/channels/" + channelId + "/models")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"model_catalog\":[{\"model_id\":\"model-a\","
-                                + "\"upstream_model_id\":\"model-a-upstream\"},{\"model_id\":\"model-b\","
+                        .content("{\"models\":[{\"model_id\":\"model-b\","
                                 + "\"upstream_model_id\":\"model-b-upstream\"}]}"))
                 .andExpect(status().isOk());
         GatewayProvision.seedLot(jdbc, "lot0000ac05a", "account", accountId, "1000", true);
@@ -336,14 +332,11 @@ class BillingAcceptanceIT extends ItBase {
                 orgId,
                 accountId);
         // T06 组织资格规则：预检须有有效订阅（缺订阅即 ORG_ENTITLEMENT_NOT_READY）
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status) VALUES"
-                        + " ('plv0000ac041', 'pl0000ac041', 1, 0, 'CNY', 'monthly', 0, 2, 'published')");
-        jdbc.update(
-                "INSERT INTO business_subscription (id, owner_type, owner_id, plan_version_id, status)"
-                        + " VALUES ('sub0000ac041', 'organization', ?, 'plv0000ac041', 'active')",
-                orgId);
+        ItPlans.insertPlan(jdbc, "pl0000ac041", "organization", java.math.BigDecimal.ZERO,
+                "monthly", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null, 2,
+                "active");
+        ItPlans.insertSubscription(jdbc, "sub0000ac041", "organization", orgId,
+                ItPlans.insertSnapshot(jdbc, "ps0000ac041", "pl0000ac041"));
         String period = DateTimeFormatter.ofPattern("yyyy-MM").format(Instant.now().atZone(ZoneOffset.UTC));
         // 成员额度充足（额度耗尽阻断判据在用例内运行时置尽——quota 唯一键按组织+成员+月）
         jdbc.update(

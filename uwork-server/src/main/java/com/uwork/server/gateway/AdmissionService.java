@@ -159,8 +159,6 @@ public class AdmissionService {
                 throw new ApiException(
                         null, HttpStatus.FORBIDDEN, "模型不在组织白名单：" + model + "（网关层拒绝）");
             }
-        } else {
-            rules.requirePlanModelAllowed(batch.accountId(), model);
         }
         ChannelRouter.Candidate first = candidates.get(0);
         ChannelRepository.ChannelRow channel = first.channel();

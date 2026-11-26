@@ -27,11 +27,20 @@ public class OrderController {
     Map<String, Object> create(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestBody JsonNode body) {
-        JsonNode seatsNode = body.path("seats");
+        for (String field : body.propertyNames()) {
+            if (!java.util.Set.of("plan_id", "config_version", "organization_name", "credit_code")
+                    .contains(field)) {
+                throw new com.uwork.server.api.ApiException(
+                        com.uwork.server.api.ApiError.ORDER_INVALID_STATE,
+                        org.springframework.http.HttpStatus.BAD_REQUEST,
+                        "下单请求含未受理字段：" + field);
+            }
+        }
+        JsonNode configVersion = body.path("config_version");
         return orders.createOrder(
                 principal(authorization),
-                textOrNull(body, "plan_version_id"),
-                seatsNode.isNumber() ? seatsNode.asInt() : null,
+                textOrNull(body, "plan_id"),
+                configVersion.isNumber() ? configVersion.asInt() : null,
                 textOrNull(body, "organization_name"),
                 textOrNull(body, "credit_code"));
     }

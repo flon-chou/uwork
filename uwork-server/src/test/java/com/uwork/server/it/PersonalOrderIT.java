@@ -33,10 +33,10 @@ import org.springframework.test.web.servlet.MvcResult;
 class PersonalOrderIT extends ItBase {
 
     private static final String FAKE_SECRET = "it-fake-channel-secret";
-    /** 个人月付 v1（¥30/3000 积分）与升级 v2（¥90/9000）＋一次性充值包（¥10/1000）。 */
-    private static final String MONTHLY_V1 = "pv00000me01";
-    private static final String MONTHLY_V2 = "pv00000me02";
-    private static final String ONE_TIME = "pv00000me0c";
+    /** 个人月付、升级套餐与一次性充值包。 */
+    private static final String MONTHLY_V1 = "pl00000me01";
+    private static final String MONTHLY_V2 = "pl00000me02";
+    private static final String ONE_TIME = "pl00000me0c";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -54,47 +54,27 @@ class PersonalOrderIT extends ItBase {
         jdbc.update("DELETE FROM business_credit_lot");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_order");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization");
         jdbc.update("DELETE FROM business_auth_refresh_token");
         jdbc.update("DELETE FROM business_auth_session");
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
-        // 个人受众：订阅月付两版本＋一次性充值包（均 published）
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pl00000me01',"
-                        + " 'it-plan-personal-me', 'personal', 'published')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, validity_days, status, published_at)"
-                        + " VALUES (?, 'pl00000me01', 1, 30, 'CNY', 'monthly', 3000, 30,"
-                        + " 'published', NOW(6))",
-                MONTHLY_V1);
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, validity_days, status, published_at)"
-                        + " VALUES (?, 'pl00000me01', 2, 90, 'CNY', 'monthly', 9000, 30,"
-                        + " 'published', NOW(6))",
-                MONTHLY_V2);
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, validity_days, status, published_at)"
-                        + " VALUES (?, 'pl00000me01', 3, 10, 'CNY', 'one_time', 1000, 365,"
-                        + " 'published', NOW(6))",
-                ONE_TIME);
-        // trial 受众版本（负例：trial 仍不受理下单；种子保持 draft——published 会向注册账号
-        // 自动发放体验批次（TrialGrantService），干扰无试用基线的个人首购用例）
-        jdbc.update(
-                "INSERT INTO business_plan (id, code, audience, status) VALUES ('pl00000me0t',"
-                        + " 'it-plan-trial-me', 'trial', 'draft')");
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, status) VALUES"
-                        + " ('pv00000me0t', 'pl00000me0t', 1, 0, 'CNY', 'monthly', 100, 'draft')");
+        // 个人受众：订阅月付套餐、升级套餐与一次性充值包。
+        ItPlans.insertPlan(jdbc, MONTHLY_V1, "personal", new java.math.BigDecimal("30"),
+                "monthly", new java.math.BigDecimal("3000"), java.math.BigDecimal.ZERO, 30,
+                null, "active");
+        ItPlans.insertPlan(jdbc, MONTHLY_V2, "personal", new java.math.BigDecimal("90"),
+                "monthly", new java.math.BigDecimal("9000"), java.math.BigDecimal.ZERO, 30,
+                null, "active");
+        ItPlans.insertPlan(jdbc, ONE_TIME, "personal", new java.math.BigDecimal("10"),
+                "one_time", new java.math.BigDecimal("1000"), java.math.BigDecimal.ZERO, 365,
+                null, "active");
+        // 体验套餐保持下架，避免注册自动发放干扰首购基线。
+        ItPlans.insertPlan(jdbc, "pl00000me0t", "trial", java.math.BigDecimal.ZERO, "one_time",
+                new java.math.BigDecimal("100"), java.math.BigDecimal.ZERO, 30, null,
+                "disabled");
     }
 
     // ===== 个人下单-1：首购受理→Fake 回调→订阅激活＋批次入账（红验：现状仅 organization 被拒）=====
@@ -118,11 +98,13 @@ class PersonalOrderIT extends ItBase {
                         "SELECT status FROM business_order WHERE id = ?", String.class, orderId))
                 .isEqualTo("paid");
         var subscription = jdbc.queryForMap(
-                "SELECT status, plan_version_id, owner_type, owner_id FROM business_subscription"
+                "SELECT status, plan_snapshot_id, owner_type, owner_id FROM business_subscription"
                         + " WHERE owner_type = 'account' AND owner_id = ?",
                 accountId);
         assertThat(subscription.get("status")).isEqualTo("active");
-        assertThat(String.valueOf(subscription.get("plan_version_id"))).isEqualTo(MONTHLY_V1);
+        assertThat(subscription.get("plan_snapshot_id")).isNotNull();
+        assertThat(ItPlans.snapshot(jdbc, String.valueOf(subscription.get("plan_snapshot_id")))
+                .get("plan_id")).isEqualTo(MONTHLY_V1);
         var lot = jdbc.queryForMap(
                 "SELECT source, amount, remaining FROM business_credit_lot WHERE owner_type ="
                         + " 'account' AND owner_id = ?",
@@ -240,24 +222,21 @@ class PersonalOrderIT extends ItBase {
                 .andExpect(status().isOk())
                 .andReturn();
         String body = plans.getResponse().getContentAsString();
-        assertThat(body).contains(MONTHLY_V1); // plan_version_id 下单定位符（F-28）
-        String monthly = "$[0].versions[?(@.plan_version_id=='" + MONTHLY_V1 + "')].";
-        // 购前告知（积分不可兑换法币/过期不补）为前端展示：服务端断言价格/含积分/有效期齐备可渲染
-        assertThat(((Number) firstOf(com.jayway.jsonpath.JsonPath.read(body, monthly + "price")))
-                .doubleValue())
+        assertThat(body).contains(MONTHLY_V1);
+        assertThat(body).contains("config_version");
+        assertThat(body).doesNotContain("plan_version_id");
+        assertThat(((Number) com.jayway.jsonpath.JsonPath.read(body, "$[0].price")).doubleValue())
                 .isEqualTo(30.0);
-        assertThat(((Number) firstOf(
-                        com.jayway.jsonpath.JsonPath.read(body, monthly + "credits_included")))
+        assertThat(((Number) com.jayway.jsonpath.JsonPath.read(body, "$[0].credits_included"))
                 .intValue())
                 .isEqualTo(3000);
-        assertThat(((Number) firstOf(
-                        com.jayway.jsonpath.JsonPath.read(body, monthly + "validity_days")))
+        assertThat(((Number) com.jayway.jsonpath.JsonPath.read(body, "$[0].validity_days"))
                 .intValue())
                 .isEqualTo(30);
         // 未登录下单拒（购买引导登录）
         mvc.perform(post("/api/v1/orders")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plan_version_id\":\"" + MONTHLY_V1 + "\"}"))
+                        .content("{\"plan_id\":\"" + MONTHLY_V1 + "\",\"config_version\":1}"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -266,10 +245,8 @@ class PersonalOrderIT extends ItBase {
     @Test
     void trial受众仍不受理下单() throws Exception {
         String token = newUser("t-d01-trial@example.com");
-        // 用例内发布 trial 版本（注册已发生，不再触发自动发放）
-        jdbc.update("UPDATE business_plan_version SET status = 'published' WHERE id ="
-                + " 'pv00000me0t'");
-        mvc.perform(order(token, "pv00000me0t"))
+        jdbc.update("UPDATE business_plan SET status = 'active' WHERE id = 'pl00000me0t'");
+        mvc.perform(order(token, "pl00000me0t"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("ORDER_INVALID_STATE"));
     }
@@ -378,11 +355,11 @@ class PersonalOrderIT extends ItBase {
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder order(
-            String token, String planVersionId) {
+            String token, String planId) {
         return post("/api/v1/orders")
                 .header("Authorization", ItAccounts.bearer(token))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"plan_version_id\":\"" + planVersionId + "\"}");
+                .content(ItPlans.orderJson(planId, 1));
     }
 
     private String createdId(

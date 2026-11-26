@@ -345,11 +345,13 @@ public class GatewayController {
             }
             int maxRetries = config.maxRetries();
             if (errorClass == Class.RETRYABLE && sameChannelRetries < maxRetries) {
+                retrySeq = admission.recordSwitchAttempt(
+                        adm, candidate.channel(), candidate.upstreamModelId());
                 sameChannelRetries++;
-            } else {
-                candidateIndex++;
-                sameChannelRetries = 0;
+                continue;
             }
+            candidateIndex++;
+            sameChannelRetries = 0;
             if (candidateIndex >= candidates.size()) {
                 throw new ApiException(
                         ApiError.GATEWAY_CHANNEL_UNAVAILABLE,

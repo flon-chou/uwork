@@ -34,12 +34,10 @@ public class OrganizationAdminController {
 
     @PostMapping("/{orgId}/subscriptions/grant")
     Map<String, Object> grant(@PathVariable("orgId") String orgId, @RequestBody JsonNode body) {
-        Integer seats = body.path("seats").isNumber() ? body.path("seats").asInt() : null;
         return organizations.grantTransitionPlan(
                 AdminContext.operatorIdOrNull(),
                 orgId,
-                textOrNull(body, "plan_version_id"),
-                seats);
+                textOrNull(body, "plan_id"));
     }
 
     @PostMapping("/{orgId}/suspend")

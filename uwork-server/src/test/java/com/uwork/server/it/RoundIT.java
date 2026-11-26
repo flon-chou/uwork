@@ -52,9 +52,7 @@ class RoundIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_organization_policy");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -358,14 +356,11 @@ class RoundIT extends ItBase {
                         + " 'owner', 'active', 3, NOW(6))",
                 accountId);
         // T06 组织资格规则：预检须有有效订阅（缺订阅即 ORG_ENTITLEMENT_NOT_READY）
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status) VALUES"
-                        + " ('plv000000r1', 'pl000000r01', 1, 0, 'CNY', 'monthly', 0, 2, 'published')");
-        jdbc.update(
-                "INSERT INTO business_subscription (id, owner_type, owner_id, plan_version_id, status)"
-                        + " VALUES ('sub000000r1', 'organization', 'org000000001', 'plv000000r1',"
-                        + " 'active')");
+        ItPlans.insertPlan(jdbc, "pl000000r01", "organization", java.math.BigDecimal.ZERO,
+                "monthly", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null, 2,
+                "active");
+        ItPlans.insertSubscription(jdbc, "sub000000r1", "organization", "org000000001",
+                ItPlans.insertSnapshot(jdbc, "ps000000r1", "pl000000r01"));
         String period = DateTimeFormatter.ofPattern("yyyy-MM").format(Instant.now().atZone(ZoneOffset.UTC));
         jdbc.update(
                 "INSERT INTO business_organization_member_quota (id, organization_id, account_id,"

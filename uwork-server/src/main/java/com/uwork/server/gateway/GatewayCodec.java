@@ -23,6 +23,23 @@ public class GatewayCodec {
 
     /** 严格解码：白名单外顶层字段显式拒绝（§6.5.3-③）。 */
     public GatewayChatRequest decode(byte[] rawBody) {
+        tools.jackson.databind.JsonNode root;
+        try {
+            root = lenient.readTree(rawBody);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("请求体不是合法 JSON：" + e.getMessage());
+        }
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("请求体必须是 JSON 对象");
+        }
+        var knownFields = java.util.Arrays.stream(GatewayChatRequest.class.getRecordComponents())
+                .map(java.lang.reflect.RecordComponent::getName)
+                .collect(java.util.stream.Collectors.toSet());
+        for (String field : root.propertyNames()) {
+            if (!knownFields.contains(field)) {
+                throw new IllegalArgumentException("请求含未登记顶层字段：" + field);
+            }
+        }
         try {
             return strict.readValue(rawBody, GatewayChatRequest.class);
         } catch (DatabindException e) {

@@ -8,6 +8,8 @@ import com.uwork.server.api.ApiException;
 import com.uwork.server.audit.AuditService;
 import com.uwork.server.auth.dto.SessionPrincipal;
 import com.uwork.server.payment.PaymentChannel;
+import com.uwork.server.plan.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.plan.PlanSnapshotService;
 import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.shared.ShortId;
 import java.math.BigDecimal;
@@ -21,7 +23,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.core.env.Environment;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -44,6 +45,7 @@ public class OrderService {
     private static final DateTimeFormatter TRADE_NO_TIME =
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(java.time.ZoneOffset.UTC);
 
+    private final PlanSnapshotService snapshots;
     private final JdbcTemplate jdbc;
     private final BillingSubjectRepository subjects;
     private final FulfillmentService fulfillment;
@@ -52,121 +54,110 @@ public class OrderService {
     private final TransactionTemplate tx;
     private final List<PaymentChannel> channels;
     private final org.springframework.core.env.Environment environment;
-    private final com.uwork.server.mail.MailConfigService mail;
 
     public OrderService(
             JdbcTemplate jdbc,
             BillingSubjectRepository subjects,
             FulfillmentService fulfillment,
+            PlanSnapshotService snapshots,
             AuditService audit,
             ClockHolder clock,
             TransactionTemplate tx,
             List<PaymentChannel> channels,
-            Environment environment,
-            com.uwork.server.mail.MailConfigService mail) {
+            Environment environment) {
         this.jdbc = jdbc;
         this.subjects = subjects;
         this.fulfillment = fulfillment;
+        this.snapshots = snapshots;
         this.audit = audit;
         this.clock = clock;
         this.tx = tx;
         this.channels = channels;
         this.environment = environment;
-        this.mail = mail;
-    }
-
-    private List<String> managerEmails(String organizationId) {
-        return jdbc.query(
-                "SELECT a.primary_email FROM business_membership m JOIN business_account a ON"
-                        + " a.id = m.account_id WHERE m.organization_id = ? AND m.status ="
-                        + " 'active' AND m.role IN ('owner','admin')",
-                (rs, i) -> rs.getString(1),
-                organizationId);
     }
 
     /** POST /api/v1/orders：下单（登录态；受众/判定/幂等/渠道凭据）。 */
     public Map<String, Object> createOrder(
             SessionPrincipal principal,
-            String planVersionId,
-            Integer seats,
+            String planId,
+            Integer expectedConfigVersion,
             String organizationName,
             String creditCode) {
-        Map<String, Object> version = loadVersion(planVersionId);
-        String audience = String.valueOf(version.get("audience"));
-        // 建团资料校验（整改 T04；F-11 半边）：名称/信用代码按既有约束校验后进快照，
-        // 控制字符不再进入手拼/落库链路（P-10 口径：仅长度/字符集，不做内容审核）
+        if (planId == null || planId.isBlank()) {
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST, "plan_id 必填");
+        }
+        if (expectedConfigVersion == null) {
+            throw new ApiException(
+                    ApiError.PLAN_CONFIG_CHANGED, HttpStatus.CONFLICT, "config_version 必填");
+        }
         String safeName = organizationName == null ? null : validateOrganizationName(organizationName);
         String safeCreditCode = creditCode == null ? null : validateCreditCode(creditCode);
-        Map<String, Object> subject = "personal".equals(audience)
-                ? personalSubject(principal, seats, safeName, safeCreditCode)
-                : resolveSubject(principal, safeName, seats);
-        java.util.Optional<SubscriptionRef> accountSub = "personal".equals(audience)
-                ? currentAccountSubscription(principal.accountId())
-                : java.util.Optional.empty();
-        String orderType = determineOrderType(subject, version, seats, accountSub);
-        BigDecimal amount = resolveAmount(orderType, subject, version, accountSub);
-        String businessKey = businessKey(subject, audience, orderType, planVersionId, seats);
-        String purchaseContext = buildPurchaseContext(principal, subject, version, seats,
-                safeName, safeCreditCode);
-        // 试用转正式 first 订单登记试用订阅锚点（§5.3：下单存 subscription_id＋expected_revision）
-        String trialSubscriptionId = "personal".equals(audience) && "first".equals(orderType)
-                && accountSub.filter(SubscriptionRef::trial).isPresent()
-                        ? accountSub.get().subscriptionId()
-                        : null;
-
-        // business_key＝未决购买意图（整改 T04；F-04；P-R1）：回读仅命中 status='created'
-        // 未支付单；同参回读（含渠道凭据重取）；异参支付前拒绝可换参重下单
+        String businessKey = businessKey(principal, planId, expectedConfigVersion, safeName,
+                safeCreditCode);
         List<Map<String, Object>> existing = jdbc.queryForList(
                 "SELECT * FROM business_order WHERE business_key = ? AND status = 'created'",
                 businessKey);
         if (!existing.isEmpty()) {
-            Map<String, Object> prior = readMatchingOrder(existing, purchaseContext, amount,
-                    planVersionId);
-            if (prior == null) {
-                throw new ApiException(
-                        ApiError.ORDER_REQUEST_CONFLICT,
-                        HttpStatus.CONFLICT,
-                        "同业务意图下单参数与既有订单不同（business_key=" + businessKey + "）");
+            Map<String, Object> prior = existing.get(0);
+            Map<String, Object> context = parsePurchaseContext(prior);
+            if (expectedConfigVersion == null) {
+                throw requestConflict(businessKey);
             }
-            return orderView(prior, credentialFor(prior));
+            if (samePurchaseIntent(context, principal.accountId(), safeName, safeCreditCode,
+                    expectedConfigVersion)) {
+                return orderView(prior, credentialFor(prior));
+            }
+            throw requestConflict(businessKey);
         }
 
         String outTradeNo = newTradeNo();
-        PaymentChannel.Credential credential = channel().createPayment(
-                new PaymentChannel.OrderPayment(
-                        null,
-                        outTradeNo,
-                        amount,
-                        String.valueOf(version.get("currency") == null ? "CNY" : version.get("currency")),
-                        "UWork 组织套餐"));
-        Integer expectedRevision;
-        if ("first".equals(orderType)) {
-            // 无占用订阅 first 为 NULL 预期空位；试用转正式 first＝试用订阅当前 revision（§5.3）
-            expectedRevision = trialSubscriptionId == null
-                    ? null
-                    : accountSub.get().revision();
-        } else if ("personal".equals(audience)) {
-            expectedRevision = accountSub.map(SubscriptionRef::revision).orElse(null);
-        } else {
-            expectedRevision = currentSubscriptionRevision(
-                    String.valueOf(subject.get("owner_id")));
-        }
+        channel().validatePayment();
         Map<String, Object> order;
         try {
             order = tx.execute(status -> {
+                PlanSnapshotRow snapshot = snapshots.snapshotForOrder(planId, expectedConfigVersion);
+                validateSnapshotAudience(snapshot);
+                Map<String, Object> subject = "personal".equals(snapshot.audience())
+                        ? personalSubject(principal, safeName, safeCreditCode)
+                        : resolveSubject(principal, safeName);
+                java.util.Optional<SubscriptionRef> accountSub = "personal".equals(snapshot.audience())
+                        ? currentAccountSubscription(principal.accountId())
+                        : java.util.Optional.empty();
+                String orderType = determineOrderType(subject, snapshot, accountSub);
+                BigDecimal amount = resolveAmount(orderType, subject, snapshot, accountSub);
+                String purchaseContext = buildPurchaseContext(principal, subject, snapshot,
+                        safeName, safeCreditCode);
+                String trialSubscriptionId = "personal".equals(snapshot.audience())
+                        && "first".equals(orderType)
+                        && accountSub.filter(SubscriptionRef::trial).isPresent()
+                                ? accountSub.get().subscriptionId()
+                                : null;
+                Integer expectedRevision;
+                if ("first".equals(orderType)) {
+                    expectedRevision = trialSubscriptionId == null
+                            ? null
+                            : accountSub.get().revision();
+                } else if ("personal".equals(snapshot.audience())) {
+                    expectedRevision = accountSub.map(SubscriptionRef::revision).orElse(null);
+                } else {
+                    expectedRevision = currentSubscriptionRevision(
+                            String.valueOf(subject.get("owner_id")));
+                }
                 String orderId = ShortId.next();
                 jdbc.update(
-                        "INSERT INTO business_order (id, owner_type, owner_id, plan_version_id,"
+                        "INSERT INTO business_order (id, owner_type, owner_id, plan_snapshot_id,"
                                 + " out_trade_no, amount, currency, status, order_type,"
                                 + " subscription_id, expected_subscription_revision,"
                                 + " business_key, purchase_context)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, 'CNY', 'created', ?, ?, ?, ?, ?)",
+                                + " VALUES (?, ?, ?, ?, ?, ?, ?, 'created', ?, ?, ?, ?, ?)",
                         orderId,
                         subject.get("owner_type"),
                         subject.get("owner_id"),
-                        planVersionId,
+                        snapshot.id(),
                         outTradeNo,
                         amount,
+                        snapshot.currency(),
                         orderType,
                         trialSubscriptionId,
                         expectedRevision,
@@ -185,29 +176,39 @@ public class OrderService {
                                 "business_key", businessKey));
                 return row;
             });
-        } catch (DuplicateKeyException e) {
-            // 并发同键兜底（整改 T04；P-R1：uq_order_business）→ 回读未决单；
-            // 无未决单＝键被未处置冲突单占用 → ORDER_REQUEST_CONFLICT（同意图防重复下单）
+        } catch (org.springframework.dao.DuplicateKeyException e) {
             List<Map<String, Object>> winners = jdbc.queryForList(
                     "SELECT * FROM business_order WHERE business_key = ? AND status = 'created'",
                     businessKey);
             if (winners.isEmpty()) {
-                throw new ApiException(
-                        ApiError.ORDER_REQUEST_CONFLICT,
-                        HttpStatus.CONFLICT,
-                        "同业务意图存在未处置订单（business_key=" + businessKey + "）");
+                throw requestConflict(businessKey);
             }
-            Map<String, Object> winner = readMatchingOrder(winners, purchaseContext, amount,
-                    planVersionId);
-            if (winner == null) {
-                throw new ApiException(
-                        ApiError.ORDER_REQUEST_CONFLICT,
-                        HttpStatus.CONFLICT,
-                        "同业务意图下单参数与既有订单不同（business_key=" + businessKey + "）");
+            Map<String, Object> winner = winners.get(0);
+            Map<String, Object> context = parsePurchaseContext(winner);
+            if (!samePurchaseIntent(context, principal.accountId(), safeName, safeCreditCode,
+                    expectedConfigVersion)) {
+                throw requestConflict(businessKey);
             }
             return orderView(winner, credentialFor(winner));
         }
+        PaymentChannel.Credential credential = channel().createPayment(
+                new PaymentChannel.OrderPayment(
+                        String.valueOf(order.get("id")),
+                        outTradeNo,
+                        (BigDecimal) order.get("amount"),
+                        String.valueOf(order.get("currency")),
+                        "personal".equals(String.valueOf(
+                                parsePurchaseContext(order).get("audience")))
+                                ? "UWork 个人套餐"
+                                : "UWork 组织套餐"));
         return orderView(order, credential);
+    }
+
+    private ApiException requestConflict(String businessKey) {
+        return new ApiException(
+                ApiError.ORDER_REQUEST_CONFLICT,
+                HttpStatus.CONFLICT,
+                "同业务意图下单参数与既有订单不同（business_key=" + businessKey + "）");
     }
 
     /** GET /api/v1/orders/{id}：状态轮询（下单账号本人或本组织 owner/admin）。 */
@@ -241,8 +242,16 @@ public class OrderService {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT * FROM business_order WHERE out_trade_no = ?", outTradeNo);
         if (rows.isEmpty()) {
-            throw new ApiException(
-                    ApiError.PAYMENT_CALLBACK_INVALID, HttpStatus.BAD_REQUEST, "回调指向不存在的订单");
+            audit.appendSystem(
+                    "payment-callback",
+                    "payment.callback_unknown",
+                    "order",
+                    outTradeNo,
+                    null,
+                    Map.of(
+                            "paid", paid,
+                            "amount", amount == null ? "unknown" : amount.toPlainString()));
+            return;
         }
         Map<String, Object> order = rows.get(0);
         if (!paid) {
@@ -353,7 +362,7 @@ public class OrderService {
     private record SubscriptionRef(
             String subscriptionId,
             Integer revision,
-            String planVersionId,
+            String planId,
             BigDecimal price,
             String billingCycle,
             Timestamp periodEnd,
@@ -361,10 +370,9 @@ public class OrderService {
 
     private java.util.Optional<SubscriptionRef> currentAccountSubscription(String accountId) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT s.id, s.revision, s.plan_version_id, pv.price, pv.billing_cycle,"
-                        + " s.period_end, p.audience AS plan_audience FROM business_subscription s"
-                        + " JOIN business_plan_version pv ON pv.id = s.plan_version_id"
-                        + " JOIN business_plan p ON p.id = pv.plan_id"
+                "SELECT s.id, s.revision, ps.plan_id, ps.price, ps.billing_cycle, s.period_end,"
+                        + " ps.audience FROM business_subscription s"
+                        + " JOIN business_plan_snapshot ps ON ps.id = s.plan_snapshot_id"
                         + " WHERE s.owner_type = 'account' AND s.owner_id = ?"
                         + " AND s.status IN ('active','past_due')",
                 accountId);
@@ -375,21 +383,20 @@ public class OrderService {
         return java.util.Optional.of(new SubscriptionRef(
                 String.valueOf(row.get("id")),
                 ((Number) row.get("revision")).intValue(),
-                String.valueOf(row.get("plan_version_id")),
+                String.valueOf(row.get("plan_id")),
                 (BigDecimal) row.get("price"),
                 String.valueOf(row.get("billing_cycle")),
                 (Timestamp) row.get("period_end"),
-                "trial".equals(String.valueOf(row.get("plan_audience")))));
+                "trial".equals(String.valueOf(row.get("audience")))));
     }
 
     /** 个人订单主体（§5.12 2026-11-23 登记）：主体=下单账号本人；不受理组织参数。 */
     private Map<String, Object> personalSubject(
-            SessionPrincipal principal, Integer seats, String organizationName,
-            String creditCode) {
-        if (seats != null || organizationName != null || creditCode != null) {
+            SessionPrincipal principal, String organizationName, String creditCode) {
+        if (organizationName != null || creditCode != null) {
             throw new ApiException(
                     ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST,
-                    "个人套餐不受理组织参数（席位/组织名称/信用代码）");
+                    "个人套餐不受理组织参数（组织名称/信用代码）");
         }
         Map<String, Object> subject = new LinkedHashMap<>();
         subject.put("owner_type", "account");
@@ -398,34 +405,22 @@ public class OrderService {
         return subject;
     }
 
-    private Map<String, Object> loadVersion(String planVersionId) {
-        if (planVersionId == null || planVersionId.isBlank()) {
-            // code=null 补码（F-14）：下单请求不合法走既有订单域码（§5.12 登记）
-            throw new ApiException(
-                    ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST, "plan_version_id 必填");
-        }
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT pv.id, pv.price, pv.billing_cycle, pv.credits_included, pv.bonus_credits,"
-                        + " pv.validity_days, pv.seat_count, p.audience FROM business_plan_version pv"
-                        + " JOIN business_plan p ON p.id = pv.plan_id"
-                        + " WHERE pv.id = ? AND pv.status = 'published'",
-                planVersionId);
-        if (rows.isEmpty()) {
-            throw new ApiException(
-                    ApiError.ORDER_INVALID_STATE, HttpStatus.NOT_FOUND, "套餐版本不存在或未发布");
-        }
-        String audience = String.valueOf(rows.get(0).get("audience"));
-        if (!"organization".equals(audience) && !"personal".equals(audience)) {
+    private void validateSnapshotAudience(PlanSnapshotRow snapshot) {
+        if (!"organization".equals(snapshot.audience()) && !"personal".equals(snapshot.audience())) {
             throw new ApiException(
                     ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST,
                     "仅受理 organization/personal 受众套餐（trial 不受理下单）");
         }
-        return rows.get(0);
+        if ("organization".equals(snapshot.audience())
+                && (snapshot.seatCount() == null || snapshot.seatCount() <= 0)) {
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT, "组织套餐未配置固定席位");
+        }
     }
 
     /** 订单主体解析（§7.4.7 三项判定）：无归属→account 建团首购；有归属→组织（须 owner/admin）。 */
     private Map<String, Object> resolveSubject(
-            SessionPrincipal principal, String organizationName, Integer seats) {
+            SessionPrincipal principal, String organizationName) {
         List<Map<String, Object>> memberships = jdbc.queryForList(
                 "SELECT m.organization_id, m.role FROM business_membership m"
                         + " WHERE m.account_id = ? AND m.status IN ('active','suspended','leaving')",
@@ -456,24 +451,6 @@ public class OrderService {
                     HttpStatus.FORBIDDEN,
                     "组织套餐续购/升级仅限 owner/admin（US-ENT-16）");
         }
-        if (seats != null) {
-            // 席位缩减占用校验（履约-5；§7.11）：目标 ≥ active 成员＋pending 邀请，低于占用拒
-            String orgId = String.valueOf(membership.get("organization_id"));
-            Integer occupancy = jdbc.queryForObject(
-                    "SELECT (SELECT COUNT(*) FROM business_membership WHERE organization_id = ?"
-                            + " AND status = 'active') + (SELECT COUNT(*) FROM"
-                            + " business_organization_invitation WHERE organization_id = ?"
-                            + " AND status = 'pending')",
-                    Integer.class,
-                    orgId,
-                    orgId);
-            if (occupancy != null && seats < occupancy) {
-                throw new ApiException(
-                        ApiError.ORG_SEAT_REDUCE_BLOCKED,
-                        HttpStatus.CONFLICT,
-                        "席位缩减低于占用（active 成员＋pending 邀请=" + occupancy + "），须先处理成员/邀请");
-            }
-        }
         Map<String, Object> subject = new LinkedHashMap<>();
         subject.put("owner_type", "organization");
         subject.put("owner_id", membership.get("organization_id"));
@@ -483,53 +460,42 @@ public class OrderService {
 
     private String determineOrderType(
             Map<String, Object> subject,
-            Map<String, Object> version,
-            Integer seats,
+            PlanSnapshotRow snapshot,
             java.util.Optional<SubscriptionRef> accountSub) {
-        if ("personal".equals(String.valueOf(version.get("audience")))) {
-            // 个人判定（§5.12 2026-11-23 登记）：one_time 充值包沿 first 批次路径（无订阅语义）；
-            // 试用占位→转正式 first；同版本→renewal；异版本→upgrade（差价正负由 resolveAmount 校验）
-            if ("one_time".equals(String.valueOf(version.get("billing_cycle")))) {
+        if ("personal".equals(snapshot.audience())) {
+            // 个人判定：充值包只发批次；试用转正式首购；同套餐续费；异套餐升级。
+            if ("one_time".equals(snapshot.billingCycle())) {
                 return "first";
             }
             if (accountSub.isEmpty()) {
-                return "first"; // 无占用订阅首购（预期空位）
+                return "first";
             }
             SubscriptionRef current = accountSub.get();
             if (current.trial()) {
-                return "first"; // 试用转正式（§5.3：同事务取消用行建正式行）
+                return "first";
             }
-            if (current.planVersionId().equals(String.valueOf(version.get("id")))) {
-                return "renewal"; // 同版本续费
-            }
-            return "upgrade"; // 版本升级（P-6 差价为正；降级走到期重购）
+            return current.planId().equals(snapshot.planId()) ? "renewal" : "upgrade";
         }
         if ("account".equals(subject.get("owner_type"))) {
-            return "first"; // 三项判定：account 主体＋first＋org 受众 → 建团首购
+            return "first";
         }
         List<Map<String, Object>> subscriptions = jdbc.queryForList(
-                "SELECT s.plan_version_id, pv.seat_count FROM business_subscription s"
-                        + " JOIN business_plan_version pv ON pv.id = s.plan_version_id"
+                "SELECT ps.plan_id, ps.seat_count FROM business_subscription s"
+                        + " JOIN business_plan_snapshot ps ON ps.id = s.plan_snapshot_id"
                         + " WHERE s.owner_type = 'organization' AND s.owner_id = ?"
                         + " AND s.status IN ('active','past_due')",
                 String.valueOf(subject.get("owner_id")));
         if (subscriptions.isEmpty()) {
-            return "first"; // 到期后重新首购（存续态恢复）
+            return "first";
         }
         Map<String, Object> current = subscriptions.get(0);
-        boolean sameVersion = String.valueOf(current.get("plan_version_id"))
-                .equals(String.valueOf(version.get("id")));
         int currentSeats = current.get("seat_count") == null
                 ? 0
                 : ((Number) current.get("seat_count")).intValue();
-        int targetSeats = seats == null
-                ? (version.get("seat_count") == null ? 0
-                        : ((Number) version.get("seat_count")).intValue())
-                : seats;
-        if (sameVersion && targetSeats <= currentSeats) {
-            return "renewal"; // 同版本再购一月
-        }
-        return "upgrade"; // 版本升级或席位扩容（P-6 差价为正）
+        int targetSeats = snapshot.seatCount() == null ? 0 : snapshot.seatCount();
+        return current.get("plan_id").equals(snapshot.planId()) && targetSeats <= currentSeats
+                ? "renewal"
+                : "upgrade";
     }
 
     /**
@@ -539,9 +505,9 @@ public class OrderService {
     private BigDecimal resolveAmount(
             String orderType,
             Map<String, Object> subject,
-            Map<String, Object> version,
+            PlanSnapshotRow snapshot,
             java.util.Optional<SubscriptionRef> accountSub) {
-        BigDecimal price = (BigDecimal) version.get("price");
+        BigDecimal price = snapshot.price();
         if (!"upgrade".equals(orderType)) {
             return price;
         }
@@ -551,16 +517,16 @@ public class OrderService {
                     ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST, "无在期订阅可升级"));
         } else {
             Map<String, Object> row = jdbc.queryForMap(
-                    "SELECT s.id, pv.price AS old_price, pv.billing_cycle AS old_cycle,"
-                            + " s.period_end, s.plan_version_id FROM business_subscription s"
-                            + " JOIN business_plan_version pv ON pv.id = s.plan_version_id"
+                    "SELECT s.id, ps.price AS old_price, ps.billing_cycle AS old_cycle,"
+                            + " s.period_end, ps.plan_id FROM business_subscription s"
+                            + " JOIN business_plan_snapshot ps ON ps.id = s.plan_snapshot_id"
                             + " WHERE s.owner_type = 'organization' AND s.owner_id = ?"
                             + " AND s.status IN ('active','past_due')",
                     String.valueOf(subject.get("owner_id")));
             current = new SubscriptionRef(
                     String.valueOf(row.get("id")),
                     null,
-                    String.valueOf(row.get("plan_version_id")),
+                    String.valueOf(row.get("plan_id")),
                     (BigDecimal) row.get("old_price"),
                     String.valueOf(row.get("old_cycle")),
                     (Timestamp) row.get("period_end"),
@@ -601,21 +567,16 @@ public class OrderService {
     /** 回调应付基准（M-8 §5.3 计价时点）：upgrade＝回调时点复算差价；其余＝订单存续金额。 */
     private record Payable(BigDecimal amount, boolean recalculated) {}
 
-    /**
-     * 支付回调时点应付复算：upgrade 且当前在期订阅 revision 与下单期望一致时，按回调 clock
-     * 复算 P-6 差价（旧价/周期/period_end 取自该在期订阅，新价取订单目标版本——已发布版本
-     * 不可变，价基与下单预览同源）；revision 不一致或无在期订阅时不复算（返回订单存续金额，
-     * 陈旧/缺订阅交履约侧 revision_mismatch/subscription_missing 冲突处置）。
-     */
+    /** 支付回调时点复算升级差价；价格均取自订单快照与当前订阅快照。 */
     private Payable payableAtCallback(Map<String, Object> order) {
         BigDecimal stored = (BigDecimal) order.get("amount");
         if (!"upgrade".equals(String.valueOf(order.get("order_type")))) {
             return new Payable(stored, false); // first/renewal 无时间依赖，版本价即应付
         }
         List<Map<String, Object>> subs = jdbc.queryForList(
-                "SELECT s.revision, s.period_end, pv.price AS old_price, pv.billing_cycle AS"
-                        + " old_cycle FROM business_subscription s JOIN business_plan_version pv"
-                        + " ON pv.id = s.plan_version_id WHERE s.owner_type = ? AND s.owner_id = ?"
+                "SELECT s.revision, s.period_end, ps.price AS old_price, ps.billing_cycle AS"
+                        + " old_cycle FROM business_subscription s JOIN business_plan_snapshot ps"
+                        + " ON ps.id = s.plan_snapshot_id WHERE s.owner_type = ? AND s.owner_id = ?"
                         + " AND s.status IN ('active','past_due')",
                 order.get("owner_type"),
                 order.get("owner_id"));
@@ -628,9 +589,9 @@ public class OrderService {
             return new Payable(stored, false);
         }
         BigDecimal newPrice = jdbc.queryForObject(
-                "SELECT price FROM business_plan_version WHERE id = ?",
+                "SELECT price FROM business_plan_snapshot WHERE id = ?",
                 BigDecimal.class,
-                order.get("plan_version_id"));
+                order.get("plan_snapshot_id"));
         return new Payable(
                 proratedUpgradeDiff(
                         newPrice,
@@ -652,56 +613,40 @@ public class OrderService {
     }
 
     private String businessKey(
-            Map<String, Object> subject,
-            String audience,
-            String orderType,
-            String planVersionId,
-            Integer seats) {
-        String ownerKey = subject.get("owner_type") + ":" + subject.get("owner_id");
-        String scope = "personal".equals(audience) ? "me" : "org";
-        return switch (orderType) {
-            case "first" -> scope + "-first:" + ownerKey + ":" + planVersionId;
-            case "upgrade" -> "personal".equals(audience)
-                    ? scope + "-upgrade:" + ownerKey + ":" + planVersionId
-                    : scope + "-upgrade:" + ownerKey + ":" + planVersionId + ":" + seats;
-            default -> scope + "-renewal:" + ownerKey + ":" + planVersionId;
-        };
+            SessionPrincipal principal,
+            String planId,
+            Integer configVersion,
+            String organizationName,
+            String creditCode) {
+        String intent = cn.hutool.crypto.digest.DigestUtil.sha256Hex(
+                (organizationName == null ? "" : organizationName) + "\u0000"
+                        + (creditCode == null ? "" : creditCode));
+        return "order-intent:" + principal.accountId() + ":" + planId + ":" + configVersion
+                + ":" + intent;
     }
 
     private String buildPurchaseContext(
             SessionPrincipal principal,
             Map<String, Object> subject,
-            Map<String, Object> version,
-            Integer seats,
+            PlanSnapshotRow snapshot,
             String organizationName,
             String creditCode) {
-        // Hutool 统一 JSON 写入（整改 T04；F-11 半边；P-R5）：LinkedHashMap 保序、
-        // 引号/控制字符安全转义，不再手拼（不可转义字符由下单前校验拦截）
         Map<String, Object> context = new LinkedHashMap<>();
         context.put("purchaser_account_id", principal.accountId());
-        if ("account".equals(subject.get("owner_type"))
-                && subject.get("organization_id") == null
-                && organizationName == null
-                && "personal".equals(String.valueOf(version.get("audience")))) {
-            // 个人购买快照：主体=下单账号本人（§5.12 2026-11-23 登记段）
-            context.put("plan_version_id", String.valueOf(version.get("id")));
-            return JSONUtil.toJsonStr(
-                    new JSONObject(context, JSONConfig.create().setOrder(true)));
+        context.put("plan_id", snapshot.planId());
+        context.put("plan_snapshot_id", snapshot.id());
+        context.put("config_version", snapshot.configVersion());
+        context.put("audience", snapshot.audience());
+        if (!"personal".equals(snapshot.audience())) {
+            context.put("organization_id", subject.get("organization_id"));
+            context.put("seat_count", snapshot.seatCount());
+            if (organizationName != null) {
+                context.put("organization_name", organizationName);
+            }
+            if (creditCode != null) {
+                context.put("credit_code", creditCode);
+            }
         }
-        int seatCount = seats != null
-                ? seats
-                : (version.get("seat_count") == null
-                        ? 0
-                        : ((Number) version.get("seat_count")).intValue());
-        context.put("organization_id", subject.get("organization_id"));
-        context.put("seat_count", seatCount);
-        if (organizationName != null) {
-            context.put("organization_name", organizationName);
-        }
-        if (creditCode != null) {
-            context.put("credit_code", creditCode);
-        }
-        context.put("plan_version_id", String.valueOf(version.get("id")));
         return JSONUtil.toJsonStr(new JSONObject(context, JSONConfig.create().setOrder(true)));
     }
 
@@ -739,7 +684,7 @@ public class OrderService {
         view.put("id", order.get("id"));
         view.put("owner_type", order.get("owner_type"));
         view.put("owner_id", order.get("owner_id"));
-        view.put("plan_version_id", order.get("plan_version_id"));
+        view.put("plan_snapshot_id", order.get("plan_snapshot_id"));
         view.put("out_trade_no", order.get("out_trade_no"));
         view.put("amount", order.get("amount"));
         view.put("currency", order.get("currency"));
@@ -802,39 +747,34 @@ public class OrderService {
         return value;
     }
 
-    /**
-     * 未决单意图比对（整改 T04；P-R1）：同参（意图剔除 purchaser 后一致＋金额＋版本一致）返回
-     * 未决单回读；异参返回 null（调用方抛 ORDER_REQUEST_CONFLICT）。
-     */
-    private Map<String, Object> readMatchingOrder(
-            List<Map<String, Object>> candidates,
-            String purchaseContext,
-            BigDecimal amount,
-            String planVersionId) {
-        Map<String, Object> prior = candidates.get(0);
-        // 意图比对剔除 purchaser_account_id：business_key 表达组织级购买意图，
-        // 不同管理角色代下单的同参请求＝同一意图（回读），非冲突
-        boolean sameParams = intentOf(String.valueOf(prior.get("purchase_context")))
-                .equals(intentOf(purchaseContext))
-                && ((BigDecimal) prior.get("amount")).compareTo(amount) == 0
-                && String.valueOf(prior.get("plan_version_id")).equals(planVersionId);
-        return sameParams ? prior : null;
+    private boolean samePurchaseIntent(
+            Map<String, Object> context,
+            String accountId,
+            String organizationName,
+            String creditCode,
+            Integer configVersion) {
+        Object expectedVersion = context.get("config_version");
+        return (organizationName == null || organizationName.equals(context.get("organization_name")))
+                && (creditCode == null || creditCode.equals(context.get("credit_code")))
+                && (configVersion == null
+                        || expectedVersion != null && configVersion.equals(((Number) expectedVersion).intValue()))
+                && (accountId.equals(context.get("purchaser_account_id"))
+                        || !"account".equals(context.get("owner_type")));
     }
 
-    /** 意图键（剔除 purchaser；TreeMap 键序规范化规避 JSON 列存储的键重排差异）。 */
-    private String intentOf(String contextJson) {
-        Map<String, Object> context = new java.util.TreeMap<>();
+    private Map<String, Object> parsePurchaseContext(Map<String, Object> order) {
         try {
-            var root = new tools.jackson.databind.ObjectMapper().readTree(contextJson);
-            root.propertyNames().forEach(
-                    name -> {
-                        if (!"purchaser_account_id".equals(name)) {
-                            context.put(name, root.path(name).asString(""));
-                        }
-                    });
+            Map<String, Object> context = new LinkedHashMap<>();
+            var root = new tools.jackson.databind.ObjectMapper().readTree(
+                    String.valueOf(order.get("purchase_context")));
+            root.propertyNames().forEach(name -> {
+                var value = root.path(name);
+                context.put(name, value.isNumber() ? value.numberValue() : value.asText(null));
+            });
+            return context;
         } catch (Exception e) {
-            // 不可解析＝非同参
+            return Map.of();
         }
-        return context.toString();
     }
+
 }

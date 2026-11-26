@@ -56,9 +56,7 @@ class L5CloudIT extends ItBase {
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_model_channel");
         jdbc.update("DELETE FROM business_model_price");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
@@ -74,7 +72,7 @@ class L5CloudIT extends ItBase {
         accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
         GatewayProvision.seedPrice(jdbc, 0.1);
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "l5-operator@example.com");
-        GatewayProvision.seedChannel(mvc, operatorToken, upstream.baseUrl());
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, upstream.baseUrl());
     }
 
     @AfterEach
@@ -126,16 +124,10 @@ class L5CloudIT extends ItBase {
      *  经渠道白名单透传上游；白名单外未知字段仍显式拒绝（§6.5.3-③ 语义不变）。 */
     @Test
     void 官方SDK流式字段stream_options透传且白名单外字段仍拒绝() throws Exception {
-        // 渠道映射是数据（§2.7.1）：白名单补 stream_options
+        // 使用代码拥有的自定义渠道默认白名单验证官方 stream_options 字段。
         String channelId = jdbc.queryForObject("SELECT id FROM business_model_channel", String.class);
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                        .patch("/api/v1/admin/channels/" + channelId)
-                        .header("Authorization", "Bearer " + operatorToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"param_mapping\":{\"passthrough_fields\":[\"model\",\"messages\","
-                                + "\"stream\",\"stream_options\",\"enable_thinking\",\"thinking_budget\","
-                                + "\"reasoning_effort\"]}}"))
-                .andExpect(status().isOk());
+        jdbc.update("UPDATE business_model_channel SET custom_protocol = 'openai' WHERE id = ?",
+                channelId);
         upstream.setSseScript(java.util.List.of(
                 "data: {\"choices\":[{\"delta\":{\"content\":\"好\"}}]}\n\n",
                 "data: [DONE]\n\n"));
@@ -258,14 +250,11 @@ class L5CloudIT extends ItBase {
                         + " membership_version, joined_at) VALUES ('mem000000003', 'org000000002', ?,"
                         + " 'owner', 'active', 1, NOW(6))",
                 accountId);
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status) VALUES"
-                        + " ('plv00000l501', 'pl00000l501', 1, 0, 'CNY', 'monthly', 0, 2, 'published')");
-        jdbc.update(
-                "INSERT INTO business_subscription (id, owner_type, owner_id, plan_version_id, status)"
-                        + " VALUES ('sub00000l501', 'organization', 'org000000002', 'plv00000l501',"
-                        + " 'active')");
+        ItPlans.insertPlan(jdbc, "pl00000l501", "organization", java.math.BigDecimal.ZERO,
+                "monthly", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null, 2,
+                "active");
+        ItPlans.insertSubscription(jdbc, "sub00000l501", "organization", "org000000002",
+                ItPlans.insertSnapshot(jdbc, "ps00000l501", "pl00000l501"));
     }
 
     private String call(String requestId) throws Exception {

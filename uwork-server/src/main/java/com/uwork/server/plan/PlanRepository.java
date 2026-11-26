@@ -170,6 +170,17 @@ public class PlanRepository {
                 .orElseThrow(() -> new IllegalStateException("套餐快照写入后未回读： " + snapshotId));
     }
 
+    public Optional<PlanSnapshotRow> findSnapshot(String snapshotId) {
+        return jdbc.query(
+                        "SELECT id, plan_id, code, config_version, name, audience, price, currency,"
+                                + " billing_cycle, credits_included, bonus_credits, validity_days,"
+                                + " seat_count, created_at FROM business_plan_snapshot WHERE id = ?",
+                        SNAPSHOT_MAPPER,
+                        snapshotId)
+                .stream()
+                .findFirst();
+    }
+
     private static PlanRow mapPlan(ResultSet rs, int rowNum) throws SQLException {
         return new PlanRow(
                 rs.getString("id"),

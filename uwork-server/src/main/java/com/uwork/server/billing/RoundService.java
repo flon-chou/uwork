@@ -129,10 +129,6 @@ public class RoundService {
         }
         Instant now = clock.now();
         Subject subject = resolveSubjectFor(principal, spaceId, modelId);
-        if ("account".equals(subject.ownerType())) {
-            // 套餐模型集收窄（§5.3：无集合行＝全部公开模型；体验套餐限额同链——T8）
-            rules.requirePlanModelAllowed(subject.ownerId(), modelId);
-        }
         PriceRow price = prices
                 .findEffective(modelId, now)
                 .orElseThrow(() -> new ApiException(

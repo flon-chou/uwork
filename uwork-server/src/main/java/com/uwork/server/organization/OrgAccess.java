@@ -66,12 +66,12 @@ public class OrgAccess {
         }
     }
 
-    /** 席位总量（P-4 口径：SUM(plan_version.seat_count) WHERE subscription.status IN (active,past_due)）。 */
+    /** 席位总量：有效订阅所引用的不可变快照席位合计。 */
     public int effectiveSeats(String organizationId) {
         BigDecimal seats =
                 jdbc.queryForObject(
-                        "SELECT COALESCE(SUM(pv.seat_count), 0) FROM business_subscription s"
-                                + " JOIN business_plan_version pv ON pv.id = s.plan_version_id"
+                        "SELECT COALESCE(SUM(ps.seat_count), 0) FROM business_subscription s"
+                                + " JOIN business_plan_snapshot ps ON ps.id = s.plan_snapshot_id"
                                 + " WHERE s.owner_type = 'organization' AND s.owner_id = ?"
                                 + " AND s.status IN ('active','past_due')",
                         BigDecimal.class,

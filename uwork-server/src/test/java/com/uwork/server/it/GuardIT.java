@@ -47,9 +47,7 @@ class GuardIT extends ItBase {
         jdbc.update("DELETE FROM business_organization_member_quota");
         jdbc.update("DELETE FROM business_billing_subject");
         jdbc.update("DELETE FROM business_organization_policy");
-        jdbc.update("DELETE FROM business_plan_version_limit");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan_version");
+        ItPlans.clear(jdbc);
         jdbc.update("DELETE FROM business_membership");
         jdbc.update("DELETE FROM business_organization_space");
         jdbc.update("DELETE FROM business_organization");
@@ -185,7 +183,7 @@ class GuardIT extends ItBase {
      * ——最多两轮准入，超限响应带当前占用与上限。 */
     @Test
     void 三设备同时申请顶层轮最多两轮准入() throws Exception {
-        seedAccountPlanLimit("max_concurrent_runs", "2");
+        seedAccountPlanVersionNoLimits();
         closeRound("reply-g1"); // setup 轮结束→closing；收尾为 closed 后名额才释放（T08）
         recovery.recoverPending();
         String token2 = com.uwork.server.it.ItAccounts.loginEmail(mvc, "guard-user@example.com");
@@ -359,14 +357,16 @@ class GuardIT extends ItBase {
                 .contains("GATEWAY_PARAM_REJECTED");
     }
 
-    /** T06 守卫-6：个人套餐并发限额 0 非法配置 → 明确拒绝。 */
+    /** 个人套餐不再承载并发限额，平台默认二始终生效。 */
     @Test
-    void 套餐非法并发零值拒绝() throws Exception {
-        seedAccountPlanLimit("max_concurrent_runs", "0");
+    void 个人并发忽略旧套餐限额概念固定默认二() throws Exception {
+        seedAccountPlanVersionNoLimits();
         MvcResult result = precheckRaw("reply-g6a", "spc000000003");
-        assertThat(result.getResponse().getStatus()).isEqualTo(400);
-        assertThat(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
-                .contains("GATEWAY_PARAM_REJECTED");
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        MvcResult third = precheckRaw("reply-g6c", "spc000000003");
+        assertThat(third.getResponse().getStatus()).isEqualTo(429);
+        assertThat(third.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+                .contains("\"limit\":2");
     }
 
     /** T07 账务-5 守卫半边：全部由平台承担也可能已有应计——不能以实扣是否大于 0 判断
@@ -535,17 +535,14 @@ class GuardIT extends ItBase {
                 accountId);
     }
 
-    /** 组织订阅＋计划版本（seatCount 席位；可选限额键）。 */
+    /** 组织订阅快照，席位即并发基础值。 */
     private void seedOrgSubscriptionWithLimit(int seatCount) {
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, seat_count, status) VALUES"
-                        + " ('plv000000g1', 'pl000000g01', 1, 0, 'CNY', 'monthly', 0, ?, 'published')",
-                seatCount);
-        jdbc.update(
-                "INSERT INTO business_subscription (id, owner_type, owner_id, plan_version_id, status)"
-                        + " VALUES ('sub000000g01', 'organization', 'org000000001', 'plv000000g1',"
-                        + " 'active')");
+        ItPlans.insertPlan(jdbc, "pl000000g01", "organization", java.math.BigDecimal.ZERO,
+                "monthly", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null, seatCount,
+                "active");
+        String snapshotId = ItPlans.insertSnapshot(jdbc, "ps000000g01", "pl000000g01");
+        ItPlans.insertSubscription(jdbc, "sub000000g01", "organization", "org000000001",
+                snapshotId);
     }
 
     /** 成员周期额度行（守卫-5 支持新旧两期并存；id 按期派生避免覆盖）。 */
@@ -581,30 +578,12 @@ class GuardIT extends ItBase {
                 period);
     }
 
-    /** 个人订阅＋计划版本（无限额行＝试用形态，守卫-6 继承默认 2）。 */
+    /** 个人订阅快照；个人并发固定平台默认，不读取套餐限额。 */
     private void seedAccountPlanVersionNoLimits() {
-        jdbc.update(
-                "INSERT INTO business_plan_version (id, plan_id, version, price, currency,"
-                        + " billing_cycle, credits_included, status) VALUES"
-                        + " ('plv000000g2', 'pl000000g02', 1, 0, 'CNY', 'monthly', 0, 'published')");
-        jdbc.update(
-                "INSERT INTO business_subscription (id, owner_type, owner_id, plan_version_id, status)"
-                        + " VALUES ('sub000000g02', 'account', ?, 'plv000000g2', 'active')",
-                accountId);
-    }
-
-    /** 个人订阅＋计划版本＋限额行（守卫-3 配置 max_concurrent_runs=2）。 */
-    private void seedAccountPlanLimit(String limitKey, String limitValue) {
-        seedAccountPlanVersionNoLimits();
-        seedAccountPlanLimitRaw(limitKey, limitValue);
-    }
-
-    /** 在已种订阅上补限额行（守卫-6 非法零值用）。 */
-    private void seedAccountPlanLimitRaw(String limitKey, String limitValue) {
-        jdbc.update(
-                "INSERT INTO business_plan_version_limit (id, plan_version_id, limit_key, limit_value)"
-                        + " VALUES ('pvl000000g2', 'plv000000g2', ?, ?)",
-                limitKey,
-                limitValue);
+        ItPlans.insertPlan(jdbc, "pl000000g02", "personal", java.math.BigDecimal.ZERO,
+                "monthly", java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null, null,
+                "active");
+        String snapshotId = ItPlans.insertSnapshot(jdbc, "ps000000g02", "pl000000g02");
+        ItPlans.insertSubscription(jdbc, "sub000000g02", "account", accountId, snapshotId);
     }
 }

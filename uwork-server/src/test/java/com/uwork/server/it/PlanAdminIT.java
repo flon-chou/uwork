@@ -40,8 +40,7 @@ class PlanAdminIT extends ItBase {
     @BeforeEach
     void clean() throws Exception {
         jdbc.update("DELETE FROM system_audit_event");
-        jdbc.update("DELETE FROM business_subscription");
-        jdbc.update("DELETE FROM business_plan");
+        ItPlans.clear(jdbc);
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "plan-op@example.com");
     }
 

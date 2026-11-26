@@ -7,6 +7,8 @@ import com.uwork.server.audit.AuditService;
 import com.uwork.server.auth.dto.SessionPrincipal;
 import com.uwork.server.shared.ClockHolder;
 import com.uwork.server.shared.ShortId;
+import com.uwork.server.plan.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.plan.PlanSnapshotService;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -39,6 +41,7 @@ public class OrganizationService {
     private final ClockHolder clock;
     private final TransactionTemplate tx;
     private final OrganizationProvisioning provisioning;
+    private final PlanSnapshotService snapshots;
 
     public OrganizationService(
             JdbcTemplate jdbc,
@@ -47,7 +50,8 @@ public class OrganizationService {
             AdminAuditWriter adminAudit,
             ClockHolder clock,
             TransactionTemplate tx,
-            OrganizationProvisioning provisioning) {
+            OrganizationProvisioning provisioning,
+            PlanSnapshotService snapshots) {
         this.jdbc = jdbc;
         this.access = access;
         this.audit = audit;
@@ -55,6 +59,7 @@ public class OrganizationService {
         this.clock = clock;
         this.tx = tx;
         this.provisioning = provisioning;
+        this.snapshots = snapshots;
     }
 
     /** GET /api/v1/me/organization：当前会话归属与角色＋成员可见授权模型集摘要（Q-1；无归属空响应）。
@@ -230,15 +235,10 @@ public class OrganizationService {
                 });
     }
 
-    /**
-     * POST /api/v1/admin/organizations/{id}/subscriptions/grant：过渡套餐代开（§7.4.6 步骤 2；
-     * 直接建订阅＋批次＋审计，无订单链、线下收款、不入月度订单收入——Q-5）。席位权威＝plan_version.seat_count
-     * （P-4；请求 seats 仅入审计）。已有 active/past_due 订阅时幂等回读不重复发放（歧义处置留痕）。
-     */
+    /** 过渡代开直接生成当前套餐快照并写入订阅与批次，不经过订单和支付链。 */
     public Map<String, Object> grantTransitionPlan(
-            String operator, String organizationId, String planVersionId, Integer seatsRequested) {
+            String operator, String organizationId, String planId) {
         access.requireOrganizationExists(organizationId);
-        Map<String, Object> version = findPublishedOrganizationVersion(planVersionId);
         BigDecimal existing =
                 jdbc.queryForObject(
                         "SELECT COUNT(*) FROM business_subscription WHERE owner_type = 'organization'"
@@ -246,7 +246,6 @@ public class OrganizationService {
                         BigDecimal.class,
                         organizationId);
         if (existing != null && existing.signum() > 0) {
-            // 幂等回读：不重复发批次、不撞 uq_subscription_active（T08 履约幂等语义收敛前的保守处理）
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("subscription", currentSubscriptionSummary(organizationId));
             result.put("seats", Map.of("total", access.effectiveSeats(organizationId)));
@@ -256,19 +255,14 @@ public class OrganizationService {
                     "organization",
                     organizationId,
                     null,
-                    Map.of("replayed", true, "plan_version_id", String.valueOf(planVersionId)));
+                    Map.of("replayed", true, "plan_id", String.valueOf(planId)));
             return result;
         }
-        Number seatValue = (Number) version.get("seat_count");
-        int seatCount = seatValue == null ? 0 : seatValue.intValue();
-        return tx.execute(
-                status ->
-                        grantTransitionInTx(
-                                organizationId,
-                                planVersionId,
-                                version,
-                                seatsRequested,
-                                seatCount));
+        return tx.execute(status -> {
+            PlanSnapshotRow snapshot = snapshots.snapshotCurrent(planId);
+            validateOrganizationSnapshot(snapshot);
+            return grantTransitionInTx(organizationId, snapshot);
+        });
     }
 
     /** GET /api/v1/organizations/{id}/subscription：当前订阅卡（版本/席位/周期/auto_renew/到期；owner/admin）；空态＝canceled 最新行或 404 ORG_SUBSCRIPTION_NOT_FOUND（§5.3 整改登记）。 */
@@ -276,9 +270,9 @@ public class OrganizationService {
         access.requireManager(actor, organizationId);
         List<Map<String, Object>> subRows = jdbc.queryForList(
                 "SELECT s.id, s.status, s.period_start, s.period_end, s.auto_renew, s.revision,"
-                        + " pv.id AS plan_version_id, pv.seat_count, pv.billing_cycle, pv.price"
-                        + " FROM business_subscription s JOIN business_plan_version pv ON pv.id ="
-                        + " s.plan_version_id WHERE s.owner_type = 'organization' AND s.owner_id = ?"
+                        + " s.plan_snapshot_id, ps.seat_count, ps.billing_cycle, ps.price"
+                        + " FROM business_subscription s JOIN business_plan_snapshot ps ON ps.id ="
+                        + " s.plan_snapshot_id WHERE s.owner_type = 'organization' AND s.owner_id = ?"
                         + " ORDER BY s.period_end DESC LIMIT 1",
                 organizationId);
         // 空态语义（§5.3 整改登记；整改 F-10）：存在 canceled 订阅行→返回最新行（存续态与续费引导）；
@@ -293,7 +287,7 @@ public class OrganizationService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", row.get("id"));
         result.put("status", row.get("status"));
-        result.put("plan_version_id", row.get("plan_version_id"));
+        result.put("plan_snapshot_id", row.get("plan_snapshot_id"));
         result.put("billing_cycle", row.get("billing_cycle"));
         result.put("price", row.get("price"));
         result.put("seats", ((Number) row.get("seat_count")).intValue());
@@ -364,58 +358,63 @@ public class OrganizationService {
     // ===== 内部装配 =====
 
     private Map<String, Object> grantTransitionInTx(
-            String organizationId,
-            String planVersionId,
-            Map<String, Object> version,
-            Integer seatsRequested,
-            int seatCount) {
+            String organizationId, PlanSnapshotRow snapshot) {
         String subscriptionId = ShortId.next();
         Instant now = clock.now();
-        Instant periodEnd =
-                "yearly".equals(version.get("billing_cycle"))
-                        ? now.plus(Duration.ofDays(365))
-                        : now.plus(Duration.ofDays(30));
+        Instant periodEnd = "yearly".equals(snapshot.billingCycle())
+                ? now.plus(Duration.ofDays(365))
+                : now.plus(Duration.ofDays(30));
         jdbc.update(
-                "INSERT INTO business_subscription (id, owner_type, owner_id, plan_version_id,"
+                "INSERT INTO business_subscription (id, owner_type, owner_id, plan_snapshot_id,"
                         + " status, period_start, period_end, auto_renew) VALUES"
                         + " (?, 'organization', ?, ?, 'active', ?, ?, 0)",
                 subscriptionId,
                 organizationId,
-                planVersionId,
+                snapshot.id(),
                 Timestamp.from(now),
                 Timestamp.from(periodEnd));
-        // T08 收敛：批次写入复用 OrganizationProvisioning（幂等键 transition:{subscriptionId}:{kind}
-        // 已随 T08 在 §5.5.1 补登记；T02 私有承载删除）
         provisioning.grantTransitionLot(
                 subscriptionId,
                 organizationId,
                 "first",
-                (BigDecimal) version.get("credits_included"),
-                daysFromNow((Number) version.get("validity_days")));
-        BigDecimal bonus = (BigDecimal) version.get("bonus_credits");
+                snapshot.creditsIncluded(),
+                daysFromNow(snapshot.validityDays()),
+                snapshot.id());
+        BigDecimal bonus = snapshot.bonusCredits();
         if (bonus != null && bonus.signum() > 0) {
             provisioning.grantTransitionLot(
-                    subscriptionId, organizationId, "bonus", bonus, daysFromNow(30));
+                    subscriptionId, organizationId, "bonus", bonus, daysFromNow(30), snapshot.id());
         }
         jdbc.update(
                 "INSERT INTO business_billing_subject (owner_type, owner_id)"
                         + " VALUES ('organization', ?) ON DUPLICATE KEY UPDATE owner_id = VALUES(owner_id)",
                 organizationId);
         Map<String, Object> after = new LinkedHashMap<>();
-        after.put("plan_version_id", String.valueOf(planVersionId));
-        after.put("seats_total", seatCount);
-        after.put("requested_seats", seatsRequested == null ? seatCount : seatsRequested);
+        after.put("plan_id", snapshot.planId());
+        after.put("plan_snapshot_id", snapshot.id());
+        after.put("seats_total", snapshot.seatCount());
         after.put("subscription_id", subscriptionId);
         adminAudit.write("organization.grant_transition", "organization", organizationId, null, after);
         Map<String, Object> result = new LinkedHashMap<>();
         Map<String, Object> subscription = new LinkedHashMap<>();
         subscription.put("id", subscriptionId);
         subscription.put("status", "active");
+        subscription.put("plan_snapshot_id", snapshot.id());
         subscription.put("period_end", Timestamp.from(periodEnd).toInstant().toString());
         result.put("subscription", subscription);
-        result.put("seats", Map.of("total", seatCount));
+        result.put("seats", Map.of("total", snapshot.seatCount()));
         result.put("replayed", false);
         return result;
+    }
+
+    private void validateOrganizationSnapshot(PlanSnapshotRow snapshot) {
+        if (!"organization".equals(snapshot.audience())) {
+            throw new ApiException(ApiError.ORG_NOT_FOUND, HttpStatus.NOT_FOUND,
+                    "套餐不存在或非组织受众");
+        }
+        if ("one_time".equals(snapshot.billingCycle())) {
+            throw new IllegalArgumentException("一次性充值包不适用订阅代开");
+        }
     }
 
     private Map<String, Object> setStatus(
@@ -461,45 +460,21 @@ public class OrganizationService {
     private Map<String, Object> currentSubscriptionSummary(String organizationId) {
         Map<String, Object> row =
                 jdbc.queryForMap(
-                        "SELECT id, status, period_end FROM business_subscription"
+                        "SELECT id, status, period_end, plan_snapshot_id FROM business_subscription"
                                 + " WHERE owner_type = 'organization' AND owner_id = ?"
                                 + " AND status IN ('active','past_due')",
                         organizationId);
         Map<String, Object> subscription = new LinkedHashMap<>();
         subscription.put("id", row.get("id"));
         subscription.put("status", row.get("status"));
+        subscription.put("plan_snapshot_id", row.get("plan_snapshot_id"));
         Object periodEnd = row.get("period_end");
         subscription.put(
                 "period_end", periodEnd == null ? null : periodEnd.toString());
         return subscription;
     }
 
-    private Map<String, Object> findPublishedOrganizationVersion(String planVersionId) {
-        if (planVersionId == null || planVersionId.isBlank()) {
-            throw new IllegalArgumentException("plan_version_id 必填");
-        }
-        List<Map<String, Object>> rows =
-                jdbc.queryForList(
-                        "SELECT pv.id, pv.billing_cycle, pv.credits_included, pv.bonus_credits,"
-                                + " pv.validity_days, pv.seat_count FROM business_plan_version pv"
-                                + " JOIN business_plan p ON p.id = pv.plan_id"
-                                + " WHERE pv.id = ? AND pv.status = 'published' AND p.audience = 'organization'",
-                        planVersionId);
-        if (rows.isEmpty()) {
-            throw new ApiException(
-                    ApiError.ORG_NOT_FOUND,
-                    HttpStatus.NOT_FOUND,
-                    "套餐版本不存在、未发布或非组织受众（歧义处置留痕：复用 ORG_NOT_FOUND，无专用登记码）");
-        }
-        Map<String, Object> version = rows.get(0);
-        String cycle = String.valueOf(version.get("billing_cycle"));
-        if ("one_time".equals(cycle)) {
-            throw new IllegalArgumentException("一次性充值包不适用订阅代开");
-        }
-        return version;
-    }
-
-    private Timestamp daysFromNow(Number days) {
+    private Timestamp daysFromNow(Integer days) {
         if (days == null) {
             return null;
         }

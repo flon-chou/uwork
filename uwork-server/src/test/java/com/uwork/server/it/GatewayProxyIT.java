@@ -35,8 +35,10 @@ class GatewayProxyIT extends ItBase {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String URL = "/api/v1/model-gateway/v1/chat/completions";
 
-    @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired MockMvc mvc;
+    @Autowired com.uwork.server.gateway.ChannelRepository channels;
+    @Autowired com.uwork.server.gateway.ChannelKeyCipher channelKeyCipher;
     String operatorToken;
 
     private FakeUpstreamServer upstream;
@@ -157,7 +159,7 @@ class GatewayProxyIT extends ItBase {
     void admittedFirstChannelMatchesActualUpstreamAcrossRandomCandidates() throws Exception {
         FakeUpstreamServer backup = FakeUpstreamServer.start();
         try {
-            GatewayProvision.seedChannel(mvc, operatorToken, backup.baseUrl());
+            GatewayProvision.seedChannel(mvc, jdbc, operatorToken, backup.baseUrl());
             String primaryId = jdbc.queryForObject(
                     "SELECT id FROM business_model_channel WHERE custom_base_url = ?",
                     String.class, upstream.baseUrl());
@@ -241,10 +243,10 @@ class GatewayProxyIT extends ItBase {
         String body = "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
                 + "\"future_vendor_param\":true}";
         callExpectStatus(gatewayToken, replyId, "req-reject-1", body, 400);
-        // 渠道级：DTO 已声明但渠道未登记（seed 未含 seed 字段）
-        String withSeed = "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
-                + "\"seed\":42}";
-        callExpectStatus(gatewayToken, replyId, "req-reject-2", withSeed, 400);
+        String withUnsupported = "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
+                + "\"n\":2}";
+        jdbc.update("UPDATE business_model_channel SET custom_base_url = NULL, custom_protocol = NULL");
+        callExpectStatus(gatewayToken, replyId, "req-reject-2", withUnsupported, 400);
         assertThat(upstream.requestCount()).isZero();
     }
 
@@ -275,7 +277,19 @@ class GatewayProxyIT extends ItBase {
     void admitted行先于上游发送断链仍留痕() throws Exception {
         // 换成不可达渠道：准入应已落库；单候选穷尽＝GATEWAY_CHANNEL_UNAVAILABLE 显式错误（Task 9 语义）
         jdbc.update("DELETE FROM business_model_channel");
-        seedChannel("http://127.0.0.1:9/v1");
+        channels.insert(new com.uwork.server.gateway.ChannelRepository.ChannelRow(
+                com.uwork.server.shared.ShortId.next(), "it-dead", "deepseek",
+                "http://127.0.0.1:9/v1", "openai", channelKeyCipher.encrypt("sk-z"),
+                "[{\"model_id\":\"model-a\","
+                        + "\"upstream_model_id\":\"model-a-upstream\"}]",
+                "active", null, null, null, null, null));
+        jdbc.update(
+                "INSERT INTO business_provider_price (id, provider, model_id, currency,"
+                        + " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
+                        + " cache_write_per_mtok, effective_from) VALUES ('pprdead00001',"
+                        + " 'deepseek', 'model-a', 'USD', 0.27, 1.1, 0.027, 0.27,"
+                        + " '2026-01-01 00:00:00') ON DUPLICATE KEY UPDATE effective_from ="
+                        + " VALUES(effective_from)");
         precheck(replyId + "b", "spc000000006");
         callExpectStatus(gatewayToken, replyId + "b", "req-dead",
                 "{\"model\":\"model-a\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
@@ -585,7 +599,16 @@ class GatewayProxyIT extends ItBase {
 
 
     private void seedChannel(String baseUrl) throws Exception {
-        GatewayProvision.seedChannel(mvc, operatorToken, baseUrl);
+        GatewayProvision.seedChannel(mvc, jdbc, operatorToken, baseUrl);
+        channels.patch(
+                jdbc.queryForObject("SELECT id FROM business_model_channel", String.class),
+                null, null, null, null,
+                "[{\"model_id\":\"model-a\",\"upstream_model_id\":\"model-a-upstream\"}]",
+                null);
+        jdbc.update("UPDATE business_model_channel SET custom_base_url = NULL, custom_protocol = NULL");
+        // 该用例只验证字段拒绝；其余用例仍使用本地自定义渠道。
+        jdbc.update("UPDATE business_model_channel SET custom_base_url = ?, custom_protocol = 'openai'",
+                upstream.baseUrl());
     }
 
     private void seedLot(String amount) {

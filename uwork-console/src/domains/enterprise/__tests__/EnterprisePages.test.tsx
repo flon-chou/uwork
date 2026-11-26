@@ -223,12 +223,13 @@ describe('组织套餐（US-ENT-16；订阅快照与支付轮询）', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<OrgPlanPage />);
+    expect(await screen.findByText('snap1')).toBeTruthy();
     await userEvent.click(await screen.findByRole('button', {name: /续费\/升级/}));
 
     expect(await screen.findByText(/套餐配置已变化/)).toBeTruthy();
     await waitFor(() => expect(planReads).toBeGreaterThanOrEqual(2));
     expect(screen.queryByTestId('qr-stub')).toBeNull();
-  });
+  }, 10000);
 });
 
 describe('写操作失败反馈（F-19；runOp 统一出口）', () => {

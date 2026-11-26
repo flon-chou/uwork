@@ -1,6 +1,7 @@
 import os
-import pytest
+
 import cloud_stack
+import pytest
 from cloud_stack import mysql_exec, mysql_query, reset_database, run_schema
 from pymysql.err import MySQLError
 

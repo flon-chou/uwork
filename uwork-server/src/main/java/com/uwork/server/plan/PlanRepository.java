@@ -130,6 +130,19 @@ public class PlanRepository {
                 row.configVersion());
     }
 
+    public boolean hasCommercialReferences(String planId) {
+        Boolean referenced = jdbc.queryForObject(
+                "SELECT (EXISTS (SELECT 1 FROM business_order o"
+                        + " JOIN business_plan_snapshot ps ON ps.id = o.plan_snapshot_id"
+                        + " WHERE ps.plan_id = ?) OR EXISTS (SELECT 1 FROM business_subscription s"
+                        + " JOIN business_plan_snapshot ps ON ps.id = s.plan_snapshot_id"
+                        + " WHERE ps.plan_id = ?))",
+                Boolean.class,
+                planId,
+                planId);
+        return Boolean.TRUE.equals(referenced);
+    }
+
     public Optional<PlanRow> findActiveTrial() {
         return jdbc.query(
                         "SELECT id, code, name, audience, status, price, currency, billing_cycle,"

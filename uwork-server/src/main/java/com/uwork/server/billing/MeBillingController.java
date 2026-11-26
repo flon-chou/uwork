@@ -126,7 +126,9 @@ public class MeBillingController {
         SessionPrincipal me = sessionAuth.resolve(authorization);
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT s.id, s.status, s.period_start, s.period_end, s.auto_renew, s.revision,"
-                        + " s.plan_snapshot_id, ps.billing_cycle, ps.price FROM"
+                        + " s.plan_snapshot_id, ps.plan_id, ps.code, ps.name, ps.billing_cycle,"
+                        + " ps.price, ps.currency, ps.credits_included, ps.bonus_credits,"
+                        + " ps.validity_days, ps.seat_count FROM"
                         + " business_subscription s JOIN business_plan_snapshot ps ON ps.id ="
                         + " s.plan_snapshot_id WHERE s.owner_type = 'account' AND s.owner_id = ?"
                         + " ORDER BY s.period_end DESC LIMIT 1",
@@ -143,8 +145,16 @@ public class MeBillingController {
         view.put("id", row.get("id"));
         view.put("status", row.get("status"));
         view.put("plan_snapshot_id", row.get("plan_snapshot_id"));
+        view.put("plan_id", row.get("plan_id"));
+        view.put("code", row.get("code"));
+        view.put("name", row.get("name"));
         view.put("billing_cycle", row.get("billing_cycle"));
         view.put("price", row.get("price"));
+        view.put("currency", row.get("currency"));
+        view.put("credits_included", row.get("credits_included"));
+        view.put("bonus_credits", row.get("bonus_credits"));
+        view.put("validity_days", row.get("validity_days"));
+        view.put("seat_count", row.get("seat_count"));
         view.put("period_start", row.get("period_start"));
         view.put("period_end", row.get("period_end"));
         Object autoRenew = row.get("auto_renew");
@@ -161,16 +171,21 @@ public class MeBillingController {
             @RequestBody tools.jackson.databind.JsonNode body) {
         SessionPrincipal me = sessionAuth.resolve(authorization);
         boolean enabled = body.path("enabled").asBoolean(false);
-        List<Boolean> previousRows = jdbc.queryForList(
-                "SELECT auto_renew <> 0 FROM business_subscription WHERE owner_type = 'account'"
-                        + " AND owner_id = ? AND status IN ('active','past_due')",
-                Boolean.class,
+        List<Map<String, Object>> previousRows = jdbc.queryForList(
+                "SELECT s.auto_renew <> 0 AS renew_enabled, ps.audience, ps.billing_cycle"
+                        + " FROM business_subscription s JOIN business_plan_snapshot ps ON ps.id ="
+                        + " s.plan_snapshot_id WHERE s.owner_type = 'account' AND s.owner_id = ?"
+                        + " AND s.status IN ('active','past_due')",
                 me.accountId());
         if (previousRows.isEmpty()) {
             throw new ApiException(
                     ApiError.SUBSCRIPTION_NOT_FOUND, HttpStatus.NOT_FOUND, "账号无在期订阅");
         }
-        boolean previous = previousRows.get(0);
+        Map<String, Object> current = previousRows.get(0);
+        SubscriptionRenewalPolicy.requireRenewable(
+                "account", String.valueOf(current.get("audience")),
+                String.valueOf(current.get("billing_cycle")));
+        boolean previous = Boolean.TRUE.equals(current.get("renew_enabled"));
         jdbc.update(
                 "UPDATE business_subscription SET auto_renew = ? WHERE owner_type = 'account'"
                         + " AND owner_id = ? AND status IN ('active','past_due')",

@@ -4,8 +4,16 @@ export interface SubscriptionView {
   id: string;
   status: string;
   plan_snapshot_id: string;
+  plan_id: string;
+  code: string;
+  name: string;
   billing_cycle: string;
   price: number;
+  currency: string;
+  credits_included: number;
+  bonus_credits: number;
+  validity_days: number | null;
+  seat_count: number | null;
   period_start: string;
   period_end: string;
   auto_renew: boolean;

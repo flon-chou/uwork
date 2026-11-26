@@ -206,7 +206,12 @@ class ChannelAdminIT extends ItBase {
         "http://upstream.invalid:abc/v1",
         "http://upstream.invalid/%zz",
         "/relative/v1",
-        "http://upstream.invalid/a b"
+        "http://upstream.invalid/a b",
+        "http://169.254.169.254/latest/meta-data",
+        "http://100.100.100.200/v1",
+        "http://[fe80::1]/v1",
+        "http://[::ffff:169.254.169.254]/v1",
+        "http://[fd00:ec2::254]/v1"
     })
     void invalidCustomBaseUrlsAreRejectedWithoutEcho(String baseUrl) throws Exception {
         MvcResult result = mvc.perform(post("/api/v1/admin/channels")

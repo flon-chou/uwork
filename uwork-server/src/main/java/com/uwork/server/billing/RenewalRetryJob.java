@@ -152,7 +152,8 @@ public class RenewalRetryJob {
     private PreparedAttempt prepareAttempt(String subscriptionId, Instant now) {
         List<Map<String, Object>> locked = jdbc.queryForList(
                 "SELECT s.id, s.owner_type, s.owner_id, ps.plan_id, s.status, s.auto_renew,"
-                        + " s.period_end, s.revision FROM business_subscription s"
+                        + " s.period_end, s.revision, ps.audience, ps.billing_cycle"
+                        + " FROM business_subscription s"
                         + " JOIN business_plan_snapshot ps ON ps.id = s.plan_snapshot_id WHERE s.id = ?"
                         + " FOR UPDATE SKIP LOCKED",
                 subscriptionId);
@@ -172,6 +173,14 @@ public class RenewalRetryJob {
         Timestamp periodEnd = (Timestamp) subscription.get("period_end");
         if (periodEnd.toInstant().isBefore(now)
                 || periodEnd.toInstant().isAfter(now.plus(Duration.ofDays(3)))) {
+            return null;
+        }
+        try {
+            SubscriptionRenewalPolicy.requireRenewable(
+                    String.valueOf(subscription.get("owner_type")),
+                    String.valueOf(subscription.get("audience")),
+                    String.valueOf(subscription.get("billing_cycle")));
+        } catch (com.uwork.server.api.ApiException e) {
             return null;
         }
         // 每周期至多 3 次：按全部已创建尝试计数（含进行中/成功/失败）
@@ -232,6 +241,17 @@ public class RenewalRetryJob {
         // 先落库（expected_revision=锁内当前值）即随事务提交；渠道调用在事务外（整改 T05）
         PlanRow plan = plans.findPlan(String.valueOf(subscription.get("plan_id"))).orElse(null);
         if (plan == null || !"active".equals(plan.status())) {
+            if (renewalBlockedNoticeExists(subscriptionId, periodEnd)) {
+                return null;
+            }
+            jdbc.update(
+                    "INSERT INTO system_audit_event (id, actor_type, actor_id, action, outcome,"
+                            + " metadata) VALUES (?, 'system', 'renewal-job',"
+                            + " 'subscription.renewal_blocked', 'success', ?)",
+                    ShortId.next(),
+                    cn.hutool.json.JSONUtil.toJsonStr(Map.of(
+                            "subscription_id", subscriptionId,
+                            "period_end", periodEnd.toInstant().getEpochSecond())));
             markPastDue(subscriptionId);
             sendRenewalNotice(subscriptionId, 1,
                     "当前套餐已下架，自动续费未建单，请选择在售套餐恢复");
@@ -284,6 +304,17 @@ public class RenewalRetryJob {
                 snapshot.currency() == null ? "CNY" : snapshot.currency(),
                 periodEnd,
                 (attempts == null ? 0 : attempts) + 1);
+    }
+
+    private boolean renewalBlockedNoticeExists(String subscriptionId, Timestamp periodEnd) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE action ="
+                        + " 'subscription.renewal_blocked' AND metadata LIKE ?"
+                        + " AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.period_end')) = ?",
+                Integer.class,
+                "%\"" + subscriptionId + "\"%",
+                String.valueOf(periodEnd.toInstant().getEpochSecond()));
+        return count != null && count > 0;
     }
 
     /** 渠道回调失败（FAIL）后续处理：订单 closed 由回调半边完成；这里翻 past_due＋通知。 */

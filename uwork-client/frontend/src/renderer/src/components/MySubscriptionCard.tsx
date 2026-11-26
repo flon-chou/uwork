@@ -96,8 +96,12 @@ export function MySubscriptionCard() {
         <PlanPurchaseFlow planId={renewal.plan_id} configVersion={renewal.config_version} label="重新购买" />
       ) : null}>
       <Descriptions column={2} size="small">
+        <Descriptions.Item label="套餐">{data.name}（{data.code}）</Descriptions.Item>
+        <Descriptions.Item label="套餐快照">{data.plan_snapshot_id}</Descriptions.Item>
         <Descriptions.Item label="周期">{CYCLE_LABELS[data.billing_cycle] ?? data.billing_cycle}</Descriptions.Item>
-        <Descriptions.Item label="价格">¥{data.price.toFixed(2)}</Descriptions.Item>
+        <Descriptions.Item label="价格">{data.currency} {data.price.toFixed(2)}</Descriptions.Item>
+        <Descriptions.Item label="快照积分">{data.credits_included}（赠送 {data.bonus_credits}）</Descriptions.Item>
+        <Descriptions.Item label="积分有效期">{data.validity_days == null ? "长期有效" : `${data.validity_days} 天`}</Descriptions.Item>
         <Descriptions.Item label="到期">{formatDate(data.period_end)}</Descriptions.Item>
         <Descriptions.Item label="状态">
           <Tag color={data.status === "active" ? "success" : data.status === "past_due" ? "warning" : "default"}>{data.status}</Tag>

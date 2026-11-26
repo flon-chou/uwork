@@ -24,6 +24,7 @@ public class FulfillmentService {
     private final ClockHolder clock;
     private final com.uwork.server.organization.OrganizationProvisioning provisioning;
     private final com.uwork.server.plan.PlanRepository plans;
+    private final com.uwork.server.organization.OrganizationSeatGuard seatGuard;
 
     public FulfillmentService(
             JdbcTemplate jdbc,
@@ -31,13 +32,15 @@ public class FulfillmentService {
             AuditService audit,
             ClockHolder clock,
             com.uwork.server.organization.OrganizationProvisioning provisioning,
-            com.uwork.server.plan.PlanRepository plans) {
+            com.uwork.server.plan.PlanRepository plans,
+            com.uwork.server.organization.OrganizationSeatGuard seatGuard) {
         this.jdbc = jdbc;
         this.subjects = subjects;
         this.audit = audit;
         this.clock = clock;
         this.provisioning = provisioning;
         this.plans = plans;
+        this.seatGuard = seatGuard;
     }
 
     public String fulfillInTx(Map<String, Object> order) {
@@ -47,6 +50,16 @@ public class FulfillmentService {
         Integer expectedRevision = (Integer) order.get("expected_subscription_revision");
         PlanSnapshotRow snapshot = plans.findSnapshot(String.valueOf(order.get("plan_snapshot_id")))
                 .orElseThrow(() -> new IllegalStateException("订单套餐快照不存在"));
+        String contractConflict = validateOrderSnapshot(snapshot, ownerType, orderType);
+        if (contractConflict != null) {
+            return contractConflict;
+        }
+        if ("organization".equals(snapshot.audience()) && "organization".equals(ownerType)) {
+            String seatConflict = seatGuard.validateLocked(ownerId, snapshot.seatCount());
+            if (seatConflict != null) {
+                return seatConflict;
+            }
+        }
         Instant now = clock.now();
 
         if ("account".equals(ownerType) && "first".equals(orderType)) {
@@ -103,6 +116,25 @@ public class FulfillmentService {
         grantLots(ownerType, ownerId, order, snapshot);
         auditOrderFulfillment(order, orderType);
         return null;
+    }
+
+    private String validateOrderSnapshot(
+            PlanSnapshotRow snapshot, String ownerType, String orderType) {
+        if ("personal".equals(snapshot.audience())) {
+            return "account".equals(ownerType) ? null : "snapshot_owner_type_mismatch";
+        }
+        if ("organization".equals(snapshot.audience())) {
+            if ("one_time".equals(snapshot.billingCycle())) {
+                return "organization_one_time_invalid";
+            }
+            if ("organization".equals(ownerType)) {
+                return null;
+            }
+            return "account".equals(ownerType) && "first".equals(orderType)
+                    ? null
+                    : "snapshot_owner_type_mismatch";
+        }
+        return "snapshot_audience_invalid";
     }
 
     private String fulfillPersonalFirst(

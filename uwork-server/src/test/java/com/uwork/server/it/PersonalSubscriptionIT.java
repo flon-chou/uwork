@@ -104,6 +104,13 @@ class PersonalSubscriptionIT extends ItBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("active"))
                 .andExpect(jsonPath("$.plan_snapshot_id").isNotEmpty())
+                .andExpect(jsonPath("$.plan_id").value(V1))
+                .andExpect(jsonPath("$.code").value("it-" + V1))
+                .andExpect(jsonPath("$.name").value("IT套餐-" + V1))
+                .andExpect(jsonPath("$.credits_included").value(3000))
+                .andExpect(jsonPath("$.bonus_credits").value(0))
+                .andExpect(jsonPath("$.validity_days").value(30))
+                .andExpect(jsonPath("$.currency").value("CNY"))
                 .andExpect(jsonPath("$.billing_cycle").value("monthly"))
                 .andExpect(jsonPath("$.auto_renew").value(false))
                 .andExpect(jsonPath("$.period_end").isNotEmpty());
@@ -155,6 +162,32 @@ class PersonalSubscriptionIT extends ItBase {
         mvc.perform(get("/api/v1/me/subscription").header("Authorization", bearer(token)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("canceled"));
+    }
+
+    @Test
+    void 自动续费拒绝一次性周期与账号主体不匹配的组织快照() throws Exception {
+        String token = newUser("t-d02-renew-guard@example.com");
+        String accountId = accountId("t-d02-renew-guard@example.com");
+        pay(createdId(order(token, V1)));
+        ItPlans.insertPlan(jdbc, "pl00000msg01", "organization", new BigDecimal("50"),
+                "monthly", new BigDecimal("5000"), BigDecimal.ZERO, 30, 3, "active");
+        List<String> planIds = List.of(ONE_TIME, "pl00000msg01");
+        for (int index = 0; index < planIds.size(); index++) {
+            String snapshotId = ItPlans.insertSnapshot(
+                    jdbc, "ps00000msg0" + index, planIds.get(index));
+            jdbc.update("UPDATE business_subscription SET plan_snapshot_id = ?, auto_renew = 0"
+                    + " WHERE owner_type = 'account' AND owner_id = ?", snapshotId, accountId);
+            mvc.perform(patch("/api/v1/me/subscription/auto-renew")
+                            .header("Authorization", bearer(token))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"enabled\":true}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("ORDER_INVALID_STATE"));
+            assertThat(jdbc.queryForObject(
+                    "SELECT auto_renew FROM business_subscription WHERE owner_type = 'account'"
+                            + " AND owner_id = ?", Integer.class, accountId))
+                    .isZero();
+        }
     }
 
     // ===== 升级差价 P-6：回调后立即生效（版本切换＋新批次＋旧批次不收回）=====

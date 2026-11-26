@@ -63,8 +63,11 @@ export interface OrgSubscription {
   id: string;
   status: string;
   plan_snapshot_id: string;
+  plan_id: string;
+  code: string;
+  name: string;
   billing_cycle: string;
-  price: string;
+  price: number;
   currency: 'CNY';
   credits_included: number;
   bonus_credits: number;

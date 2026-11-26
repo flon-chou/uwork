@@ -106,6 +106,27 @@ class TrialGrantIT extends ItBase {
     }
 
     @Test
+    void activeLots仅统计未过期且剩余大于零的体验批次() throws Exception {
+        ItAccounts.registerAndLogin(mvc, mailBox, "trial-metrics@example.com");
+        jdbc.update(
+                "INSERT INTO business_credit_lot (id, owner_type, owner_id, source, amount,"
+                        + " remaining, status, expires_at, rate_snapshot) VALUES"
+                        + " ('lot00000tr01', 'account', 'metexpired01', 'trial', 10, 10,"
+                        + " 'active', NOW(6) - INTERVAL 1 DAY, '{}'),"
+                        + " ('lot00000tr02', 'account', 'metempty001', 'trial', 20, 0,"
+                        + " 'active', NOW(6) + INTERVAL 1 DAY, '{}'),"
+                        + " ('lot00000tr03', 'account', 'metinact001', 'trial', 30, 30,"
+                        + " 'expired', NOW(6) + INTERVAL 1 DAY, '{}')");
+
+        mvc.perform(get("/api/v1/admin/trial-metrics")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.active_lots").value(1))
+                .andExpect(jsonPath("$.granted_accounts").value(4))
+                .andExpect(jsonPath("$.granted_credits").value(1060));
+    }
+
+    @Test
     void noActiveTrialPlanMeansNoGrant() throws Exception {
         mvc.perform(patch("/api/v1/admin/plans/" + trialPlanId)
                         .header("Authorization", ItAccounts.bearer(operatorToken))

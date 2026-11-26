@@ -3,16 +3,16 @@ package com.uwork.server.gateway;
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
 import java.net.URI;
-import java.net.http.HttpRequest;
-import java.time.Duration;
+import okhttp3.Request;
+import okhttp3.RequestBody;
 import org.springframework.http.HttpStatus;
 
 /**
  * 渠道连接校验与安全 /models 请求构造，探活与模型同步共用。
  *
- * <p>私网、回环与链路本地地址继续支持政务内网部署，不在此按 IP 段做统一拦截；
- * 生产环境的 egress ACL/网络策略是 SSRF 边界。URL 与密钥校验用于阻止格式混淆、
- * userinfo/query/fragment 凭据旁路和 HTTP 头注入，并确保变更地址必须绑定新密钥。</p>
+ * <p>允许政务私网与本地回环部署；拒绝链路本地、云元数据、IPv4/IPv6 别名及转换地址。
+ * DNS 校验后由 HTTP 客户端直连同一地址列表，避免 rebinding；重定向与代理均关闭，
+ * 生产 SSRF 边界继续由 egress ACL/网络策略共同保证。</p>
  */
 final class ChannelUpstreamRequest {
 
@@ -41,6 +41,7 @@ final class ChannelUpstreamRequest {
                 || (uri.getRawAuthority() != null && uri.getRawAuthority().endsWith(":"))) {
             throw parameterRejected("渠道 API 地址格式无效");
         }
+        SafeDns.validateLiteral(uri.getHost());
     }
 
     static void validateApiKey(String apiKey) {
@@ -56,12 +57,11 @@ final class ChannelUpstreamRequest {
         }
     }
 
-    static HttpRequest modelsRequest(String baseUrl, String apiKey, Duration timeout) {
-        return preflightRequest(baseUrl, apiKey, ParamMapping.OPENAI, timeout);
+    static Request modelsRequest(String baseUrl, String apiKey) {
+        return preflightRequest(baseUrl, apiKey, ParamMapping.OPENAI);
     }
 
-    static HttpRequest preflightRequest(
-            String baseUrl, String apiKey, String protocol, Duration timeout) {
+    static Request preflightRequest(String baseUrl, String apiKey, String protocol) {
         validateBaseUrl(baseUrl);
         validateApiKey(apiKey);
         if (!ParamMapping.OPENAI.equals(protocol) && !ParamMapping.ANTHROPIC.equals(protocol)) {
@@ -72,14 +72,40 @@ final class ChannelUpstreamRequest {
             normalizedBase = normalizedBase.substring(0, normalizedBase.length() - 1);
         }
         boolean anthropic = ParamMapping.ANTHROPIC.equals(protocol);
-        HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(URI.create(normalizedBase + (anthropic ? "/v1/models" : "/models")))
-                .timeout(timeout)
-                .GET();
+        Request.Builder builder = new Request.Builder()
+                .url(normalizedBase + (anthropic ? "/v1/models" : "/models"))
+                .get();
         if (anthropic) {
             builder.header("x-api-key", apiKey).header("anthropic-version", "2023-06-01");
         } else {
             builder.header("Authorization", "Bearer " + apiKey);
+        }
+        return builder.build();
+    }
+
+    static Request chatRequest(
+            String baseUrl, String apiKey, byte[] body, boolean stream, String protocol) {
+        validateBaseUrl(baseUrl);
+        validateApiKey(apiKey);
+        if (!ParamMapping.OPENAI.equals(protocol) && !ParamMapping.ANTHROPIC.equals(protocol)) {
+            throw parameterRejected("渠道协议仅允许 openai/anthropic");
+        }
+        String normalizedBase = baseUrl;
+        while (normalizedBase.endsWith("/")) {
+            normalizedBase = normalizedBase.substring(0, normalizedBase.length() - 1);
+        }
+        boolean anthropic = ParamMapping.ANTHROPIC.equals(protocol);
+        Request.Builder builder = new Request.Builder()
+                .url(normalizedBase + (anthropic ? "/v1/messages" : "/chat/completions"))
+                .post(RequestBody.create(body))
+                .header("Content-Type", "application/json");
+        if (anthropic) {
+            builder.header("x-api-key", apiKey).header("anthropic-version", "2023-06-01");
+        } else {
+            builder.header("Authorization", "Bearer " + apiKey);
+        }
+        if (stream) {
+            builder.header("Accept", "text/event-stream");
         }
         return builder.build();
     }

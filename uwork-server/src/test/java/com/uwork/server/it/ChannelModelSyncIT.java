@@ -374,6 +374,22 @@ class ChannelModelSyncIT extends ItBase {
     }
 
     @Test
+    void storedBlockedMetadataUrlIsRejectedWithoutUpstreamCall() throws Exception {
+        jdbc.update("UPDATE business_model_channel SET custom_base_url = ? WHERE id = ?",
+                "http://169.254.169.254/latest/meta-data", channelId);
+
+        MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(jsonPath("$.http_status").value(-1))
+                .andReturn();
+        assertThat(upstream.hits.get()).isZero();
+        assertThat(result.getResponse().getContentAsString())
+                .doesNotContain("169.254.169.254", TEST_KEY);
+    }
+
+    @Test
     void baseUrlChangeWithNewKeyUsesOnlyNewCredentialAtNewOrigin() throws Exception {
         ModelListServer replacement = new ModelListServer("{\"data\":[{\"id\":\"replacement-model\"}]}");
         try {

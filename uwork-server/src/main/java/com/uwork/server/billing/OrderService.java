@@ -46,6 +46,7 @@ public class OrderService {
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(java.time.ZoneOffset.UTC);
 
     private final PlanSnapshotService snapshots;
+    private final com.uwork.server.organization.OrganizationSeatGuard seatGuard;
     private final JdbcTemplate jdbc;
     private final BillingSubjectRepository subjects;
     private final FulfillmentService fulfillment;
@@ -60,6 +61,7 @@ public class OrderService {
             BillingSubjectRepository subjects,
             FulfillmentService fulfillment,
             PlanSnapshotService snapshots,
+            com.uwork.server.organization.OrganizationSeatGuard seatGuard,
             AuditService audit,
             ClockHolder clock,
             TransactionTemplate tx,
@@ -69,6 +71,7 @@ public class OrderService {
         this.subjects = subjects;
         this.fulfillment = fulfillment;
         this.snapshots = snapshots;
+        this.seatGuard = seatGuard;
         this.audit = audit;
         this.clock = clock;
         this.tx = tx;
@@ -121,6 +124,11 @@ public class OrderService {
                 Map<String, Object> subject = "personal".equals(snapshot.audience())
                         ? personalSubject(principal, safeName, safeCreditCode)
                         : resolveSubject(principal, safeName);
+                if ("organization".equals(snapshot.audience())
+                        && subject.get("organization_id") != null) {
+                    seatGuard.requireTargetSeats(
+                            String.valueOf(subject.get("organization_id")), snapshot.seatCount());
+                }
                 java.util.Optional<SubscriptionRef> accountSub = "personal".equals(snapshot.audience())
                         ? currentAccountSubscription(principal.accountId())
                         : java.util.Optional.empty();
@@ -197,10 +205,7 @@ public class OrderService {
                         outTradeNo,
                         (BigDecimal) order.get("amount"),
                         String.valueOf(order.get("currency")),
-                        "personal".equals(String.valueOf(
-                                parsePurchaseContext(order).get("audience")))
-                                ? "UWork 个人套餐"
-                                : "UWork 组织套餐"));
+                        paymentDescription(order)));
         return orderView(order, credential);
     }
 
@@ -415,6 +420,11 @@ public class OrderService {
                 && (snapshot.seatCount() == null || snapshot.seatCount() <= 0)) {
             throw new ApiException(
                     ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT, "组织套餐未配置固定席位");
+        }
+        if ("organization".equals(snapshot.audience()) && "one_time".equals(snapshot.billingCycle())) {
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST,
+                    "一次性充值包不适用组织订阅");
         }
     }
 
@@ -676,7 +686,23 @@ public class OrderService {
                 String.valueOf(order.get("out_trade_no")),
                 (BigDecimal) order.get("amount"),
                 String.valueOf(order.get("currency")),
-                "UWork 组织套餐"));
+                paymentDescription(order)));
+    }
+
+    static String paymentDescription(Map<String, Object> order) {
+        try {
+            Object audience = JSONUtil.parseObj(String.valueOf(order.get("purchase_context")))
+                    .get("audience");
+            if ("personal".equals(audience)) {
+                return "UWork 个人套餐";
+            }
+            if ("organization".equals(audience)) {
+                return "UWork 组织套餐";
+            }
+        } catch (Exception ignored) {
+            // 描述不阻断支付凭据重取；未知上下文使用中性名称。
+        }
+        return "UWork 套餐";
     }
 
     private Map<String, Object> orderView(Map<String, Object> order, PaymentChannel.Credential credential) {

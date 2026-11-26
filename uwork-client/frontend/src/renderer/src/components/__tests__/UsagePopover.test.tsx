@@ -16,7 +16,9 @@ function renderUsage(balanceBody = {
   vi.stubGlobal("uwork", { billing: {
     balance: () => Promise.resolve({ status: 200, body: balanceBody }),
     subscription: () => Promise.resolve({ status: 200, body: {
-      id: "s1", status: "active", plan_snapshot_id: "snap-current", billing_cycle: "monthly", price: 10,
+      id: "s1", status: "active", plan_snapshot_id: "snap-current", plan_id: "p1",
+      code: "personal-code", name: "个人套餐", billing_cycle: "monthly", price: 10, currency: "CNY",
+      credits_included: 50, bonus_credits: 0, validity_days: 30, seat_count: null,
       period_start: "2026-11-01", period_end: "2026-12-01", auto_renew: true, revision: 1,
     } }),
     plans: () => Promise.resolve({ status: 200, body: [] }),

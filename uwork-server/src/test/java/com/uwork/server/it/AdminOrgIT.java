@@ -162,6 +162,49 @@ class AdminOrgIT extends ItBase {
         assertThat(subCount).isEqualTo(1);
     }
 
+    @Test
+    void 过渡代开严格拒绝旧套餐字段且低于占用席位时拒绝() throws Exception {
+        mvc.perform(post("/api/v1/admin/organizations")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"旧字段组织\",\"owner_account_id\":\"" + ownerAccountId
+                                + "\",\"plan_version_id\":\"legacy\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v1/admin/organizations")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"守卫组织\",\"owner_account_id\":\"" + ownerAccountId + "\"}"))
+                .andExpect(status().isOk());
+        String orgId = jdbc.queryForObject(
+                "SELECT id FROM business_organization WHERE name = '守卫组织'", String.class);
+        jdbc.update(
+                "INSERT INTO business_organization_invitation (id, organization_id, invited_email,"
+                        + " role, token_hash, invited_by, expires_at, status) VALUES"
+                        + " ('inv00000adg1', ?, 'pending-guard@example.com', 'member', ?, ?,"
+                        + " NOW(6) + INTERVAL 72 HOUR, 'pending')",
+                orgId, cn.hutool.crypto.digest.DigestUtil.sha256Hex("admin-guard-invite"), ownerAccountId);
+        for (String field : java.util.List.of("plan_version_id", "versions", "limit_key", "seats")) {
+            mvc.perform(post("/api/v1/admin/organizations/" + orgId + "/subscriptions/grant")
+                            .header("Authorization", "Bearer " + operatorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"plan_id\":\"pl00000ad01\",\"" + field + "\":1}"))
+                    .andExpect(status().isBadRequest());
+        }
+        ItPlans.insertPlan(jdbc, "pl00000adg1", "organization", new java.math.BigDecimal("100"),
+                "monthly", new java.math.BigDecimal("500"), java.math.BigDecimal.ZERO, 30, 1,
+                "active");
+        mvc.perform(post("/api/v1/admin/organizations/" + orgId + "/subscriptions/grant")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"plan_id\":\"pl00000adg1\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ORG_SEAT_REDUCE_BLOCKED"));
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_subscription WHERE owner_type = 'organization'"
+                        + " AND owner_id = ?", Integer.class, orgId))
+                .isZero();
+    }
+
     // ===== 组织-5：单归属负例（已占用账号被指定 owner → 显式错误码＋不落半行）=====
 
     @Test

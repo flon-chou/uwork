@@ -335,6 +335,51 @@ class RenewalRetryIT extends ItBase {
         assertThat(dunning).isZero();
     }
 
+    @Test
+    void 禁用套餐每周期只通知一次且重复扫描不再bump() {
+        String planId = ItPlans.snapshotPlanId(jdbc, "organization", ORG_ID);
+        jdbc.update("UPDATE business_plan SET status = 'disabled' WHERE id = ?", planId);
+        mailBox.clear();
+        int revisionBefore = revisionOf();
+        Instant now = periodEnd.minusSeconds(2 * 86400);
+
+        assertThat(renewalJob.scanRenewals(now)).isZero();
+        assertThat(renewalJob.scanRenewals(now.plusSeconds(3600))).isZero();
+        assertThat(revisionOf()).isEqualTo(revisionBefore + 1);
+        assertThat(mailBox.bodies().stream()
+                .filter(body -> body != null && body.contains("当前套餐已下架"))
+                .count()).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE action ="
+                        + " 'subscription.renewal_blocked' AND metadata LIKE ?", Integer.class,
+                "%\"" + subscriptionId + "\"%"))
+                .isEqualTo(1);
+
+        jdbc.update("UPDATE business_subscription SET auto_renew = 0 WHERE id = ?", subscriptionId);
+        assertThat(renewalJob.scanRenewals(now.plusSeconds(7200))).isZero();
+        assertThat(revisionOf()).isEqualTo(revisionBefore + 1);
+    }
+
+    @Test
+    void 自动续费拒绝一次性周期或主体不匹配快照() {
+        ItPlans.insertPlan(jdbc, "pl00000r9c1", "organization", new java.math.BigDecimal("10"),
+                "one_time", new java.math.BigDecimal("1000"), java.math.BigDecimal.ZERO, 30, 3,
+                "active");
+        ItPlans.insertPlan(jdbc, "pl00000r9p1", "personal", new java.math.BigDecimal("10"),
+                "monthly", new java.math.BigDecimal("1000"), java.math.BigDecimal.ZERO, 30, null,
+                "active");
+        int revisionBefore = revisionOf();
+        for (int index = 0; index < 2; index++) {
+            String planId = index == 0 ? "pl00000r9c1" : "pl00000r9p1";
+            String snapshotId = ItPlans.insertSnapshot(jdbc, "ps00000r90" + index, planId);
+            jdbc.update("UPDATE business_subscription SET plan_snapshot_id = ? WHERE id = ?",
+                    snapshotId, subscriptionId);
+            assertThat(renewalJob.scanRenewals(periodEnd.minusSeconds(2 * 86400))).isZero();
+            assertThat(renewalOrderCount()).isZero();
+            assertThat(revisionOf()).isEqualTo(revisionBefore);
+        }
+    }
+
     // ===== 装配助手 =====
 
     private int renewalOrderCount() {

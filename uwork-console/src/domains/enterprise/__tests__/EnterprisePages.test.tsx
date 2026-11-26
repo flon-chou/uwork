@@ -66,8 +66,11 @@ const SUBSCRIPTION = {
   id: 'sub1',
   status: 'active',
   plan_snapshot_id: 'snap1',
+  plan_id: 'pl1',
+  code: 'org-plan-code',
+  name: '组织快照套餐',
   billing_cycle: 'monthly',
-  price: '100.00',
+  price: 100,
   currency: 'CNY',
   credits_included: 1000,
   bonus_credits: 100,
@@ -181,6 +184,9 @@ describe('组织套餐（US-ENT-16；订阅快照与支付轮询）', () => {
     renderPage(<OrgPlanPage />);
 
     expect(await screen.findByText('snap1')).toBeTruthy();
+    expect(screen.getByText('组织快照套餐（org-plan-code）')).toBeTruthy();
+    expect(screen.getByText('365 天')).toBeTruthy();
+    expect(screen.getByText(/CNY 100/)).toBeTruthy();
     expect(screen.getByText(/5 席 · 已用 1 · 待接受 0/)).toBeTruthy();
     await userEvent.click(await screen.findByRole('button', {name: /续费\/升级/}));
     expect(await screen.findByText(/等待支付确认/)).toBeTruthy();

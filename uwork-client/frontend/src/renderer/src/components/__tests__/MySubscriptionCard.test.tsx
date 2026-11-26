@@ -31,7 +31,9 @@ function renderCard(status: string | null, httpStatus = 200) {
     subscription: () => Promise.resolve(status === null
       ? { status: 404, body: {} }
       : { status: httpStatus, body: {
-        id: "s1", status, plan_snapshot_id: "snap-old", billing_cycle: "monthly", price: 10,
+        id: "s1", status, plan_snapshot_id: "snap-old", plan_id: "p1", code: "personal-plan-code",
+        name: "个人快照套餐", billing_cycle: "monthly", price: 10, currency: "CNY",
+        credits_included: 50, bonus_credits: 5, validity_days: 30, seat_count: null,
         period_start: "2026-11-01", period_end: "2026-12-01", auto_renew: true, revision: 1,
       } }),
     createOrder,
@@ -57,6 +59,14 @@ describe("MySubscriptionCard 四态", () => {
   it("active 显示升级差价入口", async () => {
     renderCard("active");
     expect(await screen.findByRole("button", { name: /升\s*级/ })).toBeInTheDocument();
+  });
+
+  it("展示当前订阅快照标识与商品要素", async () => {
+    renderCard("active");
+    expect(await screen.findByText("个人快照套餐（personal-plan-code）")).toBeInTheDocument();
+    expect(screen.getByText("snap-old")).toBeInTheDocument();
+    expect(screen.getByText("50（赠送 5）")).toBeInTheDocument();
+    expect(screen.getByText("30 天")).toBeInTheDocument();
   });
 
   it("past_due 使用当前公开套餐恢复续订", async () => {

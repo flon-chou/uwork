@@ -42,6 +42,7 @@ public class OrganizationService {
     private final TransactionTemplate tx;
     private final OrganizationProvisioning provisioning;
     private final PlanSnapshotService snapshots;
+    private final OrganizationSeatGuard seatGuard;
 
     public OrganizationService(
             JdbcTemplate jdbc,
@@ -51,7 +52,8 @@ public class OrganizationService {
             ClockHolder clock,
             TransactionTemplate tx,
             OrganizationProvisioning provisioning,
-            PlanSnapshotService snapshots) {
+            PlanSnapshotService snapshots,
+            OrganizationSeatGuard seatGuard) {
         this.jdbc = jdbc;
         this.access = access;
         this.audit = audit;
@@ -60,6 +62,7 @@ public class OrganizationService {
         this.tx = tx;
         this.provisioning = provisioning;
         this.snapshots = snapshots;
+        this.seatGuard = seatGuard;
     }
 
     /** GET /api/v1/me/organization：当前会话归属与角色＋成员可见授权模型集摘要（Q-1；无归属空响应）。
@@ -261,6 +264,7 @@ public class OrganizationService {
         return tx.execute(status -> {
             PlanSnapshotRow snapshot = snapshots.snapshotCurrent(planId);
             validateOrganizationSnapshot(snapshot);
+            seatGuard.requireTargetSeats(organizationId, snapshot.seatCount());
             return grantTransitionInTx(organizationId, snapshot);
         });
     }
@@ -270,7 +274,9 @@ public class OrganizationService {
         access.requireManager(actor, organizationId);
         List<Map<String, Object>> subRows = jdbc.queryForList(
                 "SELECT s.id, s.status, s.period_start, s.period_end, s.auto_renew, s.revision,"
-                        + " s.plan_snapshot_id, ps.seat_count, ps.billing_cycle, ps.price"
+                        + " s.plan_snapshot_id, ps.plan_id, ps.code, ps.name, ps.seat_count,"
+                        + " ps.billing_cycle, ps.price, ps.currency, ps.credits_included,"
+                        + " ps.bonus_credits, ps.validity_days"
                         + " FROM business_subscription s JOIN business_plan_snapshot ps ON ps.id ="
                         + " s.plan_snapshot_id WHERE s.owner_type = 'organization' AND s.owner_id = ?"
                         + " ORDER BY s.period_end DESC LIMIT 1",
@@ -288,8 +294,16 @@ public class OrganizationService {
         result.put("id", row.get("id"));
         result.put("status", row.get("status"));
         result.put("plan_snapshot_id", row.get("plan_snapshot_id"));
+        result.put("plan_id", row.get("plan_id"));
+        result.put("code", row.get("code"));
+        result.put("name", row.get("name"));
         result.put("billing_cycle", row.get("billing_cycle"));
         result.put("price", row.get("price"));
+        result.put("currency", row.get("currency"));
+        result.put("credits_included", row.get("credits_included"));
+        result.put("bonus_credits", row.get("bonus_credits"));
+        result.put("validity_days", row.get("validity_days"));
+        result.put("seat_count", ((Number) row.get("seat_count")).intValue());
         result.put("seats", ((Number) row.get("seat_count")).intValue());
         result.put("period_start", row.get("period_start"));
         result.put("period_end", row.get("period_end"));
@@ -303,14 +317,20 @@ public class OrganizationService {
     /** PATCH /api/v1/organizations/{id}/subscription/auto-renew：开关（owner/admin；审计前后值）。 */
     public Map<String, Object> setAutoRenew(SessionPrincipal actor, String organizationId, boolean enabled) {
         access.requireManager(actor, organizationId);
-        Boolean previous = jdbc.queryForObject(
-                "SELECT auto_renew <> 0 FROM business_subscription WHERE owner_type ="
-                        + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
-                Boolean.class,
+        List<Map<String, Object>> currentRows = jdbc.queryForList(
+                "SELECT s.auto_renew <> 0 AS renew_enabled, ps.audience, ps.billing_cycle"
+                        + " FROM business_subscription s JOIN business_plan_snapshot ps ON ps.id ="
+                        + " s.plan_snapshot_id WHERE s.owner_type = 'organization' AND s.owner_id = ?"
+                        + " AND s.status IN ('active','past_due')",
                 organizationId);
-        if (previous == null) {
+        if (currentRows.isEmpty()) {
             throw new ApiException(ApiError.ORG_NOT_FOUND, HttpStatus.NOT_FOUND, "组织无在期订阅");
         }
+        Map<String, Object> current = currentRows.get(0);
+        com.uwork.server.billing.SubscriptionRenewalPolicy.requireRenewable(
+                "organization", String.valueOf(current.get("audience")),
+                String.valueOf(current.get("billing_cycle")));
+        boolean previous = Boolean.TRUE.equals(current.get("renew_enabled"));
         jdbc.update(
                 "UPDATE business_subscription SET auto_renew = ? WHERE owner_type ="
                         + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",

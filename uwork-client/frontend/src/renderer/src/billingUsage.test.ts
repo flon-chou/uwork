@@ -12,8 +12,10 @@ const balance: BalanceView = {
   ],
 };
 const subscription: SubscriptionView = {
-  id: "sub1", status: "active", plan_snapshot_id: "snap-current", billing_cycle: "monthly",
-  price: 10, period_start: "2026-11-01", period_end: "2026-12-01", auto_renew: true, revision: 1,
+  id: "sub1", status: "active", plan_snapshot_id: "snap-current", plan_id: "p1",
+  code: "personal-code", name: "个人套餐", billing_cycle: "monthly", price: 10, currency: "CNY",
+  credits_included: 50, bonus_credits: 0, validity_days: 30, seat_count: null,
+  period_start: "2026-11-01", period_end: "2026-12-01", auto_renew: true, revision: 1,
 };
 const plans: PublicPlanView[] = [{
   plan_id: "p1", name: "个人月付", audience: "personal", status: "active", price: 10,

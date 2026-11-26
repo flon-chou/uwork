@@ -8,9 +8,6 @@ import com.uwork.server.gateway.ChannelRepository.ChannelRow;
 import com.uwork.server.gateway.dto.ModelCandidate;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -47,7 +44,7 @@ public class ChannelModelSyncService {
     private final ChannelAdminService admin;
     private final AdminAuditWriter audit;
     private final ObjectMapper mapper;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final SafeUpstreamHttp http;
     private final long bodyReadTimeoutMs;
     private final AtomicLong activeBodyDeadlines = new AtomicLong();
     private final ScheduledThreadPoolExecutor bodyDeadlineScheduler = new ScheduledThreadPoolExecutor(
@@ -61,6 +58,7 @@ public class ChannelModelSyncService {
             ChannelAdminService admin,
             AdminAuditWriter audit,
             ObjectMapper mapper,
+            SafeUpstreamHttp http,
             @Value("${uwork.channel-model-sync.body-read-timeout-ms:30000}") long bodyReadTimeoutMs) {
         if (bodyReadTimeoutMs <= 0) {
             throw new IllegalArgumentException("模型列表正文读取超时必须为正数");
@@ -68,6 +66,7 @@ public class ChannelModelSyncService {
         this.admin = admin;
         this.audit = audit;
         this.mapper = mapper;
+        this.http = http;
         this.bodyReadTimeoutMs = bodyReadTimeoutMs;
         bodyDeadlineScheduler.setRemoveOnCancelPolicy(true);
         bodyDeadlineScheduler.setKeepAliveTime(1, TimeUnit.SECONDS);
@@ -106,22 +105,20 @@ public class ChannelModelSyncService {
         try {
             // 解密、URL/密钥校验与请求头构造都必须处于统一失败边界内，避免存储值进入异常响应。
             String apiKey = admin.decryptKey(channel);
-            HttpRequest request = ChannelUpstreamRequest.modelsRequest(
-                    config.baseUrl(), apiKey, Duration.ofMillis(config.timeoutMs()));
-            HttpResponse<InputStream> response =
-                    http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            httpStatus = response.statusCode();
-            try (InputStream body = response.body()) {
-                if (httpStatus < 200 || httpStatus >= 300) {
-                    throw upstreamError("上游模型列表返回 HTTP " + httpStatus, httpStatus);
+            var request = ChannelUpstreamRequest.modelsRequest(config.baseUrl(), apiKey);
+            try (SafeUpstreamHttp.Handle response = http.send(
+                    request, Duration.ofMillis(config.timeoutMs()))) {
+                httpStatus = response.code();
+                try (InputStream body = response.body() == null
+                        ? InputStream.nullInputStream()
+                        : response.body().byteStream()) {
+                    if (httpStatus < 200 || httpStatus >= 300) {
+                        throw upstreamError("上游模型列表返回 HTTP " + httpStatus, httpStatus);
+                    }
+                    String boundedBody = readBoundedBody(body, response::close);
+                    candidates = parseCandidates(boundedBody, catalog, httpStatus);
                 }
-                String boundedBody = readBoundedBody(body);
-                candidates = parseCandidates(boundedBody, catalog, httpStatus);
             }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw recordSyncFailure(channelId, -1, start,
-                    upstreamError("上游模型列表请求失败，请检查渠道连接或手动添加模型", -1));
         } catch (ApiException e) {
             ApiException failure = ApiError.GATEWAY_UPSTREAM_ERROR.equals(e.code())
                     ? e
@@ -317,7 +314,7 @@ public class ChannelModelSyncService {
     }
 
     /** 从收到响应头起对整个正文读取设总截止时间；到期关闭流以取消底层连接并唤醒阻塞读取。 */
-    private String readBoundedBody(InputStream input) throws IOException {
+    private String readBoundedBody(InputStream input, Runnable closeResponse) throws IOException {
         long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(bodyReadTimeoutMs);
         activeBodyDeadlines.incrementAndGet();
         AtomicBoolean accounted = new AtomicBoolean();
@@ -329,6 +326,7 @@ public class ChannelModelSyncService {
         ScheduledFuture<?> deadline;
         try {
             deadline = bodyDeadlineScheduler.schedule(() -> {
+                closeResponse.run();
                 try {
                     input.close();
                 } catch (IOException ignored) {

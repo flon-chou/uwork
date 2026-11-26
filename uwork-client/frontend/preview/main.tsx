@@ -43,8 +43,11 @@ const publicPlans: PublicPlanView[] = [
 
 const subscription: SubscriptionView = {
   id: "sub-preview", status: "active", plan_snapshot_id: "snap-current",
-  billing_cycle: "monthly", price: 19.9, period_start: "2026-11-01T00:00:00Z",
-  period_end: "2026-12-01T00:00:00Z", auto_renew: true, revision: 1,
+  plan_id: "plan-personal-monthly", code: "personal-monthly", name: "个人月付",
+  billing_cycle: "monthly", price: 19.9, currency: "CNY", credits_included: 2000,
+  bonus_credits: 200, validity_days: 365, seat_count: null,
+  period_start: "2026-11-01T00:00:00Z", period_end: "2026-12-01T00:00:00Z",
+  auto_renew: true, revision: 1,
 };
 const orders = new Map<string, OrderView>();
 const orderPolls = new Map<string, number>();

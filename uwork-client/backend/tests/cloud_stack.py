@@ -10,8 +10,7 @@
 建结构一律经 `run_schema` 重放迁移，server 启动时的自动迁移对其为幂等空操作。
 
 安全边界：库名白名单校验，测试默认路径只放行测试库，拒绝操作 `agentcore` 及一切
-非测试库名；dev 库 `uwork_cloud` 仅经显式确认通道可达（环境变量 UWORK_DEV_DB_CONFIRM
-等于库名，双要素——`make cloud-db-reset CLOUD_DB=uwork_cloud` 的 dev 重建入口）。
+非测试库名；dev 库 `uwork_cloud` 禁止普通 reset，仅经 `cloud-commercial-reset` 双要素确认通道可达。
 连接参数默认本机 MySQL（uwork/uwork），可经 UWORK_TEST_MYSQL_HOST/PORT/USER/PASSWORD 覆盖。
 """
 
@@ -96,8 +95,14 @@ def reset_database(name: str, target: str | None = None) -> None:
     表级 DROP（含 flyway_schema_history）＋Flyway 迁移链重放，不再 DROP DATABASE——
     库目录删除与 InnoDB 异步回收存在孤儿目录竞态（errno 3678，verify §7 登记风险、
     2026-11-21 审计 P1-1 实测复发）；与 ItDatabase.reset 同口径（FK 关闭逐表 DROP，
-    迁移历史一并清掉后重放，语义等同净库）。隔离测试库显式授权 V5；dev 库仍走普通守卫。
+    迁移历史一并清掉后重放，语义等同净库）。隔离测试库显式授权 V5；dev 库禁止走此入口。
     """
+    if name == _DEV_DATABASE:
+        raise ValueError(
+            f"拒绝清空 dev 库 {name!r}：普通 reset 会在 V5 守卫前删除全部表；"
+            f"请改用 make cloud-commercial-reset CLOUD_DB={name}，"
+            "并预先设置 UWORK_DEV_DB_CONFIRM 与 UWORK_COMMERCIAL_RESET_CONFIRM"
+        )
     name = _check_db_name(name)
     if name.startswith("uwork_poc_"):
         raise ValueError(f"PoC 窗口库 {name!r} 全窗保留，不默认重置")

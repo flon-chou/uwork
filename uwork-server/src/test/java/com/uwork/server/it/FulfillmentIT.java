@@ -170,6 +170,70 @@ class FulfillmentIT extends ItBase {
                 .isNotEqualTo("pl00000f8s2");
     }
 
+    @Test
+    void 下单拒绝目标席位低于active成员加pending邀请() throws Exception {
+        seedPending("inv00000f8s1", "seat-order-1@example.com");
+        ItPlans.insertPlan(jdbc, "pl00000f8s2", "organization", new java.math.BigDecimal("150"),
+                "monthly", new java.math.BigDecimal("2000"), java.math.BigDecimal.ZERO, null, 2,
+                "active");
+        order(ownerToken, "pl00000f8s2", 1)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ORG_SEAT_REDUCE_BLOCKED"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_order", Integer.class)).isZero();
+    }
+
+    @Test
+    void 履约锁内复查席位不足时已付款订单转人工冲突且不发权益() throws Exception {
+        ItPlans.insertPlan(jdbc, "pl00000f8s3", "organization", new java.math.BigDecimal("200"),
+                "monthly", new java.math.BigDecimal("2000"), java.math.BigDecimal.ZERO, null, 3,
+                "active");
+        MvcResult created = order(ownerToken, "pl00000f8s3", 1)
+                .andExpect(status().isOk())
+                .andReturn();
+        String orderId = com.jayway.jsonpath.JsonPath.read(
+                created.getResponse().getContentAsString(), "$.id");
+        seedPending("inv00000f8s2", "seat-callback-1@example.com");
+        seedPending("inv00000f8s3", "seat-callback-2@example.com");
+
+        pay(orderId);
+
+        assertThat(statusOf(orderId)).isEqualTo("payment_conflict");
+        assertThat(jdbc.queryForObject(
+                "SELECT conflict_reason FROM business_order WHERE id = ?", String.class, orderId))
+                .contains("ORG_SEAT_REDUCE_BLOCKED");
+        assertThat(ItPlans.snapshotPlanId(jdbc, "organization", ORG_ID))
+                .isNotEqualTo("pl00000f8s3");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_credit_lot WHERE owner_type = 'organization'"
+                        + " AND owner_id = ?", Integer.class, ORG_ID))
+                .isZero();
+    }
+
+    @Test
+    void 履约前拒绝套餐受众与订单主体类型不匹配() throws Exception {
+        ItPlans.insertPlan(jdbc, "pl00000f8p1", "personal", new java.math.BigDecimal("30"),
+                "monthly", new java.math.BigDecimal("3000"), java.math.BigDecimal.ZERO, 30, null,
+                "active");
+        MvcResult created = order(outsiderToken, "pl00000f8p1", 1)
+                .andExpect(status().isOk())
+                .andReturn();
+        String orderId = com.jayway.jsonpath.JsonPath.read(
+                created.getResponse().getContentAsString(), "$.id");
+        jdbc.update("UPDATE business_order SET owner_type = 'organization', owner_id = ? WHERE id = ?",
+                ORG_ID, orderId);
+
+        pay(orderId);
+
+        assertThat(statusOf(orderId)).isEqualTo("payment_conflict");
+        assertThat(jdbc.queryForObject(
+                "SELECT conflict_reason FROM business_order WHERE id = ?", String.class, orderId))
+                .contains("snapshot_owner_type_mismatch");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_credit_lot WHERE owner_type = 'organization'"
+                        + " AND owner_id = ?", Integer.class, ORG_ID))
+                .isZero();
+    }
+
     // ===== 履约-6：并发升级两笔已付款——仅一笔履约，另一笔 payment_conflict =====
 
     @Test
@@ -357,6 +421,27 @@ class FulfillmentIT extends ItBase {
     // ===== 退订面：订阅卡/auto-renew/退订（权益保留至 period_end）=====
 
     @Test
+    void 组织自动续费拒绝个人受众快照() throws Exception {
+        ItPlans.insertPlan(jdbc, "pl00000f8p2", "personal", new java.math.BigDecimal("30"),
+                "monthly", new java.math.BigDecimal("3000"), java.math.BigDecimal.ZERO, 30, null,
+                "active");
+        String snapshotId = ItPlans.insertSnapshot(jdbc, "ps00000f8p2", "pl00000f8p2");
+        jdbc.update("UPDATE business_subscription SET plan_snapshot_id = ?, auto_renew = 0"
+                + " WHERE owner_type = 'organization' AND owner_id = ?", snapshotId, ORG_ID);
+
+        mvc.perform(patch("/api/v1/organizations/" + ORG_ID + "/subscription/auto-renew")
+                        .header("Authorization", ItAccounts.bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ORDER_INVALID_STATE"));
+        assertThat(jdbc.queryForObject(
+                "SELECT auto_renew FROM business_subscription WHERE owner_type = 'organization'"
+                        + " AND owner_id = ?", Integer.class, ORG_ID))
+                .isZero();
+    }
+
+    @Test
     void 订阅卡_autoRenew开关审计_退订保留权益至期末() throws Exception {
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
                         "/api/v1/organizations/" + ORG_ID + "/subscription")
@@ -395,6 +480,17 @@ class FulfillmentIT extends ItBase {
     }
 
     // ===== 装配助手 =====
+
+    private void seedPending(String invitationId, String email) {
+        jdbc.update(
+                "INSERT INTO business_organization_invitation (id, organization_id, invited_email,"
+                        + " role, token_hash, invited_by, expires_at, status) VALUES"
+                        + " (?, ?, ?, 'member', ?, (SELECT id FROM business_account WHERE"
+                        + " primary_email = 'p4-f8-owner@example.com'), NOW(6) + INTERVAL 72 HOUR,"
+                        + " 'pending')",
+                invitationId, ORG_ID, email,
+                cn.hutool.crypto.digest.DigestUtil.sha256Hex(invitationId));
+    }
 
     private String basePlanId() {
         return ItPlans.snapshotPlanId(jdbc, "organization", ORG_ID, false);

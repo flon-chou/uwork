@@ -298,7 +298,7 @@ public class GatewayController {
 
     /** 错误分类重试与故障转移（PoC-5 语义）；返回最终成功尝试与其 retry_seq。
      * encodeCandidate 按模型适配器的 param_mapping 编码（协议差异在调用侧闭包收敛）。 */
-    private SentAttempt sendWithFailover(
+    SentAttempt sendWithFailover(
             Admission adm,
             List<Candidate> candidates,
             java.util.function.Function<Candidate, byte[]> encodeCandidate,
@@ -311,9 +311,22 @@ public class GatewayController {
             byte[] upstreamBody;
             try {
                 upstreamBody = encodeCandidate.apply(candidate);
-            } catch (IllegalArgumentException e) {
-                throw new ApiException(
-                        ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, e.getMessage());
+            } catch (RuntimeException e) {
+                admission.markAttemptFailed(adm.requestId(), retrySeq, e.getClass().getSimpleName(), null);
+                candidateIndex++;
+                sameChannelRetries = 0;
+                if (candidateIndex >= candidates.size()) {
+                    throw new ApiException(
+                            ApiError.GATEWAY_CHANNEL_UNAVAILABLE,
+                            HttpStatus.SERVICE_UNAVAILABLE,
+                            "无可用渠道/切换穷尽（最后一次错误：" + e.getClass().getSimpleName() + "）");
+                }
+                guard.admitCall(adm.replyId(), adm.requestId());
+                retrySeq = admission.recordSwitchAttempt(
+                        adm,
+                        candidates.get(candidateIndex).channel(),
+                        candidates.get(candidateIndex).upstreamModelId());
+                continue;
             }
             UpstreamResponse response = null;
             Integer failureStatus = null;

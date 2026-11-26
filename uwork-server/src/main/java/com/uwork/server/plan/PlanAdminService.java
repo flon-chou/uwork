@@ -24,6 +24,12 @@ public class PlanAdminService {
     private static final Set<String> AUDIENCES = Set.of("personal", "organization", "trial");
     private static final Set<String> STATUSES = Set.of("active", "disabled");
     private static final Set<String> CYCLES = Set.of("one_time", "monthly", "yearly");
+    private static final Set<String> CREATE_FIELDS = Set.of(
+            "name", "audience", "status", "price", "currency", "billing_cycle",
+            "credits_included", "bonus_credits", "validity_days", "seat_count");
+    private static final Set<String> UPDATE_FIELDS = Set.of(
+            "expected_config_version", "name", "audience", "status", "price", "currency",
+            "billing_cycle", "credits_included", "bonus_credits", "validity_days", "seat_count");
 
     private final PlanRepository plans;
     private final AdminAuditWriter audit;
@@ -36,6 +42,7 @@ public class PlanAdminService {
     }
 
     public Map<String, Object> create(JsonNode body) {
+        rejectUnknownFields(body, CREATE_FIELDS);
         String name = requireText(body, "name");
         String audience = requireText(body, "audience");
         if (!AUDIENCES.contains(audience)) {
@@ -94,6 +101,7 @@ public class PlanAdminService {
     }
 
     public Map<String, Object> update(String planId, JsonNode body) {
+        rejectUnknownFields(body, UPDATE_FIELDS);
         int expectedVersion = body.path("expected_config_version").canConvertToInt()
                 ? body.path("expected_config_version").asInt()
                 : -1;
@@ -110,10 +118,10 @@ public class PlanAdminService {
                         ApiError.PLAN_CONFIG_CHANGED, HttpStatus.CONFLICT, "套餐配置已变更");
             }
             String name = body.has("name") ? requireText(body, "name") : current.name();
-            String audience = body.has("audience") ? requireText(body, "audience") : current.audience();
-            if (!AUDIENCES.contains(audience)) {
-                throw new IllegalArgumentException("audience 仅允许 personal/organization/trial");
+            if (body.has("audience") && !current.audience().equals(requireText(body, "audience"))) {
+                throw new IllegalArgumentException("套餐受众创建后不可修改");
             }
+            String audience = current.audience();
             String status = body.has("status")
                     ? body.path("status").asString(null)
                     : current.status();
@@ -131,6 +139,11 @@ public class PlanAdminService {
                             : current.billingCycle();
             if (!CYCLES.contains(cycle)) {
                 throw new IllegalArgumentException("billing_cycle 仅允许 one_time/monthly/yearly");
+            }
+            if (!cycle.equals(current.billingCycle()) && plans.hasCommercialReferences(planId)) {
+                throw new ApiException(
+                        ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT,
+                        "已有订阅或订单的套餐不可修改计费周期");
             }
             BigDecimal credits = body.has("credits_included")
                     ? requireDecimal(body, "credits_included", true)
@@ -227,6 +240,14 @@ public class PlanAdminService {
 
     private static String timestampText(Timestamp timestamp) {
         return timestamp == null ? null : timestamp.toInstant().toString();
+    }
+
+    private static void rejectUnknownFields(JsonNode body, Set<String> allowed) {
+        for (String field : body.propertyNames()) {
+            if (!allowed.contains(field)) {
+                throw new IllegalArgumentException("套餐请求含未受理字段：" + field);
+            }
+        }
     }
 
     private static void validateStatus(String status) {

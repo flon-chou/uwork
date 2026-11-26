@@ -1796,11 +1796,11 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 **组织策略配置面**：`GET/PUT /api/v1/organizations/{id}/policy`（owner/admin；受理 `allowed_capability_ids/allowed_model_ids/custom_capability_disabled/max_concurrent_runs`；`max_effort_level/max_window_ratio` 为 D-13 预留位，不受理、界面不展示）。变更递增 `rules_version`，下一轮新快照生效，在途轮不热更；审计前后值，无效载荷拒 `ORG_POLICY_INVALID`。member 不可读本端点，成员可见授权模型集经 `GET /api/v1/me/organization` 摘要下发。
 
-**套餐管理面（operator 鉴权＋写审计）**：`GET/POST /api/v1/admin/plans` 返回与创建当前商品配置，`code` 由服务端自动生成；`PATCH /api/v1/admin/plans/{id}` 必须携带 `expected_config_version`，不一致返回 409 `PLAN_CONFIG_CHANGED`。状态仅 `active/disabled`，新建默认下架；删除版本创建、发布、退役与限额接口。`GET /api/v1/admin/trial-metrics` 返回体验发放摘要。公开面 `GET /api/v1/public/plans` 平铺返回 `plan_id/config_version` 与当前商品要素，不返回 `plan_version_id` 或 `versions`。
+**套餐管理面（operator 鉴权＋写审计）**：`GET/POST /api/v1/admin/plans` 返回与创建当前商品配置，`code` 由服务端自动生成；`PATCH /api/v1/admin/plans/{id}` 必须携带 `expected_config_version`，不一致返回 409 `PLAN_CONFIG_CHANGED`。创建与编辑严格拒绝 `versions/version/limits/limit_key/seats/plan_version_id` 等旧字段；`audience` 创建后不可修改；已有订单或订阅引用的套餐不可修改 `billing_cycle`，未售套餐可改。状态仅 `active/disabled`，新建默认下架；删除版本创建、发布、退役与限额接口。`GET /api/v1/admin/trial-metrics` 的 `active_lots` 仅统计 `status='active'`、`remaining>0` 且未过期的体验批次。公开面 `GET /api/v1/public/plans` 平铺返回 `plan_id/config_version` 与当前商品要素，不返回 `plan_version_id` 或 `versions`。
 
 **体验套餐**：`audience='trial'` 的当前套餐仅配置积分、有效期与在售状态；同一时间只允许一个在售体验套餐。新账号注册后在同事务内锁定当前在售体验套餐并生成快照，创建 `source='trial'` 积分批次与订阅；无在售体验套餐时不发放、不报错。净库不写入体验套餐，运营创建并上架后才发生注册发放。每账号每生命周期仅发放一次。
 
-**订阅读取与退订面**：`GET /api/v1/organizations/{id}/subscription` 与 `GET /api/v1/me/subscription` 返回当前订阅的 `plan_snapshot_id`、快照商品要素、周期、自动续费与到期时间；`PATCH .../subscription/auto-renew` 控制开关，`POST .../subscription/cancel` 保留权益至 `period_end` 后置 `canceled`，不退款。存在 canceled 行返回最新行；无任何订阅行分别返回 `ORG_SUBSCRIPTION_NOT_FOUND` 或 `SUBSCRIPTION_NOT_FOUND`。
+**订阅读取与退订面**：`GET /api/v1/organizations/{id}/subscription` 与 `GET /api/v1/me/subscription` 返回当前订阅的 `plan_snapshot_id/plan_id/code/name/credits_included/bonus_credits/validity_days/seat_count/currency`、快照价格与周期、自动续费和到期时间；组织响应保留 `seats` 作为 `seat_count` 的展示别名。`PATCH .../subscription/auto-renew` 仅允许周期套餐，且订阅 `owner_type` 必须与快照受众一致，否则返回 409 `ORDER_INVALID_STATE`；`POST .../subscription/cancel` 保留权益至 `period_end` 后置 `canceled`，不退款。存在 canceled 行返回最新行；无任何订阅行分别返回 `ORG_SUBSCRIPTION_NOT_FOUND` 或 `SUBSCRIPTION_NOT_FOUND`。套餐下架后的自动续费每个订阅周期只记录一次阻止通知并递增一次 revision，重复扫描或关闭自动续费不再重复。
 
 **订阅生命周期**：`monthly/yearly` 适用升级、续费与退订；`one_time` 购买即批次，无订阅变更；体验套餐不自动续费，转正式时结束体验订阅并保留旧批次。`active → past_due → active` 或 `active/past_due → canceled`；`past_due` 仅表示已付费周期内扣款失败重试中，到期即停，无权益宽限期。到期前 3 天开始重试至多 3 次、每日一次并催缴；已购积分批次按自身有效期独立计算。
 
@@ -2214,13 +2214,13 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 - 六家预设百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI 收口为代码资产，由 `ChannelAdapterService` 加载；适配器定义供应商标识、显示名、默认地址、协议、重试默认值与参数映射，不含密钥。模型族元数据由 `db/model_adapter_seeds.json` 与 `ModelAdapterService` 加载，承载显示信息、上下文窗口、思考档位映射与已知风险。
 - 预设渠道创建只提交供应商、名称与密钥，服务端解析适配器生成运行配置；自定义渠道提交地址与协议，服务端补统一默认策略。删除渠道表的 `priority/weight/retry_policy/param_mapping`，管理端不提供这些字段。
-- 自定义地址允许政务内网私网部署；应用层校验 URL 语法、用户信息、查询串、片段、链路本地/metadata 地址与重定向，生产 SSRF 边界由 egress ACL/网络策略共同保证。地址变化必须同时提供新密钥，旧密钥不得转发到新地址。
+- 自定义地址允许政务私网与本地回环部署；应用层校验 URL 语法、用户信息、查询串、片段、链路本地、云元数据、IPv4/IPv6 别名与转换地址。DNS 解析后对全部结果逐一校验，并由 HTTP 客户端直连同一地址列表，禁止二次解析造成的 rebinding；重定向与代理明确关闭，生产 SSRF 边界继续由 egress ACL/网络策略共同保证。地址变化必须同时提供新密钥，旧密钥不得转发到新地址。
 - 密钥只写不回显，不进入日志、审计 metadata、异常响应或前端持久化。连接预检、创建复检、同步与探活均不记录密钥或原始上游响应。
 
 ### 6.5.5 模型同步、单请求候选与可用性（2026-11-25 重构）
 
 - 同步只读上游模型列表，候选支持「新增平台模型」或「关联已有平台模型」；新增时平台模型 ID 默认为上游 ID 且允许创建前修改，创建后只读。同一平台模型可映射多个上游 ID，不同平台模型不得按上游字符串合并。编辑请求只受理 `upstream_model_id`，不出现平台模型 ID，因此不需要 `CHANNEL_MODEL_ID_LOCKED` 错误码。
-- 每个请求只生成一次候选列表，筛选模型 ID、入口协议、渠道启用、模型上架、用户价格与候选渠道供应商成本价；随机洗牌一次并贯穿协议校验、准入记录与实际发送。同模型启用渠道等权随机，失败切换复用同一快照；准入记录的首渠道、上游 ID 与成本必须等于实际首次发送。
+- 每个请求只生成一次候选列表，筛选模型 ID、入口协议、渠道启用、模型上架、用户价格与候选渠道供应商成本价；随机洗牌一次并贯穿协议校验、准入记录与实际发送。同模型启用渠道等权随机，失败切换复用同一快照；准入记录的首渠道、上游 ID 与成本必须等于实际首次发送。备渠道编码失败时立即把该尝试标记为 `failed/is_billable=0`，继续后续候选；穷尽时显式返回 `GATEWAY_CHANNEL_UNAVAILABLE`，不得遗留永久 `admitted`。
 - 模型状态按 `disabled → pending_config → missing_metadata → missing_channel → missing_price → ready` 顺序推导。元数据、展示分组、排序与思考风险由代码资产或系统计算，覆盖层只保存上架状态、默认思考档与默认窗口比例。
 - 模型上架状态进入预检与每次新调用准入：预检返回 `MODEL_NOT_READY`，网关返回 `GATEWAY_MODEL_NOT_FOUND` 并标注下线原因。已打开轮次的下一次新调用同样检查；已发出的单次上游请求按既有收尾规则完成，不中断在途响应。
 
@@ -2559,13 +2559,13 @@ Anthropic 出口鉴权双头兼容：`x-api-key` 优先，回落 `Authorization:
 - **部署与初始化（2026-11-23 运营端双入口计划，D-1 裁定）**：
   - 首个运营账号（`V3` 种子）：账号 `ops000000001`、邮箱 `super@uwork.io`、初始密码 `UWork@2026`（哈希沿 §7.5 Argon2id 唯一算法，由 `PasswordHasher` 同款参数生成后落迁移；明文仅登记于本节，属未发布期初始化值）。**首登后立即经运营入口「修改密码」**。
   - 运营入口（console `/ops/login`）与 `/api/v1/admin/**` 建议仅政务网/内网可达（网络层访问控制，属部署事项，不作本计划验收项）。
-  - 建库：服务启动自动迁移（§2.7.1）。测试库重建 `make cloud-db-reset`；开发库 `uwork_cloud` 一次性重建须双要素显式确认（销毁本地数据）：`UWORK_DEV_DB_CONFIRM=uwork_cloud make cloud-db-reset CLOUD_DB=uwork_cloud`。
+  - 建库：服务启动自动迁移（§2.7.1）。测试库重建 `make cloud-db-reset`；开发库 `uwork_cloud` 禁止普通 reset，在任何 DROP 前直接拒绝。仅专用商业化域重置可在双要素确认后执行：`UWORK_DEV_DB_CONFIRM=uwork_cloud UWORK_COMMERCIAL_RESET_CONFIRM=uwork_cloud make cloud-commercial-reset CLOUD_DB=uwork_cloud`。
 
 ---
 
 ## 7.11 组织生命周期：席位、转让、解散与暂停实现位（US-ENT-07/13/14/15；2026-11-07 设计轮增补）
 
-**席位口径（US-ENT-07）**：占用=该组织 `status='active'` 的成员数；邀请接受时校验 `active 成员数 + 1 ≤ 当前订阅快照.seat_count`，满则 `ORG_SEAT_FULL` 且邀请保留 pending 可重试；成员移除/退出即时释放。扩容或缩减通过选择不同固定席位的在售组织套餐升级实现，不接受任意 `seats` 输入；目标快照席位低于 active 成员数与 pending 邀请数之和时拒 `ORG_SEAT_REDUCE_BLOCKED`。未购套餐或订阅已取消的组织席位为 0，一切接受被拦截并引导购买在售套餐（§7.4.7）。
+**席位口径（US-ENT-07）**：占用=该组织 `status='active'` 的成员数；邀请接受时校验 `active 成员数 + 1 ≤ 当前订阅快照.seat_count`，满则 `ORG_SEAT_FULL` 且邀请保留 pending 可重试；成员移除/退出即时释放。扩容或缩减通过选择不同固定席位的在售组织套餐升级实现，不接受任意 `seats` 输入；组织下单、过渡代开与履约主体锁内均复查目标快照席位不低于 active 成员数与有效 pending 邀请数之和，不足返回 `ORG_SEAT_REDUCE_BLOCKED`，已付款订单转 `payment_conflict` 且不发权益。未购套餐或订阅已取消的组织席位为 0，一切接受被拦截并引导购买在售套餐（§7.4.7）。
 
 **组织转让（US-ENT-13）**：owner 发起、目标为同组织 active 成员，双方确认（有效期 72h，既有裁定）。完成时锁组织对应计费主体→组织行→双方成员行，重验当前 owner 与目标资格；同一事务内**先降旧 owner 为 member，再升新 owner**，更新 organization.owner_account_id、双方 membership_version 并写审计，避免即时唯一索引撞双 owner。转让事务对外不可见无 owner 的中间态。并发转让在同组织锁下串行，第二笔重验发起者已非 owner 后拒绝；唯一索引仅兜底，不代替业务锁。验收并发转让/移除/降级交错，提交后恰好一个 owner 且 owner_account_id 一致。
 

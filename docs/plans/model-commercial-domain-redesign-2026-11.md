@@ -175,7 +175,7 @@ spring:
       commercial_reset_authorized: ${COMMERCIAL_RESET_AUTHORIZED:false}
 ```
 
-`cloud_stack.run_schema` 默认传 `-Dflyway.placeholders.commercial_reset_authorized=false`；`reset_database` 对隔离测试库传 `true`；`commercial-reset` 命令在确认后传 `true` 与 `repair_failed=True`。`repair_failed=True` 先调用 Flyway `repair` 清理未授权守卫留下的失败记录，再执行 `migrate`。
+`cloud_stack.run_schema` 默认传 `-Dflyway.placeholders.commercial_reset_authorized=false`；`reset_database` 对隔离测试库传 `true`，对 dev 库在任何 DROP 前拒绝并引导 `cloud-commercial-reset`；`commercial-reset` 命令在确认后传 `true` 与 `repair_failed=True`。`repair_failed=True` 先调用 Flyway `repair` 清理未授权守卫留下的失败记录，再执行 `migrate`。
 
 - [ ] **Step 4: 写 V5 守卫与清场 SQL**
 
@@ -299,7 +299,7 @@ cloud-commercial-reset:
 
 - [ ] **Step 7: 更新 CloudSchemaIT**
 
-断言迁移版本到 5、旧版本表不存在、快照表存在、订单/订阅/积分批次含 `plan_snapshot_id`、触发器总数为 4、净库无体验套餐、表集以 V1＋V5 合并结果计算。
+断言迁移版本 1..6、旧版本表不存在、快照表含非空 `code`、订单/订阅/积分批次含 `plan_snapshot_id`、触发器总数为 4、唯一 active trial 索引与行为、净库无体验套餐、表集以 V1＋V5 合并结果计算。
 
 - [ ] **Step 8: 跑绿**
 

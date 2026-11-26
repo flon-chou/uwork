@@ -2,9 +2,6 @@ package com.uwork.server.gateway;
 
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import org.springframework.http.HttpStatus;
@@ -15,10 +12,11 @@ import org.springframework.stereotype.Service;
 public class ChannelPreflightService {
 
     private final ChannelAdapterService adapters;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final SafeUpstreamHttp http;
 
-    public ChannelPreflightService(ChannelAdapterService adapters) {
+    public ChannelPreflightService(ChannelAdapterService adapters, SafeUpstreamHttp http) {
         this.adapters = adapters;
+        this.http = http;
     }
 
     public PreflightResult preflight(
@@ -29,22 +27,19 @@ public class ChannelPreflightService {
 
     public PreflightResult check(ChannelRuntimeConfig config, String apiKey) {
         ChannelUpstreamRequest.validateApiKey(apiKey);
-        HttpRequest request = ChannelUpstreamRequest.preflightRequest(
-                config.baseUrl(), apiKey, config.protocol(), Duration.ofMillis(config.timeoutMs()));
+        var request = ChannelUpstreamRequest.preflightRequest(
+                config.baseUrl(), apiKey, config.protocol());
         Instant checkedAt = Instant.now();
         long start = System.nanoTime();
-        try {
-            HttpResponse<Void> response = http.send(request, HttpResponse.BodyHandlers.discarding());
-            boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
+        try (SafeUpstreamHttp.Handle response = http.send(
+                request, Duration.ofMillis(config.timeoutMs()))) {
+            boolean ok = response.code() >= 200 && response.code() < 300;
             return new PreflightResult(
                     ok,
-                    response.statusCode(),
+                    response.code(),
                     elapsedMs(start),
                     checkedAt,
-                    ok ? null : "上游返回 " + response.statusCode());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return failure(checkedAt, start);
+                    ok ? null : "上游返回 " + response.code());
         } catch (Exception e) {
             return failure(checkedAt, start);
         }

@@ -1,6 +1,29 @@
+import os
 import pytest
+import cloud_stack
 from cloud_stack import mysql_exec, mysql_query, reset_database, run_schema
 from pymysql.err import MySQLError
+
+
+def test_reset_database_rejects_dev_before_any_table_or_data_change(monkeypatch):
+    calls = []
+
+    def forbidden(*args):
+        calls.append(args)
+        raise AssertionError("dev 库在专用重置守卫前不得连接或改表")
+
+    monkeypatch.setattr(cloud_stack, "ensure_database", forbidden)
+    monkeypatch.setattr(cloud_stack, "_connect", forbidden)
+
+    for confirmed in (False, True):
+        if confirmed:
+            monkeypatch.setenv("UWORK_DEV_DB_CONFIRM", "uwork_cloud")
+        else:
+            monkeypatch.delenv("UWORK_DEV_DB_CONFIRM", raising=False)
+        with pytest.raises(ValueError, match="cloud-commercial-reset"):
+            cloud_stack.reset_database("uwork_cloud")
+
+    assert calls == []
 
 
 def seed_identity_and_commercial_rows(name: str) -> None:
@@ -111,7 +134,7 @@ def seed_identity_and_commercial_rows(name: str) -> None:
 
 
 def test_v5_requires_explicit_authorization():
-    name = "uwork_e2e_commercial_reset"
+    name = os.environ.get("CLOUD_DB", "uwork_e2e_commercial_reset")
     reset_database(name, target="4")
     seed_identity_and_commercial_rows(name)
 
@@ -173,7 +196,7 @@ def test_v5_requires_explicit_authorization():
         name,
         "SELECT GROUP_CONCAT(version ORDER BY installed_rank SEPARATOR ',')"
         " FROM flyway_schema_history WHERE success = TRUE",
-    ) == "1,2,3,4,5"
+    ) == "1,2,3,4,5,6"
     assert mysql_query(
         name,
         "SELECT COUNT(*) FROM business_account WHERE primary_email = %s",
@@ -240,10 +263,10 @@ def test_v5_requires_explicit_authorization():
     mysql_exec(
         name,
         "INSERT INTO business_plan_snapshot"
-        " (id, plan_id, config_version, name, audience, price, currency, billing_cycle,"
+        " (id, plan_id, code, config_version, name, audience, price, currency, billing_cycle,"
         " credits_included, bonus_credits, validity_days, seat_count)"
-        " VALUES (%s, %s, 1, %s, 'personal', 29.90, 'CNY', 'monthly', 1000, 0, 365, NULL)",
-        ("snprst000001", "plnrst000001", "快照套餐"),
+        " VALUES (%s, %s, %s, 1, %s, 'personal', 29.90, 'CNY', 'monthly', 1000, 0, 365, NULL)",
+        ("snprst000001", "plnrst000001", "snapshot-plan-code", "快照套餐"),
     )
     with pytest.raises(MySQLError, match="immutable"):
         mysql_exec(
@@ -256,4 +279,22 @@ def test_v5_requires_explicit_authorization():
             name,
             "DELETE FROM business_plan_snapshot WHERE id = %s",
             ("snprst000001",),
+        )
+
+    mysql_exec(
+        name,
+        "INSERT INTO business_plan"
+        " (id, code, name, audience, status, price, currency, billing_cycle,"
+        " credits_included, bonus_credits, validity_days, seat_count)"
+        " VALUES (%s, %s, %s, 'trial', 'active', 0, 'CNY', 'one_time', 100, 0, 30, NULL)",
+        ("plntrial0001", "trial-one", "体验套餐一"),
+    )
+    with pytest.raises(MySQLError, match="uq_plan_active_trial"):
+        mysql_exec(
+            name,
+            "INSERT INTO business_plan"
+            " (id, code, name, audience, status, price, currency, billing_cycle,"
+            " credits_included, bonus_credits, validity_days, seat_count)"
+            " VALUES (%s, %s, %s, 'trial', 'active', 0, 'CNY', 'one_time', 100, 0, 30, NULL)",
+            ("plntrial0002", "trial-two", "体验套餐二"),
         )

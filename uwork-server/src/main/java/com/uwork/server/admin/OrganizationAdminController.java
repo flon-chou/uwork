@@ -25,6 +25,7 @@ public class OrganizationAdminController {
 
     @PostMapping
     Map<String, Object> create(@RequestBody JsonNode body) {
+        rejectUnknownFields(body, java.util.Set.of("name", "credit_code", "owner_account_id"));
         return organizations.adminCreate(
                 AdminContext.operatorIdOrNull(),
                 textOrNull(body, "name"),
@@ -34,6 +35,7 @@ public class OrganizationAdminController {
 
     @PostMapping("/{orgId}/subscriptions/grant")
     Map<String, Object> grant(@PathVariable("orgId") String orgId, @RequestBody JsonNode body) {
+        rejectUnknownFields(body, java.util.Set.of("plan_id"));
         return organizations.grantTransitionPlan(
                 AdminContext.operatorIdOrNull(),
                 orgId,
@@ -48,6 +50,14 @@ public class OrganizationAdminController {
     @PostMapping("/{orgId}/restore")
     Map<String, Object> restore(@PathVariable("orgId") String orgId) {
         return organizations.restore(AdminContext.operatorIdOrNull(), orgId);
+    }
+
+    private static void rejectUnknownFields(JsonNode body, java.util.Set<String> allowed) {
+        for (String field : body.propertyNames()) {
+            if (!allowed.contains(field)) {
+                throw new IllegalArgumentException("组织管理请求含未受理字段：" + field);
+            }
+        }
     }
 
     private String textOrNull(JsonNode body, String field) {

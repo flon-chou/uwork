@@ -102,7 +102,8 @@ public class TrialGrantService {
 
     public Map<String, Object> trialMetrics() {
         Long activeLots = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_credit_lot WHERE source = 'trial' AND status = 'active'",
+                "SELECT COUNT(*) FROM business_credit_lot WHERE source = 'trial' AND status = 'active'"
+                        + " AND remaining > 0 AND (expires_at IS NULL OR expires_at > NOW(6))",
                 Long.class);
         BigDecimal grantedCredits = jdbc.queryForObject(
                 "SELECT COALESCE(SUM(amount), 0) FROM business_credit_lot WHERE source = 'trial'",

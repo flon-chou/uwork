@@ -14,6 +14,8 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -237,6 +239,75 @@ class PlanAdminIT extends ItBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"version\":1,\"price\":0,\"credits_included\":1000}"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void audience创建后不可修改() throws Exception {
+        String planId = createPlan(planBody("personal"));
+        mvc.perform(patch("/api/v1/admin/plans/" + planId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":1,\"audience\":\"organization\","
+                                + "\"seat_count\":5}"))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject(
+                "SELECT audience FROM business_plan WHERE id = ?", String.class, planId))
+                .isEqualTo("personal");
+        assertThat(jdbc.queryForObject(
+                "SELECT config_version FROM business_plan WHERE id = ?", Integer.class, planId))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void 已有商业引用的计费周期不可修改_未售套餐可修改() throws Exception {
+        String soldPlanId = createPlan(planBody("personal"));
+        ItPlans.insertSnapshot(jdbc, "ps00000adcy1", soldPlanId);
+        ItPlans.insertSubscription(jdbc, "sb00000adcy1", "account", "acct0000adcy", "ps00000adcy1");
+        mvc.perform(patch("/api/v1/admin/plans/" + soldPlanId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":1,\"billing_cycle\":\"yearly\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ORDER_INVALID_STATE"));
+        assertThat(jdbc.queryForObject(
+                "SELECT billing_cycle FROM business_plan WHERE id = ?", String.class, soldPlanId))
+                .isEqualTo("monthly");
+
+        String unsoldPlanId = createPlan(planBody("personal"));
+        mvc.perform(patch("/api/v1/admin/plans/" + unsoldPlanId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expected_config_version\":1,\"billing_cycle\":\"yearly\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.billing_cycle").value("yearly"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"versions", "limit_key", "limits", "seats", "plan_version_id", "version"})
+    void 创建与编辑严格拒绝旧套餐字段(String field) throws Exception {
+        Map<String, Object> create = planBody("personal");
+        create.put(field, "versions".equals(field) || "limits".equals(field)
+                ? java.util.List.of() : "legacy");
+        mvc.perform(post("/api/v1/admin/plans")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JSON.writeValueAsString(create)))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_plan", Integer.class)).isZero();
+
+        String planId = createPlan(planBody("personal"));
+        Map<String, Object> update = new LinkedHashMap<>();
+        update.put("expected_config_version", 1);
+        update.put(field, "versions".equals(field) || "limits".equals(field)
+                ? java.util.List.of() : "legacy");
+        mvc.perform(patch("/api/v1/admin/plans/" + planId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(JSON.writeValueAsString(update)))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject(
+                "SELECT config_version FROM business_plan WHERE id = ?", Integer.class, planId))
+                .isEqualTo(1);
     }
 
     private Map<String, Object> planBody(String audience) {

@@ -96,10 +96,12 @@ export default function OrgPlanPage() {
             size="small"
             items={[
               {key: 'status', label: '状态', children: <Tag>{sub.status}</Tag>},
+              {key: 'plan', label: '套餐', children: `${sub.name}（${sub.code}）`},
               {key: 'snapshot', label: '套餐快照', children: sub.plan_snapshot_id},
-              {key: 'cycle', label: '周期', children: `${sub.billing_cycle} · ¥${sub.price}`},
+              {key: 'cycle', label: '周期', children: `${sub.billing_cycle} · ${sub.currency} ${sub.price}`},
               {key: 'credits', label: '快照积分', children: `${sub.credits_included}（赠送 ${sub.bonus_credits}）`},
-              {key: 'period', label: '有效期', children: `${sub.period_start} ~ ${sub.period_end}`},
+              {key: 'validity', label: '积分有效期', children: sub.validity_days == null ? '长期有效' : `${sub.validity_days} 天`},
+              {key: 'period', label: '订阅周期', children: `${sub.period_start} ~ ${sub.period_end}`},
               {
                 key: 'seats',
                 label: '席位（占用对照）',

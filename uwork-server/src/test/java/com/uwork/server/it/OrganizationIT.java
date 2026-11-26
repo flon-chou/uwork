@@ -241,6 +241,34 @@ class OrganizationIT extends ItBase {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ORG_ACCESS_DENIED"));
     }
+    @Test
+    void 组织订阅卡返回不可变快照完整商品要素且不随当前套餐编辑变化() throws Exception {
+        String planId = "pl00000orgsn";
+        ItPlans.insertPlan(jdbc, planId, "organization", new java.math.BigDecimal("77"),
+                "yearly", new java.math.BigDecimal("1200"), new java.math.BigDecimal("80"), 45, 4,
+                "active");
+        String snapshotId = ItPlans.insertSnapshot(jdbc, "ps00000orgsn", planId);
+        jdbc.update("UPDATE business_subscription SET plan_snapshot_id = ? WHERE owner_type ="
+                + " 'organization' AND owner_id = ? AND status IN ('active','past_due')",
+                snapshotId, ORG_ID);
+        jdbc.update("UPDATE business_plan SET name = '当前已改', credits_included = 9999,"
+                + " bonus_credits = 999, validity_days = 1, seat_count = 9,"
+                + " config_version = config_version + 1 WHERE id = ?", planId);
+
+        mvc.perform(get("/api/v1/organizations/" + ORG_ID + "/subscription")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.plan_snapshot_id").value(snapshotId))
+                .andExpect(jsonPath("$.plan_id").value(planId))
+                .andExpect(jsonPath("$.code").value("it-" + planId))
+                .andExpect(jsonPath("$.name").value("IT套餐-" + planId))
+                .andExpect(jsonPath("$.credits_included").value(1200))
+                .andExpect(jsonPath("$.bonus_credits").value(80))
+                .andExpect(jsonPath("$.validity_days").value(45))
+                .andExpect(jsonPath("$.seat_count").value(4))
+                .andExpect(jsonPath("$.currency").value("CNY"));
+    }
+
     // ===== 整改 F-10 红验：订阅读取空态语义（§5.3 整改登记）=====
 
     @Test

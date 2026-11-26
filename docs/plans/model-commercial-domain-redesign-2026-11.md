@@ -1247,12 +1247,12 @@ Expected: 全仓无旧契约消费，单元与组件测试通过。
 - Produces: 三个管理页面与客户端购买链路浏览器走查记录。
 - Produces: 文档状态区分为“代码已实施”和“破坏性重建已执行”。
 
-- [ ] **Step 1: 跑全量 IT**
+- [x] **Step 1: 跑全量 IT**
 
-Run: `make full-it`
-Expected: Surefire XML 有用例且退出码为 0；旧版本表、限额、overlay 技术字段无残留失败。
+Run: `make full-it CLOUD_DB=uwork_e2e_task13`
+Result: 退出码 0；Surefire XML 72 个套件、479 例，失败/错误/跳过均为 0。修复了净库启动测试占位符/迁移版本断言与端点白名单漂移。
 
-- [ ] **Step 2: 跑关键跨端门**
+- [x] **Step 2: 跑关键跨端门**
 
 ```bash
 make e2e-l1
@@ -1261,7 +1261,7 @@ make e2e-l9
 make e2e-l10
 ```
 
-Expected: 体验首轮、价格发布、组织履约、个人订阅生命周期全部通过。
+Result: 四项退出码均为 0；L1 为 Java 1 例＋内核 pytest 3 例，L7/L9/L10 分别为 6/22/24 例。L1 仿真上游与模型就绪夹具已同步新契约。
 
 - [ ] **Step 3: 浏览器走查管理端**
 
@@ -1272,24 +1272,17 @@ Expected: 体验首轮、价格发布、组织履约、个人订阅生命周期�
 - 套餐管理：个人/组织/体验筛选、固定席位、编辑冲突、上下架、体验指标。
 - 检查控制台无错误、抽屉焦点可达、状态不只靠颜色、密钥无明文。
 
-启动参数：
+Result: 管理 API 夹具与安全断言通过；浏览器连接器可用且登录页正常渲染，但 Browser Agent 不能填写运营密码，当前无既有运营会话，三个认证页面未完成浏览器走查，保持待人工验证。
 
-```bash
-cd uwork-server && MYSQL_DATABASE=uwork_cloud_it UWORK_PAYMENT_CHANNEL=fake ./mvnw spring-boot:run
-cd uwork-console && pnpm dev
-```
+- [x] **Step 4: 浏览器走查客户端购买**
 
-访问 `http://localhost:5180`，使用隔离库运营账号登录。
+Result: 真实 Electron 客户端完成登录、19.90 元下单、二维码、fake 回调、支付成功、订阅卡、`PLAN_CONFIG_CHANGED` 刷新、升级与自动续费开关。连续两笔正式续费后余额 29600，页面显示 9 个批次且旧快照积分仍计入。修复流水重复 React key；剩余 AntD/Electron 开发态弃用与 CSP 提示已记录。
 
-- [ ] **Step 4: 浏览器走查客户端购买**
+- [x] **Step 5: 回写实施状态**
 
-走查个人套餐浏览、下单、二维码、支付成功、订阅卡、升级/续费；构造 `PLAN_CONFIG_CHANGED` 时确认刷新套餐并阻止旧价下单；连续两次续费后确认旧快照剩余积分仍计入套餐积分。
+Result: 设计文档已记录“代码已实施”、自动门禁、管理 API、真实客户端链路与未完成的管理页面人工走查；明确破坏性重建未执行，Task 14 保持待办。
 
-- [ ] **Step 5: 回写实施状态**
-
-设计文档记录“代码已实施”与验证结果；只有 Task 14 完成后才记录“破坏性重建已执行”。不得把待人工验证项写成已通过。
-
-- [ ] **Step 6: 提交（用户授权后）**
+- [x] **Step 6: 提交（用户授权后）**
 
 `git commit -m "docs: 记录模型商业化域重构实施结果"`
 

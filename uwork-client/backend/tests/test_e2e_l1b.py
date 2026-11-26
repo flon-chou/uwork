@@ -40,7 +40,7 @@ SERVER_PORT = 18081  # 与 L1 前半（18080）分栈；跑前查端口残留
 KERNEL_PORT = 18998
 SERVER_DB = "uwork_e2e_l1b"  # T-a08 隔离库：不复用前半库，可重置
 SERVER_BASE = f"http://127.0.0.1:{SERVER_PORT}"
-MODEL_ID = "model-a"
+MODEL_ID = "qwen-flash"
 
 
 @pytest.fixture(scope="session")
@@ -100,12 +100,16 @@ def upstream():
 
 
 def _fake_upstream() -> Any:
-    """仿真上游：单文本回复＋usage 帧（网关实测计量→final 精度）。"""
+    """仿真上游：模型目录预检＋单文本回复＋usage 帧（网关实测计量→final 精度）。"""
     from fastapi import FastAPI, Request
     from fastapi.responses import StreamingResponse
 
     app = FastAPI()
     calls = _UPSTREAM_CALLS
+
+    @app.get("/v1/models")
+    async def models() -> dict:
+        return {"object": "list", "data": []}
 
     @app.post("/v1/chat/completions")
     async def completions(request: Request) -> StreamingResponse:
@@ -279,13 +283,21 @@ def test_l1_second_half_trial_default_space_round_consumption(
         timeout=30,
     )
     assert added.status_code == 200, added.text
+    defaults = httpx.put(
+        f"{SERVER_BASE}/api/v1/admin/models/{MODEL_ID}/defaults",
+        headers={"Authorization": operator_bearer},
+        json={"is_available": True, "default_level": "medium", "default_window_ratio": 0.5},
+        trust_env=False,
+        timeout=30,
+    )
+    assert defaults.status_code == 200, defaults.text
     mysql_exec(
         SERVER_DB,
         "INSERT INTO business_model_price (id, model_id, provider,"
         " cache_in_prompt_tokens, rate_version, input_credits_per_ktok,"
         " output_credits_per_ktok, cache_read_credits_per_ktok,"
         " cache_write_credits_per_ktok, min_charge_credits, effective_from)"
-        " VALUES ('prcl1b000001', 'model-a', 'deepseek', 1, 1, 1.7, 5.1, 0.17, 2.0,"
+        " VALUES ('prcl1b000001', 'qwen-flash', 'deepseek', 1, 1, 1.7, 5.1, 0.17, 2.0,"
         " 0.1, '2026-01-01 00:00:00')",
     )
     mysql_exec(
@@ -293,7 +305,7 @@ def test_l1_second_half_trial_default_space_round_consumption(
         "INSERT INTO business_provider_price (id, provider, model_id, currency,"
         " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
         " cache_write_per_mtok, effective_from) VALUES ('pprl1b000001', 'deepseek',"
-        " 'model-a', 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
+        " 'qwen-flash', 'USD', 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')"
         " ON DUPLICATE KEY UPDATE effective_from = VALUES(effective_from)",
     )
     # 体验套餐：净库无种子——创建并上架后注册发放。

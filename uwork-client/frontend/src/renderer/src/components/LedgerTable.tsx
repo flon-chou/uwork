@@ -119,7 +119,7 @@ export function LedgerTable() {
       <Table
         loading={isLoading}
         size="small"
-        rowKey={(entry) => `${entry.ref_id}-${entry.ref_type}`}
+        rowKey={(entry) => `${entry.lot_id ?? entry.ref_id}-${entry.ref_type}-${entry.ref_id}-${entry.type}`}
         columns={COLUMNS}
         dataSource={data?.items ?? []}
         pagination={false}

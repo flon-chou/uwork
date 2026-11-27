@@ -24,8 +24,8 @@ function sessionFilePath(): string {
   return path.join(app.getPath("userData"), SESSION_FILE);
 }
 
-function encryptionUsable(): boolean {
-  if (!safeStorage.isEncryptionAvailable()) return false;
+async function encryptionUsable(): Promise<boolean> {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) return false;
   // Linux basic_text 后端＝OS 保护密钥不可用：不落盘、不降明文（§3.2）。
   // 后端枚举为可选 API（版本差异）：存在才探测，缺省视为可用。
   const backendFn = (
@@ -40,8 +40,8 @@ function encryptionUsable(): boolean {
 }
 
 export async function saveSession(session: PersistedSession): Promise<boolean> {
-  if (!encryptionUsable()) return false;
-  const cipher = safeStorage.encryptString(JSON.stringify(session));
+  if (!(await encryptionUsable())) return false;
+  const cipher = await safeStorage.encryptStringAsync(JSON.stringify(session));
   const target = sessionFilePath();
   const tmp = `${target}.tmp`;
   await fs.writeFile(tmp, cipher);
@@ -50,10 +50,10 @@ export async function saveSession(session: PersistedSession): Promise<boolean> {
 }
 
 export async function loadSession(): Promise<PersistedSession | null> {
-  if (!encryptionUsable()) return null;
+  if (!(await encryptionUsable())) return null;
   try {
     const cipher = await fs.readFile(sessionFilePath());
-    const plain = safeStorage.decryptString(cipher);
+    const { result: plain } = await safeStorage.decryptStringAsync(cipher);
     const parsed = JSON.parse(plain) as PersistedSession;
     if (
       typeof parsed.account_id === "string" &&

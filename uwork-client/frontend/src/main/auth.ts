@@ -281,14 +281,16 @@ async function establishAccountRuntime(
   deviceId: string,
 ): Promise<void> {
   const root = app.getPath("userData");
-  const previous = decryptGatewayToken(root, accountId, (value) => safeStorage.decryptString(value));
+  const previous = await decryptGatewayToken(root, accountId, async (value) =>
+    (await safeStorage.decryptStringAsync(value)).result,
+  );
   let gatewayToken = previous?.token ?? null;
   if (gatewayToken === null) {
     const issued = await issueGatewayToken(
       accountId, serverOrigin(), loginToken, deviceId, fetch, async () => {},
     );
     gatewayToken = issued.token;
-    encryptGatewayToken(root, accountId, issued, (value) => safeStorage.encryptString(value));
+    await encryptGatewayToken(root, accountId, issued, (value) => safeStorage.encryptStringAsync(value));
   }
   await supervisor.start(accountId, { loginToken, gatewayToken });
   await supervisor.pushAuthState({ loginToken, gatewayToken });
@@ -520,8 +522,8 @@ function accountView(
 }
 
 export { supervisor };
-export function encryptionAvailable(): boolean {
-  return safeStorage.isEncryptionAvailable();
+export async function encryptionAvailable(): Promise<boolean> {
+  return safeStorage.isAsyncEncryptionAvailable();
 }
 
 /**

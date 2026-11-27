@@ -27,24 +27,26 @@ afterEach(() => {
   dir = null;
 });
 
-const encrypt = (value: string) => Buffer.from(value.split("").reverse().join(""));
-const decrypt = (value: Buffer) => value.toString().split("").reverse().join("");
+const encrypt = async (value: string) => Buffer.from(value.split("").reverse().join(""));
+const decrypt = async (value: Buffer) => value.toString().split("").reverse().join("");
 
 describe("网关令牌", () => {
-  it("密文文件不含明文且可解回", () => {
+  it("密文文件不含明文且可解回", async () => {
     const root = tempRoot();
-    encryptGatewayToken(root, "acct-a", { id: "gt-a", token: "secret-token" }, encrypt);
+    await encryptGatewayToken(root, "acct-a", { id: "gt-a", token: "secret-token" }, encrypt);
     const raw = readFileSync(path.join(root, "gateway-tokens", "acct-a.enc"));
     expect(raw.toString()).not.toContain("secret-token");
-    expect(decryptGatewayToken(root, "acct-a", decrypt)).toEqual({
+    await expect(decryptGatewayToken(root, "acct-a", decrypt)).resolves.toEqual({
       id: "gt-a", token: "secret-token",
     });
   });
 
-  it("安全存储不可用时不落盘", () => {
+  it("安全存储不可用时不落盘", async () => {
     const root = tempRoot();
-    expect(() => encryptGatewayToken(root, "acct-a", { id: "gt-a", token: "s" },
-      () => { throw new Error("unavailable"); })).toThrow();
+    await expect(async () => {
+      await encryptGatewayToken(root, "acct-a", { id: "gt-a", token: "s" },
+        async () => { throw new Error("unavailable"); });
+    }).rejects.toThrow("unavailable");
     expect(() => readFileSync(path.join(root, "gateway-tokens", "acct-a.enc"))).toThrow();
   });
 
@@ -75,9 +77,9 @@ describe("网关令牌", () => {
       async () => {}, { id: "gt-old", token: "old-secret" })).rejects.toThrow("吊销失败");
   });
 
-  it("删除账号令牌文件", () => {
+  it("删除账号令牌文件", async () => {
     const root = tempRoot();
-    encryptGatewayToken(root, "acct-a", { id: "gt-a", token: "s" }, encrypt);
+    await encryptGatewayToken(root, "acct-a", { id: "gt-a", token: "s" }, encrypt);
     revokeGatewayToken(root, "acct-a");
     expect(() => readFileSync(path.join(root, "gateway-tokens", "acct-a.enc"))).toThrow();
   });

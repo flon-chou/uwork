@@ -8,30 +8,30 @@ export interface GatewayToken {
   token: string;
 }
 
-type Encrypt = (value: string) => Buffer;
-type Decrypt = (value: Buffer) => string;
+type Encrypt = (value: string) => Promise<Buffer>;
+type Decrypt = (value: Buffer) => Promise<string>;
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 function tokenPath(root: string, accountId: string): string {
   return path.join(root, "gateway-tokens", `${encodeURIComponent(accountId)}.enc`);
 }
 
-export function encryptGatewayToken(
+export async function encryptGatewayToken(
   root: string, accountId: string, token: GatewayToken, encrypt: Encrypt,
-): void {
+): Promise<void> {
   const target = tokenPath(root, accountId);
   const tmp = `${target}.tmp`;
-  const cipher = encrypt(JSON.stringify(token));
+  const cipher = await encrypt(JSON.stringify(token));
   mkdirSync(path.dirname(target), { recursive: true });
   writeFileSync(tmp, cipher);
   renameSync(tmp, target);
 }
 
-export function decryptGatewayToken(
+export async function decryptGatewayToken(
   root: string, accountId: string, decrypt: Decrypt,
-): GatewayToken | null {
+): Promise<GatewayToken | null> {
   try {
-    const parsed = JSON.parse(decrypt(readFileSync(tokenPath(root, accountId)))) as GatewayToken;
+    const parsed = JSON.parse(await decrypt(readFileSync(tokenPath(root, accountId)))) as GatewayToken;
     return typeof parsed.id === "string" && typeof parsed.token === "string" ? parsed : null;
   } catch {
     return null;

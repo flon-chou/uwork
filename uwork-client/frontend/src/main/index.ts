@@ -98,12 +98,9 @@ async function bootstrap(): Promise<void> {
     // T03 身份冒烟：复用同一应用、真实 preload 与 IPC；场景脚本见 tests/identity-smoke.ts
     registerAuthIpc();
     // 整改 T11：组织链直连冒烟段需要组织域与邀请链 IPC 同面注册
-    const { registerOrgIpc } = await import("./org");
-    const { registerInviteIpc } = await import("./invite");
     registerOrgIpc();
     registerInviteIpc();
     registerCapabilitiesIpc();
-    const { registerChatIpc } = await import("./chat");
     registerChatIpc(() => null);
     try {
       const { runIdentitySmoke } = await import("./identity-smoke");
@@ -175,12 +172,9 @@ async function bootstrap(): Promise<void> {
       },
     });
   }
-  win.webContents.on(
-    "console-message",
-    (_event, _level, message, line, sourceId) => {
-      console.log(`[renderer] ${message} (${sourceId}:${line})`);
-    }
-  );
+  win.webContents.on("console-message", ({ message, lineNumber, sourceId }) => {
+    console.log(`[renderer] ${message} (${sourceId}:${lineNumber})`);
+  });
   // 整改 T13：主窗口就绪后接管唤起 token 补投（冷启动缓冲在页面加载完成后补发；
   // 页面挂载竞态由 preload earlyTokens 订阅补发兜底）
   attachInviteWindow(() => (win.isDestroyed() ? null : win));

@@ -25,6 +25,13 @@ export interface DeviceIdentity {
   public_key_fingerprint: string;
 }
 
+interface DeviceKeyPair {
+  publicKeyDer: Buffer;
+  fingerprint: string;
+}
+
+let keyPairInitialization: Promise<DeviceKeyPair> | null = null;
+
 function privateKeyPath(): string {
   return path.join(app.getPath("userData"), PRIVATE_KEY_FILE);
 }
@@ -34,15 +41,15 @@ export function fingerprintOf(publicKeyDer: Buffer): string {
 }
 
 /** 私钥仅 OS 钥匙串（safeStorage 密文，存 Electron userData——非 UWork 数据根，§7.14 凭证红线）。 */
-function generateDeviceKeyPair(): { publicKeyDer: Buffer; fingerprint: string } {
-  if (!safeStorage.isEncryptionAvailable()) {
+async function generateDeviceKeyPair(): Promise<DeviceKeyPair> {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) {
     throw new Error("safeStorage 不可用：设备私钥仅存 OS 钥匙串，拒绝落明文（§7.14）");
   }
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const pem = String(privateKey.export({ type: "pkcs8", format: "pem" }));
   writeFileSync(
     privateKeyPath(),
-    safeStorage.encryptString(pem),
+    await safeStorage.encryptStringAsync(pem),
   );
   const publicKeyDer = publicKey.export({ type: "spki", format: "der" }) as Buffer;
   return { publicKeyDer, fingerprint: fingerprintOf(publicKeyDer) };
@@ -52,10 +59,10 @@ function generateDeviceKeyPair(): { publicKeyDer: Buffer; fingerprint: string } 
  * 设备密钥只初始化一次（§3.2）：仅以「明确不存在」为生成条件；
  * 密文存在但解密失败等读取异常向上抛，不生成新私钥覆盖（网络/读取失败不换钥）。
  */
-function loadOrCreateKeyPair(): { publicKeyDer: Buffer; fingerprint: string } {
+async function readOrCreateKeyPair(): Promise<DeviceKeyPair> {
   const file = privateKeyPath();
   if (existsSync(file)) {
-    const pem = safeStorage.decryptString(readFileSync(file));
+    const { result: pem } = await safeStorage.decryptStringAsync(readFileSync(file));
     // 从 PEM 重导出公钥（不重新生成密钥——物理密钥跨会话稳定，桌面-4）
     const { createPrivateKey, createPublicKey } =
       require("node:crypto") as typeof import("node:crypto");
@@ -67,6 +74,13 @@ function loadOrCreateKeyPair(): { publicKeyDer: Buffer; fingerprint: string } {
     return { publicKeyDer, fingerprint: fingerprintOf(publicKeyDer) };
   }
   return generateDeviceKeyPair();
+}
+
+function loadOrCreateKeyPair(): Promise<DeviceKeyPair> {
+  keyPairInitialization ??= readOrCreateKeyPair().finally(() => {
+    keyPairInitialization = null;
+  });
+  return keyPairInitialization;
 }
 
 async function kernelJson(
@@ -96,7 +110,7 @@ export async function ensureDeviceRegistered(
   accountId: string,
   accessToken: string,
 ): Promise<DeviceIdentity> {
-  const { publicKeyDer, fingerprint } = loadOrCreateKeyPair();
+  const { publicKeyDer, fingerprint } = await loadOrCreateKeyPair();
   const registered = await kernelJson(supervisor, accountId, "/v1/devices", {
     method: "POST",
     headers: {

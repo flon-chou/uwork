@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 import { PlanPurchaseFlow } from "../PlanPurchaseFlow";
 import { authStore } from "../../authStore";
+import { accountKey, publicKey } from "../../queries/keys";
 
 function renderFlow(
   createOrder = vi.fn(),
@@ -51,17 +52,18 @@ describe("PlanPurchaseFlow", () => {
     const createOrder = vi.fn().mockResolvedValue({ status: 201, body: order });
     const getOrder = vi.fn().mockResolvedValue({ status: 200, body: { ...order, status: "paid" } });
     const { client } = renderFlow(createOrder, getOrder);
-    for (const key of ["billing-balance", "me-subscription", "billing-plans", "me-ledger"]) {
-      client.setQueryData([key], { status: 200, body: {} });
-    }
+    const keys = [
+      accountKey("account-a", "balance"),
+      accountKey("account-a", "subscription"),
+      accountKey("account-a", "ledger", 0, 20),
+      publicKey("plans"),
+    ];
+    for (const key of keys) client.setQueryData(key, { status: 200, body: {} });
     await userEvent.click(screen.getByRole("button", { name: "购买套餐" }));
     await userEvent.click(screen.getByRole("button", { name: /确\s*认\s*下\s*单/ }));
     expect(await screen.findByText("支付成功")).toBeInTheDocument();
     await waitFor(() => expect(getOrder).toHaveBeenCalledWith("order1"));
-    await waitFor(() => expect(client.getQueryState(["billing-balance"])?.isInvalidated).toBe(true));
-    expect(client.getQueryState(["me-subscription"])?.isInvalidated).toBe(true);
-    expect(client.getQueryState(["billing-plans"])?.isInvalidated).toBe(true);
-    expect(client.getQueryState(["me-ledger"])?.isInvalidated).toBe(true);
+    await waitFor(() => expect(keys.every((key) => client.getQueryState(key)?.isInvalidated)).toBe(true));
   });
 
   it("页面失焦时继续轮询直到支付成功", async () => {
@@ -88,11 +90,12 @@ describe("PlanPurchaseFlow", () => {
       status: 409, body: { code: "PLAN_CONFIG_CHANGED" },
     });
     const { client } = renderFlow(createOrder, vi.fn());
-    client.setQueryData(["billing-plans"], { status: 200, body: [] });
+    const key = publicKey("plans");
+    client.setQueryData(key, { status: 200, body: [] });
     await userEvent.click(screen.getByRole("button", { name: "购买套餐" }));
     await userEvent.click(screen.getByRole("button", { name: /确\s*认\s*下\s*单/ }));
     expect(await screen.findByText("套餐配置已变更，请刷新后重试")).toBeInTheDocument();
-    expect(client.getQueryState(["billing-plans"])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     expect(screen.queryByRole("button", { name: /重\s*试/ })).not.toBeInTheDocument();
     expect(screen.queryByTestId("payment-modal")).not.toBeInTheDocument();
   });

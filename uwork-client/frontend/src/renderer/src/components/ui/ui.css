@@ -1,0 +1,190 @@
+.uw-card-grid {
+  display: grid;
+  gap: 12px;
+  align-items: stretch;
+}
+
+.uw-card-grid > * {
+  min-width: 0;
+  height: 100%;
+}
+
+.uw-data-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.uw-data-row-leading,
+.uw-data-row-actions {
+  flex: none;
+}
+
+.uw-data-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.uw-data-row-description {
+  color: var(--uw-text-secondary);
+  font-size: 12px;
+}
+
+.uw-page-actions {
+  flex: none;
+}
+
+.uw-query-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.uw-stack {
+  width: 100%;
+}
+
+.uw-stack-center {
+  align-items: center;
+}
+
+.uw-actions-end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.uw-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.uw-search-field {
+  max-width: 420px;
+  margin-bottom: 12px;
+}
+
+.uw-calculator-model {
+  min-width: 220px;
+}
+
+.uw-ratio-detail {
+  min-width: 220px;
+}
+
+.uw-ratio-detail .ant-typography {
+  margin-bottom: 4px;
+}
+
+.uw-ratio-detail .ant-typography:last-child {
+  margin-bottom: 8px;
+}
+
+.uw-ratio-meta,
+.uw-price-band {
+  font-size: 12px;
+}
+
+.uw-price-band {
+  margin-bottom: 2px;
+}
+
+.uw-ratio-trigger {
+  cursor: help;
+}
+
+.uw-block-note {
+  display: block;
+  margin-top: 8px;
+}
+
+.uw-preset-actions {
+  margin-bottom: 12px;
+}
+
+.uw-plan-price {
+  font-size: 28px;
+}
+
+.uw-plan-bonus {
+  margin-left: 8px;
+}
+
+.uw-plans-section,
+.uw-pricing-table,
+.uw-subscription-card,
+.uw-billing-card,
+.uw-billing-alert,
+.uw-update-alert {
+  margin-top: 16px;
+}
+
+.uw-subscription-danger {
+  margin-top: 8px;
+}
+
+.uw-ledger-note {
+  margin-top: 8px;
+}
+
+.uw-create-space {
+  margin-top: 12px;
+}
+
+.uw-guest-shell {
+  flex-direction: column;
+}
+
+.uw-guest-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  flex: none;
+}
+
+.uw-guest-brand {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.uw-guest-spacer {
+  flex: 1;
+}
+
+.uw-guest-main {
+  margin: 0 6px 6px;
+}
+
+:root[data-uw-brightness] .ant-tag.uw-tag-gold {
+  border-color: var(--uw-accent-gold-border);
+  background: var(--uw-accent-gold-bg);
+  color: var(--uw-accent-gold-text);
+}
+
+.uw-brand-seal {
+  display: block;
+  flex: none;
+  transform: rotate(-3deg);
+}
+
+.uw-migration-stack {
+  gap: 24px;
+}
+
+.uw-migration-alert {
+  margin-top: 12px;
+}
+
+.uw-migration-alert-bottom {
+  margin-bottom: 12px;
+}
+
+.uw-migration-actions {
+  margin-top: 16px;
+}

@@ -56,23 +56,13 @@
   gap: 10px;
   padding: 2px 16px 12px;
 }
-.uw-brand-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
 .uw-brand-name {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: 0.01em;
   color: var(--uw-text-primary);
   line-height: 1.2;
 }
-.uw-brand-sub {
-  font-size: 11px;
-  color: var(--uw-text-tertiary);
-}
-
 /* 新会话＝普通导航行＋快捷键提示（client-ui §2；去实底大按钮） */
 .uw-newchat {
   margin: 0 8px 8px;
@@ -83,7 +73,7 @@
   gap: 8px;
   padding: 0 12px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--uw-radius-sm);
   background: transparent;
   color: var(--uw-text-nav);
   font-size: 13px;
@@ -111,7 +101,7 @@
 }
 .uw-newchat-key {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--uw-text-quaternary);
   font-variant-numeric: tabular-nums;
 }
@@ -151,7 +141,7 @@
 .uw-settings-nav-group-label {
   padding: 0 12px 4px;
   color: var(--uw-text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -191,7 +181,7 @@
 .uw-tree .ant-conversations-group-title {
   padding: 8px 12px 2px;
   color: var(--uw-text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
   cursor: pointer;
@@ -217,6 +207,11 @@
   width: 100%;
   padding-right: 26px;
 }
+.uw-session-details-trigger {
+  display: inline-flex;
+  flex: 1;
+  min-width: 0;
+}
 .uw-session-name {
   flex: 1;
   min-width: 0;
@@ -224,22 +219,28 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.uw-session-meta {
+.uw-session-status {
   flex: none;
-  display: none;
-  align-items: center;
-  color: var(--uw-text-tertiary);
-  font-size: 11px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--uw-radius-pill);
 }
-.uw-tree .ant-conversations-item:hover .uw-session-meta,
-.uw-tree .ant-conversations-item:focus-within .uw-session-meta { display: inline-flex; }
-.uw-session-meta .ant-tag {
-  margin: 0;
-  font-size: 10px;
-  line-height: 16px;
+.uw-session-status-running {
+  background: var(--uw-status-info-icon);
 }
+.uw-session-status-waiting {
+  background: var(--uw-status-warning-icon);
+  border: 1px solid var(--uw-status-warning-text);
+}
+.uw-session-group {
+  padding-inline-start: 12px;
+}
+.uw-tree-empty {
+  padding: 12px;
+  color: var(--uw-text-secondary);
+  font-size: 12px;
+}
+
 /* 迁移菜单触发钮：图标化，悬停/聚焦才浮出（client-ui §5 悬停菜单）；隐藏时不占位不拦点击 */
 .uw-tree .uw-row-menu {
   position: absolute;
@@ -247,8 +248,8 @@
   top: 50%;
   transform: translateY(-50%);
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   color: var(--uw-text-tertiary);
   opacity: 0;
   pointer-events: none;
@@ -278,7 +279,7 @@
 .uw-space-node-count {
   flex: none;
   color: var(--uw-text-quaternary);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .uw-space-rename.ant-input {
@@ -377,48 +378,6 @@
   flex-direction: column;
   gap: 2px;
 }
-.uw-tree-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.uw-tree-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 8px 12px 4px;
-  border: none;
-  background: none;
-  font-size: 11px;
-  font-weight: 500;
-  font-family: inherit;
-  letter-spacing: 0.02em;
-  color: var(--uw-text-tertiary);
-  cursor: pointer;
-  text-align: left;
-}
-.uw-tree-head:hover {
-  color: var(--uw-text-secondary);
-}
-.uw-tree-head .uw-chev {
-  font-size: 9px;
-  display: inline-flex;
-  transition: transform var(--uw-t-fast) var(--uw-ease);
-}
-.uw-tree-head[aria-expanded="false"] .uw-chev {
-  transform: rotate(-90deg);
-}
-.uw-tree-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.uw-tree-empty {
-  font-size: 12px;
-  color: var(--uw-text-quaternary);
-  padding: 2px 12px 6px 26px;
-}
 /* 列表不可用（内核未就绪/未登录）：如实提示＋重试，不伪装成空态 */
 .uw-tree-error {
   display: flex;
@@ -443,107 +402,13 @@
 .uw-tree-retry:hover {
   background: var(--uw-hover-bg);
 }
-.uw-srow {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 6px 12px;
-  border: none;
-  border-radius: 8px;
-  background: none;
-  font-size: 13px;
-  font-family: inherit;
-  color: var(--uw-text-nav);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--uw-t-fast) var(--uw-ease), color var(--uw-t-fast) var(--uw-ease);
-}
-.uw-srow:hover {
-  background: var(--uw-nav-item-bg);
-  color: var(--uw-text-primary);
-}
-.uw-srow-active,
-.uw-srow-active:hover {
-  background: var(--uw-selected-bg);
-  color: var(--uw-selected-fg);
-  font-weight: var(--uw-selected-weight);
-}
-.uw-srow .uw-sicon {
-  font-size: 14px;
-  flex: none;
-  display: inline-flex;
-  color: var(--uw-text-tertiary);
-}
-.uw-srow .uw-sname {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.uw-space-node {
-  display: flex;
-  flex-direction: column;
-}
-.uw-space-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-.uw-space-toggle {
-  padding-left: 8px;
-}
-.uw-space-toggle .uw-chev-sm {
-  font-size: 9px;
-  flex: none;
-  display: inline-flex;
-  color: var(--uw-text-quaternary);
-  transition: transform var(--uw-t-fast) var(--uw-ease);
-}
-.uw-space-toggle[aria-expanded="false"] .uw-chev-sm {
-  transform: rotate(-90deg);
-}
-.uw-space-count {
-  flex: none;
-  font-size: 11px;
-  color: var(--uw-text-quaternary);
-  font-variant-numeric: tabular-nums;
-}
-.uw-space-manage {
-  position: absolute;
-  right: 4px;
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--uw-radius-sm);
-  background: transparent;
-  color: var(--uw-text-tertiary);
-  font-size: 13px;
-  cursor: pointer;
-  transition: background var(--uw-t-fast) var(--uw-ease), color var(--uw-t-fast) var(--uw-ease);
-}
-.uw-space-manage:hover {
-  background: var(--uw-hover-bg);
-  color: var(--uw-action-primary-text);
-}
-.uw-space-children {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-left: 14px;
-}
 .uw-nav-item {
   position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 7px 12px;
-  border-radius: 8px;
+  border-radius: var(--uw-radius-sm);
   font-size: 13px;
   color: var(--uw-text-nav);
   text-decoration: none;
@@ -560,7 +425,7 @@
   font-weight: var(--uw-selected-weight);
 }
 .uw-nav-icon {
-  font-size: 15px;
+  font-size: 16px;
   display: inline-flex;
   flex: none;
 }

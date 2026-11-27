@@ -78,13 +78,23 @@ describe("关于与更新段（T-d08）", () => {
     expect(installConfirmed).toHaveBeenCalledTimes(1);
   });
 
-  it("已是最新：无新版本提示", async () => {
+  it.each([
+    [{ status: "up-to-date" }, "已是最新版本"],
+    [{ status: "silent-skip" }, "暂未配置更新源"],
+  ])("检查结果 %# 有明确界面", async (result, text) => {
     const user = userEvent.setup();
-    stubUpdater({ status: "up-to-date" }, {});
+    stubUpdater(result, {});
     renderSettings();
     await user.click(await screen.findByRole("button", { name: /检查更新/ }));
-    // 无提示卡（等待一轮微任务后仍不存在）
-    await Promise.resolve();
-    expect(screen.queryByTestId("update-available")).not.toBeInTheDocument();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it("下载被拒显示原因", async () => {
+    const user = userEvent.setup();
+    stubUpdater({ status: "available", version: "0.2.0" }, { status: "rejected", reason: "签名校验失败" });
+    renderSettings();
+    await user.click(await screen.findByRole("button", { name: /检查更新/ }));
+    await user.click(await screen.findByRole("button", { name: /下载更新/ }));
+    expect(await screen.findByText(/签名校验失败/)).toBeInTheDocument();
   });
 });

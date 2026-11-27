@@ -1,8 +1,13 @@
-import { useState } from "react";
 import { ThunderboltOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, List, Modal, Space, Tag, Typography, message } from "antd";
+import { Button, Space, Tag, Typography, message } from "antd";
+import { useState } from "react";
 import { detailOf, type MemoryEntryView, type SpaceRowView } from "../../api";
+import { DataList } from "../../components/ui/DataList";
+import { DataRow } from "../../components/ui/DataRow";
+import { DangerButton } from "../../components/ui/DangerButton";
+import { formatDateTime } from "../../format/datetime";
+import { useMemories } from "../../queries/workspace";
 
 function parseMemories(result: { status: number; body: Record<string, unknown> }): MemoryEntryView[] {
   if (result.status !== 200 || !Array.isArray(result.body.memories)) return [];
@@ -20,18 +25,10 @@ function parseMemories(result: { status: number; body: Record<string, unknown> }
 
 export function MemoryPanel({ space }: { space: SpaceRowView }) {
   const queryClient = useQueryClient();
-  const [pendingDelete, setPendingDelete] = useState<MemoryEntryView | null>(null);
-  const memoriesKey = ["space-memories", space.id];
-  const { data, isPending, error, refetch } = useQuery({
-    queryKey: memoriesKey,
-    queryFn: async () => {
-      const result = await window.uwork.workspace.memories(space.id);
-      if (result.status !== 200) throw new Error(detailOf(result));
-      return parseMemories(result);
-    },
-  });
-  const memories = data ?? [];
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: memoriesKey });
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const { data, isPending, error, refetch } = useMemories(space.id);
+  const memories = (data ?? []) as MemoryEntryView[];
+  const invalidate = () => queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "account" && query.queryKey[2] === "memories" });
 
   const dream = useMutation({
     mutationFn: () => window.uwork.workspace.dream(space.id),
@@ -53,7 +50,6 @@ export function MemoryPanel({ space }: { space: SpaceRowView }) {
     onSuccess: (outcome) => {
       if (outcome.status === 200) {
         message.success("记忆条目已删除");
-        setPendingDelete(null);
         void invalidate();
       } else {
         message.error(detailOf(outcome));
@@ -77,32 +73,18 @@ export function MemoryPanel({ space }: { space: SpaceRowView }) {
           <Button size="small" onClick={() => void refetch()}>重试</Button>
         </div>
       ) : memories.length > 0 ? (
-        <List size="small" dataSource={memories} renderItem={(entry) => (
-          <List.Item key={entry.id} actions={[
-            <Button key="delete" type="link" size="small" danger
-              onClick={() => setPendingDelete(entry)}>删除</Button>,
-          ]}>
-            <Space size="small" direction="vertical">
-              <Space size="small">
-                <Tag className={entry.kind === "digest" ? "uw-tag-gold" : "uw-tag-success"}>
-                  {entry.kind === "digest" ? "整理产物" : "会话记忆"}
-                </Tag>
-                <Typography.Text strong>{entry.title}</Typography.Text>
-              </Space>
-              <Typography.Text type="secondary" className="uw-memory-content">{entry.content}</Typography.Text>
-            </Space>
-          </List.Item>
+        <DataList items={memories} rowKey="id" render={(entry) => (
+          <DataRow key={entry.id} title={<Space size="small"><Tag className={entry.kind === "digest" ? "uw-tag-gold" : "uw-tag-success"}>{entry.kind === "digest" ? "整理产物" : "会话记忆"}</Tag><Typography.Text strong>{entry.title}</Typography.Text></Space>}
+            description={<Space orientation="vertical" size={4}><Typography.Text type="secondary" className="uw-memory-content">{expanded === entry.id ? entry.content : `${entry.content.slice(0, 80)}${entry.content.length > 80 ? "…" : ""}`}</Typography.Text><Typography.Text type="secondary">更新于 {formatDateTime(entry.updated_at)}</Typography.Text></Space>}
+            actions={<Space size={4}><Button type="link" size="small" onClick={() => void navigator.clipboard?.writeText(entry.content)}>复制</Button><Button type="link" size="small" onClick={() => setExpanded((value) => value === entry.id ? null : entry.id)}>{expanded === entry.id ? "收起" : "展开"}</Button><DangerButton type="link" size="small" confirmTitle="确认删除记忆条目"
+              confirmDescription="删除后该条记忆不再参与后续检索，且无法恢复。"
+              okText="删除" onConfirm={() => remove.mutate(entry.id)}>删除</DangerButton></Space>} />
         )} />
       ) : (
-        <Typography.Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+        <Typography.Text type="secondary" className="uw-block-note">
           暂无记忆条目；会话回写与整理产物将在此展示。
         </Typography.Text>
       )}
-      <Modal open={pendingDelete !== null} title="确认删除记忆条目" okText="删除" cancelText="取消"
-        onOk={() => { if (pendingDelete !== null) remove.mutate(pendingDelete.id); }}
-        onCancel={() => setPendingDelete(null)}>
-        删除后该条记忆不再参与后续检索，且无法恢复。
-      </Modal>
     </section>
   );
 }

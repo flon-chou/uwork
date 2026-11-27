@@ -27,6 +27,7 @@ import { registerChatIpc } from "./chat";
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
 const smokeIdentity = process.argv.includes("--smoke-identity");
+const smokeChat = process.argv.includes("--smoke-chat");
 // T-d09：冷启动计时（进程起点→主窗口加载完成；本机实测口径，真机分布按 Q-6 记阻断）
 const coldStartBench = process.argv.includes("--cold-start-bench");
 const coldStartBegin = performance.now();
@@ -77,6 +78,18 @@ async function bootstrap(): Promise<void> {
       app.exit(0);
     } catch (err) {
       console.error("SMOKE_FAIL", err);
+      app.exit(1);
+    }
+    return;
+  }
+  if (smokeChat) {
+    try {
+      const { runChatSmoke } = await import("./chat-smoke");
+      const passed = await runChatSmoke();
+      console.log(passed ? "SMOKE_PASS chat" : "SMOKE_FAIL chat");
+      app.exit(passed ? 0 : 1);
+    } catch (err) {
+      console.error("SMOKE_FAIL chat", err);
       app.exit(1);
     }
     return;
@@ -187,7 +200,7 @@ if (!app.requestSingleInstanceLock()) {
   // uwork:// 协议与实例间唤起监听先于 whenReady 注册（整改 T13/F-17：macOS 冷启动
   // open-url 在 ready 之前派发，晚注册即丢 token）；冒烟分支免系统级协议注册副作用，
   // 仅产品形态注册。
-  if (!smokeKernel && !smokeIdentity) {
+  if (!smokeKernel && !smokeIdentity && !smokeChat) {
     registerInviteProtocol();
   }
   void app.whenReady().then(bootstrap);

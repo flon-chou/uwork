@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import {
   BankOutlined, LogoutOutlined, SettingOutlined,
 } from "@ant-design/icons";
@@ -6,19 +5,19 @@ import { Button, Dropdown, Modal, Typography, message } from "antd";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { authStore } from "../authStore";
+import { useDataRoot } from "../queries/identity";
 
 export interface AccountMenuProps {
   email: string;
   accountId: string;
   hasOrg: boolean;
+  memoryOnly?: boolean;
 }
 
-export function AccountMenu({ email, accountId, hasOrg }: AccountMenuProps) {
+export function AccountMenu({ email, accountId, hasOrg, memoryOnly = false }: AccountMenuProps) {
   const navigate = useNavigate();
   const [logoutOpen, setLogoutOpen] = useState(false);
-  const { data: dataRoot } = useQuery({
-    queryKey: ["data-root"], staleTime: Infinity, queryFn: () => window.uwork.app.dataRoot(),
-  });
+  const { data: dataRoot } = useDataRoot();
 
   const logout = async () => {
     try {
@@ -40,7 +39,8 @@ export function AccountMenu({ email, accountId, hasOrg }: AccountMenuProps) {
         <div className="uw-account-info">
           <Typography.Text strong>{email}</Typography.Text>
           <Typography.Text type="secondary">账号 ID：{accountId}</Typography.Text>
-          <Typography.Text type="secondary">数据根：{dataRoot ?? "…"}</Typography.Text>
+          <Typography.Text type="secondary" ellipsis={{ tooltip: dataRoot ?? "…" }}>数据根：{dataRoot ?? "…"}</Typography.Text>
+          {memoryOnly && <Typography.Text type="warning">仅本次登录有效，退出后需重新登录。</Typography.Text>}
         </div>
       ),
     },

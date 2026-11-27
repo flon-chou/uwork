@@ -44,7 +44,7 @@ describe("ChatComposer", () => {
   it("多行文本域支持 Enter 发送、Shift+Enter 换行", async () => {
     const submit = vi.fn();
     wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a" onSubmit={submit} />);
-    const input = screen.getByPlaceholderText("输入内容，Enter 发送");
+    const input = screen.getByPlaceholderText("输入内容");
     expect(input.tagName).toBe("TEXTAREA");
     await userEvent.type(input, "你好");
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
@@ -56,14 +56,14 @@ describe("ChatComposer", () => {
   it("空输入按 Enter 不提交", () => {
     const submit = vi.fn();
     wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a" onSubmit={submit} />);
-    fireEvent.keyDown(screen.getByPlaceholderText("输入内容，Enter 发送"), { key: "Enter" });
+    fireEvent.keyDown(screen.getByPlaceholderText("输入内容"), { key: "Enter" });
     expect(submit).not.toHaveBeenCalled();
   });
 
   it("输入法组合回车不提交", () => {
     const submit = vi.fn();
     wrapper(<StatefulComposer value="你好" onSubmit={submit} />);
-    const input = screen.getByPlaceholderText("输入内容，Enter 发送");
+    const input = screen.getByPlaceholderText("输入内容");
     fireEvent.compositionStart(input);
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229, isComposing: true });
     fireEvent.compositionEnd(input);
@@ -110,6 +110,6 @@ describe("ChatComposer", () => {
       spaces={[pickerSpace("s1", "空间一")]} spaceId="s1" />);
     expect(screen.getByRole("button", { name: "工作空间" })).toBeEnabled();
     expect(screen.getByRole("combobox", { name: "模型" })).toBeEnabled();
-    expect(screen.getByPlaceholderText("输入内容，Enter 发送").tabIndex).toBe(0);
+    expect(screen.getByPlaceholderText("输入内容").tabIndex).toBe(0);
   });
 });

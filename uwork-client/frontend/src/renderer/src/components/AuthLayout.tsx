@@ -9,7 +9,7 @@ import { BrandSeal } from "./BrandSeal";
 import "./auth.css";
 
 const FEATURES = [
-  { icon: <SafetyCertificateOutlined />, text: "本地内核 · 数据不出域" },
+  { icon: <SafetyCertificateOutlined />, text: "本地内核 · 文档本地解析" },
   { icon: <FileTextOutlined />, text: "公文口径 · 模板沉淀" },
   { icon: <AppstoreOutlined />, text: "能力市场 · 按需装配" },
 ];

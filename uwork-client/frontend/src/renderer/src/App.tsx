@@ -7,7 +7,7 @@ import { Register } from "./pages/Register";
 import InvitedRegister from "./pages/InvitedRegister";
 import Organization from "./pages/Organization";
 // 阶段 5 T-d03：计费页（余额/批次卡与转化引导）
-import { Billing } from "./pages/Billing";
+import { BillingPage } from "./pages/billing/BillingPage";
 // 阶段 5 T-d07：设置页（外观三选一＋皮肤）
 import { Settings } from "./pages/Settings";
 // 阶段 5 T-d09：离线横幅（断网边界提示；登录态在外壳主卡内常挂）
@@ -40,25 +40,16 @@ function ChatRouteWithParams() {
 function GuestFrame({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   return (
-    <div className="uw-shell uw-recipe-shell" style={{ flexDirection: "column" }}>
+    <div className="uw-shell uw-recipe-shell uw-guest-shell">
       <OfflineBanner />
-      <div
-        className="uw-drag"
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          padding: "10px 20px",
-          flex: "none",
-        }}
-      >
-        <span style={{ fontSize: 15, fontWeight: 700 }}>UWork</span>
-        <span style={{ flex: 1 }} />
+      <div className="uw-drag uw-guest-head">
+        <span className="uw-guest-brand">UWork</span>
+        <span className="uw-guest-spacer" />
         <Button type="primary" size="small" onClick={() => navigate("/login")}>
           登录
         </Button>
       </div>
-      <div className="uw-main uw-recipe-canvas" style={{ margin: "0 6px 6px" }}>
+      <div className="uw-main uw-recipe-canvas uw-guest-main">
         {children}
       </div>
     </div>
@@ -80,7 +71,7 @@ export function App() {
       }
       authStore.setRestoreStatus(result.restore_status);
       if (result.account !== null && result.restore_status === "restored") {
-        authStore.set({ accountId: result.account.account_id, email: result.account.email });
+        authStore.set({ accountId: result.account.account_id, email: result.account.email, sessionPersistence: result.session_persistence });
       } else if (result.restore_status === "logged_out") {
         authStore.set(null);
       }
@@ -106,7 +97,7 @@ export function App() {
         <div className="uw-page-inner-narrow">
           <Alert type="warning" showIcon title="登录状态暂时无法恢复"
             description="持久会话已保留。请检查网络或本地内核后重试。" />
-          <Button style={{ marginTop: 12 }} onClick={() => void runRestore()}>重试恢复</Button>
+          <Button className="uw-create-space" onClick={() => void runRestore()}>重试恢复</Button>
         </div>
       </div>
     );
@@ -126,7 +117,7 @@ export function App() {
       case "/forgot": return <Forgot />;
       case "/invite": return inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />;
       case "/organization": return guarded(<Organization />);
-      case "/billing": return loggedIn ? <AppShell><Billing /></AppShell> : <GuestFrame><Billing /></GuestFrame>;
+      case "/billing": return loggedIn ? <AppShell><BillingPage /></AppShell> : <GuestFrame><BillingPage /></GuestFrame>;
       case "/chat": return guarded(<Chat sessionId={null} agentId={null} />);
       case "/chat/:sessionId/:agentId": return guarded(<ChatRouteWithParams />);
       case "/knowledge": return guarded(<Knowledge />);

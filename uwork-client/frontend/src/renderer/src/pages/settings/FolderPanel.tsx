@@ -1,11 +1,15 @@
 import { useState } from "react";
 import { FolderOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Checkbox, List, Modal, Space, Tag, Typography, message } from "antd";
+import { Button, Checkbox, Modal, Space, Tag, Typography, message } from "antd";
 import { codeOf, detailOf, type FolderRowView, type SpaceRowView } from "../../api";
 import { parseFolders } from "../../workspaceSpaces";
+import { DataList } from "../../components/ui/DataList";
+import { DataRow } from "../../components/ui/DataRow";
+import { DangerButton } from "../../components/ui/DangerButton";
+import { useWorkspaceFolders } from "../../queries/workspace";
 
-type ConfirmAction = { kind: "primary" | "unbind"; folder: FolderRowView } | null;
+type ConfirmAction = { kind: "primary"; folder: FolderRowView } | null;
 
 export function FolderPanel({ space }: { space: SpaceRowView }) {
   const queryClient = useQueryClient();
@@ -14,17 +18,9 @@ export function FolderPanel({ space }: { space: SpaceRowView }) {
   const [confirmed, setConfirmed] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
-  const foldersKey = ["space-folders", space.id];
-  const { data, isPending, error, refetch } = useQuery({
-    queryKey: foldersKey,
-    queryFn: async () => {
-      const result = await window.uwork.workspace.folders(space.id);
-      if (result.status !== 200) throw new Error(detailOf(result));
-      return parseFolders(result);
-    },
-  });
+  const { data, isPending, error, refetch } = useWorkspaceFolders(space.id);
   const folders = data ?? [];
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: foldersKey });
+  const invalidate = () => queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "account" && query.queryKey[2] === "workspace-folders" });
 
   const bindFolder = useMutation({
     mutationFn: (input: { path: string; confirmed: boolean }) =>
@@ -37,6 +33,7 @@ export function FolderPanel({ space }: { space: SpaceRowView }) {
         setConfirmed(false);
         setActionError(null);
         void invalidate();
+        setPendingPath(null);
       } else if (codeOf(outcome) === "SPACE_FOLDER_CONFIRM_REQUIRED") {
         setNeedConfirm(true);
         setConfirmed(false);
@@ -104,23 +101,15 @@ export function FolderPanel({ space }: { space: SpaceRowView }) {
           <Button size="small" onClick={() => void refetch()}>重试</Button>
         </div>
       ) : folders.length > 0 ? (
-        <List size="small" dataSource={folders} renderItem={(folder) => (
-          <List.Item key={folder.id} actions={[
-            folder.is_primary ? <Tag key="primary" className="uw-tag-primary">主文件夹</Tag> : (
-              <Button key="set-primary" type="link" size="small"
-                onClick={() => setConfirmAction({ kind: "primary", folder })}>设为主</Button>
-            ),
-            <Button key="unbind" type="link" size="small" danger
-              onClick={() => setConfirmAction({ kind: "unbind", folder })}>解绑</Button>,
-          ]}>
-            <Space size="small">
-              {folder.real_path}
-              {!folder.available && <Tag className="uw-tag-error">已失效</Tag>}
-            </Space>
-          </List.Item>
+        <DataList items={folders} rowKey="id" render={(folder) => (
+          <DataRow key={folder.id} title={folder.real_path} description={!folder.available ? <Tag className="uw-tag-error">已失效</Tag> : null}
+            actions={folder.is_primary ? <Tag className="uw-tag-primary">主文件夹</Tag> : <Button type="link" size="small" onClick={() => setConfirmAction({ kind: "primary", folder })}>设为主</Button>}
+            leading={<DangerButton type="link" size="small" confirmTitle="确认解绑文件夹"
+              confirmDescription="解绑只移除工作空间绑定，磁盘文件保留；被执行根占用时内核会拒绝。"
+              okText="确认解绑" onConfirm={() => unbind.mutate(folder.id)}>解绑</DangerButton>} />
         )} />
       ) : (
-        <Typography.Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+        <Typography.Text type="secondary" className="uw-block-note">
           暂无绑定文件夹；无绑定时新会话执行根回落账号层空间目录（§8.2）。
         </Typography.Text>
       )}
@@ -128,7 +117,7 @@ export function FolderPanel({ space }: { space: SpaceRowView }) {
         onClick={() => void chooseFolder()}>
         添加文件夹
       </Button>
-      {pendingPath !== null && <Typography.Text type="secondary">{pendingPath}</Typography.Text>}
+      {pendingPath !== null && needConfirm && <Typography.Text type="secondary">{pendingPath}</Typography.Text>}
       {needConfirm && (
         <div className="uw-ws-confirm-row">
           <Checkbox checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)}>
@@ -153,12 +142,6 @@ export function FolderPanel({ space }: { space: SpaceRowView }) {
         onOk={() => { if (confirmAction !== null) setPrimary.mutate(confirmAction.folder.id); }}
         onCancel={() => setConfirmAction(null)}>
         设主后会影响之后新建会话的执行根，已有会话仍使用原执行根快照。
-      </Modal>
-      <Modal open={confirmAction?.kind === "unbind"} title="确认解绑文件夹"
-        okText="确认解绑" cancelText="取消"
-        onOk={() => { if (confirmAction !== null) unbind.mutate(confirmAction.folder.id); }}
-        onCancel={() => setConfirmAction(null)}>
-        解绑只移除工作空间绑定，磁盘文件保留；被执行根占用时内核会拒绝。
       </Modal>
     </section>
   );

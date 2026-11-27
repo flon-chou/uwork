@@ -1,0 +1,14 @@
+{
+  "account_runtime": "isolated",
+  "kernel": "real",
+  "preload_ipc": "real",
+  "upstream": "simulated-openai-compatible",
+  "rendered": {
+    "tool": true,
+    "final": true,
+    "crashed": false,
+    "route": "2026-11-27 02:49:38"
+  },
+  "console_errors": [],
+  "screenshot": "electron-chat-smoke.png"
+}

@@ -84,15 +84,19 @@
   --uw-pressed-bg: rgba(31, 42, 36, 0.08);
 
   /* 状态色容器 */
+  --uw-status-success-text: #137540;
   --uw-status-success-icon: #1a8a4a;
   --uw-status-success-bg: #edf7ef;
   --uw-status-success-border: #b5dfc0;
+  --uw-status-warning-text: #8f5d00;
   --uw-status-warning-icon: #b97d10;
   --uw-status-warning-bg: #fdf6e3;
   --uw-status-warning-border: #ecd9a0;
+  --uw-status-error-text: #b3261e;
   --uw-status-error-icon: #cf3f3f;
   --uw-status-error-bg: #fbeeec;
   --uw-status-error-border: #f0c4be;
+  --uw-status-info-text: #1b5f7d;
   --uw-status-info-icon: #2b7ea1;
   --uw-status-info-bg: #eef6f9;
   --uw-status-info-border: #bcdde8;
@@ -105,6 +109,7 @@
   --uw-accent-seal-bg: #faf0ec;
   --uw-accent-seal-border: #ecc9bd;
   --uw-accent-gold: #a87b12;
+  --uw-accent-gold-text: #7a5600;
   --uw-accent-gold-bg: #faf4e4;
   --uw-accent-gold-border: #e6d3a0;
 
@@ -186,7 +191,7 @@
   --uw-action-primary-active: #4cc0a6;
   --uw-action-primary-soft: rgba(63, 174, 148, 0.16);
   --uw-action-ring: rgba(63, 174, 148, 0.45);
-  --uw-action-gradient-primary: linear-gradient(180deg, #35a68c, #237a66);
+  --uw-action-gradient-primary: linear-gradient(180deg, #35a68c, #2f9d84);
   --uw-action-disabled-bg: #262e26;
   --uw-action-keylight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 
@@ -203,15 +208,19 @@
   --uw-hover-brand: rgba(63, 174, 148, 0.1);
   --uw-pressed-bg: rgba(237, 234, 226, 0.1);
 
+  --uw-status-success-text: #4ade80;
   --uw-status-success-icon: #4ade80;
   --uw-status-success-bg: rgba(74, 222, 128, 0.12);
   --uw-status-success-border: rgba(74, 222, 128, 0.35);
+  --uw-status-warning-text: #fbbf24;
   --uw-status-warning-icon: #fbbf24;
   --uw-status-warning-bg: rgba(251, 191, 36, 0.12);
   --uw-status-warning-border: rgba(251, 191, 36, 0.35);
+  --uw-status-error-text: #fca5a5;
   --uw-status-error-icon: #f87171;
   --uw-status-error-bg: rgba(248, 113, 113, 0.12);
   --uw-status-error-border: rgba(248, 113, 113, 0.28);
+  --uw-status-info-text: #60c5fa;
   --uw-status-info-icon: #38bdf8;
   --uw-status-info-bg: rgba(56, 189, 248, 0.12);
   --uw-status-info-border: rgba(56, 189, 248, 0.35);
@@ -223,6 +232,7 @@
   --uw-accent-seal-bg: rgba(224, 112, 90, 0.12);
   --uw-accent-seal-border: rgba(224, 112, 90, 0.35);
   --uw-accent-gold: #d9a514;
+  --uw-accent-gold-text: #e5b21e;
   --uw-accent-gold-bg: rgba(217, 165, 20, 0.12);
   --uw-accent-gold-border: rgba(217, 165, 20, 0.35);
 

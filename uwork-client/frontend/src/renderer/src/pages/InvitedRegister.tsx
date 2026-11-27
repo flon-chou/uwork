@@ -8,11 +8,14 @@ import {useEffect, useState} from "react";
 import {useNavigate} from "react-router";
 import {AuthLayout} from "../components/AuthLayout";
 import {useAuthStore, useRestoreStatus} from "../authStore";
+import {PASSWORD_RULE_TEXT, passwordProblems} from "../auth/passwordRule";
+import {detailOf} from "../api";
 
 
 export default function InvitedRegister({token}: {token: string}) {
   const [submitting, setSubmitting] = useState(false);
   const [emailMismatch, setEmailMismatch] = useState(false);
+  const [acceptError, setAcceptError] = useState<string | null>(null);
   const navigate = useNavigate();
   const restoreStatus = useRestoreStatus();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
@@ -26,9 +29,8 @@ export default function InvitedRegister({token}: {token: string}) {
         navigate("/organization");
         return;
       }
-      if (result.body.code === "INVITATION_EMAIL_MISMATCH") {
-        setEmailMismatch(true);
-      }
+      if (result.body.code === "INVITATION_EMAIL_MISMATCH") setEmailMismatch(true);
+      else setAcceptError(detailOf(result));
     })();
   }, [token, navigate, restoreStatus, accountId]);
 
@@ -44,7 +46,7 @@ export default function InvitedRegister({token}: {token: string}) {
         navigate("/login");
         return;
       }
-      message.error(`建号失败：${String(result.body.detail ?? result.body.code ?? result.status)}（失败整体回滚，可重试）`);
+      message.error(`建号失败：${detailOf(result)}，可重试`);
     } finally {
       setSubmitting(false);
     }
@@ -64,6 +66,7 @@ export default function InvitedRegister({token}: {token: string}) {
 
   return (
     <AuthLayout title="接受组织邀请" subtitle="设置密码后一步建号并加入组织。">
+      {acceptError !== null && <Alert type="error" title={acceptError} />}
       {emailMismatch ? (
         <>
           <Typography.Paragraph type="warning">
@@ -87,10 +90,13 @@ export default function InvitedRegister({token}: {token: string}) {
             name="password"
             rules={[
               {required: true, message: "请输入密码"},
-              {min: 10, message: "至少 10 个字符"},
+              {validator: (_rule, value: string) => {
+                const problems = passwordProblems(value ?? "");
+                return problems.length === 0 ? Promise.resolve() : Promise.reject(new Error(problems.join("；")));
+              }},
             ]}
           >
-            <Input.Password placeholder="≥10 字符，非纯数字/纯字母" />
+            <Input.Password placeholder={PASSWORD_RULE_TEXT} />
           </Form.Item>
           <Button type="primary" htmlType="submit" loading={submitting} block>
             完成建号并加入

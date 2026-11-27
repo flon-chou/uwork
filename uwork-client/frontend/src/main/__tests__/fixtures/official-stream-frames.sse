@@ -1,5 +1,5 @@
 # 官方 AgentScope 2.0.12 SSE 帧形状看守夹具
-# 由 tests/test_official_stream_frames.py 起真实内核与仿真上游后生成；动态 ID 在比对前归一。
+# 由 tests/test_official_stream_frames.py 起真实内核与仿真上游后生成；动态 ID 与路径在比对前归一。
 
 event: message
 data: {"type":"CUSTOM","name":"chat_input_started","value":{"queue_item_id":"<queue-id>"}}
@@ -9,6 +9,30 @@ data: {"type":"REPLY_START","reply_id":"<reply-id>","name":"<agent-id>"}
 
 event: message
 data: {"type":"HINT_BLOCK","reply_id":"<reply-id>","block_id":"<block-id>"}
+
+event: message
+data: {"type":"MODEL_CALL_START","reply_id":"<reply-id>"}
+
+event: message
+data: {"type":"TOOL_CALL_START","reply_id":"<reply-id>","tool_call_id":"<tool-id>","tool_call_name":"Read"}
+
+event: message
+data: {"type":"TOOL_CALL_DELTA","reply_id":"<reply-id>","tool_call_id":"<tool-id>","delta":"{\"file_path\": \"<path>\"}"}
+
+event: message
+data: {"type":"TOOL_CALL_END","reply_id":"<reply-id>","tool_call_id":"<tool-id>"}
+
+event: message
+data: {"type":"MODEL_CALL_END","reply_id":"<reply-id>","finished_reason":"completed"}
+
+event: message
+data: {"type":"TOOL_RESULT_START","reply_id":"<reply-id>","tool_call_id":"<tool-id>","tool_call_name":"Read"}
+
+event: message
+data: {"type":"TOOL_RESULT_TEXT_DELTA","reply_id":"<reply-id>","tool_call_id":"<tool-id>","delta":"     1\tfixture tool content"}
+
+event: message
+data: {"type":"TOOL_RESULT_END","reply_id":"<reply-id>","tool_call_id":"<tool-id>","state":"success"}
 
 event: message
 data: {"type":"MODEL_CALL_START","reply_id":"<reply-id>"}

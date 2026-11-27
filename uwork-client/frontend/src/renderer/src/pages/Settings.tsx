@@ -16,7 +16,7 @@ export function Settings({ section = "models" }: SettingsProps) {
   const split = section === "memory" || section === "workspaces";
   return (
     <div className={`uw-page${split ? " uw-settings-split-page" : ""}`}>
-      <div className={`uw-page-inner${section === "models" ? "" : "-narrow"}${split ? " uw-settings-split-inner" : ""}`}>
+      <div className={`uw-page-inner-narrow${split ? " uw-settings-split-inner" : ""}`}>
         <div className="uw-page-head">
           <div>
             <h1 className="uw-page-title">{current.label}</h1>

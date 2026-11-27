@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Billing } from "../../pages/Billing";
+import { BillingPage } from "../../pages/billing/BillingPage";
 import { RoundCostTail } from "../LedgerTable";
 import { authStore } from "../../authStore";
 import type { AuthCallResult } from "../../api";
@@ -36,8 +36,8 @@ function renderBilling() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <Billing />
+      <MemoryRouter initialEntries={["/billing?tab=usage"]}>
+        <BillingPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -115,15 +115,10 @@ describe("消费明细页（T-d04 半边）", () => {
     expect(within(usageRow).queryByText("记忆整理")).not.toBeInTheDocument();
   });
 
-  it("轮次消耗只按当前 reply_id 汇总，不取全局最近一条", async () => {
-    stubLedger([
-      { occurred_at: "2026-11-23T01:00:00Z", type: "consume", credits: "-2.0000", lot_id: "l1", ref_type: "usage", ref_id: "reply-current", precision: "final" },
-      { occurred_at: "2026-11-23T02:00:00Z", type: "consume", credits: "-99.0000", lot_id: "l1", ref_type: "usage", ref_id: "reply-other", precision: "final" },
-    ]);
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><RoundCostTail replyId="reply-current" /></QueryClientProvider>);
-    expect(await screen.findByText("本轮消耗 2 积分")).toBeInTheDocument();
-    expect(screen.queryByText(/99/)).toBeNull();
+  it("轮次尾部只提供消耗明细链接，不显示永不结算状态", () => {
+    render(<RoundCostTail />);
+    expect(screen.getByRole("link", { name: "消耗明细" })).toHaveAttribute("href", "/billing?tab=usage");
+    expect(screen.queryByText(/结算中/)).toBeNull();
   });
 
   it("分页信息展示（page/size/total）", async () => {

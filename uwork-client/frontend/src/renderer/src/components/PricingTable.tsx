@@ -8,11 +8,7 @@ import { Alert, Table, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { ModelPriceView } from "../api";
 import { formatRatio, usePricing } from "../pricing";
-
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
+import { formatDate } from "../format/datetime";
 
 export function PricingAnnounce() {
   const { data } = usePricing();
@@ -22,11 +18,11 @@ export function PricingAnnounce() {
       data-testid="pricing-announce"
       type="info"
       showIcon
-      message="价格变更公告"
+      title="价格变更公告"
       description={
         <div>
           {data.upcoming?.map((item) => (
-            <Typography.Paragraph key={`${item.model_id}-${item.rate_version}`} style={{ marginBottom: 2 }}>
+            <Typography.Paragraph key={`${item.model_id}-${item.rate_version}`} className="uw-price-band">
               {item.model_id}：{formatDate(item.effective_from)} 起 输入{" "}
               {item.old_price.input_credits_per_ktok} → {item.new_price.input_credits_per_ktok}、
               输出 {item.old_price.output_credits_per_ktok} → {item.new_price.output_credits_per_ktok}、
@@ -79,13 +75,6 @@ const COLUMNS: ColumnsType<ModelPriceView> = [
     dataIndex: "cache_write_credits_per_ktok",
     key: "cache_write",
   },
-  {
-    title: "分时规则",
-    dataIndex: "time_bands",
-    key: "time_bands",
-    render: (bands: ModelPriceView["time_bands"]) =>
-      bands.length === 0 ? "—" : `${bands.length} 条（悬浮模型行查看）`,
-  },
 ];
 
 export function PricingTable() {
@@ -94,7 +83,7 @@ export function PricingTable() {
     <div>
       <PricingAnnounce />
       <Table
-        style={{ marginTop: 12 }}
+        className="uw-pricing-table"
         loading={isLoading}
         rowKey="model_id"
         columns={COLUMNS}
@@ -107,7 +96,7 @@ export function PricingTable() {
               <Typography.Text type="secondary">无分时规则</Typography.Text>
             ) : (
               record.time_bands.map((band) => (
-                <Typography.Paragraph key={band.id} style={{ marginBottom: 2 }}>
+                <Typography.Paragraph key={band.id} className="uw-price-band">
                   {band.band_start}–{band.band_end}{" "}
                   {band.pricing_mode === "multiplier"
                     ? `${Math.round((band.multiplier ?? 0) * 10)} 折`

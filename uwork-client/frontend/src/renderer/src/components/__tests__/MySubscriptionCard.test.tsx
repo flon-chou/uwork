@@ -61,10 +61,11 @@ describe("MySubscriptionCard 四态", () => {
     expect(await screen.findByRole("button", { name: /升\s*级/ })).toBeInTheDocument();
   });
 
-  it("展示当前订阅快照标识与商品要素", async () => {
+  it("展示当前订阅商品要素，不暴露快照标识与代码", async () => {
     renderCard("active");
-    expect(await screen.findByText("个人快照套餐（personal-plan-code）")).toBeInTheDocument();
-    expect(screen.getByText("snap-old")).toBeInTheDocument();
+    expect(await screen.findByText("个人快照套餐")).toBeInTheDocument();
+    expect(screen.queryByText("snap-old")).not.toBeInTheDocument();
+    expect(screen.queryByText(/personal-plan-code/)).not.toBeInTheDocument();
     expect(screen.getByText("50（赠送 5）")).toBeInTheDocument();
     expect(screen.getByText("30 天")).toBeInTheDocument();
   });

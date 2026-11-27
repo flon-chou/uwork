@@ -36,13 +36,28 @@ const forbidden = [
   ["旧工作空间重命名 IPC", /\bworkspace:rename\b|\bworkspace\.rename\s*\(/],
   ["手输工作空间文件夹路径", /绑定目录路径|本机目录绝对路径/],
   ["旧工作空间独立页", /["'`]\/workspace(?:[?"'`#]|$)|pages\/Workspace\.tsx|pages\/workspace\.css/],
+  ["主进程原始事件载荷", /\bevent\.raw\b/],
+  ["旧流归约器", /\b(applyStreamEvent|ChatStreamState|ChatStreamItem|initialChatStreamState)\b|chatStreamReducer/],
+  ["旧提示组件", /\b(CreditGuard|RetrievalFailureNotice|MigrationHint)\b/],
+  ["旧会话行元信息", /\.uw-session-meta\b|\.uw-brand-text\b|\.uw-brand-sub\b/],
+  ["旧手写会话树", /\.uw-(?:tree-group|tree-head|tree-body|space-row|space-toggle|space-count|space-manage|space-children|srow|sicon|sname|chev|chev-sm)\b|\.uw-space-node\s*\{/],
+  ["旧对话占位样式", /\.uw-chat-empty-greet\b|\.uw-chat-head-spacer\b/],
+  ["旧浮层配方", /\.uw-recipe-float\b|\.uw-recipe-modal\b/],
+  ["全局 important 覆写", /!important/],
+  ["旧组织模型常量", /\bKNOWN_MODELS\b/],
+  ["重复倍率组件", /\bModelRatioColumn\b/],
+  ["旧计费页", /pages\/Billing|pages\/billing\.css|["'`]\.\.\/Billing["'`]/],
+  ["旧查询键", /["'`](?:billing-balance|me-subscription|billing-plans|me-ledger)["'`]|\["chat",\s*"sidebar"\]/],
+  ["旧密码强度实现", /\bpasswordStrength\b/],
+  ["弃用列表组件", /<List\b/],
+  ["弃用 Alert 属性", /<Alert\b[^>]*\bmessage\s*=/s],
+  ["弃用 Space 属性", /<Space\b[^>]*\bdirection\s*=/s],
 ];
 
 for (const file of productionFiles) {
   const source = readFileSync(file, "utf8");
   const relative = path.relative(root, file);
   for (const [label, pattern] of forbidden) {
-    if (label === "旧事件字段" && relative.endsWith("pages/Chat.tsx") === false) continue;
     if (pattern.test(source)) failures.push(`${relative}: 退役项仍存在（${label}）`);
   }
   if (relative !== "uwork-client/frontend/src/renderer/src/routes.ts"
@@ -58,6 +73,14 @@ for (const file of productionFiles) {
       && relative !== "uwork-client/frontend/src/renderer/src/components/PlanPurchaseFlow.tsx") {
     failures.push(`${relative}: 套餐下单调用点不在 PlanPurchaseFlow`);
   }
+  if (/\binterface\s+StreamEvent\b|\btype\s+StreamEvent\s*=/.test(source)
+      && relative !== "uwork-client/frontend/src/shared/chat-events.ts") {
+    failures.push(`${relative}: StreamEvent 声明不在共享模块`);
+  }
+  if (relative.endsWith("pages/settings/ModelsPreferencesPage.tsx")
+      && /<select\b|type=["']range["']/.test(source)) {
+    failures.push(`${relative}: 模型偏好仍使用原生控件`);
+  }
 }
 
 for (const retired of [
@@ -70,6 +93,14 @@ for (const retired of [
   "uwork-client/frontend/src/renderer/src/pages/Workspace.tsx",
   "uwork-client/frontend/src/renderer/src/pages/workspace.css",
   "uwork-client/frontend/src/renderer/src/pages/__tests__/Workspace.test.tsx",
+  "uwork-client/frontend/src/renderer/src/pages/chatStreamReducer.ts",
+  "uwork-client/frontend/src/renderer/src/pages/__tests__/chatStreamReducer.test.ts",
+  "uwork-client/frontend/src/renderer/src/components/CreditGuard.tsx",
+  "uwork-client/frontend/src/renderer/src/components/RetrievalFailureNotice.tsx",
+  "uwork-client/frontend/src/renderer/src/components/MigrationHint.tsx",
+  "uwork-client/frontend/src/renderer/src/components/ModelRatioColumn.tsx",
+  "uwork-client/frontend/src/renderer/src/pages/Billing.tsx",
+  "uwork-client/frontend/src/renderer/src/pages/billing.css",
 ]) {
   if (existsSync(path.join(root, retired))) failures.push(`${retired}: 退役文件仍存在`);
 }

@@ -101,6 +101,22 @@ describe("展开钮避让", () => {
 });
 
 describe("进入会话口径（复核修复）", () => {
+  it.each(["/", "/chat"])("%s 的新会话在位", async (route) => {
+    renderShell(route);
+    expect(await screen.findByRole("button", { name: /新会话/ })).toHaveClass("uw-newchat-current");
+  });
+
+  it("打开已有会话时新会话不在位", async () => {
+    renderShell("/chat/sess-a/agent-1");
+    expect(await screen.findByRole("button", { name: /新会话/ })).not.toHaveClass("uw-newchat-current");
+  });
+
+  it("任何路由都不渲染全页迁移引导条", async () => {
+    renderShell("/");
+    await screen.findByLabelText("会话与空间列表");
+    expect(screen.queryByTestId("migration-hint")).toBeNull();
+  });
+
   it("「新会话」只准备草稿并进入 /chat，不预建会话", async () => {
     renderShell();
     await userEvent.click(screen.getByRole("button", { name: /新会话/ }));

@@ -23,14 +23,14 @@ const sessions = {
   }],
 };
 
-function renderList(route = "/chat") {
+function renderList(route = "/chat", view: typeof sessions | { status: number; by_session: typeof sessions.by_session; spaces: typeof sessions.spaces } = sessions) {
   const migrate = vi.fn().mockResolvedValue({ status: 200, body: {} });
   const interrupt = vi.fn().mockResolvedValue({ status: 200, body: {} });
   const prepareDraft = vi.fn().mockResolvedValue({ status: 200 });
   const update = vi.fn().mockResolvedValue({ status: 200, body: {} });
   vi.stubGlobal("uwork", {
     chat: {
-      listSessions: vi.fn().mockResolvedValue(sessions),
+      listSessions: vi.fn().mockResolvedValue(view),
       interrupt,
       prepareDraft,
     },
@@ -60,21 +60,36 @@ afterEach(() => {
 });
 
 describe("SessionList（Conversations）", () => {
-  it("渲染两组、相对时间与状态，会话行无图标而空间行保留图标", async () => {
+  it("渲染两组与状态点，会话行内无时间且无图标", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-24T07:30:00Z"));
     renderList();
     expect(await screen.findByText("按会话")).toBeInTheDocument();
     expect(await screen.findByText("自定义空间")).toBeInTheDocument();
     const spaceLabel = await screen.findByText("公文整理");
-    expect(screen.getByText("运行中")).toBeInTheDocument();
-    expect(screen.getAllByText("等待确认").length).toBeGreaterThan(0);
-    expect(screen.getByText("25分钟前")).toBeInTheDocument();
+    expect(screen.queryByText("运行中")).toBeNull();
+    expect(screen.queryByText("25分钟前")).toBeNull();
+    expect(screen.getByText("空间会话").closest("li")?.querySelector(".uw-session-status-running")).not.toBeNull();
+    expect(screen.getByText("按会话一").closest("li")?.querySelector(".uw-session-status")).toBeNull();
     const sessionRow = screen.getByText("按会话一").closest("li");
     const spaceRow = spaceLabel.closest("li");
     expect(sessionRow?.querySelector(".ant-conversations-icon")).toBeNull();
     expect(spaceRow?.querySelector(".ant-conversations-icon")).not.toBeNull();
     expect(screen.queryByText("model-a")).toBeNull();
+  });
+
+  it("悬停会话标题显示详情浮窗", async () => {
+    renderList();
+    await userEvent.hover(await screen.findByText("按会话一"));
+    expect(await screen.findByText("model-a")).toBeInTheDocument();
+    expect(screen.getByText(/2026-11-24/)).toBeInTheDocument();
+  });
+
+  it("没有自定义空间时不显示会话菜单与空分组", async () => {
+    renderList("/chat", { status: 200, by_session: sessions.by_session, spaces: [] });
+    await screen.findByText("按会话一");
+    expect(screen.queryByRole("button", { name: "迁移会话 按会话一" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "自定义空间" })).toBeNull();
   });
 
   it("迁移触发钮是图标钮且仅随悬停浮出", async () => {

@@ -43,6 +43,14 @@ describe("MemoryPage", () => {
     expect(container.innerHTML).not.toMatch(/\/(Users|home|memory)\//);
   });
 
+  it("记忆条目可展开全文、复制并显示更新时间", async () => {
+    setup();
+    await userEvent.click(await screen.findByRole("button", { name: "公文整理" }));
+    expect((await screen.findAllByText(/2026-11-23/)).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "展开" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "复制" }).length).toBeGreaterThan(0);
+  });
+
   it("立即整理调用 spaceId，删除单条需二次确认", async () => {
     const { dream, deleteMemory } = setup();
     await userEvent.click(await screen.findByRole("button", { name: "公文整理" }));

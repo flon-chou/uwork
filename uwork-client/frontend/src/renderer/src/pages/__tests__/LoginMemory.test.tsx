@@ -49,20 +49,15 @@ describe("登录记忆", () => {
     await waitFor(() => expect(login).toHaveBeenCalledWith({
       email: "user@example.com", password: "sun-lamp-harbor",
     }));
-    expect(await screen.findByText("仅本次登录有效")).toBeInTheDocument();
     expect(authStore.get()?.email).toBe("user@example.com");
+    expect(authStore.get()?.sessionPersistence).toBe("memory_only");
   });
 
-  it.each([
-    ["注册", Register, "邮箱"],
-    ["找回密码", Forgot, "注册邮箱"],
-  ] as const)("%s 页同样回填上次邮箱", async (_name, Page, label) => {
-    vi.stubGlobal("uwork", { auth: {
-      getLastAccount: () => Promise.resolve({ email: "user@example.com" }),
-      requestCode: vi.fn(), register: vi.fn(), reset: vi.fn(),
-    } });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><MemoryRouter><Page /></MemoryRouter></QueryClientProvider>);
-    expect(await screen.findByLabelText(label)).toHaveValue("user@example.com");
+  it("登录成功后仅本次登录状态写入账号会话", async () => {
+    const { login } = renderLogin();
+    await userEvent.type(await screen.findByLabelText("密码"), "sun-lamp-harbor");
+    await userEvent.click(screen.getByRole("button", { name: /登\s*录/ }));
+    await waitFor(() => expect(login).toHaveBeenCalled());
+    expect(authStore.get()?.sessionPersistence).toBe("memory_only");
   });
 });

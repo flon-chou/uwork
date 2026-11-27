@@ -41,13 +41,13 @@ export function PricingCalculator({ models }: { models: ModelPriceView[] }) {
   );
   const ceil = Math.ceil(raw);
   return (
-    <Space direction="vertical" style={{ width: "100%" }} data-testid="pricing-calculator">
+    <Space orientation="vertical" className="uw-stack" data-testid="pricing-calculator">
       <Select
         aria-label="模型"
         value={modelId ?? undefined}
         onChange={setModelId}
         options={models.map((m) => ({ value: m.model_id, label: m.model_id }))}
-        style={{ minWidth: 220 }}
+        className="uw-calculator-model"
       />
       <Space wrap>
         <InputNumber

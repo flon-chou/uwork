@@ -1,9 +1,11 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Modal, Space, message } from "antd";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import type { OrderView } from "../api";
-import { isLoggedIn } from "../authStore";
+import { authStore, isLoggedIn } from "../authStore";
+import { useOrderPoll } from "../queries/billing";
+import { accountKey, publicKey } from "../queries/keys";
 import { PaymentQrModal } from "./PaymentQrModal";
 
 export interface PlanPurchaseFlowProps {
@@ -27,26 +29,23 @@ export function PlanPurchaseFlow({
   const [error, setError] = useState<string | null>(null);
   const [paid, setPaid] = useState(false);
   const settledRef = useRef<string | null>(null);
-  const poll = useQuery({
-    queryKey: ["order-poll", order?.id],
-    queryFn: async () => {
-      const result = await window.uwork.billing.getOrder(order!.id);
-      if (result.status !== 200) throw new Error("订单状态读取失败");
-      return result.body as unknown as OrderView;
-    },
-    enabled: order !== null,
-    refetchInterval: (query) => query.state.data?.status === "created" ? 2000 : false,
-    refetchIntervalInBackground: true,
-  });
+  const poll = useOrderPoll(order);
 
   useEffect(() => {
-    if (order === null || poll.data === undefined) return;
-    if (poll.data.status === "created" || settledRef.current === order.id) return;
+    if (order === null) return;
+    const status = poll.data?.status ?? order.status;
+    if (status === "created" || settledRef.current === order.id) return;
     settledRef.current = order.id;
-    if (poll.data.status === "paid") {
+    if (status === "paid") {
       setPaid(true);
-      for (const key of ["billing-balance", "me-subscription", "billing-plans", "me-ledger"]) {
-        void queryClient.invalidateQueries({ queryKey: [key] });
+      const accountId = authStore.get()?.accountId ?? null;
+      for (const key of [
+        accountKey(accountId, "balance"),
+        accountKey(accountId, "subscription"),
+        accountKey(accountId, "ledger"),
+        publicKey("plans"),
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: key });
       }
     }
   }, [poll.data, order, queryClient]);
@@ -61,7 +60,7 @@ export function PlanPurchaseFlow({
     try {
       const result = await window.uwork.billing.createOrder({ plan_id: planId, config_version: configVersion });
       if (result.status === 409 && result.body.code === "PLAN_CONFIG_CHANGED") {
-        await queryClient.invalidateQueries({ queryKey: ["billing-plans"] });
+        await queryClient.invalidateQueries({ queryKey: publicKey("plans") });
         setError("套餐配置已变更，请刷新后重试");
         return;
       }
@@ -87,7 +86,7 @@ export function PlanPurchaseFlow({
       <Modal open={open} title={title} confirmLoading={submitting}
         okText="确认下单" cancelText="取消"
         onOk={() => void start()} onCancel={() => setOpen(false)}>
-        <Space orientation="vertical" style={{ width: "100%" }}>
+        <Space orientation="vertical" className="uw-stack">
           {description}
           {error !== null && <Alert type="error" showIcon title={error} />}
           {error === "下单失败，请重试" && <Button onClick={() => void start()}>重试</Button>}

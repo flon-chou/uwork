@@ -5,7 +5,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Billing } from "../Billing";
+import { BillingPage } from "../billing/BillingPage";
 import { authStore } from "../../authStore";
 import { upgradeDue } from "../../subscription";
 import type { AuthCallResult } from "../../api";
@@ -105,8 +105,8 @@ function renderBilling() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <Billing />
+      <MemoryRouter initialEntries={["/billing?tab=plans"]}>
+        <BillingPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -143,8 +143,9 @@ describe("我的套餐卡（T-d02 前端半边）", () => {
     renderBilling();
     const card = await screen.findByTestId("my-subscription");
     await user.click(within(card).getByRole("button", { name: /退\s*订/ }));
-    expect(await screen.findByText(/确认退订/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /确\s*定/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getAllByText("确认退订").length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("button", { name: /确认退订/ }));
     expect(cancelSubscription).toHaveBeenCalledTimes(1);
     expect(await screen.findAllByText(/权益保留至当前周期结束/)).not.toHaveLength(0);
   });

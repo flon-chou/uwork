@@ -1,22 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Typography, Button } from "antd";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate } from "react-router";
-import { Bubble, Prompts, Welcome, XProvider } from "@ant-design/x";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link, useLocation, useNavigate } from "react-router";
+import { Prompts, Welcome, XProvider } from "@ant-design/x";
 import { ThunderboltOutlined } from "@ant-design/icons";
-import {
-  applyStreamEvent, initialChatStreamState, appendUserMessage, type StreamEvent,
-} from "./chatStreamReducer";
+import { appendUserMessage, initialChatState, reduce, type ChatState } from "./chat/reduce";
+import { fromHistory } from "./chat/fromHistory";
+import { ChatView } from "./chat/ChatView";
+import type { StreamEvent } from "../../../shared/chat-events";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
+import { useDraftSend } from "./chat/useDraftSend";
 import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
-import { RoundCostTail } from "../components/LedgerTable";
+import { chatSendMessage, errorMessage } from "../copy/errors";
 import {
   applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
 } from "../components/ModelPicker";
-import { useAuthStore } from "../authStore";
-import { detailOf, type AuthCallResult, type ModelRow, type ModelsCatalogResult, type SpaceRowView } from "../api";
-import { parseFolders, parseSpaces } from "../workspaceSpaces";
+import { useLastModel, useModelCatalog } from "../queries/settings";
+import { useOrgMe, useSidebarSessions } from "../queries/identity";
+import { useWorkspaceFolderQueries, useWorkspaces } from "../queries/workspace";
 import "./chat.css";
 
 const PRESET_QUESTIONS = [
@@ -38,77 +40,32 @@ interface DraftContext {
   modelId?: string;
 }
 
-function historyItems(messages: unknown[], prefix: string) {
-  return messages.map((message, index) => {
-    const row = message as { role?: string; content?: unknown };
-    const content = typeof row.content === "string" ? row.content : JSON.stringify(row.content ?? "");
-    return {
-      key: `${prefix}:${index}`, role: row.role === "user" ? "user" as const : "assistant" as const,
-      content,
-    };
-  });
-}
-
 export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId: string | null }) {
-  const accountId = useAuthStore((session) => session?.accountId ?? null);
   const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
-  const [stream, setStream] = useState(initialChatStreamState);
+  const [stream, setStream] = useState<ChatState>(initialChatState);
   const [value, setValue] = useState("");
   const [spaceId, setSpaceId] = useState<string | null>(null);
   const [modelId, setModelId] = useState<string | null>(null);
   const [draftModel, setDraftModel] = useState<string | null>(null);
   const [historyModel, setHistoryModel] = useState<string | null>(null);
   const [switchingModel, setSwitchingModel] = useState(false);
+  const draftSend = useDraftSend();
   const [modelNotice, setModelNotice] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const bodyRef = useRef<HTMLDivElement>(null);
   const draftIdRef = useRef("");
   const streamCursorRef = useRef<string | null>(null);
   const olderBeforeRef = useRef<string | null>(null);
 
-  const modelsQuery = useQuery({
-    queryKey: ["composer-models", accountId],
-    queryFn: async (): Promise<ModelsCatalogResult> =>
-      (await window.uwork.settings.models?.()) ?? { overlay_available: false, models: [] },
-  });
-  const spacesQuery = useQuery({
-    queryKey: ["composer-spaces", accountId],
-    queryFn: async (): Promise<SpaceRowView[]> => {
-      const result = await window.uwork.workspace?.list();
-      if (result === undefined) throw new Error("工作空间桥不可用");
-      if (result.status !== 200) throw new Error(detailOf(result));
-      return parseSpaces(result);
-    },
-  });
-  const folderQueries = useQueries({
-    queries: (spacesQuery.data ?? []).map((space) => ({
-      queryKey: ["composer-space-folders", accountId, space.id],
-      queryFn: async () => {
-        const result = await window.uwork.workspace.folders(space.id);
-        if (result.status !== 200) throw new Error(detailOf(result));
-        return parseFolders(result);
-      },
-    })),
-  });
-  const orgQuery = useQuery({
-    queryKey: ["composer-org-policy", accountId],
-    queryFn: async () => {
-      const result = await window.uwork.org?.me();
-      return result?.status === 200 ? result.body : {};
-    },
-  });
-  const lastModelQuery = useQuery({
-    queryKey: ["composer-last-model", accountId],
-    queryFn: async () => {
-      const result = await window.uwork.settings.getLastModel?.();
-      return result?.model_id ?? null;
-    },
-  });
+  const modelsQuery = useModelCatalog();
+  const spacesQuery = useWorkspaces();
+  const folderQueries = useWorkspaceFolderQueries(spacesQuery.data ?? []);
+  const orgQuery = useOrgMe();
+  const lastModelQuery = useLastModel();
 
-  const org = orgQuery.data as { organization?: { id?: string } | null; allowed_model_ids?: string[] | null } | undefined;
+  const org = orgQuery.data?.body as { organization?: { id?: string } | null; allowed_model_ids?: string[] | null } | undefined;
   const spaces = useMemo<ComposerSpace[]>(() => (spacesQuery.data ?? []).map((space) => ({
     id: space.id, name: space.name, owner_type: space.owner_type, owner_id: space.owner_id,
     allowed_model_ids: space.owner_type === "organization"
@@ -130,7 +87,16 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
         : primary ? primary.available : true,
     };
   }), [spacesQuery.data, folderQueries]);
-  const selectedSpace = spaces.find((space) => space.id === spaceId);
+  const sidebarSession = useSidebarSessions().data;
+  const currentSessionSpaceId = sidebarSession?.status === 200
+    ? sidebarSession.spaces.find((space) => space.sessions.some((session) => session.session_id === sessionId))?.space_id
+    : undefined;
+  const effectiveSpaceId = sessionId === null ? spaceId : currentSessionSpaceId ?? spaceId;
+  const selectedSpace = spaces.find((space) => space.id === effectiveSpaceId);
+  const currentSession = sidebarSession?.status === 200
+    ? [...sidebarSession.by_session, ...sidebarSession.spaces.flatMap((space) => space.sessions)]
+      .find((session) => session.session_id === sessionId)
+    : undefined;
   const catalogUnavailable = modelsQuery.data?.overlay_available === false;
   const visibleModels = useMemo(
     () => applySpaceModelPolicy(modelsQuery.data?.models ?? [], selectedSpace),
@@ -143,7 +109,7 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
     setSpaceId(typeof draft.spaceId === "string" ? draft.spaceId : null);
     setDraftModel(typeof draft.modelId === "string" ? draft.modelId : null);
     setValue("");
-    setStream(initialChatStreamState);
+    setStream(initialChatState);
     draftIdRef.current = "";
   }, [location.key, sessionId]);
 
@@ -157,7 +123,7 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
   }, [modelsQuery.data, lastModelQuery.data, visibleModels, selectedSpace, sessionId, historyModel, draftModel]);
 
   useEffect(() => {
-    setStream(initialChatStreamState);
+    setStream(initialChatState);
     streamCursorRef.current = null;
     olderBeforeRef.current = null;
     setHasMore(false);
@@ -166,8 +132,8 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
     const chat = window.uwork.chat;
     void chat.history({ sessionId, agentId }).then(async (result) => {
       if (result.status !== 200) {
-        setStream((previous) => applyStreamEvent(previous, {
-          type: "TRANSPORT_ERROR", message: String(result.body.detail ?? "历史加载失败"), raw: {},
+        setStream((previous) => reduce(previous, {
+          type: "TRANSPORT_ERROR", message: errorMessage(result),
         }));
         await chat.open(sessionId, agentId, null);
         return;
@@ -177,8 +143,10 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
         has_more?: boolean; model_id?: string;
       };
       const messages = body.messages ?? [];
+      const history = fromHistory(messages);
       setStream((previous) => ({
-        ...previous, items: historyItems(messages, "history"), running: body.is_running === true,
+        ...previous, items: history, running: body.is_running === true,
+        awaitingConfirmation: history.some((item) => item.blocks.some((block) => block.type === "tool" && block.state === "pending")),
       }));
       streamCursorRef.current = body.event_cursor ?? null;
       const first = messages[0] as { id?: unknown; message_id?: unknown } | undefined;
@@ -191,25 +159,11 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
     return () => { void chat.close(sessionId); };
   }, [sessionId, agentId]);
 
-  useEffect(() => window.uwork.chat.onEvent((sessionIdOfEvent, raw) => {
+  useEffect(() => window.uwork.chat.onEvent((sessionIdOfEvent, event) => {
     if (sessionIdOfEvent !== sessionId) return;
-    if (raw.type === "REPLY_START" || raw.type === "REPLY_END") invalidateSidebar(queryClient);
-    const normalized = raw.type === "CUSTOM"
-      ? { ...raw, type: `CUSTOM:${String(raw.name ?? "")}` } as unknown as StreamEvent
-      : raw as unknown as StreamEvent;
-    setStream((previous) => applyStreamEvent(previous, normalized));
+    if (event.type === "REPLY_START" || event.type === "REPLY_END") invalidateSidebar(queryClient);
+    setStream((previous) => reduce(previous, event as StreamEvent));
   }), [sessionId, queryClient]);
-
-  const bubbleItems = useMemo(() => stream.items.map((item) => ({
-    key: item.key, role: item.role, content: item.content,
-    variant: item.variant === "terminal" ? "borderless" as const
-      : item.variant === "tool" || item.variant === "thinking" ? "outlined" as const
-      : item.role === "user" ? "filled" as const : "borderless" as const,
-  })), [stream.items]);
-
-  useEffect(() => {
-    if (bodyRef.current !== null) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
-  }, [stream.items]);
 
   const loadEarlier = async () => {
     if (sessionId === null || agentId === null || olderBeforeRef.current === null || loadingEarlier) return;
@@ -224,7 +178,7 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
       const body = result.body as { messages?: unknown[]; has_more?: boolean };
       const messages = body.messages ?? [];
       setStream((previous) => ({
-        ...previous, items: [...historyItems(messages, `older:${before}`), ...previous.items],
+        ...previous, items: [...fromHistory(messages).map((item, index) => ({ ...item, key: `older:${before}:${index}` })), ...previous.items],
       }));
       const first = messages[0] as { id?: unknown; message_id?: unknown } | undefined;
       const next = first?.id ?? first?.message_id;
@@ -274,7 +228,7 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
   };
 
   const send = async (text: string) => {
-    if (!text.trim() || stream.running || switchingModel) return;
+    if (!text.trim() || stream.running || switchingModel || draftSend.state.status === "creating") return;
     if (modelsQuery.isPending) {
       setModelNotice({ kind: "warning", text: "模型加载中，请稍候" });
       return;
@@ -287,23 +241,22 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
     }
     setModelNotice(null);
     if (draftIdRef.current === "") draftIdRef.current = crypto.randomUUID();
-    setValue("");
-    setStream((previous) => appendUserMessage(previous, text));
-    const result = await window.uwork.chat.send(sessionId === null ? {
-      draftId: draftIdRef.current, text, spaceId: spaceId ?? undefined, modelId,
-    } : { sessionId, text });
-    if (result.status !== 200) {
-      const message = result.body.code === "CHAT_RESULT_UNKNOWN"
-        ? "发送结果未知，可能已创建会话；请刷新会话列表确认，不要重复发送。"
-        : String(result.body.detail ?? "发送失败");
-      setStream((previous) => applyStreamEvent(previous, {
-        type: "TRANSPORT_ERROR", message, raw: {},
-      }));
+    const result = sessionId === null
+      ? await draftSend.send({ draftId: draftIdRef.current, text, spaceId: spaceId ?? undefined, modelId })
+      : await window.uwork.chat.send({ sessionId, text });
+    if (result === null || result.status !== 200) {
+      if (sessionId !== null) {
+        const message = result?.code === "CHAT_RESULT_UNKNOWN"
+          ? "发送结果未知，可能已创建会话；请刷新会话列表确认，不要重复发送。"
+          : result === null ? "消息发送失败，请重试。" : chatSendMessage(result);
+        setStream((previous) => reduce(previous, { type: "TRANSPORT_ERROR", message }));
+      }
       return;
     }
-    if (sessionId === null && typeof result.body.session_id === "string"
-        && typeof result.body.agent_id === "string") {
-      navigate(`/chat/${encodeURIComponent(result.body.session_id)}/${encodeURIComponent(result.body.agent_id)}`);
+    setValue("");
+    setStream((previous) => appendUserMessage(previous, text));
+    if (sessionId === null && typeof result.session_id === "string" && typeof result.agent_id === "string") {
+      navigate(`/chat/${encodeURIComponent(result.session_id)}/${encodeURIComponent(result.agent_id)}`);
     }
   };
 
@@ -312,9 +265,10 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
       <div className="uw-chat">
         <div className="uw-chat-head uw-drag">
           <span className={`uw-chat-dot${stream.running ? "" : " uw-chat-dot-idle"}`} aria-hidden="true" />
-          <span className="uw-chat-title">{sessionId === null ? "新会话" : "会话工作台"}</span>
+          <span className="uw-chat-title">{sessionId === null ? "新会话" : currentSession?.name || "新会话"}</span>
+          {sessionId !== null && <span className="uw-chat-head-meta">{currentSession?.model || modelId || "模型未知"} · {selectedSpace?.name ?? "按会话默认空间"} · {stream.running ? "运行中" : stream.awaitingConfirmation ? "等待工具确认" : "空闲"}</span>}
         </div>
-        <div className="uw-chat-body" ref={bodyRef}>
+        <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>
           <div className="uw-chat-col">
             {hasMore && (
               <Button size="small" loading={loadingEarlier} onClick={() => void loadEarlier()}>
@@ -332,13 +286,9 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
                   }} />
               </div>
             ) : (
-              <Bubble.List items={bubbleItems} role={{
-                user: { placement: "end" },
-                assistant: { placement: "start", avatar: <span className="uw-chat-ai-avatar"><ThunderboltOutlined /></span> },
-                system: { placement: "start" },
-              }} />
+              <ChatView items={stream.items} running={stream.running} />
             )}
-            {sessionId !== null && stream.replyId !== null && <RoundCostTail replyId={stream.replyId} />}
+            {sessionId !== null && stream.replyId !== null && <Link className="uw-round-cost" to="/billing?tab=usage">消耗明细</Link>}
           </div>
         </div>
         <ChatComposer
@@ -349,7 +299,7 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
             }
           }}
           models={visibleModels} modelId={modelId} onModelChange={(next) => void changeModel(next)}
-          spaces={pickerSpaces} spaceId={spaceId} onSpaceChange={setSpaceId}
+          spaces={pickerSpaces} spaceId={effectiveSpaceId} onSpaceChange={setSpaceId}
           onSpacesChanged={() => {
             void spacesQuery.refetch();
             invalidateSidebar(queryClient);
@@ -364,6 +314,15 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
           <Typography.Text className="uw-chat-model-notice" type={modelNotice.kind === "error" ? "danger" : "secondary"}>
             {modelNotice.text}
           </Typography.Text>
+        )}
+        {draftSend.state.status === "create_failed" && (
+          <div className="uw-chat-send-retry" role="alert">
+            <Typography.Text type="danger">{draftSend.state.result === null ? "会话创建失败，请重试。" : chatSendMessage(draftSend.state.result)}</Typography.Text>
+            <Button size="small" onClick={() => void draftSend.retry()}>重试</Button>
+          </div>
+        )}
+        {draftSend.state.status === "create_unknown" && (
+          <Typography.Text type="warning" role="alert">发送结果未知，可能已创建会话；请刷新会话列表确认，不要重复发送。</Typography.Text>
         )}
       </div>
     </XProvider>

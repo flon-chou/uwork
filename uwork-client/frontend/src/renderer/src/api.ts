@@ -1,5 +1,8 @@
 /** window.uwork IPC 面类型与调用封装（消费方自持类型，ADR-022；渲染层零 electron 导入）。 */
 
+import { errorMessage } from "./copy/errors";
+import type { StreamEvent } from "../../shared/chat-events";
+
 export interface AuthConfig {
   version: number;
   login_methods: {
@@ -32,6 +35,16 @@ export interface AuthCallResult {
     detail?: string | { code?: string; message?: string };
     code?: string;
   };
+}
+
+export interface ChatSendResult {
+  status: number;
+  session_id?: string;
+  agent_id?: string;
+  bind_status?: number;
+  code?: string;
+  detail?: string;
+  body: Record<string, unknown>;
 }
 
 export interface WorkspaceCreateOptions {
@@ -179,10 +192,10 @@ interface UworkBridge {
     modelConfig: (modelId: string) => Promise<AuthCallResult>;
     send: (input: {
       sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
-    }) => Promise<AuthCallResult>;
+    }) => Promise<ChatSendResult>;
     interrupt: (sessionId: string, agentId: string) => Promise<AuthCallResult>;
     onEvent: (
-      listener: (sessionId: string, event: Record<string, unknown>) => void,
+      listener: (sessionId: string, event: StreamEvent) => void,
     ) => () => void;
     // 侧栏两组列表数据（US-CLI-16；§8.6 界面分组）：主进程聚合官方会话×内核空间/绑定。
     // status≠200（未登录/内核不可达）时渲染层按「不可用」处理，不当作空列表。
@@ -197,13 +210,13 @@ interface UworkBridge {
   // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC；
   // 成员保持可选形——消费方保留缺桥显式提示分支）
   kb?: {
-    list: () => Promise<KbListResult>;
+    list: () => Promise<AuthCallResult>;
     create: (payload: {name: string; embedding_model: string; dimensions: number}) => Promise<AuthCallResult>;
-    docs: (kbId: string) => Promise<KbDocsResult>;
-    disclosure: (kbId: string, files: {filename: string}[]) => Promise<KbDisclosure>;
-    importDocs: (kbId: string, files: {filename: string; content: string}[], confirmed: boolean) => Promise<KbImportResult>;
+    docs: (kbId: string) => Promise<AuthCallResult>;
+    disclosure: (kbId: string, files: {filename: string}[]) => Promise<AuthCallResult>;
+    importDocs: (kbId: string, files: {filename: string; content: string}[], confirmed: boolean) => Promise<AuthCallResult>;
     remove: (kbId: string, confirm: boolean) => Promise<AuthCallResult>;
-    rebuild: (kbId: string, confirm: boolean) => Promise<KbImportResult>;
+    rebuild: (kbId: string, confirm: boolean) => Promise<AuthCallResult>;
   };
 }
 
@@ -498,10 +511,5 @@ export function codeOf(result: AuthCallResult): string | undefined {
 }
 
 export function detailOf(result: AuthCallResult): string {
-  const detail = result.body.detail;
-  if (typeof detail === "string" && detail) return detail;
-  if (typeof detail === "object" && detail !== null && typeof detail.message === "string") {
-    return detail.message;
-  }
-  return "请求失败，请稍后重试";
+  return errorMessage(result);
 }

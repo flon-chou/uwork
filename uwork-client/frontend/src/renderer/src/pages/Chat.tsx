@@ -12,6 +12,7 @@ import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
 import { useDraftSend } from "./chat/useDraftSend";
 import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
+import { ModelManagementModal } from "../components/models/ModelManagementModal";
 import { chatSendMessage, errorMessage } from "../copy/errors";
 import {
   applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
@@ -51,6 +52,7 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
   const [draftModel, setDraftModel] = useState<string | null>(null);
   const [historyModel, setHistoryModel] = useState<string | null>(null);
   const [switchingModel, setSwitchingModel] = useState(false);
+  const [modelManageOpen, setModelManageOpen] = useState(false);
   const draftSend = useDraftSend();
   const [modelNotice, setModelNotice] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -313,7 +315,9 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
           spaceLocked={sessionId !== null} running={stream.running}
           awaitingConfirmation={stream.awaitingConfirmation} modelSwitching={switchingModel}
           catalogUnavailable={catalogUnavailable} loading={modelsQuery.isPending}
+          policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
         />
+        <ModelManagementModal open={modelManageOpen} onClose={() => setModelManageOpen(false)} />
         {modelNotice !== null && (
           <Typography.Text className="uw-chat-model-notice" type={modelNotice.kind === "error" ? "danger" : "secondary"}>
             {modelNotice.text}

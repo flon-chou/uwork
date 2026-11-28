@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { Button, Select } from "antd";
-import { ModelRatioHover } from "./ModelRatioHover";
+import { useEffect, useState } from "react";
+import { ApiOutlined, DownOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
+import { Button, Popover, Segmented, Tag } from "antd";
+import { useNavigate } from "react-router";
 import type { AuthCallResult, ModelRow } from "../api";
 import { errorMessage } from "../copy/errors";
 
@@ -19,7 +20,11 @@ export interface ModelPickerProps {
   disabled?: boolean;
   catalogUnavailable?: boolean;
   loading?: boolean;
+  space?: ModelPolicySpace;
+  onManage?: () => void;
 }
+
+type ModelTab = "platform" | "custom";
 
 export function applySpaceModelPolicy(
   models: ModelRow[],
@@ -67,51 +72,154 @@ export function modelSwitchPresentation(result: AuthCallResult): {
   return { kind: "error", message: errorMessage(result) };
 }
 
+export function splitModels(models: ModelRow[], space?: ModelPolicySpace) {
+  const usable = applySpaceModelPolicy(models, space).filter((model) => model.is_available);
+  return {
+    platform: usable.filter((model) => model.source !== "custom"),
+    custom: usable.filter((model) => model.source === "custom"),
+  };
+}
+
 export function ModelPicker({
-  models, value, onChange, disabled, catalogUnavailable = false, loading = false,
+  models,
+  value,
+  onChange,
+  disabled,
+  catalogUnavailable = false,
+  loading = false,
+  space,
+  onManage,
 }: ModelPickerProps) {
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<ModelTab>(value?.startsWith("custom:") ? "custom" : "platform");
+  useEffect(() => {
+    if (value?.startsWith("custom:")) setTab("custom");
+  }, [value]);
+  const { platform, custom } = splitModels(models, space);
+  const customAllowed = space?.owner_type !== "organization";
+  const activeTab: ModelTab = customAllowed ? tab : "platform";
+
   if (loading) {
-    return <Button size="small" disabled className="uw-composer-model-empty">模型加载中…</Button>;
+    return <Button size="small" disabled className="uw-model-trigger">模型加载中…</Button>;
   }
   if (catalogUnavailable) {
     return (
-      <Button size="small" disabled className="uw-composer-model-empty"
-        title="模型目录暂不可达，请检查网络后重试">
+      <Button
+        size="small"
+        disabled
+        className="uw-model-trigger"
+        title="模型目录暂不可达，请检查网络后重试"
+      >
         模型目录暂不可达
       </Button>
     );
   }
-  const selectable = models.filter((model) => model.is_available);
-  if (selectable.length === 0) {
+  if (platform.length === 0 && (custom.length === 0 || !customAllowed)) {
     return (
-      <Button size="small" disabled className="uw-composer-model-empty"
-        title={catalogUnavailable ? "模型目录暂不可达，请检查网络后重试" : "平台尚未配置可用模型"}>
+      <Button
+        size="small"
+        disabled
+        className="uw-model-trigger"
+        title="平台尚未配置可用模型"
+      >
         暂无可用模型
       </Button>
     );
   }
-  const options = selectable.map((model) => ({
-    value: model.model_id,
-    label: (
-      <span className="uw-model-option">
-        <span>{model.label || model.model_id}</span>
-        <ModelRatioHover modelId={model.model_id} />
-      </span>
-    ),
-  }));
+
+  const rows = activeTab === "platform" ? platform : custom;
+  const current = [...platform, ...custom].find((model) => model.model_id === value);
+  const choose = (modelId: string) => {
+    onChange(modelId);
+    setOpen(false);
+  };
+  const content = (
+    <div className="uw-model-panel" role="dialog" aria-label="选择模型">
+      {customAllowed && (
+        <Segmented
+          block
+          size="small"
+          aria-label="模型来源"
+          value={activeTab}
+          onChange={(next) => setTab(next as ModelTab)}
+          options={[
+            { label: "默认", value: "platform" },
+            { label: "自定义", value: "custom" },
+          ]}
+        />
+      )}
+      <div className="uw-model-panel-list" role="listbox" aria-label="模型列表">
+        {rows.map((model) => (
+          <button
+            key={model.model_id}
+            type="button"
+            role="option"
+            aria-selected={model.model_id === value}
+            className={`uw-model-option-row${model.model_id === value ? " is-selected" : ""}`}
+            onClick={() => choose(model.model_id)}
+          >
+            <span className="uw-model-option-icon" aria-hidden>
+              {model.source === "custom" ? <ApiOutlined /> : <RobotOutlined />}
+            </span>
+            <span className="uw-model-option-name">{model.label || model.model_id}</span>
+            {model.source === "custom" && <Tag>不消耗积分</Tag>}
+          </button>
+        ))}
+        {rows.length === 0 && (
+          <div className="uw-model-panel-empty">
+            {activeTab === "custom" ? "还没有自定义模型" : "暂无可用模型"}
+          </div>
+        )}
+      </div>
+      <div className="uw-model-panel-foot">
+        {activeTab === "custom" && rows.length === 0 && (
+          <Button
+            size="small"
+            type="link"
+            onClick={() => {
+              setOpen(false);
+              navigate("/settings/models");
+            }}
+          >
+            去添加
+          </Button>
+        )}
+        <Button
+          size="small"
+          type="text"
+          className="uw-model-manage"
+          icon={<SettingOutlined aria-hidden />}
+          onClick={() => {
+            setOpen(false);
+            onManage?.();
+          }}
+        >
+          模型管理
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
-    <Select
-      aria-label="模型"
-      size="small"
-      value={value}
-      options={options}
-      disabled={disabled}
+    <Popover
       open={open}
       onOpenChange={setOpen}
-      onChange={(modelId: string) => onChange(modelId)}
-      placeholder="选择模型"
-      popupMatchSelectWidth={320}
-    />
+      trigger="click"
+      placement="topRight"
+      content={content}
+      rootClassName="uw-model-popover"
+    >
+      <Button
+        size="small"
+        type="text"
+        className="uw-model-trigger"
+        aria-label="模型"
+        disabled={disabled}
+      >
+        {current?.label ?? value ?? "选择模型"}
+        <DownOutlined className="uw-model-trigger-caret" aria-hidden />
+      </Button>
+    </Popover>
   );
 }

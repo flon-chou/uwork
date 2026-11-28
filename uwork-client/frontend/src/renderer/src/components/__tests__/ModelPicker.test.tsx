@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import {
   ModelPicker,
@@ -11,74 +13,169 @@ import {
 import type { ModelRow } from "../../api";
 
 const model = (id: string, available = true): ModelRow => ({
-  model_id: id, model_class: "openai_chat", label: id, status: "active",
-  context_size: 100000, output_size: 10000, supports_thinking: false,
-  thinking_forced: false, budget_only: false, is_available: available,
-  unavailable_reason: available ? null : "模型下线", display_group: null,
-  sort_order: 0, default_level: "off", default_window_ratio: 0.8,
-  level_map: {}, thinking_ineffective_risk: false, price: null,
-  slider_bounds: null, level_labels: {}, has_official_card: true,
+  model_id: id,
+  model_class: "openai_chat",
+  label: id,
+  status: "active",
+  context_size: 100000,
+  output_size: 10000,
+  supports_thinking: false,
+  thinking_forced: false,
+  budget_only: false,
+  is_available: available,
+  unavailable_reason: available ? null : "模型下线",
+  display_group: null,
+  sort_order: 0,
+  default_level: "off",
+  default_window_ratio: 0.8,
+  level_map: {},
+  thinking_ineffective_risk: false,
+  price: null,
+  slider_bounds: null,
+  level_labels: {},
+  has_official_card: true,
+});
+
+const custom = (id: string): ModelRow => ({
+  ...model(id),
+  source: "custom",
+  label: "我的模型",
+  credential_id: "cred-1",
+  credential_type: "uwork_byok_credential",
+  upstream_model: "upstream-model",
 });
 
 function wrapper(ui: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <Routes>
+          <Route path="/" element={ui} />
+          <Route path="/settings/models" element={<div>设置模型页</div>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+async function openPicker() {
+  await userEvent.click(screen.getByRole("button", { name: "模型" }));
+}
+
+async function chooseTab(label: string) {
+  const tab = screen.getByRole("radio", { name: label }).closest("label");
+  if (tab === null) throw new Error(`${label} 分段缺少可见标签`);
+  await userEvent.click(tab);
 }
 
 describe("ModelPicker", () => {
-  it("不可用模型不进入下拉，点击可用模型才回调", async () => {
+  it("默认页列平台模型，自定义页列自定义模型并标免积分", async () => {
     const change = vi.fn();
-    wrapper(<ModelPicker models={[model("m-a"), model("m-b", false)]} value="m-a" onChange={change} />);
-    await userEvent.click(screen.getByLabelText("模型"));
-    expect(document.querySelector(".ant-select-item-option")).toHaveTextContent("m-a");
+    wrapper(
+      <ModelPicker
+        models={[model("p1"), custom("custom:m1"), model("m-b", false)]}
+        value="p1"
+        onChange={change}
+      />,
+    );
+    await openPicker();
+    expect(screen.getByRole("option", { name: "p1" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /我的模型/ })).toBeNull();
     expect(screen.queryByText("m-b")).toBeNull();
-    expect(screen.queryByText("模型下线")).toBeNull();
-    expect(document.querySelector(".ant-select-item-option-disabled")).toBeNull();
-    expect(change).not.toHaveBeenCalled();
+
+    await chooseTab("自定义");
+    const option = screen.getByRole("option", { name: /我的模型/ });
+    expect(option).toHaveTextContent("不消耗积分");
+    await userEvent.click(option);
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(change).toHaveBeenCalledWith("custom:m1");
   });
 
-  it("加载中显示禁用模型态", () => {
-    wrapper(<ModelPicker models={[]} value={null} onChange={vi.fn()} loading />);
+  it("上次选择自定义模型时默认打开自定义页", async () => {
+    wrapper(<ModelPicker models={[model("p1"), custom("custom:m1")]} value="custom:m1" onChange={vi.fn()} />);
+    await openPicker();
+    expect(screen.getByRole("radio", { name: "自定义" })).toBeChecked();
+    expect(screen.getByRole("option", { name: /我的模型/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "p1" })).toBeNull();
+  });
+
+  it("异步恢复自定义模型后打开面板停在自定义页", async () => {
+    function Harness() {
+      const [value, setValue] = useState("p1");
+      return (
+        <>
+          <button type="button" onClick={() => setValue("custom:m1")}>恢复自定义模型</button>
+          <ModelPicker models={[model("p1"), custom("custom:m1")]} value={value} onChange={() => {}} />
+        </>
+      );
+    }
+    wrapper(<Harness />);
+    await userEvent.click(screen.getByRole("button", { name: "恢复自定义模型" }));
+    await openPicker();
+    expect(screen.getByRole("radio", { name: "自定义" })).toBeChecked();
+  });
+
+  it("组织空间不显示自定义页", async () => {
+    wrapper(
+      <ModelPicker
+        models={[model("p1"), custom("custom:m1")]}
+        value="p1"
+        onChange={vi.fn()}
+        space={{ id: "sp", name: "组织", owner_type: "organization", owner_id: "o1", allowed_model_ids: null }}
+      />,
+    );
+    await openPicker();
+    expect(screen.queryByRole("radio", { name: "自定义" })).toBeNull();
+    expect(screen.queryByRole("option", { name: /我的模型/ })).toBeNull();
+  });
+
+  it("点击模型管理回调上层", async () => {
+    const manage = vi.fn();
+    wrapper(<ModelPicker models={[model("p1")]} value="p1" onChange={vi.fn()} onManage={manage} />);
+    await openPicker();
+    await userEvent.click(screen.getByRole("button", { name: "模型管理" }));
+    expect(manage).toHaveBeenCalledTimes(1);
+  });
+
+  it("自定义页空态提供去添加入口", async () => {
+    wrapper(<ModelPicker models={[model("p1")]} value="p1" onChange={vi.fn()} />);
+    await openPicker();
+    await chooseTab("自定义");
+    expect(screen.getByText("还没有自定义模型")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "去添加" }));
+    expect(await screen.findByText("设置模型页")).toBeInTheDocument();
+  });
+
+  it("加载中、空目录与目录不可达保持禁用态", () => {
+    const { unmount } = wrapper(<ModelPicker models={[]} value={null} onChange={vi.fn()} loading />);
     expect(screen.getByRole("button", { name: "模型加载中…" })).toBeDisabled();
-  });
-
-  it("空目录区分平台未配置与目录不可达", () => {
-    const { unmount } = wrapper(
-      <ModelPicker models={[]} value={null} onChange={vi.fn()} catalogUnavailable={false} />,
-    );
-    expect(screen.getByRole("button", { name: "暂无可用模型" })).toHaveAttribute(
-      "title", "平台尚未配置可用模型",
-    );
     unmount();
+
+    const empty = wrapper(<ModelPicker models={[]} value={null} onChange={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "暂无可用模型" })).toHaveAttribute(
+      "title",
+      "平台尚未配置可用模型",
+    );
+    empty.unmount();
+
     wrapper(<ModelPicker models={[]} value={null} onChange={vi.fn()} catalogUnavailable />);
     expect(screen.getByRole("button", { name: "模型目录暂不可达" })).toHaveAttribute(
-      "title", "模型目录暂不可达，请检查网络后重试",
+      "title",
+      "模型目录暂不可达，请检查网络后重试",
     );
   });
 
-  it("目录不可达时官方卡也不进入下拉", () => {
-    wrapper(<ModelPicker models={[model("m-a")]} value="m-a" onChange={vi.fn()} catalogUnavailable />);
+  it("目录不可达时不展示模型面板", async () => {
+    wrapper(<ModelPicker models={[model("p1")]} value="p1" onChange={vi.fn()} catalogUnavailable />);
     expect(screen.getByRole("button", { name: "模型目录暂不可达" })).toBeDisabled();
-    expect(screen.queryByLabelText("模型")).toBeNull();
-    expect(screen.queryByText("m-a")).toBeNull();
-  });
-
-  it("每次可用模型选择只回调一次", async () => {
-    const change = vi.fn();
-    wrapper(<ModelPicker models={[model("m-a"), model("m-b")]} value="m-a" onChange={change} />);
-    await userEvent.click(screen.getByLabelText("模型"));
-    const option = Array.from(document.querySelectorAll(".ant-select-item-option"))
-      .find((node) => node.textContent?.includes("m-b"));
-    expect(option).toBeDefined();
-    await userEvent.click(option as Element);
-    expect(change).toHaveBeenCalledTimes(1);
-    expect(change).toHaveBeenCalledWith("m-b");
+    expect(screen.queryByRole("button", { name: "模型" })).toBeNull();
+    expect(screen.queryByText("p1")).toBeNull();
   });
 
   it("个人空间不套组织策略，组织空间按授权交集", () => {
     const models = [model("m-a"), model("m-b")];
-    expect(applySpaceModelPolicy(models, undefined).map((row) => row.model_id))
-      .toEqual(["m-a", "m-b"]);
+    expect(applySpaceModelPolicy(models, undefined).map((row) => row.model_id)).toEqual(["m-a", "m-b"]);
     expect(applySpaceModelPolicy(models, {
       id: "s1", name: "个人", owner_type: "account", owner_id: "a1",
     }).map((row) => row.model_id)).toEqual(["m-a", "m-b"]);
@@ -92,15 +189,14 @@ describe("ModelPicker", () => {
   });
 
   it("组织空间禁用自定义模型，个人空间保持可用", () => {
-    const custom = { ...model("custom:m1"), source: "custom" } as ModelRow;
-    const organization = {
+    const row = custom("custom:m1");
+    expect(applySpaceModelPolicy([row], {
       id: "sp", name: "组织", owner_type: "organization", owner_id: "o1", allowed_model_ids: null,
-    };
-    expect(applySpaceModelPolicy([custom], organization)[0]).toMatchObject({
+    })[0]).toMatchObject({
       is_available: false,
       unavailable_reason: "组织空间不可用自定义模型",
     });
-    expect(applySpaceModelPolicy([custom], {
+    expect(applySpaceModelPolicy([row], {
       id: "sp", name: "个人", owner_type: "account",
     })[0].is_available).toBe(true);
   });
@@ -109,8 +205,7 @@ describe("ModelPicker", () => {
     const models = [model("m-a"), model("m-b", false), model("m-c")];
     expect(resolveComposerModel(models, "m-b", undefined)).toBe("m-a");
     expect(resolveComposerModel(models, "m-c", {
-      id: "s", name: "组织", owner_type: "organization", owner_id: "org",
-      allowed_model_ids: ["m-a"],
+      id: "s", name: "组织", owner_type: "organization", owner_id: "org", allowed_model_ids: ["m-a"],
     })).toBe("m-a");
   });
 

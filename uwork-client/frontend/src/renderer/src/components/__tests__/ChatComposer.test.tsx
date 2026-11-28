@@ -122,7 +122,7 @@ describe("ChatComposer", () => {
     wrapper(<ChatComposer {...baseProps} models={[model("m-a")]} modelId="m-a"
       spaces={[pickerSpace("s1", "空间一")]} spaceId="s1" />);
     expect(screen.getByRole("button", { name: "工作空间" })).toBeEnabled();
-    expect(screen.getByRole("combobox", { name: "模型" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "模型" })).toBeEnabled();
     expect(screen.getByPlaceholderText("输入内容").tabIndex).toBe(0);
   });
 });

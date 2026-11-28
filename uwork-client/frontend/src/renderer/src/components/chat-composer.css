@@ -53,10 +53,95 @@
   border-radius: var(--uw-radius-sm);
 }
 
-.uw-composer-model-empty { color: var(--uw-text-tertiary); }
-
-.uw-model-option {
+.uw-model-trigger {
+  height: 28px;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--uw-space-1);
+  padding: 0 var(--uw-space-1);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+}
+
+.uw-model-trigger:hover,
+.uw-model-trigger:focus-visible {
+  color: var(--uw-text-primary);
+}
+
+.uw-model-trigger:disabled {
+  color: var(--uw-text-tertiary);
+}
+
+.uw-model-trigger-caret {
+  font-size: var(--uw-text-xs);
+  color: var(--uw-text-quaternary);
+}
+
+.uw-model-panel {
+  width: min(280px, calc(100vw - var(--uw-space-8)));
+}
+
+.uw-model-panel-list {
+  margin-top: var(--uw-space-2);
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.uw-model-option-row {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  padding: 0 var(--uw-space-2);
+  border: none;
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: var(--uw-text-nav);
+  font: inherit;
+  font-size: var(--uw-text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.uw-model-option-row:hover {
+  background: var(--uw-nav-item-bg);
+  color: var(--uw-text-primary);
+}
+
+.uw-model-option-row.is-selected {
+  background: var(--uw-selected-bg);
+  color: var(--uw-selected-fg);
+}
+
+.uw-model-option-icon {
+  width: var(--uw-text-md);
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  color: var(--uw-text-secondary);
+}
+
+.uw-model-option-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uw-model-panel-empty {
+  padding: var(--uw-space-3) var(--uw-space-2);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-sm);
+}
+
+.uw-model-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--uw-space-1);
+  margin-top: var(--uw-space-2);
+  padding-top: var(--uw-space-2);
+  border-top: 1px solid var(--uw-border-divider);
 }

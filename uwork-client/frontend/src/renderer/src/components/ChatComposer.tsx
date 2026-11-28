@@ -30,13 +30,16 @@ export interface ChatComposerProps {
   modelSwitching?: boolean;
   catalogUnavailable?: boolean;
   loading?: boolean;
+  policySpace?: ComposerSpace;
+  onManageModels?: () => void;
 }
 
 export function ChatComposer(props: ChatComposerProps) {
   const { value, onChange, onSubmit, onInterrupt, models, modelId, onModelChange,
     spaces, spaceId, onSpaceChange, onSpacesChanged, spacesLoading = false,
     spacesLoadError = false, onSpacesRetry, spaceLocked, running, awaitingConfirmation,
-    modelSwitching = false, catalogUnavailable = false, loading = false } = props;
+    modelSwitching = false, catalogUnavailable = false, loading = false,
+    policySpace, onManageModels } = props;
   const composing = useRef(false);
   const busy = running || awaitingConfirmation;
   const canSend = value.trim() !== "" && !busy && !loading && !catalogUnavailable && modelId !== null && models.some((model) => model.model_id === modelId && model.is_available);
@@ -91,7 +94,7 @@ export function ChatComposer(props: ChatComposerProps) {
           <div className="uw-composer-actions">
             <ModelPicker models={models} value={modelId} onChange={onModelChange}
               disabled={running || modelSwitching} loading={loading}
-              catalogUnavailable={catalogUnavailable} />
+              catalogUnavailable={catalogUnavailable} space={policySpace} onManage={onManageModels} />
             {busy ? (
               <Button className="uw-composer-send" icon={<StopOutlined />} aria-label="打断当前轮" onClick={onInterrupt} />
             ) : (

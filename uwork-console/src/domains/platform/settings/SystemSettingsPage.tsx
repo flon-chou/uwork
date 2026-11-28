@@ -18,8 +18,11 @@ export default function SystemSettingsPage() {
   return (
     <div>
       <PageHeader title="系统设置" description="登录注册与平台服务的配置" />
-      <Row gutter={[token.marginLG, token.marginLG]} wrap={!compact}>
-        <Col xs={24} md={6} flex={compact ? undefined : '0 0 200px'}>
+      <Row gutter={[token.marginLG, token.marginLG]} wrap={compact}>
+        <Col
+          xs={compact ? 24 : undefined}
+          flex={compact ? undefined : '0 0 200px'}
+          style={compact ? undefined : {maxWidth: 200}}>
           {compact ? (
             <Segmented
               aria-label="系统设置移动导航"
@@ -29,7 +32,7 @@ export default function SystemSettingsPage() {
               style={{width: '100%'}}
             />
           ) : (
-            <nav aria-label="系统设置分节" style={{position: 'sticky', top: 0}}>
+            <nav aria-label="系统设置分节" style={{position: 'sticky', top: 0, width: '100%'}}>
               <Menu
                 mode="inline"
                 selectedKeys={[currentPath]}
@@ -40,7 +43,7 @@ export default function SystemSettingsPage() {
             </nav>
           )}
         </Col>
-        <Col xs={24} md={18} flex="auto" style={{minWidth: 0}}>
+        <Col xs={compact ? 24 : undefined} flex="auto" style={{minWidth: 0}}>
           <Outlet />
         </Col>
       </Row>

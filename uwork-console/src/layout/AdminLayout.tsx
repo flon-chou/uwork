@@ -292,7 +292,7 @@ export default function AdminLayout() {
             onClick={({key}) => navigate(key)}
             style={{borderInlineEnd: 'none'}}
             styles={{
-              item: {paddingInline: 12, width: '100%'},
+              item: {paddingInline: 12, marginInline: 0, width: '100%'},
               itemIcon: {minWidth: 16, fontSize: 16, marginInlineEnd: 8},
             }}
           />

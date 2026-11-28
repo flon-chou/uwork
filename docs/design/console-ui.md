@@ -1,6 +1,6 @@
 # console 统一界面设计（平台运营 + 企业管理）
 
-> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v4（2026-11-27 固定外壳、系统配置双栏与概览分组）｜更新=2026-11-27（运营端双入口 IA 保留，裁定见 [ops-console-dual-entrance-2026-11.md](../plans/ops-console-dual-entrance-2026-11.md)）
+> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v4（2026-11-28 固定外壳、系统设置分节三段式与概览分组）｜更新=2026-11-28（运营端双入口 IA 保留，裁定见 [ops-console-dual-entrance-2026-11.md](../plans/ops-console-dual-entrance-2026-11.md)）
 > 上游真源：[architecture.md](architecture.md) §13.5（界面规范）、[glossary.md](glossary.md)（术语）、[README.md](README.md) §1（分端与工程结构）
 > 关联：[software-design.md](software-design.md) §7（接口唯一登记）、[platform.md](platform.md)（US-PLT 判据）、[enterprise.md](enterprise.md)（US-ENT 判据）、[../plans/phase-0-3-foundation-remediation-2026-11.md](../plans/phase-0-3-foundation-remediation-2026-11.md)（T17 执行载体）
 > 本文是 §13.5 在 console 的**落地细化**，不推翻 §13.5；如有冲突以 §13.5 为准并回写正文，不另立平行口径。
@@ -214,7 +214,7 @@ uwork-console/src/
 - 下方为**当前域扁平分组菜单**：分组只显示标签，菜单项直接平铺，不展开二级、不维护 openKeys；选中态＝`colorPrimaryBg` 淡染 pill + 选中文字（浅 `itemSelectedColor=colorPrimaryActive`、深 `darkItemSelectedColor=colorPrimaryText`，§3.7）；折叠态留图标 + Tooltip。
 - 全局重置 `html/body/#root` 的 margin、width、height 与 body 背景，消除浏览器默认 8px 白边；布局根使用 `height:100vh; overflow:hidden`，Sider 与 Header 固定在视口内，不随主内容滚动。Sider 菜单与 `Layout.Content` 分别独立滚动，布局高度由 `#root` 单源承载。
 
-### 5.2 菜单信息架构（平台运营域 6 组产品逻辑，label 清除 US 编号与 P1 标记）
+### 5.2 菜单信息架构（平台运营域：1 个顶级项＋4 组）
 
 - 未实现入口不占有效导航；已实现入口保持可达，不用占位页冒充功能。
 
@@ -223,13 +223,13 @@ uwork-console/src/
 **平台运营域**（运营入口；`platform_role='operator'`；路由统一 `/ops` 前缀——2026-11-23 运营端双入口裁定，旧无前缀运营路由删除、不留兼容）：
 | 分组 | 菜单项 → 路由 |
 |---|---|
-| 概览 | 运营概览 `/ops/overview`（域首页，`/ops` 重定向至此） |
-| 市场供给 | 制品目录 `/ops/catalog`、专家定义 `/ops/experts` |
-| 模型与计价 | 模型渠道 `/ops/model/channels`、模型配置 `/ops/models`、套餐管理 `/ops/plan` |
-| 系统配置 | 系统配置 `/ops/collaboration`（左侧二级导航：登录与注册 `/ops/collaboration/auth`、邮件服务 `/ops/collaboration/mail`） |
-| 运营账号 | 运营账号管理 `/ops/accounts`（US-PLT-18，2026-11-23 由占位转实现） |
-| 治理与账务 | 对账看板 `/ops/reconcile`、模型不生效率 `/ops/ineffectiveness`（阶段 5 Q-5 落地页，随 `/ops` 前缀统一补登） |
-| 迁移工具 | 旧智能体定义导入 `/ops/migration/experts`、组织迁入 `/ops/orgs/migration` |
+| （顶级项） | 运营概览 `/ops/overview`（域首页，`/ops` 重定向至此） |
+| 供给 | 制品目录 `/ops/catalog`、专家定义 `/ops/experts` |
+| 模型 | 模型渠道 `/ops/model/channels`、模型配置 `/ops/models`、套餐管理 `/ops/plan` |
+| 运营 | 运营账号 `/ops/accounts`、对账看板 `/ops/reconcile`、模型不生效率 `/ops/ineffectiveness` |
+| 系统 | 系统设置 `/ops/settings`（左侧分节：登录与注册 `/ops/settings/auth`、邮件服务 `/ops/settings/mail`）、智能体定义导入 `/ops/migration/experts`、组织迁入 `/ops/orgs/migration` |
+
+分组标题与菜单项图标共用同一条左线（内边距 12），分组内条目不再额外缩进；企业端菜单套用同一规则，分组不动。
 
 **企业管理域**（组织 admin/owner；4 组，阶段 4 落地；路由命名已随 2026-11-22 阶段 4 Q-1/P-9 裁定落定，接口登记见 software-design §7.8/§5.3/§5.9/§5.12/§8.8）：
 | 分组 | 菜单项 → 路由 |
@@ -257,7 +257,7 @@ uwork-console/src/
 | **概览/工作台** | 平台运营概览、企业工作台 | 指标卡网格（MetricCard）+ 健康/待办列表卡 + 快捷入口；不放大表格 |
 | **管理列表** | 制品/专家/成员/审计/对账名单 | PageHeader（主操作）+ 筛选区 + DataTable；详情走 Drawer |
 | **商业配置** | 模型渠道/模型配置/套餐管理 | PageHeader + 筛选 + 卡片或模型表格；创建与编辑走单个 Drawer |
-| **配置** | 系统配置/组织策略/公告 | 状态摘要 + 分区 Form（竖排标签）+ 就地测试/影响预览；不套整页 Card，保存反馈说明生效时机 |
+| **配置** | 系统设置/组织策略/公告 | 系统设置使用左侧分节＋三段式（状态摘要、设置卡片两列栅格、分节底部固定操作条）；其它配置页保留状态摘要与分区 Form；不套整页 Card，保存反馈说明生效时机 |
 | **详情/版本/diff** | 版本历史、定义 diff、轮次下钻 | **Drawer**（保留列表上下文）或页内 Descriptions；弃页内追加 Card |
 | **向导** | 上传制品、旧智能体导入 | 多步 Modal（≤720）或独立页；步骤态完整 |
 | **只读看板** | 对账看板 | Tabs + DataTable/指标卡 + JsonDetail |
@@ -276,10 +276,11 @@ uwork-console/src/
 - 规则：查看/编辑详情**优先 Drawer**；密钥轮换、停用、批量删除等高风险动作才用 ConfirmChange；普通编辑在 Drawer/页内展示变更摘要并单次提交，不叠浮层。原生 JSON 仅作为高级逃生口，默认界面必须由强类型结构化控件承载。
 - 浮层表面 `colorBgElevated` + `boxShadowSecondary`；蒙层 `colorBgMask`；焦点管理走 AntD 既有能力。
 
-### 5.7 系统配置域
-- 侧栏仅一个「系统配置」入口；`/ops/collaboration`、`/ops/collaboration/auth`、`/ops/collaboration/mail` 路由保持不变。
-- 页内只有一个 h1「系统配置」；桌面端左侧 200px 二级导航，右侧配置卡片，当前项由 URL 推导，刷新与未知子路径回退不破坏深链；移动端折叠为顶部 `Segmented`。
-- 子页标题使用 h2，配置分区标题使用 h3；两页共享状态摘要、版本/操作人、保存反馈与风险确认样式，但接口与权限边界独立，不合成一个后端大接口。
+### 5.7 系统设置域
+- 侧栏仅一个「系统设置」入口；路由为 `/ops/settings`，子路由 `/ops/settings/auth`、`/ops/settings/mail`；旧 `/ops/collaboration*` 路由直接删除，不保留兼容。
+- 页内只有一个 h1「系统设置」；桌面端左侧 200px 分节导航，右侧为当前分节内容，当前项由 URL 推导，刷新与未知子路径回退不破坏深链；窄屏折叠为顶部 `Segmented`，分节内容改单列。
+- 每个分节采用三段式：顶部状态摘要（现有指标卡组件）→ 若干设置卡片（标题＋一句说明，卡片内两列表单栅格，控件统一最大宽度）→ 分节底部固定操作条（「保存」＋未保存提示）。破坏性开关沿用二次确认。
+- 子页标题使用 h2，设置卡片标题与说明同行；两页共享状态摘要、保存反馈与风险确认样式，但接口与数据模型不变，不合成一个后端大接口。视觉全部走现有主题令牌，浅色与深色主题同时校验。
 - 邮件服务预设只填非密钥默认值；实际凭证始终单独输入、加密存储、永不回显。
 
 ## 6. 共享组件规范（两域共用，单源）
@@ -345,8 +346,8 @@ uwork-console/src/
 | `/ops/model/channels` ChannelsPage | PLT-05 | 卡片列表 | PageHeader + 新建动作 + Card 网格；卡片显示供应商/名称/启停/密钥已配置/模型数/最近探活；空态只提供新建 | 状态走 StatusTag，密钥零回显 |
 | `/ops/models` ModelsPage | PLT-06/07/08 | 模型列表 | 固定列：模型/状态/默认思考/默认窗口/当前价格摘要/可路由渠道/操作；配置走单 Drawer | 六态文字＋图标＋颜色；无旧覆盖/价格/分时路由 |
 | `/ops/plan` PlansPage | PLT-09/10 | 卡片列表 | PageHeader + 个人/组织/体验筛选 + Card 网格；编辑走单 Drawer；体验筛选上方 MetricCard×3 | 无版本号、限额键值与独立体验页 |
-| `/ops/collaboration/auth` AuthConfigPage | PLT-11 | 系统配置 | 左侧二级导航 + 右侧配置卡片；状态摘要 + 分区 Form（登录方式/注册规则/登录页）；域名白名单与方式顺序用结构化控件；影响预览后就地展示差异并发布 | 单一 h1；子页 h2、分区 h3；高风险发布保留确认 |
-| `/ops/collaboration/mail` EmailConfigPage | PLT-19 | 系统配置 | 左侧二级导航 + 右侧配置卡片；服务商预设联动 host/port/security_mode；完整发件邮箱 + 显示名；连接测试与测试邮件分离；结果显示阶段、耗时、trace_id 与可重试性 | 成功只称「服务商已受理」；无原始异常堆栈 |
+| `/ops/settings/auth` AuthConfigPage | PLT-11 | 系统设置 | 左侧分节导航＋三段式：状态摘要、登录方式/注册规则/登录页设置卡片（两列栅格）、底部固定操作条；域名白名单与方式顺序用结构化控件；影响预览后就地展示差异并发布 | 单一 h1；子页 h2；高风险发布保留确认 |
+| `/ops/settings/mail` EmailConfigPage | PLT-19 | 系统设置 | 左侧分节导航＋三段式：状态摘要、服务商与连接/发件身份/凭证/诊断设置卡片、底部固定操作条；服务商预设联动 host/port/security_mode；完整发件邮箱＋显示名；连接测试与测试邮件分离；结果显示阶段、耗时、trace_id 与可重试性 | 成功只称「服务商已受理」；无原始异常堆栈 |
 | `/ops/migration/experts` ExpertImportPage | PLT-13 | 向导 | Steps 4（步骤态完整）+ Upload.Dragger + 每项 Card（人设 Tag + 绑定 DataTable + 缺件 warning/未映射 info Alert + 导入按钮） | 导入补二次确认 |
 | `/ops/orgs/migration` OrgMigrationPage | PLT-12 | 管理列表 | Input 组织 ID 查询 + MetricCard×4 + 名单 DataTable（邮箱/状态 StatusTag/已加入/重发计数≥3 危险 Tag）；重发/完成 ConfirmChange | 状态走 StatusTag |
 | `/ops/reconcile` ReconcilePage | PLT-16 | 只读看板 | Tabs 4：每日恒等（HealthTag + violations 结构化列表）/每小时 frozen DataTable + SubjectActions/未配对分页 DataTable/轮次下钻 JsonDetail；SubjectActions 恢复消费 ConfirmChange + 正向调整 Modal | 裸 pre/ul→结构化；硬编码色清零 |
@@ -432,7 +433,7 @@ uwork-console/src/
 | UI-11 | 术语禁用词零命中 | `make guardrails` terms |
 | UI-12 | 逐页验收回指 US-PLT 编号 | 走查记录对回 platform.md GWT |
 | UI-13 | 无静态 message/Modal.confirm/notification 残留 | grep 扫描 |
-| UI-14 | 系统配置为单入口 + 左侧二级导航/右侧配置卡片；邮件预设/完整发件邮箱/分阶段测试可用；渠道预设/模型同步/选择性添加/结构化策略可用；无裸 JSON 主编辑面 | 真实接口 + 浏览器走查 |
+| UI-14 | 系统设置为单入口＋左侧分节导航，两分节均为状态摘要/设置卡片/底部固定操作条三段式；邮件预设/完整发件邮箱/分阶段测试可用；渠道预设/模型同步/选择性添加/结构化策略可用；无裸 JSON 主编辑面 | 真实接口 + 浏览器走查 |
 
 ## 12. 依赖与缺口登记
 

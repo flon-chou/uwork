@@ -1,6 +1,5 @@
 package com.uwork.server.gateway;
 
-import cn.hutool.crypto.digest.DigestUtil;
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
 import com.uwork.server.billing.GuardService;
@@ -48,8 +47,7 @@ public class AdmissionService {
             String requestDigest,
             String pricingSnapshot) {}
 
-    private final GatewayTokenRepository tokens;
-    private final DeviceRepository devices;
+    private final GatewayTokenAuthenticator authenticator;
     private final ChannelAdminService channelAdmin;
     private final ModelAdapterService models;
     private final SettleBatchRepository batches;
@@ -63,8 +61,7 @@ public class AdmissionService {
     private final tools.jackson.databind.ObjectMapper mapper;
 
     public AdmissionService(
-            GatewayTokenRepository tokens,
-            DeviceRepository devices,
+            GatewayTokenAuthenticator authenticator,
             ChannelAdminService channelAdmin,
             ModelAdapterService models,
             SettleBatchRepository batches,
@@ -76,8 +73,7 @@ public class AdmissionService {
             ClockHolder clock,
             org.springframework.transaction.support.TransactionTemplate tx,
             tools.jackson.databind.ObjectMapper mapper) {
-        this.tokens = tokens;
-        this.devices = devices;
+        this.authenticator = authenticator;
         this.channelAdmin = channelAdmin;
         this.models = models;
         this.batches = batches;
@@ -100,20 +96,7 @@ public class AdmissionService {
             boolean stream,
             List<ChannelRouter.Candidate> candidates) {
         // 1. 网关令牌 → 设备 → 账号（§6.5.1 每设备一个网关令牌，技术凭证）
-        var tokenRow = tokens
-                .findByHash(DigestUtil.sha256Hex(token))
-                .orElseThrow(() -> new ApiException(
-                        ApiError.GATEWAY_TOKEN_INVALID, HttpStatus.UNAUTHORIZED, "网关令牌无效"));
-        if (!"active".equals(tokenRow.status())) {
-            throw new ApiException(ApiError.GATEWAY_TOKEN_INVALID, HttpStatus.UNAUTHORIZED, "网关令牌已吊销");
-        }
-        var device = devices
-                .findById(tokenRow.deviceId())
-                .orElseThrow(() -> new ApiException(
-                        ApiError.GATEWAY_TOKEN_INVALID, HttpStatus.UNAUTHORIZED, "网关令牌设备不存在"));
-        if (!"active".equals(device.status())) {
-            throw new ApiException(ApiError.GATEWAY_TOKEN_INVALID, HttpStatus.UNAUTHORIZED, "设备已吊销");
-        }
+        GatewayTokenAuthenticator.Device device = authenticator.authenticate(token);
 
         // 2. open 轮四关联（§5.5.2-2：账号/设备/主体/会话逐调用复查）
         BatchRow batch = batches
@@ -134,7 +117,7 @@ public class AdmissionService {
         if (batch.expiresAt().isBefore(clock.now())) {
             throw new ApiException(ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "open 轮租期已过");
         }
-        if (!batch.accountId().equals(device.accountId()) || !batch.deviceId().equals(device.id())) {
+        if (!batch.accountId().equals(device.accountId()) || !batch.deviceId().equals(device.deviceId())) {
             throw new ApiException(ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "轮次归属不符");
         }
         // 登录会话复查：按 open 轮 auth_session_id 查行未撤销未过期、设备一致（§6.5.1 双校验；
@@ -145,7 +128,7 @@ public class AdmissionService {
         if (session.get("revoked_at") != null
                 || ((Timestamp) session.get("expires_at")).toInstant().isBefore(clock.now())
                 || session.get("device_id") == null
-                || !device.id().equals(session.get("device_id"))) {
+                || !device.deviceId().equals(session.get("device_id"))) {
             throw new ApiException(
                     ApiError.GATEWAY_TOKEN_INVALID,
                     HttpStatus.UNAUTHORIZED,
@@ -209,7 +192,7 @@ public class AdmissionService {
                         ShortId.next(),
                         replyId,
                         device.accountId(),
-                        device.id(),
+                        device.deviceId(),
                         batch.authSessionId(),
                         batch.ownerType(),
                         batch.ownerId(),
@@ -242,7 +225,7 @@ public class AdmissionService {
     /** 回放/冲突裁决：摘要与归属一致＝在途回放（不重发上游）；否则 CALL_CONFLICT。 */
     private Admission replayedOrConflict(
             Map<String, Object> prior,
-            DeviceRepository.DeviceRow device,
+            GatewayTokenAuthenticator.Device device,
             BatchRow batch,
             String replyId,
             String requestId,
@@ -265,7 +248,7 @@ public class AdmissionService {
     }
 
     private Admission admissionOf(
-            DeviceRepository.DeviceRow device,
+            GatewayTokenAuthenticator.Device device,
             BatchRow batch,
             String replyId,
             String requestId,
@@ -278,7 +261,7 @@ public class AdmissionService {
             String attemptSnapshot) {
         return new Admission(
                 device.accountId(),
-                device.id(),
+                device.deviceId(),
                 batch.authSessionId(),
                 replyId,
                 requestId,

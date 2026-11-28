@@ -1,14 +1,15 @@
 .uw-chat-composer {
   position: sticky;
   bottom: 0;
-  padding: 12px 0 4px;
+  padding: var(--uw-space-3) 0 var(--uw-space-1);
   background: linear-gradient(to bottom, transparent, var(--uw-bg-canvas) 24%);
 }
 
 .uw-composer-shell {
   width: min(860px, 100%);
   margin: 0 auto;
-  padding: 12px;
+  /* 描边计入可视间隙，内边距按外缘验收值折算。 */
+  padding: var(--uw-space-2) calc(var(--uw-space-2) - var(--uw-space-1) / 4) calc(var(--uw-space-2) - var(--uw-space-1) / 4) calc(var(--uw-space-2) + var(--uw-space-1) / 4);
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-xl);
   background: var(--uw-bg-container);
@@ -29,21 +30,26 @@
 
 .uw-composer-shell .ant-sender-content { font-size: var(--uw-text-sm); }
 
+.uw-composer-shell .ant-sender-content,
+.uw-composer-shell .ant-sender-content textarea {
+  padding: 0;
+}
+
 .uw-composer-status,
-.uw-composer-inline-notice { margin-bottom: 8px; }
+.uw-composer-inline-notice { margin-bottom: var(--uw-space-2); }
 
 .uw-composer-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 8px;
+  justify-content: flex-end;
+  gap: var(--uw-space-3);
+  margin-top: var(--uw-space-1);
 }
 
 .uw-composer-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--uw-space-2);
 }
 
 .uw-composer-send {
@@ -51,6 +57,28 @@
   height: 32px;
   padding: 0;
   border-radius: var(--uw-radius-sm);
+}
+
+.uw-composer-send.is-round {
+  border-radius: var(--uw-radius-pill);
+}
+
+.uw-composer-send.is-round .anticon {
+  font-size: var(--uw-text-base);
+}
+
+.uw-composer-send.is-round:disabled {
+  background: var(--uw-action-disabled-bg);
+  color: var(--uw-text-disabled);
+  opacity: 1;
+}
+
+.uw-composer-below {
+  width: min(860px, 100%);
+  margin: calc(var(--uw-space-1) + var(--uw-space-1) / 2) auto 0;
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
 }
 
 .uw-model-trigger {

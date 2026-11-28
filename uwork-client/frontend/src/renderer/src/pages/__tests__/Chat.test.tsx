@@ -344,7 +344,7 @@ describe("Chat 会话工作台", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "进入空间草稿" }));
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
-    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("空间一"));
+    await waitFor(() => expect(document.querySelector(".uw-chat-composer")).toHaveTextContent("空间一"));
     await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-b"));
   });
 

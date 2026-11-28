@@ -1,16 +1,15 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
 import {
   CheckOutlined,
-  DownOutlined,
   EllipsisOutlined,
   FolderOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
 import { Button, Input, Popover, message } from "antd";
-import { useNavigate } from "react-router";
 import { detailOf } from "../api";
 import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
 import { WorkspaceIcon } from "./WorkspaceIcon";
+import { IconChevronDown } from "./ui/ChevronIcon";
 import "./workspace.css";
 
 export interface PickerSpace {
@@ -46,7 +45,6 @@ export function WorkspacePicker({
   loadError = false,
   onRetry,
 }: WorkspacePickerProps) {
-  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [menuSpaceId, setMenuSpaceId] = useState<string | null>(null);
@@ -108,11 +106,6 @@ export function WorkspacePicker({
     } catch {
       message.error("工作空间重命名失败，请重试");
     }
-  };
-
-  const manage = (space: PickerSpace) => {
-    closePopover();
-    navigate(`/settings/workspaces?space=${encodeURIComponent(space.id)}`);
   };
 
   const content = (
@@ -210,10 +203,6 @@ export function WorkspacePicker({
                         event.stopPropagation();
                         startRename(space);
                       }} onKeyDown={(event) => event.stopPropagation()}>重命名</button>
-                      <button type="button" onClick={(event) => {
-                        event.stopPropagation();
-                        manage(space);
-                      }} onKeyDown={(event) => event.stopPropagation()}>在设置中管理</button>
                     </div>
                   )}
                 </div>
@@ -261,9 +250,9 @@ export function WorkspacePicker({
           {selected ? (
             <><WorkspaceIcon icon={selected.icon} color={selected.color} /><span>{selected.name}</span></>
           ) : (
-            <><FolderOutlined /><span>{loading ? "工作空间加载中…" : loadError ? "工作空间加载失败" : "不指定工作空间"}</span></>
+            <><FolderOutlined /><span>{loading ? "工作空间加载中…" : loadError ? "工作空间加载失败" : "选择工作空间"}</span></>
           )}
-          <DownOutlined />
+          <IconChevronDown />
         </button>
       </Popover>
       <CreateWorkspaceModal

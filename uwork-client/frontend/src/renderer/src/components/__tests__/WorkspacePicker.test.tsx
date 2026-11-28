@@ -67,7 +67,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("WorkspacePicker", () => {
   it("未选时显示不指定，展开首项选中并可点选", async () => {
     const { onChange } = renderPicker();
-    expect(screen.getByRole("button", { name: "工作空间" })).toHaveTextContent("不指定工作空间");
+    expect(screen.getByRole("button", { name: "工作空间" })).toHaveTextContent("选择工作空间");
     const dialog = await openPicker();
     expect(within(dialog).getByRole("option", { name: /不指定工作空间/ }))
       .toHaveAttribute("aria-selected", "true");
@@ -128,13 +128,11 @@ describe("WorkspacePicker", () => {
     expect(onRenamed).toHaveBeenCalledTimes(1);
   });
 
-  it("管理入口跳转设置中心并关闭弹层", async () => {
+  it("行内菜单不再提供在设置中管理", async () => {
     renderPicker();
     const dialog = await openPicker();
     await userEvent.click(within(dialog).getByRole("button", { name: "工作空间操作 公文整理" }));
-    await userEvent.click(within(dialog).getByRole("button", { name: "在设置中管理" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/settings/workspaces?space=sp-1");
-    expect(screen.getByRole("button", { name: "工作空间" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(dialog).queryByRole("button", { name: "在设置中管理" })).toBeNull();
   });
 
   it("禁用时 chip 不可展开并说明锁定原因", () => {

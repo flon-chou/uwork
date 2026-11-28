@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { ApiOutlined, DownOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
+import { ApiOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
 import { Button, Popover, Segmented, Tag } from "antd";
 import { useNavigate } from "react-router";
 import type { AuthCallResult, ModelRow } from "../api";
 import { errorMessage } from "../copy/errors";
+import { IconChevronDown } from "./ui/ChevronIcon";
 
 export interface ModelPolicySpace {
   id: string;
@@ -218,7 +219,7 @@ export function ModelPicker({
         disabled={disabled}
       >
         {current?.label ?? value ?? "选择模型"}
-        <DownOutlined className="uw-model-trigger-caret" aria-hidden />
+        <IconChevronDown className="uw-model-trigger-caret" />
       </Button>
     </Popover>
   );

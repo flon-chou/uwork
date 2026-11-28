@@ -164,20 +164,24 @@
 .uw-ws-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--uw-space-1);
   max-width: 220px;
-  min-height: 24px;
-  padding: 2px 6px;
-  border: 1px solid transparent;
-  border-radius: var(--uw-radius-sm);
+  height: 28px;
+  padding: 0 var(--uw-space-1);
+  border: none;
   background: transparent;
   color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
   cursor: pointer;
 }
 
 .uw-ws-chip:hover {
-  background: var(--uw-hover-bg);
   color: var(--uw-text-primary);
+}
+
+.uw-ws-chip .uw-ws-icon {
+  width: var(--uw-text-md);
+  height: var(--uw-text-md);
 }
 
 .uw-ws-chip > span:not(.uw-ws-icon) {

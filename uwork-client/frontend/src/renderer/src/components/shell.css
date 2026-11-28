@@ -226,6 +226,33 @@
 .uw-tree .ant-conversations-group-collapse-trigger {
   display: none;
 }
+.uw-conversation-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+}
+.uw-conversation-group-head > button:first-child {
+  flex: 1;
+}
+.uw-tree .uw-conversation-group-add {
+  width: var(--uw-text-md);
+  height: var(--uw-text-md);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  cursor: pointer;
+}
+.uw-tree .uw-conversation-group-add:hover {
+  background: var(--uw-nav-item-bg);
+  color: var(--uw-text-primary);
+}
 .uw-row-icon-slot {
   width: var(--uw-text-md);
   height: var(--uw-text-md);

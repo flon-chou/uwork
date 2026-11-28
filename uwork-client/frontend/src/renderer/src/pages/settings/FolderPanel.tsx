@@ -11,7 +11,7 @@ import { useWorkspaceFolders } from "../../queries/workspace";
 
 type ConfirmAction = { kind: "primary"; folder: FolderRowView } | null;
 
-export function FolderPanel({ space }: { space: SpaceRowView }) {
+export function FolderPanel({ space }: { space: Pick<SpaceRowView, "id" | "name"> }) {
   const queryClient = useQueryClient();
   const [pendingPath, setPendingPath] = useState<string | null>(null);
   const [needConfirm, setNeedConfirm] = useState(false);

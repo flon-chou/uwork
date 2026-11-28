@@ -1,0 +1,13 @@
+{
+  "providers": [
+    {"provider": "dashscope", "label": "阿里云百炼", "protocol": "openai", "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1", "key_url": "https://bailian.console.aliyun.com/"},
+    {"provider": "deepseek", "label": "DeepSeek", "protocol": "openai", "base_url": "https://api.deepseek.com", "key_url": "https://platform.deepseek.com/api_keys"},
+    {"provider": "moonshot", "label": "Kimi", "protocol": "openai", "base_url": "https://api.moonshot.cn/v1", "key_url": "https://platform.moonshot.cn/console/api-keys"},
+    {"provider": "zhipu", "label": "智谱", "protocol": "openai", "base_url": "https://open.bigmodel.cn/api/paas/v4", "key_url": "https://open.bigmodel.cn/usercenter/apikeys"},
+    {"provider": "minimax", "label": "MiniMax", "protocol": "openai", "base_url": "https://api.minimax.chat/v1", "key_url": "https://platform.minimax.chat/user-center/basic-information/interface-key"},
+    {"provider": "volcengine", "label": "火山引擎", "protocol": "openai", "base_url": "https://ark.cn-beijing.volces.com/api/v3", "key_url": "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"},
+    {"provider": "openai", "label": "OpenAI", "protocol": "openai", "base_url": "https://api.openai.com/v1", "key_url": "https://platform.openai.com/api-keys"},
+    {"provider": "openrouter", "label": "OpenRouter", "protocol": "openai", "base_url": "https://openrouter.ai/api/v1", "key_url": "https://openrouter.ai/settings/keys"},
+    {"provider": "anthropic", "label": "Anthropic", "protocol": "anthropic", "base_url": "https://api.anthropic.com", "key_url": "https://console.anthropic.com/settings/keys"}
+  ]
+}

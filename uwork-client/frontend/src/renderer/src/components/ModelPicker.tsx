@@ -25,11 +25,17 @@ export function applySpaceModelPolicy(
   models: ModelRow[],
   space?: ModelPolicySpace,
 ): ModelRow[] {
-  if (space?.owner_type !== "organization" || space.allowed_model_ids == null) return models;
-  const allowed = new Set(space.allowed_model_ids);
-  return models.map((model) => allowed.has(model.model_id) || !model.is_available
-    ? model
-    : { ...model, is_available: false, unavailable_reason: "组织未授权" });
+  const inOrganization = space?.owner_type === "organization";
+  return models.map((model) => {
+    if (inOrganization && model.source === "custom") {
+      return { ...model, is_available: false, unavailable_reason: "组织空间不可用自定义模型" };
+    }
+    if (!inOrganization || space?.allowed_model_ids == null) return model;
+    const allowed = new Set(space.allowed_model_ids);
+    return allowed.has(model.model_id) || !model.is_available
+      ? model
+      : { ...model, is_available: false, unavailable_reason: "组织未授权" };
+  });
 }
 
 export function resolveComposerModel(

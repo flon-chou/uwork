@@ -351,6 +351,10 @@ export interface ModelRow {
   slider_bounds: [number, number] | null;
   level_labels: Record<string, string>;
   has_official_card: boolean;
+  source?: "platform" | "custom";
+  credential_id?: string;
+  credential_type?: string;
+  upstream_model?: string;
 }
 
 export interface ModelPrice {

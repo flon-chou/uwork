@@ -91,6 +91,20 @@ describe("ModelPicker", () => {
     expect(filtered[1].is_available).toBe(true);
   });
 
+  it("组织空间禁用自定义模型，个人空间保持可用", () => {
+    const custom = { ...model("custom:m1"), source: "custom" } as ModelRow;
+    const organization = {
+      id: "sp", name: "组织", owner_type: "organization", owner_id: "o1", allowed_model_ids: null,
+    };
+    expect(applySpaceModelPolicy([custom], organization)[0]).toMatchObject({
+      is_available: false,
+      unavailable_reason: "组织空间不可用自定义模型",
+    });
+    expect(applySpaceModelPolicy([custom], {
+      id: "sp", name: "个人", owner_type: "account",
+    })[0].is_available).toBe(true);
+  });
+
   it("默认模型重新校验目录与组织策略，不可用时回落首个可用模型", () => {
     const models = [model("m-a"), model("m-b", false), model("m-c")];
     expect(resolveComposerModel(models, "m-b", undefined)).toBe("m-a");

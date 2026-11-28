@@ -117,7 +117,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           <SettingsNav onBack={() => navigate(lastAppRoute.current)} />
         ) : (
           <>
-            <div className="uw-brand"><span className="uw-brand-name">UWork</span></div>
+            <div className="uw-brand">
+              <span className="uw-brand-mark" aria-hidden="true">U</span>
+              <span className="uw-brand-name">UWork</span>
+            </div>
             <button type="button" className={`uw-newchat${inChat ? " uw-newchat-current" : ""}`}
               onClick={() => void startDraft()} title="新会话">
               <PlusOutlined />

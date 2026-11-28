@@ -53,8 +53,21 @@
 .uw-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 2px 16px 12px;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-1) var(--uw-space-3) var(--uw-space-2);
+}
+.uw-brand-mark {
+  width: var(--uw-text-md);
+  height: var(--uw-text-md);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-gradient-avatar-seal);
+  color: var(--uw-text-on-primary);
+  font-size: var(--uw-text-xs);
+  font-weight: 700;
 }
 .uw-brand-name {
   font-size: var(--uw-text-lg);
@@ -65,13 +78,13 @@
 }
 /* 新会话＝普通导航行＋快捷键提示（client-ui §2；去实底大按钮） */
 .uw-newchat {
-  margin: 0 8px 8px;
+  margin: 0 var(--uw-space-1) var(--uw-space-2);
   height: 32px;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: var(--uw-space-2);
+  padding: 0 var(--uw-space-2);
   border: none;
   border-radius: var(--uw-radius-sm);
   background: transparent;
@@ -92,6 +105,11 @@
   color: var(--uw-selected-fg);
   font-weight: var(--uw-selected-weight);
 }
+.uw-newchat > .anticon {
+  width: var(--uw-text-md);
+  height: var(--uw-text-md);
+  font-size: var(--uw-text-md);
+}
 .uw-newchat-label {
   flex: 1;
   min-width: 0;
@@ -110,9 +128,9 @@
   flex: 1;
   min-height: 0;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--uw-space-4);
   overflow-y: auto;
-  padding: 0 8px 8px;
+  padding: 0 var(--uw-space-1) var(--uw-space-2);
 }
 
 .uw-settings-back {
@@ -133,13 +151,19 @@
   color: var(--uw-text-primary);
 }
 
+.uw-settings-back > .anticon {
+  width: var(--uw-text-md);
+  height: var(--uw-text-md);
+  font-size: var(--uw-text-md);
+}
+
 .uw-settings-nav-group {
   display: grid;
   gap: 2px;
 }
 
 .uw-settings-nav-group-label {
-  padding: 0 12px 4px;
+  padding: 0 var(--uw-space-2) var(--uw-space-1);
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-xs);
   font-weight: 500;
@@ -149,7 +173,7 @@
   flex: none;
   margin-top: auto;
   overflow-y: auto;
-  padding: 8px 8px 0;
+  padding: var(--uw-space-2) var(--uw-space-1) 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -179,7 +203,7 @@
 }
 .uw-tree .ant-conversations-group-collapsible-list { padding-inline-start: 0; }
 .uw-tree .ant-conversations-group-title {
-  padding: 8px 12px 2px;
+  padding: var(--uw-space-2) var(--uw-space-2) var(--uw-space-1);
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-xs);
   font-weight: 500;
@@ -190,7 +214,7 @@
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--uw-space-2);
   padding: 0;
   border: none;
   background: transparent;
@@ -198,6 +222,21 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+.uw-tree .ant-conversations-group-collapse-trigger {
+  display: none;
+}
+.uw-row-icon-slot {
+  width: var(--uw-text-md);
+  height: var(--uw-text-md);
+  display: inline-flex;
+  flex: none;
+}
+.uw-tree .uw-ws-icon,
+.uw-tree .uw-ws-icon > .anticon {
+  width: var(--uw-text-md);
+  height: var(--uw-text-md);
+  font-size: var(--uw-text-md);
 }
 .uw-session-label {
   display: flex;
@@ -233,7 +272,7 @@
   border: 1px solid var(--uw-status-warning-text);
 }
 .uw-session-group {
-  padding-inline-start: 12px;
+  padding-inline-start: 0;
 }
 .uw-tree-empty {
   padding: 12px;
@@ -373,7 +412,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 8px 4px;
+  padding: 0 var(--uw-space-1) var(--uw-space-1);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -406,8 +445,8 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-1) var(--uw-space-2);
   border-radius: var(--uw-radius-sm);
   font-size: var(--uw-text-sm);
   color: var(--uw-text-nav);
@@ -425,9 +464,11 @@
   font-weight: var(--uw-selected-weight);
 }
 .uw-nav-icon {
+  width: var(--uw-text-md);
   font-size: var(--uw-text-md);
   display: inline-flex;
   flex: none;
+  justify-content: center;
 }
 .uw-nav-label {
   white-space: nowrap;
@@ -439,8 +480,8 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-2) var(--uw-space-1);
   border-top: 1px solid var(--uw-border-divider);
 }
 /* 设置入口（2026-11-23 用户裁定）：账户行行尾图标钮；位于设置页呈选中态 */
@@ -467,16 +508,16 @@
   color: var(--uw-selected-fg);
 }
 .uw-avatar {
-  width: 28px;
-  height: 28px;
+  width: var(--uw-text-md);
+  height: var(--uw-text-md);
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 50%;
+  border-radius: var(--uw-radius-pill);
   background: var(--uw-gradient-avatar-seal);
   color: var(--uw-text-on-primary);
-  font-size: var(--uw-text-sm);
+  font-size: var(--uw-text-xs);
   font-weight: 600;
 }
 .uw-account-email {
@@ -491,8 +532,8 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 6px;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-1) var(--uw-space-2);
   border: none;
   border-radius: var(--uw-radius-sm);
   background: transparent;

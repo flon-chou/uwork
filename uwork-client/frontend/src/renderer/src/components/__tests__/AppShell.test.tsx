@@ -274,6 +274,11 @@ describe("外壳导航（Q6/Q13）", () => {
 });
 
 describe("新会话导航行与折叠避让（client-ui §2）", () => {
+  it("品牌行提供与导航同宽的图标位", () => {
+    renderShell();
+    expect(document.querySelector(".uw-brand-mark")).toHaveTextContent("U");
+  });
+
   it("新会话是普通导航行并带快捷键提示", () => {
     Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
     renderShell();

@@ -60,7 +60,7 @@ afterEach(() => {
 });
 
 describe("SessionList（Conversations）", () => {
-  it("渲染两组与状态点，会话行内无时间且无图标", async () => {
+  it("渲染两组与状态点，会话行预留图标位且不展示时间", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-24T07:30:00Z"));
     renderList();
@@ -73,7 +73,8 @@ describe("SessionList（Conversations）", () => {
     expect(screen.getByText("按会话一").closest("li")?.querySelector(".uw-session-status")).toBeNull();
     const sessionRow = screen.getByText("按会话一").closest("li");
     const spaceRow = spaceLabel.closest("li");
-    expect(sessionRow?.querySelector(".ant-conversations-icon")).toBeNull();
+    expect(sessionRow?.querySelector(".uw-row-icon-slot")).not.toBeNull();
+    expect(sessionRow?.querySelector(".ant-conversations-icon")).not.toBeNull();
     expect(spaceRow?.querySelector(".ant-conversations-icon")).not.toBeNull();
     expect(screen.queryByText("model-a")).toBeNull();
   });

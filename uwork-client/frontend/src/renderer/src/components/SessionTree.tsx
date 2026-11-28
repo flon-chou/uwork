@@ -11,6 +11,7 @@ import { useAuthStore } from "../authStore";
 import { useSidebarSessions } from "../queries/identity";
 import { SessionDetails } from "./SessionDetails";
 import { sessionStatusClass } from "./sessionStatus";
+import { IconChevronDown, IconChevronRight } from "./ui/ChevronIcon";
 
 type SidebarView = { by_session: SidebarSessionView[]; spaces: SidebarSpaceView[] };
 type ConversationItems = NonNullable<ComponentProps<typeof Conversations>["items"]>;
@@ -104,6 +105,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const sessionItem = (session: SidebarSessionView, group: string): ConversationItems[number] => ({
     key: session.session_id,
     group,
+    icon: <span className="uw-row-icon-slot" aria-hidden="true" />,
     tabIndex: 0,
     role: "button",
     "aria-current": session.session_id === currentSession ? "true" : undefined,
@@ -217,12 +219,15 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           expandedKeys,
           onExpand: setExpandedKeys,
           label: (name) => (
-            <button type="button" aria-expanded={expandedKeys.includes(name)}>{name}</button>
+            <button type="button" aria-expanded={expandedKeys.includes(name)}>
+              {expandedKeys.includes(name) ? <IconChevronDown /> : <IconChevronRight />}
+              <span>{name}</span>
+            </button>
           ),
         }}
         shortcutKeys={{ items: ["Alt", "number"] }}
         {...(view.spaces.length === 0 ? {} : { menu })}
-        styles={{ item: { height: 32, minHeight: 32, paddingInlineStart: 12 } }}
+        styles={{ item: { height: 32, minHeight: 32, paddingInlineStart: 8 } }}
         classNames={{ group: "uw-session-group" }}
       />
       {items.length === 0 && <div className="uw-tree-empty">暂无会话，点「新会话」开始</div>}

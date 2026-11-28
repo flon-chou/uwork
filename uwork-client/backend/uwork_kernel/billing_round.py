@@ -14,6 +14,7 @@ from agentscope.model import OpenAIChatModel
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, SecretStr
 
+from uwork_kernel.custom_model_store import BYOK_MODEL_PREFIX
 from uwork_kernel.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     KERNEL_AUTH_UNAVAILABLE,
@@ -135,6 +136,7 @@ class RoundRef:
     space_id: str
     model_id: str
     state: str = "open"
+    billable: bool = True
 
 
 class RoundRegistry:
@@ -144,9 +146,21 @@ class RoundRegistry:
         self._lock = threading.Lock()
         self._rounds: dict[str, RoundRef] = {}
 
-    def open(self, session_id: str, reply_id: str, space_id: str, model_id: str) -> RoundRef:
+    def open(
+        self,
+        session_id: str,
+        reply_id: str,
+        space_id: str,
+        model_id: str,
+        billable: bool = True,
+    ) -> RoundRef:
         with self._lock:
-            ref = RoundRef(reply_id=reply_id, space_id=space_id, model_id=model_id)
+            ref = RoundRef(
+                reply_id=reply_id,
+                space_id=space_id,
+                model_id=model_id,
+                billable=billable,
+            )
             self._rounds[session_id] = ref
             return ref
 
@@ -274,6 +288,7 @@ def build_billing_router(
                 "space_id": ref.space_id,
                 "model_id": ref.model_id,
                 "state": ref.state,
+                "billable": ref.billable,
             }
         space = space_status_of(session_id)
         if space is None:
@@ -284,6 +299,22 @@ def build_billing_router(
                     "message": "会话未建立空间关联：先经 POST /v1/sessions/{id}/bind 绑定空间",
                 },
             )
+        if payload.model_id.startswith(BYOK_MODEL_PREFIX):
+            ref = registry.open(
+                session_id,
+                f"kr{secrets.token_hex(6)}",
+                space[0],
+                payload.model_id,
+                billable=False,
+            )
+            return {
+                "session_id": session_id,
+                "reply_id": ref.reply_id,
+                "space_id": ref.space_id,
+                "model_id": ref.model_id,
+                "state": ref.state,
+                "billable": False,
+            }
         reply_id = f"kr{secrets.token_hex(6)}"
         try:
             response = await billing.precheck(reply_id, space[0], payload.model_id)
@@ -308,6 +339,7 @@ def build_billing_router(
             "rules_version": body.get("rules_version"),
             "rate_version": body.get("rate_version"),
             "expires_at": body.get("expires_at"),
+            "billable": True,
         }
 
     return router

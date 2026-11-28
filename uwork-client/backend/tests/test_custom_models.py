@@ -350,3 +350,43 @@ def test_models_catalog_appends_enabled_custom_models(
         assert disabled.status_code == 200
         catalog = client.get("/v1/models", headers={"authorization": "Bearer t"}).json()
         assert not [row for row in catalog["models"] if row.get("source") == "custom"]
+
+
+def test_custom_model_round_is_local_and_not_billed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uwork_kernel.runtime_auth import RuntimeAuthState
+
+    auth = RuntimeAuthState("login-token", "gateway-token")
+    with _runtime(tmp_path, monkeypatch, auth_state=auth) as client:
+        device = client.post("/v1/device/identity", json={
+            "account_id": "qz4m2xk7ab3c", "device_id": "spacesdev0001",
+            "public_key_fingerprint": "ab" * 32})
+        assert device.status_code == 200, device.text
+        created = client.post("/v1/custom-models", json={
+            "label": "免计费", "provider": "custom", "protocol": "openai",
+            "base_url": "https://api.example.com/v1", "upstream_model": "m-a",
+            "credential_id": "cred-r"})
+        assert created.status_code == 201, created.text
+        model_id = created.json()["model_id"]
+        space = client.post("/v1/spaces", json={"name": "轮次空间"})
+        assert space.status_code == 200, space.text
+        agent = client.post("/agent/", json={"name": "byok-agent"})
+        assert agent.status_code == 201, agent.text
+        session = client.post("/sessions/", json={
+            "agent_id": agent.json()["agent_id"], "name": "s"})
+        assert session.status_code == 201, session.text
+        session_id = session.json()["session_id"]
+        bound = client.post(
+            f"/v1/sessions/{session_id}/bind", json={"space_id": space.json()["id"]}
+        )
+        assert bound.status_code == 200, bound.text
+        opened = client.post(f"/v1/chat/{session_id}/round", json={"model_id": model_id})
+        assert opened.status_code == 200, opened.text
+        assert opened.json()["model_id"] == model_id
+        assert opened.json()["billable"] is False
+        assert "rules_version" not in opened.json()
+        repeated = client.post(f"/v1/chat/{session_id}/round", json={"model_id": model_id})
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json()["reply_id"] == opened.json()["reply_id"]
+        assert repeated.json()["billable"] is False

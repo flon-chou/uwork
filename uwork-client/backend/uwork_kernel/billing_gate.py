@@ -18,6 +18,7 @@ from uwork_kernel.billing_round import (
     RoundBilling,
     RoundRegistry,
 )
+from uwork_kernel.custom_model_store import BYOK_MODEL_PREFIX
 
 Armed = Callable[[], bool]
 
@@ -63,7 +64,10 @@ class BillingRoundMiddleware(MiddlewareBase):
                 "会话无预检轮：先经 POST /v1/chat/{session_id}/round 开轮（§5.6 内核层）",
             )
         model = getattr(agent, "model", None)
-        if isinstance(model, GatewayChatModel):
+        if model is not None and (
+            isinstance(model, GatewayChatModel)
+            or getattr(model, "preference_key", "").startswith(BYOK_MODEL_PREFIX)
+        ):
             model.reply_hint = ref.reply_id
         self._registry.set_state(self._session_id, "inflight")
         finished = "completed"
@@ -85,7 +89,8 @@ class BillingRoundMiddleware(MiddlewareBase):
             raise
         finally:
             self._registry.set_state(self._session_id, "done")
-            await self._billing.close(ref.reply_id, finished)
+            if ref.billable:
+                await self._billing.close(ref.reply_id, finished)
 
     async def on_model_call(
         self,
@@ -101,6 +106,8 @@ class BillingRoundMiddleware(MiddlewareBase):
             raise BillingStopError(
                 BILLING_PRECHECK_REQUIRED, "会话无预检轮（§5.6 内核层）"
             )
+        if not ref.billable:
+            return await next_handler(**input_kwargs)
         should_stop, code, reason = await self._billing.checkpoint(ref.reply_id)
         if should_stop:
             raise BillingStopError(

@@ -101,7 +101,7 @@ interface UworkBridge {
     login: (payload: { email: string; password: string }) => Promise<AuthCallResult>;
     // T03 命名操作：恢复/登出只返回账号展示信息与就绪/失败状态（§3.2 IPC 边界）
     restore: () => Promise<{
-      account: { account_id: string; email: string } | null;
+      account: { account_id: string; email: string; display_name?: string } | null;
       restore_status: RestoreStatus;
       detail?: string;
       session_persistence?: "encrypted" | "memory_only";

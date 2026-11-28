@@ -72,7 +72,12 @@ export function App() {
       }
       authStore.setRestoreStatus(result.restore_status);
       if (result.account !== null && result.restore_status === "restored") {
-        authStore.set({ accountId: result.account.account_id, email: result.account.email, sessionPersistence: result.session_persistence });
+        authStore.set({
+          accountId: result.account.account_id,
+          email: result.account.email,
+          displayName: result.account.display_name,
+          sessionPersistence: result.session_persistence,
+        });
       } else if (result.restore_status === "logged_out") {
         authStore.set(null);
       }

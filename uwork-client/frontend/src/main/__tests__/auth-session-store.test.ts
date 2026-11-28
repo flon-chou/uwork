@@ -20,6 +20,7 @@ import { loadSession, saveSession } from "../auth-session-store";
 const session = {
   account_id: "account-a",
   email: "a@example.com",
+  display_name: "冯工",
   refresh_token: "refresh-secret",
 };
 let root: string;
@@ -50,6 +51,7 @@ describe("持久会话安全存储", () => {
     const raw = readFileSync(path.join(root, "auth-session.enc"));
     expect(raw.toString()).not.toContain(session.refresh_token);
     await expect(loadSession()).resolves.toEqual(session);
+    expect((await loadSession())?.display_name).toBe("冯工");
   });
 
   it("异步加密不可用时不落盘", async () => {

@@ -39,6 +39,7 @@ let started: Promise<number> | null = null;
 interface ActiveAccountInfo {
   account_id: string;
   email: string;
+  display_name?: string;
   runtime: "bootstrap" | "account";
 }
 
@@ -278,6 +279,7 @@ async function establishAccountRuntime(
   accountId: string,
   loginToken: string,
   email: string,
+  displayName: string | undefined,
   deviceId: string,
 ): Promise<void> {
   const root = app.getPath("userData");
@@ -298,7 +300,7 @@ async function establishAccountRuntime(
     (url, init) => kernelTicketJson(url, init?.body === undefined ? undefined : JSON.parse(String(init.body))),
     serverOrigin(),
   );
-  active = { account_id: accountId, email, runtime: "account" };
+  active = { account_id: accountId, email, display_name: displayName, runtime: "account" };
   return;
 }
 
@@ -322,12 +324,18 @@ export async function establishSession(
   }
   bumpGeneration(accountId);
   const email = normalizeEmail(emailHint) || normalizeEmail(body.email);
+  const displayName = typeof body.display_name === "string" ? body.display_name : undefined;
   const accessToken = typeof body.access_token === "string" ? body.access_token : null;
   let deviceId: string | null = null;
   if (accessToken !== null) {
     deviceId = (await ensureDeviceRegistered(supervisor, accountId, accessToken)).device_id;
   }
-  const persisted = await saveSession({ account_id: accountId, email, refresh_token: refreshToken });
+  const persisted = await saveSession({
+    account_id: accountId,
+    email,
+    ...(displayName === undefined ? {} : { display_name: displayName }),
+    refresh_token: refreshToken,
+  });
   if (email !== "") {
     saveDeviceSettings(dataRoot(), { auth: { last_account_email: email } });
   }
@@ -339,7 +347,7 @@ export async function establishSession(
   const loginToken = accessToken ?? await ensureAccessToken(accountId);
   if (loginToken === null) throw new Error("无法建立账号运行时：登录态不可用");
   deviceId ??= (await ensureDeviceRegistered(supervisor, accountId, loginToken)).device_id;
-  await establishAccountRuntime(accountId, loginToken, email, deviceId);
+  await establishAccountRuntime(accountId, loginToken, email, displayName, deviceId);
   started = null;
   return persisted ? "encrypted" : "memory_only";
 }
@@ -406,7 +414,11 @@ async function restoreSession(): Promise<RestoreResult> {
       ensureKernel,
       establishRuntime: async (input) => {
         await establishAccountRuntime(
-          input.account_id, input.access_token, input.email, readDeviceId(input.account_id),
+          input.account_id,
+          input.access_token,
+          input.email,
+          input.display_name,
+          readDeviceId(input.account_id),
         );
         if (isCurrent()) {
           access = {
@@ -507,12 +519,13 @@ function accountView(
   body: Record<string, unknown>;
 } {
   if (result.status !== 200) return result;
-  const { account_id, email } = result.body;
+  const { account_id, email, display_name } = result.body;
   return {
     status: result.status,
     body: {
       account_id,
       email: typeof email === "string" ? email : "",
+      ...(typeof display_name === "string" ? { display_name } : {}),
       runtime: "account",
       session_persistence: persistence,
     },

@@ -49,6 +49,7 @@ class LoginIT extends ItBase {
                         .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.account_id").isString())
+                .andExpect(jsonPath("$.display_name").value("login-user"))
                 .andExpect(jsonPath("$.access_token").isString())
                 .andExpect(jsonPath("$.refresh_token").isString())
                 .andExpect(jsonPath("$.expires_in").value(900));
@@ -162,11 +163,15 @@ class LoginIT extends ItBase {
                         + " JOIN business_auth_refresh_token parent"
                         + " ON child.parent_id = parent.id WHERE parent.consumed_at IS NOT NULL",
                 Integer.class);
+        jdbc.update(
+                "UPDATE business_account SET display_name = ? WHERE primary_email = ?",
+                "登录用户", EMAIL);
         MvcResult rotated =
                 mvc.perform(post("/api/v1/auth/refresh")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("{\"refresh_token\":\"" + firstRefresh + "\"}"))
                         .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.display_name").value("登录用户"))
                         .andReturn();
         String secondRefresh =
                 extractJsonField(rotated.getResponse().getContentAsString(), "refresh_token");

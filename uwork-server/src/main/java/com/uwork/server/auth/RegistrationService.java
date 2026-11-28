@@ -83,9 +83,10 @@ public class RegistrationService {
         TicketRow ticket = verificationCodes.verifyEmailCode(normalized, code);
         String passwordHash = PasswordHasher.encode(password);
         String accountId = ShortId.next();
+        String displayName = localPart(normalized);
         Instant now = clock.now();
         accounts.insert(
-                accountId, normalized, passwordHash, localPart(normalized), Timestamp.from(now));
+                accountId, normalized, passwordHash, displayName, Timestamp.from(now));
         // 体验套餐发放挂点（阶段 1 P-7 预留位落地；US-CLI-44/US-PLT-10）：同事务、幂等、配置驱动
         trialGrants.grantForAccount(accountId);
         verificationCodes.consume(ticket);
@@ -94,7 +95,7 @@ public class RegistrationService {
                 accountId,
                 ip,
                 Map.of("channel", "email_code", "ip", ip == null ? "" : ip));
-        return sessions.issue(accountId, 1, SessionService.CHANNEL_USER);
+        return sessions.issue(accountId, displayName, 1, SessionService.CHANNEL_USER);
     }
 
     /**
@@ -117,12 +118,13 @@ public class RegistrationService {
         PasswordHasher.validateStrength(password);
         String passwordHash = PasswordHasher.encode(password);
         String accountId = ShortId.next();
+        String displayName = localPart(invitedEmail);
         Instant now = clock.now();
         accounts.insert(
                 accountId,
                 invitedEmail,
                 passwordHash,
-                localPart(invitedEmail),
+                displayName,
                 Timestamp.from(now)); // verifiedAt=now
         invitations.bindRegisteredMember(
                 String.valueOf(invitation.get("id")),
@@ -137,7 +139,8 @@ public class RegistrationService {
                         "channel", "invitation",
                         "organization_id", String.valueOf(invitation.get("organization_id")),
                         "ip", ip == null ? "" : ip));
-        AuthSessionResponse session = sessions.issue(accountId, 1, SessionService.CHANNEL_USER);
+        AuthSessionResponse session =
+                sessions.issue(accountId, displayName, 1, SessionService.CHANNEL_USER);
         try {
             invitations.sendWelcomeMail(invitedEmail); // 欢迎邮件补发不阻塞流程（§7.4.2）
         } catch (Exception ignored) {

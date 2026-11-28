@@ -58,6 +58,24 @@ describe("登录会话设备失败短路", () => {
     mocks.pushAuthState.mockResolvedValue(undefined);
   });
 
+  it("登录会话持久化云端显示名", async () => {
+    mocks.ensureDeviceRegistered.mockResolvedValue({ device_id: "device-a" });
+    await establishSession({
+      account_id: "account-a",
+      email: "a@example.com",
+      display_name: "冯工",
+      access_token: "access",
+      refresh_token: "refresh",
+      expires_in: 900,
+    });
+    expect(mocks.saveSession).toHaveBeenCalledWith({
+      account_id: "account-a",
+      email: "a@example.com",
+      display_name: "冯工",
+      refresh_token: "refresh",
+    });
+  });
+
   it.each(["local", "cloud", "network"])("%s 设备失败不得签发网关令牌", async (kind) => {
     mocks.ensureDeviceRegistered.mockRejectedValue(new Error(kind));
 

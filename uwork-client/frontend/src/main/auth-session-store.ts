@@ -17,6 +17,7 @@ const SESSION_FILE = "auth-session.enc";
 export interface PersistedSession {
   account_id: string;
   email: string;
+  display_name?: string;
   refresh_token: string;
 }
 

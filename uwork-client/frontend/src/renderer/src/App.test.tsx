@@ -197,7 +197,7 @@ describe("App 冒烟", () => {
       auth: {
         ...uworkStub.auth,
         restore: () => Promise.resolve({
-          account: { account_id: "account-a", email: "a@example.com" },
+          account: { account_id: "account-a", email: "a@example.com", display_name: "冯工" },
           restore_status: "restored" as const,
         }),
       },
@@ -210,5 +210,6 @@ describe("App 冒烟", () => {
     );
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("输入内容")).toBeEnabled();
+    expect(await screen.findByText("冯工")).toBeInTheDocument();
   });
 });

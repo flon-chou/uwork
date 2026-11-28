@@ -30,7 +30,12 @@ function EmailPasswordForm({ navigate, defaultEmail }: { navigate: ReturnType<ty
     try {
       const result = await window.uwork.auth.login(values);
       if (result.status === 200) {
-        authStore.set({ accountId: String(result.body.account_id ?? ""), email: typeof result.body.email === "string" && result.body.email ? result.body.email : values.email, sessionPersistence: result.body.session_persistence === "memory_only" ? "memory_only" : "encrypted" });
+        authStore.set({
+          accountId: String(result.body.account_id ?? ""),
+          email: typeof result.body.email === "string" && result.body.email ? result.body.email : values.email,
+          displayName: typeof result.body.display_name === "string" ? result.body.display_name : undefined,
+          sessionPersistence: result.body.session_persistence === "memory_only" ? "memory_only" : "encrypted",
+        });
         authStore.setRestoreStatus("restored"); navigate("/"); return;
       }
       setError(detailOf(result));

@@ -6,6 +6,7 @@ export type AuthRestoreStatus = RestoreStatus | "idle" | "restoring";
 export interface Session {
   accountId: string;
   email: string;
+  displayName?: string;
   sessionPersistence?: "encrypted" | "memory_only";
 }
 

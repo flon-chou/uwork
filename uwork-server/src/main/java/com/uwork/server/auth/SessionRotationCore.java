@@ -96,7 +96,12 @@ public class SessionRotationCore {
                 token.id(),
                 now.plus(SessionService.REFRESH_TTL));
         sessions.touchExpiry(session.id(), now.plus(SessionService.REFRESH_TTL));
-        return issuer.response(session.accountId(), newRefresh, session.policyVersion(), session.id());
+        return issuer.response(
+                session.accountId(),
+                account.displayName(),
+                newRefresh,
+                session.policyVersion(),
+                session.id());
     }
 
     static ApiException asUnauthorized(StaleSessionException e) {

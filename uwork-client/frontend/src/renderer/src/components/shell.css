@@ -520,7 +520,7 @@
   font-size: var(--uw-text-xs);
   font-weight: 600;
 }
-.uw-account-email {
+.uw-account-name {
   font-size: var(--uw-text-xs);
   color: var(--uw-text-secondary);
   white-space: nowrap;
@@ -548,8 +548,11 @@
 .uw-account-info {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--uw-space-2);
   max-width: 280px;
+}
+.uw-account-info .ant-segmented {
+  margin-block: var(--uw-space-1);
 }
 .uw-account-info .ant-typography {
   overflow-wrap: anywhere;

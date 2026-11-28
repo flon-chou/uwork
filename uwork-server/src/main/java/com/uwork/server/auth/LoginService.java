@@ -48,7 +48,8 @@ public class LoginService {
         AccountRow account = authenticate(email, password, ip, AuditService.AUDIT_LOGIN);
         audit.append(
                 AuditService.AUDIT_LOGIN, account.id(), ip, Map.of("method", "email_password"));
-        return sessions.issue(account.id(), account.policyVersion(), SessionService.CHANNEL_USER);
+        return sessions.issue(
+                account.id(), account.displayName(), account.policyVersion(), SessionService.CHANNEL_USER);
     }
 
     /**

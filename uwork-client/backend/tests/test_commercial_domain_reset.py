@@ -193,11 +193,20 @@ def test_v5_requires_explicit_authorization():
             " AND column_name = 'plan_version_id'",
             (table,),
         ) == 0
+    migration_dir = (
+        cloud_stack.REPO / "uwork-server/src/main/resources/db/migration"
+    )
+    expected_versions = ",".join(
+        sorted(
+            (path.name.split("__", 1)[0][1:] for path in migration_dir.glob("V*__*.sql")),
+            key=int,
+        )
+    )
     assert mysql_query(
         name,
         "SELECT GROUP_CONCAT(version ORDER BY installed_rank SEPARATOR ',')"
         " FROM flyway_schema_history WHERE success = TRUE",
-    ) == "1,2,3,4,5,6"
+    ) == expected_versions
     assert mysql_query(
         name,
         "SELECT COUNT(*) FROM business_account WHERE primary_email = %s",

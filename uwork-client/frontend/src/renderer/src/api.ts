@@ -64,7 +64,7 @@ export interface CustomModelRow {
   id: string;
   label: string;
   provider: string;
-  protocol: string;
+  protocol: "openai" | "anthropic";
   base_url: string;
   upstream_model: string;
   context_size: number;
@@ -77,7 +77,7 @@ export interface CustomModelRow {
 export interface ByokProvider {
   provider: string;
   label: string;
-  protocol: string;
+  protocol: "openai" | "anthropic";
   base_url: string;
   key_url: string;
 }
@@ -85,7 +85,7 @@ export interface ByokProvider {
 export interface CustomModelCreateInput {
   label: string;
   provider: string;
-  protocol: string;
+  protocol: "openai" | "anthropic";
   base_url: string;
   upstream_model: string;
   context_size: number;
@@ -178,7 +178,7 @@ interface UworkBridge {
   customModels: {
     list: () => Promise<{ status: number; body: { custom_models: CustomModelRow[] } }>;
     providers: () => Promise<{ status: number; body: { providers: ByokProvider[] } }>;
-    probe: (input: { base_url: string; protocol: string; api_key: string }) => Promise<AuthCallResult & {
+    probe: (input: { base_url: string; protocol: "openai" | "anthropic"; api_key: string }) => Promise<AuthCallResult & {
       body: AuthCallResult["body"] & { models?: { id: string }[] };
     }>;
     create: (input: CustomModelCreateInput) => Promise<AuthCallResult>;

@@ -1,5 +1,373 @@
-import { Modal } from "antd";
+import { LinkOutlined } from "@ant-design/icons";
+import { useQueryClient } from "@tanstack/react-query";
+import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Select, Space, Switch, Tag, Typography, message } from "antd";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AuthCallResult } from "../../api";
+import { useAuthStore } from "../../authStore";
+import { describeError } from "../../copy/errors";
+import { useByokProviders, useCustomModels } from "../../queries/customModels";
+import { accountKey } from "../../queries/keys";
+
+const CUSTOM_OPTIONS = [
+  { value: "custom:openai", label: "自定义 · OpenAI 兼容", protocol: "openai", base_url: "" },
+  { value: "custom:anthropic", label: "自定义 · Anthropic 兼容", protocol: "anthropic", base_url: "" },
+] as const;
+
+type Protocol = "openai" | "anthropic";
+type ProbeState = { status: "idle" | "pending" | "ok" | "error"; detail?: string };
+
+function resultDetail(result: AuthCallResult): string {
+  if (result.body.secret_pushed === false) return "模型已登记，但密钥尚未推送，请重试";
+  const error = describeError(result);
+  return error.technicalDetail ?? error.message;
+}
 
 export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  return <Modal open={open} title="添加模型" footer={null} onCancel={onClose} destroyOnHidden />;
+  const queryClient = useQueryClient();
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  const providers = useByokProviders();
+  const customModels = useCustomModels();
+  const probeSequence = useRef(0);
+  const [provider, setProvider] = useState("");
+  const [protocol, setProtocol] = useState<Protocol>("openai");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [modelOptions, setModelOptions] = useState<string[]>([]);
+  const [probeState, setProbeState] = useState<ProbeState>({ status: "idle" });
+  const [selected, setSelected] = useState<string[]>([]);
+  const [manual, setManual] = useState("");
+  const [advanced, setAdvanced] = useState({ label: "", context_size: 128000, supports_thinking: false });
+  const [submitting, setSubmitting] = useState(false);
+  const [submitErrors, setSubmitErrors] = useState<string[]>([]);
+
+  const reset = useCallback(() => {
+    probeSequence.current += 1;
+    setProvider("");
+    setProtocol("openai");
+    setBaseUrl("");
+    setApiKey("");
+    setModelOptions([]);
+    setProbeState({ status: "idle" });
+    setSelected([]);
+    setManual("");
+    setAdvanced({ label: "", context_size: 128000, supports_thinking: false });
+    setSubmitting(false);
+    setSubmitErrors([]);
+  }, []);
+
+  useEffect(() => reset(), [open, reset]);
+
+  const added = useMemo(
+    () => new Set((customModels.data ?? []).map((row) => `${row.base_url}|${row.upstream_model}`)),
+    [customModels.data],
+  );
+  const preset = providers.data?.find((item) => item.provider === provider);
+  const custom = CUSTOM_OPTIONS.find((item) => item.value === provider);
+  const effectiveProtocol = preset?.protocol ?? custom?.protocol ?? protocol;
+  const effectiveBaseUrl = preset?.base_url ?? baseUrl;
+
+  const invalidateProbe = () => {
+    probeSequence.current += 1;
+    setModelOptions([]);
+    setSelected([]);
+    setProbeState({ status: "idle" });
+    setSubmitErrors([]);
+  };
+
+  const chooseProvider = (value: string) => {
+    invalidateProbe();
+    setProvider(value);
+    setApiKey("");
+    setManual("");
+    setAdvanced({ label: "", context_size: 128000, supports_thinking: false });
+    const presetHit = providers.data?.find((item) => item.provider === value);
+    setProtocol(presetHit?.protocol ?? CUSTOM_OPTIONS.find((item) => item.value === value)?.protocol ?? "openai");
+    setBaseUrl(presetHit?.base_url ?? "");
+  };
+
+  const connect = async () => {
+    const sequence = ++probeSequence.current;
+    setProbeState({ status: "pending" });
+    setSubmitErrors([]);
+    try {
+      const result = await window.uwork.customModels.probe({
+        base_url: effectiveBaseUrl,
+        protocol: effectiveProtocol,
+        api_key: apiKey,
+      });
+      // 过期探测响应不得覆盖用户已经修改过的地址、协议或密钥。
+      if (sequence !== probeSequence.current) return;
+      if (result.status === 200) {
+        const ids = Array.from(new Set((result.body.models ?? []).map((item) => item.id)));
+        setModelOptions(ids);
+        setSelected((current) => current.filter((id) => ids.includes(id)));
+        setProbeState({ status: "ok" });
+      } else {
+        setModelOptions([]);
+        setSelected([]);
+        setProbeState({ status: "error", detail: resultDetail(result) });
+      }
+    } catch {
+      if (sequence !== probeSequence.current) return;
+      setModelOptions([]);
+      setSelected([]);
+      setProbeState({ status: "error", detail: "连接失败，请检查地址、协议与密钥后重试" });
+    }
+  };
+
+  const canSubmit = probeState.status === "ok"
+    && selected.length > 0
+    && effectiveBaseUrl.trim() !== ""
+    && apiKey !== ""
+    && advanced.context_size >= 1024
+    && !customModels.isPending
+    && selected.every((id) => !added.has(`${effectiveBaseUrl}|${id}`));
+
+  const submit = async () => {
+    if (!canSubmit || submitting) return;
+    setSubmitting(true);
+    setSubmitErrors([]);
+    const failures: string[] = [];
+    const failedModels: string[] = [];
+    for (const name of selected) {
+      try {
+        const result = await window.uwork.customModels.create({
+          label: advanced.label.trim() === "" || selected.length > 1 ? name : advanced.label.trim(),
+          provider: preset?.provider ?? "custom",
+          protocol: effectiveProtocol,
+          base_url: effectiveBaseUrl.trim(),
+          upstream_model: name,
+          context_size: advanced.context_size,
+          supports_thinking: advanced.supports_thinking,
+          api_key: apiKey,
+        });
+        if (result.status !== 201) {
+          failedModels.push(name);
+          failures.push(`${name}：${resultDetail(result)}`);
+        }
+      } catch {
+        failedModels.push(name);
+        failures.push(`${name}:添加失败，请重试`);
+      }
+    }
+    void queryClient.invalidateQueries({ queryKey: accountKey(accountId, "custom-models") });
+    void queryClient.invalidateQueries({ queryKey: accountKey(accountId, "model-catalog") });
+    setSubmitting(false);
+    if (failures.length === 0) {
+      message.success(`已添加 ${selected.length} 个模型`);
+      reset();
+      onClose();
+    } else {
+      setSelected(failedModels);
+      setSubmitErrors(failures);
+    }
+  };
+
+  const close = () => {
+    if (submitting) return;
+    reset();
+    onClose();
+  };
+
+  return (
+    <Modal
+      open={open}
+      title={<span id="byok-dialog-title">添加模型</span>}
+      className="uw-byok-modal"
+      width={640}
+      okText="校验并添加模型"
+      cancelText="取消"
+      confirmLoading={submitting}
+      closable={!submitting}
+      keyboard={!submitting}
+      mask={{ closable: !submitting }}
+      okButtonProps={{ disabled: !canSubmit }}
+      onOk={() => void submit()}
+      onCancel={close}
+      destroyOnHidden
+    >
+      <Form layout="vertical" aria-labelledby="byok-dialog-title" onFinish={() => void submit()}>
+        {providers.isError && (
+          <Alert type="error" showIcon title="供应商预设读取失败，可手动填写自定义地址" />
+        )}
+        <Form.Item label="供应商" htmlFor="byok-provider" required>
+          <Select
+            id="byok-provider"
+            aria-label="供应商"
+            value={provider || undefined}
+            loading={providers.isPending}
+            disabled={submitting}
+            onChange={chooseProvider}
+            placeholder="选择供应商"
+            options={[
+              { label: "预设", options: (providers.data ?? []).map((item) => ({ value: item.provider, label: item.label })) },
+              { label: "自定义", options: CUSTOM_OPTIONS.map((item) => ({ value: item.value, label: item.label })) },
+            ]}
+          />
+        </Form.Item>
+        {custom !== undefined && (
+          <Form.Item label="协议" htmlFor="byok-protocol" required>
+            <Select
+              id="byok-protocol"
+              aria-label="协议"
+              value={protocol}
+              disabled={submitting}
+              onChange={(value) => {
+                invalidateProbe();
+                setProtocol(value);
+              }}
+              options={[
+                { value: "openai", label: "OpenAI 兼容" },
+                { value: "anthropic", label: "Anthropic 兼容" },
+              ]}
+            />
+          </Form.Item>
+        )}
+        {preset === undefined && (
+          <Form.Item label="API 地址" htmlFor="byok-base-url" required>
+            <Input
+              id="byok-base-url"
+              aria-label="API 地址"
+              value={baseUrl}
+              disabled={submitting}
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="https://api.example.com/v1"
+              onChange={(event) => {
+                invalidateProbe();
+                setBaseUrl(event.target.value);
+              }}
+            />
+          </Form.Item>
+        )}
+        <Form.Item
+          label={(
+            <span>
+              API Key
+              {preset?.key_url && (
+                <Typography.Link href={preset.key_url} target="_blank" rel="noreferrer">
+                  {" "}获取 API Key <LinkOutlined aria-hidden />
+                </Typography.Link>
+              )}
+            </span>
+          )}
+          htmlFor="byok-api-key"
+          required
+          extra={(
+            <Button
+              type="default"
+              className="uw-byok-connect"
+              loading={probeState.status === "pending"}
+              disabled={submitting}
+              onClick={() => void connect()}
+            >
+              连接
+            </Button>
+          )}
+        >
+          <Input.Password
+            id="byok-api-key"
+            aria-label="API Key"
+            value={apiKey}
+            disabled={submitting}
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="请输入 API Key"
+            onChange={(event) => {
+              invalidateProbe();
+              setApiKey(event.target.value);
+            }}
+          />
+        </Form.Item>
+        {probeState.status === "error" && <Alert type="error" showIcon title={probeState.detail} />}
+        <Form.Item label="模型" htmlFor="byok-models" required>
+          <Select
+            id="byok-models"
+            aria-label="模型"
+            mode="multiple"
+            value={selected}
+            disabled={submitting || probeState.status !== "ok"}
+            onChange={setSelected}
+            placeholder="选择模型"
+            options={modelOptions.map((id) => {
+              const exists = added.has(`${effectiveBaseUrl}|${id}`);
+              return {
+                value: id,
+                disabled: exists,
+                label: <span>{id}{exists && <Tag>已添加</Tag>}</span>,
+              };
+            })}
+          />
+          <Space className="uw-byok-manual">
+            <Input
+              aria-label="手填模型名"
+              value={manual}
+              disabled={submitting || probeState.status !== "ok"}
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="列表里没有？手填模型名"
+              onChange={(event) => setManual(event.target.value)}
+            />
+            <Button
+              type="default"
+              disabled={probeState.status !== "ok" || manual.trim() === "" || submitting}
+              onClick={() => {
+                const name = manual.trim();
+                if (name === "" || added.has(`${effectiveBaseUrl}|${name}`)) return;
+                setModelOptions((current) => current.includes(name) ? current : [...current, name]);
+                setSelected((current) => current.includes(name) ? current : [...current, name]);
+                setManual("");
+              }}
+            >
+              添加到列表
+            </Button>
+          </Space>
+        </Form.Item>
+        <Collapse
+          size="small"
+          items={[{
+            key: "advanced",
+            label: "高级设置",
+            children: (
+              <>
+                <Form.Item label="显示名称" htmlFor="byok-label">
+                  <Input
+                    id="byok-label"
+                    aria-label="显示名称"
+                    value={advanced.label}
+                    maxLength={60}
+                    disabled={submitting}
+                    placeholder="默认使用模型名"
+                    onChange={(event) => setAdvanced({ ...advanced, label: event.target.value })}
+                  />
+                </Form.Item>
+                <Form.Item label="上下文窗口（tokens）" htmlFor="byok-context-size">
+                  <InputNumber
+                    id="byok-context-size"
+                    aria-label="上下文窗口（tokens）"
+                    value={advanced.context_size}
+                    min={1024}
+                    max={10_000_000}
+                    step={1024}
+                    disabled={submitting}
+                    onChange={(value) => setAdvanced({ ...advanced, context_size: Number(value ?? 128000) })}
+                  />
+                </Form.Item>
+                <Form.Item label="支持思考" htmlFor="byok-thinking">
+                  <Switch
+                    id="byok-thinking"
+                    aria-label="支持思考"
+                    checked={advanced.supports_thinking}
+                    disabled={submitting}
+                    onChange={(checked) => setAdvanced({ ...advanced, supports_thinking: checked })}
+                  />
+                </Form.Item>
+              </>
+            ),
+          }]}
+        />
+        {submitErrors.length > 0 && <Alert type="error" showIcon title={submitErrors.join("；")} />}
+      </Form>
+    </Modal>
+  );
 }

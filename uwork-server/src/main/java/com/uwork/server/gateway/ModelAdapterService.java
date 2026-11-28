@@ -82,7 +82,7 @@ public class ModelAdapterService {
             throw new IllegalStateException("模型适配元数据资源加载失败", e);
         }
         JsonNode models = root == null ? null : root.path("models");
-        if (models == null || !models.isArray() || models.isEmpty()) {
+        if (models == null || !models.isArray()) {
             throw new IllegalStateException("模型适配元数据资源缺少 models 数组");
         }
         for (JsonNode model : models) {
@@ -117,18 +117,18 @@ public class ModelAdapterService {
         List<ChannelRepository.ChannelRow> activeChannels = allChannels.stream()
                 .filter(channel -> "active".equals(channel.status()))
                 .toList();
-        Set<String> extras = new TreeSet<>();
-        overlayByModel.keySet().forEach(extras::add);
+        // 目录只收录已部署模型（覆盖层／渠道目录／价格），元数据种子仅作能力查询
+        Set<String> deployed = new TreeSet<>(overlayByModel.keySet());
         for (ChannelRepository.ChannelRow channel : allChannels) {
             for (CatalogEntry entry : ChannelJson.readCatalog(channel.modelCatalogJson(), mapper)) {
-                extras.add(entry.modelId());
+                deployed.add(entry.modelId());
             }
         }
-        extras.addAll(prices.listModelIds());
-        extras.removeAll(metadata.keySet());
+        deployed.addAll(prices.listModelIds());
 
-        List<String> ordered = new ArrayList<>(metadataOrder);
-        ordered.addAll(extras);
+        List<String> ordered = deployed.stream()
+                .sorted(java.util.Comparator.comparingInt(this::sortOrder))
+                .collect(Collectors.toList());
         Instant now = clock.now();
         List<ModelSnapshot> result = new ArrayList<>();
         for (int i = 0; i < ordered.size(); i++) {

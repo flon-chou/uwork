@@ -31,6 +31,17 @@ class ModelAdapterServiceTest {
     }
 
     @Test
+    void emptySeedIsAllowed(@TempDir Path tempDir) throws Exception {
+        Path seeds = tempDir.resolve("empty-seeds.json");
+        Files.writeString(seeds, "{\"models\":[]}");
+
+        ModelAdapterService models = service(new FileSystemResource(seeds));
+
+        assertThat(models.list()).isEmpty();
+        assertThat(models.snapshots()).isEmpty();
+    }
+
+    @Test
     void duplicateModelIdFailsStartup(@TempDir Path tempDir) throws Exception {
         Path seeds = tempDir.resolve("seeds.json");
         Files.writeString(seeds, """

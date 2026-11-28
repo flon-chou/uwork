@@ -23,9 +23,9 @@ const ExpertsPage = lazy(() => import('./domains/platform/expert/ExpertsPage'));
 const ChannelsPage = lazy(() => import('./domains/platform/model/ChannelsPage'));
 const ModelsPage = lazy(() => import('./domains/platform/model/ModelsPage'));
 const PlansPage = lazy(() => import('./domains/platform/plan/PlansPage'));
-const CollaborationConfigPage = lazy(
-  () => import('./domains/platform/collaboration/CollaborationConfigPage'),
-);
+const SystemSettingsPage = lazy(() => import('./domains/platform/settings/SystemSettingsPage'));
+const AuthConfigPage = lazy(() => import('./domains/platform/authconfig/AuthConfigPage'));
+const EmailConfigPage = lazy(() => import('./domains/platform/platform/EmailConfigPage'));
 const ExpertImportPage = lazy(() => import('./domains/platform/migration/ExpertImportPage'));
 const OrgMigrationPage = lazy(() => import('./domains/platform/migration/OrgMigrationPage'));
 const ReconcilePage = lazy(() => import('./domains/platform/reconcile/ReconcilePage'));
@@ -73,7 +73,12 @@ export default function App() {
           <Route path="/ops/model/channels" element={<ChannelsPage />} />
           <Route path="/ops/models" element={<ModelsPage />} />
           <Route path="/ops/plan" element={<PlansPage />} />
-          <Route path="/ops/settings/*" element={<CollaborationConfigPage />} />
+          <Route path="/ops/settings" element={<SystemSettingsPage />}>
+            <Route index element={<Navigate to="/ops/settings/auth" replace />} />
+            <Route path="auth" element={<AuthConfigPage />} />
+            <Route path="mail" element={<EmailConfigPage />} />
+            <Route path="*" element={<Navigate to="/ops/settings/auth" replace />} />
+          </Route>
           <Route path="/ops/accounts" element={<AccountsPage />} />
           <Route path="/ops/orgs/migration" element={<OrgMigrationPage />} />
           <Route path="/ops/migration/experts" element={<ExpertImportPage />} />

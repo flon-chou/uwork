@@ -4,7 +4,7 @@
 // 前端门控只是呈现层，服务端鉴权（角色＋会话域）仍是权限边界。
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {MemoryRouter, Route, Routes} from 'react-router';
+import {MemoryRouter, Route, Routes, useLocation} from 'react-router';
 import {cleanup, render, screen, waitFor, within} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -137,15 +137,27 @@ function renderLayout(path: string, themeMode?: 'light' | 'dark') {
   return render(themeMode ? <ThemeProvider>{content}</ThemeProvider> : content);
 }
 
+function CurrentPath() {
+  const location = useLocation();
+  return <output data-testid="current-path">{location.pathname}</output>;
+}
+
 function renderApp(path: string) {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
+        <CurrentPath />
         <App />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+}
+
+function renderOpsAt(path: string) {
+  storeToken('tok-ops', 'ops');
+  stubFetch();
+  return renderApp(path);
 }
 
 /** 回落目标的探针路由（EntryRedirect 自身不含页面，以占位文本呈现落点）。 */
@@ -462,6 +474,21 @@ describe('审计占位路由退役', () => {
 });
 
 describe('系统设置路由', () => {
+  it('系统设置页有左侧分节，默认进入登录与注册', async () => {
+    renderOpsAt('/ops/settings');
+
+    expect(await screen.findByRole('heading', {name: '系统设置', level: 1})).toBeInTheDocument();
+    await waitFor(
+      () =>
+        expect(screen.getByRole('menuitem', {name: '登录与注册'})).toHaveClass(
+          'ant-menu-item-selected',
+        ),
+      {timeout: 5000},
+    );
+    expect(screen.getByRole('menuitem', {name: '邮件服务'})).toBeInTheDocument();
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/settings/auth');
+  });
+
   it.each([
     {path: '/ops/settings/auth', tab: '登录与注册', heading: '登录注册配置'},
     {path: '/ops/settings/mail', tab: '邮件服务', heading: '邮件服务'},

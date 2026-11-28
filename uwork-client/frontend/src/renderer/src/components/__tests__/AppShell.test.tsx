@@ -1,6 +1,8 @@
 // 应用外壳（3.1/3.2 修复回归）：侧栏两组会话/空间列表（US-CLI-16）＋设置入口
 // 在底部个人信息行（2026-11-23 用户裁定）＋「工作空间」不再作导航项。
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -90,6 +92,32 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("外壳分层", () => {
+  it("主卡与底层窗口使用不同表面配方", () => {
+    const { container } = renderShell();
+    const shell = container.querySelector(".uw-shell") as HTMLElement;
+    const main = container.querySelector(".uw-main") as HTMLElement;
+    expect(shell).toHaveClass("uw-recipe-shell");
+    expect(main).toHaveClass("uw-main", "uw-recipe-canvas");
+
+    const recipes = readFileSync(
+      path.join(process.cwd(), "src/renderer/src/theme/recipes.css"),
+      "utf8",
+    );
+    expect(recipes).toMatch(/\.uw-recipe-shell\s*\{[^}]*background:\s*var\(--uw-bg-sidebar\)/s);
+    expect(recipes).toMatch(/\.uw-recipe-canvas\s*\{[^}]*background:\s*var\(--uw-ambient-field\)\s+var\(--uw-bg-container\)/s);
+  });
+
+  it("主卡使用八像素缝隙、十六像素圆角与柔和投影，设置页靠左通栏", () => {
+    const css = readFileSync(
+      path.join(process.cwd(), "src/renderer/src/components/shell.css"),
+      "utf8",
+    );
+    expect(css).toMatch(/\.uw-main\s*\{[^}]*margin:\s*var\(--uw-space-2\);[^}]*border:\s*1px solid var\(--uw-border-subtle\);[^}]*border-radius:\s*var\(--uw-radius-xl\);[^}]*box-shadow:\s*var\(--uw-shadow-md\)/s);
+    expect(css).toMatch(/\.uw-page-inner-narrow\s*\{[^}]*max-width:\s*1080px;[^}]*margin:\s*0;/s);
+  });
 });
 
 describe("展开钮避让", () => {
@@ -246,6 +274,11 @@ describe("外壳导航（Q6/Q13）", () => {
 });
 
 describe("新会话导航行与折叠避让（client-ui §2）", () => {
+  it("品牌行提供与导航同宽的图标位", () => {
+    renderShell();
+    expect(document.querySelector(".uw-brand-mark")).toHaveTextContent("U");
+  });
+
   it("新会话是普通导航行并带快捷键提示", () => {
     Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
     renderShell();

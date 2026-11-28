@@ -344,26 +344,24 @@ describe("Chat 会话工作台", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "进入空间草稿" }));
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
-    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("空间一"));
+    await waitFor(() => expect(document.querySelector(".uw-chat-composer")).toHaveTextContent("空间一"));
     await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-b"));
   });
 
   it("草稿期切换模型按账号保存，已建立会话切换失败不改本地值", async () => {
     const stub = stubChat();
     const view = renderChat(<Chat sessionId={null} agentId={null} />);
-    await userEvent.click(await screen.findByLabelText("模型"));
-    const option = Array.from(document.querySelectorAll(".ant-select-item-option"))
-      .find((node) => node.textContent?.includes("m-b"));
-    await userEvent.click(option as Element);
+    await userEvent.click(await screen.findByRole("button", { name: "模型" }));
+    const option = await screen.findByRole("option", { name: "m-b" });
+    await userEvent.click(option);
     await waitFor(() => expect(stub.setLastModel).toHaveBeenCalledWith("m-b"));
     view.unmount();
 
     stub.setModel.mockResolvedValue({ status: 409, body: { status: "conflict" } });
     renderChat(<Chat sessionId="s-chat-1" agentId="agent-1" />);
-    await userEvent.click(await screen.findByLabelText("模型"));
-    const conflictOption = Array.from(document.querySelectorAll(".ant-select-item-option"))
-      .find((node) => node.textContent?.includes("m-b"));
-    await userEvent.click(conflictOption as Element);
+    await userEvent.click(await screen.findByRole("button", { name: "模型" }));
+    const conflictOption = await screen.findByRole("option", { name: "m-b" });
+    await userEvent.click(conflictOption);
     await waitFor(() => expect(stub.setModel).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("本轮不可切换，请结束后重试")).toBeInTheDocument();
     expect(stub.setModel).toHaveBeenCalledTimes(1);

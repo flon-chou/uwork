@@ -103,14 +103,14 @@ describe("Experts 专家市场页", () => {
     expect(screen.queryByRole("button", { name: /停\s*用/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /移\s*除/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "检查定义更新" })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "我的能力" })).toHaveAttribute("href", "/library?type=expert");
+    expect(screen.getByRole("link", { name: "我的专家" })).toHaveAttribute("href", "/settings/experts");
   });
 
   it("已安装徽标点击跳转我的能力", async () => {
     vi.stubGlobal("uwork", uworkStub);
     renderPage();
     fireEvent.click(await screen.findByTestId("installed-expertaaaa222"));
-    expect(screen.getByTestId("current-path")).toHaveTextContent("/library?type=expert");
+    expect(screen.getByTestId("current-path")).toHaveTextContent("/settings/experts");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 

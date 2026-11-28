@@ -1,16 +1,20 @@
-import { EllipsisOutlined, StopOutlined } from "@ant-design/icons";
+import { EllipsisOutlined, PlusOutlined, StopOutlined } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, Input, Typography, message } from "antd";
+import { Button, Drawer, Input, Modal, Typography, message } from "antd";
 import { useState, type ComponentProps, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { detailOf, type SidebarSessionView, type SidebarSpaceView } from "../api";
 import { useChatDraft } from "../useChatDraft";
+import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
+import { FolderPanel } from "../pages/settings/FolderPanel";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { useAuthStore } from "../authStore";
 import { useSidebarSessions } from "../queries/identity";
 import { SessionDetails } from "./SessionDetails";
 import { sessionStatusClass } from "./sessionStatus";
+import { IconChevronDown, IconChevronRight } from "./ui/ChevronIcon";
+import { SpaceMetaDialog } from "./SpaceMetaDialog";
 
 type SidebarView = { by_session: SidebarSessionView[]; spaces: SidebarSpaceView[] };
 type ConversationItems = NonNullable<ComponentProps<typeof Conversations>["items"]>;
@@ -38,6 +42,10 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const [expandedKeys, setExpandedKeys] = useState(["按会话", "自定义空间"]);
   const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [metaSpace, setMetaSpace] = useState<SidebarSpaceView | null>(null);
+  const [folderSpace, setFolderSpace] = useState<SidebarSpaceView | null>(null);
+  const [archiveSpaceTarget, setArchiveSpaceTarget] = useState<SidebarSpaceView | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const { data, isPending, error, refetch } = useSidebarSessions();
   const migrate = useMutation({
     mutationFn: (input: { sessionId: string; target: string }) =>
@@ -65,6 +73,34 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
       }
     },
     onError: () => message.error("工作空间重命名失败，请重试"),
+  });
+  const invalidateSpaces = () => {
+    invalidateSidebar(queryClient);
+    void queryClient.invalidateQueries({ queryKey: ["account", accountId, "workspaces"] });
+  };
+  const archiveSpace = useMutation({
+    mutationFn: (spaceId: string) => window.uwork.workspace.archive(spaceId),
+    onSuccess: (outcome) => {
+      if (outcome.status === 200) {
+        message.success("工作空间已归档");
+        invalidateSpaces();
+      } else {
+        message.error(detailOf(outcome));
+      }
+    },
+    onError: () => message.error("工作空间归档失败，请重试"),
+  });
+  const archiveSession = useMutation({
+    mutationFn: (sessionId: string) => window.uwork.workspace.archiveSession(sessionId),
+    onSuccess: (outcome) => {
+      if (outcome.status === 204) {
+        message.success("会话已归档");
+        invalidateSpaces();
+      } else {
+        message.error(detailOf(outcome));
+      }
+    },
+    onError: () => message.error("会话归档失败，请重试"),
   });
 
   if (collapsed) return null;
@@ -104,6 +140,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const sessionItem = (session: SidebarSessionView, group: string): ConversationItems[number] => ({
     key: session.session_id,
     group,
+    icon: <span className="uw-row-icon-slot" aria-hidden="true" />,
     tabIndex: 0,
     role: "button",
     "aria-current": session.session_id === currentSession ? "true" : undefined,
@@ -174,10 +211,12 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
               setRenameValue(space.name);
             },
           },
+          { key: "meta", label: "图标与颜色", onClick: () => setMetaSpace(space) },
+          { key: "folders", label: "文件夹", onClick: () => setFolderSpace(space) },
           {
-            key: "manage",
-            label: "在设置中管理",
-            onClick: () => navigate(`/settings/workspaces?space=${encodeURIComponent(space.space_id)}`),
+            key: "archive",
+            label: "归档",
+            onClick: () => setArchiveSpaceTarget(space),
           },
         ],
         trigger: (
@@ -188,20 +227,22 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     }
     const session = allSessions(view).find((item) => item.session_id === conversation.key);
     if (session === undefined) return { items: [] };
-    if (view.spaces.length === 0) return undefined;
     const currentSpace = currentSpaceOf(session.session_id);
     const busyReason = session.status === "running" ? "会话运行中，不能迁移" : "等待工具确认，不能迁移";
     return {
-      items: view.spaces.map((space) => ({
-        key: space.space_id,
-        label: `迁移到 ${space.name}`,
-        disabled: session.status !== "idle" || currentSpace === space.space_id,
-        title: session.status !== "idle" ? busyReason : currentSpace === space.space_id ? "已在该空间" : undefined,
-        onClick: () => migrate.mutate({ sessionId: session.session_id, target: space.space_id }),
-      })),
+      items: [
+        { key: "archive", label: "归档", onClick: () => archiveSession.mutate(session.session_id) },
+        ...view.spaces.map((space) => ({
+          key: space.space_id,
+          label: `迁移到 ${space.name}`,
+          disabled: session.status !== "idle" || currentSpace === space.space_id,
+          title: session.status !== "idle" ? busyReason : currentSpace === space.space_id ? "已在该空间" : undefined,
+          onClick: () => migrate.mutate({ sessionId: session.session_id, target: space.space_id }),
+        })),
+      ],
       trigger: (
         <Button size="small" type="text" className="uw-row-menu" icon={<EllipsisOutlined />}
-          aria-label={`迁移会话 ${sessionLabel(session)}`} />
+          aria-label={`会话操作 ${sessionLabel(session)}`} />
       ),
     };
   };
@@ -217,13 +258,70 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           expandedKeys,
           onExpand: setExpandedKeys,
           label: (name) => (
-            <button type="button" aria-expanded={expandedKeys.includes(name)}>{name}</button>
+            <div className="uw-conversation-group-head">
+              <button type="button" aria-expanded={expandedKeys.includes(name)}>
+                {expandedKeys.includes(name) ? <IconChevronDown /> : <IconChevronRight />}
+                <span>{name}</span>
+              </button>
+              {name === "自定义空间" && (
+                <button
+                  type="button"
+                  className="uw-conversation-group-add"
+                  aria-label="新建工作空间"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setCreateOpen(true);
+                  }}
+                >
+                  <PlusOutlined aria-hidden />
+                </button>
+              )}
+            </div>
           ),
         }}
         shortcutKeys={{ items: ["Alt", "number"] }}
-        {...(view.spaces.length === 0 ? {} : { menu })}
-        styles={{ item: { height: 32, minHeight: 32, paddingInlineStart: 12 } }}
+        menu={menu}
+        styles={{ item: { height: 32, minHeight: 32, paddingInlineStart: 8 } }}
         classNames={{ group: "uw-session-group" }}
+      />
+      <SpaceMetaDialog
+        open={metaSpace !== null}
+        space={metaSpace}
+        onClose={() => setMetaSpace(null)}
+        onSaved={invalidateSpaces}
+      />
+      <Modal
+        open={archiveSpaceTarget !== null}
+        title="归档工作空间"
+        okText="归档"
+        cancelText="取消"
+        confirmLoading={archiveSpace.isPending}
+        onOk={async () => {
+          if (archiveSpaceTarget === null) return;
+          await archiveSpace.mutateAsync(archiveSpaceTarget.space_id);
+          setArchiveSpaceTarget(null);
+        }}
+        onCancel={() => setArchiveSpaceTarget(null)}
+        destroyOnHidden
+      >
+        只归档空间，不删除磁盘文件。
+      </Modal>
+      <Drawer
+        open={folderSpace !== null}
+        title={folderSpace === null ? "文件夹" : `文件夹 · ${folderSpace.name}`}
+        size={480}
+        onClose={() => setFolderSpace(null)}
+        destroyOnHidden
+      >
+        {folderSpace !== null && <FolderPanel space={{ id: folderSpace.space_id, name: folderSpace.name }} />}
+      </Drawer>
+      <CreateWorkspaceModal
+        open={createOpen}
+        onCancel={() => setCreateOpen(false)}
+        onCreated={() => {
+          setCreateOpen(false);
+          invalidateSpaces();
+        }}
       />
       {items.length === 0 && <div className="uw-tree-empty">暂无会话，点「新会话」开始</div>}
       {waiting !== undefined && (

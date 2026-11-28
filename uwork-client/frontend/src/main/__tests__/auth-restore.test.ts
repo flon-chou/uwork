@@ -38,6 +38,26 @@ describe("refreshPersistedSession", () => {
     });
   });
 
+  it("刷新响应更新并持久化最新显示名", async () => {
+    const d = deps({
+      request: vi.fn().mockResolvedValue({
+        status: 200,
+        body: {
+          access_token: "access-new", refresh_token: "refresh-new", expires_in: 600,
+          display_name: "新名称",
+        },
+      }),
+    });
+    const result = await refreshPersistedSession(
+      { ...session, display_name: "旧名称" }, d, 1, () => true,
+    );
+    expect(result).toMatchObject({ kind: "refreshed", display_name: "新名称" });
+    expect(d.saveSession).toHaveBeenCalledWith({
+      account_id: "account-a", email: "a@example.com", refresh_token: "refresh-new",
+      display_name: "新名称",
+    });
+  });
+
   it("5xx 与网络故障保留会话并返回 unavailable", async () => {
     for (const request of [
       vi.fn().mockResolvedValue({ status: 500, body: {} }),
@@ -79,14 +99,14 @@ describe("restoreAccount", () => {
       ensureKernel: vi.fn(async () => { calls.push("kernel"); }),
       request: vi.fn(async () => {
         calls.push("refresh");
-        return { status: 200, body: { access_token: "a", refresh_token: "r", expires_in: 60 } };
+        return { status: 200, body: { access_token: "a", refresh_token: "r", expires_in: 60, display_name: "冯工" } };
       }),
       establishRuntime: vi.fn(async () => { calls.push("runtime"); }),
     });
     const result = await restoreAccount(session, d, 1, () => true);
     expect(calls).toEqual(["kernel", "refresh", "runtime"]);
     expect(result).toMatchObject({
-      restore_status: "restored", account: { account_id: "account-a", email: "a@example.com" },
+      restore_status: "restored", account: { account_id: "account-a", email: "a@example.com", display_name: "冯工" },
     });
   });
 

@@ -22,6 +22,7 @@ export class KernelSupervisor {
   private port: number | null = null;
   private readonly secret: Buffer = randomBytes(32);
   private activeAccount: string | null = null;
+  onReady: ((accountId: string | null) => Promise<void>) | null = null;
   // 生命周期串行化：并发 start/stop 会互杀对方刚 spawn 的子进程（uv 被 SIGTERM 后
   // 以 exit 143 干净退出、stderr 为空，轮询侧会误判为「内核启动即崩」），故入口互斥
   private lifecycle: Promise<unknown> = Promise.resolve();
@@ -114,7 +115,10 @@ export class KernelSupervisor {
     });
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
-      if (await this.healthy(port)) return port;
+      if (await this.healthy(port)) {
+        await this.onReady?.(accountId);
+        return port;
+      }
       if (this.child.exitCode !== null) {
         const exitCode = this.child.exitCode;
         this.child = null;

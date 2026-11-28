@@ -103,6 +103,22 @@ describe("ChatComposer", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it("工作空间选择器位于输入卡外侧，发送与停止按钮为正圆", () => {
+    const first = wrapper(
+      <ChatComposer {...baseProps} models={[model("m-a")]} modelId="m-a" value="你好" spaces={[]} />,
+    );
+    const shell = document.querySelector(".uw-composer-shell") as HTMLElement;
+    const below = document.querySelector(".uw-composer-below") as HTMLElement;
+    expect(below).not.toBeNull();
+    expect(shell.contains(below.querySelector(".uw-ws-chip"))).toBe(false);
+    expect(screen.getByText("选择工作空间")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "发送" })).toHaveClass("is-round");
+    first.unmount();
+
+    wrapper(<ChatComposer {...baseProps} value="继续" running />);
+    expect(screen.getByRole("button", { name: "打断当前轮" })).toHaveClass("is-round");
+  });
+
   it("输入卡样式使用 16px 圆角与描边柔光，不留旧双轨样式", () => {
     const css = readFileSync(
       `${process.cwd()}/src/renderer/src/components/chat-composer.css`, "utf8",
@@ -122,7 +138,7 @@ describe("ChatComposer", () => {
     wrapper(<ChatComposer {...baseProps} models={[model("m-a")]} modelId="m-a"
       spaces={[pickerSpace("s1", "空间一")]} spaceId="s1" />);
     expect(screen.getByRole("button", { name: "工作空间" })).toBeEnabled();
-    expect(screen.getByRole("combobox", { name: "模型" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "模型" })).toBeEnabled();
     expect(screen.getByPlaceholderText("输入内容").tabIndex).toBe(0);
   });
 });

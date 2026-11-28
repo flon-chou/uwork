@@ -39,7 +39,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const expandButtonRef = useRef<HTMLButtonElement>(null);
   const focusAfterToggle = useRef(false);
   const email = useAuthStore((session) => session?.email ?? "");
-  const accountId = useAuthStore((session) => session?.accountId ?? "");
+  const displayName = useAuthStore((session) => session?.displayName ?? "");
   const memoryOnly = useAuthStore((session) => session?.sessionPersistence === "memory_only");
   const startDraft = useChatDraft();
   const location = useLocation();
@@ -117,7 +117,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           <SettingsNav onBack={() => navigate(lastAppRoute.current)} />
         ) : (
           <>
-            <div className="uw-brand"><span className="uw-brand-name">UWork</span></div>
+            <div className="uw-brand">
+              <span className="uw-brand-mark" aria-hidden="true">U</span>
+              <span className="uw-brand-name">UWork</span>
+            </div>
             <button type="button" className={`uw-newchat${inChat ? " uw-newchat-current" : ""}`}
               onClick={() => void startDraft()} title="新会话">
               <PlusOutlined />
@@ -131,7 +134,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </>
         )}
         <div className="uw-side-foot">
-          <AccountMenu email={email} accountId={accountId} hasOrg={hasOrg} memoryOnly={memoryOnly} />
+          <AccountMenu email={email} displayName={displayName} hasOrg={hasOrg} memoryOnly={memoryOnly} />
           <UsagePopover />
           <NavLink to="/settings" aria-label="设置" title="设置"
             className={({ isActive }) => `uw-foot-settings${isActive ? " uw-foot-settings-active" : ""}`}>

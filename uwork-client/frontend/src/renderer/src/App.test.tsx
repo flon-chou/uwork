@@ -66,6 +66,14 @@ const uworkStub: Window["uwork"] = {
     getAppearance: () => Promise.resolve({ mode: "system" }),
     setAppearance: () => Promise.resolve({ mode: "system" }),
   },
+  customModels: {
+    list: () => Promise.resolve({ status: 200, body: { custom_models: [] } }),
+    providers: () => Promise.resolve({ status: 200, body: { providers: [] } }),
+    probe: () => Promise.resolve({ status: 200, body: { models: [] } }),
+    create: () => ok({}),
+    update: () => ok({}),
+    remove: () => ok({}),
+  },
   updater: {
     status: () => Promise.resolve({ version: "0.1.0", channel: "stable" }),
     checkNow: () => Promise.resolve({ status: "up-to-date" }),
@@ -87,6 +95,11 @@ const uworkStub: Window["uwork"] = {
     update: () => ok({}),
     convertDefault: () => ok({}),
     archive: () => ok({}),
+    listArchived: () => ok({ spaces: [] }),
+    restore: () => ok({}),
+    listArchivedSessions: () => ok({ archived: [] }),
+    archiveSession: () => ok({}),
+    restoreSession: () => ok({}),
     folders: () => ok({ folders: [] }),
     bindFolder: () => ok({}),
     setPrimary: () => ok({}),
@@ -116,6 +129,7 @@ const uworkStub: Window["uwork"] = {
     installed: () => ok({}),
     install: () => ok({}),
     uninstall: () => ok({}),
+    setEnabled: () => ok({}),
   },
   experts: {
     market: () => ok({}),
@@ -189,7 +203,7 @@ describe("App 冒烟", () => {
       auth: {
         ...uworkStub.auth,
         restore: () => Promise.resolve({
-          account: { account_id: "account-a", email: "a@example.com" },
+          account: { account_id: "account-a", email: "a@example.com", display_name: "冯工" },
           restore_status: "restored" as const,
         }),
       },
@@ -202,5 +216,6 @@ describe("App 冒烟", () => {
     );
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("输入内容")).toBeEnabled();
+    expect(await screen.findByText("冯工")).toBeInTheDocument();
   });
 });

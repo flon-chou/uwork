@@ -11,6 +11,7 @@ import { attachInviteWindow, registerInviteIpc, registerInviteProtocol } from ".
 import { registerBillingIpc } from "./billing";
 // 阶段 5 T-d07：设备级设置 IPC（settings.device.json）
 import { registerSettingsIpc, registerModelPreferencesIpc } from "./settings-ipc";
+import { registerCustomModelsIpc } from "./custom-models-ipc";
 import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 面）
 import { registerKbIpc } from "./kb";
@@ -135,6 +136,7 @@ async function bootstrap(): Promise<void> {
   // 阶段 5 T-d07：设备级设置 IPC ＋泳道 c 模型偏好段（M-4 收口）
   registerSettingsIpc();
   registerModelPreferencesIpc();
+  registerCustomModelsIpc();
   // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 票据通道）
   registerKbIpc();
   // 阶段 5 T-d08：更新 IPC＋启动延迟/每日检查调度

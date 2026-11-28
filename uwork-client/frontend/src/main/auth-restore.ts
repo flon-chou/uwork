@@ -1,6 +1,7 @@
 export interface PersistedAuthSession {
   account_id: string;
   email: string;
+  display_name?: string;
   refresh_token: string;
 }
 
@@ -12,7 +13,7 @@ export interface SessionRefreshDeps {
   clearSession: () => Promise<void>;
   ensureKernel: () => Promise<void>;
   establishRuntime: (input: {
-    account_id: string; email: string; access_token: string; expires_at: number;
+    account_id: string; email: string; display_name?: string; access_token: string; expires_at: number;
   }) => Promise<void>;
   now: () => number;
 }
@@ -22,6 +23,7 @@ export type RefreshOutcome =
     kind: "refreshed";
     access_token: string;
     refresh_token: string;
+    display_name?: string;
     expires_at: number;
     session_persistence: "encrypted" | "memory_only";
   }
@@ -30,7 +32,7 @@ export type RefreshOutcome =
   | { kind: "stale" };
 
 export interface RestoreResult {
-  account: { account_id: string; email: string } | null;
+  account: { account_id: string; email: string; display_name?: string } | null;
   restore_status: "restored" | "logged_out" | "unavailable";
   detail?: string;
   session_persistence?: "encrypted" | "memory_only";
@@ -73,14 +75,20 @@ export async function refreshPersistedSession(
   if (typeof accessToken !== "string" || typeof refreshToken !== "string") {
     return { kind: "unavailable", detail: "刷新响应缺少令牌，持久会话已保留" };
   }
+  const displayName =
+    typeof response.body.display_name === "string" ? response.body.display_name : session.display_name;
   const persisted = await deps.saveSession({
-    account_id: session.account_id, email: session.email, refresh_token: refreshToken,
+    account_id: session.account_id,
+    email: session.email,
+    ...(displayName === undefined ? {} : { display_name: displayName }),
+    refresh_token: refreshToken,
   });
   if (!isCurrent()) return { kind: "stale" };
   return {
     kind: "refreshed",
     access_token: accessToken,
     refresh_token: refreshToken,
+    display_name: displayName,
     expires_at: accessExpiry(response.body, deps.now()),
     session_persistence: persisted ? "encrypted" : "memory_only",
   };
@@ -109,7 +117,10 @@ export async function restoreAccount(
   }
   try {
     await deps.establishRuntime({
-      account_id: session.account_id, email: session.email, access_token: refreshed.access_token,
+      account_id: session.account_id,
+      email: session.email,
+      display_name: refreshed.display_name ?? session.display_name,
+      access_token: refreshed.access_token,
       expires_at: refreshed.expires_at,
     });
   } catch {
@@ -119,7 +130,11 @@ export async function restoreAccount(
     return { account: null, restore_status: "unavailable", detail: "会话已切换，旧恢复结果已忽略" };
   }
   return {
-    account: { account_id: session.account_id, email: session.email },
+    account: {
+      account_id: session.account_id,
+      email: session.email,
+      display_name: refreshed.display_name ?? session.display_name,
+    },
     restore_status: "restored",
     session_persistence: refreshed.session_persistence,
   };

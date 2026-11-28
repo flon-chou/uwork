@@ -30,13 +30,16 @@ export interface ChatComposerProps {
   modelSwitching?: boolean;
   catalogUnavailable?: boolean;
   loading?: boolean;
+  policySpace?: ComposerSpace;
+  onManageModels?: () => void;
 }
 
 export function ChatComposer(props: ChatComposerProps) {
   const { value, onChange, onSubmit, onInterrupt, models, modelId, onModelChange,
     spaces, spaceId, onSpaceChange, onSpacesChanged, spacesLoading = false,
     spacesLoadError = false, onSpacesRetry, spaceLocked, running, awaitingConfirmation,
-    modelSwitching = false, catalogUnavailable = false, loading = false } = props;
+    modelSwitching = false, catalogUnavailable = false, loading = false,
+    policySpace, onManageModels } = props;
   const composing = useRef(false);
   const busy = running || awaitingConfirmation;
   const canSend = value.trim() !== "" && !busy && !loading && !catalogUnavailable && modelId !== null && models.some((model) => model.model_id === modelId && model.is_available);
@@ -77,29 +80,31 @@ export function ChatComposer(props: ChatComposerProps) {
           placeholder="输入内容"
         />
         <div className="uw-composer-toolbar">
-          <WorkspacePicker
-            spaces={spaces}
-            value={spaceId}
-            onChange={onSpaceChange}
-            onRenamed={onSpacesChanged}
-            onCreated={onSpacesChanged}
-            disabled={spaceLocked}
-            loading={spacesLoading}
-            loadError={spacesLoadError}
-            onRetry={onSpacesRetry}
-          />
           <div className="uw-composer-actions">
             <ModelPicker models={models} value={modelId} onChange={onModelChange}
               disabled={running || modelSwitching} loading={loading}
-              catalogUnavailable={catalogUnavailable} />
+              catalogUnavailable={catalogUnavailable} space={policySpace} onManage={onManageModels} />
             {busy ? (
-              <Button className="uw-composer-send" icon={<StopOutlined />} aria-label="打断当前轮" onClick={onInterrupt} />
+              <Button className="uw-composer-send is-round" icon={<StopOutlined />} aria-label="打断当前轮" onClick={onInterrupt} />
             ) : (
-              <Button type="primary" className="uw-composer-send" icon={<ArrowUpOutlined />}
+              <Button type="primary" className="uw-composer-send is-round" icon={<ArrowUpOutlined />}
                 aria-label="发送" disabled={!canSend} onClick={() => onSubmit(value)} />
             )}
           </div>
         </div>
+      </div>
+      <div className="uw-composer-below">
+        <WorkspacePicker
+          spaces={spaces}
+          value={spaceId}
+          onChange={onSpaceChange}
+          onRenamed={onSpacesChanged}
+          onCreated={onSpacesChanged}
+          disabled={spaceLocked}
+          loading={spacesLoading}
+          loadError={spacesLoadError}
+          onRetry={onSpacesRetry}
+        />
       </div>
     </div>
   );

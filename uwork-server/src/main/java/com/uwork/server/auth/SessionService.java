@@ -51,14 +51,15 @@ public class SessionService {
 
     /** 签发稳定会话（会话域随入口传入：{@link #CHANNEL_USER}／{@link #CHANNEL_ADMIN}）。 */
     @Transactional
-    public AuthSessionResponse issue(String accountId, int policyVersion, String channel) {
+    public AuthSessionResponse issue(
+            String accountId, String displayName, int policyVersion, String channel) {
         Instant now = clock.now();
         String sessionId = ShortId.next();
         sessions.insert(sessionId, accountId, channel, policyVersion, now.plus(REFRESH_TTL));
         String refresh = Tokens.newRefresh();
         refreshTokens.insert(
                 ShortId.next(), sessionId, sessions.hashOf(refresh), null, now.plus(REFRESH_TTL));
-        return response(accountId, refresh, policyVersion, sessionId);
+        return response(accountId, displayName, refresh, policyVersion, sessionId);
     }
 
     /**
@@ -93,9 +94,9 @@ public class SessionService {
 
     /** 响应体构造（expires_in=access 有效期秒数；access 携 sid claim——P-4）。 */
     public AuthSessionResponse response(
-            String accountId, String refresh, int policyVersion, String sessionId) {
+            String accountId, String displayName, String refresh, int policyVersion, String sessionId) {
         String access = tokens.issueAccess(accountId, policyVersion, sessionId);
         return new AuthSessionResponse(
-                accountId, access, refresh, Tokens.ACCESS_TTL.toSeconds());
+                accountId, displayName, access, refresh, Tokens.ACCESS_TTL.toSeconds());
     }
 }

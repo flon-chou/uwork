@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,13 +28,24 @@ function renderList(route = "/chat", view: typeof sessions | { status: number; b
   const interrupt = vi.fn().mockResolvedValue({ status: 200, body: {} });
   const prepareDraft = vi.fn().mockResolvedValue({ status: 200 });
   const update = vi.fn().mockResolvedValue({ status: 200, body: {} });
+  const archive = vi.fn().mockResolvedValue({ status: 200, body: {} });
+  const archiveSession = vi.fn().mockResolvedValue({ status: 204, body: {} });
+  const folders = vi.fn().mockResolvedValue({ status: 200, body: { folders: [] } });
   vi.stubGlobal("uwork", {
     chat: {
       listSessions: vi.fn().mockResolvedValue(view),
       interrupt,
       prepareDraft,
     },
-    workspace: { migrate, update },
+    workspace: {
+      migrate, update, archive, archiveSession, folders,
+      convertDefault: vi.fn().mockResolvedValue({ status: 200, body: {} }),
+      pickFolder: vi.fn().mockResolvedValue({ canceled: true, path: null }),
+      create: vi.fn().mockResolvedValue({ status: 200, body: { id: "sp-new" } }),
+      bindFolder: vi.fn().mockResolvedValue({ status: 200, body: {} }),
+      setPrimary: vi.fn().mockResolvedValue({ status: 200, body: {} }),
+      unbind: vi.fn().mockResolvedValue({ status: 200, body: {} }),
+    },
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -48,7 +59,7 @@ function renderList(route = "/chat", view: typeof sessions | { status: number; b
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { migrate, interrupt, prepareDraft, update };
+  return { migrate, interrupt, prepareDraft, update, archive, archiveSession };
 }
 
 beforeEach(() => vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
@@ -60,7 +71,7 @@ afterEach(() => {
 });
 
 describe("SessionList（Conversations）", () => {
-  it("渲染两组与状态点，会话行内无时间且无图标", async () => {
+  it("渲染两组与状态点，会话行预留图标位且不展示时间", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-24T07:30:00Z"));
     renderList();
@@ -73,7 +84,8 @@ describe("SessionList（Conversations）", () => {
     expect(screen.getByText("按会话一").closest("li")?.querySelector(".uw-session-status")).toBeNull();
     const sessionRow = screen.getByText("按会话一").closest("li");
     const spaceRow = spaceLabel.closest("li");
-    expect(sessionRow?.querySelector(".ant-conversations-icon")).toBeNull();
+    expect(sessionRow?.querySelector(".uw-row-icon-slot")).not.toBeNull();
+    expect(sessionRow?.querySelector(".ant-conversations-icon")).not.toBeNull();
     expect(spaceRow?.querySelector(".ant-conversations-icon")).not.toBeNull();
     expect(screen.queryByText("model-a")).toBeNull();
   });
@@ -88,13 +100,13 @@ describe("SessionList（Conversations）", () => {
   it("没有自定义空间时不显示会话菜单与空分组", async () => {
     renderList("/chat", { status: 200, by_session: sessions.by_session, spaces: [] });
     await screen.findByText("按会话一");
-    expect(screen.queryByRole("button", { name: "迁移会话 按会话一" })).toBeNull();
+    expect(screen.getByRole("button", { name: "会话操作 按会话一" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "自定义空间" })).toBeNull();
   });
 
   it("迁移触发钮是图标钮且仅随悬停浮出", async () => {
     renderList();
-    const trigger = await screen.findByRole("button", { name: "迁移会话 按会话一" });
+    const trigger = await screen.findByRole("button", { name: "会话操作 按会话一" });
     expect(trigger).toHaveClass("uw-row-menu");
     expect(trigger.textContent).toBe("");
   });
@@ -137,7 +149,56 @@ describe("SessionList（Conversations）", () => {
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat"));
   });
 
-  it("空间行菜单支持重命名与设置中心管理", async () => {
+  it("空间行菜单含图标与颜色、文件夹、归档，不含在设置中管理", async () => {
+    renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "空间操作 公文整理" }));
+    expect(screen.getByRole("menuitem", { name: "重命名" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "图标与颜色" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "文件夹" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "归档" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "在设置中管理" })).toBeNull();
+  });
+
+  it("图标与颜色弹窗保存名称、图标与颜色", async () => {
+    const { update } = renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "空间操作 公文整理" }));
+    await userEvent.click(await screen.findByText("图标与颜色"));
+    const dialog = await screen.findByRole("dialog", { name: "图标与颜色" });
+    const name = within(dialog).getByLabelText("空间名称");
+    await userEvent.clear(name);
+    await userEvent.type(name, "公文整理二");
+    await userEvent.click(within(dialog).getByRole("radio", { name: "图标：表格" }));
+    await userEvent.click(within(dialog).getByRole("radio", { name: "颜色：蓝色" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith("sp1", {
+      name: "公文整理二", icon: "table", color: "blue",
+    }));
+  });
+
+  it("文件夹菜单打开绑定文件夹抽屉", async () => {
+    renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "空间操作 公文整理" }));
+    await userEvent.click(await screen.findByText("文件夹"));
+    expect(await screen.findByText("「公文整理」绑定文件夹")).toBeInTheDocument();
+  });
+
+  it("空间归档需二次确认并调用归档接口", async () => {
+    const { archive } = renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "空间操作 公文整理" }));
+    await userEvent.click(await screen.findByText("归档"));
+    expect(archive).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog", { name: "归档工作空间" });
+    await userEvent.click(within(dialog).getByRole("button", { name: /归\s*档/ }));
+    await waitFor(() => expect(archive).toHaveBeenCalledWith("sp1"));
+  });
+
+  it("自定义空间分组标题的新建按钮打开弹窗", async () => {
+    renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "新建工作空间" }));
+    expect(await screen.findByRole("dialog", { name: "新建工作空间" })).toBeInTheDocument();
+  });
+
+  it("会话行重命名仍走原接口", async () => {
     const { update } = renderList();
     await userEvent.click(await screen.findByRole("button", { name: "空间操作 公文整理" }));
     await userEvent.click(await screen.findByText("重命名"));
@@ -146,21 +207,25 @@ describe("SessionList（Conversations）", () => {
     await userEvent.type(input, "公文整理二");
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(update).toHaveBeenCalledWith("sp1", { name: "公文整理二" }));
-    await userEvent.click(screen.getByRole("button", { name: "空间操作 公文整理" }));
-    await userEvent.click(await screen.findByText("在设置中管理"));
-    expect(screen.getByTestId("location")).toHaveTextContent("/settings/workspaces?space=sp1");
   });
 
   it("会话菜单可选择目标空间完成迁移", async () => {
     const { migrate } = renderList();
-    await userEvent.click(await screen.findByRole("button", { name: "迁移会话 按会话一" }));
+    await userEvent.click(await screen.findByRole("button", { name: "会话操作 按会话一" }));
     await userEvent.click(await screen.findByText("迁移到 公文整理"));
     await waitFor(() => expect(migrate).toHaveBeenCalledWith("s1", "sp1"));
   });
 
+  it("会话菜单可归档会话", async () => {
+    const { archiveSession } = renderList();
+    await userEvent.click(await screen.findByRole("button", { name: "会话操作 按会话一" }));
+    await userEvent.click(await screen.findByText("归档"));
+    await waitFor(() => expect(archiveSession).toHaveBeenCalledWith("s1"));
+  });
+
   it("非空闲会话的迁移菜单禁用并说明原因", async () => {
     renderList();
-    await userEvent.click(await screen.findByRole("button", { name: "迁移会话 空间会话" }));
+    await userEvent.click(await screen.findByRole("button", { name: "会话操作 空间会话" }));
     const item = await screen.findByText("迁移到 公文整理");
     expect(item.closest("[aria-disabled='true']")).not.toBeNull();
     expect(item.closest("[aria-disabled='true']")).toHaveAttribute("title", "会话运行中，不能迁移");

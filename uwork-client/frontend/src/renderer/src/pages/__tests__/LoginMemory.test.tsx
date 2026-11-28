@@ -10,7 +10,7 @@ import { authStore } from "../../authStore";
 
 function renderLogin() {
   const login = vi.fn().mockResolvedValue({
-    status: 200, body: { account_id: "account-a", session_persistence: "memory_only" },
+    status: 200, body: { account_id: "account-a", display_name: "冯工", session_persistence: "memory_only" },
   });
   vi.stubGlobal("uwork", {
     auth: {
@@ -50,6 +50,7 @@ describe("登录记忆", () => {
       email: "user@example.com", password: "sun-lamp-harbor",
     }));
     expect(authStore.get()?.email).toBe("user@example.com");
+    expect(authStore.get()?.displayName).toBe("冯工");
     expect(authStore.get()?.sessionPersistence).toBe("memory_only");
   });
 

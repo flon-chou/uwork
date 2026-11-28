@@ -51,6 +51,7 @@ export function composeSidebar(
   listsByAgent: Array<{ agent_id: string; items: unknown[] }>,
   spaces: Array<Record<string, unknown>>,
   bindings: Array<{ session_id: string; space_id: string }>,
+  archivedSessionIds: Set<string> = new Set(),
 ): SidebarView {
   const rows: SidebarSessionRow[] = [];
   for (const { agent_id, items } of listsByAgent) {
@@ -107,6 +108,7 @@ export function composeSidebar(
   const customById = new Map(customSpaces.map((space) => [space.space_id, space]));
   const bySession: SidebarSessionRow[] = [];
   for (const row of rows) {
+    if (archivedSessionIds.has(row.session_id)) continue;
     const spaceId = boundSpaceOf.get(row.session_id);
     const target = spaceId !== undefined ? customById.get(spaceId) : undefined;
     if (target !== undefined) target.sessions.push(row);

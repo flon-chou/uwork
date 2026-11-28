@@ -134,7 +134,7 @@ describe("Capabilities 市场页", () => {
     expect(screen.queryByRole("tab", { name: /已\s*安\s*装/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: /已\s*安\s*装/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /卸\s*载/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "我的能力" })).toHaveAttribute("href", "/library?type=capability");
+    expect(screen.getByRole("link", { name: "我的能力" })).toHaveAttribute("href", "/settings/capabilities");
   });
 
   it("卡片四要素渲染：名称/摘要/发布者/版本", async () => {
@@ -154,7 +154,7 @@ describe("Capabilities 市场页", () => {
     fireEvent.click(screen.getByRole("radio", { name: /技\s*能/ }));
     await screen.findByText("会议纪要技能");
     fireEvent.click(screen.getByTestId("installed-skillaaaa222"));
-    expect(screen.getByTestId("current-path")).toHaveTextContent("/library?type=capability");
+    expect(screen.getByTestId("current-path")).toHaveTextContent("/settings/capabilities");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 

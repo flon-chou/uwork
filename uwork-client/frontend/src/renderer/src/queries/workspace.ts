@@ -2,7 +2,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "../authStore";
 import { accountKey } from "./keys";
 import { detailOf, type AuthCallResult, type SpaceRowView } from "../api";
-import { parseFolders, parseSpaces } from "../workspaceSpaces";
+import { parseArchivedSpaces, parseFolders, parseSpaces } from "../workspaceSpaces";
 
 async function bodyOf(result: AuthCallResult): Promise<Record<string, unknown>> {
   if (result.status !== 200) throw new Error(detailOf(result));
@@ -53,6 +53,39 @@ export function useMemories(spaceId: string | null) {
       const result = await window.uwork.workspace.memories(spaceId as string);
       const body = await bodyOf(result);
       return Array.isArray(body.memories) ? body.memories : [];
+    },
+  });
+}
+
+export interface ArchivedSessionRow {
+  session_id: string;
+  space_id: string;
+  archived_at: string;
+  name?: string;
+}
+
+export function useArchivedSpaces() {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  return useQuery({
+    queryKey: accountKey(accountId, "workspace", "archived"),
+    queryFn: async () => {
+      const result = await window.uwork.workspace.listArchived();
+      if (result.status !== 200) throw new Error("归档空间读取失败");
+      return parseArchivedSpaces(result);
+    },
+  });
+}
+
+export function useArchivedSessions() {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  return useQuery({
+    queryKey: accountKey(accountId, "workspace", "archived-sessions"),
+    queryFn: async (): Promise<ArchivedSessionRow[]> => {
+      const result = await window.uwork.workspace.listArchivedSessions();
+      if (result.status !== 200 || !Array.isArray(result.body.archived)) {
+        throw new Error("归档任务读取失败");
+      }
+      return result.body.archived as ArchivedSessionRow[];
     },
   });
 }

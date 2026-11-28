@@ -59,6 +59,40 @@ export interface WorkspaceUpdatePatch {
   color?: string;
 }
 
+export interface CustomModelRow {
+  model_id: string;
+  id: string;
+  label: string;
+  provider: string;
+  protocol: "openai" | "anthropic";
+  base_url: string;
+  upstream_model: string;
+  context_size: number;
+  supports_thinking: boolean;
+  enabled: boolean;
+  credential_id: string;
+  credential_type: string;
+}
+
+export interface ByokProvider {
+  provider: string;
+  label: string;
+  protocol: "openai" | "anthropic";
+  base_url: string;
+  key_url: string;
+}
+
+export interface CustomModelCreateInput {
+  label: string;
+  provider: string;
+  protocol: "openai" | "anthropic";
+  base_url: string;
+  upstream_model: string;
+  context_size: number;
+  supports_thinking: boolean;
+  api_key: string;
+}
+
 interface UworkBridge {
   auth: {
     getAuthConfig: () => Promise<AuthCallResult>;
@@ -67,7 +101,7 @@ interface UworkBridge {
     login: (payload: { email: string; password: string }) => Promise<AuthCallResult>;
     // T03 命名操作：恢复/登出只返回账号展示信息与就绪/失败状态（§3.2 IPC 边界）
     restore: () => Promise<{
-      account: { account_id: string; email: string } | null;
+      account: { account_id: string; email: string; display_name?: string } | null;
       restore_status: RestoreStatus;
       detail?: string;
       session_persistence?: "encrypted" | "memory_only";
@@ -91,6 +125,7 @@ interface UworkBridge {
     install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
       Promise<AuthCallResult>;
     uninstall: (capabilityId: string) => Promise<AuthCallResult>;
+    setEnabled: (capabilityId: string, enabled: boolean) => Promise<AuthCallResult>;
   };
   // T-b08 专家域（preload 白名单 IPC 类型）
   experts: {
@@ -141,6 +176,16 @@ interface UworkBridge {
       overrides: Record<string, unknown>;
     }) => Promise<AuthCallResult>;
   };
+  customModels: {
+    list: () => Promise<{ status: number; body: { custom_models: CustomModelRow[] } }>;
+    providers: () => Promise<{ status: number; body: { providers: ByokProvider[] } }>;
+    probe: (input: { base_url: string; protocol: "openai" | "anthropic"; api_key: string }) => Promise<AuthCallResult & {
+      body: AuthCallResult["body"] & { models?: { id: string }[] };
+    }>;
+    create: (input: CustomModelCreateInput) => Promise<AuthCallResult>;
+    update: (input: { id: string; patch: Record<string, unknown> }) => Promise<AuthCallResult>;
+    remove: (id: string) => Promise<AuthCallResult>;
+  };
   // 阶段 5 T-d08：应用内更新（手动下载/安装；stable 通道展示）
   updater: {
     status: () => Promise<{ version: string; channel: string }>;
@@ -166,6 +211,11 @@ interface UworkBridge {
     update: (spaceId: string, patch: WorkspaceUpdatePatch) => Promise<AuthCallResult>;
     convertDefault: (spaceId: string) => Promise<AuthCallResult>;
     archive: (spaceId: string) => Promise<AuthCallResult>;
+    listArchived: () => Promise<AuthCallResult>;
+    restore: (spaceId: string) => Promise<AuthCallResult>;
+    listArchivedSessions: () => Promise<AuthCallResult>;
+    archiveSession: (sessionId: string) => Promise<AuthCallResult>;
+    restoreSession: (sessionId: string) => Promise<AuthCallResult>;
     migrate: (sessionId: string, targetSpaceId: string) => Promise<AuthCallResult>;
     // 阶段 5 T-a03：文件夹绑定域（追加段）
     folders: (spaceId: string) => Promise<AuthCallResult>;
@@ -307,6 +357,10 @@ export interface ModelRow {
   slider_bounds: [number, number] | null;
   level_labels: Record<string, string>;
   has_official_card: boolean;
+  source?: "platform" | "custom";
+  credential_id?: string;
+  credential_type?: string;
+  upstream_model?: string;
 }
 
 export interface ModelPrice {

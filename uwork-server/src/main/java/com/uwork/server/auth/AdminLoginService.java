@@ -56,6 +56,9 @@ public class AdminLoginService {
                 ip,
                 Map.of("method", "email_password"));
         return sessions.issue(
-                account.id(), account.policyVersion(), SessionService.CHANNEL_ADMIN);
+                account.id(),
+                account.displayName(),
+                account.policyVersion(),
+                SessionService.CHANNEL_ADMIN);
     }
 }

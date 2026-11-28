@@ -39,8 +39,7 @@ describe("组件用法零回退", () => {
   });
 
   it("模型偏好不使用原生下拉与滑杆", () => {
-    const file = path.join(root, "pages/settings/ModelsPreferencesPage.tsx");
-    const text = readFileSync(file, "utf8");
-    expect(/<select\b|type=["']range["']/.test(text)).toBe(false);
+    const files = sourceFiles(path.join(root, "components/models"));
+    expect(files.filter((file) => /<select\b|type=["']range["']/.test(readFileSync(file, "utf8")))).toEqual([]);
   });
 });

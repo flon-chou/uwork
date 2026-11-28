@@ -15,6 +15,17 @@ interface WorkspaceUpdatePatch {
   color?: string;
 }
 
+interface CustomModelCreateInput {
+  label: string;
+  provider: string;
+  protocol: string;
+  base_url: string;
+  upstream_model: string;
+  context_size: number;
+  supports_thinking: boolean;
+  api_key: string;
+}
+
 let earlyTokens: string[] = [];
 ipcRenderer.on("invite:token", (_e, token: string) => {
   earlyTokens.push(token);
@@ -69,6 +80,8 @@ const api = {
       ipcRenderer.invoke("capabilities:install", item),
     uninstall: (capabilityId: string) =>
       ipcRenderer.invoke("capabilities:uninstall", capabilityId),
+    setEnabled: (capabilityId: string, enabled: boolean) =>
+      ipcRenderer.invoke("capabilities:setEnabled", capabilityId, enabled),
   },
   // T-b08 专家域（白名单 IPC；人设只在内核内存，不经渲染层）
   experts: {
@@ -121,6 +134,16 @@ const api = {
       overrides: Record<string, unknown>;
     }) => ipcRenderer.invoke("settings:savePreferences", payload),
   },
+  customModels: {
+    list: () => ipcRenderer.invoke("customModels:list"),
+    providers: () => ipcRenderer.invoke("customModels:providers"),
+    probe: (input: { base_url: string; protocol: string; api_key: string }) =>
+      ipcRenderer.invoke("customModels:probe", input),
+    create: (input: CustomModelCreateInput) => ipcRenderer.invoke("customModels:create", input),
+    update: (input: { id: string; patch: Record<string, unknown> }) =>
+      ipcRenderer.invoke("customModels:update", input),
+    remove: (id: string) => ipcRenderer.invoke("customModels:remove", id),
+  },
   // 阶段 5 T-d08：应用内更新（发现仅提示；下载与安装均用户手动触发）
   updater: {
     status: () => ipcRenderer.invoke("updater:status"),
@@ -153,6 +176,11 @@ const api = {
     convertDefault: (spaceId: string) =>
       ipcRenderer.invoke("workspace:convertDefault", spaceId),
     archive: (spaceId: string) => ipcRenderer.invoke("workspace:archive", spaceId),
+    listArchived: () => ipcRenderer.invoke("workspace:listArchived"),
+    restore: (spaceId: string) => ipcRenderer.invoke("workspace:restore", spaceId),
+    listArchivedSessions: () => ipcRenderer.invoke("workspace:listArchivedSessions"),
+    archiveSession: (sessionId: string) => ipcRenderer.invoke("workspace:archiveSession", sessionId),
+    restoreSession: (sessionId: string) => ipcRenderer.invoke("workspace:restoreSession", sessionId),
     // 会话迁移（BV-2 组件半边：member 隐藏；§8.13 /v1/sessions/{id}/migrate）
     migrate: (sessionId: string, targetSpaceId: string) =>
       ipcRenderer.invoke("workspace:migrate", sessionId, targetSpaceId),

@@ -49,6 +49,7 @@ export function Register() {
       authStore.set({
         accountId: String(result.body.account_id ?? ""),
         email: values.email,
+        displayName: typeof result.body.display_name === "string" ? result.body.display_name : undefined,
         sessionPersistence: result.body.session_persistence === "memory_only" ? "memory_only" : "encrypted",
       });
       authStore.setRestoreStatus("restored");

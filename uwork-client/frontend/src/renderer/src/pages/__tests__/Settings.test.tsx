@@ -1,191 +1,328 @@
-// 模型偏好页组件判据（T-c03；US-CLI-22/23/24/26；§9.7/§9.9）：
-// 两页签/四控件联动（关思考→强度「已关闭」）/五档含「高 · 16K」预算档文案/
-// 滑杆区间与占上限百分比/非法组合不可提交/三预设批量/重置/倍率列/
-// 不可用置灰三原因/强制思考锁图标/断网「缓存于 <时间>」标注。
-// 桩桥按 api.ts settings 可选域构造（接线由统筹合并 preload 通道后启用）。
-
-import {fireEvent, render, screen, waitFor} from "@testing-library/react";
-// 泳道合并后设置页含关于与更新段（useQuery）——补 QueryClientProvider 包裹
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-
-const renderSettings = (section?: "appearance" | "models" | "data" | "about") => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter><Settings section={section} /></MemoryRouter>
-    </QueryClientProvider>,
-  );
-};
-import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import Settings from "../Settings";
-import type {ModelsCatalogResult, PreferencesResult} from "../../api";
+import type { SettingsSectionId } from "../../components/SettingsNav";
+import type { CustomModelRow, ModelRow } from "../../api";
 
-const okPrefs = (overrides: Record<string, unknown> = {}): PreferencesResult => ({
-  status: 200,
-  pref_version: 3,
-  defaults: {},
-  overrides: overrides as PreferencesResult["overrides"],
-});
+export function platformModel(id: string, patch: Partial<ModelRow> = {}): ModelRow {
+  return {
+    model_id: id,
+    model_class: "openai_chat",
+    label: id,
+    status: "active",
+    context_size: 128000,
+    output_size: 16000,
+    supports_thinking: false,
+    thinking_forced: false,
+    budget_only: false,
+    is_available: true,
+    unavailable_reason: null,
+    display_group: "默认",
+    sort_order: 0,
+    default_level: "off",
+    default_window_ratio: 0.5,
+    level_map: {},
+    thinking_ineffective_risk: false,
+    price: null,
+    slider_bounds: [38400, 115200],
+    level_labels: {},
+    has_official_card: true,
+    ...patch,
+  };
+}
 
-const catalog = (): ModelsCatalogResult => ({
-  overlay_available: true,
-  models: [
-    {
-      model_id: "glm-5.2",
-      model_class: "dashscope_chat",
-      label: "GLM 5.2",
-      status: "active",
-      context_size: 1_000_000,
-      output_size: 128_000,
-      supports_thinking: true,
-      thinking_forced: false,
-      budget_only: true,
-      is_available: true,
-      unavailable_reason: null,
-      display_group: "通义千问",
-      sort_order: 1,
-      default_level: "medium",
-      default_window_ratio: 0.5,
-      level_map: {},
-      thinking_ineffective_risk: false,
-      price: {rate_version: 2, input_credits_per_ktok: "0.8", output_credits_per_ktok: "1.6"},
-      slider_bounds: [300_000, 900_000],
-      level_labels: {off: "关", low: "低 · 4K", medium: "中 · 8K", high: "高 · 16K", max: "最高 · 32K"},
-      has_official_card: true,
-    },
-    {
-      model_id: "kimi-k3",
-      model_class: "moonshot_chat",
-      label: "Kimi K3",
-      status: "active",
-      context_size: 1_048_576,
-      output_size: 65_536,
-      supports_thinking: true,
-      thinking_forced: true,
-      budget_only: false,
-      is_available: true,
-      unavailable_reason: null,
-      display_group: "月之暗面",
-      sort_order: 2,
-      default_level: "high",
-      default_window_ratio: 0.5,
-      level_map: {},
-      thinking_ineffective_risk: false,
-      price: {rate_version: 1, input_credits_per_ktok: "1.2", output_credits_per_ktok: "2.4"},
-      slider_bounds: [314_573, 943_718],
-      level_labels: {},
-      has_official_card: true,
-    },
-    {
-      model_id: "plain-model",
-      model_class: "openai_chat",
-      label: "Plain 4.6",
-      status: "active",
-      context_size: 131_072,
-      output_size: 16_384,
-      supports_thinking: false,
-      thinking_forced: false,
-      budget_only: false,
-      is_available: true,
-      unavailable_reason: null,
-      display_group: "OpenAI",
-      sort_order: 3,
-      default_level: "off",
-      default_window_ratio: 0.5,
-      level_map: {},
-      thinking_ineffective_risk: false,
-      price: null,
-      slider_bounds: [39_322, 118_064],
-      level_labels: {},
-      has_official_card: true,
-    },
-    {
-      model_id: "legacy-model",
-      model_class: "openai_chat",
-      label: "旧模型",
-      status: "sunset",
-      context_size: 131_072,
-      output_size: 16_384,
-      supports_thinking: false,
-      thinking_forced: false,
-      budget_only: false,
-      is_available: false,
-      unavailable_reason: "模型下线",
-      display_group: "OpenAI",
-      sort_order: 9,
-      default_level: "off",
-      default_window_ratio: 0.5,
-      level_map: {},
-      thinking_ineffective_risk: false,
-      price: null,
-      slider_bounds: [39_322, 118_064],
-      level_labels: {},
-      has_official_card: true,
-    },
-    {
-      model_id: "gated-model",
-      model_class: "dashscope_chat",
-      label: "受限模型",
-      status: "active",
-      context_size: 131_072,
-      output_size: 16_384,
-      supports_thinking: true,
-      thinking_forced: false,
-      budget_only: false,
-      is_available: false,
-      unavailable_reason: "套餐不含或组织未授权",
-      display_group: "通义千问",
-      sort_order: 4,
-      default_level: "medium",
-      default_window_ratio: 0.5,
-      level_map: {},
-      thinking_ineffective_risk: false,
-      price: null,
-      slider_bounds: [39_322, 118_064],
-      level_labels: {},
-      has_official_card: true,
-    },
-  ],
-});
+export function customModel(id: string, patch: Partial<CustomModelRow> = {}): CustomModelRow {
+  return {
+    model_id: `custom:${id}`,
+    id,
+    label: "我的模型",
+    provider: "custom",
+    protocol: "openai",
+    base_url: "https://api.example.com/v1",
+    upstream_model: "upstream-model",
+    context_size: 128000,
+    supports_thinking: false,
+    enabled: true,
+    credential_id: `cred-${id}`,
+    credential_type: "uwork_byok_credential",
+    ...patch,
+  };
+}
 
-function stubBridge(options: {
-  catalog?: ModelsCatalogResult;
-  prefs?: PreferencesResult;
-  save?: ReturnType<typeof vi.fn>;
-} = {}) {
-  const save = options.save ?? vi.fn(async () => ({status: 200, body: {}}));
-  const current = {
+export function windowUwork(overrides: Record<string, unknown> = {}): Window["uwork"] {
+  const base: Record<string, unknown> = {
     updater: {
       status: vi.fn(async () => ({ version: "1.0.0", channel: "stable" })),
       onEvent: vi.fn(() => () => {}),
     },
     settings: {
-      models: vi.fn(async () => options.catalog ?? catalog()),
-      preferences: vi.fn(async () => options.prefs ?? okPrefs()),
-      savePreferences: save,
+      getAppearance: vi.fn(async () => ({ mode: "system" })),
+      setAppearance: vi.fn(async () => ({ mode: "system" })),
+      models: vi.fn(async () => ({ overlay_available: true, models: [platformModel("p1")] })),
+    },
+    customModels: {
+      list: vi.fn(async () => ({ status: 200, body: { custom_models: [] } })),
+      providers: vi.fn(async () => ({ status: 200, body: { providers: [] } })),
+      probe: vi.fn(async () => ({ status: 200, body: { models: [] } })),
+      create: vi.fn(async () => ({ status: 201, body: {} })),
+      update: vi.fn(async () => ({ status: 200, body: {} })),
+      remove: vi.fn(async () => ({ status: 204, body: {} })),
+    },
+    capabilities: {
+      market: vi.fn(async () => ({ status: 200, body: { items: [] } })),
+      installed: vi.fn(async () => ({ status: 200, body: { capabilities: [] } })),
+      install: vi.fn(async () => ({ status: 200, body: {} })),
+      uninstall: vi.fn(async () => ({ status: 200, body: {} })),
+      setEnabled: vi.fn(async () => ({ status: 200, body: {} })),
+    },
+    experts: {
+      market: vi.fn(async () => ({ status: 200, body: { experts: [] } })),
+      installed: vi.fn(async () => ({ status: 200, body: { experts: [] } })),
+      install: vi.fn(async () => ({ status: 200, body: {} })),
+      uninstall: vi.fn(async () => ({ status: 200, body: {} })),
+      versionCheck: vi.fn(async () => ({ status: 200, body: { changes: [] } })),
+    },
+    billing: {
+      pricing: vi.fn(async () => ({
+        status: 200,
+        body: { rate_version: 1, base_model_id: "p1", models: [] },
+      })),
     },
   };
-  vi.stubGlobal("uwork", {...current, settings: current.settings});
-  return {save};
+  const merged: Record<string, unknown> = { ...base, ...overrides };
+  for (const key of ["customModels", "capabilities", "experts"]) {
+    const override = overrides[key];
+    if (override !== null && typeof override === "object") {
+      merged[key] = { ...(base[key] as Record<string, unknown>), ...(override as Record<string, unknown>) };
+    }
+  }
+  return merged as unknown as Window["uwork"];
 }
 
-describe("设置中心四页", () => {
-  afterEach(() => vi.unstubAllGlobals());
+export function renderSettings(section: SettingsSectionId = "models") {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <Settings section={section} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
 
-  it("默认显示模型页", async () => {
-    stubBridge();
+async function chooseCustomModels() {
+  const label = screen.getByRole("radio", { name: "自定义" }).closest("label");
+  if (label === null) throw new Error("自定义分段缺少可见标签");
+  await userEvent.click(label);
+}
+
+describe("设置中心页面", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("默认显示模型页与两个页头动作", async () => {
+    vi.stubGlobal("uwork", windowUwork());
     renderSettings();
-    expect(await screen.findByText("GLM 5.2")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "导入旧能力" })).toBeNull();
+    expect(await screen.findByText("p1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "模型管理" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ 添加模型" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "思考开关" })).toBeNull();
+  });
+
+  it("模型页分默认与自定义两段并显示免积分与启用态", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      customModels: {
+        list: vi.fn(async () => ({
+          status: 200,
+          body: { custom_models: [customModel("m1", { enabled: true })] },
+        })),
+        providers: vi.fn(async () => ({ status: 200, body: { providers: [] } })),
+      },
+    }));
+    renderSettings();
+    await chooseCustomModels();
+
+    expect(await screen.findByText("我的模型")).toBeInTheDocument();
+    expect(screen.getByText(/自定义 · OpenAI 兼容 · api.example.com/)).toBeInTheDocument();
+    expect(screen.getByText("不消耗积分")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "启用 我的模型" })).toBeChecked();
+  });
+
+  it("自定义模型开关调用启停接口", async () => {
+    const update = vi.fn(async () => ({ status: 200, body: {} }));
+    vi.stubGlobal("uwork", windowUwork({
+      customModels: {
+        list: vi.fn(async () => ({ status: 200, body: { custom_models: [customModel("m1")] } })),
+        providers: vi.fn(async () => ({ status: 200, body: { providers: [] } })),
+        update,
+      },
+    }));
+    renderSettings();
+    await chooseCustomModels();
+    const toggle = await screen.findByRole("switch", { name: "启用 我的模型" });
+    await userEvent.click(toggle);
+    await waitFor(() => expect(update).toHaveBeenCalledWith({
+      id: "m1",
+      patch: { enabled: false },
+    }));
+  });
+
+  it("自定义模型空态提供添加入口", async () => {
+    vi.stubGlobal("uwork", windowUwork());
+    renderSettings();
+    await chooseCustomModels();
+    expect(await screen.findByText("还没有自定义模型")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "添加模型" }));
+    expect(await screen.findByRole("dialog", { name: "添加模型" })).toBeInTheDocument();
+  });
+
+  it("编辑自定义模型回显名称、窗口与思考支持", async () => {
+    const update = vi.fn(async () => ({ status: 200, body: {} }));
+    vi.stubGlobal("uwork", windowUwork({
+      customModels: {
+        list: vi.fn(async () => ({
+          status: 200,
+          body: { custom_models: [customModel("m1", { context_size: 64000, supports_thinking: true })] },
+        })),
+        providers: vi.fn(async () => ({ status: 200, body: { providers: [] } })),
+        update,
+      },
+    }));
+    renderSettings();
+    await chooseCustomModels();
+    await userEvent.click(await screen.findByRole("button", { name: "操作 我的模型" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+
+    expect(await screen.findByLabelText("显示名称")).toHaveValue("我的模型");
+    expect(screen.getByLabelText("上下文窗口（tokens）")).toHaveValue("64000");
+    expect(screen.getByRole("switch", { name: "支持思考" })).toBeChecked();
+    await userEvent.clear(screen.getByLabelText("显示名称"));
+    await userEvent.type(screen.getByLabelText("显示名称"), "新模型");
+    await userEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({
+      id: "m1",
+      patch: { label: "新模型", context_size: 64000, supports_thinking: true },
+    }));
+  });
+
+  it("删除自定义模型需要二次确认", async () => {
+    const remove = vi.fn(async () => ({ status: 204, body: {} }));
+    vi.stubGlobal("uwork", windowUwork({
+      customModels: {
+        list: vi.fn(async () => ({ status: 200, body: { custom_models: [customModel("m1")] } })),
+        providers: vi.fn(async () => ({ status: 200, body: { providers: [] } })),
+        remove,
+      },
+    }));
+    renderSettings();
+    await chooseCustomModels();
+    await userEvent.click(await screen.findByRole("button", { name: "操作 我的模型" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "删除" }));
+    expect(remove).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog", { name: "删除自定义模型？" });
+    await userEvent.click(within(dialog).getByRole("button", { name: /删\s*除/ }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("m1"));
+  });
+
+  it.each([
+    ["capabilities", "我的能力"],
+    ["experts", "专家"],
+    ["archive", "归档"],
+  ] as const)("设置 %s 页有独立标题", async (section, title) => {
+    vi.stubGlobal("uwork", windowUwork());
+    renderSettings(section);
+    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+  });
+
+  it("我的能力页按类型分段，行尾开关调用启停", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      capabilities: {
+        installed: vi.fn(async () => ({
+          status: 200,
+          body: {
+            capabilities: [{
+              capability_id: "c1", kind: "skill", display_name: "技能一",
+              version: "1.0.0", enabled: true, origin: "marketplace",
+            }],
+          },
+        })),
+      },
+    }));
+    renderSettings("capabilities");
+    expect(await screen.findByText("技能一")).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "能力类型" })).toHaveTextContent("技能 1");
+    await userEvent.click(screen.getByRole("switch", { name: "启用 技能一" }));
+    await waitFor(() => expect(window.uwork.capabilities.setEnabled).toHaveBeenCalledWith("c1", false));
+  });
+
+  it("专家页行尾开关停用后保留条目", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      experts: {
+        installed: vi.fn(async () => ({
+          status: 200,
+          body: {
+            experts: [{
+              expert_id: "e1", name: "专家一", summary: "", definition_version: 1,
+              status: "enabled", bindings: [], authorization_statuses: [],
+            }],
+          },
+        })),
+      },
+    }));
+    renderSettings("experts");
+    await userEvent.click(await screen.findByRole("switch", { name: "启用 专家一" }));
+    await waitFor(() => expect(window.uwork.experts.uninstall).toHaveBeenCalledWith("e1", false));
+    expect(screen.getByText("专家一")).toBeInTheDocument();
+  });
+
+  it("归档页两组各有恢复按钮，点击调用恢复", async () => {
+    const restore = vi.fn(async () => ({ status: 200, body: {} }));
+    const restoreSession = vi.fn(async () => ({ status: 204, body: {} }));
+    vi.stubGlobal("uwork", windowUwork({
+      workspace: {
+        listArchived: vi.fn(async () => ({
+          status: 200,
+          body: { spaces: [{
+            id: "sp-old", name: "旧空间", kind: "normal", status: "archived",
+            icon: "doc", color: "seal", updated_at: "2026-11-01T00:00:00Z",
+          }] },
+        })),
+        listArchivedSessions: vi.fn(async () => ({
+          status: 200,
+          body: { archived: [{
+            session_id: "sess-old", space_id: "sp-old",
+            archived_at: "2026-11-01T00:00:00Z", name: "旧任务",
+          }] },
+        })),
+        restore,
+        restoreSession,
+      },
+    }));
+    renderSettings("archive");
+    expect(await screen.findByText("已归档的工作空间")).toBeInTheDocument();
+    expect(screen.getByText("已归档的任务")).toBeInTheDocument();
+    expect(await screen.findByText("旧空间")).toBeInTheDocument();
+    expect(screen.getByText("旧任务")).toBeInTheDocument();
+    const buttons = screen.getAllByRole("button", { name: /恢\s*复/ });
+    await userEvent.click(buttons[0] as HTMLElement);
+    await userEvent.click(buttons[1] as HTMLElement);
+    await waitFor(() => expect(restore).toHaveBeenCalledWith("sp-old"));
+    await waitFor(() => expect(restoreSession).toHaveBeenCalledWith("sess-old"));
   });
 
   it("数据页显示导入旧能力", async () => {
+    vi.stubGlobal("uwork", windowUwork());
     renderSettings("data");
     expect(await screen.findByRole("button", { name: "导入旧能力" })).toBeEnabled();
   });
 
   it("外观页显示三选一", async () => {
+    vi.stubGlobal("uwork", windowUwork());
     renderSettings("appearance");
     expect(await screen.findByRole("radio", { name: "浅色外观" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "深色外观" })).toBeInTheDocument();
@@ -193,169 +330,9 @@ describe("设置中心四页", () => {
   });
 
   it("关于页显示更新入口", async () => {
-    stubBridge();
+    vi.stubGlobal("uwork", windowUwork());
     renderSettings("about");
     expect(await screen.findByTestId("about-update")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /检查更新/ })).toBeInTheDocument();
-  });
-});
-
-describe("模型偏好页（T-c03）", () => {
-  beforeEach(() => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
-  it("M-4 缺桥分支：偏好桥缺失时显式提示（不静默空白）", async () => {
-    vi.stubGlobal("uwork", {
-      settings: {
-        getAppearance: () => Promise.resolve({mode: "system"}),
-        setAppearance: () => Promise.resolve({mode: "system"}),
-      },
-    });
-    renderSettings();
-    expect(await screen.findByTestId("preferences-bridge-missing")).toBeInTheDocument();
-    expect(screen.getAllByText(/模型偏好通道不可用/).length).toBeGreaterThan(0);
-  });
-
-  it("渲染单张表与表格列", async () => {
-    stubBridge();
-    renderSettings();
-    expect(await screen.findByText("GLM 5.2")).toBeInTheDocument();
-    expect(screen.queryByRole("tablist")).toBeNull();
-    for (const column of ["思考开关", "强度", "显示状态", "上下文窗口", "倍率"]) {
-      expect(screen.getAllByRole("columnheader", { name: column }).length).toBeGreaterThan(0);
-    }
-  });
-
-  it("预算档模型强度下拉显示「高 · 16K」预算文案（§9.9 映射驱动）", async () => {
-    stubBridge();
-    renderSettings();
-    await screen.findByLabelText("level-glm-5.2");
-    fireEvent.mouseDown(screen.getByLabelText("level-glm-5.2"));
-    const options = Array.from(document.querySelectorAll(".ant-select-item-option")).map((option) => option.textContent);
-    expect(options).toContain("低 · 4K");
-    expect(options).toContain("高 · 16K");
-    expect(options).toContain("最高 · 32K");
-  });
-
-  it("四控件联动：关思考后强度禁用并显示「已关闭」", async () => {
-    stubBridge();
-    renderSettings();
-    await screen.findByText("GLM 5.2");
-    const toggle = screen.getByLabelText("thinking-glm-5.2");
-    fireEvent.click(toggle);
-    expect(screen.getByText("已关闭")).toBeInTheDocument();
-  });
-
-  it("滑杆区间来自官方卡公式并显示占上限百分比", async () => {
-    stubBridge();
-    renderSettings();
-    await screen.findByLabelText("window-glm-5.2");
-    const slider = screen.getByRole("slider", { name: "window-glm-5.2" });
-    expect(slider).toHaveAttribute("aria-valuemin", "300000");
-    expect(slider).toHaveAttribute("aria-valuemax", "900000");
-    expect(slider).toHaveAttribute("aria-valuenow", "500000");
-    expect(screen.getAllByText(/占模型上限 50%/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/系统保留输出与压缩缓冲/).length).toBeGreaterThan(0);
-  });
-
-  it("非法组合不可提交：开思考但强度未选 → 保存禁用并提示", async () => {
-    stubBridge({
-      prefs: okPrefs({glm52: {thinking: true, level: "", display: true}}),
-    });
-    renderSettings();
-    await screen.findByText("GLM 5.2");
-    // 制造非法本地编辑：关闭思考后强制开启但强度为空
-    fireEvent.click(screen.getByLabelText("thinking-glm-5.2"));
-    fireEvent.click(screen.getByLabelText("thinking-glm-5.2"));
-    expect(screen.getByTestId("save-preferences")).toBeDisabled();
-    expect(screen.getByText(/非法组合/)).toBeInTheDocument();
-  });
-
-  it("三预设批量：套用「深度」后强度变 high、窗口抬到 0.75×", async () => {
-    const {save} = stubBridge();
-    renderSettings();
-    await screen.findByText("GLM 5.2");
-    fireEvent.click(screen.getByRole("button", {name: /套用「深度」/}));
-    fireEvent.mouseDown(screen.getByLabelText("level-glm-5.2"));
-    expect(screen.getAllByText("高 · 16K").length).toBeGreaterThan(0);
-    const slider = screen.getByRole("slider", { name: "window-glm-5.2" });
-    expect(slider).toHaveAttribute("aria-valuenow", "750000");
-    // 保存回传完整 overrides
-    fireEvent.click(screen.getByTestId("save-preferences"));
-    await waitFor(() => expect(save).toHaveBeenCalled());
-    const payload = save.mock.calls[0][0] as {overrides: Record<string, {level: string}>};
-    expect(payload.overrides["glm-5.2"].level).toBe("high");
-    expect(payload.overrides["kimi-k3"].level).toBe("high");
-    // 不支持思考的模型预设后强制关（非法组合防线）
-    expect(payload.overrides["plain-model"].level).toBe("off");
-  });
-
-  it("重置：单模型清掉覆盖、全部重置清空", async () => {
-    stubBridge();
-    renderSettings();
-    await screen.findByText("GLM 5.2");
-    fireEvent.click(screen.getByLabelText("thinking-glm-5.2"));
-    expect(screen.getByRole("switch", {name: "thinking-glm-5.2"})).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(screen.getAllByRole("button", {name: "恢复默认"})[0]);
-    // 重置回默认档：开思考（跟随默认）
-    expect(screen.getByRole("switch", {name: "thinking-glm-5.2"})).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(screen.getByRole("button", {name: "重置全部"}));
-  });
-
-  it("倍率列展示输出倍率并可悬浮展开四维单价", async () => {
-    stubBridge();
-    renderSettings();
-    expect(await screen.findByTestId("ratio-hover-glm-5.2")).toHaveTextContent("定价暂不可用");
-  });
-
-  it("不可用模型整行置灰并说明原因（下线/商业两原因）", async () => {
-    stubBridge();
-    renderSettings();
-    await screen.findByText("旧模型");
-    expect(screen.getAllByText(/不可用：模型下线/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/不可用：套餐不含或组织未授权/).length).toBeGreaterThan(0);
-    const row = screen.getByText("旧模型").closest("tr");
-    expect(row?.getAttribute("aria-disabled")).toBe("true");
-  });
-
-  it("强制思考模型开关锁定显示锁图标且无「关」档", async () => {
-    stubBridge();
-    renderSettings();
-    await screen.findByText("Kimi K3");
-    expect(screen.getByTestId("lock-kimi-k3")).toBeInTheDocument();
-    const lockSwitch = screen.getByTestId("switch-kimi-k3");
-    expect(lockSwitch).toHaveClass("ant-switch-disabled");
-    fireEvent.mouseDown(screen.getByLabelText("level-kimi-k3"));
-    expect(Array.from(document.querySelectorAll(".ant-select-item-option")).map((option) => option.getAttribute("title"))).not.toContain("关");
-  });
-
-  it("断网时显示「缓存于 <时间>」标注（不静默假装已同步）", async () => {
-    stubBridge({
-      prefs: {
-        status: 502,
-        pref_version: 2,
-        defaults: {},
-        overrides: {},
-        cached_at: "2026-11-23 09:30:00",
-      },
-    });
-    renderSettings();
-    expect(await screen.findByText(/缓存于 2026-11-23 09:30:00/)).toBeInTheDocument();
-    expect(screen.getByText(/修改将标注未同步/)).toBeInTheDocument();
-  });
-
-  it("保存成功反馈「已保存，下一轮生效」且附在途提示", async () => {
-    stubBridge();
-    renderSettings();
-    await screen.findByText("GLM 5.2");
-    fireEvent.click(screen.getByLabelText("thinking-glm-5.2"));
-    fireEvent.click(screen.getByTestId("save-preferences"));
-    expect(await screen.findByText(/已保存，下一轮生效/)).toBeInTheDocument();
-    expect(screen.getByText(/已保存，下一轮生效/)).toBeInTheDocument();
   });
 });

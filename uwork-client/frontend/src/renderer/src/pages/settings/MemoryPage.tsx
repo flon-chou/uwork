@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { Button, Empty, Typography } from "antd";
+import { CreateWorkspaceModal } from "../../components/CreateWorkspaceModal";
 import { useWorkspaces } from "../../queries/workspace";
 import { MemoryPanel } from "./MemoryPanel";
 import { SpaceGroup } from "./SpaceGroup";
 
 export function MemoryPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const { data, isPending, error, refetch } = useWorkspaces();
   const spaces = data ?? [];
   const selected = spaces.find((space) => space.id === selectedId) ?? null;
@@ -13,6 +15,25 @@ export function MemoryPage() {
   useEffect(() => {
     if (selected === null && spaces.length > 0) setSelectedId(spaces[0].id);
   }, [selected, spaces]);
+
+  if (spaces.length === 0 && !isPending && error === null) {
+    return (
+      <div className="uw-settings-empty">
+        <Empty description="还没有工作空间">
+          <Button type="primary" onClick={() => setCreateOpen(true)}>新建工作空间</Button>
+        </Empty>
+        <CreateWorkspaceModal
+          open={createOpen}
+          onCancel={() => setCreateOpen(false)}
+          onCreated={(spaceId) => {
+            setCreateOpen(false);
+            setSelectedId(spaceId);
+            void refetch();
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="uw-settings-split">
@@ -39,7 +60,7 @@ export function MemoryPage() {
         ) : error !== null ? (
           <Typography.Text type="secondary">工作空间暂不可用</Typography.Text>
         ) : selected === null ? (
-          <Empty description="选择左侧空间，查看记忆" />
+          <Empty description="该空间暂无记忆" />
         ) : (
           <MemoryPanel key={selected.id} space={selected} />
         )}

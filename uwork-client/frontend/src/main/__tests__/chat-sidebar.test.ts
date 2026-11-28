@@ -53,6 +53,17 @@ describe("composeSidebar：两组归类", () => {
     expect(view.spaces[0].sessions).toHaveLength(0);
   });
 
+  it("已归档会话不进入任何侧栏分组", () => {
+    const view = composeSidebar(
+      [{ agent_id: "agent-1", items: [SESSION_A, SESSION_B] }],
+      SPACES,
+      [{ session_id: "sess-b", space_id: "sp-work" }],
+      new Set(["sess-a", "sess-b"]),
+    );
+    expect(view.by_session).toEqual([]);
+    expect(view.spaces.flatMap((space) => space.sessions)).toEqual([]);
+  });
+
   it("空输入得到空视图（无会话）", () => {
     expect(composeSidebar([], [], [])).toEqual({ by_session: [], spaces: [] });
   });

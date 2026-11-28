@@ -4,7 +4,7 @@
  */
 
 .uw-recipe-shell {
-  background: var(--uw-bg-sunken);
+  background: var(--uw-bg-sidebar);
 }
 
 .uw-recipe-nav {
@@ -12,7 +12,7 @@
 }
 
 .uw-recipe-canvas {
-  background: var(--uw-ambient-field) var(--uw-bg-canvas) fixed;
+  background: var(--uw-ambient-field) var(--uw-bg-container) fixed;
 }
 
 /* 窗口拖拽区（macOS hidden 标题栏）；交互子元素一律 no-drag */

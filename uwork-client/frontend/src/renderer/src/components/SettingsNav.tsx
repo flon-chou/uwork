@@ -15,7 +15,7 @@ export type SettingsSectionId = "appearance" | "models" | "memory" | "workspaces
 
 export const settingsSections = [
   { id: "appearance", label: "外观", icon: "skin", group: "偏好", description: "明度与界面外观，仅对本设备生效" },
-  { id: "models", label: "模型", icon: "robot", group: "偏好", description: "逐模型的思考、显示与上下文窗口偏好" },
+  { id: "models", label: "模型", icon: "robot", group: "偏好", description: "平台模型与自定义模型；偏好在模型管理里调整" },
   { id: "memory", label: "记忆", icon: "database", group: "工作空间", description: "按空间查看、删除与整理记忆" },
   { id: "workspaces", label: "工作空间", icon: "folder", group: "工作空间", description: "维护空间信息、文件夹与归档" },
   { id: "data", label: "数据与迁移", icon: "cloud", group: "应用", description: "导入旧版本能力" },

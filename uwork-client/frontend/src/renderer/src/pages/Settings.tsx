@@ -1,9 +1,11 @@
+import { Button } from "antd";
+import { useState } from "react";
 import { settingsSections, type SettingsSectionId } from "../components/SettingsNav";
 import { AboutPage } from "./settings/AboutPage";
 import { AppearancePage } from "./settings/AppearancePage";
 import { DataPage } from "./settings/DataPage";
 import { MemoryPage } from "./settings/MemoryPage";
-import { ModelsPreferencesPage } from "./settings/ModelsPreferencesPage";
+import { ModelsPage } from "./settings/ModelsPage";
 import { WorkspacesPage } from "./settings/WorkspacesPage";
 import "./settings.css";
 
@@ -13,6 +15,7 @@ export interface SettingsProps {
 
 export function Settings({ section = "models" }: SettingsProps) {
   const current = settingsSections.find((item) => item.id === section) ?? settingsSections[1];
+  const [modelDialog, setModelDialog] = useState<null | "add" | "manage">(null);
   const split = section === "memory" || section === "workspaces";
   return (
     <div className={`uw-page${split ? " uw-settings-split-page" : ""}`}>
@@ -22,9 +25,21 @@ export function Settings({ section = "models" }: SettingsProps) {
             <h1 className="uw-page-title">{current.label}</h1>
             <p className="uw-page-sub">{current.description}</p>
           </div>
+          {section === "models" && (
+            <div className="uw-page-head-actions">
+              <Button onClick={() => setModelDialog("manage")}>模型管理</Button>
+              <Button type="primary" onClick={() => setModelDialog("add")}>+ 添加模型</Button>
+            </div>
+          )}
         </div>
         {section === "appearance" && <AppearancePage />}
-        {section === "models" && <ModelsPreferencesPage />}
+        {section === "models" && (
+          <ModelsPage
+            addOpen={modelDialog === "add"}
+            manageOpen={modelDialog === "manage"}
+            onDialogChange={setModelDialog}
+          />
+        )}
         {section === "memory" && <MemoryPage />}
         {section === "workspaces" && <WorkspacesPage />}
         {section === "data" && <DataPage />}

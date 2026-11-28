@@ -491,7 +491,7 @@ describe('系统设置路由', () => {
 
   it.each([
     {path: '/ops/settings/auth', tab: '登录与注册', heading: '登录方式', level: 3},
-    {path: '/ops/settings/mail', tab: '邮件服务', heading: '邮件服务', level: 2},
+    {path: '/ops/settings/mail', tab: '邮件服务', heading: '服务商与连接', level: 3},
   ])('应用注册 $path，深层链接恢复 $tab 并显示页面面包屑', async ({path, tab, heading, level}) => {
     setLayoutViewport(375);
     storeToken('tok-ops', 'ops');

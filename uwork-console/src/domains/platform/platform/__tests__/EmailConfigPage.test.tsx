@@ -194,10 +194,11 @@ describe('EmailConfigPage', () => {
     expect(screen.queryByText('API 形态')).not.toBeInTheDocument();
   });
 
-  it('完整摘要预填 V4 字段，四区结构且不套整页 Card', async () => {
+  it('完整摘要预填 V4 字段，由摘要、四张设置卡片与保存条组成', async () => {
     installApi({summary: CONFIGURED_SUMMARY});
     const {container} = render(<EmailConfigPage />);
     await waitForLoaded();
+    await waitFor(() => expect(screen.getByLabelText('端口')).toHaveValue('2525'));
 
     expect(screen.getByLabelText('SMTP 主机')).toHaveValue('smtp.example.com');
     expect(screen.getByLabelText('端口')).toHaveValue('2525');
@@ -209,14 +210,51 @@ describe('EmailConfigPage', () => {
     expect(screen.getByLabelText('发件人显示名')).toHaveValue('UWork');
     expect(screen.getByLabelText('凭证（留空则不变更）')).toHaveValue('');
     expect(screen.getByText('已配置')).toBeInTheDocument();
-    expect(screen.getByRole('heading', {name: '邮件服务', level: 2})).toBeInTheDocument();
+    expect(screen.getByText('当前服务商')).toBeInTheDocument();
+    expect(screen.getAllByText('发件邮箱').length).toBeGreaterThan(0);
+    expect(screen.getByText('凭证状态')).toBeInTheDocument();
+    expect(screen.getByText('最近变更')).toBeInTheDocument();
     expect(screen.queryByRole('heading', {level: 1})).toBeNull();
     expect(screen.getByRole('heading', {name: '服务商与连接', level: 3})).toBeInTheDocument();
     expect(screen.getByRole('heading', {name: '发件身份', level: 3})).toBeInTheDocument();
     expect(screen.getByRole('heading', {name: '凭证', level: 3})).toBeInTheDocument();
     expect(screen.getByRole('heading', {name: '诊断', level: 3})).toBeInTheDocument();
-    expect(container.querySelector('.ant-card')).toBeNull();
+    expect(screen.getByText('所有更改已保存')).toBeInTheDocument();
     expect(container.querySelector('form form')).toBeNull();
+  });
+
+  it('字段改动启用保存与重置，重置恢复最近加载值并清空凭证输入', async () => {
+    installApi({summary: CONFIGURED_SUMMARY});
+    render(<EmailConfigPage />);
+    await waitForLoaded();
+    const displayName = screen.getByLabelText('发件人显示名');
+    const credential = screen.getByLabelText('凭证（留空则不变更）');
+
+    await userEvent.clear(displayName);
+    await userEvent.type(displayName, '新的发件人');
+    await userEvent.type(credential, 'secret-token-abc');
+
+    expect(screen.getByText('有未保存的更改')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '保存'})).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', {name: '重置'}));
+    expect(displayName).toHaveValue('UWork');
+    expect(credential).toHaveValue('');
+    expect(screen.getByText('所有更改已保存')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '保存'})).toBeDisabled();
+  });
+
+  it('连接测试动作不触发保存条改动状态', async () => {
+    installApi({summary: CONFIGURED_SUMMARY});
+    render(<EmailConfigPage />);
+    await waitForLoaded();
+
+    await userEvent.click(screen.getByRole('button', {name: '测试连接'}));
+
+    expect(
+      await screen.findByText('连接测试需重新填写凭证；留空沿用仅适用于保存配置'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('所有更改已保存')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '保存'})).toBeDisabled();
   });
 
   it('不完整旧配置展示 missing_fields、保留可修复预填并阻止测试发送', async () => {
@@ -336,7 +374,7 @@ describe('EmailConfigPage', () => {
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
     await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
 
-    const confirmButton = screen.getByRole('button', {name: '确认执行'});
+    const confirmButton = await screen.findByRole('button', {name: '确认执行'}, {timeout: 5000});
     await waitFor(() => expect(confirmButton).not.toHaveClass('ant-btn-loading'));
     expect(baseElement.textContent).not.toContain(rawDetail);
     expect(baseElement.textContent).not.toContain('Internal Server Error');

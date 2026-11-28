@@ -276,8 +276,9 @@ async function openRound(sessionId: string, modelId: string, kernelFetch: (path:
 }
 
 async function listSessions(kernelFetch: (path: string, init?: RequestInit) => Promise<Response>) {
-  const [agentsResponse, spacesResponse, bindingsResponse] = await Promise.all([
+  const [agentsResponse, spacesResponse, bindingsResponse, archivedResponse] = await Promise.all([
     kernelFetch("/agent/"), kernelFetch("/v1/spaces"), kernelFetch("/v1/sessions/bindings"),
+    kernelFetch("/v1/sessions/archived"),
   ]);
   for (const [name, response] of [
     ["agent", agentsResponse], ["spaces", spacesResponse], ["bindings", bindingsResponse],
@@ -287,6 +288,12 @@ async function listSessions(kernelFetch: (path: string, init?: RequestInit) => P
   const agents = await readJson(agentsResponse);
   const spaces = await readJson(spacesResponse);
   const bindings = await readJson(bindingsResponse);
+  const archived = archivedResponse.ok ? await readJson(archivedResponse) : { archived: [] };
+  const archivedSessionIds = new Set(
+    (Array.isArray(archived.archived) ? archived.archived : [])
+      .map((item) => (item as { session_id?: string }).session_id)
+      .filter((id): id is string => typeof id === "string"),
+  );
   const agentIds = (Array.isArray(agents.agents) ? agents.agents : [])
     .map((entry) => {
       const row = entry as { agent_id?: string; id?: string };
@@ -304,6 +311,7 @@ async function listSessions(kernelFetch: (path: string, init?: RequestInit) => P
       lists,
       Array.isArray(spaces.spaces) ? spaces.spaces as Array<Record<string, unknown>> : [],
       Array.isArray(bindings.bindings) ? bindings.bindings as Array<{ session_id: string; space_id: string }> : [],
+      archivedSessionIds,
     ),
   };
 }

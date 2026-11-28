@@ -280,6 +280,41 @@ describe("设置中心页面", () => {
     expect(screen.getByText("专家一")).toBeInTheDocument();
   });
 
+  it("归档页两组各有恢复按钮，点击调用恢复", async () => {
+    const restore = vi.fn(async () => ({ status: 200, body: {} }));
+    const restoreSession = vi.fn(async () => ({ status: 204, body: {} }));
+    vi.stubGlobal("uwork", windowUwork({
+      workspace: {
+        listArchived: vi.fn(async () => ({
+          status: 200,
+          body: { spaces: [{
+            id: "sp-old", name: "旧空间", kind: "normal", status: "archived",
+            icon: "doc", color: "seal", updated_at: "2026-11-01T00:00:00Z",
+          }] },
+        })),
+        listArchivedSessions: vi.fn(async () => ({
+          status: 200,
+          body: { archived: [{
+            session_id: "sess-old", space_id: "sp-old",
+            archived_at: "2026-11-01T00:00:00Z", name: "旧任务",
+          }] },
+        })),
+        restore,
+        restoreSession,
+      },
+    }));
+    renderSettings("archive");
+    expect(await screen.findByText("已归档的工作空间")).toBeInTheDocument();
+    expect(screen.getByText("已归档的任务")).toBeInTheDocument();
+    expect(await screen.findByText("旧空间")).toBeInTheDocument();
+    expect(screen.getByText("旧任务")).toBeInTheDocument();
+    const buttons = screen.getAllByRole("button", { name: /恢\s*复/ });
+    await userEvent.click(buttons[0] as HTMLElement);
+    await userEvent.click(buttons[1] as HTMLElement);
+    await waitFor(() => expect(restore).toHaveBeenCalledWith("sp-old"));
+    await waitFor(() => expect(restoreSession).toHaveBeenCalledWith("sess-old"));
+  });
+
   it("数据页显示导入旧能力", async () => {
     vi.stubGlobal("uwork", windowUwork());
     renderSettings("data");

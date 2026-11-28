@@ -176,6 +176,11 @@ const api = {
     convertDefault: (spaceId: string) =>
       ipcRenderer.invoke("workspace:convertDefault", spaceId),
     archive: (spaceId: string) => ipcRenderer.invoke("workspace:archive", spaceId),
+    listArchived: () => ipcRenderer.invoke("workspace:listArchived"),
+    restore: (spaceId: string) => ipcRenderer.invoke("workspace:restore", spaceId),
+    listArchivedSessions: () => ipcRenderer.invoke("workspace:listArchivedSessions"),
+    archiveSession: (sessionId: string) => ipcRenderer.invoke("workspace:archiveSession", sessionId),
+    restoreSession: (sessionId: string) => ipcRenderer.invoke("workspace:restoreSession", sessionId),
     // 会话迁移（BV-2 组件半边：member 隐藏；§8.13 /v1/sessions/{id}/migrate）
     migrate: (sessionId: string, targetSpaceId: string) =>
       ipcRenderer.invoke("workspace:migrate", sessionId, targetSpaceId),

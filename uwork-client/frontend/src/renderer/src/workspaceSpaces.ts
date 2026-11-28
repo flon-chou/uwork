@@ -1,6 +1,9 @@
 import type { AuthCallResult, FolderRowView, SpaceRowView } from "./api";
 
-export function parseSpaces(result: AuthCallResult | undefined): SpaceRowView[] {
+function parseSpaceRows(
+  result: AuthCallResult | undefined,
+  statuses: Set<string>,
+): SpaceRowView[] {
   if (result === undefined || result.status !== 200 || !Array.isArray(result.body.spaces)) {
     return [];
   }
@@ -18,7 +21,15 @@ export function parseSpaces(result: AuthCallResult | undefined): SpaceRowView[] 
       color: typeof row.color === "string" ? row.color : null,
       updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
     }))
-    .filter((row) => row.id !== "" && row.status === "active");
+    .filter((row) => row.id !== "" && statuses.has(row.status));
+}
+
+export function parseSpaces(result: AuthCallResult | undefined): SpaceRowView[] {
+  return parseSpaceRows(result, new Set(["active"]));
+}
+
+export function parseArchivedSpaces(result: AuthCallResult | undefined): SpaceRowView[] {
+  return parseSpaceRows(result, new Set(["archived"]));
 }
 
 export function parseFolders(result: AuthCallResult): FolderRowView[] {

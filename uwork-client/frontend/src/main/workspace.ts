@@ -108,6 +108,35 @@ export function registerWorkspaceIpc(): void {
     }),
   );
 
+  ipcMain.handle("workspace:listArchived", () =>
+    kernelSpaceJson("/v1/spaces?archived=true"),
+  );
+
+  ipcMain.handle("workspace:restore", (_e, spaceId: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}`, {
+      method: "PATCH",
+      body: { archived: false },
+    }),
+  );
+
+  ipcMain.handle("workspace:listArchivedSessions", () =>
+    kernelSpaceJson("/v1/sessions/archived"),
+  );
+
+  ipcMain.handle("workspace:archiveSession", (_e, sessionId: string) =>
+    kernelSpaceJson(`/v1/sessions/${encodeURIComponent(sessionId)}/archive`, {
+      method: "POST",
+      body: {},
+    }),
+  );
+
+  ipcMain.handle("workspace:restoreSession", (_e, sessionId: string) =>
+    kernelSpaceJson(`/v1/sessions/${encodeURIComponent(sessionId)}/unarchive`, {
+      method: "POST",
+      body: {},
+    }),
+  );
+
   // 会话迁移到其他空间（§8.3/§8.13；BV-2：组织 member 界面隐藏＋内核闸门双层）
   ipcMain.handle(
     "workspace:migrate",

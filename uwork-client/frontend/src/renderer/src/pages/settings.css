@@ -113,6 +113,11 @@
   width: 220px;
 }
 
+.uw-archive {
+  display: grid;
+  gap: var(--uw-space-6);
+}
+
 .uw-installed-list {
   display: flex;
   flex-direction: column;

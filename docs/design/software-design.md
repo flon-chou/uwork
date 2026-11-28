@@ -233,7 +233,7 @@
 | acgo_metering_record | 废弃（V73 已删） | 计量断链反面教材（HAZARD-22）；`business_usage_record` 承接 |
 | acgo_model_provider | 保留改名 | `business_model_channel` |
 | acgo_model | 保留改名（合并） | `business_model_price`/`business_model_overlay`/渠道 `model_catalog` |
-| acgo_provider_template / acgo_platform_model | 概念承接·表重建 | 渠道模板字段 + `business_model_overlay`（模型平台级统一管理；自定义模型 P2 演进位 `source='custom'`） |
+| acgo_provider_template / acgo_platform_model | 概念承接·表重建 | 渠道模板字段 + `business_model_overlay`（模型平台级统一管理）；自定义模型（BYOK）已于 2026-11-28 实现，来源 `source='custom'`，仅在内核本地登记、经独立 BYOK 网关通道、不进账务；`GET /v1/models` 在平台合并视图之后追加本机启用的自定义模型 |
 | acgo_pii_policy / acgo_tenant_settings / acgo_idempotency_record | 废弃（表） | 字段化进 `business_organization_policy`；幂等由各表幂等键承载 |
 | acgo_auth_flow / acgo_password_reset_token | 概念承接·表重建 | `business_registration_ticket` |
 | acgo_employee_profile / acgo_external_identity / acgo_external_link_request | 废弃 | 范围外（消息渠道 P2 另立） |
@@ -293,7 +293,7 @@
 
 ## 2.6 新表清单
 
-### 2.6.1 云端（49 张，MySQL 8）
+### 2.6.1 云端（50 张，MySQL 8）
 
 | 域 | 表 |
 |---|---|
@@ -302,15 +302,15 @@
 | 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
 | 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
 | 定价 | business_provider_price、business_model_price、business_model_time_band（分时计价）、business_model_overlay（含 default_level/default_window_ratio）、business_model_preference、business_billing_item、business_discount_rule、business_exchange_rate |
-| 模型网关 | business_model_channel、business_gateway_token、business_gateway_call_record、business_device |
+| 模型网关 | business_model_channel、business_gateway_token、business_gateway_call_record、business_byok_call_record、business_device |
 | 目录与专家 | business_capability_preference、business_capability、business_capability_version、business_expert、business_expert_version |
 | 诊断 | business_diagnostic_event（参数不生效聚合，US-PLT-17；2026-11-23 阶段 5 Q-5 裁定登记——D-1 闭环） |
 
 **审计查询与端侧上送关联（2026-11-20 阶段 3 Q-1 裁定登记；`system_audit_event` 唯一承载）**：管理面 `GET /api/v1/admin/audit-events`（operator 鉴权；按时间/操作人/对象筛选，响应只读元数据列白名单——不含提示词、会话与文件正文，元数据级上限 REQ-QUALITY-04）；端侧上送 `POST /api/v1/audit/events`（登录态 Bearer＋设备一致校验，形制同 §7.14 设备注册；body=设备批次 events[]，逐条校验 entry_hash/prev_hash 哈希链——断链批次整体拒绝并写告警审计）。错误码（审计域，本段登记，2026-11-20 阶段 3 裁定登记）：`AUDIT_CHAIN_BROKEN`（端侧链断链批次拒绝）。**链协议与写入边界（2026-11-20 底座整改 T01/T04 登记）**：链作用域为账号在该设备上的连续链，创世前哈希为 64 个零、`chain_index` 从 1 递增；采用明确字节协议 `SHA-256(hex_decode(prev_hash) || uint64_be(chain_index) || UTF8(payload_json))`，`payload_json` 为原始传输字符串——服务端按同一字节串验摘要，再以标准 JSON 解析器做 action 字段/类型/嵌套白名单校验与重复键检查，不手写第二套跨语言规范化算法；批次传输 `chain_index/prev_hash/entry_hash/payload_json`，在对应设备行锁下校验跨批续接并整批写入（`uq_audit_chain (source_device, chain_index)` 数据库兜底链位置唯一）；完全相同的重传只确认不追加，不同摘要占同链位置整批拒绝；白名单外的 metadata/嵌套正文整批拒绝（`AUDIT_PAYLOAD_INVALID`）且零正文落库。
 
-### 2.6.2 本地（13 张逻辑表，SQLite；安装表与操作表按 scope 分库）
+### 2.6.2 本地（14 张逻辑表，SQLite；安装表与操作表按 scope 分库）
 
-business_space、business_space_folder、business_space_session、business_space_member（P1 位）、business_capability_install、business_capability_install_operation、business_expert_install、business_pending_reply、business_settle_outbox、**business_audit_outbox（审计哈希链）**、system_preference_cache、business_automation_task_definition（P1）、business_automation_task_occurrence（P1）。
+business_space、business_space_folder、business_space_session、business_space_member（P1 位）、business_custom_model、business_capability_install、business_capability_install_operation、business_expert_install、business_pending_reply、business_settle_outbox、**business_audit_outbox（审计哈希链）**、system_preference_cache、business_automation_task_definition（P1）、business_automation_task_occurrence（P1）。
 
 ## 2.7 初始化与迁移（云端 Flyway 迁移链；本地每库一个脚本）
 
@@ -326,6 +326,7 @@ business_space、business_space_folder、business_space_session、business_space
 | `V4__email_from_address.sql` | `system_email_config.from_domain` 改为完整 `from_email`；旧域名行迁移为 `noreply@域名`，旧完整邮箱原样保留（§7.13） |
 | `V5__rebuild_commercial_domain.sql` | 显式守卫的商业化域清空与重建；普通启动和普通迁移必须拒绝，结构与重置边界见 §2.7.1.1 |
 | `V6__plan_snapshot_contract.sql` | 补齐套餐快照内部 `code` 与唯一在售体验套餐约束，使 V5 落地结构与 §2.7.1.1 目标一致 |
+| `V7__byok_call_record.sql` | 新增 `business_byok_call_record`，只记 BYOK 用量，不进轮次、账务、结算与中断清扫（[BYOK 设计](byok-and-experience-redesign-2026-11.md) §4.1） |
 
 下列 DDL 为非商业化域的当前态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
@@ -946,6 +947,26 @@ CREATE TABLE business_gateway_call_record (
   INDEX ix_gateway_call_time (created_at)
 ) ENGINE=InnoDB;
 
+CREATE TABLE business_byok_call_record (
+  id VARCHAR(12) PRIMARY KEY,
+  reply_id VARCHAR(64) NOT NULL,
+  account_id VARCHAR(12) NOT NULL, device_id VARCHAR(12) NOT NULL,
+  request_id VARCHAR(64) NOT NULL, request_digest CHAR(64) NOT NULL,
+  retry_seq INT NOT NULL DEFAULT 0,
+  protocol VARCHAR(16) NOT NULL CHECK (protocol IN ('openai','anthropic')),
+  upstream_host VARCHAR(255) NOT NULL,
+  model_id VARCHAR(96) NOT NULL,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('admitted','streaming','ended','failed','interrupted')),
+  usage_precision VARCHAR(12) NOT NULL CHECK (usage_precision IN ('measured','unknown')),
+  input_tokens BIGINT, output_tokens BIGINT, cache_read_tokens BIGINT, cache_write_tokens BIGINT,
+  is_stream TINYINT(1) NOT NULL DEFAULT 0,
+  error_class VARCHAR(32), http_status INT, duration_ms INT,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  finished_at TIMESTAMP(6),
+  UNIQUE KEY uq_byok_call (request_id, retry_seq),
+  INDEX ix_byok_call_account (account_id, created_at)
+) ENGINE=InnoDB;
+
 -- ===== 目录与专家 =====
 CREATE TABLE business_capability_preference (
   account_id VARCHAR(12) PRIMARY KEY,
@@ -1082,6 +1103,21 @@ CREATE TABLE business_space_session (
   device_id TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX ix_space_session_space ON business_space_session (space_id);
+
+CREATE TABLE business_custom_model (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  protocol TEXT NOT NULL CHECK (protocol IN ('openai','anthropic')),
+  base_url TEXT NOT NULL,
+  upstream_model TEXT NOT NULL,
+  context_size INTEGER NOT NULL CHECK (context_size >= 1024),
+  supports_thinking INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  credential_id TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 
 CREATE TABLE business_space_member (      -- P2 组织共享空间模型位
   space_id TEXT NOT NULL REFERENCES business_space(id) ON DELETE CASCADE,
@@ -2192,6 +2228,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 - 预检走既有控制面，模型调用走既有网关；网关不是只转发，必须校验有效轮与权限、守卫余额/额度/并发并驱动实际用量扣减（§5.5）；三个真源（账号、积分账本、计价倍率）天然全部在平台侧，**不存在双真源问题**。
 - 起点复用：旧 agentcore 出口网关（OpenAI 报文编解码、严格模型身份、调用留痕、归因三键）**代码平移**（overview.md §6.4）；**新建**：渠道聚合模型、单请求候选快照与等权随机、适配器错误分类重试、密钥轮换、渠道管理界面。
 - 部署：无额外 Go 服务，运维面比集成方案更简；管理端「模型渠道」配置页对平台运营开放（内网与权限控制）。
+- BYOK 私网策略由部署配置 `uwork.byok.allow-private-network` 控制，默认 `false`：公网部署只放行公网地址，政务网部署可显式放开内网；不设运营配置界面。
 
 ### 6.5.2 从 new-api 借鉴的能力清单（对照源码实证）
 
@@ -2266,6 +2303,10 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 |---|---|---|
 | POST | `/api/v1/model-gateway/v1/chat/completions` | OpenAI 协议网关出口；四关联鉴权与计量见 §5.5.2 |
 | POST | `/api/v1/model-gateway/anthropic/v1/messages` | Anthropic 协议网关出口；鉴权双头兼容，协议与用量映射沿用既有契约 |
+| POST | `/api/v1/model-gateway/byok/v1/chat/completions` | OpenAI 协议 BYOK 独立出口；只记用量，不进轮次、守卫、结算与清扫 |
+| POST | `/api/v1/model-gateway/byok/anthropic/v1/messages` | Anthropic 协议 BYOK 独立出口；白名单与上游编码见本节末 |
+| POST | `/api/v1/me/byok/models` | 登录态；入参 `{base_url, protocol, api_key}`，返回 `{models:[{id}]}`；同时承担模型列表拉取与校验 |
+| GET | `/api/v1/me/byok/providers` | 登录态返回供应商预设；代码资产 `db/byok_provider_presets.json`，不含密钥 |
 | POST / DELETE | `/api/v1/devices`、`/api/v1/gateway-tokens`、`/api/v1/gateway-tokens/{id}` | 设备注册、网关令牌签发与吊销；签发要求登录会话绑定设备与请求 `device_id` 一致 |
 | GET | `/api/v1/models` | 登录态模型目录：业务默认值、系统计算的适配元数据与生效用户价格 |
 | GET / POST | `/api/v1/admin/channels` | 渠道卡片列表与创建；创建落库前强制连接预检 |
@@ -2287,6 +2328,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 请求头沿用 `X-UWork-Reply-Id` 与 `X-UWork-Request-Id`。基准模型指定载体为配置键 `pricing.base_model_id`（倍率=1 的基准模型，§5.2.2）。渠道管理响应包含非敏感的 `custom_base_url/custom_protocol/model_catalog/last_probe_*`，不返回运行地址、优先级、权重、重试策略或参数映射；`model_catalog` 为 `{model_id, upstream_model_id}` 对象数组，平台模型 ID 创建后不可修改。
 
 Anthropic 出口鉴权双头兼容：`x-api-key` 优先，回落 `Authorization: Bearer`；两类请求头在两口同义。上游协议由模型适配器解析，`openai` 转发至 `{base_url}/chat/completions`，`anthropic` 转发至 `{base_url}/v1/messages` 并附 `anthropic-version: 2023-06-01`，鉴权使用渠道密钥。入口协议与候选渠道协议必须一致，不一致显式 400 拒绝。Anthropic 请求 DTO 白名单为 `model/messages/system/max_tokens/stream/thinking/temperature/top_p`，白名单外顶层字段显式拒绝。用量映射为 `input_tokens/output_tokens → prompt_tokens/completion_tokens`、`cache_read_input_tokens/cache_creation_input_tokens → 缓存读/写`；流式在 `message_start` 吸收输入与缓存字段，在 `message_delta` 归并输出字段。
+
+BYOK 出口必需头为 `X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byok-Base-Url`、`X-UWork-Byok-Key`，鉴权与现有网关出口的双头一致。密钥只随请求交给网关，云端不落盘、不保管、不进日志与审计；调用记录只存上游主机名，不存完整地址与正文。Anthropic BYOK 请求白名单为 `model/messages/system/max_tokens/stream/thinking/output_config/tools/tool_choice/stop_sequences/metadata/temperature/top_p` 共 13 字段，白名单外顶层字段显式拒绝；平台端点的 8 字段白名单不变。BYOK 错误码沿用网关码面，不新增错误码：`GATEWAY_TOKEN_INVALID`、`GATEWAY_PARAM_REJECTED`、`GATEWAY_UPSTREAM_ERROR`、`GATEWAY_CHANNEL_UNAVAILABLE`。
 
 错误码（唯一登记）：`GATEWAY_TOKEN_INVALID`（401/403/404，会话无效、设备不属于当前账号/会话绑定设备不一致、设备或令牌不存在）、`GATEWAY_MODEL_NOT_FOUND`（404，模型不在可用目录或已下架并附原因）、`GATEWAY_CHANNEL_UNAVAILABLE`（503，无可用渠道或切换穷尽）、`GATEWAY_PARAM_REJECTED`（400，白名单外字段）、`GATEWAY_UPSTREAM_ERROR`（502，附 `http_status`）、`MODEL_NOT_READY`（409，模型未上架或缺适配元数据、启用渠道、用户价格或供应商成本价）、`PLAN_CONFIG_CHANGED`（409，套餐配置在浏览与下单或编辑之间变化）。
 
@@ -2857,17 +2900,22 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | GET | `/v1/sessions/bindings` | 会话→空间归属全量清单（`{bindings:[{session_id,space_id}]}`；US-CLI-16 侧栏两组列表的数据半边，主进程聚合官方会话列表后供渲染层，2026-11-23 审核轮登记） |
 | POST | `/v1/sessions/{session_id}/migrate` | 空闲迁移（在途 409；同事务更新关联并驱逐旧工作区缓存，§8.3 迁移段） |
 | POST | `/v1/chat/{session_id}/interrupt` | 打断当前轮（透传官方停止端点；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
-| POST | `/v1/chat/{session_id}/round` | 开轮（body `{model_id}`；返回 `reply_id`；入口无预检轮 409 `BILLING_PRECHECK_REQUIRED`；模型不一致不发消息） |
+| GET/POST | `/v1/custom-models` | 本机自定义模型清单/创建（POST 201；本地表 `business_custom_model` 不含密钥，创建时校验凭证实例未被占用） |
+| PATCH/DELETE | `/v1/custom-models/{id}` | 改显示名、启用态、思考能力与上下文窗口/删除（DELETE 204） |
+| PUT | `/v1/custom-models/{id}/secret` | 主进程推送第三方密钥到内核内存（204；不落盘、不写日志） |
+| POST | `/v1/chat/{session_id}/round` | 开轮（body `{model_id}`；返回 `reply_id`；模型不一致不发消息）。识别 `custom:` 前缀后本地登记 `billable=false` 的免计费轮，不调云端预检；`BillingRoundMiddleware` 跳过逐调用守卫与封账，会话入口门因有在途轮放行；非免计费轮仍要求预检，缺预检轮 409 `BILLING_PRECHECK_REQUIRED` |
 | PUT | `/v1/kernel/auth` | 运行时认证状态更新（仅账号运行时；票据门；字段/错误码/原子性见 §7.1.1） |
 | GET | `/sessions/{session_id}/messages?agent_id=...&before?` | 官方历史最新页/更早页；返回 `messages/event_cursor/is_running/has_more`；更早页 `event_cursor=null` 不覆盖流游标 |
 | GET | `/sessions/{session_id}/stream?agent_id=...&after?` | 官方流；`after` 用最新历史页 `event_cursor`。`REPLY_END` 为正常收尾；回复挂起时没有 `REPLY_END`，计费轮已在收尾处完成并封账。人工确认恢复需另立「计费轮生命周期」设计，当前界面只呈现暂停态 |
 | PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型（US-CLI-29：官方 PATCH 整对象替换——回传类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |
-| GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记；云端可达而模型不在目录→不可用、原因「未配置模型渠道」——2026-11-24 登记） |
+| GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示；在平台合并视图之后追加本机启用的自定义模型，`model_id=custom:<id>`、`source='custom'`，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记；云端可达而平台模型不在目录→不可用、原因「未配置模型渠道」——2026-11-24 登记） |
 | GET/DELETE | `/v1/spaces/{id}/memories` · `/v1/spaces/{id}/memories/{mid}` | 记忆条目查看/删除（digest/procedure 列表；不暴露记忆库物理路径，US-CLI-21） |
 | POST | `/v1/spaces/{id}/dream` | 手动触发记忆整理（官方 dream 能力适配；计费独立项经既有云端链，§8.7） |
 | GET/POST/DELETE | `/v1/kb` | 知识库清单/创建（建库锁嵌入模型）/删除（级联清理，§8.12） |
 | POST | `/v1/kb/{id}/import` · `/v1/kb/{id}/rebuild` | 文档导入（官方管线状态机）/一键重建索引（停句柄后） |
 | POST | `/v1/kb/{id}/search` | 检索（RAG 挂接同 §8.12；失败显式化——返回失败原因供回复侧暴露与重试入口） |
+
+自定义模型错误码（本节唯一登记）：`CUSTOM_MODEL_NOT_FOUND`（404，模型不存在或已删除）、`CUSTOM_MODEL_SECRET_MISSING`（409，主进程尚未推送密钥或密钥未就绪）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409，凭证实例已被其他自定义模型占用）。
 
 ---
 
@@ -2875,7 +2923,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 > 元信息：角色=域设计·模型能力与用户偏好｜状态=基线 v2 修订 3（自包含化：全部设计细节内联于本文）｜更新=2026-11-18
 > 上游：design README §2（REQ-MODEL↔US 索引）、本文 §6（参数保真 PoC 门禁）、§2.7.1/§2.7.2（云偏好与本地缓存 DDL）
-> 关键裁定：默认档=逐模型配置（D-15）；思考五档+映射表（D-12）；档位/窗口不受套餐约束（D-13）；偏好云端为准+本地缓存（D-14）；模型平台级统一管理、客户端自定义模型为 P2 演进位。
+> 关键裁定：默认档=逐模型配置（D-15）；思考五档+映射表（D-12）；档位/窗口不受套餐约束（D-13）；偏好云端为准+本地缓存（D-14）；模型平台级统一管理，客户端自定义模型（BYOK）按设备本地登记并经独立网关通道，已于 2026-11-28 纳入实现口径。
 
 ---
 
@@ -2920,9 +2968,9 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 模型展示分组、排序、思考档位映射与已知风险由代码拥有的模型适配元数据计算，不再存入覆盖表。用户价格与供应商成本价按 §5.4 双轨维护。
 
-**合并规则**：客户端展示 = 官方能力卡（能力/窗口的最终真源）+ 云端覆盖（上架/价格/默认档）+ 模型适配元数据（展示与映射）。冲突时能力以官方卡为准，商业配置以云端为准。云端可达但模型未上架或缺就绪条件时不可选；仅云端不可达时沿用既有明确失败口径，不把不可达伪装成可用目录。
+**合并规则**：客户端展示 = 官方能力卡（能力/窗口的最终真源）+ 云端覆盖（上架/价格/默认档）+ 模型适配元数据（展示与映射）；平台合并视图之后追加本机启用的自定义模型。冲突时平台模型能力以官方卡为准，商业配置以云端为准；自定义模型只在本机登记，不进入平台覆盖表。云端可达但平台模型未上架或缺就绪条件时不可选；仅云端不可达时沿用既有明确失败口径，不把不可达伪装成可用目录。
 
-**模型为平台级统一管理**（用户裁定 2026-11-03）：不同供应商的模型由平台统一目录（网关渠道 `model_catalog` + 覆盖层）管理与计价；客户端自定义模型为 P2 演进位，本期不实现。
+**模型为平台级统一管理**（用户裁定 2026-11-03）：不同供应商的平台模型由平台统一目录（网关渠道 `model_catalog` + 覆盖层）管理与计价。自定义模型（BYOK）已于 2026-11-28 实现，来源 `source='custom'`，仅在内核本地登记、经独立 BYOK 网关通道、不进账务；`GET /v1/models` 在平台合并视图之后追加本机启用的自定义模型。
 
 ## 9.3 生效时机：中间件每轮应用，不用 PATCH
 

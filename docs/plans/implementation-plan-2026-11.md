@@ -19,7 +19,7 @@
 | 类别 | 约束 | 出处 |
 |---|---|---|
 | 钉版 | `agentscope==2.0.12`；Python 3.12（ruff + mypy strict）；Java 25 / Spring Boot 4.1（api/domain/infra 分层）；MySQL 8.0+；Electron + React 19 + Vite + TanStack Query + antd 6（2026-11-20 Q-4 裁定，与客户端实装 6.7.1 同版本族）+ AntD X；TypeScript strict 禁 any | 架构 §2/§13.3 |
-| 内核预算 | 内核产品层 ≤9,650 行（2026-11-23 TC-1 裁定选项 B 上调，机械门=GUARDRAIL-16 脚本）、单文件 ≤400 行；超限先削减重复自研，仍超限另行裁定不上调 | 架构 §9/ADR-004 |
+| 内核预算 | 产品层总量不设限（2026-11-28 用户裁定）、单文件 ≤400 行；机械门＝GUARDRAIL-16 脚本 | 架构 §9/ADR-004 |
 | 依赖方向 | uwork-client/frontend/src/renderer → uwork-client/frontend/src/main → uwork-client/backend → agentscope；uwork-client/backend → uwork-server；uwork-console → uwork-server；禁反向与跨向依赖、禁官方私有模块 | 架构 §3/GUARDRAIL-14 |
 | 官方边界 | 不修改、不 monkeypatch 官方源码；37 项哨兵与关键行为验证共同约束升级 | 架构 §8/ADR-002 |
 | 接口对接 | 产品接口以后端实现为真源、消费方直接对接并自持类型，不建 schema 契约管线、不设契约测试类别；接口兼容性由直调真实接口的集成测试暴露；统一错误体 RFC 9457；错误码只在软件设计所属模块登记 | 架构 §4/ADR-022 |

@@ -116,7 +116,7 @@ BYOK 出口必需头：`X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byok
   - `uwork_byok_anthropic_credential`（继承官方 `AnthropicCredential`）→ `ByokAnthropicGatewayModel`，继承官方 `AnthropicChatModel`；base_url 为 `{cloud}/api/v1/model-gateway/byok/anthropic`。
 - 两个模型类沿用 `GatewayChatModel` 的做法，覆写 `__call__` 与 `generate_structured_output`，逐调用注入 `X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byok-Base-Url`、`X-UWork-Byok-Key`；`api_key` 仍存网关令牌占位串。目标地址取自凭证实例对应的自定义模型行，密钥取自内存。
 - 每个自定义模型经官方 `POST /credentials` 建一个凭证实例，主进程保存返回的 `credential_id`。
-- 本地接口：`GET／POST /v1/custom-models`、`PATCH／DELETE /v1/custom-models/{id}`、`PUT /v1/custom-models/{id}/secret`（仅内存）。新增内核错误码 `CUSTOM_MODEL_NOT_FOUND`（404）、`CUSTOM_MODEL_SECRET_MISSING`（409，主进程尚未推送密钥）。
+- 本地接口：`GET／POST /v1/custom-models`、`PATCH／DELETE /v1/custom-models/{id}`、`PUT /v1/custom-models/{id}/secret`（仅内存）。新增内核错误码 `CUSTOM_MODEL_NOT_FOUND`（404）、`CUSTOM_MODEL_SECRET_MISSING`（409，主进程尚未推送密钥）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409，凭证实例已被其他自定义模型占用）。
 - `GET /v1/models` 追加启用的自定义模型：`model_id = custom:<id>`、`source = "custom"`、`credential_id`、`credential_type`、`upstream_model`、`context_size`、`supports_thinking`；`slider_bounds` 按声明的上下文窗口推导；`price = null`；`display_group = "自定义"`。
 - 会话模型配置：`{type: <凭证类型>, credential_id, model: <上游模型名>, parameters: {}}`，由主进程在用户选择自定义模型时组装。
 - 免计费轮：`POST /v1/chat/{session_id}/round` 识别 `custom:` 前缀后本地登记 `billable=false` 的轮，不调云端预检；`BillingRoundMiddleware` 对免计费轮跳过逐调用守卫与封账；会话入口门因有在途轮放行。

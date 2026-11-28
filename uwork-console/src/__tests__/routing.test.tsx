@@ -10,7 +10,13 @@ import userEvent from '@testing-library/user-event';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import App, {EntryRedirect} from '../App';
 import {accessToken, clearToken, currentDomain, storeToken} from '../api/http';
-import AdminLayout, {ENTERPRISE_NAV, PLATFORM_NAV} from '../layout/AdminLayout';
+import AdminLayout, {
+  ENTERPRISE_NAV,
+  PLATFORM_NAV,
+  breadcrumbTrail,
+  flatMenuItems,
+} from '../layout/AdminLayout';
+import ThemeProvider from '../theme/ThemeProvider';
 
 const OPS_TOKEN = 'console_ops_access_token';
 const USER_TOKEN = 'console_access_token';
@@ -109,22 +115,26 @@ function stubFetch() {
   return fetchMock;
 }
 
-function renderLayout(path: string) {
+function renderLayout(path: string, themeMode?: 'light' | 'dark') {
+  if (themeMode) {
+    window.localStorage.setItem('console_theme_mode', themeMode);
+  }
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
-  return render(
+  const content = (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route element={<AdminLayout />}>
             <Route path="/ops/overview" element={<div>ops-page-content</div>} />
             <Route path="/ops/accounts" element={<div>ops-page-content-accounts</div>} />
-            <Route path="/ops/collaboration/mail" element={<div>ops-page-content-collaboration</div>} />
+            <Route path="/ops/settings/mail" element={<div>ops-page-content-settings</div>} />
             <Route path="/ent" element={<div>ent-page-content</div>} />
           </Route>
         </Routes>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  return render(themeMode ? <ThemeProvider>{content}</ThemeProvider> : content);
 }
 
 function renderApp(path: string) {
@@ -164,6 +174,38 @@ afterEach(() => {
   cleanup();
   stubLocation('/');
   window.localStorage.clear();
+});
+
+describe('菜单结构与面包屑', () => {
+  it('平台运营菜单为 1 个顶级项加 4 组，顺序固定', () => {
+    expect(PLATFORM_NAV.map(node => node.group)).toEqual([null, '供给', '模型', '运营', '系统']);
+    expect(PLATFORM_NAV[4].children.map(item => item.label)).toEqual([
+      '系统设置',
+      '智能体定义导入',
+      '组织迁入',
+    ]);
+    const keys = flatMenuItems(PLATFORM_NAV).map(item =>
+      item && 'key' in item ? String(item.key) : '',
+    );
+    expect(keys.slice(0, 4)).toEqual([
+      '/ops/overview',
+      'group-供给',
+      '/ops/catalog',
+      '/ops/experts',
+    ]);
+  });
+
+  it('面包屑对顶级项不输出分组层', () => {
+    expect(breadcrumbTrail('/ops/overview', PLATFORM_NAV, '平台运营')).toEqual([
+      {title: '平台运营'},
+      {title: '运营概览'},
+    ]);
+    expect(breadcrumbTrail('/ops/settings/mail', PLATFORM_NAV, '平台运营')).toEqual([
+      {title: '平台运营'},
+      {title: '系统'},
+      {title: '邮件服务'},
+    ]);
+  });
 });
 
 describe('双入口分流', () => {
@@ -219,18 +261,9 @@ describe('令牌域隔离与入口域门控', () => {
     const fetchMock = stubFetch();
     renderLayout('/ops/accounts');
     expect(await screen.findByText('ops-page-content-accounts')).toBeInTheDocument();
-    // 平台运营分组标题与菜单项均直接平铺；系统配置不再展开登录/邮件二级菜单
-    [
-      '概览',
-      '市场供给',
-      '模型与计价',
-      '系统配置',
-      '运营账号',
-      '治理与账务',
-      '迁移工具',
-      '运营账号管理',
-    ].forEach(expectVisible);
-    expectAbsent('审计与报表');
+    // 平台运营分组标题与菜单项均直接平铺；系统设置不再展开登录/邮件二级菜单
+    ['供给', '模型', '运营', '系统', '运营账号', '系统设置'].forEach(expectVisible);
+    ['概览', '市场供给', '模型与计价', '系统配置', '治理与账务', '迁移工具'].forEach(expectAbsent);
     expect(document.querySelector('.ant-menu-submenu')).toBeNull();
     expect(document.querySelector('.ant-menu-submenu-arrow')).toBeNull();
     // 企业管理 4 组标题均不出现；用户区显示入口域名
@@ -286,15 +319,24 @@ describe('令牌域隔离与入口域门控', () => {
     expect(sider.querySelector('.ant-menu-item-group-title')).toBeNull();
   });
 
-  it('系统配置子路由保持侧栏单入口选中，且不渲染二级菜单', async () => {
+  it('系统设置子路由保持侧栏单入口选中，且不渲染二级菜单', async () => {
     storeToken('tok-ops', 'ops');
     stubFetch();
-    renderLayout('/ops/collaboration/mail');
+    renderLayout('/ops/settings/mail');
 
-    expect(await screen.findByText('ops-page-content-collaboration')).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', {name: /系统配置$/})).toHaveClass('ant-menu-item-selected');
+    expect(await screen.findByText('ops-page-content-settings')).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', {name: /系统设置$/})).toHaveClass('ant-menu-item-selected');
     expect(document.querySelector('.ant-menu-submenu')).toBeNull();
     expect(document.querySelector('.ant-menu-submenu-arrow')).toBeNull();
+  });
+
+  it('深色主题下管理端侧栏使用深色菜单表面', async () => {
+    storeToken('tok-ops', 'ops');
+    stubFetch();
+    renderLayout('/ops/accounts', 'dark');
+
+    expect(await screen.findByText('ops-page-content-accounts')).toBeInTheDocument();
+    expect(screen.getByLabelText('管理端侧栏')).toHaveClass('ant-layout-sider-dark');
   });
 
   it('企业入口：只渲染企业管理菜单，用户区显示「企业管理」', async () => {
@@ -346,7 +388,8 @@ describe('令牌域隔离与入口域门控', () => {
     expect(entPaths.every(path => path.startsWith('/ent'))).toBe(true);
     expect(opsPaths).toContain('/ops/accounts');
     expect(opsPaths).toContain('/ops/overview');
-    expect(opsPaths).toContain('/ops/collaboration');
+    expect(opsPaths).toContain('/ops/settings');
+    expect(opsPaths).not.toContain('/ops/collaboration');
     expect(opsPaths).toContain('/ops/models');
     const modelNav = PLATFORM_NAV.find(group =>
       group.children.some(item => item.path === '/ops/model/channels'),
@@ -379,7 +422,7 @@ describe('模型配置路由', () => {
 
     expect(await screen.findByRole('heading', {name: '模型配置'})).toBeInTheDocument();
     expect(screen.getByRole('menuitem', {name: /模型配置$/})).toHaveClass('ant-menu-item-selected');
-    expectBreadcrumb(['平台运营', '模型与计价', '模型配置']);
+    expectBreadcrumb(['平台运营', '模型', '模型配置']);
   });
 
   it.each(['/ops/model/overlays', '/ops/model/prices', '/ops/model/time-bands'])(
@@ -418,10 +461,10 @@ describe('审计占位路由退役', () => {
   });
 });
 
-describe('系统配置路由', () => {
+describe('系统设置路由', () => {
   it.each([
-    {path: '/ops/collaboration/auth', tab: '登录与注册', heading: '登录注册配置'},
-    {path: '/ops/collaboration/mail', tab: '邮件服务', heading: '邮件服务'},
+    {path: '/ops/settings/auth', tab: '登录与注册', heading: '登录注册配置'},
+    {path: '/ops/settings/mail', tab: '邮件服务', heading: '邮件服务'},
   ])('应用注册 $path，深层链接恢复 $tab 并显示页面面包屑', async ({path, tab, heading}) => {
     setLayoutViewport(375);
     storeToken('tok-ops', 'ops');
@@ -430,9 +473,22 @@ describe('系统配置路由', () => {
 
     expect(await screen.findByRole('radio', {name: tab})).toBeChecked();
     expect(await screen.findByRole('heading', {name: heading, level: 2})).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', {name: /系统配置$/})).toHaveClass('ant-menu-item-selected');
-    expectBreadcrumb(['平台运营', '系统配置', tab]);
+    expect(screen.getByRole('menuitem', {name: /系统设置$/})).toHaveClass('ant-menu-item-selected');
+    expectBreadcrumb(['平台运营', '系统', tab]);
   });
+
+  it.each(['/ops/collaboration', '/ops/collaboration/auth', '/ops/collaboration/mail'])(
+    '旧路由 %s 未注册并按未匹配路径回落',
+    async path => {
+      storeToken('tok-ops', 'ops');
+      stubFetch();
+      renderApp(path);
+
+      expect(await screen.findByRole('heading', {name: '运营概览'})).toBeInTheDocument();
+      expect(screen.queryByRole('heading', {name: '系统配置'})).toBeNull();
+      expect(screen.queryByRole('heading', {name: '系统设置'})).toBeNull();
+    },
+  );
 });
 
 describe('/ 与未匹配路径的回落（EntryRedirect）', () => {

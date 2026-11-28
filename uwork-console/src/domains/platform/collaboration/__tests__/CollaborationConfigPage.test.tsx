@@ -1,4 +1,4 @@
-// 系统配置路由壳：单一 h1、桌面二级导航、移动 Segmented、URL 深链与未知路径回退。
+// 系统设置路由壳：单一 h1、桌面二级导航、移动 Segmented、URL 深链与未知路径回退。
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {render, screen, waitFor, within} from '@/test/render';
@@ -56,7 +56,7 @@ function renderPage(path: string) {
       <MemoryRouter initialEntries={[path]}>
         <CurrentPath />
         <Routes>
-          <Route path="/ops/collaboration/*" element={<CollaborationConfigPage />} />
+          <Route path="/ops/settings/*" element={<CollaborationConfigPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -82,25 +82,25 @@ beforeEach(() => {
 });
 
 describe('CollaborationConfigPage', () => {
-  it('系统配置只有一个 h1，桌面二级导航恢复邮件深链', async () => {
-    renderPage('/ops/collaboration/mail');
+  it('系统设置只有一个 h1，桌面二级导航恢复邮件深链', async () => {
+    renderPage('/ops/settings/mail');
 
-    expect(await screen.findByRole('heading', {name: '系统配置', level: 1})).toBeInTheDocument();
+    expect(await screen.findByRole('heading', {name: '系统设置', level: 1})).toBeInTheDocument();
     expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
-    const navigation = screen.getByRole('navigation', {name: '系统配置导航'});
+    const navigation = screen.getByRole('navigation', {name: '系统设置导航'});
     expect(within(navigation).getByRole('button', {name: '邮件服务'})).toHaveAttribute(
       'aria-current',
       'page',
     );
     expect(await screen.findByRole('heading', {name: '邮件服务', level: 2})).toBeInTheDocument();
-    expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/collaboration/mail');
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/settings/mail');
   });
 
   it('根路由默认进入登录与注册', async () => {
-    renderPage('/ops/collaboration');
+    renderPage('/ops/settings');
 
     await waitFor(() =>
-      expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/collaboration/auth'),
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/settings/auth'),
     );
     expect(screen.getByRole('button', {name: '登录与注册'})).toHaveAttribute(
       'aria-current',
@@ -109,36 +109,36 @@ describe('CollaborationConfigPage', () => {
   });
 
   it('切换桌面二级导航时同步 URL 并渲染目标配置页', async () => {
-    renderPage('/ops/collaboration/auth');
+    renderPage('/ops/settings/auth');
     expect(await screen.findByRole('heading', {name: '登录注册配置', level: 2})).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', {name: '邮件服务'}));
 
     await waitFor(() =>
-      expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/collaboration/mail'),
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/settings/mail'),
     );
     expect(await screen.findByRole('heading', {name: '邮件服务', level: 2})).toBeInTheDocument();
   });
 
   it('未匹配子路径重定向到登录与注册，不留下空白内容区', async () => {
-    renderPage('/ops/collaboration/unknown');
+    renderPage('/ops/settings/unknown');
 
     await waitFor(() =>
-      expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/collaboration/auth'),
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/settings/auth'),
     );
     expect(await screen.findByRole('heading', {name: '登录注册配置', level: 2})).toBeInTheDocument();
   });
 
   it('窄屏使用顶部 Segmented 且不渲染桌面二级导航', async () => {
     setViewport(false);
-    renderPage('/ops/collaboration/auth');
+    renderPage('/ops/settings/auth');
 
-    const segmented = await screen.findByLabelText('系统配置移动导航');
+    const segmented = await screen.findByLabelText('系统设置移动导航');
     expect(segmented).toHaveClass('ant-segmented');
-    expect(screen.queryByRole('navigation', {name: '系统配置导航'})).toBeNull();
+    expect(screen.queryByRole('navigation', {name: '系统设置导航'})).toBeNull();
     await userEvent.click(within(segmented).getByText('邮件服务'));
     await waitFor(() =>
-      expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/collaboration/mail'),
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/settings/mail'),
     );
   });
 });

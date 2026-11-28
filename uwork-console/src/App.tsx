@@ -73,7 +73,7 @@ export default function App() {
           <Route path="/ops/model/channels" element={<ChannelsPage />} />
           <Route path="/ops/models" element={<ModelsPage />} />
           <Route path="/ops/plan" element={<PlansPage />} />
-          <Route path="/ops/collaboration/*" element={<CollaborationConfigPage />} />
+          <Route path="/ops/settings/*" element={<CollaborationConfigPage />} />
           <Route path="/ops/accounts" element={<AccountsPage />} />
           <Route path="/ops/orgs/migration" element={<OrgMigrationPage />} />
           <Route path="/ops/migration/experts" element={<ExpertImportPage />} />

@@ -490,16 +490,16 @@ describe('系统设置路由', () => {
   });
 
   it.each([
-    {path: '/ops/settings/auth', tab: '登录与注册', heading: '登录注册配置'},
-    {path: '/ops/settings/mail', tab: '邮件服务', heading: '邮件服务'},
-  ])('应用注册 $path，深层链接恢复 $tab 并显示页面面包屑', async ({path, tab, heading}) => {
+    {path: '/ops/settings/auth', tab: '登录与注册', heading: '登录方式', level: 3},
+    {path: '/ops/settings/mail', tab: '邮件服务', heading: '邮件服务', level: 2},
+  ])('应用注册 $path，深层链接恢复 $tab 并显示页面面包屑', async ({path, tab, heading, level}) => {
     setLayoutViewport(375);
     storeToken('tok-ops', 'ops');
     stubFetch();
     renderApp(path);
 
     expect(await screen.findByRole('radio', {name: tab})).toBeChecked();
-    expect(await screen.findByRole('heading', {name: heading, level: 2})).toBeInTheDocument();
+    expect(await screen.findByRole('heading', {name: heading, level})).toBeInTheDocument();
     expect(screen.getByRole('menuitem', {name: /系统设置$/})).toHaveClass('ant-menu-item-selected');
     expectBreadcrumb(['平台运营', '系统', tab]);
   });

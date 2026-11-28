@@ -36,6 +36,7 @@ from agentscope.model import (
 )
 from fastapi import APIRouter, Request
 
+from uwork_kernel.custom_models import custom_model_views
 from uwork_kernel.model_preference import window_bounds
 
 # 官方公开模型类全集（能力卡唯一来源；Ollama 为本地端点不入平台目录）
@@ -281,7 +282,7 @@ def build_models_router(
         views = merged_models(overlay_rows)
         return {
             "overlay_available": overlay_available,
-            "models": [_view_json(v) for v in views],
+            "models": [_view_json(v) for v in views] + custom_model_views(),
         }
 
     return router
@@ -310,6 +311,7 @@ def _view_json(view: MergedModelView) -> dict[str, Any]:
         "slider_bounds": list(view.slider_bounds) if view.slider_bounds else None,
         "level_labels": view.level_labels,
         "has_official_card": view.has_official_card,
+        "source": "platform",
     }
 
 

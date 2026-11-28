@@ -313,3 +313,40 @@ def test_byok_models_inject_gateway_headers(
         assert request.headers["X-UWork-Request-Id"].startswith("krq")
         assert key not in request.headers.get("authorization", "")
         assert key not in request.headers.get("x-api-key", "")
+
+
+def test_models_catalog_appends_enabled_custom_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _runtime(tmp_path, monkeypatch) as client:
+        created = client.post(
+            "/v1/custom-models",
+            json={
+                "label": "目录模型",
+                "provider": "custom",
+                "protocol": "anthropic",
+                "base_url": "https://api.anthropic.com",
+                "upstream_model": "claude-x",
+                "context_size": 200000,
+                "supports_thinking": True,
+                "credential_id": "cred-9",
+            },
+        )
+        assert created.status_code == 201, created.text
+        bare_id = created.json()["id"]
+
+        catalog = client.get("/v1/models", headers={"authorization": "Bearer t"}).json()
+        custom = [row for row in catalog["models"] if row.get("source") == "custom"]
+        assert [row["model_id"] for row in custom] == ["custom:" + bare_id]
+        assert custom[0]["credential_type"] == "uwork_byok_anthropic_credential"
+        assert custom[0]["upstream_model"] == "claude-x"
+        assert all(
+            row.get("source", "platform") == "platform"
+            for row in catalog["models"]
+            if row not in custom
+        )
+
+        disabled = client.patch(f"/v1/custom-models/{bare_id}", json={"enabled": False})
+        assert disabled.status_code == 200
+        catalog = client.get("/v1/models", headers={"authorization": "Bearer t"}).json()
+        assert not [row for row in catalog["models"] if row.get("source") == "custom"]

@@ -1,0 +1,184 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CustomModelRow, ModelRow, PreferencesResult } from "../../../api";
+import { ModelManagementModal, toModelRow } from "../ModelManagementModal";
+
+const platformModel = (id: string, patch: Partial<ModelRow> = {}): ModelRow => ({
+  model_id: id,
+  model_class: "openai_chat",
+  label: id,
+  status: "active",
+  context_size: 100000,
+  output_size: 10000,
+  supports_thinking: true,
+  thinking_forced: false,
+  budget_only: false,
+  is_available: true,
+  unavailable_reason: null,
+  display_group: "默认",
+  sort_order: 0,
+  default_level: "medium",
+  default_window_ratio: 0.5,
+  level_map: {},
+  thinking_ineffective_risk: false,
+  price: null,
+  slider_bounds: [30000, 90000],
+  level_labels: {},
+  has_official_card: true,
+  ...patch,
+});
+
+const customModel = (id: string, patch: Partial<CustomModelRow> = {}): CustomModelRow => ({
+  model_id: `custom:${id}`,
+  id,
+  label: "我的模型",
+  provider: "custom",
+  protocol: "openai",
+  base_url: "https://api.example.com/v1",
+  upstream_model: "upstream-model",
+  context_size: 64000,
+  supports_thinking: true,
+  enabled: true,
+  credential_id: `cred-${id}`,
+  credential_type: "uwork_byok_credential",
+  ...patch,
+});
+
+function preferences(overrides: PreferencesResult["overrides"] = {}): PreferencesResult {
+  return { status: 200, pref_version: 1, defaults: {}, overrides };
+}
+
+function stubBridge(options: {
+  models?: ModelRow[];
+  customModels?: CustomModelRow[];
+  prefs?: PreferencesResult;
+  save?: ReturnType<typeof vi.fn>;
+} = {}) {
+  const save = options.save ?? vi.fn(async () => ({ status: 200, body: {} }));
+  vi.stubGlobal("uwork", {
+    settings: {
+      models: vi.fn(async () => ({ overlay_available: true, models: options.models ?? [platformModel("p1")] })),
+      preferences: vi.fn(async () => options.prefs ?? preferences()),
+      savePreferences: save,
+    },
+    customModels: {
+      list: vi.fn(async () => ({ status: 200, body: { custom_models: options.customModels ?? [] } })),
+      providers: vi.fn(async () => ({ status: 200, body: { providers: [] } })),
+      probe: vi.fn(async () => ({ status: 200, body: { models: [] } })),
+      create: vi.fn(async () => ({ status: 201, body: {} })),
+      update: vi.fn(async () => ({ status: 200, body: {} })),
+      remove: vi.fn(async () => ({ status: 204, body: {} })),
+    },
+  });
+  return save;
+}
+
+function renderModal() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <ModelManagementModal open onClose={() => {}} />
+    </QueryClientProvider>,
+  );
+}
+
+async function chooseCustomTab() {
+  const label = screen.getByRole("radio", { name: "自定义" }).closest("label");
+  if (label === null) throw new Error("自定义分段缺少可见标签");
+  await userEvent.click(label);
+}
+
+describe("ModelManagementModal", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("无改动时保存禁用，改动后可恢复默认且不再含极速预设", async () => {
+    stubBridge();
+    renderModal();
+    expect(await screen.findByRole("columnheader", { name: "模型名称" })).toBeInTheDocument();
+    for (const name of ["思考", "思考强度", "显示状态", "上下文窗口"]) {
+      expect(screen.getByRole("columnheader", { name })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
+    expect(screen.queryByText("极速")).toBeNull();
+
+    await screen.findByRole("switch", { name: "thinking-p1" });
+    await userEvent.click(screen.getByRole("switch", { name: "thinking-p1" }));
+    expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+    expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
+  });
+
+  it("自定义模型偏好以 custom 键保存", async () => {
+    const save = stubBridge({ customModels: [customModel("m1")] });
+    renderModal();
+    await chooseCustomTab();
+    const display = await screen.findByRole("switch", { name: "display-custom:m1" });
+    await userEvent.click(display);
+    await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    const payload = save.mock.calls[0]?.[0] as { overrides: Record<string, { display?: boolean }> };
+    expect(payload.overrides["custom:m1"]).toMatchObject({ display: false });
+  });
+
+  it("已保存覆盖可恢复默认并在保存时删除对应键", async () => {
+    const save = stubBridge({
+      prefs: preferences({ p1: { thinking: false, level: "off", display: false, window_tokens: 50000 } }),
+    });
+    renderModal();
+    await screen.findByRole("switch", { name: "thinking-p1" });
+    await userEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+    expect(screen.getByRole("switch", { name: "thinking-p1" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
+
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    const payload = save.mock.calls[0]?.[0] as { overrides: Record<string, unknown> };
+    expect(payload.overrides).not.toHaveProperty("p1");
+  });
+
+  it("自定义模型未声明思考时后三列置灰", async () => {
+    stubBridge({ customModels: [customModel("m1", { supports_thinking: false })] });
+    renderModal();
+    await chooseCustomTab();
+
+    expect(await screen.findByText("不支持思考")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "thinking-custom:m1" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "display-custom:m1" })).toBeDisabled();
+    expect(screen.getByRole("slider", { name: "window-custom:m1" }))
+      .toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("保存失败不关闭且提示可重试", async () => {
+    const save = vi.fn(async () => ({ status: 502, body: { detail: "偏好服务不可达" } }));
+    const onClose = vi.fn();
+    stubBridge({ save });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ModelManagementModal open onClose={onClose} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("switch", { name: "thinking-p1" });
+    await userEvent.click(screen.getByRole("switch", { name: "thinking-p1" }));
+    await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
+
+    expect(await screen.findByText("保存失败，请稍后重试")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("自定义模型行映射上下文滑杆与来源", () => {
+    expect(toModelRow(customModel("m1"))).toMatchObject({
+      model_id: "custom:m1",
+      source: "custom",
+      slider_bounds: [19200, 57600],
+      context_size: 64000,
+      credential_id: "cred-m1",
+    });
+  });
+});

@@ -125,6 +125,7 @@ interface UworkBridge {
     install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
       Promise<AuthCallResult>;
     uninstall: (capabilityId: string) => Promise<AuthCallResult>;
+    setEnabled: (capabilityId: string, enabled: boolean) => Promise<AuthCallResult>;
   };
   // T-b08 专家域（preload 白名单 IPC 类型）
   experts: {

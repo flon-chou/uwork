@@ -74,6 +74,21 @@ export function registerCapabilitiesIpc(): void {
     },
   );
 
+  // 启停（云端偏好单源；请求同时携带登录令牌供内核回写偏好）
+  ipcMain.handle(
+    "capabilities:setEnabled",
+    async (_e, capabilityId: string, enabled: boolean): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      const token = await currentBearerToken();
+      if (token === null) return { status: 401, body: { detail: "会话失效，请重新登录" } };
+      return kernelTicketJson(
+        `/v1/capabilities/${encodeURIComponent(capabilityId)}/${enabled ? "enable" : "disable"}`,
+        {},
+        { "x-uwork-cloud-token": token },
+      );
+    },
+  );
+
   // 卸载（§3.18；界面二次确认在渲染层先行）
   ipcMain.handle(
     "capabilities:uninstall",

@@ -80,6 +80,8 @@ const api = {
       ipcRenderer.invoke("capabilities:install", item),
     uninstall: (capabilityId: string) =>
       ipcRenderer.invoke("capabilities:uninstall", capabilityId),
+    setEnabled: (capabilityId: string, enabled: boolean) =>
+      ipcRenderer.invoke("capabilities:setEnabled", capabilityId, enabled),
   },
   // T-b08 专家域（白名单 IPC；人设只在内核内存，不经渲染层）
   experts: {

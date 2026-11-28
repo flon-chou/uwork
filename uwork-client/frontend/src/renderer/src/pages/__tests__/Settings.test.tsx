@@ -53,7 +53,7 @@ export function customModel(id: string, patch: Partial<CustomModelRow> = {}): Cu
 }
 
 export function windowUwork(overrides: Record<string, unknown> = {}): Window["uwork"] {
-  return {
+  const base: Record<string, unknown> = {
     updater: {
       status: vi.fn(async () => ({ version: "1.0.0", channel: "stable" })),
       onEvent: vi.fn(() => () => {}),
@@ -71,14 +71,35 @@ export function windowUwork(overrides: Record<string, unknown> = {}): Window["uw
       update: vi.fn(async () => ({ status: 200, body: {} })),
       remove: vi.fn(async () => ({ status: 204, body: {} })),
     },
+    capabilities: {
+      market: vi.fn(async () => ({ status: 200, body: { items: [] } })),
+      installed: vi.fn(async () => ({ status: 200, body: { capabilities: [] } })),
+      install: vi.fn(async () => ({ status: 200, body: {} })),
+      uninstall: vi.fn(async () => ({ status: 200, body: {} })),
+      setEnabled: vi.fn(async () => ({ status: 200, body: {} })),
+    },
+    experts: {
+      market: vi.fn(async () => ({ status: 200, body: { experts: [] } })),
+      installed: vi.fn(async () => ({ status: 200, body: { experts: [] } })),
+      install: vi.fn(async () => ({ status: 200, body: {} })),
+      uninstall: vi.fn(async () => ({ status: 200, body: {} })),
+      versionCheck: vi.fn(async () => ({ status: 200, body: { changes: [] } })),
+    },
     billing: {
       pricing: vi.fn(async () => ({
         status: 200,
         body: { rate_version: 1, base_model_id: "p1", models: [] },
       })),
     },
-    ...overrides,
-  } as unknown as Window["uwork"];
+  };
+  const merged: Record<string, unknown> = { ...base, ...overrides };
+  for (const key of ["customModels", "capabilities", "experts"]) {
+    const override = overrides[key];
+    if (override !== null && typeof override === "object") {
+      merged[key] = { ...(base[key] as Record<string, unknown>), ...(override as Record<string, unknown>) };
+    }
+  }
+  return merged as unknown as Window["uwork"];
 }
 
 export function renderSettings(section: SettingsSectionId = "models") {
@@ -216,6 +237,47 @@ describe("设置中心页面", () => {
     vi.stubGlobal("uwork", windowUwork());
     renderSettings(section);
     expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+  });
+
+  it("我的能力页按类型分段，行尾开关调用启停", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      capabilities: {
+        installed: vi.fn(async () => ({
+          status: 200,
+          body: {
+            capabilities: [{
+              capability_id: "c1", kind: "skill", display_name: "技能一",
+              version: "1.0.0", enabled: true, origin: "marketplace",
+            }],
+          },
+        })),
+      },
+    }));
+    renderSettings("capabilities");
+    expect(await screen.findByText("技能一")).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "能力类型" })).toHaveTextContent("技能 1");
+    await userEvent.click(screen.getByRole("switch", { name: "启用 技能一" }));
+    await waitFor(() => expect(window.uwork.capabilities.setEnabled).toHaveBeenCalledWith("c1", false));
+  });
+
+  it("专家页行尾开关停用后保留条目", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      experts: {
+        installed: vi.fn(async () => ({
+          status: 200,
+          body: {
+            experts: [{
+              expert_id: "e1", name: "专家一", summary: "", definition_version: 1,
+              status: "enabled", bindings: [], authorization_statuses: [],
+            }],
+          },
+        })),
+      },
+    }));
+    renderSettings("experts");
+    await userEvent.click(await screen.findByRole("switch", { name: "启用 专家一" }));
+    await waitFor(() => expect(window.uwork.experts.uninstall).toHaveBeenCalledWith("e1", false));
+    expect(screen.getByText("专家一")).toBeInTheDocument();
   });
 
   it("数据页显示导入旧能力", async () => {

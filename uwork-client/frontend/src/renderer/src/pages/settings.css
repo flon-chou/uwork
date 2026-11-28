@@ -101,6 +101,27 @@
   overflow-x: auto;
 }
 
+.uw-installed-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-4);
+  margin-bottom: var(--uw-space-3);
+}
+
+.uw-installed-search {
+  width: 220px;
+}
+
+.uw-installed-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+  box-shadow: var(--uw-shadow-xs);
+}
+
 .uw-model-inline-alert {
   margin-top: var(--uw-space-2);
 }

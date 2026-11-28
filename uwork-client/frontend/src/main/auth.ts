@@ -545,6 +545,7 @@ export async function encryptionAvailable(): Promise<boolean> {
 export async function kernelTicketJson(
   path: string,
   body?: unknown,
+  extraHeaders: Record<string, string> = {},
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   await ensureKernel();
   const accountId = supervisor.account ?? activeAccountId() ?? "";
@@ -553,6 +554,7 @@ export async function kernelTicketJson(
     headers: {
       "content-type": "application/json",
       "x-uwork-kernel-ticket": supervisor.ticket(accountId),
+      ...extraHeaders,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });

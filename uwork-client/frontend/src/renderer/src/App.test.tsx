@@ -124,6 +124,7 @@ const uworkStub: Window["uwork"] = {
     installed: () => ok({}),
     install: () => ok({}),
     uninstall: () => ok({}),
+    setEnabled: () => ok({}),
   },
   experts: {
     market: () => ok({}),

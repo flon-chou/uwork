@@ -34,6 +34,11 @@ from uwork_kernel.capability_assembly import (
     build_enable_disable_router,
 )
 from uwork_kernel.capability_registry import build_models_router, overlay_meta_of
+from uwork_kernel.custom_model_store import (
+    CustomModelSecretStore,
+    CustomModelStore,
+    build_custom_models_router,
+)
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router, read_device_record
 from uwork_kernel.dream import DreamService, build_dream_router
@@ -202,10 +207,13 @@ def build_app(
     else:
         agent_middlewares = None
     skill_paths: list[str] | None = None
+    custom_store: CustomModelStore | None = None
     if account_id is not None:
         account_dir = runtime_paths.account_dir(account_id)
         init_databases(account_dir)
         skill_paths = [str(d) for d in AssemblyInput(data_root, account_dir).build()] or None
+        custom_store = CustomModelStore(account_dir / "platform.db")
+        app_state_extras["custom_model_secrets"] = CustomModelSecretStore()
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=message_bus,
@@ -251,6 +259,10 @@ def build_app(
         app.include_router(build_interrupt_router(lambda _session_id: account_dir))
         app.include_router(
             build_billing_router(billing, round_registry, spaces_manager.session_space_status)
+        )
+        assert custom_store is not None
+        app.include_router(
+            build_custom_models_router(custom_store, app_state_extras["custom_model_secrets"])
         )
         app.include_router(build_runtime_auth_router(auth_state))
     # 账号目录与双库已在装配前初始化；登录成功回调只做幂等补齐

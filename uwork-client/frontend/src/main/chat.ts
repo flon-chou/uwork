@@ -20,6 +20,7 @@ interface ChatRuntime {
 
 const openStreams = new Map<string, StreamState>();
 const draftSessions = new DraftSessionRegistry();
+const CUSTOM_MODEL_PREFIX = "custom:";
 
 function getWindow(id: number | null): BrowserWindow | null {
   if (id === null) return null;
@@ -195,8 +196,58 @@ async function sessionModelConfig(sessionId: string, kernelFetch: (path: string,
   return current?.session?.config?.chat_model_config ?? null;
 }
 
+async function customModelById(
+  bareId: string,
+  kernelFetch: (path: string, init?: RequestInit) => Promise<Response>,
+): Promise<Record<string, unknown>> {
+  const listed = await readJson(await kernelFetch("/v1/custom-models"));
+  const row = (Array.isArray(listed.custom_models) ? listed.custom_models : [])
+    .find((item) => (item as { id?: string }).id === bareId) as Record<string, unknown> | undefined;
+  if (row === undefined) throw new Error(`自定义模型不存在：${bareId}`);
+  return row;
+}
+
+async function customModelByCredential(
+  credentialId: unknown,
+  kernelFetch: (path: string, init?: RequestInit) => Promise<Response>,
+): Promise<Record<string, unknown> | null> {
+  if (typeof credentialId !== "string") return null;
+  const listed = await readJson(await kernelFetch("/v1/custom-models"));
+  return (Array.isArray(listed.custom_models) ? listed.custom_models : [])
+    .find((item) => (item as { credential_id?: string }).credential_id === credentialId) as
+    | Record<string, unknown>
+    | undefined ?? null;
+}
+
+async function customModelConfig(
+  modelId: string,
+  kernelFetch: (path: string, init?: RequestInit) => Promise<Response>,
+): Promise<Record<string, unknown>> {
+  const row = await customModelById(modelId.slice(CUSTOM_MODEL_PREFIX.length), kernelFetch);
+  return {
+    type: row.credential_type,
+    credential_id: row.credential_id,
+    model: row.upstream_model,
+    parameters: {},
+  };
+}
+
+async function sessionModelId(
+  sessionId: string,
+  kernelFetch: (path: string, init?: RequestInit) => Promise<Response>,
+): Promise<string | null> {
+  const config = await sessionModelConfig(sessionId, kernelFetch);
+  if (typeof config?.model !== "string") return null;
+  const custom = await customModelByCredential(config.credential_id, kernelFetch);
+  if (custom === null && typeof config.type === "string" && config.type.startsWith("uwork_byok_")) {
+    throw new Error("自定义模型登记不可用，请检查设置后重试");
+  }
+  return custom === null ? config.model : `${CUSTOM_MODEL_PREFIX}${String(custom.id)}`;
+}
+
 async function gatewayConfig(modelId: string, runtime: ChatRuntime): Promise<Record<string, unknown>> {
   const kernelFetch = createKernelFetch(runtime);
+  if (modelId.startsWith(CUSTOM_MODEL_PREFIX)) return customModelConfig(modelId, kernelFetch);
   const credentialId = await ensureGatewayCredential(
     async (url, init) => {
       const response = await kernelFetch(url, init);
@@ -295,8 +346,8 @@ export function registerChatIpc(
     const body = await readJson(response);
     if (response.status === 200) {
       try {
-        const config = await sessionModelConfig(input.sessionId, kernelFetch);
-        if (typeof config?.model === "string") body.model_id = config.model;
+        const modelId = await sessionModelId(input.sessionId, kernelFetch);
+        if (modelId !== null) body.model_id = modelId;
       } catch {
         // 历史仍可展示；模型值未知时由界面回落可用目录。
       }
@@ -322,8 +373,7 @@ export function registerChatIpc(
     try {
       return await serializeSession(sessionId, async () => {
         if (modelId === undefined) {
-          const config = await sessionModelConfig(sessionId as string, kernelFetch);
-          modelId = typeof config?.model === "string" ? config.model : "";
+          modelId = await sessionModelId(sessionId as string, kernelFetch) ?? "";
         }
         await openRound(sessionId as string, modelId, kernelFetch);
         const agentId = await sessionAgentId(sessionId as string, kernelFetch);

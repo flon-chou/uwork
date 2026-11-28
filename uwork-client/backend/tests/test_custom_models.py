@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from uwork_kernel.db import init_databases
+from uwork_kernel.db import ensure_custom_model_table, init_databases
 
 
 def test_init_databases_adds_custom_model_table_to_existing_db(
@@ -34,6 +34,7 @@ def _runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, auth_state=None
     import httpx
     import test_official_execution_probe as probe
 
+    import uwork_kernel.custom_models as custom_models
     from uwork_kernel.app import build_app
     from uwork_kernel.identity import sign_ticket
     from uwork_kernel.runtime_auth import RuntimeAuthState
@@ -41,6 +42,8 @@ def _runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, auth_state=None
     secret = b"c0st0m-model-secret-0123456789ab"
     account = "qz4m2xk7ab3c"
     monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
+    monkeypatch.setattr(custom_models, "_STORE", None)
+    monkeypatch.setattr(custom_models, "_SECRETS", None)
     app = build_app(
         tmp_path / "data-root",
         secret=secret,
@@ -131,3 +134,182 @@ def test_custom_model_crud_and_secret_lifecycle(
         )
         assert client.delete(f"/v1/custom-models/{bare_id}").status_code == 204
         assert client.get("/v1/custom-models").json()["custom_models"] == []
+
+
+def _custom_model_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import uwork_kernel.custom_models as custom_models
+    from uwork_kernel.custom_model_store import CustomModelSecretStore, CustomModelStore
+
+    db = tmp_path / "platform.db"
+    ensure_custom_model_table(db)
+    store = CustomModelStore(db)
+    secrets = CustomModelSecretStore()
+    monkeypatch.setattr(custom_models, "_STORE", None)
+    monkeypatch.setattr(custom_models, "_SECRETS", None)
+    custom_models.configure_custom_models(store, secrets)
+    return store, secrets
+
+
+def test_byok_target_requires_row_and_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi import HTTPException
+
+    from uwork_kernel.custom_model_store import BYOK_MODEL_PREFIX
+    from uwork_kernel.custom_models import (
+        ByokAnthropicGatewayCredential,
+        ByokGatewayCredential,
+        byok_target_of,
+        custom_model_views,
+    )
+
+    store, secrets = _custom_model_env(tmp_path, monkeypatch)
+    row = store.create(
+        label="我的模型",
+        provider="custom",
+        protocol="openai",
+        base_url="https://api.example.com/v1",
+        upstream_model="m-a",
+        context_size=64000,
+        supports_thinking=True,
+        credential_id="cred-1",
+    )
+
+    with pytest.raises(HTTPException) as missing_key:
+        byok_target_of("cred-1")
+    assert missing_key.value.status_code == 409
+    assert missing_key.value.detail["code"] == "CUSTOM_MODEL_SECRET_MISSING"
+    with pytest.raises(HTTPException) as unknown:
+        byok_target_of("cred-none")
+    assert unknown.value.status_code == 404
+    assert unknown.value.detail["code"] == "CUSTOM_MODEL_NOT_FOUND"
+
+    secrets.put(row.id, "sk-user")
+    assert byok_target_of("cred-1") == (row, "sk-user")
+
+    views = custom_model_views()
+    assert views[0]["model_id"] == BYOK_MODEL_PREFIX + row.id
+    assert views[0]["source"] == "custom"
+    assert views[0]["credential_type"] == "uwork_byok_credential"
+    assert views[0]["slider_bounds"] == [19200, 57600]
+    assert ByokGatewayCredential.get_chat_model_class().__name__ == "ByokGatewayChatModel"
+    assert (
+        ByokAnthropicGatewayCredential.get_chat_model_class().__name__
+        == "ByokAnthropicGatewayModel"
+    )
+
+
+def test_byok_models_inject_gateway_headers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    import httpx
+    import httpx2
+    from agentscope.message import Msg, TextBlock
+
+    from uwork_kernel.custom_models import (
+        ByokAnthropicGatewayCredential,
+        ByokAnthropicGatewayModel,
+        ByokGatewayChatModel,
+        ByokGatewayCredential,
+    )
+
+    store, secrets = _custom_model_env(tmp_path, monkeypatch)
+    openai_row = store.create(
+        label="OpenAI 模型",
+        provider="custom",
+        protocol="openai",
+        base_url="https://api.example.com/v1",
+        upstream_model="m-a",
+        context_size=128000,
+        supports_thinking=False,
+        credential_id="cred-openai",
+    )
+    anthropic_row = store.create(
+        label="Anthropic 模型",
+        provider="custom",
+        protocol="anthropic",
+        base_url="https://api.anthropic.com",
+        upstream_model="claude-a",
+        context_size=200000,
+        supports_thinking=True,
+        credential_id="cred-anthropic",
+    )
+    secrets.put(openai_row.id, "sk-openai")
+    secrets.put(anthropic_row.id, "sk-anthropic")
+    captured: dict[str, httpx.Request | httpx2.Request] = {}
+
+    def handler(request: httpx.Request | httpx2.Request) -> httpx.Response | httpx2.Response:
+        captured[request.url.path] = request
+        if request.url.path == "/v1/messages":
+            return httpx2.Response(
+                200,
+                json={
+                    "id": "msg-a",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "claude-a",
+                    "content": [{"type": "text", "text": "ok"}],
+                    "stop_reason": "end_turn",
+                    "stop_sequence": None,
+                    "usage": {"input_tokens": 1, "output_tokens": 1},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-a",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "m-a",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            },
+        )
+
+    def message() -> Msg:
+        return Msg(name="user", role="user", content=[TextBlock(type="text", text="hi")])
+
+    async def invoke() -> None:
+        async with (
+            httpx.AsyncClient(transport=httpx.MockTransport(handler)) as openai_http,
+            httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as anthropic_http,
+        ):
+            openai_model = ByokGatewayChatModel(
+                credential=ByokGatewayCredential(
+                    id="cred-openai", api_key="gateway-token", base_url="http://gateway/v1"
+                ),
+                model="m-a",
+                stream=False,
+                client_kwargs={"http_client": openai_http},
+            )
+            anthropic_model = ByokAnthropicGatewayModel(
+                credential=ByokAnthropicGatewayCredential(
+                    id="cred-anthropic", api_key="gateway-token", base_url="http://gateway"
+                ),
+                model="claude-a",
+                stream=False,
+                client_kwargs={"http_client": anthropic_http},
+            )
+            await openai_model([message()])
+            await anthropic_model([message()])
+
+    asyncio.run(invoke())
+    for path, row, key in (
+        ("/v1/chat/completions", openai_row, "sk-openai"),
+        ("/v1/messages", anthropic_row, "sk-anthropic"),
+    ):
+        request = captured[path]
+        assert request.headers["X-UWork-Byok-Base-Url"] == row.base_url
+        assert request.headers["X-UWork-Byok-Key"] == key
+        assert request.headers["X-UWork-Reply-Id"] == "unattributed"
+        assert request.headers["X-UWork-Request-Id"].startswith("krq")
+        assert key not in request.headers.get("authorization", "")
+        assert key not in request.headers.get("x-api-key", "")

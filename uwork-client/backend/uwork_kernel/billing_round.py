@@ -48,6 +48,14 @@ _STOP_CODE_BY_REASON: dict[str, str] = {
 SpaceStatusOf = Callable[[str], "tuple[str, str] | None"]
 
 
+def gateway_headers(reply_hint: str) -> dict[str, str]:
+    """网关逐调用归属头（§5.6 协议头）。"""
+    return {
+        "X-UWork-Request-Id": f"krq{secrets.token_hex(6)}",
+        "X-UWork-Reply-Id": reply_hint,
+    }
+
+
 class GatewayCredential(CredentialBase):
     """官方凭证注册面；api_key 只存占位串，真实令牌构造模型时解析。"""
 
@@ -91,10 +99,7 @@ class GatewayChatModel(OpenAIChatModel):
         super().__init__(**kwargs)
 
     def _gateway_headers(self) -> dict[str, str]:
-        return {
-            "X-UWork-Request-Id": f"krq{secrets.token_hex(6)}",
-            "X-UWork-Reply-Id": self.reply_hint,
-        }
+        return gateway_headers(self.reply_hint)
 
     async def __call__(
         self,

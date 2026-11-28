@@ -6,7 +6,7 @@ import argparse
 import base64
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import uvicorn
 from agentscope.app import create_app
@@ -39,6 +39,7 @@ from uwork_kernel.custom_model_store import (
     CustomModelStore,
     build_custom_models_router,
 )
+from uwork_kernel.custom_models import configure_custom_models
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router, read_device_record
 from uwork_kernel.dream import DreamService, build_dream_router
@@ -214,6 +215,9 @@ def build_app(
         skill_paths = [str(d) for d in AssemblyInput(data_root, account_dir).build()] or None
         custom_store = CustomModelStore(account_dir / "platform.db")
         app_state_extras["custom_model_secrets"] = CustomModelSecretStore()
+        configure_custom_models(
+            custom_store, cast(CustomModelSecretStore, app_state_extras["custom_model_secrets"])
+        )
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=message_bus,

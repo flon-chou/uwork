@@ -1,6 +1,6 @@
 # console 统一界面设计（平台运营 + 企业管理）
 
-> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v3（2026-11-24 配置域结构性整改：全局重置、扁平分组、协同配置、渠道预设/模型同步、结构化表单与单一浮层）｜更新=2026-11-24（运营端双入口 IA 保留，裁定见 [ops-console-dual-entrance-2026-11.md](../plans/ops-console-dual-entrance-2026-11.md)）
+> 元信息：角色=uwork-console 界面设计落地细化｜状态=基线 v4（2026-11-27 固定外壳、系统配置双栏与概览分组）｜更新=2026-11-27（运营端双入口 IA 保留，裁定见 [ops-console-dual-entrance-2026-11.md](../plans/ops-console-dual-entrance-2026-11.md)）
 > 上游真源：[architecture.md](architecture.md) §13.5（界面规范）、[glossary.md](glossary.md)（术语）、[README.md](README.md) §1（分端与工程结构）
 > 关联：[software-design.md](software-design.md) §7（接口唯一登记）、[platform.md](platform.md)（US-PLT 判据）、[enterprise.md](enterprise.md)（US-ENT 判据）、[../plans/phase-0-3-foundation-remediation-2026-11.md](../plans/phase-0-3-foundation-remediation-2026-11.md)（T17 执行载体）
 > 本文是 §13.5 在 console 的**落地细化**，不推翻 §13.5；如有冲突以 §13.5 为准并回写正文，不另立平行口径。
@@ -212,9 +212,11 @@ uwork-console/src/
 - 顶部品牌区：petrol 品牌标识 + 「UWork 控制台」字标（`fontWeightStrong`）。
 - **入口域单一菜单（2026-11-23 运营端双入口裁定，替代原「域切换器」）**：布局壳按入口域只渲染所属域的分组菜单——运营入口（`/ops*`）只渲染平台运营组，企业入口（`/ent*`）只渲染企业管理组；**不设域切换器**（两域无互链，operator 兼任组织成员须分别经两入口登录）；持错域令牌进入时守卫引导至对应入口登录页（§2）。
 - 下方为**当前域扁平分组菜单**：分组只显示标签，菜单项直接平铺，不展开二级、不维护 openKeys；选中态＝`colorPrimaryBg` 淡染 pill + 选中文字（浅 `itemSelectedColor=colorPrimaryActive`、深 `darkItemSelectedColor=colorPrimaryText`，§3.7）；折叠态留图标 + Tooltip。
-- 全局重置 `html/body/#root` 的 margin、width、height 与 body 背景，消除浏览器默认 8px 白边；布局高度由 `#root` 单源承载。
+- 全局重置 `html/body/#root` 的 margin、width、height 与 body 背景，消除浏览器默认 8px 白边；布局根使用 `height:100vh; overflow:hidden`，Sider 与 Header 固定在视口内，不随主内容滚动。Sider 菜单与 `Layout.Content` 分别独立滚动，布局高度由 `#root` 单源承载。
 
 ### 5.2 菜单信息架构（平台运营域 6 组产品逻辑，label 清除 US 编号与 P1 标记）
+
+- 未实现入口不占有效导航；已实现入口保持可达，不用占位页冒充功能。
 
 > 重做依据 [platform.md](platform.md) §1.1 平台供给侧叙事「有货/有价/有规则/有账/有退路」，按运营心智模型分组，而非平铺功能清单。每组配图标，概览为域首页。
 
@@ -224,9 +226,9 @@ uwork-console/src/
 | 概览 | 运营概览 `/ops/overview`（域首页，`/ops` 重定向至此） |
 | 市场供给 | 制品目录 `/ops/catalog`、专家定义 `/ops/experts` |
 | 模型与计价 | 模型渠道 `/ops/model/channels`、模型配置 `/ops/models`、套餐管理 `/ops/plan` |
-| 协同配置 | 协同配置 `/ops/collaboration`（页内 Tab：登录与注册 `/ops/collaboration/auth`、邮件服务 `/ops/collaboration/mail`） |
+| 系统配置 | 系统配置 `/ops/collaboration`（左侧二级导航：登录与注册 `/ops/collaboration/auth`、邮件服务 `/ops/collaboration/mail`） |
 | 运营账号 | 运营账号管理 `/ops/accounts`（US-PLT-18，2026-11-23 由占位转实现） |
-| 治理与账务 | 审计与报表 `/ops/audit`（P1）、对账看板 `/ops/reconcile`、模型不生效率 `/ops/ineffectiveness`（阶段 5 Q-5 落地页，随 `/ops` 前缀统一补登） |
+| 治理与账务 | 对账看板 `/ops/reconcile`、模型不生效率 `/ops/ineffectiveness`（阶段 5 Q-5 落地页，随 `/ops` 前缀统一补登） |
 | 迁移工具 | 旧智能体定义导入 `/ops/migration/experts`、组织迁入 `/ops/orgs/migration` |
 
 **企业管理域**（组织 admin/owner；4 组，阶段 4 落地；路由命名已随 2026-11-22 阶段 4 Q-1/P-9 裁定落定，接口登记见 software-design §7.8/§5.3/§5.9/§5.12/§8.8）：
@@ -244,7 +246,7 @@ uwork-console/src/
 - 右：**主题切换**（浅 / 深 / 跟随系统，图标下拉，持久化 localStorage）+ 用户头像/名/角色下拉（**退出登录为正经菜单项**，弃裸 `<a>`；logout 语义见 T02）。**运营入口的用户下拉另含「修改密码」**（2026-11-23 运营端双入口 T7：Modal 三字段=旧密码/新密码/确认新密码 → `PUT /api/v1/admin/me/password`；成功反馈后引导重新登录；旧密码错误的 401 在弹层内原样呈现，不按会话失效登出），企业入口不提供该项。用户区名随入口域显示「平台运营」/「企业管理」。
 
 ### 5.4 Content
-- padding 24（`paddingLG`），全宽（后台不约束最大宽）。
+- padding 24（`paddingLG`），全宽（后台不约束最大宽）；Content 使用 `flex:1; min-height:0; overflow:auto`，是主内容唯一纵向滚动容器。
 - 每页以 **`PageHeader`** 开头（标题 20/600 单行省略 + 描述 + 右侧主操作），弃长 Card title。
 - 配置页不再套整页 Card：用分区标题、分隔线与表单组承载；状态摘要置顶，危险操作与测试结果就近展示。概览页用指标卡网格（§5.5、§7.1）。
 
@@ -255,7 +257,7 @@ uwork-console/src/
 | **概览/工作台** | 平台运营概览、企业工作台 | 指标卡网格（MetricCard）+ 健康/待办列表卡 + 快捷入口；不放大表格 |
 | **管理列表** | 制品/专家/成员/审计/对账名单 | PageHeader（主操作）+ 筛选区 + DataTable；详情走 Drawer |
 | **商业配置** | 模型渠道/模型配置/套餐管理 | PageHeader + 筛选 + 卡片或模型表格；创建与编辑走单个 Drawer |
-| **配置** | 协同配置/组织策略/公告 | 状态摘要 + 分区 Form（竖排标签）+ 就地测试/影响预览；不套整页 Card，保存反馈说明生效时机 |
+| **配置** | 系统配置/组织策略/公告 | 状态摘要 + 分区 Form（竖排标签）+ 就地测试/影响预览；不套整页 Card，保存反馈说明生效时机 |
 | **详情/版本/diff** | 版本历史、定义 diff、轮次下钻 | **Drawer**（保留列表上下文）或页内 Descriptions；弃页内追加 Card |
 | **向导** | 上传制品、旧智能体导入 | 多步 Modal（≤720）或独立页；步骤态完整 |
 | **只读看板** | 对账看板 | Tabs + DataTable/指标卡 + JsonDetail |
@@ -274,9 +276,10 @@ uwork-console/src/
 - 规则：查看/编辑详情**优先 Drawer**；密钥轮换、停用、批量删除等高风险动作才用 ConfirmChange；普通编辑在 Drawer/页内展示变更摘要并单次提交，不叠浮层。原生 JSON 仅作为高级逃生口，默认界面必须由强类型结构化控件承载。
 - 浮层表面 `colorBgElevated` + `boxShadowSecondary`；蒙层 `colorBgMask`；焦点管理走 AntD 既有能力。
 
-### 5.7 协同配置域
-- 侧栏仅一个「协同配置」入口；页内 Tab 为「登录与注册」「邮件服务」，Tab 状态写入 URL，刷新可恢复。
-- 两页共享状态摘要、版本/操作人、保存反馈与风险确认样式，但接口与权限边界独立，不合成一个后端大接口。
+### 5.7 系统配置域
+- 侧栏仅一个「系统配置」入口；`/ops/collaboration`、`/ops/collaboration/auth`、`/ops/collaboration/mail` 路由保持不变。
+- 页内只有一个 h1「系统配置」；桌面端左侧 200px 二级导航，右侧配置卡片，当前项由 URL 推导，刷新与未知子路径回退不破坏深链；移动端折叠为顶部 `Segmented`。
+- 子页标题使用 h2，配置分区标题使用 h3；两页共享状态摘要、版本/操作人、保存反馈与风险确认样式，但接口与权限边界独立，不合成一个后端大接口。
 - 邮件服务预设只填非密钥默认值；实际凭证始终单独输入、加密存储、永不回显。
 
 ## 6. 共享组件规范（两域共用，单源）
@@ -318,12 +321,11 @@ uwork-console/src/
 
 ### 7.1 运营概览页 `/ops/overview`（新增，域首页）
 
-- **形态**：概览（指标卡网格 + 健康/待办 + 快捷入口）。`/ops` 重定向至此（`/` 与未匹配路径按已持有的域令牌回落，§2）。
+- **形态**：概览（指标卡网格 + 健康/待办 + 快捷入口），指标按「市场供给 / 模型商业化 / 治理风险」三组排列，异常组使用状态色与更强数值，不再十卡等权。`/ops` 重定向至此（`/` 与未匹配路径按已持有的域令牌回落，§2）。
 - **内容（元数据级，禁会话正文/提示词/文件正文，REQ-QUALITY-04；指标均须有现成只读源，无源不放）**：
-  - 供给指标卡：已发布制品数、草稿制品数（`listCapabilities` 按 status）、已发布专家数、草稿专家数（`listExperts` 按 status）。
-  - 模型卡：模型渠道总数、启用渠道数（`listChannels` 按 status）。
-  - 计费卡：生效价格版本 rate_version（`getPricing`）、在售套餐数（`listPlans`）、公告提前天数（`getPricingConfig`）。
-  - 治理健康卡：最近每日对账恒等结果（reconcile daily GET）、冻结主体数（reconcile frozen GET）、未配对告警数（reconcile unpaired GET）；差异口径以 daily 恒等为准，不混 hourly 事件口径。
+  - 市场供给：已发布制品数、草稿制品数（`listCapabilities` 按 status）、已发布专家数、草稿专家数（`listExperts` 按 status）。
+  - 模型商业化：模型渠道总数、启用渠道数（`listChannels` 按 status）；生效价格版本（`getPricing`）、在售套餐数（`listPlans`）、公告提前天数（`getPricingConfig`）。
+  - 治理风险：最近每日对账恒等结果（reconcile daily GET）、冻结主体数（reconcile frozen GET）、未配对告警数（reconcile unpaired GET）；差异口径以 daily 恒等为准，不混 hourly 事件口径。
   - 待办列表：待发布草稿（catalog/experts status=draft）、对账差异主体（reconcile daily）、冻结主体（reconcile frozen）。
   - 快捷入口：上传制品、发布专家、调整价格、打开对账。
 - **数据来源约束**：只调**列表/只读 GET**（catalog/experts/channels/plans/pricing/pricing-config/reconcile daily·frozen·unpaired/trial-metrics）；**禁调专家/制品 detail（含人设/bindings 正文）与 POST 探活（有副作用）**；不新增后端聚合接口。reconcile 现无 console api 模块（页面内联 request），T17 补 `src/api/reconcile.ts` 只读封装（消费 T09 已登记 GET），属前端不属新后端接口。
@@ -343,15 +345,14 @@ uwork-console/src/
 | `/ops/model/channels` ChannelsPage | PLT-05 | 卡片列表 | PageHeader + 新建动作 + Card 网格；卡片显示供应商/名称/启停/密钥已配置/模型数/最近探活；空态只提供新建 | 状态走 StatusTag，密钥零回显 |
 | `/ops/models` ModelsPage | PLT-06/07/08 | 模型列表 | 固定列：模型/状态/默认思考/默认窗口/当前价格摘要/可路由渠道/操作；配置走单 Drawer | 六态文字＋图标＋颜色；无旧覆盖/价格/分时路由 |
 | `/ops/plan` PlansPage | PLT-09/10 | 卡片列表 | PageHeader + 个人/组织/体验筛选 + Card 网格；编辑走单 Drawer；体验筛选上方 MetricCard×3 | 无版本号、限额键值与独立体验页 |
-| `/ops/collaboration/auth` AuthConfigPage | PLT-11 | 协同配置 | 页内 Tab；状态摘要 + 分区 Form（登录方式/注册规则/登录页）；域名白名单与方式顺序用结构化控件；影响预览后就地展示差异并发布 | 不套 Card；高风险发布保留确认 |
-| `/ops/collaboration/mail` EmailConfigPage | PLT-19 | 协同配置 | 页内 Tab；服务商预设联动 host/port/security_mode；完整发件邮箱 + 显示名；连接测试与测试邮件分离；结果显示阶段、耗时、trace_id 与可重试性 | 成功只称「服务商已受理」；无原始异常堆栈 |
+| `/ops/collaboration/auth` AuthConfigPage | PLT-11 | 系统配置 | 左侧二级导航 + 右侧配置卡片；状态摘要 + 分区 Form（登录方式/注册规则/登录页）；域名白名单与方式顺序用结构化控件；影响预览后就地展示差异并发布 | 单一 h1；子页 h2、分区 h3；高风险发布保留确认 |
+| `/ops/collaboration/mail` EmailConfigPage | PLT-19 | 系统配置 | 左侧二级导航 + 右侧配置卡片；服务商预设联动 host/port/security_mode；完整发件邮箱 + 显示名；连接测试与测试邮件分离；结果显示阶段、耗时、trace_id 与可重试性 | 成功只称「服务商已受理」；无原始异常堆栈 |
 | `/ops/migration/experts` ExpertImportPage | PLT-13 | 向导 | Steps 4（步骤态完整）+ Upload.Dragger + 每项 Card（人设 Tag + 绑定 DataTable + 缺件 warning/未映射 info Alert + 导入按钮） | 导入补二次确认 |
 | `/ops/orgs/migration` OrgMigrationPage | PLT-12 | 管理列表 | Input 组织 ID 查询 + MetricCard×4 + 名单 DataTable（邮箱/状态 StatusTag/已加入/重发计数≥3 危险 Tag）；重发/完成 ConfirmChange | 状态走 StatusTag |
 | `/ops/reconcile` ReconcilePage | PLT-16 | 只读看板 | Tabs 4：每日恒等（HealthTag + violations 结构化列表）/每小时 frozen DataTable + SubjectActions/未配对分页 DataTable/轮次下钻 JsonDetail；SubjectActions 恢复消费 ConfirmChange + 正向调整 Modal | 裸 pre/ul→结构化；硬编码色清零 |
 | `/login` 企业入口登录 | PLT-11 | 配置（公开） | 全屏居中品牌 Card（petrol 标识 + 字标「UWork 企业管理」+ 副题）+ Form（邮箱/密码）+ error Alert + loading Button；登录调公共端点 `POST /api/v1/auth/login/email`，成功落 `/ent`（无组织归属→开通向导）；**按公开 auth-config 渲染登录方式**；前端路由守卫 | 补品牌视觉；按配置渲染（现 380 白卡无品牌）；2026-11-23 双入口：原统一登录页收敛为企业入口 |
 | `/ops/login` 运营入口登录 | PLT-01 | 配置（公开可达；建议仅内网，部署项） | 与企业入口同构的全屏居中品牌 Card（字标「UWork 平台运营」+ 副题）+ Form（邮箱/密码）+ error Alert + loading Button；登录调独立运营登录端点 `POST /api/v1/admin/auth/login`（**仅邮箱密码**，不按 auth-config 渲染其他登录方式），成功落 `/ops/overview`；非 operator 的 403 `ADMIN_FORBIDDEN` 以 Alert 呈现「仅平台运营可登录」；两入口无互链 | 2026-11-23 双入口新增 |
 | `/ops/accounts` 运营账号管理 | PLT-18 | 管理列表 | PageHeader + 邮箱前缀检索 + DataTable（邮箱/姓名/状态 StatusTag/platform_role/创建时间）+ 行操作授权/回收/停用/恢复；变更一律 ConfirmChange（impact + 前后值）；负例错误码（`OPERATOR_SELF_REVOCATION_FORBIDDEN`/`LAST_OPERATOR_PROTECTED`）经 RFC 9457 `detail`＋`code` 透传展示；数据源 `GET /api/v1/admin/accounts` | 2026-11-23 由占位转实现（T6） |
-| `/ops/audit` 占位 | PLT-15(P1) | 占位 | 同上 | 占位规范化 |
 | `/ent` 企业域（原 `/orgs` 占位收回） | US-ENT(阶段4) | 工作台 | 企业管理域入口，按 §5.2 企业 IA（`/ent`、`/ent/members`、`/ent/quota`、`/ent/policy`、`/ent/spaces`、`/ent/plan`，2026-11-22 Q-1 落定）+ §7.1 工作台规范阶段 4 建（T12） | — |
 
 ### 7.3 模型商业化三页规格（2026-11-25 重构）
@@ -431,7 +432,7 @@ uwork-console/src/
 | UI-11 | 术语禁用词零命中 | `make guardrails` terms |
 | UI-12 | 逐页验收回指 US-PLT 编号 | 走查记录对回 platform.md GWT |
 | UI-13 | 无静态 message/Modal.confirm/notification 残留 | grep 扫描 |
-| UI-14 | 协同配置为单入口 + 页内 Tab；邮件预设/完整发件邮箱/分阶段测试可用；渠道预设/模型同步/选择性添加/结构化策略可用；无裸 JSON 主编辑面 | 真实接口 + 浏览器走查 |
+| UI-14 | 系统配置为单入口 + 左侧二级导航/右侧配置卡片；邮件预设/完整发件邮箱/分阶段测试可用；渠道预设/模型同步/选择性添加/结构化策略可用；无裸 JSON 主编辑面 | 真实接口 + 浏览器走查 |
 
 ## 12. 依赖与缺口登记
 

@@ -35,6 +35,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isMac = isMacPlatform();
   const [collapsed, setCollapsed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const collapseButtonRef = useRef<HTMLButtonElement>(null);
+  const expandButtonRef = useRef<HTMLButtonElement>(null);
+  const focusAfterToggle = useRef(false);
   const email = useAuthStore((session) => session?.email ?? "");
   const accountId = useAuthStore((session) => session?.accountId ?? "");
   const memoryOnly = useAuthStore((session) => session?.sessionPersistence === "memory_only");
@@ -47,6 +50,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (persistedCollapsed !== undefined) setCollapsed(persistedCollapsed);
   }, [persistedCollapsed]);
+  useEffect(() => {
+    if (!focusAfterToggle.current) return;
+    focusAfterToggle.current = false;
+    (collapsed ? expandButtonRef : collapseButtonRef).current?.focus();
+  }, [collapsed]);
   useEffect(() => {
     const update = () => setIsFullscreen(
       window.outerWidth === window.screen.availWidth && window.outerHeight === window.screen.availHeight,
@@ -74,10 +82,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     && Boolean((orgMe.body as { organization?: unknown }).organization);
   const inChat = location.pathname === "/" || location.pathname === "/chat";
   const toggle = (next: boolean) => {
+    focusAfterToggle.current = true;
     setCollapsed(next);
     void window.uwork.settings.setSidebarCollapsed?.(next).then((result) => {
       if (result?.collapsed !== next) throw new Error("折叠状态未保存");
     }).catch(() => {
+      focusAfterToggle.current = true;
       setCollapsed(!next);
       message.error("侧栏状态保存失败，请稍后重试");
     });
@@ -100,7 +110,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <aside className="uw-sidebar uw-recipe-nav" aria-label="侧栏"
         data-collapsed={collapsed} aria-hidden={collapsed} inert={collapsed}>
         <div className={`uw-side-top uw-drag${isMac ? " uw-side-top-mac" : ""}`}>
-          <button type="button" className="uw-collapse-btn" aria-label="折叠侧栏"
+          <button ref={collapseButtonRef} type="button" className="uw-collapse-btn" aria-label="折叠侧栏"
             onClick={() => toggle(true)}><LeftOutlined /></button>
         </div>
         {inSettings ? (
@@ -129,16 +139,16 @@ export function AppShell({ children }: { children: ReactNode }) {
           </NavLink>
         </div>
       </aside>
-      {collapsed && (
-        <button type="button" className="uw-sidebar-expand" aria-label="展开侧栏"
-          data-style-dynamic="折叠按钮位置随平台与全屏状态变化"
-          style={{ "--uw-expand-left": `${sidebarExpandLeft(isMac, isFullscreen)}px` } as CSSProperties}
-          onClick={() => toggle(false)}><RightOutlined /></button>
-      )}
       <div className={`uw-main uw-recipe-canvas${inChat ? "" : " uw-main-nonchat"}`}>
         <OfflineBanner />
         <AppErrorBoundary level="card">{children}</AppErrorBoundary>
       </div>
+      {collapsed && (
+        <button ref={expandButtonRef} type="button" className="uw-sidebar-expand" aria-label="展开侧栏"
+          data-style-dynamic="折叠按钮位置随平台与全屏状态变化"
+          style={{ "--uw-expand-left": `${sidebarExpandLeft(isMac, isFullscreen)}px` } as CSSProperties}
+          onClick={() => toggle(false)}><RightOutlined /></button>
+      )}
     </div>
   );
 }

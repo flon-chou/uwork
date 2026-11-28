@@ -1,18 +1,12 @@
-// T-d05（US-CLI-45 倍率与分时价展示）：三处（模型选择器悬浮卡 / 偏好页列 / Billing 价格表）
-// 同源同值断言——数据源 GET /api/v1/pricing（公开只读含 upcoming，§5.7），
-// 同一份 pricing 数据经同一 React Query 缓存渲染，倍率值三处必须一致。
-// 覆盖：四维单价展开、分时折叠默认收起、无规则不显示时段条目、数据缺失「未知」禁假值、
-// upcoming 公告条、精算器按四维单价估算。
+// T-d05（US-CLI-45 倍率与分时价展示）：模型选择器悬浮卡与偏好页列同源同值。
+// 数据源 GET /api/v1/pricing（公开只读），套餐页不再承担价格表与精算器。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelRatioHover, RatioDetail } from "../ModelRatioHover";
-import { PricingTable } from "../PricingTable";
-import { PricingCalculator } from "../PricingCalculator";
-import { BillingPage } from "../../pages/billing/BillingPage";
 import type { AuthCallResult, PricingView } from "../../api";
 import { formatRatio } from "../../pricing";
 
@@ -126,27 +120,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("倍率三处同源同值（T-d05）", () => {
-  it("悬浮卡、偏好页列、价格表三处倍率文本一致（同一 pricing 数据）", async () => {
+describe("倍率同源同值（T-d05）", () => {
+  it("悬浮卡与偏好页列倍率文本一致（同一 pricing 数据）", async () => {
     stubPricing();
     withProviders(
       <div>
         <div data-testid="ratio-composer"><ModelRatioHover modelId="model-a" /></div>
         <div data-testid="ratio-preference"><ModelRatioHover modelId="model-a" /></div>
-        <PricingTable />
       </div>,
     );
-    // 等价格表数据行出现（三处都已渲染完成）
-    const row = await screen.findByTestId("price-row-model-a");
     const hoverValue = within(screen.getByTestId("ratio-composer")).getByTestId("ratio-hover-model-a").querySelector(".ratio-value");
     const columnValue = within(screen.getByTestId("ratio-preference")).getByTestId("ratio-hover-model-a").querySelector(".ratio-value");
-    const tableValue = row.querySelector(".ratio-value");
-    expect(hoverValue?.textContent).toBe("6.9×");
-    expect(columnValue?.textContent).toBe("6.9×");
-    expect(tableValue?.textContent).toBe("6.9×");
-    // 三处值完全一致
+    await waitFor(() => expect(hoverValue).toHaveTextContent("6.9×"));
+    expect(columnValue).toHaveTextContent("6.9×");
     expect(columnValue?.textContent).toBe(hoverValue?.textContent);
-    expect(tableValue?.textContent).toBe(hoverValue?.textContent);
   });
 
   it("倍率详情展开四维单价；分时折叠默认收起，展开后显示；无规则模型不显示时段条目", async () => {
@@ -177,57 +164,10 @@ describe("倍率三处同源同值（T-d05）", () => {
       <div>
         <div data-testid="ratio-composer"><ModelRatioHover modelId="model-zz" /></div>
         <div data-testid="ratio-preference"><ModelRatioHover modelId="model-zz" /></div>
-        <PricingTable />
       </div>,
     );
     expect(await within(screen.getByTestId("ratio-composer")).findByText("定价暂不可用")).toBeInTheDocument();
     expect(within(screen.getByTestId("ratio-preference")).getByText("定价暂不可用")).toBeInTheDocument();
-  });
-
-  it("价格表展示 upcoming 公告条（新旧四维价对照）", async () => {
-    stubPricing();
-    withProviders(<PricingTable />);
-    const announce = await screen.findByTestId("pricing-announce");
-    expect(within(announce).getByText(/2026-12-01/)).toBeInTheDocument();
-    expect(within(announce).getByText(/2.1/)).toBeInTheDocument();
-    expect(within(announce).getByText(/2.5/)).toBeInTheDocument();
-  });
-
-  it("无 upcoming 时价格表无公告条", async () => {
-    const noUpcoming = makePricing();
-    noUpcoming.upcoming = [];
-    stubPricing(noUpcoming);
-    withProviders(<PricingTable />);
-    await screen.findByTestId("price-row-model-a");
-    expect(screen.queryByTestId("pricing-announce")).not.toBeInTheDocument();
-  });
-
-  it("线上缺省形态（响应无 upcoming 字段，Q-8）时公告条不渲染且不崩", async () => {
-    const bare = makePricing();
-    delete (bare as Partial<PricingView>).upcoming;
-    stubPricing(bare);
-    withProviders(<PricingTable />);
-    await screen.findByTestId("price-row-model-a");
-    expect(screen.queryByTestId("pricing-announce")).not.toBeInTheDocument();
-  });
-
-  it("精算器按四维单价估算积分（输入/输出/缓存读/缓存写）", async () => {
-    const user = userEvent.setup();
-    render(<PricingCalculator models={makePricing().models} />);
-    // 选择模型 A（默认第一个），输入四维 token 数
-    await user.type(screen.getByLabelText("输入 token"), "1000");
-    await user.type(screen.getByLabelText("输出 token"), "1000");
-    await user.type(screen.getByLabelText("缓存读 token"), "1000");
-    await user.type(screen.getByLabelText("缓存写 token"), "1000");
-    // 2.1 + 8.4 + 0.21 + 0.42 = 11.13 → 展示层向上取整 12
-    expect(await screen.findByTestId("calc-result")).toHaveTextContent("12");
-  });
-
-  it("Billing 页含价格表与精算器入口", async () => {
-    stubPricing();
-    withProviders(<BillingPage />, "/billing?tab=plans");
-    expect(await screen.findByTestId("price-row-model-a")).toBeInTheDocument();
-    expect(screen.getByTestId("pricing-calculator")).toBeInTheDocument();
   });
 
   it("倍率格式化：6.9 → 6.9×；1 → 1.0×；缺失值明确不可用", () => {

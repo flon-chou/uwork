@@ -1,7 +1,7 @@
-// 协同配置路由壳：深层链接恢复 Tab、根路由默认登录配置、切换 Tab 同步 URL。
+// 系统配置路由壳：单一 h1、桌面二级导航、移动 Segmented、URL 深链与未知路径回退。
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {render, screen, waitFor} from '@/test/render';
+import {render, screen, waitFor, within} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {MemoryRouter, Route, Routes, useLocation} from 'react-router';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
@@ -32,6 +32,23 @@ function CurrentPath() {
   return <output data-testid="current-path">{location.pathname}</output>;
 }
 
+function setViewport(desktop: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: vi.fn((query: string) => ({
+      matches: desktop && query.includes('min-width: 768px'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })),
+  });
+}
+
 function renderPage(path: string) {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   return render(
@@ -48,6 +65,7 @@ function renderPage(path: string) {
 
 beforeEach(() => {
   vi.unstubAllGlobals();
+  setViewport(true);
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -64,59 +82,63 @@ beforeEach(() => {
 });
 
 describe('CollaborationConfigPage', () => {
-  it('协同配置为单入口且邮件 Tab 可从深层链接恢复', async () => {
+  it('系统配置只有一个 h1，桌面二级导航恢复邮件深链', async () => {
     renderPage('/ops/collaboration/mail');
 
-    expect(await screen.findByRole('tab', {name: '邮件服务'})).toHaveAttribute(
-      'aria-selected',
-      'true',
+    expect(await screen.findByRole('heading', {name: '系统配置', level: 1})).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
+    const navigation = screen.getByRole('navigation', {name: '系统配置导航'});
+    expect(within(navigation).getByRole('button', {name: '邮件服务'})).toHaveAttribute(
+      'aria-current',
+      'page',
     );
-    expect(screen.getByRole('tab', {name: '登录与注册'})).toHaveAttribute(
-      'aria-selected',
-      'false',
-    );
-    expect(await screen.findByRole('heading', {name: '邮件服务'})).toBeInTheDocument();
+    expect(await screen.findByRole('heading', {name: '邮件服务', level: 2})).toBeInTheDocument();
     expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/collaboration/mail');
   });
 
-  it('根路由默认进入登录与注册 Tab', async () => {
+  it('根路由默认进入登录与注册', async () => {
     renderPage('/ops/collaboration');
 
     await waitFor(() =>
       expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/collaboration/auth'),
     );
-    expect(screen.getByRole('tab', {name: '登录与注册'})).toHaveAttribute(
-      'aria-selected',
-      'true',
+    expect(screen.getByRole('button', {name: '登录与注册'})).toHaveAttribute(
+      'aria-current',
+      'page',
     );
   });
 
-  it('切换页内 Tab 时同步 URL 并渲染目标配置页', async () => {
+  it('切换桌面二级导航时同步 URL 并渲染目标配置页', async () => {
     renderPage('/ops/collaboration/auth');
-    expect(await screen.findByRole('heading', {name: '登录注册配置'})).toBeInTheDocument();
+    expect(await screen.findByRole('heading', {name: '登录注册配置', level: 2})).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('tab', {name: '邮件服务'}));
+    await userEvent.click(screen.getByRole('button', {name: '邮件服务'}));
 
     await waitFor(() =>
       expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/collaboration/mail'),
     );
-    expect(screen.getByRole('tab', {name: '邮件服务'})).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    expect(await screen.findByRole('heading', {name: '邮件服务'})).toBeInTheDocument();
+    expect(await screen.findByRole('heading', {name: '邮件服务', level: 2})).toBeInTheDocument();
   });
 
-  it('未匹配子路径重定向到登录与注册 Tab，不留下空白内容区', async () => {
+  it('未匹配子路径重定向到登录与注册，不留下空白内容区', async () => {
     renderPage('/ops/collaboration/unknown');
 
     await waitFor(() =>
       expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/collaboration/auth'),
     );
-    expect(screen.getByRole('tab', {name: '登录与注册'})).toHaveAttribute(
-      'aria-selected',
-      'true',
+    expect(await screen.findByRole('heading', {name: '登录注册配置', level: 2})).toBeInTheDocument();
+  });
+
+  it('窄屏使用顶部 Segmented 且不渲染桌面二级导航', async () => {
+    setViewport(false);
+    renderPage('/ops/collaboration/auth');
+
+    const segmented = await screen.findByLabelText('系统配置移动导航');
+    expect(segmented).toHaveClass('ant-segmented');
+    expect(screen.queryByRole('navigation', {name: '系统配置导航'})).toBeNull();
+    await userEvent.click(within(segmented).getByText('邮件服务'));
+    await waitFor(() =>
+      expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/collaboration/mail'),
     );
-    expect(await screen.findByRole('heading', {name: '登录注册配置'})).toBeInTheDocument();
   });
 });

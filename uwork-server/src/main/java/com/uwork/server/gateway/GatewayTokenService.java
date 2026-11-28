@@ -36,6 +36,12 @@ public class GatewayTokenService {
                 .findById(request.device_id())
                 .orElseThrow(() -> new ApiException(
                         ApiError.GATEWAY_TOKEN_INVALID, HttpStatus.NOT_FOUND, "设备不存在"));
+        if (principal.deviceId() == null || !principal.deviceId().equals(device.id())) {
+            throw new ApiException(
+                    ApiError.GATEWAY_TOKEN_INVALID,
+                    HttpStatus.FORBIDDEN,
+                    "登录会话绑定设备与请求设备不一致");
+        }
         if (!principal.accountId().equals(device.accountId())) {
             throw new ApiException(
                     ApiError.GATEWAY_TOKEN_INVALID, HttpStatus.FORBIDDEN, "设备不属于当前账号");

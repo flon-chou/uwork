@@ -3,7 +3,7 @@ import {Button, Card, Flex, Space, Typography, theme} from 'antd';
 import {useState} from 'react';
 import {listAdminModels, type AdminModel, type AdminModelState} from '@/api/model';
 import {formatApiError} from '@/api/http';
-import DataTable from '@/components/DataTable';
+import DataTable, {numericCell} from '@/components/DataTable';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
 import ModelConfigDrawer from './ModelConfigDrawer';
@@ -79,6 +79,8 @@ export default function ModelsPage() {
             dataIndex: 'default_window_ratio',
             key: 'default_window_ratio',
             width: 110,
+            align: 'right',
+            onCell: numericCell,
             render: (value: number) => `${Math.round(value * 100)}%`,
           },
           {
@@ -91,6 +93,8 @@ export default function ModelsPage() {
             title: '可路由渠道',
             key: 'channels',
             width: 150,
+            align: 'right',
+            onCell: numericCell,
             render: (_, model) => (
               <Flex vertical gap={token.marginXXS}>
                 <Typography.Text>{model.channel_ids.length} 个渠道</Typography.Text>

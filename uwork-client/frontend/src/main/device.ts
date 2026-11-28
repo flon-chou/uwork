@@ -4,11 +4,11 @@
  * 内核 device.json 按账号映射登记。
  *
  * 流程（§3.2：每次建立登录会话仍调用云端幂等登记/绑定，不以本地映射存在跳过）：
- * 主进程在登录会话建立后执行——先回读本地身份（device.json 按账号映射）；
- * 本地密钥缺失时生成（仅以「明确不存在」为初始化条件；网络/读取失败不生成新私钥）；
- * 云端 POST /api/v1/devices（经内核控制面单通道透传、登录态 Bearer；唯一键
- * (account_id, public_key_fingerprint)，吊销不复活）→ 内核票据通道
- * POST /v1/device/identity 落盘（account_id 索引）。渲染层消费面随 US-CLI-67（P2）。
+ * 本地密钥读取/生成（仅以「明确不存在」为初始化条件；网络/读取失败不生成新私钥）→
+ * GET /v1/device/identity 预检 → 云端 POST /api/v1/devices（经内核控制面单通道透传、
+ * 登录态 Bearer；唯一键 (account_id, public_key_fingerprint)，吊销不复活）→
+ * 本地 POST /v1/device/identity 登记（account_id 索引）。预检失败不调用云端；
+ * 任一登记阶段失败立即终止账号运行时建立。渲染层消费面随 US-CLI-67（P2）。
  */
 
 import { createHash, generateKeyPairSync } from "node:crypto";
@@ -23,6 +23,17 @@ const DEVICE_NAME = "UWork Desktop";
 export interface DeviceIdentity {
   device_id: string;
   public_key_fingerprint: string;
+}
+
+export class DeviceIdentityError extends Error {
+  constructor(
+    public readonly code: string,
+    public readonly detail: string,
+    public readonly status: number,
+    public readonly traceId?: string,
+  ) {
+    super(`${code}: ${detail}${traceId ? `（trace_id=${traceId}）` : ""}`);
+  }
 }
 
 interface DeviceKeyPair {
@@ -104,6 +115,29 @@ async function kernelJson(
   return { status: response.status, body: parsed };
 }
 
+function identityError(
+  message: string,
+  status: number,
+  body: Record<string, unknown>,
+): DeviceIdentityError {
+  const nested = typeof body.detail === "object" && body.detail !== null
+    ? body.detail as Record<string, unknown>
+    : {};
+  const code = typeof body.code === "string"
+    ? body.code
+    : typeof nested.code === "string" ? nested.code : "DEVICE_REGISTRATION_FAILED";
+  const detail = typeof body.detail === "string"
+    ? body.detail
+    : typeof nested.message === "string" ? nested.message : message;
+  const trace = body.trace_id ?? nested.trace_id;
+  return new DeviceIdentityError(
+    code,
+    detail,
+    status,
+    typeof trace === "string" ? trace : undefined,
+  );
+}
+
 /** 确保本机设备身份并按账号绑定云端设备：每次登录会话都调用（云端幂等，§3.2）。 */
 export async function ensureDeviceRegistered(
   supervisor: KernelSupervisor,
@@ -111,6 +145,25 @@ export async function ensureDeviceRegistered(
   accessToken: string,
 ): Promise<DeviceIdentity> {
   const { publicKeyDer, fingerprint } = await loadOrCreateKeyPair();
+  const preflight = await kernelJson(
+    supervisor,
+    accountId,
+    `/v1/device/identity?account_id=${encodeURIComponent(accountId)}`,
+    { method: "GET" },
+  );
+  if (preflight.status !== 404) {
+    if (preflight.status !== 200) {
+      throw identityError("本地设备身份预检失败", preflight.status, preflight.body);
+    }
+    if (preflight.body.public_key_fingerprint !== fingerprint) {
+      throw new DeviceIdentityError(
+        "LOCAL_DEVICE_IDENTITY_MISMATCH",
+        "本地 device.json 公钥指纹与当前应用身份不一致",
+        409,
+        crypto.randomUUID(),
+      );
+    }
+  }
   const registered = await kernelJson(supervisor, accountId, "/v1/devices", {
     method: "POST",
     headers: {
@@ -125,7 +178,7 @@ export async function ensureDeviceRegistered(
     }),
   });
   if (registered.status !== 200 || typeof registered.body.device_id !== "string") {
-    throw new Error(`设备注册失败：HTTP ${registered.status}`);
+    throw identityError("设备注册失败", registered.status, registered.body);
   }
   const stored = await kernelJson(supervisor, accountId, "/v1/device/identity", {
     method: "POST",
@@ -137,7 +190,7 @@ export async function ensureDeviceRegistered(
     }),
   });
   if (stored.status !== 200) {
-    throw new Error(`device.json 登记失败：HTTP ${stored.status}`);
+    throw identityError("device.json 登记失败", stored.status, stored.body);
   }
   return {
     device_id: String(registered.body.device_id),

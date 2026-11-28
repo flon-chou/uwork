@@ -4,7 +4,8 @@
 // 指标元数据级，不含会话正文/提示词/文件正文（REQ-QUALITY-04）。
 
 import {useQuery} from '@tanstack/react-query';
-import {Alert, Card, Flex, List, Typography, theme} from 'antd';
+import {Alert, Card, Flex, Listy, Typography, theme} from 'antd';
+import {useId} from 'react';
 import {useNavigate} from 'react-router';
 import DataTable from '@/components/DataTable';
 import MetricCard from '@/components/MetricCard';
@@ -12,14 +13,14 @@ import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
 import {listCapabilities} from '@/api/catalog';
 import {listExperts} from '@/api/expert';
-import {listChannels} from '@/api/model';
+import {listChannels, getPricing} from '@/api/model';
 import {listPlans} from '@/api/plan';
-import {getPricing} from '@/api/model';
 import {getReconcileDaily, getReconcileHourly, getReconcileUnpaired} from '@/api/reconcile';
 
 export default function OverviewPage() {
   const navigate = useNavigate();
   const {token} = theme.useToken();
+  const metricGroupId = useId();
 
   const capabilities = useQuery({queryKey: ['capabilities', '', ''], queryFn: () => listCapabilities()});
   const experts = useQuery({queryKey: ['experts'], queryFn: () => listExperts()});
@@ -41,8 +42,43 @@ export default function OverviewPage() {
   const onSalePlans = (plans.data ?? []).filter(plan => plan.status === 'active').length;
   const frozenSubjects = hourly.data?.frozen_subjects ?? [];
   const violations = daily.data?.violations ?? [];
+  const unpairedTotal = unpaired.data?.total ?? 0;
+  const governanceAlert = daily.isError || hourly.isError || unpaired.isError
+    || (daily.data != null && !daily.data.healthy) || frozenSubjects.length > 0 || unpairedTotal > 0;
 
-  const loading = capabilities.isLoading || experts.isLoading || channels.isLoading;
+  const metricGroups = [
+    {
+      key: 'supply',
+      title: '市场供给',
+      alert: false,
+      items: [
+        <MetricCard key="published-capabilities" label="已发布制品" value={capabilities.isLoading ? '—' : publishedCapabilities} loading={capabilities.isLoading} onClick={() => navigate('/ops/catalog')} hint="市场供给" />,
+        <MetricCard key="draft-capabilities" label="草稿制品" value={capabilities.isLoading ? '—' : draftCapabilities} loading={capabilities.isLoading} onClick={() => navigate('/ops/catalog')} hint="待发布" />,
+        <MetricCard key="published-experts" label="已发布专家" value={experts.isLoading ? '—' : publishedExperts} loading={experts.isLoading} onClick={() => navigate('/ops/experts')} hint="市场供给" />,
+        <MetricCard key="draft-experts" label="草稿专家" value={experts.isLoading ? '—' : draftExperts} loading={experts.isLoading} onClick={() => navigate('/ops/experts')} hint="待发布" />,
+      ],
+    },
+    {
+      key: 'commercial',
+      title: '模型商业化',
+      alert: false,
+      items: [
+        <MetricCard key="channels" label="模型渠道" value={channels.isLoading ? '—' : `${activeChannels} / ${channelItems.length}`} suffix="启用" loading={channels.isLoading} onClick={() => navigate('/ops/model/channels')} hint="启用 / 总数" />,
+        <MetricCard key="pricing" label="生效价格版本" value={pricing.data?.rate_version ?? '—'} loading={pricing.isLoading} onClick={() => navigate('/ops/models')} hint="价格版本" />,
+        <MetricCard key="plans" label="在售套餐" value={plans.isLoading ? '—' : onSalePlans} loading={plans.isLoading} onClick={() => navigate('/ops/plan')} hint="在售套餐数" />,
+      ],
+    },
+    {
+      key: 'governance',
+      title: '治理风险',
+      alert: governanceAlert,
+      items: [
+        <MetricCard key="daily" label="每日对账" value={daily.data ? (daily.data.healthy ? '恒等' : '差异') : '—'} loading={daily.isLoading} onClick={() => navigate('/ops/reconcile')} hint={daily.data?.healthy ? '恒等通过' : `${violations.length} 条差异`} emphasis={daily.isError || (daily.data != null && !daily.data.healthy)} />,
+        <MetricCard key="frozen" label="冻结主体" value={hourly.isLoading ? '—' : frozenSubjects.length} loading={hourly.isLoading} onClick={() => navigate('/ops/reconcile')} hint="按小时口径" emphasis={hourly.isError || frozenSubjects.length > 0} />,
+        <MetricCard key="unpaired" label="未配对告警" value={unpaired.isLoading ? '—' : unpairedTotal} loading={unpaired.isLoading} onClick={() => navigate('/ops/reconcile')} hint="计量关联缺失" emphasis={unpaired.isError || unpairedTotal > 0} />,
+      ],
+    },
+  ];
 
   const todos = [
     ...capItems
@@ -74,112 +110,56 @@ export default function OverviewPage() {
         />
       )}
       <Flex vertical gap={token.marginLG}>
-        <Flex gap={token.marginLG} wrap="wrap">
-          <MetricCard
-            label="已发布制品"
-            value={capabilities.isLoading ? '—' : publishedCapabilities}
-            loading={capabilities.isLoading}
-            onClick={() => navigate('/ops/catalog')}
-            hint="市场供给"
-          />
-          <MetricCard
-            label="草稿制品"
-            value={capabilities.isLoading ? '—' : draftCapabilities}
-            loading={capabilities.isLoading}
-            onClick={() => navigate('/ops/catalog')}
-            hint="待发布"
-          />
-          <MetricCard
-            label="已发布专家"
-            value={experts.isLoading ? '—' : publishedExperts}
-            loading={experts.isLoading}
-            onClick={() => navigate('/ops/experts')}
-            hint="市场供给"
-          />
-          <MetricCard
-            label="草稿专家"
-            value={experts.isLoading ? '—' : draftExperts}
-            loading={experts.isLoading}
-            onClick={() => navigate('/ops/experts')}
-            hint="待发布"
-          />
-          <MetricCard
-            label="模型渠道"
-            value={channels.isLoading ? '—' : `${activeChannels} / ${channelItems.length}`}
-            suffix="启用"
-            loading={channels.isLoading}
-            onClick={() => navigate('/ops/model/channels')}
-            hint="启用 / 总数"
-          />
-          <MetricCard
-            label="生效价格版本"
-            value={pricing.data?.rate_version ?? '—'}
-            loading={pricing.isLoading}
-            onClick={() => navigate('/ops/models')}
-            hint="rate_version"
-          />
-          <MetricCard
-            label="在售套餐"
-            value={plans.isLoading ? '—' : onSalePlans}
-            loading={plans.isLoading}
-            onClick={() => navigate('/ops/plan')}
-            hint="在售套餐数"
-          />
-          <MetricCard
-            label="每日对账"
-            value={daily.data ? (daily.data.healthy ? '恒等' : '差异') : '—'}
-            loading={daily.isLoading}
-            onClick={() => navigate('/ops/reconcile')}
-            hint={daily.data?.healthy ? '恒等通过' : `${violations.length} 条差异`}
-          />
-          <MetricCard
-            label="冻结主体"
-            value={hourly.isLoading ? '—' : frozenSubjects.length}
-            loading={hourly.isLoading}
-            onClick={() => navigate('/ops/reconcile')}
-            hint="按小时口径"
-          />
-          <MetricCard
-            label="未配对告警"
-            value={unpaired.isLoading ? '—' : (unpaired.data?.total ?? 0)}
-            loading={unpaired.isLoading}
-            onClick={() => navigate('/ops/reconcile')}
-            hint="计量关联缺失"
-          />
-        </Flex>
+        {metricGroups.map(group => (
+          <section key={group.key} aria-labelledby={`${metricGroupId}-${group.key}`}>
+            <Flex align="center" gap={token.marginSM} style={{marginBottom: token.marginMD}}>
+              <Typography.Title level={2} id={`${metricGroupId}-${group.key}`} style={{margin: 0}}>
+                {group.title}
+              </Typography.Title>
+              {group.alert && <StatusTag status="failed" label="需关注" />}
+            </Flex>
+            <Flex gap={token.marginLG} wrap="wrap">
+              {group.items}
+            </Flex>
+          </section>
+        ))}
         <Flex gap={token.marginLG} wrap="wrap" align="flex-start">
-          <Card title="待办" style={{flex: 2, minWidth: 320}}>
-            <List
-              size="small"
-              dataSource={todos.slice(0, 8)}
-              locale={{emptyText: <Typography.Text type="secondary">暂无待办</Typography.Text>}}
-              renderItem={item => (
-                <List.Item
-                  style={{cursor: 'pointer'}}
-                  onClick={() => navigate(item.path)}>
-                  <Flex align="center" gap={token.marginSM} justify="flex-start">
+          <Card title="待办" style={{flex: 2, minWidth: 'min(320px, 100%)'}}>
+            {todos.length === 0 ? (
+              <Typography.Text type="secondary">暂无待办</Typography.Text>
+            ) : (
+              <Listy
+                items={todos.slice(0, 8)}
+                rowKey={(_, index) => `todo-${index}`}
+                itemRender={item => (
+                  <Flex
+                    align="center"
+                    gap={token.marginSM}
+                    justify="flex-start"
+                    style={{cursor: 'pointer'}}
+                    onClick={() => navigate(item.path)}>
                     <StatusTag status={item.kind === 'draft' ? 'draft' : 'failed'} />
                     <Typography.Text ellipsis style={{maxWidth: 480}}>
                       {item.text}
                     </Typography.Text>
                   </Flex>
-                </List.Item>
-              )}
-            />
+                )}
+              />
+            )}
           </Card>
-          <Card title="快捷入口" style={{flex: 1, minWidth: 240}}>
-            <List
-              size="small"
-              dataSource={[
+          <Card title="快捷入口" style={{flex: 1, minWidth: 'min(240px, 100%)'}}>
+            <Listy
+              items={[
                 {label: '上传制品版本', path: '/ops/catalog'},
                 {label: '发布专家定义', path: '/ops/experts'},
                 {label: '配置模型与价格', path: '/ops/models'},
                 {label: '打开对账看板', path: '/ops/reconcile'},
               ]}
-              renderItem={item => (
-                <List.Item style={{cursor: 'pointer'}} onClick={() => navigate(item.path)}>
+              rowKey={item => item.path}
+              itemRender={item => (
+                <Flex align="center" style={{cursor: 'pointer'}} onClick={() => navigate(item.path)}>
                   <Typography.Link>{item.label}</Typography.Link>
-                </List.Item>
+                </Flex>
               )}
             />
           </Card>
@@ -187,9 +167,9 @@ export default function OverviewPage() {
         <Card title="对账差异明细（每日口径）">
           <DataTable
             size="compact"
-            rowKey={(_, index) => String(index)}
+            rowKey="key"
             columns={[{title: '差异描述', dataIndex: 'text', key: 'text', ellipsis: true}]}
-            dataSource={violations.map(text => ({text}))}
+            dataSource={violations.map((text, index) => ({key: `daily-${index}`, text}))}
             loading={daily.isLoading}
             emptyText="每日对账恒等，无差异"
           />

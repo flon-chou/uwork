@@ -202,7 +202,33 @@ describe("Chat 会话工作台", () => {
     fireEvent.change(input, { target: { value: "首条消息" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(stub.send).not.toHaveBeenCalled();
-    expect(await screen.findByText("暂无可用模型，暂时无法发送")).toBeInTheDocument();
+    expect(await screen.findByText("暂无可用模型，暂时无法发送。")).toBeInTheDocument();
+  });
+
+  it("云端目录不可达时官方卡也不可选且不能发送", async () => {
+    const stub = stubChat();
+    stub.models.mockResolvedValue({ overlay_available: false, models: [model("m-a")] });
+    renderChat(<Chat sessionId={null} agentId={null} />);
+    expect(await screen.findByRole("button", { name: "模型目录暂不可达" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
+    const input = screen.getByPlaceholderText("输入内容");
+    fireEvent.change(input, { target: { value: "测试" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(stub.send).not.toHaveBeenCalled();
+    expect(await screen.findByText("模型目录暂不可达，请检查网络后重试。")).toBeInTheDocument();
+  });
+
+  it("模型目录查询失败时官方卡也不可选且不能发送", async () => {
+    const stub = stubChat();
+    stub.models.mockRejectedValue(new Error("offline"));
+    renderChat(<Chat sessionId={null} agentId={null} />);
+    expect(await screen.findByRole("button", { name: "模型目录暂不可达" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
+    const input = screen.getByPlaceholderText("输入内容");
+    fireEvent.change(input, { target: { value: "测试" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(stub.send).not.toHaveBeenCalled();
+    expect(await screen.findByText("模型目录暂不可达，请检查网络后重试。")).toBeInTheDocument();
   });
 
   it("选择工作空间后首轮发送携带 spaceId", async () => {

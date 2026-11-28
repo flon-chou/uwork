@@ -1,0 +1,45 @@
+Downloading Electron binary...
+
+DevTools listening on ws://127.0.0.1:9223/devtools/browser/18d5429a-288a-4d92-b8ee-faa7de50effd
+2026-11-27 15:31:39.451 Electron[17176:174185240] error messaging the mach port for IMKCFRunLoopWakeUpReliable
+[device] 设备身份注册未完成（下次登录重试）： Error: device.json 登记失败：HTTP 409
+    at ensureDeviceRegistered (/Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:209:35)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async establishSession (/Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:925:41)
+    at async /Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:1053:54
+Error occurred in handler for 'auth:login': Error: 网关令牌签发失败：设备不存在
+    at issueGatewayToken (/Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:464:102)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async establishAccountRuntime (/Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:890:18)
+    at async establishSession (/Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:942:2)
+    at async /Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:1053:54
+[device] 设备身份注册未完成（下次登录重试）： Error: device.json 登记失败：HTTP 409
+    at ensureDeviceRegistered (/Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:209:35)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async establishSession (/Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:925:41)
+    at async /Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:1053:54
+Error occurred in handler for 'auth:login': Error: 网关令牌签发失败：设备不存在
+    at issueGatewayToken (/Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:464:102)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async establishAccountRuntime (/Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:890:18)
+    at async establishSession (/Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:942:2)
+    at async /Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/main/index.js:1053:54
+(node:17176) electron: Failed to load URL: file:///login with error: ERR_FILE_NOT_FOUND
+(Use `Electron --trace-warnings ...` to show where the warning was created)
+[renderer] Electron Security Warning (Insecure Content-Security-Policy) This renderer process has either no Content Security
+  Policy set or a policy with "unsafe-eval" enabled. This exposes users of
+  this app to unnecessary security risks.
+
+For more information and help, consult
+https://electronjs.org/docs/tutorial/security.
+This warning will not show up
+once the app is packaged. (chrome-error://chromewebdata/:0)
+[renderer] Electron Security Warning (Insecure Content-Security-Policy) This renderer process has either no Content Security
+  Policy set or a policy with "unsafe-eval" enabled. This exposes users of
+  this app to unnecessary security risks.
+
+For more information and help, consult
+https://electronjs.org/docs/tutorial/security.
+This warning will not show up
+once the app is packaged. (file:///Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/out/renderer/index.html:0)
+/Users/flonchou/Code/GitCode/uwork-worktrees/client-console-systematic-remediation-2026-11/uwork-client/frontend/node_modules/.pnpm/electron@45.3.3/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron exited with signal SIGTERM

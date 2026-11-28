@@ -1,0 +1,422 @@
+{
+  "captured_at": "2026-11-28T07:53:55.751Z",
+  "method": "隔离 Chrome + 假令牌 + 只读 mock；未使用真实凭证、账号库或云端数据",
+  "viewport_1280": {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "document": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "scrollHeight": 720,
+      "clientHeight": 720,
+      "horizontalOverflow": false
+    },
+    "root": {
+      "top": 0,
+      "left": 0,
+      "width": 1280,
+      "height": 720,
+      "right": 1280,
+      "bottom": 720
+    },
+    "sidebar": {
+      "top": 0,
+      "left": 0,
+      "width": 240,
+      "height": 720,
+      "right": 240,
+      "bottom": 720
+    },
+    "header": {
+      "top": 0,
+      "left": 240,
+      "width": 1040,
+      "height": 64,
+      "right": 1280,
+      "bottom": 64
+    },
+    "main": {
+      "top": 64,
+      "left": 240,
+      "width": 1040,
+      "height": 656,
+      "right": 1280,
+      "bottom": 720
+    },
+    "nav": {
+      "top": 52,
+      "left": 0,
+      "width": 239,
+      "height": 822,
+      "right": 239,
+      "bottom": 874
+    },
+    "mainScroll": {
+      "top": 0,
+      "height": 656,
+      "scrollHeight": 1374,
+      "scrollWidth": 1040,
+      "clientWidth": 1040,
+      "horizontalOverflow": false,
+      "overflow": "auto"
+    },
+    "shellHorizontalOverflow": {
+      "root": false,
+      "rightLayout": false,
+      "sidebar": false,
+      "header": false,
+      "nav": false
+    },
+    "localHorizontalOverflow": {
+      "forms": [
+        false
+      ],
+      "tables": []
+    },
+    "sidebarCollapsed": false,
+    "brandTextPresent": true,
+    "brandRect": {
+      "top": 13.421875,
+      "left": 48,
+      "width": 103.203125,
+      "height": 25.140625,
+      "right": 151.203125,
+      "bottom": 38.5625
+    },
+    "menuCollapsed": false,
+    "menuGroupTitleCount": 7,
+    "navOverflow": "auto",
+    "desktopSecondaryNav": true,
+    "mobileSegmented": false,
+    "h1Count": 1,
+    "unmockedApi": [],
+    "main_scroll_top_before": 0,
+    "main_scroll_top_after": 400,
+    "main_scroll_height": 1374,
+    "sidebar_header_nav_coordinates_unchanged": true,
+    "console_errors": []
+  },
+  "viewport_375": {
+    "viewport": {
+      "width": 375,
+      "height": 812
+    },
+    "document": {
+      "scrollWidth": 375,
+      "clientWidth": 375,
+      "scrollHeight": 812,
+      "clientHeight": 812,
+      "horizontalOverflow": false
+    },
+    "root": {
+      "top": 0,
+      "left": 0,
+      "width": 375,
+      "height": 812,
+      "right": 375,
+      "bottom": 812
+    },
+    "sidebar": {
+      "top": 0,
+      "left": 0,
+      "width": 64,
+      "height": 812,
+      "right": 64,
+      "bottom": 812
+    },
+    "header": {
+      "top": 0,
+      "left": 64,
+      "width": 311,
+      "height": 64,
+      "right": 375,
+      "bottom": 64
+    },
+    "main": {
+      "top": 64,
+      "left": 64,
+      "width": 311,
+      "height": 748,
+      "right": 375,
+      "bottom": 812
+    },
+    "nav": {
+      "top": 52,
+      "left": 0,
+      "width": 63,
+      "height": 532,
+      "right": 63,
+      "bottom": 584
+    },
+    "mainScroll": {
+      "top": 0,
+      "height": 748,
+      "scrollHeight": 1608,
+      "scrollWidth": 311,
+      "clientWidth": 311,
+      "horizontalOverflow": false,
+      "overflow": "auto"
+    },
+    "shellHorizontalOverflow": {
+      "root": false,
+      "rightLayout": false,
+      "sidebar": false,
+      "header": false,
+      "nav": false
+    },
+    "localHorizontalOverflow": {
+      "forms": [
+        false
+      ],
+      "tables": []
+    },
+    "sidebarCollapsed": true,
+    "brandTextPresent": false,
+    "brandRect": null,
+    "menuCollapsed": true,
+    "menuGroupTitleCount": 0,
+    "navOverflow": "auto",
+    "desktopSecondaryNav": false,
+    "mobileSegmented": true,
+    "h1Count": 1,
+    "unmockedApi": [],
+    "main_scroll_top_before": 0,
+    "main_scroll_top_after": 200,
+    "sidebar_header_nav_coordinates_unchanged": true,
+    "console_errors": []
+  },
+  "system_config_deep_link": {
+    "desktop": {
+      "route": "/ops/collaboration/mail",
+      "h1": [
+        "系统配置"
+      ],
+      "h2": [
+        "邮件服务"
+      ],
+      "h3": [
+        "服务商与连接",
+        "发件身份",
+        "凭证",
+        "诊断"
+      ],
+      "selectedSecondaryNav": "邮件服务",
+      "formCount": 2,
+      "nestedFormCount": 0,
+      "mainFormAriaLabelledby": true,
+      "testFormAriaLabel": "测试邮件",
+      "credentialAriaDescribedby": true,
+      "saveButtonAriaLabel": "保存",
+      "layout": {
+        "viewport": {
+          "width": 1280,
+          "height": 720
+        },
+        "document": {
+          "scrollWidth": 1280,
+          "clientWidth": 1280,
+          "scrollHeight": 720,
+          "clientHeight": 720,
+          "horizontalOverflow": false
+        },
+        "root": {
+          "top": 0,
+          "left": 0,
+          "width": 1280,
+          "height": 720,
+          "right": 1280,
+          "bottom": 720
+        },
+        "sidebar": {
+          "top": 0,
+          "left": 0,
+          "width": 240,
+          "height": 720,
+          "right": 240,
+          "bottom": 720
+        },
+        "header": {
+          "top": 0,
+          "left": 240,
+          "width": 1040,
+          "height": 64,
+          "right": 1280,
+          "bottom": 64
+        },
+        "main": {
+          "top": 64,
+          "left": 240,
+          "width": 1040,
+          "height": 656,
+          "right": 1280,
+          "bottom": 720
+        },
+        "nav": {
+          "top": 52,
+          "left": 0,
+          "width": 239,
+          "height": 822,
+          "right": 239,
+          "bottom": 874
+        },
+        "mainScroll": {
+          "top": 0,
+          "height": 656,
+          "scrollHeight": 1584,
+          "scrollWidth": 1040,
+          "clientWidth": 1040,
+          "horizontalOverflow": false,
+          "overflow": "auto"
+        },
+        "shellHorizontalOverflow": {
+          "root": false,
+          "rightLayout": false,
+          "sidebar": false,
+          "header": false,
+          "nav": false
+        },
+        "localHorizontalOverflow": {
+          "forms": [
+            true,
+            false
+          ],
+          "tables": [
+            false
+          ]
+        },
+        "sidebarCollapsed": false,
+        "brandTextPresent": true,
+        "brandRect": {
+          "top": 13.421875,
+          "left": 48,
+          "width": 103.203125,
+          "height": 25.140625,
+          "right": 151.203125,
+          "bottom": 38.5625
+        },
+        "menuCollapsed": false,
+        "menuGroupTitleCount": 7,
+        "navOverflow": "auto",
+        "desktopSecondaryNav": true,
+        "mobileSegmented": false,
+        "h1Count": 1,
+        "unmockedApi": []
+      },
+      "console_errors": []
+    },
+    "narrow": {
+      "route": "/ops/collaboration/mail",
+      "h1": [
+        "系统配置"
+      ],
+      "h2": [
+        "邮件服务"
+      ],
+      "h3": [
+        "服务商与连接",
+        "发件身份",
+        "凭证",
+        "诊断"
+      ],
+      "mobileSegmented": true,
+      "selectedMobileSegment": "邮件服务",
+      "formCount": 2,
+      "nestedFormCount": 0,
+      "mainFormAriaLabelledby": true,
+      "testFormAriaLabel": "测试邮件",
+      "credentialAriaDescribedby": true,
+      "saveButtonAriaLabel": "保存",
+      "layout": {
+        "viewport": {
+          "width": 375,
+          "height": 812
+        },
+        "document": {
+          "scrollWidth": 375,
+          "clientWidth": 375,
+          "scrollHeight": 812,
+          "clientHeight": 812,
+          "horizontalOverflow": false
+        },
+        "root": {
+          "top": 0,
+          "left": 0,
+          "width": 375,
+          "height": 812,
+          "right": 375,
+          "bottom": 812
+        },
+        "sidebar": {
+          "top": 0,
+          "left": 0,
+          "width": 64,
+          "height": 812,
+          "right": 64,
+          "bottom": 812
+        },
+        "header": {
+          "top": 0,
+          "left": 64,
+          "width": 311,
+          "height": 64,
+          "right": 375,
+          "bottom": 64
+        },
+        "main": {
+          "top": 64,
+          "left": 64,
+          "width": 311,
+          "height": 748,
+          "right": 375,
+          "bottom": 812
+        },
+        "nav": {
+          "top": 52,
+          "left": 0,
+          "width": 63,
+          "height": 532,
+          "right": 63,
+          "bottom": 584
+        },
+        "mainScroll": {
+          "top": 0,
+          "height": 748,
+          "scrollHeight": 2084,
+          "scrollWidth": 311,
+          "clientWidth": 311,
+          "horizontalOverflow": false,
+          "overflow": "auto"
+        },
+        "shellHorizontalOverflow": {
+          "root": false,
+          "rightLayout": false,
+          "sidebar": false,
+          "header": false,
+          "nav": false
+        },
+        "localHorizontalOverflow": {
+          "forms": [
+            true,
+            false
+          ],
+          "tables": [
+            false
+          ]
+        },
+        "sidebarCollapsed": true,
+        "brandTextPresent": false,
+        "brandRect": null,
+        "menuCollapsed": true,
+        "menuGroupTitleCount": 0,
+        "navOverflow": "auto",
+        "desktopSecondaryNav": false,
+        "mobileSegmented": true,
+        "h1Count": 1,
+        "unmockedApi": []
+      },
+      "console_errors": []
+    }
+  }
+}

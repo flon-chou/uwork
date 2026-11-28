@@ -1,5 +1,5 @@
 import {
-  BankOutlined, LogoutOutlined, SettingOutlined,
+  AppstoreOutlined, BankOutlined, LogoutOutlined, SettingOutlined,
 } from "@ant-design/icons";
 import { Button, Dropdown, Modal, Typography, message } from "antd";
 import { useState } from "react";
@@ -45,6 +45,7 @@ export function AccountMenu({ email, accountId, hasOrg, memoryOnly = false }: Ac
       ),
     },
     ...(hasOrg ? [{ key: "org", icon: <BankOutlined />, label: "我的组织", onClick: () => navigate("/organization") }] : []),
+    { key: "library", icon: <AppstoreOutlined />, label: "我的能力", onClick: () => navigate("/library") },
     { key: "settings", icon: <SettingOutlined />, label: "设置", onClick: () => navigate("/settings") },
     { key: "logout", icon: <LogoutOutlined />, danger: true, label: "退出登录", onClick: () => setLogoutOpen(true) },
   ];

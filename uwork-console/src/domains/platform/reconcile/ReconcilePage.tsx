@@ -8,6 +8,7 @@ import {useState} from 'react';
 import {request, ApiRequestError} from '@/api/http';
 import SubjectActions from './SubjectActions';
 import PageHeader from '@/components/PageHeader';
+import {numericCell} from '@/components/DataTable';
 import StatusTag from '@/components/StatusTag';
 
 interface DailyView {
@@ -90,9 +91,9 @@ function MonthlyPanel() {
         dataSource={monthly.data ? [monthly.data] : []}
         columns={[
           {title: '月份', dataIndex: 'month'},
-          {title: '月度订单收入', dataIndex: 'order_revenue'},
-          {title: '用户实扣（积分）', dataIndex: 'user_charged_credits'},
-          {title: '平台承担尾差（积分）', dataIndex: 'platform_covered_credits'},
+          {title: '月度订单收入', dataIndex: 'order_revenue', align: 'right', onCell: numericCell},
+          {title: '用户实扣（积分）', dataIndex: 'user_charged_credits', align: 'right', onCell: numericCell},
+          {title: '平台承担尾差（积分）', dataIndex: 'platform_covered_credits', align: 'right', onCell: numericCell},
           {
             title: '上游成本（原币）',
             dataIndex: 'upstream_cost',
@@ -102,6 +103,8 @@ function MonthlyPanel() {
           {
             title: '代开（不入收入，审计可查）',
             dataIndex: 'transition_grants_excluded_from_revenue',
+            align: 'right',
+            onCell: numericCell,
           },
         ]}
       />

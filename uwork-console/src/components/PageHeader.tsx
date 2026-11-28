@@ -8,15 +8,17 @@ export default function PageHeader({
   title,
   description,
   actions,
+  align = 'center',
 }: {
   title: string;
   description?: string;
   actions?: ReactNode;
+  align?: 'center' | 'start';
 }) {
   const {token} = theme.useToken();
   return (
     <Flex vertical gap={token.marginXS} style={{marginBottom: token.marginLG}}>
-      <Flex justify="space-between" align="flex-start" gap={token.margin}>
+      <Flex justify="space-between" align={align} gap={token.margin}>
         <Typography.Title
           level={1}
           ellipsis

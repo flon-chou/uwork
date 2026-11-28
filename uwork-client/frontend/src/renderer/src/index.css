@@ -13,7 +13,7 @@ body,
 body {
   margin: 0;
   font-family: var(--uw-font-sans);
-  font-size: 14px;
+  font-size: var(--uw-text-base);
   letter-spacing: -0.005em;
   color: var(--uw-text-primary);
   background: var(--uw-bg-sunken);
@@ -66,6 +66,10 @@ kbd {
 
 .ant-typography-success {
   color: var(--uw-status-success-text);
+}
+
+:root[data-uw-brightness="dark"] .ant-pagination .ant-pagination-item-active a {
+  color: var(--uw-action-primary-text);
 }
 
 .ant-typography-danger {

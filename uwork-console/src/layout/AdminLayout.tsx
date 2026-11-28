@@ -107,9 +107,9 @@ export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: A
     ],
   },
   {
-    group: '协同配置',
+    group: '系统配置',
     icon: <SafetyOutlined />,
-    children: [{label: '协同配置', path: '/ops/collaboration', icon: <SafetyOutlined />}],
+    children: [{label: '系统配置', path: '/ops/collaboration', icon: <SafetyOutlined />}],
   },
   {
     group: '运营账号',
@@ -120,7 +120,6 @@ export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: A
     group: '治理与账务',
     icon: <AuditOutlined />,
     children: [
-      {label: '审计与报表', path: '/ops/audit', icon: <AuditOutlined />},
       {label: '对账看板', path: '/ops/reconcile', icon: <ReconciliationOutlined />},
       {label: '模型不生效率', path: '/ops/ineffectiveness', icon: <ApiOutlined />},
     ],
@@ -196,6 +195,7 @@ export default function AdminLayout() {
   }, [nav, location.pathname]);
   // 运营入口用户菜单的「修改密码」弹层（console-ui.md §5.3；企业入口不提供）
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [siderCollapsed, setSiderCollapsed] = useState(false);
 
   // 前端路由守卫：当前入口域无令牌 → 回对应入口登录页（另一域令牌不认；会话语义见 T02）
   if (!accessToken(domain)) {
@@ -229,10 +229,26 @@ export default function AdminLayout() {
   };
 
   return (
-    <Layout style={{minHeight: '100vh'}}>
+    <Layout data-testid="admin-layout" style={{height: '100dvh', overflow: 'hidden'}}>
       {inOps && <ChangePasswordModal open={passwordOpen} onCancel={() => setPasswordOpen(false)} />}
-      <Layout.Sider width={240} collapsible collapsedWidth={64} theme="light" style={{borderRightWidth: 1, borderRightStyle: 'solid', borderRightColor: token.colorBorderSecondary}}>
-        <div style={{padding: token.paddingSM, display: 'flex', alignItems: 'center', gap: token.marginXS}}>
+      <Layout.Sider
+        aria-label="管理端侧栏"
+        width={240}
+        collapsible
+        breakpoint="lg"
+        collapsedWidth={64}
+        onCollapse={setSiderCollapsed}
+        theme="light"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          height: '100dvh',
+          overflow: 'hidden',
+          borderRightWidth: 1,
+          borderRightStyle: 'solid',
+          borderRightColor: token.colorBorderSecondary,
+        }}>
+        <div style={{flex: 'none', padding: token.paddingSM, display: 'flex', alignItems: 'center', justifyContent: siderCollapsed ? 'center' : 'flex-start', gap: token.marginXS}}>
           <span
             style={{
               width: 28,
@@ -247,20 +263,34 @@ export default function AdminLayout() {
             }}>
             U
           </span>
-          <span style={{fontWeight: token.fontWeightStrong, fontSize: token.fontSizeLG}}>UWork 控制台</span>
+          {!siderCollapsed && (
+            <span style={{fontWeight: token.fontWeightStrong, fontSize: token.fontSizeLG}}>UWork 控制台</span>
+          )}
         </div>
         {/* 入口域单一菜单（§5.1）：运营入口只渲染平台运营组，企业入口只渲染企业管理组；无域切换器 */}
-        <Menu
-          mode="inline"
-          items={flatMenuItems(nav)}
-          selectedKeys={selectedKeys}
-          onClick={({key}) => navigate(key)}
-          style={{borderInlineEnd: 'none'}}
-        />
-      </Layout.Sider>
-      <Layout>
-        <Layout.Header
+        <nav
+          aria-label="主导航"
           style={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            overscrollBehavior: 'contain',
+            scrollbarGutter: 'stable',
+          }}>
+          <Menu
+            mode="inline"
+            items={siderCollapsed ? flatMenuItems(nav).filter(item => item !== null && item.type !== 'group') : flatMenuItems(nav)}
+            selectedKeys={selectedKeys}
+            onClick={({key}) => navigate(key)}
+            style={{borderInlineEnd: 'none'}}
+          />
+        </nav>
+      </Layout.Sider>
+      <Layout style={{minWidth: 0, flex: 1}}>
+        <Layout.Header
+          aria-label="管理端顶栏"
+          style={{
+            flex: 'none',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -269,7 +299,7 @@ export default function AdminLayout() {
             borderBottomStyle: 'solid',
             borderBottomColor: token.colorBorderSecondary,
           }}>
-          <Breadcrumb items={breadcrumbTrail(location.pathname, nav, domainLabel)} />
+          <Breadcrumb aria-label="面包屑" items={breadcrumbTrail(location.pathname, nav, domainLabel)} />
           <Flex align="center" gap={token.margin}>
             <Switch
               checkedChildren={<MoonOutlined />}
@@ -291,7 +321,16 @@ export default function AdminLayout() {
             </Dropdown>
           </Flex>
         </Layout.Header>
-        <Layout.Content style={{padding: token.paddingLG}}>
+        <Layout.Content
+          aria-label="管理端主内容"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflow: 'auto',
+            overscrollBehavior: 'contain',
+            scrollbarGutter: 'stable',
+            padding: token.paddingLG,
+          }}>
           <Outlet />
         </Layout.Content>
       </Layout>

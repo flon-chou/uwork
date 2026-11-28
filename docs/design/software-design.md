@@ -1040,6 +1040,8 @@ CREATE TABLE business_diagnostic_event (
 
 本段为本地逻辑表完整 DDL。platform.db 创建全部表，其中 install/operation 仅写 account scope；install.db 仅提取 `business_capability_install`、`business_capability_install_operation` 及其 `uq_capability_active`、`uq_install_operation_active` 索引，且仅写 device scope。应用层按库校验 scope，禁止跨库外键；每个 SQLite 连接均须执行 `PRAGMA foreign_keys=ON`，包括 install.db 裁剪脚本的执行连接；官方 engine.db 不在本脚本中。
 
+启动期结构保护：`init_databases` 完成新库初始化后必须调用 `assert_local_schema(account_dir)`，校验 `business_space.icon` 与 `business_space.color`。账号库缺表或缺少任一新列时抛出 `LocalSchemaError`，`code=LOCAL_SCHEMA_INCOMPATIBLE`，消息列出缺失列并要求备份后重建账号库或执行经批准的迁移。该保护只明确失败，不自动补列、迁移、备份、移动或删除既有账号库；真实账号库处置须由用户单独授权。
+
 ```sql
 PRAGMA foreign_keys=ON;
 PRAGMA journal_mode=WAL;
@@ -1757,12 +1759,12 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 倍率(模型)    = 结构单价(模型) ÷ 结构单价(基准模型)
 ```
 
-- **基准模型**由平台指定并在价格表标注（示例占位：轻量模型，输入 0.21 / 输出 0.84 积分/千 token → 结构单价 0.3675）。
+- **基准模型**由平台指定，并在模型偏好页的倍率详情中标注（示例占位：轻量模型，输入 0.21 / 输出 0.84 积分/千 token → 结构单价 0.3675）。
 - 倍率必须能一眼比较（如「6.9×」），同时**不与四维计价矛盾**：点开倍率详情展示输入/输出/缓存读/缓存写四维单价（`business_model_price` 当轮生效版本），倍率只是四维单价的基准结构压缩。
 - **唯一真源**：倍率由 `business_model_price` 物化生成（管理端发布价格即生效新倍率）；模型网关内部不存在任何用户口径倍率；**不引入外部网关的倍率语义**（成本美元折算、分组折扣等一律不作为用户可见口径——用户实测 new-api 的美元倍率体系与积分制不匹配，已随「自研网关」裁定规避，见 §6.5.2）。
 - 套餐/组织差异**不进倍率**：差异走套餐规则（§5.3），倍率对所有用户同一口径。
 
-### 5.2.3 倍率与实际消耗的偏差解释（写入价格表帮助文案）
+### 5.2.3 倍率与实际消耗的偏差解释（模型偏好页详情）
 
 倍率反映「基准结构」下的相对价；实际消耗取决于真实 token 结构：
 
@@ -1773,7 +1775,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | 长上下文 | 输入侧占比高于 3:1 | 实际更接近输入单价主导 |
 | 调用落在折扣时段（REQ-BILLING-11） | 实际低于倍率粗估 | 分时规则按调用时刻生效；倍率详情展示各时段价 |
 
-价格表提供「精算器」入口：输入预估 token 结构（输入/输出/缓存读/缓存写），按四维单价直接算积分。
+模型偏好页详情承载上述偏差解释，并保留输入/输出/缓存读/缓存写四维单价；预算说明只解释预估与实际结算差异，不提供精算器入口，套餐页不设价格表。
 
 ## 5.3 套餐当前配置、快照与个人/组织差异
 
@@ -1923,12 +1925,12 @@ platform_tail_k = increment_k - user_charge_k
 
 | 项 | 设计 |
 |---|---|
-| 展示位置 | ① 模型选择器（每行悬浮「6.9×」+四维明细卡）；② 模型偏好页（表格列，可排序）；③ 计费页价格表（全模型四维单价+倍率+精算器入口） |
+| 展示位置 | ① 模型选择器（每行悬浮「6.9×」+四维明细卡）；② 模型偏好页（表格列与展开详情）；套餐页不设价格表或精算器 |
 | 数据来源与刷新 | 云端 `GET /api/v1/pricing`（公开只读接口，含 `rate_version` 与生效时间）；登录时、每日、进入相关页面时拉取；客户端缓存带版本号 |
-| 变更生效与通知 | 管理端发布新 `rate_version` → 新轮次按新价计费（历史批次不追溯）；价格表页顶公告条+变更前系统通知（默认提前 7 天，管理端可配，载体见 client.md US-CLI-57 通知事件登记表） |
+| 变更生效与通知 | 管理端发布新 `rate_version` → 新轮次按新价计费（历史批次不追溯）；模型偏好页顶公告条+变更前系统通知（默认提前 7 天，管理端可配，载体见 client.md US-CLI-57 通知事件登记表） |
 | 数据缺失 | 倍率与单价显示「未知」，选择器允许选择但预检会按保守上限估价；**禁止填假值** |
-| 口径一致性 | 三处展示同源同值；界面不得出现第二套倍率（如「美元价」「网关价」） |
-| 分时价（REQ-BILLING-11） | 价格表列出各模型时段规则（如「夜间 00:00–08:00 输入 5 折【示例】」，数值示例占位指向 DECISION-29）；倍率详情悬浮卡同步展示时段价；无规则模型不显示时段条目 |
+| 口径一致性 | 两处展示同源同值；界面不得出现第二套倍率（如「美元价」「网关价」） |
+| 分时价（REQ-BILLING-11） | 模型选择器悬浮卡与模型偏好页详情列出各模型时段规则（如「夜间 00:00–08:00 输入 5 折【示例】」，数值示例占位指向 DECISION-29）；无规则模型不显示时段条目 |
 
 **价格公告数据半边（2026-11-20 阶段 3 Q-8 裁定登记）**：`GET /api/v1/pricing` 响应增 `upcoming` 字段——未来生效版本（生效时间＋新旧四维价对照）；公告提前天数落配置键 `pricing.announce_lead_days`（管理端可改，默认 7 天；基准模型配置键 `pricing.base_model_id` 见 §6.9）。`pricing.announce_lead_days` 的管理端改值载体＝`GET/PUT /api/v1/admin/pricing-config`（2026-11-20 Q-13 裁定登记；operator 鉴权＋写审计，错误码随实现登记）。
 
@@ -2018,9 +2020,9 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | REQ-BILLING-03 | 绕过客户端直调网关：无轮、伪账号/设备/主体、closed 重放各拒绝且上游请求数为 0；耗尽只完成已发单次调用，后续工具/重试/总结/记忆调用数为 0 |
 | REQ-BILLING-04 | 100 并发注入共享主体和成员额度：用户累计实扣不超过初始余额/余量，剩余额度不负；其他在途已观测消耗影响新准入。重复终态、流断、网关重启、事件漏报/伪造均无双扣；账本 UPDATE/DELETE 拒绝（MySQL 待实测） |
 | REQ-BILLING-05 | 个人/组织互不侵占；组织余额为 0 或成员月额度为 0 独立阻断。算例 3 实扣 50、平台 32.25、used=10000；充值不补扣，平台承担不混用户 consume/额度，实际成本独立可查 |
-| REQ-BILLING-09 | 三处展示同源同值；缺失显示「未知」；变更公告与新版本生效时点断言 |
+| REQ-BILLING-09 | 两处展示同源同值；缺失显示「未知」；变更公告与新版本生效时点断言 |
 | REQ-BILLING-10 | 注册即自动发放体验批次一次；重复注册（同邮箱）不重复发放；体验额度限额（模型集/档位）在预检生效；用尽走常规拦截与转化引导 |
-| REQ-BILLING-11 | 时段规则发布重叠被拦截（红验）；跨零点两段调用按各自时刻分价（算例 4 固化为单测）；无命中回落基础价；预检按当前时段估价；价格表与倍率详情展示时段价 |
+| REQ-BILLING-11 | 时段规则发布重叠被拦截（红验）；跨零点两段调用按各自时刻分价（算例 4 固化为单测）；无命中回落基础价；预检按当前时段估价；模型选择器悬浮卡与模型偏好页详情展示时段价 |
 | 算例回归 | §5.10 四个算例固化为计价单元测试，输入 usage 断言积分分毫不差 |
 
 ## 5.12 订阅订单类型、催缴重试任务与退款/开票联动（US-CLI-73/US-ENT-16；2026-11-07 设计轮增补）
@@ -2264,7 +2266,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 |---|---|---|
 | POST | `/api/v1/model-gateway/v1/chat/completions` | OpenAI 协议网关出口；四关联鉴权与计量见 §5.5.2 |
 | POST | `/api/v1/model-gateway/anthropic/v1/messages` | Anthropic 协议网关出口；鉴权双头兼容，协议与用量映射沿用既有契约 |
-| POST / DELETE | `/api/v1/devices`、`/api/v1/gateway-tokens`、`/api/v1/gateway-tokens/{id}` | 设备注册、网关令牌签发与吊销 |
+| POST / DELETE | `/api/v1/devices`、`/api/v1/gateway-tokens`、`/api/v1/gateway-tokens/{id}` | 设备注册、网关令牌签发与吊销；签发要求登录会话绑定设备与请求 `device_id` 一致 |
 | GET | `/api/v1/models` | 登录态模型目录：业务默认值、系统计算的适配元数据与生效用户价格 |
 | GET / POST | `/api/v1/admin/channels` | 渠道卡片列表与创建；创建落库前强制连接预检 |
 | POST | `/api/v1/admin/channels/preflight` | 保存密钥前的一次性连接预检，不落库、不保存密钥 |
@@ -2286,7 +2288,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 Anthropic 出口鉴权双头兼容：`x-api-key` 优先，回落 `Authorization: Bearer`；两类请求头在两口同义。上游协议由模型适配器解析，`openai` 转发至 `{base_url}/chat/completions`，`anthropic` 转发至 `{base_url}/v1/messages` 并附 `anthropic-version: 2023-06-01`，鉴权使用渠道密钥。入口协议与候选渠道协议必须一致，不一致显式 400 拒绝。Anthropic 请求 DTO 白名单为 `model/messages/system/max_tokens/stream/thinking/temperature/top_p`，白名单外顶层字段显式拒绝。用量映射为 `input_tokens/output_tokens → prompt_tokens/completion_tokens`、`cache_read_input_tokens/cache_creation_input_tokens → 缓存读/写`；流式在 `message_start` 吸收输入与缓存字段，在 `message_delta` 归并输出字段。
 
-错误码（唯一登记）：`GATEWAY_TOKEN_INVALID`（401）、`GATEWAY_MODEL_NOT_FOUND`（404，模型不在可用目录或已下架并附原因）、`GATEWAY_CHANNEL_UNAVAILABLE`（503，无可用渠道或切换穷尽）、`GATEWAY_PARAM_REJECTED`（400，白名单外字段）、`GATEWAY_UPSTREAM_ERROR`（502，附 `http_status`）、`MODEL_NOT_READY`（409，模型未上架或缺适配元数据、启用渠道、用户价格或供应商成本价）、`PLAN_CONFIG_CHANGED`（409，套餐配置在浏览与下单或编辑之间变化）。
+错误码（唯一登记）：`GATEWAY_TOKEN_INVALID`（401/403/404，会话无效、设备不属于当前账号/会话绑定设备不一致、设备或令牌不存在）、`GATEWAY_MODEL_NOT_FOUND`（404，模型不在可用目录或已下架并附原因）、`GATEWAY_CHANNEL_UNAVAILABLE`（503，无可用渠道或切换穷尽）、`GATEWAY_PARAM_REJECTED`（400，白名单外字段）、`GATEWAY_UPSTREAM_ERROR`（502，附 `http_status`）、`MODEL_NOT_READY`（409，模型未上架或缺适配元数据、启用渠道、用户价格或供应商成本价）、`PLAN_CONFIG_CHANGED`（409，套餐配置在浏览与下单或编辑之间变化）。
 
 ---
 
@@ -2617,9 +2619,13 @@ Anthropic 出口鉴权双头兼容：`x-api-key` 优先，回落 `Authorization:
 ## 7.14 设备身份与注册协议（2026-11-19 阶段 2 裁定 Q-6：完整协议本阶段落地；US-CLI-67 用户面仍 P2）
 
 - **密钥对**：客户端主进程在首次设备注册时生成 Ed25519 密钥对；私钥仅存 OS 钥匙串（§1.4 凭证红线），永不离开设备、不写数据根；`device.json`（§1.3）登记设备 ID 与公钥指纹。
+- **应用身份（2026-11-27 T1b 裁定）**：Electron 主进程在 ready 前通过官方 `app.setName("uwork-client")` 与 `app.setPath("userData", <appData>/uwork-client)` 固定 canonical userData；开发、直接运行构建产物与打包形态共用该身份，禁止依赖默认 `Electron` 目录或用户绝对路径。
 - **指纹**：`public_key_fingerprint = SHA-256(公钥 DER)` 十六进制；注册时连同公钥本体上送，云端校验指纹与公钥一致性后落 `business_device`（§2.7.1）。**唯一性与幂等绑定（2026-11-20 底座整改 T01/T03 登记）**：唯一键 `(account_id, public_key_fingerprint)`（§2.7.1 `uq_device_account_key`）；每次建立登录会话仍调用云端幂等登记/绑定，不以本地映射存在跳过云端绑定；吊销记录不自动复活（同账号同指纹吊销后不得注册新建设备行）。
-- **注册**：`POST /api/v1/devices`（登录态；body=名称/平台/公钥/指纹）→ 云端生成 short_id 返回 device_id；同账号多设备各自独立注册。客户端侧设备密钥只初始化一次：仅以「明确不存在」为初始化条件，网络/读取失败不生成新私钥；并发登记收敛为一组密钥，云端成功后本地写失败可安全重试。
+- **本地预检**：云端 `POST /api/v1/devices` 前先经票据通道 `GET /v1/device/identity?account_id=...` 读取 `device.json`。无记录返回 404；有记录时返回全局 `public_key_fingerprint`、按账号 `device_id`（未登记账号为 null）与 `registered`。当前密钥指纹与全局指纹不一致时立即拒绝，云端注册调用次数必须为 0。
+- **注册**：流程固定为本地密钥读取/生成 → `GET /v1/device/identity` 预检 → `POST /api/v1/devices` → 本地 `POST /v1/device/identity` 登记；预检失败不得调用云端。云端登记返回 short_id device_id，同账号多设备各自独立注册。客户端侧设备密钥只初始化一次：仅以「明确不存在」为初始化条件，网络/读取失败不生成新私钥；并发登记收敛为一组密钥。云端成功后本地写失败可安全重试，但本次账号运行时建立立即终止，不保存会话、不签发网关令牌。
+- **本地冲突错误**：`LOCAL_DEVICE_IDENTITY_MISMATCH`（409，全局公钥指纹不一致）、`LOCAL_DEVICE_ACCOUNT_CONFLICT`（409，同账号已绑定其他云端设备）；响应 `detail` 为 `{code,message,trace_id}`，不再只返回裸文本或 `HTTP n`。客户端对未携带结构化 code 的注册/预检失败统一聚合为 `DEVICE_REGISTRATION_FAILED`，保留原始 `detail/status/trace_id`，不得静默降级。
 - **吊销与生命周期**：网关令牌吊销（§6.9）即失效该设备调用面；设备查看/下线用户面属 US-CLI-67（P2），云端本阶段提供内部吊销接口位、不做用户界面。**吊销不复活（2026-11-20 底座整改 T03 登记）**：同账号同指纹的吊销（revoked）设备行不得被注册回读、也不得新建同指纹行——注册请求拒绝（`DEVICE_REVOKED`，409）；须换新密钥对重新登记新指纹。
+- **令牌设备绑定**：网关令牌签发要求登录会话已绑定设备，且 `principal.device_id` 与请求 `device_id` 完全一致；不一致返回 `GATEWAY_TOKEN_INVALID` 403，且不得写令牌行。设备指纹查询按 `account_id + public_key_fingerprint` 联合条件执行，禁止跨账号 `findFirst`。
 - **调用关联**：网关四关联校验（架构 §4）取 device_id＋网关令牌；指纹用于注册时防伪造与后续安全轮升级位，不做逐调用验签（性能边界，如实披露）。
 
 ---

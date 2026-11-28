@@ -7,6 +7,8 @@
     "/knowledge",
     "/billing?tab=usage",
     "/billing?tab=plans",
+    "/library?type=expert",
+    "/library?type=capability",
     "/organization",
     "/settings/appearance",
     "/settings/models",
@@ -21,7 +23,13 @@
     "/register?qa=guest",
     "/forgot?qa=guest",
     "/invite?qa=guest",
-    "/not-found"
+    "/not-found",
+    "/library?type=expert&qa=empty",
+    "/billing?tab=plans&qa=empty",
+    "/library?type=expert&qa=error",
+    "/billing?tab=plans&qa=error",
+    "/library?type=expert&qa=loading",
+    "/billing?tab=plans&qa=loading"
   ],
   "results": [
     {
@@ -101,7 +109,12 @@
           "reverse": false,
           "atBottom": true
         },
-        "composer": "输入内容"
+        "composer": "输入内容",
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -181,7 +194,12 @@
           "reverse": false,
           "atBottom": true
         },
-        "composer": "输入内容"
+        "composer": "输入内容",
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -190,7 +208,7 @@
       "screenshot": "experts-light.png",
       "audit": {
         "brightness": "light",
-        "textLength": 176,
+        "textLength": 153,
         "violations": [],
         "geometry": [
           {
@@ -248,16 +266,18 @@
             24,
             24,
             24,
-            24,
             24
           ],
           "default": [],
-          "large": [
-            36
-          ]
+          "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -266,7 +286,7 @@
       "screenshot": "experts-dark.png",
       "audit": {
         "brightness": "dark",
-        "textLength": 176,
+        "textLength": 153,
         "violations": [],
         "geometry": [
           {
@@ -319,7 +339,6 @@
         ],
         "buttonSizes": {
           "small": [
-            24,
             24,
             24,
             24,
@@ -328,12 +347,15 @@
             24
           ],
           "default": [],
-          "large": [
-            36
-          ]
+          "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -342,7 +364,7 @@
       "screenshot": "capabilities-light.png",
       "audit": {
         "brightness": "light",
-        "textLength": 269,
+        "textLength": 270,
         "violations": [],
         "geometry": [
           {
@@ -409,7 +431,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -418,7 +445,7 @@
       "screenshot": "capabilities-dark.png",
       "audit": {
         "brightness": "dark",
-        "textLength": 269,
+        "textLength": 270,
         "violations": [],
         "geometry": [
           {
@@ -485,7 +512,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -562,7 +594,12 @@
           ]
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -639,7 +676,12 @@
           ]
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -648,7 +690,7 @@
       "screenshot": "billing-tab-usage-light.png",
       "audit": {
         "brightness": "light",
-        "textLength": 148,
+        "textLength": 1159,
         "violations": [],
         "geometry": [
           {
@@ -707,11 +749,18 @@
             24,
             24
           ],
-          "default": [],
+          "default": [
+            32
+          ],
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": "用量",
+        "tabpanelCount": 1
       }
     },
     {
@@ -720,7 +769,7 @@
       "screenshot": "billing-tab-usage-dark.png",
       "audit": {
         "brightness": "dark",
-        "textLength": 148,
+        "textLength": 1159,
         "violations": [],
         "geometry": [
           {
@@ -773,6 +822,412 @@
         ],
         "buttonSizes": {
           "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": "用量",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/billing?tab=plans",
+      "brightness": "light",
+      "screenshot": "billing-tab-plans-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 486,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            32,
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": "套餐",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/billing?tab=plans",
+      "brightness": "dark",
+      "screenshot": "billing-tab-plans-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 486,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            32,
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": "套餐",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/library?type=expert",
+      "brightness": "light",
+      "screenshot": "library-type-expert-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 172,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": "专家",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/library?type=expert",
+      "brightness": "dark",
+      "screenshot": "library-type-expert-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 172,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": "专家",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/library?type=capability",
+      "brightness": "light",
+      "screenshot": "library-type-capability-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 156,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
             24,
             24,
             24,
@@ -783,93 +1238,21 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": "能力",
+        "tabpanelCount": 1
       }
     },
     {
-      "route": "/billing?tab=plans",
-      "brightness": "light",
-      "screenshot": "billing-tab-plans-light.png",
-      "audit": {
-        "brightness": "light",
-        "textLength": 785,
-        "violations": [],
-        "geometry": [
-          {
-            "kind": "session-row",
-            "height": 32,
-            "paddingInlineStart": 12,
-            "titleCenterDelta": 0,
-            "hasInlineTime": false
-          },
-          {
-            "kind": "session-row",
-            "height": 32,
-            "paddingInlineStart": 12,
-            "titleCenterDelta": 0,
-            "hasInlineTime": false
-          },
-          {
-            "kind": "session-row",
-            "height": 32,
-            "paddingInlineStart": 12,
-            "titleCenterDelta": null,
-            "hasInlineTime": false
-          },
-          {
-            "kind": "session-row",
-            "height": 32,
-            "paddingInlineStart": 12,
-            "titleCenterDelta": 0,
-            "hasInlineTime": false
-          },
-          {
-            "kind": "session-row",
-            "height": 32,
-            "paddingInlineStart": 12,
-            "titleCenterDelta": 0,
-            "hasInlineTime": false
-          },
-          {
-            "kind": "nav-alignment",
-            "delta": 0
-          },
-          {
-            "kind": "nav-alignment",
-            "delta": 0
-          },
-          {
-            "kind": "nav-alignment",
-            "delta": 0
-          }
-        ],
-        "buttonSizes": {
-          "small": [
-            24,
-            24,
-            24,
-            24,
-            24,
-            24
-          ],
-          "default": [
-            32,
-            32,
-            32
-          ],
-          "large": []
-        },
-        "scroll": null,
-        "composer": null
-      }
-    },
-    {
-      "route": "/billing?tab=plans",
+      "route": "/library?type=capability",
       "brightness": "dark",
-      "screenshot": "billing-tab-plans-dark.png",
+      "screenshot": "library-type-capability-dark.png",
       "audit": {
         "brightness": "dark",
-        "textLength": 785,
+        "textLength": 156,
         "violations": [],
         "geometry": [
           {
@@ -929,15 +1312,16 @@
             24,
             24
           ],
-          "default": [
-            32,
-            32,
-            32
-          ],
+          "default": [],
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": "能力",
+        "tabpanelCount": 1
       }
     },
     {
@@ -1012,7 +1396,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1087,7 +1476,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1130,7 +1524,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1173,7 +1572,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1225,7 +1629,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1277,7 +1686,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1330,7 +1744,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1383,7 +1802,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1439,7 +1863,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1495,7 +1924,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1540,7 +1974,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1585,7 +2024,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1630,7 +2074,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1675,7 +2124,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1750,7 +2204,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1825,7 +2284,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1905,7 +2369,12 @@
           "reverse": false,
           "atBottom": true
         },
-        "composer": "输入内容"
+        "composer": "输入内容",
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -1985,7 +2454,12 @@
           "reverse": false,
           "atBottom": true
         },
-        "composer": "输入内容"
+        "composer": "输入内容",
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2060,12 +2534,17 @@
         },
         "scroll": {
           "top": 0,
-          "height": 730,
+          "height": 732,
           "contentHeight": 4327,
           "reverse": true,
           "atBottom": true
         },
-        "composer": "输入内容"
+        "composer": "输入内容",
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2140,12 +2619,17 @@
         },
         "scroll": {
           "top": 0,
-          "height": 730,
+          "height": 732,
           "contentHeight": 4327,
           "reverse": true,
           "atBottom": true
         },
-        "composer": "输入内容"
+        "composer": "输入内容",
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2163,7 +2647,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2181,7 +2670,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2199,7 +2693,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2217,7 +2716,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2235,7 +2739,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2253,7 +2762,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2262,7 +2776,7 @@
       "screenshot": "invite-qa-guest-light.png",
       "audit": {
         "brightness": "light",
-        "textLength": 134,
+        "textLength": 124,
         "violations": [],
         "geometry": [],
         "buttonSizes": {
@@ -2271,7 +2785,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2280,7 +2799,7 @@
       "screenshot": "invite-qa-guest-dark.png",
       "audit": {
         "brightness": "dark",
-        "textLength": 134,
+        "textLength": 124,
         "violations": [],
         "geometry": [],
         "buttonSizes": {
@@ -2289,7 +2808,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2309,7 +2833,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2329,7 +2858,956 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
+      }
+    },
+    {
+      "route": "/library?type=expert&qa=empty",
+      "brightness": "light",
+      "screenshot": "library-type-expert-qa-empty-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 145,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": true,
+        "error": false,
+        "loading": false,
+        "selectedTab": "专家",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/library?type=expert&qa=empty",
+      "brightness": "dark",
+      "screenshot": "library-type-expert-qa-empty-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 145,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": true,
+        "error": false,
+        "loading": false,
+        "selectedTab": "专家",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/billing?tab=plans&qa=empty",
+      "brightness": "light",
+      "screenshot": "billing-tab-plans-qa-empty-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 243,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": true,
+        "error": false,
+        "loading": false,
+        "selectedTab": "套餐",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/billing?tab=plans&qa=empty",
+      "brightness": "dark",
+      "screenshot": "billing-tab-plans-qa-empty-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 243,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": true,
+        "error": false,
+        "loading": false,
+        "selectedTab": "套餐",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/library?type=expert&qa=error",
+      "brightness": "light",
+      "screenshot": "library-type-expert-qa-error-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 155,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": true,
+        "loading": false,
+        "selectedTab": "专家",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/library?type=expert&qa=error",
+      "brightness": "dark",
+      "screenshot": "library-type-expert-qa-error-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 155,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": true,
+        "loading": false,
+        "selectedTab": "专家",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/billing?tab=plans&qa=error",
+      "brightness": "light",
+      "screenshot": "billing-tab-plans-qa-error-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 225,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": true,
+        "loading": false,
+        "selectedTab": "套餐",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/billing?tab=plans&qa=error",
+      "brightness": "dark",
+      "screenshot": "billing-tab-plans-qa-error-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 225,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [
+            32,
+            32
+          ],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": true,
+        "loading": false,
+        "selectedTab": "套餐",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/library?type=expert&qa=loading",
+      "brightness": "light",
+      "screenshot": "library-type-expert-qa-loading-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 140,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": true,
+        "selectedTab": "专家",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/library?type=expert&qa=loading",
+      "brightness": "dark",
+      "screenshot": "library-type-expert-qa-loading-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 140,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": [
+            36
+          ]
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": true,
+        "selectedTab": "专家",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/billing?tab=plans&qa=loading",
+      "brightness": "light",
+      "screenshot": "billing-tab-plans-qa-loading-light.png",
+      "audit": {
+        "brightness": "light",
+        "textLength": 208,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": true,
+        "selectedTab": "套餐",
+        "tabpanelCount": 1
+      }
+    },
+    {
+      "route": "/billing?tab=plans&qa=loading",
+      "brightness": "dark",
+      "screenshot": "billing-tab-plans-qa-loading-dark.png",
+      "audit": {
+        "brightness": "dark",
+        "textLength": 208,
+        "violations": [],
+        "geometry": [
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": null,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "session-row",
+            "height": 32,
+            "paddingInlineStart": 12,
+            "titleCenterDelta": 0,
+            "hasInlineTime": false
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          },
+          {
+            "kind": "nav-alignment",
+            "delta": 0
+          }
+        ],
+        "buttonSizes": {
+          "small": [
+            24,
+            24,
+            24,
+            24,
+            24
+          ],
+          "default": [],
+          "large": []
+        },
+        "scroll": null,
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": true,
+        "selectedTab": "套餐",
+        "tabpanelCount": 1
       }
     }
   ],
@@ -2410,7 +3888,12 @@
           "reverse": false,
           "atBottom": true
         },
-        "composer": "输入内容"
+        "composer": "输入内容",
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2418,7 +3901,7 @@
       "screenshot": "capabilities-light-detail-drawer.png",
       "audit": {
         "brightness": "light",
-        "textLength": 309,
+        "textLength": 310,
         "violations": [],
         "geometry": [
           {
@@ -2485,7 +3968,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2563,7 +4051,12 @@
           ]
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2571,7 +4064,7 @@
       "screenshot": "billing-tab-plans-light-purchase-modal.png",
       "audit": {
         "brightness": "light",
-        "textLength": 799,
+        "textLength": 500,
         "violations": [],
         "geometry": [
           {
@@ -2641,7 +4134,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": "套餐",
+        "tabpanelCount": 1
       }
     },
     {
@@ -2717,7 +4215,12 @@
           "large": []
         },
         "scroll": null,
-        "composer": null
+        "composer": null,
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
     },
     {
@@ -2791,19 +4294,33 @@
         },
         "scroll": {
           "top": 0,
-          "height": 730,
+          "height": 732,
           "contentHeight": 4327,
           "reverse": true,
           "atBottom": true
         },
-        "composer": "输入内容"
+        "composer": "输入内容",
+        "empty": false,
+        "error": false,
+        "loading": false,
+        "selectedTab": null,
+        "tabpanelCount": 0
       }
+    }
+  ],
+  "sidebarInteractions": [
+    {
+      "route": "/",
+      "collapsedFocus": "展开侧栏",
+      "expandedFocus": "折叠侧栏",
+      "collapsedScreenshot": "root-light-sidebar-collapsed.png",
+      "expandedScreenshot": "root-light-sidebar-expanded.png"
     }
   ],
   "scrollFollow": {
     "initialTop": 0,
     "top": -500,
-    "height": 730,
+    "height": 732,
     "contentHeight": 4327,
     "reverse": true,
     "afterUpwardScroll": -500,

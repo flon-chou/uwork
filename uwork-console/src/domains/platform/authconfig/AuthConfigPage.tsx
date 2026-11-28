@@ -18,7 +18,6 @@ import {
 import {useId, useState, type ReactNode} from 'react';
 import {ApiRequestError, request} from '@/api/http';
 import ConfirmChange from '@/components/ConfirmChange';
-import PageHeader from '@/components/PageHeader';
 
 interface AuthConfigBody {
   version: number;
@@ -40,6 +39,7 @@ interface ImpactPreview {
 export default function AuthConfigPage() {
   const {message} = App.useApp(); // 反馈走 hook 版（禁静态 message，吃主题 context，UI-13）
   const {token} = theme.useToken();
+  const titleId = useId();
   const queryClient = useQueryClient();
   const config = useQuery({
     queryKey: ['auth-config'],
@@ -80,21 +80,19 @@ export default function AuthConfigPage() {
 
   return (
     <>
-      <PageHeader
-        title="登录注册配置"
-        description="登录方式与注册规则（服务端为准；保存前先影响预览并二次确认）"
-      />
-      <ConfigSection
-        title="状态摘要"
-        description="配置版本与最近变更操作人；常量项由服务端强制。">
+      <Typography.Title id={titleId} level={2} style={{marginTop: 0}}>
+        登录注册配置
+      </Typography.Title>
+      <ConfigSection title="状态摘要">
         <Alert
           type="info"
           showIcon
-          title={`当前版本 v${config.data?.version ?? 0}；最近变更操作人：${config.data?.updated_by ?? 'system'}。常量项（邮箱/密码登录、邮箱注册）不可关闭——服务端同口径强制。`}
+          title={`当前版本 v${config.data?.version ?? 0}；最近变更操作人：${config.data?.updated_by ?? 'system'}。常量项（邮箱/密码登录、邮箱注册）不可关闭。`}
         />
       </ConfigSection>
       {config.data && (
         <Form
+          aria-labelledby={titleId}
           layout="vertical"
           onFinish={preview}
           initialValues={normalize(config.data)}
@@ -212,7 +210,7 @@ export default function AuthConfigPage() {
               </Form.Item>
               <Flex align="center" gap={token.margin} wrap="wrap">
                 <Button type="primary" htmlType="submit">
-                  影响预览并发布（二次确认）
+                  预览并发布
                 </Button>
                 <Flex align="center" gap={token.marginXS} wrap="wrap">
                   <Typography.Text>同时强制下线受影响会话：</Typography.Text>
@@ -249,11 +247,13 @@ function ConfigSection({
   description,
   children,
   divider = true,
+  level = 3,
 }: {
   title: string;
   description?: string;
   children: ReactNode;
   divider?: boolean;
+  level?: 2 | 3;
 }) {
   const {token} = theme.useToken();
   const titleId = useId();
@@ -261,7 +261,7 @@ function ConfigSection({
     <section aria-labelledby={titleId}>
       <Typography.Title
         id={titleId}
-        level={2}
+        level={level}
         style={{
           fontSize: token.fontSizeLG,
           lineHeight: 1.4,

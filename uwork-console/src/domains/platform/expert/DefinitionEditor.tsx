@@ -1,6 +1,6 @@
 // 专家定义编辑器（US-PLT-04 界面要点）：分页签 人设/绑定/权限/授权要求/团队。
 // 编辑新版本先经已登记详情 GET 读最新版定义预填（§4.9；目标 ID 来自选中记录）。
-// 对外文案走 §4.8 披露口径：不出现「绝对安全／无法提取／加密不可破解」承诺。
+// 对外披露不出现「绝对安全／无法提取／加密不可破解」承诺。
 
 import {useQuery} from '@tanstack/react-query';
 import {Alert, App, Button, Form, Input, Modal, Tabs} from 'antd';
@@ -91,7 +91,7 @@ export default function DefinitionEditor({
         type="info"
         showIcon
         style={{marginBottom: 16}}
-        title="人设与指令存储在云端并在会话中实时下发，不在本地磁盘留存；平台不对其内容做防提取承诺（§4.8 披露口径）。"
+        title="人设与指令在会话时从云端读取，不在本地磁盘留存；平台无法承诺内容不可被提取。"
       />
       <Form form={form} layout="vertical" onFinish={submit} disabled={busy}>
         {!expert && (
@@ -115,8 +115,7 @@ export default function DefinitionEditor({
             {
               key: 'persona',
               label: '人设',
-              forceRender: true,
-              children: (
+                children: (
                 <Form.Item
                   name="persona"
                   label="人设正文（仅经鉴权 detail 接口内存态下发）"
@@ -128,8 +127,7 @@ export default function DefinitionEditor({
             {
               key: 'bindings',
               label: '绑定',
-              forceRender: true,
-              children: (
+                children: (
                 <Form.Item name="bindings" label="绑定清单 JSON" initialValue="[]">
                   <Input.TextArea rows={5} />
                 </Form.Item>
@@ -138,8 +136,7 @@ export default function DefinitionEditor({
             {
               key: 'permissions',
               label: '权限',
-              forceRender: true,
-              children: (
+                children: (
                 <Form.Item name="permissions" label="权限 JSON" initialValue="[]">
                   <Input.TextArea rows={4} />
                 </Form.Item>
@@ -148,8 +145,7 @@ export default function DefinitionEditor({
             {
               key: 'authorization',
               label: '授权要求',
-              forceRender: true,
-              children: (
+                children: (
                 <Form.Item name="authorization_requirements" label="授权要求 JSON" initialValue="[]">
                   <Input.TextArea rows={4} />
                 </Form.Item>
@@ -158,8 +154,7 @@ export default function DefinitionEditor({
             {
               key: 'team',
               label: '团队',
-              forceRender: true,
-              children: (
+                children: (
                 <Form.Item name="team_config" label="团队配置 JSON（可选）" initialValue="null">
                   <Input.TextArea rows={4} />
                 </Form.Item>

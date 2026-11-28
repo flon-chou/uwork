@@ -48,6 +48,8 @@ async function pageCall(win: BrowserWindow, expression: string): Promise<unknown
 }
 
 export async function runIdentitySmoke(): Promise<boolean> {
+  assert(app.getName() === "uwork-client", "canonical 应用名为 uwork-client");
+  assert(path.basename(app.getPath("userData")) === "uwork-client", "canonical userData 为 uwork-client");
   const win = new BrowserWindow({
     show: false,
     width: 800,

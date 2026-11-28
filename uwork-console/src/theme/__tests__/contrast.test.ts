@@ -107,6 +107,17 @@ describe('UI-1 深色关键配对（getDesignToken + 官方暗色板派生，§3
   });
 });
 
+describe('UI-1 环境阴影 token', () => {
+  it('亮暗 token 使用 petrol/graphite 多层柔影且不承担唯一边界', () => {
+    expect(buildLightTokens(petrolGraphite)!.boxShadowTertiary).toBe(
+      '0 1px 2px rgba(14,116,144,0.04), 0 2px 6px rgba(16,24,40,0.06)',
+    );
+    expect(buildDarkTokens(petrolGraphite)!.boxShadowTertiary).toBe(
+      '0 1px 2px rgba(0,0,0,0.28), 0 4px 12px rgba(14,116,144,0.10)',
+    );
+  });
+});
+
 describe('UI-1 官方派生算法一致性（§3.1：generate 与设计量测表逐位一致）', () => {
   it('主色阶派生（种子 #0E7490）与量测表一致（getDesignToken 应用种子）', () => {
     expect(lightDerived.colorPrimaryBg.toLowerCase()).toBe('#bacecf');

@@ -7,7 +7,7 @@ import type {ColumnsType} from 'antd/es/table';
 import {useState} from 'react';
 import {fetchQuotas, requestQuotaIncrease, setMemberQuota} from '@/api/organization';
 import {useRunOp} from '@/api/runOp';
-import DataTable from '@/components/DataTable';
+import DataTable, {numericCell} from '@/components/DataTable';
 import PageHeader from '@/components/PageHeader';
 import {useMyOrganization} from '../workspace/WorkspacePage';
 
@@ -38,7 +38,7 @@ export default function QuotaPage() {
     remaining_credits: string;
   }> = [
     {title: '成员', dataIndex: 'email'},
-    {title: '已用/额度', render: (_, row) => `${row.used_credits} / ${row.quota_credits}`},
+    {title: '已用/额度', align: 'right', onCell: numericCell, render: (_, row) => `${row.used_credits} / ${row.quota_credits}`},
     {
       title: '余量水位',
       render: (_, row) => {

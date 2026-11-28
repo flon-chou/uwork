@@ -40,11 +40,12 @@ beforeEach(() => {
 });
 
 describe('AuthConfigPage', () => {
-  it('协同配置登录 Tab 不渲染整页 Card', async () => {
+  it('系统配置登录子页只保留 h2 与配置分区，不渲染整页 Card', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, CONFIG)));
     const {container} = renderPage();
 
-    await screen.findByText(/当前版本 v3/);
+    expect(await screen.findByRole('heading', {name: '登录注册配置', level: 2})).toBeInTheDocument();
+    expect(screen.queryByRole('heading', {level: 1})).toBeNull();
     expect(container.querySelector('.ant-card-body')).toBeNull();
   });
 
@@ -79,7 +80,7 @@ describe('AuthConfigPage', () => {
 
     for (const section of sections) {
       const region = screen.getByRole('region', {name: section.name});
-      expect(within(region).getByRole('heading', {name: section.name, level: 2})).toBeInTheDocument();
+      expect(within(region).getByRole('heading', {name: section.name, level: 3})).toBeInTheDocument();
       for (const text of section.texts) {
         expect(within(region).getByText(text)).toBeInTheDocument();
       }
@@ -117,7 +118,7 @@ describe('AuthConfigPage', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderPage();
     await screen.findByText(/当前版本 v3/);
-    await userEvent.click(screen.getByRole('button', {name: /影响预览并发布/}));
+    await userEvent.click(screen.getByRole('button', {name: '预览并发布'}));
     await waitFor(() =>
       expect(screen.getAllByText(/仅用微信登录且未设密码的账号/).length).toBeGreaterThan(0),
     );

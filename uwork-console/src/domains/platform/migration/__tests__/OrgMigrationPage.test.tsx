@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 
 describe('OrgMigrationPage', () => {
-  it('看板三列差异渲染；重发达上限标红提示；Q-7 延后说明呈现', async () => {
+  it('看板三列差异渲染；重发达上限标红提示；当前可用与暂不可用能力说明', async () => {
     const fetchMock = vi.fn(async () => jsonResponse(200, DASHBOARD));
     vi.stubGlobal('fetch', fetchMock);
     const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
@@ -38,7 +38,9 @@ describe('OrgMigrationPage', () => {
         <OrgMigrationPage />
       </QueryClientProvider>,
     );
-    expect(screen.getByText(/建组织引导、组织套餐\/席位开通与 CSV 批量邀请随阶段 4 组织域收口/)).toBeInTheDocument();
+    expect(screen.getByText(/本页提供迁入核验看板、重发/)).toBeInTheDocument();
+    expect(screen.getByText(/CSV 批量邀请暂不可用/)).toBeInTheDocument();
+    expect(screen.queryByText(/Q-7/)).not.toBeInTheDocument();
     expect(screen.getByText(/不迁移旧组织体与用户数据/)).toBeInTheDocument();
     await userEvent.type(screen.getByPlaceholderText('组织 ID'), 'org1');
     await userEvent.click(screen.getByText('查看看板'));

@@ -97,10 +97,10 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
     ? [...sidebarSession.by_session, ...sidebarSession.spaces.flatMap((space) => space.sessions)]
       .find((session) => session.session_id === sessionId)
     : undefined;
-  const catalogUnavailable = modelsQuery.data?.overlay_available === false;
+  const catalogUnavailable = modelsQuery.isError || modelsQuery.data?.overlay_available === false;
   const visibleModels = useMemo(
-    () => applySpaceModelPolicy(modelsQuery.data?.models ?? [], selectedSpace),
-    [modelsQuery.data, selectedSpace],
+    () => catalogUnavailable ? [] : applySpaceModelPolicy(modelsQuery.data?.models ?? [], selectedSpace),
+    [modelsQuery.data, selectedSpace, catalogUnavailable],
   );
 
   useEffect(() => {
@@ -231,6 +231,10 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
     if (!text.trim() || stream.running || switchingModel || draftSend.state.status === "creating") return;
     if (modelsQuery.isPending) {
       setModelNotice({ kind: "warning", text: "模型加载中，请稍候" });
+      return;
+    }
+    if (catalogUnavailable) {
+      setModelNotice({ kind: "warning", text: "模型目录暂不可达，请检查网络后重试" });
       return;
     }
     if (modelId === null || !visibleModels.some(

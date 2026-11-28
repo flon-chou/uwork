@@ -129,6 +129,7 @@ describe('DefinitionEditor 分页签与必填校验', () => {
     await waitFor(() =>
       expect(screen.getByLabelText(/人设正文/)).toHaveValue('新版人设正文（调整语气）'),
     );
+    await userEvent.click(screen.getByRole('tab', {name: '绑定'}));
     expect(screen.getByLabelText(/绑定清单/)).toHaveValue('[{"capability_id":"c1","kind":"skill"},{"capability_id":"c2","kind":"connector"}]');
     // 保存为新版本草稿
     await userEvent.click(screen.getByText('保存为新版本草稿'));
@@ -213,7 +214,7 @@ describe('ExpertsPage 列表与入口', () => {
   });
 });
 
-describe('对外文案禁语断言（§4.8 三禁语）', () => {
+describe('对外文案禁语断言', () => {
   it('专家页面任何渲染路径不出现「绝对安全／无法提取／加密不可破解」', async () => {
     vi.stubGlobal('fetch', stubDetailFetch(EXPERT_DETAIL));
     const {container} = renderWithClient(<ExpertsPage />);
@@ -233,6 +234,9 @@ describe('对外文案禁语断言（§4.8 三禁语）', () => {
     expect(editorText).not.toContain('绝对安全');
     expect(editorText).not.toContain('无法提取');
     expect(editorText).not.toContain('加密不可破解');
+    expect(editorText).not.toContain('§4.8');
+    expect(editorText).toContain('人设与指令在会话时从云端读取，不在本地磁盘留存；平台无法承诺内容不可被提取。');
     expect(editorText).toContain('不在本地磁盘留存');
+    expect(editor.queryByText('绑定清单 JSON')).not.toBeInTheDocument();
   });
 });

@@ -51,9 +51,16 @@ describe("ModelPicker", () => {
     );
     unmount();
     wrapper(<ModelPicker models={[]} value={null} onChange={vi.fn()} catalogUnavailable />);
-    expect(screen.getByRole("button", { name: "暂无可用模型" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "模型目录暂不可达" })).toHaveAttribute(
       "title", "模型目录暂不可达，请检查网络后重试",
     );
+  });
+
+  it("目录不可达时官方卡也不进入下拉", () => {
+    wrapper(<ModelPicker models={[model("m-a")]} value="m-a" onChange={vi.fn()} catalogUnavailable />);
+    expect(screen.getByRole("button", { name: "模型目录暂不可达" })).toBeDisabled();
+    expect(screen.queryByLabelText("模型")).toBeNull();
+    expect(screen.queryByText("m-a")).toBeNull();
   });
 
   it("每次可用模型选择只回调一次", async () => {

@@ -80,6 +80,17 @@ describe("消费明细页（T-d04 半边）", () => {
     expect(consoleError.mock.calls.flat().join(" ")).not.toContain("same key");
   });
 
+  it("同批次同引用的不同流水按时间与积分区分行键", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    stubLedger([
+      { occurred_at: "2026-11-23T01:00:00Z", type: "expire", credits: "-5.0000", lot_id: "lot-trial", ref_type: "lot", ref_id: "lot-trial", precision: "final" },
+      { occurred_at: "2026-11-23T02:00:00Z", type: "expire", credits: "-8.0000", lot_id: "lot-trial", ref_type: "lot", ref_id: "lot-trial", precision: "final" },
+    ]);
+    renderBilling();
+    await screen.findAllByText("过期");
+    expect(consoleError.mock.calls.flat().join(" ")).not.toContain("same key");
+  });
+
   it("在途估算与最终实测区分标注（precision）", async () => {
     stubLedger([
       { occurred_at: "2026-11-23T01:00:00Z", type: "consume", credits: "-8.2000", lot_id: "l1", ref_type: "usage", ref_id: "r9", precision: "estimated" },

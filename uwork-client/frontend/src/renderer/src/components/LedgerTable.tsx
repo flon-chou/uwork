@@ -16,7 +16,7 @@ import { formatDateTime } from "../format/datetime";
 import { useLedger } from "../queries/billing";
 
 const TYPE_COLORS: Record<string, string> = {
-  grant: "green", consume: "blue", expire: "default", adjust: "purple", platform_covered: "orange",
+  grant: "success", consume: "blue", expire: "default", adjust: "purple", platform_covered: "orange",
 };
 
 function typeTag(entry: LedgerEntryView) {
@@ -80,7 +80,7 @@ export function LedgerTable({ initialData }: { initialData?: LedgerView }) {
       <Table
         loading={isLoading}
         size="small"
-        rowKey={(entry) => `${entry.lot_id ?? entry.ref_id}-${entry.ref_type}-${entry.ref_id}-${entry.type}`}
+        rowKey={(entry) => `${entry.lot_id ?? entry.ref_id}-${entry.ref_type}-${entry.ref_id}-${entry.type}-${entry.occurred_at}-${entry.credits}-${entry.precision}`}
         columns={COLUMNS}
         dataSource={data?.items ?? []}
         pagination={false}

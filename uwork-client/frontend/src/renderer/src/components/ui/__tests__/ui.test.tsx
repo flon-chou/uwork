@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DangerButton } from "../DangerButton";
 import { DataList } from "../DataList";
 import { CardGrid } from "../CardGrid";
+import { CardTitleButton } from "../CardTitleButton";
 import { PageHeader } from "../PageHeader";
 
 const items = [{ id: "1", title: "第一条" }, { id: "2", title: "第二条" }];
@@ -16,6 +17,16 @@ describe("基础组件", () => {
     expect(onConfirm).not.toHaveBeenCalled();
     await userEvent.click(await screen.findByRole("button", { name: /确\s*认/ }));
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+  });
+
+  it("危险确认初始聚焦取消，Esc 不执行确认", async () => {
+    const onConfirm = vi.fn();
+    render(<DangerButton confirmTitle="确认删除" confirmDescription="此操作不可撤销" onConfirm={onConfirm}>删除</DangerButton>);
+    await userEvent.click(screen.getByRole("button", { name: /删\s*除/ }));
+    const cancel = await screen.findByRole("button", { name: /取\s*消/ });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    await userEvent.keyboard("{Escape}");
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 
   it("DataList 区分加载、空与有数据", () => {
@@ -33,6 +44,18 @@ describe("基础组件", () => {
     const grid = container.firstElementChild as HTMLElement;
     expect(grid).toHaveClass("uw-card-grid");
     expect(grid.style.gridTemplateColumns).toContain("240px");
+  });
+
+  it("CardTitleButton 使用语义按钮、共享类并保留禁用态", async () => {
+    const onClick = vi.fn();
+    const {rerender} = render(<CardTitleButton onClick={onClick}>模型名称</CardTitleButton>);
+    const button = screen.getByTestId("card-title-button");
+    expect(button.tagName).toBe("BUTTON");
+    expect(button).toHaveClass("uw-card-title-button");
+    await userEvent.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    rerender(<CardTitleButton onClick={onClick} disabled>模型名称</CardTitleButton>);
+    expect(button).toBeDisabled();
   });
 
   it("PageHeader 渲染标题、副标题与动作", () => {

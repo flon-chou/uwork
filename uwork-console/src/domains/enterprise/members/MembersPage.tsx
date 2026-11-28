@@ -31,7 +31,7 @@ import {
   changeMemberRole,
 } from '@/api/organization';
 import {useRunOp} from '@/api/runOp';
-import DataTable from '@/components/DataTable';
+import DataTable, {numericCell} from '@/components/DataTable';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
 import {useMyOrganization} from '../workspace/WorkspacePage';
@@ -95,7 +95,7 @@ function MembersTab({orgId, role}: {orgId: string; role: string}) {
     {title: '邮箱', dataIndex: 'email'},
     {title: '角色', dataIndex: 'role', render: value => <Tag>{value}</Tag>},
     {title: '状态', dataIndex: 'status', render: value => <StatusTag status={value} />},
-    {title: '成员版本', dataIndex: 'membership_version'},
+    {title: '成员版本', dataIndex: 'membership_version', align: 'right', onCell: numericCell},
     ...(manager
       ? [
           {

@@ -156,9 +156,35 @@ describe("侧栏折叠（US-CLI-16）", () => {
     expect(sidebar).toHaveAttribute("data-collapsed", "true");
     expect(sidebar).toHaveAttribute("aria-hidden", "true");
     expect(window.uwork.settings.setSidebarCollapsed).toHaveBeenCalledWith(true);
-    await userEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
+    const expand = screen.getByRole("button", { name: "展开侧栏" });
+    await waitFor(() => expect(expand).toHaveFocus());
+    await userEvent.click(expand);
     await waitFor(() => expect(sidebar).toHaveAttribute("data-collapsed", "false"));
     expect(window.uwork.settings.setSidebarCollapsed).toHaveBeenCalledWith(false);
+    await waitFor(() => expect(screen.getByRole("button", { name: "折叠侧栏" })).toHaveFocus());
+  });
+
+  it("键盘 Enter 折叠、Space 展开后焦点落到对应按钮", async () => {
+    renderShell();
+    await screen.findByLabelText("会话与空间列表");
+    const collapse = screen.getByRole("button", { name: "折叠侧栏" });
+    collapse.focus();
+    await userEvent.keyboard("{Enter}");
+    const expand = await screen.findByRole("button", { name: "展开侧栏" });
+    await waitFor(() => expect(expand).toHaveFocus());
+    await userEvent.keyboard(" ");
+    await waitFor(() => expect(screen.getByLabelText("侧栏")).toHaveAttribute("data-collapsed", "false"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "折叠侧栏" })).toHaveFocus());
+  });
+
+  it("展开钮位于主内容之后，避免被后续拖拽页头覆盖", async () => {
+    renderShell();
+    await screen.findByLabelText("会话与空间列表");
+    await userEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
+    const expand = screen.getByRole("button", { name: "展开侧栏" });
+    const main = document.querySelector(".uw-main");
+    expect(main).not.toBeNull();
+    expect(main?.nextElementSibling).toBe(expand);
   });
 
   it("mac 折叠态：展开钮带红绿灯避让量且可点击恢复", async () => {

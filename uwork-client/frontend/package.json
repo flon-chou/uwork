@@ -9,6 +9,7 @@
     "test": "vitest run",
     "smoke:kernel": "electron-vite build && electron out/main/index.js --smoke-kernel",
     "smoke:identity": "electron-vite build && electron out/main/index.js --smoke-identity",
+    "smoke:app-identity": "electron-vite build && electron out/main/index.js --smoke-app-identity",
     "smoke:chat": "electron-vite build && vite build --config chat-smoke.vite.config.mts --base ./ && electron out/main/index.js --smoke-chat"
   },
   "devDependencies": {

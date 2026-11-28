@@ -18,6 +18,12 @@ describe("导航清单", () => {
     }
   });
 
+  it("我的能力已登记但不占底部导航", () => {
+    expect(routeItems.some((item) => item.path === "/library")).toBe(true);
+    expect(routeItems.find((item) => item.path === "/library")?.placement).toBeUndefined();
+    expect(navigationItems("bottom").some((item) => item.path === "/library")).toBe(false);
+  });
+
   it("概览不进入导航清单且路径唯一", () => {
     expect(routeItems.some((item) => item.path === "/home")).toBe(false);
     expect(new Set(routeItems.map((item) => item.path)).size).toBe(routeItems.length);

@@ -1,17 +1,14 @@
-// T-b03 能力市场页组件测试（Q-4 vitest 基建；BV-5 判据）：
-// 三 Tab 切换（kind 查询参数）、四要素渲染（名称/摘要/发布者/版本）、
-// 已安装徽标（点击弹安装详情）、组织白名单外「组织未授权」＋安装按钮禁用并说明、
-// 安装动作经 IPC 编排（下载＋内核安装在主进程，渲染层只触发）。
+// 能力市场页：类别筛选、四要素、已安装徽标跳转我的能力、组织授权与安装 IPC。
 
-import {QueryClient, QueryClientProvider} from "@tanstack/react-query";
-import {fireEvent, render, screen, waitFor} from "@testing-library/react";
-import {MemoryRouter} from "react-router";
-import {afterEach, describe, expect, it, vi} from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import Capabilities from "../pages/Capabilities";
-import type {AuthCallResult} from "../api";
+import type { AuthCallResult } from "../api";
 
 const ok = (body: Record<string, unknown>): Promise<AuthCallResult> =>
-  Promise.resolve({status: 200, body});
+  Promise.resolve({ status: 200, body });
 
 const marketItem = (id: string, kind: string, name: string) => ({
   capability_id: id,
@@ -19,11 +16,11 @@ const marketItem = (id: string, kind: string, name: string) => ({
   publisher: "政务整理组",
   display_name: name,
   summary: "按著录规则整理扫描件",
-  versions: [{version: "1.2.0", archive_sha256: "a".repeat(64), published_at: null}],
+  versions: [{ version: "1.2.0", archive_sha256: "a".repeat(64), published_at: null }],
 });
 
 const marketCalls: string[] = [];
-const installCalls: {capability_id: string; version: string}[] = [];
+const installCalls: { capability_id: string; version: string }[] = [];
 
 const uworkStub = {
   auth: {
@@ -31,12 +28,12 @@ const uworkStub = {
     requestCode: () => ok({}),
     register: () => ok({}),
     login: () => ok({}),
-    restore: () => Promise.resolve({account: null}),
-    logout: () => Promise.resolve({logged_out: true, remote_confirmed: true}),
+    restore: () => Promise.resolve({ account: null }),
+    logout: () => Promise.resolve({ logged_out: true, remote_confirmed: true }),
     reset: () => ok({}),
     resetConfirm: () => ok({}),
   },
-  app: {dataRoot: () => Promise.resolve("/tmp/uwork")},
+  app: { dataRoot: () => Promise.resolve("/tmp/uwork") },
   invite: {
     registerInvited: () => ok({}),
     accept: () => ok({}),
@@ -49,7 +46,7 @@ const uworkStub = {
   org: {
     me: () =>
       ok({
-        organization: {id: "orgaaaaa2222", name: "某局", status: "active"},
+        organization: { id: "orgaaaaa2222", name: "某局", status: "active" },
         role: "member",
         allowed_capability_ids: ["skillaaaa222", "pluginaa2222"],
       }),
@@ -75,29 +72,35 @@ const uworkStub = {
           : kind === "connector"
             ? [marketItem("connaaaaa222", "connector", "文档解析连接器")]
             : [marketItem("pluginaa2222", "plugin", "政务场景包")];
-      return ok({items});
+      return ok({ items });
     },
     installed: () =>
       ok({
         capabilities: [
-          {capability_id: "skillaaaa222", kind: "skill", version: "1.2.0",
-           origin: "marketplace", status: "installed",
-           directory: "/data/capabilities/skills/skillaaaa222"},
+          { capability_id: "skillaaaa222", kind: "skill", version: "1.2.0",
+            origin: "marketplace", status: "installed",
+            directory: "/data/capabilities/skills/skillaaaa222" },
         ],
       }),
-    install: (item: {capability_id: string; version: string}) => {
+    install: (item: { capability_id: string; version: string }) => {
       installCalls.push(item);
-      return ok({capability_id: item.capability_id, status: "installed"});
+      return ok({ capability_id: item.capability_id, status: "installed" });
     },
     uninstall: () => ok({}),
   },
 } as unknown as Window["uwork"];
 
-function renderPage(): void {
-  const queryClient = new QueryClient({defaultOptions: {queries: {retry: false}}});
+function CurrentPath() {
+  const location = useLocation();
+  return <output data-testid="current-path">{location.pathname}{location.search}</output>;
+}
+
+function renderCapabilities(): void {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
+        <CurrentPath />
         <Capabilities />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -111,73 +114,67 @@ describe("Capabilities 市场页", () => {
     installCalls.length = 0;
   });
 
-  it("默认插件 Tab，切换技能/连接器按 kind 拉取（§3.17 ?kind=）", async () => {
+  it("默认插件类别，切换技能/连接器按 kind 拉取", async () => {
     vi.stubGlobal("uwork", uworkStub);
-    renderPage();
+    renderCapabilities();
     expect(await screen.findByText("政务场景包")).toBeInTheDocument();
     expect(marketCalls).toContain("plugin");
-    fireEvent.click(screen.getByRole("tab", {name: /技\s*能/}));
+    fireEvent.click(screen.getByRole("radio", { name: /技\s*能/ }));
     expect(await screen.findByText("公文著录技能")).toBeInTheDocument();
     expect(marketCalls).toContain("skill");
-    fireEvent.click(screen.getByRole("tab", {name: /连\s*接\s*器/}));
+    fireEvent.click(screen.getByRole("radio", { name: /连\s*接\s*器/ }));
     expect(await screen.findByText("文档解析连接器")).toBeInTheDocument();
     expect(marketCalls).toContain("connector");
   });
 
+  it("市场不再提供已安装 Tab 或卸载动作", async () => {
+    vi.stubGlobal("uwork", uworkStub);
+    renderCapabilities();
+    await screen.findByText("政务场景包");
+    expect(screen.queryByRole("tab", { name: /已\s*安\s*装/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /已\s*安\s*装/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /卸\s*载/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "我的能力" })).toHaveAttribute("href", "/library?type=capability");
+  });
+
   it("卡片四要素渲染：名称/摘要/发布者/版本", async () => {
     vi.stubGlobal("uwork", uworkStub);
-    renderPage();
+    renderCapabilities();
     await screen.findByText("政务场景包");
+    const title = screen.getByTestId("card-title-button");
+    expect(title.closest(".ant-card-head-title")).toContainElement(title);
     expect(screen.getByText("按著录规则整理扫描件")).toBeInTheDocument();
     expect(screen.getByText("发布者：政务整理组")).toBeInTheDocument();
     expect(screen.getByText("版本：1.2.0")).toBeInTheDocument();
   });
 
-  it("已安装徽标：点击弹出安装详情（跳转已装管理面入口）", async () => {
+  it("已安装徽标点击跳转我的能力，不在市场内打开管理详情", async () => {
     vi.stubGlobal("uwork", uworkStub);
-    renderPage();
-    fireEvent.click(screen.getByRole("tab", {name: /技\s*能/}));
+    renderCapabilities();
+    fireEvent.click(screen.getByRole("radio", { name: /技\s*能/ }));
     await screen.findByText("会议纪要技能");
-    const badge = screen.getByTestId("installed-skillaaaa222");
-    expect(screen.getAllByText("已安装").length).toBeGreaterThan(0);
-    fireEvent.click(badge);
-    expect(await screen.findByText("来源：能力市场")).toBeInTheDocument();
-    expect(screen.getAllByText("版本：1.2.0").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByTestId("installed-skillaaaa222"));
+    expect(screen.getByTestId("current-path")).toHaveTextContent("/library?type=capability");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("BV-5：组织白名单外「组织未授权」＋安装按钮禁用并说明；白名单内可安装", async () => {
+  it("BV-5：组织白名单外组织未授权且安装禁用，白名单内可安装", async () => {
     vi.stubGlobal("uwork", uworkStub);
-    renderPage();
-    fireEvent.click(screen.getByRole("tab", {name: /技\s*能/}));
+    renderCapabilities();
+    fireEvent.click(screen.getByRole("radio", { name: /技\s*能/ }));
     await screen.findByText("会议纪要技能");
-    // 白名单外：skillbbbb333
     expect(screen.getAllByText("组织未授权").length).toBeGreaterThan(0);
     expect(screen.getByText("安装需组织管理员授权")).toBeInTheDocument();
-    const installButtons = screen.getAllByRole("button", {name: /安\s*装|已\s*安\s*装/});
-    // 未授权项的安装按钮禁用；已装项显示已安装态（不再可装）
+    const installButtons = screen.getAllByRole("button", { name: /安\s*装|已\s*安\s*装/ });
     expect(installButtons.some((button) => button.hasAttribute("disabled"))).toBe(true);
     expect(screen.getAllByText("已安装").length).toBeGreaterThan(0);
   });
 
-  it("已安装清单读取失败时显示失败与重试，不伪装成空态", async () => {
-    vi.stubGlobal("uwork", {
-      ...uworkStub,
-      capabilities: {
-        ...uworkStub.capabilities,
-        installed: () => Promise.resolve({ status: 503, body: { detail: "内核不可达" } }),
-      },
-    });
-    renderPage();
-    fireEvent.click(screen.getByRole("tab", {name: /已\s*安\s*装/}));
-    expect(await screen.findByRole("alert")).toHaveTextContent("本地能力清单读取失败");
-    expect(screen.queryByText("暂无内容")).not.toBeInTheDocument();
-  });
-
   it("安装动作经 IPC 编排（主进程下载＋内核安装）", async () => {
     vi.stubGlobal("uwork", uworkStub);
-    renderPage();
+    renderCapabilities();
     await screen.findByText("政务场景包");
-    const installButton = screen.getByRole("button", {name: /安\s*装/});
+    const installButton = screen.getByRole("button", { name: /安\s*装/ });
     expect(installButton).not.toBeDisabled();
     fireEvent.click(installButton);
     await waitFor(() => expect(installCalls).toHaveLength(1));

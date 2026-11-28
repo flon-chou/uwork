@@ -24,7 +24,7 @@ export function BillingPage() {
     <div className="uw-page">
       <div className="uw-page-inner">
         <PageHeader title="计费与套餐" sub="额度资源、Credits 记录与个人套餐" />
-        {!loggedIn && <Alert type="info" title="登录后查看用量" description="套餐与价格可公开浏览，登录后可查看余额、Credits 记录与订阅。" />}
+        {!loggedIn && <Alert type="info" title="登录后查看用量" description="登录后可查看余额、Credits 记录与订阅。" />}
         <Tabs activeKey={tab} onChange={(next) => setParams({ tab: next })} items={[
           ...(loggedIn ? [{ key: "usage", label: "用量", children: <UsageTab /> }] : []),
           { key: "plans", label: "套餐", children: <PlansTab /> },

@@ -8,6 +8,22 @@
 :root {
   --uw-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
   --uw-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --uw-text-xs: 0.75rem;
+  --uw-text-sm: 0.8125rem;
+  --uw-text-base: 0.875rem;
+  --uw-text-md: 1rem;
+  --uw-text-lg: 1.25rem;
+  --uw-text-xl: 1.75rem;
+  --uw-space-1: 4px;
+  --uw-space-2: 8px;
+  --uw-space-3: 12px;
+  --uw-space-4: 16px;
+  --uw-space-6: 24px;
+  --uw-space-8: 32px;
+  --uw-page-inline: 20px;
+  --uw-page-block-start: 28px;
+  --uw-page-block-end: 36px;
+  --uw-chat-inline: 20px;
   --uw-ease: cubic-bezier(0.4, 0, 0.2, 1);
   --uw-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --uw-t-fast: 120ms;

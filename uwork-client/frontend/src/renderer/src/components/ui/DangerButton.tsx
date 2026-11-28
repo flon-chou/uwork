@@ -2,6 +2,7 @@ import { Button, Modal, type ButtonProps } from "antd";
 import { useState, type ReactNode } from "react";
 
 export interface DangerButtonProps extends Omit<ButtonProps, "danger" | "onClick"> {
+  danger?: boolean;
   confirmTitle: string;
   confirmDescription: ReactNode;
   okText?: string;
@@ -9,7 +10,7 @@ export interface DangerButtonProps extends Omit<ButtonProps, "danger" | "onClick
   children: ReactNode;
 }
 
-export function DangerButton({ confirmTitle, confirmDescription, okText = "确认", onConfirm, children, ...props }: DangerButtonProps) {
+export function DangerButton({ danger = true, confirmTitle, confirmDescription, okText = "确认", onConfirm, children, ...props }: DangerButtonProps) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const confirm = async () => {
@@ -23,9 +24,9 @@ export function DangerButton({ confirmTitle, confirmDescription, okText = "确�
   };
   return (
     <>
-      <Button {...props} danger onClick={() => setOpen(true)}>{children}</Button>
+      <Button {...props} danger={danger} onClick={() => setOpen(true)}>{children}</Button>
       <Modal open={open} title={confirmTitle} onCancel={() => setOpen(false)} onOk={() => void confirm()}
-        okText={okText} cancelText="取消" okButtonProps={{ danger: true }} confirmLoading={loading}>
+        okText={okText} cancelText="取消" okButtonProps={{ danger: true }} cancelButtonProps={{ autoFocus: true }} confirmLoading={loading}>
         {confirmDescription}
       </Modal>
     </>

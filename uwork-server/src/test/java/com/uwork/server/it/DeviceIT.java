@@ -28,6 +28,7 @@ class DeviceIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.uwork.server.gateway.DeviceRepository devices;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
 
     private String accessToken;
@@ -149,13 +150,38 @@ class DeviceIT extends ItBase {
         assertThat(status).isEqualTo("revoked");
     }
 
+    @Test
+    void 两账号同指纹各查自己的设备行() throws Exception {
+        String otherAccess = ItAccounts.registerAndLogin(mvc, mailBox, "same-key-other@example.com");
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("Ed25519");
+        byte[] der = generator.generateKeyPair().getPublic().getEncoded();
+        String sharedFingerprint = cn.hutool.crypto.digest.DigestUtil.sha256Hex(der);
+        String deviceA = registerDeviceWithKey(accessToken, "same-key-a", der, sharedFingerprint);
+        String deviceB = registerDeviceWithKey(otherAccess, "same-key-b", der, sharedFingerprint);
+        String accountA = jdbc.queryForObject(
+                "SELECT id FROM business_account WHERE primary_email = ?",
+                String.class, "device-user@example.com");
+        String accountB = jdbc.queryForObject(
+                "SELECT id FROM business_account WHERE primary_email = ?",
+                String.class, "same-key-other@example.com");
+        assertThat(devices.findByAccountAndFingerprint(accountA, sharedFingerprint).orElseThrow().id())
+                .isEqualTo(deviceA);
+        assertThat(devices.findByAccountAndFingerprint(accountB, sharedFingerprint).orElseThrow().id())
+                .isEqualTo(deviceB);
+    }
+
     private String register() throws Exception {
+        return registerDeviceWithKey(accessToken, "dev", Base64.getDecoder().decode(publicKeyBase64), fingerprint);
+    }
+
+    private String registerDeviceWithKey(
+            String access, String name, byte[] der, String keyFingerprint) throws Exception {
         MvcResult result = mvc.perform(post("/api/v1/devices")
-                        .header("Authorization", "Bearer " + accessToken)
+                        .header("Authorization", "Bearer " + access)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"dev\",\"platform\":\"darwin\","
-                                + "\"public_key\":\"" + publicKeyBase64 + "\","
-                                + "\"public_key_fingerprint\":\"" + fingerprint + "\"}"))
+                        .content("{\"name\":\"" + name + "\",\"platform\":\"darwin\","
+                                + "\"public_key\":\"" + Base64.getEncoder().encodeToString(der) + "\","
+                                + "\"public_key_fingerprint\":\"" + keyFingerprint + "\"}"))
                 .andExpect(status().isOk())
                 .andReturn();
         return com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.device_id");

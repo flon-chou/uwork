@@ -24,12 +24,29 @@ const declaredPaths = [...routeSource.matchAll(/path:\s*"([^"]+)"/g)].map((match
 const expandRoute = (route) => route
   .replace("/chat/:sessionId/:agentId", "/chat/sess-stub/agent-stub")
   .replace("*", "/not-found");
-const routes = declaredPaths.filter((route) => route !== "/settings").map(expandRoute)
-  .flatMap((route) => route === "/billing" ? ["/billing?tab=usage", "/billing?tab=plans"] : [route])
+const baseRoutes = declaredPaths.filter((route) => route !== "/settings").map(expandRoute)
+  .flatMap((route) => route === "/billing"
+    ? ["/billing?tab=usage", "/billing?tab=plans"]
+    : route === "/library"
+      ? ["/library?type=expert", "/library?type=capability"]
+      : [route])
   .map((route) => ["/login", "/register", "/forgot", "/invite"].includes(route) ? `${route}?qa=guest` : route);
+const stateRoutes = ["empty", "error", "loading"].flatMap((state) => [
+  `/library?type=expert&qa=${state}`,
+  `/billing?tab=plans&qa=${state}`,
+]);
+const routes = [...baseRoutes, ...stateRoutes];
 const missingRoutes = declaredPaths.filter((route) => route !== "/settings")
-  .filter((route) => !routes.some((candidate) => candidate.split("?")[0] === expandRoute(route)));
+  .filter((route) => !baseRoutes.some((candidate) => candidate.split("?")[0] === expandRoute(route)));
 if (missingRoutes.length > 0) throw new Error(`审计路由缺少：${missingRoutes.join(", ")}`);
+const requiredRoutes = [
+  "/library?type=expert",
+  "/library?type=capability",
+  "/billing?tab=plans",
+  ...stateRoutes,
+];
+const missingRequired = requiredRoutes.filter((route) => !routes.includes(route));
+if (missingRequired.length > 0) throw new Error(`重点审计路由缺少：${missingRequired.join(", ")}`);
 
 const profile = mkdtempSync(path.join(os.tmpdir(), "uwork-ui-audit-"));
 const server = spawn("pnpm", ["exec", "vite", "--config", "preview/vite.config.ts", "--host", "127.0.0.1"], {
@@ -138,12 +155,33 @@ async function navigate(route, brightness) {
   await evaluate(`localStorage.setItem("uw-qa-mode", ${JSON.stringify(brightness)})`);
   await send("Page.navigate", { url: `${targetUrl}${route}` });
   await waitFor(`document.readyState === "complete" && document.querySelector("#root")?.childElementCount > 0 && document.body.innerText.trim().length > 0`);
+  if (route.includes("qa=empty")) await waitFor(`document.body.innerText.includes("暂无")`);
+  if (route.includes("qa=error")) await waitFor(`Array.from(document.querySelectorAll('[role="alert"]')).some((element) => element.textContent?.includes("失败"))`);
+  if (route.includes("qa=loading")) await waitFor(`Boolean(document.querySelector(".ant-skeleton")) || document.body.innerText.includes("加载中")`);
   await delay(450);
 }
 
 async function screenshot(name) {
   const result = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
   writeFileSync(path.join(outDir, name), Buffer.from(result.data, "base64"));
+}
+
+async function pressKey(key, code, virtualKeyCode) {
+  await send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key,
+    code,
+    text: key === "Enter" ? "\r" : " ",
+    windowsVirtualKeyCode: virtualKeyCode,
+    nativeVirtualKeyCode: virtualKeyCode,
+  });
+  await send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key,
+    code,
+    windowsVirtualKeyCode: virtualKeyCode,
+    nativeVirtualKeyCode: virtualKeyCode,
+  });
 }
 
 const auditFunction = `() => {
@@ -263,6 +301,11 @@ const auditFunction = `() => {
     buttonSizes,
     scroll,
     composer: document.querySelector("textarea")?.getAttribute("placeholder") ?? null,
+    empty: document.body.innerText.includes("暂无内容") || document.body.innerText.includes("暂无在售套餐"),
+    error: Array.from(document.querySelectorAll('[role="alert"]')).some((element) => element.textContent?.includes("失败")),
+    loading: Boolean(document.querySelector(".ant-skeleton")) || document.body.innerText.includes("加载中"),
+    selectedTab: document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() ?? null,
+    tabpanelCount: document.querySelectorAll('[role="tabpanel"]').length,
   };
 }`;
 
@@ -361,6 +404,7 @@ try {
 
   const results = [];
   const interactions = [];
+  const sidebarInteractions = [];
   for (const route of routes) {
     for (const brightness of ["light", "dark"]) {
       await navigate(route, brightness);
@@ -371,6 +415,25 @@ try {
       if (brightness === "light") {
         const interaction = await interactionState(route, name);
         if (interaction !== null) interactions.push(interaction);
+      }
+      if (route === "/" && brightness === "light") {
+        await send("Page.bringToFront");
+        await evaluate(`document.querySelector('[aria-label="折叠侧栏"]')?.focus()`);
+        await pressKey("Enter", "Enter", 13);
+        await waitFor(`document.querySelector('[aria-label="展开侧栏"]') && document.activeElement?.getAttribute("aria-label") === "展开侧栏"`);
+        const collapsedScreenshot = `${name}-sidebar-collapsed.png`;
+        await screenshot(collapsedScreenshot);
+        await pressKey(" ", "Space", 32);
+        await waitFor(`document.querySelector('[aria-label="折叠侧栏"]') && document.activeElement?.getAttribute("aria-label") === "折叠侧栏"`);
+        const expandedScreenshot = `${name}-sidebar-expanded.png`;
+        await screenshot(expandedScreenshot);
+        sidebarInteractions.push({
+          route,
+          collapsedFocus: "展开侧栏",
+          expandedFocus: "折叠侧栏",
+          collapsedScreenshot,
+          expandedScreenshot,
+        });
       }
     }
   }
@@ -397,6 +460,14 @@ try {
   for (const result of results) {
     if (result.audit.textLength < 10) failures.push(`${result.route} ${result.brightness}: 页面为空`);
     if (result.audit.brightness !== result.brightness) failures.push(`${result.route}: 明度未切换为 ${result.brightness}`);
+    if (result.route.includes("qa=empty") && !result.audit.empty) failures.push(`${result.route} ${result.brightness}: 空态未呈现`);
+    if (result.route.includes("qa=error") && !result.audit.error) failures.push(`${result.route} ${result.brightness}: 错误态未呈现`);
+    if (result.route.includes("qa=loading") && !result.audit.loading) failures.push(`${result.route} ${result.brightness}: 加载态未呈现`);
+    if (result.route.startsWith("/library")) {
+      const expectedTab = result.route.includes("type=capability") ? "能力" : "专家";
+      if (result.audit.selectedTab !== expectedTab) failures.push(`${result.route} ${result.brightness}: 当前页内 Tab 不是 ${expectedTab}`);
+      if (result.audit.tabpanelCount !== 1) failures.push(`${result.route} ${result.brightness}: 页内 Tab 面板数量不是 1`);
+    }
     for (const violation of result.audit.violations) failures.push(`${result.route} ${result.brightness}: 对比度 ${violation.ratio} < ${violation.threshold}（${violation.text}）`);
     for (const item of result.audit.geometry) {
       if (item.kind === "session-row") {
@@ -416,6 +487,7 @@ try {
   }
   if (chatResult?.audit.scroll?.atBottom !== true) failures.push("会话滚动跟随：初始加载未停在最新消息底部");
   if (scrollFollow === null || !scrollFollow.preserved) failures.push("会话滚动跟随：上翻后被新内容拽回或未产生可滚动内容");
+  if (sidebarInteractions.length !== 1) failures.push("侧栏键盘折叠/展开审计缺失");
   const seenButtonSizes = new Set(results.flatMap((result) => Object.entries(result.audit.buttonSizes).filter(([, heights]) => heights.length > 0).map(([size]) => size)));
   for (const size of ["small", "default", "large"]) if (!seenButtonSizes.has(size)) failures.push(`按钮三档审计缺少 ${size} 样本`);
   failures.push(...consoleErrors.map((item) => `${item.route}: 控制台 ${item.type} ${item.text}`));
@@ -425,6 +497,7 @@ try {
     routes,
     results,
     interactions,
+    sidebarInteractions,
     scrollFollow,
     consoleErrors,
     failures,

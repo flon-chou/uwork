@@ -1,6 +1,6 @@
 .uw-card-grid {
   display: grid;
-  gap: 12px;
+  gap: var(--uw-space-3);
   align-items: stretch;
 }
 
@@ -12,7 +12,7 @@
 .uw-data-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--uw-space-3);
   min-height: 32px;
 }
 
@@ -28,7 +28,7 @@
 
 .uw-data-row-description {
   color: var(--uw-text-secondary);
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
 }
 
 .uw-page-actions {
@@ -39,7 +39,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--uw-space-3);
 }
 
 .uw-stack {
@@ -53,20 +53,100 @@
 .uw-actions-end {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--uw-space-2);
   margin-top: 12px;
+}
+
+.uw-card-title-button {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  text-box: trim-both cap alphabetic;
+}
+
+.uw-card-title-button:hover {
+  color: var(--uw-action-primary-text);
+}
+
+.uw-card-title-button:focus-visible {
+  outline: 2px solid var(--uw-action-primary-text);
+  outline-offset: 2px;
+}
+
+.uw-card-title-button:disabled {
+  color: var(--uw-text-tertiary);
+  cursor: not-allowed;
+}
+
+@media (forced-colors: active) {
+  .uw-card-title-button {
+    border: 1px solid ButtonText;
+  }
 }
 
 .uw-card-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--uw-space-2);
   margin-top: 12px;
 }
 
 .uw-search-field {
   max-width: 420px;
   margin-bottom: 12px;
+}
+
+.uw-page-link {
+  flex: none;
+  color: var(--uw-action-primary-text);
+  font-size: var(--uw-text-sm);
+}
+
+.uw-market-segment {
+  margin-bottom: 12px;
+}
+
+.uw-library-tabs {
+  display: flex;
+  gap: 24px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--uw-border-subtle);
+}
+
+.uw-library-tab {
+  position: relative;
+  flex: none;
+  min-block-size: 32px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--uw-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.uw-library-tab[aria-selected="true"] {
+  color: var(--uw-action-primary-text);
+}
+
+.uw-library-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  border-bottom: 2px solid currentColor;
+}
+
+.uw-library-tab:focus-visible {
+  outline: 2px solid var(--uw-action-primary-text);
+  outline-offset: 2px;
 }
 
 .uw-calculator-model {
@@ -87,7 +167,7 @@
 
 .uw-ratio-meta,
 .uw-price-band {
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
 }
 
 .uw-price-band {
@@ -108,7 +188,7 @@
 }
 
 .uw-plan-price {
-  font-size: 28px;
+  font-size: var(--uw-text-xl);
 }
 
 .uw-plan-bonus {
@@ -149,7 +229,7 @@
 }
 
 .uw-guest-brand {
-  font-size: 16px;
+  font-size: var(--uw-text-md);
   font-weight: 700;
 }
 

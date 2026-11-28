@@ -26,6 +26,32 @@ function stubLocation(pathname = '/') {
   return assign;
 }
 
+/** 按真实视口宽度回答 AntD 的 min/max-width 媒体查询。 */
+function setLayoutViewport(width: number) {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: vi.fn((query: string) => {
+      const maxWidth = /max-width:\s*([\d.]+)px/.exec(query);
+      const minWidth = /min-width:\s*([\d.]+)px/.exec(query);
+      return {
+        matches: maxWidth
+          ? width <= Number(maxWidth[1])
+          : minWidth
+            ? width >= Number(minWidth[1])
+            : false,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      };
+    }),
+  });
+}
+
 /** 菜单项与面包屑会重复同一文案：只断言「存在／不存在」，不数个数。 */
 function expectVisible(text: string) {
   expect(screen.queryAllByText(text).length, `应渲染「${text}」`).toBeGreaterThan(0);
@@ -37,7 +63,7 @@ function expectAbsent(text: string) {
 
 /** 面包屑按真实导航语义断言完整层级，避免菜单或页标题的同名文本掩盖缺级。 */
 function expectBreadcrumb(titles: string[]) {
-  const breadcrumb = screen.getByRole('navigation');
+  const breadcrumb = screen.getByRole('navigation', {name: '面包屑'});
   expect(within(breadcrumb).getAllByRole('listitem').map(item => item.textContent)).toEqual(titles);
 }
 
@@ -48,7 +74,7 @@ function jsonResponse(status: number, body: unknown) {
   });
 }
 
-/** 布局壳归属查询与协同配置子页有响应；其余一律 404 以暴露意外请求。 */
+/** 布局壳归属查询与系统配置子页有响应；其余一律 404 以暴露意外请求。 */
 function stubFetch() {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const path = String(input);
@@ -129,6 +155,7 @@ function renderEntryRedirect() {
 
 beforeEach(() => {
   vi.unstubAllGlobals();
+  setLayoutViewport(1280);
   stubLocation('/');
   window.localStorage.clear();
 });
@@ -192,17 +219,18 @@ describe('令牌域隔离与入口域门控', () => {
     const fetchMock = stubFetch();
     renderLayout('/ops/accounts');
     expect(await screen.findByText('ops-page-content-accounts')).toBeInTheDocument();
-    // 平台运营分组标题与菜单项均直接平铺；协同配置不再展开登录/邮件二级菜单
+    // 平台运营分组标题与菜单项均直接平铺；系统配置不再展开登录/邮件二级菜单
     [
       '概览',
       '市场供给',
       '模型与计价',
-      '协同配置',
+      '系统配置',
       '运营账号',
       '治理与账务',
       '迁移工具',
       '运营账号管理',
     ].forEach(expectVisible);
+    expectAbsent('审计与报表');
     expect(document.querySelector('.ant-menu-submenu')).toBeNull();
     expect(document.querySelector('.ant-menu-submenu-arrow')).toBeNull();
     // 企业管理 4 组标题均不出现；用户区显示入口域名
@@ -214,13 +242,57 @@ describe('令牌域隔离与入口域门控', () => {
     expect(document.querySelector('.ant-segmented')).toBeNull();
   });
 
-  it('协同配置子路由保持侧栏单入口选中，且不渲染二级菜单', async () => {
+  it('固定视口外壳为侧栏、顶栏与主内容建立独立滚动边界', async () => {
+    storeToken('tok-ops', 'ops');
+    stubFetch();
+    renderLayout('/ops/accounts');
+    await screen.findByText('ops-page-content-accounts');
+
+    expect(screen.getByTestId('admin-layout')).toHaveStyle({
+      height: '100dvh',
+      overflow: 'hidden',
+    });
+    expect(screen.getByLabelText('管理端侧栏')).toHaveStyle({
+      height: '100dvh',
+      overflow: 'hidden',
+      width: '240px',
+    });
+    expect(screen.getByLabelText('管理端侧栏')).not.toHaveClass('ant-layout-sider-collapsed');
+    expect(screen.getByText('UWork 控制台')).toBeInTheDocument();
+    expect(screen.getByRole('navigation', {name: '主导航'})).toHaveStyle({
+      overflowY: 'auto',
+      overscrollBehavior: 'contain',
+    });
+    expect(screen.getByRole('banner', {name: '管理端顶栏'})).toBeInTheDocument();
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+    expect(screen.getByRole('main', {name: '管理端主内容'})).toHaveStyle({
+      overflow: 'auto',
+      overscrollBehavior: 'contain',
+    });
+  });
+
+  it('lg 断点下侧栏自动折叠到 64px，品牌文字隐藏且菜单进入折叠态', async () => {
+    setLayoutViewport(375);
+    storeToken('tok-ops', 'ops');
+    stubFetch();
+    renderLayout('/ops/accounts');
+    await screen.findByText('ops-page-content-accounts');
+
+    const sider = screen.getByLabelText('管理端侧栏');
+    await waitFor(() => expect(sider).toHaveClass('ant-layout-sider-collapsed'));
+    expect(sider).toHaveStyle({width: '64px', minWidth: '64px', maxWidth: '64px'});
+    expect(screen.queryByText('UWork 控制台')).toBeNull();
+    expect(screen.getByRole('menu')).toHaveClass('ant-menu-inline-collapsed');
+    expect(sider.querySelector('.ant-menu-item-group-title')).toBeNull();
+  });
+
+  it('系统配置子路由保持侧栏单入口选中，且不渲染二级菜单', async () => {
     storeToken('tok-ops', 'ops');
     stubFetch();
     renderLayout('/ops/collaboration/mail');
 
     expect(await screen.findByText('ops-page-content-collaboration')).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', {name: /协同配置$/})).toHaveClass('ant-menu-item-selected');
+    expect(screen.getByRole('menuitem', {name: /系统配置$/})).toHaveClass('ant-menu-item-selected');
     expect(document.querySelector('.ant-menu-submenu')).toBeNull();
     expect(document.querySelector('.ant-menu-submenu-arrow')).toBeNull();
   });
@@ -237,7 +309,7 @@ describe('令牌域隔离与入口域门控', () => {
     expect(document.querySelector('.ant-menu-submenu')).toBeNull();
     expect(document.querySelector('.ant-menu-submenu-arrow')).toBeNull();
     // 平台运营分组标题均不出现
-    ['概览', '市场供给', '模型与计价', '协同配置', '运营账号', '治理与账务', '迁移工具', '平台运营'].forEach(expectAbsent);
+    ['概览', '市场供给', '模型与计价', '系统配置', '运营账号', '治理与账务', '迁移工具', '平台运营'].forEach(expectAbsent);
     expectVisible('企业管理');
     expect(document.querySelector('.ant-segmented')).toBeNull();
   });
@@ -294,6 +366,7 @@ describe('令牌域隔离与入口域门控', () => {
     expect(PLATFORM_NAV.flatMap(group => group.children.map(item => item.label))).not.toContain('体验套餐');
     expect(opsPaths).not.toContain('/ops/auth-config');
     expect(opsPaths).not.toContain('/ops/platform/email');
+    expect(opsPaths).not.toContain('/ops/audit');
     expect(opsPaths.filter(path => entPaths.includes(path))).toEqual([]);
   });
 });
@@ -335,19 +408,30 @@ describe('套餐路由', () => {
   });
 });
 
-describe('协同配置路由', () => {
+describe('审计占位路由退役', () => {
+  it('/ops/audit 未注册并按未匹配路径回落', async () => {
+    storeToken('tok-ops', 'ops');
+    stubFetch();
+    renderApp('/ops/audit');
+    expect(await screen.findByRole('heading', {name: '运营概览'})).toBeInTheDocument();
+    expect(screen.queryByText('审计报表为后续迭代计划项')).not.toBeInTheDocument();
+  });
+});
+
+describe('系统配置路由', () => {
   it.each([
     {path: '/ops/collaboration/auth', tab: '登录与注册', heading: '登录注册配置'},
     {path: '/ops/collaboration/mail', tab: '邮件服务', heading: '邮件服务'},
   ])('应用注册 $path，深层链接恢复 $tab 并显示页面面包屑', async ({path, tab, heading}) => {
+    setLayoutViewport(375);
     storeToken('tok-ops', 'ops');
     stubFetch();
     renderApp(path);
 
-    expect(await screen.findByRole('tab', {name: tab})).toHaveAttribute('aria-selected', 'true');
-    expect(await screen.findByRole('heading', {name: heading})).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', {name: /协同配置$/})).toHaveClass('ant-menu-item-selected');
-    expectBreadcrumb(['平台运营', '协同配置', tab]);
+    expect(await screen.findByRole('radio', {name: tab})).toBeChecked();
+    expect(await screen.findByRole('heading', {name: heading, level: 2})).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', {name: /系统配置$/})).toHaveClass('ant-menu-item-selected');
+    expectBreadcrumb(['平台运营', '系统配置', tab]);
   });
 });
 

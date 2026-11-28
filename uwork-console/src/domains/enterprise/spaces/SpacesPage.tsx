@@ -7,7 +7,7 @@ import type {ColumnsType} from 'antd/es/table';
 import {useState} from 'react';
 import {createSpace, fetchSpaces, updateSpace} from '@/api/organization';
 import {useRunOp} from '@/api/runOp';
-import DataTable from '@/components/DataTable';
+import DataTable, {numericCell} from '@/components/DataTable';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
 import {useMyOrganization} from '../workspace/WorkspacePage';
@@ -31,7 +31,7 @@ export default function SpacesPage() {
   const columns: ColumnsType<{id: string; name: string; status: string; version: number; updated_at: string}> = [
     {title: '空间', dataIndex: 'name'},
     {title: '状态', dataIndex: 'status', render: v => <StatusTag status={v} />},
-    {title: '版本', dataIndex: 'version'},
+    {title: '版本', dataIndex: 'version', align: 'right', onCell: numericCell},
     {title: '更新时间', dataIndex: 'updated_at'},
     ...(manager
       ? [

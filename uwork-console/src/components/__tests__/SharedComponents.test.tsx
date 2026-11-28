@@ -88,6 +88,18 @@ describe('PageHeader（UI-6 每页统一页头）', () => {
     expect(screen.getByRole('button', {name: '上传新版本'})).toBeInTheDocument();
   });
 
+  it('默认操作区居中，多行描述场景显式顶对齐', () => {
+    const {rerender} = render(
+      <PageHeader title="居中页头" actions={<button type="button">操作</button>} />,
+    );
+    const heading = screen.getByRole('heading', {name: '居中页头'});
+    expect(heading.parentElement).toHaveClass('ant-flex-align-center');
+    rerender(
+      <PageHeader title="顶对齐页头" description="第一行说明" actions={<button type="button">操作</button>} align="start" />,
+    );
+    expect(screen.getByRole('heading', {name: '顶对齐页头'}).parentElement).toHaveClass('ant-flex-align-start');
+  });
+
   it('无描述时不渲染占位', () => {
     render(<PageHeader title="只有标题" />);
     expect(screen.getByRole('heading', {name: '只有标题'})).toBeInTheDocument();
@@ -108,6 +120,21 @@ describe('MetricCard（UI-5 概览指标卡）', () => {
 });
 
 describe('DetailDrawer（UI-6 详情走 Drawer）', () => {
+  it('使用当前 size API，不输出 width 弃用警告', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      render(
+        <DetailDrawer open title="版本历史" width={720} onClose={() => undefined}>
+          <div>版本内容</div>
+        </DetailDrawer>,
+      );
+      expect(screen.getByText('版本内容')).toBeInTheDocument();
+      expect(errorSpy.mock.calls.flat().join(' ')).not.toContain('`width` is deprecated');
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
   it('打开渲染标题与内容；宽度档在 480–720；onClose 触发', async () => {
     const onClose = vi.fn();
     const {rerender} = render(

@@ -24,9 +24,13 @@ import { KernelSupervisor } from "./kernel";
 import { registerWorkspaceIpc } from "./workspace";
 // 阶段 5 T-a07：会话工作台 IPC（SSE 通道＋打断）
 import { registerChatIpc } from "./chat";
+import { configureAppIdentity } from "./app-identity";
+
+configureAppIdentity(app);
 
 const smokeKernel = process.argv.includes("--smoke-kernel");
 const smokeIdentity = process.argv.includes("--smoke-identity");
+const smokeAppIdentity = process.argv.includes("--smoke-app-identity");
 const smokeChat = process.argv.includes("--smoke-chat");
 // T-d09：冷启动计时（进程起点→主窗口加载完成；本机实测口径，真机分布按 Q-6 记阻断）
 const coldStartBench = process.argv.includes("--cold-start-bench");
@@ -72,6 +76,15 @@ async function runSmoke(): Promise<void> {
 }
 
 async function bootstrap(): Promise<void> {
+  if (smokeAppIdentity) {
+    const valid = app.getName() === "uwork-client"
+      && path.basename(app.getPath("userData")) === "uwork-client";
+    console.log(valid
+      ? `SMOKE_PASS app_identity name=${app.getName()} userData=${app.getPath("userData")}`
+      : `SMOKE_FAIL app_identity name=${app.getName()} userData=${app.getPath("userData")}`);
+    app.exit(valid ? 0 : 1);
+    return;
+  }
   if (smokeKernel) {
     try {
       await runSmoke();

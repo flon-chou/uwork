@@ -53,7 +53,7 @@ export function FolderPanel({ space }: { space: SpaceRowView }) {
     mutationFn: (folderId: string) => window.uwork.workspace.setPrimary(space.id, folderId),
     onSuccess: (outcome) => {
       if (outcome.status === 200) {
-        message.success("已设为主文件夹（新会话执行根变更，§8.3）");
+        message.success("已设为主文件夹（新会话执行根变更）");
         setConfirmAction(null);
         void invalidate();
       } else {
@@ -110,7 +110,7 @@ export function FolderPanel({ space }: { space: SpaceRowView }) {
         )} />
       ) : (
         <Typography.Text type="secondary" className="uw-block-note">
-          暂无绑定文件夹；无绑定时新会话执行根回落账号层空间目录（§8.2）。
+          暂无绑定文件夹；新会话会使用空间默认目录。
         </Typography.Text>
       )}
       <Button aria-label="添加文件夹" icon={<FolderOutlined />} loading={bindFolder.isPending}

@@ -11,6 +11,7 @@ export default function MetricCard({
   hint,
   loading,
   onClick,
+  emphasis = false,
 }: {
   label: string;
   value: ReactNode;
@@ -19,10 +20,12 @@ export default function MetricCard({
   hint?: string;
   loading?: boolean;
   onClick?: () => void;
+  emphasis?: boolean;
 }) {
   const {token} = theme.useToken();
   return (
     <Card
+      className={emphasis ? 'uw-metric-card-emphasis' : undefined}
       hoverable={Boolean(onClick)}
       onClick={onClick}
       styles={{body: {padding: token.paddingMD}}}>
@@ -32,7 +35,11 @@ export default function MetricCard({
         suffix={suffix}
         prefix={icon}
         loading={loading}
-        valueStyle={{fontFamily: token.fontFamilyCode}}
+        styles={{content: {
+          fontFamily: token.fontFamilyCode,
+          fontWeight: emphasis ? token.fontWeightStrong : undefined,
+          color: emphasis ? token.colorError : undefined,
+        }}}
       />
       {hint && (
         <div style={{color: token.colorTextTertiary, fontSize: token.fontSizeSM, marginTop: token.marginXS}}>

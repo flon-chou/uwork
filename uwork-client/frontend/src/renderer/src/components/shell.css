@@ -41,7 +41,7 @@
   border-radius: var(--uw-radius-sm);
   background: transparent;
   color: var(--uw-text-tertiary);
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   cursor: pointer;
   transition: background var(--uw-t-fast) var(--uw-ease), color var(--uw-t-fast) var(--uw-ease);
 }
@@ -57,7 +57,7 @@
   padding: 2px 16px 12px;
 }
 .uw-brand-name {
-  font-size: 20px;
+  font-size: var(--uw-text-lg);
   font-weight: 700;
   letter-spacing: 0.01em;
   color: var(--uw-text-primary);
@@ -76,7 +76,7 @@
   border-radius: var(--uw-radius-sm);
   background: transparent;
   color: var(--uw-text-nav);
-  font-size: 13px;
+  font-size: var(--uw-text-sm);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
@@ -101,7 +101,7 @@
 }
 .uw-newchat-key {
   flex: none;
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   color: var(--uw-text-quaternary);
   font-variant-numeric: tabular-nums;
 }
@@ -141,7 +141,7 @@
 .uw-settings-nav-group-label {
   padding: 0 12px 4px;
   color: var(--uw-text-tertiary);
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   font-weight: 500;
 }
 
@@ -181,7 +181,7 @@
 .uw-tree .ant-conversations-group-title {
   padding: 8px 12px 2px;
   color: var(--uw-text-tertiary);
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   font-weight: 500;
   letter-spacing: 0.02em;
   cursor: pointer;
@@ -238,7 +238,7 @@
 .uw-tree-empty {
   padding: 12px;
   color: var(--uw-text-secondary);
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
 }
 
 /* 迁移菜单触发钮：图标化，悬停/聚焦才浮出（client-ui §5 悬停菜单）；隐藏时不占位不拦点击 */
@@ -279,7 +279,7 @@
 .uw-space-node-count {
   flex: none;
   color: var(--uw-text-quaternary);
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   font-variant-numeric: tabular-nums;
 }
 .uw-space-rename.ant-input {
@@ -383,7 +383,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   color: var(--uw-text-tertiary);
   padding: 2px 8px 6px 12px;
 }
@@ -395,7 +395,7 @@
   border-radius: var(--uw-radius-sm);
   background: transparent;
   color: var(--uw-action-primary-text);
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   font-family: inherit;
   cursor: pointer;
 }
@@ -409,7 +409,7 @@
   gap: 8px;
   padding: 7px 12px;
   border-radius: var(--uw-radius-sm);
-  font-size: 13px;
+  font-size: var(--uw-text-sm);
   color: var(--uw-text-nav);
   text-decoration: none;
   transition: background var(--uw-t-fast) var(--uw-ease), color var(--uw-t-fast) var(--uw-ease);
@@ -425,7 +425,7 @@
   font-weight: var(--uw-selected-weight);
 }
 .uw-nav-icon {
-  font-size: 16px;
+  font-size: var(--uw-text-md);
   display: inline-flex;
   flex: none;
 }
@@ -453,7 +453,7 @@
   justify-content: center;
   border-radius: var(--uw-radius-sm);
   color: var(--uw-text-tertiary);
-  font-size: 14px;
+  font-size: var(--uw-text-base);
   text-decoration: none;
   transition: background var(--uw-t-fast) var(--uw-ease), color var(--uw-t-fast) var(--uw-ease);
 }
@@ -476,11 +476,11 @@
   border-radius: 50%;
   background: var(--uw-gradient-avatar-seal);
   color: var(--uw-text-on-primary);
-  font-size: 13px;
+  font-size: var(--uw-text-sm);
   font-weight: 600;
 }
 .uw-account-email {
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   color: var(--uw-text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -525,7 +525,7 @@
   border-radius: var(--uw-radius-sm);
   background: transparent;
   color: var(--uw-text-tertiary);
-  font-size: 14px;
+  font-size: var(--uw-text-base);
   cursor: pointer;
   transition: background var(--uw-t-fast) var(--uw-ease), color var(--uw-t-fast) var(--uw-ease);
 }
@@ -546,13 +546,13 @@
   margin-bottom: 10px;
 }
 .uw-usage-title {
-  font-size: 13px;
+  font-size: var(--uw-text-sm);
   font-weight: 600;
   color: var(--uw-text-primary);
 }
 .uw-usage-more {
   flex: none;
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   color: var(--uw-action-primary-text);
   text-decoration: none;
 }
@@ -583,7 +583,7 @@
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   color: var(--uw-text-secondary);
 }
 .uw-usage-row-val {
@@ -600,16 +600,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--uw-border-default);
+  -webkit-app-region: no-drag;
+  border: none;
   border-radius: var(--uw-radius-sm);
-  background: var(--uw-bg-container);
+  background: transparent;
   color: var(--uw-text-secondary);
-  box-shadow: var(--uw-shadow-sm);
   cursor: pointer;
 }
 .uw-sidebar-expand:hover {
+  background: var(--uw-nav-item-bg);
   color: var(--uw-action-primary-text);
-  border-color: var(--uw-action-primary);
 }
 
 /* 折叠态页头避让 macOS 红绿灯（client-ui §2）：非对话页页头与会话页顶栏左移 */
@@ -634,7 +634,7 @@
 .uw-page {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 28px 36px;
+  padding: var(--uw-page-block-start) var(--uw-page-inline) var(--uw-page-block-end);
 }
 .uw-page-inner {
   max-width: 1080px;
@@ -662,19 +662,19 @@
 }
 .uw-page-title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 650;
+  font-size: var(--uw-text-lg);
+  font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--uw-text-primary);
   line-height: 1.3;
 }
 .uw-page-sub {
   margin: 2px 0 0;
-  font-size: 13px;
+  font-size: var(--uw-text-sm);
   color: var(--uw-text-tertiary);
 }
 .uw-section-title {
-  font-size: 14px;
+  font-size: var(--uw-text-base);
   font-weight: 600;
   color: var(--uw-text-primary);
   margin: 0 0 10px;
@@ -700,7 +700,7 @@
 
 /* 统计卡数值（hero 档仅限数值/空态） */
 .uw-stat-value {
-  font-size: 28px;
+  font-size: var(--uw-text-xl);
   font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -708,6 +708,6 @@
   line-height: 1.2;
 }
 .uw-stat-label {
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   color: var(--uw-text-tertiary);
 }

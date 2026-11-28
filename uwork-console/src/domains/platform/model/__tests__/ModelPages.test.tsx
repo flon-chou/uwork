@@ -157,6 +157,9 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     expect(screen.getByText(/结果：成功/)).toBeInTheDocument();
     expect(screen.getByText('待完善')).toBeInTheDocument();
     expect(screen.getAllByText(/未探活/).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', {name: /管\s*理/})[0]).toHaveClass('ant-btn-default');
+    expect(screen.getAllByRole('button', {name: '探活'})[0]).toHaveClass('ant-btn-link');
+    expect(screen.getAllByRole('button', {name: '停用'})[0]).toHaveClass('ant-btn-dangerous');
     expect(screen.queryByText(/优先级|权重|重试策略|参数映射/)).not.toBeInTheDocument();
   });
 
@@ -359,7 +362,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     );
     const {container} = renderPage(<ChannelsPage />);
     await screen.findByText('私有模型渠道');
-    await userEvent.click(screen.getByRole('button', {name: '管理'}));
+    await userEvent.click(screen.getByRole('button', {name: /管\s*理/}));
 
     expect(await screen.findByText('管理渠道 · 私有模型渠道')).toBeInTheDocument();
     expect(screen.getByText('https://private.example/v1')).toBeInTheDocument();
@@ -378,7 +381,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     vi.stubGlobal('fetch', fetchMock);
     const {container} = renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
-    await userEvent.click(screen.getByRole('button', {name: '管理'}));
+    await userEvent.click(screen.getByRole('button', {name: /管\s*理/}));
     await userEvent.click(await screen.findByRole('button', {name: '编辑连接'}));
     await userEvent.clear(screen.getByLabelText('渠道名称'));
     await userEvent.type(screen.getByLabelText('渠道名称'), '主渠道（新）');
@@ -402,7 +405,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ChannelsPage />);
     await screen.findByText('私有模型渠道');
-    await userEvent.click(screen.getByRole('button', {name: '管理'}));
+    await userEvent.click(screen.getByRole('button', {name: /管\s*理/}));
     await userEvent.click(await screen.findByRole('button', {name: '编辑连接'}));
     await userEvent.clear(screen.getByLabelText('API 地址'));
     await userEvent.type(screen.getByLabelText('API 地址'), 'https://new-origin.example/v1');
@@ -430,7 +433,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ChannelsPage />);
     await screen.findByText('私有模型渠道');
-    await userEvent.click(screen.getByRole('button', {name: '管理'}));
+    await userEvent.click(screen.getByRole('button', {name: /管\s*理/}));
     await userEvent.click(await screen.findByRole('button', {name: '编辑连接'}));
     await userEvent.clear(screen.getByLabelText('API 地址'));
     await userEvent.type(screen.getByLabelText('API 地址'), 'https://new-origin.example/v1');
@@ -467,7 +470,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
-    await userEvent.click(screen.getByRole('button', {name: '管理'}));
+    await userEvent.click(screen.getByRole('button', {name: /管\s*理/}));
     const upstreamInput = await screen.findByLabelText('上游模型 ID deepseek-chat');
     await userEvent.clear(upstreamInput);
     await userEvent.type(upstreamInput, 'deepseek-chat-v2');
@@ -490,7 +493,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
-    await userEvent.click(screen.getByRole('button', {name: '管理'}));
+    await userEvent.click(screen.getByRole('button', {name: /管\s*理/}));
     await userEvent.click(await screen.findByRole('button', {name: '移除模型 deepseek-chat'}));
 
     await waitFor(() =>
@@ -657,7 +660,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
-    await userEvent.click(screen.getByRole('button', {name: '管理'}));
+    await userEvent.click(screen.getByRole('button', {name: /管\s*理/}));
     await userEvent.click(await screen.findByRole('button', {name: '手动添加模型'}));
     await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'shared-upstream');
     await userEvent.clear(screen.getByLabelText('手动平台模型 ID'));
@@ -872,7 +875,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
-    await userEvent.click(screen.getByRole('button', {name: '管理'}));
+    await userEvent.click(screen.getByRole('button', {name: /管\s*理/}));
     await userEvent.click(await screen.findByRole('button', {name: '同步模型'}));
     await userEvent.click(await screen.findByRole('checkbox', {name: 'model-a'}));
     await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
@@ -978,6 +981,10 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     states.forEach(([, label]) => expect(screen.getByText(label)).toBeInTheDocument());
     expect(screen.getByText('待生效')).toBeInTheDocument();
     expect(screen.getByText('2 个渠道')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', {name: '默认窗口'})).toHaveStyle({textAlign: 'right'});
+    expect(screen.getByRole('columnheader', {name: '可路由渠道'})).toHaveStyle({textAlign: 'right'});
+    expect(screen.getAllByText('60%')[0].closest('td')).toHaveStyle({fontVariantNumeric: 'tabular-nums'});
+    expect(screen.getByText('2 个渠道').closest('td')).toHaveStyle({fontVariantNumeric: 'tabular-nums'});
     expect(screen.getAllByText(/输入 1.*输出 2.*缓存读 0.1.*缓存写 1.2/)).toHaveLength(6);
     expect(screen.queryByText(/level_map|thinking_ineffective_risk|display_group|sort_order/)).toBeNull();
   });

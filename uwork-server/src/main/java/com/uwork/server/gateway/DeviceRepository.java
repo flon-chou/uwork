@@ -50,10 +50,10 @@ public class DeviceRepository {
                 .findFirst();
     }
 
-    public Optional<DeviceRow> findByFingerprint(String fingerprint) {
+    public Optional<DeviceRow> findByAccountAndFingerprint(String accountId, String fingerprint) {
         return jdbc.query(
                         "SELECT id, account_id, public_key_fingerprint, name, platform, status"
-                                + " FROM business_device WHERE public_key_fingerprint = ?",
+                                + " FROM business_device WHERE account_id = ? AND public_key_fingerprint = ?",
                         (rs, i) -> new DeviceRow(
                                 rs.getString(1),
                                 rs.getString(2),
@@ -61,6 +61,7 @@ public class DeviceRepository {
                                 rs.getString(4),
                                 rs.getString(5),
                                 rs.getString(6)),
+                        accountId,
                         fingerprint)
                 .stream()
                 .findFirst();

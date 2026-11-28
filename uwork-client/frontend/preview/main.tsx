@@ -1,4 +1,5 @@
 import type { CreateOrderInput, OrderView, PublicPlanView } from "../src/renderer/src/api";
+import { authStore } from "../src/renderer/src/authStore";
 import { normalizeStreamEvent, type StreamEvent } from "../src/shared/chat-events";
 import type { SubscriptionView } from "../src/renderer/src/subscription";
 
@@ -15,8 +16,17 @@ const emit = (sessionId: string, frame: Record<string, unknown>) => {
 // 桩持久化：只记住明度选择（模拟 settings.device.json；跨文档重载保留）
 let appearanceMode = localStorage.getItem("uw-qa-mode") ?? "light";
 const qaFlags = new URLSearchParams(location.search);
-const guest = qaFlags.get("qa") === "guest";
-const collapsed = qaFlags.get("qa") === "collapsed";
+const qaState = qaFlags.get("qa");
+const guest = qaState === "guest";
+const collapsed = qaState === "collapsed";
+const qaResult = (body: unknown, emptyBody: unknown = body) => qaState === "error"
+  ? new Promise((_, reject) => setTimeout(() => reject(new Error("界面审计模拟读取失败")), 600))
+  : qaState === "empty"
+    ? Promise.resolve({ status: 200, body: emptyBody })
+    : ok(body);
+const qaDelayed = (body: unknown) => qaState === "loading"
+  ? new Promise((resolve) => setTimeout(() => resolve({ status: 200, body }), 1200))
+  : qaResult(body);
 
 const publicPlans: PublicPlanView[] = [
   {
@@ -53,6 +63,15 @@ const subscription: SubscriptionView = {
   bonus_credits: 200, validity_days: 365, seat_count: null,
   period_start: "2026-11-01T00:00:00Z", period_end: "2026-12-01T00:00:00Z",
   auto_renew: true, revision: 1,
+};
+const installedCapabilitySeed = {
+  capability_id: "skillaaaa222", kind: "skill", display_name: "公文整理", version: "1.2.0",
+  origin: "marketplace", status: "installed", directory: "stub/skillaaaa222",
+};
+const installedExpertSeed = {
+  expert_id: "expertaaaa222", name: "公文专家", summary: "政务公文口径", definition_version: 3,
+  status: "enabled", authorization_statuses: [{ state: "authorized" }],
+  bindings: [{ capability_id: "skillaaaa222" }],
 };
 const orders = new Map<string, OrderView>();
 const orderPolls = new Map<string, number>();
@@ -166,10 +185,10 @@ const stub = {
         old_price: { input_credits_per_ktok: "2.1", output_credits_per_ktok: "8.4", cache_read_credits_per_ktok: "0.21", cache_write_credits_per_ktok: "0.42", min_charge_credits: "0.1" },
         new_price: { input_credits_per_ktok: "2.5", output_credits_per_ktok: "9.0", cache_read_credits_per_ktok: "0.25", cache_write_credits_per_ktok: "0.5", min_charge_credits: "0.1" } }],
     }),
-    plans: () => ok(publicPlans),
+    plans: () => qaDelayed(qaState === "empty" ? [] : publicPlans),
     createOrder: createPreviewOrder,
     getOrder: getPreviewOrder,
-    subscription: () => ok(subscription),
+    subscription: () => qaDelayed(qaState === "empty" ? null : subscription),
     setAutoRenew: () => ok({}),
     cancelSubscription: () => ok({}),
     ledger: (page: number, size: number) => {
@@ -329,8 +348,9 @@ const stub = {
           },
         ],
       }),
-    installed: () =>
-      ok({ capabilities: [{ capability_id: "skillaaaa222", kind: "skill", display_name: "公文整理", version: "1.2.0", origin: "marketplace", status: "installed", directory: "stub/skillaaaa222" }] }),
+    installed: () => qaDelayed(qaState === "empty"
+      ? { capabilities: [] }
+      : { capabilities: [installedCapabilitySeed] }),
     install: () => ok({}),
     uninstall: () => ok({}),
   },
@@ -338,15 +358,12 @@ const stub = {
     market: () =>
       ok({
         items: [
-          { expert_id: "expertaaaa222", name: "公文专家", definition_version: "3", summary: "政务公文口径", capability_ids: ["skillaaaa222"], authorization_statuses: [{ state: "authorized" }] },
+          { expert_id: "expertaaaa222", name: "公文专家", definition_version: 3, summary: "政务公文口径", capability_ids: ["skillaaaa222"], authorization_statuses: [{ state: "authorized" }] },
         ],
       }),
-    installed: () =>
-      ok({
-        experts: [
-          { expert_id: "expertaaaa222", name: "公文专家", definition_version: "3", status: "enabled", authorization_statuses: [{ state: "authorized" }], capability_ids: ["skillaaaa222"], bindings: [{ capability_id: "skillaaaa222" }] },
-        ],
-      }),
+    installed: () => qaDelayed(qaState === "empty"
+      ? { experts: [] }
+      : { experts: [installedExpertSeed] }),
     install: () => ok({}),
     uninstall: () => ok({}),
     versionCheck: () => ok({ changes: [] }),
@@ -368,5 +385,7 @@ const stub = {
 };
 
 (window as unknown as { uwork: unknown }).uwork = stub;
+authStore.set(guest ? null : { accountId: "rz5smlrf7xcn", email: "preview@example.com", sessionPersistence: "encrypted" });
+authStore.setRestoreStatus(guest ? "logged_out" : "restored");
 
 await import("../src/renderer/src/main.tsx");

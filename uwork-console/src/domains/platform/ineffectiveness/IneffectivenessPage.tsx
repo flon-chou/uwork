@@ -1,7 +1,7 @@
 // 模型参数不生效率聚合页（US-PLT-17；§9.5 诊断上送与聚合；T-c06）：
 // 按模型聚合事件率＋空正文两错误码占比＋完成原因分型统计（不断言错因）；
 // 过滤＝时间区间＋模型＋渠道（复用对账查询先例）；告警形态 MVP＝阈值标记
-// （P-8：事件率 ≥ 阈值的行高亮＋「异常升高」标记，不新建通知通道）。
+// （事件率 ≥ 阈值的行高亮＋「异常升高」标记，不新建通知通道）。
 // 元数据级口径：仅计数聚合，无正文（REQ-QUALITY-04）。
 
 import {useQuery} from '@tanstack/react-query';
@@ -10,8 +10,9 @@ import type {TableProps} from 'antd';
 import {useState} from 'react';
 import {request, ApiRequestError} from '@/api/http';
 import PageHeader from '@/components/PageHeader';
+import {numericCell} from '@/components/DataTable';
 
-/** P-8 阈值：param_ineffective 事件率 ≥ 20% 视为异常升高（MVP 标记值，不建通知通道）。 */
+/** 阈值：param_ineffective 事件率 ≥ 20% 视为异常升高（MVP 标记值，不建通知通道）。 */
 export const INEFFECTIVENESS_ALERT_THRESHOLD = 0.2;
 
 interface CodeShare {
@@ -69,10 +70,12 @@ export default function IneffectivenessPage() {
         </Space>
       ),
     },
-    {title: '总事件', dataIndex: 'total_events'},
+    {title: '总事件', dataIndex: 'total_events', align: 'right', onCell: numericCell},
     {
       title: '事件率（param_ineffective）',
       dataIndex: 'param_ineffective_rate',
+      align: 'right',
+      onCell: numericCell,
       render: (rate: number, row) =>
         `${percent(rate)}（${row.by_event_type.param_ineffective}）`,
     },
@@ -135,7 +138,7 @@ export default function IneffectivenessPage() {
             value={channelId}
             onChange={e => setChannelId(e.target.value)}
           />
-          <Tag>事件率 ≥ {(INEFFECTIVENESS_ALERT_THRESHOLD * 100).toFixed(0)}% 行高亮（P-8 阈值标记）</Tag>
+          <Tag>事件率达到 20% 时标记为异常升高</Tag>
         </Space>
         {aggregate.isError && (
           <Alert
@@ -161,7 +164,7 @@ export default function IneffectivenessPage() {
               : ''
           }
           onRow={row => ({
-            // P-8 行高亮：token 取色（主题感知；无全局 CSS 依赖）
+            // 异常升高行高亮：token 取色（主题感知；无全局 CSS 依赖）
             style:
               row.param_ineffective_rate >= INEFFECTIVENESS_ALERT_THRESHOLD
                 ? {background: token.colorWarningBg}

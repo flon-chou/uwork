@@ -63,9 +63,11 @@ describe('IneffectivenessPage', () => {
     expect(screen.queryByText(/detail/)).not.toBeInTheDocument();
     // 阈值未命中：无异常标记
     expect(screen.queryByText('异常升高')).not.toBeInTheDocument();
+    expect(screen.getByText('事件率达到 20% 时标记为异常升高')).toBeInTheDocument();
+    expect(screen.queryByText(/P-8/)).not.toBeInTheDocument();
   });
 
-  it('P-8 阈值标记：事件率 ≥ 阈值的行高亮＋「异常升高」；低阈值行不高亮', async () => {
+  it('阈值标记：事件率 ≥ 阈值的行高亮＋「异常升高」；低阈值行不高亮', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>

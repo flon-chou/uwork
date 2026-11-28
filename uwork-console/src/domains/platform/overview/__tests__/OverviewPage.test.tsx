@@ -5,7 +5,7 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {render, screen} from '@/test/render';
 import {Suspense} from 'react';
 import {MemoryRouter} from 'react-router';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import OverviewPage from '../OverviewPage';
 
 function jsonResponse(status: number, body: unknown) {
@@ -31,6 +31,10 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 function renderOverview() {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   return render(
@@ -46,6 +50,7 @@ function renderOverview() {
 
 describe('OverviewPage（UI-5）', () => {
   it('渲染真实只读指标（供给/模型/计费/治理）', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: unknown) => {
@@ -91,6 +96,12 @@ describe('OverviewPage（UI-5）', () => {
     expect(screen.getByText('待办')).toBeInTheDocument();
     expect(screen.getByText('快捷入口')).toBeInTheDocument();
     expect(screen.getByText('对账差异明细（每日口径）')).toBeInTheDocument();
+    expect(screen.getByText('价格版本')).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: '市场供给', level: 2})).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: '模型商业化', level: 2})).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: '治理风险', level: 2})).toBeInTheDocument();
+    expect(screen.queryByText('rate_version')).not.toBeInTheDocument();
+    expect(errorSpy.mock.calls.flat().join(' ')).not.toMatch(/deprecated/);
   });
 
   it('数据来源约束：仅列表/只读 GET，无 detail、无 POST 探活（约束落测试）', async () => {

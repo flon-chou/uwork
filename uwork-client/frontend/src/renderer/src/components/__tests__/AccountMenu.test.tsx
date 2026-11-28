@@ -1,10 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountMenu } from "../AccountMenu";
 import { authStore } from "../../authStore";
+
+function CurrentPath() {
+  const location = useLocation();
+  return <output data-testid="current-path">{location.pathname}</output>;
+}
 
 function renderMenu(hasOrg = true) {
   const logout = vi.fn().mockResolvedValue({ logged_out: true, remote_confirmed: true });
@@ -20,6 +25,7 @@ function renderMenu(hasOrg = true) {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
+        <CurrentPath />
         <AccountMenu email="user@example.com" accountId="account-a" hasOrg={hasOrg} />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -39,7 +45,15 @@ describe("AccountMenu", () => {
     expect((await screen.findAllByText("user@example.com")).length).toBeGreaterThan(0);
     expect(await screen.findByText(/\/tmp\/uwork-data/)).toBeInTheDocument();
     expect(screen.getByText("我的组织")).toBeInTheDocument();
+    expect(screen.getByText("我的能力")).toBeInTheDocument();
     expect(screen.getByText("设置")).toBeInTheDocument();
+  });
+
+  it("我的能力入口跳转独立页面", async () => {
+    renderMenu();
+    await userEvent.click(await screen.findByRole("button", { name: "账户菜单" }));
+    await userEvent.click(await screen.findByText("我的能力"));
+    expect(screen.getByTestId("current-path")).toHaveTextContent("/library");
   });
 
   it("无组织时不显示我的组织", async () => {

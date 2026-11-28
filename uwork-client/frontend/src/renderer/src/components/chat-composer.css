@@ -27,7 +27,7 @@
   background: transparent;
 }
 
-.uw-composer-shell .ant-sender-content { font-size: 13px; }
+.uw-composer-shell .ant-sender-content { font-size: var(--uw-text-sm); }
 
 .uw-composer-status,
 .uw-composer-inline-notice { margin-bottom: 8px; }

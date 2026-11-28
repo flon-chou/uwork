@@ -49,11 +49,11 @@
 .uw-auth-brand-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--uw-space-2);
   position: relative;
 }
 .uw-auth-brand-name {
-  font-size: 16px;
+  font-size: var(--uw-text-md);
   font-weight: 700;
   letter-spacing: 0.01em;
   color: var(--uw-text-primary);
@@ -61,8 +61,8 @@
 .uw-auth-tagline {
   margin: auto 0;
   padding: 32px 0;
-  font-size: 29px;
-  font-weight: 650;
+  font-size: 1.8125rem;
+  font-weight: 600;
   line-height: 1.45;
   letter-spacing: -0.015em;
   color: var(--uw-text-primary);
@@ -77,24 +77,24 @@
 .uw-auth-feats {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--uw-space-4);
   position: relative;
 }
 .uw-auth-feat {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 13px;
+  gap: var(--uw-space-2);
+  font-size: var(--uw-text-sm);
   color: var(--uw-text-secondary);
 }
 .uw-auth-feat-icon {
-  font-size: 16px;
+  font-size: var(--uw-text-md);
   color: var(--uw-action-primary-text);
   display: inline-flex;
 }
 .uw-auth-brand-foot {
   margin-top: 24px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   color: var(--uw-text-secondary);
   position: relative;
 }
@@ -125,26 +125,26 @@
 }
 .uw-auth-title {
   margin: 0 0 4px;
-  font-size: 22px;
-  font-weight: 650;
+  font-size: 1.375rem;
+  font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--uw-text-primary);
 }
 .uw-auth-sub {
-  margin: 0 0 20px;
-  font-size: 13px;
+  margin: 0 0 var(--uw-space-6);
+  font-size: var(--uw-text-sm);
   color: var(--uw-text-tertiary);
 }
 .uw-auth-form .ant-tabs-nav {
   margin-bottom: 16px;
 }
 .uw-auth-form .ant-btn-primary {
-  height: 44px;
+  min-block-size: 44px;
   border-radius: var(--uw-radius-md);
   border: none;
   background: var(--uw-action-gradient-primary);
   box-shadow: 0 8px 20px -8px var(--uw-action-ring), var(--uw-action-keylight);
-  font-size: 14px;
+  font-size: var(--uw-text-base);
 }
 .uw-auth-form .ant-btn-primary:not(:disabled):hover {
   background: var(--uw-action-gradient-primary);
@@ -152,10 +152,10 @@
 }
 .uw-auth-form .ant-input,
 .uw-auth-form .ant-input-affix-wrapper {
-  border-radius: 9px;
+  border-radius: var(--uw-radius-md);
 }
 .uw-auth-form .ant-input-affix-wrapper {
-  padding: 9px 12px;
+  padding: var(--uw-space-2) var(--uw-space-3);
 }
 .uw-auth-links {
   margin-top: 16px;

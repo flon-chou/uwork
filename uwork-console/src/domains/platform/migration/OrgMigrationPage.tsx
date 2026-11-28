@@ -1,10 +1,11 @@
-// 组织迁入看板（US-PLT-12；Q-7：建组织引导/CSV 批量邀请/一步建号联调随阶段 4 组织域收口——本页落看板/重发/完成）。
+// 组织迁入看板（US-PLT-12）：本页落迁入核验、重发与完成；组织域能力单独交付。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {Alert, App, Button, Card, Input, Space, Statistic, Table, Tag} from 'antd';
 import {useState} from 'react';
 import {request} from '@/api/http';
 import ConfirmChange from '@/components/ConfirmChange';
+import {numericCell} from '@/components/DataTable';
 import PageHeader from '@/components/PageHeader';
 
 interface BoardRow {
@@ -63,7 +64,7 @@ export default function OrgMigrationPage() {
           type="info"
           showIcon
           style={{marginBottom: 16}}
-          title="建组织引导、组织套餐/席位开通与 CSV 批量邀请随阶段 4 组织域收口（Q-7）；本页为核验看板、重发（≤3 次）与标记完成。不迁移旧组织体与用户数据（成员一律新注册）。"
+          title="本页提供迁入核验看板、重发（≤3 次）与标记完成；建组织引导、组织套餐/席位开通与 CSV 批量邀请暂不可用。不迁移旧组织体与用户数据（成员一律新注册）。"
         />
         <Space>
           <Input
@@ -125,6 +126,8 @@ export default function OrgMigrationPage() {
                   title: '重发计数（≤3）',
                   dataIndex: 'resend_count',
                   key: 'resend',
+                  align: 'right',
+                  onCell: numericCell,
                   render: (value: number) =>
                     value >= 3 ? <Tag color="red">{value}（已达上限，回告客户负责人）</Tag> : value,
                 },

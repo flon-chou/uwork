@@ -4,9 +4,15 @@ import { queryScope } from "./keys";
 
 export { accountKey, deviceKey, publicKey, queryScope } from "./keys";
 
-export async function removeAccountQueries(client: QueryClient): Promise<void> {
-  await client.cancelQueries({ predicate: (query) => queryScope(query.queryKey) === "account" });
-  client.removeQueries({ predicate: (query) => queryScope(query.queryKey) === "account" });
+export async function removeAccountQueries(
+  client: QueryClient,
+  accountId?: string | null,
+): Promise<void> {
+  const matches = (query: {queryKey: readonly unknown[]}) =>
+    queryScope(query.queryKey) === "account"
+    && (accountId === undefined || query.queryKey[1] === accountId);
+  await client.cancelQueries({predicate: matches});
+  client.removeQueries({predicate: matches});
 }
 
 export function installQueryLifecycle(client: QueryClient): () => void {
@@ -14,7 +20,8 @@ export function installQueryLifecycle(client: QueryClient): () => void {
   return authStore.subscribe(() => {
     const current = authStore.get()?.accountId ?? null;
     if (current === previous) return;
+    const previousAccount = previous;
     previous = current;
-    void removeAccountQueries(client);
+    void removeAccountQueries(client, previousAccount);
   });
 }

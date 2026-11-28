@@ -15,6 +15,7 @@ export const routeItems: RouteItem[] = [
   { path: "/knowledge", label: "知识库", icon: "book", placement: "bottom" },
   // 计费与套餐已移出底部导航（2026-11-24 裁定修订 Q6）：入口收敛到账户区用量浮窗「查看详情」
   { path: "/billing", label: "计费与套餐" },
+  { path: "/library", label: "我的能力" },
   { path: "/organization", label: "我的组织" },
   { path: "/settings", label: "设置" },
   { path: "/settings/appearance", label: "外观" },

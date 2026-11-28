@@ -37,7 +37,6 @@ import {
 } from '@/api/email';
 import {ApiRequestError} from '@/api/http';
 import ConfirmChange from '@/components/ConfirmChange';
-import PageHeader from '@/components/PageHeader';
 import SecretConfiguredTag from '@/components/SecretConfiguredTag';
 
 interface EmailConfigFormValues {
@@ -102,6 +101,7 @@ const MISSING_FIELD_LABELS: Record<string, string> = {
 export default function EmailConfigPage() {
   const {message} = App.useApp(); // 反馈走 hook 版，确保主题与上下文一致。
   const {token} = theme.useToken();
+  const titleId = useId();
   const [form] = Form.useForm<EmailConfigFormValues>();
   const [testForm] = Form.useForm<{to: string}>();
   const [summary, setSummary] = useState<EmailConfigSummary | null>(null);
@@ -269,10 +269,9 @@ export default function EmailConfigPage() {
 
   return (
     <>
-      <PageHeader
-        title="邮件服务"
-        description="平台级单配置；预设只填非密钥默认值，凭证信封加密存储且永不回显"
-      />
+      <Typography.Title id={titleId} level={2} style={{marginTop: 0, marginBottom: token.marginLG}}>
+        邮件服务
+      </Typography.Title>
       {loading && (
         <Alert
           type="info"
@@ -355,6 +354,7 @@ export default function EmailConfigPage() {
       )}
 
       <Form<EmailConfigFormValues>
+        aria-labelledby={titleId}
         form={form}
         layout="vertical"
         initialValues={INITIAL_VALUES}
@@ -496,11 +496,12 @@ export default function EmailConfigPage() {
           </Form.Item>
           <Flex align="center" gap={token.margin} wrap="wrap">
             <Button
+              aria-label="保存"
               type="primary"
               htmlType="submit"
               loading={saving}
               disabled={!summary || summaryError}>
-              保存（二次确认）
+              保存
             </Button>
             <Typography.Text type="secondary">
               配置变更对后续邮件立即生效；在途重试按旧配置完成。
@@ -570,10 +571,10 @@ export default function EmailConfigPage() {
               onClick={runConnectionTest}
               loading={connectionTesting}
               disabled={loading || presetError}>
-              测试连接（不发送邮件）
+              测试连接
             </Button>
             <Typography.Text type="secondary">
-              使用当前表单参数与本次填写的凭证，不读取或回显已保存凭证。
+              只建立 SMTP 认证会话，不发送邮件。
             </Typography.Text>
           </Flex>
           {connectionResult && (
@@ -624,6 +625,7 @@ export default function EmailConfigPage() {
             测试邮件
           </Divider>
           <Form<{to: string}>
+            aria-label="测试邮件"
             form={testForm}
             layout="vertical"
             onFinish={runSendTest}
@@ -666,11 +668,13 @@ function ConfigSection({
   description,
   children,
   divider = true,
+  level = 3,
 }: {
   title: string;
   description?: string;
   children: ReactNode;
   divider?: boolean;
+  level?: 2 | 3;
 }) {
   const {token} = theme.useToken();
   const titleId = useId();
@@ -678,7 +682,7 @@ function ConfigSection({
     <section aria-labelledby={titleId}>
       <Typography.Title
         id={titleId}
-        level={2}
+        level={level}
         style={{
           fontSize: token.fontSizeLG,
           lineHeight: 1.4,

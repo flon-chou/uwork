@@ -39,9 +39,24 @@ afterEach(() => {
 });
 
 function supervisorStub(): KernelSupervisor {
-  const request = vi.fn(async (requestPath: string) => new Response(JSON.stringify(
-    requestPath === "/v1/devices" ? { device_id: "device-a" } : {},
-  ), { status: 200 }));
+  let localFingerprint: string | undefined;
+  const request = vi.fn(async (requestPath: string, init?: RequestInit) => {
+    if (requestPath.startsWith("/v1/device/identity") && init?.method === "GET") {
+      return localFingerprint
+        ? new Response(JSON.stringify({
+          public_key_fingerprint: localFingerprint,
+          device_id: "device-a",
+          registered: true,
+        }), { status: 200 })
+        : new Response(JSON.stringify({ detail: "设备身份未登记" }), { status: 404 });
+    }
+    if (requestPath === "/v1/devices") {
+      const body = JSON.parse(String(init?.body)) as { public_key_fingerprint: string };
+      localFingerprint = body.public_key_fingerprint;
+      return new Response(JSON.stringify({ device_id: "device-a" }), { status: 200 });
+    }
+    return new Response(JSON.stringify({}), { status: 200 });
+  });
   return { ticket: () => "kernel-ticket", request } as unknown as KernelSupervisor;
 }
 
@@ -80,5 +95,77 @@ describe("设备身份安全存储", () => {
     await expect(ensureDeviceRegistered(supervisorStub(), "account-a", "access-token"))
       .rejects.toThrow("safeStorage 不可用");
     expect(existsSync(path.join(root, "device.key"))).toBe(false);
+  });
+
+  it("本地指纹冲突时云端注册调用次数为 0", async () => {
+    const request = vi.fn(async (_path: string) => new Response(JSON.stringify({
+      public_key_fingerprint: "00".repeat(32),
+      device_id: "old-device",
+      registered: true,
+    }), { status: 200 }));
+    const supervisor = { ticket: () => "kernel-ticket", request } as unknown as KernelSupervisor;
+
+    await expect(ensureDeviceRegistered(supervisor, "account-a", "access-token"))
+      .rejects.toMatchObject({
+        code: "LOCAL_DEVICE_IDENTITY_MISMATCH",
+        status: 409,
+      });
+    expect(request.mock.calls.some(([path]) => path === "/v1/devices")).toBe(false);
+  });
+
+  it("本地 409 保留 code/detail/trace_id", async () => {
+    const request = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/v1/device/identity" && init?.method === "GET") {
+        return new Response(JSON.stringify({ detail: "设备身份未登记" }), { status: 404 });
+      }
+      if (path === "/v1/devices") {
+        return new Response(JSON.stringify({ device_id: "device-a" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        detail: {
+          code: "LOCAL_DEVICE_ACCOUNT_CONFLICT",
+          message: "该账号已登记其他云端设备",
+          trace_id: "devtrace123",
+        },
+      }), { status: 409 });
+    });
+    const supervisor = { ticket: () => "kernel-ticket", request } as unknown as KernelSupervisor;
+
+    await expect(ensureDeviceRegistered(supervisor, "account-a", "access-token"))
+      .rejects.toMatchObject({
+        code: "LOCAL_DEVICE_ACCOUNT_CONFLICT",
+        detail: "该账号已登记其他云端设备",
+        traceId: "devtrace123",
+        status: 409,
+      });
+  });
+
+  it("云端 409 保留 code/detail/trace_id", async () => {
+    const request = vi.fn(async (path: string) => path === "/v1/device/identity"
+      ? new Response(JSON.stringify({ detail: "设备身份未登记" }), { status: 404 })
+      : new Response(JSON.stringify({
+        code: "DEVICE_REVOKED",
+        title: "Conflict",
+        detail: "该设备已被吊销",
+        trace_id: "cloudtrace123",
+      }), { status: 409 }));
+    const supervisor = { ticket: () => "kernel-ticket", request } as unknown as KernelSupervisor;
+
+    await expect(ensureDeviceRegistered(supervisor, "account-a", "access-token"))
+      .rejects.toMatchObject({
+        code: "DEVICE_REVOKED",
+        detail: "该设备已被吊销",
+        traceId: "cloudtrace123",
+        status: 409,
+      });
+  });
+
+  it("预检网络失败时不调用云端注册", async () => {
+    const request = vi.fn(async (_path: string) => { throw new Error("offline"); });
+    const supervisor = { ticket: () => "kernel-ticket", request } as unknown as KernelSupervisor;
+
+    await expect(ensureDeviceRegistered(supervisor, "account-a", "access-token"))
+      .rejects.toThrow("offline");
+    expect(request.mock.calls.some(([path]) => path === "/v1/devices")).toBe(false);
   });
 });

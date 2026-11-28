@@ -7,6 +7,10 @@ import type {GetRowKey} from 'antd/es/table/interface';
 
 type Size = 'middle' | 'small';
 
+export function numericCell() {
+  return {style: {fontVariantNumeric: 'tabular-nums' as const}};
+}
+
 export default function DataTable<T extends object>({
   columns,
   dataSource,

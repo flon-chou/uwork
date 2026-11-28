@@ -1,9 +1,9 @@
 // 组织策略（console-ui §5.2 治理组；US-ENT-09/10/11）：模型白名单编辑器（Select tags）/
-// 自定义能力开关/并发上限；影响面提示；预留位（思考档位/窗口上限）不展示（D-13）；
+// 自定义能力开关/并发上限；影响面提示；未启用字段不展示；
 // 保存反馈带「下一轮生效」时机说明。
 
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Button, Card, InputNumber, Select, Space, Switch, Tag, theme} from 'antd';
+import {Alert, App, Button, Card, InputNumber, Select, Space, Switch, theme} from 'antd';
 import {useEffect, useState} from 'react';
 import {fetchOrganization, fetchPolicy, updatePolicy} from '@/api/organization';
 import {useRunOp} from '@/api/runOp';
@@ -124,7 +124,6 @@ export default function PolicyPage() {
           >
             保存策略
           </Button>
-          <Tag>思考档位/窗口比率为预留位，不启用（D-13）</Tag>
         </Space>
       </Space>
     </>

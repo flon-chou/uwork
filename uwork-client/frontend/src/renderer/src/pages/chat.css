@@ -29,14 +29,14 @@
   box-shadow: 0 0 0 2px var(--uw-bg-subtle);
 }
 .uw-chat-title {
-  font-size: 14px;
+  font-size: var(--uw-text-base);
   font-weight: 600;
   color: var(--uw-text-primary);
 }
 .uw-chat-head-meta {
   margin-left: 12px;
   color: var(--uw-text-secondary);
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
 }
 .uw-chat-notice {
   display: flex;
@@ -57,7 +57,7 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 18px 20px 8px;
+  padding: var(--uw-space-4) var(--uw-chat-inline) var(--uw-space-2);
 }
 .uw-chat-col {
   width: 100%;
@@ -67,7 +67,7 @@
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--uw-space-4);
 }
 .uw-chat-col > .ant-bubble-list {
   flex: 1;
@@ -103,7 +103,7 @@
   max-width: 460px;
 }
 .uw-chat-empty .ant-prompts-title {
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   color: var(--uw-text-tertiary);
   text-align: left;
 }
@@ -111,8 +111,8 @@
   background: var(--uw-bg-container);
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-md);
-  padding: 10px 14px;
-  font-size: 13px;
+  padding: var(--uw-space-2) var(--uw-space-3);
+  font-size: var(--uw-text-sm);
   color: var(--uw-text-primary);
   box-shadow: var(--uw-shadow-xs);
   transition: background var(--uw-t-fast) var(--uw-ease), border-color var(--uw-t-fast) var(--uw-ease);
@@ -124,14 +124,14 @@
 
 /* 气泡：用户实底靠右；AI 裸排；过程/终态弱化 */
 .uw-chat .ant-bubble-content {
-  font-size: 14px;
+  font-size: var(--uw-text-base);
   line-height: 1.65;
 }
 .uw-chat .ant-bubble-end .ant-bubble-content-filled {
   background: var(--uw-action-primary);
   color: var(--uw-text-on-primary);
   border-radius: var(--uw-radius-lg) var(--uw-radius-lg) var(--uw-radius-sm) var(--uw-radius-lg);
-  padding: 10px 13px;
+  padding: var(--uw-space-2) var(--uw-space-3);
   box-shadow: var(--uw-glow-primary);
 }
 .uw-chat .ant-bubble-content-borderless {
@@ -143,7 +143,7 @@
   border-color: var(--uw-border-subtle);
   border-radius: var(--uw-radius-md);
   color: var(--uw-text-tertiary);
-  font-size: 13px;
+  font-size: var(--uw-text-sm);
 }
 .uw-chat .ant-bubble-avatar {
   width: 26px;
@@ -158,13 +158,13 @@
   border-radius: var(--uw-radius-sm);
   background: var(--uw-action-primary);
   color: var(--uw-text-on-primary);
-  font-size: 13px;
+  font-size: var(--uw-text-sm);
 }
 
 .uw-round-cost {
   display: block;
   text-align: right;
-  font-size: 12px;
+  font-size: var(--uw-text-xs);
   color: var(--uw-text-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -173,6 +173,6 @@
   display: block;
   width: min(860px, 100%);
   margin: 4px auto 10px;
-  padding: 0 20px;
-  font-size: 12px;
+  padding: 0 var(--uw-chat-inline);
+  font-size: var(--uw-text-xs);
 }

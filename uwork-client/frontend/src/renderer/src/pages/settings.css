@@ -4,7 +4,7 @@
   text-align: center;
 }
 .uw-not-found-code {
-  font-size: 28px;
+  font-size: var(--uw-text-xl);
   font-weight: 700;
   color: var(--uw-action-primary-text);
 }
@@ -94,7 +94,7 @@
   border-radius: var(--uw-radius-sm);
   background: var(--uw-status-error-bg);
   color: var(--uw-status-error-icon);
-  font-size: 13px;
+  font-size: var(--uw-text-sm);
 }
 
 .uw-ws-confirm-row {
@@ -111,7 +111,7 @@
   display: block;
   max-height: 6em;
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--uw-text-sm);
   white-space: pre-wrap;
 }
 

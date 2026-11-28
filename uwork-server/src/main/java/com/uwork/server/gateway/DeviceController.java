@@ -55,8 +55,8 @@ public class DeviceController {
         }
         // 幂等：同账号同指纹已注册则回读既有设备行（§7.14 同设备重装场景）；
         // 吊销不复活（T03/§7.14）：revoked 行拒绝回读、拒绝新建（换新密钥重新登记）
-        DeviceRepository.DeviceRow existing = devices.findByFingerprint(claimed)
-                .filter(row -> principal.accountId().equals(row.accountId()))
+        DeviceRepository.DeviceRow existing = devices
+                .findByAccountAndFingerprint(principal.accountId(), claimed)
                 .orElse(null);
         if (existing != null && "revoked".equals(existing.status())) {
             throw new ApiException(

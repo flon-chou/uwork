@@ -24,7 +24,7 @@ export default function DetailDrawer({
     <Drawer
       open={open}
       title={title}
-      width={width}
+      size={width}
       onClose={onClose}
       footer={footer}
       destroyOnHidden>

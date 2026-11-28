@@ -78,6 +78,19 @@ describe("ChatComposer", () => {
     expect(screen.queryByText("Enter 发送")).toBeNull();
   });
 
+  it("模型目录不可达时发送与 Enter 均禁用", async () => {
+    const submit = vi.fn();
+    wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a"
+      onSubmit={submit} catalogUnavailable />);
+    expect(screen.getByRole("button", { name: "模型目录暂不可达" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
+    const input = screen.getByPlaceholderText("输入内容");
+    await userEvent.type(input, "测试");
+    await userEvent.keyboard("{Enter}");
+    expect(submit).not.toHaveBeenCalled();
+    expect(screen.getByText("模型目录暂不可达，请检查网络后重试。")).toBeInTheDocument();
+  });
+
   it("回复进行中只提供停止，不产生第二次发送", async () => {
     const submit = vi.fn();
     const interrupt = vi.fn();

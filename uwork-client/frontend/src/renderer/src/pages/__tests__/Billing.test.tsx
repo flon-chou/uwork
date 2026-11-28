@@ -13,9 +13,9 @@ import type { AuthCallResult, BalanceView } from "../../api";
 
 const ok = (body: AuthCallResult["body"]): Promise<AuthCallResult> => Promise.resolve({ status: 200, body });
 
-function renderBilling(balance: BalanceView) {
-  // T-d01：余额查询登录态启用（游客只浏览套餐/价格表）
-  authStore.set({ accountId: "acct00000001", email: "a@b.c" });
+function renderBilling(balance: BalanceView, route = "/billing?tab=usage", loggedIn = true) {
+  // T-d01：余额查询登录态启用（游客只浏览套餐）
+  authStore.set(loggedIn ? { accountId: "acct00000001", email: "a@b.c" } : null);
   vi.stubGlobal("uwork", {
     billing: {
       balance: () => ok(balance as unknown as AuthCallResult["body"]),
@@ -33,7 +33,7 @@ function renderBilling(balance: BalanceView) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/billing?tab=usage"]}>
+      <MemoryRouter initialEntries={[route]}>
         <BillingPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -119,5 +119,21 @@ describe("Billing 余额与批次卡（T-d03）", () => {
     const conversion = await screen.findByTestId("trial-conversion");
     expect(within(conversion).getByText(/体验套餐/)).toBeInTheDocument();
     expect(within(conversion).getByText(/转正式/)).toBeInTheDocument();
+  });
+
+  it("套餐页只保留我的套餐与套餐，不渲染价格表、精算器或空表头", async () => {
+    renderBilling({ account_id: "acct00000001", balance: "50.0000", lots: [] }, "/billing?tab=plans");
+    expect(await screen.findByText("我的套餐")).toBeInTheDocument();
+    expect(screen.getAllByText("套餐").length).toBeGreaterThan(0);
+    expect(screen.queryByText("价格表")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("pricing-calculator")).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("columnheader")).toHaveLength(0);
+  });
+
+  it("游客提示只引导登录查看余额、Credits 记录与订阅", async () => {
+    renderBilling({ account_id: "acct00000001", balance: "50.0000", lots: [] }, "/billing?tab=plans", false);
+    expect(await screen.findByText("登录后查看用量")).toBeInTheDocument();
+    expect(screen.getByText("登录后可查看余额、Credits 记录与订阅。")).toBeInTheDocument();
+    expect(screen.queryByText(/套餐与价格可公开浏览/)).not.toBeInTheDocument();
   });
 });

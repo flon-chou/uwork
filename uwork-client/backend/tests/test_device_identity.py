@@ -112,6 +112,8 @@ def test_identity_endpoints_roundtrip_with_ticket(data_root):
                 headers=headers,
             )
             assert conflict.status_code == 409
+            assert conflict.json()["detail"]["code"] == "LOCAL_DEVICE_ACCOUNT_CONFLICT"
+            assert conflict.json()["detail"]["trace_id"].startswith("dev")
             readback = await c.get(
                 "/v1/device/identity", params={"account_id": ACCOUNT}, headers=headers
             )
@@ -119,6 +121,49 @@ def test_identity_endpoints_roundtrip_with_ticket(data_root):
             assert readback.json()["device_id"] == "dev000000003"
 
     asyncio.run(scenario())
+
+
+def test_preflight_returns_global_fingerprint_for_unmapped_account(data_root):
+    register_locally(OTHER, "dev000000002", "ab" * 32)
+    app = make_app(data_root)
+    headers = {"x-uwork-kernel-ticket": sign_ticket(SECRET, ACCOUNT)}
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            return await client.get(
+                "/v1/device/identity", params={"account_id": ACCOUNT}, headers=headers
+            )
+
+    response = asyncio.run(scenario())
+    assert response.status_code == 200
+    assert response.json()["registered"] is False
+    assert response.json()["device_id"] is None
+    assert response.json()["public_key_fingerprint"] == "ab" * 32
+
+
+def test_identity_fingerprint_conflict_has_structured_code_and_trace(data_root):
+    register_locally(ACCOUNT, "dev000000001", "ab" * 32)
+    app = make_app(data_root)
+    headers = {"x-uwork-kernel-ticket": sign_ticket(SECRET, ACCOUNT)}
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            return await client.post(
+                "/v1/device/identity",
+                headers=headers,
+                json={
+                    "account_id": ACCOUNT,
+                    "device_id": "dev000000003",
+                    "public_key_fingerprint": "cd" * 32,
+                },
+            )
+
+    response = asyncio.run(scenario())
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "LOCAL_DEVICE_IDENTITY_MISMATCH"
+    assert response.json()["detail"]["trace_id"].startswith("dev")
 
 
 def test_devices_proxy_forwards_authorization(data_root):

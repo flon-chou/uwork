@@ -61,6 +61,7 @@ export function buildLightTokens(preset: UiPreset = petrolGraphite): ThemeConfig
     borderRadiusSM: preset.radius - 2,
     fontSize: 14,
     controlHeight: 32,
+    boxShadowTertiary: '0 1px 2px rgba(14,116,144,0.04), 0 2px 6px rgba(16,24,40,0.06)',
     ...graphiteNeutral.light,
   };
 }
@@ -80,6 +81,7 @@ export function buildDarkTokens(preset: UiPreset = petrolGraphite): ThemeConfig[
     borderRadiusSM: preset.radius - 2,
     fontSize: 14,
     controlHeight: 32,
+    boxShadowTertiary: '0 1px 2px rgba(0,0,0,0.28), 0 4px 12px rgba(14,116,144,0.10)',
     ...graphiteNeutral.dark,
   };
 }

@@ -3,8 +3,8 @@ import { ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter } from "react-router";
 import { App } from "./App";
+import AppRouter from "./AppRouter";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 // T-d07：外观三选一（token 单源；即时生效持久化，无需重启）
 import { useEffectiveAppearance } from "./appearanceStore";
@@ -30,9 +30,9 @@ function ThemedApp() {
   return (
     <ConfigProvider locale={zhCN} theme={themeForAppearance(appearance)}>
       <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
+        <AppRouter>
           <AppErrorBoundary><App /></AppErrorBoundary>
-        </BrowserRouter>
+        </AppRouter>
       </QueryClientProvider>
     </ConfigProvider>
   );

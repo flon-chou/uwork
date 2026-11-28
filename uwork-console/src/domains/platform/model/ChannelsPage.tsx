@@ -102,7 +102,7 @@ export default function ChannelsPage() {
                     />
                   }
                   actions={[
-                    <Button key="manage" type="link" onClick={() => openChannel(channel)}>
+                    <Button key="manage" onClick={() => openChannel(channel)}>
                       管理
                     </Button>,
                     <Button

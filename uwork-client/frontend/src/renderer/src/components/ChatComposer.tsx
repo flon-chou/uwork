@@ -39,14 +39,14 @@ export function ChatComposer(props: ChatComposerProps) {
     modelSwitching = false, catalogUnavailable = false, loading = false } = props;
   const composing = useRef(false);
   const busy = running || awaitingConfirmation;
-  const canSend = value.trim() !== "" && !busy && !loading && modelId !== null && models.some((model) => model.model_id === modelId && model.is_available);
+  const canSend = value.trim() !== "" && !busy && !loading && !catalogUnavailable && modelId !== null && models.some((model) => model.model_id === modelId && model.is_available);
   // AntD X 2.10 在 suffix=false 时不再更新内部提交状态，Enter 由工具条外交接。
   const handleKeyDown = (event: KeyboardEvent<Element>) => {
     if (event.key !== "Enter") return;
     if (composing.current || event.nativeEvent.isComposing) return false;
     if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
     event.preventDefault();
-    if (!busy && value.trim() !== "") onSubmit(value);
+    if (canSend) onSubmit(value);
     return false;
   };
   return (
@@ -54,7 +54,7 @@ export function ChatComposer(props: ChatComposerProps) {
       <div className="uw-composer-shell"
         onCompositionStart={() => { composing.current = true; }}
         onCompositionEnd={() => { composing.current = false; }}>
-        {models.length === 0 && !loading && (
+        {(catalogUnavailable || models.length === 0) && !loading && (
           <Typography.Text type="secondary" className="uw-composer-inline-notice">
             {catalogUnavailable ? "模型目录暂不可达，请检查网络后重试。" : "暂无可用模型，暂时无法发送。"}
           </Typography.Text>
@@ -69,7 +69,7 @@ export function ChatComposer(props: ChatComposerProps) {
         <Sender
           value={value}
           onChange={onChange}
-          onSubmit={(text) => { if (!busy && !composing.current) onSubmit(text); }}
+          onSubmit={(text) => { if (canSend && !composing.current) onSubmit(text); }}
           onKeyDown={handleKeyDown}
           loading={running}
           suffix={false}

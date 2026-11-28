@@ -35,4 +35,16 @@ describe("查询缓存生命周期", () => {
     expect(client.getQueryData(accountKey("account-b", "balance"))).toBeUndefined();
     expect(client.getQueryData(deviceKey("appearance"))).toBeUndefined();
   });
+
+  it("换号只清除上一账号，不移除新账号刚建立的查询", async () => {
+    authStore.set({ accountId: "account-a", email: "a@example.com" });
+    client.setQueryData(accountKey("account-a", "balance"), 1);
+    const stop = installQueryLifecycle(client);
+    authStore.set({ accountId: "account-b", email: "b@example.com" });
+    client.setQueryData(accountKey("account-b", "balance"), 2);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.getQueryData(accountKey("account-a", "balance"))).toBeUndefined();
+    expect(client.getQueryData(accountKey("account-b", "balance"))).toBe(2);
+    stop();
+  });
 });

@@ -7,7 +7,7 @@
  * 主进程统一续期单飞：并发遇到 access 到期只发一次 refresh，等待者共享结果；
  * 切号/退出使旧续期结果失效，迟到响应不复活旧账号；刷新响应丢失或落盘失败后
  * 不盲重放旧 refresh，明确重新登录恢复（§3.2）。
- * 登录成功→设备幂等登记/绑定→停引导运行时→按活跃账号根装配账号运行时。
+ * 登录成功→本地指纹预检→设备幂等登记/绑定→停引导运行时→按活跃账号根装配账号运行时；设备失败立即终止。
  */
 
 import {
@@ -303,14 +303,15 @@ async function establishAccountRuntime(
 }
 
 /**
- * 登录会话建立：设备幂等登记/绑定（§7.14/§3.2，失败不阻断登录、下次登录重试）→
- * 持久化加密会话 → 停引导运行时 → 按账号根装配账号运行时（§3.2）。
+ * 登录会话建立：本地指纹预检与设备幂等登记/绑定（§7.14/§3.2）→
+ * 停引导运行时→按活跃账号根装配账号运行时。设备登记失败立即终止账号运行时建立，
+ * 不保存会话、不签发网关令牌。
  */
 function normalizeEmail(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-async function establishSession(
+export async function establishSession(
   body: Record<string, unknown>,
   emailHint?: string,
 ): Promise<"encrypted" | "memory_only"> {
@@ -322,13 +323,9 @@ async function establishSession(
   bumpGeneration(accountId);
   const email = normalizeEmail(emailHint) || normalizeEmail(body.email);
   const accessToken = typeof body.access_token === "string" ? body.access_token : null;
-  let deviceId = accountId;
-  try {
-    if (accessToken !== null) {
-      deviceId = (await ensureDeviceRegistered(supervisor, accountId, accessToken)).device_id;
-    }
-  } catch (error) {
-    console.warn("[device] 设备身份注册未完成（下次登录重试）：", error);
+  let deviceId: string | null = null;
+  if (accessToken !== null) {
+    deviceId = (await ensureDeviceRegistered(supervisor, accountId, accessToken)).device_id;
   }
   const persisted = await saveSession({ account_id: accountId, email, refresh_token: refreshToken });
   if (email !== "") {
@@ -341,6 +338,7 @@ async function establishSession(
   };
   const loginToken = accessToken ?? await ensureAccessToken(accountId);
   if (loginToken === null) throw new Error("无法建立账号运行时：登录态不可用");
+  deviceId ??= (await ensureDeviceRegistered(supervisor, accountId, loginToken)).device_id;
   await establishAccountRuntime(accountId, loginToken, email, deviceId);
   started = null;
   return persisted ? "encrypted" : "memory_only";

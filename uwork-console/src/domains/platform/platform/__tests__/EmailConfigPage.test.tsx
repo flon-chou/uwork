@@ -209,11 +209,14 @@ describe('EmailConfigPage', () => {
     expect(screen.getByLabelText('发件人显示名')).toHaveValue('UWork');
     expect(screen.getByLabelText('凭证（留空则不变更）')).toHaveValue('');
     expect(screen.getByText('已配置')).toBeInTheDocument();
-    expect(screen.getByRole('heading', {name: '服务商与连接'})).toBeInTheDocument();
-    expect(screen.getByRole('heading', {name: '发件身份'})).toBeInTheDocument();
-    expect(screen.getByRole('heading', {name: '凭证'})).toBeInTheDocument();
-    expect(screen.getByRole('heading', {name: '诊断'})).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: '邮件服务', level: 2})).toBeInTheDocument();
+    expect(screen.queryByRole('heading', {level: 1})).toBeNull();
+    expect(screen.getByRole('heading', {name: '服务商与连接', level: 3})).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: '发件身份', level: 3})).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: '凭证', level: 3})).toBeInTheDocument();
+    expect(screen.getByRole('heading', {name: '诊断', level: 3})).toBeInTheDocument();
     expect(container.querySelector('.ant-card')).toBeNull();
+    expect(container.querySelector('form form')).toBeNull();
   });
 
   it('不完整旧配置展示 missing_fields、保留可修复预填并阻止测试发送', async () => {
@@ -228,7 +231,7 @@ describe('EmailConfigPage', () => {
     expect(screen.getByLabelText('SMTP 用户名')).toHaveValue('');
     const sendButton = screen.getByRole('button', {name: '发送测试邮件'});
     expect(sendButton).toBeDisabled();
-    expect(screen.getByRole('button', {name: '测试连接（不发送邮件）'})).toBeEnabled();
+    expect(screen.getByRole('button', {name: '测试连接'})).toBeEnabled();
 
     await userEvent.type(screen.getByLabelText('目标邮箱'), 'ops@example.com');
     await userEvent.click(sendButton);
@@ -259,7 +262,7 @@ describe('EmailConfigPage', () => {
     await userEvent.clear(screen.getByLabelText('发件邮箱'));
     await userEvent.type(screen.getByLabelText('发件邮箱'), '463467022@qq.com');
     await userEvent.type(screen.getByLabelText('凭证（留空则不变更）'), 'secret-token-abc');
-    await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
     const confirmButton = await screen.findByRole('button', {name: '确认执行'});
     const dialog = screen.getByRole('dialog');
@@ -299,7 +302,7 @@ describe('EmailConfigPage', () => {
     const {baseElement} = render(<EmailConfigPage />);
     await waitForLoaded();
     await userEvent.type(screen.getByLabelText('凭证（留空则不变更）'), 'secret-token-abc');
-    await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
     await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
 
     expect(
@@ -330,7 +333,7 @@ describe('EmailConfigPage', () => {
     const {baseElement} = render(<EmailConfigPage />);
     await waitForLoaded();
     await userEvent.type(screen.getByLabelText('凭证（留空则不变更）'), 'secret-token-abc');
-    await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
     await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
 
     const confirmButton = screen.getByRole('button', {name: '确认执行'});
@@ -351,7 +354,7 @@ describe('EmailConfigPage', () => {
     await fillRequiredConnection();
     await userEvent.type(screen.getByLabelText('发件邮箱'), 'qq.com');
     await userEvent.type(screen.getByLabelText('凭证（密码/密钥）'), 'secret-token-abc');
-    await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
     expect(await screen.findByText('请输入完整发件邮箱（如 name@qq.com）')).toBeInTheDocument();
     expect(screen.queryByRole('button', {name: '确认执行'})).not.toBeInTheDocument();
@@ -373,7 +376,7 @@ describe('EmailConfigPage', () => {
     const {container} = render(<EmailConfigPage />);
     await waitForLoaded();
     await userEvent.type(screen.getByLabelText('凭证（留空则不变更）'), 'secret-token-abc');
-    await userEvent.click(screen.getByRole('button', {name: '测试连接（不发送邮件）'}));
+    await userEvent.click(screen.getByRole('button', {name: '测试连接'}));
 
     expect(await screen.findByText('trace-connection-1')).toBeInTheDocument();
     expect(screen.getByText(/auth（认证）/)).toBeInTheDocument();
@@ -468,7 +471,7 @@ describe('EmailConfigPage', () => {
     await waitForLoaded();
     await chooseSecurityMode('none（明文传输）');
     await userEvent.type(screen.getByLabelText('凭证（留空则不变更）'), 'secret-token-abc');
-    const connectionButton = screen.getByRole('button', {name: '测试连接（不发送邮件）'});
+    const connectionButton = screen.getByRole('button', {name: '测试连接'});
 
     await userEvent.click(connectionButton);
     expect(await screen.findByText('请确认了解明文传输风险')).toBeInTheDocument();
@@ -499,14 +502,14 @@ describe('EmailConfigPage', () => {
     await userEvent.type(screen.getByLabelText('发件邮箱'), 'notify@example.com');
     await userEvent.type(screen.getByLabelText('凭证（密码/密钥）'), 'secret-token-abc');
     await chooseSecurityMode('none（明文传输）');
-    await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
     expect(await screen.findByText('请确认了解明文传输风险')).toBeInTheDocument();
     expect(callsTo(fetchMock, '/api/v1/admin/email-config', 'PUT')).toHaveLength(0);
     await userEvent.click(
       screen.getByRole('checkbox', {name: '我了解 none 会通过明文网络传输 SMTP 凭证'}),
     );
-    await userEvent.click(screen.getByRole('button', {name: /保存（二次确认）/}));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
     expect(await screen.findByRole('button', {name: '确认执行'})).toBeInTheDocument();
   });
 });

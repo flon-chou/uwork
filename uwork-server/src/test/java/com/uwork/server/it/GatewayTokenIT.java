@@ -72,13 +72,30 @@ class GatewayTokenIT extends ItBase {
     @Test
     void 多设备重复签发互不干扰() throws Exception {
         String deviceA = registerDevice("dev-a");
-        String deviceB = registerDevice("dev-b");
+        String secondAccess = ItAccounts.loginEmail(mvc, "token-user@example.com");
+        String deviceB = registerDeviceWith(secondAccess, "dev-b");
         String tokenA = issue(deviceA);
-        String tokenB = issue(deviceB);
+        String tokenB = issueWith(secondAccess, deviceB);
         assertThat(tokenA).isNotEqualTo(tokenB);
         Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_gateway_token", Integer.class);
         assertThat(count).isEqualTo(2);
+    }
+
+    @Test
+    void 会话绑定设备A请求设备B拒绝且不写令牌() throws Exception {
+        String deviceA = registerDevice("dev-a");
+        String deviceB = registerDevice("dev-b");
+        mvc.perform(post("/api/v1/gateway-tokens")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"device_id\":\"" + deviceB + "\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("GATEWAY_TOKEN_INVALID"));
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_gateway_token", Integer.class);
+        assertThat(count).isZero();
+        assertThat(deviceA).isNotEqualTo(deviceB);
     }
 
     @Test
@@ -144,8 +161,12 @@ class GatewayTokenIT extends ItBase {
     }
 
     private String issue(String deviceId) throws Exception {
+        return issueWith(accessToken, deviceId);
+    }
+
+    private String issueWith(String access, String deviceId) throws Exception {
         MvcResult result = mvc.perform(post("/api/v1/gateway-tokens")
-                        .header("Authorization", "Bearer " + accessToken)
+                        .header("Authorization", "Bearer " + access)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"device_id\":\"" + deviceId + "\"}"))
                 .andExpect(status().isOk())

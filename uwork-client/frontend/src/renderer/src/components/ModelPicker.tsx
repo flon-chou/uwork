@@ -68,6 +68,14 @@ export function ModelPicker({
   if (loading) {
     return <Button size="small" disabled className="uw-composer-model-empty">模型加载中…</Button>;
   }
+  if (catalogUnavailable) {
+    return (
+      <Button size="small" disabled className="uw-composer-model-empty"
+        title="模型目录暂不可达，请检查网络后重试">
+        模型目录暂不可达
+      </Button>
+    );
+  }
   const selectable = models.filter((model) => model.is_available);
   if (selectable.length === 0) {
     return (

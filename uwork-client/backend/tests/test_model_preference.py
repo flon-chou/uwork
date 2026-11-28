@@ -238,6 +238,17 @@ def test_no_preference_leaves_params_untouched():
     assert agent.context_config.compression_fallback_to_truncation is False
 
 
+def test_preference_uses_model_preference_key_when_present():
+    seen: list[str] = []
+    model = _StubModel(model="upstream-name")
+    model.preference_key = "custom:abc"
+    middleware = PreferenceMiddleware(lambda key, _size: seen.append(key) or None)
+
+    _run_reply(middleware, _fake_agent(model), _events("x"))
+
+    assert seen == ["custom:abc"]
+
+
 def test_reme_injected_model_stays_thinking_false():
     """§9.9 末行：记忆链注入实例不经 agent.model，偏好不改其 thinking=False。"""
     mw = PreferenceMiddleware(lambda _m, _c: RoundPreference(level="max"))

@@ -6,7 +6,7 @@ import argparse
 import base64
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import uvicorn
 from agentscope.app import create_app
@@ -34,6 +34,16 @@ from uwork_kernel.capability_assembly import (
     build_enable_disable_router,
 )
 from uwork_kernel.capability_registry import build_models_router, overlay_meta_of
+from uwork_kernel.custom_model_store import (
+    CustomModelSecretStore,
+    CustomModelStore,
+    build_custom_models_router,
+)
+from uwork_kernel.custom_models import (
+    ByokAnthropicGatewayCredential,
+    ByokGatewayCredential,
+    configure_custom_models,
+)
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router, read_device_record
 from uwork_kernel.dream import DreamService, build_dream_router
@@ -202,10 +212,18 @@ def build_app(
     else:
         agent_middlewares = None
     skill_paths: list[str] | None = None
+    assembly_input: AssemblyInput | None = None
+    custom_store: CustomModelStore | None = None
     if account_id is not None:
         account_dir = runtime_paths.account_dir(account_id)
         init_databases(account_dir)
-        skill_paths = [str(d) for d in AssemblyInput(data_root, account_dir).build()] or None
+        assembly_input = AssemblyInput(data_root, account_dir)
+        skill_paths = [str(d) for d in assembly_input.build()] or None
+        custom_store = CustomModelStore(account_dir / "platform.db")
+        app_state_extras["custom_model_secrets"] = CustomModelSecretStore()
+        configure_custom_models(
+            custom_store, cast(CustomModelSecretStore, app_state_extras["custom_model_secrets"])
+        )
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=message_bus,
@@ -214,7 +232,11 @@ def build_app(
             basedir=str(basedir), skill_paths=skill_paths
         ),
         # T-a08：产品网关凭据注册（官方公开面；模型出网只经云端模型网关）
-        extra_credentials=[GatewayCredential],
+        extra_credentials=[
+            GatewayCredential,
+            ByokGatewayCredential,
+            ByokAnthropicGatewayCredential,
+        ],
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
         extra_agent_middlewares=agent_middlewares,
     )
@@ -252,6 +274,10 @@ def build_app(
         app.include_router(
             build_billing_router(billing, round_registry, spaces_manager.session_space_status)
         )
+        assert custom_store is not None
+        app.include_router(
+            build_custom_models_router(custom_store, app_state_extras["custom_model_secrets"])
+        )
         app.include_router(build_runtime_auth_router(auth_state))
     # 账号目录与双库已在装配前初始化；登录成功回调只做幂等补齐
     on_ready = account_ready_hook(runtime_paths.account_dir, init_databases)
@@ -265,9 +291,14 @@ def build_app(
         assert kb_service is not None
         app.include_router(build_kb_router(kb_service))
         platform_public_key = load_platform_public_key()
+        assert assembly_input is not None
         app.include_router(
-            build_installer_router(data_root, account_dir=account_dir,
-                                   platform_public_key=platform_public_key)
+            build_installer_router(
+                data_root,
+                account_dir=account_dir,
+                platform_public_key=platform_public_key,
+                enabled_ids=assembly_input.enabled_ids,
+            )
         )
         app.include_router(
             build_custom_router(
@@ -280,9 +311,10 @@ def build_app(
         expert_sync = ExpertSync(account_dir, data_root=data_root,
                                  platform_public_key=platform_public_key)
         app.include_router(build_experts_router(expert_sync))
+        assert assembly_input is not None
         app.include_router(
             build_enable_disable_router(
-                AssemblyInput(data_root, account_dir),
+                assembly_input,
                 pref_get=_default_pref_get(server_url),
                 pref_put=_default_pref_put(server_url),
                 org_fetch=_default_org_fetch(server_url),

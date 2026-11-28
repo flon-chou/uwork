@@ -247,9 +247,10 @@ class PreferenceMiddleware(MiddlewareBase):
         input_kwargs: dict[str, Any],
         next_handler: Callable[[], AsyncGenerator[Any, None]],
     ) -> AsyncGenerator[Any, None]:
-        pref = self._preference_of(agent.model.model, agent.model.context_size)
+        key = getattr(agent.model, "preference_key", "") or agent.model.model
+        pref = self._preference_of(key, agent.model.context_size)
         if pref is not None:
-            updates = translate_preference(pref, self._level_map_of(agent.model.model))
+            updates = translate_preference(pref, self._level_map_of(key))
             agent.model.parameters = merge_parameters(agent.model.parameters, updates)
             if pref.window_tokens is not None:
                 clamp = clamp_window(pref.window_tokens, agent.model.context_size)

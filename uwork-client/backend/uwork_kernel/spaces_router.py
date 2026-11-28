@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
 from uwork_kernel.errors import error_to_http
@@ -96,6 +96,20 @@ def build_spaces_router(
     def list_bindings() -> dict[str, object]:
         """会话→空间归属全量清单（US-CLI-16 侧栏两组列表的数据半边；§8.13）。"""
         return {"bindings": manager.list_bindings()}
+
+    @router.get("/v1/sessions/archived")
+    def list_archived_sessions() -> dict[str, object]:
+        return {"archived": manager.list_archived_sessions()}
+
+    @router.post("/v1/sessions/{session_id}/archive", status_code=204)
+    def archive_session(session_id: str) -> Response:
+        manager.archive_session(session_id)
+        return Response(status_code=204)
+
+    @router.post("/v1/sessions/{session_id}/unarchive", status_code=204)
+    def unarchive_session(session_id: str) -> Response:
+        manager.unarchive_session(session_id)
+        return Response(status_code=204)
 
     @router.post("/v1/sessions/{session_id}/bind")
     def bind_session(

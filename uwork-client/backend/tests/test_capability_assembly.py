@@ -29,6 +29,7 @@ from uwork_kernel.capability_assembly import (
     revoke_skill_copies,
     skill_name_of,
 )
+from uwork_kernel.installer_api import build_installer_router
 from uwork_kernel.installer_core import CapabilityInstaller
 
 ACCOUNT = "qz4m2xk7ab3c"
@@ -228,6 +229,29 @@ def test_enable_disable_roundtrip(env) -> None:
     workdir.mkdir()
     _equip_workspace(env, workdir, [])
     revoke_skill_copies(root / "capabilities" / "skills" / SKILL_A, [workdir])
+
+
+def test_capabilities_list_carries_enabled_flag(env) -> None:
+    root, account_dir, _ = env
+    _set_enabled(account_dir, [SKILL_A, SKILL_B])
+    cloud = FakeCloud(allowed=None)
+    cloud.enabled = [SKILL_A, SKILL_B]
+    assembly = AssemblyInput(root, account_dir)
+    app = FastAPI()
+    app.include_router(build_installer_router(root, enabled_ids=assembly.enabled_ids))
+    app.include_router(build_enable_disable_router(
+        assembly, pref_get=cloud.get_prefs, pref_put=cloud.put_prefs, org_fetch=cloud.org))
+    client = TestClient(app)
+
+    disabled = client.post(
+        f"/v1/capabilities/{SKILL_A}/disable", headers={"x-uwork-cloud-token": "t"}
+    )
+    assert disabled.status_code == 200, disabled.text
+    listed = client.get("/v1/capabilities")
+    assert listed.status_code == 200, listed.text
+    rows = {row["capability_id"]: row for row in listed.json()["capabilities"]}
+    assert rows[SKILL_A]["enabled"] is False
+    assert rows[SKILL_B]["enabled"] is True
 
 
 def test_bv4_policy_outside_enable_rejected_at_kernel(env) -> None:

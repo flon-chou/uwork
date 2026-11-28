@@ -15,6 +15,7 @@ PLATFORM_TABLES = {
     "business_capability_install",
     "business_capability_install_operation",
     "business_expert_install",
+    "business_custom_model",
     "business_pending_reply",
     "business_settle_outbox",
     "business_audit_outbox",

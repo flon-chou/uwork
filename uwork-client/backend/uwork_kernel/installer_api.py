@@ -132,6 +132,7 @@ def build_installer_router(
     account_dir: Path | None = None,
     platform_public_key: bytes | None = None,
     before_install: Callable[[], None] | None = None,
+    enabled_ids: Callable[[], list[str]] | None = None,
 ) -> APIRouter:
     """泳道 b 能力安装路由（§3.18 登记；账号运行时挂接，票据鉴权复用壳层）。"""
 
@@ -185,7 +186,11 @@ def build_installer_router(
 
     @router.get("/v1/capabilities")
     def list_capabilities(scope: str = "device") -> dict[str, object]:
-        return {"capabilities": list_installed_view(_installer(scope))}
+        rows = list_installed_view(_installer(scope))
+        enabled = set(enabled_ids()) if enabled_ids is not None else set()
+        for row in rows:
+            row["enabled"] = str(row["capability_id"]) in enabled
+        return {"capabilities": rows}
 
     @router.post("/v1/capabilities/install")
     def install_capability(payload: InstallPayload) -> dict[str, object]:

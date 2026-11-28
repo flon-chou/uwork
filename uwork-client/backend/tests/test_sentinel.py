@@ -46,9 +46,21 @@ SYMBOL_ITEMS = [
     ("S-18", [("agentscope.event", "ModelCallEndEvent")]),
     ("S-19", [("agentscope.message", "ThinkingBlock")]),
     ("S-20", [("agentscope.app.access", "ResourceAccessPolicyBase")]),
-    ("S-21", [("agentscope.model", "ModelCard")]),
+    (
+        "S-21",
+        [
+            ("agentscope.model", "ModelCard"),
+            ("agentscope.model", "AnthropicChatModel"),
+        ],
+    ),
     ("S-22", [("agentscope.model", "ChatModelBase")]),
-    ("S-23", [("agentscope.credential", "CredentialFactory")]),
+    (
+        "S-23",
+        [
+            ("agentscope.credential", "CredentialFactory"),
+            ("agentscope.credential", "AnthropicCredential"),
+        ],
+    ),
     ("S-24", [("agentscope.app._service", "get_model")]),
     ("S-25", [("agentscope.app.deps", "get_current_user_id")]),
     ("S-26", [("agentscope.skill", "LocalSkillLoader")]),

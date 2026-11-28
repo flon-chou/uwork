@@ -43,8 +43,23 @@ def init_databases(account_dir: Path) -> None:
     data_root = Path(os.environ.get("UWORK_DATA_ROOT") or Path.home() / ".uwork-dev")
     script = _SCHEMA_PATH.read_text(encoding="utf-8")
     _ensure_initialized(account_dir / "platform.db", script)
+    ensure_custom_model_table(account_dir / "platform.db")
     assert_local_schema(account_dir)
     init_install_db(data_root)
+
+
+def ensure_custom_model_table(db_path: Path) -> None:
+    """既有账号库只在空库时执行整段脚本，后加的表在此幂等补建。"""
+    script = _SCHEMA_PATH.read_text(encoding="utf-8")
+    start = script.index("CREATE TABLE business_custom_model")
+    end = script.index(";", start) + 1
+    statement = script[start:end].replace(
+        "CREATE TABLE business_custom_model", "CREATE TABLE IF NOT EXISTS business_custom_model", 1
+    )
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(statement)
+        conn.commit()
 
 
 def init_install_db(data_root: Path) -> None:

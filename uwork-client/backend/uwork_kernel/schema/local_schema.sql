@@ -180,3 +180,18 @@ WHEN NEW.status <> OLD.status AND NOT (
   (OLD.status='pending' AND NEW.status IN ('running','failed')) OR
   (OLD.status='running' AND NEW.status IN ('done','failed')))
 BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
+
+CREATE TABLE business_custom_model (        -- 自定义模型（BYOK）本地登记；密钥不入表，只在内核内存
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  protocol TEXT NOT NULL CHECK (protocol IN ('openai','anthropic')),
+  base_url TEXT NOT NULL,
+  upstream_model TEXT NOT NULL,
+  context_size INTEGER NOT NULL CHECK (context_size >= 1024),
+  supports_thinking INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  credential_id TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

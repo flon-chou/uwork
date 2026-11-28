@@ -212,11 +212,13 @@ def build_app(
     else:
         agent_middlewares = None
     skill_paths: list[str] | None = None
+    assembly_input: AssemblyInput | None = None
     custom_store: CustomModelStore | None = None
     if account_id is not None:
         account_dir = runtime_paths.account_dir(account_id)
         init_databases(account_dir)
-        skill_paths = [str(d) for d in AssemblyInput(data_root, account_dir).build()] or None
+        assembly_input = AssemblyInput(data_root, account_dir)
+        skill_paths = [str(d) for d in assembly_input.build()] or None
         custom_store = CustomModelStore(account_dir / "platform.db")
         app_state_extras["custom_model_secrets"] = CustomModelSecretStore()
         configure_custom_models(
@@ -289,9 +291,14 @@ def build_app(
         assert kb_service is not None
         app.include_router(build_kb_router(kb_service))
         platform_public_key = load_platform_public_key()
+        assert assembly_input is not None
         app.include_router(
-            build_installer_router(data_root, account_dir=account_dir,
-                                   platform_public_key=platform_public_key)
+            build_installer_router(
+                data_root,
+                account_dir=account_dir,
+                platform_public_key=platform_public_key,
+                enabled_ids=assembly_input.enabled_ids,
+            )
         )
         app.include_router(
             build_custom_router(
@@ -304,9 +311,10 @@ def build_app(
         expert_sync = ExpertSync(account_dir, data_root=data_root,
                                  platform_public_key=platform_public_key)
         app.include_router(build_experts_router(expert_sync))
+        assert assembly_input is not None
         app.include_router(
             build_enable_disable_router(
-                AssemblyInput(data_root, account_dir),
+                assembly_input,
                 pref_get=_default_pref_get(server_url),
                 pref_put=_default_pref_put(server_url),
                 org_fetch=_default_org_fetch(server_url),

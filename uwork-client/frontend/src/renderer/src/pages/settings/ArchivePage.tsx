@@ -1,20 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Empty, Typography, message } from "antd";
 import type { ReactNode } from "react";
-import type { AuthCallResult } from "../../api";
 import { WorkspaceIcon } from "../../components/WorkspaceIcon";
 import { useAuthStore } from "../../authStore";
 import { formatDateTime } from "../../format/datetime";
+import { useArchivedSessions, useArchivedSpaces } from "../../queries/workspace";
 import { accountKey } from "../../queries/keys";
-import { parseArchivedSpaces } from "../../workspaceSpaces";
 import { QueryState } from "../../components/QueryState";
-
-interface ArchivedSessionRow {
-  session_id: string;
-  space_id: string;
-  archived_at: string;
-  name?: string;
-}
 
 function Section({ title, empty, isEmpty, children }: {
   title: string;
@@ -35,24 +27,8 @@ function Section({ title, empty, isEmpty, children }: {
 export function ArchivePage() {
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
-  const archivedSpaces = useQuery({
-    queryKey: accountKey(accountId, "workspace", "archived"),
-    queryFn: async () => {
-      const result = await window.uwork.workspace.listArchived();
-      if (result.status !== 200) throw new Error("归档空间读取失败");
-      return parseArchivedSpaces(result);
-    },
-  });
-  const archivedSessions = useQuery({
-    queryKey: accountKey(accountId, "workspace", "archived-sessions"),
-    queryFn: async (): Promise<ArchivedSessionRow[]> => {
-      const result: AuthCallResult = await window.uwork.workspace.listArchivedSessions();
-      if (result.status !== 200 || !Array.isArray(result.body.archived)) {
-        throw new Error("归档任务读取失败");
-      }
-      return result.body.archived as ArchivedSessionRow[];
-    },
-  });
+  const archivedSpaces = useArchivedSpaces();
+  const archivedSessions = useArchivedSessions();
   const invalidate = () => void queryClient.invalidateQueries({
     queryKey: accountKey(accountId, "workspace"),
   });

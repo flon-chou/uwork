@@ -82,7 +82,7 @@ export function MemoryPanel({ space }: { space: SpaceRowView }) {
         )} />
       ) : (
         <Typography.Text type="secondary" className="uw-block-note">
-          暂无记忆条目；会话回写与整理产物将在此展示。
+          该空间暂无记忆
         </Typography.Text>
       )}
     </section>

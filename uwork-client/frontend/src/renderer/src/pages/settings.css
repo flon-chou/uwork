@@ -174,7 +174,13 @@
 
 .uw-settings-split-side {
   border-right: 1px solid var(--uw-border-divider);
-  background: var(--uw-bg-canvas);
+  background: var(--uw-bg-container);
+}
+
+.uw-settings-empty {
+  display: grid;
+  place-items: center;
+  min-height: 320px;
 }
 
 .uw-ws-detail {

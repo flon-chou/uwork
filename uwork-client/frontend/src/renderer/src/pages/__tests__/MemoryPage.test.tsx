@@ -20,7 +20,13 @@ function setup(listResult: AuthCallResult = ok({ spaces })) {
   const deleteMemory = vi.fn().mockResolvedValue(ok({}));
   const dream = vi.fn().mockResolvedValue(ok({ ran: true }));
   const list = vi.fn().mockResolvedValue(listResult);
-  vi.stubGlobal("uwork", { workspace: { list, memories, deleteMemory, dream } });
+  vi.stubGlobal("uwork", {
+    workspace: {
+      list, memories, deleteMemory, dream,
+      create: vi.fn().mockResolvedValue(ok({ id: "sp-new" })),
+      pickFolder: vi.fn().mockResolvedValue({ canceled: true, path: null }),
+    },
+  });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
@@ -33,6 +39,21 @@ function setup(listResult: AuthCallResult = ok({ spaces })) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("MemoryPage", () => {
+  it("无空间时整页一个空态并可新建", async () => {
+    setup(ok({ spaces: [] }));
+    expect(await screen.findByText("还没有工作空间")).toBeInTheDocument();
+    expect(screen.queryByText("选择左侧空间，查看记忆")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "新建工作空间" }));
+    expect(await screen.findByRole("dialog", { name: "新建工作空间" })).toBeInTheDocument();
+  });
+
+  it("选中空间但无记忆时显示该空间空态", async () => {
+    const { memories } = setup();
+    memories.mockResolvedValue(ok({ memories: [] }));
+    await userEvent.click(await screen.findByRole("button", { name: "公文整理" }));
+    expect(await screen.findByText("该空间暂无记忆")).toBeInTheDocument();
+  });
+
   it("按空间查看记忆，不暴露物理路径", async () => {
     const { container, memories } = setup();
     await userEvent.click(await screen.findByRole("button", { name: "公文整理" }));

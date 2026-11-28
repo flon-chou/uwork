@@ -42,6 +42,16 @@
 | 6 | MVP 集成验收 | 5 | 全链路走查、护栏红验全集、覆盖率核算、SaaS 部署演练、发布工程 | —（全量覆盖核算） | overview §7 全过＋GA 就绪评审 |
 | 7 | P1 版本 | 6（GA 后） | 见 §5 概要；按域开工前另行细化 | 36 条 P1 | 随各域阶段计划定义 |
 
+### 体验整改轮（2026-11-28 用户逐项反馈，设计见 [byok-and-experience-redesign-2026-11.md](../design/byok-and-experience-redesign-2026-11.md)）
+
+三份计划按泳道并行，各自以自动化门与浏览器量测收口，不替代回归验收：
+
+| 计划 | 范围 | 验收门 |
+|---|---|---|
+| [byok-custom-model-2026-11.md](byok-custom-model-2026-11.md) | BYOK 自定义模型（云端＋内核＋客户端）与模型选择器、管理弹窗 | `make cloud-test kernel-test kernel-lint client-check`＋真实密钥全链路人工验收 |
+| [client-shell-settings-2026-11.md](client-shell-settings-2026-11.md) | 客户端外壳分层、设置中心、账户浮窗与侧栏、对话输入区 | `make client-check kernel-test kernel-lint`＋亮暗双主题走查 |
+| [console-menu-settings-2026-11.md](console-menu-settings-2026-11.md) | 控制台菜单重排与系统设置页 | `make console-check`＋`pnpm build`＋亮暗双主题走查 |
+
 闭合口径：故事在其主责端交付的阶段闭合（GWT 全过）；前置阶段交付其依赖半边（例：US-PLT-11 的后端与公开配置读取在阶段 1，管理界面在阶段 3 收口闭合）。阶段 3 与阶段 4 可并行（2026-11-22 底座整改解禁后并行安排恢复）；阶段 5 内部四条泳道（§4 阶段 5）的依赖安排不变。
 
 ## 4. 阶段详述

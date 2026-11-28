@@ -68,10 +68,16 @@ public class UpstreamClient {
     public UpstreamResponse send(
             String baseUrl, String apiKey, byte[] body, boolean stream, boolean anthropicProtocol,
             Duration requestTimeout) throws IOException, InterruptedException {
+        return send(baseUrl, apiKey, body, stream, anthropicProtocol, requestTimeout, false);
+    }
+
+    public UpstreamResponse send(
+            String baseUrl, String apiKey, byte[] body, boolean stream, boolean anthropicProtocol,
+            Duration requestTimeout, boolean strictUpstream) throws IOException, InterruptedException {
         var request = ChannelUpstreamRequest.chatRequest(
                 baseUrl, apiKey, body, stream,
                 anthropicProtocol ? ParamMapping.ANTHROPIC : ParamMapping.OPENAI);
-        SafeUpstreamHttp.Handle response = http.send(request, requestTimeout);
+        SafeUpstreamHttp.Handle response = http.send(request, requestTimeout, strictUpstream);
         InputStream responseBody = response.body() == null
                 ? InputStream.nullInputStream()
                 : response.body().byteStream();

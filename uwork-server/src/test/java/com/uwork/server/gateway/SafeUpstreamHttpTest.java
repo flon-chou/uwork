@@ -101,4 +101,15 @@ class SafeUpstreamHttpTest {
                 .isInstanceOf(UnknownHostException.class);
         assertThat(lookups.get()).isZero();
     }
+
+    @Test
+    void 严格出口拒绝解析到回环的主机() throws Exception {
+        SafeDns strict = new SafeDns(host -> List.of(InetAddress.getLoopbackAddress()), true);
+        SafeUpstreamHttp http = new SafeUpstreamHttp(strict);
+        assertThatThrownBy(() -> http.send(
+                new okhttp3.Request.Builder().url("http://example.test/v1/models").build(),
+                Duration.ofSeconds(2), true))
+                .isInstanceOfSatisfying(com.uwork.server.api.ApiException.class, failure ->
+                        assertThat(failure.code()).isEqualTo("GATEWAY_PARAM_REJECTED"));
+    }
 }

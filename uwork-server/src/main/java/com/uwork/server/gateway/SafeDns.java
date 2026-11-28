@@ -25,13 +25,23 @@ final class SafeDns implements Dns {
     }
 
     private final Lookup lookup;
+    private final boolean strict;
 
     SafeDns() {
-        this(hostname -> Arrays.asList(InetAddress.getAllByName(hostname)));
+        this(hostname -> Arrays.asList(InetAddress.getAllByName(hostname)), false);
     }
 
     SafeDns(Lookup lookup) {
+        this(lookup, false);
+    }
+
+    SafeDns(Lookup lookup, boolean strict) {
         this.lookup = lookup;
+        this.strict = strict;
+    }
+
+    Lookup lookupOf() {
+        return lookup;
     }
 
     @Override
@@ -45,7 +55,7 @@ final class SafeDns implements Dns {
             throw new UnknownHostException("渠道地址未解析出可用 IP");
         }
         for (InetAddress address : resolved) {
-            validateAddress(address);
+            validateAddress(address, strict);
         }
         return List.copyOf(resolved);
     }
@@ -72,11 +82,21 @@ final class SafeDns implements Dns {
     }
 
     private static void validateAddress(InetAddress address) {
+        validateAddress(address, false);
+    }
+
+    private static void validateAddress(InetAddress address, boolean strict) {
         if (address instanceof Inet6Address ipv6) {
             validateIpv6(ipv6);
+            if (strict && ipv6.isLoopbackAddress()) {
+                throw parameterRejected();
+            }
             return;
         }
         if (!(address instanceof Inet4Address ipv4)) {
+            throw parameterRejected();
+        }
+        if (strict && (ipv4.isLoopbackAddress() || ipv4.isSiteLocalAddress())) {
             throw parameterRejected();
         }
         byte[] bytes = ipv4.getAddress();
@@ -91,6 +111,23 @@ final class SafeDns implements Dns {
                 || first == 100 && second == 100 && (bytes[2] & 0xff) == 100 && (bytes[3] & 0xff) == 200
                 || first == 192 && second == 0 && (bytes[2] & 0xff) == 0 && (bytes[3] & 0xff) == 192) {
             throw parameterRejected();
+        }
+    }
+
+    /** 字面量主机是否为内网或本机；非字面量返回 false，交由严格 DNS 在解析时裁决。 */
+    static boolean isPrivateLiteral(String host) {
+        String normalized = host == null ? "" : host;
+        if (normalized.startsWith("[") && normalized.endsWith("]")) {
+            normalized = normalized.substring(1, normalized.length() - 1);
+        }
+        if (!isNumericHost(normalized)) {
+            return false;
+        }
+        try {
+            InetAddress address = InetAddress.getByName(normalized);
+            return address.isLoopbackAddress() || address.isSiteLocalAddress();
+        } catch (UnknownHostException e) {
+            return true;
         }
     }
 

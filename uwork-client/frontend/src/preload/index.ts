@@ -15,6 +15,17 @@ interface WorkspaceUpdatePatch {
   color?: string;
 }
 
+interface CustomModelCreateInput {
+  label: string;
+  provider: string;
+  protocol: string;
+  base_url: string;
+  upstream_model: string;
+  context_size: number;
+  supports_thinking: boolean;
+  api_key: string;
+}
+
 let earlyTokens: string[] = [];
 ipcRenderer.on("invite:token", (_e, token: string) => {
   earlyTokens.push(token);
@@ -120,6 +131,16 @@ const api = {
       defaults: Record<string, unknown>;
       overrides: Record<string, unknown>;
     }) => ipcRenderer.invoke("settings:savePreferences", payload),
+  },
+  customModels: {
+    list: () => ipcRenderer.invoke("customModels:list"),
+    providers: () => ipcRenderer.invoke("customModels:providers"),
+    probe: (input: { base_url: string; protocol: string; api_key: string }) =>
+      ipcRenderer.invoke("customModels:probe", input),
+    create: (input: CustomModelCreateInput) => ipcRenderer.invoke("customModels:create", input),
+    update: (input: { id: string; patch: Record<string, unknown> }) =>
+      ipcRenderer.invoke("customModels:update", input),
+    remove: (id: string) => ipcRenderer.invoke("customModels:remove", id),
   },
   // 阶段 5 T-d08：应用内更新（发现仅提示；下载与安装均用户手动触发）
   updater: {

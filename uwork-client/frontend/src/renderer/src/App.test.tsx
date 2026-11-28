@@ -66,6 +66,14 @@ const uworkStub: Window["uwork"] = {
     getAppearance: () => Promise.resolve({ mode: "system" }),
     setAppearance: () => Promise.resolve({ mode: "system" }),
   },
+  customModels: {
+    list: () => Promise.resolve({ status: 200, body: { custom_models: [] } }),
+    providers: () => Promise.resolve({ status: 200, body: { providers: [] } }),
+    probe: () => Promise.resolve({ status: 200, body: { models: [] } }),
+    create: () => ok({}),
+    update: () => ok({}),
+    remove: () => ok({}),
+  },
   updater: {
     status: () => Promise.resolve({ version: "0.1.0", channel: "stable" }),
     checkNow: () => Promise.resolve({ status: "up-to-date" }),

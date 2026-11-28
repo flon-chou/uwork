@@ -39,7 +39,11 @@ from uwork_kernel.custom_model_store import (
     CustomModelStore,
     build_custom_models_router,
 )
-from uwork_kernel.custom_models import configure_custom_models
+from uwork_kernel.custom_models import (
+    ByokAnthropicGatewayCredential,
+    ByokGatewayCredential,
+    configure_custom_models,
+)
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router, read_device_record
 from uwork_kernel.dream import DreamService, build_dream_router
@@ -226,7 +230,11 @@ def build_app(
             basedir=str(basedir), skill_paths=skill_paths
         ),
         # T-a08：产品网关凭据注册（官方公开面；模型出网只经云端模型网关）
-        extra_credentials=[GatewayCredential],
+        extra_credentials=[
+            GatewayCredential,
+            ByokGatewayCredential,
+            ByokAnthropicGatewayCredential,
+        ],
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
         extra_agent_middlewares=agent_middlewares,
     )

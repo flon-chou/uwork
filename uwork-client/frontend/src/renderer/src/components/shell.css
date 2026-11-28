@@ -1,4 +1,4 @@
-/* 应用外壳：锚色侧栏＋环露主卡；页面容器共享几何（各页只挂类不自挂背景） */
+/* 应用外壳：底层主窗口铺侧栏底色，上层内容卡浮于其上；页面容器共享几何。 */
 
 .uw-shell {
   display: flex;
@@ -621,10 +621,10 @@
 .uw-main {
   flex: 1;
   min-width: 0;
-  margin: 6px;
-  border: 1px solid var(--uw-border-default);
-  border-radius: var(--uw-radius-lg);
-  box-shadow: var(--uw-shadow-xs);
+  margin: var(--uw-space-2);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-xl);
+  box-shadow: var(--uw-shadow-md);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -641,8 +641,8 @@
   margin: 0 auto;
 }
 .uw-page-inner-narrow {
-  max-width: 760px;
-  margin: 0 auto;
+  max-width: 1080px;
+  margin: 0;
 }
 .uw-main-nonchat .uw-page-head {
   -webkit-app-region: drag;

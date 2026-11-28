@@ -33,7 +33,7 @@ import com.uwork.server.shared.PasswordHasher;
  *
  * <p>净库等价（逐表清空，含 flyway_schema_history）后由**服务启动自动迁移**建库：本类独占一份
  * Spring 上下文缓存键（uwork.it.context），保证上下文在此首次启动、Flyway 自动配置真实执行
- * V1～V6——与部署形态同路径，而非仅调 Flyway API。断言迁移后表集、完整发件邮箱列、旧值迁移、
+ * V1～V7——与部署形态同路径，而非仅调 Flyway API。断言迁移后表集、完整发件邮箱列、旧值迁移、
  * 会话域列、首个运营账号种子、套餐快照与无体验套餐种子。
  */
 @Tag("it")
@@ -62,7 +62,7 @@ class CloudSchemaIT {
         // 泳道库隔离（阶段 5 T-d02 修复既有问题）：库名随 ItDatabase 泳道注入解析，不硬编码
         assertThat(ItDatabase.laneDbName()).isEqualTo(DB);
         List<String> names = tableNames();
-        // 表数真源=V1 建表与 V5 删表/建表的合并结果；V6 只改列与索引，不改变表集
+        // 表数真源=V1 建表与 V5 删表/建表的合并结果，再纳入 V7 新增表；V6 不改变表集
         List<String> declared = declaredTableNames();
         assertEquals(
                 declared.size(),
@@ -111,13 +111,13 @@ class CloudSchemaIT {
                             table);
             assertThat(legacyColumns).as(table + " 不得保留 plan_version_id").isZero();
         }
-        // 迁移历史：V1～V6 全部成功应用（服务启动自动迁移的直证）
+        // 迁移历史：V1～V7 全部成功应用（服务启动自动迁移的直证）
         List<Integer> versions =
                 jdbc.queryForList(
                         "SELECT version FROM flyway_schema_history WHERE success = TRUE"
                                 + " ORDER BY installed_rank",
                         Integer.class);
-        assertThat(versions).as("已应用的迁移版本").containsExactly(1, 2, 3, 4, 5, 6);
+        assertThat(versions).as("已应用的迁移版本").containsExactly(1, 2, 3, 4, 5, 6, 7);
         List<String> triggerNames =
                 jdbc.queryForList(
                         "SELECT trigger_name FROM information_schema.triggers"
@@ -140,6 +140,16 @@ class CloudSchemaIT {
         assertThat(String.valueOf(schema.get("DEFAULT_CHARACTER_SET_NAME"))).isEqualTo("utf8mb4");
         assertThat(String.valueOf(schema.get("DEFAULT_COLLATION_NAME")))
                 .isEqualTo("utf8mb4_0900_ai_ci");
+    }
+
+    @Test
+    void BYOK调用记录表不含密钥与完整地址列() {
+        List<String> columns = jdbc.queryForList(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()"
+                        + " AND TABLE_NAME = 'business_byok_call_record'",
+                String.class);
+        assertThat(columns).contains("upstream_host", "model_id", "usage_precision", "request_digest");
+        assertThat(columns).noneMatch(name -> name.contains("api_key") || name.contains("base_url"));
     }
 
     /** V4 当前态：完整发件邮箱为非空 VARCHAR(320)，旧域名列已移除。 */
@@ -332,7 +342,7 @@ class CloudSchemaIT {
                 DB);
     }
 
-    /** 解析 V1 建表清单，并按 V5 的删表/建表顺序合并为当前表集。 */
+    /** 解析 V1 建表清单，按 V5 的删表/建表顺序合并，再纳入 V7 新增表。 */
     private static List<String> declaredTableNames() throws Exception {
         String v1 =
                 new String(
@@ -358,6 +368,18 @@ class CloudSchemaIT {
             declared.remove(matcher.group(1));
         }
         matcher = Pattern.compile("(?m)^CREATE TABLE (\\w+)").matcher(v5);
+        while (matcher.find()) {
+            if (!declared.contains(matcher.group(1))) {
+                declared.add(matcher.group(1));
+            }
+        }
+        String v7 =
+                new String(
+                        new ClassPathResource("db/migration/V7__byok_call_record.sql")
+                                .getInputStream()
+                                .readAllBytes(),
+                        StandardCharsets.UTF_8);
+        matcher = Pattern.compile("(?m)^CREATE TABLE (\\w+)").matcher(v7);
         while (matcher.find()) {
             if (!declared.contains(matcher.group(1))) {
                 declared.add(matcher.group(1));

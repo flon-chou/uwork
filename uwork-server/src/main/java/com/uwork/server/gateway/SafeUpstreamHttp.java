@@ -20,13 +20,19 @@ import org.springframework.stereotype.Component;
 final class SafeUpstreamHttp {
 
     private final OkHttpClient client;
+    private final OkHttpClient strictClient;
 
     SafeUpstreamHttp() {
         this(new SafeDns());
     }
 
     SafeUpstreamHttp(SafeDns dns) {
-        client = new OkHttpClient.Builder()
+        client = build(dns);
+        strictClient = build(new SafeDns(dns.lookupOf(), true));
+    }
+
+    private static OkHttpClient build(SafeDns dns) {
+        return new OkHttpClient.Builder()
                 .dns(dns)
                 .followRedirects(false)
                 .followSslRedirects(false)
@@ -45,7 +51,11 @@ final class SafeUpstreamHttp {
     }
 
     Handle send(Request request, Duration timeout) throws IOException {
-        Call call = client.newBuilder()
+        return send(request, timeout, false);
+    }
+
+    Handle send(Request request, Duration timeout, boolean strict) throws IOException {
+        Call call = (strict ? strictClient : client).newBuilder()
                 .connectTimeout(timeout)
                 .readTimeout(timeout)
                 .writeTimeout(timeout)

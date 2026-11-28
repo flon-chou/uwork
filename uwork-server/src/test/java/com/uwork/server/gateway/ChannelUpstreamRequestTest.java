@@ -49,4 +49,19 @@ class ChannelUpstreamRequestTest {
         assertThatCode(() -> ChannelUpstreamRequest.validateBaseUrl(baseUrl))
                 .doesNotThrowAnyException();
     }
+
+    @Test
+    void 私网策略默认拒绝内网与本机地址() {
+        ByokTargetPolicy policy = new ByokTargetPolicy(false);
+        assertThatThrownBy(() -> policy.requireAllowed("http://192.168.1.10/v1"))
+                .isInstanceOf(ApiException.class).hasMessageContaining("内网");
+        assertThatThrownBy(() -> policy.requireAllowed("http://127.0.0.1:11434/v1"))
+                .isInstanceOf(ApiException.class);
+        policy.requireAllowed("https://api.example.com/v1");
+    }
+
+    @Test
+    void 放开内网后同一地址放行() {
+        new ByokTargetPolicy(true).requireAllowed("http://192.168.1.10/v1");
+    }
 }

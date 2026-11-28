@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.hutool.crypto.digest.DigestUtil;
+import com.uwork.server.gateway.GatewayTokenAuthenticator;
 import java.security.KeyPairGenerator;
 import java.util.Base64;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +30,7 @@ class GatewayTokenIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.gateway.GatewayTokenAuthenticator authenticator;
 
     private String accessToken;
 
@@ -67,6 +69,18 @@ class GatewayTokenIT extends ItBase {
         Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_gateway_token", Integer.class);
         assertThat(count).isEqualTo(1);
+    }
+
+    @Test
+    void 网关令牌鉴权解析设备与账号() throws Exception {
+        String deviceId = registerDevice("auth-dev");
+        String token = issue(deviceId);
+        String accountId = jdbc.queryForObject("SELECT id FROM business_account", String.class);
+
+        GatewayTokenAuthenticator.Device device = authenticator.authenticate(token);
+
+        assertThat(device.accountId()).isEqualTo(accountId);
+        assertThat(device.deviceId()).isEqualTo(deviceId);
     }
 
     @Test

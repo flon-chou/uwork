@@ -11,6 +11,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.function.Function;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -35,10 +36,11 @@ public class ByokGatewayController {
     private final ErrorClassifier classifier;
     private final GatewayCodec codec;
     private final UpstreamClient upstream;
+    private final ByokGatewayCodec byokCodec;
 
     public ByokGatewayController(GatewayTokenAuthenticator tokens, ByokTargetPolicy policy,
             ByokCallRepository calls, ChannelAdapterService adapters, ErrorClassifier classifier,
-            GatewayCodec codec, UpstreamClient upstream) {
+            GatewayCodec codec, UpstreamClient upstream, ByokGatewayCodec byokCodec) {
         this.tokens = tokens;
         this.policy = policy;
         this.calls = calls;
@@ -46,6 +48,7 @@ public class ByokGatewayController {
         this.classifier = classifier;
         this.codec = codec;
         this.upstream = upstream;
+        this.byokCodec = byokCodec;
     }
 
     @PostMapping("/api/v1/model-gateway/byok/v1/chat/completions")
@@ -73,6 +76,31 @@ public class ByokGatewayController {
                 config -> codec.encodeUpstream(request, config.paramMapping(), request.model()));
     }
 
+    @PostMapping("/api/v1/model-gateway/byok/anthropic/v1/messages")
+    public ResponseEntity<StreamingResponseBody> messages(
+            @RequestHeader(value = "x-api-key", required = false) String apiKey,
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestHeader(value = "X-UWork-Reply-Id", required = false) String replyId,
+            @RequestHeader(value = "X-UWork-Request-Id", required = false) String requestId,
+            @RequestHeader(value = "X-UWork-Byok-Base-Url", required = false) String baseUrl,
+            @RequestHeader(value = "X-UWork-Byok-Key", required = false) String byokKey,
+            @RequestBody byte[] rawBody) {
+        String token = GatewayTokenAuthenticator.bearerOrApiKey(authorization, apiKey);
+        if (token == null) {
+            throw new ApiException(ApiError.GATEWAY_TOKEN_INVALID, HttpStatus.UNAUTHORIZED,
+                    "需要 x-api-key 或 Authorization Bearer 网关令牌");
+        }
+        ByokAnthropicMessagesRequest request;
+        try {
+            request = byokCodec.decode(rawBody);
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+        return serve(token, replyId, requestId, baseUrl, byokKey, ParamMapping.ANTHROPIC, request.model(),
+                Boolean.TRUE.equals(request.stream()), rawBody,
+                config -> byokCodec.encodeUpstream(request, request.model()));
+    }
+
     /** 两协议共用主链；encoder 负责按运行配置的参数映射编码上游请求体。 */
     ResponseEntity<StreamingResponseBody> serve(
             String token, String replyId, String requestId, String baseUrl, String byokKey,
@@ -93,23 +121,37 @@ public class ByokGatewayController {
         String digest = GatewayCodec.digestOf(rawBody);
         Optional<ByokCallRepository.Prior> prior = calls.findByRequestId(requestId);
         if (prior.isPresent()) {
-            ByokCallRepository.Prior row = prior.get();
-            if (digest.equals(row.digest()) && device.accountId().equals(row.accountId())
-                    && replyId.equals(row.replyId())) {
-                return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
-                        .body(out -> out.write(replayMarker(requestId)));
-            }
-            throw new ApiException(ApiError.BILLING_CALL_CONFLICT, HttpStatus.CONFLICT,
-                    "request_id 内容/归属冲突");
+            return replayOrConflict(prior.get(), device, replyId, requestId, digest);
         }
         ByokCallRepository.Call call = new ByokCallRepository.Call(replyId, device.accountId(),
                 device.deviceId(), requestId, digest, protocol, hostOf(baseUrl), model, stream);
-        SentAttempt sent = sendWithRetry(call, config, byokKey, encoder, stream);
+        SentAttempt sent;
+        try {
+            sent = sendWithRetry(call, config, byokKey, encoder, stream);
+        } catch (DuplicateKeyException e) {
+            ByokCallRepository.Prior row = calls.findByRequestId(requestId)
+                    .orElseThrow(() -> new ApiException(
+                            ApiError.BILLING_CALL_CONFLICT, HttpStatus.CONFLICT,
+                            "request_id 内容/归属冲突"));
+            return replayOrConflict(row, device, replyId, requestId, digest);
+        }
         boolean anthropic = ParamMapping.ANTHROPIC.equals(protocol);
         StreamingResponseBody body = out -> relay(call, sent, anthropic, out);
         return ResponseEntity.ok()
                 .contentType(stream ? MediaType.TEXT_EVENT_STREAM : MediaType.parseMediaType(sent.response().contentType()))
                 .body(body);
+    }
+
+    private ResponseEntity<StreamingResponseBody> replayOrConflict(
+            ByokCallRepository.Prior row, GatewayTokenAuthenticator.Device device,
+            String replyId, String requestId, String digest) {
+        if (digest.equals(row.digest()) && device.accountId().equals(row.accountId())
+                && replyId.equals(row.replyId())) {
+            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
+                    .body(out -> out.write(replayMarker(requestId)));
+        }
+        throw new ApiException(ApiError.BILLING_CALL_CONFLICT, HttpStatus.CONFLICT,
+                "request_id 内容/归属冲突");
     }
 
     private record SentAttempt(UpstreamResponse response, int retrySeq) {}

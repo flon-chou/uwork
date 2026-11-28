@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
@@ -109,6 +110,35 @@ class ByokGatewayControllerTest {
     }
 
     @Test
+    void 并发同请求落库冲突时回放在途标记() throws Exception {
+        UpstreamClient upstream = mock(UpstreamClient.class);
+        ByokCallRepository calls = mock(ByokCallRepository.class);
+        java.util.concurrent.atomic.AtomicReference<String> insertedDigest =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        when(calls.findByRequestId("req-race")).thenAnswer(invocation -> {
+            String digest = insertedDigest.get();
+            return digest == null
+                    ? Optional.empty()
+                    : Optional.of(new ByokCallRepository.Prior(digest, "acct", "reply"));
+        });
+        when(calls.insertAttempt(any(ByokCallRepository.Call.class), eq(0))).thenAnswer(invocation -> {
+            insertedDigest.set(invocation.getArgument(0, ByokCallRepository.Call.class).digest());
+            throw new DuplicateKeyException("duplicate request");
+        });
+        ByokGatewayController controller = controller(upstream, calls);
+
+        ResponseEntity<StreamingResponseBody> response = controller.chat("Bearer t", null, "reply", "req-race",
+                "https://api.example.com/v1", "sk-user",
+                "{\"model\":\"m-a\",\"messages\":[]}".getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        response.getBody().writeTo(out);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(out.toString(StandardCharsets.UTF_8)).contains("\"replayed\":true");
+        verifyNoInteractions(upstream);
+    }
+
+    @Test
     void 同请求号异摘要返回四零九() {
         ByokCallRepository calls = mock(ByokCallRepository.class);
         when(calls.findByRequestId("req")).thenReturn(Optional.of(new ByokCallRepository.Prior("other", "acct", "reply")));
@@ -134,6 +164,7 @@ class ByokGatewayControllerTest {
         when(tokens.authenticate("t")).thenReturn(new GatewayTokenAuthenticator.Device("acct", "dev"));
         tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
         return new ByokGatewayController(tokens, new ByokTargetPolicy(false), calls,
-                new ChannelAdapterService(mapper), classifier, new GatewayCodec(), upstream);
+                new ChannelAdapterService(mapper), classifier, new GatewayCodec(), upstream,
+                new ByokGatewayCodec());
     }
 }

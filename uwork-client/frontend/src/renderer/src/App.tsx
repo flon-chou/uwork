@@ -17,7 +17,6 @@ import { Chat } from "./pages/Chat";
 import Knowledge from "./pages/Knowledge";
 import Capabilities from "./pages/Capabilities";
 import Experts from "./pages/Experts";
-import MyCapabilities from "./pages/MyCapabilities";
 import MigrationWizard from "./pages/MigrationWizard";
 import { NotFound } from "./pages/NotFound";
 import { routeItems } from "./routes";
@@ -129,7 +128,6 @@ export function App() {
       case "/knowledge": return guarded(<Knowledge />);
       case "/capabilities": return guarded(<Capabilities />);
       case "/experts": return guarded(<Experts />);
-      case "/library": return guarded(<MyCapabilities />);
       case "/migration": return guarded(<MigrationWizard />);
       default: return <NotFound />;
     }

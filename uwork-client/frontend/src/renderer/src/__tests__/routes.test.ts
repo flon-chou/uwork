@@ -11,17 +11,21 @@ describe("导航清单", () => {
     expect(routeItems.find((item) => item.path === "/billing")?.placement).toBeUndefined();
   });
 
-  it("工作空间独立页退役，设置中心与四个子路由已登记", () => {
+  it("设置中心四组八项与旧工作空间页退役", () => {
     expect(routeItems.some((item) => item.path === "/workspace")).toBe(false);
-    for (const path of ["/settings", "/settings/appearance", "/settings/models", "/settings/memory", "/settings/workspaces", "/settings/data", "/settings/about"]) {
+    for (const path of [
+      "/settings", "/settings/appearance", "/settings/models", "/settings/capabilities",
+      "/settings/experts", "/settings/memory", "/settings/archive", "/settings/data", "/settings/about",
+    ]) {
       expect(routeItems.some((item) => item.path === path)).toBe(true);
     }
+    expect(routeItems.some((item) => item.path === "/settings/workspaces")).toBe(false);
   });
 
-  it("我的能力已登记但不占底部导航", () => {
-    expect(routeItems.some((item) => item.path === "/library")).toBe(true);
-    expect(routeItems.find((item) => item.path === "/library")?.placement).toBeUndefined();
-    expect(navigationItems("bottom").some((item) => item.path === "/library")).toBe(false);
+  it("旧我的能力页退役，新入口不占底部导航", () => {
+    expect(routeItems.some((item) => item.path === "/library")).toBe(false);
+    expect(routeItems.find((item) => item.path === "/settings/capabilities")?.placement).toBeUndefined();
+    expect(navigationItems("bottom").some((item) => item.path === "/settings/capabilities")).toBe(false);
   });
 
   it("概览不进入导航清单且路径唯一", () => {

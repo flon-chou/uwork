@@ -37,7 +37,7 @@ export default function Experts() {
     <div className="uw-page"><div className="uw-page-inner">
       <div className="uw-page-head">
         <div><h1 className="uw-page-title">专家</h1><p className="uw-page-sub">安装专家，快速复用专业能力。</p></div>
-        <Link className="uw-page-link" to="/library?type=expert">我的能力</Link>
+        <Link className="uw-page-link" to="/settings/experts">我的专家</Link>
       </div>
       <h2 className="uw-section-title">市场</h2>
       <QueryState query={market} empty={() => marketExperts.length === 0}>{() => (
@@ -46,7 +46,7 @@ export default function Experts() {
           return (
             <Card
               key={expert.expert_id}
-              title={<Space size={4}><CardTitleButton onClick={() => setDetail(expert)}>{expert.name}</CardTitleButton>{existing && <button type="button" data-testid={`installed-${expert.expert_id}`} onClick={() => navigate("/library?type=expert")}><Badge count="已安装" /></button>}</Space>}
+              title={<Space size={4}><CardTitleButton onClick={() => setDetail(expert)}>{expert.name}</CardTitleButton>{existing && <button type="button" data-testid={`installed-${expert.expert_id}`} onClick={() => navigate("/settings/experts")}><Badge count="已安装" /></button>}</Space>}
               extra={<Typography.Text type="secondary">v{expert.definition_version}</Typography.Text>}>
               <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }}>{expert.summary ?? "无简介"}</Typography.Paragraph>
               <div className="uw-card-actions"><Button type="primary" size="small" loading={installing === expert.expert_id} disabled={existing || installing !== null} onClick={() => void install(expert.expert_id)}>{existing ? "已安装" : "安装"}</Button></div>

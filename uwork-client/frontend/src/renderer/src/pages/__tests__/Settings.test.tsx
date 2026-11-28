@@ -208,6 +208,16 @@ describe("设置中心页面", () => {
     await waitFor(() => expect(remove).toHaveBeenCalledWith("m1"));
   });
 
+  it.each([
+    ["capabilities", "我的能力"],
+    ["experts", "专家"],
+    ["archive", "归档"],
+  ] as const)("设置 %s 页有独立标题", async (section, title) => {
+    vi.stubGlobal("uwork", windowUwork());
+    renderSettings(section);
+    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+  });
+
   it("数据页显示导入旧能力", async () => {
     vi.stubGlobal("uwork", windowUwork());
     renderSettings("data");

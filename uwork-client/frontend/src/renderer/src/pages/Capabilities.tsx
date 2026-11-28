@@ -71,7 +71,7 @@ export default function Capabilities() {
     <div className="uw-page"><div className="uw-page-inner">
       <div className="uw-page-head">
         <div><h1 className="uw-page-title">能力市场</h1><p className="uw-page-sub">插件 · 技能 · 连接器</p></div>
-        <Link className="uw-page-link" to="/library?type=capability">我的能力</Link>
+        <Link className="uw-page-link" to="/settings/capabilities">我的能力</Link>
       </div>
       <Segmented
         aria-label="能力类别"
@@ -88,7 +88,7 @@ export default function Capabilities() {
           return (
             <Card
               key={item.capability_id}
-              title={<Space size={4}><CardTitleButton onClick={() => setDetail(item)}>{item.display_name}</CardTitleButton>{existing && <button type="button" data-testid={`installed-${item.capability_id}`} onClick={() => navigate("/library?type=capability")}><Badge count="已安装" /></button>}</Space>}
+              title={<Space size={4}><CardTitleButton onClick={() => setDetail(item)}>{item.display_name}</CardTitleButton>{existing && <button type="button" data-testid={`installed-${item.capability_id}`} onClick={() => navigate("/settings/capabilities")}><Badge count="已安装" /></button>}</Space>}
               extra={<Tag>{capabilityOriginLabel(existing?.origin ?? "marketplace")}</Tag>}>
               <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }}>{item.summary ?? "无摘要"}</Typography.Paragraph>
               <Typography.Text type="secondary">发布者：{item.publisher}</Typography.Text><br />

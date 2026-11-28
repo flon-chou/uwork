@@ -1,7 +1,7 @@
-// US-PLT-11 界面：常量项开关禁用、影响预览展示、二次确认 diff。
+// US-PLT-11 界面：三段式布局、常量项禁用、影响预览与二次确认。
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {render, screen, waitFor, within} from '@/test/render';
+import {render, screen, waitFor} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import AuthConfigPage from '../AuthConfigPage';
@@ -40,66 +40,51 @@ beforeEach(() => {
 });
 
 describe('AuthConfigPage', () => {
-  it('系统配置登录子页只保留 h2 与配置分区，不渲染整页 Card', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, CONFIG)));
-    const {container} = renderPage();
-
-    expect(await screen.findByRole('heading', {name: '登录注册配置', level: 2})).toBeInTheDocument();
-    expect(screen.queryByRole('heading', {level: 1})).toBeNull();
-    expect(container.querySelector('.ant-card-body')).toBeNull();
-  });
-
-  it('九项配置归入状态摘要、登录方式、注册规则、登录页四个语义分区', async () => {
+  it('登录与注册页由摘要、三张设置卡片与保存条组成', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, CONFIG)));
     renderPage();
-    await screen.findByText(/当前版本 v3/);
 
-    const sections = [
-      {
-        name: '状态摘要',
-        texts: [/当前版本 v3/, /最近变更操作人：op-123/],
-      },
-      {
-        name: '登录方式',
-        texts: ['邮箱+密码登录（常量，恒开）', '手机号+密码登录', '微信登录'],
-      },
-      {
-        name: '注册规则',
-        texts: [
-          '邮箱注册（常量，恒开）',
-          '开放注册总开关',
-          '邮箱域名白名单（空＝不限）',
-          '人机验证',
-        ],
-      },
-      {
-        name: '登录页',
-        texts: ['登录页默认方式', '展示顺序'],
-      },
-    ];
-
-    for (const section of sections) {
-      const region = screen.getByRole('region', {name: section.name});
-      expect(within(region).getByRole('heading', {name: section.name, level: 3})).toBeInTheDocument();
-      for (const text of section.texts) {
-        expect(within(region).getByText(text)).toBeInTheDocument();
-      }
+    expect(await screen.findByRole('heading', {name: '登录方式', level: 3})).toBeInTheDocument();
+    expect(screen.getByText('已开启登录方式')).toBeInTheDocument();
+    expect(screen.getByText('注册')).toBeInTheDocument();
+    expect(screen.getByText('强制下线')).toBeInTheDocument();
+    for (const title of ['注册规则', '登录页']) {
+      expect(screen.getByRole('heading', {name: title, level: 3})).toBeInTheDocument();
     }
+    expect(screen.getByText('所有更改已保存')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', {level: 1})).toBeNull();
   });
 
-  it('展示版本与最近变更操作人；常量项开关禁用', async () => {
+  it('展示版本与最近变更操作人，常量项开关禁用', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, CONFIG)));
     renderPage();
+
     expect(await screen.findByText(/当前版本 v3/)).toBeInTheDocument();
     expect(screen.getByText(/最近变更操作人：op-123/)).toBeInTheDocument();
-    // 常量两项禁用
-    const disabledSwitches = document.querySelectorAll('button.ant-switch-disabled');
-    expect(disabledSwitches.length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText(/邮箱\+密码登录（常量，恒开）/)).toBeInTheDocument();
-    expect(screen.getByText(/邮箱注册（常量，恒开）/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('switch', {name: '邮箱+密码登录（常量，恒开）'}),
+    ).toBeDisabled();
+    expect(screen.getByRole('switch', {name: '邮箱注册（常量，恒开）'})).toBeDisabled();
   });
 
-  it('影响预览展示受影响账号数并进入二次确认', async () => {
+  it('字段改动启用保存与重置，重置恢复最近加载值', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, CONFIG)));
+    renderPage();
+    const phoneLogin = await screen.findByRole('switch', {name: '手机号+密码登录'});
+    expect(phoneLogin).not.toBeChecked();
+
+    await userEvent.click(phoneLogin);
+
+    expect(phoneLogin).toBeChecked();
+    expect(screen.getByText('有未保存的更改')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '保存'})).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', {name: '重置'}));
+    expect(phoneLogin).not.toBeChecked();
+    expect(screen.getByText('所有更改已保存')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '保存'})).toBeDisabled();
+  });
+
+  it('保存前展示受影响账号数并进入二次确认', async () => {
     const fetchMock = vi.fn(async (url: unknown) => {
       const target = String(url);
       if (target.includes('impact-preview')) {
@@ -110,21 +95,19 @@ describe('AuthConfigPage', () => {
           },
         });
       }
-      if (target.includes('auth-config')) {
-        return jsonResponse(200, CONFIG);
-      }
       return jsonResponse(200, CONFIG);
     });
     vi.stubGlobal('fetch', fetchMock);
     renderPage();
     await screen.findByText(/当前版本 v3/);
-    await userEvent.click(screen.getByRole('button', {name: '预览并发布'}));
+    await userEvent.click(screen.getByRole('switch', {name: '微信登录'}));
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
     await waitFor(() =>
       expect(screen.getAllByText(/仅用微信登录且未设密码的账号/).length).toBeGreaterThan(0),
     );
     expect(screen.getByText(/7 个账号/)).toBeInTheDocument();
     expect(screen.getByText(/二次确认：发布登录配置/)).toBeInTheDocument();
-    // 确认后 PUT
     await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -132,25 +115,13 @@ describe('AuthConfigPage', () => {
         expect.objectContaining({method: 'PUT'}),
       ),
     );
+    expect(await screen.findByText('所有更改已保存')).toBeInTheDocument();
   });
 
-  it('常量项置关被服务端拒绝时的错误呈现（AUTH_CONSTANT_REQUIRED）', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: unknown) => {
-        const target = String(url);
-        if (String(target).includes('PUT')) {
-          return jsonResponse(400, {
-            status: 400,
-            code: 'AUTH_CONSTANT_REQUIRED',
-            detail: '邮箱/密码登录与邮箱注册为常量项，不可关闭（§7.2.3）',
-          });
-        }
-        return jsonResponse(200, CONFIG);
-      }),
-    );
+  it('常量项不可关闭的说明持续可见', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, CONFIG)));
     renderPage();
-    await screen.findByText(/当前版本 v3/);
-    expect(screen.getByText(/常量项（邮箱\/密码登录、邮箱注册）不可关闭/)).toBeInTheDocument();
+
+    expect(await screen.findByText(/常量项（邮箱\/密码登录、邮箱注册）不可关闭/)).toBeInTheDocument();
   });
 });

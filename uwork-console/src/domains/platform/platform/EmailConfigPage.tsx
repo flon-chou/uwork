@@ -4,6 +4,7 @@ import {
   Alert,
   App,
   Button,
+  Card,
   Checkbox,
   Col,
   Descriptions,
@@ -19,7 +20,7 @@ import {
   Typography,
   theme,
 } from 'antd';
-import {useEffect, useId, useMemo, useState, type ReactNode} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   getEmailConfigSummary,
   listEmailPresets,
@@ -37,7 +38,8 @@ import {
 } from '@/api/email';
 import {ApiRequestError} from '@/api/http';
 import ConfirmChange from '@/components/ConfirmChange';
-import SecretConfiguredTag from '@/components/SecretConfiguredTag';
+import MetricCard from '@/components/MetricCard';
+import {SaveBar} from '@/domains/platform/settings/SaveBar';
 
 interface EmailConfigFormValues {
   provider: EmailProvider;
@@ -101,7 +103,6 @@ const MISSING_FIELD_LABELS: Record<string, string> = {
 export default function EmailConfigPage() {
   const {message} = App.useApp(); // 反馈走 hook 版，确保主题与上下文一致。
   const {token} = theme.useToken();
-  const titleId = useId();
   const [form] = Form.useForm<EmailConfigFormValues>();
   const [testForm] = Form.useForm<{to: string}>();
   const [summary, setSummary] = useState<EmailConfigSummary | null>(null);
@@ -117,6 +118,8 @@ export default function EmailConfigPage() {
   const [connectionFailure, setConnectionFailure] = useState<DiagnosticFailure | null>(null);
   const [sending, setSending] = useState(false);
   const [sendResult, setSendResult] = useState<SendResult | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const loadedValues = useRef<Partial<EmailConfigFormValues>>({...INITIAL_VALUES});
 
   const selectedProvider = Form.useWatch('provider', form) as EmailProvider | undefined;
   const selectedSecurityMode = Form.useWatch('security_mode', form) as EmailSecurityMode | undefined;
@@ -140,7 +143,8 @@ export default function EmailConfigPage() {
           const result = summaryResult.value;
           setSummary(result);
           setLoadedVersion(result.version ?? null);
-          applySummary(form, result);
+          loadedValues.current = applySummary(form, result);
+          setDirty(false);
           setSummaryError(false);
         } else {
           setSummaryError(true);
@@ -173,9 +177,11 @@ export default function EmailConfigPage() {
     });
     setConnectionResult(null);
     setConnectionFailure(null);
+    setDirty(true);
   };
 
   const clearConnectionDiagnosis = (changed: Partial<EmailConfigFormValues>) => {
+    setDirty(true);
     if (Object.keys(changed).some(field => CONNECTION_FIELD_NAMES.has(field))) {
       setConnectionResult(null);
       setConnectionFailure(null);
@@ -191,7 +197,8 @@ export default function EmailConfigPage() {
       const result = await saveEmailConfig(toConfigBody(pending, loadedVersion));
       setSummary(result);
       setLoadedVersion(result.version ?? null);
-      applySummary(form, result);
+      loadedValues.current = applySummary(form, result);
+      setDirty(false);
       setPending(null);
       setConnectionResult(null);
       setConnectionFailure(null);
@@ -207,6 +214,14 @@ export default function EmailConfigPage() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const reset = () => {
+    form.setFieldsValue(loadedValues.current);
+    setDirty(false);
+    setConnectionResult(null);
+    setConnectionFailure(null);
+    setSendResult(null);
   };
 
   const runConnectionTest = async () => {
@@ -269,9 +284,6 @@ export default function EmailConfigPage() {
 
   return (
     <>
-      <Typography.Title id={titleId} level={2} style={{marginTop: 0, marginBottom: token.marginLG}}>
-        邮件服务
-      </Typography.Title>
       {loading && (
         <Alert
           type="info"
@@ -315,200 +327,324 @@ export default function EmailConfigPage() {
         />
       )}
       {!loading && summary && (
-        <Descriptions
-          size="small"
-          column={2}
-          style={{marginBottom: token.marginLG}}
-          items={[
-            {
-              key: 'provider',
-              label: '当前服务商',
-              children: providerLabel(summary.connection?.provider),
-            },
-            {key: 'from', label: '发件邮箱', children: summary.from_email ?? '—'},
-            {
-              key: 'version',
-              label: '配置版本',
-              children: summary.version === undefined ? '—' : `v${summary.version}`,
-            },
-            {
-              key: 'updated',
-              label: '最近变更',
-              children: summary.updated_by
-                ? `${summary.updated_by}${summary.updated_at ? ` · ${summary.updated_at}` : ''}`
-                : '—',
-            },
-            {
-              key: 'credential',
-              label: '凭证状态',
-              children: (
-                <SecretConfiguredTag
-                  configured={Boolean(summary.credential_configured)}
-                  updatedAt={summary.updated_at}
-                  updatedAtLabel="配置时间"
-                />
-              ),
-            },
-          ]}
-        />
+        <Row gutter={[token.marginMD, token.marginMD]} style={{marginBottom: token.marginLG}}>
+          <Col xs={24} sm={12} xl={6}>
+            <MetricCard label="当前服务商" value={providerLabel(summary.connection?.provider)} />
+          </Col>
+          <Col xs={24} sm={12} xl={6}>
+            <MetricCard label="发件邮箱" value={summary.from_email ?? '—'} />
+          </Col>
+          <Col xs={24} sm={12} xl={6}>
+            <MetricCard
+              label="凭证状态"
+              value={summary.credential_configured ? '已配置' : '未配置'}
+            />
+          </Col>
+          <Col xs={24} sm={12} xl={6}>
+            <MetricCard
+              label="最近变更"
+              value={
+                summary.updated_by
+                  ? `${summary.updated_by}${summary.updated_at ? ` · ${summary.updated_at}` : ''}`
+                  : '—'
+              }
+            />
+          </Col>
+        </Row>
       )}
 
-      <Form<EmailConfigFormValues>
-        aria-labelledby={titleId}
-        form={form}
-        layout="vertical"
-        initialValues={INITIAL_VALUES}
-        disabled={loading}
-        onValuesChange={clearConnectionDiagnosis}
-        onFinish={values => setPending(values)}>
-        <ConfigSection
-          title="服务商与连接"
-          description="选择服务商仅回填主机、端口与安全模式；用户名需按实际账号填写。">
-          <Row gutter={[token.marginLG, 0]}>
-            <Col xs={24} md={8}>
-              <Form.Item name="provider" label="服务商" rules={[{required: true}]}>
-                <Select
-                  loading={loading}
-                  disabled={presetError}
-                  onChange={applyPreset}
-                  options={presets.map(preset => ({
-                    value: preset.provider,
-                    label: preset.label,
-                  }))}
-                />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={10}>
-              <Form.Item
-                name="host"
-                label="SMTP 主机"
-                rules={[
-                  {required: true, whitespace: true, message: '请输入 SMTP 主机'},
-                  {
-                    pattern: /^[A-Za-z0-9.-]+$/,
-                    message: '主机只能是 DNS 主机名或 IPv4 地址，不能包含协议、端口或凭证',
-                  },
-                ]}>
-                <Input placeholder="smtp.example.com" autoComplete="off" />
-              </Form.Item>
-            </Col>
-            <Col xs={12} md={6}>
-              <Form.Item
-                name="port"
-                label="端口"
-                dependencies={['security_mode']}
-                rules={[
-                  {required: true, message: '请输入端口'},
-                  {type: 'number', min: 1, max: 65535, message: '端口必须在 1-65535 之间'},
-                ]}>
-                <InputNumber min={1} max={65535} precision={0} style={{width: '100%'}} />
-              </Form.Item>
-            </Col>
-            <Col xs={12} md={6}>
-              <Form.Item
-                name="security_mode"
-                label="安全模式"
-                dependencies={['provider', 'port']}
-                rules={[{required: true, message: '请选择安全模式'}]}>
-                <Select placeholder="请选择安全模式" options={securityOptions} />
-              </Form.Item>
-            </Col>
-            <Col xs={24}>
-              <Form.Item
-                name="username"
-                label="SMTP 用户名"
-                rules={[
-                  {required: true, whitespace: true, message: '请输入 SMTP 用户名'},
-                  {
-                    pattern: /^[^\u0000-\u001F\u007F]+$/,
-                    message: 'SMTP 用户名不能包含控制字符',
-                  },
-                ]}>
-                <Input placeholder="name@example.com" autoComplete="off" />
-              </Form.Item>
-            </Col>
-          </Row>
-          {plaintextSelected && (
-            <Alert
-              type="warning"
-              showIcon
-              title="明文传输风险"
-              description="none 会跳过 TLS 加密；保存与连接测试前均须显式确认。"
-              style={{marginBottom: token.marginLG}}
-            />
-          )}
-          {plaintextSelected && (
-            <Form.Item
-              name="accept_plaintext"
-              valuePropName="checked"
-              rules={[
-                {
-                  validator: async (_rule, checked) => {
-                    if (!checked) {
-                      throw new Error('请确认了解明文传输风险');
-                    }
-                  },
-                },
-              ]}>
-              <Checkbox>我了解 none 会通过明文网络传输 SMTP 凭证</Checkbox>
-            </Form.Item>
-          )}
-        </ConfigSection>
-
-        <ConfigSection title="发件身份" description="填写完整发件邮箱；不再用域名拼接固定发件地址。">
-          <Row gutter={token.marginLG}>
-            <Col xs={24} md={14}>
-              <Form.Item
-                name="from_email"
-                label="发件邮箱"
-                rules={[
-                  {required: true, whitespace: true, message: '请输入完整发件邮箱（如 name@qq.com）'},
-                  {type: 'email', max: 320, message: '请输入完整发件邮箱（如 name@qq.com）'},
-                ]}>
-                <Input placeholder="name@qq.com" autoComplete="email" />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={10}>
-              <Form.Item name="from_display" label="发件人显示名">
-                <Input placeholder="UWork" />
-              </Form.Item>
-            </Col>
-          </Row>
-        </ConfigSection>
-
-        <ConfigSection
-          title="凭证"
-          description="密码或授权码只通过独立字段提交；摘要、预设、确认 diff 与诊断结果均不回显。"
-          divider>
-          <Form.Item
-            name="credential"
-            label={summary?.credential_configured ? '凭证（留空则不变更）' : '凭证（密码/密钥）'}
-            rules={
-              summary?.credential_configured
-                ? []
-                : [{required: true, whitespace: true, message: '请输入凭证'}]
+      <Space
+        orientation="vertical"
+        size={token.marginLG}
+        style={{display: 'flex', width: '100%', marginTop: token.marginLG}}>
+        <Form<EmailConfigFormValues>
+          aria-label="邮件服务配置"
+          form={form}
+          layout="vertical"
+          initialValues={INITIAL_VALUES}
+          disabled={loading || summaryError || saving}
+          onValuesChange={clearConnectionDiagnosis}
+          onFinish={values => setPending(values)}
+          style={{width: '100%'}}>
+          <Card
+            title={
+              <SectionTitle
+                title="服务商与连接"
+                description="选择服务商仅回填主机、端口与安全模式；用户名需按实际账号填写。"
+              />
             }
-            extra="连接测试必须重新填写凭证；保存时留空可沿用既有密文。">
-            <Input.Password
-              autoComplete="new-password"
-              placeholder={summary?.credential_configured ? '已配置——留空保持不变' : ''}
-            />
-          </Form.Item>
-          <Flex align="center" gap={token.margin} wrap="wrap">
-            <Button
-              aria-label="保存"
-              type="primary"
-              htmlType="submit"
-              loading={saving}
-              disabled={!summary || summaryError}>
-              保存
-            </Button>
+            style={{width: '100%'}}>
+            <Row gutter={[token.marginLG, token.marginSM]}>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name="provider"
+                  label="服务商"
+                  rules={[{required: true}]}
+                  style={{maxWidth: 480}}>
+                  <Select
+                    loading={loading}
+                    disabled={presetError}
+                    onChange={applyPreset}
+                    options={presets.map(preset => ({
+                      value: preset.provider,
+                      label: preset.label,
+                    }))}
+                  />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name="host"
+                  label="SMTP 主机"
+                  rules={[
+                    {required: true, whitespace: true, message: '请输入 SMTP 主机'},
+                    {
+                      pattern: /^[A-Za-z0-9.-]+$/,
+                      message: '主机只能是 DNS 主机名或 IPv4 地址，不能包含协议、端口或凭证',
+                    },
+                  ]}
+                  style={{maxWidth: 480}}>
+                  <Input placeholder="smtp.example.com" autoComplete="off" />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name="port"
+                  label="端口"
+                  dependencies={['security_mode']}
+                  rules={[
+                    {required: true, message: '请输入端口'},
+                    {type: 'number', min: 1, max: 65535, message: '端口必须在 1-65535 之间'},
+                  ]}
+                  style={{maxWidth: 480}}>
+                  <InputNumber min={1} max={65535} precision={0} style={{width: '100%'}} />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name="security_mode"
+                  label="安全模式"
+                  dependencies={['provider', 'port']}
+                  rules={[{required: true, message: '请选择安全模式'}]}
+                  style={{maxWidth: 480}}>
+                  <Select placeholder="请选择安全模式" options={securityOptions} />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name="username"
+                  label="SMTP 用户名"
+                  rules={[
+                    {required: true, whitespace: true, message: '请输入 SMTP 用户名'},
+                    {
+                      pattern: /^[^\u0000-\u001F\u007F]+$/,
+                      message: 'SMTP 用户名不能包含控制字符',
+                    },
+                  ]}
+                  style={{maxWidth: 480}}>
+                  <Input placeholder="name@example.com" autoComplete="off" />
+                </Form.Item>
+              </Col>
+            </Row>
+            {plaintextSelected && (
+              <Alert
+                type="warning"
+                showIcon
+                title="明文传输风险"
+                description="none 会跳过 TLS 加密；保存与连接测试前均须显式确认。"
+                style={{marginBottom: token.marginLG}}
+              />
+            )}
+            {plaintextSelected && (
+              <Form.Item
+                name="accept_plaintext"
+                valuePropName="checked"
+                rules={[
+                  {
+                    validator: async (_rule, checked) => {
+                      if (!checked) {
+                        throw new Error('请确认了解明文传输风险');
+                      }
+                    },
+                  },
+                ]}
+                style={{maxWidth: 480}}>
+                <Checkbox>我了解 none 会通过明文网络传输 SMTP 凭证</Checkbox>
+              </Form.Item>
+            )}
+          </Card>
+
+          <Card
+            title={
+              <SectionTitle
+                title="发件身份"
+                description="填写完整发件邮箱；不再用域名拼接固定发件地址。"
+              />
+            }
+            style={{width: '100%'}}>
+            <Row gutter={[token.marginLG, token.marginSM]}>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name="from_email"
+                  label="发件邮箱"
+                  rules={[
+                    {required: true, whitespace: true, message: '请输入完整发件邮箱（如 name@qq.com）'},
+                    {type: 'email', max: 320, message: '请输入完整发件邮箱（如 name@qq.com）'},
+                  ]}
+                  style={{maxWidth: 480}}>
+                  <Input placeholder="name@qq.com" autoComplete="email" />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name="from_display"
+                  label="发件人显示名"
+                  style={{maxWidth: 480}}>
+                  <Input placeholder="UWork" />
+                </Form.Item>
+              </Col>
+            </Row>
+          </Card>
+
+          <Card
+            title={
+              <SectionTitle
+                title="凭证"
+                description="密码或授权码只通过独立字段提交；摘要、预设、确认 diff 与诊断结果均不回显。"
+              />
+            }
+            style={{width: '100%'}}>
+            <Form.Item
+              name="credential"
+              label={summary?.credential_configured ? '凭证（留空则不变更）' : '凭证（密码/密钥）'}
+              rules={
+                summary?.credential_configured
+                  ? []
+                  : [{required: true, whitespace: true, message: '请输入凭证'}]
+              }
+              extra="连接测试必须重新填写凭证；保存时留空可沿用既有密文。"
+              style={{maxWidth: 480}}>
+              <Input.Password
+                autoComplete="new-password"
+                placeholder={summary?.credential_configured ? '已配置——留空保持不变' : ''}
+              />
+            </Form.Item>
             <Typography.Text type="secondary">
               配置变更对后续邮件立即生效；在途重试按旧配置完成。
             </Typography.Text>
+          </Card>
+        </Form>
+
+        <Card
+          title={
+            <SectionTitle
+              title="诊断"
+              description="连接测试只建立 SMTP 认证会话；测试邮件才实际发送，两者结果独立展示。"
+            />
+          }
+          style={{width: '100%'}}>
+          <Flex vertical gap={token.marginLG}>
+            <Flex align="center" gap={token.margin} wrap="wrap">
+              <Button
+                onClick={runConnectionTest}
+                loading={connectionTesting}
+                disabled={loading || presetError}>
+                测试连接
+              </Button>
+              <Typography.Text type="secondary">
+                只建立 SMTP 认证会话，不发送邮件。
+              </Typography.Text>
+            </Flex>
+            {connectionResult && (
+              <>
+                <Alert
+                  type={connectionResult.ok ? 'success' : 'error'}
+                  showIcon
+                  title={connectionResult.ok ? '服务商已受理连接请求' : '连接测试未通过'}
+                  description={connectionResult.detail}
+                />
+                <Descriptions
+                  size="small"
+                  column={2}
+                  items={[
+                    {
+                      key: 'stage',
+                      label: '阶段',
+                      children: `${connectionResult.stage}（${STAGE_LABELS[connectionResult.stage] ?? connectionResult.stage}）`,
+                    },
+                    {
+                      key: 'latency',
+                      label: '耗时',
+                      children: `${connectionResult.latency_ms} ms`,
+                    },
+                    {
+                      key: 'trace',
+                      label: 'trace_id',
+                      children: <Typography.Text code>{connectionResult.trace_id}</Typography.Text>,
+                    },
+                    {
+                      key: 'retryable',
+                      label: '可重试',
+                      children: connectionResult.retryable ? '是' : '否',
+                    },
+                  ]}
+                />
+              </>
+            )}
+            {connectionFailure && (
+              <DiagnosticAlert
+                type="error"
+                title="连接测试失败"
+                failure={connectionFailure}
+              />
+            )}
+
+            <Divider titlePlacement="left" style={{margin: 0}}>
+              测试邮件
+            </Divider>
+            <Form<{to: string}>
+              aria-label="测试邮件"
+              form={testForm}
+              layout="vertical"
+              onFinish={runSendTest}
+              disabled={sending}>
+              <Form.Item
+                name="to"
+                label="目标邮箱"
+                rules={[{required: true, type: 'email', message: '请输入有效目标邮箱'}]}>
+                <Input style={{maxWidth: 480}} autoComplete="off" placeholder="ops@example.com" />
+              </Form.Item>
+              <Space orientation="vertical" size={token.marginXS}>
+                <Button
+                  htmlType="submit"
+                  loading={sending}
+                  disabled={!summary?.configured || sending}>
+                  发送测试邮件
+                </Button>
+                <Typography.Text type="secondary">
+                  {summary?.configured
+                    ? '仅使用已保存配置；当前未保存修改不会影响测试邮件。成功只表示服务商已受理，不代表收件箱送达。'
+                    : '配置尚未就绪；补全并保存后方可发送测试邮件。'}
+                </Typography.Text>
+              </Space>
+            </Form>
+            {sendResult && (
+              <DiagnosticAlert
+                type={sendResult.ok ? 'success' : 'error'}
+                title={sendResult.ok ? '服务商已受理测试邮件' : '测试邮件发送失败'}
+                failure={sendResult}
+              />
+            )}
           </Flex>
-        </ConfigSection>
-      </Form>
+        </Card>
+      </Space>
+
+      <SaveBar
+        dirty={dirty && !summaryError}
+        saving={saving}
+        onSave={() => form.submit()}
+        onReset={reset}
+      />
 
       <ConfirmChange
         open={pending !== null}
@@ -560,141 +696,23 @@ export default function EmailConfigPage() {
         onConfirm={save}
         onCancel={() => setPending(null)}
       />
-
-      <ConfigSection
-        title="诊断"
-        description="连接测试只建立 SMTP 认证会话；测试邮件才实际发送，两者结果独立展示。"
-        divider={false}>
-        <Flex vertical gap={token.marginLG}>
-          <Flex align="center" gap={token.margin} wrap="wrap">
-            <Button
-              onClick={runConnectionTest}
-              loading={connectionTesting}
-              disabled={loading || presetError}>
-              测试连接
-            </Button>
-            <Typography.Text type="secondary">
-              只建立 SMTP 认证会话，不发送邮件。
-            </Typography.Text>
-          </Flex>
-          {connectionResult && (
-            <>
-              <Alert
-                type={connectionResult.ok ? 'success' : 'error'}
-                showIcon
-                title={connectionResult.ok ? '服务商已受理连接请求' : '连接测试未通过'}
-                description={connectionResult.detail}
-              />
-              <Descriptions
-                size="small"
-                column={2}
-                items={[
-                  {
-                    key: 'stage',
-                    label: '阶段',
-                    children: `${connectionResult.stage}（${STAGE_LABELS[connectionResult.stage] ?? connectionResult.stage}）`,
-                  },
-                  {
-                    key: 'latency',
-                    label: '耗时',
-                    children: `${connectionResult.latency_ms} ms`,
-                  },
-                  {
-                    key: 'trace',
-                    label: 'trace_id',
-                    children: <Typography.Text code>{connectionResult.trace_id}</Typography.Text>,
-                  },
-                  {
-                    key: 'retryable',
-                    label: '可重试',
-                    children: connectionResult.retryable ? '是' : '否',
-                  },
-                ]}
-              />
-            </>
-          )}
-          {connectionFailure && (
-            <DiagnosticAlert
-              type="error"
-              title="连接测试失败"
-              failure={connectionFailure}
-            />
-          )}
-
-          <Divider titlePlacement="left" style={{margin: 0}}>
-            测试邮件
-          </Divider>
-          <Form<{to: string}>
-            aria-label="测试邮件"
-            form={testForm}
-            layout="vertical"
-            onFinish={runSendTest}
-            disabled={sending}>
-            <Form.Item
-              name="to"
-              label="目标邮箱"
-              rules={[{required: true, type: 'email', message: '请输入有效目标邮箱'}]}>
-              <Input style={{maxWidth: 480}} autoComplete="off" placeholder="ops@example.com" />
-            </Form.Item>
-            <Space orientation="vertical" size={token.marginXS}>
-              <Button
-                htmlType="submit"
-                loading={sending}
-                disabled={!summary?.configured || sending}>
-                发送测试邮件
-              </Button>
-              <Typography.Text type="secondary">
-                {summary?.configured
-                  ? '仅使用已保存配置；当前未保存修改不会影响测试邮件。成功只表示服务商已受理，不代表收件箱送达。'
-                  : '配置尚未就绪；补全并保存后方可发送测试邮件。'}
-              </Typography.Text>
-            </Space>
-          </Form>
-          {sendResult && (
-            <DiagnosticAlert
-              type={sendResult.ok ? 'success' : 'error'}
-              title={sendResult.ok ? '服务商已受理测试邮件' : '测试邮件发送失败'}
-              failure={sendResult}
-            />
-          )}
-        </Flex>
-      </ConfigSection>
     </>
   );
 }
 
-function ConfigSection({
-  title,
-  description,
-  children,
-  divider = true,
-  level = 3,
-}: {
-  title: string;
-  description?: string;
-  children: ReactNode;
-  divider?: boolean;
-  level?: 2 | 3;
-}) {
+function SectionTitle({title, description}: {title: string; description: string}) {
   const {token} = theme.useToken();
-  const titleId = useId();
   return (
-    <section aria-labelledby={titleId}>
+    <div>
       <Typography.Title
-        id={titleId}
-        level={level}
-        style={{
-          fontSize: token.fontSizeLG,
-          lineHeight: 1.4,
-          marginTop: 0,
-          marginBottom: token.marginXS,
-        }}>
+        level={3}
+        style={{fontSize: token.fontSizeLG, lineHeight: 1.4, margin: 0}}>
         {title}
       </Typography.Title>
-      {description && <Typography.Text type="secondary">{description}</Typography.Text>}
-      <div style={{marginTop: token.marginLG}}>{children}</div>
-      {divider && <Divider style={{margin: `${token.marginLG} 0`}} />}
-    </section>
+      <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+        {description}
+      </Typography.Text>
+    </div>
   );
 }
 
@@ -742,8 +760,11 @@ function DiagnosticAlert({
   );
 }
 
-function applySummary(form: FormInstance<EmailConfigFormValues>, result: EmailConfigSummary) {
-  form.setFieldsValue({
+function applySummary(
+  form: FormInstance<EmailConfigFormValues>,
+  result: EmailConfigSummary,
+): Partial<EmailConfigFormValues> {
+  const values: Partial<EmailConfigFormValues> = {
     provider: result.connection?.provider ?? 'custom',
     host: result.connection?.host,
     port: result.connection?.port,
@@ -753,7 +774,9 @@ function applySummary(form: FormInstance<EmailConfigFormValues>, result: EmailCo
     from_display: result.from_display ?? 'UWork',
     credential: undefined,
     accept_plaintext: false,
-  });
+  };
+  form.setFieldsValue(values);
+  return values;
 }
 
 function toConnection(values: EmailConfigFormValues): EmailConnection {

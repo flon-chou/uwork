@@ -9,3 +9,9 @@ body,
 body {
   background: var(--ant-color-bg-layout, #f6f7f9);
 }
+
+.ant-menu .ant-menu-item-group-title {
+  padding-inline-start: 12px !important;
+  color: var(--ant-color-text-tertiary) !important;
+  font-size: var(--ant-font-size-sm) !important;
+}

@@ -21,9 +21,9 @@ import {
   MoonOutlined,
   ReconciliationOutlined,
   SafetyOutlined,
+  SettingOutlined,
   StarOutlined,
   SunOutlined,
-  SwapOutlined,
   TeamOutlined,
   UserOutlined,
   WalletOutlined,
@@ -38,9 +38,15 @@ import {accessToken, clearToken, currentDomain, loginPath, request} from '../api
 import ChangePasswordModal from '../components/ChangePasswordModal';
 import {useThemeMode} from '../theme/ThemeProvider';
 
+export type NavNode = {
+  group: string | null;
+  icon: ReactElement;
+  children: Array<{label: string; path: string; icon: ReactElement}>;
+};
+
 /** 企业管理域菜单 IA（§5.2：4 组；组织用量与审计不展示——US-ENT-12 P1；
  * member 仅见工作台与空间目录，管理组须 owner/admin）。 */
-export const ENTERPRISE_NAV: Array<{group: string; icon: ReactElement; children: Array<{label: string; path: string; icon: ReactElement}>}> = [
+export const ENTERPRISE_NAV: NavNode[] = [
   {
     group: '工作台',
     icon: <DashboardOutlined />,
@@ -82,15 +88,15 @@ export function enterpriseNavForRole(role: string | null | undefined) {
   }));
 }
 
-/** 平台运营域菜单 IA（§5.2：产品逻辑分组；group label 无 US 编号/P1 标记；路由统一 /ops 前缀）。 */
-export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: Array<{label: string; path: string; icon: ReactElement}>}> = [
+/** 平台运营域菜单 IA（§5.2：运营概览为顶级项，其余按供给／模型／运营／系统四组）。 */
+export const PLATFORM_NAV: NavNode[] = [
   {
-    group: '概览',
+    group: null,
     icon: <DashboardOutlined />,
     children: [{label: '运营概览', path: '/ops/overview', icon: <DashboardOutlined />}],
   },
   {
-    group: '市场供给',
+    group: '供给',
     icon: <AppstoreOutlined />,
     children: [
       {label: '制品目录', path: '/ops/catalog', icon: <InboxOutlined />},
@@ -98,7 +104,7 @@ export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: A
     ],
   },
   {
-    group: '模型与计价',
+    group: '模型',
     icon: <ApiOutlined />,
     children: [
       {label: '模型渠道', path: '/ops/model/channels', icon: <ApiOutlined />},
@@ -107,37 +113,31 @@ export const PLATFORM_NAV: Array<{group: string; icon: ReactElement; children: A
     ],
   },
   {
-    group: '系统配置',
-    icon: <SafetyOutlined />,
-    children: [{label: '系统配置', path: '/ops/collaboration', icon: <SafetyOutlined />}],
-  },
-  {
-    group: '运营账号',
-    icon: <UserOutlined />,
-    children: [{label: '运营账号管理', path: '/ops/accounts', icon: <UserOutlined />}],
-  },
-  {
-    group: '治理与账务',
+    group: '运营',
     icon: <AuditOutlined />,
     children: [
+      {label: '运营账号', path: '/ops/accounts', icon: <UserOutlined />},
       {label: '对账看板', path: '/ops/reconcile', icon: <ReconciliationOutlined />},
       {label: '模型不生效率', path: '/ops/ineffectiveness', icon: <ApiOutlined />},
     ],
   },
   {
-    group: '迁移工具',
-    icon: <SwapOutlined />,
+    group: '系统',
+    icon: <SafetyOutlined />,
     children: [
-      {label: '旧智能体定义导入', path: '/ops/migration/experts', icon: <ImportOutlined />},
+      {label: '系统设置', path: '/ops/settings', icon: <SettingOutlined />},
+      {label: '智能体定义导入', path: '/ops/migration/experts', icon: <ImportOutlined />},
       {label: '组织迁入', path: '/ops/orgs/migration', icon: <TeamOutlined />},
     ],
   },
 ];
 
-export function flatMenuItems(nav: typeof PLATFORM_NAV): ItemType[] {
-  return nav.flatMap<ItemType>(group => [
-    {key: `group-${group.group}`, type: 'group', label: group.group},
-    ...group.children.map(item => ({
+export function flatMenuItems(nav: readonly NavNode[]): ItemType[] {
+  return nav.flatMap<ItemType>(node => [
+    ...(node.group === null
+      ? []
+      : [{key: `group-${node.group}`, type: 'group' as const, label: node.group}]),
+    ...node.children.map(item => ({
       key: item.path,
       icon: item.icon,
       label: item.label,
@@ -146,7 +146,7 @@ export function flatMenuItems(nav: typeof PLATFORM_NAV): ItemType[] {
 }
 
 /** 菜单选中与面包屑共用最长前缀匹配，确保单入口下的子路由归属不丢失。 */
-function matchNavPath(pathname: string, nav: typeof PLATFORM_NAV) {
+function matchNavPath(pathname: string, nav: readonly NavNode[]) {
   return nav
     .flatMap(group => group.children.map(item => ({group, item})))
     .filter(({item}) => pathname === item.path || pathname.startsWith(`${item.path}/`))
@@ -154,19 +154,27 @@ function matchNavPath(pathname: string, nav: typeof PLATFORM_NAV) {
 }
 
 /** 面包屑（域 / 分组 / 页，§5.3）。 */
-function breadcrumbTrail(pathname: string, nav: typeof PLATFORM_NAV, domain: string): Array<{title: string}> {
+export function breadcrumbTrail(
+  pathname: string,
+  nav: readonly NavNode[],
+  domain: string,
+): Array<{title: string}> {
   const hit = matchNavPath(pathname, nav);
   if (!hit) {
     return [{title: domain}];
   }
   const normalizedPath = pathname.replace(/\/+$/, '');
   const pageTitle =
-    normalizedPath === '/ops/collaboration/auth'
+    normalizedPath === '/ops/settings/auth'
       ? '登录与注册'
-      : normalizedPath === '/ops/collaboration/mail'
+      : normalizedPath === '/ops/settings/mail'
         ? '邮件服务'
         : hit.item.label;
-  return [{title: domain}, {title: hit.group.group}, {title: pageTitle}];
+  return [
+    {title: domain},
+    ...(hit.group.group ? [{title: hit.group.group}] : []),
+    {title: pageTitle},
+  ];
 }
 
 export default function AdminLayout() {
@@ -238,7 +246,7 @@ export default function AdminLayout() {
         breakpoint="lg"
         collapsedWidth={64}
         onCollapse={setSiderCollapsed}
-        theme="light"
+        theme={resolved}
         style={{
           display: 'flex',
           flexDirection: 'column',
@@ -283,6 +291,10 @@ export default function AdminLayout() {
             selectedKeys={selectedKeys}
             onClick={({key}) => navigate(key)}
             style={{borderInlineEnd: 'none'}}
+            styles={{
+              item: {paddingInline: 12, width: '100%'},
+              itemIcon: {minWidth: 16, fontSize: 16, marginInlineEnd: 8},
+            }}
           />
         </nav>
       </Layout.Sider>

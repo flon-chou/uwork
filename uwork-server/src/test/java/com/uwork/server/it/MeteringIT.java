@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.modelgateway.relay.service.MeteringEndpoint;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -39,7 +40,7 @@ class MeteringIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired CallAccountService accounting;
     @Autowired ReconcileJob reconcile;
-    @Autowired com.uwork.server.gateway.MeteringEndpoint metering;
+    @Autowired com.uwork.server.modelgateway.relay.service.MeteringEndpoint metering;
     String operatorToken;
 
     private FakeUpstreamServer upstream;

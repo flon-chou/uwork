@@ -8,7 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.uwork.server.common.ChannelKeyCipher;
-import com.uwork.server.gateway.ChannelRepository;
+import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.mail.DevLogMailSender;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;

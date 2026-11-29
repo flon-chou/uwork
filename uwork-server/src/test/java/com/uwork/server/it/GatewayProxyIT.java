@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.common.ShortId;
 import com.uwork.server.common.ChannelKeyCipher;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,7 +40,7 @@ class GatewayProxyIT extends ItBase {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
-    @Autowired com.uwork.server.gateway.ChannelRepository channels;
+    @Autowired com.uwork.server.modelgateway.channel.dao.ChannelRepository channels;
     @Autowired ChannelKeyCipher channelKeyCipher;
     String operatorToken;
 
@@ -307,7 +308,7 @@ class GatewayProxyIT extends ItBase {
     void admitted行先于上游发送断链仍留痕() throws Exception {
         // 换成不可达渠道：准入应已落库；单候选穷尽＝GATEWAY_CHANNEL_UNAVAILABLE 显式错误（Task 9 语义）
         jdbc.update("DELETE FROM business_model_channel");
-        channels.insert(new com.uwork.server.gateway.ChannelRepository.ChannelRow(
+        channels.insert(new com.uwork.server.modelgateway.channel.dao.ChannelRepository.ChannelRow(
                 ShortId.next(), "it-dead", "deepseek",
                 "http://127.0.0.1:9/v1", "openai", channelKeyCipher.encrypt("sk-z"),
                 "[{\"model_id\":\"deepseek-chat\","

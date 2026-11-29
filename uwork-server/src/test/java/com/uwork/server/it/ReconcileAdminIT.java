@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.modelgateway.relay.service.MeteringEndpoint;
 import com.uwork.server.commerce.billing.dao.ReconcileRunRepository;
 import com.uwork.server.commerce.billing.service.CallAccountService;
 import com.uwork.server.commerce.billing.service.ReconcileJob;
@@ -40,7 +41,7 @@ class ReconcileAdminIT extends ItBase {
     @Autowired com.uwork.server.commerce.billing.service.ReconcileJob reconcile;
     @Autowired com.uwork.server.commerce.billing.service.CallAccountService accounting;
     @Autowired com.uwork.server.commerce.billing.dao.ReconcileRunRepository runs;
-    @Autowired com.uwork.server.gateway.MeteringEndpoint metering;
+    @Autowired com.uwork.server.modelgateway.relay.service.MeteringEndpoint metering;
 
     String operatorToken;
 

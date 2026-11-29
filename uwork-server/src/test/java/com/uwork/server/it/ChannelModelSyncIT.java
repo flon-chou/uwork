@@ -9,9 +9,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.sun.net.httpserver.HttpServer;
-import com.uwork.server.gateway.ChannelAdminService;
+import com.uwork.server.modelgateway.channel.service.ChannelAdminService;
 import com.uwork.server.common.ChannelKeyCipher;
-import com.uwork.server.gateway.ChannelModelSyncService;
+import com.uwork.server.modelgateway.channel.service.ChannelModelSyncService;
 import com.uwork.server.it.support.GatewayProvision;
 import java.io.IOException;
 import java.net.InetSocketAddress;

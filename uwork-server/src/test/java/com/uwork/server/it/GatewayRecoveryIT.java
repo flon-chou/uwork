@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.modelgateway.relay.manager.UpstreamClient;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -55,7 +56,7 @@ class GatewayRecoveryIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired ReconcileJob recovery;
-    @Autowired com.uwork.server.gateway.UpstreamClient upstreamClient;
+    @Autowired com.uwork.server.modelgateway.relay.manager.UpstreamClient upstreamClient;
     String operatorToken;
 
     private FakeUpstreamServer upstream;

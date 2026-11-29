@@ -1,5 +1,7 @@
 package com.uwork.server;
 
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
@@ -24,6 +26,15 @@ import org.springframework.web.servlet.HandlerInterceptor;
 class ArchitectureRulesTest {
 
     private static final String ROOT = "com.uwork.server";
+
+    /** 顶层类谓词：内嵌类型（DTO record、内部配置等）随外部类命名，不在规则四约束面。 */
+    private static final DescribedPredicate<JavaClass> TOP_LEVEL =
+            new DescribedPredicate<>("top level classes") {
+                @Override
+                public boolean test(JavaClass clazz) {
+                    return clazz.isTopLevelClass();
+                }
+            };
 
     /**
      * 规则一：上下文切片无环。切片＝com.uwork.server 顶层包（common、config、五个业务上下文）。
@@ -73,24 +84,27 @@ class ArchitectureRulesTest {
                             ROOT + "..catalog..", ROOT + "..platform.."));
 
     /**
-     * 规则四 a：controller 包内类以 Controller 结尾；HandlerInterceptor 实现是 Web 组件而非
-     * Controller，按接口结构性豁免（不点名类，无白名单）。T1 时分层包尚未建立，允许空匹配。
+     * 规则四 a：controller 包内顶层类以 Controller 结尾；HandlerInterceptor 实现是 Web 组件而非
+     * Controller，按接口结构性豁免；内嵌类型（DTO record 等）随外部类命名，不在约束面。
+     * T1 时分层包尚未建立，允许空匹配。
      */
     @ArchTest
     static final ArchRule controllerPackageClassesEndWithController = FreezingArchRule.freeze(
             ArchRuleDefinition.classes()
                     .that().resideInAPackage(ROOT + "..controller..")
                     .and().areNotAssignableTo(HandlerInterceptor.class)
+                    .and(TOP_LEVEL)
                     .should().haveSimpleNameEndingWith("Controller")
                     .allowEmptyShould(true));
 
     /**
-     * 规则四 b：dao 包内类以 Repository 或 DO 结尾（仓库与领域模型）。同上允许空匹配。
+     * 规则四 b：dao 包内顶层类以 Repository 或 DO 结尾（仓库与领域模型）；内嵌类型随外部类。同上允许空匹配。
      */
     @ArchTest
     static final ArchRule daoPackageClassesEndWithRepositoryOrDO = FreezingArchRule.freeze(
             ArchRuleDefinition.classes()
                     .that().resideInAPackage(ROOT + "..dao..")
+                    .and(TOP_LEVEL)
                     .should().haveSimpleNameEndingWith("Repository")
                     .orShould().haveSimpleNameEndingWith("DO")
                     .allowEmptyShould(true));

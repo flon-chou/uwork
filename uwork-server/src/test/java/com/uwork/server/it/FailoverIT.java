@@ -1,5 +1,7 @@
 package com.uwork.server.it;
 
+import com.uwork.server.modelgateway.channel.service.ChannelHealth;
+import com.uwork.server.modelgateway.relay.service.GatewayAccessLogger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
@@ -9,7 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.sun.net.httpserver.HttpServer;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.gateway.ChannelRouter;
+import com.uwork.server.modelgateway.relay.service.ChannelRouter;
 import com.uwork.server.it.support.FakeUpstreamServer;
 import com.uwork.server.it.support.GatewayProvision;
 import java.io.IOException;
@@ -49,7 +51,7 @@ class FailoverIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired ChannelRouter router;
     @Autowired io.micrometer.core.instrument.MeterRegistry registry;
-    @Autowired com.uwork.server.gateway.ChannelHealth health;
+    @Autowired com.uwork.server.modelgateway.channel.service.ChannelHealth health;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
 
     private FakeUpstreamServer upstream;
@@ -415,7 +417,7 @@ class FailoverIT extends ItBase {
             throws Exception {
         ch.qos.logback.classic.Logger accessLogger =
                 (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(
-                        com.uwork.server.gateway.GatewayAccessLogger.LOGGER_NAME);
+                        com.uwork.server.modelgateway.relay.service.GatewayAccessLogger.LOGGER_NAME);
         ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
                 new ch.qos.logback.core.read.ListAppender<>();
         appender.start();

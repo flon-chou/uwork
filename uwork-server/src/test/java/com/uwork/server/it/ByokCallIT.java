@@ -2,8 +2,8 @@ package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.uwork.server.gateway.ByokCallRepository;
-import com.uwork.server.gateway.UsageNormalizer;
+import com.uwork.server.modelgateway.relay.dao.ByokCallRepository;
+import com.uwork.server.modelgateway.relay.service.UsageNormalizer;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;

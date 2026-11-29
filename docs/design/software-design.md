@@ -835,6 +835,7 @@ CREATE TABLE business_model_overlay (
   model_id VARCHAR(96) PRIMARY KEY,
   is_available TINYINT(1) NOT NULL DEFAULT 0,
   default_level VARCHAR(8) NOT NULL DEFAULT 'medium',
+  display_name VARCHAR(96) NULL,                 -- 运营覆盖显示名；NULL＝按 model_id 自动命名（V9）
   updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
 ) ENGINE=InnoDB;
 -- default_window_ratio 已由 V8__default_window_tokens.sql 删除；默认窗口按 §9.4 公式由 context_size 计算，不在覆盖表存储。
@@ -1723,7 +1724,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | POST | `/api/v1/experts/version-check` | 批量：`[{expert_id, definition_version}]` → `[{expert_id, changed, latest_version}]`（轮前轻校验用，廉价） |
 | POST/GET/PUT | `/api/v1/admin/experts`（建草稿/列表）、`GET /api/v1/admin/experts/{id}`（**管理面详情，2026-11-20 底座整改 T01 登记**：完整定义含人设/绑定/团队配置正文与版本历史摘要，operator 鉴权＋`Cache-Control: no-store`；console 编辑目标 ID 来自该读取，列表保持摘要职责——F36）、`PUT /api/v1/admin/experts/{id}/definitions`（新 definition_version 草稿）、`POST /api/v1/admin/experts/{id}/versions/{v}/publish`、`POST /api/v1/admin/experts/{id}/retire`、`POST /api/v1/admin/experts/import-preview` / `import`（旧定义转换导入，REQ-MIGRATION-04） | 管理面（operator 鉴权＋写审计；2026-11-20 阶段 3 Q-1 裁定登记）。retire=下架：列表不可见、已安装者无新更新（§4.4 表）；同 definition_version 重复发布拒绝（`uq_expert_version` 版本不可变）；导入预览分别返回展示摘要与完整转换定义，确认导入使用完整定义，不从摘要回造原文（2026-11-20 底座整改 T01 登记） |
 
-错误码：`EXPERT_SYNC_FAILED`（网络/服务不可用，附原因分类）、`EXPERT_NOT_FOUND`、`EXPERT_NOT_PURCHASEABLE`（套餐/策略外）、`EXPERT_DEFINITION_CONFLICT`（本地版本高于云端，服务端数据异常）、`EXPERT_RATE_LIMITED`（detail 频控超限；2026-11-20 阶段 3 裁定登记）。响应不含评估集与运营元数据。资产分层口径：制品签名私钥、渠道密钥、评估集与基准答案、内部风控规则与水印映射=**A 级（留云端永不下发）**；许可签发体系已废止，不作为现行密钥类型。公开四维价格与模型倍率按 §5.7 下发，不属 A 类内部机密；人设正文仅经鉴权接口内存态下发；manifest/图标/许可文本可明文下发。
+错误码：`EXPERT_SYNC_FAILED`（网络/服务不可用，附原因分类）、`EXPERT_NOT_FOUND`、`EXPERT_NOT_PURCHASEABLE`（套餐/策略外）、`EXPERT_DEFINITION_CONFLICT`（本地版本高于云端，服务端数据异常）、`EXPERT_RATE_LIMITED`（detail 频控超限；2026-11-20 阶段 3 裁定登记）。响应不含评估集与运营元数据。资产分层口径：制品签名私钥、渠道密钥、评估集与基准答案、内部风控规则与水印映射=**A 级（留云端永不下发）**；许可签发体系已废止，不作为现行密钥类型。公开四维价格与参考结构单价按 §5.7 下发，不属 A 类内部机密；人设正文仅经鉴权接口内存态下发；manifest/图标/许可文本可明文下发。
 
 **EXPERT_NOT_PURCHASEABLE 契约位（2026-11-20 阶段 3 Q-11 裁定登记）**：MVP 已发布专家对登录账号均可用（无套餐门控面），该码保留契约位、不在本阶段实现判定；US-PLT-04 对应 GWT 以「未发布→`EXPERT_NOT_FOUND`」负例替代验证；后续引入门控时再落判定源（专家↔套餐/策略关联数据模型与专家自由定价均为 P2 演进位）。
 
@@ -1763,7 +1764,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 > 元信息：角色=域设计·套餐与积分｜状态=已批准，商业化域重构 v3｜更新=2026-11-25
 > 上游：design README §2（REQ-BILLING↔US 索引）、本文 §6（自研网关边界）｜下游：§2.7（DDL 唯一落点）、workspace（计费主体解析）、§9.8（档位系数唯一落点）
-> 本文不含最终定价数值：倍率与价格为商业决策（DECISION-29），数值用标注「示例」的占位演示口径，填入即可运行。
+> 本文不含最终定价数值：四维价格与参考结构单价为商业决策（DECISION-29），数值用标注「示例」的占位演示口径，填入即可运行。
 
 ---
 
@@ -1778,38 +1779,38 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | B-5 | 拦截在服务端 | 云端预检、网关每调用/重试与内核每工具前守卫，前端仅展示 |
 | B-6 | 并发安全 | 同主体并发扣减不超扣不双扣 |
 
-## 5.2 积分单位、锚定与用户口径倍率
+## 5.2 积分单位、锚定与用户口径参考价
 
 ### 5.2.1 单位与锚定
 
 - **1 积分 = ¥0.01（100 积分 = 1 元）【示例锚定，基线 D-07 确认】**；不支持积分→法币逆向兑换（2026-11-07 用户裁定：**购买后不允许退费退款**，原「退款按未使用部分实付金额」口径废止）。
 - 展示层整数积分向上取整；账本 `DECIMAL(20,4)` 四位小数（`ceil4` = 向上保留 4 位）；币种人民币，海外支付按订单汇率快照折算。
 
-### 5.2.2 用户口径「模型倍率」（全平台唯一口径）
+### 5.2.2 用户口径「参考结构单价」（全平台唯一口径）
 
-**定义**：用户可见的模型倍率是一个**相对计价系数**——
+**定义**：用户可见的参考结构单价是一个**绝对展示价**——
 
 ```
 基准结构：输入:输出 = 3:1（按千 token），缓存命中 0%，思考关闭
-结构单价(模型) = ( 3 × input_credits_per_ktok + 1 × output_credits_per_ktok ) ÷ 4
-倍率(模型)    = 结构单价(模型) ÷ 结构单价(基准模型)
+参考结构单价 = (3 × input_credits_per_ktok + output_credits_per_ktok) ÷ 4
 ```
 
-- **基准模型**由平台指定，并在模型偏好页的倍率详情中标注（示例占位：轻量模型，输入 0.21 / 输出 0.84 积分/千 token → 结构单价 0.3675）。
-- 倍率必须能一眼比较（如「6.9×」），同时**不与四维计价矛盾**：点开倍率详情展示输入/输出/缓存读/缓存写四维单价（`business_model_price` 当轮生效版本），倍率只是四维单价的基准结构压缩。
-- **唯一真源**：倍率由 `business_model_price` 物化生成（管理端发布价格即生效新倍率）；模型网关内部不存在任何用户口径倍率；**不引入外部网关的倍率语义**（成本美元折算、分组折扣等一律不作为用户可见口径——用户实测 new-api 的美元倍率体系与积分制不匹配，已随「自研网关」裁定规避，见 §6.5.2）。
-- 套餐/组织差异**不进倍率**：差异走套餐规则（§5.3），倍率对所有用户同一口径。
+- 参考结构单价由 `business_model_price` 当轮生效四维价计算，单位积分/千 token。
+- 不指定基准模型，不计算相对倍率；`pricing.base_model_id` 配置键删除。
+- 参考价必须能一眼比较，同时**不与四维计价矛盾**：详情展示输入/输出/缓存读/缓存写四维单价与已有分时规则。
+- **唯一真源**：参考价由 `business_model_price` 计算，仅用于展示；预检、守卫与结算仍按四维价、最低费与分时规则。
+- 套餐/组织差异**不进参考价**：差异走套餐规则（§5.3），参考价对所有用户同一口径。
 
-### 5.2.3 倍率与实际消耗的偏差解释（模型偏好页详情）
+### 5.2.3 参考价与实际消耗的偏差解释（模型偏好页详情）
 
-倍率反映「基准结构」下的相对价；实际消耗取决于真实 token 结构：
+参考价反映固定 3:1 结构下的绝对价；实际消耗取决于真实 token 结构：
 
 | 实际情形 | 偏差方向 | 解释口径 |
 |---|---|---|
-| 缓存命中率高 | 实际低于倍率粗估 | 命中部分按缓存读单价（约为输入单价 0.1×【示例】） |
-| 思考 token 占输出比高 | 实际高于倍率粗估 | 思考计入输出 token（厂商计费口径），倍率按思考关闭的结构计算 |
+| 缓存命中率高 | 实际低于参考价粗估 | 命中部分按缓存读单价（约为输入单价 0.1×【示例】） |
+| 思考 token 占输出比高 | 实际高于参考价粗估 | 思考计入输出 token（厂商计费口径），参考价按思考关闭的结构计算 |
 | 长上下文 | 输入侧占比高于 3:1 | 实际更接近输入单价主导 |
-| 调用落在折扣时段（REQ-BILLING-11） | 实际低于倍率粗估 | 分时规则按调用时刻生效；倍率详情展示各时段价 |
+| 调用落在折扣时段（REQ-BILLING-11） | 实际低于参考价粗估 | 分时规则按调用时刻生效；详情展示各时段价 |
 
 模型偏好页详情承载上述偏差解释，并保留输入/输出/缓存读/缓存写四维单价；预算说明只解释预估与实际结算差异，不提供精算器入口，套餐页不设价格表。
 
@@ -1959,18 +1960,18 @@ platform_tail_k = increment_k - user_charge_k
 
 **协议登记（计费域唯一）**：预检输入 reply_id/space_id/model_id，身份取受验证会话与设备令牌，不接受客户端 owner 作为权威；输出 rules_version/rate_version/rules_snapshot/pricing_snapshot/expires_at。checkpoint/工具前守卫输入 reply_id，输出 should_stop、stop_reason、settled_credits、platform_covered_credits、effective_balance、effective_quota（个人为 NULL）、precision。内核 outbox 的 usage/结束摘要仅作对账与展示。错误码：`BILLING_SUBJECT_SUSPENDED`（主体消费准入暂停，不影响余额读取）、`BILLING_INSUFFICIENT_CREDIT`（有效余额为 0）、`BILLING_QUOTA_EXCEEDED`（额度为 0）、`BILLING_PRECHECK_REQUIRED`（轮不存在）、`BILLING_ROUND_INVALID`（已关闭/过期/停止/归属不符）、`BILLING_CALL_CONFLICT`（请求幂等键内容冲突）；`USAGE_UNPAIRED` 仅对账告警，不据其收费。stop_reason 取 credit_exhausted/quota_exhausted/permission_revoked/expired/error。所有守卫结果均非可离线重用的新票据。端点与协议头（2026-11-19 阶段 2 执行前置登记）：`POST /api/v1/billing/rounds`（预检登记）、`POST /api/v1/billing/rounds/{reply_id}/checkpoint`、`POST /api/v1/billing/rounds/{reply_id}/close`；调用链请求头 `X-UWork-Reply-Id`（轮标识）与 `X-UWork-Request-Id`（单次模型调用标识，重试不变更）。
 
-## 5.7 倍率的客户端可见（REQ-BILLING-09）
+## 5.7 参考结构单价的客户端可见（REQ-BILLING-09）
 
 | 项 | 设计 |
 |---|---|
-| 展示位置 | ① 模型选择器（每行悬浮「6.9×」+四维明细卡）；② 模型偏好页（表格列与展开详情）；套餐页不设价格表或精算器 |
-| 数据来源与刷新 | 云端 `GET /api/v1/pricing`（公开只读接口，含 `rate_version` 与生效时间）；登录时、每日、进入相关页面时拉取；客户端缓存带版本号 |
+| 展示位置 | ① 模型选择器（悬浮参考价＋四维明细卡）；② 模型偏好页（表格列与展开详情）；套餐页不设价格表或精算器 |
+| 数据来源与刷新 | 云端 `GET /api/v1/pricing`（公开只读接口，含 `rate_version`、生效时间与 `reference_price_credits_per_ktok`）；登录时、每日、进入相关页面时拉取 |
 | 变更生效与通知 | 管理端发布新 `rate_version` → 新轮次按新价计费（历史批次不追溯）；模型偏好页顶公告条+变更前系统通知（默认提前 7 天，管理端可配，载体见 client.md US-CLI-57 通知事件登记表） |
-| 数据缺失 | 倍率与单价显示「未知」，选择器允许选择但预检会按保守上限估价；**禁止填假值** |
-| 口径一致性 | 两处展示同源同值；界面不得出现第二套倍率（如「美元价」「网关价」） |
+| 数据缺失 | 无生效用户价格时显示「价格未配置」；参考价由四维价计算，**禁止填假值** |
+| 口径一致性 | 两处展示同源同值；不展示相对倍率、美元价或网关成本参数 |
 | 分时价（REQ-BILLING-11） | 模型选择器悬浮卡与模型偏好页详情列出各模型时段规则（如「夜间 00:00–08:00 输入 5 折【示例】」，数值示例占位指向 DECISION-29）；无规则模型不显示时段条目 |
 
-**价格公告数据半边（2026-11-20 阶段 3 Q-8 裁定登记）**：`GET /api/v1/pricing` 响应增 `upcoming` 字段——未来生效版本（生效时间＋新旧四维价对照）；公告提前天数落配置键 `pricing.announce_lead_days`（管理端可改，默认 7 天；基准模型配置键 `pricing.base_model_id` 见 §6.9）。`pricing.announce_lead_days` 的管理端改值载体＝`GET/PUT /api/v1/admin/pricing-config`（2026-11-20 Q-13 裁定登记；operator 鉴权＋写审计，错误码随实现登记）。
+**价格公告数据半边（2026-11-20 阶段 3 Q-8 裁定登记）**：`GET /api/v1/pricing` 响应含 `upcoming` 字段——未来生效版本（生效时间＋新旧四维价对照）；公告提前天数落配置键 `pricing.announce_lead_days`（管理端可改，默认 7 天）。`pricing.announce_lead_days` 的管理端改值载体＝`GET/PUT /api/v1/admin/pricing-config`（2026-11-20 Q-13 裁定登记；operator 鉴权＋写审计，错误码随实现登记）。`pricing.base_model_id` 与相对倍率已删除。
 
 ## 5.8 与模型偏好的成本联动（指向 §9.8）
 
@@ -1997,12 +1998,12 @@ platform_tail_k = increment_k - user_charge_k
 
 ## 5.10 端到端算例（公式与每步完整；数值均为「示例」占位）
 
-**通用设定**：1 积分=¥0.01；基准模型结构单价 0.3675（输入 0.21/输出 0.84）；对轮次累计应计使用 `ceil4`，各算例最低费均不超过应计，展示层向上取整。
+**通用设定**：1 积分=¥0.01；参考结构单价由各模型四维价按 3:1 结构计算；对轮次累计应计使用 `ceil4`，各算例最低费均不超过应计，展示层向上取整。
 
 ### 5.10.1 算例 1：缓存命中 + 开启思考（模型 A，国产旗舰示例价）
 
 模型 A 四维单价：输入 1.7 / 输出 5.1 / 缓存读 0.17 / 缓存写 2.0（积分/千 token）；`cache_in_prompt_tokens=true`。
-倍率 = (3×1.7 + 5.1)÷4 ÷ 0.3675 = (5.1+5.1)÷4 ÷ 0.3675 = 2.55 ÷ 0.3675 = **6.93 → 展示 6.9×**。
+参考结构单价 = (3×1.7 + 5.1)÷4 = 2.55 积分/千 token。
 
 一轮实际 usage：`input_tokens=50000`（含缓存读 35000）、`output_tokens=8000`（含思考，`has_thinking=true`）、`cache_write_tokens=5000`：
 
@@ -2012,7 +2013,7 @@ cost = ceil4(15000/1000×1.7 + 8000/1000×5.1 + 35000/1000×0.17 + 5000/1000×2.
      = 25.5 + 40.8 + 5.95 + 10 = 82.25 积分
 ```
 
-偏差说明：缓存命中 70% 使输入侧远低于无缓存粗估；思考开使输出侧增大——倍率详情的四维单价才是精算依据。
+偏差说明：缓存命中 70% 使输入侧远低于无缓存粗估；思考开使输出侧增大——参考价详情的四维单价才是精算依据。
 
 ### 5.10.2 算例 2：工具调用循环 + 联网搜索（模型 C，轻量示例价）
 
@@ -2159,7 +2160,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 ### 6.3.2 三个真源
 
-账号、积分账本、价格均在平台 MySQL 8。网关原生上游 usage 为实际收费依据，内核官方事件只用于展示与归因对账；用户倍率唯一来自 §5.2，不沿用美元 quota。
+账号、积分账本、价格均在平台 MySQL 8。网关原生上游 usage 为实际收费依据，内核官方事件只用于展示与归因对账；用户参考结构单价唯一来自 §5.2，不沿用美元 quota。
 
 ### 6.3.3 设备、会话与轮次鉴权
 
@@ -2224,10 +2225,10 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
    ├─ 重试与故障转移：失败处置矩阵＋退避＋切换前守卫复检，失败切换复用同一候选快照
    ├─ 密钥管理：渠道密钥（云端 KMS/加密存储）、轮换
    └─ 计量与守卫：持久化尝试、实时观测、统一并发/余额守卫、每调用幂等记账
-   同库（MySQL 8）：账号/组织/登录配置、积分账本+倍率（business_model_price）、管理端
+   同库（MySQL 8）：账号/组织/登录配置、积分账本+四维价格（business_model_price）、管理端
 ```
 
-- 预检走既有控制面，模型调用走既有网关；网关不是只转发，必须校验有效轮与权限、守卫余额/额度/并发并驱动实际用量扣减（§5.5）；三个真源（账号、积分账本、计价倍率）天然全部在平台侧，**不存在双真源问题**。
+- 预检走既有控制面，模型调用走既有网关；网关不是只转发，必须校验有效轮与权限、守卫余额/额度/并发并驱动实际用量扣减（§5.5）；三个真源（账号、积分账本、四维计价）天然全部在平台侧，**不存在双真源问题**。
 - 起点复用：旧 agentcore 出口网关（OpenAI 报文编解码、严格模型身份、调用留痕、归因三键）**代码平移**（overview.md §6.4）；**新建**：渠道聚合模型、单请求候选快照与等权随机、适配器错误分类重试、密钥轮换、渠道管理界面。
 - 部署：无额外 Go 服务，运维面比集成方案更简；管理端「模型渠道」配置页对平台运营开放（内网与权限控制）。
 - BYOK 私网策略由部署配置 `uwork.byok.allow-private-network` 控制，默认 `false`：公网部署只放行公网地址，政务网部署可显式放开内网；不设运营配置界面。
@@ -2322,15 +2323,15 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | POST / DELETE | `/api/v1/admin/channels/{id}/models`、`/api/v1/admin/channels/{id}/models/{model_id}` | 批量添加与单条移除；重复提交幂等跳过 |
 | PATCH | `/api/v1/admin/channels/{id}/models/{model_id}` | 只编辑 `upstream_model_id`；平台模型 ID 不在请求中出现 |
 | GET | `/api/v1/admin/channel-presets` | 六家供应商适配器摘要，不含连接技术字段编辑能力 |
-| GET | `/api/v1/admin/models` | 聚合模型状态、业务默认值、只读适配元数据、用户价格与供应商成本价 |
-| PUT | `/api/v1/admin/models/{model_id}/defaults` | 只受理 `is_available/default_level`；`default_window_ratio` 为已删除字段，请求携带即 400 |
+| GET | `/api/v1/admin/models` | 聚合模型状态、业务默认值、最终显示名与可空 `display_name` 覆盖、参考结构单价、用户价格与供应商成本价 |
+| PUT | `/api/v1/admin/models/{model_id}/defaults` | 受理 `is_available/default_level` 与可选 `display_name`；缺省不修改显示名，空字符串清空覆盖，`default_window_ratio` 为已删除字段，请求携带即 400 |
 | POST | `/api/v1/admin/model-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/provider-prices`、`/api/v1/admin/billing-items` | 用户价格、分时价、供应商成本价与计费项；前两类在模型配置抽屉维护，成本价默认收起 |
 | GET / POST / PATCH | `/api/v1/admin/plans`、`/api/v1/admin/plans/{id}` | 当前套餐商品要素与上下架；PATCH 必须携带 `expected_config_version` |
 | GET | `/api/v1/admin/trial-metrics` | 体验发放摘要 |
 | GET | `/api/v1/public/plans` | 免登录返回当前在售套餐平铺字段与 `plan_id/config_version`，不返回版本集合 |
 | POST | `/api/v1/orders` | 提交 `plan_id + config_version`；组织首购另提交组织名称与可选信用代码，不提交 `seats/channel` |
 
-请求头沿用 `X-UWork-Reply-Id` 与 `X-UWork-Request-Id`。基准模型指定载体为配置键 `pricing.base_model_id`（倍率=1 的基准模型，§5.2.2）。渠道管理响应包含非敏感的 `custom_base_url/custom_protocol/model_catalog/last_probe_*`，不返回运行地址、优先级、权重、重试策略；`model_catalog` 为 `{model_id, upstream_model_id}` 对象数组，平台模型 ID 创建后不可修改。
+请求头沿用 `X-UWork-Reply-Id` 与 `X-UWork-Request-Id`。价格展示采用绝对参考结构单价（§5.2.2），不再指定基准模型。渠道管理响应包含非敏感的 `custom_base_url/custom_protocol/model_catalog/last_probe_*`，不返回运行地址、优先级、权重、重试策略；`model_catalog` 为 `{model_id, upstream_model_id}` 对象数组，平台模型 ID 创建后不可修改。
 
 Anthropic 出口鉴权双头兼容：`x-api-key` 优先，回落 `Authorization: Bearer`；两类请求头在两口同义。上游协议由模型适配器解析，`openai` 转发至 `{base_url}/chat/completions`，`anthropic` 转发至 `{base_url}/v1/messages` 并附 `anthropic-version: 2023-06-01`，鉴权使用渠道密钥。入口协议与候选渠道协议必须一致，不一致显式 400 拒绝。Anthropic 请求 DTO 白名单为 `model/messages/system/max_tokens/stream/thinking/temperature/top_p`，白名单外顶层字段显式拒绝。用量映射为 `input_tokens/output_tokens → prompt_tokens/completion_tokens`、`cache_read_input_tokens/cache_creation_input_tokens → 缓存读/写`；流式在 `message_start` 吸收输入与缓存字段，在 `message_delta` 归并输出字段。
 
@@ -2970,12 +2971,13 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 每厂商 `_models/*.yaml` 是官方已核实的数据（例：旗舰恒开思考的卡片把开关字段标 `hidden: true`；轻量模型的思考预算上限 393216）。
 
-平台覆盖仅保留两类业务配置（`business_model_overlay`，DDL 见 §2.7.1）：
+平台覆盖承载三类业务配置（`business_model_overlay`，DDL 见 §2.7.1）：
 
 | 覆盖字段 | 为什么官方没有 | 内容 |
 |---|---|---|
 | `is_available` | 商业化规则 | 平台运营上架/下架 |
 | `default_level` | 产品默认体验 | 默认思考档；默认窗口按 §9.4 公式由 `context_size` 计算并经 `/v1/models` 下发，不在覆盖表存储 |
+| `display_name` | 运营展示口径 | 可空覆盖显示名；空值按模型 ID 分段首字母大写自动生成，例 `qwen3.8-flash → Qwen3.8-Flash` |
 
 模型展示分组、排序、思考档位映射与已知风险由代码拥有的模型适配元数据计算，不再存入覆盖表。用户价格与供应商成本价按 §5.4 双轨维护。
 
@@ -3085,7 +3087,7 @@ buffer  = min(0.20, trigger - 0.05)
 - **两页签**：默认 / 自定义。
 - **表格列**：模型（图标+名称）、思考开关、强度下拉（五档；预算型显示「高 · 16K」）、显示状态开关、窗口滑杆（区间刻度 + 「占模型上限 x%」）。
 - **默认档**：逐模型配置（`default_level` 管理端可调 + 默认窗口按 §9.4 平台公式计算，D-15）；三预设（极速=关/off/关、均衡=开/medium/开、深度=开/high/开）降级为**用户可选的批量设置入口**（一键套用后仍可逐模型改；预设不再携带窗口比例）。
-- **倍率列**（§5.7）：来自 `GET /api/v1/pricing`，悬浮展开四维单价与分时价。
+- **参考价列**（§5.7）：来自 `GET /api/v1/pricing` 的 `reference_price_credits_per_ktok`，悬浮展开四维单价与分时价。
 - **交互**：不可用模型整行置灰 + 原因（套餐不含/组织未授权/模型下线/未配置模型渠道）；保存反馈「已保存，下一轮生效」，在途附「当前轮仍使用旧设置」；非法组合不可提交；强制思考模型开关锁定显示锁图标。
 
 ## 9.8 与计费联动（思考档位系数唯一落点）

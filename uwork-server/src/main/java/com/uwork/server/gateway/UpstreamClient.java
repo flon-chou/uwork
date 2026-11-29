@@ -44,7 +44,7 @@ public class UpstreamClient {
 
     public UpstreamClient(
             SafeUpstreamHttp http,
-            @Value("${uwork.upstream.body-idle-ms:60000}") long bodyIdleMs) {
+            @Value("${uwork.upstream.body-idle-ms:180000}") long bodyIdleMs) {
         this.http = http;
         this.bodyIdleMs = bodyIdleMs;
     }

@@ -11,7 +11,6 @@ import static org.mockito.Mockito.when;
 
 import com.uwork.server.modelgateway.adapter.service.ModelAdapterService.ModelSnapshot;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
-import com.uwork.server.commerce.pricing.dao.PriceRepository;
 import com.uwork.server.commerce.pricing.model.PriceDO;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
@@ -52,11 +51,14 @@ class AdminModelControllerTest {
         when(prices.listCurrentAndUpcomingProviderPrices("model-a", now)).thenReturn(List.of());
         AdminModelController controller = new AdminModelController(
                 models, mock(OverlayAdminService.class), prices,
-                new ClockHolder(Clock.fixed(now, Clock.systemUTC().getZone())), "");
+                new ClockHolder(Clock.fixed(now, Clock.systemUTC().getZone())));
 
         JsonNode view = mapper.valueToTree(controller.list().getFirst());
 
         assertThat(view.path("cache_in_prompt_tokens").asBoolean()).isFalse();
+        assertThat(view.path("ratio").isMissingNode()).isTrue();
+        assertThat(view.path("reference_price_credits_per_ktok").decimalValue().doubleValue())
+                .isEqualTo(1.25);
         assertThat(view.path("default_level").asText()).isEqualTo("low");
         // 128K 模型默认窗口 = min(200000, floor(128000×0.90)) = 115200（§9.4）。
         assertThat(view.path("default_window_tokens").asInt()).isEqualTo(115_200);

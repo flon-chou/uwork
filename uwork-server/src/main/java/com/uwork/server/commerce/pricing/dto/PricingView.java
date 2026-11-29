@@ -8,7 +8,6 @@ import java.util.List;
  * 无未来版本时该字段经控制器不出现）。 */
 public record PricingView(
         int rate_version,
-        String base_model_id,
         Instant generated_at,
         List<ModelPriceEntry> models,
         List<UpcomingEntry> upcoming) {
@@ -25,7 +24,7 @@ public record PricingView(
             BigDecimal cache_write_credits_per_ktok,
             BigDecimal min_charge_credits,
             boolean cache_in_prompt_tokens,
-            BigDecimal ratio,
+            BigDecimal reference_price_credits_per_ktok,
             List<TimeBandEntry> time_bands) {}
 
     /** 未来生效版本（生效时间＋新旧四维价对照；提前天数＝pricing.announce_lead_days）。 */

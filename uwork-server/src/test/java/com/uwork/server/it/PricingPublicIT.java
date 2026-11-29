@@ -25,7 +25,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 /** 公开价格接口与分时边界（US-PLT-08：分时只影响计价，不影响可用性与拦截逻辑）。 */
 @Tag("it")
-@SpringBootTest(properties = "pricing.base_model_id=model-c")
+@SpringBootTest
 @AutoConfigureMockMvc
 class PricingPublicIT extends ItBase {
 
@@ -60,8 +60,11 @@ class PricingPublicIT extends ItBase {
 
         mvc.perform(get("/api/v1/pricing"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.base_model_id").value("model-c"))
+                .andExpect(jsonPath("$.base_model_id").doesNotExist())
                 .andExpect(jsonPath("$.models").isArray())
+                .andExpect(jsonPath("$.models[?(@.model_id=='model-a')].ratio").doesNotExist())
+                .andExpect(jsonPath("$.models[?(@.model_id=='model-a')]"
+                                + ".reference_price_credits_per_ktok").value(2.55))
                 .andExpect(jsonPath("$.models[?(@.model_id=='model-a')].time_bands").isArray())
                 .andExpect(jsonPath("$.models[?(@.model_id=='model-a')].time_bands[0].multiplier")
                         .value(0.5));

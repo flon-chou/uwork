@@ -22,9 +22,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
-/** 单价版本化发布与倍率物化（US-PLT-07 后端半边：发布即新版本、历史不追溯）。 */
+/** 单价版本化发布与参考结构单价物化（US-PLT-07 后端半边：发布即新版本、历史不追溯）。 */
 @Tag("it")
-@SpringBootTest(properties = "pricing.base_model_id=model-c")
+@SpringBootTest
 @AutoConfigureMockMvc
 class PriceAdminIT extends ItBase {
 
@@ -85,23 +85,27 @@ class PriceAdminIT extends ItBase {
     }
 
     @Test
-    void pricingViewIsPublicAndMaterializesRatios() throws Exception {
+    void pricingViewIsPublicAndMaterializesReferencePrices() throws Exception {
         publishPrice("model-c", "0.21", "0.84", "0", "0", Instant.now().minusSeconds(3600), null);
         publishPrice("model-a", "1.7", "5.1", "0.17", "2.0", Instant.now().minusSeconds(3600), null);
         publishPrice("model-a", "1.7", "5.1", "0.17", "2.0", Instant.now().minusSeconds(1800), null);
 
         MvcResult result = mvc.perform(get("/api/v1/pricing"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.base_model_id").value("model-c"))
+                .andExpect(jsonPath("$.base_model_id").doesNotExist())
                 .andExpect(jsonPath("$.models").isArray())
                 .andReturn();
         JsonNode body = JSON.readTree(result.getResponse().getContentAsString());
         assertThat(body.path("rate_version").asInt()).isGreaterThanOrEqualTo(2);
         java.util.Map<String, JsonNode> byId = new java.util.LinkedHashMap<>();
         body.path("models").forEach(node -> byId.put(node.path("model_id").asText(), node));
-        // §5.2.2/§5.10.1 算例：模型 A 倍率 = 2.55 ÷ 0.3675 ≈ 6.9388（展示 6.9×）；基准模型倍率 = 1
-        assertThat(byId.get("model-a").path("ratio").asDouble()).isCloseTo(6.9388, org.assertj.core.data.Offset.offset(0.001));
-        assertThat(byId.get("model-c").path("ratio").asDouble()).isCloseTo(1.0, org.assertj.core.data.Offset.offset(0.001));
+        // 参考结构单价：(3×输入＋输出)÷4；模型 A＝2.55，模型 C＝0.3675。
+        assertThat(byId.get("model-a").path("ratio").isMissingNode()).isTrue();
+        assertThat(byId.get("model-c").path("ratio").isMissingNode()).isTrue();
+        assertThat(byId.get("model-a").path("reference_price_credits_per_ktok").asDouble())
+                .isEqualTo(2.55);
+        assertThat(byId.get("model-c").path("reference_price_credits_per_ktok").asDouble())
+                .isEqualTo(0.3675);
         assertThat(byId.get("model-a").path("rate_version").asInt()).isEqualTo(2);
         assertThat(byId.get("model-a").path("min_charge_credits")).isNotNull();
     }

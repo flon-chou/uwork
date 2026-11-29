@@ -22,12 +22,12 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * L7 后端半边 E2E（阶段 3 验收门；Q-3 子集）：operator 发布新四维单价（新 rate_version＋物化倍率）
+ * L7 后端半边 E2E（阶段 3 验收门；Q-3 子集）：operator 发布新四维单价（新 rate_version＋物化参考价）
  * → pricing 与 models 数据同源同值 → 发布前 open 轮按旧快照、发布后新预检轮取新 rate_version（不追溯）
  * → 分时发布→新轮按新时段价、旧轮不变 → 重叠发布被拦复验 → upcoming 公告数据半边。
  */
 @Tag("it")
-@SpringBootTest(properties = "pricing.base_model_id=model-base")
+@SpringBootTest
 @AutoConfigureMockMvc
 class L7PricingIT extends ItBase {
 
@@ -60,8 +60,7 @@ class L7PricingIT extends ItBase {
         jdbc.update("DELETE FROM business_registration_ticket");
         jdbc.update("DELETE FROM business_account");
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "l7-op@example.com");
-        // 基线价格：基准模型＋模型 A（v1）
-        seedPrice("model-base", 1, "0.21", "0.84", "0", "0");
+        // 基线价格：模型 A（v1）
         seedPrice("deepseek-chat", 1, "1.7", "5.1", "0.17", "2.0");
         var provisioned = GatewayProvision.registerLoginDeviceToken(mvc, jdbc, mailBox, "l7-user@example.com");
         accessToken = provisioned.accessToken();
@@ -106,8 +105,11 @@ class L7PricingIT extends ItBase {
                     .as("pricing 与 models 同源同值：%s", field)
                     .isEqualTo(modelsA.path("price").path(field).decimalValue());
         }
-        // 物化倍率：结构单价 (3×2.0+6.0)/4=3.0 ÷ 0.3675 ≈ 8.1633
-        assertThat(pricingA.path("ratio").decimalValue().doubleValue()).isCloseTo(8.1633, org.assertj.core.data.Offset.offset(0.001));
+        // 参考结构单价：(3×2.0+6.0)/4=3.0；公开价格行不再暴露相对倍率。
+        assertThat(pricing.path("base_model_id").isMissingNode()).isTrue();
+        assertThat(pricingA.path("ratio").isMissingNode()).isTrue();
+        assertThat(pricingA.path("reference_price_credits_per_ktok").decimalValue().doubleValue())
+                .isEqualTo(3.0);
         // ② 不追溯：发布前 open 的轮仍 v1（历史批次金额快照不变）
         assertThat(jdbc.queryForObject(
                 "SELECT rate_version FROM business_settle_batch WHERE reply_id = 'l7-reply-1'", Integer.class))

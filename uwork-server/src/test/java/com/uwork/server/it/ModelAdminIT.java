@@ -29,7 +29,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** 模型配置聚合、六态推导与业务默认值维护。 */
 @Tag("it")
-@SpringBootTest(properties = "pricing.base_model_id=base-model")
+@SpringBootTest
 @AutoConfigureMockMvc
 class ModelAdminIT extends ItBase {
 
@@ -61,7 +61,6 @@ class ModelAdminIT extends ItBase {
     @Test
     void listDerivesPendingMissingPriceAndReadyStatesWithPriceDetails() throws Exception {
         createChannelWithModel("deepseek", "deepseek-chat");
-        seedPrice("base-model", 1, "0.21", "0.84", "0", "0", Instant.parse("2026-01-01T00:00:00Z"));
 
         JsonNode pending = findModel(listModels(), "deepseek-chat");
         assertThat(pending.path("state").asText()).isEqualTo("pending_config");
@@ -98,7 +97,8 @@ class ModelAdminIT extends ItBase {
         assertThat(ready.path("system_default_level").asText()).isEqualTo("high");
         assertThat(ready.path("default_window_tokens").asInt()).isEqualTo(200_000);
         assertThat(ready.path("input_credits_per_ktok").asDouble()).isEqualTo(1.7);
-        assertThat(ready.path("ratio").asDouble()).isEqualTo(6.9388);
+        assertThat(ready.path("ratio").isMissingNode()).isTrue();
+        assertThat(ready.path("reference_price_credits_per_ktok").asDouble()).isEqualTo(2.55);
         assertThat(ready.path("time_bands").isArray()).isTrue();
         assertThat(ready.path("upcoming_effective_from").isTextual()).isTrue();
         assertThat(ready.path("provider_costs").isArray()).isTrue();

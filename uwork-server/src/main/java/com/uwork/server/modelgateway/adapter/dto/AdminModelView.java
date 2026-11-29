@@ -20,7 +20,7 @@ public record AdminModelView(
         String system_default_level,
         BigDecimal min_charge_credits,
         Integer rate_version,
-        BigDecimal ratio,
+        BigDecimal reference_price_credits_per_ktok,
         BigDecimal input_credits_per_ktok,
         BigDecimal output_credits_per_ktok,
         BigDecimal cache_read_credits_per_ktok,

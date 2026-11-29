@@ -16,7 +16,7 @@ import com.uwork.server.modelgateway.adapter.service.ModelAdapterService.ModelSn
 import com.uwork.server.modelgateway.adapter.dto.AdminModelView;
 import com.uwork.server.modelgateway.adapter.dto.AdminModelView.ProviderCost;
 import com.uwork.server.modelgateway.adapter.dto.ModelDefaultsRequest;
-import com.uwork.server.commerce.pricing.service.RatioMaterializer;
+import com.uwork.server.commerce.pricing.service.ReferencePriceMaterializer;
 import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.commerce.pricing.dto.PricingView.TimeBandEntry;
 import com.uwork.server.common.ClockHolder;
@@ -25,7 +25,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -47,28 +46,22 @@ public class AdminModelController {
     private final OverlayAdminService overlayAdmin;
     private final com.uwork.server.commerce.pricing.service.PriceQueryService prices;
     private final ClockHolder clock;
-    private final String baseModelId;
 
     public AdminModelController(
             ModelAdapterService models,
             OverlayAdminService overlayAdmin,
             com.uwork.server.commerce.pricing.service.PriceQueryService prices,
-            ClockHolder clock,
-            @Value("${pricing.base_model_id:}") String baseModelId) {
+            ClockHolder clock) {
         this.models = models;
         this.overlayAdmin = overlayAdmin;
         this.prices = prices;
         this.clock = clock;
-        this.baseModelId = baseModelId == null || baseModelId.isBlank() ? null : baseModelId;
     }
 
     @GetMapping
     public List<AdminModelView> list() {
         Instant now = clock.now();
-        PriceDO base = baseModelId == null
-                ? null
-                : prices.findEffective(baseModelId, now).orElse(null);
-        return models.snapshots().stream().map(snapshot -> toView(snapshot, now, base)).toList();
+        return models.snapshots().stream().map(snapshot -> toView(snapshot, now)).toList();
     }
 
     @PutMapping("/{model_id}/defaults")
@@ -77,14 +70,10 @@ public class AdminModelController {
         models.snapshot(modelId);
         overlayAdmin.publish(modelId, request.isAvailable(), request.defaultLevel());
         Instant now = clock.now();
-        PriceDO base = baseModelId == null
-                ? null
-                : prices.findEffective(baseModelId, now).orElse(null);
-        return toView(models.snapshot(modelId), now, base);
+        return toView(models.snapshot(modelId), now);
     }
 
-    private AdminModelView toView(
-            ModelSnapshot snapshot, Instant now, PriceDO basePrice) {
+    private AdminModelView toView(ModelSnapshot snapshot, Instant now) {
         ModelAdapterMetadata metadata = snapshot.metadata();
         OverlayDO overlay = snapshot.overlay();
         PriceDO price = prices.findEffective(snapshot.modelId(), now).orElse(null);
@@ -116,9 +105,7 @@ public class AdminModelController {
                 metadata == null ? null : metadata.defaultLevel(),
                 price == null ? null : price.minChargeCredits(),
                 price == null ? null : price.rateVersion(),
-                price == null || basePrice == null
-                        ? null
-                        : RatioMaterializer.ratio(dimensions(price), dimensions(basePrice)),
+                price == null ? null : ReferencePriceMaterializer.referencePrice(dimensions(price)),
                 price == null ? null : price.inputPerKtok(),
                 price == null ? null : price.outputPerKtok(),
                 price == null ? null : price.cacheReadPerKtok(),

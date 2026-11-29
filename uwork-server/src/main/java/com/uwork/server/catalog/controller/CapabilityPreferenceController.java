@@ -1,4 +1,4 @@
-package com.uwork.server.catalog;
+package com.uwork.server.catalog.controller;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.json.JSONUtil;

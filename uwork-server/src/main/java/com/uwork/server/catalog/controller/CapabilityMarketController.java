@@ -1,10 +1,12 @@
-package com.uwork.server.catalog;
+package com.uwork.server.catalog.controller;
 
+import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.service.ArtifactStore;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionResolver;
-import com.uwork.server.catalog.CapabilityRepository.CapabilityRow;
-import com.uwork.server.catalog.CapabilityRepository.VersionRow;
+import com.uwork.server.catalog.dao.CapabilityRepository.CapabilityRow;
+import com.uwork.server.catalog.dao.CapabilityRepository.VersionRow;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;

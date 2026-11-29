@@ -1,5 +1,6 @@
-package com.uwork.server.catalog;
+package com.uwork.server.catalog.service;
 
+import com.uwork.server.catalog.service.ArtifactScanner;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -125,7 +126,7 @@ class ArtifactScannerTest {
                         byte[] archive = Files.readAllBytes(Path.of(args[0]));
                         try {
                             var mapper = new tools.jackson.databind.ObjectMapper();
-                            new com.uwork.server.catalog.ArtifactScanner(mapper).scan(archive, "skill");
+                            new com.uwork.server.catalog.service.ArtifactScanner(mapper).scan(archive, "skill");
                             System.exit(0); // 未拒绝＝错误
                         } catch (IllegalArgumentException e) {
                             System.out.println("rejected:" + e.getMessage());

@@ -1,4 +1,4 @@
-package com.uwork.server.expert;
+package com.uwork.server.catalog.service;
 
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;

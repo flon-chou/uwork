@@ -1,4 +1,4 @@
-package com.uwork.server.expert;
+package com.uwork.server.catalog.dao;
 
 import java.sql.Timestamp;
 import java.util.List;

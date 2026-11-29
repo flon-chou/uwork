@@ -1,11 +1,13 @@
-package com.uwork.server.expert;
+package com.uwork.server.catalog.controller;
 
+import com.uwork.server.catalog.dao.ExpertRepository;
+import com.uwork.server.catalog.service.DetailRateLimiter;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionResolver;
 import com.uwork.server.common.SessionPrincipal;
-import com.uwork.server.expert.ExpertRepository.ExpertRow;
-import com.uwork.server.expert.ExpertRepository.VersionRow;
+import com.uwork.server.catalog.dao.ExpertRepository.ExpertRow;
+import com.uwork.server.catalog.dao.ExpertRepository.VersionRow;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;

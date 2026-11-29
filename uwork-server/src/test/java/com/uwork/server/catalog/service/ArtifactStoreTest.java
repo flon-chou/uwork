@@ -1,5 +1,6 @@
-package com.uwork.server.catalog;
+package com.uwork.server.catalog.service;
 
+import com.uwork.server.catalog.service.ArtifactStore;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

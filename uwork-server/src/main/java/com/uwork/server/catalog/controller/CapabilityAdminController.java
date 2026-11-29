@@ -1,7 +1,10 @@
-package com.uwork.server.catalog;
+package com.uwork.server.catalog.controller;
 
-import com.uwork.server.catalog.CapabilityRepository.CapabilityRow;
-import com.uwork.server.catalog.CapabilityRepository.VersionRow;
+import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.dto.CapabilityDtos;
+import com.uwork.server.catalog.service.CapabilityAdminService;
+import com.uwork.server.catalog.dao.CapabilityRepository.CapabilityRow;
+import com.uwork.server.catalog.dao.CapabilityRepository.VersionRow;
 import com.uwork.server.catalog.dto.CapabilityDtos.CapabilityCreateRequest;
 import jakarta.validation.Valid;
 import java.util.LinkedHashMap;

@@ -1,7 +1,11 @@
-package com.uwork.server.expert;
+package com.uwork.server.catalog.controller;
 
+import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.dao.ExpertRepository;
+import com.uwork.server.catalog.service.ExpertAdminService;
+import com.uwork.server.catalog.service.LegacyDefinitionConverter;
 import com.uwork.server.platform.audit.OperatorAuditWriter;
-import com.uwork.server.expert.LegacyDefinitionConverter.Converted;
+import com.uwork.server.catalog.service.LegacyDefinitionConverter.Converted;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,7 +28,7 @@ public class ExpertImportController {
     private final LegacyDefinitionConverter converter;
     private final ExpertAdminService experts;
     private final ExpertRepository expertRepository;
-    private final com.uwork.server.catalog.CapabilityRepository capabilities;
+    private final com.uwork.server.catalog.dao.CapabilityRepository capabilities;
     private final OperatorAuditWriter audit;
     private final tools.jackson.databind.ObjectMapper mapper;
 
@@ -32,7 +36,7 @@ public class ExpertImportController {
             LegacyDefinitionConverter converter,
             ExpertAdminService experts,
             ExpertRepository expertRepository,
-            com.uwork.server.catalog.CapabilityRepository capabilities,
+            com.uwork.server.catalog.dao.CapabilityRepository capabilities,
             OperatorAuditWriter audit,
             tools.jackson.databind.ObjectMapper mapper) {
         this.converter = converter;

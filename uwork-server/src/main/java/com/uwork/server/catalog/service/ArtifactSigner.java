@@ -1,4 +1,4 @@
-package com.uwork.server.catalog;
+package com.uwork.server.catalog.service;
 
 import java.security.KeyFactory;
 import java.security.PrivateKey;

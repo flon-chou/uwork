@@ -1,10 +1,11 @@
-package com.uwork.server.catalog;
+package com.uwork.server.catalog.service;
 
+import com.uwork.server.catalog.dao.CapabilityRepository;
 import com.uwork.server.platform.audit.OperatorAuditWriter;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.catalog.CapabilityRepository.CapabilityRow;
-import com.uwork.server.catalog.CapabilityRepository.VersionRow;
+import com.uwork.server.catalog.dao.CapabilityRepository.CapabilityRow;
+import com.uwork.server.catalog.dao.CapabilityRepository.VersionRow;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
 import java.io.IOException;

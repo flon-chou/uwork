@@ -218,6 +218,33 @@ describe("设置中心页面", () => {
     }));
   });
 
+  it.each(["", "   "])("自定义模型显示名称为 %j 时允许保存恢复自动名", async (nextLabel) => {
+    const update = vi.fn(async () => ({ status: 200, body: {} }));
+    vi.stubGlobal("uwork", windowUwork({
+      customModels: {
+        list: vi.fn(async () => ({
+          status: 200,
+          body: { custom_models: [customModel("m1")] },
+        })),
+        providers: vi.fn(async () => ({ status: 200, body: { providers: [] } })),
+        update,
+      },
+    }));
+    renderSettings();
+    await chooseCustomModels();
+    await userEvent.click(await screen.findByRole("button", { name: "操作 我的模型" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "编辑" }));
+    const input = await screen.findByLabelText("显示名称");
+    await userEvent.clear(input);
+    if (nextLabel !== "") await userEvent.type(input, nextLabel);
+    await userEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith({
+      id: "m1",
+      patch: { label: "", context_size: 128000, supports_thinking: false },
+    }));
+  });
+
   it("删除自定义模型需要二次确认", async () => {
     const remove = vi.fn(async () => ({ status: 204, body: {} }));
     vi.stubGlobal("uwork", windowUwork({

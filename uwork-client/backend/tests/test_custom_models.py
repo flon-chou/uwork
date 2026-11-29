@@ -185,6 +185,32 @@ def test_custom_model_empty_label_patch_restores_auto_name(
         assert [row["label"] for row in listed] == ["M-A"]
 
 
+@pytest.mark.parametrize(("length", "expected_status"), [(60, 201), (61, 422)])
+def test_custom_model_auto_name_length_boundary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    length: int,
+    expected_status: int,
+) -> None:
+    with _runtime(tmp_path, monkeypatch) as client:
+        created = client.post(
+            "/v1/custom-models",
+            json={
+                "provider": "custom",
+                "protocol": "openai",
+                "base_url": "https://api.example.com/v1",
+                "upstream_model": "a" * length,
+                "credential_id": "cred-auto-name-limit",
+            },
+        )
+        assert created.status_code == expected_status, created.text
+        if expected_status == 201:
+            assert created.json()["label"] == f"A{'a' * (length - 1)}"
+        else:
+            assert "请手动填写显示名称" in created.json()["detail"]["message"]
+            assert client.get("/v1/custom-models").json()["custom_models"] == []
+
+
 def _custom_model_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     import uwork_kernel.custom_models as custom_models
     from uwork_kernel.custom_model_store import CustomModelSecretStore, CustomModelStore

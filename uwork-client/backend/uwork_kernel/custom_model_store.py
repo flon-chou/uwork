@@ -262,9 +262,18 @@ def build_custom_models_router(
                     "message": "凭证实例已被其他自定义模型占用",
                 },
             )
+        label = payload.label.strip() or display_name_of(payload.upstream_model)
+        if len(label) > 60:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "CUSTOM_MODEL_AUTO_NAME_TOO_LONG",
+                    "message": "自动生成的显示名称超过 60 个字符，请手动填写显示名称",
+                },
+            )
         return _view(
             store.create(
-                label=payload.label.strip() or display_name_of(payload.upstream_model),
+                label=label,
                 provider=payload.provider,
                 protocol=payload.protocol,
                 base_url=payload.base_url,

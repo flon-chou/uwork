@@ -302,7 +302,7 @@ export default function ModelConfigDrawer({
                 ]}
               />
               <Form.Item name="display_name" label="显示名称">
-                <Input placeholder={model.label} maxLength={96} allowClear />
+                <Input placeholder={autoDisplayName(model.model_id)} maxLength={96} allowClear />
               </Form.Item>
               <FormGrid>
                 <Form.Item name="is_available" label="上架状态" valuePropName="checked">
@@ -367,6 +367,20 @@ export default function ModelConfigDrawer({
       />
     </>
   );
+}
+
+function autoDisplayName(modelId: string): string {
+  const value = modelId.trim();
+  let segmentStart = true;
+  return [...value].map(character => {
+    if (character === '-' || character === '_' || /\s/.test(character)) {
+      segmentStart = true;
+      return character;
+    }
+    const next = segmentStart ? character.toUpperCase() : character.toLowerCase();
+    segmentStart = false;
+    return next;
+  }).join('');
 }
 
 function initialValues(model: AdminModel): DrawerValues {

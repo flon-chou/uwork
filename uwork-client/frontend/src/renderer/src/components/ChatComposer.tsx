@@ -43,6 +43,10 @@ export function ChatComposer(props: ChatComposerProps) {
     policySpace, onManageModels } = props;
   const composing = useRef(false);
   const busy = running || awaitingConfirmation;
+  const selectedModel = models.find((model) => model.model_id === modelId);
+  const showModelPrice = modelId !== null
+    && !modelId.startsWith("custom:")
+    && selectedModel?.source !== "custom";
   const canSend = value.trim() !== "" && !busy && !loading && !catalogUnavailable && modelId !== null && models.some((model) => model.model_id === modelId && model.is_available);
   // AntD X 2.10 在 suffix=false 时不再更新内部提交状态，Enter 由工具条外交接。
   const handleKeyDown = (event: KeyboardEvent<Element>) => {
@@ -86,7 +90,7 @@ export function ChatComposer(props: ChatComposerProps) {
               disabled={running || modelSwitching} loading={loading}
               catalogUnavailable={catalogUnavailable} space={policySpace} onManage={onManageModels} />
             {/* 模型选择器行悬浮参考价（client-ui.md §5；US-CLI-45）。 */}
-            {modelId !== null && <ModelPriceHover modelId={modelId} testId={`price-hover-${modelId}`} />}
+            {showModelPrice && <ModelPriceHover modelId={modelId!} testId={`price-hover-${modelId}`} />}
             {busy ? (
               <Button className="uw-composer-send is-round" icon={<StopOutlined />} aria-label="打断当前轮" onClick={onInterrupt} />
             ) : (

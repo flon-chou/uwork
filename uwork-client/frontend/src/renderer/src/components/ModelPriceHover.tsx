@@ -4,12 +4,24 @@
  */
 
 import { useId, useRef, useState } from "react";
-import { Collapse, Popover, Typography } from "antd";
+import { Button, Collapse, Popover, Typography } from "antd";
+import { queryErrorMessage } from "../copy/errors";
 import { findModelPrice, formatReferencePrice, usePricing } from "../pricing";
 
-export function PriceValue({ modelId, testId }: { modelId: string; testId?: string }) {
-  const { data } = usePricing();
-  const entry = findModelPrice(data, modelId);
+type PricingQuery = ReturnType<typeof usePricing>;
+
+function PriceValueContent({ pricing, modelId, testId }: {
+  pricing: PricingQuery;
+  modelId: string;
+  testId?: string;
+}) {
+  if (pricing.isPending) {
+    return <span data-testid={testId} role="status">价格加载中</span>;
+  }
+  if (pricing.isError && pricing.data === undefined) {
+    return <span data-testid={testId}>价格加载失败</span>;
+  }
+  const entry = findModelPrice(pricing.data, modelId);
   return (
     <span data-testid={testId}>
       <span className="price-value">
@@ -19,17 +31,29 @@ export function PriceValue({ modelId, testId }: { modelId: string; testId?: stri
   );
 }
 
+export function PriceValue({ modelId, testId }: { modelId: string; testId?: string }) {
+  return <PriceValueContent pricing={usePricing()} modelId={modelId} testId={testId} />;
+}
+
 /** 参考价详情（四维单价＋分时折叠；悬浮卡与偏好页悬浮共用）。 */
-export function PriceDetail({ modelId }: { modelId: string }) {
-  const { data } = usePricing();
-  const entry = findModelPrice(data, modelId);
-  if (entry === null) {
+function PriceDetailContent({ pricing, modelId }: { pricing: PricingQuery; modelId: string }) {
+  if (pricing.isPending) {
+    return <span role="status">价格加载中</span>;
+  }
+  if (pricing.isError && pricing.data === undefined) {
+    return <span role="alert">价格加载失败：{queryErrorMessage(pricing.error)}</span>;
+  }
+  const entry = findModelPrice(pricing.data, modelId);
+  if (entry === null || entry.reference_price_credits_per_ktok === null) {
     return <Typography.Text type="secondary">价格未配置</Typography.Text>;
   }
   return (
     <div className="uw-ratio-detail">
       <Typography.Paragraph>
         参考结构单价 <strong>{formatReferencePrice(entry.reference_price_credits_per_ktok)}</strong> 积分/千 token
+      </Typography.Paragraph>
+      <Typography.Paragraph className="uw-ratio-meta">
+        参考价按固定3:1结构，仅作比较；实际消耗受缓存、思考token、上下文与分时规则影响
       </Typography.Paragraph>
       <Typography.Paragraph className="uw-ratio-meta">
         输入 {entry.input_credits_per_ktok} / 输出 {entry.output_credits_per_ktok}
@@ -64,9 +88,14 @@ export function PriceDetail({ modelId }: { modelId: string }) {
   );
 }
 
+export function PriceDetail({ modelId }: { modelId: string }) {
+  return <PriceDetailContent pricing={usePricing()} modelId={modelId} />;
+}
+
 /** 悬浮卡：展示参考价，受控 Popover 支持悬浮与点击，键盘可进入分时折叠。 */
 export function ModelPriceHover({ modelId, testId }: { modelId: string; testId?: string }) {
   const [open, setOpen] = useState(false);
+  const pricing = usePricing();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const contentId = useId();
@@ -74,6 +103,19 @@ export function ModelPriceHover({ modelId, testId }: { modelId: string; testId?:
     setOpen(false);
     triggerRef.current?.focus();
   };
+  if (pricing.isPending) {
+    return <div ref={containerRef} className="uw-price-hover"><span role="status">价格加载中</span></div>;
+  }
+  if (pricing.isError && pricing.data === undefined) {
+    return (
+      <div ref={containerRef} className="uw-price-hover">
+        <span role="alert">
+          价格加载失败：{queryErrorMessage(pricing.error)}{" "}
+          <Button size="small" autoInsertSpace={false} onClick={() => { void pricing.refetch(); }}>重试</Button>
+        </span>
+      </div>
+    );
+  }
   return (
     <div ref={containerRef} className="uw-price-hover">
       <Popover
@@ -93,7 +135,7 @@ export function ModelPriceHover({ modelId, testId }: { modelId: string; testId?:
               closeAndRestoreFocus();
             }}
           >
-            <PriceDetail modelId={modelId} />
+            <PriceDetailContent pricing={pricing} modelId={modelId} />
           </div>
         }
       >
@@ -106,9 +148,12 @@ export function ModelPriceHover({ modelId, testId }: { modelId: string; testId?:
           aria-expanded={open}
           aria-controls={contentId}
         >
-          <PriceValue modelId={modelId} />
+          <PriceValueContent pricing={pricing} modelId={modelId} />
         </button>
       </Popover>
+      {pricing.isError && (
+        <Typography.Text type="warning" className="uw-block-note">当前为最近有效值</Typography.Text>
+      )}
     </div>
   );
 }

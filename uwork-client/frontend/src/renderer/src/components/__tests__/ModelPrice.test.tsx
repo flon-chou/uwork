@@ -129,8 +129,8 @@ describe("参考价同源同值（US-CLI-45）", () => {
         <div data-testid="price-preference"><ModelPriceHover modelId="model-a" /></div>
       </div>,
     );
-    const hoverValue = within(screen.getByTestId("price-composer")).getByTestId("price-hover-model-a").querySelector(".price-value");
-    const columnValue = within(screen.getByTestId("price-preference")).getByTestId("price-hover-model-a").querySelector(".price-value");
+    const hoverValue = (await within(screen.getByTestId("price-composer")).findByTestId("price-hover-model-a")).querySelector(".price-value");
+    const columnValue = (await within(screen.getByTestId("price-preference")).findByTestId("price-hover-model-a")).querySelector(".price-value");
     expect(await within(screen.getByTestId("price-composer")).findByText("0.0875")).toBeInTheDocument();
     await waitFor(() => expect(columnValue).toHaveTextContent("0.0875"));
     expect(columnValue?.textContent).toBe(hoverValue?.textContent);
@@ -151,7 +151,7 @@ describe("参考价同源同值（US-CLI-45）", () => {
     const user = userEvent.setup();
     stubPricing();
     withProviders(<ModelPriceHover modelId="model-a" />);
-    const trigger = screen.getByRole("button", { name: "查看模型价格详情" });
+    const trigger = await screen.findByRole("button", { name: "查看模型价格详情" });
     await user.hover(trigger);
     expect(await screen.findByText(/参考结构单价/)).toBeInTheDocument();
     expect(trigger).toHaveAttribute("aria-expanded", "true");
@@ -171,7 +171,7 @@ describe("参考价同源同值（US-CLI-45）", () => {
         <button type="button">后续控件</button>
       </>,
     );
-    const trigger = screen.getByRole("button", { name: "查看模型价格详情" });
+    const trigger = await screen.findByRole("button", { name: "查看模型价格详情" });
     await user.click(trigger);
     const collapseTrigger = await screen.findByRole("button", { name: "分时价格" });
     expect(collapseTrigger).toHaveAttribute("aria-expanded", "false");
@@ -215,7 +215,7 @@ describe("参考价同源同值（US-CLI-45）", () => {
       .mockImplementationOnce(() => retryResponse);
     vi.stubGlobal("uwork", { billing: { pricing } });
     const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: 1, retryDelay: 0 } },
+      defaultOptions: { queries: { retry: false, retryDelay: 0 } },
     });
     queryClient.setQueryData(publicKey("pricing"), cached);
     const { result } = renderHook(() => usePricing(), {
@@ -234,6 +234,63 @@ describe("参考价同源同值（US-CLI-45）", () => {
     expect(result.current.isSuccess).toBe(true);
   });
 
+  it("首次加载显示加载状态且不误报价格未配置", () => {
+    const pricing = vi.fn<() => Promise<AuthCallResult>>(() => new Promise(() => {}));
+    vi.stubGlobal("uwork", { billing: { pricing } });
+    withProviders(<ModelPriceHover modelId="model-a" />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("价格加载中");
+    expect(screen.queryByText("价格未配置")).not.toBeInTheDocument();
+  });
+
+  it("首次失败自动重试一次后显示原因并允许手动重试", async () => {
+    const user = userEvent.setup();
+    const pricing = vi.fn<() => Promise<AuthCallResult>>()
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockImplementationOnce(() => ok(makePricing() as unknown as AuthCallResult["body"]));
+    vi.stubGlobal("uwork", { billing: { pricing } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryDelay: 0 } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ModelPriceHover modelId="model-a" />
+      </QueryClientProvider>,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("价格加载失败");
+    expect(alert).toHaveTextContent("网络或服务暂不可用，请稍后重试。");
+    expect(pricing).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByText("0.0875")).toBeInTheDocument();
+    expect(pricing).toHaveBeenCalledTimes(3);
+  });
+
+  it("后台刷新最终失败时保留缓存并提示当前为最近有效值", async () => {
+    const cached = makePricing();
+    cached.models[0]!.reference_price_credits_per_ktok = 0.25;
+    const pricing = vi.fn<() => Promise<AuthCallResult>>()
+      .mockRejectedValue(new Error("network down"));
+    vi.stubGlobal("uwork", { billing: { pricing } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryDelay: 0 } },
+    });
+    queryClient.setQueryData(publicKey("pricing"), cached);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ModelPriceHover modelId="model-a" />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("0.25")).toBeInTheDocument();
+    await waitFor(() => expect(pricing).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/当前为最近有效值/)).toBeInTheDocument();
+    expect(screen.getByText("0.25")).toBeInTheDocument();
+    expect(screen.queryByText("价格未配置")).not.toBeInTheDocument();
+  });
+
   it("参考价详情展示四维单价；分时折叠默认收起，展开后显示；无规则模型不显示时段条目", async () => {
     const user = userEvent.setup();
     stubPricing();
@@ -246,6 +303,9 @@ describe("参考价同源同值（US-CLI-45）", () => {
     expect(await screen.findAllByText("输入 0.1 / 输出 0.05")).not.toHaveLength(0);
     expect(screen.getAllByText("缓存读 0.01 / 缓存写 0.02")).not.toHaveLength(0);
     expect(screen.getAllByText(/参考结构单价/)).not.toHaveLength(0);
+    expect(screen.getAllByText(
+      "参考价按固定3:1结构，仅作比较；实际消耗受缓存、思考token、上下文与分时规则影响",
+    )).not.toHaveLength(0);
     expect(screen.queryByText(/00:00/)).not.toBeInTheDocument();
 
     const panels = screen.getAllByText("分时价格");

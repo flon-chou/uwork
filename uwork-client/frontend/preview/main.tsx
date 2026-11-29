@@ -171,15 +171,15 @@ const stub = {
       { lot_id: "lot-resource", source: "purchase", remaining: 50, expires_at: "2027-11-24", plan_snapshot_id: null },
     ] }),
     pricing: () => ok({
-      rate_version: 3, base_model_id: "model-a", generated_at: "2026-11-24T00:00:00Z",
+      rate_version: 3, generated_at: "2026-11-24T00:00:00Z",
       models: [
         { model_id: "model-a", provider: "gateway", rate_version: 3, effective_from: "2026-11-01T00:00:00Z", effective_to: null,
           input_credits_per_ktok: "2.1", output_credits_per_ktok: "8.4", cache_read_credits_per_ktok: "0.21", cache_write_credits_per_ktok: "0.42",
-          min_charge_credits: "0.1", cache_in_prompt_tokens: true, ratio: 6.9,
+          min_charge_credits: "0.1", cache_in_prompt_tokens: true, reference_price_credits_per_ktok: 3.675,
           time_bands: [{ id: "band-1", band_start: "00:00", band_end: "08:00", weekdays: [0,1,2,3,4,5,6], pricing_mode: "multiplier", multiplier: 0.5, input_credits_per_ktok: null, output_credits_per_ktok: null, cache_read_credits_per_ktok: null, cache_write_credits_per_ktok: null, rate_version: 3, effective_from: "2026-11-01T00:00:00Z", effective_to: null }] },
         { model_id: "model-b", provider: "gateway", rate_version: 3, effective_from: "2026-11-01T00:00:00Z", effective_to: null,
           input_credits_per_ktok: "0.21", output_credits_per_ktok: "0.84", cache_read_credits_per_ktok: "0.021", cache_write_credits_per_ktok: "0.042",
-          min_charge_credits: "0.05", cache_in_prompt_tokens: false, ratio: 1, time_bands: [] },
+          min_charge_credits: "0.05", cache_in_prompt_tokens: false, reference_price_credits_per_ktok: 0.3675, time_bands: [] },
       ],
       upcoming: [{ model_id: "model-a", rate_version: 4, effective_from: "2026-12-01T00:00:00Z",
         old_price: { input_credits_per_ktok: "2.1", output_credits_per_ktok: "8.4", cache_read_credits_per_ktok: "0.21", cache_write_credits_per_ktok: "0.42", min_charge_credits: "0.1" },

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatComposer, type ChatComposerProps } from "../ChatComposer";
 import type { ModelRow } from "../../api";
 
@@ -41,6 +41,20 @@ function StatefulComposer(props: Partial<ChatComposerProps>) {
 }
 
 describe("ChatComposer", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("custom: BYOK 模型不挂价格悬浮", () => {
+    const pricing = vi.fn(async () => ({ status: 200, body: {} }));
+    vi.stubGlobal("uwork", { billing: { pricing } });
+    const custom = { ...model("custom:m1"), source: "custom" as const };
+    wrapper(<ChatComposer {...baseProps} models={[custom]} modelId="custom:m1" />);
+
+    expect(screen.queryByRole("button", { name: "查看模型价格详情" })).not.toBeInTheDocument();
+    expect(pricing).not.toHaveBeenCalled();
+  });
+
   it("多行文本域支持 Enter 发送、Shift+Enter 换行", async () => {
     const submit = vi.fn();
     wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a" onSubmit={submit} />);

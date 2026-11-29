@@ -929,11 +929,17 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
   });
 
   it('显示名称可清空恢复自动名', async () => {
-    const model = adminModelFixture({label: 'Existing-Model', display_name: '运营名称'});
+    const model = adminModelFixture({
+      model_id: 'qwen3.8-flash',
+      label: '运营旧名',
+      display_name: '运营旧名',
+    });
     const fetchMock = await openModel(model);
     const input = screen.getByLabelText('显示名称');
-    expect(input).toHaveValue('运营名称');
+    expect(input).toHaveValue('运营旧名');
+    expect(input).toHaveAttribute('placeholder', 'Qwen3.8-Flash');
     await userEvent.clear(input);
+    expect(input).toHaveAttribute('placeholder', 'Qwen3.8-Flash');
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));

@@ -68,12 +68,7 @@ export function CustomModelDialog({ open, row, onClose, onSaved }: {
       destroyOnHidden
     >
       <Form form={form} layout="vertical" onFinish={save} preserve={false}>
-        <Form.Item
-          label="显示名称"
-          name="label"
-          htmlFor="custom-model-label"
-          rules={[{ required: true, whitespace: true, message: "请输入显示名称" }]}
-        >
+        <Form.Item label="显示名称" name="label" htmlFor="custom-model-label">
           <Input id="custom-model-label" maxLength={60} />
         </Form.Item>
         <Form.Item label="上下文窗口（tokens）" name="context_size" htmlFor="custom-model-context-size">

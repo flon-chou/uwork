@@ -123,6 +123,8 @@ git commit -m "docs(design): 回写模型参考价与显示名简化口径"
 
 ---
 
+> 包结构整改已于 2026-11-29 合入 main（`3051f5a`）。T1/T2 的旧包路径由执行简报 `task-1-server-brief.md` / `task-2-server-brief.md` 覆盖：`pricing` 归 `commerce/pricing`，`gateway` 归 `modelgateway/adapter|channel`，`PriceRow/BandRow/OverlayRow` 已改为 `PriceDO/PriceBandDO/OverlayDO`，控制器只走 `PriceQueryService`。
+
 ### Task 1: 云端删除相对倍率并返回参考价
 
 **Files:**

@@ -1,6 +1,5 @@
 package com.uwork.server.gateway;
 
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -12,6 +11,5 @@ public record ModelAdapterMetadata(
         long contextSize,
         List<String> supportedLevels,
         String defaultLevel,
-        BigDecimal defaultWindowRatio,
         Map<String, Object> levelMap,
         boolean thinkingIneffectiveRisk) {}

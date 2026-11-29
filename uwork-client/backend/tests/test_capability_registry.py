@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import httpx
-import pytest
 from agentscope.model import ModelCard
 
 from uwork_kernel.app import build_app
@@ -24,6 +23,7 @@ from uwork_kernel.capability_registry import (
     official_cards,
 )
 from uwork_kernel.identity import sign_ticket
+from uwork_kernel.model_window import default_window_tokens
 
 SECRET = b"t-c03-registry-secret-0123456789"
 ACCOUNT = "qz4m2xk7ab3c"
@@ -36,13 +36,29 @@ def _overlay(**overrides):
         "display_group": "通义千问",
         "sort_order": 1,
         "default_level": "medium",
-        "default_window_ratio": 0.50,
+        "default_window_tokens": 200_000,
         "level_map": {},
         "thinking_ineffective_risk": False,
         "price": {"rate_version": 1, "input_credits_per_ktok": "0.8"},
     }
     row.update(overrides)
     return row
+
+
+def test_default_window_tokens_uses_200k_and_small_model_ceiling():
+    # 平台默认窗口唯一规则（软件设计 §9.4；2026-11-29 裁定）
+    assert default_window_tokens(1_000_000) == 200_000
+    assert default_window_tokens(128_000) == 115_200
+    assert default_window_tokens(None) is None
+    assert default_window_tokens(0) is None
+
+
+def test_models_view_exposes_tokens_not_ratio():
+    views = merged_models([_overlay(default_window_tokens=200_000)])
+    view = next(v for v in views if v.model_id == "qwen3.5-plus")
+    assert view.context_size == 1_000_000
+    assert view.default_window_tokens == 200_000
+    assert not hasattr(view, "default_window_ratio")
 
 
 def test_official_cards_cover_known_flagships():
@@ -66,7 +82,7 @@ def test_merge_capability_from_official_card_commercial_from_overlay():
     # 能力＝官方卡（思考支持、窗口、滑杆区间）
     assert view.supports_thinking is True
     assert view.context_size == 1_000_000
-    assert view.slider_bounds == (300_000, 900_000)
+    assert view.slider_bounds == (200_000, 900_000)
     # 商业＝云端覆盖层（默认档、展示、价格）
     assert view.default_level == "medium"
     assert view.display_group == "通义千问"
@@ -176,10 +192,10 @@ def test_offline_degrades_to_official_cards_only():
     views = merged_models(None)
     assert all(v.price is None for v in views)
     assert all(v.display_group is None for v in views)
-    # 无覆盖层时默认档回退平台缺省（medium/0.50）
+    # 无覆盖层时默认档回退平台缺省（medium）；默认窗口按官方卡 context_size 计算 tokens
     view = next(v for v in views if v.model_id == "qwen3.5-plus")
     assert view.default_level == "medium"
-    assert view.default_window_ratio == pytest.approx(0.50)
+    assert view.default_window_tokens == 200_000
 
 
 def test_models_endpoint_forwards_authorization_and_merges(tmp_path):
@@ -222,7 +238,7 @@ def test_models_endpoint_forwards_authorization_and_merges(tmp_path):
     glm = next(m for m in body["models"] if m["model_id"] == "glm-5.2")
     assert glm["default_level"] == "high"
     assert glm["thinking_ineffective_risk"] is True
-    assert glm["slider_bounds"] == [300_000, 900_000]
+    assert glm["slider_bounds"] == [200_000, 900_000]
 
 
 def test_models_endpoint_empty_catalog_available_but_unselectable():

@@ -302,3 +302,15 @@ describe("新会话导航行与折叠避让（client-ui §2）", () => {
 function withinNav(nav: HTMLElement, label: string): boolean {
   return Array.from(nav.querySelectorAll("a")).some((a) => a.textContent === label);
 }
+
+describe("AppShell 侧栏首帧缓存（T13/C2）", () => {
+  it("首帧从 localStorage 读取折叠缓存且持久确认前禁用宽度过渡", () => {
+    window.localStorage.setItem("uw-sidebar-collapsed", "true");
+    renderShell();
+    const sidebar = document.querySelector(".uw-sidebar");
+    expect(sidebar).not.toBeNull();
+    expect(sidebar).toHaveAttribute("data-collapsed", "true");
+    expect(sidebar).toHaveAttribute("data-ready", "false");
+    window.localStorage.removeItem("uw-sidebar-collapsed");
+  });
+});

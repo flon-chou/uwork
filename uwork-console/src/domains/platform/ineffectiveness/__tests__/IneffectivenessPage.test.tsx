@@ -46,6 +46,35 @@ beforeEach(() => {
 });
 
 describe('IneffectivenessPage', () => {
+  it('主标签不暴露内部字段名（O10）：思考风险等用产品词', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(200, {
+          models: [row({model_id: 'glm-5', total_events: 10, param_ineffective_rate: 0.1})],
+        }),
+      ),
+    );
+    renderPage();
+    expect(await screen.findByText('glm-5')).toBeInTheDocument();
+    expect(screen.queryByText('thinking_risk')).toBeNull();
+    expect(screen.getAllByText('思考风险').length).toBeGreaterThan(0);
+    expect(screen.queryByText('事件率（param_ineffective）')).toBeNull();
+    expect(screen.getAllByText('参数不生效事件率').length).toBeGreaterThan(0);
+  });
+
+  it('空表区分筛选语境（O4）：有筛选给清空入口，无筛选给暂无事件', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {models: []})));
+    renderPage();
+    expect(await screen.findByText('暂无诊断事件')).toBeInTheDocument();
+
+    await userEvent.type(screen.getByPlaceholderText('模型 ID（精确）'), 'glm-9');
+    expect(await screen.findByText('当前筛选无数据')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: '清空筛选'}));
+    expect(await screen.findByText('暂无诊断事件')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('模型 ID（精确）')).toHaveValue('');
+  });
+
   it('按模型聚合渲染：事件率/两码占比/完成原因分型；无正文键', async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse(200, {

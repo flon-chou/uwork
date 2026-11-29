@@ -3,6 +3,7 @@ import { Sender } from "@ant-design/x";
 import { Button, Typography } from "antd";
 import { ArrowUpOutlined, StopOutlined } from "@ant-design/icons";
 import { ModelPicker, type ModelPolicySpace } from "./ModelPicker";
+import { ModelRatioHover } from "./ModelRatioHover";
 import { WorkspacePicker, type PickerSpace } from "./WorkspacePicker";
 import type { ModelRow } from "../api";
 import "./chat-composer.css";
@@ -84,6 +85,8 @@ export function ChatComposer(props: ChatComposerProps) {
             <ModelPicker models={models} value={modelId} onChange={onModelChange}
               disabled={running || modelSwitching} loading={loading}
               catalogUnavailable={catalogUnavailable} space={policySpace} onManage={onManageModels} />
+            {/* 模型选择器行悬浮倍率（client-ui.md §5；US-CLI-29 要点；T17 门失效暴露的回归） */}
+            {modelId !== null && <ModelRatioHover modelId={modelId} testId={`ratio-hover-${modelId}`} />}
             {busy ? (
               <Button className="uw-composer-send is-round" icon={<StopOutlined />} aria-label="打断当前轮" onClick={onInterrupt} />
             ) : (

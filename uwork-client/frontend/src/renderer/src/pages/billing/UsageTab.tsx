@@ -32,8 +32,8 @@ export function UsageTab() {
               </div>
             ))}
           </Card>
-          <Card title="获取更多 Credits" className="uw-billing-card">
-            <Typography.Paragraph type="secondary">可升级套餐或购买资源包，更多 Credits 用于后续模型与工具调用。</Typography.Paragraph>
+          <Card title="获取更多积分" className="uw-billing-card">
+            <Typography.Paragraph type="secondary">可升级套餐或购买资源包，更多积分用于后续模型与工具调用。</Typography.Paragraph>
             <Link to="/billing?tab=plans"><Button type="primary">升级套餐</Button></Link>
           </Card>
         </>
@@ -45,7 +45,7 @@ export function UsageTab() {
       {balance.data?.lots.some((lot) => lot.source === "trial") && !exhausted && <Alert data-testid="trial-conversion" className="uw-billing-alert" type="info" title="体验套餐进行中" description="体验积分用尽或到期后可转正式，历史会话保留。" />}
       {exhausted && <Alert data-testid="exhausted-guide" className="uw-billing-alert" type="warning" title="积分已用尽或已到期，发送新消息将被拦截"
         description="历史会话仍可完整回看；购买套餐或补充资源包后可继续发送新消息。" action={<Link to="/billing?tab=plans">购买正式套餐</Link>} />}
-      <Card title="Credits 记录" className="uw-billing-card">
+      <Card title="积分记录" className="uw-billing-card">
         <QueryState query={ledger} empty={(data) => data.items.length === 0}>
           {(data) => <LedgerTable initialData={data} />}
         </QueryState>

@@ -51,6 +51,7 @@
 | [byok-custom-model-2026-11.md](byok-custom-model-2026-11.md) | BYOK 自定义模型（云端＋内核＋客户端）与模型选择器、管理弹窗 | `make cloud-test kernel-test kernel-lint client-check`＋真实密钥全链路人工验收 |
 | [client-shell-settings-2026-11.md](client-shell-settings-2026-11.md) | 客户端外壳分层、设置中心、账户浮窗与侧栏、对话输入区 | `make client-check kernel-test kernel-lint`＋亮暗双主题走查 |
 | [console-menu-settings-2026-11.md](console-menu-settings-2026-11.md) | 控制台菜单重排与系统设置页 | `make console-check`＋`pnpm build`＋亮暗双主题走查 |
+| [client-console-ui-systematic-remediation-2026-11.md](client-console-ui-systematic-remediation-2026-11.md) | 客户端与运营端 UI 系统整改（系统栅格、默认窗口 200K tokens、审计门修复与两端样式债务收敛；待执行，2026-11-29 批准） | `make guardrails kernel-test kernel-lint client-check console-check cloud-test client-ui-audit`＋两端构建＋1440/1024×亮暗浏览器量测 |
 
 闭合口径：故事在其主责端交付的阶段闭合（GWT 全过）；前置阶段交付其依赖半边（例：US-PLT-11 的后端与公开配置读取在阶段 1，管理界面在阶段 3 收口闭合）。阶段 3 与阶段 4 可并行（2026-11-22 底座整改解禁后并行安排恢复）；阶段 5 内部四条泳道（§4 阶段 5）的依赖安排不变。
 

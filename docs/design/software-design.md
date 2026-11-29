@@ -301,7 +301,7 @@
 | 身份 | business_account、business_account_identity、business_registration_ticket、business_auth_session、business_auth_refresh_token（轮换历史，2026-11-20 底座整改 T02 登记）、business_account_deletion_request、business_email_reuse_blocklist、business_account_merge_log |
 | 组织 | business_organization、business_membership、business_organization_invitation、business_organization_policy、business_organization_member_quota、business_organization_space |
 | 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
-| 定价 | business_provider_price、business_model_price、business_model_time_band（分时计价）、business_model_overlay（含 default_level/default_window_ratio）、business_model_preference、business_billing_item、business_discount_rule、business_exchange_rate |
+| 定价 | business_provider_price、business_model_price、business_model_time_band（分时计价）、business_model_overlay（含 default_level；default_window_ratio 已由 V8 删除）、business_model_preference、business_billing_item、business_discount_rule、business_exchange_rate |
 | 模型网关 | business_model_channel、business_gateway_token、business_gateway_call_record、business_byok_call_record、business_device |
 | 目录与专家 | business_capability_preference、business_capability、business_capability_version、business_expert、business_expert_version |
 | 诊断 | business_diagnostic_event（参数不生效聚合，US-PLT-17；2026-11-23 阶段 5 Q-5 裁定登记——D-1 闭环） |
@@ -327,6 +327,7 @@ business_space、business_space_folder、business_space_session、business_space
 | `V5__rebuild_commercial_domain.sql` | 显式守卫的商业化域清空与重建；普通启动和普通迁移必须拒绝，结构与重置边界见 §2.7.1.1 |
 | `V6__plan_snapshot_contract.sql` | 补齐套餐快照内部 `code` 与唯一在售体验套餐约束，使 V5 落地结构与 §2.7.1.1 目标一致 |
 | `V7__byok_call_record.sql` | 新增 `business_byok_call_record`，只记 BYOK 用量，不进轮次、账务、结算与中断清扫（[BYOK 设计](byok-and-experience-redesign-2026-11.md) §4.1） |
+| `V8__default_window_tokens.sql` | 删除 `business_model_overlay.default_window_ratio`；平台默认窗口改按 tokens 计算下发（§9.4），不迁移、不覆盖用户既有 `window_tokens` 偏好 |
 
 下列 DDL 为非商业化域的当前态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
@@ -834,10 +835,9 @@ CREATE TABLE business_model_overlay (
   model_id VARCHAR(96) PRIMARY KEY,
   is_available TINYINT(1) NOT NULL DEFAULT 0,
   default_level VARCHAR(8) NOT NULL DEFAULT 'medium',
-  default_window_ratio DECIMAL(4,2) NOT NULL DEFAULT 0.50
-    CHECK (default_window_ratio BETWEEN 0.30 AND 0.90),
   updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
 ) ENGINE=InnoDB;
+-- default_window_ratio 已由 V8__default_window_tokens.sql 删除；默认窗口按 §9.4 公式由 context_size 计算，不在覆盖表存储。
 
 CREATE TABLE business_model_preference (
   account_id VARCHAR(12) PRIMARY KEY,
@@ -1047,7 +1047,7 @@ CREATE TABLE business_diagnostic_event (
 
 - **配置归属**：供应商地址、协议、重试默认值与参数映射由代码拥有的模型适配器提供；模型族显示信息、上下文窗口、思考档位映射与已知风险由代码拥有的模型适配元数据提供。管理接口不受理这些技术字段，也不受理覆盖层的展示分组、排序、`level_map` 与风险标记。
 - **渠道**：`business_model_channel` 仅保留 `id/name/provider/custom_base_url/custom_protocol/api_key_cipher/model_catalog/status/last_probe_*/created_at/updated_at`。删除 `base_url/priority/weight/retry_policy/param_mapping`；预设渠道运行配置由适配器解析，自定义渠道使用统一默认重试与超时。
-- **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/default_window_ratio/updated_at`；窗口比例约束为 `0.30～0.90`，非法值拒绝，不静默钳位。展示分组与排序由系统计算。
+- **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/updated_at`；默认窗口不落库，由 `default_window_tokens = min(200000, floor(context_size × 0.90))` 计算（§9.4），`context_size` 未知时为 null。展示分组与排序由系统计算。
 - **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。V6 增加生成列 `active_trial` 与唯一索引 `uq_plan_active_trial`，数据库强制同一时间最多一个在售体验套餐；激活第二个返回 409 `ORDER_INVALID_STATE`。
 - **套餐快照**：下单、续费、升级与体验发放在同一事务内锁定当前配置并生成 `business_plan_snapshot`；快照保存内部稳定 `code`，V6 按 `plan_id` 回填当前套餐 `code` 后改为非空。订单、订阅与积分批次引用 `plan_snapshot_id`，非套餐来源批次该字段为空。快照创建后不可变，UPDATE/DELETE 由触发器拒绝，仓储只暴露插入与查询。
 - **删除结构**：删除 `business_plan_version` 与 `business_plan_version_limit`；不保留旧字段兼容、旧接口回放、双写或历史迁移逻辑。
@@ -2260,7 +2260,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 - 同步只读上游模型列表，候选支持「新增平台模型」或「关联已有平台模型」；新增时平台模型 ID 默认为上游 ID 且允许创建前修改，创建后只读。同一平台模型可映射多个上游 ID，不同平台模型不得按上游字符串合并。编辑请求只受理 `upstream_model_id`，不出现平台模型 ID，因此不需要 `CHANNEL_MODEL_ID_LOCKED` 错误码。
 - 每个请求只生成一次候选列表，筛选模型 ID、入口协议、渠道启用、模型上架、用户价格与候选渠道供应商成本价；随机洗牌一次并贯穿协议校验、准入记录与实际发送。同模型启用渠道等权随机，失败切换复用同一快照；准入记录的首渠道、上游 ID 与成本必须等于实际首次发送。备渠道编码失败时立即把该尝试标记为 `failed/is_billable=0`，继续后续候选；穷尽时显式返回 `GATEWAY_CHANNEL_UNAVAILABLE`，不得遗留永久 `admitted`。
-- 模型状态按 `disabled → pending_config → missing_metadata → missing_channel → missing_price → ready` 顺序推导。元数据、展示分组、排序与思考风险由代码资产或系统计算，覆盖层只保存上架状态、默认思考档与默认窗口比例。
+- 模型状态按 `disabled → pending_config → missing_metadata → missing_channel → missing_price → ready` 顺序推导。元数据、展示分组、排序与思考风险由代码资产或系统计算，覆盖层只保存上架状态与默认思考档（默认窗口 tokens 由系统按 `context_size` 计算，§9.4）。
 - 模型上架状态进入预检与每次新调用准入：预检返回 `MODEL_NOT_READY`，网关返回 `GATEWAY_MODEL_NOT_FOUND` 并标注下线原因。已打开轮次的下一次新调用同样检查；已发出的单次上游请求按既有收尾规则完成，不中断在途响应。
 
 ## 6.6 结论（已裁定）与子决策（均已决，2026-11-03）
@@ -2318,7 +2318,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | PATCH | `/api/v1/admin/channels/{id}/models/{model_id}` | 只编辑 `upstream_model_id`；平台模型 ID 不在请求中出现 |
 | GET | `/api/v1/admin/channel-presets` | 六家供应商适配器摘要，不含连接技术字段编辑能力 |
 | GET | `/api/v1/admin/models` | 聚合模型状态、业务默认值、只读适配元数据、用户价格与供应商成本价 |
-| PUT | `/api/v1/admin/models/{model_id}/defaults` | 只受理 `is_available/default_level/default_window_ratio` |
+| PUT | `/api/v1/admin/models/{model_id}/defaults` | 只受理 `is_available/default_level`；`default_window_ratio` 为已删除字段，请求携带即 400 |
 | POST | `/api/v1/admin/model-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/provider-prices`、`/api/v1/admin/billing-items` | 用户价格、分时价、供应商成本价与计费项；前两类在模型配置抽屉维护，成本价默认收起 |
 | GET / POST / PATCH | `/api/v1/admin/plans`、`/api/v1/admin/plans/{id}` | 当前套餐商品要素与上下架；PATCH 必须携带 `expected_config_version` |
 | GET | `/api/v1/admin/trial-metrics` | 体验发放摘要 |
@@ -2957,7 +2957,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 | 字段 | 用途 |
 |---|---|
-| `context_size` / `output_size` | 上下文与输出上限；**界面滑杆区间 = [max(0.30×context_size, 8192), 0.90×context_size]**（不是 0–100%） |
+| `context_size` / `output_size` | 上下文与输出上限；**界面滑杆区间 = [max(8192, min(0.30×context_size, 200000)), 0.90×context_size]**（混合地板 §9.4；不是 0–100%） |
 | `input_types` / `output_types` | 含 `application/x-thinking` 即「支持思考」 |
 | `parameter_schema` / `parameters_overrides` | 每个模型的参数可用性与范围（如思考预算上限） |
 | `status` / `deprecated_at` | 上下线状态 |
@@ -2969,7 +2969,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 覆盖字段 | 为什么官方没有 | 内容 |
 |---|---|---|
 | `is_available` | 商业化规则 | 平台运营上架/下架 |
-| `default_level` + `default_window_ratio` | 产品默认体验 | 默认思考档与 `0.30～0.90` 默认窗口比例 |
+| `default_level` | 产品默认体验 | 默认思考档；默认窗口按 §9.4 公式由 `context_size` 计算并经 `/v1/models` 下发，不在覆盖表存储 |
 
 模型展示分组、排序、思考档位映射与已知风险由代码拥有的模型适配元数据计算，不再存入覆盖表。用户价格与供应商成本价按 §5.4 双轨维护。
 
@@ -2999,6 +2999,17 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 ## 9.4 上下文窗口：换算与钳位
 
+**平台默认窗口（2026-11-29 裁定；云端计算，经 `/v1/models` 下发）**：
+
+```text
+default_window_tokens = min(200000, floor(context_size × 0.90))
+context_size 未知时返回 null
+用户 window_tokens 偏好优先于平台默认值
+运行时 trigger_ratio = clamp(window_tokens / context_size, min(0.30, 200000 / context_size), 0.90)
+```
+
+运营端不再配置默认窗口比例；`business_model_overlay.default_window_ratio` 已由 `V8__default_window_tokens.sql` 删除，默认体验端点只受理 `is_available/default_level`。用户既有 `window_tokens` 偏好不迁移、不覆盖。窗口滑杆/运行时下限采用**混合地板** `max(8192, min(0.30 × context_size, 200000))`（2026-11-29 源码复核裁定：官方 trigger 有效域 `(0, 0.9]`，`0.30×size` 为自设产品地板只对中小模型保留；大窗口模型地板降至出厂默认，名义默认＝运行生效）。
+
 官方 `ContextConfig` 字段（`agent/_config.py:51-192`）与平台用法：
 
 | 字段 | 官方默认 | 平台用法 |
@@ -3014,13 +3025,13 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 **换算与钳位公式（必钳位，否则官方构造期校验直接抛错——`agent/_agent.py:248-283`：保留比 ≥ 触发比或缓冲比 ≥ 触发比即失败，每轮重建→每轮失败）**：
 
 ```
-trigger = clamp(window_tokens / model.context_size, 0.30, 0.90)
+trigger = clamp(window_tokens / model.context_size, min(0.30, 200000 / context_size), 0.90)
 reserve = min(0.10, trigger / 2)
 buffer  = min(0.20, trigger - 0.05)
-# 界面滑杆下限 = ceil(max(0.30 × context_size, 8192))；上限 = 0.90 × context_size
+# 界面滑杆下限 = max(8192, min(0.30 × context_size, 200000))；上限 = 0.90 × context_size
 ```
 
-示例：1M 上下文模型设 200K → trigger=0.20 **非法**（低于 0.30）→ 下限抬到 300K 并提示；设 300K → trigger=0.30、reserve=0.10、buffer=0.20（边界合法）。
+示例（2026-11-29 混合地板后）：1M 上下文模型出厂默认 200K → trigger=0.20、reserve=0.10、buffer=0.15（恰在下限，合法——官方硬约束仅 `trigger ∈ (0, 0.9]` 且 reserve/buffer < trigger，见 `agent/_config.py:57`、`_agent.py:670`；0.30×size 是自设产品地板，仅对中小模型保留）；设 300K → trigger=0.30；150K 以下 → 抬到 200K 并提示。
 
 **三条硬规则**：
 
@@ -3030,7 +3041,7 @@ buffer  = min(0.20, trigger - 0.05)
 | 压缩可见 | 监听官方压缩事件/自定义事件；在消息流插入「已压缩 N 条历史」提示；无官方事件则在中间件压缩钩子前后记日志并推产品事件 |
 | 不可行则拒绝 | 压缩后仍超限：返回 413 语义错误，不截断继续 |
 
-> 滑杆区间与置灰说明：低于下限置灰并说明「系统至少保留 10% 输出 + 20% 压缩缓冲」；高于上限说明「保留 10% 给输出」。**保存端与运行前双钳位**（防旧值/多端写入）。
+> 滑杆区间与置灰说明：滑杆下限＝混合地板 `max(8192, min(0.30 × context_size, 200000))`；低于下限置灰并说明「系统至少保留输出与压缩缓冲」；高于上限说明「保留 10% 给输出」。**保存端与运行前双钳位**（防旧值/多端写入）。
 
 ## 9.5 参数不生效：「空正文」防线
 
@@ -3067,7 +3078,7 @@ buffer  = min(0.20, trigger - 0.05)
 
 - **两页签**：默认 / 自定义。
 - **表格列**：模型（图标+名称）、思考开关、强度下拉（五档；预算型显示「高 · 16K」）、显示状态开关、窗口滑杆（区间刻度 + 「占模型上限 x%」）。
-- **默认档**：逐模型配置（`default_level` + `default_window_ratio`，管理端可调，D-15）；三预设（极速=关/off/关/0.30×、均衡=开/medium/开/0.50×、深度=开/high/开/0.75×）降级为**用户可选的批量设置入口**（一键套用后仍可逐模型改）。
+- **默认档**：逐模型配置（`default_level` 管理端可调 + 默认窗口按 §9.4 平台公式计算，D-15）；三预设（极速=关/off/关、均衡=开/medium/开、深度=开/high/开）降级为**用户可选的批量设置入口**（一键套用后仍可逐模型改；预设不再携带窗口比例）。
 - **倍率列**（§5.7）：来自 `GET /api/v1/pricing`，悬浮展开四维单价与分时价。
 - **交互**：不可用模型整行置灰 + 原因（套餐不含/组织未授权/模型下线/未配置模型渠道）；保存反馈「已保存，下一轮生效」，在途附「当前轮仍使用旧设置」；非法组合不可提交；强制思考模型开关锁定显示锁图标。
 

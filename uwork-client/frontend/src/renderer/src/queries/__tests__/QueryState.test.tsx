@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import type { UseQueryResult } from "@tanstack/react-query";
 import { QueryState } from "../../components/QueryState";
 
 function Probe({ fail = false, empty = false }: { fail?: boolean; empty?: boolean }) {
@@ -22,11 +23,19 @@ function renderProbe(props: { fail?: boolean; empty?: boolean }) {
 }
 
 describe("QueryState", () => {
-  it("失败显示原因与重试，不显示空态", async () => {
+  it("加载区暴露 aria-busy（C2）", () => {
+    const pendingQuery = {isPending: true, isError: false, data: undefined} as unknown as UseQueryResult<unknown, Error>;
+    const {container} = render(<QueryState query={pendingQuery}>{() => null}</QueryState>);
+    expect(container.querySelector("[aria-busy=\"true\"]")).toBeInTheDocument();
+  });
+
+  it("失败显示产品文案与重试，原始信息进技术详情", async () => {
     renderProbe({ fail: true });
-    expect(await screen.findByText("网络不可达")).toBeInTheDocument();
+    expect(await screen.findByText("网络或服务暂不可用，请稍后重试。")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /重\s*试/ })).toBeEnabled();
     expect(screen.queryByText("暂无内容")).toBeNull();
+    await userEvent.click(screen.getByText("技术详情"));
+    expect(await screen.findByText("网络不可达")).toBeInTheDocument();
   });
 
   it("空与有数据分别渲染", async () => {
@@ -45,9 +54,39 @@ describe("QueryState", () => {
       return <QueryState query={query}>{(data) => <div>恢复 {data.length}</div>}</QueryState>;
     }
     render(<QueryClientProvider client={client}><RetryProbe /></QueryClientProvider>);
-    await screen.findByText("离线");
+    await screen.findByText("技术详情");
     await userEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
     expect(await screen.findByText("恢复 1")).toBeInTheDocument();
     expect(queryFn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("QueryState 空态扩展（T14/C12）", () => {
+  it("空态支持标题、说明、动作与刷新", async () => {
+    const onRefresh = vi.fn();
+    const emptyQuery = {isPending: false, isError: false, data: []} as unknown as UseQueryResult<string[], Error>;
+    render(
+      <QueryState
+        query={emptyQuery}
+        empty={(data) => data.length === 0}
+        emptyTitle="还没有能力"
+        emptyDescription="可从市场安装，或创建自定义能力"
+        onRefresh={onRefresh}
+      >
+        {() => null}
+      </QueryState>,
+    );
+    expect(screen.getByText("还没有能力")).toBeInTheDocument();
+    expect(screen.getByText("可从市场安装，或创建自定义能力")).toBeInTheDocument();
+    await Promise.resolve();
+    expect(screen.getByRole("button", { name: /刷\s*新/ })).toBeInTheDocument();
+  });
+
+  it("错误显示产品文案，原始信息进技术详情", () => {
+    const errorQuery = {isPending: false, isError: true, error: new Error("嵌入工厂连接失败: ECONNREFUSED"), data: undefined} as unknown as UseQueryResult<string[], Error>;
+    render(<QueryState query={errorQuery}>{() => null}</QueryState>);
+    expect(screen.getByText(/嵌入服务暂不可用/)).toBeInTheDocument();
+    expect(screen.getByText("技术详情")).toBeInTheDocument();
+    expect(screen.queryByText(/ECONNREFUSED/)).toBeNull();
   });
 });

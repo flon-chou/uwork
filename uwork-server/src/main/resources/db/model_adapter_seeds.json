@@ -7,7 +7,6 @@
       "context_size": 1000000,
       "supported_levels": ["off", "low", "medium", "high", "max"],
       "default_level": "medium",
-      "default_window_ratio": 0.50,
       "level_map": {
         "off": {"enable_thinking": false},
         "low": {"enable_thinking": true, "thinking_budget": 4096},

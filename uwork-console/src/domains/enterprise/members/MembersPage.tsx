@@ -2,6 +2,7 @@
 // 成员列表（角色下拉二次确认/移除确认文案含「在途任务将先完成结算」）＋邀请管理子视图
 // （单个/CSV 向导/模板下载/失败清单下载/四态/重发撤销）——不另立顶层路由。
 
+import {CONTROLS} from '@/theme/controls';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   Alert,
@@ -139,7 +140,7 @@ function MembersTab({orgId, role}: {orgId: string; role: string}) {
       {!manager && (
         <Alert
           type="info"
-          message="成员管理操作需要组织 owner/admin 权限（当前为目录只读）"
+          title="成员管理操作需要组织 owner/admin 权限（当前为目录只读）"
           style={{marginBottom: token.marginSM}}
         />
       )}
@@ -183,7 +184,7 @@ function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
   const {token} = theme.useToken();
   const manager = role === 'owner' || role === 'admin';
   if (!manager) {
-    return <Alert type="info" message="邀请管理需要组织 owner/admin 权限" />;
+    return <Alert type="info" title="邀请管理需要组织 owner/admin 权限" />;
   }
   // 单邀发送＝按钮与回车共用一入口（F-19：Select tags 回车/失焦后按钮永久禁用——回 Input）
   const sendInvite = () => {
@@ -269,12 +270,12 @@ function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
     },
   ];
   return (
-    <Space direction="vertical" style={{width: '100%'}} size="middle">
+    <Space orientation="vertical" style={{width: '100%'}} size="middle">
       <Space wrap>
         <Input
           allowClear
           placeholder="被邀邮箱（回车发送）"
-          style={{minWidth: 240}}
+          style={{minWidth: CONTROLS.inputLg}}
           value={email}
           onChange={e => setEmail(e.target.value)}
           onPressEnter={sendInvite}
@@ -286,7 +287,7 @@ function InvitationsTab({orgId, role}: {orgId: string; role: string}) {
             {value: 'member', label: 'member'},
             {value: 'admin', label: 'admin'},
           ]}
-          style={{minWidth: 100}}
+          style={{minWidth: CONTROLS.cell}}
         />
         <Button type="primary" disabled={!email.includes('@')} onClick={sendInvite}>
           发送邀请
@@ -351,7 +352,7 @@ export default function MembersPage() {
   return (
     <>
       <PageHeader title="成员与邀请" description="成员目录、角色与邀请生命周期管理" />
-      {!orgId && <Alert type="info" message="尚未加入组织" />}
+      {!orgId && <Alert type="info" title="尚未加入组织" />}
       {orgId && (
         <Tabs
           items={[

@@ -6,7 +6,7 @@ export function AppearancePage() {
     <Card>
       <div data-testid="appearance-mode">
         <Typography.Paragraph type="secondary">
-          选择浅色、深色或跟随系统；外观仅对本设备生效。
+          选择浅色、深色或跟随系统。
         </Typography.Paragraph>
         <AppearanceGallery />
       </div>

@@ -141,17 +141,22 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     key: session.session_id,
     group,
     icon: <span className="uw-row-icon-slot" aria-hidden="true" />,
-    tabIndex: 0,
-    role: "button",
     "aria-current": session.session_id === currentSession ? "true" : undefined,
-    "aria-label": sessionLabel(session),
-    onKeyDown: (event) => onItemKeyDown(event, session.session_id),
     label: (
       <span className="uw-session-label">
-        <SessionDetails session={session} spaceName={view.spaces.find((space) =>
-          space.sessions.some((item) => item.session_id === session.session_id))?.name}>
-          <span className="uw-session-name">{sessionLabel(session)}</span>
-        </SessionDetails>
+        {/* 行容器不再携带 role=button（A4）：激活走原生按钮，详情浮层与菜单按钮保持独立交互 */}
+        <button
+          type="button"
+          className="uw-session-activate"
+          aria-label={sessionLabel(session)}
+          aria-current={session.session_id === currentSession ? "true" : undefined}
+          onClick={() => activate(session.session_id)}
+        >
+          <SessionDetails session={session} spaceName={view.spaces.find((space) =>
+            space.sessions.some((item) => item.session_id === session.session_id))?.name}>
+            <span className="uw-session-name">{sessionLabel(session)}</span>
+          </SessionDetails>
+        </button>
         {session.status !== "idle" && <span className={sessionStatusClass(session.status)} aria-hidden="true" />}
       </span>
     ),
@@ -163,8 +168,6 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
       const key = `space:${space.space_id}`;
       items.push({
         key, group: "自定义空间", icon: <WorkspaceIcon icon={space.icon} color={space.color} />,
-        tabIndex: 0, role: "button", "aria-label": `进入工作空间 ${space.name}`,
-        onKeyDown: (event) => onItemKeyDown(event, key),
         label: renamingSpaceId === space.space_id ? (
           <Input
             autoFocus
@@ -188,7 +191,14 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           />
         ) : (
           <span className="uw-space-node-label">
-            <span className="uw-space-node-name">{space.name}</span>
+            <button
+              type="button"
+              className="uw-session-activate"
+              aria-label={`进入工作空间 ${space.name}`}
+              onClick={() => activate(key)}
+            >
+              <span className="uw-space-node-name">{space.name}</span>
+            </button>
             <span className="uw-space-node-count">{space.sessions.length}</span>
           </span>
         ),
@@ -281,7 +291,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         }}
         shortcutKeys={{ items: ["Alt", "number"] }}
         menu={menu}
-        styles={{ item: { height: 32, minHeight: 32, paddingInlineStart: 8 } }}
+        styles={{ item: { height: 32, minHeight: 32, paddingInlineStart: 12 } }}
         classNames={{ group: "uw-session-group" }}
       />
       <SpaceMetaDialog

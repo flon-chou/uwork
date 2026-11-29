@@ -1,11 +1,13 @@
 // 制品目录管理页（US-PLT-02/03 界面；§5.5 管理列表形态）：PageHeader＋筛选＋DataTable
 // ＋expandable 版本子表；创建/上传走 Modal；状态走 StatusTag 单源。
 
+import {CONTROLS} from '@/theme/controls';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {App, Button, Card, Form, Input, Modal, Select, Space} from 'antd';
 import {useState} from 'react';
 import {Capability, CapabilityVersion, createCapability, listCapabilities} from '@/api/catalog';
 import DataTable from '@/components/DataTable';
+import {FormGrid, FormGridFull} from '@/components/FormGrid';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
 import {CapabilityActions, VersionActions} from './VersionActions';
@@ -53,7 +55,7 @@ export default function CapabilitiesPage() {
             <Select
               allowClear
               placeholder="类型"
-              style={{width: 120}}
+              style={{width: CONTROLS.selectorSm}}
               value={kind}
               onChange={value => setKind(value)}
               options={[
@@ -65,7 +67,7 @@ export default function CapabilitiesPage() {
             <Select
               allowClear
               placeholder="状态"
-              style={{width: 120}}
+              style={{width: CONTROLS.selectorSm}}
               value={status}
               onChange={value => setStatus(value)}
               options={[
@@ -168,24 +170,30 @@ export default function CapabilitiesPage() {
         footer={null}
         onCancel={() => setCreating(false)}>
         <Form layout="vertical" onFinish={submitCreate} disabled={busy}>
-          <Form.Item name="kind" label="类型" initialValue="skill" rules={[{required: true}]}>
-            <Select
-              options={[
-                {value: 'skill', label: '技能'},
-                {value: 'connector', label: '连接器'},
-                {value: 'plugin', label: '插件'},
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="display_name" label="名称" rules={[{required: true, message: '请输入名称'}]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="publisher" label="发布者" rules={[{required: true, message: '请输入发布者'}]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="summary" label="摘要">
-            <Input.TextArea rows={2} />
-          </Form.Item>
+          <FormGrid>
+            <Form.Item name="kind" label="类型" initialValue="skill" rules={[{required: true}]}>
+              <Select
+                options={[
+                  {value: 'skill', label: '技能'},
+                  {value: 'connector', label: '连接器'},
+                  {value: 'plugin', label: '插件'},
+                ]}
+              />
+            </Form.Item>
+            <Form.Item name="display_name" label="名称" rules={[{required: true, message: '请输入名称'}]}>
+              <Input />
+            </Form.Item>
+            <Form.Item name="publisher" label="发布者" rules={[{required: true, message: '请输入发布者'}]}>
+              <Input />
+            </Form.Item>
+          </FormGrid>
+          <FormGrid>
+            <FormGridFull>
+              <Form.Item name="summary" label="摘要">
+                <Input.TextArea rows={2} />
+              </Form.Item>
+            </FormGridFull>
+          </FormGrid>
           <Button type="primary" htmlType="submit" disabled={busy}>
             创建
           </Button>

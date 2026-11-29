@@ -53,3 +53,15 @@ export function chatSendMessage(result: { code?: string; detail?: string }): str
   if (result.code === "CHAT_SEND_FAILED") return MESSAGES.CHAT_SEND_FAILED;
   return "消息发送失败，请重试。";
 }
+
+/** 查询类错误的产品文案（T14：原始信息只进技术详情，不直出主标签）。 */
+export function queryErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  if (/嵌入|工厂|embedding/i.test(raw)) {
+    return "嵌入服务暂不可用，文档导入与检索已停用；恢复前请勿重试导入。";
+  }
+  if (/网络|network|fetch|ECONN|超时|timeout/i.test(raw)) {
+    return "网络或服务暂不可用，请稍后重试。";
+  }
+  return "读取失败，请稍后重试。";
+}

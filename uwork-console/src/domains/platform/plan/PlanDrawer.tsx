@@ -10,6 +10,7 @@ import {
   type PlanPatchRequest,
 } from '@/api/plan';
 import {ApiRequestError, formatApiError} from '@/api/http';
+import {FormGrid, FormGridFull} from '@/components/FormGrid';
 
 export interface PlanDrawerProps {
   plan: Plan | null;
@@ -157,42 +158,48 @@ export default function PlanDrawer({plan, audience, open, onClose, onSaved}: Pla
           preserve={false}
           onFinish={submit}
           disabled={saving}>
-          <Form.Item name="name" label="套餐名称" rules={[{required: true, whitespace: true}]}>
-            <Input placeholder="请输入套餐名称" />
-          </Form.Item>
-          <Form.Item name="audience" label="适用对象" rules={[{required: true}]}>
-            <Select options={AUDIENCE_OPTIONS} disabled={plan !== null} />
-          </Form.Item>
-          {selectedAudience !== 'trial' && (
-            <>
-              <Form.Item name="price" label="价格" rules={[{required: true}]}>
-                <InputNumber min={0} step={0.01} style={{width: '100%'}} />
-              </Form.Item>
-              <Form.Item name="billing_cycle" label="计费周期" rules={[{required: true}]}>
-                <Select options={BILLING_OPTIONS} />
-              </Form.Item>
-              <Form.Item name="bonus_credits" label="赠送积分">
-                <InputNumber min={0} precision={0} style={{width: '100%'}} />
-              </Form.Item>
-            </>
-          )}
-          <Form.Item name="credits_included" label="包含积分" rules={[{required: true}]}>
-            <InputNumber min={1} precision={0} style={{width: '100%'}} />
-          </Form.Item>
-          <Form.Item name="validity_days" label="有效期（天）">
-            <InputNumber min={1} precision={0} style={{width: '100%'}} />
-          </Form.Item>
-          {selectedAudience === 'organization' && (
-            <Form.Item name="seat_count" label="固定席位" rules={[{required: true}]}>
+          <FormGrid>
+            <Form.Item name="name" label="套餐名称" rules={[{required: true, whitespace: true}]}>
+              <Input placeholder="请输入套餐名称" />
+            </Form.Item>
+            <Form.Item name="audience" label="适用对象" rules={[{required: true}]}>
+              <Select options={AUDIENCE_OPTIONS} disabled={plan !== null} />
+            </Form.Item>
+            {selectedAudience !== 'trial' && (
+              <>
+                <Form.Item name="price" label="价格" rules={[{required: true}]}>
+                  <InputNumber min={0} step={0.01} style={{width: '100%'}} />
+                </Form.Item>
+                <Form.Item name="billing_cycle" label="计费周期" rules={[{required: true}]}>
+                  <Select options={BILLING_OPTIONS} />
+                </Form.Item>
+                <Form.Item name="bonus_credits" label="赠送积分">
+                  <InputNumber min={0} precision={0} style={{width: '100%'}} />
+                </Form.Item>
+              </>
+            )}
+            <Form.Item name="credits_included" label="包含积分" rules={[{required: true}]}>
               <InputNumber min={1} precision={0} style={{width: '100%'}} />
             </Form.Item>
-          )}
+            <Form.Item name="validity_days" label="有效期（天）">
+              <InputNumber min={1} precision={0} style={{width: '100%'}} />
+            </Form.Item>
+            {selectedAudience === 'organization' && (
+              <Form.Item name="seat_count" label="固定席位" rules={[{required: true}]}>
+                <InputNumber min={1} precision={0} style={{width: '100%'}} />
+              </Form.Item>
+            )}
+          </FormGrid>
           {selectedAudience === 'trial' && (
-            <Alert type="info" showIcon title="新注册自动发放一次" />
+            <Alert type="info" showIcon title="新注册自动发放一次" style={{marginBottom: 16}} />
           )}
-          <Form.Item name="status" label="在售" valuePropName="checked">
-            <Switch />
-          </Form.Item>
+          <FormGrid>
+            <FormGridFull>
+              <Form.Item name="status" label="在售" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+            </FormGridFull>
+          </FormGrid>
         </Form>
       </Space>
     </Drawer>

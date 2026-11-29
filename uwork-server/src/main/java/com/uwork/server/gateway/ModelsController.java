@@ -49,9 +49,8 @@ public class ModelsController {
         String defaultLevel = overlay == null
                 ? metadata == null ? "medium" : metadata.defaultLevel()
                 : overlay.defaultLevel();
-        java.math.BigDecimal defaultWindowRatio = overlay == null
-                ? metadata == null ? new java.math.BigDecimal("0.50") : metadata.defaultWindowRatio()
-                : overlay.defaultWindowRatio();
+        Integer defaultWindowTokens = ModelWindowPolicy
+                .defaultWindowTokens(metadata == null ? null : metadata.contextSize());
         String displayGroup = metadata == null ? snapshot.provider() : metadata.provider();
         return new ModelView(
                 snapshot.modelId(),
@@ -63,7 +62,7 @@ public class ModelsController {
                 displayGroup == null || displayGroup.isBlank() ? null : displayGroup,
                 snapshot.sortOrder(),
                 defaultLevel,
-                defaultWindowRatio,
+                defaultWindowTokens,
                 metadata == null ? Map.of() : metadata.levelMap(),
                 metadata != null && metadata.thinkingIneffectiveRisk(),
                 price);

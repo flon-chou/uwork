@@ -33,7 +33,15 @@ export function sidebarExpandLeft(isMac: boolean, isFullscreen: boolean): number
 
 export function AppShell({ children }: { children: ReactNode }) {
   const isMac = isMacPlatform();
-  const [collapsed, setCollapsed] = useState(false);
+  // 首帧读本地缓存（C2）：避免 IPC 异步返回前侧栏位移跳动
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem("uw-sidebar-collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [persistReady, setPersistReady] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const collapseButtonRef = useRef<HTMLButtonElement>(null);
   const expandButtonRef = useRef<HTMLButtonElement>(null);
@@ -48,7 +56,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const inSettings = location.pathname.startsWith("/settings");
   const { data: persistedCollapsed } = useSidebarCollapsed();
   useEffect(() => {
-    if (persistedCollapsed !== undefined) setCollapsed(persistedCollapsed);
+    if (persistedCollapsed !== undefined) {
+      setCollapsed(persistedCollapsed);
+      // 持久值确认后才启用宽度过渡（data-ready 门控，CSS 侧禁用）
+      setPersistReady(true);
+    }
   }, [persistedCollapsed]);
   useEffect(() => {
     if (!focusAfterToggle.current) return;
@@ -84,6 +96,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const toggle = (next: boolean) => {
     focusAfterToggle.current = true;
     setCollapsed(next);
+    // 折叠状态同步写本地缓存，重启首帧即得
+    try {
+      window.localStorage.setItem("uw-sidebar-collapsed", String(next));
+    } catch {
+      // 本地存储不可用时仍走 IPC 持久化
+    }
     void window.uwork.settings.setSidebarCollapsed?.(next).then((result) => {
       if (result?.collapsed !== next) throw new Error("折叠状态未保存");
     }).catch(() => {
@@ -108,6 +126,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       data-style-dynamic="交通灯位置随平台与全屏状态变化"
       style={{ "--uw-traffic-left": `${sidebarExpandLeft(isMac, isFullscreen)}px` } as CSSProperties}>
       <aside className="uw-sidebar uw-recipe-nav" aria-label="侧栏"
+        data-ready={persistReady}
         data-collapsed={collapsed} aria-hidden={collapsed} inert={collapsed}>
         <div className={`uw-side-top uw-drag${isMac ? " uw-side-top-mac" : ""}`}>
           <button ref={collapseButtonRef} type="button" className="uw-collapse-btn" aria-label="折叠侧栏"

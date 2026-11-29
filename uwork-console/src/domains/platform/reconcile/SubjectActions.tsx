@@ -1,5 +1,6 @@
 // 主体操作（US-PLT-16）：frozen 恢复确认（二次确认＋影响说明）与正向调整表单（Q-6 口径）。
 
+import {CONTROLS} from '@/theme/controls';
 import {App, Button, Form, Input, InputNumber, Modal} from 'antd';
 import {useState} from 'react';
 import {request} from '@/api/http';
@@ -75,7 +76,7 @@ export default function SubjectActions({
               {required: true},
               {validator: (_, v) => Number(v) > 0 ? Promise.resolve() : Promise.reject(new Error('仅允许正向'))},
             ]}>
-            <InputNumber min={0.0001} step={1} style={{width: 200}} precision={4} />
+            <InputNumber min={0.0001} step={1} style={{width: CONTROLS.inputMd}} precision={4} />
           </Form.Item>
           <Form.Item name="reason" label="原因说明">
             <Input placeholder="如：重复扣减补偿（工单 #123）" />

@@ -33,6 +33,16 @@ const darkDerived = theme.getDesignToken({
 }) as unknown as Record<string, string>;
 
 describe('UI-1 浅色关键配对（getDesignToken 派生，§3.7 量测表）', () => {
+  it('placeholder 使用 Tertiary，浅深均达到 AA（O8）', () => {
+    // 种子 token 显式把 colorTextPlaceholder 绑到 colorTextTertiary（§4.1）
+    const lightTokens = buildLightTokens(petrolGraphite)!;
+    const darkTokens = buildDarkTokens(petrolGraphite)!;
+    expect(lightTokens.colorTextPlaceholder).toBe(graphiteNeutral.light.colorTextTertiary);
+    expect(darkTokens.colorTextPlaceholder).toBe(graphiteNeutral.dark.colorTextTertiary);
+    expect(contrastRatio(lightDerived.colorTextPlaceholder, lightDerived.colorBgContainer)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(darkDerived.colorTextPlaceholder, darkDerived.colorBgContainer)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('白字/主色 5.36；主色文字/白底与布局底 ≥4.5', () => {
     expect(contrastRatio('#FFFFFF', lightDerived.colorPrimary)).toBeCloseTo(5.36, 1);
     expect(contrastRatio(lightDerived.colorPrimaryText, '#FFFFFF')).toBeCloseTo(5.36, 1);

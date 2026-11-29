@@ -163,7 +163,7 @@ class PricingPublicIT extends ItBase {
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].label").value("DeepSeek Chat"))
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].context_size").value(1_000_000))
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_level").value("high"))
-                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_window_ratio").value(0.5))
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_window_tokens").value(200_000))
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].is_available").value(false));
     }
 

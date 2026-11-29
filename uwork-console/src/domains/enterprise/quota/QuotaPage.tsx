@@ -73,12 +73,12 @@ export default function QuotaPage() {
         title="额度管理"
         description="成员月度额度（UTC 月）为硬上限，无可放宽开关；变更保存后下一轮生效"
       />
-      {!orgId && <Alert type="info" message="尚未加入组织" />}
+      {!orgId && <Alert type="info" title="尚未加入组织" />}
       {orgId && !manager && (
-        <Space direction="vertical" style={{width: '100%'}}>
+        <Space orientation="vertical" style={{width: '100%'}}>
           <Alert
             type="info"
-            message="额度配置需要组织 owner/admin 权限；成员可发起额度申请（邮件通知全部管理员）"
+            title="额度配置需要组织 owner/admin 权限；成员可发起额度申请（邮件通知全部管理员）"
           />
           <Button
             onClick={() =>
@@ -115,7 +115,7 @@ export default function QuotaPage() {
           setConfirming(true);
         }}
       >
-        <Space direction="vertical">
+        <Space orientation="vertical">
           <Tag>当前额度：{editing?.current}</Tag>
           <InputNumber min={0} value={nextQuota} onChange={v => setNextQuota(v)} />
         </Space>

@@ -5,6 +5,7 @@
 
 import {QueryClient, QueryClientProvider} from "@tanstack/react-query";
 import {fireEvent, render, screen, waitFor} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {afterEach, describe, expect, it, vi} from "vitest";
 import Knowledge from "../Knowledge";
 import type {KbCard, KbDisclosure, KbDocsResult, KbImportResult, KbListResult} from "../../api";
@@ -59,6 +60,19 @@ function renderKnowledge() {
   return render(<QueryClientProvider client={client}><Knowledge /></QueryClientProvider>);
 }
 
+
+describe("Knowledge 恢复（T14/C5/C11）", () => {
+  it("嵌入不可用提供重试与排障说明，不暴露嵌入工厂", async () => {
+    stubBridge();
+    renderKnowledge();
+    expect(await screen.findByText("知识库")).toBeInTheDocument();
+    expect(screen.queryByText(/嵌入工厂/)).toBeNull();
+    expect(screen.queryByText(/本轮界面/)).toBeNull();
+    expect(screen.getAllByRole("button", { name: /重\s*试/ }).length).toBeGreaterThan(0);
+    expect(screen.getByText("排障说明")).toBeInTheDocument();
+  });
+});
+
 describe("知识库页（T-c07）", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -78,7 +92,9 @@ describe("知识库页（T-c07）", () => {
     const {kbApi} = stubBridge();
     vi.stubGlobal("uwork", {kb: {...kbApi, list: () => Promise.resolve({status: 503, body: {detail: "内核不可达"}})}});
     renderKnowledge();
-    expect(await screen.findByText("知识库读取失败")).toBeInTheDocument();
+    expect(await screen.findByText("读取失败，请稍后重试。")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("技术详情"));
+    expect(await screen.findByText(/知识库读取失败/)).toBeInTheDocument();
     expect(screen.queryByText("暂无内容")).not.toBeInTheDocument();
   });
 

@@ -1,6 +1,7 @@
 package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -65,15 +66,14 @@ class ModelAdminIT extends ItBase {
         assertThat(pending.path("state").asText()).isEqualTo("pending_config");
         assertThat(pending.path("is_available").asBoolean()).isFalse();
         assertThat(pending.path("default_level").asText()).isEqualTo("high");
-        assertThat(pending.path("default_window_ratio").asDouble()).isEqualTo(0.5);
+        assertThat(pending.path("default_window_tokens").asInt()).isEqualTo(200_000);
         assertThat(pending.path("system_default_level").asText()).isEqualTo("high");
-        assertThat(pending.path("system_default_window_ratio").asDouble()).isEqualTo(0.5);
+        assertThat(pending.path("system_default_window_ratio").isMissingNode()).isTrue();
 
         mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"is_available\":true,\"default_level\":\"high\","
-                                + "\"default_window_ratio\":0.7}"))
+                        .content("{\"is_available\":true,\"default_level\":\"high\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.state").value("missing_price"));
 
@@ -95,7 +95,7 @@ class ModelAdminIT extends ItBase {
         assertThat(ready.path("min_charge_credits").asDouble()).isEqualTo(0.1);
         assertThat(ready.path("cache_in_prompt_tokens").asBoolean()).isFalse();
         assertThat(ready.path("system_default_level").asText()).isEqualTo("high");
-        assertThat(ready.path("system_default_window_ratio").asDouble()).isEqualTo(0.5);
+        assertThat(ready.path("default_window_tokens").asInt()).isEqualTo(200_000);
         assertThat(ready.path("input_credits_per_ktok").asDouble()).isEqualTo(1.7);
         assertThat(ready.path("ratio").asDouble()).isEqualTo(6.9388);
         assertThat(ready.path("time_bands").isArray()).isTrue();
@@ -117,21 +117,20 @@ class ModelAdminIT extends ItBase {
     }
 
     @Test
-    void defaultsRejectWindowRatioOutsideBoundsAndUnsupportedLevel() throws Exception {
-        for (String ratio : new String[] {"0.29", "0.91"}) {
-            mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
-                            .header("Authorization", ItAccounts.bearer(operatorToken))
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"is_available\":true,\"default_level\":\"high\","
-                                    + "\"default_window_ratio\":" + ratio + "}"))
-                    .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"));
-        }
+    void defaultsRejectRemovedWindowRatioAndUnsupportedLevel() throws Exception {
+        // default_window_ratio 已删除：进入未知字段拒绝分支，detail 必须点名旧字段（§6.9）。
         mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"is_available\":true,\"default_level\":\"low\","
+                        .content("{\"is_available\":true,\"default_level\":\"high\","
                                 + "\"default_window_ratio\":0.7}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"))
+                .andExpect(jsonPath("$.detail").value(containsString("default_window_ratio")));
+        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"is_available\":true,\"default_level\":\"low\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"));
     }
@@ -142,8 +141,7 @@ class ModelAdminIT extends ItBase {
         mvc.perform(put("/api/v1/admin/models/custom-model/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"is_available\":true,\"default_level\":\"off\","
-                                + "\"default_window_ratio\":0.5}"))
+                        .content("{\"is_available\":true,\"default_level\":\"off\"}"))
                 .andExpect(status().isOk());
         assertThat(findModel(listModels(), "custom-model").path("state").asText())
                 .isEqualTo("missing_metadata");
@@ -151,8 +149,7 @@ class ModelAdminIT extends ItBase {
         mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"is_available\":true,\"default_level\":\"high\","
-                                + "\"default_window_ratio\":0.5}"))
+                        .content("{\"is_available\":true,\"default_level\":\"high\"}"))
                 .andExpect(status().isOk());
         assertThat(findModel(listModels(), "deepseek-chat").path("state").asText())
                 .isEqualTo("missing_channel");
@@ -160,8 +157,7 @@ class ModelAdminIT extends ItBase {
         mvc.perform(put("/api/v1/admin/models/custom-model/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"is_available\":false,\"default_level\":\"off\","
-                                + "\"default_window_ratio\":0.5}"))
+                        .content("{\"is_available\":false,\"default_level\":\"off\"}"))
                 .andExpect(status().isOk());
         assertThat(findModel(listModels(), "custom-model").path("state").asText())
                 .isEqualTo("disabled");

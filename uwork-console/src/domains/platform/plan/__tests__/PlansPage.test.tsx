@@ -68,6 +68,20 @@ beforeEach(() => {
 });
 
 describe('PlansPage', () => {
+  it('套餐编辑桌面两列、在售开关通栏', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [PERSONAL_PLAN])));
+    renderPage(<PlansPage />);
+    await screen.findByText('个人月付');
+    await userEvent.click(screen.getByRole('button', {name: /编\s*辑/}));
+    const name = await screen.findByLabelText('套餐名称');
+    const price = screen.getByLabelText('价格');
+    // Form.Item 自身 control 列也带 ant-col 类，须从表单项向上找栅格列
+    expect(name.closest('.ant-form-item')?.closest('.ant-col-md-12')).toBeInTheDocument();
+    expect(price.closest('.ant-form-item')?.closest('.ant-col-md-12')).toBeInTheDocument();
+    expect(screen.getByLabelText('在售').closest('.ant-form-item')?.closest('.ant-col-md-24'))
+      .toBeInTheDocument();
+  });
+
   it('套餐编辑不出现版本号与限额键值', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [PERSONAL_PLAN])));
     renderPage(<PlansPage />);

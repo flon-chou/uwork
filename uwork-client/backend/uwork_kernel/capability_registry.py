@@ -38,6 +38,7 @@ from fastapi import APIRouter, Request
 
 from uwork_kernel.custom_models import custom_model_views
 from uwork_kernel.model_preference import window_bounds
+from uwork_kernel.model_window import default_window_tokens as compute_default_window_tokens
 
 # 官方公开模型类全集（能力卡唯一来源；Ollama 为本地端点不入平台目录）
 OFFICIAL_MODEL_CLASSES = (
@@ -87,7 +88,7 @@ class MergedModelView:
     display_group: str | None
     sort_order: int
     default_level: str
-    default_window_ratio: float
+    default_window_tokens: int | None
     level_map: dict[str, Any]
     thinking_ineffective_risk: bool
     price: dict[str, Any] | None
@@ -150,7 +151,13 @@ def merged_models(
             reason = REASON_COMMERCIAL
         elif not_in_catalog:
             reason = REASON_NOT_DEPLOYED
-        ratio = _ratio(overlay, card)
+        # 云端覆盖提供的 tokens 优先；缺失时按官方卡 context_size 计算（§9.4）
+        cloud_tokens = (overlay or {}).get("default_window_tokens")
+        window_tokens = (
+            int(cloud_tokens)
+            if isinstance(cloud_tokens, (int, float))
+            else compute_default_window_tokens(card.context_size)
+        )
         views.append(
             MergedModelView(
                 model_id=card.name,
@@ -167,7 +174,7 @@ def merged_models(
                 display_group=(overlay or {}).get("display_group"),
                 sort_order=int((overlay or {}).get("sort_order", 0)),
                 default_level=str((overlay or {}).get("default_level", "medium")),
-                default_window_ratio=ratio,
+                default_window_tokens=window_tokens,
                 level_map=(overlay or {}).get("level_map") or {},
                 thinking_ineffective_risk=bool(
                     (overlay or {}).get("thinking_ineffective_risk", False)
@@ -202,7 +209,12 @@ def merged_models(
                 display_group=overlay.get("display_group"),
                 sort_order=int(overlay.get("sort_order", 0)),
                 default_level=str(overlay.get("default_level", "medium")),
-                default_window_ratio=_ratio(overlay, None),
+                # 无官方卡：tokens 只来自云端，缺失为 None，不伪造
+                default_window_tokens=(
+                    int(overlay["default_window_tokens"])
+                    if isinstance(overlay.get("default_window_tokens"), (int, float))
+                    else None
+                ),
                 level_map=overlay.get("level_map") or {},
                 thinking_ineffective_risk=bool(
                     overlay.get("thinking_ineffective_risk", False)
@@ -215,16 +227,6 @@ def merged_models(
         )
     views.sort(key=lambda v: (v.display_group or "", v.sort_order, v.model_id))
     return views
-
-
-def _ratio(overlay: dict[str, Any] | None, card: ModelCard | None) -> float:
-    del card  # 官方卡无默认窗口比例字段（D-15：默认档为云端逐模型配置）
-    raw = (overlay or {}).get("default_window_ratio")
-    try:
-        value = float(raw)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        value = 0.50
-    return min(0.90, max(0.30, value))
 
 
 # 覆盖层最近一次成功拉取的内存缓存（防线四风险位运行时视图；进程内有效）
@@ -304,7 +306,7 @@ def _view_json(view: MergedModelView) -> dict[str, Any]:
         "display_group": view.display_group,
         "sort_order": view.sort_order,
         "default_level": view.default_level,
-        "default_window_ratio": view.default_window_ratio,
+        "default_window_tokens": view.default_window_tokens,
         "level_map": view.level_map,
         "thinking_ineffective_risk": view.thinking_ineffective_risk,
         "price": view.price,

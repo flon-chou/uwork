@@ -116,7 +116,7 @@ function registerSmokeQueries(): void {
       model_id: MODEL, model_class: "openai_chat", label: "冒烟模型", status: "active",
       context_size: 128000, output_size: 8192, supports_thinking: false, thinking_forced: false,
       budget_only: false, is_available: true, unavailable_reason: null, display_group: "冒烟",
-      sort_order: 0, default_level: "off", default_window_ratio: 0.8, level_map: {},
+      sort_order: 0, default_level: "off", default_window_tokens: 102400, level_map: {},
       thinking_ineffective_risk: false, price: null, slider_bounds: null, level_labels: {}, has_official_card: true,
     }],
   }));

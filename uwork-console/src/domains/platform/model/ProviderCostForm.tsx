@@ -1,3 +1,4 @@
+import {CONTROLS} from '@/theme/controls';
 import {
   AutoComplete,
   Collapse,
@@ -143,7 +144,7 @@ export default function ProviderCostForm({model}: {model: AdminModel}) {
                   <AutoComplete
                     options={providers.map(value => ({value}))}
                     placeholder="选择或输入供应商标识"
-                    style={{width: 260}}
+                    style={{width: CONTROLS.inputXl}}
                   />
                 </Form.Item>
                 <Form.Item label="币种">
@@ -176,11 +177,11 @@ export default function ProviderCostForm({model}: {model: AdminModel}) {
                   label="成本价生效时间"
                   preserve={false}
                   rules={[{required: true, message: '请选择成本价生效时间'}]}>
-                  <Input type="datetime-local" style={{maxWidth: 280}} />
+                  <Input type="datetime-local" style={{maxWidth: CONTROLS.fieldLg}} />
                 </Form.Item>
               )}
               <Form.Item name="cost_effective_to" label="成本价结束时间">
-                <Input type="datetime-local" style={{maxWidth: 280}} />
+                <Input type="datetime-local" style={{maxWidth: CONTROLS.fieldLg}} />
               </Form.Item>
               <Descriptions
                 size="small"

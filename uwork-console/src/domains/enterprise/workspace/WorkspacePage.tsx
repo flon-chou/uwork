@@ -1,8 +1,9 @@
 // 组织工作台（console-ui §5.2 工作台组；US-ENT-15）：组织信息/席位三数/额度水位/快捷入口；
 // 无归属空态＝开通向导（选择固定席位套餐→组织信息→支付；订单仅在支付步提交创建）。
 
+import {CONTROLS} from '@/theme/controls';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Alert, App, Button, Card, Col, Input, Progress, Row, Select, Space, Steps, Tag, theme} from 'antd';
+import {Alert, App, Button, Card, Col, Flex, Input, Progress, Row, Select, Space, Steps, Tag, theme} from 'antd';
 import {useState} from 'react';
 import {useNavigate} from 'react-router';
 import {
@@ -16,6 +17,7 @@ import {
 import {ApiRequestError} from '@/api/http';
 import {useRunOp} from '@/api/runOp';
 import MetricCard from '@/components/MetricCard';
+import {MetricGrid} from '@/components/MetricGrid';
 import PageHeader from '@/components/PageHeader';
 import PaymentModal, {type PaymentOrder} from '../payment/PaymentModal';
 
@@ -78,12 +80,12 @@ export function OnboardingWizard({onDone}: {onDone: () => void}) {
         current={step}
         items={[{title: '选择组织套餐'}, {title: '组织信息'}, {title: '支付'}]}
       />
-      <Space direction="vertical" style={{width: '100%', marginTop: token.margin}} size="large">
+      <Space orientation="vertical" style={{width: '100%', marginTop: token.margin}} size="large">
         {step === 0 && (
           <Space wrap>
             <Select
               placeholder="选择组织套餐"
-              style={{minWidth: 320}}
+              style={{minWidth: CONTROLS.wizardField}}
               value={planId}
               onChange={setPlanId}
               options={(plans.data ?? []).map(plan => ({
@@ -99,7 +101,7 @@ export function OnboardingWizard({onDone}: {onDone: () => void}) {
           </Space>
         )}
         {step === 1 && (
-          <Space direction="vertical" style={{width: 360}}>
+          <Space orientation="vertical" style={{width: CONTROLS.wizardColumn}}>
             <Input
               placeholder="组织名称（必填）"
               value={orgName}
@@ -119,10 +121,10 @@ export function OnboardingWizard({onDone}: {onDone: () => void}) {
           </Space>
         )}
         {step === 2 && (
-          <Space direction="vertical">
+          <Space orientation="vertical">
             <Alert
               type="info"
-              message="提交后生成支付订单；完成支付即建团。中途退出不保留订单（未支付订单不产生任何扣款）。"
+              title="提交后生成支付订单；完成支付即建团。中途退出不保留订单（未支付订单不产生任何扣款）。"
             />
             <Space>
               <Button onClick={() => setStep(1)}>上一步</Button>
@@ -179,7 +181,7 @@ export default function WorkspacePage() {
         <Alert
           type="info"
           showIcon
-          message="开通组织，与团队共享席位与积分"
+          title="开通组织，与团队共享席位与积分"
           description="选择组织套餐并完成支付即可创建组织（建团首购）。"
           style={{marginBottom: token.margin}}
         />
@@ -195,49 +197,49 @@ export default function WorkspacePage() {
         title={org.organization!.name}
         description={`组织状态：${org.organization!.status} · 我的角色：${org.role}`}
       />
-      <Row gutter={[token.margin, token.margin]}>
-        <Col span={8}>
-          <MetricCard label="席位总量" value={seats?.total ?? '-'} />
+      <MetricGrid columns={3}>
+        <MetricCard label="席位总量" value={seats?.total ?? '-'} />
+        <MetricCard label="已用席位（active 成员）" value={seats?.active_used ?? '-'} />
+        <MetricCard label="待接受邀请" value={seats?.pending_invitations ?? '-'} />
+      </MetricGrid>
+      <Row gutter={[token.margin, token.margin]} style={{marginTop: token.margin}}>
+        <Col xs={24} lg={16}>
+          <Card title="成员额度水位（当期）">
+            {quotaRows.length === 0 && <Alert type="info" title="暂未配置成员月度额度" />}
+            {quotaRows.map(row => {
+              const percent = Number(row.quota_credits)
+                ? Math.round((Number(row.used_credits) / Number(row.quota_credits)) * 100)
+                : 0;
+              return (
+                <div key={row.account_id} style={{marginBottom: token.marginSM}}>
+                  <Space style={{width: '100%', justifyContent: 'space-between'}}>
+                    <span>{row.email}</span>
+                    <Tag>
+                      {row.used_credits} / {row.quota_credits}
+                    </Tag>
+                  </Space>
+                  <Progress percent={percent} status={percent >= 100 ? 'exception' : 'normal'} />
+                </div>
+              );
+            })}
+          </Card>
         </Col>
-        <Col span={8}>
-          <MetricCard label="已用席位（active 成员）" value={seats?.active_used ?? '-'} />
-        </Col>
-        <Col span={8}>
-          <MetricCard label="待接受邀请" value={seats?.pending_invitations ?? '-'} />
+        <Col xs={24} lg={8}>
+          <Card title="快捷入口">
+            <Flex vertical gap={token.marginXS} align="stretch">
+              {org.role !== 'member' && (
+                <>
+                  <Button block onClick={() => navigate('/ent/members')}>成员与邀请</Button>
+                  <Button block onClick={() => navigate('/ent/quota')}>额度管理</Button>
+                  <Button block onClick={() => navigate('/ent/policy')}>组织策略</Button>
+                  <Button block onClick={() => navigate('/ent/plan')}>组织套餐</Button>
+                </>
+              )}
+              <Button block onClick={() => navigate('/ent/spaces')}>组织空间</Button>
+            </Flex>
+          </Card>
         </Col>
       </Row>
-      <Card title="成员额度水位（当期）" style={{marginTop: token.margin}}>
-        {quotaRows.length === 0 && <Alert type="info" message="暂未配置成员月度额度" />}
-        {quotaRows.map(row => {
-          const percent = Number(row.quota_credits)
-            ? Math.round((Number(row.used_credits) / Number(row.quota_credits)) * 100)
-            : 0;
-          return (
-            <div key={row.account_id} style={{marginBottom: token.marginSM}}>
-              <Space style={{width: '100%', justifyContent: 'space-between'}}>
-                <span>{row.email}</span>
-                <Tag>
-                  {row.used_credits} / {row.quota_credits}
-                </Tag>
-              </Space>
-              <Progress percent={percent} status={percent >= 100 ? 'exception' : 'normal'} />
-            </div>
-          );
-        })}
-      </Card>
-      <Card title="快捷入口">
-        <Space wrap>
-          {org.role !== 'member' && (
-            <>
-              <Button onClick={() => navigate('/ent/members')}>成员与邀请</Button>
-              <Button onClick={() => navigate('/ent/quota')}>额度管理</Button>
-              <Button onClick={() => navigate('/ent/policy')}>组织策略</Button>
-              <Button onClick={() => navigate('/ent/plan')}>组织套餐</Button>
-            </>
-          )}
-          <Button onClick={() => navigate('/ent/spaces')}>组织空间</Button>
-        </Space>
-      </Card>
     </>
   );
 }

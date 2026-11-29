@@ -78,6 +78,7 @@ def test_red_unclamped_low_window_fails_official_construction():
 
 
 def test_clamped_window_passes_official_construction():
+    # 2026-11-29 混合地板裁定：1M 模型 200K 恰在下限，官方构造校验必须通过
     clamp = clamp_window(200_000, 1_000_000)
     agent = Agent(
         name="ok",
@@ -89,16 +90,18 @@ def test_clamped_window_passes_official_construction():
             context_buffer_ratio=clamp.context_buffer_ratio,
         ),
     )
-    assert agent.context_config.trigger_ratio == pytest.approx(0.30)
+    assert agent.context_config.trigger_ratio == pytest.approx(0.20)
+    assert agent.context_config.reserve_ratio == pytest.approx(0.10)
+    assert agent.context_config.context_buffer_ratio == pytest.approx(0.15)
 
 
 def test_clamp_formula_boundaries():
-    # 1M 模型 200K → 抬到 0.30（边界合法：reserve 0.10、buffer 0.20）
+    # 1M 模型 200K → 恰在混合地板（trigger=0.20；官方域 (0, 0.9] 内合法）
     low = clamp_window(200_000, 1_000_000)
-    assert low.trigger_ratio == pytest.approx(0.30)
+    assert low.trigger_ratio == pytest.approx(0.20)
     assert low.reserve_ratio == pytest.approx(0.10)
-    assert low.context_buffer_ratio == pytest.approx(0.20)
-    # 300K → 恰在下限（US-CLI-27 示例边界）
+    assert low.context_buffer_ratio == pytest.approx(0.15)
+    # 300K → 高于地板，原值通过
     edge = clamp_window(300_000, 1_000_000)
     assert edge.trigger_ratio == pytest.approx(0.30)
     # 950K → 压到上限 0.90
@@ -109,21 +112,29 @@ def test_clamp_formula_boundaries():
         c = clamp_window(window, 1_000_000)
         assert c.reserve_ratio < c.trigger_ratio
         assert c.context_buffer_ratio < c.trigger_ratio
-        assert c.trigger_ratio <= 0.90 and c.trigger_ratio >= 0.30
+        assert c.trigger_ratio <= 0.90 and c.trigger_ratio >= 0.20
 
 
 def test_slider_bounds_use_official_formula():
+    # 混合地板：大窗口模型地板=min(0.30×size, 200000)，出厂默认恰可达
     lower, upper = window_bounds(1_000_000)
-    assert (lower, upper) == (300_000, 900_000)
+    assert (lower, upper) == (200_000, 900_000)
+    # 中小模型维持 0.30×size 地板（128K → 38.4K）
+    lower_mid, _ = window_bounds(128_000)
+    assert lower_mid == 38_400
     # 小模型：0.30×size 低于 8192 时取 8192 下限（§9.2）
     lower_small, _ = window_bounds(16_384)
     assert lower_small == 8192
 
 
 def test_save_side_clamp_lifts_with_notice():
+    # 出厂默认 200K 在混合地板内，原值通过不再提示
     value, notice = clamp_window_preference(200_000, 1_000_000)
-    assert value == 300_000
-    assert notice is not None and "下限" in notice
+    assert (value, notice) == (200_000, None)
+    # 低于混合地板才抬升并提示
+    lifted, lifted_notice = clamp_window_preference(150_000, 1_000_000)
+    assert lifted == 200_000
+    assert lifted_notice is not None and "下限" in lifted_notice
     ok_value, ok_notice = clamp_window_preference(300_000, 1_000_000)
     assert (ok_value, ok_notice) == (300_000, None)
     capped, cap_notice = clamp_window_preference(950_000, 1_000_000)

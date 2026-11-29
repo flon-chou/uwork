@@ -20,7 +20,7 @@ const platformModel = (id: string, patch: Partial<ModelRow> = {}): ModelRow => (
   display_group: "默认",
   sort_order: 0,
   default_level: "medium",
-  default_window_ratio: 0.5,
+  default_window_tokens: 50000,
   level_map: {},
   thinking_ineffective_risk: false,
   price: null,
@@ -180,5 +180,33 @@ describe("ModelManagementModal", () => {
       context_size: 64000,
       credential_id: "cred-m1",
     });
+  });
+
+  it("平台默认窗口按 tokens 读取，1M 模型为 200K", async () => {
+    stubBridge({models: [platformModel("p1", {
+      context_size: 1_000_000,
+      default_window_tokens: 200_000,
+      // 混合地板：内核对 1M 模型返回 [200000, 900000]，出厂默认恰在下限
+      slider_bounds: [200_000, 900_000],
+    })]});
+    renderModal();
+    const slider = await screen.findByRole("slider", {name: "window-p1"});
+    expect(slider).toHaveAttribute("aria-valuenow", "200000");
+    expect(screen.queryByText(/占模型上限/)).not.toBeInTheDocument();
+  });
+
+  it("模型管理支持搜索与分页", async () => {
+    stubBridge({models: Array.from({length: 30}, (_, index) => platformModel(`p${index + 1}`))});
+    renderModal();
+    expect(await screen.findByRole("searchbox")).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector(".ant-pagination-item-2")).toBeInTheDocument());
+    await userEvent.type(screen.getByRole("searchbox"), "p30");
+    expect(await screen.findByText("p30")).toBeInTheDocument();
+    expect(screen.queryByText("p1")).not.toBeInTheDocument();
+  });
+
+  it("128K 自定义模型默认最大安全窗口 115200", () => {
+    const row = toModelRow(customModel("m1", {context_size: 128_000}));
+    expect(row.default_window_tokens).toBe(115_200);
   });
 });

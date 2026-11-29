@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Login } from "../Login";
@@ -56,5 +57,16 @@ describe("认证表单", () => {
     vi.stubGlobal("uwork", { invite: { accept: vi.fn().mockResolvedValue({ status: 409, body: { code: "ORG_SEAT_FULL" } }), registerInvited: vi.fn() } });
     wrap(<InvitedRegister token="invite-a" />);
     expect(await screen.findByText(/组织席位已满/)).toBeInTheDocument();
+  });
+});
+
+describe("注册提交失败恢复（T14/C9）", () => {
+  it("注册空提交聚焦首个错误字段", async () => {
+    vi.stubGlobal("uwork", { auth: { getLastAccount: () => Promise.resolve({ email: null }) } });
+    wrap(<Register />);
+    await screen.findByLabelText("邮箱");
+    await userEvent.click(screen.getByRole("button", { name: "注册并登录" }));
+    await waitFor(() => expect(screen.getByLabelText("邮箱")).toHaveFocus());
+    expect(screen.getByText("请输入邮箱")).toBeInTheDocument();
   });
 });

@@ -4,6 +4,7 @@
 import {Empty, Table} from 'antd';
 import type {TableProps} from 'antd';
 import type {GetRowKey} from 'antd/es/table/interface';
+import type {ReactNode} from 'react';
 
 type Size = 'middle' | 'small';
 
@@ -20,6 +21,9 @@ export default function DataTable<T extends object>({
   pagination,
   expandable,
   emptyText,
+  scroll,
+  rowClassName,
+  onRow,
 }: {
   columns: TableProps<T>['columns'];
   dataSource?: readonly T[] | undefined;
@@ -29,7 +33,14 @@ export default function DataTable<T extends object>({
   size?: 'default' | 'compact' | Size;
   pagination?: TableProps<T>['pagination'];
   expandable?: TableProps<T>['expandable'];
-  emptyText?: string;
+  /** 空态文案或自定义空态节点（如筛选语境空态） */
+  emptyText?: ReactNode;
+  /** 宽表横向滚动由表格内部承担，主内容不再溢出（O3） */
+  scroll?: TableProps<T>['scroll'];
+  /** 行级样式回调（如告警行高亮） */
+  rowClassName?: TableProps<T>['rowClassName'];
+  /** 行级交互回调（点击、无障碍属性等） */
+  onRow?: TableProps<T>['onRow'];
 }) {
   const tableSize: Size = size === 'small' || size === 'compact' ? 'small' : 'middle';
   return (
@@ -42,6 +53,9 @@ export default function DataTable<T extends object>({
       loading={loading}
       pagination={pagination ?? false}
       expandable={expandable}
+      scroll={scroll}
+      rowClassName={rowClassName}
+      onRow={onRow}
       locale={{emptyText: <Empty description={emptyText ?? '暂无数据'} />}}
     />
   );

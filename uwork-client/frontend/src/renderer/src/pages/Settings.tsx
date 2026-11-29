@@ -26,7 +26,7 @@ export function Settings({ section = "models" }: SettingsProps) {
       <div className={`uw-page-inner-narrow${split ? " uw-settings-split-inner" : ""}`}>
         <div className="uw-page-head">
           <div>
-            <h1 className="uw-page-title">{current.label}</h1>
+            <h1 className="uw-page-title">{current.title ?? current.label}</h1>
             <p className="uw-page-sub">{current.description}</p>
           </div>
           {section === "models" && (

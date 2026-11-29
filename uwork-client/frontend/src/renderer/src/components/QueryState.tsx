@@ -1,21 +1,62 @@
-import { Button, Empty, Skeleton, Typography } from "antd";
+import { Button, Collapse, Empty, Skeleton, Typography } from "antd";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { queryErrorMessage } from "../copy/errors";
 
 export interface QueryStateProps<T> {
   query: UseQueryResult<T, Error>;
   empty?: (data: T) => boolean;
   children: (data: T) => ReactNode;
+  /** 空态标题（Empty 主文案） */
+  emptyTitle?: string;
+  /** 空态说明（标题下的次要文字） */
+  emptyDescription?: string;
+  /** 空态动作（如「去市场安装」） */
+  emptyAction?: ReactNode;
+  /** 空态刷新（默认渲染「刷新」按钮） */
+  onRefresh?: () => void;
 }
 
-export function QueryState<T>({ query, empty, children }: QueryStateProps<T>) {
-  if (query.isPending) return <Skeleton active paragraph={{ rows: 3 }} />;
-  if (query.isError) return (
-    <div role="alert" className="uw-query-state">
-      <Typography.Text type="danger">{query.error.message}</Typography.Text>
-      <Button size="small" onClick={() => void query.refetch()}>重试</Button>
+export function QueryState<T>({ query, empty, children, emptyTitle, emptyDescription, emptyAction, onRefresh }: QueryStateProps<T>) {
+  if (query.isPending) return (
+    // 加载区暴露 aria-busy（C2）：壳层骨架切换不再静默
+    <div aria-busy="true">
+      <Skeleton active paragraph={{ rows: 3 }} />
     </div>
   );
-  if (query.data === undefined || empty?.(query.data)) return <Empty description="暂无内容" />;
+  if (query.isError) return (
+    // 产品文案为主标签（T14）；原始错误只进可展开技术详情
+    <div role="alert" className="uw-query-state">
+      <Typography.Text type="danger">{queryErrorMessage(query.error)}</Typography.Text>
+      <Button size="small" onClick={() => void query.refetch()}>重试</Button>
+      <Collapse
+        size="small"
+        items={[{
+          key: "raw",
+          label: "技术详情",
+          children: <Typography.Text type="secondary" code>{query.error.message}</Typography.Text>,
+        }]}
+      />
+    </div>
+  );
+  if (query.data === undefined || empty?.(query.data)) return (
+    <Empty
+      description={emptyTitle
+        ? (
+          <>
+            {emptyTitle}
+            {emptyDescription && (
+              <Typography.Paragraph type="secondary" className="uw-empty-note">
+                {emptyDescription}
+              </Typography.Paragraph>
+            )}
+          </>
+        )
+        : "暂无内容"}
+    >
+      {emptyAction}
+      {onRefresh && <Button size="small" onClick={onRefresh}>刷新</Button>}
+    </Empty>
+  );
   return <>{children(query.data)}</>;
 }

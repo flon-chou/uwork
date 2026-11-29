@@ -29,6 +29,49 @@ beforeEach(() => {
 });
 
 describe('OrgMigrationPage', () => {
+  function renderOrgMigration() {
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+    return render(
+      <QueryClientProvider client={client}>
+        <OrgMigrationPage />
+      </QueryClientProvider>,
+    );
+  }
+
+  it('组织 ID 输入不触发请求，显式查询只发一次', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, DASHBOARD));
+    vi.stubGlobal('fetch', fetchMock);
+    renderOrgMigration();
+    await userEvent.type(screen.getByPlaceholderText('组织 ID'), 'orgmissing00001');
+    const migrationCalls = () =>
+      (fetchMock.mock.calls as unknown as Array<[string]>).filter(([url]) =>
+        String(url).includes('/org-migrations/'),
+      );
+    expect(migrationCalls()).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', {name: '查看看板'}));
+    await waitFor(() => expect(migrationCalls()).toHaveLength(1));
+  });
+
+  it('404 显示行内错误并保留重试与清空', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(404, {
+        type: 'about:blank',
+        title: '未找到',
+        status: 404,
+        code: 'ORG_NOT_FOUND',
+        detail: '组织不存在',
+        trace_id: 'trace-1',
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderOrgMigration();
+    await userEvent.type(screen.getByPlaceholderText('组织 ID'), 'orgmissing00001');
+    await userEvent.click(screen.getByRole('button', {name: '查看看板'}));
+    expect(await screen.findByText(/组织不存在/)).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '重试'})).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '清空'})).toBeInTheDocument();
+  });
+
   it('看板三列差异渲染；重发达上限标红提示；当前可用与暂不可用能力说明', async () => {
     const fetchMock = vi.fn(async () => jsonResponse(200, DASHBOARD));
     vi.stubGlobal('fetch', fetchMock);

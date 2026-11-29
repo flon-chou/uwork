@@ -42,6 +42,7 @@ export default function ModelsPage() {
         loading={models.isLoading}
         dataSource={models.data ?? []}
         emptyText="暂无模型配置"
+        scroll={{x: 1130}}
         columns={[
           {
             title: '模型',
@@ -76,12 +77,12 @@ export default function ModelsPage() {
           },
           {
             title: '默认窗口',
-            dataIndex: 'default_window_ratio',
-            key: 'default_window_ratio',
+            dataIndex: 'default_window_tokens',
+            key: 'default_window_tokens',
             width: 110,
             align: 'right',
             onCell: numericCell,
-            render: (value: number) => `${Math.round(value * 100)}%`,
+            render: (value: number | null) => (value == null ? '—' : `${Math.round(value / 1000)}K`),
           },
           {
             title: '当前价格摘要',
@@ -110,6 +111,7 @@ export default function ModelsPage() {
             title: '操作',
             key: 'actions',
             width: 90,
+            fixed: 'right',
             render: (_, model) => (
               <Button type="link" onClick={() => setSelectedModelId(model.model_id)}>
                 配置

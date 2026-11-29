@@ -3,6 +3,7 @@
 // 前后值），负例错误码由其按 RFC 9457 detail＋code 透传展示；成功反馈说明生效时机。
 // 账号只能经注册产生（D-04）：本页只对已注册账号授权，不建号。
 
+import {CONTROLS} from '@/theme/controls';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {Alert, App, Button, Card, Input, Space, Typography, theme} from 'antd';
 import type {ColumnsType} from 'antd/es/table';
@@ -165,15 +166,14 @@ export default function AccountsPage() {
         const isOperator = row.platform_role === 'operator';
         const isDisabled = row.status === 'disabled';
         return (
-          <Space>
+          // 行操作默认 32px 热区（O15）；二次确认由 ConfirmChange 承担
+          <Space size={8}>
             <Button
-              size="small"
               danger={isOperator}
               onClick={() => setPending({kind: isOperator ? 'revoke' : 'grant', row})}>
               {isOperator ? '回收角色' : '授权为运营'}
             </Button>
             <Button
-              size="small"
               danger={!isDisabled}
               onClick={() => setPending({kind: isDisabled ? 'restore' : 'disable', row})}>
               {isDisabled ? '恢复' : '停用'}
@@ -187,7 +187,7 @@ export default function AccountsPage() {
   const text = pending ? ACTION_TEXT[pending.kind] : null;
 
   return (
-    <Space direction="vertical" size={token.margin} style={{width: '100%'}}>
+    <Space orientation="vertical" size={token.margin} style={{width: '100%'}}>
       <PageHeader
         title="运营账号管理"
         description="对已注册账号授予／回收平台运营角色、停用／恢复；账号经注册产生，不在此建号。"
@@ -197,7 +197,7 @@ export default function AccountsPage() {
           placeholder="按邮箱前缀检索"
           allowClear
           enterButton="检索"
-          style={{maxWidth: 360, marginBottom: token.marginSM}}
+          style={{maxWidth: CONTROLS.wizardColumn, marginBottom: token.marginSM}}
           value={keyword}
           onChange={e => {
             setKeyword(e.target.value);

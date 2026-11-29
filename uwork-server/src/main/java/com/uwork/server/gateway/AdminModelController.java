@@ -32,7 +32,7 @@ import tools.jackson.databind.JsonNode;
 public class AdminModelController {
 
     private static final Set<String> DEFAULT_FIELDS =
-            Set.of("is_available", "default_level", "default_window_ratio");
+            Set.of("is_available", "default_level");
 
     private final ModelAdapterService models;
     private final OverlayAdminService overlayAdmin;
@@ -66,8 +66,7 @@ public class AdminModelController {
     AdminModelView updateDefaults(@PathVariable("model_id") String modelId, @RequestBody JsonNode body) {
         ModelDefaultsRequest request = parse(body);
         models.snapshot(modelId);
-        overlayAdmin.publish(
-                modelId, request.isAvailable(), request.defaultLevel(), request.defaultWindowRatio());
+        overlayAdmin.publish(modelId, request.isAvailable(), request.defaultLevel());
         Instant now = clock.now();
         PriceRepository.PriceRow base = baseModelId == null
                 ? null
@@ -83,9 +82,8 @@ public class AdminModelController {
         String defaultLevel = overlay == null
                 ? metadata == null ? "medium" : metadata.defaultLevel()
                 : overlay.defaultLevel();
-        BigDecimal defaultWindowRatio = overlay == null
-                ? metadata == null ? new BigDecimal("0.50") : metadata.defaultWindowRatio()
-                : overlay.defaultWindowRatio();
+        Integer defaultWindowTokens = ModelWindowPolicy
+                .defaultWindowTokens(metadata == null ? null : metadata.contextSize());
         List<TimeBandEntry> bands = price == null
                 ? List.of()
                 : prices.listEffectiveBands(price.modelId(), price.rateVersion(), now).stream()
@@ -105,9 +103,8 @@ public class AdminModelController {
                 snapshot.state(),
                 overlay != null && overlay.isAvailable(),
                 defaultLevel,
-                defaultWindowRatio,
+                defaultWindowTokens,
                 metadata == null ? null : metadata.defaultLevel(),
-                metadata == null ? null : metadata.defaultWindowRatio(),
                 price == null ? null : price.minChargeCredits(),
                 price == null ? null : price.rateVersion(),
                 price == null || basePrice == null
@@ -162,17 +159,13 @@ public class AdminModelController {
         }
         JsonNode available = body.get("is_available");
         JsonNode level = body.get("default_level");
-        JsonNode ratio = body.get("default_window_ratio");
         if (available == null || !available.isBoolean()) {
             throw rejected("is_available 必须是布尔值");
         }
         if (level == null || !level.isTextual() || level.asText().isBlank()) {
             throw rejected("default_level 必须是非空字符串");
         }
-        if (ratio == null || !ratio.isNumber()) {
-            throw rejected("default_window_ratio 必须是数字");
-        }
-        return new ModelDefaultsRequest(available.asBoolean(), level.asText(), ratio.decimalValue());
+        return new ModelDefaultsRequest(available.asBoolean(), level.asText());
     }
 
     private static ApiException rejected(String detail) {

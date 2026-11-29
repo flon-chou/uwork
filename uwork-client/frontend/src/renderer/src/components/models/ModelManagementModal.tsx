@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Alert, Button, Modal, Segmented, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Empty, Input, Modal, Segmented, Select, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { CustomModelRow, ModelRow, OverrideEntry } from "../../api";
 import { useCustomModels } from "../../queries/customModels";
@@ -13,17 +13,24 @@ const PROTOCOL_LABEL: Record<string, string> = {
   anthropic: "Anthropic",
 };
 
+const AVAILABILITY_OPTIONS = [
+  { value: "all", label: "全部状态" },
+  { value: "available", label: "可用" },
+  { value: "unavailable", label: "不可用" },
+] as const;
+
 function baseValue(row: ModelRow): OverrideEntry {
   return {
     thinking: row.supports_thinking ? row.thinking_forced || row.default_level !== "off" : false,
     level: row.supports_thinking ? row.default_level : "off",
     display: row.supports_thinking,
-    window_tokens: row.slider_bounds ? Math.round(row.default_window_ratio * (row.context_size ?? 0)) : undefined,
+    window_tokens: row.default_window_tokens ?? undefined,
   };
 }
 
 export function toModelRow(custom: CustomModelRow): ModelRow {
-  const lower = Math.ceil(Math.max(0.3 * custom.context_size, 8192));
+  // 混合地板（§9.4；2026-11-29 裁定）：max(8192, min(0.30×size, 200000))
+  const lower = Math.max(8192, Math.min(Math.ceil(0.3 * custom.context_size), 200_000));
   const upper = Math.floor(0.9 * custom.context_size);
   return {
     model_id: custom.model_id,
@@ -40,7 +47,8 @@ export function toModelRow(custom: CustomModelRow): ModelRow {
     display_group: "自定义",
     sort_order: 0,
     default_level: "medium",
-    default_window_ratio: 0.5,
+    // 自定义模型与平台同规则：小模型取最大安全窗口（软件设计 §9.4）
+    default_window_tokens: Math.min(200_000, Math.floor(custom.context_size * 0.9)),
     level_map: {},
     thinking_ineffective_risk: false,
     price: null,
@@ -59,14 +67,26 @@ export function ModelManagementModal({ open, onClose }: { open: boolean; onClose
   const preferences = useModelPreferences();
   const customModels = useCustomModels();
   const [tab, setTab] = useState<ModelTab>("platform");
+  const [keyword, setKeyword] = useState("");
+  const [availability, setAvailability] = useState<"all" | "available" | "unavailable">("all");
   const [edits, setEdits] = useState<Record<string, OverrideEntry>>({});
   const [resets, setResets] = useState<Set<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const prefs = preferences.data;
-  const models = useMemo(() => tab === "platform"
-    ? (catalog.data?.models ?? []).filter((row) => row.source !== "custom")
-    : (customModels.data ?? []).filter((row) => row.enabled).map(toModelRow),
-  [tab, catalog.data, customModels.data]);
+  const models = useMemo(() => {
+    const source = tab === "platform"
+      ? (catalog.data?.models ?? []).filter((row) => row.source !== "custom")
+      : (customModels.data ?? []).filter((row) => row.enabled).map(toModelRow);
+    const text = keyword.trim().toLowerCase();
+    return source.filter((row) => {
+      if (text && !(row.label.toLowerCase().includes(text) || row.model_id.toLowerCase().includes(text))) {
+        return false;
+      }
+      if (availability === "available" && !row.is_available) return false;
+      if (availability === "unavailable" && row.is_available) return false;
+      return true;
+    });
+  }, [tab, keyword, availability, catalog.data, customModels.data]);
 
   const valueOf = (row: ModelRow): OverrideEntry => {
     const base = baseValue(row);
@@ -177,6 +197,7 @@ export function ModelManagementModal({ open, onClose }: { open: boolean; onClose
       onCancel={onClose}
       footer={null}
       destroyOnHidden
+      rootClassName="uw-model-manage-modal"
       title={(
         <Segmented
           aria-label="模型来源"
@@ -190,6 +211,23 @@ export function ModelManagementModal({ open, onClose }: { open: boolean; onClose
       )}
     >
       {queryError !== null && <Alert type="error" showIcon title={queryError.message} />}
+      <div className="uw-model-filter">
+        <Input.Search
+          aria-label="搜索模型"
+          placeholder="搜索名称或模型 ID"
+          allowClear
+          value={keyword}
+          className="uw-model-search"
+          onChange={(event) => setKeyword(event.target.value)}
+        />
+        <Select
+          aria-label="可用状态筛选"
+          value={availability}
+          options={[...AVAILABILITY_OPTIONS]}
+          className="uw-model-status-filter"
+          onChange={(next) => setAvailability(next)}
+        />
+      </div>
       <div className="uw-model-table-wrap" role="region" aria-label="模型偏好表" tabIndex={0}>
         <Table<ModelRow>
           rowKey="model_id"
@@ -197,8 +235,20 @@ export function ModelManagementModal({ open, onClose }: { open: boolean; onClose
           columns={columns}
           dataSource={models}
           loading={loading}
-          pagination={false}
+          pagination={{ pageSize: 20, hideOnSinglePage: true }}
           scroll={{ x: 860 }}
+          locale={{
+            emptyText: (keyword || availability !== "all") ? (
+              <Empty description="当前搜索或筛选无结果">
+                <Button
+                  size="small"
+                  onClick={() => { setKeyword(""); setAvailability("all"); }}
+                >
+                  清空搜索/筛选
+                </Button>
+              </Empty>
+            ) : undefined,
+          }}
           onRow={(row) => ({ "aria-disabled": !row.is_available })}
         />
       </div>

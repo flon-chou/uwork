@@ -24,6 +24,8 @@ export const graphiteNeutral = {
     colorTextSecondary: '#475467',
     colorTextTertiary: '#667085',
     colorTextQuaternary: '#98A2B3',
+    // placeholder 与 Tertiary 同源，浅色 4.97 ≥ AA（O8；§4.1）
+    colorTextPlaceholder: '#667085',
     colorTextLightSolid: '#FFFFFF',
     colorBgMask: 'rgba(16, 24, 40, 0.45)',
   },
@@ -41,6 +43,8 @@ export const graphiteNeutral = {
     colorTextSecondary: '#A0A8B8',
     colorTextTertiary: '#8A92A6',
     colorTextQuaternary: '#565E70',
+    // placeholder 与 Tertiary 同源，深色 ≥ AA（O8；§4.1）
+    colorTextPlaceholder: '#8A92A6',
     colorTextLightSolid: '#FFFFFF',
     colorBgMask: 'rgba(0, 0, 0, 0.55)',
   },

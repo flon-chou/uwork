@@ -67,9 +67,9 @@ export default function PaymentModal({
         onClose();
       }}
     >
-      <Space direction="vertical" align="center" style={{width: '100%'}}>
+      <Space orientation="vertical" align="center" style={{width: '100%'}}>
         {order?.codeUrl && <QRCode value={order.codeUrl} size={200} />}
-        <Tag color={order ? 'processing' : 'default'}>
+        <Tag>
           {order ? '等待支付确认（订单轮询中）…' : '已停止轮询（可重新发起支付）'}
         </Tag>
         <Typography.Text type="secondary">{cancelHint}</Typography.Text>

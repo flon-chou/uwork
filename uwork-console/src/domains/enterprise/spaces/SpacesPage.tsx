@@ -75,7 +75,7 @@ export default function SpacesPage() {
           manager ? <Button type="primary" onClick={() => setCreating(true)}>创建空间</Button> : null
         }
       />
-      {!orgId && <Alert type="info" message="尚未加入组织" />}
+      {!orgId && <Alert type="info" title="尚未加入组织" />}
       {orgId && (
         <DataTable
           rowKey="id"

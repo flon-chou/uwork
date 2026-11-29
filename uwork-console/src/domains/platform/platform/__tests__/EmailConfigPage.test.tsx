@@ -151,6 +151,33 @@ beforeEach(() => {
 });
 
 describe('EmailConfigPage', () => {
+  it('邮件摘要加载时渲染骨架占位，最近变更拆两行并用本地短格式', async () => {
+    let resolveSummary!: (response: Response) => void;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const target = String(input);
+      if (target === '/api/v1/admin/mail-config/summary') {
+        return new Promise<Response>(resolve => {
+          resolveSummary = resolve;
+        });
+      }
+      if (target === '/api/v1/admin/email-presets') {
+        return jsonResponse(200, PRESETS);
+      }
+      return jsonResponse(404, {detail: `未模拟的请求：${target}`});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<EmailConfigPage />);
+    // 摘要未返回前先渲染四张占位卡，避免返回后整组下移（O13）
+    expect(screen.getByText('当前服务商')).toBeInTheDocument();
+    expect(screen.getByText('最近变更')).toBeInTheDocument();
+
+    resolveSummary(jsonResponse(200, CONFIGURED_SUMMARY));
+    expect(await screen.findByText('op-1')).toBeInTheDocument();
+    // updated_by 与 updated_at 拆成两行；时间为本地短格式 YYYY-MM-DD HH:mm
+    expect(screen.getByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)).toBeInTheDocument();
+    expect(screen.getByText('已配置')).toBeInTheDocument();
+  });
+
   it('选择 QQ 预设只回填安全连接，凭证保持空白且不可见', async () => {
     installApi({summary: CONFIGURED_SUMMARY});
     render(<EmailConfigPage />);

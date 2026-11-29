@@ -15,7 +15,7 @@ public record ModelView(
         String display_group,
         int sort_order,
         String default_level,
-        BigDecimal default_window_ratio,
+        Integer default_window_tokens,
         Map<String, Object> level_map,
         boolean thinking_ineffective_risk,
         EffectivePrice price) {

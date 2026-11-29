@@ -1,5 +1,7 @@
 // 邮件服务配置页（US-PLT-19）：预设与 V4 非密钥配置预填，凭证永不回显，连接诊断与测试发送分离。
 
+import SectionTitle from '@/components/SectionTitle';
+import {CONTROLS} from '@/theme/controls';
 import {
   Alert,
   App,
@@ -39,7 +41,8 @@ import {
 import {ApiRequestError} from '@/api/http';
 import ConfirmChange from '@/components/ConfirmChange';
 import MetricCard from '@/components/MetricCard';
-import {SaveBar} from '@/domains/platform/settings/SaveBar';
+import {SaveBar, SaveBarSpacer} from '@/domains/platform/settings/SaveBar';
+import HelpDrawer from '@/components/HelpDrawer';
 
 interface EmailConfigFormValues {
   provider: EmailProvider;
@@ -112,6 +115,7 @@ export default function EmailConfigPage() {
   const [summaryError, setSummaryError] = useState(false);
   const [presetError, setPresetError] = useState(false);
   const [pending, setPending] = useState<EmailConfigFormValues | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [connectionTesting, setConnectionTesting] = useState(false);
   const [connectionResult, setConnectionResult] = useState<MailTestResult | null>(null);
@@ -284,6 +288,17 @@ export default function EmailConfigPage() {
 
   return (
     <>
+      <Flex justify="flex-end" style={{marginBottom: token.marginXS}}>
+        <Button onClick={() => setHelpOpen(true)}>帮助</Button>
+      </Flex>
+      <HelpDrawer open={helpOpen} onClose={() => setHelpOpen(false)} title="邮件服务帮助">
+        前置条件：持有服务商 SMTP 凭证（主机、端口、安全模式、用户名与凭证）；密钥永不回显。
+        操作顺序：①选择服务商预设（只回填主机、端口与安全模式）；②补全用户名与凭证；③保存；
+        ④「连接测试」建立 SMTP 认证会话（不发送邮件）；⑤「发送测试邮件」验证收件链路。
+        失败恢复：按分级诊断提示修正对应阶段（DNS/TCP/TLS/认证/发件人）后重试；凭证错误只需
+        重新填写凭证字段。影响面：保存对后续邮件立即生效；测试邮件与服务商「已受理」不代表
+        收件箱送达，送达以回执或 webhook 为准。
+      </HelpDrawer>
       {loading && (
         <Alert
           type="info"
@@ -326,32 +341,38 @@ export default function EmailConfigPage() {
           style={{marginBottom: token.marginLG}}
         />
       )}
-      {!loading && summary && (
-        <Row gutter={[token.marginMD, token.marginMD]} style={{marginBottom: token.marginLG}}>
-          <Col xs={24} sm={12} xl={6}>
-            <MetricCard label="当前服务商" value={providerLabel(summary.connection?.provider)} />
-          </Col>
-          <Col xs={24} sm={12} xl={6}>
-            <MetricCard label="发件邮箱" value={summary.from_email ?? '—'} />
-          </Col>
-          <Col xs={24} sm={12} xl={6}>
-            <MetricCard
-              label="凭证状态"
-              value={summary.credential_configured ? '已配置' : '未配置'}
-            />
-          </Col>
-          <Col xs={24} sm={12} xl={6}>
-            <MetricCard
-              label="最近变更"
-              value={
-                summary.updated_by
-                  ? `${summary.updated_by}${summary.updated_at ? ` · ${summary.updated_at}` : ''}`
-                  : '—'
-              }
-            />
-          </Col>
-        </Row>
-      )}
+      {/* 摘要指标骨架先渲染，避免 summary 返回后整组下移（O13）；凭证仅已配置/未配置，不回显明文 */}
+      <Row gutter={[token.marginMD, token.marginMD]} style={{marginBottom: token.marginLG}}>
+        <Col xs={24} sm={12} xl={6}>
+          <MetricCard
+            label="当前服务商"
+            value={summary ? providerLabel(summary.connection?.provider) : '—'}
+            loading={loading}
+          />
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <MetricCard label="发件邮箱" value={summary?.from_email ?? '—'} loading={loading} />
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <MetricCard
+            label="凭证状态"
+            value={summary?.credential_configured ? '已配置' : '未配置'}
+            loading={loading}
+          />
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <MetricCard
+            label="最近变更"
+            value={
+              <Flex vertical>
+                <span>{summary?.updated_by ?? '—'}</span>
+                <Typography.Text type="secondary">{formatShortTime(summary?.updated_at)}</Typography.Text>
+              </Flex>
+            }
+            loading={loading}
+          />
+        </Col>
+      </Row>
 
       <Space
         orientation="vertical"
@@ -380,7 +401,7 @@ export default function EmailConfigPage() {
                   name="provider"
                   label="服务商"
                   rules={[{required: true}]}
-                  style={{maxWidth: 480}}>
+                  style={{maxWidth: CONTROLS.measure}}>
                   <Select
                     loading={loading}
                     disabled={presetError}
@@ -403,7 +424,7 @@ export default function EmailConfigPage() {
                       message: '主机只能是 DNS 主机名或 IPv4 地址，不能包含协议、端口或凭证',
                     },
                   ]}
-                  style={{maxWidth: 480}}>
+                  style={{maxWidth: CONTROLS.measure}}>
                   <Input placeholder="smtp.example.com" autoComplete="off" />
                 </Form.Item>
               </Col>
@@ -416,7 +437,7 @@ export default function EmailConfigPage() {
                     {required: true, message: '请输入端口'},
                     {type: 'number', min: 1, max: 65535, message: '端口必须在 1-65535 之间'},
                   ]}
-                  style={{maxWidth: 480}}>
+                  style={{maxWidth: CONTROLS.measure}}>
                   <InputNumber min={1} max={65535} precision={0} style={{width: '100%'}} />
                 </Form.Item>
               </Col>
@@ -426,7 +447,7 @@ export default function EmailConfigPage() {
                   label="安全模式"
                   dependencies={['provider', 'port']}
                   rules={[{required: true, message: '请选择安全模式'}]}
-                  style={{maxWidth: 480}}>
+                  style={{maxWidth: CONTROLS.measure}}>
                   <Select placeholder="请选择安全模式" options={securityOptions} />
                 </Form.Item>
               </Col>
@@ -441,7 +462,7 @@ export default function EmailConfigPage() {
                       message: 'SMTP 用户名不能包含控制字符',
                     },
                   ]}
-                  style={{maxWidth: 480}}>
+                  style={{maxWidth: CONTROLS.measure}}>
                   <Input placeholder="name@example.com" autoComplete="off" />
                 </Form.Item>
               </Col>
@@ -468,7 +489,7 @@ export default function EmailConfigPage() {
                     },
                   },
                 ]}
-                style={{maxWidth: 480}}>
+                style={{maxWidth: CONTROLS.measure}}>
                 <Checkbox>我了解 none 会通过明文网络传输 SMTP 凭证</Checkbox>
               </Form.Item>
             )}
@@ -491,7 +512,7 @@ export default function EmailConfigPage() {
                     {required: true, whitespace: true, message: '请输入完整发件邮箱（如 name@qq.com）'},
                     {type: 'email', max: 320, message: '请输入完整发件邮箱（如 name@qq.com）'},
                   ]}
-                  style={{maxWidth: 480}}>
+                  style={{maxWidth: CONTROLS.measure}}>
                   <Input placeholder="name@qq.com" autoComplete="email" />
                 </Form.Item>
               </Col>
@@ -499,7 +520,7 @@ export default function EmailConfigPage() {
                 <Form.Item
                   name="from_display"
                   label="发件人显示名"
-                  style={{maxWidth: 480}}>
+                  style={{maxWidth: CONTROLS.measure}}>
                   <Input placeholder="UWork" />
                 </Form.Item>
               </Col>
@@ -523,7 +544,7 @@ export default function EmailConfigPage() {
                   : [{required: true, whitespace: true, message: '请输入凭证'}]
               }
               extra="连接测试必须重新填写凭证；保存时留空可沿用既有密文。"
-              style={{maxWidth: 480}}>
+              style={{maxWidth: CONTROLS.measure}}>
               <Input.Password
                 autoComplete="new-password"
                 placeholder={summary?.credential_configured ? '已配置——留空保持不变' : ''}
@@ -612,7 +633,7 @@ export default function EmailConfigPage() {
                 name="to"
                 label="目标邮箱"
                 rules={[{required: true, type: 'email', message: '请输入有效目标邮箱'}]}>
-                <Input style={{maxWidth: 480}} autoComplete="off" placeholder="ops@example.com" />
+                <Input style={{maxWidth: CONTROLS.measure}} autoComplete="off" placeholder="ops@example.com" />
               </Form.Item>
               <Space orientation="vertical" size={token.marginXS}>
                 <Button
@@ -645,6 +666,7 @@ export default function EmailConfigPage() {
         onSave={() => form.submit()}
         onReset={reset}
       />
+      <SaveBarSpacer />
 
       <ConfirmChange
         open={pending !== null}
@@ -700,21 +722,6 @@ export default function EmailConfigPage() {
   );
 }
 
-function SectionTitle({title, description}: {title: string; description: string}) {
-  const {token} = theme.useToken();
-  return (
-    <div>
-      <Typography.Title
-        level={3}
-        style={{fontSize: token.fontSizeLG, lineHeight: 1.4, margin: 0}}>
-        {title}
-      </Typography.Title>
-      <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
-        {description}
-      </Typography.Text>
-    </div>
-  );
-}
 
 function DiagnosticAlert({
   type,
@@ -777,6 +784,22 @@ function applySummary(
   };
   form.setFieldsValue(values);
   return values;
+}
+
+/** 本地短格式 YYYY-MM-DD HH:mm（O5：摘要时间不回显原始 ISO 串）。 */
+function formatShortTime(value?: string | null): string {
+  if (!value) {
+    return '—';
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    ` ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  );
 }
 
 function toConnection(values: EmailConfigFormValues): EmailConnection {

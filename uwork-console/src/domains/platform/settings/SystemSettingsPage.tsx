@@ -1,6 +1,7 @@
 import {Col, Grid, Menu, Row, Segmented, theme} from 'antd';
 import {Outlet, useLocation, useNavigate} from 'react-router';
 import PageHeader from '@/components/PageHeader';
+import {useThemeMode} from '@/theme/ThemeProvider';
 
 const SECTIONS = [
   {label: '登录与注册', path: '/ops/settings/auth'},
@@ -14,6 +15,8 @@ export default function SystemSettingsPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const currentPath = location.pathname.replace(/\/+$/, '') || '/';
+  // 深色分节导航用 dark token 选中对（O7）：明度由 ThemeProvider 统一解析
+  const {resolved} = useThemeMode();
 
   return (
     <div>
@@ -35,9 +38,9 @@ export default function SystemSettingsPage() {
             <nav aria-label="系统设置分节" style={{position: 'sticky', top: 0, width: '100%'}}>
               <Menu
                 mode="inline"
+                theme={resolved === 'dark' ? 'dark' : 'light'}
                 selectedKeys={[currentPath]}
                 onClick={({key}) => navigate(key)}
-                style={{background: 'transparent'}}
                 items={SECTIONS.map(section => ({key: section.path, label: section.label}))}
               />
             </nav>

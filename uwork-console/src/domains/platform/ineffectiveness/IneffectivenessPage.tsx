@@ -4,12 +4,15 @@
 // （事件率 ≥ 阈值的行高亮＋「异常升高」标记，不新建通知通道）。
 // 元数据级口径：仅计数聚合，无正文（REQ-QUALITY-04）。
 
+import {CONTROLS} from '@/theme/controls';
 import {useQuery} from '@tanstack/react-query';
-import {Alert, Card, DatePicker, Input, Space, Table, Tag, theme} from 'antd';
+import {Alert, Button, Card, DatePicker, Input, Space, Tag, Typography, theme} from 'antd';
 import type {TableProps} from 'antd';
 import {useState} from 'react';
 import {request, ApiRequestError} from '@/api/http';
+import DataTable from '@/components/DataTable';
 import PageHeader from '@/components/PageHeader';
+import StatusTag from '@/components/StatusTag';
 import {numericCell} from '@/components/DataTable';
 
 /** 阈值：param_ineffective 事件率 ≥ 20% 视为异常升高（MVP 标记值，不建通知通道）。 */
@@ -49,6 +52,12 @@ export default function IneffectivenessPage() {
   if (modelId) params.set('model_id', modelId);
   if (channelId) params.set('channel_id', channelId);
   const query = params.toString();
+  const hasFilters = Boolean(range[0] || range[1] || modelId || channelId);
+  const clearFilters = () => {
+    setRange([null, null]);
+    setModelId('');
+    setChannelId('');
+  };
 
   const aggregate = useQuery({
     queryKey: ['model-ineffectiveness', query],
@@ -65,14 +74,15 @@ export default function IneffectivenessPage() {
         <Space>
           <span>{row.model_id}</span>
           {row.param_ineffective_rate >= INEFFECTIVENESS_ALERT_THRESHOLD && (
-            <Tag color="red">异常升高</Tag>
+            <StatusTag status="failed" label="异常升高" />
           )}
         </Space>
       ),
     },
     {title: '总事件', dataIndex: 'total_events', align: 'right', onCell: numericCell},
     {
-      title: '事件率（param_ineffective）',
+      // 主标签用产品词（O10）；字段名仅保留在技术详情语境
+      title: '参数不生效事件率',
       dataIndex: 'param_ineffective_rate',
       align: 'right',
       onCell: numericCell,
@@ -99,7 +109,7 @@ export default function IneffectivenessPage() {
         `超时 ${row.by_finish_reason.timeout}／中断 ${row.by_finish_reason.interrupted}／完成 ${row.by_finish_reason.complete}`,
     },
     {
-      title: 'thinking_risk',
+      title: '思考风险',
       dataIndex: ['by_event_type', 'thinking_risk'],
     },
   ];
@@ -128,13 +138,13 @@ export default function IneffectivenessPage() {
           />
           <Input
             placeholder="模型 ID（精确）"
-            style={{width: 200}}
+            style={{width: CONTROLS.inputMd}}
             value={modelId}
             onChange={e => setModelId(e.target.value)}
           />
           <Input
             placeholder="渠道 ID（精确）"
-            style={{width: 200}}
+            style={{width: CONTROLS.inputMd}}
             value={channelId}
             onChange={e => setChannelId(e.target.value)}
           />
@@ -153,11 +163,24 @@ export default function IneffectivenessPage() {
             }
           />
         )}
-        <Table
+        <DataTable
           size="small"
           rowKey="model_id"
           dataSource={aggregate.data?.models ?? []}
           pagination={false}
+          emptyText={
+            // 空表区分筛选语境（O4）：有筛选给清空入口，无筛选给暂无事件
+            hasFilters ? (
+              <Space orientation="vertical" size={token.marginXXS}>
+                <Typography.Text type="secondary">当前筛选无数据</Typography.Text>
+                <Button size="small" onClick={clearFilters}>
+                  清空筛选
+                </Button>
+              </Space>
+            ) : (
+              <Typography.Text type="secondary">暂无诊断事件</Typography.Text>
+            )
+          }
           rowClassName={row =>
             row.param_ineffective_rate >= INEFFECTIVENESS_ALERT_THRESHOLD
               ? 'ineffectiveness-alert-row'

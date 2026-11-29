@@ -169,11 +169,22 @@ async function bootstrap(): Promise<void> {
     height: 820,
     minWidth: 960,
     minHeight: 640,
+    // 首帧契约（T16/C10）：渲染完成再显示，不出现空白窗跳变
+    show: false,
     // macOS 红绿灯内嵌侧栏顶部拖拽区；其余平台保留系统框
     titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
     trafficLightPosition: { x: 16, y: 18 },
     backgroundColor: appearanceSeed === "dark" ? "#131813" : "#ece8df",
     webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js") },
+  });
+  win.once('ready-to-show', () => {
+    win.show();
+    // T-d09 冷启动计时移到首帧可显示点（进程起点→首帧可显示），不再以「页面加载完成」冒充
+    if (coldStartBench) {
+      const elapsedMs = performance.now() - coldStartBegin;
+      console.log(`COLD_START_MS=${Math.round(elapsedMs)}`);
+      app.exit(0);
+    }
   });
   const rendererUrl = process.env.ELECTRON_RENDERER_URL;
   if (rendererUrl) {
@@ -193,12 +204,6 @@ async function bootstrap(): Promise<void> {
   // 整改 T13：主窗口就绪后接管唤起 token 补投（冷启动缓冲在页面加载完成后补发；
   // 页面挂载竞态由 preload earlyTokens 订阅补发兜底）
   attachInviteWindow(() => (win.isDestroyed() ? null : win));
-  // T-d09：冷启动计时输出（秒；仅 bench 分支，不进产品路径）
-  if (coldStartBench) {
-    const elapsedMs = performance.now() - coldStartBegin;
-    console.log(`COLD_START_MS=${Math.round(elapsedMs)}`);
-    app.exit(0);
-  }
 }
 
 // 单实例锁（整改 T13/F-17）：竞争失败＝第二实例直接退出——唤起 URL 经 second-instance

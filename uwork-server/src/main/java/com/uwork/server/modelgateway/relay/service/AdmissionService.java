@@ -1,7 +1,7 @@
 package com.uwork.server.modelgateway.relay.service;
 
 import com.uwork.server.modelgateway.channel.model.ChannelDO;
-import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
+import com.uwork.server.modelgateway.adapter.service.ModelCatalogService;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.service.ChannelAdminService;
 import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
@@ -58,7 +58,7 @@ public class AdmissionService {
 
     private final GatewayTokenAuthenticator authenticator;
     private final ChannelAdminService channelAdmin;
-    private final ModelAdapterService models;
+    private final ModelCatalogService models;
     private final SettleBatchRepository batches;
     private final GuardService guard;
     private final PriceRepository prices;
@@ -72,7 +72,7 @@ public class AdmissionService {
     public AdmissionService(
             GatewayTokenAuthenticator authenticator,
             ChannelAdminService channelAdmin,
-            ModelAdapterService models,
+            ModelCatalogService models,
             SettleBatchRepository batches,
             GuardService guard,
             PriceRepository prices,

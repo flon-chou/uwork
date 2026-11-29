@@ -6,19 +6,15 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 
-/** 管理端模型聚合视图：业务配置、适配元数据、用户价格与供应商成本。 */
+/** 管理端模型聚合视图：运营配置、用户价格与供应商成本。 */
 public record AdminModelView(
         String model_id,
         String label,
         String display_name,
         String provider,
-        Long context_size,
-        List<String> supported_levels,
         String state,
         boolean is_available,
         String default_level,
-        Integer default_window_tokens,
-        String system_default_level,
         BigDecimal min_charge_credits,
         Integer rate_version,
         BigDecimal reference_price_credits_per_ktok,

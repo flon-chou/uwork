@@ -108,7 +108,6 @@ def custom_model_views() -> list[dict[str, Any]]:
                 # 自定义模型默认窗口与平台同规则：小模型取最大安全窗口（§9.4）
                 "default_window_tokens": compute_default_window_tokens(row.context_size),
                 "level_map": {},
-                "thinking_ineffective_risk": False,
                 "price": None,
                 "slider_bounds": list(window_bounds(row.context_size)),
                 "level_labels": {},

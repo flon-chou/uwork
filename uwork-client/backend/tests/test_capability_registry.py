@@ -38,7 +38,6 @@ def _overlay(**overrides):
         "default_level": "medium",
         "default_window_tokens": 200_000,
         "level_map": {},
-        "thinking_ineffective_risk": False,
         "price": {"rate_version": 1, "input_credits_per_ktok": "0.8"},
     }
     row.update(overrides)
@@ -95,6 +94,68 @@ def test_cloud_label_wins_and_offline_auto_names():
     assert next(v for v in views if v.model_id == "qwen3.5-plus").label == "运营名称"
     offline = merged_models(None)
     assert next(v for v in offline if v.model_id == "qwen3.5-plus").label == "Qwen3.5-Plus"
+
+
+def test_overlay_cannot_override_official_level_map():
+    views = merged_models([
+        _overlay(level_map={"high": {"top_k": 5}}),
+    ])
+    view = next(v for v in views if v.model_id == "qwen3.5-plus")
+
+    assert "top_k" not in view.level_map["high"]
+
+
+def test_unsupported_default_level_falls_back_to_official_default():
+    card = ModelCard(
+        name="effort-model",
+        label="Effort Model",
+        status="active",
+        context_size=131072,
+        output_size=8192,
+        parameter_schema={
+            "properties": {
+                "reasoning_effort": {
+                    "type": "string",
+                    "enum": ["low", "max"],
+                    "default": "max",
+                },
+            },
+        },
+        parameters_overrides={},
+    )
+
+    views = merged_models([
+        _overlay(model_id="effort-model", default_level="medium"),
+    ], [card])
+
+    assert views[0].default_level == "max"
+
+
+def test_level_map_uses_official_effort_compatibility_and_budget_cap():
+    deepseek = next(c for c in official_cards() if c.name == "deepseek-chat")
+    deepseek_view = merged_models([_overlay(model_id="deepseek-chat")], [deepseek])[0]
+    assert "off" not in deepseek_view.level_map
+    assert deepseek_view.level_map["low"]["reasoning_effort"] == "high"
+    assert deepseek_view.level_map["medium"]["reasoning_effort"] == "high"
+    assert deepseek_view.level_map["max"]["reasoning_effort"] == "max"
+
+    budget_card = ModelCard(
+        name="budget-model",
+        label="Budget Model",
+        status="active",
+        context_size=131072,
+        output_size=8192,
+        output_types=["text/plain", "application/x-thinking"],
+        parameter_schema={
+            "properties": {
+                "thinking_enable": {"type": "boolean"},
+                "thinking_budget": {"type": "integer", "maximum": 8192},
+            },
+        },
+        parameters_overrides={},
+    )
+    budget_view = merged_models([_overlay(model_id="budget-model")], [budget_card])[0]
+    assert budget_view.level_map["max"]["thinking_budget"] == 8192
 
 
 def test_conflict_official_sunset_wins_over_overlay_available():
@@ -220,7 +281,6 @@ def test_models_endpoint_forwards_authorization_and_merges(tmp_path):
                 _overlay(
                     model_id="glm-5.2",
                     default_level="high",
-                    thinking_ineffective_risk=True,
                 )
             ],
         )
@@ -245,7 +305,7 @@ def test_models_endpoint_forwards_authorization_and_merges(tmp_path):
     assert body["overlay_available"] is True
     glm = next(m for m in body["models"] if m["model_id"] == "glm-5.2")
     assert glm["default_level"] == "high"
-    assert glm["thinking_ineffective_risk"] is True
+    assert "thinking_ineffective_risk" not in glm
     assert glm["slider_bounds"] == [200_000, 900_000]
 
 

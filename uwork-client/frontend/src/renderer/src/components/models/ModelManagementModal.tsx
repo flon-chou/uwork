@@ -50,7 +50,6 @@ export function toModelRow(custom: CustomModelRow): ModelRow {
     // 自定义模型与平台同规则：小模型取最大安全窗口（软件设计 §9.4）
     default_window_tokens: Math.min(200_000, Math.floor(custom.context_size * 0.9)),
     level_map: {},
-    thinking_ineffective_risk: false,
     price: null,
     slider_bounds: lower <= upper ? [lower, upper] : null,
     level_labels: {},

@@ -85,11 +85,15 @@ interface PendingChange {
 const STATE_LABELS: Record<AdminModel['state'], string> = {
   disabled: '已下架',
   pending_config: '待配置',
-  missing_metadata: '待适配',
   missing_channel: '缺渠道',
   missing_price: '缺价格',
   ready: '可用',
 };
+
+const DEFAULT_LEVEL_OPTIONS = ['off', 'low', 'medium', 'high', 'max'].map(level => ({
+  value: level,
+  label: level,
+}));
 
 export default function ModelConfigDrawer({
   open,
@@ -287,18 +291,7 @@ export default function ModelConfigDrawer({
                 items={[
                   {key: 'state', label: '当前状态', children: <StatusTag status={model.state} label={STATE_LABELS[model.state]} />},
                   {key: 'model', label: '模型标识', children: model.model_id, span: 2},
-                  {key: 'provider', label: '供应商', children: model.provider || '—'},
-                  {
-                    key: 'context',
-                    label: '上下文窗口',
-                    children: model.context_size == null ? '未适配' : `${model.context_size.toLocaleString('zh-CN')} tokens`,
-                  },
-                  {
-                    key: 'thinking',
-                    label: '思考能力',
-                    children: model.supported_levels.length > 0 ? model.supported_levels.join(' / ') : '不支持',
-                    span: 2,
-                  },
+                  {key: 'provider', label: '供应商', children: model.provider || '—', span: 2},
                 ]}
               />
               <Form.Item name="display_name" label="显示名称">
@@ -311,27 +304,10 @@ export default function ModelConfigDrawer({
                 <Form.Item
                   name="default_level"
                   label="默认思考档"
-                  rules={[{required: model.supported_levels.length > 0, message: '请选择默认思考档'}]}>
-                  <Select
-                    disabled={model.supported_levels.length === 0}
-                    placeholder={model.supported_levels.length === 0 ? '不支持思考' : '请选择思考档'}
-                    options={model.supported_levels.map(level => ({value: level, label: level}))}
-                  />
+                  rules={[{required: true, message: '请选择默认思考档'}]}>
+                  <Select placeholder="请选择思考档" options={DEFAULT_LEVEL_OPTIONS} />
                 </Form.Item>
               </FormGrid>
-              <Button
-                style={{alignSelf: 'flex-start'}}
-                disabled={model.system_default_level == null}
-                onClick={() =>
-                  form.setFieldsValue({
-                    default_level: model.system_default_level ?? undefined,
-                  })
-                }>
-                恢复系统默认
-              </Button>
-              <Typography.Text type="secondary">
-                平台默认窗口 tokens 由系统按上下文计算（上限 200K），运营端不配置。
-              </Typography.Text>
             </Flex>
             <Flex vertical gap={16}>
               <Typography.Title level={5} style={{marginBottom: 0}}>

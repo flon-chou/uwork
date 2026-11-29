@@ -1,14 +1,12 @@
-"""空正文防线与诊断四道（T-c05；US-CLI-28；§9.5）。
+"""空正文防线与诊断三道（T-c05；US-CLI-28；§9.5）。
 
-四道防线：
+三道防线：
 
 1. 思考是否发生看官方思考块事件（``ThinkingBlock*``），不看请求参数——
    ``on_reply`` 包装事件流记 ``thinking_seen``；
 2. 期望关却见思考块 → 记 ``param_ineffective`` 诊断事件（不含正文）；
 3. 空正文 → ``EMPTY_ASSISTANT_OUTPUT``（有输出 token 但无文本）/
-   ``UPSTREAM_EMPTY``（输出 token≈0）——入流显式错误事件，不当成功；
-4. 高风险标记（覆盖层 ``thinking_ineffective_risk``）模型下一轮提示改
-   非思考模型或提高输出上限。
+   ``UPSTREAM_EMPTY``（输出 token≈0）——入流显式错误事件，不当成功。
 
 纪律：完成原因分型（completed/interrupted/timeout/error）只留痕不断言
 错因（§9.5 教训：超时被官方库吞成取消，真实根因不可端侧断言）；仅输出
@@ -201,7 +199,7 @@ class _RoundObservation:
 
 
 class ModelGuardMiddleware(MiddlewareBase):
-    """四道防线载体（on_reply 包装事件流；吞没一次 ReplyEndEvent＝单次重试）。"""
+    """三道防线载体（on_reply 包装事件流；吞没一次 ReplyEndEvent＝单次重试）。"""
 
     def __init__(
         self,
@@ -219,7 +217,6 @@ class ModelGuardMiddleware(MiddlewareBase):
     ) -> AsyncGenerator[Any, None]:
         meta = self._model_meta(agent)
         expected_thinking: bool | None = meta.get("expected_thinking")
-        risk_flag = bool(meta.get("thinking_ineffective_risk", False))
         observation = _RoundObservation()
         retried = False
 
@@ -239,7 +236,7 @@ class ModelGuardMiddleware(MiddlewareBase):
                     observation = _RoundObservation()
                     continue
                 for product_event in self._product_events(
-                    verdict, observation, expected_thinking, risk_flag, meta
+                    verdict, observation, expected_thinking, meta
                 ):
                     yield product_event
                 yield event
@@ -258,7 +255,6 @@ class ModelGuardMiddleware(MiddlewareBase):
         verdict: str | None,
         observation: _RoundObservation,
         expected_thinking: bool | None,
-        risk_flag: bool,
         meta: dict[str, Any],
     ) -> list[CustomEvent]:
         model = str(meta.get("model", ""))
@@ -300,16 +296,6 @@ class ModelGuardMiddleware(MiddlewareBase):
                     value={
                         "code": UPSTREAM_EMPTY,
                         "detail": "上游空回复（输出 token≈0）：已单次重试仍为空",
-                    },
-                )
-            )
-        # 防线四：高风险标记下一轮提示（改非思考模型/提高输出上限）
-        if risk_flag and (verdict is not None or observation.thinking_seen):
-            events.append(
-                CustomEvent(
-                    name="thinking_ineffective_risk",
-                    value={
-                        "detail": "该模型标记为思考参数高风险：建议改用非思考模型或提高输出上限",
                     },
                 )
             )

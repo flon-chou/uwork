@@ -351,7 +351,6 @@ export interface ModelRow {
   default_level: string;
   default_window_tokens: number | null;
   level_map: Record<string, unknown>;
-  thinking_ineffective_risk: boolean;
   price: ModelPrice | null;
   slider_bounds: [number, number] | null;
   level_labels: Record<string, string>;

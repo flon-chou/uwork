@@ -121,7 +121,6 @@ export interface TimeBand {
 export type AdminModelState =
   | 'ready'
   | 'pending_config'
-  | 'missing_metadata'
   | 'missing_channel'
   | 'missing_price'
   | 'disabled';
@@ -192,13 +191,9 @@ export interface AdminModel {
   model_id: string;
   label: string;
   provider: string;
-  context_size: number | null;
-  supported_levels: string[];
   state: AdminModelState;
   is_available: boolean;
   default_level: string;
-  default_window_tokens: number | null;
-  system_default_level: string | null;
   min_charge_credits: number | null;
   rate_version: number | null;
   reference_price_credits_per_ktok: number | null;

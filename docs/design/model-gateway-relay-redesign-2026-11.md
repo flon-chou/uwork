@@ -100,7 +100,7 @@ Anthropic 流式：`message_start` 吸收输入与缓存读写，`message_delta`
 - 删除逐渠道 `passthrough_fields` 与 `rename`：`ParamMapping`（保留 `protocol` 常量）、`ChannelJson` 的映射解析、种子的 `param_mapping`、`ChannelAdapterService` 的 `CUSTOM_*` 两张表。
 - 六家预设的 `thinking` 说明移入 PoC-1 金样本请求测试（每家一组「该渠道已验证字段」的请求体）。
 - `ErrorClassifier.SWITCHABLE`、分类时的占位 `Exception`、`GatewayController` 两处 `new ObjectMapper()` 一并清理。
-- G-08（模型适配种子的 `context_size`、`level_map` 与官方能力卡重复）本轮只登记不动：它改的是 `/api/v1/models` 跨端字段面，待 BYOK 泳道合并后另议。
+- G-08 已处置：删除服务端模型适配种子与 `/api/v1/models` 能力字段，客户端官方 `ModelCard` 成为能力唯一真源；服务端只保留部署与商业配置。
 
 ---
 

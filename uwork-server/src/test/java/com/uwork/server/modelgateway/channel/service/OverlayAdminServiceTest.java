@@ -7,7 +7,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.uwork.server.common.AuditPort;
-import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import java.sql.Timestamp;
@@ -24,9 +23,18 @@ import org.mockito.ArgumentCaptor;
 class OverlayAdminServiceTest {
 
     private final StubOverlayRepository overlays = new StubOverlayRepository();
-    private final ModelAdapterService models = mock(ModelAdapterService.class);
     private final AuditPort audit = mock(AuditPort.class);
-    private final OverlayAdminService service = new OverlayAdminService(overlays, models, audit);
+    private final OverlayAdminService service = new OverlayAdminService(overlays, audit);
+
+    @Test
+    void publishAcceptsPlatformLevelWithoutMetadata() {
+        overlays.before = new OverlayDO("new-model", false, "medium", null, null);
+        overlays.persisted = new OverlayDO("new-model", true, "low", null, null);
+
+        OverlayDO returned = service.publish("new-model", true, "low", null, false);
+
+        assertThat(returned.defaultLevel()).isEqualTo("low");
+    }
 
     @Test
     void publishWritesDefaultsThenExplicitDisplayNameAndUsesPersistedRowForReturnAndAudit() {
@@ -36,7 +44,6 @@ class OverlayAdminServiceTest {
         overlays.persisted = new OverlayDO(
                 "deepseek-chat", false, "off", "数据库实际显示名",
                 Timestamp.from(Instant.parse("2026-11-29T10:00:01Z")));
-        when(models.metadata("deepseek-chat")).thenReturn(Optional.empty());
 
         OverlayDO returned = service.publish(
                 "deepseek-chat", false, "off", "请求显示名", true);
@@ -66,7 +73,6 @@ class OverlayAdminServiceTest {
         overlays.persisted = new OverlayDO(
                 "deepseek-chat", false, "off", "并发提交显示名",
                 Timestamp.from(Instant.parse("2026-11-29T10:00:01Z")));
-        when(models.metadata("deepseek-chat")).thenReturn(Optional.empty());
 
         OverlayDO returned = service.publish(
                 "deepseek-chat", false, "off", null, false);
@@ -94,7 +100,6 @@ class OverlayAdminServiceTest {
         overlays.persisted = new OverlayDO(
                 "deepseek-chat", true, "high", null,
                 Timestamp.from(Instant.parse("2026-11-29T10:00:01Z")));
-        when(models.metadata("deepseek-chat")).thenReturn(Optional.empty());
 
         OverlayDO returned = service.publish(
                 "deepseek-chat", true, "high", null, false);

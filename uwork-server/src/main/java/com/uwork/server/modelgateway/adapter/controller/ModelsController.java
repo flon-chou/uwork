@@ -1,17 +1,14 @@
 package com.uwork.server.modelgateway.adapter.controller;
 
 import com.uwork.server.commerce.pricing.model.PriceDO;
-import com.uwork.server.modelgateway.channel.model.OverlayDO;
-import com.uwork.server.modelgateway.adapter.model.ModelAdapterMetadata;
-import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
-import com.uwork.server.modelgateway.adapter.service.ModelDisplayName;
-import com.uwork.server.modelgateway.adapter.service.ModelWindowPolicy;
-import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
-import com.uwork.server.common.SessionResolver;
-import com.uwork.server.modelgateway.adapter.service.ModelAdapterService.ModelSnapshot;
 import com.uwork.server.modelgateway.adapter.dto.ModelView;
 import com.uwork.server.modelgateway.adapter.dto.ModelView.EffectivePrice;
+import com.uwork.server.modelgateway.adapter.service.ModelCatalogService;
+import com.uwork.server.modelgateway.adapter.service.ModelCatalogService.ModelSnapshot;
+import com.uwork.server.modelgateway.adapter.service.ModelDisplayName;
+import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.SessionResolver;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,17 +16,17 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 模型目录消费面：业务默认值、平台适配元数据与生效价格。 */
+/** 模型目录消费面：部署状态、商业配置与生效价格。 */
 @RestController
 public class ModelsController {
 
-    private final ModelAdapterService models;
+    private final ModelCatalogService models;
     private final com.uwork.server.commerce.pricing.service.PriceQueryService prices;
     private final ClockHolder clock;
     private final SessionResolver sessionAuth;
 
     public ModelsController(
-            ModelAdapterService models,
+            ModelCatalogService models,
             com.uwork.server.commerce.pricing.service.PriceQueryService prices,
             ClockHolder clock,
             SessionResolver sessionAuth) {
@@ -50,30 +47,20 @@ public class ModelsController {
     }
 
     private ModelView toView(ModelSnapshot snapshot, EffectivePrice price) {
-        ModelAdapterMetadata metadata = snapshot.metadata();
         OverlayDO overlay = snapshot.overlay();
-        String defaultLevel = overlay == null
-                ? metadata == null ? "medium" : metadata.defaultLevel()
-                : overlay.defaultLevel();
-        Integer defaultWindowTokens = ModelWindowPolicy
-                .defaultWindowTokens(metadata == null ? null : metadata.contextSize());
-        String displayGroup = metadata == null ? snapshot.provider() : metadata.provider();
+        String defaultLevel = overlay == null ? "medium" : overlay.defaultLevel();
         String label = overlay != null && overlay.displayName() != null
                 ? overlay.displayName()
                 : ModelDisplayName.of(snapshot.modelId());
+        String displayGroup = snapshot.provider();
         return new ModelView(
                 snapshot.modelId(),
                 label,
                 snapshot.provider(),
-                metadata == null ? null : metadata.contextSize(),
-                metadata == null ? List.of() : metadata.supportedLevels(),
                 "ready".equals(snapshot.state()),
                 displayGroup == null || displayGroup.isBlank() ? null : displayGroup,
                 snapshot.sortOrder(),
                 defaultLevel,
-                defaultWindowTokens,
-                metadata == null ? Map.of() : metadata.levelMap(),
-                metadata != null && metadata.thinkingIneffectiveRisk(),
                 price);
     }
 

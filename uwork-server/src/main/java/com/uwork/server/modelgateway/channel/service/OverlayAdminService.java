@@ -3,7 +3,6 @@ package com.uwork.server.modelgateway.channel.service;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import cn.hutool.core.util.StrUtil;
@@ -21,12 +20,10 @@ public class OverlayAdminService {
     private static final Set<String> LEVELS = Set.of("off", "low", "medium", "high", "max");
 
     private final OverlayRepository overlays;
-    private final ModelAdapterService models;
     private final AuditPort audit;
 
-    public OverlayAdminService(OverlayRepository overlays, ModelAdapterService models, AuditPort audit) {
+    public OverlayAdminService(OverlayRepository overlays, AuditPort audit) {
         this.overlays = overlays;
-        this.models = models;
         this.audit = audit;
     }
 
@@ -47,11 +44,6 @@ public class OverlayAdminService {
         if (defaultLevel == null || !LEVELS.contains(defaultLevel)) {
             throw rejected("default_level 仅允许 off/low/medium/high/max");
         }
-        models.metadata(modelId).ifPresent(metadata -> {
-            if (!metadata.supportedLevels().contains(defaultLevel)) {
-                throw rejected("default_level 不在模型真实支持档位内：" + modelId);
-            }
-        });
         overlays.ensureRowForUpdate(modelId);
         OverlayDO beforeRow = overlays.findForUpdate(modelId)
                 .orElseThrow(() -> new IllegalStateException("模型覆盖建行后无法读取：" + modelId));

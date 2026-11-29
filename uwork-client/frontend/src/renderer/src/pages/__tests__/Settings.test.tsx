@@ -25,7 +25,6 @@ export function platformModel(id: string, patch: Partial<ModelRow> = {}): ModelR
     default_level: "off",
     default_window_tokens: 50000,
     level_map: {},
-    thinking_ineffective_risk: false,
     price: null,
     slider_bounds: [38400, 115200],
     level_labels: {},

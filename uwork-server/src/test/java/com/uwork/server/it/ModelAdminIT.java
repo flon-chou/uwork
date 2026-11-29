@@ -129,11 +129,10 @@ class ModelAdminIT extends ItBase {
 
     @Test
     void repositoryOmittedDisplayNameUpdateKeepsExplicitOverride() {
-        overlays.upsert(new OverlayDO(
-                "deepseek-chat", true, "high", "运营显示名", null), true);
+        overlays.upsertDefaults("deepseek-chat", true, "high");
+        overlays.updateDisplayName("deepseek-chat", "运营显示名");
 
-        overlays.upsert(new OverlayDO(
-                "deepseek-chat", false, "off", null, null), false);
+        overlays.upsertDefaults("deepseek-chat", false, "off");
 
         OverlayDO actual = overlays.find("deepseek-chat").orElseThrow();
         assertThat(actual.isAvailable()).isFalse();
@@ -143,146 +142,78 @@ class ModelAdminIT extends ItBase {
     }
 
     @Test
-    void concurrentOmittedUpdateKeepsDisplayNameCommittedUnderRowLock() throws Exception {
-        overlays.upsert(new OverlayDO(
-                "deepseek-chat", true, "high", "旧显示名", null), true);
-        CountDownLatch start = new CountDownLatch(1);
-        CountDownLatch readAttempt = new CountDownLatch(1);
-        OverlayRepository observed = new OverlayRepository(jdbc) {
-            @Override
-            public boolean ensureRow(String modelId) {
-                // 建行是发布事务首个仓储调用；已有行时它也会先等待外层行锁。
-                readAttempt.countDown();
-                return super.ensureRow(modelId);
-            }
+    void concurrentExistingRowPublishesWithoutDeadlock() throws Exception {
+        assertConcurrentPublishesWithoutDeadlock(true);
+    }
 
-            @Override
-            public Optional<OverlayDO> find(String modelId) {
-                Optional<OverlayDO> row = super.find(modelId);
-                readAttempt.countDown();
-                return row;
-            }
-
-            @Override
-            public Optional<OverlayDO> findForUpdate(String modelId) {
-                readAttempt.countDown();
-                return super.findForUpdate(modelId);
-            }
-        };
-        OverlayAdminService directService = new OverlayAdminService(observed, models, audit);
+    @Test
+    void concurrentExplicitAndOmittedPublishesKeepExplicitDisplayName() throws Exception {
         TransactionTemplate transactions = new TransactionTemplate(transactionManager);
-        ExecutorService executor = Executors.newSingleThreadExecutor();
-        try {
-            Future<OverlayDO> update = executor.submit(() -> {
-                try {
-                    assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException("等待覆盖层并发测试启动被中断", e);
+        OverlayAdminService explicitService = new OverlayAdminService(overlays, models, audit);
+        for (int round = 1; round <= 3; round++) {
+            String modelId = "deepseek-chat-explicit-" + round;
+            overlays.upsertDefaults(modelId, true, "high");
+            overlays.updateDisplayName(modelId, "旧显示名");
+            CountDownLatch omittedRead = new CountDownLatch(1);
+            CountDownLatch allowOmittedWrite = new CountDownLatch(1);
+            OverlayRepository observed = new OverlayRepository(jdbc) {
+                @Override
+                public void upsertDefaults(String modelId, boolean isAvailable, String defaultLevel) {
+                    // 缺省事务已完成普通读取但尚未加锁，确保与显式修改事务真实重叠。
+                    omittedRead.countDown();
+                    await(allowOmittedWrite, "等待显式显示名事务提交");
+                    super.upsertDefaults(modelId, isAvailable, defaultLevel);
                 }
-                return transactions.execute(status -> directService.publish(
-                        "deepseek-chat", true, "high", null, false));
-            });
-            transactions.executeWithoutResult(status -> {
-                jdbc.queryForObject(
-                        "SELECT display_name FROM business_model_overlay"
-                                + " WHERE model_id = ? FOR UPDATE",
-                        String.class, "deepseek-chat");
-                jdbc.update(
-                        "UPDATE business_model_overlay SET display_name = ? WHERE model_id = ?",
-                        "锁内显示名", "deepseek-chat");
-                start.countDown();
-                try {
-                    assertThat(readAttempt.await(5, TimeUnit.SECONDS)).isTrue();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException("等待覆盖层读取被中断", e);
-                }
-            });
+            };
+            OverlayAdminService omittedService = new OverlayAdminService(observed, models, audit);
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            try {
+                Future<OverlayDO> omitted = executor.submit(() -> transactions.execute(
+                        status -> omittedService.publish(modelId, false, "off", null, false)));
+                await(omittedRead, "等待缺省发布完成写入前快照");
 
-            OverlayDO returned = update.get(10, TimeUnit.SECONDS);
-            assertThat(returned.displayName()).isEqualTo("锁内显示名");
-            assertThat(overlays.find("deepseek-chat").orElseThrow().displayName())
-                    .isEqualTo("锁内显示名");
-        } finally {
-            start.countDown();
-            executor.shutdownNow();
-            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+                OverlayDO explicit = transactions.execute(status -> explicitService.publish(
+                        modelId, true, "high", "显式显示名", true));
+                allowOmittedWrite.countDown();
+                OverlayDO returned = omitted.get(15, TimeUnit.SECONDS);
+
+                assertThat(explicit.displayName()).isEqualTo("显式显示名");
+                assertThat(returned.displayName()).as("第 %d 轮缺省发布返回值", round)
+                        .isEqualTo("显式显示名");
+                assertThat(returned.isAvailable()).isFalse();
+                assertThat(returned.defaultLevel()).isEqualTo("off");
+                assertThat(overlays.find(modelId).orElseThrow().displayName())
+                        .isEqualTo("显式显示名");
+
+                List<Map<String, Object>> modelAudits = audits("admin.model.defaults.updated").stream()
+                        .filter(audit -> modelId.equals(audit.get("subject_id")))
+                        .toList();
+                assertThat(modelAudits).as("第 %d 轮审计条数", round).hasSize(2);
+                JsonNode explicitAudit = metadata(modelAudits.get(0));
+                assertThat(explicitAudit.path("before").path("display_name").asText())
+                        .isEqualTo("旧显示名");
+                assertThat(explicitAudit.path("after").path("display_name").asText())
+                        .isEqualTo("显式显示名");
+                JsonNode omittedAudit = metadata(modelAudits.get(1));
+                assertThat(omittedAudit.path("before").path("is_available").asBoolean()).isTrue();
+                assertThat(omittedAudit.path("before").path("default_level").asText()).isEqualTo("high");
+                assertThat(omittedAudit.path("before").path("display_name").asText())
+                        .isEqualTo("旧显示名");
+                assertThat(omittedAudit.path("after").path("is_available").asBoolean()).isFalse();
+                assertThat(omittedAudit.path("after").path("default_level").asText()).isEqualTo("off");
+                assertThat(omittedAudit.path("after").path("display_name").asText())
+                        .isEqualTo("显式显示名");
+            } finally {
+                allowOmittedWrite.countDown();
+                executor.shutdownNow();
+                assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
         }
     }
 
     @Test
     void concurrentFirstPublishCreatesMissingRowsWithoutDeadlock() throws Exception {
-        CountDownLatch ready = new CountDownLatch(2);
-        CountDownLatch start = new CountDownLatch(1);
-        CountDownLatch emptyReads = new CountDownLatch(2);
-        OverlayRepository observed = new OverlayRepository(jdbc) {
-            @Override
-            public Optional<OverlayDO> findForUpdate(String modelId) {
-                Optional<OverlayDO> row = super.findForUpdate(modelId);
-                if (row.isEmpty()) {
-                    // 固定复现旧路径：两个事务都持有缺行间隙锁后才尝试同键插入。
-                    emptyReads.countDown();
-                    try {
-                        assertThat(emptyReads.await(5, TimeUnit.SECONDS)).isTrue();
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        throw new IllegalStateException("等待缺行并发读取被中断", e);
-                    }
-                }
-                return row;
-            }
-        };
-        OverlayAdminService directService = new OverlayAdminService(observed, models, audit);
-        TransactionTemplate transactions = new TransactionTemplate(transactionManager);
-        ExecutorService executor = Executors.newFixedThreadPool(2);
-        try {
-            Future<OverlayDO> first = executor.submit(() -> {
-                ready.countDown();
-                try {
-                    assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException("等待缺行并发发布启动被中断", e);
-                }
-                return transactions.execute(status -> directService.publish(
-                        "deepseek-chat", true, "high", "并发显示名", true));
-            });
-            Future<OverlayDO> second = executor.submit(() -> {
-                ready.countDown();
-                try {
-                    assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException("等待缺行并发发布启动被中断", e);
-                }
-                return transactions.execute(status -> directService.publish(
-                        "deepseek-chat", true, "high", "并发显示名", true));
-            });
-            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
-            start.countDown();
-
-            // 两次请求均成功即证明未发生缺行插入死锁；相同请求值使最终状态确定。
-            assertThat(first.get(15, TimeUnit.SECONDS))
-                    .extracting(OverlayDO::modelId, OverlayDO::isAvailable,
-                            OverlayDO::defaultLevel, OverlayDO::displayName)
-                    .containsExactly("deepseek-chat", true, "high", "并发显示名");
-            assertThat(second.get(15, TimeUnit.SECONDS))
-                    .extracting(OverlayDO::modelId, OverlayDO::isAvailable,
-                            OverlayDO::defaultLevel, OverlayDO::displayName)
-                    .containsExactly("deepseek-chat", true, "high", "并发显示名");
-            OverlayDO actual = overlays.find("deepseek-chat").orElseThrow();
-            assertThat(actual.modelId()).isEqualTo("deepseek-chat");
-            assertThat(actual.isAvailable()).isTrue();
-            assertThat(actual.defaultLevel()).isEqualTo("high");
-            assertThat(actual.displayName()).isEqualTo("并发显示名");
-            assertThat(audits("admin.model.defaults.updated")).hasSize(2);
-        } finally {
-            start.countDown();
-            emptyReads.countDown();
-            executor.shutdownNow();
-            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
-        }
+        assertConcurrentPublishesWithoutDeadlock(false);
     }
 
     @Test
@@ -433,6 +364,85 @@ class ModelAdminIT extends ItBase {
                 .andExpect(status().isOk());
         assertThat(findModel(listModels(), "custom-model").path("state").asText())
                 .isEqualTo("disabled");
+    }
+
+    private void assertConcurrentPublishesWithoutDeadlock(boolean existingRow) throws Exception {
+        TransactionTemplate transactions = new TransactionTemplate(transactionManager);
+        for (int round = 1; round <= 3; round++) {
+            String modelId = "deepseek-chat-concurrent-"
+                    + (existingRow ? "existing-" : "missing-") + round;
+            if (existingRow) {
+                overlays.upsertDefaults(modelId, false, "off");
+                overlays.updateDisplayName(modelId, "已有显示名");
+            }
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+            CountDownLatch writesReady = new CountDownLatch(2);
+            OverlayRepository observed = new OverlayRepository(jdbc) {
+                @Override
+                public void upsertDefaults(String modelId, boolean isAvailable, String defaultLevel) {
+                    // 屏障位于原子 upsert 之前：两事务已完成普通快照读取，且都尚未持行锁。
+                    writesReady.countDown();
+                    await(writesReady, "等待两个发布事务到达原子写入点");
+                    super.upsertDefaults(modelId, isAvailable, defaultLevel);
+                }
+            };
+            OverlayAdminService directService = new OverlayAdminService(observed, models, audit);
+            ExecutorService executor = Executors.newFixedThreadPool(2);
+            try {
+                Future<OverlayDO> first = executor.submit(() -> {
+                    ready.countDown();
+                    await(start, "等待并发发布启动");
+                    return transactions.execute(status -> directService.publish(
+                            modelId, true, "high", "并发显示名", true));
+                });
+                Future<OverlayDO> second = executor.submit(() -> {
+                    ready.countDown();
+                    await(start, "等待并发发布启动");
+                    return transactions.execute(status -> directService.publish(
+                            modelId, true, "high", "并发显示名", true));
+                });
+                await(ready, "等待两个发布线程就绪");
+                start.countDown();
+
+                // 每轮都单独等待两个真实事务提交；任何死锁都会让对应 Future 失败。
+                assertThat(first.get(15, TimeUnit.SECONDS))
+                        .as("第 %d 轮首次发布", round)
+                        .extracting(OverlayDO::modelId, OverlayDO::isAvailable,
+                                OverlayDO::defaultLevel, OverlayDO::displayName)
+                        .containsExactly(modelId, true, "high", "并发显示名");
+                assertThat(second.get(15, TimeUnit.SECONDS))
+                        .as("第 %d 轮第二次发布", round)
+                        .extracting(OverlayDO::modelId, OverlayDO::isAvailable,
+                                OverlayDO::defaultLevel, OverlayDO::displayName)
+                        .containsExactly(modelId, true, "high", "并发显示名");
+                assertThat(overlays.find(modelId).orElseThrow())
+                        .as("第 %d 轮数据库实际行", round)
+                        .extracting(OverlayDO::modelId, OverlayDO::isAvailable,
+                                OverlayDO::defaultLevel, OverlayDO::displayName)
+                        .containsExactly(modelId, true, "high", "并发显示名");
+                assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM system_audit_event"
+                                + " WHERE action = ? AND subject_id = ?",
+                        Integer.class, "admin.model.defaults.updated", modelId))
+                        .as("第 %d 轮审计条数", round)
+                        .isEqualTo(2);
+            } finally {
+                start.countDown();
+                writesReady.countDown();
+                executor.shutdownNow();
+                assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
+        }
+    }
+
+    private static void await(CountDownLatch latch, String message) {
+        try {
+            assertThat(latch.await(5, TimeUnit.SECONDS)).as(message).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(message + "被中断", e);
+        }
     }
 
     private List<Map<String, Object>> audits(String action) {

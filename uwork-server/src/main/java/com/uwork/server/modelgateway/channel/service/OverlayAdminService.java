@@ -30,7 +30,7 @@ public class OverlayAdminService {
         this.audit = audit;
     }
 
-    /** 同一事务内先原子建行再锁定覆盖行后计算发布；返回值与审计后值以重读实际行为准。 */
+    /** 先读普通快照，再原子写默认值取得排他锁；显示名按需单独写，最后持锁重读实际行。 */
     @Transactional
     public OverlayDO publish(
             String modelId,
@@ -52,10 +52,8 @@ public class OverlayAdminService {
                 throw rejected("default_level 不在模型真实支持档位内：" + modelId);
             }
         });
-        boolean rowCreated = overlays.ensureRow(modelId);
-        OverlayDO existing = overlays.findForUpdate(modelId)
-                .orElseThrow(() -> new IllegalStateException("模型覆盖建行后无法锁定：" + modelId));
-        String nextDisplayName = existing.displayName();
+        OverlayDO beforeRow = overlays.find(modelId).orElse(null);
+        String nextDisplayName = null;
         if (displayNamePresent) {
             String trimmed = StrUtil.trimToEmpty(displayName);
             if (trimmed.isEmpty()) {
@@ -67,13 +65,14 @@ public class OverlayAdminService {
                 nextDisplayName = trimmed;
             }
         }
-        Map<String, Object> before = rowCreated ? null : changes(
-                existing.isAvailable(), existing.defaultLevel(), existing.displayName());
-        OverlayDO row = new OverlayDO(
-                modelId, isAvailable, defaultLevel, nextDisplayName, null);
-        overlays.upsert(row, displayNamePresent);
-        OverlayDO actual = overlays.find(modelId)
+        overlays.upsertDefaults(modelId, isAvailable, defaultLevel);
+        if (displayNamePresent) {
+            overlays.updateDisplayName(modelId, nextDisplayName);
+        }
+        OverlayDO actual = overlays.findForUpdate(modelId)
                 .orElseThrow(() -> new IllegalStateException("模型覆盖写入后无法重读：" + modelId));
+        Map<String, Object> before = beforeRow == null ? null : changes(
+                beforeRow.isAvailable(), beforeRow.defaultLevel(), beforeRow.displayName());
         audit.write(
                 "admin.model.defaults.updated",
                 "model_overlay",

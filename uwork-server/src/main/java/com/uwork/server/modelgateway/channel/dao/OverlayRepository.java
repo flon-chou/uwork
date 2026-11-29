@@ -18,26 +18,21 @@ public class OverlayRepository {
         this.jdbc = jdbc;
     }
 
-    /**
-     * 加锁前原子确保覆盖行存在；INSERT IGNORE 并发同键安全，避免缺行 FOR UPDATE 间隙锁互卡。
-     * 返回本次是否新建，供调用方保留原缺行时的审计前值语义。
-     */
-    public boolean ensureRow(String modelId) {
-        return jdbc.update(
-                "INSERT IGNORE INTO business_model_overlay (model_id) VALUES (?)",
-                modelId) == 1;
+    /** 原子写入业务默认值并取得行排他锁；SQL 不读取或写入 display_name。 */
+    public void upsertDefaults(String modelId, boolean isAvailable, String defaultLevel) {
+        jdbc.update(
+                "INSERT INTO business_model_overlay (model_id, is_available, default_level)"
+                        + " VALUES (?, ?, ?)"
+                        + " ON DUPLICATE KEY UPDATE is_available = VALUES(is_available),"
+                        + " default_level = VALUES(default_level)",
+                modelId, isAvailable, defaultLevel);
     }
 
-    /** 写入业务默认值；缺省 display_name 字段时，更新分支绝不触碰现有显示名覆盖。 */
-    public void upsert(OverlayDO row, boolean displayNamePresent) {
+    /** 仅在请求显式携带显示名时调用；空值表示恢复自动命名。 */
+    public void updateDisplayName(String modelId, String value) {
         jdbc.update(
-                "INSERT INTO business_model_overlay (model_id, is_available, default_level, display_name)"
-                        + " VALUES (?, ?, ?, ?)"
-                        + " ON DUPLICATE KEY UPDATE is_available = VALUES(is_available),"
-                        + " default_level = VALUES(default_level),"
-                        + " display_name = IF(?, VALUES(display_name), display_name)",
-                row.modelId(), row.isAvailable(), row.defaultLevel(), row.displayName(),
-                displayNamePresent);
+                "UPDATE business_model_overlay SET display_name = ? WHERE model_id = ?",
+                value, modelId);
     }
 
     public List<OverlayDO> list() {
@@ -69,7 +64,7 @@ public class OverlayRepository {
                 .findFirst();
     }
 
-    /** 读改写必须在调用方事务内持锁至提交，避免并发发布使用过期的显示名覆盖。 */
+    /** 原子写入后持排他锁重读实际行；此时不存在共享锁升级。 */
     public Optional<OverlayDO> findForUpdate(String modelId) {
         return jdbc.query(
                         "SELECT model_id, is_available, default_level, display_name, updated_at"

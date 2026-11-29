@@ -18,6 +18,16 @@ public class OverlayRepository {
         this.jdbc = jdbc;
     }
 
+    /**
+     * 加锁前原子确保覆盖行存在；INSERT IGNORE 并发同键安全，避免缺行 FOR UPDATE 间隙锁互卡。
+     * 返回本次是否新建，供调用方保留原缺行时的审计前值语义。
+     */
+    public boolean ensureRow(String modelId) {
+        return jdbc.update(
+                "INSERT IGNORE INTO business_model_overlay (model_id) VALUES (?)",
+                modelId) == 1;
+    }
+
     /** 写入业务默认值；缺省 display_name 字段时，更新分支绝不触碰现有显示名覆盖。 */
     public void upsert(OverlayDO row, boolean displayNamePresent) {
         jdbc.update(

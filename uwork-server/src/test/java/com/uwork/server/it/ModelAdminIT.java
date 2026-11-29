@@ -150,6 +150,13 @@ class ModelAdminIT extends ItBase {
         CountDownLatch readAttempt = new CountDownLatch(1);
         OverlayRepository observed = new OverlayRepository(jdbc) {
             @Override
+            public boolean ensureRow(String modelId) {
+                // 建行是发布事务首个仓储调用；已有行时它也会先等待外层行锁。
+                readAttempt.countDown();
+                return super.ensureRow(modelId);
+            }
+
+            @Override
             public Optional<OverlayDO> find(String modelId) {
                 Optional<OverlayDO> row = super.find(modelId);
                 readAttempt.countDown();
@@ -199,6 +206,80 @@ class ModelAdminIT extends ItBase {
                     .isEqualTo("锁内显示名");
         } finally {
             start.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void concurrentFirstPublishCreatesMissingRowsWithoutDeadlock() throws Exception {
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch emptyReads = new CountDownLatch(2);
+        OverlayRepository observed = new OverlayRepository(jdbc) {
+            @Override
+            public Optional<OverlayDO> findForUpdate(String modelId) {
+                Optional<OverlayDO> row = super.findForUpdate(modelId);
+                if (row.isEmpty()) {
+                    // 固定复现旧路径：两个事务都持有缺行间隙锁后才尝试同键插入。
+                    emptyReads.countDown();
+                    try {
+                        assertThat(emptyReads.await(5, TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("等待缺行并发读取被中断", e);
+                    }
+                }
+                return row;
+            }
+        };
+        OverlayAdminService directService = new OverlayAdminService(observed, models, audit);
+        TransactionTemplate transactions = new TransactionTemplate(transactionManager);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<OverlayDO> first = executor.submit(() -> {
+                ready.countDown();
+                try {
+                    assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("等待缺行并发发布启动被中断", e);
+                }
+                return transactions.execute(status -> directService.publish(
+                        "deepseek-chat", true, "high", "并发显示名", true));
+            });
+            Future<OverlayDO> second = executor.submit(() -> {
+                ready.countDown();
+                try {
+                    assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("等待缺行并发发布启动被中断", e);
+                }
+                return transactions.execute(status -> directService.publish(
+                        "deepseek-chat", true, "high", "并发显示名", true));
+            });
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            // 两次请求均成功即证明未发生缺行插入死锁；相同请求值使最终状态确定。
+            assertThat(first.get(15, TimeUnit.SECONDS))
+                    .extracting(OverlayDO::modelId, OverlayDO::isAvailable,
+                            OverlayDO::defaultLevel, OverlayDO::displayName)
+                    .containsExactly("deepseek-chat", true, "high", "并发显示名");
+            assertThat(second.get(15, TimeUnit.SECONDS))
+                    .extracting(OverlayDO::modelId, OverlayDO::isAvailable,
+                            OverlayDO::defaultLevel, OverlayDO::displayName)
+                    .containsExactly("deepseek-chat", true, "high", "并发显示名");
+            OverlayDO actual = overlays.find("deepseek-chat").orElseThrow();
+            assertThat(actual.modelId()).isEqualTo("deepseek-chat");
+            assertThat(actual.isAvailable()).isTrue();
+            assertThat(actual.defaultLevel()).isEqualTo("high");
+            assertThat(actual.displayName()).isEqualTo("并发显示名");
+            assertThat(audits("admin.model.defaults.updated")).hasSize(2);
+        } finally {
+            start.countDown();
+            emptyReads.countDown();
             executor.shutdownNow();
             assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }

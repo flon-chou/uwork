@@ -30,7 +30,7 @@ public class OverlayAdminService {
         this.audit = audit;
     }
 
-    /** 同一事务内先锁定覆盖行再计算发布；返回值与审计后值以重读实际行为准。 */
+    /** 同一事务内先原子建行再锁定覆盖行后计算发布；返回值与审计后值以重读实际行为准。 */
     @Transactional
     public OverlayDO publish(
             String modelId,
@@ -52,8 +52,10 @@ public class OverlayAdminService {
                 throw rejected("default_level 不在模型真实支持档位内：" + modelId);
             }
         });
-        OverlayDO existing = overlays.findForUpdate(modelId).orElse(null);
-        String nextDisplayName = existing == null ? null : existing.displayName();
+        boolean rowCreated = overlays.ensureRow(modelId);
+        OverlayDO existing = overlays.findForUpdate(modelId)
+                .orElseThrow(() -> new IllegalStateException("模型覆盖建行后无法锁定：" + modelId));
+        String nextDisplayName = existing.displayName();
         if (displayNamePresent) {
             String trimmed = StrUtil.trimToEmpty(displayName);
             if (trimmed.isEmpty()) {
@@ -65,7 +67,7 @@ public class OverlayAdminService {
                 nextDisplayName = trimmed;
             }
         }
-        Map<String, Object> before = existing == null ? null : changes(
+        Map<String, Object> before = rowCreated ? null : changes(
                 existing.isAvailable(), existing.defaultLevel(), existing.displayName());
         OverlayDO row = new OverlayDO(
                 modelId, isAvailable, defaultLevel, nextDisplayName, null);

@@ -19,7 +19,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
-/** 覆盖层发布先锁后写，并以数据库实际行生成返回值与审计后值。 */
+/** 覆盖层发布先建行后锁再写，并以数据库实际行生成返回值与审计后值。 */
 class OverlayAdminServiceTest {
 
     private final StubOverlayRepository overlays = new StubOverlayRepository();
@@ -40,7 +40,7 @@ class OverlayAdminServiceTest {
         OverlayDO returned = service.publish(
                 "deepseek-chat", false, "off", "请求显示名", true);
 
-        assertThat(overlays.calls).containsExactly("findForUpdate", "upsert", "find");
+        assertThat(overlays.calls).containsExactly("ensureRow", "findForUpdate", "upsert", "find");
         assertThat(overlays.displayNamePresent).isTrue();
         assertThat(returned).isEqualTo(overlays.persisted);
         assertThat(returned.updatedAt())
@@ -70,6 +70,12 @@ class OverlayAdminServiceTest {
 
         private StubOverlayRepository() {
             super(null);
+        }
+
+        @Override
+        public boolean ensureRow(String modelId) {
+            calls.add("ensureRow");
+            return false;
         }
 
         @Override

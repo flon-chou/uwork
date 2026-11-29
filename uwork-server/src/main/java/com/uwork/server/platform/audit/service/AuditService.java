@@ -29,8 +29,12 @@ public class AuditService implements com.uwork.server.common.AuditPort {
 
     private final JdbcTemplate jdbc;
 
-    public AuditService(JdbcTemplate jdbc) {
+    /** 自身代理（T3 端口合并后方法内转发须经代理，否则 REQUIRES_NEW 独立提交语义失效）。 */
+    private final AuditService self;
+
+    public AuditService(JdbcTemplate jdbc, @org.springframework.context.annotation.Lazy AuditService self) {
         this.jdbc = jdbc;
+        this.self = self;
     }
 
     public void append(String action, String accountId, String ip, Map<String, Object> detail) {
@@ -326,12 +330,12 @@ public class AuditService implements com.uwork.server.common.AuditPort {
 
     @Override
     public void deniedAccess(String accountId, String path) {
-        appendDenied("admin.access.denied", accountId, "", Map.of("path", path));
+        self.appendDenied("admin.access.denied", accountId, "", Map.of("path", path));
     }
 
     @Override
     public void denied(String action, String subjectType, String subjectId, Map<String, Object> detail) {
         String operator = OperatorContext.operatorIdOrNull();
-        appendOperatorDenied(action, operator == null ? "unknown" : operator, subjectType, subjectId, detail);
+        self.appendOperatorDenied(action, operator == null ? "unknown" : operator, subjectType, subjectId, detail);
     }
 }

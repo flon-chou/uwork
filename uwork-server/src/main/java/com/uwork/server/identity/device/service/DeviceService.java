@@ -33,6 +33,14 @@ public class DeviceService implements com.uwork.server.common.DevicePort {
                 .orElseThrow(() -> new IllegalArgumentException("设备与登录账号不一致"));
     }
 
+    @Override
+    public boolean isActiveOwnedBy(String deviceId, String accountId) {
+        return devices.findById(deviceId)
+                .filter(row -> accountId.equals(row.accountId()))
+                .filter(row -> "active".equals(row.status()))
+                .isPresent();
+    }
+
     /**
      * 注册设备：同账号同指纹已注册则回读既有行（§7.14 同设备重装场景）；
      * 吊销不复活（T03/§7.14）：revoked 行拒绝回读、拒绝新建（换新密钥重新登记）。

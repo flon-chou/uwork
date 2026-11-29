@@ -58,7 +58,9 @@ public class DiagnosticsIngestionController {
         if (deviceId == null || deviceId.isBlank()) {
             throw invalid("device_id 必填");
         }
-        devices.requireActiveDeviceOwnedBy(deviceId, principal.accountId());
+        if (!devices.isActiveOwnedBy(deviceId, principal.accountId())) {
+            throw invalid("设备与登录账号不一致");
+        }
         if (principal.deviceId() != null && !principal.deviceId().equals(deviceId)) {
             throw invalid("设备与登录会话不一致");
         }

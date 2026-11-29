@@ -55,7 +55,7 @@ class NonDevConfigurationIT {
                 },
                 environment,
                 new ChannelKeyCipher("cEctvwGLXtPnMQ2sJh3Nq1bF0yTaWzDeRkVmQ9HgLmQ="),
-                new com.uwork.server.platform.audit.service.AuditService(new JdbcTemplate(dataSource)),
+                new com.uwork.server.platform.audit.service.AuditService(new JdbcTemplate(dataSource), null),
                 new tools.jackson.databind.ObjectMapper(),
                 new com.uwork.server.platform.mail.service.MailConnectionTester());
     }

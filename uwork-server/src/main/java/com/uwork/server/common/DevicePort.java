@@ -6,6 +6,9 @@ package com.uwork.server.common;
  */
 public interface DevicePort {
 
-    /** 要求设备存在、属登录账号且 active；任一不满足抛 IllegalArgumentException。 */
+    /** 要求设备存在、属登录账号且 active；任一不满足抛 IllegalArgumentException（审计 ingestion 语义）。 */
     void requireActiveDeviceOwnedBy(String deviceId, String accountId);
+
+    /** 纯判定：设备存在、属登录账号且 active（诊断 ingestion 据此自行抛域异常）。 */
+    boolean isActiveOwnedBy(String deviceId, String accountId);
 }

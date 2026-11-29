@@ -148,7 +148,7 @@ class AuditIT extends ItBase {
             try {
                 Path source =
                         Path.of(
-                                "src/main/java/com/uwork/server/audit/AuditService.java");
+                                "src/main/java/com/uwork/server/platform/audit/service/AuditService.java");
                 String code = Files.readString(source);
                 return code.contains("UPDATE system_audit_event")
                         || code.contains("DELETE FROM system_audit_event");

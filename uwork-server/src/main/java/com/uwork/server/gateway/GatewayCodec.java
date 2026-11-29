@@ -10,7 +10,9 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 网关编解码（P-2，DECISION-24 平移旧仓 codec 结构：严格模型身份＋白名单透传＋参数映射数据驱动）。
+ * 网关编解码：严格解码＋上游编码。白名单即入口 DTO 字段面（GatewayChatRequest、
+ * AnthropicMessagesRequest 的全部字段，中继链路重设计 2026-11-29）——不再维护逐渠道透传
+ * 列表与字段改名，各渠道已验证字段以 PoC-1 金样本请求测试登记。
  * 响应侧 SSE chunk 原样中继（逐帧转发不重编码）。
  */
 @Component

@@ -15,6 +15,10 @@
     {"name": "full-frame-wrapper", "frame": {"id": "x", "choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 2}},
       "expect": {"input": 7, "output": 2, "cacheRead": null, "cacheWrite": null, "reasoning": null, "precision": "MEASURED", "sourceForm": "openai"}},
     {"name": "unknown-form", "usage": {"tokens_in": 1, "tokens_out": 2},
+      "expect": {"input": null, "output": null, "cacheRead": null, "cacheWrite": null, "reasoning": null, "precision": "UNKNOWN", "sourceForm": "unknown"}},
+    {"name": "anthropic-input-not-numeric", "usage": {"input_tokens": null, "output_tokens": 3},
+      "expect": {"input": null, "output": null, "cacheRead": null, "cacheWrite": null, "reasoning": null, "precision": "UNKNOWN", "sourceForm": "unknown"}},
+    {"name": "anthropic-input-missing", "usage": {"output_tokens": 3, "cache_read_input_tokens": 4},
       "expect": {"input": null, "output": null, "cacheRead": null, "cacheWrite": null, "reasoning": null, "precision": "UNKNOWN", "sourceForm": "unknown"}}
   ]
 }

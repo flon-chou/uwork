@@ -3,15 +3,16 @@ package com.uwork.server.gateway;
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
 import com.uwork.server.billing.GuardService;
+import com.uwork.server.billing.PricingSnapshot;
 import com.uwork.server.billing.UsageObserver;
-import com.uwork.server.pricing.dto.DimensionPrices;
 import com.uwork.server.gateway.AdmissionService.Admission;
 import com.uwork.server.gateway.ChannelRouter.Candidate;
-import com.uwork.server.gateway.UpstreamClient.UpstreamResponse;
-import java.nio.charset.StandardCharsets;
+import com.uwork.server.pricing.PricingCalculator;
+import com.uwork.server.pricing.dto.TokenUsage;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
+import java.util.function.Function;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -26,9 +27,11 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
  * ＋Anthropic 编解码 POST /api/v1/model-gateway/anthropic/v1/messages（2026-11-22 用户裁定
  * 网关兼容 Anthropic 协议；官方 Anthropic 协议类直指后者，鉴权双头 x-api-key 优先/回落
  * Authorization Bearer——钉版 anthropic SDK 的 api_key 实发 Bearer）。
- * 链路：令牌鉴权→四关联→严格模型（ChannelRouter 候选序）→守卫→admitted 先落库→
- * 适配器参数映射→上游发送→错误分类重试/等权候选快照切换（PoC-5：切换前守卫复检、失败尝试不计费、
- * 每次实际尝试独立 retry_seq、穷尽显式错误）→SSE 逐帧中继（StreamingResponseBody）。
+ * 链路：令牌鉴权→解码（入口 DTO 字段面即白名单）→候选（ChannelRouter：等权随机＋健康度排序）→
+ * 守卫与 admitted 先落库→重放裁决（409 BILLING_CALL_REPLAYED）→候选尝试环（AttemptRunner：
+ * 失败分类、退避、渠道健康度、切换前守卫复检、失败尝试不计费）→SSE 逐帧中继与流中观测→
+ * 结算收尾并写访问日志与指标（中继链路重设计，2026-11-29）。本类只做编排：字段解析在
+ * UsageNormalizer，失败判定在 FailureClassifier，重试节奏在 Backoff。
  * 两口共用同一准入/守卫/结算链；协议差异收敛在解码、上游编码/发送与用量帧归并三个分支点。
  */
 @RestController
@@ -37,10 +40,8 @@ public class GatewayController {
     private final AdmissionService admission;
     private final ChannelRouter router;
     private final ModelAdapterService models;
-    private final ChannelAdapterService adapters;
     private final AttemptRunner attemptRunner;
     private final GatewayCodec codec;
-    private final UpstreamClient upstream;
     private final GuardService guard;
     private final MeteringEndpoint metering;
     private final UsageNormalizer usageNormalizer;
@@ -52,10 +53,8 @@ public class GatewayController {
             AdmissionService admission,
             ChannelRouter router,
             ModelAdapterService models,
-            ChannelAdapterService adapters,
             AttemptRunner attemptRunner,
             GatewayCodec codec,
-            UpstreamClient upstream,
             GuardService guard,
             MeteringEndpoint metering,
             UsageNormalizer usageNormalizer,
@@ -66,10 +65,8 @@ public class GatewayController {
         this.admission = admission;
         this.router = router;
         this.models = models;
-        this.adapters = adapters;
         this.attemptRunner = attemptRunner;
         this.codec = codec;
-        this.upstream = upstream;
         this.guard = guard;
         this.metering = metering;
         this.usageNormalizer = usageNormalizer;
@@ -118,7 +115,7 @@ public class GatewayController {
         return serve(token, replyId, requestId, rawBody, true);
     }
 
-    /** 两口共用主链：解码→干跑（含协议一致性）→准入→故障转移发送→逐帧中继观测→结算收尾。 */
+    /** 两口共用主链：解码→候选排序→准入→重放裁决→候选尝试环→逐帧中继观测→结算收尾＋访问日志与指标。 */
     private ResponseEntity<StreamingResponseBody> serve(
             String token, String replyId, String requestId, byte[] rawBody, boolean anthropic) {
         long startedAt = System.nanoTime();
@@ -137,6 +134,7 @@ public class GatewayController {
                 openaiRequest = codec.decode(rawBody);
             }
         } catch (IllegalArgumentException e) {
+            metrics.reject(ApiError.GATEWAY_PARAM_REJECTED);
             throw new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, e.getMessage());
         }
         String model = anthropic ? anthropicRequest.model() : openaiRequest.model();
@@ -144,8 +142,17 @@ public class GatewayController {
         String digest = GatewayCodec.digestOf(rawBody);
         String requiredProtocol = anthropic ? Protocol.ANTHROPIC : Protocol.OPENAI;
         models.requireGatewayReady(model);
+        // 候选序在此排定（等权随机＋健康度），准入按该序落库，尝试环按同一序发送
         List<Candidate> candidates = router.route(model, requiredProtocol);
-        Admission adm = admission.admit(token, replyId, requestId, model, digest, stream, candidates);
+        Admission adm;
+        try {
+            adm = admission.admit(token, replyId, requestId, model, digest, stream, candidates);
+        } catch (ApiException e) {
+            if (ApiError.BILLING_CALL_CONFLICT.equals(e.code())) {
+                metrics.conflict();
+            }
+            throw e;
+        }
         if (adm.replayed()) {
             metrics.replay();
             throw ReplayResponder.replayed(adm.requestId());
@@ -156,17 +163,30 @@ public class GatewayController {
 
         final GatewayChatRequest openaiReq = openaiRequest;
         final AnthropicMessagesRequest anthropicReq = anthropicRequest;
-        java.util.function.Function<Candidate, byte[]> encodeCandidate = anthropic
+        Function<Candidate, byte[]> encodeCandidate = anthropic
                 ? candidate -> codec.encodeAnthropicUpstream(anthropicReq, candidate.upstreamModelId())
                 : candidate -> codec.encodeUpstream(openaiReq, candidate.upstreamModelId());
         AttemptRunner.SentAttempt sent;
         try {
             sent = attemptRunner.run(adm, candidates, encodeCandidate, stream, anthropic);
+        } catch (AttemptRunner.Failure failure) {
+            // 尝试环终局失败（上游拒绝用户参数／候选穷尽／均无该模型）：同样是已准入的调用，
+            // 留一行访问日志与结果指标（§6.9「每次调用一行」），错误体摘要只回客户端不进日志
+            accessLog.log(callLog(adm, failure.lastChannelId(), failure.attempts(), stream, anthropic,
+                    outcomeOf(failure), failure.status().value(), null, startedAt, null));
+            metrics.recordCall(outcomeOf(failure), protocolOf(anthropic), stream,
+                    Duration.ofNanos(System.nanoTime() - startedAt));
+            if (ApiError.GATEWAY_UPSTREAM_REJECTED.equals(failure.code())) {
+                metrics.reject(failure.code());
+            }
+            throw failure;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
                     "等待重试退避时被中断");
         }
+        // 上游已受理＝首批响应字节到达，即访问日志的首字节时延口径
+        long acceptedAt = System.nanoTime();
         String upstreamRequestId =
                 sent.response().headers().firstValue("x-request-id").orElse(null);
         metering.onUpstreamAccepted(adm.requestId(), sent.retrySeq(), upstreamRequestId, stream);
@@ -178,10 +198,7 @@ public class GatewayController {
                 : MediaType.parseMediaType(sent.response().contentType());
         StreamingResponseBody body = out -> {
             // 尝试子集快照（单模型）——估算/实测观测共用同一冻结价（旧平铺读法对新结构恒得零价）
-            com.uwork.server.billing.PricingSnapshot.ModelPriceSet attemptPrice =
-                    com.uwork.server.billing.PricingSnapshot
-                            .fromJson(adm.pricingSnapshot())
-                            .only();
+            PricingSnapshot.ModelPriceSet attemptPrice = PricingSnapshot.fromJson(adm.pricingSnapshot()).only();
             final long[] lastEstimatedChars = {0};
             // Anthropic 用量分帧（message_start 持 input/message_delta 持 output）经累积器归一；
             // OpenAI usage 帧为完整对象直接实测（§5.5.2-3/4；§6.9 用量映射）
@@ -195,13 +212,12 @@ public class GatewayController {
                         // 无 usage 帧按已收输出估算（每 512 字符节流），EOF 前即可拒绝后续调用
                         (dataLine, receivedChars) -> {
                             try {
-                                java.math.BigDecimal observedCredits;
+                                BigDecimal observedCredits;
                                 if (anthropicUsage != null) {
                                     anthropicUsage.onDataFrame(dataLine);
                                     NormalizedUsage partial = anthropicUsage.current();
                                     if (partial != null && partial.measured()) {
-                                        observedCredits = usageNormalizer.credits(partial, attemptPrice.prices(),
-                                                attemptPrice.cacheInPromptTokens());
+                                        observedCredits = measuredObservedCredits(partial, attemptPrice);
                                     } else if (receivedChars - lastEstimatedChars[0] < 512) {
                                         return;
                                     } else {
@@ -213,8 +229,8 @@ public class GatewayController {
                                                 attemptPrice.cacheInPromptTokens());
                                     }
                                 } else if (dataLine.contains("\"usage\"")) {
-                                    observedCredits = usageNormalizer.observeCredits(dataLine, attemptPrice.prices(),
-                                            attemptPrice.cacheInPromptTokens());
+                                    observedCredits = measuredObservedCredits(
+                                            usageNormalizer.normalize(dataLine), attemptPrice);
                                 } else {
                                     if (receivedChars - lastEstimatedChars[0] < 512) {
                                         return;
@@ -253,29 +269,60 @@ public class GatewayController {
                                     attemptPrice.cacheInPromptTokens()));
                 }
                 metering.onCallFinished(adm.requestId(), sent.retrySeq(), finalUsage);
-                accessLog.log(callLog(adm, sent, stream, anthropic, "ended", 200, startedAt, finalUsage));
-                metrics.recordCall("ended", anthropic ? "anthropic" : "openai", stream,
+                accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, stream, anthropic,
+                        "ended", 200, millisBetween(startedAt, acceptedAt), startedAt, finalUsage));
+                metrics.recordCall("ended", protocolOf(anthropic), stream,
                         Duration.ofNanos(System.nanoTime() - startedAt));
             } catch (java.io.IOException relayFailure) {
                 // T08 恢复-4/5：流中异常（上游断连/体流超时/客户端断开）一律汇入同一持久化收尾——
                 // 不让调用悬挂在 streaming 态；失败尝试不计费，成本不混用户消费
                 metering.onCallInterrupted(adm.requestId(), sent.retrySeq());
-                accessLog.log(callLog(adm, sent, stream, anthropic, "interrupted", null, startedAt, null));
-                metrics.recordCall("interrupted", anthropic ? "anthropic" : "openai", stream,
+                accessLog.log(callLog(adm, sent.channel().id(), sent.retrySeq() + 1, stream, anthropic,
+                        "interrupted", null, millisBetween(startedAt, acceptedAt), startedAt, null));
+                metrics.recordCall("interrupted", protocolOf(anthropic), stream,
                         Duration.ofNanos(System.nanoTime() - startedAt));
             }
         };
         return ResponseEntity.ok().contentType(contentType).body(body);
     }
 
-    /** 组装访问日志载荷（软件设计 §6.9）：只取标识、计量与结果，不含正文。 */
-    private GatewayCallLog callLog(Admission adm, AttemptRunner.SentAttempt sent, boolean stream, boolean anthropic,
-            String outcome, Integer httpStatus, long startedAt, String usageJson) {
+    /** 尝试环终局失败的结果名：上游拒绝用户参数＝rejected，候选穷尽／均无该模型＝unavailable。 */
+    static String outcomeOf(AttemptRunner.Failure failure) {
+        return ApiError.GATEWAY_UPSTREAM_REJECTED.equals(failure.code()) ? "rejected" : "unavailable";
+    }
+
+    /**
+     * 实测在途观测：归一后的累计用量 × 尝试冻结价。未实测（输入不可识别）或无价格返回 0，
+     * 由估算路径接管；字段解析不在此处做（UsageNormalizer 的唯一职责）。
+     */
+    static BigDecimal measuredObservedCredits(NormalizedUsage usage, PricingSnapshot.ModelPriceSet attemptPrice) {
+        if (usage == null || !usage.measured() || attemptPrice == null) {
+            return BigDecimal.ZERO;
+        }
+        return PricingCalculator.rawCredits(
+                new TokenUsage(usage.input(), usage.output(), usage.cacheRead(), usage.cacheWrite()),
+                attemptPrice.prices(), List.of(), attemptPrice.cacheInPromptTokens());
+    }
+
+    /**
+     * 组装访问日志载荷（软件设计 §6.9）：只取标识、计量与结果，不含正文、提示词与上游原始响应。
+     * http_status 是回给客户端的状态；ttfbMs 为上游受理时延，未到达上游受理的失败为 null。
+     */
+    private GatewayCallLog callLog(Admission adm, String channelId, int attempts, boolean stream, boolean anthropic,
+            String outcome, Integer httpStatus, Long ttfbMs, long startedAt, String usageJson) {
         NormalizedUsage usage = usageNormalizer.normalize(usageJson);
-        return new GatewayCallLog(adm.requestId(), adm.replyId(), adm.modelId(), sent.channel().id(),
-                anthropic ? "anthropic" : "openai", stream, sent.retrySeq() + 1, outcome, httpStatus, null,
+        return new GatewayCallLog(adm.requestId(), adm.replyId(), adm.modelId(), channelId,
+                protocolOf(anthropic), stream, attempts, outcome, httpStatus, ttfbMs,
                 (System.nanoTime() - startedAt) / 1_000_000, usage.input(), usage.output(), usage.cacheRead(),
                 usage.cacheWrite(), usage.precision().name().toLowerCase());
+    }
+
+    private static String protocolOf(boolean anthropic) {
+        return anthropic ? "anthropic" : "openai";
+    }
+
+    private static Long millisBetween(long startedAt, long endAt) {
+        return (endAt - startedAt) / 1_000_000;
     }
 
     private static int rawBodyLength(String digest, byte[] rawBody) {

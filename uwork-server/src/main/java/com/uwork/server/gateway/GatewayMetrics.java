@@ -7,6 +7,7 @@ import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import org.springframework.stereotype.Component;
 
 /** 网关指标（软件设计 §6.9 可观测）：标签只取低基数值，渠道以 ID 为标签。 */
@@ -14,7 +15,7 @@ import org.springframework.stereotype.Component;
 public class GatewayMetrics {
 
     private final MeterRegistry registry;
-    private final Map<String, Boolean> healthy = new ConcurrentHashMap<>();
+    private final Map<String, BooleanSupplier> healthy = new ConcurrentHashMap<>();
 
     public GatewayMetrics(MeterRegistry registry) {
         this.registry = registry;
@@ -61,11 +62,21 @@ public class GatewayMetrics {
         Counter.builder("uwork.gateway.channel_fault").tag("reason", reason).register(registry).increment();
     }
 
-    /** 渠道健康度仪表：1 健康、0 冷却。 */
+    /** 渠道健康度仪表：1 健康、0 冷却（固定值版本，供一次性快照使用）。 */
     public void health(String channelId, boolean isHealthy) {
+        health(channelId, () -> isHealthy);
+    }
+
+    /**
+     * 渠道健康度仪表：按需读取供应器，冷却到期等状态变化无需重复上报即自动反映。
+     * 仪表强引用状态表：Micrometer 默认弱引用状态对象，被回收后读数会变 NaN。
+     */
+    public void health(String channelId, BooleanSupplier isHealthy) {
         healthy.put(channelId, isHealthy);
-        Gauge.builder("uwork.gateway.channel_health", () -> Boolean.TRUE.equals(healthy.get(channelId)) ? 1 : 0)
+        Gauge.builder("uwork.gateway.channel_health", healthy,
+                        state -> state.get(channelId).getAsBoolean() ? 1 : 0)
                 .tag("channel", channelId)
+                .strongReference(true)
                 .register(registry);
     }
 }

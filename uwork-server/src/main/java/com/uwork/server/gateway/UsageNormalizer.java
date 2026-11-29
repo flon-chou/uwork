@@ -1,16 +1,14 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.pricing.PricingCalculator;
-import com.uwork.server.pricing.dto.DimensionPrices;
-import com.uwork.server.pricing.dto.TokenUsage;
-import java.math.BigDecimal;
-import java.util.List;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** 全链路唯一的用量归一点：按字段形态探测，不按供应商标识（软件设计 §5.4.2 字段面登记）。 */
+/**
+ * 全链路唯一的用量归一点：按字段形态探测，不按供应商标识（软件设计 §5.4.2 字段面登记）。
+ * 只做识别与形态转换，不计价、不落库。
+ */
 @Component
 public class UsageNormalizer {
 
@@ -34,8 +32,10 @@ public class UsageNormalizer {
         if (usage == null || !usage.isObject()) {
             return NormalizedUsage.unknown();
         }
-        if (usage.has("input_tokens")) {
-            return new NormalizedUsage(first(usage, "input_tokens"), first(usage, "output_tokens"),
+        // 输入可识别才算实测（§5.4.2「精度」行）：字段在场但不是数值同样记 unknown
+        Long anthropicInput = first(usage, "input_tokens");
+        if (anthropicInput != null) {
+            return new NormalizedUsage(anthropicInput, first(usage, "output_tokens"),
                     first(usage, "cache_read_input_tokens"), first(usage, "cache_creation_input_tokens"),
                     first(usage.path("completion_tokens_details"), "reasoning_tokens"),
                     NormalizedUsage.Precision.MEASURED, "anthropic");
@@ -57,20 +57,6 @@ public class UsageNormalizer {
         return new NormalizedUsage(input, first(usage, "completion_tokens"), cacheRead, cacheWrite,
                 first(usage.path("completion_tokens_details"), "reasoning_tokens"),
                 NormalizedUsage.Precision.MEASURED, form);
-    }
-
-    /** 按冻结价计价：未 measured 或无价格返回 0（估算走既有路径）。 */
-    public BigDecimal credits(NormalizedUsage usage, DimensionPrices prices, boolean cacheInPrompt) {
-        if (usage == null || !usage.measured() || prices == null) {
-            return BigDecimal.ZERO;
-        }
-        return PricingCalculator.rawCredits(
-                new TokenUsage(usage.input(), usage.output(), usage.cacheRead(), usage.cacheWrite()),
-                prices, List.of(), cacheInPrompt);
-    }
-
-    public BigDecimal observeCredits(String dataLine, DimensionPrices prices, boolean cacheInPrompt) {
-        return credits(normalize(dataLine), prices, cacheInPrompt);
     }
 
     /** 转回 OpenAI 形态，供 final_usage_json 与旧消费者使用（只写已知键）。 */

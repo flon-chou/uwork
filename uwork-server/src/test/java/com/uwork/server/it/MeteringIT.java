@@ -400,6 +400,61 @@ class MeteringIT extends ItBase {
                 Integer.class)).isEqualTo(2);
     }
 
+    /**
+     * 中继链路重设计复审回归：流在最终 usage 帧前中断时，最后一帧是 "usage": null 占位帧——
+     * 不得落库成字面量 "null"（会挡住迟到用量回填）；实测行缺输出维度沿旧口径记 0，
+     * 成本核算要求输入输出俱在，落 NULL 会被当作未知成本放弃。
+     */
+    @Test
+    void usage为null的占位帧不落库_实测行缺输出维度记零不丢成本() {
+        String snapshot = "{\"models\":{\"deepseek-chat\":{\"rate_version\":1,\"cache_in_prompt_tokens\":0,"
+                + "\"input_credits_per_ktok\":\"1.7\",\"output_credits_per_ktok\":\"5.1\","
+                + "\"cache_read_credits_per_ktok\":\"0.17\",\"cache_write_credits_per_ktok\":\"2.0\","
+                + "\"min_charge_credits\":\"0.1\",\"bands\":[],"
+                + "\"provider_cost\":{\"price_id\":\"ppr0000000m\",\"currency\":\"USD\","
+                + "\"input_per_mtok\":0.27,\"output_per_mtok\":1.1,\"cache_read_per_mtok\":0.027,"
+                + "\"cache_write_per_mtok\":0.27}}}}";
+        seedStreamingRecord("req-mt-11", snapshot);
+        seedStreamingRecord("req-mt-12", snapshot);
+
+        metering.onCallFinished("req-mt-11", 0, "{\"id\":\"c1\",\"choices\":[],\"usage\":null}");
+        var placeholder = jdbc.queryForMap(
+                "SELECT final_usage_json, usage_precision, input_tokens FROM business_gateway_call_record"
+                        + " WHERE request_id = 'req-mt-11'");
+        assertThat(placeholder.get("final_usage_json")).isNull(); // 不落字面量 "null"
+        assertThat(placeholder.get("usage_precision")).isEqualTo("unknown");
+        assertThat(placeholder.get("input_tokens")).isNull();
+        // 列保持为空：迟到用量仍可回填
+        assertThat(metering.appendLateUsage("req-mt-11", 0,
+                "{\"usage\":{\"prompt_tokens\":5000,\"completion_tokens\":1000}}")).isTrue();
+        assertThat(jdbc.queryForObject(
+                "SELECT final_usage_json FROM business_gateway_call_record WHERE request_id = 'req-mt-11'",
+                String.class)).contains("prompt_tokens");
+
+        // 上游给出输入、未给出输出（如 Anthropic 流缺 message_delta 即正常 EOF）：输出记 0，成本照实
+        metering.onCallFinished("req-mt-12", 0, "{\"prompt_tokens\":5000}");
+        var measured = jdbc.queryForMap(
+                "SELECT input_tokens, output_tokens, usage_precision, upstream_cost FROM business_gateway_call_record"
+                        + " WHERE request_id = 'req-mt-12'");
+        assertThat(((Number) measured.get("input_tokens")).longValue()).isEqualTo(5000L);
+        assertThat(((Number) measured.get("output_tokens")).longValue()).isZero();
+        assertThat(measured.get("usage_precision")).isEqualTo("measured");
+        // 核实成本：5000×0.27/1e6 = 0.00135 USD
+        assertThat(new java.math.BigDecimal(String.valueOf(measured.get("upstream_cost"))))
+                .isEqualByComparingTo("0.00135");
+    }
+
+    private void seedStreamingRecord(String requestId, String snapshot) {
+        String seq = String.format("%09d", ++calSeq);
+        jdbc.update(
+                "INSERT INTO business_gateway_call_record (id, reply_id, account_id, device_id,"
+                        + " auth_session_id, owner_type, owner_id, channel_id, model_id, upstream_model_id,"
+                        + " request_id, request_digest, retry_seq, status, usage_precision, pricing_snapshot, is_billable)"
+                        + " VALUES (?, ?, ?, 'dev00000000m', 'ses00000000m', 'account', ?, 'chn00000000m',"
+                        + " 'deepseek-chat', 'deepseek-chat-upstream', ?, ?, 0, 'streaming', 'unknown', ?, 1)",
+                "cal" + seq, replyId, accountId, accountId, requestId, "digest" + seq, snapshot);
+    }
+
     private void seedCallRecord(
             String requestId, String status, String upstreamRequestId, Long input, Long output, String precision) {
         String seq = String.format("%09d", ++calSeq);

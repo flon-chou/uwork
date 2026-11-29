@@ -54,9 +54,11 @@ public class MeteringEndpoint {
     public void onCallFinished(String requestId, int retrySeq, String usageJson) {
         NormalizedUsage usage = normalizer.normalize(usageJson);
         Long input = usage.measured() ? usage.input() : null;
-        Long output = usage.measured() ? usage.output() : null;
-        Long cacheRead = usage.cacheRead();
-        Long cacheWrite = usage.cacheWrite();
+        // 实测行的输出维度沿旧口径：上游未给出时记 0（旧解析缺省 0）——成本核算要求输入输出俱在，
+        // 落 NULL 会被当作未知成本放弃
+        Long output = usage.measured() ? (usage.output() == null ? 0L : usage.output()) : null;
+        Long cacheRead = usage.measured() ? usage.cacheRead() : null;
+        Long cacheWrite = usage.measured() ? usage.cacheWrite() : null;
         String precision = usage.measured() ? "measured" : "unknown";
         String usageOnlyJson = extractUsageJson(usageJson);
         jdbc.update(
@@ -135,7 +137,10 @@ public class MeteringEndpoint {
         return updated == 1;
     }
 
-    /** 只保留原生 usage 对象（无外壳）；不可解析返回 null。 */
+    /**
+     * 只保留原生 usage 对象（无外壳）。解析不出对象（含 "usage": null 这类占位帧）返回 null：
+     * 列保持为空，迟到用量仍可回填（appendLateUsage 的 COALESCE），不会落一个字面量 "null"。
+     */
     private String extractUsageJson(String usageJson) {
         if (usageJson == null) {
             return null;
@@ -143,7 +148,8 @@ public class MeteringEndpoint {
         try {
             JsonNode root = mapper.readTree(usageJson);
             JsonNode usage = root.path("usage");
-            return (usage.isMissingNode() ? root : usage).toString();
+            JsonNode node = usage.isMissingNode() ? root : usage;
+            return node.isObject() ? node.toString() : null;
         } catch (Exception e) {
             return null;
         }

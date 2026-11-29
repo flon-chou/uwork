@@ -1892,6 +1892,8 @@ platform_tail_k = increment_k - user_charge_k
 # 有可计费用量时 round_min_charge 取本轮已计费模型最低费的最大值，否则为 0；按轮累计取整避免逐调用重复收费。
 ```
 
+用量字段面（唯一登记，2026-11-28 中继链路重设计）：缓存读按 `prompt_tokens_details.cached_tokens → prompt_cache_hit_tokens → cache_read_input_tokens` 顺序取第一个命中字段；缓存写按 `cache_write_tokens → completion_tokens_details.cached_creation_tokens → cache_creation_input_tokens`；输入 `prompt_tokens → input_tokens`；输出 `completion_tokens → output_tokens`；`completion_tokens_details.reasoning_tokens` 仅运营参考不入账。输入不可识别记 `unknown`，不扣用户、平台承担并告警。归一实现全链路唯一（`UsageNormalizer`），流中观测、最终结算与 BYOK 路径共用。
+
 取值自当轮快照 `rate_version`（预检返回，结算沿用，事后调价不影响历史）。
 
 ### 5.4.3 计费维度全覆盖
@@ -2161,7 +2163,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 ### 6.3.3 设备、会话与轮次鉴权
 
-每设备既有网关令牌存 OS 钥匙串，结合当前有效登录会话绑定账号/设备。每请求必须携带已登记 reply_id 与 request_id；网关从轮次记录读取主体，不信任客户端自报 owner。查设备吊销、会话撤销、轮 open/有效期/stop_reason、组织成员资格与模型许可；不通过不得触达上游。无预检轮、伪造归属、closed 轮重放均拒绝（错误登记 §5.6）。不恢复已废止云端票据准入/收据体系。
+每设备既有网关令牌存 OS 钥匙串，结合当前有效登录会话绑定账号/设备。每请求必须携带已登记 reply_id 与 request_id；网关从轮次记录读取主体，不信任客户端自报 owner。查设备吊销、会话撤销、轮 open/有效期/stop_reason、组织成员资格与模型许可；不通过不得触达上游。无预检轮、伪造归属、closed 轮重放均拒绝（错误登记 §5.6）。不恢复已废止云端票据准入/收据体系。同 request_id 且摘要与归属一致的重复请求返回 409 `BILLING_CALL_REPLAYED`（不再返回 200 标记体）；内核网关客户端关闭 SDK 自动重试（`max_retries=0`），重试策略只保留内核自身一层。
 
 ### 6.3.4 参数保真
 
@@ -2239,7 +2241,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | 请求级日志字段面 | prompt/completion tokens、渠道、令牌、request_id、upstream_request_id、缓存明细入 other（`model/log.go:57-79`） | `business_gateway_call_record`（承旧仓留痕表演进）：加缓存四类 token 明细列（不塞 JSON）、错误分类、时长 |
 | 注册/登录配置的开关形态 | 注册设置（开放注册、白名单、人机验证）整页开关 | 平台登录配置（REQ-ACCOUNT-08/REQ-ADMIN-08）的配置项形态参照 |
 | 倍率配置的版本化思想 | 模型倍率按输入/输出分设 | 已有 `business_model_price` 版本化设计（§5.4），不需要其美元倍率语义 |
-| 上游报错透传与错误分类 | 渠道错误码分类决定重试/切换 | 网关错误分类器（可重试/切换/直传用户） |
+| 上游报错透传与错误分类 | 渠道错误码分类决定重试/切换 | 网关失败处置矩阵（2026-11-28 中继链路重设计）：首字节前——网络/超时/408/429/5xx 同渠道重试一次（500 毫秒起倍增、上限 8 秒、抖动 ±20%、尊重 Retry-After 上限 30 秒）后切换；401/403 渠道故障（冷却、切换、审计）；404 渠道×模型故障（该组合冷却、切换）；400/413/422 用户参数错误不重试不切换，返回 400 `GATEWAY_UPSTREAM_REJECTED` 附 `http_status` 与脱敏首行摘要（不落日志）。首字节后一律现行收尾。候选穷尽：503 `GATEWAY_CHANNEL_UNAVAILABLE`；全部为渠道×模型故障时 404 `GATEWAY_MODEL_NOT_FOUND` |
 
 **不借鉴**：其用户/令牌/额度/订阅体系（与积分制冲突）、美元 quota 口径、多协议入口聚合（内核统一以 OpenAI 兼容形态调用，跨协议转换由上游适配层按厂商映射表处理）。
 
@@ -2251,10 +2253,11 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 ### 6.5.4 模型适配器与渠道运行配置（2026-11-25 重构）
 
-- 六家预设百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI 收口为代码资产，由 `ChannelAdapterService` 加载；适配器定义供应商标识、显示名、默认地址、协议、重试默认值与参数映射，不含密钥。模型族元数据由 `db/model_adapter_seeds.json` 与 `ModelAdapterService` 加载，承载显示信息、上下文窗口、思考档位映射与已知风险。
+- 六家预设百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI 收口为代码资产，由 `ChannelAdapterService` 加载；适配器定义供应商标识、显示名、默认地址、协议、重试默认值，不含密钥。模型族元数据由 `db/model_adapter_seeds.json` 与 `ModelAdapterService` 加载，承载显示信息、上下文窗口、思考档位映射与已知风险。
 - 预设渠道创建只提交供应商、名称与密钥，服务端解析适配器生成运行配置；自定义渠道提交地址与协议，服务端补统一默认策略。删除渠道表的 `priority/weight/retry_policy/param_mapping`，管理端不提供这些字段。
 - 自定义地址允许政务私网与本地回环部署；应用层校验 URL 语法、用户信息、查询串、片段、链路本地、云元数据、IPv4/IPv6 别名与转换地址。DNS 解析后对全部结果逐一校验，并由 HTTP 客户端直连同一地址列表，禁止二次解析造成的 rebinding；重定向与代理明确关闭，生产 SSRF 边界继续由 egress ACL/网络策略共同保证。地址变化必须同时提供新密钥，旧密钥不得转发到新地址。
 - 密钥只写不回显，不进入日志、审计 metadata、异常响应或前端持久化。连接预检、创建复检、同步与探活均不记录密钥或原始上游响应。
+- 白名单即入口 DTO 字段面（`GatewayChatRequest` 与 `AnthropicMessagesRequest` 的全部字段）；不再维护逐渠道透传列表与字段改名。各渠道已验证字段以 PoC-1 金样本请求测试登记。
 
 ### 6.5.5 模型同步、单请求候选与可用性（2026-11-25 重构）
 
@@ -2262,6 +2265,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 - 每个请求只生成一次候选列表，筛选模型 ID、入口协议、渠道启用、模型上架、用户价格与候选渠道供应商成本价；随机洗牌一次并贯穿协议校验、准入记录与实际发送。同模型启用渠道等权随机，失败切换复用同一快照；准入记录的首渠道、上游 ID 与成本必须等于实际首次发送。备渠道编码失败时立即把该尝试标记为 `failed/is_billable=0`，继续后续候选；穷尽时显式返回 `GATEWAY_CHANNEL_UNAVAILABLE`，不得遗留永久 `admitted`。
 - 模型状态按 `disabled → pending_config → missing_metadata → missing_channel → missing_price → ready` 顺序推导。元数据、展示分组、排序与思考风险由代码资产或系统计算，覆盖层只保存上架状态与默认思考档（默认窗口 tokens 由系统按 `context_size` 计算，§9.4）。
 - 模型上架状态进入预检与每次新调用准入：预检返回 `MODEL_NOT_READY`，网关返回 `GATEWAY_MODEL_NOT_FOUND` 并标注下线原因。已打开轮次的下一次新调用同样检查；已发出的单次上游请求按既有收尾规则完成，不中断在途响应。
+
+渠道健康度（2026-11-28）：内存态，每渠道 10 分钟滑动窗口，连续失败 3 次冷却 60 秒，401/403 视为计满，探活成功复位；只影响候选排序，候选全部冷却时按原序放行。
 
 ## 6.6 结论（已裁定）与子决策（均已决，2026-11-03）
 
@@ -2325,13 +2330,15 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | GET | `/api/v1/public/plans` | 免登录返回当前在售套餐平铺字段与 `plan_id/config_version`，不返回版本集合 |
 | POST | `/api/v1/orders` | 提交 `plan_id + config_version`；组织首购另提交组织名称与可选信用代码，不提交 `seats/channel` |
 
-请求头沿用 `X-UWork-Reply-Id` 与 `X-UWork-Request-Id`。基准模型指定载体为配置键 `pricing.base_model_id`（倍率=1 的基准模型，§5.2.2）。渠道管理响应包含非敏感的 `custom_base_url/custom_protocol/model_catalog/last_probe_*`，不返回运行地址、优先级、权重、重试策略或参数映射；`model_catalog` 为 `{model_id, upstream_model_id}` 对象数组，平台模型 ID 创建后不可修改。
+请求头沿用 `X-UWork-Reply-Id` 与 `X-UWork-Request-Id`。基准模型指定载体为配置键 `pricing.base_model_id`（倍率=1 的基准模型，§5.2.2）。渠道管理响应包含非敏感的 `custom_base_url/custom_protocol/model_catalog/last_probe_*`，不返回运行地址、优先级、权重、重试策略；`model_catalog` 为 `{model_id, upstream_model_id}` 对象数组，平台模型 ID 创建后不可修改。
 
 Anthropic 出口鉴权双头兼容：`x-api-key` 优先，回落 `Authorization: Bearer`；两类请求头在两口同义。上游协议由模型适配器解析，`openai` 转发至 `{base_url}/chat/completions`，`anthropic` 转发至 `{base_url}/v1/messages` 并附 `anthropic-version: 2023-06-01`，鉴权使用渠道密钥。入口协议与候选渠道协议必须一致，不一致显式 400 拒绝。Anthropic 请求 DTO 白名单为 `model/messages/system/max_tokens/stream/thinking/temperature/top_p`，白名单外顶层字段显式拒绝。用量映射为 `input_tokens/output_tokens → prompt_tokens/completion_tokens`、`cache_read_input_tokens/cache_creation_input_tokens → 缓存读/写`；流式在 `message_start` 吸收输入与缓存字段，在 `message_delta` 归并输出字段。
 
-BYOK 出口必需头为 `X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byok-Base-Url`、`X-UWork-Byok-Key`，鉴权与现有网关出口的双头一致。密钥只随请求交给网关，云端不落盘、不保管、不进日志与审计；调用记录只存上游主机名，不存完整地址与正文。Anthropic BYOK 请求白名单为 `model/messages/system/max_tokens/stream/thinking/output_config/tools/tool_choice/stop_sequences/metadata/temperature/top_p` 共 13 字段，白名单外顶层字段显式拒绝；平台端点的 8 字段白名单不变。BYOK 错误码沿用网关码面，不新增错误码：`GATEWAY_TOKEN_INVALID`、`GATEWAY_PARAM_REJECTED`、`GATEWAY_UPSTREAM_ERROR`、`GATEWAY_CHANNEL_UNAVAILABLE`。
+BYOK 出口必需头为 `X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byok-Base-Url`、`X-UWork-Byok-Key`，鉴权与现有网关出口的双头一致。密钥只随请求交给网关，云端不落盘、不保管、不进日志与审计；调用记录只存上游主机名，不存完整地址与正文。Anthropic BYOK 请求白名单为 `model/messages/system/max_tokens/stream/thinking/output_config/tools/tool_choice/stop_sequences/metadata/temperature/top_p` 共 13 字段，白名单外顶层字段显式拒绝；平台端点的 8 字段白名单不变。BYOK 错误码沿用网关码面，不新增错误码：`GATEWAY_TOKEN_INVALID`、`GATEWAY_PARAM_REJECTED`、`GATEWAY_CHANNEL_UNAVAILABLE`。
 
-错误码（唯一登记）：`GATEWAY_TOKEN_INVALID`（401/403/404，会话无效、设备不属于当前账号/会话绑定设备不一致、设备或令牌不存在）、`GATEWAY_MODEL_NOT_FOUND`（404，模型不在可用目录或已下架并附原因）、`GATEWAY_CHANNEL_UNAVAILABLE`（503，无可用渠道或切换穷尽）、`GATEWAY_PARAM_REJECTED`（400，白名单外字段）、`GATEWAY_UPSTREAM_ERROR`（502，附 `http_status`）、`MODEL_NOT_READY`（409，模型未上架或缺适配元数据、启用渠道、用户价格或供应商成本价）、`PLAN_CONFIG_CHANGED`（409，套餐配置在浏览与下单或编辑之间变化）。
+错误码（唯一登记）：`GATEWAY_TOKEN_INVALID`（401/403/404，会话无效、设备不属于当前账号/会话绑定设备不一致、设备或令牌不存在）、`GATEWAY_MODEL_NOT_FOUND`（404，模型不在可用目录或已下架并附原因）、`GATEWAY_CHANNEL_UNAVAILABLE`（503，无可用渠道或切换穷尽）、`GATEWAY_PARAM_REJECTED`（400，白名单外字段）、`GATEWAY_UPSTREAM_REJECTED`（400，上游拒绝用户参数，附 `http_status` 与脱敏摘要）、`BILLING_CALL_REPLAYED`（409，同 request_id 重放）、`MODEL_NOT_READY`（409，模型未上架或缺适配元数据、启用渠道、用户价格或供应商成本价）、`PLAN_CONFIG_CHANGED`（409，套餐配置在浏览与下单或编辑之间变化）。
+
+可观测（2026-11-28）：actuator＋micrometer，指标 `uwork.gateway.call.duration`（结果、协议、是否流式）、`uwork.gateway.attempt`（结果、渠道）、`uwork.gateway.retry/switch/replay/conflict/reject/channel_fault`、`uwork.gateway.channel_health`；每次调用一行访问日志（request_id、reply_id、model_id、channel_id、protocol、stream、attempts、outcome、http_status、ttfb_ms、total_ms、四类 token、precision），不含正文、提示词与上游原始响应；指标端点只在既有内网边界暴露。体流空闲超时默认 180 秒（PoC-3 实测后再定）。
 
 ---
 

@@ -27,6 +27,7 @@
 | [console-ui.md](console-ui.md) | console（平台运营＋企业管理）统一界面设计：设计 token／布局壳／共享组件／逐页规格／验收判据；architecture §13.5 的 console 落地细化。 |
 | [client-ui.md](client-ui.md) | 客户端统一 UI&UX 设计：纸墨艺术方向／明度单轴与外观画廊／外壳、会话工作台与输入区／登录记忆、用量套餐与页面完整性／交互态与红线；architecture §13.5 的客户端落地细化。 |
 | [byok-and-experience-redesign-2026-11.md](byok-and-experience-redesign-2026-11.md) | 2026-11-28 已批准设计：BYOK 自定义模型、模型选择器与管理弹窗、客户端设置中心与外壳、控制台菜单与系统设置页；§12 为动代码前登记回写清单。 |
+| [model-gateway-relay-redesign-2026-11.md](model-gateway-relay-redesign-2026-11.md) | 2026-11-28 已批准设计：模型网关中继链路按职责重切（用量归一点、失败分类＋退避＋渠道健康度、候选尝试环、重放 409 契约、指标与访问日志、删逐渠道白名单）；依据为审计报告 audit-model-gateway-design；§10 为动代码前登记回写清单；实施计划见 plans 同名文件。 |
 | [uwork-architecture.html](uwork-architecture.html) | 架构的派生视图，不作为独立技术或数据边界定义。 |
 | [uwork-panorama.html](uwork-panorama.html) | 产品能力与交付范围的派生视图；演进位不代表已实现。 |
 

@@ -4,8 +4,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.hutool.crypto.digest.DigestUtil;
-import com.uwork.server.shared.PasswordHasher;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.PasswordHasher;
+import com.uwork.server.common.ShortId;
 import java.security.KeyPairGenerator;
 import java.util.Base64;
 import org.springframework.http.MediaType;

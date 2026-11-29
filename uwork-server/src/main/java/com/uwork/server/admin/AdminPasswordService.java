@@ -1,10 +1,11 @@
 package com.uwork.server.admin;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.auth.AccountRepository;
 import com.uwork.server.auth.AccountRepository.AccountRow;
-import com.uwork.server.shared.PasswordHasher;
+import com.uwork.server.common.PasswordHasher;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -21,9 +22,9 @@ public class AdminPasswordService {
     static final String AUDIT_PASSWORD_CHANGE = "operator.password_change";
 
     private final AccountRepository accounts;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
 
-    public AdminPasswordService(AccountRepository accounts, AdminAuditWriter audit) {
+    public AdminPasswordService(AccountRepository accounts, OperatorAuditWriter audit) {
         this.accounts = accounts;
         this.audit = audit;
     }

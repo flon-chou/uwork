@@ -1,12 +1,12 @@
 package com.uwork.server.catalog;
 
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.catalog.CapabilityRepository.CapabilityRow;
 import com.uwork.server.catalog.CapabilityRepository.VersionRow;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -32,7 +32,7 @@ public class CapabilityAdminService {
     private final ArtifactStore store;
     private final ArtifactScanner scanner;
     private final ArtifactSigner signer;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final ClockHolder clock;
     private final ObjectMapper mapper;
 
@@ -42,7 +42,7 @@ public class CapabilityAdminService {
             ArtifactStore store,
             ArtifactScanner scanner,
             ArtifactSigner signer,
-            AdminAuditWriter audit,
+            OperatorAuditWriter audit,
             ClockHolder clock,
             ObjectMapper mapper) {
         this.capabilities = capabilities;

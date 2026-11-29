@@ -1,10 +1,10 @@
 package com.uwork.server.plan;
 
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.plan.PlanRepository.PlanRow;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.util.LinkedHashMap;
@@ -32,10 +32,10 @@ public class PlanAdminService {
             "billing_cycle", "credits_included", "bonus_credits", "validity_days", "seat_count");
 
     private final PlanRepository plans;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final TransactionTemplate tx;
 
-    public PlanAdminService(PlanRepository plans, AdminAuditWriter audit, TransactionTemplate tx) {
+    public PlanAdminService(PlanRepository plans, OperatorAuditWriter audit, TransactionTemplate tx) {
         this.plans = plans;
         this.audit = audit;
         this.tx = tx;

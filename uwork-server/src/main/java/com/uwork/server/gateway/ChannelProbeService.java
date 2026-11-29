@@ -1,6 +1,6 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.admin.AdminAuditWriter;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
 import com.uwork.server.gateway.ChannelPreflightService.PreflightResult;
 import java.time.Instant;
 import java.util.Map;
@@ -12,11 +12,11 @@ public class ChannelProbeService {
 
     private final ChannelAdminService admin;
     private final ChannelPreflightService preflight;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final ChannelHealth health;
 
     public ChannelProbeService(
-            ChannelAdminService admin, ChannelPreflightService preflight, AdminAuditWriter audit,
+            ChannelAdminService admin, ChannelPreflightService preflight, OperatorAuditWriter audit,
             ChannelHealth health) {
         this.admin = admin;
         this.preflight = preflight;

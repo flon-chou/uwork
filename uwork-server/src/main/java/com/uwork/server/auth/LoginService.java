@@ -1,14 +1,15 @@
 package com.uwork.server.auth;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.SessionPrincipal;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.auth.AccountRepository.AccountRow;
 import com.uwork.server.auth.dto.AuthSessionResponse;
 import com.uwork.server.audit.AuditService;
 import com.uwork.server.mail.MailConfigService;
 import com.uwork.server.mail.MailMessage;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.PasswordHasher;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.PasswordHasher;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -49,7 +50,7 @@ public class LoginService {
         audit.append(
                 AuditService.AUDIT_LOGIN, account.id(), ip, Map.of("method", "email_password"));
         return sessions.issue(
-                account.id(), account.displayName(), account.policyVersion(), SessionService.CHANNEL_USER);
+                account.id(), account.displayName(), account.policyVersion(), SessionPrincipal.CHANNEL_USER);
     }
 
     /**

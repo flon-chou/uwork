@@ -1,12 +1,12 @@
 package com.uwork.server.mail;
 
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.admin.AdminContext;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.gateway.ChannelKeyCipher;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.platform.audit.OperatorContext;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.ChannelKeyCipher;
 import com.uwork.server.mail.MailConfigRepository.MailConfigRow;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ShortId;
 import jakarta.mail.Message;
 import jakarta.mail.Session;
 import jakarta.mail.internet.AddressException;
@@ -39,7 +39,7 @@ public class MailConfigService implements MailSender {
     private final org.springframework.beans.factory.ObjectProvider<DevLogMailSender> devFallback;
     private final boolean devProfile;
     private final ChannelKeyCipher cipher;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final ObjectMapper mapper;
     private final MailConnectionTester connectionTester;
 
@@ -48,7 +48,7 @@ public class MailConfigService implements MailSender {
             org.springframework.beans.factory.ObjectProvider<DevLogMailSender> devFallback,
             org.springframework.core.env.Environment environment,
             ChannelKeyCipher cipher,
-            AdminAuditWriter audit,
+            OperatorAuditWriter audit,
             ObjectMapper mapper,
             MailConnectionTester connectionTester) {
         this.configs = configs;
@@ -114,7 +114,7 @@ public class MailConfigService implements MailSender {
                         credentialCipher,
                         fromEmail,
                         fromDisplay == null || fromDisplay.isBlank() ? "UWork" : fromDisplay,
-                        AdminContext.operatorIdOrNull() == null ? "unknown" : AdminContext.operatorIdOrNull(),
+                        OperatorContext.operatorIdOrNull() == null ? "unknown" : OperatorContext.operatorIdOrNull(),
                         null));
         audit.write(
                 "admin.email-config.updated",

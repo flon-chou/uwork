@@ -1,16 +1,16 @@
 package com.uwork.server.auth;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.auth.AccountRepository.AccountRow;
 import com.uwork.server.auth.RegistrationTicketRepository.TicketRow;
 import com.uwork.server.audit.AuditService;
 import com.uwork.server.mail.MailConfigService;
 import com.uwork.server.mail.MailMessage;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.PasswordHasher;
-import com.uwork.server.shared.ShortId;
-import com.uwork.server.shared.Tokens;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.PasswordHasher;
+import com.uwork.server.common.ShortId;
+import com.uwork.server.common.Tokens;
 import cn.hutool.crypto.digest.DigestUtil;
 import java.security.SecureRandom;
 import java.sql.Timestamp;

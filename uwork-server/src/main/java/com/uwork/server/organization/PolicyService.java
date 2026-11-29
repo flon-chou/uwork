@@ -1,9 +1,9 @@
 package com.uwork.server.organization;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.audit.AuditService;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.SessionPrincipal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;

@@ -2,10 +2,10 @@ package com.uwork.server.catalog;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.json.JSONUtil;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,10 +35,10 @@ public class CapabilityPreferenceController {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final JdbcTemplate jdbc;
 
-    public CapabilityPreferenceController(SessionAuth sessionAuth, JdbcTemplate jdbc) {
+    public CapabilityPreferenceController(SessionResolver sessionAuth, JdbcTemplate jdbc) {
         this.sessionAuth = sessionAuth;
         this.jdbc = jdbc;
     }

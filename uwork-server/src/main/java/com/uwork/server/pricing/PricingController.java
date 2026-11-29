@@ -6,7 +6,7 @@ import com.uwork.server.pricing.dto.DimensionPrices;
 import com.uwork.server.pricing.dto.PricingView;
 import com.uwork.server.pricing.dto.PricingView.ModelPriceEntry;
 import com.uwork.server.pricing.dto.PricingView.TimeBandEntry;
-import com.uwork.server.shared.ClockHolder;
+import com.uwork.server.common.ClockHolder;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

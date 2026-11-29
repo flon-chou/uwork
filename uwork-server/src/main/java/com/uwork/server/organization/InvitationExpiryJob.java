@@ -1,6 +1,6 @@
 package com.uwork.server.organization;
 
-import com.uwork.server.shared.ClockHolder;
+import com.uwork.server.common.ClockHolder;
 import org.springframework.scheduling.annotation.Scheduled;
 import java.time.Instant;
 import org.springframework.jdbc.core.JdbcTemplate;

@@ -1,11 +1,11 @@
 package com.uwork.server.pricing;
 
-import com.uwork.server.admin.AdminAuditWriter;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
 import com.uwork.server.pricing.PriceRepository.BandRow;
 import com.uwork.server.pricing.PriceRepository.PriceRow;
 import com.uwork.server.pricing.dto.DimensionPrices;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -20,10 +20,10 @@ public class PriceAdminService {
     private static final Set<String> MODES = Set.of("multiplier", "absolute");
 
     private final PriceRepository prices;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final ClockHolder clock;
 
-    public PriceAdminService(PriceRepository prices, AdminAuditWriter audit, ClockHolder clock) {
+    public PriceAdminService(PriceRepository prices, OperatorAuditWriter audit, ClockHolder clock) {
         this.prices = prices;
         this.audit = audit;
         this.clock = clock;

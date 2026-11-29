@@ -1,6 +1,6 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.shared.ClockHolder;
+import com.uwork.server.common.ClockHolder;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;

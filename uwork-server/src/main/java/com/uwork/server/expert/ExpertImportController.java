@@ -1,6 +1,6 @@
 package com.uwork.server.expert;
 
-import com.uwork.server.admin.AdminAuditWriter;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
 import com.uwork.server.expert.LegacyDefinitionConverter.Converted;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,7 +25,7 @@ public class ExpertImportController {
     private final ExpertAdminService experts;
     private final ExpertRepository expertRepository;
     private final com.uwork.server.catalog.CapabilityRepository capabilities;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final tools.jackson.databind.ObjectMapper mapper;
 
     public ExpertImportController(
@@ -33,7 +33,7 @@ public class ExpertImportController {
             ExpertAdminService experts,
             ExpertRepository expertRepository,
             com.uwork.server.catalog.CapabilityRepository capabilities,
-            AdminAuditWriter audit,
+            OperatorAuditWriter audit,
             tools.jackson.databind.ObjectMapper mapper) {
         this.converter = converter;
         this.experts = experts;

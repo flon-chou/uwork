@@ -1,5 +1,7 @@
 package com.uwork.server.gateway;
 
+import com.uwork.server.identity.device.GatewayTokenAuthenticator;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -12,8 +14,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.gateway.UpstreamClient.UpstreamResponse;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;

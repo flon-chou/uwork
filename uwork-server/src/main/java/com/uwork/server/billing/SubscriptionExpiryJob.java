@@ -1,6 +1,6 @@
 package com.uwork.server.billing;
 
-import com.uwork.server.shared.ClockHolder;
+import com.uwork.server.common.ClockHolder;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;

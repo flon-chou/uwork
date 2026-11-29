@@ -1,10 +1,10 @@
 package com.uwork.server.organization;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.audit.AuditService;
-import com.uwork.server.auth.dto.SessionPrincipal;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.SessionPrincipal;
+import com.uwork.server.common.ShortId;
 import java.sql.Timestamp;
 import java.util.LinkedHashMap;
 import java.util.List;

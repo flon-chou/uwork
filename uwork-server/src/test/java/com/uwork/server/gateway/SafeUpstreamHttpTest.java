@@ -1,5 +1,6 @@
 package com.uwork.server.gateway;
 
+import com.uwork.server.common.ApiException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -85,7 +86,7 @@ class SafeUpstreamHttpTest {
                 InetAddress.getByName("169.254.169.254")));
 
         assertThatThrownBy(() -> dns.lookup("upstream.example"))
-                .isInstanceOf(com.uwork.server.api.ApiException.class)
+                .isInstanceOf(ApiException.class)
                 .hasMessageContaining("禁段");
     }
 
@@ -109,7 +110,7 @@ class SafeUpstreamHttpTest {
         assertThatThrownBy(() -> http.send(
                 new okhttp3.Request.Builder().url("http://example.test/v1/models").build(),
                 Duration.ofSeconds(2), true))
-                .isInstanceOfSatisfying(com.uwork.server.api.ApiException.class, failure ->
+                .isInstanceOfSatisfying(ApiException.class, failure ->
                         assertThat(failure.code()).isEqualTo("GATEWAY_PARAM_REJECTED"));
     }
 }

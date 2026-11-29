@@ -1,7 +1,7 @@
 package com.uwork.server.audit;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;

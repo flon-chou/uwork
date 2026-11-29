@@ -1,7 +1,7 @@
 package com.uwork.server.billing;
 
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.billing.RoundService.Checkpoint;
 import com.uwork.server.billing.SettleBatchRepository.BatchRow;
 import com.uwork.server.billing.dto.CloseRequest;
@@ -19,10 +19,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class RoundController {
 
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final RoundService rounds;
 
-    public RoundController(SessionAuth sessionAuth, RoundService rounds) {
+    public RoundController(SessionResolver sessionAuth, RoundService rounds) {
         this.sessionAuth = sessionAuth;
         this.rounds = rounds;
     }

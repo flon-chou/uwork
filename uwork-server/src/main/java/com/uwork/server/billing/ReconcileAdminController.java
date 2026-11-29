@@ -1,5 +1,8 @@
 package com.uwork.server.billing;
 
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,14 +21,14 @@ public class ReconcileAdminController {
     private final ReconcileQueryService query;
     private final ReconcileJob job;
     private final AdjustmentService adjustments;
-    private final com.uwork.server.admin.AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public ReconcileAdminController(
             ReconcileQueryService query,
             ReconcileJob job,
             AdjustmentService adjustments,
-            com.uwork.server.admin.AdminAuditWriter audit,
+            OperatorAuditWriter audit,
             org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.query = query;
         this.job = job;
@@ -73,8 +76,8 @@ public class ReconcileAdminController {
                         + " id = ?",
                 orderId);
         if (!"payment_conflict".equals(String.valueOf(order.get("status")))) {
-            throw new com.uwork.server.api.ApiException(
-                    com.uwork.server.api.ApiError.ORDER_INVALID_STATE,
+            throw new ApiException(
+                    ApiError.ORDER_INVALID_STATE,
                     org.springframework.http.HttpStatus.CONFLICT,
                     "仅 payment_conflict 订单可处置（当前 " + order.get("status") + "）");
         }

@@ -1,7 +1,7 @@
 package com.uwork.server.billing;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import org.springframework.http.HttpStatus;
 
 /** 自动续费契约：仅周期套餐可续费，订阅主体必须与快照受众一致。 */

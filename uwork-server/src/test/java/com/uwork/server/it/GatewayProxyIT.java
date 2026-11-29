@@ -1,5 +1,7 @@
 package com.uwork.server.it;
 
+import com.uwork.server.common.ShortId;
+import com.uwork.server.common.ChannelKeyCipher;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -38,7 +40,7 @@ class GatewayProxyIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @Autowired com.uwork.server.gateway.ChannelRepository channels;
-    @Autowired com.uwork.server.gateway.ChannelKeyCipher channelKeyCipher;
+    @Autowired ChannelKeyCipher channelKeyCipher;
     String operatorToken;
 
     private FakeUpstreamServer upstream;
@@ -306,7 +308,7 @@ class GatewayProxyIT extends ItBase {
         // 换成不可达渠道：准入应已落库；单候选穷尽＝GATEWAY_CHANNEL_UNAVAILABLE 显式错误（Task 9 语义）
         jdbc.update("DELETE FROM business_model_channel");
         channels.insert(new com.uwork.server.gateway.ChannelRepository.ChannelRow(
-                com.uwork.server.shared.ShortId.next(), "it-dead", "deepseek",
+                ShortId.next(), "it-dead", "deepseek",
                 "http://127.0.0.1:9/v1", "openai", channelKeyCipher.encrypt("sk-z"),
                 "[{\"model_id\":\"deepseek-chat\","
                         + "\"upstream_model_id\":\"deepseek-chat-upstream\"}]",

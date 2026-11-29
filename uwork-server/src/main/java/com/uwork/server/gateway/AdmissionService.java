@@ -1,14 +1,16 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.identity.device.GatewayTokenAuthenticator;
+
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.billing.GuardService;
 import com.uwork.server.billing.PricingSnapshot;
 import com.uwork.server.pricing.PriceRepository;
 import com.uwork.server.billing.SettleBatchRepository;
 import com.uwork.server.billing.SettleBatchRepository.BatchRow;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.Map;

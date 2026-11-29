@@ -1,7 +1,8 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.RecoveryProbeAccessor;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.billing.GuardService;
 import com.uwork.server.billing.PricingSnapshot;
 import com.uwork.server.billing.UsageObserver;
@@ -47,7 +48,7 @@ public class GatewayController {
     private final UsageNormalizer usageNormalizer;
     private final GatewayAccessLogger accessLog;
     private final GatewayMetrics metrics;
-    private final com.uwork.server.RecoveryProbeAccessor recoveryProbe;
+    private final RecoveryProbeAccessor recoveryProbe;
 
     public GatewayController(
             AdmissionService admission,
@@ -61,7 +62,7 @@ public class GatewayController {
             GatewayAccessLogger accessLog,
             GatewayMetrics metrics,
             @org.springframework.beans.factory.annotation.Autowired(required = false)
-                    com.uwork.server.RecoveryProbeAccessor recoveryProbe) {
+                    RecoveryProbeAccessor recoveryProbe) {
         this.admission = admission;
         this.router = router;
         this.models = models;

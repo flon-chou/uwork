@@ -1,5 +1,6 @@
 package com.uwork.server.admin;
 
+import com.uwork.server.platform.audit.OperatorContext;
 import com.uwork.server.admin.dto.AdminPasswordChangeRequest;
 import jakarta.validation.Valid;
 import java.util.Map;
@@ -22,6 +23,6 @@ public class AdminPasswordController {
     @PutMapping("/password")
     Map<String, Object> changePassword(@Valid @RequestBody AdminPasswordChangeRequest request) {
         return passwords.changePassword(
-                AdminContext.operatorIdOrNull(), request.old_password(), request.new_password());
+                OperatorContext.operatorIdOrNull(), request.old_password(), request.new_password());
     }
 }

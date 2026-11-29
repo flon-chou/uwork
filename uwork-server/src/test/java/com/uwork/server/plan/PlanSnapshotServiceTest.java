@@ -3,8 +3,8 @@ package com.uwork.server.plan;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.plan.PlanRepository.PlanRow;
 import com.uwork.server.plan.PlanRepository.PlanSnapshotRow;
 import java.math.BigDecimal;

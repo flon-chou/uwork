@@ -1,5 +1,6 @@
 package com.uwork.server.billing;
 
+import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -83,7 +84,7 @@ public class MemberQuotaRepository {
                 "INSERT INTO business_organization_member_quota (id, organization_id, account_id,"
                         + " period, quota_credits, used_credits) VALUES (?, ?, ?, ?, ?, 0)"
                         + " ON DUPLICATE KEY UPDATE quota_credits = VALUES(quota_credits)",
-                com.uwork.server.shared.ShortId.next(),
+                ShortId.next(),
                 organizationId,
                 accountId,
                 period,

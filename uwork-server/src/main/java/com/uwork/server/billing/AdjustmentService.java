@@ -1,10 +1,10 @@
 package com.uwork.server.billing;
 
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,10 +22,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 public class AdjustmentService {
 
     private final JdbcTemplate jdbc;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final ClockHolder clock;
 
-    public AdjustmentService(JdbcTemplate jdbc, AdminAuditWriter audit, ClockHolder clock) {
+    public AdjustmentService(JdbcTemplate jdbc, OperatorAuditWriter audit, ClockHolder clock) {
         this.jdbc = jdbc;
         this.audit = audit;
         this.clock = clock;

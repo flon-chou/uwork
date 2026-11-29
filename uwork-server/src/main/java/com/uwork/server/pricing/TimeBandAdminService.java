@@ -1,8 +1,8 @@
 package com.uwork.server.pricing;
 
-import com.uwork.server.admin.AdminAuditWriter;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
 import com.uwork.server.pricing.PriceRepository.BandRow;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -16,9 +16,9 @@ import org.springframework.stereotype.Service;
 public class TimeBandAdminService {
 
     private final PriceRepository prices;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
 
-    public TimeBandAdminService(PriceRepository prices, AdminAuditWriter audit) {
+    public TimeBandAdminService(PriceRepository prices, OperatorAuditWriter audit) {
         this.prices = prices;
         this.audit = audit;
     }

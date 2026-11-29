@@ -28,7 +28,7 @@ class DeviceIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired com.uwork.server.gateway.DeviceRepository devices;
+    @Autowired com.uwork.server.identity.device.DeviceRepository devices;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
 
     private String accessToken;

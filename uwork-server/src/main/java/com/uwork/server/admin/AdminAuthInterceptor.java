@@ -1,11 +1,13 @@
 package com.uwork.server.admin;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.platform.audit.OperatorContext;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.auth.AccountRepository;
-import com.uwork.server.auth.SessionAuth;
+import com.uwork.server.common.SessionResolver;
 import com.uwork.server.auth.SessionService;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.SessionPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
@@ -25,11 +27,11 @@ import org.springframework.web.servlet.HandlerInterceptor;
 @Component
 public class AdminAuthInterceptor implements HandlerInterceptor {
 
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final AccountRepository accounts;
-    private final AdminAuditWriter auditWriter;
+    private final OperatorAuditWriter auditWriter;
 
-    public AdminAuthInterceptor(SessionAuth sessionAuth, AccountRepository accounts, AdminAuditWriter auditWriter) {
+    public AdminAuthInterceptor(SessionResolver sessionAuth, AccountRepository accounts, OperatorAuditWriter auditWriter) {
         this.sessionAuth = sessionAuth;
         this.accounts = accounts;
         this.auditWriter = auditWriter;
@@ -43,20 +45,20 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
             auditWriter.deniedAccess(principal.accountId(), request.getRequestURI());
             throw new ApiException(ApiError.ADMIN_FORBIDDEN, HttpStatus.FORBIDDEN, "仅平台运营可访问管理端");
         }
-        if (!SessionService.CHANNEL_ADMIN.equals(principal.channel())) {
+        if (!SessionPrincipal.CHANNEL_ADMIN.equals(principal.channel())) {
             auditWriter.deniedAccess(principal.accountId(), request.getRequestURI());
             throw new ApiException(
                     ApiError.AUTH_INVALID_CREDENTIALS,
                     HttpStatus.UNAUTHORIZED,
                     "仅接受运营入口的登录会话，请经运营入口重新登录");
         }
-        AdminContext.setOperator(principal.accountId());
+        OperatorContext.setOperator(principal.accountId());
         return true;
     }
 
     @Override
     public void afterCompletion(
             HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
-        AdminContext.clear();
+        OperatorContext.clear();
     }
 }

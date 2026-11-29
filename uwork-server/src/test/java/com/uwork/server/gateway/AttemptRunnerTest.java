@@ -1,5 +1,6 @@
 package com.uwork.server.gateway;
 
+import com.uwork.server.common.ClockHolder;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -12,7 +13,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.uwork.server.api.ApiError;
+import com.uwork.server.common.ApiError;
 import com.uwork.server.audit.AuditService;
 import com.uwork.server.billing.GuardService;
 import java.io.ByteArrayInputStream;
@@ -39,7 +40,7 @@ class AttemptRunnerTest {
     private AuditService audit = mock(AuditService.class);
     private GatewayMetrics metrics = mock(GatewayMetrics.class);
     private ChannelHealth health = new ChannelHealth(
-            new com.uwork.server.shared.ClockHolder(Clock.systemUTC()), metrics);
+            new ClockHolder(Clock.systemUTC()), metrics);
     private List<Duration> slept = new ArrayList<>();
     private AttemptRunner runner = new AttemptRunner(admission, adapters, new FailureClassifier(),
             new Backoff(slept::add, () -> 0.5), health, upstream, guard, audit, metrics);

@@ -1,8 +1,8 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -16,9 +16,9 @@ public class OverlayAdminService {
 
     private final OverlayRepository overlays;
     private final ModelAdapterService models;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
 
-    public OverlayAdminService(OverlayRepository overlays, ModelAdapterService models, AdminAuditWriter audit) {
+    public OverlayAdminService(OverlayRepository overlays, ModelAdapterService models, OperatorAuditWriter audit) {
         this.overlays = overlays;
         this.models = models;
         this.audit = audit;

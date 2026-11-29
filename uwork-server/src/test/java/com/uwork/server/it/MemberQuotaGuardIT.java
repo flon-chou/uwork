@@ -3,7 +3,7 @@ package com.uwork.server.it;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.billing.CallAccountService;
 import java.math.BigDecimal;
 import java.time.Instant;

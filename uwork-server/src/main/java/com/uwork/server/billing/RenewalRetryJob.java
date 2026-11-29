@@ -1,13 +1,14 @@
 package com.uwork.server.billing;
 
+import com.uwork.server.common.ApiException;
 import com.uwork.server.mail.MailMessage;
 import com.uwork.server.payment.PaymentChannel;
 import com.uwork.server.plan.PlanRepository.PlanRow;
 import com.uwork.server.plan.PlanRepository;
 import com.uwork.server.plan.PlanRepository.PlanSnapshotRow;
 import com.uwork.server.plan.PlanSnapshotService;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.sql.Timestamp;
@@ -180,7 +181,7 @@ public class RenewalRetryJob {
                     String.valueOf(subscription.get("owner_type")),
                     String.valueOf(subscription.get("audience")),
                     String.valueOf(subscription.get("billing_cycle")));
-        } catch (com.uwork.server.api.ApiException e) {
+        } catch (ApiException e) {
             return null;
         }
         // 每周期至多 3 次：按全部已创建尝试计数（含进行中/成功/失败）

@@ -1,9 +1,9 @@
 package com.uwork.server.expert;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.expert.ExpertRepository.ExpertRow;
 import com.uwork.server.expert.ExpertRepository.VersionRow;
 import java.util.ArrayList;
@@ -37,13 +37,13 @@ import tools.jackson.databind.ObjectMapper;
 public class ExpertController {
 
     private final ExpertRepository experts;
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final DetailRateLimiter rateLimiter;
     private final ObjectMapper mapper;
 
     public ExpertController(
             ExpertRepository experts,
-            SessionAuth sessionAuth,
+            SessionResolver sessionAuth,
             DetailRateLimiter rateLimiter,
             ObjectMapper mapper) {
         this.experts = experts;

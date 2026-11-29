@@ -1,7 +1,9 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.identity.device.GatewayTokenAuthenticator;
+
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.billing.UsageObserver;
 import com.uwork.server.gateway.ErrorClassifier.Class;
 import com.uwork.server.gateway.UpstreamClient.UpstreamResponse;

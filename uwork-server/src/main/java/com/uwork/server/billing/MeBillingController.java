@@ -1,10 +1,10 @@
 package com.uwork.server.billing;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.audit.AuditService;
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,11 +32,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class MeBillingController {
 
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final JdbcTemplate jdbc;
     private final AuditService audit;
 
-    public MeBillingController(SessionAuth sessionAuth, JdbcTemplate jdbc, AuditService audit) {
+    public MeBillingController(SessionResolver sessionAuth, JdbcTemplate jdbc, AuditService audit) {
         this.sessionAuth = sessionAuth;
         this.jdbc = jdbc;
         this.audit = audit;

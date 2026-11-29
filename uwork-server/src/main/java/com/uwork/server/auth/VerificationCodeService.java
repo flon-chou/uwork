@@ -2,13 +2,13 @@ package com.uwork.server.auth;
 
 import cn.hutool.crypto.digest.DigestUtil;
 import cn.hutool.json.JSONUtil;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.auth.RegistrationTicketRepository.TicketRow;
 import com.uwork.server.mail.MailConfigService;
 import com.uwork.server.mail.MailMessage;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
 import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.time.Duration;

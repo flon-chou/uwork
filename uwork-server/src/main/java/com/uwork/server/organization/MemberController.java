@@ -1,7 +1,7 @@
 package com.uwork.server.organization;
 
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
 import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,10 +17,10 @@ import tools.jackson.databind.JsonNode;
 @RestController
 public class MemberController {
 
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final MemberService members;
 
-    public MemberController(SessionAuth sessionAuth, MemberService members) {
+    public MemberController(SessionResolver sessionAuth, MemberService members) {
         this.sessionAuth = sessionAuth;
         this.members = members;
     }

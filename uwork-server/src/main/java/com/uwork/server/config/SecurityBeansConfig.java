@@ -4,8 +4,8 @@ import java.util.Base64;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.Tokens;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.Tokens;
 
 /** 安全基建 bean（JWT HMAC 密钥经配置注入；dev 值仅开发容器用）。 */
 @Configuration

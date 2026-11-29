@@ -1,9 +1,9 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.pricing.PriceRepository;
-import com.uwork.server.shared.ClockHolder;
+import com.uwork.server.common.ClockHolder;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;

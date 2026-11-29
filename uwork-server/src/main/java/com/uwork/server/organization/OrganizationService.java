@@ -1,12 +1,12 @@
 package com.uwork.server.organization;
 
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.audit.AuditService;
-import com.uwork.server.auth.dto.SessionPrincipal;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.SessionPrincipal;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
 import com.uwork.server.plan.PlanRepository.PlanSnapshotRow;
 import com.uwork.server.plan.PlanSnapshotService;
 import java.math.BigDecimal;
@@ -37,7 +37,7 @@ public class OrganizationService {
     private final JdbcTemplate jdbc;
     private final OrgAccess access;
     private final AuditService audit;
-    private final AdminAuditWriter adminAudit;
+    private final OperatorAuditWriter adminAudit;
     private final ClockHolder clock;
     private final TransactionTemplate tx;
     private final OrganizationProvisioning provisioning;
@@ -48,7 +48,7 @@ public class OrganizationService {
             JdbcTemplate jdbc,
             OrgAccess access,
             AuditService audit,
-            AdminAuditWriter adminAudit,
+            OperatorAuditWriter adminAudit,
             ClockHolder clock,
             TransactionTemplate tx,
             OrganizationProvisioning provisioning,

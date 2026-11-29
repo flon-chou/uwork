@@ -1,7 +1,9 @@
 package com.uwork.server.audit;
 
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import cn.hutool.json.JSONUtil;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ShortId;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -184,8 +186,8 @@ public class AuditService {
                 if (firstHash != null && firstHash.equals(existingHash)) {
                     return new IngestResult(ShortId.next(), 0, true);
                 }
-                throw new com.uwork.server.api.ApiException(
-                        com.uwork.server.api.ApiError.AUDIT_CHAIN_BROKEN,
+                throw new ApiException(
+                        ApiError.AUDIT_CHAIN_BROKEN,
                         org.springframework.http.HttpStatus.CONFLICT,
                         "链位置已被不同摘要占用（整批拒绝）");
             }

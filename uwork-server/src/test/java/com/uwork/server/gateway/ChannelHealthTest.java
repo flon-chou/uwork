@@ -2,7 +2,7 @@ package com.uwork.server.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.uwork.server.shared.ClockHolder;
+import com.uwork.server.common.ClockHolder;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;

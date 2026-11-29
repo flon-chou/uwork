@@ -1,11 +1,12 @@
 package com.uwork.server.auth;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.auth.AuthSessionRepository.SessionRow;
-import com.uwork.server.auth.dto.SessionPrincipal;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.Tokens;
+import com.uwork.server.common.SessionPrincipal;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.Tokens;
 import io.jsonwebtoken.Claims;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -13,9 +14,10 @@ import org.springframework.stereotype.Service;
 /**
  * 登录态鉴权（Bearer access 解析）：验签＋business_auth_session 行 active＋policy_version 一致
  * （软件设计 §5.5.2「逐调用复查」；P-4 sid claim）。失败一律 401 AUTH_INVALID_CREDENTIALS 语义。
+ * 实现 common.SessionResolver（包结构整改 T2 倒置）：其余上下文只依赖接口。
  */
 @Service
-public class SessionAuth {
+public class SessionAuth implements SessionResolver {
 
     private final Tokens tokens;
     private final AuthSessionRepository sessions;
@@ -30,6 +32,7 @@ public class SessionAuth {
         this.clock = clock;
     }
 
+    @Override
     public SessionPrincipal resolve(String authorizationHeader) {
         if (authorizationHeader == null || !authorizationHeader.startsWith("Bearer ")) {
             throw unauthorized("缺少 Bearer 访问令牌");

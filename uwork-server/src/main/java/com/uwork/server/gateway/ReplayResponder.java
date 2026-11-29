@@ -1,7 +1,7 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import org.springframework.http.HttpStatus;
 
 /** 重放响应契约（软件设计 §6.3.3）：同 request_id 重放一律 409，不再返回 200 标记体。 */

@@ -1,8 +1,8 @@
 package com.uwork.server.catalog;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.auth.SessionAuth;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.SessionResolver;
 import com.uwork.server.catalog.CapabilityRepository.CapabilityRow;
 import com.uwork.server.catalog.CapabilityRepository.VersionRow;
 import java.util.LinkedHashMap;
@@ -27,10 +27,10 @@ public class CapabilityMarketController {
 
     private final CapabilityRepository repository;
     private final ArtifactStore store;
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
 
     public CapabilityMarketController(
-            CapabilityRepository repository, ArtifactStore store, SessionAuth sessionAuth) {
+            CapabilityRepository repository, ArtifactStore store, SessionResolver sessionAuth) {
         this.repository = repository;
         this.store = store;
         this.sessionAuth = sessionAuth;

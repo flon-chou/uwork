@@ -113,7 +113,8 @@ com.uwork.server
 
 ### 7.2 执行过程（逐任务回写）
 
-（T1～T6 执行时逐条补记：提交哈希、落地差异、门禁结果。）
+- **T1（提交 1ad5e7c）**：pom 新增 archunit-junit5:1.4.2（test scope，本地镜像最新稳定版钉死）；`ArchitectureRulesTest` 落七条规则（切片无环＋分层三向＋common/config 不依赖上下文＋controller/dao 命名），全部经 `FreezingArchRule` 冻结，快照 `archunit_store/` 入库。落地差异两条：① 1.4.x 起 `FreezingArchRule` 移至 `library.freeze` 子包；② 包匹配全部锚定 `com.uwork.server`——裸模式（`..dao..`、`..service..`）会撞第三方包（org.springframework.dao、com.wechat.pay.java.service）产生假违规，首版快照已作废重建。规则四现状空跑放行（allowEmptyShould）。验收：ArchUnit 七条常态跑绿，环违规冻结 8049 条类级边。
+- **T2**：api/{ApiError,ApiException,GlobalExceptionHandler}→common/、HealthController→common/controller/、shared/* 四件→common/、gateway/ChannelKeyCipher→common/、根包 RecoveryProbeAccessor→common/；admin/{AdminAuditWriter,AdminContext}→platform/audit/ 并更名 OperatorAuditWriter/OperatorContext（全仓 32 文件随改）；common 新增 `SessionResolver` 接口，auth.SessionAuth 实现之，22 个消费类改依赖接口——auth↔audit 环消。测试侧 api/shared 包测试同批移 common。落地差异四条：① `SessionPrincipal` 入 common（计划写 identity 内实现——但接口签名在 common，主体留 identity 会让 common 反向依赖业务包、违反规则三）；② 会话域常量 CHANNEL_USER/CHANNEL_ADMIN 随主体挪 SessionPrincipal（原挂 auth.SessionService，同理不可反向依赖）；③ audit/diagnostics 两 ingestion 控制器原直用 gateway.DeviceRepository（dao），新增 gateway.DeviceService 门面 `requireActiveDeviceOwnedBy`（返回 void、异常语义不变）收敛；④ gateway/{Device*,GatewayToken*} 九文件提前于本步移入 identity/device（计划排 T3）——DeviceService 若留 gateway 包，audit→gateway 边仍构成 audit↔gateway 环，提前移入使 audit/diagnostics→identity 单向。冻结快照随签名变化重录一次（环冻结边 8049→965 行）。剩余环 audit↔auth（auth 五服务引 AuditService）与 billing↔gateway（RoundService↔计量入账）属现状环，T3 对应上下文批处理。
 
 ### 7.3 §1～§3 落地差异与 Q-1/Q-2/Q-3 处置（收口时汇总）
 

@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.common.ShortId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -335,7 +336,7 @@ class OrganizationIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
                         + " effective_from) VALUES (?, ?, 'deepseek', 0, ?, ?, ?, ?, ?, 0.1,"
                         + " '2026-01-01 00:00:00')",
-                com.uwork.server.shared.ShortId.next(),
+                ShortId.next(),
                 modelId,
                 rateVersion,
                 in,

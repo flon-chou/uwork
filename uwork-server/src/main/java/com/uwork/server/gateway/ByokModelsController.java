@@ -1,8 +1,8 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.auth.SessionAuth;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.SessionResolver;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashSet;
@@ -30,14 +30,14 @@ public class ByokModelsController {
     public record ModelsResponse(List<ModelId> models) {}
     public record ProvidersResponse(List<ByokProviderPresets.Preset> providers) {}
 
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final ByokTargetPolicy policy;
     private final ChannelAdapterService adapters;
     private final SafeUpstreamHttp http;
     private final ByokProviderPresets presets;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public ByokModelsController(SessionAuth sessionAuth, ByokTargetPolicy policy,
+    public ByokModelsController(SessionResolver sessionAuth, ByokTargetPolicy policy,
             ChannelAdapterService adapters, SafeUpstreamHttp http, ByokProviderPresets presets) {
         this.sessionAuth = sessionAuth;
         this.policy = policy;

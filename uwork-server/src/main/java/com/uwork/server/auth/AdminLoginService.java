@@ -1,7 +1,8 @@
 package com.uwork.server.auth;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.SessionPrincipal;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.auth.AccountRepository.AccountRow;
 import com.uwork.server.auth.dto.AuthSessionResponse;
 import com.uwork.server.audit.AuditService;
@@ -59,6 +60,6 @@ public class AdminLoginService {
                 account.id(),
                 account.displayName(),
                 account.policyVersion(),
-                SessionService.CHANNEL_ADMIN);
+                SessionPrincipal.CHANNEL_ADMIN);
     }
 }

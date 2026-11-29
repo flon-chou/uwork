@@ -1,6 +1,6 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ShortId;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;

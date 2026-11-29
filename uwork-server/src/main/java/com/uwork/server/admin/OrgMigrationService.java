@@ -1,7 +1,8 @@
 package com.uwork.server.admin;
 
-import com.uwork.server.api.ApiException;
-import com.uwork.server.api.ApiError;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.ApiError;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,12 +23,12 @@ public class OrgMigrationService {
     private static final int MAX_RESEND = 3;
 
     private final JdbcTemplate jdbc;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final com.uwork.server.organization.InvitationService invitations;
 
     public OrgMigrationService(
             JdbcTemplate jdbc,
-            AdminAuditWriter audit,
+            OperatorAuditWriter audit,
             com.uwork.server.organization.InvitationService invitations) {
         this.jdbc = jdbc;
         this.audit = audit;

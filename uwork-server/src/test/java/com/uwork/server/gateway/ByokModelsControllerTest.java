@@ -7,10 +7,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpServer;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -71,7 +71,7 @@ class ByokModelsControllerTest {
     }
 
     private static ByokModelsController controller(ByokTargetPolicy policy) {
-        SessionAuth auth = mock(SessionAuth.class);
+        SessionResolver auth = mock(SessionResolver.class);
         when(auth.resolve(anyString())).thenReturn(new SessionPrincipal("acct", "s", "d", 1));
         tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
         return new ByokModelsController(auth, policy, new ChannelAdapterService(mapper),

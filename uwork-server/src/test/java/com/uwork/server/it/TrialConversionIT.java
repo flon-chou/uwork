@@ -7,7 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.billing.GuardService;
 import com.uwork.server.plan.TrialGrantService;
 import java.math.BigDecimal;

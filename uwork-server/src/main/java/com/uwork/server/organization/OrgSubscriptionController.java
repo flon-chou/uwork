@@ -1,7 +1,7 @@
 package com.uwork.server.organization;
 
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -16,10 +16,10 @@ import tools.jackson.databind.JsonNode;
 @RestController
 public class OrgSubscriptionController {
 
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final OrganizationService organizations;
 
-    public OrgSubscriptionController(SessionAuth sessionAuth, OrganizationService organizations) {
+    public OrgSubscriptionController(SessionResolver sessionAuth, OrganizationService organizations) {
         this.sessionAuth = sessionAuth;
         this.organizations = organizations;
     }

@@ -1,9 +1,9 @@
 package com.uwork.server.organization;
 
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.SessionPrincipal;
 import java.math.BigDecimal;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;

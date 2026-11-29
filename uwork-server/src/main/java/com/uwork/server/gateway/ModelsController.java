@@ -1,11 +1,11 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.auth.SessionAuth;
+import com.uwork.server.common.SessionResolver;
 import com.uwork.server.gateway.ModelAdapterService.ModelSnapshot;
 import com.uwork.server.gateway.dto.ModelView;
 import com.uwork.server.gateway.dto.ModelView.EffectivePrice;
 import com.uwork.server.pricing.PriceRepository;
-import com.uwork.server.shared.ClockHolder;
+import com.uwork.server.common.ClockHolder;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,13 +20,13 @@ public class ModelsController {
     private final ModelAdapterService models;
     private final PriceRepository prices;
     private final ClockHolder clock;
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
 
     public ModelsController(
             ModelAdapterService models,
             PriceRepository prices,
             ClockHolder clock,
-            SessionAuth sessionAuth) {
+            SessionResolver sessionAuth) {
         this.models = models;
         this.prices = prices;
         this.clock = clock;

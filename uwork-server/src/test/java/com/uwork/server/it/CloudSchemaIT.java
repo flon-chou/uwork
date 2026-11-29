@@ -26,7 +26,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.context.TestPropertySource;
-import com.uwork.server.shared.PasswordHasher;
+import com.uwork.server.common.PasswordHasher;
 
 /**
  * 云端迁移冒烟（GUARDRAIL-10；真源=软件设计 §2.7.1 迁移链；库名随泳道注入解析）。

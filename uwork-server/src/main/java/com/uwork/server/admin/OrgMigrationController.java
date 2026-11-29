@@ -1,5 +1,6 @@
 package com.uwork.server.admin;
 
+import com.uwork.server.platform.audit.OperatorContext;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -47,6 +48,6 @@ public class OrgMigrationController {
             @org.springframework.web.bind.annotation.RequestPart("file")
                     org.springframework.web.multipart.MultipartFile file)
             throws Exception {
-        return service.importInvitations(orgId, AdminContext.operatorId(), file.getBytes());
+        return service.importInvitations(orgId, OperatorContext.operatorId(), file.getBytes());
     }
 }

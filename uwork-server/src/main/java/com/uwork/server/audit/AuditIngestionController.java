@@ -1,11 +1,11 @@
 package com.uwork.server.audit;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
-import com.uwork.server.gateway.DeviceRepository;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
+import com.uwork.server.identity.device.DeviceService;
+import com.uwork.server.common.ShortId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -27,14 +27,14 @@ import tools.jackson.databind.JsonNode;
 @RestController
 public class AuditIngestionController {
 
-    private final SessionAuth sessionAuth;
-    private final DeviceRepository devices;
+    private final SessionResolver sessionAuth;
+    private final DeviceService devices;
     private final AuditChainValidator chainValidator;
     private final AuditService audit;
 
     public AuditIngestionController(
-            SessionAuth sessionAuth,
-            DeviceRepository devices,
+            SessionResolver sessionAuth,
+            DeviceService devices,
             AuditChainValidator chainValidator,
             AuditService audit) {
         this.sessionAuth = sessionAuth;
@@ -52,11 +52,7 @@ public class AuditIngestionController {
         if (deviceId == null || deviceId.isBlank()) {
             throw new IllegalArgumentException("device_id 必填");
         }
-        DeviceRepository.DeviceRow device =
-                devices.findById(deviceId)
-                        .filter(row -> principal.accountId().equals(row.accountId()))
-                        .filter(row -> "active".equals(row.status()))
-                        .orElseThrow(() -> new IllegalArgumentException("设备与登录账号不一致"));
+        devices.requireActiveDeviceOwnedBy(deviceId, principal.accountId());
         if (principal.deviceId() != null && !principal.deviceId().equals(deviceId)) {
             throw new IllegalArgumentException("设备与登录会话不一致");
         }

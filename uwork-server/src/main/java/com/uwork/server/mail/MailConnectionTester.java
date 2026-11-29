@@ -1,6 +1,6 @@
 package com.uwork.server.mail;
 
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ShortId;
 import jakarta.mail.Authenticator;
 import jakarta.mail.MessagingException;
 import jakarta.mail.PasswordAuthentication;

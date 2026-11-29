@@ -1,10 +1,11 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ChannelKeyCipher;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.gateway.ChannelPreflightService.PreflightResult;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ShortId;
 import java.sql.Timestamp;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,7 +21,7 @@ public class ChannelAdminService {
 
     private final ChannelRepository channels;
     private final ChannelKeyCipher cipher;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final ChannelAdapterService adapters;
     private final ChannelPreflightService preflight;
     private final ObjectMapper mapper;
@@ -28,7 +29,7 @@ public class ChannelAdminService {
     public ChannelAdminService(
             ChannelRepository channels,
             ChannelKeyCipher cipher,
-            AdminAuditWriter audit,
+            OperatorAuditWriter audit,
             ChannelAdapterService adapters,
             ChannelPreflightService preflight,
             ObjectMapper mapper) {

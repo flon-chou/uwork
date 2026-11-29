@@ -1,12 +1,12 @@
 package com.uwork.server.expert;
 
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.expert.ExpertRepository.ExpertRow;
 import com.uwork.server.expert.ExpertRepository.VersionRow;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -30,12 +30,12 @@ public class ExpertAdminService {
 
     private final ExpertRepository experts;
     private final org.springframework.transaction.support.TransactionTemplate tx;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final ClockHolder clock;
     private final ObjectMapper mapper;
 
     public ExpertAdminService(
-            ExpertRepository experts, AdminAuditWriter audit, ClockHolder clock, ObjectMapper mapper,
+            ExpertRepository experts, OperatorAuditWriter audit, ClockHolder clock, ObjectMapper mapper,
             org.springframework.transaction.support.TransactionTemplate tx) {
         this.experts = experts;
         this.tx = tx;

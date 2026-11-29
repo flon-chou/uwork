@@ -7,7 +7,7 @@ import com.uwork.server.auth.dto.PasswordResetRequest;
 import com.uwork.server.auth.dto.RefreshRequest;
 import com.uwork.server.auth.dto.RegisterRequest;
 import com.uwork.server.auth.dto.RequestCodeRequest;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.SessionPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.Map;

@@ -2,7 +2,7 @@ package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.billing.CallAccountService;
 import com.uwork.server.billing.LedgerService;
 import com.uwork.server.billing.RoundService;

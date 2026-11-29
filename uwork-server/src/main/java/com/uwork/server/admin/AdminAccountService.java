@@ -1,11 +1,12 @@
 package com.uwork.server.admin;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.auth.AccountRepository;
 import com.uwork.server.auth.AccountRepository.AdminAccountRow;
 import com.uwork.server.auth.AuthSessionRepository;
-import com.uwork.server.shared.ClockHolder;
+import com.uwork.server.common.ClockHolder;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -35,13 +36,13 @@ public class AdminAccountService {
 
     private final AccountRepository accounts;
     private final AuthSessionRepository sessions;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final ClockHolder clock;
 
     public AdminAccountService(
             AccountRepository accounts,
             AuthSessionRepository sessions,
-            AdminAuditWriter audit,
+            OperatorAuditWriter audit,
             ClockHolder clock) {
         this.accounts = accounts;
         this.sessions = sessions;

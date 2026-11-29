@@ -1,7 +1,9 @@
 package com.uwork.server.billing;
 
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,10 +17,10 @@ import tools.jackson.databind.JsonNode;
 @RestController
 public class OrderController {
 
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final OrderService orders;
 
-    public OrderController(SessionAuth sessionAuth, OrderService orders) {
+    public OrderController(SessionResolver sessionAuth, OrderService orders) {
         this.sessionAuth = sessionAuth;
         this.orders = orders;
     }
@@ -30,8 +32,8 @@ public class OrderController {
         for (String field : body.propertyNames()) {
             if (!java.util.Set.of("plan_id", "config_version", "organization_name", "credit_code")
                     .contains(field)) {
-                throw new com.uwork.server.api.ApiException(
-                        com.uwork.server.api.ApiError.ORDER_INVALID_STATE,
+                throw new ApiException(
+                        ApiError.ORDER_INVALID_STATE,
                         org.springframework.http.HttpStatus.BAD_REQUEST,
                         "下单请求含未受理字段：" + field);
             }

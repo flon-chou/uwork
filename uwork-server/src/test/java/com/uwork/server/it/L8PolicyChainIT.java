@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.common.ShortId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -287,14 +288,14 @@ class L8PolicyChainIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok,"
                         + " min_charge_credits, effective_from) VALUES (?, ?, 'deepseek', 0, 1, '1.7',"
                         + " '5.1', '0.17', '2.0', 0.1, '2026-01-01 00:00:00')",
-                com.uwork.server.shared.ShortId.next(),
+                ShortId.next(),
                 modelId);
         jdbc.update(
                 "INSERT INTO business_provider_price (id, provider, model_id, currency,"
                         + " input_per_mtok, output_per_mtok, cache_read_per_mtok,"
                         + " cache_write_per_mtok, effective_from) VALUES (?, 'deepseek', ?, 'USD',"
                         + " 0.27, 1.1, 0.027, 0.27, '2026-01-01 00:00:00')",
-                com.uwork.server.shared.ShortId.next(),
+                ShortId.next(),
                 modelId);
     }
 

@@ -1,5 +1,7 @@
 package com.uwork.server.admin;
 
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.platform.audit.OperatorContext;
 import com.uwork.server.organization.OrganizationService;
 import java.util.Map;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -11,7 +13,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * 运营组织端点（§7.4.6/§7.8 Q-1 登记：建组织/过渡套餐代开/暂停/恢复；operator 鉴权由
- * 拦截器收口；全程审计 AdminAuditWriter）。
+ * 拦截器收口；全程审计 OperatorAuditWriter）。
  */
 @RestController
 @RequestMapping("/api/v1/admin/organizations")
@@ -27,7 +29,7 @@ public class OrganizationAdminController {
     Map<String, Object> create(@RequestBody JsonNode body) {
         rejectUnknownFields(body, java.util.Set.of("name", "credit_code", "owner_account_id"));
         return organizations.adminCreate(
-                AdminContext.operatorIdOrNull(),
+                OperatorContext.operatorIdOrNull(),
                 textOrNull(body, "name"),
                 textOrNull(body, "credit_code"),
                 textOrNull(body, "owner_account_id"));
@@ -37,19 +39,19 @@ public class OrganizationAdminController {
     Map<String, Object> grant(@PathVariable("orgId") String orgId, @RequestBody JsonNode body) {
         rejectUnknownFields(body, java.util.Set.of("plan_id"));
         return organizations.grantTransitionPlan(
-                AdminContext.operatorIdOrNull(),
+                OperatorContext.operatorIdOrNull(),
                 orgId,
                 textOrNull(body, "plan_id"));
     }
 
     @PostMapping("/{orgId}/suspend")
     Map<String, Object> suspend(@PathVariable("orgId") String orgId) {
-        return organizations.suspend(AdminContext.operatorIdOrNull(), orgId);
+        return organizations.suspend(OperatorContext.operatorIdOrNull(), orgId);
     }
 
     @PostMapping("/{orgId}/restore")
     Map<String, Object> restore(@PathVariable("orgId") String orgId) {
-        return organizations.restore(AdminContext.operatorIdOrNull(), orgId);
+        return organizations.restore(OperatorContext.operatorIdOrNull(), orgId);
     }
 
     private static void rejectUnknownFields(JsonNode body, java.util.Set<String> allowed) {

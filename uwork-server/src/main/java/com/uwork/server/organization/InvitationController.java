@@ -1,7 +1,7 @@
 package com.uwork.server.organization;
 
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -24,10 +24,10 @@ import tools.jackson.databind.JsonNode;
 @RestController
 public class InvitationController {
 
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final InvitationService invitations;
 
-    public InvitationController(SessionAuth sessionAuth, InvitationService invitations) {
+    public InvitationController(SessionResolver sessionAuth, InvitationService invitations) {
         this.sessionAuth = sessionAuth;
         this.invitations = invitations;
     }

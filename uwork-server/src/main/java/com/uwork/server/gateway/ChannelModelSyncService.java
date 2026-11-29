@@ -1,9 +1,9 @@
 package com.uwork.server.gateway;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.gateway.ChannelRepository.ChannelRow;
 import com.uwork.server.gateway.dto.ModelCandidate;
 import java.io.IOException;
@@ -42,7 +42,7 @@ public class ChannelModelSyncService {
     private static final String SYNC_FAILED_ACTION = "admin.channel.models.sync_failed";
 
     private final ChannelAdminService admin;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
     private final ObjectMapper mapper;
     private final SafeUpstreamHttp http;
     private final long bodyReadTimeoutMs;
@@ -56,7 +56,7 @@ public class ChannelModelSyncService {
 
     public ChannelModelSyncService(
             ChannelAdminService admin,
-            AdminAuditWriter audit,
+            OperatorAuditWriter audit,
             ObjectMapper mapper,
             SafeUpstreamHttp http,
             @Value("${uwork.channel-model-sync.body-read-timeout-ms:30000}") long bodyReadTimeoutMs) {

@@ -1,10 +1,10 @@
 package com.uwork.server.plan;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.plan.PlanRepository.PlanRow;
 import com.uwork.server.plan.PlanRepository.PlanSnapshotRow;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ShortId;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;

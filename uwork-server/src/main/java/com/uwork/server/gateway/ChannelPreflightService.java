@@ -1,7 +1,7 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import java.time.Duration;
 import java.time.Instant;
 import org.springframework.http.HttpStatus;

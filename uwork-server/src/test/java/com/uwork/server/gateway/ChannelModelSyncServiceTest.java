@@ -5,7 +5,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpServer;
-import com.uwork.server.admin.AdminAuditWriter;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
 import com.uwork.server.gateway.ChannelRepository.ChannelRow;
 import com.uwork.server.gateway.dto.ModelCandidate;
 import java.net.InetAddress;
@@ -44,7 +44,7 @@ class ChannelModelSyncServiceTest {
             SafeUpstreamHttp http = new SafeUpstreamHttp(new SafeDns(
                     hostname -> List.of(InetAddress.getByName("127.0.0.1"))));
             ChannelModelSyncService service = new ChannelModelSyncService(
-                    admin, mock(AdminAuditWriter.class), mapper, http, 1000);
+                    admin, mock(OperatorAuditWriter.class), mapper, http, 1000);
 
             List<ModelCandidate> candidates = service.syncModels("ch1").candidates();
             JsonNode candidate = mapper.valueToTree(candidates.getFirst());
@@ -63,7 +63,7 @@ class ChannelModelSyncServiceTest {
         ChannelRow channel = channel("[]");
         when(admin.findForUpdate("ch1")).thenReturn(channel);
         ChannelModelSyncService service = new ChannelModelSyncService(
-                admin, mock(AdminAuditWriter.class), mapper, new SafeUpstreamHttp(), 1000);
+                admin, mock(OperatorAuditWriter.class), mapper, new SafeUpstreamHttp(), 1000);
 
         ChannelModelSyncService.BatchResult result = service.addModels("ch1", List.of(
                 new CatalogEntry("platform-a", "shared-upstream"),

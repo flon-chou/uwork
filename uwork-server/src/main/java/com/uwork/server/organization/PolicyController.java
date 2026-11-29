@@ -1,7 +1,7 @@
 package com.uwork.server.organization;
 
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,10 +15,10 @@ import tools.jackson.databind.JsonNode;
 @RestController
 public class PolicyController {
 
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final PolicyService policies;
 
-    public PolicyController(SessionAuth sessionAuth, PolicyService policies) {
+    public PolicyController(SessionResolver sessionAuth, PolicyService policies) {
         this.sessionAuth = sessionAuth;
         this.policies = policies;
     }

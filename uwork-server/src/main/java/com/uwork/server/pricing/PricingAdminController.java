@@ -1,6 +1,7 @@
 package com.uwork.server.pricing;
 
-import com.uwork.server.admin.AdminAuditWriter;
+import com.uwork.server.platform.audit.OperatorContext;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -16,9 +17,9 @@ import tools.jackson.databind.JsonNode;
 public class PricingAdminController {
 
     private final PricingAnnounceConfig config;
-    private final AdminAuditWriter audit;
+    private final OperatorAuditWriter audit;
 
-    public PricingAdminController(PricingAnnounceConfig config, AdminAuditWriter audit) {
+    public PricingAdminController(PricingAnnounceConfig config, OperatorAuditWriter audit) {
         this.config = config;
         this.audit = audit;
     }
@@ -34,8 +35,8 @@ public class PricingAdminController {
         int days = body.path("announce_lead_days").asInt(-1);
         Integer expectedVersion = body.path("expected_version").isNumber() ? body.path("expected_version").asInt() : null;
         int newVersion = config.update(days, expectedVersion,
-                com.uwork.server.admin.AdminContext.operatorIdOrNull() == null
-                        ? "unknown" : com.uwork.server.admin.AdminContext.operatorIdOrNull());
+                OperatorContext.operatorIdOrNull() == null
+                        ? "unknown" : OperatorContext.operatorIdOrNull());
         // 保存前后值与成功审计同事务（T12 配置-2；审计含版本引用）
         audit.write(
                 "admin.pricing-config.updated",

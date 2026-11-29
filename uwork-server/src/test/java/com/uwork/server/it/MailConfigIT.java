@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.common.ChannelKeyCipher;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -45,7 +46,7 @@ class MailConfigIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired DevLogMailSender mailBox;
-    @Autowired com.uwork.server.gateway.ChannelKeyCipher cipher;
+    @Autowired ChannelKeyCipher cipher;
     @Autowired com.uwork.server.mail.MailConfigRepository configs;
 
     String operatorToken;

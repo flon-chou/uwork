@@ -8,7 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.sun.net.httpserver.HttpServer;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.gateway.ChannelRouter;
 import com.uwork.server.it.support.FakeUpstreamServer;
 import com.uwork.server.it.support.GatewayProvision;

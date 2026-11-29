@@ -1,9 +1,10 @@
 package com.uwork.server.auth;
 
 import com.uwork.server.auth.dto.AuthSessionResponse;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
-import com.uwork.server.shared.Tokens;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.SessionPrincipal;
+import com.uwork.server.common.ShortId;
+import com.uwork.server.common.Tokens;
 import java.time.Instant;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,19 +17,14 @@ import org.springframework.transaction.annotation.Transactional;
  * 轮换核心事务在 {@link SessionRotationCore}；失效/复用的会话撤销在核心事务回滚、
  * 行锁释放后以独立事务执行，再返回 401——撤销不随异常回滚。
  *
- * <p>会话域（软件设计 §7.10）：签发时随入口定域——公共登录方式固定 {@link #CHANNEL_USER}，
- * 运营登录端点 {@link #CHANNEL_ADMIN}；轮换沿稳定会话行续签，域不漂移。
+ * <p>会话域（软件设计 §7.10）：签发时随入口定域——公共登录方式固定
+ * {@link SessionPrincipal#CHANNEL_USER}，运营登录端点 {@link SessionPrincipal#CHANNEL_ADMIN}；
+ * 轮换沿稳定会话行续签，域不漂移。会话域常量定义在 {@link SessionPrincipal}（common）。
  */
 @Service
 public class SessionService {
 
     public static final java.time.Duration REFRESH_TTL = java.time.Duration.ofDays(30);
-
-    /** 公共会话域：公共登录方式与注册签发（管理端接口不接受）。 */
-    public static final String CHANNEL_USER = "user";
-
-    /** 运营会话域：运营登录端点签发（管理端接口唯一接受的域）。 */
-    public static final String CHANNEL_ADMIN = "admin";
 
     private final AuthSessionRepository sessions;
     private final RefreshTokenRepository refreshTokens;
@@ -49,7 +45,7 @@ public class SessionService {
         this.clock = clock;
     }
 
-    /** 签发稳定会话（会话域随入口传入：{@link #CHANNEL_USER}／{@link #CHANNEL_ADMIN}）。 */
+    /** 签发稳定会话（会话域随入口传入：{@link SessionPrincipal#CHANNEL_USER}／{@link SessionPrincipal#CHANNEL_ADMIN}）。 */
     @Transactional
     public AuthSessionResponse issue(
             String accountId, String displayName, int policyVersion, String channel) {

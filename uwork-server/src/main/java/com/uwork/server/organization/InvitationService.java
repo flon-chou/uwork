@@ -1,13 +1,13 @@
 package com.uwork.server.organization;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.audit.AuditService;
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.mail.MailMessage;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -40,7 +40,7 @@ public class InvitationService {
     private final com.uwork.server.mail.MailConfigService mail;
     private final ClockHolder clock;
     private final TransactionTemplate tx;
-    private final AdminAuditWriter adminAudit;
+    private final OperatorAuditWriter adminAudit;
     private final String baseUrl;
 
     public InvitationService(
@@ -51,7 +51,7 @@ public class InvitationService {
             com.uwork.server.mail.MailConfigService mail,
             ClockHolder clock,
             TransactionTemplate tx,
-            AdminAuditWriter adminAudit,
+            OperatorAuditWriter adminAudit,
             @Value("${uwork.invite.base-url:https://cloud.uwork.example}") String baseUrl) {
         this.jdbc = jdbc;
         this.access = access;
@@ -141,7 +141,7 @@ public class InvitationService {
         result.put("already_member", alreadyMember);
         result.put("failed", failed);
         if (operatorChannel) {
-            // 运营迁入 CSV 审计通道统一 AdminAuditWriter（actor_type=operator；P-3；整改 F-14）
+            // 运营迁入 CSV 审计通道统一 OperatorAuditWriter（actor_type=operator；P-3；整改 F-14）
             adminAudit.write(
                     "invitation.csv_import",
                     "organization",

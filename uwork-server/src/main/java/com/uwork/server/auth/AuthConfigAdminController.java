@@ -1,6 +1,6 @@
 package com.uwork.server.auth;
 
-import com.uwork.server.admin.AdminContext;
+import com.uwork.server.platform.audit.OperatorContext;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -28,7 +28,7 @@ public class AuthConfigAdminController {
     @PutMapping("/auth-config")
     Map<String, Object> update(@RequestBody JsonNode body) {
         boolean forceLogout = body.path("force_logout_affected").asBoolean(false);
-        return service.update(AdminContext.operatorId(), body, forceLogout);
+        return service.update(OperatorContext.operatorId(), body, forceLogout);
     }
 
     /** 影响预览（T12：改 POST——GET 携带请求体非合法 HTTP 形态；按 §7.2.2/§7.8 登记方法位，不落库）。 */

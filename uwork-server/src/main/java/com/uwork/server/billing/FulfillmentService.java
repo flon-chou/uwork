@@ -2,8 +2,8 @@ package com.uwork.server.billing;
 
 import com.uwork.server.audit.AuditService;
 import com.uwork.server.plan.PlanRepository.PlanSnapshotRow;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Duration;

@@ -1,13 +1,13 @@
 package com.uwork.server.auth;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.auth.AuthSessionRepository.SessionRow;
 import com.uwork.server.auth.RefreshTokenRepository.TokenRow;
 import com.uwork.server.auth.dto.AuthSessionResponse;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.ShortId;
-import com.uwork.server.shared.Tokens;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
+import com.uwork.server.common.Tokens;
 import java.time.Instant;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;

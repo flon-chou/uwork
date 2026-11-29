@@ -1,5 +1,6 @@
 package com.uwork.server.billing;
 
+import com.uwork.server.common.ApiException;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -73,7 +74,7 @@ public class ReconcileQueryService {
      */
     public Map<String, Object> monthly(String month) {
         if (month == null || !month.matches("^\\d{4}-(0[1-9]|1[0-2])$")) {
-            throw new com.uwork.server.api.ApiException(
+            throw new ApiException(
                     null, org.springframework.http.HttpStatus.BAD_REQUEST,
                     "month 须为 UTC 月格式 YYYY-MM");
         }

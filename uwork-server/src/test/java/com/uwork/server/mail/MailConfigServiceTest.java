@@ -3,10 +3,10 @@ package com.uwork.server.mail;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.gateway.ChannelKeyCipher;
+import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.ChannelKeyCipher;
 import com.uwork.server.mail.MailConfigRepository.MailConfigRow;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -250,7 +250,7 @@ class MailConfigServiceTest {
         }
     }
 
-    private static final class RecordingAuditWriter extends AdminAuditWriter {
+    private static final class RecordingAuditWriter extends OperatorAuditWriter {
         private final AtomicReference<Map<String, Object>> after = new AtomicReference<>();
 
         private RecordingAuditWriter() {

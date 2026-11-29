@@ -1,7 +1,7 @@
 package com.uwork.server.billing;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.pricing.dto.DimensionPrices;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;

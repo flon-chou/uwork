@@ -1,10 +1,10 @@
 package com.uwork.server.diagnostics;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
-import com.uwork.server.gateway.DeviceRepository;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
+import com.uwork.server.identity.device.DeviceService;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -43,12 +43,12 @@ public class DiagnosticsIngestionController {
     /** detail 元数据级白名单键（无正文红线；值一律短字符串标量）。 */
     static final Set<String> DETAIL_KEYS = Set.of("error_code", "source");
 
-    private final SessionAuth sessionAuth;
-    private final DeviceRepository devices;
+    private final SessionResolver sessionAuth;
+    private final DeviceService devices;
     private final JdbcTemplate jdbc;
 
     public DiagnosticsIngestionController(
-            SessionAuth sessionAuth, DeviceRepository devices, JdbcTemplate jdbc) {
+            SessionResolver sessionAuth, DeviceService devices, JdbcTemplate jdbc) {
         this.sessionAuth = sessionAuth;
         this.devices = devices;
         this.jdbc = jdbc;
@@ -63,11 +63,7 @@ public class DiagnosticsIngestionController {
         if (deviceId == null || deviceId.isBlank()) {
             throw invalid("device_id 必填");
         }
-        DeviceRepository.DeviceRow device =
-                devices.findById(deviceId)
-                        .filter(row -> principal.accountId().equals(row.accountId()))
-                        .filter(row -> "active".equals(row.status()))
-                        .orElseThrow(() -> invalid("设备与登录账号不一致"));
+        devices.requireActiveDeviceOwnedBy(deviceId, principal.accountId());
         if (principal.deviceId() != null && !principal.deviceId().equals(deviceId)) {
             throw invalid("设备与登录会话不一致");
         }

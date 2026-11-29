@@ -3,14 +3,15 @@ package com.uwork.server.auth;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.SessionPrincipal;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import com.uwork.server.auth.RegistrationTicketRepository.TicketRow;
 import com.uwork.server.auth.dto.AuthSessionResponse;
 import com.uwork.server.audit.AuditService;
-import com.uwork.server.shared.ClockHolder;
-import com.uwork.server.shared.PasswordHasher;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.PasswordHasher;
+import com.uwork.server.common.ShortId;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Map;
@@ -95,7 +96,7 @@ public class RegistrationService {
                 accountId,
                 ip,
                 Map.of("channel", "email_code", "ip", ip == null ? "" : ip));
-        return sessions.issue(accountId, displayName, 1, SessionService.CHANNEL_USER);
+        return sessions.issue(accountId, displayName, 1, SessionPrincipal.CHANNEL_USER);
     }
 
     /**
@@ -140,7 +141,7 @@ public class RegistrationService {
                         "organization_id", String.valueOf(invitation.get("organization_id")),
                         "ip", ip == null ? "" : ip));
         AuthSessionResponse session =
-                sessions.issue(accountId, displayName, 1, SessionService.CHANNEL_USER);
+                sessions.issue(accountId, displayName, 1, SessionPrincipal.CHANNEL_USER);
         try {
             invitations.sendWelcomeMail(invitedEmail); // 欢迎邮件补发不阻塞流程（§7.4.2）
         } catch (Exception ignored) {

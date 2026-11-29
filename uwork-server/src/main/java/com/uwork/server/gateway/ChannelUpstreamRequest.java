@@ -1,7 +1,7 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import java.net.URI;
 import okhttp3.Request;
 import okhttp3.RequestBody;

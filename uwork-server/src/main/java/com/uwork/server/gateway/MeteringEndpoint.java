@@ -1,5 +1,6 @@
 package com.uwork.server.gateway;
 
+import com.uwork.server.common.RecoveryProbeAccessor;
 import com.uwork.server.billing.CallAccountService;
 import java.math.BigDecimal;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,14 +24,14 @@ public class MeteringEndpoint {
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
     private final UsageNormalizer normalizer;
-    private final com.uwork.server.RecoveryProbeAccessor probe;
+    private final RecoveryProbeAccessor probe;
 
     public MeteringEndpoint(
             CallAccountService accounting,
             JdbcTemplate jdbc,
             ObjectMapper mapper,
             UsageNormalizer normalizer,
-            @Autowired(required = false) com.uwork.server.RecoveryProbeAccessor probe) {
+            @Autowired(required = false) RecoveryProbeAccessor probe) {
         this.accounting = accounting;
         this.jdbc = jdbc;
         this.mapper = mapper;

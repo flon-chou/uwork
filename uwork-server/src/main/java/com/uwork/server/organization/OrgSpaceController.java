@@ -1,7 +1,7 @@
 package com.uwork.server.organization;
 
-import com.uwork.server.auth.SessionAuth;
-import com.uwork.server.auth.dto.SessionPrincipal;
+import com.uwork.server.common.SessionResolver;
+import com.uwork.server.common.SessionPrincipal;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -17,10 +17,10 @@ import tools.jackson.databind.JsonNode;
 @RestController
 public class OrgSpaceController {
 
-    private final SessionAuth sessionAuth;
+    private final SessionResolver sessionAuth;
     private final OrgSpaceService spaces;
 
-    public OrgSpaceController(SessionAuth sessionAuth, OrgSpaceService spaces) {
+    public OrgSpaceController(SessionResolver sessionAuth, OrgSpaceService spaces) {
         this.sessionAuth = sessionAuth;
         this.spaces = spaces;
     }

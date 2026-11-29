@@ -13,12 +13,15 @@ public class ChannelProbeService {
     private final ChannelAdminService admin;
     private final ChannelPreflightService preflight;
     private final AdminAuditWriter audit;
+    private final ChannelHealth health;
 
     public ChannelProbeService(
-            ChannelAdminService admin, ChannelPreflightService preflight, AdminAuditWriter audit) {
+            ChannelAdminService admin, ChannelPreflightService preflight, AdminAuditWriter audit,
+            ChannelHealth health) {
         this.admin = admin;
         this.preflight = preflight;
         this.audit = audit;
+        this.health = health;
     }
 
     public ProbeResult probe(ChannelRepository.ChannelRow channel) {
@@ -34,6 +37,9 @@ public class ChannelProbeService {
                     "渠道连接配置无效或上游请求失败");
         }
         admin.recordProbe(channel.id(), result);
+        if (result.ok()) {
+            health.recordSuccess(channel.id()); // 探活成功复位健康度（软件设计 §6.5.5）
+        }
         audit.write(
                 "admin.channel.probed",
                 "model_channel",

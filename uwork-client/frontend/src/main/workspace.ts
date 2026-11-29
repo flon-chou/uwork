@@ -137,16 +137,6 @@ export function registerWorkspaceIpc(): void {
     }),
   );
 
-  // 会话迁移到其他空间（§8.3/§8.13；BV-2：组织 member 界面隐藏＋内核闸门双层）
-  ipcMain.handle(
-    "workspace:migrate",
-    (_e, sessionId: string, targetSpaceId: string) =>
-      kernelSpaceJson(`/v1/sessions/${encodeURIComponent(sessionId)}/migrate`, {
-        method: "POST",
-        body: { target_space_id: targetSpaceId },
-      }),
-  );
-
   // —— T-a03 文件夹绑定域（US-CLI-12/13/15；§8.2/§8.5-L1/§8.13）——
 
   // 绑定清单（含本机可用性派生位：换机/失效即 available=false）

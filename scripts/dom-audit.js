@@ -259,25 +259,127 @@ const auditFunction = `() => {
     const threshold = fontSize >= 24 || (fontSize >= 18.66 && bold) ? 3 : 4.5;
     if (value < threshold) violations.push({ text: ownText.slice(0, 80), fg: style.color, bg: style.backgroundColor, ratio: Number(value.toFixed(2)), threshold });
   }
+  // 侧栏几何以侧栏左缘为原点（补充计划 S1/S5：图标线 20、文字线 44、子会话 60、高亮统一内缩 gutter）
+  const sidebar = document.querySelector(".uw-sidebar");
+  const sidebarLeft = sidebar ? sidebar.getBoundingClientRect().left : 0;
+  const sidebarRight = sidebar ? sidebar.getBoundingClientRect().right : 0;
+  const fromLeft = (rect) => Number((rect.left - sidebarLeft).toFixed(2));
+  const fromRight = (rect) => Number((sidebarRight - rect.right).toFixed(2));
+  const overlap = (a, b) => Boolean(a && b) && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+  const opacityOf = (element) => (element ? Number.parseFloat(getComputedStyle(element).opacity) : null);
+  const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const rows = Array.from(document.querySelectorAll(".ant-conversations-item")).filter(visible);
   for (const row of rows) {
     const rect = row.getBoundingClientRect();
-    const style = getComputedStyle(row);
-    const title = row.querySelector(".uw-session-name");
+    const title = row.querySelector(".uw-session-name, .uw-space-node-name");
     const titleRect = title?.getBoundingClientRect();
+    const iconRect = row.querySelector(".ant-conversations-icon")?.getBoundingClientRect();
+    // 行分类（补充计划 S6）：工作空间行带图标；子会话留图标位、标题与工作空间名同线；「最近任务」会话不留图标位、与分组名同线
+    const rowKind = row.querySelector(".uw-space-node-label") ? "workspace"
+      : row.querySelector(".ant-conversations-icon .uw-row-icon-slot") ? "child" : "recent";
+    const affordance = row.querySelector(".uw-row-affordance");
+    const menu = row.querySelector(".uw-row-menu");
+    const status = row.querySelector(".uw-session-status");
+    const statusRect = status?.getBoundingClientRect();
+    const countRect = row.querySelector(".uw-space-node-count")?.getBoundingClientRect();
+    const center = (element) => {
+      const box = element.getBoundingClientRect();
+      return [box.left + box.width / 2, box.top + box.height / 2];
+    };
     geometry.push({
       kind: "session-row",
       height: Number(rect.height.toFixed(2)),
-      paddingInlineStart: Number.parseFloat(style.paddingInlineStart),
+      highlightLeft: fromLeft(rect),
+      highlightRight: fromRight(rect),
+      iconLineX: iconRect ? fromLeft(iconRect) : null,
+      textLineX: titleRect ? fromLeft(titleRect) : null,
+      rowKind,
       titleCenterDelta: titleRect ? Number(Math.abs((titleRect.top + titleRect.bottom) / 2 - (rect.top + rect.bottom) / 2).toFixed(2)) : null,
       hasInlineTime: Boolean(row.querySelector(".uw-session-meta, time")),
+      active: row.classList.contains("ant-conversations-item-active"),
+      // 行尾槽位：状态点容器与「···」同位、静止态互斥（未悬停未选中显示状态点，选中行显示「···」）
+      slot: affordance && menu ? {
+        affordanceRest: opacityOf(affordance),
+        menuRest: opacityOf(menu),
+        centerDelta: Number(Math.hypot(center(affordance)[0] - center(menu)[0], center(affordance)[1] - center(menu)[1]).toFixed(2)),
+      } : null,
+      // 名称 / 数量 / 状态点互不重叠
+      partsOverlap: overlap(titleRect, countRect) || overlap(titleRect, statusRect) || overlap(countRect, statusRect),
     });
   }
   for (const item of Array.from(document.querySelectorAll(".uw-nav-item")).filter(visible)) {
     const icon = item.querySelector(".uw-nav-icon")?.getBoundingClientRect();
     const label = item.querySelector(".uw-nav-label")?.getBoundingClientRect();
     if (icon && label) geometry.push({ kind: "nav-alignment", delta: Number(Math.abs((icon.top + icon.bottom) / 2 - (label.top + label.bottom) / 2).toFixed(2)) });
+    const rect = item.getBoundingClientRect();
+    geometry.push({ kind: "nav-row", height: Number(rect.height.toFixed(2)), highlightLeft: fromLeft(rect), highlightRight: fromRight(rect), iconLineX: icon ? fromLeft(icon) : null, textLineX: label ? fromLeft(label) : null });
   }
+  // 分组标题：单行高 32、分组名落图标线、折叠箭头在文字之后且默认隐藏、「+」默认隐藏
+  const groupLabels = [];
+  for (const groupTitle of Array.from(document.querySelectorAll(".ant-conversations-group-title")).filter(visible)) {
+    const rect = groupTitle.getBoundingClientRect();
+    const button = groupTitle.querySelector(".uw-conversation-group-head > button:first-child");
+    const span = button?.querySelector("span");
+    const toggle = groupTitle.querySelector(".uw-group-toggle");
+    const add = groupTitle.querySelector(".uw-conversation-group-add");
+    if (span) groupLabels.push(span.textContent?.trim() ?? "");
+    geometry.push({
+      kind: "group-title",
+      height: Number(rect.height.toFixed(2)),
+      labelX: span ? fromLeft(span.getBoundingClientRect()) : null,
+      labelFontSize: span ? getComputedStyle(span).fontSize : null,
+      highlightLeft: fromLeft(rect),
+      highlightRight: fromRight(rect),
+      toggleAfterText: Boolean(toggle && button && button.lastElementChild === toggle),
+      toggleRest: opacityOf(toggle),
+      addRest: opacityOf(add),
+    });
+  }
+  // 工作空间图标板不超过名称字高（S6）：以名称实际字体的中文墨迹高度为准
+  // 图标带 aria-hidden，不能用 visible() 取：按是否有渲染尺寸判断
+  const workspacePlate = Array.from(document.querySelectorAll(".uw-tree .uw-ws-icon")).find((element) => element.offsetWidth > 0);
+  const workspaceName = document.querySelector(".uw-space-node-name");
+  if (workspacePlate && workspaceName) {
+    const nameStyle = getComputedStyle(workspaceName);
+    const context = document.createElement("canvas").getContext("2d");
+    context.font = nameStyle.fontStyle + " " + nameStyle.fontWeight + " " + nameStyle.fontSize + " " + nameStyle.fontFamily;
+    const measured = context.measureText("公文整理");
+    geometry.push({
+      kind: "workspace-icon",
+      plateHeight: Number.parseFloat(getComputedStyle(workspacePlate).height),
+      nameFont: Number.parseFloat(nameStyle.fontSize),
+      nameInkHeight: Number((measured.actualBoundingBoxAscent + measured.actualBoundingBoxDescent).toFixed(2)),
+      // 图标板右缘到名称左缘的间距：应等于条目的图标文字间距（8），不因图标板小于槽位而变大
+      iconTitleGap: Number((workspaceName.getBoundingClientRect().left - workspacePlate.getBoundingClientRect().right).toFixed(2)),
+    });
+  }
+  // 其余可选行的高亮内缩：新会话、账户行
+  for (const [kind, selector] of [["new-chat", ".uw-newchat"], ["account", ".uw-account-trigger"]]) {
+    const element = Array.from(document.querySelectorAll(selector)).find(visible);
+    if (!element) continue;
+    const rect = element.getBoundingClientRect();
+    geometry.push({ kind: \`highlight-\${kind}\`, highlightLeft: fromLeft(rect), highlightRight: fromRight(rect) });
+  }
+  // 底部导航与账户行：分割线在导航上方；两者之间只留白不画线（设置页无导航，账户行上方保留线）
+  const bottomNav = document.querySelector(".uw-nav");
+  const sideFoot = document.querySelector(".uw-side-foot");
+  const accountTrigger = document.querySelector(".uw-account-trigger");
+  const footer = sideFoot ? {
+    hasNav: Boolean(bottomNav),
+    hasSettingsNav: Boolean(document.querySelector(".uw-settings-nav")),
+    navBorderTop: bottomNav ? getComputedStyle(bottomNav).borderTopWidth : null,
+    footBorderTop: getComputedStyle(sideFoot).borderTopWidth,
+    // 视觉留白＝最后一个导航项底边到账户行顶边（导航容器自身的下内边距在容器内部，不能从容器底边量起）
+    navToAccountGap: bottomNav && accountTrigger ? Number((accountTrigger.getBoundingClientRect().top
+      - (Array.from(bottomNav.querySelectorAll(".uw-nav-item")).pop()?.getBoundingClientRect().bottom ?? bottomNav.getBoundingClientRect().bottom)).toFixed(2)) : null,
+  } : null;
+  // 输入卡未聚焦描边（S3）：1px 实线且不与背景同色
+  const composer = document.querySelector(".uw-composer-shell");
+  const composerStyle = composer ? getComputedStyle(composer) : null;
+  const composerBorder = composerStyle ? {
+    width: composerStyle.borderTopWidth, style: composerStyle.borderTopStyle, color: composerStyle.borderTopColor,
+    background: composerStyle.backgroundColor, focused: composer.matches(":focus-within"),
+  } : null;
   const buttonSizes = { small: [], default: [], large: [] };
   for (const button of Array.from(document.querySelectorAll(".ant-btn")).filter(visible)) {
     if (button.closest(".uw-auth-form")) continue;
@@ -302,6 +404,19 @@ const auditFunction = `() => {
     geometry,
     buttonSizes,
     scroll,
+    // 侧栏分组可见文案与对齐 token（补充计划 S0/S1/S5）
+    sidebar: {
+      present: Boolean(sidebar),
+      groupLabels,
+      tokens: {
+        iconLine: token("--uw-sidebar-icon-line"),
+        textLine: token("--uw-sidebar-text-line"),
+        gutter: token("--uw-sidebar-gutter"),
+        rowInline: token("--uw-sidebar-row-inline"),
+      },
+    },
+    composerBorder,
+    footer,
     composer: document.querySelector("textarea")?.getAttribute("placeholder") ?? null,
     empty: document.body.innerText.includes("暂无内容") || document.body.innerText.includes("暂无在售套餐"),
     error: Array.from(document.querySelectorAll('[role="alert"]')).some((element) => element.textContent?.includes("失败")),
@@ -466,6 +581,87 @@ try {
     scrollFollow = { ...before, afterUpwardScroll: after, preserved: before.reverse ? Math.abs(after + 500) < 50 : after < 50 };
   }
 
+  // 失败清单在此声明：下方各段断言（含 T17 与补充计划）都往里写
+  const failures = [];
+
+  // 补充计划 S2/S5：行内控件默认隐藏、hover 显示；状态点与「···」同位互斥；工作空间可折叠。
+  // 显隐依赖 CSS :hover，须用真实指针事件（CDP），合成 MouseEvent 不触发
+  // 无头页不可见时 CSS 过渡停在起点（读到的是过渡前的值）：量测悬停终态前把挂起的过渡推进到终态
+  const settleTransitions = () => evaluate(`(() => { for (const animation of document.getAnimations()) { try { animation.finish(); } catch { /* 无限动画不可 finish */ } } return true; })()`);
+  const mouseMove = async (expression) => {
+    const [x, y] = await evaluate(`(() => { const box = (${expression}).getBoundingClientRect(); return [box.left + box.width / 2, box.top + box.height / 2]; })()`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  };
+  const groupTitleAt = (index) => `document.querySelectorAll(".ant-conversations-group-title")[${index}]`;
+  const readOpacity = (target, selectors) => evaluate(`(() => {
+    const root = ${target};
+    const opacity = (selector) => { const element = root.querySelector(selector); return element ? Number.parseFloat(getComputedStyle(element).opacity) : null; };
+    return { ${Object.entries(selectors).map(([key, selector]) => `${key}: opacity("${selector}")`).join(", ")} };
+  })()`);
+  const statusRow = `Array.from(document.querySelectorAll(".ant-conversations-item")).find((row) => row.querySelector(".uw-session-status"))`;
+  const workspaceRow = `Array.from(document.querySelectorAll(".ant-conversations-item")).find((row) => row.querySelector(".uw-space-new"))`;
+  const rowSelectors = { affordance: ".uw-row-affordance", menu: ".uw-row-menu", newTask: ".uw-space-new" };
+  const childCount = () => evaluate(`document.querySelectorAll(".ant-conversations-icon .uw-row-icon-slot").length`);
+  await navigate("/", "light");
+  await send("Page.bringToFront");
+  await mouseMove(`document.querySelector(".uw-chat-head")`);
+  await delay(300);
+  const sidebarHover = { groups: [], session: null, workspace: null };
+  const groupCount = await evaluate(`document.querySelectorAll(".ant-conversations-group-title").length`);
+  for (let index = 0; index < groupCount; index += 1) {
+    const rest = await readOpacity(groupTitleAt(index), { toggle: ".uw-group-toggle", add: ".uw-conversation-group-add" });
+    await mouseMove(groupTitleAt(index));
+    await delay(300);
+    await settleTransitions();
+    sidebarHover.groups.push({ index, rest, hover: await readOpacity(groupTitleAt(index), { toggle: ".uw-group-toggle", add: ".uw-conversation-group-add" }) });
+    if (index === groupCount - 1) await screenshot("root-light-sidebar-hover-group.png");
+  }
+  if (await evaluate(`Boolean(${statusRow})`)) {
+    const rest = await readOpacity(statusRow, rowSelectors);
+    await mouseMove(`${statusRow}.querySelector(".uw-session-name")`);
+    await delay(300);
+    await settleTransitions();
+    sidebarHover.session = { rest, hover: await readOpacity(statusRow, rowSelectors) };
+    await screenshot("root-light-sidebar-hover-session.png");
+  }
+  if (await evaluate(`Boolean(${workspaceRow})`)) {
+    const rest = await readOpacity(workspaceRow, rowSelectors);
+    const routeBefore = await evaluate("location.pathname + location.search");
+    const childBefore = await childCount();
+    await mouseMove(`${workspaceRow}.querySelector(".uw-space-node-name")`);
+    await delay(300);
+    await settleTransitions();
+    const hover = await readOpacity(workspaceRow, rowSelectors);
+    await screenshot("root-light-sidebar-hover-workspace.png");
+    // 点击工作空间行＝切换展开/收起（点击冒泡到官方行点击通道）
+    await evaluate(`${workspaceRow}.querySelector(".uw-session-activate").click()`);
+    await delay(300);
+    const collapsed = {
+      children: await childCount(),
+      expanded: await evaluate(`${workspaceRow}.querySelector(".uw-session-activate").getAttribute("aria-expanded")`),
+      staleActive: await evaluate(`${workspaceRow}.classList.contains("ant-conversations-item-active")`),
+      routeUnchanged: (await evaluate("location.pathname + location.search")) === routeBefore,
+    };
+    await mouseMove(`document.querySelector(".uw-chat-head")`);
+    await delay(300);
+    await screenshot("root-light-sidebar-workspace-collapsed.png");
+    await evaluate(`${workspaceRow}.querySelector(".uw-session-activate").click()`);
+    await delay(300);
+    const restored = await childCount();
+    // 新建会话钮：进入该空间草稿后，该行呈选中态并常显行尾钮（不依赖悬停）
+    await mouseMove(`${workspaceRow}.querySelector(".uw-space-node-name")`);
+    await delay(300);
+    await evaluate(`${workspaceRow}.querySelector(".uw-space-new").click()`);
+    await delay(500);
+    await mouseMove(`document.querySelector(".uw-chat-head")`);
+    await delay(300);
+    await settleTransitions();
+    const created = await evaluate(`(() => { const row = ${workspaceRow}; if (!row) return null; const opacity = (selector) => { const element = row.querySelector(selector); return element ? Number.parseFloat(getComputedStyle(element).opacity) : null; }; return { route: location.pathname, active: row.classList.contains("ant-conversations-item-active"), menu: opacity(".uw-row-menu"), newTask: opacity(".uw-space-new") }; })()`);
+    await screenshot("root-light-sidebar-active-workspace.png");
+    sidebarHover.workspace = { rest, hover, childBefore, collapsed, restored, created };
+  }
+  await mouseMove(`document.querySelector(".uw-chat-head")`);
+
   // T17 断言（G1 契约升级）：分组标题单行、模型管理弹窗首屏可达、保存条 sticky、输入区四向间隙
   await navigate("/", "light");
   await delay(300);
@@ -524,7 +720,6 @@ try {
   const composerIntegrity = results.find((result) => result.route === "/chat/sess-stub/agent-stub" && result.brightness === "light");
   if (composerIntegrity === undefined) failures.push("输入区审计样本缺失（/chat）");
 
-  const failures = [];
   for (const result of results) {
     if (result.audit.textLength < 10) failures.push(`${result.route} ${result.brightness}: 页面为空`);
     if (result.audit.brightness !== result.brightness) failures.push(`${result.route}: 明度未切换为 ${result.brightness}`);
@@ -533,12 +728,73 @@ try {
     if (result.route.includes("qa=loading") && !result.audit.loading) failures.push(`${result.route} ${result.brightness}: 加载态未呈现`);
     for (const violation of result.audit.violations) failures.push(`${result.route} ${result.brightness}: 对比度 ${violation.ratio} < ${violation.threshold}（${violation.text}）`);
     for (const item of result.audit.geometry) {
+      // 高亮内缩：所有可选行左右各留 gutter（补充计划 S5）；
+      // 账户触发钮右侧还有用量钮与设置钮，只校验与其它行共用的左缘
+      const insetKinds = ["session-row", "nav-row", "group-title", "highlight-new-chat"];
+      if (insetKinds.includes(item.kind)) {
+        if (item.highlightLeft !== 8 || item.highlightRight !== 8) failures.push(`${result.route}: ${item.kind} 高亮内缩 ${item.highlightLeft}/${item.highlightRight} ≠ 8`);
+      } else if (item.kind === "highlight-account" && item.highlightLeft !== 8) {
+        failures.push(`${result.route}: 账户行高亮左缘 ${item.highlightLeft} ≠ 8`);
+      }
       if (item.kind === "session-row") {
         if (item.height !== 32) failures.push(`${result.route}: 会话行高 ${item.height} ≠ 32`);
-        if (item.paddingInlineStart !== 12) failures.push(`${result.route}: 会话行左内边距 ${item.paddingInlineStart} ≠ 12`);
+        // 图标线 20、文字线 44（工作空间子会话缩进一级为 60）：以侧栏左缘为原点量测
+        // 「最近任务」会话不留图标位，标题与分组名同线（20）；工作空间行与子会话留图标位，标题与工作空间名同线（44）
+        if (item.rowKind === "recent") {
+          if (item.iconLineX !== null || item.textLineX !== 16) failures.push(`${result.route}: 最近任务会话应不留图标位且标题落 16（图标线 ${item.iconLineX}，文字线 ${item.textLineX}）`);
+        } else if (item.iconLineX !== 16 || item.textLineX !== 40) {
+          failures.push(`${result.route}: ${item.rowKind === "workspace" ? "工作空间行" : "工作空间子会话"}图标线/文字线 ${item.iconLineX}/${item.textLineX} ≠ 16/40`);
+        }
         if (item.titleCenterDelta !== null && item.titleCenterDelta > 1) failures.push(`${result.route}: 会话标题未与行中线同线`);
         if (item.hasInlineTime) failures.push(`${result.route}: 会话行仍显示行内时间`);
+        if (item.partsOverlap) failures.push(`${result.route}: 名称/数量/状态点重叠`);
+        if (item.slot !== null) {
+          if (item.slot.centerDelta > 1) failures.push(`${result.route}: 状态点与「···」不同位（中心偏差 ${item.slot.centerDelta}px）`);
+          if (item.slot.affordanceRest === item.slot.menuRest) failures.push(`${result.route}: 状态点与「···」未互斥（静止态同为 ${item.slot.menuRest}）`);
+          if (!item.active && item.slot.menuRest !== 0) failures.push(`${result.route}: 未悬停未选中的会话行「···」常显`);
+        }
+      } else if (item.kind === "nav-row") {
+        if (item.height !== 32) failures.push(`${result.route}: 导航行高 ${item.height} ≠ 32`);
+        if (item.iconLineX !== 16 || item.textLineX !== 40) failures.push(`${result.route}: 导航图标线/文字线 ${item.iconLineX}/${item.textLineX} ≠ 16/40`);
+      } else if (item.kind === "group-title") {
+        if (item.height !== 32) failures.push(`${result.route}: 分组行高 ${item.height} ≠ 32`);
+        if (item.labelX !== 16) failures.push(`${result.route}: 分组标题左缘 x=${item.labelX} ≠ 16`);
+        if (item.labelFontSize !== "13px") failures.push(`${result.route} ${result.brightness}: 分组名字号 ${item.labelFontSize} ≠ 13px`);
+        if (!item.toggleAfterText) failures.push(`${result.route}: 分组折叠箭头未置于文字之后`);
+        if (item.toggleRest !== 0 || item.addRest === 1) failures.push(`${result.route}: 分组行折叠箭头或「+」未默认隐藏`);
+      } else if (item.kind === "workspace-icon") {
+        // 墨迹高度由 canvas 量测，带亚像素误差（同一字体不同渲染下 12.99～13.0），比较留 0.5px 测量容差
+        if (Math.abs(item.iconTitleGap - 8) > 0.5) failures.push(`${result.route} ${result.brightness}: 工作空间图标与名称间距 ${item.iconTitleGap} ≠ 8`);
+        if (item.plateHeight > item.nameInkHeight + 0.5) failures.push(`${result.route} ${result.brightness}: 工作空间图标板高 ${item.plateHeight} 超过名称字高 ${item.nameInkHeight}`);
       } else if (item.delta > 1) failures.push(`${result.route}: 导航标题与图标未同线`);
+    }
+    // 分组可见文案（S0）：界面标准词为「最近任务 / 工作空间」，旧名不得作为分组标题出现
+    const sidebarAudit = result.audit.sidebar;
+    if (sidebarAudit.groupLabels.length > 0) {
+      for (const expected of ["最近任务", "工作空间"]) {
+        if (!sidebarAudit.groupLabels.includes(expected)) failures.push(`${result.route} ${result.brightness}: 侧栏缺少「${expected}」分组`);
+      }
+      if (JSON.stringify(sidebarAudit.groupLabels) !== JSON.stringify(["工作空间", "最近任务"])) {
+        failures.push(`${result.route} ${result.brightness}: 分组顺序应为「工作空间」在上、「最近任务」在下，实际 ${JSON.stringify(sidebarAudit.groupLabels)}`);
+      }
+      for (const legacy of ["按会话", "自定义空间"]) {
+        if (sidebarAudit.groupLabels.includes(legacy)) failures.push(`${result.route} ${result.brightness}: 侧栏分组仍使用旧名「${legacy}」`);
+      }
+    }
+    if (sidebarAudit.present && (sidebarAudit.tokens.iconLine !== "16px" || sidebarAudit.tokens.textLine !== "40px" || sidebarAudit.tokens.gutter !== "8px")) {
+      failures.push(`${result.route} ${result.brightness}: 侧栏对齐 token ${JSON.stringify(sidebarAudit.tokens)} ≠ 16/40/8`);
+    }
+    // 底部：主视图分割线在导航上方、导航与账户行之间留白 ≥16 且无线；设置页账户行上方有线
+    const footer = result.audit.footer;
+    if (footer !== null) {
+      if (footer.hasNav && (footer.navBorderTop !== "1px" || footer.footBorderTop !== "0px")) failures.push(`${result.route} ${result.brightness}: 底部分割线应在导航上方（导航 ${footer.navBorderTop}，账户行 ${footer.footBorderTop}）`);
+      if (footer.hasNav && footer.navToAccountGap < 16) failures.push(`${result.route} ${result.brightness}: 导航与账户行间距 ${footer.navToAccountGap} < 16`);
+      if (!footer.hasNav && footer.hasSettingsNav && footer.footBorderTop !== "1px") failures.push(`${result.route} ${result.brightness}: 设置页账户行上方缺少分割线`);
+    }
+    // 输入卡未聚焦描边（S3）：1px 实线，且不与背景同色
+    const border = result.audit.composerBorder;
+    if (border !== null && (border.width !== "1px" || border.style !== "solid" || border.color === border.background)) {
+      failures.push(`${result.route} ${result.brightness}: 输入卡描边 ${border.width} ${border.style} ${border.color}（背景 ${border.background}）`);
     }
     const expectedHeights = { small: 24, default: 32, large: 36 };
     for (const [size, heights] of Object.entries(result.audit.buttonSizes)) {
@@ -551,6 +807,36 @@ try {
   if (chatResult?.audit.scroll?.atBottom !== true) failures.push("会话滚动跟随：初始加载未停在最新消息底部");
   if (scrollFollow === null || !scrollFollow.preserved) failures.push("会话滚动跟随：上翻后被新内容拽回或未产生可滚动内容");
   if (sidebarInteractions.length !== 1) failures.push("侧栏键盘折叠/展开审计缺失");
+  if (!results.some((result) => result.audit.geometry.some((item) => item.kind === "workspace-icon"))) {
+    failures.push("工作空间图标字高审计缺少样本（.uw-tree .uw-ws-icon）");
+  }
+  // 补充计划 S2/S5：真实指针悬停下的显隐与工作空间折叠
+  for (const group of sidebarHover.groups) {
+    if (group.rest.toggle !== 0 || group.rest.add === 1) failures.push(`分组 ${group.index}: 折叠箭头或「+」未默认隐藏`);
+    if (group.hover.toggle !== 1 || (group.rest.add !== null && group.hover.add !== 1)) failures.push(`分组 ${group.index}: 悬停后折叠箭头或「+」未显示`);
+  }
+  if (sidebarHover.session === null) failures.push("状态点/「···」互斥审计缺少带状态点的会话行");
+  else {
+    const { rest, hover } = sidebarHover.session;
+    if (rest.affordance !== 1 || rest.menu !== 0) failures.push(`会话行静止态应显示状态点（affordance=${rest.affordance}，menu=${rest.menu}）`);
+    if (hover.affordance !== 0 || hover.menu !== 1) failures.push(`会话行悬停态应显示「···」（affordance=${hover.affordance}，menu=${hover.menu}）`);
+  }
+  if (sidebarHover.workspace === null) failures.push("工作空间折叠审计缺少带折叠箭头的工作空间行");
+  else {
+    const { rest, hover, childBefore, collapsed, restored, created } = sidebarHover.workspace;
+    if (rest.newTask !== 0 || rest.menu !== 0) failures.push(`工作空间行新建会话钮或「···」未默认隐藏（newTask=${rest.newTask}，menu=${rest.menu}）`);
+    if (hover.newTask !== 1 || hover.menu !== 1) failures.push(`工作空间行悬停后新建会话钮或「···」未显示（newTask=${hover.newTask}，menu=${hover.menu}）`);
+    if (collapsed.staleActive) failures.push("点击工作空间行切换后残留选中态");
+    if (created === null) failures.push("新建会话钮审计缺少工作空间行样本");
+    else {
+      if (created.route !== "/chat") failures.push(`点击新建会话钮后路由 ${created.route} ≠ /chat`);
+      if (!created.active || created.menu !== 1 || created.newTask !== 1) failures.push(`新建会话后工作空间行未呈选中态或未常显行尾钮（active=${created.active}，menu=${created.menu}，newTask=${created.newTask}）`);
+    }
+    if (childBefore === 0) failures.push("工作空间折叠审计缺少子会话样本");
+    if (collapsed.children !== 0 || collapsed.expanded !== "false") failures.push(`工作空间收起后仍有子会话（children=${collapsed.children}，aria-expanded=${collapsed.expanded}）`);
+    if (!collapsed.routeUnchanged) failures.push("点击工作空间折叠箭头触发了进入草稿");
+    if (restored !== childBefore) failures.push(`工作空间重新展开后子会话数 ${restored} ≠ ${childBefore}`);
+  }
   const seenButtonSizes = new Set(results.flatMap((result) => Object.entries(result.audit.buttonSizes).filter(([, heights]) => heights.length > 0).map(([size]) => size)));
   for (const size of ["small", "default", "large"]) if (!seenButtonSizes.has(size)) failures.push(`按钮三档审计缺少 ${size} 样本`);
   failures.push(...consoleErrors.map((item) => `${item.route}: 控制台 ${item.type} ${item.text}`));
@@ -561,6 +847,7 @@ try {
     results,
     interactions,
     sidebarInteractions,
+    sidebarHover,
     scrollFollow,
     consoleErrors,
     failures,

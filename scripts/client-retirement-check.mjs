@@ -35,6 +35,8 @@ const forbidden = [
   ["旧 Enter 发送标签", /<Tag\b[^>]*>\s*Enter 发送\s*<\/Tag>/],
   ["旧 Sender 动作按钮", /ant-sender-actions-btn/],
   ["旧工作空间重命名 IPC", /\bworkspace:rename\b|\bworkspace\.rename\s*\(/],
+  // 会话迁移整链下线（2026-11-29 用户裁定）：IPC、内核端点路径与专属错误码都不得回流
+  ["旧会话迁移入口", /\bworkspace:migrate\b|\bworkspace\.migrate\s*\(|\bmigrate:\s*\([^)]*sessionId|\/migrate\b|SPACE_MIGRATE_FORBIDDEN|SPACE_SESSION_BUSY/],
   ["手输工作空间文件夹路径", /绑定目录路径|本机目录绝对路径/],
   ["旧工作空间独立页", /["'`]\/workspace(?:[?"'`#]|$)|pages\/Workspace\.tsx|pages\/workspace\.css/],
   ["主进程原始事件载荷", /\bevent\.raw\b/],

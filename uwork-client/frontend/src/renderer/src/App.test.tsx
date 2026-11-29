@@ -107,7 +107,6 @@ const uworkStub: Window["uwork"] = {
     memories: () => ok({ memories: [] }),
     deleteMemory: () => ok({}),
     dream: () => ok({ ran: false, reason: "stub" }),
-    migrate: () => ok({}),
   },
   // 阶段 5 T-a07＋H-4：会话工作台（追加 enter——创建/复用会话入口）
   chat: {

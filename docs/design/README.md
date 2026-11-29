@@ -116,7 +116,7 @@
 | REQ-WORKSPACE-04 | 路径安全边界 | P0 | MVP 必须（GA 前） | 客户端 | — | US-CLI-14 |
 | REQ-WORKSPACE-05 | 解绑文件夹 | P0 | MVP 必须（GA 前） | 客户端 | — | US-CLI-15 |
 | REQ-WORKSPACE-06 | 默认空间自动创建（按会话） | P0 | MVP 必须（GA 前） | 客户端 | — | US-CLI-16 |
-| REQ-WORKSPACE-07 | 会话迁移 | P0 | MVP 必须（GA 前） | 客户端 | 企业端（组织空间需管理员） | US-CLI-17 |
+| REQ-WORKSPACE-07 | 会话迁移（已下线 2026-11-29） | — | 已下线 | 客户端 | — | US-CLI-17 |
 | REQ-WORKSPACE-08 | 空间内记忆共享 | P0 | MVP 必须（GA 前） | 客户端 | — | US-CLI-18 |
 | REQ-WORKSPACE-09 | 归档与删除空间 | P1 | GA 后首个版本 | 客户端 | — | US-CLI-19 |
 | REQ-WORKSPACE-10 | 空间约定文件加载 | P0 | MVP 必须（GA 前） | 客户端 | — | US-CLI-20 |

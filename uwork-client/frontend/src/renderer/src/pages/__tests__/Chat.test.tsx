@@ -126,6 +126,18 @@ describe("Chat 会话工作台", () => {
     expect(screen.queryByText(/按会话默认空间/)).not.toBeInTheDocument();
   });
 
+  it("无空间会话的标题栏回退名使用任务默认工作空间", async () => {
+    const stub = stubChat();
+    stub.listSessions.mockResolvedValue({ status: 200, by_session: [{
+      session_id: "s-chat-1", agent_id: "agent-1", name: "会议纪要整理",
+      updated_at: "2026-11-24T09:30:00Z", status: "idle", model: "m-a",
+    }], spaces: [] });
+    renderChat(<Chat sessionId="s-chat-1" agentId="agent-1" />);
+    const head = await screen.findByText("会议纪要整理");
+    expect(head.closest(".uw-chat-head")).toHaveTextContent("m-a · 任务默认工作空间");
+    expect(screen.queryByText(/按会话默认空间/)).not.toBeInTheDocument();
+  });
+
   it("真实 REPLY_START/TEXT_BLOCK_DELTA/REPLY_END 形状驱动流式与终态", async () => {
     const stub = stubChat();
     renderChat(<Chat sessionId="s-chat-1" agentId="agent-1" />);

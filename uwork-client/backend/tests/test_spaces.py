@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-import hashlib
+import inspect
 import shutil
 import sqlite3
 import threading
@@ -27,6 +27,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 import test_official_execution_probe as probe
+from fastapi import FastAPI
 
 from uwork_kernel.app import build_app
 from uwork_kernel.identity import sign_ticket
@@ -44,6 +45,7 @@ from uwork_kernel.spaces import (
     SpaceWorkspaceManager,
     build_spaces_router,
 )
+from uwork_kernel.spaces_crud import STATUS_BY_CODE
 
 SECRET = b"t-a01-spaces-secret-0123456789ab"
 ACCOUNT = "qz4m2xk7ab3c"
@@ -938,245 +940,31 @@ def test_a03_5_bv1_org_space_local_folder_execution(
         probe._stop_server(server)
         probe._stop_server(upstream)
 
-
-# —— T-a05 会话迁移（US-CLI-17；§8.6/§8.3；a05 内含 BV-2 补验）——
-
-
-def _seed_org_space(stack: SimpleNamespace, space_id: str, name: str) -> None:
-    """种组织空间云端元数据缓存行（owner=organization＋cloud_version，§8.8）。"""
-    with sqlite3.connect(stack.platform_db) as conn:
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute(
-            "INSERT INTO business_space"
-            " (id, owner_type, owner_id, name, kind, default_session_id, status,"
-            "  folder_limit, cloud_version, synced_at, created_at, updated_at)"
-            " VALUES (?, 'organization', 'org-bv2-0001', ?, 'normal', NULL, 'active',"
-            "  16, 7, '2026-11-23T00:00:00+00:00', '2026-11-23T00:00:00+00:00',"
-            "  '2026-11-23T00:00:00+00:00')",
-            (space_id, name),
-        )
-        conn.commit()
+# —— 会话迁移下线守护（2026-11-29 用户裁定：US-CLI-17 / REQ-WORKSPACE-07 整链下线）——
 
 
-def _audit_rows(stack: SimpleNamespace) -> list[tuple]:
-    with sqlite3.connect(stack.platform_db) as conn:
-        return conn.execute(
-            "SELECT chain_index, event_type, payload_json, prev_hash, entry_hash"
-            " FROM business_audit_outbox ORDER BY chain_index"
-        ).fetchall()
-
-
-def test_a05_1_migration_updates_binding_and_writes_audit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """a05-1：空闲迁移同事务更新 space_id/execution_root/device_id＋审计；记忆不迁移。"""
-    stack = _setup(tmp_path, monkeypatch)
-    folder_p = tmp_path / "folders" / "personal"
-    folder_q = tmp_path / "folders" / "target"
-    folder_p.mkdir(parents=True)
-    folder_q.mkdir(parents=True)
-    try:
-        with _client(stack) as c:
-            source = c.post("/v1/spaces", json={"name": "源空间"}).json()
-            target = c.post("/v1/spaces", json={"name": "目标空间"}).json()
-            c.post(f"/v1/spaces/{source['id']}/folders", json={"real_path": str(folder_p)})
-            c.post(f"/v1/spaces/{target['id']}/folders", json={"real_path": str(folder_q)})
-
-            _agent_id, s1 = _official_session(c, "迁移会话")
-            bound = c.post(f"/v1/sessions/{s1}/bind", json={"space_id": source["id"]})
-            assert bound.status_code == 200, bound.text
-            assert Path(bound.json()["execution_root"]) == folder_p.resolve()
-
-            migrated = c.post(
-                f"/v1/sessions/{s1}/migrate", json={"target_space_id": target["id"]}
-            )
-            assert migrated.status_code == 200, migrated.text
-            body = migrated.json()
-            assert body["space_id"] == target["id"]
-            assert Path(body["execution_root"]) == folder_q.resolve()  # 新空间主文件夹
-            assert body["device_id"] == DEVICE_ID
-
-            # 快照解析与新关联一致；其他会话快照不动（§8.6）
-            assert stack.manager.resolve_execution_root(s1) == folder_q.resolve()
-        rows = _audit_rows(stack)
-        assert len(rows) == 1
-        index, event_type, payload_json, prev_hash, entry_hash = rows[0]
-        assert index == 0 and prev_hash == "0" * 64  # 创世链位
-        assert event_type == "space.session.migrated"
-        assert s1 in payload_json and target["id"] in payload_json
-        digest = hashlib.sha256(
-            f"{prev_hash}{index}{payload_json}".encode()
-        ).hexdigest()
-        assert entry_hash == digest  # 哈希链可复算（DDL 口径）
-    finally:
-        probe._stop_server(stack.server)
-
-
-async def test_a05_2_in_flight_migration_rejected(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """a05-2：在途迁移禁用（官方会话锁持有中→409 SPACE_SESSION_BUSY）。"""
-    from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
-    from fastapi import FastAPI
-    from httpx import ASGITransport, AsyncClient
-
-    from uwork_kernel.db import init_databases
-    from uwork_kernel.device import build_device_router
-
-    data_root = tmp_path / "data-root"
-    monkeypatch.setenv("UWORK_DATA_ROOT", str(data_root))
-    account_dir = data_root / "accounts" / ACCOUNT
-    init_databases(account_dir)
-    manager = SpaceWorkspaceManager(account_dir)
-    source = manager.create_space("在途源")
-    target = manager.create_space("在途目标")
-    with sqlite3.connect(account_dir / "platform.db") as conn:
-        conn.execute(
-            "INSERT INTO business_space_session"
-            " (session_id, space_id, execution_root, device_id, created_at)"
-            " VALUES ('s-busy', ?, ?, ?, '2026-11-23T00:00:00+00:00')",
-            (source.id, str(account_dir / "spaces" / source.id), DEVICE_ID),
-        )
-        conn.commit()
-
-    bus = InMemoryMessageBus()
-
-    async def is_running(session_id: str) -> bool:
-        return await bus.is_locked(MessageBusKeys.session_lock(session_id))
-
+async def test_retired_session_migrate_endpoint_is_gone(tmp_path: Path) -> None:
+    """POST /v1/sessions/{id}/migrate 已下线：路由不存在即 404，不残留 405/409 等旧语义。"""
+    account_dir = tmp_path / "account"
+    account_dir.mkdir()
     app = FastAPI()
-    app.include_router(build_device_router())  # 设备登记通道（真实链路同面）
-    app.include_router(build_spaces_router(manager, is_session_running=is_running))
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
-        dev = await c.post(
-            "/v1/device/identity",
-            json={
-                "account_id": ACCOUNT,
-                "device_id": DEVICE_ID,
-                "public_key_fingerprint": "ab" * 32,
-            },
+    app.include_router(build_spaces_router(SpaceWorkspaceManager(account_dir)))
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://kernel"
+    ) as client:
+        response = await client.post(
+            "/v1/sessions/s-retired/migrate", json={"target_space_id": "sp-any"}
         )
-        assert dev.status_code == 200, dev.text
-    async with bus.acquire_lock(MessageBusKeys.session_lock("s-busy")):
-        async with AsyncClient(transport=transport, base_url="http://test") as c:
-            rejected = await c.post(
-                "/v1/sessions/s-busy/migrate", json={"target_space_id": target.id}
-            )
-            assert rejected.status_code == 409, rejected.text
-            assert rejected.json()["detail"]["code"] == "SPACE_SESSION_BUSY"
-    # 锁释放后可迁（空闲口径）
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
-        ok = await c.post(
-            "/v1/sessions/s-busy/migrate", json={"target_space_id": target.id}
-        )
-        assert ok.status_code == 200, ok.text
+
+    assert response.status_code == 404, response.text
 
 
-def test_a05_3_bv2_org_space_migration_gate_and_cloud_metadata_untouched(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """a05-3（BV-2 补验）：组织空间间迁移 admin 可迁、无权限拒、云元数据零本地改。"""
-    stack = _setup(tmp_path, monkeypatch)
-    folder_a = tmp_path / "folders" / "org-a"
-    folder_b = tmp_path / "folders" / "org-b"
-    folder_a.mkdir(parents=True)
-    folder_b.mkdir(parents=True)
-    org_space_a, org_space_b = "orgspace00002", "orgspace00003"
-    _seed_org_space(stack, org_space_a, "组织空间甲")
-    _seed_org_space(stack, org_space_b, "组织空间乙")
-    try:
-        with _client(stack) as c:
-            c.post(f"/v1/spaces/{org_space_a}/folders", json={"real_path": str(folder_a)})
-            c.post(f"/v1/spaces/{org_space_b}/folders", json={"real_path": str(folder_b)})
-            _agent_id, s1 = _official_session(c, "BV-2 会话")
-            bound = c.post(f"/v1/sessions/{s1}/bind", json={"space_id": org_space_a})
-            assert bound.status_code == 200, bound.text
-
-            with sqlite3.connect(stack.platform_db) as conn:
-                before = conn.execute(
-                    "SELECT name, status, cloud_version, synced_at FROM business_space"
-                    " WHERE id IN (?, ?) ORDER BY id",
-                    (org_space_a, org_space_b),
-                ).fetchall()
-
-            # member 形态（无管理员权限声明）→ 拒（入口隐藏的内核侧闸门）
-            denied = c.post(
-                f"/v1/sessions/{s1}/migrate",
-                json={"target_space_id": org_space_b},
-            )
-            assert denied.status_code == 409, denied.text
-            assert denied.json()["detail"]["code"] == "SPACE_MIGRATE_FORBIDDEN"
-
-            # admin 可迁（org_admin=true；角色事实由客户端经云端 /me/organization 核验后声明）
-            allowed = c.post(
-                f"/v1/sessions/{s1}/migrate",
-                json={"target_space_id": org_space_b, "org_admin": True},
-            )
-            assert allowed.status_code == 200, allowed.text
-            assert allowed.json()["space_id"] == org_space_b
-            assert Path(allowed.json()["execution_root"]) == folder_b.resolve()
-
-        # 云元数据不被本地迁移动作修改（§8.6：name/status/cloud_version/synced_at 原样）
-        with sqlite3.connect(stack.platform_db) as conn:
-            after = conn.execute(
-                "SELECT name, status, cloud_version, synced_at FROM business_space"
-                " WHERE id IN (?, ?) ORDER BY id",
-                (org_space_a, org_space_b),
-            ).fetchall()
-        assert after == before
-    finally:
-        probe._stop_server(stack.server)
-
-
-def test_a05_4_migration_negatives(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """a05-4 负例：未绑定/目标不存在/目标已归档拒绝；跨账号空间拒（防御）。"""
-    stack = _setup(tmp_path, monkeypatch)
-    try:
-        with _client(stack) as c:
-            unbound = c.post(
-                "/v1/sessions/s-none/migrate", json={"target_space_id": "whatever"}
-            )
-            assert unbound.status_code == 409, unbound.text
-            assert unbound.json()["detail"]["code"] == SPACE_SESSION_UNBOUND
-
-            _agent_id, s1 = _official_session(c, "负例会话")
-            c.post(f"/v1/sessions/{s1}/bind", json={})
-            missing = c.post(
-                f"/v1/sessions/{s1}/migrate", json={"target_space_id": "nosuchspace"}
-            )
-            assert missing.status_code == 404, missing.text
-
-            target = c.post("/v1/spaces", json={"name": "归档目标"}).json()
-            archived_patch = c.patch(
-                f"/v1/spaces/{target['id']}", json={"archived": True}
-            )
-            assert archived_patch.status_code == 200, archived_patch.text
-            archived = c.post(
-                f"/v1/sessions/{s1}/migrate", json={"target_space_id": target["id"]}
-            )
-            assert archived.status_code == 422, archived.text
-            assert "归档" in archived.json()["detail"]["message"]
-
-            # 防御：跨账号个人空间行（他账号 owner）拒绝
-            with sqlite3.connect(stack.platform_db) as conn:
-                conn.execute("PRAGMA foreign_keys=ON")
-                conn.execute(
-                    "INSERT INTO business_space"
-                    " (id, owner_type, owner_id, name, kind, default_session_id, status,"
-                    "  folder_limit, created_at, updated_at)"
-                    " VALUES ('spotheracct01', 'account', 'otheraccount01', '他人空间',"
-                    " 'normal', NULL, 'active', 16, '2026-11-23T00:00:00+00:00',"
-                    " '2026-11-23T00:00:00+00:00')",
-                )
-                conn.commit()
-            cross = c.post(
-                f"/v1/sessions/{s1}/migrate",
-                json={"target_space_id": "spotheracct01"},
-            )
-            assert cross.status_code == 409, cross.text
-            assert cross.json()["detail"]["code"] == "SPACE_MIGRATE_FORBIDDEN"
-    finally:
-        probe._stop_server(stack.server)
+def test_retired_session_migrate_symbols_are_gone() -> None:
+    """迁移的服务方法、专属错误码与路由工厂参数一并下线，不留备用分支。"""
+    assert not hasattr(SpaceWorkspaceManager, "migrate_session")
+    for code in ("SPACE_MIGRATE_FORBIDDEN", "SPACE_SESSION_BUSY"):
+        assert code not in STATUS_BY_CODE
+    parameters = inspect.signature(build_spaces_router).parameters
+    assert "is_session_running" not in parameters
+    assert "evict_session_workspace" not in parameters

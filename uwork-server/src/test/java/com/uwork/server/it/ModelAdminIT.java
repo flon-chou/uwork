@@ -129,10 +129,11 @@ class ModelAdminIT extends ItBase {
 
     @Test
     void repositoryOmittedDisplayNameUpdateKeepsExplicitOverride() {
-        overlays.upsertDefaults("deepseek-chat", true, "high");
+        overlays.ensureRowForUpdate("deepseek-chat");
+        overlays.updateDefaults("deepseek-chat", true, "high");
         overlays.updateDisplayName("deepseek-chat", "运营显示名");
 
-        overlays.upsertDefaults("deepseek-chat", false, "off");
+        overlays.updateDefaults("deepseek-chat", false, "off");
 
         OverlayDO actual = overlays.find("deepseek-chat").orElseThrow();
         assertThat(actual.isAvailable()).isFalse();
@@ -152,17 +153,18 @@ class ModelAdminIT extends ItBase {
         OverlayAdminService explicitService = new OverlayAdminService(overlays, models, audit);
         for (int round = 1; round <= 3; round++) {
             String modelId = "deepseek-chat-explicit-" + round;
-            overlays.upsertDefaults(modelId, true, "high");
+            overlays.ensureRowForUpdate(modelId);
+            overlays.updateDefaults(modelId, true, "high");
             overlays.updateDisplayName(modelId, "旧显示名");
             CountDownLatch omittedRead = new CountDownLatch(1);
             CountDownLatch allowOmittedWrite = new CountDownLatch(1);
             OverlayRepository observed = new OverlayRepository(jdbc) {
                 @Override
-                public void upsertDefaults(String modelId, boolean isAvailable, String defaultLevel) {
-                    // 缺省事务已完成普通读取但尚未加锁，确保与显式修改事务真实重叠。
+                public void ensureRowForUpdate(String modelId) {
+                    // 缺省事务已进入持锁读之前，确保与显式修改事务真实重叠。
                     omittedRead.countDown();
                     await(allowOmittedWrite, "等待显式显示名事务提交");
-                    super.upsertDefaults(modelId, isAvailable, defaultLevel);
+                    super.ensureRowForUpdate(modelId);
                 }
             };
             OverlayAdminService omittedService = new OverlayAdminService(observed, models, audit);
@@ -170,7 +172,7 @@ class ModelAdminIT extends ItBase {
             try {
                 Future<OverlayDO> omitted = executor.submit(() -> transactions.execute(
                         status -> omittedService.publish(modelId, false, "off", null, false)));
-                await(omittedRead, "等待缺省发布完成写入前快照");
+                await(omittedRead, "等待缺省发布到达持锁读");
 
                 OverlayDO explicit = transactions.execute(status -> explicitService.publish(
                         modelId, true, "high", "显式显示名", true));
@@ -198,7 +200,7 @@ class ModelAdminIT extends ItBase {
                 assertThat(omittedAudit.path("before").path("is_available").asBoolean()).isTrue();
                 assertThat(omittedAudit.path("before").path("default_level").asText()).isEqualTo("high");
                 assertThat(omittedAudit.path("before").path("display_name").asText())
-                        .isEqualTo("旧显示名");
+                        .isEqualTo("显式显示名");
                 assertThat(omittedAudit.path("after").path("is_available").asBoolean()).isFalse();
                 assertThat(omittedAudit.path("after").path("default_level").asText()).isEqualTo("off");
                 assertThat(omittedAudit.path("after").path("display_name").asText())
@@ -264,7 +266,10 @@ class ModelAdminIT extends ItBase {
         List<Map<String, Object>> audits = audits("admin.model.defaults.updated");
         assertThat(audits).hasSize(3);
         JsonNode first = metadata(audits.get(0));
-        assertThat(first.path("before").isMissingNode()).isTrue();
+        assertThat(first.path("before").path("is_available").asBoolean()).isFalse();
+        assertThat(first.path("before").path("default_level").asText()).isEqualTo("medium");
+        assertThat(first.path("before").has("display_name")).isTrue();
+        assertThat(first.path("before").path("display_name").isNull()).isTrue();
         assertThat(first.path("after").path("display_name").asText()).isEqualTo("运营显示名");
         JsonNode omitted = metadata(audits.get(1));
         assertThat(omitted.path("before").path("display_name").asText()).isEqualTo("运营显示名");
@@ -372,7 +377,8 @@ class ModelAdminIT extends ItBase {
             String modelId = "deepseek-chat-concurrent-"
                     + (existingRow ? "existing-" : "missing-") + round;
             if (existingRow) {
-                overlays.upsertDefaults(modelId, false, "off");
+                overlays.ensureRowForUpdate(modelId);
+                overlays.updateDefaults(modelId, false, "off");
                 overlays.updateDisplayName(modelId, "已有显示名");
             }
             CountDownLatch ready = new CountDownLatch(2);
@@ -380,11 +386,11 @@ class ModelAdminIT extends ItBase {
             CountDownLatch writesReady = new CountDownLatch(2);
             OverlayRepository observed = new OverlayRepository(jdbc) {
                 @Override
-                public void upsertDefaults(String modelId, boolean isAvailable, String defaultLevel) {
-                    // 屏障位于原子 upsert 之前：两事务已完成普通快照读取，且都尚未持行锁。
+                public void ensureRowForUpdate(String modelId) {
+                    // 屏障位于原子建行/取锁之前：两事务均未持覆盖行锁。
                     writesReady.countDown();
-                    await(writesReady, "等待两个发布事务到达原子写入点");
-                    super.upsertDefaults(modelId, isAvailable, defaultLevel);
+                    await(writesReady, "等待两个发布事务到达原子取锁点");
+                    super.ensureRowForUpdate(modelId);
                 }
             };
             OverlayAdminService directService = new OverlayAdminService(observed, models, audit);

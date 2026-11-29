@@ -18,14 +18,20 @@ public class OverlayRepository {
         this.jdbc = jdbc;
     }
 
-    /** 原子写入业务默认值并取得行排他锁；SQL 不读取或写入 display_name。 */
-    public void upsertDefaults(String modelId, boolean isAvailable, String defaultLevel) {
+    /** 原子创建默认行或对已有行取得排他锁；不修改任何业务字段。 */
+    public void ensureRowForUpdate(String modelId) {
         jdbc.update(
-                "INSERT INTO business_model_overlay (model_id, is_available, default_level)"
-                        + " VALUES (?, ?, ?)"
-                        + " ON DUPLICATE KEY UPDATE is_available = VALUES(is_available),"
-                        + " default_level = VALUES(default_level)",
-                modelId, isAvailable, defaultLevel);
+                "INSERT INTO business_model_overlay (model_id) VALUES (?)"
+                        + " ON DUPLICATE KEY UPDATE model_id = model_id",
+                modelId);
+    }
+
+    /** 已持覆盖行排他锁时更新业务默认值；不读取或写入 display_name。 */
+    public void updateDefaults(String modelId, boolean isAvailable, String defaultLevel) {
+        jdbc.update(
+                "UPDATE business_model_overlay SET is_available = ?, default_level = ?"
+                        + " WHERE model_id = ?",
+                isAvailable, defaultLevel, modelId);
     }
 
     /** 仅在请求显式携带显示名时调用；空值表示恢复自动命名。 */
@@ -64,7 +70,7 @@ public class OverlayRepository {
                 .findFirst();
     }
 
-    /** 原子写入后持排他锁重读实际行；此时不存在共享锁升级。 */
+    /** 持排他锁读取当前实际行；调用方须先通过 ensureRowForUpdate 取得同一行锁。 */
     public Optional<OverlayDO> findForUpdate(String modelId) {
         return jdbc.query(
                         "SELECT model_id, is_available, default_level, display_name, updated_at"

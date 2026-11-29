@@ -30,7 +30,7 @@ public class OverlayAdminService {
         this.audit = audit;
     }
 
-    /** 先读普通快照，再原子写默认值取得排他锁；显示名按需单独写，最后持锁重读实际行。 */
+    /** 先原子建行/取排他锁，再持锁读真实 before、写业务值，最后重读实际行。 */
     @Transactional
     public OverlayDO publish(
             String modelId,
@@ -52,7 +52,9 @@ public class OverlayAdminService {
                 throw rejected("default_level 不在模型真实支持档位内：" + modelId);
             }
         });
-        OverlayDO beforeRow = overlays.find(modelId).orElse(null);
+        overlays.ensureRowForUpdate(modelId);
+        OverlayDO beforeRow = overlays.findForUpdate(modelId)
+                .orElseThrow(() -> new IllegalStateException("模型覆盖建行后无法读取：" + modelId));
         String nextDisplayName = null;
         if (displayNamePresent) {
             String trimmed = StrUtil.trimToEmpty(displayName);
@@ -65,13 +67,13 @@ public class OverlayAdminService {
                 nextDisplayName = trimmed;
             }
         }
-        overlays.upsertDefaults(modelId, isAvailable, defaultLevel);
+        overlays.updateDefaults(modelId, isAvailable, defaultLevel);
         if (displayNamePresent) {
             overlays.updateDisplayName(modelId, nextDisplayName);
         }
         OverlayDO actual = overlays.findForUpdate(modelId)
                 .orElseThrow(() -> new IllegalStateException("模型覆盖写入后无法重读：" + modelId));
-        Map<String, Object> before = beforeRow == null ? null : changes(
+        Map<String, Object> before = changes(
                 beforeRow.isAvailable(), beforeRow.defaultLevel(), beforeRow.displayName());
         audit.write(
                 "admin.model.defaults.updated",

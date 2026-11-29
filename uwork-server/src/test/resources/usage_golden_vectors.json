@@ -1,0 +1,20 @@
+{
+  "vectors": [
+    {"name": "openai-standard", "usage": {"prompt_tokens": 120, "completion_tokens": 45, "total_tokens": 165,
+      "prompt_tokens_details": {"cached_tokens": 96}, "completion_tokens_details": {"reasoning_tokens": 20}},
+      "expect": {"input": 120, "output": 45, "cacheRead": 96, "cacheWrite": null, "reasoning": 20, "precision": "MEASURED", "sourceForm": "openai"}},
+    {"name": "deepseek-cache-hit", "usage": {"prompt_tokens": 11990, "completion_tokens": 12, "total_tokens": 12002,
+      "prompt_cache_hit_tokens": 11800, "prompt_cache_miss_tokens": 190},
+      "expect": {"input": 11990, "output": 12, "cacheRead": 11800, "cacheWrite": null, "reasoning": null, "precision": "MEASURED", "sourceForm": "openai-cache-hit-tokens"}},
+    {"name": "moonshot-cached-creation", "usage": {"prompt_tokens": 50, "completion_tokens": 5, "total_tokens": 55,
+      "prompt_tokens_details": {"cached_tokens": 40}, "completion_tokens_details": {"cached_creation_tokens": 10}},
+      "expect": {"input": 50, "output": 5, "cacheRead": 40, "cacheWrite": 10, "reasoning": null, "precision": "MEASURED", "sourceForm": "openai"}},
+    {"name": "anthropic-non-stream", "usage": {"input_tokens": 100, "output_tokens": 30,
+      "cache_read_input_tokens": 60, "cache_creation_input_tokens": 25},
+      "expect": {"input": 100, "output": 30, "cacheRead": 60, "cacheWrite": 25, "reasoning": null, "precision": "MEASURED", "sourceForm": "anthropic"}},
+    {"name": "full-frame-wrapper", "frame": {"id": "x", "choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 2}},
+      "expect": {"input": 7, "output": 2, "cacheRead": null, "cacheWrite": null, "reasoning": null, "precision": "MEASURED", "sourceForm": "openai"}},
+    {"name": "unknown-form", "usage": {"tokens_in": 1, "tokens_out": 2},
+      "expect": {"input": null, "output": null, "cacheRead": null, "cacheWrite": null, "reasoning": null, "precision": "UNKNOWN", "sourceForm": "unknown"}}
+  ]
+}

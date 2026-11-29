@@ -1,8 +1,9 @@
 /**
  * 模型参考价悬浮卡：模型选择器与偏好页同源展示参考结构单价。
- * 详情保留四维单价、最低计费与可选分时规则；悬浮和键盘聚焦均可打开。
+ * 详情保留四维单价、最低计费与可选分时规则；悬浮、点击和键盘均可打开。
  */
 
+import { useId, useRef, useState } from "react";
 import { Collapse, Popover, Typography } from "antd";
 import { findModelPrice, formatReferencePrice, usePricing } from "../pricing";
 
@@ -63,18 +64,51 @@ export function PriceDetail({ modelId }: { modelId: string }) {
   );
 }
 
-/** 悬浮卡：展示参考价，Popover 展开详情；触发器可通过键盘聚焦。 */
+/** 悬浮卡：展示参考价，受控 Popover 支持悬浮与点击，键盘可进入分时折叠。 */
 export function ModelPriceHover({ modelId, testId }: { modelId: string; testId?: string }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const contentId = useId();
+  const closeAndRestoreFocus = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
   return (
-    <Popover content={<PriceDetail modelId={modelId} />} trigger={["hover", "focus"]} placement="right">
-      <span
-        data-testid={testId ?? `price-hover-${modelId}`}
-        className="uw-ratio-trigger"
-        tabIndex={0}
-        aria-label="查看模型价格详情"
+    <div ref={containerRef} className="uw-price-hover">
+      <Popover
+        open={open}
+        onOpenChange={setOpen}
+        trigger={["hover", "click"]}
+        placement="right"
+        destroyOnHidden
+        getPopupContainer={() => containerRef.current ?? document.body}
+        content={
+          <div
+            id={contentId}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeAndRestoreFocus();
+            }}
+          >
+            <PriceDetail modelId={modelId} />
+          </div>
+        }
       >
-        <PriceValue modelId={modelId} />
-      </span>
-    </Popover>
+        <button
+          ref={triggerRef}
+          type="button"
+          data-testid={testId ?? `price-hover-${modelId}`}
+          className="uw-ratio-trigger"
+          aria-label="查看模型价格详情"
+          aria-expanded={open}
+          aria-controls={contentId}
+        >
+          <PriceValue modelId={modelId} />
+        </button>
+      </Popover>
+    </div>
   );
 }

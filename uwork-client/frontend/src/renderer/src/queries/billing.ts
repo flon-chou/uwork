@@ -37,9 +37,9 @@ export function usePlans() {
 }
 
 export function usePricing() {
-  return useQuery({ queryKey: publicKey("pricing"), queryFn: async (): Promise<PricingView | null> => {
+  return useQuery({ queryKey: publicKey("pricing"), queryFn: async (): Promise<PricingView> => {
     const result = await window.uwork.billing.pricing();
-    return result.status === 200 ? result.body as unknown as PricingView : null;
+    return await bodyOf(result) as unknown as PricingView;
   }, staleTime: 60_000, refetchOnMount: "always" });
 }
 

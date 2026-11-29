@@ -1,13 +1,13 @@
 // US-CLI-45：模型选择器与偏好页同源展示参考结构单价，悬浮详情保留四维单价与分时规则。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelPriceHover, PriceDetail } from "../ModelPriceHover";
 import type { AuthCallResult, PricingView } from "../../api";
-import { formatReferencePrice } from "../../pricing";
+import { formatReferencePrice, usePricing } from "../../pricing";
 import { publicKey } from "../../queries/keys";
 
 const ok = (body: AuthCallResult["body"]): Promise<AuthCallResult> => Promise.resolve({ status: 200, body });
@@ -120,7 +120,7 @@ afterEach(() => {
 });
 
 describe("参考价同源同值（US-CLI-45）", () => {
-  it("悬浮卡与偏好页参考价一致，键盘聚焦可打开参考结构单价详情", async () => {
+  it("悬浮卡与偏好页参考价一致，语义按钮可通过键盘打开详情", async () => {
     const user = userEvent.setup();
     stubPricing();
     withProviders(
@@ -135,11 +135,56 @@ describe("参考价同源同值（US-CLI-45）", () => {
     await waitFor(() => expect(columnValue).toHaveTextContent("0.0875"));
     expect(columnValue?.textContent).toBe(hoverValue?.textContent);
 
-    const trigger = within(screen.getByTestId("price-composer")).getByTestId("price-hover-model-a");
-    expect(trigger).toHaveAttribute("tabindex", "0");
+    const trigger = within(screen.getByTestId("price-composer")).getByRole("button", { name: "查看模型价格详情" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    const contentId = trigger.getAttribute("aria-controls");
+    expect(contentId).toBeTruthy();
     await user.tab();
     expect(trigger).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(document.getElementById(contentId!)).toBeInTheDocument();
     expect(await screen.findByText(/参考结构单价/)).toBeInTheDocument();
+  });
+
+  it("鼠标悬浮与点击均可打开价格详情", async () => {
+    const user = userEvent.setup();
+    stubPricing();
+    withProviders(<ModelPriceHover modelId="model-a" />);
+    const trigger = screen.getByRole("button", { name: "查看模型价格详情" });
+    await user.hover(trigger);
+    expect(await screen.findByText(/参考结构单价/)).toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await user.unhover(trigger);
+    await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "false"));
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText(/参考结构单价/)).toBeInTheDocument();
+  });
+
+  it("键盘可进入默认收起的分时 Collapse，Escape 关闭详情并返还焦点", async () => {
+    const user = userEvent.setup();
+    stubPricing();
+    withProviders(
+      <>
+        <ModelPriceHover modelId="model-a" />
+        <button type="button">后续控件</button>
+      </>,
+    );
+    const trigger = screen.getByRole("button", { name: "查看模型价格详情" });
+    await user.click(trigger);
+    const collapseTrigger = await screen.findByRole("button", { name: "分时价格" });
+    expect(collapseTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/00:00–08:00/)).not.toBeInTheDocument();
+
+    await user.tab();
+    expect(collapseTrigger).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText(/00:00–08:00/)).toBeInTheDocument();
+    expect(collapseTrigger).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
   it("进入页面时重新校验定价并刷新缓存参考价", async () => {
@@ -158,6 +203,35 @@ describe("参考价同源同值（US-CLI-45）", () => {
     expect(screen.getByText("0.25")).toBeInTheDocument();
     expect(await screen.findByText("0.0875")).toBeInTheDocument();
     expect(pricing).toHaveBeenCalledTimes(1);
+  });
+
+  it("定价临时失败时保留最近有效值，重试成功后更新", async () => {
+    const cached = makePricing();
+    cached.models[0]!.reference_price_credits_per_ktok = 0.25;
+    let resolveRetry!: (result: AuthCallResult) => void;
+    const retryResponse = new Promise<AuthCallResult>((resolve) => { resolveRetry = resolve; });
+    const pricing = vi.fn<() => Promise<AuthCallResult>>()
+      .mockResolvedValueOnce({ status: 503, body: { code: "PRICING_UNAVAILABLE" } })
+      .mockImplementationOnce(() => retryResponse);
+    vi.stubGlobal("uwork", { billing: { pricing } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: 1, retryDelay: 0 } },
+    });
+    queryClient.setQueryData(publicKey("pricing"), cached);
+    const { result } = renderHook(() => usePricing(), {
+      wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+    });
+
+    expect(result.current.data).toEqual(cached);
+    await waitFor(() => expect(pricing).toHaveBeenCalledTimes(2));
+    expect(result.current.data).toEqual(cached);
+    expect(result.current.isError).toBe(false);
+    await act(async () => {
+      resolveRetry(await ok(makePricing() as unknown as AuthCallResult["body"]));
+      await retryResponse;
+    });
+    await waitFor(() => expect(result.current.data?.models[0]?.reference_price_credits_per_ktok).toBe(0.0875));
+    expect(result.current.isSuccess).toBe(true);
   });
 
   it("参考价详情展示四维单价；分时折叠默认收起，展开后显示；无规则模型不显示时段条目", async () => {

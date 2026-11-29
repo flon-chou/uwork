@@ -174,8 +174,26 @@
   margin-bottom: 2px;
 }
 
+.uw-price-hover {
+  display: inline-flex;
+}
+
 .uw-ratio-trigger {
-  cursor: help;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.uw-ratio-trigger:focus-visible {
+  outline: 2px solid var(--uw-action-primary-text);
+  outline-offset: 2px;
 }
 
 .uw-block-note {

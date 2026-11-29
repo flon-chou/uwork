@@ -99,7 +99,7 @@ overlay.display_name 为空 → autoDisplayName(model_id)
 ```
 
 - `business_model_overlay.display_name` 是唯一运营覆盖载体。
-- 代码种子 `model_adapter_seeds.json` 删除 `label`，只保留能力适配元数据。
+- 代码种子 `model_adapter_seeds.json` 整体删除；显示名由运营覆盖层管理，能力由客户端官方模型卡提供。
 - 云端 `GET /api/v1/models` 与 `GET /api/v1/admin/models` 返回最终显示名。
 - 客户端平台模型只读消费云端显示名，不本地改写。
 - 云端不可达时，内核降级视图按同一规则从模型 ID 生成显示名。
@@ -137,7 +137,7 @@ ALTER TABLE business_model_overlay
 - 删除 `PricingView.base_model_id` 与 `ModelPriceEntry.ratio`。
 - 删除 `AdminModelView.ratio`。
 - 删除相对倍率计算与相关测试夹具。
-- 删除模型适配元数据中的 `label` 字段。
+- 删除模型适配元数据及其 `label` 字段；服务端不再持有模型能力种子。
 
 ### 5.3 新增/替换字段
 
@@ -227,7 +227,7 @@ ALTER TABLE business_model_overlay
 - [x] 6. `platform.md` US-PLT-06/07：模型配置增加显示名编辑；倍率只读改为参考价只读。
 - [x] 7. `console-ui.md` 模型配置页：显示名输入、参考价、分时价默认收起。
 - [x] 8. `client-ui.md` 模型选择器/偏好页：参考价悬浮与详情。
-- [x] 9. `glossary.md`：登记“参考结构单价”“模型显示名”；旧“倍率”归一为历史口径；“模型适配元数据”定义去掉展示信息。
+- [x] 9. `glossary.md`：登记“参考结构单价”“模型显示名”；旧“倍率”归一为历史口径；删除“模型适配元数据”当前术语。
 - [x] 10. `docs/design/README.md`：登记本设计文件。
 
 ## 10. 开放项

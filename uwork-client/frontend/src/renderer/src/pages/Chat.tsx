@@ -14,6 +14,7 @@ import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
 import { ModelManagementModal } from "../components/models/ModelManagementModal";
 import { chatSendMessage, errorMessage } from "../copy/errors";
+import { DEFAULT_SPACE_LABEL } from "../copy/labels";
 import {
   applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
 } from "../components/ModelPicker";
@@ -272,7 +273,7 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
         <div className="uw-chat-head uw-drag">
           <span className={`uw-chat-dot${stream.running ? "" : " uw-chat-dot-idle"}`} aria-hidden="true" />
           <span className="uw-chat-title">{sessionId === null ? "新会话" : currentSession?.name || "新会话"}</span>
-          {sessionId !== null && <span className="uw-chat-head-meta">{currentSession?.model || modelId || "模型未知"} · {selectedSpace?.name ?? "按会话默认空间"} · {stream.running ? "运行中" : stream.awaitingConfirmation ? "等待工具确认" : "空闲"}</span>}
+          {sessionId !== null && <span className="uw-chat-head-meta">{currentSession?.model || modelId || "模型未知"} · {selectedSpace?.name ?? DEFAULT_SPACE_LABEL} · {stream.running ? "运行中" : stream.awaitingConfirmation ? "等待工具确认" : "空闲"}</span>}
         </div>
         <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>
           <div className="uw-chat-col">

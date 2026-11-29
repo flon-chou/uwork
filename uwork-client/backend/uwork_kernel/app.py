@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import uvicorn
 from agentscope.app import create_app
-from agentscope.app.message_bus import InMemoryMessageBus, MessageBusKeys
+from agentscope.app.message_bus import InMemoryMessageBus
 from agentscope.app.storage import AsyncSQLAlchemyStorage
 from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
@@ -258,15 +258,8 @@ def build_app(
         app.add_middleware(
             ChatEntryBillingGate, registry=round_registry, armed=billing.armed
         )
-        # 官方会话锁探测：在途迁移前置拒绝
         assert spaces_manager is not None  # 账号运行时必建（上文分支）
-
-        async def _session_running(session_id: str) -> bool:
-            return await message_bus.is_locked(MessageBusKeys.session_lock(session_id))
-
-        app.include_router(
-            build_spaces_router(spaces_manager, is_session_running=_session_running)
-        )
+        app.include_router(build_spaces_router(spaces_manager))
         app.include_router(
             build_dream_router(DreamService(MemoryRegistry(account_dir)), spaces_manager)
         )

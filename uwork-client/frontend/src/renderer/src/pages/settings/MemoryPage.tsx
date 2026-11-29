@@ -47,10 +47,10 @@ export function MemoryPage() {
           </div>
         ) : (
           <>
-            <SpaceGroup title="按会话" items={spaces.filter((space) => space.kind === "default")}
-              emptyText="暂无按会话默认空间" selectedId={selectedId} onSelect={(space) => setSelectedId(space.id)} />
-            <SpaceGroup title="自定义空间" items={spaces.filter((space) => space.kind === "normal")}
-              emptyText="暂无自定义空间" selectedId={selectedId} onSelect={(space) => setSelectedId(space.id)} />
+            <SpaceGroup title="任务默认空间" items={spaces.filter((space) => space.kind === "default")}
+              emptyText="暂无任务默认空间" selectedId={selectedId} onSelect={(space) => setSelectedId(space.id)} />
+            <SpaceGroup title="工作空间" items={spaces.filter((space) => space.kind === "normal")}
+              emptyText="暂无工作空间" selectedId={selectedId} onSelect={(space) => setSelectedId(space.id)} />
           </>
         )}
       </aside>

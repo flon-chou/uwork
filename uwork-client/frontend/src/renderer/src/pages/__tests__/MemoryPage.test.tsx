@@ -39,6 +39,15 @@ function setup(listResult: AuthCallResult = ok({ spaces })) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("MemoryPage", () => {
+  it("记忆页默认空间使用任务默认空间，不使用最近任务", async () => {
+    setup();
+    expect(await screen.findByText("任务默认空间")).toBeInTheDocument();
+    expect(screen.getByText("工作空间")).toBeInTheDocument();
+    expect(screen.queryByText("最近任务")).toBeNull();
+    expect(screen.queryByText("按会话")).toBeNull();
+    expect(screen.queryByText("自定义空间")).toBeNull();
+  });
+
   it("无空间时整页一个空态并可新建", async () => {
     setup(ok({ spaces: [] }));
     expect(await screen.findByText("还没有工作空间")).toBeInTheDocument();
@@ -87,8 +96,8 @@ describe("MemoryPage", () => {
   it("空间查询失败显示错误和重试，不伪装成空态", async () => {
     setup({ status: 503, body: { detail: "空间查询失败" } });
     expect(await screen.findByText("工作空间加载失败")).toBeInTheDocument();
-    expect(screen.queryByText("暂无按会话默认空间")).toBeNull();
-    expect(screen.queryByText("暂无自定义空间")).toBeNull();
+    expect(screen.queryByText("暂无任务默认空间")).toBeNull();
+    expect(screen.queryByText("暂无工作空间")).toBeNull();
     expect(screen.queryByText("选择左侧空间，查看记忆")).toBeNull();
     expect(screen.getByRole("button", { name: /重\s*试/ })).toBeInTheDocument();
   });

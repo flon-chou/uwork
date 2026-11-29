@@ -269,7 +269,6 @@ const stub = {
       }),
     deleteMemory: () => ok({}),
     dream: () => ok({ ran: true }),
-    migrate: () => ok({}),
   },
   chat: {
     prepareDraft: (options?: { spaceId?: string; modelId?: string }) =>

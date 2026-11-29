@@ -8,9 +8,9 @@
 .uw-composer-shell {
   width: min(860px, 100%);
   margin: 0 auto;
-  /* 描边计入可视间隙，内边距按外缘验收值折算。 */
+  /* 未聚焦保留可见的 1px 实线灰边（S3：--uw-composer-border）；描边计入可视间隙，内边距按外缘验收值折算。 */
   padding: var(--uw-space-2) calc(var(--uw-space-2) - var(--uw-space-1) / 4) calc(var(--uw-space-2) - var(--uw-space-1) / 4) calc(var(--uw-space-2) + var(--uw-space-1) / 4);
-  border: 1px solid var(--uw-border-subtle);
+  border: 1px solid var(--uw-composer-border);
   border-radius: var(--uw-radius-xl);
   background: var(--uw-bg-container);
   box-shadow: var(--uw-shadow-sm);

@@ -58,7 +58,7 @@
   display: flex;
   align-items: center;
   gap: var(--uw-space-2);
-  padding: var(--uw-space-1) var(--uw-space-3) var(--uw-space-2);
+  padding: var(--uw-space-1) var(--uw-sidebar-icon-line) var(--uw-space-2);
 }
 .uw-brand-mark {
   width: var(--uw-text-md);
@@ -80,20 +80,20 @@
   color: var(--uw-text-primary);
   line-height: 1.2;
 }
-/* 新会话＝普通导航行＋快捷键提示（client-ui §2；去实底大按钮） */
+/* 新会话＝普通导航行＋快捷键提示（client-ui §2；去实底大按钮）；高亮随侧栏统一内缩 */
 .uw-newchat {
-  margin: 0 var(--uw-space-1) var(--uw-space-2);
+  margin: 0 var(--uw-sidebar-gutter) var(--uw-space-2);
   height: 32px;
   flex: none;
   display: flex;
   align-items: center;
   gap: var(--uw-space-2);
-  padding: 0 var(--uw-space-2);
+  padding: 0 var(--uw-sidebar-row-inline);
   border: none;
   border-radius: var(--uw-radius-sm);
   background: transparent;
   color: var(--uw-text-nav);
-  font-size: var(--uw-text-sm);
+  font-size: var(--uw-text-base);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
@@ -134,7 +134,7 @@
   flex-direction: column;
   gap: var(--uw-space-4);
   overflow-y: auto;
-  padding: 0 var(--uw-space-1) var(--uw-space-2);
+  padding: 0 var(--uw-sidebar-gutter) var(--uw-space-2);
 }
 
 .uw-settings-back {
@@ -142,7 +142,7 @@
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 0 8px;
+  padding: 0 var(--uw-sidebar-row-inline);
   border: 0;
   border-radius: var(--uw-radius-sm);
   background: transparent;
@@ -167,17 +167,21 @@
 }
 
 .uw-settings-nav-group-label {
-  padding: 0 var(--uw-space-2) var(--uw-space-1);
-  color: var(--uw-text-tertiary);
-  font-size: var(--uw-text-xs);
-  font-weight: 500;
+  padding: 0 var(--uw-sidebar-row-inline) var(--uw-space-1);
+  /* 与会话分组名同一层级：13px、字重 400，靠颜色区分 */
+  color: var(--uw-text-quaternary);
+  font-size: var(--uw-text-sm);
+  font-weight: 400;
 }
 
 .uw-nav {
   flex: none;
   margin-top: auto;
   overflow-y: auto;
-  padding: var(--uw-space-2) var(--uw-space-1) 0;
+  /* 分割线在导航上方并与高亮同宽；导航与账户行之间只留白、不画线（2026-11-29 第三轮） */
+  margin-inline: var(--uw-sidebar-gutter);
+  padding: var(--uw-space-2) 0 var(--uw-space-2);
+  border-top: 1px solid var(--uw-border-divider);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -206,14 +210,24 @@
 }
 .uw-tree .ant-conversations-group-collapsible-list { padding-inline-start: 0; }
 .uw-tree .ant-conversations-group-title {
-  padding: var(--uw-space-2) var(--uw-space-2) var(--uw-space-1);
-  color: var(--uw-text-tertiary);
-  font-size: var(--uw-text-xs);
-  font-weight: 500;
+  /* 左缘落在图标线（20px）；无前导图标，分组名直接落 20px 线；
+     行高覆盖 AntD X 默认 36 → 32（S1 分组行高口径）；
+     字号 13 不缩太小，层级靠颜色（quaternary）与字重 400 降低 */
+  height: 32px;
+  min-height: 32px;
+  padding: 0 var(--uw-sidebar-row-inline);
+  color: var(--uw-text-quaternary);
+  font-size: var(--uw-text-sm);
+  font-weight: 400;
   letter-spacing: 0.02em;
   cursor: pointer;
 }
-.uw-tree .ant-conversations-group-label button {
+.uw-tree .ant-conversations-group-title:hover {
+  /* 分组行 hover 背景覆盖整行 */
+  background: var(--uw-nav-item-bg);
+}
+/* 分组标题钮占满整行热区；仅限首按钮，避免覆盖行尾「新建工作空间」钮的固定 24×24 热区 */
+.uw-tree .ant-conversations-group-label button:first-child {
   width: 100%;
   display: flex;
   align-items: center;
@@ -233,11 +247,23 @@
 .uw-tree .ant-conversations-group-collapse-trigger {
   display: none;
 }
+/* 折叠箭头：置于分组名之后，默认隐藏；分组行 hover / focus-within（含键盘聚焦）显示。
+   隐藏时保留占位，悬停不引起文字跳动 */
+.uw-group-toggle {
+  flex: none;
+  opacity: 0;
+  transition: opacity var(--uw-t-fast) var(--uw-ease);
+}
+.uw-conversation-group-head:hover .uw-group-toggle,
+.uw-conversation-group-head:focus-within .uw-group-toggle {
+  opacity: 1;
+}
 .uw-conversation-group-head {
   display: flex;
   align-items: center;
   gap: var(--uw-space-1);
-  /* 占满可用宽度且允许子项收缩（C1：标题不得逐字竖排） */
+  /* 分组行高 32（S1）；占满可用宽度且允许子项收缩（C1：标题不得逐字竖排） */
+  height: 32px;
   width: 100%;
   min-width: 0;
 }
@@ -251,7 +277,7 @@
   white-space: nowrap;
 }
 .uw-tree .uw-conversation-group-add {
-  /* 热区 ≥24（C7） */
+  /* 热区 ≥24（C7）；默认隐藏，随分组行 hover / focus-within 显示（S5） */
   width: var(--uw-space-6);
   height: var(--uw-space-6);
   flex: none;
@@ -265,13 +291,22 @@
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-xs);
   cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--uw-t-fast) var(--uw-ease);
+}
+.uw-conversation-group-head:hover .uw-conversation-group-add,
+.uw-conversation-group-head:focus-within .uw-conversation-group-add {
+  opacity: 1;
+  pointer-events: auto;
 }
 .uw-tree .uw-conversation-group-add:hover {
   background: var(--uw-nav-item-bg);
   color: var(--uw-text-primary);
 }
 .uw-row-icon-slot {
-  width: var(--uw-text-md);
+  /* 图标盒宽度＝文字线－图标线－图标文字间距（8px），保证文字落在 44px 线 */
+  width: calc(var(--uw-sidebar-text-line) - var(--uw-sidebar-icon-line) - var(--uw-space-2));
   height: var(--uw-text-md);
   display: inline-flex;
   flex: none;
@@ -291,11 +326,20 @@
   text-align: left;
   cursor: pointer;
 }
+/* 图标槽：宽＝文字线－图标线－间距；图标板靠右，名称与图标板的间距就是条目的图标文字间距（8），始终落文字线 */
+.uw-tree .ant-conversations-icon {
+  width: calc(var(--uw-sidebar-text-line) - var(--uw-sidebar-icon-line) - var(--uw-space-2));
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+}
+/* 工作空间图标板与图标取小一级字号（13px）：不超过名称（14px，中文墨迹高约 13px）的字高 */
 .uw-tree .uw-ws-icon,
 .uw-tree .uw-ws-icon > .anticon {
-  width: var(--uw-text-md);
-  height: var(--uw-text-md);
-  font-size: var(--uw-text-md);
+  width: var(--uw-text-sm);
+  height: var(--uw-text-sm);
+  font-size: var(--uw-text-sm);
 }
 .uw-session-label {
   display: flex;
@@ -303,7 +347,8 @@
   gap: 8px;
   min-width: 0;
   width: 100%;
-  padding-right: 26px;
+  /* 右侧为行尾槽位（24）与其前间距（4）让位 */
+  padding-right: calc(var(--uw-space-6) + var(--uw-space-1));
 }
 .uw-session-details-trigger {
   display: inline-flex;
@@ -334,38 +379,53 @@
   padding-inline-start: 0;
 }
 .uw-tree-empty {
-  padding: 12px;
+  padding: var(--uw-space-3) var(--uw-sidebar-row-inline);
   color: var(--uw-text-secondary);
   font-size: var(--uw-text-xs);
 }
 
-/* 迁移菜单触发钮：图标化，悬停/聚焦才浮出（client-ui §5 悬停菜单）；隐藏时不占位不拦点击 */
+/* 行尾槽位（24×24，距行右缘 row-inline）：状态点容器与「···」菜单钮共用同一位置、互斥显示——
+   未悬停且未选中显示状态点；悬停、聚焦或选中时让位给「···」（client-ui §5 悬停菜单）；隐藏时不拦点击 */
+.uw-tree .uw-row-affordance,
 .uw-tree .uw-row-menu {
   position: absolute;
-  right: 6px;
+  right: var(--uw-sidebar-row-inline);
   top: 50%;
+  width: var(--uw-space-6);
+  height: var(--uw-space-6);
+}
+.uw-tree .uw-row-affordance {
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity var(--uw-t-fast) var(--uw-ease);
+}
+.uw-tree .ant-conversations-item:hover .uw-row-affordance,
+.uw-tree .ant-conversations-item:focus-within .uw-row-affordance,
+.uw-tree .ant-conversations-item-active .uw-row-affordance {
+  opacity: 0;
+}
+.uw-tree .uw-row-menu {
   transform: translateY(-50%);
   flex: none;
-  width: 24px;
-  height: 24px;
   color: var(--uw-text-tertiary);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--uw-t-fast) var(--uw-ease), background var(--uw-t-fast) var(--uw-ease);
 }
 .uw-tree .ant-conversations-item:hover .uw-row-menu,
-.uw-tree .ant-conversations-item:focus-within .uw-row-menu {
+.uw-tree .ant-conversations-item:focus-within .uw-row-menu,
+.uw-tree .ant-conversations-item-active .uw-row-menu {
   opacity: 1;
   pointer-events: auto;
 }
 .uw-space-node-label {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   width: 100%;
-  padding-right: 26px;
-  font-weight: 500;
+  /* 右侧为两个行尾钮让位：新建会话（24）＋间距（4）＋「···」（24）＋间距（4）；字重随会话行 */
+  padding-right: calc(var(--uw-space-8) + var(--uw-space-1) + var(--uw-space-1));
 }
 .uw-space-node-name {
   flex: 1;
@@ -373,13 +433,43 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* 名称字号显式绑定 token：工作空间图标板按它取小一级 */
+  font-size: var(--uw-text-base);
 }
-.uw-space-node-count {
-  flex: none;
-  /* 计数徽标是可见信息（含数字），用 secondary 而非 quaternary（对比度 ≥4.5，T17 量测） */
-  color: var(--uw-text-secondary);
-  font-size: var(--uw-text-xs);
-  font-variant-numeric: tabular-nums;
+/* 新建会话钮（工作空间行最右槽位）：与「···」同一隐藏机制——悬停、聚焦或该空间为当前草稿时显示 */
+.uw-tree .uw-space-new {
+  position: absolute;
+  right: var(--uw-sidebar-row-inline);
+  top: 50%;
+  transform: translateY(-50%);
+  width: var(--uw-space-6);
+  height: var(--uw-space-6);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: var(--uw-text-tertiary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--uw-t-fast) var(--uw-ease), background var(--uw-t-fast) var(--uw-ease);
+}
+.uw-tree .uw-space-new:hover {
+  background: var(--uw-nav-item-bg);
+  color: var(--uw-text-primary);
+}
+.uw-tree .ant-conversations-item:hover .uw-space-new,
+.uw-tree .ant-conversations-item:focus-within .uw-space-new,
+.uw-tree .ant-conversations-item-active .uw-space-new {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* 工作空间行的「···」左移一个槽位，把最右槽位让给新建会话钮（.uw-workspace-row 为条目逐项 className） */
+.uw-tree .uw-workspace-row .uw-row-menu {
+  right: calc(var(--uw-sidebar-row-inline) + var(--uw-space-6) + var(--uw-space-1));
 }
 .uw-space-rename.ant-input {
   width: 100%;
@@ -390,7 +480,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 4px 8px 8px;
+  margin: var(--uw-space-1) 0 var(--uw-space-2);
   padding: 6px 8px;
   border-radius: var(--uw-radius-sm);
   background: var(--uw-status-warning-bg);
@@ -472,7 +562,8 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 var(--uw-space-1) var(--uw-space-1);
+  /* 水平内缩走侧栏统一 gutter：行高亮不贴满侧栏全宽，图标线仍由行内缩保证 */
+  padding: 0 var(--uw-sidebar-gutter) var(--uw-space-1);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -484,7 +575,7 @@
   gap: 8px;
   font-size: var(--uw-text-xs);
   color: var(--uw-text-tertiary);
-  padding: 2px 8px 6px 12px;
+  padding: 2px var(--uw-space-2) 6px var(--uw-sidebar-row-inline);
 }
 .uw-tree-retry {
   flex: none;
@@ -506,9 +597,11 @@
   display: flex;
   align-items: center;
   gap: var(--uw-space-2);
-  padding: var(--uw-space-1) var(--uw-space-2);
+  /* 行高 32、字号 14（S5）：与侧栏其余行同一节奏 */
+  min-height: 32px;
+  padding-inline: var(--uw-sidebar-row-inline);
   border-radius: var(--uw-radius-sm);
-  font-size: var(--uw-text-sm);
+  font-size: var(--uw-text-base);
   color: var(--uw-text-nav);
   text-decoration: none;
   transition: background var(--uw-t-fast) var(--uw-ease), color var(--uw-t-fast) var(--uw-ease);
@@ -541,7 +634,12 @@
   display: flex;
   align-items: center;
   gap: var(--uw-space-2);
-  padding: var(--uw-space-2) var(--uw-space-1);
+  /* 账户行与上方导航以留白分隔、不画线；右端控件与行尾钮同一条线（gutter＋row-inline） */
+  padding-block: var(--uw-space-3);
+  padding-inline: var(--uw-sidebar-gutter) calc(var(--uw-sidebar-gutter) + var(--uw-sidebar-row-inline));
+}
+/* 设置页没有底部导航，账户行上方保留分割线 */
+.uw-settings-nav + .uw-side-foot {
   border-top: 1px solid var(--uw-border-divider);
 }
 /* 设置入口（2026-11-23 用户裁定）：账户行行尾图标钮；位于设置页呈选中态 */
@@ -581,7 +679,7 @@
   font-weight: 600;
 }
 .uw-account-name {
-  font-size: var(--uw-text-xs);
+  font-size: var(--uw-text-sm);
   color: var(--uw-text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -593,7 +691,7 @@
   display: flex;
   align-items: center;
   gap: var(--uw-space-2);
-  padding: var(--uw-space-1) var(--uw-space-2);
+  padding: var(--uw-space-1) var(--uw-sidebar-row-inline);
   border: none;
   border-radius: var(--uw-radius-sm);
   background: transparent;

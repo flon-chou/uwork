@@ -7,8 +7,6 @@ const MESSAGES: Record<string, string> = {
   SPACE_DELETE_FORBIDDEN: "默认工作空间不可删除，只能归档。",
   SPACE_FOLDER_DUPLICATE: "该文件夹已绑定到此工作空间。",
   SPACE_FOLDER_IN_USE: "文件夹仍被会话使用，请先处理占用会话。",
-  SPACE_SESSION_BUSY: "会话正在运行，暂时无法迁移。",
-  SPACE_MIGRATE_FORBIDDEN: "当前账号或权限不允许迁移到此工作空间。",
   ACCOUNT_EMAIL_TAKEN: "该邮箱已注册，请直接登录。",
   REGISTRATION_CLOSED: "当前暂未开放自助注册。",
   REGISTRATION_DOMAIN_BLOCKED: "该邮箱域名不在允许范围内。",

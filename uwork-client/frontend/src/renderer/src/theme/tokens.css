@@ -24,6 +24,18 @@
   --uw-page-block-start: 28px;
   --uw-page-block-end: 36px;
   --uw-chat-inline: 20px;
+  /* 侧栏两条对齐线：图标线 16、文字线 40（＝图标线＋16 图标＋8 间距）；
+     行高 32、图标 16、图标与文字间距 8（2026-11-29 第三轮裁定：内容离窗口左缘再收小，覆盖 20/44） */
+  --uw-sidebar-icon-line: 16px;
+  --uw-sidebar-text-line: 40px;
+  /* 侧栏统一内缩：各可选行的高亮不贴满侧栏全宽；
+     行内缩＝图标线－内缩，使图标仍落 20px 线（随两条线联动，不另写数值） */
+  --uw-sidebar-gutter: 8px;
+  --uw-sidebar-row-inline: calc(var(--uw-sidebar-icon-line) - var(--uw-sidebar-gutter));
+  /* 输入卡未聚焦描边（随明度轴取 border-default；聚焦态由组件切主色） */
+  --uw-composer-border: var(--uw-border-default);
+  /* 模型管理弹层内表格容器最大高度（原声明误置于选择器之外、从未生效，2026-11-29 归位） */
+  --uw-model-modal-max: calc(100vh - 180px);
   --uw-ease: cubic-bezier(0.4, 0, 0.2, 1);
   --uw-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --uw-t-fast: 120ms;
@@ -283,6 +295,4 @@
   --uw-gradient-text: linear-gradient(135deg, #6fd0b8, #9adfc9);
   --uw-gradient-avatar-teal: linear-gradient(135deg, #237a66, #1d5a74);
   --uw-gradient-avatar-seal: linear-gradient(135deg, #237a66, #8a3a2a);
-}
-  --uw-model-modal-max: calc(100vh - 180px);
 }

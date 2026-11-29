@@ -1,8 +1,7 @@
-"""空间产品面路由：CRUD、文件夹、会话绑定与迁移（§8.13）。"""
+"""空间产品面路由：CRUD、文件夹、会话绑定（§8.13）。"""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, HTTPException, Response
@@ -10,7 +9,6 @@ from pydantic import BaseModel
 
 from uwork_kernel.errors import error_to_http
 from uwork_kernel.spaces_crud import (
-    SPACE_SESSION_BUSY,
     STATUS_BY_CODE,
     SpaceError,
     register_space_crud_routes,
@@ -20,10 +18,6 @@ from uwork_kernel.spaces_folders import FOLDER_STATUS_BY_CODE, register_space_fo
 
 if TYPE_CHECKING:
     from uwork_kernel.spaces import SpaceWorkspaceManager
-
-RunningCheck = Callable[[str], Awaitable[bool]]
-EvictHook = Callable[[str], Awaitable[None]]
-
 
 class FolderPayload(BaseModel):
     real_path: str
@@ -43,13 +37,6 @@ class BindSessionPayload(BaseModel):
     space_id: str | None = None
 
 
-class MigrateSessionPayload(BaseModel):
-    """migrate 请求体：org_admin=客户端经云端核验后的管理员权限声明（§8.6）。"""
-
-    target_space_id: str
-    org_admin: bool = False
-
-
 def _space_http(exc: Exception) -> HTTPException:
     if isinstance(exc, SpaceError):
         return error_to_http(exc, STATUS_BY_CODE | FOLDER_STATUS_BY_CODE)
@@ -65,9 +52,6 @@ def _space_http(exc: Exception) -> HTTPException:
 
 def build_spaces_router(
     manager: SpaceWorkspaceManager,
-    *,
-    is_session_running: RunningCheck | None = None,
-    evict_session_workspace: EvictHook | None = None,
 ) -> APIRouter:
     """泳道 a 空间产品面路由（§8.13 登记；账号运行时挂接，票据鉴权复用壳层）。"""
 
@@ -127,34 +111,6 @@ def build_spaces_router(
             "space_id": binding.space_id,
             "space_name": space.name,
             "kind": space.kind,
-            "execution_root": binding.execution_root,
-            "device_id": binding.device_id,
-            "created_at": binding.created_at,
-        }
-
-    @router.post("/v1/sessions/{session_id}/migrate")
-    async def migrate_session(
-        session_id: str, payload: MigrateSessionPayload
-    ) -> dict[str, object]:
-        if is_session_running is not None and await is_session_running(session_id):
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": SPACE_SESSION_BUSY,
-                    "message": "会话在途（官方会话锁持有中），迁移禁用（§8.6）",
-                },
-            )
-        try:
-            binding = manager.migrate_session(
-                session_id, payload.target_space_id, org_admin=payload.org_admin
-            )
-            if evict_session_workspace is not None:
-                await evict_session_workspace(session_id)  # 事务提交后驱逐（§8.3）
-        except Exception as exc:
-            raise _space_http(exc) from exc
-        return {
-            "session_id": binding.session_id,
-            "space_id": binding.space_id,
             "execution_root": binding.execution_root,
             "device_id": binding.device_id,
             "created_at": binding.created_at,

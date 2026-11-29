@@ -128,6 +128,17 @@ describe("ChatComposer", () => {
     expect(css).toMatch(/\.uw-composer-shell:focus-within\s*\{[^}]*--uw-action-ring/s);
   });
 
+  it("输入卡未聚焦使用可见实线描边，聚焦保持主色与 ring", () => {
+    const css = readFileSync(
+      `${process.cwd()}/src/renderer/src/components/chat-composer.css`, "utf8",
+    );
+    const tokens = readFileSync(`${process.cwd()}/src/renderer/src/theme/tokens.css`, "utf8");
+    expect(tokens).toContain("--uw-composer-border: var(--uw-border-default);");
+    expect(css).toMatch(/\.uw-composer-shell\s*\{[^}]*border:\s*1px solid var\(--uw-composer-border\)/s);
+    expect(css).not.toMatch(/\.uw-composer-shell\s*\{[^}]*border:\s*1px solid var\(--uw-border-subtle\)/s);
+    expect(css).toMatch(/\.uw-composer-shell:focus-within\s*\{[^}]*border-color:\s*var\(--uw-action-primary\)/s);
+  });
+
   it("会话建立后工作空间只读", () => {
     wrapper(<ChatComposer {...baseProps} spaces={[pickerSpace("s1", "空间一")]}
       spaceId="s1" spaceLocked />);

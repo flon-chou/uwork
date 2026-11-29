@@ -1,7 +1,7 @@
 import { Descriptions, Popover, Tag } from "antd";
 import type { ReactNode } from "react";
 import type { SidebarSessionView } from "../api";
-import { sessionStatusLabel } from "../copy/labels";
+import { DEFAULT_SPACE_LABEL, sessionStatusLabel } from "../copy/labels";
 import { formatDateTime, relativeTime } from "../format/datetime";
 
 export interface SessionDetailsProps {
@@ -17,7 +17,7 @@ export function SessionDetails({ session, spaceName, children }: SessionDetailsP
       { key: "updated", label: "更新时间", children: `${formatDateTime(session.updated_at)}（${relativeTime(session.updated_at)}）` },
       { key: "model", label: "模型", children: session.model || "未知" },
       { key: "status", label: "状态", children: <Tag>{sessionStatusLabel(session.status)}</Tag> },
-      { key: "space", label: "所属空间", children: spaceName ?? "按会话默认空间" },
+      { key: "space", label: "所属空间", children: spaceName ?? DEFAULT_SPACE_LABEL },
     ]} />
   );
   return (

@@ -1,0 +1,242 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SessionTree } from "../SessionTree";
+
+const shellCss = () => readFileSync(path.resolve(__dirname, "../shell.css"), "utf8");
+const tokensCss = () => readFileSync(path.resolve(__dirname, "../../theme/tokens.css"), "utf8");
+
+const view = {
+  status: 200,
+  by_session: [{
+    session_id: "s-run", agent_id: "a1", name: "运行中任务",
+    updated_at: "2026-11-24T07:05:00Z", status: "running", model: "model-a",
+  }, {
+    session_id: "s-idle", agent_id: "a1", name: "空闲任务",
+    updated_at: "2026-11-24T07:06:00Z", status: "idle", model: "model-a",
+  }],
+  spaces: [{
+    space_id: "sp1", name: "公文整理", icon: "doc", color: "seal", sessions: [{
+      session_id: "s-wait", agent_id: "a1", name: "等待工具确认",
+      updated_at: "2026-11-24T07:07:00Z", status: "awaiting_confirmation", model: "model-a",
+    }],
+  }, {
+    space_id: "sp-empty", name: "空空间", icon: null, color: null, sessions: [],
+  }],
+};
+
+/** entry 为路由项：字符串或带草稿 state 的对象（新会话草稿经 router state 携带 spaceId） */
+function renderTree(entry: string | { pathname: string; state: unknown } = "/") {
+  const prepareDraft = vi.fn().mockResolvedValue({ status: 200 });
+  vi.stubGlobal("uwork", {
+    chat: {
+      listSessions: vi.fn().mockResolvedValue(view),
+      interrupt: vi.fn().mockResolvedValue({ status: 200, body: {} }),
+      prepareDraft,
+    },
+    workspace: {},
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[entry]}><SessionTree collapsed={false} /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return { prepareDraft };
+}
+
+const workspaceRow = () => screen.getByRole("button", { name: "工作空间 公文整理" }).closest("li")!;
+
+beforeEach(() => vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
+  matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+}))));
+afterEach(() => vi.unstubAllGlobals());
+
+describe("SidebarLayout 侧栏几何契约（对齐线 16/40、统一内缩）", () => {
+  it("侧栏使用 16/40 对齐线且分组标题不换行", () => {
+    const css = shellCss();
+    const tokens = tokensCss();
+    expect(tokens).toContain("--uw-sidebar-icon-line: 16px");
+    expect(tokens).toContain("--uw-sidebar-text-line: 40px");
+    expect(css).toContain("var(--uw-sidebar-icon-line)");
+    expect(css).toContain("var(--uw-sidebar-text-line)");
+    expect(css).toMatch(/\.uw-conversation-group-head > button:first-child span\s*\{[^}]*white-space:\s*nowrap/s);
+  });
+
+  it("品牌行、分组标题、底部导航与账户行都落在图标线 token 上", () => {
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-brand\s*\{[^}]*padding:[^;]*var\(--uw-sidebar-icon-line\)/s);
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-group-title\s*\{[^}]*padding:[^;]*var\(--uw-sidebar-row-inline\)/s);
+    expect(css).toMatch(/\.uw-nav-item\s*\{[^}]*padding-inline:\s*var\(--uw-sidebar-row-inline\)/s);
+    expect(css).toMatch(/\.uw-account-trigger\s*\{[^}]*padding:[^;]*var\(--uw-sidebar-row-inline\)/s);
+  });
+
+  it("图标槽宽由文字线推导；工作空间图标板靠右、取小一级字号，不超过名称字高", () => {
+    const css = shellCss();
+    const slot = "calc\\(var\\(--uw-sidebar-text-line\\) - var\\(--uw-sidebar-icon-line\\) - var\\(--uw-space-2\\)\\)";
+    expect(css).toMatch(new RegExp(`\\.uw-tree \\.ant-conversations-icon\\s*\\{[^}]*width:\\s*${slot}`, "s"));
+    // 图标板在槽内靠右：与名称的间距就是条目的图标文字间距（8），不再多出居中留白
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-icon\s*\{[^}]*justify-content:\s*flex-end/s);
+    expect(css).toMatch(new RegExp(`\\n\\.uw-row-icon-slot\\s*\\{[^}]*width:\\s*${slot}`, "s"));
+    expect(css).toMatch(/\.uw-tree \.uw-ws-icon,\s*\.uw-tree \.uw-ws-icon > \.anticon\s*\{[^}]*height:\s*var\(--uw-text-sm\)/s);
+    expect(css).toMatch(/\.uw-space-node-name\s*\{[^}]*font-size:\s*var\(--uw-text-base\)/s);
+    // 图标板与名称绑定字号 token：小一级 13px < 名称 14px（14px 中文墨迹高约 13px）；token 以 rem 登记，按 16px 换算
+    const size = (token: string) => {
+      const [, value, unit] = tokensCss().match(new RegExp(`${token}: ([\\d.]+)(px|rem)`))!;
+      return Number.parseFloat(value) * (unit === "rem" ? 16 : 1);
+    };
+    expect(size("--uw-text-sm")).toBe(13);
+    expect(size("--uw-text-base")).toBe(14);
+  });
+
+  it("分组名 13px、字重 400，权重由颜色承担", () => {
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-group-title\s*\{[^}]*font-size:\s*var\(--uw-text-sm\)/s);
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-group-title\s*\{[^}]*font-weight:\s*400/s);
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-group-title\s*\{[^}]*color:\s*var\(--uw-text-quaternary\)/s);
+    expect(css).toMatch(/\.uw-settings-nav-group-label\s*\{[^}]*font-size:\s*var\(--uw-text-sm\)/s);
+    expect(css).toMatch(/\.uw-settings-nav-group-label\s*\{[^}]*font-weight:\s*400/s);
+  });
+
+  it("可选行高亮统一内缩，图标线与文字线不变", () => {
+    const tokens = tokensCss();
+    expect(tokens).toContain("--uw-sidebar-gutter: 8px");
+    expect(tokens).toContain("--uw-sidebar-row-inline: calc(var(--uw-sidebar-icon-line) - var(--uw-sidebar-gutter))");
+    const css = shellCss();
+    for (const selector of ["\\.uw-newchat", "\\.uw-tree", "\\.uw-nav", "\\.uw-side-foot", "\\.uw-settings-nav"]) {
+      expect(css, selector).toMatch(new RegExp(`${selector}\\s*\\{[^}]*var\\(--uw-sidebar-gutter\\)`, "s"));
+    }
+    expect(css).not.toMatch(/\.uw-foot-settings\s*\{[^}]*margin-inline-end/s);
+  });
+
+  it("底部导航：分割线在导航上方，导航与账户行之间只留白不画线（设置页保留账户行上方的线）", () => {
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-nav\s*\{[^}]*border-top:\s*1px solid var\(--uw-border-divider\)/s);
+    expect(css).toMatch(/\.uw-nav\s*\{[^}]*padding:[^;]*var\(--uw-space-2\) 0 var\(--uw-space-2\)/s);
+    expect(css).not.toMatch(/^\.uw-side-foot\s*\{[^}]*border-top/ms);
+    expect(css).toMatch(/\.uw-side-foot\s*\{[^}]*padding-block:\s*var\(--uw-space-3\)/s);
+    expect(css).toMatch(/\.uw-settings-nav \+ \.uw-side-foot\s*\{[^}]*border-top:\s*1px solid var\(--uw-border-divider\)/s);
+  });
+});
+
+describe("SidebarLayout 分组折叠（箭头后置、默认隐藏）", () => {
+  it("分组toggle在文字后且默认隐藏，hover/focus-within 显示", async () => {
+    renderTree();
+    const group = await screen.findByRole("button", { name: "最近任务" });
+    const toggle = group.querySelector(".uw-group-toggle");
+    expect(toggle).not.toBeNull();
+    expect(group.lastElementChild).toBe(toggle);
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-group-toggle\s*\{[^}]*opacity:\s*0/s);
+    expect(css).toMatch(/\.uw-conversation-group-head:hover \.uw-group-toggle[^}]*opacity:\s*1/s);
+    expect(css).toMatch(/\.uw-conversation-group-head:focus-within \.uw-group-toggle[^}]*opacity:\s*1/s);
+  });
+
+  it("分组toggle保留aria-expanded与键盘切换", async () => {
+    renderTree();
+    const group = await screen.findByRole("button", { name: "最近任务" });
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    group.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(group).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("分组顺序：工作空间在上、最近任务在下", async () => {
+    renderTree();
+    const workspaces = (await screen.findByText("工作空间")).closest(".ant-conversations-group-title")!;
+    const recent = screen.getByText("最近任务").closest(".ant-conversations-group-title")!;
+    expect(workspaces.compareDocumentPosition(recent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("SidebarLayout 会话行（行尾槽位互斥、图标位）", () => {
+  it("状态点与「···」同位，悬停/聚焦/选中时让位", async () => {
+    renderTree();
+    const running = (await screen.findByRole("button", { name: "运行中任务" })).closest("li")!;
+    const idle = screen.getByRole("button", { name: "空闲任务" }).closest("li")!;
+    expect(running.querySelector(".uw-row-affordance .uw-session-status-running")).not.toBeNull();
+    expect(idle.querySelector(".uw-row-affordance")).not.toBeNull();
+    expect(idle.querySelector(".uw-row-affordance .uw-session-status")).toBeNull();
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-tree \.uw-row-affordance,\s*\.uw-tree \.uw-row-menu\s*\{[^}]*right:\s*var\(--uw-sidebar-row-inline\)/s);
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-item-active \.uw-row-affordance\s*\{[^}]*opacity:\s*0/s);
+    expect(css).toMatch(/\.ant-conversations-item-active \.uw-row-menu\s*\{[^}]*opacity:\s*1/s);
+  });
+
+  it("「最近任务」会话不留图标位与分组名同线；工作空间子会话留图标位与工作空间名同线", async () => {
+    renderTree();
+    const recent = (await screen.findByRole("button", { name: "运行中任务" })).closest("li")!;
+    const child = screen.getByText("等待工具确认").closest("li")!;
+    expect(recent.querySelector(".ant-conversations-icon")).toBeNull();
+    expect(child.querySelector(".ant-conversations-icon .uw-row-icon-slot")).not.toBeNull();
+  });
+});
+
+describe("SidebarLayout 工作空间行（整行切换、新建会话钮、无计数无箭头）", () => {
+  it("行内无任务计数与折叠箭头；点击整行切换展开，不触发进入草稿", async () => {
+    const { prepareDraft } = renderTree();
+    const row = (await screen.findByRole("button", { name: "工作空间 公文整理" })).closest("li")!;
+    expect(row.querySelector(".uw-space-node-count")).toBeNull();
+    expect(row.querySelector(".uw-group-toggle")).toBeNull();
+    const toggle = screen.getByRole("button", { name: "工作空间 公文整理" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    // 工作空间子会话保留图标位：标题与工作空间名同线
+    expect(screen.getByText("等待工具确认").closest("li")!.querySelector(".ant-conversations-icon .uw-row-icon-slot")).not.toBeNull();
+    await userEvent.click(toggle);
+    expect(screen.queryByText("等待工具确认")).toBeNull();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(prepareDraft).not.toHaveBeenCalled();
+    // 整行点击只切换展开，不得把该行残留为选中态
+    expect(row).not.toHaveClass("ant-conversations-item-active");
+    await userEvent.click(toggle);
+    expect(screen.getByText("等待工具确认")).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("无会话的工作空间行不带 aria-expanded", async () => {
+    renderTree();
+    expect(await screen.findByRole("button", { name: "工作空间 空空间" })).not.toHaveAttribute("aria-expanded");
+  });
+
+  it("新建会话钮进入该空间草稿，且不触发行切换", async () => {
+    const { prepareDraft } = renderTree();
+    const create = await screen.findByRole("button", { name: "在工作空间 公文整理 新建会话" });
+    expect(create).toHaveClass("uw-space-new");
+    await userEvent.click(create);
+    expect(prepareDraft).toHaveBeenCalledWith({ spaceId: "sp1" });
+    expect(screen.getByText("等待工具确认")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "工作空间 公文整理" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("草稿所在的工作空间行呈选中态", async () => {
+    renderTree({ pathname: "/chat", state: { status: 200, spaceId: "sp1" } });
+    expect(await screen.findByRole("button", { name: "工作空间 公文整理" })).toBeInTheDocument();
+    expect(workspaceRow()).toHaveClass("ant-conversations-item-active");
+    expect(screen.getByRole("button", { name: "工作空间 空空间" }).closest("li")).not.toHaveClass("ant-conversations-item-active");
+  });
+
+  it("分组「+」与行尾钮默认隐藏，hover/focus-within/选中显示；工作空间行的「···」让出最右槽位", () => {
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-tree \.uw-conversation-group-add\s*\{[^}]*opacity:\s*0/s);
+    expect(css).toMatch(/\.uw-conversation-group-head:focus-within \.uw-conversation-group-add[^}]*opacity:\s*1/s);
+    expect(css).toMatch(/\.uw-tree \.uw-space-new\s*\{[^}]*right:\s*var\(--uw-sidebar-row-inline\)/s);
+    expect(css).toMatch(/\.uw-tree \.uw-space-new\s*\{[^}]*opacity:\s*0/s);
+    for (const state of ["hover", "focus-within"]) {
+      expect(css).toMatch(new RegExp(`\\.uw-tree \\.ant-conversations-item:${state} \\.uw-space-new[^}]*opacity:\\s*1`, "s"));
+    }
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-item-active \.uw-space-new\s*\{[^}]*opacity:\s*1/s);
+    expect(css).toMatch(/\.uw-tree \.uw-workspace-row \.uw-row-menu\s*\{[^}]*right:\s*calc\(var\(--uw-sidebar-row-inline\) \+ var\(--uw-space-6\) \+ var\(--uw-space-1\)\)/s);
+    expect(css).not.toMatch(/uw-space-node-toggle|uw-space-node-count/);
+  });
+
+  it("底部导航行高 32、字号 14；分组与工作空间名不加粗", () => {
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-nav-item\s*\{[^}]*min-height:\s*32px/s);
+    expect(css).toMatch(/\.uw-nav-item\s*\{[^}]*font-size:\s*var\(--uw-text-base\)/s);
+    expect(css).not.toMatch(/\.uw-space-node-label\s*\{[^}]*font-weight/s);
+  });
+});

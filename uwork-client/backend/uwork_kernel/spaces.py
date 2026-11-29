@@ -1,14 +1,11 @@
 """工作空间执行根、会话关联与原子创建（US-CLI-11；§8.3/§8.6/§8.13）。
 
-实体 CRUD 与文件夹域由父类持有；本模块负责建空间＋首文件夹、会话绑定/迁移。
+实体 CRUD 与文件夹域由父类持有；本模块负责建空间＋首文件夹、会话绑定。
 执行根使用持久化快照，不随主文件夹切换漂移。
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
-import secrets
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,9 +18,7 @@ from uwork_kernel.spaces_crud import (
     SPACE_FOLDER_CONFIRM_REQUIRED,
     SPACE_FOLDER_OUT_OF_SCOPE,
     SPACE_LIMIT_REACHED,
-    SPACE_MIGRATE_FORBIDDEN,
     SPACE_NAME_TAKEN,
-    SPACE_SESSION_BUSY,
     SPACE_SESSION_UNBOUND,
     SpaceError,
     SpaceRow,
@@ -235,95 +230,6 @@ class SpaceWorkspaceManager(SpaceFolderManager):
             return None
         return space.id, space.status
 
-    def migrate_session(
-        self,
-        session_id: str,
-        target_space_id: str,
-        *,
-        org_admin: bool = False,
-    ) -> SessionBinding:
-        """空闲迁移：同事务更新关联/执行根并写审计；记忆不迁移，云元数据不改。"""
-        device_id = self._require_device_id()
-        with tx_db(self._db_path) as conn:
-            binding = self._load_binding(conn, session_id)
-            if binding is None:
-                raise SpaceError(
-                    SPACE_SESSION_UNBOUND,
-                    f"会话未建立空间关联：{session_id}（请先绑定空间，§8.3）",
-                )
-            target = self._load_space(conn, target_space_id)
-            if target.status != "active":
-                raise ValueError("目标空间已归档，不可迁入（§8.6）")
-            source = self._load_space(conn, binding.space_id)
-            for space in (source, target):
-                if space.owner_type == "account" and space.owner_id != self.account_id:
-                    raise SpaceError(
-                        SPACE_MIGRATE_FORBIDDEN, "跨账号空间迁移拒绝（§8.6）"
-                    )
-            if (
-                source.owner_type == "organization"
-                or target.owner_type == "organization"
-            ) and not org_admin:
-                raise SpaceError(
-                    SPACE_MIGRATE_FORBIDDEN,
-                    "涉及组织空间的迁移须管理员权限（§8.6；member 入口隐藏）",
-                )
-            new_root = self._resolve_root_for_bind(conn, target_space_id, device_id)
-            now = datetime.now(UTC).isoformat()
-            conn.execute(
-                "UPDATE business_space_session"
-                " SET space_id=?, execution_root=?, device_id=? WHERE session_id=?",
-                (target_space_id, str(new_root), device_id, session_id),
-            )
-            self._append_audit(
-                conn,
-                "space.session.migrated",
-                {
-                    "session_id": session_id,
-                    "from_space_id": source.id,
-                    "to_space_id": target.id,
-                    "execution_root": str(new_root),
-                    "device_id": device_id,
-                    "occurred_at": now,
-                },
-            )
-            return SessionBinding(
-                session_id=session_id,
-                space_id=target_space_id,
-                execution_root=str(new_root),
-                device_id=device_id,
-                created_at=binding.created_at,
-            )
-
-    def _append_audit(
-        self, conn: sqlite3.Connection, event_type: str, payload: dict[str, object]
-    ) -> None:
-        """端侧审计哈希链追加；元数据级、无正文，与业务更新同事务写入。"""
-        row = conn.execute(
-            "SELECT chain_index, entry_hash FROM business_audit_outbox"
-            " ORDER BY chain_index DESC LIMIT 1"
-        ).fetchone()
-        prev_hash = str(row[1]) if row is not None else "0" * 64
-        chain_index = (int(row[0]) + 1) if row is not None else 0
-        payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True)
-        entry_hash = hashlib.sha256(
-            f"{prev_hash}{chain_index}{payload_json}".encode()
-        ).hexdigest()
-        conn.execute(
-            "INSERT INTO business_audit_outbox"
-            " (id, chain_index, event_type, payload_json, prev_hash, entry_hash,"
-            "  created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (
-                f"aud{secrets.token_hex(5)}",
-                chain_index,
-                event_type,
-                payload_json,
-                prev_hash,
-                entry_hash,
-                datetime.now(UTC).isoformat(),
-            ),
-        )
-
     def _load_binding(
         self, conn: sqlite3.Connection, session_id: str
     ) -> SessionBinding | None:
@@ -387,10 +293,8 @@ __all__ = [
     "SPACE_FOLDER_IN_USE",
     "SPACE_FOLDER_OUT_OF_SCOPE",
     "SPACE_LIMIT_REACHED",
-    "SPACE_MIGRATE_FORBIDDEN",
     "SPACE_NAME_TAKEN",
     "SPACE_PRIMARY_REQUIRED",
-    "SPACE_SESSION_BUSY",
     "SPACE_SESSION_UNBOUND",
     "SessionBinding",
     "SpaceError",

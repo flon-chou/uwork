@@ -5,6 +5,7 @@ import { Button, Drawer, Input, Modal, Typography, message } from "antd";
 import { useState, type ComponentProps, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { detailOf, type SidebarSessionView, type SidebarSpaceView } from "../api";
+import { SPACE_GROUP_IDS, SPACE_GROUP_LABELS } from "../copy/labels";
 import { useChatDraft } from "../useChatDraft";
 import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
 import { FolderPanel } from "../pages/settings/FolderPanel";
@@ -14,12 +15,15 @@ import { useSidebarSessions } from "../queries/identity";
 import { SessionDetails } from "./SessionDetails";
 import { sessionStatusClass } from "./sessionStatus";
 import { IconChevronDown, IconChevronRight } from "./ui/ChevronIcon";
+import { IconNewTask } from "./ui/NewTaskIcon";
 import { SpaceMetaDialog } from "./SpaceMetaDialog";
 
 type SidebarView = { by_session: SidebarSessionView[]; spaces: SidebarSpaceView[] };
 type ConversationItems = NonNullable<ComponentProps<typeof Conversations>["items"]>;
 
 const EMPTY_VIEW: SidebarView = { by_session: [], spaces: [] };
+/** Conversations 的“无选中项”：空串不会匹配任何条目 key，同时保持 activeKey 受控 */
+const NO_ACTIVE_KEY = "";
 
 export function invalidateSidebar(queryClient: ReturnType<typeof useQueryClient>): void {
   void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "account" && query.queryKey[2] === "sidebar" });
@@ -39,7 +43,10 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const navigate = useNavigate();
   const startDraft = useChatDraft();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
-  const [expandedKeys, setExpandedKeys] = useState(["按会话", "自定义空间"]);
+  // 分组顺序：工作空间在上、最近任务在下（2026-11-29 用户裁定）
+  const [expandedKeys, setExpandedKeys] = useState<string[]>([SPACE_GROUP_IDS.workspaces, SPACE_GROUP_IDS.recentTasks]);
+  // 工作空间级折叠：官方 Conversations.groupable 只支持单层分组，这里按展开状态过滤条目；默认全部展开
+  const [collapsedSpaceIds, setCollapsedSpaceIds] = useState<string[]>([]);
   const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [metaSpace, setMetaSpace] = useState<SidebarSpaceView | null>(null);
@@ -47,19 +54,6 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const [archiveSpaceTarget, setArchiveSpaceTarget] = useState<SidebarSpaceView | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const { data, isPending, error, refetch } = useSidebarSessions();
-  const migrate = useMutation({
-    mutationFn: (input: { sessionId: string; target: string }) =>
-      window.uwork.workspace.migrate(input.sessionId, input.target),
-    onSuccess: (outcome) => {
-      if (outcome.status === 200) {
-        message.success("会话已迁移");
-        invalidateSidebar(queryClient);
-      } else {
-        message.error(detailOf(outcome));
-      }
-    },
-    onError: (cause) => message.error(`迁移失败：${String(cause)}`),
-  });
   const renameSpace = useMutation({
     mutationFn: (input: { id: string; name: string }) =>
       window.uwork.workspace.update(input.id, { name: input.name }),
@@ -118,14 +112,21 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
 
   const view = data ?? EMPTY_VIEW;
   const currentSession = /^\/chat\/([^/]+)\/([^/]+)/.exec(location.pathname)?.[1] ?? null;
+  // 新会话草稿经 router state 携带 spaceId（见 useChatDraft）：草稿所在的工作空间行呈选中态
+  const draftSpaceId = location.pathname === "/chat"
+    ? (location.state as { spaceId?: string } | null)?.spaceId ?? null
+    : null;
   const waiting = allSessions(view).find((session) =>
     session.session_id === currentSession && session.status === "awaiting_confirmation");
-  const currentSpaceOf = (sessionId: string) => view.spaces.find((space) =>
-    space.sessions.some((session) => session.session_id === sessionId))?.space_id;
 
+  // 行点击经官方 onActiveChange 汇到这里（点击与 Alt+数字快捷键；组件无方向键导航路径）
   const activate = (key: string) => {
     if (key.startsWith("space:")) {
-      void startDraft({ spaceId: key.slice(6) });
+      // 点击工作空间行＝切换展开/收起；进入该空间新建会话走行尾新建钮
+      const spaceId = key.slice(6);
+      setCollapsedSpaceIds((current) => current.includes(spaceId)
+        ? current.filter((id) => id !== spaceId)
+        : [...current, spaceId]);
       return;
     }
     const session = allSessions(view).find((item) => item.session_id === key);
@@ -137,10 +138,11 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
       activate(key);
     }
   };
-  const sessionItem = (session: SidebarSessionView, group: string): ConversationItems[number] => ({
+  // withIconSlot：「最近任务」会话不留图标位，标题与分组名同线；工作空间子会话留图标位，标题与工作空间名同线
+  const sessionItem = (session: SidebarSessionView, group: string, withIconSlot = false): ConversationItems[number] => ({
     key: session.session_id,
     group,
-    icon: <span className="uw-row-icon-slot" aria-hidden="true" />,
+    icon: withIconSlot ? <span className="uw-row-icon-slot" aria-hidden="true" /> : undefined,
     "aria-current": session.session_id === currentSession ? "true" : undefined,
     label: (
       <span className="uw-session-label">
@@ -157,17 +159,25 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
             <span className="uw-session-name">{sessionLabel(session)}</span>
           </SessionDetails>
         </button>
-        {session.status !== "idle" && <span className={sessionStatusClass(session.status)} aria-hidden="true" />}
+        {/* 行尾槽位承载状态点：与「···」菜单钮同位互斥（S5），显隐规则见 shell.css */}
+        <span className="uw-row-affordance" aria-hidden="true">
+          {session.status !== "idle" && <span className={sessionStatusClass(session.status)} />}
+        </span>
       </span>
     ),
   });
 
-  const items: ConversationItems = view.by_session.map((session) => sessionItem(session, "按会话"));
+  const items: ConversationItems = [];
   if (view.spaces.length > 0) {
     for (const space of view.spaces) {
       const key = `space:${space.space_id}`;
+      const spaceCollapsed = collapsedSpaceIds.includes(space.space_id);
       items.push({
-        key, group: "自定义空间", icon: <WorkspaceIcon icon={space.icon} color={space.color} />,
+        key,
+        group: SPACE_GROUP_IDS.workspaces,
+        // 逐项 className 为官方条目能力：行尾「···」据此让出最右槽位给新建会话钮
+        className: "uw-workspace-row",
+        icon: <WorkspaceIcon icon={space.icon} color={space.color} />,
         label: renamingSpaceId === space.space_id ? (
           <Input
             autoFocus
@@ -191,21 +201,36 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           />
         ) : (
           <span className="uw-space-node-label">
+            {/* 点击整行（冒泡到官方行点击）切换展开/收起；键盘 Enter 同样经按钮 click 冒泡触发 */}
             <button
               type="button"
               className="uw-session-activate"
-              aria-label={`进入工作空间 ${space.name}`}
-              onClick={() => activate(key)}
+              aria-label={`工作空间 ${space.name}`}
+              aria-expanded={space.sessions.length > 0 ? !spaceCollapsed : undefined}
             >
               <span className="uw-space-node-name">{space.name}</span>
             </button>
-            <span className="uw-space-node-count">{space.sessions.length}</span>
+            {/* 新建会话：选中该工作空间并进入新会话草稿；阻止冒泡以免同时触发行切换 */}
+            <button
+              type="button"
+              className="uw-space-new"
+              aria-label={`在工作空间 ${space.name} 新建会话`}
+              onClick={(event) => {
+                event.stopPropagation();
+                void startDraft({ spaceId: space.space_id });
+              }}
+            >
+              <IconNewTask />
+            </button>
           </span>
         ),
       });
-      for (const session of space.sessions) items.push(sessionItem(session, "自定义空间"));
+      if (!spaceCollapsed) {
+        for (const session of space.sessions) items.push(sessionItem(session, SPACE_GROUP_IDS.workspaces, true));
+      }
     }
   }
+  items.push(...view.by_session.map((session) => sessionItem(session, SPACE_GROUP_IDS.recentTasks)));
 
   const menu = (conversation: { key: string }) => {
     if (conversation.key.startsWith("space:")) {
@@ -223,11 +248,8 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           },
           { key: "meta", label: "图标与颜色", onClick: () => setMetaSpace(space) },
           { key: "folders", label: "文件夹", onClick: () => setFolderSpace(space) },
-          {
-            key: "archive",
-            label: "归档",
-            onClick: () => setArchiveSpaceTarget(space),
-          },
+          // 破坏性操作用危险项（红色）与普通操作区分
+          { key: "archive", label: "归档", danger: true, onClick: () => setArchiveSpaceTarget(space) },
         ],
         trigger: (
           <Button size="small" type="text" className="uw-row-menu" icon={<EllipsisOutlined />}
@@ -237,18 +259,10 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     }
     const session = allSessions(view).find((item) => item.session_id === conversation.key);
     if (session === undefined) return { items: [] };
-    const currentSpace = currentSpaceOf(session.session_id);
-    const busyReason = session.status === "running" ? "会话运行中，不能迁移" : "等待工具确认，不能迁移";
+    // 「迁移到工作空间」已于 2026-11-29 用户裁定整链下线（界面入口、IPC 与内核端点一并移除）
     return {
       items: [
-        { key: "archive", label: "归档", onClick: () => archiveSession.mutate(session.session_id) },
-        ...view.spaces.map((space) => ({
-          key: space.space_id,
-          label: `迁移到 ${space.name}`,
-          disabled: session.status !== "idle" || currentSpace === space.space_id,
-          title: session.status !== "idle" ? busyReason : currentSpace === space.space_id ? "已在该空间" : undefined,
-          onClick: () => migrate.mutate({ sessionId: session.session_id, target: space.space_id }),
-        })),
+        { key: "archive", label: "归档", danger: true, onClick: () => archiveSession.mutate(session.session_id) },
       ],
       trigger: (
         <Button size="small" type="text" className="uw-row-menu" icon={<EllipsisOutlined />}
@@ -261,7 +275,9 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     <div className="uw-tree" aria-label="会话与空间列表" aria-busy={isPending || undefined}>
       <Conversations
         items={items}
-        activeKey={currentSession ?? undefined}
+        // 始终受控：无选中项时传空串而非 undefined——undefined 会让组件转入非受控，
+        // 点击工作空间行（只切换展开）后把该行残留为选中态
+        activeKey={currentSession ?? (draftSpaceId === null ? NO_ACTIVE_KEY : `space:${draftSpaceId}`)}
         onActiveChange={(key) => activate(key)}
         groupable={{
           collapsible: true,
@@ -269,11 +285,14 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           onExpand: setExpandedKeys,
           label: (name) => (
             <div className="uw-conversation-group-head">
+              {/* 折叠箭头置于分组文字之后，默认隐藏、hover/focus-within 显示（S2）；aria-expanded 与键盘切换保留 */}
               <button type="button" aria-expanded={expandedKeys.includes(name)}>
-                {expandedKeys.includes(name) ? <IconChevronDown /> : <IconChevronRight />}
-                <span>{name}</span>
+                <span>{SPACE_GROUP_LABELS[name] ?? name}</span>
+                {expandedKeys.includes(name)
+                  ? <IconChevronDown className="uw-group-toggle" />
+                  : <IconChevronRight className="uw-group-toggle" />}
               </button>
-              {name === "自定义空间" && (
+              {name === SPACE_GROUP_IDS.workspaces && (
                 <button
                   type="button"
                   className="uw-conversation-group-add"
@@ -291,7 +310,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         }}
         shortcutKeys={{ items: ["Alt", "number"] }}
         menu={menu}
-        styles={{ item: { height: 32, minHeight: 32, paddingInlineStart: 12 } }}
+        styles={{ item: { height: 32, minHeight: 32, paddingInlineStart: "var(--uw-sidebar-row-inline)", paddingInlineEnd: "var(--uw-sidebar-row-inline)" } }}
         classNames={{ group: "uw-session-group" }}
       />
       <SpaceMetaDialog
@@ -305,6 +324,8 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         title="归档工作空间"
         okText="归档"
         cancelText="取消"
+        okButtonProps={{ danger: true }}
+        cancelButtonProps={{ autoFocus: true }}
         confirmLoading={archiveSpace.isPending}
         onOk={async () => {
           if (archiveSpaceTarget === null) return;

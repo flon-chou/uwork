@@ -34,3 +34,18 @@ export const sessionStatusLabel = label({
 });
 export const billingCycleLabel = label({ monthly: "月付", yearly: "年付", one_time: "一次性" });
 export const precisionLabel = label({ estimated: "在途估算", final: "最终实测" });
+
+/** 侧栏空间分组的稳定内部 ID；界面展示名只经 SPACE_GROUP_LABELS 取得，禁止用中文文案当状态键。 */
+export const SPACE_GROUP_IDS = {
+  recentTasks: "recent_tasks",
+  workspaces: "workspaces",
+} as const;
+
+/** 内部 ID → 展示名的唯一映射；新增分组先在这里登记。 */
+export const SPACE_GROUP_LABELS: Record<string, string> = {
+  [SPACE_GROUP_IDS.recentTasks]: "最近任务",
+  [SPACE_GROUP_IDS.workspaces]: "工作空间",
+};
+
+/** 无归属空间会话的回退展示名（聊天标题栏、会话详情）。 */
+export const DEFAULT_SPACE_LABEL = "任务默认工作空间";

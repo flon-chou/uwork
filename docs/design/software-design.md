@@ -2715,7 +2715,7 @@ P0 云端组织空间元数据为 `business_organization_space`（DDL 唯一落�
 | 附加文件夹只读位 | `mode='read'` 预留（默认读写，MVP 不启用只读语义；需要只读时用更严权限模式或拒绝规则表达） |
 | 文件夹上限 | 单空间 16 个（既有裁定沿用） |
 
-错误码（空间域内核层，本节登记——`SPACE_SESSION_UNBOUND`/`SPACE_EXECUTION_ROOT_UNAVAILABLE` 见 §8.3）：`SPACE_FOLDER_OUT_OF_SCOPE`（绑定目标位于数据根内任何目录或记忆根等禁区，L1 红线拒绝——2026-11-23 阶段 5 Q-1 补登，路径行原缺）、`SPACE_PRIMARY_REQUIRED`（解绑主文件夹须先指定新主再解绑，否则拒绝）；新增（2026-11-23 阶段 5 T-a02 登记，本节）：`SPACE_NAME_TAKEN`（同账号活跃空间重名——创建/改名拒绝，§8.2 部分索引语义的产品面映射）、`SPACE_LIMIT_REACHED`（上限类拒绝统一码：同账号活跃自定义空间达上限 20〔按会话默认空间为自动落位不占额〕或单空间文件夹达 folder_limit=16）、`SPACE_DELETE_FORBIDDEN`（默认空间不可删除、只可归档，§8.6 删除行）；新增（2026-11-23 阶段 5 T-a03 登记，本节）：`SPACE_FOLDER_DUPLICATE`（同空间同设备真实路径归一后重复绑定——判重拒绝，§8.2 文件夹不重复约束的产品面映射）、`SPACE_FOLDER_IN_USE`（解绑被执行根持久化引用的文件夹——409 附占用会话清单，§8.13 解绑行）；新增（2026-11-23 阶段 5 T-a05 登记，本节）：`SPACE_SESSION_BUSY`（会话在途〔官方会话锁持有中〕——迁移禁用 409，§8.6 迁移行）、`SPACE_MIGRATE_FORBIDDEN`（迁移拒绝统一码：跨账号空间，或涉及组织空间而缺少管理员权限声明——权限事实由客户端经云端核验后声明，内核不越权自判云端角色，§8.6/§8.8）；新增（2026-11-25 登记，本节）：`SPACE_FOLDER_CONFIRM_REQUIRED`（绑定或随创建绑定首文件夹时，目录被判为网络盘/可移动盘而未携带 `confirmed`——422，携带 `confirmed` 重试；取代原裸提示文本，供客户端区分确认分支，US-CLI-12/86）。
+错误码（空间域内核层，本节登记——`SPACE_SESSION_UNBOUND`/`SPACE_EXECUTION_ROOT_UNAVAILABLE` 见 §8.3）：`SPACE_FOLDER_OUT_OF_SCOPE`（绑定目标位于数据根内任何目录或记忆根等禁区，L1 红线拒绝——2026-11-23 阶段 5 Q-1 补登，路径行原缺）、`SPACE_PRIMARY_REQUIRED`（解绑主文件夹须先指定新主再解绑，否则拒绝）；新增（2026-11-23 阶段 5 T-a02 登记，本节）：`SPACE_NAME_TAKEN`（同账号活跃空间重名——创建/改名拒绝，§8.2 部分索引语义的产品面映射）、`SPACE_LIMIT_REACHED`（上限类拒绝统一码：同账号活跃自定义空间达上限 20〔按会话默认空间为自动落位不占额〕或单空间文件夹达 folder_limit=16）、`SPACE_DELETE_FORBIDDEN`（默认空间不可删除、只可归档，§8.6 删除行）；新增（2026-11-23 阶段 5 T-a03 登记，本节）：`SPACE_FOLDER_DUPLICATE`（同空间同设备真实路径归一后重复绑定——判重拒绝，§8.2 文件夹不重复约束的产品面映射）、`SPACE_FOLDER_IN_USE`（解绑被执行根持久化引用的文件夹——409 附占用会话清单，§8.13 解绑行）；（T-a05 曾登记的 `SPACE_SESSION_BUSY`/`SPACE_MIGRATE_FORBIDDEN` 已随会话迁移下线移除，2026-11-29）；新增（2026-11-25 登记，本节）：`SPACE_FOLDER_CONFIRM_REQUIRED`（绑定或随创建绑定首文件夹时，目录被判为网络盘/可移动盘而未携带 `confirmed`——422，携带 `confirmed` 重试；取代原裸提示文本，供客户端区分确认分支，US-CLI-12/86）。
 
 ## 8.3 执行根：`SpaceWorkspaceManager`
 
@@ -2735,7 +2735,7 @@ P0 云端组织空间元数据为 `business_organization_space`（DDL 唯一落�
 
 **快照与生命周期**：官方会话与本地关联均成功建立后才允许第一轮执行；中断导致关联缺失时显式报错，可幂等补齐，不运行无归属会话。切换主文件夹只影响之后新建的会话，不改旧行 execution_root。进程重启、缓存过期后仍从持久化快照恢复旧根；根路径失效时提示重新绑定，不静默切到新主文件夹。
 
-**迁移与换机**：闲置会话迁移到另一空间时，校验目标根并在同一 platform.db 事务更新 space_id/execution_root/device_id，驱逐旧缓存；执行中禁止迁移。换机导入的原路径只用于重映射提示，当前设备确认绑定前不恢复执行权限。解绑文件夹时查询持久化 execution_root 引用，不以缓存是否命中判断占用。
+**换机**：换机导入的原路径只用于重映射提示，当前设备确认绑定前不恢复执行权限。解绑文件夹时查询持久化 execution_root 引用，不以缓存是否命中判断占用；会话关联行不随归档或删除会话清除，被执行根引用的目录因此不可解绑——会话迁移已于 2026-11-29 下线，不再有迁出释放的途径（US-CLI-15）。
 
 **隔离键与共享**：官方 workspace_id 不再直接取 space_id；由管理器按上述会话根快照隔离，具体公开类型与构造行为须在钉版验证。不同会话即使属于同空间，也不共享可被覆盖执行根的工作区实例；相同根可访问相同文件，但这不是内容隔离承诺。记忆句柄仍以空间为键，保留同空间共享记忆；MCP 按 `(agent_id, session_id)` 精确装配，不引入另一套空间级 MCP 注册表。
 
@@ -2817,7 +2817,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 创建与首文件夹 | `POST /v1/spaces` 可带 `folder{real_path,confirmed}`：先做绑定校验（存在且为目录、可读、红线、网络盘/可移动盘确认），通过后同一事务落空间行与首文件夹并设为主；校验失败不落空间行（2026-11-24 登记） |
 | 选择与维护入口 | 选择与新建唯一入口＝输入卡工作空间 chip 与弹层（US-CLI-86），会话建立后锁定；无独立工作空间页，维护面＝设置中心工作空间页与记忆页（2026-11-24 修订） |
 
-**会话迁移**：仅空闲会话可迁移（在途返回 409）。执行根更新与缓存驱逐唯一机制见 §8.3：校验目标根，同事务更新会话的 space_id/execution_root/device_id，再驱逐该会话旧工作区；不改其他会话快照。记忆不迁移，旧空间记忆留在旧空间。迁移不可跨账号；涉及组织空间须当前管理员权限，云元数据不由本地迁移动作修改；全程审计。
+**会话迁移（已下线）**：2026-11-29 用户裁定整链下线（US-CLI-17 / REQ-WORKSPACE-07）。`POST /v1/sessions/{session_id}/migrate`、`SpaceWorkspaceManager.migrate_session`、错误码 `SPACE_SESSION_BUSY`/`SPACE_MIGRATE_FORBIDDEN`、审计事件 `space.session.migrated` 与客户端 IPC `workspace:migrate` 均已移除；`business_audit_outbox` 表与审计链登记保留，当前无写入方。会话的空间归属在首次发送建立后固定，记忆随原空间。内核下线守护测试（`tests/test_spaces.py`）与客户端零双轨门把守，不得回流。
 
 **创建会话**：新会话点击只进入草稿态，不调用官方 `POST /sessions/`；首条消息发送时由 `ensureSession({draftId, spaceId?, modelId})` 创建，体带 `chat_model_config {type, credential_id, model, parameters:{}}`、不带 `name`（官方自动命名），再绑定空间。同进程同 `draftId` 复用同一 Promise；维护 `draftId → {session_id, bind_status}`，绑定失败重试只补绑定。
 
@@ -2910,7 +2910,6 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | GET | `/v1/sessions/archived` | 已归档会话清单（`{archived:[{session_id,space_id,archived_at}]}`；读取 `business_space_session.archived_at` 软标记） |
 | POST | `/v1/sessions/{session_id}/archive` | 归档会话：写入 `archived_at`（204） |
 | POST | `/v1/sessions/{session_id}/unarchive` | 恢复会话：`archived_at` 置空（204） |
-| POST | `/v1/sessions/{session_id}/migrate` | 空闲迁移（在途 409；同事务更新关联并驱逐旧工作区缓存，§8.3 迁移段） |
 | POST | `/v1/chat/{session_id}/interrupt` | 打断当前轮（透传官方停止端点；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
 | GET/POST | `/v1/custom-models` | 本机自定义模型清单/创建（POST 201；本地表 `business_custom_model` 不含密钥，创建时校验凭证实例未被占用） |
 | PATCH/DELETE | `/v1/custom-models/{id}` | 改显示名、启用态、思考能力与上下文窗口/删除（DELETE 204） |

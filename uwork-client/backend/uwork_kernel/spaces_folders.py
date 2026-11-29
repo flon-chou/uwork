@@ -217,7 +217,7 @@ class SpaceFolderManager(SpaceCrudManager):
                 raise SpaceError(
                     SPACE_FOLDER_IN_USE,
                     f"文件夹被执行根占用（{len(occupied)} 个会话）："
-                    "请先迁移会话再解绑（§8.3）",
+                    "不能解绑：会话仍以该目录为执行根（§8.3）",
                     extra={"occupied_by": occupied},
                 )
             conn.execute(

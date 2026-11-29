@@ -11,7 +11,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ChannelKeyCipher;
 import com.uwork.server.common.ShortId;
-import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.modelgateway.channel.model.ChannelDO;
@@ -57,7 +56,6 @@ class ModelAdminIT extends ItBase {
     @Autowired ChannelKeyCipher channelKeyCipher;
     @Autowired DevLogMailSender mailBox;
     @Autowired OverlayRepository overlays;
-    @Autowired ModelAdapterService models;
     @Autowired AuditPort audit;
     @Autowired PlatformTransactionManager transactionManager;
 
@@ -85,10 +83,11 @@ class ModelAdminIT extends ItBase {
         JsonNode pending = findModel(listModels(), "deepseek-chat");
         assertThat(pending.path("state").asText()).isEqualTo("pending_config");
         assertThat(pending.path("is_available").asBoolean()).isFalse();
-        assertThat(pending.path("default_level").asText()).isEqualTo("high");
-        assertThat(pending.path("default_window_tokens").asInt()).isEqualTo(200_000);
-        assertThat(pending.path("system_default_level").asText()).isEqualTo("high");
-        assertThat(pending.path("system_default_window_ratio").isMissingNode()).isTrue();
+        assertThat(pending.path("default_level").asText()).isEqualTo("medium");
+        assertThat(pending.has("context_size")).isFalse();
+        assertThat(pending.has("supported_levels")).isFalse();
+        assertThat(pending.has("default_window_tokens")).isFalse();
+        assertThat(pending.has("system_default_level")).isFalse();
 
         mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
@@ -111,12 +110,9 @@ class ModelAdminIT extends ItBase {
         assertThat(ready.path("state").asText()).isEqualTo("ready");
         assertThat(ready.path("label").asText()).isEqualTo("Deepseek-Chat");
         assertThat(ready.path("display_name").isNull()).isTrue();
-        assertThat(ready.path("context_size").asLong()).isEqualTo(1_000_000);
         assertThat(ready.path("rate_version").asInt()).isEqualTo(1);
         assertThat(ready.path("min_charge_credits").asDouble()).isEqualTo(0.1);
         assertThat(ready.path("cache_in_prompt_tokens").asBoolean()).isFalse();
-        assertThat(ready.path("system_default_level").asText()).isEqualTo("high");
-        assertThat(ready.path("default_window_tokens").asInt()).isEqualTo(200_000);
         assertThat(ready.path("input_credits_per_ktok").asDouble()).isEqualTo(1.7);
         assertThat(ready.path("ratio").isMissingNode()).isTrue();
         assertThat(ready.path("reference_price_credits_per_ktok").asDouble()).isEqualTo(2.55);
@@ -150,7 +146,7 @@ class ModelAdminIT extends ItBase {
     @Test
     void concurrentExplicitAndOmittedPublishesKeepExplicitDisplayName() throws Exception {
         TransactionTemplate transactions = new TransactionTemplate(transactionManager);
-        OverlayAdminService explicitService = new OverlayAdminService(overlays, models, audit);
+        OverlayAdminService explicitService = new OverlayAdminService(overlays, audit);
         for (int round = 1; round <= 3; round++) {
             String modelId = "deepseek-chat-explicit-" + round;
             overlays.ensureRowForUpdate(modelId);
@@ -167,7 +163,7 @@ class ModelAdminIT extends ItBase {
                     super.ensureRowForUpdate(modelId);
                 }
             };
-            OverlayAdminService omittedService = new OverlayAdminService(observed, models, audit);
+            OverlayAdminService omittedService = new OverlayAdminService(observed, audit);
             ExecutorService executor = Executors.newSingleThreadExecutor();
             try {
                 Future<OverlayDO> omitted = executor.submit(() -> transactions.execute(
@@ -220,6 +216,7 @@ class ModelAdminIT extends ItBase {
 
     @Test
     void displayNameOverridePersistsUntilClearedAndWritesBeforeAfterAudit() throws Exception {
+        createChannelWithModel("deepseek", "deepseek-chat");
         String accessToken = ItAccounts.registerUser(
                 mvc, mailBox, jdbc, "model-display-viewer@example.com");
 
@@ -282,6 +279,7 @@ class ModelAdminIT extends ItBase {
 
     @Test
     void displayNameRejectsNonTextualOverlongAndControlCharacters() throws Exception {
+        createChannelWithModel("deepseek", "deepseek-chat");
         mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -325,7 +323,7 @@ class ModelAdminIT extends ItBase {
     }
 
     @Test
-    void defaultsRejectRemovedWindowRatioAndUnsupportedLevel() throws Exception {
+    void defaultsRejectRemovedWindowRatioAndAcceptPlatformLevel() throws Exception {
         // default_window_ratio 已删除：进入未知字段拒绝分支，detail 必须点名旧字段（§6.9）。
         mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
@@ -335,30 +333,36 @@ class ModelAdminIT extends ItBase {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"))
                 .andExpect(jsonPath("$.detail").value(containsString("default_window_ratio")));
+        createChannelWithModel("deepseek", "deepseek-chat");
         mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"low\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.default_level").value("low"));
     }
 
     @Test
-    void listDerivesMissingMetadataMissingChannelAndDisabledInOrder() throws Exception {
+    void listDerivesReadyWithoutMetadataMissingChannelAndDisabledInOrder() throws Exception {
         createChannelWithModel("company-private", "custom-model");
         mvc.perform(put("/api/v1/admin/models/custom-model/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"is_available\":true,\"default_level\":\"off\"}"))
+                        .content("{\"is_available\":true,\"default_level\":\"low\"}"))
                 .andExpect(status().isOk());
+        seedPrice("custom-model", 1, "1.7", "5.1", "0.17", "2.0",
+                Instant.parse("2026-01-01T00:00:00Z"));
+        seedProviderPrice("company-private", "custom-model");
         assertThat(findModel(listModels(), "custom-model").path("state").asText())
-                .isEqualTo("missing_metadata");
+                .isEqualTo("ready");
 
+        createChannelWithModel("deepseek", "deepseek-chat");
         mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"is_available\":true,\"default_level\":\"high\"}"))
                 .andExpect(status().isOk());
+        jdbc.update("DELETE FROM business_model_channel WHERE provider = ?", "deepseek");
         assertThat(findModel(listModels(), "deepseek-chat").path("state").asText())
                 .isEqualTo("missing_channel");
 
@@ -393,7 +397,7 @@ class ModelAdminIT extends ItBase {
                     super.ensureRowForUpdate(modelId);
                 }
             };
-            OverlayAdminService directService = new OverlayAdminService(observed, models, audit);
+            OverlayAdminService directService = new OverlayAdminService(observed, audit);
             ExecutorService executor = Executors.newFixedThreadPool(2);
             try {
                 Future<OverlayDO> first = executor.submit(() -> {

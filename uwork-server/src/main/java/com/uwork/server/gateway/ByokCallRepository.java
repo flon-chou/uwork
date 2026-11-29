@@ -4,8 +4,6 @@ import com.uwork.server.shared.ShortId;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 
 /** BYOK 调用记录：只记用量，不进轮次、守卫、结算与清扫。 */
 @Repository
@@ -17,12 +15,12 @@ public class ByokCallRepository {
 
     public record Prior(String digest, String accountId, String replyId) {}
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     private final JdbcTemplate jdbc;
+    private final UsageNormalizer normalizer;
 
-    public ByokCallRepository(JdbcTemplate jdbc) {
+    public ByokCallRepository(JdbcTemplate jdbc, UsageNormalizer normalizer) {
         this.jdbc = jdbc;
+        this.normalizer = normalizer;
     }
 
     public Optional<Prior> findByRequestId(String requestId) {
@@ -53,26 +51,12 @@ public class ByokCallRepository {
     }
 
     public void finish(String requestId, int retrySeq, String usageJson) {
-        boolean measured = false;
-        long input = 0;
-        long output = 0;
-        long cacheRead = 0;
-        long cacheWrite = 0;
-        if (usageJson != null) {
-            try {
-                JsonNode root = MAPPER.readTree(usageJson);
-                JsonNode usage = root.has("prompt_tokens") ? root : root.path("usage");
-                if (usage.has("prompt_tokens")) {
-                    measured = true;
-                    input = usage.path("prompt_tokens").asLong(0);
-                    output = usage.path("completion_tokens").asLong(0);
-                    cacheRead = usage.path("prompt_tokens_details").path("cached_tokens").asLong(0);
-                    cacheWrite = usage.path("cache_write_tokens").asLong(0);
-                }
-            } catch (Exception e) {
-                measured = false;
-            }
-        }
+        NormalizedUsage usage = normalizer.normalize(usageJson);
+        boolean measured = usage.measured() && usage.input() != null;
+        long input = measured ? usage.input() : 0;
+        long output = measured ? usage.output() : 0;
+        long cacheRead = usage.cacheRead() == null ? 0 : usage.cacheRead();
+        long cacheWrite = usage.cacheWrite() == null ? 0 : usage.cacheWrite();
         jdbc.update(
                 "UPDATE business_byok_call_record SET status = 'ended', usage_precision = ?,"
                         + " input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,"

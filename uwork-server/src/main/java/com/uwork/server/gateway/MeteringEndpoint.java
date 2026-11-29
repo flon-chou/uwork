@@ -22,16 +22,19 @@ public class MeteringEndpoint {
     private final CallAccountService accounting;
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
+    private final UsageNormalizer normalizer;
     private final com.uwork.server.RecoveryProbeAccessor probe;
 
     public MeteringEndpoint(
             CallAccountService accounting,
             JdbcTemplate jdbc,
             ObjectMapper mapper,
+            UsageNormalizer normalizer,
             @Autowired(required = false) com.uwork.server.RecoveryProbeAccessor probe) {
         this.accounting = accounting;
         this.jdbc = jdbc;
         this.mapper = mapper;
+        this.normalizer = normalizer;
         this.probe = probe;
     }
 
@@ -49,38 +52,13 @@ public class MeteringEndpoint {
      * final_usage_json 只存原生 usage 对象——响应外壳/choices/工具参数不落计量域（T04 F09）。
      * T08：终态更新带状态条件（accounted_at IS NULL），重复结束/已记账行不被覆盖。 */
     public void onCallFinished(String requestId, int retrySeq, String usageJson) {
-        Long input = null;
-        Long output = null;
-        Long cacheRead = null;
-        Long cacheWrite = null;
-        String precision = "unknown";
-        String usageOnlyJson = null;
-        if (usageJson != null) {
-            try {
-                JsonNode root = mapper.readTree(usageJson);
-                JsonNode usage = root.path("usage");
-                if (usage.isMissingNode() && root.has("prompt_tokens")) {
-                    // 上游语义直接是 usage 对象（无外壳）
-                    usage = root;
-                }
-                if (!usage.isMissingNode() && usage.has("prompt_tokens")) {
-                    input = usage.path("prompt_tokens").asLong();
-                    output = usage.path("completion_tokens").asLong();
-                    JsonNode cached = usage.path("prompt_tokens_details").path("cached_tokens");
-                    cacheRead = cached.isNumber() ? cached.asLong() : null;
-                    JsonNode cachedWrite = usage.path("cache_write_tokens");
-                    if (!cachedWrite.isNumber()) {
-                        cachedWrite = usage.path("completion_tokens_details").path("cached_creation_tokens");
-                    }
-                    cacheWrite = cachedWrite.isNumber() ? cachedWrite.asLong() : null;
-                    precision = "measured";
-                    // F09 数据最小化：持久化仅保留原生 usage 对象（无正文/外壳）
-                    usageOnlyJson = mapper.writeValueAsString(usage);
-                }
-            } catch (Exception e) {
-                precision = "unknown";
-            }
-        }
+        NormalizedUsage usage = normalizer.normalize(usageJson);
+        Long input = usage.measured() ? usage.input() : null;
+        Long output = usage.measured() ? usage.output() : null;
+        Long cacheRead = usage.cacheRead();
+        Long cacheWrite = usage.cacheWrite();
+        String precision = usage.measured() ? "measured" : "unknown";
+        String usageOnlyJson = extractUsageJson(usageJson);
         jdbc.update(
                 "UPDATE business_gateway_call_record SET input_tokens = ?, output_tokens = ?,"
                         + " cache_read_tokens = ?, cache_write_tokens = ?, usage_precision = ?,"
@@ -121,31 +99,15 @@ public class MeteringEndpoint {
      * 用户实扣与批次累计一律不改，不自动追扣。返回 true＝修订已追加。
      */
     public boolean appendLateUsage(String requestId, int retrySeq, String usageJson) {
-        Long input = null;
-        Long output = null;
-        Long cacheRead = null;
-        Long cacheWrite = null;
-        String usageOnlyJson = null;
-        if (usageJson != null) {
-            try {
-                JsonNode root = mapper.readTree(usageJson);
-                JsonNode usage = root.path("usage");
-                if (usage.isMissingNode() && root.has("prompt_tokens")) {
-                    usage = root;
-                }
-                if (!usage.isMissingNode() && usage.has("prompt_tokens")) {
-                    input = usage.path("prompt_tokens").asLong();
-                    output = usage.path("completion_tokens").asLong();
-                    JsonNode cached = usage.path("prompt_tokens_details").path("cached_tokens");
-                    cacheRead = cached.isNumber() ? cached.asLong() : null;
-                    JsonNode cachedWrite = usage.path("completion_tokens_details").path("cached_creation_tokens");
-                    cacheWrite = cachedWrite.isNumber() ? cachedWrite.asLong() : null;
-                    usageOnlyJson = mapper.writeValueAsString(usage);
-                }
-            } catch (Exception e) {
-                return false; // 迟到证据不可解析：留待对账告警，不覆盖事实
-            }
+        NormalizedUsage usage = normalizer.normalize(usageJson);
+        if (!usage.measured() || usage.input() == null) {
+            return false; // 迟到证据不可解析或输入不可识别：留待对账告警，不覆盖事实
         }
+        Long input = usage.input();
+        Long output = usage.output();
+        Long cacheRead = usage.cacheRead();
+        Long cacheWrite = usage.cacheWrite();
+        String usageOnlyJson = extractUsageJson(usageJson);
         Integer revision = jdbc.queryForObject(
                 "SELECT usage_revision FROM business_gateway_call_record"
                         + " WHERE request_id = ? AND retry_seq = ?",
@@ -171,6 +133,20 @@ public class MeteringEndpoint {
                 retrySeq,
                 revision);
         return updated == 1;
+    }
+
+    /** 只保留原生 usage 对象（无外壳）；不可解析返回 null。 */
+    private String extractUsageJson(String usageJson) {
+        if (usageJson == null) {
+            return null;
+        }
+        try {
+            JsonNode root = mapper.readTree(usageJson);
+            JsonNode usage = root.path("usage");
+            return (usage.isMissingNode() ? root : usage).toString();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** 逐尝试核实成本与币种（§3.3：按 T05 冻结的供应商成本快照；未知保持 NULL 不写零）。 */

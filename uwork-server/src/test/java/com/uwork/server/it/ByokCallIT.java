@@ -3,6 +3,7 @@ package com.uwork.server.it;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.uwork.server.gateway.ByokCallRepository;
+import com.uwork.server.gateway.UsageNormalizer;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -24,7 +25,7 @@ class ByokCallIT extends ItBase {
 
     @Test
     void 调用记录落库收尾且幂等回读按最后尝试() {
-        ByokCallRepository repository = new ByokCallRepository(jdbc);
+        ByokCallRepository repository = new ByokCallRepository(jdbc, new UsageNormalizer());
         ByokCallRepository.Call call = new ByokCallRepository.Call("reply-1", "acct", "dev", "req-1",
                 "digest-1", "openai", "api.example.com", "m-a", true);
         repository.insertAttempt(call, 0);
@@ -51,7 +52,7 @@ class ByokCallIT extends ItBase {
 
     @Test
     void 中断与未知用量分别落终态且不伪造零值() {
-        ByokCallRepository repository = new ByokCallRepository(jdbc);
+        ByokCallRepository repository = new ByokCallRepository(jdbc, new UsageNormalizer());
         repository.insertAttempt(new ByokCallRepository.Call(
                 "reply-2", "acct", "dev", "req-interrupted", "digest-2", "anthropic",
                 "api.anthropic.com", "claude", true), 0);

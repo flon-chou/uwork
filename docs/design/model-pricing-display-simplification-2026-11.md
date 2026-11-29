@@ -1,6 +1,6 @@
 # 模型价格展示与显示名简化设计
 
-> 元信息：角色＝模型价格展示口径与模型显示名真源简化｜状态＝已实施，待合并｜日期＝2026-11-29
+> 元信息：角色＝模型价格展示口径与模型显示名真源简化｜状态＝已实施并合入 main｜日期＝2026-11-29（合入日期 2026-11-30）
 > 上游真源：[software-design.md](software-design.md)、[client.md](client.md)、[platform.md](platform.md)、[console-ui.md](console-ui.md)、[glossary.md](glossary.md)
 > 关联故事：US-CLI-45、US-PLT-06、US-PLT-07、US-PLT-08；关联需求：REQ-BILLING-09、REQ-BILLING-11、REQ-MODEL-01
 > 交付边界：本文件是本轮简化设计真源；实施时按 §9 回写当前设计正文，不保留旧倍率兼容。

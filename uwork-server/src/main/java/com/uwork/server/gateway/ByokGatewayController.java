@@ -223,7 +223,8 @@ public class ByokGatewayController {
                 if (!usage.hasUsage() && finalUsage != null) {
                     usage.onCompleteJson(finalUsage);
                 }
-                finalUsage = usage.normalizedUsageJson(MAPPER);
+                NormalizedUsage normalized = usage.current();
+                finalUsage = normalized == null ? null : UsageNormalizer.toOpenAiJson(normalized);
             }
             calls.finish(call.requestId(), sent.retrySeq(), finalUsage);
         } catch (IOException e) {

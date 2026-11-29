@@ -34,7 +34,8 @@ class GatewayControllerTest {
         GuardService guard = mock(GuardService.class);
         GatewayCodec codec = new GatewayCodec();
         GatewayController controller = new GatewayController(
-                admission, null, null, adapters, classifier, codec, upstream, guard, null, null);
+                admission, null, null, adapters, classifier, codec, upstream, guard, null,
+                new UsageNormalizer(), null);
 
         ChannelRow first = channel("first");
         ChannelRow broken = channel("broken");

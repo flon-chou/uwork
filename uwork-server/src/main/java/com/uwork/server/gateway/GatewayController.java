@@ -35,8 +35,6 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @RestController
 public class GatewayController {
 
-    private static final tools.jackson.databind.ObjectMapper MAPPER = new tools.jackson.databind.ObjectMapper();
-
     private final AdmissionService admission;
     private final ChannelRouter router;
     private final ModelAdapterService models;
@@ -46,6 +44,7 @@ public class GatewayController {
     private final UpstreamClient upstream;
     private final GuardService guard;
     private final MeteringEndpoint metering;
+    private final UsageNormalizer usageNormalizer;
     private final com.uwork.server.RecoveryProbeAccessor recoveryProbe;
 
     public GatewayController(
@@ -58,6 +57,7 @@ public class GatewayController {
             UpstreamClient upstream,
             GuardService guard,
             MeteringEndpoint metering,
+            UsageNormalizer usageNormalizer,
             @org.springframework.beans.factory.annotation.Autowired(required = false)
                     com.uwork.server.RecoveryProbeAccessor recoveryProbe) {
         this.admission = admission;
@@ -69,6 +69,7 @@ public class GatewayController {
         this.upstream = upstream;
         this.guard = guard;
         this.metering = metering;
+        this.usageNormalizer = usageNormalizer;
         this.recoveryProbe = recoveryProbe;
     }
 
@@ -198,9 +199,10 @@ public class GatewayController {
                                 java.math.BigDecimal observedCredits;
                                 if (anthropicUsage != null) {
                                     anthropicUsage.onDataFrame(dataLine);
-                                    String partial = anthropicUsage.normalizedUsageJson(MAPPER);
-                                    if (partial != null) {
-                                        observedCredits = measuredObservedCredits(partial, attemptPrice);
+                                    NormalizedUsage partial = anthropicUsage.current();
+                                    if (partial != null && partial.measured()) {
+                                        observedCredits = usageNormalizer.credits(partial, attemptPrice.prices(),
+                                                attemptPrice.cacheInPromptTokens());
                                     } else if (receivedChars - lastEstimatedChars[0] < 512) {
                                         return;
                                     } else {
@@ -212,7 +214,8 @@ public class GatewayController {
                                                 attemptPrice.cacheInPromptTokens());
                                     }
                                 } else if (dataLine.contains("\"usage\"")) {
-                                    observedCredits = measuredObservedCredits(dataLine, attemptPrice);
+                                    observedCredits = usageNormalizer.observeCredits(dataLine, attemptPrice.prices(),
+                                            attemptPrice.cacheInPromptTokens());
                                 } else {
                                     if (receivedChars - lastEstimatedChars[0] < 512) {
                                         return;
@@ -236,7 +239,8 @@ public class GatewayController {
                         // 非流式完整响应（Anthropic 命名法）同样吸收归一
                         anthropicUsage.onCompleteJson(finalUsage);
                     }
-                    finalUsage = anthropicUsage.normalizedUsageJson(MAPPER);
+                    NormalizedUsage finalAnthropic = anthropicUsage.current();
+                    finalUsage = finalAnthropic == null ? null : UsageNormalizer.toOpenAiJson(finalAnthropic);
                 }
                 if (finalUsage == null) {
                     // 无最终 usage：按输入与已收输出估算触发停止判定（§5.5.2-4；结束按 unknown 记账）
@@ -263,37 +267,6 @@ public class GatewayController {
 
     private static int rawBodyLength(String digest, byte[] rawBody) {
         return rawBody == null ? 0 : rawBody.length;
-    }
-
-    /** usage 帧实测在途观测（累计 usage × 尝试冻结价；不解析 choices/正文）。 */
-    private static java.math.BigDecimal measuredObservedCredits(
-            String dataLine, com.uwork.server.billing.PricingSnapshot.ModelPriceSet attemptPrice) {
-        try {
-            tools.jackson.databind.JsonNode frame =
-                    new tools.jackson.databind.ObjectMapper().readTree(dataLine);
-            tools.jackson.databind.JsonNode usage = frame.path("usage");
-            if (usage.isMissingNode()) {
-                usage = frame;
-            }
-            if (!usage.has("prompt_tokens")) {
-                return java.math.BigDecimal.ZERO;
-            }
-            com.uwork.server.pricing.dto.TokenUsage tokens =
-                    new com.uwork.server.pricing.dto.TokenUsage(
-                            usage.path("prompt_tokens").asLong(),
-                            usage.path("completion_tokens").asLong(),
-                            usage.path("prompt_tokens_details").path("cached_tokens").isNumber()
-                                    ? usage.path("prompt_tokens_details").path("cached_tokens").asLong()
-                                    : null,
-                            usage.path("cache_write_tokens").isNumber()
-                                    ? usage.path("cache_write_tokens").asLong()
-                                    : null);
-            return com.uwork.server.pricing.PricingCalculator.rawCredits(
-                    tokens, attemptPrice.prices(), java.util.List.of(),
-                    attemptPrice.cacheInPromptTokens());
-        } catch (Exception e) {
-            return java.math.BigDecimal.ZERO;
-        }
     }
 
     /** 错误分类重试与故障转移（PoC-5 语义）；返回最终成功尝试与其 retry_seq。

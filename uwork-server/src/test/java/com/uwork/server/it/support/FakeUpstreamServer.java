@@ -31,6 +31,8 @@ public final class FakeUpstreamServer {
             + "{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":\"stop\"}],"
             + "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}";
     private volatile int failStatus = 0;
+    private volatile String failBody = "{\"error\":{\"message\":\"injected\"}}";
+    private volatile Map<String, List<String>> failHeaders = Map.of();
     private final AtomicInteger failRequestsRemaining = new AtomicInteger();
     // 闩锁流（T06 守卫-1）：先发 beforePause 后阻塞在 latch，放行后发 afterResume——确定性竞争窗口，
     // 不用随机 sleep 猜测流中观测时序
@@ -69,7 +71,8 @@ public final class FakeUpstreamServer {
         int sequencedFailure = failRequestsRemaining.getAndUpdate(value -> Math.max(0, value - 1));
         int responseFailureStatus = sequencedFailure > 0 ? 500 : failStatus;
         if (responseFailureStatus > 0) {
-            byte[] body = "{\"error\":{\"message\":\"injected\"}}".getBytes(StandardCharsets.UTF_8);
+            failHeaders.forEach((name, values) -> exchange.getResponseHeaders().put(name, values));
+            byte[] body = failBody.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(responseFailureStatus, body.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(body);
@@ -147,6 +150,15 @@ public final class FakeUpstreamServer {
 
     public void setFailStatus(int status) {
         this.failStatus = status;
+        this.failBody = "{\"error\":{\"message\":\"injected\"}}";
+        this.failHeaders = Map.of();
+    }
+
+    /** 指定状态码、错误体与响应头的失败响应（Retry-After、脱敏摘要用例）。 */
+    public void setFailResponse(int status, String body, Map<String, List<String>> headers) {
+        this.failStatus = status;
+        this.failBody = body;
+        this.failHeaders = headers;
     }
 
     public void failRequestsBeforeSuccess(int count) {

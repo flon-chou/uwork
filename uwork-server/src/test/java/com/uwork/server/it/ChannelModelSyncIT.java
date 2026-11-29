@@ -187,8 +187,8 @@ class ChannelModelSyncIT extends ItBase {
 
         MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"))
                 .andExpect(jsonPath("$.http_status").value(503))
                 .andReturn();
 
@@ -216,21 +216,21 @@ class ChannelModelSyncIT extends ItBase {
 
         mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"))
                 .andExpect(jsonPath("$.http_status").value(200));
 
         assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo("[]");
     }
 
     @Test
-    void syncNetworkFailureReturns502WithNoResponseStatus() throws Exception {
+    void syncNetworkFailureReturns503WithNoResponseStatus() throws Exception {
         upstream.stop();
 
         MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"))
                 .andExpect(jsonPath("$.http_status").value(-1))
                 .andReturn();
 
@@ -241,7 +241,7 @@ class ChannelModelSyncIT extends ItBase {
     }
 
     @Test
-    void syncStalledBodyReturns502WithinDeadlineWithoutLeakingTasksOrThreads() throws Exception {
+    void syncStalledBodyReturns503WithinDeadlineWithoutLeakingTasksOrThreads() throws Exception {
         upstream.stall();
         long baselineBodyDeadlines = syncService.activeBodyDeadlines();
         Set<Thread> baselineDeadlineThreads = bodyDeadlineThreads();
@@ -264,9 +264,9 @@ class ChannelModelSyncIT extends ItBase {
                 throw new AssertionError("响应头之后的停滞响应体未在总有界时间内返回", e);
             }
             assertThat((System.nanoTime() - started) / 1_000_000).isLessThan(5_000);
-            assertThat(result.getResponse().getStatus()).isEqualTo(502);
+            assertThat(result.getResponse().getStatus()).isEqualTo(503);
             assertThat(result.getResponse().getContentAsString())
-                    .contains("GATEWAY_UPSTREAM_ERROR")
+                    .contains("GATEWAY_CHANNEL_UNAVAILABLE")
                     .contains("\"http_status\":200")
                     .doesNotContain(TEST_KEY, "127.0.0.1", "IOException");
             assertThat(upstream.releaseBody.getCount()).isEqualTo(1);
@@ -292,41 +292,41 @@ class ChannelModelSyncIT extends ItBase {
     }
 
     @Test
-    void syncOversizeBodyReturns502WithoutReadingUnboundedResponse() throws Exception {
+    void syncOversizeBodyReturns503WithoutReadingUnboundedResponse() throws Exception {
         upstream.respond(200, "{\"data\":[{\"id\":\"model-a\"}],\"padding\":\""
                 + "x".repeat(1_048_577) + "\"}");
 
         mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"))
                 .andExpect(jsonPath("$.http_status").value(200));
 
         assertThat(channelAdmin.find(channelId).modelCatalogJson()).isEqualTo("[]");
     }
 
     @Test
-    void syncTooManyCandidatesReturns502() throws Exception {
+    void syncTooManyCandidatesReturns503() throws Exception {
         upstream.respond(200, "{\"data\":["
                 + "{\"id\":\"model-0\"},".repeat(1_000)
                 + "{\"id\":\"model-1000\"}]}");
 
         mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"))
                 .andExpect(jsonPath("$.http_status").value(200));
     }
 
     @Test
-    void syncOversizeIdentifierReturns502() throws Exception {
+    void syncOversizeIdentifierReturns503() throws Exception {
         upstream.respond(200, "{\"data\":[{\"id\":\""
                 + "m".repeat(513) + "\"}]}");
 
         MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"))
                 .andExpect(jsonPath("$.http_status").value(200))
                 .andReturn();
 
@@ -343,8 +343,8 @@ class ChannelModelSyncIT extends ItBase {
 
         MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"))
                 .andExpect(jsonPath("$.http_status").value(-1))
                 .andReturn();
 
@@ -365,8 +365,8 @@ class ChannelModelSyncIT extends ItBase {
 
         MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"))
                 .andExpect(jsonPath("$.http_status").value(-1))
                 .andReturn();
 
@@ -381,8 +381,8 @@ class ChannelModelSyncIT extends ItBase {
 
         MvcResult result = mvc.perform(post("/api/v1/admin/channels/{id}/models/sync", channelId)
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"))
                 .andExpect(jsonPath("$.http_status").value(-1))
                 .andReturn();
         assertThat(upstream.hits.get()).isZero();

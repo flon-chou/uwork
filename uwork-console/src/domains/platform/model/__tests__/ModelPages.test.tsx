@@ -28,7 +28,6 @@ beforeEach(() => {
 const deepseekPreset = {
   provider: 'deepseek',
   label: 'DeepSeek',
-  thinking: '按模型后缀显式设置',
 };
 
 function channelFixture(overrides: Record<string, unknown> = {}) {
@@ -253,11 +252,11 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
         return jsonResponse(200, [deepseekPreset]);
       }
       if (target.endsWith('/preflight')) {
-        return jsonResponse(502, {
-          status: 502,
-          code: 'GATEWAY_UPSTREAM_ERROR',
+        return jsonResponse(503, {
+          status: 503,
+          code: 'GATEWAY_CHANNEL_UNAVAILABLE',
           detail: 'raw upstream response: api_key=sk-preflight-secret',
-          trace_id: 'trace-preflight-502',
+          trace_id: 'trace-preflight-503',
         });
       }
       if (init?.method === 'POST') {
@@ -275,7 +274,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     await userEvent.click(screen.getByRole('button', {name: '测试连接'}));
 
     expect(
-      await screen.findByText(/连接测试失败，请检查密钥或地址后重试.*trace-preflight-502/),
+      await screen.findByText(/连接测试失败，请检查密钥或地址后重试.*trace-preflight-503/),
     ).toBeInTheDocument();
     expect(screen.getByLabelText('渠道名称')).toBeVisible();
     expect(screen.getByLabelText('API 密钥')).toHaveValue('sk-preflight-input');
@@ -563,9 +562,9 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
       if (target.endsWith('/models/sync')) {
         syncAttempts++;
         return syncAttempts === 1
-          ? jsonResponse(502, {
-              status: 502,
-              code: 'GATEWAY_UPSTREAM_ERROR',
+          ? jsonResponse(503, {
+              status: 503,
+              code: 'GATEWAY_CHANNEL_UNAVAILABLE',
               detail: 'raw upstream response',
             })
           : jsonResponse(200, {
@@ -884,17 +883,17 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(0);
   });
 
-  it('同步 502 隐藏上游原文并保留手动添加入口', async () => {
+  it('同步 503 隐藏上游原文并保留手动添加入口', async () => {
     const fetchMock = vi.fn(async (url: unknown) => {
       if (String(url) === '/api/v1/admin/models') {
         return jsonResponse(200, []);
       }
       if (String(url).endsWith('/models/sync')) {
-        return jsonResponse(502, {
-          status: 502,
-          code: 'GATEWAY_UPSTREAM_ERROR',
+        return jsonResponse(503, {
+          status: 503,
+          code: 'GATEWAY_CHANNEL_UNAVAILABLE',
           detail: 'raw upstream response: api_key=sk-sync-upstream-secret',
-          trace_id: 'trace-sync-502',
+          trace_id: 'trace-sync-503',
         });
       }
       return jsonResponse(200, []);
@@ -904,7 +903,7 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
 
     expect(
-      await screen.findByText(/模型同步失败，请检查渠道连接或手动添加模型.*trace-sync-502/),
+      await screen.findByText(/模型同步失败，请检查渠道连接或手动添加模型.*trace-sync-503/),
     ).toBeInTheDocument();
     expect(container.textContent).not.toContain('sk-sync-upstream-secret');
     expect(container.textContent).not.toContain('raw upstream response');

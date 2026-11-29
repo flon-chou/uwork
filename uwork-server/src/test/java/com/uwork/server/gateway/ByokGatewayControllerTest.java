@@ -127,14 +127,13 @@ class ByokGatewayControllerTest {
         });
         ByokGatewayController controller = controller(upstream, calls);
 
-        ResponseEntity<StreamingResponseBody> response = controller.chat("Bearer t", null, "reply", "req-race",
+        assertThatThrownBy(() -> controller.chat("Bearer t", null, "reply", "req-race",
                 "https://api.example.com/v1", "sk-user",
-                "{\"model\":\"m-a\",\"messages\":[]}".getBytes(StandardCharsets.UTF_8));
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        response.getBody().writeTo(out);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(out.toString(StandardCharsets.UTF_8)).contains("\"replayed\":true");
+                "{\"model\":\"m-a\",\"messages\":[]}".getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOfSatisfying(ApiException.class, failure -> {
+                    assertThat(failure.code()).isEqualTo("BILLING_CALL_REPLAYED");
+                    assertThat(failure.status()).isEqualTo(HttpStatus.CONFLICT);
+                });
         verifyNoInteractions(upstream);
     }
 

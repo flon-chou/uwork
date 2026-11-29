@@ -39,8 +39,7 @@ class ChannelModelSyncServiceTest {
             when(admin.find("ch1")).thenReturn(channel);
             when(admin.runtimeConfig(channel)).thenReturn(new ChannelRuntimeConfig(
                     "http://channel.test:" + server.getAddress().getPort() + "/v1",
-                    ParamMapping.OPENAI, 1, 120_000,
-                    new ParamMapping(List.of("model"), null)));
+                    Protocol.OPENAI, 1, 120_000));
             when(admin.decryptKey(channel)).thenReturn("sk-test");
             SafeUpstreamHttp http = new SafeUpstreamHttp(new SafeDns(
                     hostname -> List.of(InetAddress.getByName("127.0.0.1"))));

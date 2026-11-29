@@ -58,20 +58,20 @@ final class ChannelUpstreamRequest {
     }
 
     static Request modelsRequest(String baseUrl, String apiKey) {
-        return preflightRequest(baseUrl, apiKey, ParamMapping.OPENAI);
+        return preflightRequest(baseUrl, apiKey, Protocol.OPENAI);
     }
 
     static Request preflightRequest(String baseUrl, String apiKey, String protocol) {
         validateBaseUrl(baseUrl);
         validateApiKey(apiKey);
-        if (!ParamMapping.OPENAI.equals(protocol) && !ParamMapping.ANTHROPIC.equals(protocol)) {
+        if (!Protocol.OPENAI.equals(protocol) && !Protocol.ANTHROPIC.equals(protocol)) {
             throw parameterRejected("渠道协议仅允许 openai/anthropic");
         }
         String normalizedBase = baseUrl;
         while (normalizedBase.endsWith("/")) {
             normalizedBase = normalizedBase.substring(0, normalizedBase.length() - 1);
         }
-        boolean anthropic = ParamMapping.ANTHROPIC.equals(protocol);
+        boolean anthropic = Protocol.ANTHROPIC.equals(protocol);
         Request.Builder builder = new Request.Builder()
                 .url(normalizedBase + (anthropic ? "/v1/models" : "/models"))
                 .get();
@@ -87,14 +87,14 @@ final class ChannelUpstreamRequest {
             String baseUrl, String apiKey, byte[] body, boolean stream, String protocol) {
         validateBaseUrl(baseUrl);
         validateApiKey(apiKey);
-        if (!ParamMapping.OPENAI.equals(protocol) && !ParamMapping.ANTHROPIC.equals(protocol)) {
+        if (!Protocol.OPENAI.equals(protocol) && !Protocol.ANTHROPIC.equals(protocol)) {
             throw parameterRejected("渠道协议仅允许 openai/anthropic");
         }
         String normalizedBase = baseUrl;
         while (normalizedBase.endsWith("/")) {
             normalizedBase = normalizedBase.substring(0, normalizedBase.length() - 1);
         }
-        boolean anthropic = ParamMapping.ANTHROPIC.equals(protocol);
+        boolean anthropic = Protocol.ANTHROPIC.equals(protocol);
         Request.Builder builder = new Request.Builder()
                 .url(normalizedBase + (anthropic ? "/v1/messages" : "/chat/completions"))
                 .post(RequestBody.create(body))

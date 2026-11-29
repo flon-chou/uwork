@@ -30,7 +30,8 @@ public final class ApiError {
     public static final String GATEWAY_MODEL_NOT_FOUND = "GATEWAY_MODEL_NOT_FOUND"; // §6.9
     public static final String GATEWAY_CHANNEL_UNAVAILABLE = "GATEWAY_CHANNEL_UNAVAILABLE"; // §6.9
     public static final String GATEWAY_PARAM_REJECTED = "GATEWAY_PARAM_REJECTED"; // §6.9
-    public static final String GATEWAY_UPSTREAM_ERROR = "GATEWAY_UPSTREAM_ERROR"; // §6.9
+    public static final String GATEWAY_UPSTREAM_REJECTED = "GATEWAY_UPSTREAM_REJECTED"; // §6.9（2026-11-28）
+    public static final String BILLING_CALL_REPLAYED = "BILLING_CALL_REPLAYED"; // §6.9（2026-11-28 重放契约）
 
     // 阶段 3 裁定登记（2026-11-20）
     public static final String ADMIN_FORBIDDEN = "ADMIN_FORBIDDEN"; // §7.8（Q-2：非 operator 访问 /api/v1/admin/**）

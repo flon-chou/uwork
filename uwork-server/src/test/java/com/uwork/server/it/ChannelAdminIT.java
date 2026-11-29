@@ -62,7 +62,7 @@ class ChannelAdminIT extends ItBase {
 
         JsonNode presets = JSON.readTree(result.getResponse().getContentAsString());
         assertThat(presets).allSatisfy(preset -> assertThat(preset.propertyNames())
-                .containsExactlyInAnyOrder("provider", "label", "thinking"));
+                .containsExactlyInAnyOrder("provider", "label"));
         assertThat(result.getResponse().getContentAsString())
                 .doesNotContain("api_key", "apiKey", "credential", "secret", "base_url", "param_mapping");
         assertThat(channelCount()).isZero();
@@ -163,8 +163,8 @@ class ChannelAdminIT extends ItBase {
                             .header("Authorization", ItAccounts.bearer(operatorToken))
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(customBody(key, upstreamUrl(upstream), "openai")))
-                    .andExpect(status().isBadGateway())
-                    .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"))
                     .andExpect(jsonPath("$.http_status").value(503))
                     .andReturn();
 

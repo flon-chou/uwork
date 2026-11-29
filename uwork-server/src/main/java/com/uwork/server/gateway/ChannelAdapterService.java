@@ -12,20 +12,12 @@ import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 供应商适配器代码资产：连接、协议、重试默认值与参数映射的唯一真源。 */
+/** 供应商适配器代码资产：连接、协议与重试默认值的唯一真源。 */
 @Service
 public class ChannelAdapterService {
 
     private static final ClassPathResource SEEDS =
             new ClassPathResource("db/channel_param_mapping_seeds.json");
-    private static final List<String> CUSTOM_OPENAI_FIELDS = List.of(
-            "model", "messages", "stream", "stream_options", "temperature", "top_p", "max_tokens",
-            "stop", "presence_penalty", "frequency_penalty", "user", "n", "seed", "response_format",
-            "tools", "tool_choice", "logprobs", "top_logprobs", "reasoning_effort", "enable_thinking",
-            "thinking_enable", "thinking_budget", "thinking_token_budget", "thinking_display", "bidirectional", "think",
-            "reasoning");
-    private static final List<String> CUSTOM_ANTHROPIC_FIELDS = List.of(
-            "model", "messages", "system", "max_tokens", "stream", "thinking", "temperature", "top_p");
 
     private final List<ChannelAdapterDefinition> adapters;
 
@@ -44,10 +36,8 @@ public class ChannelAdapterService {
                     throw new IllegalStateException("供应商适配器 provider 重复：" + provider);
                 }
                 String protocol = requiredText(channel, "protocol");
-                ParamMapping mapping = ChannelJson.readParamMapping(channel.path("param_mapping"), mapper)
-                        .withDefaults();
-                if (!protocol.equals(mapping.protocol())) {
-                    throw new IllegalStateException("供应商适配器协议不一致：" + provider);
+                if (!Protocol.OPENAI.equals(protocol) && !Protocol.ANTHROPIC.equals(protocol)) {
+                    throw new IllegalStateException("供应商适配器协议非法：" + provider);
                 }
                 loaded.add(new ChannelAdapterDefinition(
                         provider,
@@ -55,9 +45,7 @@ public class ChannelAdapterService {
                         requiredText(channel, "base_url"),
                         protocol,
                         requiredPositiveInt(channel, "max_retries"),
-                        requiredPositiveInt(channel, "timeout_ms"),
-                        mapping,
-                        requiredText(channel, "thinking")));
+                        requiredPositiveInt(channel, "timeout_ms")));
             }
         } catch (IOException | RuntimeException e) {
             throw new IllegalStateException("供应商适配器资源加载失败", e);
@@ -83,8 +71,7 @@ public class ChannelAdapterService {
         }
         return find(provider)
                 .map(adapter -> new ChannelRuntimeConfig(
-                        adapter.baseUrl(), adapter.protocol(), adapter.maxRetries(), adapter.timeoutMs(),
-                        adapter.paramMapping()))
+                        adapter.baseUrl(), adapter.protocol(), adapter.maxRetries(), adapter.timeoutMs()))
                 .orElseThrow(() -> new IllegalArgumentException("未知供应商必须提供自定义地址与协议"));
     }
 
@@ -94,18 +81,14 @@ public class ChannelAdapterService {
 
     public ChannelRuntimeConfig resolveCustom(String baseUrl, String protocol) {
         ChannelUpstreamRequest.validateBaseUrl(baseUrl);
-        if (!ParamMapping.OPENAI.equals(protocol) && !ParamMapping.ANTHROPIC.equals(protocol)) {
+        if (!Protocol.OPENAI.equals(protocol) && !Protocol.ANTHROPIC.equals(protocol)) {
             throw new IllegalArgumentException("custom_protocol 仅允许 openai/anthropic");
         }
-        List<String> fields = ParamMapping.ANTHROPIC.equals(protocol)
-                ? CUSTOM_ANTHROPIC_FIELDS
-                : CUSTOM_OPENAI_FIELDS;
         return new ChannelRuntimeConfig(
                 baseUrl,
                 protocol,
                 RetryPolicy.DEFAULT_MAX_RETRIES,
-                RetryPolicy.DEFAULT_TIMEOUT_MS,
-                new ParamMapping(fields, null, protocol));
+                RetryPolicy.DEFAULT_TIMEOUT_MS);
     }
 
     private static String requiredText(JsonNode node, String field) {

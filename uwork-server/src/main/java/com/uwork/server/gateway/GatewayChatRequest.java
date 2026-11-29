@@ -31,6 +31,7 @@ public record GatewayChatRequest(
         String reasoning_effort,
         Boolean enable_thinking,
         Boolean thinking_enable,
+        Map<String, Object> thinking,
         Integer thinking_budget,
         Integer thinking_token_budget,
         Boolean thinking_display,

@@ -200,7 +200,11 @@ class DualProductLineIT extends ItBase {
     @Autowired ApplicationContext context;
     @Autowired Environment environment;
     @Autowired MockMvc mvc;
-    @Autowired org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping handlerMapping;
+    // actuator 引入后上下文出现第二个 RequestMappingHandlerMapping（controllerEndpointHandlerMapping），
+    // 端点登记扫描只针对业务 MVC 映射，显式限定
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("requestMappingHandlerMapping")
+    org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping handlerMapping;
 
     private static final Set<String> SCHEDULED_JOB_WHITELIST =
             Set.of("ReconcileJob", "RenewalRetryJob", "SubscriptionExpiryJob", "InvitationExpiryJob");

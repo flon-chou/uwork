@@ -20,12 +20,9 @@ export default function ProviderCards({
   disabled = false,
 }: ProviderCardsProps) {
   const {token} = theme.useToken();
-  const choices = [
-    ...presets.map(preset => ({
-      provider: preset.provider,
-      label: preset.label,
-      description: preset.thinking,
-    })),
+  // 预设卡片只展示供应商标识与显示名；逐渠道思考参数说明已随透传白名单下线（中继链路重设计 §8）
+  const choices: {provider: string; label: string; description?: string}[] = [
+    ...presets.map(preset => ({provider: preset.provider, label: preset.label})),
     {
       provider: CUSTOM_PROVIDER,
       label: '自定义渠道',
@@ -66,7 +63,9 @@ export default function ProviderCards({
               <Card.Meta
                 title={choice.label}
                 description={
-                  <span style={{color: token.colorTextSecondary}}>{choice.description}</span>
+                  choice.description ? (
+                    <span style={{color: token.colorTextSecondary}}>{choice.description}</span>
+                  ) : undefined
                 }
               />
             </Card>

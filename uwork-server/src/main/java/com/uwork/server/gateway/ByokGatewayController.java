@@ -71,9 +71,9 @@ public class ByokGatewayController {
         } catch (IllegalArgumentException e) {
             throw new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, e.getMessage());
         }
-        return serve(token, replyId, requestId, baseUrl, byokKey, ParamMapping.OPENAI, request.model(),
+        return serve(token, replyId, requestId, baseUrl, byokKey, Protocol.OPENAI, request.model(),
                 Boolean.TRUE.equals(request.stream()), rawBody,
-                config -> codec.encodeUpstream(request, config.paramMapping(), request.model()));
+                config -> codec.encodeUpstream(request, request.model()));
     }
 
     @PostMapping("/api/v1/model-gateway/byok/anthropic/v1/messages")
@@ -96,7 +96,7 @@ public class ByokGatewayController {
         } catch (IllegalArgumentException e) {
             throw new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST, e.getMessage());
         }
-        return serve(token, replyId, requestId, baseUrl, byokKey, ParamMapping.ANTHROPIC, request.model(),
+        return serve(token, replyId, requestId, baseUrl, byokKey, Protocol.ANTHROPIC, request.model(),
                 Boolean.TRUE.equals(request.stream()), rawBody,
                 config -> byokCodec.encodeUpstream(request, request.model()));
     }
@@ -135,7 +135,7 @@ public class ByokGatewayController {
                             "request_id 内容/归属冲突"));
             return replayOrConflict(row, device, replyId, requestId, digest);
         }
-        boolean anthropic = ParamMapping.ANTHROPIC.equals(protocol);
+        boolean anthropic = Protocol.ANTHROPIC.equals(protocol);
         StreamingResponseBody body = out -> relay(call, sent, anthropic, out);
         return ResponseEntity.ok()
                 .contentType(stream ? MediaType.TEXT_EVENT_STREAM : MediaType.parseMediaType(sent.response().contentType()))
@@ -147,8 +147,7 @@ public class ByokGatewayController {
             String replyId, String requestId, String digest) {
         if (digest.equals(row.digest()) && device.accountId().equals(row.accountId())
                 && replyId.equals(row.replyId())) {
-            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
-                    .body(out -> out.write(replayMarker(requestId)));
+            throw ReplayResponder.replayed(requestId);
         }
         throw new ApiException(ApiError.BILLING_CALL_CONFLICT, HttpStatus.CONFLICT,
                 "request_id 内容/归属冲突");
@@ -169,7 +168,7 @@ public class ByokGatewayController {
             String failureName = null;
             try {
                 response = upstream.send(config.baseUrl(), apiKey, encoder.apply(config), stream,
-                        ParamMapping.ANTHROPIC.equals(config.protocol()),
+                        Protocol.ANTHROPIC.equals(config.protocol()),
                         Duration.ofMillis(config.timeoutMs()), policy.strict());
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
                     failureStatus = response.statusCode();
@@ -188,7 +187,7 @@ public class ByokGatewayController {
             calls.markFailed(call.requestId(), retrySeq, failureName, failureStatus);
             Class errorClass = classifier.classify(failureStatus, new IllegalStateException(failureName));
             if (errorClass == Class.PASS_THROUGH) {
-                throw new ApiException(ApiError.GATEWAY_UPSTREAM_ERROR, HttpStatus.BAD_GATEWAY,
+                throw new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
                         "上游返回 " + failureStatus + "（" + failureName + "）")
                         .withProperty("http_status", failureStatus == null ? -1 : failureStatus);
             }
@@ -223,7 +222,8 @@ public class ByokGatewayController {
                 if (!usage.hasUsage() && finalUsage != null) {
                     usage.onCompleteJson(finalUsage);
                 }
-                finalUsage = usage.normalizedUsageJson(MAPPER);
+                NormalizedUsage normalized = usage.current();
+                finalUsage = normalized == null ? null : UsageNormalizer.toOpenAiJson(normalized);
             }
             calls.finish(call.requestId(), sent.retrySeq(), finalUsage);
         } catch (IOException e) {
@@ -235,13 +235,5 @@ public class ByokGatewayController {
     private static String hostOf(String baseUrl) {
         String host = URI.create(baseUrl).getHost();
         return host == null ? "" : host;
-    }
-
-    private static byte[] replayMarker(String requestId) {
-        ObjectNode marker = MAPPER.createObjectNode();
-        marker.put("request_id", requestId);
-        marker.put("status", "in_flight");
-        marker.put("replayed", true);
-        return MAPPER.writeValueAsBytes(marker);
     }
 }

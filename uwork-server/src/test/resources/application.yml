@@ -7,6 +7,13 @@ spring:
     username: uwork
     password: uwork
 
+# 测试配置独立成文件、遮蔽主配置，故可观测暴露面在此同步登记（软件设计 §6.9）
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+
 uwork:
   security:
     hmac-secret: "cCGekesQmya4Wjk0ljagyBW3C4NJWDlyFoDde/DjKqc="

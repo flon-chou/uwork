@@ -18,10 +18,7 @@ class GatewayCodecTest {
         GatewayChatRequest request = codec.decode(
                 "{\"model\":\"model-a\",\"messages\":[],\"thinking_enable\":true}".getBytes());
 
-        byte[] encoded = codec.encodeUpstream(
-                request,
-                new ParamMapping(List.of("model", "messages", "thinking_enable"), null),
-                "upstream-a");
+        byte[] encoded = codec.encodeUpstream(request, "upstream-a");
         JsonNode body = mapper.readTree(encoded);
 
         assertThat(mapper.valueToTree(request).path("thinking_enable").asBoolean()).isTrue();

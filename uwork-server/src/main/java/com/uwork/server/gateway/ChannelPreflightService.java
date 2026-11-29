@@ -48,8 +48,8 @@ public class ChannelPreflightService {
     public void requireSuccessful(PreflightResult result) {
         if (!result.ok()) {
             throw new ApiException(
-                    ApiError.GATEWAY_UPSTREAM_ERROR,
-                    HttpStatus.BAD_GATEWAY,
+                    ApiError.GATEWAY_CHANNEL_UNAVAILABLE,
+                    HttpStatus.SERVICE_UNAVAILABLE,
                     "渠道连接预检失败，请检查地址、协议与密钥")
                     .withProperty("http_status", result.httpStatus() == null ? -1 : result.httpStatus());
         }

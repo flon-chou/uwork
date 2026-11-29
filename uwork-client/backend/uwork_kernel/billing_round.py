@@ -82,6 +82,8 @@ class GatewayChatModel(OpenAIChatModel):
 
     def __init__(self, **kwargs: Any) -> None:
         kwargs.setdefault("context_size", 100000)
+        # 重放契约（§6.3.3）：关闭 SDK 自动重试，重试只留内核自身一层
+        kwargs.setdefault("max_retries", 0)
         credential = kwargs.get("credential")
         if (
             isinstance(credential, GatewayCredential)

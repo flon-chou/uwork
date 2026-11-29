@@ -93,19 +93,20 @@ class ModelAdapterServiceTest {
     }
 
     @Test
-    void metadataFieldMissingFromProviderWhitelistFailsStartup(@TempDir Path tempDir) throws Exception {
+    void metadataFieldMissingFromGatewayRequestFieldsFailsStartup(@TempDir Path tempDir) throws Exception {
+        // 供应商透传白名单已删（中继链路重设计）：字段面唯一登记＝入口 DTO（GATEWAY_REQUEST_FIELDS）。
         Path seeds = tempDir.resolve("provider-field.json");
         Files.writeString(seeds, """
                 {"models":[
                   {"model_id":"bad-provider-field","label":"甲","provider":"deepseek","context_size":1000,
                    "supported_levels":["off"],"default_level":"off",
-                   "level_map":{"off":{"thinking_enable":false}},"thinking_ineffective_risk":false}
+                   "level_map":{"off":{"top_k":5}},"thinking_ineffective_risk":false}
                 ]}
                 """);
 
         assertThatThrownBy(() -> service(new FileSystemResource(seeds)))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("供应商白名单");
+                .hasMessageContaining("网关入口");
     }
 
     @Test

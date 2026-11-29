@@ -43,10 +43,13 @@ class FailoverIT extends ItBase {
 
     private static final String URL = "/api/v1/model-gateway/v1/chat/completions";
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String MARKER = "SECRET-PROMPT-MARKER-7f3a";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired ChannelRouter router;
+    @Autowired io.micrometer.core.instrument.MeterRegistry registry;
+    @Autowired com.uwork.server.gateway.ChannelHealth health;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
 
     private FakeUpstreamServer upstream;
@@ -142,31 +145,165 @@ class FailoverIT extends ItBase {
         precheck(replyId);
         upstream.setFailStatus(503);
 
-        MvcResult result = callExpectStatus(gatewayToken, replyId, "req-fo-3",
-                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
+        double unavailableBefore = meterCount("uwork.gateway.call.duration", "outcome", "unavailable");
+        List<String> access = new java.util.ArrayList<>();
+        MvcResult result = captureAccessLog(access, () -> callExpectStatus(gatewayToken, replyId, "req-fo-3",
+                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503));
         assertThat(result.getResponse().getContentAsString()).contains("GATEWAY_CHANNEL_UNAVAILABLE");
         Integer failedAttempts = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-fo-3'"
                         + " AND status = 'failed' AND is_billable = 0",
                 Integer.class);
         assertThat(failedAttempts).isEqualTo(4);
+        // 尝试环终局失败同样是已准入的调用：留一行访问日志与结果指标（§6.9「每次调用一行」）
+        assertThat(access).hasSize(1);
+        assertThat(access.get(0)).contains("\"request_id\":\"req-fo-3\"").contains("\"outcome\":\"unavailable\"")
+                .contains("\"http_status\":503").contains("\"attempts\":4").contains("\"precision\":\"unknown\"");
+        assertThat(meterCount("uwork.gateway.call.duration", "outcome", "unavailable") - unavailableBefore)
+                .isEqualTo(1);
     }
 
     @Test
-    void 上游直传类错误不切换() throws Exception {
+    void 上游用户参数错误返回4xx不切换_摘要只回客户端零日志零审计() throws Exception {
         seedCustomChannel("first", "deepseek", upstream.baseUrl(), "openai");
         seedCustomChannel("second", "deepseek", upstream.baseUrl(), "openai");
         precheck(replyId);
-        upstream.setFailStatus(400);
+        // 上游错误原文带唯一标记：只允许出现在回给客户端的 detail 里
+        String upstreamMarker = "UPSTREAM-ERR-MARKER-5d2b";
+        upstream.setFailResponse(400, "{\"error\":{\"message\":\"context length exceeded: 9000 > 8192 "
+                + upstreamMarker + "\",\"type\":\"invalid_request_error\"}}", java.util.Map.of());
+        double rejectedBefore = meterCount("uwork.gateway.call.duration", "outcome", "rejected");
+        double rejectBefore = meterCount("uwork.gateway.reject", "code", "GATEWAY_UPSTREAM_REJECTED");
 
-        MvcResult result = callExpectStatus(gatewayToken, replyId, "req-fo-4",
-                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 502);
-        assertThat(result.getResponse().getContentAsString()).contains("GATEWAY_UPSTREAM_ERROR");
+        // GUARDRAIL-GW-01：全量日志事件（根 logger）与审计行都不得命中提示词或上游错误原文
+        ch.qos.logback.classic.Logger root =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(
+                        org.slf4j.Logger.ROOT_LOGGER_NAME);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> all =
+                new ch.qos.logback.core.read.ListAppender<>();
+        List<String> access = new java.util.ArrayList<>();
+        all.start();
+        root.addAppender(all);
+        MvcResult result;
+        try {
+            result = captureAccessLog(access, () -> callExpectStatus(gatewayToken, replyId, "req-fo-4",
+                    "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\""
+                            + MARKER + "\"}]}", 400));
+        } finally {
+            root.detachAppender(all);
+        }
+        String payload = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(payload).contains("GATEWAY_UPSTREAM_REJECTED").contains("context length exceeded")
+                .contains(upstreamMarker).contains("\"http_status\":400");
         assertThat(upstream.requestCount()).isEqualTo(1);
         Integer attempts = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-fo-4'",
-                Integer.class);
+                "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-fo-4'", Integer.class);
         assertThat(attempts).isEqualTo(1);
+        assertThat(all.list).extracting(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                .noneMatch(line -> line.contains(MARKER) || line.contains(upstreamMarker));
+        assertThat(auditRowsContaining(MARKER)).isZero();
+        assertThat(auditRowsContaining(upstreamMarker)).isZero();
+        assertThat(access).hasSize(1);
+        assertThat(access.get(0)).contains("\"request_id\":\"req-fo-4\"").contains("\"outcome\":\"rejected\"")
+                .contains("\"http_status\":400").contains("\"attempts\":1")
+                .doesNotContain(MARKER, upstreamMarker);
+        assertThat(meterCount("uwork.gateway.call.duration", "outcome", "rejected") - rejectedBefore).isEqualTo(1);
+        assertThat(meterCount("uwork.gateway.reject", "code", "GATEWAY_UPSTREAM_REJECTED") - rejectBefore).isEqualTo(1);
+    }
+
+    @Test
+    void 上游404按渠道模型故障切换_穷尽返回404_组合冷却() throws Exception {
+        String firstId = seedCustomChannel("first", "deepseek", upstream.baseUrl(), "openai");
+        String secondId = seedCustomChannel("second", "deepseek", upstream.baseUrl(), "openai");
+        precheck(replyId);
+        upstream.setFailResponse(404, "{\"error\":{\"message\":\"model not found\"}}", java.util.Map.of());
+        double faultsBefore = meterCount("uwork.gateway.channel_fault", "reason", "model");
+        double unavailableBefore = meterCount("uwork.gateway.call.duration", "outcome", "unavailable");
+
+        List<String> access = new java.util.ArrayList<>();
+        for (int round = 1; round <= 3; round++) {
+            String requestId = "req-fo-404-" + round;
+            MvcResult result = captureAccessLog(access, () -> callExpectStatus(gatewayToken, replyId, requestId,
+                    "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 404));
+            assertThat(result.getResponse().getContentAsString()).contains("GATEWAY_MODEL_NOT_FOUND");
+        }
+        // 404 不同渠道重试、只切换：每轮每个候选各打一次
+        assertThat(upstream.requestCount()).isEqualTo(6);
+        Integer failedAttempts = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id LIKE 'req-fo-404-%'"
+                        + " AND status = 'failed' AND is_billable = 0",
+                Integer.class);
+        assertThat(failedAttempts).isEqualTo(6);
+        assertThat(meterCount("uwork.gateway.channel_fault", "reason", "model") - faultsBefore).isEqualTo(6);
+        assertThat(meterCount("uwork.gateway.call.duration", "outcome", "unavailable") - unavailableBefore).isEqualTo(3);
+        assertThat(access).hasSize(3);
+        assertThat(access.get(0)).contains("\"outcome\":\"unavailable\"").contains("\"http_status\":404")
+                .contains("\"attempts\":2");
+        // 冷却的是渠道×模型组合：连续 3 次后该组合冷却，渠道本身对其他模型仍然健康
+        assertThat(health.isCooling(firstId, "deepseek-chat-upstream")).isTrue();
+        assertThat(health.isCooling(secondId, "deepseek-chat-upstream")).isTrue();
+        assertThat(health.isCooling(firstId)).isFalse();
+        assertThat(health.isCooling(firstId, "other-model")).isFalse();
+    }
+
+    @Test
+    void 上游401切换候选并冷却渠道写审计() throws Exception {
+        FakeUpstreamServer bad = FakeUpstreamServer.start();
+        FakeUpstreamServer good = FakeUpstreamServer.start();
+        try {
+            bad.setFailResponse(401, "{\"error\":{\"message\":\"bad key\"}}", java.util.Map.of());
+            // 候选序等权随机洗牌；先让 good 指 401 服务冷却之，再换址恢复——冷却候选排尾，
+            // 使 bad 确定性排在首位，覆盖中继内 401→切换→成功全链
+            String goodId = seedCustomChannel("good", "deepseek", bad.baseUrl(), "openai");
+            precheck(replyId);
+            callExpectStatus(gatewayToken, replyId, "req-fo-401-0",
+                    "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
+            mvc.perform(patch("/api/v1/admin/channels/" + goodId)
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"custom_base_url\":\"" + good.baseUrl() + "\",\"api_key\":\"sk-upstream-it\"}"))
+                    .andExpect(status().isOk());
+            String badId = seedCustomChannel("bad", "deepseek", bad.baseUrl(), "openai");
+            String response = call(gatewayToken, replyId, "req-fo-401",
+                    "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+            assertThat(response).contains("\"content\":\"hi\"");
+            // 准入记录的首渠道必须等于实际首次发送（软件设计 §6.5.5）：健康度排序在路由阶段完成，
+            // retry_seq 0 记实际先打且 401 的 bad，retry_seq 1 记切换后成功的 good
+            List<Map<String, Object>> records = jdbc.queryForList(
+                    "SELECT retry_seq, channel_id, status FROM business_gateway_call_record"
+                            + " WHERE request_id = 'req-fo-401' ORDER BY retry_seq");
+            assertThat(records).hasSize(2);
+            assertThat(records.get(0)).containsEntry("channel_id", badId);
+            assertThat(String.valueOf(records.get(0).get("status"))).isEqualTo("failed");
+            assertThat(records.get(1)).containsEntry("channel_id", goodId);
+            assertThat(String.valueOf(records.get(1).get("status"))).isEqualTo("ended");
+            // 上游命中：冷却探活 1 次（good→bad 服务）＋ 正式调用 bad 1 次、good 1 次
+            assertThat(bad.requestCount()).isEqualTo(2);
+            assertThat(good.requestCount()).isEqualTo(1);
+            // 渠道健康度仪表：鉴权故障的 bad 冷却＝0，成功的 good＝1
+            assertThat(registry.find("uwork.gateway.channel_health").tag("channel", badId).gauge().value()).isZero();
+            assertThat(registry.find("uwork.gateway.channel_health").tag("channel", goodId).gauge().value())
+                    .isEqualTo(1.0);
+            Integer faults = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM system_audit_event WHERE action = 'gateway.channel_fault' AND subject_id = '"
+                            + badId + "'", Integer.class);
+            assertThat(faults).isEqualTo(1);
+        } finally {
+            bad.stop();
+            good.stop();
+        }
+    }
+
+    @Test
+    void 上游429按RetryAfter退避后穷尽返回503() throws Exception {
+        seedCustomChannel("only", "deepseek", upstream.baseUrl(), "openai");
+        precheck(replyId);
+        upstream.setFailResponse(429, "{}", java.util.Map.of("retry-after", java.util.List.of("1")));
+        long started = System.nanoTime();
+        callExpectStatus(gatewayToken, replyId, "req-fo-429",
+                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isGreaterThanOrEqualTo(java.time.Duration.ofSeconds(1));
+        assertThat(upstream.requestCount()).isEqualTo(2);
     }
 
     @Test
@@ -194,23 +331,117 @@ class FailoverIT extends ItBase {
     }
 
     @Test
-    void 六供应商paramMapping种子数据结构合法() throws Exception {
-        JsonNode seeds = JSON.readTree(
-                new ClassPathResource("db/channel_param_mapping_seeds.json").getInputStream());
-        JsonNode channels = seeds.path("channels");
-        assertThat(channels.isArray()).isTrue();
-        assertThat(channels.size()).isEqualTo(6);
-        Set<String> providers = new HashSet<>();
-        for (JsonNode channel : channels) {
-            providers.add(channel.path("provider").asText());
-            assertThat(channel.path("protocol").asText()).isEqualTo("openai");
-            assertThat(channel.path("max_retries").asInt()).isPositive();
-            assertThat(channel.path("timeout_ms").asInt()).isPositive();
-            com.uwork.server.gateway.ChannelJson.validateParamMapping(
-                    JSON.readTree(channel.path("param_mapping").toString()));
+    void 同request_id重放返回409_流式与非流式() throws Exception {
+        seedCustomChannel("first", "deepseek", upstream.baseUrl(), "openai");
+        precheck(replyId);
+        String body = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        call(gatewayToken, replyId, "req-fo-replay", body);
+        MvcResult replayed = callExpectStatus(gatewayToken, replyId, "req-fo-replay", body, 409);
+        assertThat(replayed.getResponse().getContentAsString()).contains("BILLING_CALL_REPLAYED");
+        assertThat(upstream.requestCount()).isEqualTo(1);
+
+        // 流式同样 409：不再返回 200 标记体（§6.3.3 重放契约）
+        upstream.setSseScript(java.util.List.of(
+                "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n",
+                "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\n",
+                "data: [DONE]\n\n"));
+        String streamBody = "{\"model\":\"deepseek-chat\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        assertThat(call(gatewayToken, replyId, "req-fo-replay-s", streamBody)).contains("[DONE]");
+        int hits = upstream.requestCount();
+        MvcResult replayedStream = callExpectStatus(gatewayToken, replyId, "req-fo-replay-s", streamBody, 409);
+        assertThat(replayedStream.getResponse().getContentAsString()).contains("BILLING_CALL_REPLAYED");
+        assertThat(upstream.requestCount()).isEqualTo(hits);
+    }
+
+    @Test
+    void 指标随调用落表_拒绝_冲突_重放_结果与渠道仪表() throws Exception {
+        String channelId = seedCustomChannel("metric", "deepseek", upstream.baseUrl(), "openai");
+        precheck(replyId);
+        String body = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        double paramRejectBefore = meterCount("uwork.gateway.reject", "code", "GATEWAY_PARAM_REJECTED");
+        double conflictBefore = meterCount("uwork.gateway.conflict");
+        double replayBefore = meterCount("uwork.gateway.replay");
+        double endedBefore = meterCount("uwork.gateway.call.duration", "outcome", "ended",
+                "protocol", "openai", "stream", "false");
+        double attemptBefore = meterCount("uwork.gateway.attempt", "outcome", "ended", "channel", channelId);
+
+        // 未登记顶层字段 → 400，按错误码计入 reject
+        callExpectStatus(gatewayToken, replyId, "req-fo-metric-x",
+                "{\"model\":\"deepseek-chat\",\"messages\":[],\"top_k\":5}", 400);
+        call(gatewayToken, replyId, "req-fo-metric", body);
+        callExpectStatus(gatewayToken, replyId, "req-fo-metric", body, 409); // 同 id 同摘要：重放
+        callExpectStatus(gatewayToken, replyId, "req-fo-metric", body.replace("\"hi\"", "\"ho\""), 409); // 同 id 异摘要：冲突
+
+        assertThat(meterCount("uwork.gateway.reject", "code", "GATEWAY_PARAM_REJECTED") - paramRejectBefore).isEqualTo(1);
+        assertThat(meterCount("uwork.gateway.conflict") - conflictBefore).isEqualTo(1);
+        assertThat(meterCount("uwork.gateway.replay") - replayBefore).isEqualTo(1);
+        assertThat(meterCount("uwork.gateway.call.duration", "outcome", "ended",
+                "protocol", "openai", "stream", "false") - endedBefore).isEqualTo(1);
+        assertThat(meterCount("uwork.gateway.attempt", "outcome", "ended", "channel", channelId) - attemptBefore).isEqualTo(1);
+        assertThat(registry.find("uwork.gateway.channel_health").tag("channel", channelId).gauge().value())
+                .isEqualTo(1.0);
+    }
+
+    @Test
+    void 访问日志每次调用一行且零正文() throws Exception {
+        seedCustomChannel("log", "deepseek", upstream.baseUrl(), "openai");
+        // SSE 帧必须以空行终止才会被逐帧解析：usage 帧真实进入归一点与访问日志（复审修正：原脚本缺换行，
+        // usage 从未被解析，precision 恒为 unknown 而断言只看 [DONE]）
+        upstream.setSseScript(java.util.List.of(
+                "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n",
+                "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\n",
+                "data: [DONE]\n\n"));
+        List<String> access = new java.util.ArrayList<>();
+        precheck(replyId);
+        captureAccessLog(access, () -> {
+            String response = call(gatewayToken, replyId, "req-fo-log",
+                    "{\"model\":\"deepseek-chat\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"" + MARKER + "\"}]}");
+            assertThat(response).contains("[DONE]");
+            return null;
+        });
+        assertThat(access).hasSize(1);
+        String line = access.get(0);
+        assertThat(line).contains("\"request_id\":\"req-fo-log\"").contains("\"outcome\":\"ended\"")
+                .contains("\"http_status\":200").contains("\"attempts\":1")
+                .contains("\"precision\":\"measured\"").contains("\"input_tokens\":3")
+                .contains("\"output_tokens\":1").doesNotContain("\"ttfb_ms\":null")
+                .doesNotContain(MARKER);
+        // GUARDRAIL-GW-01：审计行同样零正文
+        assertThat(auditRowsContaining(MARKER)).isZero();
+    }
+
+    /** 在访问日志 logger 上挂收集器执行一次调用：调用结果原样返回，收集到的格式化日志行写入 sink。 */
+    private MvcResult captureAccessLog(List<String> sink, java.util.concurrent.Callable<MvcResult> action)
+            throws Exception {
+        ch.qos.logback.classic.Logger accessLogger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(
+                        com.uwork.server.gateway.GatewayAccessLogger.LOGGER_NAME);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        accessLogger.addAppender(appender);
+        try {
+            return action.call();
+        } finally {
+            accessLogger.detachAppender(appender);
+            appender.list.forEach(event -> sink.add(event.getFormattedMessage()));
         }
-        assertThat(providers)
-                .containsExactlyInAnyOrder("dashscope", "deepseek", "zhipu", "moonshot", "minimax", "openai");
+    }
+
+    /** 指标计数（计数器取 count、计时器取次数）；同一名称同一标签组内求和。 */
+    private double meterCount(String name, String... keyValues) {
+        double counters = registry.find(name).tags(keyValues).counters().stream()
+                .mapToDouble(io.micrometer.core.instrument.Counter::count).sum();
+        double timers = registry.find(name).tags(keyValues).timers().stream()
+                .mapToLong(io.micrometer.core.instrument.Timer::count).sum();
+        return counters + timers;
+    }
+
+    private int auditRowsContaining(String marker) {
+        Integer rows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE CAST(metadata AS CHAR) LIKE ?",
+                Integer.class, "%" + marker + "%");
+        return rows == null ? 0 : rows;
     }
 
     private String seedCustomChannel(String name, String provider, String baseUrl, String protocol)

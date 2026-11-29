@@ -270,8 +270,9 @@ class GatewayProxyIT extends ItBase {
         String body = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
                 + "\"future_vendor_param\":true}";
         callExpectStatus(gatewayToken, replyId, "req-reject-1", body, 400);
+        // n 已随白名单即 DTO 字段面放行（GoldenRequestIT 覆盖已登记字段）；此处仍断言未知字段拒绝
         String withUnsupported = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
-                + "\"n\":2}";
+                + "\"top_k\":40}";
         jdbc.update("UPDATE business_model_channel SET custom_base_url = NULL, custom_protocol = NULL");
         callExpectStatus(gatewayToken, replyId, "req-reject-2", withUnsupported, 400);
         assertThat(upstream.requestCount()).isZero();
@@ -332,8 +333,18 @@ class GatewayProxyIT extends ItBase {
         String body = chatBody(null);
         String first = call(gatewayToken, replyId, "req-idem", body);
         assertThat(first).contains("\"content\":\"hi\"");
-        String replay = call(gatewayToken, replyId, "req-idem", body);
-        assertThat(replay).contains("\"replayed\":true");
+        MvcResult replay = mvc.perform(post(URL)
+                        .header("Authorization", "Bearer " + gatewayToken)
+                        .header("X-UWork-Reply-Id", replyId)
+                        .header("X-UWork-Request-Id", "req-idem")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andReturn();
+        if (replay.getRequest().isAsyncStarted()) {
+            replay = mvc.perform(asyncDispatch(replay)).andReturn();
+        }
+        assertThat(replay.getResponse().getStatus()).isEqualTo(409);
+        assertThat(replay.getResponse().getContentAsString()).contains("BILLING_CALL_REPLAYED");
         assertThat(upstream.requestCount()).isEqualTo(1);
         // 摘要不一致 → CALL_CONFLICT
         callExpectStatus(gatewayToken, replyId, "req-idem", chatBody("不同内容"), 409);
@@ -433,10 +444,11 @@ class GatewayProxyIT extends ItBase {
             }
         }
         pool.shutdownNow();
-        // 同 request_id 同内容并发：一方真实发送、另一方回放（同为 200）；禁 500 兜底
+        // 同 request_id 同内容并发：一方真实发送（200）、另一方显式重放拒绝（409 BILLING_CALL_REPLAYED，
+        // §6.3.3 重放契约）；禁 500 兜底
         assertThat(other).as("并发同 ID 不允许 500 兜底（先检查后插入空档）").isZero();
-        assertThat(conflicts).isZero();
-        assertThat(ok).isEqualTo(pairs * 2);
+        assertThat(ok).isEqualTo(pairs);
+        assertThat(conflicts).isEqualTo(pairs);
         // 上游真实发送恰每对一次（同一实际尝试不重复发送）
         assertThat(upstream.requestCount()).isEqualTo(pairs);
     }

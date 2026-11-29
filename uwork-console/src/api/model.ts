@@ -47,10 +47,10 @@ export interface Channel {
   updated_at?: string | null;
 }
 
+/** 供应商预设只读摘要；逐渠道思考参数说明已随透传白名单删除（中继链路重设计 §8）。 */
 export interface ChannelPreset {
   provider: string;
   label: string;
-  thinking: string;
 }
 
 export interface ChannelCreateRequest {

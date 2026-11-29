@@ -7,11 +7,7 @@
       "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
       "protocol": "openai",
       "max_retries": 1,
-      "timeout_ms": 120000,
-      "param_mapping": {
-        "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "enable_thinking", "thinking_budget"]
-      },
-      "thinking": "开关与预算原样透传（兼容模式直发）；超预算截断出终稿为厂商语义（§9.9）"
+      "timeout_ms": 120000
     },
     {
       "provider": "deepseek",
@@ -19,11 +15,7 @@
       "base_url": "https://api.deepseek.com/v1",
       "protocol": "openai",
       "max_retries": 1,
-      "timeout_ms": 120000,
-      "param_mapping": {
-        "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "reasoning_effort"]
-      },
-      "thinking": "按模型后缀显式设置（映射表驱动；原生仅 high/max，低档由官方映射到 high）（§9.9）"
+      "timeout_ms": 120000
     },
     {
       "provider": "zhipu",
@@ -31,11 +23,7 @@
       "base_url": "https://open.bigmodel.cn/api/paas/v4",
       "protocol": "openai",
       "max_retries": 1,
-      "timeout_ms": 120000,
-      "param_mapping": {
-        "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "enable_thinking", "thinking_budget", "reasoning_effort"]
-      },
-      "thinking": "透传；参数无官方保证，界面标「兼容端点」（§9.9）"
+      "timeout_ms": 120000
     },
     {
       "provider": "moonshot",
@@ -43,11 +31,7 @@
       "base_url": "https://api.moonshot.cn/v1",
       "protocol": "openai",
       "max_retries": 1,
-      "timeout_ms": 120000,
-      "param_mapping": {
-        "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "reasoning_effort", "enable_thinking"]
-      },
-      "thinking": "零改写透传；旗舰恒开（能力卡开关隐藏），切档可能破坏前缀缓存为厂商语义（§9.9）"
+      "timeout_ms": 120000
     },
     {
       "provider": "minimax",
@@ -55,11 +39,7 @@
       "base_url": "https://api.minimax.chat/v1",
       "protocol": "openai",
       "max_retries": 1,
-      "timeout_ms": 120000,
-      "param_mapping": {
-        "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "thinking_enable", "thinking"]
-      },
-      "thinking": "开关原样透传（True→thinking.type='adaptive'，官方类内完成映射；布尔语义无档位差异）（§9.9，2026-11-19 核证）"
+      "timeout_ms": 120000
     },
     {
       "provider": "openai",
@@ -67,11 +47,7 @@
       "base_url": "https://api.openai.com/v1",
       "protocol": "openai",
       "max_retries": 1,
-      "timeout_ms": 120000,
-      "param_mapping": {
-        "passthrough_fields": ["model", "messages", "stream", "temperature", "top_p", "max_tokens", "tools", "tool_choice", "stop", "response_format", "reasoning_effort"]
-      },
-      "thinking": "顶层强度原样透传（官方枚举无 max，平台 max 映射 xhigh——产品取舍非遗漏）（§9.9）"
+      "timeout_ms": 120000
     }
   ]
 }

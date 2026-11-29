@@ -120,7 +120,7 @@ public class ChannelModelSyncService {
                 }
             }
         } catch (ApiException e) {
-            ApiException failure = ApiError.GATEWAY_UPSTREAM_ERROR.equals(e.code())
+            ApiException failure = ApiError.GATEWAY_CHANNEL_UNAVAILABLE.equals(e.code())
                     ? e
                     : upstreamError("上游模型列表请求失败，请检查渠道连接或手动添加模型", -1);
             throw recordSyncFailure(channelId, statusOf(failure), start, failure);
@@ -286,7 +286,7 @@ public class ChannelModelSyncService {
     }
 
     private void requireOpenAIProtocol(ChannelRuntimeConfig config) {
-        if (!ParamMapping.OPENAI.equals(config.protocol())) {
+        if (!Protocol.OPENAI.equals(config.protocol())) {
             throw unsupportedSync();
         }
     }
@@ -391,7 +391,7 @@ public class ChannelModelSyncService {
     }
 
     private static ApiException upstreamError(String detail, int httpStatus) {
-        return new ApiException(ApiError.GATEWAY_UPSTREAM_ERROR, HttpStatus.BAD_GATEWAY, detail)
+        return new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE, detail)
                 .withProperty("http_status", httpStatus);
     }
 

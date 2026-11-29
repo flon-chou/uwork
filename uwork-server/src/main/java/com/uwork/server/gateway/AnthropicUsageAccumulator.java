@@ -2,7 +2,6 @@ package com.uwork.server.gateway;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Anthropic 用量帧累积器（§6.9 2026-11-22）：Anthropic 的用量分布在不同事件——
@@ -64,29 +63,12 @@ public final class AnthropicUsageAccumulator {
         return input != null || output != null;
     }
 
-    /**
-     * 归一为计量域 OpenAI 形态 usage JSON（裸 usage 对象——MeteringEndpoint 上游语义
-     * 直接是 usage 对象时同样支持）；无任何用量事实返回 null（＝unknown 不当 0）。
-     * 缺失维度不写字段（§5.5.2-3「不当 0」）：计量端以 prompt_tokens 在场判定整行实测，
-     * 单维缺失（如畸形流缺 message_start 的 input）整行按 unknown 记账。
-     */
-    public String normalizedUsageJson(ObjectMapper mapper) {
+    /** 当前累计用量；尚无输入与输出事实时返回 null。 */
+    public NormalizedUsage current() {
         if (!hasUsage()) {
             return null;
         }
-        ObjectNode usage = mapper.createObjectNode();
-        if (input != null) {
-            usage.put("prompt_tokens", input);
-        }
-        if (output != null) {
-            usage.put("completion_tokens", output);
-        }
-        if (cacheRead != null) {
-            usage.putObject("prompt_tokens_details").put("cached_tokens", cacheRead);
-        }
-        if (cacheWrite != null) {
-            usage.put("cache_write_tokens", cacheWrite);
-        }
-        return mapper.writeValueAsString(usage);
+        return new NormalizedUsage(input, output, cacheRead, cacheWrite, null,
+                input == null ? NormalizedUsage.Precision.UNKNOWN : NormalizedUsage.Precision.MEASURED, "anthropic");
     }
 }

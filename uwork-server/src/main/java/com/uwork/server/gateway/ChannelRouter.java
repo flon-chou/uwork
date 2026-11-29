@@ -12,7 +12,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
-/** 单请求候选快照：启用、协议一致、供应商成本价生效，等权随机一次。 */
+/**
+ * 单请求候选快照：启用、协议一致、供应商成本价生效，等权随机一次；
+ * 随后按渠道健康度排序（健康在前、冷却在后，组内保持洗牌序，软件设计 §6.5.5）。
+ * 排序在此完成而不是在尝试环里：准入记录的首渠道、上游 ID 与成本必须等于实际首次发送（§6.5.5）。
+ */
 @Component
 public class ChannelRouter {
 
@@ -22,16 +26,19 @@ public class ChannelRouter {
     private final PriceRepository prices;
     private final ClockHolder clock;
     private final ObjectMapper mapper;
+    private final ChannelHealth health;
 
     public ChannelRouter(
             ChannelAdminService channelAdmin,
             PriceRepository prices,
             ClockHolder clock,
-            ObjectMapper mapper) {
+            ObjectMapper mapper,
+            ChannelHealth health) {
         this.channelAdmin = channelAdmin;
         this.prices = prices;
         this.clock = clock;
         this.mapper = mapper;
+        this.health = health;
     }
 
     public List<Candidate> route(String modelId, String requiredProtocol) {
@@ -58,6 +65,6 @@ public class ChannelRouter {
                     "模型没有协议一致且成本价生效的启用渠道：" + modelId);
         }
         Collections.shuffle(candidates);
-        return List.copyOf(candidates);
+        return List.copyOf(health.order(candidates, c -> c.channel().id(), Candidate::upstreamModelId));
     }
 }

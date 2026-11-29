@@ -275,9 +275,6 @@ public class ModelAdapterService {
         if (!levelMap.isObject() || levelMap.size() != supported.size()) {
             throw new IllegalStateException("模型适配元数据 level_map 必须覆盖全部支持档位：" + modelId);
         }
-        Set<String> providerFields = Set.copyOf(channelAdapters.find(provider)
-                .orElseThrow(() -> new IllegalStateException("模型适配元数据供应商未登记：" + provider))
-                .paramMapping().passthroughFields());
         Map<String, Object> mappings = new LinkedHashMap<>();
         for (String level : supported) {
             JsonNode mapping = levelMap.path(level);
@@ -288,10 +285,6 @@ public class ModelAdapterService {
                 if (!GATEWAY_REQUEST_FIELDS.contains(field)) {
                     throw new IllegalStateException(
                             "模型适配元数据字段未在网关入口登记：" + modelId + "/" + level + "/" + field);
-                }
-                if (!providerFields.contains(field)) {
-                    throw new IllegalStateException(
-                            "模型适配元数据字段未在供应商白名单登记：" + modelId + "/" + level + "/" + field);
                 }
             }
             mappings.put(level, mapper.convertValue(mapping, Object.class));

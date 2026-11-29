@@ -35,7 +35,7 @@ class GatewayControllerTest {
         GatewayCodec codec = new GatewayCodec();
         GatewayController controller = new GatewayController(
                 admission, null, null, adapters, classifier, codec, upstream, guard, null,
-                new UsageNormalizer(), null);
+                new UsageNormalizer(), null, null, null);
 
         ChannelRow first = channel("first");
         ChannelRow broken = channel("broken");

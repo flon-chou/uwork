@@ -43,6 +43,7 @@ class FailoverIT extends ItBase {
 
     private static final String URL = "/api/v1/model-gateway/v1/chat/completions";
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String MARKER = "SECRET-PROMPT-MARKER-7f3a";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -191,6 +192,33 @@ class FailoverIT extends ItBase {
         assertThatThrownBy(() -> router.route("missing", "openai"))
                 .isInstanceOfSatisfying(ApiException.class, failure ->
                         assertThat(failure.code()).isEqualTo("GATEWAY_CHANNEL_UNAVAILABLE"));
+    }
+
+    @Test
+    void 访问日志每次调用一行且零正文() throws Exception {
+        seedCustomChannel("log", "deepseek", upstream.baseUrl(), "openai");
+        upstream.setSseScript(java.util.List.of(
+                "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}", "",
+                "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}", "",
+                "data: [DONE]", ""));
+        ch.qos.logback.classic.Logger accessLogger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(
+                        com.uwork.server.gateway.GatewayAccessLogger.LOGGER_NAME);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        accessLogger.addAppender(appender);
+        try {
+            precheck(replyId);
+            String response = call(gatewayToken, replyId, "req-fo-log",
+                    "{\"model\":\"deepseek-chat\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"" + MARKER + "\"}]}");
+            assertThat(response).contains("[DONE]");
+        } finally {
+            accessLogger.detachAppender(appender);
+        }
+        assertThat(appender.list).hasSize(1);
+        String line = appender.list.get(0).getFormattedMessage();
+        assertThat(line).contains("\"request_id\":\"req-fo-log\"").contains("\"outcome\":\"ended\"").doesNotContain(MARKER);
     }
 
     @Test

@@ -45,6 +45,8 @@ public class GatewayController {
     private final GuardService guard;
     private final MeteringEndpoint metering;
     private final UsageNormalizer usageNormalizer;
+    private final GatewayAccessLogger accessLog;
+    private final GatewayMetrics metrics;
     private final com.uwork.server.RecoveryProbeAccessor recoveryProbe;
 
     public GatewayController(
@@ -58,6 +60,8 @@ public class GatewayController {
             GuardService guard,
             MeteringEndpoint metering,
             UsageNormalizer usageNormalizer,
+            GatewayAccessLogger accessLog,
+            GatewayMetrics metrics,
             @org.springframework.beans.factory.annotation.Autowired(required = false)
                     com.uwork.server.RecoveryProbeAccessor recoveryProbe) {
         this.admission = admission;
@@ -70,6 +74,8 @@ public class GatewayController {
         this.guard = guard;
         this.metering = metering;
         this.usageNormalizer = usageNormalizer;
+        this.accessLog = accessLog;
+        this.metrics = metrics;
         this.recoveryProbe = recoveryProbe;
     }
 
@@ -116,6 +122,7 @@ public class GatewayController {
     /** 两口共用主链：解码→干跑（含协议一致性）→准入→故障转移发送→逐帧中继观测→结算收尾。 */
     private ResponseEntity<StreamingResponseBody> serve(
             String token, String replyId, String requestId, byte[] rawBody, boolean anthropic) {
+        long startedAt = System.nanoTime();
         if (replyId == null || replyId.isBlank() || requestId == null || requestId.isBlank()) {
             throw new ApiException(
                     ApiError.GATEWAY_TOKEN_INVALID,
@@ -254,16 +261,32 @@ public class GatewayController {
                                     attemptPrice.cacheInPromptTokens()));
                 }
                 metering.onCallFinished(adm.requestId(), sent.retrySeq(), finalUsage);
+                accessLog.log(callLog(adm, sent, stream, anthropic, "ended", 200, startedAt, finalUsage));
+                metrics.recordCall("ended", anthropic ? "anthropic" : "openai", stream,
+                        Duration.ofNanos(System.nanoTime() - startedAt));
             } catch (java.io.IOException relayFailure) {
                 // T08 恢复-4/5：流中异常（上游断连/体流超时/客户端断开）一律汇入同一持久化收尾——
                 // 不让调用悬挂在 streaming 态；失败尝试不计费，成本不混用户消费
                 metering.onCallInterrupted(adm.requestId(), sent.retrySeq());
+                accessLog.log(callLog(adm, sent, stream, anthropic, "interrupted", null, startedAt, null));
+                metrics.recordCall("interrupted", anthropic ? "anthropic" : "openai", stream,
+                        Duration.ofNanos(System.nanoTime() - startedAt));
             }
         };
         return ResponseEntity.ok().contentType(contentType).body(body);
     }
 
-    private record SentAttempt(UpstreamResponse response, int retrySeq) {}
+    private record SentAttempt(UpstreamResponse response, int retrySeq, ChannelRepository.ChannelRow channel) {}
+
+    /** 组装访问日志载荷（软件设计 §6.9）：只取标识、计量与结果，不含正文。 */
+    private GatewayCallLog callLog(Admission adm, SentAttempt sent, boolean stream, boolean anthropic,
+            String outcome, Integer httpStatus, long startedAt, String usageJson) {
+        NormalizedUsage usage = usageNormalizer.normalize(usageJson);
+        return new GatewayCallLog(adm.requestId(), adm.replyId(), adm.modelId(), sent.channel().id(),
+                anthropic ? "anthropic" : "openai", stream, sent.retrySeq() + 1, outcome, httpStatus, null,
+                (System.nanoTime() - startedAt) / 1_000_000, usage.input(), usage.output(), usage.cacheRead(),
+                usage.cacheWrite(), usage.precision().name().toLowerCase());
+    }
 
     private static int rawBodyLength(String digest, byte[] rawBody) {
         return rawBody == null ? 0 : rawBody.length;
@@ -321,7 +344,7 @@ public class GatewayController {
                 failureName = e.getClass().getSimpleName();
             }
             if (failureName == null) {
-                return new SentAttempt(response, retrySeq);
+                return new SentAttempt(response, retrySeq, candidate.channel());
             }
             // 失败尝试：is_billable=0（平台承担，重复用量不重复计费；§5.4.3「重试」行）
             admission.markAttemptFailed(adm.requestId(), retrySeq, failureName, failureStatus);

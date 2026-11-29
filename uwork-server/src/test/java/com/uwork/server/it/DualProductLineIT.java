@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.identity.organization.service.InvitationExpiryJob;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.lang.reflect.Method;

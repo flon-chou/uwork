@@ -1,10 +1,8 @@
 package com.uwork.server.common;
 
-import com.uwork.server.common.PasswordHasher;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.uwork.server.common.ApiException;
 import org.junit.jupiter.api.Test;
 
 class PasswordHasherTest {

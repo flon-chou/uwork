@@ -6,8 +6,6 @@ import java.util.Locale;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
-import com.uwork.server.common.ApiError;
-import com.uwork.server.common.ApiException;
 
 /** Argon2id 密码哈希与强度规则（软件设计 §7.5：64MB/3 轮/4 线程；≥10 字符、禁纯数字纯字母、弱口令表）。 */
 public final class PasswordHasher {

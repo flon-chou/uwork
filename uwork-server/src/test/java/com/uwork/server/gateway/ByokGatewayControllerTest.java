@@ -1,6 +1,6 @@
 package com.uwork.server.gateway;
 
-import com.uwork.server.identity.device.GatewayTokenAuthenticator;
+import com.uwork.server.identity.device.service.GatewayTokenAuthenticator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

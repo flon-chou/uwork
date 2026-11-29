@@ -1,11 +1,8 @@
 package com.uwork.server.common;
 
-import com.uwork.server.common.ApiError;
-import com.uwork.server.common.ApiException;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.uwork.server.common.ShortId;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;

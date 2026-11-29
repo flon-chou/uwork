@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.identity.organization.service.OrganizationProvisioning;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;

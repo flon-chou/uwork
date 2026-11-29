@@ -1,5 +1,7 @@
 package com.uwork.server.common;
 
+import com.uwork.server.identity.account.service.SessionService;
+
 /**
  * 登录态主体（Bearer access 解析结果；设备位与会话域取自会话行，§2.7.1 桌面会话必填口径）。
  * 会话域 channel（软件设计 §7.10）：user=公共登录方式签发，admin=运营登录端点签发；

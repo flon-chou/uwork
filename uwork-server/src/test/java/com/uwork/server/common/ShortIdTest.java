@@ -1,6 +1,5 @@
 package com.uwork.server.common;
 
-import com.uwork.server.common.ShortId;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;

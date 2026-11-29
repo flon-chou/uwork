@@ -1,5 +1,6 @@
 package com.uwork.server.billing;
 
+import com.uwork.server.identity.organization.service.OrganizationSeatGuard;
 import cn.hutool.json.JSONConfig;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
@@ -46,7 +47,7 @@ public class OrderService {
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(java.time.ZoneOffset.UTC);
 
     private final PlanSnapshotService snapshots;
-    private final com.uwork.server.organization.OrganizationSeatGuard seatGuard;
+    private final OrganizationSeatGuard seatGuard;
     private final JdbcTemplate jdbc;
     private final BillingSubjectRepository subjects;
     private final FulfillmentService fulfillment;
@@ -61,7 +62,7 @@ public class OrderService {
             BillingSubjectRepository subjects,
             FulfillmentService fulfillment,
             PlanSnapshotService snapshots,
-            com.uwork.server.organization.OrganizationSeatGuard seatGuard,
+            OrganizationSeatGuard seatGuard,
             AuditService audit,
             ClockHolder clock,
             TransactionTemplate tx,

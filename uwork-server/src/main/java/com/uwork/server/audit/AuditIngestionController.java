@@ -4,7 +4,7 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionResolver;
 import com.uwork.server.common.SessionPrincipal;
-import com.uwork.server.identity.device.DeviceService;
+import com.uwork.server.identity.device.service.DeviceService;
 import com.uwork.server.common.ShortId;
 import java.util.ArrayList;
 import java.util.List;

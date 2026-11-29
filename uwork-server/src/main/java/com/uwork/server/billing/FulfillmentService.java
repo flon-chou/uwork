@@ -1,5 +1,7 @@
 package com.uwork.server.billing;
 
+import com.uwork.server.identity.organization.service.OrganizationProvisioning;
+import com.uwork.server.identity.organization.service.OrganizationSeatGuard;
 import com.uwork.server.audit.AuditService;
 import com.uwork.server.plan.PlanRepository.PlanSnapshotRow;
 import com.uwork.server.common.ClockHolder;
@@ -22,18 +24,18 @@ public class FulfillmentService {
     private final BillingSubjectRepository subjects;
     private final AuditService audit;
     private final ClockHolder clock;
-    private final com.uwork.server.organization.OrganizationProvisioning provisioning;
+    private final OrganizationProvisioning provisioning;
     private final com.uwork.server.plan.PlanRepository plans;
-    private final com.uwork.server.organization.OrganizationSeatGuard seatGuard;
+    private final OrganizationSeatGuard seatGuard;
 
     public FulfillmentService(
             JdbcTemplate jdbc,
             BillingSubjectRepository subjects,
             AuditService audit,
             ClockHolder clock,
-            com.uwork.server.organization.OrganizationProvisioning provisioning,
+            OrganizationProvisioning provisioning,
             com.uwork.server.plan.PlanRepository plans,
-            com.uwork.server.organization.OrganizationSeatGuard seatGuard) {
+            OrganizationSeatGuard seatGuard) {
         this.jdbc = jdbc;
         this.subjects = subjects;
         this.audit = audit;

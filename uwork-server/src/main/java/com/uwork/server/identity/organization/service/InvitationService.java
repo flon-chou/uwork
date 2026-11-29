@@ -1,12 +1,13 @@
 package com.uwork.server.identity.organization.service;
 
+import com.uwork.server.platform.mail.service.MailConfigService;
 import com.uwork.server.identity.account.service.RegistrationService;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.audit.AuditService;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.SessionPrincipal;
-import com.uwork.server.mail.MailMessage;
+import com.uwork.server.platform.mail.model.MailMessage;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
 import java.nio.charset.StandardCharsets;
@@ -37,22 +38,22 @@ public class InvitationService {
     private final JdbcTemplate jdbc;
     private final OrgAccess access;
     private final InvitationTokenService tokens;
-    private final AuditService audit;
-    private final com.uwork.server.mail.MailConfigService mail;
+    private final AuditPort audit;
+    private final com.uwork.server.platform.mail.service.MailConfigService mail;
     private final ClockHolder clock;
     private final TransactionTemplate tx;
-    private final OperatorAuditWriter adminAudit;
+    private final AuditPort adminAudit;
     private final String baseUrl;
 
     public InvitationService(
             JdbcTemplate jdbc,
             OrgAccess access,
             InvitationTokenService tokens,
-            AuditService audit,
-            com.uwork.server.mail.MailConfigService mail,
+            AuditPort audit,
+            com.uwork.server.platform.mail.service.MailConfigService mail,
             ClockHolder clock,
             TransactionTemplate tx,
-            OperatorAuditWriter adminAudit,
+            AuditPort adminAudit,
             @Value("${uwork.invite.base-url:https://cloud.uwork.example}") String baseUrl) {
         this.jdbc = jdbc;
         this.access = access;
@@ -142,7 +143,7 @@ public class InvitationService {
         result.put("already_member", alreadyMember);
         result.put("failed", failed);
         if (operatorChannel) {
-            // 运营迁入 CSV 审计通道统一 OperatorAuditWriter（actor_type=operator；P-3；整改 F-14）
+            // 运营迁入 CSV 审计通道统一 AuditPort（actor_type=operator；P-3；整改 F-14）
             adminAudit.write(
                     "invitation.csv_import",
                     "organization",

@@ -8,7 +8,7 @@ import com.uwork.server.modelgateway.relay.manager.SafeUpstreamHttp;
 import com.uwork.server.modelgateway.relay.model.ChannelUpstreamRequest;
 import com.uwork.server.modelgateway.relay.model.Protocol;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository.ChannelRow;
@@ -49,7 +49,7 @@ public class ChannelModelSyncService {
     private static final String SYNC_FAILED_ACTION = "admin.channel.models.sync_failed";
 
     private final ChannelAdminService admin;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
     private final ObjectMapper mapper;
     private final SafeUpstreamHttp http;
     private final long bodyReadTimeoutMs;
@@ -63,7 +63,7 @@ public class ChannelModelSyncService {
 
     public ChannelModelSyncService(
             ChannelAdminService admin,
-            OperatorAuditWriter audit,
+            AuditPort audit,
             ObjectMapper mapper,
             SafeUpstreamHttp http,
             @Value("${uwork.channel-model-sync.body-read-timeout-ms:30000}") long bodyReadTimeoutMs) {

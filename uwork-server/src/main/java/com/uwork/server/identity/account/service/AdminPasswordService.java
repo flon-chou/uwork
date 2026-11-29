@@ -1,6 +1,6 @@
 package com.uwork.server.identity.account.service;
 
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.identity.account.dao.AccountRepository;
@@ -22,9 +22,9 @@ public class AdminPasswordService {
     static final String AUDIT_PASSWORD_CHANGE = "operator.password_change";
 
     private final AccountRepository accounts;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
 
-    public AdminPasswordService(AccountRepository accounts, OperatorAuditWriter audit) {
+    public AdminPasswordService(AccountRepository accounts, AuditPort audit) {
         this.accounts = accounts;
         this.audit = audit;
     }

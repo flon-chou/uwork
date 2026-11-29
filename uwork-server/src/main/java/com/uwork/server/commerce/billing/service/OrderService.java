@@ -1,15 +1,16 @@
 package com.uwork.server.commerce.billing.service;
 
 import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
+import com.uwork.server.commerce.model.OrganizationProvisioningPort;
+import com.uwork.server.commerce.model.OrganizationSeatGuardPort;
 import com.uwork.server.commerce.payment.controller.PaymentCallbackController;
 import com.uwork.server.commerce.plan.dao.PlanRepository;
-import com.uwork.server.identity.organization.service.OrganizationSeatGuard;
 import cn.hutool.json.JSONConfig;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.platform.audit.service.AuditService;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.commerce.payment.manager.PaymentChannel;
 import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
@@ -50,7 +51,7 @@ public class OrderService {
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(java.time.ZoneOffset.UTC);
 
     private final PlanSnapshotService snapshots;
-    private final OrganizationSeatGuard seatGuard;
+    private final OrganizationSeatGuardPort seatGuard;
     private final JdbcTemplate jdbc;
     private final BillingSubjectRepository subjects;
     private final FulfillmentService fulfillment;
@@ -65,7 +66,7 @@ public class OrderService {
             BillingSubjectRepository subjects,
             FulfillmentService fulfillment,
             PlanSnapshotService snapshots,
-            OrganizationSeatGuard seatGuard,
+            OrganizationSeatGuardPort seatGuard,
             AuditService audit,
             ClockHolder clock,
             TransactionTemplate tx,

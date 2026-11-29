@@ -1,6 +1,6 @@
 package com.uwork.server.identity.organization.service;
 
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ApiError;
 import java.util.ArrayList;
@@ -23,12 +23,12 @@ public class OrgMigrationService {
     private static final int MAX_RESEND = 3;
 
     private final JdbcTemplate jdbc;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
     private final InvitationService invitations;
 
     public OrgMigrationService(
             JdbcTemplate jdbc,
-            OperatorAuditWriter audit,
+            AuditPort audit,
             InvitationService invitations) {
         this.jdbc = jdbc;
         this.audit = audit;

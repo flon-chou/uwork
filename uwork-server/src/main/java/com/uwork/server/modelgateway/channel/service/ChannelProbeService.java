@@ -1,7 +1,7 @@
 package com.uwork.server.modelgateway.channel.service;
 
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.modelgateway.channel.service.ChannelPreflightService.PreflightResult;
 import java.time.Instant;
 import java.util.Map;
@@ -13,11 +13,11 @@ public class ChannelProbeService {
 
     private final ChannelAdminService admin;
     private final ChannelPreflightService preflight;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
     private final ChannelHealth health;
 
     public ChannelProbeService(
-            ChannelAdminService admin, ChannelPreflightService preflight, OperatorAuditWriter audit,
+            ChannelAdminService admin, ChannelPreflightService preflight, AuditPort audit,
             ChannelHealth health) {
         this.admin = admin;
         this.preflight = preflight;

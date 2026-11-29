@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import com.uwork.server.commerce.billing.service.GuardService;
 import com.uwork.server.commerce.billing.service.ReconcileJob;
 import com.uwork.server.commerce.billing.service.RoundService;
@@ -36,7 +37,7 @@ class RoundIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
     @Autowired com.uwork.server.commerce.billing.service.RoundService roundService;
     @Autowired com.uwork.server.commerce.billing.service.GuardService guard;
     @Autowired com.uwork.server.commerce.billing.service.ReconcileJob recovery;

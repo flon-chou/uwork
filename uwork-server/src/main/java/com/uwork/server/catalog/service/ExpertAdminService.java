@@ -1,7 +1,7 @@
 package com.uwork.server.catalog.service;
 
 import com.uwork.server.catalog.dao.ExpertRepository;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.catalog.dao.ExpertRepository.ExpertRow;
@@ -31,12 +31,12 @@ public class ExpertAdminService {
 
     private final ExpertRepository experts;
     private final org.springframework.transaction.support.TransactionTemplate tx;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
     private final ClockHolder clock;
     private final ObjectMapper mapper;
 
     public ExpertAdminService(
-            ExpertRepository experts, OperatorAuditWriter audit, ClockHolder clock, ObjectMapper mapper,
+            ExpertRepository experts, AuditPort audit, ClockHolder clock, ObjectMapper mapper,
             org.springframework.transaction.support.TransactionTemplate tx) {
         this.experts = experts;
         this.tx = tx;

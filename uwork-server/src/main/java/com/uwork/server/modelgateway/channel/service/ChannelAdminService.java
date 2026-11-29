@@ -8,7 +8,7 @@ import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
 import com.uwork.server.modelgateway.relay.model.ChannelUpstreamRequest;
 import com.uwork.server.common.ChannelKeyCipher;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.modelgateway.channel.service.ChannelPreflightService.PreflightResult;
@@ -28,7 +28,7 @@ public class ChannelAdminService {
 
     private final ChannelRepository channels;
     private final ChannelKeyCipher cipher;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
     private final ChannelAdapterService adapters;
     private final ChannelPreflightService preflight;
     private final ObjectMapper mapper;
@@ -36,7 +36,7 @@ public class ChannelAdminService {
     public ChannelAdminService(
             ChannelRepository channels,
             ChannelKeyCipher cipher,
-            OperatorAuditWriter audit,
+            AuditPort audit,
             ChannelAdapterService adapters,
             ChannelPreflightService preflight,
             ObjectMapper mapper) {

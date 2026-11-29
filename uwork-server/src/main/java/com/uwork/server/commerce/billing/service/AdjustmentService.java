@@ -1,6 +1,6 @@
 package com.uwork.server.commerce.billing.service;
 
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ClockHolder;
@@ -22,10 +22,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 public class AdjustmentService {
 
     private final JdbcTemplate jdbc;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
     private final ClockHolder clock;
 
-    public AdjustmentService(JdbcTemplate jdbc, OperatorAuditWriter audit, ClockHolder clock) {
+    public AdjustmentService(JdbcTemplate jdbc, AuditPort audit, ClockHolder clock) {
         this.jdbc = jdbc;
         this.audit = audit;
         this.clock = clock;

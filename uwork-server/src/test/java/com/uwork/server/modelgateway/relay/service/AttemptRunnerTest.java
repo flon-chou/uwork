@@ -25,7 +25,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.uwork.server.common.ApiError;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.platform.audit.service.AuditService;
 import com.uwork.server.commerce.billing.service.GuardService;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;

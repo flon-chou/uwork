@@ -1,7 +1,7 @@
 package com.uwork.server.commerce.plan.service;
 
 import com.uwork.server.commerce.plan.dao.PlanRepository;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.commerce.plan.dao.PlanRepository.PlanRow;
@@ -33,10 +33,10 @@ public class PlanAdminService {
             "billing_cycle", "credits_included", "bonus_credits", "validity_days", "seat_count");
 
     private final PlanRepository plans;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
     private final TransactionTemplate tx;
 
-    public PlanAdminService(PlanRepository plans, OperatorAuditWriter audit, TransactionTemplate tx) {
+    public PlanAdminService(PlanRepository plans, AuditPort audit, TransactionTemplate tx) {
         this.plans = plans;
         this.audit = audit;
         this.tx = tx;

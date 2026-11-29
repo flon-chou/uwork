@@ -6,7 +6,7 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.identity.account.dao.AccountRepository.AccountRow;
 import com.uwork.server.identity.account.dto.AuthSessionResponse;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.common.AuditPort;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -26,13 +26,13 @@ public class AdminLoginService {
     private final LoginService logins;
     private final AccountRepository accounts;
     private final SessionService sessions;
-    private final AuditService audit;
+    private final AuditPort audit;
 
     public AdminLoginService(
             LoginService logins,
             AccountRepository accounts,
             SessionService sessions,
-            AuditService audit) {
+            AuditPort audit) {
         this.logins = logins;
         this.accounts = accounts;
         this.sessions = sessions;
@@ -41,11 +41,11 @@ public class AdminLoginService {
 
     public AuthSessionResponse login(String email, String password, String ip) {
         AccountRow account =
-                logins.authenticate(email, password, ip, AuditService.AUDIT_ADMIN_LOGIN);
+                logins.authenticate(email, password, ip, AuditPort.AUDIT_ADMIN_LOGIN);
         if (!OPERATOR_ROLE.equals(accounts.findPlatformRole(account.id()))) {
             // 不暴露角色以外信息；该次尝试同样落 denied 审计（计入运营入口的 IP 限流）
             audit.appendDenied(
-                    AuditService.AUDIT_ADMIN_LOGIN,
+                    AuditPort.AUDIT_ADMIN_LOGIN,
                     account.id(),
                     ip,
                     Map.of("reason", "not_operator"));
@@ -53,7 +53,7 @@ public class AdminLoginService {
                     ApiError.ADMIN_FORBIDDEN, HttpStatus.FORBIDDEN, "仅平台运营可登录运营入口");
         }
         audit.append(
-                AuditService.AUDIT_ADMIN_LOGIN,
+                AuditPort.AUDIT_ADMIN_LOGIN,
                 account.id(),
                 ip,
                 Map.of("method", "email_password"));

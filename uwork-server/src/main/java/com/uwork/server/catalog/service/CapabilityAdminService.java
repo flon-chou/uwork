@@ -1,7 +1,7 @@
 package com.uwork.server.catalog.service;
 
 import com.uwork.server.catalog.dao.CapabilityRepository;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.catalog.dao.CapabilityRepository.CapabilityRow;
@@ -29,11 +29,20 @@ public class CapabilityAdminService {
     private static final Set<String> CAPABILITY_STATUSES = Set.of("draft", "published", "retired");
 
     private final CapabilityRepository capabilities;
+
+    /** 已发布能力 ID 集合（T3 门面：控制器不直用仓库）。 */
+    public java.util.Set<String> listPublishedCapabilityIds() {
+        return capabilities.listCapabilities(null).stream()
+                .filter(row -> "published".equals(row.status()))
+                .map(row -> row.capabilityId())
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
     private final org.springframework.transaction.support.TransactionTemplate tx;
     private final ArtifactStore store;
     private final ArtifactScanner scanner;
     private final ArtifactSigner signer;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
     private final ClockHolder clock;
     private final ObjectMapper mapper;
 
@@ -43,7 +52,7 @@ public class CapabilityAdminService {
             ArtifactStore store,
             ArtifactScanner scanner,
             ArtifactSigner signer,
-            OperatorAuditWriter audit,
+            AuditPort audit,
             ClockHolder clock,
             ObjectMapper mapper) {
         this.capabilities = capabilities;

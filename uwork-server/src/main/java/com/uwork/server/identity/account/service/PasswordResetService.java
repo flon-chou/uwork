@@ -7,9 +7,9 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.identity.account.dao.AccountRepository.AccountRow;
 import com.uwork.server.identity.account.dao.RegistrationTicketRepository.TicketRow;
-import com.uwork.server.audit.AuditService;
-import com.uwork.server.mail.MailConfigService;
-import com.uwork.server.mail.MailMessage;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.platform.mail.service.MailConfigService;
+import com.uwork.server.platform.mail.model.MailMessage;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.PasswordHasher;
 import com.uwork.server.common.ShortId;
@@ -35,7 +35,7 @@ public class PasswordResetService {
     private final AccountRepository accounts;
     private final RegistrationTicketRepository tickets;
     private final AuthSessionRepository sessions;
-    private final AuditService audit;
+    private final AuditPort audit;
     private final MailConfigService mailSender;
     private final ClockHolder clock;
     private final HumanVerificationService humanVerification;
@@ -44,7 +44,7 @@ public class PasswordResetService {
 AccountRepository accounts,
             RegistrationTicketRepository tickets,
             AuthSessionRepository sessions,
-            AuditService audit,
+            AuditPort audit,
             MailConfigService mailSender,
             ClockHolder clock,
             HumanVerificationService humanVerification) {

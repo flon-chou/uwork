@@ -5,7 +5,7 @@ import com.uwork.server.commerce.billing.service.ReconcileJob;
 import com.uwork.server.commerce.billing.service.ReconcileQueryService;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -24,14 +24,14 @@ public class ReconcileAdminController {
     private final ReconcileQueryService query;
     private final ReconcileJob job;
     private final AdjustmentService adjustments;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public ReconcileAdminController(
             ReconcileQueryService query,
             ReconcileJob job,
             AdjustmentService adjustments,
-            OperatorAuditWriter audit,
+            AuditPort audit,
             org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.query = query;
         this.job = job;

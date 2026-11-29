@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import com.uwork.server.commerce.billing.service.CallAccountService;
 import com.uwork.server.commerce.billing.service.ReconcileJob;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,7 +33,7 @@ class GuardIT extends ItBase {
     @Autowired GuardService guard;
     @Autowired com.uwork.server.commerce.billing.service.CallAccountService accounting;
     @Autowired com.uwork.server.commerce.billing.service.ReconcileJob recovery;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
 
     private String accessToken;
     private String accountId;

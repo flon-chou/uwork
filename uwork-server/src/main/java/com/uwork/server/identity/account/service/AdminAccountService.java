@@ -1,6 +1,6 @@
 package com.uwork.server.identity.account.service;
 
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.identity.account.dao.AccountRepository;
@@ -36,13 +36,13 @@ public class AdminAccountService {
 
     private final AccountRepository accounts;
     private final AuthSessionRepository sessions;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
     private final ClockHolder clock;
 
     public AdminAccountService(
             AccountRepository accounts,
             AuthSessionRepository sessions,
-            OperatorAuditWriter audit,
+            AuditPort audit,
             ClockHolder clock) {
         this.accounts = accounts;
         this.sessions = sessions;

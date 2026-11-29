@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import com.uwork.server.commerce.pricing.service.PriceAdminService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -32,7 +33,7 @@ class PriceAdminIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.commerce.pricing.service.PriceAdminService priceAdmin;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
 
     String operatorToken;
 

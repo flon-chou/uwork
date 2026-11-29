@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import com.uwork.server.commerce.billing.service.GuardService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -42,7 +43,7 @@ class MemberQuotaGuardIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
     @Autowired com.uwork.server.commerce.billing.service.GuardService guard;
     @Autowired CallAccountService accounting;
 

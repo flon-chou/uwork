@@ -1,7 +1,7 @@
 package com.uwork.server.identity.organization.controller;
 
 import com.uwork.server.identity.organization.service.OrgMigrationService;
-import com.uwork.server.platform.audit.OperatorContext;
+import com.uwork.server.platform.audit.service.OperatorContext;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;

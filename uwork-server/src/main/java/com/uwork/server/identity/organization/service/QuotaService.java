@@ -1,13 +1,14 @@
 package com.uwork.server.identity.organization.service;
 
+import com.uwork.server.platform.mail.service.MailConfigService;
 import com.uwork.server.commerce.billing.service.GuardService;
 import com.uwork.server.commerce.billing.service.LedgerService;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.commerce.billing.dao.MemberQuotaRepository;
-import com.uwork.server.mail.MailMessage;
+import com.uwork.server.platform.mail.model.MailMessage;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
 import java.time.ZoneOffset;
@@ -33,16 +34,16 @@ public class QuotaService {
     private final JdbcTemplate jdbc;
     private final OrgAccess access;
     private final MemberQuotaRepository quotas;
-    private final AuditService audit;
-    private final com.uwork.server.mail.MailConfigService mail;
+    private final AuditPort audit;
+    private final com.uwork.server.platform.mail.service.MailConfigService mail;
     private final ClockHolder clock;
 
     public QuotaService(
             JdbcTemplate jdbc,
             OrgAccess access,
             MemberQuotaRepository quotas,
-            AuditService audit,
-            com.uwork.server.mail.MailConfigService mail,
+            AuditPort audit,
+            com.uwork.server.platform.mail.service.MailConfigService mail,
             ClockHolder clock) {
         this.jdbc = jdbc;
         this.access = access;

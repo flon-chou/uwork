@@ -1,10 +1,10 @@
 package com.uwork.server.commerce.billing.service;
 
 import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
+import com.uwork.server.commerce.model.OrganizationProvisioningPort;
+import com.uwork.server.commerce.model.OrganizationSeatGuardPort;
 import com.uwork.server.commerce.plan.dao.PlanRepository;
-import com.uwork.server.identity.organization.service.OrganizationProvisioning;
-import com.uwork.server.identity.organization.service.OrganizationSeatGuard;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.platform.audit.service.AuditService;
 import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
@@ -26,18 +26,18 @@ public class FulfillmentService {
     private final BillingSubjectRepository subjects;
     private final AuditService audit;
     private final ClockHolder clock;
-    private final OrganizationProvisioning provisioning;
+    private final OrganizationProvisioningPort provisioning;
     private final com.uwork.server.commerce.plan.dao.PlanRepository plans;
-    private final OrganizationSeatGuard seatGuard;
+    private final OrganizationSeatGuardPort seatGuard;
 
     public FulfillmentService(
             JdbcTemplate jdbc,
             BillingSubjectRepository subjects,
             AuditService audit,
             ClockHolder clock,
-            OrganizationProvisioning provisioning,
+            OrganizationProvisioningPort provisioning,
             com.uwork.server.commerce.plan.dao.PlanRepository plans,
-            OrganizationSeatGuard seatGuard) {
+            OrganizationSeatGuardPort seatGuard) {
         this.jdbc = jdbc;
         this.subjects = subjects;
         this.audit = audit;

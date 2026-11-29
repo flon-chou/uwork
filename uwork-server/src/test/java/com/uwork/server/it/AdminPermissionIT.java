@@ -13,7 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
-import com.uwork.server.mail.DevLogMailSender;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 
 /**
  * 平台运营权限负例（Q-10 三点清单）：①非 operator（普通登录态/无凭证/无效令牌）对 admin 全端点族

@@ -2,7 +2,7 @@ package com.uwork.server.identity.organization.service;
 
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.common.ShortId;
 import java.sql.Timestamp;
@@ -26,11 +26,11 @@ public class OrgSpaceService {
 
     private final JdbcTemplate jdbc;
     private final OrgAccess access;
-    private final AuditService audit;
+    private final AuditPort audit;
     private final TransactionTemplate tx;
 
     public OrgSpaceService(
-            JdbcTemplate jdbc, OrgAccess access, AuditService audit, TransactionTemplate tx) {
+            JdbcTemplate jdbc, OrgAccess access, AuditPort audit, TransactionTemplate tx) {
         this.jdbc = jdbc;
         this.access = access;
         this.audit = audit;

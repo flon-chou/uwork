@@ -2,10 +2,10 @@ package com.uwork.server.identity.organization.service;
 
 import com.uwork.server.commerce.billing.service.SubscriptionRenewalPolicy;
 import com.uwork.server.commerce.plan.dao.PlanRepository;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
@@ -38,8 +38,8 @@ public class OrganizationService {
 
     private final JdbcTemplate jdbc;
     private final OrgAccess access;
-    private final AuditService audit;
-    private final OperatorAuditWriter adminAudit;
+    private final AuditPort audit;
+    private final AuditPort adminAudit;
     private final ClockHolder clock;
     private final TransactionTemplate tx;
     private final OrganizationProvisioning provisioning;
@@ -49,8 +49,8 @@ public class OrganizationService {
     public OrganizationService(
             JdbcTemplate jdbc,
             OrgAccess access,
-            AuditService audit,
-            OperatorAuditWriter adminAudit,
+            AuditPort audit,
+            AuditPort adminAudit,
             ClockHolder clock,
             TransactionTemplate tx,
             OrganizationProvisioning provisioning,

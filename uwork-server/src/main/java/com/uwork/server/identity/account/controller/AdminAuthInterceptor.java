@@ -1,7 +1,7 @@
 package com.uwork.server.identity.account.controller;
 
-import com.uwork.server.platform.audit.OperatorAuditWriter;
-import com.uwork.server.platform.audit.OperatorContext;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.platform.audit.service.OperatorContext;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.identity.account.service.AdminAccountService;
@@ -37,10 +37,10 @@ public class AdminAuthInterceptor implements HandlerInterceptor, WebMvcConfigure
 
     private final SessionResolver sessionAuth;
     private final AdminAccountService accounts;
-    private final OperatorAuditWriter auditWriter;
+    private final AuditPort auditWriter;
 
     public AdminAuthInterceptor(
-            SessionResolver sessionAuth, AdminAccountService accounts, OperatorAuditWriter auditWriter) {
+            SessionResolver sessionAuth, AdminAccountService accounts, AuditPort auditWriter) {
         this.sessionAuth = sessionAuth;
         this.accounts = accounts;
         this.auditWriter = auditWriter;

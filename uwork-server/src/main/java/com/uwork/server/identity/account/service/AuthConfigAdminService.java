@@ -1,7 +1,7 @@
 package com.uwork.server.identity.account.service;
 
 import com.uwork.server.identity.account.dao.AuthConfigRepository;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import java.util.LinkedHashMap;
@@ -23,13 +23,13 @@ public class AuthConfigAdminService {
     private final AuthConfigRepository repository;
     private final AuthConfigService composer;
     private final JdbcTemplate jdbc;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
 
     public AuthConfigAdminService(
             AuthConfigRepository repository,
             AuthConfigService composer,
             JdbcTemplate jdbc,
-            OperatorAuditWriter audit) {
+            AuditPort audit) {
         this.repository = repository;
         this.composer = composer;
         this.jdbc = jdbc;

@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.mail.dao.MailConfigRepository;
 import com.uwork.server.common.ChannelKeyCipher;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -28,8 +29,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import com.uwork.server.mail.DevLogMailSender;
-import com.uwork.server.mail.SmtpTestServer;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
+import com.uwork.server.platform.mail.service.SmtpTestServer;
 
 /**
  * 邮件配置管理面（US-PLT-19 后端）：完整发件邮箱严格校验、凭证永不回显（红负例）、
@@ -47,7 +48,7 @@ class MailConfigIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired DevLogMailSender mailBox;
     @Autowired ChannelKeyCipher cipher;
-    @Autowired com.uwork.server.mail.MailConfigRepository configs;
+    @Autowired com.uwork.server.platform.mail.dao.MailConfigRepository configs;
 
     String operatorToken;
 

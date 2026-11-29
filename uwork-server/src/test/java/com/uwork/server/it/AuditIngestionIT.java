@@ -5,7 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.uwork.server.audit.AuditChainValidator;
+import com.uwork.server.platform.audit.service.AuditChainValidator;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -23,7 +23,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import com.uwork.server.mail.DevLogMailSender;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 
 /**
  * 端侧审计哈希链上送（T04/F12；§2.6.1 链协议段）：字节协议

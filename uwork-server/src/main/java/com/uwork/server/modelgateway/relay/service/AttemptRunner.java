@@ -8,7 +8,7 @@ import com.uwork.server.modelgateway.relay.manager.Backoff;
 import com.uwork.server.modelgateway.relay.manager.UpstreamClient;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.platform.audit.service.AuditService;
 import com.uwork.server.commerce.billing.service.GuardService;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;

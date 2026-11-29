@@ -22,7 +22,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import com.uwork.server.it.support.GatewayProvision;
-import com.uwork.server.mail.DevLogMailSender;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 
 /**
  * 对账管理面（US-PLT-16 运营半边）：三口径查询与 unpaired 清单、reply_id 三源明细、frozen 恢复

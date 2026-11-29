@@ -2,7 +2,7 @@ package com.uwork.server.identity.account.service;
 
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ClockHolder;
 import java.time.Duration;
 import org.springframework.http.HttpStatus;
@@ -21,10 +21,10 @@ public class LoginRateLimiter {
     static final int IP_ATTEMPT_LIMIT = 20;
     static final Duration IP_WINDOW = Duration.ofHours(1);
 
-    private final AuditService audit;
+    private final AuditPort audit;
     private final ClockHolder clock;
 
-    public LoginRateLimiter(AuditService audit, ClockHolder clock) {
+    public LoginRateLimiter(AuditPort audit, ClockHolder clock) {
         this.audit = audit;
         this.clock = clock;
     }

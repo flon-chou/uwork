@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
  * 设备注册核心流程（幂等回读、吊销不复活、会话绑定），控制器只做输入校验与装配。
  */
 @Service
-public class DeviceService {
+public class DeviceService implements com.uwork.server.common.DevicePort {
 
     private final DeviceRepository devices;
     private final AuthSessionRepository sessions;
@@ -25,6 +25,7 @@ public class DeviceService {
     }
 
     /** 要求设备存在、属登录账号且 active；任一不满足抛 IllegalArgumentException（与原内联过滤语义一致）。 */
+    @Override
     public void requireActiveDeviceOwnedBy(String deviceId, String accountId) {
         devices.findById(deviceId)
                 .filter(row -> accountId.equals(row.accountId()))

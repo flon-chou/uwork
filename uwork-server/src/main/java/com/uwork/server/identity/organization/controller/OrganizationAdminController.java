@@ -1,7 +1,7 @@
 package com.uwork.server.identity.organization.controller;
 
-import com.uwork.server.platform.audit.OperatorAuditWriter;
-import com.uwork.server.platform.audit.OperatorContext;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.platform.audit.service.OperatorContext;
 import com.uwork.server.identity.organization.service.OrganizationService;
 import java.util.Map;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -13,7 +13,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * 运营组织端点（§7.4.6/§7.8 Q-1 登记：建组织/过渡套餐代开/暂停/恢复；operator 鉴权由
- * 拦截器收口；全程审计 OperatorAuditWriter）。
+ * 拦截器收口；全程审计 AuditPort）。
  */
 @RestController
 @RequestMapping("/api/v1/admin/organizations")

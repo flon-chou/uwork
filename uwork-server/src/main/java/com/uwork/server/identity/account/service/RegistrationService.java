@@ -12,7 +12,7 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.identity.account.dao.RegistrationTicketRepository.TicketRow;
 import com.uwork.server.identity.account.dto.AuthSessionResponse;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.PasswordHasher;
 import com.uwork.server.common.ShortId;
@@ -31,7 +31,7 @@ public class RegistrationService {
     private final VerificationCodeService verificationCodes;
     private final HumanVerificationService humanVerification;
     private final SessionService sessions;
-    private final AuditService audit;
+    private final AuditPort audit;
     private final AuthConfigService authConfig;
     private final ClockHolder clock;
     private final com.uwork.server.commerce.plan.service.TrialGrantService trialGrants;
@@ -42,7 +42,7 @@ public class RegistrationService {
             VerificationCodeService verificationCodes,
             HumanVerificationService humanVerification,
             SessionService sessions,
-            AuditService audit,
+            AuditPort audit,
             AuthConfigService authConfig,
             ClockHolder clock,
             com.uwork.server.commerce.plan.service.TrialGrantService trialGrants,

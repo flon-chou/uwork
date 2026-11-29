@@ -6,9 +6,9 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.identity.account.dao.AccountRepository.AccountRow;
 import com.uwork.server.identity.account.dto.AuthSessionResponse;
-import com.uwork.server.audit.AuditService;
-import com.uwork.server.mail.MailConfigService;
-import com.uwork.server.mail.MailMessage;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.platform.mail.service.MailConfigService;
+import com.uwork.server.platform.mail.model.MailMessage;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.PasswordHasher;
 import java.time.Duration;
@@ -25,7 +25,7 @@ public class LoginService {
 
     private final AccountRepository accounts;
     private final SessionService sessions;
-    private final AuditService audit;
+    private final AuditPort audit;
     private final LoginRateLimiter rateLimiter;
     private final MailConfigService mailSender;
     private final ClockHolder clock;
@@ -33,7 +33,7 @@ public class LoginService {
     public LoginService(
             AccountRepository accounts,
             SessionService sessions,
-            AuditService audit,
+            AuditPort audit,
             LoginRateLimiter rateLimiter,
             MailConfigService mailSender,
             ClockHolder clock) {
@@ -47,9 +47,9 @@ public class LoginService {
 
     /** 公共登录：签发 user 会话域（管理端接口不接受本域会话，软件设计 §7.10）。 */
     public AuthSessionResponse login(String email, String password, String ip) {
-        AccountRow account = authenticate(email, password, ip, AuditService.AUDIT_LOGIN);
+        AccountRow account = authenticate(email, password, ip, AuditPort.AUDIT_LOGIN);
         audit.append(
-                AuditService.AUDIT_LOGIN, account.id(), ip, Map.of("method", "email_password"));
+                AuditPort.AUDIT_LOGIN, account.id(), ip, Map.of("method", "email_password"));
         return sessions.issue(
                 account.id(), account.displayName(), account.policyVersion(), SessionPrincipal.CHANNEL_USER);
     }

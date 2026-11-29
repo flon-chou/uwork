@@ -1,10 +1,9 @@
 package com.uwork.server.catalog.controller;
 
-import com.uwork.server.catalog.dao.CapabilityRepository;
-import com.uwork.server.catalog.dao.ExpertRepository;
+import com.uwork.server.catalog.service.CapabilityAdminService;
 import com.uwork.server.catalog.service.ExpertAdminService;
 import com.uwork.server.catalog.service.LegacyDefinitionConverter;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.catalog.service.LegacyDefinitionConverter.Converted;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -27,21 +26,18 @@ public class ExpertImportController {
 
     private final LegacyDefinitionConverter converter;
     private final ExpertAdminService experts;
-    private final ExpertRepository expertRepository;
-    private final com.uwork.server.catalog.dao.CapabilityRepository capabilities;
-    private final OperatorAuditWriter audit;
+    private final CapabilityAdminService capabilities;
+    private final AuditPort audit;
     private final tools.jackson.databind.ObjectMapper mapper;
 
     public ExpertImportController(
             LegacyDefinitionConverter converter,
             ExpertAdminService experts,
-            ExpertRepository expertRepository,
-            com.uwork.server.catalog.dao.CapabilityRepository capabilities,
-            OperatorAuditWriter audit,
+            CapabilityAdminService capabilities,
+            AuditPort audit,
             tools.jackson.databind.ObjectMapper mapper) {
         this.converter = converter;
         this.experts = experts;
-        this.expertRepository = expertRepository;
         this.capabilities = capabilities;
         this.audit = audit;
         this.mapper = mapper;
@@ -137,9 +133,6 @@ public class ExpertImportController {
     }
 
     private Set<String> marketPublishedIds() {
-        return capabilities.listCapabilities(null).stream()
-                .filter(row -> "published".equals(row.status()))
-                .map(row -> row.capabilityId())
-                .collect(java.util.stream.Collectors.toSet());
+        return capabilities.listPublishedCapabilityIds();
     }
 }

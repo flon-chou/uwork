@@ -3,7 +3,7 @@ package com.uwork.server.identity.organization.service;
 import com.uwork.server.commerce.billing.service.RulesResolver;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.SessionPrincipal;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,9 +25,9 @@ public class PolicyService {
 
     private final JdbcTemplate jdbc;
     private final OrgAccess access;
-    private final AuditService audit;
+    private final AuditPort audit;
 
-    public PolicyService(JdbcTemplate jdbc, OrgAccess access, AuditService audit) {
+    public PolicyService(JdbcTemplate jdbc, OrgAccess access, AuditPort audit) {
         this.jdbc = jdbc;
         this.access = access;
         this.audit = audit;

@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import com.uwork.server.identity.account.service.SessionAuth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -344,7 +345,7 @@ class LoginIT extends ItBase {
                 .andExpect(status().isOk());
     }
 
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
 
     private String mailCode() {
         String body = mailBox.lastBody();

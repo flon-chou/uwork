@@ -1,7 +1,7 @@
 package com.uwork.server.identity.organization.service;
 
 import com.uwork.server.commerce.plan.dao.PlanRepository;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.commerce.billing.service.IdempotencyKeys;
 import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
 import com.uwork.server.common.ClockHolder;
@@ -16,13 +16,13 @@ import org.springframework.stereotype.Service;
 
 /** 组织权益写入：建团、订单与过渡代开的订阅和积分批次均引用套餐快照。 */
 @Service
-public class OrganizationProvisioning {
+public class OrganizationProvisioning implements com.uwork.server.commerce.model.OrganizationProvisioningPort {
 
     private final JdbcTemplate jdbc;
-    private final AuditService audit;
+    private final AuditPort audit;
     private final ClockHolder clock;
 
-    public OrganizationProvisioning(JdbcTemplate jdbc, AuditService audit, ClockHolder clock) {
+    public OrganizationProvisioning(JdbcTemplate jdbc, AuditPort audit, ClockHolder clock) {
         this.jdbc = jdbc;
         this.audit = audit;
         this.clock = clock;

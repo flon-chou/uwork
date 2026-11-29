@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 
 /** 组织固定席位下限：组织行锁内按 active 成员与有效 pending 邀请复核。 */
 @Component
-public class OrganizationSeatGuard {
+public class OrganizationSeatGuard implements com.uwork.server.commerce.model.OrganizationSeatGuardPort {
 
     private final JdbcTemplate jdbc;
 

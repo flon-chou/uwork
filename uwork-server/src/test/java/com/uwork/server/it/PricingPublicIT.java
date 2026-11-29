@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import com.uwork.server.commerce.pricing.service.PriceAdminService;
 import com.uwork.server.common.ShortId;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,7 +33,7 @@ class PricingPublicIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.commerce.pricing.service.PriceAdminService priceAdmin;
     @Autowired com.uwork.server.commerce.pricing.PricingAnnounceConfig announceConfig;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
     private String accessToken;
 
     @BeforeEach

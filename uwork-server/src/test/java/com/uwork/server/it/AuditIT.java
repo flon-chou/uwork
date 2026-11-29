@@ -1,5 +1,7 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.audit.service.AuditService;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -32,7 +34,7 @@ class AuditIT extends ItBase {
 
     @Autowired JdbcTemplate jdbc;
 
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
 
     @BeforeEach
     void resetState() {

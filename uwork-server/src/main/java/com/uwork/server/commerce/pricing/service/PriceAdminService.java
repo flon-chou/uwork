@@ -1,7 +1,7 @@
 package com.uwork.server.commerce.pricing.service;
 
 import com.uwork.server.commerce.pricing.dao.PriceRepository;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.commerce.pricing.dao.PriceRepository.BandRow;
 import com.uwork.server.commerce.pricing.dao.PriceRepository.PriceRow;
 import com.uwork.server.commerce.pricing.dto.DimensionPrices;
@@ -21,10 +21,10 @@ public class PriceAdminService {
     private static final Set<String> MODES = Set.of("multiplier", "absolute");
 
     private final PriceRepository prices;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
     private final ClockHolder clock;
 
-    public PriceAdminService(PriceRepository prices, OperatorAuditWriter audit, ClockHolder clock) {
+    public PriceAdminService(PriceRepository prices, AuditPort audit, ClockHolder clock) {
         this.prices = prices;
         this.audit = audit;
         this.clock = clock;

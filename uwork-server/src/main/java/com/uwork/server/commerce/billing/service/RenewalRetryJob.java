@@ -1,8 +1,9 @@
 package com.uwork.server.commerce.billing.service;
 
+import com.uwork.server.platform.mail.service.MailConfigService;
 import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.mail.MailMessage;
+import com.uwork.server.platform.mail.model.MailMessage;
 import com.uwork.server.commerce.payment.manager.PaymentChannel;
 import com.uwork.server.commerce.plan.dao.PlanRepository.PlanRow;
 import com.uwork.server.commerce.plan.dao.PlanRepository;
@@ -46,7 +47,7 @@ public class RenewalRetryJob {
     private final TransactionTemplate tx;
     private final BillingSubjectRepository subjects;
     private final List<PaymentChannel> channels;
-    private final com.uwork.server.mail.MailConfigService mail;
+    private final com.uwork.server.platform.mail.service.MailConfigService mail;
     private final ClockHolder clock;
     private final org.springframework.core.env.Environment environment;
     private final PlanRepository plans;
@@ -57,7 +58,7 @@ public class RenewalRetryJob {
             TransactionTemplate tx,
             BillingSubjectRepository subjects,
             List<PaymentChannel> channels,
-            com.uwork.server.mail.MailConfigService mail,
+            com.uwork.server.platform.mail.service.MailConfigService mail,
             ClockHolder clock,
             org.springframework.core.env.Environment environment,
             PlanRepository plans,

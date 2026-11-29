@@ -2,7 +2,7 @@ package com.uwork.server.modelgateway.channel.service;
 
 import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import java.util.Map;
@@ -18,9 +18,9 @@ public class OverlayAdminService {
 
     private final OverlayRepository overlays;
     private final ModelAdapterService models;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
 
-    public OverlayAdminService(OverlayRepository overlays, ModelAdapterService models, OperatorAuditWriter audit) {
+    public OverlayAdminService(OverlayRepository overlays, ModelAdapterService models, AuditPort audit) {
         this.overlays = overlays;
         this.models = models;
         this.audit = audit;

@@ -5,7 +5,7 @@ import com.uwork.server.commerce.billing.service.SubscriptionRenewalPolicy;
 import com.uwork.server.identity.organization.service.OrganizationService;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.platform.audit.service.AuditService;
 import com.uwork.server.common.SessionResolver;
 import com.uwork.server.common.SessionPrincipal;
 import java.util.LinkedHashMap;

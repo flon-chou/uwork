@@ -1,7 +1,7 @@
 package com.uwork.server.identity.account.controller;
 
 import com.uwork.server.identity.account.service.AdminPasswordService;
-import com.uwork.server.platform.audit.OperatorContext;
+import com.uwork.server.platform.audit.service.OperatorContext;
 import com.uwork.server.identity.account.dto.AdminPasswordChangeRequest;
 import jakarta.validation.Valid;
 import java.util.Map;

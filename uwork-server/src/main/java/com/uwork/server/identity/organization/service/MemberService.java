@@ -4,7 +4,7 @@ import com.uwork.server.commerce.billing.service.GuardService;
 import com.uwork.server.commerce.billing.service.RoundService;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.audit.AuditService;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
 import com.uwork.server.common.ClockHolder;
@@ -30,7 +30,7 @@ public class MemberService {
 
     private final JdbcTemplate jdbc;
     private final OrgAccess access;
-    private final AuditService audit;
+    private final AuditPort audit;
     private final BillingSubjectRepository subjects;
     private final ClockHolder clock;
     private final TransactionTemplate tx;
@@ -38,7 +38,7 @@ public class MemberService {
     public MemberService(
             JdbcTemplate jdbc,
             OrgAccess access,
-            AuditService audit,
+            AuditPort audit,
             BillingSubjectRepository subjects,
             ClockHolder clock,
             TransactionTemplate tx) {

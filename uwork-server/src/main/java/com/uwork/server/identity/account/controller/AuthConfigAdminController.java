@@ -1,7 +1,7 @@
 package com.uwork.server.identity.account.controller;
 
 import com.uwork.server.identity.account.service.AuthConfigAdminService;
-import com.uwork.server.platform.audit.OperatorContext;
+import com.uwork.server.platform.audit.service.OperatorContext;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;

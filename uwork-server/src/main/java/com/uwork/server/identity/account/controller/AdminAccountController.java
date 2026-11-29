@@ -1,8 +1,8 @@
 package com.uwork.server.identity.account.controller;
 
 import com.uwork.server.identity.account.service.AdminAccountService;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
-import com.uwork.server.platform.audit.OperatorContext;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.platform.audit.service.OperatorContext;
 import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 运营账号管理端点（US-PLT-18；软件设计 §7.8/§7.10；运营端双入口计划 T3）：列表检索、授权/回收、
- * 停用/恢复。operator＋admin 会话域鉴权由拦截器收口；全部写操作落审计（OperatorAuditWriter）。
+ * 停用/恢复。operator＋admin 会话域鉴权由拦截器收口；全部写操作落审计（AuditPort）。
  */
 @RestController
 @RequestMapping("/api/v1/admin/accounts")

@@ -1,8 +1,8 @@
 package com.uwork.server.commerce.pricing.controller;
 
 import com.uwork.server.commerce.pricing.PricingAnnounceConfig;
-import com.uwork.server.platform.audit.OperatorContext;
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.platform.audit.service.OperatorContext;
+import com.uwork.server.common.AuditPort;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -18,9 +18,9 @@ import tools.jackson.databind.JsonNode;
 public class PricingAdminController {
 
     private final PricingAnnounceConfig config;
-    private final OperatorAuditWriter audit;
+    private final AuditPort audit;
 
-    public PricingAdminController(PricingAnnounceConfig config, OperatorAuditWriter audit) {
+    public PricingAdminController(PricingAnnounceConfig config, AuditPort audit) {
         this.config = config;
         this.audit = audit;
     }

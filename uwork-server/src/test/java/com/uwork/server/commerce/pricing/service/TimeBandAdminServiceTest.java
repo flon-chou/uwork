@@ -8,7 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.uwork.server.platform.audit.OperatorAuditWriter;
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.commerce.pricing.dao.PriceRepository.BandRow;
 import com.uwork.server.commerce.pricing.dao.PriceRepository.PriceRow;
 import java.math.BigDecimal;
@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 class TimeBandAdminServiceTest {
 
     private final PriceRepository prices = mock(PriceRepository.class);
-    private final OperatorAuditWriter audit = mock(OperatorAuditWriter.class);
+    private final AuditPort audit = mock(AuditPort.class);
     private final TimeBandAdminService service =
             new TimeBandAdminService(prices, audit);
 

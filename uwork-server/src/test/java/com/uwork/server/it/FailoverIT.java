@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import com.uwork.server.modelgateway.channel.service.ChannelHealth;
 import com.uwork.server.modelgateway.relay.service.GatewayAccessLogger;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,7 +53,7 @@ class FailoverIT extends ItBase {
     @Autowired ChannelRouter router;
     @Autowired io.micrometer.core.instrument.MeterRegistry registry;
     @Autowired com.uwork.server.modelgateway.channel.service.ChannelHealth health;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
 
     private FakeUpstreamServer upstream;
     private HttpServer stopper;

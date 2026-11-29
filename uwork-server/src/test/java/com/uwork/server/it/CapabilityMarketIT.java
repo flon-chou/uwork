@@ -21,7 +21,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import com.uwork.server.mail.DevLogMailSender;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import tools.jackson.databind.ObjectMapper;
 
 /** 市场消费面（§3.17）：draft/retired 不可见（CAPABILITY_NOT_FOUND）、kind 过滤分页、下载登录态。 */

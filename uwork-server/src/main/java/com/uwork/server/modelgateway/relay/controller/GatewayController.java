@@ -1,7 +1,7 @@
 package com.uwork.server.modelgateway.relay.controller;
 
 import com.uwork.server.modelgateway.adapter.service.GatewayCodec;
-import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
+import com.uwork.server.modelgateway.adapter.service.ModelCatalogService;
 import com.uwork.server.modelgateway.relay.manager.Backoff;
 import com.uwork.server.modelgateway.relay.model.AnthropicMessagesRequest;
 import com.uwork.server.modelgateway.relay.model.GatewayCallLog;
@@ -58,7 +58,7 @@ public class GatewayController {
 
     private final AdmissionService admission;
     private final ChannelRouter router;
-    private final ModelAdapterService models;
+    private final ModelCatalogService models;
     private final AttemptRunner attemptRunner;
     private final GatewayCodec codec;
     private final GuardService guard;
@@ -71,7 +71,7 @@ public class GatewayController {
     public GatewayController(
             AdmissionService admission,
             ChannelRouter router,
-            ModelAdapterService models,
+            ModelCatalogService models,
             AttemptRunner attemptRunner,
             GatewayCodec codec,
             GuardService guard,

@@ -4,16 +4,14 @@ import com.uwork.server.commerce.pricing.model.PriceBandDO;
 import com.uwork.server.commerce.pricing.model.PriceDO;
 import com.uwork.server.commerce.pricing.model.ProviderPriceDO;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
-import com.uwork.server.modelgateway.adapter.model.ModelAdapterMetadata;
-import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
+import com.uwork.server.modelgateway.adapter.service.ModelCatalogService;
 import com.uwork.server.modelgateway.adapter.service.ModelDisplayName;
-import com.uwork.server.modelgateway.adapter.service.ModelWindowPolicy;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.modelgateway.channel.service.OverlayAdminService;
 import com.uwork.server.commerce.pricing.dto.PricingView;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.modelgateway.adapter.service.ModelAdapterService.ModelSnapshot;
+import com.uwork.server.modelgateway.adapter.service.ModelCatalogService.ModelSnapshot;
 import com.uwork.server.modelgateway.adapter.dto.AdminModelView;
 import com.uwork.server.modelgateway.adapter.dto.AdminModelView.ProviderCost;
 import com.uwork.server.modelgateway.adapter.dto.ModelDefaultsRequest;
@@ -43,13 +41,13 @@ public class AdminModelController {
     private static final Set<String> DEFAULT_FIELDS =
             Set.of("is_available", "default_level", "display_name");
 
-    private final ModelAdapterService models;
+    private final ModelCatalogService models;
     private final OverlayAdminService overlayAdmin;
     private final com.uwork.server.commerce.pricing.service.PriceQueryService prices;
     private final ClockHolder clock;
 
     public AdminModelController(
-            ModelAdapterService models,
+            ModelCatalogService models,
             OverlayAdminService overlayAdmin,
             com.uwork.server.commerce.pricing.service.PriceQueryService prices,
             ClockHolder clock) {
@@ -77,14 +75,9 @@ public class AdminModelController {
     }
 
     private AdminModelView toView(ModelSnapshot snapshot, Instant now) {
-        ModelAdapterMetadata metadata = snapshot.metadata();
         OverlayDO overlay = snapshot.overlay();
         PriceDO price = prices.findEffective(snapshot.modelId(), now).orElse(null);
-        String defaultLevel = overlay == null
-                ? metadata == null ? "medium" : metadata.defaultLevel()
-                : overlay.defaultLevel();
-        Integer defaultWindowTokens = ModelWindowPolicy
-                .defaultWindowTokens(metadata == null ? null : metadata.contextSize());
+        String defaultLevel = overlay == null ? "medium" : overlay.defaultLevel();
         List<TimeBandEntry> bands = price == null
                 ? List.of()
                 : prices.listEffectiveBands(price.modelId(), price.rateVersion(), now).stream()
@@ -104,13 +97,9 @@ public class AdminModelController {
                 label,
                 displayNameOverride,
                 snapshot.provider(),
-                metadata == null ? null : metadata.contextSize(),
-                metadata == null ? List.of() : metadata.supportedLevels(),
                 snapshot.state(),
                 overlay != null && overlay.isAvailable(),
                 defaultLevel,
-                defaultWindowTokens,
-                metadata == null ? null : metadata.defaultLevel(),
                 price == null ? null : price.minChargeCredits(),
                 price == null ? null : price.rateVersion(),
                 price == null ? null : ReferencePriceMaterializer.referencePrice(dimensions(price)),

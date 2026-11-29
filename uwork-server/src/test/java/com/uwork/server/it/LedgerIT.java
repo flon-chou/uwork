@@ -3,10 +3,10 @@ package com.uwork.server.it;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.uwork.server.billing.CreditLotRepository;
-import com.uwork.server.billing.IdempotencyKeys;
-import com.uwork.server.billing.LedgerService;
-import com.uwork.server.billing.MemberQuotaRepository;
+import com.uwork.server.commerce.billing.dao.CreditLotRepository;
+import com.uwork.server.commerce.billing.service.IdempotencyKeys;
+import com.uwork.server.commerce.billing.service.LedgerService;
+import com.uwork.server.commerce.billing.dao.MemberQuotaRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;

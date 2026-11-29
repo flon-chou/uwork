@@ -1,7 +1,7 @@
 package com.uwork.server.gateway;
 
 import com.uwork.server.common.RecoveryProbeAccessor;
-import com.uwork.server.billing.CallAccountService;
+import com.uwork.server.commerce.billing.service.CallAccountService;
 import java.math.BigDecimal;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;

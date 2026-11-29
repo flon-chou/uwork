@@ -4,7 +4,7 @@ import com.uwork.server.identity.device.service.GatewayTokenAuthenticator;
 
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.billing.UsageObserver;
+import com.uwork.server.commerce.billing.service.UsageObserver;
 import com.uwork.server.gateway.ErrorClassifier.Class;
 import com.uwork.server.gateway.UpstreamClient.UpstreamResponse;
 import java.io.IOException;

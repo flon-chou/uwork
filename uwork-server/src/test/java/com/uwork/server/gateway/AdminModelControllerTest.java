@@ -6,8 +6,8 @@ import static org.mockito.Mockito.when;
 
 import com.uwork.server.gateway.ModelAdapterService.ModelSnapshot;
 import com.uwork.server.gateway.OverlayRepository.OverlayRow;
-import com.uwork.server.pricing.PriceRepository;
-import com.uwork.server.pricing.PriceRepository.PriceRow;
+import com.uwork.server.commerce.pricing.dao.PriceRepository;
+import com.uwork.server.commerce.pricing.dao.PriceRepository.PriceRow;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
 import java.time.Clock;

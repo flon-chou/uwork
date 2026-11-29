@@ -7,7 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import cn.hutool.crypto.digest.DigestUtil;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import com.uwork.server.billing.ReconcileJob;
+import com.uwork.server.commerce.billing.service.ReconcileJob;
 import com.uwork.server.it.support.FakeUpstreamServer;
 import com.uwork.server.it.support.GatewayProvision;
 import java.io.IOException;

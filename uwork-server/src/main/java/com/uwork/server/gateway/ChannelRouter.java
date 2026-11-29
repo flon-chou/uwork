@@ -2,7 +2,7 @@ package com.uwork.server.gateway;
 
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.pricing.PriceRepository;
+import com.uwork.server.commerce.pricing.dao.PriceRepository;
 import com.uwork.server.common.ClockHolder;
 import java.time.Instant;
 import java.util.ArrayList;

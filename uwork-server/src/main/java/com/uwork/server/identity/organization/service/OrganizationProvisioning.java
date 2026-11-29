@@ -1,8 +1,9 @@
 package com.uwork.server.identity.organization.service;
 
+import com.uwork.server.commerce.plan.dao.PlanRepository;
 import com.uwork.server.audit.AuditService;
-import com.uwork.server.billing.IdempotencyKeys;
-import com.uwork.server.plan.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.commerce.billing.service.IdempotencyKeys;
+import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;

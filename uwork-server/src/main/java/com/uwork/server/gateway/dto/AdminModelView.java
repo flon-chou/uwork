@@ -1,6 +1,7 @@
 package com.uwork.server.gateway.dto;
 
-import com.uwork.server.pricing.dto.PricingView.TimeBandEntry;
+import com.uwork.server.commerce.pricing.dto.PricingView;
+import com.uwork.server.commerce.pricing.dto.PricingView.TimeBandEntry;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;

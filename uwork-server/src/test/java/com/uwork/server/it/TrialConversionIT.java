@@ -1,5 +1,7 @@
 package com.uwork.server.it;
 
+import com.uwork.server.commerce.billing.service.RenewalRetryJob;
+import com.uwork.server.commerce.billing.service.SubscriptionExpiryJob;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -8,8 +10,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.uwork.server.common.ApiException;
-import com.uwork.server.billing.GuardService;
-import com.uwork.server.plan.TrialGrantService;
+import com.uwork.server.commerce.billing.service.GuardService;
+import com.uwork.server.commerce.plan.service.TrialGrantService;
 import java.math.BigDecimal;
 import java.security.KeyPairGenerator;
 import java.util.Base64;
@@ -46,8 +48,8 @@ class TrialConversionIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
     @Autowired TrialGrantService trialGrants;
-    @Autowired com.uwork.server.billing.SubscriptionExpiryJob expiryJob;
-    @Autowired com.uwork.server.billing.RenewalRetryJob renewalJob;
+    @Autowired com.uwork.server.commerce.billing.service.SubscriptionExpiryJob expiryJob;
+    @Autowired com.uwork.server.commerce.billing.service.RenewalRetryJob renewalJob;
     @Autowired GuardService guard;
 
     @BeforeEach

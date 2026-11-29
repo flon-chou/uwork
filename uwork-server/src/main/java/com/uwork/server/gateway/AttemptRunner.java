@@ -3,7 +3,7 @@ package com.uwork.server.gateway;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.audit.AuditService;
-import com.uwork.server.billing.GuardService;
+import com.uwork.server.commerce.billing.service.GuardService;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;

@@ -1,11 +1,13 @@
 package com.uwork.server.it;
 
+import com.uwork.server.commerce.billing.service.CallAccountService;
+import com.uwork.server.commerce.billing.service.ReconcileJob;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.uwork.server.common.ApiException;
-import com.uwork.server.billing.GuardService;
-import com.uwork.server.billing.dto.GuardVerdict;
+import com.uwork.server.commerce.billing.service.GuardService;
+import com.uwork.server.commerce.billing.dto.GuardVerdict;
 import com.uwork.server.it.support.GatewayProvision;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,8 +30,8 @@ class GuardIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired GuardService guard;
-    @Autowired com.uwork.server.billing.CallAccountService accounting;
-    @Autowired com.uwork.server.billing.ReconcileJob recovery;
+    @Autowired com.uwork.server.commerce.billing.service.CallAccountService accounting;
+    @Autowired com.uwork.server.commerce.billing.service.ReconcileJob recovery;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
 
     private String accessToken;

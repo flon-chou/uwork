@@ -1,15 +1,16 @@
 package com.uwork.server.gateway;
 
+import com.uwork.server.commerce.pricing.dto.PricingView;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.gateway.ModelAdapterService.ModelSnapshot;
 import com.uwork.server.gateway.dto.AdminModelView;
 import com.uwork.server.gateway.dto.AdminModelView.ProviderCost;
 import com.uwork.server.gateway.dto.ModelDefaultsRequest;
-import com.uwork.server.pricing.PriceRepository;
-import com.uwork.server.pricing.RatioMaterializer;
-import com.uwork.server.pricing.dto.DimensionPrices;
-import com.uwork.server.pricing.dto.PricingView.TimeBandEntry;
+import com.uwork.server.commerce.pricing.dao.PriceRepository;
+import com.uwork.server.commerce.pricing.service.RatioMaterializer;
+import com.uwork.server.commerce.pricing.dto.DimensionPrices;
+import com.uwork.server.commerce.pricing.dto.PricingView.TimeBandEntry;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
 import java.time.Instant;

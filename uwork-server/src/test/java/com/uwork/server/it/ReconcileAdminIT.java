@@ -1,5 +1,8 @@
 package com.uwork.server.it;
 
+import com.uwork.server.commerce.billing.dao.ReconcileRunRepository;
+import com.uwork.server.commerce.billing.service.CallAccountService;
+import com.uwork.server.commerce.billing.service.ReconcileJob;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -34,9 +37,9 @@ class ReconcileAdminIT extends ItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired DevLogMailSender mailBox;
     @Autowired org.springframework.context.ApplicationContext context;
-    @Autowired com.uwork.server.billing.ReconcileJob reconcile;
-    @Autowired com.uwork.server.billing.CallAccountService accounting;
-    @Autowired com.uwork.server.billing.ReconcileRunRepository runs;
+    @Autowired com.uwork.server.commerce.billing.service.ReconcileJob reconcile;
+    @Autowired com.uwork.server.commerce.billing.service.CallAccountService accounting;
+    @Autowired com.uwork.server.commerce.billing.dao.ReconcileRunRepository runs;
     @Autowired com.uwork.server.gateway.MeteringEndpoint metering;
 
     String operatorToken;
@@ -483,7 +486,7 @@ class ReconcileAdminIT extends ItBase {
         // P-13＋T08：每日/每小时 @Scheduled＋恢复扫描调度注册在案（ReconcileJob 三方法带注解＋上下文启用调度）
         int scheduled = 0;
         for (java.lang.reflect.Method method :
-                com.uwork.server.billing.ReconcileJob.class.getDeclaredMethods()) {
+                com.uwork.server.commerce.billing.service.ReconcileJob.class.getDeclaredMethods()) {
             if (method.isAnnotationPresent(
                     org.springframework.scheduling.annotation.Scheduled.class)) {
                 scheduled++;

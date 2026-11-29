@@ -6,8 +6,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.hutool.crypto.digest.DigestUtil;
-import com.uwork.server.billing.CallAccountService;
-import com.uwork.server.billing.ReconcileJob;
+import com.uwork.server.commerce.billing.service.CallAccountService;
+import com.uwork.server.commerce.billing.service.ReconcileJob;
 import com.uwork.server.it.support.FakeUpstreamServer;
 import com.uwork.server.it.support.GatewayProvision;
 import java.math.BigDecimal;

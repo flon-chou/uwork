@@ -1,5 +1,7 @@
 package com.uwork.server.it;
 
+import com.uwork.server.commerce.billing.service.RenewalRetryJob;
+import com.uwork.server.commerce.billing.service.SubscriptionExpiryJob;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -9,7 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.uwork.server.common.ApiException;
-import com.uwork.server.billing.GuardService;
+import com.uwork.server.commerce.billing.service.GuardService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.security.KeyPairGenerator;
@@ -52,8 +54,8 @@ class PersonalSubscriptionIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
-    @Autowired com.uwork.server.billing.RenewalRetryJob renewalJob;
-    @Autowired com.uwork.server.billing.SubscriptionExpiryJob expiryJob;
+    @Autowired com.uwork.server.commerce.billing.service.RenewalRetryJob renewalJob;
+    @Autowired com.uwork.server.commerce.billing.service.SubscriptionExpiryJob expiryJob;
     @Autowired GuardService guard;
 
     @BeforeEach

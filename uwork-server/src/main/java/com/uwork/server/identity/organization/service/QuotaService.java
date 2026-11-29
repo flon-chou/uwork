@@ -1,10 +1,12 @@
 package com.uwork.server.identity.organization.service;
 
+import com.uwork.server.commerce.billing.service.GuardService;
+import com.uwork.server.commerce.billing.service.LedgerService;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.audit.AuditService;
 import com.uwork.server.common.SessionPrincipal;
-import com.uwork.server.billing.MemberQuotaRepository;
+import com.uwork.server.commerce.billing.dao.MemberQuotaRepository;
 import com.uwork.server.mail.MailMessage;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;

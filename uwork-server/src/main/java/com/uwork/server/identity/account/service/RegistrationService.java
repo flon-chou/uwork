@@ -1,5 +1,6 @@
 package com.uwork.server.identity.account.service;
 
+import com.uwork.server.commerce.plan.service.TrialGrantService;
 import com.uwork.server.identity.account.dao.AccountRepository;
 import com.uwork.server.identity.account.dao.RegistrationTicketRepository;
 import com.uwork.server.identity.organization.service.InvitationService;
@@ -33,7 +34,7 @@ public class RegistrationService {
     private final AuditService audit;
     private final AuthConfigService authConfig;
     private final ClockHolder clock;
-    private final com.uwork.server.plan.TrialGrantService trialGrants;
+    private final com.uwork.server.commerce.plan.service.TrialGrantService trialGrants;
     private final InvitationService invitations;
 
     public RegistrationService(
@@ -44,7 +45,7 @@ public class RegistrationService {
             AuditService audit,
             AuthConfigService authConfig,
             ClockHolder clock,
-            com.uwork.server.plan.TrialGrantService trialGrants,
+            com.uwork.server.commerce.plan.service.TrialGrantService trialGrants,
             InvitationService invitations) {
         this.accounts = accounts;
         this.verificationCodes = verificationCodes;

@@ -2,7 +2,7 @@ package com.uwork.server.gateway;
 
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.pricing.PriceRepository;
+import com.uwork.server.commerce.pricing.dao.PriceRepository;
 import com.uwork.server.common.ClockHolder;
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,7 +28,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** 模型适配元数据代码资产与商业就绪状态推导。 */
 @Service
-public class ModelAdapterService {
+public class ModelAdapterService implements com.uwork.server.commerce.model.ModelReadiness {
 
     private static final Resource SEEDS = new ClassPathResource("db/model_adapter_seeds.json");
     private static final Set<String> LEVELS = Set.of("off", "low", "medium", "high", "max");

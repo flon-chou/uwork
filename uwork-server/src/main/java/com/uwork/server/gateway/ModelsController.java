@@ -4,7 +4,7 @@ import com.uwork.server.common.SessionResolver;
 import com.uwork.server.gateway.ModelAdapterService.ModelSnapshot;
 import com.uwork.server.gateway.dto.ModelView;
 import com.uwork.server.gateway.dto.ModelView.EffectivePrice;
-import com.uwork.server.pricing.PriceRepository;
+import com.uwork.server.commerce.pricing.dao.PriceRepository;
 import com.uwork.server.common.ClockHolder;
 import java.util.LinkedHashMap;
 import java.util.List;

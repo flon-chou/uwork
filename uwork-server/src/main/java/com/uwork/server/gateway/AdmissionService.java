@@ -1,14 +1,17 @@
 package com.uwork.server.gateway;
 
+import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
+import com.uwork.server.commerce.billing.dto.GuardVerdict;
+import com.uwork.server.commerce.billing.service.RulesResolver;
 import com.uwork.server.identity.device.service.GatewayTokenAuthenticator;
 
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.billing.GuardService;
-import com.uwork.server.billing.PricingSnapshot;
-import com.uwork.server.pricing.PriceRepository;
-import com.uwork.server.billing.SettleBatchRepository;
-import com.uwork.server.billing.SettleBatchRepository.BatchRow;
+import com.uwork.server.commerce.billing.service.GuardService;
+import com.uwork.server.commerce.billing.service.PricingSnapshot;
+import com.uwork.server.commerce.pricing.dao.PriceRepository;
+import com.uwork.server.commerce.billing.dao.SettleBatchRepository;
+import com.uwork.server.commerce.billing.dao.SettleBatchRepository.BatchRow;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
 import java.sql.Timestamp;
@@ -55,8 +58,8 @@ public class AdmissionService {
     private final SettleBatchRepository batches;
     private final GuardService guard;
     private final PriceRepository prices;
-    private final com.uwork.server.billing.RulesResolver rules;
-    private final com.uwork.server.billing.BillingSubjectRepository subjects;
+    private final com.uwork.server.commerce.billing.service.RulesResolver rules;
+    private final com.uwork.server.commerce.billing.dao.BillingSubjectRepository subjects;
     private final JdbcTemplate jdbc;
     private final ClockHolder clock;
     private final org.springframework.transaction.support.TransactionTemplate tx;
@@ -69,8 +72,8 @@ public class AdmissionService {
             SettleBatchRepository batches,
             GuardService guard,
             PriceRepository prices,
-            com.uwork.server.billing.RulesResolver rules,
-            com.uwork.server.billing.BillingSubjectRepository subjects,
+            com.uwork.server.commerce.billing.service.RulesResolver rules,
+            com.uwork.server.commerce.billing.dao.BillingSubjectRepository subjects,
             JdbcTemplate jdbc,
             ClockHolder clock,
             org.springframework.transaction.support.TransactionTemplate tx,
@@ -177,9 +180,9 @@ public class AdmissionService {
         // 5+6. 统一守卫与 admitted 落库同一主体事务（F17：资格/额度检查与写入原子；
         // 网络等待全在事务外）。首触初始化在事务外（T07 F19）。
         subjects.ensure(batch.ownerType(), batch.ownerId());
-        record AdmitOutcome(com.uwork.server.billing.dto.GuardVerdict stopped, Admission admission) {}
+        record AdmitOutcome(com.uwork.server.commerce.billing.dto.GuardVerdict stopped, Admission admission) {}
         AdmitOutcome outcome = tx.execute(status -> {
-            com.uwork.server.billing.dto.GuardVerdict verdict = guard.verdictInTx(batch);
+            com.uwork.server.commerce.billing.dto.GuardVerdict verdict = guard.verdictInTx(batch);
             if (verdict.should_stop()) {
                 return new AdmitOutcome(verdict, null);
             }

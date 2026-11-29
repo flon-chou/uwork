@@ -1,5 +1,7 @@
 package com.uwork.server.identity.organization.service;
 
+import com.uwork.server.commerce.billing.service.SubscriptionRenewalPolicy;
+import com.uwork.server.commerce.plan.dao.PlanRepository;
 import com.uwork.server.platform.audit.OperatorAuditWriter;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
@@ -7,8 +9,8 @@ import com.uwork.server.audit.AuditService;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
-import com.uwork.server.plan.PlanRepository.PlanSnapshotRow;
-import com.uwork.server.plan.PlanSnapshotService;
+import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.commerce.plan.service.PlanSnapshotService;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -327,7 +329,7 @@ public class OrganizationService {
             throw new ApiException(ApiError.ORG_NOT_FOUND, HttpStatus.NOT_FOUND, "组织无在期订阅");
         }
         Map<String, Object> current = currentRows.get(0);
-        com.uwork.server.billing.SubscriptionRenewalPolicy.requireRenewable(
+        com.uwork.server.commerce.billing.service.SubscriptionRenewalPolicy.requireRenewable(
                 "organization", String.valueOf(current.get("audience")),
                 String.valueOf(current.get("billing_cycle")));
         boolean previous = Boolean.TRUE.equals(current.get("renew_enabled"));

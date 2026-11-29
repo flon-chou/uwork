@@ -2,8 +2,8 @@ package com.uwork.server.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.uwork.server.billing.PricingSnapshot;
-import com.uwork.server.pricing.dto.DimensionPrices;
+import com.uwork.server.commerce.billing.service.PricingSnapshot;
+import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.util.ArrayList;

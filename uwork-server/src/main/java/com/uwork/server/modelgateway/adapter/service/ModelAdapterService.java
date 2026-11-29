@@ -257,7 +257,6 @@ public class ModelAdapterService implements com.uwork.server.commerce.model.Mode
 
     private ModelAdapterMetadata parse(JsonNode node) {
         String modelId = requiredText(node, "model_id");
-        String label = requiredText(node, "label");
         String provider = requiredText(node, "provider");
         JsonNode context = node.path("context_size");
         if ((!context.isInt() && !context.isLong()) || context.longValue() <= 0) {
@@ -302,7 +301,7 @@ public class ModelAdapterService implements com.uwork.server.commerce.model.Mode
             throw new IllegalStateException("模型适配元数据 thinking_ineffective_risk 必须是布尔值：" + modelId);
         }
         return new ModelAdapterMetadata(
-                modelId, label, provider, context.longValue(), List.copyOf(supported), defaultLevel,
+                modelId, provider, context.longValue(), List.copyOf(supported), defaultLevel,
                 Collections.unmodifiableMap(mappings), risk.asBoolean());
     }
 

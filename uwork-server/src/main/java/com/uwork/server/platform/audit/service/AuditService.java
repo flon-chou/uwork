@@ -3,6 +3,7 @@ package com.uwork.server.platform.audit.service;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
+import cn.hutool.json.JSONConfig;
 import cn.hutool.json.JSONUtil;
 import com.uwork.server.common.ShortId;
 import java.sql.Timestamp;
@@ -114,7 +115,8 @@ public class AuditService implements com.uwork.server.common.AuditPort {
                 null,
                 null,
                 null,
-                JSONUtil.toJsonStr(metadata));
+                JSONUtil.toJsonStr(
+                        metadata, JSONConfig.create().setIgnoreNullValue(false)));
     }
 
     /** 端侧设备批次整批入库（链已由 AuditChainValidator 校验；断链批次在入口整体拒绝）。 */

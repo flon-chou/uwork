@@ -12,4 +12,5 @@ public record OverlayDO(
             String modelId,
             boolean isAvailable,
             String defaultLevel,
+            String displayName,
             Timestamp updatedAt) {}

@@ -10,6 +10,7 @@ import java.util.List;
 public record AdminModelView(
         String model_id,
         String label,
+        String display_name,
         String provider,
         Long context_size,
         List<String> supported_levels,

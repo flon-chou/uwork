@@ -6,6 +6,7 @@ import com.uwork.server.commerce.pricing.model.ProviderPriceDO;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.modelgateway.adapter.model.ModelAdapterMetadata;
 import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
+import com.uwork.server.modelgateway.adapter.service.ModelDisplayName;
 import com.uwork.server.modelgateway.adapter.service.ModelWindowPolicy;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.modelgateway.channel.service.OverlayAdminService;
@@ -40,7 +41,7 @@ import tools.jackson.databind.JsonNode;
 public class AdminModelController {
 
     private static final Set<String> DEFAULT_FIELDS =
-            Set.of("is_available", "default_level");
+            Set.of("is_available", "default_level", "display_name");
 
     private final ModelAdapterService models;
     private final OverlayAdminService overlayAdmin;
@@ -68,7 +69,9 @@ public class AdminModelController {
     AdminModelView updateDefaults(@PathVariable("model_id") String modelId, @RequestBody JsonNode body) {
         ModelDefaultsRequest request = parse(body);
         models.snapshot(modelId);
-        overlayAdmin.publish(modelId, request.isAvailable(), request.defaultLevel());
+        overlayAdmin.publish(
+                modelId, request.isAvailable(), request.defaultLevel(),
+                request.displayName(), request.displayNamePresent());
         Instant now = clock.now();
         return toView(models.snapshot(modelId), now);
     }
@@ -92,9 +95,14 @@ public class AdminModelController {
                 .stream()
                 .map(AdminModelController::toProviderCost)
                 .toList();
+        String displayNameOverride = overlay == null ? null : overlay.displayName();
+        String label = displayNameOverride != null
+                ? displayNameOverride
+                : ModelDisplayName.of(snapshot.modelId());
         return new AdminModelView(
                 snapshot.modelId(),
-                metadata == null ? snapshot.modelId() : metadata.label(),
+                label,
+                displayNameOverride,
                 snapshot.provider(),
                 metadata == null ? null : metadata.contextSize(),
                 metadata == null ? List.of() : metadata.supportedLevels(),
@@ -161,7 +169,14 @@ public class AdminModelController {
         if (level == null || !level.isTextual() || level.asText().isBlank()) {
             throw rejected("default_level 必须是非空字符串");
         }
-        return new ModelDefaultsRequest(available.asBoolean(), level.asText());
+        boolean displayNamePresent = body.has("display_name");
+        JsonNode displayName = body.get("display_name");
+        if (displayNamePresent && !displayName.isTextual()) {
+            throw rejected("display_name 必须是字符串");
+        }
+        return new ModelDefaultsRequest(
+                available.asBoolean(), level.asText(),
+                displayNamePresent ? displayName.asText() : null, displayNamePresent);
     }
 
     private static ApiException rejected(String detail) {

@@ -7,7 +7,7 @@ import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-/** business_model_overlay 只读写上架状态与默认思考档（默认窗口 tokens 由系统计算，不入库）。 */
+/** business_model_overlay 读写上架状态、默认思考档与可空显示名覆盖。 */
 @Repository
 public class OverlayRepository {
 
@@ -20,35 +20,37 @@ public class OverlayRepository {
 
     public void upsert(OverlayDO row) {
         jdbc.update(
-                "INSERT INTO business_model_overlay (model_id, is_available, default_level)"
-                        + " VALUES (?, ?, ?)"
+                "INSERT INTO business_model_overlay (model_id, is_available, default_level, display_name)"
+                        + " VALUES (?, ?, ?, ?)"
                         + " ON DUPLICATE KEY UPDATE is_available = VALUES(is_available),"
-                        + " default_level = VALUES(default_level)",
-                row.modelId(), row.isAvailable(), row.defaultLevel());
+                        + " default_level = VALUES(default_level), display_name = VALUES(display_name)",
+                row.modelId(), row.isAvailable(), row.defaultLevel(), row.displayName());
     }
 
     public List<OverlayDO> list() {
         return jdbc.query(
-                "SELECT model_id, is_available, default_level, updated_at"
+                "SELECT model_id, is_available, default_level, display_name, updated_at"
                         + " FROM business_model_overlay ORDER BY model_id",
                 (rs, i) ->
                         new OverlayDO(
                                 rs.getString(1),
                                 rs.getBoolean(2),
                                 rs.getString(3),
-                                rs.getTimestamp(4)));
+                                rs.getString(4),
+                                rs.getTimestamp(5)));
     }
 
     public Optional<OverlayDO> find(String modelId) {
         return jdbc.query(
-                        "SELECT model_id, is_available, default_level, updated_at"
+                        "SELECT model_id, is_available, default_level, display_name, updated_at"
                                 + " FROM business_model_overlay WHERE model_id = ?",
                         (rs, i) ->
                                 new OverlayDO(
                                         rs.getString(1),
                                         rs.getBoolean(2),
                                         rs.getString(3),
-                                        rs.getTimestamp(4)),
+                                        rs.getString(4),
+                                        rs.getTimestamp(5)),
                         modelId)
                 .stream()
                 .findFirst();

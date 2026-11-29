@@ -4,6 +4,7 @@ import com.uwork.server.commerce.pricing.model.PriceDO;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.modelgateway.adapter.model.ModelAdapterMetadata;
 import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
+import com.uwork.server.modelgateway.adapter.service.ModelDisplayName;
 import com.uwork.server.modelgateway.adapter.service.ModelWindowPolicy;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.common.SessionResolver;
@@ -57,9 +58,12 @@ public class ModelsController {
         Integer defaultWindowTokens = ModelWindowPolicy
                 .defaultWindowTokens(metadata == null ? null : metadata.contextSize());
         String displayGroup = metadata == null ? snapshot.provider() : metadata.provider();
+        String label = overlay != null && overlay.displayName() != null
+                ? overlay.displayName()
+                : ModelDisplayName.of(snapshot.modelId());
         return new ModelView(
                 snapshot.modelId(),
-                metadata == null ? snapshot.modelId() : metadata.label(),
+                label,
                 snapshot.provider(),
                 metadata == null ? null : metadata.contextSize(),
                 metadata == null ? List.of() : metadata.supportedLevels(),

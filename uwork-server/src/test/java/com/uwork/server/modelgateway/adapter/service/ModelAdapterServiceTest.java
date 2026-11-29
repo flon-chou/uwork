@@ -36,6 +36,24 @@ class ModelAdapterServiceTest {
     }
 
     @Test
+    void metadataLoadsWithoutDisplayLabel(@TempDir Path tempDir) throws Exception {
+        Path seeds = tempDir.resolve("seeds-without-label.json");
+        Files.writeString(seeds, """
+                {"models":[
+                  {"model_id":"auto-name","provider":"deepseek","context_size":1000,
+                   "supported_levels":["off"],"default_level":"off",
+                   "level_map":{"off":{}},"thinking_ineffective_risk":false}
+                ]}
+                """);
+
+        ModelAdapterMetadata metadata = service(new FileSystemResource(seeds))
+                .metadata("auto-name").orElseThrow();
+
+        assertThat(metadata.modelId()).isEqualTo("auto-name");
+        assertThat(metadata.provider()).isEqualTo("deepseek");
+    }
+
+    @Test
     void emptySeedIsAllowed(@TempDir Path tempDir) throws Exception {
         Path seeds = tempDir.resolve("empty-seeds.json");
         Files.writeString(seeds, "{\"models\":[]}");
@@ -51,10 +69,10 @@ class ModelAdapterServiceTest {
         Path seeds = tempDir.resolve("seeds.json");
         Files.writeString(seeds, """
                 {"models":[
-                  {"model_id":"duplicate","label":"甲","provider":"deepseek","context_size":1000,
+                  {"model_id":"duplicate","provider":"deepseek","context_size":1000,
                    "supported_levels":["off"],"default_level":"off",
                    "level_map":{"off":{}},"thinking_ineffective_risk":false},
-                  {"model_id":"duplicate","label":"乙","provider":"deepseek","context_size":2000,
+                  {"model_id":"duplicate","provider":"deepseek","context_size":2000,
                    "supported_levels":["off"],"default_level":"off",
                    "level_map":{"off":{}},"thinking_ineffective_risk":false}
                 ]}
@@ -70,7 +88,7 @@ class ModelAdapterServiceTest {
         Path seeds = tempDir.resolve("seeds.json");
         Files.writeString(seeds, """
                 {"models":[
-                  {"model_id":"bad-level","label":"甲","provider":"deepseek","context_size":1000,
+                  {"model_id":"bad-level","provider":"deepseek","context_size":1000,
                    "supported_levels":["ultra"],"default_level":"ultra",
                    "level_map":{"ultra":{}},"thinking_ineffective_risk":false}
                 ]}
@@ -86,7 +104,7 @@ class ModelAdapterServiceTest {
         Path seeds = tempDir.resolve("unknown-field.json");
         Files.writeString(seeds, """
                 {"models":[
-                  {"model_id":"bad-field","label":"甲","provider":"deepseek","context_size":1000,
+                  {"model_id":"bad-field","provider":"deepseek","context_size":1000,
                    "supported_levels":["off"],"default_level":"off",
                    "level_map":{"off":{"unknown_thinking_field":true}},"thinking_ineffective_risk":false}
                 ]}
@@ -103,7 +121,7 @@ class ModelAdapterServiceTest {
         Path seeds = tempDir.resolve("provider-field.json");
         Files.writeString(seeds, """
                 {"models":[
-                  {"model_id":"bad-provider-field","label":"甲","provider":"deepseek","context_size":1000,
+                  {"model_id":"bad-provider-field","provider":"deepseek","context_size":1000,
                    "supported_levels":["off"],"default_level":"off",
                    "level_map":{"off":{"top_k":5}},"thinking_ineffective_risk":false}
                 ]}
@@ -120,7 +138,7 @@ class ModelAdapterServiceTest {
         Path seeds = tempDir.resolve("seeds-legacy-ratio.json");
         Files.writeString(seeds, """
                 {"models":[
-                  {"model_id":"legacy-ratio","label":"甲","provider":"deepseek","context_size":1000,
+                  {"model_id":"legacy-ratio","provider":"deepseek","context_size":1000,
                    "supported_levels":["off"],"default_level":"off","default_window_ratio":0.91,
                    "level_map":{"off":{}},"thinking_ineffective_risk":false}
                 ]}

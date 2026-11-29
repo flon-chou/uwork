@@ -166,7 +166,7 @@ class PricingPublicIT extends ItBase {
 
         mvc.perform(get("/api/v1/models").header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].label").value("DeepSeek Chat"))
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].label").value("Deepseek-Chat"))
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].context_size").value(1_000_000))
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_level").value("high"))
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_window_tokens").value(200_000))

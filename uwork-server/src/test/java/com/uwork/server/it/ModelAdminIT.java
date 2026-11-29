@@ -3,6 +3,7 @@ package com.uwork.server.it;
 import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -14,6 +15,8 @@ import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -89,7 +92,8 @@ class ModelAdminIT extends ItBase {
 
         JsonNode ready = findModel(listModels(), "deepseek-chat");
         assertThat(ready.path("state").asText()).isEqualTo("ready");
-        assertThat(ready.path("label").asText()).isEqualTo("DeepSeek Chat");
+        assertThat(ready.path("label").asText()).isEqualTo("Deepseek-Chat");
+        assertThat(ready.path("display_name").isNull()).isTrue();
         assertThat(ready.path("context_size").asLong()).isEqualTo(1_000_000);
         assertThat(ready.path("rate_version").asInt()).isEqualTo(1);
         assertThat(ready.path("min_charge_credits").asDouble()).isEqualTo(0.1);
@@ -104,6 +108,98 @@ class ModelAdminIT extends ItBase {
         assertThat(ready.path("provider_costs").isArray()).isTrue();
         assertThat(ready.path("channel_ids").isArray()).isTrue();
         assertThat(ready.path("channel_ids")).hasSize(1);
+    }
+
+    @Test
+    void displayNameOverridePersistsUntilClearedAndWritesBeforeAfterAudit() throws Exception {
+        String accessToken = ItAccounts.registerUser(
+                mvc, mailBox, jdbc, "model-display-viewer@example.com");
+
+        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"is_available\":true,\"default_level\":\"high\","
+                                + "\"display_name\":\"  运营显示名  \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.label").value("运营显示名"))
+                .andExpect(jsonPath("$.display_name").value("运营显示名"));
+        assertThat(jdbc.queryForObject(
+                "SELECT display_name FROM business_model_overlay WHERE model_id = ?",
+                String.class, "deepseek-chat")).isEqualTo("运营显示名");
+        mvc.perform(get("/api/v1/models")
+                        .header("Authorization", ItAccounts.bearer(accessToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].label").value("运营显示名"));
+
+        // 缺省字段保持旧覆盖；空字符串清空覆盖并恢复自动命名。
+        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"is_available\":true,\"default_level\":\"high\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.label").value("运营显示名"))
+                .andExpect(jsonPath("$.display_name").value("运营显示名"));
+        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"is_available\":true,\"default_level\":\"high\",\"display_name\":\"\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.label").value("Deepseek-Chat"))
+                .andExpect(jsonPath("$.display_name").value(nullValue()));
+        assertThat(jdbc.queryForObject(
+                "SELECT display_name FROM business_model_overlay WHERE model_id = ?",
+                String.class, "deepseek-chat")).isNull();
+        mvc.perform(get("/api/v1/models")
+                        .header("Authorization", ItAccounts.bearer(accessToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].label")
+                        .value("Deepseek-Chat"));
+
+        List<Map<String, Object>> audits = audits("admin.model.defaults.updated");
+        assertThat(audits).hasSize(3);
+        JsonNode first = metadata(audits.get(0));
+        assertThat(first.path("before").isMissingNode()).isTrue();
+        assertThat(first.path("after").path("display_name").asText()).isEqualTo("运营显示名");
+        JsonNode omitted = metadata(audits.get(1));
+        assertThat(omitted.path("before").path("display_name").asText()).isEqualTo("运营显示名");
+        assertThat(omitted.path("after").path("display_name").asText()).isEqualTo("运营显示名");
+        JsonNode cleared = metadata(audits.get(2));
+        assertThat(cleared.path("before").path("display_name").asText()).isEqualTo("运营显示名");
+        assertThat(cleared.path("after").has("display_name")).isTrue();
+        assertThat(cleared.path("after").path("display_name").isNull()).isTrue();
+    }
+
+    @Test
+    void displayNameRejectsNonTextualOverlongAndControlCharacters() throws Exception {
+        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"is_available\":true,\"default_level\":\"high\","
+                                + "\"display_name\":\"合法显示名\"}"))
+                .andExpect(status().isOk());
+
+        for (String displayName : List.of("null", "123", "\"" + "名".repeat(97) + "\"",
+                "\"含\\n换行\"")) {
+            mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"is_available\":true,\"default_level\":\"high\","
+                                    + "\"display_name\":" + displayName + "}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("GATEWAY_PARAM_REJECTED"));
+        }
+        assertThat(jdbc.queryForObject(
+                "SELECT display_name FROM business_model_overlay WHERE model_id = ?",
+                String.class, "deepseek-chat")).isEqualTo("合法显示名");
+        assertThat(audits("admin.model.defaults.updated")).hasSize(1);
+
+        mvc.perform(put("/api/v1/admin/models/deepseek-chat/defaults")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"is_available\":true,\"default_level\":\"high\","
+                                + "\"display_name\":\"  " + "名".repeat(96) + "  \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.display_name").value("名".repeat(96)));
     }
 
     @Test
@@ -162,6 +258,17 @@ class ModelAdminIT extends ItBase {
                 .andExpect(status().isOk());
         assertThat(findModel(listModels(), "custom-model").path("state").asText())
                 .isEqualTo("disabled");
+    }
+
+    private List<Map<String, Object>> audits(String action) {
+        return jdbc.queryForList(
+                "SELECT actor_type, actor_id, subject_type, subject_id, outcome, metadata"
+                        + " FROM system_audit_event WHERE action = ? ORDER BY occurred_at, id",
+                action);
+    }
+
+    private static JsonNode metadata(Map<String, Object> audit) {
+        return JSON.readTree(String.valueOf(audit.get("metadata")));
     }
 
     private JsonNode listModels() throws Exception {

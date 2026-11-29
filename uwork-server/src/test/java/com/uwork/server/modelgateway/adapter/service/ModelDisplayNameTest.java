@@ -1,0 +1,26 @@
+package com.uwork.server.modelgateway.adapter.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+
+/** 模型 ID 自动显示名规则。 */
+class ModelDisplayNameTest {
+
+    @Test
+    void capitalizesEachSegmentWithoutChangingSeparatorsDotsOrDigits() {
+        assertThat(ModelDisplayName.of("qwen3.8-flash")).isEqualTo("Qwen3.8-Flash");
+        assertThat(ModelDisplayName.of("deepseek-chat")).isEqualTo("Deepseek-Chat");
+        assertThat(ModelDisplayName.of("gpt-4o-mini")).isEqualTo("Gpt-4o-Mini");
+        assertThat(ModelDisplayName.of("custom_model")).isEqualTo("Custom_Model");
+        assertThat(ModelDisplayName.of("  gPT__4.1 mini\tTURBO  "))
+                .isEqualTo("Gpt__4.1 Mini\tTurbo");
+    }
+
+    @Test
+    void fallsBackToOriginalIdentifierForNullOrBlankInput() {
+        assertThat(ModelDisplayName.of(null)).isNull();
+        assertThat(ModelDisplayName.of("")).isEmpty();
+        assertThat(ModelDisplayName.of("   ")).isEqualTo("   ");
+    }
+}

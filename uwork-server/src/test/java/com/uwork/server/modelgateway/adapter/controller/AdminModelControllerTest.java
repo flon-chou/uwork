@@ -34,12 +34,12 @@ class AdminModelControllerTest {
         ModelAdapterService models = mock(ModelAdapterService.class);
         com.uwork.server.commerce.pricing.service.PriceQueryService prices = mock(com.uwork.server.commerce.pricing.service.PriceQueryService.class);
         ModelAdapterMetadata metadata = new ModelAdapterMetadata(
-                "model-a", "模型 A", "deepseek", 128_000,
+                "model-a", "deepseek", 128_000,
                 List.of("low", "high"), "high",
                 Map.of("low", Map.of("reasoning_effort", "low"),
                         "high", Map.of("reasoning_effort", "high")),
                 false);
-        OverlayDO overlay = new OverlayDO("model-a", true, "low", null);
+        OverlayDO overlay = new OverlayDO("model-a", true, "low", null, null);
         when(models.snapshots()).thenReturn(List.of(new ModelSnapshot(
                 "model-a", metadata, overlay, "ready", null, "deepseek", List.of("ch1"), 0)));
         PriceDO price = new PriceDO(
@@ -56,6 +56,8 @@ class AdminModelControllerTest {
         JsonNode view = mapper.valueToTree(controller.list().getFirst());
 
         assertThat(view.path("cache_in_prompt_tokens").asBoolean()).isFalse();
+        assertThat(view.path("label").asText()).isEqualTo("Model-A");
+        assertThat(view.path("display_name").isNull()).isTrue();
         assertThat(view.path("ratio").isMissingNode()).isTrue();
         assertThat(view.path("reference_price_credits_per_ktok").decimalValue().doubleValue())
                 .isEqualTo(1.25);

@@ -241,6 +241,17 @@ class FailoverIT extends ItBase {
     }
 
     @Test
+    void 同request_id重放返回409() throws Exception {
+        seedCustomChannel("first", "deepseek", upstream.baseUrl(), "openai");
+        precheck(replyId);
+        String body = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        call(gatewayToken, replyId, "req-fo-replay", body);
+        MvcResult replayed = callExpectStatus(gatewayToken, replyId, "req-fo-replay", body, 409);
+        assertThat(replayed.getResponse().getContentAsString()).contains("BILLING_CALL_REPLAYED");
+        assertThat(upstream.requestCount()).isEqualTo(1);
+    }
+
+    @Test
     void 访问日志每次调用一行且零正文() throws Exception {
         seedCustomChannel("log", "deepseek", upstream.baseUrl(), "openai");
         upstream.setSseScript(java.util.List.of(

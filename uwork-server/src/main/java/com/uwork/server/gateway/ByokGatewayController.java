@@ -147,8 +147,7 @@ public class ByokGatewayController {
             String replyId, String requestId, String digest) {
         if (digest.equals(row.digest()) && device.accountId().equals(row.accountId())
                 && replyId.equals(row.replyId())) {
-            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
-                    .body(out -> out.write(replayMarker(requestId)));
+            throw ReplayResponder.replayed(requestId);
         }
         throw new ApiException(ApiError.BILLING_CALL_CONFLICT, HttpStatus.CONFLICT,
                 "request_id 内容/归属冲突");
@@ -236,13 +235,5 @@ public class ByokGatewayController {
     private static String hostOf(String baseUrl) {
         String host = URI.create(baseUrl).getHost();
         return host == null ? "" : host;
-    }
-
-    private static byte[] replayMarker(String requestId) {
-        ObjectNode marker = MAPPER.createObjectNode();
-        marker.put("request_id", requestId);
-        marker.put("status", "in_flight");
-        marker.put("replayed", true);
-        return MAPPER.writeValueAsBytes(marker);
     }
 }

@@ -114,7 +114,7 @@ class ByokGatewayIT extends ItBase {
         if (replay.getRequest().isAsyncStarted()) {
             replay = mvc.perform(asyncDispatch(replay)).andReturn();
         }
-        assertThat(replay.getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("\"replayed\":true");
+        assertThat(replay.getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("BILLING_CALL_REPLAYED");
         assertThat(upstream.requestCount()).isEqualTo(hits);
 
         MvcResult conflict = byokChat("reply-1", "req-1", upstream.baseUrl(), "sk-user",

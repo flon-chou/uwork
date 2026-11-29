@@ -155,8 +155,8 @@ public class GatewayController {
         }
         Admission adm = admission.admit(token, replyId, requestId, model, digest, stream, candidates);
         if (adm.replayed()) {
-            StreamingResponseBody body = out -> out.write(replayMarker(requestId));
-            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
+            metrics.replay();
+            throw ReplayResponder.replayed(adm.requestId());
         }
         if (recoveryProbe != null) {
             recoveryProbe.blockAt("ADMITTED_BEFORE_SEND"); // T08 恢复-1 注入点：已准入、未发送
@@ -294,10 +294,5 @@ public class GatewayController {
 
     private static int rawBodyLength(String digest, byte[] rawBody) {
         return rawBody == null ? 0 : rawBody.length;
-    }
-
-    private static byte[] replayMarker(String requestId) {
-        return ("{\"request_id\":\"" + requestId + "\",\"status\":\"in_flight\",\"replayed\":true}")
-                .getBytes(StandardCharsets.UTF_8);
     }
 }

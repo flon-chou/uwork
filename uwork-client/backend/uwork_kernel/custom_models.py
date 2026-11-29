@@ -178,6 +178,8 @@ class ByokAnthropicGatewayModel(AnthropicChatModel):
                 )
             kwargs["credential"] = credential.model_copy(update={"api_key": SecretStr(token)})
         kwargs.setdefault("context_size", row.context_size)
+        # 重放契约（§6.3.3）：关闭 SDK 自动重试，重试只留内核自身一层
+        kwargs.setdefault("max_retries", 0)
         super().__init__(**kwargs)
         self.preference_key = BYOK_MODEL_PREFIX + row.id
 

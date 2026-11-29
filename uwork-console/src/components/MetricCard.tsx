@@ -1,7 +1,7 @@
 // MetricCard（console-ui.md §6）：概览指标卡——标签 + 数值（等宽字体）+ 可选图标/说明；点击钻取。
 
 import {Card, Statistic, theme} from 'antd';
-import type {ReactNode} from 'react';
+import {isValidElement, type ReactNode} from 'react';
 
 export default function MetricCard({
   label,
@@ -28,10 +28,29 @@ export default function MetricCard({
       className={emphasis ? 'uw-metric-card-emphasis' : undefined}
       hoverable={Boolean(onClick)}
       onClick={onClick}
+      // 键盘可达（T10）：可点击卡声明 link 语义并支持 Enter/Space
+      role={onClick ? 'link' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={
+        onClick
+          ? (event => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onClick();
+              }
+            })
+          : undefined
+      }
       styles={{body: {padding: token.paddingMD}}}>
       <Statistic
         title={label}
-        value={typeof value === 'string' || typeof value === 'number' ? value : String(value)}
+        // Statistic 的 value 仅接受 string/number；节点值经 valueRender 直通，避免被 String() 化
+        value={typeof value === 'string' || typeof value === 'number' ? value : 0}
+        valueRender={
+          typeof value === 'string' || typeof value === 'number'
+            ? undefined
+            : () => (isValidElement(value) ? value : String(value ?? ''))
+        }
         suffix={suffix}
         prefix={icon}
         loading={loading}
@@ -39,10 +58,19 @@ export default function MetricCard({
           fontFamily: token.fontFamilyCode,
           fontWeight: emphasis ? token.fontWeightStrong : undefined,
           color: emphasis ? token.colorError : undefined,
+          // 长值可换行，不撑破卡片（O5 同源约束）
+          overflowWrap: 'anywhere',
+          whiteSpace: 'normal',
         }}}
       />
       {hint && (
-        <div style={{color: token.colorTextTertiary, fontSize: token.fontSizeSM, marginTop: token.marginXS}}>
+        <div style={{
+          color: token.colorTextTertiary,
+          fontSize: token.fontSizeSM,
+          marginTop: token.marginXS,
+          overflowWrap: 'anywhere',
+          whiteSpace: 'normal',
+        }}>
           {hint}
         </div>
       )}

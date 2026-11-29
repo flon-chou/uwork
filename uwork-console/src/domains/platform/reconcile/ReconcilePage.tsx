@@ -2,13 +2,14 @@
 // （阶段 4 T11 承接：UTC 自然月、四列分列、代开不入收入——§5.5.3 Q-5；T15：月份经
 // DatePicker（YYYY-MM 由组件保证，不再自由文本逐键触发请求）＋读取失败渲染错误态）。
 
+import {CONTROLS} from '@/theme/controls';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {Alert, Button, Card, DatePicker, Input, Space, Table, Tabs, Tag, Typography, theme} from 'antd';
 import {useState} from 'react';
 import {request, ApiRequestError} from '@/api/http';
 import SubjectActions from './SubjectActions';
 import PageHeader from '@/components/PageHeader';
-import {numericCell} from '@/components/DataTable';
+import DataTable, {numericCell} from '@/components/DataTable';
 import StatusTag from '@/components/StatusTag';
 
 interface DailyView {
@@ -84,7 +85,7 @@ function MonthlyPanel() {
           }
         />
       )}
-      <Table
+      <DataTable
         size="small"
         pagination={false}
         rowKey="month"
@@ -185,7 +186,7 @@ export default function ReconcilePage() {
                     pagination={false}
                     columns={[
                       {title: '主体', key: 'subject', render: (_, r) => `${r.owner_type}/${r.owner_id}`},
-                      {title: '状态', dataIndex: 'status', render: () => <Tag color="red">frozen</Tag>},
+                      {title: '状态', dataIndex: 'status', render: () => <StatusTag status="frozen" />},
                       {title: 'version', dataIndex: 'version'},
                       {
                         title: '操作',
@@ -235,7 +236,7 @@ export default function ReconcilePage() {
                 <Space>
                   <Input
                     placeholder="reply_id"
-                    style={{width: 280}}
+                    style={{width: CONTROLS.fieldLg}}
                     value={replyId}
                     onChange={e => setReplyId(e.target.value)}
                   />

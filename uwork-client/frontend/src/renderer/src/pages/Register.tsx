@@ -1,4 +1,5 @@
 import { Alert, Button, Form, Input, Skeleton, Typography } from "antd";
+import type { FormProps } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { authStore } from "../authStore";
@@ -19,6 +20,14 @@ export function Register() {
   const [submitting, setSubmitting] = useState(false);
   const [memoryOnly, setMemoryOnly] = useState(false);
   const { isLoading: lastAccountLoading } = useLastAccount();
+  const onFinishFailed: FormProps<{ email: string; code: string; password: string }>["onFinishFailed"] = (info) => {
+    // 聚焦首个错误字段（C9）；滚动由 scrollToFirstError 承担
+    const first = info.errorFields[0]?.name?.[0];
+    if (typeof first === "string") {
+      form.scrollToField(first);
+      document.getElementById(first)?.focus();
+    }
+  };
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -67,7 +76,13 @@ export function Register() {
 
   return (
     <AuthLayout title="注册 UWork 账号" subtitle="邮箱验证后即可开始使用本地工作台。">
-      <Form layout="vertical" form={form} onFinish={onFinish}>
+      <Form
+        layout="vertical"
+        form={form}
+        onFinish={onFinish}
+        onFinishFailed={onFinishFailed}
+        scrollToFirstError
+      >
         {memoryOnly && <Alert type="warning" showIcon title="仅本次登录有效" description="安全存储不可用，退出后需重新登录。" />}
           <Form.Item
             label="邮箱"
@@ -83,6 +98,7 @@ export function Register() {
           <Form.Item
             label="验证码"
             name="code"
+            validateTrigger={["onChange", "onBlur"]}
             rules={[
               { required: true, message: "请输入验证码" },
               { pattern: /^\d{6}$/, message: "验证码为 6 位数字" },

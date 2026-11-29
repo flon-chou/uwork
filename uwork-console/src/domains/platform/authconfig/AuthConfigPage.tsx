@@ -1,6 +1,8 @@
 // 登录与注册配置页（US-PLT-11）：九项配置、版本号与最近变更操作人、影响预览、二次确认；
 // 常量项（邮箱密码登录/邮箱注册）界面禁用（服务端同为强制——AUTH_CONSTANT_REQUIRED）。
 
+import SectionTitle from '@/components/SectionTitle';
+import {CONTROLS} from '@/theme/controls';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   Alert,
@@ -21,7 +23,7 @@ import {useEffect, useState} from 'react';
 import {ApiRequestError, request} from '@/api/http';
 import ConfirmChange from '@/components/ConfirmChange';
 import MetricCard from '@/components/MetricCard';
-import {SaveBar} from '@/domains/platform/settings/SaveBar';
+import {SaveBar, SaveBarSpacer} from '@/domains/platform/settings/SaveBar';
 
 interface AuthConfigBody {
   version: number;
@@ -239,7 +241,7 @@ export default function AuthConfigPage() {
                         name={field.key}
                         label={field.label}
                         valuePropName="checked"
-                        style={{marginBottom: 0, maxWidth: 480}}>
+                        style={{marginBottom: 0, maxWidth: CONTROLS.measure}}>
                         <Switch disabled={field.disabled} />
                       </Form.Item>
                     </Col>
@@ -256,7 +258,7 @@ export default function AuthConfigPage() {
                       name={['registration', 'email']}
                       label="邮箱注册（常量，恒开）"
                       valuePropName="checked"
-                      style={{marginBottom: 0, maxWidth: 480}}>
+                      style={{marginBottom: 0, maxWidth: CONTROLS.measure}}>
                       <Switch disabled />
                     </Form.Item>
                   </Col>
@@ -265,7 +267,7 @@ export default function AuthConfigPage() {
                       name={['registration', 'open_registration']}
                       label="开放注册总开关"
                       valuePropName="checked"
-                      style={{marginBottom: 0, maxWidth: 480}}>
+                      style={{marginBottom: 0, maxWidth: CONTROLS.measure}}>
                       <Switch />
                     </Form.Item>
                   </Col>
@@ -278,7 +280,7 @@ export default function AuthConfigPage() {
                           ? value.split(',').map(domain => domain.trim()).filter(Boolean)
                           : value
                       }
-                      style={{marginBottom: 0, maxWidth: 480}}>
+                      style={{marginBottom: 0, maxWidth: CONTROLS.measure}}>
                       <Select
                         mode="tags"
                         tokenSeparators={[',']}
@@ -291,9 +293,9 @@ export default function AuthConfigPage() {
                     <Form.Item
                       name={['registration', 'human_verification']}
                       label="人机验证"
-                      style={{marginBottom: 0, maxWidth: 480}}>
+                      style={{marginBottom: 0, maxWidth: CONTROLS.measure}}>
                       <Select
-                        style={{width: '100%', maxWidth: 200}}
+                        style={{width: '100%', maxWidth: CONTROLS.inputMd}}
                         options={[
                           {value: 'off', label: '关闭'},
                           {value: 'turnstile', label: 'Turnstile'},
@@ -312,9 +314,9 @@ export default function AuthConfigPage() {
                     <Form.Item
                       name={['login_page', 'default_method']}
                       label="登录页默认方式"
-                      style={{marginBottom: 0, maxWidth: 480}}>
+                      style={{marginBottom: 0, maxWidth: CONTROLS.measure}}>
                       <Select
-                        style={{width: '100%', maxWidth: 240}}
+                        style={{width: '100%', maxWidth: CONTROLS.inputLg}}
                         options={[
                           {value: 'email_password', label: '邮箱+密码'},
                           {value: 'phone_password', label: '手机号+密码'},
@@ -332,7 +334,7 @@ export default function AuthConfigPage() {
                           ? value.split(',').map(method => method.trim()).filter(Boolean)
                           : value
                       }
-                      style={{marginBottom: 0, maxWidth: 480}}>
+                      style={{marginBottom: 0, maxWidth: CONTROLS.measure}}>
                       <Select
                         mode="tags"
                         tokenSeparators={[',']}
@@ -356,6 +358,7 @@ export default function AuthConfigPage() {
               </Card>
             </Space>
             <SaveBar dirty={dirty} saving={saving} onSave={() => form.submit()} onReset={reset} />
+            <SaveBarSpacer />
           </>
         )}
       </Form>
@@ -383,21 +386,6 @@ export default function AuthConfigPage() {
   );
 }
 
-function SectionTitle({title, description}: {title: string; description: string}) {
-  const {token} = theme.useToken();
-  return (
-    <div>
-      <Typography.Title
-        level={3}
-        style={{fontSize: token.fontSizeLG, lineHeight: 1.4, margin: 0}}>
-        {title}
-      </Typography.Title>
-      <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
-        {description}
-      </Typography.Text>
-    </div>
-  );
-}
 
 function normalize(data: AuthConfigBody): AuthConfigBody {
   return {

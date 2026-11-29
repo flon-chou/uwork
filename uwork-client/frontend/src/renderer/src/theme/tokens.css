@@ -42,7 +42,7 @@
   --uw-text-primary: #262b26;
   --uw-text-secondary: #4c544e;
   --uw-text-nav: #3a423c;
-  --uw-text-tertiary: #5d665f;
+  --uw-text-tertiary: #4f5850;
   --uw-text-quaternary: #5d665f;
   --uw-text-disabled: rgba(38, 43, 38, 0.38);
   --uw-text-on-primary: #ffffff;
@@ -172,8 +172,8 @@
   --uw-text-primary: #edeae2;
   --uw-text-secondary: #b9c0ba;
   --uw-text-nav: #cfd5cf;
-  --uw-text-tertiary: #939c96;
-  --uw-text-quaternary: #8e978f;
+  --uw-text-tertiary: #a2aba4;
+  --uw-text-quaternary: #9aa39d;
   --uw-text-disabled: rgba(237, 234, 226, 0.34);
   --uw-text-on-primary: #08130f;
   --uw-text-on-status: #0b1210;
@@ -283,4 +283,6 @@
   --uw-gradient-text: linear-gradient(135deg, #6fd0b8, #9adfc9);
   --uw-gradient-avatar-teal: linear-gradient(135deg, #237a66, #1d5a74);
   --uw-gradient-avatar-seal: linear-gradient(135deg, #237a66, #8a3a2a);
+}
+  --uw-model-modal-max: calc(100vh - 180px);
 }

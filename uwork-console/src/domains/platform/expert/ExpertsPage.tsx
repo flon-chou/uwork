@@ -22,7 +22,7 @@ export default function ExpertsPage() {
   const refresh = () => list.refetch();
 
   return (
-    <Space direction="vertical" size={16} style={{width: '100%'}}>
+    <Space orientation="vertical" size={16} style={{width: '100%'}}>
       <PageHeader
         title="专家定义"
         description="专家定义版本化发布（草稿→发布→退役；人设仅经鉴权 detail 内存态下发）"

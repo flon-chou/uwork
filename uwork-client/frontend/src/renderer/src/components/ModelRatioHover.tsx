@@ -63,10 +63,10 @@ export function RatioDetail({ modelId }: { modelId: string }) {
 }
 
 /** 悬浮卡：悬浮展示倍率值，Popover 展开详情（挂接点＝Chat 页模型选择器行）。 */
-export function ModelRatioHover({ modelId }: { modelId: string }) {
+export function ModelRatioHover({ modelId, testId }: { modelId: string; testId?: string }) {
   return (
     <Popover content={<RatioDetail modelId={modelId} />} trigger="hover" placement="right">
-      <span data-testid={`ratio-hover-${modelId}`} className="uw-ratio-trigger">
+      <span data-testid={testId ?? `ratio-hover-${modelId}`} className="uw-ratio-trigger">
         <RatioValue modelId={modelId} />
       </span>
     </Popover>

@@ -7,7 +7,6 @@ import {
   Flex,
   Form,
   Select,
-  Slider,
   Space,
   Switch,
   Typography,
@@ -27,6 +26,7 @@ import {
 import {formatApiError} from '@/api/http';
 import ConfirmChange, {type DiffRow} from '@/components/ConfirmChange';
 import DetailDrawer from '@/components/DetailDrawer';
+import {FormGrid} from '@/components/FormGrid';
 import StatusTag from '@/components/StatusTag';
 import ModelPriceForm, {
   ModelAdvancedPriceForm,
@@ -58,7 +58,6 @@ export interface ModelConfigDrawerProps {
 interface DrawerValues extends UserPriceValues, AdvancedPriceValues, ProviderCostValues {
   is_available: boolean;
   default_level: string;
-  default_window_ratio: number;
 }
 
 type SaveStep = 'defaults' | 'price' | 'timeBand' | 'providerCost';
@@ -127,15 +126,14 @@ export default function ModelConfigDrawer({
       form.setFields([{name: 'band_end', errors: ['请同时填写分时价起始与结束时刻']}]);
       return;
     }
+    // 默认体验只提交两个业务字段；default_window_ratio 已随 V8 删除（§6.9）
     const defaults: ModelDefaultsRequest = {
       is_available: values.is_available,
       default_level: values.default_level,
-      default_window_ratio: values.default_window_ratio / 100,
     };
     const defaultsChanged =
       defaults.is_available !== model.is_available ||
-      defaults.default_level !== model.default_level ||
-      defaults.default_window_ratio !== model.default_window_ratio;
+      defaults.default_level !== model.default_level;
     const userPriceChanged = hasUserPriceChanges(model, values);
     const minimumChanged = hasMinimumChargeChange(model, values);
     const price = userPriceChanged || minimumChanged ? buildModelPriceInput(model, values) : null;
@@ -279,10 +277,10 @@ export default function ModelConfigDrawer({
               </Typography.Title>
               <Descriptions
                 size="small"
-                column={1}
+                column={2}
                 items={[
                   {key: 'state', label: '当前状态', children: <StatusTag status={model.state} label={STATE_LABELS[model.state]} />},
-                  {key: 'model', label: '模型标识', children: model.model_id},
+                  {key: 'model', label: '模型标识', children: model.model_id, span: 2},
                   {key: 'provider', label: '供应商', children: model.provider || '—'},
                   {
                     key: 'context',
@@ -293,62 +291,38 @@ export default function ModelConfigDrawer({
                     key: 'thinking',
                     label: '思考能力',
                     children: model.supported_levels.length > 0 ? model.supported_levels.join(' / ') : '不支持',
+                    span: 2,
                   },
                 ]}
               />
-              <Form.Item name="is_available" label="上架状态" valuePropName="checked">
-                <Switch />
-              </Form.Item>
-            </Flex>
-            <Flex vertical gap={16}>
-              <Typography.Title level={5} style={{marginBottom: 0}}>
-                默认体验
-              </Typography.Title>
-              <Form.Item
-                name="default_level"
-                label="默认思考档"
-                rules={[{required: model.supported_levels.length > 0, message: '请选择默认思考档'}]}>
-                <Select
-                  disabled={model.supported_levels.length === 0}
-                  placeholder={model.supported_levels.length === 0 ? '不支持思考' : '请选择思考档'}
-                  options={model.supported_levels.map(level => ({value: level, label: level}))}
-                  style={{width: 220}}
-                />
-              </Form.Item>
-              <Typography.Text id="model-default-window-label">默认窗口比例</Typography.Text>
-              <Form.Item
-                name="default_window_ratio"
-                extra="管理端与客户端统一使用模型上限的 30%～90%；非法值拒绝保存。"
-                validateFirst
-                rules={[
-                  {
-                    validator: (_, value) => {
-                      const ratio = Number(value);
-                      return Number.isFinite(ratio) && ratio >= 30 && ratio <= 90
-                        ? Promise.resolve()
-                        : Promise.reject(new Error('默认窗口比例必须在 30%～90% 之间'));
-                    },
-                  },
-                ]}>
-                <Slider
-                  ariaLabelForHandle="默认窗口比例"
-                  ariaValueTextFormatterForHandle={value => `${value}%`}
-                  min={30}
-                  max={90}
-                  marks={{30: '30%', 60: '60%', 90: '90%'}}
-                />
-              </Form.Item>
+              <FormGrid>
+                <Form.Item name="is_available" label="上架状态" valuePropName="checked">
+                  <Switch />
+                </Form.Item>
+                <Form.Item
+                  name="default_level"
+                  label="默认思考档"
+                  rules={[{required: model.supported_levels.length > 0, message: '请选择默认思考档'}]}>
+                  <Select
+                    disabled={model.supported_levels.length === 0}
+                    placeholder={model.supported_levels.length === 0 ? '不支持思考' : '请选择思考档'}
+                    options={model.supported_levels.map(level => ({value: level, label: level}))}
+                  />
+                </Form.Item>
+              </FormGrid>
               <Button
                 style={{alignSelf: 'flex-start'}}
-                disabled={model.system_default_level == null || model.system_default_window_ratio == null}
+                disabled={model.system_default_level == null}
                 onClick={() =>
                   form.setFieldsValue({
                     default_level: model.system_default_level ?? undefined,
-                    default_window_ratio: (model.system_default_window_ratio ?? 0) * 100,
                   })
                 }>
                 恢复系统默认
               </Button>
+              <Typography.Text type="secondary">
+                平台默认窗口 tokens 由系统按上下文计算（上限 200K），运营端不配置。
+              </Typography.Text>
             </Flex>
             <Flex vertical gap={16}>
               <Typography.Title level={5} style={{marginBottom: 0}}>
@@ -390,7 +364,6 @@ function initialValues(model: AdminModel): DrawerValues {
   return {
     is_available: model.is_available,
     default_level: model.default_level,
-    default_window_ratio: model.default_window_ratio * 100,
     ...userPriceInitialValues(model),
     ...advancedPriceInitialValues(model),
     ...providerCostInitialValues(model),
@@ -456,7 +429,6 @@ function buildChange(
   if (defaultsChanged && !price && !timeBand && !providerCost) {
     diffRows.push(
       {field: '默认思考档', before: model.default_level, after: defaults.default_level},
-      {field: '默认窗口比例', before: `${model.default_window_ratio * 100}%`, after: `${defaults.default_window_ratio * 100}%`},
     );
   }
   if (takingDown) {

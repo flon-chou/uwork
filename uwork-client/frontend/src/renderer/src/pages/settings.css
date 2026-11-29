@@ -1,6 +1,6 @@
 .uw-not-found {
   min-height: 48px;
-  padding: 48px 24px;
+  padding: 48px var(--uw-space-6);
   text-align: center;
 }
 .uw-not-found-code {
@@ -95,10 +95,26 @@
   gap: var(--uw-space-2);
 }
 
+.uw-model-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  margin-bottom: var(--uw-space-2);
+}
+
+.uw-model-search {
+  width: 240px;
+}
+
+.uw-model-status-filter {
+  width: 140px;
+}
+
 .uw-model-table-wrap {
   max-width: 100%;
+  max-height: var(--uw-model-modal-max);
   margin-top: var(--uw-space-3);
-  overflow-x: auto;
+  overflow: auto;
 }
 
 .uw-installed-toolbar {
@@ -132,11 +148,16 @@
 }
 
 .uw-model-savebar {
+  /* 保存条 sticky 于弹窗滚动区内，始终可达（C4） */
+  position: sticky;
+  bottom: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--uw-space-4);
   margin-top: var(--uw-space-3);
+  padding: var(--uw-space-2) 0;
+  background: var(--uw-bg-container, var(--uw-bg-base, transparent));
 }
 
 .uw-settings-split-page {
@@ -174,7 +195,7 @@
 .uw-settings-split-main {
   min-height: 0;
   overflow-y: auto;
-  padding: 16px;
+  padding: var(--uw-space-4);
 }
 
 .uw-settings-split-side {
@@ -190,15 +211,15 @@
 
 .uw-ws-detail {
   display: grid;
-  gap: 16px;
+  gap: var(--uw-space-4);
   min-width: 0;
 }
 
 .uw-ws-panel {
   display: grid;
-  gap: 12px;
+  gap: var(--uw-space-3);
   margin: 0;
-  padding: 16px;
+  padding: var(--uw-space-4);
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-container);
@@ -209,15 +230,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--uw-space-3);
 }
 
 .uw-ws-query-error {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-2) 10px;
   border-radius: var(--uw-radius-sm);
   background: var(--uw-status-error-bg);
   color: var(--uw-status-error-icon);
@@ -228,7 +249,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--uw-space-3);
   padding: 10px;
   border-radius: var(--uw-radius-sm);
   background: var(--uw-status-warning-bg);
@@ -277,4 +298,8 @@
     border-right: 0;
     border-bottom: 1px solid var(--uw-border-divider);
   }
+}
+
+.uw-empty-note {
+  margin-top: var(--uw-space-1);
 }

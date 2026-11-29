@@ -14,6 +14,10 @@
   transition: width var(--uw-t-mid) var(--uw-ease);
   overflow: hidden;
 }
+/* 持久值确认前禁用宽度过渡（C2）：首帧缓存与 IPC 校正间不产生动画式跳动 */
+.uw-sidebar[data-ready="false"] {
+  transition: none;
+}
 .uw-sidebar[data-collapsed="true"] {
   width: 0;
   border-width: 0;
@@ -184,10 +188,9 @@
   color: var(--uw-text-nav);
   padding: 0;
 }
-.uw-tree .ant-conversations-item {
+.uw-tree .ant-conversations .ant-conversations-item {
   position: relative;
   min-height: 32px;
-  padding: 4px 12px;
   border-radius: var(--uw-radius-sm);
   color: var(--uw-text-nav);
 }
@@ -223,6 +226,10 @@
   text-align: left;
   cursor: pointer;
 }
+.uw-tree .ant-conversations-group-label {
+  width: 100%;
+  min-width: 0;
+}
 .uw-tree .ant-conversations-group-collapse-trigger {
   display: none;
 }
@@ -230,13 +237,23 @@
   display: flex;
   align-items: center;
   gap: var(--uw-space-1);
+  /* 占满可用宽度且允许子项收缩（C1：标题不得逐字竖排） */
+  width: 100%;
+  min-width: 0;
 }
 .uw-conversation-group-head > button:first-child {
   flex: 1;
+  min-width: 0;
+}
+.uw-conversation-group-head > button:first-child span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .uw-tree .uw-conversation-group-add {
-  width: var(--uw-text-md);
-  height: var(--uw-text-md);
+  /* 热区 ≥24（C7） */
+  width: var(--uw-space-6);
+  height: var(--uw-space-6);
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -258,6 +275,21 @@
   height: var(--uw-text-md);
   display: inline-flex;
   flex: none;
+}
+.uw-session-activate {
+  /* 原生激活按钮（A4）：接管行容器 role=button 的键盘/读屏职责 */
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 .uw-tree .uw-ws-icon,
 .uw-tree .uw-ws-icon > .anticon {
@@ -344,7 +376,8 @@
 }
 .uw-space-node-count {
   flex: none;
-  color: var(--uw-text-quaternary);
+  /* 计数徽标是可见信息（含数字），用 secondary 而非 quaternary（对比度 ≥4.5，T17 量测） */
+  color: var(--uw-text-secondary);
   font-size: var(--uw-text-xs);
   font-variant-numeric: tabular-nums;
 }
@@ -781,4 +814,9 @@
 .uw-stat-label {
   font-size: var(--uw-text-xs);
   color: var(--uw-text-tertiary);
+}
+/* 模型管理弹窗（T13/C4）：body 限高独立滚动，保存条与表格不再撑破视口 */
+.uw-model-manage-modal .ant-modal-body {
+  max-height: var(--uw-model-modal-max);
+  overflow-y: auto;
 }

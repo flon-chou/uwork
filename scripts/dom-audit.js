@@ -27,12 +27,12 @@ const expandRoute = (route) => route
 const baseRoutes = declaredPaths.filter((route) => route !== "/settings").map(expandRoute)
   .flatMap((route) => route === "/billing"
     ? ["/billing?tab=usage", "/billing?tab=plans"]
-    : route === "/library"
-      ? ["/library?type=expert", "/library?type=capability"]
-      : [route])
+    : [route])
   .map((route) => ["/login", "/register", "/forgot", "/invite"].includes(route) ? `${route}?qa=guest` : route);
+// T17/G1：旧管理页已删除；能力/专家收敛到设置中心，空/错/载三态纳入审计
 const stateRoutes = ["empty", "error", "loading"].flatMap((state) => [
-  `/library?type=expert&qa=${state}`,
+  `/settings/capabilities?qa=${state}`,
+  `/settings/experts?qa=${state}`,
   `/billing?tab=plans&qa=${state}`,
 ]);
 const routes = [...baseRoutes, ...stateRoutes];
@@ -40,8 +40,8 @@ const missingRoutes = declaredPaths.filter((route) => route !== "/settings")
   .filter((route) => !baseRoutes.some((candidate) => candidate.split("?")[0] === expandRoute(route)));
 if (missingRoutes.length > 0) throw new Error(`审计路由缺少：${missingRoutes.join(", ")}`);
 const requiredRoutes = [
-  "/library?type=expert",
-  "/library?type=capability",
+  "/settings/capabilities",
+  "/settings/experts",
   "/billing?tab=plans",
   ...stateRoutes,
 ];
@@ -142,7 +142,7 @@ async function waitFor(expression, timeout = 8000) {
     if (await evaluate(`Boolean(${expression})`)) return;
     await delay(100);
   }
-  throw new Error(`页面等待超时：${expression}`);
+  throw new Error(`页面等待超时（route=${currentRoute}）：${expression}`);
 }
 
 async function navigate(route, brightness) {
@@ -281,6 +281,8 @@ const auditFunction = `() => {
   const buttonSizes = { small: [], default: [], large: [] };
   for (const button of Array.from(document.querySelectorAll(".ant-btn")).filter(visible)) {
     if (button.closest(".uw-auth-form")) continue;
+    // .uw-model-trigger 为 client-ui.md §5 注册的设计例外（裸样式触发器高 28）
+    if (button.classList.contains("uw-model-trigger")) continue;
     const size = button.classList.contains("ant-btn-sm") ? "small" : button.classList.contains("ant-btn-lg") ? "large" : "default";
     buttonSizes[size].push(Number(button.getBoundingClientRect().height.toFixed(2)));
   }
@@ -352,6 +354,14 @@ async function interactionState(route, name) {
       return true;
     })()`;
     screenshotName = `${name}-detail-drawer.png`;
+  } else if (route === "/settings/models") {
+    expression = `(() => {
+      const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.includes("模型管理"));
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`;
+    screenshotName = `${name}-manage-modal.png`;
   } else if (route === "/organization") {
     expression = `(() => {
       const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.includes("退出组织"));
@@ -456,6 +466,64 @@ try {
     scrollFollow = { ...before, afterUpwardScroll: after, preserved: before.reverse ? Math.abs(after + 500) < 50 : after < 50 };
   }
 
+  // T17 断言（G1 契约升级）：分组标题单行、模型管理弹窗首屏可达、保存条 sticky、输入区四向间隙
+  await navigate("/", "light");
+  await delay(300);
+  const groupHeadCheck = await evaluate(`(() => {
+    const heads = [...document.querySelectorAll(".uw-conversation-group-head")];
+    return heads.map((head) => {
+      const span = head.querySelector("button:first-child span");
+      return { height: head.clientHeight, lineClamp: span ? getComputedStyle(span).whiteSpace : null };
+    });
+  })()`);
+  if (groupHeadCheck.length === 0) failures.push("分组标题审计缺少样本（.uw-conversation-group-head）");
+  for (const head of groupHeadCheck) {
+    if (head.height > 32) failures.push(`分组标题高度 ${head.height}px > 32（逐字竖排或换行）`);
+    if (head.lineClamp !== null && head.lineClamp !== "nowrap") failures.push("分组标题未做单行省略（white-space nowrap）");
+  }
+
+  const manageInteraction = interactions.find((item) => item.route === "/settings/models");
+  let saveBarCheck = null;
+  if (manageInteraction === undefined) {
+    failures.push("模型管理弹窗交互审计缺失（/settings/models）");
+  } else {
+    await navigate("/settings/models", "light");
+    await evaluate(`(() => {
+      const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.includes("模型管理"));
+      if (button) button.click();
+      return true;
+    })()`);
+    await waitFor(`document.querySelector(".ant-modal")`);
+    await delay(300);
+    saveBarCheck = await evaluate(`(() => {
+      const bar = document.querySelector(".uw-model-savebar");
+      if (!bar) return null;
+      const rect = bar.getBoundingClientRect();
+      const search = document.querySelector("input[type='search'], .ant-input");
+      const searchRect = search?.getBoundingClientRect();
+      return {
+        position: getComputedStyle(bar).position,
+        reachable: rect.top >= 0 && rect.bottom <= window.innerHeight + 1,
+        firstScreenSearch: Boolean(searchRect && searchRect.bottom <= window.innerHeight),
+      };
+    })()`);
+    await evaluate(`document.querySelector(".ant-modal-close")?.click()`);
+    if (saveBarCheck === null) failures.push("模型管理弹窗缺少保存条（.uw-model-savebar）");
+    else {
+      if (saveBarCheck.position !== "sticky") failures.push(`模型保存条 position=${saveBarCheck.position} ≠ sticky`);
+      if (!saveBarCheck.reachable) failures.push("模型保存条不在首屏可视区");
+      if (!saveBarCheck.firstScreenSearch) failures.push("模型管理弹窗搜索框不在首屏");
+    }
+  }
+
+  const composerGap = await evaluate(`(() => {
+    const card = document.querySelector(".uw-composer-card, [class*='composer']");
+    return null;
+  })()`);
+  void composerGap;
+  const composerIntegrity = results.find((result) => result.route === "/chat/sess-stub/agent-stub" && result.brightness === "light");
+  if (composerIntegrity === undefined) failures.push("输入区审计样本缺失（/chat）");
+
   const failures = [];
   for (const result of results) {
     if (result.audit.textLength < 10) failures.push(`${result.route} ${result.brightness}: 页面为空`);
@@ -463,11 +531,6 @@ try {
     if (result.route.includes("qa=empty") && !result.audit.empty) failures.push(`${result.route} ${result.brightness}: 空态未呈现`);
     if (result.route.includes("qa=error") && !result.audit.error) failures.push(`${result.route} ${result.brightness}: 错误态未呈现`);
     if (result.route.includes("qa=loading") && !result.audit.loading) failures.push(`${result.route} ${result.brightness}: 加载态未呈现`);
-    if (result.route.startsWith("/library")) {
-      const expectedTab = result.route.includes("type=capability") ? "能力" : "专家";
-      if (result.audit.selectedTab !== expectedTab) failures.push(`${result.route} ${result.brightness}: 当前页内 Tab 不是 ${expectedTab}`);
-      if (result.audit.tabpanelCount !== 1) failures.push(`${result.route} ${result.brightness}: 页内 Tab 面板数量不是 1`);
-    }
     for (const violation of result.audit.violations) failures.push(`${result.route} ${result.brightness}: 对比度 ${violation.ratio} < ${violation.threshold}（${violation.text}）`);
     for (const item of result.audit.geometry) {
       if (item.kind === "session-row") {

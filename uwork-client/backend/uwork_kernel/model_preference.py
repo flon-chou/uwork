@@ -5,9 +5,10 @@
   钳位到 ``agent.context_config``（``compression_fallback_to_truncation=False``
   ——压缩失败宁可报错不静默截断）；在 ``next_handler()`` 之前改写即生效
   （官方每轮重建 Agent，§9.3 依据）。
-- ``clamp_window``：trigger=clamp(window/size, 0.30, 0.90)、
-  reserve=min(0.10, trigger/2)、buffer=min(0.20, trigger-0.05)；未钳位的
-  低窗口会触发官方构造校验抛错（buffer ≥ trigger 即失败），钳位后必过。
+- ``clamp_window``：trigger=clamp(window/size, 混合地板比例, 0.90)、
+  reserve=min(0.10, trigger/2)、buffer=min(0.20, trigger-0.05)；混合地板比例
+  =min(0.30, 200000/size)（2026-11-29 裁定：官方有效域 (0, 0.9]，大窗口模型
+  地板降至出厂默认，保证名义默认＝运行生效）。钳位后必过官方构造校验。
 - §9.9 平台五档→厂商字段默认映射是数据（``LEVEL_PARAM_DEFAULT``），
   T-c03 能力注册表以云端 ``level_map`` 覆盖（``level_map`` 参数注入）。
 
@@ -18,7 +19,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -28,6 +28,15 @@ from agentscope.event import CustomEvent
 from agentscope.middleware import MiddlewareBase
 from pydantic import BaseModel
 
+from uwork_kernel.model_window import (
+    DEFAULT_WINDOW_TOKENS as DEFAULT_WINDOW_TOKENS,
+)
+from uwork_kernel.model_window import (
+    WINDOW_FLOOR_TOKENS as WINDOW_FLOOR_TOKENS,
+)
+from uwork_kernel.model_window import (
+    window_floor_tokens as window_floor_tokens,
+)
 from uwork_kernel.preference_store import (
     PREFERENCE_TTL_SECONDS as PREFERENCE_TTL_SECONDS,
 )
@@ -53,6 +62,7 @@ __all__ = [
     "RoundPreference",
     "clamp_window",
     "window_bounds",
+    "window_floor_tokens",
     "clamp_window_preference",
     "translate_preference",
     "merge_parameters",
@@ -64,10 +74,8 @@ __all__ = [
 # 错误码登记（§9.4 三条硬规则「不可行则拒绝」；界面提示「请新建会话或调大窗口」）
 CONTEXT_COMPRESSION_FAILED = "CONTEXT_COMPRESSION_FAILED"
 
-# §9.4 钳位公式常数
-TRIGGER_MIN = 0.30
+# §9.4 钳位公式常数（2026-11-29 混合地板裁定：单一真源在 model_window）
 TRIGGER_MAX = 0.90
-WINDOW_FLOOR_TOKENS = 8192  # 界面滑杆下限 = ceil(max(0.30×size, 8192))
 
 
 class _Clear:
@@ -95,12 +103,17 @@ class WindowClamp:
 
 
 def clamp_window(window_tokens: int, context_size: int) -> WindowClamp:
-    """按 §9.4 公式钳位；官方校验要求 reserve < trigger 且 buffer < trigger。"""
+    """按 §9.4 公式钳位；官方校验要求 reserve < trigger 且 buffer < trigger。
+
+    混合地板（2026-11-29 裁定）：trigger 下限 = min(0.30, 200000/size)，
+    与滑杆下限 window_floor_tokens(context_size)/context_size 同源。
+    """
     if context_size <= 0:
         raise ValueError("模型上下文上限必须为正（ModelCard.context_size）")
     if window_tokens < 0:
         raise ValueError("有效窗口不能为负")
-    trigger = min(TRIGGER_MAX, max(TRIGGER_MIN, window_tokens / context_size))
+    trigger_min = min(0.30, DEFAULT_WINDOW_TOKENS / context_size)
+    trigger = min(TRIGGER_MAX, max(trigger_min, window_tokens / context_size))
     return WindowClamp(
         trigger_ratio=trigger,
         reserve_ratio=min(0.10, trigger / 2),
@@ -109,10 +122,8 @@ def clamp_window(window_tokens: int, context_size: int) -> WindowClamp:
 
 
 def window_bounds(context_size: int) -> tuple[int, int]:
-    """界面滑杆区间 ``[max(0.30×size, 8192), 0.90×size]``（§9.2/§9.4）。"""
-    return math.ceil(max(TRIGGER_MIN * context_size, WINDOW_FLOOR_TOKENS)), int(
-        TRIGGER_MAX * context_size
-    )
+    """界面滑杆区间 ``[混合地板, 0.90×size]``（§9.2/§9.4；2026-11-29 裁定）。"""
+    return window_floor_tokens(context_size), int(TRIGGER_MAX * context_size)
 
 
 def clamp_window_preference(
@@ -120,13 +131,13 @@ def clamp_window_preference(
 ) -> tuple[int, str | None]:
     """保存端钳位（§9.4 双钳位之一）：低于下限抬到下限并返回提示。
 
-    示例（US-CLI-27）：1M 模型设 200K → 非法（trigger=0.20 低于 0.30）→
-    抬到 300K 并提示；设 300K → 边界合法原值通过。
+    示例（2026-11-29 混合地板后）：1M 模型出厂默认 200K → 恰在下限，
+    原值通过；150K → 抬到 200K 并提示；950K → 压到上限 900K 并提示。
     """
     lower, upper = window_bounds(context_size)
     if window_tokens < lower:
         return lower, (
-            f"窗口低于下限：系统至少保留 10% 输出 + 20% 压缩缓冲，已抬到 {lower} tokens"
+            f"窗口低于下限：系统至少保留输出与压缩缓冲，已抬到 {lower} tokens"
         )
     if window_tokens > upper:
         return upper, f"窗口高于上限：保留 10% 给输出，已降到 {upper} tokens"

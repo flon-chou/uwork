@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
 import { Button, Popover, Segmented, Tag } from "antd";
 import { useNavigate } from "react-router";
@@ -93,6 +93,7 @@ export function ModelPicker({
 }: ModelPickerProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [tab, setTab] = useState<ModelTab>(value?.startsWith("custom:") ? "custom" : "platform");
   useEffect(() => {
     if (value?.startsWith("custom:")) setTab("custom");
@@ -135,8 +136,32 @@ export function ModelPicker({
     onChange(modelId);
     setOpen(false);
   };
+  // Escape 关闭并把焦点还给触发器；方向键在选项间移动（A4）
+  const onPanelKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setOpen(false);
+      triggerRef.current?.focus();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") {
+      return;
+    }
+    const options = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>(".uw-model-option-row"),
+    );
+    if (options.length === 0) return;
+    const index = options.findIndex((node) => node === document.activeElement);
+    let next = -1;
+    if (event.key === "ArrowDown") next = (index + 1) % options.length;
+    else if (event.key === "ArrowUp") next = (index - 1 + options.length) % options.length;
+    else if (event.key === "Home") next = 0;
+    else next = options.length - 1;
+    event.preventDefault();
+    options[next]?.focus();
+  };
   const content = (
-    <div className="uw-model-panel" role="dialog" aria-label="选择模型">
+    <div className="uw-model-panel" role="dialog" aria-label="选择模型" onKeyDown={onPanelKeyDown}>
       {customAllowed && (
         <Segmented
           block
@@ -212,10 +237,13 @@ export function ModelPicker({
       rootClassName="uw-model-popover"
     >
       <Button
+        ref={triggerRef}
         size="small"
         type="text"
         className="uw-model-trigger"
         aria-label="模型"
+        aria-haspopup="listbox"
+        aria-expanded={open}
         disabled={disabled}
       >
         {current?.label ?? value ?? "选择模型"}

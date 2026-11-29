@@ -46,7 +46,7 @@ export default function OrgPlanPage() {
     return (
       <>
         <PageHeader title="组织套餐" />
-        <Alert type="info" message="尚未加入组织" />
+        <Alert type="info" title="尚未加入组织" />
       </>
     );
   }
@@ -54,7 +54,7 @@ export default function OrgPlanPage() {
     return (
       <>
         <PageHeader title="组织套餐" />
-        <Alert type="info" message="套餐管理需要组织 owner/admin 权限" />
+        <Alert type="info" title="套餐管理需要组织 owner/admin 权限" />
       </>
     );
   }
@@ -85,7 +85,7 @@ export default function OrgPlanPage() {
         <Alert
           type="warning"
           showIcon
-          message="组织当前无在期订阅（到期 0 席位存续态）"
+          title="组织当前无在期订阅（到期 0 席位存续态）"
           description="已购积分批次按自身有效期独立有效；重新购买在售套餐可恢复席位（组织与成员关系保留）。"
         />
       )}
@@ -161,7 +161,7 @@ export default function OrgPlanPage() {
               <Col key={plan.plan_id} xs={24} sm={12} xl={8}>
                 <Card size="small" title={plan.name} styles={{body: {display: 'flex', flexDirection: 'column', gap: token.marginSM}}}>
                   <Space orientation="vertical" size={4}>
-                    <Tag color="blue">固定 {plan.seat_count} 席</Tag>
+                    <Tag>固定 {plan.seat_count} 席</Tag>
                     <span>¥{plan.price} / {plan.billing_cycle === 'monthly' ? '月' : plan.billing_cycle === 'yearly' ? '年' : '次'}</span>
                     <span>{plan.credits_included} 积分 · 赠送 {plan.bonus_credits}</span>
                     <Button type="primary" style={{marginTop: 'auto'}} onClick={() => startPay(plan)}>
@@ -175,7 +175,7 @@ export default function OrgPlanPage() {
           <Alert
             type="info"
             showIcon
-            message={`席位变更占用对照：当前 active 成员＋待接受邀请 = ${
+            title={`席位变更占用对照：当前 active 成员＋待接受邀请 = ${
               (seats?.active_used ?? 0) + (seats?.pending_invitations ?? 0)
             }；缩减低于占用将被拒绝并说明`}
           />

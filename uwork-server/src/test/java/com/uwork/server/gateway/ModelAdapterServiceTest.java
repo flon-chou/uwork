@@ -47,10 +47,10 @@ class ModelAdapterServiceTest {
         Files.writeString(seeds, """
                 {"models":[
                   {"model_id":"duplicate","label":"甲","provider":"deepseek","context_size":1000,
-                   "supported_levels":["off"],"default_level":"off","default_window_ratio":0.5,
+                   "supported_levels":["off"],"default_level":"off",
                    "level_map":{"off":{}},"thinking_ineffective_risk":false},
                   {"model_id":"duplicate","label":"乙","provider":"deepseek","context_size":2000,
-                   "supported_levels":["off"],"default_level":"off","default_window_ratio":0.5,
+                   "supported_levels":["off"],"default_level":"off",
                    "level_map":{"off":{}},"thinking_ineffective_risk":false}
                 ]}
                 """);
@@ -66,7 +66,7 @@ class ModelAdapterServiceTest {
         Files.writeString(seeds, """
                 {"models":[
                   {"model_id":"bad-level","label":"甲","provider":"deepseek","context_size":1000,
-                   "supported_levels":["ultra"],"default_level":"ultra","default_window_ratio":0.5,
+                   "supported_levels":["ultra"],"default_level":"ultra",
                    "level_map":{"ultra":{}},"thinking_ineffective_risk":false}
                 ]}
                 """);
@@ -82,7 +82,7 @@ class ModelAdapterServiceTest {
         Files.writeString(seeds, """
                 {"models":[
                   {"model_id":"bad-field","label":"甲","provider":"deepseek","context_size":1000,
-                   "supported_levels":["off"],"default_level":"off","default_window_ratio":0.5,
+                   "supported_levels":["off"],"default_level":"off",
                    "level_map":{"off":{"unknown_thinking_field":true}},"thinking_ineffective_risk":false}
                 ]}
                 """);
@@ -98,7 +98,7 @@ class ModelAdapterServiceTest {
         Files.writeString(seeds, """
                 {"models":[
                   {"model_id":"bad-provider-field","label":"甲","provider":"deepseek","context_size":1000,
-                   "supported_levels":["off"],"default_level":"off","default_window_ratio":0.5,
+                   "supported_levels":["off"],"default_level":"off",
                    "level_map":{"off":{"thinking_enable":false}},"thinking_ineffective_risk":false}
                 ]}
                 """);
@@ -109,21 +109,21 @@ class ModelAdapterServiceTest {
     }
 
     @Test
-    void windowRatioOutsideBoundsFailsStartup(@TempDir Path tempDir) throws Exception {
-        for (String ratio : new String[] {"0.29", "0.91"}) {
-            Path seeds = tempDir.resolve("seeds-" + ratio + ".json");
-            Files.writeString(seeds, """
-                    {"models":[
-                      {"model_id":"bad-ratio","label":"甲","provider":"deepseek","context_size":1000,
-                       "supported_levels":["off"],"default_level":"off","default_window_ratio":%s,
-                       "level_map":{"off":{}},"thinking_ineffective_risk":false}
-                    ]}
-                    """.formatted(ratio));
+    void removedWindowRatioSeedFieldIsIgnored(@TempDir Path tempDir) throws Exception {
+        // default_window_ratio 已随 V8 删除：种子携带旧字段不再参与启动校验（软件设计 §9.4）。
+        Path seeds = tempDir.resolve("seeds-legacy-ratio.json");
+        Files.writeString(seeds, """
+                {"models":[
+                  {"model_id":"legacy-ratio","label":"甲","provider":"deepseek","context_size":1000,
+                   "supported_levels":["off"],"default_level":"off","default_window_ratio":0.91,
+                   "level_map":{"off":{}},"thinking_ineffective_risk":false}
+                ]}
+                """);
 
-            assertThatThrownBy(() -> service(new FileSystemResource(seeds)))
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("窗口比例");
-        }
+        ModelAdapterService models = service(new FileSystemResource(seeds));
+
+        assertThat(models.metadata("legacy-ratio")).isPresent();
+        assertThat(models.metadata("legacy-ratio").orElseThrow().contextSize()).isEqualTo(1000);
     }
 
     private ModelAdapterService service() {

@@ -39,7 +39,7 @@ export function AboutPage() {
     } catch (error) { setReason(String(error)); setDownloadState("rejected"); }
   };
   return (
-    <Card data-testid="about-update" title="关于与更新">
+    <Card data-testid="about-update" title="版本与更新">
       <Typography.Paragraph>当前版本 {status?.version ?? "…"} · 更新通道 {status?.channel ?? "stable"}</Typography.Paragraph>
       <Button loading={checkState === "checking"} onClick={() => void checkNow()}>检查更新</Button>
       {checkState === "checking" && <Typography.Text role="status">正在检查更新…</Typography.Text>}

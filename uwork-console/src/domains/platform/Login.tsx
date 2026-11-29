@@ -2,6 +2,7 @@
 // 企业入口 `/login`（公共登录方式，落企业域令牌）与运营入口 `/ops/login`（运营登录端点，仅邮箱密码，
 // 落运营域令牌）。登录只验凭据，角色与会话域由服务端判定（非 operator 登运营入口 403 原样呈现）。
 
+import {CONTROLS} from '@/theme/controls';
 import {Alert, App, Button, Card, Flex, Form, Input, Typography, theme} from 'antd';
 import {useState} from 'react';
 import {ApiRequestError} from '@/api/http';
@@ -60,13 +61,21 @@ export default function Login({
 
   const {token} = theme.useToken();
   return (
-    <div style={{display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh'}}>
-      <Card style={{width: 380}}>
+    // 登录画布随主题（O16）：深色下不再残留浅灰；语义 H1 提供页面主标题
+    <div
+      style={{
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'center',
+        minHeight: '100vh',
+        background: token.colorBgLayout,
+      }}>
+      <Card style={{width: CONTROLS.loginCard}}>
         <Flex vertical gap={token.margin} align="center" style={{marginBottom: token.marginLG}}>
           <span
             style={{
-              width: 40,
-              height: 40,
+              width: token.controlHeightLG,
+              height: token.controlHeightLG,
               borderRadius: token.borderRadiusLG,
               background: token.colorPrimary,
               display: 'inline-flex',
@@ -78,7 +87,7 @@ export default function Login({
             }}>
             U
           </span>
-          <Typography.Title level={4} style={{margin: 0}}>
+          <Typography.Title level={1} style={{margin: 0, fontSize: token.fontSizeXL}}>
             {profile.title}
           </Typography.Title>
           <Typography.Text type="secondary">{profile.subtitle}</Typography.Text>

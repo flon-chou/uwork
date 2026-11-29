@@ -274,7 +274,7 @@ describe('令牌域隔离与入口域门控', () => {
     renderLayout('/ops/accounts');
     expect(await screen.findByText('ops-page-content-accounts')).toBeInTheDocument();
     // 平台运营分组标题与菜单项均直接平铺；系统设置不再展开登录/邮件二级菜单
-    ['供给', '模型', '运营', '系统', '运营账号', '系统设置'].forEach(expectVisible);
+    ['供给', '模型', '运营', '系统', '运营账号管理', '系统设置'].forEach(expectVisible);
     ['概览', '市场供给', '模型与计价', '系统配置', '治理与账务', '迁移工具'].forEach(expectAbsent);
     expect(document.querySelector('.ant-menu-submenu')).toBeNull();
     expect(document.querySelector('.ant-menu-submenu-arrow')).toBeNull();

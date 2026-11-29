@@ -32,3 +32,20 @@ describe("AppearanceGallery", () => {
     expect(container.querySelector("[style*='background-image']")).toBeNull();
   });
 });
+
+describe("AppearanceGallery 键盘（T12A/A4）", () => {
+  it("支持方向键切换并保持 roving tabindex 单一停靠点", async () => {
+    vi.stubGlobal("uwork", { settings: { setAppearance: vi.fn().mockResolvedValue({}) } });
+    appearanceStore.set("light");
+    render(<AppearanceGallery />);
+    const light = screen.getByRole("radio", { name: "浅色外观" });
+    expect(light).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("radio", { name: "跟随系统外观" })).toHaveAttribute("tabindex", "-1");
+    light.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(screen.getByRole("radio", { name: "深色外观" })).toHaveFocus();
+    expect(appearanceStore.get()).toBe("dark");
+    await userEvent.keyboard("{End}");
+    expect(screen.getByRole("radio", { name: "跟随系统外观" })).toHaveFocus();
+  });
+});

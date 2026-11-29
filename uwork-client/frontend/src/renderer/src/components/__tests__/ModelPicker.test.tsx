@@ -27,7 +27,7 @@ const model = (id: string, available = true): ModelRow => ({
   display_group: null,
   sort_order: 0,
   default_level: "off",
-  default_window_ratio: 0.8,
+  default_window_tokens: 102400,
   level_map: {},
   thinking_ineffective_risk: false,
   price: null,
@@ -220,5 +220,19 @@ describe("ModelPicker", () => {
       .toMatchObject({ kind: "error" });
     expect(modelSwitchPresentation({ status: 502, body: { status: "failed" } }))
       .toMatchObject({ kind: "error" });
+  });
+});
+
+describe("ModelPicker 键盘语义（T12A/A4）", () => {
+  it("触发器声明展开状态并支持 Escape 关闭", async () => {
+    wrapper(<ModelPicker models={[model("p1")]} value="p1" onChange={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: "模型" });
+    expect(trigger).toHaveAttribute("aria-haspopup", "listbox");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("{Escape}");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
   });
 });

@@ -27,7 +27,8 @@ const forbidden = [
   ["旧位置参数发送", /\bchat\.send\(\s*(?:sessionId\s*,|["'\d])/],
   ["概览页", /\/home\b|Home\.tsx|home\.css/],
   ["旧导航常量", /\b(NAV_GROUPS|ACCOUNT_ITEMS)\b/],
-  ["旧侧栏折叠", /uw-sidebar-collapsed|width:\s*64px/],
+  // 旧侧栏折叠＝64px 双分支渲染形态（T13 起首帧缓存键 uw-sidebar-collapsed 为新契约，见 shell 整改计划）
+  ["旧侧栏折叠", /width:\s*64px/],
   ["皮肤轴", /theme\/skins|\bskins\.ts\b|\bthemeStore\b|appearance\.theme/],
   ["独立升级页", /\bPlanUpgrade\b/],
   ["旧输入卡圆角变量", /--uw-radius-surface/],

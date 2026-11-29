@@ -36,7 +36,7 @@ export const BASE_SOLIDS: Record<EffectiveBrightness, SolidValues> = {
   light: {
     textPrimary: "#262b26",
     textSecondary: "#4c544e",
-    textTertiary: "#5d665f",
+    textTertiary: "#4f5850",
     bgContainer: "#f8f6ef",
     bgElevated: "#fffefa",
     bgCanvas: "#f3f0e9",
@@ -54,7 +54,7 @@ export const BASE_SOLIDS: Record<EffectiveBrightness, SolidValues> = {
   dark: {
     textPrimary: "#edeae2",
     textSecondary: "#b9c0ba",
-    textTertiary: "#939c96",
+    textTertiary: "#a2aba4",
     bgContainer: "#2b332a",
     bgElevated: "#343d32",
     bgCanvas: "#232921",

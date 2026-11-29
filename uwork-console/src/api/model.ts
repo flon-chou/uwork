@@ -197,9 +197,8 @@ export interface AdminModel {
   state: AdminModelState;
   is_available: boolean;
   default_level: string;
-  default_window_ratio: number;
+  default_window_tokens: number | null;
   system_default_level: string | null;
-  system_default_window_ratio: number | null;
   min_charge_credits: number | null;
   rate_version: number | null;
   ratio: number | null;
@@ -217,7 +216,6 @@ export interface AdminModel {
 export interface ModelDefaultsRequest {
   is_available: boolean;
   default_level: string;
-  default_window_ratio: number;
 }
 
 export interface UpcomingEntry {

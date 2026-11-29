@@ -3,12 +3,14 @@
 // reconcile daily·hourly·unpaired）；禁专家/制品 detail（人设/bindings 正文）与 POST 探活（副作用）；
 // 指标元数据级，不含会话正文/提示词/文件正文（REQ-QUALITY-04）。
 
+import {CONTROLS} from '@/theme/controls';
 import {useQuery} from '@tanstack/react-query';
-import {Alert, Card, Flex, Listy, Typography, theme} from 'antd';
+import {Alert, Button, Card, Flex, Listy, Typography, theme} from 'antd';
 import {useId} from 'react';
 import {useNavigate} from 'react-router';
 import DataTable from '@/components/DataTable';
 import MetricCard from '@/components/MetricCard';
+import {MetricGrid} from '@/components/MetricGrid';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
 import {listCapabilities} from '@/api/catalog';
@@ -45,6 +47,12 @@ export default function OverviewPage() {
   const unpairedTotal = unpaired.data?.total ?? 0;
   const governanceAlert = daily.isError || hourly.isError || unpaired.isError
     || (daily.data != null && !daily.data.healthy) || frozenSubjects.length > 0 || unpairedTotal > 0;
+
+  // 数据新鲜度（O14）：最早成功源的数据截至时间；无成功源显示「等待数据」
+  const updatedAts = [capabilities, experts, channels, plans, pricing, daily, hourly, unpaired]
+    .map(query => query.dataUpdatedAt)
+    .filter(at => at > 0);
+  const dataAsOf = updatedAts.length > 0 ? new Date(Math.min(...updatedAts)) : null;
 
   const metricGroups = [
     {
@@ -106,9 +114,14 @@ export default function OverviewPage() {
           type="error"
           showIcon
           style={{marginBottom: token.marginLG}}
-          title="治理指标部分读取失败（服务端错误体为准），其余指标不受影响。"
+          title="治理指标部分读取失败（服务端错误体为准），其余指标不受影响；部分源非最新。"
         />
       )}
+      <Typography.Text type="secondary" style={{display: 'block', marginBottom: token.marginLG}}>
+        {dataAsOf
+          ? `数据截至 ${dataAsOf.toLocaleTimeString('zh-CN', {hour12: false})}（最早成功源）`
+          : '等待数据'}
+      </Typography.Text>
       <Flex vertical gap={token.marginLG}>
         {metricGroups.map(group => (
           <section key={group.key} aria-labelledby={`${metricGroupId}-${group.key}`}>
@@ -118,9 +131,9 @@ export default function OverviewPage() {
               </Typography.Title>
               {group.alert && <StatusTag status="failed" label="需关注" />}
             </Flex>
-            <Flex gap={token.marginLG} wrap="wrap">
+            <MetricGrid columns={group.items.length === 3 ? 3 : 4}>
               {group.items}
-            </Flex>
+            </MetricGrid>
           </section>
         ))}
         <Flex gap={token.marginLG} wrap="wrap" align="flex-start">
@@ -132,17 +145,13 @@ export default function OverviewPage() {
                 items={todos.slice(0, 8)}
                 rowKey={(_, index) => `todo-${index}`}
                 itemRender={item => (
-                  <Flex
-                    align="center"
-                    gap={token.marginSM}
-                    justify="flex-start"
-                    style={{cursor: 'pointer'}}
-                    onClick={() => navigate(item.path)}>
+                  // 键盘可达（T10）：真实链接按钮替换可点击 div
+                  <Button type="link" style={{paddingInline: 0, height: 'auto'}} onClick={() => navigate(item.path)}>
                     <StatusTag status={item.kind === 'draft' ? 'draft' : 'failed'} />
-                    <Typography.Text ellipsis style={{maxWidth: 480}}>
+                    <Typography.Text ellipsis style={{maxWidth: CONTROLS.measure}}>
                       {item.text}
                     </Typography.Text>
-                  </Flex>
+                  </Button>
                 )}
               />
             )}
@@ -157,9 +166,9 @@ export default function OverviewPage() {
               ]}
               rowKey={item => item.path}
               itemRender={item => (
-                <Flex align="center" style={{cursor: 'pointer'}} onClick={() => navigate(item.path)}>
-                  <Typography.Link>{item.label}</Typography.Link>
-                </Flex>
+                <Typography.Link style={{display: 'block'}} onClick={() => navigate(item.path)}>
+                  {item.label}
+                </Typography.Link>
               )}
             />
           </Card>

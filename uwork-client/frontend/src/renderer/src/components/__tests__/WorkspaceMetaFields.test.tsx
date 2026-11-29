@@ -47,3 +47,23 @@ describe("WorkspaceMetaFields", () => {
     expect(onIconChange).toHaveBeenCalledWith("folder");
   });
 });
+
+describe("WorkspaceMetaFields 键盘（T12A/A4）", () => {
+  it("图标/颜色单选组支持方向键与 roving tabindex", async () => {
+    const onIconChange = vi.fn();
+    const onColorChange = vi.fn();
+    render(
+      <WorkspaceMetaFields
+        icon={null}
+        color={null}
+        onIconChange={onIconChange}
+        onColorChange={onColorChange}
+      />,
+    );
+    const radios = screen.getAllByRole("radio", { name: /图标：/ });
+    expect(radios[0]).toHaveAttribute("tabindex", "0");
+    radios[0]!.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(radios[1]).toHaveFocus();
+  });
+});

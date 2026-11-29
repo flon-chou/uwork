@@ -37,3 +37,28 @@ describe("样式治理棘轮", () => {
     expect([...tsx, ...css.filter((file) => /#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(readFileSync(file, "utf8")))]).toEqual([]);
   });
 });
+
+describe("侧栏分组几何契约（T12/C1/C7）", () => {
+  const shellCss = () => readFileSync(path.resolve(__dirname, "../components/shell.css"), "utf8");
+
+  it("会话分组标签允许占满可用宽度，标题单行省略", () => {
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-conversation-group-head\s*\{[^}]*min-width:\s*0/s);
+    expect(css).toMatch(/\.uw-conversation-group-head\s*\{[^}]*width:\s*100%/s);
+    expect(css).toMatch(/\.uw-conversation-group-head > button:first-child\s*\{[^}]*min-width:\s*0/s);
+    expect(css).toMatch(/\.uw-conversation-group-head > button:first-child span\s*\{[^}]*white-space:\s*nowrap/s);
+  });
+
+  it("新建工作空间热区 ≥24（--uw-space-6）", () => {
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-tree \.uw-conversation-group-add\s*\{[^}]*width:\s*var\(--uw-space-6\)/s);
+    expect(css).toMatch(/\.uw-tree \.uw-conversation-group-add\s*\{[^}]*height:\s*var\(--uw-space-6\)/s);
+  });
+});
+
+describe("settings.css raw px 棘轮（T12A/A3）", () => {
+  it("raw px 只减不增（上限 23，优先换 --uw-space-*/--uw-text-*）", () => {
+    const css = readFileSync(path.resolve(__dirname, "../pages/settings.css"), "utf8");
+    expect((css.match(/\b\d+px\b/g) ?? []).length).toBeLessThanOrEqual(23);
+  });
+});

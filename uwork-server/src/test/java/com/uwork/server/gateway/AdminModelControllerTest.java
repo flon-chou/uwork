@@ -31,12 +31,11 @@ class AdminModelControllerTest {
         PriceRepository prices = mock(PriceRepository.class);
         ModelAdapterMetadata metadata = new ModelAdapterMetadata(
                 "model-a", "模型 A", "deepseek", 128_000,
-                List.of("low", "high"), "high", new BigDecimal("0.50"),
+                List.of("low", "high"), "high",
                 Map.of("low", Map.of("reasoning_effort", "low"),
                         "high", Map.of("reasoning_effort", "high")),
                 false);
-        OverlayRow overlay = new OverlayRow(
-                "model-a", true, "low", new BigDecimal("0.70"), null);
+        OverlayRow overlay = new OverlayRow("model-a", true, "low", null);
         when(models.snapshots()).thenReturn(List.of(new ModelSnapshot(
                 "model-a", metadata, overlay, "ready", null, "deepseek", List.of("ch1"), 0)));
         PriceRow price = new PriceRow(
@@ -54,8 +53,9 @@ class AdminModelControllerTest {
 
         assertThat(view.path("cache_in_prompt_tokens").asBoolean()).isFalse();
         assertThat(view.path("default_level").asText()).isEqualTo("low");
-        assertThat(view.path("default_window_ratio").asDouble()).isEqualTo(0.70);
+        // 128K 模型默认窗口 = min(200000, floor(128000×0.90)) = 115200（§9.4）。
+        assertThat(view.path("default_window_tokens").asInt()).isEqualTo(115_200);
         assertThat(view.path("system_default_level").asText()).isEqualTo("high");
-        assertThat(view.path("system_default_window_ratio").asDouble()).isEqualTo(0.50);
+        assertThat(view.path("system_default_window_ratio").isMissingNode()).isTrue();
     }
 }

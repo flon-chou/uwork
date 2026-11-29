@@ -45,6 +45,15 @@ afterEach(() => {
   authStore.set(null);
 });
 
+describe("Billing 术语（T15/C6）", () => {
+  it("用量页不再出现 Credits", async () => {
+    renderBilling({ account_id: "acct00000001", balance: "10.0000", lots: [] });
+    expect(await screen.findByText("当前余额")).toBeInTheDocument();
+    expect(screen.queryByText(/Credits/)).toBeNull();
+    expect(screen.getAllByText(/积分/).length).toBeGreaterThan(0);
+  });
+});
+
 describe("Billing 余额与批次卡（T-d03）", () => {
   it("渲染余额与体验批次卡：来源徽标、剩余积分整数向上取整、到期日期", async () => {
     renderBilling({
@@ -130,10 +139,10 @@ describe("Billing 余额与批次卡（T-d03）", () => {
     expect(screen.queryAllByRole("columnheader")).toHaveLength(0);
   });
 
-  it("游客提示只引导登录查看余额、Credits 记录与订阅", async () => {
+  it("游客提示只引导登录查看余额、积分记录与订阅", async () => {
     renderBilling({ account_id: "acct00000001", balance: "50.0000", lots: [] }, "/billing?tab=plans", false);
     expect(await screen.findByText("登录后查看用量")).toBeInTheDocument();
-    expect(screen.getByText("登录后可查看余额、Credits 记录与订阅。")).toBeInTheDocument();
+    expect(screen.getByText("登录后可查看余额、积分记录与订阅。")).toBeInTheDocument();
     expect(screen.queryByText(/套餐与价格可公开浏览/)).not.toBeInTheDocument();
   });
 });

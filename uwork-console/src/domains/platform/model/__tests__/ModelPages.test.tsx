@@ -75,9 +75,8 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
     state: 'ready',
     is_available: true,
     default_level: 'medium',
-    default_window_ratio: 0.6,
+    default_window_tokens: 200000,
     system_default_level: 'high',
-    system_default_window_ratio: 0.5,
     min_charge_credits: 0,
     rate_version: 1,
     ratio: 1,
@@ -914,6 +913,18 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
 });
 
 describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_000}, () => {
+  it('模型表配置内部横向滚动，操作列 fixed right', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [adminModelFixture()])));
+    const {container} = renderPage(<ModelsPage />);
+    const action = await screen.findByRole('columnheader', {name: '操作'});
+    // antd 6 将固定列类名从 fix-left/right 更名为 fix-start/end；滚动容器为 ant-table-body
+    expect(action).toHaveClass('ant-table-cell-fix-end');
+    expect(action).toHaveClass('ant-table-cell-fix-sticky');
+    const scroller = container.querySelector('.ant-table-body, .ant-table-content');
+    expect(scroller).not.toBeNull();
+    expect(scroller!).toHaveStyle({overflowX: 'auto'});
+  });
+
   async function openModel(model: AdminModel = adminModelFixture()) {
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (init?.method === 'PUT') {
@@ -983,19 +994,19 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(screen.getByText('2 个渠道')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', {name: '默认窗口'})).toHaveStyle({textAlign: 'right'});
     expect(screen.getByRole('columnheader', {name: '可路由渠道'})).toHaveStyle({textAlign: 'right'});
-    expect(screen.getAllByText('60%')[0].closest('td')).toHaveStyle({fontVariantNumeric: 'tabular-nums'});
+    expect(screen.getAllByText('200K')[0].closest('td')).toHaveStyle({fontVariantNumeric: 'tabular-nums'});
     expect(screen.getByText('2 个渠道').closest('td')).toHaveStyle({fontVariantNumeric: 'tabular-nums'});
     expect(screen.getAllByText(/输入 1.*输出 2.*缓存读 0.1.*缓存写 1.2/)).toHaveLength(6);
     expect(screen.queryByText(/level_map|thinking_ineffective_risk|display_group|sort_order/)).toBeNull();
   });
 
-  it('抽屉只读展示适配元数据、支持档位与 30～90 窗口，高级财务默认收起', async () => {
+  it('抽屉不再提供窗口比例控件，默认体验只保留思考档且首屏进入用户价格', async () => {
     await openModel(
       adminModelFixture({
         state: 'pending_config',
         supported_levels: ['off', 'high', 'max'],
         default_level: 'high',
-        default_window_ratio: 0.6,
+        default_window_tokens: 200000,
       }),
     );
 
@@ -1003,10 +1014,9 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(screen.getByText('deepseek')).toBeInTheDocument();
     expect(screen.getByLabelText('上架状态')).toBeInTheDocument();
     expect(screen.getByLabelText('默认思考档')).toBeInTheDocument();
-    const windowSlider = screen.getByRole('slider', {name: '默认窗口比例'});
-    expect(windowSlider).toHaveAttribute('aria-valuemin', '30');
-    expect(windowSlider).toHaveAttribute('aria-valuemax', '90');
-    expect(windowSlider).toHaveAttribute('aria-valuenow', '60');
+    expect(screen.queryByRole('slider', {name: '默认窗口比例'})).toBeNull();
+    expect(screen.getByRole('button', {name: '恢复系统默认'})).toBeInTheDocument();
+    expect(screen.getByText('用户价格')).toBeInTheDocument();
     expect(screen.queryByLabelText('level_map')).toBeNull();
     expect(screen.queryByLabelText('思考风险')).toBeNull();
     expect(screen.queryByLabelText('展示分组')).toBeNull();
@@ -1026,34 +1036,20 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(await screen.findByLabelText('输入成本（元/百万 token）')).toBeInTheDocument();
   });
 
-  it('普通默认值调整直接保存且只提交三个业务字段', async () => {
+  it('默认体验保存只提交两个业务字段', async () => {
     const fetchMock = await openModel(adminModelFixture({supported_levels: ['medium', 'high']}));
     await userEvent.click(screen.getByLabelText('默认思考档'));
     await userEvent.click(
       await screen.findByText('high', {selector: '.ant-select-item-option-content'}),
     );
-    const slider = screen.getByRole('slider', {name: '默认窗口比例'});
-    fireEvent.keyDown(slider, {key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, which: 39});
-    expect(slider).toHaveAttribute('aria-valuenow', '61');
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
 
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
     expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toEqual({
       is_available: true,
       default_level: 'high',
-      default_window_ratio: 0.61,
     });
     expect(screen.queryByRole('button', {name: '确认执行'})).toBeNull();
-  });
-
-  it('非法窗口比例拒绝保存且不静默钳位', async () => {
-    const fetchMock = await openModel(adminModelFixture({default_window_ratio: 0.2}));
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-
-    expect(
-      await screen.findByText('默认窗口比例必须在 30%～90% 之间'),
-    ).toBeInTheDocument();
-    expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(0);
   });
 
   it('下架保存前展示影响确认', async () => {
@@ -1075,29 +1071,23 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(buildModelPriceInput(model, values).cache_in_prompt_tokens).toBe(false);
   });
 
-  it('恢复系统默认使用适配元数据而非当前覆盖值', async () => {
+  it('恢复系统默认仅恢复默认思考档', async () => {
     const model = {
       ...adminModelFixture({
         supported_levels: ['low', 'high'],
         default_level: 'low',
-        default_window_ratio: 0.7,
       }),
       system_default_level: 'high',
-      system_default_window_ratio: 0.5,
     };
     const fetchMock = await openModel(model);
     await userEvent.click(screen.getByRole('button', {name: '恢复系统默认'}));
 
-    expect(screen.getByRole('slider', {name: '默认窗口比例'})).toHaveAttribute(
-      'aria-valuenow',
-      '50',
-    );
+    expect(screen.queryByRole('slider', {name: '默认窗口比例'})).toBeNull();
     await userEvent.click(screen.getByRole('button', {name: '保存'}));
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
     expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toEqual({
       is_available: true,
       default_level: 'high',
-      default_window_ratio: 0.5,
     });
   });
 

@@ -71,6 +71,7 @@ export function WindowCell({ row, value, onChange }: CellProps) {
   if (!row.slider_bounds || !row.context_size) return <Tag>窗口未知</Tag>;
   const [min, max] = row.slider_bounds;
   if (min > max) return <Tag>窗口未知</Tag>;
+  // 滑杆钳到区间；混合地板下大窗口模型出厂默认恰在下限（§9.4）
   const current = Math.min(max, Math.max(min, value.window_tokens ?? min));
   return (
     <Space orientation="vertical" size={0}>
@@ -83,7 +84,7 @@ export function WindowCell({ row, value, onChange }: CellProps) {
         onChange={(windowTokens) => onChange({ window_tokens: windowTokens })}
       />
       <Typography.Text type="secondary">
-        {kfmt(current)} / {kfmt(row.context_size)} · 占模型上限 {Math.round(current / row.context_size * 100)}%
+        {kfmt(current)} / {kfmt(row.context_size)} · 达到阈值触发压缩
         （下限 {kfmt(min)}：系统保留输出与压缩缓冲）
       </Typography.Text>
     </Space>

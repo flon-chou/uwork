@@ -7,6 +7,7 @@ import {Alert, App, Button, Form, Input, Modal, Tabs} from 'antd';
 import {useEffect, useState} from 'react';
 import {DefinitionInput, Expert, createExpert, getExpert, newDefinition} from '@/api/expert';
 import DetailDrawer from '@/components/DetailDrawer';
+import {FormGrid, FormGridFull} from '@/components/FormGrid';
 
 export default function DefinitionEditor({
   open,
@@ -95,7 +96,7 @@ export default function DefinitionEditor({
       />
       <Form form={form} layout="vertical" onFinish={submit} disabled={busy}>
         {!expert && (
-          <>
+          <FormGrid>
             <Form.Item name="kind" label="类型" initialValue="expert">
               <Input placeholder="expert / team" />
             </Form.Item>
@@ -108,7 +109,7 @@ export default function DefinitionEditor({
             <Form.Item name="summary" label="摘要">
               <Input />
             </Form.Item>
-          </>
+          </FormGrid>
         )}
         <Tabs
           items={[

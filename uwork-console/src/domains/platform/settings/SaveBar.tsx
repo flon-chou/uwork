@@ -1,5 +1,11 @@
 import {Button, Space, Typography, theme} from 'antd';
 
+/** 保存安全区占位：置于 SaveBar 之后，保证最后字段可滚到保存条上方（O6）。 */
+export function SaveBarSpacer() {
+  const {token} = theme.useToken();
+  return <div aria-hidden style={{height: token.controlHeightLG + token.paddingLG * 2}} />;
+}
+
 export function SaveBar({
   dirty,
   saving,

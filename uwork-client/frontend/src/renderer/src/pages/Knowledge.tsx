@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Drawer, Form, Input, Modal, Space, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Collapse, Drawer, Form, Input, Modal, Space, Tag, Typography, message } from "antd";
 import { useRef, useState } from "react";
 import type { KbCard, KbDisclosure, KbImportResult } from "../api";
 import { useKbDocs, useKnowledgeBases } from "../queries/kb";
@@ -67,7 +67,30 @@ export default function Knowledge() {
   return (
     <div className="uw-page"><div className="uw-page-inner">
       <div className="uw-page-head"><div><h1 className="uw-page-title">知识库</h1><p className="uw-page-sub">本地库与云嵌入检索</p></div><Button type="primary" size="large" onClick={() => setCreating(true)}>新建知识库</Button></div>
-      <Alert type="warning" title="当前嵌入服务尚不可用" description="产品运行时的嵌入工厂尚未就绪，文档导入在真实环境暂不可用；本轮界面保留导入入口与状态展示。" />
+      <Space orientation="vertical" className="uw-stack">
+        <Alert
+          type="warning"
+          title="当前嵌入服务尚不可用"
+          description="文档导入与检索依赖的云嵌入服务尚未接入；恢复前导入入口保留但不可用。"
+          action={
+            <Button size="small" onClick={() => void list.refetch()}>重试</Button>
+          }
+        />
+        <Collapse
+          size="small"
+          items={[{
+            key: "troubleshoot",
+            label: "排障说明",
+            children: (
+              <ul className="uw-kb-troubleshoot">
+                <li>确认客户端已登录且网络可达（嵌入服务经云端通道调用）。</li>
+                <li>管理员检查：云嵌入服务的密钥与配额是否配置、服务端调用通道是否放行。</li>
+                <li>恢复前已导入文档保持本地状态，不丢数据；恢复后可直接重建索引。</li>
+              </ul>
+            ),
+          }]}
+        />
+      </Space>
       <QueryState query={list} empty={(result) => (result?.kbs ?? []).length === 0}>{() => <DataList items={list.data?.kbs ?? []} rowKey="kb_id" render={(card) => (
         <DataRow key={card.kb_id} title={<Space size={4}><span>{card.name}</span><Tag>{card.embedding_model}</Tag><Tag>{card.doc_count} 个文档</Tag><Tag>{kbStatusLabel(card.index_status)}</Tag></Space>}
           description={`嵌入维度 ${card.dimensions} · 嵌入模型建库后不可改`}

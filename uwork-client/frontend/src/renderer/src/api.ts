@@ -350,7 +350,7 @@ export interface ModelRow {
   display_group: string | null;
   sort_order: number;
   default_level: string;
-  default_window_ratio: number;
+  default_window_tokens: number | null;
   level_map: Record<string, unknown>;
   thinking_ineffective_risk: boolean;
   price: ModelPrice | null;

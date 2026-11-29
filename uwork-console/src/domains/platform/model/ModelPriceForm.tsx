@@ -1,3 +1,4 @@
+import {CONTROLS} from '@/theme/controls';
 import {
   Alert,
   Button,
@@ -193,7 +194,7 @@ export default function ModelPriceForm({model}: {model: AdminModel}) {
           label="用户价格生效时间"
           preserve={false}
           rules={[{required: true, message: '请选择用户价格生效时间'}]}>
-          <Input type="datetime-local" style={{maxWidth: 280}} />
+          <Input type="datetime-local" style={{maxWidth: CONTROLS.fieldLg}} />
         </Form.Item>
       )}
       <Descriptions
@@ -233,7 +234,7 @@ export function ModelAdvancedPriceForm({model}: {model: AdminModel}) {
         name="min_charge_credits"
         label="最低计费"
         rules={[{required: true, message: '请输入最低计费'}]}>
-        <InputNumber min={0} step={0.01} style={{width: 220}} />
+        <InputNumber min={0} step={0.01} style={{width: CONTROLS.fieldMd}} />
       </Form.Item>
       <Typography.Title level={5} style={{marginBottom: 0}}>
         分时价
@@ -285,21 +286,21 @@ export function ModelAdvancedPriceForm({model}: {model: AdminModel}) {
           name="band_start"
           label="起始时刻"
           rules={[{pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '请使用 HH:mm 格式'}]}>
-          <Input placeholder="23:30" style={{width: 140}} />
+          <Input placeholder="23:30" style={{width: CONTROLS.inputSm}} />
         </Form.Item>
         <Form.Item
           name="band_end"
           label="结束时刻"
           extra="结束时刻早于起始时刻时按跨零点处理"
           rules={[{pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '请使用 HH:mm 格式'}]}>
-          <Input placeholder="00:10" style={{width: 140}} />
+          <Input placeholder="00:10" style={{width: CONTROLS.inputSm}} />
         </Form.Item>
         <Form.Item name="band_weekdays" label="生效星期">
           <Select
             mode="multiple"
             maxTagCount="responsive"
             placeholder="留空表示每日"
-            style={{minWidth: 220}}
+            style={{minWidth: CONTROLS.fieldMd}}
             options={[1, 2, 3, 4, 5, 6, 7].map(day => ({
               value: day,
               label: WEEKDAY_LABELS[day],
@@ -320,7 +321,7 @@ export function ModelAdvancedPriceForm({model}: {model: AdminModel}) {
           name="band_multiplier"
           label="折扣系数"
           rules={[{required: true, message: '请输入折扣系数'}]}>
-          <InputNumber min={0} step={0.1} style={{width: 180}} />
+          <InputNumber min={0} step={0.1} style={{width: CONTROLS.fieldSm}} />
         </Form.Item>
       ) : (
         <Flex gap={16} wrap>
@@ -350,7 +351,7 @@ export function ModelAdvancedPriceForm({model}: {model: AdminModel}) {
           label="分时价生效时间"
           preserve={false}
           rules={[{required: true, message: '请选择分时价生效时间'}]}>
-          <Input type="datetime-local" style={{maxWidth: 280}} />
+          <Input type="datetime-local" style={{maxWidth: CONTROLS.fieldLg}} />
         </Form.Item>
       )}
       <Button type="link" onClick={() => form.setFieldsValue(advancedPriceInitialValues(model))}>

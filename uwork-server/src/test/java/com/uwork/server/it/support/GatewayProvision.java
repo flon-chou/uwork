@@ -124,10 +124,9 @@ public final class GatewayProvision {
 
     public static void seedOverlay(JdbcTemplate jdbc, String modelId) {
         jdbc.update(
-                "INSERT INTO business_model_overlay (model_id, is_available, default_level,"
-                        + " default_window_ratio) VALUES (?, 1, 'high', 0.50)"
-                        + " ON DUPLICATE KEY UPDATE is_available = 1, default_level = 'high',"
-                        + " default_window_ratio = 0.50",
+                "INSERT INTO business_model_overlay (model_id, is_available, default_level)"
+                        + " VALUES (?, 1, 'high')"
+                        + " ON DUPLICATE KEY UPDATE is_available = 1, default_level = 'high'",
                 modelId);
     }
 

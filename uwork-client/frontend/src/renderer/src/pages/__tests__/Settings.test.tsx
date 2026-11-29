@@ -23,7 +23,7 @@ export function platformModel(id: string, patch: Partial<ModelRow> = {}): ModelR
     display_group: "默认",
     sort_order: 0,
     default_level: "off",
-    default_window_ratio: 0.5,
+    default_window_tokens: 50000,
     level_map: {},
     thinking_ineffective_risk: false,
     price: null,
@@ -327,6 +327,14 @@ describe("设置中心页面", () => {
     expect(await screen.findByRole("radio", { name: "浅色外观" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "深色外观" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "跟随系统外观" })).toBeInTheDocument();
+  });
+
+  it("关于页只有一个主标题，卡片为版本与更新（T15/C8）", async () => {
+    vi.stubGlobal("uwork", windowUwork());
+    renderSettings("about");
+    expect(await screen.findByText(/当前版本/)).toBeInTheDocument();
+    expect(screen.getAllByText("关于与更新")).toHaveLength(1);
+    expect(screen.getByText("版本与更新")).toBeInTheDocument();
   });
 
   it("关于页显示更新入口", async () => {

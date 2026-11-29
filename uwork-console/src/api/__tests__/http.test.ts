@@ -152,9 +152,8 @@ describe('模型商业化域 API', () => {
     state: 'ready',
     is_available: true,
     default_level: 'high',
-    default_window_ratio: 0.7,
+    default_window_tokens: 115200,
     system_default_level: 'high',
-    system_default_window_ratio: 0.5,
     min_charge_credits: 1,
     rate_version: 3,
     ratio: 1.2,
@@ -271,11 +270,11 @@ describe('模型商业化域 API', () => {
     >();
   });
 
-  it('模型默认值更新只提交三个业务字段', async () => {
+  it('模型默认值更新只提交两个业务字段', async () => {
     stubLocation('/ops/models');
     const fetchMock = stubFetch(200, adminModel);
     vi.stubGlobal('fetch', fetchMock);
-    const defaults = {is_available: true, default_level: 'high', default_window_ratio: 0.7};
+    const defaults = {is_available: true, default_level: 'high'};
 
     await updateModelDefaults('deepseek/chat', defaults);
 

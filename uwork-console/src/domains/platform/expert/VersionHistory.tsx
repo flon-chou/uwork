@@ -1,6 +1,7 @@
 // 版本历史与 diff（US-PLT-04 界面）：版本经已登记详情 GET 读取（列表保持摘要职责，§4.9）
 // ＋任选两版本的字段级 diff＋发布确认（人设下发影响说明）。
 
+import {CONTROLS} from '@/theme/controls';
 import {useQuery} from '@tanstack/react-query';
 import {App, Card, Select, Space, Spin, Table} from 'antd';
 import {useState} from 'react';
@@ -94,7 +95,7 @@ export default function VersionHistory({
           <Space style={{marginTop: 16}}>
             <Select
               placeholder="对比基准版本"
-              style={{width: 180}}
+              style={{width: CONTROLS.fieldSm}}
               value={baseId}
               onChange={setBaseId}
               options={versions.map(v => ({value: v.definition_version, label: `v${v.definition_version}`}))}
@@ -102,7 +103,7 @@ export default function VersionHistory({
             <span>→</span>
             <Select
               placeholder="对比目标版本"
-              style={{width: 180}}
+              style={{width: CONTROLS.fieldSm}}
               value={targetId}
               onChange={setTargetId}
               options={versions.map(v => ({value: v.definition_version, label: `v${v.definition_version}`}))}

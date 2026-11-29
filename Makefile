@@ -1,4 +1,4 @@
-.PHONY: bootstrap guardrails client-retirement client-ui-audit terms doc-links dep-direction kernel-budget kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset cloud-commercial-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check full-it poc-gateway
+.PHONY: bootstrap guardrails client-retirement client-ui-audit console-ui-audit terms doc-links dep-direction kernel-budget kernel-test kernel-lint client-check console-check cloud-test cloud-migrate cloud-db-reset cloud-commercial-reset check paths-check e2e-l1 e2e-l2 e2e-l4 e2e-l5 e2e-l6 e2e-l7 e2e-l3 e2e-l8 e2e-l9 e2e-l10 e2e-foundation foundation-check full-it poc-gateway
 
 bootstrap:
 	git config core.hooksPath scripts/hooks
@@ -87,6 +87,11 @@ client-retirement:
 
 client-ui-audit:
 	node scripts/dom-audit.js
+
+# 运营端浏览器审计（T17）：显式凭证命令，不进默认 check（无凭证环境假红/假绿防护）。
+# 前置：单独启动 uwork-console（pnpm dev，默认 5180）并由调用方提供 CONSOLE_OPS_TOKEN。
+console-ui-audit:
+	node scripts/console-dom-audit.js
 
 guardrails: terms doc-links dep-direction kernel-budget client-retirement
 

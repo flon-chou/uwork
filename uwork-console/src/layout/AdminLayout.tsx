@@ -28,7 +28,7 @@ import {
   UserOutlined,
   WalletOutlined,
 } from '@ant-design/icons';
-import {Avatar, Breadcrumb, Dropdown, Flex, Layout, Menu, Switch, theme} from 'antd';
+import {Avatar, Breadcrumb, Button, Dropdown, Flex, Layout, Menu, Switch, theme} from 'antd';
 import type {ItemType} from 'antd/es/menu/interface';
 import {useQuery} from '@tanstack/react-query';
 import {useMemo, useState} from 'react';
@@ -41,7 +41,8 @@ import {useThemeMode} from '../theme/ThemeProvider';
 export type NavNode = {
   group: string | null;
   icon: ReactElement;
-  children: Array<{label: string; path: string; icon: ReactElement}>;
+  /** label＝菜单短称；title＝完整名（面包屑/H1 用，O11 命名漂移收敛） */
+  children: Array<{label: string; title?: string; path: string; icon: ReactElement}>;
 };
 
 /** 企业管理域菜单 IA（§5.2：4 组；组织用量与审计不展示——US-ENT-12 P1；
@@ -116,7 +117,7 @@ export const PLATFORM_NAV: NavNode[] = [
     group: '运营',
     icon: <AuditOutlined />,
     children: [
-      {label: '运营账号', path: '/ops/accounts', icon: <UserOutlined />},
+      {label: '运营账号', title: '运营账号管理', path: '/ops/accounts', icon: <UserOutlined />},
       {label: '对账看板', path: '/ops/reconcile', icon: <ReconciliationOutlined />},
       {label: '模型不生效率', path: '/ops/ineffectiveness', icon: <ApiOutlined />},
     ],
@@ -169,7 +170,7 @@ export function breadcrumbTrail(
       ? '登录与注册'
       : normalizedPath === '/ops/settings/mail'
         ? '邮件服务'
-        : hit.item.label;
+        : hit.item.title ?? hit.item.label;
   return [
     {title: domain},
     ...(hit.group.group ? [{title: hit.group.group}] : []),
@@ -321,15 +322,15 @@ export default function AdminLayout() {
               aria-label="主题切换（下拉可选跟随系统）"
             />
             <Dropdown menu={themeMenu} placement="bottomRight">
-              <span style={{cursor: 'pointer'}}>
-                {resolved === 'dark' ? <MoonOutlined /> : <SunOutlined />} 主题
-              </span>
+              {/* 键盘可达（T10）：触发器为真实 Button，替换裸 span cursor */}
+              <Button type="text" icon={resolved === 'dark' ? <MoonOutlined /> : <SunOutlined />}>
+                主题
+              </Button>
             </Dropdown>
             <Dropdown menu={userMenu} placement="bottomRight">
-              <Flex align="center" gap={8} style={{cursor: 'pointer'}}>
-                <Avatar size="small" icon={<UserOutlined />} />
-                <span>{domainLabel}</span>
-              </Flex>
+              <Button type="text" icon={<Avatar size="small" icon={<UserOutlined />} />}>
+                {domainLabel}
+              </Button>
             </Dropdown>
           </Flex>
         </Layout.Header>

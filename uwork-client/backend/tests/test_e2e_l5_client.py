@@ -235,7 +235,7 @@ def _seed_channel(upstream: Any) -> None:
     defaults = httpx.put(
         f"{SERVER_BASE}/api/v1/admin/models/{MODEL_ID}/defaults",
         headers={"Authorization": authorization},
-        json={"is_available": True, "default_level": "medium", "default_window_ratio": 0.5},
+        json={"is_available": True, "default_level": "medium"},
         trust_env=False,
         timeout=30,
     )

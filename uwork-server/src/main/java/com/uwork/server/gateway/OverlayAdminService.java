@@ -3,19 +3,16 @@ package com.uwork.server.gateway;
 import com.uwork.server.admin.AdminAuditWriter;
 import com.uwork.server.api.ApiError;
 import com.uwork.server.api.ApiException;
-import java.math.BigDecimal;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-/** 模型业务默认值发布：只维护上架状态、默认思考档与窗口比例。 */
+/** 模型业务默认值发布：只维护上架状态与默认思考档（默认窗口 tokens 由系统按 context_size 计算）。 */
 @Service
 public class OverlayAdminService {
 
     private static final Set<String> LEVELS = Set.of("off", "low", "medium", "high", "max");
-    private static final BigDecimal MIN_WINDOW_RATIO = new BigDecimal("0.30");
-    private static final BigDecimal MAX_WINDOW_RATIO = new BigDecimal("0.90");
 
     private final OverlayRepository overlays;
     private final ModelAdapterService models;
@@ -27,8 +24,7 @@ public class OverlayAdminService {
         this.audit = audit;
     }
 
-    public OverlayRepository.OverlayRow publish(
-            String modelId, Boolean isAvailable, String defaultLevel, BigDecimal defaultWindowRatio) {
+    public OverlayRepository.OverlayRow publish(String modelId, Boolean isAvailable, String defaultLevel) {
         if (modelId == null || modelId.isBlank()) {
             throw rejected("model_id 必须是非空字符串");
         }
@@ -43,19 +39,13 @@ public class OverlayAdminService {
                 throw rejected("default_level 不在模型真实支持档位内：" + modelId);
             }
         });
-        if (defaultWindowRatio == null
-                || defaultWindowRatio.compareTo(MIN_WINDOW_RATIO) < 0
-                || defaultWindowRatio.compareTo(MAX_WINDOW_RATIO) > 0) {
-            throw rejected("default_window_ratio 必须在 0.30～0.90 内");
-        }
         Map<String, Object> before = overlays.find(modelId)
                 .map(existing -> Map.<String, Object>of(
                         "is_available", existing.isAvailable(),
-                        "default_level", existing.defaultLevel(),
-                        "default_window_ratio", existing.defaultWindowRatio()))
+                        "default_level", existing.defaultLevel()))
                 .orElse(null);
         OverlayRepository.OverlayRow row = new OverlayRepository.OverlayRow(
-                modelId, isAvailable, defaultLevel, defaultWindowRatio, null);
+                modelId, isAvailable, defaultLevel, null);
         overlays.upsert(row);
         audit.write(
                 "admin.model.defaults.updated",
@@ -64,8 +54,7 @@ public class OverlayAdminService {
                 before,
                 Map.of(
                         "is_available", row.isAvailable(),
-                        "default_level", row.defaultLevel(),
-                        "default_window_ratio", row.defaultWindowRatio()));
+                        "default_level", row.defaultLevel()));
         return row;
     }
 

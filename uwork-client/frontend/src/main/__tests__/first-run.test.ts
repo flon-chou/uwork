@@ -1,50 +1,19 @@
-// T-d09（US-CLI-49/51 前置）：首启建目录不报错＋旧根检测只读（迁移引导位——
-// MigrationWizard 由泳道 b 承载，本模块只提供检测与挂接点）。§1.7 首次启动行：
-// 只读检测旧根并引导能力迁移；登录后按 account_id 创建（账号层不预建）。
-
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+// T16/C10：首帧窗口契约——show:false ＋ ready-to-show 显示；冷启动计时移入首帧可显示点。
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { ensureDataRoot, legacyRootHint } from "../first-run";
+import { describe, expect, it } from "vitest";
 
-let dirs: string[] = [];
+const source = readFileSync(path.resolve(__dirname, "../index.ts"), "utf8");
 
-function tempDir(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), "uwork-firstrun-"));
-  dirs.push(dir);
-  return dir;
-}
-
-afterEach(() => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-  dirs = [];
-});
-
-describe("首启与旧根检测（T-d09）", () => {
-  it("首启建目录不报错且幂等（重复调用无副作用）", () => {
-    const root = tempDir();
-    expect(() => ensureDataRoot(root)).not.toThrow();
-    expect(existsSync(root)).toBe(true);
-    expect(() => ensureDataRoot(root)).not.toThrow();
+describe("主窗口首帧（T16/C10）", () => {
+  it("主窗口等待 ready-to-show 再显示", () => {
+    expect(source).toContain("show: false");
+    expect(source).toContain("win.once('ready-to-show'");
   });
 
-  it("旧根（~/.workdeck 或指定路径）存在→迁移引导位触发", () => {
-    const legacy = tempDir();
-    mkdirSync(path.join(legacy, "skills"), { recursive: true });
-    expect(legacyRootHint(legacy)).toBe(true);
-  });
-
-  it("旧根不存在→不触发；旧根存在但为空目录→不误报（无能力可迁）", () => {
-    const empty = tempDir();
-    expect(legacyRootHint(empty)).toBe(false);
-    expect(legacyRootHint(path.join(tempDir(), "no-such-legacy"))).toBe(false);
-  });
-
-  it("旧根检测只读（哨兵文件原样存在——检测不写入旧根）", () => {
-    const legacy = tempDir();
-    writeFileSync(path.join(legacy, "sentinel"), "legacy-data");
-    legacyRootHint(legacy);
-    expect(require("node:fs").readFileSync(path.join(legacy, "sentinel"), "utf8")).toBe("legacy-data");
+  it("冷启动计时在首帧可显示点输出，不在加载完成后冒充", () => {
+    const readyBlock = source.slice(source.indexOf("win.once('ready-to-show'"));
+    expect(readyBlock).toContain("COLD_START_MS=");
+    expect(readyBlock).toContain("app.exit(0)");
   });
 });

@@ -49,6 +49,35 @@ function renderOverview() {
 }
 
 describe('OverviewPage（UI-5）', () => {
+  function stubOverviewFetch() {
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/channels') return jsonResponse(200, []);
+      if (target === '/api/v1/admin/plans') return jsonResponse(200, []);
+      if (target === '/api/v1/pricing') return jsonResponse(200, {rate_version: 0, models: []});
+      if (target === '/api/v1/admin/reconcile/daily') return jsonResponse(200, {healthy: true, violations: []});
+      if (target === '/api/v1/admin/reconcile/hourly') return jsonResponse(200, {healthy: true, frozen_subjects: []});
+      if (target === '/api/v1/admin/reconcile/unpaired') return jsonResponse(200, {items: [], total: 0});
+      return jsonResponse(200, {items: [], total: 0});
+    }));
+  }
+
+  it('概览指标使用固定四列/三列栅格', async () => {
+    stubOverviewFetch();
+    const {container} = renderOverview();
+    expect(await screen.findByText('已发布制品')).toBeInTheDocument();
+    // 市场供给组 4 项 → lg=6；商业化/治理组各 3 项 → lg=8
+    expect(container.querySelectorAll('.ant-col-lg-6').length).toBeGreaterThanOrEqual(4);
+    expect(container.querySelectorAll('.ant-col-lg-8').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('展示数据截至时间（最早成功源）', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(new Date('2026-11-29T08:00:00Z').getTime());
+    stubOverviewFetch();
+    renderOverview();
+    expect(await screen.findByText(/数据截至/)).toBeInTheDocument();
+  });
+
   it('渲染真实只读指标（供给/模型/计费/治理）', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.stubGlobal(

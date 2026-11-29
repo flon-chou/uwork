@@ -1,3 +1,4 @@
+import {CONTROLS} from '@/theme/controls';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   Alert,
@@ -284,7 +285,7 @@ export default function ModelPicker({
           value={query}
           disabled={busy}
           onChange={event => setQuery(event.target.value)}
-          style={{width: 240}}
+          style={{width: CONTROLS.inputLg}}
         />
         <Select<CandidateStatusFilter>
           aria-label="候选状态"
@@ -296,7 +297,7 @@ export default function ModelPicker({
             {value: 'unadded', label: '仅未添加'},
             {value: 'added', label: '仅已添加'},
           ]}
-          style={{width: 140}}
+          style={{width: CONTROLS.inputSm}}
         />
         <Button
           loading={adding}
@@ -362,7 +363,7 @@ export default function ModelPicker({
                     value: model.model_id,
                     label: `${model.label}（${model.model_id}）`,
                   }))}
-                  style={{width: 260}}
+                  style={{width: CONTROLS.inputXl}}
                 />
               )}
             </div>

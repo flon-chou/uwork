@@ -9,6 +9,7 @@ import {
   type ProbeResult,
 } from '@/api/model';
 import {formatApiError} from '@/api/http';
+import {FormGrid, FormGridFull} from '@/components/FormGrid';
 import SecretConfiguredTag from '@/components/SecretConfiguredTag';
 import {CUSTOM_PROVIDER} from './ProviderCards';
 
@@ -174,39 +175,43 @@ export default function ChannelConnectionForm({
             title="API 密钥永不回显；留空表示不变更。修改自定义地址时必须同时提供新密钥。"
           />
         )}
-        {custom && !editing && (
-          <Form.Item
-            name="provider"
-            label="供应商标识"
-            extra="用于供应商成本价归属，例如 company-private"
-            rules={[{required: true, whitespace: true, message: '请输入供应商标识'}]}>
-            <Input placeholder="company-private" autoComplete="off" />
-          </Form.Item>
-        )}
-        <Form.Item
-          name="name"
-          label="渠道名称"
-          rules={[{required: true, whitespace: true, message: '请输入渠道名称'}]}>
-          <Input autoComplete="off" />
-        </Form.Item>
-        {custom && (
-          <>
+        <FormGrid>
+          {custom && !editing && (
             <Form.Item
-              name="custom_base_url"
-              label="API 地址"
-              rules={[
-                {required: true, whitespace: true, message: '请输入 API 地址'},
-                {
-                  validator: (_, value: string | undefined) =>
-                    !value || isSafeHttpUrl(value)
-                      ? Promise.resolve()
-                      : Promise.reject(
-                          new Error('请输入不含凭据、查询串或片段的合法 HTTP(S) 地址'),
-                        ),
-                },
-              ]}>
-              <Input placeholder="https://api.example.com/v1" autoComplete="off" />
+              name="provider"
+              label="供应商标识"
+              extra="用于供应商成本价归属，例如 company-private"
+              rules={[{required: true, whitespace: true, message: '请输入供应商标识'}]}>
+              <Input placeholder="company-private" autoComplete="off" />
             </Form.Item>
+          )}
+          <Form.Item
+            name="name"
+            label="渠道名称"
+            rules={[{required: true, whitespace: true, message: '请输入渠道名称'}]}>
+            <Input autoComplete="off" />
+          </Form.Item>
+        </FormGrid>
+        {custom && (
+          <FormGrid>
+            <FormGridFull>
+              <Form.Item
+                name="custom_base_url"
+                label="API 地址"
+                rules={[
+                  {required: true, whitespace: true, message: '请输入 API 地址'},
+                  {
+                    validator: (_, value: string | undefined) =>
+                      !value || isSafeHttpUrl(value)
+                        ? Promise.resolve()
+                        : Promise.reject(
+                            new Error('请输入不含凭据、查询串或片段的合法 HTTP(S) 地址'),
+                          ),
+                  },
+                ]}>
+                <Input placeholder="https://api.example.com/v1" autoComplete="off" />
+              </Form.Item>
+            </FormGridFull>
             <Form.Item
               name="custom_protocol"
               label="连接协议"
@@ -219,43 +224,103 @@ export default function ChannelConnectionForm({
                 ]}
               />
             </Form.Item>
-          </>
+            {editing ? (
+              <FormGridFull>
+                <Form.Item
+                  name="api_key"
+                  label={editing ? 'API 密钥（留空则不变更）' : 'API 密钥'}
+                  extra={
+                    addressChanged
+                      ? 'API 地址已修改，必须重新输入新密钥；旧密钥不会转发到新地址。'
+                      : undefined
+                  }
+                  dependencies={['custom_base_url']}
+                  rules={[
+                    {
+                      required: !editing,
+                      whitespace: true,
+                      message: '请输入 API 密钥',
+                    },
+                    {
+                      validator: (_, value: string | undefined) => {
+                        if (addressChanged && !value?.trim()) {
+                          return Promise.reject(new Error('修改 API 地址必须重新输入 API 密钥'));
+                        }
+                        if (value && !isHeaderSafeApiKey(value)) {
+                          return Promise.reject(new Error('API 密钥不能为空白或包含控制字符'));
+                        }
+                        return Promise.resolve();
+                      },
+                    },
+                  ]}>
+                  <Input.Password
+                    autoComplete="new-password"
+                    placeholder={editing ? '已配置——留空保持不变' : undefined}
+                  />
+                </Form.Item>
+              </FormGridFull>
+            ) : (
+              <Form.Item
+                name="api_key"
+                label="API 密钥"
+                dependencies={['custom_base_url']}
+                rules={[
+                  {
+                    required: true,
+                    whitespace: true,
+                    message: '请输入 API 密钥',
+                  },
+                  {
+                    validator: (_, value: string | undefined) => {
+                      if (value && !isHeaderSafeApiKey(value)) {
+                        return Promise.reject(new Error('API 密钥不能为空白或包含控制字符'));
+                      }
+                      return Promise.resolve();
+                    },
+                  },
+                ]}>
+                <Input.Password autoComplete="new-password" />
+              </Form.Item>
+            )}
+          </FormGrid>
+        )}
+        {!custom && (
+          <Form.Item
+            name="api_key"
+            label={editing ? 'API 密钥（留空则不变更）' : 'API 密钥'}
+            extra={
+              addressChanged
+                ? 'API 地址已修改，必须重新输入新密钥；旧密钥不会转发到新地址。'
+                : undefined
+            }
+            dependencies={['custom_base_url']}
+            rules={[
+              {
+                required: !editing,
+                whitespace: true,
+                message: '请输入 API 密钥',
+              },
+              {
+                validator: (_, value: string | undefined) => {
+                  if (addressChanged && !value?.trim()) {
+                    return Promise.reject(new Error('修改 API 地址必须重新输入 API 密钥'));
+                  }
+                  if (value && !isHeaderSafeApiKey(value)) {
+                    return Promise.reject(new Error('API 密钥不能为空白或包含控制字符'));
+                  }
+                  return Promise.resolve();
+                },
+              },
+            ]}>
+            <Input.Password
+              autoComplete="new-password"
+              placeholder={editing ? '已配置——留空保持不变' : undefined}
+            />
+          </Form.Item>
         )}
         {editing && channel && (
           <SecretConfiguredTag configured={channel.api_key_configured} updatedAt={channel.updated_at} />
         )}
-        <Form.Item
-          name="api_key"
-          label={editing ? 'API 密钥（留空则不变更）' : 'API 密钥'}
-          extra={
-            addressChanged
-              ? 'API 地址已修改，必须重新输入新密钥；旧密钥不会转发到新地址。'
-              : undefined
-          }
-          dependencies={['custom_base_url']}
-          rules={[
-            {
-              required: !editing,
-              whitespace: true,
-              message: '请输入 API 密钥',
-            },
-            {
-              validator: (_, value: string | undefined) => {
-                if (addressChanged && !value?.trim()) {
-                  return Promise.reject(new Error('修改 API 地址必须重新输入 API 密钥'));
-                }
-                if (value && !isHeaderSafeApiKey(value)) {
-                  return Promise.reject(new Error('API 密钥不能为空白或包含控制字符'));
-                }
-                return Promise.resolve();
-              },
-            },
-          ]}>
-          <Input.Password
-            autoComplete="new-password"
-            placeholder={editing ? '已配置——留空保持不变' : undefined}
-          />
-        </Form.Item>
         {error && <Alert type="error" showIcon title={error} />}
         {preflightOk && <Alert type="success" showIcon title="连接测试通过" />}
         <Space wrap>

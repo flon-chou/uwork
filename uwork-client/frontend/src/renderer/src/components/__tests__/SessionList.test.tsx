@@ -122,13 +122,15 @@ describe("SessionList（Conversations）", () => {
     expect(custom).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("Tab 可达会话项，Enter 激活且不重绘行", async () => {
+  it("会话项经原生激活按钮可达，Enter 激活且不重绘行", async () => {
     renderList();
     const label = await screen.findByText("按会话一");
     const row = label.closest("li");
     expect(row).not.toBeNull();
-    expect(row).toHaveAttribute("tabindex", "0");
-    fireEvent.keyDown(row as Element, { key: "Enter" });
+    expect(row).not.toHaveAttribute("tabindex");
+    const activate = row!.querySelector<HTMLElement>(".uw-session-activate")!;
+    activate.focus();
+    await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat/s1/a1"));
     expect(label.closest("li")).toBe(row);
   });
@@ -229,5 +231,14 @@ describe("SessionList（Conversations）", () => {
     const item = await screen.findByText("迁移到 公文整理");
     expect(item.closest("[aria-disabled='true']")).not.toBeNull();
     expect(item.closest("[aria-disabled='true']")).toHaveAttribute("title", "会话运行中，不能迁移");
+  });
+});
+
+describe("SessionTree 行语义（T12A/A4）", () => {
+  it("会话/空间行容器不再携带 role=button，激活走原生按钮", async () => {
+    renderList();
+    await screen.findByText("按会话一");
+    expect(document.querySelectorAll("li[role='button']").length).toBe(0);
+    expect(document.querySelectorAll(".uw-session-activate").length).toBeGreaterThan(0);
   });
 });

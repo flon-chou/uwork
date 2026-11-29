@@ -6,7 +6,6 @@ import com.uwork.server.pricing.PriceRepository;
 import com.uwork.server.shared.ClockHolder;
 import java.io.IOException;
 import java.io.InputStream;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,8 +32,6 @@ public class ModelAdapterService {
 
     private static final Resource SEEDS = new ClassPathResource("db/model_adapter_seeds.json");
     private static final Set<String> LEVELS = Set.of("off", "low", "medium", "high", "max");
-    private static final BigDecimal MIN_WINDOW_RATIO = new BigDecimal("0.30");
-    private static final BigDecimal MAX_WINDOW_RATIO = new BigDecimal("0.90");
     private static final Set<String> GATEWAY_REQUEST_FIELDS = Arrays
             .stream(GatewayChatRequest.class.getRecordComponents())
             .map(component -> component.getName())
@@ -274,14 +271,6 @@ public class ModelAdapterService {
         if (!supported.contains(defaultLevel)) {
             throw new IllegalStateException("模型适配元数据默认档位不在支持档位内：" + modelId);
         }
-        JsonNode ratio = node.path("default_window_ratio");
-        if (!ratio.isNumber()) {
-            throw new IllegalStateException("模型适配元数据 default_window_ratio 必须是数字：" + modelId);
-        }
-        BigDecimal windowRatio = ratio.decimalValue();
-        if (windowRatio.compareTo(MIN_WINDOW_RATIO) < 0 || windowRatio.compareTo(MAX_WINDOW_RATIO) > 0) {
-            throw new IllegalStateException("模型适配元数据窗口比例必须在 0.30～0.90：" + modelId);
-        }
         JsonNode levelMap = node.path("level_map");
         if (!levelMap.isObject() || levelMap.size() != supported.size()) {
             throw new IllegalStateException("模型适配元数据 level_map 必须覆盖全部支持档位：" + modelId);
@@ -313,7 +302,7 @@ public class ModelAdapterService {
         }
         return new ModelAdapterMetadata(
                 modelId, label, provider, context.longValue(), List.copyOf(supported), defaultLevel,
-                windowRatio, Collections.unmodifiableMap(mappings), risk.asBoolean());
+                Collections.unmodifiableMap(mappings), risk.asBoolean());
     }
 
     private static String requiredText(JsonNode node, String field) {

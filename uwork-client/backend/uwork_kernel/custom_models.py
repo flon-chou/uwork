@@ -24,6 +24,7 @@ from uwork_kernel.custom_model_store import (
     credential_type_of,
 )
 from uwork_kernel.model_preference import window_bounds
+from uwork_kernel.model_window import default_window_tokens as compute_default_window_tokens
 from uwork_kernel.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     KERNEL_AUTH_UNAVAILABLE,
@@ -104,7 +105,8 @@ def custom_model_views() -> list[dict[str, Any]]:
                 "display_group": "自定义",
                 "sort_order": 0,
                 "default_level": "medium",
-                "default_window_ratio": 0.5,
+                # 自定义模型默认窗口与平台同规则：小模型取最大安全窗口（§9.4）
+                "default_window_tokens": compute_default_window_tokens(row.context_size),
                 "level_map": {},
                 "thinking_ineffective_risk": False,
                 "price": None,

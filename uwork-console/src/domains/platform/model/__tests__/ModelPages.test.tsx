@@ -7,7 +7,7 @@ import ChannelsPage from '../ChannelsPage';
 import ModelPicker from '../ModelPicker';
 import ModelsPage from '../ModelsPage';
 import {buildModelPriceInput, userPriceInitialValues} from '../ModelPriceForm';
-import {BASE_STRUCTURE_PRICE, estimateRound, ratio, ratioDisplay} from '../pricingMath';
+import {estimateRound, referencePriceDisplay} from '../pricingMath';
 
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -78,7 +78,8 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
     system_default_level: 'high',
     min_charge_credits: 0,
     rate_version: 1,
-    ratio: 1,
+    reference_price_credits_per_ktok: 1.25,
+    display_name: null,
     input_credits_per_ktok: 1,
     output_credits_per_ktok: 2,
     cache_read_credits_per_ktok: 0.1,
@@ -912,6 +913,118 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
 });
 
 describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_000}, () => {
+  it('显示名称可保存覆盖', async () => {
+    const model = adminModelFixture({label: 'Existing-Model', display_name: null});
+    const fetchMock = await openModel(model);
+    const input = screen.getByLabelText('显示名称');
+    expect(input).toHaveAttribute('placeholder', 'Existing-Model');
+    expect(input).toHaveValue('');
+    await userEvent.type(input, ' 运营名称 ');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
+    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toMatchObject({
+      display_name: '运营名称',
+    });
+  });
+
+  it('显示名称可清空恢复自动名', async () => {
+    const model = adminModelFixture({label: 'Existing-Model', display_name: '运营名称'});
+    const fetchMock = await openModel(model);
+    const input = screen.getByLabelText('显示名称');
+    expect(input).toHaveValue('运营名称');
+    await userEvent.clear(input);
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
+    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toMatchObject({
+      display_name: '',
+    });
+  });
+
+  it('参考价替代倍率展示', async () => {
+    const model = adminModelFixture({reference_price_credits_per_ktok: 0.0875});
+    await openModel(model);
+    const drawer = within(screen.getByRole('dialog', {name: `配置模型 · ${model.label}`}));
+
+    expect(drawer.getByText('参考结构单价（服务端计算）')).toBeInTheDocument();
+    expect(drawer.getByText('0.0875 积分/千 token')).toBeInTheDocument();
+    expect(drawer.queryByText('用户倍率（服务端计算）')).not.toBeInTheDocument();
+  });
+
+  it('参考价缺配置显示价格未配置', async () => {
+    const model = adminModelFixture({reference_price_credits_per_ktok: null});
+    await openModel(model);
+    const drawer = within(screen.getByRole('dialog', {name: `配置模型 · ${model.label}`}));
+    expect(drawer.getByText('价格未配置')).toBeInTheDocument();
+  });
+
+  it('列表参考价常显且价格详情可由键盘焦点展开', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(200, [adminModelFixture({reference_price_credits_per_ktok: 0.0875})]),
+      ),
+    );
+    renderPage(<ModelsPage />);
+
+    expect(await screen.findByText('0.0875 积分/千 token')).toBeInTheDocument();
+    expect(screen.queryByText('输入/千 token')).not.toBeInTheDocument();
+    const trigger = screen.getByRole('button', {name: '查看价格详情'});
+    fireEvent.focus(trigger);
+
+    const details = await screen.findByRole('tooltip');
+    expect(within(details).getByText('输入/千 token')).toBeInTheDocument();
+    expect(within(details).getByText('输出/千 token')).toBeInTheDocument();
+    expect(within(details).getByText('最低计费')).toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('列表无参考价时显示价格未配置', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse(200, [adminModelFixture({reference_price_credits_per_ktok: null})]),
+      ),
+    );
+    renderPage(<ModelsPage />);
+
+    expect(await screen.findByText('价格未配置')).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: '查看价格详情'})).not.toBeInTheDocument();
+  });
+
+  it('新增分时价默认收起且展开后可提交', async () => {
+    const fetchMock = await openModel();
+    await expandAdvanced();
+    expect(screen.queryByLabelText('起始时刻')).not.toBeInTheDocument();
+    expect(screen.queryByText('23:30')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
+    await userEvent.type(screen.getByLabelText('起始时刻'), '23:30');
+    await userEvent.type(screen.getByLabelText('结束时刻'), '00:10');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+    await userEvent.click(await screen.findByRole('button', {name: '确认执行'}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST').length).toBeGreaterThanOrEqual(1));
+  });
+
+  it('收起新增分时价会清空草稿且保留最低计费', async () => {
+    const fetchMock = await openModel();
+    await expandAdvanced();
+    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
+    await userEvent.type(screen.getByLabelText('起始时刻'), '23:30');
+    const minimum = screen.getByLabelText('最低计费');
+    await userEvent.clear(minimum);
+    await userEvent.type(minimum, '2');
+    await userEvent.click(screen.getByRole('button', {name: '收起新增分时价'}));
+
+    expect(screen.queryByLabelText('起始时刻')).not.toBeInTheDocument();
+    expect(Number((minimum as HTMLInputElement).value)).toBe(2);
+    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
+    expect(screen.getByLabelText('起始时刻')).toHaveValue('');
+    expect(screen.getByLabelText('结束时刻')).toHaveValue('');
+    expect(screen.queryByText('请同时填写分时价起始与结束时刻')).not.toBeInTheDocument();
+    expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(0);
+  });
+
   it('模型表配置内部横向滚动，操作列 fixed right', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [adminModelFixture()])));
     const {container} = renderPage(<ModelsPage />);
@@ -995,7 +1108,8 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(screen.getByRole('columnheader', {name: '可路由渠道'})).toHaveStyle({textAlign: 'right'});
     expect(screen.getAllByText('200K')[0].closest('td')).toHaveStyle({fontVariantNumeric: 'tabular-nums'});
     expect(screen.getByText('2 个渠道').closest('td')).toHaveStyle({fontVariantNumeric: 'tabular-nums'});
-    expect(screen.getAllByText(/输入 1.*输出 2.*缓存读 0.1.*缓存写 1.2/)).toHaveLength(6);
+    expect(screen.getAllByText('1.25 积分/千 token')).toHaveLength(6);
+    expect(screen.queryByText(/输入 1.*输出 2.*缓存读 0.1.*缓存写 1.2/)).toBeNull();
     expect(screen.queryByText(/level_map|thinking_ineffective_risk|display_group|sort_order/)).toBeNull();
   });
 
@@ -1093,6 +1207,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
   it('分时价星期使用 ISO 1..7，周日提交为 7', async () => {
     const fetchMock = await openModel();
     await expandAdvanced();
+    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
     await userEvent.type(screen.getByLabelText('起始时刻'), '09:00');
     await userEvent.type(screen.getByLabelText('结束时刻'), '10:00');
     await userEvent.click(screen.getByLabelText('生效星期'));
@@ -1136,6 +1251,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     await screen.findByText(model.label);
     await userEvent.click(screen.getByRole('button', {name: '配置'}));
     await expandAdvanced();
+    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
     const input = screen.getByLabelText('输入价格（积分/千 token）');
     await userEvent.clear(input);
     await userEvent.type(input, '3');
@@ -1208,6 +1324,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
   it('高级区可维护最低计费与分时价并提交对应发布请求', async () => {
     const fetchMock = await openModel();
     await expandAdvanced();
+    await userEvent.click(screen.getByRole('button', {name: '新增分时价'}));
     const minimum = screen.getByLabelText('最低计费');
     await userEvent.clear(minimum);
     await userEvent.type(minimum, '2');
@@ -1279,12 +1396,11 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
   });
 });
 
-describe('计价公式单测（真源=软件设计 §5.2.2/§5.2.3/§5.10，注释只引节号）', () => {
-  it('基准结构单价 0.3675 与算例 1 倍率 6.93→6.9×', () => {
-    expect(BASE_STRUCTURE_PRICE).toBe(0.3675);
-    const modelRatio = ratio(1.7, 5.1, BASE_STRUCTURE_PRICE);
-    expect(modelRatio).toBeCloseTo(6.9388, 3);
-    expect(ratioDisplay(modelRatio)).toBe('6.9×');
+describe('计价公式单测（真源=模型价格展示与显示名简化设计 §3/§6.1）', () => {
+  it('参考价最多四位小数且零价保留', () => {
+    expect(referencePriceDisplay(0.0875)).toBe('0.0875 积分/千 token');
+    expect(referencePriceDisplay(1.2)).toBe('1.2 积分/千 token');
+    expect(referencePriceDisplay(0)).toBe('0 积分/千 token');
   });
 
   it('算例 1 精算 82.25 积分', () => {

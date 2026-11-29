@@ -13,10 +13,11 @@ import {
   Tag,
   Typography,
 } from 'antd';
+import {useId, useState} from 'react';
 import type {AdminModel, ModelPricePublishInput, TimeBand, TimeBandPublishInput} from '@/api/model';
 import DataTable from '@/components/DataTable';
 import StatusTag from '@/components/StatusTag';
-import {ratioDisplay} from './pricingMath';
+import {referencePriceDisplay} from './pricingMath';
 
 type EffectiveMode = 'immediate' | 'scheduled';
 type BandMode = 'multiplier' | 'absolute';
@@ -67,6 +68,20 @@ const ABSOLUTE_BAND_FIELDS = [
   {name: 'band_output_credits_per_ktok', label: '分时输出价（积分/千 token）'},
   {name: 'band_cache_read_credits_per_ktok', label: '分时缓存读取价（积分/千 token）'},
   {name: 'band_cache_write_credits_per_ktok', label: '分时缓存写入价（积分/千 token）'},
+] as const;
+
+const BAND_DRAFT_FIELDS = [
+  'band_start',
+  'band_end',
+  'band_weekdays',
+  'band_pricing_mode',
+  'band_multiplier',
+  'band_input_credits_per_ktok',
+  'band_output_credits_per_ktok',
+  'band_cache_read_credits_per_ktok',
+  'band_cache_write_credits_per_ktok',
+  'band_effective_mode',
+  'band_effective_at',
 ] as const;
 
 export function userPriceInitialValues(model: AdminModel): UserPriceValues {
@@ -202,9 +217,11 @@ export default function ModelPriceForm({model}: {model: AdminModel}) {
         column={1}
         items={[
           {
-            key: 'ratio',
-            label: '用户倍率（服务端计算）',
-            children: model.ratio == null ? '未配置' : ratioDisplay(model.ratio),
+            key: 'reference_price',
+            label: '参考结构单价（服务端计算）',
+            children: model.reference_price_credits_per_ktok == null
+              ? '价格未配置'
+              : referencePriceDisplay(model.reference_price_credits_per_ktok),
           },
         ]}
       />
@@ -228,6 +245,13 @@ export function ModelAdvancedPriceForm({model}: {model: AdminModel}) {
   const form = Form.useFormInstance();
   const bandMode = Form.useWatch('band_pricing_mode');
   const bandEffectiveMode = Form.useWatch('band_effective_mode');
+  const bandDraftId = useId();
+  const [bandDraftOpen, setBandDraftOpen] = useState(false);
+  const resetBandDraft = () => {
+    const minimum = form.getFieldValue('min_charge_credits');
+    form.setFieldsValue({...advancedPriceInitialValues(model), min_charge_credits: minimum});
+    form.setFields(BAND_DRAFT_FIELDS.map(name => ({name, errors: []})));
+  };
   return (
     <Flex vertical gap={16}>
       <Form.Item
@@ -281,82 +305,108 @@ export function ModelAdvancedPriceForm({model}: {model: AdminModel}) {
         />
       )}
       <Typography.Text strong>新增分时价</Typography.Text>
-      <Flex gap={16} wrap>
-        <Form.Item
-          name="band_start"
-          label="起始时刻"
-          rules={[{pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '请使用 HH:mm 格式'}]}>
-          <Input placeholder="23:30" style={{width: CONTROLS.inputSm}} />
-        </Form.Item>
-        <Form.Item
-          name="band_end"
-          label="结束时刻"
-          extra="结束时刻早于起始时刻时按跨零点处理"
-          rules={[{pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '请使用 HH:mm 格式'}]}>
-          <Input placeholder="00:10" style={{width: CONTROLS.inputSm}} />
-        </Form.Item>
-        <Form.Item name="band_weekdays" label="生效星期">
-          <Select
-            mode="multiple"
-            maxTagCount="responsive"
-            placeholder="留空表示每日"
-            style={{minWidth: CONTROLS.fieldMd}}
-            options={[1, 2, 3, 4, 5, 6, 7].map(day => ({
-              value: day,
-              label: WEEKDAY_LABELS[day],
-            }))}
-          />
-        </Form.Item>
-      </Flex>
-      <Form.Item name="band_pricing_mode" label="计价模式">
-        <Radio.Group
-          options={[
-            {value: 'multiplier', label: '折扣系数'},
-            {value: 'absolute', label: '四维绝对价'},
-          ]}
-        />
-      </Form.Item>
-      {bandMode === 'multiplier' ? (
-        <Form.Item
-          name="band_multiplier"
-          label="折扣系数"
-          rules={[{required: true, message: '请输入折扣系数'}]}>
-          <InputNumber min={0} step={0.1} style={{width: CONTROLS.fieldSm}} />
-        </Form.Item>
+      {!bandDraftOpen ? (
+        <Button
+          type="link"
+          htmlType="button"
+          aria-expanded={false}
+          aria-controls={bandDraftId}
+          onClick={() => setBandDraftOpen(true)}>
+          新增分时价
+        </Button>
       ) : (
-        <Flex gap={16} wrap>
-          {ABSOLUTE_BAND_FIELDS.map(field => (
+        <Flex vertical id={bandDraftId} gap={16}>
+          <Flex gap={16} wrap>
             <Form.Item
-              key={field.name}
-              name={field.name}
-              label={field.label}
-              rules={[{required: true, message: `请输入${field.label}`}]}
-              style={{flex: '1 1 220px', minWidth: 0}}>
-              <InputNumber min={0} step={0.01} style={{width: '100%'}} />
+              name="band_start"
+              label="起始时刻"
+              rules={[{pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '请使用 HH:mm 格式'}]}>
+              <Input placeholder="23:30" style={{width: CONTROLS.inputSm}} />
             </Form.Item>
-          ))}
+            <Form.Item
+              name="band_end"
+              label="结束时刻"
+              extra="结束时刻早于起始时刻时按跨零点处理"
+              rules={[{pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '请使用 HH:mm 格式'}]}>
+              <Input placeholder="00:10" style={{width: CONTROLS.inputSm}} />
+            </Form.Item>
+            <Form.Item name="band_weekdays" label="生效星期">
+              <Select
+                mode="multiple"
+                maxTagCount="responsive"
+                placeholder="留空表示每日"
+                style={{minWidth: CONTROLS.fieldMd}}
+                options={[1, 2, 3, 4, 5, 6, 7].map(day => ({
+                  value: day,
+                  label: WEEKDAY_LABELS[day],
+                }))}
+              />
+            </Form.Item>
+          </Flex>
+          <Form.Item name="band_pricing_mode" label="计价模式">
+            <Radio.Group
+              options={[
+                {value: 'multiplier', label: '折扣系数'},
+                {value: 'absolute', label: '四维绝对价'},
+              ]}
+            />
+          </Form.Item>
+          {bandMode === 'multiplier' ? (
+            <Form.Item
+              name="band_multiplier"
+              label="折扣系数"
+              rules={[{required: true, message: '请输入折扣系数'}]}>
+              <InputNumber min={0} step={0.1} style={{width: CONTROLS.fieldSm}} />
+            </Form.Item>
+          ) : (
+            <Flex gap={16} wrap>
+              {ABSOLUTE_BAND_FIELDS.map(field => (
+                <Form.Item
+                  key={field.name}
+                  name={field.name}
+                  label={field.label}
+                  rules={[{required: true, message: `请输入${field.label}`}]}
+                  style={{flex: '1 1 220px', minWidth: 0}}>
+                  <InputNumber min={0} step={0.01} style={{width: '100%'}} />
+                </Form.Item>
+              ))}
+            </Flex>
+          )}
+          <Form.Item name="band_effective_mode" label="分时价生效方式">
+            <Radio.Group
+              options={[
+                {value: 'immediate', label: '立即生效'},
+                {value: 'scheduled', label: '指定时间'},
+              ]}
+            />
+          </Form.Item>
+          {bandEffectiveMode === 'scheduled' && (
+            <Form.Item
+              name="band_effective_at"
+              label="分时价生效时间"
+              preserve={false}
+              rules={[{required: true, message: '请选择分时价生效时间'}]}>
+              <Input type="datetime-local" style={{maxWidth: CONTROLS.fieldLg}} />
+            </Form.Item>
+          )}
+          <Space>
+            <Button type="link" htmlType="button" onClick={resetBandDraft}>
+              清空新增分时价
+            </Button>
+            <Button
+              type="link"
+              htmlType="button"
+              aria-expanded
+              aria-controls={bandDraftId}
+              onClick={() => {
+                resetBandDraft();
+                setBandDraftOpen(false);
+              }}>
+              收起新增分时价
+            </Button>
+          </Space>
         </Flex>
       )}
-      <Form.Item name="band_effective_mode" label="分时价生效方式">
-        <Radio.Group
-          options={[
-            {value: 'immediate', label: '立即生效'},
-            {value: 'scheduled', label: '指定时间'},
-          ]}
-        />
-      </Form.Item>
-      {bandEffectiveMode === 'scheduled' && (
-        <Form.Item
-          name="band_effective_at"
-          label="分时价生效时间"
-          preserve={false}
-          rules={[{required: true, message: '请选择分时价生效时间'}]}>
-          <Input type="datetime-local" style={{maxWidth: CONTROLS.fieldLg}} />
-        </Form.Item>
-      )}
-      <Button type="link" onClick={() => form.setFieldsValue(advancedPriceInitialValues(model))}>
-        清空新增分时价
-      </Button>
     </Flex>
   );
 }

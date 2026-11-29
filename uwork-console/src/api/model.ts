@@ -97,7 +97,7 @@ export interface PricingModel {
   cache_write_credits_per_ktok: number;
   min_charge_credits: number;
   cache_in_prompt_tokens: boolean;
-  ratio?: number | null;
+  reference_price_credits_per_ktok?: number | null;
   time_bands?: TimeBand[];
 }
 
@@ -201,7 +201,8 @@ export interface AdminModel {
   system_default_level: string | null;
   min_charge_credits: number | null;
   rate_version: number | null;
-  ratio: number | null;
+  reference_price_credits_per_ktok: number | null;
+  display_name: string | null;
   input_credits_per_ktok: number | null;
   output_credits_per_ktok: number | null;
   cache_read_credits_per_ktok: number | null;
@@ -216,6 +217,7 @@ export interface AdminModel {
 export interface ModelDefaultsRequest {
   is_available: boolean;
   default_level: string;
+  display_name?: string | null;
 }
 
 export interface UpcomingEntry {
@@ -228,7 +230,6 @@ export interface UpcomingEntry {
 
 export interface PricingView {
   rate_version: number;
-  base_model_id?: string | null;
   models: PricingModel[];
   upcoming?: UpcomingEntry[];
 }

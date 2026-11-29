@@ -1,22 +1,16 @@
-// 计价与倍率公式（真源=软件设计：§5.2.2 倍率物化、§5.2.3 偏差解释、§5.10 端到端算例；
-// 本模块只做前端本地预览——阶段 2 裁定：无独立后端端点、不落审计）。
+// 计价与参考价公式（真源=模型价格展示与显示名简化设计 §3/§6.1）。
 
-/** 基准结构单价（§5.2.2：输入:输出=3:1，缓存命中 0%，思考关闭）。 */
+/** 参考结构单价（输入:输出=3:1，无缓存命中、无分时规则）。 */
 export function structurePrice(inputPerKtok: number, outputPerKtok: number): number {
   return (3 * inputPerKtok + outputPerKtok) / 4;
 }
 
-/** 倍率（§5.2.2 唯一口径：模型结构单价 ÷ 基准模型结构单价）。 */
-export function ratio(inputPerKtok: number, outputPerKtok: number, baseStructure: number): number {
-  return structurePrice(inputPerKtok, outputPerKtok) / baseStructure;
+/** 参考结构单价展示（§3.2：最多四位小数，末尾零可省略）。 */
+export function referencePriceDisplay(value: number): string {
+  return `${Number(value.toFixed(4))} 积分/千 token`;
 }
 
-/** 倍率展示值（§5.10 算例：6.93 → 「6.9×」）。 */
-export function ratioDisplay(value: number): string {
-  return `${value.toFixed(1)}×`;
-}
-
-/** ceil4（§5.2.1：向上保留 4 位小数）。 */
+/** 向上保留四位小数。 */
 export function ceil4(value: number): number {
   return Math.ceil(value * 10000) / 10000;
 }
@@ -35,7 +29,7 @@ export interface DimensionPrice {
   cache_write_credits_per_ktok: number;
 }
 
-/** 一轮精算（§5.10 算例公式：input_billable = input − cache_read；四维分项 ceil4）。 */
+/** 一轮精算（输入扣除缓存读取，四维分项向上保留四位小数）。 */
 export function estimateRound(usage: RoundUsage, price: DimensionPrice): number {
   const cacheRead = usage.cache_read_tokens ?? 0;
   const inputBillable = Math.max(0, usage.input_tokens - cacheRead);
@@ -45,6 +39,3 @@ export function estimateRound(usage: RoundUsage, price: DimensionPrice): number 
   const cacheWriteCost = ((usage.cache_write_tokens ?? 0) / 1000) * price.cache_write_credits_per_ktok;
   return ceil4(input + output + cacheReadCost + cacheWriteCost);
 }
-
-/** 基准模型结构单价常量（§5.10 通用设定：输入 0.21/输出 0.84 → 0.3675）。 */
-export const BASE_STRUCTURE_PRICE = structurePrice(0.21, 0.84);

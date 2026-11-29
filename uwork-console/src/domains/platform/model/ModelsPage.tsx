@@ -1,12 +1,13 @@
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Button, Card, Flex, Space, Typography, theme} from 'antd';
-import {useState} from 'react';
+import {Button, Card, Descriptions, Flex, Popover, Space, Typography, theme} from 'antd';
+import {useId, useState} from 'react';
 import {listAdminModels, type AdminModel, type AdminModelState} from '@/api/model';
 import {formatApiError} from '@/api/http';
 import DataTable, {numericCell} from '@/components/DataTable';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
 import ModelConfigDrawer from './ModelConfigDrawer';
+import {referencePriceDisplay} from './pricingMath';
 
 const STATE_VIEW: Record<AdminModelState, {label: string; status: string}> = {
   disabled: {label: '已下架', status: 'retired'},
@@ -137,27 +138,63 @@ export default function ModelsPage() {
 
 function PriceSummary({model}: {model: AdminModel}) {
   const {token} = theme.useToken();
-  if (
-    model.input_credits_per_ktok == null ||
-    model.output_credits_per_ktok == null ||
-    model.cache_read_credits_per_ktok == null ||
-    model.cache_write_credits_per_ktok == null
-  ) {
+  const detailsId = useId();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  if (model.reference_price_credits_per_ktok == null) {
     return (
       <Space size={token.marginXXS}>
-        <Typography.Text type="secondary">未配置</Typography.Text>
+        <Typography.Text type="secondary">价格未配置</Typography.Text>
         {model.upcoming_effective_from && <StatusTag status="pending" label="待生效" />}
       </Space>
     );
   }
   return (
     <Flex vertical gap={token.marginXXS}>
-      <Typography.Text>
-        输入 {model.input_credits_per_ktok} · 输出 {model.output_credits_per_ktok} · 缓存读{' '}
-        {model.cache_read_credits_per_ktok} · 缓存写 {model.cache_write_credits_per_ktok}
-      </Typography.Text>
+      <Typography.Text>{referencePriceDisplay(model.reference_price_credits_per_ktok)}</Typography.Text>
       <Space size={token.marginXXS}>
-        <Typography.Text type="secondary">积分/千 token</Typography.Text>
+        <Popover
+          id={detailsId}
+          open={detailsOpen}
+          onOpenChange={setDetailsOpen}
+          trigger={['hover', 'focus']}
+          destroyOnHidden
+          title="价格详情"
+          content={
+            <Descriptions
+              size="small"
+              column={1}
+              items={[
+                {key: 'input', label: '输入/千 token', children: model.input_credits_per_ktok ?? '—'},
+                {key: 'output', label: '输出/千 token', children: model.output_credits_per_ktok ?? '—'},
+                {
+                  key: 'cache_read',
+                  label: '缓存读/千 token',
+                  children: model.cache_read_credits_per_ktok ?? '—',
+                },
+                {
+                  key: 'cache_write',
+                  label: '缓存写/千 token',
+                  children: model.cache_write_credits_per_ktok ?? '—',
+                },
+                {key: 'minimum', label: '最低计费', children: model.min_charge_credits ?? '—'},
+              ]}
+            />
+          }>
+          <Button
+            type="link"
+            size="small"
+            htmlType="button"
+            aria-expanded={detailsOpen}
+            aria-controls={detailsId}
+            onClick={() => setDetailsOpen(true)}
+            onKeyDown={event => {
+              if (event.key === 'Escape') {
+                setDetailsOpen(false);
+              }
+            }}>
+            查看价格详情
+          </Button>
+        </Popover>
         {model.upcoming_effective_from && <StatusTag status="pending" label="待生效" />}
       </Space>
     </Flex>

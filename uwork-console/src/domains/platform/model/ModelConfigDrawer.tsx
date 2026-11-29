@@ -6,6 +6,7 @@ import {
   Descriptions,
   Flex,
   Form,
+  Input,
   Select,
   Space,
   Switch,
@@ -58,6 +59,7 @@ export interface ModelConfigDrawerProps {
 interface DrawerValues extends UserPriceValues, AdvancedPriceValues, ProviderCostValues {
   is_available: boolean;
   default_level: string;
+  display_name: string;
 }
 
 type SaveStep = 'defaults' | 'price' | 'timeBand' | 'providerCost';
@@ -126,14 +128,18 @@ export default function ModelConfigDrawer({
       form.setFields([{name: 'band_end', errors: ['请同时填写分时价起始与结束时刻']}]);
       return;
     }
-    // 默认体验只提交两个业务字段；default_window_ratio 已随 V8 删除（§6.9）
+    // 默认体验提交上架、默认思考档与可选显示名覆盖；空显示名由服务端恢复自动命名。
+    const nextDisplay = values.display_name.trim();
+    const displayChanged = nextDisplay !== (model.display_name ?? '');
     const defaults: ModelDefaultsRequest = {
       is_available: values.is_available,
       default_level: values.default_level,
+      ...(displayChanged ? {display_name: nextDisplay} : {}),
     };
     const defaultsChanged =
       defaults.is_available !== model.is_available ||
-      defaults.default_level !== model.default_level;
+      defaults.default_level !== model.default_level ||
+      displayChanged;
     const userPriceChanged = hasUserPriceChanges(model, values);
     const minimumChanged = hasMinimumChargeChange(model, values);
     const price = userPriceChanged || minimumChanged ? buildModelPriceInput(model, values) : null;
@@ -295,6 +301,9 @@ export default function ModelConfigDrawer({
                   },
                 ]}
               />
+              <Form.Item name="display_name" label="显示名称">
+                <Input placeholder={model.label} maxLength={96} allowClear />
+              </Form.Item>
               <FormGrid>
                 <Form.Item name="is_available" label="上架状态" valuePropName="checked">
                   <Switch />
@@ -364,6 +373,7 @@ function initialValues(model: AdminModel): DrawerValues {
   return {
     is_available: model.is_available,
     default_level: model.default_level,
+    display_name: model.display_name ?? '',
     ...userPriceInitialValues(model),
     ...advancedPriceInitialValues(model),
     ...providerCostInitialValues(model),

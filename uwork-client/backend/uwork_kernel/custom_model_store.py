@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from uwork_kernel.db import connect_db, tx_db
+from uwork_kernel.model_display import display_name_of
 
 BYOK_MODEL_PREFIX = "custom:"
 CUSTOM_MODEL_NOT_FOUND = "CUSTOM_MODEL_NOT_FOUND"
@@ -221,7 +222,7 @@ class CustomModelSecretStore:
 
 
 class CustomModelCreate(BaseModel):
-    label: str = Field(min_length=1, max_length=60)
+    label: str = Field(default="", max_length=60)
     provider: str = Field(min_length=1, max_length=64)
     protocol: str = Field(pattern="^(openai|anthropic)$")
     base_url: str = Field(min_length=8, max_length=512)
@@ -232,7 +233,7 @@ class CustomModelCreate(BaseModel):
 
 
 class CustomModelPatch(BaseModel):
-    label: str | None = Field(default=None, min_length=1, max_length=60)
+    label: str | None = Field(default=None, max_length=60)
     enabled: bool | None = None
     supports_thinking: bool | None = None
     context_size: int | None = Field(default=None, ge=1024, le=10_000_000)
@@ -263,7 +264,7 @@ def build_custom_models_router(
             )
         return _view(
             store.create(
-                label=payload.label,
+                label=payload.label.strip() or display_name_of(payload.upstream_model),
                 provider=payload.provider,
                 protocol=payload.protocol,
                 base_url=payload.base_url,
@@ -276,12 +277,16 @@ def build_custom_models_router(
 
     @router.patch("/v1/custom-models/{model_id}")
     async def update_custom_model(model_id: str, payload: CustomModelPatch) -> dict[str, Any]:
-        if store.get(model_id) is None:
+        row = store.get(model_id)
+        if row is None:
             raise _not_found()
+        label = None
+        if payload.label is not None:
+            label = payload.label.strip() or display_name_of(row.upstream_model)
         return _view(
             store.update(
                 model_id,
-                label=payload.label,
+                label=label,
                 enabled=payload.enabled,
                 supports_thinking=payload.supports_thinking,
                 context_size=payload.context_size,

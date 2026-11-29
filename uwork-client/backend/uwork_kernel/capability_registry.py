@@ -37,6 +37,7 @@ from agentscope.model import (
 from fastapi import APIRouter, Request
 
 from uwork_kernel.custom_models import custom_model_views
+from uwork_kernel.model_display import display_name_of
 from uwork_kernel.model_preference import window_bounds
 from uwork_kernel.model_window import default_window_tokens as compute_default_window_tokens
 
@@ -162,7 +163,7 @@ def merged_models(
             MergedModelView(
                 model_id=card.name,
                 model_class=card.model_class,
-                label=card.label,
+                label=str((overlay or {}).get("label") or display_name_of(card.name)),
                 status=card.status,
                 context_size=card.context_size,
                 output_size=card.output_size,
@@ -193,7 +194,7 @@ def merged_models(
             MergedModelView(
                 model_id=model_id,
                 model_class="",
-                label=str(overlay.get("label") or model_id),
+                label=str(overlay.get("label") or display_name_of(model_id)),
                 status="active",
                 context_size=None,
                 output_size=None,

@@ -90,6 +90,13 @@ def test_merge_capability_from_official_card_commercial_from_overlay():
     assert view.is_available is True
 
 
+def test_cloud_label_wins_and_offline_auto_names():
+    views = merged_models([_overlay(label="运营名称")])
+    assert next(v for v in views if v.model_id == "qwen3.5-plus").label == "运营名称"
+    offline = merged_models(None)
+    assert next(v for v in offline if v.model_id == "qwen3.5-plus").label == "Qwen3.5-Plus"
+
+
 def test_conflict_official_sunset_wins_over_overlay_available():
     """冲突裁定：官方卡 sunset 时覆盖层 is_available=true 也判不可用。"""
     sunset_card = ModelCard(
@@ -186,6 +193,7 @@ def test_overlay_only_catalog_model_included_with_unknown_capability():
     assert view.context_size is None
     assert view.slider_bounds is None
     assert view.is_available is True
+    assert view.label == "Gateway-Only-Model"
 
 
 def test_offline_degrades_to_official_cards_only():

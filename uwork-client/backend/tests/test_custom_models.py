@@ -136,6 +136,55 @@ def test_custom_model_crud_and_secret_lifecycle(
         assert client.get("/v1/custom-models").json()["custom_models"] == []
 
 
+@pytest.mark.parametrize("label_payload", [{}, {"label": ""}])
+def test_custom_model_empty_label_auto_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    label_payload: dict[str, str],
+) -> None:
+    with _runtime(tmp_path, monkeypatch) as client:
+        payload = {
+            "provider": "custom",
+            "protocol": "openai",
+            "base_url": "https://api.example.com/v1",
+            "upstream_model": "m-a",
+            "credential_id": "cred-auto-name",
+        }
+        payload.update(label_payload)
+        created = client.post("/v1/custom-models", json=payload)
+        assert created.status_code == 201, created.text
+        assert created.json()["label"] == "M-A"
+
+        listed = client.get("/v1/custom-models").json()["custom_models"]
+        assert [row["label"] for row in listed] == ["M-A"]
+
+
+def test_custom_model_empty_label_patch_restores_auto_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _runtime(tmp_path, monkeypatch) as client:
+        created = client.post(
+            "/v1/custom-models",
+            json={
+                "label": "我的模型",
+                "provider": "custom",
+                "protocol": "openai",
+                "base_url": "https://api.example.com/v1",
+                "upstream_model": "m-a",
+                "credential_id": "cred-reset-name",
+            },
+        )
+        assert created.status_code == 201, created.text
+        bare_id = created.json()["id"]
+
+        patched = client.patch(f"/v1/custom-models/{bare_id}", json={"label": ""})
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["label"] == "M-A"
+
+        listed = client.get("/v1/custom-models").json()["custom_models"]
+        assert [row["label"] for row in listed] == ["M-A"]
+
+
 def _custom_model_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     import uwork_kernel.custom_models as custom_models
     from uwork_kernel.custom_model_store import CustomModelSecretStore, CustomModelStore

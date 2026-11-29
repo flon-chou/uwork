@@ -3,8 +3,8 @@ package com.uwork.server.commerce.plan.service;
 import com.uwork.server.commerce.plan.dao.PlanRepository;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanRow;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.commerce.plan.model.PlanDO;
+import com.uwork.server.commerce.plan.model.PlanSnapshotDO;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
@@ -42,11 +42,11 @@ public class TrialGrantService {
         if (alreadyGranted(accountId)) {
             return;
         }
-        PlanRow trial = plans.findActiveTrial().orElse(null);
+        PlanDO trial = plans.findActiveTrial().orElse(null);
         if (trial == null) {
             return;
         }
-        PlanSnapshotRow snapshot;
+        PlanSnapshotDO snapshot;
         try {
             snapshot = snapshots.snapshotCurrent(trial.id());
         } catch (ApiException e) {

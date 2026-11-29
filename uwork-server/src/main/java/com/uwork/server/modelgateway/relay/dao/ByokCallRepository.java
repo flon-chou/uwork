@@ -1,7 +1,9 @@
 package com.uwork.server.modelgateway.relay.dao;
 
 import com.uwork.server.modelgateway.relay.model.NormalizedUsage;
-import com.uwork.server.modelgateway.relay.service.UsageNormalizer;
+import com.uwork.server.modelgateway.relay.model.ByokCallDO;
+import com.uwork.server.modelgateway.relay.model.ByokCallPriorDO;
+import com.uwork.server.modelgateway.relay.model.NormalizedUsage;
 import com.uwork.server.common.ShortId;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -11,30 +13,22 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ByokCallRepository {
 
-    public record Call(
-            String replyId, String accountId, String deviceId, String requestId, String digest,
-            String protocol, String upstreamHost, String modelId, boolean stream) {}
-
-    public record Prior(String digest, String accountId, String replyId) {}
-
     private final JdbcTemplate jdbc;
-    private final UsageNormalizer normalizer;
 
-    public ByokCallRepository(JdbcTemplate jdbc, UsageNormalizer normalizer) {
+    public ByokCallRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
-        this.normalizer = normalizer;
     }
 
-    public Optional<Prior> findByRequestId(String requestId) {
+    public Optional<ByokCallPriorDO> findByRequestId(String requestId) {
         return jdbc.query(
                 "SELECT request_digest, account_id, reply_id FROM business_byok_call_record"
                         + " WHERE request_id = ? ORDER BY retry_seq DESC LIMIT 1",
-                (rs, i) -> new Prior(
+                (rs, i) -> new ByokCallPriorDO(
                         rs.getString("request_digest"), rs.getString("account_id"), rs.getString("reply_id")),
                 requestId).stream().findFirst();
     }
 
-    public int insertAttempt(Call call, int retrySeq) {
+    public int insertAttempt(ByokCallDO call, int retrySeq) {
         jdbc.update(
                 "INSERT INTO business_byok_call_record (id, reply_id, account_id, device_id, request_id,"
                         + " request_digest, retry_seq, protocol, upstream_host, model_id, status,"
@@ -52,8 +46,8 @@ public class ByokCallRepository {
                 errorClass, httpStatus, requestId, retrySeq);
     }
 
-    public void finish(String requestId, int retrySeq, String usageJson) {
-        NormalizedUsage usage = normalizer.normalize(usageJson);
+    /** 落定调用（usage 已由服务层归一化；dao 不持归一化逻辑，T5 依赖方向修正）。 */
+    public void finishNormalized(String requestId, int retrySeq, NormalizedUsage usage) {
         boolean measured = usage.measured() && usage.input() != null;
         long input = measured ? usage.input() : 0;
         long output = measured ? usage.output() : 0;

@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.relay.service;
 
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.service.ChannelAdminService;
@@ -14,7 +15,7 @@ import com.uwork.server.commerce.billing.service.GuardService;
 import com.uwork.server.commerce.billing.service.PricingSnapshot;
 import com.uwork.server.commerce.pricing.dao.PriceRepository;
 import com.uwork.server.commerce.billing.dao.SettleBatchRepository;
-import com.uwork.server.commerce.billing.dao.SettleBatchRepository.BatchRow;
+import com.uwork.server.commerce.billing.model.SettleBatchDO;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
 import java.sql.Timestamp;
@@ -44,7 +45,7 @@ public class AdmissionService {
             String authSessionId,
             String replyId,
             String requestId,
-            ChannelRepository.ChannelRow channel,
+            ChannelDO channel,
             String upstreamModelId,
             String apiKey,
             boolean replayed,
@@ -107,7 +108,7 @@ public class AdmissionService {
         GatewayTokenAuthenticator.Device device = authenticator.authenticate(token);
 
         // 2. open 轮四关联（§5.5.2-2：账号/设备/主体/会话逐调用复查）
-        BatchRow batch = batches
+        SettleBatchDO batch = batches
                 .findByReplyId(replyId)
                 .orElseThrow(() -> new ApiException(
                         ApiError.BILLING_PRECHECK_REQUIRED, HttpStatus.CONFLICT, "轮不存在（未预检）"));
@@ -157,7 +158,7 @@ public class AdmissionService {
             }
         }
         ChannelRouter.Candidate first = candidates.get(0);
-        ChannelRepository.ChannelRow channel = first.channel();
+        ChannelDO channel = first.channel();
         String upstreamModelId = first.upstreamModelId();
         // T05（F13）：实际模型须在预检冻结价格集内——record 快照为该模型的不可变子集
         // ＋本次尝试渠道的供应商成本快照（§3.3：逐尝试冻结；备渠道/重试不沿用主渠道成本）
@@ -234,11 +235,11 @@ public class AdmissionService {
     private Admission replayedOrConflict(
             Map<String, Object> prior,
             GatewayTokenAuthenticator.Device device,
-            BatchRow batch,
+            SettleBatchDO batch,
             String replyId,
             String requestId,
             String digest,
-            ChannelRepository.ChannelRow channel,
+            ChannelDO channel,
             String upstreamModelId,
             String callPeriod,
             String attemptSnapshot,
@@ -257,10 +258,10 @@ public class AdmissionService {
 
     private Admission admissionOf(
             GatewayTokenAuthenticator.Device device,
-            BatchRow batch,
+            SettleBatchDO batch,
             String replyId,
             String requestId,
-            ChannelRepository.ChannelRow channel,
+            ChannelDO channel,
             String upstreamModelId,
             boolean replayed,
             String model,
@@ -287,7 +288,7 @@ public class AdmissionService {
 
     /** 模型子集快照＋该渠道供应商成本（冻结进 admitted 记录；缺失即明确失败不零价兜底）。 */
     private String subsetWithProviderCost(
-            PricingSnapshot snapshot, String modelId, ChannelRepository.ChannelRow channel) {
+            PricingSnapshot snapshot, String modelId, ChannelDO channel) {
         String subset = snapshot.subsetJson(modelId);
         var cost = prices.findEffectiveProvider(channel.provider(), modelId, clock.now())
                 .orElseThrow(() -> new ApiException(
@@ -303,7 +304,7 @@ public class AdmissionService {
     }
 
     /** 渠道密钥解密透传（重试环切换候选用）。 */
-    public String decryptKey(ChannelRepository.ChannelRow channel) {
+    public String decryptKey(ChannelDO channel) {
         return channelAdmin.decryptKey(channel);
     }
 
@@ -322,7 +323,7 @@ public class AdmissionService {
      * 消除「先查 MAX 后插入」空档；返回实际落库序号。
      */
     public int recordSwitchAttempt(
-            Admission adm, ChannelRepository.ChannelRow channel, String upstreamModelId) {
+            Admission adm, ChannelDO channel, String upstreamModelId) {
         PricingSnapshot snapshot = PricingSnapshot.fromJson(adm.pricingSnapshot());
         snapshot.model(adm.modelId());
         String attemptSnapshot = subsetWithProviderCost(snapshot, adm.modelId(), channel);

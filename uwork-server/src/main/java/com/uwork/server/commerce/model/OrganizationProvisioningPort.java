@@ -1,6 +1,6 @@
 package com.uwork.server.commerce.model;
 
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.commerce.plan.model.PlanSnapshotDO;
 import java.util.Map;
 
 /**
@@ -10,8 +10,8 @@ import java.util.Map;
 public interface OrganizationProvisioningPort {
 
     /** 建团首购开通组织与 owner 成员；返回冲突标记（如 account_already_in_organization）或 null。 */
-    String provisionFromFirstPurchase(String purchaser, Map<String, Object> context, PlanSnapshotRow snapshot, String orderId);
+    String provisionFromFirstPurchase(String purchaser, Map<String, Object> context, PlanSnapshotDO snapshot, String orderId);
 
     /** 既有组织订单发放组织额度批次。 */
-    void grantPurchaseLots(String organizationId, String orderId, PlanSnapshotRow snapshot);
+    void grantPurchaseLots(String organizationId, String orderId, PlanSnapshotDO snapshot);
 }

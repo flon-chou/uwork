@@ -1,5 +1,9 @@
 package com.uwork.server.modelgateway.adapter.controller;
 
+import com.uwork.server.commerce.pricing.model.PriceBandDO;
+import com.uwork.server.commerce.pricing.model.PriceDO;
+import com.uwork.server.commerce.pricing.model.ProviderPriceDO;
+import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.modelgateway.adapter.model.ModelAdapterMetadata;
 import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
 import com.uwork.server.modelgateway.adapter.service.ModelWindowPolicy;
@@ -12,7 +16,6 @@ import com.uwork.server.modelgateway.adapter.service.ModelAdapterService.ModelSn
 import com.uwork.server.modelgateway.adapter.dto.AdminModelView;
 import com.uwork.server.modelgateway.adapter.dto.AdminModelView.ProviderCost;
 import com.uwork.server.modelgateway.adapter.dto.ModelDefaultsRequest;
-import com.uwork.server.commerce.pricing.dao.PriceRepository;
 import com.uwork.server.commerce.pricing.service.RatioMaterializer;
 import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.commerce.pricing.dto.PricingView.TimeBandEntry;
@@ -42,14 +45,14 @@ public class AdminModelController {
 
     private final ModelAdapterService models;
     private final OverlayAdminService overlayAdmin;
-    private final PriceRepository prices;
+    private final com.uwork.server.commerce.pricing.service.PriceQueryService prices;
     private final ClockHolder clock;
     private final String baseModelId;
 
     public AdminModelController(
             ModelAdapterService models,
             OverlayAdminService overlayAdmin,
-            PriceRepository prices,
+            com.uwork.server.commerce.pricing.service.PriceQueryService prices,
             ClockHolder clock,
             @Value("${pricing.base_model_id:}") String baseModelId) {
         this.models = models;
@@ -62,7 +65,7 @@ public class AdminModelController {
     @GetMapping
     public List<AdminModelView> list() {
         Instant now = clock.now();
-        PriceRepository.PriceRow base = baseModelId == null
+        PriceDO base = baseModelId == null
                 ? null
                 : prices.findEffective(baseModelId, now).orElse(null);
         return models.snapshots().stream().map(snapshot -> toView(snapshot, now, base)).toList();
@@ -74,17 +77,17 @@ public class AdminModelController {
         models.snapshot(modelId);
         overlayAdmin.publish(modelId, request.isAvailable(), request.defaultLevel());
         Instant now = clock.now();
-        PriceRepository.PriceRow base = baseModelId == null
+        PriceDO base = baseModelId == null
                 ? null
                 : prices.findEffective(baseModelId, now).orElse(null);
         return toView(models.snapshot(modelId), now, base);
     }
 
     private AdminModelView toView(
-            ModelSnapshot snapshot, Instant now, PriceRepository.PriceRow basePrice) {
+            ModelSnapshot snapshot, Instant now, PriceDO basePrice) {
         ModelAdapterMetadata metadata = snapshot.metadata();
-        OverlayRepository.OverlayRow overlay = snapshot.overlay();
-        PriceRepository.PriceRow price = prices.findEffective(snapshot.modelId(), now).orElse(null);
+        OverlayDO overlay = snapshot.overlay();
+        PriceDO price = prices.findEffective(snapshot.modelId(), now).orElse(null);
         String defaultLevel = overlay == null
                 ? metadata == null ? "medium" : metadata.defaultLevel()
                 : overlay.defaultLevel();
@@ -122,20 +125,20 @@ public class AdminModelController {
                 price == null ? null : price.cacheWritePerKtok(),
                 price == null ? null : price.cacheInPromptTokens(),
                 prices.findNextUpcoming(snapshot.modelId(), now)
-                        .map(PriceRepository.PriceRow::effectiveFrom)
+                        .map(PriceDO::effectiveFrom)
                         .orElse(null),
                 bands,
                 providerCosts,
                 snapshot.channelIds());
     }
 
-    private static DimensionPrices dimensions(PriceRepository.PriceRow price) {
+    private static DimensionPrices dimensions(PriceDO price) {
         return new DimensionPrices(
                 price.inputPerKtok(), price.outputPerKtok(), price.cacheReadPerKtok(),
                 price.cacheWritePerKtok());
     }
 
-    private static TimeBandEntry toBand(PriceRepository.BandRow band) {
+    private static TimeBandEntry toBand(PriceBandDO band) {
         return new TimeBandEntry(
                 band.id(), band.bandStart().toString(), band.bandEnd().toString(), band.weekdays(),
                 band.pricingMode(), band.multiplier(), band.inputPerKtok(), band.outputPerKtok(),
@@ -143,7 +146,7 @@ public class AdminModelController {
                 band.effectiveFrom(), band.effectiveTo());
     }
 
-    private static ProviderCost toProviderCost(PriceRepository.ProviderPriceRow cost) {
+    private static ProviderCost toProviderCost(ProviderPriceDO cost) {
         return new ProviderCost(
                 cost.provider(), cost.modelId(), cost.currency(), cost.inputPerMtok(),
                 cost.outputPerMtok(), cost.cacheReadPerMtok(), cost.cacheWritePerMtok(),

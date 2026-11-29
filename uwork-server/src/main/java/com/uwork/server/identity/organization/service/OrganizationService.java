@@ -9,7 +9,7 @@ import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.commerce.plan.model.PlanSnapshotDO;
 import com.uwork.server.commerce.plan.service.PlanSnapshotService;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -264,7 +264,7 @@ public class OrganizationService {
             return result;
         }
         return tx.execute(status -> {
-            PlanSnapshotRow snapshot = snapshots.snapshotCurrent(planId);
+            PlanSnapshotDO snapshot = snapshots.snapshotCurrent(planId);
             validateOrganizationSnapshot(snapshot);
             seatGuard.requireTargetSeats(organizationId, snapshot.seatCount());
             return grantTransitionInTx(organizationId, snapshot);
@@ -380,7 +380,7 @@ public class OrganizationService {
     // ===== 内部装配 =====
 
     private Map<String, Object> grantTransitionInTx(
-            String organizationId, PlanSnapshotRow snapshot) {
+            String organizationId, PlanSnapshotDO snapshot) {
         String subscriptionId = ShortId.next();
         Instant now = clock.now();
         Instant periodEnd = "yearly".equals(snapshot.billingCycle())
@@ -429,7 +429,7 @@ public class OrganizationService {
         return result;
     }
 
-    private void validateOrganizationSnapshot(PlanSnapshotRow snapshot) {
+    private void validateOrganizationSnapshot(PlanSnapshotDO snapshot) {
         if (!"organization".equals(snapshot.audience())) {
             throw new ApiException(ApiError.ORG_NOT_FOUND, HttpStatus.NOT_FOUND,
                     "套餐不存在或非组织受众");

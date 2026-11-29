@@ -11,7 +11,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.modelgateway.channel.dao.ChannelRepository.ChannelRow;
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.adapter.dto.ModelCandidate;
 import java.io.IOException;
 import java.io.InputStream;
@@ -83,7 +83,7 @@ public class ChannelModelSyncService {
     /** 仅对已核证的 OpenAI 兼容协议请求 /models；任何失败都不改写渠道目录或启用状态。 */
     public SyncResult syncModels(String channelId) {
         long start = System.nanoTime();
-        final ChannelRow channel;
+        final ChannelDO channel;
         try {
             channel = admin.find(channelId);
         } catch (RuntimeException e) {
@@ -153,7 +153,7 @@ public class ChannelModelSyncService {
     /** 行锁串行化读改写；平台模型 ID 是幂等身份，不同平台模型不因上游字符串相同而合并。 */
     @Transactional
     public BatchResult addModels(String channelId, List<CatalogEntry> requested) {
-        ChannelRow channel = admin.findForUpdate(channelId);
+        ChannelDO channel = admin.findForUpdate(channelId);
         List<CatalogEntry> catalog = readCatalogStrict(channel.modelCatalogJson());
         List<CatalogEntry> merged = new ArrayList<>(catalog);
         int added = 0;
@@ -192,7 +192,7 @@ public class ChannelModelSyncService {
     @Transactional
     public void updateUpstreamModelId(String channelId, String modelId, String upstreamModelId) {
         CatalogEntry replacement = new CatalogEntry(modelId, upstreamModelId);
-        ChannelRow channel = admin.findForUpdate(channelId);
+        ChannelDO channel = admin.findForUpdate(channelId);
         List<CatalogEntry> catalog = readCatalogStrict(channel.modelCatalogJson());
         CatalogEntry before = catalog.stream()
                 .filter(entry -> entry.modelId().equals(modelId))
@@ -222,7 +222,7 @@ public class ChannelModelSyncService {
         if (modelId == null || modelId.isBlank()) {
             throw new IllegalArgumentException("model_id 必须是非空字符串");
         }
-        ChannelRow channel = admin.findForUpdate(channelId);
+        ChannelDO channel = admin.findForUpdate(channelId);
         List<CatalogEntry> catalog = readCatalogStrict(channel.modelCatalogJson());
         CatalogEntry removed = catalog.stream()
                 .filter(entry -> entry.modelId().equals(modelId))

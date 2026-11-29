@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.channel.dao;
 
+import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.Optional;
@@ -10,11 +11,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class OverlayRepository {
 
-    public record OverlayRow(
-            String modelId,
-            boolean isAvailable,
-            String defaultLevel,
-            Timestamp updatedAt) {}
 
     private final JdbcTemplate jdbc;
 
@@ -22,7 +18,7 @@ public class OverlayRepository {
         this.jdbc = jdbc;
     }
 
-    public void upsert(OverlayRow row) {
+    public void upsert(OverlayDO row) {
         jdbc.update(
                 "INSERT INTO business_model_overlay (model_id, is_available, default_level)"
                         + " VALUES (?, ?, ?)"
@@ -31,24 +27,24 @@ public class OverlayRepository {
                 row.modelId(), row.isAvailable(), row.defaultLevel());
     }
 
-    public List<OverlayRow> list() {
+    public List<OverlayDO> list() {
         return jdbc.query(
                 "SELECT model_id, is_available, default_level, updated_at"
                         + " FROM business_model_overlay ORDER BY model_id",
                 (rs, i) ->
-                        new OverlayRow(
+                        new OverlayDO(
                                 rs.getString(1),
                                 rs.getBoolean(2),
                                 rs.getString(3),
                                 rs.getTimestamp(4)));
     }
 
-    public Optional<OverlayRow> find(String modelId) {
+    public Optional<OverlayDO> find(String modelId) {
         return jdbc.query(
                         "SELECT model_id, is_available, default_level, updated_at"
                                 + " FROM business_model_overlay WHERE model_id = ?",
                         (rs, i) ->
-                                new OverlayRow(
+                                new OverlayDO(
                                         rs.getString(1),
                                         rs.getBoolean(2),
                                         rs.getString(3),

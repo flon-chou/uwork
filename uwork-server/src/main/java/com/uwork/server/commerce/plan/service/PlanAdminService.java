@@ -4,7 +4,7 @@ import com.uwork.server.commerce.plan.dao.PlanRepository;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanRow;
+import com.uwork.server.commerce.plan.model.PlanDO;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -63,7 +63,7 @@ public class PlanAdminService {
         Integer validityDays = nullablePositiveInt(body, "validity_days");
         Integer seatCount = nullablePositiveInt(body, "seat_count");
         validateSeats(audience, seatCount);
-        PlanRow row = new PlanRow(
+        PlanDO row = new PlanDO(
                 ShortId.next(),
                 ShortId.next(),
                 name,
@@ -88,7 +88,7 @@ public class PlanAdminService {
             } catch (DuplicateKeyException e) {
                 throw activeTrialConflict(e);
             }
-            PlanRow stored = requirePlan(row.id());
+            PlanDO stored = requirePlan(row.id());
             audit.write("admin.plan.created", "plan", stored.id(), null, planView(stored));
             return planView(stored);
         });
@@ -111,7 +111,7 @@ public class PlanAdminService {
         }
         validateCurrency(body);
         return tx.execute(statusTx -> {
-            PlanRow current = plans.lockById(planId)
+            PlanDO current = plans.lockById(planId)
                     .orElseThrow(() -> new ApiException(
                             ApiError.ORDER_INVALID_STATE, HttpStatus.NOT_FOUND, "套餐不存在"));
             if (expectedVersion != current.configVersion()) {
@@ -164,7 +164,7 @@ public class PlanAdminService {
             if (trial && "active".equals(status)) {
                 ensureNoOtherActiveTrial(planId);
             }
-            PlanRow updated = new PlanRow(
+            PlanDO updated = new PlanDO(
                     current.id(),
                     current.code(),
                     name,
@@ -190,21 +190,21 @@ public class PlanAdminService {
                 throw new ApiException(
                         ApiError.PLAN_CONFIG_CHANGED, HttpStatus.CONFLICT, "套餐配置已变更");
             }
-            PlanRow stored = requirePlan(planId);
+            PlanDO stored = requirePlan(planId);
             audit.write(
                     "admin.plan.updated", "plan", planId, planView(current), planView(stored));
             return planView(stored);
         });
     }
 
-    public PlanRow requirePlan(String planId) {
+    public PlanDO requirePlan(String planId) {
         return plans.findPlan(planId)
                 .orElseThrow(() -> new ApiException(
                         ApiError.ORDER_INVALID_STATE, HttpStatus.NOT_FOUND, "套餐不存在"));
     }
 
     private void ensureNoOtherActiveTrial(String excludePlanId) {
-        PlanRow active = plans.findActiveTrial().orElse(null);
+        PlanDO active = plans.findActiveTrial().orElse(null);
         if (active != null && !active.id().equals(excludePlanId)) {
             throw new ApiException(
                     ApiError.ORDER_INVALID_STATE, HttpStatus.CONFLICT, "同一时间仅允许一个在售体验套餐");
@@ -219,7 +219,7 @@ public class PlanAdminService {
         return e;
     }
 
-    private Map<String, Object> planView(PlanRow plan) {
+    private Map<String, Object> planView(PlanDO plan) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("plan_id", plan.id());
         view.put("code", plan.code());

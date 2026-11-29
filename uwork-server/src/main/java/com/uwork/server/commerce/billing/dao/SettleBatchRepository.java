@@ -1,5 +1,6 @@
 package com.uwork.server.commerce.billing.dao;
 
+import com.uwork.server.commerce.billing.model.SettleBatchDO;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -12,29 +13,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class SettleBatchRepository {
 
-    public record BatchRow(
-            String replyId,
-            String accountId,
-            String deviceId,
-            String authSessionId,
-            String spaceId,
-            String ownerType,
-            String ownerId,
-            Integer membershipVersion,
-            String quotaPeriod,
-            String status,
-            String stopReason,
-            int rateVersion,
-            int rulesVersion,
-            String rulesSnapshot,
-            String pricingSnapshot,
-            BigDecimal accruedCredits,
-            BigDecimal settledCredits,
-            BigDecimal platformCoveredCredits,
-            String finishedReason,
-            Instant openedAt,
-            Instant expiresAt,
-            Instant settledAt) {}
 
     private final JdbcTemplate jdbc;
 
@@ -49,7 +27,7 @@ public class SettleBatchRepository {
                     + " settled_credits, platform_covered_credits, finished_reason, opened_at,"
                     + " expires_at, settled_at";
 
-    public void insert(BatchRow row) {
+    public void insert(SettleBatchDO row) {
         jdbc.update(
                 "INSERT INTO business_settle_batch (reply_id, account_id, device_id, auth_session_id,"
                         + " space_id, owner_type, owner_id, membership_version, quota_period, status,"
@@ -74,7 +52,7 @@ public class SettleBatchRepository {
                 Timestamp.from(row.openedAt()));
     }
 
-    public Optional<BatchRow> findByReplyId(String replyId) {
+    public Optional<SettleBatchDO> findByReplyId(String replyId) {
         return jdbc.query(
                         "SELECT " + COLUMNS + " FROM business_settle_batch WHERE reply_id = ?",
                         this::mapRow,
@@ -84,7 +62,7 @@ public class SettleBatchRepository {
     }
 
     /** 主体行锁下定位 open 批次（§5.5.2-1 同主体串行化锚内）。 */
-    public Optional<BatchRow> lockByReplyId(String replyId) {
+    public Optional<SettleBatchDO> lockByReplyId(String replyId) {
         return jdbc.query(
                         "SELECT " + COLUMNS + " FROM business_settle_batch WHERE reply_id = ? FOR UPDATE",
                         this::mapRow,
@@ -176,8 +154,8 @@ public class SettleBatchRepository {
         return count == null ? 0 : count;
     }
 
-    private BatchRow mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
-        return new BatchRow(
+    private SettleBatchDO mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+        return new SettleBatchDO(
                 rs.getString(1),
                 rs.getString(2),
                 rs.getString(3),

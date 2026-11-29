@@ -1,5 +1,6 @@
 package com.uwork.server.commerce.billing.dao;
 
+import com.uwork.server.commerce.billing.model.BillingSubjectDO;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -8,7 +9,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class BillingSubjectRepository {
 
-    public record SubjectRow(String ownerType, String ownerId, String status, long version) {}
 
     private final JdbcTemplate jdbc;
 
@@ -28,28 +28,28 @@ public class BillingSubjectRepository {
     }
 
     /** 主体行锁（锁序第一步；行须已由 ensure 初始化）。 */
-    public SubjectRow lock(String ownerType, String ownerId) {
+    public BillingSubjectDO lock(String ownerType, String ownerId) {
         return find(ownerType, ownerId, true)
                 .orElseThrow(() -> new IllegalStateException(
                         "计费主体行缺失（ensure 未先行）：" + ownerType + "/" + ownerId));
     }
 
-    private Optional<SubjectRow> find(String ownerType, String ownerId, boolean forUpdate) {
+    private Optional<BillingSubjectDO> find(String ownerType, String ownerId, boolean forUpdate) {
         return jdbc.query(
                         "SELECT owner_type, owner_id, status, version FROM business_billing_subject"
                                 + " WHERE owner_type = ? AND owner_id = ?" + (forUpdate ? " FOR UPDATE" : ""),
-                        (rs, i) -> new SubjectRow(rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4)),
+                        (rs, i) -> new BillingSubjectDO(rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4)),
                         ownerType,
                         ownerId)
                 .stream()
                 .findFirst();
     }
 
-    public Optional<SubjectRow> find(String ownerType, String ownerId) {
+    public Optional<BillingSubjectDO> find(String ownerType, String ownerId) {
         return jdbc.query(
                         "SELECT owner_type, owner_id, status, version FROM business_billing_subject"
                                 + " WHERE owner_type = ? AND owner_id = ?",
-                        (rs, i) -> new SubjectRow(rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4)),
+                        (rs, i) -> new BillingSubjectDO(rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4)),
                         ownerType,
                         ownerId)
                 .stream()

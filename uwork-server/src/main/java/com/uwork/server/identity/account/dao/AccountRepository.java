@@ -1,5 +1,7 @@
 package com.uwork.server.identity.account.dao;
 
+import com.uwork.server.identity.account.model.AdminAccountDO;
+import com.uwork.server.identity.account.model.AccountDO;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,32 +26,24 @@ public class AccountRepository {
         return Boolean.TRUE.equals(found);
     }
 
-    public record AccountRow(
-            String id,
-            String primaryEmail,
-            String passwordHash,
-            String displayName,
-            int policyVersion,
-            String status,
-            java.sql.Timestamp lockedUntil) {}
 
-    public Optional<AccountRow> findByEmail(String normalizedEmail) {
+    public Optional<AccountDO> findByEmail(String normalizedEmail) {
         return findBy("primary_email", normalizedEmail);
     }
 
-    public Optional<AccountRow> findById(String accountId) {
+    public Optional<AccountDO> findById(String accountId) {
         return findBy("id", accountId);
     }
 
     /** 行锁读（锁序第一层：账号→稳定会话→refresh；刷新/撤销/强制下线共用，T02 §3.1）。 */
-    public Optional<AccountRow> findByIdForUpdate(String accountId) {
+    public Optional<AccountDO> findByIdForUpdate(String accountId) {
         var rows =
                 jdbc.query(
                         "SELECT id, primary_email, password_hash, display_name, policy_version,"
                                 + " status, locked_until FROM business_account WHERE id = ?"
                                 + " FOR UPDATE",
                         (rs, i) ->
-                                new AccountRow(
+                                new AccountDO(
                                         rs.getString(1),
                                         rs.getString(2),
                                         rs.getString(3),
@@ -61,14 +55,14 @@ public class AccountRepository {
         return rows.stream().findFirst();
     }
 
-    private Optional<AccountRow> findBy(String column, String value) {
+    private Optional<AccountDO> findBy(String column, String value) {
         var rows =
                 jdbc.query(
                         "SELECT id, primary_email, password_hash, display_name, policy_version,"
                                 + " status, locked_until FROM business_account WHERE " + column
                                 + " = ?",
                         (rs, i) ->
-                                new AccountRow(
+                                new AccountDO(
                                         rs.getString(1),
                                         rs.getString(2),
                                         rs.getString(3),
@@ -130,13 +124,6 @@ public class AccountRepository {
     // ===== 运营账号管理（US-PLT-18；软件设计 §7.8/§7.10）=====
 
     /** 运营账号列表行（管理端 /accounts 视图；元数据级，不含凭据）。 */
-    public record AdminAccountRow(
-            String id,
-            String primaryEmail,
-            String displayName,
-            String status,
-            String platformRole,
-            java.sql.Timestamp createdAt) {}
 
     private static final String ADMIN_ACCOUNT_COLUMNS =
             "id, primary_email, display_name, status, platform_role, created_at";
@@ -145,7 +132,7 @@ public class AccountRepository {
      * 运营账号列表：邮箱前缀检索（LIKE 元字符按字面量处理），创建时间倒序至多 200 行；
      * 已注销（merged）账号不列（与寻址 404 同口径，不暴露其存在性）。
      */
-    public List<AdminAccountRow> searchByEmailPrefix(String normalizedPrefix) {
+    public List<AdminAccountDO> searchByEmailPrefix(String normalizedPrefix) {
         return jdbc.query(
                 "SELECT " + ADMIN_ACCOUNT_COLUMNS + " FROM business_account"
                         + " WHERE status <> 'merged' AND primary_email LIKE ?"
@@ -155,7 +142,7 @@ public class AccountRepository {
     }
 
     /** 目标账号行锁读（当前读：锁内判定依据最新已提交值，不受可重复读快照影响）。 */
-    public Optional<AdminAccountRow> findAdminAccountByIdForUpdate(String accountId) {
+    public Optional<AdminAccountDO> findAdminAccountByIdForUpdate(String accountId) {
         return jdbc.query(
                         "SELECT " + ADMIN_ACCOUNT_COLUMNS + " FROM business_account"
                                 + " WHERE id = ? FOR UPDATE",
@@ -169,7 +156,7 @@ public class AccountRepository {
      * 全部运营账号行锁读（按 id 排序，互相回收/停用经此串行化）：结果集即最新已提交的 operator 集合，
      * 「在任计数」须由本结果集得出（同事务内再做普通 COUNT 会读到旧快照）。
      */
-    public List<AdminAccountRow> lockOperatorsForUpdate() {
+    public List<AdminAccountDO> lockOperatorsForUpdate() {
         return jdbc.query(
                 "SELECT " + ADMIN_ACCOUNT_COLUMNS + " FROM business_account"
                         + " WHERE platform_role = 'operator' ORDER BY id FOR UPDATE",
@@ -201,9 +188,9 @@ public class AccountRepository {
                 "UPDATE business_account SET password_hash = ? WHERE id = ?", passwordHash, accountId);
     }
 
-    private static AdminAccountRow mapAdminAccount(java.sql.ResultSet rs, int i)
+    private static AdminAccountDO mapAdminAccount(java.sql.ResultSet rs, int i)
             throws java.sql.SQLException {
-        return new AdminAccountRow(
+        return new AdminAccountDO(
                 rs.getString(1),
                 rs.getString(2),
                 rs.getString(3),

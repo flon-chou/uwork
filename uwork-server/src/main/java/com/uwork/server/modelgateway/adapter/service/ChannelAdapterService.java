@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.adapter.service;
 
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.adapter.model.ChannelAdapterDefinition;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
@@ -81,7 +82,7 @@ public class ChannelAdapterService {
                 .orElseThrow(() -> new IllegalArgumentException("未知供应商必须提供自定义地址与协议"));
     }
 
-    public ChannelRuntimeConfig resolve(ChannelRepository.ChannelRow channel) {
+    public ChannelRuntimeConfig resolve(ChannelDO channel) {
         return resolve(channel.provider(), channel.customBaseUrl(), channel.customProtocol());
     }
 

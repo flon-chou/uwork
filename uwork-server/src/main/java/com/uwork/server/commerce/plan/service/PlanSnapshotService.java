@@ -3,8 +3,8 @@ package com.uwork.server.commerce.plan.service;
 import com.uwork.server.commerce.plan.dao.PlanRepository;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanRow;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.commerce.plan.model.PlanDO;
+import com.uwork.server.commerce.plan.model.PlanSnapshotDO;
 import com.uwork.server.common.ShortId;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -22,16 +22,16 @@ public class PlanSnapshotService {
         this.tx = tx;
     }
 
-    public PlanSnapshotRow snapshotForOrder(String planId, Integer expectedConfigVersion) {
+    public PlanSnapshotDO snapshotForOrder(String planId, Integer expectedConfigVersion) {
         return tx.execute(status -> snapshot(planId, expectedConfigVersion, true));
     }
 
-    public PlanSnapshotRow snapshotCurrent(String planId) {
+    public PlanSnapshotDO snapshotCurrent(String planId) {
         return tx.execute(status -> snapshot(planId, null, false));
     }
 
-    private PlanSnapshotRow snapshot(String planId, Integer expectedConfigVersion, boolean checkVersion) {
-        PlanRow plan = plans.lockById(planId)
+    private PlanSnapshotDO snapshot(String planId, Integer expectedConfigVersion, boolean checkVersion) {
+        PlanDO plan = plans.lockById(planId)
                 .orElseThrow(() -> new ApiException(
                         ApiError.ORDER_INVALID_STATE, HttpStatus.NOT_FOUND, "套餐不存在"));
         if (!"active".equals(plan.status())) {
@@ -43,5 +43,10 @@ public class PlanSnapshotService {
                     ApiError.PLAN_CONFIG_CHANGED, HttpStatus.CONFLICT, "套餐配置已变更");
         }
         return plans.insertSnapshot(ShortId.next(), plan);
+    }
+
+    /** 套餐列表（T5 门面：控制器不直用仓库）。 */
+    public java.util.List<PlanDO> listPlans(String audience) {
+        return plans.listPlans(audience);
     }
 }

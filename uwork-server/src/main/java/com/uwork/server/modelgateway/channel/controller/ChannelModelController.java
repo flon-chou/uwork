@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.channel.controller;
 
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.service.ChannelAdminService;
 import com.uwork.server.modelgateway.channel.service.ChannelModelSyncService;
@@ -50,7 +51,7 @@ public class ChannelModelController {
             @PathVariable("model_id") String modelId,
             @Valid @RequestBody ChannelModelPatchRequest request) {
         syncService.updateUpstreamModelId(id, modelId, request.upstream_model_id());
-        ChannelRepository.ChannelRow row = channelAdmin.find(id);
+        ChannelDO row = channelAdmin.find(id);
         return ChannelResponse.of(row, channelAdmin.providerLabel(row.provider()), mapper);
     }
 

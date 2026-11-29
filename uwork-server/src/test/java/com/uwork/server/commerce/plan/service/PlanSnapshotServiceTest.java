@@ -7,8 +7,8 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanRow;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.commerce.plan.model.PlanDO;
+import com.uwork.server.commerce.plan.model.PlanSnapshotDO;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -26,7 +26,7 @@ class PlanSnapshotServiceTest {
     @Test
     void orderSnapshotLocksPlanAndCopiesCurrentCommercialFields() {
         plans.row = plan("active", 3);
-        PlanSnapshotRow snapshot = service.snapshotForOrder("plan-1", 3);
+        PlanSnapshotDO snapshot = service.snapshotForOrder("plan-1", 3);
 
         assertThat(plans.lockCalls).isEqualTo(1);
         assertThat(plans.inserted).isNotNull();
@@ -79,7 +79,7 @@ class PlanSnapshotServiceTest {
     @Test
     void currentSnapshotDoesNotRequireClientVersionButStillRequiresActivePlan() {
         plans.row = plan("active", 4);
-        PlanSnapshotRow snapshot = service.snapshotCurrent("plan-1");
+        PlanSnapshotDO snapshot = service.snapshotCurrent("plan-1");
         assertThat(snapshot.configVersion()).isEqualTo(4);
         assertThat(plans.inserted).isNotNull();
 
@@ -92,8 +92,8 @@ class PlanSnapshotServiceTest {
         assertThat(plans.inserted).isNull();
     }
 
-    private static PlanRow plan(String status, int configVersion) {
-        return new PlanRow(
+    private static PlanDO plan(String status, int configVersion) {
+        return new PlanDO(
                 "plan-1",
                 "code-1",
                 "组织套餐",
@@ -121,8 +121,8 @@ class PlanSnapshotServiceTest {
     }
 
     private static final class InMemoryPlanRepository extends PlanRepository {
-        private PlanRow row;
-        private PlanSnapshotRow inserted;
+        private PlanDO row;
+        private PlanSnapshotDO inserted;
         private int lockCalls;
 
         private InMemoryPlanRepository() {
@@ -130,14 +130,14 @@ class PlanSnapshotServiceTest {
         }
 
         @Override
-        public Optional<PlanRow> lockById(String planId) {
+        public Optional<PlanDO> lockById(String planId) {
             lockCalls++;
             return Optional.ofNullable(row);
         }
 
         @Override
-        public PlanSnapshotRow insertSnapshot(String snapshotId, PlanRow plan) {
-            inserted = new PlanSnapshotRow(
+        public PlanSnapshotDO insertSnapshot(String snapshotId, PlanDO plan) {
+            inserted = new PlanSnapshotDO(
                     snapshotId,
                     plan.id(),
                     plan.code(),

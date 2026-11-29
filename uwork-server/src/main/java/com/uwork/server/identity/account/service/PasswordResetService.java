@@ -5,8 +5,8 @@ import com.uwork.server.identity.account.dao.AuthSessionRepository;
 import com.uwork.server.identity.account.dao.RegistrationTicketRepository;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.identity.account.dao.AccountRepository.AccountRow;
-import com.uwork.server.identity.account.dao.RegistrationTicketRepository.TicketRow;
+import com.uwork.server.identity.account.model.AccountDO;
+import com.uwork.server.identity.account.model.RegistrationTicketDO;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.platform.mail.service.MailConfigService;
 import com.uwork.server.platform.mail.model.MailMessage;
@@ -60,7 +60,7 @@ AccountRepository accounts,
     public boolean requestReset(String email, String ip, String humanVerificationToken) {
         String normalized = RegistrationService.normalize(email);
         RegistrationService.assertEmailFormat(normalized);
-        AccountRow account = accounts.findByEmail(normalized).orElse(null);
+        AccountDO account = accounts.findByEmail(normalized).orElse(null);
         if (account == null) {
             return false;
         }
@@ -89,7 +89,7 @@ AccountRepository accounts,
 
     @Transactional
     public void confirmReset(String token, String newPassword, String ip) {
-        TicketRow ticket =
+        RegistrationTicketDO ticket =
                 tickets
                         .findByTokenHash("password_reset", DigestUtil.sha256Hex(token))
                         .orElseThrow(this::invalidToken);
@@ -97,7 +97,7 @@ AccountRepository accounts,
             throw invalidToken();
         }
         String passwordHash = PasswordHasher.encode(newPassword);
-        AccountRow account =
+        AccountDO account =
                 accounts
                         .findByEmail(ticket.target())
                         .orElseThrow(this::invalidToken);

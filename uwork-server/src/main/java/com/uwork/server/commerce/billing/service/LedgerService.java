@@ -1,5 +1,7 @@
 package com.uwork.server.commerce.billing.service;
 
+import com.uwork.server.commerce.billing.model.CreditLotDO;
+import com.uwork.server.commerce.billing.model.MemberQuotaDO;
 import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
 import com.uwork.server.commerce.billing.dao.CreditLotRepository;
 import com.uwork.server.commerce.billing.dao.LedgerRepository;
@@ -74,7 +76,7 @@ public class LedgerService {
         subjects.lock(order.ownerType(), order.ownerId());
         // 锁序第二步：成员额度行锁（组织主体）
         BigDecimal quotaRemaining = null;
-        MemberQuotaRepository.QuotaRow quota = null;
+        MemberQuotaDO quota = null;
         if ("organization".equals(order.ownerType())) {
             quota = quotas.lock(order.organizationId(), order.memberAccountId(), order.quotaPeriod())
                     .orElseThrow(() -> new ApiException(
@@ -82,15 +84,15 @@ public class LedgerService {
             quotaRemaining = quota.quotaCredits().subtract(quota.usedCredits());
         }
         // 锁序第三步：lot 行锁（FIFO 序）
-        List<CreditLotRepository.LotRow> effective =
+        List<CreditLotDO> effective =
                 lots.lockEffective(order.ownerType(), order.ownerId(), clock.now());
         BigDecimal balance = BigDecimal.ZERO;
-        for (CreditLotRepository.LotRow lot : effective) {
+        for (CreditLotDO lot : effective) {
             balance = balance.add(lot.remaining());
         }
 
         // 回放检测：候选 lot 任一幂等键已存在 → 整单回放零写入（上层 accounted_at 为第一道防线，§5.5.2-6）
-        for (CreditLotRepository.LotRow lot : effective) {
+        for (CreditLotDO lot : effective) {
             String key = IdempotencyKeys.consume(
                     order.replyId(), order.requestId(), order.retrySeq(), order.seq(), lot.id());
             if (ledger.entryExists(key)) {
@@ -102,7 +104,7 @@ public class LedgerService {
                 PricingCalculator.userCharge(order.increment(), balance, quotaRemaining);
         BigDecimal toCharge = userCharge;
         int entries = 0;
-        for (CreditLotRepository.LotRow lot : effective) {
+        for (CreditLotDO lot : effective) {
             if (toCharge.signum() <= 0) {
                 break;
             }

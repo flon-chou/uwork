@@ -31,18 +31,7 @@ public final class ChannelJson {
     }
 
     public static void validateCatalogEntry(JsonNode node) {
-        if (node == null || !node.isObject()) {
-            throw new IllegalArgumentException("model_catalog 元素必须是 JSON 对象");
-        }
-        rejectUnknownFields(node, CATALOG_ENTRY_FIELDS, "model_catalog");
-        JsonNode modelId = node.path("model_id");
-        JsonNode upstreamId = node.path("upstream_model_id");
-        if (!modelId.isTextual() || modelId.asText().isBlank()) {
-            throw new IllegalArgumentException("model_catalog.model_id 必须是非空字符串");
-        }
-        if (!upstreamId.isTextual() || upstreamId.asText().isBlank()) {
-            throw new IllegalArgumentException("model_catalog.upstream_model_id 必须是非空字符串");
-        }
+        CatalogEntry.validateShape(node);
     }
 
     public static JsonNode writeModelCatalog(List<CatalogEntry> catalog, ObjectMapper mapper) {

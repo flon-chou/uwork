@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.channel.service;
 
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.modelgateway.channel.service.ChannelPreflightService.PreflightResult;
@@ -25,7 +26,7 @@ public class ChannelProbeService {
         this.health = health;
     }
 
-    public ProbeResult probe(ChannelRepository.ChannelRow channel) {
+    public ProbeResult probe(ChannelDO channel) {
         PreflightResult result;
         try {
             result = preflight.check(admin.runtimeConfig(channel), admin.decryptKey(channel));

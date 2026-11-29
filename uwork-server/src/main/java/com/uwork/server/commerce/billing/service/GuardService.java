@@ -5,7 +5,7 @@ import com.uwork.server.commerce.billing.dao.SettleBatchRepository;
 import com.uwork.server.identity.organization.service.OrgAccess;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.commerce.billing.dao.SettleBatchRepository.BatchRow;
+import com.uwork.server.commerce.billing.model.SettleBatchDO;
 import com.uwork.server.commerce.billing.dto.GuardVerdict;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
@@ -52,7 +52,7 @@ public class GuardService {
 
     /** 每次模型/重试准入（§5.5.2-2 前半）；不通过抛对应拒绝码（已标停止）。 */
     public GuardVerdict admitCall(String replyId, String requestId) {
-        BatchRow batch = requireUsableRound(replyId);
+        SettleBatchDO batch = requireUsableRound(replyId);
         subjects.ensure(batch.ownerType(), batch.ownerId()); // 首触初始化在业务锁事务外（T07 F19）
         GuardVerdict verdict = tx.execute(status -> verdictInTx(batch));
         if (verdict.should_stop()) {
@@ -63,7 +63,7 @@ public class GuardService {
 
     /** 流式观测更新也触发停止判定（§5.5.2-4）：返回裁决不抛错。 */
     public GuardVerdict observe(String replyId, String requestId, BigDecimal observedCredits) {
-        BatchRow batch = batches
+        SettleBatchDO batch = batches
                 .findByReplyId(replyId)
                 .orElseThrow(() -> new ApiException(
                         ApiError.BILLING_PRECHECK_REQUIRED, HttpStatus.CONFLICT, "轮不存在（未预检）"));
@@ -77,8 +77,8 @@ public class GuardService {
         return tx.execute(status -> verdictInTx(batch));
     }
 
-    private BatchRow requireUsableRound(String replyId) {
-        BatchRow batch = batches
+    private SettleBatchDO requireUsableRound(String replyId) {
+        SettleBatchDO batch = batches
                 .findByReplyId(replyId)
                 .orElseThrow(() -> new ApiException(
                         ApiError.BILLING_PRECHECK_REQUIRED, HttpStatus.CONFLICT, "轮不存在（未预检）"));
@@ -109,7 +109,7 @@ public class GuardService {
      * 仅已发出单次模型调用沿快照收尾结算（不走本裁决）。角色变更不停模型轮（member 仍有
      * 消费资格，管理权即时失效由 OrgAccess 逐请求校验承载）。
      */
-    public GuardVerdict verdictInTx(BatchRow batch) {
+    public GuardVerdict verdictInTx(SettleBatchDO batch) {
         var subject = subjects.lock(batch.ownerType(), batch.ownerId());
         if (!"active".equals(subject.status())) {
             return stopVerdict(batch, "permission_revoked", BigDecimal.ZERO, null);
@@ -180,7 +180,7 @@ public class GuardService {
     }
 
     private GuardVerdict stopVerdict(
-            BatchRow batch, String reason, BigDecimal balance, BigDecimal quota) {
+            SettleBatchDO batch, String reason, BigDecimal balance, BigDecimal quota) {
         batches.markStopped(batch.replyId(), reason, clock.now());
         return new GuardVerdict(true, reason, balance, quota);
     }
@@ -209,7 +209,7 @@ public class GuardService {
     }
 
     /** 主模型最低费（T05：完整价格集结构 models.<主模型>.min_charge；旧平铺结构兼容读）。 */
-    private BigDecimal minChargeOf(BatchRow batch) {
+    private BigDecimal minChargeOf(SettleBatchDO batch) {
         try {
             tools.jackson.databind.JsonNode node =
                     new tools.jackson.databind.ObjectMapper().readTree(batch.pricingSnapshot());

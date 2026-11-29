@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.channel.service;
 
+import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.common.AuditPort;
@@ -26,7 +27,7 @@ public class OverlayAdminService {
         this.audit = audit;
     }
 
-    public OverlayRepository.OverlayRow publish(String modelId, Boolean isAvailable, String defaultLevel) {
+    public OverlayDO publish(String modelId, Boolean isAvailable, String defaultLevel) {
         if (modelId == null || modelId.isBlank()) {
             throw rejected("model_id 必须是非空字符串");
         }
@@ -46,7 +47,7 @@ public class OverlayAdminService {
                         "is_available", existing.isAvailable(),
                         "default_level", existing.defaultLevel()))
                 .orElse(null);
-        OverlayRepository.OverlayRow row = new OverlayRepository.OverlayRow(
+        OverlayDO row = new OverlayDO(
                 modelId, isAvailable, defaultLevel, null);
         overlays.upsert(row);
         audit.write(

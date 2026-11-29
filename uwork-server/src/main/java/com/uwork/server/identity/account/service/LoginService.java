@@ -4,7 +4,7 @@ import com.uwork.server.identity.account.dao.AccountRepository;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.identity.account.dao.AccountRepository.AccountRow;
+import com.uwork.server.identity.account.model.AccountDO;
 import com.uwork.server.identity.account.dto.AuthSessionResponse;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.platform.mail.service.MailConfigService;
@@ -47,7 +47,7 @@ public class LoginService {
 
     /** 公共登录：签发 user 会话域（管理端接口不接受本域会话，软件设计 §7.10）。 */
     public AuthSessionResponse login(String email, String password, String ip) {
-        AccountRow account = authenticate(email, password, ip, AuditPort.AUDIT_LOGIN);
+        AccountDO account = authenticate(email, password, ip, AuditPort.AUDIT_LOGIN);
         audit.append(
                 AuditPort.AUDIT_LOGIN, account.id(), ip, Map.of("method", "email_password"));
         return sessions.issue(
@@ -59,11 +59,11 @@ public class LoginService {
      * 密码校验与失败锁定；失败一律 401／423 并落 denied 审计（审计 action 与 IP 限流按入口，
      * 账号失败锁定两入口合计）。成功返回账号行，由调用方按入口写成功审计并签发对应会话域。
      */
-    AccountRow authenticate(String email, String password, String ip, String auditAction) {
+    AccountDO authenticate(String email, String password, String ip, String auditAction) {
         String normalized = RegistrationService.normalize(email);
         RegistrationService.assertEmailFormat(normalized);
         rateLimiter.checkIp(ip, auditAction);
-        AccountRow account = accounts.findByEmail(normalized).orElse(null);
+        AccountDO account = accounts.findByEmail(normalized).orElse(null);
         if (account == null) {
             audit.appendDenied(auditAction, normalized, ip, Map.of("reason", "no_account"));
             throw new ApiException(

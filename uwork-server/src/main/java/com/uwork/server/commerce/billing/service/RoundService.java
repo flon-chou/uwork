@@ -1,5 +1,6 @@
 package com.uwork.server.commerce.billing.service;
 
+import com.uwork.server.commerce.pricing.model.PriceBandDO;
 import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
 import com.uwork.server.commerce.billing.dao.CreditLotRepository;
 import com.uwork.server.commerce.billing.dao.MemberQuotaRepository;
@@ -9,10 +10,10 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.commerce.billing.service.RulesResolver.ResolvedRules;
-import com.uwork.server.commerce.billing.dao.SettleBatchRepository.BatchRow;
+import com.uwork.server.commerce.billing.model.SettleBatchDO;
 import com.uwork.server.commerce.billing.dto.GuardVerdict;
 import com.uwork.server.commerce.pricing.dao.PriceRepository;
-import com.uwork.server.commerce.pricing.dao.PriceRepository.PriceRow;
+import com.uwork.server.commerce.pricing.model.PriceDO;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -128,7 +129,7 @@ public class RoundService {
     }
 
     /** 预检登记（§5.6 输出：rules_version/rate_version/快照/expires_at）。 */
-    public BatchRow precheck(SessionPrincipal principal, String replyId, String spaceId, String modelId) {
+    public SettleBatchDO precheck(SessionPrincipal principal, String replyId, String spaceId, String modelId) {
         if (principal.deviceId() == null) {
             throw new ApiException(
                     ApiError.BILLING_ROUND_INVALID,
@@ -138,7 +139,7 @@ public class RoundService {
         models.requireReady(modelId);
         Instant now = clock.now();
         Subject subject = resolveSubjectFor(principal, spaceId, modelId);
-        PriceRow price = prices
+        PriceDO price = prices
                 .findEffective(modelId, now)
                 .orElseThrow(() -> new ApiException(
                         ApiError.BILLING_ROUND_INVALID,
@@ -153,9 +154,9 @@ public class RoundService {
                 throw new ApiException(
                         ApiError.BILLING_SUBJECT_SUSPENDED, HttpStatus.FORBIDDEN, "计费主体消费准入已暂停");
             }
-            Optional<BatchRow> existing = batches.lockByReplyId(replyId);
+            Optional<SettleBatchDO> existing = batches.lockByReplyId(replyId);
             if (existing.isPresent()) {
-                BatchRow row = existing.get();
+                SettleBatchDO row = existing.get();
                 if (!row.accountId().equals(principal.accountId())
                         || !row.deviceId().equals(principal.deviceId())
                         || !row.authSessionId().equals(principal.authSessionId())
@@ -191,7 +192,7 @@ public class RoundService {
                         .withProperty("occupied", occupied)
                         .withProperty("limit", limit);
             }
-            BatchRow row = new BatchRow(
+            SettleBatchDO row = new SettleBatchDO(
                     replyId,
                     principal.accountId(),
                     principal.deviceId(),
@@ -233,7 +234,7 @@ public class RoundService {
         return new Subject("account", principal.accountId(), null, null, null);
     }
 
-    private String pricingSnapshotJson(PriceRow price, String modelId) {
+    private String pricingSnapshotJson(PriceDO price, String modelId) {
         StringBuilder sb = new StringBuilder("{");
         sb.append("\"model_id\":\"").append(modelId).append("\",");
         sb.append("\"rate_version\":").append(price.rateVersion()).append(",");
@@ -251,7 +252,7 @@ public class RoundService {
      * 否则全部有生效价模型）逐一冻结四维价/最低费/缓存口径/价格版本/完整分时规则——
      * 结算不重读可变规则（F14）。主模型行缺失价格时明确失败（预检必须可计价）。
      */
-    private String fullPricingSnapshotJson(String resolvedRulesJson, String modelId, PriceRow price, Instant now) {
+    private String fullPricingSnapshotJson(String resolvedRulesJson, String modelId, PriceDO price, Instant now) {
         java.util.LinkedHashSet<String> granted = new java.util.LinkedHashSet<>();
         granted.add(modelId);
         try {
@@ -267,7 +268,7 @@ public class RoundService {
                 granted.addAll(fromRules);
             } else {
                 // 无许可收窄（§5.3 个人＝全部公开模型）：获准集＝全部有生效价模型
-                for (PriceRow row : prices.listEffective(now)) {
+                for (PriceDO row : prices.listEffective(now)) {
                     granted.add(row.modelId());
                 }
             }
@@ -280,13 +281,13 @@ public class RoundService {
         StringBuilder sb = new StringBuilder("{\"models\":{");
         boolean first = true;
         for (String model : granted) {
-            java.util.Optional<PriceRow> row = model.equals(modelId)
+            java.util.Optional<PriceDO> row = model.equals(modelId)
                     ? java.util.Optional.of(price)
                     : prices.findEffective(model, now);
             if (row.isEmpty()) {
                 continue; // 许可集内无生效价模型：不入价格集（admit 时该模型明确拒绝）
             }
-            PriceRow p = row.get();
+            PriceDO p = row.get();
             if (!first) {
                 sb.append(',');
             }
@@ -315,7 +316,7 @@ public class RoundService {
     }
 
     /** BandRow → 快照 JSON（结算侧经 BandRules 反序列化回 TimeBandRule；不经 DB）。 */
-    private String bandJson(com.uwork.server.commerce.pricing.dao.PriceRepository.BandRow band) {
+    private String bandJson(PriceBandDO band) {
         StringBuilder sb = new StringBuilder("{");
         sb.append("\"band_start\":\"").append(band.bandStart()).append("\",");
         sb.append("\"band_end\":\"").append(band.bandEnd()).append("\",");
@@ -337,7 +338,7 @@ public class RoundService {
      * （主体状态＋实时余额＋当前成员周期额度），耗尽即标停并返回停止原因。
      */
     public Checkpoint checkpoint(SessionPrincipal principal, String replyId) {
-        BatchRow row = requireOwnedOpenOrClosed(principal, replyId);
+        SettleBatchDO row = requireOwnedOpenOrClosed(principal, replyId);
         if ("closed".equals(row.status())) {
             return checkpointOf(row, true, row.stopReason(), null);
         }
@@ -353,7 +354,7 @@ public class RoundService {
     }
 
     private Checkpoint checkpointOf(
-            BatchRow row, boolean stopped, String stopReason, GuardVerdict verdict) {
+            SettleBatchDO row, boolean stopped, String stopReason, GuardVerdict verdict) {
         BigDecimal balance = verdict != null
                 ? verdict.effective_balance()
                 : sumEffectiveBalance(row.ownerType(), row.ownerId());
@@ -385,13 +386,13 @@ public class RoundService {
      * 写最终 closed、digest、settled_at（不二次扣减）。重复 close 幂等返回当前批次；
      * closing 不提前释放执行名额（countOccupied 含 closing）。
      */
-    public BatchRow close(SessionPrincipal principal, String replyId, String finishedReason) {
+    public SettleBatchDO close(SessionPrincipal principal, String replyId, String finishedReason) {
         if (finishedReason == null
                 || !java.util.Set.of("completed", "error", "interrupted", "partial_due_to_credit")
                         .contains(finishedReason)) {
             throw new IllegalArgumentException("finished_reason 非法");
         }
-        BatchRow row = requireOwnedOpenOrClosed(principal, replyId);
+        SettleBatchDO row = requireOwnedOpenOrClosed(principal, replyId);
         if ("open".equals(row.status())) {
             batches.beginClosing(replyId, finishedReason, clock.now());
         }
@@ -412,7 +413,7 @@ public class RoundService {
 
     private int tryFinalizeClosing(String replyId) {
         return tx.execute(status -> {
-            BatchRow row = batches.lockByReplyId(replyId).orElse(null);
+            SettleBatchDO row = batches.lockByReplyId(replyId).orElse(null);
             if (row == null || !"closing".equals(row.status())) {
                 return 0;
             }
@@ -470,8 +471,8 @@ public class RoundService {
         return swept;
     }
 
-    private BatchRow requireOwnedOpenOrClosed(SessionPrincipal principal, String replyId) {
-        BatchRow row = batches
+    private SettleBatchDO requireOwnedOpenOrClosed(SessionPrincipal principal, String replyId) {
+        SettleBatchDO row = batches
                 .findByReplyId(replyId)
                 .orElseThrow(() -> new ApiException(
                         ApiError.BILLING_PRECHECK_REQUIRED, HttpStatus.CONFLICT, "轮不存在（未预检）"));

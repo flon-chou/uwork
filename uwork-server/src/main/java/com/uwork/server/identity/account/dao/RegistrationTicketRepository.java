@@ -1,5 +1,6 @@
 package com.uwork.server.identity.account.dao;
 
+import com.uwork.server.identity.account.model.RegistrationTicketDO;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.Optional;
@@ -18,15 +19,6 @@ public class RegistrationTicketRepository {
         this.jdbc = jdbc;
     }
 
-    public record TicketRow(
-            String id,
-            String tokenHash,
-            String channel,
-            String target,
-            String payload,
-            int attemptCount,
-            Timestamp expiresAt,
-            Timestamp consumedAt) {}
 
     /** 插入票据（T12：hvDigest＝人机验证证明摘要；NULL=未启用；uq_reg_ticket_hv 兜底防并发重复证明）。 */
     public void insertTicket(
@@ -50,15 +42,15 @@ public class RegistrationTicketRepository {
                 hvDigest);
     }
 
-    public Optional<TicketRow> findLatestUnconsumed(String channel, String target) {
-        List<TicketRow> rows =
+    public Optional<RegistrationTicketDO> findLatestUnconsumed(String channel, String target) {
+        List<RegistrationTicketDO> rows =
                 jdbc.query(
                         "SELECT id, token_hash, channel, target, payload, attempt_count,"
                                 + " expires_at, consumed_at FROM business_registration_ticket"
                                 + " WHERE channel = ? AND target = ? AND consumed_at IS NULL"
                                 + " ORDER BY created_at DESC LIMIT 1",
                         (rs, i) ->
-                                new TicketRow(
+                                new RegistrationTicketDO(
                                         rs.getString(1),
                                         rs.getString(2),
                                         rs.getString(3),
@@ -72,15 +64,15 @@ public class RegistrationTicketRepository {
         return rows.stream().findFirst();
     }
 
-    public Optional<TicketRow> findByTokenHash(String channel, String tokenHash) {
-        List<TicketRow> rows =
+    public Optional<RegistrationTicketDO> findByTokenHash(String channel, String tokenHash) {
+        List<RegistrationTicketDO> rows =
                 jdbc.query(
                         "SELECT id, token_hash, channel, target, payload, attempt_count,"
                                 + " expires_at, consumed_at FROM business_registration_ticket"
                                 + " WHERE channel = ? AND token_hash = ? AND consumed_at IS NULL"
                                 + " ORDER BY created_at DESC LIMIT 1",
                         (rs, i) ->
-                                new TicketRow(
+                                new RegistrationTicketDO(
                                         rs.getString(1),
                                         rs.getString(2),
                                         rs.getString(3),

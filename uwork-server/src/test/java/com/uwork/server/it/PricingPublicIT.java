@@ -32,7 +32,7 @@ class PricingPublicIT extends ItBase {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired com.uwork.server.commerce.pricing.service.PriceAdminService priceAdmin;
-    @Autowired com.uwork.server.commerce.pricing.PricingAnnounceConfig announceConfig;
+    @Autowired com.uwork.server.commerce.pricing.service.PricingAnnounceConfig announceConfig;
     @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
     private String accessToken;
 

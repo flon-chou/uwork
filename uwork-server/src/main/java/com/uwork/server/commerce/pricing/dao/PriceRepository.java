@@ -1,5 +1,8 @@
 package com.uwork.server.commerce.pricing.dao;
 
+import com.uwork.server.commerce.pricing.model.ProviderPriceDO;
+import com.uwork.server.commerce.pricing.model.PriceDO;
+import com.uwork.server.commerce.pricing.model.PriceBandDO;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -13,36 +16,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class PriceRepository {
 
-    public record PriceRow(
-            String id,
-            String modelId,
-            String provider,
-            boolean cacheInPromptTokens,
-            int rateVersion,
-            BigDecimal inputPerKtok,
-            BigDecimal outputPerKtok,
-            BigDecimal cacheReadPerKtok,
-            BigDecimal cacheWritePerKtok,
-            BigDecimal minChargeCredits,
-            Instant effectiveFrom,
-            Instant effectiveTo) {}
 
-    public record BandRow(
-            String id,
-            String modelId,
-            LocalTime bandStart,
-            LocalTime bandEnd,
-            List<Integer> weekdays,
-            String pricingMode,
-            BigDecimal multiplier,
-            BigDecimal inputPerKtok,
-            BigDecimal outputPerKtok,
-            BigDecimal cacheReadPerKtok,
-            BigDecimal cacheWritePerKtok,
-            int rateVersion,
-            Instant effectiveFrom,
-            Instant effectiveTo,
-            String status) {}
 
     private final JdbcTemplate jdbc;
 
@@ -79,7 +53,7 @@ public class PriceRepository {
                 Timestamp.from(effectiveTo));
     }
 
-    public void insertPrice(PriceRow row) {
+    public void insertPrice(PriceDO row) {
         jdbc.update(
                 "INSERT INTO business_model_price (id, model_id, provider, cache_in_prompt_tokens,"
                         + " rate_version, input_credits_per_ktok, output_credits_per_ktok,"
@@ -99,8 +73,8 @@ public class PriceRepository {
                 row.effectiveTo() == null ? null : Timestamp.from(row.effectiveTo()));
     }
 
-    public Optional<PriceRow> findEffective(String modelId, Instant at) {
-        List<PriceRow> rows = queryPrices(
+    public Optional<PriceDO> findEffective(String modelId, Instant at) {
+        List<PriceDO> rows = queryPrices(
                 " WHERE model_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to > ?)"
                         + " ORDER BY rate_version DESC LIMIT 1",
                 at,
@@ -108,13 +82,13 @@ public class PriceRepository {
         return rows.stream().findFirst();
     }
 
-    public List<PriceRow> listEffective(Instant at) {
+    public List<PriceDO> listEffective(Instant at) {
         return queryPrices(
                 " WHERE effective_from <= ? AND (effective_to IS NULL OR effective_to > ?)", at, null);
     }
 
     /** 未来生效价格行（upcoming 公告数据半边，Q-8）：effective_from ∈ (from, to]。 */
-    public List<PriceRow> listUpcoming(Instant from, Instant to) {
+    public List<PriceDO> listUpcoming(Instant from, Instant to) {
         return jdbc.query(
                 "SELECT id, model_id, provider, cache_in_prompt_tokens, rate_version,"
                         + " input_credits_per_ktok, output_credits_per_ktok, cache_read_credits_per_ktok,"
@@ -122,7 +96,7 @@ public class PriceRepository {
                         + " FROM business_model_price WHERE effective_from > ? AND effective_from <= ?"
                         + " ORDER BY effective_from, model_id",
                 (rs, i) ->
-                        new PriceRow(
+                        new PriceDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getString(3),
@@ -139,7 +113,7 @@ public class PriceRepository {
                 Timestamp.from(to));
     }
 
-    public Optional<PriceRow> findNextUpcoming(String modelId, Instant from) {
+    public Optional<PriceDO> findNextUpcoming(String modelId, Instant from) {
         return jdbc.query(
                         "SELECT id, model_id, provider, cache_in_prompt_tokens, rate_version,"
                                 + " input_credits_per_ktok, output_credits_per_ktok, cache_read_credits_per_ktok,"
@@ -147,7 +121,7 @@ public class PriceRepository {
                                 + " FROM business_model_price WHERE model_id = ? AND effective_from > ?"
                                 + " ORDER BY effective_from ASC LIMIT 1",
                         (rs, i) ->
-                                new PriceRow(
+                                new PriceDO(
                                         rs.getString(1),
                                         rs.getString(2),
                                         rs.getString(3),
@@ -166,7 +140,7 @@ public class PriceRepository {
                 .findFirst();
     }
 
-    private List<PriceRow> queryPrices(String where, Instant at, String modelId) {
+    private List<PriceDO> queryPrices(String where, Instant at, String modelId) {
         String sql =
                 "SELECT id, model_id, provider, cache_in_prompt_tokens, rate_version,"
                         + " input_credits_per_ktok, output_credits_per_ktok, cache_read_credits_per_ktok,"
@@ -180,7 +154,7 @@ public class PriceRepository {
         return jdbc.query(
                 sql,
                 (rs, i) ->
-                        new PriceRow(
+                        new PriceDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getString(3),
@@ -246,7 +220,7 @@ public class PriceRepository {
                 Timestamp.from(effectiveFrom));
     }
 
-    public void insertBand(BandRow row) {
+    public void insertBand(PriceBandDO row) {
         jdbc.update(
                 "INSERT INTO business_model_time_band (id, model_id, band_start, band_end, weekdays,"
                         + " pricing_mode, multiplier, input_credits_per_ktok, output_credits_per_ktok,"
@@ -270,7 +244,7 @@ public class PriceRepository {
     }
 
     /** 同模型同版本、生效窗口与 [from,to) 相交的活跃带（重叠检测候选；to null＝开放区间）。 */
-    public List<BandRow> listBandsOverlappingWindow(String modelId, int rateVersion, Instant from, Instant to) {
+    public List<PriceBandDO> listBandsOverlappingWindow(String modelId, int rateVersion, Instant from, Instant to) {
         return queryBands(
                 " WHERE model_id = ? AND rate_version = ? AND status = 'active'"
                         + " AND (? IS NULL OR effective_from < ?)"
@@ -287,9 +261,9 @@ public class PriceRepository {
      * 供应商成本行（T05；§3.3）：按渠道 provider＋模型＋生效期取当前行——
      * 逐尝试冻结其快照（upstream_cost 由 T08 据此写入；备渠道/重试不沿用主渠道成本）。
      */
-    public java.util.Optional<ProviderPriceRow> findEffectiveProvider(
+    public java.util.Optional<ProviderPriceDO> findEffectiveProvider(
             String provider, String modelId, Instant at) {
-        java.util.List<ProviderPriceRow> rows = jdbc.query(
+        java.util.List<ProviderPriceDO> rows = jdbc.query(
                 "SELECT id, provider, model_id, currency, input_per_mtok, output_per_mtok,"
                         + " cache_read_per_mtok, cache_write_per_mtok, effective_from, effective_to"
                         + " FROM business_provider_price WHERE provider = ? AND model_id = ?"
@@ -303,7 +277,7 @@ public class PriceRepository {
         return rows.stream().findFirst();
     }
 
-    public List<ProviderPriceRow> listCurrentAndUpcomingProviderPrices(String modelId, Instant at) {
+    public List<ProviderPriceDO> listCurrentAndUpcomingProviderPrices(String modelId, Instant at) {
         return jdbc.query(
                 "SELECT id, provider, model_id, currency, input_per_mtok, output_per_mtok,"
                         + " cache_read_per_mtok, cache_write_per_mtok, effective_from, effective_to"
@@ -316,9 +290,9 @@ public class PriceRepository {
                 Timestamp.from(at));
     }
 
-    private static ProviderPriceRow providerPriceRow(java.sql.ResultSet rs, int rowNum)
+    private static ProviderPriceDO providerPriceRow(java.sql.ResultSet rs, int rowNum)
             throws java.sql.SQLException {
-        return new ProviderPriceRow(
+        return new ProviderPriceDO(
                 rs.getString(1),
                 rs.getString(2),
                 rs.getString(3),
@@ -331,19 +305,8 @@ public class PriceRepository {
                 rs.getTimestamp(10) == null ? null : rs.getTimestamp(10).toInstant());
     }
 
-    public record ProviderPriceRow(
-            String id,
-            String provider,
-            String modelId,
-            String currency,
-            java.math.BigDecimal inputPerMtok,
-            java.math.BigDecimal outputPerMtok,
-            java.math.BigDecimal cacheReadPerMtok,
-            java.math.BigDecimal cacheWritePerMtok,
-            Instant effectiveFrom,
-            Instant effectiveTo) {}
 
-    public List<BandRow> listEffectiveBands(String modelId, int rateVersion, Instant at) {
+    public List<PriceBandDO> listEffectiveBands(String modelId, int rateVersion, Instant at) {
         return queryBands(
                 " WHERE model_id = ? AND rate_version = ? AND status = 'active'"
                         + " AND effective_from <= ? AND (effective_to IS NULL OR effective_to > ?)",
@@ -353,7 +316,7 @@ public class PriceRepository {
                 Timestamp.from(at));
     }
 
-    private List<BandRow> queryBands(String where, Object... args) {
+    private List<PriceBandDO> queryBands(String where, Object... args) {
         return jdbc.query(
                 "SELECT id, model_id, band_start, band_end, weekdays, pricing_mode, multiplier,"
                         + " input_credits_per_ktok, output_credits_per_ktok, cache_read_credits_per_ktok,"
@@ -361,7 +324,7 @@ public class PriceRepository {
                         + " FROM business_model_time_band"
                         + where,
                 (rs, i) ->
-                        new BandRow(
+                        new PriceBandDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getObject(3, LocalTime.class),

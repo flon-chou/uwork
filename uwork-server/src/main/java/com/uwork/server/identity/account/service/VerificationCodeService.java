@@ -5,7 +5,7 @@ import cn.hutool.crypto.digest.DigestUtil;
 import cn.hutool.json.JSONUtil;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.identity.account.dao.RegistrationTicketRepository.TicketRow;
+import com.uwork.server.identity.account.model.RegistrationTicketDO;
 import com.uwork.server.platform.mail.service.MailConfigService;
 import com.uwork.server.platform.mail.model.MailMessage;
 import com.uwork.server.common.ClockHolder;
@@ -86,8 +86,8 @@ public class VerificationCodeService {
     }
 
     /** 校验验证码（不消费票据；注册事务成功后由调用方 consume）。 */
-    public TicketRow verifyEmailCode(String normalizedEmail, String code) {
-        TicketRow ticket =
+    public RegistrationTicketDO verifyEmailCode(String normalizedEmail, String code) {
+        RegistrationTicketDO ticket =
                 tickets
                         .findLatestUnconsumed("email_code", normalizedEmail)
                         .orElseThrow(
@@ -123,7 +123,7 @@ public class VerificationCodeService {
         return ticket;
     }
 
-    public void consume(TicketRow ticket) {
+    public void consume(RegistrationTicketDO ticket) {
         tickets.consume(ticket.id());
     }
 }

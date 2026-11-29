@@ -1,11 +1,13 @@
 package relay.controller;
 
+import com.uwork.server.modelgateway.relay.model.ByokCallDO;
+import com.uwork.server.modelgateway.relay.model.ByokCallPriorDO;
 import com.uwork.server.modelgateway.adapter.service.ByokGatewayCodec;
 import com.uwork.server.modelgateway.adapter.service.ChannelAdapterService;
 import com.uwork.server.modelgateway.adapter.service.GatewayCodec;
 import com.uwork.server.modelgateway.channel.service.ByokTargetPolicy;
 import com.uwork.server.modelgateway.relay.controller.ByokGatewayController;
-import com.uwork.server.modelgateway.relay.dao.ByokCallRepository;
+import com.uwork.server.modelgateway.relay.service.ByokCallService;
 import com.uwork.server.modelgateway.relay.manager.UpstreamClient;
 import com.uwork.server.modelgateway.relay.service.ErrorClassifier;
 import com.uwork.server.identity.device.service.GatewayTokenAuthenticator;
@@ -55,7 +57,7 @@ class ByokGatewayControllerTest {
     @Test
     void 默认策略拒绝本机地址且不触达上游与仓储() {
         UpstreamClient upstream = mock(UpstreamClient.class);
-        ByokCallRepository calls = mock(ByokCallRepository.class);
+        ByokCallService calls = mock(ByokCallService.class);
         ByokGatewayController controller = controller(upstream, calls);
         assertThatThrownBy(() -> controller.chat("Bearer t", null, "reply", "req",
                 "http://127.0.0.1:9/v1", "sk-user",
@@ -74,7 +76,7 @@ class ByokGatewayControllerTest {
                         new ByteArrayInputStream("data: {\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":6}}\n\n"
                                 .getBytes(StandardCharsets.UTF_8)),
                         HttpHeaders.of(Map.of("content-type", List.of("text/event-stream")), (n, v) -> true)));
-        ByokCallRepository calls = mock(ByokCallRepository.class);
+        ByokCallService calls = mock(ByokCallService.class);
         when(calls.findByRequestId("req")).thenReturn(Optional.empty());
         ArgumentCaptor<String> usage = ArgumentCaptor.forClass(String.class);
         ByokGatewayController controller = controller(upstream, calls);
@@ -102,7 +104,7 @@ class ByokGatewayControllerTest {
                         new ByteArrayInputStream("{\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":8}}"
                                 .getBytes(StandardCharsets.UTF_8)),
                         HttpHeaders.of(Map.of("content-type", List.of("application/json")), (n, v) -> true)));
-        ByokCallRepository calls = mock(ByokCallRepository.class);
+        ByokCallService calls = mock(ByokCallService.class);
         when(calls.findByRequestId("req-retry")).thenReturn(Optional.empty());
         ByokGatewayController controller = controller(upstream, calls, new ErrorClassifier());
 
@@ -122,17 +124,17 @@ class ByokGatewayControllerTest {
     @Test
     void 并发同请求落库冲突时回放在途标记() throws Exception {
         UpstreamClient upstream = mock(UpstreamClient.class);
-        ByokCallRepository calls = mock(ByokCallRepository.class);
+        ByokCallService calls = mock(ByokCallService.class);
         java.util.concurrent.atomic.AtomicReference<String> insertedDigest =
                 new java.util.concurrent.atomic.AtomicReference<>();
         when(calls.findByRequestId("req-race")).thenAnswer(invocation -> {
             String digest = insertedDigest.get();
             return digest == null
                     ? Optional.empty()
-                    : Optional.of(new ByokCallRepository.Prior(digest, "acct", "reply"));
+                    : Optional.of(new ByokCallPriorDO(digest, "acct", "reply"));
         });
-        when(calls.insertAttempt(any(ByokCallRepository.Call.class), eq(0))).thenAnswer(invocation -> {
-            insertedDigest.set(invocation.getArgument(0, ByokCallRepository.Call.class).digest());
+        when(calls.insertAttempt(any(ByokCallDO.class), eq(0))).thenAnswer(invocation -> {
+            insertedDigest.set(invocation.getArgument(0, ByokCallDO.class).digest());
             throw new DuplicateKeyException("duplicate request");
         });
         ByokGatewayController controller = controller(upstream, calls);
@@ -149,8 +151,8 @@ class ByokGatewayControllerTest {
 
     @Test
     void 同请求号异摘要返回四零九() {
-        ByokCallRepository calls = mock(ByokCallRepository.class);
-        when(calls.findByRequestId("req")).thenReturn(Optional.of(new ByokCallRepository.Prior("other", "acct", "reply")));
+        ByokCallService calls = mock(ByokCallService.class);
+        when(calls.findByRequestId("req")).thenReturn(Optional.of(new ByokCallPriorDO("other", "acct", "reply")));
         ByokGatewayController controller = controller(mock(UpstreamClient.class), calls);
         assertThatThrownBy(() -> controller.chat("Bearer t", null, "reply", "req",
                 "https://api.example.com/v1", "sk-user",
@@ -160,15 +162,15 @@ class ByokGatewayControllerTest {
     }
 
     private static ByokGatewayController controller(UpstreamClient upstream) {
-        return controller(upstream, mock(ByokCallRepository.class));
+        return controller(upstream, mock(ByokCallService.class));
     }
 
-    private static ByokGatewayController controller(UpstreamClient upstream, ByokCallRepository calls) {
+    private static ByokGatewayController controller(UpstreamClient upstream, ByokCallService calls) {
         return controller(upstream, calls, mock(ErrorClassifier.class));
     }
 
     private static ByokGatewayController controller(
-            UpstreamClient upstream, ByokCallRepository calls, ErrorClassifier classifier) {
+            UpstreamClient upstream, ByokCallService calls, ErrorClassifier classifier) {
         GatewayTokenAuthenticator tokens = mock(GatewayTokenAuthenticator.class);
         when(tokens.authenticate("t")).thenReturn(new GatewayTokenAuthenticator.Device("acct", "dev"));
         tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();

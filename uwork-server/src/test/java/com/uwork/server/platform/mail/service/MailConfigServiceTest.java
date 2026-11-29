@@ -12,7 +12,7 @@ import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ChannelKeyCipher;
-import com.uwork.server.platform.mail.dao.MailConfigRepository.MailConfigRow;
+import com.uwork.server.platform.mail.model.MailConfigDO;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -164,7 +164,7 @@ class MailConfigServiceTest {
         assertThat(failure.extraProperties().get("trace_id").toString()).isNotBlank();
     }
 
-    private MailConfigService serviceFor(MailConfigRow row) {
+    private MailConfigService serviceFor(MailConfigDO row) {
         repository.row = row;
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("test");
@@ -198,18 +198,18 @@ class MailConfigServiceTest {
                 new MailConnectionTester());
     }
 
-    private MailConfigRow row(String host, String username, int version) throws Exception {
+    private MailConfigDO row(String host, String username, int version) throws Exception {
         return row(host, username, version, 25);
     }
 
-    private MailConfigRow row(String host, String username, int version, int port) throws Exception {
+    private MailConfigDO row(String host, String username, int version, int port) throws Exception {
         Map<String, Object> connection = new LinkedHashMap<>();
         connection.put("provider", "custom");
         connection.put("host", host);
         connection.put("port", port);
         connection.put("security_mode", "none");
         connection.put("username", username);
-        return new MailConfigRow(
+        return new MailConfigDO(
                 version,
                 "smtp",
                 MAPPER.writeValueAsString(connection),
@@ -220,13 +220,13 @@ class MailConfigServiceTest {
                 null);
     }
 
-    private MailConfigRow rowWithoutUsername(int version) throws Exception {
+    private MailConfigDO rowWithoutUsername(int version) throws Exception {
         Map<String, Object> connection = new LinkedHashMap<>();
         connection.put("provider", "custom");
         connection.put("host", "127.0.0.1");
         connection.put("port", 25);
         connection.put("security_mode", "none");
-        return new MailConfigRow(
+        return new MailConfigDO(
                 version,
                 "smtp",
                 MAPPER.writeValueAsString(connection),
@@ -238,19 +238,19 @@ class MailConfigServiceTest {
     }
 
     private static final class InMemoryMailConfigRepository extends MailConfigRepository {
-        private MailConfigRow row;
+        private MailConfigDO row;
 
         private InMemoryMailConfigRepository() {
             super(null);
         }
 
         @Override
-        public Optional<MailConfigRow> loadLatest() {
+        public Optional<MailConfigDO> loadLatest() {
             return Optional.ofNullable(row);
         }
 
         @Override
-        public void insert(MailConfigRow row) {
+        public void insert(MailConfigDO row) {
             this.row = row;
         }
     }

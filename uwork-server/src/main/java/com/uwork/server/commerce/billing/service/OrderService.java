@@ -13,7 +13,7 @@ import com.uwork.server.common.ApiException;
 import com.uwork.server.platform.audit.service.AuditService;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.commerce.payment.manager.PaymentChannel;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.commerce.plan.model.PlanSnapshotDO;
 import com.uwork.server.commerce.plan.service.PlanSnapshotService;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
@@ -124,7 +124,7 @@ public class OrderService {
         Map<String, Object> order;
         try {
             order = tx.execute(status -> {
-                PlanSnapshotRow snapshot = snapshots.snapshotForOrder(planId, expectedConfigVersion);
+                PlanSnapshotDO snapshot = snapshots.snapshotForOrder(planId, expectedConfigVersion);
                 validateSnapshotAudience(snapshot);
                 Map<String, Object> subject = "personal".equals(snapshot.audience())
                         ? personalSubject(principal, safeName, safeCreditCode)
@@ -415,7 +415,7 @@ public class OrderService {
         return subject;
     }
 
-    private void validateSnapshotAudience(PlanSnapshotRow snapshot) {
+    private void validateSnapshotAudience(PlanSnapshotDO snapshot) {
         if (!"organization".equals(snapshot.audience()) && !"personal".equals(snapshot.audience())) {
             throw new ApiException(
                     ApiError.ORDER_INVALID_STATE, HttpStatus.BAD_REQUEST,
@@ -475,7 +475,7 @@ public class OrderService {
 
     private String determineOrderType(
             Map<String, Object> subject,
-            PlanSnapshotRow snapshot,
+            PlanSnapshotDO snapshot,
             java.util.Optional<SubscriptionRef> accountSub) {
         if ("personal".equals(snapshot.audience())) {
             // 个人判定：充值包只发批次；试用转正式首购；同套餐续费；异套餐升级。
@@ -520,7 +520,7 @@ public class OrderService {
     private BigDecimal resolveAmount(
             String orderType,
             Map<String, Object> subject,
-            PlanSnapshotRow snapshot,
+            PlanSnapshotDO snapshot,
             java.util.Optional<SubscriptionRef> accountSub) {
         BigDecimal price = snapshot.price();
         if (!"upgrade".equals(orderType)) {
@@ -643,7 +643,7 @@ public class OrderService {
     private String buildPurchaseContext(
             SessionPrincipal principal,
             Map<String, Object> subject,
-            PlanSnapshotRow snapshot,
+            PlanSnapshotDO snapshot,
             String organizationName,
             String creditCode) {
         Map<String, Object> context = new LinkedHashMap<>();

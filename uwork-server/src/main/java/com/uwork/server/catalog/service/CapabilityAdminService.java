@@ -4,8 +4,8 @@ import com.uwork.server.catalog.dao.CapabilityRepository;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.catalog.dao.CapabilityRepository.CapabilityRow;
-import com.uwork.server.catalog.dao.CapabilityRepository.VersionRow;
+import com.uwork.server.catalog.model.CapabilityDO;
+import com.uwork.server.catalog.model.CapabilityVersionDO;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
 import java.io.IOException;
@@ -29,6 +29,26 @@ public class CapabilityAdminService {
     private static final Set<String> CAPABILITY_STATUSES = Set.of("draft", "published", "retired");
 
     private final CapabilityRepository capabilities;
+
+    /** 能力列表（T5 门面：控制器不直用仓库）。 */
+    public java.util.List<CapabilityDO> listCapabilities(String kind) {
+        return capabilities.listCapabilities(kind);
+    }
+
+    /** 版本详情（T5 门面）。 */
+    public java.util.Optional<CapabilityVersionDO> findVersion(String capabilityId, String version) {
+        return capabilities.findVersion(capabilityId, version);
+    }
+
+    /** 能力详情（T5 门面）。 */
+    public java.util.Optional<CapabilityDO> findCapability(String capabilityId) {
+        return capabilities.findCapability(capabilityId);
+    }
+
+    /** 版本列表（T5 门面：控制器不直用仓库；publishedOnly 仅供市场视图过滤）。 */
+    public java.util.List<CapabilityVersionDO> listVersions(String capabilityId, boolean publishedOnly) {
+        return capabilities.listVersions(capabilityId, publishedOnly);
+    }
 
     /** 已发布能力 ID 集合（T3 门面：控制器不直用仓库）。 */
     public java.util.Set<String> listPublishedCapabilityIds() {
@@ -65,14 +85,14 @@ public class CapabilityAdminService {
         this.mapper = mapper;
     }
 
-    public CapabilityRow create(String kind, String publisher, String displayName, String summary) {
+    public CapabilityDO create(String kind, String publisher, String displayName, String summary) {
         if (!KINDS.contains(kind)) {
             throw new IllegalArgumentException("kind 仅允许 skill/connector/plugin");
         }
         requireText(publisher, "publisher");
         requireText(displayName, "display_name");
-        CapabilityRow row =
-                new CapabilityRow(ShortId.next(), kind, publisher, displayName, summary, "draft",
+        CapabilityDO row =
+                new CapabilityDO(ShortId.next(), kind, publisher, displayName, summary, "draft",
                         java.sql.Timestamp.from(clock.now()));
         capabilities.insertCapability(row);
         audit.write(
@@ -84,8 +104,8 @@ public class CapabilityAdminService {
         return row;
     }
 
-    public VersionRow uploadVersion(String capabilityId, String version, MultipartFile archive) {
-        CapabilityRow capability = requireCapability(capabilityId);
+    public CapabilityVersionDO uploadVersion(String capabilityId, String version, MultipartFile archive) {
+        CapabilityDO capability = requireCapability(capabilityId);
         if (version == null || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?")) {
             throw new IllegalArgumentException("version 必填且须为语义化版本（如 1.2.0）");
         }
@@ -114,8 +134,8 @@ public class CapabilityAdminService {
         } catch (IOException e) {
             throw new IllegalStateException("制品落盘失败：" + e.getMessage(), e);
         }
-        VersionRow row =
-                new VersionRow(
+        CapabilityVersionDO row =
+                new CapabilityVersionDO(
                         ShortId.next(),
                         capabilityId,
                         version,
@@ -142,9 +162,9 @@ public class CapabilityAdminService {
 
     /** 发布（T10 发布-2：合法前态 draft/retired→published；CAS 影响行数判定，冲突＝
      * PUBLISH_STATE_CONFLICT；版本状态/父实体状态/成功审计同事务）。 */
-    public VersionRow publish(String capabilityId, String version) {
+    public CapabilityVersionDO publish(String capabilityId, String version) {
         requireCapability(capabilityId);
-        VersionRow row = requireVersion(capabilityId, version);
+        CapabilityVersionDO row = requireVersion(capabilityId, version);
         return tx.execute(status -> {
             int updated = capabilities.casVersionStatus(
                     capabilityId, version, java.util.List.of("draft", "retired"), "published");
@@ -171,9 +191,9 @@ public class CapabilityAdminService {
     }
 
     /** 版本退役（T10：合法前态 published/draft→retired；CAS＋同事务审计）。 */
-    public VersionRow retireVersion(String capabilityId, String version) {
+    public CapabilityVersionDO retireVersion(String capabilityId, String version) {
         requireCapability(capabilityId);
-        VersionRow row = requireVersion(capabilityId, version);
+        CapabilityVersionDO row = requireVersion(capabilityId, version);
         return tx.execute(status -> {
             int updated = capabilities.casVersionStatus(
                     capabilityId, version, java.util.List.of("published", "draft"), "retired");
@@ -194,8 +214,8 @@ public class CapabilityAdminService {
     }
 
     /** 下架（T10：CAS draft/published→retired；版本行与制品文件不动，US-PLT-03；同事务审计）。 */
-    public CapabilityRow retireCapability(String capabilityId) {
-        CapabilityRow row = requireCapability(capabilityId);
+    public CapabilityDO retireCapability(String capabilityId) {
+        CapabilityDO row = requireCapability(capabilityId);
         return tx.execute(status -> {
             int updated = capabilities.casCapabilityStatus(
                     capabilityId, java.util.List.of("draft", "published"), "retired");
@@ -215,14 +235,14 @@ public class CapabilityAdminService {
         });
     }
 
-    public CapabilityRow requireCapability(String capabilityId) {
+    public CapabilityDO requireCapability(String capabilityId) {
         return capabilities
                 .findCapability(capabilityId)
                 .orElseThrow(() -> new ApiException(
                         ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND, "能力不存在：" + capabilityId));
     }
 
-    public VersionRow requireVersion(String capabilityId, String version) {
+    public CapabilityVersionDO requireVersion(String capabilityId, String version) {
         return capabilities
                 .findVersion(capabilityId, version)
                 .orElseThrow(() -> new ApiException(

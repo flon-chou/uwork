@@ -1,5 +1,6 @@
 package relay.service;
 
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.adapter.service.ChannelAdapterService;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
@@ -69,8 +70,8 @@ class AttemptRunnerTest {
 
     @Test
     void 编码失败立即标记不计费并切到下一候选() throws Exception {
-        ChannelRepository.ChannelRow first = channel("first");
-        ChannelRepository.ChannelRow second = channel("second");
+        ChannelDO first = channel("first");
+        ChannelDO second = channel("second");
         when(upstream.send(anyString(), anyString(), any(), anyBoolean(), anyBoolean(), any())).thenReturn(ok());
         AttemptRunner.SentAttempt sent = runner.run(adm,
                 List.of(new ChannelRouter.Candidate(first, "up-m"), new ChannelRouter.Candidate(second, "up-m")),
@@ -208,9 +209,9 @@ class AttemptRunnerTest {
         throw new IllegalArgumentException("字段未登记");
     }
 
-    private static ChannelRepository.ChannelRow channel(String id) {
+    private static ChannelDO channel(String id) {
         // record 是 final 类：Spring Boot 4 自带的 Mockito 内联 mock maker 可直接 mock
-        ChannelRepository.ChannelRow row = mock(ChannelRepository.ChannelRow.class);
+        ChannelDO row = mock(ChannelDO.class);
         when(row.id()).thenReturn(id);
         return row;
     }

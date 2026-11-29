@@ -1,5 +1,6 @@
 package com.uwork.server.identity.account.dao;
 
+import com.uwork.server.identity.account.model.AuthSessionDO;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -24,9 +25,6 @@ public class AuthSessionRepository {
         this.jdbc = jdbc;
     }
 
-    public record SessionRow(
-            String id, String accountId, String channel, String deviceId, int policyVersion,
-            Timestamp expiresAt, Timestamp revokedAt) {}
 
     public void insert(
             String id, String accountId, String channel, int policyVersion, Instant expiresAt) {
@@ -43,8 +41,8 @@ public class AuthSessionRepository {
     private static final String SELECT_COLUMNS =
             "SELECT id, account_id, channel, device_id, policy_version, expires_at, revoked_at";
 
-    public Optional<SessionRow> findById(String id) {
-        List<SessionRow> rows =
+    public Optional<AuthSessionDO> findById(String id) {
+        List<AuthSessionDO> rows =
                 jdbc.query(
                         SELECT_COLUMNS + " FROM business_auth_session WHERE id = ?",
                         this::mapRow,
@@ -53,8 +51,8 @@ public class AuthSessionRepository {
     }
 
     /** 行锁读（锁序中间层：账号→会话→refresh；刷新/撤销/强制下线共用）。 */
-    public Optional<SessionRow> findByIdForUpdate(String id) {
-        List<SessionRow> rows =
+    public Optional<AuthSessionDO> findByIdForUpdate(String id) {
+        List<AuthSessionDO> rows =
                 jdbc.query(
                         SELECT_COLUMNS + " FROM business_auth_session WHERE id = ? FOR UPDATE",
                         this::mapRow,
@@ -101,8 +99,8 @@ public class AuthSessionRepository {
                 accountId);
     }
 
-    private SessionRow mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
-        return new SessionRow(
+    private AuthSessionDO mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+        return new AuthSessionDO(
                 rs.getString(1),
                 rs.getString(2),
                 rs.getString(3),

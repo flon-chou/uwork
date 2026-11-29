@@ -5,7 +5,7 @@ import cn.hutool.crypto.digest.DigestUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
-import com.uwork.server.identity.account.dao.AuthConfigRepository.AuthConfigRow;
+import com.uwork.server.identity.account.model.AuthConfigDO;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +24,7 @@ public class AuthConfigService {
     public record AuthConfigView(int version, Map<String, Object> body, String etag) {}
 
     public AuthConfigView load() {
-        AuthConfigRow row = repository.loadLatest().orElse(null);
+        AuthConfigDO row = repository.loadLatest().orElse(null);
         JSONObject loginMethods =
                 row == null ? defaultLoginMethods() : JSONUtil.parseObj(row.loginMethodsJson());
         JSONObject registration =

@@ -1,5 +1,6 @@
 package com.uwork.server.identity.device.service;
 
+import com.uwork.server.identity.device.model.GatewayTokenDO;
 import com.uwork.server.identity.device.dao.DeviceRepository;
 import com.uwork.server.identity.device.dao.GatewayTokenRepository;
 import com.uwork.server.identity.device.model.DeviceDO;
@@ -63,7 +64,7 @@ public class GatewayTokenService {
 
     public Map<String, Object> revoke(String authorization, String tokenId) {
         SessionPrincipal principal = sessionAuth.resolve(authorization);
-        GatewayTokenRepository.TokenRow row = tokens
+        GatewayTokenDO row = tokens
                 .findById(tokenId)
                 .orElseThrow(() -> new ApiException(
                         ApiError.GATEWAY_TOKEN_INVALID, HttpStatus.NOT_FOUND, "令牌不存在"));

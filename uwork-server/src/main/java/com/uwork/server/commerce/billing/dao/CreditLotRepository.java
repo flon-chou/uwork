@@ -1,5 +1,6 @@
 package com.uwork.server.commerce.billing.dao;
 
+import com.uwork.server.commerce.billing.model.CreditLotDO;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -11,16 +12,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class CreditLotRepository {
 
-    public record LotRow(
-            String id,
-            String ownerType,
-            String ownerId,
-            String source,
-            BigDecimal amount,
-            BigDecimal remaining,
-            String status,
-            Instant expiresAt,
-            Instant createdAt) {}
 
     private final JdbcTemplate jdbc;
 
@@ -44,14 +35,14 @@ public class CreditLotRepository {
     }
 
     /** 有效 lot 锁序读：FIFO（expires_at/created_at/id，无期限最后；§5.4.2/§5.9）。 */
-    public List<LotRow> lockEffective(String ownerType, String ownerId, Instant at) {
+    public List<CreditLotDO> lockEffective(String ownerType, String ownerId, Instant at) {
         return jdbc.query(
                 "SELECT id, owner_type, owner_id, source, amount, remaining, status, expires_at, created_at"
                         + " FROM business_credit_lot WHERE owner_type = ? AND owner_id = ?"
                         + " AND status = 'active' AND remaining > 0 AND (expires_at IS NULL OR expires_at > ?)"
                         + " ORDER BY expires_at IS NULL, expires_at, created_at, id FOR UPDATE",
                 (rs, i) ->
-                        new LotRow(
+                        new CreditLotDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getString(3),
@@ -74,12 +65,12 @@ public class CreditLotRepository {
                 newRemaining);
     }
 
-    public List<LotRow> listAll(String ownerType, String ownerId) {
+    public List<CreditLotDO> listAll(String ownerType, String ownerId) {
         return jdbc.query(
                 "SELECT id, owner_type, owner_id, source, amount, remaining, status, expires_at, created_at"
                         + " FROM business_credit_lot WHERE owner_type = ? AND owner_id = ?",
                 (rs, i) ->
-                        new LotRow(
+                        new CreditLotDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getString(3),

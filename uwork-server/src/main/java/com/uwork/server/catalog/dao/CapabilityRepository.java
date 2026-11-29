@@ -1,5 +1,7 @@
 package com.uwork.server.catalog.dao;
 
+import com.uwork.server.catalog.model.CapabilityVersionDO;
+import com.uwork.server.catalog.model.CapabilityDO;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.Optional;
@@ -10,27 +12,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class CapabilityRepository {
 
-    public record CapabilityRow(
-            String capabilityId,
-            String kind,
-            String publisher,
-            String displayName,
-            String summary,
-            String status,
-            Timestamp createdAt) {}
 
-    public record VersionRow(
-            String id,
-            String capabilityId,
-            String version,
-            String archiveSha256,
-            String archiveUrl,
-            String signature,
-            String permissionsJson,
-            String manifestJson,
-            String status,
-            Timestamp publishedAt,
-            Timestamp createdAt) {}
 
     private final JdbcTemplate jdbc;
 
@@ -38,7 +20,7 @@ public class CapabilityRepository {
         this.jdbc = jdbc;
     }
 
-    public void insertCapability(CapabilityRow row) {
+    public void insertCapability(CapabilityDO row) {
         jdbc.update(
                 "INSERT INTO business_capability (capability_id, kind, publisher, display_name, summary,"
                         + " status) VALUES (?, ?, ?, ?, ?, ?)",
@@ -50,11 +32,11 @@ public class CapabilityRepository {
                 row.status());
     }
 
-    public Optional<CapabilityRow> findCapability(String capabilityId) {
+    public Optional<CapabilityDO> findCapability(String capabilityId) {
         return jdbc.query(
                         "SELECT capability_id, kind, publisher, display_name, summary, status, created_at"
                                 + " FROM business_capability WHERE capability_id = ?",
-                        (rs, i) -> new CapabilityRow(
+                        (rs, i) -> new CapabilityDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getString(3),
@@ -67,13 +49,13 @@ public class CapabilityRepository {
                 .findFirst();
     }
 
-    public List<CapabilityRow> listCapabilities(String kind) {
+    public List<CapabilityDO> listCapabilities(String kind) {
         return jdbc.query(
                 "SELECT capability_id, kind, publisher, display_name, summary, status, created_at"
                         + " FROM business_capability"
                         + (kind == null || kind.isBlank() ? "" : " WHERE kind = ?")
                         + " ORDER BY created_at DESC, capability_id",
-                (rs, i) -> new CapabilityRow(
+                (rs, i) -> new CapabilityDO(
                         rs.getString(1),
                         rs.getString(2),
                         rs.getString(3),
@@ -89,7 +71,7 @@ public class CapabilityRepository {
                 "UPDATE business_capability SET status = ? WHERE capability_id = ?", status, capabilityId);
     }
 
-    public void insertVersion(VersionRow row) {
+    public void insertVersion(CapabilityVersionDO row) {
         jdbc.update(
                 "INSERT INTO business_capability_version (id, capability_id, version, archive_sha256,"
                         + " archive_url, signature, permissions, manifest, status) VALUES (?, ?, ?, ?,"
@@ -116,12 +98,12 @@ public class CapabilityRepository {
         return Boolean.TRUE.equals(found);
     }
 
-    public Optional<VersionRow> findVersion(String capabilityId, String version) {
+    public Optional<CapabilityVersionDO> findVersion(String capabilityId, String version) {
         return jdbc.query(
                         "SELECT id, capability_id, version, archive_sha256, archive_url, signature,"
                                 + " permissions, manifest, status, published_at, created_at FROM"
                                 + " business_capability_version WHERE capability_id = ? AND version = ?",
-                        (rs, i) -> new VersionRow(
+                        (rs, i) -> new CapabilityVersionDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getString(3),
@@ -139,14 +121,14 @@ public class CapabilityRepository {
                 .findFirst();
     }
 
-    public List<VersionRow> listVersions(String capabilityId, boolean publishedOnly) {
+    public List<CapabilityVersionDO> listVersions(String capabilityId, boolean publishedOnly) {
         return jdbc.query(
                 "SELECT id, capability_id, version, archive_sha256, archive_url, signature,"
                         + " permissions, manifest, status, published_at, created_at FROM"
                         + " business_capability_version WHERE capability_id = ?"
                         + (publishedOnly ? " AND status = 'published'" : "")
                         + " ORDER BY created_at DESC, version DESC",
-                (rs, i) -> new VersionRow(
+                (rs, i) -> new CapabilityVersionDO(
                         rs.getString(1),
                         rs.getString(2),
                         rs.getString(3),

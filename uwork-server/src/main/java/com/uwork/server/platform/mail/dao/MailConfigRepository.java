@@ -1,5 +1,6 @@
 package com.uwork.server.platform.mail.dao;
 
+import com.uwork.server.platform.mail.model.MailConfigDO;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -9,15 +10,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class MailConfigRepository {
 
-    public record MailConfigRow(
-            int version,
-            String providerType,
-            String connectionJson,
-            byte[] credentialCipher,
-            String fromEmail,
-            String fromDisplay,
-            String updatedBy,
-            java.sql.Timestamp updatedAt) {}
 
     private final JdbcTemplate jdbc;
 
@@ -25,14 +17,14 @@ public class MailConfigRepository {
         this.jdbc = jdbc;
     }
 
-    public Optional<MailConfigRow> loadLatest() {
-        List<MailConfigRow> rows =
+    public Optional<MailConfigDO> loadLatest() {
+        List<MailConfigDO> rows =
                 jdbc.query(
                         "SELECT version, provider_type, connection, credential_cipher, from_email,"
                                 + " from_display, updated_by, updated_at FROM system_email_config"
                                 + " ORDER BY version DESC LIMIT 1",
                         (rs, i) ->
-                                new MailConfigRow(
+                                new MailConfigDO(
                                         rs.getInt(1),
                                         rs.getString(2),
                                         rs.getString(3),
@@ -44,7 +36,7 @@ public class MailConfigRepository {
         return rows.stream().findFirst();
     }
 
-    public void insert(MailConfigRow row) {
+    public void insert(MailConfigDO row) {
         jdbc.update(
                 "INSERT INTO system_email_config (version, provider_type, connection,"
                         + " credential_cipher, from_email, from_display, updated_by) VALUES (?, ?, ?,"

@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.relay.service;
 
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.adapter.service.ChannelAdapterService;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
@@ -33,7 +34,7 @@ public class AttemptRunner {
     private static final int ERROR_BRIEF_BYTES = 2048;
     private static final int ERROR_BRIEF_CHARS = 200;
 
-    public record SentAttempt(UpstreamClient.UpstreamResponse response, int retrySeq, ChannelRepository.ChannelRow channel) {}
+    public record SentAttempt(UpstreamClient.UpstreamResponse response, int retrySeq, ChannelDO channel) {}
 
     /**
      * 尝试环终局失败：携带尝试次数与最后渠道供访问日志与指标使用。这两个字段不进 ProblemDetail

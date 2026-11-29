@@ -1,11 +1,13 @@
 package com.uwork.server.modelgateway.relay.controller;
 
+import com.uwork.server.modelgateway.relay.model.ByokCallDO;
+import com.uwork.server.modelgateway.relay.model.ByokCallPriorDO;
 import com.uwork.server.modelgateway.adapter.service.ByokGatewayCodec;
 import com.uwork.server.modelgateway.adapter.service.ChannelAdapterService;
 import com.uwork.server.modelgateway.adapter.service.GatewayCodec;
 import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
 import com.uwork.server.modelgateway.channel.service.ByokTargetPolicy;
-import com.uwork.server.modelgateway.relay.dao.ByokCallRepository;
+import com.uwork.server.modelgateway.relay.service.ByokCallService;
 import com.uwork.server.modelgateway.relay.manager.UpstreamClient;
 import com.uwork.server.modelgateway.relay.model.ByokAnthropicMessagesRequest;
 import com.uwork.server.modelgateway.relay.model.ChannelUpstreamRequest;
@@ -49,7 +51,7 @@ public class ByokGatewayController {
 
     private final GatewayTokenAuthenticator tokens;
     private final ByokTargetPolicy policy;
-    private final ByokCallRepository calls;
+    private final ByokCallService calls;
     private final ChannelAdapterService adapters;
     private final ErrorClassifier classifier;
     private final GatewayCodec codec;
@@ -57,7 +59,7 @@ public class ByokGatewayController {
     private final ByokGatewayCodec byokCodec;
 
     public ByokGatewayController(GatewayTokenAuthenticator tokens, ByokTargetPolicy policy,
-            ByokCallRepository calls, ChannelAdapterService adapters, ErrorClassifier classifier,
+            ByokCallService calls, ChannelAdapterService adapters, ErrorClassifier classifier,
             GatewayCodec codec, UpstreamClient upstream, ByokGatewayCodec byokCodec) {
         this.tokens = tokens;
         this.policy = policy;
@@ -137,17 +139,17 @@ public class ByokGatewayController {
         ChannelUpstreamRequest.validateApiKey(byokKey);
         ChannelRuntimeConfig config = adapters.resolveCustom(baseUrl, protocol);
         String digest = GatewayCodec.digestOf(rawBody);
-        Optional<ByokCallRepository.Prior> prior = calls.findByRequestId(requestId);
+        Optional<ByokCallPriorDO> prior = calls.findByRequestId(requestId);
         if (prior.isPresent()) {
             return replayOrConflict(prior.get(), device, replyId, requestId, digest);
         }
-        ByokCallRepository.Call call = new ByokCallRepository.Call(replyId, device.accountId(),
+        ByokCallDO call = new ByokCallDO(replyId, device.accountId(),
                 device.deviceId(), requestId, digest, protocol, hostOf(baseUrl), model, stream);
         SentAttempt sent;
         try {
             sent = sendWithRetry(call, config, byokKey, encoder, stream);
         } catch (DuplicateKeyException e) {
-            ByokCallRepository.Prior row = calls.findByRequestId(requestId)
+            ByokCallPriorDO row = calls.findByRequestId(requestId)
                     .orElseThrow(() -> new ApiException(
                             ApiError.BILLING_CALL_CONFLICT, HttpStatus.CONFLICT,
                             "request_id 内容/归属冲突"));
@@ -161,7 +163,7 @@ public class ByokGatewayController {
     }
 
     private ResponseEntity<StreamingResponseBody> replayOrConflict(
-            ByokCallRepository.Prior row, GatewayTokenAuthenticator.Device device,
+            ByokCallPriorDO row, GatewayTokenAuthenticator.Device device,
             String replyId, String requestId, String digest) {
         if (digest.equals(row.digest()) && device.accountId().equals(row.accountId())
                 && replyId.equals(row.replyId())) {
@@ -175,7 +177,7 @@ public class ByokGatewayController {
 
     /** 单目标重试：每次实际尝试独立落记录，失败尝试标记 failed；穷尽显式错误。 */
     private SentAttempt sendWithRetry(
-            ByokCallRepository.Call call, ChannelRuntimeConfig config, String apiKey,
+            ByokCallDO call, ChannelRuntimeConfig config, String apiKey,
             Function<ChannelRuntimeConfig, byte[]> encoder, boolean stream) {
         int maxRetries = config.maxRetries();
         for (int attempt = 0; ; attempt++) {
@@ -228,7 +230,7 @@ public class ByokGatewayController {
     }
 
     /** 中继：Anthropic 用量分帧经累积器归一；收尾只写 tokens 与状态。 */
-    private void relay(ByokCallRepository.Call call, SentAttempt sent, boolean anthropic, OutputStream out)
+    private void relay(ByokCallDO call, SentAttempt sent, boolean anthropic, OutputStream out)
             throws IOException {
         AnthropicUsageAccumulator usage = anthropic ? new AnthropicUsageAccumulator() : null;
         try {

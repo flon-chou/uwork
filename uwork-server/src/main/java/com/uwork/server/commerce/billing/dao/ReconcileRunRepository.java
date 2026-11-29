@@ -1,5 +1,6 @@
 package com.uwork.server.commerce.billing.dao;
 
+import com.uwork.server.commerce.billing.model.ReconcileRunDO;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
 import java.sql.Timestamp;
@@ -22,18 +23,8 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ReconcileRunRepository {
 
-    public record RunRow(
-            String id,
-            String jobKind,
-            String periodKey,
-            String status,
-            String leaseOwner,
-            Instant leaseExpiresAt,
-            String resultMeta,
-            Instant startedAt,
-            Instant finishedAt) {}
 
-    private static final RowMapper<RunRow> MAPPER = (rs, i) -> new RunRow(
+    private static final RowMapper<ReconcileRunDO> MAPPER = (rs, i) -> new ReconcileRunDO(
             rs.getString(1),
             rs.getString(2),
             rs.getString(3),
@@ -113,7 +104,7 @@ public class ReconcileRunRepository {
                 periodKey);
     }
 
-    public Optional<RunRow> find(String jobKind, String periodKey) {
+    public Optional<ReconcileRunDO> find(String jobKind, String periodKey) {
         return jdbc.query(
                         "SELECT " + COLUMNS + " FROM system_reconcile_run"
                                 + " WHERE job_kind = ? AND period_key = ?",
@@ -125,7 +116,7 @@ public class ReconcileRunRepository {
     }
 
     /** 周期区间读取（GET 只读已保存任务结果）。 */
-    public List<RunRow> list(String jobKind, String fromPeriod, String toPeriod, int limit) {
+    public List<ReconcileRunDO> list(String jobKind, String fromPeriod, String toPeriod, int limit) {
         return jdbc.query(
                 "SELECT " + COLUMNS + " FROM system_reconcile_run"
                         + " WHERE job_kind = ? AND period_key BETWEEN ? AND ?"

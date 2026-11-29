@@ -4,7 +4,7 @@ import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.identity.account.dao.AccountRepository;
-import com.uwork.server.identity.account.dao.AccountRepository.AdminAccountRow;
+import com.uwork.server.identity.account.model.AdminAccountDO;
 import com.uwork.server.identity.account.dao.AuthSessionRepository;
 import com.uwork.server.common.ClockHolder;
 import java.util.List;
@@ -60,7 +60,7 @@ public class AdminAccountService {
     @Transactional
     public Map<String, Object> grantPlatformRole(String operator, String accountId) {
         accounts.lockOperatorsForUpdate();
-        AdminAccountRow target = requireAccount(accountId);
+        AdminAccountDO target = requireAccount(accountId);
         if (ROLE_OPERATOR.equals(target.platformRole())) {
             return summary(target); // 幂等回读：已是 operator 不写审计
         }
@@ -77,8 +77,8 @@ public class AdminAccountService {
     /** 回收＝置回 none（幂等）；回收后管理端访问即时拒绝（拦截器逐请求校验角色）。 */
     @Transactional
     public Map<String, Object> revokePlatformRole(String operator, String accountId) {
-        List<AdminAccountRow> operators = accounts.lockOperatorsForUpdate();
-        AdminAccountRow target = requireAccount(accountId);
+        List<AdminAccountDO> operators = accounts.lockOperatorsForUpdate();
+        AdminAccountDO target = requireAccount(accountId);
         if (!ROLE_OPERATOR.equals(target.platformRole())) {
             return summary(target); // 幂等回读
         }
@@ -102,8 +102,8 @@ public class AdminAccountService {
     /** 停用＝status 置 disabled 并撤销该账号全部稳定会话（残留 access 即时失效）；幂等。 */
     @Transactional
     public Map<String, Object> disable(String operator, String accountId) {
-        List<AdminAccountRow> operators = accounts.lockOperatorsForUpdate();
-        AdminAccountRow target = requireAccount(accountId);
+        List<AdminAccountDO> operators = accounts.lockOperatorsForUpdate();
+        AdminAccountDO target = requireAccount(accountId);
         if ("disabled".equals(target.status())) {
             return summary(target); // 幂等回读
         }
@@ -122,7 +122,7 @@ public class AdminAccountService {
     /** 恢复＝置回 active（会话不复活，须重新登录）；幂等。 */
     @Transactional
     public Map<String, Object> restore(String operator, String accountId) {
-        AdminAccountRow target = requireAccount(accountId);
+        AdminAccountDO target = requireAccount(accountId);
         if ("active".equals(target.status())) {
             return summary(target); // 幂等回读
         }
@@ -139,8 +139,8 @@ public class AdminAccountService {
     // ===== 内部装配 =====
 
     /** ② 目标账号存在且未注销：行锁读；寻址无命中或已注销一律 404（不暴露存在性）。 */
-    private AdminAccountRow requireAccount(String accountId) {
-        AdminAccountRow target =
+    private AdminAccountDO requireAccount(String accountId) {
+        AdminAccountDO target =
                 accounts.findAdminAccountByIdForUpdate(accountId)
                         .orElseThrow(() -> notFound(accountId));
         if ("merged".equals(target.status())) {
@@ -158,7 +158,7 @@ public class AdminAccountService {
      * 操作后按 platform_role='operator' AND status='active' 统计的在任计数须 ≥ 1。
      * 计数取自行锁读结果集（最新已提交值）。
      */
-    private static void requireOperatorRemains(List<AdminAccountRow> operators, AdminAccountRow target) {
+    private static void requireOperatorRemains(List<AdminAccountDO> operators, AdminAccountDO target) {
         boolean targetOnDuty = isOnDuty(target);
         long onDuty = operators.stream().filter(AdminAccountService::isOnDuty).count();
         long remaining = targetOnDuty ? onDuty - 1 : onDuty;
@@ -170,7 +170,7 @@ public class AdminAccountService {
         }
     }
 
-    private static boolean isOnDuty(AdminAccountRow row) {
+    private static boolean isOnDuty(AdminAccountDO row) {
         return ROLE_OPERATOR.equals(row.platformRole()) && "active".equals(row.status());
     }
 
@@ -182,7 +182,7 @@ public class AdminAccountService {
         return ROLE_OPERATOR.equals(accounts.findPlatformRole(accountId));
     }
 
-    private static Map<String, Object> summary(AdminAccountRow row) {
+    private static Map<String, Object> summary(AdminAccountDO row) {
         return Map.of(
                 "id", row.id(),
                 "primary_email", row.primaryEmail(),

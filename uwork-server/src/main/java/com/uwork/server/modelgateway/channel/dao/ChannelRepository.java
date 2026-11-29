@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.channel.dao;
 
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import java.sql.Timestamp;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -10,28 +11,14 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ChannelRepository {
 
-    public record ChannelRow(
-            String id,
-            String name,
-            String provider,
-            String customBaseUrl,
-            String customProtocol,
-            byte[] apiKeyCipher,
-            String modelCatalogJson,
-            String status,
-            Timestamp lastProbeAt,
-            Boolean lastProbeOk,
-            Integer lastProbeHttpStatus,
-            Integer lastProbeLatencyMs,
-            Timestamp updatedAt) {}
 
     private static final String COLUMNS =
             "id, name, provider, custom_base_url, custom_protocol, api_key_cipher, model_catalog,"
                     + " status, last_probe_at, last_probe_ok, last_probe_http_status,"
                     + " last_probe_latency_ms, updated_at";
 
-    private static final RowMapper<ChannelRow> ROW_MAPPER = (rs, i) ->
-            new ChannelRow(
+    private static final RowMapper<ChannelDO> ROW_MAPPER = (rs, i) ->
+            new ChannelDO(
                     rs.getString(1),
                     rs.getString(2),
                     rs.getString(3),
@@ -52,7 +39,7 @@ public class ChannelRepository {
         this.jdbc = jdbc;
     }
 
-    public void insert(ChannelRow row) {
+    public void insert(ChannelDO row) {
         jdbc.update(
                 "INSERT INTO business_model_channel (id, name, provider, custom_base_url,"
                         + " custom_protocol, api_key_cipher, model_catalog, status)"
@@ -106,7 +93,7 @@ public class ChannelRepository {
         return count != null && count > 0;
     }
 
-    public ChannelRow find(String id) {
+    public ChannelDO find(String id) {
         return jdbc.query(
                         "SELECT " + COLUMNS + " FROM business_model_channel WHERE id = ?", ROW_MAPPER, id)
                 .stream()
@@ -115,7 +102,7 @@ public class ChannelRepository {
     }
 
     /** 模型目录读改写必须在调用方事务内持锁至提交。 */
-    public ChannelRow findForUpdate(String id) {
+    public ChannelDO findForUpdate(String id) {
         return jdbc.query(
                         "SELECT " + COLUMNS + " FROM business_model_channel WHERE id = ? FOR UPDATE",
                         ROW_MAPPER, id)
@@ -124,12 +111,12 @@ public class ChannelRepository {
                 .orElseThrow(() -> new IllegalArgumentException("渠道不存在：" + id));
     }
 
-    public List<ChannelRow> list() {
+    public List<ChannelDO> list() {
         return jdbc.query(
                 "SELECT " + COLUMNS + " FROM business_model_channel ORDER BY created_at, id", ROW_MAPPER);
     }
 
-    public List<ChannelRow> listActive() {
+    public List<ChannelDO> listActive() {
         return jdbc.query(
                 "SELECT " + COLUMNS + " FROM business_model_channel WHERE status = 'active'"
                         + " ORDER BY created_at, id",

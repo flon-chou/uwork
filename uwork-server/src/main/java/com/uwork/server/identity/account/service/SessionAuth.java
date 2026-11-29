@@ -1,10 +1,11 @@
 package com.uwork.server.identity.account.service;
 
+import com.uwork.server.identity.account.model.AccountDO;
 import com.uwork.server.identity.account.dao.AccountRepository;
 import com.uwork.server.identity.account.dao.AuthSessionRepository;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.identity.account.dao.AuthSessionRepository.SessionRow;
+import com.uwork.server.identity.account.model.AuthSessionDO;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.common.SessionResolver;
 import com.uwork.server.common.ClockHolder;
@@ -51,7 +52,7 @@ public class SessionAuth implements SessionResolver {
         if (accountId == null || sessionId == null || policyVersion == null) {
             throw unauthorized("访问令牌缺必要声明");
         }
-        SessionRow row =
+        AuthSessionDO row =
                 sessions.findById(sessionId).orElseThrow(() -> unauthorized("登录会话不存在"));
         if (row.revokedAt() != null
                 || !row.expiresAt().toInstant().isAfter(clock.now())
@@ -61,7 +62,7 @@ public class SessionAuth implements SessionResolver {
         // policy_version 以账号实时值为准（改密/策略升级即时失效旧 access；会话行存签发时快照）
         int currentPolicyVersion = accounts
                 .findById(accountId)
-                .map(AccountRepository.AccountRow::policyVersion)
+                .map(AccountDO::policyVersion)
                 .orElseThrow(() -> unauthorized("账号不存在"));
         if (currentPolicyVersion != policyVersion) {
             throw unauthorized("访问令牌策略版本已过期，请刷新");

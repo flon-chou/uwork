@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.channel.service;
 
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.adapter.model.CatalogEntry;
 import com.uwork.server.modelgateway.adapter.model.ChannelAdapterDefinition;
 import com.uwork.server.modelgateway.adapter.service.ChannelAdapterService;
@@ -48,13 +49,13 @@ public class ChannelAdminService {
         this.mapper = mapper;
     }
 
-    public ChannelRepository.ChannelRow create(
+    public ChannelDO create(
             String name, String provider, String apiKey, String customBaseUrl, String customProtocol) {
         ChannelRuntimeConfig config = adapters.resolve(provider, customBaseUrl, customProtocol);
         ChannelUpstreamRequest.validateApiKey(apiKey);
         preflight.requireSuccessful(preflight.check(config, apiKey));
         JsonNode modelCatalog = ChannelJson.writeModelCatalog(List.of(), mapper);
-        ChannelRepository.ChannelRow row = new ChannelRepository.ChannelRow(
+        ChannelDO row = new ChannelDO(
                 ShortId.next(),
                 name,
                 provider,
@@ -78,7 +79,7 @@ public class ChannelAdminService {
         return row;
     }
 
-    public ChannelRepository.ChannelRow patch(
+    public ChannelDO patch(
             String id,
             String name,
             String apiKey,
@@ -91,7 +92,7 @@ public class ChannelAdminService {
         if (name != null && name.isBlank()) {
             throw new IllegalArgumentException("name 必须为非空字符串");
         }
-        ChannelRepository.ChannelRow before = channels.find(id);
+        ChannelDO before = channels.find(id);
         boolean custom = before.customBaseUrl() != null;
         if (!custom && (customBaseUrl != null || customProtocol != null)) {
             throw new IllegalArgumentException("预设渠道不接受自定义地址或协议");
@@ -120,7 +121,7 @@ public class ChannelAdminService {
         if (!updated) {
             throw new IllegalArgumentException("渠道不存在：" + id);
         }
-        ChannelRepository.ChannelRow after = channels.find(id);
+        ChannelDO after = channels.find(id);
         Map<String, Object> afterDetail = new LinkedHashMap<>(channelSnapshot(after));
         if (rotatingKey) {
             afterDetail.put("api_key_rotated", true);
@@ -129,7 +130,7 @@ public class ChannelAdminService {
         return after;
     }
 
-    private Map<String, Object> channelSnapshot(ChannelRepository.ChannelRow row) {
+    private Map<String, Object> channelSnapshot(ChannelDO row) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("name", row.name());
         snapshot.put("provider", row.provider());
@@ -139,11 +140,11 @@ public class ChannelAdminService {
         return snapshot;
     }
 
-    public String decryptKey(ChannelRepository.ChannelRow row) {
+    public String decryptKey(ChannelDO row) {
         return cipher.decrypt(row.apiKeyCipher());
     }
 
-    public ChannelRuntimeConfig runtimeConfig(ChannelRepository.ChannelRow row) {
+    public ChannelRuntimeConfig runtimeConfig(ChannelDO row) {
         return adapters.resolve(row);
     }
 
@@ -151,20 +152,20 @@ public class ChannelAdminService {
         return adapters.find(provider).map(ChannelAdapterDefinition::label).orElse(provider);
     }
 
-    public List<ChannelRepository.ChannelRow> listAll() {
+    public List<ChannelDO> listAll() {
         return channels.list();
     }
 
-    public List<ChannelRepository.ChannelRow> listActive() {
+    public List<ChannelDO> listActive() {
         return channels.listActive();
     }
 
-    public ChannelRepository.ChannelRow find(String id) {
+    public ChannelDO find(String id) {
         return channels.find(id);
     }
 
     /** 模型目录读改写在调用方事务内锁定渠道行。 */
-    public ChannelRepository.ChannelRow findForUpdate(String id) {
+    public ChannelDO findForUpdate(String id) {
         return channels.findForUpdate(id);
     }
 

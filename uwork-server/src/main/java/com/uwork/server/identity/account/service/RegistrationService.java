@@ -10,7 +10,7 @@ import cn.hutool.json.JSONUtil;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.identity.account.dao.RegistrationTicketRepository.TicketRow;
+import com.uwork.server.identity.account.model.RegistrationTicketDO;
 import com.uwork.server.identity.account.dto.AuthSessionResponse;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ClockHolder;
@@ -85,7 +85,7 @@ public class RegistrationService {
             throw new ApiException(
                     ApiError.ACCOUNT_EMAIL_TAKEN, HttpStatus.CONFLICT, "该邮箱已注册，请直接登录或找回密码");
         }
-        TicketRow ticket = verificationCodes.verifyEmailCode(normalized, code);
+        RegistrationTicketDO ticket = verificationCodes.verifyEmailCode(normalized, code);
         String passwordHash = PasswordHasher.encode(password);
         String accountId = ShortId.next();
         String displayName = localPart(normalized);

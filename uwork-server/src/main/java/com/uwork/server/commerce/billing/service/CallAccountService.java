@@ -1,12 +1,13 @@
 package com.uwork.server.commerce.billing.service;
 
+import com.uwork.server.commerce.billing.model.SettleBatchDO;
 import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
 import com.uwork.server.commerce.billing.dao.MemberQuotaRepository;
 import com.uwork.server.commerce.billing.dao.SettleBatchRepository;
 import com.uwork.server.commerce.pricing.service.CreditMath;
 import com.uwork.server.commerce.pricing.service.BandRules;
 import com.uwork.server.commerce.pricing.dao.PriceRepository;
-import com.uwork.server.commerce.pricing.dao.PriceRepository.PriceRow;
+import com.uwork.server.commerce.pricing.model.PriceDO;
 import com.uwork.server.commerce.pricing.service.PricingCalculator;
 import com.uwork.server.commerce.pricing.service.TimeBandMatcher;
 import com.uwork.server.commerce.pricing.service.TimeBandMatcher.TimeBandRule;
@@ -100,7 +101,7 @@ public class CallAccountService {
         if (batch.isEmpty()) {
             throw new IllegalStateException("调用关联轮次缺失：" + replyId);
         }
-        SettleBatchRepository.BatchRow row = batch.get();
+        SettleBatchDO row = batch.get();
         Map<String, Object> record = jdbc.queryForMap(
                 "SELECT reply_id, account_id, owner_type, owner_id, quota_period, model_id, retry_seq,"
                         + " status, usage_precision, is_billable, input_tokens, output_tokens,"
@@ -233,7 +234,7 @@ public class CallAccountService {
     }
 
     /** 调用时刻命中的四维单价（批次快照基价＋分时带，rate_version 对齐）。 */
-    private BigDecimal rawCreditsOf(Map<String, Object> record, SettleBatchRepository.BatchRow row) {
+    private BigDecimal rawCreditsOf(Map<String, Object> record, SettleBatchDO row) {
         // T05/F14：结算只读调用记录冻结的模型子集快照（基价＋分时规则）——
         // 不重查可变规则，旧轮不被追溯变价（§3.3；§5.5.2-1 价格集段）
         String attemptSnapshot = (String) record.get("pricing_snapshot");
@@ -265,7 +266,7 @@ public class CallAccountService {
      * 历史 raw 查询 FOR UPDATE 当前读，去除锁前 RR 快照对已确认累计的污染（F20）。
      */
     private BigDecimal incrementalDue(
-            SettleBatchRepository.BatchRow row, BigDecimal raw, Map<String, Object> record) {
+            SettleBatchDO row, BigDecimal raw, Map<String, Object> record) {
         BigDecimal previous = BigDecimal.ZERO;
         List<BigDecimal> priorRaws = jdbc.queryForList(
                 "SELECT raw_credits FROM business_usage_record WHERE reply_id = ? AND is_billable = 1"
@@ -328,7 +329,7 @@ public class CallAccountService {
     }
 
     /** 最低费：优先调用子集快照（逐尝试冻结）；旧批次回退批快照平铺键（兼容读）。 */
-    private BigDecimal frozenMinCharge(Map<String, Object> record, SettleBatchRepository.BatchRow row) {
+    private BigDecimal frozenMinCharge(Map<String, Object> record, SettleBatchDO row) {
         String attemptSnapshot = (String) record.get("pricing_snapshot");
         if (attemptSnapshot != null && attemptSnapshot.contains("\"models\"")) {
             PricingSnapshot frozen = PricingSnapshot.fromJson(attemptSnapshot);

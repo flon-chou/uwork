@@ -5,7 +5,7 @@ import com.uwork.server.commerce.billing.service.RoundService;
 import com.uwork.server.common.SessionResolver;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.commerce.billing.service.RoundService.Checkpoint;
-import com.uwork.server.commerce.billing.dao.SettleBatchRepository.BatchRow;
+import com.uwork.server.commerce.billing.model.SettleBatchDO;
 import com.uwork.server.commerce.billing.dto.CloseRequest;
 import com.uwork.server.commerce.billing.dto.PrecheckRequest;
 import com.uwork.server.commerce.billing.dto.PrecheckResponse;
@@ -39,7 +39,7 @@ public class RoundController {
             throw new IllegalArgumentException("reply_id/space_id/model_id 必填");
         }
         SessionPrincipal principal = sessionAuth.resolve(authorization);
-        BatchRow row = rounds.precheck(principal, request.reply_id(), request.space_id(), request.model_id());
+        SettleBatchDO row = rounds.precheck(principal, request.reply_id(), request.space_id(), request.model_id());
         return new PrecheckResponse(
                 row.replyId(),
                 row.status(),
@@ -64,7 +64,7 @@ public class RoundController {
             @PathVariable("reply_id") String replyId,
             @RequestBody CloseRequest request) {
         SessionPrincipal principal = sessionAuth.resolve(authorization);
-        BatchRow row = rounds.close(principal, replyId, request.finished_reason());
+        SettleBatchDO row = rounds.close(principal, replyId, request.finished_reason());
         return Map.of(
                 "reply_id", row.replyId(),
                 "status", row.status(),

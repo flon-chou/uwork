@@ -1,4 +1,4 @@
-package com.uwork.server.commerce.pricing;
+package com.uwork.server.commerce.pricing.service;
 
 import com.uwork.server.commerce.pricing.dao.PricingConfigRepository;
 import java.util.Map;

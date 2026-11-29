@@ -10,7 +10,7 @@ import com.uwork.server.platform.audit.service.OperatorContext;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ChannelKeyCipher;
-import com.uwork.server.platform.mail.dao.MailConfigRepository.MailConfigRow;
+import com.uwork.server.platform.mail.model.MailConfigDO;
 import com.uwork.server.common.ShortId;
 import jakarta.mail.Message;
 import jakarta.mail.Session;
@@ -96,7 +96,7 @@ public class MailConfigService implements MailSender {
         } catch (AddressException e) {
             throw new IllegalArgumentException("from_email 必须是完整发件邮箱", e);
         }
-        MailConfigRow before = configs.loadLatest().orElse(null);
+        MailConfigDO before = configs.loadLatest().orElse(null);
         // T12 配置-2：旧版本更新冲突明确（并发保存不覆盖新值）
         if (expectedVersion != null && before != null && before.version() != expectedVersion) {
             throw mailFailure(
@@ -112,7 +112,7 @@ public class MailConfigService implements MailSender {
                         ? (before == null ? cipher.encrypt("") : before.credentialCipher())
                         : cipher.encrypt(credential);
         configs.insert(
-                new MailConfigRow(
+                new MailConfigDO(
                         nextVersion,
                         providerType,
                         canonicalConnection,
@@ -136,7 +136,7 @@ public class MailConfigService implements MailSender {
                 .orElseGet(() -> Map.of("configured", false));
     }
 
-    private Map<String, Object> summaryOf(MailConfigRow row) {
+    private Map<String, Object> summaryOf(MailConfigDO row) {
         Map<String, Object> view = new LinkedHashMap<>();
         JsonNode connection = mapper.readTree(row.connectionJson());
         EmailConnection emailConnection = storedConnection(connection);
@@ -170,7 +170,7 @@ public class MailConfigService implements MailSender {
     /** 发送：读当前配置行——未配置仅 dev 兜底日志投递；非 dev 显式失败不冒充成功（T12 配置-1）。 */
     @Override
     public void send(MailMessage message) {
-        MailConfigRow row = configs.loadLatest().orElse(null);
+        MailConfigDO row = configs.loadLatest().orElse(null);
         if (row == null) {
             DevLogMailSender fallback = devFallback.getIfAvailable();
             if (devProfile && fallback != null) {
@@ -190,7 +190,7 @@ public class MailConfigService implements MailSender {
     public Map<String, Object> testSend(String to) {
         MailMessage message =
                 new MailMessage(to, "UWork 测试邮件", "这是一封管理端发出的测试邮件（US-PLT-19 连通性核验）。");
-        MailConfigRow row = configs.loadLatest().orElse(null);
+        MailConfigDO row = configs.loadLatest().orElse(null);
         try {
             if (row == null) {
                 send(message); // 统一入口：非 dev 未配置显式失败
@@ -276,7 +276,7 @@ public class MailConfigService implements MailSender {
         return "邮件配置不完整或非法，请检查连接参数后重新保存";
     }
 
-    private void deliver(MailConfigRow row, MailMessage message) {
+    private void deliver(MailConfigDO row, MailMessage message) {
         String traceId = ShortId.next();
         String stage = "config";
         String host = "";

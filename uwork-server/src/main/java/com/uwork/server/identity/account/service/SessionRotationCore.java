@@ -1,12 +1,13 @@
 package com.uwork.server.identity.account.service;
 
+import com.uwork.server.identity.account.model.AccountDO;
 import com.uwork.server.identity.account.dao.AccountRepository;
 import com.uwork.server.identity.account.dao.AuthSessionRepository;
 import com.uwork.server.identity.account.dao.RefreshTokenRepository;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.identity.account.dao.AuthSessionRepository.SessionRow;
-import com.uwork.server.identity.account.dao.RefreshTokenRepository.TokenRow;
+import com.uwork.server.identity.account.model.AuthSessionDO;
+import com.uwork.server.identity.account.model.RefreshTokenDO;
 import com.uwork.server.identity.account.dto.AuthSessionResponse;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
@@ -60,7 +61,7 @@ public class SessionRotationCore {
     }
 
     @Transactional
-    public AuthSessionResponse doRotate(TokenRow token, SessionService issuer) {
+    public AuthSessionResponse doRotate(RefreshTokenDO token, SessionService issuer) {
         Instant now = clock.now();
         if (token.expiresAt().toInstant().isBefore(now)) {
             throw new StaleSessionException(null, token.id());
@@ -68,12 +69,12 @@ public class SessionRotationCore {
         // 锁序：账号→稳定会话→refresh 历史（§3.1）
         String accountId =
                 sessions.findById(token.sessionId())
-                        .map(SessionRow::accountId)
+                        .map(AuthSessionDO::accountId)
                         .orElseThrow(() -> new StaleSessionException(token.sessionId(), token.id()));
-        AccountRepository.AccountRow account =
+        AccountDO account =
                 accounts.findByIdForUpdate(accountId)
                         .orElseThrow(() -> new StaleSessionException(token.sessionId(), token.id()));
-        SessionRow session =
+        AuthSessionDO session =
                 sessions.findByIdForUpdate(token.sessionId())
                         .orElseThrow(
                                 () -> new StaleSessionException(token.sessionId(), token.id()));

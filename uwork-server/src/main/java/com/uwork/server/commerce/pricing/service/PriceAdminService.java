@@ -2,8 +2,8 @@ package com.uwork.server.commerce.pricing.service;
 
 import com.uwork.server.commerce.pricing.dao.PriceRepository;
 import com.uwork.server.common.AuditPort;
-import com.uwork.server.commerce.pricing.dao.PriceRepository.BandRow;
-import com.uwork.server.commerce.pricing.dao.PriceRepository.PriceRow;
+import com.uwork.server.commerce.pricing.model.PriceBandDO;
+import com.uwork.server.commerce.pricing.model.PriceDO;
 import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
@@ -30,7 +30,7 @@ public class PriceAdminService {
         this.clock = clock;
     }
 
-    public PriceRow publishModelPrice(
+    public PriceDO publishModelPrice(
             String modelId,
             String provider,
             boolean cacheInPromptTokens,
@@ -50,7 +50,7 @@ public class PriceAdminService {
         }
         int rateVersion = prices.nextRateVersion(modelId);
         prices.closeOpenVersions(modelId, effectiveFrom);
-        PriceRow row = new PriceRow(
+        PriceDO row = new PriceDO(
                 ShortId.next(),
                 modelId,
                 provider,
@@ -132,19 +132,19 @@ public class PriceAdminService {
 
     /** 当前时刻（或指定时刻）该模型的生效四维单价（含分时带匹配；预检按当前时段估价用，§5.6）。 */
     public DimensionPrices currentPrices(String modelId, Instant at) {
-        PriceRow price = prices
+        PriceDO price = prices
                 .findEffective(modelId, at)
                 .orElseThrow(() -> new IllegalArgumentException("模型无生效价格：" + modelId));
         return resolveWithBands(price, at);
     }
 
-    public DimensionPrices resolveWithBands(PriceRow price, Instant at) {
+    public DimensionPrices resolveWithBands(PriceDO price, Instant at) {
         DimensionPrices base = new DimensionPrices(
                 price.inputPerKtok(),
                 price.outputPerKtok(),
                 price.cacheReadPerKtok(),
                 price.cacheWritePerKtok());
-        List<BandRow> bands = prices.listEffectiveBands(price.modelId(), price.rateVersion(), at);
+        List<PriceBandDO> bands = prices.listEffectiveBands(price.modelId(), price.rateVersion(), at);
         return TimeBandMatcher.resolve(at, price.modelId(), price.rateVersion(), BandRules.toRules(bands), base);
     }
 

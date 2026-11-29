@@ -1,12 +1,13 @@
 package com.uwork.server.catalog.controller;
 
-import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.service.ExpertAdminService;
+import com.uwork.server.catalog.service.CapabilityAdminService;
 import com.uwork.server.catalog.service.ArtifactStore;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionResolver;
-import com.uwork.server.catalog.dao.CapabilityRepository.CapabilityRow;
-import com.uwork.server.catalog.dao.CapabilityRepository.VersionRow;
+import com.uwork.server.catalog.model.CapabilityDO;
+import com.uwork.server.catalog.model.CapabilityVersionDO;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,12 +28,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/capabilities")
 public class CapabilityMarketController {
 
-    private final CapabilityRepository repository;
+    private final CapabilityAdminService repository;
     private final ArtifactStore store;
     private final SessionResolver sessionAuth;
 
     public CapabilityMarketController(
-            CapabilityRepository repository, ArtifactStore store, SessionResolver sessionAuth) {
+            CapabilityAdminService repository, ArtifactStore store, SessionResolver sessionAuth) {
         this.repository = repository;
         this.store = store;
         this.sessionAuth = sessionAuth;
@@ -45,7 +46,7 @@ public class CapabilityMarketController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         int capped = Math.min(Math.max(1, size), 100);
-        List<CapabilityRow> rows = repository.listCapabilities(kind).stream()
+        List<CapabilityDO> rows = repository.listCapabilities(kind).stream()
                 .filter(row -> "published".equals(row.status()))
                 .toList();
         List<Map<String, Object>> items = rows.stream()
@@ -58,7 +59,7 @@ public class CapabilityMarketController {
 
     @GetMapping("/{id}")
     Map<String, Object> detail(@PathVariable("id") String id) {
-        CapabilityRow row = requirePublished(id);
+        CapabilityDO row = requirePublished(id);
         return detailView(row);
     }
 
@@ -69,8 +70,8 @@ public class CapabilityMarketController {
             @PathVariable("id") String id,
             @PathVariable("v") String version) {
         sessionAuth.resolve(authorization);
-        CapabilityRow capability = requirePublished(id);
-        VersionRow row = repository.findVersion(id, version)
+        CapabilityDO capability = requirePublished(id);
+        CapabilityVersionDO row = repository.findVersion(id, version)
                 .filter(v -> "published".equals(v.status()))
                 .orElseThrow(() -> new ApiException(
                         ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND,
@@ -96,14 +97,14 @@ public class CapabilityMarketController {
                 .body(new FileSystemResource(file));
     }
 
-    private CapabilityRow requirePublished(String id) {
+    private CapabilityDO requirePublished(String id) {
         return repository.findCapability(id)
                 .filter(row -> "published".equals(row.status()))
                 .orElseThrow(() -> new ApiException(
                         ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND, "能力不存在或未发布：" + id));
     }
 
-    private Map<String, Object> detailView(CapabilityRow row) {
+    private Map<String, Object> detailView(CapabilityDO row) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("capability_id", row.capabilityId());
         view.put("kind", row.kind());
@@ -117,7 +118,7 @@ public class CapabilityMarketController {
         return view;
     }
 
-    private Map<String, Object> versionSummary(VersionRow row) {
+    private Map<String, Object> versionSummary(CapabilityVersionDO row) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("version", row.version());
         view.put("archive_sha256", row.archiveSha256());

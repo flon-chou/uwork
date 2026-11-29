@@ -5,9 +5,9 @@ import com.uwork.server.commerce.billing.dao.BillingSubjectRepository;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.platform.mail.model.MailMessage;
 import com.uwork.server.commerce.payment.manager.PaymentChannel;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanRow;
+import com.uwork.server.commerce.plan.model.PlanDO;
 import com.uwork.server.commerce.plan.dao.PlanRepository;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.commerce.plan.model.PlanSnapshotDO;
 import com.uwork.server.commerce.plan.service.PlanSnapshotService;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
@@ -242,7 +242,7 @@ public class RenewalRetryJob {
             return null;
         }
         // 先落库（expected_revision=锁内当前值）即随事务提交；渠道调用在事务外（整改 T05）
-        PlanRow plan = plans.findPlan(String.valueOf(subscription.get("plan_id"))).orElse(null);
+        PlanDO plan = plans.findPlan(String.valueOf(subscription.get("plan_id"))).orElse(null);
         if (plan == null || !"active".equals(plan.status())) {
             if (renewalBlockedNoticeExists(subscriptionId, periodEnd)) {
                 return null;
@@ -260,7 +260,7 @@ public class RenewalRetryJob {
                     "当前套餐已下架，自动续费未建单，请选择在售套餐恢复");
             return null;
         }
-        PlanSnapshotRow snapshot = snapshots.snapshotCurrent(plan.id());
+        PlanSnapshotDO snapshot = snapshots.snapshotCurrent(plan.id());
         String ownerType = String.valueOf(subscription.get("owner_type"));
         String ownerId = String.valueOf(subscription.get("owner_id"));
         String orderId = ShortId.next();

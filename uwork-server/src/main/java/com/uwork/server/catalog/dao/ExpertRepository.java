@@ -1,5 +1,7 @@
 package com.uwork.server.catalog.dao;
 
+import com.uwork.server.catalog.model.ExpertVersionDO;
+import com.uwork.server.catalog.model.ExpertDO;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.Optional;
@@ -10,29 +12,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ExpertRepository {
 
-    public record ExpertRow(
-            String expertId,
-            String kind,
-            String displayName,
-            String iconUrl,
-            String summary,
-            String publisher,
-            String status,
-            Timestamp createdAt) {}
 
-    public record VersionRow(
-            String id,
-            String expertId,
-            int definitionVersion,
-            String definitionHash,
-            String bindingsJson,
-            String permissionsJson,
-            String authorizationRequirementsJson,
-            String teamConfigJson,
-            String persona,
-            String status,
-            Timestamp publishedAt,
-            Timestamp createdAt) {}
 
     private final JdbcTemplate jdbc;
 
@@ -40,7 +20,7 @@ public class ExpertRepository {
         this.jdbc = jdbc;
     }
 
-    public void insertExpert(ExpertRow row) {
+    public void insertExpert(ExpertDO row) {
         jdbc.update(
                 "INSERT INTO business_expert (expert_id, kind, display_name, icon_url, summary,"
                         + " publisher, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -53,11 +33,11 @@ public class ExpertRepository {
                 row.status());
     }
 
-    public Optional<ExpertRow> findExpert(String expertId) {
+    public Optional<ExpertDO> findExpert(String expertId) {
         return jdbc.query(
                         "SELECT expert_id, kind, display_name, icon_url, summary, publisher, status,"
                                 + " created_at FROM business_expert WHERE expert_id = ?",
-                        (rs, i) -> new ExpertRow(
+                        (rs, i) -> new ExpertDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getString(3),
@@ -71,14 +51,14 @@ public class ExpertRepository {
                 .findFirst();
     }
 
-    public List<ExpertRow> listExperts(String kind, boolean publishedOnly) {
+    public List<ExpertDO> listExperts(String kind, boolean publishedOnly) {
         return jdbc.query(
                 "SELECT expert_id, kind, display_name, icon_url, summary, publisher, status, created_at"
                         + " FROM business_expert WHERE 1=1"
                         + (kind == null || kind.isBlank() ? "" : " AND kind = ?")
                         + (publishedOnly ? " AND status = 'published'" : "")
                         + " ORDER BY created_at DESC, expert_id",
-                (rs, i) -> new ExpertRow(
+                (rs, i) -> new ExpertDO(
                         rs.getString(1),
                         rs.getString(2),
                         rs.getString(3),
@@ -94,7 +74,7 @@ public class ExpertRepository {
         return jdbc.update("UPDATE business_expert SET status = ? WHERE expert_id = ?", status, expertId);
     }
 
-    public void insertVersion(VersionRow row) {
+    public void insertVersion(ExpertVersionDO row) {
         jdbc.update(
                 "INSERT INTO business_expert_version (id, expert_id, definition_version,"
                         + " definition_hash, bindings, permissions, authorization_requirements,"
@@ -122,13 +102,13 @@ public class ExpertRepository {
         return Boolean.TRUE.equals(found);
     }
 
-    public Optional<VersionRow> findVersion(String expertId, int definitionVersion) {
+    public Optional<ExpertVersionDO> findVersion(String expertId, int definitionVersion) {
         return jdbc.query(
                         "SELECT id, expert_id, definition_version, definition_hash, bindings, permissions,"
                                 + " authorization_requirements, team_config, persona, status, published_at,"
                                 + " created_at FROM business_expert_version WHERE expert_id = ?"
                                 + " AND definition_version = ?",
-                        (rs, i) -> new VersionRow(
+                        (rs, i) -> new ExpertVersionDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getInt(3),
@@ -148,13 +128,13 @@ public class ExpertRepository {
     }
 
     /** 最新 published 版本（市场/schema/version-check 用）；无则空。 */
-    public Optional<VersionRow> findLatestPublished(String expertId) {
+    public Optional<ExpertVersionDO> findLatestPublished(String expertId) {
         return jdbc.query(
                         "SELECT id, expert_id, definition_version, definition_hash, bindings, permissions,"
                                 + " authorization_requirements, team_config, persona, status, published_at,"
                                 + " created_at FROM business_expert_version WHERE expert_id = ?"
                                 + " AND status = 'published' ORDER BY definition_version DESC LIMIT 1",
-                        (rs, i) -> new VersionRow(
+                        (rs, i) -> new ExpertVersionDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getInt(3),
@@ -172,13 +152,13 @@ public class ExpertRepository {
                 .findFirst();
     }
 
-    public List<VersionRow> listVersions(String expertId) {
+    public List<ExpertVersionDO> listVersions(String expertId) {
         return jdbc.query(
                 "SELECT id, expert_id, definition_version, definition_hash, bindings, permissions,"
                         + " authorization_requirements, team_config, persona, status, published_at,"
                         + " created_at FROM business_expert_version WHERE expert_id = ?"
                         + " ORDER BY definition_version DESC",
-                (rs, i) -> new VersionRow(
+                (rs, i) -> new ExpertVersionDO(
                         rs.getString(1),
                         rs.getString(2),
                         rs.getInt(3),

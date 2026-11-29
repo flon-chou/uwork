@@ -5,7 +5,7 @@ import com.uwork.server.commerce.model.OrganizationProvisioningPort;
 import com.uwork.server.commerce.model.OrganizationSeatGuardPort;
 import com.uwork.server.commerce.plan.dao.PlanRepository;
 import com.uwork.server.platform.audit.service.AuditService;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.commerce.plan.model.PlanSnapshotDO;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
@@ -52,7 +52,7 @@ public class FulfillmentService {
         String ownerType = String.valueOf(order.get("owner_type"));
         String ownerId = String.valueOf(order.get("owner_id"));
         Integer expectedRevision = (Integer) order.get("expected_subscription_revision");
-        PlanSnapshotRow snapshot = plans.findSnapshot(String.valueOf(order.get("plan_snapshot_id")))
+        PlanSnapshotDO snapshot = plans.findSnapshot(String.valueOf(order.get("plan_snapshot_id")))
                 .orElseThrow(() -> new IllegalStateException("订单套餐快照不存在"));
         String contractConflict = validateOrderSnapshot(snapshot, ownerType, orderType);
         if (contractConflict != null) {
@@ -123,7 +123,7 @@ public class FulfillmentService {
     }
 
     private String validateOrderSnapshot(
-            PlanSnapshotRow snapshot, String ownerType, String orderType) {
+            PlanSnapshotDO snapshot, String ownerType, String orderType) {
         if ("personal".equals(snapshot.audience())) {
             return "account".equals(ownerType) ? null : "snapshot_owner_type_mismatch";
         }
@@ -143,7 +143,7 @@ public class FulfillmentService {
 
     private String fulfillPersonalFirst(
             Map<String, Object> order,
-            PlanSnapshotRow snapshot,
+            PlanSnapshotDO snapshot,
             Integer expectedRevision,
             Instant now) {
         String ownerId = String.valueOf(order.get("owner_id"));
@@ -196,7 +196,7 @@ public class FulfillmentService {
     }
 
     private String provisionOrganization(
-            Map<String, Object> order, PlanSnapshotRow snapshot, Instant now) {
+            Map<String, Object> order, PlanSnapshotDO snapshot, Instant now) {
         Map<String, Object> context = parseContext(String.valueOf(order.get("purchase_context")));
         return provisioning.provisionFromFirstPurchase(
                 String.valueOf(order.get("owner_id")), context, snapshot,
@@ -204,7 +204,7 @@ public class FulfillmentService {
     }
 
     private void createSubscription(
-            String ownerType, String ownerId, PlanSnapshotRow snapshot, Instant now) {
+            String ownerType, String ownerId, PlanSnapshotDO snapshot, Instant now) {
         Instant periodEnd = "yearly".equals(snapshot.billingCycle())
                 ? now.plus(Duration.ofDays(365))
                 : now.plus(Duration.ofDays(30));
@@ -221,7 +221,7 @@ public class FulfillmentService {
     }
 
     private void grantLots(
-            String ownerType, String ownerId, Map<String, Object> order, PlanSnapshotRow snapshot) {
+            String ownerType, String ownerId, Map<String, Object> order, PlanSnapshotDO snapshot) {
         if ("organization".equals(ownerType)) {
             provisioning.grantPurchaseLots(ownerId, String.valueOf(order.get("id")), snapshot);
             return;

@@ -3,7 +3,7 @@ package com.uwork.server.identity.organization.service;
 import com.uwork.server.commerce.plan.dao.PlanRepository;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.commerce.billing.service.IdempotencyKeys;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanSnapshotRow;
+import com.uwork.server.commerce.plan.model.PlanSnapshotDO;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
@@ -29,7 +29,7 @@ public class OrganizationProvisioning implements com.uwork.server.commerce.model
     }
 
     public String provisionFromFirstPurchase(
-            String purchaser, Map<String, Object> context, PlanSnapshotRow snapshot, String orderId) {
+            String purchaser, Map<String, Object> context, PlanSnapshotDO snapshot, String orderId) {
         Boolean occupied = jdbc.queryForObject(
                 "SELECT COUNT(*) > 0 FROM business_membership WHERE account_id = ?"
                         + " AND status IN ('active','suspended','leaving')",
@@ -90,7 +90,7 @@ public class OrganizationProvisioning implements com.uwork.server.commerce.model
     }
 
     public void grantPurchaseLots(
-            String organizationId, String orderId, PlanSnapshotRow snapshot) {
+            String organizationId, String orderId, PlanSnapshotDO snapshot) {
         Timestamp expiry = validityExpiry(snapshot.validityDays());
         grantLot("organization", organizationId,
                 IdempotencyKeys.orderGrant(orderId, "first"),
@@ -103,7 +103,7 @@ public class OrganizationProvisioning implements com.uwork.server.commerce.model
         }
     }
 
-    public void createSubscription(String organizationId, PlanSnapshotRow snapshot, Instant now) {
+    public void createSubscription(String organizationId, PlanSnapshotDO snapshot, Instant now) {
         Instant periodEnd = "yearly".equals(snapshot.billingCycle())
                 ? now.plus(Duration.ofDays(365))
                 : now.plus(Duration.ofDays(30));

@@ -1,5 +1,6 @@
 package com.uwork.server.commerce.billing.dao;
 
+import com.uwork.server.commerce.billing.model.MemberQuotaDO;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.util.Optional;
@@ -10,9 +11,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class MemberQuotaRepository {
 
-    public record QuotaRow(
-            String id, String organizationId, String accountId, String period,
-            BigDecimal quotaCredits, BigDecimal usedCredits) {}
 
     private final JdbcTemplate jdbc;
 
@@ -32,12 +30,12 @@ public class MemberQuotaRepository {
     }
 
     /** 行锁读取（锁序第二步；§5.5.2-6）。 */
-    public Optional<QuotaRow> lock(String organizationId, String accountId, String period) {
+    public Optional<MemberQuotaDO> lock(String organizationId, String accountId, String period) {
         return jdbc.query(
                         "SELECT id, organization_id, account_id, period, quota_credits, used_credits"
                                 + " FROM business_organization_member_quota WHERE organization_id = ?"
                                 + " AND account_id = ? AND period = ? FOR UPDATE",
-                        (rs, i) -> new QuotaRow(
+                        (rs, i) -> new MemberQuotaDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getString(3),
@@ -51,12 +49,12 @@ public class MemberQuotaRepository {
                 .findFirst();
     }
 
-    public Optional<QuotaRow> find(String organizationId, String accountId, String period) {
+    public Optional<MemberQuotaDO> find(String organizationId, String accountId, String period) {
         return jdbc.query(
                         "SELECT id, organization_id, account_id, period, quota_credits, used_credits"
                                 + " FROM business_organization_member_quota WHERE organization_id = ?"
                                 + " AND account_id = ? AND period = ?",
-                        (rs, i) -> new QuotaRow(
+                        (rs, i) -> new MemberQuotaDO(
                                 rs.getString(1),
                                 rs.getString(2),
                                 rs.getString(3),

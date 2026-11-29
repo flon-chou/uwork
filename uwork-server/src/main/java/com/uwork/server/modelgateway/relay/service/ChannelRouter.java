@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.relay.service;
 
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.adapter.model.CatalogEntry;
 import com.uwork.server.modelgateway.adapter.service.ChannelJson;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
@@ -26,7 +27,7 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 public class ChannelRouter {
 
-    public record Candidate(ChannelRepository.ChannelRow channel, String upstreamModelId) {}
+    public record Candidate(ChannelDO channel, String upstreamModelId) {}
 
     private final ChannelAdminService channelAdmin;
     private final PriceRepository prices;
@@ -50,7 +51,7 @@ public class ChannelRouter {
     public List<Candidate> route(String modelId, String requiredProtocol) {
         Instant now = clock.now();
         List<Candidate> candidates = new ArrayList<>();
-        for (ChannelRepository.ChannelRow channel : channelAdmin.listActive()) {
+        for (ChannelDO channel : channelAdmin.listActive()) {
             ChannelRuntimeConfig config = channelAdmin.runtimeConfig(channel);
             if (!config.protocol().equals(requiredProtocol)) {
                 continue;

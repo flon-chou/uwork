@@ -14,7 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpServer;
 import com.uwork.server.common.AuditPort;
-import com.uwork.server.modelgateway.channel.dao.ChannelRepository.ChannelRow;
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.adapter.dto.ModelCandidate;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -42,7 +42,7 @@ class ChannelModelSyncServiceTest {
         server.start();
         try {
             ChannelAdminService admin = mock(ChannelAdminService.class);
-            ChannelRow channel = channel("[{\"model_id\":\"platform-existing\","
+            ChannelDO channel = channel("[{\"model_id\":\"platform-existing\","
                     + "\"upstream_model_id\":\"shared-upstream\"}]");
             when(admin.find("ch1")).thenReturn(channel);
             when(admin.runtimeConfig(channel)).thenReturn(new ChannelRuntimeConfig(
@@ -68,7 +68,7 @@ class ChannelModelSyncServiceTest {
     @Test
     void batchAddKeepsDifferentPlatformIdsSharingUpstreamId() {
         ChannelAdminService admin = mock(ChannelAdminService.class);
-        ChannelRow channel = channel("[]");
+        ChannelDO channel = channel("[]");
         when(admin.findForUpdate("ch1")).thenReturn(channel);
         ChannelModelSyncService service = new ChannelModelSyncService(
                 admin, mock(AuditPort.class), mapper, new SafeUpstreamHttp(), 1000);
@@ -86,8 +86,8 @@ class ChannelModelSyncServiceTest {
                 .containsExactly("platform-a", "platform-b");
     }
 
-    private static ChannelRow channel(String catalog) {
-        return new ChannelRow(
+    private static ChannelDO channel(String catalog) {
+        return new ChannelDO(
                 "ch1", "测试渠道", "openai", null, null, new byte[0],
                 catalog, "active", null, null, null, null, null);
     }

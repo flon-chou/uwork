@@ -1,5 +1,6 @@
 package com.uwork.server.identity.account.dao;
 
+import com.uwork.server.identity.account.model.AuthConfigDO;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,20 +16,14 @@ public class AuthConfigRepository {
         this.jdbc = jdbc;
     }
 
-    public record AuthConfigRow(
-            int version,
-            String loginMethodsJson,
-            String registrationJson,
-            String loginPageJson,
-            String updatedBy) {}
 
-    public Optional<AuthConfigRow> loadLatest() {
-        List<AuthConfigRow> rows =
+    public Optional<AuthConfigDO> loadLatest() {
+        List<AuthConfigDO> rows =
                 jdbc.query(
                         "SELECT version, login_methods, registration, login_page, updated_by"
                                 + " FROM system_auth_config ORDER BY version DESC LIMIT 1",
                         (rs, i) ->
-                                new AuthConfigRow(
+                                new AuthConfigDO(
                                         rs.getInt(1),
                                         rs.getString(2),
                                         rs.getString(3),

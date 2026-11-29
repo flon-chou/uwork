@@ -1,6 +1,6 @@
 package com.uwork.server.commerce.pricing.controller;
 
-import com.uwork.server.commerce.pricing.PricingAnnounceConfig;
+import com.uwork.server.commerce.pricing.service.PricingAnnounceConfig;
 import com.uwork.server.platform.audit.service.OperatorContext;
 import com.uwork.server.common.AuditPort;
 import java.util.Map;

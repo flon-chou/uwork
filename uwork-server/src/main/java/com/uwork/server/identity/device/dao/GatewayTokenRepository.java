@@ -1,5 +1,6 @@
 package com.uwork.server.identity.device.dao;
 
+import com.uwork.server.identity.device.model.GatewayTokenDO;
 import java.sql.Timestamp;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -9,13 +10,6 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class GatewayTokenRepository {
 
-    public record TokenRow(
-            String id,
-            String deviceId,
-            String tokenHash,
-            String status,
-            Timestamp revokedAt,
-            Timestamp createdAt) {}
 
     private final JdbcTemplate jdbc;
 
@@ -33,7 +27,7 @@ public class GatewayTokenRepository {
                 rateLimitJson);
     }
 
-    public Optional<TokenRow> findById(String id) {
+    public Optional<GatewayTokenDO> findById(String id) {
         return jdbc.query(
                         "SELECT id, device_id, token_hash, status, revoked_at, created_at"
                                 + " FROM business_gateway_token WHERE id = ?",
@@ -43,7 +37,7 @@ public class GatewayTokenRepository {
                 .findFirst();
     }
 
-    public Optional<TokenRow> findByHash(String tokenHash) {
+    public Optional<GatewayTokenDO> findByHash(String tokenHash) {
         return jdbc.query(
                         "SELECT id, device_id, token_hash, status, revoked_at, created_at"
                                 + " FROM business_gateway_token WHERE token_hash = ?",
@@ -60,8 +54,8 @@ public class GatewayTokenRepository {
                 id);
     }
 
-    private TokenRow mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
-        return new TokenRow(
+    private GatewayTokenDO mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+        return new GatewayTokenDO(
                 rs.getString(1),
                 rs.getString(2),
                 rs.getString(3),

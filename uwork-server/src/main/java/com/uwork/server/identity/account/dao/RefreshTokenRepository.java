@@ -1,5 +1,6 @@
 package com.uwork.server.identity.account.dao;
 
+import com.uwork.server.identity.account.model.RefreshTokenDO;
 import com.uwork.server.identity.account.service.SessionService;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -21,13 +22,6 @@ public class RefreshTokenRepository {
         this.jdbc = jdbc;
     }
 
-    public record TokenRow(
-            String id,
-            String sessionId,
-            String tokenHash,
-            String parentId,
-            Timestamp consumedAt,
-            Timestamp expiresAt) {}
 
     public void insert(
             String id, String sessionId, String tokenHash, String parentId, Instant expiresAt) {
@@ -41,8 +35,8 @@ public class RefreshTokenRepository {
                 Timestamp.from(expiresAt));
     }
 
-    public Optional<TokenRow> findByTokenHash(String tokenHash) {
-        List<TokenRow> rows =
+    public Optional<RefreshTokenDO> findByTokenHash(String tokenHash) {
+        List<RefreshTokenDO> rows =
                 jdbc.query(
                         "SELECT id, session_id, token_hash, parent_id, consumed_at, expires_at"
                                 + " FROM business_auth_refresh_token WHERE token_hash = ?",
@@ -61,8 +55,8 @@ public class RefreshTokenRepository {
                 > 0;
     }
 
-    private TokenRow mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
-        return new TokenRow(
+    private RefreshTokenDO mapRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+        return new RefreshTokenDO(
                 rs.getString(1),
                 rs.getString(2),
                 rs.getString(3),

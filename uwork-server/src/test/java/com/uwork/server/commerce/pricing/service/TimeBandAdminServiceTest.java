@@ -9,8 +9,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.uwork.server.common.AuditPort;
-import com.uwork.server.commerce.pricing.dao.PriceRepository.BandRow;
-import com.uwork.server.commerce.pricing.dao.PriceRepository.PriceRow;
+import com.uwork.server.commerce.pricing.model.PriceBandDO;
+import com.uwork.server.commerce.pricing.model.PriceDO;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -31,7 +31,7 @@ class TimeBandAdminServiceTest {
         Instant effectiveFrom = Instant.parse("2026-12-06T00:00:00Z");
         when(prices.findEffective("model-a", effectiveFrom)).thenReturn(Optional.of(price(2, effectiveFrom)));
 
-        BandRow row = service.publish(
+        PriceBandDO row = service.publish(
                 "model-a", LocalTime.of(9, 0), LocalTime.of(10, 0), List.of(7),
                 "multiplier", new BigDecimal("0.8"), null, null, null, null,
                 null, effectiveFrom, null);
@@ -54,8 +54,8 @@ class TimeBandAdminServiceTest {
                 .hasMessageContaining("rate_version");
     }
 
-    private static PriceRow price(int version, Instant effectiveFrom) {
-        return new PriceRow(
+    private static PriceDO price(int version, Instant effectiveFrom) {
+        return new PriceDO(
                 "price-" + version, "model-a", "deepseek", false, version,
                 BigDecimal.ONE, BigDecimal.TWO, BigDecimal.ZERO, BigDecimal.ZERO,
                 BigDecimal.ZERO, effectiveFrom, null);

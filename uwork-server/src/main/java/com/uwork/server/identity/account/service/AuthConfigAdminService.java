@@ -1,5 +1,6 @@
 package com.uwork.server.identity.account.service;
 
+import com.uwork.server.identity.account.model.AuthConfigDO;
 import com.uwork.server.identity.account.dao.AuthConfigRepository;
 import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
@@ -40,7 +41,7 @@ public class AuthConfigAdminService {
     public Map<String, Object> load() {
         var view = composer.load();
         Map<String, Object> body = new LinkedHashMap<>(view.body());
-        AuthConfigRepository.AuthConfigRow row = repository.loadLatest().orElse(null);
+        AuthConfigDO row = repository.loadLatest().orElse(null);
         body.put("updated_by", row == null ? "system" : row.updatedBy());
         return body;
     }
@@ -65,7 +66,7 @@ public class AuthConfigAdminService {
                     "邮箱/密码登录与邮箱注册为常量项，不可关闭（§7.2.3：人人可用的登录与找回兜底）");
         }
         AuthConfigService.AuthConfigView before = composer.load();
-        AuthConfigRepository.AuthConfigRow latest = repository.loadLatest().orElse(null);
+        AuthConfigDO latest = repository.loadLatest().orElse(null);
         int nextVersion = (latest == null ? 0 : latest.version()) + 1;
         repository.insert(
                 nextVersion,

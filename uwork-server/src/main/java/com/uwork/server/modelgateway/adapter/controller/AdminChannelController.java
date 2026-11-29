@@ -6,7 +6,7 @@ import com.uwork.server.modelgateway.channel.service.ChannelPreflightService;
 import com.uwork.server.modelgateway.channel.service.ChannelPresetService;
 import com.uwork.server.modelgateway.channel.service.ChannelProbeService;
 import com.uwork.server.modelgateway.channel.service.ChannelProbeService.ProbeResult;
-import com.uwork.server.modelgateway.channel.dao.ChannelRepository.ChannelRow;
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.channel.dto.ChannelCreateRequest;
 import com.uwork.server.modelgateway.channel.dto.ChannelPatchRequest;
 import com.uwork.server.modelgateway.channel.dto.ChannelPreflightRequest;
@@ -64,7 +64,7 @@ public class AdminChannelController {
 
     @PostMapping("/channels")
     ChannelResponse createChannel(@Valid @RequestBody ChannelCreateRequest request) {
-        ChannelRow row = channelAdmin.create(
+        ChannelDO row = channelAdmin.create(
                 request.name(),
                 request.provider(),
                 request.api_key(),
@@ -95,7 +95,7 @@ public class AdminChannelController {
 
     @PatchMapping("/channels/{id}")
     ChannelResponse patchChannel(@PathVariable String id, @Valid @RequestBody ChannelPatchRequest request) {
-        ChannelRow row = channelAdmin.patch(
+        ChannelDO row = channelAdmin.patch(
                 id,
                 request.name(),
                 request.api_key(),
@@ -107,7 +107,7 @@ public class AdminChannelController {
 
     @PostMapping("/channels/{id}/probe")
     ProbeResult probeChannel(@PathVariable String id) {
-        ChannelRow row = channelAdmin.find(id);
+        ChannelDO row = channelAdmin.find(id);
         return probeService.probe(row);
     }
 
@@ -182,7 +182,7 @@ public class AdminChannelController {
                 "band", row.bandStart() + "-" + row.bandEnd());
     }
 
-    private ChannelResponse toResponse(ChannelRow row) {
+    private ChannelResponse toResponse(ChannelDO row) {
         return ChannelResponse.of(row, channelAdmin.providerLabel(row.provider()), mapper);
     }
 }

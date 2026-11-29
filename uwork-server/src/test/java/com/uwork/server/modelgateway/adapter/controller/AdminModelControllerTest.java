@@ -10,9 +10,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.uwork.server.modelgateway.adapter.service.ModelAdapterService.ModelSnapshot;
-import com.uwork.server.modelgateway.channel.dao.OverlayRepository.OverlayRow;
+import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.commerce.pricing.dao.PriceRepository;
-import com.uwork.server.commerce.pricing.dao.PriceRepository.PriceRow;
+import com.uwork.server.commerce.pricing.model.PriceDO;
 import com.uwork.server.common.ClockHolder;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -33,17 +33,17 @@ class AdminModelControllerTest {
     void viewPreservesCacheFlagAndExposesSystemDefaults() {
         Instant now = Instant.parse("2026-11-26T00:00:00Z");
         ModelAdapterService models = mock(ModelAdapterService.class);
-        PriceRepository prices = mock(PriceRepository.class);
+        com.uwork.server.commerce.pricing.service.PriceQueryService prices = mock(com.uwork.server.commerce.pricing.service.PriceQueryService.class);
         ModelAdapterMetadata metadata = new ModelAdapterMetadata(
                 "model-a", "模型 A", "deepseek", 128_000,
                 List.of("low", "high"), "high",
                 Map.of("low", Map.of("reasoning_effort", "low"),
                         "high", Map.of("reasoning_effort", "high")),
                 false);
-        OverlayRow overlay = new OverlayRow("model-a", true, "low", null);
+        OverlayDO overlay = new OverlayDO("model-a", true, "low", null);
         when(models.snapshots()).thenReturn(List.of(new ModelSnapshot(
                 "model-a", metadata, overlay, "ready", null, "deepseek", List.of("ch1"), 0)));
-        PriceRow price = new PriceRow(
+        PriceDO price = new PriceDO(
                 "price-1", "model-a", "deepseek", false, 1,
                 BigDecimal.ONE, BigDecimal.TWO, new BigDecimal("0.1"), BigDecimal.ONE,
                 BigDecimal.ZERO, now.minusSeconds(60), null);

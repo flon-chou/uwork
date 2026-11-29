@@ -1,5 +1,8 @@
 package com.uwork.server.modelgateway.adapter.service;
 
+import com.uwork.server.commerce.pricing.model.PriceDO;
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
+import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.modelgateway.adapter.model.CatalogEntry;
 import com.uwork.server.modelgateway.adapter.model.ModelAdapterMetadata;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
@@ -111,17 +114,17 @@ public class ModelAdapterService implements com.uwork.server.commerce.model.Mode
     }
 
     public List<ModelSnapshot> snapshots() {
-        Map<String, OverlayRepository.OverlayRow> overlayByModel = new LinkedHashMap<>();
-        for (OverlayRepository.OverlayRow row : overlays.list()) {
+        Map<String, OverlayDO> overlayByModel = new LinkedHashMap<>();
+        for (OverlayDO row : overlays.list()) {
             overlayByModel.put(row.modelId(), row);
         }
-        List<ChannelRepository.ChannelRow> allChannels = channels.list();
-        List<ChannelRepository.ChannelRow> activeChannels = allChannels.stream()
+        List<ChannelDO> allChannels = channels.list();
+        List<ChannelDO> activeChannels = allChannels.stream()
                 .filter(channel -> "active".equals(channel.status()))
                 .toList();
         // 目录只收录已部署模型（覆盖层／渠道目录／价格），元数据种子仅作能力查询
         Set<String> deployed = new TreeSet<>(overlayByModel.keySet());
-        for (ChannelRepository.ChannelRow channel : allChannels) {
+        for (ChannelDO channel : allChannels) {
             for (CatalogEntry entry : ChannelJson.readCatalog(channel.modelCatalogJson(), mapper)) {
                 deployed.add(entry.modelId());
             }
@@ -147,8 +150,8 @@ public class ModelAdapterService implements com.uwork.server.commerce.model.Mode
     }
 
     private Optional<ModelSnapshot> findSnapshot(String modelId) {
-        OverlayRepository.OverlayRow overlay = overlays.find(modelId).orElse(null);
-        List<ChannelRepository.ChannelRow> allChannels = channels.list();
+        OverlayDO overlay = overlays.find(modelId).orElse(null);
+        List<ChannelDO> allChannels = channels.list();
         boolean inCatalog = allChannels.stream().anyMatch(channel -> containsModel(channel, modelId));
         boolean known = metadata.containsKey(modelId)
                 || overlay != null
@@ -157,7 +160,7 @@ public class ModelAdapterService implements com.uwork.server.commerce.model.Mode
         if (!known) {
             return Optional.empty();
         }
-        List<ChannelRepository.ChannelRow> activeChannels = allChannels.stream()
+        List<ChannelDO> activeChannels = allChannels.stream()
                 .filter(channel -> "active".equals(channel.status()))
                 .toList();
         return Optional.of(snapshot(
@@ -167,14 +170,14 @@ public class ModelAdapterService implements com.uwork.server.commerce.model.Mode
     private ModelSnapshot snapshot(
             String modelId,
             int sortOrder,
-            OverlayRepository.OverlayRow overlay,
-            List<ChannelRepository.ChannelRow> allChannels,
-            List<ChannelRepository.ChannelRow> activeChannels,
+            OverlayDO overlay,
+            List<ChannelDO> allChannels,
+            List<ChannelDO> activeChannels,
             Instant now) {
         ModelAdapterMetadata adapter = metadata.get(modelId);
         List<String> channelIds = new ArrayList<>();
         String provider = adapter == null ? null : adapter.provider();
-        for (ChannelRepository.ChannelRow channel : allChannels) {
+        for (ChannelDO channel : allChannels) {
             if (containsModel(channel, modelId)) {
                 if (provider == null) {
                     provider = channel.provider();
@@ -185,7 +188,7 @@ public class ModelAdapterService implements com.uwork.server.commerce.model.Mode
             }
         }
         if (provider == null) {
-            provider = prices.findEffective(modelId, now).map(PriceRepository.PriceRow::provider).orElse("");
+            provider = prices.findEffective(modelId, now).map(PriceDO::provider).orElse("");
         }
 
         String state;
@@ -222,7 +225,7 @@ public class ModelAdapterService implements com.uwork.server.commerce.model.Mode
                 List.copyOf(channelIds), sortOrder);
     }
 
-    private boolean containsModel(ChannelRepository.ChannelRow channel, String modelId) {
+    private boolean containsModel(ChannelDO channel, String modelId) {
         return ChannelJson.readCatalog(channel.modelCatalogJson(), mapper).stream()
                 .anyMatch(entry -> modelId.equals(entry.modelId()));
     }
@@ -314,7 +317,7 @@ public class ModelAdapterService implements com.uwork.server.commerce.model.Mode
     public record ModelSnapshot(
             String modelId,
             ModelAdapterMetadata metadata,
-            OverlayRepository.OverlayRow overlay,
+            OverlayDO overlay,
             String state,
             String reason,
             String provider,

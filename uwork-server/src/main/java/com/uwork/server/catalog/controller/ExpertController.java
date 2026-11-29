@@ -1,13 +1,14 @@
 package com.uwork.server.catalog.controller;
 
-import com.uwork.server.catalog.dao.ExpertRepository;
+import com.uwork.server.catalog.service.ExpertAdminService;
+import com.uwork.server.catalog.service.CapabilityAdminService;
 import com.uwork.server.catalog.service.DetailRateLimiter;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionResolver;
 import com.uwork.server.common.SessionPrincipal;
-import com.uwork.server.catalog.dao.ExpertRepository.ExpertRow;
-import com.uwork.server.catalog.dao.ExpertRepository.VersionRow;
+import com.uwork.server.catalog.model.ExpertDO;
+import com.uwork.server.catalog.model.ExpertVersionDO;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -38,13 +39,13 @@ import tools.jackson.databind.ObjectMapper;
 @RequestMapping("/api/v1/experts")
 public class ExpertController {
 
-    private final ExpertRepository experts;
+    private final ExpertAdminService experts;
     private final SessionResolver sessionAuth;
     private final DetailRateLimiter rateLimiter;
     private final ObjectMapper mapper;
 
     public ExpertController(
-            ExpertRepository experts,
+            ExpertAdminService experts,
             SessionResolver sessionAuth,
             DetailRateLimiter rateLimiter,
             ObjectMapper mapper) {
@@ -61,7 +62,7 @@ public class ExpertController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         int capped = Math.min(Math.max(1, size), 100);
-        List<ExpertRow> rows = experts.listExperts(kind, true);
+        List<ExpertDO> rows = experts.listExperts(kind, true);
         List<Map<String, Object>> items = rows.stream()
                 .skip((long) Math.max(0, page) * capped)
                 .limit(capped)
@@ -73,8 +74,8 @@ public class ExpertController {
     /** ② 基本 schema（可缓存，带 definition_version；无人设）。 */
     @GetMapping("/{id}/schema")
     ResponseEntity<Map<String, Object>> schema(@PathVariable("id") String id) {
-        ExpertRow expert = requirePublished(id);
-        VersionRow version = experts.findLatestPublished(id).orElseThrow(this::notFound);
+        ExpertDO expert = requirePublished(id);
+        ExpertVersionDO version = experts.findLatestPublished(id).orElseThrow(this::notFound);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, "public, max-age=300")
                 .body(schemaView(expert, version));
@@ -88,8 +89,8 @@ public class ExpertController {
             @PathVariable("id") String id) {
         SessionPrincipal principal = sessionAuth.resolve(authorization);
         rateLimiter.check(principal.accountId());
-        ExpertRow expert = requirePublished(id);
-        VersionRow version = experts.findLatestPublished(id).orElseThrow(this::notFound);
+        ExpertDO expert = requirePublished(id);
+        ExpertVersionDO version = experts.findLatestPublished(id).orElseThrow(this::notFound);
         String etag = '"' + version.definitionHash() + '"';
         if (ifNoneMatch != null && ifNoneMatch.contains(version.definitionHash())) {
             return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
@@ -111,7 +112,7 @@ public class ExpertController {
     @GetMapping("/{id}/bindings")
     Map<String, Object> bindings(@PathVariable("id") String id) {
         requirePublished(id);
-        VersionRow version = experts.findLatestPublished(id).orElseThrow(this::notFound);
+        ExpertVersionDO version = experts.findLatestPublished(id).orElseThrow(this::notFound);
         List<Map<String, Object>> normalized = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         try {
@@ -144,7 +145,7 @@ public class ExpertController {
         for (JsonNode item : body.path("items").isArray() ? asList(body.path("items")) : List.<JsonNode>of()) {
             String expertId = item.path("expert_id").asString();
             int local = item.path("definition_version").asInt(0);
-            ExpertRow expert = experts.findExpert(expertId).orElse(null);
+            ExpertDO expert = experts.findExpert(expertId).orElse(null);
             if (expert == null || !"published".equals(expert.status())) {
                 // 未发布/退役：无新更新（§4.4 表），latest 为 null
                 Map<String, Object> result = new LinkedHashMap<>();
@@ -155,7 +156,7 @@ public class ExpertController {
                 continue;
             }
             int latest = experts.findLatestPublished(expertId)
-                    .map(VersionRow::definitionVersion)
+                    .map(ExpertVersionDO::definitionVersion)
                     .orElse(0);
             if (local > latest) {
                 throw new ApiException(
@@ -178,7 +179,7 @@ public class ExpertController {
         return items;
     }
 
-    private ExpertRow requirePublished(String id) {
+    private ExpertDO requirePublished(String id) {
         return experts.findExpert(id)
                 .filter(row -> "published".equals(row.status()))
                 .orElseThrow(this::notFound);
@@ -189,7 +190,7 @@ public class ExpertController {
     }
 
     /** 市场列表视图（元数据，无人设/无运营元数据/无评估集）。 */
-    private Map<String, Object> marketView(ExpertRow expert) {
+    private Map<String, Object> marketView(ExpertDO expert) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("expert_id", expert.expertId());
         view.put("kind", expert.kind());
@@ -203,7 +204,7 @@ public class ExpertController {
     }
 
     /** schema 视图（§4.2 基本 schema 字段；无人设正文；团队配置仅成员/角色摘要——T04 F11）。 */
-    private Map<String, Object> schemaView(ExpertRow expert, VersionRow version) {
+    private Map<String, Object> schemaView(ExpertDO expert, ExpertVersionDO version) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("expert_id", expert.expertId());
         view.put("kind", expert.kind());

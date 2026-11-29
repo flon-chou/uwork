@@ -33,6 +33,8 @@
 | CORS / CSRF | Cross-Origin Resource Sharing / Request Forgery | Web 安全业界通用 |
 | YAML | YAML Ain't Markup Language | 业界通用数据格式 |
 | OS | Operating System | 业界通用（仅描述性使用；代码标识用 operating_system） |
+| ArchUnit | ArchUnit（Java 架构测试库） | 业界通用工具名（服务端包边界机械护栏，2026-11-29 引入） |
+| DO / DTO / VO | Data Object / Data Transfer Object / View Object | 《阿里巴巴 Java 开发手册》分层领域模型后缀（服务端 model 包顶层 DO 自 2026-11-29 起） |
 
 > 白名单不含任何业务域缩写。DE、KPB、SOP、acgo、LK、DEK 等旧仓词汇不得出现（允许区见 A.5）。
 
@@ -127,6 +129,8 @@
 
 | 中文名 | 代码标识 | 定义 | 禁用同义词 | 适用面 |
 |---|---|---|---|---|
+| 限界上下文 | — | 服务端顶层包即业务上下文（identity/commerce/modelgateway/catalog/platform），上下文内按 controller/service/dao/model 分层；上下文间只许单向依赖、禁止环（ArchUnit 机械护栏，包结构整改 2026-11-29 落地） | 业务域（指包结构时）、模块 | 服务端 |
+| 上下文端口 | `*Port`（common） | 跨上下文只依赖 common 定义的接口，实现留在所属上下文（如 SessionResolver/AuditPort/DevicePort/ModelReadiness）；用于在不引入包级环的前提下倒置依赖 | 倒置接口 | 服务端 |
 | 积分 | `credit` | 平台计费虚拟单位（锚定法币，见 billing §1）；随调用阶段实时累计消耗和扣减，不预扣、不冻结；在途估算与最终实测/估算须区分 | 点数、币 | 三处统一 |
 | 批次 | `credit_lot` | 积分发放单位（有来源、有效期、剩余量），不同于按 reply_id 聚合的一轮一个结算批次；结算批次容纳阶段增量与最终归集，不重复扣减 | — | 三处统一 |
 | 余额 | `balance` | 计费主体全部有效批次剩余量之和（不另存），扣至零为止；当前已发出模型调用收尾超出可扣部分的尾差平台承担，单列且不计用户消费，无欠款、充值后不补扣 | — | 三处统一 |

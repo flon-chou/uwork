@@ -1,10 +1,10 @@
 package com.uwork.server.catalog.controller;
 
-import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.service.ExpertAdminService;
 import com.uwork.server.catalog.dto.CapabilityDtos;
 import com.uwork.server.catalog.service.CapabilityAdminService;
-import com.uwork.server.catalog.dao.CapabilityRepository.CapabilityRow;
-import com.uwork.server.catalog.dao.CapabilityRepository.VersionRow;
+import com.uwork.server.catalog.model.CapabilityDO;
+import com.uwork.server.catalog.model.CapabilityVersionDO;
 import com.uwork.server.catalog.dto.CapabilityDtos.CapabilityCreateRequest;
 import jakarta.validation.Valid;
 import java.util.LinkedHashMap;
@@ -28,11 +28,11 @@ import tools.jackson.databind.ObjectMapper;
 public class CapabilityAdminController {
 
     private final CapabilityAdminService service;
-    private final CapabilityRepository repository;
+    private final CapabilityAdminService repository;
     private final ObjectMapper mapper;
 
     public CapabilityAdminController(
-            CapabilityAdminService service, CapabilityRepository repository, ObjectMapper mapper) {
+            CapabilityAdminService service, CapabilityAdminService repository, ObjectMapper mapper) {
         this.service = service;
         this.repository = repository;
         this.mapper = mapper;
@@ -40,7 +40,7 @@ public class CapabilityAdminController {
 
     @PostMapping("/capabilities")
     Map<String, Object> create(@Valid @RequestBody CapabilityCreateRequest request) {
-        CapabilityRow row =
+        CapabilityDO row =
                 service.create(request.kind(), request.publisher(), request.display_name(), request.summary());
         return capabilityView(row, false);
     }
@@ -53,7 +53,7 @@ public class CapabilityAdminController {
             @RequestParam(defaultValue = "20") int size) {
         service.requireStatus(status);
         int capped = Math.min(Math.max(1, size), 100);
-        List<CapabilityRow> rows = repository.listCapabilities(kind).stream()
+        List<CapabilityDO> rows = repository.listCapabilities(kind).stream()
                 .filter(row -> status == null || status.isBlank() || row.status().equals(status))
                 .toList();
         List<Map<String, Object>> items = rows.stream()
@@ -69,7 +69,7 @@ public class CapabilityAdminController {
             @PathVariable("id") String id,
             @RequestParam("version") String version,
             @RequestParam("file") MultipartFile file) {
-        VersionRow row = service.uploadVersion(id, version, file);
+        CapabilityVersionDO row = service.uploadVersion(id, version, file);
         return versionView(row);
     }
 
@@ -88,7 +88,7 @@ public class CapabilityAdminController {
         return capabilityView(service.retireCapability(id), true);
     }
 
-    private Map<String, Object> capabilityView(CapabilityRow row, boolean withVersions) {
+    private Map<String, Object> capabilityView(CapabilityDO row, boolean withVersions) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("capability_id", row.capabilityId());
         view.put("kind", row.kind());
@@ -106,7 +106,7 @@ public class CapabilityAdminController {
         return view;
     }
 
-    private Map<String, Object> versionView(VersionRow row) {
+    private Map<String, Object> versionView(CapabilityVersionDO row) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", row.id());
         view.put("capability_id", row.capabilityId());

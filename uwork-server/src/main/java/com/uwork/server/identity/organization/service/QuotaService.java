@@ -1,5 +1,6 @@
 package com.uwork.server.identity.organization.service;
 
+import com.uwork.server.commerce.billing.model.MemberQuotaDO;
 import com.uwork.server.platform.mail.service.MailConfigService;
 import com.uwork.server.commerce.billing.service.GuardService;
 import com.uwork.server.commerce.billing.service.LedgerService;
@@ -119,7 +120,7 @@ public class QuotaService {
             throw new ApiException(
                     ApiError.ORG_MEMBER_NOT_FOUND, HttpStatus.NOT_FOUND, "目标成员不存在或不属本组织");
         }
-        MemberQuotaRepository.QuotaRow existing =
+        MemberQuotaDO existing =
                 quotas.find(organizationId, accountId, effectivePeriod).orElse(null);
         BigDecimal before = existing == null ? null : existing.quotaCredits();
         BigDecimal used = existing == null ? BigDecimal.ZERO : existing.usedCredits();

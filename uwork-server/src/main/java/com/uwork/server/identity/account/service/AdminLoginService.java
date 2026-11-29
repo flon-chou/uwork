@@ -4,7 +4,7 @@ import com.uwork.server.identity.account.dao.AccountRepository;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
-import com.uwork.server.identity.account.dao.AccountRepository.AccountRow;
+import com.uwork.server.identity.account.model.AccountDO;
 import com.uwork.server.identity.account.dto.AuthSessionResponse;
 import com.uwork.server.common.AuditPort;
 import java.util.Map;
@@ -40,7 +40,7 @@ public class AdminLoginService {
     }
 
     public AuthSessionResponse login(String email, String password, String ip) {
-        AccountRow account =
+        AccountDO account =
                 logins.authenticate(email, password, ip, AuditPort.AUDIT_ADMIN_LOGIN);
         if (!OPERATOR_ROLE.equals(accounts.findPlatformRole(account.id()))) {
             // 不暴露角色以外信息；该次尝试同样落 denied 审计（计入运营入口的 IP 限流）

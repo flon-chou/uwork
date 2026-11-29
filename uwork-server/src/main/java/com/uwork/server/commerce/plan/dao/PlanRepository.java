@@ -1,5 +1,7 @@
 package com.uwork.server.commerce.plan.dao;
 
+import com.uwork.server.commerce.plan.model.PlanSnapshotDO;
+import com.uwork.server.commerce.plan.model.PlanDO;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -14,41 +16,10 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class PlanRepository {
 
-    public record PlanRow(
-            String id,
-            String code,
-            String name,
-            String audience,
-            String status,
-            BigDecimal price,
-            String currency,
-            String billingCycle,
-            BigDecimal creditsIncluded,
-            BigDecimal bonusCredits,
-            Integer validityDays,
-            Integer seatCount,
-            int configVersion,
-            Timestamp createdAt,
-            Timestamp updatedAt) {}
 
-    public record PlanSnapshotRow(
-            String id,
-            String planId,
-            String code,
-            int configVersion,
-            String name,
-            String audience,
-            BigDecimal price,
-            String currency,
-            String billingCycle,
-            BigDecimal creditsIncluded,
-            BigDecimal bonusCredits,
-            Integer validityDays,
-            Integer seatCount,
-            Timestamp createdAt) {}
 
-    private static final RowMapper<PlanRow> PLAN_MAPPER = PlanRepository::mapPlan;
-    private static final RowMapper<PlanSnapshotRow> SNAPSHOT_MAPPER = PlanRepository::mapSnapshot;
+    private static final RowMapper<PlanDO> PLAN_MAPPER = PlanRepository::mapPlan;
+    private static final RowMapper<PlanSnapshotDO> SNAPSHOT_MAPPER = PlanRepository::mapSnapshot;
 
     private final JdbcTemplate jdbc;
 
@@ -56,7 +27,7 @@ public class PlanRepository {
         this.jdbc = jdbc;
     }
 
-    public void insertPlan(PlanRow row) {
+    public void insertPlan(PlanDO row) {
         jdbc.update(
                 "INSERT INTO business_plan (id, code, name, audience, status, price, currency,"
                         + " billing_cycle, credits_included, bonus_credits, validity_days, seat_count,"
@@ -76,7 +47,7 @@ public class PlanRepository {
                 row.configVersion());
     }
 
-    public List<PlanRow> listPlans(String audience) {
+    public List<PlanDO> listPlans(String audience) {
         return jdbc.query(
                 "SELECT id, code, name, audience, status, price, currency, billing_cycle,"
                         + " credits_included, bonus_credits, validity_days, seat_count, config_version,"
@@ -87,7 +58,7 @@ public class PlanRepository {
                 audience == null || audience.isBlank() ? new Object[0] : new Object[] {audience});
     }
 
-    public Optional<PlanRow> findPlan(String planId) {
+    public Optional<PlanDO> findPlan(String planId) {
         return jdbc.query(
                         "SELECT id, code, name, audience, status, price, currency, billing_cycle,"
                                 + " credits_included, bonus_credits, validity_days, seat_count,"
@@ -98,7 +69,7 @@ public class PlanRepository {
                 .findFirst();
     }
 
-    public Optional<PlanRow> lockById(String planId) {
+    public Optional<PlanDO> lockById(String planId) {
         return jdbc.query(
                         "SELECT id, code, name, audience, status, price, currency, billing_cycle,"
                                 + " credits_included, bonus_credits, validity_days, seat_count,"
@@ -110,7 +81,7 @@ public class PlanRepository {
                 .findFirst();
     }
 
-    public int update(PlanRow row) {
+    public int update(PlanDO row) {
         return jdbc.update(
                 "UPDATE business_plan SET name = ?, audience = ?, status = ?, price = ?, currency = ?,"
                         + " billing_cycle = ?, credits_included = ?, bonus_credits = ?, validity_days = ?,"
@@ -143,7 +114,7 @@ public class PlanRepository {
         return Boolean.TRUE.equals(referenced);
     }
 
-    public Optional<PlanRow> findActiveTrial() {
+    public Optional<PlanDO> findActiveTrial() {
         return jdbc.query(
                         "SELECT id, code, name, audience, status, price, currency, billing_cycle,"
                                 + " credits_included, bonus_credits, validity_days, seat_count,"
@@ -154,7 +125,7 @@ public class PlanRepository {
                 .findFirst();
     }
 
-    public PlanSnapshotRow insertSnapshot(String snapshotId, PlanRow plan) {
+    public PlanSnapshotDO insertSnapshot(String snapshotId, PlanDO plan) {
         jdbc.update(
                 "INSERT INTO business_plan_snapshot (id, plan_id, code, config_version, name, audience,"
                         + " price, currency, billing_cycle, credits_included, bonus_credits, validity_days,"
@@ -183,7 +154,7 @@ public class PlanRepository {
                 .orElseThrow(() -> new IllegalStateException("套餐快照写入后未回读： " + snapshotId));
     }
 
-    public Optional<PlanSnapshotRow> findSnapshot(String snapshotId) {
+    public Optional<PlanSnapshotDO> findSnapshot(String snapshotId) {
         return jdbc.query(
                         "SELECT id, plan_id, code, config_version, name, audience, price, currency,"
                                 + " billing_cycle, credits_included, bonus_credits, validity_days,"
@@ -194,8 +165,8 @@ public class PlanRepository {
                 .findFirst();
     }
 
-    private static PlanRow mapPlan(ResultSet rs, int rowNum) throws SQLException {
-        return new PlanRow(
+    private static PlanDO mapPlan(ResultSet rs, int rowNum) throws SQLException {
+        return new PlanDO(
                 rs.getString("id"),
                 rs.getString("code"),
                 rs.getString("name"),
@@ -213,8 +184,8 @@ public class PlanRepository {
                 rs.getTimestamp("updated_at"));
     }
 
-    private static PlanSnapshotRow mapSnapshot(ResultSet rs, int rowNum) throws SQLException {
-        return new PlanSnapshotRow(
+    private static PlanSnapshotDO mapSnapshot(ResultSet rs, int rowNum) throws SQLException {
+        return new PlanSnapshotDO(
                 rs.getString("id"),
                 rs.getString("plan_id"),
                 rs.getString("code"),

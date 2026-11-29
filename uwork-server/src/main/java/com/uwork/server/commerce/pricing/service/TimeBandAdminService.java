@@ -1,8 +1,9 @@
 package com.uwork.server.commerce.pricing.service;
 
+import com.uwork.server.commerce.pricing.model.PriceDO;
 import com.uwork.server.commerce.pricing.dao.PriceRepository;
 import com.uwork.server.common.AuditPort;
-import com.uwork.server.commerce.pricing.dao.PriceRepository.BandRow;
+import com.uwork.server.commerce.pricing.model.PriceBandDO;
 import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -24,7 +25,7 @@ public class TimeBandAdminService {
         this.audit = audit;
     }
 
-    public BandRow publish(
+    public PriceBandDO publish(
             String modelId,
             LocalTime bandStart,
             LocalTime bandEnd,
@@ -78,8 +79,8 @@ public class TimeBandAdminService {
         }
         int version = resolveRateVersion(modelId, rateVersion, effectiveFrom);
 
-        List<BandRow> candidates = prices.listBandsOverlappingWindow(modelId, version, effectiveFrom, effectiveTo);
-        for (BandRow existing : candidates) {
+        List<PriceBandDO> candidates = prices.listBandsOverlappingWindow(modelId, version, effectiveFrom, effectiveTo);
+        for (PriceBandDO existing : candidates) {
             if (timeOverlaps(bandStart, bandEnd, existing.bandStart(), existing.bandEnd())
                     && weekdayOverlaps(weekdays, existing.weekdays())) {
                 throw new IllegalArgumentException(
@@ -88,7 +89,7 @@ public class TimeBandAdminService {
             }
         }
 
-        BandRow row = new BandRow(
+        PriceBandDO row = new PriceBandDO(
                 ShortId.next(),
                 modelId,
                 bandStart,
@@ -120,7 +121,7 @@ public class TimeBandAdminService {
     private int resolveRateVersion(String modelId, Integer rateVersion, Instant effectiveFrom) {
         int effectiveVersion = prices
                 .findEffective(modelId, effectiveFrom)
-                .map(PriceRepository.PriceRow::rateVersion)
+                .map(PriceDO::rateVersion)
                 .orElseThrow(
                         () -> new IllegalArgumentException("模型在分时价生效时刻无价格版本：" + modelId));
         if (rateVersion != null && rateVersion != effectiveVersion) {

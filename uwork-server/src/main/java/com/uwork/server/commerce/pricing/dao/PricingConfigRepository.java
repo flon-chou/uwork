@@ -1,5 +1,6 @@
 package com.uwork.server.commerce.pricing.dao;
 
+import com.uwork.server.commerce.pricing.model.PricingConfigDO;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -19,22 +20,21 @@ public class PricingConfigRepository {
         this.jdbc = jdbc;
     }
 
-    public record ConfigRow(int version, String announcementsJson, String updatedBy) {}
 
     /** 最新版本行（无行＝未配置）。 */
-    public Optional<ConfigRow> loadLatest() {
+    public Optional<PricingConfigDO> loadLatest() {
         return jdbc.query(
                         "SELECT version, announcements, updated_by FROM system_pricing_config"
                                 + " ORDER BY version DESC LIMIT 1",
-                        (rs, i) -> new ConfigRow(rs.getInt(1), rs.getString(2), rs.getString(3)))
+                        (rs, i) -> new PricingConfigDO(rs.getInt(1), rs.getString(2), rs.getString(3)))
                 .stream()
                 .findFirst();
     }
 
     /** 新版本行插入（版本递增；expectedVersion 不符＝并发冲突，由调用方判定）。 */
     public int insertNextVersion(String announcementsJson, String updatedBy, Integer expectedVersion) {
-        Optional<ConfigRow> latest = loadLatest();
-        int current = latest.map(ConfigRow::version).orElse(0);
+        Optional<PricingConfigDO> latest = loadLatest();
+        int current = latest.map(PricingConfigDO::version).orElse(0);
         if (expectedVersion != null && expectedVersion != current) {
             return -1; // 冲突信号（并发保存不覆盖新值）
         }
@@ -50,7 +50,7 @@ public class PricingConfigRepository {
     /** 读取当前公告配置负载（无行返回空 Map）。 */
     public Map<String, Object> loadPayload() {
         try {
-            String json = loadLatest().map(ConfigRow::announcementsJson).orElse("{}");
+            String json = loadLatest().map(PricingConfigDO::announcementsJson).orElse("{}");
             return new tools.jackson.databind.ObjectMapper().readValue(json, Map.class);
         } catch (Exception e) {
             return new LinkedHashMap<>();

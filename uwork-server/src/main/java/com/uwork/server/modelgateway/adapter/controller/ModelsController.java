@@ -1,5 +1,7 @@
 package com.uwork.server.modelgateway.adapter.controller;
 
+import com.uwork.server.commerce.pricing.model.PriceDO;
+import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.modelgateway.adapter.model.ModelAdapterMetadata;
 import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
 import com.uwork.server.modelgateway.adapter.service.ModelWindowPolicy;
@@ -8,7 +10,6 @@ import com.uwork.server.common.SessionResolver;
 import com.uwork.server.modelgateway.adapter.service.ModelAdapterService.ModelSnapshot;
 import com.uwork.server.modelgateway.adapter.dto.ModelView;
 import com.uwork.server.modelgateway.adapter.dto.ModelView.EffectivePrice;
-import com.uwork.server.commerce.pricing.dao.PriceRepository;
 import com.uwork.server.common.ClockHolder;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,13 +23,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class ModelsController {
 
     private final ModelAdapterService models;
-    private final PriceRepository prices;
+    private final com.uwork.server.commerce.pricing.service.PriceQueryService prices;
     private final ClockHolder clock;
     private final SessionResolver sessionAuth;
 
     public ModelsController(
             ModelAdapterService models,
-            PriceRepository prices,
+            com.uwork.server.commerce.pricing.service.PriceQueryService prices,
             ClockHolder clock,
             SessionResolver sessionAuth) {
         this.models = models;
@@ -49,7 +50,7 @@ public class ModelsController {
 
     private ModelView toView(ModelSnapshot snapshot, EffectivePrice price) {
         ModelAdapterMetadata metadata = snapshot.metadata();
-        OverlayRepository.OverlayRow overlay = snapshot.overlay();
+        OverlayDO overlay = snapshot.overlay();
         String defaultLevel = overlay == null
                 ? metadata == null ? "medium" : metadata.defaultLevel()
                 : overlay.defaultLevel();
@@ -74,7 +75,7 @@ public class ModelsController {
 
     private Map<String, EffectivePrice> effectivePrices() {
         Map<String, EffectivePrice> result = new LinkedHashMap<>();
-        for (PriceRepository.PriceRow row : prices.listEffective(clock.now())) {
+        for (PriceDO row : prices.listEffective(clock.now())) {
             EffectivePrice candidate = new EffectivePrice(
                     row.rateVersion(), row.inputPerKtok(), row.outputPerKtok(), row.cacheReadPerKtok(),
                     row.cacheWritePerKtok(), row.minChargeCredits(), row.cacheInPromptTokens());

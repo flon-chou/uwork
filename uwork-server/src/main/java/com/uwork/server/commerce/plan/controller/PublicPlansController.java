@@ -1,7 +1,6 @@
 package com.uwork.server.commerce.plan.controller;
 
-import com.uwork.server.commerce.plan.dao.PlanRepository;
-import com.uwork.server.commerce.plan.dao.PlanRepository.PlanRow;
+import com.uwork.server.commerce.plan.model.PlanDO;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,9 +14,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class PublicPlansController {
 
-    private final PlanRepository plans;
+    private final com.uwork.server.commerce.plan.service.PlanSnapshotService plans;
 
-    public PublicPlansController(PlanRepository plans) {
+    public PublicPlansController(com.uwork.server.commerce.plan.service.PlanSnapshotService plans) {
         this.plans = plans;
     }
 
@@ -33,7 +32,7 @@ public class PublicPlansController {
                 .body(items);
     }
 
-    private static Map<String, Object> planView(PlanRow plan) {
+    private static Map<String, Object> planView(PlanDO plan) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("plan_id", plan.id());
         view.put("name", plan.name());

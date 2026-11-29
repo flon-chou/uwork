@@ -1,7 +1,7 @@
 package com.uwork.server.modelgateway.channel.dto;
 
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
-import com.uwork.server.modelgateway.channel.dao.ChannelRepository.ChannelRow;
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import java.time.Instant;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -24,7 +24,7 @@ public record ChannelResponse(
         Integer last_probe_latency_ms,
         Instant updated_at) {
 
-    public static ChannelResponse of(ChannelRow row, String providerLabel, ObjectMapper mapper) {
+    public static ChannelResponse of(ChannelDO row, String providerLabel, ObjectMapper mapper) {
         JsonNode catalog;
         try {
             catalog = mapper.readTree(row.modelCatalogJson());

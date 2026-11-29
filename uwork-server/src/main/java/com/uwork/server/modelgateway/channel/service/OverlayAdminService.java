@@ -14,7 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 模型业务默认值发布：只维护上架状态与默认思考档（默认窗口 tokens 由系统按 context_size 计算）。 */
+/** 模型业务默认值发布：维护上架状态、默认思考档与可空显示名覆盖。 */
 @Service
 public class OverlayAdminService {
 
@@ -30,6 +30,7 @@ public class OverlayAdminService {
         this.audit = audit;
     }
 
+    /** 同一事务内先锁定覆盖行再计算发布；返回值与审计后值以重读实际行为准。 */
     @Transactional
     public OverlayDO publish(
             String modelId,
@@ -51,7 +52,7 @@ public class OverlayAdminService {
                 throw rejected("default_level 不在模型真实支持档位内：" + modelId);
             }
         });
-        OverlayDO existing = overlays.find(modelId).orElse(null);
+        OverlayDO existing = overlays.findForUpdate(modelId).orElse(null);
         String nextDisplayName = existing == null ? null : existing.displayName();
         if (displayNamePresent) {
             String trimmed = StrUtil.trimToEmpty(displayName);
@@ -68,14 +69,16 @@ public class OverlayAdminService {
                 existing.isAvailable(), existing.defaultLevel(), existing.displayName());
         OverlayDO row = new OverlayDO(
                 modelId, isAvailable, defaultLevel, nextDisplayName, null);
-        overlays.upsert(row);
+        overlays.upsert(row, displayNamePresent);
+        OverlayDO actual = overlays.find(modelId)
+                .orElseThrow(() -> new IllegalStateException("模型覆盖写入后无法重读：" + modelId));
         audit.write(
                 "admin.model.defaults.updated",
                 "model_overlay",
                 modelId,
                 before,
-                changes(row.isAvailable(), row.defaultLevel(), row.displayName()));
-        return row;
+                changes(actual.isAvailable(), actual.defaultLevel(), actual.displayName()));
+        return actual;
     }
 
     private static Map<String, Object> changes(

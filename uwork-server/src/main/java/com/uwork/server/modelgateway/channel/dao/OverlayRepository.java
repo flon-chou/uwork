@@ -18,13 +18,16 @@ public class OverlayRepository {
         this.jdbc = jdbc;
     }
 
-    public void upsert(OverlayDO row) {
+    /** 写入业务默认值；缺省 display_name 字段时，更新分支绝不触碰现有显示名覆盖。 */
+    public void upsert(OverlayDO row, boolean displayNamePresent) {
         jdbc.update(
                 "INSERT INTO business_model_overlay (model_id, is_available, default_level, display_name)"
                         + " VALUES (?, ?, ?, ?)"
                         + " ON DUPLICATE KEY UPDATE is_available = VALUES(is_available),"
-                        + " default_level = VALUES(default_level), display_name = VALUES(display_name)",
-                row.modelId(), row.isAvailable(), row.defaultLevel(), row.displayName());
+                        + " default_level = VALUES(default_level),"
+                        + " display_name = IF(?, VALUES(display_name), display_name)",
+                row.modelId(), row.isAvailable(), row.defaultLevel(), row.displayName(),
+                displayNamePresent);
     }
 
     public List<OverlayDO> list() {
@@ -44,6 +47,23 @@ public class OverlayRepository {
         return jdbc.query(
                         "SELECT model_id, is_available, default_level, display_name, updated_at"
                                 + " FROM business_model_overlay WHERE model_id = ?",
+                        (rs, i) ->
+                                new OverlayDO(
+                                        rs.getString(1),
+                                        rs.getBoolean(2),
+                                        rs.getString(3),
+                                        rs.getString(4),
+                                        rs.getTimestamp(5)),
+                        modelId)
+                .stream()
+                .findFirst();
+    }
+
+    /** 读改写必须在调用方事务内持锁至提交，避免并发发布使用过期的显示名覆盖。 */
+    public Optional<OverlayDO> findForUpdate(String modelId) {
+        return jdbc.query(
+                        "SELECT model_id, is_available, default_level, display_name, updated_at"
+                                + " FROM business_model_overlay WHERE model_id = ? FOR UPDATE",
                         (rs, i) ->
                                 new OverlayDO(
                                         rs.getString(1),

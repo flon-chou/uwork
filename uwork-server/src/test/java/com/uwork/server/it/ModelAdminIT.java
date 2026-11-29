@@ -1,6 +1,5 @@
 package com.uwork.server.it;
 
-import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
@@ -9,14 +8,26 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ChannelKeyCipher;
-import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
-import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import com.uwork.server.common.ShortId;
+import com.uwork.server.modelgateway.adapter.service.ModelAdapterService;
+import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
+import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
+import com.uwork.server.modelgateway.channel.model.OverlayDO;
+import com.uwork.server.modelgateway.channel.service.OverlayAdminService;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -27,6 +38,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -43,6 +56,10 @@ class ModelAdminIT extends ItBase {
     @Autowired ChannelRepository channels;
     @Autowired ChannelKeyCipher channelKeyCipher;
     @Autowired DevLogMailSender mailBox;
+    @Autowired OverlayRepository overlays;
+    @Autowired ModelAdapterService models;
+    @Autowired AuditPort audit;
+    @Autowired PlatformTransactionManager transactionManager;
 
     private String operatorToken;
 
@@ -108,6 +125,83 @@ class ModelAdminIT extends ItBase {
         assertThat(ready.path("provider_costs").isArray()).isTrue();
         assertThat(ready.path("channel_ids").isArray()).isTrue();
         assertThat(ready.path("channel_ids")).hasSize(1);
+    }
+
+    @Test
+    void repositoryOmittedDisplayNameUpdateKeepsExplicitOverride() {
+        overlays.upsert(new OverlayDO(
+                "deepseek-chat", true, "high", "运营显示名", null), true);
+
+        overlays.upsert(new OverlayDO(
+                "deepseek-chat", false, "off", null, null), false);
+
+        OverlayDO actual = overlays.find("deepseek-chat").orElseThrow();
+        assertThat(actual.isAvailable()).isFalse();
+        assertThat(actual.defaultLevel()).isEqualTo("off");
+        assertThat(actual.displayName()).isEqualTo("运营显示名");
+        assertThat(actual.updatedAt()).isNotNull();
+    }
+
+    @Test
+    void concurrentOmittedUpdateKeepsDisplayNameCommittedUnderRowLock() throws Exception {
+        overlays.upsert(new OverlayDO(
+                "deepseek-chat", true, "high", "旧显示名", null), true);
+        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch readAttempt = new CountDownLatch(1);
+        OverlayRepository observed = new OverlayRepository(jdbc) {
+            @Override
+            public Optional<OverlayDO> find(String modelId) {
+                Optional<OverlayDO> row = super.find(modelId);
+                readAttempt.countDown();
+                return row;
+            }
+
+            @Override
+            public Optional<OverlayDO> findForUpdate(String modelId) {
+                readAttempt.countDown();
+                return super.findForUpdate(modelId);
+            }
+        };
+        OverlayAdminService directService = new OverlayAdminService(observed, models, audit);
+        TransactionTemplate transactions = new TransactionTemplate(transactionManager);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<OverlayDO> update = executor.submit(() -> {
+                try {
+                    assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("等待覆盖层并发测试启动被中断", e);
+                }
+                return transactions.execute(status -> directService.publish(
+                        "deepseek-chat", true, "high", null, false));
+            });
+            transactions.executeWithoutResult(status -> {
+                jdbc.queryForObject(
+                        "SELECT display_name FROM business_model_overlay"
+                                + " WHERE model_id = ? FOR UPDATE",
+                        String.class, "deepseek-chat");
+                jdbc.update(
+                        "UPDATE business_model_overlay SET display_name = ? WHERE model_id = ?",
+                        "锁内显示名", "deepseek-chat");
+                start.countDown();
+                try {
+                    assertThat(readAttempt.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("等待覆盖层读取被中断", e);
+                }
+            });
+
+            OverlayDO returned = update.get(10, TimeUnit.SECONDS);
+            assertThat(returned.displayName()).isEqualTo("锁内显示名");
+            assertThat(overlays.find("deepseek-chat").orElseThrow().displayName())
+                    .isEqualTo("锁内显示名");
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
     }
 
     @Test

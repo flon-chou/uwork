@@ -1048,7 +1048,7 @@ CREATE TABLE business_diagnostic_event (
 
 - **配置归属**：供应商地址、协议、重试默认值由代码拥有的模型适配器提供；模型族显示信息、上下文窗口、思考档位映射与已知风险由代码拥有的模型适配元数据提供。管理接口不受理这些技术字段，也不受理覆盖层的展示分组、排序、`level_map` 与风险标记。
 - **渠道**：`business_model_channel` 仅保留 `id/name/provider/custom_base_url/custom_protocol/api_key_cipher/model_catalog/status/last_probe_*/created_at/updated_at`。删除 `base_url/priority/weight/retry_policy/param_mapping`；预设渠道运行配置由适配器解析，自定义渠道使用统一默认重试与超时。
-- **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/updated_at`；默认窗口不落库，由 `default_window_tokens = min(200000, floor(context_size × 0.90))` 计算（§9.4），`context_size` 未知时为 null。展示分组与排序由系统计算。
+- **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/display_name/updated_at`；`display_name` 为可空运营显示名覆盖，空值按模型 ID 自动命名。默认窗口不落库，由 `default_window_tokens = min(200000, floor(context_size × 0.90))` 计算（§9.4），`context_size` 未知时为 null。展示分组与排序由系统计算。
 - **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。V6 增加生成列 `active_trial` 与唯一索引 `uq_plan_active_trial`，数据库强制同一时间最多一个在售体验套餐；激活第二个返回 409 `ORDER_INVALID_STATE`。
 - **套餐快照**：下单、续费、升级与体验发放在同一事务内锁定当前配置并生成 `business_plan_snapshot`；快照保存内部稳定 `code`，V6 按 `plan_id` 回填当前套餐 `code` 后改为非空。订单、订阅与积分批次引用 `plan_snapshot_id`，非套餐来源批次该字段为空。快照创建后不可变，UPDATE/DELETE 由触发器拒绝，仓储只暴露插入与查询。
 - **删除结构**：删除 `business_plan_version` 与 `business_plan_version_limit`；不保留旧字段兼容、旧接口回放、双写或历史迁移逻辑。
@@ -3016,7 +3016,7 @@ context_size 未知时返回 null
 运行时 trigger_ratio = clamp(window_tokens / context_size, min(0.30, 200000 / context_size), 0.90)
 ```
 
-运营端不再配置默认窗口比例；`business_model_overlay.default_window_ratio` 已由 `V8__default_window_tokens.sql` 删除，默认体验端点只受理 `is_available/default_level`。用户既有 `window_tokens` 偏好不迁移、不覆盖。窗口滑杆/运行时下限采用**混合地板** `max(8192, min(0.30 × context_size, 200000))`（2026-11-29 源码复核裁定：官方 trigger 有效域 `(0, 0.9]`，`0.30×size` 为自设产品地板只对中小模型保留；大窗口模型地板降至出厂默认，名义默认＝运行生效）。
+运营端不再配置默认窗口比例；`business_model_overlay.default_window_ratio` 已由 `V8__default_window_tokens.sql` 删除，默认体验端点受理 `is_available/default_level` 与可选 `display_name`（缺省保持、空串清空、非空校验后保存）。用户既有 `window_tokens` 偏好不迁移、不覆盖。窗口滑杆/运行时下限采用**混合地板** `max(8192, min(0.30 × context_size, 200000))`（2026-11-29 源码复核裁定：官方 trigger 有效域 `(0, 0.9]`，`0.30×size` 为自设产品地板只对中小模型保留；大窗口模型地板降至出厂默认，名义默认＝运行生效）。
 
 官方 `ContextConfig` 字段（`agent/_config.py:51-192`）与平台用法：
 

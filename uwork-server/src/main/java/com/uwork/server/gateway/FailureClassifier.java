@@ -1,6 +1,9 @@
 package com.uwork.server.gateway;
 
+import org.springframework.stereotype.Component;
+
 /** 失败处置矩阵（软件设计 §6.5.2）：阶段×原因×状态码 → 动作；不含退避与健康度。 */
+@Component
 public final class FailureClassifier {
 
     public enum Phase {

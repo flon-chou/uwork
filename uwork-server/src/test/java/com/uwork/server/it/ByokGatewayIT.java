@@ -284,9 +284,9 @@ class ByokGatewayIT extends ItBase {
                         .content("{\"base_url\":\"http://127.0.0.1:9\","
                                 + "\"protocol\":\"openai\",\"api_key\":\"sk-user\"}"))
                 .andReturn();
-        assertThat(result.getResponse().getStatus()).isEqualTo(502);
+        assertThat(result.getResponse().getStatus()).isEqualTo(503);
         assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
-                .contains("GATEWAY_UPSTREAM_ERROR").contains("\"http_status\":-1");
+                .contains("GATEWAY_CHANNEL_UNAVAILABLE").contains("\"http_status\":-1");
     }
 
     private MvcResult byokChat(

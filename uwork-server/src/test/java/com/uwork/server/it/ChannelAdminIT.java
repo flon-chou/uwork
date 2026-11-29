@@ -163,8 +163,8 @@ class ChannelAdminIT extends ItBase {
                             .header("Authorization", ItAccounts.bearer(operatorToken))
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(customBody(key, upstreamUrl(upstream), "openai")))
-                    .andExpect(status().isBadGateway())
-                    .andExpect(jsonPath("$.code").value("GATEWAY_UPSTREAM_ERROR"))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("GATEWAY_CHANNEL_UNAVAILABLE"))
                     .andExpect(jsonPath("$.http_status").value(503))
                     .andReturn();
 

@@ -9,8 +9,6 @@ public class ErrorClassifier {
     public enum Class {
         /** 同渠道可重试（网络类、限流与上游临时错误）。 */
         RETRYABLE,
-        /** 切换渠道（上游 5xx/限流）。 */
-        SWITCHABLE,
         /** 直传用户（4xx 语义错误，重试无意义）。 */
         PASS_THROUGH
     }

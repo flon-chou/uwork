@@ -94,7 +94,7 @@ public class ByokModelsController {
     }
 
     static ApiException upstream(String detail, int httpStatus) {
-        return new ApiException(ApiError.GATEWAY_UPSTREAM_ERROR, HttpStatus.BAD_GATEWAY, detail)
+        return new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE, detail)
                 .withProperty("http_status", httpStatus);
     }
 

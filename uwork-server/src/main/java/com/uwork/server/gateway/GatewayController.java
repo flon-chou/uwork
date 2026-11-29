@@ -7,7 +7,6 @@ import com.uwork.server.billing.UsageObserver;
 import com.uwork.server.pricing.dto.DimensionPrices;
 import com.uwork.server.gateway.AdmissionService.Admission;
 import com.uwork.server.gateway.ChannelRouter.Candidate;
-import com.uwork.server.gateway.ErrorClassifier.Class;
 import com.uwork.server.gateway.UpstreamClient.UpstreamResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -39,7 +38,7 @@ public class GatewayController {
     private final ChannelRouter router;
     private final ModelAdapterService models;
     private final ChannelAdapterService adapters;
-    private final ErrorClassifier classifier;
+    private final AttemptRunner attemptRunner;
     private final GatewayCodec codec;
     private final UpstreamClient upstream;
     private final GuardService guard;
@@ -54,7 +53,7 @@ public class GatewayController {
             ChannelRouter router,
             ModelAdapterService models,
             ChannelAdapterService adapters,
-            ErrorClassifier classifier,
+            AttemptRunner attemptRunner,
             GatewayCodec codec,
             UpstreamClient upstream,
             GuardService guard,
@@ -68,7 +67,7 @@ public class GatewayController {
         this.router = router;
         this.models = models;
         this.adapters = adapters;
-        this.classifier = classifier;
+        this.attemptRunner = attemptRunner;
         this.codec = codec;
         this.upstream = upstream;
         this.guard = guard;
@@ -174,7 +173,14 @@ public class GatewayController {
                         openaiReq,
                         adapters.resolve(candidate.channel()).paramMapping(),
                         candidate.upstreamModelId());
-        SentAttempt sent = sendWithFailover(adm, candidates, encodeCandidate, stream);
+        AttemptRunner.SentAttempt sent;
+        try {
+            sent = attemptRunner.run(adm, candidates, encodeCandidate, stream, anthropic);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
+                    "等待重试退避时被中断");
+        }
         String upstreamRequestId =
                 sent.response().headers().firstValue("x-request-id").orElse(null);
         metering.onUpstreamAccepted(adm.requestId(), sent.retrySeq(), upstreamRequestId, stream);
@@ -276,10 +282,8 @@ public class GatewayController {
         return ResponseEntity.ok().contentType(contentType).body(body);
     }
 
-    private record SentAttempt(UpstreamResponse response, int retrySeq, ChannelRepository.ChannelRow channel) {}
-
     /** 组装访问日志载荷（软件设计 §6.9）：只取标识、计量与结果，不含正文。 */
-    private GatewayCallLog callLog(Admission adm, SentAttempt sent, boolean stream, boolean anthropic,
+    private GatewayCallLog callLog(Admission adm, AttemptRunner.SentAttempt sent, boolean stream, boolean anthropic,
             String outcome, Integer httpStatus, long startedAt, String usageJson) {
         NormalizedUsage usage = usageNormalizer.normalize(usageJson);
         return new GatewayCallLog(adm.requestId(), adm.replyId(), adm.modelId(), sent.channel().id(),
@@ -290,95 +294,6 @@ public class GatewayController {
 
     private static int rawBodyLength(String digest, byte[] rawBody) {
         return rawBody == null ? 0 : rawBody.length;
-    }
-
-    /** 错误分类重试与故障转移（PoC-5 语义）；返回最终成功尝试与其 retry_seq。
-     * encodeCandidate 按模型适配器的 param_mapping 编码（协议差异在调用侧闭包收敛）。 */
-    SentAttempt sendWithFailover(
-            Admission adm,
-            List<Candidate> candidates,
-            java.util.function.Function<Candidate, byte[]> encodeCandidate,
-            boolean stream) {
-        int candidateIndex = 0;
-        int retrySeq = 0;
-        int sameChannelRetries = 0;
-        while (true) {
-            Candidate candidate = candidates.get(candidateIndex);
-            byte[] upstreamBody;
-            try {
-                upstreamBody = encodeCandidate.apply(candidate);
-            } catch (RuntimeException e) {
-                admission.markAttemptFailed(adm.requestId(), retrySeq, e.getClass().getSimpleName(), null);
-                candidateIndex++;
-                sameChannelRetries = 0;
-                if (candidateIndex >= candidates.size()) {
-                    throw new ApiException(
-                            ApiError.GATEWAY_CHANNEL_UNAVAILABLE,
-                            HttpStatus.SERVICE_UNAVAILABLE,
-                            "无可用渠道/切换穷尽（最后一次错误：" + e.getClass().getSimpleName() + "）");
-                }
-                guard.admitCall(adm.replyId(), adm.requestId());
-                retrySeq = admission.recordSwitchAttempt(
-                        adm,
-                        candidates.get(candidateIndex).channel(),
-                        candidates.get(candidateIndex).upstreamModelId());
-                continue;
-            }
-            UpstreamResponse response = null;
-            Integer failureStatus = null;
-            String failureName = null;
-            ChannelRuntimeConfig config = adapters.resolve(candidate.channel());
-            try {
-                response = upstream.send(
-                        config.baseUrl(),
-                        admission.decryptKey(candidate.channel()),
-                        upstreamBody,
-                        stream,
-                        ParamMapping.ANTHROPIC.equals(config.protocol()),
-                        Duration.ofMillis(config.timeoutMs()));
-                if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    failureStatus = response.statusCode();
-                    failureName = "HTTP_" + failureStatus;
-                }
-            } catch (Exception e) {
-                failureName = e.getClass().getSimpleName();
-            }
-            if (failureName == null) {
-                return new SentAttempt(response, retrySeq, candidate.channel());
-            }
-            // 失败尝试：is_billable=0（平台承担，重复用量不重复计费；§5.4.3「重试」行）
-            admission.markAttemptFailed(adm.requestId(), retrySeq, failureName, failureStatus);
-            Class errorClass = classifier.classify(failureStatus, failureName == null ? null : new Exception());
-            if (errorClass == Class.PASS_THROUGH) {
-                throw new ApiException(
-                                ApiError.GATEWAY_UPSTREAM_ERROR,
-                                HttpStatus.BAD_GATEWAY,
-                                "上游返回 " + failureStatus + "（" + failureName + "）")
-                        .withProperty("http_status", failureStatus == null ? -1 : failureStatus);
-            }
-            int maxRetries = config.maxRetries();
-            if (errorClass == Class.RETRYABLE && sameChannelRetries < maxRetries) {
-                retrySeq = admission.recordSwitchAttempt(
-                        adm, candidate.channel(), candidate.upstreamModelId());
-                sameChannelRetries++;
-                continue;
-            }
-            candidateIndex++;
-            sameChannelRetries = 0;
-            if (candidateIndex >= candidates.size()) {
-                throw new ApiException(
-                        ApiError.GATEWAY_CHANNEL_UNAVAILABLE,
-                        HttpStatus.SERVICE_UNAVAILABLE,
-                        "无可用渠道/切换穷尽（最后一次错误：" + failureName + "）");
-            }
-            // 切换前重新检查轮次/余额/额度（PoC-5：复检守卫；已停止不得重试，耗尽不切换直接拒）
-            guard.admitCall(adm.replyId(), adm.requestId());
-            // 序号分配与落库原子（T06 守卫-4：并发交错以唯一键兜底重取）
-            retrySeq = admission.recordSwitchAttempt(
-                    adm,
-                    candidates.get(candidateIndex).channel(),
-                    candidates.get(candidateIndex).upstreamModelId());
-        }
     }
 
     private static byte[] replayMarker(String requestId) {

@@ -188,7 +188,7 @@ public class ByokGatewayController {
             calls.markFailed(call.requestId(), retrySeq, failureName, failureStatus);
             Class errorClass = classifier.classify(failureStatus, new IllegalStateException(failureName));
             if (errorClass == Class.PASS_THROUGH) {
-                throw new ApiException(ApiError.GATEWAY_UPSTREAM_ERROR, HttpStatus.BAD_GATEWAY,
+                throw new ApiException(ApiError.GATEWAY_CHANNEL_UNAVAILABLE, HttpStatus.SERVICE_UNAVAILABLE,
                         "上游返回 " + failureStatus + "（" + failureName + "）")
                         .withProperty("http_status", failureStatus == null ? -1 : failureStatus);
             }

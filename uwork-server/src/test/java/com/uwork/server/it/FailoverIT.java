@@ -154,20 +154,66 @@ class FailoverIT extends ItBase {
     }
 
     @Test
-    void 上游直传类错误不切换() throws Exception {
+    void 上游用户参数错误返回4xx不切换且透传脱敏摘要() throws Exception {
         seedCustomChannel("first", "deepseek", upstream.baseUrl(), "openai");
         seedCustomChannel("second", "deepseek", upstream.baseUrl(), "openai");
         precheck(replyId);
-        upstream.setFailStatus(400);
+        upstream.setFailResponse(400, "{\"error\":{\"message\":\"context length exceeded: 9000 > 8192\",\"type\":\"invalid_request_error\"}}", java.util.Map.of());
 
         MvcResult result = callExpectStatus(gatewayToken, replyId, "req-fo-4",
-                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 502);
-        assertThat(result.getResponse().getContentAsString()).contains("GATEWAY_UPSTREAM_ERROR");
+                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 400);
+        assertThat(result.getResponse().getContentAsString()).contains("GATEWAY_UPSTREAM_REJECTED").contains("context length exceeded");
         assertThat(upstream.requestCount()).isEqualTo(1);
         Integer attempts = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-fo-4'",
-                Integer.class);
+                "SELECT COUNT(*) FROM business_gateway_call_record WHERE request_id = 'req-fo-4'", Integer.class);
         assertThat(attempts).isEqualTo(1);
+    }
+
+    @Test
+    void 上游401切换候选并冷却渠道写审计() throws Exception {
+        FakeUpstreamServer bad = FakeUpstreamServer.start();
+        FakeUpstreamServer good = FakeUpstreamServer.start();
+        try {
+            bad.setFailResponse(401, "{\"error\":{\"message\":\"bad key\"}}", java.util.Map.of());
+            // 候选序等权随机洗牌；先让 good 指 401 服务冷却之，再换址恢复——冷却候选排尾，
+            // 使 bad 确定性排在首位，覆盖中继内 401→切换→成功全链
+            String goodId = seedCustomChannel("good", "deepseek", bad.baseUrl(), "openai");
+            precheck(replyId);
+            callExpectStatus(gatewayToken, replyId, "req-fo-401-0",
+                    "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
+            mvc.perform(patch("/api/v1/admin/channels/" + goodId)
+                            .header("Authorization", ItAccounts.bearer(operatorToken))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"custom_base_url\":\"" + good.baseUrl() + "\",\"api_key\":\"sk-upstream-it\"}"))
+                    .andExpect(status().isOk());
+            String badId = seedCustomChannel("bad", "deepseek", bad.baseUrl(), "openai");
+            String response = call(gatewayToken, replyId, "req-fo-401",
+                    "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+            assertThat(response).contains("\"content\":\"hi\"");
+            List<Map<String, Object>> records = jdbc.queryForList(
+                    "SELECT retry_seq, status FROM business_gateway_call_record WHERE request_id = 'req-fo-401' ORDER BY retry_seq");
+            assertThat(records).hasSize(2);
+            assertThat(String.valueOf(records.get(0).get("status"))).isEqualTo("failed");
+            Integer faults = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM system_audit_event WHERE action = 'gateway.channel_fault' AND subject_id = '"
+                            + badId + "'", Integer.class);
+            assertThat(faults).isEqualTo(1);
+        } finally {
+            bad.stop();
+            good.stop();
+        }
+    }
+
+    @Test
+    void 上游429按RetryAfter退避后穷尽返回503() throws Exception {
+        seedCustomChannel("only", "deepseek", upstream.baseUrl(), "openai");
+        precheck(replyId);
+        upstream.setFailResponse(429, "{}", java.util.Map.of("retry-after", java.util.List.of("1")));
+        long started = System.nanoTime();
+        callExpectStatus(gatewayToken, replyId, "req-fo-429",
+                "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 503);
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isGreaterThanOrEqualTo(java.time.Duration.ofSeconds(1));
+        assertThat(upstream.requestCount()).isEqualTo(2);
     }
 
     @Test

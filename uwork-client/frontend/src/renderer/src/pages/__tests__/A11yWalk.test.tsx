@@ -21,7 +21,7 @@ function stubUwork() {
       pricing: () =>
         Promise.resolve({
           status: 200,
-          body: { rate_version: 1, base_model_id: "b", generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] },
+          body: { rate_version: 1, generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] },
         }),
     },
     settings: {

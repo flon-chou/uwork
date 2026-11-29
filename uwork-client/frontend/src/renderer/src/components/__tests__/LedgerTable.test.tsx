@@ -20,7 +20,7 @@ function stubLedger(items: unknown[]) {
     billing: {
       balance: () => ok({ account_id: "a", balance: "10.0", lots: [] }),
       pricing: () =>
-        ok({ rate_version: 1, base_model_id: "b", generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }),
+        ok({ rate_version: 1, generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }),
       plans: () => Promise.resolve({ status: 200, body: [] as unknown as AuthCallResult["body"] }),
       createOrder: () => ok({}),
       getOrder: () => ok({}),

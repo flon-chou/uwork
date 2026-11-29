@@ -68,7 +68,7 @@ describe("AddCustomModelModal", () => {
     vi.restoreAllMocks();
   });
 
-  it("选预设、连接、选模型后按预设地址创建，密钥只进创建载荷", async () => {
+  it("选预设、连接、选模型后按预设地址创建，空显示名交由内核生成", async () => {
     const create = vi.fn(async () => ({ status: 201, body: { model_id: "custom:m2", id: "m2" } }));
     stubCustomModels({
       list: vi.fn(async () => ({
@@ -91,6 +91,7 @@ describe("AddCustomModelModal", () => {
 
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      label: "",
       provider: "deepseek",
       protocol: "openai",
       base_url: "https://api.deepseek.com",

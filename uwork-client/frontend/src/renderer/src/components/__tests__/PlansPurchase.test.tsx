@@ -45,7 +45,7 @@ function stubBillingBridge(opts?: {
     billing: {
       balance: () => ok({ account_id: "a", balance: "1.0000", lots: [] }),
       pricing: () =>
-        ok({ rate_version: 1, base_model_id: "b", generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }),
+        ok({ rate_version: 1, generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }),
       plans: () => ok(PLANS),
       createOrder,
       getOrder,

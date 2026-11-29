@@ -20,7 +20,7 @@ function renderBilling(balance: BalanceView, route = "/billing?tab=usage", logge
     billing: {
       balance: () => ok(balance as unknown as AuthCallResult["body"]),
       // T-d05：Billing 页含价格表（usePricing 同源）；空定价即可
-      pricing: () => ok({ rate_version: 1, base_model_id: "base", generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }),
+      pricing: () => ok({ rate_version: 1, generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }),
       plans: () => Promise.resolve({ status: 200, body: [] as unknown as AuthCallResult["body"] }),
       createOrder: () => ok({}),
       getOrder: () => ok({}),

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Button, Empty, Input, Segmented, Select, Typography } from "antd";
-import { ModelRatioHover } from "../../components/ModelRatioHover";
+import { ModelPriceHover } from "../../components/ModelPriceHover";
 import { QueryState } from "../../components/QueryState";
 import { AddCustomModelModal } from "../../components/models/AddCustomModelModal";
 import { CustomModelList } from "../../components/models/CustomModelList";
@@ -85,7 +85,7 @@ export function ModelsPage({ addOpen, manageOpen, onDialogChange }: {
                         </Typography.Text>
                       )}
                     </div>
-                    <ModelRatioHover modelId={row.model_id} />
+                    <ModelPriceHover modelId={row.model_id} />
                   </div>
                 ))}
               </div>

@@ -132,7 +132,7 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
     for (const name of selected) {
       try {
         const result = await window.uwork.customModels.create({
-          label: advanced.label.trim() === "" || selected.length > 1 ? name : advanced.label.trim(),
+          label: selected.length > 1 ? "" : advanced.label.trim(),
           provider: preset?.provider ?? "custom",
           protocol: effectiveProtocol,
           base_url: effectiveBaseUrl.trim(),

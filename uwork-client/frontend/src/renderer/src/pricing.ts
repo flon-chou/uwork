@@ -3,9 +3,9 @@ import { usePricing } from "./queries/billing";
 
 export { usePricing } from "./queries/billing";
 
-export function formatRatio(ratio: number | null | undefined): string {
-  if (ratio === null || ratio === undefined || Number.isNaN(Number(ratio))) return "定价暂不可用";
-  return `${(Math.round(Number(ratio) * 10) / 10).toFixed(1)}×`;
+export function formatReferencePrice(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return "价格未配置";
+  return String(Number(Number(value).toFixed(4)));
 }
 
 export function findModelPrice(pricing: PricingView | null | undefined, modelId: string): ModelPriceView | null {

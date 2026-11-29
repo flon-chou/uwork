@@ -88,7 +88,7 @@ export function windowUwork(overrides: Record<string, unknown> = {}): Window["uw
     billing: {
       pricing: vi.fn(async () => ({
         status: 200,
-        body: { rate_version: 1, base_model_id: "p1", models: [] },
+        body: { rate_version: 1, generated_at: "2026-11-01T00:00:00Z", models: [] },
       })),
     },
   };
@@ -125,10 +125,18 @@ describe("设置中心页面", () => {
     vi.restoreAllMocks();
   });
 
-  it("默认显示模型页与两个页头动作", async () => {
-    vi.stubGlobal("uwork", windowUwork());
+  it("默认显示模型页与两个页头动作，并直接消费云端最终显示名", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      settings: {
+        models: vi.fn(async () => ({
+          overlay_available: true,
+          models: [platformModel("qwen3.8-flash", { label: "Qwen3.8-Flash" })],
+        })),
+      },
+    }));
     renderSettings();
-    expect(await screen.findByText("p1")).toBeInTheDocument();
+    expect(await screen.findByText("Qwen3.8-Flash")).toBeInTheDocument();
+    expect(screen.queryByText("qwen3.8-flash")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "模型管理" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "+ 添加模型" })).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "思考开关" })).toBeNull();

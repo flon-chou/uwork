@@ -450,7 +450,7 @@ export interface TimeBandView {
   effective_to: string | null;
 }
 
-/** 当前价目行（四维单价＋最低费＋物化倍率＋分时规则）。 */
+/** 当前价目行（四维单价＋最低费＋参考结构单价＋分时规则）。 */
 export interface ModelPriceView {
   model_id: string;
   provider: string;
@@ -463,14 +463,13 @@ export interface ModelPriceView {
   cache_write_credits_per_ktok: string;
   min_charge_credits: string;
   cache_in_prompt_tokens: boolean;
-  ratio: number | null;
+  reference_price_credits_per_ktok: number | null;
   time_bands: TimeBandView[];
 }
 
 /** 公开定价视图（GET /api/v1/pricing；upcoming 无未来版本时字段缺省）。 */
 export interface PricingView {
   rate_version: number;
-  base_model_id: string;
   generated_at: string;
   models: ModelPriceView[];
   upcoming?: PricingUpcomingView[];

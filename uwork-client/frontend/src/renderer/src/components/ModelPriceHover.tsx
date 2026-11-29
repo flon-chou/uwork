@@ -1,33 +1,34 @@
 /**
- * 模型倍率悬浮卡（T-d05 三处之一：模型选择器每行悬浮「6.9×」＋四维明细卡，§5.7 展示位置①）。
- * 数据经 usePricing 单源（三处同值）；Chat 页模型选择器（泳道 a T-a07）与本组件挂接。
- * 倍率详情＝四维单价＋分时价（折叠默认收起、收起不渲染；无规则不显示时段条目）。
+ * 模型参考价悬浮卡：模型选择器与偏好页同源展示参考结构单价。
+ * 详情保留四维单价、最低计费与可选分时规则；悬浮和键盘聚焦均可打开。
  */
 
 import { Collapse, Popover, Typography } from "antd";
-import { findModelPrice, formatRatio, usePricing } from "../pricing";
+import { findModelPrice, formatReferencePrice, usePricing } from "../pricing";
 
-export function RatioValue({ modelId, testId }: { modelId: string; testId?: string }) {
+export function PriceValue({ modelId, testId }: { modelId: string; testId?: string }) {
   const { data } = usePricing();
   const entry = findModelPrice(data, modelId);
   return (
     <span data-testid={testId}>
-      <span className="ratio-value">{entry === null ? "定价暂不可用" : formatRatio(entry.ratio)}</span>
+      <span className="price-value">
+        {entry === null ? "价格未配置" : formatReferencePrice(entry.reference_price_credits_per_ktok)}
+      </span>
     </span>
   );
 }
 
-/** 倍率详情（四维单价＋分时折叠；悬浮卡与偏好页悬浮共用）。 */
-export function RatioDetail({ modelId }: { modelId: string }) {
+/** 参考价详情（四维单价＋分时折叠；悬浮卡与偏好页悬浮共用）。 */
+export function PriceDetail({ modelId }: { modelId: string }) {
   const { data } = usePricing();
   const entry = findModelPrice(data, modelId);
   if (entry === null) {
-    return <Typography.Text type="secondary">定价暂不可用</Typography.Text>;
+    return <Typography.Text type="secondary">价格未配置</Typography.Text>;
   }
   return (
     <div className="uw-ratio-detail">
       <Typography.Paragraph>
-        倍率 <strong>{formatRatio(entry.ratio)}</strong>（基准结构 输入:输出=3:1）
+        参考结构单价 <strong>{formatReferencePrice(entry.reference_price_credits_per_ktok)}</strong> 积分/千 token
       </Typography.Paragraph>
       <Typography.Paragraph className="uw-ratio-meta">
         输入 {entry.input_credits_per_ktok} / 输出 {entry.output_credits_per_ktok}
@@ -62,12 +63,17 @@ export function RatioDetail({ modelId }: { modelId: string }) {
   );
 }
 
-/** 悬浮卡：悬浮展示倍率值，Popover 展开详情（挂接点＝Chat 页模型选择器行）。 */
-export function ModelRatioHover({ modelId, testId }: { modelId: string; testId?: string }) {
+/** 悬浮卡：展示参考价，Popover 展开详情；触发器可通过键盘聚焦。 */
+export function ModelPriceHover({ modelId, testId }: { modelId: string; testId?: string }) {
   return (
-    <Popover content={<RatioDetail modelId={modelId} />} trigger="hover" placement="right">
-      <span data-testid={testId ?? `ratio-hover-${modelId}`} className="uw-ratio-trigger">
-        <RatioValue modelId={modelId} />
+    <Popover content={<PriceDetail modelId={modelId} />} trigger={["hover", "focus"]} placement="right">
+      <span
+        data-testid={testId ?? `price-hover-${modelId}`}
+        className="uw-ratio-trigger"
+        tabIndex={0}
+        aria-label="查看模型价格详情"
+      >
+        <PriceValue modelId={modelId} />
       </span>
     </Popover>
   );

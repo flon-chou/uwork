@@ -15,7 +15,7 @@ function renderPage(subscriptionStatus: number, route = "/billing") {
     subscription: () => subscriptionStatus === 404
       ? Promise.resolve({ status: 404, body: { code: "SUBSCRIPTION_NOT_FOUND" } })
       : ok({ id: "sub-a", status: "active", plan_id: "plan-a", name: "个人月付", code: "personal", billing_cycle: "monthly", price: 19.9, currency: "CNY", credits_included: 2000, bonus_credits: 0, validity_days: 30, seat_count: null, period_start: "2026-11-01", period_end: "2026-12-01", auto_renew: true, revision: 1, plan_snapshot_id: "snap-a" }),
-    plans: () => ok([]), pricing: () => ok({ models: [], upcoming: [] }),
+    plans: () => ok([]), pricing: () => ok({ rate_version: 1, generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }),
     ledger: () => ok({ page: 0, size: 20, total: 0, items: [] }),
     createOrder: () => ok({}), getOrder: () => ok({}), setAutoRenew: () => ok({}), cancelSubscription: () => ok({}),
   } });
@@ -37,7 +37,7 @@ describe("计费页签", () => {
   it("游客只见套餐与登录引导，不读取订阅", async () => {
     authStore.set(null);
     const subscription = vi.fn(() => ok({}));
-    vi.stubGlobal("uwork", { billing: { plans: () => ok([]), pricing: () => ok({ models: [], upcoming: [] }), subscription, createOrder: () => ok({}), getOrder: () => ok({}) } });
+    vi.stubGlobal("uwork", { billing: { plans: () => ok([]), pricing: () => ok({ rate_version: 1, generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }), subscription, createOrder: () => ok({}), getOrder: () => ok({}) } });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><MemoryRouter><BillingPage /></MemoryRouter></QueryClientProvider>);
     expect(await screen.findByText(/登录后查看/)).toBeInTheDocument();

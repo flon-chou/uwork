@@ -40,7 +40,7 @@ export function usePricing() {
   return useQuery({ queryKey: publicKey("pricing"), queryFn: async (): Promise<PricingView | null> => {
     const result = await window.uwork.billing.pricing();
     return result.status === 200 ? result.body as unknown as PricingView : null;
-  }, staleTime: 24 * 3600 * 1000 });
+  }, staleTime: 60_000, refetchOnMount: "always" });
 }
 
 export function useOrderPoll(order: OrderView | null) {

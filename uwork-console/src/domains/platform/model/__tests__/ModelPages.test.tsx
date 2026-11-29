@@ -948,6 +948,44 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     });
   });
 
+  it.each([
+    ['ß-model', 'ß-Model'],
+    ['straße-model', 'Straße-Model'],
+    ['MODEL\u00a0NAME', 'Model\u00a0name'],
+    ['\u00a0gPT\u00a0', '\u00a0gpt\u00a0'],
+    ['gPT\tTURBO', 'Gpt\tturbo'],
+    ['   ', '   '],
+  ])('显示名占位仅转换 ASCII 字母且仅 ASCII 空格分段（%s）', async (modelId, expected) => {
+    await openModel(adminModelFixture({model_id: modelId, label: 'Unicode 模型'}));
+    expect(screen.getByLabelText('显示名称')).toHaveAttribute('placeholder', expected);
+  });
+
+  it('显示名与价格组合确认展示实际显示名前后值', async () => {
+    const model = adminModelFixture({
+      model_id: 'qwen3.8-flash',
+      label: '运营旧名',
+      display_name: '运营旧名',
+    });
+    const fetchMock = await openModel(model);
+    await userEvent.clear(screen.getByLabelText('显示名称'));
+    const priceInput = screen.getByLabelText('输入价格（积分/千 token）');
+    await userEvent.clear(priceInput);
+    await userEvent.type(priceInput, '3');
+    await userEvent.click(screen.getByRole('button', {name: '保存'}));
+
+    expect(await screen.findByText('二次确认：发布运营旧名用户价格')).toBeInTheDocument();
+    const displayRow = screen.getByRole('row', {name: /显示名称/});
+    expect(within(displayRow).getByText('运营旧名')).toBeInTheDocument();
+    expect(within(displayRow).getByText('Qwen3.8-Flash')).toBeInTheDocument();
+    expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(0);
+    expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'POST')).toHaveLength(1));
+    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toMatchObject({display_name: ''});
+  });
+
   it('参考价替代倍率展示', async () => {
     const model = adminModelFixture({reference_price_credits_per_ktok: 0.0875});
     await openModel(model);

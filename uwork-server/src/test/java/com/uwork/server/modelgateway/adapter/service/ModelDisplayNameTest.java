@@ -14,7 +14,16 @@ class ModelDisplayNameTest {
         assertThat(ModelDisplayName.of("gpt-4o-mini")).isEqualTo("Gpt-4o-Mini");
         assertThat(ModelDisplayName.of("custom_model")).isEqualTo("Custom_Model");
         assertThat(ModelDisplayName.of("  gPT__4.1 mini\tTURBO  "))
-                .isEqualTo("Gpt__4.1 Mini\tTurbo");
+                .isEqualTo("Gpt__4.1 Mini\tturbo");
+    }
+
+    @Test
+    void onlyConvertsAsciiLettersAndOnlyAsciiSpaceSeparatesSegments() {
+        assertThat(ModelDisplayName.of("ß-model")).isEqualTo("ß-Model");
+        assertThat(ModelDisplayName.of("straße-model")).isEqualTo("Straße-Model");
+        assertThat(ModelDisplayName.of("MODEL\u00a0NAME")).isEqualTo("Model\u00a0name");
+        assertThat(ModelDisplayName.of("\u00a0gPT\u00a0")).isEqualTo("\u00a0gpt\u00a0");
+        assertThat(ModelDisplayName.of("\tgPT\t")).isEqualTo("Gpt");
     }
 
     @Test

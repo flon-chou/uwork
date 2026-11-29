@@ -185,6 +185,41 @@ def test_custom_model_empty_label_patch_restores_auto_name(
         assert [row["label"] for row in listed] == ["M-A"]
 
 
+def test_custom_model_empty_label_patch_reuses_auto_name_length_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upstream_model = "a" * 61
+    payload = {
+        "provider": "custom",
+        "protocol": "openai",
+        "base_url": "https://api.example.com/v1",
+        "upstream_model": upstream_model,
+    }
+    with _runtime(tmp_path, monkeypatch) as client:
+        rejected_create = client.post(
+            "/v1/custom-models",
+            json={**payload, "credential_id": "cred-auto-name-reject"},
+        )
+        assert rejected_create.status_code == 422, rejected_create.text
+        assert rejected_create.json()["detail"]["code"] == "CUSTOM_MODEL_AUTO_NAME_TOO_LONG"
+
+        created = client.post(
+            "/v1/custom-models",
+            json={**payload, "label": "手动名称", "credential_id": "cred-manual-name"},
+        )
+        assert created.status_code == 201, created.text
+        bare_id = created.json()["id"]
+
+        rejected_patch = client.patch(f"/v1/custom-models/{bare_id}", json={"label": ""})
+        assert rejected_patch.status_code == 422, rejected_patch.text
+        assert rejected_patch.json()["detail"] == rejected_create.json()["detail"]
+
+        listed = client.get("/v1/custom-models").json()["custom_models"]
+        assert [(row["label"], row["upstream_model"]) for row in listed] == [
+            ("手动名称", upstream_model)
+        ]
+
+
 @pytest.mark.parametrize(("length", "expected_status"), [(60, 201), (61, 422)])
 def test_custom_model_auto_name_length_boundary(
     tmp_path: Path,

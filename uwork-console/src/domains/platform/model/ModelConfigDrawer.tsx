@@ -370,14 +370,18 @@ export default function ModelConfigDrawer({
 }
 
 function autoDisplayName(modelId: string): string {
-  const value = modelId.trim();
+  const trimmed = modelId.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '');
+  const value = trimmed || modelId;
   let segmentStart = true;
   return [...value].map(character => {
-    if (character === '-' || character === '_' || /\s/.test(character)) {
+    if (character === '-' || character === '_' || character === ' ') {
       segmentStart = true;
       return character;
     }
-    const next = segmentStart ? character.toUpperCase() : character.toLowerCase();
+    const code = character.charCodeAt(0);
+    const next = segmentStart
+      ? code >= 97 && code <= 122 ? String.fromCharCode(code - 32) : character
+      : code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : character;
     segmentStart = false;
     return next;
   }).join('');
@@ -405,6 +409,13 @@ function buildChange(
 ): PendingChange {
   const diffRows: DiffRow[] = [];
   const impact: string[] = [];
+  if (defaults.display_name !== undefined) {
+    diffRows.push({
+      field: '显示名称',
+      before: model.label,
+      after: defaults.display_name || autoDisplayName(model.model_id),
+    });
+  }
   const takingDown = defaultsChanged && !defaults.is_available;
   let title = `更新${model.label}配置`;
   if (takingDown) {

@@ -18,6 +18,7 @@ BYOK_MODEL_PREFIX = "custom:"
 CUSTOM_MODEL_NOT_FOUND = "CUSTOM_MODEL_NOT_FOUND"
 CUSTOM_MODEL_SECRET_MISSING = "CUSTOM_MODEL_SECRET_MISSING"
 CUSTOM_MODEL_CREDENTIAL_REUSED = "CUSTOM_MODEL_CREDENTIAL_REUSED"
+CUSTOM_MODEL_AUTO_NAME_TOO_LONG = "CUSTOM_MODEL_AUTO_NAME_TOO_LONG"
 _COLUMNS = (
     "id",
     "label",
@@ -243,6 +244,19 @@ class SecretPayload(BaseModel):
     api_key: str = Field(min_length=1, max_length=512)
 
 
+def _resolve_label(label: str, upstream_model: str) -> str:
+    resolved = label.strip() or display_name_of(upstream_model)
+    if len(resolved) > 60:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": CUSTOM_MODEL_AUTO_NAME_TOO_LONG,
+                "message": "自动生成的显示名称超过 60 个字符，请手动填写显示名称",
+            },
+        )
+    return resolved
+
+
 def build_custom_models_router(
     store: CustomModelStore, secrets: CustomModelSecretStore
 ) -> APIRouter:
@@ -262,15 +276,7 @@ def build_custom_models_router(
                     "message": "凭证实例已被其他自定义模型占用",
                 },
             )
-        label = payload.label.strip() or display_name_of(payload.upstream_model)
-        if len(label) > 60:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "CUSTOM_MODEL_AUTO_NAME_TOO_LONG",
-                    "message": "自动生成的显示名称超过 60 个字符，请手动填写显示名称",
-                },
-            )
+        label = _resolve_label(payload.label, payload.upstream_model)
         return _view(
             store.create(
                 label=label,
@@ -291,7 +297,7 @@ def build_custom_models_router(
             raise _not_found()
         label = None
         if payload.label is not None:
-            label = payload.label.strip() or display_name_of(row.upstream_model)
+            label = _resolve_label(payload.label, row.upstream_model)
         return _view(
             store.update(
                 model_id,

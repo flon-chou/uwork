@@ -1046,7 +1046,7 @@ CREATE TABLE business_diagnostic_event (
 
 ### 2.7.1.1 商业化域目标结构与破坏性重建（2026-11-25 裁定）
 
-- **配置归属**：供应商地址、协议、重试默认值由代码拥有的模型适配器提供；模型族显示信息、上下文窗口、思考档位映射与已知风险由代码拥有的模型适配元数据提供。管理接口不受理这些技术字段，也不受理覆盖层的展示分组、排序、`level_map` 与风险标记。
+- **配置归属**：供应商地址、协议、重试默认值由代码拥有的模型适配器提供；模型族上下文窗口、思考档位映射与已知风险由代码拥有的模型适配元数据提供。管理接口不受理这些技术字段，也不受理覆盖层的展示分组、排序、`level_map` 与风险标记。
 - **渠道**：`business_model_channel` 仅保留 `id/name/provider/custom_base_url/custom_protocol/api_key_cipher/model_catalog/status/last_probe_*/created_at/updated_at`。删除 `base_url/priority/weight/retry_policy/param_mapping`；预设渠道运行配置由适配器解析，自定义渠道使用统一默认重试与超时。
 - **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/display_name/updated_at`；`display_name` 为可空运营显示名覆盖，空值按模型 ID 自动命名。默认窗口不落库，由 `default_window_tokens = min(200000, floor(context_size × 0.90))` 计算（§9.4），`context_size` 未知时为 null。展示分组与排序由系统计算。
 - **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。V6 增加生成列 `active_trial` 与唯一索引 `uq_plan_active_trial`，数据库强制同一时间最多一个在售体验套餐；激活第二个返回 409 `ORDER_INVALID_STATE`。
@@ -2254,7 +2254,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 
 ### 6.5.4 模型适配器与渠道运行配置（2026-11-25 重构）
 
-- 六家预设百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI 收口为代码资产，由 `ChannelAdapterService` 加载；适配器定义供应商标识、显示名、默认地址、协议、重试默认值，不含密钥。模型族元数据由 `db/model_adapter_seeds.json` 与 `ModelAdapterService` 加载，承载显示信息、上下文窗口、思考档位映射与已知风险。
+- 六家预设百炼、DeepSeek、智谱、Kimi、MiniMax、OpenAI 收口为代码资产，由 `ChannelAdapterService` 加载；适配器定义供应商标识、显示名、默认地址、协议、重试默认值，不含密钥。模型族元数据由 `db/model_adapter_seeds.json` 与 `ModelAdapterService` 加载，承载上下文窗口、思考档位映射与已知风险。
 - 预设渠道创建只提交供应商、名称与密钥，服务端解析适配器生成运行配置；自定义渠道提交地址与协议，服务端补统一默认策略。删除渠道表的 `priority/weight/retry_policy/param_mapping`，管理端不提供这些字段。
 - 自定义地址允许政务私网与本地回环部署；应用层校验 URL 语法、用户信息、查询串、片段、链路本地、云元数据、IPv4/IPv6 别名与转换地址。DNS 解析后对全部结果逐一校验，并由 HTTP 客户端直连同一地址列表，禁止二次解析造成的 rebinding；重定向与代理明确关闭，生产 SSRF 边界继续由 egress ACL/网络策略共同保证。地址变化必须同时提供新密钥，旧密钥不得转发到新地址。
 - 密钥只写不回显，不进入日志、审计 metadata、异常响应或前端持久化。连接预检、创建复检、同步与探活均不记录密钥或原始上游响应。
@@ -2927,7 +2927,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | POST | `/v1/kb/{id}/import` · `/v1/kb/{id}/rebuild` | 文档导入（官方管线状态机）/一键重建索引（停句柄后） |
 | POST | `/v1/kb/{id}/search` | 检索（RAG 挂接同 §8.12；失败显式化——返回失败原因供回复侧暴露与重试入口） |
 
-自定义模型错误码（本节唯一登记）：`CUSTOM_MODEL_NOT_FOUND`（404，模型不存在或已删除）、`CUSTOM_MODEL_SECRET_MISSING`（409，主进程尚未推送密钥或密钥未就绪）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409，凭证实例已被其他自定义模型占用）。
+自定义模型错误码（本节唯一登记）：`CUSTOM_MODEL_NOT_FOUND`（404，模型不存在或已删除）、`CUSTOM_MODEL_SECRET_MISSING`（409，主进程尚未推送密钥或密钥未就绪）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409，凭证实例已被其他自定义模型占用）、`CUSTOM_MODEL_AUTO_NAME_TOO_LONG`（422，自动生成的显示名超过 60 字符，需手动填写；创建与清空显示名的 PATCH 共用）。
 
 ---
 
@@ -2977,11 +2977,11 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 |---|---|---|
 | `is_available` | 商业化规则 | 平台运营上架/下架 |
 | `default_level` | 产品默认体验 | 默认思考档；默认窗口按 §9.4 公式由 `context_size` 计算并经 `/v1/models` 下发，不在覆盖表存储 |
-| `display_name` | 运营展示口径 | 可空覆盖显示名；空值按模型 ID 分段首字母大写自动生成，例 `qwen3.8-flash → Qwen3.8-Flash` |
+| `display_name` | 运营展示口径 | 可空覆盖显示名；空值按模型 ID 的 ASCII 分段规则自动生成，例 `qwen3.8-flash → Qwen3.8-Flash` |
 
-模型展示分组、排序、思考档位映射与已知风险由代码拥有的模型适配元数据计算，不再存入覆盖表。用户价格与供应商成本价按 §5.4 双轨维护。
+模型展示分组与排序由系统计算，思考档位映射与已知风险由代码拥有的模型适配元数据提供，均不存入覆盖表。用户价格与供应商成本价按 §5.4 双轨维护。
 
-**合并规则**：客户端展示 = 官方能力卡（能力/窗口的最终真源）+ 云端覆盖（上架/价格/默认档）+ 模型适配元数据（展示与映射）；平台合并视图之后追加本机启用的自定义模型。冲突时平台模型能力以官方卡为准，商业配置以云端为准；自定义模型只在本机登记，不进入平台覆盖表。云端可达但平台模型未上架或缺就绪条件时不可选；仅云端不可达时沿用既有明确失败口径，不把不可达伪装成可用目录。
+**合并规则**：客户端展示 = 官方能力卡（能力/窗口的最终真源）+ 云端覆盖（上架/价格/默认档/显示名）+ 模型适配元数据（能力与映射）；平台合并视图之后追加本机启用的自定义模型。冲突时平台模型能力以官方卡为准，商业配置与显示名以云端为准；自定义模型只在本机登记，不进入平台覆盖表。云端可达但平台模型未上架或缺就绪条件时不可选；仅云端不可达时沿用既有明确失败口径，不把不可达伪装成可用目录。
 
 **模型为平台级统一管理**（用户裁定 2026-11-03）：不同供应商的平台模型由平台统一目录（网关渠道 `model_catalog` + 覆盖层）管理与计价。自定义模型（BYOK）已于 2026-11-28 实现，来源 `source='custom'`，仅在内核本地登记、经独立 BYOK 网关通道、不进账务；`GET /v1/models` 在平台合并视图之后追加本机启用的自定义模型。
 

@@ -11,3 +11,12 @@ def test_display_name_of_segments() -> None:
 def test_display_name_of_empty() -> None:
     assert display_name_of("") == ""
     assert display_name_of(None) is None
+
+
+def test_display_name_only_converts_ascii_letters_and_ascii_space_separates() -> None:
+    assert display_name_of("ß-model") == "ß-Model"
+    assert display_name_of("straße-model") == "Straße-Model"
+    assert display_name_of("MODEL\u00a0NAME") == "Model\u00a0name"
+    assert display_name_of("\u00a0gPT\u00a0") == "\u00a0gpt\u00a0"
+    assert display_name_of("gPT\tTURBO") == "Gpt\tturbo"
+    assert display_name_of("\tgPT\t") == "Gpt"

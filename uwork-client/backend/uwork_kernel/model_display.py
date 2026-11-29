@@ -16,18 +16,18 @@ def display_name_of(model_id: None) -> None: ...
 def display_name_of(model_id: str | None) -> str | None:
     if model_id is None:
         return None
-    value = model_id.strip()
+    value = model_id.strip(" \t\n\r\f\v")
     if not value:
         return model_id
     out: list[str] = []
     segment_start = True
     for ch in value:
-        if ch in "-_" or ch.isspace():
+        if ch in "-_ ":
             out.append(ch)
             segment_start = True
         elif segment_start:
-            out.append(ch.upper())
+            out.append(chr(ord(ch) - 32) if "a" <= ch <= "z" else ch)
             segment_start = False
         else:
-            out.append(ch.lower())
+            out.append(chr(ord(ch) + 32) if "A" <= ch <= "Z" else ch)
     return "".join(out)

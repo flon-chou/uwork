@@ -136,6 +136,7 @@ describe("参考价同源同值（US-CLI-45）", () => {
     expect(columnValue?.textContent).toBe(hoverValue?.textContent);
 
     const trigger = within(screen.getByTestId("price-composer")).getByRole("button", { name: "查看模型价格详情" });
+    expect(trigger).toHaveClass("uw-price-trigger");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     const contentId = trigger.getAttribute("aria-controls");
     expect(contentId).toBeTruthy();
@@ -144,7 +145,7 @@ describe("参考价同源同值（US-CLI-45）", () => {
     await user.keyboard("{Enter}");
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(document.getElementById(contentId!)).toBeInTheDocument();
-    expect(await screen.findByText(/参考结构单价/)).toBeInTheDocument();
+    expect((await screen.findByText(/参考结构单价/)).closest(".uw-price-detail")).not.toBeNull();
   });
 
   it("鼠标悬浮与点击均可打开价格详情", async () => {

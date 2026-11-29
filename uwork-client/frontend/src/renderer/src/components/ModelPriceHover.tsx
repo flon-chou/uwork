@@ -48,20 +48,20 @@ function PriceDetailContent({ pricing, modelId }: { pricing: PricingQuery; model
     return <Typography.Text type="secondary">价格未配置</Typography.Text>;
   }
   return (
-    <div className="uw-ratio-detail">
+    <div className="uw-price-detail">
       <Typography.Paragraph>
         参考结构单价 <strong>{formatReferencePrice(entry.reference_price_credits_per_ktok)}</strong> 积分/千 token
       </Typography.Paragraph>
-      <Typography.Paragraph className="uw-ratio-meta">
+      <Typography.Paragraph className="uw-price-meta">
         参考价按固定3:1结构，仅作比较；实际消耗受缓存、思考token、上下文与分时规则影响
       </Typography.Paragraph>
-      <Typography.Paragraph className="uw-ratio-meta">
+      <Typography.Paragraph className="uw-price-meta">
         输入 {entry.input_credits_per_ktok} / 输出 {entry.output_credits_per_ktok}
       </Typography.Paragraph>
-      <Typography.Paragraph className="uw-ratio-meta">
+      <Typography.Paragraph className="uw-price-meta">
         缓存读 {entry.cache_read_credits_per_ktok} / 缓存写 {entry.cache_write_credits_per_ktok}
       </Typography.Paragraph>
-      <Typography.Paragraph className="uw-ratio-meta">
+      <Typography.Paragraph className="uw-price-meta">
         （积分/千 token；最低费 {entry.min_charge_credits}）
       </Typography.Paragraph>
       {entry.time_bands.length > 0 && (
@@ -143,7 +143,7 @@ export function ModelPriceHover({ modelId, testId }: { modelId: string; testId?:
           ref={triggerRef}
           type="button"
           data-testid={testId ?? `price-hover-${modelId}`}
-          className="uw-ratio-trigger"
+          className="uw-price-trigger"
           aria-label="查看模型价格详情"
           aria-expanded={open}
           aria-controls={contentId}

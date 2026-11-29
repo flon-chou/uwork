@@ -1,6 +1,6 @@
 # 模型价格展示与显示名简化设计
 
-> 元信息：角色＝模型价格展示口径与模型显示名真源简化｜状态＝已批准，待实施｜日期＝2026-11-29
+> 元信息：角色＝模型价格展示口径与模型显示名真源简化｜状态＝已实施，待合并｜日期＝2026-11-29
 > 上游真源：[software-design.md](software-design.md)、[client.md](client.md)、[platform.md](platform.md)、[console-ui.md](console-ui.md)、[glossary.md](glossary.md)
 > 关联故事：US-CLI-45、US-PLT-06、US-PLT-07、US-PLT-08；关联需求：REQ-BILLING-09、REQ-BILLING-11、REQ-MODEL-01
 > 交付边界：本文件是本轮简化设计真源；实施时按 §9 回写当前设计正文，不保留旧倍率兼容。
@@ -74,9 +74,9 @@ reference_price_credits_per_ktok = (3 × input_credits_per_ktok + output_credits
 
 输入为平台模型 ID 或自定义模型上游标识。规则：
 
-1. 去除首尾空白。
-2. 按 `-`、`_`、空格分段；点号与数字不是分段符。
-3. 每段首字母大写，其余字母小写。
+1. 去除首尾 ASCII 空白（ASCII 空格、制表符、换行、回车、换页、垂直制表符）。
+2. 按 `-`、`_`、ASCII 空格分段；其他空白与点号、数字不是分段符，也不开启新段。
+3. 仅将每段 ASCII 字母的首字母大写、其余 ASCII 字母小写；非 ASCII 字符原样保留。
 4. 保留原分隔符与段内点号、数字。
 5. 空输入回退为原标识；不维护品牌词典。
 
@@ -215,20 +215,20 @@ ALTER TABLE business_model_overlay
 - 无分时价规则时不显示时段区块，模型仍可正常展示。
 - 控制台与客户端不再出现“基准模型未配置”或“定价暂不可用”。
 
-## 9. 实施前登记回写清单
+## 9. 实施登记回写清单（已完成）
 
-动代码前先回写当前真源，不叠加平行修订稿：
+当前真源已按本轮裁定回写，不叠加平行修订稿：
 
-1. `software-design.md` §5.2.2：相对倍率改为参考结构单价；删除基准模型指定。
-2. `software-design.md` §5.7：价格展示与数据缺失口径改为参考价；删除 `base_model_id`。
-3. `software-design.md` §2.7.1：登记 `business_model_overlay.display_name` 与 V9。
-4. `software-design.md` §6.9：删除 `pricing.base_model_id` 配置键；管理端模型写入增加 `display_name`。
-5. `client.md` US-CLI-45：倍率展示改为参考价展示；缺价文案改为“价格未配置”。
-6. `platform.md` US-PLT-06/07：模型配置增加显示名编辑；倍率只读改为参考价只读。
-7. `console-ui.md` 模型配置页：显示名输入、参考价、分时价默认收起。
-8. `client-ui.md` 模型选择器/偏好页：参考价悬浮与详情。
-9. `glossary.md`：登记“参考结构单价”“模型显示名”；旧“倍率”归一为历史口径；“模型适配元数据”定义去掉展示信息。
-10. `docs/design/README.md`：登记本设计文件。
+- [x] 1. `software-design.md` §5.2.2：相对倍率改为参考结构单价；删除基准模型指定。
+- [x] 2. `software-design.md` §5.7：价格展示与数据缺失口径改为参考价；删除 `base_model_id`。
+- [x] 3. `software-design.md` §2.7.1：登记 `business_model_overlay.display_name` 与 V9。
+- [x] 4. `software-design.md` §6.9：删除 `pricing.base_model_id` 配置键；管理端模型写入增加 `display_name`。
+- [x] 5. `client.md` US-CLI-22/45：倍率展示改为参考价展示；缺价文案改为“价格未配置”。
+- [x] 6. `platform.md` US-PLT-06/07：模型配置增加显示名编辑；倍率只读改为参考价只读。
+- [x] 7. `console-ui.md` 模型配置页：显示名输入、参考价、分时价默认收起。
+- [x] 8. `client-ui.md` 模型选择器/偏好页：参考价悬浮与详情。
+- [x] 9. `glossary.md`：登记“参考结构单价”“模型显示名”；旧“倍率”归一为历史口径；“模型适配元数据”定义去掉展示信息。
+- [x] 10. `docs/design/README.md`：登记本设计文件。
 
 ## 10. 开放项
 

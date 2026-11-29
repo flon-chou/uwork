@@ -153,19 +153,19 @@
   min-width: 220px;
 }
 
-.uw-ratio-detail {
+.uw-price-detail {
   min-width: 220px;
 }
 
-.uw-ratio-detail .ant-typography {
+.uw-price-detail .ant-typography {
   margin-bottom: 4px;
 }
 
-.uw-ratio-detail .ant-typography:last-child {
+.uw-price-detail .ant-typography:last-child {
   margin-bottom: 8px;
 }
 
-.uw-ratio-meta,
+.uw-price-meta,
 .uw-price-band {
   font-size: var(--uw-text-xs);
 }
@@ -178,7 +178,7 @@
   display: inline-flex;
 }
 
-.uw-ratio-trigger {
+.uw-price-trigger {
   display: inline-flex;
   align-items: center;
   min-block-size: 24px;
@@ -191,7 +191,7 @@
   cursor: pointer;
 }
 
-.uw-ratio-trigger:focus-visible {
+.uw-price-trigger:focus-visible {
   outline: 2px solid var(--uw-action-primary-text);
   outline-offset: 2px;
 }

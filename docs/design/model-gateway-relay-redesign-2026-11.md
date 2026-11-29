@@ -1,6 +1,6 @@
 # 模型网关中继链路重设计
 
-> 元信息：角色=模型网关中继链路（准入之后的路由、发送、失败处置、用量归一、重放、可观测）重设计｜状态=**已批准（2026-11-28）**，实施计划见 [model-gateway-relay-redesign-2026-11.md](../plans/model-gateway-relay-redesign-2026-11.md)，执行排在并行泳道合并之后｜日期=2026-11-28
+> 元信息：角色=模型网关中继链路（准入之后的路由、发送、失败处置、用量归一、重放、可观测）重设计｜状态=**已实施（2026-11-29，验证证据见 §14）**，实施计划见 [model-gateway-relay-redesign-2026-11.md](../plans/model-gateway-relay-redesign-2026-11.md)｜日期=2026-11-28（2026-11-29 实施）
 > 上游真源：[software-design.md](software-design.md) §5.4、§5.5、§6.3、§6.5、§6.9；本文件是重设计真源，实施前须先按 §10 把变更登记回 software-design.md。
 > 依据：[模型网关设计审计](../reports/audit-model-gateway-design-2026-11.md) G-01～G-14。
 > 范围：`uwork-server` gateway 包中继链路，加内核网关客户端两处配套改动。BYOK 独立通道除用量解析改调归一点外不动；渠道与模型管理面、包结构迁移不在范围（见 [包结构整改计划](../plans/server-package-structure-2026-11.md)）。
@@ -164,3 +164,4 @@ Anthropic 流式：`message_start` 吸收输入与缓存读写，`message_delta`
 ## 14. 版本与变更
 
 - v1（2026-11-28）：首版。逐节确认中的三处修正：不做新旧双算（产品未发布，不保留两套逻辑）；用户参数错误改 4xx 新错误码；空闲超时默认 180 秒。
+- v2（2026-11-29）：已实施（分支 feat/gateway-relay-redesign，17 个任务全部落地；Task A4 真实账单字段核对与 make poc-gateway 因无上游密钥未跑，登记待办）。验证证据（分支末端逐项单跑真实退出码）：make guardrails=0、paths-check=0、kernel-lint=0、kernel-budget=0、client-check=0、console-check=0、cloud-test=0（176 例）；make kernel-test=2 与 make full-it=2 的红均为基线（main=200d398）既有且与本分支改动无关：内核侧＝business_space 缺 color/icon 的本地库迁移缺位（4 ERROR）＋模型适配种子清空引发的 MODEL_NOT_READY 等（6 FAILED，改前后集合逐项一致）；IT 侧＝OpsConsoleFlowIT 迁移链计数 8≠6、DualProductLineIT 未登记 BYOK 四端点、CloudSchemaIT 迁移断言，另 DeviceIT.指纹与公钥不一致拒绝为既有偶发（Ed25519 每轮随机、指纹末字符篡改遇原值末位恰为 0 即恒过，1/16 概率，基点复跑即绿）。make check 因 kernel-test 段既有红中断，故按逐项单跑口径验收；PoC-1 金样本流程门由 GoldenRequestIT 承担。

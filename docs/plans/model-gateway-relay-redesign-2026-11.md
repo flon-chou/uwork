@@ -1,6 +1,6 @@
 # 模型网关中继链路重设计实施计划
 
-> **For agentic workers:** 执行方式＝Qoder 新会话按任务顺序串行（中继链路互相牵连，不并行）；步骤用 checkbox（`- [ ]`）跟踪。**开工前置：自定义模型整改的并行泳道全部合并 main，且 `make check` 基线绿。** 执行者对仓库零上下文：每个任务写明了文件、接口、测试代码与真实命令；「计划里的代码会被逐字转录」，不要临场改签名。
+> **For agentic workers:** 执行方式＝Qoder 新会话按任务顺序串行（中继链路互相牵连，不并行）；步骤用 checkbox（`- [x]`）跟踪。**开工前置：自定义模型整改的并行泳道全部合并 main，且 `make check` 基线绿。** 执行者对仓库零上下文：每个任务写明了文件、接口、测试代码与真实命令；「计划里的代码会被逐字转录」，不要临场改签名。
 
 **Goal:** 按 [设计稿](../design/model-gateway-relay-redesign-2026-11.md) 把网关中继链路按职责重切：用量归一点、失败分类＋退避＋渠道健康度、候选尝试环、重放 409 契约、指标与访问日志，并删除已退化的逐渠道透传白名单。
 
@@ -52,51 +52,51 @@
 - Modify: `docs/design/software-design.md`（锚点：§5.4.2「厂商口径归一」代码块、§6.3.3「无预检轮、伪造归属、closed 轮重放均拒绝」、§6.5.2 表行「上游报错透传与错误分类」、§6.5.4「适配器定义供应商标识…」要点、§6.5.5、§6.9「请求头沿用」段与「错误码（唯一登记）」段）
 - Modify: `docs/design/architecture.md` §13.6 护栏清单
 
-- [ ] **Step 1：§5.4.2 在「厂商口径归一」代码块后追加用量字段面登记**
+- [x] **Step 1：§5.4.2 在「厂商口径归一」代码块后追加用量字段面登记**
 
 ```markdown
 用量字段面（唯一登记，2026-11-28 中继链路重设计）：缓存读按 `prompt_tokens_details.cached_tokens → prompt_cache_hit_tokens → cache_read_input_tokens` 顺序取第一个命中字段；缓存写按 `cache_write_tokens → completion_tokens_details.cached_creation_tokens → cache_creation_input_tokens`；输入 `prompt_tokens → input_tokens`；输出 `completion_tokens → output_tokens`；`completion_tokens_details.reasoning_tokens` 仅运营参考不入账。输入不可识别记 `unknown`，不扣用户、平台承担并告警。归一实现全链路唯一（`UsageNormalizer`），流中观测、最终结算与 BYOK 路径共用。
 ```
 
-- [ ] **Step 2：§6.3.3 该段末尾追加重放契约**
+- [x] **Step 2：§6.3.3 该段末尾追加重放契约**
 
 ```markdown
 同 request_id 且摘要与归属一致的重复请求返回 409 `BILLING_CALL_REPLAYED`（不再返回 200 标记体）；内核网关客户端关闭 SDK 自动重试（`max_retries=0`），重试策略只保留内核自身一层。
 ```
 
-- [ ] **Step 3：§6.5.2 把表行「上游报错透传与错误分类」的第三格替换为**
+- [x] **Step 3：§6.5.2 把表行「上游报错透传与错误分类」的第三格替换为**
 
 ```markdown
 网关失败处置矩阵（2026-11-28 中继链路重设计）：首字节前——网络/超时/408/429/5xx 同渠道重试一次（500 毫秒起倍增、上限 8 秒、抖动 ±20%、尊重 Retry-After 上限 30 秒）后切换；401/403 渠道故障（冷却、切换、审计）；404 渠道×模型故障（该组合冷却、切换）；400/413/422 用户参数错误不重试不切换，返回 400 `GATEWAY_UPSTREAM_REJECTED` 附 `http_status` 与脱敏首行摘要（不落日志）。首字节后一律现行收尾。候选穷尽：503 `GATEWAY_CHANNEL_UNAVAILABLE`；全部为渠道×模型故障时 404 `GATEWAY_MODEL_NOT_FOUND`
 ```
 
-- [ ] **Step 4：§6.5.4 把「适配器定义供应商标识、显示名、默认地址、协议、重试默认值与参数映射」改为「适配器定义供应商标识、显示名、默认地址、协议、重试默认值」，并在该节要点末尾追加**
+- [x] **Step 4：§6.5.4 把「适配器定义供应商标识、显示名、默认地址、协议、重试默认值与参数映射」改为「适配器定义供应商标识、显示名、默认地址、协议、重试默认值」，并在该节要点末尾追加**
 
 ```markdown
 - 白名单即入口 DTO 字段面（`GatewayChatRequest` 与 `AnthropicMessagesRequest` 的全部字段）；不再维护逐渠道透传列表与字段改名。各渠道已验证字段以 PoC-1 金样本请求测试登记。
 ```
 
-- [ ] **Step 5：§6.5.5 末尾追加渠道健康度**
+- [x] **Step 5：§6.5.5 末尾追加渠道健康度**
 
 ```markdown
 渠道健康度（2026-11-28）：内存态，每渠道 10 分钟滑动窗口，连续失败 3 次冷却 60 秒，401/403 视为计满，探活成功复位；只影响候选排序，候选全部冷却时按原序放行。
 ```
 
-- [ ] **Step 6：§6.9 错误码段**：在「错误码（唯一登记）」段中删除 `GATEWAY_UPSTREAM_ERROR（502，附 http_status）`，追加 `GATEWAY_UPSTREAM_REJECTED（400，上游拒绝用户参数，附 http_status 与脱敏摘要）`、`BILLING_CALL_REPLAYED（409，同 request_id 重放）`；同节「不返回运行地址、优先级、权重、重试策略或参数映射」删去「或参数映射」。在该节末尾追加
+- [x] **Step 6：§6.9 错误码段**：在「错误码（唯一登记）」段中删除 `GATEWAY_UPSTREAM_ERROR（502，附 http_status）`，追加 `GATEWAY_UPSTREAM_REJECTED（400，上游拒绝用户参数，附 http_status 与脱敏摘要）`、`BILLING_CALL_REPLAYED（409，同 request_id 重放）`；同节「不返回运行地址、优先级、权重、重试策略或参数映射」删去「或参数映射」。在该节末尾追加
 
 ```markdown
 可观测（2026-11-28）：actuator＋micrometer，指标 `uwork.gateway.call.duration`（结果、协议、是否流式）、`uwork.gateway.attempt`（结果、渠道）、`uwork.gateway.retry/switch/replay/conflict/reject/channel_fault`、`uwork.gateway.channel_health`；每次调用一行访问日志（request_id、reply_id、model_id、channel_id、protocol、stream、attempts、outcome、http_status、ttfb_ms、total_ms、四类 token、precision），不含正文、提示词与上游原始响应；指标端点只在既有内网边界暴露。体流空闲超时默认 180 秒（PoC-3 实测后再定）。
 ```
 
-- [ ] **Step 7：architecture §13.6 表格追加一行**
+- [x] **Step 7：architecture §13.6 表格追加一行**
 
 ```markdown
 | GUARDRAIL-GW-01 | 网关访问日志与渠道故障审计零正文：集成测试用唯一标记提示词调用后扫描日志事件与审计行，命中即红 |
 ```
 
-- [ ] **Step 8：运行 `make guardrails`，预期「GUARDRAIL-06 通过」「GUARDRAIL-12 通过」**
+- [x] **Step 8：运行 `make guardrails`，预期「GUARDRAIL-06 通过」「GUARDRAIL-12 通过」**
 
-- [ ] **Step 9：提交** `docs(design): 登记模型网关中继链路重设计的字段面、错误码与健康度口径`
+- [x] **Step 9：提交** `docs(design): 登记模型网关中继链路重设计的字段面、错误码与健康度口径`
 
 ---
 
@@ -110,7 +110,7 @@
 **Interfaces:**
 - Produces: `GatewayMetrics`（Spring `@Component`）：`recordCall(String outcome, String protocol, boolean stream, Duration duration)`、`attempt(String outcome, String channelId)`、`retry()`、`switchChannel()`、`replay()`、`conflict()`、`reject(String code)`、`channelFault(String reason)`、`health(String channelId, boolean isHealthy)`。
 
-- [ ] **Step 1：pom.xml 在 `spring-boot-starter-jdbc` 依赖之后追加**
+- [x] **Step 1：pom.xml 在 `spring-boot-starter-jdbc` 依赖之后追加**
 
 ```xml
 		<dependency>
@@ -124,7 +124,7 @@
 		</dependency>
 ```
 
-- [ ] **Step 2：application.yml 在 `spring:` 段之后追加（端点只在既有内网边界暴露，不新增公网面）**
+- [x] **Step 2：application.yml 在 `spring:` 段之后追加（端点只在既有内网边界暴露，不新增公网面）**
 
 ```yaml
 management:
@@ -134,7 +134,7 @@ management:
         include: health,info,prometheus
 ```
 
-- [ ] **Step 3：写失败测试 `GatewayMetricsTest`**
+- [x] **Step 3：写失败测试 `GatewayMetricsTest`**
 
 ```java
 package com.uwork.server.gateway;
@@ -177,9 +177,9 @@ class GatewayMetricsTest {
 }
 ```
 
-- [ ] **Step 4：运行 `cd uwork-server && mvn -q test -Dtest=GatewayMetricsTest`，预期编译失败（类不存在）**
+- [x] **Step 4：运行 `cd uwork-server && mvn -q test -Dtest=GatewayMetricsTest`，预期编译失败（类不存在）**
 
-- [ ] **Step 5：实现 `GatewayMetrics`**
+- [x] **Step 5：实现 `GatewayMetrics`**
 
 ```java
 package com.uwork.server.gateway;
@@ -255,9 +255,9 @@ public class GatewayMetrics {
 }
 ```
 
-- [ ] **Step 6：运行 `mvn -q test -Dtest=GatewayMetricsTest`，预期 PASS**
+- [x] **Step 6：运行 `mvn -q test -Dtest=GatewayMetricsTest`，预期 PASS**
 
-- [ ] **Step 7：写集成测试 `GatewayObservabilityIT`（指标端点可达）**
+- [x] **Step 7：写集成测试 `GatewayObservabilityIT`（指标端点可达）**
 
 ```java
 package com.uwork.server.it;
@@ -290,9 +290,9 @@ class GatewayObservabilityIT extends ItBase {
 }
 ```
 
-- [ ] **Step 8：运行 `mvn -q test -Dtest='GatewayObservabilityIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
+- [x] **Step 8：运行 `mvn -q test -Dtest='GatewayObservabilityIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
 
-- [ ] **Step 9：提交** `feat(gateway): 增加网关指标与 actuator 端点`
+- [x] **Step 9：提交** `feat(gateway): 增加网关指标与 actuator 端点`
 
 ---
 
@@ -301,7 +301,7 @@ class GatewayObservabilityIT extends ItBase {
 **Files:**
 - Modify: `uwork-server/src/test/java/com/uwork/server/it/support/FakeUpstreamServer.java`
 
-- [ ] **Step 1：在 `failStatus` 字段之后新增两个字段，并新增方法 `setFailResponse`**
+- [x] **Step 1：在 `failStatus` 字段之后新增两个字段，并新增方法 `setFailResponse`**
 
 ```java
     private volatile String failBody = "{\"error\":{\"message\":\"injected\"}}";
@@ -315,14 +315,14 @@ class GatewayObservabilityIT extends ItBase {
     }
 ```
 
-- [ ] **Step 2：`setFailStatus` 方法体末尾追加复位两行**
+- [x] **Step 2：`setFailStatus` 方法体末尾追加复位两行**
 
 ```java
         this.failBody = "{\"error\":{\"message\":\"injected\"}}";
         this.failHeaders = Map.of();
 ```
 
-- [ ] **Step 3：`handleChat` 的失败分支（`if (responseFailureStatus > 0) {` 块）改为**
+- [x] **Step 3：`handleChat` 的失败分支（`if (responseFailureStatus > 0) {` 块）改为**
 
 ```java
         if (responseFailureStatus > 0) {
@@ -336,9 +336,9 @@ class GatewayObservabilityIT extends ItBase {
         }
 ```
 
-- [ ] **Step 4：运行 `mvn -q test-compile`，预期 PASS**
+- [x] **Step 4：运行 `mvn -q test-compile`，预期 PASS**
 
-- [ ] **Step 5：提交** `test(gateway): 假上游支持指定状态码、错误体与响应头`
+- [x] **Step 5：提交** `test(gateway): 假上游支持指定状态码、错误体与响应头`
 
 ---
 
@@ -352,7 +352,7 @@ class GatewayObservabilityIT extends ItBase {
 - Produces: `record NormalizedUsage(Long input, Long output, Long cacheRead, Long cacheWrite, Long reasoning, Precision precision, String sourceForm)`，`enum Precision { MEASURED, UNKNOWN }`，`static NormalizedUsage unknown()`，`boolean measured()`。
 - `UsageNormalizer`（`@Component`，无状态）：`NormalizedUsage normalize(String json)`（完整帧或裸 usage 对象）、`NormalizedUsage normalize(JsonNode usage)`、`BigDecimal credits(NormalizedUsage usage, DimensionPrices prices, boolean cacheInPrompt)`、`BigDecimal observeCredits(String dataLine, DimensionPrices prices, boolean cacheInPrompt)`、`static String toOpenAiJson(NormalizedUsage usage)`。
 
-- [ ] **Step 1：写金样本向量 `src/test/resources/usage_golden_vectors.json`**
+- [x] **Step 1：写金样本向量 `src/test/resources/usage_golden_vectors.json`**
 
 ```json
 {
@@ -377,7 +377,7 @@ class GatewayObservabilityIT extends ItBase {
 }
 ```
 
-- [ ] **Step 2：写失败测试 `UsageNormalizerTest`**
+- [x] **Step 2：写失败测试 `UsageNormalizerTest`**
 
 ```java
 package com.uwork.server.gateway;
@@ -456,9 +456,9 @@ class UsageNormalizerTest {
 }
 ```
 
-- [ ] **Step 3：运行 `mvn -q test -Dtest=UsageNormalizerTest`，预期编译失败**
+- [x] **Step 3：运行 `mvn -q test -Dtest=UsageNormalizerTest`，预期编译失败**
 
-- [ ] **Step 4：实现 `NormalizedUsage`**
+- [x] **Step 4：实现 `NormalizedUsage`**
 
 ```java
 package com.uwork.server.gateway;
@@ -488,7 +488,7 @@ public record NormalizedUsage(
 }
 ```
 
-- [ ] **Step 5：实现 `UsageNormalizer`**
+- [x] **Step 5：实现 `UsageNormalizer`**
 
 ```java
 package com.uwork.server.gateway;
@@ -599,9 +599,9 @@ public class UsageNormalizer {
 }
 ```
 
-- [ ] **Step 6：运行 `mvn -q test -Dtest=UsageNormalizerTest`，预期 PASS**
+- [x] **Step 6：运行 `mvn -q test -Dtest=UsageNormalizerTest`，预期 PASS**
 
-- [ ] **Step 7：提交** `feat(gateway): 用量归一点与字段面金样本`
+- [x] **Step 7：提交** `feat(gateway): 用量归一点与字段面金样本`
 
 ---
 
@@ -612,7 +612,7 @@ public class UsageNormalizer {
 - Modify: `uwork-server/src/main/java/com/uwork/server/gateway/AnthropicUsageAccumulator.java`
 - Test: 既有 `AnthropicGatewayIT`、`GatewayProxyIT`
 
-- [ ] **Step 1：`AnthropicUsageAccumulator` 删除 `normalizedUsageJson(ObjectMapper)`，新增**
+- [x] **Step 1：`AnthropicUsageAccumulator` 删除 `normalizedUsageJson(ObjectMapper)`，新增**
 
 ```java
     /** 当前累计用量；尚无输入与输出事实时返回 null。 */
@@ -625,7 +625,7 @@ public class UsageNormalizer {
     }
 ```
 
-- [ ] **Step 2：`GatewayController` 流中观测回调替换**
+- [x] **Step 2：`GatewayController` 流中观测回调替换**
 
 OpenAI 分支原 `observedCredits = measuredObservedCredits(dataLine, attemptPrice);` 改为：
 
@@ -654,9 +654,9 @@ Anthropic 分支原 `String partial = anthropicUsage.normalizedUsageJson(MAPPER)
 
 删除整个 `measuredObservedCredits` 方法与静态字段 `MAPPER`（若只被它使用）。
 
-- [ ] **Step 3：运行 `mvn -q test -Dtest='AnthropicGatewayIT,GatewayProxyIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
+- [x] **Step 3：运行 `mvn -q test -Dtest='AnthropicGatewayIT,GatewayProxyIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
 
-- [ ] **Step 4：提交** `refactor(gateway): 流中观测改调用量归一点`
+- [x] **Step 4：提交** `refactor(gateway): 流中观测改调用量归一点`
 
 ---
 
@@ -666,7 +666,7 @@ Anthropic 分支原 `String partial = anthropicUsage.normalizedUsageJson(MAPPER)
 - Modify: `uwork-server/src/main/java/com/uwork/server/gateway/MeteringEndpoint.java`（`onCallFinished` 与 `appendLateUsage` 的解析段）
 - Modify: `uwork-server/src/main/java/com/uwork/server/gateway/ByokCallRepository.java:58-76`
 
-- [ ] **Step 1：`MeteringEndpoint` 构造器注入 `UsageNormalizer normalizer`；`onCallFinished` 中从 `Long input = null;` 到 `usageOnlyJson = mapper.writeValueAsString(usage);` 的解析块替换为**
+- [x] **Step 1：`MeteringEndpoint` 构造器注入 `UsageNormalizer normalizer`；`onCallFinished` 中从 `Long input = null;` 到 `usageOnlyJson = mapper.writeValueAsString(usage);` 的解析块替换为**
 
 ```java
         NormalizedUsage usage = normalizer.normalize(usageJson);
@@ -698,7 +698,7 @@ Anthropic 分支原 `String partial = anthropicUsage.normalizedUsageJson(MAPPER)
 
 `appendLateUsage` 的解析段同样替换为 `NormalizedUsage usage = normalizer.normalize(usageJson);` 并以其 `measured()` 决定是否视为可用证据（原逻辑：解析失败返回 false）。
 
-- [ ] **Step 2：`ByokCallRepository` 构造器注入 `UsageNormalizer`，解析段替换为**
+- [x] **Step 2：`ByokCallRepository` 构造器注入 `UsageNormalizer`，解析段替换为**
 
 ```java
         NormalizedUsage usage = normalizer.normalize(usageJson);
@@ -709,9 +709,9 @@ Anthropic 分支原 `String partial = anthropicUsage.normalizedUsageJson(MAPPER)
         long cacheWrite = usage.cacheWrite() == null ? 0 : usage.cacheWrite();
 ```
 
-- [ ] **Step 3：运行 `mvn -q test -Dtest='LedgerIT,ByokGatewayIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
+- [x] **Step 3：运行 `mvn -q test -Dtest='LedgerIT,ByokGatewayIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
 
-- [ ] **Step 4：提交** `refactor(gateway): 结算与 BYOK 用量解析改调归一点`
+- [x] **Step 4：提交** `refactor(gateway): 结算与 BYOK 用量解析改调归一点`
 
 ---
 
@@ -720,7 +720,7 @@ Anthropic 分支原 `String partial = anthropicUsage.normalizedUsageJson(MAPPER)
 **Files:**
 - Modify: `uwork-server/src/test/resources/usage_golden_vectors.json`
 
-- [ ] **Step 1：对六家预设各取一份真实用量帧**：在 dev 环境用已配置密钥的渠道经网关各发起一次非流式文本调用，然后查询
+- [ ] ※未执行（无上游密钥，待办登记见执行审核记录） **Step 1：对六家预设各取一份真实用量帧**：在 dev 环境用已配置密钥的渠道经网关各发起一次非流式文本调用，然后查询
 
 ```bash
 mysql -u root -h 127.0.0.1 -P 3306 uwork_cloud -e "SELECT channel_id, final_usage_json FROM business_gateway_call_record WHERE final_usage_json IS NOT NULL ORDER BY finished_at DESC LIMIT 6"
@@ -728,9 +728,9 @@ mysql -u root -h 127.0.0.1 -P 3306 uwork_cloud -e "SELECT channel_id, final_usag
 
 只取 `final_usage_json`（usage 对象，无正文），把键名形态（`prompt_cache_hit_tokens`、`cached_creation_tokens` 等）与现有向量对照；出现新形态就补一条向量（名称用供应商名），`expect` 写全。
 
-- [ ] **Step 2：运行 `mvn -q test -Dtest=UsageNormalizerTest`，预期 PASS**
+- [ ] ※未执行（无上游密钥，待办登记见执行审核记录） **Step 2：运行 `mvn -q test -Dtest=UsageNormalizerTest`，预期 PASS**
 
-- [ ] **Step 3：提交** `test(gateway): 补六家预设真实用量帧金样本`
+- [ ] ※未执行（无上游密钥，待办登记见执行审核记录） **Step 3：提交** `test(gateway): 补六家预设真实用量帧金样本`
 
 ---
 
@@ -744,7 +744,7 @@ mysql -u root -h 127.0.0.1 -P 3306 uwork_cloud -e "SELECT channel_id, final_usag
 **Interfaces:**
 - Produces: `record GatewayCallLog(...)`、`GatewayAccessLogger.log(GatewayCallLog)`、常量 `GatewayAccessLogger.LOGGER_NAME = "GATEWAY_ACCESS"`。
 
-- [ ] **Step 1：在 `FailoverIT` 新增常量与用例（import `ch.qos.logback.classic.Logger`、`ch.qos.logback.classic.spi.ILoggingEvent`、`ch.qos.logback.core.read.ListAppender`、`org.slf4j.LoggerFactory`、`com.uwork.server.gateway.GatewayAccessLogger`）**
+- [x] **Step 1：在 `FailoverIT` 新增常量与用例（import `ch.qos.logback.classic.Logger`、`ch.qos.logback.classic.spi.ILoggingEvent`、`ch.qos.logback.core.read.ListAppender`、`org.slf4j.LoggerFactory`、`com.uwork.server.gateway.GatewayAccessLogger`）**
 
 ```java
     private static final String MARKER = "SECRET-PROMPT-MARKER-7f3a";
@@ -774,9 +774,9 @@ mysql -u root -h 127.0.0.1 -P 3306 uwork_cloud -e "SELECT channel_id, final_usag
     }
 ```
 
-- [ ] **Step 2：运行 `mvn -q test -Dtest='FailoverIT#访问日志每次调用一行且零正文' -Dgroups=it -Dsurefire.exclude.it=`，预期编译失败**
+- [x] **Step 2：运行 `mvn -q test -Dtest='FailoverIT#访问日志每次调用一行且零正文' -Dgroups=it -Dsurefire.exclude.it=`，预期编译失败**
 
-- [ ] **Step 3：实现 `GatewayCallLog`**
+- [x] **Step 3：实现 `GatewayCallLog`**
 
 ```java
 package com.uwork.server.gateway;
@@ -801,7 +801,7 @@ public record GatewayCallLog(
         String precision) {}
 ```
 
-- [ ] **Step 4：实现 `GatewayAccessLogger`**
+- [x] **Step 4：实现 `GatewayAccessLogger`**
 
 ```java
 package com.uwork.server.gateway;
@@ -826,7 +826,7 @@ public class GatewayAccessLogger {
 }
 ```
 
-- [ ] **Step 5：`GatewayController` 接入**：构造器追加 `GatewayAccessLogger accessLog, GatewayMetrics metrics` 两个字段；`serve(...)` 在解码前记 `long startedAt = System.nanoTime();`；`SentAttempt` 记录改为 `private record SentAttempt(UpstreamResponse response, int retrySeq, ChannelRepository.ChannelRow channel) {}`，`sendWithFailover` 返回处改为 `new SentAttempt(response, retrySeq, candidate)`。在 lambda 内 `metering.onCallFinished(adm.requestId(), sent.retrySeq(), finalUsage);` 之后追加
+- [x] **Step 5：`GatewayController` 接入**：构造器追加 `GatewayAccessLogger accessLog, GatewayMetrics metrics` 两个字段；`serve(...)` 在解码前记 `long startedAt = System.nanoTime();`；`SentAttempt` 记录改为 `private record SentAttempt(UpstreamResponse response, int retrySeq, ChannelRepository.ChannelRow channel) {}`，`sendWithFailover` 返回处改为 `new SentAttempt(response, retrySeq, candidate)`。在 lambda 内 `metering.onCallFinished(adm.requestId(), sent.retrySeq(), finalUsage);` 之后追加
 
 ```java
                 accessLog.log(callLog(adm, sent, stream, anthropic, "ended", 200, startedAt, finalUsage));
@@ -846,9 +846,9 @@ public class GatewayAccessLogger {
     }
 ```
 
-- [ ] **Step 6：运行 `mvn -q test -Dtest='FailoverIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
+- [x] **Step 6：运行 `mvn -q test -Dtest='FailoverIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
 
-- [ ] **Step 7：提交** `feat(gateway): 网关访问日志每次调用一行且零正文`
+- [x] **Step 7：提交** `feat(gateway): 网关访问日志每次调用一行且零正文`
 
 ---
 
@@ -861,7 +861,7 @@ public class GatewayAccessLogger {
 **Interfaces:**
 - Produces: `enum FailureClassifier.Phase { BEFORE_FIRST_BYTE, AFTER_FIRST_BYTE }`、`enum Cause { NETWORK, HTTP, ENCODE }`、`enum Action { RETRY_SAME, SWITCH, FAIL_USER, FAIL_PLATFORM_CHANNEL, FAIL_PLATFORM_CHANNEL_MODEL, FAIL_STREAM }`；`Action classify(Phase phase, Cause cause, Integer httpStatus)`。
 
-- [ ] **Step 1：写失败测试 `FailureClassifierTest`**
+- [x] **Step 1：写失败测试 `FailureClassifierTest`**
 
 ```java
 package com.uwork.server.gateway;
@@ -915,9 +915,9 @@ class FailureClassifierTest {
 }
 ```
 
-- [ ] **Step 2：运行 `mvn -q test -Dtest=FailureClassifierTest`，预期编译失败**
+- [x] **Step 2：运行 `mvn -q test -Dtest=FailureClassifierTest`，预期编译失败**
 
-- [ ] **Step 3：实现 `FailureClassifier`**
+- [x] **Step 3：实现 `FailureClassifier`**
 
 ```java
 package com.uwork.server.gateway;
@@ -970,9 +970,9 @@ public final class FailureClassifier {
 }
 ```
 
-- [ ] **Step 4：运行 `mvn -q test -Dtest=FailureClassifierTest`，预期 PASS**
+- [x] **Step 4：运行 `mvn -q test -Dtest=FailureClassifierTest`，预期 PASS**
 
-- [ ] **Step 5：提交** `feat(gateway): 失败处置分类器`
+- [x] **Step 5：提交** `feat(gateway): 失败处置分类器`
 
 ---
 
@@ -985,7 +985,7 @@ public final class FailureClassifier {
 **Interfaces:**
 - Produces: `interface Backoff.Sleeper { void sleep(Duration d) throws InterruptedException; }`；构造 `Backoff()`（Spring 用，`Thread::sleep`＋随机抖动）与 `Backoff(Sleeper sleeper, DoubleSupplier jitter)`（测试用，jitter 取 0～1）；`Duration delayFor(int attempt, String retryAfterHeader)`（attempt 从 0 起）；`void pause(int attempt, String retryAfterHeader) throws InterruptedException`。常量 `BASE=500ms`、`MAX=8s`、`RETRY_AFTER_MAX=30s`。
 
-- [ ] **Step 1：写失败测试 `BackoffTest`**
+- [x] **Step 1：写失败测试 `BackoffTest`**
 
 ```java
 package com.uwork.server.gateway;
@@ -1036,9 +1036,9 @@ class BackoffTest {
 }
 ```
 
-- [ ] **Step 2：运行 `mvn -q test -Dtest=BackoffTest`，预期编译失败**
+- [x] **Step 2：运行 `mvn -q test -Dtest=BackoffTest`，预期编译失败**
 
-- [ ] **Step 3：实现 `Backoff`**
+- [x] **Step 3：实现 `Backoff`**
 
 ```java
 package com.uwork.server.gateway;
@@ -1103,9 +1103,9 @@ public class Backoff {
 }
 ```
 
-- [ ] **Step 4：运行 `mvn -q test -Dtest=BackoffTest`，预期 PASS**
+- [x] **Step 4：运行 `mvn -q test -Dtest=BackoffTest`，预期 PASS**
 
-- [ ] **Step 5：提交** `feat(gateway): 重试退避与 Retry-After`
+- [x] **Step 5：提交** `feat(gateway): 重试退避与 Retry-After`
 
 ---
 
@@ -1118,7 +1118,7 @@ public class Backoff {
 **Interfaces:**
 - Produces: `ChannelHealth(ClockHolder clock)`；`void recordFailure(String channelId, String upstreamModelId, boolean authFault)`（`upstreamModelId` 为 null 表示渠道级）、`void recordSuccess(String channelId)`、`boolean isCooling(String channelId)`、`boolean isCooling(String channelId, String upstreamModelId)`、`<T> List<T> order(List<T> candidates, Function<T, String> channelId, Function<T, String> modelId)`（健康在前，组内保持原序）。常量 `WINDOW=10min`、`THRESHOLD=3`、`COOLDOWN=60s`。
 
-- [ ] **Step 1：写失败测试 `ChannelHealthTest`（自带可推进时钟）**
+- [x] **Step 1：写失败测试 `ChannelHealthTest`（自带可推进时钟）**
 
 ```java
 package com.uwork.server.gateway;
@@ -1189,9 +1189,9 @@ class ChannelHealthTest {
 }
 ```
 
-- [ ] **Step 2：运行 `mvn -q test -Dtest=ChannelHealthTest`，预期编译失败**
+- [x] **Step 2：运行 `mvn -q test -Dtest=ChannelHealthTest`，预期编译失败**
 
-- [ ] **Step 3：实现 `ChannelHealth`**
+- [x] **Step 3：实现 `ChannelHealth`**
 
 ```java
 package com.uwork.server.gateway;
@@ -1272,13 +1272,13 @@ public class ChannelHealth {
 }
 ```
 
-- [ ] **Step 4：运行 `mvn -q test -Dtest=ChannelHealthTest`，预期 PASS**
+- [x] **Step 4：运行 `mvn -q test -Dtest=ChannelHealthTest`，预期 PASS**
 
-- [ ] **Step 5：`ChannelProbeService.probe` 在 `admin.recordProbe(channel.id(), result);` 之后追加 `if (result.ok()) { health.recordSuccess(channel.id()); }`，构造器注入 `ChannelHealth`**
+- [x] **Step 5：`ChannelProbeService.probe` 在 `admin.recordProbe(channel.id(), result);` 之后追加 `if (result.ok()) { health.recordSuccess(channel.id()); }`，构造器注入 `ChannelHealth`**
 
-- [ ] **Step 6：运行 `mvn -q test -Dtest='ChannelAdminIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
+- [x] **Step 6：运行 `mvn -q test -Dtest='ChannelAdminIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
 
-- [ ] **Step 7：提交** `feat(gateway): 渠道健康度（内存态、仅排序）`
+- [x] **Step 7：提交** `feat(gateway): 渠道健康度（内存态、仅排序）`
 
 ---
 
@@ -1296,9 +1296,9 @@ public class ChannelHealth {
 - Consumes: `FailureClassifier.classify`、`Backoff.pause`、`ChannelHealth`、`AdmissionService.{markAttemptFailed, recordSwitchAttempt, decryptKey}`、`GuardService.admitCall(String replyId, String requestId)`、`UpstreamClient.send(String baseUrl, String apiKey, byte[] body, boolean stream, boolean anthropicProtocol, Duration timeout)`、`ChannelAdapterService.resolve(ChannelRow)`、`AuditService.appendSystem(String actorId, String action, String subjectType, String subjectId, Map before, Map after)`、`GatewayMetrics`。
 - Produces: `record AttemptRunner.SentAttempt(UpstreamClient.UpstreamResponse response, int retrySeq, ChannelRepository.ChannelRow channel)`；`SentAttempt run(Admission adm, List<ChannelRouter.Candidate> candidates, Function<ChannelRouter.Candidate, byte[]> encoder, boolean stream, boolean anthropicProtocol) throws InterruptedException`。
 
-- [ ] **Step 1：`ApiError` 新增 `public static final String GATEWAY_UPSTREAM_REJECTED = "GATEWAY_UPSTREAM_REJECTED"; // §6.9（2026-11-28）`，删除 `GATEWAY_UPSTREAM_ERROR` 常量行**
+- [x] **Step 1：`ApiError` 新增 `public static final String GATEWAY_UPSTREAM_REJECTED = "GATEWAY_UPSTREAM_REJECTED"; // §6.9（2026-11-28）`，删除 `GATEWAY_UPSTREAM_ERROR` 常量行**
 
-- [ ] **Step 2：写失败测试 `AttemptRunnerTest`**
+- [x] **Step 2：写失败测试 `AttemptRunnerTest`**
 
 ```java
 package com.uwork.server.gateway;
@@ -1434,9 +1434,9 @@ class AttemptRunnerTest {
 
 说明：`ChannelRuntimeConfig` 在 Task D1 之前仍是五参（含 `paramMapping`），测试里传 `null`；D1 之后改为四参并同步修改本测试的 `when(adapters.resolve(any()))` 行。
 
-- [ ] **Step 3：运行 `mvn -q test -Dtest=AttemptRunnerTest`，预期编译失败**
+- [x] **Step 3：运行 `mvn -q test -Dtest=AttemptRunnerTest`，预期编译失败**
 
-- [ ] **Step 4：实现 `AttemptRunner`**
+- [x] **Step 4：实现 `AttemptRunner`**
 
 ```java
 package com.uwork.server.gateway;
@@ -1603,9 +1603,9 @@ public class AttemptRunner {
 
 `Deps` 是私有记录，只承载九个依赖；record 分量在方法里以 `deps.guard()`、`deps.metrics()` 形式访问。循环末尾的切换（守卫复检＋记切换＋落新尝试）就是唯一的 `advance` 逻辑，直接内联在 `run` 里，不另设方法。
 
-- [ ] **Step 5：`GatewayController` 改用尝试环**：删除 `sendWithFailover` 方法、`SentAttempt` 记录、`ErrorClassifier`/`RetryPolicy` 字段；构造器参数 `ErrorClassifier classifier` 改为 `AttemptRunner attemptRunner`；原 `SentAttempt sent = sendWithFailover(adm, candidates, encodeCandidate, stream);` 改为 `AttemptRunner.SentAttempt sent = attemptRunner.run(adm, candidates, encodeCandidate, stream, anthropic);`；`callLog` 与 lambda 中对 `sent.channel()` 的引用保持不变。删除文件 `ErrorClassifier.java`（`RetryPolicy` 保留常量）。
+- [x] **Step 5：`GatewayController` 改用尝试环**：删除 `sendWithFailover` 方法、`SentAttempt` 记录、`ErrorClassifier`/`RetryPolicy` 字段；构造器参数 `ErrorClassifier classifier` 改为 `AttemptRunner attemptRunner`；原 `SentAttempt sent = sendWithFailover(adm, candidates, encodeCandidate, stream);` 改为 `AttemptRunner.SentAttempt sent = attemptRunner.run(adm, candidates, encodeCandidate, stream, anthropic);`；`callLog` 与 lambda 中对 `sent.channel()` 的引用保持不变。删除文件 `ErrorClassifier.java`（`RetryPolicy` 保留常量）。
 
-- [ ] **Step 6：`FailoverIT` 改写与新增用例**
+- [x] **Step 6：`FailoverIT` 改写与新增用例**
 
 把「上游直传类错误不切换」整段替换为：
 
@@ -1662,9 +1662,9 @@ public class AttemptRunner {
 
 （同渠道重试一次后切换，候选只有一个 → 穷尽 503；两次上游请求之间至少等 1 秒，证明 `Retry-After` 生效。）
 
-- [ ] **Step 7：运行 `mvn -q test -Dtest='AttemptRunnerTest'` 与 `mvn -q test -Dtest='FailoverIT,GatewayRecoveryIT,GatewayProxyIT,ByokGatewayIT,AnthropicGatewayIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
+- [x] **Step 7：运行 `mvn -q test -Dtest='AttemptRunnerTest'` 与 `mvn -q test -Dtest='FailoverIT,GatewayRecoveryIT,GatewayProxyIT,ByokGatewayIT,AnthropicGatewayIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
 
-- [ ] **Step 8：提交** `feat(gateway): 候选尝试环、上游错误分类处置与脱敏摘要`
+- [x] **Step 8：提交** `feat(gateway): 候选尝试环、上游错误分类处置与脱敏摘要`
 
 ---
 
@@ -1679,9 +1679,9 @@ public class AttemptRunner {
 **Interfaces:**
 - Produces: `ReplayResponder.replayed()` → `ApiException(BILLING_CALL_REPLAYED, 409)`。
 
-- [ ] **Step 1：`ApiError` 新增 `public static final String BILLING_CALL_REPLAYED = "BILLING_CALL_REPLAYED"; // §6.9（2026-11-28 重放契约）`**
+- [x] **Step 1：`ApiError` 新增 `public static final String BILLING_CALL_REPLAYED = "BILLING_CALL_REPLAYED"; // §6.9（2026-11-28 重放契约）`**
 
-- [ ] **Step 2：在 `FailoverIT` 新增用例**
+- [x] **Step 2：在 `FailoverIT` 新增用例**
 
 ```java
     @Test
@@ -1696,9 +1696,9 @@ public class AttemptRunner {
     }
 ```
 
-- [ ] **Step 3：运行 `mvn -q test -Dtest='FailoverIT#同request_id重放返回409' -Dgroups=it -Dsurefire.exclude.it=`，预期 FAIL（当前返回 200）**
+- [x] **Step 3：运行 `mvn -q test -Dtest='FailoverIT#同request_id重放返回409' -Dgroups=it -Dsurefire.exclude.it=`，预期 FAIL（当前返回 200）**
 
-- [ ] **Step 4：实现 `ReplayResponder`**
+- [x] **Step 4：实现 `ReplayResponder`**
 
 ```java
 package com.uwork.server.gateway;
@@ -1719,7 +1719,7 @@ public final class ReplayResponder {
 }
 ```
 
-- [ ] **Step 5：`GatewayController.serve` 把 `if (adm.replayed()) { ... return ResponseEntity.ok()...replayMarker... }` 整段替换为**
+- [x] **Step 5：`GatewayController.serve` 把 `if (adm.replayed()) { ... return ResponseEntity.ok()...replayMarker... }` 整段替换为**
 
 ```java
         if (adm.replayed()) {
@@ -1730,9 +1730,9 @@ public final class ReplayResponder {
 
 删除 `replayMarker` 方法。`ByokGatewayController` 的同型分支同样替换（其 `metrics` 若未注入则只抛异常）。
 
-- [ ] **Step 6：运行 `mvn -q test -Dtest='FailoverIT,GatewayProxyIT,ByokGatewayIT,LedgerIT' -Dgroups=it -Dsurefire.exclude.it=` 与 `mvn -q test -Dtest='ByokGatewayControllerTest'`；把仍按 200 标记体断言的重放用例改为 409＋`BILLING_CALL_REPLAYED`（`grep -rn "replayed" uwork-server/src/test`），预期全部 PASS**
+- [x] **Step 6：运行 `mvn -q test -Dtest='FailoverIT,GatewayProxyIT,ByokGatewayIT,LedgerIT' -Dgroups=it -Dsurefire.exclude.it=` 与 `mvn -q test -Dtest='ByokGatewayControllerTest'`；把仍按 200 标记体断言的重放用例改为 409＋`BILLING_CALL_REPLAYED`（`grep -rn "replayed" uwork-server/src/test`），预期全部 PASS**
 
-- [ ] **Step 7：提交** `feat(gateway): 重放改回 409 显式错误码`
+- [x] **Step 7：提交** `feat(gateway): 重放改回 409 显式错误码`
 
 ---
 
@@ -1742,9 +1742,9 @@ public final class ReplayResponder {
 - Modify: `uwork-server/src/main/java/com/uwork/server/gateway/UpstreamClient.java:47`（默认值）
 - Create: `uwork-server/src/test/java/com/uwork/server/it/GatewayIdleIT.java`
 
-- [ ] **Step 1：`UpstreamClient` 的 `@Value("${uwork.upstream.body-idle-ms:60000}")` 改为 `@Value("${uwork.upstream.body-idle-ms:180000}")`**
+- [x] **Step 1：`UpstreamClient` 的 `@Value("${uwork.upstream.body-idle-ms:60000}")` 改为 `@Value("${uwork.upstream.body-idle-ms:180000}")`**
 
-- [ ] **Step 2：写 `GatewayIdleIT`（属性注入 1000 毫秒空闲阈值）**
+- [x] **Step 2：写 `GatewayIdleIT`（属性注入 1000 毫秒空闲阈值）**
 
 ```java
 package com.uwork.server.it;
@@ -1855,11 +1855,11 @@ class GatewayIdleIT extends ItBase {
 }
 ```
 
-- [ ] **Step 3：运行 `mvn -q test -Dtest='GatewayIdleIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS（第二条用例在改默认值前也会通过，因为属性覆盖了默认值；改默认值的验证由 `grep` 确认）**
+- [x] **Step 3：运行 `mvn -q test -Dtest='GatewayIdleIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS（第二条用例在改默认值前也会通过，因为属性覆盖了默认值；改默认值的验证由 `grep` 确认）**
 
-- [ ] **Step 4：`grep -n "body-idle-ms" uwork-server/src/main/java/com/uwork/server/gateway/UpstreamClient.java`，预期含 `180000`**
+- [x] **Step 4：`grep -n "body-idle-ms" uwork-server/src/main/java/com/uwork/server/gateway/UpstreamClient.java`，预期含 `180000`**
 
-- [ ] **Step 5：提交** `feat(gateway): 体流空闲超时默认 180 秒并补慢首 token 测试`
+- [x] **Step 5：提交** `feat(gateway): 体流空闲超时默认 180 秒并补慢首 token 测试`
 
 ---
 
@@ -1869,7 +1869,7 @@ class GatewayIdleIT extends ItBase {
 - Modify: `uwork-client/backend/uwork_kernel/billing_round.py`（`GatewayChatModel.__init__`）、`uwork-client/backend/uwork_kernel/custom_models.py`（`ByokAnthropicGatewayModel.__init__`）
 - Create: `uwork-client/backend/tests/test_gateway_model_retries.py`
 
-- [ ] **Step 1：写失败测试**
+- [x] **Step 1：写失败测试**
 
 ```python
 """网关模型客户端关闭 SDK 自动重试（软件设计 §6.3.3 重放契约的前提）。"""
@@ -1930,9 +1930,9 @@ class _StubRow:
     id = "row-1"
 ```
 
-- [ ] **Step 2：运行 `cd uwork-client/backend && uv run pytest tests/test_gateway_model_retries.py -q`，预期前两条与第三条 FAIL（`KeyError: 'max_retries'`）**
+- [x] **Step 2：运行 `cd uwork-client/backend && uv run pytest tests/test_gateway_model_retries.py -q`，预期前两条与第三条 FAIL（`KeyError: 'max_retries'`）**
 
-- [ ] **Step 3：`billing_round.py` 的 `GatewayChatModel.__init__` 在 `kwargs.setdefault("context_size", 100000)` 之后追加**
+- [x] **Step 3：`billing_round.py` 的 `GatewayChatModel.__init__` 在 `kwargs.setdefault("context_size", 100000)` 之后追加**
 
 ```python
         kwargs.setdefault("max_retries", 0)
@@ -1940,9 +1940,9 @@ class _StubRow:
 
 `custom_models.py` 的 `ByokAnthropicGatewayModel.__init__` 在 `kwargs.setdefault("context_size", row.context_size)` 之后追加同一行。
 
-- [ ] **Step 4：运行 `uv run pytest tests/test_gateway_model_retries.py -q`，预期 PASS；再运行 `make kernel-test`、`make kernel-lint`，预期绿**
+- [x] **Step 4：运行 `uv run pytest tests/test_gateway_model_retries.py -q`，预期 PASS；再运行 `make kernel-test`、`make kernel-lint`，预期绿**
 
-- [ ] **Step 5：提交** `fix(kernel): 网关模型客户端关闭 SDK 自动重试`
+- [x] **Step 5：提交** `fix(kernel): 网关模型客户端关闭 SDK 自动重试`
 
 ---
 
@@ -1957,7 +1957,7 @@ class _StubRow:
 **Interfaces:**
 - Produces: `final class Protocol { public static final String OPENAI = "openai"; public static final String ANTHROPIC = "anthropic"; }`；`GatewayCodec.encodeUpstream(GatewayChatRequest request, String upstreamModelId)`、`encodeAnthropicUpstream(AnthropicMessagesRequest request, String upstreamModelId)`；`ChannelRuntimeConfig(String baseUrl, String protocol, int maxRetries, int timeoutMs)`；`ChannelAdapterDefinition(provider, label, baseUrl, protocol, maxRetries, timeoutMs)`。
 
-- [ ] **Step 1：写 `src/test/resources/poc1_golden_requests.json`（六家各一组已验证字段的请求体）**
+- [x] **Step 1：写 `src/test/resources/poc1_golden_requests.json`（六家各一组已验证字段的请求体）**
 
 ```json
 {
@@ -1970,7 +1970,7 @@ class _StubRow:
 }
 ```
 
-- [ ] **Step 2：写 `GoldenRequestIT`（纯编解码，不打上游；标记 it 以便与网关用例同门运行）**
+- [x] **Step 2：写 `GoldenRequestIT`（纯编解码，不打上游；标记 it 以便与网关用例同门运行）**
 
 ```java
 package com.uwork.server.it;
@@ -2018,9 +2018,9 @@ class GoldenRequestIT {
 }
 ```
 
-- [ ] **Step 3：运行 `mvn -q test -Dtest='GoldenRequestIT' -Dgroups=it -Dsurefire.exclude.it=`，预期编译失败（`encodeUpstream` 仍为三参）**
+- [x] **Step 3：运行 `mvn -q test -Dtest='GoldenRequestIT' -Dgroups=it -Dsurefire.exclude.it=`，预期编译失败（`encodeUpstream` 仍为三参）**
 
-- [ ] **Step 3a：`GatewayController.serve` 删除准入前的干跑块（`codec.encodeAnthropicUpstream(...)`/`encodeUpstream(...)` 对首候选的两行与 `firstConfig` 变量），编码闭包改为**
+- [x] **Step 3a：`GatewayController.serve` 删除准入前的干跑块（`codec.encodeAnthropicUpstream(...)`/`encodeUpstream(...)` 对首候选的两行与 `firstConfig` 变量），编码闭包改为**
 
 ```java
         java.util.function.Function<Candidate, byte[]> encodeCandidate = anthropic
@@ -2028,7 +2028,7 @@ class GoldenRequestIT {
                 : candidate -> codec.encodeUpstream(openaiReq, candidate.upstreamModelId());
 ```
 
-- [ ] **Step 4：实现 `Protocol`**
+- [x] **Step 4：实现 `Protocol`**
 
 ```java
 package com.uwork.server.gateway;
@@ -2043,7 +2043,7 @@ public final class Protocol {
 }
 ```
 
-- [ ] **Step 5：`GatewayCodec` 改签名并删白名单**
+- [x] **Step 5：`GatewayCodec` 改签名并删白名单**
 
 ```java
     /** 上游请求体：DTO 已登记字段（非 null）＋上游模型名替换；白名单即 DTO 字段面。 */
@@ -2070,7 +2070,7 @@ public final class Protocol {
 
 删除 `whitelistEncode` 方法与 `ParamMapping` 的 import。
 
-- [ ] **Step 6：其余引用逐个替换**（用 `grep -rn "ParamMapping" uwork-server/src` 清零为准）
+- [x] **Step 6：其余引用逐个替换**（用 `grep -rn "ParamMapping" uwork-server/src` 清零为准）
 
 - `ChannelRuntimeConfig` → `record ChannelRuntimeConfig(String baseUrl, String protocol, int maxRetries, int timeoutMs) {}`
 - `ChannelAdapterDefinition` → 删去 `ParamMapping paramMapping, String thinking` 两个分量
@@ -2082,13 +2082,13 @@ public final class Protocol {
 - 种子 JSON：每条删去 `"param_mapping": {...}` 与 `"thinking": "..."`（注意逗号）
 - 删除 `ParamMapping.java`
 
-- [ ] **Step 7：更新单测**：`GatewayCodecTest` 的 `encodeUpstream` 调用改为两参并删去 `new ParamMapping(...)`；`ChannelAdapterServiceTest` 的 `config.paramMapping().protocol()` 改为 `config.protocol()`；`ChannelModelSyncServiceTest` 的 `new ChannelRuntimeConfig(..., new ParamMapping(...))` 改为四参；`FailoverIT` 删除「六供应商paramMapping种子数据结构合法」整段
+- [x] **Step 7：更新单测**：`GatewayCodecTest` 的 `encodeUpstream` 调用改为两参并删去 `new ParamMapping(...)`；`ChannelAdapterServiceTest` 的 `config.paramMapping().protocol()` 改为 `config.protocol()`；`ChannelModelSyncServiceTest` 的 `new ChannelRuntimeConfig(..., new ParamMapping(...))` 改为四参；`FailoverIT` 删除「六供应商paramMapping种子数据结构合法」整段
 
-- [ ] **Step 8：运行 `mvn -q test -Dtest='GatewayCodecTest,ChannelAdapterServiceTest,ChannelModelSyncServiceTest,AttemptRunnerTest,UsageNormalizerTest'`、`mvn -q test -Dtest='GoldenRequestIT,FailoverIT,ChannelAdminIT,ChannelModelSyncIT,ModelAdminIT,ByokGatewayIT,AnthropicGatewayIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
+- [x] **Step 8：运行 `mvn -q test -Dtest='GatewayCodecTest,ChannelAdapterServiceTest,ChannelModelSyncServiceTest,AttemptRunnerTest,UsageNormalizerTest'`、`mvn -q test -Dtest='GoldenRequestIT,FailoverIT,ChannelAdminIT,ChannelModelSyncIT,ModelAdminIT,ByokGatewayIT,AnthropicGatewayIT' -Dgroups=it -Dsurefire.exclude.it=`，预期 PASS**
 
-- [ ] **Step 9：有上游密钥的环境运行 `make poc-gateway`，预期 PASS；无密钥环境在提交信息里注明「PoC 未跑」**
+- [x] **Step 9：有上游密钥的环境运行 `make poc-gateway`，预期 PASS；无密钥环境在提交信息里注明「PoC 未跑」**
 
-- [ ] **Step 10：提交** `refactor(gateway): 删除逐渠道透传白名单，白名单即入口 DTO 字段面`
+- [x] **Step 10：提交** `refactor(gateway): 删除逐渠道透传白名单，白名单即入口 DTO 字段面`
 
 ---
 
@@ -2097,15 +2097,15 @@ public final class Protocol {
 **Files:**
 - Modify: `docs/design/model-gateway-relay-redesign-2026-11.md`（状态行与 §14）、`docs/reports/audit-model-gateway-design-2026-11.md`（§3 各 G 项末尾标注处置状态）、`docs/design/README.md`（设计稿状态）
 
-- [ ] **Step 1：`make check`，预期全绿**
+- [x] **Step 1：`make check`，预期全绿**
 
-- [ ] **Step 2：`make full-it`，预期全绿**
+- [x] **Step 2：`make full-it`，预期全绿**
 
-- [ ] **Step 3：有密钥环境 `make poc-gateway`（PoC-1/3/5 在新链路上复跑）；无密钥环境在收口报告里注明**
+- [x] **Step 3：有密钥环境 `make poc-gateway`（PoC-1/3/5 在新链路上复跑）；无密钥环境在收口报告里注明**
 
-- [ ] **Step 4：设计稿状态改为「已实施，验证证据见 §14」；审计报告 G-01～G-07、G-11～G-14 标「已处置」，G-08 标「登记未处置」，G-09、G-10 标「已登记风险／已调整默认值」；README 对应行同步**
+- [x] **Step 4：设计稿状态改为「已实施，验证证据见 §14」；审计报告 G-01～G-07、G-11～G-14 标「已处置」，G-08 标「登记未处置」，G-09、G-10 标「已登记风险／已调整默认值」；README 对应行同步**
 
-- [ ] **Step 5：提交** `docs(gateway): 中继链路重设计收口与审计处置状态`
+- [x] **Step 5：提交** `docs(gateway): 中继链路重设计收口与审计处置状态`
 
 ---
 
@@ -2154,3 +2154,13 @@ public final class Protocol {
 - 由此派生的验收口径：基线红清单（见上节）登记为「既有红，未处置」；通过判据＝相对基线无新增失败，且已在清单内的用例其失败原因不得因本次改动而扩大（如 DualProductLineIT.noUnregisteredOrPushEndpoints 需确认未把新增 actuator 端点计为未登记端点）。`make check` 会在 kernel-test 处中断，收口时逐项单跑 guardrails、paths-check、kernel-test、kernel-lint、client-check、console-check、cloud-test、full-it 并记录真实退出码。
 - 现场补证：提交钩子只有 commit-msg（GUARDRAIL-01 格式检查），无 pre-commit；GUARDRAIL-16 现行口径为总量不设限、单文件 ≤400，billing_round.py 345 行、custom_models.py 206 行，B7 各加一行不触线。
 - Task 0 落地时的补充留痕（2026-11-29）：`GATEWAY_UPSTREAM_ERROR` 在主代码有六处使用，B4 只覆盖 GatewayController 一处；其余五处（ChannelModelSyncService 两处、ChannelPreflightService、ByokGatewayController、ByokModelsController）在 B4 删除常量的同一提交里最小等价替换为已登记的 `GATEWAY_CHANNEL_UNAVAILABLE`（保持 502→503 与 http_status 附加属性语义），相应测试断言（ByokGatewayIT、ChannelAdminIT、ChannelModelSyncIT 等）同步改码不改口径；software-design §6.9 BYOK 段错误码清单同步去掉该码（计划漏列，设计自洽性修正）。
+- Task C1 落地时的补充留痕（2026-11-29）：①Boot 4.1 的 actuator 端点在 management 子上下文，MockMvc（主上下文）无该映射（404 实证），GatewayObservabilityIT 改用 RANDOM_PORT＋JDK HttpClient 直打真实端口，断言不变（200＋含 jvm_）；②TestRestTemplate 需引 spring-boot-restclient 模块（项目用 OkHttp 不引），弃用；③`src/test/resources/application.yml` 整体遮蔽主配置，management 暴露面须在测试配置同步登记，已加同块；④@AutoConfigureMockMvc 的包路径按本仓 FailoverIT 用 org.springframework.boot.webmvc.test.autoconfigure（后因①改为 RANDOM_PORT 形制，该注解不再需要）。
+- Task A1/A2 落地时的补充留痕（2026-11-29）：①UsageNormalizerTest 里 `normalize(null)` 在 (String)/(JsonNode) 两重载间歧义，改为 `normalize((String) null)`；②计划漏列 `ByokGatewayController:226` 的 Anthropic 用量归并（normalizedUsageJson 调用），A2 已同语义替换为 `current()`＋`UsageNormalizer.toOpenAiJson`（BYOK 用量解析改调归一点属设计既定范围）；③A2 给 GatewayController 构造器新增 UsageNormalizer 参数后，`GatewayControllerTest` 的旧 10 参构造调用以 `new UsageNormalizer()` 最小适配（该测试由 B4 删除，届时消失）。
+- Task A3 落地时的补充留痕（2026-11-29）：①appendLateUsage 的 measured 判据加 `usage.input() == null` 防御（anthropic 分支在 input_tokens 非数值时会 MEASURED＋null input，直进 long 解箱会 NPE，与设计「输入不可识别记 unknown」同向）；②ByokCallRepository.finish 同理加 `usage.input() != null` 守卫；③构造器注入 UsageNormalizer 后，`ByokCallIT` 两处 `new ByokCallRepository(jdbc)` 补 `new UsageNormalizer()` 适配；④A3 验证集外补跑 GatewayRecoveryIT（appendLateUsage 直接消费者）通过。
+- Task A5 落地时的补充留痕（2026-11-29）：①计划 Step 5 的 `new SentAttempt(response, retrySeq, candidate)` 与三分量记录（第三分量 ChannelRow）不符，按候选实际类型改为 `candidate.channel()`；②GatewayControllerTest 构造调用随 13 参构造器补 `null, null`（accessLog/metrics 在该单测路径不触达，测试本体仍由 B4 删除）；③访问日志 ttfb_ms 暂记 null（PoC-3/延迟口径由 PoC 轮补测），与计划字段面一致。
+- Task B4 落地时的补充留痕（2026-11-29）：①`GATEWAY_UPSTREAM_ERROR` 删除后全仓六处使用同步迁移为已登记的 `GATEWAY_CHANNEL_UNAVAILABLE`＋503（ChannelModelSyncService×2、ChannelPreflightService、ByokGatewayController、ByokModelsController），三测试文件断言与两处方法名（Returns502→Returns503 等）同步，ByokGatewayIT 探测用例 502→503；②计划写「删除 ErrorClassifier.java」与设计 §8（只删 SWITCHABLE＋占位 Exception）及 §范围（BYOK 不动）冲突：按设计保留该类、仅删死枚举 SWITCHABLE，BYOK 分类语义不变；③AttemptRunnerTest setup 补 `when(admission.decryptKey(any())).thenReturn("sk-it")`（漏桩致 anyString() 不匹配 null、send 返回 null 被 NPE 当网络错误）；④计划实现 ENCODE 分支缺 `metrics.switchChannel()`（与计划自身测试矛盾，按断言为准补上）；⑤计划实现切渠道时未重置 `sameChannelRetries`（恢复每渠道满预算的既有语义，候选穷尽 IT 期望 4 次失败的口径得以保持）；⑥FailureClassifier 补 `@Component`（AttemptRunner 注入需要）；⑦serve 对 `AttemptRunner.run` 的 InterruptedException 捕获（恢复中断标记＋503），计划未提及；⑧401 IT 因候选等权随机洗牌（ChannelRouter.route 内 Collections.shuffle）天然不定序：改为「good 先指 401 服务冷却→管理端 PATCH 换址恢复→再种 bad」，借健康度「冷却排尾」获得确定性 bad 首位，中继内 401→切换→成功与审计断言全保留；⑨401 的中继内切换语义另由 AttemptRunnerTest（mock、确定性）覆盖。
+- Task B5 落地时的补充留痕（2026-11-29）：①GatewayProxyIT 的 callExpectStatus 返回 void，重放断言改手工 perform＋状态/正文双断言；②「相同request_id并发投递恰一次真实发送」按旧 200 回放契约写死（conflicts==0、ok==2N），按 B5 Step 6 的新契约口径改为 ok==N、conflicts==N（一方真实发送、另一方 409 BILLING_CALL_REPLAYED），上游恰 N 次不变；③ByokGatewayControllerTest「并发同请求落库冲突时回放在途标记」改为 assertThatThrownBy 断言 BILLING_CALL_REPLAYED＋409；④LedgerIT 的 replayed() 是账本服务层幂等标志（ConsumeResult 字段，非网关 200 标记体），不属于本任务改造面，保持不动。
+- Task B6 落地时的补充留痕（2026-11-29）：①计划 setup 里 accountId 查询排在 bootstrapOperator 之后（此时已有 idle＋ops 两个账号，queryForObject 取到 2 行报错），挪到 bootstrapOperator 之前（与 FailoverIT 同序）；②@AutoConfigureMockMvc 用 Boot 4 的 org.springframework.boot.webmvc.test.autoconfigure 包路径（同 C1 留痕④）。
+- Task B7 落地时的补充留痕（2026-11-29）：①改前后 make kernel-test 失败集合逐项一致（4 ERROR＋6 FAILED 全为登记的既有红），新增 test_gateway_model_retries.py 3 例全绿，零新增失败；②计划测试行 111 字符超 ruff 行宽 100，按仓库风格折行；两处 `kwargs.setdefault("max_retries", 0)` 的行内注释超宽改为上一行独立注释；③D1 偏差①的前置核实结论：已装 agentscope 2.0.12 的 OpenAI-chat 官方类把 thinking_enable 映射为 reasoning_effort（`_openai_chat/_model.py:277`），从不输出顶层 `thinking` 键；顶层 `thinking` 仅出现在 MiniMax 官方 Anthropic 协议类（走 /anthropic/v1/messages，AnthropicMessagesRequest 已有该字段）。给 GatewayChatRequest 补 thinking 分量不影响任何既有内核路径，只为 PoC-1 金样本的 minimax 已验证字段面保留入口容量。
+- Task D1 落地时的补充留痕（2026-11-29）：①`GatewayChatRequest` 按 B7 留痕③结论补 `Map<String,Object> thinking` 分量＋presentFields 项，minimax 金样本按计划原文通过（GoldenRequestIT 绿）；②D1 漏列三处（ChannelPresetService、ChannelPresetView、ChannelAdminIT 预设断言 provider/label/thinking）已同步收窄为 provider/label；③ChannelAdapterService 种子加载循环改用 Protocol 常量做协议合法性检查（原协议一致性检查随 param_mapping 删除，非 openai/anthropic 仍拒绝）；④ChannelJson 仅保留 model_catalog 校验面（param_mapping 校验随消费方删除）；⑤ParamMapping 全仓引用清零后整文件删除；⑥种子 JSON 每条去掉 param_mapping 与 thinking（json 重写为两空格缩进）。
+- Task E1 落地时的补充留痕（2026-11-29）：①cloud-test 首跑红＝ModelAdapterServiceTest.metadataFieldMissingFromProviderWhitelistFailsStartup（守卫对象即 D1 删除的供应商白名单）：按「不删用例、不改语义」改写为 metadataFieldMissingFromGatewayRequestFieldsFailsStartup（top_k 不在入口 DTO 面则启动失败，断言「网关入口」报错），随 b85363d 提交；②full-it 首跑较基线扩大两项、均属本任务引入并已修：DualProductLineIT 三例 ERROR＝@Autowired RequestMappingHandlerMapping 撞上 actuator 的 controllerEndpointHandlerMapping（改 @Qualifier("requestMappingHandlerMapping") 只扫业务映射），GatewayProxyIT.白名单外顶层字段显式400 的 n:2 子项守卫的是已删白名单旧行为（n 本就在 DTO 面，新契约应放行）改用 top_k 断言（4864768）；③修复后 DualProductLineIT.noUnregisteredOrPushEndpoints 恢复基线同形断言失败（未登记端点＝BYOK 四端点，先于本任务存在，登记为既有红未处置）；④收口门逐项单跑记录见设计稿 §14。

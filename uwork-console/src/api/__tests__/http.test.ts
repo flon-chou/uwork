@@ -147,13 +147,9 @@ describe('模型商业化域 API', () => {
     model_id: 'deepseek-chat',
     label: 'DeepSeek Chat',
     provider: 'deepseek',
-    context_size: 128000,
-    supported_levels: ['off', 'high'],
     state: 'ready',
     is_available: true,
     default_level: 'high',
-    default_window_tokens: 115200,
-    system_default_level: 'high',
     min_charge_credits: 1,
     rate_version: 3,
     reference_price_credits_per_ktok: 3.5,
@@ -254,7 +250,7 @@ describe('模型商业化域 API', () => {
     expect(result).toEqual([adminModel]);
     expect(requestOf(fetchMock).url).toBe('/api/v1/admin/models');
     expectTypeOf<AdminModel['state']>().toEqualTypeOf<
-      'ready' | 'pending_config' | 'missing_metadata' | 'missing_channel' | 'missing_price' | 'disabled'
+      'ready' | 'pending_config' | 'missing_channel' | 'missing_price' | 'disabled'
     >();
     expectTypeOf<AdminModel['provider_costs']>().toEqualTypeOf<
       Array<{

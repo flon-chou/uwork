@@ -12,7 +12,6 @@ import {referencePriceDisplay} from './pricingMath';
 const STATE_VIEW: Record<AdminModelState, {label: string; status: string}> = {
   disabled: {label: '已下架', status: 'retired'},
   pending_config: {label: '待配置', status: 'pending'},
-  missing_metadata: {label: '待适配', status: 'failed'},
   missing_channel: {label: '缺渠道', status: 'pending'},
   missing_price: {label: '缺价格', status: 'pending'},
   ready: {label: '可用', status: 'published'},
@@ -75,15 +74,6 @@ export default function ModelsPage() {
             key: 'default_level',
             width: 110,
             render: (value: string) => value || '—',
-          },
-          {
-            title: '默认窗口',
-            dataIndex: 'default_window_tokens',
-            key: 'default_window_tokens',
-            width: 110,
-            align: 'right',
-            onCell: numericCell,
-            render: (value: number | null) => (value == null ? '—' : `${Math.round(value / 1000)}K`),
           },
           {
             title: '当前价格摘要',

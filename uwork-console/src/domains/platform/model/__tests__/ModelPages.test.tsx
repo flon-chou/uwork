@@ -69,13 +69,9 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
     model_id: 'existing-model',
     label: '现有模型',
     provider: 'deepseek',
-    context_size: 131072,
-    supported_levels: ['medium'],
     state: 'ready',
     is_available: true,
     default_level: 'medium',
-    default_window_tokens: 200000,
-    system_default_level: 'high',
     min_charge_credits: 0,
     rate_version: 1,
     reference_price_credits_per_ktok: 1.25,
@@ -1113,11 +1109,10 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     expect(await screen.findByLabelText('最低计费')).toBeInTheDocument();
   }
 
-  it('列表使用固定七列并展示服务端推导的六种状态', async () => {
+  it('列表使用固定六列并展示服务端推导的五种状态', async () => {
     const states: Array<[AdminModel['state'], string]> = [
       ['disabled', '已下架'],
       ['pending_config', '待配置'],
-      ['missing_metadata', '待适配'],
       ['missing_channel', '缺渠道'],
       ['missing_price', '缺价格'],
       ['ready', '可用'],
@@ -1142,47 +1137,52 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     renderPage(<ModelsPage />);
 
     expect(await screen.findByText('模型 0')).toBeInTheDocument();
-    ['模型', '状态', '默认思考', '默认窗口', '当前价格摘要', '可路由渠道', '操作'].forEach(name => {
+    ['模型', '状态', '默认思考', '当前价格摘要', '可路由渠道', '操作'].forEach(name => {
       expect(screen.getByRole('columnheader', {name})).toBeInTheDocument();
     });
     states.forEach(([, label]) => expect(screen.getByText(label)).toBeInTheDocument());
     expect(screen.getByText('待生效')).toBeInTheDocument();
     expect(screen.getByText('2 个渠道')).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', {name: '默认窗口'})).toHaveStyle({textAlign: 'right'});
+    expect(screen.queryByRole('columnheader', {name: '默认窗口'})).toBeNull();
     expect(screen.getByRole('columnheader', {name: '可路由渠道'})).toHaveStyle({textAlign: 'right'});
-    expect(screen.getAllByText('200K')[0].closest('td')).toHaveStyle({fontVariantNumeric: 'tabular-nums'});
     expect(screen.getByText('2 个渠道').closest('td')).toHaveStyle({fontVariantNumeric: 'tabular-nums'});
-    expect(screen.getAllByText('1.25 积分/千 token')).toHaveLength(6);
+    expect(screen.getAllByText('1.25 积分/千 token')).toHaveLength(5);
     expect(screen.queryByText(/输入 1.*输出 2.*缓存读 0.1.*缓存写 1.2/)).toBeNull();
     expect(screen.queryByText(/level_map|thinking_ineffective_risk|display_group|sort_order/)).toBeNull();
   });
 
-  it('抽屉不再提供窗口比例控件，默认体验只保留思考档且首屏进入用户价格', async () => {
+  it('抽屉不展示能力字段，默认档使用平台枚举且首屏进入用户价格', async () => {
     await openModel(
       adminModelFixture({
         state: 'pending_config',
-        supported_levels: ['off', 'high', 'max'],
         default_level: 'high',
-        default_window_tokens: 200000,
       }),
     );
 
-    expect(screen.getByText(/131,072/)).toBeInTheDocument();
+    expect(screen.queryByText(/131,072/)).toBeNull();
+    expect(screen.queryByText('上下文窗口')).toBeNull();
+    expect(screen.queryByText('思考能力')).toBeNull();
     expect(screen.getByText('deepseek')).toBeInTheDocument();
     expect(screen.getByLabelText('上架状态')).toBeInTheDocument();
     expect(screen.getByLabelText('默认思考档')).toBeInTheDocument();
     expect(screen.queryByRole('slider', {name: '默认窗口比例'})).toBeNull();
-    expect(screen.getByRole('button', {name: '恢复系统默认'})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: '恢复系统默认'})).toBeNull();
+    expect(screen.queryByText(/平台默认窗口 tokens/)).toBeNull();
     expect(screen.getByText('用户价格')).toBeInTheDocument();
     expect(screen.queryByLabelText('level_map')).toBeNull();
     expect(screen.queryByLabelText('思考风险')).toBeNull();
     expect(screen.queryByLabelText('展示分组')).toBeNull();
     expect(screen.queryByLabelText('排序')).toBeNull();
 
-    await userEvent.click(screen.getByLabelText('默认思考档'));
-    expect(await screen.findByRole('option', {name: 'high'})).toBeInTheDocument();
-    expect(screen.queryByRole('option', {name: 'low'})).toBeNull();
-    await userEvent.click(screen.getByRole('option', {name: 'high'}));
+    await userEvent.click(screen.getByRole('combobox', {name: '默认思考档'}));
+    for (const level of ['off', 'low', 'medium', 'high', 'max']) {
+      expect(
+        await screen.findByText(level, {selector: '.ant-select-item-option-content'}),
+      ).toBeInTheDocument();
+    }
+    await userEvent.click(
+      screen.getByText('high', {selector: '.ant-select-item-option-content'}),
+    );
 
     expect(screen.queryByLabelText('最低计费')).toBeNull();
     expect(screen.queryByLabelText('供应商成本价')).toBeNull();
@@ -1194,7 +1194,7 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
   });
 
   it('默认体验保存只提交两个业务字段', async () => {
-    const fetchMock = await openModel(adminModelFixture({supported_levels: ['medium', 'high']}));
+    const fetchMock = await openModel(adminModelFixture());
     await userEvent.click(screen.getByLabelText('默认思考档'));
     await userEvent.click(
       await screen.findByText('high', {selector: '.ant-select-item-option-content'}),
@@ -1226,26 +1226,6 @@ describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_0
     const values = {...userPriceInitialValues(model), min_charge_credits: 0};
 
     expect(buildModelPriceInput(model, values).cache_in_prompt_tokens).toBe(false);
-  });
-
-  it('恢复系统默认仅恢复默认思考档', async () => {
-    const model = {
-      ...adminModelFixture({
-        supported_levels: ['low', 'high'],
-        default_level: 'low',
-      }),
-      system_default_level: 'high',
-    };
-    const fetchMock = await openModel(model);
-    await userEvent.click(screen.getByRole('button', {name: '恢复系统默认'}));
-
-    expect(screen.queryByRole('slider', {name: '默认窗口比例'})).toBeNull();
-    await userEvent.click(screen.getByRole('button', {name: '保存'}));
-    await waitFor(() => expect(callsWithMethod(fetchMock, 'PUT')).toHaveLength(1));
-    expect(requestBody(callsWithMethod(fetchMock, 'PUT')[0])).toEqual({
-      is_available: true,
-      default_level: 'high',
-    });
   });
 
   it('分时价星期使用 ISO 1..7，周日提交为 7', async () => {

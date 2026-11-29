@@ -1,6 +1,6 @@
 # uwork-server 包结构整改实施计划（两级：限界上下文→手册分层）
 
-> 日期=2026-11-28｜类型=实施计划｜状态=**目标结构已裁定（2026-11-28 用户选定「两级：限界上下文→手册分层」）；本计划待批准，批准不等于开工授权**。
+> 日期=2026-11-28｜类型=实施计划｜状态=**已批准并执行中（2026-11-29 用户批准，以闲时任务执行；执行分支 feat/server-package-structure-2026-11，完成后留待用户复核再合并）**。
 > 依据：[调研报告](../reports/research-cloud-architecture-agentscope-java-2026-11.md) §3.3（与《阿里巴巴 Java 开发手册》的逐条对照）、§3.4 F-2、F-3、F-5。
 > 执行时点：**自定义模型整改的并行泳道全部合并 main 之后**。包移动会产生大面积 diff，与在途分支必然冲突。
 > 执行方式：Qoder 新会话，按上下文串行推进（包移动互相牵连，不并行）。
@@ -86,3 +86,35 @@ com.uwork.server
 | Q-1 | `*Request`、`*Response`、`*View` 是否批量改为 `*DTO`、`*VO` | 不批量改，随触碰收敛；手册该条为参考级 |
 | Q-2 | 手册「类、属性、方法注释必须用 Javadoc」是否强制 | 不引入检查；仓库现行注释极简，若要改请单独裁定 |
 | Q-3 | 大上下文允许一层子域 | 允许，子域名沿用现有包名 |
+
+## 7. 执行审核记录（执行轮新增，边执行边回写）
+
+### 7.1 T0 前置门与基线取证（2026-11-29）
+
+- 前置硬门：`git branch --no-merged main` 输出为空（退出码 0），main=2efdae0（≥41f0837），开工。
+- 执行分支 `feat/server-package-structure-2026-11` 建于工作树 `.worktrees/server-package-structure`；不碰主区、不推送、不合 main。
+- 验收口径变更留痕：本计划 §4 T0 验收原文为「`make check` 绿」；执行轮按用户批准口径改为「基线相对比较」——main 现状即有基线红（kernel-test 既有失败、full-it 恰 3 失败），故各门改前改后逐项单跑记录真实退出码与失败集合，通过判据＝失败集合只减不增，本任务引入的红必须修到与基线同形。
+
+**改前基线（工作树内逐项单跑，真实退出码）：**
+
+| 门 | 退出码 | 失败集合 |
+|---|---|---|
+| make guardrails | 0 | — |
+| make paths-check | 0 | — |
+| make kernel-lint | 0 | — |
+| make kernel-budget | 0 | — |
+| make kernel-test | 2 | 4 ERROR＝test_sentinel 四项（LocalSchemaError business_space 缺 color/icon）；6 FAILED＝test_e2e_l1b 一项、test_e2e_l5_client 两项、test_official_skeleton 一项、test_runtime_auth 两项（与 2026-11-29 既有基线红记载一致） |
+| make client-check | 0 | — |
+| make console-check | 0 | — |
+| make cloud-test | 0 | — |
+| make full-it | 2 | 恰 3 失败＝OpsConsoleFlowIT.acceptanceFlowFromCleanDatabase（迁移链计数 8≠6）、DualProductLineIT.noUnregisteredOrPushEndpoints（BYOK 四端点未登记）、CloudSchemaIT.startupMigrationBuildsAllTables；其余 529 例中 DeviceIT 本轮未触发偶发（既有：Ed25519 随机＋指纹末字符篡改约 1/16 恒过，复跑即绿） |
+
+九门改前取证完毕；此后每个 T 步骤跑门只与上表比对，只允许失败集合缩小或持平。
+
+### 7.2 执行过程（逐任务回写）
+
+（T1～T6 执行时逐条补记：提交哈希、落地差异、门禁结果。）
+
+### 7.3 §1～§3 落地差异与 Q-1/Q-2/Q-3 处置（收口时汇总）
+
+（收口时填写。）

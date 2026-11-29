@@ -138,6 +138,13 @@
 			<version>${bcprov.version}</version>
 			<scope>test</scope>
 		</dependency>
+		<!-- 包边界机械护栏（包结构整改计划 §3）；版本钉死 1.4.2（引入时最新稳定版） -->
+		<dependency>
+			<groupId>com.tngtech.archunit</groupId>
+			<artifactId>archunit-junit5</artifactId>
+			<version>1.4.2</version>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 
 	<build>

@@ -1,0 +1,9 @@
+#
+#Sun Nov 29 19:15:20 CST 2026
+classes\ that\ reside\ in\ a\ package\ 'com.uwork.server..controller..'\ and\ are\ not\ assignable\ to\ org.springframework.web.servlet.HandlerInterceptor\ should\ have\ simple\ name\ ending\ with\ 'Controller'=e3be7b10-1895-4b68-9bf1-51c9dfa89259
+classes\ that\ reside\ in\ a\ package\ 'com.uwork.server..dao..'\ should\ have\ simple\ name\ ending\ with\ 'Repository'\ or\ should\ have\ simple\ name\ ending\ with\ 'DO'=dd3f227e-4660-4e5e-94ef-fecd93d32c40
+no\ classes\ that\ reside\ in\ any\ package\ ['com.uwork.server..common..',\ 'com.uwork.server..config..']\ should\ depend\ on\ classes\ that\ reside\ in\ any\ package\ ['com.uwork.server..identity..',\ 'com.uwork.server..commerce..',\ 'com.uwork.server..modelgateway..',\ 'com.uwork.server..catalog..',\ 'com.uwork.server..platform..']=ce686f7f-9b37-46be-b1ab-33effed5f85c
+no\ classes\ that\ reside\ outside\ of\ package\ 'com.uwork.server..controller..'\ and\ reside\ outside\ of\ package\ 'com.uwork.server..service..'\ and\ reside\ outside\ of\ package\ 'com.uwork.server..manager..'\ should\ depend\ on\ classes\ that\ reside\ in\ a\ package\ 'com.uwork.server..service..'=bf241da3-0e90-497f-90d8-d696abb55036
+no\ classes\ that\ reside\ outside\ of\ package\ 'com.uwork.server..controller..'\ should\ depend\ on\ classes\ that\ reside\ in\ a\ package\ 'com.uwork.server..controller..'=331f7af8-0a15-4dac-af01-3b2f3bf0a55e
+no\ classes\ that\ reside\ outside\ of\ package\ 'com.uwork.server..service..'\ and\ reside\ outside\ of\ package\ 'com.uwork.server..manager..'\ and\ reside\ outside\ of\ package\ 'com.uwork.server..dao..'\ should\ depend\ on\ classes\ that\ reside\ in\ a\ package\ 'com.uwork.server..dao..'=d8c4a12e-8412-482b-8b56-c5173f3655bf
+slices\ matching\ 'com.uwork.server.(*)..'\ should\ be\ free\ of\ cycles=5f547651-1161-43fc-a19f-413dc7ba87c7

@@ -3,7 +3,6 @@ package com.uwork.server.gateway;
 import cn.hutool.crypto.digest.DigestUtil;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.DatabindException;
@@ -64,40 +63,23 @@ public class GatewayCodec {
         return lenient.writeValueAsBytes(request);
     }
 
-    /** 上游请求体：白名单过滤＋模型适配器字段映射＋上游模型名替换。 */
-    public byte[] encodeUpstream(
-            GatewayChatRequest request, ParamMapping paramMapping, String upstreamModelId) {
-        return whitelistEncode(presentFields(request), paramMapping, upstreamModelId);
+    /** 上游请求体：DTO 已登记字段（非 null）＋上游模型名替换；白名单即 DTO 字段面。 */
+    public byte[] encodeUpstream(GatewayChatRequest request, String upstreamModelId) {
+        Map<String, Object> out = new LinkedHashMap<>(presentFields(request));
+        out.put("model", upstreamModelId);
+        return lenient.writeValueAsBytes(out);
     }
 
-    /** Anthropic 上游请求体（§6.9 协议字段面）：同一白名单/映射/模型名替换语义。 */
-    public byte[] encodeAnthropicUpstream(
-            AnthropicMessagesRequest request, ParamMapping paramMapping, String upstreamModelId) {
-        Map<String, Object> present = new LinkedHashMap<>();
-        if (request.messages() != null) present.put("messages", request.messages());
-        if (request.system() != null) present.put("system", request.system());
-        if (request.max_tokens() != null) present.put("max_tokens", request.max_tokens());
-        if (request.stream() != null) present.put("stream", request.stream());
-        if (request.thinking() != null) present.put("thinking", request.thinking());
-        if (request.temperature() != null) present.put("temperature", request.temperature());
-        if (request.top_p() != null) present.put("top_p", request.top_p());
-        return whitelistEncode(present, paramMapping, upstreamModelId);
-    }
-
-    /** 白名单编码共用体：present＝显式出现过的字段（null＝未配置不下发，§9.10-①）。 */
-    private byte[] whitelistEncode(
-            Map<String, Object> present, ParamMapping paramMapping, String upstreamModelId) {
-        Set<String> allowed = Set.copyOf(paramMapping.passthroughFields());
-        Map<String, String> rename = paramMapping.rename() == null ? Map.of() : paramMapping.rename();
+    /** Anthropic 上游请求体：同一语义。 */
+    public byte[] encodeAnthropicUpstream(AnthropicMessagesRequest request, String upstreamModelId) {
         Map<String, Object> out = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> entry : present.entrySet()) {
-            if (!allowed.contains(entry.getKey())) {
-                throw new IllegalArgumentException(
-                        "字段未在该渠道登记（待渠道验证后放开）：" + entry.getKey());
-            }
-            String target = rename.getOrDefault(entry.getKey(), entry.getKey());
-            out.put(target, entry.getValue());
-        }
+        if (request.messages() != null) out.put("messages", request.messages());
+        if (request.system() != null) out.put("system", request.system());
+        if (request.max_tokens() != null) out.put("max_tokens", request.max_tokens());
+        if (request.stream() != null) out.put("stream", request.stream());
+        if (request.thinking() != null) out.put("thinking", request.thinking());
+        if (request.temperature() != null) out.put("temperature", request.temperature());
+        if (request.top_p() != null) out.put("top_p", request.top_p());
         out.put("model", upstreamModelId);
         return lenient.writeValueAsBytes(out);
     }
@@ -125,6 +107,7 @@ public class GatewayCodec {
         if (request.reasoning_effort() != null) fields.put("reasoning_effort", request.reasoning_effort());
         if (request.enable_thinking() != null) fields.put("enable_thinking", request.enable_thinking());
         if (request.thinking_enable() != null) fields.put("thinking_enable", request.thinking_enable());
+        if (request.thinking() != null) fields.put("thinking", request.thinking());
         if (request.thinking_budget() != null) fields.put("thinking_budget", request.thinking_budget());
         if (request.thinking_token_budget() != null) {
             fields.put("thinking_token_budget", request.thinking_token_budget());

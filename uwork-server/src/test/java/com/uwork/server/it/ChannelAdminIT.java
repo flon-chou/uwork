@@ -62,7 +62,7 @@ class ChannelAdminIT extends ItBase {
 
         JsonNode presets = JSON.readTree(result.getResponse().getContentAsString());
         assertThat(presets).allSatisfy(preset -> assertThat(preset.propertyNames())
-                .containsExactlyInAnyOrder("provider", "label", "thinking"));
+                .containsExactlyInAnyOrder("provider", "label"));
         assertThat(result.getResponse().getContentAsString())
                 .doesNotContain("api_key", "apiKey", "credential", "secret", "base_url", "param_mapping");
         assertThat(channelCount()).isZero();

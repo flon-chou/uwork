@@ -278,26 +278,6 @@ class FailoverIT extends ItBase {
         assertThat(line).contains("\"request_id\":\"req-fo-log\"").contains("\"outcome\":\"ended\"").doesNotContain(MARKER);
     }
 
-    @Test
-    void 六供应商paramMapping种子数据结构合法() throws Exception {
-        JsonNode seeds = JSON.readTree(
-                new ClassPathResource("db/channel_param_mapping_seeds.json").getInputStream());
-        JsonNode channels = seeds.path("channels");
-        assertThat(channels.isArray()).isTrue();
-        assertThat(channels.size()).isEqualTo(6);
-        Set<String> providers = new HashSet<>();
-        for (JsonNode channel : channels) {
-            providers.add(channel.path("provider").asText());
-            assertThat(channel.path("protocol").asText()).isEqualTo("openai");
-            assertThat(channel.path("max_retries").asInt()).isPositive();
-            assertThat(channel.path("timeout_ms").asInt()).isPositive();
-            com.uwork.server.gateway.ChannelJson.validateParamMapping(
-                    JSON.readTree(channel.path("param_mapping").toString()));
-        }
-        assertThat(providers)
-                .containsExactlyInAnyOrder("dashscope", "deepseek", "zhipu", "moonshot", "minimax", "openai");
-    }
-
     private String seedCustomChannel(String name, String provider, String baseUrl, String protocol)
             throws Exception {
         MvcResult created = mvc.perform(post("/api/v1/admin/channels")

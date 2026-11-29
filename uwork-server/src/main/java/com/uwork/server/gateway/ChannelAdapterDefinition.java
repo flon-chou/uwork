@@ -7,6 +7,4 @@ public record ChannelAdapterDefinition(
         String baseUrl,
         String protocol,
         int maxRetries,
-        int timeoutMs,
-        ParamMapping paramMapping,
-        String thinking) {}
+        int timeoutMs) {}

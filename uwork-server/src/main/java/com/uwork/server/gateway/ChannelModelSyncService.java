@@ -286,7 +286,7 @@ public class ChannelModelSyncService {
     }
 
     private void requireOpenAIProtocol(ChannelRuntimeConfig config) {
-        if (!ParamMapping.OPENAI.equals(config.protocol())) {
+        if (!Protocol.OPENAI.equals(config.protocol())) {
             throw unsupportedSync();
         }
     }

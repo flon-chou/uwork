@@ -1,0 +1,8 @@
+{
+  "dashscope": {"model": "qwen-plus", "messages": [{"role": "user", "content": "hi"}], "stream": true, "enable_thinking": true, "thinking_budget": 4096, "tools": [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]},
+  "deepseek": {"model": "deepseek-chat", "messages": [{"role": "user", "content": "hi"}], "stream": true, "reasoning_effort": "high"},
+  "zhipu": {"model": "glm-4-flash", "messages": [{"role": "user", "content": "hi"}], "stream": true, "enable_thinking": true, "thinking_budget": 4096, "reasoning_effort": "high"},
+  "moonshot": {"model": "kimi-k2", "messages": [{"role": "user", "content": "hi"}], "stream": true, "reasoning_effort": "high", "enable_thinking": true},
+  "minimax": {"model": "MiniMax-M2", "messages": [{"role": "user", "content": "hi"}], "stream": true, "thinking_enable": true, "thinking": {"type": "adaptive"}},
+  "openai": {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}], "stream": true, "reasoning_effort": "high", "response_format": {"type": "json_object"}}
+}

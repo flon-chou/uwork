@@ -23,12 +23,12 @@ class ChannelAdapterServiceTest {
     @Test
     void customChannelUsesUniformDefaults() {
         ChannelRuntimeConfig config = adapters.resolveCustom(
-                "https://upstream.invalid/v1", ParamMapping.ANTHROPIC);
+                "https://upstream.invalid/v1", Protocol.ANTHROPIC);
 
         assertThat(config.protocol()).isEqualTo("anthropic");
         assertThat(config.maxRetries()).isEqualTo(1);
         assertThat(config.timeoutMs()).isEqualTo(120_000);
-        assertThat(config.paramMapping().protocol()).isEqualTo("anthropic");
+        assertThat(config.protocol()).isEqualTo("anthropic");
     }
 
     @Test

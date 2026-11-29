@@ -57,7 +57,7 @@ public class ByokModelsController {
         }
         policy.requireAllowed(body.base_url());
         ChannelUpstreamRequest.validateApiKey(body.api_key());
-        if (!ParamMapping.OPENAI.equals(body.protocol()) && !ParamMapping.ANTHROPIC.equals(body.protocol())) {
+        if (!Protocol.OPENAI.equals(body.protocol()) && !Protocol.ANTHROPIC.equals(body.protocol())) {
             throw new ApiException(ApiError.GATEWAY_PARAM_REJECTED, HttpStatus.BAD_REQUEST,
                     "BYOK 协议仅允许 openai/anthropic");
         }

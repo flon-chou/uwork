@@ -76,7 +76,7 @@ public class UpstreamClient {
             Duration requestTimeout, boolean strictUpstream) throws IOException, InterruptedException {
         var request = ChannelUpstreamRequest.chatRequest(
                 baseUrl, apiKey, body, stream,
-                anthropicProtocol ? ParamMapping.ANTHROPIC : ParamMapping.OPENAI);
+                anthropicProtocol ? Protocol.ANTHROPIC : Protocol.OPENAI);
         SafeUpstreamHttp.Handle response = http.send(request, requestTimeout, strictUpstream);
         InputStream responseBody = response.body() == null
                 ? InputStream.nullInputStream()

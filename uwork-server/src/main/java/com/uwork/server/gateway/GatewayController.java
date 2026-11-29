@@ -142,17 +142,9 @@ public class GatewayController {
         String model = anthropic ? anthropicRequest.model() : openaiRequest.model();
         boolean stream = Boolean.TRUE.equals(anthropic ? anthropicRequest.stream() : openaiRequest.stream());
         String digest = GatewayCodec.digestOf(rawBody);
-        String requiredProtocol = anthropic ? ParamMapping.ANTHROPIC : ParamMapping.OPENAI;
+        String requiredProtocol = anthropic ? Protocol.ANTHROPIC : Protocol.OPENAI;
         models.requireGatewayReady(model);
         List<Candidate> candidates = router.route(model, requiredProtocol);
-        Candidate first = candidates.get(0);
-        ChannelRuntimeConfig firstConfig = adapters.resolve(first.channel());
-        if (anthropic) {
-            codec.encodeAnthropicUpstream(
-                    anthropicRequest, firstConfig.paramMapping(), first.upstreamModelId());
-        } else {
-            codec.encodeUpstream(openaiRequest, firstConfig.paramMapping(), first.upstreamModelId());
-        }
         Admission adm = admission.admit(token, replyId, requestId, model, digest, stream, candidates);
         if (adm.replayed()) {
             metrics.replay();
@@ -165,14 +157,8 @@ public class GatewayController {
         final GatewayChatRequest openaiReq = openaiRequest;
         final AnthropicMessagesRequest anthropicReq = anthropicRequest;
         java.util.function.Function<Candidate, byte[]> encodeCandidate = anthropic
-                ? candidate -> codec.encodeAnthropicUpstream(
-                        anthropicReq,
-                        adapters.resolve(candidate.channel()).paramMapping(),
-                        candidate.upstreamModelId())
-                : candidate -> codec.encodeUpstream(
-                        openaiReq,
-                        adapters.resolve(candidate.channel()).paramMapping(),
-                        candidate.upstreamModelId());
+                ? candidate -> codec.encodeAnthropicUpstream(anthropicReq, candidate.upstreamModelId())
+                : candidate -> codec.encodeUpstream(openaiReq, candidate.upstreamModelId());
         AttemptRunner.SentAttempt sent;
         try {
             sent = attemptRunner.run(adm, candidates, encodeCandidate, stream, anthropic);

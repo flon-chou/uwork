@@ -16,8 +16,7 @@ public class ChannelPresetService {
 
     public List<ChannelPresetView> list() {
         return adapters.list().stream()
-                .map(adapter -> new ChannelPresetView(
-                        adapter.provider(), adapter.label(), adapter.thinking()))
+                .map(adapter -> new ChannelPresetView(adapter.provider(), adapter.label()))
                 .toList();
     }
 }

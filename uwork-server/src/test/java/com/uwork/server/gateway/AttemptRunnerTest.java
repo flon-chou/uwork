@@ -44,7 +44,7 @@ class AttemptRunnerTest {
                 false, "deepseek-chat", "account", "acct", null, "digest", "{}");
         when(admission.recordSwitchAttempt(any(), any(), anyString())).thenReturn(1, 2, 3, 4);
         when(admission.decryptKey(any())).thenReturn("sk-it");
-        when(adapters.resolve(any())).thenReturn(new ChannelRuntimeConfig("https://up.invalid/v1", "openai", 1, 120_000, null));
+        when(adapters.resolve(any())).thenReturn(new ChannelRuntimeConfig("https://up.invalid/v1", "openai", 1, 120_000));
     }
 
     @Test

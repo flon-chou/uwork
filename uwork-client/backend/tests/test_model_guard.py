@@ -1,11 +1,10 @@
 """空正文防线与诊断四道判据（T-c05；US-CLI-28；§9.5）。
 
 - 红验：空正文现状当成功返回（无防线时事件流直接以 ReplyEndEvent 收尾，
-  无任何错误信号）——首红后四道防线落位；
+  无任何错误信号）——首红后三道防线落位；
 - 防线一：思考是否发生看思考块事件（不看请求参数）；
 - 防线二：期望关却见思考块 → ``param_ineffective`` 诊断事件（不含正文）；
 - 防线三：空正文两码 ``EMPTY_ASSISTANT_OUTPUT``/``UPSTREAM_EMPTY`` 不当成功；
-- 防线四：高风险标记下一轮提示；
 - 分型三分支（completed/interrupted/timeout）留痕不断言错因；
 - 仅 token≈0 真偶发单次重试（吞没一次 ReplyEndEvent）；思考挤占不重试；
 - 诊断上送假服务断言：Bearer＋device_id＋events[]＋字段白名单零正文
@@ -44,13 +43,12 @@ MODEL = "stub-model"
 CHANNEL = "gateway-main"
 
 
-def _meta(expected_thinking=None, risk=False):
+def _meta(expected_thinking=None):
     def meta_of(_agent):
         return {
             "model": MODEL,
             "channel": CHANNEL,
             "expected_thinking": expected_thinking,
-            "thinking_ineffective_risk": risk,
         }
 
     return meta_of
@@ -213,26 +211,6 @@ def test_normal_text_output_no_diagnosics():
 
 
 # ---------------------------------------------------------------------------
-# 防线四：高风险标记下一轮提示
-# ---------------------------------------------------------------------------
-
-
-def test_defense_four_risk_flag_prompts_next_round():
-    sink = DiagnosticsQueue()
-    mw = ModelGuardMiddleware(_meta(expected_thinking=False, risk=True), sink)
-    handler = _stream(
-        ThinkingBlockStartEvent(session_id="s1", reply_id="r1", block_id="b1"),
-        TextBlockDeltaEvent(session_id="s1", reply_id="r1", block_id="b1", delta="x"),
-        _end(),
-    )
-    events = _run(mw, _agent(), handler)
-    risk_events = [
-        e for e in events if getattr(e, "name", "") == "thinking_ineffective_risk"
-    ]
-    assert risk_events and "非思考模型" in risk_events[0].value["detail"]
-
-
-# ---------------------------------------------------------------------------
 # 分型三分支（不断言错因）
 # ---------------------------------------------------------------------------
 
@@ -352,7 +330,6 @@ def test_guard_factory_reads_model_name_from_agent():
             "model": model_name,
             "channel": CHANNEL,
             "expected_thinking": False,
-            "thinking_ineffective_risk": False,
         },
     )
     middlewares = asyncio.run(factory("u1", "a1", "s1"))

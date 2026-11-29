@@ -1,7 +1,7 @@
 """能力注册表：官方能力卡基线＋云端覆盖合并（T-c03；US-CLI-22/23/24/26；§9.2/§9.7/§9.9）。
 
-- 官方 ``ModelCard``（各官方模型类 ``list_models()``）为能力与窗口基线；
-  云端 ``GET /api/v1/models`` 覆盖层为可用性/默认档/展示/风险位来源。
+- 官方 ``ModelCard``（各官方模型类 ``list_models()``）为能力、窗口与思考映射唯一真源；
+  云端 ``GET /api/v1/models`` 只提供部署与商业覆盖。
 - 合并规则（§9.2）：冲突时**能力以官方卡为准，商业以云端为准**——官方
   ``status=sunset`` 无论覆盖层如何一律不可用（原因「模型下线」）；覆盖层
   ``is_available=false`` 为商业原因（套餐不含或组织未授权——云端 DTO 现状
@@ -38,7 +38,7 @@ from fastapi import APIRouter, Request
 
 from uwork_kernel.custom_models import custom_model_views
 from uwork_kernel.model_display import display_name_of
-from uwork_kernel.model_preference import window_bounds
+from uwork_kernel.model_preference import LEVEL_PARAM_DEFAULT, window_bounds
 from uwork_kernel.model_window import default_window_tokens as compute_default_window_tokens
 
 # 官方公开模型类全集（能力卡唯一来源；Ollama 为本地端点不入平台目录）
@@ -91,7 +91,6 @@ class MergedModelView:
     default_level: str
     default_window_tokens: int | None
     level_map: dict[str, Any]
-    thinking_ineffective_risk: bool
     price: dict[str, Any] | None
     slider_bounds: tuple[int, int] | None = None
     level_labels: dict[str, str] = field(default_factory=dict)
@@ -117,6 +116,71 @@ def _card_budget_only(card: ModelCard) -> bool:
     return "thinking_budget" in props and "reasoning_effort" not in props
 
 
+def _card_supports_thinking(card: ModelCard) -> bool:
+    props = card.parameter_schema.get("properties", {})
+    return THINKING_OUTPUT_TYPE in card.output_types or any(
+        name in props
+        for name in ("reasoning_effort", "thinking_enable", "thinking_budget", "thinking")
+    )
+
+
+def _enum_values(schema: dict[str, Any]) -> set[str]:
+    values = set(schema.get("enum") or [])
+    for branch in schema.get("anyOf") or []:
+        if isinstance(branch, dict):
+            values.update(_enum_values(branch))
+    return values
+
+
+def level_map_for_card(card: ModelCard) -> dict[str, dict[str, Any]]:
+    props = card.parameter_schema.get("properties", {})
+    supports_thinking = _card_supports_thinking(card)
+    table: dict[str, dict[str, Any]] = {}
+    for level, defaults in LEVEL_PARAM_DEFAULT.items():
+        if level != "off" and not supports_thinking:
+            continue
+        params = {key: value for key, value in defaults.items() if key in props}
+        effort_schema = props.get("reasoning_effort")
+        if "reasoning_effort" in params and effort_schema:
+            allowed = _enum_values(effort_schema)
+            desired = params["reasoning_effort"]
+            if desired not in allowed:
+                if desired in {"low", "medium"} and "high" in allowed:
+                    desired = "high"
+                elif desired == "xhigh" and "max" in allowed:
+                    desired = "max"
+            if desired in allowed:
+                params["reasoning_effort"] = desired
+            else:
+                params.pop("reasoning_effort", None)
+        budget_schema = props.get("thinking_budget")
+        if "thinking_budget" in params and budget_schema:
+            maximum = budget_schema.get("maximum")
+            if isinstance(maximum, int):
+                params["thinking_budget"] = min(params["thinking_budget"], maximum)
+        if params or (level == "off" and not supports_thinking):
+            table[level] = params
+    if _card_thinking_forced(card):
+        table.pop("off", None)
+    return table
+
+
+def effective_default_level(card: ModelCard, requested: str | None) -> str:
+    table = level_map_for_card(card)
+    if requested in table:
+        return requested
+    effort_schema = card.parameter_schema.get("properties", {}).get("reasoning_effort", {})
+    official_default = effort_schema.get("default")
+    if isinstance(official_default, str):
+        for level, params in table.items():
+            if params.get("reasoning_effort") == official_default:
+                return level
+    for preferred in ("medium", "high", "low", "max"):
+        if preferred in table:
+            return preferred
+    return "off"
+
+
 def merged_models(
     overlay_rows: list[dict[str, Any]] | None,
     cards: list[ModelCard] | None = None,
@@ -136,7 +200,7 @@ def merged_models(
         overlay = overlay_by_id.get(card.name)
         if overlay is not None:
             matched.add(card.name)
-        supports_thinking = THINKING_OUTPUT_TYPE in card.output_types
+        supports_thinking = _card_supports_thinking(card)
         forced = supports_thinking and _card_thinking_forced(card)
         budget_only = supports_thinking and _card_budget_only(card)
         sunset = card.status == "sunset"
@@ -152,13 +216,6 @@ def merged_models(
             reason = REASON_COMMERCIAL
         elif not_in_catalog:
             reason = REASON_NOT_DEPLOYED
-        # 云端覆盖提供的 tokens 优先；缺失时按官方卡 context_size 计算（§9.4）
-        cloud_tokens = (overlay or {}).get("default_window_tokens")
-        window_tokens = (
-            int(cloud_tokens)
-            if isinstance(cloud_tokens, (int, float))
-            else compute_default_window_tokens(card.context_size)
-        )
         views.append(
             MergedModelView(
                 model_id=card.name,
@@ -174,12 +231,11 @@ def merged_models(
                 unavailable_reason=reason,
                 display_group=(overlay or {}).get("display_group"),
                 sort_order=int((overlay or {}).get("sort_order", 0)),
-                default_level=str((overlay or {}).get("default_level", "medium")),
-                default_window_tokens=window_tokens,
-                level_map=(overlay or {}).get("level_map") or {},
-                thinking_ineffective_risk=bool(
-                    (overlay or {}).get("thinking_ineffective_risk", False)
+                default_level=effective_default_level(
+                    card, (overlay or {}).get("default_level")
                 ),
+                default_window_tokens=compute_default_window_tokens(card.context_size),
+                level_map=level_map_for_card(card),
                 price=(overlay or {}).get("price"),
                 slider_bounds=(
                     window_bounds(card.context_size) if card.context_size else None
@@ -210,16 +266,8 @@ def merged_models(
                 display_group=overlay.get("display_group"),
                 sort_order=int(overlay.get("sort_order", 0)),
                 default_level=str(overlay.get("default_level", "medium")),
-                # 无官方卡：tokens 只来自云端，缺失为 None，不伪造
-                default_window_tokens=(
-                    int(overlay["default_window_tokens"])
-                    if isinstance(overlay.get("default_window_tokens"), (int, float))
-                    else None
-                ),
-                level_map=overlay.get("level_map") or {},
-                thinking_ineffective_risk=bool(
-                    overlay.get("thinking_ineffective_risk", False)
-                ),
+                default_window_tokens=None,
+                level_map={},
                 price=overlay.get("price"),
                 slider_bounds=None,
                 level_labels={},
@@ -228,20 +276,6 @@ def merged_models(
         )
     views.sort(key=lambda v: (v.display_group or "", v.sort_order, v.model_id))
     return views
-
-
-# 覆盖层最近一次成功拉取的内存缓存（防线四风险位运行时视图；进程内有效）
-_OVERLAY_CACHE: dict[str, dict[str, Any]] = {}
-
-
-def overlay_meta_of(model_id: str) -> dict[str, Any]:
-    """最近覆盖层快照的风险位等元数据（无缓存→空视图）。"""
-    row = _OVERLAY_CACHE.get(model_id)
-    if row is None:
-        return {}
-    return {
-        "thinking_ineffective_risk": bool(row.get("thinking_ineffective_risk", False))
-    }
 
 
 def build_models_router(
@@ -274,14 +308,8 @@ def build_models_router(
                     overlay_available = True
         except httpx.HTTPError:
             overlay_available = False
-        if overlay_rows is not None:
-            _OVERLAY_CACHE.clear()
-            for row in overlay_rows:
-                model_id = row.get("model_id")
-                if isinstance(model_id, str):
-                    _OVERLAY_CACHE[model_id] = row
-            if on_overlay_refreshed is not None:
-                on_overlay_refreshed(overlay_rows)
+        if overlay_rows is not None and on_overlay_refreshed is not None:
+            on_overlay_refreshed(overlay_rows)
         views = merged_models(overlay_rows)
         return {
             "overlay_available": overlay_available,
@@ -309,7 +337,6 @@ def _view_json(view: MergedModelView) -> dict[str, Any]:
         "default_level": view.default_level,
         "default_window_tokens": view.default_window_tokens,
         "level_map": view.level_map,
-        "thinking_ineffective_risk": view.thinking_ineffective_risk,
         "price": view.price,
         "slider_bounds": list(view.slider_bounds) if view.slider_bounds else None,
         "level_labels": view.level_labels,

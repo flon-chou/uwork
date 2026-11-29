@@ -33,7 +33,7 @@ from uwork_kernel.capability_assembly import (
     _default_pref_put,
     build_enable_disable_router,
 )
-from uwork_kernel.capability_registry import build_models_router, overlay_meta_of
+from uwork_kernel.capability_registry import build_models_router
 from uwork_kernel.custom_model_store import (
     CustomModelSecretStore,
     CustomModelStore,
@@ -153,7 +153,6 @@ def build_app(
                 "model": model_name,
                 "channel": "",
                 "expected_thinking": expected,
-                **overlay_meta_of(model_name),
             }
 
         preference_factory = build_preference_middleware_factory(store)

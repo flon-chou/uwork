@@ -29,7 +29,6 @@ const model = (id: string, available = true): ModelRow => ({
   default_level: "off",
   default_window_tokens: 102400,
   level_map: {},
-  thinking_ineffective_risk: false,
   price: null,
   slider_bounds: null,
   level_labels: {},

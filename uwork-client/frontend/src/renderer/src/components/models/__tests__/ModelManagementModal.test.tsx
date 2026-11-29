@@ -22,7 +22,6 @@ const platformModel = (id: string, patch: Partial<ModelRow> = {}): ModelRow => (
   default_level: "medium",
   default_window_tokens: 50000,
   level_map: {},
-  thinking_ineffective_risk: false,
   price: null,
   slider_bounds: [30000, 90000],
   level_labels: {},

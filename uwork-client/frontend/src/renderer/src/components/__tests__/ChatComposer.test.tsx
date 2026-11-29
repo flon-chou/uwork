@@ -14,7 +14,7 @@ const model = (id: string, available = true): ModelRow => ({
   thinking_forced: false, budget_only: false, is_available: available,
   unavailable_reason: available ? null : "组织未授权", display_group: null,
   sort_order: 0, default_level: "off", default_window_tokens: 102400,
-  level_map: {}, thinking_ineffective_risk: false, price: null,
+  level_map: {}, price: null,
   slider_bounds: null, level_labels: {}, has_official_card: true,
 });
 

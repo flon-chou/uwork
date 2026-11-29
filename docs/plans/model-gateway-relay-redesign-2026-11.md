@@ -1434,7 +1434,7 @@ class AttemptRunnerTest {
 
 说明：`ChannelRuntimeConfig` 在 Task D1 之前仍是五参（含 `paramMapping`），测试里传 `null`；D1 之后改为四参并同步修改本测试的 `when(adapters.resolve(any()))` 行。
 
-- [x] **Step 3：运行 `mvn -q test -Dtest=AttemptRunnerTest`，预期编译失败**
+- [ ] ※未按原步骤达成 **Step 3：运行 `mvn -q test -Dtest=AttemptRunnerTest`，预期编译失败**（执行轮测试与实现同批落地，未单独跑红；复审轮补 4 例守护用例）
 
 - [x] **Step 4：实现 `AttemptRunner`**
 
@@ -2018,7 +2018,7 @@ class GoldenRequestIT {
 }
 ```
 
-- [x] **Step 3：运行 `mvn -q test -Dtest='GoldenRequestIT' -Dgroups=it -Dsurefire.exclude.it=`，预期编译失败（`encodeUpstream` 仍为三参）**
+- [ ] ※未按原步骤达成 **Step 3：运行 `mvn -q test -Dtest='GoldenRequestIT' -Dgroups=it -Dsurefire.exclude.it=`，预期编译失败（`encodeUpstream` 仍为三参）**（测试与实现同批落地，未单独跑红）
 
 - [x] **Step 3a：`GatewayController.serve` 删除准入前的干跑块（`codec.encodeAnthropicUpstream(...)`/`encodeUpstream(...)` 对首候选的两行与 `firstConfig` 变量），编码闭包改为**
 
@@ -2097,9 +2097,9 @@ public final class Protocol {
 **Files:**
 - Modify: `docs/design/model-gateway-relay-redesign-2026-11.md`（状态行与 §14）、`docs/reports/audit-model-gateway-design-2026-11.md`（§3 各 G 项末尾标注处置状态）、`docs/design/README.md`（设计稿状态）
 
-- [x] **Step 1：`make check`，预期全绿**
+- [ ] ※未按原步骤达成 **Step 1：`make check`，预期全绿**（kernel-test 段为 main 既有红，`make check` 在该段中断，按逐项单跑替代；见执行审核记录与设计稿 §14）
 
-- [x] **Step 2：`make full-it`，预期全绿**
+- [ ] ※未按原步骤达成 **Step 2：`make full-it`，预期全绿**（红全部为 main 既有与既有偶发，相对基线零新增；见执行审核记录与设计稿 §14）
 
 - [x] **Step 3：有密钥环境 `make poc-gateway`（PoC-1/3/5 在新链路上复跑）；无密钥环境在收口报告里注明**
 
@@ -2164,3 +2164,25 @@ public final class Protocol {
 - Task B7 落地时的补充留痕（2026-11-29）：①改前后 make kernel-test 失败集合逐项一致（4 ERROR＋6 FAILED 全为登记的既有红），新增 test_gateway_model_retries.py 3 例全绿，零新增失败；②计划测试行 111 字符超 ruff 行宽 100，按仓库风格折行；两处 `kwargs.setdefault("max_retries", 0)` 的行内注释超宽改为上一行独立注释；③D1 偏差①的前置核实结论：已装 agentscope 2.0.12 的 OpenAI-chat 官方类把 thinking_enable 映射为 reasoning_effort（`_openai_chat/_model.py:277`），从不输出顶层 `thinking` 键；顶层 `thinking` 仅出现在 MiniMax 官方 Anthropic 协议类（走 /anthropic/v1/messages，AnthropicMessagesRequest 已有该字段）。给 GatewayChatRequest 补 thinking 分量不影响任何既有内核路径，只为 PoC-1 金样本的 minimax 已验证字段面保留入口容量。
 - Task D1 落地时的补充留痕（2026-11-29）：①`GatewayChatRequest` 按 B7 留痕③结论补 `Map<String,Object> thinking` 分量＋presentFields 项，minimax 金样本按计划原文通过（GoldenRequestIT 绿）；②D1 漏列三处（ChannelPresetService、ChannelPresetView、ChannelAdminIT 预设断言 provider/label/thinking）已同步收窄为 provider/label；③ChannelAdapterService 种子加载循环改用 Protocol 常量做协议合法性检查（原协议一致性检查随 param_mapping 删除，非 openai/anthropic 仍拒绝）；④ChannelJson 仅保留 model_catalog 校验面（param_mapping 校验随消费方删除）；⑤ParamMapping 全仓引用清零后整文件删除；⑥种子 JSON 每条去掉 param_mapping 与 thinking（json 重写为两空格缩进）。
 - Task E1 落地时的补充留痕（2026-11-29）：①cloud-test 首跑红＝ModelAdapterServiceTest.metadataFieldMissingFromProviderWhitelistFailsStartup（守卫对象即 D1 删除的供应商白名单）：按「不删用例、不改语义」改写为 metadataFieldMissingFromGatewayRequestFieldsFailsStartup（top_k 不在入口 DTO 面则启动失败，断言「网关入口」报错），随 b85363d 提交；②full-it 首跑较基线扩大两项、均属本任务引入并已修：DualProductLineIT 三例 ERROR＝@Autowired RequestMappingHandlerMapping 撞上 actuator 的 controllerEndpointHandlerMapping（改 @Qualifier("requestMappingHandlerMapping") 只扫业务映射），GatewayProxyIT.白名单外顶层字段显式400 的 n:2 子项守卫的是已删白名单旧行为（n 本就在 DTO 面，新契约应放行）改用 top_k 断言（4864768）；③修复后 DualProductLineIT.noUnregisteredOrPushEndpoints 恢复基线同形断言失败（未登记端点＝BYOK 四端点，先于本任务存在，登记为既有红未处置）；④收口门逐项单跑记录见设计稿 §14。
+
+### 合并前系统化复审处置（2026-11-29）
+用户要求「系统化复审一遍，没问题合并到 main」。复审以设计稿 §1～§14 为准逐条对照主源码全量 diff，并核查不变量、并发/资源/中断/隐私、跨端影响与文档陈旧表述。发现与处置如下（全部已修复并补守护用例；修复前对应断言均会红）。
+
+| # | 级别 | 发现 | 处置 |
+|---|---|---|---|
+| R-1 | 正确性 | 健康度排序在准入之后（尝试环内）执行，而 retry_seq=0 的调用记录在准入时已绑定洗牌后的首候选：首候选冷却时实际先发给别的渠道，记录的渠道与冻结的供应商成本都对不上，违反 software-design §6.5.5「准入记录的首渠道、上游 ID 与成本必须等于实际首次发送」 | 排序前移到 `ChannelRouter.route`（洗牌后、准入前），尝试环按准入落库的候选序发送、不另行排序；FailoverIT 401 用例断言 retry_seq 0/1 的 channel_id |
+| R-2 | 计量回归 | 流在最终 usage 帧前中断时，`"usage":null` 占位帧被 `extractUsageJson` 写成字面量 `"null"` 进 `final_usage_json`，挡住迟到用量回填 | 只存 JSON 对象形态的 usage，其余返回 null；MeteringIT 新增回归用例 |
+| R-3 | 计量回归 | 实测行缺输出维度（如 Anthropic 流缺 message_delta 即 EOF）时 output 由旧口径的 0 变成 NULL，成本核算因 NULL 放弃 | MeteringEndpoint 实测行输出缺省记 0（与旧解析一致）；同上用例覆盖 |
+| R-4 | 并发 | `ChannelHealth` 在 `computeIfAbsent` 之后裸改 `ArrayDeque`（非线程安全） | 窗口的追加/裁剪/计数收敛到 `ConcurrentHashMap.compute` 原子段；补并发与窗口用例 |
+| R-5 | 时延 | 尝试环对所有失败都先读 2048 字节错误体：上游发完错误头后错误体停滞时，切换被拖到空闲超时（B6 后为 180 秒） | 失败响应体一律关闭；只有 FAIL_USER 读取错误体取摘要，其余立即处置；补「不读错误体」用例 |
+| R-6 | 中断 | `InterruptedException` 被 `catch (Exception)` 当作网络错误吞掉后进入重试与退避 | 单独捕获、恢复中断标记、直接上抛；补用例 |
+| R-7 | 不变量 | 编码失败引起的切换漏了守卫复检（设计 §5「切换前守卫复检不变」） | 恢复 `guard.admitCall`；补 verify |
+| R-8 | 设计 §7 未交付 | `conflict`／`reject` 计数器、`channel_health` 仪表在生产中从不触发；`ttfb_ms` 恒为 null；尝试环终局失败（上游 400、候选穷尽）无访问日志与 `call.duration` | 控制器接通 conflict（准入冲突）与 reject（解码拒绝、上游拒绝）；健康度状态变化登记按需读取的仪表（`strongReference` 防 NaN）；`ttfb_ms`＝上游受理时延；`AttemptRunner.Failure` 携带尝试次数与最后渠道供访问日志使用；FailoverIT 补指标落表用例 |
+| R-9 | 职责边界 | `UsageNormalizer` 承担了计价（设计 §2「不负责计价、落库」） | `credits/observeCredits` 移回控制器 `measuredObservedCredits`；归一点只识别与转换 |
+| R-10 | 精度口径 | Anthropic 分支 `input_tokens` 在场但非数值时记 MEASURED＋null 输入（设计 §4「输入可识别＝measured」） | 输入非数值记 UNKNOWN；补两条金样本向量 |
+| R-11 | 跨端 | 控制台供应商卡片渲染 `preset.thinking`（已删字段，说明静默变空）；控制台测试夹具仍用已删的 `GATEWAY_UPSTREAM_ERROR`/502 | `ChannelPreset` 去掉 thinking、卡片改为可选说明、夹具改 503＋`GATEWAY_CHANNEL_UNAVAILABLE`；`make console-check` 232 测试绿 |
+| R-12 | 测试缺陷 | 既有「访问日志」用例的 SSE 脚本缺换行终止符，usage 帧从未被解析（precision 恒 unknown，旧断言只看 `[DONE]`） | 脚本补空行终止，断言 measured 与 token 数 |
+| R-13 | 设计 §11 缺口 | 缺 404 契约与组合冷却、流式重放、零日志零审计扫描、指标落表等集成用例；缺 Anthropic 流式、健康度窗口/全冷却/仪表等单测 | 已补（FailoverIT 11 例、MeteringIT 8 例、网关单测 54 例） |
+| R-14 | 文档 | 术语表「模型适配器」仍含参数映射、新术语未登记；software-design §6.5.1 图示/§6.5.3/§9 配置归属仍写「参数映射」；设计稿 §2/§3 的排序位置与本轮修正不符；计划 4 个步骤勾选失真 | 均已回写；本节登记 |
+
+保留不动（已在执行审核记录登记、属设计范围裁定）：BYOK 通道沿用 `ErrorClassifier`（仅删死枚举 `SWITCHABLE`），因设计范围写明 BYOK 除用量解析外不动；`GATEWAY_UPSTREAM_ERROR` 的五处非中继用法迁移为 `GATEWAY_CHANNEL_UNAVAILABLE`＋503。

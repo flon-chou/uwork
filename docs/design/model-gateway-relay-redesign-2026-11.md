@@ -1,6 +1,6 @@
 # 模型网关中继链路重设计
 
-> 元信息：角色=模型网关中继链路（准入之后的路由、发送、失败处置、用量归一、重放、可观测）重设计｜状态=**已实施（2026-11-29，验证证据见 §14）**，实施计划见 [model-gateway-relay-redesign-2026-11.md](../plans/model-gateway-relay-redesign-2026-11.md)｜日期=2026-11-28（2026-11-29 实施）
+> 元信息：角色=模型网关中继链路（准入之后的路由、发送、失败处置、用量归一、重放、可观测）重设计｜状态=**已实施并合入 main（2026-11-29，验证证据见 §14）**，实施计划见 [model-gateway-relay-redesign-2026-11.md](../plans/model-gateway-relay-redesign-2026-11.md)｜日期=2026-11-28（2026-11-29 实施）
 > 上游真源：[software-design.md](software-design.md) §5.4、§5.5、§6.3、§6.5、§6.9；本文件是重设计真源，实施前须先按 §10 把变更登记回 software-design.md。
 > 依据：[模型网关设计审计](../reports/audit-model-gateway-design-2026-11.md) G-01～G-14。
 > 范围：`uwork-server` gateway 包中继链路，加内核网关客户端两处配套改动。BYOK 独立通道除用量解析改调归一点外不动；渠道与模型管理面、包结构迁移不在范围（见 [包结构整改计划](../plans/server-package-structure-2026-11.md)）。
@@ -24,8 +24,8 @@
 | `UsageNormalizer` | 上游用量 JSON → `NormalizedUsage(input, output, cacheRead, cacheWrite, reasoning, precision, sourceForm)`；按字段形态探测，不按供应商标识 | 计价、落库 | G-01 |
 | `FailureClassifier` | 阶段×状态码 → `RETRY_SAME / SWITCH / FAIL_USER / FAIL_PLATFORM / FAIL_STREAM` | 退避计时、健康度 | G-03、G-13 |
 | `Backoff` | 重试间隔：500 毫秒起倍增、上限 8 秒、抖动 ±20%、尊重 `Retry-After`（上限 30 秒）；常量在代码，不设配置面 | 重试次数 | G-04 |
-| `ChannelHealth` | 每渠道 10 分钟滑动窗口；连续失败 3 次冷却 60 秒；401/403 视为计满；探活成功复位；**只影响候选排序，不硬门**（候选全部冷却时按原序放行）；内存态 | 持久化、告警通道 | G-05 |
-| `AttemptRunner` | 候选循环：按健康度排序 → 逐候选编码 → 发送 → 交 `FailureClassifier` 裁决 → 重试或切换；每次尝试独立 `retry_seq` 先落库 | 准入、结算 | G-06 |
+| `ChannelHealth` | 每渠道 10 分钟滑动窗口；连续失败 3 次冷却 60 秒；401/403 视为计满；探活成功复位；**只影响候选排序，不硬门**（候选全部冷却时按原序放行）；排序在路由阶段、准入之前生效；内存态；状态同步到渠道健康度仪表 | 持久化、告警通道 | G-05 |
+| `AttemptRunner` | 候选循环：按准入落库的候选序逐候选编码 → 发送 → 交 `FailureClassifier` 裁决 → 重试或切换；每次尝试独立 `retry_seq` 先落库 | 准入、排序、结算 | G-06 |
 | `ReplayResponder` | 重放裁决的响应契约 | 裁决本身（仍在 `AdmissionService`） | G-02 |
 | `GatewayMetrics`＋访问日志 | 指标与每次调用一行结构化日志 | 请求级追踪、正文 | G-11 |
 
@@ -37,11 +37,11 @@
 
 1. 解码：全局 DTO 白名单（`GatewayChatRequest` 的 28 个字段、`AnthropicMessagesRequest` 的 8 个字段）；未知顶层字段 400 `GATEWAY_PARAM_REJECTED`。
 2. 预检：入口协议与候选协议一致；**任一候选可编码**即放行，全部不可编码才 400。
-3. 准入：不变（四关联、会话逐调用复查、幂等、守卫与落库同事务、每尝试冻结价格与成本）。
+3. 准入：不变（四关联、会话逐调用复查、幂等、守卫与落库同事务、每尝试冻结价格与成本）。候选在准入前按健康度排序，准入记录的首渠道与成本因此等于实际首次发送（软件设计 §6.5.5 既有不变量）。
 4. 重放：裁决为重放 → 409 `BILLING_CALL_REPLAYED`（§6）。
-5. 尝试环：`AttemptRunner` 按健康度排序候选，逐候选编码并发送；首字节前的失败按 §5 处置；首字节后不再重试、不再切换。
+5. 尝试环：`AttemptRunner` 按准入落库的候选序逐候选编码并发送；首字节前的失败按 §5 处置；首字节后不再重试、不再切换。
 6. 中继：逐帧原样写出；每帧经 `UsageNormalizer` 取累计值做流中观测（无 usage 帧按已收字符估算，现行规则不变）。
-7. 收尾：归一最终 usage → `MeteringEndpoint` → 结算；写一行访问日志与指标。
+7. 收尾：归一最终 usage → `MeteringEndpoint` → 结算；写一行访问日志与指标。尝试环终局失败（上游拒绝用户参数、候选穷尽、均无该模型）同样是已准入的调用，同样写一行访问日志与结果指标。
 
 ---
 
@@ -70,7 +70,8 @@ Anthropic 流式：`message_start` 吸收输入与缓存读写，`message_delta`
 | 首字节前 | 400、413、422 | `FAIL_USER` | 不重试、不切换、健康度不动 | 4xx `GATEWAY_UPSTREAM_REJECTED`，附 `http_status` 与脱敏摘要 |
 | 首字节后 | 断连、空闲超时 | `FAIL_STREAM` | 现行收尾 | 按已产生用量结算 |
 
-- 同渠道重试上限沿用渠道 `max_retries`；切换前守卫复检不变（PoC-5）。
+- 同渠道重试上限沿用渠道 `max_retries`；切换前守卫复检不变（PoC-5，含编码失败引起的切换）。
+- 失败响应体一律关闭（释放连接并取消体流看守）；只有用户参数错误读取错误体取摘要，其余失败立即处置，不被「已发错误头、错误体停滞」的上游拖到空闲超时。中断不是上游失败：恢复中断标记直接上抛，不进入重试与退避。
 - 错误摘要透传：只取上游 `error.message` 首行、截 200 字回给客户端；不落日志、不进审计。
 - 体流空闲超时默认由 60 秒提到 180 秒，PoC-3 实测推理模型首 token 静默分布后再定；看守机制本身不变。
 - 新增错误码 `GATEWAY_UPSTREAM_REJECTED`、`BILLING_CALL_REPLAYED`；`GATEWAY_UPSTREAM_ERROR` 按新矩阵已无产生路径，随之删除并从 §6.9 登记（产品未发布，不保留旧码；内核无引用）。
@@ -89,7 +90,7 @@ Anthropic 流式：`message_start` 吸收输入与缓存读写，`message_delta`
 
 - 依赖：actuator＋micrometer；指标端点只在既有内网边界暴露，不新增公网面。
 - 指标：`uwork.gateway.call.duration`（结果、协议、是否流式）；`uwork.gateway.attempt`（结果、渠道）；`uwork.gateway.retry`、`switch`、`replay`、`conflict`、`reject`（错误码）、`channel_fault`（原因）；`uwork.gateway.channel_health`（渠道）。
-- 访问日志：每次调用一行 JSON——request_id、reply_id、model_id、channel_id、protocol、stream、attempts、outcome、http_status、ttfb_ms、total_ms、input/output/cache_read/cache_write tokens、precision；不含任何正文、提示词、上游原始响应。
+- 访问日志：每次调用一行 JSON——request_id、reply_id、model_id、channel_id、protocol、stream、attempts、outcome、http_status、ttfb_ms、total_ms、input/output/cache_read/cache_write tokens、precision；不含任何正文、提示词、上游原始响应。结果取值 `ended／interrupted／rejected（上游拒绝用户参数）／unavailable（候选穷尽或均无该模型）`；`http_status` 为回给客户端的状态；`ttfb_ms` 为上游受理时延，未到达上游受理的失败为空。`reject` 按错误码计（`GATEWAY_PARAM_REJECTED`、`GATEWAY_UPSTREAM_REJECTED`），`conflict` 计同 request_id 异摘要，`channel_health` 由渠道健康度状态变化时登记、按需读取。
 - 渠道故障写审计事件（operator 可见），复用 `system_audit_event`。
 
 ---
@@ -127,8 +128,8 @@ Anthropic 流式：`message_start` 吸收输入与缓存读写，`message_delta`
 
 ## 11. 测试与验收
 
-- 单元：`UsageNormalizer` 金样本向量（OpenAI 标准、DeepSeek、DashScope、Moonshot、Anthropic 流式与非流式）与「未知形态→unknown」哨兵，新增字段形态未配向量即红；`FailureClassifier` 矩阵全分支；`Backoff` 可注入休眠器；`ChannelHealth` 窗口、计满、复位、全冷却放行；预检「任一候选可编码」。
-- 集成（沿用 `FakeUpstreamServer`）：401 切换＋冷却＋审计；429 带 `Retry-After` 的退避；404 渠道×模型冷却；400 得 4xx `GATEWAY_UPSTREAM_REJECTED`、不切换、健康度不动、摘要透传且日志零正文；重放在流式与非流式下均 409；首候选不能编码而次候选能时成功；空闲 180 秒下慢首 token 不被杀；指标端点可达。
+- 单元：`UsageNormalizer` 金样本向量（OpenAI 标准、DeepSeek、Moonshot、Anthropic 非流式、输入不可识别）与「未知形态→unknown」哨兵，新增字段形态未配向量即红；Anthropic 流式分帧经累积器归一（`AnthropicUsageAccumulatorTest`）；DashScope 与六家真实缓存字段形态待 O-4 核对后补向量；`FailureClassifier` 矩阵全分支；`Backoff` 可注入休眠器；`ChannelHealth` 窗口、计满、复位、全冷却放行；预检「任一候选可编码」。
+- 集成（沿用 `FakeUpstreamServer`）：401 切换＋冷却＋审计，且准入记录的首渠道等于实际首次发送；429 带 `Retry-After` 的退避；404 渠道×模型冷却、穷尽 404；400 得 4xx `GATEWAY_UPSTREAM_REJECTED`、不切换、健康度不动、摘要只回客户端，全量日志事件与审计行零正文（GUARDRAIL-GW-01）；重放在流式与非流式下均 409；候选穷尽与上游拒绝同样留访问日志与结果指标；指标随调用落表（reject／conflict／replay／call.duration／attempt／channel_health）；首候选不能编码而次候选能时成功；空闲 180 秒下慢首 token 不被杀；指标端点可达。
 - 真实账单字段核对：实施前抽六家预设各一份真实用量帧补金样本。
 - 内核：两类网关客户端 `max_retries=0` 单测；两条错误文案映射用例。
 - 验收：`make cloud-test`＋全量 `it` 组绿；`make kernel-test`、`make kernel-lint` 绿；`make guardrails` 绿；PoC-1、PoC-3、PoC-5 在新链路上复跑通过。
@@ -165,3 +166,4 @@ Anthropic 流式：`message_start` 吸收输入与缓存读写，`message_delta`
 
 - v1（2026-11-28）：首版。逐节确认中的三处修正：不做新旧双算（产品未发布，不保留两套逻辑）；用户参数错误改 4xx 新错误码；空闲超时默认 180 秒。
 - v2（2026-11-29）：已实施（分支 feat/gateway-relay-redesign，17 个任务全部落地；Task A4 真实账单字段核对与 make poc-gateway 因无上游密钥未跑，登记待办）。验证证据（分支末端逐项单跑真实退出码）：make guardrails=0、paths-check=0、kernel-lint=0、kernel-budget=0、client-check=0、console-check=0、cloud-test=0（176 例）；make kernel-test=2 与 make full-it=2 的红均为基线（main=200d398）既有且与本分支改动无关：内核侧＝business_space 缺 color/icon 的本地库迁移缺位（4 ERROR）＋模型适配种子清空引发的 MODEL_NOT_READY 等（6 FAILED，改前后集合逐项一致）；IT 侧＝OpsConsoleFlowIT 迁移链计数 8≠6、DualProductLineIT 未登记 BYOK 四端点、CloudSchemaIT 迁移断言，另 DeviceIT.指纹与公钥不一致拒绝为既有偶发（Ed25519 每轮随机、指纹末字符篡改遇原值末位恰为 0 即恒过，1/16 概率，基点复跑即绿）。make check 因 kernel-test 段既有红中断，故按逐项单跑口径验收；PoC-1 金样本流程门由 GoldenRequestIT 承担。
+- v3（2026-11-29，合并前系统化复审）：修正 §2/§3 的候选排序位置——健康度排序在路由阶段、准入之前生效，使准入记录的首渠道与成本恒等于实际首次发送（原稿把排序放在尝试环内，与软件设计 §6.5.5 既有不变量冲突）；§5 补失败响应体与中断处置；§7 补访问日志结果取值、`ttfb_ms` 口径与计数器接线；§11 测试清单按实际覆盖更新（DashScope 与六家真实缓存字段形态仍待 O-4）。发现与处置全表见实施计划「合并前系统化复审处置」。随复审同步适配运营端控制台：供应商预设不再携带 `thinking` 说明、渠道预检/同步失败改 503 `GATEWAY_CHANNEL_UNAVAILABLE`。复审后门禁（最终代码逐项单跑真实退出码）：make guardrails=0、paths-check=0、kernel-lint=0、kernel-budget=0、client-check=0（502 例）、console-check=0（232 例）、cloud-test=0；make kernel-test=2（10 项红与基线失败集合逐字一致）、make full-it=2（529 例 3 失败，即上述基线三红、原因同形；DeviceIT 偶发本轮未触发）——相对基线零新增失败。

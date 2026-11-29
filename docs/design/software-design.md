@@ -1045,7 +1045,7 @@ CREATE TABLE business_diagnostic_event (
 
 ### 2.7.1.1 商业化域目标结构与破坏性重建（2026-11-25 裁定）
 
-- **配置归属**：供应商地址、协议、重试默认值与参数映射由代码拥有的模型适配器提供；模型族显示信息、上下文窗口、思考档位映射与已知风险由代码拥有的模型适配元数据提供。管理接口不受理这些技术字段，也不受理覆盖层的展示分组、排序、`level_map` 与风险标记。
+- **配置归属**：供应商地址、协议、重试默认值由代码拥有的模型适配器提供；模型族显示信息、上下文窗口、思考档位映射与已知风险由代码拥有的模型适配元数据提供。管理接口不受理这些技术字段，也不受理覆盖层的展示分组、排序、`level_map` 与风险标记。
 - **渠道**：`business_model_channel` 仅保留 `id/name/provider/custom_base_url/custom_protocol/api_key_cipher/model_catalog/status/last_probe_*/created_at/updated_at`。删除 `base_url/priority/weight/retry_policy/param_mapping`；预设渠道运行配置由适配器解析，自定义渠道使用统一默认重试与超时。
 - **模型覆盖**：`business_model_overlay` 仅保留 `model_id/is_available/default_level/updated_at`；默认窗口不落库，由 `default_window_tokens = min(200000, floor(context_size × 0.90))` 计算（§9.4），`context_size` 未知时为 null。展示分组与排序由系统计算。
 - **套餐当前配置**：`business_plan` 直接保存商品要素与 `config_version`，状态仅 `active/disabled`，币种固定 `CNY`；`seat_count` 仅组织套餐允许非空且必须大于零。不同席位是不同套餐，下单不接收 `seats`。V6 增加生成列 `active_trial` 与唯一索引 `uq_plan_active_trial`，数据库强制同一时间最多一个在售体验套餐；激活第二个返回 409 `ORDER_INVALID_STATE`。
@@ -2219,9 +2219,9 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
    ▼
 平台云端（Java 25 / Spring Boot 4.1）· model-gateway 域（自研）
    ├─ 通道鉴权（设备令牌+登录会话、账号/设备/轮次归属与当前权限）
-   ├─ 模型路由：模型标识 → 单请求候选快照（上架/协议/启用/价格/成本过滤，等权随机）
-   ├─ 上游适配：OpenAI 报文 → 模型适配器提供的上游端点与参数映射
-   ├─ 重试与故障转移：适配器错误分类重试，失败切换复用同一候选快照
+   ├─ 模型路由：模型标识 → 单请求候选快照（上架/协议/启用/价格/成本过滤，等权随机，再按渠道健康度排序）
+   ├─ 上游适配：入口报文 → 模型适配器提供的上游端点与协议（白名单即入口 DTO 字段面）
+   ├─ 重试与故障转移：失败处置矩阵＋退避＋切换前守卫复检，失败切换复用同一候选快照
    ├─ 密钥管理：渠道密钥（云端 KMS/加密存储）、轮换
    └─ 计量与守卫：持久化尝试、实时观测、统一并发/余额守卫、每调用幂等记账
    同库（MySQL 8）：账号/组织/登录配置、积分账本+倍率（business_model_price）、管理端
@@ -2241,14 +2241,14 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | 请求级日志字段面 | prompt/completion tokens、渠道、令牌、request_id、upstream_request_id、缓存明细入 other（`model/log.go:57-79`） | `business_gateway_call_record`（承旧仓留痕表演进）：加缓存四类 token 明细列（不塞 JSON）、错误分类、时长 |
 | 注册/登录配置的开关形态 | 注册设置（开放注册、白名单、人机验证）整页开关 | 平台登录配置（REQ-ACCOUNT-08/REQ-ADMIN-08）的配置项形态参照 |
 | 倍率配置的版本化思想 | 模型倍率按输入/输出分设 | 已有 `business_model_price` 版本化设计（§5.4），不需要其美元倍率语义 |
-| 上游报错透传与错误分类 | 渠道错误码分类决定重试/切换 | 网关失败处置矩阵（2026-11-28 中继链路重设计）：首字节前——网络/超时/408/429/5xx 同渠道重试一次（500 毫秒起倍增、上限 8 秒、抖动 ±20%、尊重 Retry-After 上限 30 秒）后切换；401/403 渠道故障（冷却、切换、审计）；404 渠道×模型故障（该组合冷却、切换）；400/413/422 用户参数错误不重试不切换，返回 400 `GATEWAY_UPSTREAM_REJECTED` 附 `http_status` 与脱敏首行摘要（不落日志）。首字节后一律现行收尾。候选穷尽：503 `GATEWAY_CHANNEL_UNAVAILABLE`；全部为渠道×模型故障时 404 `GATEWAY_MODEL_NOT_FOUND` |
+| 上游报错透传与错误分类 | 渠道错误码分类决定重试/切换 | 网关失败处置矩阵（2026-11-28 中继链路重设计）：首字节前——网络/超时/408/429/5xx 同渠道重试一次（500 毫秒起倍增、上限 8 秒、抖动 ±20%、尊重 Retry-After 上限 30 秒）后切换；401/403 渠道故障（冷却、切换、审计）；404 渠道×模型故障（该组合冷却、切换）；400/413/422 用户参数错误不重试不切换，返回 400 `GATEWAY_UPSTREAM_REJECTED` 附 `http_status` 与脱敏首行摘要（不落日志）。首字节后一律现行收尾。候选穷尽：503 `GATEWAY_CHANNEL_UNAVAILABLE`；全部为渠道×模型故障时 404 `GATEWAY_MODEL_NOT_FOUND`。失败响应体一律关闭，仅用户参数错误读取错误体取摘要，其余失败立即处置、不被停滞的错误体拖到空闲超时 |
 
 **不借鉴**：其用户/令牌/额度/订阅体系（与积分制冲突）、美元 quota 口径、多协议入口聚合（内核统一以 OpenAI 兼容形态调用，跨协议转换由上游适配层按厂商映射表处理）。
 
 ### 6.5.3 思考参数保真（自研方案设计约束）
 
-- 参数映射由代码拥有的模型适配器与模型适配元数据提供，管理端不编辑协议映射、透传白名单或原始限额键值。
-- 不做「非特定模型族强制丢弃参数」的全局门；跨协议转换按适配器定义执行；未登记字段显式拒绝，不静默丢弃。
+- 请求字段面即入口 DTO（`GatewayChatRequest`、`AnthropicMessagesRequest`），上游编码不做逐渠道过滤与字段改名；思考档位映射由代码拥有的模型适配元数据提供；管理端不编辑协议映射、透传白名单或原始限额键值。
+- 不做「非特定模型族强制丢弃参数」的全局门；入口协议与候选渠道协议必须一致，不做跨协议转换；未登记字段显式拒绝，不静默丢弃。
 - 适配器变更通过代码评审与上游契约测试发布；验收仍以 PoC 实测为准，不接受文档推断。
 
 ### 6.5.4 模型适配器与渠道运行配置（2026-11-25 重构）
@@ -2266,7 +2266,7 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 - 模型状态按 `disabled → pending_config → missing_metadata → missing_channel → missing_price → ready` 顺序推导。元数据、展示分组、排序与思考风险由代码资产或系统计算，覆盖层只保存上架状态与默认思考档（默认窗口 tokens 由系统按 `context_size` 计算，§9.4）。
 - 模型上架状态进入预检与每次新调用准入：预检返回 `MODEL_NOT_READY`，网关返回 `GATEWAY_MODEL_NOT_FOUND` 并标注下线原因。已打开轮次的下一次新调用同样检查；已发出的单次上游请求按既有收尾规则完成，不中断在途响应。
 
-渠道健康度（2026-11-28）：内存态，每渠道 10 分钟滑动窗口，连续失败 3 次冷却 60 秒，401/403 视为计满，探活成功复位；只影响候选排序，候选全部冷却时按原序放行。
+渠道健康度（2026-11-28）：内存态，每渠道 10 分钟滑动窗口，连续失败 3 次冷却 60 秒，401/403 视为计满，探活成功复位；404 只冷却渠道×模型组合。只影响候选排序，候选全部冷却时按原序放行。排序在路由阶段、准入之前完成——准入记录的首渠道、上游 ID 与成本因此恒等于实际首次发送，尝试环按准入落库的候选序发送、不另行排序。
 
 ## 6.6 结论（已裁定）与子决策（均已决，2026-11-03）
 
@@ -2338,7 +2338,7 @@ BYOK 出口必需头为 `X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byo
 
 错误码（唯一登记）：`GATEWAY_TOKEN_INVALID`（401/403/404，会话无效、设备不属于当前账号/会话绑定设备不一致、设备或令牌不存在）、`GATEWAY_MODEL_NOT_FOUND`（404，模型不在可用目录或已下架并附原因）、`GATEWAY_CHANNEL_UNAVAILABLE`（503，无可用渠道或切换穷尽）、`GATEWAY_PARAM_REJECTED`（400，白名单外字段）、`GATEWAY_UPSTREAM_REJECTED`（400，上游拒绝用户参数，附 `http_status` 与脱敏摘要）、`BILLING_CALL_REPLAYED`（409，同 request_id 重放）、`MODEL_NOT_READY`（409，模型未上架或缺适配元数据、启用渠道、用户价格或供应商成本价）、`PLAN_CONFIG_CHANGED`（409，套餐配置在浏览与下单或编辑之间变化）。
 
-可观测（2026-11-28）：actuator＋micrometer，指标 `uwork.gateway.call.duration`（结果、协议、是否流式）、`uwork.gateway.attempt`（结果、渠道）、`uwork.gateway.retry/switch/replay/conflict/reject/channel_fault`、`uwork.gateway.channel_health`；每次调用一行访问日志（request_id、reply_id、model_id、channel_id、protocol、stream、attempts、outcome、http_status、ttfb_ms、total_ms、四类 token、precision），不含正文、提示词与上游原始响应；指标端点只在既有内网边界暴露。体流空闲超时默认 180 秒（PoC-3 实测后再定）。
+可观测（2026-11-28）：actuator＋micrometer，指标 `uwork.gateway.call.duration`（结果、协议、是否流式）、`uwork.gateway.attempt`（结果、渠道）、`uwork.gateway.retry/switch/replay/conflict/reject/channel_fault`、`uwork.gateway.channel_health`；每次调用一行访问日志（request_id、reply_id、model_id、channel_id、protocol、stream、attempts、outcome、http_status、ttfb_ms、total_ms、四类 token、precision），不含正文、提示词与上游原始响应；结果取值 `ended／interrupted／rejected（上游拒绝用户参数）／unavailable（候选穷尽或均无该模型）`，尝试环终局失败同样留一行；`http_status` 为回给客户端的状态，`ttfb_ms` 为上游受理时延；`reject` 按错误码计（`GATEWAY_PARAM_REJECTED`、`GATEWAY_UPSTREAM_REJECTED`），`conflict` 计同 request_id 异摘要；指标端点只在既有内网边界暴露。体流空闲超时默认 180 秒（PoC-3 实测后再定）。
 
 ---
 

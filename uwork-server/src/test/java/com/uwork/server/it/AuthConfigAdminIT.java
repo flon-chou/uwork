@@ -16,7 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
-import com.uwork.server.mail.DevLogMailSender;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 
 /**
  * 登录配置管理面（US-PLT-11 后端）：九项写入后公开面生效（≤60s 缓存轮询＋ETag 变化）、

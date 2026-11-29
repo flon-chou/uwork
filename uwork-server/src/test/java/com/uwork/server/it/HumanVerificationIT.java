@@ -1,5 +1,7 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
+import com.uwork.server.identity.account.service.TurnstileProperties;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -33,8 +35,8 @@ class HumanVerificationIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
-    @Autowired com.uwork.server.auth.TurnstileProperties turnstile;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
+    @Autowired TurnstileProperties turnstile;
 
     private HttpServer fake;
     private final AtomicReference<String> responseBody = new AtomicReference<>("{}");

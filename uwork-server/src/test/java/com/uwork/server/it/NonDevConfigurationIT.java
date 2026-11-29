@@ -1,15 +1,17 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.audit.service.AuditService;
+import com.uwork.server.platform.mail.service.MailConnectionTester;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.uwork.server.admin.AdminAuditWriter;
-import com.uwork.server.api.ApiError;
-import com.uwork.server.api.ApiException;
-import com.uwork.server.gateway.ChannelKeyCipher;
-import com.uwork.server.mail.DevLogMailSender;
-import com.uwork.server.mail.MailConfigService;
-import com.uwork.server.mail.MailConfigRepository;
-import com.uwork.server.mail.MailMessage;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.ChannelKeyCipher;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
+import com.uwork.server.platform.mail.service.MailConfigService;
+import com.uwork.server.platform.mail.dao.MailConfigRepository;
+import com.uwork.server.platform.mail.model.MailMessage;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
@@ -53,9 +55,9 @@ class NonDevConfigurationIT {
                 },
                 environment,
                 new ChannelKeyCipher("cEctvwGLXtPnMQ2sJh3Nq1bF0yTaWzDeRkVmQ9HgLmQ="),
-                new AdminAuditWriter(new com.uwork.server.audit.AuditService(new JdbcTemplate(dataSource))),
+                new com.uwork.server.platform.audit.service.AuditService(new JdbcTemplate(dataSource), null),
                 new tools.jackson.databind.ObjectMapper(),
-                new com.uwork.server.mail.MailConnectionTester());
+                new com.uwork.server.platform.mail.service.MailConnectionTester());
     }
 
     @Test

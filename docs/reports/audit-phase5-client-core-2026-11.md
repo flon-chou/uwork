@@ -46,7 +46,7 @@
 | H-2 | [installer_guard.py:187](../../uwork-client/backend/uwork_kernel/installer_guard.py)、[installer_api.py:127](../../uwork-client/backend/uwork_kernel/installer_api.py) | 签名/公钥任一缺省即**跳过验证继续放行**；生产全链（install 端点无 signature 字段、app 装配未注入 platform_public_key、自定义能力/专家补装均未传）零传参——Ed25519 验签仅单测可达。T-b01「制品安全门·Ed25519 验签」宣称与实际不符。**HEAD 复核：仍成立** | marketplace 源强制签名（缺签即拒）＋装配注入公钥；非市场源显式白名单放行并留痕 |
 | H-3 | [app.py:188](../../uwork-client/backend/uwork_kernel/app.py) | （8b4a850 时）`billing_factory` 两次 extend：工厂每调新建实例→每轮双 checkpoint、双 /close、重复 billing_stopped 事件；账面正确仅靠云端幂等兜底。**HEAD 复核：已由并行瘦身轮（5fd7a10）修复**——现仅单次挂接（:188），建议随修复轮补一条「单实例」断言防回归 | 已修复；补防回归断言 |
 | H-4 | `Home.tsx`（T5 已退役）、[App.tsx:91](../../uwork-client/frontend/src/renderer/src/App.tsx) | 会话工作台整链未接线：`chat.open/close` 全仓零调用，无人构造 `/chat/:sessionId/:agentId`；唯一入口按钮进裸 `/chat` 空态——生产环境 SSE 流永不开启，AntD X 消息流/打断收尾仅测试桩可达。**HEAD 复核：仍成立** | Chat 挂载按路由参数调 `open`、卸载 `close`；工作空间/首页补「进入会话」导航 |
-| H-5 | [Chat.tsx:89](../../uwork-client/frontend/src/renderer/src/pages/Chat.tsx)、[MeBillingController.java:86](../../uwork-server/src/main/java/com/uwork/server/billing/MeBillingController.java) | 消耗尾部读 `item.entry_type`，服务端输出 `entry_type AS type`——匹配恒空，「本轮消耗」恒显「结算中」；Chat.test 桩用同错字段致断言恒绿（桩掩盖）。**HEAD 复核：仍成立** | 改读 `type`；测试桩对齐服务端真形（me/ledger 集成断言） |
+| H-5 | [Chat.tsx:89](../../uwork-client/frontend/src/renderer/src/pages/Chat.tsx)、[MeBillingController.java:86](../../uwork-server/src/main/java/com/uwork/server/commerce/billing/controller/MeBillingController.java) | 消耗尾部读 `item.entry_type`，服务端输出 `entry_type AS type`——匹配恒空，「本轮消耗」恒显「结算中」；Chat.test 桩用同错字段致断言恒绿（桩掩盖）。**HEAD 复核：仍成立** | 改读 `type`；测试桩对齐服务端真形（me/ledger 集成断言） |
 
 ## 5. 中危（8 项）
 
@@ -59,7 +59,7 @@
 | M-5 | [installer_core.py:99](../../uwork-client/backend/uwork_kernel/installer_core.py)、[installer_recover.py:222](../../uwork-client/backend/uwork_kernel/installer_recover.py) | 账号域安装状态落 `platform.db`，中断恢复对账只读 `install.db`——账号域安装崩溃后该能力永久滞留 `CAPABILITY_OPERATION_IN_PROGRESS`。**HEAD 复核：仍成立**（:114/:222） | 亲验 |
 | M-6 | [spaces_folders.py:57](../../uwork-client/backend/uwork_kernel/spaces_folders.py) | L1 系统目录黑名单按 resolve 后路径比对（:258），表内缺 `/private/var`、`/tmp`、`/private/tmp`（macOS symlink 解析形态）——系统目录可被绑定为执行根。**HEAD 复核：仍成立** | 亲验 |
 | M-7 | [migration_import.py:217](../../uwork-client/backend/uwork_kernel/migration_import.py) | 旧能力扫描 `rglob("*")`＋`is_file()` 跟随符号链接——链接目标内容（如 ~/.ssh 文件）会被打进制品装入能力目录，违背「制品是不可信输入」方向。**HEAD 复核：仍成立** | 亲验 |
-| M-8 | [OrderService.java:540](../../uwork-server/src/main/java/com/uwork/server/billing/OrderService.java) | 升级差价剩余天数按**下单时刻**截断锁定，§5.3 公式锚定「变更支付日」——拖延支付按过期天数多收；`Duration.toDays()` 截断另有半日级偏差（方向向用户少算） | 代理审（云端域） |
+| M-8 | [OrderService.java:540](../../uwork-server/src/main/java/com/uwork/server/commerce/billing/service/OrderService.java) | 升级差价剩余天数按**下单时刻**截断锁定，§5.3 公式锚定「变更支付日」——拖延支付按过期天数多收；`Duration.toDays()` 截断另有半日级偏差（方向向用户少算） | 代理审（云端域） |
 
 ## 6. 低危（13 项，随修不阻断）
 

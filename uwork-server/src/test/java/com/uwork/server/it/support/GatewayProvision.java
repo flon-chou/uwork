@@ -1,11 +1,12 @@
 package com.uwork.server.it.support;
 
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.hutool.crypto.digest.DigestUtil;
-import com.uwork.server.shared.PasswordHasher;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.PasswordHasher;
+import com.uwork.server.common.ShortId;
 import java.security.KeyPairGenerator;
 import java.util.Base64;
 import org.springframework.http.MediaType;
@@ -58,7 +59,7 @@ public final class GatewayProvision {
     }
 
     public static Provisioned registerLoginDeviceToken(MockMvc mvc, JdbcTemplate jdbc,
-            com.uwork.server.mail.DevLogMailSender mailBox, String email) throws Exception {
+            com.uwork.server.platform.mail.manager.DevLogMailSender mailBox, String email) throws Exception {
         String access = seedAccountAndLogin(mvc, jdbc, email);
         String gatewayToken = issueGatewayToken(mvc, jdbc, access);
         return new Provisioned(access, gatewayToken);

@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -7,7 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import cn.hutool.crypto.digest.DigestUtil;
-import com.uwork.server.gateway.GatewayTokenAuthenticator;
+import com.uwork.server.identity.device.service.GatewayTokenAuthenticator;
 import java.security.KeyPairGenerator;
 import java.util.Base64;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,8 +30,8 @@ class GatewayTokenIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
-    @Autowired com.uwork.server.gateway.GatewayTokenAuthenticator authenticator;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.identity.device.service.GatewayTokenAuthenticator authenticator;
 
     private String accessToken;
 

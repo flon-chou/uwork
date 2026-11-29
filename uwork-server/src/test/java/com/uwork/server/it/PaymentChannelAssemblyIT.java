@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.uwork.server.config.ProdKeySeedGuard;
-import com.uwork.server.payment.FakePaymentChannel;
+import com.uwork.server.commerce.payment.manager.FakePaymentChannel;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;

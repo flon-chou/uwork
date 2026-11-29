@@ -1,5 +1,7 @@
 package com.uwork.server;
 
+import com.uwork.server.commerce.billing.service.ReconcileJob;
+import com.uwork.server.common.RecoveryProbeAccessor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -25,7 +27,7 @@ public class UworkServerApplication {
 	@Bean
 	org.springframework.context.ApplicationListener<org.springframework.boot.context.event.ApplicationReadyEvent>
 			recoveryOnStartup(org.springframework.context.ApplicationContext context) {
-		return event -> context.getBean(com.uwork.server.billing.ReconcileJob.class).recoverPending();
+		return event -> context.getBean(com.uwork.server.commerce.billing.service.ReconcileJob.class).recoverPending();
 	}
 
 	/**

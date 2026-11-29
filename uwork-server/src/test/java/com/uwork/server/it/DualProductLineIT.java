@@ -1,5 +1,9 @@
 package com.uwork.server.it;
 
+import com.uwork.server.commerce.billing.service.ReconcileJob;
+import com.uwork.server.commerce.billing.service.RenewalRetryJob;
+import com.uwork.server.commerce.billing.service.SubscriptionExpiryJob;
+import com.uwork.server.identity.organization.service.InvitationExpiryJob;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.lang.reflect.Method;

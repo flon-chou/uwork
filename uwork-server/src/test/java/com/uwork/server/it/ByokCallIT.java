@@ -1,9 +1,12 @@
 package com.uwork.server.it;
 
+import com.uwork.server.modelgateway.relay.model.ByokCallDO;
+import com.uwork.server.modelgateway.relay.model.ByokCallPriorDO;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.uwork.server.gateway.ByokCallRepository;
-import com.uwork.server.gateway.UsageNormalizer;
+import com.uwork.server.modelgateway.relay.service.ByokCallService;
+import com.uwork.server.modelgateway.relay.dao.ByokCallRepository;
+import com.uwork.server.modelgateway.relay.service.UsageNormalizer;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -25,8 +28,8 @@ class ByokCallIT extends ItBase {
 
     @Test
     void 调用记录落库收尾且幂等回读按最后尝试() {
-        ByokCallRepository repository = new ByokCallRepository(jdbc, new UsageNormalizer());
-        ByokCallRepository.Call call = new ByokCallRepository.Call("reply-1", "acct", "dev", "req-1",
+        ByokCallService repository = new ByokCallService(new ByokCallRepository(jdbc), new UsageNormalizer());
+        ByokCallDO call = new ByokCallDO("reply-1", "acct", "dev", "req-1",
                 "digest-1", "openai", "api.example.com", "m-a", true);
         repository.insertAttempt(call, 0);
         repository.markFailed("req-1", 0, "IOException", null);
@@ -44,7 +47,7 @@ class ByokCallIT extends ItBase {
                 .containsEntry("input_tokens", 12L).containsEntry("output_tokens", 34L)
                 .containsEntry("cache_read_tokens", 3L).containsEntry("upstream_host", "api.example.com");
 
-        ByokCallRepository.Prior prior = repository.findByRequestId("req-1").orElseThrow();
+        ByokCallPriorDO prior = repository.findByRequestId("req-1").orElseThrow();
         assertThat(prior.digest()).isEqualTo("digest-1");
         assertThat(prior.accountId()).isEqualTo("acct");
         assertThat(prior.replyId()).isEqualTo("reply-1");
@@ -52,11 +55,11 @@ class ByokCallIT extends ItBase {
 
     @Test
     void 中断与未知用量分别落终态且不伪造零值() {
-        ByokCallRepository repository = new ByokCallRepository(jdbc, new UsageNormalizer());
-        repository.insertAttempt(new ByokCallRepository.Call(
+        ByokCallService repository = new ByokCallService(new ByokCallRepository(jdbc), new UsageNormalizer());
+        repository.insertAttempt(new ByokCallDO(
                 "reply-2", "acct", "dev", "req-interrupted", "digest-2", "anthropic",
                 "api.anthropic.com", "claude", true), 0);
-        repository.insertAttempt(new ByokCallRepository.Call(
+        repository.insertAttempt(new ByokCallDO(
                 "reply-3", "acct", "dev", "req-unknown", "digest-3", "openai",
                 "api.example.com", "m-b", false), 0);
 

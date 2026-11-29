@@ -1,5 +1,6 @@
 package com.uwork.server.it;
 
+import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -7,10 +8,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.uwork.server.gateway.ChannelKeyCipher;
-import com.uwork.server.gateway.ChannelRepository;
-import com.uwork.server.mail.DevLogMailSender;
-import com.uwork.server.shared.ShortId;
+import com.uwork.server.common.ChannelKeyCipher;
+import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
+import com.uwork.server.common.ShortId;
 import java.math.BigDecimal;
 import java.time.Instant;
 import org.junit.jupiter.api.BeforeEach;
@@ -181,7 +182,7 @@ class ModelAdminIT extends ItBase {
     }
 
     private void createChannelWithModel(String provider, String modelId) {
-        channels.insert(new ChannelRepository.ChannelRow(
+        channels.insert(new ChannelDO(
                 ShortId.next(), "测试渠道", provider, null, null,
                 channelKeyCipher.encrypt("sk-it"),
                 "[{\"model_id\":\"" + modelId + "\",\"upstream_model_id\":\"" + modelId + "\"}]",

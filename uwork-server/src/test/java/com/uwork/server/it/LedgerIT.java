@@ -1,12 +1,13 @@
 package com.uwork.server.it;
 
+import com.uwork.server.commerce.billing.model.CreditLotDO;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.uwork.server.billing.CreditLotRepository;
-import com.uwork.server.billing.IdempotencyKeys;
-import com.uwork.server.billing.LedgerService;
-import com.uwork.server.billing.MemberQuotaRepository;
+import com.uwork.server.commerce.billing.dao.CreditLotRepository;
+import com.uwork.server.commerce.billing.service.IdempotencyKeys;
+import com.uwork.server.commerce.billing.service.LedgerService;
+import com.uwork.server.commerce.billing.dao.MemberQuotaRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -73,7 +74,7 @@ class LedgerIT extends ItBase {
         assertThat(result.replayed()).isFalse();
         assertThat(result.entries()).isEqualTo(2);
 
-        List<CreditLotRepository.LotRow> after = lots.listAll("organization", "org000000001");
+        List<CreditLotDO> after = lots.listAll("organization", "org000000001");
         assertThat(after.get(0).remaining().compareTo(BigDecimal.ZERO)).isZero(); // lot1 扣 30
         assertThat(after.get(1).remaining().compareTo(new BigDecimal("80"))).isZero(); // lot2 扣 20
 

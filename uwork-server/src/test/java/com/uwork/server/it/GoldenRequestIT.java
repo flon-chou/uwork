@@ -2,8 +2,8 @@ package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.uwork.server.gateway.GatewayChatRequest;
-import com.uwork.server.gateway.GatewayCodec;
+import com.uwork.server.modelgateway.relay.model.GatewayChatRequest;
+import com.uwork.server.modelgateway.adapter.service.GatewayCodec;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;

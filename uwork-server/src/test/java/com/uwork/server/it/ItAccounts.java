@@ -2,7 +2,7 @@ package com.uwork.server.it;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
-import com.uwork.server.mail.DevLogMailSender;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;

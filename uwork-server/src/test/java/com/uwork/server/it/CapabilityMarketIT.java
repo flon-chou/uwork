@@ -1,5 +1,7 @@
 package com.uwork.server.it;
 
+import com.uwork.server.catalog.service.ArtifactSigner;
+import com.uwork.server.catalog.service.ArtifactStore;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -19,7 +21,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import com.uwork.server.mail.DevLogMailSender;
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
 import tools.jackson.databind.ObjectMapper;
 
 /** 市场消费面（§3.17）：draft/retired 不可见（CAPABILITY_NOT_FOUND）、kind 过滤分页、下载登录态。 */
@@ -162,7 +164,7 @@ class CapabilityMarketIT extends ItBase {
                         + " WHERE capability_id = ? AND version = ?",
                 capabilityId,
                 version);
-        assertThat(com.uwork.server.catalog.ArtifactStore.sha256Hex(downloaded))
+        assertThat(com.uwork.server.catalog.service.ArtifactStore.sha256Hex(downloaded))
                 .isEqualTo(record.get("archive_sha256"));
         // 正确公钥可验历史签名（对 sha256 摘要的 Ed25519 detached 签名）
         byte[] privBytes = java.util.Base64.getDecoder().decode(
@@ -178,20 +180,20 @@ class CapabilityMarketIT extends ItBase {
         assertThat(verifier.verify(java.util.Base64.getDecoder()
                 .decode((String) record.get("signature")))).isTrue();
         // 两把独立密钥：同摘要签名不同
-        var signerA = new com.uwork.server.catalog.ArtifactSigner(
+        var signerA = new com.uwork.server.catalog.service.ArtifactSigner(
                 "MC4CAQAwBQYDK2VwBCIEIBAhmt9vDAZXIyxOXTZ+nqXQRA8ESfkb/W7Eh0vm6QTW");
-        var signerB = new com.uwork.server.catalog.ArtifactSigner(
+        var signerB = new com.uwork.server.catalog.service.ArtifactSigner(
                 "MC4CAQAwBQYDK2VwBCIEIO8tJztw30HWDQhx1jbSwU3Q/uHQA+pC/TMsBGaBdgFS");
         String digest = (String) record.get("archive_sha256");
         assertThat(signerA.signDigest(digest)).isNotEqualTo(signerB.signDigest(digest));
         // 重启（新实例）同密钥签名稳定
-        assertThat(new com.uwork.server.catalog.ArtifactSigner(
+        assertThat(new com.uwork.server.catalog.service.ArtifactSigner(
                 "MC4CAQAwBQYDK2VwBCIEIBAhmt9vDAZXIyxOXTZ+nqXQRA8ESfkb/W7Eh0vm6QTW")
                 .signDigest(digest)).isEqualTo(signerA.signDigest(digest));
         // 错误格式：明确失败且异常/日志不回显密钥材料
         String malformed = "not-a-valid-key-材料";
         String message = assertThrows(IllegalStateException.class,
-                () -> new com.uwork.server.catalog.ArtifactSigner(malformed)).getMessage();
+                () -> new com.uwork.server.catalog.service.ArtifactSigner(malformed)).getMessage();
         assertThat(message).doesNotContain(malformed);
     }
 

@@ -316,6 +316,7 @@ AntD ConfigProvider token 是唯一主题来源，必要时桥接 CSS 变量；�
 | GUARDRAIL-19 | 数据根与导出物无凭证明文、人设和禁止上传的正文 |
 | GUARDRAIL-20 | 主题 token 单源与实际渲染对比度验证 |
 | GUARDRAIL-GW-01 | 网关访问日志与渠道故障审计零正文：集成测试用唯一标记提示词调用后扫描日志事件与审计行，命中即红 |
+| GUARDRAIL-SRV-01 | 服务端包边界（ArchUnit）：上下文切片无环；分层方向（controller 不被访问、service 只被上两层访问、dao 只被 service/manager 访问）；common/config 不依赖业务上下文；分层包内顶层类名后缀一致（`uwork-server` `ArchitectureRulesTest` 机械门，纳入 `make cloud-test`，2026-11-29 起） |
 
 ### 13.7 证据与完成判定
 

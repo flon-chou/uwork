@@ -2,10 +2,10 @@ package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.uwork.server.auth.dto.SessionPrincipal;
-import com.uwork.server.billing.CallAccountService;
-import com.uwork.server.billing.LedgerService;
-import com.uwork.server.billing.RoundService;
+import com.uwork.server.common.SessionPrincipal;
+import com.uwork.server.commerce.billing.service.CallAccountService;
+import com.uwork.server.commerce.billing.service.LedgerService;
+import com.uwork.server.commerce.billing.service.RoundService;
 import com.uwork.server.it.support.GatewayProvision;
 import java.math.BigDecimal;
 import java.sql.Connection;

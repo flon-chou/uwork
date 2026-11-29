@@ -1,11 +1,14 @@
 package com.uwork.server.it;
 
+import com.uwork.server.platform.mail.manager.DevLogMailSender;
+import com.uwork.server.commerce.pricing.service.PriceAdminService;
+import com.uwork.server.common.ShortId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.uwork.server.pricing.dto.DimensionPrices;
+import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -28,9 +31,9 @@ class PricingPublicIT extends ItBase {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired com.uwork.server.pricing.PriceAdminService priceAdmin;
-    @Autowired com.uwork.server.pricing.PricingAnnounceConfig announceConfig;
-    @Autowired com.uwork.server.mail.DevLogMailSender mailBox;
+    @Autowired com.uwork.server.commerce.pricing.service.PriceAdminService priceAdmin;
+    @Autowired com.uwork.server.commerce.pricing.service.PricingAnnounceConfig announceConfig;
+    @Autowired com.uwork.server.platform.mail.manager.DevLogMailSender mailBox;
     private String accessToken;
 
     @BeforeEach
@@ -189,7 +192,7 @@ class PricingPublicIT extends ItBase {
                         + " cache_read_credits_per_ktok, cache_write_credits_per_ktok, min_charge_credits,"
                         + " effective_from) VALUES (?, ?, 'deepseek', 0, ?, ?, ?, ?, ?, 0,"
                         + " '2026-01-01 00:00:00')",
-                com.uwork.server.shared.ShortId.next(),
+                ShortId.next(),
                 modelId,
                 rateVersion,
                 in,

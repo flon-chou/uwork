@@ -270,8 +270,9 @@ class GatewayProxyIT extends ItBase {
         String body = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
                 + "\"future_vendor_param\":true}";
         callExpectStatus(gatewayToken, replyId, "req-reject-1", body, 400);
+        // n 已随白名单即 DTO 字段面放行（GoldenRequestIT 覆盖已登记字段）；此处仍断言未知字段拒绝
         String withUnsupported = "{\"model\":\"deepseek-chat\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],"
-                + "\"n\":2}";
+                + "\"top_k\":40}";
         jdbc.update("UPDATE business_model_channel SET custom_base_url = NULL, custom_protocol = NULL");
         callExpectStatus(gatewayToken, replyId, "req-reject-2", withUnsupported, 400);
         assertThat(upstream.requestCount()).isZero();

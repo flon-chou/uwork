@@ -1,9 +1,23 @@
-import { BankOutlined, LogoutOutlined } from "@ant-design/icons";
-import { Button, Dropdown, Modal, Segmented, Typography, message } from "antd";
+import {
+  BarChartOutlined, BankOutlined, BgColorsOutlined, CheckOutlined,
+  FileTextOutlined, LogoutOutlined, RocketOutlined, SettingOutlined,
+} from "@ant-design/icons";
+import { Dropdown, Modal, Typography, message, type MenuProps } from "antd";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { authStore } from "../authStore";
 import { appearanceStore, useAppearanceMode, type AppearanceMode } from "../appearanceStore";
+
+/** 账户浮窗（2026-11-30 参考旧仓 workdeck 整改）：身份块＝头像＋姓名/邮箱进菜单头块，
+    与触发钮同一身份口径；退出登录以分割线独立成段。
+    中部顺序按语义分组：应用偏好（设置/外观子菜单，勾选态标当前档）→
+    计费（套餐升级/使用统计，走计费页页签深链 ?tab=plans / ?tab=usage）→
+    账号（我的组织）→ 信息占位（更新日志置灰、沉底）。 */
+const APPEARANCE_LABELS: Record<AppearanceMode, string> = {
+  light: "浅色",
+  dark: "深色",
+  system: "跟随系统",
+};
 
 export interface AccountMenuProps {
   email: string;
@@ -43,29 +57,56 @@ export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: 
     }
   };
 
-  const items = [
+  const appearanceItems: MenuProps["items"] = (Object.keys(APPEARANCE_LABELS) as AppearanceMode[]).map((mode) => ({
+    key: mode,
+    label: APPEARANCE_LABELS[mode],
+    icon: <CheckOutlined aria-hidden className={appearance === mode ? undefined : "uw-check-dim"} />,
+    onClick: () => changeAppearance(mode),
+  }));
+
+  const items: MenuProps["items"] = [
     {
-      key: "account",
+      key: "identity",
       type: "group" as const,
       label: (
-        <div className="uw-account-info">
-          <Typography.Text strong>{name}</Typography.Text>
-          {displayName && <Typography.Text type="secondary">{email}</Typography.Text>}
-          <Segmented
-            size="small"
-            block
-            aria-label="外观"
-            value={appearance}
-            onChange={(value) => changeAppearance(value as AppearanceMode)}
-            options={[
-              { label: "浅色", value: "light" },
-              { label: "深色", value: "dark" },
-              { label: "跟随系统", value: "system" },
-            ]}
-          />
-          {memoryOnly && <Typography.Text type="warning">仅本次登录有效，退出后需重新登录。</Typography.Text>}
+        <div className="uw-account-identity">
+          <span className="uw-account-identity-avatar" aria-hidden="true">{name.slice(0, 1).toUpperCase() || "U"}</span>
+          <div className="uw-account-identity-text">
+            <div className="uw-account-identity-name">{name}</div>
+            <div className="uw-account-identity-mail">{email}</div>
+            {memoryOnly && <Typography.Text type="warning">仅本次登录有效，退出后需重新登录。</Typography.Text>}
+          </div>
         </div>
       ),
+    },
+    { type: "divider" },
+    // 顺序按语义分组（2026-11-30 用户裁定注意顺序合理性）：
+    // 应用偏好（设置/外观）→ 计费（套餐升级/使用统计，同为计费页页签深链）→ 账号（我的组织）→ 信息占位（更新日志沉底）
+    {
+      key: "settings",
+      icon: <SettingOutlined aria-hidden />,
+      label: "设置",
+      onClick: () => navigate("/settings"),
+    },
+    {
+      key: "appearance",
+      icon: <BgColorsOutlined aria-hidden />,
+      label: "外观",
+      children: appearanceItems,
+    },
+    {
+      key: "plans",
+      icon: <RocketOutlined aria-hidden />,
+      label: "套餐升级",
+      // 计费页套餐页签深链（BillingPage ?tab=plans）
+      onClick: () => navigate("/billing?tab=plans"),
+    },
+    {
+      key: "usage",
+      icon: <BarChartOutlined aria-hidden />,
+      label: "使用统计",
+      // 计费页用量页签深链（BillingPage ?tab=usage）
+      onClick: () => navigate("/billing?tab=usage"),
     },
     ...(hasOrg ? [{
       key: "org",
@@ -73,6 +114,14 @@ export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: 
       label: "我的组织",
       onClick: () => navigate("/organization"),
     }] : []),
+    {
+      key: "changelog",
+      icon: <FileTextOutlined aria-hidden />,
+      // 占位项：置灰不可点击（2026-11-30 用户裁定，更新日志链路未建）
+      disabled: true,
+      label: <span title="即将上线">更新日志</span>,
+    },
+    { type: "divider" },
     {
       key: "logout",
       icon: <LogoutOutlined aria-hidden />,
@@ -84,7 +133,7 @@ export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: 
 
   return (
     <>
-      <Dropdown menu={{ items }} trigger={["click"]} placement="topLeft">
+      <Dropdown menu={{ items, selectable: false }} trigger={["click"]} placement="topLeft">
         <button type="button" className="uw-account-trigger" aria-label="账户菜单">
           <span className="uw-avatar" aria-hidden="true">{name.slice(0, 1).toUpperCase() || "U"}</span>
           <span className="uw-account-name">{name}</span>

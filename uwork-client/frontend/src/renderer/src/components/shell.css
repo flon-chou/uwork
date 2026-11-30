@@ -673,17 +673,54 @@
 .uw-account-trigger:hover {
   background: var(--uw-hover-brand);
 }
-.uw-account-info {
+/* 账户浮窗身份块（2026-11-30 参考旧仓 workdeck）：头像入头块与触发钮同一身份口径，
+   右侧姓名/邮箱两行；菜单宽度由内容驱动，锁宽防长姓名撑破侧栏。 */
+.uw-account-identity {
+  width: 236px;
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: var(--uw-space-2);
-  max-width: 280px;
 }
-.uw-account-info .ant-segmented {
-  margin-block: var(--uw-space-1);
+.uw-account-identity-avatar {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-gradient-avatar-seal);
+  color: var(--uw-text-on-primary);
+  font-size: var(--uw-text-xs);
+  font-weight: 600;
 }
-.uw-account-info .ant-typography {
+.uw-account-identity-text {
+  flex: 1;
+  min-width: 0;
+}
+.uw-account-identity-name {
+  font-size: var(--uw-text-sm);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--uw-text-primary);
+  /* 长姓名两行截断，不横向撑破浮层 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.uw-account-identity-mail {
+  font-size: var(--uw-text-xs);
+  color: var(--uw-text-tertiary);
   overflow-wrap: anywhere;
+}
+.uw-account-identity-text .ant-typography {
+  font-size: var(--uw-text-xs);
+  overflow-wrap: anywhere;
+}
+/* 外观子菜单勾选态：两档图标同位渲染，非当前档隐去占位（棘轮口径不用内联样式） */
+.uw-check-dim {
+  visibility: hidden;
 }
 /* 用量速度计入账户行行尾（client-ui §2；与设置齿轮同形） */
 .uw-foot-usage {

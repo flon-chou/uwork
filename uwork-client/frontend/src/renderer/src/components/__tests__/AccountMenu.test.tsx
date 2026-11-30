@@ -37,9 +37,19 @@ function renderMenu({ email = "user@example.com", displayName, hasOrg = true, me
 
 async function openMenu() {
   await userEvent.click(await screen.findByRole("button", { name: "账户菜单" }));
-  const info = document.querySelector(".uw-account-info");
-  if (info === null) throw new Error("账户浮窗未渲染");
-  return within(info as HTMLElement);
+  const identity = document.querySelector<HTMLElement>(".uw-account-identity");
+  if (identity === null) throw new Error("账户浮窗未渲染");
+  return { identity, info: within(identity) };
+}
+
+/** 外观子菜单悬停展开（workdeck 同款子菜单交互） */
+async function openAppearanceSubmenu() {
+  await userEvent.hover(screen.getByText("外观"));
+  return {
+    light: await screen.findByRole("menuitem", { name: "浅色" }),
+    dark: await screen.findByRole("menuitem", { name: "深色" }),
+    system: await screen.findByRole("menuitem", { name: "跟随系统" }),
+  };
 }
 
 afterEach(() => {
@@ -49,20 +59,40 @@ afterEach(() => {
 });
 
 describe("AccountMenu", () => {
-  it("浮窗只显示用户名、邮箱、外观三档、我的组织与退出登录", async () => {
+  it("浮窗头块显示头像、用户名、邮箱，快捷入口与外观子菜单、退出登录分组齐备", async () => {
     renderMenu({ displayName: "冯工", hasOrg: true });
-    const info = await openMenu();
+    const { identity, info } = await openMenu();
+    expect(identity.querySelector(".uw-account-identity-avatar")).toHaveTextContent("冯");
     expect(info.getByText("冯工")).toBeInTheDocument();
     expect(info.getByText("user@example.com")).toBeInTheDocument();
     expect(info.queryByText(/账号 ID/)).toBeNull();
     expect(info.queryByText(/数据根/)).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "我的能力" })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: "设置" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "设置" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "套餐升级" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "使用统计" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "我的组织" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "退出登录" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /浅\s*色/ })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /深\s*色/ })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "跟随系统" })).toBeInTheDocument();
+    await openAppearanceSubmenu();
+  });
+
+  it("更新日志为置灰占位项不可点击", async () => {
+    renderMenu({ displayName: "冯工" });
+    await openMenu();
+    const changelog = screen.getByRole("menuitem", { name: "更新日志" });
+    expect(changelog).toHaveAttribute("aria-disabled", "true");
+    expect(changelog).toHaveClass("ant-dropdown-menu-item-disabled");
+  });
+
+  it("菜单顺序按语义分组：应用偏好→计费→账号→信息占位→退出", async () => {
+    renderMenu({ displayName: "冯工", hasOrg: true });
+    await openMenu();
+    // 根菜单直接子项排除身份组与分割线，剩余行序即菜单行序（外观为子菜单标题行）
+    const names = [...document.querySelectorAll(".ant-dropdown-menu > li")]
+      .filter((el) => !el.classList.contains("ant-dropdown-menu-item-divider")
+        && !el.classList.contains("ant-dropdown-menu-item-group"))
+      .map((el) => el.textContent?.trim());
+    expect(names).toEqual(["设置", "外观", "套餐升级", "使用统计", "我的组织", "更新日志", "退出登录"]);
   });
 
   it("触发行显示用户名，缺省回落邮箱", () => {
@@ -73,15 +103,24 @@ describe("AccountMenu", () => {
     expect(fallback.container.querySelector(".uw-account-name")).toHaveTextContent("a@b.c");
   });
 
-  it("外观三档即时切换并持久化", async () => {
+  it("外观子菜单三档即时切换并持久化", async () => {
     const { setAppearance } = renderMenu({ displayName: "冯工" });
     await openMenu();
-    const dark = screen.getByRole("radio", { name: /深\s*色/ });
-    const label = dark.closest("label");
-    if (label === null) throw new Error("深色外观缺少可见标签");
-    await userEvent.click(label);
+    const { dark } = await openAppearanceSubmenu();
+    await userEvent.click(dark);
     expect(appearanceStore.get()).toBe("dark");
     await waitFor(() => expect(setAppearance).toHaveBeenCalledWith("dark"));
+  });
+
+  it("外观子菜单勾选态标当前档", async () => {
+    appearanceStore.set("dark");
+    renderMenu({ displayName: "冯工" });
+    await openMenu();
+    const { dark, light } = await openAppearanceSubmenu();
+    // 勾选图标两档都渲染，非当前档以 uw-check-dim 隐去占位（workdeck 同款手法）
+    const dimmed = (item: HTMLElement) => item.querySelector(".anticon-check")?.classList.contains("uw-check-dim") ?? false;
+    expect(dimmed(dark)).toBe(false);
+    expect(dimmed(light)).toBe(true);
   });
 
   it("无组织时不显示我的组织", async () => {
@@ -101,9 +140,9 @@ describe("AccountMenu", () => {
     expect(authStore.get()).toBeNull();
   });
 
-  it("仅本次登录时保留弱化提示", async () => {
+  it("仅本次登录时头块保留弱化提示", async () => {
     renderMenu({ memoryOnly: true });
-    const info = await openMenu();
+    const { info } = await openMenu();
     expect(info.getByText("仅本次登录有效，退出后需重新登录。")).toBeInTheDocument();
   });
 });

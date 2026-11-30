@@ -774,7 +774,7 @@
   position: fixed;
   z-index: 20;
   top: 10px;
-  left: var(--uw-toggle-left, 76px);
+  left: var(--uw-toggle-left, 84px);
   width: 28px;
   height: 28px;
   display: inline-flex;
@@ -794,7 +794,7 @@
 /* 折叠态页头避让常驻切换钮（client-ui §2）：按钮宽 28＋间距 12，全平台生效 */
 .uw-shell[data-collapsed="true"] .uw-page-head,
 .uw-shell[data-collapsed="true"] .uw-chat-head {
-  padding-left: calc(var(--uw-toggle-left, 76px) + 40px);
+  padding-left: calc(var(--uw-toggle-left, 84px) + 40px);
 }
 
 .uw-main {

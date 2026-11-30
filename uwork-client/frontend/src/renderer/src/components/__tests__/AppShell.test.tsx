@@ -121,8 +121,8 @@ describe("外壳分层", () => {
 });
 
 describe("切换钮避让", () => {
-  it("macOS 非全屏与全屏分别留 76/48 px", () => {
-    expect(sidebarToggleLeft(true, false)).toBe(76);
+  it("macOS 非全屏与全屏分别留 84/48 px", () => {
+    expect(sidebarToggleLeft(true, false)).toBe(84);
     expect(sidebarToggleLeft(true, true)).toBe(48);
     expect(sidebarToggleLeft(false, false)).toBe(12);
   });
@@ -229,7 +229,7 @@ describe("侧栏折叠（US-CLI-16）", () => {
     renderShell();
     await screen.findByLabelText("会话与空间列表");
     const shell = screen.getByLabelText("侧栏").parentElement;
-    expect(shell?.style.getPropertyValue("--uw-toggle-left")).toBe("76px");
+    expect(shell?.style.getPropertyValue("--uw-toggle-left")).toBe("84px");
     await userEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
     expect(screen.getByLabelText("侧栏")).toHaveAttribute("data-collapsed", "true");
     await userEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
@@ -301,7 +301,7 @@ describe("新会话导航行与折叠避让（client-ui §2）", () => {
     renderShell();
     const shell = screen.getByLabelText("侧栏").parentElement;
     expect(shell).toHaveAttribute("data-mac", "true");
-    expect(shell?.style.getPropertyValue("--uw-toggle-left")).toBe("76px");
+    expect(shell?.style.getPropertyValue("--uw-toggle-left")).toBe("84px");
   });
 });
 

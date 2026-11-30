@@ -100,7 +100,7 @@ export default function OrgMigrationPage() {
         <Space wrap>
           <Input
             placeholder="组织 ID"
-            style={{width: CONTROLS.fieldLg}}
+            style={{maxWidth: CONTROLS.fieldLg}}
             value={orgId}
             onChange={e => onOrgIdChange(e.target.value)}
             onPressEnter={submitQuery}

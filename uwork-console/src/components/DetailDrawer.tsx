@@ -14,8 +14,8 @@ export default function DetailDrawer({
 }: {
   open: boolean;
   title: ReactNode;
-  /** 浮层选型规范 480–720；窄屏全宽（§5.6） */
-  width?: 480 | 560 | 640 | 720 | '100%';
+  /** 浮层选型规范 440–880；窄屏全宽（§5.6） */
+  width?: 440 | 480 | 560 | 640 | 720 | 880 | '100%';
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;

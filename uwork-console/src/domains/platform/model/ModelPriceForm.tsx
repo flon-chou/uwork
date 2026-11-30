@@ -268,6 +268,7 @@ export function ModelAdvancedPriceForm({model}: {model: AdminModel}) {
           rowKey="id"
           size="compact"
           pagination={false}
+          sticky={false}
           dataSource={model.time_bands}
           columns={[
             {

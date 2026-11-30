@@ -104,16 +104,18 @@ describe('UI-1 深色关键配对（getDesignToken + 官方暗色板派生，§3
     expect(defaultRatio).toBeLessThan(3.8);
   });
 
-  it('暗色 Menu override（官方暗色板 Text[8] 配 Bg[0]）≈6.95 达 AA；组件注册表即此值', () => {
+  it('暗色 Menu 选中态（ant-menu-light 变体取 itemSelected*）配选中底色 ≥4.5', () => {
     const palette = deriveDarkPalette(deepSeaGraphite);
     expect(palette[8]).toBe(generate(deepSeaGraphite.primarySeed, {theme: 'dark'})[8]);
-    const overriddenRatio = contrastRatio(palette[8]!, palette[0]!);
-    expect(overriddenRatio).toBeGreaterThanOrEqual(4.5);
-    expect(overriddenRatio).toBeCloseTo(6.95, 1);
     const components = buildComponents(true, darkDerived, deepSeaGraphite);
-    const menu = components!.Menu! as {darkItemSelectedColor: string; darkItemSelectedBg: string};
-    expect(menu.darkItemSelectedColor).toBe(palette[8]);
-    expect(contrastRatio(menu.darkItemSelectedColor, menu.darkItemSelectedBg)).toBeGreaterThanOrEqual(4.5);
+    // AntD 6 的 Menu 一律走 ant-menu-light 变体：生效的是 itemSelected*，darkItem* 系列不生效
+    const menu = components!.Menu! as {itemSelectedColor: string; itemSelectedBg: string};
+    expect(menu.itemSelectedColor).toBe(palette[8]);
+    expect(menu.itemSelectedBg).toBe(darkDerived.controlItemBgActive);
+    expect(contrastRatio(menu.itemSelectedColor, menu.itemSelectedBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(menu.itemSelectedColor, menu.itemSelectedBg)).toBeCloseTo(5.8, 1);
+    // 默认对（不覆盖）不达 AA：回归护栏
+    expect(contrastRatio(darkDerived.colorPrimary, darkDerived.controlItemBgActive)).toBeLessThan(4.5);
   });
 
   it('暗描述 colorTextTertiary（#8A92A6）配浮层 5.28 ≥4.5；Quaternary 暗色不达 AA（终态弱化禁用）', () => {

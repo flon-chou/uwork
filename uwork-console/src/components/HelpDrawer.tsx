@@ -21,7 +21,7 @@ export default function HelpDrawer({
       open={open}
       onClose={onClose}
       title={title}
-      width={440}
+      size={440}
       footer={null}
       closeIcon={<Button aria-label="关闭" type="text" size="small" icon={<CloseOutlined />} />}>
       <Typography.Paragraph>{children}</Typography.Paragraph>

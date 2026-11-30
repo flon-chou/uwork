@@ -25,6 +25,11 @@ import {
 import {formatApiError} from '@/api/http';
 import DataTable from '@/components/DataTable';
 import ModelIcon from '@/components/ModelIcon';
+import {
+  CANDIDATE_COLUMNS,
+  CANDIDATE_LIST_HEIGHT,
+  CHANNEL_CONTENT_WIDTH,
+} from './channelLayout';
 
 export interface ModelPickerProps {
   channelId: string;
@@ -389,6 +394,7 @@ export default function ModelPicker({
           pagination={false}
           emptyText="没有符合当前搜索或筛选条件的候选。"
           dataSource={filtered}
+          scroll={{x: CHANNEL_CONTENT_WIDTH, y: CANDIDATE_LIST_HEIGHT}}
           columns={[
             {
               title: (
@@ -401,7 +407,7 @@ export default function ModelPicker({
                 />
               ),
               key: 'selection',
-              width: 56,
+              width: CANDIDATE_COLUMNS.selection,
               render: (_, candidate) => (
                 <Checkbox
                   aria-label={candidate.upstream_model_id}
@@ -415,7 +421,7 @@ export default function ModelPicker({
               title: '上游模型 ID',
               key: 'upstream_model_id',
               dataIndex: 'upstream_model_id',
-              width: 190,
+              width: CANDIDATE_COLUMNS.upstream,
               ellipsis: true,
               render: (value: string) => (
                 <Flex align="center" gap={token.marginXS}>
@@ -427,7 +433,7 @@ export default function ModelPicker({
             {
               title: '添加方式',
               key: 'mode',
-              width: 230,
+              width: CANDIDATE_COLUMNS.mode,
               render: (_, candidate) => {
                 const draft = drafts[candidate.upstream_model_id] ?? toDraft(candidate);
                 if (candidate.already_added) {
@@ -457,7 +463,7 @@ export default function ModelPicker({
             {
               title: '平台模型',
               key: 'model_id',
-              width: 220,
+              width: CANDIDATE_COLUMNS.platform,
               render: (_, candidate) => {
                 const draft = drafts[candidate.upstream_model_id] ?? toDraft(candidate);
                 if (candidate.already_added) {

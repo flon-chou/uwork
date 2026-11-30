@@ -282,13 +282,14 @@ uwork-console/src/
 | 二次确认 / 破坏性操作 | **Modal**（ConfirmChange） | ≤480 | 聚焦阻断，展示 impact + diff |
 | 短表单创建/编辑 | **Modal** | ≤720 | 非商业域的短任务；不承载模型目录或多步策略 |
 | 第三方目录/同步/导入 | **Modal** | 880（目录）/ 720（配置） | 搜索、多选、行内预览与逐项结果在同一任务流内完成；不再叠 Drawer |
-| 商业配置创建/编辑 | **Drawer** | 720 | 渠道三步、模型配置与套餐共用任务内单抽屉，不叠 Modal |
-| 详情查看 / 长编辑 / 版本 diff | **Drawer**（右侧滑出） | 480–720；窄屏 `100%` | 保留列表上下文，可对照；一次只打开一个操作层 |
+| 商业配置创建/编辑 | **Drawer** | 720（渠道模型管理 880） | 渠道三步、模型配置与套餐共用任务内单抽屉，不叠 Modal；渠道抽屉承载候选模型批量表格，列宽合计须等于内容区宽，故单列 880 档 |
+| 详情查看 / 长编辑 / 版本 diff | **Drawer**（右侧滑出） | 440–880；窄屏 `100%` | 保留列表上下文，可对照；一次只打开一个操作层 |
 | 复杂配置 / 多 Tab 详情 | **页内** | 全宽 | 空间充足，非浮层 |
 | 商业多步向导 | **Drawer 内 Steps** | 720 | 渠道新建使用一个抽屉；不在 Modal 上再叠确认 Modal |
 
 - 规则：查看/编辑详情**优先 Drawer**；第三方目录预览必须在 Modal 内以 `Collapse` 或 `Card` 行内展开，不叠 Drawer。密钥轮换、停用、批量删除等高风险动作才用 ConfirmChange；普通编辑在 Drawer/页内展示变更摘要并单次提交，不叠浮层。原生 JSON 仅作为高级逃生口，默认界面必须由强类型结构化控件承载。
 - 浮层表面 `colorBgElevated` + `boxShadowSecondary`；蒙层 `colorBgMask`；焦点管理走 AntD 既有能力。
+- **浮层内表格**：列宽合计＝浮层内容区宽（表头容器 `overflow hidden`、表体可见溢出，宽度不等即表头与表体错位）；长列表自带滚动区（`scroll={{x,y}}`），只有列表滚动，表头随列表固定、不做整层吸顶（吸顶表头会脱离表格悬停在浮层内容上）；浮层体不因表格产生横向滚动。窄屏浮层全宽，表格在其自身区域内横向滚动。
 
 ### 5.7 系统设置域
 - 侧栏仅一个「系统设置」入口；路由为 `/ops/settings`，子路由 `/ops/settings/auth`、`/ops/settings/mail`；旧 `/ops/collaboration*` 路由直接删除，不保留兼容。
@@ -303,9 +304,9 @@ uwork-console/src/
 |---|---|---|---|
 | `PageHeader` | 页标题+描述+右侧操作区+可选返回；标题单行省略 | `Typography` title 20/600；`Flex` justify | 每页统一页头，无长 Card title |
 | `StatusTag` | **统一状态注册表**（替换 6 处重复 STATUS_TAG）：枚举→图标+颜色 Tag | 见 §6.1 | 全站状态色/图标单源，终态弱化 |
-| `DataTable` | 标准表格：行高 48/40、表头 `colorFillAlter`+title-md、仅悬停高亮无斑马、标题列省略、sticky 头、标准分页、loading 骨架、空态 | `Table size/sticky/scroll/ellipsis`；`colorFillAlter` | 行高两档；无斑马；标题省略 |
+| `DataTable` | 标准表格：行高 48/40、表头 `colorFillAlter`+title-md、仅悬停高亮无斑马、标题列省略、sticky 头、标准分页、loading 骨架、空态；自带纵向滚动区时不叠加吸顶（浮层内表头不得脱离表格） | `Table size/sticky/scroll/ellipsis`；`colorFillAlter` | 行高两档；无斑马；标题省略 |
 | `MetricCard` | 概览核心指标卡：标签+数值+状态/说明+可选图标；点击钻取；不放无数据源趋势 | `Card`+`Statistic`+`fontVariantNumeric` | 仅核心指标使用，数值不换行 |
-| `DetailDrawer` | 详情/版本/diff 抽屉：标题+内容+操作；保留列表上下文 | `Drawer size/footer/styles/destroyOnHidden`；`size` 支持 `480/560/640/720/100%`；`colorBgElevated` | 桌面定宽，窄屏全宽；详情走 Drawer 非页内追加 Card |
+| `DetailDrawer` | 详情/版本/diff 抽屉：标题+内容+操作；保留列表上下文 | `Drawer size/footer/styles/destroyOnHidden`；`size` 支持 `440/480/560/640/720/880/100%`；`colorBgElevated` | 桌面定宽，窄屏全宽；详情走 Drawer 非页内追加 Card |
 | `Form` 规范 | 竖排标签在上、错误在字段下；数字用 `InputNumber`、数组用多选/`Select mode=tags`、JSON 用带校验结构化编辑；保存反馈说明生效时机 | `Form layout="vertical"`；`Form.Item` | 无裸 JSON TextArea/逗号串/数字 Input |
 | `ConfirmChange` | 危险变更二次确认（impact Alert + diff Table）；**所有危险变更真经过它** | `Modal` okButton danger；`Alert title`（v6） | 价格/导入等不再直存 |
 | `EmptyState` | 精简空态：必要说明 + 动作 | 官方 `Empty` + `Table locale.emptyText` | 无冗余装饰 |
@@ -386,9 +387,9 @@ uwork-console/src/
 - **卡片操作**：「管理」为唯一主按钮；探活与启停为链接按钮；停用保留二次确认。不显示优先级、权重、重试或参数映射。
 - **新建抽屉**：`Steps` 依次为「选择供应商 → 配置连接 → 添加渠道模型」。供应商卡片显示 Logo、名称与简短能力说明；预设只填名称与密钥，自定义另填供应商标识、地址与协议。
 - **连接动作**：「测试连接」为一次性预检，不创建渠道、不保存密钥、不显示原始异常；创建按钮在服务端再次预检。密钥创建必填、不支持删除，编辑留空表示不变更。
-- **模型选择**：支持搜索、全选、批量添加；每个候选提供「新增平台模型」或「关联已有平台模型」。新增时平台 ID 创建前可改，创建后只读；已添加项不可重复选择。
+- **模型选择**：支持搜索、全选、批量添加；每个候选提供「新增平台模型」或「关联已有平台模型」。新增时平台 ID 创建前可改，创建后只读；已添加项不可重复选择。候选表列宽合计＝抽屉内容区宽（880 档 → 内容区 832），列表自带滚动区（候选 360、已添加 240），滚动列表不带动抽屉其余内容。
 - **编辑复用**：直接进入渠道模型区，顶部为连接摘要，支持重命名、轮换密钥、探活、启停、同步、编辑上游 ID 与移除。响应必须提供非敏感的 `custom_base_url/custom_protocol/model_catalog`。
-- **响应式**：桌面三列、平板两列、窄屏单列；抽屉窄屏全宽。
+- **响应式**：桌面三列、平板两列、窄屏单列；抽屉窄屏全宽（表格在其自身区域内横向滚动，抽屉体不横向滚动）。
 
 #### 7.3.2 模型配置 `/ops/models`
 

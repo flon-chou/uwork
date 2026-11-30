@@ -134,18 +134,20 @@ export default function AccountsPage() {
   };
 
   const columns: ColumnsType<AdminAccountRow> = [
-    {title: '邮箱', dataIndex: 'primary_email', key: 'email'},
-    {title: '姓名', dataIndex: 'display_name', key: 'display_name'},
+    {title: '邮箱', dataIndex: 'primary_email', key: 'email', width: 260, ellipsis: true},
+    {title: '姓名', dataIndex: 'display_name', key: 'display_name', width: 120, ellipsis: true},
     {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
+      width: 110,
       render: (value: string) => <StatusTag status={value} label={STATUS_LABELS[value] ?? value} />,
     },
     {
       title: '平台角色',
       dataIndex: 'platform_role',
       key: 'platform_role',
+      width: 120,
       render: (value: string) =>
         value === 'operator' ? (
           <StatusTag status="published" label={ROLE_LABELS.operator} />
@@ -157,11 +159,14 @@ export default function AccountsPage() {
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
+      width: 160,
       render: (value: string) => formatDateTime(value),
     },
     {
       title: '操作',
       key: 'actions',
+      width: 200,
+      fixed: 'right',
       render: (_: unknown, row) => {
         const isOperator = row.platform_role === 'operator';
         const isDisabled = row.status === 'disabled';
@@ -231,6 +236,7 @@ export default function AccountsPage() {
             columns={columns}
             dataSource={accounts.data?.items ?? []}
             emptyText="暂无匹配账号"
+            scroll={{x: 970}}
           />
         )}
       </Card>

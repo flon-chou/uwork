@@ -6,6 +6,7 @@ import type {AdminModel} from '@/api/model';
 import ChannelsPage from '../ChannelsPage';
 import ModelPicker from '../ModelPicker';
 import ModelsPage from '../ModelsPage';
+import {CANDIDATE_LIST_HEIGHT, CHANNEL_CONTENT_WIDTH} from '../channelLayout';
 import {buildModelPriceInput, userPriceInitialValues} from '../ModelPriceForm';
 import {estimateRound, referencePriceDisplay} from '../pricingMath';
 
@@ -659,6 +660,37 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
     expect(await screen.findByRole('checkbox', {name: 'model-a'})).toBeEnabled();
     expect(syncAttempts).toBe(2);
+  });
+
+  it('候选表自带滚动区：列表内部滚动，表头与表体同宽不错位', async () => {
+    const fetchMock = vi.fn(async (url: unknown) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/models') {
+        return jsonResponse(200, []);
+      }
+      if (target.endsWith('/models/sync')) {
+        return jsonResponse(200, {
+          channel_id: 'chan-1',
+          synced_at: '2026-11-24T00:00:00Z',
+          candidates: [{upstream_model_id: 'model-a', already_added: false, model_ids: []}],
+        });
+      }
+      throw new Error(`未预期的请求：${target}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const {container} = renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
+    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
+    await screen.findByRole('checkbox', {name: 'model-a'});
+
+    // 列表滚动区在表格内部：抽屉体不滚列表，列表自己滚
+    const scroller = container.querySelector('.ant-table-body');
+    expect(scroller).not.toBeNull();
+    expect(scroller).toHaveStyle({maxHeight: `${CANDIDATE_LIST_HEIGHT}px`});
+    // 表头与表体同宽：列宽合计等于抽屉内容区宽，不会出现表头裁剪/表体溢出的错位
+    const headerTable = container.querySelector('.ant-table-header table');
+    const bodyTable = container.querySelector('.ant-table-body table');
+    expect(headerTable).toHaveStyle({width: `${CHANNEL_CONTENT_WIDTH}px`});
+    expect(bodyTable).toHaveStyle({width: `${CHANNEL_CONTENT_WIDTH}px`});
   });
 
   it('同步候选展示渠道供应商品牌图标', async () => {

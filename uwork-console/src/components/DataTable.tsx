@@ -24,6 +24,7 @@ export default function DataTable<T extends object>({
   scroll,
   rowClassName,
   onRow,
+  sticky = true,
 }: {
   columns: TableProps<T>['columns'];
   dataSource?: readonly T[] | undefined;
@@ -41,12 +42,17 @@ export default function DataTable<T extends object>({
   rowClassName?: TableProps<T>['rowClassName'];
   /** 行级交互回调（点击、无障碍属性等） */
   onRow?: TableProps<T>['onRow'];
+  /** 整页滚动时的吸顶表头；浮层内表格传 false（表头随浮层内容滚动，不脱离表格） */
+  sticky?: boolean;
 }) {
   const tableSize: Size = size === 'small' || size === 'compact' ? 'small' : 'middle';
+  // 表格自带纵向滚动区时表头已固定在滚动容器内；此时不叠加吸顶，
+  // 否则浮层内表头会脱离表格悬停在浮层内容上（列宽裁剪叠加时表头与表体错位）。
+  const stickyEnabled = sticky && scroll?.y === undefined;
   return (
     <Table<T>
       size={tableSize}
-      sticky
+      sticky={stickyEnabled}
       columns={columns}
       dataSource={dataSource}
       rowKey={rowKey}

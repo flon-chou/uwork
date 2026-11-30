@@ -103,13 +103,16 @@ export function deriveDarkPalette(preset: UiPreset = deepSeaGraphite): string[] 
 /**
  * 组件级 override（§3.7 关键裁定）：AntD Menu 默认选中文字 colorPrimary 配 colorPrimaryBg
  * 浅色仅 3.27:1 不达 AA——浅色 override 为 colorPrimaryActive（5.44，getDesignToken 派生）；
- * 深色默认对（darkAlgorithm 派生）同不达 AA——暗色选中对取官方暗色板 Bg[0]/Text[8]（≈6.89）。
+ * 深色默认对（darkAlgorithm 派生）同不达 AA——深色选中文字取官方暗色板 Text[8]（#85a3c6），
+ * 配选中底色 controlItemBgActive（#172640）实测 5.80:1。
+ * AntD 6 的 Menu 一律走 ant-menu-light 变体（darkItem* 系列已废弃且不生效），两主题同用
+ * itemSelectedColor/itemSelectedBg。
  */
 export function buildComponents(dark: boolean, derived: Record<string, string>, preset: UiPreset = deepSeaGraphite): ThemeConfig['components'] {
   const darkPalette = dark ? deriveDarkPalette(preset) : [];
   return {
     Menu: dark
-      ? {darkItemSelectedColor: darkPalette[8], darkItemSelectedBg: darkPalette[0]}
+      ? {itemSelectedColor: darkPalette[8], itemSelectedBg: derived.controlItemBgActive}
       : {itemSelectedColor: derived.colorPrimaryActive, itemSelectedBg: derived.colorPrimaryBg},
     Tabs: {
       itemSelectedColor: dark ? darkPalette[9] : derived.colorPrimaryActive,

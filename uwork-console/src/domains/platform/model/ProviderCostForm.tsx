@@ -118,6 +118,7 @@ export default function ProviderCostForm({model}: {model: AdminModel}) {
                   rowKey={cost => `${cost.provider}-${cost.effective_from}`}
                   size="compact"
                   pagination={false}
+                  sticky={false}
                   dataSource={model.provider_costs}
                   columns={[
                     {title: '供应商', dataIndex: 'provider', key: 'provider', ellipsis: true},

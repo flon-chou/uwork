@@ -34,6 +34,12 @@ import StatusTag from '@/components/StatusTag';
 import ChannelConnectionForm from './ChannelConnectionForm';
 import ModelPicker from './ModelPicker';
 import ProviderCards from './ProviderCards';
+import {
+  ADDED_COLUMNS,
+  ADDED_LIST_HEIGHT,
+  CHANNEL_CONTENT_WIDTH,
+  CHANNEL_DRAWER_WIDTH,
+} from './channelLayout';
 
 export interface ChannelSetupDrawerProps {
   open: boolean;
@@ -248,7 +254,7 @@ export default function ChannelSetupDrawer({
             ? '添加渠道模型'
             : '新建模型渠道'
       }
-      width={720}
+      width={CHANNEL_DRAWER_WIDTH}
       onClose={close}
       footer={footer}>
       <Flex vertical gap={token.marginLG}>
@@ -354,11 +360,12 @@ export default function ChannelSetupDrawer({
               pagination={false}
               emptyText="尚未添加渠道模型"
               dataSource={currentChannel.model_catalog}
+              scroll={{x: CHANNEL_CONTENT_WIDTH, y: ADDED_LIST_HEIGHT}}
               columns={[
                 {
                   title: '平台模型 ID',
                   key: 'model_id',
-                  width: 240,
+                  width: ADDED_COLUMNS.platformId,
                   render: (_, entry) => (
                     <Flex align="center" gap={token.marginXS}>
                       <ModelIcon
@@ -376,6 +383,7 @@ export default function ChannelSetupDrawer({
                 {
                   title: '上游模型 ID',
                   key: 'upstream_model_id',
+                  width: ADDED_COLUMNS.upstream,
                   render: (_, entry) => (
                     <Input
                       aria-label={`上游模型 ID ${entry.model_id}`}
@@ -393,7 +401,7 @@ export default function ChannelSetupDrawer({
                 {
                   title: '操作',
                   key: 'actions',
-                  width: 190,
+                  width: ADDED_COLUMNS.actions,
                   render: (_, entry) => (
                     <Space>
                       <Button

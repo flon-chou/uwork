@@ -6,7 +6,7 @@ import zhCN from 'antd/locale/zh_CN';
 import {createContext, useContext, useEffect, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
 import {buildThemeConfig} from './tokens';
-import {petrolGraphite} from './presets';
+import {deepSeaGraphite} from './presets';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -53,7 +53,7 @@ export default function ThemeProvider({children}: {children: ReactNode}) {
     globalThis.localStorage?.setItem(STORAGE_KEY, next);
   };
 
-  const themeConfig = useMemo(() => buildThemeConfig(resolved === 'dark'), [resolved]);
+  const themeConfig = useMemo(() => buildThemeConfig(resolved === 'dark', deepSeaGraphite), [resolved]);
   const contextValue = useMemo(() => ({mode, resolved, setMode}), [mode, resolved]);
 
   return (

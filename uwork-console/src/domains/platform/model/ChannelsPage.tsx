@@ -63,16 +63,19 @@ export default function ChannelsPage() {
     }
   };
 
+  const channelItems = list.data ?? [];
+  const isEmpty = !list.isLoading && !list.isError && channelItems.length === 0;
+
   return (
     <>
       <PageHeader
         title="模型渠道"
         description="管理上游供应商连接、密钥与渠道模型；探活仅检查上游连通性，不发用户流量。"
-        actions={
+        actions={isEmpty ? undefined : (
           <Button type="primary" onClick={openCreate}>
             新建模型渠道
           </Button>
-        }
+        )}
       />
       {list.isError && (
         <Card style={{marginBottom: token.marginLG}}>
@@ -81,11 +84,18 @@ export default function ChannelsPage() {
           </Typography.Text>
         </Card>
       )}
-      {!list.isLoading && (list.data ?? []).length === 0 ? (
-        <Empty description="暂无模型渠道" />
+      {isEmpty ? (
+        <Empty
+          description={(
+            <Flex vertical align="center" gap={token.marginMD}>
+              <Typography.Text type="secondary">暂无模型渠道</Typography.Text>
+              <Button type="primary" onClick={openCreate}>新建模型渠道</Button>
+            </Flex>
+          )}
+        />
       ) : (
         <Row gutter={[token.marginLG, token.marginLG]}>
-          {(list.data ?? []).map(channel => {
+          {channelItems.map(channel => {
             const latestProbe = probes[channel.id];
             const probeAt = latestProbe?.checked_at ?? channel.last_probe_at;
             const probeOk = latestProbe ? latestProbe.ok : channel.last_probe_ok;
@@ -95,15 +105,27 @@ export default function ChannelsPage() {
             return (
               <Col key={channel.id} xs={24} sm={12} xl={8}>
                 <Card
-                  title={channel.name}
-                  extra={
+                  title={(
+                    <Flex align="center" gap={token.marginSM} style={{minWidth: 0, width: '100%'}}>
+                      <ModelIcon iconUrl={channel.icon_url} size={40} />
+                      <Flex vertical gap={token.marginXS} style={{minWidth: 0}}>
+                        <Typography.Text strong ellipsis style={{fontSize: token.fontSizeLG}}>
+                          {channel.name}
+                        </Typography.Text>
+                        <Typography.Text type="secondary" ellipsis>
+                          {channel.provider_label || channel.provider}
+                        </Typography.Text>
+                      </Flex>
+                    </Flex>
+                  )}
+                  extra={(
                     <StatusTag
                       status={channel.status}
                       label={channel.status === 'active' ? '已启用' : '已停用'}
                     />
-                  }
+                  )}
                   actions={[
-                    <Button key="manage" onClick={() => openChannel(channel)}>
+                    <Button key="manage" type="primary" onClick={() => openChannel(channel)}>
                       管理
                     </Button>,
                     <Button
@@ -123,15 +145,6 @@ export default function ChannelsPage() {
                     </Button>,
                   ]}>
                   <Flex vertical gap={token.marginMD}>
-                    <Flex align="center" gap={token.marginSM}>
-                      <ModelIcon
-                        iconUrl={channel.icon_url}
-                        size={28}
-                      />
-                      <Typography.Text strong>
-                        {channel.provider_label || channel.provider}
-                      </Typography.Text>
-                    </Flex>
                     <Flex justify="space-between" align="center">
                       <Typography.Text type="secondary">API 密钥</Typography.Text>
                       <SecretConfiguredTag
@@ -140,7 +153,7 @@ export default function ChannelsPage() {
                       />
                     </Flex>
                     <Flex justify="space-between" align="center">
-                      <Typography.Text type="secondary">渠道模型</Typography.Text>
+                      <Typography.Text type="secondary">模型数量</Typography.Text>
                       <Space size={token.marginXS}>
                         <Typography.Text>{modelCount} 个模型</Typography.Text>
                         {modelCount === 0 && <StatusTag status="pending" label="待完善" />}
@@ -150,11 +163,17 @@ export default function ChannelsPage() {
                       <Typography.Text type="secondary">
                         最近探活：{probeAt ? formatDateTime(probeAt) : '未探活'}
                       </Typography.Text>
-                      <Typography.Text>
-                        结果：{probeOk === null || probeOk === undefined ? '未探活' : probeOk ? '成功' : '失败'}
-                        {' · '}HTTP {httpStatus ?? '—'}
-                        {latency !== null && latency !== undefined ? ` · ${latency} ms` : ''}
-                      </Typography.Text>
+                      <Flex align="center" gap={token.marginXS}>
+                        <Typography.Text type="secondary">结果</Typography.Text>
+                        <StatusTag
+                          status={probeOk == null ? 'draft' : probeOk ? 'published' : 'failed'}
+                          label={probeOk == null ? '未探活' : probeOk ? '成功' : '失败'}
+                        />
+                        <Typography.Text type="secondary">
+                          HTTP {httpStatus ?? '—'}
+                          {latency !== null && latency !== undefined ? ` · ${latency} ms` : ''}
+                        </Typography.Text>
+                      </Flex>
                     </Flex>
                   </Flex>
                 </Card>

@@ -21,6 +21,12 @@ function renderPage(node: React.ReactElement) {
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
 }
 
+async function openCreateFromEmpty() {
+  const description = await screen.findByText('暂无模型渠道');
+  const empty = description.closest('.ant-empty') as HTMLElement;
+  await userEvent.click(within(empty).getByRole('button', {name: '新建模型渠道'}));
+}
+
 beforeEach(() => {
   vi.unstubAllGlobals();
 });
@@ -110,7 +116,7 @@ async function createPresetChannel(
   options: {testConnection?: boolean} = {},
 ) {
   const rendered = renderPage(<ChannelsPage />);
-  await userEvent.click(screen.getByRole('button', {name: '新建模型渠道'}));
+  await openCreateFromEmpty();
   await userEvent.click(await screen.findByText('DeepSeek'));
   await userEvent.click(screen.getByRole('button', {name: '下一步'}));
   await userEvent.type(screen.getByLabelText('渠道名称'), 'DeepSeek 生产');
@@ -135,11 +141,16 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     renderPage(<ChannelsPage />);
 
     const channelName = await screen.findByText('主渠道');
-    expect(channelName.closest('.ant-card')?.querySelector('img')).toHaveAttribute(
+    const card = channelName.closest('.ant-card') as HTMLElement;
+    const cardHead = card.querySelector('.ant-card-head') as HTMLElement;
+    expect(cardHead).toHaveTextContent('主渠道');
+    expect(within(cardHead).getByText('DeepSeek')).toBeInTheDocument();
+    expect(card.querySelector('.model-icon')).toHaveAttribute('data-size', '40');
+    expect(card.querySelector('img')).toHaveAttribute(
       'src',
       'https://cloud.test/model-icons/deepseek.svg',
     );
-    await userEvent.click(screen.getByRole('button', {name: '新建模型渠道'}));
+    await userEvent.click(await screen.findByRole('button', {name: '新建模型渠道'}));
     const drawer = screen.getByRole('dialog', {name: '新建模型渠道'});
     const providerName = await within(drawer).findByText('DeepSeek');
     expect(providerName.closest('.ant-card')?.querySelector('img')).toHaveAttribute(
@@ -175,11 +186,12 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     expect(screen.getByText('1 个模型')).toBeInTheDocument();
     expect(screen.getByText(/HTTP 200/)).toBeInTheDocument();
     expect(screen.getByText(/42 ms/)).toBeInTheDocument();
-    expect(screen.getByText(/结果：成功/)).toBeInTheDocument();
+    expect(screen.getByText('成功')).toBeInTheDocument();
     expect(screen.getByText('待完善')).toBeInTheDocument();
     expect(screen.getAllByText(/未探活/).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('button', {name: /管\s*理/})[0]).toHaveClass('ant-btn-default');
+    expect(screen.getAllByRole('button', {name: /管\s*理/})[0]).toHaveClass('ant-btn-primary');
     expect(screen.getAllByRole('button', {name: '探活'})[0]).toHaveClass('ant-btn-link');
+    expect(screen.getAllByRole('button', {name: '停用'})[0]).toHaveClass('ant-btn-link');
     expect(screen.getAllByRole('button', {name: '停用'})[0]).toHaveClass('ant-btn-dangerous');
     expect(screen.queryByText(/优先级|权重|重试策略|参数映射/)).not.toBeInTheDocument();
   });
@@ -188,8 +200,25 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [])));
     renderPage(<ChannelsPage />);
 
-    expect(await screen.findByText('暂无模型渠道')).toBeInTheDocument();
+    const description = await screen.findByText('暂无模型渠道');
+    const empty = description.closest('.ant-empty') as HTMLElement;
+    expect(within(empty).getByRole('button', {name: '新建模型渠道'})).toBeInTheDocument();
     expect(screen.getAllByRole('button', {name: '新建模型渠道'})).toHaveLength(1);
+  });
+
+  it('未知供应商图标回退且卡片仍保留固定尺寸图标容器', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [channelFixture({
+      provider: 'unknown-provider',
+      provider_label: '未知供应商',
+      icon_url: null,
+    })])));
+    const {container} = renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+
+    const card = screen.getByText('主渠道').closest('.ant-card') as HTMLElement;
+    expect(card.querySelector('.model-icon')).toHaveAttribute('data-size', '40');
+    expect(card.querySelector('img')).toBeNull();
+    expect(container.querySelector('.model-icon .anticon')).not.toBeNull();
   });
 
   it('预设渠道新建只填名称和密钥，提交体不含技术字段', async () => {
@@ -247,7 +276,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ChannelsPage />);
-    await userEvent.click(screen.getByRole('button', {name: '新建模型渠道'}));
+    await openCreateFromEmpty();
     await userEvent.click(await screen.findByText('自定义渠道'));
     await userEvent.click(screen.getByRole('button', {name: '下一步'}));
     await userEvent.type(screen.getByLabelText('渠道名称'), '私有模型渠道');
@@ -289,7 +318,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const {container} = renderPage(<ChannelsPage />);
-    await userEvent.click(screen.getByRole('button', {name: '新建模型渠道'}));
+    await openCreateFromEmpty();
     await userEvent.click(await screen.findByText('DeepSeek'));
     await userEvent.click(screen.getByRole('button', {name: '下一步'}));
     await userEvent.type(screen.getByLabelText('渠道名称'), 'DeepSeek 生产');
@@ -324,7 +353,7 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     renderPage(<ChannelsPage />);
-    await userEvent.click(screen.getByRole('button', {name: '新建模型渠道'}));
+    await openCreateFromEmpty();
     await userEvent.click(await screen.findByText('DeepSeek'));
     await userEvent.click(screen.getByRole('button', {name: '下一步'}));
     await userEvent.type(screen.getByLabelText('渠道名称'), 'DeepSeek 生产');

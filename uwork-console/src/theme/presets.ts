@@ -13,12 +13,14 @@ export interface UiPreset {
   neutralPreset: 'graphite';
 }
 
-/** 默认预设：petrol 主色 + graphite 微冷中性（console-ui.md §1 视觉方向）。 */
-export const petrolGraphite: UiPreset = {
-  primarySeed: '#0E7490',
+/** 默认预设：深海蓝主色 + graphite 微冷中性（console-ui.md §1 视觉方向）。 */
+export const deepSeaGraphite: UiPreset = {
+  primarySeed: '#1F4FA6',
   successSeed: '#047857',
   warningSeed: '#B45309',
   errorSeed: '#DC2626',
   radius: 6,
   neutralPreset: 'graphite',
 };
+
+export default deepSeaGraphite;

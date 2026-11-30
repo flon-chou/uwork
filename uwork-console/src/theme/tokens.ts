@@ -6,7 +6,7 @@ import {generate} from '@ant-design/colors';
 import type {ThemeConfig} from 'antd';
 import {theme} from 'antd';
 import type {UiPreset} from './presets';
-import {petrolGraphite} from './presets';
+import {deepSeaGraphite} from './presets';
 
 /** graphite 中性预设（§3.4 显式 map token；浅/深两套）。 */
 export const graphiteNeutral = {
@@ -51,7 +51,7 @@ export const graphiteNeutral = {
 } as const;
 
 /** 浅色种子 token（defaultAlgorithm；色阶由 generate 派生，中性走 graphite，§3.1/§3.4）。 */
-export function buildLightTokens(preset: UiPreset = petrolGraphite): ThemeConfig['token'] {
+export function buildLightTokens(preset: UiPreset = deepSeaGraphite): ThemeConfig['token'] {
   return {
     colorPrimary: preset.primarySeed,
     colorSuccess: preset.successSeed,
@@ -65,19 +65,22 @@ export function buildLightTokens(preset: UiPreset = petrolGraphite): ThemeConfig
     borderRadiusSM: preset.radius - 2,
     fontSize: 14,
     controlHeight: 32,
-    boxShadowTertiary: '0 1px 2px rgba(14,116,144,0.04), 0 2px 6px rgba(16,24,40,0.06)',
+    boxShadowTertiary: '0 1px 2px rgba(31,79,166,0.04), 0 2px 6px rgba(16,24,40,0.06)',
     ...graphiteNeutral.light,
   };
 }
 
 /** 深色种子 token（darkAlgorithm 同种子派生；中性走 graphite-dark，§3.5）。 */
-export function buildDarkTokens(preset: UiPreset = petrolGraphite): ThemeConfig['token'] {
+export function buildDarkTokens(preset: UiPreset = deepSeaGraphite): ThemeConfig['token'] {
+  const darkPalette = deriveDarkPalette(preset);
   return {
     colorPrimary: preset.primarySeed,
     colorSuccess: preset.successSeed,
     colorWarning: preset.warningSeed,
     colorError: preset.errorSeed,
     colorInfo: preset.primarySeed,
+    colorLink: darkPalette[8],
+    colorPrimaryText: darkPalette[8],
     colorTextBase: graphiteNeutral.dark.colorText,
     colorBgBase: graphiteNeutral.dark.colorBgLayout,
     borderRadius: preset.radius,
@@ -85,14 +88,14 @@ export function buildDarkTokens(preset: UiPreset = petrolGraphite): ThemeConfig[
     borderRadiusSM: preset.radius - 2,
     fontSize: 14,
     controlHeight: 32,
-    boxShadowTertiary: '0 1px 2px rgba(0,0,0,0.28), 0 4px 12px rgba(14,116,144,0.10)',
+    boxShadowTertiary: '0 1px 2px rgba(0,0,0,0.28), 0 4px 12px rgba(31,79,166,0.10)',
     ...graphiteNeutral.dark,
   };
 }
 
 /** 官方暗色板（同种子 generate(dark) 派生）：AntD darkAlgorithm 下 colorPrimaryText/ColorPrimaryBg
  * 与设计量测的暗色 Menu 配对不同源，暗色 Menu 选中对取官方暗色板 Bg[0]/Text[8]（§3.5/§3.7）。 */
-export function deriveDarkPalette(preset: UiPreset = petrolGraphite): string[] {
+export function deriveDarkPalette(preset: UiPreset = deepSeaGraphite): string[] {
   return generate(preset.primarySeed, {theme: 'dark'});
 }
 
@@ -101,12 +104,19 @@ export function deriveDarkPalette(preset: UiPreset = petrolGraphite): string[] {
  * 浅色仅 3.27:1 不达 AA——浅色 override 为 colorPrimaryActive（5.44，getDesignToken 派生）；
  * 深色默认对（darkAlgorithm 派生）同不达 AA——暗色选中对取官方暗色板 Bg[0]/Text[8]（≈6.89）。
  */
-export function buildComponents(dark: boolean, derived: Record<string, string>, preset: UiPreset = petrolGraphite): ThemeConfig['components'] {
+export function buildComponents(dark: boolean, derived: Record<string, string>, preset: UiPreset = deepSeaGraphite): ThemeConfig['components'] {
   const darkPalette = dark ? deriveDarkPalette(preset) : [];
   return {
     Menu: dark
       ? {darkItemSelectedColor: darkPalette[8], darkItemSelectedBg: darkPalette[0]}
       : {itemSelectedColor: derived.colorPrimaryActive, itemSelectedBg: derived.colorPrimaryBg},
+    Tabs: {
+      itemSelectedColor: dark ? darkPalette[9] : derived.colorPrimaryActive,
+    },
+    Segmented: {
+      itemSelectedColor: dark ? darkPalette[9] : derived.colorPrimaryActive,
+      itemSelectedBg: dark ? darkPalette[0] : derived.colorPrimaryBg,
+    },
     Layout: {
       siderBg: graphiteNeutral[dark ? 'dark' : 'light'].colorBgContainer,
       headerBg: graphiteNeutral[dark ? 'dark' : 'light'].colorBgContainer,
@@ -116,15 +126,26 @@ export function buildComponents(dark: boolean, derived: Record<string, string>, 
 }
 
 /** 完整主题配置（ThemeProvider 消费；cssVar 桥接 CSS 变量，§13.5）。 */
-export function buildThemeConfig(dark: boolean, preset: UiPreset = petrolGraphite): ThemeConfig {
+export function buildThemeConfig(dark: boolean, preset: UiPreset = deepSeaGraphite): ThemeConfig {
   const seed = dark ? buildDarkTokens(preset) : buildLightTokens(preset);
+  const darkPalette = dark ? deriveDarkPalette(preset) : [];
+  const algorithm = dark
+    ? [
+        theme.darkAlgorithm,
+        (token: Parameters<typeof theme.darkAlgorithm>[0]) => ({
+          ...token,
+          colorLink: darkPalette[8],
+          colorPrimaryText: darkPalette[8],
+        }) as ReturnType<typeof theme.darkAlgorithm>,
+      ]
+    : [theme.defaultAlgorithm];
   const derived = theme.getDesignToken({
     token: seed,
-    algorithm: dark ? [theme.darkAlgorithm] : [theme.defaultAlgorithm],
+    algorithm,
   }) as unknown as Record<string, string>;
   return {
     token: seed,
-    algorithm: dark ? [theme.darkAlgorithm] : [theme.defaultAlgorithm],
+    algorithm,
     components: buildComponents(dark, derived),
     cssVar: {key: 'uwork-console'}, // cssVar 桥接（§13.5；v6 形态为对象）
   };
@@ -132,7 +153,7 @@ export function buildThemeConfig(dark: boolean, preset: UiPreset = petrolGraphit
 
 /** 数据可视化色板（§3.8；色相+明度+图案+标签共同区分，不含紫）。 */
 export const chartPalette = [
-  '#0E7490',
+  '#1F4FA6',
   '#2563EB',
   '#047857',
   '#B45309',

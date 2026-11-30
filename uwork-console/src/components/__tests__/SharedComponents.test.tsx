@@ -84,6 +84,7 @@ describe('PageHeader（UI-6 每页统一页头）', () => {
     );
     const heading = screen.getByRole('heading', {level: 1, name: '能力市场'});
     expect(heading).toBeInTheDocument();
+    expect(heading).toHaveStyle({whiteSpace: 'nowrap'});
     expect(screen.getByText('市场供给管理')).toBeInTheDocument();
     expect(screen.getByRole('button', {name: '上传新版本'})).toBeInTheDocument();
   });

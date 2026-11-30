@@ -1,11 +1,11 @@
 // UI-1（GUARDRAIL-20）：对比度断言——经 theme.getDesignToken 与官方派生函数取值，不抄色阶常量（避免第二 token 源）。
-// 含 Menu 浅/深 override 红验依据：AntD 默认选中文字对比浅 3.27 / 深 3.80 均不达 AA（console-ui.md §3.7）。
+// 含 Menu 浅/深 override 红验依据：AntD 默认选中文字对比浅 5.73 / 深 2.01，深色不达 AA（console-ui.md §3.7）。
 
 import {generate} from '@ant-design/colors';
 import {theme} from 'antd';
 import {describe, expect, it} from 'vitest';
-import {buildComponents, buildDarkTokens, buildLightTokens, deriveDarkPalette, graphiteNeutral} from '../tokens';
-import {petrolGraphite} from '../presets';
+import {buildComponents, buildDarkTokens, buildLightTokens, buildThemeConfig, deriveDarkPalette, graphiteNeutral} from '../tokens';
+import {deepSeaGraphite} from '../presets';
 
 /** WCAG 2.x 相对亮度对比度。 */
 function contrastRatio(foreground: string, background: string): number {
@@ -23,30 +23,30 @@ function contrastRatio(foreground: string, background: string): number {
 }
 
 const lightDerived = theme.getDesignToken({
-  token: buildLightTokens(petrolGraphite),
+  token: buildLightTokens(deepSeaGraphite),
   algorithm: [theme.defaultAlgorithm],
 }) as unknown as Record<string, string>;
 
 const darkDerived = theme.getDesignToken({
-  token: buildDarkTokens(petrolGraphite),
+  token: buildDarkTokens(deepSeaGraphite),
   algorithm: [theme.darkAlgorithm],
 }) as unknown as Record<string, string>;
 
 describe('UI-1 浅色关键配对（getDesignToken 派生，§3.7 量测表）', () => {
   it('placeholder 使用 Tertiary，浅深均达到 AA（O8）', () => {
     // 种子 token 显式把 colorTextPlaceholder 绑到 colorTextTertiary（§4.1）
-    const lightTokens = buildLightTokens(petrolGraphite)!;
-    const darkTokens = buildDarkTokens(petrolGraphite)!;
+    const lightTokens = buildLightTokens(deepSeaGraphite)!;
+    const darkTokens = buildDarkTokens(deepSeaGraphite)!;
     expect(lightTokens.colorTextPlaceholder).toBe(graphiteNeutral.light.colorTextTertiary);
     expect(darkTokens.colorTextPlaceholder).toBe(graphiteNeutral.dark.colorTextTertiary);
     expect(contrastRatio(lightDerived.colorTextPlaceholder, lightDerived.colorBgContainer)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(darkDerived.colorTextPlaceholder, darkDerived.colorBgContainer)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('白字/主色 5.36；主色文字/白底与布局底 ≥4.5', () => {
-    expect(contrastRatio('#FFFFFF', lightDerived.colorPrimary)).toBeCloseTo(5.36, 1);
-    expect(contrastRatio(lightDerived.colorPrimaryText, '#FFFFFF')).toBeCloseTo(5.36, 1);
-    expect(contrastRatio(lightDerived.colorPrimary, lightDerived.colorBgLayout)).toBeCloseTo(5.0, 1);
+  it('白字/主色 7.70；主色文字/白底与布局底 ≥4.5', () => {
+    expect(contrastRatio('#FFFFFF', lightDerived.colorPrimary)).toBeCloseTo(7.70, 1);
+    expect(contrastRatio(lightDerived.colorPrimaryText, '#FFFFFF')).toBeCloseTo(7.70, 1);
+    expect(contrastRatio(lightDerived.colorPrimary, lightDerived.colorBgLayout)).toBeCloseTo(7.17, 1);
   });
 
   it('正文/次要/描述配白底与布局底 ≥4.5（17.75/7.69/4.97）', () => {
@@ -62,17 +62,17 @@ describe('UI-1 浅色关键配对（getDesignToken 派生，§3.7 量测表）',
     expect(contrastRatio('#FFFFFF', lightDerived.colorError)).toBeCloseTo(4.83, 1);
   });
 
-  it('Menu 选中：AntD 默认（colorPrimary 配 colorPrimaryBg）3.27 不达 AA——override 之红验依据', () => {
+  it('Menu 选中：AntD 默认（colorPrimary 配 colorPrimaryBg）5.73，override 后位置感知更强', () => {
     const defaultRatio = contrastRatio(lightDerived.colorPrimary, lightDerived.colorPrimaryBg);
-    expect(defaultRatio).toBeLessThan(4.5);
-    expect(defaultRatio).toBeCloseTo(3.27, 1);
+    expect(defaultRatio).toBeGreaterThanOrEqual(4.5);
+    expect(defaultRatio).toBeCloseTo(5.73, 1);
   });
 
-  it('Menu 选中 override（colorPrimaryActive 配 colorPrimaryBg）5.44 达 AA；组件注册表即此值', () => {
+  it('Menu 选中 override（colorPrimaryActive 配 colorPrimaryBg）8.46 达 AA；组件注册表即此值', () => {
     const overriddenRatio = contrastRatio(lightDerived.colorPrimaryActive, lightDerived.colorPrimaryBg);
     expect(overriddenRatio).toBeGreaterThanOrEqual(4.5);
-    expect(overriddenRatio).toBeCloseTo(5.44, 1);
-    const components = buildComponents(false, lightDerived, petrolGraphite);
+    expect(overriddenRatio).toBeCloseTo(8.46, 1);
+    const components = buildComponents(false, lightDerived, deepSeaGraphite);
     const menu = components!.Menu! as {itemSelectedColor: string; itemSelectedBg: string};
     expect(menu.itemSelectedColor).toBe(lightDerived.colorPrimaryActive);
     expect(contrastRatio(menu.itemSelectedColor, menu.itemSelectedBg)).toBeGreaterThanOrEqual(4.5);
@@ -92,20 +92,25 @@ describe('UI-1 深色关键配对（getDesignToken + 官方暗色板派生，§3
   });
 
   it('暗色 Menu 默认对（darkAlgorithm 派生 colorPrimaryText 配 colorPrimaryBg）不达 AA——override 之红验依据', () => {
-    // 实测 darkAlgorithm 派生对 ≈2.11（设计文档按官方暗色板推算 3.80；AntD map 实派生更差，均 <4.5，
-    // 红验意图一致：默认暗色 Menu 选中文字不达 AA，必须 override）
-    const defaultRatio = contrastRatio(darkDerived.colorPrimaryText, darkDerived.colorPrimaryBg);
+    const darkSeed = {...buildDarkTokens(deepSeaGraphite)!};
+    delete darkSeed.colorLink;
+    delete darkSeed.colorPrimaryText;
+    const defaultDarkDerived = theme.getDesignToken({
+      token: darkSeed,
+      algorithm: [theme.darkAlgorithm],
+    }) as unknown as Record<string, string>;
+    const defaultRatio = contrastRatio(defaultDarkDerived.colorPrimaryText, defaultDarkDerived.colorPrimaryBg);
     expect(defaultRatio).toBeLessThan(4.5);
     expect(defaultRatio).toBeLessThan(3.8);
   });
 
-  it('暗色 Menu override（官方暗色板 Text[8] 配 Bg[0]）≈6.89 达 AA；组件注册表即此值', () => {
-    const palette = deriveDarkPalette(petrolGraphite);
-    expect(palette[8]).toBe(generate(petrolGraphite.primarySeed, {theme: 'dark'})[8]);
+  it('暗色 Menu override（官方暗色板 Text[8] 配 Bg[0]）≈6.95 达 AA；组件注册表即此值', () => {
+    const palette = deriveDarkPalette(deepSeaGraphite);
+    expect(palette[8]).toBe(generate(deepSeaGraphite.primarySeed, {theme: 'dark'})[8]);
     const overriddenRatio = contrastRatio(palette[8]!, palette[0]!);
     expect(overriddenRatio).toBeGreaterThanOrEqual(4.5);
-    expect(overriddenRatio).toBeCloseTo(6.89, 0);
-    const components = buildComponents(true, darkDerived, petrolGraphite);
+    expect(overriddenRatio).toBeCloseTo(6.95, 1);
+    const components = buildComponents(true, darkDerived, deepSeaGraphite);
     const menu = components!.Menu! as {darkItemSelectedColor: string; darkItemSelectedBg: string};
     expect(menu.darkItemSelectedColor).toBe(palette[8]);
     expect(contrastRatio(menu.darkItemSelectedColor, menu.darkItemSelectedBg)).toBeGreaterThanOrEqual(4.5);
@@ -117,21 +122,51 @@ describe('UI-1 深色关键配对（getDesignToken + 官方暗色板派生，§3
   });
 });
 
+describe('UI-1 深海蓝主题与深色交互态', () => {
+  it('默认预设使用深海蓝种子', () => {
+    expect(deepSeaGraphite.primarySeed).toBe('#1F4FA6');
+  });
+
+  it('深色普通链接使用暗色板 Text[8] 且达到 AA', () => {
+    const palette = deriveDarkPalette(deepSeaGraphite);
+    const darkTokens = buildDarkTokens(deepSeaGraphite)!;
+    expect(darkTokens.colorLink).toBe(palette[8]);
+    expect(contrastRatio(palette[8]!, graphiteNeutral.dark.colorBgContainer)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('深色普通链接经完整主题管线后仍为 Text[8]', () => {
+    const palette = deriveDarkPalette(deepSeaGraphite);
+    const derived = theme.getDesignToken(buildThemeConfig(true, deepSeaGraphite)) as unknown as Record<string, string>;
+    expect(derived.colorLink).toBe(palette[8]);
+    expect(contrastRatio(derived.colorLink, graphiteNeutral.dark.colorBgContainer)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('深色 Tabs 与 Segmented 选中文字使用更亮档且达到 AA', () => {
+    const palette = deriveDarkPalette(deepSeaGraphite);
+    const components = buildComponents(true, darkDerived, deepSeaGraphite);
+    const tabs = components!.Tabs as {itemSelectedColor: string};
+    const segmented = components!.Segmented as {itemSelectedColor: string};
+    expect(tabs.itemSelectedColor).toBe(palette[9]);
+    expect(segmented.itemSelectedColor).toBe(palette[9]);
+    expect(contrastRatio(palette[9]!, graphiteNeutral.dark.colorBgContainer)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
 describe('UI-1 环境阴影 token', () => {
-  it('亮暗 token 使用 petrol/graphite 多层柔影且不承担唯一边界', () => {
-    expect(buildLightTokens(petrolGraphite)!.boxShadowTertiary).toBe(
-      '0 1px 2px rgba(14,116,144,0.04), 0 2px 6px rgba(16,24,40,0.06)',
+  it('亮暗 token 使用 deep-sea/graphite 多层柔影且不承担唯一边界', () => {
+    expect(buildLightTokens(deepSeaGraphite)!.boxShadowTertiary).toBe(
+      '0 1px 2px rgba(31,79,166,0.04), 0 2px 6px rgba(16,24,40,0.06)',
     );
-    expect(buildDarkTokens(petrolGraphite)!.boxShadowTertiary).toBe(
-      '0 1px 2px rgba(0,0,0,0.28), 0 4px 12px rgba(14,116,144,0.10)',
+    expect(buildDarkTokens(deepSeaGraphite)!.boxShadowTertiary).toBe(
+      '0 1px 2px rgba(0,0,0,0.28), 0 4px 12px rgba(31,79,166,0.10)',
     );
   });
 });
 
 describe('UI-1 官方派生算法一致性（§3.1：generate 与设计量测表逐位一致）', () => {
-  it('主色阶派生（种子 #0E7490）与量测表一致（getDesignToken 应用种子）', () => {
-    expect(lightDerived.colorPrimaryBg.toLowerCase()).toBe('#bacecf');
-    expect(lightDerived.colorPrimaryActive.toLowerCase()).toBe('#055069');
-    expect(lightDerived.colorPrimary.toLowerCase()).toBe('#0e7490');
+  it('主色阶派生（种子 #1F4FA6）与量测表一致（getDesignToken 应用种子）', () => {
+    expect(lightDerived.colorPrimaryBg.toLowerCase()).toBe('#d8dfe6');
+    expect(lightDerived.colorPrimaryActive.toLowerCase()).toBe('#123580');
+    expect(lightDerived.colorPrimary.toLowerCase()).toBe('#1f4fa6');
   });
 });

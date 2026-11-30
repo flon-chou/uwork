@@ -1,8 +1,7 @@
-// 概览页（UI-5）：只读源指标渲染真实数据（元数据级）；只调列表/只读 GET——
-// 禁专家/制品 detail 与 POST 探活（约束落测试）。
+// 概览页（UI-5）：平台经营与治理首页；只调列表/只读 GET，不请求能力/专家详情或 POST 探活。
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {render, screen} from '@/test/render';
+import {render, screen, within} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {Suspense} from 'react';
 import {MemoryRouter, useLocation} from 'react-router';
@@ -16,13 +15,11 @@ function jsonResponse(status: number, body: unknown) {
   });
 }
 
-/** 允许的只读端点集合（§7.1 数据来源约束）；断言无越界调用。 */
 const ALLOWED = new Set([
-  '/api/v1/admin/capabilities',
-  '/api/v1/admin/experts',
   '/api/v1/admin/channels',
   '/api/v1/admin/plans',
   '/api/v1/pricing',
+  '/api/v1/admin/reconcile/monthly',
   '/api/v1/admin/reconcile/daily',
   '/api/v1/admin/reconcile/hourly',
   '/api/v1/admin/reconcile/unpaired',
@@ -55,185 +52,203 @@ function renderOverview() {
   );
 }
 
+function stubOverviewFetch(overrides: Record<string, unknown> = {}) {
+  const bodies: Record<string, unknown> = {
+    '/api/v1/admin/channels': [{
+      id: 'ch1',
+      name: '生产主渠道',
+      provider: 'deepseek',
+      provider_label: 'DeepSeek',
+      icon_url: null,
+      model_catalog: [],
+      model_count: 12,
+      custom_base_url: null,
+      custom_protocol: null,
+      status: 'active',
+      api_key_configured: true,
+      last_probe_at: null,
+      last_probe_ok: null,
+      last_probe_http_status: null,
+      last_probe_latency_ms: null,
+      updated_at: null,
+    }],
+    '/api/v1/admin/plans': [{plan_id: 'p1', status: 'active'}],
+    '/api/v1/pricing': {rate_version: 3, models: []},
+    '/api/v1/admin/reconcile/monthly': {
+      month: '2026-12',
+      order_revenue: '12800.00',
+      user_charged_credits: '24500',
+      platform_covered_credits: '320',
+      upstream_cost: [{currency: 'CNY', cost: '4300.50'}],
+      transition_grants_excluded_from_revenue: 12,
+    },
+    '/api/v1/admin/reconcile/daily': {healthy: true, violations: []},
+    '/api/v1/admin/reconcile/hourly': {healthy: true, alerts: [], frozen_subjects: []},
+    '/api/v1/admin/reconcile/unpaired': {items: [], total: 0},
+    ...overrides,
+  };
+  vi.stubGlobal('fetch', vi.fn(async (url: unknown) => {
+    const pathname = new URL(String(url), 'http://localhost').pathname;
+    const body = bodies[pathname];
+    const status = body && typeof body === 'object' && 'status' in body
+      ? Number((body as {status: number}).status)
+      : 200;
+    return jsonResponse(status, body);
+  }));
+}
+
 describe('OverviewPage（UI-5）', () => {
-  function stubOverviewFetch() {
-    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => {
-      const target = String(url);
-      if (target === '/api/v1/admin/channels') return jsonResponse(200, []);
-      if (target === '/api/v1/admin/plans') return jsonResponse(200, []);
-      if (target === '/api/v1/pricing') return jsonResponse(200, {rate_version: 0, models: []});
-      if (target === '/api/v1/admin/reconcile/daily') return jsonResponse(200, {healthy: true, violations: []});
-      if (target === '/api/v1/admin/reconcile/hourly') return jsonResponse(200, {healthy: true, frozen_subjects: []});
-      if (target === '/api/v1/admin/reconcile/unpaired') return jsonResponse(200, {items: [], total: 0});
-      return jsonResponse(200, {items: [], total: 0});
-    }));
-  }
-
-  it('概览指标使用固定四列/三列栅格', async () => {
+  it('首屏只渲染 4 个月度经营 MetricCard', async () => {
     stubOverviewFetch();
     const {container} = renderOverview();
-    expect(await screen.findByText('已发布能力')).toBeInTheDocument();
-    // 市场供给组 4 项 → lg=6；商业化/治理组各 3 项 → lg=8
-    expect(container.querySelectorAll('.ant-col-lg-6').length).toBeGreaterThanOrEqual(4);
-    expect(container.querySelectorAll('.ant-col-lg-8').length).toBeGreaterThanOrEqual(3);
+    await screen.findByText('订单收入');
+
+    expect(container.querySelectorAll('.ant-statistic')).toHaveLength(4);
+    expect(screen.getByText('订单收入')).toBeInTheDocument();
+    expect(screen.getByText('用户实扣')).toBeInTheDocument();
+    expect(screen.getByText('平台承担尾差')).toBeInTheDocument();
+    expect(screen.getByText('上游成本')).toBeInTheDocument();
+    expect(screen.queryByText('已发布能力')).not.toBeInTheDocument();
+    expect(screen.queryByText('已发布专家')).not.toBeInTheDocument();
+    expect(screen.queryByText('快捷操作')).not.toBeInTheDocument();
   });
 
-  it('展示数据截至时间（最早成功源）', async () => {
-    vi.spyOn(Date, 'now').mockReturnValue(new Date('2026-11-29T08:00:00Z').getTime());
+  it('治理三信号等宽排列，正常时使用中性勾选状态', async () => {
     stubOverviewFetch();
     renderOverview();
-    expect(await screen.findByText(/数据截至/)).toBeInTheDocument();
+    const health = await screen.findByRole('region', {name: '治理健康摘要'});
+
+    expect(within(health).getByText('每日对账')).toBeInTheDocument();
+    expect(within(health).getByText('冻结主体')).toBeInTheDocument();
+    expect(within(health).getByText('未配对告警')).toBeInTheDocument();
+    expect(await within(health).findAllByText('正常')).toHaveLength(3);
+    const columns = ['每日对账', '冻结主体', '未配对告警']
+      .map(label => within(health).getByText(label).closest('.ant-col'));
+    columns.forEach(column => expect(column).toHaveClass('ant-col-8'));
+    expect(health.querySelector('.anticon-edit')).toBeNull();
+    expect(health.querySelectorAll('.anticon-check-circle')).toHaveLength(3);
   });
 
-  it('渲染真实只读指标（供给/模型/计费/治理）', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: unknown) => {
-        const target = String(url);
-        if (target === '/api/v1/admin/capabilities') {
-          return jsonResponse(200, {
-            items: [
-              {capability_id: 'c1', kind: 'skill', publisher: 'p', display_name: '已发布技能', status: 'published'},
-              {capability_id: 'c2', kind: 'skill', publisher: 'p', display_name: '草稿技能', status: 'draft'},
-            ],
-            total: 2,
-          });
-        }
-        if (target === '/api/v1/admin/experts') {
-          return jsonResponse(200, {items: [{expert_id: 'e1', display_name: '已发布专家', status: 'published'}], total: 1});
-        }
-        if (target === '/api/v1/admin/channels') {
-          return jsonResponse(200, [{id: 'ch1', status: 'active'}]);
-        }
-        if (target === '/api/v1/admin/plans') {
-          return jsonResponse(200, [{plan_id: 'p1', status: 'active'}]);
-        }
-        if (target === '/api/v1/pricing') {
-          return jsonResponse(200, {rate_version: 3, models: []});
-        }
-        if (target === '/api/v1/admin/reconcile/daily') {
-          return jsonResponse(200, {healthy: true, violations: []});
-        }
-        if (target === '/api/v1/admin/reconcile/hourly') {
-          return jsonResponse(200, {healthy: true, alerts: [], frozen_subjects: []});
-        }
-        return jsonResponse(200, {items: [], total: 0});
-      }),
-    );
+  it('页面文案以平台经营与治理为定位', async () => {
+    stubOverviewFetch();
     const {container} = renderOverview();
-    await vi.waitFor(() => {
-      // 待办含草稿能力（capabilities 查询完成后才有；锚真实数据出现）
-      expect(container.textContent).toContain('待上传/发布');
+    await screen.findByText('订单收入');
+
+    expect(container.textContent).toContain('查看平台经营、上游成本与治理风险');
+    expect(container.textContent).not.toContain('查看市场供给、模型商业化与治理风险');
+    expect(container.textContent).not.toContain('只读源指标');
+    expect(container.textContent).not.toContain('不含正文');
+    expect(container.textContent).not.toContain('恒等');
+  });
+
+  it('渲染月度经营数据与商业化次级概况', async () => {
+    stubOverviewFetch();
+    renderOverview();
+    const revenueCard = screen.getByText('订单收入').closest('.ant-card') as HTMLElement;
+    const chargedCard = screen.getByText('用户实扣').closest('.ant-card') as HTMLElement;
+    const coveredCard = screen.getByText('平台承担尾差').closest('.ant-card') as HTMLElement;
+    const costCard = screen.getByText('上游成本').closest('.ant-card') as HTMLElement;
+    await vi.waitFor(() => expect(revenueCard).toHaveTextContent(/12[,]?800\.00/));
+    expect(chargedCard).toHaveTextContent(/24[,]?500/);
+    expect(coveredCard).toHaveTextContent('320');
+    expect(costCard).toHaveTextContent('4300.50 CNY');
+    expect(screen.getByText('商业化概况')).toBeInTheDocument();
+    expect(screen.getByText('启用渠道')).toBeInTheDocument();
+    expect(screen.getByText('当前价格版本')).toBeInTheDocument();
+    expect(screen.getByText('在售套餐')).toBeInTheDocument();
+    expect(screen.getByText('渠道模型')).toBeInTheDocument();
+  });
+
+  it('月度经营读取失败不影响治理与商业化概况', async () => {
+    stubOverviewFetch({
+      '/api/v1/admin/reconcile/monthly': {status: 500, detail: '月度对账读取失败'},
     });
-    expect(container.textContent).toContain('已发布能力');
-    expect(container.textContent).toContain('恒等');
-    expect(container.textContent).toContain('草稿技能');
-    expect(screen.getByText('待办')).toBeInTheDocument();
-    expect(screen.getByText('快捷入口')).toBeInTheDocument();
-    expect(screen.getByText('对账差异明细（每日口径）')).toBeInTheDocument();
-    expect(screen.getByText('价格版本')).toBeInTheDocument();
-    expect(screen.getByRole('heading', {name: '市场供给', level: 2})).toBeInTheDocument();
-    expect(screen.getByRole('heading', {name: '模型商业化', level: 2})).toBeInTheDocument();
-    expect(screen.getByRole('heading', {name: '治理风险', level: 2})).toBeInTheDocument();
-    expect(screen.queryByText('rate_version')).not.toBeInTheDocument();
-    expect(errorSpy.mock.calls.flat().join(' ')).not.toMatch(/deprecated/);
+    const {container} = renderOverview();
+    expect(await screen.findAllByText('数据不可用')).toHaveLength(4);
+
+    expect(container.querySelectorAll('.ant-statistic')).toHaveLength(4);
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(4);
+    expect(screen.getAllByText('数据不可用').length).toBeGreaterThanOrEqual(4);
+    expect(screen.getByText('商业化概况')).toBeInTheDocument();
+    expect(screen.getByRole('region', {name: '治理健康摘要'})).toBeInTheDocument();
   });
 
-  it('数据来源约束：仅列表/只读 GET，无 detail、无 POST 探活（约束落测试）', async () => {
-    const calls: Array<{url: string; method: string}> = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: unknown, init?: RequestInit) => {
-        const target = String(url);
-        const method = init?.method ?? 'GET';
-        calls.push({url: target, method});
-        if (target === '/api/v1/admin/capabilities') {
-          return jsonResponse(200, {
-            items: [
-              {capability_id: 'c1', kind: 'skill', publisher: 'p', display_name: '已发布技能', status: 'published'},
-              {capability_id: 'c2', kind: 'skill', publisher: 'p', display_name: '草稿技能', status: 'draft'},
-            ],
-            total: 2,
-          });
-        }
-        if (target === '/api/v1/admin/experts') {
-          return jsonResponse(200, {
-            items: [{expert_id: 'e1', display_name: '已发布专家', status: 'published'}],
-            total: 1,
-          });
-        }
-        if (target === '/api/v1/admin/channels') {
-          return jsonResponse(200, [{id: 'ch1', status: 'active'}]);
-        }
-        if (target === '/api/v1/admin/plans') {
-          return jsonResponse(200, [{plan_id: 'p1', status: 'active'}]);
-        }
-        if (target === '/api/v1/pricing') {
-          return jsonResponse(200, {rate_version: 3, models: []});
-        }
-        if (target === '/api/v1/admin/reconcile/daily') {
-          return jsonResponse(200, {healthy: true, violations: []});
-        }
-        if (target === '/api/v1/admin/reconcile/hourly') {
-          return jsonResponse(200, {healthy: true, alerts: [], frozen_subjects: []});
-        }
-        if (target === '/api/v1/admin/reconcile/unpaired') {
-          return jsonResponse(200, {items: [], total: 0});
-        }
-        return jsonResponse(404, {status: 404, detail: 'not found'});
-      }),
-    );
+  it('健康时对账明细默认收起，展开后显示账目一致', async () => {
+    stubOverviewFetch();
     renderOverview();
-    await vi.waitFor(() => expect(screen.getByText('待办')).toBeInTheDocument());
-    // 无越界端点（detail/探活/未知路径）
-    const disallowed = calls.filter(call => !ALLOWED.has(call.url));
-    expect(disallowed).toEqual([]);
-    // 无 POST（探活为 POST 副作用；概览全 GET）
-    expect(calls.every(call => call.method === 'GET')).toBe(true);
-    // 元数据级：任何响应不含人设正文路径
-    expect(calls.some(call => call.url.includes('/experts/e1'))).toBe(false);
-    expect(calls.some(call => call.url.includes('/capabilities/c1'))).toBe(false);
+    const header = await screen.findByText('对账差异明细（0）');
+
+    expect(screen.queryByText('账目一致，无差异')).not.toBeInTheDocument();
+    await userEvent.click(header);
+    expect(await screen.findByText('账目一致，无差异')).toBeInTheDocument();
   });
 
-  it('草稿待办与差异待办钻取路径渲染', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: unknown) => {
-        const target = String(url);
-        if (target === '/api/v1/admin/capabilities') {
-          return jsonResponse(200, {
-            items: [{capability_id: 'c2', kind: 'skill', publisher: 'p', display_name: '草稿技能', status: 'draft'}],
-            total: 1,
-          });
-        }
-        if (target === '/api/v1/admin/reconcile/daily') {
-          return jsonResponse(200, {healthy: false, violations: ['对账差异主体 acct/1']});
-        }
-        if (target === '/api/v1/admin/experts') {
-          return jsonResponse(200, {items: [], total: 0});
-        }
-        if (target === '/api/v1/admin/channels') {
-          return jsonResponse(200, []);
-        }
-        if (target === '/api/v1/admin/plans') {
-          return jsonResponse(200, []);
-        }
-        if (target === '/api/v1/pricing') {
-          return jsonResponse(200, {rate_version: 1, models: []});
-        }
-        if (target === '/api/v1/admin/reconcile/hourly') {
-          return jsonResponse(200, {healthy: true, alerts: [], frozen_subjects: []});
-        }
-        return jsonResponse(200, {items: [], total: 0});
-      }),
-    );
+  it('有对账差异时显示数量并自动展开明细', async () => {
+    stubOverviewFetch({
+      '/api/v1/admin/reconcile/daily': {healthy: false, violations: ['对账差异主体 acct/1']},
+    });
     renderOverview();
-    const draftTodo = await screen.findByText(/技能「草稿技能」待上传\/发布/);
-    await userEvent.click(draftTodo);
+
+    expect(await screen.findByText('对账差异明细（1）')).toBeInTheDocument();
+    expect(await screen.findByText('对账差异主体 acct/1')).toBeInTheDocument();
+  });
+
+  it('风险待办聚合差异、冻结与未配对并保留钻取', async () => {
+    stubOverviewFetch({
+      '/api/v1/admin/reconcile/daily': {healthy: false, violations: ['对账差异主体 acct/1']},
+      '/api/v1/admin/reconcile/hourly': {
+        healthy: false,
+        alerts: [],
+        frozen_subjects: [{owner_type: 'org', owner_id: 'o1', version: 2}],
+      },
+      '/api/v1/admin/reconcile/unpaired': {items: [], total: 3},
+    });
+    renderOverview();
+    const risk = await screen.findByText(/每日对账差异：对账差异主体 acct\/1/);
+    const riskCard = screen.getByText('风险待办').closest('.ant-card') as HTMLElement;
+    const text = riskCard.textContent ?? '';
+
+    expect(text).toContain('冻结主体 org/o1（v2）');
+    expect(text).toContain('未配对告警 3 条');
+    expect(text.indexOf('每日对账差异')).toBeLessThan(text.indexOf('冻结主体'));
+    await userEvent.click(risk);
     await vi.waitFor(() =>
-      expect(screen.getByTestId('location')).toHaveTextContent('/ops/capability-market?tab=skills'),
+      expect(screen.getByTestId('location')).toHaveTextContent('/ops/reconcile'),
     );
-    expect(screen.getByText(/每日对账差异：对账差异主体 acct\/1/)).toBeInTheDocument();
+  });
+
+  it('账期选择器与数据来源约束：仅平台经营/治理只读 GET', async () => {
+    const calls: Array<{url: string; method: string}> = [];
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const target = String(url);
+      const pathname = new URL(target, 'http://localhost').pathname;
+      calls.push({url: pathname, method: init?.method ?? 'GET'});
+      if (pathname === '/api/v1/admin/channels') return jsonResponse(200, []);
+      if (pathname === '/api/v1/admin/plans') return jsonResponse(200, []);
+      if (pathname === '/api/v1/pricing') return jsonResponse(200, {rate_version: 1, models: []});
+      if (pathname === '/api/v1/admin/reconcile/monthly') {
+        return jsonResponse(200, {
+          month: '2026-12',
+          order_revenue: '0',
+          user_charged_credits: '0',
+          platform_covered_credits: '0',
+          upstream_cost: [],
+          transition_grants_excluded_from_revenue: 0,
+        });
+      }
+      if (pathname === '/api/v1/admin/reconcile/daily') return jsonResponse(200, {healthy: true, violations: []});
+      if (pathname === '/api/v1/admin/reconcile/hourly') return jsonResponse(200, {healthy: true, alerts: [], frozen_subjects: []});
+      if (pathname === '/api/v1/admin/reconcile/unpaired') return jsonResponse(200, {items: [], total: 0});
+      return jsonResponse(404, {status: 404, detail: 'not found'});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderOverview();
+    await screen.findByText('订单收入');
+
+    expect(screen.getByRole('combobox', {name: '账期'}).closest('.ant-select')).toHaveTextContent(/^\d{4}-\d{2}$/);
+    expect(calls.filter(call => !ALLOWED.has(call.url))).toEqual([]);
+    expect(calls.every(call => call.method === 'GET')).toBe(true);
+    expect(calls.some(call => call.url.includes('/capabilities'))).toBe(false);
+    expect(calls.some(call => call.url.includes('/experts'))).toBe(false);
   });
 });

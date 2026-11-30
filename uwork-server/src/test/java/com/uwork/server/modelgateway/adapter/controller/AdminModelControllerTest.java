@@ -5,6 +5,7 @@ import com.uwork.server.commerce.pricing.model.PriceDO;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.modelgateway.adapter.controller.AdminModelController;
 import com.uwork.server.modelgateway.adapter.service.ModelCatalogService;
+import com.uwork.server.modelgateway.adapter.service.ProviderIconService;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.modelgateway.channel.service.OverlayAdminService;
@@ -19,6 +20,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -45,11 +47,18 @@ class AdminModelControllerTest {
         when(prices.listCurrentAndUpcomingProviderPrices("model-a", now)).thenReturn(List.of());
         AdminModelController controller = new AdminModelController(
                 models, mock(OverlayAdminService.class), prices,
-                new ClockHolder(Clock.fixed(now, Clock.systemUTC().getZone())));
+                new ClockHolder(Clock.fixed(now, Clock.systemUTC().getZone())), new ProviderIconService());
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setScheme("https");
+        request.setServerName("console.example.com");
+        request.setServerPort(443);
+        request.setRequestURI("/api/v1/admin/models");
 
-        JsonNode view = mapper.valueToTree(controller.list().getFirst());
+        JsonNode view = mapper.valueToTree(controller.list(request).getFirst());
 
         assertThat(view.path("label").asText()).isEqualTo("Model-A");
+        assertThat(view.path("icon_url").asText())
+                .isEqualTo("https://console.example.com/model-icons/deepseek.svg");
         assertThat(view.path("display_name").isNull()).isTrue();
         assertThat(view.path("reference_price_credits_per_ktok").decimalValue().doubleValue())
                 .isEqualTo(1.25);

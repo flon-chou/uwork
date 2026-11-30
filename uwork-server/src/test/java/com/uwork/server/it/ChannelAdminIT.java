@@ -62,7 +62,9 @@ class ChannelAdminIT extends ItBase {
 
         JsonNode presets = JSON.readTree(result.getResponse().getContentAsString());
         assertThat(presets).allSatisfy(preset -> assertThat(preset.propertyNames())
-                .containsExactlyInAnyOrder("provider", "label"));
+                .containsExactlyInAnyOrder("provider", "label", "icon_url"));
+        assertThat(presets).allSatisfy(preset -> assertThat(preset.path("icon_url").asText())
+                .startsWith("http://localhost/model-icons/"));
         assertThat(result.getResponse().getContentAsString())
                 .doesNotContain("api_key", "apiKey", "credential", "secret", "base_url", "param_mapping");
         assertThat(channelCount()).isZero();
@@ -108,7 +110,7 @@ class ChannelAdminIT extends ItBase {
             assertThat(response).doesNotContain(key, "priority", "weight", "retry_policy", "param_mapping");
             JsonNode created = JSON.readTree(response);
             assertThat(created.propertyNames()).containsExactlyInAnyOrder(
-                    "id", "name", "provider", "provider_label", "status", "api_key_configured",
+                    "id", "name", "provider", "provider_label", "icon_url", "status", "api_key_configured",
                     "model_count", "custom_base_url", "custom_protocol", "model_catalog",
                     "last_probe_at", "last_probe_ok", "last_probe_http_status",
                     "last_probe_latency_ms", "updated_at");

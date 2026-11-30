@@ -53,11 +53,13 @@
 }
 
 .uw-model-row-icon {
-  width: var(--uw-text-md);
+  width: var(--uw-space-6);
+  height: var(--uw-space-6);
   display: inline-flex;
+  flex: none;
+  align-items: center;
   justify-content: center;
   color: var(--uw-text-secondary);
-  font-size: var(--uw-text-md);
 }
 
 .uw-model-row-main {
@@ -88,6 +90,13 @@
   max-height: 70vh;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.uw-byok-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-width: 0;
 }
 
 .uw-byok-manual {

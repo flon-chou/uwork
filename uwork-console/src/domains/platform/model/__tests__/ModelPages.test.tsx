@@ -28,6 +28,7 @@ beforeEach(() => {
 const deepseekPreset = {
   provider: 'deepseek',
   label: 'DeepSeek',
+  icon_url: 'https://cloud.test/model-icons/deepseek.svg',
 };
 
 function channelFixture(overrides: Record<string, unknown> = {}) {
@@ -36,6 +37,7 @@ function channelFixture(overrides: Record<string, unknown> = {}) {
     name: '主渠道',
     provider: 'deepseek',
     provider_label: 'DeepSeek',
+    icon_url: 'https://cloud.test/model-icons/deepseek.svg',
     model_catalog: [{model_id: 'deepseek-chat', upstream_model_id: 'deepseek-chat'}],
     model_count: 1,
     custom_base_url: null,
@@ -69,6 +71,7 @@ function adminModelFixture(overrides: Partial<AdminModel> = {}): AdminModel {
     model_id: 'existing-model',
     label: '现有模型',
     provider: 'deepseek',
+    icon_url: 'https://cloud.test/model-icons/deepseek.svg',
     state: 'ready',
     is_available: true,
     default_level: 'medium',
@@ -122,6 +125,29 @@ async function createPresetChannel(
 }
 
 describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
+  it('渠道卡片与供应商选择展示品牌图标', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => {
+      if (String(url).endsWith('/channel-presets')) {
+        return jsonResponse(200, [deepseekPreset]);
+      }
+      return jsonResponse(200, [channelFixture()]);
+    }));
+    renderPage(<ChannelsPage />);
+
+    const channelName = await screen.findByText('主渠道');
+    expect(channelName.closest('.ant-card')?.querySelector('img')).toHaveAttribute(
+      'src',
+      'https://cloud.test/model-icons/deepseek.svg',
+    );
+    await userEvent.click(screen.getByRole('button', {name: '新建模型渠道'}));
+    const drawer = screen.getByRole('dialog', {name: '新建模型渠道'});
+    const providerName = await within(drawer).findByText('DeepSeek');
+    expect(providerName.closest('.ant-card')?.querySelector('img')).toHaveAttribute(
+      'src',
+      'https://cloud.test/model-icons/deepseek.svg',
+    );
+  });
+
   it('卡片显示连接状态、模型数量和最近探活，零模型标记待完善', async () => {
     vi.stubGlobal(
       'fetch',
@@ -582,6 +608,38 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     expect(syncAttempts).toBe(2);
   });
 
+  it('同步候选展示渠道供应商品牌图标', async () => {
+    const fetchMock = vi.fn(async (url: unknown) => {
+      const target = String(url);
+      if (target === '/api/v1/admin/models') {
+        return jsonResponse(200, []);
+      }
+      if (target.endsWith('/models/sync')) {
+        return jsonResponse(200, {
+          channel_id: 'ch1',
+          synced_at: '2026-11-24T00:00:00Z',
+          candidates: [{upstream_model_id: 'deepseek-chat', already_added: false, model_ids: []}],
+        });
+      }
+      throw new Error(`未预期的请求：${target}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(
+      <ModelPicker
+        channelId="ch1"
+        iconUrl="https://cloud.test/model-icons/deepseek.svg"
+        autoSync={false}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
+
+    const row = await screen.findByRole('row', {name: /deepseek-chat/});
+    expect(within(row).getByAltText('')).toHaveAttribute(
+      'src',
+      'https://cloud.test/model-icons/deepseek.svg',
+    );
+  });
+
   it('同一上游 ID 可继续关联不同平台模型，不按上游 ID 禁用', async () => {
     const addedBodies: Record<string, unknown>[] = [];
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
@@ -909,6 +967,23 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
 });
 
 describe('ModelsPage 与模型配置抽屉（US-PLT-06/07/08）', {timeout: 60_000}, () => {
+  it('模型列表与配置抽屉展示供应商品牌图标', async () => {
+    const model = adminModelFixture({label: 'DeepSeek Chat'});
+    await openModel(model);
+
+    const listName = await screen.findByText('DeepSeek Chat');
+    expect(listName.closest('tr')?.querySelector('img')).toHaveAttribute(
+      'src',
+      'https://cloud.test/model-icons/deepseek.svg',
+    );
+    await userEvent.click(screen.getByRole('button', {name: '配置'}));
+    const drawer = screen.getByRole('dialog', {name: `配置模型 · ${model.label}`});
+    expect(within(drawer).getByAltText('')).toHaveAttribute(
+      'src',
+      'https://cloud.test/model-icons/deepseek.svg',
+    );
+  });
+
   it('显示名称可保存覆盖', async () => {
     const model = adminModelFixture({label: 'Existing-Model', display_name: null});
     const fetchMock = await openModel(model);

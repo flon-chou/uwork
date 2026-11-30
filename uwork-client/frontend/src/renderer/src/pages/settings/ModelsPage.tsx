@@ -4,6 +4,7 @@ import { ModelPriceHover } from "../../components/ModelPriceHover";
 import { QueryState } from "../../components/QueryState";
 import { AddCustomModelModal } from "../../components/models/AddCustomModelModal";
 import { CustomModelList } from "../../components/models/CustomModelList";
+import { ModelIcon } from "../../components/models/ModelIcon";
 import { ModelManagementModal } from "../../components/models/ModelManagementModal";
 import { useModelCatalog } from "../../queries/settings";
 
@@ -77,6 +78,7 @@ export function ModelsPage({ addOpen, manageOpen, onDialogChange }: {
               <div className="uw-model-list" role="list">
                 {filteredModels.map((row) => (
                   <div key={row.model_id} role="listitem" className="uw-model-row">
+                    <ModelIcon iconUrl={row.icon_url} size={24} />
                     <div className="uw-model-row-main">
                       <span className="uw-model-row-name">{row.label || row.model_id}</span>
                       {!row.is_available && (

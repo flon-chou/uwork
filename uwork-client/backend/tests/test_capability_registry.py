@@ -32,6 +32,8 @@ ACCOUNT = "qz4m2xk7ab3c"
 def _overlay(**overrides):
     row = {
         "model_id": "qwen3.5-plus",
+        "provider": "dashscope",
+        "icon_url": "https://cloud.test/model-icons/dashscope.svg",
         "is_available": True,
         "display_group": "通义千问",
         "sort_order": 1,
@@ -85,6 +87,8 @@ def test_merge_capability_from_official_card_commercial_from_overlay():
     # 商业＝云端覆盖层（默认档、展示、价格）
     assert view.default_level == "medium"
     assert view.display_group == "通义千问"
+    assert view.provider == "dashscope"
+    assert view.icon_url == "https://cloud.test/model-icons/dashscope.svg"
     assert view.price is not None
     assert view.is_available is True
 
@@ -305,6 +309,8 @@ def test_models_endpoint_forwards_authorization_and_merges(tmp_path):
     assert body["overlay_available"] is True
     glm = next(m for m in body["models"] if m["model_id"] == "glm-5.2")
     assert glm["default_level"] == "high"
+    assert glm["provider"] == "dashscope"
+    assert glm["icon_url"] == "https://cloud.test/model-icons/dashscope.svg"
     assert "thinking_ineffective_risk" not in glm
     assert glm["slider_bounds"] == [200_000, 900_000]
 

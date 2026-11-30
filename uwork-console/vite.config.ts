@@ -11,6 +11,7 @@ export default defineConfig({
     port: 5180,
     proxy: {
       '/api': {target: 'http://localhost:8080', changeOrigin: false},
+      '/model-icons': {target: 'http://localhost:8080', changeOrigin: false},
     },
   },
   test: {

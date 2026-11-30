@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.channel.controller;
 
+import com.uwork.server.modelgateway.adapter.service.ProviderIconService;
 import com.uwork.server.modelgateway.channel.model.ChannelDO;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.service.ChannelAdminService;
@@ -23,14 +24,17 @@ public class ChannelModelController {
 
     private final ChannelModelSyncService syncService;
     private final ChannelAdminService channelAdmin;
+    private final ProviderIconService icons;
     private final tools.jackson.databind.ObjectMapper mapper;
 
     public ChannelModelController(
             ChannelModelSyncService syncService,
             ChannelAdminService channelAdmin,
+            ProviderIconService icons,
             tools.jackson.databind.ObjectMapper mapper) {
         this.syncService = syncService;
         this.channelAdmin = channelAdmin;
+        this.icons = icons;
         this.mapper = mapper;
     }
 
@@ -49,10 +53,12 @@ public class ChannelModelController {
     ChannelResponse updateUpstreamId(
             @PathVariable String id,
             @PathVariable("model_id") String modelId,
-            @Valid @RequestBody ChannelModelPatchRequest request) {
+            @Valid @RequestBody ChannelModelPatchRequest request,
+            jakarta.servlet.http.HttpServletRequest httpRequest) {
         syncService.updateUpstreamModelId(id, modelId, request.upstream_model_id());
         ChannelDO row = channelAdmin.find(id);
-        return ChannelResponse.of(row, channelAdmin.providerLabel(row.provider()), mapper);
+        return ChannelResponse.of(row, channelAdmin.providerLabel(row.provider()),
+                icons.iconUrl(row.provider(), httpRequest), mapper);
     }
 
     @DeleteMapping("/{model_id}")

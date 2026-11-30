@@ -13,12 +13,14 @@ import { useDraftSend } from "./chat/useDraftSend";
 import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
 import { ModelManagementModal } from "../components/models/ModelManagementModal";
+import { ModelIcon } from "../components/models/ModelIcon";
 import { chatSendMessage, errorMessage } from "../copy/errors";
 import { DEFAULT_SPACE_LABEL } from "../copy/labels";
 import {
   applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
 } from "../components/ModelPicker";
 import { useLastModel, useModelCatalog } from "../queries/settings";
+import { useByokProviders } from "../queries/customModels";
 import { useOrgMe, useSidebarSessions } from "../queries/identity";
 import { useWorkspaceFolderQueries, useWorkspaces } from "../queries/workspace";
 import "./chat.css";
@@ -105,6 +107,11 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
     () => catalogUnavailable ? [] : applySpaceModelPolicy(modelsQuery.data?.models ?? [], selectedSpace),
     [modelsQuery.data, selectedSpace, catalogUnavailable],
   );
+  const headerModelId = currentSession?.model || modelId;
+  const headerModel = visibleModels.find((model) => model.model_id === headerModelId);
+  const providers = useByokProviders(headerModel?.source === "custom");
+  const headerIconUrl = headerModel?.icon_url
+    ?? providers.data?.find((item) => item.provider === headerModel?.provider)?.icon_url;
 
   useEffect(() => {
     if (sessionId !== null) return;
@@ -273,7 +280,18 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
         <div className="uw-chat-head uw-drag">
           <span className={`uw-chat-dot${stream.running ? "" : " uw-chat-dot-idle"}`} aria-hidden="true" />
           <span className="uw-chat-title">{sessionId === null ? "新会话" : currentSession?.name || "新会话"}</span>
-          {sessionId !== null && <span className="uw-chat-head-meta">{currentSession?.model || modelId || "模型未知"} · {selectedSpace?.name ?? DEFAULT_SPACE_LABEL} · {stream.running ? "运行中" : stream.awaitingConfirmation ? "等待工具确认" : "空闲"}</span>}
+          {sessionId !== null && (
+            <span className="uw-chat-head-meta">
+              {headerModel && (
+                <ModelIcon
+                  iconUrl={headerIconUrl}
+                  custom={headerModel.source === "custom"}
+                  size={16}
+                />
+              )}
+              {headerModelId || "模型未知"} · {selectedSpace?.name ?? DEFAULT_SPACE_LABEL} · {stream.running ? "运行中" : stream.awaitingConfirmation ? "等待工具确认" : "空闲"}
+            </span>
+          )}
         </div>
         <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>
           <div className="uw-chat-col">

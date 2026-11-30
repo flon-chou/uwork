@@ -7,6 +7,7 @@ public record ModelView(
         String model_id,
         String label,
         String provider,
+        String icon_url,
         boolean is_available,
         String display_group,
         int sort_order,

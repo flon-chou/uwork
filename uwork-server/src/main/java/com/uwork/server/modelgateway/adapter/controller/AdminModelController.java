@@ -6,6 +6,7 @@ import com.uwork.server.commerce.pricing.model.ProviderPriceDO;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.modelgateway.adapter.service.ModelCatalogService;
 import com.uwork.server.modelgateway.adapter.service.ModelDisplayName;
+import com.uwork.server.modelgateway.adapter.service.ProviderIconService;
 import com.uwork.server.modelgateway.channel.dao.OverlayRepository;
 import com.uwork.server.modelgateway.channel.service.OverlayAdminService;
 import com.uwork.server.commerce.pricing.dto.PricingView;
@@ -19,6 +20,7 @@ import com.uwork.server.commerce.pricing.service.ReferencePriceMaterializer;
 import com.uwork.server.commerce.pricing.dto.DimensionPrices;
 import com.uwork.server.commerce.pricing.dto.PricingView.TimeBandEntry;
 import com.uwork.server.common.ClockHolder;
+import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -45,36 +47,40 @@ public class AdminModelController {
     private final OverlayAdminService overlayAdmin;
     private final com.uwork.server.commerce.pricing.service.PriceQueryService prices;
     private final ClockHolder clock;
+    private final ProviderIconService icons;
 
     public AdminModelController(
             ModelCatalogService models,
             OverlayAdminService overlayAdmin,
             com.uwork.server.commerce.pricing.service.PriceQueryService prices,
-            ClockHolder clock) {
+            ClockHolder clock,
+            ProviderIconService icons) {
         this.models = models;
         this.overlayAdmin = overlayAdmin;
         this.prices = prices;
         this.clock = clock;
+        this.icons = icons;
     }
 
     @GetMapping
-    public List<AdminModelView> list() {
+    public List<AdminModelView> list(HttpServletRequest request) {
         Instant now = clock.now();
-        return models.snapshots().stream().map(snapshot -> toView(snapshot, now)).toList();
+        return models.snapshots().stream().map(snapshot -> toView(snapshot, now, request)).toList();
     }
 
     @PutMapping("/{model_id}/defaults")
-    AdminModelView updateDefaults(@PathVariable("model_id") String modelId, @RequestBody JsonNode body) {
-        ModelDefaultsRequest request = parse(body);
+    AdminModelView updateDefaults(@PathVariable("model_id") String modelId, @RequestBody JsonNode body,
+            HttpServletRequest request) {
+        ModelDefaultsRequest defaults = parse(body);
         models.snapshot(modelId);
         overlayAdmin.publish(
-                modelId, request.isAvailable(), request.defaultLevel(),
-                request.displayName(), request.displayNamePresent());
+                modelId, defaults.isAvailable(), defaults.defaultLevel(),
+                defaults.displayName(), defaults.displayNamePresent());
         Instant now = clock.now();
-        return toView(models.snapshot(modelId), now);
+        return toView(models.snapshot(modelId), now, request);
     }
 
-    private AdminModelView toView(ModelSnapshot snapshot, Instant now) {
+    private AdminModelView toView(ModelSnapshot snapshot, Instant now, HttpServletRequest request) {
         OverlayDO overlay = snapshot.overlay();
         PriceDO price = prices.findEffective(snapshot.modelId(), now).orElse(null);
         String defaultLevel = overlay == null ? "medium" : overlay.defaultLevel();
@@ -97,6 +103,7 @@ public class AdminModelController {
                 label,
                 displayNameOverride,
                 snapshot.provider(),
+                icons.iconUrl(snapshot.provider(), request),
                 snapshot.state(),
                 overlay != null && overlay.isAvailable(),
                 defaultLevel,

@@ -24,9 +24,11 @@ import {
 } from '@/api/model';
 import {formatApiError} from '@/api/http';
 import DataTable from '@/components/DataTable';
+import ModelIcon from '@/components/ModelIcon';
 
 export interface ModelPickerProps {
   channelId: string;
+  iconUrl?: string | null;
   candidates?: ChannelModelCandidate[];
   onAdded?: (models: CatalogEntry[], result: ChannelModelBatchResult) => void;
   autoSync?: boolean;
@@ -42,6 +44,7 @@ interface CandidateDraft {
 
 export default function ModelPicker({
   channelId,
+  iconUrl,
   candidates,
   onAdded,
   autoSync = true,
@@ -361,7 +364,12 @@ export default function ModelPicker({
                   placeholder="选择已有平台模型"
                   options={(platformModels.data ?? []).map(model => ({
                     value: model.model_id,
-                    label: `${model.label}（${model.model_id}）`,
+                    label: (
+                      <Flex align="center" gap={token.marginXS}>
+                        <ModelIcon iconUrl={model.icon_url} size={20} />
+                        <span>{`${model.label}（${model.model_id}）`}</span>
+                      </Flex>
+                    ),
                   }))}
                   style={{width: CONTROLS.inputXl}}
                 />
@@ -407,8 +415,14 @@ export default function ModelPicker({
               title: '上游模型 ID',
               key: 'upstream_model_id',
               dataIndex: 'upstream_model_id',
-              width: 150,
+              width: 190,
               ellipsis: true,
+              render: (value: string) => (
+                <Flex align="center" gap={token.marginXS}>
+                  <ModelIcon iconUrl={iconUrl} size={20} />
+                  <span>{value}</span>
+                </Flex>
+              ),
             },
             {
               title: '添加方式',
@@ -475,7 +489,12 @@ export default function ModelPicker({
                         placeholder="选择已有平台模型"
                         options={(platformModels.data ?? []).map(model => ({
                           value: model.model_id,
-                          label: `${model.label}（${model.model_id}）`,
+                          label: (
+                            <Flex align="center" gap={token.marginXS}>
+                              <ModelIcon iconUrl={model.icon_url} size={20} />
+                              <span>{`${model.label}（${model.model_id}）`}</span>
+                            </Flex>
+                          ),
                         }))}
                         style={{width: '100%'}}
                       />

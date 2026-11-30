@@ -12,6 +12,8 @@ export function platformModel(id: string, patch: Partial<ModelRow> = {}): ModelR
     model_id: id,
     model_class: "openai_chat",
     label: id,
+    provider: "deepseek",
+    icon_url: "https://cloud.test/model-icons/deepseek.svg",
     status: "active",
     context_size: 128000,
     output_size: 16000,
@@ -141,6 +143,52 @@ describe("设置中心页面", () => {
     expect(screen.queryByRole("columnheader", { name: "思考开关" })).toBeNull();
   });
 
+  it("设置页未上架平台模型不展示", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      settings: {
+        models: vi.fn(async () => ({
+          overlay_available: true,
+          models: [
+            platformModel("available"),
+            platformModel("unavailable", { is_available: false, unavailable_reason: "未配置模型渠道" }),
+          ],
+        })),
+      },
+    }));
+    renderSettings();
+
+    expect(await screen.findByText("available")).toBeInTheDocument();
+    expect(screen.queryByText("unavailable")).not.toBeInTheDocument();
+  });
+
+  it("设置页平台模型不提供可用状态筛选", async () => {
+    vi.stubGlobal("uwork", windowUwork());
+    renderSettings();
+
+    expect(await screen.findByText("p1")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "可用状态筛选" })).not.toBeInTheDocument();
+  });
+
+  it("平台模型列表展示供应商品牌图标", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      settings: {
+        models: vi.fn(async () => ({
+          overlay_available: true,
+          models: [platformModel("deepseek-chat", { label: "DeepSeek Chat" })],
+        })),
+      },
+    }));
+    renderSettings();
+
+    const name = await screen.findByText("DeepSeek Chat");
+    const row = name.closest(".uw-model-row");
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByAltText("")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    );
+  });
+
   it("模型页分默认与自定义两段并显示免积分与启用态", async () => {
     vi.stubGlobal("uwork", windowUwork({
       customModels: {
@@ -158,6 +206,38 @@ describe("设置中心页面", () => {
     expect(screen.getByText(/自定义 · OpenAI 兼容 · api.example.com/)).toBeInTheDocument();
     expect(screen.getByText("不消耗积分")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 我的模型" })).toBeChecked();
+  });
+
+  it("自定义模型列表按供应商预设展示品牌图标", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      customModels: {
+        list: vi.fn(async () => ({
+          status: 200,
+          body: { custom_models: [customModel("m1", { provider: "deepseek" })] },
+        })),
+        providers: vi.fn(async () => ({
+          status: 200,
+          body: { providers: [{
+            provider: "deepseek",
+            label: "DeepSeek",
+            protocol: "openai",
+            base_url: "https://api.deepseek.com",
+            key_url: "https://platform.deepseek.com/api_keys",
+            icon_url: "https://cloud.test/model-icons/deepseek.svg",
+          }] },
+        })),
+      },
+    }));
+    renderSettings();
+    await chooseCustomModels();
+
+    const name = await screen.findByText("我的模型");
+    const row = name.closest(".uw-model-row");
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByAltText("")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    );
   });
 
   it("自定义模型开关调用启停接口", async () => {

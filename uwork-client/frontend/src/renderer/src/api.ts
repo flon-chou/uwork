@@ -80,6 +80,7 @@ export interface ByokProvider {
   protocol: "openai" | "anthropic";
   base_url: string;
   key_url: string;
+  icon_url: string | null;
 }
 
 export interface CustomModelCreateInput {
@@ -343,6 +344,8 @@ export interface ModelRow {
   model_id: string;
   model_class: string;
   label: string;
+  provider?: string | null;
+  icon_url?: string | null;
   status: string;
   context_size: number | null;
   output_size: number | null;

@@ -5,6 +5,7 @@ import { useOrgMe } from "../queries/identity";
 import { useModelCatalog } from "../queries/settings";
 import { orgRoleLabel, orgStatusLabel } from "../copy/labels";
 import { DangerButton } from "../components/ui/DangerButton";
+import { ModelIcon } from "../components/models/ModelIcon";
 
 interface MeOrg { organization: { id: string; name: string; status: string } | null; role: "owner" | "admin" | "member" | null; allowed_model_ids?: string[]; quota?: { period: string; quota_credits: string; used_credits: string; remaining_credits: string } }
 interface SpaceRow { id: string; name: string; status: "active" | "archived" | "deleted"; version: number }
@@ -76,7 +77,12 @@ export default function Organization() {
           <Space size="large" wrap><span>席位：{seats ? `${seats.active_used}/${seats.total}` : "—"}（待接受 {seats?.pending_invitations ?? "—"}）</span><span>状态：{orgStatusLabel(body.organization.status)}</span><DangerButton confirmTitle="确认退出组织" confirmDescription="退出后将失去组织空间与额度访问，个人数据不受影响。" onConfirm={leave}>退出组织</DangerButton></Space>
         </Card>
         <Card title={`个人额度（${body.quota?.period ?? "当期"}）`} size="small">{body.quota ? <><Progress percent={Number(body.quota.quota_credits) ? Math.round(Number(body.quota.used_credits) / Number(body.quota.quota_credits) * 100) : 0} /><Typography.Text type="secondary">已用 {body.quota.used_credits} / 额度 {body.quota.quota_credits}（余量 {body.quota.remaining_credits}）</Typography.Text></> : <Alert type="info" title="管理员尚未为你配置当期月度额度" />}</Card>
-        <Card title="授权模型（组织策略）" size="small"><Space wrap>{models.map((model) => <Tag key={model.model_id}>{model.label || model.model_id}</Tag>)}</Space><Typography.Paragraph type="secondary">仅展示模型目录与组织授权清单的交集；未授权模型不可发起会话。</Typography.Paragraph></Card>
+        <Card title="授权模型（组织策略）" size="small"><Space wrap>{models.map((model) => (
+          <Tag key={model.model_id}>
+            <ModelIcon iconUrl={model.icon_url} size={16} />
+            {model.label || model.model_id}
+          </Tag>
+        ))}</Space><Typography.Paragraph type="secondary">仅展示模型目录与组织授权清单的交集；未授权模型不可发起会话。</Typography.Paragraph></Card>
         <Card title="组织空间" size="small" extra={(body.role === "owner" || body.role === "admin") && <Button size="small" onClick={() => setCreating(true)}>创建空间</Button>}>
           <Space orientation="vertical" className="uw-stack">{spaces.map((space) => <Space key={space.id}><span>{space.name}</span><Tag>{orgStatusLabel(space.status)}</Tag></Space>)}</Space>
         </Card>

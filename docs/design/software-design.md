@@ -2314,18 +2314,18 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | POST | `/api/v1/model-gateway/byok/v1/chat/completions` | OpenAI 协议 BYOK 独立出口；只记用量，不进轮次、守卫、结算与清扫 |
 | POST | `/api/v1/model-gateway/byok/anthropic/v1/messages` | Anthropic 协议 BYOK 独立出口；白名单与上游编码见本节末 |
 | POST | `/api/v1/me/byok/models` | 登录态；入参 `{base_url, protocol, api_key}`，返回 `{models:[{id}]}`；同时承担模型列表拉取与校验 |
-| GET | `/api/v1/me/byok/providers` | 登录态返回供应商预设；代码资产 `db/byok_provider_presets.json`，不含密钥 |
+| GET | `/api/v1/me/byok/providers` | 登录态返回供应商预设；代码资产 `db/byok_provider_presets.json`，不含密钥；返回 `icon_url` 品牌图标绝对地址 |
 | POST / DELETE | `/api/v1/devices`、`/api/v1/gateway-tokens`、`/api/v1/gateway-tokens/{id}` | 设备注册、网关令牌签发与吊销；签发要求登录会话绑定设备与请求 `device_id` 一致 |
-| GET | `/api/v1/models` | 登录态模型目录：业务默认值、系统计算的适配元数据与生效用户价格 |
-| GET / POST | `/api/v1/admin/channels` | 渠道卡片列表与创建；创建落库前强制连接预检 |
+| GET | `/api/v1/models` | 登录态模型目录：业务默认值、系统计算的适配元数据与生效用户价格；返回 `provider/icon_url`，模型复用所属供应商品牌图标 |
+| GET / POST | `/api/v1/admin/channels` | 渠道卡片列表与创建；创建落库前强制连接预检；返回 `provider_label/icon_url` |
 | POST | `/api/v1/admin/channels/preflight` | 保存密钥前的一次性连接预检，不落库、不保存密钥 |
 | PATCH | `/api/v1/admin/channels/{id}` | 重命名、轮换密钥、启停；自定义渠道可改地址与协议 |
 | POST | `/api/v1/admin/channels/{id}/probe` | 探活并持久化时间、结果、HTTP 状态与耗时 |
 | POST | `/api/v1/admin/channels/{id}/models/sync` | 只读同步候选，不自动写目录或上架 |
 | POST / DELETE | `/api/v1/admin/channels/{id}/models`、`/api/v1/admin/channels/{id}/models/{model_id}` | 批量添加与单条移除；重复提交幂等跳过 |
 | PATCH | `/api/v1/admin/channels/{id}/models/{model_id}` | 只编辑 `upstream_model_id`；平台模型 ID 不在请求中出现 |
-| GET | `/api/v1/admin/channel-presets` | 六家供应商适配器摘要，不含连接技术字段编辑能力 |
-| GET | `/api/v1/admin/models` | 聚合模型状态、业务默认值、最终显示名与可空 `display_name` 覆盖、参考结构单价、用户价格与供应商成本价 |
+| GET | `/api/v1/admin/channel-presets` | 六家供应商适配器摘要，不含连接技术字段编辑能力；返回 `icon_url` |
+| GET | `/api/v1/admin/models` | 聚合模型状态、业务默认值、最终显示名与可空 `display_name` 覆盖、参考结构单价、用户价格与供应商成本价；返回 `provider/icon_url` |
 | PUT | `/api/v1/admin/models/{model_id}/defaults` | 受理 `is_available/default_level` 与可选 `display_name`；缺省不修改显示名，空字符串清空覆盖，`default_window_ratio` 为已删除字段，请求携带即 400 |
 | POST | `/api/v1/admin/model-prices`、`/api/v1/admin/time-bands`、`/api/v1/admin/provider-prices`、`/api/v1/admin/billing-items` | 用户价格、分时价、供应商成本价与计费项；前两类在模型配置抽屉维护，成本价默认收起 |
 | GET / POST / PATCH | `/api/v1/admin/plans`、`/api/v1/admin/plans/{id}` | 当前套餐商品要素与上下架；PATCH 必须携带 `expected_config_version` |
@@ -2334,6 +2334,8 @@ cost = ceil4((12000+13000)/1000×0.21 + (600+900)/1000×0.84 + 3×2)
 | POST | `/api/v1/orders` | 提交 `plan_id + config_version`；组织首购另提交组织名称与可选信用代码，不提交 `seats/channel` |
 
 请求头沿用 `X-UWork-Reply-Id` 与 `X-UWork-Request-Id`。价格展示采用绝对参考结构单价（§5.2.2），不再指定基准模型。渠道管理响应包含非敏感的 `custom_base_url/custom_protocol/model_catalog/last_probe_*`，不返回运行地址、优先级、权重、重试策略；`model_catalog` 为 `{model_id, upstream_model_id}` 对象数组，平台模型 ID 创建后不可修改。
+
+供应商与模型品牌图标由服务端 `static/model-icons` 统一提供，公开路径为 `/model-icons/{asset}`；接口返回按当前请求源生成的绝对 `icon_url`。模型图标复用所属供应商品牌图标，未知供应商返回 `null`，客户端与管理端使用通用模型图标回退，不缓存或推断模型 ID 前缀。管理端本地 Vite 代理与生产同源反向代理必须转发 `/model-icons` 到服务端，避免图片请求落入前端应用入口。
 
 Anthropic 出口鉴权双头兼容：`x-api-key` 优先，回落 `Authorization: Bearer`；两类请求头在两口同义。上游协议由模型适配器解析，`openai` 转发至 `{base_url}/chat/completions`，`anthropic` 转发至 `{base_url}/v1/messages` 并附 `anthropic-version: 2023-06-01`，鉴权使用渠道密钥。入口协议与候选渠道协议必须一致，不一致显式 400 拒绝。Anthropic 请求 DTO 白名单为 `model/messages/system/max_tokens/stream/thinking/temperature/top_p`，白名单外顶层字段显式拒绝。用量映射为 `input_tokens/output_tokens → prompt_tokens/completion_tokens`、`cache_read_input_tokens/cache_creation_input_tokens → 缓存读/写`；流式在 `message_start` 吸收输入与缓存字段，在 `message_delta` 归并输出字段。
 
@@ -2922,7 +2924,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | GET | `/sessions/{session_id}/messages?agent_id=...&before?` | 官方历史最新页/更早页；返回 `messages/event_cursor/is_running/has_more`；更早页 `event_cursor=null` 不覆盖流游标 |
 | GET | `/sessions/{session_id}/stream?agent_id=...&after?` | 官方流；`after` 用最新历史页 `event_cursor`。`REPLY_END` 为正常收尾；回复挂起时没有 `REPLY_END`，计费轮已在收尾处完成并封账。人工确认恢复需另立「计费轮生命周期」设计，当前界面只呈现暂停态 |
 | PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型（US-CLI-29：官方 PATCH 整对象替换——回传类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |
-| GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示；在平台合并视图之后追加本机启用的自定义模型，`model_id=custom:<id>`、`source='custom'`，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记；云端可达而平台模型不在目录→不可用、原因「未配置模型渠道」——2026-11-24 登记） |
+| GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示；在平台合并视图之后追加本机启用的自定义模型，`model_id=custom:<id>`、`source='custom'`，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记；云端可达而平台模型不在目录→不可用、原因「未配置模型渠道」——2026-11-24 登记）；平台行透传 `provider/icon_url`，自定义行透传 `provider` 且 `icon_url=null`，由渲染层按 BYOK 供应商预设解析品牌图标 |
 | GET/DELETE | `/v1/spaces/{id}/memories` · `/v1/spaces/{id}/memories/{mid}` | 记忆条目查看/删除（digest/procedure 列表；不暴露记忆库物理路径，US-CLI-21） |
 | POST | `/v1/spaces/{id}/dream` | 手动触发记忆整理（官方 dream 能力适配；计费独立项经既有云端链，§8.7） |
 | GET/POST/DELETE | `/v1/kb` | 知识库清单/创建（建库锁嵌入模型）/删除（级联清理，§8.12） |

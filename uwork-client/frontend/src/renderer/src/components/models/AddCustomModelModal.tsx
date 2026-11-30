@@ -7,6 +7,7 @@ import { useAuthStore } from "../../authStore";
 import { describeError } from "../../copy/errors";
 import { useByokProviders, useCustomModels } from "../../queries/customModels";
 import { accountKey } from "../../queries/keys";
+import { ModelIcon } from "./ModelIcon";
 
 const CUSTOM_OPTIONS = [
   { value: "custom:openai", label: "自定义 · OpenAI 兼容", protocol: "openai", base_url: "" },
@@ -200,8 +201,24 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
             onChange={chooseProvider}
             placeholder="选择供应商"
             options={[
-              { label: "预设", options: (providers.data ?? []).map((item) => ({ value: item.provider, label: item.label })) },
-              { label: "自定义", options: CUSTOM_OPTIONS.map((item) => ({ value: item.value, label: item.label })) },
+              { label: "预设", options: (providers.data ?? []).map((item) => ({
+                value: item.provider,
+                label: (
+                  <span className="uw-byok-option">
+                    <ModelIcon iconUrl={item.icon_url} size={20} />
+                    <span>{item.label}</span>
+                  </span>
+                ),
+              })) },
+              { label: "自定义", options: CUSTOM_OPTIONS.map((item) => ({
+                value: item.value,
+                label: (
+                  <span className="uw-byok-option">
+                    <ModelIcon custom size={20} />
+                    <span>{item.label}</span>
+                  </span>
+                ),
+              })) },
             ]}
           />
         </Form.Item>
@@ -294,7 +311,12 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
               return {
                 value: id,
                 disabled: exists,
-                label: <span>{id}{exists && <Tag>已添加</Tag>}</span>,
+                label: (
+                  <span className="uw-byok-option">
+                    <ModelIcon iconUrl={preset?.icon_url} custom={preset === undefined} size={20} />
+                    <span>{id}{exists && <Tag>已添加</Tag>}</span>
+                  </span>
+                ),
               };
             })}
           />

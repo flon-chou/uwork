@@ -36,6 +36,9 @@
 }
 .uw-chat-head-meta {
   margin-left: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
   color: var(--uw-text-secondary);
   font-size: var(--uw-text-xs);
 }

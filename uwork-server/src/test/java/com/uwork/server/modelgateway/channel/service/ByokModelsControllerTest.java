@@ -1,6 +1,7 @@
 package channel.service;
 
 import com.uwork.server.modelgateway.adapter.service.ChannelAdapterService;
+import com.uwork.server.modelgateway.adapter.service.ProviderIconService;
 import com.uwork.server.modelgateway.channel.controller.ByokModelsController;
 import com.uwork.server.modelgateway.channel.service.ByokProviderPresets;
 import com.uwork.server.modelgateway.channel.service.ByokTargetPolicy;
@@ -20,6 +21,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 class ByokModelsControllerTest {
 
@@ -69,10 +71,32 @@ class ByokModelsControllerTest {
     @Test
     void 供应商预设覆盖首版九个供应商() {
         ByokModelsController controller = controller(new ByokTargetPolicy(false));
-        assertThat(controller.providers("Bearer t").providers())
-                .extracting(ByokProviderPresets.Preset::provider)
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setScheme("https");
+        request.setServerName("console.example.com");
+        request.setServerPort(443);
+        request.setRequestURI("/api/v1/me/byok/providers");
+        assertThat(controller.providers("Bearer t", request).providers())
+                .extracting(ByokModelsController.ProviderView::provider)
                 .containsExactly("dashscope", "deepseek", "moonshot", "zhipu", "minimax",
                         "volcengine", "openai", "openrouter", "anthropic");
+    }
+
+    @Test
+    void 供应商预设返回品牌图标与密钥入口() {
+        ByokModelsController controller = controller(new ByokTargetPolicy(false));
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setScheme("https");
+        request.setServerName("console.example.com");
+        request.setServerPort(443);
+        request.setRequestURI("/api/v1/me/byok/providers");
+        assertThat(controller.providers("Bearer t", request).providers())
+                .allSatisfy(provider -> {
+                    assertThat(provider.icon_url()).isEqualTo(
+                            "https://console.example.com/model-icons/" + provider.provider()
+                                    + (provider.provider().equals("openai") ? ".png" : ".svg"));
+                    assertThat(provider.key_url()).isNotBlank();
+                });
     }
 
     private static ByokModelsController controller(ByokTargetPolicy policy) {
@@ -80,6 +104,6 @@ class ByokModelsControllerTest {
         when(auth.resolve(anyString())).thenReturn(new SessionPrincipal("acct", "s", "d", 1));
         tools.jackson.databind.ObjectMapper mapper = new tools.jackson.databind.ObjectMapper();
         return new ByokModelsController(auth, policy, new ChannelAdapterService(mapper),
-                new SafeUpstreamHttp(), new ByokProviderPresets(mapper));
+                new SafeUpstreamHttp(), new ByokProviderPresets(mapper), new ProviderIconService());
     }
 }

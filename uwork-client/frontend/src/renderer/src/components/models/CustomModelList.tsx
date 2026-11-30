@@ -1,4 +1,4 @@
-import { ApiOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons";
+import { EllipsisOutlined, PlusOutlined } from "@ant-design/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Dropdown, Empty, Modal, Switch, Tag, Typography, message } from "antd";
 import { useState } from "react";
@@ -9,6 +9,7 @@ import { useByokProviders, useCustomModels } from "../../queries/customModels";
 import { accountKey } from "../../queries/keys";
 import { QueryState } from "../QueryState";
 import { CustomModelDialog } from "./CustomModelDialog";
+import { ModelIcon } from "./ModelIcon";
 
 const PROTOCOL_LABEL: Record<string, string> = {
   openai: "OpenAI 兼容",
@@ -69,7 +70,13 @@ export function CustomModelList({ onAdd }: { onAdd: () => void }) {
         <div className="uw-model-list" role="list">
           {(customModels.data ?? []).map((row) => (
             <div key={row.id} role="listitem" className="uw-model-row">
-              <span className="uw-model-row-icon" aria-hidden="true"><ApiOutlined /></span>
+              <span className="uw-model-row-icon" aria-hidden="true">
+                <ModelIcon
+                  iconUrl={providers.data?.find((item) => item.provider === row.provider)?.icon_url}
+                  custom
+                  size={24}
+                />
+              </span>
               <div className="uw-model-row-main">
                 <span className="uw-model-row-name">{row.label}</span>
                 <Typography.Text type="secondary" ellipsis>

@@ -34,6 +34,7 @@ export interface Channel {
   name: string;
   provider: string;
   provider_label: string;
+  icon_url: string | null;
   model_catalog: CatalogEntry[];
   model_count: number;
   custom_base_url: string | null;
@@ -51,6 +52,7 @@ export interface Channel {
 export interface ChannelPreset {
   provider: string;
   label: string;
+  icon_url: string | null;
 }
 
 export interface ChannelCreateRequest {
@@ -191,6 +193,7 @@ export interface AdminModel {
   model_id: string;
   label: string;
   provider: string;
+  icon_url: string | null;
   state: AdminModelState;
   is_available: boolean;
   default_level: string;

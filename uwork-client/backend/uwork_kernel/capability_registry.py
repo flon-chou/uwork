@@ -95,6 +95,8 @@ class MergedModelView:
     slider_bounds: tuple[int, int] | None = None
     level_labels: dict[str, str] = field(default_factory=dict)
     has_official_card: bool = True
+    provider: str | None = None
+    icon_url: str | None = None
 
 
 def official_cards() -> list[ModelCard]:
@@ -241,6 +243,8 @@ def merged_models(
                     window_bounds(card.context_size) if card.context_size else None
                 ),
                 level_labels=dict(BUDGET_LEVEL_LABELS) if budget_only else {},
+                provider=(overlay or {}).get("provider"),
+                icon_url=(overlay or {}).get("icon_url"),
             )
         )
     for model_id, overlay in overlay_by_id.items():
@@ -272,6 +276,8 @@ def merged_models(
                 slider_bounds=None,
                 level_labels={},
                 has_official_card=False,
+                provider=overlay.get("provider"),
+                icon_url=overlay.get("icon_url"),
             )
         )
     views.sort(key=lambda v: (v.display_group or "", v.sort_order, v.model_id))
@@ -341,6 +347,8 @@ def _view_json(view: MergedModelView) -> dict[str, Any]:
         "slider_bounds": list(view.slider_bounds) if view.slider_bounds else None,
         "level_labels": view.level_labels,
         "has_official_card": view.has_official_card,
+        "provider": view.provider,
+        "icon_url": view.icon_url,
         "source": "platform",
     }
 

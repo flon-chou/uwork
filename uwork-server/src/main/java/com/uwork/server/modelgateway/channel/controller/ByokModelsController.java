@@ -1,6 +1,7 @@
 package com.uwork.server.modelgateway.channel.controller;
 
 import com.uwork.server.modelgateway.adapter.service.ChannelAdapterService;
+import com.uwork.server.modelgateway.adapter.service.ProviderIconService;
 import com.uwork.server.modelgateway.channel.model.ChannelRuntimeConfig;
 import com.uwork.server.modelgateway.channel.service.ByokProviderPresets;
 import com.uwork.server.modelgateway.channel.service.ByokTargetPolicy;
@@ -10,6 +11,7 @@ import com.uwork.server.modelgateway.relay.model.Protocol;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionResolver;
+import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashSet;
@@ -35,22 +37,28 @@ public class ByokModelsController {
     public record ProbeRequest(String base_url, String protocol, String api_key) {}
     public record ModelId(String id) {}
     public record ModelsResponse(List<ModelId> models) {}
-    public record ProvidersResponse(List<ByokProviderPresets.Preset> providers) {}
+    public record ProviderView(
+            String provider, String label, String protocol, String base_url, String key_url,
+            String icon_url) {}
+    public record ProvidersResponse(List<ProviderView> providers) {}
 
     private final SessionResolver sessionAuth;
     private final ByokTargetPolicy policy;
     private final ChannelAdapterService adapters;
     private final SafeUpstreamHttp http;
     private final ByokProviderPresets presets;
+    private final ProviderIconService icons;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public ByokModelsController(SessionResolver sessionAuth, ByokTargetPolicy policy,
-            ChannelAdapterService adapters, SafeUpstreamHttp http, ByokProviderPresets presets) {
+            ChannelAdapterService adapters, SafeUpstreamHttp http, ByokProviderPresets presets,
+            ProviderIconService icons) {
         this.sessionAuth = sessionAuth;
         this.policy = policy;
         this.adapters = adapters;
         this.http = http;
         this.presets = presets;
+        this.icons = icons;
     }
 
     @PostMapping("/api/v1/me/byok/models")
@@ -95,9 +103,15 @@ public class ByokModelsController {
 
     @GetMapping("/api/v1/me/byok/providers")
     public ProvidersResponse providers(
-            @RequestHeader(value = "Authorization", required = false) String authorization) {
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            HttpServletRequest request) {
         sessionAuth.resolve(authorization);
-        return new ProvidersResponse(presets.list());
+        List<ProviderView> providers = presets.list().stream()
+                .map(preset -> new ProviderView(
+                        preset.provider(), preset.label(), preset.protocol(), preset.base_url(),
+                        preset.key_url(), icons.iconUrl(preset.provider(), request)))
+                .toList();
+        return new ProvidersResponse(providers);
     }
 
     static ApiException upstream(String detail, int httpStatus) {

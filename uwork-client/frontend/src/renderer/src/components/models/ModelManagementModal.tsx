@@ -2,9 +2,10 @@ import { useMemo, useState } from "react";
 import { Alert, Button, Empty, Input, Modal, Segmented, Select, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { CustomModelRow, ModelRow, OverrideEntry } from "../../api";
-import { useCustomModels } from "../../queries/customModels";
+import { useCustomModels, useByokProviders } from "../../queries/customModels";
 import { useModelCatalog, useModelPreferences } from "../../queries/settings";
 import { DisplayCell, LevelCell, ThinkingCell, WindowCell } from "./PreferenceCells";
+import { ModelIcon } from "./ModelIcon";
 
 type ModelTab = "platform" | "custom";
 
@@ -36,6 +37,8 @@ export function toModelRow(custom: CustomModelRow): ModelRow {
     model_id: custom.model_id,
     model_class: "",
     label: custom.label,
+    provider: custom.provider,
+    icon_url: null,
     status: "active",
     context_size: custom.context_size,
     output_size: null,
@@ -66,6 +69,7 @@ export function ModelManagementModal({ open, onClose }: { open: boolean; onClose
   const preferences = useModelPreferences();
   const customModels = useCustomModels();
   const [tab, setTab] = useState<ModelTab>("platform");
+  const providers = useByokProviders(tab === "custom");
   const [keyword, setKeyword] = useState("");
   const [availability, setAvailability] = useState<"all" | "available" | "unavailable">("all");
   const [edits, setEdits] = useState<Record<string, OverrideEntry>>({});
@@ -160,6 +164,11 @@ export function ModelManagementModal({ open, onClose }: { open: boolean; onClose
       dataIndex: "label",
       render: (_: unknown, row) => (
         <Space size={4}>
+          <ModelIcon
+            iconUrl={row.icon_url ?? providers.data?.find((item) => item.provider === row.provider)?.icon_url}
+            custom={row.source === "custom"}
+            size={20}
+          />
           <span>{row.label}</span>
           {row.source === "custom" && (
             <Tag>

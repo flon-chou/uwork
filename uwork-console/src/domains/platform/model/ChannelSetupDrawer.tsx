@@ -28,6 +28,7 @@ import {
 import {formatApiError} from '@/api/http';
 import DataTable from '@/components/DataTable';
 import DetailDrawer from '@/components/DetailDrawer';
+import ModelIcon from '@/components/ModelIcon';
 import SecretConfiguredTag from '@/components/SecretConfiguredTag';
 import StatusTag from '@/components/StatusTag';
 import ChannelConnectionForm from './ChannelConnectionForm';
@@ -341,6 +342,7 @@ export default function ChannelSetupDrawer({
             <ModelPicker
               key={currentChannel.id}
               channelId={currentChannel.id}
+              iconUrl={currentChannel.icon_url}
               onAdded={modelsAdded}
             />
             <Typography.Title level={5} style={{marginBottom: 0}}>
@@ -358,11 +360,17 @@ export default function ChannelSetupDrawer({
                   key: 'model_id',
                   width: 240,
                   render: (_, entry) => (
-                    <Input
-                      aria-label={`平台模型 ID ${entry.model_id}`}
-                      value={entry.model_id}
-                      readOnly
-                    />
+                    <Flex align="center" gap={token.marginXS}>
+                      <ModelIcon
+                        iconUrl={currentChannel.icon_url}
+                        size={20}
+                      />
+                      <Input
+                        aria-label={`平台模型 ID ${entry.model_id}`}
+                        value={entry.model_id}
+                        readOnly
+                      />
+                    </Flex>
                   ),
                 },
                 {
@@ -425,7 +433,19 @@ function ConnectionSummary({channel}: {channel: Channel}) {
       column={1}
       items={[
         {key: 'name', label: '渠道名称', children: channel.name},
-        {key: 'provider', label: '供应商', children: channel.provider_label || channel.provider},
+        {
+          key: 'provider',
+          label: '供应商',
+          children: (
+            <Flex align="center" gap={8}>
+              <ModelIcon
+                iconUrl={channel.icon_url}
+                size={20}
+              />
+              <span>{channel.provider_label || channel.provider}</span>
+            </Flex>
+          ),
+        },
         {
           key: 'url',
           label: 'API 地址',

@@ -6,9 +6,11 @@ import com.uwork.server.modelgateway.adapter.dto.ModelView.EffectivePrice;
 import com.uwork.server.modelgateway.adapter.service.ModelCatalogService;
 import com.uwork.server.modelgateway.adapter.service.ModelCatalogService.ModelSnapshot;
 import com.uwork.server.modelgateway.adapter.service.ModelDisplayName;
+import com.uwork.server.modelgateway.adapter.service.ProviderIconService;
 import com.uwork.server.modelgateway.channel.model.OverlayDO;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.SessionResolver;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,29 +26,33 @@ public class ModelsController {
     private final com.uwork.server.commerce.pricing.service.PriceQueryService prices;
     private final ClockHolder clock;
     private final SessionResolver sessionAuth;
+    private final ProviderIconService icons;
 
     public ModelsController(
             ModelCatalogService models,
             com.uwork.server.commerce.pricing.service.PriceQueryService prices,
             ClockHolder clock,
-            SessionResolver sessionAuth) {
+            SessionResolver sessionAuth,
+            ProviderIconService icons) {
         this.models = models;
         this.prices = prices;
         this.clock = clock;
         this.sessionAuth = sessionAuth;
+        this.icons = icons;
     }
 
     @GetMapping("/api/v1/models")
     List<ModelView> listModels(
-            @RequestHeader(value = "Authorization", required = false) String authorization) {
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            HttpServletRequest request) {
         sessionAuth.resolve(authorization);
         Map<String, EffectivePrice> priceByModel = effectivePrices();
         return models.snapshots().stream()
-                .map(snapshot -> toView(snapshot, priceByModel.get(snapshot.modelId())))
+                .map(snapshot -> toView(snapshot, priceByModel.get(snapshot.modelId()), request))
                 .toList();
     }
 
-    private ModelView toView(ModelSnapshot snapshot, EffectivePrice price) {
+    private ModelView toView(ModelSnapshot snapshot, EffectivePrice price, HttpServletRequest request) {
         OverlayDO overlay = snapshot.overlay();
         String defaultLevel = overlay == null ? "medium" : overlay.defaultLevel();
         String label = overlay != null && overlay.displayName() != null
@@ -57,6 +63,7 @@ public class ModelsController {
                 snapshot.modelId(),
                 label,
                 snapshot.provider(),
+                icons.iconUrl(snapshot.provider(), request),
                 "ready".equals(snapshot.state()),
                 displayGroup == null || displayGroup.isBlank() ? null : displayGroup,
                 snapshot.sortOrder(),

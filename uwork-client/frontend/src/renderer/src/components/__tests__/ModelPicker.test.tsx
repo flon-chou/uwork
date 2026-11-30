@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ModelPicker,
   applySpaceModelPolicy,
@@ -16,6 +16,8 @@ const model = (id: string, available = true): ModelRow => ({
   model_id: id,
   model_class: "openai_chat",
   label: id,
+  provider: "deepseek",
+  icon_url: "https://cloud.test/model-icons/deepseek.svg",
   status: "active",
   context_size: 100000,
   output_size: 10000,
@@ -38,6 +40,8 @@ const model = (id: string, available = true): ModelRow => ({
 const custom = (id: string): ModelRow => ({
   ...model(id),
   source: "custom",
+  provider: "deepseek",
+  icon_url: null,
   label: "我的模型",
   credential_id: "cred-1",
   credential_type: "uwork_byok_credential",
@@ -62,6 +66,10 @@ async function openPicker() {
   await userEvent.click(screen.getByRole("button", { name: "模型" }));
 }
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 async function chooseTab(label: string) {
   const tab = screen.getByRole("radio", { name: label }).closest("label");
   if (tab === null) throw new Error(`${label} 分段缺少可见标签`);
@@ -69,6 +77,48 @@ async function chooseTab(label: string) {
 }
 
 describe("ModelPicker", () => {
+  it("平台模型触发器与选项展示供应商品牌图标", async () => {
+    wrapper(<ModelPicker models={[model("deepseek-chat")]} value="deepseek-chat" onChange={vi.fn()} />);
+
+    const trigger = screen.getByRole("button", { name: "模型" });
+    expect(within(trigger).getByAltText("")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    );
+    await openPicker();
+    const option = screen.getByRole("option", { name: "deepseek-chat" });
+    expect(within(option).getByAltText("")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    );
+  });
+
+  it("自定义模型按供应商预设展示品牌图标", async () => {
+    vi.stubGlobal("uwork", {
+      customModels: {
+        providers: vi.fn(async () => ({
+          status: 200,
+          body: { providers: [{
+            provider: "deepseek",
+            label: "DeepSeek",
+            protocol: "openai",
+            base_url: "https://api.deepseek.com",
+            key_url: "https://platform.deepseek.com/api_keys",
+            icon_url: "https://cloud.test/model-icons/deepseek.svg",
+          }] },
+        })),
+      },
+    });
+    wrapper(<ModelPicker models={[custom("custom:m1")]} value="custom:m1" onChange={vi.fn()} />);
+    await openPicker();
+
+    const option = screen.getByRole("option", { name: /我的模型/ });
+    expect(within(option).getByAltText("")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    );
+  });
+
   it("默认页列平台模型，自定义页列自定义模型并标免积分", async () => {
     const change = vi.fn();
     wrapper(

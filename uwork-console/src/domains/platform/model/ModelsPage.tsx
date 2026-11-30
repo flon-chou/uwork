@@ -4,6 +4,7 @@ import {useId, useState} from 'react';
 import {listAdminModels, type AdminModel, type AdminModelState} from '@/api/model';
 import {formatApiError} from '@/api/http';
 import DataTable, {numericCell} from '@/components/DataTable';
+import ModelIcon from '@/components/ModelIcon';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
 import ModelConfigDrawer from './ModelConfigDrawer';
@@ -52,7 +53,10 @@ export default function ModelsPage() {
             ellipsis: true,
             render: (label: string, model) => (
               <Flex vertical gap={token.marginXXS}>
-                <Typography.Text strong>{label}</Typography.Text>
+                <Flex align="center" gap={token.marginSM}>
+                  <ModelIcon iconUrl={model.icon_url} size={24} />
+                  <Typography.Text strong>{label}</Typography.Text>
+                </Flex>
                 <Typography.Text type="secondary" ellipsis>
                   {model.model_id}
                 </Typography.Text>

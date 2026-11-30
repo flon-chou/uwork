@@ -32,6 +32,7 @@ function stubCustomModels(overrides: Record<string, unknown> = {}) {
           protocol: "openai",
           base_url: "https://api.deepseek.com",
           key_url: "https://platform.deepseek.com/api_keys",
+          icon_url: "https://cloud.test/model-icons/deepseek.svg",
         }],
       },
     })),
@@ -66,6 +67,30 @@ describe("AddCustomModelModal", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("供应商与候选模型选项展示品牌图标", async () => {
+    stubCustomModels();
+    renderModal();
+
+    await userEvent.click(screen.getByLabelText("供应商"));
+    const providerOption = Array.from(document.querySelectorAll(".ant-select-item-option"))
+      .find((node) => node.textContent?.includes("DeepSeek"));
+    expect(providerOption?.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    );
+    await userEvent.click(providerOption as Element);
+    await userEvent.type(screen.getByLabelText("API Key"), "sk-user");
+    await userEvent.click(screen.getByRole("button", { name: /连\s*接/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /连\s*接/ })).toBeEnabled());
+    fireEvent.mouseDown(screen.getByLabelText("模型"));
+    const modelOption = Array.from(document.querySelectorAll(".ant-select-item-option"))
+      .find((node) => node.textContent?.includes("deepseek-chat"));
+    expect(modelOption?.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    );
   });
 
   it("选预设、连接、选模型后按预设地址创建，空显示名交由内核生成", async () => {

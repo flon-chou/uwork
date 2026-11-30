@@ -10,6 +10,7 @@ import {
 } from '@/api/model';
 import {formatApiError} from '@/api/http';
 import PageHeader from '@/components/PageHeader';
+import ModelIcon from '@/components/ModelIcon';
 import SecretConfiguredTag from '@/components/SecretConfiguredTag';
 import StatusTag from '@/components/StatusTag';
 import ChannelSetupDrawer from './ChannelSetupDrawer';
@@ -122,7 +123,15 @@ export default function ChannelsPage() {
                     </Button>,
                   ]}>
                   <Flex vertical gap={token.marginMD}>
-                    <Typography.Text strong>{channel.provider_label || channel.provider}</Typography.Text>
+                    <Flex align="center" gap={token.marginSM}>
+                      <ModelIcon
+                        iconUrl={channel.icon_url}
+                        size={28}
+                      />
+                      <Typography.Text strong>
+                        {channel.provider_label || channel.provider}
+                      </Typography.Text>
+                    </Flex>
                     <Flex justify="space-between" align="center">
                       <Typography.Text type="secondary">API 密钥</Typography.Text>
                       <SecretConfiguredTag

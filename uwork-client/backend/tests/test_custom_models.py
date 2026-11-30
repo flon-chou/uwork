@@ -299,6 +299,8 @@ def test_byok_target_requires_row_and_secret(
 
     views = custom_model_views()
     assert views[0]["model_id"] == BYOK_MODEL_PREFIX + row.id
+    assert views[0]["provider"] == "custom"
+    assert views[0]["icon_url"] is None
     assert views[0]["source"] == "custom"
     assert views[0]["credential_type"] == "uwork_byok_credential"
     assert views[0]["slider_bounds"] == [19200, 57600]

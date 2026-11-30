@@ -1,5 +1,6 @@
 package com.uwork.server.modelgateway.adapter.controller;
 
+import com.uwork.server.modelgateway.adapter.service.ProviderIconService;
 import com.uwork.server.modelgateway.channel.dao.ChannelRepository;
 import com.uwork.server.modelgateway.channel.service.ChannelAdminService;
 import com.uwork.server.modelgateway.channel.service.ChannelPreflightService;
@@ -43,6 +44,7 @@ public class AdminChannelController {
     private final ChannelPreflightService preflightService;
     private final PriceAdminService priceAdmin;
     private final TimeBandAdminService timeBandAdmin;
+    private final ProviderIconService icons;
     private final tools.jackson.databind.ObjectMapper mapper;
 
     public AdminChannelController(
@@ -52,6 +54,7 @@ public class AdminChannelController {
             ChannelPreflightService preflightService,
             PriceAdminService priceAdmin,
             TimeBandAdminService timeBandAdmin,
+            ProviderIconService icons,
             tools.jackson.databind.ObjectMapper mapper) {
         this.channelAdmin = channelAdmin;
         this.channelPresets = channelPresets;
@@ -59,28 +62,30 @@ public class AdminChannelController {
         this.preflightService = preflightService;
         this.priceAdmin = priceAdmin;
         this.timeBandAdmin = timeBandAdmin;
+        this.icons = icons;
         this.mapper = mapper;
     }
 
     @PostMapping("/channels")
-    ChannelResponse createChannel(@Valid @RequestBody ChannelCreateRequest request) {
+    ChannelResponse createChannel(@Valid @RequestBody ChannelCreateRequest request,
+            jakarta.servlet.http.HttpServletRequest httpRequest) {
         ChannelDO row = channelAdmin.create(
                 request.name(),
                 request.provider(),
                 request.api_key(),
                 request.custom_base_url(),
                 request.custom_protocol());
-        return toResponse(channelAdmin.find(row.id()));
+        return toResponse(channelAdmin.find(row.id()), httpRequest);
     }
 
     @GetMapping("/channels")
-    List<ChannelResponse> listChannels() {
-        return channelAdmin.listAll().stream().map(this::toResponse).toList();
+    List<ChannelResponse> listChannels(jakarta.servlet.http.HttpServletRequest request) {
+        return channelAdmin.listAll().stream().map(row -> toResponse(row, request)).toList();
     }
 
     @GetMapping("/channel-presets")
-    List<ChannelPresetView> listChannelPresets() {
-        return channelPresets.list();
+    List<ChannelPresetView> listChannelPresets(jakarta.servlet.http.HttpServletRequest request) {
+        return channelPresets.list(request);
     }
 
     @PostMapping("/channels/preflight")
@@ -94,7 +99,8 @@ public class AdminChannelController {
     }
 
     @PatchMapping("/channels/{id}")
-    ChannelResponse patchChannel(@PathVariable String id, @Valid @RequestBody ChannelPatchRequest request) {
+    ChannelResponse patchChannel(@PathVariable String id, @Valid @RequestBody ChannelPatchRequest request,
+            jakarta.servlet.http.HttpServletRequest httpRequest) {
         ChannelDO row = channelAdmin.patch(
                 id,
                 request.name(),
@@ -102,7 +108,7 @@ public class AdminChannelController {
                 request.custom_base_url(),
                 request.custom_protocol(),
                 request.status());
-        return toResponse(row);
+        return toResponse(row, httpRequest);
     }
 
     @PostMapping("/channels/{id}/probe")
@@ -182,7 +188,9 @@ public class AdminChannelController {
                 "band", row.bandStart() + "-" + row.bandEnd());
     }
 
-    private ChannelResponse toResponse(ChannelDO row) {
-        return ChannelResponse.of(row, channelAdmin.providerLabel(row.provider()), mapper);
+    private ChannelResponse toResponse(
+            ChannelDO row, jakarta.servlet.http.HttpServletRequest request) {
+        return ChannelResponse.of(row, channelAdmin.providerLabel(row.provider()),
+                icons.iconUrl(row.provider(), request), mapper);
     }
 }

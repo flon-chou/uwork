@@ -27,6 +27,7 @@ import {
 import {formatApiError} from '@/api/http';
 import ConfirmChange, {type DiffRow} from '@/components/ConfirmChange';
 import DetailDrawer from '@/components/DetailDrawer';
+import ModelIcon from '@/components/ModelIcon';
 import {FormGrid} from '@/components/FormGrid';
 import StatusTag from '@/components/StatusTag';
 import ModelPriceForm, {
@@ -236,7 +237,12 @@ export default function ModelConfigDrawer({
     <>
       <DetailDrawer
         open={open}
-        title={`配置模型 · ${model.label}`}
+        title={(
+          <Flex align="center" gap={8}>
+            <ModelIcon iconUrl={model.icon_url} size={24} />
+            <span>{`配置模型 · ${model.label}`}</span>
+          </Flex>
+        )}
         width={720}
         onClose={close}
         footer={

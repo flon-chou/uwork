@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiOutlined, RobotOutlined, SettingOutlined } from "@ant-design/icons";
+import { SettingOutlined } from "@ant-design/icons";
 import { Button, Popover, Segmented, Tag } from "antd";
 import { useNavigate } from "react-router";
 import type { AuthCallResult, ModelRow } from "../api";
 import { errorMessage } from "../copy/errors";
+import { useByokProviders } from "../queries/customModels";
+import { ModelIcon } from "./models/ModelIcon";
 import { IconChevronDown } from "./ui/ChevronIcon";
 
 export interface ModelPolicySpace {
@@ -100,6 +102,9 @@ export function ModelPicker({
   }, [value]);
   const { platform, custom } = splitModels(models, space);
   const customAllowed = space?.owner_type !== "organization";
+  const providers = useByokProviders(customAllowed && custom.length > 0);
+  const iconUrlFor = (model: ModelRow) => model.icon_url
+    ?? providers.data?.find((item) => item.provider === model.provider)?.icon_url;
   const activeTab: ModelTab = customAllowed ? tab : "platform";
 
   if (loading) {
@@ -185,9 +190,11 @@ export function ModelPicker({
             className={`uw-model-option-row${model.model_id === value ? " is-selected" : ""}`}
             onClick={() => choose(model.model_id)}
           >
-            <span className="uw-model-option-icon" aria-hidden>
-              {model.source === "custom" ? <ApiOutlined /> : <RobotOutlined />}
-            </span>
+            <ModelIcon
+              iconUrl={iconUrlFor(model)}
+              custom={model.source === "custom"}
+              size={20}
+            />
             <span className="uw-model-option-name">{model.label || model.model_id}</span>
             {model.source === "custom" && <Tag>不消耗积分</Tag>}
           </button>
@@ -246,6 +253,13 @@ export function ModelPicker({
         aria-expanded={open}
         disabled={disabled}
       >
+        {current && (
+          <ModelIcon
+            iconUrl={iconUrlFor(current)}
+            custom={current.source === "custom"}
+            size={18}
+          />
+        )}
         {current?.label ?? value ?? "选择模型"}
         <IconChevronDown className="uw-model-trigger-caret" />
       </Button>

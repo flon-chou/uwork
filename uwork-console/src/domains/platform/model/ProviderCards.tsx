@@ -1,6 +1,7 @@
 import {Card, Col, Row, theme} from 'antd';
 import type {KeyboardEvent} from 'react';
 import type {ChannelPreset} from '@/api/model';
+import ModelIcon from '@/components/ModelIcon';
 
 export const CUSTOM_PROVIDER = '__custom__';
 
@@ -21,8 +22,12 @@ export default function ProviderCards({
 }: ProviderCardsProps) {
   const {token} = theme.useToken();
   // 预设卡片只展示供应商标识与显示名；逐渠道思考参数说明已随透传白名单下线（中继链路重设计 §8）
-  const choices: {provider: string; label: string; description?: string}[] = [
-    ...presets.map(preset => ({provider: preset.provider, label: preset.label})),
+  const choices: {provider: string; label: string; description?: string; iconUrl?: string | null}[] = [
+    ...presets.map(preset => ({
+      provider: preset.provider,
+      label: preset.label,
+      iconUrl: preset.icon_url,
+    })),
     {
       provider: CUSTOM_PROVIDER,
       label: '自定义渠道',
@@ -61,6 +66,7 @@ export default function ProviderCards({
                 background: selected ? token.colorPrimaryBg : token.colorBgContainer,
               }}>
               <Card.Meta
+                avatar={<ModelIcon iconUrl={choice.iconUrl} size={32} />}
                 title={choice.label}
                 description={
                   choice.description ? (

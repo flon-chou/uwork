@@ -2,13 +2,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CustomModelRow, ModelRow, PreferencesResult } from "../../../api";
+import type { ByokProvider, CustomModelRow, ModelRow, PreferencesResult } from "../../../api";
 import { ModelManagementModal, toModelRow } from "../ModelManagementModal";
 
 const platformModel = (id: string, patch: Partial<ModelRow> = {}): ModelRow => ({
   model_id: id,
   model_class: "openai_chat",
   label: id,
+  provider: "deepseek",
+  icon_url: "https://cloud.test/model-icons/deepseek.svg",
   status: "active",
   context_size: 100000,
   output_size: 10000,
@@ -52,6 +54,7 @@ function preferences(overrides: PreferencesResult["overrides"] = {}): Preference
 function stubBridge(options: {
   models?: ModelRow[];
   customModels?: CustomModelRow[];
+  providers?: ByokProvider[];
   prefs?: PreferencesResult;
   save?: ReturnType<typeof vi.fn>;
 } = {}) {
@@ -64,7 +67,7 @@ function stubBridge(options: {
     },
     customModels: {
       list: vi.fn(async () => ({ status: 200, body: { custom_models: options.customModels ?? [] } })),
-      providers: vi.fn(async () => ({ status: 200, body: { providers: [] } })),
+      providers: vi.fn(async () => ({ status: 200, body: { providers: options.providers ?? [] } })),
       probe: vi.fn(async () => ({ status: 200, body: { models: [] } })),
       create: vi.fn(async () => ({ status: 201, body: {} })),
       update: vi.fn(async () => ({ status: 200, body: {} })),
@@ -95,6 +98,35 @@ describe("ModelManagementModal", () => {
     vi.restoreAllMocks();
   });
 
+  it("模型名称列展示平台与自定义供应商品牌图标", async () => {
+    const provider: ByokProvider = {
+      provider: "deepseek",
+      label: "DeepSeek",
+      protocol: "openai",
+      base_url: "https://api.deepseek.com",
+      key_url: "https://platform.deepseek.com/api_keys",
+      icon_url: "https://cloud.test/model-icons/deepseek.svg",
+    };
+    stubBridge({
+      models: [platformModel("deepseek-chat", { label: "DeepSeek Chat" })],
+      customModels: [customModel("m1", { provider: "deepseek" })],
+      providers: [provider],
+    });
+    renderModal();
+
+    const platformName = await screen.findByText("DeepSeek Chat");
+    expect(platformName.closest("tr")?.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    );
+    await chooseCustomTab();
+    const customName = await screen.findByText("我的模型");
+    expect(customName.closest("tr")?.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    );
+  });
+
   it("无改动时保存禁用，改动后可恢复默认且不再含极速预设", async () => {
     stubBridge();
     renderModal();
@@ -110,6 +142,25 @@ describe("ModelManagementModal", () => {
     expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: "恢复默认" }));
     expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
+  });
+
+  it("平台未上架模型不展示", async () => {
+    stubBridge({ models: [
+      platformModel("available"),
+      platformModel("unavailable", { is_available: false, unavailable_reason: "未配置模型渠道" }),
+    ] });
+    renderModal();
+
+    expect(await screen.findByText("available")).toBeInTheDocument();
+    expect(screen.queryByText("unavailable")).not.toBeInTheDocument();
+  });
+
+  it("平台模型不提供可用状态筛选", async () => {
+    stubBridge();
+    renderModal();
+
+    expect(await screen.findByRole("columnheader", { name: "模型名称" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "可用状态筛选" })).not.toBeInTheDocument();
   });
 
   it("自定义模型偏好以 custom 键保存", async () => {

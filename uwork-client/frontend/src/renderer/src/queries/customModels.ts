@@ -17,7 +17,7 @@ export function useCustomModels() {
   });
 }
 
-export function useByokProviders() {
+export function useByokProviders(enabled = true) {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   return useQuery({
     queryKey: accountKey(accountId, "byok-providers"),
@@ -28,5 +28,6 @@ export function useByokProviders() {
       }
       return result.body.providers;
     },
+    enabled,
   });
 }

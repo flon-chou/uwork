@@ -112,6 +112,8 @@ def custom_model_views() -> list[dict[str, Any]]:
                 "slider_bounds": list(window_bounds(row.context_size)),
                 "level_labels": {},
                 "has_official_card": False,
+                "provider": row.provider,
+                "icon_url": None,
                 "source": "custom",
                 "credential_id": row.credential_id,
                 "credential_type": credential_type_of(row.protocol),

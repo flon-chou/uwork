@@ -38,13 +38,17 @@ describe("Organization 页面状态", () => {
         leave: vi.fn(),
       },
       settings: { models: () => Promise.resolve({ overlay_available: true, models: [
-        { model_id: "model-a", label: "模型 A", is_available: true },
-        { model_id: "model-b", label: "模型 B", is_available: true },
+        { model_id: "model-a", label: "模型 A", is_available: true, icon_url: null },
+        { model_id: "model-b", label: "模型 B", is_available: true, icon_url: "https://cloud.test/model-icons/deepseek.svg" },
       ] }) },
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><MemoryRouter><Organization /></MemoryRouter></QueryClientProvider>);
     expect(await screen.findByText("模型 B")).toBeInTheDocument();
+    expect(screen.getByText("模型 B").closest(".ant-tag")?.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    );
     expect(screen.queryByText("model-a")).toBeNull();
     expect(screen.queryByText("model-c")).toBeNull();
   });

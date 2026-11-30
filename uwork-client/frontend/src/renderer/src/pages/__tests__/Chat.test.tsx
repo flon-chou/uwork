@@ -10,7 +10,8 @@ import { useChatDraft } from "../../useChatDraft";
 type EventListener = (sessionId: string, event: Record<string, unknown>) => void;
 
 const model = (id: string, available = true) => ({
-  model_id: id, model_class: "openai_chat", label: id, status: "active",
+  model_id: id, model_class: "openai_chat", label: id,
+  provider: "deepseek", icon_url: "https://cloud.test/model-icons/deepseek.svg", status: "active",
   context_size: 100000, output_size: 10000, supports_thinking: false,
   thinking_forced: false, budget_only: false, is_available: available,
   unavailable_reason: available ? null : "模型下线", display_group: null,
@@ -58,6 +59,16 @@ function stubChat() {
       models, getLastModel, setLastModel,
     },
     org: { me: vi.fn().mockResolvedValue({ status: 200, body: { organization: null } }) },
+    customModels: {
+      providers: vi.fn().mockResolvedValue({ status: 200, body: { providers: [{
+        provider: "deepseek",
+        label: "DeepSeek",
+        protocol: "openai",
+        base_url: "https://api.deepseek.com",
+        key_url: "https://platform.deepseek.com/api_keys",
+        icon_url: "https://cloud.test/model-icons/deepseek.svg",
+      }] } }),
+    },
     workspace: { list: listSpaces, folders },
     billing: { ledger: vi.fn().mockResolvedValue({ status: 200, body: { page: 0, size: 20, total: 0, items: [] } }) },
   });
@@ -123,7 +134,30 @@ describe("Chat 会话工作台", () => {
     renderChat(<Chat sessionId="s-chat-1" agentId="agent-1" />);
     const head = await screen.findByText("会议纪要整理");
     expect(head.closest(".uw-chat-head")).toHaveTextContent("m-a · 公文整理");
+    expect(head.closest(".uw-chat-head")?.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    );
     expect(screen.queryByText(/按会话默认空间/)).not.toBeInTheDocument();
+  });
+
+  it("自定义模型标题栏按供应商预设展示品牌图标", async () => {
+    const stub = stubChat();
+    stub.models.mockResolvedValue({
+      overlay_available: true,
+      models: [{...model("custom:m1"), source: "custom", provider: "deepseek", icon_url: null}],
+    });
+    stub.listSessions.mockResolvedValue({ status: 200, by_session: [{
+      session_id: "s-chat-1", agent_id: "agent-1", name: "自定义模型会话",
+      updated_at: "2026-11-24T09:30:00Z", status: "idle", model: "custom:m1",
+    }], spaces: [] });
+    renderChat(<Chat sessionId="s-chat-1" agentId="agent-1" />);
+
+    const head = await screen.findByText("自定义模型会话");
+    await waitFor(() => expect(head.closest(".uw-chat-head")?.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://cloud.test/model-icons/deepseek.svg",
+    ));
   });
 
   it("无空间会话的标题栏回退名使用任务默认工作空间", async () => {

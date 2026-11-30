@@ -12,6 +12,7 @@ public record ChannelResponse(
         String name,
         String provider,
         String provider_label,
+        String icon_url,
         String status,
         boolean api_key_configured,
         int model_count,
@@ -24,7 +25,8 @@ public record ChannelResponse(
         Integer last_probe_latency_ms,
         Instant updated_at) {
 
-    public static ChannelResponse of(ChannelDO row, String providerLabel, ObjectMapper mapper) {
+    public static ChannelResponse of(
+            ChannelDO row, String providerLabel, String iconUrl, ObjectMapper mapper) {
         JsonNode catalog;
         try {
             catalog = mapper.readTree(row.modelCatalogJson());
@@ -36,6 +38,7 @@ public record ChannelResponse(
                 row.name(),
                 row.provider(),
                 providerLabel,
+                iconUrl,
                 row.status(),
                 row.apiKeyCipher() != null && row.apiKeyCipher().length > 0,
                 catalog.size(),

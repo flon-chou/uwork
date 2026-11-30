@@ -8,7 +8,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppShell, sidebarExpandLeft } from "../AppShell";
+import { AppShell, sidebarToggleLeft } from "../AppShell";
 import { authStore } from "../../authStore";
 import type { AuthCallResult } from "../../api";
 
@@ -120,11 +120,11 @@ describe("外壳分层", () => {
   });
 });
 
-describe("展开钮避让", () => {
-  it("macOS 非全屏与全屏分别留 116/48 px", () => {
-    expect(sidebarExpandLeft(true, false)).toBe(116);
-    expect(sidebarExpandLeft(true, true)).toBe(48);
-    expect(sidebarExpandLeft(false, false)).toBe(12);
+describe("切换钮避让", () => {
+  it("macOS 非全屏与全屏分别留 76/48 px", () => {
+    expect(sidebarToggleLeft(true, false)).toBe(76);
+    expect(sidebarToggleLeft(true, true)).toBe(48);
+    expect(sidebarToggleLeft(false, false)).toBe(12);
   });
 });
 
@@ -176,36 +176,41 @@ describe("进入会话口径（复核修复）", () => {
 });
 
 describe("侧栏折叠（US-CLI-16）", () => {
-  it("折叠到 0 宽并持久化，悬浮展开钮可恢复", async () => {
+  it("折叠到 0 宽并持久化，常驻切换钮原位恢复", async () => {
     renderShell();
     await screen.findByLabelText("会话与空间列表");
-    await userEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
+    const collapse = screen.getByRole("button", { name: "折叠侧栏" });
+    expect(collapse).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(collapse);
     const sidebar = screen.getByLabelText("侧栏");
     expect(sidebar).toHaveAttribute("data-collapsed", "true");
     expect(sidebar).toHaveAttribute("aria-hidden", "true");
     expect(window.uwork.settings.setSidebarCollapsed).toHaveBeenCalledWith(true);
+    // 同一 DOM 按钮两态常驻：仅图标与可访问名切换，焦点自然保留
     const expand = screen.getByRole("button", { name: "展开侧栏" });
-    await waitFor(() => expect(expand).toHaveFocus());
+    expect(expand).toBe(collapse);
+    expect(expand).toHaveAttribute("aria-expanded", "false");
+    expect(expand).toHaveFocus();
     await userEvent.click(expand);
     await waitFor(() => expect(sidebar).toHaveAttribute("data-collapsed", "false"));
     expect(window.uwork.settings.setSidebarCollapsed).toHaveBeenCalledWith(false);
     await waitFor(() => expect(screen.getByRole("button", { name: "折叠侧栏" })).toHaveFocus());
   });
 
-  it("键盘 Enter 折叠、Space 展开后焦点落到对应按钮", async () => {
+  it("键盘 Enter 折叠、Space 展开且焦点保留在同一按钮", async () => {
     renderShell();
     await screen.findByLabelText("会话与空间列表");
     const collapse = screen.getByRole("button", { name: "折叠侧栏" });
     collapse.focus();
     await userEvent.keyboard("{Enter}");
-    const expand = await screen.findByRole("button", { name: "展开侧栏" });
-    await waitFor(() => expect(expand).toHaveFocus());
+    await waitFor(() => expect(screen.getByLabelText("侧栏")).toHaveAttribute("data-collapsed", "true"));
+    expect(screen.getByRole("button", { name: "展开侧栏" })).toHaveFocus();
     await userEvent.keyboard(" ");
     await waitFor(() => expect(screen.getByLabelText("侧栏")).toHaveAttribute("data-collapsed", "false"));
     await waitFor(() => expect(screen.getByRole("button", { name: "折叠侧栏" })).toHaveFocus());
   });
 
-  it("展开钮位于主内容之后，避免被后续拖拽页头覆盖", async () => {
+  it("切换钮位于主内容之后，避免被后续拖拽页头覆盖", async () => {
     renderShell();
     await screen.findByLabelText("会话与空间列表");
     await userEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
@@ -215,7 +220,7 @@ describe("侧栏折叠（US-CLI-16）", () => {
     expect(main?.nextElementSibling).toBe(expand);
   });
 
-  it("mac 折叠态：展开钮带红绿灯避让量且可点击恢复", async () => {
+  it("mac 折叠态：壳层携带切换钮锚点且可点击恢复", async () => {
     Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
     Object.defineProperty(window, "outerWidth", { value: 1280, configurable: true });
     Object.defineProperty(window, "outerHeight", { value: 800, configurable: true });
@@ -223,10 +228,11 @@ describe("侧栏折叠（US-CLI-16）", () => {
     Object.defineProperty(window.screen, "availHeight", { value: 900, configurable: true });
     renderShell();
     await screen.findByLabelText("会话与空间列表");
+    const shell = screen.getByLabelText("侧栏").parentElement;
+    expect(shell?.style.getPropertyValue("--uw-toggle-left")).toBe("76px");
     await userEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
-    const expand = screen.getByRole("button", { name: "展开侧栏" });
-    expect(expand.style.getPropertyValue("--uw-expand-left")).toBe("116px");
-    await userEvent.click(expand);
+    expect(screen.getByLabelText("侧栏")).toHaveAttribute("data-collapsed", "true");
+    await userEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
     await waitFor(() =>
       expect(screen.getByLabelText("侧栏")).toHaveAttribute("data-collapsed", "false"));
   });
@@ -286,7 +292,7 @@ describe("新会话导航行与折叠避让（client-ui §2）", () => {
     expect(btn.textContent).toContain("⌘N");
   });
 
-  it("mac 壳层携带红绿灯避让量供折叠态页头避让", () => {
+  it("mac 壳层携带切换钮锚点供折叠态页头避让", () => {
     Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
     Object.defineProperty(window, "outerWidth", { value: 1280, configurable: true });
     Object.defineProperty(window, "outerHeight", { value: 800, configurable: true });
@@ -295,7 +301,7 @@ describe("新会话导航行与折叠避让（client-ui §2）", () => {
     renderShell();
     const shell = screen.getByLabelText("侧栏").parentElement;
     expect(shell).toHaveAttribute("data-mac", "true");
-    expect(shell?.style.getPropertyValue("--uw-traffic-left")).toBe("116px");
+    expect(shell?.style.getPropertyValue("--uw-toggle-left")).toBe("76px");
   });
 });
 

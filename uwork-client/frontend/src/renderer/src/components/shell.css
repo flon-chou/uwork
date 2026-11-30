@@ -24,34 +24,10 @@
   box-shadow: none;
 }
 
+/* 侧栏顶行＝48px 纯拖拽条；收起/展开由 shell 末尾常驻切换钮承担 */
 .uw-side-top {
   height: 48px;
   flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 0 12px;
-}
-.uw-side-top-mac {
-  padding-left: 76px;
-}
-.uw-collapse-btn {
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--uw-radius-sm);
-  background: transparent;
-  color: var(--uw-text-tertiary);
-  font-size: var(--uw-text-xs);
-  cursor: pointer;
-  transition: background var(--uw-t-fast) var(--uw-ease), color var(--uw-t-fast) var(--uw-ease);
-}
-.uw-collapse-btn:hover {
-  background: var(--uw-nav-item-bg);
-  color: var(--uw-text-primary);
 }
 
 .uw-brand {
@@ -792,11 +768,12 @@
   color: var(--uw-text-primary);
   font-variant-numeric: tabular-nums;
 }
-.uw-sidebar-expand {
+/* 常驻侧栏切换钮：两态同位（top 10 使 28px 按钮中心与红绿灯圆点中心 y=24 对齐） */
+.uw-sidebar-toggle {
   position: fixed;
   z-index: 20;
-  top: 18px;
-  left: var(--uw-expand-left);
+  top: 10px;
+  left: var(--uw-toggle-left, 76px);
   width: 28px;
   height: 28px;
   display: inline-flex;
@@ -809,15 +786,15 @@
   color: var(--uw-text-secondary);
   cursor: pointer;
 }
-.uw-sidebar-expand:hover {
+.uw-sidebar-toggle:hover {
   background: var(--uw-nav-item-bg);
   color: var(--uw-action-primary-text);
 }
 
-/* 折叠态页头避让 macOS 红绿灯（client-ui §2）：非对话页页头与会话页顶栏左移 */
-.uw-shell[data-mac="true"][data-collapsed="true"] .uw-page-head,
-.uw-shell[data-mac="true"][data-collapsed="true"] .uw-chat-head {
-  padding-left: var(--uw-traffic-left, 116px);
+/* 折叠态页头避让常驻切换钮（client-ui §2）：按钮宽 28＋间距 12，全平台生效 */
+.uw-shell[data-collapsed="true"] .uw-page-head,
+.uw-shell[data-collapsed="true"] .uw-chat-head {
+  padding-left: calc(var(--uw-toggle-left, 76px) + 40px);
 }
 
 .uw-main {

@@ -82,7 +82,8 @@ export function ChatComposer(props: ChatComposerProps) {
           loading={running}
           suffix={false}
           autoSize={{ minRows: 3, maxRows: 6 }}
-          placeholder="输入内容"
+          placeholder="输入问题或任务"
+          aria-label="输入问题或任务"
         />
         <div className="uw-composer-toolbar">
           <div className="uw-composer-actions">

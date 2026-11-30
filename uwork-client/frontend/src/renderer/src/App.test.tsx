@@ -214,7 +214,7 @@ describe("App 冒烟", () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("输入内容")).toBeEnabled();
+    expect(screen.getByPlaceholderText("输入问题或任务")).toBeEnabled();
     expect(await screen.findByText("冯工")).toBeInTheDocument();
   });
 });

@@ -768,12 +768,12 @@
   color: var(--uw-text-primary);
   font-variant-numeric: tabular-nums;
 }
-/* 常驻侧栏切换钮：两态同位（top 10 使 28px 按钮中心与红绿灯圆点中心 y=24 对齐）；
-   恒无底色（2026-11-30 用户裁定），hover 仅变色，避免底块衬小图标 */
+/* 常驻侧栏切换钮：两态同位；macOS 实测红绿灯圆点中心＝position.y＋7≈25，
+   top 11 使 28px 按钮中心 y=25 与之对齐；恒无底色（2026-11-30 用户裁定），hover 仅变色 */
 .uw-sidebar-toggle {
   position: fixed;
   z-index: 20;
-  top: 10px;
+  top: 11px;
   left: var(--uw-toggle-left, 84px);
   width: 28px;
   height: 28px;
@@ -800,7 +800,8 @@
 .uw-main {
   flex: 1;
   min-width: 0;
-  margin: var(--uw-space-2);
+  /* 主卡四边 4px 间隙（2026-11-30 用户裁定收窄，原 8px） */
+  margin: var(--uw-space-1);
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-xl);
   box-shadow: var(--uw-shadow-md);

@@ -115,15 +115,15 @@ describe("外壳分层", () => {
       path.join(process.cwd(), "src/renderer/src/components/shell.css"),
       "utf8",
     );
-    expect(css).toMatch(/\.uw-main\s*\{[^}]*margin:\s*var\(--uw-space-2\);[^}]*border:\s*1px solid var\(--uw-border-subtle\);[^}]*border-radius:\s*var\(--uw-radius-xl\);[^}]*box-shadow:\s*var\(--uw-shadow-md\)/s);
+    expect(css).toMatch(/\.uw-main\s*\{[^}]*margin:\s*var\(--uw-space-1\);[^}]*border:\s*1px solid var\(--uw-border-subtle\);[^}]*border-radius:\s*var\(--uw-radius-xl\);[^}]*box-shadow:\s*var\(--uw-shadow-md\)/s);
     expect(css).toMatch(/\.uw-page-inner-narrow\s*\{[^}]*max-width:\s*1080px;[^}]*margin:\s*0;/s);
   });
 });
 
 describe("切换钮避让", () => {
-  it("macOS 非全屏与全屏分别留 84/48 px", () => {
+  it("macOS 非全屏留 84px，全屏落到原红点位置 16px", () => {
     expect(sidebarToggleLeft(true, false)).toBe(84);
-    expect(sidebarToggleLeft(true, true)).toBe(48);
+    expect(sidebarToggleLeft(true, true)).toBe(16);
     expect(sidebarToggleLeft(false, false)).toBe(12);
   });
 });

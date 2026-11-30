@@ -27,10 +27,10 @@ const ICONS: Record<RouteIcon, ReactNode> = {
   book: <BookOutlined />, appstore: <AppstoreOutlined />, team: <TeamOutlined />,
 };
 
-/** 切换钮左缘锚点：mac 非全屏与红绿灯末点（68px）留 16px，全屏 48，非 mac 落窗口左上 */
+/** 切换钮左缘锚点：mac 非全屏与红绿灯末点（68px）留 16px；全屏红绿灯隐藏，落到原红点位置（16px）；非 mac 落窗口左上 */
 export function sidebarToggleLeft(isMac: boolean, isFullscreen: boolean): number {
   if (!isMac) return 12;
-  return isFullscreen ? 48 : 84;
+  return isFullscreen ? 16 : 84;
 }
 
 export function AppShell({ children }: { children: ReactNode }) {

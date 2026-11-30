@@ -7,9 +7,10 @@
   min-height: 0;
 }
 
+/* 顶栏行高 42：卡顶 4＋21＝中轴 y≈25，与红绿灯圆点、切换钮居中对齐（2026-11-30） */
 .uw-chat-head {
   flex: none;
-  min-height: 48px;
+  min-height: 42px;
   display: flex;
   align-items: center;
   gap: 10px;

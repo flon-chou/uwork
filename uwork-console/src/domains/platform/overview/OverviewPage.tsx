@@ -1,6 +1,6 @@
 // 运营概览页（console-ui.md §7.1；UI-5）：域首页——只读源指标卡网格 + 待办 + 快捷入口。
-// 数据约束：只调列表/只读 GET（catalog/experts/channels/plans/pricing/
-// reconcile daily·hourly·unpaired）；禁专家/制品 detail（人设/bindings 正文）与 POST 探活（副作用）；
+// 数据约束：只调列表/只读 GET（capability-market/experts/channels/plans/pricing/
+// reconcile daily·hourly·unpaired）；禁能力/专家 detail（人设/bindings 正文）与 POST 探活（副作用）；
 // 指标元数据级，不含会话正文/提示词/文件正文（REQ-QUALITY-04）。
 
 import {CONTROLS} from '@/theme/controls';
@@ -13,11 +13,16 @@ import MetricCard from '@/components/MetricCard';
 import {MetricGrid} from '@/components/MetricGrid';
 import PageHeader from '@/components/PageHeader';
 import StatusTag from '@/components/StatusTag';
-import {listCapabilities} from '@/api/catalog';
+import {listCapabilities, type CapabilityKind} from '@/api/catalog';
 import {listExperts} from '@/api/expert';
 import {listChannels, getPricing} from '@/api/model';
 import {listPlans} from '@/api/plan';
 import {getReconcileDaily, getReconcileHourly, getReconcileUnpaired} from '@/api/reconcile';
+import {capabilityMeta, capabilityTab} from '../capability/capabilityMeta';
+
+function capabilityMarketPath(kind: CapabilityKind) {
+  return `/ops/capability-market?tab=${capabilityTab(kind)}`;
+}
 
 export default function OverviewPage() {
   const navigate = useNavigate();
@@ -60,8 +65,8 @@ export default function OverviewPage() {
       title: '市场供给',
       alert: false,
       items: [
-        <MetricCard key="published-capabilities" label="已发布制品" value={capabilities.isLoading ? '—' : publishedCapabilities} loading={capabilities.isLoading} onClick={() => navigate('/ops/catalog')} hint="市场供给" />,
-        <MetricCard key="draft-capabilities" label="草稿制品" value={capabilities.isLoading ? '—' : draftCapabilities} loading={capabilities.isLoading} onClick={() => navigate('/ops/catalog')} hint="待发布" />,
+        <MetricCard key="published-capabilities" label="已发布能力" value={capabilities.isLoading ? '—' : publishedCapabilities} loading={capabilities.isLoading} onClick={() => navigate('/ops/capability-market')} hint="插件 / 技能 / 连接器" />,
+        <MetricCard key="draft-capabilities" label="草稿能力" value={capabilities.isLoading ? '—' : draftCapabilities} loading={capabilities.isLoading} onClick={() => navigate('/ops/capability-market')} hint="待发布" />,
         <MetricCard key="published-experts" label="已发布专家" value={experts.isLoading ? '—' : publishedExperts} loading={experts.isLoading} onClick={() => navigate('/ops/experts')} hint="市场供给" />,
         <MetricCard key="draft-experts" label="草稿专家" value={experts.isLoading ? '—' : draftExperts} loading={experts.isLoading} onClick={() => navigate('/ops/experts')} hint="待发布" />,
       ],
@@ -91,7 +96,11 @@ export default function OverviewPage() {
   const todos = [
     ...capItems
       .filter(item => item.status === 'draft')
-      .map(item => ({kind: 'draft' as const, text: `制品「${item.display_name}」待上传/发布`, path: '/ops/catalog'})),
+      .map(item => ({
+        kind: 'draft' as const,
+        text: `${capabilityMeta(item.kind).label}「${item.display_name}」待上传/发布`,
+        path: capabilityMarketPath(item.kind),
+      })),
     ...expertItems
       .filter(item => item.status === 'draft')
       .map(item => ({kind: 'draft' as const, text: `专家「${item.display_name}」待发布`, path: '/ops/experts'})),
@@ -159,7 +168,7 @@ export default function OverviewPage() {
           <Card title="快捷入口" style={{flex: 1, minWidth: 'min(240px, 100%)'}}>
             <Listy
               items={[
-                {label: '上传制品版本', path: '/ops/catalog'},
+                {label: '上传能力版本', path: '/ops/capability-market?tab=plugins'},
                 {label: '发布专家定义', path: '/ops/experts'},
                 {label: '配置模型与价格', path: '/ops/models'},
                 {label: '打开对账看板', path: '/ops/reconcile'},

@@ -78,7 +78,7 @@ describe('http.request', () => {
   });
 
   it('错误响应解析 RFC 9457 体并抛 ApiRequestError', async () => {
-    stubLocation('/ops/catalog');
+    stubLocation('/ops/capability-market');
     vi.stubGlobal(
       'fetch',
       stubFetch(409, {
@@ -498,7 +498,7 @@ describe('会话域（双入口，console-ui.md §2）', () => {
   });
 
   it('运营域请求携带运营域令牌；401 只清运营域令牌并回运营入口登录页', async () => {
-    const assign = stubLocation('/ops/catalog');
+    const assign = stubLocation('/ops/capability-market');
     storeToken('tok-ops', 'ops');
     storeToken('tok-user', 'user');
     const fetchMock = stubFetch(401, {status: 401, code: 'AUTH_INVALID_CREDENTIALS'});

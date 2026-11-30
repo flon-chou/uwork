@@ -1,6 +1,6 @@
 // 版本/能力操作（US-PLT-03 界面）：发布/退役/下架/回滚，全部走 ConfirmChange（二次确认＋影响面）。
 
-import {App, Button} from 'antd';
+import {App, Button, Flex, theme} from 'antd';
 import {useState} from 'react';
 import {
   Capability,
@@ -45,9 +45,11 @@ export function VersionActions({
   return (
     <>
       {version.status !== 'published' && (
-        <a onClick={() => setConfirming('publish')}>发布</a>
+        <Button type="link" size="small" onClick={() => setConfirming('publish')}>发布</Button>
       )}
-      {version.status === 'published' && <a onClick={() => setConfirming('retire')}>退役</a>}
+      {version.status === 'published' && (
+        <Button type="link" size="small" onClick={() => setConfirming('retire')}>退役</Button>
+      )}
       <ConfirmChange
         open={confirming === 'publish'}
         title={`发布版本 ${version.version}`}
@@ -85,6 +87,7 @@ export function CapabilityActions({
   onChanged: () => void;
 }) {
   const {message} = App.useApp(); // 反馈走 hook 版（禁静态 message，吃主题 context，UI-13）
+  const {token} = theme.useToken();
   const [confirming, setConfirming] = useState<'retire' | 'rollback' | null>(null);
   const versions = capability.versions ?? [];
   const currentPublished = versions.find(v => v.status === 'published');
@@ -113,12 +116,16 @@ export function CapabilityActions({
 
   return (
     <>
-      {capability.status === 'published' && <a onClick={() => setConfirming('retire')}>下架</a>}
-      {currentPublished && rollbackTarget && (
-        <a style={{marginLeft: 12}} onClick={() => setConfirming('rollback')}>
-          回滚到 {rollbackTarget.version}
-        </a>
-      )}
+      <Flex gap={token.marginXS}>
+        {capability.status === 'published' && (
+          <Button type="link" size="small" danger onClick={() => setConfirming('retire')}>下架</Button>
+        )}
+        {currentPublished && rollbackTarget && (
+          <Button type="link" size="small" onClick={() => setConfirming('rollback')}>
+            回滚到 {rollbackTarget.version}
+          </Button>
+        )}
+      </Flex>
       <ConfirmChange
         open={confirming === 'retire'}
         title={`下架能力 ${capability.display_name}`}

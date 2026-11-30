@@ -3,8 +3,9 @@
 
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {render, screen} from '@/test/render';
+import userEvent from '@testing-library/user-event';
 import {Suspense} from 'react';
-import {MemoryRouter} from 'react-router';
+import {MemoryRouter, useLocation} from 'react-router';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import OverviewPage from '../OverviewPage';
 
@@ -35,11 +36,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}{location.search}</output>;
+}
+
 function renderOverview() {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
+        <LocationProbe />
         <Suspense fallback={null}>
           <OverviewPage />
         </Suspense>
@@ -65,7 +72,7 @@ describe('OverviewPage（UI-5）', () => {
   it('概览指标使用固定四列/三列栅格', async () => {
     stubOverviewFetch();
     const {container} = renderOverview();
-    expect(await screen.findByText('已发布制品')).toBeInTheDocument();
+    expect(await screen.findByText('已发布能力')).toBeInTheDocument();
     // 市场供给组 4 项 → lg=6；商业化/治理组各 3 项 → lg=8
     expect(container.querySelectorAll('.ant-col-lg-6').length).toBeGreaterThanOrEqual(4);
     expect(container.querySelectorAll('.ant-col-lg-8').length).toBeGreaterThanOrEqual(3);
@@ -116,10 +123,10 @@ describe('OverviewPage（UI-5）', () => {
     );
     const {container} = renderOverview();
     await vi.waitFor(() => {
-      // 待办含草稿制品（capabilities 查询完成后才有；锚真实数据出现）
+      // 待办含草稿能力（capabilities 查询完成后才有；锚真实数据出现）
       expect(container.textContent).toContain('待上传/发布');
     });
-    expect(container.textContent).toContain('已发布制品');
+    expect(container.textContent).toContain('已发布能力');
     expect(container.textContent).toContain('恒等');
     expect(container.textContent).toContain('草稿技能');
     expect(screen.getByText('待办')).toBeInTheDocument();
@@ -222,7 +229,11 @@ describe('OverviewPage（UI-5）', () => {
       }),
     );
     renderOverview();
-    await vi.waitFor(() => expect(screen.getByText(/草稿技能.*待上传\/发布|待上传/)).toBeInTheDocument());
+    const draftTodo = await screen.findByText(/技能「草稿技能」待上传\/发布/);
+    await userEvent.click(draftTodo);
+    await vi.waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('/ops/capability-market?tab=skills'),
+    );
     expect(screen.getByText(/每日对账差异：对账差异主体 acct\/1/)).toBeInTheDocument();
   });
 });

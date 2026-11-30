@@ -18,7 +18,7 @@ function SuspenseFallback() {
   );
 }
 
-const CapabilitiesPage = lazy(() => import('./domains/platform/catalog/CapabilitiesPage'));
+const CapabilityMarketPage = lazy(() => import('./domains/platform/capability/CapabilityMarketPage'));
 const ExpertsPage = lazy(() => import('./domains/platform/expert/ExpertsPage'));
 const ChannelsPage = lazy(() => import('./domains/platform/model/ChannelsPage'));
 const ModelsPage = lazy(() => import('./domains/platform/model/ModelsPage'));
@@ -68,7 +68,7 @@ export default function App() {
         <Route element={<AdminLayout />}>
           <Route path="/ops" element={<Navigate to="/ops/overview" replace />} />
           <Route path="/ops/overview" element={<OverviewPage />} />
-          <Route path="/ops/catalog" element={<CapabilitiesPage />} />
+          <Route path="/ops/capability-market" element={<CapabilityMarketPage />} />
           <Route path="/ops/experts" element={<ExpertsPage />} />
           <Route path="/ops/model/channels" element={<ChannelsPage />} />
           <Route path="/ops/models" element={<ModelsPage />} />
@@ -84,6 +84,7 @@ export default function App() {
           <Route path="/ops/migration/experts" element={<ExpertImportPage />} />
           <Route path="/ops/reconcile" element={<ReconcilePage />} />
           <Route path="/ops/ineffectiveness" element={<IneffectivenessPage />} />
+          <Route path="/ops/*" element={<EntryRedirect />} />
           <Route path="/ent" element={<EnterpriseWorkspacePage />} />
           <Route path="/ent/members" element={<EnterpriseMembersPage />} />
           <Route path="/ent/quota" element={<EnterpriseQuotaPage />} />

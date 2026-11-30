@@ -14,7 +14,6 @@ import {
   DashboardOutlined,
   DesktopOutlined,
   ExportOutlined,
-  InboxOutlined,
   ImportOutlined,
   KeyOutlined,
   LogoutOutlined,
@@ -100,7 +99,7 @@ export const PLATFORM_NAV: NavNode[] = [
     group: '供给',
     icon: <AppstoreOutlined />,
     children: [
-      {label: '制品目录', path: '/ops/catalog', icon: <InboxOutlined />},
+      {label: '能力市场', path: '/ops/capability-market', icon: <AppstoreOutlined />},
       {label: '专家定义', path: '/ops/experts', icon: <BookOutlined />},
     ],
   },

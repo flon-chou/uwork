@@ -1,12 +1,8 @@
-// US-PLT-02/03 界面：三分类报错文案映射、发布/下架/回滚二次确认含影响面与「不删除制品」、同版本冲突呈现。
-
-import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {render, screen, waitFor} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import CapabilitiesPage from '../CapabilitiesPage';
-import VersionUploadWizard from '../VersionUploadWizard';
-import {CapabilityActions, VersionActions} from '../VersionActions';
+import VersionUploadWizard from '../../catalog/VersionUploadWizard';
+import {CapabilityActions, VersionActions} from '../../catalog/VersionActions';
 import type {Capability, CapabilityVersion} from '@/api/catalog';
 
 function jsonResponse(status: number, body: unknown) {
@@ -46,75 +42,8 @@ const CAPABILITY: Capability = {
   ],
 };
 
-function renderPage() {
-  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
-  return render(
-    <QueryClientProvider client={client}>
-      <CapabilitiesPage />
-    </QueryClientProvider>,
-  );
-}
-
 beforeEach(() => {
   vi.unstubAllGlobals();
-});
-
-describe('CapabilitiesPage', () => {
-  it('列表渲染能力与展开版本行，展示发布记录摘要', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => jsonResponse(200, {items: [CAPABILITY], page: 0, size: 20, total: 1})),
-    );
-    const {container} = renderPage();
-    expect(await screen.findByText('演示技能')).toBeInTheDocument();
-    expect(screen.getByText('uwork')).toBeInTheDocument();
-    // 展开详情：版本行与 sha256 摘要（antd 展开钮为行首图标钮）
-    const expandIcon = container.querySelector('.ant-table-row-expand-icon');
-    expect(expandIcon).not.toBeNull();
-    await userEvent.click(expandIcon as HTMLElement);
-    expect(await screen.findByText('1.2.0')).toBeInTheDocument();
-    expect(screen.getByText(/bbbb/)).toBeInTheDocument();
-  });
-
-  // T13 页面-1 组件半边：空目录创建能力入口可达（此前 api 有 createCapability、页面无入口）
-  it('新建能力：入口可达，POST /api/v1/admin/capabilities 带全要素并刷新列表', async () => {
-    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
-      if ((init?.method ?? 'GET') === 'POST') {
-        return jsonResponse(200, {
-          capability_id: 'cap-new',
-          kind: 'skill',
-          publisher: 'uwork',
-          display_name: '归档技能',
-          status: 'draft',
-        });
-      }
-      return jsonResponse(200, {items: [], page: 0, size: 20, total: 0});
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    renderPage();
-    await userEvent.click(await screen.findByText('新建能力'));
-    await userEvent.type(screen.getByLabelText('名称'), '归档技能');
-    await userEvent.type(screen.getByLabelText('发布者'), 'uwork');
-    await userEvent.click(screen.getByRole('button', {name: /创\s*建/}));
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        '/api/v1/admin/capabilities',
-        expect.objectContaining({method: 'POST'}),
-      ),
-    );
-    const [, init] = (fetchMock as ReturnType<typeof vi.fn>).mock.calls.find(
-      ([, i]) => (i as RequestInit | undefined)?.method === 'POST',
-    ) as [string, RequestInit];
-    const body = JSON.parse(String(init.body));
-    expect(body).toMatchObject({kind: 'skill', display_name: '归档技能', publisher: 'uwork'});
-    // 创建后列表刷新（重新 GET）
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        '/api/v1/admin/capabilities',
-        expect.objectContaining({method: 'GET'}),
-      ),
-    );
-  });
 });
 
 describe('VersionActions 发布二次确认', () => {
@@ -152,13 +81,10 @@ describe('VersionActions 发布二次确认', () => {
     render(<VersionActions capability={CAPABILITY} version={published} onChanged={onChange} />);
     await userEvent.click(screen.getByText('退役'));
     expect(screen.getByText('不删除制品文件与版本记录（审计需要）')).toBeInTheDocument();
-    // 确认执行后 409 经 ConfirmChange 呈现 RFC 9457 detail＋code（UI-9 不静默）；
-    // 失败不触发 onChanged、弹层保持可重试（audit P2-3：原用例未走到请求与错误反馈）
     await userEvent.click(screen.getByRole('button', {name: '确认执行'}));
     expect(await screen.findByText(/执行失败：同版本已发布（HAZARD-05 版本不可变）/)).toBeInTheDocument();
     expect(screen.getByText(/CAPABILITY_VERSION_EXISTS/)).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
-    // 失败后弹层保持（父级 confirming 未清，可重试）——版本取夹具 versions[1]（1.2.0）
     expect(screen.getByText('二次确认：退役版本 1.2.0')).toBeInTheDocument();
   });
 });
@@ -210,18 +136,15 @@ describe('VersionUploadWizard 三分类报错文案', () => {
       'fetch',
       vi.fn(async () => jsonResponse(400, {status: 400, code, detail})),
     );
-    const {container} = render(
-      <VersionUploadWizard open capabilityId="cap123" onCancel={() => {}} onDone={() => {}} />,
-    );
+    render(<VersionUploadWizard open capabilityId="cap123" onCancel={() => {}} onDone={() => {}} />);
     await userEvent.type(screen.getByLabelText('版本号（语义化，如 1.2.0）'), '1.3.0');
-    // Modal 内容挂在 body 门户，须从 document 取文件输入
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     expect(fileInput).not.toBeNull();
     const file = new File(['zip-bytes'], 'a.zip', {type: 'application/zip'});
     await userEvent.upload(fileInput, file);
     await userEvent.click(screen.getByText('上传并解析扫描'));
     await waitFor(() =>
-      expect(screen.getByText(new RegExp(detail.replace(/[.*+?^${}()|[\\]/g, '\\$&')))).toBeInTheDocument(),
+      expect(screen.getByText(new RegExp(detail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeInTheDocument(),
     );
   }
 

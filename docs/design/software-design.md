@@ -1367,7 +1367,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 初装在意图事务创建 `uninstalled` 占位安装行（不代表可用）；更新期间安装行仍指向旧版，直到切换提交。每次磁盘变更前先落操作阶段；rename 与 SQL **不是同一事务**，靠 §3.7 日志恢复协议收敛。`archive_sha256` 保存压缩制品摘要；解包目录复验使用与该制品绑定的签名清单及逐文件摘要，不能直接用压缩包摘要比较目录字节流。
 
-**错误码登记（内核安装器域，本节；云端制品目录域码见 §3.17，2026-11-23 阶段 5 T-b01 登记）**：`CAPABILITY_ARCHIVE_INVALID`（制品不可解包/损坏/文件不存在）、`CAPABILITY_ARCHIVE_DEEP_PATH`（zip 深路径/绝对路径/路径逃逸）、`CAPABILITY_ARCHIVE_BOMB`（解包总体积/单文件/压缩比/条目数超限的炸弹判定）、`CAPABILITY_DIGEST_MISMATCH`（制品摘要与预期元数据不符）、`CAPABILITY_SIGNATURE_INVALID`（平台/自签签名验证失败）、`CAPABILITY_SAME_VERSION`（同版本重复安装或更新，US-CLI-38 同版本不可覆盖）、`CAPABILITY_OPERATION_IN_PROGRESS`（同能力存在非终态安装操作，互斥用户可见面）、`CAPABILITY_ARCHIVE_LOCATION_INVALID`（安装端点收到的制品路径不在数据根 cache/ 白名单内）、`CAPABILITY_INSTALL_SWITCH_FAILED`（同卷 rename 切换或回退失败，恢复协议接管前不猜测内容）。复用关系：制品含符号链接＝§3.17 `CAPABILITY_SYMLINK_FOUND`；清单缺失/非法＝§3.17 `CAPABILITY_MANIFEST_MISSING`/`CAPABILITY_MANIFEST_INVALID`；未安装＝§4.10 `CAPABILITY_NOT_INSTALLED`；链接创建失败＝§3.5 `CAPABILITY_LINK_FAILED`。内核本地端点按 §3.18 登记消费（安装入口收 `{capability_id, version, archive_path, archive_sha256?, origin?, scope?}`——制品下载由客户端主进程编排入 cache/ 后交内核，属 §3.18 语义的实现分工，非契约分叉）。**签名强制口径（2026-11-23 复审轮 H-2 裁定登记）**：origin=marketplace 的安装必须携带制品 `signature` 且装配已注入平台公钥（env `UWORK_PLATFORM_PUBLIC_KEY`〔Ed25519 公钥 base64〕，主进程启动注入），任一缺失拒 `CAPABILITY_SIGNATURE_REQUIRED`（本节新码；fail-closed 不降级放行）；非市场源（local/custom/migration）不要求签名、按原路径校验。签名覆盖面＝制品 **sha256 摘要字节**（hex→bytes；云端 ArtifactSigner 与内核验签同约定，跨域一致性由两侧测试共锚）。安装入口载荷相应增 `signature?` 字段（marketplace 源必填；客户端下载编排自制品下载响应头 `X-UWork-Signature` 透传）。
+**错误码登记（内核安装器域，本节；云端能力管理域码见 §3.17，2026-11-23 阶段 5 T-b01 登记）**：`CAPABILITY_ARCHIVE_INVALID`（制品不可解包/损坏/文件不存在）、`CAPABILITY_ARCHIVE_DEEP_PATH`（zip 深路径/绝对路径/路径逃逸）、`CAPABILITY_ARCHIVE_BOMB`（解包总体积/单文件/压缩比/条目数超限的炸弹判定）、`CAPABILITY_DIGEST_MISMATCH`（制品摘要与预期元数据不符）、`CAPABILITY_SIGNATURE_INVALID`（平台/自签签名验证失败）、`CAPABILITY_SAME_VERSION`（同版本重复安装或更新，US-CLI-38 同版本不可覆盖）、`CAPABILITY_OPERATION_IN_PROGRESS`（同能力存在非终态安装操作，互斥用户可见面）、`CAPABILITY_ARCHIVE_LOCATION_INVALID`（安装端点收到的制品路径不在数据根 cache/ 白名单内）、`CAPABILITY_INSTALL_SWITCH_FAILED`（同卷 rename 切换或回退失败，恢复协议接管前不猜测内容）。复用关系：制品含符号链接＝§3.17 `CAPABILITY_SYMLINK_FOUND`；清单缺失/非法＝§3.17 `CAPABILITY_MANIFEST_MISSING`/`CAPABILITY_MANIFEST_INVALID`；未安装＝§4.10 `CAPABILITY_NOT_INSTALLED`；链接创建失败＝§3.5 `CAPABILITY_LINK_FAILED`。内核本地端点按 §3.18 登记消费（安装入口收 `{capability_id, version, archive_path, archive_sha256?, origin?, scope?}`——制品下载由客户端主进程编排入 cache/ 后交内核，属 §3.18 语义的实现分工，非契约分叉）。**签名强制口径（2026-11-23 复审轮 H-2 裁定登记）**：origin=marketplace 的安装必须携带制品 `signature` 且装配已注入平台公钥（env `UWORK_PLATFORM_PUBLIC_KEY`〔Ed25519 公钥 base64〕，主进程启动注入），任一缺失拒 `CAPABILITY_SIGNATURE_REQUIRED`（本节新码；fail-closed 不降级放行）；非市场源（local/custom/migration）不要求签名、按原路径校验。签名覆盖面＝制品 **sha256 摘要字节**（hex→bytes；云端 ArtifactSigner 与内核验签同约定，跨域一致性由两侧测试共锚）。安装入口载荷相应增 `signature?` 字段（marketplace 源必填；客户端下载编排自制品下载响应头 `X-UWork-Signature` 透传）。
 
 ### 3.3.2 插件安装（七步）
 
@@ -1585,7 +1585,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | 3.16-c | 失败显式 | 端侧执行失败时界面与执行链显示失败原因，会话不显示为成功完成。 |
 | 3.16-d | 追问语义区分 | 工具执行确认与澄清追问在状态机上为不同事件类型，同一卡片组件渲染；回答内容进入官方会话记录。 |
 
-## 3.17 接口登记（2026-11-20 阶段 3 执行前置回写；制品目录域端点唯一登记处）
+## 3.17 接口登记（2026-11-20 阶段 3 执行前置回写；能力管理域端点唯一登记处）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -1598,7 +1598,9 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | GET | `/api/v1/capabilities/{id}` | 能力详情＋版本列表 |
 | GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256；**签名下发（2026-11-23 复审轮 H-2 登记补充）**：响应头 `X-UWork-Signature` 与版本 DTO `signature` 字段随制品下发发布侧签名，内核 marketplace 源凭其验签〔§3.17 签名强制口径〕） |
 
-错误码（制品目录域，本节登记，2026-11-20 阶段 3 裁定登记）：`CAPABILITY_MANIFEST_MISSING`（制品缺清单）、`CAPABILITY_MANIFEST_INVALID`（清单字段非法）、`CAPABILITY_SYMLINK_FOUND`（制品含符号链接——解析三分类，§3.6/HAZARD-11）、`CAPABILITY_VERSION_EXISTS`（同版本重复发布，HAZARD-05 版本不可变）、`CAPABILITY_NOT_FOUND`（能力或版本不存在/未发布）。
+> 管理端信息架构：平台运营端使用「能力市场」单入口，按 `kind` 分为插件／技能／连接器三个 Tab；API、`business_capability` 与版本表保持统一，不按类型拆端点或拆表。「制品」仅指上传与下载的 zip 包。
+
+错误码（能力管理域，本节登记，2026-11-20 阶段 3 裁定登记）：`CAPABILITY_MANIFEST_MISSING`（制品缺清单）、`CAPABILITY_MANIFEST_INVALID`（清单字段非法）、`CAPABILITY_SYMLINK_FOUND`（制品含符号链接——解析三分类，§3.6/HAZARD-11）、`CAPABILITY_VERSION_EXISTS`（同版本重复发布，HAZARD-05 版本不可变）、`CAPABILITY_NOT_FOUND`（能力或版本不存在/未发布）。
 
 ## 3.18 内核本地端点登记（能力安装域；2026-11-23 阶段 5 Q-2 裁定登记——D-3 闭环）
 
@@ -1704,7 +1706,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | 设备绑定许可（license/wrappedKey/X25519 设备密钥对） | **废止** | 资格与授权由云端账号+组织策略承载；API 鉴权（会话令牌）+ 频控替代 |
 | 本地人设加密卷表（旧方案遗留表名，不沿用） | **废止**（随制品加密模型一并作废） | 人设内存态 |
 | 许可水印（canary 注入） | **可选保留 → P2** | 新模型下可改为 API 响应级水印，非 MVP |
-| 打包/验签流水线（专家部分） | **废止**；插件上架流水线保留 | 管理端制品审核保留用于插件/技能/连接器 |
+| 打包/验签流水线（专家部分） | **废止**；插件上架流水线保留 | 管理端能力审核保留用于插件/技能/连接器 |
 | 历史基线 `07` 的防提取天花板清单 | **保留口径、更新事实** | 见下 |
 | 专家团运行时 TR-1~8 | 保留（P1） | §4.5 |
 

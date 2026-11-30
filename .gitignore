@@ -23,3 +23,8 @@ uwork-server/target/
 
 # 内核测试运行日志（agentscope/uvicorn 运行产物，不入库）
 uwork-client/backend/logs/
+
+# AI Agent
+.qoder/
+.zcode/
+.superpowers/

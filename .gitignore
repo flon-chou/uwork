@@ -28,3 +28,8 @@ uwork-client/backend/logs/
 .qoder/
 .zcode/
 .superpowers/
+
+# tmp
+tmp/
+vibe_images/
+

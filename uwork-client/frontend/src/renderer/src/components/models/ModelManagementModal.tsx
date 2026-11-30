@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Alert, Button, Empty, Input, Modal, Segmented, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Button, Empty, Input, Modal, Segmented, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { CustomModelRow, ModelRow, OverrideEntry } from "../../api";
 import { useCustomModels, useByokProviders } from "../../queries/customModels";
@@ -13,12 +13,6 @@ const PROTOCOL_LABEL: Record<string, string> = {
   openai: "OpenAI 兼容",
   anthropic: "Anthropic",
 };
-
-const AVAILABILITY_OPTIONS = [
-  { value: "all", label: "全部状态" },
-  { value: "available", label: "可用" },
-  { value: "unavailable", label: "不可用" },
-] as const;
 
 function baseValue(row: ModelRow): OverrideEntry {
   return {
@@ -71,25 +65,22 @@ export function ModelManagementModal({ open, onClose }: { open: boolean; onClose
   const [tab, setTab] = useState<ModelTab>("platform");
   const providers = useByokProviders(tab === "custom");
   const [keyword, setKeyword] = useState("");
-  const [availability, setAvailability] = useState<"all" | "available" | "unavailable">("all");
   const [edits, setEdits] = useState<Record<string, OverrideEntry>>({});
   const [resets, setResets] = useState<Set<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const prefs = preferences.data;
   const models = useMemo(() => {
     const source = tab === "platform"
-      ? (catalog.data?.models ?? []).filter((row) => row.source !== "custom")
+      ? (catalog.data?.models ?? []).filter((row) => row.source !== "custom" && row.is_available)
       : (customModels.data ?? []).filter((row) => row.enabled).map(toModelRow);
     const text = keyword.trim().toLowerCase();
     return source.filter((row) => {
       if (text && !(row.label.toLowerCase().includes(text) || row.model_id.toLowerCase().includes(text))) {
         return false;
       }
-      if (availability === "available" && !row.is_available) return false;
-      if (availability === "unavailable" && row.is_available) return false;
       return true;
     });
-  }, [tab, keyword, availability, catalog.data, customModels.data]);
+  }, [tab, keyword, catalog.data, customModels.data]);
 
   const valueOf = (row: ModelRow): OverrideEntry => {
     const base = baseValue(row);
@@ -228,13 +219,6 @@ export function ModelManagementModal({ open, onClose }: { open: boolean; onClose
           className="uw-model-search"
           onChange={(event) => setKeyword(event.target.value)}
         />
-        <Select
-          aria-label="可用状态筛选"
-          value={availability}
-          options={[...AVAILABILITY_OPTIONS]}
-          className="uw-model-status-filter"
-          onChange={(next) => setAvailability(next)}
-        />
       </div>
       <div className="uw-model-table-wrap" role="region" aria-label="模型偏好表" tabIndex={0}>
         <Table<ModelRow>
@@ -246,13 +230,13 @@ export function ModelManagementModal({ open, onClose }: { open: boolean; onClose
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           scroll={{ x: 860 }}
           locale={{
-            emptyText: (keyword || availability !== "all") ? (
+            emptyText: keyword ? (
               <Empty description="当前搜索或筛选无结果">
                 <Button
                   size="small"
-                  onClick={() => { setKeyword(""); setAvailability("all"); }}
+                  onClick={() => { setKeyword(""); }}
                 >
-                  清空搜索/筛选
+                  清空搜索
                 </Button>
               </Empty>
             ) : undefined,

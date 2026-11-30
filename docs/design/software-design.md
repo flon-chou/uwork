@@ -293,7 +293,7 @@
 
 ## 2.6 新表清单
 
-### 2.6.1 云端（50 张，MySQL 8）
+### 2.6.1 云端（51 张，MySQL 8）
 
 | 域 | 表 |
 |---|---|
@@ -303,7 +303,7 @@
 | 计费 | business_plan、business_plan_snapshot、business_subscription、business_order、business_refund、business_invoice、business_billing_subject、business_credit_lot、business_credit_ledger_entry、business_settle_batch（status 含 closing）、business_usage_record |
 | 定价 | business_provider_price、business_model_price、business_model_time_band（分时计价）、business_model_overlay（含 default_level；default_window_ratio 已由 V8 删除）、business_model_preference、business_billing_item、business_discount_rule、business_exchange_rate |
 | 模型网关 | business_model_channel、business_gateway_token、business_gateway_call_record、business_byok_call_record、business_device |
-| 目录与专家 | business_capability_preference、business_capability、business_capability_version、business_expert、business_expert_version |
+| 目录与专家 | business_capability_preference、business_capability、business_capability_version、business_capability_import_request、business_expert、business_expert_version |
 | 诊断 | business_diagnostic_event（参数不生效聚合，US-PLT-17；2026-11-23 阶段 5 Q-5 裁定登记——D-1 闭环） |
 
 **审计查询与端侧上送关联（2026-11-20 阶段 3 Q-1 裁定登记；`system_audit_event` 唯一承载）**：管理面 `GET /api/v1/admin/audit-events`（operator 鉴权；按时间/操作人/对象筛选，响应只读元数据列白名单——不含提示词、会话与文件正文，元数据级上限 REQ-QUALITY-04）；端侧上送 `POST /api/v1/audit/events`（登录态 Bearer＋设备一致校验，形制同 §7.14 设备注册；body=设备批次 events[]，逐条校验 entry_hash/prev_hash 哈希链——断链批次整体拒绝并写告警审计）。错误码（审计域，本段登记，2026-11-20 阶段 3 裁定登记）：`AUDIT_CHAIN_BROKEN`（端侧链断链批次拒绝）。**链协议与写入边界（2026-11-20 底座整改 T01/T04 登记）**：链作用域为账号在该设备上的连续链，创世前哈希为 64 个零、`chain_index` 从 1 递增；采用明确字节协议 `SHA-256(hex_decode(prev_hash) || uint64_be(chain_index) || UTF8(payload_json))`，`payload_json` 为原始传输字符串——服务端按同一字节串验摘要，再以标准 JSON 解析器做 action 字段/类型/嵌套白名单校验与重复键检查，不手写第二套跨语言规范化算法；批次传输 `chain_index/prev_hash/entry_hash/payload_json`，在对应设备行锁下校验跨批续接并整批写入（`uq_audit_chain (source_device, chain_index)` 数据库兜底链位置唯一）；完全相同的重传只确认不追加，不同摘要占同链位置整批拒绝；白名单外的 metadata/嵌套正文整批拒绝（`AUDIT_PAYLOAD_INVALID`）且零正文落库。
@@ -329,7 +329,7 @@ business_space、business_space_folder、business_space_session、business_space
 | `V7__byok_call_record.sql` | 新增 `business_byok_call_record`，只记 BYOK 用量，不进轮次、账务、结算与中断清扫（[BYOK 设计](byok-and-experience-redesign-2026-11.md) §4.1） |
 | `V8__default_window_tokens.sql` | 删除 `business_model_overlay.default_window_ratio`；默认窗口改由客户端按官方卡 `context_size` 计算 tokens（§9.4），服务端不下发，不迁移、不覆盖用户既有 `window_tokens` 偏好 |
 
-下列 DDL 为非商业化域的当前态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。框架表 `flyway_schema_history` 的豁免见 §2.8。
+下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V10__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
 ```sql
 -- 前置：CREATE DATABASE uwork CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -983,7 +983,15 @@ CREATE TABLE business_capability (
   display_name VARCHAR(128) NOT NULL,
   summary TEXT,
   status VARCHAR(16) NOT NULL CHECK (status IN ('draft','published','retired')),
-  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+  source_type VARCHAR(16) NOT NULL DEFAULT 'manual' CHECK (source_type IN ('manual','skillhub','modelscope','mcp','openapi')),
+  source_external_id VARCHAR(255) NULL,
+  source_url VARCHAR(1024) NULL,
+  source_license VARCHAR(128) NULL,
+  upstream_version VARCHAR(64) NULL,
+  last_synced_at TIMESTAMP(6) NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uq_capability_source (source_type, source_external_id),
+  UNIQUE KEY uq_capability_name (kind, publisher, display_name)
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_capability_version (
@@ -999,6 +1007,19 @@ CREATE TABLE business_capability_version (
   published_at TIMESTAMP(6),
   created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   UNIQUE KEY uq_capability_version (capability_id, version)
+) ENGINE=InnoDB;
+
+CREATE TABLE business_capability_import_request (
+  actor_account_id VARCHAR(12) NOT NULL,
+  idempotency_key VARCHAR(128) NOT NULL,
+  source_type VARCHAR(16) NOT NULL CHECK (source_type IN ('manual','skillhub','modelscope','mcp','openapi')),
+  request_hash CHAR(64) NOT NULL,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('processing','succeeded','partial','failed')),
+  result_json JSON NOT NULL,
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  completed_at TIMESTAMP(6) NULL,
+  PRIMARY KEY (actor_account_id, idempotency_key),
+  INDEX ix_capability_import_actor (actor_account_id, created_at)
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_expert (
@@ -1297,7 +1318,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 # 3. 能力安装与自定义能力
 
-> 元信息：角色=域设计·能力安装面｜状态=基线 v2 起草（重写基线 `03` §5 / `12` O-14~15 / `13` §7.3 的安装模型；自定义能力自基线 UC-CAP-06 P1 提升 P0）｜更新=2026-11-18
+> 元信息：角色=域设计·能力安装面｜状态=基线 v3（2026-11-30 统一能力包、第三方来源与连接器凭证授权）｜更新=2026-11-30
 > 上游：design README §2（REQ-CAPABILITY↔US 索引）、§1.3（目录位置唯一权威）、§2.3（ID 规范）｜关联：§4.3（专家绑定安装共用本流程）
 > 本文件是「技能/连接器/插件如何装入本地固定目录并由 Agent 读取」的唯一设计落点。
 
@@ -1355,6 +1376,10 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 ## 3.3 安装流程
 
 ### 3.3.1 单个技能/连接器（市场或自定义导入）
+
+**能力包唯一契约（2026-11-30）**：zip 根目录必须包含 `capability.json`，不再接受 `manifest.json` 作为第二清单。必填字段为 `capability_id/kind/version/display_name`；可选字段为 `icon_key/source/permissions`。`capability_id` 须符合 §2.3 短 ID，`version` 须为语义化版本，`kind` 仅允许 `skill/connector/plugin`。入口文件固定为 skill=`SKILL.md`、connector=`connector.json`、plugin=`plugin.json`。服务端上传扫描、第三方转换器与客户端安装器必须校验同一结构；未发布阶段不做双清单兼容。
+
+`source` 仅保存非敏感溯源元数据 `{type,external_id,url,license}`；能力级来源真源仍为 `business_capability.source_*` 列。`icon_key` 只允许本地注册表键，禁远程 URL。`permissions` 沿用能力权限声明，不含凭证值。
 
 ```
 同 scope 库事务：取得能力安装互斥，建/关联安装行，先持久化 operation 意图
@@ -1460,6 +1485,10 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 - 固定目录（技能/连接器/插件）**任何凭证不落盘**：连接器清单只存 `key_ref`（OS 钥匙串条目引用）；运行时由适配器从钥匙串取。
 - 官方 `CredentialRecord` 已实证明文落本地库（§1.4）：禁用官方明文存储。网关凭证只存占位串，真实令牌由 `RuntimeAuthState` 在构造模型时解析；连接器凭证仍按 OS 钥匙串引用。
+- **key_ref 格式**：逻辑引用固定为 `uwork:connector:{capability_id}:{credential_key}`；`credential_key` 仅允许 `^[A-Z][A-Z0-9_]{0,63}$`。实际钥匙串条目由主进程按 `account_id + device_id + key_ref` 隔离，包内不出现账号或设备标识。`env_key_refs/headers_key_refs` 只建立“环境变量/请求头名 → key_ref”映射。
+- **授权状态**：`missing`（未授权）、`configured`（已授权且可用）、`invalid`（凭证无效或过期）。撤销密钥后回到 `missing`；轮换覆盖同一 key_ref，不改能力包版本。授权界面只展示键名、用途、状态与更新时间，永不回显值。
+- **跳过授权**：允许安装和启用，但调用时返回 `CONNECTOR_AUTHORIZATION_MISSING`，不静默降级、不注入空值冒充成功。
+- **发布前置 blocker**：第三方 MCP 导入在客户端钥匙串桥、授权界面与主进程 `secret_fetch` 注入链路完成前不得开放可用入口；仅生成 key_ref 不等于连接器已可用。
 
 错误码登记（本节，2026-11-23 阶段 5 T-b07）：`CONNECTOR_CREDENTIAL_IN_MANIFEST`（连接器清单含凭证明文——§3.10 红线在扫描面强制：适配器扫描/装载即拒）；装载不可达沿用 §3.15 `CONNECTOR_ENDPOINT_UNREACHABLE`、缺授权沿用 §4.6 `CONNECTOR_AUTHORIZATION_MISSING`。适配器类型面（2.0.12 实证）：`StdioMCPConfig(type='stdio_mcp', command, args, env, cwd)`／`HttpMCPConfig(type='http_mcp', url, headers, timeout)`／`MCPClient(name, is_stateful, mcp_config=…)`（stdio 强制 stateful）／`LocalWorkspace.add_mcp(client, *, agent_id, session_id)`（异步持久化）——P-10f 核证回写。
 
@@ -1585,22 +1614,38 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | 3.16-c | 失败显式 | 端侧执行失败时界面与执行链显示失败原因，会话不显示为成功完成。 |
 | 3.16-d | 追问语义区分 | 工具执行确认与澄清追问在状态机上为不同事件类型，同一卡片组件渲染；回答内容进入官方会话记录。 |
 
-## 3.17 接口登记（2026-11-20 阶段 3 执行前置回写；能力管理域端点唯一登记处）
+## 3.17 接口登记（能力管理域端点唯一登记处；2026-11-30 补第三方导入/同步目标契约）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST/GET | `/api/v1/admin/capabilities`（建草稿 / 列表） | 能力管理面（operator 鉴权＋写审计；kind/publisher/display_name/summary → draft 行） |
-| POST | `/api/v1/admin/capabilities/{id}/versions` | 版本草稿上传（multipart zip：落盘→sha256→解析三分类→结构校验→Ed25519 签名→draft 版本行，§3.3.1 verifying 口径） |
+| POST/GET | `/api/v1/admin/capabilities`（建草稿 / 列表） | 能力管理面（operator 鉴权＋写审计；kind/publisher/display_name/summary → draft 行；响应返回能力级 `source_*` 与版本 `capability_json`） |
+| POST | `/api/v1/admin/capabilities/{id}/versions` | 版本草稿上传（multipart zip：根清单 `capability.json` + 类型入口文件；落盘→sha256→解析三分类→结构校验→Ed25519 签名→draft 版本行，§3.3.1 verifying 口径） |
 | POST | `/api/v1/admin/capabilities/{id}/versions/{v}/publish` | 版本发布（发布记录含 sha256/签名/扫描结论/published_at） |
 | POST | `/api/v1/admin/capabilities/{id}/versions/{v}/retire` | 版本行退役 |
 | POST | `/api/v1/admin/capabilities/{id}/retire` | 能力下架（`business_capability.status→retired`，市场接口不再返回；版本行与制品文件不动，§3.3.3） |
-| GET | `/api/v1/capabilities`（`?kind=` 分页） | 消费面市场列表（仅 published 能力与其 published 版本，元数据分页） |
-| GET | `/api/v1/capabilities/{id}` | 能力详情＋版本列表 |
-| GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256；**签名下发（2026-11-23 复审轮 H-2 登记补充）**：响应头 `X-UWork-Signature` 与版本 DTO `signature` 字段随制品下发发布侧签名，内核 marketplace 源凭其验签〔§3.17 签名强制口径〕） |
+| GET | `/api/v1/capabilities`（`?kind=` 分页） | 消费面市场列表（仅 published 能力与其 published 版本，元数据分页；返回能力级 `source_*` 与版本 `capability_json`） |
+| GET | `/api/v1/capabilities/{id}` | 能力详情＋版本列表；返回能力级 `source_*` 与版本 `capability_json` |
+| GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256；响应头 `X-UWork-Signature` 与版本 DTO `signature` 随制品下发，内核 marketplace 源凭其验签） |
+| GET | `/api/v1/admin/capabilities/external/skills/search` | **目标**：`source=skillhub\|modelscope`，后端代理搜索外部技能市场；`keyword/page` 分页，返回 `icon_key`、名称、发布者、版本、简介、许可、可同步状态与已存在标记 |
+| GET | `/api/v1/admin/capabilities/external/skills/preview` | **目标**：按 `source/external_id` 返回技能元信息与 SKILL.md 原文；前端渲染前必须净化 |
+| POST | `/api/v1/admin/capabilities/external/skills/sync` | **目标**：批量同步技能，`Idempotency-Key` 必填，单批 ≤20；服务端下载包→转换为 UWork 能力包→复用扫描/签名/草稿链路，逐项返回成功/失败/警告，默认落草稿；上游无有效 SemVer 时首次同步回退 `1.0.0`，非法版本号不静默改写 |
+| GET | `/api/v1/admin/capabilities/external/connectors/modelscope/search` | **目标**：后端代理搜索魔搭 MCP 广场，返回 `icon_key`、发布者、连接配置可用性、EnvSchema 键、算子数、许可与已存在标记 |
+| GET | `/api/v1/admin/capabilities/external/connectors/modelscope/preview` | **目标**：按 `publisher` 返回 Readme 与权威 stdio 配置摘要；前端渲染前必须净化 |
+| POST | `/api/v1/admin/capabilities/external/connectors/modelscope/import` | **目标**：批量导入 MCP 连接器，`Idempotency-Key` 必填，单批 ≤20；请求只含 `publisher/display_name/env_keys` 等非敏感元数据，服务端生成 `env_key_refs`，逐项返回结果，默认落草稿 |
+| POST | `/api/v1/admin/capabilities/import/mcp` | **目标**：手动注册 MCP，`Idempotency-Key` 必填；只接收命令/URL/参数/权限与环境变量键名；生成 `key_ref` 清单，不接收凭证值 |
+| POST | `/api/v1/admin/capabilities/import/openapi` | **目标且阻塞**：内核当前只支持 MCP `stdio/http`，须先补 OpenAPI 连接器适配与制品契约，未满足前管理端不得开放可点击入口 |
 
 > 管理端信息架构：平台运营端使用「能力市场」单入口，按 `kind` 分为插件／技能／连接器三个 Tab；API、`business_capability` 与版本表保持统一，不按类型拆端点或拆表。「制品」仅指上传与下载的 zip 包。
+>
+> **能力包唯一契约**：zip 根清单为 `capability.json`，必填 `capability_id/kind/version/display_name`，可选 `icon_key/source/permissions`；入口文件按 §3.3.1。`business_capability_version.manifest` 列存该清单的规范化 JSON，API 字段名为 `capability_json`。不再接受 `manifest.json` 作为第二清单。
+>
+> **图标与来源**：`icon_key` 只命中本地图标注册表，禁远程 URL；卡片图标解析顺序为 `icon_key` → 已知发布者品牌图标 → 类型默认图标。来源真源为能力级 `source_type/source_external_id/source_url/source_license/upstream_version/last_synced_at`，`(source_type,source_external_id)` 唯一；`(kind,publisher,display_name)` 唯一，重复导入拒绝覆盖。
+>
+> **凭证边界**：平台运营端只管理插件、技能、连接器及其非敏感配置；连接器密钥全部走客户端 OS 钥匙串。同步/导入请求、`capability.json`、响应、日志与审计均不得包含凭证值，只允许 `env_key_refs/headers_key_refs`。key_ref 格式与授权生命周期见 §3.10；客户端钥匙串桥未完成前，连接器第三方入口保持 blocker。
+>
+> **幂等与结果**：同步/导入请求必须携带 `Idempotency-Key`，服务端按“操作者 + key”写入 `business_capability_import_request`。请求哈希为去除 `Idempotency-Key` 后的规范化 JSON 的 SHA-256：对象键按字典序、数组保序、UTF-8、无空白；请求体不得含凭证值。同 key 同请求哈希返回首次结果；同 key 不同哈希返回 `CAPABILITY_IDEMPOTENCY_CONFLICT`；处理中重复请求返回 `CAPABILITY_IMPORT_IN_PROGRESS`。逐项独立事务，单项失败不中断整批；响应逐项给出 `success/error/warning`，已成功草稿按真实状态保留。
 
-错误码（能力管理域，本节登记，2026-11-20 阶段 3 裁定登记）：`CAPABILITY_MANIFEST_MISSING`（制品缺清单）、`CAPABILITY_MANIFEST_INVALID`（清单字段非法）、`CAPABILITY_SYMLINK_FOUND`（制品含符号链接——解析三分类，§3.6/HAZARD-11）、`CAPABILITY_VERSION_EXISTS`（同版本重复发布，HAZARD-05 版本不可变）、`CAPABILITY_NOT_FOUND`（能力或版本不存在/未发布）。
+错误码（能力管理域，本节唯一登记）：`CAPABILITY_MANIFEST_MISSING`（制品缺 `capability.json`）、`CAPABILITY_MANIFEST_INVALID`（`capability.json` 字段非法或入口文件缺失）、`CAPABILITY_SYMLINK_FOUND`（制品含符号链接）、`CAPABILITY_VERSION_EXISTS`（同版本重复发布，版本不可变）、`CAPABILITY_NOT_FOUND`（能力或版本不存在/未发布）、`CAPABILITY_ICON_KEY_INVALID`（图标键不在本地注册表）、`CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE`（第三方来源不可用）、`CAPABILITY_EXTERNAL_ITEM_NOT_FOUND`（第三方条目不存在）、`CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED`（条目缺可导入连接配置或形态不受支持）、`CAPABILITY_EXTERNAL_DUPLICATE`（来源条目或名称已存在）、`CAPABILITY_EXTERNAL_IMPORT_FAILED`（单项导入失败，detail 给脱敏原因）、`CAPABILITY_CONNECTOR_CONFIG_INVALID`（连接器非敏感配置非法）、`CAPABILITY_IDEMPOTENCY_CONFLICT`（同一幂等键对应不同请求哈希）、`CAPABILITY_IMPORT_IN_PROGRESS`（同一幂等请求仍在处理中）。
 
 ## 3.18 内核本地端点登记（能力安装域；2026-11-23 阶段 5 Q-2 裁定登记——D-3 闭环）
 
@@ -1686,8 +1731,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 ```
 安装/变更时：扫描 authorization_requirements
-  → 每项生成授权状态：待授权（无凭证）/ 已授权（钥匙串有 key_ref 且校验通过）/ 失效（凭证过期或删除）
-  → 待授权/失效 → 安装完成即引导授权（界面步骤条）
+  → 每项生成授权状态：missing（无凭证）/ configured（钥匙串有 key_ref 且校验通过）/ invalid（凭证过期、失效或校验失败）
+  → missing/invalid → 安装完成即引导授权（界面步骤条）
 用户跳过授权：专家照常安装与启用（status 不阻塞）
   → 会话中调用该连接器/插件：明确报错 CONNECTOR_AUTHORIZATION_MISSING（不静默降级、不跳过）
   → 专家详情与选择器标「缺授权」徽标

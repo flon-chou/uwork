@@ -145,6 +145,7 @@ uwork-console/src/
 - 中性用 §3.4 深色列（graphite-dark 预设）。
 - 已量测暗色主色派生（底 `#0B0E14`）：`colorPrimary`=`#1D4690`（白字 9.01:1 ✓）、`colorPrimaryBg`=`#172640`、`colorPrimaryText` 默认=`#1D4690`（配容器 `#12161F` 仅 2.01:1 ✗、配布局底 2.14:1 ✗）。深色主题必须显式覆盖 `colorLink/colorPrimaryText=暗色板 Text[8]`（`#85A3C6`，配容器 6.94:1、配布局底 7.41:1）；Menu/Tabs/Segmented 选中态使用更亮档 Text[9] 或官方选中面对，不沿用默认 `colorPrimaryText`。
 - 暗色中性文本已量测：`colorTextTertiary` 取 `#8A92A6`（配浮层 `#1A1F2B` 5.28:1 ✓、配容器 `#12161F` ✓）；原 `#7A8296` 配浮层仅 4.28 不达 AA，已提亮。终态弱化文字用 `colorTextTertiary`（暗 4.71 ✓），不用 `colorTextQuaternary`（暗 2.78 ✗）。落地仍按 GUARDRAIL-20 逐页渲染验证。
+- **自定义暗色补丁算法的合并契约**（2026-12-01 修复）：`colorLink/colorPrimaryText` 的覆盖算法排在 `darkAlgorithm` 之后，必须合并派生链第二参——`(_seed, mapToken) => ({...mapToken, colorLink, colorPrimaryText})`。只展开第一参（种子）会把 `darkAlgorithm` 的整份派生结果丢掉，深色下间距/字号等全部 token 缺失、组件样式塌陷。
 
 ### 3.6 基参数派生与预设（可修改机制）
 
@@ -218,9 +219,11 @@ uwork-console/src/
 
 ### 5.1 Sider（宽 240，浅色，可折叠）
 - 弃默认深 Sider + 白 Header 拼色；改**浅色 Sider**（`colorBgContainer`）+ 右侧 `colorBorderSecondary` 细边框。
-- 顶部品牌区：深海蓝品牌标识 + 「UWork 控制台」字标（`fontWeightStrong`）。
+- 顶部品牌区（2026-12-01 视觉整改）：64px 高、左右 16 内边距，30px 深海蓝圆角标识块（`borderRadiusLG`）+ 「UWork 控制台」字标（`fontSizeHeading4`/`fontWeightStrong`），底部 `colorBorderSecondary` 细分隔线；折叠态只留居中标识块。
 - **入口域单一菜单（2026-11-23 运营端双入口裁定，替代原「域切换器」）**：布局壳按入口域只渲染所属域的分组菜单——运营入口（`/ops*`）只渲染平台运营组，企业入口（`/ent*`）只渲染企业管理组；**不设域切换器**（两域无互链，operator 兼任组织成员须分别经两入口登录）；持错域令牌进入时守卫引导至对应入口登录页（§2）。
-- 下方为**当前域扁平分组菜单**：分组只显示标签，菜单项直接平铺，不展开二级、不维护 openKeys；选中态＝`colorPrimaryBg` 淡染 pill + 选中文字（浅 `itemSelectedColor=colorPrimaryActive`、深 `darkItemSelectedColor=官方暗色板 Text[8]`，§3.7）；折叠态留图标 + Tooltip。
+- 下方为**当前域扁平分组菜单**：分组只显示标签，菜单项直接平铺，不展开二级、不维护 openKeys；折叠态留图标 + Tooltip。
+- 菜单度量（2026-12-01，参考工作台）：菜单项行高 44、字号 15、左右内边距 16、图标 16 + 间距 12，**选中态＝全幅色带（无圆角，铺满 Sider 宽度）**，选中文字 `fontWeightStrong` 加粗（浅 `itemSelectedColor=colorPrimaryActive`、深 `darkItemSelectedColor=官方暗色板 Text[8]`，§3.7）；分组标题 13px/`colorTextTertiary`，组间留白 12，与菜单项共用 16 左侧基线（`layout/AdminLayout.tsx` + `styles/global.css` 单源）。
+- 折叠触发（2026-12-01）：Sider 自带 trigger 关闭（`trigger={null}`），改为骑在 Sider 右边框上的 28px 圆形按钮（`MenuFold/MenuUnfold`，主色图标 + `colorBgContainer` 面 + `colorBorder` 边 + `boxShadowTertiary`），纵向位于顶栏之下 12px；键盘可达，`aria-expanded` 表达开合态。
 - 全局重置 `html/body/#root` 的 margin、width、height 与 body 背景，消除浏览器默认 8px 白边；布局根使用 `height:100vh; overflow:hidden`，Sider 与 Header 固定在视口内，不随主内容滚动。Sider 菜单与 `Layout.Content` 分别独立滚动，布局高度由 `#root` 单源承载。
 
 ### 5.2 菜单信息架构（平台运营域：1 个顶级项＋4 组）
@@ -250,9 +253,9 @@ uwork-console/src/
 
 > 企业管理 IA 源 [enterprise.md](enterprise.md) §1.2；本文定视觉/布局/组件/工作台规范，路由与接口以 software-design 登记为准（2026-11-22 Q-1 落定）。
 
-### 5.3 Header（`colorBgContainer`，细底边框）
-- 左：折叠触发 + **面包屑**（域 / 分组 / 页）。
-- 右：**主题切换**（浅 / 深 / 跟随系统，单一图标下拉，持久化 localStorage；不再同时放 Switch 与 Dropdown）+ 用户头像/名/角色下拉（**退出登录为正经菜单项**，弃裸 `<a>`；logout 语义见 T02）。**运营入口的用户下拉另含「修改密码」**（2026-11-23 运营端双入口 T7：Modal 三字段=旧密码/新密码/确认新密码 → `PUT /api/v1/admin/me/password`；成功反馈后引导重新登录；旧密码错误的 401 在弹层内原样呈现，不按会话失效登出），企业入口不提供该项。用户区名随入口域显示「平台运营」/「企业管理」。
+### 5.3 Header（`colorBgContainer`，细底边框，64px 高）
+- 左：**面包屑**（域 / 分组 / 页）；非末级 `colorTextDescription`、末级 `colorText`，分隔符 `/`。折叠触发已移到 Sider 右边框（§5.1），顶栏不再重复放置。
+- 右：**主题切换**（浅 / 深 / 跟随系统，单一图标圆形 text 按钮下拉，持久化 localStorage；**不再并排 Switch**，同一能力只留一个入口）+ 用户头像/名/角色下拉（实色主色头像 + 入口域名；**退出登录为正经菜单项**，弃裸 `<a>`；logout 语义见 T02）。**运营入口的用户下拉另含「修改密码」**（2026-11-23 运营端双入口 T7：Modal 三字段=旧密码/新密码/确认新密码 → `PUT /api/v1/admin/me/password`；成功反馈后引导重新登录；旧密码错误的 401 在弹层内原样呈现，不按会话失效登出），企业入口不提供该项。用户区名随入口域显示「平台运营」/「企业管理」。
 
 ### 5.4 Content
 - padding 24（`paddingLG`），全宽（后台不约束最大宽）；Content 使用 `flex:1; min-height:0; overflow:auto`，是主内容唯一纵向滚动容器。

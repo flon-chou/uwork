@@ -10,10 +10,25 @@ body {
   background: var(--ant-color-bg-layout, #f6f7f9);
 }
 
+/* 侧栏分组标题：小号灰字，与菜单项共用左侧基线；组间留白由上外边距给出 */
 .ant-menu .ant-menu-item-group-title {
-  padding-inline-start: 12px !important;
+  padding-inline: 16px !important;
+  margin-top: 12px;
   color: var(--ant-color-text-tertiary) !important;
-  font-size: var(--ant-font-size-sm) !important;
+  font-size: 13px !important;
+  font-weight: 500;
+  line-height: 20px !important;
+}
+
+/* 首组不留上外边距：顶级项在前（运营域）或分组即首子项（企业域）两种形态 */
+.ant-menu > .ant-menu-item-group:first-child .ant-menu-item-group-title,
+.ant-menu > .ant-menu-item + .ant-menu-item-group .ant-menu-item-group-title {
+  margin-top: 0;
+}
+
+/* 选中项：主色文字加粗 */
+.ant-menu .ant-menu-item-selected {
+  font-weight: 600;
 }
 
 .model-icon {

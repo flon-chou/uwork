@@ -1,5 +1,7 @@
 // 管理端布局壳（console-ui.md §5）：浅色 Sider 240＋品牌区＋入口域扁平分组菜单（分组仅标签）
-// ＋Header（面包屑＋主题切换＋用户区）。
+// ＋Header（面包屑＋主题下拉＋用户区）。
+// 视觉整改（2026-12-01，参考 WorkDeck 工作台）：品牌区独立成块并加底分隔线；菜单项行高与
+// 选中色带全幅铺满侧栏；顶栏只留面包屑与右侧图标区，折叠触发改为骑在侧栏右边框的圆形按钮。
 // 双入口（console-ui.md §2；软件设计 §7.10）：布局壳按入口域只渲染所属域菜单——运营入口（/ops*）
 // 只渲染平台运营组，企业入口（/ent*）只渲染企业管理组；不设域切换器（两域无互链）。
 // 前端路由守卫：当前入口域无令牌即回对应入口登录页（持另一域令牌访问亦同；呈现层，
@@ -17,6 +19,8 @@ import {
   ImportOutlined,
   KeyOutlined,
   LogoutOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
   MoonOutlined,
   ReconciliationOutlined,
   SafetyOutlined,
@@ -27,7 +31,7 @@ import {
   UserOutlined,
   WalletOutlined,
 } from '@ant-design/icons';
-import {Avatar, Breadcrumb, Button, Dropdown, Flex, Layout, Menu, Switch, theme} from 'antd';
+import {Avatar, Breadcrumb, Button, Dropdown, Flex, Layout, Menu, theme} from 'antd';
 import type {ItemType} from 'antd/es/menu/interface';
 import {useQuery} from '@tanstack/react-query';
 import {useMemo, useState} from 'react';
@@ -36,6 +40,11 @@ import {Outlet, useLocation, useNavigate} from 'react-router';
 import {accessToken, clearToken, currentDomain, loginPath, request} from '../api/http';
 import ChangePasswordModal from '../components/ChangePasswordModal';
 import {useThemeMode} from '../theme/ThemeProvider';
+
+/** 顶栏高度：折叠触发按钮与 Header 对齐的基准值。 */
+const HEADER_HEIGHT = 64;
+/** 圆形折叠按钮直径（骑在侧栏右边框上，半径即外溢量）。 */
+const TOGGLE_SIZE = 28;
 
 export type NavNode = {
   group: string | null;
@@ -243,9 +252,11 @@ export default function AdminLayout() {
         aria-label="管理端侧栏"
         width={240}
         collapsible
-        breakpoint="lg"
         collapsedWidth={64}
+        collapsed={siderCollapsed}
+        breakpoint="lg"
         onCollapse={setSiderCollapsed}
+        trigger={null}
         theme={resolved}
         style={{
           display: 'flex',
@@ -256,23 +267,45 @@ export default function AdminLayout() {
           borderRightStyle: 'solid',
           borderRightColor: token.colorBorderSecondary,
         }}>
-        <div style={{flex: 'none', padding: token.paddingSM, display: 'flex', alignItems: 'center', justifyContent: siderCollapsed ? 'center' : 'flex-start', gap: token.marginXS}}>
+        <div
+          style={{
+            flex: 'none',
+            height: HEADER_HEIGHT,
+            paddingInline: siderCollapsed ? 0 : token.paddingMD,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: siderCollapsed ? 'center' : 'flex-start',
+            gap: token.marginSM,
+            borderBottomWidth: 1,
+            borderBottomStyle: 'solid',
+            borderBottomColor: token.colorBorderSecondary,
+          }}>
           <span
             style={{
-              width: 28,
-              height: 28,
-              borderRadius: token.borderRadiusSM,
+              width: 30,
+              height: 30,
+              borderRadius: token.borderRadiusLG,
               background: token.colorPrimary,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               color: token.colorTextLightSolid,
               fontWeight: token.fontWeightStrong,
+              fontSize: token.fontSizeLG,
+              flex: 'none',
             }}>
             U
           </span>
           {!siderCollapsed && (
-            <span style={{fontWeight: token.fontWeightStrong, fontSize: token.fontSizeLG}}>UWork 控制台</span>
+            <span
+              style={{
+                fontWeight: token.fontWeightStrong,
+                fontSize: token.fontSizeHeading4,
+                color: token.colorText,
+                whiteSpace: 'nowrap',
+              }}>
+              UWork 控制台
+            </span>
           )}
         </div>
         {/* 入口域单一菜单（§5.1）：运营入口只渲染平台运营组，企业入口只渲染企业管理组；无域切换器 */}
@@ -290,19 +323,29 @@ export default function AdminLayout() {
             items={siderCollapsed ? flatMenuItems(nav).filter(item => item !== null && item.type !== 'group') : flatMenuItems(nav)}
             selectedKeys={selectedKeys}
             onClick={({key}) => navigate(key)}
-            style={{borderInlineEnd: 'none'}}
+            style={{borderInlineEnd: 'none', paddingBlock: token.paddingMD}}
             styles={{
-              item: {paddingInline: 12, marginInline: 0, width: '100%'},
-              itemIcon: {minWidth: 16, fontSize: 16, marginInlineEnd: 8},
+              item: {
+                height: 44,
+                lineHeight: '44px',
+                paddingInline: token.paddingMD,
+                marginInline: 0,
+                width: '100%',
+                borderRadius: 0,
+                fontSize: token.fontSize + 1,
+              },
+              itemIcon: {minWidth: 16, fontSize: 16, marginInlineEnd: token.marginSM},
             }}
           />
         </nav>
       </Layout.Sider>
-      <Layout style={{minWidth: 0, flex: 1}}>
+      <Layout style={{minWidth: 0, flex: 1, position: 'relative'}}>
         <Layout.Header
           aria-label="管理端顶栏"
           style={{
             flex: 'none',
+            height: HEADER_HEIGHT,
+            lineHeight: `${HEADER_HEIGHT}px`,
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -313,26 +356,53 @@ export default function AdminLayout() {
           }}>
           <Breadcrumb aria-label="面包屑" items={breadcrumbTrail(location.pathname, nav, domainLabel)} />
           <Flex align="center" gap={token.margin}>
-            <Switch
-              checkedChildren={<MoonOutlined />}
-              unCheckedChildren={<SunOutlined />}
-              checked={resolved === 'dark'}
-              onChange={checked => setMode(checked ? 'dark' : 'light')}
-              aria-label="主题切换（下拉可选跟随系统）"
-            />
             <Dropdown menu={themeMenu} placement="bottomRight">
-              {/* 键盘可达（T10）：触发器为真实 Button，替换裸 span cursor */}
-              <Button type="text" icon={resolved === 'dark' ? <MoonOutlined /> : <SunOutlined />}>
-                主题
-              </Button>
+              {/* 单一图标下拉（§5.3）：不再并排 Switch，避免同一能力两套入口 */}
+              <Button
+                type="text"
+                shape="circle"
+                icon={resolved === 'dark' ? <MoonOutlined /> : <SunOutlined />}
+                aria-label="主题切换"
+              />
             </Dropdown>
             <Dropdown menu={userMenu} placement="bottomRight">
-              <Button type="text" icon={<Avatar size="small" icon={<UserOutlined />} />}>
+              <Button
+                type="text"
+                icon={
+                  <Avatar
+                    size={28}
+                    style={{background: token.colorPrimary, color: token.colorTextLightSolid}}
+                    icon={<UserOutlined />}
+                  />
+                }>
                 {domainLabel}
               </Button>
             </Dropdown>
           </Flex>
         </Layout.Header>
+        {/* 折叠触发：骑在侧栏右边框上的圆形按钮（对齐参考工作台），置于顶栏之下 */}
+        <Button
+          aria-label={siderCollapsed ? '展开侧栏' : '收起侧栏'}
+          aria-expanded={!siderCollapsed}
+          shape="circle"
+          icon={siderCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+          onClick={() => setSiderCollapsed(prev => !prev)}
+          style={{
+            position: 'absolute',
+            top: HEADER_HEIGHT + token.marginSM,
+            left: -(TOGGLE_SIZE / 2),
+            zIndex: 12,
+            width: TOGGLE_SIZE,
+            height: TOGGLE_SIZE,
+            minWidth: TOGGLE_SIZE,
+            padding: 0,
+            // 深色下 colorPrimary 落在容器上对比不足，图标取 colorPrimaryText（浅 7.7:1 / 深 6.9:1）
+            color: token.colorPrimaryText,
+            background: token.colorBgContainer,
+            borderColor: token.colorBorder,
+            boxShadow: token.boxShadowTertiary,
+          }}
+        />
         <Layout.Content
           aria-label="管理端主内容"
           style={{

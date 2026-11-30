@@ -5,6 +5,7 @@
 import {generate} from '@ant-design/colors';
 import type {ThemeConfig} from 'antd';
 import {theme} from 'antd';
+import type {MapToken, MappingAlgorithm} from 'antd/es/theme/interface';
 import type {UiPreset} from './presets';
 import {deepSeaGraphite} from './presets';
 
@@ -125,19 +126,21 @@ export function buildComponents(dark: boolean, derived: Record<string, string>, 
   };
 }
 
+/** 暗色链接/主文字补丁：派生链第二参是前一算法的产出（此处必有值——排在 darkAlgorithm 之后）。 */
+function darkLinkAlgorithm(palette: string[]): MappingAlgorithm {
+  return (_seedToken, mapToken) => ({
+    ...(mapToken as MapToken),
+    colorLink: palette[8],
+    colorPrimaryText: palette[8],
+  });
+}
+
 /** 完整主题配置（ThemeProvider 消费；cssVar 桥接 CSS 变量，§13.5）。 */
 export function buildThemeConfig(dark: boolean, preset: UiPreset = deepSeaGraphite): ThemeConfig {
   const seed = dark ? buildDarkTokens(preset) : buildLightTokens(preset);
   const darkPalette = dark ? deriveDarkPalette(preset) : [];
-  const algorithm = dark
-    ? [
-        theme.darkAlgorithm,
-        (token: Parameters<typeof theme.darkAlgorithm>[0]) => ({
-          ...token,
-          colorLink: darkPalette[8],
-          colorPrimaryText: darkPalette[8],
-        }) as ReturnType<typeof theme.darkAlgorithm>,
-      ]
+  const algorithm: ThemeConfig['algorithm'] = dark
+    ? [theme.darkAlgorithm, darkLinkAlgorithm(darkPalette)]
     : [theme.defaultAlgorithm];
   const derived = theme.getDesignToken({
     token: seed,

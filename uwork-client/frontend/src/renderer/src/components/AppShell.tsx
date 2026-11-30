@@ -1,5 +1,5 @@
 import {
-  AppstoreOutlined, BookOutlined, PlusOutlined,
+  AppstoreOutlined, BookOutlined,
   SettingOutlined, TeamOutlined,
 } from "@ant-design/icons";
 import { message } from "antd";
@@ -17,6 +17,7 @@ import { SessionTree } from "./SessionTree";
 import { SettingsNav } from "./SettingsNav";
 import { UsagePopover } from "./UsagePopover";
 import { IconSidebarPanelFilled, IconSidebarPanelOutline } from "./ui/SidebarPanelIcon";
+import { IconNewTask } from "./ui/NewTaskIcon";
 import "./shell.css";
 
 export function isMacPlatform(): boolean {
@@ -128,11 +129,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="uw-brand-mark" aria-hidden="true">U</span>
               <span className="uw-brand-name">UWork</span>
             </div>
-            <button type="button" className={`uw-newchat${inChat ? " uw-newchat-current" : ""}`}
-              onClick={() => void startDraft()} title="新会话">
-              <PlusOutlined />
-              {!collapsed && <span className="uw-newchat-label">新会话</span>}
-              {!collapsed && <span className="uw-newchat-key" aria-hidden="true">{isMac ? "⌘N" : "Ctrl N"}</span>}
+            <button type="button" className="uw-newchat"
+              onClick={() => void startDraft()} title="新建任务">
+              <IconNewTask />
+              {!collapsed && <span className="uw-newchat-label">新建任务</span>}
+              {!collapsed && <span className="uw-newchat-key" aria-hidden="true">{isMac ? "⌘ N" : "Ctrl N"}</span>}
             </button>
             <SessionTree collapsed={collapsed} />
             <nav className="uw-nav" aria-label="主导航">

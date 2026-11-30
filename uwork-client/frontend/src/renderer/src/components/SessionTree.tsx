@@ -122,7 +122,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   // 行点击经官方 onActiveChange 汇到这里（点击与 Alt+数字快捷键；组件无方向键导航路径）
   const activate = (key: string) => {
     if (key.startsWith("space:")) {
-      // 点击工作空间行＝切换展开/收起；进入该空间新建会话走行尾新建钮
+      // 点击工作空间行＝切换展开/收起；进入该空间新建任务走行尾新建钮
       const spaceId = key.slice(6);
       setCollapsedSpaceIds((current) => current.includes(spaceId)
         ? current.filter((id) => id !== spaceId)
@@ -175,7 +175,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
       items.push({
         key,
         group: SPACE_GROUP_IDS.workspaces,
-        // 逐项 className 为官方条目能力：行尾「···」据此让出最右槽位给新建会话钮
+        // 逐项 className 为官方条目能力：行尾「···」据此让出最右槽位给新建任务钮
         className: "uw-workspace-row",
         icon: <WorkspaceIcon icon={space.icon} color={space.color} />,
         label: renamingSpaceId === space.space_id ? (
@@ -210,11 +210,11 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
             >
               <span className="uw-space-node-name">{space.name}</span>
             </button>
-            {/* 新建会话：选中该工作空间并进入新会话草稿；阻止冒泡以免同时触发行切换 */}
+            {/* 新建任务：选中该工作空间并进入新会话草稿；阻止冒泡以免同时触发行切换 */}
             <button
               type="button"
               className="uw-space-new"
-              aria-label={`在工作空间 ${space.name} 新建会话`}
+              aria-label={`在工作空间 ${space.name} 新建任务`}
               onClick={(event) => {
                 event.stopPropagation();
                 void startDraft({ spaceId: space.space_id });
@@ -354,7 +354,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           invalidateSpaces();
         }}
       />
-      {items.length === 0 && <div className="uw-tree-empty">暂无会话，点「新会话」开始</div>}
+      {items.length === 0 && <div className="uw-tree-empty">暂无会话，点「新建任务」开始</div>}
       {waiting !== undefined && (
         <div className="uw-session-waiting" role="status">
           <Typography.Text type="warning">等待工具确认</Typography.Text>

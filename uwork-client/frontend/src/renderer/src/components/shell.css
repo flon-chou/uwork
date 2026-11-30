@@ -56,9 +56,9 @@
   color: var(--uw-text-primary);
   line-height: 1.2;
 }
-/* 新会话＝普通导航行＋快捷键提示（client-ui §2；去实底大按钮）；高亮随侧栏统一内缩 */
+/* 新建任务＝普通导航行＋对话气泡加号图标＋快捷键提示（client-ui §2；去实底大按钮）；高亮随侧栏统一内缩 */
 .uw-newchat {
-  margin: 0 var(--uw-sidebar-gutter) var(--uw-space-2);
+  margin: 0 var(--uw-sidebar-gutter) var(--uw-space-3);
   height: 32px;
   flex: none;
   display: flex;
@@ -79,16 +79,10 @@
   background: var(--uw-nav-item-bg);
   color: var(--uw-text-primary);
 }
-.uw-newchat-current,
-.uw-newchat-current:hover {
-  background: var(--uw-selected-bg);
-  color: var(--uw-selected-fg);
-  font-weight: var(--uw-selected-weight);
-}
-.uw-newchat > .anticon {
+/* 常驻选中态已废除（2026-11-30 裁定）：新建任务是动作钮，不随当前路由呈选中 */
+.uw-newchat > svg {
   width: var(--uw-text-md);
   height: var(--uw-text-md);
-  font-size: var(--uw-text-md);
 }
 .uw-newchat-label {
   flex: 1;

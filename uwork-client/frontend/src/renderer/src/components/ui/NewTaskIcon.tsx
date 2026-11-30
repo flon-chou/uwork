@@ -2,7 +2,7 @@ import type { SVGProps } from "react";
 
 type NewTaskProps = SVGProps<SVGSVGElement> & { size?: number };
 
-/** 新建会话：对话气泡＋加号（与 ChevronIcon 同一套细线风格，stroke 1.5） */
+/** 新建任务：对话气泡＋加号（与 ChevronIcon 同一套细线风格，stroke 1.5） */
 export function IconNewTask({ size = 16, ...props }: NewTaskProps) {
   return (
     <svg

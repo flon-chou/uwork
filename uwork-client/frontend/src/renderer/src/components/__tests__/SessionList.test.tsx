@@ -153,9 +153,9 @@ describe("SessionList（Conversations）", () => {
     expect(screen.queryByRole("button", { name: "拒绝" })).toBeNull();
   });
 
-  it("工作空间行的新建会话钮准备该空间草稿", async () => {
+  it("工作空间行的新建任务钮准备该空间草稿", async () => {
     const { prepareDraft } = renderList();
-    await userEvent.click(await screen.findByRole("button", { name: "在工作空间 公文整理 新建会话" }));
+    await userEvent.click(await screen.findByRole("button", { name: "在工作空间 公文整理 新建任务" }));
     expect(prepareDraft).toHaveBeenCalledWith({ spaceId: "sp1" });
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat"));
   });

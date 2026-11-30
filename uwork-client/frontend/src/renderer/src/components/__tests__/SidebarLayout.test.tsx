@@ -176,7 +176,7 @@ describe("SidebarLayout 会话行（行尾槽位互斥、图标位）", () => {
   });
 });
 
-describe("SidebarLayout 工作空间行（整行切换、新建会话钮、无计数无箭头）", () => {
+describe("SidebarLayout 工作空间行（整行切换、新建任务钮、无计数无箭头）", () => {
   it("行内无任务计数与折叠箭头；点击整行切换展开，不触发进入草稿", async () => {
     const { prepareDraft } = renderTree();
     const row = (await screen.findByRole("button", { name: "工作空间 公文整理" })).closest("li")!;
@@ -202,9 +202,9 @@ describe("SidebarLayout 工作空间行（整行切换、新建会话钮、无�
     expect(await screen.findByRole("button", { name: "工作空间 空空间" })).not.toHaveAttribute("aria-expanded");
   });
 
-  it("新建会话钮进入该空间草稿，且不触发行切换", async () => {
+  it("新建任务钮进入该空间草稿，且不触发行切换", async () => {
     const { prepareDraft } = renderTree();
-    const create = await screen.findByRole("button", { name: "在工作空间 公文整理 新建会话" });
+    const create = await screen.findByRole("button", { name: "在工作空间 公文整理 新建任务" });
     expect(create).toHaveClass("uw-space-new");
     await userEvent.click(create);
     expect(prepareDraft).toHaveBeenCalledWith({ spaceId: "sp1" });

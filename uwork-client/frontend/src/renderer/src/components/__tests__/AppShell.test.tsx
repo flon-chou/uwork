@@ -156,14 +156,10 @@ describe("切换钮避让", () => {
 });
 
 describe("进入会话口径（复核修复）", () => {
-  it.each(["/", "/chat"])("%s 的新会话在位", async (route) => {
+  // 2026-11-30 裁定：新建任务是动作钮，任何路由都不呈常驻选中态
+  it.each(["/", "/chat", "/chat/sess-a/agent-1"])("%s 渲染新建任务行且无常驻选中态", async (route) => {
     renderShell(route);
-    expect(await screen.findByRole("button", { name: /新会话/ })).toHaveClass("uw-newchat-current");
-  });
-
-  it("打开已有会话时新会话不在位", async () => {
-    renderShell("/chat/sess-a/agent-1");
-    expect(await screen.findByRole("button", { name: /新会话/ })).not.toHaveClass("uw-newchat-current");
+    expect(await screen.findByRole("button", { name: /新建任务/ })).not.toHaveClass("uw-newchat-current");
   });
 
   it("任何路由都不渲染全页迁移引导条", async () => {
@@ -172,9 +168,9 @@ describe("进入会话口径（复核修复）", () => {
     expect(screen.queryByTestId("migration-hint")).toBeNull();
   });
 
-  it("「新会话」只准备草稿并进入 /chat，不预建会话", async () => {
+  it("「新建任务」只准备草稿并进入 /chat，不预建会话", async () => {
     renderShell();
-    await userEvent.click(screen.getByRole("button", { name: /新会话/ }));
+    await userEvent.click(screen.getByRole("button", { name: /新建任务/ }));
     expect(prepareDraft).toHaveBeenCalledWith(undefined);
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent("/chat"),
@@ -266,11 +262,11 @@ describe("侧栏折叠（US-CLI-16）", () => {
 });
 
 describe("设置中心外壳", () => {
-  it("设置路由切换左栏导航，不渲染会话列表与新会话", async () => {
+  it("设置路由切换左栏导航，不渲染会话列表与新建任务", async () => {
     renderShell("/settings/models");
     expect(await screen.findByRole("navigation", { name: "设置导航" })).toBeInTheDocument();
     expect(screen.queryByLabelText("会话与空间列表")).toBeNull();
-    expect(screen.queryByRole("button", { name: /新会话/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /新建任务/ })).toBeNull();
   });
 
   it("返回应用回到进入设置前的路由", async () => {
@@ -306,17 +302,17 @@ describe("外壳导航（Q6/Q13）", () => {
   });
 });
 
-describe("新会话导航行与折叠避让（client-ui §2）", () => {
+describe("新建任务导航行与折叠避让（client-ui §2）", () => {
   it("品牌行提供与导航同宽的图标位", () => {
     renderShell();
     expect(document.querySelector(".uw-brand-mark")).toHaveTextContent("U");
   });
 
-  it("新会话是普通导航行并带快捷键提示", () => {
+  it("新建任务是普通导航行并带对话气泡加号图标与快捷键提示", () => {
     Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
     renderShell();
-    const btn = screen.getByRole("button", { name: /新会话/ });
-    expect(btn.textContent).toContain("⌘N");
+    const btn = screen.getByRole("button", { name: /新建任务/ });
+    expect(btn.textContent).toContain("⌘ N");
   });
 
   it("mac 壳层携带切换钮锚点供折叠态页头避让", () => {

@@ -232,7 +232,7 @@ uwork-console/src/
 | 分组 | 菜单项 → 路由 |
 |---|---|
 | （顶级项） | 运营概览 `/ops/overview`（域首页，`/ops` 重定向至此） |
-| 供给 | 制品目录 `/ops/catalog`、专家定义 `/ops/experts` |
+| 供给 | 能力市场 `/ops/capability-market`（插件／技能／连接器三 Tab）、专家定义 `/ops/experts` |
 | 模型 | 模型渠道 `/ops/model/channels`、模型配置 `/ops/models`、套餐管理 `/ops/plan` |
 | 运营 | 运营账号 `/ops/accounts`、对账看板 `/ops/reconcile`、模型不生效率 `/ops/ineffectiveness` |
 | 系统 | 系统设置 `/ops/settings`（左侧分节：登录与注册 `/ops/settings/auth`、邮件服务 `/ops/settings/mail`）、智能体定义导入 `/ops/migration/experts`、组织迁入 `/ops/orgs/migration` |
@@ -263,11 +263,12 @@ uwork-console/src/
 | 形态 | 适用页面 | 容器与结构 |
 |---|---|---|
 | **概览/工作台** | 平台运营概览、企业工作台 | 指标卡网格（MetricCard）+ 健康/待办列表卡 + 快捷入口；不放大表格 |
-| **管理列表** | 制品/专家/成员/审计/对账名单 | PageHeader（主操作）+ 筛选区 + DataTable；详情走 Drawer |
+| **能力市场** | 插件/技能/连接器 | 单入口三 Tab；每 Tab 独立筛选＋卡片网格＋首位新建卡；详情走 Drawer |
+| **管理列表** | 专家/成员/审计/对账名单 | PageHeader（主操作）+ 筛选区 + DataTable；详情走 Drawer |
 | **商业配置** | 模型渠道/模型配置/套餐管理 | PageHeader + 筛选 + 卡片或模型表格；创建与编辑走单个 Drawer |
 | **配置** | 系统设置/组织策略/公告 | 系统设置使用左侧分节＋三段式（状态摘要、设置卡片两列栅格、分节底部固定操作条）；其它配置页保留状态摘要与分区 Form；不套整页 Card，保存反馈说明生效时机 |
 | **详情/版本/diff** | 版本历史、定义 diff、轮次下钻 | **Drawer**（保留列表上下文）或页内 Descriptions；弃页内追加 Card |
-| **向导** | 上传制品、旧智能体导入 | 多步 Modal（≤720）或独立页；步骤态完整 |
+| **向导** | 上传能力版本、旧智能体导入 | 多步 Modal（≤720）或独立页；步骤态完整 |
 | **只读看板** | 对账看板 | Tabs + DataTable/指标卡 + JsonDetail |
 
 ### 5.6 浮层选型规范（Modal / Drawer / 页内）
@@ -332,12 +333,12 @@ uwork-console/src/
 
 - **形态**：概览（指标卡网格 + 健康/待办 + 快捷入口），指标按「市场供给 / 模型商业化 / 治理风险」三组排列，异常组使用状态色与更强数值，不再十卡等权。`/ops` 重定向至此（`/` 与未匹配路径按已持有的域令牌回落，§2）。
 - **内容（元数据级，禁会话正文/提示词/文件正文，REQ-QUALITY-04；指标均须有现成只读源，无源不放）**：
-  - 市场供给：已发布制品数、草稿制品数（`listCapabilities` 按 status）、已发布专家数、草稿专家数（`listExperts` 按 status）。
+  - 市场供给：已发布能力数、草稿能力数（`listCapabilities` 按 status，插件/技能/连接器汇总）、已发布专家数、草稿专家数（`listExperts` 按 status）。
   - 模型商业化：模型渠道总数、启用渠道数（`listChannels` 按 status）；生效价格版本（`getPricing`）、在售套餐数（`listPlans`）、公告提前天数（`getPricingConfig`）。
   - 治理风险：最近每日对账恒等结果（reconcile daily GET）、冻结主体数（reconcile frozen GET）、未配对告警数（reconcile unpaired GET）；差异口径以 daily 恒等为准，不混 hourly 事件口径。
-  - 待办列表：待发布草稿（catalog/experts status=draft）、对账差异主体（reconcile daily）、冻结主体（reconcile frozen）。
-  - 快捷入口：上传制品、发布专家、调整价格、打开对账。
-- **数据来源约束**：只调**列表/只读 GET**（catalog/experts/channels/plans/pricing/pricing-config/reconcile daily·frozen·unpaired/trial-metrics）；**禁调专家/制品 detail（含人设/bindings 正文）与 POST 探活（有副作用）**；不新增后端聚合接口。reconcile 现无 console api 模块（页面内联 request），T17 补 `src/api/reconcile.ts` 只读封装（消费 T09 已登记 GET），属前端不属新后端接口。
+  - 待办列表：待发布能力草稿（capability-market/experts status=draft，能力项标注具体类型）、对账差异主体（reconcile daily）、冻结主体（reconcile frozen）。
+  - 快捷入口：上传能力版本、发布专家、调整价格、打开对账。
+- **数据来源约束**：只调**列表/只读 GET**（capability-market/experts/channels/plans/pricing/pricing-config/reconcile daily·frozen·unpaired/trial-metrics）；**禁调能力/专家 detail（含人设/bindings 正文）与 POST 探活（有副作用）**；不新增后端聚合接口。reconcile 现无 console api 模块（页面内联 request），T17 补 `src/api/reconcile.ts` 只读封装（消费 T09 已登记 GET），属前端不属新后端接口。
 - **本轮不放（无只读源，复审裁定）**：探活失败渠道数（探活为 POST 有副作用）、待重发邀请（需 org ID、无全局列表端点，经组织迁入页查询）、待发布公告数（无明确只读源）。如需这些指标，另登记只读投影接口（演进），不在本轮诱导读正文或造假数据。
 - **交互**：指标卡/待办项点击钻取到对应管理页（带筛选）；loading 骨架；空态精简；失败 Feedback。
 - **验收**：US-PLT-15/16 元数据级口径；渲染真实数据非占位；浅/深对比度达标。
@@ -346,8 +347,9 @@ uwork-console/src/
 
 | 路由 / 文件 | US | 形态 | 布局与关键组件 | 视觉/形态整改（功能接线见 T13/T12） |
 |---|---|---|---|---|
-| `/ops/catalog` CapabilitiesPage | PLT-02/03 | 管理列表 | PageHeader（上传新版本主操作）+ 筛选 Select + DataTable（名称/类型/发布者/状态/操作）+ expandable 版本子表 | 操作列裸 `<a>`→Button link；状态走 StatusTag；版本详情走 DetailDrawer |
-| └ VersionUploadWizard | PLT-02 | 向导 | Modal 720 + Steps 4 步（步骤态完整）+ Form（semver 校验）+ Upload.Dragger；成功 Alert 扫描结论 + sha256/签名等宽 | 发布走 ConfirmChange |
+| `/ops/capability-market` CapabilityMarketPage | PLT-02/03 | 能力市场 | PageHeader + Tabs（插件/技能/连接器，URL `?tab=`）+ 各 Tab 独立筛选与卡片网格 | 弃通用类型下拉与混合表；卡片显示名称/发布者/状态/版本/摘要；首位虚线新建卡；空态/错误态分离 |
+| └ PluginPanel / SkillPanel / ConnectorPanel | PLT-02/03 | 能力列表 | 固定 `kind` 查询；状态筛选＋分页；卡片操作与详情 Drawer | 仅展示后端已有字段，不虚构类别/健康/算子数；创建固定类型 |
+| └ CapabilityDetailDrawer / VersionUploadWizard | PLT-02/03 | 详情/向导 | Drawer 展示能力信息与版本表；上传沿用 Modal 720 + Steps 4 步（semver 校验）+ Upload.Dragger；成功 Alert 扫描结论 + sha256/签名等宽 | 版本操作走 ConfirmChange；「制品 zip」文案仅用于文件 |
 | `/ops/experts` ExpertsPage | PLT-04 | 管理列表 | PageHeader + DataTable（名称/类型/发布者/状态/版本数/操作） | 状态走 StatusTag |
 | └ VersionHistory | PLT-04 | 详情 | **DetailDrawer**：版本 DataTable + 双 Select 结构化 diff | 弃页内追加 Card；diff 可读化 |
 | └ DefinitionEditor | PLT-04 | 详情/编辑 | **DetailDrawer** 720 + Alert 披露 + Tabs（人设 TextArea；bindings/permissions/authorization/team 带校验结构化编辑）；kind 用 Select | 裸 JSON→结构化/带校验 |

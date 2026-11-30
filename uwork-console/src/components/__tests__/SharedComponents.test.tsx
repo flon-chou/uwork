@@ -77,12 +77,12 @@ describe('PageHeader（UI-6 每页统一页头）', () => {
   it('标题 h1 单行省略 + 描述 + 右侧操作区', () => {
     render(
       <PageHeader
-        title="制品目录"
+        title="能力市场"
         description="市场供给管理"
         actions={<button type="button">上传新版本</button>}
       />,
     );
-    const heading = screen.getByRole('heading', {level: 1, name: '制品目录'});
+    const heading = screen.getByRole('heading', {level: 1, name: '能力市场'});
     expect(heading).toBeInTheDocument();
     expect(screen.getByText('市场供给管理')).toBeInTheDocument();
     expect(screen.getByRole('button', {name: '上传新版本'})).toBeInTheDocument();
@@ -110,8 +110,8 @@ describe('PageHeader（UI-6 每页统一页头）', () => {
 describe('MetricCard（UI-5 概览指标卡）', () => {
   it('标签 + 数值 + 说明渲染；点击钻取回调', async () => {
     const onClick = vi.fn();
-    render(<MetricCard label="已发布制品" value={12} hint="点击查看目录" onClick={onClick} />);
-    expect(screen.getByText('已发布制品')).toBeInTheDocument();
+    render(<MetricCard label="已发布能力" value={12} hint="点击查看目录" onClick={onClick} />);
+    expect(screen.getByText('已发布能力')).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('点击查看目录')).toBeInTheDocument();
     await userEvent.click(screen.getByText('12'));

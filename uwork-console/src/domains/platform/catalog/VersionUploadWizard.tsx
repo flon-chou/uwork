@@ -14,11 +14,13 @@ import ConfirmChange from '@/components/ConfirmChange';
 export default function VersionUploadWizard({
   open,
   capabilityId,
+  kindLabel = '能力',
   onCancel,
   onDone,
 }: {
   open: boolean;
   capabilityId: string | null;
+  kindLabel?: string;
   onCancel: () => void;
   onDone: () => void;
 }) {
@@ -68,7 +70,7 @@ export default function VersionUploadWizard({
   return (
     <Modal
       open={open}
-      title="上传新版本（上传→解析→扫描→草稿→发布）"
+      title={`上传${kindLabel}新版本（上传→解析→扫描→草稿→发布）`}
       footer={null}
       onCancel={() => {
         reset();

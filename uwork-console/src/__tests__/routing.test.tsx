@@ -202,7 +202,7 @@ describe('菜单结构与面包屑', () => {
     expect(keys.slice(0, 4)).toEqual([
       '/ops/overview',
       'group-供给',
-      '/ops/catalog',
+      '/ops/capability-market',
       '/ops/experts',
     ]);
   });
@@ -236,9 +236,11 @@ describe('双入口分流', () => {
     expect(currentDomain('/login')).toBe('user');
   });
 
-  it('旧无前缀运营路由不留兼容：落未匹配路径并按令牌回落（不渲染运营页）', async () => {
-    renderApp('/catalog');
-    expect(await screen.findByText('UWork 企业管理')).toBeInTheDocument();
+  it('旧 /ops/catalog 不留兼容：落未匹配路径并按令牌回落', async () => {
+    storeToken('tok-ops', 'ops');
+    stubFetch();
+    renderApp('/ops/catalog');
+    await waitFor(() => expect(screen.getByTestId('current-path')).toHaveTextContent('/ops/overview'));
     expect(screen.queryByText('制品目录')).toBeNull();
   });
 });

@@ -1,6 +1,9 @@
-// 制品目录管理面 API（§3.17 登记；US-PLT-02/03 console 半边）。
+// 能力管理面 API（§3.17 登记；US-PLT-02/03 console 半边）。
 
 import {request} from './http';
+
+export type CapabilityKind = 'skill' | 'connector' | 'plugin';
+export type CapabilityStatus = 'draft' | 'published' | 'retired';
 
 export interface CapabilityVersion {
   id: string;
@@ -9,7 +12,7 @@ export interface CapabilityVersion {
   archive_sha256: string;
   archive_url: string;
   signature: string;
-  status: 'draft' | 'published' | 'retired';
+  status: CapabilityStatus;
   published_at?: string | null;
   created_at?: string | null;
   manifest?: {
@@ -22,11 +25,11 @@ export interface CapabilityVersion {
 
 export interface Capability {
   capability_id: string;
-  kind: 'skill' | 'connector' | 'plugin';
+  kind: CapabilityKind;
   publisher: string;
   display_name: string;
   summary?: string | null;
-  status: 'draft' | 'published' | 'retired';
+  status: CapabilityStatus;
   versions?: CapabilityVersion[];
 }
 
@@ -37,16 +40,23 @@ export interface CapabilityList {
   total: number;
 }
 
-export function listCapabilities(kind?: string, status?: string): Promise<CapabilityList> {
+export function listCapabilities(
+  kind?: CapabilityKind,
+  status?: CapabilityStatus,
+  page = 0,
+  size = 20,
+): Promise<CapabilityList> {
   const params = new URLSearchParams();
   if (kind) params.set('kind', kind);
   if (status) params.set('status', status);
+  if (page > 0) params.set('page', String(page));
+  if (size !== 20) params.set('size', String(size));
   const query = params.toString();
   return request<CapabilityList>(`/api/v1/admin/capabilities${query ? '?' + query : ''}`);
 }
 
 export function createCapability(body: {
-  kind: string;
+  kind: CapabilityKind;
   publisher: string;
   display_name: string;
   summary?: string;

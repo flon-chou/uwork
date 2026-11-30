@@ -176,6 +176,11 @@ interface UworkBridge {
       overrides: Record<string, unknown>;
     }) => Promise<AuthCallResult>;
   };
+  // 窗口态：全屏官方事件桥（切换钮锚点消费；成员可选形与 settings 同——旧桩桥免改）
+  window?: {
+    isFullScreen?: () => Promise<boolean>;
+    onFullscreenChanged?: (listener: (fullscreen: boolean) => void) => () => void;
+  };
   customModels: {
     list: () => Promise<{ status: number; body: { custom_models: CustomModelRow[] } }>;
     providers: () => Promise<{ status: number; body: { providers: ByokProvider[] } }>;

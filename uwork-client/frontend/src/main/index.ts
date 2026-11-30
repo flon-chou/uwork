@@ -25,6 +25,7 @@ import { KernelSupervisor } from "./kernel";
 import { registerWorkspaceIpc } from "./workspace";
 // 阶段 5 T-a07：会话工作台 IPC（SSE 通道＋打断）
 import { registerChatIpc } from "./chat";
+import { attachFullscreenBridge, registerWindowIpc } from "./window-ipc";
 import { configureAppIdentity } from "./app-identity";
 
 configureAppIdentity(app);
@@ -159,6 +160,8 @@ async function bootstrap(): Promise<void> {
   registerCapabilitiesIpc(); // 阶段 5 T-b03：能力市场消费面 IPC
   registerExpertsIpc(); // 阶段 5 T-b08：专家域 IPC
   registerMigrationIpc(); // 阶段 5 T-b09：旧能力迁移向导 IPC
+  // 窗口态 IPC：全屏判定官方事件桥（切换钮锚点消费，见 AppShell）
+  registerWindowIpc(() => (win.isDestroyed() ? null : win));
   // 首帧种子只带明度，避免第二外观轴。
   const persisted = loadDeviceSettings(dataRoot()).settings.appearance;
   const appearanceSeed = persisted.mode === "system"
@@ -177,6 +180,7 @@ async function bootstrap(): Promise<void> {
     backgroundColor: appearanceSeed === "dark" ? "#131813" : "#ece8df",
     webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js") },
   });
+  attachFullscreenBridge(win);
   win.once('ready-to-show', () => {
     win.show();
     // T-d09 冷启动计时移到首帧可显示点（进程起点→首帧可显示），不再以「页面加载完成」冒充

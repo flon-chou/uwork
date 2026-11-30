@@ -86,6 +86,10 @@ beforeEach(() => {
       getAppearance: () => Promise.resolve({ mode: "system" }),
       setAppearance: vi.fn().mockResolvedValue({ mode: "dark" }),
     },
+    window: {
+      isFullScreen: () => Promise.resolve(false),
+      onFullscreenChanged: () => () => {},
+    },
     chat: { prepareDraft, listSessions },
   });
 });
@@ -125,6 +129,29 @@ describe("切换钮避让", () => {
     expect(sidebarToggleLeft(true, false)).toBe(84);
     expect(sidebarToggleLeft(true, true)).toBe(16);
     expect(sidebarToggleLeft(false, false)).toBe(12);
+  });
+
+  it("官方全屏事件推送驱动锚点 84↔16 切换", async () => {
+    const push: Array<(value: boolean) => void> = [];
+    vi.stubGlobal("uwork", {
+      ...window.uwork,
+      window: {
+        isFullScreen: () => Promise.resolve(false),
+        onFullscreenChanged: (cb: (value: boolean) => void) => {
+          push.push(cb);
+          return () => {};
+        },
+      },
+    });
+    Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh)", configurable: true });
+    renderShell();
+    await screen.findByLabelText("会话与空间列表");
+    const shell = screen.getByLabelText("侧栏").parentElement;
+    expect(shell?.style.getPropertyValue("--uw-toggle-left")).toBe("84px");
+    for (const cb of push) cb(true);
+    await waitFor(() => expect(shell?.style.getPropertyValue("--uw-toggle-left")).toBe("16px"));
+    for (const cb of push) cb(false);
+    await waitFor(() => expect(shell?.style.getPropertyValue("--uw-toggle-left")).toBe("84px"));
   });
 });
 

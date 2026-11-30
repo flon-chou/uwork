@@ -134,6 +134,15 @@ const api = {
       overrides: Record<string, unknown>;
     }) => ipcRenderer.invoke("settings:savePreferences", payload),
   },
+  // 窗口态：全屏判定走官方 isFullScreen＋enter/leave-full-screen 事件（窗口态 IPC，window-ipc.ts）
+  window: {
+    isFullScreen: () => ipcRenderer.invoke("window:isFullScreen"),
+    onFullscreenChanged: (listener: (fullscreen: boolean) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, fullscreen: boolean) => listener(fullscreen);
+      ipcRenderer.on("window:fullscreen-changed", handler);
+      return () => ipcRenderer.removeListener("window:fullscreen-changed", handler);
+    },
+  },
   customModels: {
     list: () => ipcRenderer.invoke("customModels:list"),
     providers: () => ipcRenderer.invoke("customModels:providers"),

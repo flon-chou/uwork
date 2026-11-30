@@ -61,13 +61,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       setPersistReady(true);
     }
   }, [persistedCollapsed]);
+  // 全屏判定走官方事件桥（isFullScreen 查询＋enter/leave-full-screen 推送）；
+  // outerWidth/availWidth 启发式在 macOS 全屏下误判（Chromium 工作区口径不稳），已废除
   useEffect(() => {
-    const update = () => setIsFullscreen(
-      window.outerWidth === window.screen.availWidth && window.outerHeight === window.screen.availHeight,
-    );
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
+    void window.uwork.window?.isFullScreen?.().then((value) => setIsFullscreen(value));
+    const off = window.uwork.window?.onFullscreenChanged?.((value) => setIsFullscreen(value));
+    return () => off?.();
   }, []);
   useEffect(() => {
     if (!inSettings) lastAppRoute.current = `${location.pathname}${location.search}`;

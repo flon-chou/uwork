@@ -2,15 +2,19 @@ import type { SVGProps } from "react";
 
 type SidebarPanelProps = SVGProps<SVGSVGElement> & { size?: number };
 
-/** 侧栏面板双态图标（2026-11-30 用户指定，path 原样保留，仅填色改 currentColor 随明暗轴） */
+/**
+ * 侧栏面板双态图标（2026-11-30 用户指定，path 原样保留，仅填色改 currentColor 随明暗轴）。
+ * viewBox 裁齐到内容边界（原 1024 框含四周 12.5% 透明边距，按原框渲染实体偏小），
+ * size 即实体尺寸：14px 渲染时面板高 ≈ macOS 红绿灯圆点直径。
+ */
 
 /** 实心左面板＝收起（侧栏展开态显示，点击折叠） */
-export function IconSidebarPanelFilled({ size = 12, ...props }: SidebarPanelProps) {
+export function IconSidebarPanelFilled({ size = 14, ...props }: SidebarPanelProps) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 1024 1024"
+      viewBox="128 179.2 768 665.6"
       fill="currentColor"
       focusable="false"
       aria-hidden="true"
@@ -24,12 +28,12 @@ export function IconSidebarPanelFilled({ size = 12, ...props }: SidebarPanelProp
 }
 
 /** 描线面板＝展开（侧栏折叠态显示，点击展开） */
-export function IconSidebarPanelOutline({ size = 12, ...props }: SidebarPanelProps) {
+export function IconSidebarPanelOutline({ size = 14, ...props }: SidebarPanelProps) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 1024 1024"
+      viewBox="128 179.2 768 665.6"
       fill="currentColor"
       focusable="false"
       aria-hidden="true"

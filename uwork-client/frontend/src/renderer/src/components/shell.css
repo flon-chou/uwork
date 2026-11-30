@@ -768,7 +768,8 @@
   color: var(--uw-text-primary);
   font-variant-numeric: tabular-nums;
 }
-/* 常驻侧栏切换钮：两态同位（top 10 使 28px 按钮中心与红绿灯圆点中心 y=24 对齐） */
+/* 常驻侧栏切换钮：两态同位（top 10 使 28px 按钮中心与红绿灯圆点中心 y=24 对齐）；
+   恒无底色（2026-11-30 用户裁定），hover 仅变色，避免底块衬小图标 */
 .uw-sidebar-toggle {
   position: fixed;
   z-index: 20;
@@ -787,7 +788,6 @@
   cursor: pointer;
 }
 .uw-sidebar-toggle:hover {
-  background: var(--uw-nav-item-bg);
   color: var(--uw-action-primary-text);
 }
 

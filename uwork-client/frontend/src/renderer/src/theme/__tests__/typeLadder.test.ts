@@ -34,12 +34,12 @@ describe("样式阶梯", () => {
     }
   });
 
-  it("侧栏切换钮为无边框、无投影、无实色底的 no-drag 纯图标按钮", () => {
+  it("侧栏切换钮为无边框、无投影、恒无底色的 no-drag 纯图标按钮，hover 仅变色", () => {
     expect(shellCss).toMatch(/\.uw-sidebar-toggle\s*\{[^}]*-webkit-app-region:\s*no-drag/s);
     expect(shellCss).not.toMatch(/\.uw-sidebar-toggle\s*\{[^}]*border:\s*1px/s);
     expect(shellCss).not.toMatch(/\.uw-sidebar-toggle\s*\{[^}]*box-shadow:/s);
-    expect(shellCss).not.toMatch(/\.uw-sidebar-toggle\s*\{[^}]*background:\s*var\(/s);
-    expect(shellCss).toMatch(/\.uw-sidebar-toggle:hover\s*\{[^}]*background:\s*var\(--uw-nav-item-bg\)/s);
+    expect(shellCss).not.toMatch(/\.uw-sidebar-toggle[^{]*\{[^}]*background:\s*var\(/s);
+    expect(shellCss).toMatch(/\.uw-sidebar-toggle:hover\s*\{[^}]*color:\s*var\(--uw-action-primary-text\)/s);
   });
 
   it("组件层无 !important", () => {

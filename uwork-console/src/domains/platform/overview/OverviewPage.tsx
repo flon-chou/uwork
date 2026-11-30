@@ -3,8 +3,8 @@
 import {CheckCircleFilled} from '@ant-design/icons';
 import {CONTROLS} from '@/theme/controls';
 import {useQuery} from '@tanstack/react-query';
-import {Button, Card, Col, Collapse, Descriptions, Flex, Listy, Row, Select, Typography, theme} from 'antd';
-import {useEffect, useState} from 'react';
+import {Button, Card, Col, Descriptions, Flex, Listy, Row, Select, Typography, theme} from 'antd';
+import {useState} from 'react';
 import {useNavigate} from 'react-router';
 import DataTable from '@/components/DataTable';
 import MetricCard from '@/components/MetricCard';
@@ -33,14 +33,21 @@ function HealthSignal({
   label,
   value,
   abnormal,
+  last = false,
 }: {
   label: string;
   value: string;
   abnormal: boolean;
+  last?: boolean;
 }) {
   const {token} = theme.useToken();
   return (
-    <Col span={8} style={{minWidth: 0}}>
+    <Col
+      span={8}
+      style={{
+        minWidth: 0,
+        borderInlineEnd: last ? undefined : `1px solid ${token.colorBorderSecondary}`,
+      }}>
       <Flex vertical gap={token.marginXS}>
         <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM, whiteSpace: 'nowrap'}}>
           {label}
@@ -62,7 +69,6 @@ export default function OverviewPage() {
   const navigate = useNavigate();
   const {token} = theme.useToken();
   const [month, setMonth] = useState(currentUtcMonth);
-  const [detailOpen, setDetailOpen] = useState(false);
 
   const channels = useQuery({queryKey: ['channels'], queryFn: listChannels});
   const plans = useQuery({queryKey: ['plans'], queryFn: () => listPlans()});
@@ -96,12 +102,6 @@ export default function OverviewPage() {
     .map(query => query.dataUpdatedAt)
     .filter(at => at > 0);
   const dataAsOf = updatedAts.length > 0 ? new Date(Math.min(...updatedAts)) : null;
-
-  useEffect(() => {
-    if (violations.length > 0) {
-      setDetailOpen(true);
-    }
-  }, [violations.length]);
 
   const todos = [
     ...violations.map(text => ({kind: 'failed' as const, text: `每日对账差异：${text}`, path: '/ops/reconcile'})),
@@ -156,6 +156,7 @@ export default function OverviewPage() {
               label="未配对告警"
               value={unpaired.isError ? '不可用' : unpaired.isLoading ? '读取中' : unpairedTotal > 0 ? `${unpairedTotal} 条未配对` : '正常'}
               abnormal={unpaired.isError || unpairedTotal > 0}
+              last
             />
           </Row>
         </Card>
@@ -192,17 +193,15 @@ export default function OverviewPage() {
             onClick={() => navigate('/ops/reconcile')}
           />
         </MetricGrid>
-        {monthly.data && (
-          <Typography.Text type="secondary">
-            本月过渡代开 {monthly.data.transition_grants_excluded_from_revenue} 笔，不计入订单收入。
-          </Typography.Text>
-        )}
 
         <Row gutter={[token.marginLG, token.marginLG]}>
           <Col xs={24} lg={16}>
-            <Card title="风险待办">
+            <Card title="风险待办" style={{height: '100%'}}>
               {todos.length === 0 ? (
-                <Typography.Text type="secondary">暂无风险</Typography.Text>
+                <Flex vertical gap={token.marginXS}>
+                  <Typography.Text>暂无风险</Typography.Text>
+                  <Typography.Text type="secondary">对账、冻结与未配对告警均正常</Typography.Text>
+                </Flex>
               ) : (
                 <Listy
                   items={todos.slice(0, 8)}
@@ -220,7 +219,7 @@ export default function OverviewPage() {
             </Card>
           </Col>
           <Col xs={24} lg={8}>
-            <Card title="商业化概况">
+            <Card title="商业化概况" style={{height: '100%'}}>
               <Descriptions
                 column={1}
                 size="small"
@@ -229,31 +228,22 @@ export default function OverviewPage() {
                   {key: 'models', label: '渠道模型', children: channels.isError ? '数据不可用' : channelModelCount},
                   {key: 'pricing', label: '当前价格版本', children: pricing.isError ? '数据不可用' : `v${pricing.data?.rate_version ?? '—'}`},
                   {key: 'plans', label: '在售套餐', children: plans.isError ? '数据不可用' : onSalePlans},
+                  {key: 'grants', label: '过渡代开', children: monthly.isError ? '数据不可用' : `${monthly.data?.transition_grants_excluded_from_revenue ?? '—'} 笔（不计收入）`},
                 ]}
               />
             </Card>
           </Col>
         </Row>
 
-        <Collapse
-          activeKey={detailOpen ? ['diff'] : []}
-          onChange={keys => setDetailOpen(keys.includes('diff'))}
-          destroyOnHidden
-          items={[{
-            key: 'diff',
-            label: `对账差异明细（${violations.length}）`,
-            children: (
-              <DataTable
-                size="compact"
-                rowKey="key"
-                columns={[{title: '差异描述', dataIndex: 'text', key: 'text', ellipsis: true}]}
-                dataSource={violations.map((text, index) => ({key: `daily-${index}`, text}))}
-                loading={daily.isLoading}
-                emptyText="账目一致，无差异"
-              />
-            ),
-          }]}
-        />
+        <Card title={`对账差异明细（${violations.length}）`}>
+          <DataTable
+            size="compact"
+            rowKey="key"
+            columns={[{title: '差异描述', dataIndex: 'text', key: 'text', ellipsis: true}]}
+            dataSource={violations.map((text, index) => ({key: `daily-${index}`, text}))}
+            emptyText="账目一致，无差异"
+          />
+        </Card>
       </Flex>
     </>
   );

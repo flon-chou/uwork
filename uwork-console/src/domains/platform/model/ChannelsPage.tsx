@@ -1,6 +1,13 @@
+import {
+  ApiOutlined,
+  EditOutlined,
+  EllipsisOutlined,
+  PlayCircleOutlined,
+  StopOutlined,
+} from '@ant-design/icons';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {App, Button, Card, Col, Empty, Flex, Row, Space, Typography, theme} from 'antd';
-import {useState} from 'react';
+import {App, Button, Card, Col, Dropdown, Empty, Flex, Row, Space, Typography, theme} from 'antd';
+import {useState, type ReactNode} from 'react';
 import {
   listChannels,
   patchChannel,
@@ -14,6 +21,18 @@ import ModelIcon from '@/components/ModelIcon';
 import SecretConfiguredTag from '@/components/SecretConfiguredTag';
 import StatusTag from '@/components/StatusTag';
 import ChannelSetupDrawer from './ChannelSetupDrawer';
+
+function ChannelMeta({label, children}: {label: string; children: ReactNode}) {
+  const {token} = theme.useToken();
+  return (
+    <Flex vertical gap={token.marginXXS}>
+      <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+        {label}
+      </Typography.Text>
+      {children}
+    </Flex>
+  );
+}
 
 export default function ChannelsPage() {
   const {message} = App.useApp();
@@ -70,7 +89,7 @@ export default function ChannelsPage() {
     <>
       <PageHeader
         title="模型渠道"
-        description="管理上游供应商连接、密钥与渠道模型；探活仅检查上游连通性，不发用户流量。"
+        description="管理上游供应商连接、凭证与渠道模型。"
         actions={isEmpty ? undefined : (
           <Button type="primary" onClick={openCreate}>
             新建模型渠道
@@ -99,81 +118,110 @@ export default function ChannelsPage() {
             const latestProbe = probes[channel.id];
             const probeAt = latestProbe?.checked_at ?? channel.last_probe_at;
             const probeOk = latestProbe ? latestProbe.ok : channel.last_probe_ok;
-            const httpStatus = latestProbe ? latestProbe.http_status : channel.last_probe_http_status;
-            const latency = latestProbe ? latestProbe.latency_ms : channel.last_probe_latency_ms;
             const modelCount = channel.model_count ?? channel.model_catalog.length;
+            const providerLabel = providerSuffix(channel);
             return (
               <Col key={channel.id} xs={24} sm={12} xl={8}>
                 <Card
                   title={(
                     <Flex align="center" gap={token.marginSM} style={{minWidth: 0, width: '100%'}}>
                       <ModelIcon iconUrl={channel.icon_url} size={40} />
-                      <Flex vertical gap={token.marginXS} style={{minWidth: 0}}>
+                      <Flex align="center" gap={token.marginXXS} style={{minWidth: 0}}>
                         <Typography.Text strong ellipsis style={{fontSize: token.fontSizeLG}}>
                           {channel.name}
                         </Typography.Text>
-                        <Typography.Text type="secondary" ellipsis>
-                          {channel.provider_label || channel.provider}
-                        </Typography.Text>
+                        {providerLabel && (
+                          <Flex align="center" gap={token.marginXXS} style={{minWidth: 0}}>
+                            <Typography.Text type="secondary">·</Typography.Text>
+                            <Typography.Text type="secondary" ellipsis style={{fontSize: token.fontSizeSM}}>
+                              {providerLabel}
+                            </Typography.Text>
+                          </Flex>
+                        )}
                       </Flex>
                     </Flex>
                   )}
                   extra={(
-                    <StatusTag
-                      status={channel.status}
-                      label={channel.status === 'active' ? '已启用' : '已停用'}
-                    />
-                  )}
-                  actions={[
-                    <Button key="manage" type="primary" onClick={() => openChannel(channel)}>
-                      管理
-                    </Button>,
-                    <Button
-                      key="probe"
-                      type="link"
-                      loading={probing === channel.id}
-                      onClick={() => probe(channel.id)}>
-                      探活
-                    </Button>,
-                    <Button
-                      key="status"
-                      type="link"
-                      danger={channel.status === 'active'}
-                      loading={statusPending === channel.id}
-                      onClick={() => toggleStatus(channel)}>
-                      {channel.status === 'active' ? '停用' : '启用'}
-                    </Button>,
-                  ]}>
-                  <Flex vertical gap={token.marginMD}>
-                    <Flex justify="space-between" align="center">
-                      <Typography.Text type="secondary">API 密钥</Typography.Text>
-                      <SecretConfiguredTag
-                        configured={channel.api_key_configured}
-                        updatedAt={channel.updated_at}
+                    <Flex align="center" gap={token.marginXS}>
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label="编辑渠道"
+                        icon={<EditOutlined />}
+                        onClick={() => openChannel(channel)}
                       />
+                      <Dropdown
+                        trigger={['click']}
+                        placement="bottomRight"
+                        menu={{
+                          items: [
+                            {
+                              key: 'probe',
+                              label: '检测连接',
+                              icon: <ApiOutlined />,
+                              disabled: probing === channel.id,
+                            },
+                            {type: 'divider'},
+                            {
+                              key: 'toggle',
+                              label: channel.status === 'active' ? '停用' : '启用',
+                              icon: channel.status === 'active' ? <StopOutlined /> : <PlayCircleOutlined />,
+                              danger: channel.status === 'active',
+                              disabled: statusPending === channel.id,
+                            },
+                          ],
+                          onClick: ({key}) => {
+                            if (key === 'probe') {
+                              void probe(channel.id);
+                            } else if (key === 'toggle') {
+                              void toggleStatus(channel);
+                            }
+                          },
+                        }}>
+                        <Button
+                          type="text"
+                          size="small"
+                          aria-label="更多操作"
+                          icon={<EllipsisOutlined />}
+                        />
+                      </Dropdown>
                     </Flex>
-                    <Flex justify="space-between" align="center">
-                      <Typography.Text type="secondary">模型数量</Typography.Text>
-                      <Space size={token.marginXS}>
-                        <Typography.Text>{modelCount} 个模型</Typography.Text>
-                        {modelCount === 0 && <StatusTag status="pending" label="待完善" />}
-                      </Space>
-                    </Flex>
-                    <Flex vertical gap={token.marginXS}>
-                      <Typography.Text type="secondary">
-                        最近探活：{probeAt ? formatDateTime(probeAt) : '未探活'}
-                      </Typography.Text>
-                      <Flex align="center" gap={token.marginXS}>
-                        <Typography.Text type="secondary">结果</Typography.Text>
+                  )}>
+                  <Flex vertical gap={token.marginMD}>
+                    <Flex gap={token.marginLG} wrap="wrap">
+                      <ChannelMeta label="凭证">
+                        <SecretConfiguredTag
+                          configured={channel.api_key_configured}
+                          updatedAt={channel.updated_at}
+                        />
+                      </ChannelMeta>
+                      <ChannelMeta label="模型">
+                        <Space size={token.marginXS}>
+                          <Typography.Text strong>{modelCount} 个</Typography.Text>
+                          {modelCount === 0 && <StatusTag status="pending" label="待完善" />}
+                        </Space>
+                      </ChannelMeta>
+                      <ChannelMeta label="连接">
                         <StatusTag
                           status={probeOk == null ? 'draft' : probeOk ? 'published' : 'failed'}
-                          label={probeOk == null ? '未探活' : probeOk ? '成功' : '失败'}
+                          label={probeStatusLabel(probeOk)}
                         />
-                        <Typography.Text type="secondary">
-                          HTTP {httpStatus ?? '—'}
-                          {latency !== null && latency !== undefined ? ` · ${latency} ms` : ''}
-                        </Typography.Text>
-                      </Flex>
+                      </ChannelMeta>
+                    </Flex>
+                    <Flex
+                      justify="space-between"
+                      align="center"
+                      style={{
+                        paddingTop: token.paddingSM,
+                        borderTop: `1px solid ${token.colorBorderSecondary}`,
+                      }}>
+                      <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                        最近检查 {probeAt ? formatDateTime(probeAt) : '—'}
+                      </Typography.Text>
+                      <StatusTag
+                        status={channel.status}
+                        label={channel.status === 'active' ? '已启用' : '已停用'}
+                      />
                     </Flex>
                   </Flex>
                 </Card>
@@ -193,6 +241,20 @@ export default function ChannelsPage() {
       />
     </>
   );
+}
+
+function providerDisplayName(channel: Channel) {
+  const label = channel.provider_label || channel.provider;
+  return label.replace(/[（(][^）)]*[）)]/g, '').trim() || label;
+}
+
+function providerSuffix(channel: Channel) {
+  const label = providerDisplayName(channel);
+  return channel.name.includes(label) ? null : label;
+}
+
+function probeStatusLabel(ok: boolean | null) {
+  return ok == null ? '未检查' : ok ? '连接正常' : '连接异常';
 }
 
 function formatDateTime(value: string) {

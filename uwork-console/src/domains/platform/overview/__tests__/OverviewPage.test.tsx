@@ -152,11 +152,13 @@ describe('OverviewPage（UI-5）', () => {
     expect(chargedCard).toHaveTextContent(/24[,]?500/);
     expect(coveredCard).toHaveTextContent('320');
     expect(costCard).toHaveTextContent('4300.50 CNY');
-    expect(screen.getByText('商业化概况')).toBeInTheDocument();
-    expect(screen.getByText('启用渠道')).toBeInTheDocument();
-    expect(screen.getByText('当前价格版本')).toBeInTheDocument();
-    expect(screen.getByText('在售套餐')).toBeInTheDocument();
-    expect(screen.getByText('渠道模型')).toBeInTheDocument();
+    const commerceCard = screen.getByText('商业化概况').closest('.ant-card') as HTMLElement;
+    expect(within(commerceCard).getByText('启用渠道')).toBeInTheDocument();
+    expect(within(commerceCard).getByText('当前价格版本')).toBeInTheDocument();
+    expect(within(commerceCard).getByText('在售套餐')).toBeInTheDocument();
+    expect(within(commerceCard).getByText('渠道模型')).toBeInTheDocument();
+    expect(within(commerceCard).getByText('过渡代开')).toBeInTheDocument();
+    expect(screen.queryByText(/本月过渡代开/)).not.toBeInTheDocument();
   });
 
   it('月度经营读取失败不影响治理与商业化概况', async () => {
@@ -164,7 +166,7 @@ describe('OverviewPage（UI-5）', () => {
       '/api/v1/admin/reconcile/monthly': {status: 500, detail: '月度对账读取失败'},
     });
     const {container} = renderOverview();
-    expect(await screen.findAllByText('数据不可用')).toHaveLength(4);
+    expect(await screen.findAllByText('数据不可用')).toHaveLength(5);
 
     expect(container.querySelectorAll('.ant-statistic')).toHaveLength(4);
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(4);
@@ -173,17 +175,17 @@ describe('OverviewPage（UI-5）', () => {
     expect(screen.getByRole('region', {name: '治理健康摘要'})).toBeInTheDocument();
   });
 
-  it('健康时对账明细默认收起，展开后显示账目一致', async () => {
+  it('无对账差异时仍展示差异区与账目一致空态', async () => {
     stubOverviewFetch();
     renderOverview();
-    const header = await screen.findByText('对账差异明细（0）');
+    await screen.findByText('订单收入');
 
-    expect(screen.queryByText('账目一致，无差异')).not.toBeInTheDocument();
-    await userEvent.click(header);
+    expect(screen.getByText('对账差异明细（0）')).toBeInTheDocument();
     expect(await screen.findByText('账目一致，无差异')).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: /对账差异明细/})).not.toBeInTheDocument();
   });
 
-  it('有对账差异时显示数量并自动展开明细', async () => {
+  it('有对账差异时直接展示明细，不收起', async () => {
     stubOverviewFetch({
       '/api/v1/admin/reconcile/daily': {healthy: false, violations: ['对账差异主体 acct/1']},
     });
@@ -191,6 +193,7 @@ describe('OverviewPage（UI-5）', () => {
 
     expect(await screen.findByText('对账差异明细（1）')).toBeInTheDocument();
     expect(await screen.findByText('对账差异主体 acct/1')).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: /对账差异明细/})).not.toBeInTheDocument();
   });
 
   it('风险待办聚合差异、冻结与未配对并保留钻取', async () => {

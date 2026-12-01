@@ -1,18 +1,33 @@
 package com.uwork.server.modelgateway.adapter.model;
 
-import com.uwork.server.modelgateway.adapter.service.ChannelJson;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import java.util.List;
+import java.util.Set;
 import tools.jackson.core.JsonParser;
 import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.deser.std.StdDeserializer;
 
-/** 渠道目录条目（平台统一模型 → 上游模型标识）。 */
+/** 渠道目录条目（平台统一模型 → 上游模型标识；capabilities 为运营标注的展示标签）。 */
 @JsonDeserialize(using = CatalogEntry.Deserializer.class)
 public record CatalogEntry(
         @JsonProperty("model_id") String modelId,
-        @JsonProperty("upstream_model_id") String upstreamModelId) {
+        @JsonProperty("upstream_model_id") String upstreamModelId,
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        @JsonProperty("capabilities")
+        List<String> capabilities) {
+
+    /** 能力标签登记值（软件设计 §9.5）；仅列表展示，不参与路由、计费与就绪判定。 */
+    public static final List<String> CAPABILITY_ORDER =
+            List.of("text", "thinking", "multimodal", "embedding", "rerank", "speech", "image", "video");
+
+    public static final Set<String> CAPABILITIES = Set.copyOf(CAPABILITY_ORDER);
+
+    public CatalogEntry(String modelId, String upstreamModelId) {
+        this(modelId, upstreamModelId, List.of());
+    }
 
     public CatalogEntry {
         if (modelId == null || modelId.isBlank()) {
@@ -21,6 +36,19 @@ public record CatalogEntry(
         if (upstreamModelId == null || upstreamModelId.isBlank()) {
             throw new IllegalArgumentException("model_catalog.upstream_model_id 必须是非空字符串");
         }
+        capabilities = normalizeCapabilities(capabilities);
+    }
+
+    private static List<String> normalizeCapabilities(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return List.of();
+        }
+        for (String value : values) {
+            if (value == null || !CAPABILITIES.contains(value)) {
+                throw new IllegalArgumentException("model_catalog.capabilities 含未登记值：" + value);
+            }
+        }
+        return CAPABILITY_ORDER.stream().filter(values::contains).toList();
     }
 
     /** 严格解码：拒绝数字标识与未登记字段，避免 Jackson 标量强转掩盖契约错误。 */
@@ -36,12 +64,14 @@ public record CatalogEntry(
             validateShape(node);
             return new CatalogEntry(
                     node.path("model_id").asText(),
-                    node.path("upstream_model_id").asText());
+                    node.path("upstream_model_id").asText(),
+                    readCapabilities(node.path("capabilities")));
         }
     }
 
     /** 已登记字段（越界字段拒绝；§9.5 防线）。 */
-    static final java.util.Set<String> CATALOG_ENTRY_FIELDS = java.util.Set.of("model_id", "upstream_model_id");
+    static final java.util.Set<String> CATALOG_ENTRY_FIELDS =
+            java.util.Set.of("model_id", "upstream_model_id", "capabilities");
 
     /** 目录条目形状校验（service 层与反序列化器共用；model 层自有，不反向依赖 service）。 */
     public static void validateShape(tools.jackson.databind.JsonNode node) {
@@ -57,6 +87,28 @@ public record CatalogEntry(
         if (!upstreamId.isTextual() || upstreamId.asText().isBlank()) {
             throw new IllegalArgumentException("model_catalog.upstream_model_id 必须是非空字符串");
         }
+        tools.jackson.databind.JsonNode capabilities = node.path("capabilities");
+        if (!capabilities.isMissingNode() && !capabilities.isNull()) {
+            if (!capabilities.isArray()) {
+                throw new IllegalArgumentException("model_catalog.capabilities 必须是数组");
+            }
+            for (tools.jackson.databind.JsonNode capability : capabilities) {
+                if (!capability.isTextual() || !CAPABILITIES.contains(capability.asText())) {
+                    throw new IllegalArgumentException("model_catalog.capabilities 含未登记值");
+                }
+            }
+        }
+    }
+
+    public static List<String> readCapabilities(JsonNode node) {
+        if (node == null || !node.isArray()) {
+            return List.of();
+        }
+        java.util.List<String> values = new java.util.ArrayList<>();
+        for (JsonNode value : node) {
+            values.add(value.asText());
+        }
+        return values;
     }
 
     private static void rejectUnknownFields(

@@ -50,6 +50,7 @@ function channelFixture(overrides: Record<string, unknown> = {}) {
     provider: 'deepseek',
     provider_label: 'DeepSeek',
     icon_url: 'https://cloud.test/model-icons/deepseek.svg',
+    base_url: 'https://api.deepseek.com/v1',
     model_catalog: [{model_id: 'deepseek-chat', upstream_model_id: 'deepseek-chat'}],
     model_count: 1,
     custom_base_url: null,
@@ -70,6 +71,7 @@ function customChannelFixture(overrides: Record<string, unknown> = {}) {
     name: '私有模型渠道',
     provider: 'company-private',
     provider_label: '自定义',
+    base_url: 'https://private.example/v1',
     custom_base_url: 'https://private.example/v1',
     custom_protocol: 'anthropic',
     model_catalog: [{model_id: 'company-model', upstream_model_id: 'vendor-model'}],
@@ -467,7 +469,9 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
       name: '主渠道（新）',
       api_key: 'sk-rotate-only',
     });
-    expect(await screen.findByLabelText('API 密钥（留空则不变更）')).toHaveValue('');
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', {name: '编辑连接'})).not.toBeInTheDocument(),
+    );
     expect(container.innerHTML).not.toContain('sk-rotate-only');
   });
 
@@ -545,13 +549,44 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     const upstreamInput = await screen.findByLabelText('上游模型 ID deepseek-chat');
     await userEvent.clear(upstreamInput);
     await userEvent.type(upstreamInput, 'deepseek-chat-v2');
-    await userEvent.click(screen.getByRole('button', {name: '保存上游 ID'}));
+    fireEvent.blur(upstreamInput);
 
     await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
     const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
     expect(target).toBe('/api/v1/admin/channels/ch1/models/deepseek-chat');
     expect(requestBody([target, init])).toEqual({upstream_model_id: 'deepseek-chat-v2'});
     expect(screen.getByDisplayValue('deepseek-chat')).toHaveAttribute('readonly');
+  });
+
+  it('能力标签可多选标注且只提交 capabilities', async () => {
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return jsonResponse(
+          200,
+          channelFixture({
+            model_catalog: [{
+              model_id: 'deepseek-chat',
+              upstream_model_id: 'deepseek-chat',
+              capabilities: ['text', 'thinking'],
+            }],
+          }),
+        );
+      }
+      return jsonResponse(200, [channelFixture()]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage(<ChannelsPage />);
+    await screen.findByText('主渠道');
+    await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+    await userEvent.click(await screen.findByLabelText('能力 deepseek-chat'));
+    await userEvent.click(await screen.findByText('深度思考'));
+
+    await waitFor(() => expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(1));
+    const [target, init] = callsWithMethod(fetchMock, 'PATCH')[0];
+    expect(target).toBe('/api/v1/admin/channels/ch1/models/deepseek-chat');
+    expect(requestBody([target, init])).toEqual({capabilities: ['thinking']});
+    const addedRow = screen.getByRole('row', {name: /deepseek-chat/});
+    expect(await within(addedRow).findByText('深度思考')).toBeInTheDocument();
   });
 
   it('移除渠道模型调用单条删除接口且不提交整表 PATCH', async () => {
@@ -565,6 +600,8 @@ describe('ChannelsPage（US-PLT-05）', {timeout: 60_000}, () => {
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
+    const addedRow = await screen.findByRole('row', {name: /deepseek-chat/});
+    expect(within(addedRow).getByLabelText('能力 deepseek-chat')).toBeInTheDocument();
     await userEvent.click(await screen.findByRole('button', {name: '移除模型 deepseek-chat'}));
 
     await waitFor(() =>
@@ -799,18 +836,23 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
-    await userEvent.click(await screen.findByRole('button', {name: '手动添加模型'}));
+    await userEvent.click(await screen.findByRole('tab', {name: '所有可用模型'}));
+    await waitFor(() => expect(screen.getByRole('button', {name: '同步模型'})).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', {name: '手动添加模型'}));
     await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'shared-upstream');
     await userEvent.clear(screen.getByLabelText('手动平台模型 ID'));
     await userEvent.type(screen.getByLabelText('手动平台模型 ID'), 'platform-a');
     await userEvent.click(screen.getByRole('button', {name: '添加手动模型'}));
+    await userEvent.click(screen.getByRole('tab', {name: '已添加模型'}));
     expect(await screen.findByLabelText('平台模型 ID platform-a')).toBeInTheDocument();
 
+    await userEvent.click(screen.getByRole('tab', {name: '所有可用模型'}));
     await userEvent.click(screen.getByRole('button', {name: '手动添加模型'}));
     await userEvent.type(screen.getByLabelText('手动上游模型 ID'), 'shared-upstream');
     await userEvent.clear(screen.getByLabelText('手动平台模型 ID'));
     await userEvent.type(screen.getByLabelText('手动平台模型 ID'), 'platform-b');
     await userEvent.click(screen.getByRole('button', {name: '添加手动模型'}));
+    await userEvent.click(screen.getByRole('tab', {name: '已添加模型'}));
     expect(await screen.findByLabelText('平台模型 ID platform-b')).toBeInTheDocument();
   });
 
@@ -858,43 +900,6 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     ]);
     expect(screen.getByRole('checkbox', {name: 'model-a'})).toBeEnabled();
     expect(screen.getByRole('checkbox', {name: 'model-b'})).toBeDisabled();
-  });
-
-  it('候选可关联已有平台模型并保持不同上游 ID', async () => {
-    const addedBodies: Record<string, unknown>[] = [];
-    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
-      const target = String(url);
-      if (target === '/api/v1/admin/models') {
-        return jsonResponse(200, [adminModelFixture()]);
-      }
-      if (target.endsWith('/models/sync')) {
-        return jsonResponse(200, {
-          channel_id: 'chan-1',
-          synced_at: '2026-11-24T00:00:00Z',
-          candidates: [{upstream_model_id: 'vendor-model', already_added: false, model_ids: []}],
-        });
-      }
-      if (target.endsWith('/models') && init?.method === 'POST') {
-        addedBodies.push(requestBody([target, init]));
-        return jsonResponse(200, {channel_id: 'chan-1', added: 1, skipped: 0});
-      }
-      throw new Error(`未预期的请求：${target}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    renderPage(<ModelPicker channelId="chan-1" autoSync={false} />);
-    await userEvent.click(screen.getByRole('button', {name: '同步模型'}));
-    const checkbox = await screen.findByRole('checkbox', {name: 'vendor-model'});
-    await userEvent.click(checkbox);
-    const row = screen.getByRole('row', {name: /vendor-model/});
-    await userEvent.click(within(row).getByRole('radio', {name: '关联已有平台模型'}));
-    await userEvent.click(screen.getByLabelText('vendor-model 关联平台模型'));
-    await userEvent.click(await screen.findByText('现有模型（existing-model）'));
-    await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
-
-    expect(await screen.findByText('已添加 1，跳过 0')).toBeInTheDocument();
-    expect(addedBodies).toEqual([
-      {models: [{model_id: 'existing-model', upstream_model_id: 'vendor-model'}]},
-    ]);
   });
 
   it('全选只选择当前搜索与未添加筛选结果', async () => {
@@ -1014,11 +1019,12 @@ describe('ModelPicker 与渠道模型接线（US-PLT-05）', {timeout: 60_000}, 
     renderPage(<ChannelsPage />);
     await screen.findByText('主渠道');
     await userEvent.click(screen.getByRole('button', {name: '编辑渠道'}));
-    await userEvent.click(await screen.findByRole('button', {name: '同步模型'}));
+    await userEvent.click(await screen.findByRole('tab', {name: '所有可用模型'}));
     await userEvent.click(await screen.findByRole('checkbox', {name: 'model-a'}));
     await userEvent.click(screen.getByRole('button', {name: '添加所选'}));
 
     expect(await screen.findByText('已添加 1，跳过 0')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', {name: '已添加模型'}));
     expect(await screen.findByLabelText('平台模型 ID model-a')).toHaveAttribute('readonly');
     expect(callsWithMethod(fetchMock, 'PATCH')).toHaveLength(0);
   });

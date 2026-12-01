@@ -226,7 +226,7 @@
 | 模型渠道 | `PATCH /api/v1/admin/channels/{id}` | 重命名、轮换密钥、启停；自定义渠道可改地址与协议 |
 | 模型渠道 | `POST /api/v1/admin/channels/{id}/models/sync` | 同步候选，只读上游 |
 | 模型渠道 | `POST /api/v1/admin/channels/{id}/models`、`DELETE /api/v1/admin/channels/{id}/models/{model_id}` | 批量添加与单条移除 |
-| 模型渠道 | `PATCH /api/v1/admin/channels/{id}/models/{model_id}` | 只编辑上游模型 ID；平台模型 ID 不在请求中出现 |
+| 模型渠道 | `PATCH /api/v1/admin/channels/{id}/models/{model_id}` | 受理上游模型 ID 或运营标注的能力标签（至少一项）；平台模型 ID 不在请求中出现 |
 | 模型 | `GET /api/v1/admin/models` | 聚合模型列表、状态、用户价格与供应商成本价 |
 | 模型 | `PUT /api/v1/admin/models/{model_id}/defaults` | 只受理上架状态、默认思考档；`default_window_ratio` 为已删除字段，携带即 400 |
 | 模型 | `POST /api/v1/admin/model-prices` | 发布用户价格，模型从列表选择 |

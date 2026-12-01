@@ -6,13 +6,14 @@ import java.time.Instant;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 渠道卡片与编辑抽屉视图，密钥只回已配置状态。 */
+/** 渠道卡片与编辑抽屉视图，密钥只回已配置状态；base_url 为适配器或自定义配置解析后的生效地址。 */
 public record ChannelResponse(
         String id,
         String name,
         String provider,
         String provider_label,
         String icon_url,
+        String base_url,
         String status,
         boolean api_key_configured,
         int model_count,
@@ -26,7 +27,7 @@ public record ChannelResponse(
         Instant updated_at) {
 
     public static ChannelResponse of(
-            ChannelDO row, String providerLabel, String iconUrl, ObjectMapper mapper) {
+            ChannelDO row, String providerLabel, String iconUrl, String baseUrl, ObjectMapper mapper) {
         JsonNode catalog;
         try {
             catalog = mapper.readTree(row.modelCatalogJson());
@@ -39,6 +40,7 @@ public record ChannelResponse(
                 row.provider(),
                 providerLabel,
                 iconUrl,
+                baseUrl,
                 row.status(),
                 row.apiKeyCipher() != null && row.apiKeyCipher().length > 0,
                 catalog.size(),

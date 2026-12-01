@@ -21,9 +21,12 @@ class ChannelResponseTest {
                 "cipher".getBytes(StandardCharsets.UTF_8), "[]", "active",
                 null, null, null, null, null);
 
-        assertThat(ChannelResponse.of(known, "DeepSeek", "/model-icons/deepseek.svg", new ObjectMapper())
+        assertThat(ChannelResponse.of(
+                known, "DeepSeek", "/model-icons/deepseek.svg", "https://api.deepseek.com/v1", new ObjectMapper())
                 .icon_url()).isEqualTo("/model-icons/deepseek.svg");
-        assertThat(ChannelResponse.of(custom, "company-private", null, new ObjectMapper())
-                .icon_url()).isNull();
+        ChannelResponse customView = ChannelResponse.of(
+                custom, "company-private", null, "https://example.com/v1", new ObjectMapper());
+        assertThat(customView.icon_url()).isNull();
+        assertThat(customView.base_url()).isEqualTo("https://example.com/v1");
     }
 }

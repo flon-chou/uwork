@@ -162,7 +162,8 @@ public class ChannelModelSyncService {
             if (model == null) {
                 throw new IllegalArgumentException("models 元素必须是非空对象");
             }
-            CatalogEntry entry = new CatalogEntry(model.modelId(), model.upstreamModelId());
+            CatalogEntry entry = new CatalogEntry(
+                    model.modelId(), model.upstreamModelId(), model.capabilities());
             boolean duplicate = merged.stream().anyMatch(existing -> existing.modelId().equals(entry.modelId()));
             if (duplicate) {
                 skipped++;
@@ -188,10 +189,17 @@ public class ChannelModelSyncService {
         return new BatchResult(channel.id(), added, skipped);
     }
 
-    /** 只替换上游模型标识，平台模型 ID 由路径寻址且不可修改。 */
+    /** 按需替换上游模型标识与能力标注；平台模型 ID 由路径寻址且不可修改。 */
     @Transactional
-    public void updateUpstreamModelId(String channelId, String modelId, String upstreamModelId) {
-        CatalogEntry replacement = new CatalogEntry(modelId, upstreamModelId);
+    public void updateModel(
+            String channelId, String modelId, String upstreamModelId, List<String> capabilities) {
+        if (upstreamModelId == null && capabilities == null) {
+            throw new IllegalArgumentException("至少提供 upstream_model_id 或 capabilities");
+        }
+        String nextUpstream = upstreamModelId == null ? null : upstreamModelId.trim();
+        if (nextUpstream != null && nextUpstream.isEmpty()) {
+            throw new IllegalArgumentException("upstream_model_id 必须为非空字符串");
+        }
         ChannelDO channel = admin.findForUpdate(channelId);
         List<CatalogEntry> catalog = readCatalogStrict(channel.modelCatalogJson());
         CatalogEntry before = catalog.stream()
@@ -199,6 +207,10 @@ public class ChannelModelSyncService {
                 .findFirst()
                 .orElseThrow(() -> new ApiException(
                         ApiError.GATEWAY_MODEL_NOT_FOUND, HttpStatus.NOT_FOUND, "渠道模型不存在：" + modelId));
+        CatalogEntry replacement = new CatalogEntry(
+                modelId,
+                nextUpstream == null ? before.upstreamModelId() : nextUpstream,
+                capabilities == null ? before.capabilities() : capabilities);
         List<CatalogEntry> updated = catalog.stream()
                 .map(entry -> entry.modelId().equals(modelId) ? replacement : entry)
                 .toList();
@@ -213,7 +225,9 @@ public class ChannelModelSyncService {
                         "model_ids", modelIds(updated),
                         "model_id", modelId,
                         "before_upstream_model_id", before.upstreamModelId(),
-                        "after_upstream_model_id", upstreamModelId));
+                        "after_upstream_model_id", replacement.upstreamModelId(),
+                        "before_capabilities", before.capabilities(),
+                        "after_capabilities", replacement.capabilities()));
     }
 
     /** 移除平台模型映射；空目录明确不再参与路由，审计只记录模型标识与数量，不记录密钥。 */

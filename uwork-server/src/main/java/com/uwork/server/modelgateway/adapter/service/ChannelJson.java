@@ -11,7 +11,8 @@ import tools.jackson.databind.ObjectMapper;
 /** model_catalog 的 JSON 结构校验与强类型转换。 */
 public final class ChannelJson {
 
-    private static final Set<String> CATALOG_ENTRY_FIELDS = Set.of("model_id", "upstream_model_id");
+    private static final Set<String> CATALOG_ENTRY_FIELDS =
+            Set.of("model_id", "upstream_model_id", "capabilities");
 
     private ChannelJson() {}
 
@@ -47,7 +48,8 @@ public final class ChannelJson {
                 for (JsonNode element : node) {
                     entries.add(new CatalogEntry(
                             textOrNull(element.path("model_id")),
-                            textOrNull(element.path("upstream_model_id"))));
+                            textOrNull(element.path("upstream_model_id")),
+                            CatalogEntry.readCapabilities(element.path("capabilities"))));
                 }
             }
             return entries;

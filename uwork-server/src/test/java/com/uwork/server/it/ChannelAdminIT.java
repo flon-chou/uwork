@@ -102,6 +102,7 @@ class ChannelAdminIT extends ItBase {
                     .andExpect(jsonPath("$.model_count").value(0))
                     .andExpect(jsonPath("$.custom_base_url").value(upstreamUrl(upstream)))
                     .andExpect(jsonPath("$.custom_protocol").value("openai"))
+                    .andExpect(jsonPath("$.base_url").value(upstreamUrl(upstream)))
                     .andExpect(jsonPath("$.model_catalog").isArray())
                     .andExpect(jsonPath("$.updated_at").isString())
                     .andReturn();
@@ -110,8 +111,8 @@ class ChannelAdminIT extends ItBase {
             assertThat(response).doesNotContain(key, "priority", "weight", "retry_policy", "param_mapping");
             JsonNode created = JSON.readTree(response);
             assertThat(created.propertyNames()).containsExactlyInAnyOrder(
-                    "id", "name", "provider", "provider_label", "icon_url", "status", "api_key_configured",
-                    "model_count", "custom_base_url", "custom_protocol", "model_catalog",
+                    "id", "name", "provider", "provider_label", "icon_url", "base_url", "status",
+                    "api_key_configured", "model_count", "custom_base_url", "custom_protocol", "model_catalog",
                     "last_probe_at", "last_probe_ok", "last_probe_http_status",
                     "last_probe_latency_ms", "updated_at");
             assertThat(hits.get()).isEqualTo(1);

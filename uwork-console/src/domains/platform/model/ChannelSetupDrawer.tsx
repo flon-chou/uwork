@@ -1,13 +1,18 @@
 import {useQuery} from '@tanstack/react-query';
+import {EditOutlined} from '@ant-design/icons';
 import {
   Alert,
   App,
   Button,
+  Card,
   Descriptions,
   Flex,
   Input,
+  Modal,
+  Select,
   Space,
   Steps,
+  Tabs,
   Typography,
   theme,
 } from 'antd';
@@ -24,6 +29,7 @@ import {
   type Channel,
   type ChannelPatchRequest,
   type ChannelProtocol,
+  type ModelCapability,
 } from '@/api/model';
 import {formatApiError} from '@/api/http';
 import DataTable from '@/components/DataTable';
@@ -34,6 +40,7 @@ import StatusTag from '@/components/StatusTag';
 import ChannelConnectionForm from './ChannelConnectionForm';
 import ModelPicker from './ModelPicker';
 import ProviderCards from './ProviderCards';
+import {MODEL_CAPABILITY_OPTIONS} from './modelCapabilities';
 import {
   ADDED_COLUMNS,
   ADDED_LIST_HEIGHT,
@@ -164,6 +171,32 @@ export default function ChannelSetupDrawer({
     }
   };
 
+  const commitUpstream = (entry: CatalogEntry) => {
+    const draft = upstreamDrafts[entry.model_id];
+    if (draft === undefined || !draft.trim()) {
+      setUpstreamDrafts(previous => ({...previous, [entry.model_id]: entry.upstream_model_id}));
+      return;
+    }
+    void saveUpstream(entry);
+  };
+
+  const saveCapabilities = async (entry: CatalogEntry, capabilities: ModelCapability[]) => {
+    if (!currentChannel) {
+      return;
+    }
+    setSavingModel(entry.model_id);
+    setError(null);
+    try {
+      const next = await updateChannelModel(currentChannel.id, entry.model_id, {capabilities});
+      setCurrentChannel(next);
+      onSaved(next);
+    } catch (cause) {
+      setError(formatFailure(cause, '能力标签更新失败，请稍后重试'));
+    } finally {
+      setSavingModel(null);
+    }
+  };
+
   const removeModel = async (entry: CatalogEntry) => {
     if (!currentChannel) {
       return;
@@ -257,16 +290,18 @@ export default function ChannelSetupDrawer({
       width={CHANNEL_DRAWER_WIDTH}
       onClose={close}
       footer={footer}>
-      <Flex vertical gap={token.marginLG}>
-        <Steps
-          size="small"
-          current={editing ? 2 : step}
-          items={[
-            {title: '选择供应商'},
-            {title: '配置连接'},
-            {title: '添加渠道模型'},
-          ]}
-        />
+      <Flex vertical gap={token.marginLG} style={{height: '100%', minHeight: 0}}>
+        {!editing && (
+          <Steps
+            size="small"
+            current={step}
+            items={[
+              {title: '选择供应商'},
+              {title: '配置连接'},
+              {title: '添加渠道模型'},
+            ]}
+          />
+        )}
         {error && (
           <Alert
             type="error"
@@ -305,7 +340,7 @@ export default function ChannelSetupDrawer({
           />
         )}
         {step === 2 && currentChannel && (
-          <Flex vertical gap={token.marginLG}>
+          <Flex vertical gap={token.marginLG} className="channel-models-fill">
             {!editing && (
               <Alert
                 type="success"
@@ -314,115 +349,119 @@ export default function ChannelSetupDrawer({
               />
             )}
             {editing && (
-              <Flex vertical gap={token.marginMD}>
-                <ConnectionSummary channel={currentChannel} />
-                <Space wrap>
-                  <Button onClick={() => setConnectionEditing(previous => !previous)}>
-                    {connectionEditing ? '收起连接编辑' : '编辑连接'}
-                  </Button>
-                  <Button loading={probing} onClick={probe}>
-                    探活
-                  </Button>
-                  <Button
-                    danger={currentChannel.status === 'active'}
-                    loading={statusPending}
-                    onClick={toggleStatus}>
-                    {currentChannel.status === 'active' ? '停用渠道' : '启用渠道'}
-                  </Button>
-                </Space>
-                {connectionEditing && (
-                  <ChannelConnectionForm
-                    key={`${currentChannel.id}-${connectionEditing}`}
-                    channel={currentChannel}
-                    provider={currentChannel.provider}
-                    onPreflight={preflightChannel}
-                    onCreate={created}
-                    onSave={saveConnection}
-                  />
-                )}
-              </Flex>
+              <ConnectionCard
+                channel={currentChannel}
+                probing={probing}
+                statusPending={statusPending}
+                onProbe={probe}
+                onToggleStatus={toggleStatus}
+                onEdit={() => setConnectionEditing(true)}
+              />
             )}
-            <Typography.Title level={5} style={{marginBottom: 0}}>
-              渠道模型
-            </Typography.Title>
-            <ModelPicker
-              key={currentChannel.id}
-              channelId={currentChannel.id}
-              iconUrl={currentChannel.icon_url}
-              onAdded={modelsAdded}
-            />
-            <Typography.Title level={5} style={{marginBottom: 0}}>
-              已添加模型
-            </Typography.Title>
-            <DataTable<CatalogEntry>
-              rowKey="model_id"
-              size="compact"
-              pagination={false}
-              emptyText="尚未添加渠道模型"
-              dataSource={currentChannel.model_catalog}
-              scroll={{x: CHANNEL_CONTENT_WIDTH, y: ADDED_LIST_HEIGHT}}
-              columns={[
+            <Tabs
+              className="channel-models-tabs"
+              defaultActiveKey="added"
+              items={[
                 {
-                  title: '平台模型 ID',
-                  key: 'model_id',
-                  width: ADDED_COLUMNS.platformId,
-                  render: (_, entry) => (
-                    <Flex align="center" gap={token.marginXS}>
-                      <ModelIcon
-                        iconUrl={currentChannel.icon_url}
-                        size={20}
+                  key: 'added',
+                  label: '已添加模型',
+                  children: (
+                    <div className="channel-model-list-fill">
+                      <DataTable<CatalogEntry>
+                        rowKey="model_id"
+                        size="compact"
+                        pagination={false}
+                        emptyText="尚未添加渠道模型"
+                        dataSource={currentChannel.model_catalog}
+                        scroll={{x: CHANNEL_CONTENT_WIDTH, y: ADDED_LIST_HEIGHT}}
+                        columns={[
+                          {
+                            title: '平台模型 ID',
+                            key: 'model_id',
+                            width: ADDED_COLUMNS.platformId,
+                            render: (_, entry) => (
+                              <Flex align="center" gap={token.marginXS}>
+                                <ModelIcon
+                                  iconUrl={currentChannel.icon_url}
+                                  size={20}
+                                />
+                                <Input
+                                  aria-label={`平台模型 ID ${entry.model_id}`}
+                                  value={entry.model_id}
+                                  readOnly
+                                />
+                              </Flex>
+                            ),
+                          },
+                          {
+                            title: '上游模型 ID',
+                            key: 'upstream_model_id',
+                            width: ADDED_COLUMNS.upstream,
+                            render: (_, entry) => (
+                              <Input
+                                aria-label={`上游模型 ID ${entry.model_id}`}
+                                value={upstreamDrafts[entry.model_id] ?? entry.upstream_model_id}
+                                disabled={savingModel === entry.model_id}
+                                onChange={event =>
+                                  setUpstreamDrafts(previous => ({
+                                    ...previous,
+                                    [entry.model_id]: event.target.value,
+                                  }))
+                                }
+                                onBlur={() => commitUpstream(entry)}
+                                onPressEnter={event => event.currentTarget.blur()}
+                              />
+                            ),
+                          },
+                          {
+                            title: '能力',
+                            key: 'capability',
+                            width: ADDED_COLUMNS.capability,
+                            render: (_, entry) => (
+                              <Select<ModelCapability[]>
+                                aria-label={`能力 ${entry.model_id}`}
+                                mode="multiple"
+                                size="small"
+                                value={entry.capabilities ?? []}
+                                disabled={savingModel === entry.model_id}
+                                onChange={capabilities => void saveCapabilities(entry, capabilities)}
+                                options={MODEL_CAPABILITY_OPTIONS}
+                                maxTagCount={2}
+                                placeholder="未标注"
+                                style={{width: '100%'}}
+                              />
+                            ),
+                          },
+                          {
+                            title: '操作',
+                            key: 'actions',
+                            width: ADDED_COLUMNS.actions,
+                            render: (_, entry) => (
+                              <Button
+                                type="link"
+                                danger
+                                aria-label={`移除模型 ${entry.model_id}`}
+                                disabled={savingModel === entry.model_id}
+                                onClick={() => removeModel(entry)}>
+                                移除模型
+                              </Button>
+                            ),
+                          },
+                        ]}
                       />
-                      <Input
-                        aria-label={`平台模型 ID ${entry.model_id}`}
-                        value={entry.model_id}
-                        readOnly
-                      />
-                    </Flex>
+                    </div>
                   ),
                 },
                 {
-                  title: '上游模型 ID',
-                  key: 'upstream_model_id',
-                  width: ADDED_COLUMNS.upstream,
-                  render: (_, entry) => (
-                    <Input
-                      aria-label={`上游模型 ID ${entry.model_id}`}
-                      value={upstreamDrafts[entry.model_id] ?? entry.upstream_model_id}
-                      disabled={savingModel === entry.model_id}
-                      onChange={event =>
-                        setUpstreamDrafts(previous => ({
-                          ...previous,
-                          [entry.model_id]: event.target.value,
-                        }))
-                      }
+                  key: 'all',
+                  label: '所有可用模型',
+                  children: (
+                    <ModelPicker
+                      key={currentChannel.id}
+                      channelId={currentChannel.id}
+                      iconUrl={currentChannel.icon_url}
+                      onAdded={modelsAdded}
                     />
-                  ),
-                },
-                {
-                  title: '操作',
-                  key: 'actions',
-                  width: ADDED_COLUMNS.actions,
-                  render: (_, entry) => (
-                    <Space>
-                      <Button
-                        type="link"
-                        loading={savingModel === entry.model_id}
-                        disabled={
-                          !upstreamDrafts[entry.model_id]?.trim() ||
-                          upstreamDrafts[entry.model_id] === entry.upstream_model_id
-                        }
-                        onClick={() => saveUpstream(entry)}>
-                        保存上游 ID
-                      </Button>
-                      <Button
-                        type="link"
-                        danger
-                        aria-label={`移除模型 ${entry.model_id}`}
-                        disabled={savingModel === entry.model_id}
-                        onClick={() => removeModel(entry)}>
-                        移除模型
-                      </Button>
-                    </Space>
                   ),
                 },
               ]}
@@ -430,59 +469,111 @@ export default function ChannelSetupDrawer({
           </Flex>
         )}
       </Flex>
+      {editing && currentChannel && (
+        <Modal
+          open={connectionEditing}
+          title="编辑连接"
+          width={560}
+          footer={null}
+          destroyOnHidden
+          onCancel={() => setConnectionEditing(false)}>
+          <ChannelConnectionForm
+            key={`${currentChannel.id}-${connectionEditing}`}
+            channel={currentChannel}
+            provider={currentChannel.provider}
+            onPreflight={preflightChannel}
+            onCreate={created}
+            onSave={saveConnection}
+            onSaved={() => setConnectionEditing(false)}
+          />
+        </Modal>
+      )}
     </DetailDrawer>
   );
 }
 
-function ConnectionSummary({channel}: {channel: Channel}) {
+function ConnectionCard({
+  channel,
+  probing,
+  statusPending,
+  onProbe,
+  onToggleStatus,
+  onEdit,
+}: {
+  channel: Channel;
+  probing: boolean;
+  statusPending: boolean;
+  onProbe: () => void;
+  onToggleStatus: () => void;
+  onEdit: () => void;
+}) {
+  const {token} = theme.useToken();
   return (
-    <Descriptions
-      size="small"
-      column={1}
-      items={[
-        {key: 'name', label: '渠道名称', children: channel.name},
-        {
-          key: 'provider',
-          label: '供应商',
-          children: (
-            <Flex align="center" gap={8}>
-              <ModelIcon
-                iconUrl={channel.icon_url}
-                size={20}
-              />
-              <span>{channel.provider_label || channel.provider}</span>
-            </Flex>
-          ),
-        },
-        {
-          key: 'url',
-          label: 'API 地址',
-          children: channel.custom_base_url ?? '由模型适配器提供',
-        },
-        {
-          key: 'protocol',
-          label: '连接协议',
-          children: channel.custom_protocol ? protocolLabel(channel.custom_protocol) : '由模型适配器提供',
-        },
-        {
-          key: 'key',
-          label: 'API 密钥',
-          children: (
-            <SecretConfiguredTag configured={channel.api_key_configured} updatedAt={channel.updated_at} />
-          ),
-        },
-        {
-          key: 'status',
-          label: '状态',
-          children: (
-            <StatusTag
-              status={channel.status}
-              label={channel.status === 'active' ? '已启用' : '已停用'}
-            />
-          ),
-        },
-      ]}
-    />
+    <Card size="small">
+      <Flex justify="space-between" align="flex-start" gap={token.marginSM}>
+        <Descriptions
+          size="small"
+          column={2}
+          style={{flex: 1}}
+          items={[
+            {
+              key: 'provider',
+              label: '供应商',
+              children: (
+                <Flex align="center" gap={8}>
+                  <ModelIcon
+                    iconUrl={channel.icon_url}
+                    size={20}
+                  />
+                  <span>{channel.provider_label || channel.provider}</span>
+                </Flex>
+              ),
+            },
+            {
+              key: 'url',
+              label: 'API 地址',
+              children: (
+                <Flex vertical gap={2}>
+                  <Typography.Text>{channel.base_url ?? channel.custom_base_url ?? '—'}</Typography.Text>
+                  {channel.custom_protocol && (
+                    <Typography.Text type="secondary">{protocolLabel(channel.custom_protocol)}</Typography.Text>
+                  )}
+                </Flex>
+              ),
+            },
+            {
+              key: 'key',
+              label: 'API 密钥',
+              children: (
+                <SecretConfiguredTag configured={channel.api_key_configured} updatedAt={channel.updated_at} />
+              ),
+            },
+            {
+              key: 'status',
+              label: '状态',
+              children: (
+                <StatusTag
+                  status={channel.status}
+                  label={channel.status === 'active' ? '已启用' : '已停用'}
+                />
+              ),
+            },
+          ]}
+        />
+        <Button type="text" aria-label="编辑连接" icon={<EditOutlined />} onClick={onEdit} />
+      </Flex>
+      <Space wrap style={{marginTop: token.marginMD}}>
+        <Button loading={probing} onClick={onProbe}>
+          探活
+        </Button>
+        <Button
+          danger={channel.status === 'active'}
+          loading={statusPending}
+          onClick={onToggleStatus}>
+          {channel.status === 'active' ? '停用渠道' : '启用渠道'}
+        </Button>
+      </Space>
+    </Card>
   );
 }
 

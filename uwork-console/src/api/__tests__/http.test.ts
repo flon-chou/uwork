@@ -11,6 +11,7 @@ import {
   updateModelDefaults,
   type AdminModel,
   type Channel,
+  type ModelCapability,
 } from '../model';
 import {createPlan, updatePlan, type Plan} from '../plan';
 import {
@@ -131,6 +132,7 @@ describe('模型商业化域 API', () => {
     provider: 'deepseek',
     provider_label: 'DeepSeek',
     icon_url: 'https://cloud.test/model-icons/deepseek.svg',
+    base_url: 'https://api.deepseek.com/v1',
     model_catalog: [{model_id: 'deepseek-chat', upstream_model_id: 'deepseek-chat'}],
     model_count: 1,
     custom_base_url: null,
@@ -216,7 +218,7 @@ describe('模型商业化域 API', () => {
     expect(channel.custom_protocol).toBeNull();
     expect(channel.last_probe_latency_ms).toBe(86);
     expectTypeOf<Channel['model_catalog']>().toEqualTypeOf<
-      Array<{model_id: string; upstream_model_id: string}>
+      Array<{model_id: string; upstream_model_id: string; capabilities?: ModelCapability[]}>
     >();
     expectTypeOf<Channel['last_probe_latency_ms']>().toEqualTypeOf<number | null>();
   });

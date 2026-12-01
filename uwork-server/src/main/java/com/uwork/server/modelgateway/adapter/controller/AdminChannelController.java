@@ -191,6 +191,7 @@ public class AdminChannelController {
     private ChannelResponse toResponse(
             ChannelDO row, jakarta.servlet.http.HttpServletRequest request) {
         return ChannelResponse.of(row, channelAdmin.providerLabel(row.provider()),
-                icons.iconUrl(row.provider(), request), mapper);
+                icons.iconUrl(row.provider(), request),
+                channelAdmin.runtimeConfig(row).baseUrl(), mapper);
     }
 }

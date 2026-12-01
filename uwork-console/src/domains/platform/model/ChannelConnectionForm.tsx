@@ -10,7 +10,6 @@ import {
 } from '@/api/model';
 import {formatApiError} from '@/api/http';
 import {FormGrid, FormGridFull} from '@/components/FormGrid';
-import SecretConfiguredTag from '@/components/SecretConfiguredTag';
 import {CUSTOM_PROVIDER} from './ProviderCards';
 
 export interface ChannelConnectionFormProps {
@@ -19,6 +18,7 @@ export interface ChannelConnectionFormProps {
   onPreflight: (body: ChannelPreflightRequest) => Promise<ProbeResult>;
   onCreate: (body: ChannelCreateRequest) => Promise<Channel>;
   onSave?: (id: string, body: ChannelPatchRequest) => Promise<Channel>;
+  onSaved?: () => void;
 }
 
 interface ConnectionValues {
@@ -35,6 +35,7 @@ export default function ChannelConnectionForm({
   onPreflight,
   onCreate,
   onSave,
+  onSaved,
 }: ChannelConnectionFormProps) {
   const {message} = App.useApp();
   const {token} = theme.useToken();
@@ -137,6 +138,7 @@ export default function ChannelConnectionForm({
       await onSave(channel.id, patch);
       form.setFieldValue('api_key', '');
       message.success('渠道连接已更新');
+      onSaved?.();
     } catch (cause) {
       setError(
         formatFailure(
@@ -168,13 +170,6 @@ export default function ChannelConnectionForm({
       }}
       onFinish={submit}>
       <Flex vertical gap={token.marginLG}>
-        {editing && (
-          <Alert
-            type="info"
-            showIcon
-            title="API 密钥永不回显；留空表示不变更。修改自定义地址时必须同时提供新密钥。"
-          />
-        )}
         <FormGrid>
           {custom && !editing && (
             <Form.Item
@@ -317,9 +312,6 @@ export default function ChannelConnectionForm({
               placeholder={editing ? '已配置——留空保持不变' : undefined}
             />
           </Form.Item>
-        )}
-        {editing && channel && (
-          <SecretConfiguredTag configured={channel.api_key_configured} updatedAt={channel.updated_at} />
         )}
         {error && <Alert type="error" showIcon title={error} />}
         {preflightOk && <Alert type="success" showIcon title="连接测试通过" />}

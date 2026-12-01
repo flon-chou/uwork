@@ -521,7 +521,9 @@ class ChannelModelSyncIT extends ItBase {
         "{\"models\":[{\"model_id\":\"valid\",\"upstream_model_id\":\"up\"},"
                 + "{\"model_id\":123,\"upstream_model_id\":\"bad\"}]}",
         "{\"models\":[{\"model_id\":\"valid\",\"upstream_model_id\":\"up\"},"
-                + "{\"model_id\":\"blank\",\"upstream_model_id\":\" \"}]}"
+                + "{\"model_id\":\"blank\",\"upstream_model_id\":\" \"}]}",
+        "{\"models\":[{\"model_id\":\"valid\",\"upstream_model_id\":\"up\","
+                + "\"capabilities\":[\"bogus\"]}]}"
     })
     void batchRejectsInvalidRequestsWithoutPartialWrite(String body) throws Exception {
         mvc.perform(post("/api/v1/admin/channels/{id}/models", channelId)
@@ -560,6 +562,44 @@ class ChannelModelSyncIT extends ItBase {
         assertThat(auditMetadata("admin.channel.models.updated"))
                 .contains("platform-a")
                 .doesNotContain(TEST_KEY, "api_key", "cipher");
+    }
+
+    @Test
+    void capabilitiesCanBeAnnotatedAndCleared() throws Exception {
+        addModels(channelId,
+                "{\"models\":[{\"model_id\":\"platform-a\",\"upstream_model_id\":\"upstream-a\"}]}");
+
+        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"capabilities\":[\"thinking\",\"multimodal\",\"text\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.model_catalog[0].upstream_model_id").value("upstream-a"))
+                .andExpect(jsonPath("$.model_catalog[0].capabilities.length()").value(3))
+                .andExpect(jsonPath("$.model_catalog[0].capabilities[0]").value("text"))
+                .andExpect(jsonPath("$.model_catalog[0].capabilities[1]").value("thinking"))
+                .andExpect(jsonPath("$.model_catalog[0].capabilities[2]").value("multimodal"));
+        assertThat(auditMetadata("admin.channel.models.updated"))
+                .contains("\"after_capabilities\": [\"text\", \"thinking\", \"multimodal\"]");
+
+        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"capabilities\":[]}"))
+                .andExpect(status().isOk());
+        assertThat(storedCatalog(channelId).get(0).has("capabilities")).isFalse();
+
+        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"capabilities\":[\"bogus\"]}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/v1/admin/channels/{id}/models/{model_id}", channelId, "platform-a")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+        assertThat(storedCatalog(channelId).get(0).has("capabilities")).isFalse();
     }
 
     @Test

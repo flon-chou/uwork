@@ -55,10 +55,11 @@ public class ChannelModelController {
             @PathVariable("model_id") String modelId,
             @Valid @RequestBody ChannelModelPatchRequest request,
             jakarta.servlet.http.HttpServletRequest httpRequest) {
-        syncService.updateUpstreamModelId(id, modelId, request.upstream_model_id());
+        syncService.updateModel(id, modelId, request.upstream_model_id(), request.capabilities());
         ChannelDO row = channelAdmin.find(id);
         return ChannelResponse.of(row, channelAdmin.providerLabel(row.provider()),
-                icons.iconUrl(row.provider(), httpRequest), mapper);
+                icons.iconUrl(row.provider(), httpRequest),
+                channelAdmin.runtimeConfig(row).baseUrl(), mapper);
     }
 
     @DeleteMapping("/{model_id}")

@@ -7,19 +7,19 @@ export const CHANNEL_DRAWER_WIDTH = 880;
 /** 抽屉内容区宽＝抽屉宽 − 左右内边距 24×2。 */
 export const CHANNEL_CONTENT_WIDTH = CHANNEL_DRAWER_WIDTH - 48;
 
-/** 候选表列宽：勾选／上游模型 ID／添加方式／平台模型。 */
+/** 候选表列宽：勾选／上游模型 ID／平台模型 ID。 */
 export const CANDIDATE_COLUMNS = {
   selection: 48,
-  upstream: 240,
-  mode: 296,
-  platform: 248,
+  upstream: 300,
+  platform: 484,
 } as const;
 
-/** 已添加模型表列宽：平台模型 ID／上游模型 ID／操作。 */
+/** 已添加模型表列宽：平台模型 ID／上游模型 ID／能力／操作。 */
 export const ADDED_COLUMNS = {
-  platformId: 240,
-  upstream: 382,
-  actions: 210,
+  platformId: 224,
+  upstream: 248,
+  capability: 260,
+  actions: 100,
 } as const;
 
 /** 列表滚动区高度（表格内部滚动，抽屉体只滚上方固定区）。 */

@@ -5,9 +5,21 @@ import {request} from './http';
 export type ChannelStatus = 'active' | 'disabled';
 export type ChannelProtocol = 'openai' | 'anthropic';
 
+/** 运营标注的模型能力标签（展示用途，不参与路由与计费）。 */
+export type ModelCapability =
+  | 'text'
+  | 'thinking'
+  | 'multimodal'
+  | 'embedding'
+  | 'rerank'
+  | 'speech'
+  | 'image'
+  | 'video';
+
 export interface CatalogEntry {
   model_id: string;
   upstream_model_id: string;
+  capabilities?: ModelCapability[];
 }
 
 /** 上游同步候选包含模型标识、平台映射与目录状态，不携带渠道凭据。 */
@@ -35,6 +47,7 @@ export interface Channel {
   provider: string;
   provider_label: string;
   icon_url: string | null;
+  base_url: string | null;
   model_catalog: CatalogEntry[];
   model_count: number;
   custom_base_url: string | null;
@@ -79,7 +92,8 @@ export interface ChannelPreflightRequest {
 }
 
 export interface ChannelModelPatchRequest {
-  upstream_model_id: string;
+  upstream_model_id?: string;
+  capabilities?: ModelCapability[];
 }
 
 export interface ProbeResult {

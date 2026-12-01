@@ -75,3 +75,56 @@ body {
   height: 100%;
   object-fit: contain;
 }
+
+/* 渠道抽屉模型区：列表占满剩余高度，Tab 内容下方不留白 */
+.channel-models-fill {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.channel-models-tabs {
+  flex: 1;
+  min-height: 0;
+}
+
+.channel-models-tabs .ant-tabs-body-holder {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.channel-models-tabs .ant-tabs-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.channel-models-tabs .ant-tabs-content-active {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.channel-model-list-fill {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.channel-model-list-fill :is(.ant-table-wrapper, .ant-spin-nested-loading, .ant-spin-container, .ant-table, .ant-table-container) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.channel-model-list-fill .ant-table-body {
+  flex: 1;
+  min-height: 0;
+  max-height: none !important;
+}

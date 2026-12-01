@@ -1,7 +1,7 @@
 /** 聊天工作台页面（聊天窗口重设计 Task 12；计划 §14 Step5；设计 §5/§12.4/§17/§18）。
 
 只消费 useActiveChat 的唯一 store（ChatWorkspace 持 hook 单实例，本页不重复归并）：
-- Bubble.List/ChatView 渲染块编排；Welcome/Prompts 仅新会话空态；
+- Bubble.List/ChatView 渲染块编排；新会话空态＝hero＋输入卡＋预置网格同簇（不渲染标题行）；
 - 发送走 chat.send（草稿首轮由 hook 内部迁移 owner/session 并 replace 导航，不清 store）；
 - 停止＝chat.stop 一次收口；模型切换＝chat.setModel({sessionId, model_id})，不取凭据配置；
 - 历史分页滚动触顶自动加载（chat.history＋fromHistory 前插 store＋scrollHeight 锚定校正，U-1）；
@@ -715,41 +715,96 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         if (question !== undefined) setValue(question.label);
       }} />
   );
+  const composerNode = (
+    <ChatComposer
+      value={value} onChange={setValue}
+      onSubmit={(text) => (editTarget !== null ? submitEdit() : send(text))}
+      onInterrupt={() => void chat.stop()}
+      models={visibleModels} modelId={modelId} onModelChange={(next) => void changeModel(next)}
+      spaces={pickerSpaces} spaceId={effectiveSpaceId} onSpaceChange={setSpaceId}
+      onSpacesChanged={() => {
+        void spacesQuery.refetch();
+        invalidateSidebar(queryClient);
+      }}
+      spacesLoading={spacesQuery.isPending} spacesLoadError={spacesQuery.isError}
+      onSpacesRetry={() => void spacesQuery.refetch()}
+      spaceLocked={sessionId !== null}
+      running={generating && !awaitingPermission && !waitingAdmission}
+      awaitingConfirmation={awaitingPermission}
+      waitingAdmission={waitingAdmission}
+      // 编辑流/恢复态禁发送（loading 复用：发送按钮保持可访问名且置灰，不换成打断）
+      loading={modelsQuery.isPending || editBusy || editLocked}
+      editingHint={editTarget !== null ? "重新发送将覆盖此消息之后的回复。" : null}
+      onCancelEdit={cancelEdit}
+      attachments={attachments}
+      onAttachmentPick={() => { void window.uwork.attachments?.pick?.().then(refreshAttachments); }}
+      onAttachmentRemove={(attachmentId) => {
+        void window.uwork.attachments?.remove?.(attachmentId).then(refreshAttachments);
+      }}
+      modelSwitching={switchingModel}
+      catalogUnavailable={catalogUnavailable}
+      permissionMode={permissionMode}
+      onPermissionModeChange={(next) => void changePermissionMode(next)}
+      policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
+    />
+  );
+  const askSlotNode = visibleAsks.length > 0 ? (
+    <div className="uw-chat-hitl-slot">
+      <AskUserCard
+        asks={visibleAsks}
+        submitting={askSubmitting}
+        onSubmit={(payload) => { void submitAnswers(payload); }}
+        onInterrupt={() => void chat.stop()}
+      />
+    </div>
+  ) : null;
 
   return (
     <div className={`uw-chat${emptyDraft ? " uw-chat-empty-page" : ""}`}>
-      <div className="uw-chat-head uw-drag">
-        <WorkspaceIcon icon={headerSpace?.icon ?? null} color={headerSpace?.color ?? null} />
-        <span className="uw-chat-title">{sessionId === null ? "新会话" : currentSession?.name || "新会话"}</span>
-        {editLocked && (
-          <Typography.Text type="warning" role="status" className="uw-chat-editing-banner">
-            {editLockLabel}
-          </Typography.Text>
-        )}
-        {statusIcon !== null && (
-          <span
-            className={`uw-chat-status is-${statusIcon.tone}`}
-            role="img"
-            aria-label={statusIcon.label}
-          >
-            {statusIcon.icon}
-          </span>
-        )}
-        {waitingAdmission && savedDecisions !== null && (
-          <Button size="small" onClick={retryAdmission}>重试</Button>
-        )}
-      </div>
+      {emptyDraft ? (
+        // 空态不渲染会话标题行（七轮反馈 R7）：窗口拖拽改由顶缘透明条承担
+        <div className="uw-chat-empty-drag uw-drag" aria-hidden />
+      ) : (
+        <div className="uw-chat-head uw-drag">
+          <WorkspaceIcon icon={headerSpace?.icon ?? null} color={headerSpace?.color ?? null} />
+          <span className="uw-chat-title">{sessionId === null ? "新会话" : currentSession?.name || "新会话"}</span>
+          {editLocked && (
+            <Typography.Text type="warning" role="status" className="uw-chat-editing-banner">
+              {editLockLabel}
+            </Typography.Text>
+          )}
+          {statusIcon !== null && (
+            <span
+              className={`uw-chat-status is-${statusIcon.tone}`}
+              role="img"
+              aria-label={statusIcon.label}
+            >
+              {statusIcon.icon}
+            </span>
+          )}
+          {waitingAdmission && savedDecisions !== null && (
+            <Button size="small" onClick={retryAdmission}>重试</Button>
+          )}
+        </div>
+      )}
       <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>
         <div className="uw-chat-col" ref={listRef}>
           {loadingEarlier && (
             <div className="uw-chat-earlier-status" role="status">正在加载更早消息…</div>
           )}
           {emptyDraft ? (
+            // 空态同簇：hero 紧贴输入卡上方，预置网格随列下沿（七轮反馈 R7）
             <div aria-label="新会话空态" className="uw-chat-empty">
-              <p className="uw-chat-empty-hello">
-                {accountName !== "" ? `${greeting()}，${accountName}` : greeting()}
-              </p>
-              <h1 className="uw-chat-empty-title">今天还有什么想推进的?</h1>
+              <div className="uw-chat-empty-stack">
+                <div className="uw-chat-empty-hero">
+                  <p className="uw-chat-empty-hello">
+                    {accountName !== "" ? `${greeting()}，${accountName}` : greeting()}
+                  </p>
+                  <h1 className="uw-chat-empty-title">今天还有什么想推进的?</h1>
+                </div>
+                <div className="uw-chat-empty-composer">{askSlotNode ?? composerNode}</div>
+                <div className="uw-chat-empty-prompts">{promptsNode}</div>
+              </div>
             </div>
           ) : (
             <EditGateContext.Provider value={editLocked}>
@@ -780,51 +835,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           />
         </div>
       )}
-      {visibleAsks.length > 0 ? (
-        <div className="uw-chat-hitl-slot">
-          <AskUserCard
-            asks={visibleAsks}
-            submitting={askSubmitting}
-            onSubmit={(payload) => { void submitAnswers(payload); }}
-            onInterrupt={() => void chat.stop()}
-          />
-        </div>
-      ) : (
-      <ChatComposer
-        value={value} onChange={setValue}
-        onSubmit={(text) => (editTarget !== null ? submitEdit() : send(text))}
-        onInterrupt={() => void chat.stop()}
-        models={visibleModels} modelId={modelId} onModelChange={(next) => void changeModel(next)}
-        spaces={pickerSpaces} spaceId={effectiveSpaceId} onSpaceChange={setSpaceId}
-        onSpacesChanged={() => {
-          void spacesQuery.refetch();
-          invalidateSidebar(queryClient);
-        }}
-        spacesLoading={spacesQuery.isPending} spacesLoadError={spacesQuery.isError}
-        onSpacesRetry={() => void spacesQuery.refetch()}
-        spaceLocked={sessionId !== null}
-        running={generating && !awaitingPermission && !waitingAdmission}
-        awaitingConfirmation={awaitingPermission}
-        waitingAdmission={waitingAdmission}
-        // 编辑流/恢复态禁发送（loading 复用：发送按钮保持可访问名且置灰，不换成打断）
-        loading={modelsQuery.isPending || editBusy || editLocked}
-        editingHint={editTarget !== null ? "重新发送将覆盖此消息之后的回复。" : null}
-        onCancelEdit={cancelEdit}
-        attachments={attachments}
-        onAttachmentPick={() => { void window.uwork.attachments?.pick?.().then(refreshAttachments); }}
-        onAttachmentRemove={(attachmentId) => {
-          void window.uwork.attachments?.remove?.(attachmentId).then(refreshAttachments);
-        }}
-        modelSwitching={switchingModel}
-        catalogUnavailable={catalogUnavailable}
-        permissionMode={permissionMode}
-        onPermissionModeChange={(next) => void changePermissionMode(next)}
-        policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
-      />
-      )}
-      {emptyDraft && (
-        <div className="uw-chat-empty-prompts">{promptsNode}</div>
-      )}
+      {!emptyDraft && (askSlotNode ?? composerNode)}
       <ModelManagementModal open={modelManageOpen} onClose={() => setModelManageOpen(false)} />
     </div>
   );

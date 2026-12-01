@@ -181,20 +181,30 @@ afterEach(() => {
 });
 
 describe("Chat 会话工作台（新桥）", () => {
-  it("新会话空态使用 Welcome 与 Prompts，输入框可用", async () => {
+  it("新会话空态：hero＋输入卡＋预置网格同簇，无会话标题行", async () => {
     stubChat();
     renderWorkspace(["/chat"]);
     expect(screen.getByLabelText("新会话空态")).toBeInTheDocument();
     expect(screen.getByText("试试这样开始")).toBeInTheDocument();
     expect(await screen.findByPlaceholderText("输入问题或任务")).toBeEnabled();
-    // 五轮重排：整页空态容器＋pills 在输入卡之后（问候容器内不再含 pills）
     expect(document.querySelector(".uw-chat-empty-page")).not.toBeNull();
+    // 七轮反馈 R7：空态不渲染会话标题行，窗口拖拽改由顶缘透明条承担
+    expect(document.querySelector(".uw-chat-head")).toBeNull();
+    expect(document.querySelector(".uw-chat-empty-drag.uw-drag")).not.toBeNull();
+    // 同簇：hero→输入卡→预置网格同一居中列，且 DOM 序一致
+    const stack = document.querySelector(".uw-chat-empty-stack");
+    const hero = document.querySelector(".uw-chat-empty-hero");
     const composer = document.querySelector(".uw-composer-shell");
     const prompts = document.querySelector(".uw-chat-empty-prompts");
+    expect(stack).not.toBeNull();
+    expect(hero).not.toBeNull();
     expect(composer).not.toBeNull();
     expect(prompts).not.toBeNull();
-    expect(prompts!.compareDocumentPosition(composer!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-    expect(document.querySelector(".uw-chat-empty .ant-prompts")).toBeNull();
+    expect(stack!.contains(hero)).toBe(true);
+    expect(stack!.contains(composer)).toBe(true);
+    expect(stack!.contains(prompts)).toBe(true);
+    expect(hero!.compareDocumentPosition(composer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(composer!.compareDocumentPosition(prompts!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("进入会话经外部切换屏障：snapshot→消息落地→open/attachReady", async () => {

@@ -277,3 +277,15 @@ describe("用户气泡样式契约（七轮反馈）", () => {
     expect(css).not.toMatch(/\.uw-chat-user-bubble \.x-markdown/);
   });
 });
+
+describe("空态布局样式契约（七轮反馈）", () => {
+  const chatCss = () => readFileSync(`${process.cwd()}/src/renderer/src/pages/chat.css`, "utf8");
+
+  it("空态同簇：hero/输入卡/预置网格共列，顶缘拖拽条在位", () => {
+    const css = chatCss();
+    expect(css).toMatch(/\.uw-chat-empty-stack\s*\{[^}]*flex-direction:\s*column/s);
+    expect(css).toMatch(/\.uw-chat-empty-stack\s*\{[^}]*gap:\s*var\(--uw-space-4\)/s);
+    expect(css).toMatch(/\.uw-chat-empty-hero\s*\{/);
+    expect(css).toMatch(/\.uw-chat-empty-drag\s*\{[^}]*height:\s*28px/s);
+  });
+});

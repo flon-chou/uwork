@@ -139,20 +139,35 @@ html[data-uw-font-size="large"] .uw-chat {
   position: relative;
   z-index: 1;
 }
-.uw-chat-empty-page .uw-chat-head {
-  background: transparent;
-  border-bottom-color: transparent;
+/* 空态顶缘拖拽条（2026-12-02 七轮反馈）：空态不渲染会话标题行，
+   窗口拖拽改由顶条承担（交互元素沿用全局 no-drag 兜底） */
+.uw-chat-empty-drag {
+  flex: none;
+  height: 28px;
 }
+/* 空态同簇（2026-12-02 七轮反馈 R7）：hero＋输入卡＋预置网格同属一列，整列垂直居中 */
 .uw-chat-empty {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: var(--uw-space-1);
+  align-items: stretch;
   text-align: center;
   padding: 0 8px;
   animation: uw-rise 0.5s var(--uw-ease-out);
 }
+.uw-chat-empty-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  gap: var(--uw-space-4);
+}
 /* 双行 hero（六轮反馈）：时段问候＋显示名小字／大标题问句 */
+.uw-chat-empty-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uw-space-1);
+}
 .uw-chat-empty-hello {
   margin: 0;
   font-size: var(--uw-text-md);
@@ -167,13 +182,12 @@ html[data-uw-font-size="large"] .uw-chat {
 }
 .uw-chat-empty-page .uw-chat-composer {
   position: static;
-  padding: var(--uw-space-4) 0 0;
+  padding: 0;
   background: transparent;
 }
 .uw-chat-empty-prompts {
   display: flex;
   justify-content: center;
-  padding: var(--uw-space-3) var(--uw-chat-inline) var(--uw-space-4);
 }
 .uw-chat-empty-prompts .ant-prompts {
   width: 100%;

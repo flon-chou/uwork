@@ -373,8 +373,10 @@ describe("Chat 会话工作台（新桥）", () => {
     stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     expect(await screen.findByText("历史问题")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "复制" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "重新编辑" })).toBeInTheDocument();
+    const copy = screen.getByRole("button", { name: "复制" });
+    expect(copy.closest(".uw-chat-user-actions")).not.toBeNull(); // 气泡下方操作行
+    expect(copy.querySelector(".anticon-copy")).not.toBeNull(); // icon 按钮（无文字）
+    expect(screen.getByRole("button", { name: "重新编辑" }).querySelector(".anticon-edit")).not.toBeNull();
     const assistant = screen.getByText("历史回答正文").closest(".uw-chat-assistant-blocks");
     expect(assistant).not.toBeNull();
     expect(within(assistant as HTMLElement).queryByRole("button", { name: "复制" })).toBeNull();

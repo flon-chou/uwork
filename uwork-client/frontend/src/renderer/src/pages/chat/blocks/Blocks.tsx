@@ -10,6 +10,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Bubble, Think, ThoughtChain } from "@ant-design/x";
 import { Typography } from "antd";
+import { CopyOutlined, EditOutlined } from "@ant-design/icons";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { FileCard } from "@ant-design/x";
 import { markdownConfig, markdownStreaming } from "../markdownConfig";
@@ -170,9 +171,13 @@ export function UserMessageView({ item, onAction }: {
     <div className="uw-chat-user-blocks">
       <ItemBlocks blocks={blocks} running={false} />
       <div className="uw-chat-user-actions">
-        <button type="button" className="uw-chat-user-action" title="复制" onClick={copyText}>复制</button>
-        <button type="button" className="uw-chat-user-action" title="重新编辑" disabled={editLocked}
-          onClick={() => onAction?.("edit", item)}>重新编辑</button>
+        <button type="button" className="uw-chat-user-action" title="复制" aria-label="复制" onClick={copyText}>
+          <CopyOutlined />
+        </button>
+        <button type="button" className="uw-chat-user-action" title="重新编辑" aria-label="重新编辑"
+          disabled={editLocked} onClick={() => onAction?.("edit", item)}>
+          <EditOutlined />
+        </button>
         {copyFailed && (
           <Typography.Text type="secondary" role="status" className="uw-chat-copy-failed">
             复制失败，请重试

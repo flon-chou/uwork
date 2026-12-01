@@ -174,25 +174,44 @@
   margin-left: auto;
   font-size: var(--uw-text-xs);
 }
+/* 用户消息操作（2026-12-01 整改轮）：气泡下方 icon 按钮，默认隐藏，hover/焦点显现 */
 .uw-chat-user-blocks .uw-chat-user-actions {
   display: flex;
-  gap: var(--uw-space-2);
+  align-items: center;
+  gap: var(--uw-space-1);
   justify-content: flex-end;
   margin-top: var(--uw-space-1);
+  opacity: 0;
+  transition: opacity var(--uw-t-fast) var(--uw-ease);
+}
+.uw-chat-user-blocks:hover .uw-chat-user-actions,
+.uw-chat-user-blocks:focus-within .uw-chat-user-actions {
+  opacity: 1;
 }
 .uw-chat-user-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   border: none;
-  background: transparent;
-  padding: 2px 6px;
   border-radius: var(--uw-radius-sm);
+  background: transparent;
   font-size: var(--uw-text-xs);
-  color: inherit;
-  opacity: 0.72;
+  color: var(--uw-text-tertiary);
   cursor: pointer;
 }
-.uw-chat-user-action:hover {
+.uw-chat-user-action:hover:not(:disabled) {
   background: var(--uw-hover-brand);
-  opacity: 1;
+  color: var(--uw-text-primary);
+}
+.uw-chat-user-action:disabled {
+  color: var(--uw-text-disabled);
+  cursor: default;
+}
+.uw-chat-user-action:focus-visible {
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
 }
 .uw-chat-assistant-blocks .uw-chat-notice {
   font-size: var(--uw-text-sm);
@@ -341,11 +360,6 @@
 }
 
 /* —— Task 13：XMarkdown 渲染面（§15/§18；零色值字面量，色轴全部走 token） —— */
-/* 用户消息操作：可达性兜底（全局 :focus-visible 已有环，这里只调触达面积） */
-.uw-chat-user-action {
-  min-width: 24px;
-  min-height: 24px;
-}
 
 /* 围栏代码：内部滚动，长代码不撑破气泡（U-3：max-width 修全宽出血） */
 .uw-chat .uw-chat-md-code {

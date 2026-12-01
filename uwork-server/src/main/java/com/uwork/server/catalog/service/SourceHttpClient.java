@@ -31,13 +31,20 @@ public class SourceHttpClient {
         this.properties = properties;
         this.client = HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
+                // 真实上游下载经 302 跳转至归档 CDN（SkillHub /api/v1/download 实测），
+                // NORMAL 仅跟随 http(s) 跳转且禁 https→http 降级；base URL 仍只由部署注入
+                .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
     }
 
     /** GET 文本响应（上限内读取；非 2xx/超限/IO 错误均脱敏映射 ApiException）。 */
     public String getText(String url) {
         return request(url, "GET", null);
+    }
+
+    /** PUT JSON 请求体（魔搭 MCP 广场搜索契约；响应与错误映射同 getText 口径）。 */
+    public String putText(String url, String jsonBody) {
+        return request(url, "PUT", jsonBody);
     }
 
     /** GET 二进制响应（上限内分块读取）。 */
@@ -76,9 +83,9 @@ public class SourceHttpClient {
             var builder = HttpRequest.newBuilder(URI.create(url))
                     .timeout(REQUEST_TIMEOUT)
                     .header("Accept", "application/json");
-            if ("POST".equals(method) && body != null) {
+            if (("POST".equals(method) || "PUT".equals(method)) && body != null) {
                 builder = builder.header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(body));
+                        .method(method, HttpRequest.BodyPublishers.ofString(body));
             } else {
                 builder = builder.GET();
             }

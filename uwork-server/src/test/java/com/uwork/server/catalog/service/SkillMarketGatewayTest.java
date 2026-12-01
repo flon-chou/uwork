@@ -7,13 +7,17 @@ import com.sun.net.httpserver.HttpServer;
 import com.uwork.server.catalog.dto.CapabilityExternalDtos;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,7 +25,9 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * SkillHub 与魔搭技能网关单测（T4；本地 HttpServer 模拟上游，不调用真实外部服务）：
- * SkillHub 固定每页 20 条且 page 从 1 起始；魔搭 search/page_size/page_number 参数生效且 owner 含 @ 合法；
+ * SkillHub 真实契约 /api/skills（page 从 1 起始、忽略 size 恒 20 条、code/data.skills 包裹）、
+ * 下载 /api/v1/download；魔搭真实契约 /skills（page_size/page_number、success/data.skills 包裹、
+ * display_name/description/owner 空值回退）、归档 /archive/zip/master；
  * 非 2xx/空列表（缺数组）/响应超限/非法 JSON 均映射脱敏错误码；标识白名单外（含路径穿越）拒绝。
  */
 class SkillMarketGatewayTest {
@@ -31,7 +37,6 @@ class SkillMarketGatewayTest {
     private HttpServer server;
     private int port;
     private final CopyOnWriteArrayList<String> requests = new CopyOnWriteArrayList<>();
-    private final AtomicReference<String> searchOwnerPattern = new AtomicReference<>("");
 
     private SkillHubGateway skillHub;
     private ModelScopeSkillGateway modelScope;
@@ -44,6 +49,7 @@ class SkillMarketGatewayTest {
         registerFixtures();
         server.start();
         CapabilitySourceProperties properties = new CapabilitySourceProperties(
+                "http://127.0.0.1:" + port,
                 "http://127.0.0.1:" + port,
                 "http://127.0.0.1:" + port,
                 "http://127.0.0.1:" + port,
@@ -60,17 +66,27 @@ class SkillMarketGatewayTest {
     }
 
     private void registerFixtures() {
-        // SkillHub 搜索：固定每页 20 条（本夹具一页即 20 条）；记录查询串
-        server.createContext("/v1/skills", exchange -> {
+        // SkillHub 真实搜索契约：/api/skills?page=&order=desc&sortBy=score&size=20[&keyword=]；
+        // 响应 {code,message,data:{skills[],total}}（上游忽略 size 恒 20 条/页，本夹具 20 条）
+        server.createContext("/api/skills", exchange -> {
             String query = exchange.getRequestURI().getQuery();
-            requests.add("/v1/skills?" + query);
+            requests.add("/api/skills?" + query);
             byte[] body;
             if (query != null && query.contains("keyword=超限")) {
                 body = new byte[2 * 1024 * 1024]; // 2MB（超过夹具 1MB 上限）
             } else if (query != null && query.contains("keyword=坏JSON")) {
                 body = "not-json".getBytes(StandardCharsets.UTF_8);
             } else if (query != null && query.contains("keyword=缺数组")) {
-                body = "{\"total\":0}".getBytes(StandardCharsets.UTF_8);
+                body = "{\"code\":0,\"message\":\"ok\",\"data\":{}}".getBytes(StandardCharsets.UTF_8);
+            } else if (query != null && query.contains("keyword=业务码")) {
+                body = "{\"code\":500,\"message\":\"upstream-detail\",\"data\":{}}"
+                        .getBytes(StandardCharsets.UTF_8);
+            } else if (query != null && query.contains("keyword=demo")) {
+                body = ("{\"code\":0,\"message\":\"ok\",\"data\":{\"skills\":["
+                        + "{\"slug\":\"demo\",\"name\":\"演示技能\",\"description\":\"d\","
+                        + "\"iconUrl\":\"https://cdn.example/demo.png\",\"version\":\"1.2.3\","
+                        + "\"ownerName\":\"uwork\",\"downloads\":42}],\"total\":1}}")
+                        .getBytes(StandardCharsets.UTF_8);
             } else {
                 StringBuilder items = new StringBuilder();
                 for (int i = 0; i < 20; i++) {
@@ -78,10 +94,12 @@ class SkillMarketGatewayTest {
                         items.append(',');
                     }
                     items.append("{\"slug\":\"skill-").append(i).append("\",\"name\":\"技能")
-                            .append(i).append("\",\"publisher\":\"uwork\",\"latest_version\":\"1.0.")
-                            .append(i).append("\",\"summary\":\"s\",\"license\":\"MIT\"}");
+                            .append(i).append("\",\"description\":\"s\","
+                                    + "\"iconUrl\":\"https://cdn.example/i.png\",\"version\":\"1.0.")
+                            .append(i).append("\",\"ownerName\":\"uwork\",\"downloads\":10}");
                 }
-                body = ("{\"total\":20,\"items\":[" + items + "]}").getBytes(StandardCharsets.UTF_8);
+                body = ("{\"code\":0,\"message\":\"ok\",\"data\":{\"skills\":[" + items
+                        + "],\"total\":40}}").getBytes(StandardCharsets.UTF_8);
             }
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, body.length);
@@ -89,43 +107,51 @@ class SkillMarketGatewayTest {
                 os.write(body);
             }
         });
-        // SkillHub 条目详情/归档：ok 与 500 两种
-        server.createContext("/v1/skills/demo", exchange -> {
-            String path = exchange.getRequestURI().getPath();
-            if (path.endsWith("/archive")) {
-                byte[] zip = "PK-demo-archive".getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(200, zip.length);
-                try (OutputStream os = exchange.getResponseBody()) {
-                    os.write(zip);
-                }
+        // SkillHub 真实下载契约：/api/v1/download?slug={enc}&source=dsh → zip 字节
+        server.createContext("/api/v1/download", exchange -> {
+            String query = exchange.getRequestURI().getQuery();
+            requests.add("/api/v1/download?" + query);
+            if (query == null || !query.contains("source=dsh")) {
+                exchange.sendResponseHeaders(400, -1);
                 return;
             }
-            byte[] body = ("{\"slug\":\"demo\",\"name\":\"演示技能\",\"publisher\":\"uwork\","
-                    + "\"latest_version\":\"1.2.3\",\"summary\":\"s\",\"license\":\"Apache-2.0\","
-                    + "\"skill_md\":\"# demo\"}").getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, body.length);
+            byte[] zip;
+            if (query.contains("slug=broken")) {
+                exchange.sendResponseHeaders(500, -1);
+                return;
+            } else if (query.contains("slug=no-skill-md")) {
+                zip = zipOf(Map.of("demo/readme.txt", "x"));
+            } else {
+                zip = zipOf(Map.of("demo-skill-master/SKILL.md", "# demo"));
+            }
+            exchange.sendResponseHeaders(200, zip.length);
             try (OutputStream os = exchange.getResponseBody()) {
-                os.write(body);
+                os.write(zip);
             }
         });
-        server.createContext("/v1/skills/broken", exchange -> {
-            exchange.sendResponseHeaders(500, -1);
-        });
-        // 魔搭技能搜索：断言 page_size/page_number；owner 含 @
+        // 魔搭技能真实搜索契约：/skills?page_size=20&page_number=N[&search=] →
+        // {success,request_id,data:{skills[],total}}；条目 id=owner/name、owner 含 @、display_name 可空
         server.createContext("/skills", exchange -> {
+            String rawPath = exchange.getRequestURI().getRawPath();
             String path = exchange.getRequestURI().getPath();
             String query = exchange.getRequestURI().getQuery();
             if (path.equals("/skills")) {
                 requests.add("/skills?" + query);
                 byte[] body;
                 if (query != null && query.contains("search=缺数组")) {
-                    body = "{\"total\":0}".getBytes(StandardCharsets.UTF_8);
-                } else {
-                    body = ("{\"total\":1,\"data\":[{\"owner\":\"org@user\",\"name\":\"demo-mskill\","
-                            + "\"display_name\":\"魔搭技能\",\"version\":\"2.0.0\","
-                            + "\"description\":\"d\",\"license\":\"MIT\"}]}")
+                    body = "{\"success\":true,\"data\":{}}".getBytes(StandardCharsets.UTF_8);
+                } else if (query != null && query.contains("search=失败")) {
+                    body = "{\"success\":false,\"request_id\":\"upstream-req\",\"data\":{}}"
                             .getBytes(StandardCharsets.UTF_8);
+                } else {
+                    body = ("{\"success\":true,\"request_id\":\"r\",\"data\":{\"skills\":["
+                            + "{\"id\":\"org@user/demo-mskill\",\"display_name\":\"魔搭技能\","
+                            + "\"description\":\"d\",\"owner\":\"org@user\",\"license\":\"MIT\","
+                            + "\"logo_url\":\"https://x/logo.png\",\"downloads\":5},"
+                            + "{\"id\":\"@AMap-Web/amap-lbs-skill\",\"display_name\":\"\","
+                            + "\"description\":\"\",\"owner\":\"\",\"logo_url\":\"https://x/y.png\","
+                            + "\"locales\":{\"zh\":{\"description\":\"高德技能\"}}}"
+                            + "],\"total\":2}}").getBytes(StandardCharsets.UTF_8);
                 }
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, body.length);
@@ -134,73 +160,131 @@ class SkillMarketGatewayTest {
                 }
                 return;
             }
-            // /skills/{owner}/{name} 详情
-            if (path.endsWith("/resolve/main/skill.zip")) {
-                byte[] zip = "PK-mskill-archive".getBytes(StandardCharsets.UTF_8);
+            if (path.endsWith("/archive/zip/master")) {
+                requests.add("ARCHIVE:" + rawPath);
+                byte[] zip = zipOf(Map.of("skills-demo-mskill-master-abc/SKILL.md", "# mskill"));
                 exchange.sendResponseHeaders(200, zip.length);
                 try (OutputStream os = exchange.getResponseBody()) {
                     os.write(zip);
                 }
                 return;
             }
-            byte[] body = ("{\"owner\":\"org@user\",\"name\":\"demo-mskill\",\"display_name\":\"魔搭技能\","
-                    + "\"version\":\"2.0.0\",\"description\":\"d\",\"license\":\"MIT\","
-                    + "\"readme\":\"# mskill\"}").getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, body.length);
-            try (OutputStream os = exchange.getResponseBody()) {
-                os.write(body);
-            }
+            exchange.sendResponseHeaders(404, -1);
         });
     }
 
+    private static byte[] zipOf(Map<String, String> entries) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            for (Map.Entry<String, String> entry : entries.entrySet()) {
+                zip.putNextEntry(new ZipEntry(entry.getKey()));
+                zip.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("测试 zip 构造失败", e);
+        }
+        return out.toByteArray();
+    }
+
     @Test
-    void skillHubSearchUsesFixedPageSizeAndOneBasedPage() {
+    void skillHubSearchAlignsRealContract() {
         var result = gateway.search("skillhub", "技能", 1);
         assertThat(result.items()).hasSize(20);
         assertThat(result.page()).isEqualTo(1);
-        assertThat(result.total()).isEqualTo(20);
-        assertThat(requests.stream().filter(r -> r.startsWith("/v1/skills?"))
-                .findFirst().orElse("")).contains("page=1").contains("keyword=");
+        assertThat(result.total()).isEqualTo(40);
+        String searchRequest = requests.stream().filter(r -> r.startsWith("/api/skills?"))
+                .findFirst().orElse("");
+        assertThat(searchRequest).contains("page=1").contains("order=desc")
+                .contains("sortBy=score").contains("size=20").contains("keyword=");
+        // 条目映射：slug→external_id、name→display_name、ownerName→publisher、description→summary；
+        // 上游 iconUrl 忽略（icon_key 为 null）
+        var first = result.items().get(0);
+        assertThat(first.external_id()).isEqualTo("skill-0");
+        assertThat(first.display_name()).isEqualTo("技能0");
+        assertThat(first.publisher()).isEqualTo("uwork");
+        assertThat(first.summary()).isEqualTo("s");
+        assertThat(first.version()).isEqualTo("1.0.0");
+        assertThat(first.icon_key()).isNull();
         // page 0 归一到 1
         var zeroPage = gateway.search("skillhub", "技能", 0);
         assertThat(zeroPage.page()).isEqualTo(1);
     }
 
     @Test
-    void skillHubPreviewAndDownloadUseFixedPaths() {
+    void skillHubPreviewAndDownloadUseDownloadEndpoint() {
         var preview = gateway.preview("skillhub", "demo");
         assertThat(preview.display_name()).isEqualTo("演示技能");
+        assertThat(preview.publisher()).isEqualTo("uwork");
+        assertThat(preview.version()).isEqualTo("1.2.3");
         assertThat(preview.skill_md()).isEqualTo("# demo");
+        assertThat(preview.icon_key()).isNull();
+        assertThat(requests.stream().filter(r -> r.startsWith("/api/v1/download?"))
+                .findFirst().orElse("")).contains("slug=demo").contains("source=dsh");
+
         var pkg = gateway.download("skillhub", "demo");
-        assertThat(new String(pkg.archive(), StandardCharsets.UTF_8)).contains("PK-demo-archive");
+        assertThat(pkg.display_name()).isEqualTo("演示技能");
+        assertThat(pkg.skill_md()).isEqualTo("# demo");
+        assertThat(pkg.icon_key()).isNull();
         assertThat(pkg.source().get("type")).isEqualTo("skillhub");
-        assertThat(pkg.icon_key()).isEqualTo("skillhub");
+        assertThat(new String(pkg.archive(), StandardCharsets.UTF_8))
+                .contains("demo-skill-master/SKILL.md");
     }
 
     @Test
-    void modelScopeSearchSendsPageSizeAndPageNumberAndAllowsAtOwner() {
+    void skillHubPackageWithoutSkillMdIsUnsupported() {
+        assertThatThrownBy(() -> gateway.preview("skillhub", "no-skill-md"))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED));
+    }
+
+    @Test
+    void modelScopeSearchAlignsRealContract() {
         var result = gateway.search("modelscope", "技能", 3);
         assertThat(result.page()).isEqualTo(3);
+        assertThat(result.total()).isEqualTo(2);
         assertThat(requests.stream().filter(r -> r.startsWith("/skills?"))
-                .findFirst().orElse("")).contains("page_size=20").contains("page_number=3");
-        // owner 含 @ 合法
-        assertThat(result.items().get(0).external_id()).isEqualTo("org@user/demo-mskill");
-        assertThat(result.items().get(0).icon_key()).isEqualTo("modelscope");
+                .findFirst().orElse("")).contains("page_size=20").contains("page_number=3")
+                .contains("search=");
+        // 条目映射：id→external_id、owner→publisher；owner 含 @ 合法
+        var first = result.items().get(0);
+        assertThat(first.external_id()).isEqualTo("org@user/demo-mskill");
+        assertThat(first.display_name()).isEqualTo("魔搭技能");
+        assertThat(first.publisher()).isEqualTo("org@user");
+        assertThat(first.summary()).isEqualTo("d");
+        assertThat(first.license()).isEqualTo("MIT");
+        assertThat(first.version()).isNull();
+        assertThat(first.icon_key()).isNull();
+        // display_name 空回退 id 的 name 段；description 空回退 locales.zh.description；
+        // owner 空回退 id 的 owner 段
+        var second = result.items().get(1);
+        assertThat(second.external_id()).isEqualTo("@AMap-Web/amap-lbs-skill");
+        assertThat(second.display_name()).isEqualTo("amap-lbs-skill");
+        assertThat(second.publisher()).isEqualTo("@AMap-Web");
+        assertThat(second.summary()).isEqualTo("高德技能");
     }
 
     @Test
-    void modelScopePreviewAndDownloadWithAtOwner() {
+    void modelScopePreviewAndDownloadUseArchiveZip() {
         var preview = gateway.preview("modelscope", "org@user/demo-mskill");
         assertThat(preview.publisher()).isEqualTo("org@user");
+        assertThat(preview.display_name()).isEqualTo("魔搭技能");
         assertThat(preview.skill_md()).isEqualTo("# mskill");
+        assertThat(preview.icon_key()).isNull();
+        assertThat(requests.stream().filter(r -> r.startsWith("ARCHIVE:"))
+                .findFirst().orElse(""))
+                .contains("/skills/org%40user/demo-mskill/archive/zip/master");
+
         var pkg = gateway.download("modelscope", "org@user/demo-mskill");
-        assertThat(new String(pkg.archive(), StandardCharsets.UTF_8)).contains("PK-mskill-archive");
+        assertThat(pkg.external_id()).isEqualTo("org@user/demo-mskill");
+        assertThat(pkg.skill_md()).isEqualTo("# mskill");
+        assertThat(pkg.icon_key()).isNull();
+        assertThat(pkg.source().get("type")).isEqualTo("modelscope");
     }
 
     @Test
     void upstreamFailuresMapToSanitizedErrors() {
-        // 非 2xx
+        // 非 2xx（下载端点 500）
         assertThatThrownBy(() -> gateway.preview("skillhub", "broken"))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE))
@@ -214,8 +298,22 @@ class SkillMarketGatewayTest {
         assertThatThrownBy(() -> gateway.search("skillhub", "缺数组", 1))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE));
+        // 上游业务码非零（脱敏不回显上游 message/业务码）
+        assertThatThrownBy(() -> gateway.search("skillhub", "业务码", 1))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.code())
+                            .isEqualTo(ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE);
+                    assertThat(e.getMessage()).doesNotContain("upstream-detail");
+                });
         assertThatThrownBy(() -> gateway.search("modelscope", "缺数组", 1))
                 .isInstanceOf(ApiException.class);
+        // 上游 success=false（脱敏不回显 request_id）
+        assertThatThrownBy(() -> gateway.search("modelscope", "失败", 1))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.code())
+                            .isEqualTo(ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE);
+                    assertThat(e.getMessage()).doesNotContain("upstream-req");
+                });
         // 响应超限（夹具上限 1MB，响应 2MB）
         assertThatThrownBy(() -> gateway.search("skillhub", "超限", 1))
                 .isInstanceOfSatisfying(ApiException.class, e ->

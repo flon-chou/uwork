@@ -49,7 +49,9 @@ public class CapabilityExternalConnectorController {
         String actorAccountId = sessionAuth.resolve(authorization).accountId();
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> items = (List<Map<String, Object>>) body.get("items");
-        return mcpImport.importModelScopeMcp(actorAccountId, idempotencyKey, items);
+        // 批次分类与 items 同层透传给服务（整批先校验再对成功项落库；§3.17 2026-12-02）
+        return mcpImport.importModelScopeMcp(actorAccountId, idempotencyKey, items,
+                body.get("categories"));
     }
 
     @PostMapping("/import/mcp")

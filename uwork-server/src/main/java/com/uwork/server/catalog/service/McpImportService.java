@@ -26,6 +26,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 平台不收集、不存储、不回显连接器密钥：请求只含键名，服务端只生成 key_ref
  * （uwork:connector:{capability_id}:{CREDENTIAL_KEY}），connector.json 只写
  * mcp_type/command/args/url/env_key_refs/headers_key_refs/permissions；请求/响应/日志/审计零密钥明文。
+ * 批次分类（2026-12-02）：请求体 categories 单选；整批先校验（字典存在＋published＋appliesTo 覆盖），
+ * 通过后仅对成功项落 business_capability.category_code。
  */
 @Service
 public class McpImportService {
@@ -40,9 +42,11 @@ public class McpImportService {
     private final CapabilityPackageBuilder packageBuilder;
     private final CapabilityAdminService admin;
     private final CapabilityImportIdempotencyService idempotency;
+    private final CapabilityCategoryService categoryService;
     private final TransactionTemplate tx;
     private final AuditPort audit;
     private final ClockHolder clock;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public McpImportService(
             ModelScopeMcpGateway gateway,
@@ -50,17 +54,21 @@ public class McpImportService {
             CapabilityPackageBuilder packageBuilder,
             CapabilityAdminService admin,
             CapabilityImportIdempotencyService idempotency,
+            CapabilityCategoryService categoryService,
             TransactionTemplate tx,
             AuditPort audit,
-            ClockHolder clock) {
+            ClockHolder clock,
+            org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.gateway = gateway;
         this.capabilities = capabilities;
         this.packageBuilder = packageBuilder;
         this.admin = admin;
         this.idempotency = idempotency;
+        this.categoryService = categoryService;
         this.tx = tx;
         this.audit = audit;
         this.clock = clock;
+        this.jdbc = jdbc;
     }
 
     /** 魔搭 MCP 广场搜索（hosted-only 标记 config_available=false，禁选）。 */
@@ -83,11 +91,12 @@ public class McpImportService {
         return gateway.preview(publisher);
     }
 
-    /** 批量导入魔搭 MCP（Idempotency-Key 必填，单批 ≤20；仅 stdio）。 */
+    /** 批量导入魔搭 MCP（Idempotency-Key 必填，单批 ≤20；仅 stdio；批次分类整批先校验）。 */
     public Map<String, Object> importModelScopeMcp(
             String actorAccountId,
             String idempotencyKey,
-            List<Map<String, Object>> items) {
+            List<Map<String, Object>> items,
+            Object categories) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new IllegalArgumentException("Idempotency-Key 必填");
         }
@@ -97,12 +106,16 @@ public class McpImportService {
         if (items.size() > MAX_BATCH) {
             throw new IllegalArgumentException("单批导入最多 " + MAX_BATCH + " 项");
         }
+        String categoryCode = requireBatchCategory(categories);
+        Map<String, Object> hashRequest = new LinkedHashMap<>();
+        hashRequest.put("items", items);
+        hashRequest.put("categories", categoryCode == null ? List.of() : List.of(categoryCode));
         return idempotency.execute(actorAccountId, idempotencyKey, "modelscope",
-                Map.of("items", items), () -> doImportModelScope(items), Map.class,
+                hashRequest, () -> doImportModelScope(items, categoryCode), Map.class,
                 result -> overallStatus(result));
     }
 
-    /** 手动注册 MCP（Idempotency-Key 必填；stdio/http 两分支；不接收凭证值）。 */
+    /** 手动注册 MCP（Idempotency-Key 必填；stdio/http 两分支；不接收凭证值；批次分类整批先校验）。 */
     public Map<String, Object> importManualMcp(
             String actorAccountId, String idempotencyKey, Map<String, Object> request) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
@@ -115,9 +128,29 @@ public class McpImportService {
                     HttpStatus.BAD_REQUEST,
                     "transport 仅允许 stdio/http");
         }
+        String categoryCode = requireBatchCategory(request.get("categories"));
         return idempotency.execute(actorAccountId, idempotencyKey, "mcp",
-                request, () -> doImportManual(request), Map.class,
+                request, () -> doImportManual(request, categoryCode), Map.class,
                 result -> overallStatus(result));
+    }
+
+    /**
+     * 批次分类单选校验（§3.17 2026-12-02）：空＝未分类；>1 拒；单值须存在＋published＋
+     * appliesTo 覆盖 connector（字典校验复用平台分类服务）。整批先校验——校验失败整批拒绝、零写入。
+     */
+    private String requireBatchCategory(Object rawCategories) {
+        List<String> codes = stringList(rawCategories);
+        if (codes.isEmpty()) {
+            return null;
+        }
+        if (codes.size() > 1) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_CATEGORY_INVALID,
+                    HttpStatus.BAD_REQUEST,
+                    "分类单选：最多选择一个类别");
+        }
+        categoryService.validateSingle("connector", codes.get(0), null);
+        return codes.get(0);
     }
 
     /** 整批行状态声明：全成 succeeded／全败 failed／混合 partial。 */
@@ -130,15 +163,15 @@ public class McpImportService {
         return failed == 0 ? "succeeded" : failed == rows.size() ? "failed" : "partial";
     }
 
-    private Map<String, Object> doImportModelScope(List<Map<String, Object>> items) {
+    private Map<String, Object> doImportModelScope(List<Map<String, Object>> items, String categoryCode) {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> item : items) {
-            rows.add(importModelScopeItem(item));
+            rows.add(importModelScopeItem(item, categoryCode));
         }
         return resultOf("modelscope", rows);
     }
 
-    private Map<String, Object> importModelScopeItem(Map<String, Object> item) {
+    private Map<String, Object> importModelScopeItem(Map<String, Object> item, String categoryCode) {
         String publisher = String.valueOf(item.getOrDefault("publisher", ""));
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("external_id", "mcp/" + publisher);
@@ -175,7 +208,7 @@ public class McpImportService {
             source.put("external_id", "mcp/" + publisher);
             source.put("url", "https://www.modelscope.cn/mcps/" + publisher);
             registerConnector(capabilityId, "modelscope", displayName, source,
-                    "modelscope", "mcp/" + publisher, "1.0.0", connectorManifest);
+                    "modelscope", "mcp/" + publisher, "1.0.0", connectorManifest, categoryCode);
             audit.write(
                     "admin.capability.external.mcp_imported",
                     "capability",
@@ -197,7 +230,7 @@ public class McpImportService {
         }
     }
 
-    private Map<String, Object> doImportManual(Map<String, Object> request) {
+    private Map<String, Object> doImportManual(Map<String, Object> request, String categoryCode) {
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<String, Object> row = new LinkedHashMap<>();
         rows.add(row);
@@ -235,7 +268,7 @@ public class McpImportService {
             // 非空；来源归属只落 business_capability 行 source_type='mcp'，external_id 为 NULL）
             Map<String, Object> source = Map.of();
             registerConnector(capabilityId, "mcp", displayName, source,
-                    "mcp", null, "1.0.0", connectorManifest);
+                    "mcp", null, "1.0.0", connectorManifest, categoryCode);
             audit.write(
                     "admin.capability.external.mcp_imported",
                     "capability",
@@ -257,7 +290,8 @@ public class McpImportService {
         return resultOf("mcp", rows);
     }
 
-    /** 建能力行（kind=connector；来源与图标）＋包转换＋统一上传流水线落 draft（逐项事务）。 */
+    /** 建能力行（kind=connector；来源与图标）＋包转换＋统一上传流水线落 draft（逐项事务；
+     * 批次分类已整批校验，仅对成功项在同事务回写 category_code）。 */
     private void registerConnector(
             String capabilityId,
             String publisher,
@@ -266,7 +300,8 @@ public class McpImportService {
             String sourceType,
             String sourceExternalId,
             String version,
-            Map<String, Object> connectorManifest) {
+            Map<String, Object> connectorManifest,
+            String categoryCode) {
         byte[] packageBytes = packageBuilder.connector(
                 capabilityId, version, displayName, "modelscope".equals(sourceType)
                         ? "modelscope" : null,
@@ -287,6 +322,13 @@ public class McpImportService {
                     Timestamp.from(clock.now()),
                     Timestamp.from(clock.now()));
             capabilities.insertCapability(capability);
+            if (categoryCode != null) {
+                // 分类为能力级展示列（V13），建行后同事务回写（§3.17 批次分类落库口径）
+                jdbc.update(
+                        "UPDATE business_capability SET category_code = ? WHERE capability_id = ?",
+                        categoryCode,
+                        capabilityId);
+            }
             admin.uploadBytes(capabilityId, version, packageBytes);
             return null;
         });

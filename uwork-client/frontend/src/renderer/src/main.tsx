@@ -10,6 +10,7 @@ import { AppErrorBoundary } from "./components/AppErrorBoundary";
 // US-CLI-70 主题库：外观解析（token 单源；即时生效持久化，无需重启）
 import { useResolvedAppearance } from "./appearanceStore";
 import { themeForAppearance } from "./theme";
+import { applyRootAppearance } from "./theme/rootSync";
 import { installQueryLifecycle } from "./queries/core";
 import "./index.css";
 import "./theme/tokens.css";
@@ -22,23 +23,12 @@ const queryClient = new QueryClient({
 installQueryLifecycle(queryClient);
 
 /** 主题门面：根唯一 XProvider（Task 13 收敛）；算法与 token 全部由 theme.ts 单源驱动。
-    根属性同步：data-uw-brightness / data-uw-theme / color-scheme ＋壁纸态
-    --uw-theme-wallpaper 与 data-uw-wallpaper 标记（切回默认主题一并移除，空态遮罩随标记
-    门控——默认主题零壁纸痕迹）；主题切换零布局位移。 */
+    根属性同步收口在 theme/rootSync.ts（brightness/theme/color-scheme＋壁纸态标记，
+    切回默认主题移除壁纸变量）；主题切换零布局位移。 */
 function ThemedApp() {
   const resolved = useResolvedAppearance();
   useEffect(() => {
-    const root = document.documentElement;
-    root.dataset.uwBrightness = resolved.brightness;
-    root.dataset.uwTheme = resolved.themeId;
-    root.style.colorScheme = resolved.brightness;
-    if (resolved.wallpaper === null) {
-      root.style.removeProperty("--uw-theme-wallpaper");
-      delete root.dataset.uwWallpaper;
-    } else {
-      root.style.setProperty("--uw-theme-wallpaper", `url("${resolved.wallpaper}")`);
-      root.dataset.uwWallpaper = "on";
-    }
+    applyRootAppearance(resolved);
   }, [resolved]);
   return (
     <XProvider locale={zhCN} theme={themeForAppearance(resolved)}>

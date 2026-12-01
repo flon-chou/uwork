@@ -3,6 +3,8 @@
 // 见 AppearanceGallery.test.tsx；主题解析与对比度见 theme/__tests__）。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
@@ -117,5 +119,22 @@ describe("外观页（US-CLI-70 主题库）", () => {
     for (const banned of ["玻璃", "自定义 CSS", "CSS 注入", "http://", "https://"]) {
       expect(screen.queryByText(new RegExp(banned, "i"))).not.toBeInTheDocument();
     }
+  });
+
+  it("源码断言：根唯一 XProvider，无第二套 ConfigProvider/XProvider", () => {
+    // XProvider 实例化仅允许应用主门面 main.tsx（冒烟入口 chat-smoke 在扫描根之外）；
+    // ConfigProvider 全渲染层禁用（XProvider 内部同时下发 antd theme/locale）
+    const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return entry.name === "__tests__" ? [] : walk(full);
+      return /\.tsx$/.test(entry.name) ? [full] : [];
+    });
+    const rootDir = path.resolve(process.cwd(), "src/renderer/src");
+    const offenders = walk(rootDir).filter((file) => {
+      const source = readFileSync(file, "utf8");
+      if (source.includes("<XProvider") && !file.endsWith("main.tsx")) return true;
+      return /<ConfigProvider[\s/>]/.test(source);
+    });
+    expect(offenders.map((file) => path.relative(rootDir, file)).join(", ")).toBe("");
   });
 });

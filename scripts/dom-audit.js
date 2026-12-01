@@ -22,18 +22,19 @@ mkdirSync(outDir, { recursive: true });
 const routeSource = readFileSync(path.join(frontend, "src/renderer/src/routes.ts"), "utf8");
 const declaredPaths = [...routeSource.matchAll(/path:\s*"([^"]+)"/g)].map((match) => match[1]);
 const expandRoute = (route) => route
-  .replace("/chat/:sessionId/:agentId", "/chat/sess-stub/agent-stub")
+  .replace("/chat/:sessionId/:agentId", "/chat/sess-long/agent-preview")
+  .replace("/chat/*", "/chat/sess-long/agent-preview")
   .replace("*", "/not-found");
 const baseRoutes = declaredPaths.filter((route) => route !== "/settings").map(expandRoute)
-  .flatMap((route) => route === "/billing"
-    ? ["/billing?tab=usage", "/billing?tab=plans"]
+  .flatMap((route) => route === "/settings/billing"
+    ? ["/settings/billing?tab=usage", "/settings/billing?tab=plans"]
     : [route])
   .map((route) => ["/login", "/register", "/forgot", "/invite"].includes(route) ? `${route}?qa=guest` : route);
 // T17/G1：旧管理页已删除；能力/专家收敛到设置中心，空/错/载三态纳入审计
 const stateRoutes = ["empty", "error", "loading"].flatMap((state) => [
   `/settings/capabilities?qa=${state}`,
   `/settings/experts?qa=${state}`,
-  `/billing?tab=plans&qa=${state}`,
+  `/settings/billing?tab=plans&qa=${state}`,
 ]);
 const routes = [...baseRoutes, ...stateRoutes];
 const missingRoutes = declaredPaths.filter((route) => route !== "/settings")
@@ -42,7 +43,7 @@ if (missingRoutes.length > 0) throw new Error(`审计路由缺少：${missingRou
 const requiredRoutes = [
   "/settings/capabilities",
   "/settings/experts",
-  "/billing?tab=plans",
+  "/settings/billing?tab=plans",
   ...stateRoutes,
 ];
 const missingRequired = requiredRoutes.filter((route) => !routes.includes(route));
@@ -437,15 +438,7 @@ async function interactionState(route, name) {
       return true;
     })()`;
     screenshotName = `${name}-session-popover.png`;
-  } else if (route === "/chat/sess-stub/agent-stub") {
-    expression = `(() => {
-      const trigger = document.querySelector('[data-testid="ratio-hover-model-a"]');
-      if (!trigger) return false;
-      trigger.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-      return true;
-    })()`;
-    screenshotName = `${name}-ratio-popover.png`;
-  } else if (route === "/billing?tab=plans") {
+  } else if (route === "/settings/billing?tab=plans") {
     expression = `(() => {
       const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.replace(/\\s/g, "") === "购买");
       if (!button) return false;
@@ -563,10 +556,10 @@ try {
     }
   }
 
-  const chatResult = results.find((result) => result.route === "/chat/sess-stub/agent-stub" && result.brightness === "light");
+  const chatResult = results.find((result) => result.route === "/chat/sess-long/agent-preview" && result.brightness === "light");
   let scrollFollow = null;
   if (chatResult !== null) {
-    await navigate("/chat/sess-stub/agent-stub", "light");
+    await navigate("/chat/sess-long/agent-preview", "light");
     await waitFor(`(() => { const element = document.querySelector(".ant-bubble-list-scroll-box"); return element && element.scrollHeight > element.clientHeight; })()`);
     const before = await evaluate(`(() => {
       const element = document.querySelector(".ant-bubble-list-scroll-box");
@@ -717,7 +710,7 @@ try {
     return null;
   })()`);
   void composerGap;
-  const composerIntegrity = results.find((result) => result.route === "/chat/sess-stub/agent-stub" && result.brightness === "light");
+  const composerIntegrity = results.find((result) => result.route === "/chat/sess-long/agent-preview" && result.brightness === "light");
   if (composerIntegrity === undefined) failures.push("输入区审计样本缺失（/chat）");
 
   for (const result of results) {

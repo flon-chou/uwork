@@ -28,8 +28,14 @@ describe("色值字面量与壁纸范围棘轮", () => {
   });
 
   it("--uw-theme-wallpaper 只允许出现在空态与外观页大预览（§7 范围红线）", () => {
-    // 写入点：main.tsx（根属性同步）；消费点：chat.css（.uw-chat-empty）＋ shell.css（大预览）
-    const allowed = new Set(["main.tsx", path.join("pages", "chat.css"), path.join("components", "shell.css")]);
+    // 写入点：main.tsx（根门面）＋ theme/rootSync.ts（根属性同步收口）；
+    // 消费点：chat.css（.uw-chat-empty）＋ shell.css（大预览）
+    const allowed = new Set([
+      "main.tsx",
+      path.join("theme", "rootSync.ts"),
+      path.join("pages", "chat.css"),
+      path.join("components", "shell.css"),
+    ]);
     for (const file of files(root)) {
       const source = readFileSync(file, "utf8");
       if (allowed.has(path.relative(root, file))) continue;

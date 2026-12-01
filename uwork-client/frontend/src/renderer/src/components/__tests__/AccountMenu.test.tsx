@@ -7,7 +7,7 @@ import { AccountMenu } from "../AccountMenu";
 import { authStore } from "../../authStore";
 import { appearanceStore } from "../../appearanceStore";
 
-/** 路由探针：断言「主题库…」入口跳转。 */
+/** 路由探针：断言菜单入口跳转（套餐升级/使用统计等深链）。 */
 function LocationProbe() {
   const location = useLocation();
   return <span data-testid="loc">{location.pathname}</span>;
@@ -96,19 +96,22 @@ describe("AccountMenu", () => {
   it("菜单顺序按语义分组：应用偏好→计费→账号→信息占位→退出", async () => {
     renderMenu({ displayName: "冯工", hasOrg: true });
     await openMenu();
-    // 根菜单直接子项排除身份组与分割线，剩余行序即菜单行序（外观为子菜单标题行、其后主题库入口）
+    // 根菜单直接子项排除身份组与分割线，剩余行序即菜单行序（主题选择收进外观子菜单，无顶级入口）
     const names = [...document.querySelectorAll(".ant-dropdown-menu > li")]
       .filter((el) => !el.classList.contains("ant-dropdown-menu-item-divider")
         && !el.classList.contains("ant-dropdown-menu-item-group"))
       .map((el) => el.textContent?.trim());
-    expect(names).toEqual(["设置", "外观", "主题库…", "套餐升级", "使用统计", "我的组织", "更新日志", "退出登录"]);
+    expect(names).toEqual(["设置", "外观", "套餐升级", "使用统计", "我的组织", "更新日志", "退出登录"]);
   });
 
-  it("主题库…入口跳转设置中心外观页", async () => {
+  it("外观子菜单「主题」行开主题弹窗（复用画廊），无顶级主题库入口", async () => {
     renderMenu({ displayName: "冯工" });
     await openMenu();
-    await userEvent.click(screen.getByRole("menuitem", { name: "主题库…" }));
-    await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("/settings/appearance"));
+    expect(screen.queryByRole("menuitem", { name: "主题库…" })).toBeNull();
+    await openAppearanceSubmenu();
+    await userEvent.click(screen.getByRole("menuitem", { name: /主题/ }));
+    const dialog = await screen.findByRole("dialog", { name: "主题" });
+    expect(within(dialog).getByRole("radiogroup", { name: "壁纸主题" })).toBeInTheDocument();
   });
 
   it("触发行显示用户名，缺省回落邮箱", () => {

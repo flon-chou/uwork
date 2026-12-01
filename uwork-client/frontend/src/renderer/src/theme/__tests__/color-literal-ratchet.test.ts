@@ -29,7 +29,7 @@ describe("色值字面量与壁纸范围棘轮", () => {
 
   it("--uw-theme-wallpaper 只允许出现在空态与外观页大预览（§7 范围红线）", () => {
     // 写入点：main.tsx（根门面）＋ theme/rootSync.ts（根属性同步收口）；
-    // 消费点：chat.css（.uw-chat-empty）＋ shell.css（大预览）
+    // 消费点：chat.css（.uw-chat-empty-page 整页空态）＋ shell.css（大预览）
     const allowed = new Set([
       "main.tsx",
       path.join("theme", "rootSync.ts"),
@@ -46,7 +46,7 @@ describe("色值字面量与壁纸范围棘轮", () => {
   it("壁纸消费点只随根壁纸标记门控，禁止 backdrop-filter 与远程壁纸", () => {
     const chatCss = readFileSync(path.join(root, "pages", "chat.css"), "utf8");
     const shellCss = readFileSync(path.join(root, "components", "shell.css"), "utf8");
-    expect(chatCss).toMatch(/\[data-uw-wallpaper="on"\] \.uw-chat-empty\s*\{[^}]*--uw-theme-wallpaper/s);
+    expect(chatCss).toMatch(/\[data-uw-wallpaper="on"\] \.uw-chat-empty-page\s*\{[^}]*--uw-theme-wallpaper/s);
     expect(shellCss).toMatch(/\[data-uw-wallpaper="on"\] \.uw-appearance-hero-main\s*\{[^}]*--uw-theme-wallpaper/s);
     // 全仓（渲染层源码）零 backdrop-filter、零远程壁纸
     for (const file of files(root)) {

@@ -634,8 +634,17 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     return { lifecycle: message.lifecycle };
   };
 
+  const emptyDraft = sessionId === null && messages.length === 0;
+  const promptsNode = (
+    <Prompts title="预置问题" items={PRESET_QUESTIONS} vertical
+      onItemClick={(info: { data: { label?: unknown } }) => {
+        const label = info.data.label;
+        if (typeof label === "string") setValue(label);
+      }} />
+  );
+
   return (
-    <div className="uw-chat">
+    <div className={`uw-chat${emptyDraft ? " uw-chat-empty-page" : ""}`}>
       <div className="uw-chat-head uw-drag">
         <WorkspaceIcon icon={headerSpace?.icon ?? null} color={headerSpace?.color ?? null} />
         <span className="uw-chat-title">{sessionId === null ? "新会话" : currentSession?.name || "新会话"}</span>
@@ -662,15 +671,10 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           {loadingEarlier && (
             <div className="uw-chat-earlier-status" role="status">正在加载更早消息…</div>
           )}
-          {sessionId === null && messages.length === 0 ? (
+          {emptyDraft ? (
             <div aria-label="新会话空态" className="uw-chat-empty">
               <Welcome variant="borderless" icon={<ThunderboltOutlined />}
                 title={greeting()} description="输入内容，或从下面的问题开始。" />
-              <Prompts title="预置问题" items={PRESET_QUESTIONS} vertical
-                onItemClick={(info: { data: { label?: unknown } }) => {
-                  const label = info.data.label;
-                  if (typeof label === "string") setValue(label);
-                }} />
             </div>
           ) : (
             <EditGateContext.Provider value={editLocked}>
@@ -732,6 +736,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         onPermissionModeChange={(next) => void changePermissionMode(next)}
         policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
       />
+      {emptyDraft && (
+        <div className="uw-chat-empty-prompts">{promptsNode}</div>
+      )}
       <ModelManagementModal open={modelManageOpen} onClose={() => setModelManageOpen(false)} />
     </div>
   );

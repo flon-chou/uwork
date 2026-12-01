@@ -99,44 +99,59 @@
   flex: none;
 }
 
-/* 空态：问候＋预置问题；壁纸主题下空态背景带壁纸＋中性遮罩（空态之外唯一壁纸位＝外观页大预览，
-   均随根壁纸标记门控——默认主题零壁纸痕迹；Composer 与正式消息区恒实色，禁背景滤镜） */
+/* 空态整页（2026-12-01 五轮重排）：壁纸铺满整页内容区（含输入卡背后）＋中性遮罩；
+   问候居中、输入卡居中浮于壁纸、pills 在卡下；空态之外唯一壁纸位＝外观页大预览，
+   均随根壁纸标记门控——默认主题零壁纸痕迹；侧栏/正式消息区恒实色，禁背景滤镜 */
+.uw-chat-empty-page {
+  position: relative;
+}
+[data-uw-wallpaper="on"] .uw-chat-empty-page {
+  background-image: var(--uw-theme-wallpaper);
+  background-size: cover;
+  background-position: center;
+}
+[data-uw-wallpaper="on"] .uw-chat-empty-page::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--uw-wallpaper-mask);
+}
+.uw-chat-empty-page > * {
+  position: relative;
+  z-index: 1;
+}
+.uw-chat-empty-page .uw-chat-head {
+  background: transparent;
+  border-bottom-color: transparent;
+}
 .uw-chat-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 7vh 8px 24px;
+  padding: 0 8px;
   animation: uw-rise 0.5s var(--uw-ease-out);
-  position: relative;
 }
-[data-uw-wallpaper="on"] .uw-chat-empty {
-  border-radius: var(--uw-radius-lg);
-  background-image: var(--uw-theme-wallpaper);
-  background-size: cover;
-  background-position: center;
+.uw-chat-empty-page .uw-chat-composer {
+  position: static;
+  padding: var(--uw-space-2) 0 0;
+  background: transparent;
 }
-[data-uw-wallpaper="on"] .uw-chat-empty::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: var(--uw-radius-lg);
-  background: var(--uw-wallpaper-mask);
+.uw-chat-empty-prompts {
+  display: flex;
+  justify-content: center;
+  padding: var(--uw-space-3) var(--uw-chat-inline) var(--uw-space-4);
 }
-[data-uw-wallpaper="on"] .uw-chat-empty > * {
-  position: relative;
-  z-index: 1;
-}
-.uw-chat-empty .ant-prompts {
+.uw-chat-empty-prompts .ant-prompts {
   width: 100%;
   max-width: 460px;
 }
-.uw-chat-empty .ant-prompts-title {
+.uw-chat-empty-prompts .ant-prompts-title {
   font-size: var(--uw-text-xs);
   color: var(--uw-text-tertiary);
   text-align: left;
 }
-.uw-chat-empty .ant-prompts-item {
+.uw-chat-empty-prompts .ant-prompts-item {
   background: var(--uw-bg-container);
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-md);
@@ -146,7 +161,7 @@
   box-shadow: var(--uw-shadow-xs);
   transition: background var(--uw-t-fast) var(--uw-ease), border-color var(--uw-t-fast) var(--uw-ease);
 }
-.uw-chat-empty .ant-prompts-item:hover {
+.uw-chat-empty-prompts .ant-prompts-item:hover {
   background: var(--uw-hover-brand);
   border-color: var(--uw-border-default);
 }

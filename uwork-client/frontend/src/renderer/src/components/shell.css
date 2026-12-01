@@ -847,6 +847,17 @@
 .uw-check-dim {
   visibility: hidden;
 }
+/* 外观子菜单「主题」行：左标签右当前主题名（workdeck 同款值右对齐） */
+.uw-account-theme-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-2);
+  width: 100%;
+}
+.uw-account-theme-value {
+  color: var(--uw-text-tertiary);
+}
 /* 用量速度计入账户行行尾（client-ui §2；与设置齿轮同形） */
 .uw-foot-usage {
   width: 26px;

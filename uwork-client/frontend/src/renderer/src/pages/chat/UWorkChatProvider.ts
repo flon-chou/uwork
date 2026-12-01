@@ -121,66 +121,103 @@ export type ChatBlock =
   | AttachmentBlock
   | NoticeBlock;
 
-// —— 执行链分段聚合（2026-12-02 六轮反馈：参考 WorkDeck 分段折叠；设计 §5.3） ——
+// —— 执行链分段聚合（2026-12-02 七轮反馈：参考 WorkDeck 分段折叠；设计 §5.3） ——
 
-/** 工具游程内行（thinking 独立成段，不再混入工具组）。 */
-export type RoundStepKind = "tool" | "permission" | "ask";
+/** 过程组内行类型：thinking 为组内「深度思考」行，tool/permission/ask 为往返行。 */
+export type RoundStepKind = "tool" | "permission" | "ask" | "thinking";
 
-export interface ChatRound<B extends { type: string } = ChatBlock> {
-  key: string;
-  steps: Array<{ kind: RoundStepKind; block: B }>;
-  toolCount: number;
+export interface RoundStep<B extends { type: string } = ChatBlock> {
+  kind: RoundStepKind;
+  block: B;
 }
 
-/** 渲染段：thinking＝思考游程折叠行；tools＝工具游程折叠组；text＝叙事正文；flat＝非过程块。 */
+/** 过程组：连续 thinking/tool 游程＝一组（text 断组）；已决 HITL 回执不入组。 */
+export interface ChatRound<B extends { type: string } = ChatBlock> {
+  key: string;
+  steps: RoundStep<B>[];
+  /** 已结算工具往返数（success/error/interrupted 计执行；运行中不计）。 */
+  executed: number;
+  /** 已结算失败往返数（error 计失败）。 */
+  failed: number;
+  /** 组内末帧类型（决定组头状态词：末帧思考＝正在思考，其余＝处理中）。 */
+  lastKind: RoundStepKind;
+}
+
+/** 渲染段：group＝过程组；hitl＝已决 HITL 回执（一等行，不归组不折叠）；text＝叙事正文；flat＝非过程块常显。 */
 export type RoundSegment<B extends { type: string } = ChatBlock> =
-  | { kind: "thinking"; key: string; blocks: B[] }
-  | { kind: "tools"; round: ChatRound<B> }
+  | { kind: "group"; round: ChatRound<B> }
+  | { kind: "hitl"; block: B }
   | { kind: "text"; block: B }
   | { kind: "flat"; block: B };
 
+/** 已结算工具往返状态（其余状态＝未结算，不计执行也不计失败）。 */
+const SETTLED_TOOL_STATES = new Set(["success", "error", "interrupted"]);
+
+/** 组内已结算工具往返计数（success/error/interrupted 计执行，error 另计失败）。 */
+function settledCountsOf<B extends { type: string }>(steps: RoundStep<B>[]): {
+  executed: number; failed: number;
+} {
+  let executed = 0;
+  let failed = 0;
+  for (const step of steps) {
+    if (step.kind !== "tool") continue;
+    const state = typeof (step.block as unknown as { state?: unknown }).state === "string"
+      ? (step.block as unknown as { state: string }).state : "";
+    if (!SETTLED_TOOL_STATES.has(state)) continue;
+    executed += 1;
+    if (state === "error") failed += 1;
+  }
+  return { executed, failed };
+}
+
+/** HITL 块是否已决（permission allowed|rejected／ask answered）：已决＝链内原位回执行。 */
+function isDecidedHitl<B extends { type: string }>(block: B): boolean {
+  const state = typeof (block as unknown as { state?: unknown }).state === "string"
+    ? (block as unknown as { state: string }).state : "";
+  if (block.type === "permission") return state === "allowed" || state === "rejected";
+  if (block.type === "ask") return state === "answered";
+  return false;
+}
+
 /**
- * 分段聚合（纯函数）：连续 thinking 合并为思考行、连续 tool/permission/ask 合并为工具组，
- * text 叙事独立成段（过程展开时夹在组间常显）；notice/terminal 等非过程块原位平铺。
- * 折叠态只留最后一个过程段之后的 text/flat（尾部最终回复），过程区显隐由视图两级状态驱动。
+ * 分段聚合（纯函数）：连续 thinking/tool 游程合并为过程组（thinking 为组内行）、
+ * text 叙事独立成段（断组）、已决 HITL 回执独立成段（不归组）、notice/terminal/附件
+ * 等非过程块原位平铺。挂起的权限/问答卡不进链（交互面在发送框槽，由 Chat.tsx 承载）。
+ * 过程区显隐与段级开合由视图两级状态驱动（折叠态只留链外最终回复）。
  */
 export function deriveRounds<B extends { type: string; id?: string }>(blocks: B[]): RoundSegment<B>[] {
   const segments: RoundSegment<B>[] = [];
-  let thinkBuffer: B[] = [];
-  let runBuffer: Array<{ kind: RoundStepKind; block: B }> = [];
-  const flushThink = (): void => {
-    if (thinkBuffer.length === 0) return;
-    segments.push({ kind: "thinking", key: `think_${String(thinkBuffer[0]?.id ?? segments.length)}`, blocks: thinkBuffer });
-    thinkBuffer = [];
-  };
+  let runBuffer: RoundStep<B>[] = [];
   const flushRun = (): void => {
     if (runBuffer.length === 0) return;
+    const counts = settledCountsOf(runBuffer);
     segments.push({
-      kind: "tools",
+      kind: "group",
       round: {
         key: `chain_${String(runBuffer[0]?.block.id ?? segments.length)}`,
         steps: runBuffer,
-        toolCount: runBuffer.filter((step) => step.kind === "tool").length,
+        executed: counts.executed,
+        failed: counts.failed,
+        lastKind: runBuffer[runBuffer.length - 1]!.kind,
       },
     });
     runBuffer = [];
   };
   for (const block of blocks) {
-    if (block.type === "thinking") {
-      flushRun();
-      thinkBuffer.push(block);
-      continue;
-    }
-    if (block.type === "tool" || block.type === "permission" || block.type === "ask") {
-      flushThink();
+    if (block.type === "thinking" || block.type === "tool") {
       runBuffer.push({ kind: block.type, block });
       continue;
     }
-    flushThink();
+    if (block.type === "permission" || block.type === "ask") {
+      // 挂起卡在发送框槽（不进链）；已决回执原位成段（一等行，不归组不折叠）
+      if (!isDecidedHitl(block)) continue;
+      flushRun();
+      segments.push({ kind: "hitl", block });
+      continue;
+    }
     flushRun();
     segments.push(block.type === "text" ? { kind: "text", block } : { kind: "flat", block });
   }
-  flushThink();
   flushRun();
   return segments;
 }

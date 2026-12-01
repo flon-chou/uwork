@@ -476,7 +476,7 @@ html[data-uw-font-size="large"] .uw-chat {
   max-width: 100%;
   min-width: 0;
 }
-/* —— 回合头（2026-12-02 六轮反馈）：头像＋名称一行，状态行（dot＋状态·时长＋共享细箭头）一行 —— */
+/* —— 回合头（2026-12-02 七轮反馈）：头像＋名称行常显；链级头仅终态在位（dot＋状态·耗时＋共享细箭头） —— */
 .uw-chat-turn-head {
   display: flex;
   flex-direction: column;
@@ -540,10 +540,55 @@ html[data-uw-font-size="large"] .uw-chat {
 @media (prefers-reduced-motion: reduce) {
   .uw-chat-turn-dot.is-running { animation: none; }
 }
+/* 链级头折叠箭头：收起态隐藏（整体收起后链头是最小噪声形态），hover/焦点复现保可发现性 */
+.uw-chat-turn-toggle {
+  display: inline-flex;
+  flex: none;
+}
+.uw-chat-turn-toggle.is-hidden { opacity: 0; }
+.uw-chat-turn-status:hover .uw-chat-turn-toggle.is-hidden,
+.uw-chat-turn-status:focus-visible .uw-chat-turn-toggle.is-hidden { opacity: 1; }
+/* 收起态：链级头与链外正文之间的分割线（展开态链体自带结构边界，不重复分界） */
+.uw-chat-chain-divider {
+  height: 1px;
+  margin: var(--uw-space-1) 0;
+  background: var(--uw-border-divider);
+}
+/* 忙态末位状态行（活动信号，不与输入区并陈） */
+.uw-chat-chain-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-sm);
+}
 /* 思考游程折叠行：展开＝弱色 prose（非代码块） */
 .uw-thinking-row {
   max-width: 100%;
   min-width: 0;
+}
+.uw-step-think-head {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--uw-text-secondary);
+  font: inherit;
+  font-size: var(--uw-text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.uw-step-think-head:hover {
+  color: var(--uw-text-primary);
+}
+.uw-step-think-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .uw-thinking-body {
   display: flex;
@@ -579,11 +624,19 @@ html[data-uw-font-size="large"] .uw-chat {
   flex: none;
   color: var(--uw-text-quaternary);
 }
+/* 行尾二级展开箭头（组内「深度思考」行）：贴行右端 */
+.uw-step-chevron.is-row-end {
+  margin-left: auto;
+}
 .uw-step-group-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 组头计数副串（已结算往返：已执行 N · 失败 M） */
+.uw-step-group-counts {
+  color: var(--uw-text-quaternary);
 }
 .uw-step-rows {
   display: flex;
@@ -597,6 +650,16 @@ html[data-uw-font-size="large"] .uw-chat {
 }
 .uw-step-item {
   min-width: 0;
+}
+/* 已决 HITL 回执（一等行）：链内原位只读留痕，不归组不折叠 */
+.uw-step-hitl {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  min-width: 0;
+  padding: 2px 0;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-xs);
 }
 .uw-step-row {
   display: flex;

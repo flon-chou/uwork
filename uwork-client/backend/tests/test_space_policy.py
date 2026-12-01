@@ -25,6 +25,7 @@ from agentscope.permission import (
     PermissionContext,
     PermissionEngine,
     PermissionMode,
+    PermissionRule,
 )
 from agentscope.tool import Bash, Glob, Grep, Read, Write
 
@@ -323,3 +324,77 @@ async def test_bypass_permission_mode_rejected_at_interface(
             assert untouched.status_code == 404, untouched.text
     finally:
         probe._stop_server(server)
+
+
+# ---------------------------------------------------------------------------
+# 五轮反馈安全项：账号 DB（platform.db/engine.db）hard deny
+# ---------------------------------------------------------------------------
+
+
+async def test_account_db_files_hard_denied_for_read_tools(
+    policy_env: SimpleNamespace,
+) -> None:
+    """Read/Grep 读账号 platform.db/engine.db（含 -wal/-shm）必 hard deny。"""
+    account_dir = policy_env.data_root / "accounts" / ACCOUNT
+    account_dir.mkdir(parents=True)
+    targets = [
+        account_dir / "platform.db",
+        account_dir / "platform.db-wal",
+        account_dir / "platform.db-shm",
+        account_dir / "engine.db",
+        account_dir / "engine.db-wal",
+        account_dir / "engine.db-shm",
+    ]
+    for target in targets:
+        target.write_bytes(b"sqlite")
+    context = _session_like_context(policy_env.execution_root)
+    _apply(policy_env, context)
+    for target in targets:
+        assert await _decision(context, Read(), {"file_path": str(target)}) == (
+            PermissionBehavior.DENY
+        ), target
+        assert await _decision(context, Grep(), {"path": str(target)}) == (
+            PermissionBehavior.DENY
+        ), target
+
+
+async def test_account_db_bash_substring_hard_denied(
+    policy_env: SimpleNamespace,
+) -> None:
+    """Bash 子串 deny platform.db/engine.db（防 sqlite3 dump 旁路附件可见性门）。"""
+    outside = policy_env.execution_root.parent / "unrelated"
+    outside.mkdir(exist_ok=True)
+    context = _session_like_context(policy_env.execution_root)
+    _apply(policy_env, context)
+    for command in (
+        f"sqlite3 {outside / 'platform.db'} '.dump'",
+        f"sqlite3 {outside / 'engine.db'} '.schema'",
+        "cat accounts/foo/platform.db",
+        "ls engine.db-wal",
+    ):
+        assert await _decision(context, Bash(), {"command": command}) == (
+            PermissionBehavior.DENY
+        ), command
+
+
+async def test_account_db_hard_deny_not_overridden_by_allow_rule(
+    policy_env: SimpleNamespace,
+) -> None:
+    """allow 规则不可覆盖账号 DB hard deny（结构性禁区）。"""
+    account_dir = policy_env.data_root / "accounts" / ACCOUNT
+    account_dir.mkdir(parents=True)
+    db_path = account_dir / "platform.db"
+    db_path.write_bytes(b"sqlite")
+    context = _session_like_context(policy_env.execution_root)
+    _apply(policy_env, context)
+    _engine(context).add_rule(
+        PermissionRule(
+            tool_name="Read",
+            rule_content=str(db_path),
+            behavior=PermissionBehavior.ALLOW,
+            source="user:allow",
+        )
+    )
+    assert await _decision(context, Read(), {"file_path": str(db_path)}) == (
+        PermissionBehavior.DENY
+    )

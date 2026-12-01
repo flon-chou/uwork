@@ -2100,7 +2100,7 @@ platform_tail_k = increment_k - user_charge_k
 
 | 项 | 设计 |
 |---|---|
-| 展示位置 | ① 模型选择器（悬浮参考价＋四维明细卡）；② 模型偏好页（表格列与展开详情）；套餐页不设价格表或精算器 |
+| 展示位置 | ① 模型偏好页（表格列与展开详情）；② 模型偏好页顶公告条。2026-12-01 整改轮裁定：发送框模型选择器**不再显示悬浮参考价**（含「价格未配置」缺价文案），价格展示收敛到模型偏好页；套餐页不设价格表或精算器 |
 | 数据来源与刷新 | 云端 `GET /api/v1/pricing`（公开只读接口，含 `rate_version`、生效时间与 `reference_price_credits_per_ktok`）；登录时、每日、进入相关页面时拉取 |
 | 变更生效与通知 | 管理端发布新 `rate_version` → 新轮次按新价计费（历史批次不追溯）；模型偏好页顶公告条+变更前系统通知（默认提前 7 天，管理端可配，载体见 client.md US-CLI-57 通知事件登记表） |
 | 数据缺失 | 无生效用户价格时显示「价格未配置」；参考价由四维价计算，**禁止填假值** |
@@ -2899,6 +2899,8 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 > `DONT_ASK` **不是「更安全」**：官方语义是「所有需确认操作转拒绝，但已允许的仍执行」；在工作目录内它比默认模式**更宽松**（不弹确认）。无人值守必须同时收缩目录集合。界面文案必须写「自动放行工作目录内写入」，不得称「只读/安全」。
 
+**权限模式档位（2026-12-01 聊天整改轮登记）**：发送框提供三档，映射官方会话级 `permission_mode`——每次询问=`default`、自动审批=`accept_edits`、完全访问=`bypass`。行为语义全部由官方 `PermissionEngine` 求值序决定（deny → ask → 只读快路 → 工具自检 → allow 规则 → 模式兜底），产品不自研判定：`accept_edits` 是规则式放行（工作目录内读/写/改自动、安全 ASK 仍弹），**不是启发式风险评分**；`bypass` 官方语义为跳过工具安全 ASK，但内核预置 deny/ask 规则（§8.5 黑名单、`*.pem` ask、`AGENTS.md` 硬拒）在 bypass 下仍生效，界面不得宣称「完全不再询问」。切换入口唯一＝`PATCH /v1/chat/{session_id}/permission-mode`（请求体 `{permission_mode}`；校验 owner 绑定的交互会话，运行中官方 409 透传为「轮次结束后可切换」）；发送载荷增可选 `permission_mode`，新会话在 `ensure_session` 后按载荷落档（官方创建接口不收该字段），缺省 `accept_edits`；用户选择经本地 settings `last_permission_mode` 持久化，与模型记忆同机制。快照（`GET /v1/chat/{session_id}/snapshot`）增回 `permission_mode`（读官方会话 `permission_context.mode`）供前端回显。
+
 ## 8.5 路径安全：官方只兜「写/执行」，读必须产品收窄
 
 **关键事实（源码实证）**：官方权限引擎的只读快路径（`permission/_engine.py:165-172`）对所有模式生效且**不检查路径范围**；`Read/Glob/Grep` 与 `cat/head/tail/find/grep/rg/ls` 直接放行。所以「路径安全交官方」只在**写/执行**维度成立，**读**维度不成立。
@@ -2908,7 +2910,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | L1 绑定校验（一次） | `spaces.py` | 存在、可读、非系统目录、**非数据根内任何目录**（红线：数据根不可被绑定为工作文件夹）、非记忆根；真实路径归一；网络盘/可移动盘需确认 |
 | L2 写/执行判定 | 官方权限引擎 | 模式 + 工作目录 + 允许/拒绝/询问规则；写路径含**未登记符号链接**必拒（§3.6：安装器登记链接仅存在于插件目录内，工作区出现链接即未登记）；`basename` 合法但真实路径越界的样本必须按真实路径拒绝 |
 | L3 读范围收窄 | 产品 `SpacePolicyMiddleware` | 每轮写入 `deny_rules`/`ask_rules` 黑名单（与工作目录同源、同一中间件）；`AGENTS.md` 写入在权限钩子处**硬拒**（写/编辑 + Bash 重定向） |
-| L4 模式白名单 | 产品 ASGI 过滤器 | 拒绝 `permission_mode=bypass`（接口层 403）；`DONT_ASK` 文案规范见 §8.4 |
+| L4 模式白名单 | 产品 ASGI 过滤器 | 官方直连入口（`/sessions/` PATCH/POST/PUT、`/schedule`）拒绝 `permission_mode=bypass`（接口层 403）；唯一放行通道＝内核自有路由 `PATCH /v1/chat/{session_id}/permission-mode`（2026-12-01 整改轮登记：校验 owner 绑定的交互会话后，携进程内密钥标记头调官方 PATCH；`/schedule` 无人值守入口任何情况下不放行）；`DONT_ASK` 文案规范见 §8.4 |
 
 **读管控的两条路径**：
 - `deny_rules`（规则引擎第 1 步，硬拒，含最高权限模式）：`Read/Write/Edit` 匹配文件路径，`Grep` 匹配搜索根，`Glob` 匹配模式或根；`fnmatch` 的 `*` 跨分隔符，一条 `*/.ssh/*` 同时覆盖 `~/.ssh/id_rsa` 与绝对路径形态。
@@ -2929,7 +2931,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 7 | Bash · `cat ~/.ss"h"/config`（引号拼接） | **放行（穿透）** | 登记残留 R-1 |
 | 8 | Grep · 搜索根=`~`（祖先目录）、模式=id_rsa | **放行（穿透）** | 登记残留 R-2 |
 
-样本 1~6 进 功能验收门禁（任一不符即红点）；样本 7~8 进「已知残留」回归集，**断言其仍穿透**——若某次官方升级后变为拒绝，应更新本文并移除登记，而不是当缺陷处理。另有两组不计入 8 条：`AGENTS.md` 写入硬拒（产品权限钩子）、`PATCH permission_mode=bypass` 返回 403（ASGI 过滤器）。
+样本 1~6 进 功能验收门禁（任一不符即红点）；样本 7~8 进「已知残留」回归集，**断言其仍穿透**——若某次官方升级后变为拒绝，应更新本文并移除登记，而不是当缺陷处理。另有三组不计入 8 条：`AGENTS.md` 写入硬拒（产品权限钩子）；官方直连 `PATCH /sessions/` 携 `permission_mode=bypass` 返回 403（ASGI 过滤器，L4）；内核自有 permission-mode 路由对 `/schedule` 与无 owner 绑定会话的 bypass 请求拒绝（交互会话唯一放行，见 §8.4 末尾档位登记）。
 
 **已知残留（如实登记，本期接受；裁定=登记残留+披露口径，包装方案与 Bash 一并作实现前边界验证）**：
 
@@ -3069,7 +3071,8 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 | 方法 | 路径 | 语义 |
 |---|---|---|
-| POST | `/v1/chat/send` | 单次幂等发送：`{client_message_id, owner_type, owner_id, payload{text, space_id?, model_id, attachment_ids[]}}`；内核在同一命令内完成幂等检查（同 ID 同摘要返回既有状态、异摘要 409 `CHAT_DISPATCH_CONFLICT`）、草稿建会话（确定性 workspace_id 可恢复）、附件 owner 迁移、官方 `/chat/` 与状态落库；超时落 `unknown`，不自动重发 |
+| POST | `/v1/chat/send` | 单次幂等发送：`{client_message_id, owner_type, owner_id, payload{text, space_id?, model_id, attachment_ids[], permission_mode?}}`（`permission_mode` 2026-12-01 整改轮登记：仅新会话生效，`ensure_session` 后落官方会话档，缺省 `accept_edits`）；内核在同一命令内完成幂等检查（同 ID 同摘要返回既有状态、异摘要 409 `CHAT_DISPATCH_CONFLICT`）、草稿建会话（确定性 workspace_id 可恢复）、附件 owner 迁移、官方 `/chat/` 与状态落库；超时落 `unknown`，不自动重发 |
+| PATCH | `/v1/chat/{session_id}/permission-mode` | 切换交互会话权限档（2026-12-01 整改轮登记）：请求体 `{permission_mode}`，值域 `default/accept_edits/bypass`（`explore/dont_ask` 不上 UI；`bypass` 仅此路由放行，见 §8.5 L4）；无 owner 绑定 409 `SPACE_SESSION_UNBOUND`；运行中官方 409 透传；成功返回 `{permission_mode}` |
 | GET | `/v1/chat/dispatches/{client_message_id}` | 查询发送/编辑重发状态（DispatchView：owner/operation/target/anchor/status/session/agent/bind/queue/reply/error_code） |
 | POST | `/v1/chat/dispatches/{client_message_id}/reconcile` | 核对官方 queue/history 与截断进度；确认官方未接收才恢复发送，不盲目重发；无法确认保持 `unknown` |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending` | 重启后核对未完成发送/编辑（prepared/dispatching/unknown 清单） |

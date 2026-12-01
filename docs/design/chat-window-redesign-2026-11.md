@@ -123,15 +123,16 @@ renderer
 
 | 方法 | 路径 | 责任 |
 |---|---|---|
-| POST | `/v1/chat/send` | 单次幂等发送；含 client_message_id、owner、text、model、space、attachment_ids |
+| POST | `/v1/chat/send` | 单次幂等发送；含 client_message_id、owner、text、model、space、attachment_ids、permission_mode?（新会话落档，缺省 accept_edits） |
 | GET | `/v1/chat/dispatches/{client_message_id}` | 查询发送/编辑状态 |
 | POST | `/v1/chat/dispatches/{client_message_id}/reconcile` | 核对官方 queue/history 与截断进度；确认未接收后才恢复，不盲目重发 |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending` | 重启后核对未完成发送/编辑 |
 | POST | `/v1/chat/{session_id}/messages/{message_id}/edit-and-resend` | 截断目标消息及后续上下文并重新发送 |
-| GET | `/v1/chat/{session_id}/snapshot` | 官方历史+cursor+status+当前 round+附件+model_id+编辑恢复状态；编辑锁内返回稳定快照 |
+| GET | `/v1/chat/{session_id}/snapshot` | 官方历史+cursor+status+当前 round+附件+model_id+permission_mode+编辑恢复状态；编辑锁内返回稳定快照 |
 | GET | `/v1/chat/sessions` | 官方会话列表与内核空间/绑定/归档/本地删除阻塞原因的聚合输入 |
 | GET | `/v1/chat/{session_id}/history` | 官方历史分页；参数 before/limit |
 | PATCH | `/v1/sessions/{session_id}/model` | 按 model_id 解析配置并切官方会话模型 |
+| PATCH | `/v1/chat/{session_id}/permission-mode` | 切换交互会话权限档（2026-12-01 整改轮登记）；bypass 唯一放行通道，`/schedule` 与官方直连入口维持 403（software-design §8.5 L4） |
 | POST | `/v1/chat/{session_id}/resume` | 多工具原子 resume |
 | POST | `/v1/chat/{session_id}/interrupt` | 官方 interrupt + 统一封账 |
 | GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读 |
@@ -199,7 +200,7 @@ ChatMessage
 
 归并不变量：同 `reply_id+block_id` 只追加一次；同 tool call/result 合并；同 ID 合成 `REPLY_START` 不清空块；终态所有 `hasNextChunk=false`；未知块不输出原始报文、路径、凭证。
 
-思考与工具执行链展示规则：`Think` 用于单思考块，`ThoughtChain` 用于多步工具链。运行中当前步骤可展开，终态后思考块与工具链默认折叠，最终回复正文保持展开；用户可手动展开安全摘要。`Think` 使用 `defaultExpanded`，`ThoughtChain` 使用 `collapsible/defaultExpandedKeys`，不依赖 CSS 旋转或第二套折叠组件。
+思考与工具执行链展示规则（2026-12-01 整改轮改版，不再使用 `Think`/`ThoughtChain`）：渲染层按**轮结构**聚合——一轮＝`[thinking…][text…][tool_call…]→[tool_result…]`，切轮判据＝`tool_result` 批次后首个 thinking/text 块。含 tool_call 的轮，其 text 块是**中间回复**，入折叠组以「已回复 · 单行摘要」行呈现；不含 tool_call 的末轮 text 是**最终回复**，出组平铺；运行中当前轮 text 先平铺显示，该轮出现 tool_call 后降级入组。组头按组内行统计（「执行工具 N 次，其中 M 次失败」；纯思考组为「已思考」）。组内行＝状态图标（运行 spinner/成功绿勾/失败红叉）＋标签＋` · `＋单行截断摘要，**思考行与工具行同一视觉规格**（思考用时钟图标，工具按类型图标）。折叠态：运行中当前组展开、已收口组折叠、终态全折叠；行点击二级展开思考/命令/输出全文（命令与输出用灰底代码块）。工具行摘要为截断披露（§5.4），权限请求摘要维持脱敏。
 
 ### 5.4 renderer 安全事件
 
@@ -208,14 +209,14 @@ main 只发送以下安全事件：
 - 官方文本/思考/生命周期事件的安全字段；`USER_CONFIRM_RESULT` 只保留 type/reply_id 与本次被确认的 `tool_call_ids`（仅 id，renderer 据此只把本次提交的权限块转 submitting；2026-12-01 审核修复轮补登记），不转发 confirm_results（工具快照、决定值）。
 - `CUSTOM:chat_permission_request`：permission_request_id、tool_call_id、title、summary、risk、scope、request_digest；expires_at 初值可空，后续由权威轮读补齐。
 - `CUSTOM:chat_awaiting_external`：reply_id；由官方 RequireExternalExecution 投影，不转发 tool_calls。
-- `CUSTOM:chat_tool_summary`：tool_call_id、中文标题、脱敏摘要、风险、范围、状态。
-- `CUSTOM:chat_tool_result_summary`：tool_call_id、状态、脱敏摘要；不含工具结果正文。
+- `CUSTOM:chat_tool_summary`：tool_call_id、中文标题、操作摘要、风险、范围、状态；操作摘要自 2026-12-01 起为**截断披露**（目标值/正文类参数截断后进 renderer，执行链行内单行展示、行点击展开全文），仅权限请求（`chat_permission_request`）摘要维持「含目标参数 N 项」脱敏口径。
+- `CUSTOM:chat_tool_result_summary`：tool_call_id、状态、结果正文——main 累积官方 `TOOL_RESULT_TEXT/DATA_DELTA` 后随本事件一次性发出（设字节上限，超限截断标注），供执行链行展开查看。
 - `CUSTOM:chat_dispatch_started`：client_message_id、reply_id；用于占位消息归并与传输完成。
 - `CUSTOM:chat_admission_unknown`：reply_id、安全原因；预检网络/5xx 未知时使用。
 - `CUSTOM:chat_admission_rejected`：reply_id、code、安全原因。
 - 既有安全 CUSTOM：chat_input_failed/cancelled、billing_stopped、retrieval_failed/fatal、rerank_failed、context_compacted/failed、assistant_output_rejected。
 
-原始 `REQUIRE_USER_CONFIRM`、`TOOL_CALL_DELTA`、`TOOL_RESULT_*_DELTA`、未知 CUSTOM、error stack/cause 不进入 renderer。
+原始 `REQUIRE_USER_CONFIRM`、`TOOL_CALL_DELTA`、`TOOL_RESULT_*_DELTA`（delta 原文不直接进 renderer，main 累积后的正文随 `chat_tool_result_summary` 进，设上限）、未知 CUSTOM、error stack/cause 不进入 renderer。
 
 ---
 
@@ -336,7 +337,7 @@ main 只发送以下安全事件：
 → 首次模型/工具调用
 ```
 
-- `REPLY_START` 先 yield，建立官方消息；随后中间件发 `CUSTOM:chat_dispatch_started`，只含 client_message_id/reply_id。
+- `REPLY_START` 先 yield，建立官方消息；随后中间件发 `CUSTOM:chat_dispatch_started`，只含 client_message_id/reply_id。2026-12-01 修正：该事件是唯一 cmid↔reply_id 映射载体，**未武装运行时同样发射**（不再受 `armed()` 门控）；武装分支的预检/收尾逻辑不变。
 - 预检完成前不继续生成器。
 - 明确拒绝时先调 coordinator 标记 admission_rejected，再发 `CUSTOM:chat_admission_rejected`；随后官方 error 终态不得覆盖 admission_rejected。
 - 网络/5xx 未知时发 `CUSTOM:chat_admission_unknown`，保持 batch_state/admission_status=unknown 并停止本次模型调用；官方 error 经 coordinator 保留 close_intent，由恢复/outbox 核对同 reply 云端批次，不伪称无费用。
@@ -451,12 +452,10 @@ stateDiagram-v2
 
 ### 10.5 权限卡
 
-- 展示工具中文标题、能力来源、脱敏操作摘要、风险原因、范围。
+- 展示工具中文标题、能力来源、脱敏操作摘要（权限卡维持脱敏口径，与执行链行的截断披露不同）、风险原因、范围。
 - 原始工具名/脱敏后的长输入进技术详情。
-- 动作仅“本次允许/拒绝/打断”；hard deny 不显示允许。
-- 同一 reply 的多个 ASKING 请求渲染为一个权限面板，可逐工具选择，但只有一次“提交决定”；不得逐卡发送部分集合。
+- 形态（2026-12-01 整改轮改版）：同一 reply 的多个 ASKING 请求渲染为**逐请求独立卡**，每卡底部「拒绝 / 允许一次」两个动作（hard deny 卡不显示允许，只读展示「策略已拒绝」）；逐卡点击只记本地决定，**全部卡决定完成后 renderer 一次 resume 整包提交**（官方协议要求整包原子校验，不得逐卡发送部分集合），提交中防重复；面板头部保留到期（权威 expires_at 存在时）与「打断」入口。
 - 默认仅本次，official rules 恒空。
-- 仅权威 expires_at 存在时显示到期。
 - 输入中不抢焦点；空闲时聚焦首个决策按钮；提交后回原消息或输入框。
 - waiting_admission 的“重试”复用当前会话已保存的同一组决定与 request digest；applied/interrupted/expired 后清除。
 - 官方 `RequireUserConfirmEvent` 由 main 投影为安全 `CUSTOM:chat_permission_request`，原始工具输入与绝对路径不进入 renderer。
@@ -800,14 +799,14 @@ stateDiagram-v2
 | 新会话空态 | Welcome + Prompts | 填入、附件、发送 |
 | 历史加载/失败/空 | 骨架/明确错误/空态；更早历史为滚动触顶自动分页（无按钮，前插按 message_id 幂等去重、视口锚定） | 重试、输入 |
 | 运行中 | 流式块、停止钮 | 打断 |
-| 等待权限 | 权限卡、停止钮 | 允许、拒绝、打断 |
+| 等待权限 | 逐请求权限卡、停止钮 | 允许一次、拒绝、打断 |
 | 等待客户端结果 | 状态文字、停止钮 | 停止；无普通确认按钮 |
 | 恢复中 | 决定已派发、待 applied | 防重复 |
 | 等待名额 | waiting_admission | 重试、打断 |
 | 准入未知 | 暂无法确认准入/费用 | 重连核对，不自动重发 |
 | 准入拒绝 | 原因，无费用 | 修正后新发送 |
-| 已完成 | 内容 + 最终用量 | 新轮；LLM 回复无操作按钮 |
-| 已打断 | 已产生用量 | 新轮 |
+| 已完成 | 内容（无计费/积分展示） | 新轮；LLM 回复无操作按钮 |
+| 已打断 | 内容（无计费展示） | 新轮 |
 | 已过期 | 请发起新任务 | 新轮 |
 | 积分/额度停止 | 对应原因 | 充值/申请额度/新轮 |
 | 权限撤销 | 消费资格暂停 | 查看原因 |
@@ -819,6 +818,15 @@ stateDiagram-v2
 | 删除在途/未结清 | 菜单置灰 + 原因 | 停止/等待封账后重试 |
 
 用户消息操作只有复制、重新编辑；LLM 回复消息不显示操作按钮；聊天窗口不显示“消耗明细”链接。终态提示用气泡内弱化文字，不用 Alert/顶部横幅。
+
+**2026-12-01 整改轮界面登记**：
+
+- 用户消息操作＝气泡下方 icon 按钮（复制/重新编辑），默认隐藏，hover 或键盘焦点显现；复制失败短暂提示保留。
+- 发送框布局：输入卡内底部工具行**左组**＝附件图标＋权限模式选择器，**右组**＝模型选择器＋发送/停止圆钮；卡外不再有附件等悬浮控件。「选择工作空间」选择器保留在输入卡下方独立行并修整样式。发送框不显示价格（含「价格未配置」，价格展示收敛到模型偏好页）。
+- 模型切换：成功不提示（选择器即时回显新模型），失败走全局 toast；不再有常驻提示文本行。
+- 权限模式选择器（详见 software-design §8.4 末尾档位登记）：三档下拉（图标＋标题＋官方语义描述＋勾选），完全访问红色警示并二次确认；轮次运行中或等待确认时置灰提示「轮次结束后可切换」。
+- 聊天窗口不渲染计费/积分信息（含轮次账本行与「本轮观测 N 积分」类文案）；轮次账本轮询仅用于权限到期回填。
+- 顶栏＝工作空间图标＋会话标题＋右侧运行状态动画图标（运行主色脉冲/等待确认警示脉冲/等待名额中性脉冲；空闲隐藏；aria-label 保留语义），不再显示模型名/工作空间名/状态文字，绿点移除；编辑锁横幅保留。
 
 ---
 

@@ -127,7 +127,7 @@ describe('ExternalMarketModal', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderModal('manual-mcp');
 
-    await screen.findByText('手动注册 MCP（草稿）');
+    await screen.findByText('注册 MCP（草稿）');
     await userEvent.type(screen.getByLabelText('名称'), '本地MCP');
     await userEvent.type(screen.getByLabelText('启动命令'), 'npx');
     await userEvent.type(screen.getByLabelText(/环境变量键名/), 'API_KEY');

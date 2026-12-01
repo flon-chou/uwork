@@ -1,10 +1,9 @@
-import {Alert, Button, Checkbox, Collapse, Empty, Form, Input, Modal, Pagination, Segmented, Spin, Tag, Typography, theme} from 'antd';
+import {Alert, Button, Checkbox, Collapse, Empty, Input, Modal, Pagination, Spin, Tag, Typography, theme} from 'antd';
 import {App} from 'antd';
 import {useQuery} from '@tanstack/react-query';
 import {useState} from 'react';
 import {
   importExternalMcp,
-  importManualMcp,
   previewExternalMcp,
   previewExternalSkill,
   searchExternalMcp,
@@ -16,11 +15,12 @@ import {
 } from '@/api/catalog';
 import {capabilityErrorText} from '@/api/catalog';
 import {formatApiError} from '@/api/http';
+import McpRegisterModal from './McpRegisterModal';
 
 /**
  * 第三方目录与导入（T10；§3.17）：单层 Modal＋行内预览（Collapse 展开），不叠 Drawer。
- * 三种模式：技能目录（SkillHub/魔搭，多选同步）、魔搭 MCP 广场（hosted-only 禁选）、
- * 手动注册 MCP（stdio/http；只登记命令、URL 与密钥键名，零凭证值）。
+ * 技能目录（SkillHub/魔搭，多选同步）；魔搭 MCP 广场（hosted-only 禁选）；
+ * 手动注册 MCP 由 McpRegisterModal 承载（表单/JSON 双模式，只登记键名）。
  * 同步/导入请求携带 Idempotency-Key；响应逐项呈现 success/error/warning。
  */
 export type ExternalMarketMode = 'skills-skillhub' | 'skills-modelscope' | 'modelscope-mcp' | 'manual-mcp';
@@ -35,16 +35,28 @@ function newIdempotencyKey(): string {
 
 const PAGE_SIZE = 20;
 
-function isSkillsMode(mode: ExternalMarketMode): boolean {
-  return mode === 'skills-skillhub' || mode === 'skills-modelscope';
-}
-
 export default function ExternalMarketModal({
   mode,
   open,
   onClose,
 }: {
   mode: ExternalMarketMode;
+  open: boolean;
+  onClose: () => void;
+}) {
+  // 手动注册 MCP：表单/JSON 双模式由专用弹窗承载（§3.17 import/mcp）
+  if (mode === 'manual-mcp') {
+    return <McpRegisterModal open={open} onClose={onClose} />;
+  }
+  return <DirectoryModal mode={mode} open={open} onClose={onClose} />;
+}
+
+function DirectoryModal({
+  mode,
+  open,
+  onClose,
+}: {
+  mode: Exclude<ExternalMarketMode, 'manual-mcp'>;
   open: boolean;
   onClose: () => void;
 }) {
@@ -59,11 +71,10 @@ export default function ExternalMarketModal({
 
   const skillsSource = mode === 'skills-skillhub' ? 'skillhub' : 'modelscope';
   const isMcp = mode === 'modelscope-mcp';
-  const isManual = mode === 'manual-mcp';
 
   const directory = useQuery({
     queryKey: ['external-market', mode, keyword, page],
-    enabled: open && !isManual && results === null,
+    enabled: open && results === null,
     queryFn: async (): Promise<{total: number; items: Array<ExternalSkillItem | ExternalMcpItem>}> =>
       isMcp
         ? await searchExternalMcp(keyword, page)
@@ -102,11 +113,9 @@ export default function ExternalMarketModal({
     }
   };
 
-  const title = isManual
-    ? '手动注册 MCP（草稿）'
-    : isMcp
-      ? '魔搭 MCP 广场'
-      : mode === 'skills-skillhub' ? 'SkillHub 技能目录' : '魔搭技能目录';
+  const title = isMcp
+    ? '魔搭 MCP 广场'
+    : mode === 'skills-skillhub' ? 'SkillHub 技能目录' : '魔搭技能目录';
 
   return (
     <Modal
@@ -118,8 +127,6 @@ export default function ExternalMarketModal({
       destroyOnHidden>
       {results !== null ? (
         <ImportResults results={results} onBack={refresh} onClose={onClose} />
-      ) : isManual ? (
-        <ManualMcpForm onDone={onClose} />
       ) : (
         <>
           <Input.Search
@@ -177,9 +184,6 @@ export default function ExternalMarketModal({
                         <Typography.Text strong>
                           {name}
                           {item.exists && <Tag style={{marginLeft: token.marginXS}}>已存在</Tag>}
-                          {'icon_key' in item && item.icon_key && (
-                            <Tag style={{marginLeft: token.marginXS}}>icon: {item.icon_key}</Tag>
-                          )}
                         </Typography.Text>
                         <div>
                           <Typography.Text type="secondary">
@@ -235,8 +239,8 @@ export default function ExternalMarketModal({
   );
 }
 
-/** 行内预览（Collapse 展开；SKILL.md/Readme 原文仅展示，前端不执行）。 */
-function InlinePreview({mode, id}: {mode: ExternalMarketMode; id: string}) {
+/** 行内预览（Collapse 展开；SKILL.md/Readme 原文仅以纯文本展示，不渲染 HTML、前端不执行）。 */
+function InlinePreview({mode, id}: {mode: Exclude<ExternalMarketMode, 'manual-mcp'>; id: string}) {
   const {token} = theme.useToken();
   const isMcp = mode === 'modelscope-mcp';
   const source = mode === 'skills-skillhub' ? 'skillhub' : 'modelscope';
@@ -317,97 +321,5 @@ function ImportResults({
       <Button onClick={onBack} style={{marginRight: 8}}>返回目录</Button>
       <Button type="primary" onClick={onClose}>完成</Button>
     </>
-  );
-}
-
-/** 手动注册 MCP：transport 分段（stdio/http）；只登记密钥键名，不接收凭证值。 */
-function ManualMcpForm({onDone}: {onDone: () => void}) {
-  const {message} = App.useApp();
-  const [busy, setBusy] = useState(false);
-  const [transport, setTransport] = useState<'stdio' | 'http'>('stdio');
-  const [form] = Form.useForm();
-
-  const submit = async (values: {
-    display_name: string;
-    command?: string;
-    url?: string;
-    args?: string;
-    env_keys?: string;
-    header_keys?: string;
-  }) => {
-    setBusy(true);
-    try {
-      const splitKeys = (raw?: string) =>
-        (raw ?? '').split(/[\s,，]+/).map(k => k.trim()).filter(Boolean);
-      await importManualMcp(
-        {
-          transport,
-          display_name: values.display_name,
-          ...(transport === 'stdio'
-            ? {command: values.command, args: splitKeys(values.args), env_keys: splitKeys(values.env_keys)}
-            : {url: values.url, header_keys: splitKeys(values.header_keys)}),
-        },
-        newIdempotencyKey(),
-      );
-      message.success('MCP 连接器草稿已创建（key_ref 已生成；密钥走客户端钥匙串）');
-      onDone();
-    } catch (cause) {
-      const failure = formatApiError(cause, '注册失败，请重试');
-      message.error(`${failure.detail}${failure.code ? `（${failure.code}）` : ''}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Form form={form} layout="vertical" onFinish={submit} disabled={busy}>
-      <Form.Item label="传输形态">
-        <Segmented
-          aria-label="传输形态"
-          value={transport}
-          onChange={value => setTransport(value as 'stdio' | 'http')}
-          options={[{label: 'stdio', value: 'stdio'}, {label: 'http', value: 'http'}]}
-        />
-      </Form.Item>
-      <Form.Item
-        name="display_name"
-        label="名称"
-        rules={[{required: true, message: '请输入名称'}]}>
-        <Input />
-      </Form.Item>
-      {transport === 'stdio' ? (
-        <>
-          <Form.Item
-            name="command"
-            label="启动命令"
-            rules={[{required: true, message: '请输入启动命令'}]}>
-            <Input placeholder="如 npx" />
-          </Form.Item>
-          <Form.Item name="args" label="参数（空格分隔）">
-            <Input placeholder="-y @scope/pkg" />
-          </Form.Item>
-          <Form.Item
-            name="env_keys"
-            label="环境变量键名（逗号分隔；只登记键名，值走客户端钥匙串）">
-            <Input placeholder="API_KEY, OTHER_KEY" />
-          </Form.Item>
-        </>
-      ) : (
-        <>
-          <Form.Item
-            name="url"
-            label="服务 URL"
-            rules={[{required: true, message: '请输入 http/https URL'}]}>
-            <Input placeholder="https://mcp.example.com/sse" />
-          </Form.Item>
-          <Form.Item
-            name="header_keys"
-            label="请求头键名（逗号分隔；只登记键名，值走客户端钥匙串）">
-            <Input placeholder="AUTH_TOKEN" />
-          </Form.Item>
-        </>
-      )}
-      <Button type="primary" htmlType="submit" loading={busy}>注册为草稿</Button>
-    </Form>
   );
 }

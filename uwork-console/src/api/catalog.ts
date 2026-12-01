@@ -295,7 +295,7 @@ export function importExternalMcp(
   });
 }
 
-/** 手动注册 MCP：只接收命令/URL/参数与环境变量键名，不接收凭证值。 */
+/** 手动注册 MCP：只接收命令/URL/参数与环境变量键名，不接收凭证值；categories 批次单选分类。 */
 export function importManualMcp(
   body: {
     transport: 'stdio' | 'http';
@@ -306,6 +306,7 @@ export function importManualMcp(
     env_keys?: string[];
     header_keys?: string[];
     permissions?: string[];
+    categories?: string[];
   },
   idempotencyKey: string,
 ): Promise<ExternalSyncResult> {

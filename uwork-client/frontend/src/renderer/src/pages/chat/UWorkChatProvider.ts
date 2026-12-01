@@ -605,6 +605,62 @@ function applyToInfo(info: MessageInfo<ChatMessage>, envelope: StreamEnvelope): 
   return { ...info, message, status };
 }
 
+/** 终态事件集（无主终态也要收养，避免最后一条回复只存在于官方历史）。 */
+const TERMINAL_REPLY_EVENTS = new Set([
+  "REPLY_END", "EXCEED_MAX_ITERS", "USER_INTERRUPT",
+  "error", "ERROR", "CUSTOM:chat_admission_rejected",
+]);
+
+/**
+ * 无主 reply 事件收养（2026-12-01 二轮反馈）：dispatch_started 缺失或占位已被快照替换时，
+ * 把事件挂到草稿占位（或新建助手消息）并回放缓冲，保证实时可见；后续 dispatch 抵达幂等。
+ */
+function adoptReply(
+  messages: MessageInfo<ChatMessage>[],
+  replyId: string,
+  buffered: StreamEvent[],
+  current: StreamEvent,
+  envelope: StreamEnvelope,
+): MessageInfo<ChatMessage>[] {
+  const events = [...buffered, current];
+  const placeholderIndex = messages.findIndex((info) => (
+    info.message.role === "assistant"
+    && info.message.reply_id === undefined
+    && info.message.lifecycle === "draft"
+  ));
+  if (placeholderIndex === -1) {
+    let adopted: MessageInfo<ChatMessage> = {
+      id: replyId,
+      status: "updating",
+      message: {
+        schema_version: CHAT_MESSAGE_SCHEMA_VERSION,
+        message_id: replyId,
+        reply_id: replyId,
+        role: "assistant",
+        lifecycle: "running",
+        blocks: [],
+        transport: "connected",
+      },
+    };
+    for (const event of events) adopted = applyToInfo(adopted, { ...envelope, event });
+    return [...messages, adopted];
+  }
+  return messages.map((info, index) => {
+    if (index !== placeholderIndex) return info;
+    let adopted: MessageInfo<ChatMessage> = {
+      ...info,
+      message: {
+        ...info.message,
+        message_id: replyId,
+        reply_id: replyId,
+        lifecycle: info.message.lifecycle === "draft" ? "running" : info.message.lifecycle,
+      },
+    };
+    for (const event of events) adopted = applyToInfo(adopted, { ...envelope, event });
+    return adopted;
+  });
+}
+
 function mergeEnvelope(state: ChatStreamState, envelope: StreamEnvelope, messages: MessageInfo<ChatMessage>[]): ChatStreamState {
   const event = envelope.event;
   let next: MessageInfo<ChatMessage>[] | null = null;
@@ -646,9 +702,16 @@ function mergeEnvelope(state: ChatStreamState, envelope: StreamEnvelope, message
   if (replyId === "") return { ...state, messages, transport, pendingByReply };
   const hasTarget = messages.some((info) => info.message.reply_id === replyId);
   if (!hasTarget) {
-    // 归属未知：暂存等 dispatch_started 建立映射后回放（上限 1000，超限丢最旧）
     const buffered = pendingByReply[replyId] ?? [];
-    pendingByReply = trimPendingByReply({ ...pendingByReply, [replyId]: [...buffered, event] });
+    // 第二个无主事件或终态：认定 dispatch 缺失/占位已失，收养并回放（2026-12-01 二轮兜底）
+    if (buffered.length > 0 || TERMINAL_REPLY_EVENTS.has(event.type)) {
+      next = adoptReply(messages, replyId, buffered, event, envelope);
+      const rest = { ...pendingByReply };
+      delete rest[replyId];
+      return { messages: next, transport, pendingByReply: rest };
+    }
+    // 首个无主事件：暂存等 dispatch_started 建立映射后回放（上限 1000，超限丢最旧）
+    pendingByReply = trimPendingByReply({ ...pendingByReply, [replyId]: [event] });
     return { messages, transport, pendingByReply };
   }
   next = messages.map((info) => (info.message.reply_id === replyId ? applyToInfo(info, envelope) : info));

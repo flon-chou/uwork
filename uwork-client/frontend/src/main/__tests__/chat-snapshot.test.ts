@@ -98,6 +98,17 @@ describe("snapshot 安全投影", () => {
     expect(JSON.stringify(safe)).not.toContain("/tmp/b");
   });
 
+  it("官方消息 finished_reason 透传给 renderer（错误终态弱化文字来源）", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-failed", role: "assistant", finished_reason: "error",
+        content: [{ type: "text", id: "b-1", text: "半截正文" }],
+      }],
+    });
+    expect(safe.messages![0]).toMatchObject({ message_id: "m-failed", finished_reason: "error" });
+  });
+
   it("官方 status 与 pending.run_state 合并映射 lifecycle", () => {
     expect(projectSnapshotForRenderer({
       ...RAW_SNAPSHOT, status: "awaiting_external_result", current_round: null,

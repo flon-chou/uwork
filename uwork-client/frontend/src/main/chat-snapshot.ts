@@ -38,6 +38,8 @@ export interface SafeMessage {
   blocks: SafeBlock[];
   client_message_id?: string;
   lifecycle?: string;
+  /** 官方消息终态原因（error/interrupted/exceed_max_iters）：renderer 据此显示终态弱化文字。 */
+  finished_reason?: string;
 }
 
 export interface SafeSnapshot {
@@ -185,6 +187,7 @@ interface RawMessage {
   role?: unknown;
   content?: unknown;
   metadata?: unknown;
+  finished_reason?: unknown;
 }
 
 /** 单条官方消息 → 安全消息（工具正文剥离；attref 块按 refs 关联附件安全元数据）。 */
@@ -233,6 +236,9 @@ function projectMessage(
   }
   const safe: SafeMessage = { message_id: message.id, role, blocks };
   if (typeof metadata.client_message_id === "string") safe.client_message_id = metadata.client_message_id;
+  if (typeof message.finished_reason === "string" && message.finished_reason !== "") {
+    safe.finished_reason = message.finished_reason;
+  }
   return safe;
 }
 

@@ -205,6 +205,17 @@ export function ipcSseFetch(deps: IpcSseFetchDeps): IpcSseFetchFn {
     }
     const replyId = typeof event.reply_id === "string" ? event.reply_id : "";
     if (replyId === "") return;
+    // dispatch_started 缺失兜底（2026-12-01 二轮）：单活动槽下把首个无主 reply 事件绑定到等待器，
+    // 保证 REQUEST_COMPLETE 能按 REPLY_END 正常解除（否则发送会永久悬挂）
+    let unbound: PendingWait | null = null;
+    let unboundCount = 0;
+    for (const wait of waiters.values()) {
+      if (wait.replyId === null) {
+        unbound = wait;
+        unboundCount += 1;
+      }
+    }
+    if (unbound !== null && unboundCount === 1) unbound.replyId = replyId;
     for (const wait of waiters.values()) {
       if (wait.replyId !== replyId) continue;
       if (TERMINAL_EVENT_TYPES.has(event.type)) wait.resolve();

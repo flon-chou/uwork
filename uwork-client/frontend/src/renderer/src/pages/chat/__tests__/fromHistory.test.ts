@@ -100,4 +100,11 @@ describe("安全快照映射", () => {
     expect(result.hasMore).toBe(true);
     expect(result.cursor).toBe("cur-1");
   });
+
+  it("官方消息 finished_reason=error 映射 error 终态并带终态弱化文字来源", () => {
+    const result = fromHistory({ messages: [{ ...SAFE_MESSAGE, finished_reason: "error" }], lifecycle: "completed" });
+    const message = result.messages[0]?.message;
+    expect(message?.lifecycle).toBe("error");
+    expect(message?.terminal).toEqual({ finished_reason: "error" });
+  });
 });

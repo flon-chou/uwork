@@ -24,6 +24,7 @@ export interface SafeHistoryMessage {
   blocks?: unknown;
   client_message_id?: unknown;
   lifecycle?: unknown;
+  finished_reason?: unknown;
 }
 
 /** main SafeSnapshot 的 renderer 自持切片。 */
@@ -162,10 +163,17 @@ export function fromHistory(safe: SafeHistorySnapshot): HistoryPage {
   const rendered = rows.map((row, index) => {
     const messageId = str(row.message_id);
     const role = str(row.role) === "user" ? "user" : str(row.role) === "system" ? "system" : "assistant";
-    // 官方 status 与 run_state 合并值只落在最新 assistant 消息上（更早消息均为终态）
+    // 官方 status 与 run_state 合并值只落在最新 assistant 消息上（更早消息均为终态）；
+    // 官方消息终态原因（error/interrupted/exceed_max_iters）优先，并附终态弱化文字（二轮反馈）
     const isLastAssistant = role === "assistant"
       && rows.slice(index + 1).every((later) => str(later.role) !== "assistant");
-    const itemLifecycle: ChatLifecycle = isLastAssistant ? lifecycle : "completed";
+    const finishedReason = str(row.finished_reason);
+    const terminalLifecycle: ChatLifecycle | null = finishedReason === "error" ? "error"
+      : finishedReason === "interrupted" ? "interrupted"
+      : finishedReason === "exceed_max_iters" ? "stopped"
+      : null;
+    const itemLifecycle: ChatLifecycle = terminalLifecycle
+      ?? (isLastAssistant ? lifecycle : "completed");
     const blocks = Array.isArray(row.blocks) ? (row.blocks as SafeHistoryBlock[]).map(toBlock) : [];
     const message: ChatMessage = {
       schema_version: CHAT_MESSAGE_SCHEMA_VERSION,
@@ -175,6 +183,7 @@ export function fromHistory(safe: SafeHistorySnapshot): HistoryPage {
       lifecycle: itemLifecycle,
       blocks,
       ...(str(row.client_message_id) !== "" ? { client_message_id: str(row.client_message_id) } : {}),
+      ...(terminalLifecycle !== null ? { terminal: { finished_reason: finishedReason } } : {}),
       transport: "connected",
     };
     return {

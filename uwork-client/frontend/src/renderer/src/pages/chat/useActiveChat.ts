@@ -138,6 +138,7 @@ interface SafeSnapshotLike {
     blocks: Array<{ type: string; id: string; [key: string]: unknown }>;
     client_message_id?: string;
     lifecycle?: string;
+    finished_reason?: string;
   }>;
 }
 
@@ -152,7 +153,13 @@ function snapshotMessagesOf(body: SafeSnapshotLike): MessageInfo<ChatMessage>[] 
   return body.messages.map((item) => {
     const isAssistant = item.role === "assistant";
     const isLastAssistant = isAssistant && item.message_id === lastAssistantId;
-    const lifecycle = isLastAssistant ? snapshotLifecycle : (item.lifecycle ?? "completed");
+    // 官方消息终态原因（如模型拒绝 invalid_request）：优先于轮级 lifecycle，附弱化文字（二轮反馈）
+    const finishedReason = typeof item.finished_reason === "string" ? item.finished_reason : "";
+    const terminalLifecycle = finishedReason === "error" ? "error"
+      : finishedReason === "interrupted" ? "interrupted"
+      : finishedReason === "exceed_max_iters" ? "stopped"
+      : null;
+    const lifecycle = terminalLifecycle ?? (isLastAssistant ? snapshotLifecycle : (item.lifecycle ?? "completed"));
     const message: ChatMessage = {
       schema_version: 1,
       message_id: item.message_id,
@@ -162,6 +169,7 @@ function snapshotMessagesOf(body: SafeSnapshotLike): MessageInfo<ChatMessage>[] 
       // SafeBlock 形由 main 投影保证（chat-snapshot.ts），renderer 自持类型
       blocks: (item.blocks ?? []) as unknown as ChatBlock[],
       ...(item.client_message_id !== undefined ? { client_message_id: item.client_message_id } : {}),
+      ...(terminalLifecycle !== null ? { terminal: { finished_reason: finishedReason } } : {}),
       transport: "connected",
     };
     return {

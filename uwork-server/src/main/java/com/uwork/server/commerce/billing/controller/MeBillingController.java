@@ -1,6 +1,11 @@
 package com.uwork.server.commerce.billing.controller;
 
+import com.uwork.server.commerce.billing.dto.RoundLedgerItem;
+import com.uwork.server.commerce.billing.dto.RoundLedgerView;
+import com.uwork.server.commerce.billing.dto.RoundReadResponse;
+import com.uwork.server.commerce.billing.model.SettleBatchDO;
 import com.uwork.server.commerce.billing.service.LedgerService;
+import com.uwork.server.commerce.billing.service.RoundService;
 import com.uwork.server.commerce.billing.service.SubscriptionRenewalPolicy;
 import com.uwork.server.identity.organization.service.OrganizationService;
 import com.uwork.server.common.ApiError;
@@ -8,6 +13,7 @@ import com.uwork.server.common.ApiException;
 import com.uwork.server.platform.audit.service.AuditService;
 import com.uwork.server.common.SessionResolver;
 import com.uwork.server.common.SessionPrincipal;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +21,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -38,11 +45,17 @@ public class MeBillingController {
     private final SessionResolver sessionAuth;
     private final JdbcTemplate jdbc;
     private final AuditService audit;
+    private final RoundService rounds;
 
-    public MeBillingController(SessionResolver sessionAuth, JdbcTemplate jdbc, AuditService audit) {
+    public MeBillingController(
+            SessionResolver sessionAuth,
+            JdbcTemplate jdbc,
+            AuditService audit,
+            RoundService rounds) {
         this.sessionAuth = sessionAuth;
         this.jdbc = jdbc;
         this.audit = audit;
+        this.rounds = rounds;
     }
 
     @GetMapping("/api/v1/me/balance")
@@ -75,12 +88,65 @@ public class MeBillingController {
         return view;
     }
 
+    /**
+     * 轮读（GET /api/v1/me/billing/rounds/{reply_id}；§5.6 2026-11-29 聊天窗口重设计登记）：
+     * 鉴权 account/device（含组织成员资格校验）在 RoundService.round；next_poll_after_ms 为可空
+     * Long——open/closing 返回轮询间隔（初版 open 2s、closing 5s 产品常量），closed 返回 null。
+     * 只读投影：observed 汇总 gateway call observed_credits，precision_summary 按
+     * measured/estimated/unknown 映射 final/estimated/mixed/unknown。
+     */
+    @GetMapping("/api/v1/me/billing/rounds/{reply_id}")
+    public RoundReadResponse round(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("reply_id") String replyId) {
+        SessionPrincipal me = sessionAuth.resolve(authorization);
+        SettleBatchDO row = rounds.round(me, replyId);
+        boolean closed = "closed".equals(row.status());
+        Long nextPoll = closed
+                ? null
+                : ("closing".equals(row.status())
+                        ? RoundService.POLL_CLOSING_MS
+                        : RoundService.POLL_OPEN_MS);
+        return new RoundReadResponse(
+                row.replyId(),
+                row.sessionId(),
+                row.status(),
+                row.executionState(),
+                row.stateVersion(),
+                row.stopReason(),
+                row.finishedReason(),
+                row.expiresAt(),
+                row.closingSince(),
+                row.settledAt(),
+                rounds.observedCredits(replyId),
+                row.accruedCredits(),
+                row.settledCredits(),
+                row.platformCoveredCredits(),
+                rounds.sumEffectiveBalance(row.ownerType(), row.ownerId()),
+                rounds.effectiveQuotaSnapshot(row.ownerType(), row.ownerId(), me.accountId()),
+                rounds.precisionSummary(replyId),
+                row.rateVersion(),
+                row.rulesVersion(),
+                row.lastActivityAt(),
+                nextPoll);
+    }
+
+    /**
+     * 流水分页账本（§5.9 2026-11-23 登记）；2026-11-29 聊天窗口重设计扩展：请求带 reply_id 时
+     * 改返 RoundLedgerView（个人按 account+reply 过滤现有账本；组织 member 只看本人 usage、
+     * 不摊平台尾差；组织 owner/admin 看组织全部 usage＋platform_covered 尾差行；角色取
+     * business_membership.role，非成员 404）。未提供 reply_id 保留现有分页响应，不破坏计费页。
+     */
     @GetMapping("/api/v1/me/ledger")
-    public Map<String, Object> ledger(
+    public Object ledger(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestParam(value = "page", defaultValue = "0") int page,
-            @RequestParam(value = "size", defaultValue = "20") int size) {
+            @RequestParam(value = "size", defaultValue = "20") int size,
+            @RequestParam(value = "reply_id", required = false) String replyId) {
         SessionPrincipal me = sessionAuth.resolve(authorization);
+        if (replyId != null && !replyId.isBlank()) {
+            return roundLedger(me, replyId);
+        }
         int safeSize = Math.min(Math.max(size, 1), 100);
         int safePage = Math.max(page, 0);
         String accountId = me.accountId();
@@ -118,6 +184,104 @@ public class MeBillingController {
         view.put("total", total == null ? 0 : total);
         view.put("items", items);
         return view;
+    }
+
+    /**
+     * 轮次账本视图（§5.9 2026-11-29 聊天窗口重设计扩展登记）：
+     * 个人（account 主体）＝按 account+reply 过滤现有账本（consume 行＋platform_covered 尾差行）；
+     * 组织 member＝只看本人 usage（gateway call account_id=me），不摊平台尾差；
+     * 组织 owner/admin＝组织全部 usage＋platform_covered 尾差行。角色取
+     * business_membership.role（active 行），非成员 404。每项保留 precision（estimated 不当 final：
+     * measured→final、estimated→estimated、unknown→unknown）。
+     */
+    private RoundLedgerView roundLedger(SessionPrincipal me, String replyId) {
+        // 批次定位与鉴权（account/device、组织有效成员资格）复用轮读同一服务入口
+        // （§5.6：transition/close/round/ledger 均校验 account/device）；dao 不入 controller（架构门）
+        SettleBatchDO batch = rounds.round(me, replyId);
+        String scope;
+        java.math.BigDecimal platformCovered;
+        boolean includeTail;
+        if ("organization".equals(batch.ownerType())) {
+            // 角色取 business_membership.role；非成员/非 active 一律 404（不泄露组织轮存在性）
+            List<String> roles = jdbc.queryForList(
+                    "SELECT role FROM business_membership WHERE organization_id = ?"
+                            + " AND account_id = ? AND status = 'active'",
+                    String.class,
+                    batch.ownerId(),
+                    me.accountId());
+            if (roles.isEmpty()) {
+                throw notFound("轮不存在或不属于当前账号");
+            }
+            String role = roles.get(0);
+            boolean privileged = "owner".equals(role) || "admin".equals(role);
+            scope = privileged ? "organization_owner" : "organization_member";
+            includeTail = privileged; // member 不摊平台尾差
+            platformCovered = privileged
+                    ? batch.platformCoveredCredits()
+                    : java.math.BigDecimal.ZERO;
+        } else {
+            scope = "personal";
+            includeTail = true;
+            platformCovered = batch.platformCoveredCredits();
+        }
+        // usage 行＝轮内单次调用明细（member 侧 join gateway call 限定 account_id=me 只看本人 usage）
+        String usageSql = "SELECT u.request_id, u.model_id, u.`precision`, u.charged_credits"
+                + " FROM business_usage_record u"
+                + ("organization_member".equals(scope)
+                        ? " JOIN business_gateway_call_record c ON c.request_id = u.request_id"
+                                + " AND c.retry_seq = u.retry_seq AND c.reply_id = u.reply_id"
+                                + " AND c.account_id = ?"
+                        : "")
+                + " WHERE u.reply_id = ? ORDER BY u.created_at, u.seq, u.request_id";
+        List<RoundLedgerItem> items = new ArrayList<>();
+        if ("organization_member".equals(scope)) {
+            items.addAll(jdbc.query(
+                    usageSql,
+                    (rs, i) -> new RoundLedgerItem(
+                            rs.getString(1),
+                            rs.getString(2),
+                            precisionOf(rs.getString(3)),
+                            rs.getBigDecimal(4),
+                            "consume"),
+                    me.accountId(),
+                    replyId));
+        } else {
+            items.addAll(jdbc.query(
+                    usageSql,
+                    (rs, i) -> new RoundLedgerItem(
+                            rs.getString(1),
+                            rs.getString(2),
+                            precisionOf(rs.getString(3)),
+                            rs.getBigDecimal(4),
+                            "consume"),
+                    replyId));
+        }
+        // platform_covered 尾差行（个人与组织 owner/admin 视图含；单列不混入消费，§5.5.1）
+        if (includeTail && batch.platformCoveredCredits().signum() > 0) {
+            items.add(new RoundLedgerItem(
+                    null,
+                    null,
+                    "final",
+                    batch.platformCoveredCredits(),
+                    "platform_covered"));
+        }
+        return new RoundLedgerView(replyId, scope, items, platformCovered);
+    }
+
+    /** usage precision → 账本 precision（estimated 不当 final；unknown 不冒充）。 */
+    private static String precisionOf(String precision) {
+        if ("measured".equals(precision)) {
+            return "final";
+        }
+        if ("estimated".equals(precision)) {
+            return "estimated";
+        }
+        return "unknown";
+    }
+
+    /** 轮账本 404（跨账号/轮不存在/非成员同形，不区分泄露存在性）。 */
+    private ApiException notFound(String detail) {
+        return new ApiException(ApiError.BILLING_ROUND_INVALID, HttpStatus.NOT_FOUND, detail);
     }
 
     // ===== 个人订阅读取与退订面（§5.3 2026-11-23 登记；组织侧 OrganizationService 同口径）=====

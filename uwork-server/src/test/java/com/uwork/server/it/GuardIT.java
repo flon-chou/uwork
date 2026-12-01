@@ -142,7 +142,7 @@ class GuardIT extends ItBase {
                         .post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"reply-g2\",\"space_id\":\"spc000000003\","
+                        .content("{\"reply_id\":\"reply-g2\",\"session_id\":\"sess-reply-g2\",\"space_id\":\"spc000000003\","
                                 + "\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
                         .isForbidden());
@@ -176,7 +176,7 @@ class GuardIT extends ItBase {
         // 零余额（setup 无 lot）→ credit_exhausted
         checkpointExpect("reply-g1", true, "credit_exhausted");
         // 主体 frozen → permission_revoked（先预检第二轮再冻结；reply-g1 已标停释放名额）
-        precheck("reply-g2", "spc000000003");
+        precheck("reply-g2", "sess-reply-g2", "spc000000003");
         jdbc.update(
                 "UPDATE business_billing_subject SET status = 'frozen' WHERE owner_type = 'account'"
                         + " AND owner_id = ?",
@@ -213,7 +213,7 @@ class GuardIT extends ItBase {
                                 .post("/api/v1/billing/rounds")
                                 .header("Authorization", "Bearer " + token)
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"reply_id\":\"" + reply + "\",\"space_id\":\"spc000000002\","
+                                .content("{\"reply_id\":\"" + reply + "\",\"session_id\":\"sess-" + reply + "\",\"space_id\":\"spc000000002\","
                                         + "\"model_id\":\"deepseek-chat\"}"))
                         .andReturn();
                 return result.getResponse().getStatus();
@@ -309,7 +309,7 @@ class GuardIT extends ItBase {
     @Test
     void 无个人订阅沿用个人默认并发二() throws Exception {
         // setup 未种订阅：reply-g1 已占一名 → 第二轮准入、第三轮拒绝（默认 2）
-        precheck("reply-g6a", "spc000000003");
+        precheck("reply-g6a", "sess-reply-g6a", "spc000000003");
         MvcResult third = precheckRaw("reply-g6b", "spc000000003");
         assertThat(third.getResponse().getStatus()).isEqualTo(429);
         assertThat(third.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
@@ -322,7 +322,7 @@ class GuardIT extends ItBase {
     @Test
     void 试用未配置并发键继承个人默认二() throws Exception {
         seedAccountPlanVersionNoLimits(); // 试用形态：有订阅、无该限额键
-        precheck("reply-g6a", "spc000000003");
+        precheck("reply-g6a", "sess-reply-g6a", "spc000000003");
         MvcResult third = precheckRaw("reply-g6b", "spc000000003");
         assertThat(third.getResponse().getStatus()).isEqualTo(429);
         assertThat(third.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
@@ -334,7 +334,7 @@ class GuardIT extends ItBase {
     void 组织策略缺省继承套餐限额() throws Exception {
         seedOrganizationRig(); // 无组织策略行
         seedOrgSubscriptionWithLimit(1);
-        precheck("reply-org", "spc000000004");
+        precheck("reply-org", "sess-reply-org", "spc000000004");
         MvcResult second = precheckRaw("reply-org2", "spc000000004");
         assertThat(second.getResponse().getStatus()).isEqualTo(429);
         assertThat(second.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
@@ -392,9 +392,23 @@ class GuardIT extends ItBase {
         assertThat(verdict.should_stop()).isFalse();
     }
 
+    /** 2026-11-29 聊天窗口重设计（§5.5.2-4 修订）：execution_state=terminal 立即使守卫拒绝新调用，
+     * 与余额无关——先种足余额，排除耗尽路径干扰。 */
+    @Test
+    void executionStateTerminal立即使Guard拒绝新调用() throws Exception {
+        seedLot("account", accountId, "100"); // 余额充足：拒绝只能来自 terminal 执行态
+        precheck("reply-terminal", "sess-terminal", "spc000000002");
+        transition("reply-terminal", "terminal", 1L);
+
+        assertThatThrownBy(() -> guard.admitCall("reply-terminal", "req-after-terminal"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(e -> assertThat(((ApiException) e).code())
+                        .isEqualTo("BILLING_ROUND_INVALID"));
+    }
+
     private void registerDeviceAndPrecheck(String replyId) throws Exception {
         registerDevice(accessToken, "guard-dev");
-        precheck(replyId, "spc000000002");
+        precheck(replyId, "sess-" + replyId, "spc000000002");
     }
 
     /** 设备登记并绑定当前会话（§2.7.1 桌面会话必填；多设备守卫-3 用基座）。 */
@@ -413,26 +427,42 @@ class GuardIT extends ItBase {
                         .isOk());
     }
 
-    private void precheck(String replyId, String spaceId) throws Exception {
+    /** 预检（§5.6 2026-11-29 登记：session_id 必填）。 */
+    private void precheck(String replyId, String sessionId, String spaceId) throws Exception {
         MvcResult result = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                         .post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
-                                + "\",\"model_id\":\"deepseek-chat\"}"))
+                        .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"" + sessionId
+                                + "\",\"space_id\":\"" + spaceId + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andReturn();
         if (result.getResponse().getStatus() != 200) {
             throw new IllegalStateException("预检失败：" + result.getResponse().getContentAsString());
         }
     }
 
-    /** 预检原样返回（守卫-6 断言拒绝状态与响应体用）。 */
+    /** 执行状态转换（CAS 必填；2026-11-29 轮契约红测用）。 */
+    private void transition(String replyId, String state, Long expectedVersion) throws Exception {
+        MvcResult result = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/v1/billing/rounds/" + replyId + "/execution-state")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"execution_state\":\"" + state + "\",\"expected_state_version\":"
+                                + expectedVersion + "}"))
+                .andReturn();
+        if (result.getResponse().getStatus() != 200) {
+            throw new IllegalStateException(
+                    "执行状态转换失败：" + result.getResponse().getContentAsString());
+        }
+    }
+
+    /** 预检原样返回（守卫-6 断言拒绝状态与响应体用；session_id 必填口径）。 */
     private MvcResult precheckRaw(String replyId, String spaceId) throws Exception {
         return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                         .post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
+                        .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"sess-" + replyId + "\",\"space_id\":\"" + spaceId
                                 + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andReturn();
     }
@@ -524,7 +554,7 @@ class GuardIT extends ItBase {
         seedOrganizationRig();
         seedOrgSubscriptionWithLimit(2); // 组织资格就绪（缺订阅时预检即 ORG_ENTITLEMENT_NOT_READY）
         seedQuotaRow(period(0), quota, used);
-        precheck("reply-org", "spc000000004");
+        precheck("reply-org", "sess-reply-org", "spc000000004");
     }
 
     /** 组织基座：组织＋空间＋成员（不种订阅/策略/额度，供守卫-6 变体分别叠加）。 */

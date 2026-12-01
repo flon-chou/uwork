@@ -191,7 +191,7 @@ class PolicyIT extends ItBase {
         MvcResult third = mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + memberToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"reply-p5c\",\"space_id\":\"" + SPACE_ID
+                        .content("{\"reply_id\":\"reply-p5c\",\"session_id\":\"sess-reply-p5c\",\"space_id\":\"" + SPACE_ID
                                 + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isTooManyRequests())
                 .andReturn();
@@ -208,7 +208,7 @@ class PolicyIT extends ItBase {
         MvcResult over = mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + memberToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"reply-p5d\",\"space_id\":\"" + SPACE_ID
+                        .content("{\"reply_id\":\"reply-p5d\",\"session_id\":\"sess-reply-p5d\",\"space_id\":\"" + SPACE_ID
                                 + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isTooManyRequests())
                 .andReturn();
@@ -243,7 +243,7 @@ class PolicyIT extends ItBase {
         return mvc.perform(post("/api/v1/billing/rounds")
                 .header("Authorization", "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
+                .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"sess-" + replyId + "\",\"space_id\":\"" + spaceId
                         + "\",\"model_id\":\"" + modelId + "\"}"));
     }
 

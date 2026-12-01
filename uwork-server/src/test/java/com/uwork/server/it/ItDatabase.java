@@ -57,6 +57,35 @@ final class ItDatabase {
         return DB;
     }
 
+    /**
+     * 类路径迁移链版本升序清单（db/migration/V{N}__*.sql，§2.7.1 结构真源）。
+     * IT 断言 flyway_schema_history 时以本清单为期望：迁移链演进（新增 V{n}）自动纳入，
+     * 断言不硬编码最高版本、不再滞后（T20 移交修复口径）。
+     */
+    static List<Integer> expectedMigrationVersions() {
+        try {
+            var folder = new org.springframework.core.io.ClassPathResource("db/migration").getFile();
+            var namePattern = java.util.regex.Pattern.compile("V(\\d+)__.*\\.sql");
+            List<Integer> versions = new ArrayList<>();
+            var files = folder.listFiles();
+            if (files != null) {
+                for (var file : files) {
+                    var matcher = namePattern.matcher(file.getName());
+                    if (matcher.matches()) {
+                        versions.add(Integer.valueOf(matcher.group(1)));
+                    }
+                }
+            }
+            java.util.Collections.sort(versions);
+            if (versions.isEmpty()) {
+                throw new IllegalStateException("类路径迁移链为空（db/migration 缺失）");
+            }
+            return List.copyOf(versions);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("解析类路径迁移链失败", e);
+        }
+    }
+
     /** 清空账本流水（只追加触发器拦 DELETE：先摘后建，原样重建 V1__init_schema.sql §2.7.1）。 */
     static void clearLedgerEntries(org.springframework.jdbc.core.JdbcTemplate jdbc) {
         try (Connection conn = DriverManager.getConnection(DB_URL, "uwork", "uwork");

@@ -528,7 +528,7 @@ class MeteringIT extends ItBase {
         mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"spc000000008\","
+                        .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"sess-" + replyId + "\",\"space_id\":\"spc000000008\","
                                 + "\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isOk());
     }

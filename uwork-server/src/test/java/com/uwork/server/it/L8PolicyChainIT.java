@@ -210,7 +210,7 @@ class L8PolicyChainIT extends ItBase {
         return mvc.perform(post("/api/v1/billing/rounds")
                 .header("Authorization", "Bearer " + memberToken)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + SPACE_ID
+                .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"sess-" + replyId + "\",\"space_id\":\"" + SPACE_ID
                         + "\",\"model_id\":\"" + modelId + "\"}"));
     }
 

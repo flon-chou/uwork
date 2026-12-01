@@ -93,7 +93,7 @@ class GatewayIdleIT extends ItBase {
     }
 
     private String relay(String requestId) throws Exception {
-        GatewayProvision.precheck(mvc, accessToken, "reply-" + requestId, "spc000000007");
+        GatewayProvision.precheck(mvc, accessToken, "reply-" + requestId, "sess-" + requestId, "spc000000007");
         MvcResult result = mvc.perform(post(URL)
                         .header("Authorization", "Bearer " + gatewayToken)
                         .header("X-UWork-Reply-Id", "reply-" + requestId)

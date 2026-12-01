@@ -62,13 +62,14 @@ class OpsConsoleFlowIT {
 
     @Test
     void acceptanceFlowFromCleanDatabase() throws Exception {
-        // 0. 净库建库：服务启动自动迁移应用 V1～V6，仅首个运营账号一个账号、无套餐
+        // 0. 净库建库：服务启动自动迁移应用类路径迁移链全量（期望=V{N}__*.sql 动态解析，
+        //    不硬编码最高版本，新增迁移自动纳入防滞后）；仅首个运营账号一个账号、无套餐
         assertThat(
                         jdbc.queryForList(
                                 "SELECT version FROM flyway_schema_history WHERE success = TRUE"
                                         + " ORDER BY installed_rank",
                                 Integer.class))
-                .containsExactly(1, 2, 3, 4, 5, 6);
+                .containsExactlyElementsOf(ItDatabase.expectedMigrationVersions());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_account", Integer.class))
                 .isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_plan", Integer.class)).isZero();

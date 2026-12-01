@@ -490,7 +490,7 @@ class FailoverIT extends ItBase {
     }
 
     private void precheck(String replyId) throws Exception {
-        GatewayProvision.precheck(mvc, accessToken, replyId, "spc000000007");
+        GatewayProvision.precheck(mvc, accessToken, replyId, "sess-" + replyId, "spc000000007");
     }
 
     private String call(String token, String replyId, String requestId, String body) throws Exception {

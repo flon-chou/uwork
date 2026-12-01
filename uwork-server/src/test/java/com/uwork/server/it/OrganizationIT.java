@@ -314,7 +314,7 @@ class OrganizationIT extends ItBase {
         return mvc.perform(post("/api/v1/billing/rounds")
                 .header("Authorization", "Bearer " + ownerToken)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
+                .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"sess-" + replyId + "\",\"space_id\":\"" + spaceId
                         + "\",\"model_id\":\"" + modelId + "\"}"));
     }
 

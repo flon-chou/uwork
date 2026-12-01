@@ -77,6 +77,11 @@ public class GuardService {
         return tx.execute(status -> verdictInTx(batch));
     }
 
+    /**
+     * 守卫可用轮四条件（§5.5.2-4 2026-11-29 聊天窗口重设计修订；与 checkpoint 同一判断）：
+     * status=open AND execution_state=running AND stop_reason IS NULL AND 未过期——
+     * terminal/awaiting_permission/waiting_admission 一律拒绝新调用。
+     */
     private SettleBatchDO requireUsableRound(String replyId) {
         SettleBatchDO batch = batches
                 .findByReplyId(replyId)
@@ -94,7 +99,15 @@ public class GuardService {
                     HttpStatus.CONFLICT,
                     "轮次已停止（充值不复活旧轮）：" + batch.stopReason());
         }
-        if (batch.expiresAt().isBefore(clock.now())) {
+        if (!"running".equals(batch.executionState())) {
+            // 顶层执行状态非 running（awaiting_permission/waiting_admission/terminal）拒绝新调用
+            throw new ApiException(
+                    ApiError.BILLING_ROUND_INVALID,
+                    HttpStatus.CONFLICT,
+                    "执行状态 " + batch.executionState() + " 拒绝新调用（§5.5.2-4）");
+        }
+        if (!batch.expiresAt().isAfter(clock.now())) {
+            // 过期边界与 RoundService.isUsable 同一口径：expires_at<=now 即过期（P2-3 统一）
             throw new ApiException(ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "open 轮租期已过");
         }
         return batch;

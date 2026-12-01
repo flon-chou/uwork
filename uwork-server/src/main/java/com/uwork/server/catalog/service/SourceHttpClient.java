@@ -40,6 +40,11 @@ public class SourceHttpClient {
         return request(url, "GET", null);
     }
 
+    /** PUT JSON 请求体（魔搭 MCP 广场搜索契约；响应与错误映射同 getText 口径）。 */
+    public String putText(String url, String jsonBody) {
+        return request(url, "PUT", jsonBody);
+    }
+
     /** GET 二进制响应（上限内分块读取）。 */
     public byte[] getBytes(String url) {
         HttpResponse<InputStream> response;
@@ -76,9 +81,9 @@ public class SourceHttpClient {
             var builder = HttpRequest.newBuilder(URI.create(url))
                     .timeout(REQUEST_TIMEOUT)
                     .header("Accept", "application/json");
-            if ("POST".equals(method) && body != null) {
+            if (("POST".equals(method) || "PUT".equals(method)) && body != null) {
                 builder = builder.header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(body));
+                        .method(method, HttpRequest.BodyPublishers.ofString(body));
             } else {
                 builder = builder.GET();
             }

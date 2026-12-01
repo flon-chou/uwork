@@ -18,6 +18,8 @@ from typing import Any, Literal
 
 import httpx
 from agentscope.credential import CredentialBase
+from agentscope.formatter import OpenAIChatFormatter
+from agentscope.message import Msg
 from agentscope.model import OpenAIChatModel
 from fastapi import HTTPException
 from pydantic import SecretStr
@@ -79,6 +81,23 @@ class GatewayCredential(CredentialBase):
         return GatewayChatModel
 
 
+class GatewayChatFormatter(OpenAIChatFormatter):
+    """网关请求格式化（官方扩展点）：兼容 DashScope 对 assistant 消息 content 的强制要求。
+
+    官方 OpenAI 格式化器在「仅思考＋工具调用、无正文」时输出 ``content: null``；
+    DashScope OpenAI 兼容接口要求该字段存在（空字符串亦可），否则返回
+    ``invalid_request``（Field required: input.messages.N.content），导致工具调用后的
+    下一轮模型请求必败。这里仅在扩展点上补齐空串，不改官方消息语义。
+    """
+
+    async def format(self, msgs: list[Msg]) -> list[dict[str, Any]]:
+        formatted = await super().format(msgs)
+        for message in formatted:
+            if message.get("role") == "assistant" and message.get("content") is None:
+                message["content"] = ""
+        return formatted
+
+
 class GatewayChatModel(OpenAIChatModel):
     """网关模型子类：逐调用注入轮/调用标识头（§5.6 协议头）。"""
 
@@ -91,6 +110,8 @@ class GatewayChatModel(OpenAIChatModel):
         kwargs.setdefault("context_size", 100000)
         # 重放契约（§6.3.3）：关闭 SDK 自动重试，重试只留内核自身一层
         kwargs.setdefault("max_retries", 0)
+        # DashScope 兼容层要求 assistant 消息 content 非 null（工具调用轮次必现，见类注释）
+        kwargs.setdefault("formatter", GatewayChatFormatter())
         credential = kwargs.get("credential")
         if (
             isinstance(credential, GatewayCredential)

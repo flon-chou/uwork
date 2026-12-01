@@ -29,7 +29,6 @@ const PLANS = [
 
 function stubBillingBridge(opts?: {
   orderStatus?: string;
-  loggedIn?: boolean;
 }) {
   const order = {
     id: "ord000000001",
@@ -51,7 +50,7 @@ function stubBillingBridge(opts?: {
       getOrder,
     },
   });
-  authStore.set(opts?.loggedIn === false ? null : { accountId: "acct00000001", email: "a@b.c" });
+  authStore.set({ accountId: "acct00000001", email: "a@b.c" });
   return { createOrder, getOrder };
 }
 
@@ -121,15 +120,5 @@ describe("套餐浏览与购买（T-d01 前端半边）", () => {
     // 关闭按钮在 Modal footer（门户渲染，与内容区不同层级）
     await user.click(screen.getByTestId("payment-close"));
     expect((await screen.findAllByText(/订单保留，可稍后在套餐页继续支付/)).length).toBeGreaterThan(0);
-  });
-
-  it("游客可浏览：未登录显示套餐与「登录后购买」引导（购买不发起下单）", async () => {
-    const user = userEvent.setup();
-    const { createOrder } = stubBillingBridge({ loggedIn: false });
-    renderBilling();
-    const card = await screen.findByTestId("plan-card-plan00000001");
-    // 游客可见价格要素，但按钮是登录引导
-    await user.click(within(card).getByRole("button", { name: /登录后购\s*买/ }));
-    expect(createOrder).not.toHaveBeenCalled();
   });
 });

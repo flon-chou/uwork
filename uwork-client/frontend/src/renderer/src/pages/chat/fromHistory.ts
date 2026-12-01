@@ -24,6 +24,8 @@ export interface SafeHistoryMessage {
   blocks?: unknown;
   client_message_id?: unknown;
   lifecycle?: unknown;
+  created_at?: unknown;
+  finished_reason?: unknown;
 }
 
 /** main SafeSnapshot 的 renderer 自持切片。 */
@@ -34,6 +36,8 @@ export interface SafeHistorySnapshot {
   active_edit?: unknown;
   event_cursor?: unknown;
   model_id?: unknown;
+  /** 官方会话权限档回显（2026-12-01 整改轮）：字符串三档，renderer 用守卫归一。 */
+  permission_mode?: unknown;
   lifecycle?: unknown;
   status?: unknown;
   current_round?: unknown;
@@ -112,6 +116,7 @@ function toBlock(raw: SafeHistoryBlock): ChatBlock {
         summary: str(raw.summary),
         state: str(raw.state) || "pending",
         ...(str(raw.result_summary) !== "" ? { result_summary: str(raw.result_summary) } : {}),
+        ...(str(raw.result_text) !== "" ? { result_text: str(raw.result_text) } : {}),
       };
     case "permission":
       return {
@@ -159,10 +164,17 @@ export function fromHistory(safe: SafeHistorySnapshot): HistoryPage {
   const rendered = rows.map((row, index) => {
     const messageId = str(row.message_id);
     const role = str(row.role) === "user" ? "user" : str(row.role) === "system" ? "system" : "assistant";
-    // 官方 status 与 run_state 合并值只落在最新 assistant 消息上（更早消息均为终态）
+    // 官方 status 与 run_state 合并值只落在最新 assistant 消息上（更早消息均为终态）；
+    // 官方消息终态原因（error/interrupted/exceed_max_iters）优先，并附终态弱化文字（二轮反馈）
     const isLastAssistant = role === "assistant"
       && rows.slice(index + 1).every((later) => str(later.role) !== "assistant");
-    const itemLifecycle: ChatLifecycle = isLastAssistant ? lifecycle : "completed";
+    const finishedReason = str(row.finished_reason);
+    const terminalLifecycle: ChatLifecycle | null = finishedReason === "error" ? "error"
+      : finishedReason === "interrupted" ? "interrupted"
+      : finishedReason === "exceed_max_iters" ? "stopped"
+      : null;
+    const itemLifecycle: ChatLifecycle = terminalLifecycle
+      ?? (isLastAssistant ? lifecycle : "completed");
     const blocks = Array.isArray(row.blocks) ? (row.blocks as SafeHistoryBlock[]).map(toBlock) : [];
     const message: ChatMessage = {
       schema_version: CHAT_MESSAGE_SCHEMA_VERSION,
@@ -172,6 +184,8 @@ export function fromHistory(safe: SafeHistorySnapshot): HistoryPage {
       lifecycle: itemLifecycle,
       blocks,
       ...(str(row.client_message_id) !== "" ? { client_message_id: str(row.client_message_id) } : {}),
+      ...(str(row.created_at) !== "" ? { created_at: str(row.created_at) } : {}),
+      ...(terminalLifecycle !== null ? { terminal: { finished_reason: finishedReason } } : {}),
       transport: "connected",
     };
     return {

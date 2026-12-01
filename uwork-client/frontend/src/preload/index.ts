@@ -166,6 +166,8 @@ const api = {
     models: () => ipcRenderer.invoke("settings:models"),
     getLastModel: () => ipcRenderer.invoke("settings:getLastModel"),
     setLastModel: (modelId: string) => ipcRenderer.invoke("settings:setLastModel", modelId),
+    getLastPermissionMode: () => ipcRenderer.invoke("settings:getLastPermissionMode"),
+    setLastPermissionMode: (mode: string) => ipcRenderer.invoke("settings:setLastPermissionMode", mode),
     getSidebarCollapsed: () => ipcRenderer.invoke("settings:getSidebarCollapsed"),
     setSidebarCollapsed: (collapsed: boolean) => ipcRenderer.invoke("settings:setSidebarCollapsed", collapsed),
     preferences: () => ipcRenderer.invoke("settings:preferences"),
@@ -273,6 +275,9 @@ const api = {
     /** 模型切换：只传 {model_id}，凭据配置留在内核。 */
     setModel: (input: { sessionId: string; model_id: string }) =>
       ipcRenderer.invoke("chat:setModel", input),
+    /** 权限档切换（2026-12-01 整改轮）：值域三档由内核校验；409＝轮次运行中可切换。 */
+    setPermissionMode: (input: { sessionId: string; permission_mode: "default" | "accept_edits" | "bypass" }) =>
+      ipcRenderer.invoke("chat:setPermissionMode", input),
     /** 后台官方 SSE：响应头后返回 {ok, stream_id}。 */
     open: (input: { session_id: string; agent_id: string; after?: string | null }) =>
       ipcRenderer.invoke("chat:open", input),

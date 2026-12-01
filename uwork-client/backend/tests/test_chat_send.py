@@ -54,6 +54,13 @@ class RecordingOfficialClient:
             {"id": "session-1", "agent_id": "agent-1", "config": {"workspace_id": "existing"}}
         ]
         self.chat_count = 0
+        self.permission_patches: list[tuple[str, str, str]] = []
+
+    async def update_session_permission(
+        self, agent_id: str, session_id: str, mode: str
+    ) -> dict[str, Any]:
+        self.permission_patches.append((agent_id, session_id, mode))
+        return {"permission_mode": mode}
 
     async def list_agents(self) -> list[str]:
         self.requests.append({"path": "/agent/", "method": "GET"})
@@ -175,17 +182,21 @@ def _command(
     owner_id: str = "session-1",
     text: str = "第一条",
     attachments: list[str] | None = None,
+    permission_mode: str | None = None,
 ) -> SendCommand:
+    payload: dict[str, Any] = {
+        "text": text,
+        "model_id": "model-1",
+        "space_id": "space-1",
+        "attachment_ids": attachments or [],
+    }
+    if permission_mode is not None:
+        payload["permission_mode"] = permission_mode
     return SendCommand(
         client_message_id=cmid,
         owner_type=owner_type,
         owner_id=owner_id,
-        payload={
-            "text": text,
-            "model_id": "model-1",
-            "space_id": "space-1",
-            "attachment_ids": attachments or [],
-        },
+        payload=payload,
     )
 
 
@@ -296,6 +307,33 @@ async def test_draft_workspace_is_deterministic(tmp_path: Path) -> None:
     assert draft_workspace_id(ACCOUNT, "draft-1") == expected
     assert draft_workspace_id(ACCOUNT, "draft-1") == expected
     assert draft_workspace_id(ACCOUNT, "draft-2") != expected
+
+
+async def test_fresh_session_applies_default_permission_mode(tmp_path: Path) -> None:
+    """新会话缺省落 accept_edits（§8.4 档位登记；2026-12-01 整改轮）。"""
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    await service.send(_command(owner_type="draft", owner_id="draft-1"))
+    assert official.permission_patches == [("agent-1", "session-1", "accept_edits")]
+
+
+async def test_fresh_session_applies_payload_permission_mode(
+    tmp_path: Path,
+) -> None:
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    await service.send(
+        _command(owner_type="draft", owner_id="draft-1", permission_mode="bypass")
+    )
+    assert official.permission_patches == [("agent-1", "session-1", "bypass")]
+
+
+async def test_existing_session_skips_permission_apply(tmp_path: Path) -> None:
+    """既有会话不经 send 落档：切档唯一入口是 permission-mode 路由。"""
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    await service.send(_command(owner_type="session", owner_id="session-1"))
+    assert official.permission_patches == []
 
 
 async def test_explicit_attachment_ref_is_written_before_send_and_filled_after(

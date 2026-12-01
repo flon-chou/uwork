@@ -4,8 +4,9 @@
   （source="space"，先清后加——解绑下一轮生效）＋``deny_rules``/``ask_rules``
   读黑名单预置（source="space_policy"，每轮重建）；AGENTS.md 存在时经官方
   ``on_system_prompt`` 钩子附加系统提示，且写/编辑/Bash 触及约定文件硬拒。
-- ``PermissionModeWhitelistFilter``：ASGI 过滤器（§8.5 L4），接口层拒绝
-  ``permission_mode=bypass``（403）。
+- ``PermissionModeWhitelistFilter``：ASGI 过滤器（§8.5 L4），接口层拦截
+  ``permission_mode=bypass``（403）；``/schedule`` 入口无豁免，``/sessions/``
+  仅放行携进程内密钥的内核自有权限模式路由调用（2026-12-01 整改轮修订）。
 - 读黑名单预置语义唯一处=软件设计 §8.5（默认值与 CI 比对一致）：硬 deny
   敏感路径＋数据根派生禁区（能力目录两级、记忆根）＋Bash 子串；``*.pem``
   正文访问硬拒、Glob 名称搜索 ask（保留用户确认语义）。清单常量单源迁移至
@@ -18,6 +19,7 @@
 
 from __future__ import annotations
 
+import hmac
 from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 from typing import Any
@@ -39,6 +41,7 @@ from uwork_kernel.path_policy import (
     GLOB_ASK_PATTERNS,
     read_deny_patterns,
 )
+from uwork_kernel.permission_gate import INTERNAL_MODE_KEY, MODE_INTERNAL_HEADER
 
 AGENTS_MD_NAME = "AGENTS.md"
 
@@ -225,10 +228,13 @@ def build_space_policy_factory(
 
 
 class PermissionModeWhitelistFilter:
-    """ASGI 过滤器（§8.5 L4）：接口层拒绝 ``permission_mode=bypass``（403）。
+    """ASGI 过滤器（§8.5 L4）：接口层拦截 ``permission_mode=bypass``。
 
-    仅检查会话更新与调度创建/更新请求体（官方 permission_mode 入口）；其余
-    请求原样透传。JSON 解析失败的体不拦截（交由后续校验层处理）。
+    2026-12-01 整改轮修订：``/schedule`` 无人值守入口**任何情况下**拒绝
+    bypass（403，与密钥无关）；``/sessions/`` PATCH/POST/PUT 默认拒绝
+    bypass，唯一放行条件＝请求头携进程内密钥（``permission_gate`` 单例，
+    只有内核自有 permission-mode 路由经 ``OfficialClient`` 签发）。非 bypass
+    请求与 JSON 解析失败的体原样透传（交由后续校验层处理）。
     """
 
     _METHODS = frozenset({"PATCH", "POST", "PUT"})
@@ -253,7 +259,7 @@ class PermissionModeWhitelistFilter:
             body.extend(message.get("body", b""))
             if not message.get("more_body"):
                 break
-        if self._carries_bypass(bytes(body)):
+        if self._carries_bypass(bytes(body)) and not self._internal_allowed(scope, path):
             await _send_forbidden(send)
             return
         buffered = bytes(body)
@@ -278,6 +284,18 @@ class PermissionModeWhitelistFilter:
             return False
         return isinstance(parsed, dict) and parsed.get("permission_mode") == "bypass"
 
+    @staticmethod
+    def _internal_allowed(scope: Scope, path: str) -> bool:
+        """bypass 放行判据：仅 ``/sessions/`` 更新＋进程内密钥（常时比较）。"""
+        if not path.startswith("/sessions/"):
+            return False  # /schedule 无密钥豁免
+        headers = {
+            key.decode("latin-1").lower(): value.decode("latin-1")
+            for key, value in scope.get("headers", [])
+        }
+        candidate = headers.get(MODE_INTERNAL_HEADER, "")
+        return hmac.compare_digest(candidate, INTERNAL_MODE_KEY)
+
 
 async def _send_forbidden(send: Send) -> None:
     import json
@@ -286,7 +304,7 @@ async def _send_forbidden(send: Send) -> None:
         {
             "detail": (
                 "permission_mode=bypass 不被允许（模式白名单，§8.5 L4）；"
-                "请改用 default/explore/accept_edits/dont_ask"
+                "完全访问仅可经内核权限模式路由对交互会话设置"
             )
         },
         ensure_ascii=False,

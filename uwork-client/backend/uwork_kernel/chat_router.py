@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, TypeVar
@@ -58,6 +59,14 @@ from uwork_kernel.model_switch import (
 )
 from uwork_kernel.official_client import OfficialClientError
 from uwork_kernel.pending_reply_store import PendingReplyStore
+from uwork_kernel.permission_mode import (
+    PERMISSION_MODE_CONFLICT,
+    PERMISSION_MODE_FAILED,
+    PERMISSION_MODE_INVALID,
+    PermissionModeResult,
+    PermissionModeService,
+)
+from uwork_kernel.spaces_crud import SPACE_SESSION_UNBOUND
 
 ModelT = TypeVar("ModelT")
 
@@ -107,6 +116,7 @@ def build_chat_router(
         account_id=account_id, db_path=db_path, official=official, spaces=spaces
     )
     switch = ModelSwitchService(official=official, models=models)
+    permission_mode = PermissionModeService(official=official, spaces=spaces)
     hitl = ChatHitlService(
         official=official, cloud=cloud, close=close,
         store=pending, locks=HitlSessionLocks(),
@@ -222,6 +232,28 @@ def build_chat_router(
             )
         return _json_result(await switch.switch(session_id, body.model_id))
 
+    # —— 2026-12-01 整改轮：交互会话权限档切换（§8.4 末尾/§8.5 L4）——
+
+    @router.patch("/v1/chat/{session_id}/permission-mode")
+    async def patch_permission_mode(session_id: str, request: Request) -> dict[str, Any]:
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        mode = body.get("permission_mode") if isinstance(body, dict) else None
+        if not isinstance(mode, str):
+            raise HTTPException(
+                422,
+                detail={
+                    "code": PERMISSION_MODE_INVALID,
+                    "message": "载荷须为 {permission_mode: str}",
+                },
+            )
+        result = await permission_mode.set(session_id, mode)
+        if result.status == "ok":
+            return {"permission_mode": result.mode}
+        raise _permission_mode_http(result)
+
     # —— Task 6：HITL 原子 resume 与轮读聚合（interrupt 见 interrupt.py 独立路由）——
 
     @router.post("/v1/chat/{session_id}/resume")
@@ -277,6 +309,31 @@ def _official_http(exc: OfficialClientError) -> HTTPException:
     if exc.status_code == 404:
         return _not_found()
     return HTTPException(502, detail={"message": str(exc)})
+
+
+def _permission_mode_http(result: PermissionModeResult) -> HTTPException:
+    """权限档五态 → HTTP（kernel 既有 detail={code,message} 风格）。"""
+    mapping: dict[str, Callable[[], HTTPException]] = {
+        "invalid": lambda: HTTPException(
+            422, detail={"code": PERMISSION_MODE_INVALID, "message": result.message}
+        ),
+        "not_found": _not_found,
+        "unbound": lambda: HTTPException(
+            409, detail={"code": SPACE_SESSION_UNBOUND, "message": result.message}
+        ),
+        "conflict": lambda: HTTPException(
+            409, detail={"code": PERMISSION_MODE_CONFLICT, "message": result.message}
+        ),
+        "failed": lambda: HTTPException(
+            502, detail={"code": PERMISSION_MODE_FAILED, "message": result.message}
+        ),
+    }
+    builder = mapping.get(result.status)
+    if builder is None:  # 未知状态按 failed 收口，不静默 200
+        return HTTPException(
+            502, detail={"code": PERMISSION_MODE_FAILED, "message": result.message}
+        )
+    return builder()
 
 
 def _not_found() -> HTTPException:

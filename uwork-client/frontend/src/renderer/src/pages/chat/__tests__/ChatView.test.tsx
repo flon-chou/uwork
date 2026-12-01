@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { ChatView } from "../ChatView";
@@ -13,19 +13,68 @@ function assistant(blocks: ChatMessage["blocks"], lifecycle: ChatMessage["lifecy
 }
 
 describe("ChatView", () => {
-  it("四类块均可渲染且 Markdown 生效", () => {
+  it("执行链按轮聚合：中间回复入组折叠，最终回复与 notice 平铺", () => {
     render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "success", message: assistant([
-        { type: "text", id: "b1", markdown: "**正文**", stream_state: "done" },
-        { type: "thinking", id: "b2", text: "思考", stream_state: "done" },
-        { type: "tool", id: "t1", tool_call_id: "t1", title: "读取", summary: "{}", state: "success", result_summary: "结果" },
+        { type: "text", id: "b1", markdown: "先看看文件", stream_state: "done" },
+        { type: "thinking", id: "b2", text: "分析一下", stream_state: "done" },
+        { type: "tool", id: "t1", tool_call_id: "t1", title: "读取", summary: "读取文件 · /tmp/a.txt", state: "success", result_summary: "成功", result_text: "结果正文" },
+        { type: "text", id: "b3", markdown: "**最终正文**", stream_state: "done" },
         { type: "notice", id: "n1", level: "warning", text: "提醒" },
       ]),
     }]} /></MemoryRouter>);
-    expect(screen.getByText("正文").tagName).toBe("STRONG");
-    expect(screen.getByText("思考完成")).toBeInTheDocument();
-    expect(screen.getByText("读取")).toBeInTheDocument();
+    // 终态：组折叠，仅组头可见；最终回复平铺经 Markdown 渲染
+    expect(screen.getByText("执行工具 1 次，其中 0 次失败")).toBeInTheDocument();
+    expect(screen.getByText("最终正文").tagName).toBe("STRONG");
     expect(screen.getByText("提醒")).toBeInTheDocument();
+    expect(screen.queryByText("读取")).toBeNull();
+    // 展开组：中间回复/思考/工具三行同规格；行点击展开输出全文
+    fireEvent.click(screen.getByRole("button", { name: /执行工具 1 次/ }));
+    expect(screen.getByText("已回复")).toBeInTheDocument();
+    expect(screen.getByText("思考")).toBeInTheDocument();
+    expect(screen.getByText("读取")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("读取"));
+    expect(screen.getByText("结果正文")).toBeInTheDocument();
+  });
+
+  it("纯思考轮成组显示「已思考」，无工具不渲染工具统计", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        { type: "thinking", id: "b2", text: "想一下", stream_state: "done" },
+        { type: "text", id: "b1", markdown: "正文", stream_state: "done" },
+      ], "running"),
+    }]} /></MemoryRouter>);
+    expect(screen.getByText("已思考")).toBeInTheDocument();
+    expect(screen.getByText("正文")).toBeInTheDocument();
+  });
+
+  it("活跃且无可见块时渲染三点脉冲；出现内容块后消失", () => {
+    const { rerender } = render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "loading", message: assistant([], "draft"),
+    }]} /></MemoryRouter>);
+    expect(screen.getByRole("status", { name: "正在生成回复" })).toBeInTheDocument();
+    rerender(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "updating", message: assistant([
+        { type: "text", id: "b1", markdown: "正文", stream_state: "streaming" },
+      ], "running"),
+    }]} /></MemoryRouter>);
+    expect(screen.queryByRole("status", { name: "正在生成回复" })).toBeNull();
+  });
+
+  it("用户消息操作行显示时间戳，且仅最新一条可重新编辑", () => {
+    const user = (id: string, createdAt: string): ChatMessage => ({
+      schema_version: 1, message_id: id, role: "user", lifecycle: "completed",
+      blocks: [{ type: "text", id: `${id}-b`, markdown: id, stream_state: "done" }],
+      created_at: createdAt, transport: "connected",
+    });
+    render(<MemoryRouter><ChatView messages={[
+      { id: "u1", status: "success", message: user("u1", "2026-12-01T17:51:00") },
+      { id: "u2", status: "success", message: user("u2", "2026-12-01T18:02:00") },
+    ]} /></MemoryRouter>);
+    expect(screen.getByText("2026-12-01 17:51")).toBeInTheDocument();
+    expect(screen.getByText("2026-12-01 18:02")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "复制" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "重新编辑" })).toHaveLength(1); // 仅最新一条
   });
 
   it("用户消息仅复制/重新编辑；助手消息无操作按钮；终态弱文字在气泡内", () => {
@@ -63,7 +112,9 @@ describe("块容器节奏（UI 修正轮 U-3）", () => {
         { type: "text", id: "b1", markdown: "**正文**", stream_state: "done" },
       ]),
     }]} /></MemoryRouter>);
-    expect(document.querySelector('[data-block-type="thinking"]')).not.toBeNull();
+    // 思考块入轮聚合组（不再单块容器）；最终回复仍按块容器包裹
+    expect(document.querySelector(".uw-step-group")).not.toBeNull();
+    expect(document.querySelector('[data-block-type="thinking"]')).toBeNull();
     expect(document.querySelector('[data-block-type="text"]')).not.toBeNull();
     expect(screen.getByText("正文").tagName).toBe("STRONG");
   });

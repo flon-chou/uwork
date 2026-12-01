@@ -28,6 +28,7 @@ const baseProps: ChatComposerProps = {
   models: [], modelId: null, onModelChange: () => {}, spaces: [], spaceId: null,
   onSpaceChange: () => {}, onSpacesChanged: () => {}, spaceLocked: false,
   running: false, awaitingConfirmation: false,
+  permissionMode: "accept_edits", onPermissionModeChange: () => {},
 };
 
 function wrapper(ui: React.ReactNode) {
@@ -43,13 +44,13 @@ function StatefulComposer(props: Partial<ChatComposerProps>) {
 describe("ChatComposer", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    window.localStorage.clear();
   });
 
-  it("custom: BYOK 模型不挂价格悬浮", () => {
+  it("发送框不挂模型价格悬浮（2026-12-01 整改轮整块移除）", () => {
     const pricing = vi.fn(async () => ({ status: 200, body: {} }));
     vi.stubGlobal("uwork", { billing: { pricing } });
-    const custom = { ...model("custom:m1"), source: "custom" as const };
-    wrapper(<ChatComposer {...baseProps} models={[custom]} modelId="custom:m1" />);
+    wrapper(<ChatComposer {...baseProps} models={[model("m-a")]} modelId="m-a" />);
 
     expect(screen.queryByRole("button", { name: "查看模型价格详情" })).not.toBeInTheDocument();
     expect(pricing).not.toHaveBeenCalled();
@@ -125,7 +126,7 @@ describe("ChatComposer", () => {
     const below = document.querySelector(".uw-composer-below") as HTMLElement;
     expect(below).not.toBeNull();
     expect(shell.contains(below.querySelector(".uw-ws-chip"))).toBe(false);
-    expect(screen.getByText("选择工作空间")).toBeInTheDocument();
+    expect(screen.getByText("不指定工作空间")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "发送" })).toHaveClass("is-round");
     first.unmount();
 
@@ -161,16 +162,47 @@ describe("ChatComposer", () => {
     expect(screen.getByLabelText("工作空间")).toBeDisabled();
   });
 
-  it("附件添加按钮位于底部工具行左端（与工作空间选择器同行）", () => {
+  it("附件按钮与权限模式选择器位于输入卡内左组", () => {
     const pick = vi.fn();
     wrapper(<ChatComposer {...baseProps} onAttachmentPick={pick} attachments={[]} />);
     const add = screen.getByRole("button", { name: "添加附件" });
-    const below = document.querySelector(".uw-composer-below") as HTMLElement;
-    expect(below.contains(add)).toBe(true); // 底部工具行
-    const wsChip = screen.getByRole("button", { name: "工作空间" });
-    expect(add.compareDocumentPosition(wsChip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // 左端在前
+    const tools = document.querySelector(".uw-composer-tools-left") as HTMLElement;
+    expect(tools).not.toBeNull();
+    expect(tools.contains(add)).toBe(true);
+    expect(document.querySelector(".uw-composer-shell")?.contains(tools)).toBe(true);
+    expect(tools.contains(screen.getByRole("button", { name: "权限模式" }))).toBe(true);
     fireEvent.click(add);
     expect(pick).toHaveBeenCalledTimes(1);
+  });
+
+  it("权限模式选择器三档与官方语义描述，选择回调新档", async () => {
+    const change = vi.fn();
+    wrapper(<ChatComposer {...baseProps} onPermissionModeChange={change} />);
+    await userEvent.click(screen.getByRole("button", { name: "权限模式" }));
+    expect(await screen.findByRole("option", { name: /每次询问/ })).toHaveTextContent("每个需要确认的操作都先询问");
+    expect(screen.getByRole("option", { name: /自动审批/ })).toHaveTextContent("工作区内自动放行，其余按规则确认");
+    expect(screen.getByRole("option", { name: /完全访问/ })).toHaveTextContent("跳过工具安全确认，内置硬拒规则仍生效");
+    await userEvent.click(screen.getByRole("option", { name: /每次询问/ }));
+    expect(change).toHaveBeenCalledWith("default");
+  });
+
+  it("首次切换完全访问需二次确认，确认后回调生效", async () => {
+    const change = vi.fn();
+    wrapper(<ChatComposer {...baseProps} onPermissionModeChange={change} />);
+    await userEvent.click(screen.getByRole("button", { name: "权限模式" }));
+    await userEvent.click(await screen.findByRole("option", { name: /完全访问/ }));
+    expect(change).not.toHaveBeenCalled(); // 未确认不生效
+    expect(await screen.findByText("启用完全访问？")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /启用完全访问/ }));
+    expect(change).toHaveBeenCalledWith("bypass");
+    expect(window.localStorage.getItem("uwork.permissionMode.bypassAcknowledged")).toBe("1");
+  });
+
+  it("运行中权限模式选择器置灰并提示轮次结束后可切换", () => {
+    wrapper(<ChatComposer {...baseProps} running />);
+    const trigger = screen.getByRole("button", { name: "权限模式" });
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveAttribute("title", "轮次结束后可切换");
   });
 
   it("全部控件可键盘到达", async () => {

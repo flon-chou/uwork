@@ -19,7 +19,11 @@ const APPEARANCE_MODES = new Set<AppearanceMode>(["light", "dark", "system"]);
 export interface DeviceSettings {
   schema_version: number;
   appearance: { mode: AppearanceMode };
-  composer?: { last_model_id?: Record<string, string> };
+  composer?: {
+    last_model_id?: Record<string, string>;
+    /** 账号→最近一次权限档（2026-12-01 整改轮）：值域三档，发送框新建会话缺省沿用。 */
+    last_permission_mode?: Record<string, string>;
+  };
   auth?: { last_account_email?: string };
   migration?: { hint_dismissed?: boolean };
   sidebar?: { collapsed?: boolean };
@@ -53,6 +57,15 @@ function modelMap(value: unknown): Record<string, string> {
   ));
 }
 
+const PERMISSION_MODES = new Set(["default", "accept_edits", "bypass"]);
+
+function permissionModeMap(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string" && PERMISSION_MODES.has(entry[1]),
+  ));
+}
+
 /** 读取：不存在→默认；解析失败/schema 版本不符→回退默认（recovered=true）。 */
 export function loadDeviceSettings(dataRoot: string): LoadResult {
   const file = settingsPath(dataRoot);
@@ -74,7 +87,7 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
       return { settings: defaults(), recovered: true };
     }
     // 旧载体主题键只忽略，不作为损坏，也不形成第二外观轴。
-    const composer = parsed.composer as { last_model_id?: unknown } | undefined;
+    const composer = parsed.composer as { last_model_id?: unknown; last_permission_mode?: unknown } | undefined;
     const migration = parsed.migration as { hint_dismissed?: unknown } | undefined;
     const auth = parsed.auth as { last_account_email?: unknown } | undefined;
     const lastEmail = typeof auth?.last_account_email === "string"
@@ -85,7 +98,10 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
       settings: {
         ...defaults(), ...parsed,
         appearance: { mode },
-        composer: { last_model_id: modelMap(composer?.last_model_id) },
+        composer: {
+          last_model_id: modelMap(composer?.last_model_id),
+          last_permission_mode: permissionModeMap(composer?.last_permission_mode),
+        },
         auth: { last_account_email: lastEmail || undefined },
         migration: { hint_dismissed: migration?.hint_dismissed === true },
         sidebar: { collapsed: sidebar?.collapsed === true },
@@ -100,7 +116,10 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
 /** 部分更新面（显式键域；appearance 内逐键可选，含索引签名的类型经 Omit 会丢失具体属性）。 */
 export type DeviceSettingsPatch = {
   appearance?: Partial<DeviceSettings["appearance"]>;
-  composer?: { last_model_id?: Record<string, string> };
+  composer?: {
+    last_model_id?: Record<string, string>;
+    last_permission_mode?: Record<string, string>;
+  };
   auth?: { last_account_email?: string };
   migration?: { hint_dismissed?: boolean };
   sidebar?: { collapsed?: boolean };
@@ -122,14 +141,23 @@ export function saveDeviceSettings(
     schema_version: SETTINGS_SCHEMA_VERSION,
     appearance: { mode: nextMode ?? current.appearance.mode },
   };
-  if (patch.composer?.last_model_id !== undefined) {
-    const incoming = modelMap(patch.composer.last_model_id);
-    if (Object.keys(incoming).length !== Object.keys(patch.composer.last_model_id).length) {
-      throw new Error("账号模型映射不合法");
+  if (patch.composer !== undefined) {
+    const nextComposer: NonNullable<DeviceSettings["composer"]> = { ...current.composer };
+    if (patch.composer.last_model_id !== undefined) {
+      const incoming = modelMap(patch.composer.last_model_id);
+      if (Object.keys(incoming).length !== Object.keys(patch.composer.last_model_id).length) {
+        throw new Error("账号模型映射不合法");
+      }
+      nextComposer.last_model_id = { ...current.composer?.last_model_id, ...incoming };
     }
-    next.composer = {
-      last_model_id: { ...current.composer?.last_model_id, ...incoming },
-    };
+    if (patch.composer.last_permission_mode !== undefined) {
+      const incoming = permissionModeMap(patch.composer.last_permission_mode);
+      if (Object.keys(incoming).length !== Object.keys(patch.composer.last_permission_mode).length) {
+        throw new Error("账号权限档映射不合法");
+      }
+      nextComposer.last_permission_mode = { ...current.composer?.last_permission_mode, ...incoming };
+    }
+    next.composer = nextComposer;
   }
   if (patch.migration?.hint_dismissed !== undefined) {
     if (typeof patch.migration.hint_dismissed !== "boolean") {

@@ -250,7 +250,7 @@ export function WorkspacePicker({
           {selected ? (
             <><WorkspaceIcon icon={selected.icon} color={selected.color} /><span>{selected.name}</span></>
           ) : (
-            <><FolderOutlined /><span>{loading ? "工作空间加载中…" : loadError ? "工作空间加载失败" : "选择工作空间"}</span></>
+            <><FolderOutlined /><span>{loading ? "工作空间加载中…" : loadError ? "工作空间加载失败" : "不指定工作空间"}</span></>
           )}
           <IconChevronDown />
         </button>

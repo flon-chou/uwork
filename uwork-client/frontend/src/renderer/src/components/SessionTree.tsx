@@ -1,4 +1,4 @@
-import { EllipsisOutlined, PlusOutlined, StopOutlined } from "@ant-design/icons";
+import { EllipsisOutlined, PlusOutlined } from "@ant-design/icons";
 import { Conversations } from "@ant-design/x";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Drawer, Input, Modal, Typography, message } from "antd";
@@ -162,8 +162,6 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   }
 
   const view = data ?? EMPTY_VIEW;
-  const waiting = allSessions(view).find((session) =>
-    session.session_id === currentSession && session.status === "awaiting_confirmation");
 
   // 行点击经官方 onActiveChange 汇到这里（点击与 Alt+数字快捷键；组件无方向键导航路径）
   const activate = (key: string) => {
@@ -450,15 +448,6 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         }}
       />
       {items.length === 0 && <div className="uw-tree-empty">暂无会话，点「新建任务」开始</div>}
-      {waiting !== undefined && (
-        <div className="uw-session-waiting" role="status">
-          <Typography.Text type="warning">等待工具确认</Typography.Text>
-          <Button size="small" icon={<StopOutlined />} aria-label="打断当前轮"
-            onClick={() => void window.uwork.chat.interrupt(waiting.session_id, waiting.agent_id)}>
-            停止
-          </Button>
-        </div>
-      )}
     </div>
   );
 }

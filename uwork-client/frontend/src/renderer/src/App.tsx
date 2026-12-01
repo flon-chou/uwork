@@ -6,12 +6,8 @@ import { Forgot } from "./pages/Forgot";
 import { Register } from "./pages/Register";
 import InvitedRegister from "./pages/InvitedRegister";
 import Organization from "./pages/Organization";
-// 阶段 5 T-d03：计费页（余额/批次卡与转化引导）
-import { BillingPage } from "./pages/billing/BillingPage";
-// 阶段 5 T-d07：设置页（外观三选一＋皮肤）
+// 阶段 5 T-d07：设置页（外观三选一＋皮肤）；计费与套餐为设置中心子页
 import { Settings } from "./pages/Settings";
-// 阶段 5 T-d09：离线横幅（断网边界提示；登录态在外壳主卡内常挂）
-import { OfflineBanner } from "./components/OfflineBanner";
 // 阶段 5 T-a07 → 聊天窗口重设计 Task 12：聊天工作台唯一路由元素（/chat/*）
 import ChatWorkspace from "./pages/chat/ChatWorkspace";
 import Knowledge from "./pages/Knowledge";
@@ -24,26 +20,6 @@ import { AppShell } from "./components/AppShell";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
 import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
-
-/** 游客框（计费页公开浏览）：slim 顶栏＋页面容器，无侧栏。 */
-function GuestFrame({ children }: { children: React.ReactNode }) {
-  const navigate = useNavigate();
-  return (
-    <div className="uw-shell uw-recipe-shell uw-guest-shell">
-      <OfflineBanner />
-      <div className="uw-drag uw-guest-head">
-        <span className="uw-guest-brand">UWork</span>
-        <span className="uw-guest-spacer" />
-        <Button type="primary" size="small" onClick={() => navigate("/login")}>
-          登录
-        </Button>
-      </div>
-      <div className="uw-main uw-recipe-canvas uw-guest-main">
-        {children}
-      </div>
-    </div>
-  );
-}
 
 export function App() {
   const loggedIn = useAuthStore((s) => s !== null);
@@ -112,7 +88,6 @@ export function App() {
       case "/forgot": return <Forgot />;
       case "/invite": return inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/chat" replace />;
       case "/organization": return guarded(<Organization />);
-      case "/billing": return loggedIn ? <AppShell><BillingPage /></AppShell> : <GuestFrame><BillingPage /></GuestFrame>;
       case "/chat/*": return guarded(<ChatWorkspace />);
       case "/knowledge": return guarded(<Knowledge />);
       case "/capabilities": return guarded(<Capabilities />);

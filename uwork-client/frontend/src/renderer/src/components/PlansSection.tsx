@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Card, Empty, Tag, Typography } from "antd";
 import type { PublicPlanView } from "../api";
-import { isLoggedIn } from "../authStore";
 import { usePlans, useSubscription } from "../queries/billing";
 import { PlanPurchaseFlow } from "./PlanPurchaseFlow";
 import { CardGrid } from "./ui/CardGrid";
@@ -27,7 +26,7 @@ function PlanCard({ plan, current }: { plan: PublicPlanView; current: boolean })
         积分有效期 {plan.validity_days === null ? "未配置" : `${plan.validity_days} 天`}
       </Typography.Paragraph>
       {current ? <Tag color="success">当前套餐</Tag> : <PlanPurchaseFlow planId={plan.plan_id} configVersion={plan.config_version} block
-        label={isLoggedIn() ? "购买" : "登录后购买"} />}
+        label="购买" />}
     </Card>
   );
 }

@@ -28,6 +28,7 @@ from uwork_kernel.official_client import (
     user_message,
 )
 from uwork_kernel.path_policy import file_identity, hard_denied
+from uwork_kernel.permission_mode import apply_new_session_mode
 
 
 class SendPayloadInvalid(RuntimeError):
@@ -44,6 +45,9 @@ class ChatSendPayload(BaseModel):
     model_id: str = Field(min_length=1)
     space_id: str | None = None
     attachment_ids: list[str] = Field(default_factory=list, max_length=50)
+    # 权限档（2026-12-01 整改轮）：仅新会话生效（ensure_session 后落官方会话档）；
+    # 缺省 accept_edits；既有会话经 permission-mode 路由显式切换。值域同 UI 三档。
+    permission_mode: str | None = None
 
 
 class SendCommand(BaseModel):
@@ -82,7 +86,9 @@ class ChatSendService:
 
     async def send(self, command: SendCommand) -> DispatchRecord:
         self._validate(command)
-        payload_json = canonical_payload_json(command.payload.model_dump_json())
+        # exclude_none：permission_mode 缺省不进 canonical 摘要（升级前旧 dispatch 行
+        # 的 payload_json 无该键；含 None 序列化会让同 cmid 幂等重试误判 409）
+        payload_json = canonical_payload_json(command.payload.model_dump_json(exclude_none=True))
         existing = self._store.get(command.client_message_id)
         if existing is not None:
             self._require_account(existing)
@@ -203,6 +209,9 @@ class ChatSendService:
                 raise SendPayloadInvalid("官方会话创建失败")
             record = self._store.persist_session(
                 record.client_message_id, session_id, agent_id=agent_id
+            )
+            await apply_new_session_mode(
+                self._official, agent_id, session_id, payload.permission_mode
             )
         if record.owner_type == "draft":
             # 绑定收敛（Task 5 P2-3 移交）：新建会话与既有会话两条路径同走

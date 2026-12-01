@@ -143,14 +143,16 @@ export function AppShell({ children }: { children: ReactNode }) {
             </nav>
           </>
         )}
-        <div className="uw-side-foot">
-          <AccountMenu email={email} displayName={displayName} hasOrg={hasOrg} memoryOnly={memoryOnly} />
-          <UsagePopover />
-          <NavLink to="/settings" aria-label="设置" title="设置"
-            className={({ isActive }) => `uw-foot-settings${isActive ? " uw-foot-settings-active" : ""}`}>
-            <SettingOutlined />
-          </NavLink>
-        </div>
+        {!inSettings && (
+          <div className="uw-side-foot">
+            <AccountMenu email={email} displayName={displayName} hasOrg={hasOrg} memoryOnly={memoryOnly} />
+            <UsagePopover />
+            <NavLink to="/settings" aria-label="设置" title="设置"
+              className={({ isActive }) => `uw-foot-settings${isActive ? " uw-foot-settings-active" : ""}`}>
+              <SettingOutlined />
+            </NavLink>
+          </div>
+        )}
       </aside>
       <div className={`uw-main uw-recipe-canvas${inChat ? "" : " uw-main-nonchat"}`}>
         <OfflineBanner />

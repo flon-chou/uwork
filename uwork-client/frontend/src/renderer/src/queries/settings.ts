@@ -35,6 +35,14 @@ export function useLastModel() {
   });
 }
 
+export function useLastPermissionMode() {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  return useQuery({
+    queryKey: accountKey(accountId, "last-permission-mode"),
+    queryFn: async () => (await window.uwork.settings.getLastPermissionMode?.())?.permission_mode ?? null,
+  });
+}
+
 export function useSidebarCollapsed() {
   return useQuery({
     queryKey: deviceKey("sidebar-collapsed"),

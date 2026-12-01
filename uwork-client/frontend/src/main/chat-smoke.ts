@@ -123,6 +123,8 @@ function registerSmokeQueries(): void {
   }));
   ipcMain.handle("settings:getLastModel", () => ({ model_id: MODEL }));
   ipcMain.handle("settings:setLastModel", () => ({ ok: true }));
+  ipcMain.handle("settings:getLastPermissionMode", () => ({ permission_mode: "accept_edits" }));
+  ipcMain.handle("settings:setLastPermissionMode", () => ({ ok: true }));
   ipcMain.handle("workspace:list", () => ({ status: 200, body: { spaces: [] } }));
   ipcMain.handle("org:me", () => ({ status: 200, body: { organization: null } }));
   ipcMain.handle("billing:pricing", () => ({ status: 200, body: { models: [], upcoming: [] } }));

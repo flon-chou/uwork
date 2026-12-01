@@ -84,6 +84,7 @@ class ChatSnapshotService:
                 "attachments": self._session_attachments(session_id),
                 "attachment_refs": self._collect_refs(session_id, messages),
                 "model_id": _model_id_of(view),
+                "permission_mode": _permission_mode_of(view),
                 "active_edit": None,
                 "editing": False,
             }
@@ -221,6 +222,16 @@ def _model_id_of(view: dict[str, Any]) -> str | None:
     if isinstance(chat_config, dict):
         model = chat_config.get("model")
         return str(model) if model else None
+    return None
+
+
+def _permission_mode_of(view: dict[str, Any]) -> str | None:
+    """官方会话权限档（2026-12-01 整改轮）：permission_context.mode，缺形返回 None。"""
+    session = view.get("session", view)
+    context = session.get("permission_context")
+    if isinstance(context, dict):
+        mode = context.get("mode")
+        return str(mode) if mode else None
     return None
 
 

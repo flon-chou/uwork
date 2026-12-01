@@ -105,7 +105,7 @@ function renderBilling() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/billing?tab=plans"]}>
+      <MemoryRouter initialEntries={["/settings/billing?tab=plans"]}>
         <BillingPage />
       </MemoryRouter>
     </QueryClientProvider>,

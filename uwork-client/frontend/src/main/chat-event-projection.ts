@@ -10,13 +10,18 @@ CUSTOM / error stack+cause 不进入 renderer。
 import { createHash } from "node:crypto";
 import type { StreamEvent } from "../shared/chat-events";
 
-/** 工具临时状态：tool_call_id → 名称与原始输入（main 内存态，不投影）。 */
+/** 工具临时状态：tool_call_id → 名称与原始输入（main 内存态，不投影）；
+ * plus 工具结果正文累积缓冲（2026-12-01 整改轮：TEXT delta 累积，随结果摘要发出，字节上限）。 */
 export interface ProjectionState {
   toolInputs: Map<string, { name: string; input: string }>;
+  toolResults: Map<string, { text: string; bytes: number; truncated: boolean }>;
 }
 
+/** 结果正文投递上限（字节；超出截断，界面行点击展开）。 */
+export const RESULT_TEXT_BYTE_LIMIT = 8192;
+
 export function createProjectionState(): ProjectionState {
-  return { toolInputs: new Map() };
+  return { toolInputs: new Map(), toolResults: new Map() };
 }
 
 function sha256Hex(text: string): string {
@@ -84,9 +89,18 @@ export function toolScope(name: string): string {
 }
 
 const INPUT_KEY_HINTS = ["file_path", "path", "command", "pattern", "query", "url", "target"];
+const INPUT_BODY_HINTS = ["content", "new_string", "text", "body", "prompt"];
 
-/** 脱敏操作摘要：只披露输入键名与短值形态，不披露绝对路径/凭据原文。 */
-export function summarizeToolInput(name: string, rawInput: string): string {
+/** 单行摘要的截断上限（字符；2026-12-01 整改轮：目标值/正文类参数截断披露）。 */
+export const SUMMARY_TEXT_LIMIT = 80;
+
+function compactLine(value: string, limit = SUMMARY_TEXT_LIMIT): string {
+  const line = value.replace(/\s+/g, " ").trim();
+  return line.length > limit ? `${line.slice(0, limit)}…` : line;
+}
+
+/** 权限请求摘要（红线：维持「含目标参数 N 项」脱敏口径，不披露路径/正文）。 */
+export function maskedToolInputSummary(name: string, rawInput: string): string {
   const title = toolTitle(name);
   if (rawInput.trim() === "") return `${title}（无参数）`;
   try {
@@ -99,6 +113,50 @@ export function summarizeToolInput(name: string, rawInput: string): string {
   } catch {
     return `${title}（参数已脱敏）`;
   }
+}
+
+/** 执行链行摘要（2026-12-01 整改轮）：目标值/正文类参数截断披露（约 80 字符）。 */
+export function summarizeToolInput(name: string, rawInput: string): string {
+  const title = toolTitle(name);
+  if (rawInput.trim() === "") return `${title}（无参数）`;
+  try {
+    const parsed = JSON.parse(rawInput);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return `${title}（结构化参数）`;
+    }
+    const record = parsed as Record<string, unknown>;
+    for (const key of [...INPUT_KEY_HINTS, ...INPUT_BODY_HINTS]) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim() !== "") {
+        return `${title} · ${compactLine(value)}`;
+      }
+    }
+    const keys = Object.keys(record);
+    return keys.length === 0 ? `${title}（无参数）` : `${title}（参数 ${keys.length} 项）`;
+  } catch {
+    return `${title} · ${compactLine(rawInput)}`;
+  }
+}
+
+/** 工具结果正文提取（快照/历史用）：官方 output 为字符串或 TextBlock 列表。 */
+export function toolResultTextOf(output: unknown): string {
+  if (typeof output === "string") return clipResultText(output);
+  if (!Array.isArray(output)) return "";
+  const text = output.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const record = item as Record<string, unknown>;
+    return record.type === "text" && typeof record.text === "string" ? [record.text] : [];
+  }).join("\n");
+  return clipResultText(text);
+}
+
+function clipResultText(text: string): string {
+  if (Buffer.byteLength(text, "utf8") <= RESULT_TEXT_BYTE_LIMIT) return text;
+  let clipped = text;
+  while (Buffer.byteLength(clipped, "utf8") > RESULT_TEXT_BYTE_LIMIT) {
+    clipped = clipped.slice(0, Math.floor(clipped.length * 0.9));
+  }
+  return `${clipped}\n…（结果过长，已截断）`;
 }
 
 const TOOL_RESULT_SUMMARIES: Record<string, string> = {
@@ -178,7 +236,24 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
     if (entry !== undefined && typeof raw.delta === "string") entry.input += raw.delta;
     return [];
   }
-  if (type === "TOOL_RESULT_TEXT_DELTA" || type === "TOOL_RESULT_DATA_DELTA") return [];
+  if (type === "TOOL_RESULT_TEXT_DELTA" || type === "TOOL_RESULT_DATA_DELTA") {
+    // 结果正文累积（字节上限；DATA_DELTA 为二进制 data/url，归一后无 delta，不累积）
+    const toolCallId = typeof raw.tool_call_id === "string" ? raw.tool_call_id : "";
+    if (toolCallId === "" || typeof raw.delta !== "string" || raw.delta === "") return [];
+    const buffer = state.toolResults.get(toolCallId) ?? { text: "", bytes: 0, truncated: false };
+    if (!buffer.truncated) {
+      const deltaBytes = Buffer.byteLength(raw.delta, "utf8");
+      if (buffer.bytes + deltaBytes > RESULT_TEXT_BYTE_LIMIT) {
+        buffer.truncated = true;
+        buffer.text = `${buffer.text}\n…（结果过长，已截断）`;
+      } else {
+        buffer.text += raw.delta;
+        buffer.bytes += deltaBytes;
+      }
+    }
+    state.toolResults.set(toolCallId, buffer);
+    return [];
+  }
 
   if (type === "TOOL_CALL_START") {
     if (typeof raw.tool_call_id === "string") {
@@ -223,7 +298,8 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
         tool_call_id: call.id,
         permission_request_id: permissionRequestId(replyId, call.id, digest),
         title: toolTitle(call.name),
-        summary: summarizeToolInput(call.name, call.input),
+        // 红线：权限卡摘要维持脱敏（不得用执行链的截断披露）
+        summary: maskedToolInputSummary(call.name, call.input),
         risk: toolRisk(call.name),
         scope: toolScope(call.name),
         request_digest: digest,
@@ -255,10 +331,13 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
   if (type === "TOOL_RESULT_END") {
     const toolCallId = typeof raw.tool_call_id === "string" ? raw.tool_call_id : "";
     if (toolCallId !== "") state.toolInputs.delete(toolCallId);
+    const resultText = toolCallId !== "" ? state.toolResults.get(toolCallId)?.text ?? "" : "";
+    if (toolCallId !== "") state.toolResults.delete(toolCallId);
     return [customEvent("chat_tool_result_summary", {
       reply_id: raw.reply_id, tool_call_id: toolCallId,
       state: typeof raw.state === "string" ? raw.state : "",
       summary: toolResultSummary(typeof raw.state === "string" ? raw.state : undefined),
+      result_text: resultText,
     })];
   }
 

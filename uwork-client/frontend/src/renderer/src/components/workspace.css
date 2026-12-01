@@ -167,16 +167,24 @@
   gap: var(--uw-space-1);
   max-width: 220px;
   height: 28px;
-  padding: 0 var(--uw-space-1);
+  padding: 0 var(--uw-space-2);
   border: none;
+  border-radius: var(--uw-radius-sm);
   background: transparent;
   color: var(--uw-text-secondary);
   font-size: var(--uw-text-sm);
   cursor: pointer;
+  transition: background var(--uw-t-fast) var(--uw-ease), color var(--uw-t-fast) var(--uw-ease);
 }
 
-.uw-ws-chip:hover {
+.uw-ws-chip:hover:not(:disabled) {
+  background: var(--uw-hover-bg);
   color: var(--uw-text-primary);
+}
+
+.uw-ws-chip:disabled {
+  color: var(--uw-text-quaternary);
+  cursor: default;
 }
 
 .uw-ws-chip .uw-ws-icon {

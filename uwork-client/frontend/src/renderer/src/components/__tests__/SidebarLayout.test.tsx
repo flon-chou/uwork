@@ -118,13 +118,13 @@ describe("SidebarLayout 侧栏几何契约（对齐线 16/40、统一内缩）",
     expect(css).not.toMatch(/\.uw-foot-settings\s*\{[^}]*margin-inline-end/s);
   });
 
-  it("底部导航：分割线在导航上方，导航与账户行之间只留白不画线（设置页保留账户行上方的线）", () => {
+  it("底部导航：分割线在导航上方，导航与账户行之间只留白不画线（设置页关于上方有分割线）", () => {
     const css = shellCss();
     expect(css).toMatch(/\.uw-nav\s*\{[^}]*border-top:\s*1px solid var\(--uw-border-divider\)/s);
     expect(css).toMatch(/\.uw-nav\s*\{[^}]*padding:[^;]*var\(--uw-space-2\) 0 var\(--uw-space-2\)/s);
     expect(css).not.toMatch(/^\.uw-side-foot\s*\{[^}]*border-top/ms);
     expect(css).toMatch(/\.uw-side-foot\s*\{[^}]*padding-block:\s*var\(--uw-space-3\)/s);
-    expect(css).toMatch(/\.uw-settings-nav \+ \.uw-side-foot\s*\{[^}]*border-top:\s*1px solid var\(--uw-border-divider\)/s);
+    expect(css).toMatch(/\.uw-settings-nav-tail\s*\{[^}]*border-top:\s*1px solid var\(--uw-border-divider\)/s);
   });
 });
 

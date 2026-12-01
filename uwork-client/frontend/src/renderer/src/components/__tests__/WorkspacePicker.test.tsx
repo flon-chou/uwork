@@ -67,7 +67,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("WorkspacePicker", () => {
   it("未选时显示不指定，展开首项选中并可点选", async () => {
     const { onChange } = renderPicker();
-    expect(screen.getByRole("button", { name: "工作空间" })).toHaveTextContent("选择工作空间");
+    expect(screen.getByRole("button", { name: "工作空间" })).toHaveTextContent("不指定工作空间");
     const dialog = await openPicker();
     expect(within(dialog).getByRole("option", { name: /不指定工作空间/ }))
       .toHaveAttribute("aria-selected", "true");

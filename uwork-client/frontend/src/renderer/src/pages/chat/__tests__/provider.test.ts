@@ -94,6 +94,46 @@ describe("UWorkChatProvider", () => {
     expect(blocks[0]).toMatchObject({ type: "text", id: "b-1", markdown: "hello" });
   });
 
+  it("dispatch 缺失时第二个无主事件收养到草稿占位并回放（二轮兜底）", () => {
+    const placeholder = requestPlaceholder({
+      client_message_id: CMID, text: "hello", modelId: "m-1", attachmentIds: [],
+    });
+    let state = stateOf(localUserMessage({ client_message_id: CMID, text: "hello" }), placeholder);
+    state = applyStreamEnvelope(state, envelope(1, { type: "REPLY_START", reply_id: "r-9" }));
+    expect(state.messages[1]?.message.reply_id).toBeUndefined(); // 首个无主事件仍暂存
+    state = applyStreamEnvelope(state, envelope(2, {
+      type: "TEXT_BLOCK_START", reply_id: "r-9", block_id: "b-9",
+    }));
+    const adopted = state.messages[1]?.message;
+    expect(adopted?.reply_id).toBe("r-9");
+    expect(adopted?.blocks).toHaveLength(1); // 缓冲事件回放
+    expect(state.pendingByReply["r-9"]).toBeUndefined();
+  });
+
+  it("权限请求作为首个无主事件立即收养（刷新后才出现的问题兜底）", () => {
+    let state = emptyStreamState();
+    state = applyStreamEnvelope(state, envelope(1, {
+      type: "CUSTOM:chat_permission_request", reply_id: "r-8",
+      permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1",
+      title: "读取文件", summary: "读取文件（已脱敏）", risk: "低", scope: "本次",
+    }));
+    expect(state.messages).toHaveLength(1);
+    const message = state.messages[0]?.message;
+    expect(message?.reply_id).toBe("r-8");
+    expect(message?.lifecycle).toBe("awaiting_permission");
+    expect(message?.blocks.some((block) => block.type === "permission")).toBe(true);
+    expect(state.pendingByReply["r-8"]).toBeUndefined();
+  });
+
+  it("无占位时无主终态直接收养为助手消息（错误终态也可显示）", () => {
+    let state = emptyStreamState();
+    state = applyStreamEnvelope(state, envelope(1, {
+      type: "REPLY_END", reply_id: "r-7", finished_reason: "error",
+    }));
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0]?.message).toMatchObject({ role: "assistant", reply_id: "r-7", lifecycle: "error" });
+  });
+
   it("pendingByReply 暂存上限 1000，超限丢最旧（P2②）", () => {
     let state = emptyStreamState();
     for (let i = 0; i < 1001; i += 1) {
@@ -102,6 +142,23 @@ describe("UWorkChatProvider", () => {
     expect(state.pendingByReply["r-0"]).toBeUndefined(); // 最旧被丢
     const total = Object.values(state.pendingByReply).reduce((sum, list) => sum + list.length, 0);
     expect(total).toBeLessThanOrEqual(1000);
+  });
+
+  it("dispatch 缺失时首个 reply 事件绑定等待器，REPLY_END 正常解除（二轮兜底）", async () => {
+    const send = vi.fn().mockResolvedValue({
+      status: 200, body: { status: "accepted", session_id: "s-1", agent_id: "a-1" },
+    });
+    const fetch = ipcSseFetch({ send, attachSession: vi.fn().mockResolvedValue(undefined), onEvent: vi.fn() });
+    const responsePromise = fetch("uwork://chat", {
+      body: JSON.stringify({ client_message_id: CMID }),
+    });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    fetch.onEvent(envelope(1, {
+      type: "TEXT_BLOCK_DELTA", reply_id: "r-9", block_id: "b-1", delta: "he",
+    }));
+    fetch.onEvent(envelope(2, { type: "REPLY_END", reply_id: "r-9", finished_reason: "completed" }));
+    const response = await responsePromise;
+    expect(response.status).toBe(200);
   });
 
   it("provider does not retry an unknown dispatch", async () => {

@@ -50,7 +50,7 @@ describe("UsagePopover", () => {
     expect(await screen.findByText(/100/)).toBeInTheDocument();
     expect(await screen.findByText(/70/)).toBeInTheDocument();
     expect(await screen.findByText(/30/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "查看详情" })).toHaveAttribute("href", "/billing");
+    expect(screen.getByRole("link", { name: "查看详情" })).toHaveAttribute("href", "/settings/billing");
   });
 
   it("资源包无法归因时不伪造 0", async () => {

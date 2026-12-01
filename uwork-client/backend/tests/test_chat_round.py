@@ -688,10 +688,15 @@ async def test_unarmed_runtime_writes_nonbillable_and_passes_through(
     store: PendingReplyStore, db: Path
 ) -> None:
     billing = PrecheckCloud(None, armed=False)
-    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
+    rig = MiddlewareRig(
+        billing, store, db, [TEXT, REPLY_END_OK],
+        inputs=[MsgLike("cmid-unarmed")],
+    )
     out = await rig.run()
-    # 未武装：无 CUSTOM 计费事件，官方事件透传
-    assert not [e for e in out if isinstance(e, CustomEvent)]
+    # 未武装：仅发映射事件（cmid↔reply_id 唯一载体，不受武装门控），无计费 CUSTOM
+    customs = [e for e in out if isinstance(e, CustomEvent)]
+    assert [getattr(e, "name", "?") for e in customs] == ["chat_dispatch_started"]
+    assert customs[0].value == {"client_message_id": "cmid-unarmed", "reply_id": "reply-mid"}
     assert rig.released == ["REPLY_START", "TEXT_BLOCK_DELTA", "REPLY_END"]
     record = store.get("reply-mid")
     assert record is not None

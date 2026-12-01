@@ -5,8 +5,10 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   createProjectionState,
+  maskedToolInputSummary,
   projectRendererEvent,
   requestDigestOf,
+  summarizeToolInput,
 } from "../chat-event-projection";
 
 function sha256(text: string): string {
@@ -25,7 +27,7 @@ describe("原始工具载荷隔离", () => {
     expect(JSON.stringify(projected)).not.toContain("/tmp/secret.txt");
   });
 
-  it("TOOL_CALL_END 只发脱敏摘要，原始输入即清不残留", () => {
+  it("TOOL_CALL_END 发截断披露摘要，原始 input 键不出投影且即清", () => {
     const state = createProjectionState();
     projectRendererEvent({
       type: "TOOL_CALL_START", reply_id: "r1", tool_call_id: "t1", tool_call_name: "Read",
@@ -39,16 +41,22 @@ describe("原始工具载荷隔离", () => {
     expect(projected[0]).toMatchObject({
       type: "CUSTOM:chat_tool_summary", tool_call_id: "t1", title: "读取文件",
     });
-    expect(JSON.stringify(projected)).not.toContain("/tmp/a.txt");
+    // 2026-12-01 整改轮：执行链摘要为截断披露（目标值可见，原始 input 结构不投递）
+    expect(String(projected[0].summary)).toContain("读取文件 · /tmp/a.txt");
+    expect(JSON.stringify(projected)).not.toContain('"input"');
     // 输入即清：再次 END 不再产出携带旧输入的摘要
-    expect(projectRendererEvent({ type: "TOOL_CALL_END", reply_id: "r1", tool_call_id: "t1" }, state))
-      .toHaveLength(1);
+    const again = projectRendererEvent({ type: "TOOL_CALL_END", reply_id: "r1", tool_call_id: "t1" }, state);
+    expect(again).toHaveLength(1);
+    expect(String(again[0].summary)).not.toContain("/tmp/a.txt");
   });
 
-  it("TOOL_RESULT 文本增量不转发，END 只发状态摘要", () => {
+  it("TOOL_RESULT 文本增量不逐帧转发，END 随结果摘要发出正文（字节上限内）", () => {
     const state = createProjectionState();
     expect(projectRendererEvent({
-      type: "TOOL_RESULT_TEXT_DELTA", reply_id: "r1", tool_call_id: "t1", delta: "SECRET BODY",
+      type: "TOOL_RESULT_TEXT_DELTA", reply_id: "r1", tool_call_id: "t1", delta: "命令输出第一行\n",
+    }, state)).toEqual([]);
+    expect(projectRendererEvent({
+      type: "TOOL_RESULT_TEXT_DELTA", reply_id: "r1", tool_call_id: "t1", delta: "第二行",
     }, state)).toEqual([]);
     const projected = projectRendererEvent({
       type: "TOOL_RESULT_END", reply_id: "r1", tool_call_id: "t1", state: "success",
@@ -56,8 +64,39 @@ describe("原始工具载荷隔离", () => {
     expect(projected).toHaveLength(1);
     expect(projected[0]).toMatchObject({
       type: "CUSTOM:chat_tool_result_summary", tool_call_id: "t1", state: "success",
+      result_text: "命令输出第一行\n第二行",
     });
-    expect(JSON.stringify(projected)).not.toContain("SECRET BODY");
+    // 缓冲已清：再次 END 无正文
+    const again = projectRendererEvent({
+      type: "TOOL_RESULT_END", reply_id: "r1", tool_call_id: "t1", state: "success",
+    }, state);
+    expect(String(again[0].result_text)).toBe("");
+  });
+
+  it("结果正文超字节上限时截断并标注", () => {
+    const state = createProjectionState();
+    projectRendererEvent({
+      type: "TOOL_RESULT_TEXT_DELTA", reply_id: "r1", tool_call_id: "t1", delta: "x".repeat(9000),
+    }, state);
+    const projected = projectRendererEvent({
+      type: "TOOL_RESULT_END", reply_id: "r1", tool_call_id: "t1", state: "success",
+    }, state);
+    const text = String(projected[0].result_text);
+    expect(text).toContain("结果过长，已截断");
+    expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(8192 + 64);
+  });
+
+  it("执行链摘要截断披露约 80 字符；权限摘要保持脱敏口径", () => {
+    const longPath = `/workspace/${"很长的目录/".repeat(30)}文件.docx`;
+    const disclosed = summarizeToolInput("Read", JSON.stringify({ file_path: longPath }));
+    expect(disclosed.startsWith("读取文件 · ")).toBe(true);
+    expect(disclosed.length).toBeLessThanOrEqual("读取文件 · ".length + 81);
+    expect(disclosed).toContain("…");
+    const masked = maskedToolInputSummary("Read", JSON.stringify({ file_path: longPath }));
+    expect(masked).toBe("读取文件（含目标参数 1 项，已脱敏）");
+    expect(masked).not.toContain("workspace");
+    const body = summarizeToolInput("Write", JSON.stringify({ file_path: "a.txt", content: "正文内容".repeat(50) }));
+    expect(body.startsWith("写入文件 · a.txt")).toBe(true);
   });
 });
 

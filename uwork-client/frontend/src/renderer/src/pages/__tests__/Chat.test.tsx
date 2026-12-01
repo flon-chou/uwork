@@ -31,7 +31,7 @@ interface ChatHarness {
 }
 
 function stubChat(overrides: {
-  snapshot?: unknown; send?: unknown; history?: unknown; setModel?: unknown;
+  snapshot?: unknown; send?: unknown; history?: unknown; setModel?: unknown; setPermissionMode?: unknown;
 } = {}): ChatHarness {
   const listeners = new Set<(envelope: StreamEnvelope) => void>();
   const chat: Record<string, ReturnType<typeof vi.fn>> = {
@@ -55,6 +55,9 @@ function stubChat(overrides: {
     setModel: (overrides.setModel as ReturnType<typeof vi.fn>) ?? vi.fn().mockResolvedValue({
       status: 200, body: { status: "applied", effective: { model: "m-b" } },
     }),
+    setPermissionMode: (overrides.setPermissionMode as ReturnType<typeof vi.fn>) ?? vi.fn().mockResolvedValue({
+      status: 200, body: { permission_mode: "accept_edits" },
+    }),
     listSessions: vi.fn().mockResolvedValue({ status: 200, by_session: [], spaces: [] }),
     openExternal: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
     onStream: vi.fn((listener: (envelope: StreamEnvelope) => void) => {
@@ -66,6 +69,8 @@ function stubChat(overrides: {
     models: vi.fn().mockResolvedValue({ overlay_available: true, models: [model("m-a"), model("m-b")] }),
     getLastModel: vi.fn().mockResolvedValue({ model_id: null }),
     setLastModel: vi.fn().mockResolvedValue({ ok: true }),
+    getLastPermissionMode: vi.fn().mockResolvedValue({ permission_mode: "accept_edits" }),
+    setLastPermissionMode: vi.fn().mockResolvedValue({ ok: true }),
     getAppearance: vi.fn().mockResolvedValue({ mode: "system" }),
     setAppearance: vi.fn().mockResolvedValue({ mode: "system" }),
   };
@@ -110,6 +115,7 @@ const SESSION_SNAPSHOT = {
   body: {
     session_id: "s-chat-1", agent_id: "agent-1", editing: false, active_edit: null,
     lifecycle: "completed", event_cursor: "cursor-1", model_id: "m-a",
+    permission_mode: "accept_edits",
     messages: [
       { message_id: "u-1", role: "user", client_message_id: "cmid-1",
         blocks: [{ type: "text", id: "b-1", markdown: "历史问题", stream_state: "done" }] },
@@ -194,7 +200,7 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(stub.chat.attachReady).toHaveBeenCalledWith("st-1");
   });
 
-  it("已有会话标题栏显示侧栏中的真实所属空间", async () => {
+  it("已有会话标题栏显示真实所属空间图标，不显示模型/空间/状态文字", async () => {
     const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });
     stub.workspace.list.mockResolvedValue({ status: 200, body: { spaces: [{
       id: "sp-1", name: "公文整理", kind: "normal", status: "active",
@@ -209,34 +215,15 @@ describe("Chat 会话工作台（新桥）", () => {
     }] });
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     const head = await screen.findByText("会议纪要整理");
-    expect(head.closest(".uw-chat-head")).toHaveTextContent("m-a · 公文整理");
-    expect(head.closest(".uw-chat-head")?.querySelector("img")).toHaveAttribute(
-      "src",
-      "https://cloud.test/model-icons/deepseek.svg",
-    );
-    expect(screen.queryByText(/按会话默认空间/)).not.toBeInTheDocument();
+    const bar = head.closest(".uw-chat-head") as HTMLElement;
+    expect(bar.querySelector(".uw-ws-icon.uw-ws-color-seal")).not.toBeNull();
+    expect(bar).toHaveTextContent("会议纪要整理");
+    expect(bar.textContent).not.toContain("m-a");
+    expect(bar.textContent).not.toContain("公文整理");
+    expect(bar.textContent).not.toContain("空闲");
   });
 
-  it("自定义模型标题栏按供应商预设展示品牌图标", async () => {
-    const stub = stubChat();
-    stub.settings.models.mockResolvedValue({
-      overlay_available: true,
-      models: [{...model("custom:m1"), source: "custom", provider: "deepseek", icon_url: null}],
-    });
-    stub.chat.listSessions.mockResolvedValue({ status: 200, by_session: [{
-      session_id: "s-chat-1", agent_id: "agent-1", name: "自定义模型会话",
-      updated_at: "2026-11-24T09:30:00Z", status: "idle", model: "custom:m1",
-    }], spaces: [] });
-    renderWorkspace(["/chat/s-chat-1/agent-1"]);
-
-    const head = await screen.findByText("自定义模型会话");
-    await waitFor(() => expect(head.closest(".uw-chat-head")?.querySelector("img")).toHaveAttribute(
-      "src",
-      "https://cloud.test/model-icons/deepseek.svg",
-    ));
-  });
-
-  it("无空间会话的标题栏回退名使用任务默认工作空间", async () => {
+  it("无空间会话标题栏回退文件夹图标，不再显示默认空间文字", async () => {
     const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });
     stub.chat.listSessions.mockResolvedValue({ status: 200, by_session: [{
       session_id: "s-chat-1", agent_id: "agent-1", name: "会议纪要整理",
@@ -244,7 +231,9 @@ describe("Chat 会话工作台（新桥）", () => {
     }], spaces: [] });
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     const head = await screen.findByText("会议纪要整理");
-    expect(head.closest(".uw-chat-head")).toHaveTextContent("任务默认工作空间");
+    const bar = head.closest(".uw-chat-head") as HTMLElement;
+    expect(bar.querySelector(".uw-ws-icon .anticon-folder")).not.toBeNull();
+    expect(bar.textContent).not.toContain("任务默认工作空间");
     expect(screen.queryByText(/按会话默认空间/)).not.toBeInTheDocument();
   });
 
@@ -281,6 +270,54 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(screen.queryByText("等待工具确认")).toBeNull();
     // 红线：无「消耗明细」链接
     expect(screen.queryByText(/消耗明细/)).toBeNull();
+  });
+
+  it("顶栏运行状态图标随生命周期显示与隐藏（aria-label 保留语义）", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await screen.findByText("历史回答正文");
+    expect(screen.queryByRole("img", { name: "运行中" })).toBeNull(); // 空闲不渲染
+    const cmid = await sendFirst(stub, "开始");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, { type: "REPLY_START", reply_id: "r1" }));
+    });
+    expect(await screen.findByRole("img", { name: "运行中" })).toBeInTheDocument();
+    act(() => stub.emit(envelope("s-chat-1", "st-1", 3, {
+      type: "REPLY_END", reply_id: "r1", finished_reason: "completed",
+    })));
+    await waitFor(() => expect(screen.queryByRole("img", { name: "运行中" })).toBeNull());
+  });
+
+  it("发送即显生成反馈：draft 占位期输入区状态与气泡三点脉冲", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await screen.findByText("历史回答正文");
+    const cmid = await sendFirst(stub, "开始生成");
+    // 官方事件到达前：草稿占位（lifecycle=draft）已驱动「正在生成回复」与三点脉冲
+    expect((await screen.findAllByText("正在生成回复")).length).toBeGreaterThanOrEqual(1);
+    expect(document.querySelector(".uw-chat-typing")).not.toBeNull();
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, { type: "REPLY_START", reply_id: "r1" }));
+      stub.emit(envelope("s-chat-1", "st-1", 3, {
+        type: "TEXT_BLOCK_DELTA", reply_id: "r1", block_id: "b1", delta: "已出字",
+      }));
+    });
+    await screen.findByText("已出字");
+    await waitFor(() => expect(document.querySelector(".uw-chat-typing")).toBeNull());
   });
 
   it("REPLY_START 与 REPLY_END 都会刷新侧栏会话状态", async () => {
@@ -324,12 +361,19 @@ describe("Chat 会话工作台（新桥）", () => {
       }));
     });
     expect(await screen.findByText(/需要你的确认/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /本次允许 读取文件/ })).toBeInTheDocument();
-    // 权限卡与输入区各有一个停止入口（同 reply 面板＋composer busy）
+    expect(screen.getByRole("button", { name: /允许一次 读取文件/ })).toBeInTheDocument();
+    // 三轮反馈：权限卡位于发送框上方（发送框保留），消息流内不内嵌
+    const slot = document.querySelector(".uw-chat-hitl-slot");
+    expect(slot).not.toBeNull();
+    expect(slot?.contains(screen.getByRole("region", { name: "权限确认" }))).toBe(true);
+    expect(screen.getByPlaceholderText("输入问题或任务")).toBeInTheDocument();
+    const composerRoot = document.querySelector(".uw-chat-composer") as HTMLElement;
+    expect(slot!.compareDocumentPosition(composerRoot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 打断入口保留
     expect(screen.getAllByRole("button", { name: "打断当前轮" }).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("权限卡一次提交调用 chat.resume（decisions 只含安全三字段）", async () => {
+  it("权限卡一次提交调用 chat.resume（全部决定后整包自动提交）", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
       send: sessionEchoSend(),
@@ -348,21 +392,63 @@ describe("Chat 会话工作台（新桥）", () => {
         title: "读取文件", summary: "读取附件", risk: "低", scope: "本次",
       }));
     });
-    fireEvent.click(await screen.findByRole("button", { name: /本次允许/ }));
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
+    // 逐卡点击即记本地决定；全部决定完成后一次 resume（无独立「提交决定」按钮）
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     expect(stub.chat.resume).toHaveBeenCalledWith({
       session_id: "s-chat-1", agent_id: "agent-1", reply_id: "r1",
       decisions: [{ tool_call_id: "t1", request_digest: "d1", confirmed: true }],
     });
+    expect(screen.queryByRole("button", { name: "提交决定" })).toBeNull();
+    // 三轮反馈：resume 受理后该请求立即从卡片消失（不滞留「决定已派发」）
+    await waitFor(() => expect(screen.queryByRole("region", { name: "权限确认" })).toBeNull());
+  });
+
+  it("同轮两条待决请求：逐卡决定后一次整包 resume（不逐卡发送部分集合）", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "读并写");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1",
+        title: "读取文件", summary: "读取", risk: "低", scope: "本次",
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 3, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        permission_request_id: "p2", tool_call_id: "t2", request_digest: "d2",
+        title: "写入结果", summary: "写入", risk: "中", scope: "本次",
+      }));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
+    await act(async () => {});
+    expect(stub.chat.resume).not.toHaveBeenCalled(); // 未全部决定：不发部分集合（否则 409）
+    fireEvent.click(screen.getByRole("button", { name: /拒绝 写入结果/ }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
+    expect(stub.chat.resume).toHaveBeenCalledWith(expect.objectContaining({
+      decisions: [
+        { tool_call_id: "t1", request_digest: "d1", confirmed: true },
+        { tool_call_id: "t2", request_digest: "d2", confirmed: false },
+      ],
+    }));
   });
 
   it("用户消息有复制/重新编辑，助手消息无操作按钮", async () => {
     stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     expect(await screen.findByText("历史问题")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "复制" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "重新编辑" })).toBeInTheDocument();
+    const copy = screen.getByRole("button", { name: "复制" });
+    expect(copy.closest(".uw-chat-user-actions")).not.toBeNull(); // 气泡下方操作行
+    expect(copy.querySelector(".anticon-copy")).not.toBeNull(); // icon 按钮（无文字）
+    expect(screen.getByRole("button", { name: "重新编辑" }).querySelector(".anticon-edit")).not.toBeNull();
     const assistant = screen.getByText("历史回答正文").closest(".uw-chat-assistant-blocks");
     expect(assistant).not.toBeNull();
     expect(within(assistant as HTMLElement).queryByRole("button", { name: "复制" })).toBeNull();
@@ -458,14 +544,15 @@ describe("Chat 会话工作台（新桥）", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   });
 
-  it("附件按钮位于底部工具行左端（与工作空间选择器同行）", async () => {
+  it("附件按钮位于输入卡内左侧工具组（权限模式选择器同组）", async () => {
     const stub = stubChat();
     renderWorkspace(["/chat"]);
     const add = await screen.findByRole("button", { name: "添加附件" });
-    expect(add.closest(".uw-composer-below")).not.toBeNull(); // 底部工具行
-    expect(add.closest(".uw-composer-shell")).toBeNull(); // 不再孤立挂在文本区下方
-    const wsChip = screen.getByRole("button", { name: "工作空间" });
-    expect(add.compareDocumentPosition(wsChip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // 左端在前
+    expect(add.closest(".uw-composer-tools-left")).not.toBeNull(); // 卡内左组
+    expect(add.closest(".uw-composer-shell")).not.toBeNull();
+    expect(add.closest(".uw-composer-below")).toBeNull(); // 不再挂卡外工具行
+    expect(screen.getByRole("button", { name: "权限模式" }).closest(".uw-composer-tools-left"))
+      .toBe(add.closest(".uw-composer-tools-left"));
     const uwork = (window as unknown as { uwork: { attachments: { pick: ReturnType<typeof vi.fn> } } }).uwork;
     fireEvent.click(add);
     await waitFor(() => expect(uwork.attachments.pick).toHaveBeenCalledTimes(1));
@@ -503,7 +590,7 @@ describe("Chat 会话工作台（新桥）", () => {
     const payload = stub.chat.send.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(payload).toMatchObject({
       owner_type: "draft",
-      payload: { text: "首条消息", model_id: "m-a" },
+      payload: { text: "首条消息", model_id: "m-a", permission_mode: "accept_edits" },
     });
     expect(typeof payload.client_message_id).toBe("string");
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat/s-new/agent-new"));
@@ -549,6 +636,39 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(stub.settings.setLastModel).not.toHaveBeenCalled();
   });
 
+  it("草稿期切换权限模式按账号保存，不发请求", async () => {
+    const stub = stubChat();
+    renderWorkspace(["/chat"]);
+    await userEvent.click(await screen.findByRole("button", { name: "权限模式" }));
+    await userEvent.click(await screen.findByRole("option", { name: /每次询问/ }));
+    await waitFor(() => expect(stub.settings.setLastPermissionMode).toHaveBeenCalledWith("default"));
+    expect(stub.chat.setPermissionMode).not.toHaveBeenCalled();
+  });
+
+  it("会话内切换权限模式走 chat.setPermissionMode；409 提示轮次结束后可切换", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      setPermissionMode: vi.fn().mockResolvedValue({
+        status: 409,
+        body: {
+          detail: {
+            code: "CHAT_PERMISSION_MODE_CONFLICT",
+            message: "轮次运行中，暂不能切换权限模式，轮次结束后再试",
+          },
+        },
+      }),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await screen.findByText("历史回答正文");
+    await userEvent.click(screen.getByRole("button", { name: "权限模式" }));
+    await userEvent.click(await screen.findByRole("option", { name: /每次询问/ }));
+    await waitFor(() => expect(stub.chat.setPermissionMode).toHaveBeenCalledWith({
+      sessionId: "s-chat-1", permission_mode: "default",
+    }));
+    expect(await screen.findByText(/轮次结束后再试/)).toBeInTheDocument();
+    expect(stub.settings.setLastPermissionMode).not.toHaveBeenCalled();
+  });
+
   it("editing 快照显示正在恢复编辑并禁用发送", async () => {
     const stub = stubChat({ snapshot: vi.fn().mockResolvedValue({
       status: 200,
@@ -590,8 +710,9 @@ describe("Chat 会话工作台（新桥）", () => {
 
 /** fix-f1 修复域：权限卡状态与快照 lifecycle（C-1/F1/F2 同根；红测先行）。 */
 describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
-  const headText = (): string =>
-    (document.querySelector(".uw-chat-head") as HTMLElement | null)?.textContent ?? "";
+  /** 顶栏运行状态图标语义（2026-12-01 整改轮：状态改动画 icon，aria-label 承载语义；空闲不渲染）。 */
+  const statusLabel = (): string | null =>
+    document.querySelector(".uw-chat-head .uw-chat-status")?.getAttribute("aria-label") ?? null;
 
   /** 带指定顶层 lifecycle 的快照响应（正常视图：main projectSnapshotForRenderer 恒写顶层 lifecycle）。 */
   function snapshotWith(lifecycle: string) {
@@ -639,16 +760,15 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
     // 权限请求 #1 待决：头部为「等待工具确认」（修复前运行时 lifecycle 恒 running）
-    await waitFor(() => expect(headText()).toContain("等待工具确认"));
-    fireEvent.click(await screen.findByRole("button", { name: /本次允许 读取文件/ }));
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
+    await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     await act(async () => {}); // 冲刷 submitDecisions 的 resume Promise
     // 用户已提交（USER_CONFIRM_RESULT）：头部回到「运行中」（修复前 lifecycle 恒 running，不出现该窗口）
     act(() => {
       stub.emit(envelope("s-chat-1", "st-1", 3, { type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1"] }));
     });
-    await waitFor(() => expect(headText()).toContain("运行中"));
+    await waitFor(() => expect(statusLabel()).toBe("运行中"));
     act(() => {
       stub.emit(envelope("s-chat-1", "st-1", 4, {
         type: "CUSTOM:chat_permission_request", reply_id: "r1",
@@ -657,15 +777,13 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
       }));
     });
     // 新权限请求 #2 到达：轮再次等待用户（头部回「等待工具确认」），但卡片必须立即可交互
-    await waitFor(() => expect(headText()).toContain("等待工具确认"));
+    await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
     // 第二个权限请求立即可交互：按钮可用、无「决定已派发」
-    const item2 = (await screen.findByText("写入结果文件")).closest("li") as HTMLElement;
-    const allow2 = within(item2).getByRole("button", { name: /本次允许 写入结果文件/ });
+    const item2 = (await screen.findByText("写入结果文件")).closest("article") as HTMLElement;
+    const allow2 = within(item2).getByRole("button", { name: /允许一次 写入结果文件/ });
     expect(allow2).toBeEnabled();
     expect(within(item2).queryByText(/决定已派发/)).toBeNull();
     fireEvent.click(allow2);
-    expect(screen.getByRole("button", { name: "提交决定" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(2));
     expect(stub.chat.resume).toHaveBeenLastCalledWith(expect.objectContaining({
       decisions: [{ tool_call_id: "t2", request_digest: "d2", confirmed: true }],
@@ -680,9 +798,8 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
-    await waitFor(() => expect(headText()).toContain("等待工具确认"));
-    fireEvent.click(await screen.findByRole("button", { name: /本次允许 读取文件/ }));
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
+    await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     await act(async () => {});
     // 提交后、官方确认广播前，又到达一个新的权限请求 #2（仍待决）
@@ -697,8 +814,8 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
       stub.emit(envelope("s-chat-1", "st-1", 4, { type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1"] }));
     });
     // #2 仍待决：轮仍在等待用户，头部不得误报「运行中」
-    await waitFor(() => expect(headText()).toContain("等待工具确认"));
-    expect(headText()).not.toContain("运行中");
+    await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
+    expect(statusLabel()).not.toBe("运行中");
   });
 
   it("C-1：resume 体态 conflict 时卡片保持可交互并提示，无准入重试入口", async () => {
@@ -712,13 +829,12 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
-    fireEvent.click(await screen.findByRole("button", { name: /本次允许 读取文件/ }));
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("权限校验冲突，请重新确认后重试")).toBeInTheDocument();
     // 卡片不滞留「已派发」：决定按钮仍可用
-    const item = screen.getByText("读取文件").closest("li") as HTMLElement;
-    expect(within(item).getByRole("button", { name: /本次允许 读取文件/ })).toBeEnabled();
+    const item = screen.getByText("读取文件").closest("article") as HTMLElement;
+    expect(within(item).getByRole("button", { name: /允许一次 读取文件/ })).toBeEnabled();
     expect(within(item).queryByText(/决定已派发/)).toBeNull();
     // 未走 waiting_admission：无准入重试入口
     expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
@@ -733,12 +849,11 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
-    fireEvent.click(await screen.findByRole("button", { name: /本次允许 读取文件/ }));
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("本轮已打断")).toBeInTheDocument();
-    const item = screen.getByText("读取文件").closest("li") as HTMLElement;
-    expect(within(item).getByRole("button", { name: /本次允许 读取文件/ })).toBeEnabled();
+    const item = screen.getByText("读取文件").closest("article") as HTMLElement;
+    expect(within(item).getByRole("button", { name: /允许一次 读取文件/ })).toBeEnabled();
     expect(within(item).queryByText(/决定已派发/)).toBeNull();
   });
 
@@ -747,7 +862,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
-    await waitFor(() => expect(headText()).toContain("运行中"));
+    await waitFor(() => expect(statusLabel()).toBe("运行中"));
     // 照既有对 Composer 的断言方式：busy 态呈现打断钮
     expect(screen.getByRole("button", { name: "打断当前轮" })).toBeInTheDocument();
   });
@@ -757,7 +872,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
-    await waitFor(() => expect(headText()).toContain("等待工具确认"));
+    await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
     expect(screen.getByRole("button", { name: "打断当前轮" })).toBeInTheDocument();
   });
 
@@ -766,7 +881,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
-    await waitFor(() => expect(headText()).toContain("空闲"));
+    await waitFor(() => expect(statusLabel()).toBeNull()); // 空闲：状态图标不渲染
     expect(screen.queryByRole("button", { name: "打断当前轮" })).toBeNull();
   });
 });

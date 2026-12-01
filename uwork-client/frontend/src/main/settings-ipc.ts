@@ -54,6 +54,22 @@ export function registerSettingsIpc(): void {
     return { ok: true };
   });
 
+  // 权限档记忆（2026-12-01 整改轮）：与模型记忆同机制（账号→最近一档，新建会话缺省沿用）
+  ipcMain.handle("settings:getLastPermissionMode", async (): Promise<{ permission_mode: string | null }> => {
+    const accountId = activeAccountId();
+    const mapping = loadDeviceSettings(dataRoot()).settings.composer?.last_permission_mode ?? {};
+    return { permission_mode: accountId === null ? null : mapping[accountId] ?? null };
+  });
+
+  ipcMain.handle("settings:setLastPermissionMode", async (_e, mode: string): Promise<{ ok: boolean }> => {
+    const accountId = activeAccountId();
+    if (accountId === null || !["default", "accept_edits", "bypass"].includes(mode)) {
+      return { ok: false };
+    }
+    saveDeviceSettings(dataRoot(), { composer: { last_permission_mode: { [accountId]: mode } } });
+    return { ok: true };
+  });
+
 }
 
 // —— 泳道 c 模型偏好段（M-4 收口；US-CLI-22/23/24；§8.13/§9.10）——

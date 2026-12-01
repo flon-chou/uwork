@@ -67,8 +67,9 @@ export interface ChatItem {
   terminal?: ChatTerminal;
   blocks: ChatBlock[];
   client_message_id?: string;
+  /** 官方/本地消息时间（操作行时间戳展示）。 */
+  created_at?: string;
   transport: ChatTransport;
-  billing?: RoundSummary;
 }
 
 /** 轮次账本视图（计划 §2.3；state_version 对 billable 轮来自云端、nonbillable 来自本地）。 */

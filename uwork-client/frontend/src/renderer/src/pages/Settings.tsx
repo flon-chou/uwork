@@ -2,6 +2,7 @@ import { Button } from "antd";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { settingsSections, type SettingsSectionId } from "../components/SettingsNav";
+import { BillingPage } from "./billing/BillingPage";
 import { AboutPage } from "./settings/AboutPage";
 import { AppearancePage } from "./settings/AppearancePage";
 import { ArchivePage } from "./settings/ArchivePage";
@@ -18,7 +19,7 @@ export interface SettingsProps {
 
 export function Settings({ section = "models" }: SettingsProps) {
   const navigate = useNavigate();
-  const current = settingsSections.find((item) => item.id === section) ?? settingsSections[1];
+  const current = settingsSections.find((item) => item.id === section) ?? settingsSections[0];
   const [modelDialog, setModelDialog] = useState<null | "add" | "manage">(null);
   const split = section === "memory";
   return (
@@ -46,6 +47,7 @@ export function Settings({ section = "models" }: SettingsProps) {
             </div>
           )}
         </div>
+        {section === "billing" && <BillingPage />}
         {section === "appearance" && <AppearancePage />}
         {section === "models" && (
           <ModelsPage

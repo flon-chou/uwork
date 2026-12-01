@@ -1,5 +1,6 @@
 // 聊天窗口重设计 Task 10：快照/历史安全投影（计划 §12 Step1；设计 §5.4/§7.3）。
-// 红测核心：历史 tool input/result 正文与绝对路径不过 IPC；附件元数据不带 real_path。
+// 红测核心：工具输入摘要为截断披露（原始 input 结构不过 IPC）、结果正文按字节上限回传；
+// 权限请求摘要维持脱敏；附件元数据不带 real_path。
 
 import { describe, expect, it } from "vitest";
 import { projectHistoryForRenderer, projectSnapshotForRenderer } from "../chat-snapshot";
@@ -48,14 +49,17 @@ const RAW_SNAPSHOT = {
 };
 
 describe("snapshot 安全投影", () => {
-  it("snapshot strips historical tool input and result bodies", () => {
+  it("snapshot 工具块：输入截断披露、结果正文按上限回传，原始 input 结构不投递", () => {
     const safe = projectSnapshotForRenderer({ ...RAW_SNAPSHOT });
 
-    expect(JSON.stringify(safe)).not.toContain("/tmp/a");
-    expect(JSON.stringify(safe)).not.toContain("SECRET BODY");
-    expect(safe.messages![1].blocks).toContainEqual(expect.objectContaining({
-      type: "tool", state: "success",
-    }));
+    const serialized = JSON.stringify(safe);
+    expect(serialized).not.toContain('"input"');
+    const tool = safe.messages![1].blocks.find((block) => block.type === "tool");
+    expect(tool).toMatchObject({
+      state: "success",
+      summary: "读取文件 · /tmp/a",
+      result_text: "SECRET BODY",
+    });
   });
 
   it("附件元数据剥离 real_path/device_id/file_identity，附件块按 source block 关联", () => {
@@ -94,6 +98,17 @@ describe("snapshot 安全投影", () => {
     expect(JSON.stringify(safe)).not.toContain("/tmp/b");
   });
 
+  it("官方消息 finished_reason 透传给 renderer（错误终态弱化文字来源）", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-failed", role: "assistant", finished_reason: "error",
+        content: [{ type: "text", id: "b-1", text: "半截正文" }],
+      }],
+    });
+    expect(safe.messages![0]).toMatchObject({ message_id: "m-failed", finished_reason: "error" });
+  });
+
   it("官方 status 与 pending.run_state 合并映射 lifecycle", () => {
     expect(projectSnapshotForRenderer({
       ...RAW_SNAPSHOT, status: "awaiting_external_result", current_round: null,
@@ -129,15 +144,16 @@ describe("snapshot 安全投影", () => {
 });
 
 describe("history 安全投影", () => {
-  it("分页消息同规则剥离工具正文，保留 cursor 与 has_more", () => {
+  it("分页消息同规则（截断披露＋结果正文），保留 cursor 与 has_more", () => {
     const safe = projectHistoryForRenderer({
       messages: RAW_SNAPSHOT.messages,
       event_cursor: "cursor-8",
       has_more: true,
     });
     const serialized = JSON.stringify(safe);
-    expect(serialized).not.toContain("/tmp/a");
-    expect(serialized).not.toContain("SECRET BODY");
+    expect(serialized).toContain("读取文件 · /tmp/a");
+    expect(serialized).toContain("SECRET BODY");
+    expect(serialized).not.toContain('"input"');
     expect(safe).toMatchObject({ event_cursor: "cursor-8", has_more: true });
     expect(safe.messages).toHaveLength(2);
   });

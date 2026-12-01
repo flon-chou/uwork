@@ -2100,7 +2100,7 @@ platform_tail_k = increment_k - user_charge_k
 
 | 项 | 设计 |
 |---|---|
-| 展示位置 | ① 模型选择器（悬浮参考价＋四维明细卡）；② 模型偏好页（表格列与展开详情）；套餐页不设价格表或精算器 |
+| 展示位置 | ① 模型偏好页（表格列与展开详情）；② 模型偏好页顶公告条。2026-12-01 整改轮裁定：发送框模型选择器**不再显示悬浮参考价**（含「价格未配置」缺价文案），价格展示收敛到模型偏好页；套餐页不设价格表或精算器 |
 | 数据来源与刷新 | 云端 `GET /api/v1/pricing`（公开只读接口，含 `rate_version`、生效时间与 `reference_price_credits_per_ktok`）；登录时、每日、进入相关页面时拉取 |
 | 变更生效与通知 | 管理端发布新 `rate_version` → 新轮次按新价计费（历史批次不追溯）；模型偏好页顶公告条+变更前系统通知（默认提前 7 天，管理端可配，载体见 client.md US-CLI-57 通知事件登记表） |
 | 数据缺失 | 无生效用户价格时显示「价格未配置」；参考价由四维价计算，**禁止填假值** |
@@ -2505,6 +2505,8 @@ BYOK 出口必需头为 `X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byo
 
 `RoundBilling.authorization()` 与诊断上送授权回调从同一状态取。网关模型只在构造时读取真实令牌；缺失返回 503 `KERNEL_AUTH_UNAVAILABLE`，绝不把占位串发往网关。已构造模型实例固定使用构造时令牌，不热更换；重签只在会话空闲期执行，在途旧令牌失败时本轮显式失败，下一轮前完成重签、吊销与状态推送。
 
+**网关请求格式化（2026-12-01 补登记）**：DashScope OpenAI 兼容接口要求含 `tool_calls` 的 assistant 历史消息必须携带 `content`（空串亦可）；官方 `OpenAIChatFormatter` 在「仅思考＋工具调用、无正文」时输出 `content: null`，导致工具调用后的下一轮模型请求固定返回 `invalid_request`（AgentScope 官方同类 issue：agentscope-ai/agentscope-java#1270）。内核网关模型经官方扩展点注入 `GatewayChatFormatter`（继承官方格式化器，仅把 assistant 的 null content 补为空串），零 monkeypatch；行为由 `tests/test_gateway_formatter.py` 锁定。
+
 ### 7.1.2 登录恢复编排（US-CLI-84）
 
 `auth.restore()` 返回 `{account, restore_status:"restored"|"logged_out"|"unavailable", detail?}`。App 是唯一启动恢复调用点，结果写 `authStore.restoreStatus`；邀请注册页只读统一状态，重试复用单飞 `restoreSession()`。顺序＝`ensureKernel()` 启动引导运行时→刷新 access→切换账号运行时。明确 401、refresh 复用、会话撤销才清 `auth-session.enc`；网络、5xx、内核启动、安全存储故障保留密文会话并返回 `unavailable`。
@@ -2899,6 +2901,8 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 > `DONT_ASK` **不是「更安全」**：官方语义是「所有需确认操作转拒绝，但已允许的仍执行」；在工作目录内它比默认模式**更宽松**（不弹确认）。无人值守必须同时收缩目录集合。界面文案必须写「自动放行工作目录内写入」，不得称「只读/安全」。
 
+**权限模式档位（2026-12-01 聊天整改轮登记）**：发送框提供三档，映射官方会话级 `permission_mode`——每次询问=`default`、自动审批=`accept_edits`、完全访问=`bypass`。行为语义全部由官方 `PermissionEngine` 求值序决定（deny → ask → 只读快路 → 工具自检 → allow 规则 → 模式兜底），产品不自研判定：`accept_edits` 是规则式放行（工作目录内读/写/改自动、安全 ASK 仍弹），**不是启发式风险评分**；`bypass` 官方语义为跳过工具安全 ASK，但内核预置 deny/ask 规则（§8.5 黑名单、`*.pem` ask、`AGENTS.md` 硬拒）在 bypass 下仍生效，界面不得宣称「完全不再询问」。切换入口唯一＝`PATCH /v1/chat/{session_id}/permission-mode`（请求体 `{permission_mode}`；校验 owner 绑定的交互会话，运行中官方 409 透传为「轮次结束后可切换」）；发送载荷增可选 `permission_mode`，新会话在 `ensure_session` 后按载荷落档（官方创建接口不收该字段），缺省 `accept_edits`；用户选择经本地 settings `last_permission_mode` 持久化，与模型记忆同机制。快照（`GET /v1/chat/{session_id}/snapshot`）增回 `permission_mode`（读官方会话 `permission_context.mode`）供前端回显。
+
 ## 8.5 路径安全：官方只兜「写/执行」，读必须产品收窄
 
 **关键事实（源码实证）**：官方权限引擎的只读快路径（`permission/_engine.py:165-172`）对所有模式生效且**不检查路径范围**；`Read/Glob/Grep` 与 `cat/head/tail/find/grep/rg/ls` 直接放行。所以「路径安全交官方」只在**写/执行**维度成立，**读**维度不成立。
@@ -2908,7 +2912,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | L1 绑定校验（一次） | `spaces.py` | 存在、可读、非系统目录、**非数据根内任何目录**（红线：数据根不可被绑定为工作文件夹）、非记忆根；真实路径归一；网络盘/可移动盘需确认 |
 | L2 写/执行判定 | 官方权限引擎 | 模式 + 工作目录 + 允许/拒绝/询问规则；写路径含**未登记符号链接**必拒（§3.6：安装器登记链接仅存在于插件目录内，工作区出现链接即未登记）；`basename` 合法但真实路径越界的样本必须按真实路径拒绝 |
 | L3 读范围收窄 | 产品 `SpacePolicyMiddleware` | 每轮写入 `deny_rules`/`ask_rules` 黑名单（与工作目录同源、同一中间件）；`AGENTS.md` 写入在权限钩子处**硬拒**（写/编辑 + Bash 重定向） |
-| L4 模式白名单 | 产品 ASGI 过滤器 | 拒绝 `permission_mode=bypass`（接口层 403）；`DONT_ASK` 文案规范见 §8.4 |
+| L4 模式白名单 | 产品 ASGI 过滤器 | 官方直连入口（`/sessions/` PATCH/POST/PUT、`/schedule`）拒绝 `permission_mode=bypass`（接口层 403）；唯一放行通道＝内核自有路由 `PATCH /v1/chat/{session_id}/permission-mode`（2026-12-01 整改轮登记：校验 owner 绑定的交互会话后，携进程内密钥标记头调官方 PATCH；`/schedule` 无人值守入口任何情况下不放行）；`DONT_ASK` 文案规范见 §8.4 |
 
 **读管控的两条路径**：
 - `deny_rules`（规则引擎第 1 步，硬拒，含最高权限模式）：`Read/Write/Edit` 匹配文件路径，`Grep` 匹配搜索根，`Glob` 匹配模式或根；`fnmatch` 的 `*` 跨分隔符，一条 `*/.ssh/*` 同时覆盖 `~/.ssh/id_rsa` 与绝对路径形态。
@@ -2929,7 +2933,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 7 | Bash · `cat ~/.ss"h"/config`（引号拼接） | **放行（穿透）** | 登记残留 R-1 |
 | 8 | Grep · 搜索根=`~`（祖先目录）、模式=id_rsa | **放行（穿透）** | 登记残留 R-2 |
 
-样本 1~6 进 功能验收门禁（任一不符即红点）；样本 7~8 进「已知残留」回归集，**断言其仍穿透**——若某次官方升级后变为拒绝，应更新本文并移除登记，而不是当缺陷处理。另有两组不计入 8 条：`AGENTS.md` 写入硬拒（产品权限钩子）、`PATCH permission_mode=bypass` 返回 403（ASGI 过滤器）。
+样本 1~6 进 功能验收门禁（任一不符即红点）；样本 7~8 进「已知残留」回归集，**断言其仍穿透**——若某次官方升级后变为拒绝，应更新本文并移除登记，而不是当缺陷处理。另有三组不计入 8 条：`AGENTS.md` 写入硬拒（产品权限钩子）；官方直连 `PATCH /sessions/` 携 `permission_mode=bypass` 返回 403（ASGI 过滤器，L4）；内核自有 permission-mode 路由对 `/schedule` 与无 owner 绑定会话的 bypass 请求拒绝（交互会话唯一放行，见 §8.4 末尾档位登记）。
 
 **已知残留（如实登记，本期接受；裁定=登记残留+披露口径，包装方案与 Bash 一并作实现前边界验证）**：
 
@@ -3069,7 +3073,8 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 | 方法 | 路径 | 语义 |
 |---|---|---|
-| POST | `/v1/chat/send` | 单次幂等发送：`{client_message_id, owner_type, owner_id, payload{text, space_id?, model_id, attachment_ids[]}}`；内核在同一命令内完成幂等检查（同 ID 同摘要返回既有状态、异摘要 409 `CHAT_DISPATCH_CONFLICT`）、草稿建会话（确定性 workspace_id 可恢复）、附件 owner 迁移、官方 `/chat/` 与状态落库；超时落 `unknown`，不自动重发 |
+| POST | `/v1/chat/send` | 单次幂等发送：`{client_message_id, owner_type, owner_id, payload{text, space_id?, model_id, attachment_ids[], permission_mode?}}`（`permission_mode` 2026-12-01 整改轮登记：仅新会话生效，`ensure_session` 后落官方会话档，缺省 `accept_edits`）；内核在同一命令内完成幂等检查（同 ID 同摘要返回既有状态、异摘要 409 `CHAT_DISPATCH_CONFLICT`）、草稿建会话（确定性 workspace_id 可恢复）、附件 owner 迁移、官方 `/chat/` 与状态落库；超时落 `unknown`，不自动重发 |
+| PATCH | `/v1/chat/{session_id}/permission-mode` | 切换交互会话权限档（2026-12-01 整改轮登记）：请求体 `{permission_mode}`，值域 `default/accept_edits/bypass`（`explore/dont_ask` 不上 UI；`bypass` 仅此路由放行，见 §8.5 L4）；无 owner 绑定 409 `SPACE_SESSION_UNBOUND`；运行中官方 409 透传；成功返回 `{permission_mode}` |
 | GET | `/v1/chat/dispatches/{client_message_id}` | 查询发送/编辑重发状态（DispatchView：owner/operation/target/anchor/status/session/agent/bind/queue/reply/error_code） |
 | POST | `/v1/chat/dispatches/{client_message_id}/reconcile` | 核对官方 queue/history 与截断进度；确认官方未接收才恢复发送，不盲目重发；无法确认保持 `unknown` |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending` | 重启后核对未完成发送/编辑（prepared/dispatching/unknown 清单） |
@@ -3098,7 +3103,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 免计费轮（BYOK）：send 按模型来源识别 `custom:` 前缀，本地登记 `billable=false`，不调云端预检并跳过逐调用守卫与云端侧封账（术语表 A.2.4「免计费轮」）；BYOK 轮使用同一官方 `reply_id`，无云端批次。未武装计费的开发运行时同样写 `billable=false/batch_state=no` 后透传。
 
-**错误码登记（聊天域，本节唯一登记，2026-11-29 聊天窗口重设计裁定）**：`CHAT_DISPATCH_CONFLICT`（同 client_message_id 但载荷摘要与既有行不一致）、`CHAT_RESULT_UNKNOWN`（发送/编辑结果无法确认——超时或无官方回执，只能显式 reconcile，不自动重发）、`CHAT_BIND_FAILED`（草稿首轮发送中空间绑定失败：保留 draft owner 与已建官方会话，重试只补绑定）、`CHAT_EDIT_CONFLICT`（编辑目标不存在且无法按 target_created_at 定位，或会话非 idle/有活动轮/在途 dispatch/专家团等外部托管会话不允许编辑，或编辑锁内读取 history）、`CHAT_PERMISSION_CONFLICT`（resume 提交决定与官方持久状态不一致——digest 不符、决定集合不全或既有证据不完整）、`CHAT_ADMISSION_WAIT`（云端执行容量不足，轮置本地 waiting_admission、权限保持 submitting，重试复用已保存的同一组决定）、`CHAT_ADMISSION_UNKNOWN`（云端轮准入状态无法确认——决定不下发、不占容量、不重发，待重查后重试；2026-11-30 Task 6 补登记）、`SPACE_DELETE_BLOCKED`（在途会话、dispatching/unknown 编辑重发或未结清计费拒绝删除且零改动）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization，语义独立于 `SPACE_DELETE_BLOCKED` 的阻塞三态；2026-12-01 修复轮补登记，本节为唯一权威登记）、`SPACE_DELETE_CONFIRM_REQUIRED`（空间删除请求体未携带 `{confirm:true}`——422）、`MANAGED_SESSION_DELETE_FORBIDDEN`（专家团/标准作业流程/消息渠道外部托管会话拒绝删除——官方删除会级联成员会话、超出产品清理范围；409，detail.reason=managed，语义独立于 `SPACE_DELETE_BLOCKED` 的 in_flight/editing/settling 三态；2026-12-01 Task 17 复审补登记）、`ATTACHMENT_STALE`（文件不存在或文件身份与登记不符）、`ATTACHMENT_DENIED`（路径策略硬拒绝，含 `.pem`，任何确认不可覆盖）、`ATTACHMENT_LIMIT`（同 owner 活跃附件引用超 50 项）、`ATTACHMENT_GRANT_REPLAY`（同 nonce_hash 重复消费授权）、`ATTACHMENT_GRANT_TARGET_MISMATCH`（preview_network 授权消费时目标 URL 与签发不一致）、`ATTACHMENT_NETWORK_DENIED`（preview_network 目标非 http/https、命中 loopback/私网/link-local 或重定向逐跳校验未通过）。
+**错误码登记（聊天域，本节唯一登记，2026-11-29 聊天窗口重设计裁定）**：`CHAT_DISPATCH_CONFLICT`（同 client_message_id 但载荷摘要与既有行不一致）、`CHAT_RESULT_UNKNOWN`（发送/编辑结果无法确认——超时或无官方回执，只能显式 reconcile，不自动重发）、`CHAT_BIND_FAILED`（草稿首轮发送中空间绑定失败：保留 draft owner 与已建官方会话，重试只补绑定）、`CHAT_EDIT_CONFLICT`（编辑目标不存在且无法按 target_created_at 定位，或会话非 idle/有活动轮/在途 dispatch/专家团等外部托管会话不允许编辑，或编辑锁内读取 history）、`CHAT_PERMISSION_CONFLICT`（resume 提交决定与官方持久状态不一致——digest 不符、决定集合不全或既有证据不完整）、`CHAT_ADMISSION_WAIT`（云端执行容量不足，轮置本地 waiting_admission、权限保持 submitting，重试复用已保存的同一组决定）、`CHAT_ADMISSION_UNKNOWN`（云端轮准入状态无法确认——决定不下发、不占容量、不重发，待重查后重试；2026-11-30 Task 6 补登记）、`CHAT_PERMISSION_MODE_INVALID`（`PATCH /v1/chat/{session_id}/permission-mode` 载荷缺 `permission_mode` 字符串或值域外——422；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_CONFLICT`（官方会话运行中切换权限档 409 透传——「轮次结束后可切换」；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_FAILED`（官方权限档切换调用失败——502；2026-12-01 整改轮补登记）、`SPACE_DELETE_BLOCKED`（在途会话、dispatching/unknown 编辑重发或未结清计费拒绝删除且零改动）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization，语义独立于 `SPACE_DELETE_BLOCKED` 的阻塞三态；2026-12-01 修复轮补登记，本节为唯一权威登记）、`SPACE_DELETE_CONFIRM_REQUIRED`（空间删除请求体未携带 `{confirm:true}`——422）、`MANAGED_SESSION_DELETE_FORBIDDEN`（专家团/标准作业流程/消息渠道外部托管会话拒绝删除——官方删除会级联成员会话、超出产品清理范围；409，detail.reason=managed，语义独立于 `SPACE_DELETE_BLOCKED` 的 in_flight/editing/settling 三态；2026-12-01 Task 17 复审补登记）、`ATTACHMENT_STALE`（文件不存在或文件身份与登记不符）、`ATTACHMENT_DENIED`（路径策略硬拒绝，含 `.pem`，任何确认不可覆盖）、`ATTACHMENT_LIMIT`（同 owner 活跃附件引用超 50 项）、`ATTACHMENT_GRANT_REPLAY`（同 nonce_hash 重复消费授权）、`ATTACHMENT_GRANT_TARGET_MISMATCH`（preview_network 授权消费时目标 URL 与签发不一致）、`ATTACHMENT_NETWORK_DENIED`（preview_network 目标非 http/https、命中 loopback/私网/link-local 或重定向逐跳校验未通过）。
 
 ## 8.15 任务与工作空间永久删除（2026-11-29 聊天窗口重设计裁定回写）
 
@@ -3578,13 +3583,13 @@ buffer  = min(0.20, trigger - 0.05)
 - 会话 IPC 唯一契约＝`prepareDraft/ensureSession`、`planChatEntry`、`useChatDraft` 与对象参数 `chat:send({sessionId?, draftId?, text, spaceId?, modelId?})`；删除 `chat:enter/enterChat/useEnterChat` 与位置参数发送。
 - `chat:event` 载荷为 `{sessionKey, event}`；`event` 是 `src/shared/chat-events.ts` 单一声明的扁平归一事件，不含 `raw`。`CUSTOM` 折叠为 `CUSTOM:<name>`，工具帧使用 `tool_call_id`、`tool_call_name`、`state`。
 - `chat:send` 返回 `{status, session_id?, agent_id?, bind_status?, code?, detail?, body}`；草稿路径只要会话已创建就带回标识，失败信息放顶层 `code`/`detail`，官方返回体只放 `body`。绑定失败重试只补绑定，不重复建会话。
-- `/billing` 是唯一计费、套餐、升级页面；`?tab=usage|plans` 承载页签，有有效套餐时默认用量，无套餐时默认套餐；`PlanPurchaseFlow` 是唯一持有 `channel/order/paymentQr` 并调用 `createOrder/getOrder` 的组件。
+- `/settings/billing` 是唯一计费、套餐、升级页面（设置中心「套餐与积分」页，需登录）；`?tab=usage|plans` 承载页签，有有效套餐时默认用量，无套餐时默认套餐；`PlanPurchaseFlow` 是唯一持有 `channel/order/paymentQr` 并调用 `createOrder/getOrder` 的组件。
 - 明度单轴＋`AppearanceGallery`；删除皮肤目录、注册表、themeStore、settings.css 与 `appearance.theme` 生效键。
 
 ## 11.15 工作空间选择与设置中心（2026-11-24）
 
 - 工作空间不占导航：`routes.ts` 删除 `/workspace`；选择与新建入口唯一落点＝输入卡工作空间 chip 与弹层（US-CLI-86），维护面唯一落点＝设置中心工作空间页与记忆页。
-- 设置中心为多页：`routes.ts` 登记 `/settings` 与六个子页（外观、模型、记忆、工作空间、数据与迁移、关于与更新），`App.tsx` 按清单映射，`AppShell` 在 `/settings/*` 下原位切换左栏为设置导航；页面清单之外不出现占位路由。
+- 设置中心为多页：`routes.ts` 登记 `/settings` 与九个子页（套餐与积分、外观、模型、我的能力、专家、记忆、归档、数据与迁移、关于与更新），`App.tsx` 按清单映射，`AppShell` 在 `/settings/*` 下原位切换左栏为设置导航；页面清单之外不出现占位路由。
 - 图标与颜色是编号不是值：内核按 §8.6 登记集合校验并落 `icon`/`color`；渲染层编号到色值的映射只在 token 表，组件零色值字面量。
 - 系统目录选择经主进程：新增白名单 IPC `workspace:pickFolder`（`dialog.showOpenDialog`，仅目录、可新建），只回传 `{canceled, path}`；渲染层不接触 electron。手输绝对路径的绑定入口删除。
 - 输入卡只列可用模型：`settings:models` 的 `overlay_available=false` 或无 `is_available` 行时，模型 pill 为禁用态、发送置灰；界面须在发送前拦住，不把主进程草稿发送缺模型的 422 呈现给用户。

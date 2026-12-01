@@ -8,7 +8,7 @@ import type { AuthCallResult } from "../../api";
 
 const ok = (body: unknown): Promise<AuthCallResult> => Promise.resolve({ status: 200, body: body as AuthCallResult["body"] });
 
-function renderPage(subscriptionStatus: number, route = "/billing") {
+function renderPage(subscriptionStatus: number, route = "/settings/billing") {
   authStore.set({ accountId: "acct-a", email: "a@example.com" });
   vi.stubGlobal("uwork", { billing: {
     balance: () => ok({ account_id: "acct-a", balance: 128.5, lots: [] }),
@@ -32,17 +32,5 @@ describe("计费页签", () => {
     first.unmount();
     renderPage(404);
     expect(await screen.findByTestId("plans-section")).toBeInTheDocument();
-  });
-
-  it("游客只见套餐与登录引导，不读取订阅", async () => {
-    authStore.set(null);
-    const subscription = vi.fn(() => ok({}));
-    vi.stubGlobal("uwork", { billing: { plans: () => ok([]), pricing: () => ok({ rate_version: 1, generated_at: "2026-11-01T00:00:00Z", models: [], upcoming: [] }), subscription, createOrder: () => ok({}), getOrder: () => ok({}) } });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><MemoryRouter><BillingPage /></MemoryRouter></QueryClientProvider>);
-    expect(await screen.findByText(/登录后查看/)).toBeInTheDocument();
-    expect(screen.queryByText("额度资源")).toBeNull();
-    expect(screen.queryByText("我的套餐")).toBeNull();
-    expect(subscription).not.toHaveBeenCalled();
   });
 });

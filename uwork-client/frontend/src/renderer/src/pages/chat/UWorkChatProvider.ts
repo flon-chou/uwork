@@ -52,6 +52,8 @@ export interface ToolBlock {
   summary: string;
   state: string;
   result_summary?: string;
+  /** 结果正文（2026-12-01 整改轮：字节上限内投递，行点击展开；权限卡不投递）。 */
+  result_text?: string;
 }
 
 export interface PermissionBlock {
@@ -94,6 +96,95 @@ export type ChatBlock =
   | AttachmentBlock
   | NoticeBlock;
 
+// —— 执行链轮聚合（2026-12-01 整改轮；设计 §5.3） ——
+
+/** 一轮组内行（thinking/text/tool 三类；text 行为中间回复「已回复」）。 */
+export type RoundStepKind = "thinking" | "text" | "tool";
+
+export interface ChatRound<B extends { type: string } = ChatBlock> {
+  key: string;
+  steps: Array<{ kind: RoundStepKind; block: B }>;
+  toolCount: number;
+  failedToolCount: number;
+}
+
+/** 渲染段：round＝折叠组；flat＝最终回复等原位平铺块。 */
+export type RoundSegment<B extends { type: string } = ChatBlock> =
+  | { kind: "round"; round: ChatRound<B> }
+  | { kind: "flat"; block: B };
+
+function toolResultArrived(block: { type: string; [key: string]: unknown }): boolean {
+  if (typeof block.result_summary === "string") return true;
+  const state = typeof block.state === "string" ? block.state : "";
+  return state !== "" && state !== "running" && state !== "pending" && state !== "asking";
+}
+
+/**
+ * 轮结构聚合（纯函数）：一轮＝[thinking…][text…][tool…]；切轮＝tool_result 批次后的
+ * 首个 thinking/text 块。含工具的轮其 text 为中间回复入组；无工具的 text（末轮最终回复）
+ * 平铺；纯思考轮成组（组头「已思考」）。运行中当前轮随块到达自然演进：text 先平铺，
+ * 该轮出现 tool_call 后自动降级入组。
+ */
+export function deriveRounds<B extends { type: string; id?: string }>(blocks: B[]): RoundSegment<B>[] {
+  const segments: RoundSegment<B>[] = [];
+  let buffer: Array<{ kind: RoundStepKind; block: B }> = [];
+
+  const pushRound = (steps: Array<{ kind: RoundStepKind; block: B }>): void => {
+    const tools = steps.filter((step) => step.kind === "tool");
+    if (tools.length === 0 && !steps.some((step) => step.kind === "thinking")) {
+      for (const step of steps) segments.push({ kind: "flat", block: step.block });
+      return;
+    }
+    segments.push({
+      kind: "round",
+      round: {
+        key: `round_${String(steps[0]?.block.id ?? segments.length)}`,
+        steps,
+        toolCount: tools.length,
+        failedToolCount: tools.filter((step) => (step.block as { state?: unknown }).state === "error").length,
+      },
+    });
+  };
+
+  const flush = (): void => {
+    if (buffer.length === 0) return;
+    if (buffer.some((step) => step.kind === "tool")) {
+      pushRound(buffer);
+    } else {
+      // 无工具：thinking 连续段成组，text 平铺（保持块序）
+      let thinkingRun: Array<{ kind: RoundStepKind; block: B }> = [];
+      for (const step of buffer) {
+        if (step.kind === "thinking") {
+          thinkingRun.push(step);
+        } else {
+          if (thinkingRun.length > 0) {
+            pushRound(thinkingRun);
+            thinkingRun = [];
+          }
+          segments.push({ kind: "flat", block: step.block });
+        }
+      }
+      if (thinkingRun.length > 0) pushRound(thinkingRun);
+    }
+    buffer = [];
+  };
+
+  for (const block of blocks) {
+    if (block.type === "thinking" || block.type === "text") {
+      const cut = buffer.some((step) => step.kind === "tool" && toolResultArrived(step.block as { type: string; [key: string]: unknown }));
+      if (cut) flush();
+      buffer.push({ kind: block.type, block });
+    } else if (block.type === "tool") {
+      buffer.push({ kind: "tool", block });
+    } else {
+      flush();
+      segments.push({ kind: "flat", block });
+    }
+  }
+  flush();
+  return segments;
+}
+
 export type ChatTransport = "connected" | "reconnecting" | "offline" | "closed";
 
 export interface ChatTerminal {
@@ -113,11 +204,19 @@ export interface ChatMessage {
   terminal?: ChatTerminal;
   blocks: ChatBlock[];
   client_message_id?: string;
+  /** 官方消息创建时间（ISO 字符串；本地消息取发送时刻，操作行时间戳用）。 */
+  created_at?: string;
   transport: ChatTransport;
-  billing?: Record<string, unknown>;
 }
 
 // —— 发送输入与内核载荷 ——
+
+/** 权限档（2026-12-01 整改轮；software-design §8.4 末尾）：UI 三档，explore/dont_ask 不上 UI。 */
+export type PermissionMode = "default" | "accept_edits" | "bypass";
+
+export function isPermissionMode(value: unknown): value is PermissionMode {
+  return value === "default" || value === "accept_edits" || value === "bypass";
+}
 
 /** onRequest 参数（renderer 生成 client_message_id 后由 useActiveChat 传入）。 */
 export interface ChatSendInput {
@@ -128,6 +227,8 @@ export interface ChatSendInput {
   /** 本地投影用安全元数据（AttachmentBlock 来源；路径不出 renderer）。 */
   attachments?: AttachmentView[];
   spaceId?: string;
+  /** 权限档：仅新会话生效（草稿首发送出，内核 ensure_session 后落档），缺省 accept_edits。 */
+  permission_mode?: PermissionMode;
 }
 
 /** 内核 POST /v1/chat/send 载荷（main parseSendInput 同形状）。 */
@@ -140,6 +241,7 @@ export interface ChatSendPayload {
     model_id: string;
     space_id?: string;
     attachment_ids?: string[];
+    permission_mode?: PermissionMode;
   };
 }
 
@@ -194,6 +296,7 @@ export function localUserMessage(input: Partial<ChatSendInput>): ChatMessage {
     lifecycle: "completed",
     blocks,
     client_message_id: cmid,
+    created_at: new Date().toISOString(),
     transport: "connected",
   };
 }
@@ -338,6 +441,7 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
       patchBlock(index, {
         state: typeof event.state === "string" ? event.state : (blocks[index] as ToolBlock).state,
         result_summary: typeof event.summary === "string" ? event.summary : "",
+        result_text: typeof event.result_text === "string" ? event.result_text : "",
       });
       break;
     }
@@ -504,6 +608,62 @@ function applyToInfo(info: MessageInfo<ChatMessage>, envelope: StreamEnvelope): 
   return { ...info, message, status };
 }
 
+/** 立即收养的事件集：终态与权限请求（高价值事件不等第二个事件，避免"刷新后才出现"）。 */
+const ADOPT_IMMEDIATE_EVENTS = new Set([
+  "REPLY_END", "EXCEED_MAX_ITERS", "USER_INTERRUPT",
+  "error", "ERROR", "CUSTOM:chat_admission_rejected", "CUSTOM:chat_permission_request",
+]);
+
+/**
+ * 无主 reply 事件收养（2026-12-01 二轮反馈）：dispatch_started 缺失或占位已被快照替换时，
+ * 把事件挂到草稿占位（或新建助手消息）并回放缓冲，保证实时可见；后续 dispatch 抵达幂等。
+ */
+function adoptReply(
+  messages: MessageInfo<ChatMessage>[],
+  replyId: string,
+  buffered: StreamEvent[],
+  current: StreamEvent,
+  envelope: StreamEnvelope,
+): MessageInfo<ChatMessage>[] {
+  const events = [...buffered, current];
+  const placeholderIndex = messages.findIndex((info) => (
+    info.message.role === "assistant"
+    && info.message.reply_id === undefined
+    && info.message.lifecycle === "draft"
+  ));
+  if (placeholderIndex === -1) {
+    let adopted: MessageInfo<ChatMessage> = {
+      id: replyId,
+      status: "updating",
+      message: {
+        schema_version: CHAT_MESSAGE_SCHEMA_VERSION,
+        message_id: replyId,
+        reply_id: replyId,
+        role: "assistant",
+        lifecycle: "running",
+        blocks: [],
+        transport: "connected",
+      },
+    };
+    for (const event of events) adopted = applyToInfo(adopted, { ...envelope, event });
+    return [...messages, adopted];
+  }
+  return messages.map((info, index) => {
+    if (index !== placeholderIndex) return info;
+    let adopted: MessageInfo<ChatMessage> = {
+      ...info,
+      message: {
+        ...info.message,
+        message_id: replyId,
+        reply_id: replyId,
+        lifecycle: info.message.lifecycle === "draft" ? "running" : info.message.lifecycle,
+      },
+    };
+    for (const event of events) adopted = applyToInfo(adopted, { ...envelope, event });
+    return adopted;
+  });
+}
+
 function mergeEnvelope(state: ChatStreamState, envelope: StreamEnvelope, messages: MessageInfo<ChatMessage>[]): ChatStreamState {
   const event = envelope.event;
   let next: MessageInfo<ChatMessage>[] | null = null;
@@ -545,9 +705,16 @@ function mergeEnvelope(state: ChatStreamState, envelope: StreamEnvelope, message
   if (replyId === "") return { ...state, messages, transport, pendingByReply };
   const hasTarget = messages.some((info) => info.message.reply_id === replyId);
   if (!hasTarget) {
-    // 归属未知：暂存等 dispatch_started 建立映射后回放（上限 1000，超限丢最旧）
     const buffered = pendingByReply[replyId] ?? [];
-    pendingByReply = trimPendingByReply({ ...pendingByReply, [replyId]: [...buffered, event] });
+    // 第二个无主事件、终态或权限请求：认定 dispatch 缺失/占位已失，收养并回放（2026-12-01 兜底）
+    if (buffered.length > 0 || ADOPT_IMMEDIATE_EVENTS.has(event.type)) {
+      next = adoptReply(messages, replyId, buffered, event, envelope);
+      const rest = { ...pendingByReply };
+      delete rest[replyId];
+      return { messages: next, transport, pendingByReply: rest };
+    }
+    // 首个无主事件：暂存等 dispatch_started 建立映射后回放（上限 1000，超限丢最旧）
+    pendingByReply = trimPendingByReply({ ...pendingByReply, [replyId]: [event] });
     return { messages, transport, pendingByReply };
   }
   next = messages.map((info) => (info.message.reply_id === replyId ? applyToInfo(info, envelope) : info));
@@ -585,6 +752,7 @@ export class UWorkChatProvider extends AbstractChatProvider<ChatMessage, ChatSen
     if (params.attachmentIds !== undefined && params.attachmentIds.length > 0) {
       payload.attachment_ids = params.attachmentIds;
     }
+    if (params.permission_mode !== undefined) payload.permission_mode = params.permission_mode;
     return {
       client_message_id: cmid,
       owner_type: ctx.owner_type ?? "draft",

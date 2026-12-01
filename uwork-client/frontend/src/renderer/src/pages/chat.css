@@ -17,30 +17,28 @@
   padding: 8px 16px;
   border-bottom: 1px solid var(--uw-border-divider);
 }
-.uw-chat-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--uw-status-success-icon);
-  box-shadow: 0 0 0 2px var(--uw-status-success-bg);
-}
-.uw-chat-dot-idle {
-  background: var(--uw-text-quaternary);
-  box-shadow: 0 0 0 2px var(--uw-bg-subtle);
-}
 .uw-chat-title {
   font-size: var(--uw-text-base);
   font-weight: 600;
   color: var(--uw-text-primary);
 }
-.uw-chat-head-meta {
-  margin-left: 12px;
+/* 顶栏运行状态动画图标（2026-12-01 整改轮）：运行主色/等待确认警示/等待名额中性脉冲 */
+.uw-chat-status {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: var(--uw-space-1);
-  color: var(--uw-text-secondary);
-  font-size: var(--uw-text-xs);
+  font-size: var(--uw-text-md);
+  animation: uw-chat-status-pulse 1.6s var(--uw-ease) infinite;
+}
+.uw-chat-status.is-running { color: var(--uw-action-primary); }
+.uw-chat-status.is-warning { color: var(--uw-status-warning-icon); }
+.uw-chat-status.is-muted { color: var(--uw-text-tertiary); }
+@keyframes uw-chat-status-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .uw-chat-status { animation: none; }
 }
 .uw-chat-notice {
   display: flex;
@@ -83,6 +81,10 @@
 .uw-chat-col > .ant-bubble-list > .ant-bubble-list-scroll-box {
   height: 100%;
   max-height: 100%;
+}
+/* 消息从上往下排布（2026-12-01 二轮反馈）：autoScroll 的反向容器里内容不足一屏时靠顶 */
+.uw-chat-col .ant-bubble-list-autoscroll {
+  justify-content: flex-end;
 }
 .uw-chat-body-draft {
   display: flex;
@@ -167,13 +169,6 @@
   font-size: var(--uw-text-sm);
 }
 
-.uw-chat-model-notice {
-  display: block;
-  width: min(860px, 100%);
-  margin: 4px auto 10px;
-  padding: 0 var(--uw-chat-inline);
-  font-size: var(--uw-text-xs);
-}
 /* —— Task 12：权限卡／轮次账本／附件／终态弱文字／用户消息操作 —— */
 .uw-chat-terminal {
   display: block;
@@ -183,54 +178,85 @@
   margin-left: auto;
   font-size: var(--uw-text-xs);
 }
-.uw-chat-user-blocks .uw-chat-user-actions {
-  display: flex;
-  gap: var(--uw-space-2);
+/* 用户消息操作（2026-12-01 三轮反馈）：气泡外壳外下方一行——时间戳＋icon，默认隐藏，hover/焦点显现 */
+.uw-chat-user-bubble .ant-bubble-footer {
+  margin-block-start: var(--uw-space-1);
   justify-content: flex-end;
-  margin-top: var(--uw-space-1);
+}
+.uw-chat-user-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--uw-space-1);
+  opacity: 0;
+  transition: opacity var(--uw-t-fast) var(--uw-ease);
+}
+.uw-chat-user-time {
+  margin-right: var(--uw-space-1);
+  color: var(--uw-text-quaternary);
+  font-size: var(--uw-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.uw-chat-user-bubble:hover .uw-chat-user-actions,
+.uw-chat-user-bubble:focus-within .uw-chat-user-actions {
+  opacity: 1;
 }
 .uw-chat-user-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   border: none;
-  background: transparent;
-  padding: 2px 6px;
   border-radius: var(--uw-radius-sm);
+  background: transparent;
   font-size: var(--uw-text-xs);
-  color: inherit;
-  opacity: 0.72;
+  color: var(--uw-text-tertiary);
   cursor: pointer;
 }
-.uw-chat-user-action:hover {
+.uw-chat-user-action:hover:not(:disabled) {
   background: var(--uw-hover-brand);
-  opacity: 1;
+  color: var(--uw-text-primary);
+}
+.uw-chat-user-action:disabled {
+  color: var(--uw-text-disabled);
+  cursor: default;
+}
+.uw-chat-user-action:focus-visible {
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
 }
 .uw-chat-assistant-blocks .uw-chat-notice {
   font-size: var(--uw-text-sm);
 }
 
-/* 权限卡：同 reply 一个面板、逐工具一项 */
-.uw-permission-card {
+/* 权限卡（2026-12-01 整改轮）：同 reply 一个分组、逐请求独立卡＋两键 */
+.uw-permission-group {
   margin-top: var(--uw-space-2);
   padding: var(--uw-space-3);
   border: 1px solid var(--uw-border-default);
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-container);
 }
-.uw-permission-card-head {
+.uw-permission-group-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
+  gap: var(--uw-space-2);
+}
+.uw-permission-group-head .uw-permission-expire {
+  margin-left: auto;
+}
+.uw-permission-interrupt {
+  color: var(--uw-text-secondary);
+}
+.uw-permission-cards {
+  margin-top: var(--uw-space-2);
+  display: flex;
+  flex-direction: column;
   gap: var(--uw-space-2);
 }
 .uw-permission-expire {
   font-variant-numeric: tabular-nums;
-}
-.uw-permission-list {
-  margin: var(--uw-space-2) 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--uw-space-2);
 }
 .uw-permission-item {
   padding: var(--uw-space-2);
@@ -251,31 +277,38 @@
 }
 .uw-permission-actions {
   display: flex;
+  justify-content: flex-end;
   gap: var(--uw-space-2);
+  margin-top: var(--uw-space-1);
 }
 .uw-permission-reject.is-selected {
   border-color: var(--uw-status-error-border);
   color: var(--uw-status-error-text);
   background: var(--uw-status-error-bg);
 }
-.uw-permission-card-foot {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-2);
+/* 允许一次：红色主按钮（不挂 antd danger——危险动作须经 DangerButton 的守卫口径） */
+.uw-permission-allow.ant-btn-primary {
+  background: var(--uw-status-error-icon);
+  border-color: var(--uw-status-error-icon);
+  color: var(--uw-text-on-status);
+}
+.uw-permission-allow.ant-btn-primary:not(:disabled):hover {
+  background: var(--uw-status-error-text);
+  border-color: var(--uw-status-error-text);
+  color: var(--uw-text-on-status);
+}
+
+/* 待决权限卡槽（2026-12-01 三轮反馈）：位于发送框上方，发送框保留 */
+.uw-chat-hitl-slot {
+  width: min(860px, 100%);
+  margin: 0 auto;
+  padding: var(--uw-space-2) 0 0;
+}
+.uw-chat-hitl-slot .uw-permission-group {
+  margin-top: 0;
 }
 
 /* 轮次账本：气泡内弱文字，无跳转链接 */
-.uw-round-summary {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-2);
-  margin-top: var(--uw-space-2);
-  font-size: var(--uw-text-xs);
-}
-.uw-round-summary-source {
-  font-variant-numeric: tabular-nums;
-}
-
 /* 附件：输入区清单与消息区 FileCard 行 */
 .uw-composer-attachments {
   padding: 0 var(--uw-space-1);
@@ -320,19 +353,109 @@
   max-width: 100%;
   min-width: 0;
 }
-/* 思考块容器：弱描边＋弱底色，折叠条与正文同节奏（官方折叠原语，不加嵌套） */
-.uw-chat .ant-think {
-  max-width: 100%;
-  padding: var(--uw-space-1) var(--uw-space-2);
-  border: 1px solid var(--uw-border-subtle);
-  border-radius: var(--uw-radius-md);
-  background: var(--uw-bg-subtle);
-}
-/* 工具链单步卡：宽度约束（圆角描边沿官方默认，不改结构） */
-.uw-chat .ant-thought-chain,
-.uw-chat .ant-thought-chain-item {
+/* —— 执行链折叠组（2026-12-01 二轮反馈：无背景框的行式展示，仅展开内容用灰底代码块） —— */
+.uw-step-group {
   max-width: 100%;
   min-width: 0;
+}
+.uw-step-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--uw-text-secondary);
+  font: inherit;
+  font-size: var(--uw-text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.uw-step-group-head:hover {
+  color: var(--uw-text-primary);
+}
+.uw-step-chevron {
+  flex: none;
+  color: var(--uw-text-quaternary);
+}
+.uw-step-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uw-step-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  padding-left: var(--uw-space-4);
+}
+.uw-step-item {
+  min-width: 0;
+}
+.uw-step-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--uw-text-secondary);
+  font: inherit;
+  font-size: var(--uw-text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.uw-step-row:hover {
+  color: var(--uw-text-primary);
+}
+.uw-step-icon {
+  display: inline-flex;
+  flex: none;
+  font-size: var(--uw-text-xs);
+}
+.uw-step-icon.is-running { color: var(--uw-action-primary); }
+.uw-step-icon.is-success { color: var(--uw-status-success-icon); }
+.uw-step-icon.is-error { color: var(--uw-status-error-icon); }
+.uw-step-icon.is-muted { color: var(--uw-text-tertiary); }
+.uw-step-label {
+  flex: none;
+  color: var(--uw-text-secondary);
+}
+.uw-step-sep {
+  flex: none;
+  color: var(--uw-text-quaternary);
+}
+.uw-step-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uw-text-tertiary);
+}
+.uw-step-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  margin: 2px 0 var(--uw-space-1) calc(var(--uw-space-3) + var(--uw-space-1));
+}
+.uw-step-code {
+  max-width: 100%;
+  max-height: 240px;
+  margin: 0;
+  padding: var(--uw-space-2);
+  overflow: auto;
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-bg-subtle);
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 /* markdown 渲染面：不越阅读列（min-width:0 允许代码/表格内滚收缩） */
 .uw-chat .x-markdown {
@@ -350,10 +473,29 @@
 }
 
 /* —— Task 13：XMarkdown 渲染面（§15/§18；零色值字面量，色轴全部走 token） —— */
-/* 用户消息操作：可达性兜底（全局 :focus-visible 已有环，这里只调触达面积） */
-.uw-chat-user-action {
-  min-width: 24px;
-  min-height: 24px;
+
+/* 三点脉冲（2026-12-01 整改轮）：活跃 lifecycle 且无可见块时的即时反馈 */
+.uw-chat-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-1) 0;
+}
+.uw-chat-typing span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--uw-text-tertiary);
+  animation: uw-chat-typing-pulse 1.2s infinite ease-in-out;
+}
+.uw-chat-typing span:nth-child(2) { animation-delay: 0.15s; }
+.uw-chat-typing span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes uw-chat-typing-pulse {
+  0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); }
+  40% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .uw-chat-typing span { animation: none; opacity: 0.6; }
 }
 
 /* 围栏代码：内部滚动，长代码不撑破气泡（U-3：max-width 修全宽出血） */

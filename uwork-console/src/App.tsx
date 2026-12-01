@@ -19,6 +19,9 @@ function SuspenseFallback() {
 }
 
 const CapabilityMarketPage = lazy(() => import('./domains/platform/capability/CapabilityMarketPage'));
+const CapabilityCategoryPage = lazy(
+  () => import('./domains/platform/capability/CapabilityCategoryPage'),
+);
 const ExpertsPage = lazy(() => import('./domains/platform/expert/ExpertsPage'));
 const ChannelsPage = lazy(() => import('./domains/platform/model/ChannelsPage'));
 const ModelsPage = lazy(() => import('./domains/platform/model/ModelsPage'));
@@ -69,6 +72,7 @@ export default function App() {
           <Route path="/ops" element={<Navigate to="/ops/overview" replace />} />
           <Route path="/ops/overview" element={<OverviewPage />} />
           <Route path="/ops/capability-market" element={<CapabilityMarketPage />} />
+          <Route path="/ops/capability-categories" element={<CapabilityCategoryPage />} />
           <Route path="/ops/experts" element={<ExpertsPage />} />
           <Route path="/ops/model/channels" element={<ChannelsPage />} />
           <Route path="/ops/models" element={<ModelsPage />} />

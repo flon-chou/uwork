@@ -27,6 +27,7 @@ import {
   SettingOutlined,
   StarOutlined,
   SunOutlined,
+  TagsOutlined,
   TeamOutlined,
   UserOutlined,
   WalletOutlined,
@@ -109,6 +110,7 @@ export const PLATFORM_NAV: NavNode[] = [
     icon: <AppstoreOutlined />,
     children: [
       {label: '能力市场', path: '/ops/capability-market', icon: <AppstoreOutlined />},
+      {label: '能力类别', path: '/ops/capability-categories', icon: <TagsOutlined />},
       {label: '专家定义', path: '/ops/experts', icon: <BookOutlined />},
     ],
   },

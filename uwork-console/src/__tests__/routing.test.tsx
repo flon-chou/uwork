@@ -199,10 +199,11 @@ describe('菜单结构与面包屑', () => {
     const keys = flatMenuItems(PLATFORM_NAV).map(item =>
       item && 'key' in item ? String(item.key) : '',
     );
-    expect(keys.slice(0, 4)).toEqual([
+    expect(keys.slice(0, 5)).toEqual([
       '/ops/overview',
       'group-供给',
       '/ops/capability-market',
+      '/ops/capability-categories',
       '/ops/experts',
     ]);
   });

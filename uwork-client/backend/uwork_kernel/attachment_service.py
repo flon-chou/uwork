@@ -7,8 +7,8 @@ grant consume 后转 ready，模型读取仍走 ask（§13.5）。grant nonce �
 issue 前置硬拒拒绝与 preview_network URL 签发校验（规范化＋协议＋私网）；
 consume 前做磁盘身份重验，URL 以签发 hash 绑定校验（非签发 URL 一律
 TARGET_MISMATCH，逐跳在 main 重验）；审计只记元数据（§13.4）。resolve 校验已
-消费授权行＋身份＋策略，不重复消费；cleanup 只删引用/授权行不删源文件，
-dispatching/unknown dispatch 先 reconcile、零改动拒绝。
+消费授权行＋身份＋策略，不重复消费；cleanup 释放未被消息引用的附件行（带消息
+引用行的登记行保留）；dispatching/unknown dispatch 先 reconcile、零改动拒绝。
 """
 
 from __future__ import annotations
@@ -16,12 +16,12 @@ from __future__ import annotations
 import hashlib
 import mimetypes
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final, Protocol
 
 from uwork_kernel import path_policy
-from uwork_kernel.attachment_store import AttachmentRecord, AttachmentStore
+from uwork_kernel.attachment_store import AttachmentStore
+from uwork_kernel.attachment_types import AttachmentRecord, RegisterOutcome
 from uwork_kernel.audit import AuditWriter
 from uwork_kernel.db import connect_db, tx_db
 from uwork_kernel.grant_store import (
@@ -70,24 +70,6 @@ class AttachmentServiceError(RuntimeError):
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
-
-
-@dataclass(frozen=True, slots=True)
-class RegisterOutcome:
-    """登记结果：目录返回 directory_detected（引导绑定空间，§13.1）。"""
-
-    attachment: AttachmentRecord | None
-    directory_detected: bool
-    real_path: str
-    deduplicated: bool
-
-    @property
-    def attachment_id(self) -> str:
-        return self.attachment.attachment_id if self.attachment is not None else ""
-
-    @property
-    def status(self) -> str:
-        return self.attachment.status if self.attachment is not None else "directory_detected"
 
 
 class AttachmentService:
@@ -276,17 +258,23 @@ class AttachmentService:
             raise AttachmentServiceError("ATTACHMENT_STALE", "系统打开授权不存在或未消费")
         return self._resolve_view(record)
 
-    # —— 清理（§13.6：只删引用/授权，不删源文件） ——
+    # —— 清理（§13.6：释放无引用行，不删源文件） ——
 
     async def cleanup_owner(self, owner: tuple[str, str]) -> int:
-        records = [r for r in self.list_owner(owner) if r.status != "removed"]
-        if not records:
+        """owner 清理：释放未被消息引用的附件行（已随消息发送的登记行保留）。
+
+        绑定后收尾清理不得删掉消息已引用的附件行——否则模型侧 read_attachment
+        与界面附件块同时失去依据（附件行消失即读不到）。
+        """
+        if not self._attachments.list_by_owner(self._account_id, owner[0], owner[1]):
             return 0
         self._require_reconciled(owner)
-        for record in records:
-            self._grants.revoke_for_attachment(record.attachment_id)
-        self._attachments.cleanup_owner(self._account_id, owner[0], owner[1])
-        return len(records)
+        deleted = self._attachments.cleanup_owner(
+            self._account_id, owner[0], owner[1], keep_referenced=True
+        )
+        for attachment_id in deleted:
+            self._grants.revoke_for_attachment(attachment_id)
+        return len(deleted)
 
     # —— 内部 ——
 

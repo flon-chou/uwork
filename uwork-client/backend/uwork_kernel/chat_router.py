@@ -1,0 +1,283 @@
+"""聊天域薄路由（聊天窗口重设计 Task 5 Phase B＋Task 6；软件设计 §8.14 登记）。
+
+只做参数解析与错误映射，编排逻辑在各服务：send/dispatch 读与对账
+（chat_send）、snapshot/history（chat_snapshot）、侧栏聚合（chat_sidebar）、
+模型切换（model_switch）、HITL 原子 resume（chat_hitl）、轮读聚合
+（chat_round_read）、编辑截断重发（chat_edit，Task 15）。interrupt 不在本路由
+（interrupt.py 独立注册，Task 6 重写为 coordinator 收口）；旧
+``POST /v1/chat/{session_id}/round`` 与删除端点不注册（删除统一走 §8.15）。
+
+错误体沿用内核既有风格：已登记错误码带 ``detail={code,message}``，未登记
+场景用 ``detail={message}``（spaces_router 同口径）。
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, TypeVar
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ValidationError
+
+from uwork_kernel.attachment_store import AttachmentStoreError
+from uwork_kernel.chat_edit import (
+    ChatEditRejected,
+    ChatEditService,
+    EditResendCommand,
+)
+from uwork_kernel.chat_hitl import (
+    ChatHitlService,
+    HitlSessionLocks,
+    ResumeCommand,
+)
+from uwork_kernel.chat_locks import OfficialSessionLocks, SessionEditLocks
+from uwork_kernel.chat_round_read import RoundReadService
+from uwork_kernel.chat_send import (
+    ChatSendService,
+    SendCommand,
+    SendPayloadConflict,
+    SendPayloadInvalid,
+)
+from uwork_kernel.chat_sidebar import ChatSidebarService
+from uwork_kernel.chat_snapshot import (
+    DEFAULT_HISTORY_LIMIT,
+    ChatSnapshotService,
+    HistoryUnavailable,
+    SnapshotEditInProgress,
+)
+from uwork_kernel.model_config import ModelConfigResolver
+from uwork_kernel.model_switch import (
+    _MESSAGES,
+    SWITCH_STATUS_INVALID,
+    ModelSwitchService,
+    SwitchModelRequest,
+    SwitchResult,
+    _json_result,
+)
+from uwork_kernel.official_client import OfficialClientError
+from uwork_kernel.pending_reply_store import PendingReplyStore
+
+ModelT = TypeVar("ModelT")
+
+
+def build_chat_router(
+    *,
+    account_id: str,
+    db_path: Path,
+    official: Any,
+    spaces: Any,
+    models: ModelConfigResolver,
+    locks: SessionEditLocks | None = None,
+    cloud: Any = None,
+    close: Any = None,
+    storage: Any = None,
+    bus: Any = None,
+) -> APIRouter:
+    """账号运行时聊天域路由；服务实例与锁注册表随 builder 单例装配。
+
+    ``cloud``＝RoundBilling 形制、``close``＝RoundCloseCoordinator 形制
+    （Task 6 resume/轮读的云端与收尾依赖；缺省 None 仅供路由薄层测试装配）。
+    ``storage``＝官方 ``StorageBase``、``bus``＝官方 ``MessageBus``（Task 15
+    编辑截断重发依赖；缺省 None 时编辑服务不带官方 run lock，仅供薄层测试）。
+    """
+    edit_locks = locks or SessionEditLocks()
+    pending = PendingReplyStore(db_path)
+    send = ChatSendService(
+        account_id=account_id,
+        db_path=db_path,
+        official=official,
+        spaces=spaces,
+        model_config=models,
+    )
+    edits = ChatEditService(
+        account_id=account_id,
+        db_path=db_path,
+        storage=storage,
+        official=official,
+        locks=edit_locks,
+        run_locks=OfficialSessionLocks(bus) if bus is not None else None,
+        bus=bus,
+    )
+    snapshot = ChatSnapshotService(
+        account_id=account_id, db_path=db_path, official=official, locks=edit_locks, edits=edits
+    )
+    sidebar = ChatSidebarService(
+        account_id=account_id, db_path=db_path, official=official, spaces=spaces
+    )
+    switch = ModelSwitchService(official=official, models=models)
+    hitl = ChatHitlService(
+        official=official, cloud=cloud, close=close,
+        store=pending, locks=HitlSessionLocks(),
+    )
+    round_read = RoundReadService(
+        account_id=account_id, db_path=db_path, cloud=cloud, pending=pending
+    )
+    router = APIRouter()
+
+    @router.post("/v1/chat/send")
+    async def post_send(request: Request) -> dict[str, Any]:
+        command = await _parse(request, SendCommand)
+        try:
+            record = await send.send(command)
+        except (SendPayloadConflict, SendPayloadInvalid, AttachmentStoreError, LookupError) as exc:
+            raise _send_http(exc) from exc
+        return asdict(record)
+
+    @router.get("/v1/chat/dispatches/{client_message_id}")
+    async def get_dispatch(client_message_id: str) -> dict[str, Any]:
+        try:
+            return asdict(send.get(client_message_id))
+        except LookupError as exc:
+            raise _not_found() from exc
+
+    @router.post("/v1/chat/dispatches/{client_message_id}/reconcile")
+    async def post_reconcile(client_message_id: str) -> dict[str, Any]:
+        try:
+            return asdict(await send.reconcile(client_message_id))
+        except (SendPayloadConflict, SendPayloadInvalid, AttachmentStoreError, LookupError) as exc:
+            raise _send_http(exc) from exc
+
+    @router.get("/v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending")
+    async def get_pending_dispatches(owner_type: str, owner_id: str) -> dict[str, Any]:
+        try:
+            dispatches = send.pending(owner_type, owner_id)
+        except SendPayloadInvalid as exc:
+            raise HTTPException(422, detail={"message": str(exc)}) from exc
+        return {"dispatches": [asdict(record) for record in dispatches]}
+
+    @router.get("/v1/chat/sessions")
+    async def get_chat_sessions() -> dict[str, Any]:
+        return await sidebar.aggregate()
+
+    @router.get("/v1/chat/{session_id}/snapshot")
+    async def get_snapshot(session_id: str) -> dict[str, Any]:
+        try:
+            return await snapshot.snapshot(session_id)
+        except LookupError as exc:
+            raise _not_found() from exc
+        except OfficialClientError as exc:
+            raise HTTPException(502, detail={"message": str(exc)}) from exc
+
+    @router.get("/v1/chat/{session_id}/history")
+    async def get_history(
+        session_id: str,
+        before: str | None = None,
+        limit: int = Query(DEFAULT_HISTORY_LIMIT, ge=1, le=200),
+    ) -> dict[str, Any]:
+        try:
+            return await snapshot.history(session_id, before=before, limit=limit)
+        except LookupError as exc:
+            raise _not_found() from exc
+        except SnapshotEditInProgress as exc:
+            raise HTTPException(
+                409, detail={"code": "CHAT_EDIT_CONFLICT", "message": str(exc)}
+            ) from exc
+        except HistoryUnavailable as exc:
+            raise HTTPException(502, detail={"message": str(exc)}) from exc
+
+    # —— Task 15：编辑截断重发（§8.14；unknown 只显式 reconcile）——
+
+    @router.post("/v1/chat/{session_id}/messages/{message_id}/edit-and-resend")
+    async def post_edit_and_resend(
+        session_id: str, message_id: str, request: Request
+    ) -> dict[str, Any]:
+        command = await _parse(request, EditResendCommand)
+        if command.session_id != session_id or command.target_message_id != message_id:
+            raise HTTPException(
+                422, detail={"message": "路径 session/message 与命令 target 不一致"}
+            )
+        try:
+            uuid.UUID(command.client_message_id)
+        except ValueError as exc:
+            raise HTTPException(
+                422, detail={"message": "client_message_id 必须为 UUID"}
+            ) from exc
+        try:
+            record = await edits.edit_and_resend(command)
+        except ChatEditRejected as exc:
+            raise HTTPException(
+                409, detail={"code": exc.code, "message": exc.message}
+            ) from exc
+        except SendPayloadConflict as exc:
+            # 同 cmid 异 digest 并发竞态窗口（get 与 put_prepared 之间）：
+            # 与 digest 判重同形 409（复审 P2-1）
+            raise _send_http(exc) from exc
+        except (AttachmentStoreError, LookupError) as exc:
+            raise _send_http(exc) from exc
+        except OfficialClientError as exc:
+            raise _official_http(exc) from exc
+        return asdict(record)
+
+    @router.patch("/v1/sessions/{session_id}/model")
+    async def patch_model(session_id: str, request: Request) -> Response:
+        try:
+            body = SwitchModelRequest.model_validate(await request.json())
+        except ValidationError:
+            return _json_result(
+                SwitchResult(
+                    SWITCH_STATUS_INVALID, 422, _MESSAGES[SWITCH_STATUS_INVALID]
+                )
+            )
+        return _json_result(await switch.switch(session_id, body.model_id))
+
+    # —— Task 6：HITL 原子 resume 与轮读聚合（interrupt 见 interrupt.py 独立路由）——
+
+    @router.post("/v1/chat/{session_id}/resume")
+    async def post_resume(session_id: str, request: Request) -> dict[str, Any]:
+        command = await _parse(request, ResumeCommand)
+        try:
+            result = await hitl.resume(
+                session_id, command.agent_id, command.reply_id, command.decisions
+            )
+        except OfficialClientError as exc:
+            raise _official_http(exc) from exc
+        return result.model_dump()
+
+    @router.get("/v1/chat/{session_id}/rounds/{reply_id}")
+    async def get_round_summary(session_id: str, reply_id: str) -> dict[str, Any]:
+        try:
+            return await round_read.round(session_id, reply_id)
+        except LookupError as exc:
+            raise _not_found() from exc
+
+    return router
+
+
+async def _parse[ModelT: BaseModel](request: Request, model: type[ModelT]) -> ModelT:
+    try:
+        payload: Any = await request.json()
+    except ValueError:
+        payload = None  # 空body/非法 JSON 统一走载荷校验失败（422）
+    try:
+        return model.model_validate(payload)
+    except ValidationError as exc:
+        raise HTTPException(
+            422,
+            detail={"message": f"{model.__name__} 载荷校验失败（{exc.error_count()} 处）"},
+        ) from exc
+
+
+def _send_http(exc: Exception) -> HTTPException:
+    if isinstance(exc, SendPayloadConflict):
+        return HTTPException(
+            409, detail={"code": "CHAT_DISPATCH_CONFLICT", "message": str(exc)}
+        )
+    if isinstance(exc, SendPayloadInvalid):
+        return HTTPException(422, detail={"message": str(exc)})
+    if isinstance(exc, AttachmentStoreError):
+        status = 409 if exc.code == "ATTACHMENT_LIMIT" else 422
+        return HTTPException(status, detail={"code": exc.code, "message": exc.message})
+    return _not_found()
+
+
+def _official_http(exc: OfficialClientError) -> HTTPException:
+    """官方调用失败映射：404 同形不泄露；其余按上游不可用 502。"""
+    if exc.status_code == 404:
+        return _not_found()
+    return HTTPException(502, detail={"message": str(exc)})
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(404, detail={"message": "会话或 dispatch 不存在或不属于当前账号"})

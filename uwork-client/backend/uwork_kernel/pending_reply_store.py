@@ -1,0 +1,234 @@
+"""产品执行轮存储（聊天窗口重设计 Task 2；软件设计 §2.7.2）。
+
+``business_pending_reply`` 契约（设计 §7.2）：
+- ``reply_id`` 官方主键；``upsert_started`` 在 REPLY_START 首次写入，同 reply 读既有。
+- ``local_version`` 是本地状态 CAS 轴：每次状态更新递增；与云端 state_version
+  不同轴，互不充当对方 CAS 值。
+- terminal 不可逆；interrupt 同样使用 run_state；admission_rejected 被恢复扫描
+  视为终态，官方 error 终态不得覆盖 admission_rejected（设计 §11.4）。
+- ``list_nonterminal`` 排除 terminal 与 admission_rejected（不重复恢复/封账）。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Final
+
+from uwork_kernel.db import tx_db
+
+_PENDING_COLUMNS = (
+    "reply_id, session_id, space_id, model_id, billable, batch_state,"
+    " admission_status, rejection_code, run_state, stop_reason, expires_at,"
+    " local_version, close_intent, close_finished_reason, started_at,"
+    " committed_at, terminal_at"
+)
+
+# 恢复/封账视为终态的 run_state（设计 §11.4：admission_rejected 不重复预检）。
+_TERMINAL_STATES: Final[frozenset[str]] = frozenset({"terminal", "admission_rejected"})
+
+
+class PendingReplyStateError(RuntimeError):
+    """pending 状态机 misuse（内部编程错误，无产品错误码）。"""
+
+
+@dataclass(frozen=True, slots=True)
+class PendingReplyRecord:
+    """``business_pending_reply`` 行投影（字段与 DDL 一一对应）。"""
+
+    reply_id: str
+    session_id: str
+    space_id: str | None
+    model_id: str | None
+    billable: bool
+    batch_state: str
+    admission_status: str
+    rejection_code: str | None
+    run_state: str
+    stop_reason: str | None
+    expires_at: str | None
+    local_version: int
+    close_intent: str | None
+    close_finished_reason: str | None
+    started_at: str
+    committed_at: str | None
+    terminal_at: str | None
+
+
+class _Unset:
+    """「未传参」哨兵：区别于显式传 None（清空字段）。"""
+
+    __slots__ = ()
+
+
+UNSET: Final = _Unset()
+FieldValue = str | None | _Unset
+
+
+def _record_from_row(row: tuple[object, ...]) -> PendingReplyRecord:
+    return PendingReplyRecord(
+        reply_id=str(row[0]),
+        session_id=str(row[1]),
+        space_id=row[2] if row[2] is None else str(row[2]),
+        model_id=row[3] if row[3] is None else str(row[3]),
+        billable=bool(row[4]),
+        batch_state=str(row[5]),
+        admission_status=str(row[6]),
+        rejection_code=row[7] if row[7] is None else str(row[7]),
+        run_state=str(row[8]),
+        stop_reason=row[9] if row[9] is None else str(row[9]),
+        expires_at=row[10] if row[10] is None else str(row[10]),
+        local_version=int(str(row[11])),
+        close_intent=row[12] if row[12] is None else str(row[12]),
+        close_finished_reason=row[13] if row[13] is None else str(row[13]),
+        started_at=str(row[14]),
+        committed_at=row[15] if row[15] is None else str(row[15]),
+        terminal_at=row[16] if row[16] is None else str(row[16]),
+    )
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+class PendingReplyStore:
+    """``business_pending_reply`` 读写全契约（单账号运行时）。"""
+
+    def __init__(self, db_path: Path) -> None:
+        self._db_path = db_path
+
+    def upsert_started(
+        self,
+        reply_id: str,
+        session_id: str,
+        *,
+        space_id: str | None = None,
+        model_id: str | None = None,
+        billable: bool = True,
+        batch_state: str = "unknown",
+        admission_status: str = "in_progress",
+        expires_at: str | None = None,
+    ) -> PendingReplyRecord:
+        """REPLY_START 首次写入（running/in_progress/local_version=1）；同 reply 读既有。"""
+        with tx_db(self._db_path) as conn:
+            conn.execute(
+                "INSERT INTO business_pending_reply (" + _PENDING_COLUMNS + ") VALUES"
+                " (?, ?, ?, ?, ?, ?, ?, NULL, 'running', NULL, ?, 1, NULL, NULL, ?,"
+                " NULL, NULL) ON CONFLICT(reply_id) DO NOTHING",
+                (
+                    reply_id,
+                    session_id,
+                    space_id,
+                    model_id,
+                    int(billable),
+                    batch_state,
+                    admission_status,
+                    expires_at,
+                    _utc_now(),
+                ),
+            )
+            return self._read(conn, reply_id)  # type: ignore[return-value]
+
+    def get(self, reply_id: str) -> PendingReplyRecord | None:
+        with tx_db(self._db_path) as conn:
+            return self._read(conn, reply_id)
+
+    def list_nonterminal(self) -> list[PendingReplyRecord]:
+        """恢复扫描口径：排除 terminal 与 admission_rejected（设计 §11.4）。"""
+        with tx_db(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT " + _PENDING_COLUMNS + " FROM business_pending_reply"
+                " WHERE run_state NOT IN ('terminal','admission_rejected')"
+                " ORDER BY started_at, reply_id"
+            ).fetchall()
+        return [_record_from_row(row) for row in rows]
+
+    def transition(
+        self,
+        reply_id: str,
+        *,
+        run_state: FieldValue = UNSET,
+        admission_status: FieldValue = UNSET,
+        rejection_code: FieldValue = UNSET,
+        batch_state: FieldValue = UNSET,
+        stop_reason: FieldValue = UNSET,
+        close_intent: FieldValue = UNSET,
+        close_finished_reason: FieldValue = UNSET,
+    ) -> PendingReplyRecord:
+        """条件状态迁移：任一字段实际变化即递增 local_version；terminal 不可逆。
+
+        - 显式传 None 表示清空该字段；不传（UNSET）表示不改动。
+        - 落 terminal 时自动写 ``terminal_at``（若未显式提供）。
+        - admission_rejected 之后 run_state 不得被覆盖（官方 error 不掩盖预检拒绝）。
+        """
+        updates: dict[str, str | None] = {}
+        for column, value in (
+            ("run_state", run_state),
+            ("admission_status", admission_status),
+            ("rejection_code", rejection_code),
+            ("batch_state", batch_state),
+            ("stop_reason", stop_reason),
+            ("close_intent", close_intent),
+            ("close_finished_reason", close_finished_reason),
+        ):
+            if value is UNSET:
+                continue
+            updates[column] = None if value is None else str(value)
+        with tx_db(self._db_path) as conn:
+            current = self._read(conn, reply_id)
+            if current is None:
+                raise PendingReplyStateError(f"pending 不存在：{reply_id}")
+            changed = {
+                column: value
+                for column, value in updates.items()
+                if getattr(current, column) != value
+            }
+            if not changed:
+                return current  # 幂等：无实际变化不递增版本
+            if current.run_state == "terminal":
+                raise PendingReplyStateError("pending 已 terminal，状态不可逆")
+            if (
+                current.run_state == "admission_rejected"
+                and changed.get("run_state") not in (None, "admission_rejected")
+            ):
+                raise PendingReplyStateError("admission_rejected 不允许被覆盖")
+            if changed.get("run_state") == "terminal" and current.terminal_at is None:
+                changed["terminal_at"] = _utc_now()
+            set_clause = ", ".join(f"{column}=?" for column in changed)
+            cursor = conn.execute(
+                "UPDATE business_pending_reply SET " + set_clause
+                + ", local_version=local_version+1"
+                + " WHERE reply_id=? AND run_state NOT IN ('terminal')",
+                (*changed.values(), reply_id),
+            )
+            if cursor.rowcount == 0:  # 并发竞态：以库内终态为准
+                raise PendingReplyStateError("pending 已 terminal，状态不可逆")
+            return self._read(conn, reply_id)  # type: ignore[return-value]
+
+    def mark_committed(self, reply_id: str) -> PendingReplyRecord:
+        """settle outbox ack 后写财务封账完成时刻。
+
+        仅实际变更（committed_at 从空到有）时递增 local_version；幂等重复 ack
+        不递增（DDL 口径：每次实际变更的状态更新才递增）。
+        """
+        with tx_db(self._db_path) as conn:
+            cursor = conn.execute(
+                "UPDATE business_pending_reply SET committed_at=?,"
+                " local_version=local_version+1"
+                " WHERE reply_id=? AND committed_at IS NULL",
+                (_utc_now(), reply_id),
+            )
+            if cursor.rowcount == 0 and self._read(conn, reply_id) is None:
+                raise PendingReplyStateError(f"pending 不存在：{reply_id}")
+            return self._read(conn, reply_id)  # type: ignore[return-value]
+
+    @staticmethod
+    def _read(conn: sqlite3.Connection, reply_id: str) -> PendingReplyRecord | None:
+        row = conn.execute(
+            "SELECT " + _PENDING_COLUMNS + " FROM business_pending_reply"
+            " WHERE reply_id=?",
+            (reply_id,),
+        ).fetchone()
+        return _record_from_row(row) if row is not None else None

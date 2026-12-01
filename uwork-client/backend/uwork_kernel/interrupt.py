@@ -1,45 +1,30 @@
-"""打断当前轮（T-a07；US-CLI-53；§8.13 interrupt 行/P-10e 核证）。
+"""统一打断（聊天窗口重设计 Task 6 重写；设计 §10.4/§11.4；R-19 收口）。
 
-透传官方停止端点语义：``ChatService.interrupt(user_id, session_id,
-agent_id)``（官方 202 受理；运行中→取消 chat-run 任务，HITL 挂起轮→同清理
-路径，空闲→幂等 no-op——挂起工具确认一并取消由官方清理路径覆盖）。
+旧实现 ``_settle_interrupted`` 直写旧 pending ``status`` 列与手拼 outbox
+INSERT——对新 schema 必 500（R-19 已证），本版删除全部直写 SQL，收口为：
 
-产品收尾（官方透传面之上的内核侧工作，P-10e）：
+1. 官方透传：``ChatService.interrupt``（202 受理；运行中取消 chat-run 任务、
+   HITL 挂起轮走同清理路径、空闲幂等 no-op，挂起工具确认由官方清理路径关闭）；
+2. 本地收尾：会话仍有非终态 pending 时经
+   ``RoundCloseCoordinator.mark_terminal(product_state="interrupted",
+   finished_reason="interrupted", stop_reason=None)``——terminal 幂等、单
+   outbox 行、``run_state``/``close_finished_reason``/``local_version`` 等新
+   schema 列全经 store/coordinator，不手写 SQL；
+3. 空闲会话（无在途轮）no-op 不建行；waiting_admission 轮同样打断官方挂起轮
+   后本地收尾；BYOK 轮本地收尾且无财务 close（coordinator 按 billable 门控）。
 
-- 已产生 usage 的在途 reply（``business_pending_reply`` status=pending，
-  行由计费中间件轮起时落）→ 同事务闭合为 ``interrupted``＋写结算批次
-  （``business_settle_outbox``，payload ``finished_reason='interrupted'``）；
-- 竞态幂等：``business_settle_outbox.reply_id`` 唯一索引兜底——末事件已落
-  后重复打断/结算不重复落账（仅首笔成功）；
-- 打断不产生空正文错误码：收尾以 ``finished_reason='interrupted'' 标注，
-  与 ``EMPTY_ASSISTANT_OUTPUT``（空回复错误码）路径无关；官方清理路径本身
-  产出 fallback 消息与 ``ReplyEndEvent(INTERRUPTED)``。
+端点返回 200＋安全摘要（reply_id/run_state）；重复打断幂等（无新结算行）。
+打断收尾标注 ``finished_reason='interrupted'``，与 ``EMPTY_ASSISTANT_OUTPUT``
+（空回复错误码）路径无关；官方清理路径产出 fallback 消息与
+``ReplyEndEvent(INTERRUPTED)``，计费中间件按 §11.4 映射收敛。
 """
 
 from __future__ import annotations
 
-import contextlib
-import json
-import secrets
-import sqlite3
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
-
-
-@dataclass(frozen=True)
-class InterruptResult:
-    """打断结果（settled=本次是否落收尾结算；False=无在途轮或已结算）。"""
-
-    session_id: str
-    accepted: bool
-    reply_id: str | None
-    settled: bool
-    reason: str
 
 
 class InterruptPayload(BaseModel):
@@ -48,64 +33,11 @@ class InterruptPayload(BaseModel):
     agent_id: str
 
 
-def _settle_interrupted(db_path: Path, session_id: str) -> tuple[str | None, bool]:
-    """在途 reply 打断收尾：闭合 pending＋结算批次（reply_id 幂等）。
+def build_interrupt_router(store: Any, close: Any) -> APIRouter:
+    """§8.14 打断端点（POST /v1/chat/{session_id}/interrupt）。
 
-    返回 (reply_id, settled)；无在途轮=(None, False)；已有同 reply 批次
-    （竞态末事件先落）=(reply_id, False)。
-    """
-    now = datetime.now(UTC).isoformat()
-    with contextlib.closing(sqlite3.connect(db_path)) as conn:
-        with conn:
-            row = conn.execute(
-                "SELECT reply_id FROM business_pending_reply"
-                " WHERE session_id=? AND status='pending' ORDER BY started_at"
-                " DESC LIMIT 1",
-                (session_id,),
-            ).fetchone()
-            if row is None:
-                return None, False
-            reply_id = str(row[0])
-            conn.execute(
-                "UPDATE business_pending_reply SET status='interrupted',"
-                " committed_at=? WHERE reply_id=? AND status='pending'",
-                (now, reply_id),
-            )
-            payload = json.dumps(
-                {
-                    "kind": "round_settle",
-                    "finished_reason": "interrupted",  # 打断收尾标注（非错误码）
-                    "reply_id": reply_id,
-                    "session_id": session_id,
-                    "occurred_at": now,
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-            )
-            try:
-                conn.execute(
-                    "INSERT INTO business_settle_outbox"
-                    " (id, reply_id, payload_json, status, attempt_count,"
-                    "  next_attempt_at, created_at) VALUES (?, ?, ?, 'pending', 0, ?, ?)",
-                    (
-                        f"stl{secrets.token_hex(5)}",
-                        reply_id,
-                        payload,
-                        now,
-                        now,
-                    ),
-                )
-            except sqlite3.IntegrityError:
-                # 竞态：末事件已落同 reply 批次（uq reply_id）——不重复结算
-                return reply_id, False
-    return reply_id, True
-
-
-def build_interrupt_router(account_dir_of: Any) -> APIRouter:
-    """§8.13 打断端点（POST /v1/chat/{session_id}/interrupt）。
-
-    ``account_dir_of(session_id)`` 注入账号目录解析（app.py 装配时闭包
-    runtime_paths.account_dir）。
+    ``store``＝PendingReplyStore（非终态 pending 查找经 ``list_nonterminal``）；
+    ``close``＝RoundCloseCoordinator 形制（``mark_terminal`` 单一收口）。
     """
 
     router = APIRouter()
@@ -120,27 +52,25 @@ def build_interrupt_router(account_dir_of: Any) -> APIRouter:
             await chat_service.interrupt(user_id, session_id, payload.agent_id)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
-        account_dir = account_dir_of(session_id)
-        reply_id, settled = _settle_interrupted(account_dir / "platform.db", session_id)
-        if settled:
-            reason = "已打断：在途轮按已产生 usage 收尾（finished_reason=interrupted）"
-        elif reply_id is not None:
-            reason = "已打断：结算批次已存在（竞态幂等，不重复结算）"
-        else:
-            reason = "已打断：无在途轮（官方幂等 no-op）"
-        result = InterruptResult(
-            session_id=session_id,
-            accepted=True,
-            reply_id=reply_id,  # 两分支展开同为 reply_id（settled 或竞态幂等均原样回传）
-            settled=settled,
-            reason=reason,
+        view = None
+        # 同会话多条非终态行时只收口 started_at 最早一条；异常堆积行由恢复扫描兜底（审查 P2-4 口径）
+        record = next(
+            (item for item in store.list_nonterminal() if item.session_id == session_id),
+            None,
         )
+        if record is not None:
+            # coordinator 单一收口：terminal 幂等、单 outbox 行、billable 才有财务 close
+            view = await close.mark_terminal(
+                record.reply_id,
+                product_state="interrupted",
+                finished_reason="interrupted",
+                stop_reason=None,
+            )
         return {
-            "session_id": result.session_id,
-            "accepted": result.accepted,
-            "reply_id": result.reply_id,
-            "settled": result.settled,
-            "reason": result.reason,
+            "session_id": session_id,
+            "accepted": True,
+            "reply_id": view.reply_id if view is not None else None,
+            "run_state": view.run_state if view is not None else None,
         }
 
     return router

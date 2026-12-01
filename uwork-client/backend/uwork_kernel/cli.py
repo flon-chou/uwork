@@ -1,0 +1,59 @@
+"""内核进程入口（python -m uwork_kernel.app 的 main 拆分；GUARDRAIL-16 拆文件）。
+
+``build_app`` 装配留在 app.py；本模块只承载进程参数解析与 uvicorn 启动，
+避免 app.py 贴线。``load_platform_public_key`` 同迁：消费方（app.py 装配段）
+经本模块导入，环境变量协议不变。
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import os
+from pathlib import Path
+
+import uvicorn
+
+from uwork_kernel import runtime_paths
+
+
+def load_platform_public_key() -> bytes | None:
+    """读取平台公钥；缺失或非法时市场源拒装。"""
+    raw = os.environ.get("UWORK_PLATFORM_PUBLIC_KEY")
+    if not raw:
+        return None
+    try:
+        key = base64.b64decode(raw, validate=True)
+    except ValueError:
+        return None
+    return key if len(key) == 32 else None  # Ed25519 公钥定长 32 字节
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="UWork 内核正式装配服务")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument(
+        "--account",
+        default=None,
+        help="活跃账号（账号运行时）；缺省为引导运行时（仅认证引导代理）",
+    )
+    args = parser.parse_args()
+    secret_b64 = os.environ.get("UWORK_KERNEL_SECRET")
+    if not secret_b64:
+        raise SystemExit("UWORK_KERNEL_SECRET 未设置（主进程 spawn 注入）")
+    secret = base64.b64decode(secret_b64)
+    data_root = Path(runtime_paths.data_root())
+    server_url = os.environ.get("UWORK_SERVER_URL", "http://127.0.0.1:8080")
+    account_id = args.account or os.environ.get("UWORK_ACTIVE_ACCOUNT") or None
+    # 延迟导入避免 cli↔app 环（app.py 顶层导入本模块的 load_platform_public_key）
+    from uwork_kernel.app import build_app
+
+    uvicorn.Server(
+        uvicorn.Config(
+            build_app(data_root, secret, server_url=server_url, account_id=account_id),
+            host=args.host,
+            port=args.port,
+            lifespan="on",
+        )
+    ).run()

@@ -1,0 +1,235 @@
+"""编辑截断引擎与恢复原语（聊天窗口重设计 Task 15；设计 §9）。
+
+``chat_edit.ChatEditService`` 的编排依赖面：官方存储分页读全历史、按
+``(created_at, message_id)`` cutoff 降序删除、公开 ``update_session_state``
+重建 ``AgentState``、公开 ``MessageBus.log_trim``/registry 清派生数据、
+``/chat/`` metadata 三键发送与 accepted 回填。全部为无状态模块函数，依赖
+经入参注入；「每删校验＋租约核对」失败返回未完成标记，由编排层置 unknown。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+from agentscope.app.message_bus import MessageBus, MessageBusKeys
+from agentscope.app.storage import StorageBase
+from agentscope.message import Msg
+from agentscope.state import AgentState
+
+from uwork_kernel.attachment_store import AttachmentStore
+from uwork_kernel.chat_locks import OfficialRunLease
+from uwork_kernel.chat_send import ChatSendPayload
+from uwork_kernel.chat_store import ChatStore, DispatchRecord
+from uwork_kernel.official_client import OfficialClientError, user_message
+
+EDIT_PAGE_LIMIT = 200
+
+SortKey = tuple[str, str]
+
+
+def sort_key(message: Msg) -> SortKey:
+    """cutoff 排序键：官方 created_at＋message_id 全序（同秒按消息 ID）。"""
+    return str(message.created_at or ""), str(message.id)
+
+
+async def read_all_messages(
+    storage: StorageBase, account_id: str, session_id: str
+) -> list[Msg]:
+    """分页读全历史并前插还原官方全序（latest 页在前）。"""
+    messages: list[Msg] = []
+    before: str | None = None
+    while True:
+        batch, has_more = await storage.list_messages(
+            account_id, session_id, limit=EDIT_PAGE_LIMIT, before=before
+        )
+        if not batch:
+            break
+        messages = list(batch) + messages
+        if not has_more:
+            break
+        before = str(batch[0].id)
+    return messages
+
+
+async def delete_from_cutoff(
+    storage: StorageBase,
+    account_id: str,
+    session_id: str,
+    cutoff: SortKey,
+    lease: OfficialRunLease | None,
+    messages: list[Msg],
+) -> tuple[bool, list[Msg]]:
+    """按 cutoff 降序删除其后及目标本身；返回 (是否全部成功, 保留消息)。
+
+    不用列表下标定边界；每删前核对官方租约截止，删除返回 False 即停。
+    """
+    victims = sorted(
+        (m for m in messages if sort_key(m) >= cutoff), key=sort_key, reverse=True
+    )
+    for message in victims:
+        if lease is not None and lease.expired():
+            return False, []
+        deleted = await storage.delete_message(account_id, session_id, str(message.id))
+        if not deleted:
+            return False, []
+    return True, [m for m in messages if sort_key(m) < cutoff]
+
+
+async def reset_agent_state(
+    storage: StorageBase,
+    account_id: str,
+    agent_id: str,
+    session_id: str,
+    remaining: list[Msg],
+) -> None:
+    """构造全新 ``AgentState``（session_id 保持，其余全默认空）公开写回。"""
+    state = AgentState(session_id=session_id, context=list(remaining))
+    await storage.update_session_state(account_id, agent_id, session_id, state)
+
+
+async def clear_bus(bus: MessageBus | None, session_id: str) -> None:
+    """公开接口清 replay log／active reply／inflight／checkpoint（对齐官方 purge）。"""
+    if bus is None:
+        return
+    await bus.log_trim(MessageBusKeys.session_events(session_id), before_id=None)
+    await bus.registry_del(MessageBusKeys.chat_active_reply_registry(), session_id)
+    await bus.registry_del(MessageBusKeys.chat_input_inflight_registry(), session_id)
+    await bus.registry_drop(MessageBusKeys.session_event_checkpoint(session_id))
+
+
+def prune_refs(
+    attachments: AttachmentStore, account_id: str, session_id: str, remaining_ids: set[str]
+) -> None:
+    """被截断消息只删引用行（不动附件元数据与磁盘）；空消息 ID 引用保留。"""
+    stale = [
+        source_message_id
+        for attachment in attachments.list_by_owner(account_id, "session", session_id)
+        for source_message_id, _block, _cmid in attachments.list_refs(attachment.attachment_id)
+        if source_message_id and source_message_id not in remaining_ids
+    ]
+    attachments.delete_refs_for_messages(stale)
+
+
+async def send_new(
+    storage: StorageBase,
+    official: Any,
+    attachments: AttachmentStore,
+    store: ChatStore,
+    account_id: str,
+    record: DispatchRecord,
+    agent_id: str,
+    command: Any,
+) -> DispatchRecord:
+    """官方 ``/chat/`` 重发：metadata 只带 client_message_id/operation/target。
+
+    附件引用先落空消息 ID、accepted 后回填；任一步失败不伪装 accepted。
+    """
+    session_id = command.session_id
+    message = user_message(
+        command.client_message_id, command.payload.text, command.payload.attachment_ids
+    )
+    message["metadata"] = {
+        "client_message_id": command.client_message_id,
+        "operation": "edit_resend",
+        "target_message_id": command.target_message_id,
+    }
+    for attachment_id in command.payload.attachment_ids:
+        block_id = next(
+            block["id"]
+            for block in message["content"]
+            if block.get("text") == f"attref_{attachment_id}"
+        )
+        attachments.add_ref(
+            account_id,
+            attachment_id,
+            source_message_id="",
+            source_block_id=str(block_id),
+            client_message_id=record.client_message_id,
+        )
+    try:
+        accepted = await official.send_chat(agent_id, session_id, message)
+    except (httpx.TimeoutException, OfficialClientError):
+        return record
+    queue_item_id = accepted.get("queue_item_id")
+    if not queue_item_id:
+        return record
+    accepted_record = store.mark_accepted(
+        record.client_message_id, queue_item_id=str(queue_item_id)
+    )
+    attachments.mark_attached(account_id, command.payload.attachment_ids)
+    try:
+        messages = await read_all_messages(storage, account_id, session_id)
+    except (httpx.TimeoutException, OfficialClientError):
+        return accepted_record
+    fill_refs(attachments, accepted_record, messages)
+    return accepted_record
+
+
+def accept(
+    store: ChatStore,
+    attachments: AttachmentStore,
+    account_id: str,
+    record: DispatchRecord,
+    queue_item_id: str | None,
+    messages: list[Msg] | None,
+) -> DispatchRecord:
+    """官方已接收（queue/history 证据）时置 accepted 并回填引用，不重发。"""
+    accepted = store.mark_accepted(record.client_message_id, queue_item_id=queue_item_id)
+    payload = ChatSendPayload.model_validate_json(record.payload_json)
+    attachments.mark_attached(account_id, payload.attachment_ids)
+    if messages:
+        fill_refs(attachments, accepted, messages)
+    return accepted
+
+
+def fill_refs(
+    attachments: AttachmentStore, record: DispatchRecord, messages: list[Msg]
+) -> None:
+    """accepted 后按 metadata.client_message_id＋显式 block_id 回填消息 ID。"""
+    message = message_by_cmid(messages, record.client_message_id)
+    if message is None:
+        return
+    blocks = {
+        str(getattr(block, "text", "")): str(getattr(block, "id", ""))
+        for block in message.content
+    }
+    payload = ChatSendPayload.model_validate_json(record.payload_json)
+    for attachment_id in payload.attachment_ids:
+        block_id = blocks.get(f"attref_{attachment_id}")
+        if block_id:
+            attachments.fill_ref_message_id(
+                attachment_id, source_block_id=block_id, source_message_id=str(message.id)
+            )
+
+
+def message_by_cmid(messages: list[Msg], client_message_id: str) -> Msg | None:
+    """按官方 metadata 幂等键定位新编辑消息。"""
+    return next(
+        (
+            m
+            for m in messages
+            if str((m.metadata or {}).get("client_message_id")) == client_message_id
+        ),
+        None,
+    )
+
+
+def cutoff_of(record: DispatchRecord, messages: list[Msg]) -> SortKey:
+    """恢复定位：目标仍在用实时全序键，否则用持久化 target_created_at。
+
+    目标与新消息均不存在且无法按 target_created_at 定位时抛 ``CutoffUnknown``，
+    由编排层映射 ``CHAT_EDIT_CONFLICT``（设计 §9.3）。
+    """
+    live = next(
+        (m for m in messages if str(m.id) == (record.target_message_id or "")), None
+    )
+    if live is not None:
+        return sort_key(live)
+    if record.target_created_at is not None and record.target_message_id is not None:
+        return record.target_created_at, record.target_message_id
+    raise CutoffUnknown(record.target_message_id)
+
+
+class CutoffUnknown(RuntimeError):
+    """目标已不存在且无持久化 target_created_at，恢复无法定位截断边界。"""

@@ -1,20 +1,27 @@
-"""轮次计费：官方网关凭证、轮登记与云端预检/守卫/封账（§5.5/§5.6）。"""
+"""轮次计费：官方网关凭证与云端轮端点客户端（§5.5/§5.6；聊天窗口重设计 Task 4）。
+
+Task 4 改造：删除旧开轮面（RoundRef/RoundRegistry/POST /v1/chat/{id}/round，
+kr ID 随之废弃）——轮登记改由 ``chat_round.PendingReplyStore`` 承担、轮生命周期
+由 ``billing_gate.BillingRoundMiddleware`` 在官方 REPLY_START 内联驱动（设计 §8.3）。
+本模块只保留：
+- 网关模型/凭证（GatewayChatModel/GatewayCredential，逐调用注入归属头）；
+- 云端客户端（RoundBilling）：precheck（含 session_id 必填）、checkpoint、
+  execution-state 转换、轮读与 close（stop_reason 可空），以及预检判定的
+  ProblemDetail 语义解析（RFC 9457；429/409 携带 current_state_version）。
+"""
 
 from __future__ import annotations
 
 import secrets
-import threading
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
 from agentscope.credential import CredentialBase
 from agentscope.model import OpenAIChatModel
-from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, SecretStr
+from fastapi import HTTPException
+from pydantic import SecretStr
 
-from uwork_kernel.custom_model_store import BYOK_MODEL_PREFIX
 from uwork_kernel.runtime_auth import (
     GATEWAY_TOKEN_PLACEHOLDER,
     KERNEL_AUTH_UNAVAILABLE,
@@ -28,14 +35,16 @@ BILLING_INSUFFICIENT_CREDIT = "BILLING_INSUFFICIENT_CREDIT"
 BILLING_QUOTA_EXCEEDED = "BILLING_QUOTA_EXCEEDED"
 BILLING_SUBJECT_SUSPENDED = "BILLING_SUBJECT_SUSPENDED"
 BILLING_ROUND_INVALID = "BILLING_ROUND_INVALID"
+BILLING_CONCURRENCY_LIMIT = "BILLING_CONCURRENCY_LIMIT"
 # SPACE_SESSION_UNBOUND 复用空间域登记码（spaces_crud 为定义源，去重 2026-11-23 瘦身轮）
-from uwork_kernel.spaces_crud import SPACE_SESSION_UNBOUND  # noqa: E402
 
 GATEWAY_CREDENTIAL_TYPE = "uwork_gateway_credential"
 
 _PRECHECK_PATH = "/api/v1/billing/rounds"
 _CHECKPOINT_PATH = "/api/v1/billing/rounds/{reply_id}/checkpoint"
+_EXECUTION_STATE_PATH = "/api/v1/billing/rounds/{reply_id}/execution-state"
 _CLOSE_PATH = "/api/v1/billing/rounds/{reply_id}/close"
+_ROUND_READ_PATH = "/api/v1/me/billing/rounds/{reply_id}"
 
 # checkpoint stop_reason（§5.6）→ 拒绝码
 _STOP_CODE_BY_REASON: dict[str, str] = {
@@ -45,8 +54,6 @@ _STOP_CODE_BY_REASON: dict[str, str] = {
     "expired": BILLING_ROUND_INVALID,
     "error": BILLING_ROUND_INVALID,
 }
-
-SpaceStatusOf = Callable[[str], "tuple[str, str] | None"]
 
 
 def gateway_headers(reply_hint: str) -> dict[str, str]:
@@ -130,57 +137,14 @@ class GatewayChatModel(OpenAIChatModel):
         )
 
 
-@dataclass
-class RoundRef:
-    """会话在途轮登记项（state：open=已预检未发轮；inflight=轮运行中；done=已封账）。"""
-
-    reply_id: str
-    space_id: str
-    model_id: str
-    state: str = "open"
-    billable: bool = True
-
-
-class RoundRegistry:
-    """会话→在途轮内存登记（单账号运行时；新开轮覆盖旧轮）。"""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._rounds: dict[str, RoundRef] = {}
-
-    def open(
-        self,
-        session_id: str,
-        reply_id: str,
-        space_id: str,
-        model_id: str,
-        billable: bool = True,
-    ) -> RoundRef:
-        with self._lock:
-            ref = RoundRef(
-                reply_id=reply_id,
-                space_id=space_id,
-                model_id=model_id,
-                billable=billable,
-            )
-            self._rounds[session_id] = ref
-            return ref
-
-    def running(self, session_id: str) -> RoundRef | None:
-        """可发轮引用（open/inflight）；无登记或已封账返回 None。"""
-        with self._lock:
-            ref = self._rounds.get(session_id)
-            return ref if ref is not None and ref.state != "done" else None
-
-    def set_state(self, session_id: str, state: str) -> None:
-        with self._lock:
-            ref = self._rounds.get(session_id)
-            if ref is not None:
-                ref.state = state
-
-
 class RoundBilling:
-    """云端轮次端点客户端（认证状态由 RuntimeAuthState 提供）。"""
+    """云端轮次端点客户端（认证状态由 RuntimeAuthState 提供）。
+
+    方法面（Task 4 Interfaces 登记）：``precheck/checkpoint/transition_execution/
+    get_round/close``。``get_round`` 网络或 HTTP 失败返回 None（不可达语义，
+    coordinator/恢复侧按 unknown 处理）；``transition_execution`` 失败抛出
+    ``CloudRoundUnreachable``（调用方按尽力而为语义吞掉）。
+    """
 
     def __init__(
         self,
@@ -204,10 +168,18 @@ class RoundBilling:
     def armed(self) -> bool:
         return self.authorization() is not None
 
-    async def precheck(self, reply_id: str, space_id: str, model_id: str) -> httpx.Response:
+    async def precheck(
+        self, reply_id: str, session_id: str, space_id: str, model_id: str
+    ) -> httpx.Response:
+        """预检登记（PrecheckRequest 四项均必填；session_id 2026-11-29 纳入）。"""
         return await self._client.post(
             _PRECHECK_PATH,
-            json={"reply_id": reply_id, "space_id": space_id, "model_id": model_id},
+            json={
+                "reply_id": reply_id,
+                "session_id": session_id,
+                "space_id": space_id,
+                "model_id": model_id,
+            },
             headers={"Authorization": self.authorization() or ""},
         )
 
@@ -231,25 +203,121 @@ class RoundBilling:
             return False, "", None
         return True, str(_json_of(response).get("code") or BILLING_ROUND_INVALID), None
 
-    async def close(self, reply_id: str, finished_reason: str) -> None:
-        """轮末封账；失败由云端租期扫描收尾。"""
+    async def transition_execution(
+        self, reply_id: str, execution_state: str, expected_state_version: int
+    ) -> dict[str, Any]:
+        """执行状态转换（CAS 必填）；版本不匹配 409＋当前版本、容量不足 429＋当前版本。"""
         auth = self.authorization()
         if auth is None:
-            return
+            raise CloudRoundUnreachable("内核未持有登录态")
         try:
-            await self._client.post(
-                _CLOSE_PATH.format(reply_id=reply_id),
-                json={"finished_reason": finished_reason},
+            response = await self._client.post(
+                _EXECUTION_STATE_PATH.format(reply_id=reply_id),
+                json={
+                    "execution_state": execution_state,
+                    "expected_state_version": expected_state_version,
+                },
+                headers={"Authorization": auth},
+            )
+        except httpx.HTTPError as exc:
+            raise CloudRoundUnreachable(str(exc)) from exc
+        if response.status_code // 100 != 2:
+            failure = CloudRoundUnreachable(
+                f"execution-state HTTP {response.status_code}"
+            )
+            failure.status_code = response.status_code
+            raise failure
+        return _json_of(response)
+
+    async def get_round(self, reply_id: str) -> dict[str, Any] | None:
+        """轮读（GET /api/v1/me/billing/rounds/{reply_id}）。
+
+        - 404 → 抛 ``CloudRoundUnavailable``（不存在/跨账号/设备不符/非成员
+          均不可判，区别于网络不可达的 None；不得据此推断无轮，§11.5/§11.6）；
+        - 其他非 2xx/网络失败/未持有登录态 → 返回 None（不可达语义）。
+        """
+        auth = self.authorization()
+        if auth is None:
+            return None
+        try:
+            response = await self._client.get(
+                _ROUND_READ_PATH.format(reply_id=reply_id),
                 headers={"Authorization": auth},
             )
         except httpx.HTTPError:
-            return
+            return None
+        if response.status_code == 404:
+            raise CloudRoundUnavailable(f"云端轮读取 HTTP 404：{reply_id}")
+        if response.status_code // 100 != 2:
+            return None
+        return _json_of(response)
+
+    async def close(
+        self, reply_id: str, finished_reason: str, stop_reason: str | None = None
+    ) -> httpx.Response:
+        """轮末封账报告（CloseRequest(finished_reason, stop_reason 可空)）。"""
+        auth = self.authorization()
+        if auth is None:
+            auth = ""
+        try:
+            return await self._client.post(
+                _CLOSE_PATH.format(reply_id=reply_id),
+                json={"finished_reason": finished_reason, "stop_reason": stop_reason},
+                headers={"Authorization": auth},
+            )
+        except httpx.HTTPError:
+            raise CloudRoundUnreachable("close 上游不可达") from None
 
 
-class RoundPayload(BaseModel):
-    """开轮请求体：model_id 调用方声明（客户端已知所选模型）。"""
+class CloudRoundUnreachable(RuntimeError):
+    """云端轮端点不可达/失败（恢复与 outbox 按退避保留处理）。
 
-    model_id: str
+    status_code：HTTP 语义失败时结构化携带，供容量判定等消费方使用，
+    不耦合报文文本格式。
+    """
+
+    status_code: int | None = None
+
+
+class CloudRoundUnavailable(RuntimeError):
+    """轮读 HTTP 404：存在性未知，可能是无权访问；与网络不可达 None 区分。"""
+
+
+@dataclass(frozen=True, slots=True)
+class PrecheckVerdict:
+    """预检判定（RFC 9457 ProblemDetail 语义解析结果）。
+
+    kind：``accepted``＝开轮成功（expires_at 快照）；``rejected``＝云端明确拒绝
+    （code 拒绝码，含 429 容量不足）；``unknown``＝网络/5xx，费用未知。
+    """
+
+    kind: Literal["accepted", "rejected", "unknown"]
+    code: str | None = None
+    expires_at: str | None = None
+    state_version: int | None = None  # 429/409 携带 current_state_version
+
+
+def parse_precheck(response: httpx.Response | None) -> PrecheckVerdict:
+    """把云端预检响应解析为三值判定（明确拒绝/成功/未知）。"""
+    if response is None:
+        return PrecheckVerdict(kind="unknown")
+    status = response.status_code
+    body = _json_of(response)
+    if status // 100 == 2:
+        expires = body.get("expires_at")
+        return PrecheckVerdict(
+            kind="accepted",
+            expires_at=str(expires) if expires is not None else None,
+        )
+    code = body.get("code")
+    version = body.get("current_state_version")
+    if status // 100 == 5:
+        return PrecheckVerdict(kind="unknown")
+    return PrecheckVerdict(
+        kind="rejected",
+        code=str(code) if code else BILLING_ROUND_INVALID,
+        state_version=int(version) if isinstance(version, int) else None,
+    )
 
 
 def _json_of(response: httpx.Response) -> dict[str, Any]:
@@ -258,90 +326,3 @@ def _json_of(response: httpx.Response) -> dict[str, Any]:
     except ValueError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
-
-
-def build_billing_router(
-    billing: RoundBilling,
-    registry: RoundRegistry,
-    space_status_of: SpaceStatusOf,
-) -> APIRouter:
-    """开轮端点（§8.13）；票据鉴权复用壳层。"""
-
-    router = APIRouter()
-
-    @router.post("/v1/chat/{session_id}/round", response_model=None)
-    async def open_round(
-        session_id: str, payload: RoundPayload
-    ) -> dict[str, Any] | Response:
-        if not billing.armed():
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": BILLING_PRECHECK_REQUIRED,
-                    "message": "内核未持有登录态（UWORK_KERNEL_BEARER 未注入），无法预检开轮",
-                },
-            )
-        ref = registry.running(session_id)
-        if ref is not None:
-            # 同 reply_id 云端预检幂等
-            return {
-                "session_id": session_id,
-                "reply_id": ref.reply_id,
-                "space_id": ref.space_id,
-                "model_id": ref.model_id,
-                "state": ref.state,
-                "billable": ref.billable,
-            }
-        space = space_status_of(session_id)
-        if space is None:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": SPACE_SESSION_UNBOUND,
-                    "message": "会话未建立空间关联：先经 POST /v1/sessions/{id}/bind 绑定空间",
-                },
-            )
-        if payload.model_id.startswith(BYOK_MODEL_PREFIX):
-            ref = registry.open(
-                session_id,
-                f"kr{secrets.token_hex(6)}",
-                space[0],
-                payload.model_id,
-                billable=False,
-            )
-            return {
-                "session_id": session_id,
-                "reply_id": ref.reply_id,
-                "space_id": ref.space_id,
-                "model_id": ref.model_id,
-                "state": ref.state,
-                "billable": False,
-            }
-        reply_id = f"kr{secrets.token_hex(6)}"
-        try:
-            response = await billing.precheck(reply_id, space[0], payload.model_id)
-        except httpx.HTTPError as exc:
-            raise HTTPException(
-                status_code=502, detail={"message": f"预检上游不可达：{exc}"}
-            ) from exc
-        if response.status_code // 100 != 2:
-            # 云端拒绝原样透传（RFC 9457 problem 体；余额/权限语义由云端裁决）
-            return Response(
-                content=response.content,
-                status_code=response.status_code,
-                media_type=response.headers.get("content-type", "application/problem+json"),
-            )
-        ref = registry.open(session_id, reply_id, space[0], payload.model_id)
-        body = _json_of(response)
-        return {
-            "session_id": session_id,
-            "reply_id": ref.reply_id,
-            "space_id": ref.space_id,
-            "model_id": ref.model_id,
-            "rules_version": body.get("rules_version"),
-            "rate_version": body.get("rate_version"),
-            "expires_at": body.get("expires_at"),
-            "billable": True,
-        }
-
-    return router

@@ -98,13 +98,50 @@ CREATE TABLE business_expert_install (
 );
 CREATE UNIQUE INDEX uq_expert_active ON business_expert_install (expert_id) WHERE deleted_at IS NULL;
 
-CREATE TABLE business_pending_reply (
+-- >>> 聊天执行域（2026-11-29 聊天窗口重设计登记；整段 DDL 唯一登记为软件设计 §2.7.2，
+-- >>> db.py ensure_chat_schema 按本标记提取做幂等补建与一次性迁移，既有账号库不重放其余段落）
+CREATE TABLE business_chat_dispatch (     -- 发送/编辑重发幂等与草稿建会话进度（2026-11-29 聊天窗口重设计登记，§8.14）
+  client_message_id TEXT PRIMARY KEY,     -- 发送幂等键（术语表 A.2.4）：renderer 生成、main 校验、内核持久化；不是轮 ID
+  account_id TEXT NOT NULL,
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('draft','session')),
+  owner_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  payload_digest TEXT NOT NULL,           -- send 绑 owner+operation+payload；edit_resend 绑 session+operation+target/target_created_at/anchor+payload
+  operation TEXT NOT NULL DEFAULT 'send' CHECK (operation IN ('send','edit_resend')),
+  target_message_id TEXT,                 -- 仅 edit_resend：截断目标用户消息 ID
+  target_created_at TEXT,                 -- 仅 edit_resend：目标已删除后按 (target_created_at,target_message_id) 恢复定位
+  anchor_message_id TEXT,                 -- 仅 edit_resend：目标之前最后一条消息 ID，目标为首条时为空
+  status TEXT NOT NULL CHECK (status IN ('prepared','dispatching','accepted','unknown')),
+  session_id TEXT,                        -- 草稿建会话进度：官方 session_id（创建后立即持久化）
+  agent_id TEXT,
+  bind_status INTEGER,                    -- 空间绑定进度（§8.3）；失败保留 draft owner+session，重试只补绑定
+  queue_item_id TEXT,                     -- 官方 /chat/ queued 受理标识
+  reply_id TEXT,                          -- 官方轮 ID（REPLY_START 后回填；经 metadata.client_message_id 关联）
+  error_code TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX ix_chat_dispatch_owner ON business_chat_dispatch (account_id, owner_type, owner_id, status, created_at);
+-- 同 ID 同摘要幂等返回既有状态、异摘要拒绝（CHAT_DISPATCH_CONFLICT）；accepted 历史行不阻止新发送；
+-- 仅 dispatching/unknown 的 edit_resend 阻止会话删除；unknown 只显式 reconcile（§8.14），不自动重发。
+
+CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id 贯穿执行/HITL/计费/审计；interrupt 同样使用 run_state
   reply_id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,
   space_id TEXT,
-  started_at TEXT NOT NULL, committed_at TEXT,
-  status TEXT NOT NULL CHECK (status IN ('pending','committed','interrupted')),
-  billed_msg_ids TEXT NOT NULL DEFAULT '[]'
+  model_id TEXT,
+  billable INTEGER NOT NULL CHECK (billable IN (0,1)),
+  batch_state TEXT NOT NULL CHECK (batch_state IN ('yes','no','unknown')),
+  admission_status TEXT NOT NULL CHECK (admission_status IN ('in_progress','accepted','rejected','unknown')),
+  rejection_code TEXT,
+  run_state TEXT NOT NULL CHECK (run_state IN ('running','awaiting_permission','resumed','waiting_admission','admission_rejected','terminal')),
+  stop_reason TEXT,
+  expires_at TEXT,
+  local_version INTEGER NOT NULL DEFAULT 1,  -- 本地执行版本（术语表 A.2.4）：本地状态 CAS 轴，每次状态更新递增；与云端 state_version 不同轴，互不充当对方 CAS 值
+  close_intent TEXT,                        -- 统一封账（RoundCloseCoordinator）意图标记；batch unknown 不可达时保留
+  close_finished_reason TEXT,
+  started_at TEXT NOT NULL,
+  committed_at TEXT,                        -- 财务封账完成时刻（settle outbox ack 后）
+  terminal_at TEXT                          -- 终态落定时刻
 );
 
 CREATE TABLE business_settle_outbox (
@@ -115,6 +152,56 @@ CREATE TABLE business_settle_outbox (
   attempt_count INTEGER NOT NULL DEFAULT 0,
   next_attempt_at TEXT NOT NULL, created_at TEXT NOT NULL
 );
+
+CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/session）登记；引用式落点不复制文件（2026-11-29 聊天窗口重设计登记，§11.6）
+  account_id TEXT NOT NULL,
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('draft','session')),
+  owner_id TEXT NOT NULL,
+  attachment_id TEXT PRIMARY KEY,
+  real_path TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  file_identity TEXT NOT NULL,            -- canonical path＋device＋平台文件 id/inode＋size/mtime_ns；重验身份以此为准
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  mime TEXT NOT NULL,
+  added_at TEXT NOT NULL,
+  availability TEXT,                      -- 存在性/可读性核验结论
+  preview_kind TEXT,                      -- 内置预览类型分派（§11.7）
+  status TEXT NOT NULL CHECK (status IN ('selected','validating','ask_required','ready','attached','checking','stale','denied','removed')),
+  removed_at TEXT
+);
+CREATE INDEX ix_chat_attachment_owner ON business_chat_attachment (account_id, owner_type, owner_id, status);
+-- 同 owner 活跃引用上限 50：selected/validating/ask_required/ready/attached/checking/stale 计数，denied/removed 不计；
+-- 同 device+real_path 去重不重复计数；模型读取走官方 Toolkit 工具 read_attachment（§11.6）。
+
+CREATE TABLE business_chat_attachment_ref ( -- 消息块↔附件多对多引用（UI 唯一真源：按官方消息块 ID 关联，不解析文本前缀）
+  attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id) ON DELETE CASCADE,
+  source_message_id TEXT NOT NULL,
+  source_block_id TEXT NOT NULL,
+  client_message_id TEXT,
+  PRIMARY KEY (attachment_id, source_message_id, source_block_id)
+);
+CREATE INDEX ix_attachment_ref_message
+  ON business_chat_attachment_ref (source_message_id, source_block_id);
+
+CREATE TABLE business_attachment_grant (  -- 单次授权（术语表 A.2.4）：附件添加/预览/系统打开/预览联网共用一张表
+  grant_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id) ON DELETE CASCADE,
+  operation TEXT NOT NULL CHECK (operation IN ('attachment_add','preview','system_open','preview_network')),
+  target_hash TEXT NOT NULL,              -- 必含文件身份＋operation＋policy_version；preview_network 另含规范化目标 URL 的 SHA-256
+  target_url_hash TEXT,                   -- 仅 preview_network：绑定目标 URL，逐跳重验
+  policy_version INTEGER NOT NULL,
+  nonce_hash TEXT NOT NULL,               -- main 生成高熵 nonce，内核只落哈希
+  status TEXT NOT NULL CHECK (status IN ('issued','consumed','expired','revoked')),
+  expires_at TEXT NOT NULL,               -- 初版 TTL：attachment_add 60 秒、preview/system_open/preview_network 5 分钟（不开放配置面）
+  consumed_at TEXT,
+  audit_id TEXT,
+  preview_session_id TEXT,                -- preview：main 生成，issue+consume 后同一行写入，协议处理器校验不重复消费
+  parent_grant_id TEXT                    -- preview_network：绑定的 parent preview 授权
+);
+CREATE UNIQUE INDEX uq_grant_nonce ON business_attachment_grant (account_id, nonce_hash);
+CREATE INDEX ix_grant_attachment ON business_attachment_grant (attachment_id, status, expires_at);
 
 CREATE TABLE business_audit_outbox (      -- 端侧审计哈希链（MVP 立项，DECISION 裁定）
   id TEXT PRIMARY KEY,
@@ -128,6 +215,7 @@ CREATE TABLE business_audit_outbox (      -- 端侧审计哈希链（MVP 立项�
 );
 CREATE UNIQUE INDEX uq_audit_outbox_chain ON business_audit_outbox (chain_index);
 CREATE INDEX ix_audit_outbox_pending ON business_audit_outbox (id) WHERE flushed_at IS NULL;
+-- <<< 聊天执行域结束
 
 CREATE TABLE system_preference_cache (
   account_id TEXT PRIMARY KEY,

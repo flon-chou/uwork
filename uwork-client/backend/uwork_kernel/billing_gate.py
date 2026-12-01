@@ -1,8 +1,9 @@
 """计费内核层：官方轮生命周期、逐调用守卫与统一收尾（聊天窗口重设计 Task 4）。
 
 设计 §8.3 REPLY_START 预检时序：``REPLY_START`` 先 yield，随后发
-``CUSTOM:chat_dispatch_started``（只含 client_message_id/reply_id）；预检完成前
-不放行模型/工具事件。新 reply 建 pending→resolve→precheck：明确拒绝先 coordinator
+``CUSTOM:chat_dispatch_started``（只含 client_message_id/reply_id；2026-12-01
+修正＝唯一 cmid↔reply_id 映射载体，未武装运行时同样发射，不受 ``armed()``
+门控）；预检完成前不放行模型/工具事件。新 reply 建 pending→resolve→precheck：明确拒绝先 coordinator
 标 admission_rejected 再发 ``CUSTOM:chat_admission_rejected`` 并抛
 ``BillingStopError``；网络/5xx 未知发 ``CUSTOM:chat_admission_unknown``、保持
 unknown 并停止模型调用（恢复/outbox 核对）。逐调用守卫：on_model_call checkpoint
@@ -110,6 +111,13 @@ class BillingRoundMiddleware(MiddlewareBase):
             async for event in agen:
                 yield event
             return
+        # 映射事件不受计费武装门控（2026-12-01 修正）：client_message_id↔reply_id
+        # 唯一载体，未武装运行时缺失会导致 renderer 占位消息永远停留 draft。
+        client_message_id = client_message_id_of(input_kwargs)
+        yield CustomEvent(
+            name=CUSTOM_DISPATCH_STARTED,
+            value=dispatch_value(client_message_id, reply_id),
+        )
         if not self._billing.armed():
             # 未武装开发运行时：写 billable=false/batch_state=no 后透传（§8.3）
             self._start_local_round(reply_id, session_id, agent, billable=False)
@@ -120,11 +128,6 @@ class BillingRoundMiddleware(MiddlewareBase):
             finally:
                 await rest.aclose()
             return
-        client_message_id = client_message_id_of(input_kwargs)
-        yield CustomEvent(
-            name=CUSTOM_DISPATCH_STARTED,
-            value=dispatch_value(client_message_id, reply_id),
-        )
         record = self._start_local_round(reply_id, session_id, agent, billable=True)
         self._seed_reply_hint(agent, reply_id)
         if self._billable:

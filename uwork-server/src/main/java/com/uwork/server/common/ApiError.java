@@ -53,6 +53,7 @@ public final class ApiError {
     public static final String CAPABILITY_IDEMPOTENCY_CONFLICT = "CAPABILITY_IDEMPOTENCY_CONFLICT"; // §3.17（同一幂等键对应不同请求哈希）
     public static final String CAPABILITY_IMPORT_IN_PROGRESS = "CAPABILITY_IMPORT_IN_PROGRESS"; // §3.17（同一幂等请求仍在处理中）
     public static final String CAPABILITY_CATEGORY_INVALID = "CAPABILITY_CATEGORY_INVALID"; // §3.17（分类非法：多选/不存在/未发布/appliesTo 不覆盖，存量持有豁免；2026-12-02）
+    public static final String CAPABILITY_STAGING_NOT_FOUND = "CAPABILITY_STAGING_NOT_FOUND"; // §3.17（插件暂存制品不存在或已消费；2026-12-02）
 
     // 专家域（§4.9；EXPERT_NOT_FOUND/EXPERT_DEFINITION_CONFLICT 为既有登记，EXPERT_RATE_LIMITED 为 2026-11-20 Q-2 裁定登记）
     public static final String EXPERT_NOT_FOUND = "EXPERT_NOT_FOUND"; // §4.9

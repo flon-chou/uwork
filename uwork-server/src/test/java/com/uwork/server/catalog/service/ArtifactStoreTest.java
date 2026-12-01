@@ -86,6 +86,18 @@ class ArtifactStoreTest {
         }
     }
 
+    /** 删除：键经越界校验、缺失幂等；暂存消费与清理共用。 */
+    @Test
+    void deleteRemovesFileAndRejectsEscape() throws Exception {
+        ArtifactStore store = new ArtifactStore(directory.toString());
+        Files.createDirectories(store.resolve("staging"));
+        Files.writeString(store.resolve("staging/abc.zip"), "staged");
+        store.delete("staging/abc.zip");
+        assertTrue(!Files.exists(store.resolve("staging/abc.zip")));
+        store.delete("staging/abc.zip"); // 缺失幂等
+        assertThrows(IllegalArgumentException.class, () -> store.delete("../../etc/passwd"));
+    }
+
     /** 路径越界（../ 键）写入与读取均拒绝。 */
     @Test
     void pathEscapeRejectedOnWriteAndRead() {

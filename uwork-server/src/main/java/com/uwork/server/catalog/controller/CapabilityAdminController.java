@@ -3,6 +3,7 @@ package com.uwork.server.catalog.controller;
 import com.uwork.server.catalog.service.ExpertAdminService;
 import com.uwork.server.catalog.dto.CapabilityDtos;
 import com.uwork.server.catalog.service.CapabilityAdminService;
+import com.uwork.server.catalog.service.PluginUploadService;
 import com.uwork.server.catalog.model.CapabilityDO;
 import com.uwork.server.catalog.model.CapabilityListRow;
 import com.uwork.server.catalog.model.CapabilityVersionDO;
@@ -15,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -30,12 +32,17 @@ public class CapabilityAdminController {
 
     private final CapabilityAdminService service;
     private final CapabilityAdminService repository;
+    private final PluginUploadService pluginUpload;
     private final ObjectMapper mapper;
 
     public CapabilityAdminController(
-            CapabilityAdminService service, CapabilityAdminService repository, ObjectMapper mapper) {
+            CapabilityAdminService service,
+            CapabilityAdminService repository,
+            PluginUploadService pluginUpload,
+            ObjectMapper mapper) {
         this.service = service;
         this.repository = repository;
+        this.pluginUpload = pluginUpload;
         this.mapper = mapper;
     }
 
@@ -81,6 +88,38 @@ public class CapabilityAdminController {
             @RequestParam("file") MultipartFile file) {
         CapabilityVersionDO row = service.uploadVersion(id, version, file);
         return versionView(row);
+    }
+
+    /** 插件两阶段之一（§3.17）：zip 扫描解析预览＋暂存，不落库。 */
+    @PostMapping(value = "/capabilities/plugins/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    Map<String, Object> uploadPlugin(@RequestParam("file") MultipartFile file) {
+        return pluginUpload.upload(file);
+    }
+
+    /** 插件两阶段之二（§3.17）：消费暂存建能力＋draft 版本。 */
+    @PostMapping("/capabilities/plugins/confirm")
+    Map<String, Object> confirmPlugin(@RequestBody Map<String, Object> body) {
+        return pluginUpload.confirm(new PluginUploadService.ConfirmInput(
+                stringValue(body.get("staging_key")),
+                stringValue(body.get("publisher")),
+                stringValue(body.get("category_code")),
+                stringValue(body.get("display_name")),
+                stringValue(body.get("summary"))));
+    }
+
+    /** 编辑信息（§3.17 PUT info）：仅能力级展示字段，身份锚点禁改（服务层强制）。 */
+    @PutMapping("/capabilities/{id}/info")
+    Map<String, Object> updateInfo(
+            @PathVariable("id") String id, @RequestBody Map<String, Object> body) {
+        return capabilityView(service.updateInfo(
+                id,
+                stringValue(body.get("display_name")),
+                stringValue(body.get("summary")),
+                stringValue(body.get("category_code"))), false);
+    }
+
+    private static String stringValue(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 
     @PostMapping("/capabilities/{id}/versions/{v}/publish")

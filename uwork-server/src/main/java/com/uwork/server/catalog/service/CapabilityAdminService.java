@@ -72,6 +72,7 @@ public class CapabilityAdminService {
     private final AuditPort audit;
     private final ClockHolder clock;
     private final ObjectMapper mapper;
+    private final CapabilityCategoryService categories;
 
     public CapabilityAdminService(
             CapabilityRepository capabilities,
@@ -81,7 +82,8 @@ public class CapabilityAdminService {
             ArtifactSigner signer,
             AuditPort audit,
             ClockHolder clock,
-            ObjectMapper mapper) {
+            ObjectMapper mapper,
+            CapabilityCategoryService categories) {
         this.capabilities = capabilities;
         this.tx = tx;
         this.store = store;
@@ -90,6 +92,7 @@ public class CapabilityAdminService {
         this.audit = audit;
         this.clock = clock;
         this.mapper = mapper;
+        this.categories = categories;
     }
 
     public CapabilityDO create(String kind, String publisher, String displayName, String summary) {
@@ -253,6 +256,36 @@ public class CapabilityAdminService {
                     Map.of("status", "retired", "note", "制品与版本行保留（审计需要）"));
             return requireCapability(capabilityId);
         });
+    }
+
+    /**
+     * 编辑信息（§3.17 PUT info）：仅能力级 display_name/summary/category_code；
+     * 身份锚点（capability_id/kind/publisher/manifest）禁改。分类校验含存量豁免；
+     * 传值即整体替换展示字段（空摘要/空分类＝清除）。
+     */
+    public CapabilityDO updateInfo(
+            String capabilityId, String displayName, String summary, String categoryCode) {
+        CapabilityDO existing = requireCapability(capabilityId);
+        requireText(displayName, "display_name");
+        String currentCategory = capabilities.findCapabilityInfo(capabilityId)
+                .map(CapabilityRepository.CapabilityInfoRow::categoryCode)
+                .orElse(null);
+        String normalizedCategory =
+                categoryCode == null || categoryCode.isBlank() ? null : categoryCode.trim();
+        categories.validateSingle(existing.kind(), normalizedCategory, currentCategory);
+        String normalizedSummary = summary == null || summary.isBlank() ? null : summary.trim();
+        String normalizedName = displayName.trim();
+        capabilities.updateCapabilityInfo(capabilityId, normalizedName, normalizedSummary, normalizedCategory);
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("display_name", existing.displayName());
+        before.put("summary", existing.summary() == null ? "" : existing.summary());
+        before.put("category_code", currentCategory == null ? "" : currentCategory);
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("display_name", normalizedName);
+        after.put("summary", normalizedSummary == null ? "" : normalizedSummary);
+        after.put("category_code", normalizedCategory == null ? "" : normalizedCategory);
+        audit.write("admin.capability.info.updated", "capability", capabilityId, before, after);
+        return requireCapability(capabilityId);
     }
 
     public CapabilityDO requireCapability(String capabilityId) {

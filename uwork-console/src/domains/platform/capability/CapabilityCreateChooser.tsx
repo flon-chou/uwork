@@ -6,21 +6,32 @@ import {
   StopOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
-import {Flex, Modal, Tag, Typography, theme} from 'antd';
+import {App, Flex, Modal, Tag, Typography, theme} from 'antd';
 import {useState, type ReactNode} from 'react';
-import type {CapabilityKind} from '@/api/catalog';
-import CapabilityCreateModal from './CapabilityCreateModal';
+import {useNavigate} from 'react-router';
+import {ApiRequestError} from '@/api/http';
+import {
+  capabilityErrorText,
+  createSkillDraft,
+  type CapabilityKind,
+} from '@/api/catalog';
 import {capabilityMeta} from './capabilityMeta';
 import ExternalMarketModal from './ExternalMarketModal';
 import PluginUploadModal from './PluginUploadModal';
+import SkillImportModal from './SkillImportModal';
 
 /**
  * 新建方式分流（§7.4）：2x2 卡片网格；disabled 卡渲染「暂不可用」并拦截点击。
- * 插件＝上传 zip/目录（两阶段上传弹窗）；技能＝空白/导入（暂接创建弹窗，
- * 在线编辑器与导入由技能泳道替换）＋两个目录同步；连接器＝OpenAPI（禁用）/注册 MCP/
+ * 插件＝上传 zip/目录（两阶段上传弹窗）；技能＝从空白创建（建草稿后进在线编辑器）/
+ * 导入已有 Skill（zip 或单 SKILL.md）＋两个目录同步；连接器＝OpenAPI（禁用）/注册 MCP/
  * 魔搭导入/SkillHub 导入（上游缺连接配置字段，禁用）。
  */
 export type ExternalModalMode = 'skills-skillhub' | 'skills-modelscope' | 'modelscope-mcp' | 'manual-mcp';
+
+/** 技能在线编辑器路由（§7.4）。 */
+function skillEditorPath(capabilityId: string): string {
+  return `/ops/capability-market/skills/${capabilityId}/edit`;
+}
 
 interface ChooserOption {
   key: string;
@@ -44,10 +55,13 @@ export default function CapabilityCreateChooser({
   onCreated: () => void;
 }) {
   const {token} = theme.useToken();
+  const {message} = App.useApp();
+  const navigate = useNavigate();
   const meta = capabilityMeta(kind);
-  const [createOpen, setCreateOpen] = useState(false);
   const [pluginOpen, setPluginOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [externalMode, setExternalMode] = useState<ExternalModalMode | null>(null);
+  const [creatingBlank, setCreatingBlank] = useState(false);
 
   const closeExternal = () => {
     setExternalMode(null);
@@ -55,14 +69,33 @@ export default function CapabilityCreateChooser({
     onClose();
   };
 
-  const openCreate = () => {
-    onClose();
-    setCreateOpen(true);
-  };
-
   const openPluginUpload = () => {
     onClose();
     setPluginOpen(true);
+  };
+
+  /** 从空白创建：先建草稿工作区，再跳在线编辑器。 */
+  const createBlank = async () => {
+    if (creatingBlank) return;
+    setCreatingBlank(true);
+    try {
+      const created = await createSkillDraft({});
+      onClose();
+      navigate(skillEditorPath(created.capability_id));
+    } catch (cause) {
+      message.error(
+        cause instanceof ApiRequestError
+          ? capabilityErrorText(cause.problem.code, cause.problem.detail)
+          : '创建草稿失败，请稍后重试',
+      );
+    } finally {
+      setCreatingBlank(false);
+    }
+  };
+
+  const openImport = () => {
+    onClose();
+    setImportOpen(true);
   };
 
   const options: ChooserOption[] = kind === 'plugin'
@@ -81,15 +114,15 @@ export default function CapabilityCreateChooser({
             key: 'blank',
             icon: <EditOutlined />,
             title: '从空白创建',
-            description: '使用在线编辑器逐步填写 SKILL.md',
-            onClick: openCreate,
+            description: '创建草稿后在在线编辑器填写 SKILL.md',
+            onClick: () => void createBlank(),
           },
           {
             key: 'import',
             icon: <ImportOutlined />,
             title: '导入已有 Skill',
             description: '上传 zip 包或单个 SKILL.md 文件，解析校验后存为草稿',
-            onClick: openCreate,
+            onClick: openImport,
           },
           {
             key: 'skillhub',
@@ -192,21 +225,21 @@ export default function CapabilityCreateChooser({
           ))}
         </div>
       </Modal>
-      <CapabilityCreateModal
-        kind={kind}
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        onCreated={() => {
-          setCreateOpen(false);
-          onCreated();
-        }}
-      />
       <PluginUploadModal
         open={pluginOpen}
         onClose={() => setPluginOpen(false)}
         onUploaded={() => {
           setPluginOpen(false);
           onCreated();
+        }}
+      />
+      <SkillImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={capabilityId => {
+          setImportOpen(false);
+          onCreated();
+          navigate(skillEditorPath(capabilityId));
         }}
       />
       {externalMode !== null && (

@@ -185,7 +185,7 @@ describe("Chat 会话工作台（新桥）", () => {
     stubChat();
     renderWorkspace(["/chat"]);
     expect(screen.getByLabelText("新会话空态")).toBeInTheDocument();
-    expect(screen.getByText("预置问题")).toBeInTheDocument();
+    expect(screen.getByText("试试这样开始")).toBeInTheDocument();
     expect(await screen.findByPlaceholderText("输入问题或任务")).toBeEnabled();
     // 五轮重排：整页空态容器＋pills 在输入卡之后（问候容器内不再含 pills）
     expect(document.querySelector(".uw-chat-empty-page")).not.toBeNull();

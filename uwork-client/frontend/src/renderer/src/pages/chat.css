@@ -1,5 +1,24 @@
 /* 会话工作台：860px 阅读列；用户实底气泡／AI 裸排画布；悬浮感输入壳 */
 
+/* 字体大小档位（2026-12-02 六轮反馈）：仅对话区作用域重映射字号 token（13/14/16px 基准），
+   侧栏/设置/弹窗等界面字号不受影响；标准档即 :root 默认 token */
+html[data-uw-font-size="small"] .uw-chat {
+  --uw-text-xs: 0.6875rem;
+  --uw-text-sm: 0.75rem;
+  --uw-text-base: 0.8125rem;
+  --uw-text-md: 0.9375rem;
+  --uw-text-lg: 1.125rem;
+  --uw-text-xl: 1.625rem;
+}
+html[data-uw-font-size="large"] .uw-chat {
+  --uw-text-xs: 0.875rem;
+  --uw-text-sm: 0.9375rem;
+  --uw-text-base: 1rem;
+  --uw-text-md: 1.125rem;
+  --uw-text-lg: 1.375rem;
+  --uw-text-xl: 2rem;
+}
+
 .uw-chat {
   display: flex;
   flex-direction: column;
@@ -128,13 +147,27 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: var(--uw-space-1);
   text-align: center;
   padding: 0 8px;
   animation: uw-rise 0.5s var(--uw-ease-out);
 }
+/* 双行 hero（六轮反馈）：时段问候＋显示名小字／大标题问句 */
+.uw-chat-empty-hello {
+  margin: 0;
+  font-size: var(--uw-text-md);
+  color: var(--uw-text-secondary);
+}
+.uw-chat-empty-title {
+  margin: 0;
+  font-size: var(--uw-text-xl);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--uw-text-primary);
+}
 .uw-chat-empty-page .uw-chat-composer {
   position: static;
-  padding: var(--uw-space-2) 0 0;
+  padding: var(--uw-space-4) 0 0;
   background: transparent;
 }
 .uw-chat-empty-prompts {
@@ -144,7 +177,25 @@
 }
 .uw-chat-empty-prompts .ant-prompts {
   width: 100%;
-  max-width: 460px;
+  max-width: 860px;
+}
+/* 预置问题横排网格（六轮反馈）：与输入卡同宽对齐，窄列自动降列 */
+.uw-chat-empty-prompts .ant-prompts-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--uw-space-2);
+}
+.uw-chat-preset-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-2);
+  width: 100%;
+}
+.uw-chat-preset-arrow {
+  flex: none;
+  color: var(--uw-text-quaternary);
+  font-size: var(--uw-text-xs);
 }
 .uw-chat-empty-prompts .ant-prompts-title {
   font-size: var(--uw-text-xs);
@@ -364,7 +415,23 @@
   gap: var(--uw-space-1);
 }
 /* 用户消息：附件卡行在正文上方；正文限高截断＋查看详情（五轮反馈） */
+/* 气泡高度贴内容（六轮反馈）：段距归零＋行高 1.5，文字垂直居中，不被 markdown 默认段距撑高 */
+.uw-chat-user-bubble .x-markdown {
+  line-height: 1.5;
+}
+.uw-chat-user-bubble .x-markdown p {
+  margin: 0;
+}
+.uw-chat-user-bubble .x-markdown p + p {
+  margin-top: var(--uw-space-1);
+}
+.uw-chat-user-content {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
 .uw-chat-user-content[data-clamped] {
+  justify-content: flex-start;
   max-height: 160px;
   overflow: hidden;
 }
@@ -409,6 +476,83 @@
   max-width: 100%;
   min-width: 0;
 }
+/* —— 回合头（2026-12-02 六轮反馈）：头像＋名称一行，状态行（dot＋状态·时长＋共享细箭头）一行 —— */
+.uw-chat-turn-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.uw-chat-turn-id {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+}
+.uw-chat-turn-avatar {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-gradient-avatar-teal);
+  color: var(--uw-text-on-primary);
+  font-size: var(--uw-text-xs);
+  font-weight: 600;
+}
+.uw-chat-turn-name {
+  font-size: var(--uw-text-sm);
+  font-weight: 600;
+  color: var(--uw-text-secondary);
+}
+.uw-chat-turn-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  width: fit-content;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--uw-text-secondary);
+  font: inherit;
+  font-size: var(--uw-text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.uw-chat-turn-status.is-static {
+  cursor: default;
+}
+.uw-chat-turn-status:hover:not(.is-static) {
+  color: var(--uw-text-primary);
+}
+.uw-chat-turn-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.uw-chat-turn-dot.is-running {
+  background: var(--uw-action-primary);
+  animation: uw-chat-status-pulse 1.6s var(--uw-ease) infinite;
+}
+.uw-chat-turn-dot.is-success { background: var(--uw-status-success-icon); }
+.uw-chat-turn-dot.is-error { background: var(--uw-status-error-icon); }
+.uw-chat-turn-dot.is-muted { background: var(--uw-text-tertiary); }
+@media (prefers-reduced-motion: reduce) {
+  .uw-chat-turn-dot.is-running { animation: none; }
+}
+/* 思考游程折叠行：展开＝弱色 prose（非代码块） */
+.uw-thinking-row {
+  max-width: 100%;
+  min-width: 0;
+}
+.uw-thinking-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  margin: 2px 0 var(--uw-space-1) 2px;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+}
 /* —— 执行链折叠组（2026-12-01 二轮反馈：无背景框的行式展示，仅展开内容用灰底代码块） —— */
 .uw-step-group {
   max-width: 100%;
@@ -446,8 +590,8 @@
   flex-direction: column;
   gap: 2px;
   margin-top: 2px;
-  padding-left: var(--uw-space-4);
-  /* 执行链行区限高（2026-12-01 五轮反馈，校准值登记设计 §17；组头常驻，超出滚动） */
+  /* 顶层零左缩进、组内子项 2px 极紧（层级靠图标/颜色区分）；限高纵向滚动（五轮反馈） */
+  padding-left: 2px;
   max-height: 320px;
   overflow-y: auto;
 }
@@ -500,7 +644,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-1);
-  margin: 2px 0 var(--uw-space-1) calc(var(--uw-space-3) + var(--uw-space-1));
+  margin: 2px 0 var(--uw-space-1) 2px;
 }
 .uw-step-code {
   max-width: 100%;
@@ -520,6 +664,68 @@
 .uw-chat .x-markdown {
   max-width: 100%;
   min-width: 0;
+}
+
+/* 紧凑排版（2026-12-02 六轮反馈）：覆盖默认段距/标题 margins；尺寸用 em 随字号档位缩放 */
+.uw-chat .x-markdown {
+  line-height: 1.7;
+}
+.uw-chat .x-markdown > :first-child { margin-top: 0; }
+.uw-chat .x-markdown > :last-child { margin-bottom: 0; }
+.uw-chat .x-markdown p {
+  margin: 0 0 var(--uw-space-2);
+}
+.uw-chat .x-markdown h1,
+.uw-chat .x-markdown h2,
+.uw-chat .x-markdown h3,
+.uw-chat .x-markdown h4,
+.uw-chat .x-markdown h5,
+.uw-chat .x-markdown h6 {
+  margin: var(--uw-space-3) 0 var(--uw-space-2);
+  color: var(--uw-text-primary);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.uw-chat .x-markdown h1 { font-size: 1.35em; }
+.uw-chat .x-markdown h2 { font-size: 1.2em; }
+.uw-chat .x-markdown h3 { font-size: 1.05em; }
+.uw-chat .x-markdown h4,
+.uw-chat .x-markdown h5,
+.uw-chat .x-markdown h6 { font-size: 1em; }
+.uw-chat .x-markdown ul,
+.uw-chat .x-markdown ol {
+  margin: 0 0 var(--uw-space-2);
+  padding-left: 1.4em;
+}
+.uw-chat .x-markdown li { margin: 2px 0; }
+.uw-chat .x-markdown li > p { margin: 0; }
+.uw-chat .x-markdown blockquote {
+  margin: 0 0 var(--uw-space-2);
+  padding: 2px var(--uw-space-3);
+  border-left: 2px solid var(--uw-border-default);
+  color: var(--uw-text-secondary);
+}
+.uw-chat .x-markdown hr {
+  margin: var(--uw-space-3) 0;
+  border: none;
+  border-top: 1px solid var(--uw-border-divider);
+}
+.uw-chat .x-markdown th,
+.uw-chat .x-markdown td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--uw-border-subtle);
+  text-align: left;
+}
+.uw-chat .x-markdown th {
+  background: var(--uw-bg-subtle);
+  font-weight: 600;
+}
+.uw-chat .x-markdown :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-code-bg);
+  color: var(--uw-code-fg);
+  font-size: 0.9em;
 }
 
 /* —— UI 修正轮 U-1：历史触顶自动加载顶部轻提示（细条文字，非按钮） —— */

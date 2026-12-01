@@ -51,14 +51,10 @@ async function openMenu() {
   return { identity, info: within(identity) };
 }
 
-/** 外观子菜单悬停展开（workdeck 同款子菜单交互） */
-async function openAppearanceSubmenu() {
-  await userEvent.hover(screen.getByText("外观"));
-  return {
-    light: await screen.findByRole("menuitem", { name: "浅色" }),
-    dark: await screen.findByRole("menuitem", { name: "深色" }),
-    system: await screen.findByRole("menuitem", { name: "跟随系统" }),
-  };
+/** 外观行直开主题弹窗（六轮反馈：明度/壁纸选择收进弹窗，无子菜单） */
+async function openThemeDialog() {
+  await userEvent.click(screen.getByRole("menuitem", { name: "外观" }));
+  return screen.findByRole("dialog", { name: "主题" });
 }
 
 afterEach(() => {
@@ -68,7 +64,7 @@ afterEach(() => {
 });
 
 describe("AccountMenu", () => {
-  it("浮窗头块显示头像、用户名、邮箱，快捷入口与外观子菜单、退出登录分组齐备", async () => {
+  it("浮窗头块显示头像、用户名、邮箱，快捷入口与外观行、退出登录分组齐备", async () => {
     renderMenu({ displayName: "冯工", hasOrg: true });
     const { identity, info } = await openMenu();
     expect(identity.querySelector(".uw-account-identity-avatar")).toHaveTextContent("冯");
@@ -82,7 +78,7 @@ describe("AccountMenu", () => {
     expect(screen.getByRole("menuitem", { name: "使用统计" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "我的组织" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "退出登录" })).toBeInTheDocument();
-    await openAppearanceSubmenu();
+    expect(screen.getByRole("menuitem", { name: "外观" })).toBeInTheDocument();
   });
 
   it("更新日志为置灰占位项不可点击", async () => {
@@ -104,14 +100,14 @@ describe("AccountMenu", () => {
     expect(names).toEqual(["设置", "外观", "套餐升级", "使用统计", "我的组织", "更新日志", "退出登录"]);
   });
 
-  it("外观子菜单「主题」行开主题弹窗（复用画廊），无顶级主题库入口", async () => {
+  it("外观行直开主题弹窗（复用画廊），无顶级主题库入口与子菜单", async () => {
     renderMenu({ displayName: "冯工" });
     await openMenu();
     expect(screen.queryByRole("menuitem", { name: "主题库…" })).toBeNull();
-    await openAppearanceSubmenu();
-    await userEvent.click(screen.getByRole("menuitem", { name: /主题/ }));
-    const dialog = await screen.findByRole("dialog", { name: "主题" });
-    expect(within(dialog).getByRole("radiogroup", { name: "壁纸主题" })).toBeInTheDocument();
+    const dialog = await openThemeDialog();
+    expect(within(dialog).getByRole("radiogroup", { name: "壁纸" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("radiogroup", { name: "基础" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "浅色" })).toBeNull();
   });
 
   it("触发行显示用户名，缺省回落邮箱", () => {
@@ -122,35 +118,33 @@ describe("AccountMenu", () => {
     expect(fallback.container.querySelector(".uw-account-name")).toHaveTextContent("a@b.c");
   });
 
-  it("外观子菜单三档即时切换并持久化", async () => {
+  it("弹窗内基础卡即时切换并持久化", async () => {
     const { setAppearance } = renderMenu({ displayName: "冯工" });
     await openMenu();
-    const { dark } = await openAppearanceSubmenu();
-    await userEvent.click(dark);
+    const dialog = await openThemeDialog();
+    await userEvent.click(within(dialog).getByRole("radio", { name: "深色主题" }));
     expect(appearanceStore.get()).toBe("dark");
     await waitFor(() => expect(setAppearance).toHaveBeenCalledWith("dark"));
   });
 
-  it("外观子菜单勾选态标当前档；壁纸主题下三个默认快捷项都不显勾选", async () => {
+  it("弹窗内选中卡标当前档；壁纸主题下基础三卡均不选中", async () => {
     appearanceStore.set("dark");
     renderMenu({ displayName: "冯工" });
     await openMenu();
-    const { dark, light } = await openAppearanceSubmenu();
-    // 勾选图标两档都渲染，非当前档以 uw-check-dim 隐去占位（workdeck 同款手法）
-    const dimmed = (item: HTMLElement) => item.querySelector(".anticon-check")?.classList.contains("uw-check-dim") ?? false;
-    expect(dimmed(dark)).toBe(false);
-    expect(dimmed(light)).toBe(true);
+    const dialog = await openThemeDialog();
+    expect(within(dialog).getByRole("radio", { name: "深色主题" })).toHaveAttribute("aria-checked", "true");
+    expect(within(dialog).getByRole("radio", { name: "浅色主题" })).toHaveAttribute("aria-checked", "false");
   });
 
-  it("当前为壁纸主题时，浅色/深色/跟随系统三快捷项均不显勾选", async () => {
+  it("当前为壁纸主题时，浅色/深色/跟随系统三卡均不选中", async () => {
     appearanceStore.set("sea-sunset");
     renderMenu({ displayName: "冯工" });
     await openMenu();
-    const { dark, light, system } = await openAppearanceSubmenu();
-    const dimmed = (item: HTMLElement) => item.querySelector(".anticon-check")?.classList.contains("uw-check-dim") ?? false;
-    for (const item of [dark, light, system]) {
-      expect(dimmed(item), item.textContent ?? "").toBe(true);
+    const dialog = await openThemeDialog();
+    for (const name of ["浅色主题", "深色主题", "跟随系统主题"]) {
+      expect(within(dialog).getByRole("radio", { name })).toHaveAttribute("aria-checked", "false");
     }
+    expect(within(dialog).getByRole("radio", { name: "海边落日主题" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("无组织时不显示我的组织", async () => {

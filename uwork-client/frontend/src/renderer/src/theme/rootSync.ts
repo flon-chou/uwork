@@ -6,6 +6,7 @@
  */
 
 import type { ResolvedAppearance } from "../theme";
+import type { AppearanceFontSize } from "../../../shared/appearance";
 
 export function applyRootAppearance(resolved: ResolvedAppearance): void {
   const root = document.documentElement;
@@ -19,4 +20,9 @@ export function applyRootAppearance(resolved: ResolvedAppearance): void {
     root.style.setProperty("--uw-theme-wallpaper", `url("${resolved.wallpaper}")`);
     root.dataset.uwWallpaper = "on";
   }
+}
+
+/** 字体大小根标记（六轮反馈）：chat.css 依此在对话区作用域内重映射字号 token。 */
+export function applyRootFontSize(size: AppearanceFontSize): void {
+  document.documentElement.dataset.uwFontSize = size;
 }

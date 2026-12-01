@@ -12,8 +12,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  DEFAULT_APPEARANCE_FONT_SIZE,
   DEFAULT_APPEARANCE_SELECTION,
+  isAppearanceFontSize,
   isAppearanceSelection,
+  type AppearanceFontSize,
   type AppearanceSelection,
 } from "../shared/appearance";
 
@@ -22,7 +25,7 @@ export const SETTINGS_FILE = "settings.device.json";
 
 export type DeviceSettings = {
   schema_version: number;
-  appearance: { selection: AppearanceSelection };
+  appearance: { selection: AppearanceSelection; font_size: AppearanceFontSize };
   composer?: {
     last_model_id?: Record<string, string>;
     /** 账号→最近一次权限档（2026-12-01 整改轮）：值域三档，发送框新建会话缺省沿用。 */
@@ -45,7 +48,10 @@ export interface LoadResult {
 function defaults(): DeviceSettings {
   return {
     schema_version: SETTINGS_SCHEMA_VERSION,
-    appearance: { selection: DEFAULT_APPEARANCE_SELECTION },
+    appearance: {
+      selection: DEFAULT_APPEARANCE_SELECTION,
+      font_size: DEFAULT_APPEARANCE_FONT_SIZE,
+    },
   };
 }
 
@@ -90,7 +96,7 @@ function migrateFromV1(parsed: Record<string, unknown>): LoadResult {
   };
 }
 
-/** v1 旧键域经 v2 同名校验后搬运（mode 之外的键域形状不变）。 */
+/** v1 旧键域经 v2 同名校验后搬运（mode 之外的键域形状不变）；字号缺失/非法回退标准档。 */
 function carryOverV2Keys(parsed: Record<string, unknown>, selection: AppearanceSelection): DeviceSettings {
   const composer = parsed.composer as { last_model_id?: unknown; last_permission_mode?: unknown } | undefined;
   const migration = parsed.migration as { hint_dismissed?: unknown } | undefined;
@@ -99,11 +105,15 @@ function carryOverV2Keys(parsed: Record<string, unknown>, selection: AppearanceS
     ? auth.last_account_email.trim().toLowerCase()
     : "";
   const sidebar = parsed.sidebar as { collapsed?: unknown } | undefined;
+  const appearance = parsed.appearance as { font_size?: unknown } | undefined;
+  const fontSize = isAppearanceFontSize(appearance?.font_size)
+    ? appearance.font_size
+    : DEFAULT_APPEARANCE_FONT_SIZE;
   return {
     ...defaults(),
     ...parsed,
     schema_version: SETTINGS_SCHEMA_VERSION,
-    appearance: { selection },
+    appearance: { selection, font_size: fontSize },
     composer: {
       last_model_id: modelMap(composer?.last_model_id),
       last_permission_mode: permissionModeMap(composer?.last_permission_mode),
@@ -148,7 +158,7 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
 
 /** 部分更新面（显式键域；appearance 内逐键可选）。 */
 export type DeviceSettingsPatch = {
-  appearance?: { selection?: AppearanceSelection };
+  appearance?: { selection?: AppearanceSelection; font_size?: AppearanceFontSize };
   composer?: {
     last_model_id?: Record<string, string>;
     last_permission_mode?: Record<string, string>;
@@ -168,11 +178,18 @@ export function saveDeviceSettings(
   if (nextSelection !== undefined && !isAppearanceSelection(nextSelection)) {
     throw new Error(`非法外观选择（值域见 APPEARANCE_SELECTIONS）：${String(nextSelection)}`);
   }
+  const nextFontSize = patch.appearance?.font_size;
+  if (nextFontSize !== undefined && !isAppearanceFontSize(nextFontSize)) {
+    throw new Error(`非法字体大小（值域见 APPEARANCE_FONT_SIZES）：${String(nextFontSize)}`);
+  }
   const next: DeviceSettings = {
     ...current,
     ...patch,
     schema_version: SETTINGS_SCHEMA_VERSION,
-    appearance: { selection: nextSelection ?? current.appearance.selection },
+    appearance: {
+      selection: nextSelection ?? current.appearance.selection,
+      font_size: nextFontSize ?? current.appearance.font_size,
+    },
   };
   if (patch.composer !== undefined) {
     const nextComposer: NonNullable<DeviceSettings["composer"]> = { ...current.composer };

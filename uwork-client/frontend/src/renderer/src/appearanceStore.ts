@@ -7,12 +7,15 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
+  DEFAULT_APPEARANCE_FONT_SIZE,
   DEFAULT_APPEARANCE_SELECTION,
+  type AppearanceFontSize,
   type AppearanceSelection,
 } from "../../shared/appearance";
 import { resolveAppearance, type ResolvedAppearance } from "./theme";
 
 let selection: AppearanceSelection = DEFAULT_APPEARANCE_SELECTION;
+let fontSize: AppearanceFontSize = DEFAULT_APPEARANCE_FONT_SIZE;
 const listeners = new Set<() => void>();
 
 export const appearanceStore = {
@@ -21,6 +24,13 @@ export const appearanceStore = {
   },
   set(next: AppearanceSelection): void {
     selection = next;
+    listeners.forEach((fn) => fn());
+  },
+  getFontSize(): AppearanceFontSize {
+    return fontSize;
+  },
+  setFontSize(next: AppearanceFontSize): void {
+    fontSize = next;
     listeners.forEach((fn) => fn());
   },
   subscribe(fn: () => void): () => void {
@@ -34,6 +44,14 @@ export function useAppearanceSelection(): AppearanceSelection {
   return useSyncExternalStore(
     (fn) => appearanceStore.subscribe(fn),
     () => appearanceStore.get(),
+  );
+}
+
+/** 当前字体大小档位（仅对话区消费；根属性同步在 theme/rootSync）。 */
+export function useAppearanceFontSize(): AppearanceFontSize {
+  return useSyncExternalStore(
+    (fn) => appearanceStore.subscribe(fn),
+    () => appearanceStore.getFontSize(),
   );
 }
 

@@ -42,7 +42,7 @@ describe("settings.device.json schema v2（US-CLI-70）", () => {
     expect(settings.appearance.selection).toBe("forest-mist");
     const raw = JSON.parse(readFileSync(path.join(root, "settings.device.json"), "utf8"));
     expect(raw.schema_version).toBe(2);
-    expect(raw.appearance).toEqual({ selection: "forest-mist" });
+    expect(raw.appearance).toEqual({ selection: "forest-mist", font_size: "standard" });
   });
 
   it("文件损坏（非法 JSON）回退默认并标记 recovered", () => {
@@ -100,8 +100,8 @@ describe("settings.device.json schema v2（US-CLI-70）", () => {
     );
     const { settings, recovered } = loadDeviceSettings(root);
     expect(recovered).toBe(false);
-    expect(settings.appearance).toEqual({ selection: "dark" });
-    expect(Object.keys(settings.appearance)).toEqual(["selection"]);
+    expect(settings.appearance).toEqual({ selection: "dark", font_size: "standard" });
+    expect(Object.keys(settings.appearance)).toEqual(["selection", "font_size"]);
   });
 
   it("v1 迁移：mode 缺失或非法回退默认并标记 recovered", () => {
@@ -203,5 +203,22 @@ describe("settings.device.json schema v2（US-CLI-70）", () => {
     const raw = JSON.parse(readFileSync(path.join(root, "settings.device.json"), "utf8"));
     expect(raw.appearance.selection).toBe("light");
     expect(raw.notifications.enabled_types).toEqual(["installer"]);
+  });
+
+  it("字体大小（六轮反馈）：读写往返、非法值读取回退标准档、非法值拒写", () => {
+    const root = tempRoot();
+    saveDeviceSettings(root, { appearance: { font_size: "large" } });
+    expect(loadDeviceSettings(root).settings.appearance.font_size).toBe("large");
+    writeFileSync(
+      path.join(root, "settings.device.json"),
+      JSON.stringify({ schema_version: 2, appearance: { selection: "dark", font_size: "huge" } }),
+      "utf8",
+    );
+    const fallback = loadDeviceSettings(root);
+    expect(fallback.recovered).toBe(false);
+    expect(fallback.settings.appearance.font_size).toBe("standard");
+    expect(() =>
+      saveDeviceSettings(root, { appearance: { font_size: "huge" as never } }),
+    ).toThrow();
   });
 });

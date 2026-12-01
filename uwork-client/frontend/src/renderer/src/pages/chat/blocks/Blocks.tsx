@@ -1,7 +1,7 @@
 /** 气泡块编排（聊天窗口重设计 Task 12；计划 §14 Step5；设计 §5.3/§12.4/§17）。
 
-- 执行链按轮聚合（2026-12-01 整改轮，deriveRounds）：含工具轮入 StepGroup 折叠组，
-  最终回复出组平铺；不再使用 Think/ThoughtChain；
+- 执行链按段聚合（2026-12-02 六轮反馈，deriveRounds）：思考行/工具组独立折叠、叙事夹间常显，
+  回合头状态行控制过程区显隐；不再使用 Think/ThoughtChain；
 - 终态提示＝气泡内弱化文字（TerminalBlock/notice），不用 Alert/顶部横幅；
 - 用户消息操作仅复制/重新编辑（icon 按钮，hover/焦点显现）；LLM 回复不渲染操作按钮、
   不渲染「消耗明细」链接（红线）；
@@ -15,9 +15,9 @@ import { CopyOutlined, EditOutlined } from "@ant-design/icons";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownConfig, markdownStreaming } from "../markdownConfig";
 import { terminalUserText } from "../model";
-import type { ChatBlock, ChatItem, TerminalBlock, UserMessageAction } from "../model";
+import type { ChatBlock, ChatItem, TerminalBlock, ThinkingBlock, UserMessageAction } from "../model";
 import { deriveRounds } from "../UWorkChatProvider";
-import { StepGroup } from "./StepGroup";
+import { ThinkingRow, ToolGroup, TurnHeader } from "./ProcessBlocks";
 import { MessageAttachmentList } from "../AttachmentList";
 import type { MessageAttachmentActions } from "../AttachmentList";
 import type { AttachmentView } from "../../../api";
@@ -223,8 +223,9 @@ export interface AssistantExtras {
   segmentStartedAt?: string | null;
 }
 
-/** 助手消息：轮聚合执行链＋最终回复＋终态弱文字（权限卡在发送框位置渲染；无操作按钮/无消耗明细链接）。
+/** 助手消息：回合头＋分段过程区（思考行/工具组折叠、叙事夹间常显）＋终态弱文字。
 
+折叠态只留尾部最终回复与非过程块；运行中过程区自动展开、终态折叠（两级均可手动切换）。
 ``attachmentActions`` 供 flat 位附件块渲染（五轮反馈：附件分支不再落空 UnsupportedBlockView）。
 */
 export function AssistantMessageView({ item, extras, attachmentActions }: {
@@ -239,31 +240,64 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
     : "";
   // 活跃 lifecycle 且尚无可见块（发送后占位期）：三点脉冲即时反馈（Item 4，2026-12-01 整改轮）
   const showTyping = running && item.blocks.length === 0;
+  const segments = deriveRounds(item.blocks);
+  let lastProcess = -1;
+  segments.forEach((segment, index) => {
+    if (segment.kind === "thinking" || segment.kind === "tools") lastProcess = index;
+  });
+  const hasTail = segments.some((segment, index) =>
+    index > lastProcess && (segment.kind === "text" || segment.kind === "flat"));
+  const [processOpen, setProcessOpen] = useState(running);
+  useEffect(() => {
+    setProcessOpen(running); // 运行中展开、收口与终态折叠（§5.3）
+  }, [running]);
+  // 无尾部内容时过程区保持可见（纯思考轮收口后不剩空白消息）
+  const showProcess = processOpen || !hasTail;
   return (
     <div className="uw-chat-assistant-blocks" data-lifecycle={item.lifecycle} aria-busy={running}>
+      <TurnHeader
+        lifecycle={item.lifecycle}
+        running={running}
+        hasProcess={lastProcess >= 0}
+        open={showProcess}
+        onToggle={() => setProcessOpen((prev) => !prev)}
+        workedMs={extras?.workedMs}
+        segmentStartedAt={extras?.segmentStartedAt ?? null}
+      />
       {showTyping && (
         <span className="uw-chat-typing" role="status" aria-label="正在生成回复">
           <span /><span /><span />
         </span>
       )}
-      {deriveRounds(item.blocks).map((segment) => {
-        if (segment.kind === "round") {
+      {segments.map((segment, index) => {
+        if (segment.kind === "flat") {
           return (
-            <StepGroup
-              key={segment.round.key}
-              round={segment.round}
-              running={running}
-              workedMs={extras?.workedMs}
-              segmentStartedAt={extras?.segmentStartedAt ?? null}
-            />
+            <div key={segment.block.id} className="uw-chat-block" data-block-type={segment.block.type}>
+              <BlockView block={segment.block} attachmentActions={attachmentActions} />
+            </div>
           );
         }
-        // 权限块随轮聚合为组内行（StepGroup）；flat 位不应出现，防御性跳过
-        if (segment.block.type === "permission") return null;
+        if (segment.kind === "text") {
+          // 中间叙事仅过程展开时可见；尾部最终回复常显
+          if (!showProcess && index <= lastProcess) return null;
+          const block = segment.block;
+          if (block.type !== "text") return null;
+          return (
+            <div key={block.id} className="uw-chat-block" data-block-type="text">
+              <TextBlockView markdown={block.markdown} streaming={block.stream_state === "streaming"} />
+            </div>
+          );
+        }
+        if (!showProcess) return null;
+        if (segment.kind === "thinking") {
+          return <ThinkingRow key={segment.key} blocks={segment.blocks as ThinkingBlock[]} />;
+        }
         return (
-          <div key={segment.block.id} className="uw-chat-block" data-block-type={segment.block.type}>
-            <BlockView block={segment.block} attachmentActions={attachmentActions} />
-          </div>
+          <ToolGroup
+            key={segment.round.key}
+            round={segment.round}
+            defaultOpen={running && index === lastProcess}
+          />
         );
       })}
       {terminalFromMessage !== "" && (

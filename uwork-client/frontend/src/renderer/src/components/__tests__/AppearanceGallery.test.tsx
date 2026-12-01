@@ -7,17 +7,19 @@ import { appearanceStore } from "../../appearanceStore";
 afterEach(() => {
   vi.unstubAllGlobals();
   appearanceStore.set("system");
+  appearanceStore.setFontSize("standard");
 });
 
-function stub(save?: ReturnType<typeof vi.fn>) {
+function stub(save?: ReturnType<typeof vi.fn>, saveFont?: ReturnType<typeof vi.fn>) {
   const setAppearance = save ?? vi.fn().mockResolvedValue({ selection: "dark", recovered: false });
-  vi.stubGlobal("uwork", { settings: { setAppearance } });
-  return setAppearance;
+  const setFontSize = saveFont ?? vi.fn().mockResolvedValue({ font_size: "large" });
+  vi.stubGlobal("uwork", { settings: { setAppearance, setFontSize } });
+  return { setAppearance, setFontSize };
 }
 
-describe("AppearanceGallery（US-CLI-70 主题库）", () => {
-  it("默认两卡与四张壁纸卡即时生效并持久化", async () => {
-    const setAppearance = stub();
+describe("AppearanceGallery（US-CLI-70 主题库；六轮反馈基础三卡＋壁纸四卡＋字号）", () => {
+  it("基础卡与壁纸卡即时生效并持久化", async () => {
+    const { setAppearance } = stub();
     render(<AppearanceGallery />);
     expect(screen.getByRole("radio", { name: "浅色主题" })).toHaveAttribute("aria-checked", "false");
     await userEvent.click(screen.getByRole("radio", { name: "深色主题" }));
@@ -33,10 +35,9 @@ describe("AppearanceGallery（US-CLI-70 主题库）", () => {
     stub();
     appearanceStore.set("sea-sunset");
     render(<AppearanceGallery />);
-    expect(screen.getByText("跟随系统仅适用于默认外观")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("radio", { name: "浅色主题" }));
     expect(appearanceStore.get()).toBe("light");
-    expect(screen.queryByText("跟随系统仅适用于默认外观")).toBeNull();
+    expect(screen.getByRole("radio", { name: "浅色主题" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("保存失败回滚到原选择并提示", async () => {
@@ -47,16 +48,15 @@ describe("AppearanceGallery（US-CLI-70 主题库）", () => {
     expect(await screen.findByText("外观保存失败，请稍后重试")).toBeInTheDocument();
   });
 
-  it("跟随系统分段控件在壁纸主题下禁用并提示", async () => {
+  it("跟随系统为分裂预览卡：壁纸主题下可直接切回系统", async () => {
     stub();
     appearanceStore.set("night-galaxy");
     render(<AppearanceGallery />);
-    expect(screen.getByText("跟随系统仅适用于默认外观")).toBeInTheDocument();
-    // 壁纸主题下没有默认卡呈选中态，且分段控件禁用
-    for (const name of ["浅色主题", "深色主题"]) {
-      expect(screen.getByRole("radio", { name })).toHaveAttribute("aria-checked", "false");
-    }
     expect(screen.getByRole("radio", { name: "暗夜星河主题" })).toHaveAttribute("aria-checked", "true");
+    expect(document.querySelectorAll(".uw-appearance-thumb-half")).toHaveLength(2);
+    await userEvent.click(screen.getByRole("radio", { name: "跟随系统主题" }));
+    expect(appearanceStore.get()).toBe("system");
+    expect(screen.getByRole("radio", { name: "跟随系统主题" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("方向键在主题卡间移动且选中跟随焦点；Home/End 跳首尾（roving tabindex）", async () => {
@@ -77,12 +77,13 @@ describe("AppearanceGallery（US-CLI-70 主题库）", () => {
     expect(screen.getByRole("radio", { name: "浅色主题" })).toHaveFocus();
   });
 
-  it("跟随系统选中时无选中卡，roving 停靠点落首卡", () => {
+  it("跟随系统选中时系统卡呈选中态且为 roving 停靠点", () => {
     stub();
     appearanceStore.set("system");
     render(<AppearanceGallery />);
-    expect(screen.getByRole("radio", { name: "浅色主题" })).toHaveAttribute("tabindex", "0");
-    expect(screen.getByRole("radio", { name: "深色主题" })).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("radio", { name: "跟随系统主题" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("radio", { name: "跟随系统主题" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "浅色主题" })).toHaveAttribute("tabindex", "-1");
   });
 
   it("壁纸缩略图只承载注册表内置资产 URL，无远程地址", () => {
@@ -100,10 +101,28 @@ describe("AppearanceGallery（US-CLI-70 主题库）", () => {
   it("主题卡缩略图带局部明度/主题作用域，画廊不提供 CSS 注入入口", () => {
     stub();
     const { container } = render(<AppearanceGallery />);
-    expect(container.querySelector('[data-uw-brightness="dark"][data-uw-theme="night-galaxy"]'))
+    expect(container.querySelector('[data-uw-brightness="dark"][data-uw-theme="dark"]'))
+      .not.toBeNull();
+    expect(container.querySelector('.uw-appearance-thumb-half[data-uw-brightness="light"]'))
       .not.toBeNull();
     for (const banned of ["自定义 CSS", "CSS 注入"]) {
       expect(screen.queryByText(new RegExp(banned))).toBeNull();
     }
+  });
+
+  it("字体大小三档即时生效并持久化；保存失败回滚", async () => {
+    const { setFontSize } = stub();
+    render(<AppearanceGallery />);
+    expect(screen.getByRole("radio", { name: "标准" })).toBeChecked();
+    // Segmented 隐藏 input 为 pointer-events:none，点击面在标签文本
+    await userEvent.click(screen.getByText("大"));
+    expect(appearanceStore.getFontSize()).toBe("large");
+    expect(screen.getByRole("radio", { name: "大" })).toBeChecked();
+    await waitFor(() => expect(setFontSize).toHaveBeenCalledWith("large"));
+
+    stub(undefined, vi.fn().mockRejectedValue(new Error("磁盘写入失败")));
+    await userEvent.click(screen.getByText("小"));
+    expect(appearanceStore.getFontSize()).toBe("large");
+    expect(await screen.findByText("字体大小保存失败，请稍后重试")).toBeInTheDocument();
   });
 });

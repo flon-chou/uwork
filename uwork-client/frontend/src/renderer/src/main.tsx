@@ -8,9 +8,9 @@ import { App } from "./App";
 import AppRouter from "./AppRouter";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 // US-CLI-70 主题库：外观解析（token 单源；即时生效持久化，无需重启）
-import { useResolvedAppearance } from "./appearanceStore";
+import { useAppearanceFontSize, useResolvedAppearance } from "./appearanceStore";
 import { themeForAppearance } from "./theme";
-import { applyRootAppearance } from "./theme/rootSync";
+import { applyRootAppearance, applyRootFontSize } from "./theme/rootSync";
 import { installQueryLifecycle } from "./queries/core";
 import "./index.css";
 import "./theme/tokens.css";
@@ -27,9 +27,13 @@ installQueryLifecycle(queryClient);
     切回默认主题移除壁纸变量）；主题切换零布局位移。 */
 function ThemedApp() {
   const resolved = useResolvedAppearance();
+  const fontSize = useAppearanceFontSize();
   useEffect(() => {
     applyRootAppearance(resolved);
   }, [resolved]);
+  useEffect(() => {
+    applyRootFontSize(fontSize);
+  }, [fontSize]);
   return (
     <XProvider locale={zhCN} theme={themeForAppearance(resolved)}>
       <QueryClientProvider client={queryClient}>

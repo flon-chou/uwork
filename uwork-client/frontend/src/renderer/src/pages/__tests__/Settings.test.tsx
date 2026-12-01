@@ -435,16 +435,17 @@ describe("设置中心页面", () => {
     expect(await screen.findByRole("button", { name: "导入旧能力" })).toBeEnabled();
   });
 
-  it("外观页显示大预览与主题库（默认两卡＋壁纸四卡＋跟随系统分段）", async () => {
+  it("外观页显示大预览与主题库（基础三卡＋壁纸四卡＋字体大小）", async () => {
     vi.stubGlobal("uwork", windowUwork());
     renderSettings("appearance");
     expect(await screen.findByTestId("appearance-hero")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "浅色主题" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "深色主题" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "跟随系统主题" })).toBeInTheDocument();
     for (const name of ["林间晨雾主题", "海边落日主题", "山野清风主题", "暗夜星河主题"]) {
       expect(screen.getByRole("radio", { name })).toBeInTheDocument();
     }
-    expect(screen.getByText("跟随系统")).toBeInTheDocument();
+    expect(screen.getByText("字体大小")).toBeInTheDocument();
   });
 
   it("关于页只有一个主标题，卡片为版本与更新（T15/C8）", async () => {

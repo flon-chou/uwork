@@ -54,19 +54,18 @@ afterEach(() => {
 });
 
 describe("外观页（US-CLI-70 主题库）", () => {
-  it("页面依次为大预览、默认外观区（两卡＋分段控件）、壁纸主题区（四卡）", async () => {
+  it("页面依次为大预览、基础区（三卡含跟随系统）、壁纸区（四卡）、字体大小", async () => {
     stubSettingsBridge("system");
     renderSettings();
     expect(await screen.findByTestId("appearance-hero")).toBeInTheDocument();
     const mode = screen.getByTestId("appearance-mode");
-    expect(mode).toContainElement(screen.getByRole("group", { name: "默认明度" }));
-    expect(screen.getByText("默认外观")).toBeInTheDocument();
-    expect(screen.getByText("壁纸主题")).toBeInTheDocument();
-    for (const name of ["浅色主题", "深色主题", "林间晨雾主题", "海边落日主题", "山野清风主题", "暗夜星河主题"]) {
+    expect(mode).toContainElement(screen.getByRole("radiogroup", { name: "基础" }));
+    expect(screen.getByText("基础")).toBeInTheDocument();
+    expect(screen.getByText("壁纸")).toBeInTheDocument();
+    expect(screen.getByText("字体大小")).toBeInTheDocument();
+    for (const name of ["浅色主题", "深色主题", "跟随系统主题", "林间晨雾主题", "海边落日主题", "山野清风主题", "暗夜星河主题"]) {
       expect(screen.getByRole("radio", { name })).toBeInTheDocument();
     }
-    // 跟随系统分段控件存在（浅色/深色/跟随系统）
-    expect(screen.getByText("跟随系统")).toBeInTheDocument();
   });
 
   it("点击壁纸主题立即应用并持久化", async () => {
@@ -78,17 +77,17 @@ describe("外观页（US-CLI-70 主题库）", () => {
     await waitFor(() => expect(setAppearance).toHaveBeenCalledWith("night-galaxy"));
   });
 
-  it("壁纸主题下分段控件禁用并提示；点浅色卡退出壁纸主题", async () => {
+  it("壁纸主题下点跟随系统卡切回系统；点浅色卡退出壁纸主题", async () => {
     stubSettingsBridge("forest-mist");
     // 页面不回读设置（恢复在 App 启动链）：直接把 store 置为壁纸主题
     appearanceStore.set("forest-mist");
     renderSettings();
     await screen.findByTestId("appearance-hero");
-    expect(screen.getByText("跟随系统仅适用于默认外观")).toBeInTheDocument();
-    expect(document.querySelector(".ant-segmented-disabled")).not.toBeNull();
+    await userEvent.click(screen.getByRole("radio", { name: "跟随系统主题" }));
+    expect(appearanceStore.get()).toBe("system");
+    appearanceStore.set("forest-mist");
     await userEvent.click(screen.getByRole("radio", { name: "浅色主题" }));
     expect(appearanceStore.get()).toBe("light");
-    expect(screen.queryByText("跟随系统仅适用于默认外观")).toBeNull();
   });
 
   it("保存失败回滚到原选择并提示", async () => {

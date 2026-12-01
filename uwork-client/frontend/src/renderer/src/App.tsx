@@ -19,7 +19,7 @@ import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
-import { isAppearanceSelection } from "../../shared/appearance";
+import { isAppearanceFontSize, isAppearanceSelection } from "../../shared/appearance";
 import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
 
 export function App() {
@@ -35,6 +35,9 @@ export function App() {
       // schema v2：恢复设备外观 selection（共享契约值域守卫拒绝非法值）
       if (appearance !== null && isAppearanceSelection(appearance.selection)) {
         appearanceStore.set(appearance.selection);
+      }
+      if (appearance !== null && isAppearanceFontSize(appearance.font_size)) {
+        appearanceStore.setFontSize(appearance.font_size);
       }
       authStore.setRestoreStatus(result.restore_status);
       if (result.account !== null && result.restore_status === "restored") {

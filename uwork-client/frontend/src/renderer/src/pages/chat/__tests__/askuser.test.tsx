@@ -3,16 +3,16 @@
 - AskUserCard：选项按钮组（multi_select 勾选）＋Other 自由文本＋整包一次提交
   （官方协议原子校验，不逐问发送）＋submitting 防重；失败回退＝块保持 pending、
   卡恢复可交互（Chat.tsx revertSubmittedToPending 同形制）。
-- StepGroup：ask 行「问答 · 首问 header · 等待回答/已回答」（已答凭 tool_result
-  证据收口）；组头「· 已工作 N 分钟」净执行口径（<60s＝不足 1 分钟，≥60s 向下
-  取整；运行中本地 1s tick＝基线＋当前段，终态定格）。
+- ToolGroup：ask 行「问答 · 首问 header · 等待回答/已回答」（已答凭 tool_result
+  证据收口）；TurnHeader 状态行净执行口径（运行中「已工作 N 分钟」<60s＝不足 1 分钟、
+  ≥60s 向下取整＋本地 1s tick；终态「耗时 M分S秒」定格）。
 */
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AskUserCard } from "../AskUserCard";
 import type { AskBlock } from "../model";
-import { StepGroup } from "../blocks/StepGroup";
+import { ToolGroup, TurnHeader } from "../blocks/ProcessBlocks";
 import type { ChatRound } from "../UWorkChatProvider";
 
 const question = {
@@ -91,57 +91,39 @@ describe("AskUserCard", () => {
   });
 });
 
-describe("执行链问答行与组头计时（五轮反馈）", () => {
+describe("执行链问答行与回合头计时（五轮反馈；六轮分段）", () => {
   const roundOf = (steps: ChatRound["steps"]): ChatRound => ({
-    key: "chain_1", steps, toolCount: 0, failedToolCount: 0,
+    key: "chain_1", steps, toolCount: 0,
   });
+  const headerOf = (workedMs: number, running: boolean, segmentStartedAt: string | null = null) => (
+    <TurnHeader lifecycle={running ? "running" : "completed"} running={running} hasProcess
+      open={false} onToggle={() => {}} workedMs={workedMs} segmentStartedAt={segmentStartedAt} />
+  );
 
   it("ask 行：pending＝等待回答；answered＝已回答（凭 tool_result 证据）", () => {
     const { rerender } = render(
-      <StepGroup round={roundOf([{ kind: "ask", block: ask() }])} running={false} />,
+      <ToolGroup round={roundOf([{ kind: "ask", block: ask() }])} />,
     );
     // 终态组默认折叠：先展开再断言行内容；行＝标签「问答」＋摘要「首问 header · 等待回答」
     fireEvent.click(screen.getByRole("button", { name: /问答/ }));
     expect(screen.getAllByText("问答").length).toBeGreaterThan(0); // 组头＋行标签
     expect(screen.getByText(/方案 · 等待回答/)).toBeInTheDocument();
 
-    rerender(<StepGroup
-      round={roundOf([{ kind: "ask", block: ask({ state: "answered" }) }])}
-      running={false}
-    />);
+    rerender(<ToolGroup round={roundOf([{ kind: "ask", block: ask({ state: "answered" }) }])} />);
     expect(screen.getByText(/方案 · 已回答/)).toBeInTheDocument();
   });
 
-  it("组头净执行时长：≥60s 向下取整分钟；不足 1 分钟文案；终态定格", () => {
-    const { rerender } = render(
-      <StepGroup
-        round={roundOf([{ kind: "tool", block: { type: "tool", id: "t1", tool_call_id: "t1", title: "读取", summary: "读取 a.txt", state: "success" } }])}
-        running={false}
-        workedMs={125_000}
-        segmentStartedAt={null}
-      />,
-    );
-    expect(screen.getByText(/已工作 2 分钟/)).toBeInTheDocument();
+  it("回合头终态耗时：秒级「N秒」/「M分S秒」；不足 1 分钟按秒", () => {
+    const { rerender } = render(headerOf(125_000, false));
+    expect(screen.getByText(/耗时 2分5秒/)).toBeInTheDocument();
 
-    rerender(<StepGroup
-      round={roundOf([{ kind: "tool", block: { type: "tool", id: "t1", tool_call_id: "t1", title: "读取", summary: "读取 a.txt", state: "success" } }])}
-      running={false}
-      workedMs={0}
-      segmentStartedAt={null}
-    />);
-    expect(screen.getByText(/已工作不足 1 分钟/)).toBeInTheDocument();
+    rerender(headerOf(42_000, false));
+    expect(screen.getByText(/耗时 42秒/)).toBeInTheDocument();
   });
 
-  it("运行中本地 tick＝基线＋当前段已耗（segment_started_at 61s+ 段计入分钟）", () => {
+  it("运行中本地 tick＝基线＋当前段已耗（segment_started_at 125s+ 段计入分钟）", () => {
     const started = new Date(Date.now() - 125_000).toISOString();
-    render(
-      <StepGroup
-        round={roundOf([{ kind: "tool", block: { type: "tool", id: "t1", tool_call_id: "t1", title: "读取", summary: "读取 a.txt", state: "running" } }])}
-        running
-        workedMs={0}
-        segmentStartedAt={started}
-      />,
-    );
+    render(headerOf(0, true, started));
     expect(screen.getByText(/已工作 2 分钟/)).toBeInTheDocument();
   });
 });

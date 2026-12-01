@@ -14,8 +14,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, message, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
-import { Prompts, Welcome } from "@ant-design/x";
-import { ClockCircleOutlined, HourglassOutlined, LoadingOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { Prompts } from "@ant-design/x";
+import { ArrowUpOutlined, ClockCircleOutlined, HourglassOutlined, LoadingOutlined } from "@ant-design/icons";
 import { useLocation } from "react-router";
 import { fromHistory } from "./chat/fromHistory";
 import type { SafeHistorySnapshot } from "./chat/fromHistory";
@@ -39,6 +39,7 @@ import {
 } from "../components/ModelPicker";
 import type { AttachmentView } from "../api";
 import { useLastModel, useLastPermissionMode, useModelCatalog } from "../queries/settings";
+import { useAuthStore } from "../authStore";
 import { useOrgMe, useSidebarSessions } from "../queries/identity";
 import { useWorkspaceFolderQueries, useWorkspaces } from "../queries/workspace";
 import "./chat.css";
@@ -51,10 +52,10 @@ const PRESET_QUESTIONS = [
 
 function greeting(): string {
   const hour = new Date().getHours();
-  if (hour < 6) return "夜深了，需要我帮你整理什么？";
-  if (hour < 12) return "早上好，今天从哪份材料开始？";
-  if (hour < 18) return "下午好，需要我帮你处理什么？";
-  return "晚上好，需要我帮你整理什么？";
+  if (hour < 6) return "夜深了";
+  if (hour < 12) return "早上好";
+  if (hour < 18) return "下午好";
+  return "晚上好呀";
 }
 
 interface DraftContext {
@@ -697,11 +698,21 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   };
 
   const emptyDraft = sessionId === null && messages.length === 0;
+  const accountName = useAuthStore((session) => session?.displayName ?? session?.email ?? "");
   const promptsNode = (
-    <Prompts title="预置问题" items={PRESET_QUESTIONS} vertical
-      onItemClick={(info: { data: { label?: unknown } }) => {
-        const label = info.data.label;
-        if (typeof label === "string") setValue(label);
+    <Prompts title="试试这样开始" wrap
+      items={PRESET_QUESTIONS.map((question) => ({
+        key: question.key,
+        label: (
+          <span className="uw-chat-preset-label">
+            {question.label}
+            <ArrowUpOutlined rotate={45} className="uw-chat-preset-arrow" />
+          </span>
+        ),
+      }))}
+      onItemClick={(info: { data: { key?: unknown } }) => {
+        const question = PRESET_QUESTIONS.find((item) => item.key === info.data.key);
+        if (question !== undefined) setValue(question.label);
       }} />
   );
 
@@ -735,8 +746,10 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           )}
           {emptyDraft ? (
             <div aria-label="新会话空态" className="uw-chat-empty">
-              <Welcome variant="borderless" icon={<ThunderboltOutlined />}
-                title={greeting()} description="输入内容，或从下面的问题开始。" />
+              <p className="uw-chat-empty-hello">
+                {accountName !== "" ? `${greeting()}，${accountName}` : greeting()}
+              </p>
+              <h1 className="uw-chat-empty-title">今天还有什么想推进的?</h1>
             </div>
           ) : (
             <EditGateContext.Provider value={editLocked}>

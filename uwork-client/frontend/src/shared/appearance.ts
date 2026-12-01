@@ -45,6 +45,20 @@ export function isAppearanceSelection(value: unknown): value is AppearanceSelect
   return typeof value === "string" && APPEARANCE_SELECTION_SET.has(value);
 }
 
+/** 字体大小三档（2026-12-02 六轮反馈；仅对话区缩放，界面其余字号不动）。 */
+export const APPEARANCE_FONT_SIZES = ["small", "standard", "large"] as const;
+
+export type AppearanceFontSize = typeof APPEARANCE_FONT_SIZES[number];
+
+export const DEFAULT_APPEARANCE_FONT_SIZE: AppearanceFontSize = "standard";
+
+const APPEARANCE_FONT_SIZE_SET = new Set<string>(APPEARANCE_FONT_SIZES);
+
+/** 值域守卫：设置读取与恢复路径用它拒绝非法字号值。 */
+export function isAppearanceFontSize(value: unknown): value is AppearanceFontSize {
+  return typeof value === "string" && APPEARANCE_FONT_SIZE_SET.has(value);
+}
+
 /**
  * 选择 → 有效明度：
  * - `system` 跟随 OS（prefersDark）；

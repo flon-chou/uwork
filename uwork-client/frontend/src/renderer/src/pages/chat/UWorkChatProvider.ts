@@ -121,75 +121,67 @@ export type ChatBlock =
   | AttachmentBlock
   | NoticeBlock;
 
-// —— 执行链轮聚合（2026-12-01 整改轮；设计 §5.3） ——
+// —— 执行链分段聚合（2026-12-02 六轮反馈：参考 WorkDeck 分段折叠；设计 §5.3） ——
 
-/** 一轮组内行（thinking/text/tool/permission 四类；text＝中间回复，折叠在链内、展开可见；
- * 2026-12-01 四轮反馈：除最终回复外统一折叠）。 */
-export type RoundStepKind = "thinking" | "text" | "tool" | "permission" | "ask";
+/** 工具游程内行（thinking 独立成段，不再混入工具组）。 */
+export type RoundStepKind = "tool" | "permission" | "ask";
 
 export interface ChatRound<B extends { type: string } = ChatBlock> {
   key: string;
   steps: Array<{ kind: RoundStepKind; block: B }>;
   toolCount: number;
-  failedToolCount: number;
 }
 
-/** 渲染段：round＝折叠组；flat＝最终回复等原位平铺块。 */
+/** 渲染段：thinking＝思考游程折叠行；tools＝工具游程折叠组；text＝叙事正文；flat＝非过程块。 */
 export type RoundSegment<B extends { type: string } = ChatBlock> =
-  | { kind: "round"; round: ChatRound<B> }
+  | { kind: "thinking"; key: string; blocks: B[] }
+  | { kind: "tools"; round: ChatRound<B> }
+  | { kind: "text"; block: B }
   | { kind: "flat"; block: B };
 
 /**
- * 轮结构聚合（纯函数；2026-12-01 四轮反馈：WorkDeck 式统一折叠）。整个回复除**尾部最终回复
- * 文本游程**外，全部折进一个可展开执行链块（思考/中间回复/工具/权限确认按时序排布，
- * 展开可见、收口只留组头）；notice/terminal 等非聚合块原位平铺并截断链块。运行中链块
- * 展开、终态折叠由 StepGroup 依 lifecycle 驱动。
+ * 分段聚合（纯函数）：连续 thinking 合并为思考行、连续 tool/permission/ask 合并为工具组，
+ * text 叙事独立成段（过程展开时夹在组间常显）；notice/terminal 等非过程块原位平铺。
+ * 折叠态只留最后一个过程段之后的 text/flat（尾部最终回复），过程区显隐由视图两级状态驱动。
  */
 export function deriveRounds<B extends { type: string; id?: string }>(blocks: B[]): RoundSegment<B>[] {
-  const CHAIN_KINDS = new Set(["thinking", "tool", "permission", "ask"]);
-  let lastChainIndex = -1;
-  for (let index = 0; index < blocks.length; index += 1) {
-    if (CHAIN_KINDS.has(blocks[index].type)) lastChainIndex = index;
-  }
-  if (lastChainIndex === -1) {
-    return blocks.map((block) => ({ kind: "flat" as const, block }));
-  }
   const segments: RoundSegment<B>[] = [];
-  let buffer: Array<{ kind: RoundStepKind; block: B }> = [];
-  const flush = (): void => {
-    if (buffer.length === 0) return;
-    const tools = buffer.filter((step) => step.kind === "tool");
-    const permissions = buffer.filter((step) => step.kind === "permission");
+  let thinkBuffer: B[] = [];
+  let runBuffer: Array<{ kind: RoundStepKind; block: B }> = [];
+  const flushThink = (): void => {
+    if (thinkBuffer.length === 0) return;
+    segments.push({ kind: "thinking", key: `think_${String(thinkBuffer[0]?.id ?? segments.length)}`, blocks: thinkBuffer });
+    thinkBuffer = [];
+  };
+  const flushRun = (): void => {
+    if (runBuffer.length === 0) return;
     segments.push({
-      kind: "round",
+      kind: "tools",
       round: {
-        key: `chain_${String(buffer[0]?.block.id ?? segments.length)}`,
-        steps: buffer,
-        toolCount: tools.length,
-        failedToolCount: tools.filter((step) => (step.block as { state?: unknown }).state === "error").length,
+        key: `chain_${String(runBuffer[0]?.block.id ?? segments.length)}`,
+        steps: runBuffer,
+        toolCount: runBuffer.filter((step) => step.kind === "tool").length,
       },
     });
-    buffer = [];
+    runBuffer = [];
   };
-  for (let index = 0; index <= lastChainIndex; index += 1) {
-    const block = blocks[index];
-    if (block.type === "thinking" || block.type === "tool" || block.type === "permission"
-        || block.type === "ask") {
-      buffer.push({ kind: block.type, block });
+  for (const block of blocks) {
+    if (block.type === "thinking") {
+      flushRun();
+      thinkBuffer.push(block);
       continue;
     }
-    // 中间回复入链（时序原位）；notice 等非聚合块截断链块并原位平铺
-    if (block.type === "text") {
-      buffer.push({ kind: "text", block });
+    if (block.type === "tool" || block.type === "permission" || block.type === "ask") {
+      flushThink();
+      runBuffer.push({ kind: block.type, block });
       continue;
     }
-    flush();
-    segments.push({ kind: "flat", block });
+    flushThink();
+    flushRun();
+    segments.push(block.type === "text" ? { kind: "text", block } : { kind: "flat", block });
   }
-  flush();
-  for (let index = lastChainIndex + 1; index < blocks.length; index += 1) {
-    segments.push({ kind: "flat", block: blocks[index] });
-  }
+  flushThink();
+  flushRun();
   return segments;
 }
 

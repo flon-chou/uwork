@@ -11,12 +11,12 @@ import { ipcMain } from "electron";
 import { dataRoot } from "./paths";
 import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 import { activeAccountId, authedJsonDirect, currentBearerToken, supervisor } from "./auth";
-import { isAppearanceSelection } from "../shared/appearance";
+import { isAppearanceFontSize, isAppearanceSelection } from "../shared/appearance";
 
 export function registerSettingsIpc(): void {
-  ipcMain.handle("settings:getAppearance", async (): Promise<{ selection: string }> => {
+  ipcMain.handle("settings:getAppearance", async (): Promise<{ selection: string; font_size: string }> => {
     const { settings } = loadDeviceSettings(dataRoot());
-    return { selection: settings.appearance.selection };
+    return { selection: settings.appearance.selection, font_size: settings.appearance.font_size };
   });
 
   ipcMain.handle(
@@ -29,6 +29,19 @@ export function registerSettingsIpc(): void {
       return { selection, recovered: false };
     },
   );
+
+  // 字体大小（六轮反馈）：与外观选择同载体同机制，仅对话区消费
+  ipcMain.handle("settings:getFontSize", async (): Promise<{ font_size: string }> => ({
+    font_size: loadDeviceSettings(dataRoot()).settings.appearance.font_size,
+  }));
+
+  ipcMain.handle("settings:setFontSize", async (_e, size: string): Promise<{ font_size: string }> => {
+    if (!isAppearanceFontSize(size)) {
+      throw new Error(`非法字体大小：${String(size)}`);
+    }
+    saveDeviceSettings(dataRoot(), { appearance: { font_size: size } });
+    return { font_size: size };
+  });
 
   ipcMain.handle("settings:getSidebarCollapsed", async (): Promise<{ collapsed: boolean }> => ({
     collapsed: loadDeviceSettings(dataRoot()).settings.sidebar?.collapsed === true,

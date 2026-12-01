@@ -13,7 +13,7 @@ function assistant(blocks: ChatMessage["blocks"], lifecycle: ChatMessage["lifecy
 }
 
 describe("ChatView", () => {
-  it("执行链统一折叠：思考/中间回复/工具入链，最终回复与 notice 平铺（四轮反馈）", () => {
+  it("分段折叠：终态只留回合头＋尾部回复；展开后叙事夹间、思考行/工具组各自折叠（六轮反馈）", () => {
     render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "success", message: assistant([
         { type: "text", id: "b1", markdown: "先看看文件", stream_state: "done" },
@@ -23,29 +23,32 @@ describe("ChatView", () => {
         { type: "notice", id: "n1", level: "warning", text: "提醒" },
       ]),
     }]} /></MemoryRouter>);
-    // 终态：链块折叠仅组头可见；中间回复折叠在链内；最终回复与 notice 平铺
-    expect(screen.getByText("执行工具 1 次，其中 0 次失败")).toBeInTheDocument();
+    // 终态：过程区折叠，中间叙事/思考行/工具组隐藏；最终回复与 notice 常显
+    expect(screen.queryByText("已处理 · 已执行 1")).toBeNull();
     expect(screen.queryByText("先看看文件")).toBeNull();
     expect(screen.getByText("最终正文").tagName).toBe("STRONG");
     expect(screen.getByText("提醒")).toBeInTheDocument();
-    expect(screen.queryByText("读取")).toBeNull();
-    // 展开链块：中间回复以正文呈现，思考/工具为摘要行；行点击展开输出全文
-    fireEvent.click(screen.getByRole("button", { name: /执行工具 1 次/ }));
+    // 展开过程区：中间叙事夹间常显，思考行与工具组各自呈折叠头
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
     expect(screen.getByText("先看看文件")).toBeInTheDocument();
-    expect(screen.getByText("思考")).toBeInTheDocument();
+    expect(screen.getByText("深度思考")).toBeInTheDocument();
+    expect(screen.getByText("已处理 · 已执行 1")).toBeInTheDocument();
+    expect(screen.queryByText("读取")).toBeNull();
+    // 展开工具组见摘要行；行点击展开输出全文
+    fireEvent.click(screen.getByRole("button", { name: /已处理 · 已执行 1/ }));
     expect(screen.getByText("读取")).toBeInTheDocument();
     fireEvent.click(screen.getByText("读取"));
     expect(screen.getByText("结果正文")).toBeInTheDocument();
   });
 
-  it("纯思考轮成组显示「已思考」，无工具不渲染工具统计", () => {
+  it("纯思考轮呈「深度思考」行，无工具不渲染工具统计", () => {
     render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "success", message: assistant([
         { type: "thinking", id: "b2", text: "想一下", stream_state: "done" },
         { type: "text", id: "b1", markdown: "正文", stream_state: "done" },
       ], "running"),
     }]} /></MemoryRouter>);
-    expect(screen.getByText("已思考")).toBeInTheDocument();
+    expect(screen.getByText("深度思考")).toBeInTheDocument();
     expect(screen.getByText("正文")).toBeInTheDocument();
   });
 
@@ -113,11 +116,13 @@ describe("块容器节奏（UI 修正轮 U-3）", () => {
         { type: "text", id: "b1", markdown: "**正文**", stream_state: "done" },
       ]),
     }]} /></MemoryRouter>);
-    // 思考块入轮聚合组（不再单块容器）；最终回复仍按块容器包裹
-    expect(document.querySelector(".uw-step-group")).not.toBeNull();
+    // 思考行入过程区（终态折叠隐藏）；最终回复仍按块容器包裹
+    expect(document.querySelector(".uw-thinking-row")).toBeNull();
     expect(document.querySelector('[data-block-type="thinking"]')).toBeNull();
     expect(document.querySelector('[data-block-type="text"]')).not.toBeNull();
     expect(screen.getByText("正文").tagName).toBe("STRONG");
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    expect(document.querySelector(".uw-thinking-row")).not.toBeNull();
   });
 
   it("chat.css 块容器统一节奏：列 gap／宽度约束／代码块内滚，零色值字面量", () => {

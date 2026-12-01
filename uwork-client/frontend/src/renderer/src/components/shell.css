@@ -463,15 +463,6 @@
   flex-direction: column;
   gap: var(--uw-space-6);
 }
-.uw-appearance-follow {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-3);
-}
-.uw-appearance-follow-hint {
-  font-size: var(--uw-text-sm);
-  color: var(--uw-text-tertiary);
-}
 .uw-appearance-section {
   display: flex;
   flex-direction: column;
@@ -483,24 +474,27 @@
 }
 .uw-appearance-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: var(--uw-space-3);
 }
+/* 主题卡（六轮反馈参考 WorkDeck 弹窗）：预览图在上＋名称/副标题左对齐；选中＝主题色描边＋右上勾 */
 .uw-appearance-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--uw-space-2);
-  padding: var(--uw-space-2);
-  border: 1px solid var(--uw-border-default);
+  align-items: stretch;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-3);
+  border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-container);
   color: var(--uw-text-secondary);
   font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 .uw-appearance-card:hover {
-  border-color: var(--uw-action-primary);
+  border-color: var(--uw-border-strong);
 }
 .uw-appearance-card:focus-visible {
   outline: 2px solid var(--uw-action-ring);
@@ -508,22 +502,28 @@
 }
 .uw-appearance-card-selected {
   border-color: var(--uw-action-primary);
-  color: var(--uw-action-primary-text);
-  box-shadow: 0 0 0 2px var(--uw-action-primary-soft);
+  box-shadow: 0 0 0 1px var(--uw-action-primary);
 }
-.uw-appearance-card > .anticon {
+.uw-appearance-card-check {
   position: absolute;
+  top: var(--uw-space-2);
   right: var(--uw-space-2);
-  bottom: var(--uw-space-2);
-  color: var(--uw-action-primary-text);
+  color: var(--uw-action-primary);
+  font-size: var(--uw-text-sm);
 }
 .uw-appearance-card-name {
-  font-size: var(--uw-text-sm);
-  padding-left: var(--uw-space-1);
+  margin-top: var(--uw-space-1);
+  font-size: var(--uw-text-base);
+  font-weight: 600;
+  color: var(--uw-text-primary);
+}
+.uw-appearance-card-desc {
+  font-size: var(--uw-text-xs);
+  color: var(--uw-text-tertiary);
 }
 .uw-appearance-thumb {
   position: relative;
-  height: 76px;
+  height: 96px;
   display: grid;
   grid-template-columns: 28% 1fr;
   grid-template-rows: 18px 1fr;
@@ -552,17 +552,35 @@
   border-radius: var(--uw-radius-pill);
   background: var(--uw-action-primary);
 }
+/* 跟随系统分裂预览：左浅右深两半，各自局部明度作用域 */
+.uw-appearance-thumb-split {
+  display: flex;
+  gap: 0;
+  padding: 0;
+  background: transparent;
+}
+.uw-appearance-thumb-half {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 28% 1fr;
+  grid-template-rows: 18px 1fr;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-2);
+  background: var(--uw-bg-canvas);
+}
+.uw-appearance-thumb-half:first-child {
+  border-radius: var(--uw-radius-sm) 0 0 var(--uw-radius-sm);
+}
+.uw-appearance-thumb-half:last-child {
+  border-radius: 0 var(--uw-radius-sm) var(--uw-radius-sm) 0;
+}
+/* 壁纸卡整图预览（注册表内置资产 URL，style-dynamic；无遮罩，遮罩只供空态/大预览） */
 .uw-appearance-thumb-wallpaper {
-  position: absolute;
-  inset: 0;
+  display: block;
+  height: 96px;
+  border-radius: var(--uw-radius-sm);
   background-size: cover;
   background-position: center;
-}
-.uw-appearance-thumb-wallpaper::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--uw-wallpaper-mask);
 }
 
 /* 大预览：当前主题的应用外壳＋新任务空态＋输入区（空态之外唯一允许壁纸的位置） */
@@ -842,21 +860,6 @@
 .uw-account-identity-text .ant-typography {
   font-size: var(--uw-text-xs);
   overflow-wrap: anywhere;
-}
-/* 外观子菜单勾选态：两档图标同位渲染，非当前档隐去占位（棘轮口径不用内联样式） */
-.uw-check-dim {
-  visibility: hidden;
-}
-/* 外观子菜单「主题」行：左标签右当前主题名（workdeck 同款值右对齐） */
-.uw-account-theme-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--uw-space-2);
-  width: 100%;
-}
-.uw-account-theme-value {
-  color: var(--uw-text-tertiary);
 }
 /* 用量速度计入账户行行尾（client-ui §2；与设置齿轮同形） */
 .uw-foot-usage {

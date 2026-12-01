@@ -163,6 +163,8 @@ const api = {
   settings: {
     getAppearance: () => ipcRenderer.invoke("settings:getAppearance"),
     setAppearance: (selection: string) => ipcRenderer.invoke("settings:setAppearance", selection),
+    getFontSize: () => ipcRenderer.invoke("settings:getFontSize"),
+    setFontSize: (size: string) => ipcRenderer.invoke("settings:setFontSize", size),
     models: () => ipcRenderer.invoke("settings:models"),
     getLastModel: () => ipcRenderer.invoke("settings:getLastModel"),
     setLastModel: (modelId: string) => ipcRenderer.invoke("settings:setLastModel", modelId),

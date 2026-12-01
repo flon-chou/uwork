@@ -31,12 +31,17 @@ public class CapabilityMarketController {
     private final CapabilityAdminService repository;
     private final ArtifactStore store;
     private final SessionResolver sessionAuth;
+    private final tools.jackson.databind.ObjectMapper mapper;
 
     public CapabilityMarketController(
-            CapabilityAdminService repository, ArtifactStore store, SessionResolver sessionAuth) {
+            CapabilityAdminService repository,
+            ArtifactStore store,
+            SessionResolver sessionAuth,
+            tools.jackson.databind.ObjectMapper mapper) {
         this.repository = repository;
         this.store = store;
         this.sessionAuth = sessionAuth;
+        this.mapper = mapper;
     }
 
     /** 市场列表（仅 published 能力＋其 published 版本，元数据分页）。 */
@@ -111,6 +116,13 @@ public class CapabilityMarketController {
         view.put("publisher", row.publisher());
         view.put("display_name", row.displayName());
         view.put("summary", row.summary());
+        // 能力级来源真源（§3.17「图标与来源」；消费面同口径下发）
+        view.put("source_type", row.sourceType());
+        view.put("source_external_id", row.sourceExternalId());
+        view.put("source_url", row.sourceUrl());
+        view.put("source_license", row.sourceLicense());
+        view.put("upstream_version", row.upstreamVersion());
+        view.put("last_synced_at", row.lastSyncedAt() == null ? null : row.lastSyncedAt().toInstant());
         List<Map<String, Object>> versions = repository.listVersions(row.capabilityId(), true).stream()
                 .map(this::versionSummary)
                 .toList();
@@ -124,7 +136,17 @@ public class CapabilityMarketController {
         view.put("archive_sha256", row.archiveSha256());
         // 版本元数据同源下发签名（H-2 云端半边）：与下载响应头一致，供客户端装配验签参数
         view.put("signature", row.signature());
+        // 根清单唯一为 capability.json（§3.17 能力包唯一契约；DB 列 manifest 保留存规范化 JSON）
+        view.put("capability_json", readTree(row.manifestJson()));
         view.put("published_at", row.publishedAt() == null ? null : row.publishedAt().toInstant());
         return view;
+    }
+
+    private tools.jackson.databind.JsonNode readTree(String json) {
+        try {
+            return mapper.readTree(json);
+        } catch (Exception e) {
+            return mapper.createObjectNode();
+        }
     }
 }

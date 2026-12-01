@@ -93,6 +93,7 @@ public class CapabilityAdminService {
         requireText(displayName, "display_name");
         CapabilityDO row =
                 new CapabilityDO(ShortId.next(), kind, publisher, displayName, summary, "draft",
+                        "manual", null, null, null, null, null,
                         java.sql.Timestamp.from(clock.now()));
         capabilities.insertCapability(row);
         audit.write(
@@ -105,6 +106,20 @@ public class CapabilityAdminService {
     }
 
     public CapabilityVersionDO uploadVersion(String capabilityId, String version, MultipartFile archive) {
+        byte[] bytes;
+        try {
+            bytes = archive == null ? new byte[0] : archive.getBytes();
+        } catch (IOException e) {
+            throw new IllegalArgumentException("制品读取失败：" + e.getMessage());
+        }
+        return uploadBytes(capabilityId, version, bytes);
+    }
+
+    /**
+     * 内部字节上传入口（T5 统一上传流水线）：与 multipart 上传共用扫描/签名/落盘/draft/审计链路。
+     * 第三方同步转换后的包字节经此入口落 draft。
+     */
+    public CapabilityVersionDO uploadBytes(String capabilityId, String version, byte[] bytes) {
         CapabilityDO capability = requireCapability(capabilityId);
         if (version == null || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?")) {
             throw new IllegalArgumentException("version 必填且须为语义化版本（如 1.2.0）");
@@ -115,13 +130,7 @@ public class CapabilityAdminService {
                     HttpStatus.CONFLICT,
                     "同版本已存在（HAZARD-05 版本不可变）：" + capabilityId + "@" + version);
         }
-        byte[] bytes;
-        try {
-            bytes = archive == null ? new byte[0] : archive.getBytes();
-        } catch (IOException e) {
-            throw new IllegalArgumentException("制品读取失败：" + e.getMessage());
-        }
-        if (bytes.length == 0) {
+        if (bytes == null || bytes.length == 0) {
             throw new IllegalArgumentException("制品 zip 不能为空");
         }
         String sha256 = ArtifactStore.sha256Hex(bytes);
@@ -142,8 +151,8 @@ public class CapabilityAdminService {
                         sha256,
                         archiveUrl,
                         signature,
-                        readPermissions(scan.manifestJson()),
-                        scan.manifestJson(),
+                        readPermissions(scan.capabilityJson()),
+                        scan.capabilityJson(),
                         "draft",
                         null,
                         java.sql.Timestamp.from(clock.now()));

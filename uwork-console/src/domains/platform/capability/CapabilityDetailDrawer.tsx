@@ -1,9 +1,18 @@
-import {Button, Descriptions, Space, Table, Typography} from 'antd';
+import {Button, Descriptions, Space, Table, Tag, Typography, theme} from 'antd';
 import type {Capability} from '@/api/catalog';
 import DetailDrawer from '@/components/DetailDrawer';
 import StatusTag from '@/components/StatusTag';
 import {CapabilityActions, VersionActions} from '../catalog/VersionActions';
 import {capabilityMeta} from './capabilityMeta';
+
+/** 来源中文名（§3.17；manual=手动创建，其余为第三方来源）。 */
+const SOURCE_LABELS: Record<string, string> = {
+  manual: '手动创建',
+  skillhub: 'SkillHub',
+  modelscope: '魔搭',
+  mcp: '手动 MCP',
+  openapi: 'OpenAPI',
+};
 
 export default function CapabilityDetailDrawer({
   capability,
@@ -18,8 +27,10 @@ export default function CapabilityDetailDrawer({
   onChanged: () => void;
   onUpload: (capability: Capability) => void;
 }) {
+  const {token} = theme.useToken();
   if (!capability) return null;
   const meta = capabilityMeta(capability.kind);
+  const sourceType = capability.source_type ?? 'manual';
   return (
     <DetailDrawer
       open={open}
@@ -38,6 +49,33 @@ export default function CapabilityDetailDrawer({
         {key: 'publisher', label: '发布者', children: capability.publisher},
         {key: 'status', label: '状态', children: <StatusTag status={capability.status} />},
         {key: 'summary', label: '摘要', children: capability.summary ?? '—', span: 2},
+        {
+          key: 'source',
+          label: '来源',
+          children: (
+            <Space size={4} wrap>
+              <Tag color={sourceType === 'manual' ? 'default' : 'blue'}>
+                {SOURCE_LABELS[sourceType] ?? sourceType}
+              </Tag>
+              {capability.source_external_id && (
+                <Typography.Text code style={{fontSize: token.fontSizeSM}}>
+                  {capability.source_external_id}
+                </Typography.Text>
+              )}
+              {capability.source_license && (
+                <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                  许可：{capability.source_license}
+                </Typography.Text>
+              )}
+              {capability.upstream_version && (
+                <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                  上游版本：{capability.upstream_version}
+                </Typography.Text>
+              )}
+            </Space>
+          ),
+          span: 2,
+        },
         {key: 'id', label: '能力 ID', children: <Typography.Text code>{capability.capability_id}</Typography.Text>, span: 2},
       ]} />
       <Typography.Title level={2} style={{marginTop: 24}}>版本历史</Typography.Title>

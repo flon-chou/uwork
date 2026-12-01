@@ -149,12 +149,12 @@ describe('VersionUploadWizard 三分类报错文案', () => {
   }
 
   it('缺清单 → CAPABILITY_MANIFEST_MISSING 文案', async () => {
-    await uploadWithError('CAPABILITY_MANIFEST_MISSING', '制品缺少根目录清单 manifest.json');
+    await uploadWithError('CAPABILITY_MANIFEST_MISSING', '制品缺少根目录清单 capability.json');
     expect(screen.getByText(/解析失败（缺清单）/)).toBeInTheDocument();
   });
 
   it('字段非法 → CAPABILITY_MANIFEST_INVALID 文案', async () => {
-    await uploadWithError('CAPABILITY_MANIFEST_INVALID', 'manifest.json 缺必填字段或非字符串：name');
+    await uploadWithError('CAPABILITY_MANIFEST_INVALID', 'capability.json 缺必填字段或非字符串：capability_id');
     expect(screen.getByText(/解析失败（字段非法）/)).toBeInTheDocument();
   });
 

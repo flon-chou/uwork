@@ -30,6 +30,14 @@ function renderMarket(entry: string) {
 }
 
 describe('CapabilityMarketPage', () => {
+  it('三类 Tab 均带类型图标', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => emptyListResponse()));
+    renderMarket('/ops/capability-market');
+
+    const tablist = await screen.findByRole('tablist');
+    expect(tablist.querySelectorAll('.ant-tabs-tab-btn svg')).toHaveLength(3);
+  });
+
   it('URL tab=skills 决定默认 Tab 与固定 kind 请求', async () => {
     const fetchMock = vi.fn(async () => emptyListResponse());
     vi.stubGlobal('fetch', fetchMock);

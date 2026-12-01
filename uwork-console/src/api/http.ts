@@ -104,6 +104,8 @@ export interface RequestOptions {
   token?: string | null;
   /** 文件上传等原始体 */
   rawBody?: BodyInit;
+  /** 自定义请求头（如第三方同步/导入的 Idempotency-Key，§3.17） */
+  headers?: Record<string, string>;
   /**
    * 401 不按「会话失效」处理：不清令牌、不跳登录，把服务端问题体原样抛给调用方。
    * 仅用于自身以 401 表达业务否定的端点（如运营改密的旧密码错误，软件设计 §7.8）。
@@ -114,7 +116,7 @@ export interface RequestOptions {
 export async function request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
   const domain = currentDomain();
   const token = options.token === undefined ? accessToken(domain) : options.token;
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {...options.headers};
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }

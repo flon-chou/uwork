@@ -15,10 +15,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.ObjectMapper;
 
-/** 制品结构扫描（T11 制品-1）：分块读取逐块检查、超限读取期间拒绝、受限子进程内存稳定。 */
+/** 制品结构扫描（T11 制品-1＋T2 统一 capability.json 契约）：分块读取逐块检查、超限读取期间拒绝、受限子进程内存稳定。 */
 class ArtifactScannerTest {
 
-    private final ArtifactScanner scanner = new ArtifactScanner(new ObjectMapper());
+    private final ArtifactScanner scanner =
+            new ArtifactScanner(new ObjectMapper(), new CapabilityIconRegistry());
 
     private static byte[] zipOf(java.util.Map<String, String> entries) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -31,8 +32,9 @@ class ArtifactScannerTest {
         return out.toByteArray();
     }
 
-    private static String manifest(String kind, String version) {
-        return "{\"kind\":\"" + kind + "\",\"name\":\"demo\",\"version\":\"" + version + "\"}";
+    private static String capabilityJson(String kind, String version) {
+        return "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"" + kind
+                + "\",\"version\":\"" + version + "\",\"display_name\":\"demo\"}";
     }
 
     /** 单条目即超限（zip 炸弹）：读取期间拒绝（不解压完才检查）。 */
@@ -40,7 +42,8 @@ class ArtifactScannerTest {
     void singleOversizedEntryRejectedDuringRead() throws Exception {
         // ~300MB 的零字节序列压缩后极小（解压炸弹形态）
         byte[] bomb = zipOf(java.util.Map.of(
-                "manifest.json", manifest("skill", "1.0.0"),
+                "capability.json", capabilityJson("skill", "1.0.0"),
+                "SKILL.md", "# demo",
                 "data/blob.bin", "0".repeat(300 * 1024 * 1024)));
         long startedAt = System.currentTimeMillis();
         assertThatThrownBy(() -> scanner.scan(bomb, "skill"))
@@ -54,7 +57,8 @@ class ArtifactScannerTest {
     @Test
     void cumulativeOverflowRejectedDuringRead() throws Exception {
         java.util.Map<String, String> entries = new java.util.LinkedHashMap<>();
-        entries.put("manifest.json", manifest("skill", "1.0.0"));
+        entries.put("capability.json", capabilityJson("skill", "1.0.0"));
+        entries.put("SKILL.md", "# demo");
         for (int i = 0; i < 40; i++) {
             entries.put("data/file-" + i + ".bin", "7".repeat(8 * 1024 * 1024)); // 累计 320MB
         }
@@ -71,18 +75,21 @@ class ArtifactScannerTest {
         }
         deep.append("leaf.txt");
         assertThatThrownBy(() -> scanner.scan(zipOf(java.util.Map.of(
-                        "manifest.json", manifest("skill", "1.0.0"), deep.toString(), "x")),
+                        "capability.json", capabilityJson("skill", "1.0.0"),
+                        "SKILL.md", "# demo", deep.toString(), "x")),
                 "skill"))
                 .hasMessageContaining("深度");
         assertThatThrownBy(() -> scanner.scan(zipOf(java.util.Map.of(
-                        "manifest.json", manifest("skill", "1.0.0"), "../escape.txt", "x")),
+                        "capability.json", capabilityJson("skill", "1.0.0"),
+                        "SKILL.md", "# demo", "../escape.txt", "x")),
                 "skill"))
                 .hasMessageContaining("越界路径");
     }
 
     @Test
     void corruptCentralDirectoryRejected() throws Exception {
-        byte[] archive = zipOf(java.util.Map.of("manifest.json", manifest("skill", "1.0.0")));
+        byte[] archive = zipOf(java.util.Map.of(
+                "capability.json", capabilityJson("skill", "1.0.0"), "SKILL.md", "# demo"));
         // 破坏中央目录签名区
         for (int i = archive.length - 40; i < archive.length; i++) {
             archive[i] = 0x11;
@@ -94,19 +101,85 @@ class ArtifactScannerTest {
     @Test
     void manifestMissingOrKindMismatchRejected() throws Exception {
         assertThatThrownBy(() -> scanner.scan(zipOf(java.util.Map.of("readme", "x")), "skill"))
-                .hasMessageContaining("manifest.json");
+                .hasMessageContaining("capability.json");
         assertThatThrownBy(() -> scanner.scan(
-                zipOf(java.util.Map.of("manifest.json", manifest("plugin", "1.0.0"))), "skill"))
+                zipOf(java.util.Map.of("capability.json", capabilityJson("plugin", "1.0.0"))),
+                "skill"))
                 .hasMessageContaining("kind");
     }
 
-    /** 合法制品扫描通过（分块读取不破坏正常路径）。 */
+    /** T2 统一契约：缺 capability.json 与缺类型入口文件分别拒绝。 */
+    @Test
+    void requiresCapabilityJsonAndTypeEntryFile() throws Exception {
+        byte[] missing = zipOf(java.util.Map.of("SKILL.md", "# demo"));
+        assertThatThrownBy(() -> scanner.scan(missing, "skill"))
+                .hasMessageContaining("capability.json");
+
+        byte[] noEntry = zipOf(java.util.Map.of("capability.json", capabilityJson("skill", "1.0.0")));
+        assertThatThrownBy(() -> scanner.scan(noEntry, "skill"))
+                .hasMessageContaining("SKILL.md");
+
+        byte[] connectorNoEntry =
+                zipOf(java.util.Map.of("capability.json", capabilityJson("connector", "1.0.0")));
+        assertThatThrownBy(() -> scanner.scan(connectorNoEntry, "connector"))
+                .hasMessageContaining("connector.json");
+    }
+
+    /** T2：capability_id 格式与 icon_key 白名单校验。 */
+    @Test
+    void capabilityIdAndIconKeyValidated() throws Exception {
+        String badId = "{\"capability_id\":\"SK-123!\",\"kind\":\"skill\",\"version\":\"1.0.0\","
+                + "\"display_name\":\"demo\"}";
+        assertThatThrownBy(() -> scanner.scan(
+                zipOf(java.util.Map.of("capability.json", badId, "SKILL.md", "# demo")), "skill"))
+                .hasMessageContaining("capability_id");
+
+        String badIcon = "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"skill\",\"version\":\"1.0.0\","
+                + "\"display_name\":\"demo\",\"icon_key\":\"http://evil/x.png\"}";
+        assertThatThrownBy(() -> scanner.scan(
+                zipOf(java.util.Map.of("capability.json", badIcon, "SKILL.md", "# demo")), "skill"))
+                .hasMessageContaining("icon_key");
+
+        String badSource = "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"skill\",\"version\":\"1.0.0\","
+                + "\"display_name\":\"demo\",\"source\":{\"type\":\"skillhub\"}}";
+        assertThatThrownBy(() -> scanner.scan(
+                zipOf(java.util.Map.of("capability.json", badSource, "SKILL.md", "# demo")), "skill"))
+                .hasMessageContaining("source");
+    }
+
+    /** 合法制品扫描通过（分块读取不破坏正常路径）；icon_key 命中白名单可通过。 */
     @Test
     void validArchivePassesWithBoundedManifest() throws Exception {
+        String withIcon = "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"skill\",\"version\":\"1.2.0\","
+                + "\"display_name\":\"demo\",\"icon_key\":\"skillhub\"}";
         var result = scanner.scan(zipOf(java.util.Map.of(
-                "manifest.json", manifest("skill", "1.2.0"), "SKILL.md", "# demo")), "skill");
+                "capability.json", withIcon, "SKILL.md", "# demo")), "skill");
         assertThat(result.entryCount()).isEqualTo(2);
-        assertThat(result.manifestJson()).contains("\"verdict\":\"structural-pass\"");
+        assertThat(result.capabilityJson()).contains("\"verdict\":\"structural-pass\"");
+    }
+
+    /** 插件包：plugin.json 组件清单必含 skills[]/connectors[]（元素含 capability_id/version/path/compat_range）。 */
+    @Test
+    void pluginPackageRequiresComponentDeclaration() throws Exception {
+        String pluginJson = "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\",\"version\":\"1.0.0\","
+                + "\"path\":\"skills/demo\",\"compat_range\":\">=1.0.0\"}],\"connectors\":[]}";
+        var ok = scanner.scan(zipOf(java.util.Map.of(
+                "capability.json", capabilityJson("plugin", "1.0.0"),
+                "plugin.json", pluginJson)), "plugin");
+        assertThat(ok.capabilityJson()).contains("\"verdict\":\"structural-pass\"");
+
+        String missingField = "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\",\"version\":\"1.0.0\"}],"
+                + "\"connectors\":[]}";
+        assertThatThrownBy(() -> scanner.scan(zipOf(java.util.Map.of(
+                "capability.json", capabilityJson("plugin", "1.0.0"),
+                "plugin.json", missingField)), "plugin"))
+                .hasMessageContaining("path");
+
+        String noGroups = "{}";
+        assertThatThrownBy(() -> scanner.scan(zipOf(java.util.Map.of(
+                "capability.json", capabilityJson("plugin", "1.0.0"),
+                "plugin.json", noGroups)), "plugin"))
+                .hasMessageContaining("skills");
     }
 
     /** 受限子进程内存稳定（T11：资源边界测试在受限子进程内执行，不能让整机 OOM）：
@@ -114,7 +187,8 @@ class ArtifactScannerTest {
     @Test
     void boundedSubprocessRejectsBombWithoutOom(@TempDir Path workDir) throws Exception {
         byte[] bomb = zipOf(java.util.Map.of(
-                "manifest.json", manifest("skill", "1.0.0"),
+                "capability.json", capabilityJson("skill", "1.0.0"),
+                "SKILL.md", "# demo",
                 "data/blob.bin", "0".repeat(300 * 1024 * 1024)));
         Path bombPath = workDir.resolve("bomb.zip");
         Files.write(bombPath, bomb);
@@ -126,7 +200,9 @@ class ArtifactScannerTest {
                         byte[] archive = Files.readAllBytes(Path.of(args[0]));
                         try {
                             var mapper = new tools.jackson.databind.ObjectMapper();
-                            new com.uwork.server.catalog.service.ArtifactScanner(mapper).scan(archive, "skill");
+                            new com.uwork.server.catalog.service.ArtifactScanner(
+                                    mapper, new com.uwork.server.catalog.service.CapabilityIconRegistry())
+                                    .scan(archive, "skill");
                             System.exit(0); // 未拒绝＝错误
                         } catch (IllegalArgumentException e) {
                             System.out.println("rejected:" + e.getMessage());

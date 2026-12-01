@@ -223,6 +223,53 @@ function customEvent(name: string, extra: Record<string, unknown>): StreamEvent 
   return { type: `CUSTOM:${name}`, name, ...extra };
 }
 
+/** AskUser 问答载荷白名单（官方 AskUserParams 安全子集；五轮反馈 §5.4）。
+
+  只留 question/header/context/options{label,description}/multi_select；
+  preview 与其余键不进 renderer；非法 JSON/形状返回 null（无载荷降级）。
+*/
+export function askQuestionsOf(rawInput: string): Array<{
+  question: string; header: string; context: string | null;
+  options: Array<{ label: string; description: string }>; multi_select: boolean;
+}> | null {
+  try {
+    const parsed = JSON.parse(rawInput) as Record<string, unknown>;
+    const questions = parsed.questions;
+    if (!Array.isArray(questions) || questions.length === 0) return null;
+    const picked: Array<{
+      question: string; header: string; context: string | null;
+      options: Array<{ label: string; description: string }>; multi_select: boolean;
+    }> = [];
+    for (const item of questions) {
+      if (typeof item !== "object" || item === null) return null;
+      const record = item as Record<string, unknown>;
+      const question = typeof record.question === "string" ? record.question : "";
+      const header = typeof record.header === "string" ? record.header : "";
+      if (question === "" || header === "") return null;
+      const rawOptions = record.options;
+      if (!Array.isArray(rawOptions)) return null;
+      const options = rawOptions.flatMap((option) => {
+        if (typeof option !== "object" || option === null) return [];
+        const opt = option as Record<string, unknown>;
+        const label = typeof opt.label === "string" ? opt.label : "";
+        const description = typeof opt.description === "string" ? opt.description : "";
+        return label !== "" ? [{ label, description }] : [];
+      });
+      if (options.length === 0) return null;
+      picked.push({
+        question,
+        header,
+        context: typeof record.context === "string" ? record.context : null,
+        options,
+        multi_select: record.multi_select === true,
+      });
+    }
+    return picked;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 单条官方归一事件 → 零或多条 renderer 安全事件。
  * 这是 main → renderer 事件通道的唯一投影出口。
@@ -312,7 +359,20 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
     return events;
   }
   if (type === "REQUIRE_EXTERNAL_EXECUTION") {
-    return [customEvent("chat_awaiting_external", { reply_id: raw.reply_id })];
+    // AskUser 问答载荷（2026-12-01 五轮反馈）：显式白名单挑选 question/header/
+    // context/options{label,description}/multi_select（preview 不进 renderer）；
+    // 非 AskUser 的 external 维持仅 reply_id，原始 tool_calls 不外发。
+    const calls = Array.isArray(raw.tool_calls) ? raw.tool_calls : [];
+    const replyId = typeof raw.reply_id === "string" ? raw.reply_id : "";
+    const asks = calls.flatMap((item) => {
+      const call = toolCallOf(item);
+      if (call === null || call.name !== "AskUser") return [];
+      const questions = askQuestionsOf(call.input);
+      if (questions === null) return [];
+      return [{ tool_call_id: call.id, questions }];
+    });
+    if (asks.length === 0) return [customEvent("chat_awaiting_external", { reply_id: replyId })];
+    return [customEvent("chat_awaiting_external", { reply_id: replyId, asks })];
   }
   if (type === "USER_CONFIRM_RESULT") {
     // 只留 type/reply_id 与被确认的 tool_call id 列表（renderer 据此只翻转本次提交的权限块）；

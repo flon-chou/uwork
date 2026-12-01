@@ -2,6 +2,7 @@ package com.uwork.server.catalog.dao;
 
 import com.uwork.server.catalog.model.CapabilityVersionDO;
 import com.uwork.server.catalog.model.CapabilityDO;
+import com.uwork.server.catalog.model.CapabilityListRow;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.Optional;
@@ -77,6 +78,65 @@ public class CapabilityRepository {
                         + " ORDER BY created_at DESC, capability_id",
                 CAPABILITY_MAPPER,
                 kind == null || kind.isBlank() ? new Object[0] : new Object[] {kind});
+    }
+
+    /**
+     * 管理面列表查询（§3.17：keyword 对 display_name/summary LIKE；source＝source_type；
+     * category＝category_code，`unclassified` 哨兵＝IS NULL；sort latest＝created_at desc、name＝display_name asc）。
+     */
+    public List<CapabilityListRow> listCapabilityRows(
+            String kind, String status, String keyword, String source, String category, String sort) {
+        StringBuilder sql = new StringBuilder("SELECT " + CAPABILITY_COLUMNS
+                + ", category_code, requires_credential FROM business_capability");
+        List<String> conditions = new java.util.ArrayList<>();
+        List<Object> args = new java.util.ArrayList<>();
+        if (cn.hutool.core.util.StrUtil.isNotBlank(kind)) {
+            conditions.add("kind = ?");
+            args.add(kind);
+        }
+        if (cn.hutool.core.util.StrUtil.isNotBlank(status)) {
+            conditions.add("status = ?");
+            args.add(status);
+        }
+        if (cn.hutool.core.util.StrUtil.isNotBlank(keyword)) {
+            conditions.add("(display_name LIKE ? OR summary LIKE ?)");
+            String pattern = "%" + keyword.trim() + "%";
+            args.add(pattern);
+            args.add(pattern);
+        }
+        if (cn.hutool.core.util.StrUtil.isNotBlank(source)) {
+            conditions.add("source_type = ?");
+            args.add(source);
+        }
+        if (cn.hutool.core.util.StrUtil.isNotBlank(category)) {
+            if ("unclassified".equals(category)) {
+                conditions.add("category_code IS NULL");
+            } else {
+                conditions.add("category_code = ?");
+                args.add(category);
+            }
+        }
+        if (!conditions.isEmpty()) {
+            sql.append(" WHERE ").append(String.join(" AND ", conditions));
+        }
+        sql.append("name".equals(sort)
+                ? " ORDER BY display_name ASC, capability_id"
+                : " ORDER BY created_at DESC, capability_id");
+        return jdbc.query(
+                sql.toString(),
+                (rs, i) -> new CapabilityListRow(
+                        CAPABILITY_MAPPER.mapRow(rs, i),
+                        rs.getString("category_code"),
+                        rs.getInt("requires_credential") != 0),
+                args.toArray());
+    }
+
+    /** 「需授权」标记回写（连接器上传扫描后按 connector.json 的 key_ref 清单更新）。 */
+    public int updateRequiresCredential(String capabilityId, boolean required) {
+        return jdbc.update(
+                "UPDATE business_capability SET requires_credential = ? WHERE capability_id = ?",
+                required ? 1 : 0,
+                capabilityId);
     }
 
     /** 来源寻址（§3.17 (source_type,source_external_id) 唯一；同步重复判定与 exists 标记）。 */

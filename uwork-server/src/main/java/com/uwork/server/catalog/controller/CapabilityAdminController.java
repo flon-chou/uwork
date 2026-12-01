@@ -4,6 +4,7 @@ import com.uwork.server.catalog.service.ExpertAdminService;
 import com.uwork.server.catalog.dto.CapabilityDtos;
 import com.uwork.server.catalog.service.CapabilityAdminService;
 import com.uwork.server.catalog.model.CapabilityDO;
+import com.uwork.server.catalog.model.CapabilityListRow;
 import com.uwork.server.catalog.model.CapabilityVersionDO;
 import com.uwork.server.catalog.dto.CapabilityDtos.CapabilityCreateRequest;
 import jakarta.validation.Valid;
@@ -49,19 +50,28 @@ public class CapabilityAdminController {
     Map<String, Object> list(
             @RequestParam(required = false) String kind,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String source,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false, defaultValue = "latest") String sort,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         service.requireStatus(status);
         int capped = Math.min(Math.max(1, size), 100);
-        List<CapabilityDO> rows = repository.listCapabilities(kind).stream()
-                .filter(row -> status == null || status.isBlank() || row.status().equals(status))
-                .toList();
+        List<CapabilityListRow> rows = repository.listCapabilities(kind, status, keyword, source, category, sort);
         List<Map<String, Object>> items = rows.stream()
                 .skip((long) Math.max(0, page) * capped)
                 .limit(capped)
-                .map(row -> capabilityView(row, true))
+                .map(this::listItemView)
                 .toList();
         return Map.of("items", items, "page", page, "size", capped, "total", rows.size());
+    }
+
+    private Map<String, Object> listItemView(CapabilityListRow row) {
+        Map<String, Object> view = capabilityView(row.capability(), true);
+        view.put("category_code", row.categoryCode());
+        view.put("requires_credential", row.requiresCredential());
+        return view;
     }
 
     @PostMapping(value = "/capabilities/{id}/versions", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

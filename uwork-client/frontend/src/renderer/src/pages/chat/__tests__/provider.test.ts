@@ -228,3 +228,44 @@ describe("UWorkChatProvider", () => {
     expect(await response.text()).toContain("REQUEST_COMPLETE");
   });
 });
+
+// ---------------------------------------------------------------------------
+// 五轮反馈：chat_awaiting_external 携 AskUser 载荷 → ask 待答块
+// ---------------------------------------------------------------------------
+
+describe("AskUser ask 块归并（五轮反馈）", () => {
+  it("asks 载荷 → ask pending 块＋lifecycle awaiting_external_result", () => {
+    let state = emptyStreamState();
+    state = applyStreamEnvelope(state, envelope(1, { type: "REPLY_START", reply_id: "r-9", session_id: "s-1", name: "a1" }));
+    state = applyStreamEnvelope(state, envelope(2, {
+      type: "CUSTOM:chat_awaiting_external", reply_id: "r-9",
+      asks: [{
+        tool_call_id: "t9",
+        questions: [{
+          question: "选哪个方案？", header: "方案", context: null,
+          options: [{ label: "A", description: "方案A" }, { label: "B", description: "方案B" }],
+          multi_select: false,
+        }],
+      }],
+    }));
+    const message = state.messages[0]?.message;
+    expect(message?.lifecycle).toBe("awaiting_external_result");
+    const ask = message?.blocks.find((block) => block.type === "ask");
+    expect(ask).toBeDefined();
+    expect(ask).toMatchObject({
+      type: "ask", tool_call_id: "t9", state: "pending",
+      questions: [expect.objectContaining({ question: "选哪个方案？", header: "方案" })],
+    });
+  });
+
+  it("无 asks 的外部等待维持仅 lifecycle 迁移（兼容非 AskUser external）", () => {
+    let state = emptyStreamState();
+    state = applyStreamEnvelope(state, envelope(1, { type: "REPLY_START", reply_id: "r-9", session_id: "s-1", name: "a1" }));
+    state = applyStreamEnvelope(state, envelope(2, {
+      type: "CUSTOM:chat_awaiting_external", reply_id: "r-9",
+    }));
+    const message = state.messages[0]?.message;
+    expect(message?.lifecycle).toBe("awaiting_external_result");
+    expect(message?.blocks.some((block) => block.type === "ask")).toBe(false);
+  });
+});

@@ -55,14 +55,27 @@ SENSITIVE_FILE_DENY_PATTERNS: tuple[str, ...] = (
     "*id_rsa*",
     "*.pem",
 )
-# Bash 子串硬 deny（§8.5）
-BASH_SUBSTRING_DENY: tuple[str, ...] = (".ssh", ".aws", "id_rsa", "Keychains")
+# Bash 子串硬 deny（§8.5；platform.db/engine.db＝2026-12-01 五轮反馈安全项：
+# 防模型经 Bash sqlite3 dump 账号库旁路附件可见性门）
+BASH_SUBSTRING_DENY: tuple[str, ...] = (
+    ".ssh",
+    ".aws",
+    "id_rsa",
+    "Keychains",
+    "platform.db",
+    "engine.db",
+)
 # Glob 名称搜索 ask（US-CLI-14 样本 6 用户确认语义；不覆盖其他硬 deny）
 GLOB_ASK_PATTERNS: tuple[str, ...] = ("*.pem",)
 
 
 def data_root_deny_patterns(data_root: Path) -> list[str]:
-    """数据根派生禁区（§8.5）：能力目录两级、账号能力目录、记忆根。"""
+    """数据根派生禁区（§8.5）：能力目录两级、账号能力目录、记忆根、账号 DB。
+
+    账号 DB 两条为 2026-12-01 五轮反馈安全项：`accounts/*/platform.db*`、
+    `accounts/*/engine.db*`（含 -wal/-shm）hard deny，防模型经 Read 直读
+    账号库（附件可见性门旁路，engine.db 实证）；allow 规则不可覆盖。
+    """
     accounts_root = runtime_paths.accounts_root()
     capabilities = data_root / "capabilities"
     return [
@@ -72,6 +85,8 @@ def data_root_deny_patterns(data_root: Path) -> list[str]:
         str(accounts_root / "*/capabilities"),
         str(accounts_root / "*/memory/*"),
         str(accounts_root / "*/memory"),
+        str(accounts_root / "*/platform.db*"),
+        str(accounts_root / "*/engine.db*"),
     ]
 
 

@@ -1268,6 +1268,8 @@ CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id �
   stop_reason TEXT,
   expires_at TEXT,
   local_version INTEGER NOT NULL DEFAULT 1,  -- 本地执行版本（术语表 A.2.4）：本地状态 CAS 轴，每次状态更新递增；与云端 state_version 不同轴，互不充当对方 CAS 值
+  worked_ms INTEGER NOT NULL DEFAULT 0,     -- 净执行时长累计毫秒（术语表 A.2.4，2026-12-01 五轮反馈登记）：挂起等待不计，user_version=2 迁移段新增
+  segment_started_at TEXT,                  -- 当前段起点墙钟（执行段内为段起点；段外挂起/终态为 NULL），user_version=2 迁移段新增
   close_intent TEXT,                        -- 统一封账（RoundCloseCoordinator）意图标记；batch unknown 不可达时保留
   close_finished_reason TEXT,
   started_at TEXT NOT NULL,
@@ -1401,6 +1403,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 ```
 
 **聊天执行域一次性迁移（2026-11-29 聊天窗口重设计登记；`db.py` 唯一实现）**：以 `PRAGMA user_version` 为门，`user_version>=1` 的既有账号库直接返回，不重放整段 schema；新库单事务建表并置 `user_version=1`。既有账号库升级在同一事务内完成：① 旧 `business_pending_reply` 重命名后建新表复制——旧 `status='pending'`→`run_state='running'`，旧 `status='interrupted'`→`run_state='terminal'`＋`close_finished_reason='interrupted'`，旧 `status='committed'`→`run_state='terminal'`＋`close_finished_reason='completed'`；`batch_state` 置 `'unknown'`、`admission_status` 置 `'accepted'`，`batch_state` 由启动恢复核对（[聊天窗口重设计](chat-window-redesign-2026-11.md) §11.5 `RoundRecoveryService`）；旧 `committed_at` 列值迁入 `terminal_at`；删除旧 `status`/`billed_msg_ids` 列。② 旧空间墓碑（`business_space.deleted_at` 非空）迁移为 `status='archived'` 并清空 `deleted_at`/`purge_after`——30 天回收站作废后不留隐形软删行（§8.15 删除裁定）。③ 新增 `business_chat_dispatch`/`business_chat_attachment`/`business_chat_attachment_ref`/`business_attachment_grant` 四表。
+
+**聊天执行域增量迁移 `user_version=2`（2026-12-01 五轮反馈登记；`db.py` 同一实现内的后续迁移段）**：`user_version>=2` 直接返回；`user_version<2` 的库（含刚建好的 v1 新库与既有账号库）在同一事务内对 `business_pending_reply` 执行 `ALTER TABLE ADD COLUMN worked_ms INTEGER NOT NULL DEFAULT 0` 与 `ALTER TABLE ADD COLUMN segment_started_at TEXT` 两条，随后置 `user_version=2`；无数据行改写、单事务、失败整体回滚。真机账号库升级前整目录备份＋SHA-256 登记，失败从备份恢复（非重建）。
 
 ## 2.8 第三方与官方表的豁免边界
 
@@ -3124,6 +3128,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | GET | `/v1/chat/{session_id}/history` | 官方历史分页（参数 `before/limit`）；编辑锁内返回 409 `CHAT_EDIT_CONFLICT`（不返回半截断历史）；官方不可达 502 |
 | PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型：按 `model_id` 解析配置并切官方会话模型（US-CLI-29：官方 PATCH 整对象替换——类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |
 | POST | `/v1/chat/{session_id}/resume` | 多工具原子 resume：先原子校验全部决定（ID 集合＋request digest＋官方工具快照），再获取云端执行容量，最后调官方 `/chat/`；判重只依据官方持久状态，不读内存 replay log |
+| POST | `/v1/chat/{session_id}/answer` | AskUser 问答原子回投（2026-12-01 五轮反馈登记，编排见聊天窗口设计 §10.6）：请求体 `{agent_id, reply_id, answers:[{question, selected[], other?}]}`（extra=forbid，422 由 `_parse` 统一）；per-session 锁→官方 status/history 全量→收集尾部 `state=submitted` 且 `name=="AskUser"` 的 tool_calls→整包校验（ID 集合＋question 集合与官方 `AskUserParams` 一致）→云端准入（复用 resume `_acquire_running`）→`ExternalExecutionResultEvent`（`execution_results` 携 `AskUserMetadata` 形状 metadata）→官方 `/chat/`（send/resume/answer 三入口统一带 `client_builtin_tools=["AskUser"]`）→`transition(RESUMED)`；失败重读 applied 分类复用 resume 形制；体态六态同 resume、HTTP 恒 200 |
 | POST | `/v1/chat/{session_id}/interrupt` | 官方 interrupt＋统一封账（`RoundCloseCoordinator`；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
 | GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读：校验 session 归属；nonbillable/admission_rejected 直接返回本地，batch yes 调云端轮读（§5.5.2 协议登记），unknown 返回 syncing（本地 batch yes 而云端 404 时报 syncing/error，不改判 nonbillable） |
 | POST/DELETE | `/v1/chat/attachments` · `/v1/chat/attachments/{id}` | 附件登记/移除（引用式落点：main `realpath+lstat` 归一；目录/指向目录的 symlink 返回 `directory_detected` 引导绑定空间；渲染层只收 attachment_id 与安全元数据，路径不出内核/main） |
@@ -3137,7 +3142,9 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | DELETE | `/v1/sessions/{session_id}` | 任务永久删除（§8.15）：官方删除＋本地关联/附件/授权/dispatch/终态 pending 清理；账单、账本与审计保留；重复删除返回 204；阻塞 409 `SPACE_DELETE_BLOCKED`（reason=in_flight/editing/settling）；外部托管会话 409 `MANAGED_SESSION_DELETE_FORBIDDEN`；官方删除不可达/本地清理失败 503（可重试） |
 | DELETE | `/v1/spaces/{space_id}` | 空间永久删除（§8.15）：请求体必须 `{confirm:true}`，级联永久删除其下全部任务/绑定/记忆；重复删除返回 204；请求体未带 `{confirm:true}` 422 `SPACE_DELETE_CONFIRM_REQUIRED`；组织空间 409 `SPACE_DELETE_FORBIDDEN`（reason=organization）；任一任务阻塞 409 `SPACE_DELETE_BLOCKED`（reason=in_flight/editing/settling）；官方删除不可达/本地清理失败 503（可重试） |
 
-**resume 结果以响应体表达（2026-12-01 修复轮登记）**：`POST /v1/chat/{session_id}/resume` 恒 HTTP 200，结果以响应体 `status` 六态表达（`dispatched`／`dispatched_pending_validation`／`waiting_admission`／`already_applied`／`conflict`／`interrupted`），`conflict`／`waiting_admission` 附 `code`（`CHAT_PERMISSION_CONFLICT`／`CHAT_ADMISSION_WAIT`／`CHAT_ADMISSION_UNKNOWN`，实现为 `chat_hitl.HitlResumeResult`）；renderer 须按体态分支处理，不得仅凭 HTTP 200 判成功。
+**resume 结果以响应体表达（2026-12-01 修复轮登记）**：`POST /v1/chat/{session_id}/resume` 恒 HTTP 200，结果以响应体 `status` 六态表达（`dispatched`／`dispatched_pending_validation`／`waiting_admission`／`already_applied`／`conflict`／`interrupted`），`conflict`／`waiting_admission` 附 `code`（`CHAT_PERMISSION_CONFLICT`／`CHAT_ADMISSION_WAIT`／`CHAT_ADMISSION_UNKNOWN`，实现为 `chat_hitl.HitlResumeResult`）；renderer 须按体态分支处理，不得仅凭 HTTP 200 判成功。`POST /v1/chat/{session_id}/answer` 体态同口径（2026-12-01 五轮反馈登记）。
+
+**附件投影与账号 DB 边界（2026-12-01 五轮反馈登记，详见聊天窗口设计 §8.1/§13.3/§13.5）**：附件投影单口径——发送期模型侧文本行＝`[附件] {name}（attachment_id={裸id}，{mime}，{size} 字节）`，块 ID 保留 `attref_<attachment_id>`，`business_chat_attachment_ref.source_block_id` 经构造期 `attachment_id→block_id` 显式映射写入（废文本键查找）；`read_attachment` 只认裸 id（带 `attref_` 前缀＝边界错误＋指引文案，不做前缀剥离兼容），`action=text` 为**文本视图**（可解析 mime 桥接官方 `agentscope.rag` 解析器 Text/PDF/Word/Excel/PPT，range 作用于文本视图 UTF-8 字节；`metadata.text_size` 登记文本视图字节数；`action=data` range 仍作用于原始文件字节）；账号 DB hard deny——`accounts/*/platform.db*`、`accounts/*/engine.db*`（含 `-wal`/`-shm`）入路径 deny 模式、Bash 工具子串 deny `platform.db`/`engine.db`，allow 规则不可覆盖（防模型经 Bash sqlite3 dump 附件表＋Read 直读原文件旁路附件可见性门，engine.db 实证）。
 
 `GET /v1/chat/{session_id}/snapshot` 的 `active_edit` 形状为 `{client_message_id, target_message_id, status=dispatching|unknown}` 或 `null`；`GET /v1/chat/sessions` 的会话项带本地 `delete_block_reason=in_flight/editing/settling/null`、空间项带 `session_count`，供侧栏置灰与删除确认展示——两者都是本地投影，不是删除资格的最终裁决（§8.15）。main 对应 IPC 只代理上述产品端点，唯一例外是官方 `/sessions/{session_id}/stream` SSE relay（§8.13；main 在 IPC 出口做渲染层安全投影，原始工具输入/结果、权限请求载荷与未知字段不进渲染层）。
 
@@ -3516,7 +3523,7 @@ buffer  = min(0.20, trigger - 0.05)
 - 落点=**引用式**（已裁 2026-11-06）：大文件不复制入数据根；附件元数据落本地表 `business_chat_attachment`（§2.7.2：real_path/device_id/file_identity=canonical path＋device＋平台文件 id/inode＋size/mtime_ns；owner 为 draft/session，首轮发送原子迁移）、消息引用落 `business_chat_attachment_ref`（按官方消息块 ID 关联，显式 `attref_<attachment_id>` 块，不解析文本前缀）；渲染层只收 attachment_id 与安全元数据，路径不出 main/内核。
 - 上限：每 owner **50 项活跃引用**（selected/validating/ask_required/ready/attached/checking/stale 计数，denied/removed 不计；同 device+real_path 去重不重复计数）超限报 `ATTACHMENT_LIMIT`；单文件不设硬上限，**不设固定 1GB 警告**（2026-11-29 聊天窗口重设计修订，原「超 1GB 提示一次」废止——引用式落点无复制成本，固定容量提示不构成安全边界）。
 - **失效探测**：发送前、预览、系统打开、会话重开时重验存在性/文件身份/策略（状态迁移见 [聊天窗口重设计](chat-window-redesign-2026-11.md) §13.2）；身份变化置 stale、权限变化置 ask/denied（`ATTACHMENT_STALE`/`ATTACHMENT_DENIED`），界面明确提示，不静默发送；不做高频轮询。
-- **模型读取**：官方 Toolkit 产品工具 `read_attachment`（输入 `attachment_id/action/range/encoding`；action 仅 metadata/text/data，range 为字节区间 `[start,end)`；只接受当前 account+session owner 可见 ID）；单次输出上限 **1 MiB 已经校准锁定（2026-11-30，≥4 MiB 实测，见 tests/test_attachment_output_calibration.py）**（不开放配置面）；每轮向官方 PermissionEngine 注入 tool-specific deny/ask，用户允许仅本次、官方 `rules=[]`。
+- **模型读取**：官方 Toolkit 产品工具 `read_attachment`（输入 `attachment_id/action/range/encoding`；action 仅 metadata/text/data，range 为字节区间 `[start,end)`；只接受当前 account+session owner 可见 ID）；单次输出上限 **1 MiB 已经校准锁定（2026-11-30，≥4 MiB 实测，见 tests/test_attachment_output_calibration.py）**（不开放配置面）；每轮向官方 PermissionEngine 注入 tool-specific deny/ask，用户允许仅本次、官方 `rules=[]`。**2026-12-01 五轮反馈口径同步**（详见 §8.14 附件投影与聊天窗口设计 §13.5）：只认裸 id（带 `attref_` 前缀＝边界错误＋指引文案，不做前缀剥离兼容）；`action=text` 为文本视图——可解析 mime（Text/PDF/Word/Excel/PPT）桥接官方 `agentscope.rag` 解析器，range 作用于文本视图 UTF-8 字节，`metadata.text_size` 登记文本视图字节数；`action=data` range 仍作用于原始文件字节；解析每次调用执行、不建缓存；OCR 维持延后裁定。
 - **授权闭环**：附件添加/预览/系统打开/预览联网共用单次授权表 `business_attachment_grant`（§2.7.2；nonce 只存哈希、条件更新原子消费、绑定文件身份与策略版本；preview_network 另绑规范化目标 URL 并拒绝 loopback/私网/link-local、重定向逐跳重验）；初版 TTL：attachment_add 60 秒、其余 5 分钟，不开放配置面。
 - **统一权限优先级**：附件添加、工具读取、预览/系统打开均先归一真实路径，再按 hard deny → ask → 原有范围/模式规则判定。硬 deny（含 pem）不可由附件选择/确认覆盖；ask 可经当前操作一次性授权后放行，不提升到长期白名单，也不为后续模型读自动授权。执行读取时仍重新校验，防添加后路径/规则变化。附件路径不注入 working_directories，写原路径仍受写范围约束；审计只记元数据。此优先级不声称修复 §8.5 的 R-1~R-3 官方字符串匹配/只读沙箱局限。
 

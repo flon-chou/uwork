@@ -582,3 +582,26 @@ def test_router_history_official_failure_maps_to_502(tmp_path: Path) -> None:
     response = client.get(f"/v1/chat/{SESSION}/history")
     assert response.status_code == 502
     assert "message" in response.json()["detail"]
+
+
+# ---------------------------------------------------------------------------
+# 五轮反馈：快照 current_round 含净执行时长
+# ---------------------------------------------------------------------------
+
+
+async def test_snapshot_current_round_includes_worked_ms(tmp_path: Path) -> None:
+    """快照 _current_round 增 worked_ms/segment_started_at（本地形状）。"""
+    official = StubOfficial()
+    official.add_assistant("reply-t")
+    official.status_value = "running"
+    _pending(tmp_path, "reply-t", billable=False, batch_state="no")
+    store = PendingReplyStore(_account_dir(tmp_path) / "platform.db")
+    store.begin_segment("reply-t")
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    round_view = snapshot["current_round"]
+    assert round_view is not None
+    assert round_view["worked_ms"] == 0
+    assert round_view["segment_started_at"] is not None
+    store.accumulate("reply-t", 125_000)
+    snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert snapshot["current_round"]["worked_ms"] == 125_000

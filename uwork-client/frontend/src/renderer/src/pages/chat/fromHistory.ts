@@ -8,7 +8,7 @@ ASKING 权限块保持 pending、附件块按投影结果关联、active_edit �
 
 import type { MessageInfo } from "@ant-design/x-sdk";
 import { CHAT_MESSAGE_SCHEMA_VERSION } from "./UWorkChatProvider";
-import type { ChatBlock, ChatMessage, NoticeBlock } from "./UWorkChatProvider";
+import type { AskQuestion, ChatBlock, ChatMessage, NoticeBlock } from "./UWorkChatProvider";
 import type { ChatLifecycle } from "./model";
 
 /** main 安全块形状（消费方自持，ADR-022）。 */
@@ -131,6 +131,18 @@ function toBlock(raw: SafeHistoryBlock): ChatBlock {
         state: str(raw.state) === "denied" ? "denied" : "pending",
         expires_at: typeof raw.expires_at === "string" ? raw.expires_at : null,
       };
+    case "ask": {
+      // AskUser 问答块（五轮反馈）：questions 为 main 白名单子集，renderer 自持形状
+      const questions = Array.isArray(raw.questions)
+        ? (raw.questions as AskQuestion[])
+        : [];
+      return {
+        type: "ask", id,
+        tool_call_id: str(raw.tool_call_id) || id,
+        questions,
+        state: str(raw.state) === "answered" ? "answered" : "pending",
+      };
+    }
     case "attachment":
       return {
         type: "attachment", id,

@@ -237,3 +237,78 @@ describe("CUSTOM 与 error 白名单", () => {
     }, state)).toEqual([{ type: "REPLY_END", reply_id: "r1", finished_reason: "completed" }]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 五轮反馈：REQUIRE_EXTERNAL_EXECUTION 的 AskUser 安全载荷（显式白名单）
+// ---------------------------------------------------------------------------
+
+const ASK_RAW_INPUT = JSON.stringify({
+  questions: [
+    {
+      question: "选哪个方案？", header: "方案", context: "对比两案",
+      options: [
+        { label: "A", description: "方案A", preview: "…原型…" },
+        { label: "B", description: "方案B" },
+      ],
+      multi_select: false,
+    },
+    {
+      question: "何时上线？", header: "时间", context: null,
+      options: [{ label: "本周", description: "本周内" }, { label: "下周", description: "下周内" }],
+      multi_select: true,
+    },
+  ],
+});
+
+describe("AskUser 问答载荷白名单（五轮反馈）", () => {
+  it("AskUser tool_call 投影 asks 载荷：question/header/context/options{label,description}/multi_select；preview 与原始报文不进 renderer", () => {
+    const projected = projectRendererEvent({
+      type: "REQUIRE_EXTERNAL_EXECUTION", reply_id: "r1",
+      tool_calls: [{ type: "tool_call", id: "t9", name: "AskUser", input: ASK_RAW_INPUT }],
+    }, createProjectionState());
+    expect(projected).toHaveLength(1);
+    const event = projected[0] as Record<string, unknown>;
+    expect(event.type).toBe("CUSTOM:chat_awaiting_external");
+    expect(event.reply_id).toBe("r1");
+    const asks = event.asks as Array<Record<string, unknown>>;
+    expect(asks).toEqual([{
+      tool_call_id: "t9",
+      questions: [
+        {
+          question: "选哪个方案？", header: "方案", context: "对比两案",
+          options: [{ label: "A", description: "方案A" }, { label: "B", description: "方案B" }],
+          multi_select: false,
+        },
+        {
+          question: "何时上线？", header: "时间", context: null,
+          options: [{ label: "本周", description: "本周内" }, { label: "下周", description: "下周内" }],
+          multi_select: true,
+        },
+      ],
+    }]);
+    const serialized = JSON.stringify(projected);
+    expect(serialized).not.toContain("preview");
+    expect(serialized).not.toContain(ASK_RAW_INPUT);
+  });
+
+  it("非 AskUser 的 external 维持仅 reply_id；混合 tool_calls 只为 AskUser 出载荷", () => {
+    const onlyBash = projectRendererEvent({
+      type: "REQUIRE_EXTERNAL_EXECUTION", reply_id: "r1",
+      tool_calls: [{ type: "tool_call", id: "t1", name: "client__browser", input: '{"url":"https://x"}' }],
+    }, createProjectionState());
+    expect(onlyBash).toEqual([
+      { type: "CUSTOM:chat_awaiting_external", name: "chat_awaiting_external", reply_id: "r1" },
+    ]);
+
+    const mixed = projectRendererEvent({
+      type: "REQUIRE_EXTERNAL_EXECUTION", reply_id: "r2",
+      tool_calls: [
+        { type: "tool_call", id: "t1", name: "client__browser", input: '{"url":"https://x"}' },
+        { type: "tool_call", id: "t9", name: "AskUser", input: ASK_RAW_INPUT },
+      ],
+    }, createProjectionState());
+    const event = mixed[0] as Record<string, unknown>;
+    expect((event.asks as unknown[]).length).toBe(1);
+    expect(JSON.stringify(mixed)).not.toContain("https://x");
+  });
+});

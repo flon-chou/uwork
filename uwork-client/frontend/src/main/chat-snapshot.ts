@@ -12,6 +12,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  askQuestionsOf,
   maskedToolInputSummary,
   requestDigestOf,
   toolResultTextOf,
@@ -27,7 +28,7 @@ function sha256Hex(text: string): string {
 
 /** renderer 安全块形状（Task 12 reducer 消费；ADR-022 消费方自持类型）。 */
 export interface SafeBlock {
-  type: "text" | "thinking" | "tool" | "permission" | "attachment";
+  type: "text" | "thinking" | "tool" | "permission" | "attachment" | "ask";
   id: string;
   [key: string]: unknown;
 }
@@ -139,6 +140,29 @@ function permissionBlock(call: Record<string, unknown>, replyId: string): SafeBl
   };
 }
 
+/** AskUser parked/已答块（五轮反馈）：questions 白名单；已答凭终态 tool_result 收口。 */
+function askBlockOf(
+  call: Record<string, unknown>,
+  result: Record<string, unknown> | null,
+): SafeBlock {
+  const id = typeof call.id === "string" ? call.id : "";
+  const questions = askQuestionsOf(typeof call.input === "string" ? call.input : "");
+  const settled = result !== null && typeof result.state === "string"
+    && ["success", "error", "denied", "interrupted"].includes(result.state);
+  const block: SafeBlock = {
+    type: "ask",
+    id,
+    tool_call_id: id,
+    questions: questions ?? [],
+    state: settled ? "answered" : "pending",
+  };
+  if (result !== null) {
+    const text = toolResultTextOf(result.output);
+    if (text !== "") block.result_text = text;
+  }
+  return block;
+}
+
 /** 工具调用态 → 工具块运行态（终态由 tool_result 覆盖）。 */
 function callStateOf(state: unknown): string {
   if (state === "pending") return "pending";
@@ -158,6 +182,10 @@ function toolBlockOf(
   if (id === "") return null;
   if (call.state === "asking") return permissionBlock(call, replyId);
   const name = typeof call.name === "string" ? call.name : "";
+  if (name === "AskUser" && (call.state === "submitted" || result !== null)) {
+    // AskUser parked/已答（五轮反馈）：questions 白名单子集；已答凭 tool_result 证据收口
+    return askBlockOf(call, result);
+  }
   const block: SafeBlock = {
     type: "tool",
     id,

@@ -148,6 +148,9 @@ class ChatSnapshotService:
             "rejection_code": record.rejection_code,
             "stop_reason": record.stop_reason,
             "local_version": record.local_version,
+            # 净执行时长（五轮反馈）：running 段内附段起点供 live 合成
+            "worked_ms": record.worked_ms,
+            "segment_started_at": record.segment_started_at,
         }
 
     def _session_attachments(self, session_id: str) -> list[dict[str, Any]]:

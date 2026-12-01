@@ -38,6 +38,19 @@ from uwork_kernel.attachment_tool import build_attachment_tool_factory
 # 每轮重建标记：规则按 source 前缀清理（策略版本变化下一轮生效，§13.2）
 ATTACHMENT_RULE_SOURCE = "attachment_policy"
 
+# 系统提示附件用法段（五轮反馈 bridging；文本行/裸 id/分页指引，单口径）
+ATTACHMENT_USAGE_PROMPT = """
+
+## 附件使用
+- 用户消息中的附件以结构行给出：`[附件] {name}（attachment_id=<裸ID>，<mime>，<size> 字节）`。
+- 读取附件用 `read_attachment` 工具：attachment_id 只接受上述结构行里的裸 ID
+  （带 attref_ 前缀的是界面块 ID，不是附件 ID，传入会被拒绝）。
+- 先 `action=metadata` 查看元数据与 text_size，再用 `action=text` 配
+  range=[start,end) 分页读取文本视图；PDF/Word/Excel/PPT 会自动解析为文本，
+  纯文本返回原文；需要原始二进制（如图片）用 `action=data`。
+- 超过单次上限会被拒绝，请缩小 range 分页读取。
+- 仅在确实缺少必要信息时才向用户提问，避免不必要的打断。"""
+
 
 def _drop_round_rules(context: PermissionContext) -> None:
     """清理上一轮注入的 read_attachment 规则（每轮重建，含旧版本）。"""
@@ -83,6 +96,14 @@ class AttachmentPolicyMiddleware(MiddlewareBase):
             self._apply(context)
         async for item in next_handler(**input_kwargs):
             yield item
+
+    async def on_system_prompt(self, agent: Any, current_prompt: str) -> str:
+        """追加指令式附件用法段（官方 transformer；五轮反馈 bridging）。
+
+        内容为使用指引（附件行形态/裸 id/先 metadata 后 text 分页/office
+        直接给解析文本/仅在必要时向用户提问），不含路径与账号信息。
+        """
+        return current_prompt + ATTACHMENT_USAGE_PROMPT
 
     def _apply(self, context: PermissionContext) -> None:
         _drop_round_rules(context)

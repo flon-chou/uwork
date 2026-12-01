@@ -815,3 +815,24 @@ async def test_router_owner_cleanup_blocked_and_success(api_client: Any) -> None
     assert inside.exists()  # 清理不删源文件
     final = await client.get("/v1/chat/owners/draft/d-1/attachments")
     assert final.json()["attachments"] == []
+
+
+# ---------------------------------------------------------------------------
+# 五轮反馈安全项：账号 DB 登记即 denied（hard deny，grant 不可覆盖）
+# ---------------------------------------------------------------------------
+
+
+async def test_account_db_registration_is_hard_denied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """账号 platform.db/engine.db（含 -wal/-shm）登记即 denied（默认真策略）。"""
+    data_root = tmp_path / "data-root"
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(data_root))
+    account_dir = data_root / "accounts" / ACCOUNT
+    account_dir.mkdir(parents=True)
+    service = _service(tmp_path, execution_root=tmp_path)  # 默认真策略
+    for name in ("platform.db", "platform.db-wal", "engine.db", "engine.db-shm"):
+        target = account_dir / name
+        target.write_bytes(b"sqlite")
+        added = await service.register(("draft", "d-1"), str(target), "device-1")
+        assert added.status == "denied", name

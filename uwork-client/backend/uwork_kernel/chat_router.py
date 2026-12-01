@@ -29,6 +29,7 @@ from uwork_kernel.chat_edit import (
     EditResendCommand,
 )
 from uwork_kernel.chat_hitl import (
+    AnswerCommand,
     ChatHitlService,
     HitlSessionLocks,
     ResumeCommand,
@@ -263,6 +264,17 @@ def build_chat_router(
             result = await hitl.resume(
                 session_id, command.agent_id, command.reply_id, command.decisions
             )
+        except OfficialClientError as exc:
+            raise _official_http(exc) from exc
+        return result.model_dump()
+
+    @router.post("/v1/chat/{session_id}/answer")
+    async def post_answer(session_id: str, request: Request) -> dict[str, Any]:
+        # AskUser 问答原子回投（2026-12-01 五轮反馈，§10.6）：体态六态同 resume，
+        # HTTP 恒 200；载荷 422 由 _parse 统一。
+        command = await _parse(request, AnswerCommand)
+        try:
+            result = await hitl.answer(session_id, command)
         except OfficialClientError as exc:
             raise _official_http(exc) from exc
         return result.model_dump()

@@ -17,7 +17,11 @@ from agentscope.app.storage import StorageBase
 from agentscope.message import Msg
 from agentscope.state import AgentState
 
-from uwork_kernel.attachment_store import AttachmentStore
+from uwork_kernel.attachment_store import (
+    AttachmentStore,
+    attachment_meta_of,
+    fill_refs_by_block_ids,
+)
 from uwork_kernel.chat_locks import OfficialRunLease
 from uwork_kernel.chat_send import ChatSendPayload
 from uwork_kernel.chat_store import ChatStore, DispatchRecord
@@ -126,25 +130,22 @@ async def send_new(
     附件引用先落空消息 ID、accepted 后回填；任一步失败不伪装 accepted。
     """
     session_id = command.session_id
-    message = user_message(
-        command.client_message_id, command.payload.text, command.payload.attachment_ids
-    )
+    metas = [
+        attachment_meta_of(attachments, account_id, aid)
+        for aid in command.payload.attachment_ids
+    ]
+    message, block_ids = user_message(command.client_message_id, command.payload.text, metas)
     message["metadata"] = {
         "client_message_id": command.client_message_id,
         "operation": "edit_resend",
         "target_message_id": command.target_message_id,
     }
     for attachment_id in command.payload.attachment_ids:
-        block_id = next(
-            block["id"]
-            for block in message["content"]
-            if block.get("text") == f"attref_{attachment_id}"
-        )
         attachments.add_ref(
             account_id,
             attachment_id,
             source_message_id="",
-            source_block_id=str(block_id),
+            source_block_id=block_ids[attachment_id],
             client_message_id=record.client_message_id,
         )
     try:
@@ -186,21 +187,16 @@ def accept(
 def fill_refs(
     attachments: AttachmentStore, record: DispatchRecord, messages: list[Msg]
 ) -> None:
-    """accepted 后按 metadata.client_message_id＋显式 block_id 回填消息 ID。"""
+    """accepted 后按 metadata.client_message_id＋块 ID 回填消息 ID（五轮契约）。"""
     message = message_by_cmid(messages, record.client_message_id)
     if message is None:
         return
     blocks = {
-        str(getattr(block, "text", "")): str(getattr(block, "id", ""))
+        str(getattr(block, "id", "")): str(getattr(block, "id", ""))
         for block in message.content
     }
     payload = ChatSendPayload.model_validate_json(record.payload_json)
-    for attachment_id in payload.attachment_ids:
-        block_id = blocks.get(f"attref_{attachment_id}")
-        if block_id:
-            attachments.fill_ref_message_id(
-                attachment_id, source_block_id=block_id, source_message_id=str(message.id)
-            )
+    fill_refs_by_block_ids(attachments, payload.attachment_ids, blocks, str(message.id))
 
 
 def message_by_cmid(messages: list[Msg], client_message_id: str) -> Msg | None:

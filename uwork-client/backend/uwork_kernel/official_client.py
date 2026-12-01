@@ -2,16 +2,30 @@
 
 from __future__ import annotations
 
-import hashlib
-from typing import Any
+from typing import Any, Final
 
 import httpx
-from agentscope.message import Msg, TextBlock
 
 from uwork_kernel.identity import sign_ticket
 from uwork_kernel.model_config import platform_credential_data
+
+# re-export（既有 import 面稳定；冗余别名形式防 ruff 误删）
+from uwork_kernel.official_messages import (
+    AttachmentRefMeta as AttachmentRefMeta,
+)
+from uwork_kernel.official_messages import (
+    attachment_ref_text as attachment_ref_text,
+)
+from uwork_kernel.official_messages import (
+    user_message as user_message,
+)
 from uwork_kernel.permission_gate import INTERNAL_MODE_KEY, MODE_INTERNAL_HEADER
 from uwork_kernel.runtime_auth import GATEWAY_TOKEN_PLACEHOLDER
+
+# 客户端内置外部工具全量启用（2026-12-01 五轮反馈裁定）：send/resume/answer
+# 三入口统一经 send_chat 携带；官方按声明装配 AskUser（toolkit 分支），
+# resume 唤醒路径同样消费该字段。
+CLIENT_BUILTIN_TOOLS: Final[tuple[str, ...]] = ("AskUser",)
 
 _ALLOWED_METHOD_PATHS: frozenset[tuple[str, str]] = frozenset(
     {
@@ -206,10 +220,21 @@ class OfficialClient:
     async def send_chat(
         self, agent_id: str, session_id: str, message: dict[str, Any]
     ) -> dict[str, Any]:
+        """官方 ``/chat/``（新消息/权限 resume/问答 answer 共用单机制）。
+
+        统一携带 ``client_builtin_tools``（AskUser 全量启用，五轮反馈裁定）；
+        权限 resume 的 UserConfirmResultEvent 同 body 声明无害（官方按声明
+        装配 AskUser，与既有工具并存）。
+        """
         return await self._request(
             "POST",
             "/chat/",
-            json={"agent_id": agent_id, "session_id": session_id, "input": message},
+            json={
+                "agent_id": agent_id,
+                "session_id": session_id,
+                "input": message,
+                "client_builtin_tools": list(CLIENT_BUILTIN_TOOLS),
+            },
             expected=(200,),
         )
 
@@ -298,23 +323,6 @@ def _chat_config(config: dict[str, Any]) -> dict[str, Any]:
         "model_class": str(config.get("model_class", "")),
         "parameters": dict(config.get("parameters", {})),
     }
-
-
-def user_message(client_message_id: str, text: str, attachment_ids: list[str]) -> dict[str, Any]:
-    """显式 TextBlock 附件引用；块 ID 与 metadata 幂等键同时落库。"""
-    digest = hashlib.sha256(client_message_id.encode()).hexdigest()[:32]
-    texts = [text, *(f"attref_{attachment_id}" for attachment_id in attachment_ids)]
-    blocks: list[Any] = [
-        TextBlock(text=text, id=f"block_{digest}_{index}") for index, text in enumerate(texts)
-    ]
-    message = Msg(
-        name="user",
-        role="user",
-        id=f"msg_{digest}",
-        content=blocks,
-        metadata={"client_message_id": client_message_id},
-    )
-    return dict(message.model_dump(mode="json"))
 
 
 def history_message(history: dict[str, Any], client_message_id: str) -> dict[str, Any] | None:

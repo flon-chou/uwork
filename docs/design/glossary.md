@@ -107,6 +107,8 @@
 | 编辑截断重发 | `edit_resend` | 用户消息重新编辑后的发送方式：确认后在内核会话串行锁内截断目标用户消息及其后续上下文，再以新发送幂等键重新发送（内核端点 `/v1/chat/{session_id}/messages/{message_id}/edit-and-resend` 承载）；unknown 只显式核对，不自动重发 | 编辑重发（不带截断语义时）、消息重发 | 三处统一 |
 | 活动流代际 | `stream_id` | 主进程为一次 attach 分配的流代际标识，事件序号在该代际内从 1 递增；切换、重连或中止后旧代际全部丢弃，重连固定为「快照＋cursor → 新代际挂流」 | 流代数、流版本 | 三处统一 |
 | 本地执行版本 | `local_version` | `business_pending_reply.local_version`：产品执行轮本地状态的本机版本轴，本地状态更新一律递增并作本地 CAS；与云端结算批次 `state_version` 是不同版本轴，互不充当对方 CAS 值 | 本地版本号（歧义时） | 三处统一 |
+| 净执行时长 | `worked_ms` | 产品执行轮实际工作的累计时长（`business_pending_reply.worked_ms`，毫秒）：按每次 reply invocation 时长累加（内核 `on_reply` middleware 单调时钟自记），挂起等待（权限确认/问答/等待名额等）间隔天然落在 invocation 之外不计入；组头「已工作 N 分钟」显示真源 | 执行时长（不带净口径时）、耗时 | 三处统一 |
+| 文本视图 | — | `read_attachment action=text` 对可解析 mime（Text/PDF/Word/Excel/PPT）经官方解析器得到的文本内容：office mime＝解析后拼接文本、纯文本 mime＝原文 UTF-8；`range` 分页与 `metadata.text_size` 均以该视图的 UTF-8 字节为准（`action=data` 仍作用于原始文件字节） | 解析文本（指语义时）、提取文本 | 三处统一 |
 | 附件授权 | `attachment_grant` | 附件添加/预览/系统打开/预览联网共用的一次性授权（`business_attachment_grant` 单表）：绑定附件、操作、文件身份与策略版本，nonce 只存哈希且账号内唯一、条件更新原子消费，全部限时单次；预览联网额外绑定规范化目标 URL | 长期授权、附件许可（泛称） | 三处统一 |
 
 #### A.2.5 账号与身份

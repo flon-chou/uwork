@@ -213,3 +213,63 @@ describe("ChatComposer", () => {
     expect(screen.getByPlaceholderText("输入问题或任务").tabIndex).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 五轮反馈：发送框附件 header 化（FileCard.List 在 Sender header 槽，textarea 上方）
+// ---------------------------------------------------------------------------
+
+/** FileCard 文件名按扩展名拆 span、点击面在内层 file 节点；按整名定位（点击＝预览）。 */
+function fileCardOf(container: HTMLElement, name: string): HTMLElement {
+  const node = [...container.querySelectorAll<HTMLElement>(".ant-file-card-file")]
+    .find((el) => el.textContent?.includes(name));
+  expect(node).toBeDefined();
+  return node!;
+}
+
+const composerAttachment = {
+  attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "docx", status: "ready",
+} as const;
+
+describe("ChatComposer 附件 header 化（五轮反馈）", () => {
+  it("文件卡在 textarea 上方（header 槽 DOM 序）；卡内移除 icon 触发回调、无外置移除按钮", () => {
+    const onAttachmentRemove = vi.fn();
+    const { container } = wrapper(
+      <ChatComposer {...baseProps} attachments={[composerAttachment]}
+        onAttachmentRemove={onAttachmentRemove} />,
+    );
+    const textarea = container.querySelector("textarea");
+    expect(textarea).not.toBeNull();
+    // DOM 顺序：附件卡容器在 textarea 之前（Sender header 槽＝root 内 textarea 上方）
+    const card = fileCardOf(container, "纪要.docx");
+    expect(card).not.toBeNull();
+    expect(card.compareDocumentPosition(textarea!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 官方 removable icon（卡右上角 CloseCircle）触发 onRemove；外置「移除」文字按钮不复存在
+    const removeIcon = container.querySelector('[class*="file-card-list-remove"]');
+    expect(removeIcon).not.toBeNull();
+    fireEvent.click(removeIcon!);
+    expect(onAttachmentRemove).toHaveBeenCalledWith("att-1");
+    expect(screen.queryByRole("button", { name: "移除 纪要.docx" })).toBeNull();
+  });
+
+  it("运行中（busy）不可移除；无附件时不渲染 header 卡", () => {
+    const { container, rerender } = wrapper(
+      <ChatComposer {...baseProps} running attachments={[composerAttachment]}
+        onAttachmentRemove={vi.fn()} />,
+    );
+    expect(container.querySelector('[class*="file-card-list-remove"]')).toBeNull();
+
+    rerender(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter><ChatComposer {...baseProps} attachments={[]} /></MemoryRouter>
+    </QueryClientProvider>);
+    expect(container.querySelector('[class*="file-card"]')).toBeNull();
+  });
+
+  it("stale/denied 警示走 FileCard description（卡内文字，不另占行）", () => {
+    wrapper(
+      <ChatComposer {...baseProps}
+        attachments={[{ ...composerAttachment, status: "stale" }]}
+        onAttachmentRemove={vi.fn()} />,
+    );
+    expect(screen.getByText("附件已失效，请移除后重选")).toBeInTheDocument();
+  });
+});

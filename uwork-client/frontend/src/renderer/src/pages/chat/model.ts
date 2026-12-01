@@ -9,11 +9,11 @@ ChatItem（归约视图条目）、RoundSummary 与权限决定输入。职责�
 */
 
 import type {
-  AttachmentBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock,
-  TextBlock, ThinkingBlock, ToolBlock,
+  AskBlock, AskQuestion, AttachmentBlock, ChatTerminal, ChatTransport, NoticeBlock,
+  PermissionBlock, TextBlock, ThinkingBlock, ToolBlock,
 } from "./UWorkChatProvider";
 
-export type { AttachmentBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, TextBlock, ThinkingBlock, ToolBlock };
+export type { AskBlock, AskQuestion, AttachmentBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, TextBlock, ThinkingBlock, ToolBlock };
 
 /** 消息领域生命周期（设计 §5.2）。 */
 export type ChatLifecycle =
@@ -52,6 +52,7 @@ export type ChatBlock =
   | ThinkingBlock
   | ToolBlock
   | PermissionBlock
+  | AskBlock
   | AttachmentBlock
   | NoticeBlock
   | TerminalBlock
@@ -88,6 +89,9 @@ export interface RoundSummary {
   precision_summary: "final" | "estimated" | "mixed" | "unknown";
   expires_at: string | null;
   next_poll_after_ms: number | null;
+  /** 净执行时长（五轮反馈，术语表 A.2.4）：挂起等待不计；running 段内附段起点供本地 tick。 */
+  worked_ms?: number;
+  segment_started_at?: string | null;
 }
 
 /** HITL resume 决定（设计 §10.3-3：只含 tool_call_id/request_digest/confirmed）。 */

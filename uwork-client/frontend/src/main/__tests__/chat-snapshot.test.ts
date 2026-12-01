@@ -165,3 +165,67 @@ describe("history 安全投影", () => {
     expect(safe.messages).toHaveLength(2);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 五轮反馈：AskUser parked 调用 → ask 块（submitted 待答 / 有 result 已答）
+// ---------------------------------------------------------------------------
+
+const ASK_INPUT = JSON.stringify({
+  questions: [
+    {
+      question: "选哪个方案？", header: "方案", context: null,
+      options: [{ label: "A", description: "方案A" }, { label: "B", description: "方案B" }],
+      multi_select: false,
+    },
+  ],
+});
+
+describe("AskUser ask 块投影（五轮反馈）", () => {
+  it("submitted AskUser → ask 待答块（questions 白名单，无 preview/原始 input）", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-ask", role: "assistant",
+        content: [{ type: "tool_call", id: "t9", name: "AskUser", input: ASK_INPUT, state: "submitted" }],
+      }],
+    });
+    const block = safe.messages![0].blocks[0];
+    expect(block).toMatchObject({
+      type: "ask", tool_call_id: "t9", state: "pending",
+      questions: [{
+        question: "选哪个方案？", header: "方案", context: null,
+        options: [{ label: "A", description: "方案A" }, { label: "B", description: "方案B" }],
+        multi_select: false,
+      }],
+    });
+    expect(JSON.stringify(safe)).not.toContain("multiLineNoise");
+    expect(JSON.stringify(safe)).not.toContain("ASK_INPUT");
+  });
+
+  it("AskUser call＋终态 tool_result → ask 已答块（凭 result 证据收口）", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-ask", role: "assistant",
+        content: [
+          { type: "tool_call", id: "t9", name: "AskUser", input: ASK_INPUT, state: "finished" },
+          { type: "tool_result", id: "t9", name: "AskUser", output: "选哪个方案？ → B", state: "success" },
+        ],
+      }],
+    });
+    expect(safe.messages![0].blocks[0]).toMatchObject({
+      type: "ask", tool_call_id: "t9", state: "answered",
+    });
+  });
+
+  it("submitted 非 AskUser 仍是 tool 块（running），不误判 ask", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      messages: [{
+        id: "m-ext", role: "assistant",
+        content: [{ type: "tool_call", id: "t1", name: "client__browser", input: "{}", state: "submitted" }],
+      }],
+    });
+    expect(safe.messages![0].blocks[0].type).toBe("tool");
+  });
+});

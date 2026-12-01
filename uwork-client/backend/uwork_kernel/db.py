@@ -10,8 +10,8 @@ _SCHEMA_PATH = Path(__file__).parent / "schema" / "local_schema.sql"
 # 聊天执行域在 local_schema.sql 中的标记段（唯一登记：软件设计 §2.7.2）。
 _CHAT_SECTION_START = "-- >>> 聊天执行域"
 _CHAT_SECTION_END = "-- <<< 聊天执行域结束"
-# 聊天执行域 schema 门版本：>=1 的既有账号库直接返回，不重放迁移。
-_CHAT_SCHEMA_VERSION = 1
+# 聊天执行域 schema 门版本：>=2 的既有账号库直接返回，不重放迁移。
+_CHAT_SCHEMA_VERSION = 2
 # 旧形状 business_pending_reply 迁移期的临时表名。
 _LEGACY_PENDING_TABLE = "business_pending_reply_legacy"
 
@@ -75,8 +75,8 @@ def ensure_custom_model_table(db_path: Path) -> None:
 def ensure_chat_schema(db_path: Path) -> None:
     """聊天执行域 schema 门（软件设计 §2.7.2 一次性迁移；db.py 唯一实现）。
 
-    - ``PRAGMA user_version>=1`` 直接返回：既有账号库不重放整段 schema；
-    - 新库/旧库（user_version=0）在单个事务内完成：
+    - ``PRAGMA user_version>=2`` 直接返回：既有账号库不重放整段 schema；
+    - 新库/旧库（user_version<2）在单个事务内完成：
       ① 幂等补建聊天执行域五张表（新装库已由整段脚本建好，此处为 no-op）；
       ② 旧形状 ``business_pending_reply`` 重命名→按终态映射复制→删旧表
         （旧 pending→running；旧 interrupted→terminal＋interrupted；
@@ -85,7 +85,10 @@ def ensure_chat_schema(db_path: Path) -> None:
         billable=1、local_version=1）；
       ③ 旧空间墓碑（deleted_at 非空）迁 status='archived' 并清空
         deleted_at/purge_after，不留隐形软删行；
-      ④ 置 ``user_version=1``。
+      ④ user_version=2 增量段：``business_pending_reply`` 幂等补
+        ``worked_ms``/``segment_started_at`` 两列（2026-12-01 五轮反馈，
+        既有 v1 库经 ALTER ADD COLUMN，新库建表即含、跳过）；
+      ⑤ 置 ``user_version=2``。
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with connect_db(db_path) as conn:
@@ -100,11 +103,32 @@ def ensure_chat_schema(db_path: Path) -> None:
                 conn.execute(statement)
             _copy_legacy_pending_reply(conn)
             _migrate_space_tombstones(conn)
+            _upgrade_pending_reply_v2(conn)
             conn.execute(f"PRAGMA user_version={_CHAT_SCHEMA_VERSION}")
         except BaseException:
             conn.rollback()
             raise
         conn.commit()
+
+
+def _upgrade_pending_reply_v2(conn: sqlite3.Connection) -> None:
+    """user_version=2 增量段（§2.7）：计时两列幂等补齐。
+
+    新库由更新后的整段脚本直建（两列已存在→跳过）；v1 既有库经
+    ALTER TABLE ADD COLUMN 补齐；无数据行改写。
+    """
+    columns = {
+        str(row[1]) for row in conn.execute("PRAGMA table_info(business_pending_reply)")
+    }
+    if "worked_ms" not in columns:
+        conn.execute(
+            "ALTER TABLE business_pending_reply"
+            " ADD COLUMN worked_ms INTEGER NOT NULL DEFAULT 0"
+        )
+    if "segment_started_at" not in columns:
+        conn.execute(
+            "ALTER TABLE business_pending_reply ADD COLUMN segment_started_at TEXT"
+        )
 
 
 def _chat_domain_statements() -> list[str]:

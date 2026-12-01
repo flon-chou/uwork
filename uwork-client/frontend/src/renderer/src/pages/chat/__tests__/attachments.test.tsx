@@ -10,26 +10,43 @@ const view = (overrides: Partial<AttachmentView> = {}): AttachmentView => ({
   attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "docx", status: "ready",
   ...overrides,
 });
+/** FileCard 文件名按扩展名拆 span、点击面在内层 file 节点；按整名定位（点击＝预览）。 */
+function fileCardOf(container: HTMLElement, name: string): HTMLElement {
+  const node = [...container.querySelectorAll<HTMLElement>(".ant-file-card-file")]
+    .find((el) => el.textContent?.includes(name));
+  expect(node).toBeDefined();
+  return node!;
+}
+
 
 describe("ComposerAttachments", () => {
-  it("输入区清单逐项可移除且只传 attachment_id；添加入口由底部工具行提供", () => {
+  it("官方 FileCard.List 渲染卡清单；卡内右上角移除 icon 触发 onRemove（五轮反馈 header 化）", () => {
     const onRemove = vi.fn();
-    const { rerender } = render(
-      <ComposerAttachments attachments={[]} onRemove={onRemove} />,
+    const { container } = render(
+      <ComposerAttachments attachments={[view(), view({
+        attachment_id: "att-2", name: "通知.pdf", mime: "pdf", status: "stale",
+      })]} onRemove={onRemove} />,
     );
-    expect(screen.queryByRole("button", { name: "添加附件" })).toBeNull(); // 添加入口已移底部工具行（U-2）
-
-    rerender(<ComposerAttachments attachments={[view(), view({
-      attachment_id: "att-2", name: "通知.pdf", mime: "pdf", status: "stale",
-    })]} onRemove={onRemove} />);
-    fireEvent.click(screen.getByRole("button", { name: "移除 纪要.docx" }));
-    expect(onRemove).toHaveBeenCalledWith("att-1");
+    expect(fileCardOf(container, "纪要.docx")).toBeInTheDocument();
+    expect(fileCardOf(container, "通知.pdf")).toBeInTheDocument();
     expect(screen.getByText("附件已失效，请移除后重选")).toBeInTheDocument();
+    const removeIcons = container.querySelectorAll('[class*="file-card-list-remove"]');
+    expect(removeIcons).toHaveLength(2);
+    fireEvent.click(removeIcons[0]);
+    expect(onRemove).toHaveBeenCalledWith("att-1");
+  });
+
+  it("无外置「移除」文字按钮行（.uw-attachment-composer-actions 废除，五轮反馈）", () => {
+    const { container } = render(
+      <ComposerAttachments attachments={[view()]} onRemove={vi.fn()} />,
+    );
+    expect(screen.queryByRole("button", { name: /移除/ })).toBeNull();
+    expect(container.querySelector(".uw-attachment-composer-actions")).toBeNull();
   });
 
   it("容器带 data-chat-dropzone（drop/paste 只标在聊天输入区）", () => {
     const { container } = render(
-      <ComposerAttachments attachments={[]} onRemove={vi.fn()} />,
+      <ComposerAttachments attachments={[view()]} onRemove={vi.fn()} />,
     );
     expect(container.querySelector("[data-chat-dropzone]")).not.toBeNull();
   });
@@ -70,13 +87,35 @@ describe("MessageAttachmentList", () => {
     expect(screen.queryByRole("button", { name: /重选/ })).toBeNull();
   });
 
-  it("ready 态无动作按钮且不渲染路径", () => {
+  it("ready 态无动作按钮且不渲染路径；卡点击触发 preview 桥（五轮反馈纯卡语义）", () => {
     const actions = {
       onConfirmAdd: vi.fn(), onPreview: vi.fn(), onSystemOpen: vi.fn(),
       onRemove: vi.fn(), onReselect: vi.fn(),
     };
-    render(<MessageAttachmentList attachments={[view()]} actions={actions} />);
+    const { container } = render(<MessageAttachmentList attachments={[view()]} actions={actions} />);
     expect(screen.queryByRole("button")).toBeNull();
     expect(document.body.textContent).not.toContain("/Users/");
+    fireEvent.click(fileCardOf(container, "纪要.docx"));
+    expect(actions.onPreview).toHaveBeenCalledWith("att-1");
+  });
+
+  it("attached/checking 态同样纯卡可点预览；ask_required 卡点击不触发预览（动作按钮承担）", () => {
+    const actions = {
+      onConfirmAdd: vi.fn(), onPreview: vi.fn(), onSystemOpen: vi.fn(),
+      onRemove: vi.fn(), onReselect: vi.fn(),
+    };
+    const { container, rerender } = render(
+      <MessageAttachmentList attachments={[view({ status: "attached" })]} actions={actions} />,
+    );
+    fireEvent.click(fileCardOf(container, "纪要.docx"));
+    expect(actions.onPreview).toHaveBeenCalledTimes(1);
+
+    rerender(<MessageAttachmentList attachments={[view({ status: "checking" })]} actions={actions} />);
+    fireEvent.click(fileCardOf(container, "纪要.docx"));
+    expect(actions.onPreview).toHaveBeenCalledTimes(2);
+
+    rerender(<MessageAttachmentList attachments={[view({ status: "ask_required" })]} actions={actions} />);
+    fireEvent.click(fileCardOf(container, "纪要.docx"));
+    expect(actions.onPreview).toHaveBeenCalledTimes(2); // ask 态不因卡点击预览
   });
 });

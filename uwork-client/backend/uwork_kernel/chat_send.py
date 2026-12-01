@@ -12,7 +12,13 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from uwork_kernel.attachment_store import AttachmentRecord, AttachmentStore, AttachmentStoreError
+from uwork_kernel.attachment_store import (
+    AttachmentRecord,
+    AttachmentStore,
+    AttachmentStoreError,
+    attachment_meta_of,
+    fill_refs_by_block_ids,
+)
 from uwork_kernel.chat_store import (
     ChatDispatchConflict,
     ChatStore,
@@ -222,16 +228,17 @@ class ChatSendService:
         self._validate_attachments(
             record.owner_id, payload.attachment_ids, owner_type=record.owner_type
         )
-        message = user_message(record.client_message_id, payload.text, payload.attachment_ids)
-        blocks = {
-            block["text"]: block["id"] for block in message["content"] if block["type"] == "text"
-        }
+        metas = [
+            attachment_meta_of(self._attachments, self._account_id, attachment_id)
+            for attachment_id in payload.attachment_ids
+        ]
+        message, block_ids = user_message(record.client_message_id, payload.text, metas)
         for attachment_id in payload.attachment_ids:
             self._attachments.add_ref(
                 self._account_id,
                 attachment_id,
                 source_message_id="",
-                source_block_id=blocks[f"attref_{attachment_id}"],
+                source_block_id=block_ids[attachment_id],
                 client_message_id=record.client_message_id,
             )
         self._store.mark_dispatching(record.client_message_id)
@@ -351,20 +358,20 @@ class ChatSendService:
                 }
             before = str(batch[0]["id"])
 
+
+
     def _fill_refs(self, record: DispatchRecord, history: dict[str, Any]) -> None:
         message = history_message(history, record.client_message_id)
         if message is None:
             return
-        blocks = {block.get("text"): block.get("id") for block in message.get("content", [])}
+        blocks = {
+            str(block.get("id")): str(block.get("id"))
+            for block in message.get("content", [])
+        }
         payload = ChatSendPayload.model_validate_json(record.payload_json)
-        for attachment_id in payload.attachment_ids:
-            block_id = blocks.get(f"attref_{attachment_id}")
-            if block_id:
-                self._attachments.fill_ref_message_id(
-                    attachment_id,
-                    source_block_id=str(block_id),
-                    source_message_id=str(message["id"]),
-                )
+        fill_refs_by_block_ids(
+            self._attachments, payload.attachment_ids, blocks, str(message["id"])
+        )
 
     def _unknown(self, record: DispatchRecord) -> DispatchRecord:
         if record.status == "accepted":

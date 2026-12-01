@@ -70,6 +70,30 @@ export interface PermissionBlock {
   expires_at: string | null;
 }
 
+/** AskUser 问答选项（官方 AskUserParams 安全子集；preview 不进 renderer，五轮反馈 §5.4）。 */
+export interface AskOption {
+  label: string;
+  description: string;
+}
+
+/** AskUser 问题（main 投影白名单载荷；路径/凭证/原始报文不进 renderer）。 */
+export interface AskQuestion {
+  question: string;
+  header: string;
+  context: string | null;
+  options: AskOption[];
+  multi_select: boolean;
+}
+
+/** AskUser 问答块：pending＝待答（卡面提交）；answered＝已答（凭 tool_result 证据收口）。 */
+export interface AskBlock {
+  type: "ask";
+  id: string;
+  tool_call_id: string;
+  questions: AskQuestion[];
+  state: "pending" | "answered";
+}
+
 /** 附件块：只投影安全元数据（name/size/mime/status），路径/nonce 不进 renderer（§7.3）。 */
 export interface AttachmentBlock {
   type: "attachment";
@@ -93,6 +117,7 @@ export type ChatBlock =
   | ThinkingBlock
   | ToolBlock
   | PermissionBlock
+  | AskBlock
   | AttachmentBlock
   | NoticeBlock;
 
@@ -100,7 +125,7 @@ export type ChatBlock =
 
 /** 一轮组内行（thinking/text/tool/permission 四类；text＝中间回复，折叠在链内、展开可见；
  * 2026-12-01 四轮反馈：除最终回复外统一折叠）。 */
-export type RoundStepKind = "thinking" | "text" | "tool" | "permission";
+export type RoundStepKind = "thinking" | "text" | "tool" | "permission" | "ask";
 
 export interface ChatRound<B extends { type: string } = ChatBlock> {
   key: string;
@@ -121,7 +146,7 @@ export type RoundSegment<B extends { type: string } = ChatBlock> =
  * 展开、终态折叠由 StepGroup 依 lifecycle 驱动。
  */
 export function deriveRounds<B extends { type: string; id?: string }>(blocks: B[]): RoundSegment<B>[] {
-  const CHAIN_KINDS = new Set(["thinking", "tool", "permission"]);
+  const CHAIN_KINDS = new Set(["thinking", "tool", "permission", "ask"]);
   let lastChainIndex = -1;
   for (let index = 0; index < blocks.length; index += 1) {
     if (CHAIN_KINDS.has(blocks[index].type)) lastChainIndex = index;
@@ -148,7 +173,8 @@ export function deriveRounds<B extends { type: string; id?: string }>(blocks: B[
   };
   for (let index = 0; index <= lastChainIndex; index += 1) {
     const block = blocks[index];
-    if (block.type === "thinking" || block.type === "tool" || block.type === "permission") {
+    if (block.type === "thinking" || block.type === "tool" || block.type === "permission"
+        || block.type === "ask") {
       buffer.push({ kind: block.type, block });
       continue;
     }
@@ -492,8 +518,25 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
           ? "running" : message.lifecycle,
       };
     }
-    case "CUSTOM:chat_awaiting_external":
-      return { ...message, lifecycle: "awaiting_external_result" };
+    case "CUSTOM:chat_awaiting_external": {
+      // AskUser 问答载荷（五轮反馈）：显式白名单 asks → ask pending 块（upsert 同 tool_call_id）
+      const asks = Array.isArray(event.asks) ? event.asks : [];
+      const nextBlocks = [...blocks];
+      for (const item of asks) {
+        if (typeof item !== "object" || item === null) continue;
+        const ask = item as Record<string, unknown>;
+        const toolCallId = typeof ask.tool_call_id === "string" ? ask.tool_call_id : "";
+        if (toolCallId === "" || !Array.isArray(ask.questions)) continue;
+        const index = blockIndexOf(nextBlocks, (b) => b.type === "ask" && b.tool_call_id === toolCallId);
+        const block: AskBlock = {
+          type: "ask", id: toolCallId, tool_call_id: toolCallId,
+          questions: ask.questions as AskBlock["questions"], state: "pending",
+        };
+        if (index === -1) nextBlocks.push(block);
+        else nextBlocks[index] = block;
+      }
+      return { ...message, blocks: nextBlocks, lifecycle: "awaiting_external_result" };
+    }
     case "CUSTOM:chat_admission_rejected":
       return { ...message, lifecycle: "admission_rejected" };
     case "CUSTOM:chat_admission_unknown":

@@ -31,6 +31,10 @@ from agentscope.message import Msg, TextBlock, ToolCallBlock
 
 from uwork_kernel.billing_round import CloudRoundUnavailable
 from uwork_kernel.chat_hitl import (
+    CHAT_ADMISSION_UNKNOWN,
+    CHAT_PERMISSION_CONFLICT,
+    AnswerCommand,
+    AskUserAnswerInput,
     ChatHitlService,
     HitlResumeResult,
     HitlSessionLocks,
@@ -628,3 +632,302 @@ def test_request_digest_rule_matches_design() -> None:
     assert request_digest_of(broken) == "raw:" + broken
     compact = '{"path":"/tmp/a.txt"}'
     assert request_digest_of(raw) != request_digest_of(compact)  # 不重新序列化
+
+
+# ---------------------------------------------------------------------------
+# 五轮反馈：AskUser 问答原子回投（answer；编排同 resume 形制，§10.6）
+# ---------------------------------------------------------------------------
+
+_ASK_INPUT = (
+    '{"questions": ['
+    '{"question": "选哪个方案？", "header": "方案", "context": null,'
+    ' "options": [{"label": "A", "description": "方案A"},'
+    ' {"label": "B", "description": "方案B"}], "multi_select": false},'
+    '{"question": "何时上线？", "header": "时间", "context": null,'
+    ' "options": [{"label": "本周", "description": "本周内"},'
+    ' {"label": "下周", "description": "下周内"}], "multi_select": false}]}'
+)
+
+
+class AskUserStub:
+    """官方替身：awaiting_external_result＋submitted AskUser tool_calls。"""
+
+    def __init__(
+        self,
+        *,
+        status: str = "awaiting_external_result",
+        submitted: dict[str, tuple[str, str]] | None = None,
+        finished_evidence: dict[str, str] | None = None,
+        reply_finished: str | None = None,
+        send_status: int = 200,
+    ) -> None:
+        self.current_status = status
+        self.submitted = submitted or {}
+        self.finished_evidence = finished_evidence or {}
+        self.reply_finished = reply_finished
+        self.send_status = send_status
+        self.chat_calls: list[dict] = []
+
+    def _messages(self) -> list[dict]:
+        blocks: list[dict] = []
+        for call_id, (name, raw) in self.submitted.items():
+            blocks.append(
+                {"type": "tool_call", "id": call_id, "name": name, "input": raw,
+                 "state": "submitted"}
+            )
+        for call_id, evidence in self.finished_evidence.items():
+            blocks.append(
+                {"type": "tool_call", "id": call_id, "name": "AskUser",
+                 "input": _ASK_INPUT, "state": "finished"}
+            )
+            blocks.append(
+                {"type": "tool_result", "id": call_id, "name": "AskUser",
+                 "output": "x", "state": evidence}
+            )
+        message: dict[str, Any] = {
+            "id": REPLY, "role": "assistant", "content": blocks,
+        }
+        if self.reply_finished is not None:
+            message["finished_reason"] = self.reply_finished
+        return [message]
+
+    async def status(self, agent_id: str, session_id: str) -> dict[str, str]:
+        return {"session_id": session_id, "status": self.current_status}
+
+    async def history(
+        self, agent_id: str, session_id: str, *, before: str | None = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        return {"messages": self._messages(), "has_more": False, "event_cursor": None}
+
+    async def send_chat(
+        self, agent_id: str, session_id: str, message: dict[str, Any]
+    ) -> dict[str, Any]:
+        self.chat_calls.append(message)
+        if self.send_status != 200:
+            raise OfficialClientError(
+                f"官方调用返回 {self.send_status}", status_code=self.send_status
+            )
+        return {"status": "started", "session_id": session_id}
+
+
+def _answers(
+    pairs: list[tuple[str, list[str], str | None]],
+) -> list[AskUserAnswerInput]:
+    return [
+        AskUserAnswerInput(question=question, selected=selected, other=other)
+        for question, selected, other in pairs
+    ]
+
+
+def _answer_command(
+    answers: list[AskUserAnswerInput],
+    *,
+    reply_id: str = REPLY,
+) -> AnswerCommand:
+    return AnswerCommand(agent_id=AGENT, reply_id=reply_id, answers=answers)
+
+
+def _ask_user_service(
+    official: AskUserStub,
+    cloud: RecordingCloud | None = None,
+    close: RecordingClose | None = None,
+    store: PendingReplyStore | None = None,
+) -> ChatHitlService:
+    return ChatHitlService(
+        official=official,
+        cloud=cloud or RecordingCloud(
+            round_body={
+                "status": "open", "execution_state": "awaiting_external_result",
+                "state_version": 5,
+            }
+        ),
+        close=close or RecordingClose(),
+        store=store,
+        locks=HitlSessionLocks(),
+    )
+
+
+async def test_answer_dispatches_external_execution_event(tmp_path: Path) -> None:
+    """正常回投：ExternalExecutionResultEvent 携 AskUserMetadata 形状 metadata。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = AskUserStub(submitted={"call-9": ("AskUser", _ASK_INPUT)})
+    service = _ask_user_service(official, store=store)
+
+    result = await service.answer(
+        SESSION,
+        _answer_command(_answers([
+            ("选哪个方案？", ["B"], None),
+            ("何时上线？", [], "下个月初"),
+        ])),
+    )
+
+    assert result.status == "dispatched" and result.reply_id == REPLY
+    assert len(official.chat_calls) == 1
+    event = official.chat_calls[0]
+    assert event["type"] == "EXTERNAL_EXECUTION_RESULT" and event["reply_id"] == REPLY
+    results = event["execution_results"]
+    assert len(results) == 1
+    block = results[0]
+    assert block["id"] == "call-9" and block["name"] == "AskUser"
+    assert block["state"] == "success"
+    metadata = block["metadata"]
+    # metadata 满足官方 AskUserMetadata（answers: [{question, selected, other}]）
+    assert metadata == {"answers": [
+        {"question": "选哪个方案？", "selected": ["B"], "other": None},
+        {"question": "何时上线？", "selected": [], "other": "下个月初"},
+    ]}
+    from agentscope.tool._builtin._ask_user import AskUserMetadata
+
+    assert AskUserMetadata.model_validate(metadata)
+    assert "选哪个方案？" in block["output"] and "下个月初" in block["output"]
+    assert store.get(REPLY) is not None
+    assert store.get(REPLY).run_state == RunState.RESUMED  # type: ignore[union-attr]
+
+
+async def test_answer_id_set_mismatch_is_whole_conflict(tmp_path: Path) -> None:
+    """ID 集合不符（多余/缺失）整包 conflict，不触云端/官方。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = AskUserStub(submitted={
+        "call-9": ("AskUser", _ASK_INPUT), "call-10": ("AskUser", _ASK_INPUT),
+    })
+    cloud = RecordingCloud()
+    service = _ask_user_service(official, cloud, store=store)
+
+    result = await service.answer(
+        SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None)]))
+    )
+
+    assert result.status == "conflict" and result.code == CHAT_PERMISSION_CONFLICT
+    assert official.chat_calls == [] and cloud.calls == []
+
+
+async def test_answer_question_text_mismatch_rejected(tmp_path: Path) -> None:
+    """question 文本与官方 input 错位拒（整包校验 question 集合一致）。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = AskUserStub(submitted={"call-9": ("AskUser", _ASK_INPUT)})
+    service = _ask_user_service(official, store=store)
+
+    result = await service.answer(
+        SESSION, _answer_command(_answers([("不存在的题？", ["A"], None)]))
+    )
+    assert result.status == "conflict"
+    result = await service.answer(
+        SESSION,
+        _answer_command(_answers([
+            ("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None),
+        ])),
+    )
+    assert result.status == "dispatched"  # 集合一致（顺序无关）可回投
+
+
+async def test_answer_rejects_non_ask_user_submitted(tmp_path: Path) -> None:
+    """submitted 非 AskUser（外部工具非问答）不收 answer，整包 conflict。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = AskUserStub(submitted={"call-9": ("client__browser", _ASK_INPUT)})
+    service = _ask_user_service(official, store=store)
+
+    result = await service.answer(
+        SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None)]))
+    )
+    assert result.status == "conflict" and result.code == CHAT_PERMISSION_CONFLICT
+    assert official.chat_calls == []
+
+
+async def test_answer_waiting_admission_and_unknown_branches(tmp_path: Path) -> None:
+    """云端 429→waiting_admission（本地落列）；云端 unknown→conflict 不重发。"""
+    from uwork_kernel.billing_round import CloudRoundUnreachable
+
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = AskUserStub(submitted={"call-9": ("AskUser", _ASK_INPUT)})
+
+    capacity_error = CloudRoundUnreachable("execution-state HTTP 429")
+    capacity_error.status_code = 429
+    capacity_cloud = RecordingCloud(transition_error=capacity_error)
+    service = _ask_user_service(official, capacity_cloud, store=store)
+    result = await service.answer(
+        SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None),
+                                          ("何时上线？", ["本周"], None)]))
+    )
+    assert result.status == "waiting_admission"
+    assert store.get(REPLY) is not None
+    assert store.get(REPLY).run_state == RunState.WAITING_ADMISSION  # type: ignore[union-attr]
+    assert official.chat_calls == []
+
+    unknown_cloud = RecordingCloud(read_mode="unreachable")
+    service = _ask_user_service(official, unknown_cloud, store=store)
+    result = await service.answer(
+        SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None),
+                                          ("何时上线？", ["本周"], None)]))
+    )
+    assert result.status == "conflict" and result.code == CHAT_ADMISSION_UNKNOWN
+    assert official.chat_calls == []
+
+
+async def test_answer_after_failure_rereads_applied_evidence(tmp_path: Path) -> None:
+    """官方 409 后重读持久状态：call finished＋终态 result＝already_applied。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = AskUserStub(
+        submitted={"call-9": ("AskUser", _ASK_INPUT)},
+        finished_evidence={"call-9": "success"},
+        send_status=409,
+    )
+    close = RecordingClose()
+    service = _ask_user_service(official, close=close, store=store)
+
+    result = await service.answer(
+        SESSION, _answer_command(_answers([("选哪个方案？", ["A"], None),
+                                          ("何时上线？", ["本周"], None)]))
+    )
+    assert result.status == "already_applied"
+    assert close.calls == []
+
+
+async def test_answer_router_registers_endpoint_with_422(tmp_path: Path) -> None:
+    """POST /v1/chat/{session_id}/answer 注册；载荷缺字段 422（_parse 统一）。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from uwork_kernel.chat_router import build_chat_router
+
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    official = AskUserStub()
+    app = FastAPI()
+    app.include_router(
+        build_chat_router(
+            account_id=ACCOUNT,
+            db_path=db_path,
+            official=official,
+            spaces=None,
+            models=None,
+        )
+    )
+    client = TestClient(app)
+    missing = client.post(
+        f"/v1/chat/{SESSION}/answer", json={"agent_id": AGENT}
+    )
+    assert missing.status_code == 422
+    unknown_session = client.post(
+        f"/v1/chat/{SESSION}/answer",
+        json={"agent_id": AGENT, "reply_id": "r-x",
+              "answers": [{"question": "q?", "selected": [], "other": None}]},
+    )
+    assert unknown_session.status_code == 200  # 体态六态同 resume，HTTP 恒 200
+    body = unknown_session.json()
+    assert body["status"] in {
+        "dispatched", "dispatched_pending_validation", "waiting_admission",
+        "already_applied", "conflict", "interrupted",
+    }

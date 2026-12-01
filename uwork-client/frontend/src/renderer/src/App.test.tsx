@@ -126,6 +126,7 @@ const uworkStub: Window["uwork"] = {
     snapshot: () => Promise.resolve({ status: 404, body: { detail: "none" } }),
     getRound: () => ok({ detail: "none" }),
     resume: () => ok({}),
+    answer: () => ok({}),
     reconcile: () => ok({}),
     // Task 16：编辑截断重发桥成员（新面必选，空态 stub 补形）
     editAndResend: () => ok({ status: "accepted" }),

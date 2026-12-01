@@ -168,7 +168,7 @@ def test_chat_schema_migrates_space_tombstones_to_archived(tmp_path: Path) -> No
         ("sp-live", "active", None, None),
         ("sp-tomb", "archived", None, None),
     ]
-    assert version == 1
+    assert version == 2  # v2 增量段（计时两列）随同一迁移落定
 
 
 def test_chat_schema_renames_tombstone_colliding_with_new_same_name_space(
@@ -242,3 +242,86 @@ def test_chat_schema_skips_replay_after_migration(tmp_path: Path) -> None:
         ).fetchall()
     assert "business_chat_dispatch" not in tables
     assert pending == [("r-live", "running", 1)]
+
+
+# ---------------------------------------------------------------------------
+# 五轮反馈：user_version=2 增量迁移（worked_ms/segment_started_at 两列）
+# ---------------------------------------------------------------------------
+
+
+def _pending_reply_v1_shape(db: Path) -> None:
+    """构造 user_version=1 的库（v1 形状 business_pending_reply，无计时两列）。"""
+    with sqlite3.connect(db) as conn:
+        conn.execute("PRAGMA user_version=0")
+        conn.executescript(
+            "DROP TABLE IF EXISTS business_pending_reply;"
+            "CREATE TABLE business_pending_reply ("
+            "reply_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, space_id TEXT,"
+            " model_id TEXT, billable INTEGER NOT NULL CHECK (billable IN (0,1)),"
+            " batch_state TEXT NOT NULL CHECK (batch_state IN ('yes','no','unknown')),"
+            " admission_status TEXT NOT NULL CHECK (admission_status IN ("
+            "'in_progress','accepted','rejected','unknown')),"
+            " rejection_code TEXT,"
+            " run_state TEXT NOT NULL CHECK (run_state IN ("
+            "'running','awaiting_permission','resumed','waiting_admission',"
+            "'admission_rejected','terminal')),"
+            " stop_reason TEXT, expires_at TEXT,"
+            " local_version INTEGER NOT NULL DEFAULT 1,"
+            " close_intent TEXT, close_finished_reason TEXT,"
+            " started_at TEXT NOT NULL, committed_at TEXT, terminal_at TEXT);"
+            "INSERT INTO business_pending_reply (reply_id, session_id, billable,"
+            " batch_state, admission_status, run_state, started_at)"
+            " VALUES ('r-v1', 's-1', 1, 'yes', 'accepted', 'running',"
+            " '2026-12-01T00:00:00+00:00');"
+        )
+        conn.execute("PRAGMA user_version=1")
+
+
+def test_chat_schema_v2_adds_timing_columns_in_single_transaction(tmp_path: Path) -> None:
+    """旧库（user_version=1）升级后两列在、默认值正确、既有行保留。"""
+    db = tmp_path / "platform.db"
+    _pending_reply_v1_shape(db)
+
+    ensure_chat_schema(db)
+
+    with sqlite3.connect(db) as conn:
+        (version,) = conn.execute("PRAGMA user_version").fetchone()
+        columns = {
+            row[1]: {"type": row[2], "dflt": row[4]}
+            for row in conn.execute("PRAGMA table_info(business_pending_reply)")
+        }
+        row = conn.execute(
+            "SELECT worked_ms, segment_started_at FROM business_pending_reply"
+            " WHERE reply_id='r-v1'"
+        ).fetchone()
+
+    assert version == 2
+    assert columns["worked_ms"]["type"].upper() == "INTEGER"
+    assert columns["worked_ms"]["dflt"] == "0"
+    assert columns["segment_started_at"]["type"].upper() == "TEXT"
+    assert row == (0, None)
+
+
+def test_chat_schema_v2_is_idempotent_on_fresh_and_migrated(tmp_path: Path) -> None:
+    """新库直建含两列（默认 0/NULL）；user_version>=2 直接返回不重放。"""
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO business_pending_reply (reply_id, session_id, billable,"
+            " batch_state, admission_status, run_state, started_at)"
+            " VALUES ('r-fresh', 's-1', 1, 'no', 'accepted', 'running',"
+            " '2026-12-01T00:00:00+00:00')"
+        )
+        conn.commit()
+    ensure_chat_schema(db)  # 幂等：再次调用零改动
+
+    with sqlite3.connect(db) as conn:
+        (version,) = conn.execute("PRAGMA user_version").fetchone()
+        row = conn.execute(
+            "SELECT worked_ms, segment_started_at FROM business_pending_reply"
+            " WHERE reply_id='r-fresh'"
+        ).fetchone()
+
+    assert version == 2
+    assert row == (0, None)

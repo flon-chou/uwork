@@ -30,6 +30,7 @@ from uwork_kernel.billing_gate import (
 )
 from uwork_kernel.billing_round import CloudRoundUnavailable, parse_precheck
 from uwork_kernel.chat_round import RoundCloseCoordinator
+from uwork_kernel.chat_round_read import RoundReadService
 from uwork_kernel.db import ensure_chat_schema
 from uwork_kernel.pending_reply_store import PendingReplyStore
 from uwork_kernel.round_contract import (
@@ -958,3 +959,35 @@ def test_round_modules_respect_kernel_line_budget() -> None:
     kernel = Path(__file__).resolve().parents[1] / "uwork_kernel"
     for name in ("chat_round.py", "round_contract.py"):
         assert len((kernel / name).read_text().splitlines()) <= 400, name
+
+
+# ---------------------------------------------------------------------------
+# 五轮反馈：轮读/快照形状含净执行时长
+# ---------------------------------------------------------------------------
+
+
+async def test_round_read_local_shape_includes_worked_ms(tmp_path: Path) -> None:
+    """本地形状轮读增 worked_ms；running 轮附 segment_started_at。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = PendingReplyStore(db_path)
+    record = store.upsert_started("r-worked", "s-round", billable=False, batch_state="no")
+    assert record is not None and record.worked_ms == 0
+    service = RoundReadService(
+        account_id="account-round", db_path=db_path, cloud=None, pending=store
+    )
+
+    view = await service.round("s-round", "r-worked")
+
+    assert view["worked_ms"] == 0
+    assert view["segment_started_at"] is None
+
+    store.begin_segment("r-worked")
+    view = await service.round("s-round", "r-worked")
+    assert view["segment_started_at"] is not None  # running 段内附当前段起点
+
+    store.accumulate("r-worked", 65_000)
+    store.transition("r-worked", run_state="terminal")
+    view = await service.round("s-round", "r-worked")
+    assert view["worked_ms"] == 65_000  # 终态定格
+    assert view["segment_started_at"] is None

@@ -1079,10 +1079,11 @@ def test_attachment_send_explicit_ref_block_cleanup_keeps_source(
                 for block in message.get("content", [])
                 if block.get("type") == "text"
             }
-            attref_blocks = [
-                bid for bid, text in texts.items() if text == f"attref_{attachment_id}"
-            ]
+            # 五轮反馈契约：块 ID 保留 attref_<id>；文本＝裸 id 结构行（无前缀）
+            attref_blocks = [bid for bid in texts if bid == f"attref_{attachment_id}"]
             assert attref_blocks, f"官方历史缺显式附件块：{texts}"
+            assert f"attachment_id={attachment_id}" in texts[attref_blocks[0]], texts
+            assert "attref_" not in texts[attref_blocks[0]], texts
             snapshot = c.get(f"/v1/chat/{session_id}/snapshot")
             assert snapshot.status_code == 200, snapshot.text
             snap = snapshot.json()

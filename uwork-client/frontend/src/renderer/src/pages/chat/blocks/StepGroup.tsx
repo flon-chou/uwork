@@ -54,6 +54,22 @@ function rowOf(step: { kind: RoundStepKind; block: RowBlock }): {
       detail: text !== "" ? [text] : [],
     };
   }
+  if (step.kind === "ask") {
+    // 问答行（五轮反馈）：「问答 · 首问 header · 等待回答/已回答」，已答凭 tool_result 证据收口
+    const state = typeof block.state === "string" ? block.state : "";
+    const questions = Array.isArray(block.questions) ? block.questions as Array<{ header?: unknown }> : [];
+    const firstHeader = questions.length > 0 && typeof questions[0]?.header === "string"
+      ? questions[0].header as string : "";
+    const outcome = state === "answered" ? "已回答" : "等待回答";
+    return {
+      label: "问答",
+      summary: `${firstHeader !== "" ? firstHeader : "提问"} · ${outcome}`,
+      ...(state === "answered"
+        ? stateTone("success")
+        : { tone: "running", icon: <ClockCircleOutlined /> }),
+      detail: questions.map((item) => String(item.header ?? "")),
+    };
+  }
   if (step.kind === "permission") {
     // 权限确认行（四轮反馈）：随执行链聚合展示；决定凭工具结果证据收口（allowed/rejected）
     const state = typeof block.state === "string" ? block.state : "";
@@ -91,18 +107,42 @@ export interface StepGroupProps {
   round: ChatRound<RowBlock>;
   /** 本轮消息运行中（当前组默认展开；收口/终态折叠）。 */
   running: boolean;
+  /** 净执行时长基线（五轮反馈，毫秒；内核 worked_ms 权威值）。 */
+  workedMs?: number;
+  /** 当前段起点墙钟（running 段内非空；本地 1s tick 合成 live 值）。 */
+  segmentStartedAt?: string | null;
 }
 
-export function StepGroup({ round, running }: StepGroupProps) {
+/** 净执行时长文案（§5.3 显示规则）：<60s＝不足 1 分钟；≥60s 向下取整分钟。 */
+export function workedTextOf(totalMs: number): string {
+  if (totalMs < 60_000) return "已工作不足 1 分钟";
+  return `已工作 ${Math.floor(totalMs / 60_000)} 分钟`;
+}
+
+function useWorkedMs(workedMs: number, segmentStartedAt: string | null, running: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running || segmentStartedAt === null || segmentStartedAt === "") return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000); // 运行中本地 1s tick（§5.3）
+    return () => window.clearInterval(timer);
+  }, [running, segmentStartedAt]);
+  const segmentMs = running && segmentStartedAt !== null && segmentStartedAt !== ""
+    ? Math.max(0, now - Date.parse(segmentStartedAt)) : 0;
+  return workedMs + (Number.isNaN(segmentMs) ? 0 : segmentMs);
+}
+
+export function StepGroup({ round, running, workedMs = 0, segmentStartedAt = null }: StepGroupProps) {
   const [open, setOpen] = useState(running);
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     setOpen(running); // 运行中展开、收口与终态折叠（§5.3）
   }, [running]);
+  const totalWorkedMs = useWorkedMs(workedMs, segmentStartedAt, running);
 
   const title = round.toolCount > 0
     ? `执行工具 ${round.toolCount} 次，其中 ${round.failedToolCount} 次失败`
     : round.steps.some((step) => step.kind === "permission") ? "权限确认"
+    : round.steps.some((step) => step.kind === "ask") ? "问答"
     : "已思考";
 
   const toggleRow = (key: string): void => {
@@ -119,7 +159,10 @@ export function StepGroup({ round, running }: StepGroupProps) {
       <button type="button" className="uw-step-group-head" aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}>
         {open ? <IconChevronDown className="uw-step-chevron" /> : <IconChevronRight className="uw-step-chevron" />}
-        <span className="uw-step-group-title">{title}</span>
+        <span className="uw-step-group-title">
+          {title}
+          <span className="uw-step-group-worked"> · {workedTextOf(totalWorkedMs)}</span>
+        </span>
       </button>
       {open && (
         <div className="uw-step-rows">

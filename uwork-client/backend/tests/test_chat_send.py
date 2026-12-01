@@ -339,9 +339,12 @@ async def test_existing_session_skips_permission_apply(tmp_path: Path) -> None:
 async def test_explicit_attachment_ref_is_written_before_send_and_filled_after(
     tmp_path: Path,
 ) -> None:
+    """五轮反馈契约：投影文本含裸 id、块 ID 保留 attref_ 前缀、ref 与块 ID 一致。"""
     db = tmp_path / "platform.db"
     init_databases(tmp_path)
     attachment_id = _attachment(AttachmentStore(db), tmp_path)
+    record = AttachmentStore(db).get(ACCOUNT, attachment_id)
+    assert record is not None
 
     class InspectOfficial(RecordingOfficialClient):
         async def send_chat(
@@ -365,14 +368,82 @@ async def test_explicit_attachment_ref_is_written_before_send_and_filled_after(
     result = await service.send(
         _command(owner_type="draft", owner_id="draft-1", attachments=[attachment_id])
     )
-    block = next(r["input"] for r in official.requests if r["path"] == "/chat/")["content"][-1]
-    assert block["type"] == "text" and block["text"] == f"attref_{attachment_id}"
     sent = next(r["input"] for r in official.requests if r["path"] == "/chat/")
+    blocks = sent["content"]
+    attachment_block = blocks[-1]
+    assert attachment_block["type"] == "text"
+    # 投影文本＝裸 id 结构行（无 attref_ 前缀）
+    expected_text = (
+        f"[附件] {record.name}（attachment_id={attachment_id}，{record.mime}，{record.size} 字节）"
+    )
+    assert attachment_block["text"] == expected_text
+    assert not any(f"attref_{attachment_id}" in str(block.get("text", "")) for block in blocks)
+    # 块 ID 保留 attref_<id>（UI 真源＝ref 表按块 ID 关联）
+    assert attachment_block["id"] == f"attref_{attachment_id}"
+    # ref source_block_id 与消息附件块 ID 一致（显式映射写入，非文本键反查）
+    ref = AttachmentStore(db).list_refs(attachment_id)[0]
+    assert ref[1] == f"attref_{attachment_id}"
     assert sent["metadata"]["client_message_id"] == CMID
     assert result.status == "accepted"
     assert AttachmentStore(db).list_refs(attachment_id)[0][0] == official.messages[0]["id"]
     # send accepted 后随消息附件落库为 attached（§13.2 ready→attached）
     assert AttachmentStore(db).get(ACCOUNT, attachment_id).status == "attached"
+
+
+async def test_attachment_projection_maps_multiple_attachments_explicitly(
+    tmp_path: Path,
+) -> None:
+    """多附件：每附件独立结构行＋块 ID＝attref_<id>；ref 逐条对应不串位。"""
+    db = tmp_path / "platform.db"
+    init_databases(tmp_path)
+    store = AttachmentStore(db)
+    first = _attachment(store, tmp_path)
+    second_source = tmp_path / "notes.txt"
+    second_source.write_bytes(b"notes")
+    stat = second_source.stat()
+    second_record, _ = store.register(
+        ACCOUNT,
+        "draft",
+        "draft-1",
+        real_path=str(second_source.resolve()),
+        device_id="device-1",
+        file_identity=(
+            f"{second_source.resolve()}:device-1:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}"
+        ),
+        name="notes.txt",
+        size=stat.st_size,
+        mime="text/plain",
+        status="ready",
+    )
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    result = await service.send(
+        _command(
+            owner_type="draft", owner_id="draft-1", attachments=[first, second_record.attachment_id]
+        )
+    )
+    assert result.status == "accepted"
+    sent = next(r["input"] for r in official.requests if r["path"] == "/chat/")
+    blocks = sent["content"]
+    assert len(blocks) == 3  # 正文＋两附件行
+    attachment_blocks = blocks[1:]
+    first_record = store.get(ACCOUNT, first)
+    second_view = store.get(ACCOUNT, second_record.attachment_id)
+    assert attachment_blocks[0]["id"] == f"attref_{first}"
+    assert attachment_blocks[1]["id"] == f"attref_{second_record.attachment_id}"
+    assert first_record is not None and second_view is not None
+    assert attachment_blocks[0]["text"] == (
+        f"[附件] {first_record.name}（attachment_id={first}，{first_record.mime}，"
+        f"{first_record.size} 字节）"
+    )
+    assert attachment_blocks[1]["text"] == (
+        f"[附件] {second_view.name}（attachment_id={second_record.attachment_id}，"
+        f"{second_view.mime}，{second_view.size} 字节）"
+    )
+    refs_first = store.list_refs(first)[0]
+    refs_second = store.list_refs(second_record.attachment_id)[0]
+    assert refs_first[1] == f"attref_{first}"
+    assert refs_second[1] == f"attref_{second_record.attachment_id}"
 
 
 async def test_attachment_is_revalidated_and_foreign_attachment_rejected(tmp_path: Path) -> None:

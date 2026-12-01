@@ -86,6 +86,8 @@ git worktree add .worktrees/capability-redesign-2026-11 -b feat/capability-redes
 
 **T0 执行结果（2026-12-01）**：两处迁移号已改 V12；`make terms` 退出码 0；`doc-links.py` 退出码 1，全部为既有 `docs/reports/` 附件断链（audit-client-ui、verify-client-console-systematic-remediation 等），本次设计文档零新增断链，符合允许口径；未创建 V12 SQL。
 
+**T1 执行结果（2026-12-01）**：TDD 先写 CapabilitySchemaIT 跑红（2 失败：来源列/唯一键缺失；其间修正测试内 `'0'.repeat(64)` 误入 SQL 字面量笔误为 REPEAT('0',64)），后落 V12 迁移＋DO/Repository 跑绿。绿门 CapabilitySchemaIT(2)+CapabilityAdminIT(7)+CapabilityMarketIT(5)=14 用例 0 失败，surefire XML 为证。CapabilityDO 增六来源字段（record 扩展），唯一外部构造点 CapabilityAdminService.create 改传 manual＋空来源。
+
 **计划头部说明**：「REQUIRED SUB-SKILL executing-plans」与「未获授权不得 commit/worktree」被无人值守指令 §2.5 的显式预授权取代；其余约束全部有效。
 
 ---
@@ -204,7 +206,7 @@ Expected: terms 通过；doc-links 仅允许既有 `docs/reports/` 附件断链�
 - Produces: `CapabilityDO` 新增 `sourceType/sourceExternalId/sourceUrl/sourceLicense/upstreamVersion/lastSyncedAt`。
 - Produces: `CapabilityImportRequestRepository.find(actor,key)`、`insertProcessing(...)`、`complete(...)`。
 
-- [ ] **Step 1: 写迁移**
+- [x] **Step 1: 写迁移**
 
 ```sql
 ALTER TABLE business_capability
@@ -232,7 +234,7 @@ CREATE TABLE business_capability_import_request (
 ) ENGINE=InnoDB;
 ```
 
-- [ ] **Step 2: 写失败测试**
+- [x] **Step 2: 写失败测试**
 
 ```java
 @Test
@@ -248,16 +250,16 @@ void sourceColumnsAndIdempotencyTableExist() {
 }
 ```
 
-- [ ] **Step 3: 跑红**
+- [x] **Step 3: 跑红**
 
 Run: `cd uwork-server && mvn -q -Dtest=CapabilitySchemaIT -Dgroups=it -Dsurefire.exclude.it= -Dsurefire.failIfNoSpecifiedTests=false test`
 Expected: FAIL，列/表不存在。
 
-- [ ] **Step 4: 实现模型与仓库**
+- [x] **Step 4: 实现模型与仓库**
 
 `CapabilityDO` 增加六个来源字段；`CapabilityRepository.insertCapability/findCapability/listCapabilities` 全部显式列名映射，禁止 `SELECT *`。手工创建写 `source_type='manual'`，其余来源字段为空。
 
-- [ ] **Step 5: 跑绿与迁移镜像**
+- [x] **Step 5: 跑绿与迁移镜像**
 
 Run: `cd uwork-server && mvn -q -Dtest=CapabilitySchemaIT,CapabilityAdminIT,CapabilityMarketIT -Dgroups=it -Dsurefire.exclude.it= -Dsurefire.failIfNoSpecifiedTests=false test`
 Expected: PASS；清 surefire 后 XML 用例数大于 0。

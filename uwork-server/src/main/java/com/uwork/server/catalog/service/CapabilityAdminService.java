@@ -93,6 +93,7 @@ public class CapabilityAdminService {
         requireText(displayName, "display_name");
         CapabilityDO row =
                 new CapabilityDO(ShortId.next(), kind, publisher, displayName, summary, "draft",
+                        "manual", null, null, null, null, null,
                         java.sql.Timestamp.from(clock.now()));
         capabilities.insertCapability(row);
         audit.write(

@@ -134,6 +134,7 @@ renderer
 | PATCH | `/v1/sessions/{session_id}/model` | 按 model_id 解析配置并切官方会话模型 |
 | PATCH | `/v1/chat/{session_id}/permission-mode` | 切换交互会话权限档（2026-12-01 整改轮登记）；bypass 唯一放行通道，`/schedule` 与官方直连入口维持 403（software-design §8.5 L4） |
 | POST | `/v1/chat/{session_id}/resume` | 多工具原子 resume |
+| POST | `/v1/chat/{session_id}/answer` | AskUser 问答原子回投（2026-12-01 五轮反馈登记；编排见 §10.6；体态六态同 resume，HTTP 恒 200） |
 | POST | `/v1/chat/{session_id}/interrupt` | 官方 interrupt + 统一封账 |
 | GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读 |
 | POST/DELETE | `/v1/chat/attachments`、`/v1/chat/attachments/{id}` | 附件登记/移除 |
@@ -163,6 +164,7 @@ main 对应 IPC 只代理上述产品端点；唯一例外是官方 `/sessions/{
 | `message_id` | 官方消息 ID；本地占位临时 ID | renderer store 消息键 |
 | `reply_id` | AgentScope 官方 | 执行、HITL、计费、审计 |
 | `block_id` | 官方块 ID；附件引用块显式 `attref_<attachment_id>` | 增量归并、附件关联 |
+| `attachment_block_ids` | 内核发送期构造（attachment_id→block_id 显式映射） | `business_chat_attachment_ref.source_block_id` 关联真源（2026-12-01 五轮反馈登记，废文本键查找） |
 | `tool_call_id` | 官方 | 工具/权限关联 |
 | `permission_request_id` | SHA-256(reply_id + tool_call_id + request_digest) | UI key |
 | `attachment_id` | 内核附件表 | renderer 安全引用 |
@@ -202,13 +204,15 @@ ChatMessage
 
 思考与工具执行链展示规则（2026-12-01 整改轮改版，不再使用 `Think`/`ThoughtChain`）：渲染层按**轮结构**聚合——一轮＝`[thinking…][text…][tool_call…]→[tool_result…]`，切轮判据＝`tool_result` 批次后首个 thinking/text 块。含 tool_call 的轮，其 text 块是**中间回复**，入折叠组以「已回复 · 单行摘要」行呈现；不含 tool_call 的末轮 text 是**最终回复**，出组平铺；运行中当前轮 text 先平铺显示，该轮出现 tool_call 后降级入组。组头按组内行统计（「执行工具 N 次，其中 M 次失败」；纯思考组为「已思考」）。组内行＝状态图标（运行 spinner/成功绿勾/失败红叉）＋标签＋` · `＋单行截断摘要，**思考行与工具行同一视觉规格**（思考用时钟图标，工具按类型图标）。折叠态：运行中当前组展开、已收口组折叠、终态全折叠；行点击二级展开思考/命令/输出全文（命令与输出用灰底代码块）。工具行摘要为截断披露（§5.4），权限请求摘要维持脱敏。
 
+执行链行区限高与组头计时（2026-12-01 五轮反馈登记）：折叠组**组头常驻**，组内行区限高 320px（常量登记 §17；与围栏代码同档）、超出纵向滚动（全局滚动条隐藏规则已覆盖）；限高为校准值，实施走查后可调。组头标题追加净执行时长段——「 · 已工作 N 分钟」，N 为**净执行时长**（术语表「净执行时长」：挂起等待不计）；显示规则＝`<60s` 显示「已工作不足 1 分钟」，`≥60s` 向下取整分钟；运行中＝本地 1s tick 按「内核基线 worked_ms＋当前段已耗」合成，终态定格为快照/轮读权威值。问答行（AskUser）同入链（§17）。
+
 ### 5.4 renderer 安全事件
 
 main 只发送以下安全事件：
 
 - 官方文本/思考/生命周期事件的安全字段；`USER_CONFIRM_RESULT` 只保留 type/reply_id 与本次被确认的 `tool_call_ids`（仅 id，renderer 据此只把本次提交的权限块转 submitting；2026-12-01 审核修复轮补登记），不转发 confirm_results（工具快照、决定值）。
 - `CUSTOM:chat_permission_request`：permission_request_id、tool_call_id、title、summary、risk、scope、request_digest；expires_at 初值可空，后续由权威轮读补齐。
-- `CUSTOM:chat_awaiting_external`：reply_id；由官方 RequireExternalExecution 投影，不转发 tool_calls。
+- `CUSTOM:chat_awaiting_external`：reply_id；由官方 RequireExternalExecution 投影，不转发 tool_calls。**AskUser 载荷（2026-12-01 五轮反馈登记）**：当事件含 `name=="AskUser"` 的 tool_call 时，额外携带显式白名单挑选的问答载荷——`{tool_call_id, questions:[{question, header, context?, options:[{label, description}], multi_select}]}`（官方 `AskUserParams` 结构的安全子集，不含 preview 之外也无路径/凭证/原始报文；preview 不进 renderer）；非 AskUser 的 external 维持仅 reply_id。
 - `CUSTOM:chat_tool_summary`：tool_call_id、中文标题、操作摘要、风险、范围、状态；操作摘要自 2026-12-01 起为**截断披露**（目标值/正文类参数截断后进 renderer，执行链行内单行展示、行点击展开全文），仅权限请求（`chat_permission_request`）摘要维持「含目标参数 N 项」脱敏口径。
 - `CUSTOM:chat_tool_result_summary`：tool_call_id、状态、结果正文——main 累积官方 `TOOL_RESULT_TEXT/DATA_DELTA` 后随本事件一次性发出（设字节上限，超限截断标注），供执行链行展开查看。
 - `CUSTOM:chat_dispatch_started`：client_message_id、reply_id；用于占位消息归并与传输完成。
@@ -277,6 +281,7 @@ main 只发送以下安全事件：
 - `billable`、`batch_state=yes/no/unknown`。
 - `admission_status=in_progress/accepted/rejected/unknown`、`rejection_code?`。
 - `run_state/stop_reason?/expires_at?/local_version`。
+- `worked_ms`（净执行时长累计毫秒，NOT NULL DEFAULT 0）与 `segment_started_at?`（当前段起点墙钟，供 live 投影；2026-12-01 五轮反馈登记，`user_version=2` 迁移段两列 `ALTER TABLE ADD COLUMN`，见 software-design §2.7）。
 - `close_intent?/close_finished_reason?`、时间。
 - 删除旧 `status/billed_msg_ids`；interrupt 同样使用 run_state。
 - 本地 `local_version` 与云端 `state_version` 是不同版本轴，不互相充当 CAS 值。
@@ -313,8 +318,8 @@ main 只发送以下安全事件：
 4. 确保 agent（按固定名称 list/create，unknown 后按名称找回）、credential config、官方 session；立即持久化 session/agent。
 5. 调用 `SpaceWorkspaceManager.bind_session` 补空间绑定；失败保留 draft owner+session，重试只补绑定。
 6. 绑定成功同事务迁移 dispatch 与 draft 附件 owner。
-7. 重验附件，构造显式 `attref_<attachment_id>` TextBlock，metadata.client_message_id。
-8. source_block_id 在构造时写入；官方 `/chat/` accepted 后立即拉历史，按 `metadata.client_message_id + block_id` 回填 `source_message_id`；尚未落库时留空，snapshot 时补填，不解析文本。
+7. 重验附件，构造结构化附件文本行＋metadata.client_message_id。**附件投影契约（2026-12-01 五轮反馈裁定）**：模型侧文本行＝`[附件] {name}（attachment_id={裸id}，{mime}，{size} 字节）`（裸 id，无前缀）；块 ID 保留 `attref_<attachment_id>`（UI 真源＝ref 表按块 ID 关联，不受文本变化影响）；`read_attachment` 工具**不做前缀剥离兼容**——带 `attref_` 前缀入参＝边界错误并返回「传消息附件行给出的裸 ID」指引。
+8. `source_block_id` 经构造期返回的 `attachment_id→block_id` 显式映射写入（不再按文本键反查 blocks）；官方 `/chat/` accepted 后立即拉历史，按 `metadata.client_message_id + block_id` 回填 `source_message_id`；尚未落库时留空，snapshot 时补填，不解析文本。
 9. 写 queue_item_id/accepted；超时 unknown，不自动重发。
 
 ### 8.2 发送 unknown reconcile
@@ -460,6 +465,16 @@ stateDiagram-v2
 - 输入中不抢焦点；空闲时聚焦首个决策按钮；提交后回原消息或输入框。
 - waiting_admission 的“重试”复用当前会话已保存的同一组决定与 request digest；applied/interrupted/expired 后清除。
 - 官方 `RequireUserConfirmEvent` 由 main 投影为安全 `CUSTOM:chat_permission_request`，原始工具输入与绝对路径不进入 renderer。
+
+### 10.6 AskUser answer 回投（2026-12-01 五轮反馈登记）
+
+官方内置 `AskUser`（external tool，`check_permissions` 恒 ALLOW）问答闭环的产品编排；装配开关＝官方 `ChatRequest.client_builtin_tools=["AskUser"]`（max_length=1），产品 send/resume/answer 三入口统一携带。
+
+- 内核端点 `POST /v1/chat/{session_id}/answer`（唯一登记＝software-design §8.14）；请求体 `{agent_id, reply_id, answers:[{question, selected:[label...], other?}]}`（extra=forbid）。
+- 原子顺序复用 §10.3 resume 形制：per-session 锁→官方 status/history 全量→收集尾部 `state=submitted` 且 `name=="AskUser"` 的 tool_calls→整包校验（ID 集合＋question 集合与官方 `AskUserParams` 一致）→云端准入（`_acquire_running` 同源）→构造 `ExternalExecutionResultEvent`（`execution_results=[ToolResultBlock(id, name="AskUser", output=答案文本, state=SUCCESS, metadata={"answers":[…满足官方 AskUserMetadata]})]`）→官方 `/chat/`（同带 `client_builtin_tools`）→`transition(RESUMED)`。
+- 校验失败＝整包 conflict（ID 集合不符／question 文本与官方 input 错位／非 AskUser 的 submitted 混入）；官方 409/unknown 后重读持久状态分类，applied 证据＝call finished＋同 id 终态 result（复用 `_classify_after_failure` 形制）。
+- 结果体态与 resume 同六态、HTTP 恒 200（§8.14 体态登记通用）。
+- renderer 形态（§17）：待答卡面占发送框位置（同权限卡形制），整包一次提交；已答问答凭 tool_result 证据收口为执行链「问答 · 首问 header · 已回答」行。
 
 ---
 
@@ -649,6 +664,7 @@ stateDiagram-v2
 | agent 工具 | 官方 PermissionEngine，保留工具差异 |
 | attachment_add | hard deny 含 .pem；ask 仅本次 |
 | read_attachment | account/session + 身份 + 官方 PermissionEngine；hard deny 优先 |
+| 账号 DB | **hard deny**（2026-12-01 五轮反馈安全项登记，allow 规则不可覆盖）：`accounts/*/platform.db*` 与 `accounts/*/engine.db*`（含 `-wal`/`-shm`）入 `data_root_deny_patterns`；Bash 工具子串 deny `platform.db`/`engine.db`（防 sqlite3 直连旁路附件可见性门）；`policy_version` 变化使既有 grant 失效属设计内 |
 | preview | 两类根 + hard deny + ask；ask 不扩大协议根 |
 | system_open | hard deny + ask，精确文件 |
 | preview_network | 绑定 parent preview session + 规范化目标 URL，单次 |
@@ -670,11 +686,13 @@ stateDiagram-v2
 
 - 官方 Toolkit 产品工具，输入 `attachment_id/action/range/encoding`；range 为字节区间 `[start,end)`，end 不超过 start+输出上限；encoding 本期仅 `utf-8`。
 - action 仅 `metadata|text|data`；OCR 不在本期聊天工具内，待栈内 OCR 服务落地后另立设计。
-- 只接受当前 account+session owner 可见 ID。
+- **文本视图（2026-12-01 五轮反馈裁定）**：`action=text` 对可解析 mime 桥接官方 `agentscope.rag` 解析器（Text/PDF/Word/Excel/PPT 全量；Word 路径 `include_image=False`），range 作用于**文本视图**的 UTF-8 字节（office＝解析后拼接文本，纯文本＝原文）；纯文本 mime 维持原文 UTF-8；其余二进制维持 UTF-8 解码报错并指引 `action=data`。解析每次调用执行、不建缓存（小文件成本，校准项）。`metadata` 增 `text_size`（文本视图字节数）；`action=data` range 仍作用于原始文件字节。
+- 只接受当前 account+session owner 可见 ID（**裸 id 契约**：入参＝消息附件行给出的 `attachment_id` 裸值；带 `attref_` 前缀＝边界错误＋「传消息附件行给出的裸 ID」指引，不做前缀剥离兼容）。
 - 每轮向官方 PermissionEngine 注入 tool-specific deny/ask；工具执行每次重验路径策略/身份，hard deny 优先。
 - 策略生成 tool-specific deny/ask；ask 先于只读快路径。
 - 用户允许时官方 `rules=[]`，不添加 round-scoped allow。
-- 单次输出上限 1 MiB 已经校准锁定（2026-11-30，≥4 MiB 实测，见 `uwork-client/backend/tests/test_attachment_output_calibration.py`），不开放配置面。
+- 单次输出上限 1 MiB 已经校准锁定（2026-11-30，≥4 MiB 实测，见 `uwork-client/backend/tests/test_attachment_output_calibration.py`），不开放配置面；上限对文本视图同样生效（range 分页按文本视图字节切）。
+- **工具说明与系统提示 bridging（2026-12-01 五轮反馈登记）**：工具 description/schema 写明裸 id 契约、text 视图语义、先 metadata 后分页；`AttachmentPolicyMiddleware` 经官方 `on_system_prompt` transformer 追加指令式附件用法段（附件行形态/裸 id/先 metadata 后 text 分页/office 直接给解析文本/仅在必要时向用户提问）。
 
 ### 13.6 清理
 
@@ -831,6 +849,15 @@ stateDiagram-v2
 - 权限模式选择器（详见 software-design §8.4 末尾档位登记）：三档下拉（图标＋标题＋官方语义描述＋勾选），完全访问红色警示并二次确认；轮次运行中或等待确认时置灰提示「轮次结束后可切换」。
 - 聊天窗口不渲染计费/积分信息（含轮次账本行与「本轮观测 N 积分」类文案）；轮次账本轮询仅用于权限到期回填。
 - 顶栏＝工作空间图标＋会话标题＋紧随标题的运行状态动画图标（运行主色脉冲/等待确认警示脉冲/等待名额中性脉冲；空闲隐藏；aria-label 保留语义；等待名额且已有保存决定时标题旁提供「重试」入口），不再显示模型名/工作空间名/状态文字，绿点移除；编辑锁横幅保留（图标位置与重试入口＝四轮反馈，状态文字移除同批）。
+
+**2026-12-01 五轮反馈界面登记**：
+
+- 执行链行区限高常量＝**320px**（`.uw-step-rows` max-height，超出纵向滚动，组头常驻）；用户消息正文限高常量＝**160px**（超出隐藏）。两值为校准值，实施走查后可调，调整须回写本节。
+- 执行链组头标题追加「 · 已工作 N 分钟」（净执行时长口径与显示规则见 §5.3；运行中本地 1s tick＝内核基线＋当前段起点，终态定格）。
+- 用户气泡附件卡行：用户消息的附件以官方 FileCard 卡行渲染在**正文上方**（attached/ready/checking 态纯卡）；卡点击走 preview 桥；AI 消息 flat 附件块同口径可达。
+- 用户消息正文限高＋弹窗：正文容器 160px 限高＋弱化「查看详情」入口，点击开受控 Modal 查看全文（全文走 markdownConfig 安全配置＋附件卡行；footer 仅关闭）。
+- 发送框附件 header 化：文件卡经官方 `Sender.header` 槽渲染（root 内 textarea 上方），`FileCard.List`（`size="small"`、`overflow="scrollX"`、`removable=!busy`、卡内右上角移除 icon），stale/denied 警示走 FileCard `description`；外置「移除」文字按钮行与 `.uw-attachment-composer-actions` 废除。
+- 问答卡（AskUser，四轮预留登记位兑现）：官方 AskUser 问答以卡面渲染在**发送框位置**（同权限卡形制）；每问显示 header chip＋题干＋选项按钮组（multi_select 为勾选）＋「Other」自由文本输入；**整包一次提交**（官方协议要求原子校验，不得逐问发送），提交中防重复、失败回退可交互；已答问答凭 tool_result 证据收口为执行链「问答 · 首问 header · 已回答」行。
 
 ---
 

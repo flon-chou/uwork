@@ -45,6 +45,18 @@ class SourceHttpClientTest {
         });
         server.createContext("/missing", exchange -> exchange.sendResponseHeaders(404, -1));
         server.createContext("/boom", exchange -> exchange.sendResponseHeaders(500, -1));
+        // SkillHub 下载真实链路：302 跳转至 CDN 归档地址
+        server.createContext("/redirect", exchange -> {
+            exchange.getResponseHeaders().set("Location", base + "/redirect-target");
+            exchange.sendResponseHeaders(302, -1);
+        });
+        server.createContext("/redirect-target", exchange -> {
+            byte[] body = "PK-redirected".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
         server.createContext("/big", exchange -> {
             byte[] body = new byte[2048];
             exchange.sendResponseHeaders(200, body.length);
@@ -93,5 +105,12 @@ class SourceHttpClientTest {
         assertThatThrownBy(() -> client.putText(base + "/big", "{}"))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE));
+    }
+
+    @Test
+    void getBytesFollowsUpstreamRedirect() {
+        // 上游下载 302 跳 CDN：跟随重定向取回归档字节（禁 https→http 降级由 Redirect.NORMAL 保证）
+        byte[] bytes = client.getBytes(base + "/redirect");
+        assertThat(new String(bytes, StandardCharsets.UTF_8)).isEqualTo("PK-redirected");
     }
 }

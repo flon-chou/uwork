@@ -31,7 +31,9 @@ public class SourceHttpClient {
         this.properties = properties;
         this.client = HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
+                // 真实上游下载经 302 跳转至归档 CDN（SkillHub /api/v1/download 实测），
+                // NORMAL 仅跟随 http(s) 跳转且禁 https→http 降级；base URL 仍只由部署注入
+                .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
     }
 

@@ -54,7 +54,7 @@ afterEach(() => {
 });
 
 describe("外观页（US-CLI-70 主题库）", () => {
-  it("页面依次为大预览、基础区（三卡含跟随系统）、壁纸区（四卡）、字体大小", async () => {
+  it("页面依次为大预览、基础区（三卡含跟随系统）、壁纸区（四卡）；字号入口在账户菜单", async () => {
     stubSettingsBridge("system");
     renderSettings();
     expect(await screen.findByTestId("appearance-hero")).toBeInTheDocument();
@@ -62,7 +62,7 @@ describe("外观页（US-CLI-70 主题库）", () => {
     expect(mode).toContainElement(screen.getByRole("radiogroup", { name: "基础" }));
     expect(screen.getByText("基础")).toBeInTheDocument();
     expect(screen.getByText("壁纸")).toBeInTheDocument();
-    expect(screen.getByText("字体大小")).toBeInTheDocument();
+    expect(screen.queryByText("字体大小")).toBeNull();
     for (const name of ["浅色主题", "深色主题", "跟随系统主题", "林间晨雾主题", "海边落日主题", "山野清风主题", "暗夜星河主题"]) {
       expect(screen.getByRole("radio", { name })).toBeInTheDocument();
     }

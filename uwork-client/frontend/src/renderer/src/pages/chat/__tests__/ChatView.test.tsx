@@ -13,7 +13,7 @@ function assistant(blocks: ChatMessage["blocks"], lifecycle: ChatMessage["lifecy
 }
 
 describe("ChatView", () => {
-  it("分段折叠：终态只留回合头＋尾部回复；展开后叙事夹间、思考行/工具组各自折叠（六轮反馈）", () => {
+  it("分段折叠三态：终态收起只留链级头＋链外回复；展开出叙事夹间与组头计数；组展开见思考/工具行（七轮反馈）", () => {
     render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "success", message: assistant([
         { type: "text", id: "b1", markdown: "先看看文件", stream_state: "done" },
@@ -23,19 +23,25 @@ describe("ChatView", () => {
         { type: "notice", id: "n1", level: "warning", text: "提醒" },
       ]),
     }]} /></MemoryRouter>);
-    // 终态：过程区折叠，中间叙事/思考行/工具组隐藏；最终回复与 notice 常显
-    expect(screen.queryByText("已处理 · 已执行 1")).toBeNull();
-    expect(screen.queryByText("先看看文件")).toBeNull();
+    // 态一·全局收起：链级头＋分割线＋链外最终回复；过程区与中间叙事不可见
+    expect(screen.getByRole("button", { name: /已完成/ })).toBeInTheDocument();
+    expect(document.querySelector(".uw-chat-chain-divider")).not.toBeNull();
     expect(screen.getByText("最终正文").tagName).toBe("STRONG");
     expect(screen.getByText("提醒")).toBeInTheDocument();
-    // 展开过程区：中间叙事夹间常显，思考行与工具组各自呈折叠头
+    expect(screen.queryByText("先看看文件")).toBeNull();
+    expect(screen.queryByText("深度思考")).toBeNull();
+    // 态二·全局展开：叙事夹间与组头计数在位，组内行仍收起
     fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
     expect(screen.getByText("先看看文件")).toBeInTheDocument();
-    expect(screen.getByText("深度思考")).toBeInTheDocument();
-    expect(screen.getByText("已处理 · 已执行 1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /已处理/ })).toBeInTheDocument();
+    expect(screen.getByText(/已执行 1/)).toBeInTheDocument();
+    expect(screen.queryByText("深度思考")).toBeNull();
     expect(screen.queryByText("读取")).toBeNull();
-    // 展开工具组见摘要行；行点击展开输出全文
-    fireEvent.click(screen.getByRole("button", { name: /已处理 · 已执行 1/ }));
+    // 态三·组展开：思考行与工具行在位；行点击二级展开输出全文
+    fireEvent.click(screen.getByRole("button", { name: /已处理/ }));
+    expect(screen.getByText("深度思考")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("深度思考"));
+    expect(screen.getByText("分析一下")).toBeInTheDocument();
     expect(screen.getByText("读取")).toBeInTheDocument();
     fireEvent.click(screen.getByText("读取"));
     expect(screen.getByText("结果正文")).toBeInTheDocument();
@@ -237,5 +243,110 @@ describe("执行链行区限高（五轮反馈；chat.css 契约）", () => {
     expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*max-height:\s*320px/s);
     expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*overflow-y:\s*auto/s);
     expect(css).toMatch(/\.uw-chat-user-content\[data-clamped\][^{]*\{[^}]*max-height:\s*160px/s);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 七轮反馈：链级折叠状态机、组级分段与计数、已决 HITL 回执、忙态末位状态行
+// ---------------------------------------------------------------------------
+
+describe("执行链分段与折叠（七轮反馈）", () => {
+  const toolBlock = (id: string, title: string, state = "success"): ChatMessage["blocks"][number] => ({
+    type: "tool", id, tool_call_id: id, title, summary: `${title} · /tmp/a.txt`, state,
+    result_summary: "完成",
+  });
+
+  it("失败轮可收起：链级头在位可展开，终态弱文字如实承载失败（不虚构答复）", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "error", message: {
+        ...assistant([
+          { type: "thinking", id: "b2", text: "分析", stream_state: "done" },
+          toolBlock("t1", "读取", "error"),
+        ], "error"),
+        terminal: { finished_reason: "error" },
+      },
+    }]} /></MemoryRouter>);
+    // 收起态：链级头在位、终态弱文字可见、过程区收起
+    const head = screen.getByRole("button", { name: /已失败/ });
+    expect(head).toBeInTheDocument();
+    expect(screen.getByText("本轮失败，可安全重试。")).toBeInTheDocument();
+    expect(screen.queryByText("读取")).toBeNull();
+    expect(screen.queryByRole("button", { name: /已执行/ })).toBeNull();
+    // 展开过程区：组头带失败计数
+    fireEvent.click(head);
+    expect(screen.getByRole("button", { name: /已执行 1/ })).toBeInTheDocument();
+    expect(screen.getByText(/失败 1/)).toBeInTheDocument();
+  });
+
+  it("忙态不出链级头、链体恒展开，末位出「正在思考…」状态行", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "updating", message: assistant([
+        { type: "thinking", id: "b2", text: "想一想", stream_state: "streaming" },
+        toolBlock("t1", "读取", "running"),
+      ], "running"),
+    }]} /></MemoryRouter>);
+    expect(screen.queryByRole("button", { name: /已完成|已失败|已中断|已停止/ })).toBeNull();
+    expect(screen.getByRole("status", { name: "正在思考" })).toBeInTheDocument();
+    // 忙态末组默认展开（组头在位，行可见）
+    expect(screen.getByRole("button", { name: /处理中/ })).toBeInTheDocument();
+    expect(screen.getByText("读取")).toBeInTheDocument();
+  });
+
+  it("已决 HITL 回执＝链内原位一等行（不归组不折叠）；挂起卡不进链", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        { type: "thinking", id: "b2", text: "想一想", stream_state: "done" },
+        toolBlock("t1", "读取"),
+        { type: "permission", id: "p1", tool_call_id: "t2", permission_request_id: "pr1",
+          title: "执行命令", summary: "执行命令（已脱敏）", risk: "低", scope: "本次",
+          request_digest: "d", state: "allowed", expires_at: null },
+        { type: "ask", id: "k1", tool_call_id: "t3", state: "pending",
+          questions: [{ question: "选哪个？", header: "方案", context: null, options: [], multi_select: false }] },
+        { type: "text", id: "b3", markdown: "已办妥", stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    // 已决回执行在链内原位可见；挂起中的问答不进链
+    expect(screen.getByText("权限确认")).toBeInTheDocument();
+    expect(screen.getByText(/已允许/)).toBeInTheDocument();
+    expect(screen.queryByText("等待回答")).toBeNull();
+  });
+
+  it("段级显式开合优先：用户展开的组不被后续帧覆盖", () => {
+    const message = (blocks: ChatMessage["blocks"]): ChatMessage["blocks"] => blocks;
+    const { rerender } = render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        { type: "thinking", id: "b2", text: "想一想", stream_state: "done" },
+        toolBlock("t1", "读取"),
+        toolBlock("t2", "写入"),
+      ]),
+    }]} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+    fireEvent.click(screen.getByRole("button", { name: /已处理/ }));
+    expect(screen.getByText("读取")).toBeInTheDocument();
+    // 后续帧到达（新增工具行）→ 用户展开的组仍展开
+    rerender(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant(message([
+        { type: "thinking", id: "b2", text: "想一想", stream_state: "done" },
+        toolBlock("t1", "读取"),
+        toolBlock("t2", "写入"),
+        toolBlock("t3", "统计"),
+      ])),
+    }]} /></MemoryRouter>);
+    expect(screen.getByText("读取")).toBeInTheDocument();
+  });
+
+  it("收起态链级头不显箭头（hover 复现），展开态显细箭头", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        { type: "thinking", id: "b2", text: "想一想", stream_state: "done" },
+        toolBlock("t1", "读取"),
+        toolBlock("t2", "写入"),
+      ]),
+    }]} /></MemoryRouter>);
+    const head = screen.getByRole("button", { name: /已完成/ });
+    expect(head.querySelector(".uw-chat-turn-toggle.is-hidden")).not.toBeNull();
+    fireEvent.click(head);
+    expect(screen.getByRole("button", { name: /已完成/ }).querySelector(".uw-chat-turn-toggle.is-hidden")).toBeNull();
   });
 });

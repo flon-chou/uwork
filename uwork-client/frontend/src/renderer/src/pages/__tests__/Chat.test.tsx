@@ -362,7 +362,12 @@ describe("Chat 会话工作台（新桥）", () => {
     });
     expect(await screen.findByText(/需要你的确认/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /允许一次 读取文件/ })).toBeInTheDocument();
-    // 权限卡与输入区各有一个停止入口（同 reply 面板＋composer busy）
+    // 二轮反馈：权限卡占据发送框位置（消息流内不再内嵌；发送框隐藏）
+    const slot = document.querySelector(".uw-chat-hitl-slot");
+    expect(slot).not.toBeNull();
+    expect(slot?.contains(screen.getByRole("region", { name: "权限确认" }))).toBe(true);
+    expect(screen.queryByPlaceholderText("输入问题或任务")).toBeNull();
+    // 打断入口保留
     expect(screen.getAllByRole("button", { name: "打断当前轮" }).length).toBeGreaterThanOrEqual(1);
   });
 

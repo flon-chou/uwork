@@ -142,13 +142,13 @@ describe("SessionList（Conversations）", () => {
     expect(label.closest("li")).toBe(row);
   });
 
-  it("等待确认会话显示暂停态与停止入口，不提供确认按钮", async () => {
+  it("等待确认会话不在任务列表显示授权/停止入口（二轮反馈）", async () => {
     const { interrupt } = renderList("/chat/s2/a1");
-    expect(await screen.findByText("等待工具确认")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "打断当前轮" }));
-    expect(interrupt).toHaveBeenCalledWith("s2", "a1");
-    expect(screen.queryByRole("button", { name: "允许" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "拒绝" })).toBeNull();
+    // 会话本体列表照常渲染
+    expect(await screen.findByText(/等待确认/)).toBeInTheDocument();
+    expect(screen.queryByText("等待工具确认")).toBeNull();
+    expect(screen.queryByRole("button", { name: "打断当前轮" })).toBeNull();
+    expect(interrupt).not.toHaveBeenCalled();
   });
 
   it("工作空间行的新建任务钮进入该空间草稿", async () => {

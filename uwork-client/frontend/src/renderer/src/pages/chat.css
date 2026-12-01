@@ -82,6 +82,10 @@
   height: 100%;
   max-height: 100%;
 }
+/* 消息从上往下排布（2026-12-01 二轮反馈）：autoScroll 的反向容器里内容不足一屏时靠顶 */
+.uw-chat-col .ant-bubble-list-autoscroll {
+  justify-content: flex-end;
+}
 .uw-chat-body-draft {
   display: flex;
   align-items: center;
@@ -174,18 +178,18 @@
   margin-left: auto;
   font-size: var(--uw-text-xs);
 }
-/* 用户消息操作（2026-12-01 整改轮）：气泡下方 icon 按钮，默认隐藏，hover/焦点显现 */
-.uw-chat-user-blocks .uw-chat-user-actions {
+/* 用户消息操作（2026-12-01 二轮反馈）：气泡外壳之外的下方 icon 按钮，hover/焦点显现 */
+.uw-chat-user-actions {
   display: flex;
   align-items: center;
-  gap: var(--uw-space-1);
   justify-content: flex-end;
-  margin-top: var(--uw-space-1);
+  gap: var(--uw-space-1);
+  margin-top: 2px;
   opacity: 0;
   transition: opacity var(--uw-t-fast) var(--uw-ease);
 }
-.uw-chat-user-blocks:hover .uw-chat-user-actions,
-.uw-chat-user-blocks:focus-within .uw-chat-user-actions {
+.uw-chat-user-bubble:hover .uw-chat-user-actions,
+.uw-chat-user-bubble:focus-within .uw-chat-user-actions {
   opacity: 1;
 }
 .uw-chat-user-action {
@@ -285,6 +289,16 @@
   color: var(--uw-text-on-status);
 }
 
+/* 待决权限卡槽（2026-12-01 二轮反馈）：占据发送框位置 */
+.uw-chat-hitl-slot {
+  width: min(860px, 100%);
+  margin: 0 auto;
+  padding: var(--uw-space-3) 0 var(--uw-space-2);
+}
+.uw-chat-hitl-slot .uw-permission-group {
+  margin-top: 0;
+}
+
 /* 轮次账本：气泡内弱文字，无跳转链接 */
 /* 附件：输入区清单与消息区 FileCard 行 */
 .uw-composer-attachments {
@@ -330,14 +344,10 @@
   max-width: 100%;
   min-width: 0;
 }
-/* —— 执行链折叠组（2026-12-01 整改轮；替代 Think/ThoughtChain） —— */
+/* —— 执行链折叠组（2026-12-01 二轮反馈：无背景框的行式展示，仅展开内容用灰底代码块） —— */
 .uw-step-group {
   max-width: 100%;
   min-width: 0;
-  padding: var(--uw-space-1) var(--uw-space-2);
-  border: 1px solid var(--uw-border-subtle);
-  border-radius: var(--uw-radius-md);
-  background: var(--uw-bg-subtle);
 }
 .uw-step-group-head {
   display: flex;
@@ -370,7 +380,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-top: var(--uw-space-1);
+  margin-top: 2px;
+  padding-left: var(--uw-space-4);
 }
 .uw-step-item {
   min-width: 0;

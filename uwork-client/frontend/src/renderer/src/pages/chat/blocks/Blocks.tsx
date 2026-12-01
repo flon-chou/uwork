@@ -8,7 +8,7 @@
 - text 块经 XMarkdown 渲染，安全配置（escapeRawHtml/链接门/图片屏蔽）统一来自 markdownConfig（Task 13）。
 */
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Bubble } from "@ant-design/x";
 import { Typography } from "antd";
 import { CopyOutlined, EditOutlined } from "@ant-design/icons";
@@ -115,13 +115,20 @@ export function ItemBlocks({ blocks, attachmentActions }: ItemBlocksProps) {
 /** 编辑锁定上下文：编辑流/恢复态期间禁用用户消息「重新编辑」入口（§9.1；值＝是否锁定）。 */
 export const EditGateContext = createContext(false);
 
-/** 用户消息：正文＋附件＋复制/重新编辑（§17：仅这两个操作；原生按钮保证可达与可访问名）。
- * 复制失败只显示短暂提示且不改消息内容；编辑锁定时「重新编辑」置灰。 */
-export function UserMessageView({ item, onAction }: {
+/** 用户消息：正文＋附件（操作按钮在气泡外由 ChatView footer 槽渲染，§17 二轮登记）。 */
+export function UserMessageView({ item }: { item: ChatItem }) {
+  return (
+    <div className="uw-chat-user-blocks">
+      <ItemBlocks blocks={item.blocks} />
+    </div>
+  );
+}
+
+/** 气泡外操作行：复制/重新编辑 icon 按钮，默认隐藏，hover/键盘焦点显现；复制失败短暂提示。 */
+export function UserMessageActions({ item, onAction }: {
   item: ChatItem;
   onAction?: (action: UserMessageAction, item: ChatItem) => void;
 }) {
-  const blocks: ChatBlock[] = item.blocks;
   const editLocked = useContext(EditGateContext);
   const [copyFailed, setCopyFailed] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -135,38 +142,34 @@ export function UserMessageView({ item, onAction }: {
       copyTimerRef.current = window.setTimeout(() => setCopyFailed(false), 2000);
     };
     if (typeof navigator !== "undefined" && navigator.clipboard !== undefined) {
-      navigator.clipboard.writeText(textOf(blocks)).then(() => done(true), () => done(false));
+      navigator.clipboard.writeText(textOf(item.blocks)).then(() => done(true), () => done(false));
       return;
     }
     done(false);
   };
   return (
-    <div className="uw-chat-user-blocks">
-      <ItemBlocks blocks={blocks} />
-      <div className="uw-chat-user-actions">
-        <button type="button" className="uw-chat-user-action" title="复制" aria-label="复制" onClick={copyText}>
-          <CopyOutlined />
-        </button>
-        <button type="button" className="uw-chat-user-action" title="重新编辑" aria-label="重新编辑"
-          disabled={editLocked} onClick={() => onAction?.("edit", item)}>
-          <EditOutlined />
-        </button>
-        {copyFailed && (
-          <Typography.Text type="secondary" role="status" className="uw-chat-copy-failed">
-            复制失败，请重试
-          </Typography.Text>
-        )}
-      </div>
+    <div className="uw-chat-user-actions">
+      <button type="button" className="uw-chat-user-action" title="复制" aria-label="复制" onClick={copyText}>
+        <CopyOutlined />
+      </button>
+      <button type="button" className="uw-chat-user-action" title="重新编辑" aria-label="重新编辑"
+        disabled={editLocked} onClick={() => onAction?.("edit", item)}>
+        <EditOutlined />
+      </button>
+      {copyFailed && (
+        <Typography.Text type="secondary" role="status" className="uw-chat-copy-failed">
+          复制失败，请重试
+        </Typography.Text>
+      )}
     </div>
   );
 }
 
 export interface AssistantExtras {
   lifecycle: string;
-  permissionSlots?: ReactNode;
 }
 
-/** 助手消息：轮聚合执行链＋最终回复＋终态弱文字＋权限卡插槽（无操作按钮/无消耗明细链接）。 */
+/** 助手消息：轮聚合执行链＋最终回复＋终态弱文字（权限卡在发送框位置渲染；无操作按钮/无消耗明细链接）。 */
 export function AssistantMessageView({ item, extras }: {
   item: ChatItem;
   extras?: AssistantExtras;
@@ -201,7 +204,6 @@ export function AssistantMessageView({ item, extras }: {
           {terminalFromMessage}
         </Typography.Text>
       )}
-      {extras?.permissionSlots}
     </div>
   );
 }

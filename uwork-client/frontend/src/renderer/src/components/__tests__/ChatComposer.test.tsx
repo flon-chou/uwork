@@ -126,7 +126,7 @@ describe("ChatComposer", () => {
     const below = document.querySelector(".uw-composer-below") as HTMLElement;
     expect(below).not.toBeNull();
     expect(shell.contains(below.querySelector(".uw-ws-chip"))).toBe(false);
-    expect(screen.getByText("选择工作空间")).toBeInTheDocument();
+    expect(screen.getByText("不指定工作空间")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "发送" })).toHaveClass("is-round");
     first.unmount();
 

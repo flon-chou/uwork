@@ -10,7 +10,7 @@ import type { UIEventHandler } from "react";
 import type { ChatMessage } from "./UWorkChatProvider";
 import type { ChatItem, ChatLifecycle, UserMessageAction } from "./model";
 import type { MessageAttachmentActions } from "./AttachmentList";
-import { AssistantMessageView, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
+import { AssistantMessageView, UserMessageActions, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
 import type { AssistantExtras } from "./blocks/Blocks";
 
 export interface ChatViewProps {
@@ -50,10 +50,11 @@ export function ChatView({ messages, onUserAction, assistantExtras, attachmentAc
       role={{
         user: {
           placement: "end", variant: "filled",
-          contentRender: (_content, info) => {
-            const item = messages.find((entry) => entry.id === info.key);
-            return item !== undefined ? <UserMessageView item={toItem(item)} onAction={onUserAction} /> : null;
-          },
+          rootClassName: "uw-chat-user-bubble",
+          // 操作行在气泡外壳之外（footer 槽），hover/焦点显现（§17 二轮登记）
+          footerPlacement: "outer-end",
+          contentRender: (content) => <UserMessageView item={content as ChatItem} />,
+          footer: (content) => <UserMessageActions item={content as ChatItem} onAction={onUserAction} />,
         },
         assistant: {
           placement: "start", variant: "borderless",

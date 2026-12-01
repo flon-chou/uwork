@@ -40,3 +40,12 @@ uwork:
     channel: ${UWORK_PAYMENT_CHANNEL:fake}
     fake:
       secret: ${UWORK_FAKE_PAYMENT_SECRET:it-fake-channel-secret}
+  capability:
+    sources:
+      # 第三方来源 base URL 只由部署注入（§3.17；服务端代理，前端不直连外部域名）
+      skillhub:
+        base-url: ${UWORK_SKILLHUB_BASE_URL:https://api.skillhub.cn}
+      modelscope:
+        base-url: ${UWORK_MODELSCOPE_BASE_URL:https://modelscope.cn/openapi/v1}
+        archive-base-url: ${UWORK_MODELSCOPE_ARCHIVE_BASE_URL:https://www.modelscope.cn}
+      max-response-bytes: ${UWORK_CAPABILITY_MAX_RESPONSE_BYTES:104857600}

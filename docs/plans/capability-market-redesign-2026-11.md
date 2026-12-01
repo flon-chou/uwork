@@ -92,6 +92,8 @@ git worktree add .worktrees/capability-redesign-2026-11 -b feat/capability-redes
 
 **T3 执行结果（2026-12-01）**：CanonicalJson（Jackson3 propertyNames 口径＋Hutool sha256）＋CapabilityImportIdempotencyService（三重载：4 参 Object 映射重放／带 resultType／带 statusOf 声明 partial）落地。计划骨架偏差两处已在计划副本留痕：测试构造器补 mapper 三参；计划单测的裸 mock 无法表达主键冲突语义，改用 Mockito doAnswer 内存仓库夹具（insert 冲突/complete 就地更新）。绿门＝CapabilityImportIdempotencyServiceTest 4 用例（重放/冲突/处理中 409/failed 落库/调用方声明 partial）。
 
+**T4 执行结果（2026-12-01）**：CapabilitySourceProperties（base URL 部署注入＋响应上限默认 100MB）＋SourceHttpClient（连接/读取超时分级 5s/30s、分块有界读取、错误脱敏）＋SkillHubGateway（固定每页 20、page 从 1 起、slug 白名单）＋ModelScopeSkillGateway（search/page_size/page_number、owner 含 @ 合法）＋SkillMarketGateway 门面（source 白名单分发）落地；application.yml 增 uwork.capability.sources 三端点配置。上游响应契约以网关注释登记（部署侧固定）。绿门＝SkillMarketGatewayTest 6 用例（本地 HttpServer 夹具，不调真实外部服务）：分页参数、@ owner、非 2xx/缺数组/超限/坏 JSON 脱敏映射、未知 source 与路径穿越拒绝。语义裁定留痕：上游成功但列表结构缺数组→UNAVAILABLE，空数组→合法空结果。
+
 **计划头部说明**：「REQUIRED SUB-SKILL executing-plans」与「未获授权不得 commit/worktree」被无人值守指令 §2.5 的显式预授权取代；其余约束全部有效。
 
 ---
@@ -445,7 +447,7 @@ Expected: PASS。
 - Produces: `SkillPreview preview(String source, String externalId)`。
 - Produces: `SkillPackage download(String source, String externalId)`。
 
-- [ ] **Step 1: 写本地 HTTP 夹具测试**
+- [x] **Step 1: 写本地 HTTP 夹具测试**
 
 使用 JDK `com.sun.net.httpserver.HttpServer` 在本机随机端口模拟上游，覆盖：
 - SkillHub 固定每页 20 条，`page` 从 1 起始；
@@ -454,12 +456,12 @@ Expected: PASS。
 - 非 2xx、空列表、响应超限、非法 JSON 均返回脱敏错误；
 - 前端请求不得包含任意 base URL。
 
-- [ ] **Step 2: 跑红**
+- [x] **Step 2: 跑红**
 
 Run: `cd uwork-server && mvn -q -Dtest=SkillMarketGatewayTest test`
 Expected: FAIL，网关类不存在。
 
-- [ ] **Step 3: 实现网关**
+- [x] **Step 3: 实现网关**
 
 配置项仅部署注入：
 
@@ -476,7 +478,7 @@ uwork:
 
 所有 URL 由固定路径 + 白名单标识拼接；标识正则包含 `@`；响应体读取上限 100MB；连接/读取超时分级；不执行 `install_command`。
 
-- [ ] **Step 4: 跑绿**
+- [x] **Step 4: 跑绿**
 
 Run: `cd uwork-server && mvn -q -Dtest=SkillMarketGatewayTest test`
 Expected: PASS。

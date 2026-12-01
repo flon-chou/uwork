@@ -62,6 +62,7 @@ from uwork_kernel.pending_reply_store import PendingReplyStore
 from uwork_kernel.permission_mode import (
     PERMISSION_MODE_CONFLICT,
     PERMISSION_MODE_FAILED,
+    PERMISSION_MODE_INVALID,
     PermissionModeResult,
     PermissionModeService,
 )
@@ -242,7 +243,11 @@ def build_chat_router(
         mode = body.get("permission_mode") if isinstance(body, dict) else None
         if not isinstance(mode, str):
             raise HTTPException(
-                422, detail={"message": "载荷须为 {permission_mode: str}"}
+                422,
+                detail={
+                    "code": PERMISSION_MODE_INVALID,
+                    "message": "载荷须为 {permission_mode: str}",
+                },
             )
         result = await permission_mode.set(session_id, mode)
         if result.status == "ok":
@@ -309,7 +314,9 @@ def _official_http(exc: OfficialClientError) -> HTTPException:
 def _permission_mode_http(result: PermissionModeResult) -> HTTPException:
     """权限档五态 → HTTP（kernel 既有 detail={code,message} 风格）。"""
     mapping: dict[str, Callable[[], HTTPException]] = {
-        "invalid": lambda: HTTPException(422, detail={"message": result.message}),
+        "invalid": lambda: HTTPException(
+            422, detail={"code": PERMISSION_MODE_INVALID, "message": result.message}
+        ),
         "not_found": _not_found,
         "unbound": lambda: HTTPException(
             409, detail={"code": SPACE_SESSION_UNBOUND, "message": result.message}

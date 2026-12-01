@@ -34,11 +34,28 @@ function toItem(info: MessageInfo<ChatMessage>): ChatItem {
     ...(message.terminal !== undefined ? { terminal: message.terminal } : {}),
     blocks: message.blocks,
     ...(message.client_message_id !== undefined ? { client_message_id: message.client_message_id } : {}),
+    ...(message.created_at !== undefined ? { created_at: message.created_at } : {}),
     transport: message.transport,
   };
 }
 
+/** 消息时间展示（YYYY-MM-DD HH:mm，本地时区；非法/缺省返回空串）。 */
+function formatMessageTime(value?: string): string {
+  if (value === undefined || value === "") return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (part: number): string => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function ChatView({ messages, onUserAction, assistantExtras, attachmentActions, onListScroll }: ChatViewProps) {
+  const latestUserId = (() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index]?.message;
+      if (message?.role === "user") return message.message_id;
+    }
+    return null;
+  })();
   return (
     <Bubble.List
       autoScroll
@@ -48,13 +65,25 @@ export function ChatView({ messages, onUserAction, assistantExtras, attachmentAc
         return { key: String(info.id), role: item.role, content: item };
       })}
       role={{
-        user: {
-          placement: "end", variant: "filled",
-          rootClassName: "uw-chat-user-bubble",
-          // 操作行在气泡外壳之外（footer 槽），hover/焦点显现（§17 二轮登记）
-          footerPlacement: "outer-end",
-          contentRender: (content) => <UserMessageView item={content as ChatItem} />,
-          footer: (content) => <UserMessageActions item={content as ChatItem} onAction={onUserAction} />,
+        // 操作行在气泡外壳之外（footer 槽）；显示消息时间，仅最新一条用户消息可重新编辑
+        user: (data) => {
+          const item = data.content as ChatItem;
+          const time = formatMessageTime(item.created_at);
+          return {
+            placement: "end",
+            variant: "filled",
+            rootClassName: "uw-chat-user-bubble",
+            footerPlacement: "outer-end",
+            contentRender: () => <UserMessageView item={item} />,
+            footer: () => (
+              <UserMessageActions
+                item={item}
+                time={time}
+                editable={item.message_id === latestUserId}
+                onAction={onUserAction}
+              />
+            ),
+          };
         },
         assistant: {
           placement: "start", variant: "borderless",

@@ -24,6 +24,7 @@ export interface SafeHistoryMessage {
   blocks?: unknown;
   client_message_id?: unknown;
   lifecycle?: unknown;
+  created_at?: unknown;
   finished_reason?: unknown;
 }
 
@@ -183,6 +184,7 @@ export function fromHistory(safe: SafeHistorySnapshot): HistoryPage {
       lifecycle: itemLifecycle,
       blocks,
       ...(str(row.client_message_id) !== "" ? { client_message_id: str(row.client_message_id) } : {}),
+      ...(str(row.created_at) !== "" ? { created_at: str(row.created_at) } : {}),
       ...(terminalLifecycle !== null ? { terminal: { finished_reason: finishedReason } } : {}),
       transport: "connected",
     };

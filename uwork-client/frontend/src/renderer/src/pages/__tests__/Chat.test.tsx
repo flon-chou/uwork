@@ -362,11 +362,13 @@ describe("Chat 会话工作台（新桥）", () => {
     });
     expect(await screen.findByText(/需要你的确认/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /允许一次 读取文件/ })).toBeInTheDocument();
-    // 二轮反馈：权限卡占据发送框位置（消息流内不再内嵌；发送框隐藏）
+    // 三轮反馈：权限卡位于发送框上方（发送框保留），消息流内不内嵌
     const slot = document.querySelector(".uw-chat-hitl-slot");
     expect(slot).not.toBeNull();
     expect(slot?.contains(screen.getByRole("region", { name: "权限确认" }))).toBe(true);
-    expect(screen.queryByPlaceholderText("输入问题或任务")).toBeNull();
+    expect(screen.getByPlaceholderText("输入问题或任务")).toBeInTheDocument();
+    const composerRoot = document.querySelector(".uw-chat-composer") as HTMLElement;
+    expect(slot!.compareDocumentPosition(composerRoot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // 打断入口保留
     expect(screen.getAllByRole("button", { name: "打断当前轮" }).length).toBeGreaterThanOrEqual(1);
   });
@@ -398,6 +400,8 @@ describe("Chat 会话工作台（新桥）", () => {
       decisions: [{ tool_call_id: "t1", request_digest: "d1", confirmed: true }],
     });
     expect(screen.queryByRole("button", { name: "提交决定" })).toBeNull();
+    // 三轮反馈：resume 受理后该请求立即从卡片消失（不滞留「决定已派发」）
+    await waitFor(() => expect(screen.queryByRole("region", { name: "权限确认" })).toBeNull());
   });
 
   it("同轮两条待决请求：逐卡决定后一次整包 resume（不逐卡发送部分集合）", async () => {

@@ -61,6 +61,22 @@ describe("ChatView", () => {
     expect(screen.queryByRole("status", { name: "正在生成回复" })).toBeNull();
   });
 
+  it("用户消息操作行显示时间戳，且仅最新一条可重新编辑", () => {
+    const user = (id: string, createdAt: string): ChatMessage => ({
+      schema_version: 1, message_id: id, role: "user", lifecycle: "completed",
+      blocks: [{ type: "text", id: `${id}-b`, markdown: id, stream_state: "done" }],
+      created_at: createdAt, transport: "connected",
+    });
+    render(<MemoryRouter><ChatView messages={[
+      { id: "u1", status: "success", message: user("u1", "2026-12-01T17:51:00") },
+      { id: "u2", status: "success", message: user("u2", "2026-12-01T18:02:00") },
+    ]} /></MemoryRouter>);
+    expect(screen.getByText("2026-12-01 17:51")).toBeInTheDocument();
+    expect(screen.getByText("2026-12-01 18:02")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "复制" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "重新编辑" })).toHaveLength(1); // 仅最新一条
+  });
+
   it("用户消息仅复制/重新编辑；助手消息无操作按钮；终态弱文字在气泡内", () => {
     render(<MemoryRouter><ChatView messages={[
       {

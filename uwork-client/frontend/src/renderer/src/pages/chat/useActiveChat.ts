@@ -138,6 +138,7 @@ interface SafeSnapshotLike {
     blocks: Array<{ type: string; id: string; [key: string]: unknown }>;
     client_message_id?: string;
     lifecycle?: string;
+    created_at?: string;
     finished_reason?: string;
   }>;
 }
@@ -169,6 +170,7 @@ function snapshotMessagesOf(body: SafeSnapshotLike): MessageInfo<ChatMessage>[] 
       // SafeBlock 形由 main 投影保证（chat-snapshot.ts），renderer 自持类型
       blocks: (item.blocks ?? []) as unknown as ChatBlock[],
       ...(item.client_message_id !== undefined ? { client_message_id: item.client_message_id } : {}),
+      ...(typeof item.created_at === "string" && item.created_at !== "" ? { created_at: item.created_at } : {}),
       ...(terminalLifecycle !== null ? { terminal: { finished_reason: finishedReason } } : {}),
       transport: "connected",
     };

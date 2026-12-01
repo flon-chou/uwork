@@ -124,9 +124,12 @@ export function UserMessageView({ item }: { item: ChatItem }) {
   );
 }
 
-/** 气泡外操作行：复制/重新编辑 icon 按钮，默认隐藏，hover/键盘焦点显现；复制失败短暂提示。 */
-export function UserMessageActions({ item, onAction }: {
+/** 气泡外操作行：时间戳＋复制/重新编辑 icon；仅最新一条用户消息提供「重新编辑」。
+ * 默认隐藏，hover/键盘焦点显现；复制失败短暂提示。 */
+export function UserMessageActions({ item, time = "", editable = true, onAction }: {
   item: ChatItem;
+  time?: string;
+  editable?: boolean;
   onAction?: (action: UserMessageAction, item: ChatItem) => void;
 }) {
   const editLocked = useContext(EditGateContext);
@@ -149,13 +152,16 @@ export function UserMessageActions({ item, onAction }: {
   };
   return (
     <div className="uw-chat-user-actions">
+      {time !== "" && <span className="uw-chat-user-time">{time}</span>}
       <button type="button" className="uw-chat-user-action" title="复制" aria-label="复制" onClick={copyText}>
         <CopyOutlined />
       </button>
-      <button type="button" className="uw-chat-user-action" title="重新编辑" aria-label="重新编辑"
-        disabled={editLocked} onClick={() => onAction?.("edit", item)}>
-        <EditOutlined />
-      </button>
+      {editable && (
+        <button type="button" className="uw-chat-user-action" title="重新编辑" aria-label="重新编辑"
+          disabled={editLocked} onClick={() => onAction?.("edit", item)}>
+          <EditOutlined />
+        </button>
+      )}
       {copyFailed && (
         <Typography.Text type="secondary" role="status" className="uw-chat-copy-failed">
           复制失败，请重试

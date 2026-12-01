@@ -204,6 +204,8 @@ export interface ChatMessage {
   terminal?: ChatTerminal;
   blocks: ChatBlock[];
   client_message_id?: string;
+  /** 官方消息创建时间（ISO 字符串；本地消息取发送时刻，操作行时间戳用）。 */
+  created_at?: string;
   transport: ChatTransport;
 }
 
@@ -294,6 +296,7 @@ export function localUserMessage(input: Partial<ChatSendInput>): ChatMessage {
     lifecycle: "completed",
     blocks,
     client_message_id: cmid,
+    created_at: new Date().toISOString(),
     transport: "connected",
   };
 }
@@ -605,10 +608,10 @@ function applyToInfo(info: MessageInfo<ChatMessage>, envelope: StreamEnvelope): 
   return { ...info, message, status };
 }
 
-/** 终态事件集（无主终态也要收养，避免最后一条回复只存在于官方历史）。 */
-const TERMINAL_REPLY_EVENTS = new Set([
+/** 立即收养的事件集：终态与权限请求（高价值事件不等第二个事件，避免"刷新后才出现"）。 */
+const ADOPT_IMMEDIATE_EVENTS = new Set([
   "REPLY_END", "EXCEED_MAX_ITERS", "USER_INTERRUPT",
-  "error", "ERROR", "CUSTOM:chat_admission_rejected",
+  "error", "ERROR", "CUSTOM:chat_admission_rejected", "CUSTOM:chat_permission_request",
 ]);
 
 /**
@@ -703,8 +706,8 @@ function mergeEnvelope(state: ChatStreamState, envelope: StreamEnvelope, message
   const hasTarget = messages.some((info) => info.message.reply_id === replyId);
   if (!hasTarget) {
     const buffered = pendingByReply[replyId] ?? [];
-    // 第二个无主事件或终态：认定 dispatch 缺失/占位已失，收养并回放（2026-12-01 二轮兜底）
-    if (buffered.length > 0 || TERMINAL_REPLY_EVENTS.has(event.type)) {
+    // 第二个无主事件、终态或权限请求：认定 dispatch 缺失/占位已失，收养并回放（2026-12-01 兜底）
+    if (buffered.length > 0 || ADOPT_IMMEDIATE_EVENTS.has(event.type)) {
       next = adoptReply(messages, replyId, buffered, event, envelope);
       const rest = { ...pendingByReply };
       delete rest[replyId];

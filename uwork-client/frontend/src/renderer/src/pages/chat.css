@@ -178,15 +178,24 @@
   margin-left: auto;
   font-size: var(--uw-text-xs);
 }
-/* 用户消息操作（2026-12-01 二轮反馈）：气泡外壳之外的下方 icon 按钮，hover/焦点显现 */
+/* 用户消息操作（2026-12-01 三轮反馈）：气泡外壳外下方一行——时间戳＋icon，默认隐藏，hover/焦点显现 */
+.uw-chat-user-bubble .ant-bubble-footer {
+  margin-block-start: var(--uw-space-1);
+  justify-content: flex-end;
+}
 .uw-chat-user-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--uw-space-1);
-  margin-top: 2px;
   opacity: 0;
   transition: opacity var(--uw-t-fast) var(--uw-ease);
+}
+.uw-chat-user-time {
+  margin-right: var(--uw-space-1);
+  color: var(--uw-text-quaternary);
+  font-size: var(--uw-text-xs);
+  font-variant-numeric: tabular-nums;
 }
 .uw-chat-user-bubble:hover .uw-chat-user-actions,
 .uw-chat-user-bubble:focus-within .uw-chat-user-actions {
@@ -289,11 +298,11 @@
   color: var(--uw-text-on-status);
 }
 
-/* 待决权限卡槽（2026-12-01 二轮反馈）：占据发送框位置 */
+/* 待决权限卡槽（2026-12-01 三轮反馈）：位于发送框上方，发送框保留 */
 .uw-chat-hitl-slot {
   width: min(860px, 100%);
   margin: 0 auto;
-  padding: var(--uw-space-3) 0 var(--uw-space-2);
+  padding: var(--uw-space-2) 0 0;
 }
 .uw-chat-hitl-slot .uw-permission-group {
   margin-top: 0;

@@ -297,7 +297,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     [submittedByReply, visibleReplyId],
   );
 
-  // 待决权限卡（2026-12-01 二轮反馈）：占据发送框位置渲染，不再内嵌消息流
+  // 待决权限卡（2026-12-01 三轮反馈）：渲染在发送框上方；已提交（resume 已受理）的请求立即隐藏
   const visiblePermissionBlocks = useMemo(() => {
     const assistant = latestAssistant?.message;
     if (assistant === undefined || visibleReplyId === null || assistant.reply_id !== visibleReplyId) {
@@ -306,8 +306,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     return assistant.blocks.filter((block): block is PermissionBlock => (
       block.type === "permission"
       && (block.state === "pending" || block.state === "submitting" || block.state === "denied")
+      && !submittedRequestIds.has(block.permission_request_id)
     ));
-  }, [latestAssistant, visibleReplyId]);
+  }, [latestAssistant, visibleReplyId, submittedRequestIds]);
   const permissionSubmitting = visiblePermissionBlocks.length > 0
     && visiblePermissionBlocks.every((block) => (
       submittedRequestIds.has(block.permission_request_id)
@@ -668,7 +669,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           )}
         </div>
       </div>
-      {visiblePermissionBlocks.length > 0 ? (
+      {visiblePermissionBlocks.length > 0 && (
         <div className="uw-chat-hitl-slot">
           <PermissionCard
             blocks={visiblePermissionBlocks}
@@ -677,40 +678,39 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
             onInterrupt={() => void chat.stop()}
           />
         </div>
-      ) : (
-        <ChatComposer
-          value={value} onChange={setValue}
-          onSubmit={(text) => (editTarget !== null ? submitEdit() : send(text))}
-          onInterrupt={() => void chat.stop()}
-          models={visibleModels} modelId={modelId} onModelChange={(next) => void changeModel(next)}
-          spaces={pickerSpaces} spaceId={effectiveSpaceId} onSpaceChange={setSpaceId}
-          onSpacesChanged={() => {
-            void spacesQuery.refetch();
-            invalidateSidebar(queryClient);
-          }}
-          spacesLoading={spacesQuery.isPending} spacesLoadError={spacesQuery.isError}
-          onSpacesRetry={() => void spacesQuery.refetch()}
-          spaceLocked={sessionId !== null}
-          running={generating && !awaitingPermission && !waitingAdmission}
-          awaitingConfirmation={awaitingPermission}
-          waitingAdmission={waitingAdmission}
-          admissionRetry={savedDecisions !== null ? retryAdmission : undefined}
-          // 编辑流/恢复态禁发送（loading 复用：发送按钮保持可访问名且置灰，不换成打断）
-          loading={modelsQuery.isPending || editBusy || editLocked}
-          editingHint={editTarget !== null ? "重新发送将覆盖此消息之后的回复。" : null}
-          onCancelEdit={cancelEdit}
-          attachments={attachments}
-          onAttachmentPick={() => { void window.uwork.attachments?.pick?.().then(refreshAttachments); }}
-          onAttachmentRemove={(attachmentId) => {
-            void window.uwork.attachments?.remove?.(attachmentId).then(refreshAttachments);
-          }}
-          modelSwitching={switchingModel}
-          catalogUnavailable={catalogUnavailable}
-          permissionMode={permissionMode}
-          onPermissionModeChange={(next) => void changePermissionMode(next)}
-          policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
-        />
       )}
+      <ChatComposer
+        value={value} onChange={setValue}
+        onSubmit={(text) => (editTarget !== null ? submitEdit() : send(text))}
+        onInterrupt={() => void chat.stop()}
+        models={visibleModels} modelId={modelId} onModelChange={(next) => void changeModel(next)}
+        spaces={pickerSpaces} spaceId={effectiveSpaceId} onSpaceChange={setSpaceId}
+        onSpacesChanged={() => {
+          void spacesQuery.refetch();
+          invalidateSidebar(queryClient);
+        }}
+        spacesLoading={spacesQuery.isPending} spacesLoadError={spacesQuery.isError}
+        onSpacesRetry={() => void spacesQuery.refetch()}
+        spaceLocked={sessionId !== null}
+        running={generating && !awaitingPermission && !waitingAdmission}
+        awaitingConfirmation={awaitingPermission}
+        waitingAdmission={waitingAdmission}
+        admissionRetry={savedDecisions !== null ? retryAdmission : undefined}
+        // 编辑流/恢复态禁发送（loading 复用：发送按钮保持可访问名且置灰，不换成打断）
+        loading={modelsQuery.isPending || editBusy || editLocked}
+        editingHint={editTarget !== null ? "重新发送将覆盖此消息之后的回复。" : null}
+        onCancelEdit={cancelEdit}
+        attachments={attachments}
+        onAttachmentPick={() => { void window.uwork.attachments?.pick?.().then(refreshAttachments); }}
+        onAttachmentRemove={(attachmentId) => {
+          void window.uwork.attachments?.remove?.(attachmentId).then(refreshAttachments);
+        }}
+        modelSwitching={switchingModel}
+        catalogUnavailable={catalogUnavailable}
+        permissionMode={permissionMode}
+        onPermissionModeChange={(next) => void changePermissionMode(next)}
+        policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
+      />
       <ModelManagementModal open={modelManageOpen} onClose={() => setModelManageOpen(false)} />
     </div>
   );

@@ -110,6 +110,21 @@ describe("UWorkChatProvider", () => {
     expect(state.pendingByReply["r-9"]).toBeUndefined();
   });
 
+  it("权限请求作为首个无主事件立即收养（刷新后才出现的问题兜底）", () => {
+    let state = emptyStreamState();
+    state = applyStreamEnvelope(state, envelope(1, {
+      type: "CUSTOM:chat_permission_request", reply_id: "r-8",
+      permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1",
+      title: "读取文件", summary: "读取文件（已脱敏）", risk: "低", scope: "本次",
+    }));
+    expect(state.messages).toHaveLength(1);
+    const message = state.messages[0]?.message;
+    expect(message?.reply_id).toBe("r-8");
+    expect(message?.lifecycle).toBe("awaiting_permission");
+    expect(message?.blocks.some((block) => block.type === "permission")).toBe(true);
+    expect(state.pendingByReply["r-8"]).toBeUndefined();
+  });
+
   it("无占位时无主终态直接收养为助手消息（错误终态也可显示）", () => {
     let state = emptyStreamState();
     state = applyStreamEnvelope(state, envelope(1, {

@@ -38,6 +38,8 @@ export interface SafeMessage {
   blocks: SafeBlock[];
   client_message_id?: string;
   lifecycle?: string;
+  /** 官方消息时间（操作行时间戳展示用）。 */
+  created_at?: string;
   /** 官方消息终态原因（error/interrupted/exceed_max_iters）：renderer 据此显示终态弱化文字。 */
   finished_reason?: string;
 }
@@ -187,6 +189,7 @@ interface RawMessage {
   role?: unknown;
   content?: unknown;
   metadata?: unknown;
+  created_at?: unknown;
   finished_reason?: unknown;
 }
 
@@ -236,6 +239,9 @@ function projectMessage(
   }
   const safe: SafeMessage = { message_id: message.id, role, blocks };
   if (typeof metadata.client_message_id === "string") safe.client_message_id = metadata.client_message_id;
+  if (typeof message.created_at === "string" && message.created_at !== "") {
+    safe.created_at = message.created_at;
+  }
   if (typeof message.finished_reason === "string" && message.finished_reason !== "") {
     safe.finished_reason = message.finished_reason;
   }

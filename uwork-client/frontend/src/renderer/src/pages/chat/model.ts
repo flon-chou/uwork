@@ -67,6 +67,8 @@ export interface ChatItem {
   terminal?: ChatTerminal;
   blocks: ChatBlock[];
   client_message_id?: string;
+  /** 官方/本地消息时间（操作行时间戳展示）。 */
+  created_at?: string;
   transport: ChatTransport;
 }
 

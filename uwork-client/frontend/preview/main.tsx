@@ -29,6 +29,7 @@ interface StubMessage {
   blocks: StubBlock[];
   client_message_id?: string;
   lifecycle?: string;
+  created_at?: string;
 }
 interface StubSession {
   id: string;
@@ -61,11 +62,13 @@ const permissionBlock = (id: string, title: string, summary: string): StubBlock 
   title, summary, risk: "medium", scope: "workspace", request_digest: `digest-${id}`,
   state: "pending", expires_at: null,
 });
+// 种子消息时间：操作行时间戳走查用（固定值便于截图核对）
+const SEED_TIME = "2026-12-01T17:51:00";
 const userMessage = (id: string, text: string): StubMessage => ({
-  message_id: id, role: "user", blocks: [textBlock(`blk-${id}`, text)],
+  message_id: id, role: "user", created_at: SEED_TIME, blocks: [textBlock(`blk-${id}`, text)],
 });
 const assistantMessage = (id: string, blocks: StubBlock[], lifecycle = "completed"): StubMessage => ({
-  message_id: id, role: "assistant", blocks, lifecycle,
+  message_id: id, role: "assistant", created_at: SEED_TIME, blocks, lifecycle,
 });
 
 /** 长文本滚动种子（验证阅读区滚动跟随与上翻不被拽回）。 */
@@ -717,9 +720,9 @@ const stub = {
     /** 轮次聚合读：桩返回 404（页面按离线不推断处理，不轮询上抛）。 */
     getRound: (_sessionId: string, _replyId: string): Promise<StubResult> =>
       Promise.resolve({ status: 404, body: { detail: "轮次不存在或已收口" } }),
-    /** 权限决定提交（一次提交；桩恒受理）。 */
+    /** 权限决定提交（一次提交；桩恒受理——内核 resume 体态六态，用 dispatched）。 */
     resume: (input: { session_id: string; agent_id: string; reply_id: string; decisions: unknown[] }): Promise<StubResult> =>
-      Promise.resolve({ status: 200, body: { ok: true, dispatch_id: `disp-resume-${String(input.reply_id)}`, status: "accepted" } }),
+      Promise.resolve({ status: 200, body: { ok: true, dispatch_id: `disp-resume-${String(input.reply_id)}`, status: "dispatched" } }),
     /** 内核打断：在途模拟流按 interrupted 收口。 */
     interrupt: (sessionId: string, _agentId: string): Promise<StubResult> => {
       finalizeStream(sessionId, "interrupted");

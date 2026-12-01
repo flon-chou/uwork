@@ -98,6 +98,8 @@ git worktree add .worktrees/capability-redesign-2026-11 -b feat/capability-redes
 
 **T6 执行结果（2026-12-01）**：ModelScopeMcpGateway（publisher 白名单、config 缺失＝hosted-only 禁选 CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED）＋McpImportService（魔搭批量导入仅 stdio＋EnvSchema 键白名单子集校验；手动 stdio/http 两分支；key_ref＝uwork:connector:{capability_id}:{KEY}；connector.json 只写 mcp_type/command/args/url/env_key_refs/headers_key_refs；审计只含键名与 key_ref）＋CapabilityExternalConnectorController（4 端点，操作者取 SessionResolver）落地。两处语义裁定留痕：①MCP 来源 external_id 统一 mcp/ 前缀，与技能 owner/name 命名空间隔离避免 (source_type,external_id) 跨类型撞键；②手动注册 capability.json 不写 source 节（扫描要求 source.type/external_id 非空；来源归属只落 DB 行 source_type='mcp'，external_id NULL）。名称重名验证改用两次手动注册（publisher 恒为 mcp，跨 publisher 同名合法属 uq_capability_name 设计语义）。connector.json 内容断言取自落盘 zip（DB manifest 列只存 capability.json）。绿门＝CapabilityConnectorImportIT 7 用例（本地假上游）。
 
+**T7～T9 复核结果（2026-12-01，只复核不重做）**：1bcb76d 已交付且复核通过——运行 contrast.test.ts、CapabilityIcon.test.tsx、DetailDrawer.test.tsx、OverviewPage.test.tsx、ModelPages.test.tsx 共 5 文件 96 用例全绿；deepSeaGraphite #1F4FA6、CapabilityIcon/registry、DetailDrawer '100%'、概览四指标与健康带、渠道品牌卡均在 main。无真实缺口，未改动任何代码。
+
 **计划头部说明**：「REQUIRED SUB-SKILL executing-plans」与「未获授权不得 commit/worktree」被无人值守指令 §2.5 的显式预授权取代；其余约束全部有效。
 
 ---
@@ -598,7 +600,7 @@ Expected: PASS。
 - Produces: `CapabilityIcon({iconKey,kind,size=40})`。
 - Produces: `DetailDrawer width?: 480|560|640|720|'100%'`。
 
-- [ ] **Step 1: 写失败对比度测试**
+- [x] **Step 1: 写失败对比度测试**
 
 ```ts
 it('深色普通链接使用暗色板 Text[8] 且达到 AA', () => {
@@ -608,20 +610,20 @@ it('深色普通链接使用暗色板 Text[8] 且达到 AA', () => {
 });
 ```
 
-- [ ] **Step 2: 跑红**
+- [x] **Step 2: 跑红**
 
 Run: `cd uwork-console && pnpm exec vitest run src/theme/__tests__/contrast.test.ts`
 Expected: FAIL，当前仍为 petrol 且深色链接未覆盖。
 
-- [ ] **Step 3: 实现主题**
+- [x] **Step 3: 实现主题**
 
 `presets.ts` 默认导出改为 `deepSeaGraphite`，主色 `#1F4FA6`；`tokens.ts` 深色 seed 增加 `colorLink/colorPrimaryText=darkPalette[8]`，组件覆盖 `Menu`、`Tabs.itemSelectedColor`、`Segmented.itemSelectedColor`；chartPalette 首色改深海蓝。
 
-- [ ] **Step 4: 实现图标与抽屉**
+- [x] **Step 4: 实现图标与抽屉**
 
 `CapabilityIcon` 按 `iconKey` 查本地注册表，失败回退 `AppstoreOutlined/ThunderboltOutlined/ApiOutlined`；`DetailDrawer` 宽度联合类型增加 `'100%'` 并直接传 `Drawer size`。
 
-- [ ] **Step 5: 跑绿**
+- [x] **Step 5: 跑绿**
 
 Run: `cd uwork-console && pnpm exec vitest run src/theme/__tests__/contrast.test.ts src/components/__tests__/CapabilityIcon.test.tsx src/components/__tests__/DetailDrawer.test.tsx && pnpm typecheck`
 Expected: PASS。
@@ -638,16 +640,16 @@ Expected: PASS。
 - Consumes: 现有 `listCapabilities/listExperts/listChannels/listPlans/getPricing/getReconcileDaily/getReconcileHourly/getReconcileUnpaired`。
 - Produces: 健康摘要、四核心指标、待办/快捷、可收起对账明细。
 
-- [ ] **Step 1: 写失败组件测试**
+- [x] **Step 1: 写失败组件测试**
 
 断言：首屏只渲染 4 个核心 MetricCard；治理三信号在同一健康带；“恒等”文案改为“正常”；描述不含“只读源指标/不含正文”；对账明细默认收起且有异常数量。
 
-- [ ] **Step 2: 跑红**
+- [x] **Step 2: 跑红**
 
 Run: `cd uwork-console && pnpm exec vitest run src/domains/platform/overview/__tests__/OverviewPage.test.tsx`
 Expected: FAIL。
 
-- [ ] **Step 3: 实现结构**
+- [x] **Step 3: 实现结构**
 
 ```tsx
 <PageHeader title="运营概览" description="查看市场供给、模型商业化与治理风险" />
@@ -660,7 +662,7 @@ Expected: FAIL。
 <Collapse items={[{key:'diff', label:`对账差异明细（${violations.length}）`, children:<DataTable ... />}]} />
 ```
 
-- [ ] **Step 4: 跑绿与浏览器量测**
+- [x] **Step 4: 跑绿与浏览器量测**
 
 Run: `cd uwork-console && pnpm exec vitest run src/domains/platform/overview/__tests__/OverviewPage.test.tsx && pnpm typecheck`
 Expected: PASS；1440/1024/375 × 浅/深无横向溢出，核心指标与待办首屏可见。
@@ -677,20 +679,20 @@ Expected: PASS；1440/1024/375 × 浅/深无横向溢出，核心指标与待办
 - Consumes: `Channel.icon_url/provider_label/status/api_key_configured/model_count/last_probe_*`。
 - Produces: Logo + 渠道名 + 状态、正文指标、管理/探活/启停分层。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 断言：每张渠道卡渲染 `ModelIcon`；未知图标回退；卡片标题为渠道名、供应商为副标题；“管理”为主按钮；空态包含新建 CTA。
 
-- [ ] **Step 2: 跑红**
+- [x] **Step 2: 跑红**
 
 Run: `cd uwork-console && pnpm exec vitest run src/domains/platform/model/__tests__/ModelPages.test.tsx`
 Expected: FAIL。
 
-- [ ] **Step 3: 实现卡片**
+- [x] **Step 3: 实现卡片**
 
 使用 `Card.Meta` 或 `Card title/extra` + `Flex`，不改接口；Logo 复用 `ModelIcon`，尺寸 40；停用动作保留现有逻辑与后续确认规范。
 
-- [ ] **Step 4: 跑绿**
+- [x] **Step 4: 跑绿**
 
 Run: `cd uwork-console && pnpm exec vitest run src/domains/platform/model/__tests__/ModelPages.test.tsx && pnpm typecheck`
 Expected: PASS。

@@ -1,9 +1,11 @@
 import {Button, Card, Flex, Tag, Tooltip, Typography, theme} from 'antd';
+import {useState} from 'react';
 import type {Capability, CapabilityKind, CapabilityVersion} from '@/api/catalog';
 import CapabilityIcon from '@/components/CapabilityIcon';
 import StatusTag from '@/components/StatusTag';
 import {CapabilityActions} from '../catalog/VersionActions';
 import {capabilityMeta} from './capabilityMeta';
+import ConnectorEditModal from './ConnectorEditModal';
 
 /** 来源中文名（§3.17；manual=手动创建，其余为第三方来源）。 */
 const SOURCE_LABELS: Record<string, string> = {
@@ -23,7 +25,8 @@ export function latestCapabilityVersion(capability: Capability): CapabilityVersi
 
 /**
  * 能力卡（§7.4 固定四段）：head＝40px 图标＋名称＋标签行（类型/来源/状态/vX/需授权）→
- * desc＝两行摘要 → foot＝制品摘要 Tooltip＋「上传新版」「下架」（下架复用 CapabilityActions）。
+ * desc＝两行摘要 → foot＝制品摘要 Tooltip＋「编辑连接」（仅连接器）「上传新版」「下架」
+ * （下架复用 CapabilityActions；编辑连接由 ConnectorEditModal 承载）。
  */
 export function CapabilityCard({
   capability,
@@ -42,6 +45,7 @@ export function CapabilityCard({
   const sourceLabel = SOURCE_LABELS[capability.source_type ?? 'manual'] ?? capability.source_type;
   const requiresCredential =
     capability.kind === 'connector' && capability.requires_credential === true;
+  const [editOpen, setEditOpen] = useState(false);
   return (
     <article style={{minWidth: 0, height: '100%'}}>
       <Card
@@ -99,11 +103,22 @@ export function CapabilityCard({
             ) : '未上传制品'}
           </Typography.Text>
           <Flex gap={token.marginXS} align="center">
+            {capability.kind === 'connector' && (
+              <Button type="link" size="small" onClick={() => setEditOpen(true)}>编辑连接</Button>
+            )}
             <Button type="link" size="small" onClick={() => onUpload(capability)}>上传新版</Button>
             <CapabilityActions capability={capability} onChanged={onChanged} />
           </Flex>
         </Flex>
       </Card>
+      {capability.kind === 'connector' && editOpen && (
+        <ConnectorEditModal
+          capability={capability}
+          open={editOpen}
+          onClose={() => setEditOpen(false)}
+          onChanged={onChanged}
+        />
+      )}
     </article>
   );
 }

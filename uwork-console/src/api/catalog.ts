@@ -368,18 +368,20 @@ export function previewExternalMcp(publisher: string): Promise<ExternalMcpPrevie
   return request(`/api/v1/admin/capabilities/external/connectors/modelscope/preview?${params}`);
 }
 
+/** 魔搭 MCP 批量导入：items 只含 publisher/env_keys 等非敏感元数据；categories 批次单选分类。 */
 export function importExternalMcp(
   items: Array<{publisher: string; display_name?: string; env_keys?: string[]}>,
   idempotencyKey: string,
+  categories?: string[],
 ): Promise<ExternalSyncResult> {
   return request('/api/v1/admin/capabilities/external/connectors/modelscope/import', {
     method: 'POST',
-    body: {items},
+    body: {items, categories: categories ?? []},
     headers: {'Idempotency-Key': idempotencyKey},
   });
 }
 
-/** 手动注册 MCP：只接收命令/URL/参数与环境变量键名，不接收凭证值。 */
+/** 手动注册 MCP：只接收命令/URL/参数与环境变量键名，不接收凭证值；categories 批次单选分类。 */
 export function importManualMcp(
   body: {
     transport: 'stdio' | 'http';
@@ -390,6 +392,7 @@ export function importManualMcp(
     env_keys?: string[];
     header_keys?: string[];
     permissions?: string[];
+    categories?: string[];
   },
   idempotencyKey: string,
 ): Promise<ExternalSyncResult> {
@@ -397,5 +400,16 @@ export function importManualMcp(
     method: 'POST',
     body,
     headers: {'Idempotency-Key': idempotencyKey},
+  });
+}
+
+/** 连接器分类补录（§3.17 编辑信息端点；编辑连接弹窗的分类入口，null＝未分类）。 */
+export function updateConnectorCategory(
+  capabilityId: string,
+  categoryCode: string | null,
+): Promise<Capability> {
+  return request(`/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/info`, {
+    method: 'PUT',
+    body: {category_code: categoryCode},
   });
 }

@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,8 @@ class CapabilityConnectorImportIT extends ItBase {
     static void sourceProps(DynamicPropertyRegistry registry) {
         registry.add("uwork.capability.sources.modelscope.base-url",
                 () -> "http://127.0.0.1:" + UPSTREAM_PORT);
+        registry.add("uwork.capability.sources.modelscope.mcp-base-url",
+                () -> "http://127.0.0.1:" + UPSTREAM_PORT + "/api/v1");
     }
 
     @Autowired MockMvc mvc;
@@ -62,38 +65,39 @@ class CapabilityConnectorImportIT extends ItBase {
         operatorToken = ItAccounts.registerOperator(mvc, mailBox, jdbc, "mcp-op@example.com");
     }
 
+    /** 假上游：dolphin PUT 契约（PascalCase；搜索回两条，publisher 召回回单条）。 */
     private static HttpServer startUpstream() {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext("/mcps", exchange -> {
-                String path = exchange.getRequestURI().getPath();
-                byte[] body;
-                if (path.equals("/mcps")) {
-                    body = ("{\"total\":2,\"data\":["
-                            + "{\"publisher\":\"org/demo-mcp\",\"display_name\":\"演示MCP\",\"summary\":\"s\","
-                            + "\"license\":\"MIT\",\"tool_count\":3,"
-                            + "\"env_schema\":{\"required_keys\":[\"API_KEY\"]},"
-                            + "\"config\":{\"command\":\"npx\",\"args\":[\"-y\",\"@org/demo-mcp\"]}},"
-                            + "{\"publisher\":\"org/hosted-mcp\",\"display_name\":\"托管MCP\",\"summary\":\"s\","
-                            + "\"license\":\"MIT\",\"tool_count\":2,\"env_schema\":{\"required_keys\":[]},"
-                            + "\"config\":null}"
-                            + "]}").getBytes(StandardCharsets.UTF_8);
-                } else if (path.startsWith("/mcps/org/demo-mcp")) {
-                    body = ("{\"publisher\":\"org/demo-mcp\",\"display_name\":\"演示MCP\",\"summary\":\"s\","
-                            + "\"license\":\"MIT\",\"readme\":\"# demo-mcp\","
-                            + "\"env_schema\":{\"required_keys\":[\"API_KEY\"]},"
-                            + "\"config\":{\"command\":\"npx\",\"args\":[\"-y\",\"@org/demo-mcp\"]}}")
-                            .getBytes(StandardCharsets.UTF_8);
-                } else {
-                    body = ("{\"publisher\":\"org/hosted-mcp\",\"display_name\":\"托管MCP\",\"summary\":\"s\","
-                            + "\"license\":\"MIT\",\"readme\":\"# hosted\","
-                            + "\"env_schema\":{\"required_keys\":[]},\"config\":null}")
-                            .getBytes(StandardCharsets.UTF_8);
+            server.createContext("/api/v1/dolphin/mcpServers", exchange -> {
+                String body = new String(exchange.getRequestBody().readAllBytes(),
+                        StandardCharsets.UTF_8);
+                if (!"PUT".equals(exchange.getRequestMethod())) {
+                    exchange.sendResponseHeaders(405, -1);
+                    return;
                 }
+                boolean demoRecall = body.contains("\"Query\":\"org/demo-mcp\"");
+                boolean hostedRecall = body.contains("\"Query\":\"org/hosted-mcp\"");
+                String demo = "{\"Publisher\":\"org/demo-mcp\",\"Name\":\"demo-mcp\","
+                        + "\"ChineseName\":\"演示MCP\",\"AbstractCN\":\"s\",\"License\":\"MIT\","
+                        + "\"Tools\":[{\"name\":\"a\"},{\"name\":\"b\"},{\"name\":\"c\"}],"
+                        + "\"ReadmeCN\":\"# demo-mcp\","
+                        + "\"ServerConfig\":[{\"mcpServers\":{\"demo\":"
+                        + "{\"command\":\"npx\",\"args\":[\"-y\",\"@org/demo-mcp\"]}}}],"
+                        + "\"EnvSchema\":{\"properties\":{\"API_KEY\":{\"type\":\"string\"}}}}";
+                String hosted = "{\"Publisher\":\"org/hosted-mcp\",\"Name\":\"hosted-mcp\","
+                        + "\"ChineseName\":\"托管MCP\",\"Abstract\":\"s\",\"License\":\"MIT\","
+                        + "\"Tools\":[{\"name\":\"x\"},{\"name\":\"y\"}],"
+                        + "\"Readme\":\"# hosted\",\"ServerConfig\":[],\"EnvSchema\":{}}";
+                String entries = demoRecall ? demo : hostedRecall ? hosted : demo + "," + hosted;
+                int total = demoRecall || hostedRecall ? 1 : 2;
+                byte[] payload = ("{\"Code\":200,\"Message\":\"ok\",\"Data\":{\"McpServer\":{"
+                        + "\"McpServers\":[" + entries + "],\"TotalCount\":" + total + "}}}")
+                        .getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, body.length);
+                exchange.sendResponseHeaders(200, payload.length);
                 try (OutputStream os = exchange.getResponseBody()) {
-                    os.write(body);
+                    os.write(payload);
                 }
             });
             server.start();
@@ -112,7 +116,8 @@ class CapabilityConnectorImportIT extends ItBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].config_available").value(true))
                 .andExpect(jsonPath("$.items[1].config_available").value(false))
-                .andExpect(jsonPath("$.items[0].icon_key").value("modelscope"))
+                // 上游 FromSiteIcon 忽略：icon_key 恒 null（§3.17 禁远程图标）
+                .andExpect(jsonPath("$.items[0].icon_key").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.items[0].env_keys[0]").value("API_KEY"));
     }
 
@@ -281,7 +286,86 @@ class CapabilityConnectorImportIT extends ItBase {
                 .andExpect(jsonPath("$.code").value("CAPABILITY_CONNECTOR_CONFIG_INVALID"));
     }
 
+    // ---- 批次分类（§3.17 2026-12-02：整批先校验再对成功项落 category_code） ----
+
+    @Test
+    void batchCategoryAppliedToSucceededItemsOnly() throws Exception {
+        // 整批校验通过后：成功项落 category_code，失败项不落、也不阻断整批
+        mvc.perform(post("/api/v1/admin/capabilities/external/connectors/modelscope/import")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Idempotency-Key", "it-mcp-cat-partial")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"publisher\":\"org/demo-mcp\"},"
+                                + "{\"publisher\":\"org/hosted-mcp\"}],"
+                                + "\"categories\":[\"data-ai\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("succeeded"))
+                .andExpect(jsonPath("$.items[1].status").value("failed"));
+        assertThat(categoryOf("mcp/org/demo-mcp")).isEqualTo("data-ai");
+    }
+
+    @Test
+    void invalidBatchCategoryRejectsWholeBatchBeforeAnyWrite() throws Exception {
+        // 不存在/多选分类 → 整批拒绝（400 CAPABILITY_CATEGORY_INVALID），零写入
+        mvc.perform(post("/api/v1/admin/capabilities/external/connectors/modelscope/import")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Idempotency-Key", "it-mcp-cat-ghost")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"publisher\":\"org/demo-mcp\"}],"
+                                + "\"categories\":[\"ghost\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_CATEGORY_INVALID"));
+        mvc.perform(post("/api/v1/admin/capabilities/external/connectors/modelscope/import")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Idempotency-Key", "it-mcp-cat-multi")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"publisher\":\"org/demo-mcp\"}],"
+                                + "\"categories\":[\"data-ai\",\"other\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_CATEGORY_INVALID"));
+        Integer rows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability WHERE source_external_id='mcp/org/demo-mcp'",
+                Integer.class);
+        assertThat(rows).isZero();
+    }
+
+    @Test
+    void manualImportLandsBatchCategoryAndRejectsInvalid() throws Exception {
+        mvc.perform(post("/api/v1/admin/capabilities/import/mcp")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Idempotency-Key", "it-manual-cat-ok")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"transport\":\"stdio\",\"display_name\":\"带分类MCP\","
+                                + "\"command\":\"npx\",\"categories\":[\"data-ai\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("succeeded"));
+        String capabilityId = jdbc.queryForObject(
+                "SELECT capability_id FROM business_capability WHERE display_name='带分类MCP'"
+                        + " AND kind='connector'",
+                String.class);
+        assertThat(jdbc.queryForObject(
+                "SELECT category_code FROM business_capability WHERE capability_id = ?",
+                String.class, capabilityId)).isEqualTo("data-ai");
+        // appliesTo 不覆盖 connector 的分类同样整批拒绝
+        mvc.perform(post("/api/v1/admin/capabilities/import/mcp")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Idempotency-Key", "it-manual-cat-mismatch")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"transport\":\"stdio\",\"display_name\":\"错类MCP\","
+                                + "\"command\":\"npx\",\"categories\":[\"game-spatial\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_CATEGORY_INVALID"));
+    }
+
     // ---- helpers ----
+
+    /** 按来源 external_id 读 category_code（无行或未分类返回 null）。 */
+    private String categoryOf(String sourceExternalId) {
+        List<String> values = jdbc.queryForList(
+                "SELECT category_code FROM business_capability WHERE source_external_id = ?",
+                String.class, sourceExternalId);
+        return values.isEmpty() ? null : values.get(0);
+    }
 
     /** 从落盘制品 zip 提取指定入口文件内容（target/it-artifacts/{archive_url}）。 */
     private String entryFromArchive(String capabilityId, String entryName) throws Exception {

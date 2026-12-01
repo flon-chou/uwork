@@ -90,6 +90,8 @@ git worktree add .worktrees/capability-redesign-2026-11 -b feat/capability-redes
 
 **T2 执行结果（2026-12-01）**：ArtifactScanner 重写为 capability.json 唯一根清单＋类型入口文件＋plugin.json 组件清单校验（capability_id/version/display_name/icon_key 白名单/source 对象）；CapabilityIconRegistry 初始白名单 skillhub/modelscope；Admin/Market 控制器响应改 capability_json＋source_*（DB 列 manifest 保留）；ApiError 增 §3.17 九个新码。绿门＝ArtifactScannerTest（单测，含插件组件声明红验）＋CapabilityAdminIT(7)＋CapabilityMarketIT(5)；控制台 typecheck 0 错、vitest 全量 286 用例仅 CapabilityVersionFlows 一处旧文案断言预期红，已同步 capability.json 后 7/7 过。journeyA 中插入的市场详情断言曾误置于发布前（draft 404），已移至发布后市场断言——非阻断处置。
 
+**T3 执行结果（2026-12-01）**：CanonicalJson（Jackson3 propertyNames 口径＋Hutool sha256）＋CapabilityImportIdempotencyService（三重载：4 参 Object 映射重放／带 resultType／带 statusOf 声明 partial）落地。计划骨架偏差两处已在计划副本留痕：测试构造器补 mapper 三参；计划单测的裸 mock 无法表达主键冲突语义，改用 Mockito doAnswer 内存仓库夹具（insert 冲突/complete 就地更新）。绿门＝CapabilityImportIdempotencyServiceTest 4 用例（重放/冲突/处理中 409/failed 落库/调用方声明 partial）。
+
 **计划头部说明**：「REQUIRED SUB-SKILL executing-plans」与「未获授权不得 commit/worktree」被无人值守指令 §2.5 的显式预授权取代；其余约束全部有效。
 
 ---
@@ -346,7 +348,7 @@ Expected: PASS；控制台 `pnpm typecheck && pnpm test` PASS。
 - Produces: `String CanonicalJson.sha256(Object request)`。
 - Produces: `<T> T execute(String actorAccountId, String idempotencyKey, String sourceType, Object request, Supplier<T> work)`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```java
 @Test
@@ -364,12 +366,12 @@ void sameKeySameHashReplaysAndDifferentHashConflicts() {
 }
 ```
 
-- [ ] **Step 2: 跑红**
+- [x] **Step 2: 跑红**
 
 Run: `cd uwork-server && mvn -q -Dtest=CapabilityImportIdempotencyServiceTest test`
 Expected: FAIL，类不存在。
 
-- [ ] **Step 3: 实现规范化哈希**
+- [x] **Step 3: 实现规范化哈希**
 
 ```java
 import cn.hutool.crypto.digest.DigestUtil;
@@ -416,11 +418,11 @@ public final class CanonicalJson {
 }
 ```
 
-- [ ] **Step 4: 实现幂等状态机**
+- [x] **Step 4: 实现幂等状态机**
 
 `execute` 先计算 hash并尝试插入 `processing`；唯一键冲突时读取既有行：hash 不同返回 409，`processing` 返回 409，否则反序列化 `result_json` 返回。`work` 完成后按结果写 `succeeded/partial/failed` 与 `completed_at`。
 
-- [ ] **Step 5: 跑绿**
+- [x] **Step 5: 跑绿**
 
 Run: `cd uwork-server && mvn -q -Dtest=CapabilityImportIdempotencyServiceTest test`
 Expected: PASS。

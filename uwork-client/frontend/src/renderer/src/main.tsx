@@ -7,9 +7,10 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import AppRouter from "./AppRouter";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
-// T-d07：外观三选一（token 单源；即时生效持久化，无需重启）
-import { useEffectiveAppearance } from "./appearanceStore";
+// US-CLI-70 主题库：外观解析（token 单源；即时生效持久化，无需重启）
+import { useResolvedAppearance } from "./appearanceStore";
 import { themeForAppearance } from "./theme";
+import { applyRootAppearance } from "./theme/rootSync";
 import { installQueryLifecycle } from "./queries/core";
 import "./index.css";
 import "./theme/tokens.css";
@@ -21,15 +22,16 @@ const queryClient = new QueryClient({
 });
 installQueryLifecycle(queryClient);
 
-/** 主题门面：根唯一 XProvider（Task 13 收敛）；算法与 token 全部由 theme.ts 单源驱动；CSS 轴同步挂 data 属性。 */
+/** 主题门面：根唯一 XProvider（Task 13 收敛）；算法与 token 全部由 theme.ts 单源驱动。
+    根属性同步收口在 theme/rootSync.ts（brightness/theme/color-scheme＋壁纸态标记，
+    切回默认主题移除壁纸变量）；主题切换零布局位移。 */
 function ThemedApp() {
-  const appearance = useEffectiveAppearance();
+  const resolved = useResolvedAppearance();
   useEffect(() => {
-    document.documentElement.dataset.uwBrightness = appearance;
-    document.documentElement.style.colorScheme = appearance;
-  }, [appearance]);
+    applyRootAppearance(resolved);
+  }, [resolved]);
   return (
-    <XProvider locale={zhCN} theme={themeForAppearance(appearance)}>
+    <XProvider locale={zhCN} theme={themeForAppearance(resolved)}>
       <QueryClientProvider client={queryClient}>
         <AppRouter>
           <AppErrorBoundary><App /></AppErrorBoundary>

@@ -63,8 +63,8 @@ const uworkStub: Window["uwork"] = {
     ledger: () => ok({ page: 0, size: 20, total: 0, items: [] }),
   },
   settings: {
-    getAppearance: () => Promise.resolve({ mode: "system" }),
-    setAppearance: () => Promise.resolve({ mode: "system" }),
+    getAppearance: () => Promise.resolve({ selection: "system" as const }),
+    setAppearance: () => Promise.resolve({ selection: "system" as const, recovered: false }),
     models: () => Promise.resolve({ overlay_available: true, models: [] }),
     getLastModel: () => Promise.resolve({ model_id: null }),
     setLastModel: () => Promise.resolve({ ok: true }),

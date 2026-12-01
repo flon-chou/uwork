@@ -1,11 +1,15 @@
-// T-d07（US-CLI-70）：settings.device.json 载体——读写、schema 版本化、损坏回退默认。
-// settings.ts 为纯 node 逻辑（零 electron 导入），dataRoot 以参数注入，可在 jsdom/Node 直测。
+// T-d07（US-CLI-70 主题库）：settings.device.json 载体 schema v2——读写、v1 迁移、
+// schema 版本化、损坏回退默认。settings.ts 为纯 node 逻辑（零 electron 导入），
+// dataRoot 以参数注入，可在 jsdom/Node 直测。
+// 迁移纪律：v1 旧 mode 映射为 v2 selection；旧 theme 字段只忽略（解构读取，
+// 生产源码禁字面量 appearance.theme——scripts/client-retirement-check.mjs）。
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_APPEARANCE_MODE, loadDeviceSettings, saveDeviceSettings } from "../settings";
+import { DEFAULT_APPEARANCE_SELECTION } from "../../shared/appearance";
+import { loadDeviceSettings, saveDeviceSettings } from "../settings";
 
 let dir: string | null = null;
 
@@ -19,21 +23,26 @@ afterEach(() => {
   dir = null;
 });
 
-describe("settings.device.json（T-d07）", () => {
-  it("默认值：无文件时返回默认（appearance.mode=system），不报错", () => {
+describe("settings.device.json schema v2（US-CLI-70）", () => {
+  it("默认值：无文件时返回默认（appearance.selection=system），不报错", () => {
     const root = tempRoot();
     const { settings, recovered } = loadDeviceSettings(root);
-    expect(settings.schema_version).toBe(1);
-    expect(settings.appearance.mode).toBe(DEFAULT_APPEARANCE_MODE);
-    expect(settings.appearance.mode).toBe("system");
+    expect(settings.schema_version).toBe(2);
+    expect(settings.appearance.selection).toBe(DEFAULT_APPEARANCE_SELECTION);
+    expect(settings.appearance.selection).toBe("system");
     expect(recovered).toBe(false);
   });
 
-  it("写入后读回一致（持久化无需重启）", () => {
+  it("v2 读写往返：壁纸主题选择也持久化", () => {
     const root = tempRoot();
-    saveDeviceSettings(root, { appearance: { mode: "dark" } });
-    const { settings } = loadDeviceSettings(root);
-    expect(settings.appearance.mode).toBe("dark");
+    saveDeviceSettings(root, { appearance: { selection: "dark" } });
+    saveDeviceSettings(root, { appearance: { selection: "forest-mist" } });
+    const { settings, recovered } = loadDeviceSettings(root);
+    expect(recovered).toBe(false);
+    expect(settings.appearance.selection).toBe("forest-mist");
+    const raw = JSON.parse(readFileSync(path.join(root, "settings.device.json"), "utf8"));
+    expect(raw.schema_version).toBe(2);
+    expect(raw.appearance).toEqual({ selection: "forest-mist" });
   });
 
   it("文件损坏（非法 JSON）回退默认并标记 recovered", () => {
@@ -41,28 +50,98 @@ describe("settings.device.json（T-d07）", () => {
     writeFileSync(path.join(root, "settings.device.json"), "{not-json", "utf8");
     const { settings, recovered } = loadDeviceSettings(root);
     expect(recovered).toBe(true);
-    expect(settings.appearance.mode).toBe("system");
+    expect(settings.appearance.selection).toBe("system");
   });
 
-  it("schema 版本不符回退默认（未来版本/未知版本不误读）", () => {
+  it("未来/未知 schema 版本不误读（回退默认）", () => {
     const root = tempRoot();
     writeFileSync(
       path.join(root, "settings.device.json"),
-      JSON.stringify({ schema_version: 99, appearance: { mode: "dark" } }),
+      JSON.stringify({ schema_version: 99, appearance: { selection: "dark" } }),
       "utf8",
     );
     const { settings, recovered } = loadDeviceSettings(root);
     expect(recovered).toBe(true);
-    expect(settings.appearance.mode).toBe("system");
+    expect(settings.appearance.selection).toBe("system");
   });
 
-  it("非法 mode 值拒绝写入（仅 light/dark/system）", () => {
+  it("v1 迁移：旧 mode 映射为 v2 selection（dark→dark）", () => {
+    const root = tempRoot();
+    writeFileSync(
+      path.join(root, "settings.device.json"),
+      JSON.stringify({ schema_version: 1, appearance: { mode: "dark" }, sidebar: { collapsed: true } }),
+      "utf8",
+    );
+    const { settings, recovered } = loadDeviceSettings(root);
+    expect(recovered).toBe(false);
+    expect(settings.schema_version).toBe(2);
+    expect(settings.appearance.selection).toBe("dark");
+    expect(settings.sidebar?.collapsed).toBe(true);
+  });
+
+  it("v1 迁移：旧 system 跟随档保持 system", () => {
+    const root = tempRoot();
+    writeFileSync(
+      path.join(root, "settings.device.json"),
+      JSON.stringify({ schema_version: 1, appearance: { mode: "system" } }),
+      "utf8",
+    );
+    const { settings, recovered } = loadDeviceSettings(root);
+    expect(recovered).toBe(false);
+    expect(settings.appearance.selection).toBe("system");
+  });
+
+  it("v1 迁移：旧 theme 字段解构后只忽略，不恢复、不形成第二外观轴", () => {
+    const root = tempRoot();
+    writeFileSync(
+      path.join(root, "settings.device.json"),
+      JSON.stringify({ schema_version: 1, appearance: { mode: "dark", theme: "dai" } }),
+      "utf8",
+    );
+    const { settings, recovered } = loadDeviceSettings(root);
+    expect(recovered).toBe(false);
+    expect(settings.appearance).toEqual({ selection: "dark" });
+    expect(Object.keys(settings.appearance)).toEqual(["selection"]);
+  });
+
+  it("v1 迁移：mode 缺失或非法回退默认并标记 recovered", () => {
+    const root = tempRoot();
+    writeFileSync(
+      path.join(root, "settings.device.json"),
+      JSON.stringify({ schema_version: 1, appearance: { mode: "neon-glass" } }),
+      "utf8",
+    );
+    expect(loadDeviceSettings(root).recovered).toBe(true);
+    writeFileSync(
+      path.join(root, "settings.device.json"),
+      JSON.stringify({ schema_version: 1, appearance: {} }),
+      "utf8",
+    );
+    const second = loadDeviceSettings(root);
+    expect(second.recovered).toBe(true);
+    expect(second.settings.appearance.selection).toBe("system");
+  });
+
+  it("v2 非法 selection 读取回退 system 并标记 recovered", () => {
+    const root = tempRoot();
+    writeFileSync(
+      path.join(root, "settings.device.json"),
+      JSON.stringify({ schema_version: 2, appearance: { selection: "cyber-neon" } }),
+      "utf8",
+    );
+    const { settings, recovered } = loadDeviceSettings(root);
+    expect(recovered).toBe(true);
+    expect(settings.appearance.selection).toBe("system");
+  });
+
+  it("非法 selection 拒绝写入（抛错且不落盘）", () => {
     const root = tempRoot();
     expect(() =>
-      saveDeviceSettings(root, { appearance: { mode: "neon-glass" as never } }),
+      saveDeviceSettings(root, { appearance: { selection: "neon-glass" as never } }),
     ).toThrow();
     // 未落盘：仍为默认
-    expect(loadDeviceSettings(root).settings.appearance.mode).toBe("system");
+    expect(loadDeviceSettings(root).settings.appearance.selection).toBe("system");
+    expect(existsSync(path.join(root, "settings.device.json"))).toBe(false);
   });
 
   it("按账号记住上次模型，切账号互不串用", () => {
@@ -75,11 +154,11 @@ describe("settings.device.json（T-d07）", () => {
     });
   });
 
-  it("非法账号模型映射忽略，不影响其他设备键", () => {
+  it("非法账号模型映射忽略，不影响其他设备键（v2 载体）", () => {
     const root = tempRoot();
     writeFileSync(path.join(root, "settings.device.json"), JSON.stringify({
-      schema_version: 1,
-      appearance: { mode: "dark", theme: "legacy" },
+      schema_version: 2,
+      appearance: { selection: "dark" },
       composer: { last_model_id: { "account-a": 7, "account-b": "model-b" } },
       sidebar: { collapsed: true },
     }), "utf8");
@@ -94,19 +173,9 @@ describe("settings.device.json（T-d07）", () => {
     saveDeviceSettings(root, { auth: { last_account_email: "User@Example.com" } });
     expect(loadDeviceSettings(root).settings.auth?.last_account_email).toBe("user@example.com");
     writeFileSync(path.join(root, "settings.device.json"), JSON.stringify({
-      schema_version: 1, appearance: { mode: "dark" }, auth: { last_account_email: 7 },
+      schema_version: 2, appearance: { selection: "dark" }, auth: { last_account_email: 7 },
     }), "utf8");
     expect(loadDeviceSettings(root).settings.auth?.last_account_email).toBeUndefined();
-  });
-
-  it("存量 appearance.theme 只忽略，不报损坏也不形成第二外观轴", () => {
-    const root = tempRoot();
-    writeFileSync(path.join(root, "settings.device.json"), JSON.stringify({
-      schema_version: 1, appearance: { mode: "dark", theme: "dai" },
-    }), "utf8");
-    const { settings, recovered } = loadDeviceSettings(root);
-    expect(recovered).toBe(false);
-    expect(settings.appearance).toEqual({ mode: "dark" });
   });
 
   it("侧栏折叠位按设备持久化", () => {
@@ -129,10 +198,10 @@ describe("settings.device.json（T-d07）", () => {
 
   it("部分更新合并写回（保留其他键域）", () => {
     const root = tempRoot();
-    saveDeviceSettings(root, { appearance: { mode: "light" } });
+    saveDeviceSettings(root, { appearance: { selection: "light" } });
     saveDeviceSettings(root, { notifications: { enabled_types: ["installer"] } });
     const raw = JSON.parse(readFileSync(path.join(root, "settings.device.json"), "utf8"));
-    expect(raw.appearance.mode).toBe("light");
+    expect(raw.appearance.selection).toBe("light");
     expect(raw.notifications.enabled_types).toEqual(["installer"]);
   });
 });

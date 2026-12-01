@@ -1,9 +1,14 @@
+// US-CLI-70 主题库：THEME_SOLIDS 与 tokens.css 有效值逐键相等（壁纸主题按
+// [data-uw-theme] 覆盖块、其余按明度块），六主题角色对比度 ≥4.5，antd 派生健康。
+
 import { theme as antdTheme } from "antd";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { contrastRatio, solidTextOnPrimary, themeForAppearance } from "../../theme";
-import { BASE_SOLIDS, type SolidValues } from "../solids";
+import type { ThemeId } from "../../../../shared/appearance";
+import { contrastRatio, resolveAppearance, solidTextOnPrimary, themeForAppearance } from "../../theme";
+import { THEMES } from "../registry";
+import { THEME_SOLIDS, type SolidValues } from "../solids";
 
 const themeDir = path.resolve(process.cwd(), "src/renderer/src/theme");
 const tokensCss = readFileSync(path.join(themeDir, "tokens.css"), "utf-8");
@@ -29,6 +34,17 @@ function cssVar(block: string, name: string): string {
   return match === null ? "" : match[1].trim();
 }
 
+/** 有效 CSS 值＝明度块基底，壁纸主题再叠 [data-uw-theme] 覆盖。 */
+function effectiveCssVar(themeId: ThemeId, cssName: string): string {
+  const meta = THEMES.find((candidate) => candidate.id === themeId);
+  if (meta === undefined) throw new Error(`未登记主题：${themeId}`);
+  const base = cssBlock(tokensCss, `[data-uw-brightness="${meta.brightness}"]`);
+  if (meta.kind !== "wallpaper") return cssVar(base, cssName);
+  const override = cssBlock(tokensCss, `[data-uw-theme="${meta.id}"]`);
+  const overridden = cssVar(override, cssName);
+  return overridden !== "" ? overridden : cssVar(base, cssName);
+}
+
 function parseColor(value: string): { r: number; g: number; b: number; a: number } {
   const hex = /^#([0-9a-f]{6})$/i.exec(value.trim());
   if (hex !== null) {
@@ -47,33 +63,34 @@ function compositeOver(overlay: string, base: string): string {
   return `rgb(${mix(f.r, b.r)}, ${mix(f.g, b.g)}, ${mix(f.b, b.b)})`;
 }
 
-describe("明度单轴实色单源", () => {
-  it("BASE_SOLIDS 与 tokens.css 两明度块逐键相等", () => {
-    for (const brightness of ["light", "dark"] as const) {
-      const block = cssBlock(tokensCss, `[data-uw-brightness="${brightness}"]`);
+describe("主题实色单源（US-CLI-70）", () => {
+  for (const meta of THEMES) {
+    it(`${meta.id}：THEME_SOLIDS 与 tokens.css 有效值逐键相等`, () => {
+      const solids = THEME_SOLIDS[meta.id];
       for (const [key, cssName] of Object.entries(KEY_TO_CSS) as Array<[keyof SolidValues, string]>) {
-        expect(cssVar(block, cssName), `${brightness}/${cssName}`).toBe(BASE_SOLIDS[brightness][key]);
+        expect(effectiveCssVar(meta.id, cssName), `${meta.id}/${cssName}`).toBe(solids[key]);
       }
-    }
-  });
-
-  for (const brightness of ["light", "dark"] as const) {
-    it(`${brightness}：文字/链接/按钮/选中各角色达标`, () => {
-      const solids = BASE_SOLIDS[brightness];
-      for (const bg of [solids.bgContainer, solids.bgCanvas]) {
-        expect(contrastRatio(solids.textPrimary, bg)).toBeGreaterThanOrEqual(4.5);
-        expect(contrastRatio(solids.textSecondary, bg)).toBeGreaterThanOrEqual(4.5);
-      }
-      expect(contrastRatio(solids.textTertiary, solids.bgContainer)).toBeGreaterThanOrEqual(3);
-      expect(contrastRatio(solids.actionPrimaryText, solids.bgContainer)).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(solidTextOnPrimary(solids.actionPrimary), solids.actionPrimary)).toBeGreaterThanOrEqual(4.5);
-      const selectedGround = compositeOver(solids.selectedBg, solids.bgContainer);
-      expect(contrastRatio(solids.selectedFg, selectedGround)).toBeGreaterThanOrEqual(4.5);
     });
 
-    it(`${brightness}：antd 派生健康且种子面零 var()`, () => {
-      const solids = BASE_SOLIDS[brightness];
-      const config = themeForAppearance(brightness);
+    it(`${meta.id}：文字/链接/按钮/选中各角色对比度 ≥4.5`, () => {
+      const solids = THEME_SOLIDS[meta.id];
+      for (const bg of [solids.bgContainer, solids.bgCanvas]) {
+        expect(contrastRatio(solids.textPrimary, bg), `${meta.id} 正文`).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(solids.textSecondary, bg), `${meta.id} 次级`).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrastRatio(solids.textTertiary, solids.bgContainer), `${meta.id} 三级`).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(solids.actionPrimaryText, solids.bgContainer), `${meta.id} 链接`).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(solidTextOnPrimary(solids.actionPrimary), solids.actionPrimary),
+        `${meta.id} 主色钮`,
+      ).toBeGreaterThanOrEqual(4.5);
+      const selectedGround = compositeOver(solids.selectedBg, solids.bgContainer);
+      expect(contrastRatio(solids.selectedFg, selectedGround), `${meta.id} 选中`).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it(`${meta.id}：antd 派生健康且种子面零 var()`, () => {
+      const solids = THEME_SOLIDS[meta.id];
+      const config = themeForAppearance(resolveAppearance(meta.id, false));
       const token = antdTheme.getDesignToken(config as Parameters<typeof antdTheme.getDesignToken>[0]);
       expect(token.colorLink).toMatch(/^#[0-9a-f]{6}$/i);
       expect(contrastRatio(String(token.colorLink), solids.bgContainer)).toBeGreaterThanOrEqual(4.5);
@@ -85,8 +102,8 @@ describe("明度单轴实色单源", () => {
       expect(contrastRatio(String(token.colorTextLightSolid), String(token.colorPrimary))).toBeGreaterThanOrEqual(4.5);
     });
 
-    it(`${brightness}：控件几何、焦点环与下拉选中态对齐规格（client-ui §4/§7）`, () => {
-      const config = themeForAppearance(brightness);
+    it(`${meta.id}：控件几何、焦点环与下拉选中态对齐规格（client-ui §4/§7）`, () => {
+      const config = themeForAppearance(resolveAppearance(meta.id, false));
       expect(config.token.borderRadius).toBe(6);
       expect(config.token.borderRadiusLG).toBe(10);
       expect(config.token.controlOutline).toBe("0 0 0 2px var(--uw-action-ring)");
@@ -97,4 +114,10 @@ describe("明度单轴实色单源", () => {
       expect(config.components.Button?.fontWeight).toBe(500);
     });
   }
+
+  it("明暗算法分轴：默认浅/深算法不同", () => {
+    const light = themeForAppearance(resolveAppearance("light", false));
+    const dark = themeForAppearance(resolveAppearance("dark", false));
+    expect(dark.algorithm).not.toEqual(light.algorithm);
+  });
 });

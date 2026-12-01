@@ -2,6 +2,7 @@
 
 import { errorMessage } from "./copy/errors";
 import type { StreamEnvelope } from "../../shared/chat-events";
+import type { AppearanceSelection } from "../../shared/appearance";
 
 export interface AuthConfig {
   version: number;
@@ -251,10 +252,10 @@ interface UworkBridge {
     // T-d04：消费明细（GET /api/v1/me/ledger 流水分页）
     ledger: (page?: number, size?: number) => Promise<AuthCallResult>;
   };
-  // 阶段 5 T-d07：设备级设置（settings.device.json；外观三选一＋皮肤）
+  // 阶段 5 T-d07：设备级设置（settings.device.json；外观 selection 值域，schema v2 主题库）
   settings: {
-    getAppearance: () => Promise<{ mode: "light" | "dark" | "system" }>;
-    setAppearance: (mode: string) => Promise<{ mode: "light" | "dark" | "system" }>;
+    getAppearance: () => Promise<{ selection: AppearanceSelection }>;
+    setAppearance: (selection: string) => Promise<{ selection: AppearanceSelection; recovered: boolean }>;
     // 阶段 5 T-c03＋M-4 收口：模型偏好域（内核 /v1/models 合并视图＋云端偏好读写）；
     // 成员保持可选形——消费方保留缺桥显式提示分支，页面测试以桩桥承载
     models?: () => Promise<ModelsCatalogResult>;

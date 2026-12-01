@@ -71,8 +71,8 @@ function stubChat(overrides: {
     setLastModel: vi.fn().mockResolvedValue({ ok: true }),
     getLastPermissionMode: vi.fn().mockResolvedValue({ permission_mode: "accept_edits" }),
     setLastPermissionMode: vi.fn().mockResolvedValue({ ok: true }),
-    getAppearance: vi.fn().mockResolvedValue({ mode: "system" }),
-    setAppearance: vi.fn().mockResolvedValue({ mode: "system" }),
+    getAppearance: vi.fn().mockResolvedValue({ selection: "system" }),
+    setAppearance: vi.fn().mockResolvedValue({ selection: "system", recovered: false }),
   };
   const workspace = {
     list: vi.fn().mockResolvedValue({ status: 200, body: { spaces: [] } }),

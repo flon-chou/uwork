@@ -1,32 +1,41 @@
 /**
- * 明度单轴主题单源：AntD ConfigProvider token 只在此定义一次。
- * 视觉真源在 theme/tokens.css，本矩阵是 antd 轴取值面。
+ * 主题单源（US-CLI-70 主题库）：antd XProvider token 只在此定义一次。
+ * 解析链＝selection → ResolvedAppearance{selection, themeId, brightness, wallpaper}
+ * → themeForAppearance（THEME_SOLIDS[themeId]）。视觉真源在 theme/tokens.css；
+ * theme/registry.ts 是主题元数据唯一登记处；共享值域在 shared/appearance.ts。
  */
 
 import { theme } from "antd";
-import { BASE_SOLIDS } from "./theme/solids";
+import {
+  type AppearanceSelection,
+  type EffectiveBrightness,
+  type ThemeId,
+} from "../../shared/appearance";
+import { THEME_SOLIDS } from "./theme/solids";
+import { themeById } from "./theme/registry";
 
-export type AppearanceMode = "light" | "dark" | "system";
-export type EffectiveAppearance = "light" | "dark";
+/** 外观解析结果（渲染层唯一消费形态；store/CSS 轴/antd token 均由此派生）。 */
+export interface ResolvedAppearance {
+  selection: AppearanceSelection;
+  themeId: ThemeId;
+  brightness: EffectiveBrightness;
+  /** 壁纸资产 URL；默认主题与 system 为 null（无壁纸）。 */
+  wallpaper: string | null;
+}
 
-/** 取色矩阵（对比度断言的唯一取值面；正文/次级文本/容器背景/页面背景）。 */
-export const APPEARANCE_TOKEN_MATRIX: Record<
-  EffectiveAppearance,
-  { colorText: string; colorTextSecondary: string; colorBgContainer: string; colorBgLayout: string }
-> = {
-  light: {
-    colorText: "#262b26",
-    colorTextSecondary: "#4c544e",
-    colorBgContainer: "#f8f6ef",
-    colorBgLayout: "#f3f0e9",
-  },
-  dark: {
-    colorText: "#edeae2",
-    colorTextSecondary: "#b9c0ba",
-    colorBgContainer: "#2b332a",
-    colorBgLayout: "#232921",
-  },
-};
+/** 选择 → 解析结果：system 只落默认浅/深；壁纸主题固定明度、忽略 OS 明暗。 */
+export function resolveAppearance(
+  selection: AppearanceSelection,
+  prefersDark: boolean,
+): ResolvedAppearance {
+  const themeId: ThemeId = selection === "system" ? (prefersDark ? "dark" : "light") : selection;
+  return {
+    selection,
+    themeId,
+    brightness: themeById(themeId).brightness,
+    wallpaper: themeById(themeId).wallpaper,
+  };
+}
 
 /** 相对亮度（WCAG）：rgba 十六进制/函数均可解析。 */
 function parseChannel(token: string): { r: number; g: number; b: number; a: number } | null {
@@ -70,12 +79,6 @@ export function contrastRatio(fg: string, bg: string): number {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-/** 跟随系统解析 OS 偏好：system → prefers-color-scheme；显式选择直落。 */
-export function resolveAppearanceMode(mode: AppearanceMode, prefersDark: boolean): EffectiveAppearance {
-  if (mode === "system") return prefersDark ? "dark" : "light";
-  return mode;
-}
-
 /** 纸白／墨黑双常量：实底反白文字候选（按对主色的对比度择优，2026-11-23 修复）。 */
 const SOLID_TEXT_PAPER = "#ffffff";
 const SOLID_TEXT_INK = "#020806";
@@ -90,14 +93,14 @@ export function solidTextOnPrimary(primary: string): string {
 }
 
 /**
- * ConfigProvider 主题（算法＋实色种子；AntD v6 默认 CSS 变量下发）。
+ * XProvider 主题（算法＋实色种子；AntD v6 默认 CSS 变量下发）。
  * 参与取色运算的种子一律喂 theme/solids.ts 实色，var() 只用于原样透传的组件层桥接。
  */
-export function themeForAppearance(appearance: EffectiveAppearance) {
-  const solids = BASE_SOLIDS[appearance];
+export function themeForAppearance(resolved: ResolvedAppearance) {
+  const solids = THEME_SOLIDS[resolved.themeId];
   const primary = solids.actionPrimary;
   return {
-    algorithm: appearance === "dark" ? theme.darkAlgorithm : theme.defaultAlgorithm,
+    algorithm: resolved.brightness === "dark" ? theme.darkAlgorithm : theme.defaultAlgorithm,
     token: {
       colorPrimary: primary,
       colorText: solids.textPrimary,
@@ -116,10 +119,10 @@ export function themeForAppearance(appearance: EffectiveAppearance) {
       colorBorderSecondary: solids.borderSubtle,
       colorLink: solids.actionPrimaryText,
       colorLinkHover: solids.actionPrimaryHover,
-      colorSuccess: appearance === "dark" ? "#4ade80" : "#137540",
-      colorWarning: appearance === "dark" ? "#fbbf24" : "#8f5d00",
-      colorError: appearance === "dark" ? "#fca5a5" : "#b3261e",
-      colorInfo: appearance === "dark" ? "#60c5fa" : "#1b5f7d",
+      colorSuccess: resolved.brightness === "dark" ? "#4ade80" : "#137540",
+      colorWarning: resolved.brightness === "dark" ? "#fbbf24" : "#8f5d00",
+      colorError: resolved.brightness === "dark" ? "#fca5a5" : "#b3261e",
+      colorInfo: resolved.brightness === "dark" ? "#60c5fa" : "#1b5f7d",
       boxShadowSecondary: "var(--uw-shadow-sm)",
       controlOutline: "0 0 0 2px var(--uw-action-ring)",
       borderRadius: 6,
@@ -159,13 +162,4 @@ export function themeForAppearance(appearance: EffectiveAppearance) {
       Tabs: { inkBarColor: "var(--uw-action-primary)" },
     },
   };
-}
-
-/** 便捷：store mode + 当前媒体查询 → 有效主题。 */
-export function effectiveAppearance(mode: AppearanceMode): EffectiveAppearance {
-  const prefersDark =
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-color-scheme: dark)").matches
-      : false;
-  return resolveAppearanceMode(mode, prefersDark);
 }

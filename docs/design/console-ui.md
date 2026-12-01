@@ -162,7 +162,7 @@ uwork-console/src/
 
 - `presets.ts` 导出默认预设 `deep-sea-graphite`；预留改主色/中性/圆角/密度的派生入口。
 - 运行时经 `ThemeProvider` 改 `ConfigProvider.theme` 切换；嵌套 ConfigProvider 继承未改 token。
-- **边界**：客户端「强调色与主题包」属 US-CLI-70 P2 演进位，与本文 console 开发侧 token 预设是不同面，不混用。
+- **边界**：客户端外观主题库已实施（2026-12，US-CLI-70）：默认浅/深两套中性灰＋四款内置壁纸主题，与本文 console 开发侧 token 预设是不同面，不混用；客户端不消费 console 主题令牌。
 
 ### 3.7 对比度验证（GUARDRAIL-20，浅色已量测）
 

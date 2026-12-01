@@ -36,6 +36,8 @@ import {
 import { configureAppIdentity } from "./app-identity";
 // 修复域 D1：主窗导航/开窗守卫（window.open 一律 deny；will-navigate/will-redirect 白名单）
 import { installMainWindowGuards } from "./navigation-guard";
+// US-CLI-70 主题库：外观共享契约（选择值域＋明度解析，主/渲染两侧同源）
+import { resolveAppearanceBrightness } from "../shared/appearance";
 
 configureAppIdentity(app);
 
@@ -175,11 +177,15 @@ async function bootstrap(): Promise<void> {
   registerMigrationIpc(); // 阶段 5 T-b09：旧能力迁移向导 IPC
   // 窗口态 IPC：全屏判定官方事件桥（切换钮锚点消费，见 AppShell）
   registerWindowIpc(() => (win.isDestroyed() ? null : win));
-  // 首帧种子只带明度，避免第二外观轴。
+  // 首帧种子只带明度，避免第二外观轴；selection→明度解析走共享契约（US-CLI-70 主题库）
   const persisted = loadDeviceSettings(dataRoot()).settings.appearance;
-  const appearanceSeed = persisted.mode === "system"
-    ? (nativeTheme.shouldUseDarkColors ? "dark" : "light")
-    : persisted.mode;
+  const appearanceSeed = resolveAppearanceBrightness(
+    persisted.selection, nativeTheme.shouldUseDarkColors,
+  );
+  // themeSource 跟随口径：system 保持跟随 OS，其余按主题固定明度钉住
+  nativeTheme.themeSource = persisted.selection === "system"
+    ? "system"
+    : appearanceSeed;
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -190,7 +196,8 @@ async function bootstrap(): Promise<void> {
     // macOS 红绿灯内嵌侧栏顶部拖拽区；其余平台保留系统框
     titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
     trafficLightPosition: { x: 16, y: 18 },
-    backgroundColor: appearanceSeed === "dark" ? "#131813" : "#ece8df",
+    // 中性首帧底色（与 tokens.css 中性表面梯同源：亮 #E6E6E6 / 暗 #080808）
+    backgroundColor: appearanceSeed === "dark" ? "#080808" : "#E6E6E6",
     webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js") },
   });
   attachFullscreenBridge(win);

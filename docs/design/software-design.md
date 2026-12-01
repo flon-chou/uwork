@@ -1599,7 +1599,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | 账号级（云端单源） | 模型偏好（`business_model_preference`）、能力启停（US-CLI-37/71 同一账号级单源） | 云端为准+本地缓存（`system_preference_cache`，表已登记） | 下一轮（各主责故事口径） | 登录时/每日/进入设置页拉取；多端并发修改**后写胜出**（云端单值，无字段级合并、无版本冲突界面） |
 | 设备级（本地独立） | 明度（US-CLI-70）、通知（US-CLI-57）、网络（US-CLI-66）、窗口与托盘（US-CLI-55）、侧栏折叠 | 本地配置，不参与同步 | 即时或重连 | 各设备独立；明度按设备系统解析；侧栏折叠为设备级布尔值 |
 
-- **设备键（2026-11-24 客户端整改登记）**：`composer.last_model_id`＝按 `account_id` 键控的映射；`migration.hint_dismissed`＝本设备所有账号一次性布尔值；`sidebar.collapsed`＝设备级布尔值；`auth.last_account_email`＝只存规范化邮箱。`appearance.mode` 为唯一外观生效键；存量 `appearance.theme` 仅忽略，不读取、不双轨。
+- **设备键（2026-11-24 客户端整改登记；2026-12 主题库升级）**：`composer.last_model_id`＝按 `account_id` 键控的映射；`migration.hint_dismissed`＝本设备所有账号一次性布尔值；`sidebar.collapsed`＝设备级布尔值；`auth.last_account_email`＝只存规范化邮箱。`appearance.selection` 为唯一外观生效键（七值域：light/dark/system＋四壁纸主题 ID；schema v2 起取代 v1 `appearance.mode`——v1 旧 mode 迁移映射为 selection，旧 theme 字段只忽略，不读取、不双轨）。
 
 - **云端不可达**：读=用本地缓存并标注「缓存于 <时间>」（不静默假装已同步）；写=本地暂存并明确标注未同步（不静默丢失）。
 - **优先级（受约束项）**：组织策略 > 账号设置 > 平台默认（求值顺序与「更严格者胜」见 §5.3，三层拒绝兜底）；纯本地项不受组织策略约束。
@@ -3436,7 +3436,9 @@ buffer  = min(0.20, trigger - 0.05)
 | browser tabs 浏览器标签 | Electron `WebContentsView` | 标签管理+导航拦截 ≈220 | US-CLI-68 |
 | tray/窗口 | Electron Tray/窗口 API | 菜单+关闭策略 ≈100 | US-CLI-55 |
 
-- **设备级设置载体**：`settings.device.json`（数据根，§1.3/§1.4 已登记）——键域：`appearance.mode`（US-CLI-70）、`sidebar.collapsed`、`composer.last_model_id`（按账号映射）、`migration.hint_dismissed`、`auth.last_account_email`、`notifications.enabled_types` / `notifications.dnd_window`（US-CLI-57）、`tray.close_action`（US-CLI-55）、`network.proxy` / `network.trusted_certs`（US-CLI-66，P2）。主进程读写、schema 版本化、损坏回退默认并提示；账号级设置不经此文件（§3.11.1）。设置面禁壁纸/拟态玻璃/自定义 CSS 注入；主题包为 P2，存量 `appearance.theme` 只忽略。
+- **设备级设置载体**：`settings.device.json`（数据根，§1.3/§1.4 已登记）——键域：`appearance.selection`（US-CLI-70，schema v2）、`sidebar.collapsed`、`composer.last_model_id`（按账号映射）、`composer.last_permission_mode`（2026-12-01 整改轮）、`migration.hint_dismissed`、`auth.last_account_email`、`notifications.enabled_types` / `notifications.dnd_window`（US-CLI-57）、`tray.close_action`（US-CLI-55）、`network.proxy` / `network.trusted_certs`（US-CLI-66，P2）。主进程读写、schema 版本化（当前 v2）、损坏回退默认并提示；账号级设置不经此文件（§3.11.1）。
+- **外观 schema v2 与迁移（2026-12 主题库登记，US-CLI-70）**：`appearance` 载体为 `{ selection }`，值域＝`light|dark|system|forest-mist|sea-sunset|mountain-breeze|night-galaxy`（`shared/appearance.ts` 主/渲染共享单源）。规则：v1 文件读旧 mode 恒等映射为 v2 selection（recovered=false）；v1 旧 theme 字段解构后只忽略（不恢复、不迁移、不形成第二外观轴）；v2 非法 selection 读取回退 `system` 并标记 recovered；写入非法 selection 直接抛错不落盘；其他未知键域透传保留。IPC 契约：`settings:getAppearance → {selection}`、`settings:setAppearance(selection) → {selection, recovered}`。
+- **主题注册表与壁纸资产（US-CLI-70）**：渲染层 `theme/registry.ts` 登记六个真实主题——light（浅色，亮，石墨黑 `#202020`）、dark（深色，暗，灰白 `#EDEDED`）两套默认纯中性灰（无壁纸）；壁纸四款 forest-mist（林间晨雾，亮，`#4F6F5C`）、sea-sunset（海边落日，亮，`#9A6248`）、mountain-breeze（山野清风，亮，`#4F6F8C`）、night-galaxy（暗夜星河，暗，`#7E8CB8`）。壁纸＝内置 PNG 资产（`theme/assets/`，1792×1024，随客户端打包，禁远程 URL）；壁纸主题固定明度、不派生浅/深版本；壁纸只用于新任务空态与外观页大预览，正式会话/设置/内容页面实色表面；禁 backdrop-filter、用户 CSS、动态主题下载与第二套 Provider。解析链：`selection → ResolvedAppearance{selection, themeId, brightness, wallpaper} → themeForAppearance（THEME_SOLIDS）＋CSS 轴（data-uw-brightness/data-uw-theme/--uw-theme-wallpaper）`。
 - **网关令牌载体**：Electron `userData/gateway-tokens/<account_id>.enc`，safeStorage 密文、原子替换；内容 `{id, token}`。签发后先推送 `RuntimeAuthState`，空闲期再 `DELETE /api/v1/gateway-tokens/{old_id}`；404 视为已吊销，其他失败显式上报并保留旧记录，不静默双活。退出/切号/清本地数据删除。
 
 ## 11.2 托盘与窗口生命周期（US-CLI-55，P1）
@@ -3584,7 +3586,7 @@ buffer  = min(0.20, trigger - 0.05)
 - `chat:event` 载荷为 `{sessionKey, event}`；`event` 是 `src/shared/chat-events.ts` 单一声明的扁平归一事件，不含 `raw`。`CUSTOM` 折叠为 `CUSTOM:<name>`，工具帧使用 `tool_call_id`、`tool_call_name`、`state`。
 - `chat:send` 返回 `{status, session_id?, agent_id?, bind_status?, code?, detail?, body}`；草稿路径只要会话已创建就带回标识，失败信息放顶层 `code`/`detail`，官方返回体只放 `body`。绑定失败重试只补绑定，不重复建会话。
 - `/settings/billing` 是唯一计费、套餐、升级页面（设置中心「套餐与积分」页，需登录）；`?tab=usage|plans` 承载页签，有有效套餐时默认用量，无套餐时默认套餐；`PlanPurchaseFlow` 是唯一持有 `channel/order/paymentQr` 并调用 `createOrder/getOrder` 的组件。
-- 明度单轴＋`AppearanceGallery`；删除皮肤目录、注册表、themeStore、settings.css 与 `appearance.theme` 生效键。
+- 外观＝内置主题注册表（六主题）＋语义 token 覆盖（2026-12 主题库重写，US-CLI-70）：`appearance.selection`（schema v2）单值生效；`system` 只是默认明度跟随逻辑；删除皮肤目录、themeStore、settings.css、`appearance.mode`/`appearance.theme` 旧生效键与明度单轴口径（旧两轴概念由 selection→themeId/brightness 解析链取代）。
 
 ## 11.15 工作空间选择与设置中心（2026-11-24）
 

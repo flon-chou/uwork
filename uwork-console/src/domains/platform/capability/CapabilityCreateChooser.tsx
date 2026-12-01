@@ -1,17 +1,35 @@
-import {ExclamationCircleOutlined, ImportOutlined, ShopOutlined, PlusOutlined, ApiOutlined} from '@ant-design/icons';
-import {Button, List, Modal, Tooltip, Typography, theme} from 'antd';
-import {useState} from 'react';
+import {
+  ApiOutlined,
+  CloudSyncOutlined,
+  EditOutlined,
+  ImportOutlined,
+  StopOutlined,
+  UploadOutlined,
+} from '@ant-design/icons';
+import {Flex, Modal, Tag, Typography, theme} from 'antd';
+import {useState, type ReactNode} from 'react';
 import type {CapabilityKind} from '@/api/catalog';
 import CapabilityCreateModal from './CapabilityCreateModal';
 import {capabilityMeta} from './capabilityMeta';
 import ExternalMarketModal from './ExternalMarketModal';
 
 /**
- * 新建方式分流（T10）：按 kind 展示可用入口——
- * 插件仅手动创建；技能增 SkillHub/魔搭目录；连接器增魔搭 MCP 广场与手动注册 MCP；
- * OpenAPI 连接器在内核适配完成前不渲染可点击入口（禁用态＋说明）。
+ * 新建方式分流（§7.4）：2x2 卡片网格；disabled 卡渲染「暂不可用」并拦截点击。
+ * 插件＝上传 zip/目录（暂接创建弹窗，两阶段上传由插件泳道替换）；技能＝空白/导入（暂接创建弹窗，
+ * 在线编辑器与导入由技能泳道替换）＋两个目录同步；连接器＝OpenAPI（禁用）/注册 MCP/魔搭导入/
+ * SkillHub 导入（上游缺连接配置字段，禁用）。
  */
 export type ExternalModalMode = 'skills-skillhub' | 'skills-modelscope' | 'modelscope-mcp' | 'manual-mcp';
+
+interface ChooserOption {
+  key: string;
+  icon: ReactNode;
+  title: string;
+  description: string;
+  disabled?: boolean;
+  disabledReason?: string;
+  onClick: () => void;
+}
 
 export default function CapabilityCreateChooser({
   kind,
@@ -35,73 +53,86 @@ export default function CapabilityCreateChooser({
     onClose();
   };
 
-  const options = [
-    {
-      key: 'create',
-      icon: <PlusOutlined />,
-      title: `手动创建${meta.label}草稿`,
-      description: '创建草稿后上传 zip 版本包',
-      disabled: false,
-      disabledReason: '',
-      onClick: () => {
-        onClose();
-        setCreateOpen(true);
-      },
-    },
-    ...(kind === 'skill'
+  const openCreate = () => {
+    onClose();
+    setCreateOpen(true);
+  };
+
+  const options: ChooserOption[] = kind === 'plugin'
+    ? [
+        {
+          key: 'plugin-upload',
+          icon: <UploadOutlined />,
+          title: '上传 zip 制品或选择目录',
+          description: '解析校验后存为草稿',
+          onClick: openCreate,
+        },
+      ]
+    : kind === 'skill'
       ? [
           {
+            key: 'blank',
+            icon: <EditOutlined />,
+            title: '从空白创建',
+            description: '使用在线编辑器逐步填写 SKILL.md',
+            onClick: openCreate,
+          },
+          {
+            key: 'import',
+            icon: <ImportOutlined />,
+            title: '导入已有 Skill',
+            description: '上传 zip 包或单个 SKILL.md 文件，解析校验后存为草稿',
+            onClick: openCreate,
+          },
+          {
             key: 'skillhub',
-            icon: <ShopOutlined />,
-            title: '从 SkillHub 目录同步',
-            description: '搜索外部技能并逐项同步为草稿',
-            disabled: false,
-            disabledReason: '',
+            icon: <CloudSyncOutlined />,
+            title: 'SkillHub 同步',
+            description: '搜索 SkillHub 技能并逐项同步为草稿',
             onClick: () => setExternalMode('skills-skillhub'),
           },
           {
             key: 'modelscope',
-            icon: <ShopOutlined />,
-            title: '从魔搭目录同步',
+            icon: <CloudSyncOutlined />,
+            title: '魔搭同步',
             description: '搜索魔搭技能并逐项同步为草稿',
-            disabled: false,
-            disabledReason: '',
             onClick: () => setExternalMode('skills-modelscope'),
           },
         ]
-      : []),
-    ...(kind === 'connector'
-      ? [
-          {
-            key: 'modelscope-mcp',
-            icon: <ShopOutlined />,
-            title: '从魔搭 MCP 广场导入',
-            description: '仅 stdio 可导入；hosted-only 禁选',
-            disabled: false,
-            disabledReason: '',
-            onClick: () => setExternalMode('modelscope-mcp'),
-          },
-          {
-            key: 'manual-mcp',
-            icon: <ApiOutlined />,
-            title: '手动注册 MCP',
-            description: 'stdio/http；只登记命令、URL 与密钥键名（key_ref）',
-            disabled: false,
-            disabledReason: '',
-            onClick: () => setExternalMode('manual-mcp'),
-          },
+      : [
           {
             key: 'openapi',
             icon: <ImportOutlined />,
-            title: '从 OpenAPI 创建',
-            description: '内核适配完成前不开放',
+            title: 'OpenAPI 导入',
+            description: '粘贴 OpenAPI 文档，生成连接配置',
             disabled: true,
             disabledReason: '内核当前仅支持 MCP stdio/http，适配完成后开放',
             onClick: () => undefined,
           },
-        ]
-      : []),
-  ];
+          {
+            key: 'manual-mcp',
+            icon: <ApiOutlined />,
+            title: '注册 MCP',
+            description: 'stdio/http；只登记命令、URL 与密钥键名',
+            onClick: () => setExternalMode('manual-mcp'),
+          },
+          {
+            key: 'modelscope-mcp',
+            icon: <CloudSyncOutlined />,
+            title: '从魔搭导入',
+            description: '搜索魔搭 MCP 广场，仅 stdio 连接可导入',
+            onClick: () => setExternalMode('modelscope-mcp'),
+          },
+          {
+            key: 'skillhub-connector',
+            icon: <StopOutlined />,
+            title: '从 SkillHub 导入',
+            description: '上游目录已就绪，缺连接配置字段',
+            disabled: true,
+            disabledReason: '上游目录已就绪，缺连接配置字段，暂不可用',
+            onClick: () => undefined,
+          },
+        ];
 
   return (
     <>
@@ -110,43 +141,49 @@ export default function CapabilityCreateChooser({
         title={`${meta.createLabel}：选择方式`}
         footer={null}
         onCancel={onClose}
-        destroyOnHidden>
-        <List
-          dataSource={options}
-          renderItem={item => (
-            <List.Item
-              style={{paddingInline: 0}}
-              actions={
-                item.disabled
-                  ? [<ExclamationCircleOutlined key="hint" style={{color: token.colorTextDisabled}} />]
-                  : undefined
-              }>
-              <Tooltip title={item.disabled ? item.disabledReason : ''}>
-                <Button
-                  block
-                  type="text"
-                  disabled={item.disabled}
-                  onClick={item.onClick}
-                  style={{
-                    height: 'auto',
-                    paddingInline: 0,
-                    textAlign: 'left',
-                    justifyContent: 'flex-start',
-                  }}
-                  icon={item.icon}>
-                  <Typography.Text strong={!item.disabled} type={item.disabled ? 'secondary' : undefined}>
-                    {item.title}
-                    <Typography.Text
-                      type="secondary"
-                      style={{marginLeft: token.marginSM, fontWeight: 'normal'}}>
-                      {item.description}
-                    </Typography.Text>
-                  </Typography.Text>
-                </Button>
-              </Tooltip>
-            </List.Item>
-          )}
-        />
+        destroyOnHidden
+        width={560}>
+        <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: token.marginMD}}>
+          {options.map(option => (
+            <button
+              key={option.key}
+              type="button"
+              disabled={option.disabled}
+              onClick={option.onClick}
+              style={{
+                textAlign: 'left',
+                cursor: option.disabled ? 'not-allowed' : 'pointer',
+                background: token.colorBgContainer,
+                border: `1px solid ${token.colorBorderSecondary}`,
+                borderRadius: token.borderRadiusLG,
+                padding: token.padding,
+                font: 'inherit',
+                color: 'inherit',
+                opacity: option.disabled ? 0.65 : 1,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: token.marginXS,
+              }}>
+              <Flex align="center" gap={token.marginXS} wrap>
+                <span style={{fontSize: token.fontSizeLG, color: token.colorTextSecondary}}>
+                  {option.icon}
+                </span>
+                <Typography.Text strong={!option.disabled} type={option.disabled ? 'secondary' : undefined}>
+                  {option.title}
+                </Typography.Text>
+                {option.disabled && <Tag style={{marginInlineEnd: 0}}>暂不可用</Tag>}
+              </Flex>
+              <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                {option.description}
+              </Typography.Text>
+              {option.disabled && option.disabledReason && (
+                <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                  {option.disabledReason}
+                </Typography.Text>
+              )}
+            </button>
+          ))}
+        </div>
       </Modal>
       <CapabilityCreateModal
         kind={kind}

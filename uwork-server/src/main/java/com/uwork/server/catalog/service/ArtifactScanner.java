@@ -45,12 +45,18 @@ public class ArtifactScanner {
         this.iconRegistry = iconRegistry;
     }
 
-    public record ScanResult(String capabilityJson, long entryCount, long uncompressedBytes) {}
+    /**
+     * 扫描结论。requiresCredential＝连接器包内 connector.json 的 env_key_refs/headers_key_refs
+     * 任一非空（「需授权」标签唯一后端支撑；插件/技能恒 false）。
+     */
+    public record ScanResult(
+            String capabilityJson, long entryCount, long uncompressedBytes, boolean requiresCredential) {}
 
     /** 扫描并返回规范化清单（附扫描结论 uwork_scan 节；违规即抛对应错误码）。 */
     public ScanResult scan(byte[] archive, String expectedKind) {
         String capabilityJson = null;
         String pluginJson = null;
+        String connectorJson = null;
         long totalBytes = 0;
         int entries = 0;
         Map<String, Long> externalAttributes = externalAttributesByEntry(archive);
@@ -87,7 +93,7 @@ public class ArtifactScanner {
                         throw new IllegalArgumentException("制品解压尺寸超过阈值（200MB）");
                     }
                     if (bounded != null) {
-                        // 仅有界保留清单（§3.6）：capability.json/plugin.json 各自累积上限 8MB（技术安全界，超限拒绝）
+                        // 仅有界保留清单（§3.6）：capability.json/plugin.json/connector.json 各自累积上限 8MB（技术安全界，超限拒绝）
                         if (bounded.size() + read > 8L * 1024 * 1024) {
                             throw new IllegalArgumentException("制品清单 " + name + " 超过 8MB");
                         }
@@ -100,6 +106,8 @@ public class ArtifactScanner {
                         capabilityJson = content;
                     } else if (name.equals("plugin.json")) {
                         pluginJson = content;
+                    } else if (name.equals("connector.json")) {
+                        connectorJson = content;
                     }
                 }
             }
@@ -133,12 +141,32 @@ public class ArtifactScanner {
         scan.put("uncompressed_bytes", totalBytes);
         scan.put("note", "结构校验通过（非内容级恶意代码扫描；安装器侧执行归阶段 5）");
         enriched.put("uwork_scan", scan);
-        return new ScanResult(toJson(enriched), entries, totalBytes);
+        boolean requiresCredential = "connector".equals(expectedKind) && hasCredentialRefs(connectorJson);
+        return new ScanResult(toJson(enriched), entries, totalBytes, requiresCredential);
     }
 
-    /** capability.json 与 plugin.json 受 8MB 有界保留（其余条目仅流式计数）。 */
+    /** connector.json 的 env_key_refs/headers_key_refs 任一非空＝需授权（清单非法不在此拦截，按无 key_ref 处理）。 */
+    private boolean hasCredentialRefs(String connectorJson) {
+        if (connectorJson == null) {
+            return false;
+        }
+        try {
+            JsonNode root = mapper.readTree(connectorJson);
+            return nonEmptyArray(root.path("env_key_refs")) || nonEmptyArray(root.path("headers_key_refs"));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean nonEmptyArray(JsonNode node) {
+        return node.isArray() && node.size() > 0;
+    }
+
+    /** capability.json、plugin.json 与 connector.json 受 8MB 有界保留（其余条目仅流式计数）。 */
     private static boolean isBoundedEntry(String name) {
-        return name.equals("capability.json") || name.equals("plugin.json");
+        return name.equals("capability.json")
+                || name.equals("plugin.json")
+                || name.equals("connector.json");
     }
 
     /**

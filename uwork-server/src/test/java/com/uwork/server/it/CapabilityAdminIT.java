@@ -262,6 +262,130 @@ class CapabilityAdminIT extends ItBase {
         assertThat(shaAfter).isEqualTo(shaBefore);
     }
 
+    /** 管理面列表：keyword（名称/摘要 LIKE）/source/category（unclassified 哨兵）/sort（latest/name）组合。 */
+    @Test
+    void adminListSupportsKeywordSourceCategoryAndSort() throws Exception {
+        String alpha = createCapability("skill", "alpha-skill", "档案整理能力");
+        String beta = createCapability("skill", "beta-skill", "公文校对能力");
+        String gamma = createCapability("skill", "gamma-skill", "合同审核能力");
+        // 显式时间戳保证 latest 排序可判定（同批创建可能落在同一秒）
+        jdbc.update("UPDATE business_capability SET created_at = '2026-01-01 00:00:00'"
+                + " WHERE capability_id = ?", alpha);
+        jdbc.update("UPDATE business_capability SET created_at = '2026-01-02 00:00:00'"
+                + " WHERE capability_id = ?", beta);
+        jdbc.update("UPDATE business_capability SET created_at = '2026-01-03 00:00:00'"
+                + " WHERE capability_id = ?", gamma);
+        // beta 落第三方来源与分类，其余保持 manual＋未分类
+        jdbc.update("UPDATE business_capability SET source_type = 'skillhub',"
+                + " source_external_id = 'demo/beta', category_code = 'product-design'"
+                + " WHERE capability_id = ?", beta);
+
+        String base = "/api/v1/admin/capabilities";
+        // 默认 latest：created_at 倒序
+        mvc.perform(get(base).param("kind", "skill")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(3))
+                .andExpect(jsonPath("$.items[0].capability_id").value(gamma))
+                .andExpect(jsonPath("$.items[1].capability_id").value(beta))
+                .andExpect(jsonPath("$.items[2].capability_id").value(alpha))
+                .andExpect(jsonPath("$.items[0].category_code").doesNotExist())
+                .andExpect(jsonPath("$.items[0].requires_credential").value(false));
+        // sort=name：display_name 升序（ASCII 名称可判定）
+        mvc.perform(get(base).param("kind", "skill").param("sort", "name")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].capability_id").value(alpha))
+                .andExpect(jsonPath("$.items[1].capability_id").value(beta))
+                .andExpect(jsonPath("$.items[2].capability_id").value(gamma));
+        // keyword 命中名称与摘要
+        mvc.perform(get(base).param("keyword", "校对")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].capability_id").value(beta));
+        mvc.perform(get(base).param("keyword", "能力") // 摘要均以「能力」结尾：命中 summary LIKE
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(3));
+        // source＝source_type
+        mvc.perform(get(base).param("source", "skillhub")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].source_type").value("skillhub"));
+        mvc.perform(get(base).param("source", "manual")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(2));
+        // category：精确 code 与 unclassified 哨兵（IS NULL）
+        mvc.perform(get(base).param("category", "product-design")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].capability_id").value(beta))
+                .andExpect(jsonPath("$.items[0].category_code").value("product-design"));
+        mvc.perform(get(base).param("category", "unclassified")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(2));
+        // 组合：keyword＋source＋sort 同时生效
+        mvc.perform(get(base).param("keyword", "能力").param("source", "manual")
+                        .param("sort", "name")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[0].capability_id").value(alpha))
+                .andExpect(jsonPath("$.items[1].capability_id").value(gamma));
+        // 非法 sort 拒绝
+        mvc.perform(get(base).param("sort", "popular")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isBadRequest());
+    }
+
+    /** 连接器上传扫描 connector.json 的 key_ref 清单：任一非空＝需授权；插件/技能恒 false。 */
+    @Test
+    void connectorUploadWithCredentialRefsMarksRequiresCredential() throws Exception {
+        String connectorId = createCapability("connector", "demo-connector", "示例连接器");
+        byte[] connectorZip = zip(
+                "capability.json",
+                "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"connector\",\"version\":\"1.0.0\","
+                        + "\"display_name\":\"demo-connector\"}",
+                "connector.json",
+                "{\"mcp_type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"demo\"],"
+                        + "\"env_key_refs\":[\"uwork:connector:demo:API_KEY\"],\"headers_key_refs\":[]}");
+        upload(connectorId, "1.0.0", connectorZip).andExpect(status().isOk());
+        String pluginId = createCapability("plugin", "demo-plugin", "示例插件");
+        upload(pluginId, "1.0.0", validPluginZip("1.0.0")).andExpect(status().isOk());
+
+        mvc.perform(get("/api/v1/admin/capabilities").param("kind", "connector")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].requires_credential").value(true));
+        mvc.perform(get("/api/v1/admin/capabilities").param("kind", "plugin")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].requires_credential").value(false));
+        Integer flag = jdbc.queryForObject(
+                "SELECT requires_credential FROM business_capability WHERE capability_id = ?",
+                Integer.class, connectorId);
+        assertThat(flag).isEqualTo(1);
+
+        // 新版本 connector.json 无 key_ref → 标记回落 0（列随最近一次上传扫描更新）
+        byte[] noRefsZip = zip(
+                "capability.json",
+                "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"connector\",\"version\":\"1.1.0\","
+                        + "\"display_name\":\"demo-connector\"}",
+                "connector.json",
+                "{\"mcp_type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"demo\"],"
+                        + "\"env_key_refs\":[],\"headers_key_refs\":[]}");
+        upload(connectorId, "1.1.0", noRefsZip).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/admin/capabilities").param("kind", "connector")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].requires_credential").value(false));
+    }
+
     @Test
     void adminEndpointsRequireOperator() throws Exception {
         mvc.perform(get("/api/v1/admin/capabilities"))
@@ -275,11 +399,15 @@ class CapabilityAdminIT extends ItBase {
     // ---- helpers ----
 
     private String createCapability(String kind) throws Exception {
+        return createCapability(kind, "demo", "it");
+    }
+
+    private String createCapability(String kind, String displayName, String summary) throws Exception {
         MvcResult result = mvc.perform(post("/api/v1/admin/capabilities")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"kind\":\"" + kind + "\",\"publisher\":\"uwork\","
-                                + "\"display_name\":\"demo\",\"summary\":\"it\"}"))
+                                + "\"display_name\":\"" + displayName + "\",\"summary\":\"" + summary + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("draft"))
                 .andReturn();

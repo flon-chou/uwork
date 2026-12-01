@@ -5,6 +5,7 @@ import com.uwork.server.common.AuditPort;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.catalog.model.CapabilityDO;
+import com.uwork.server.catalog.model.CapabilityListRow;
 import com.uwork.server.catalog.model.CapabilityVersionDO;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
@@ -33,6 +34,12 @@ public class CapabilityAdminService {
     /** 能力列表（T5 门面：控制器不直用仓库）。 */
     public java.util.List<CapabilityDO> listCapabilities(String kind) {
         return capabilities.listCapabilities(kind);
+    }
+
+    /** 管理面能力列表：keyword/source/category/sort 筛选（sort 白名单校验后下推 SQL）。 */
+    public java.util.List<CapabilityListRow> listCapabilities(
+            String kind, String status, String keyword, String source, String category, String sort) {
+        return capabilities.listCapabilityRows(kind, status, keyword, source, category, requireSort(sort));
     }
 
     /** 版本详情（T5 门面）。 */
@@ -157,6 +164,10 @@ public class CapabilityAdminService {
                         null,
                         java.sql.Timestamp.from(clock.now()));
         capabilities.insertVersion(row);
+        // 「需授权」标记随最近一次上传扫描更新（仅连接器；connector.json 的 key_ref 清单任一非空）
+        if ("connector".equals(capability.kind())) {
+            capabilities.updateRequiresCredential(capabilityId, scan.requiresCredential());
+        }
         audit.write(
                 "admin.capability.version.uploaded",
                 "capability_version",
@@ -264,6 +275,17 @@ public class CapabilityAdminService {
         if (status != null && !CAPABILITY_STATUSES.contains(status)) {
             throw new IllegalArgumentException("status 仅允许 draft/published/retired");
         }
+    }
+
+    /** 列表排序白名单（§3.17：latest|name；缺省 latest）。 */
+    public String requireSort(String sort) {
+        if (sort == null || sort.isBlank()) {
+            return "latest";
+        }
+        if (!"latest".equals(sort) && !"name".equals(sort)) {
+            throw new IllegalArgumentException("sort 仅允许 latest/name");
+        }
+        return sort;
     }
 
     private String readPermissions(String manifestJson) {

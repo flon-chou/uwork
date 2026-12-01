@@ -1,8 +1,18 @@
-import {Button, Card, Flex, Tag, Typography, theme} from 'antd';
+import {Button, Card, Flex, Tag, Tooltip, Typography, theme} from 'antd';
 import type {Capability, CapabilityKind, CapabilityVersion} from '@/api/catalog';
 import CapabilityIcon from '@/components/CapabilityIcon';
 import StatusTag from '@/components/StatusTag';
+import {CapabilityActions} from '../catalog/VersionActions';
 import {capabilityMeta} from './capabilityMeta';
+
+/** 来源中文名（§3.17；manual=手动创建，其余为第三方来源）。 */
+const SOURCE_LABELS: Record<string, string> = {
+  manual: '手动',
+  skillhub: 'SkillHub',
+  modelscope: '魔搭',
+  mcp: 'MCP',
+  openapi: 'OpenAPI',
+};
 
 export function latestCapabilityVersion(capability: Capability): CapabilityVersion | undefined {
   const versions = capability.versions ?? [];
@@ -11,54 +21,68 @@ export function latestCapabilityVersion(capability: Capability): CapabilityVersi
     ?? versions[0];
 }
 
+/**
+ * 能力卡（§7.4 固定四段）：head＝40px 图标＋名称＋标签行（类型/来源/状态/vX/需授权）→
+ * desc＝两行摘要 → foot＝制品摘要 Tooltip＋「上传新版」「下架」（下架复用 CapabilityActions）。
+ */
 export function CapabilityCard({
   capability,
   onOpen,
   onUpload,
+  onChanged,
 }: {
   capability: Capability;
   onOpen: (capability: Capability) => void;
   onUpload: (capability: Capability) => void;
+  onChanged: () => void;
 }) {
   const {token} = theme.useToken();
   const meta = capabilityMeta(capability.kind);
   const latest = latestCapabilityVersion(capability);
+  const sourceLabel = SOURCE_LABELS[capability.source_type ?? 'manual'] ?? capability.source_type;
+  const requiresCredential =
+    capability.kind === 'connector' && capability.requires_credential === true;
   return (
     <article style={{minWidth: 0, height: '100%'}}>
       <Card
         hoverable
         style={{height: '100%'}}
         styles={{body: {display: 'flex', flexDirection: 'column', gap: token.marginSM}}}>
-        <Flex align="flex-start" justify="space-between" gap={token.marginSM}>
-          <Flex vertical gap={token.marginXS} style={{minWidth: 0}}>
-            <Flex align="center" gap={token.marginXS}>
-              <Tag color={meta.color}>{meta.label}</Tag>
+        <Flex align="flex-start" gap={token.marginSM} style={{minWidth: 0}}>
+          {/* 图标解析顺序（§3.17）：icon_key → 已知发布者品牌图标 → 类型默认图标（组件内回退） */}
+          <CapabilityIcon
+            iconKey={latest?.capability_json?.icon_key ?? null}
+            kind={capability.kind}
+            size={40}
+          />
+          <Flex vertical gap={token.marginXS} style={{minWidth: 0, flex: 1}}>
+            {/* 标题点击进入详情 Drawer；卡片本体不做整卡点击按钮 */}
+            <Typography.Title
+              level={2}
+              ellipsis
+              onClick={() => onOpen(capability)}
+              style={{
+                fontSize: token.fontSizeLG,
+                lineHeight: 1.4,
+                margin: 0,
+                cursor: 'pointer',
+                minWidth: 0}}>
+              {capability.display_name}
+            </Typography.Title>
+            <Flex wrap gap={token.marginXXS} align="center">
+              <Tag color={meta.color} style={{marginInlineEnd: 0}}>{meta.label}</Tag>
+              {capability.source_type && (
+                <Tag style={{marginInlineEnd: 0}}>{sourceLabel}</Tag>
+              )}
               <StatusTag status={capability.status} />
+              {latest && <Tag style={{marginInlineEnd: 0}}>v{latest.version}</Tag>}
+              {requiresCredential && (
+                <Tooltip title="该连接器安装后需在客户端授权密钥">
+                  <Tag color="gold" style={{marginInlineEnd: 0}}>需授权</Tag>
+                </Tooltip>
+              )}
             </Flex>
-            {/* 图标解析顺序（§3.17）：icon_key → 已知发布者品牌图标 → 类型默认图标（组件内回退） */}
-            <Flex align="center" gap={token.marginSM}>
-              <CapabilityIcon
-                iconKey={latest?.capability_json?.icon_key ?? null}
-                kind={capability.kind}
-                size={40}
-              />
-              {/* 标题与详情按钮进入同一 Drawer */}
-              <Typography.Title
-                level={2}
-                ellipsis
-                onClick={() => onOpen(capability)}
-                style={{
-                  fontSize: token.fontSizeLG,
-                  lineHeight: 1.4,
-                  margin: 0,
-                  cursor: 'pointer',
-                  minWidth: 0}}>
-                {capability.display_name}
-              </Typography.Title>
-            </Flex>
-            <Typography.Text type="secondary">发布者：{capability.publisher}</Typography.Text>
           </Flex>
-          {latest && <Tag style={{marginInlineEnd: 0}}>v{latest.version}</Tag>}
         </Flex>
         <Typography.Paragraph
           type="secondary"
@@ -68,11 +92,15 @@ export function CapabilityCard({
         </Typography.Paragraph>
         <Flex justify="space-between" align="center" gap={token.marginSM} style={{marginTop: 'auto'}}>
           <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
-            {latest ? `当前版本 ${latest.version}` : '尚未上传版本'}
+            {latest ? (
+              <Tooltip title={`制品 SHA-256：${latest.archive_sha256}`}>
+                制品 {latest.archive_sha256.slice(0, 8)}…
+              </Tooltip>
+            ) : '未上传制品'}
           </Typography.Text>
-          <Flex gap={token.marginXS}>
-            <Button type="link" size="small" onClick={() => onOpen(capability)}>详情</Button>
-            <Button type="link" size="small" onClick={() => onUpload(capability)}>上传新版本</Button>
+          <Flex gap={token.marginXS} align="center">
+            <Button type="link" size="small" onClick={() => onUpload(capability)}>上传新版</Button>
+            <CapabilityActions capability={capability} onChanged={onChanged} />
           </Flex>
         </Flex>
       </Card>
@@ -83,6 +111,9 @@ export function CapabilityCard({
 export function CapabilityNewCard({kind, onClick}: {kind: CapabilityKind; onClick: () => void}) {
   const {token} = theme.useToken();
   const meta = capabilityMeta(kind);
+  const hint = kind === 'connector'
+    ? '导入 OpenAPI、注册 MCP 或从魔搭导入'
+    : '上传 zip 制品或选择目录，解析校验后存为草稿';
   return (
     <Button
       block
@@ -97,7 +128,7 @@ export function CapabilityNewCard({kind, onClick}: {kind: CapabilityKind; onClic
       <Flex vertical align="center" justify="center" gap={token.marginSM}>
         <Typography.Text style={{fontSize: token.fontSizeHeading3, lineHeight: token.lineHeight}}>+</Typography.Text>
         <Typography.Text strong>{meta.createLabel}</Typography.Text>
-        <Typography.Text type="secondary">创建草稿后上传 zip 版本</Typography.Text>
+        <Typography.Text type="secondary">{hint}</Typography.Text>
       </Flex>
     </Button>
   );

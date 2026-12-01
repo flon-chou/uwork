@@ -78,7 +78,7 @@ const LABELS: Record<string, string> = {
   pending: '待处理',
   failed: '失败',
   frozen: '已冻结',
-  retired: '已退役',
+  retired: '已下架',
   disabled: '已停用',
   expired: '已过期',
   revoked: '已撤销',

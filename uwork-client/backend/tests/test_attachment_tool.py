@@ -22,7 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from agentscope.message import DataBlock, ToolResultState
+from agentscope.message import DataBlock, TextBlock, ToolResultState
 from agentscope.permission import (
     AdditionalWorkingDirectory,
     PermissionBehavior,
@@ -30,6 +30,7 @@ from agentscope.permission import (
     PermissionEngine,
     PermissionMode,
 )
+from agentscope.rag import PDFParser
 from agentscope.tool import ToolChunk
 
 from uwork_kernel.attachment_policy import (
@@ -502,3 +503,181 @@ async def test_build_attachment_assembly_wires_policy_and_tools(
     assert len(middlewares) == 1
     assert isinstance(middlewares[0], AttachmentPolicyMiddleware)
     assert len(tools) == 1 and tools[0].name == "read_attachment"
+
+
+# ---------------------------------------------------------------------------
+# 五轮反馈：裸 id 契约与文本视图（attachment_extract 官方解析器桥接）
+# ---------------------------------------------------------------------------
+
+
+async def test_prefixed_attachment_id_rejected_with_bare_id_guidance(
+    tmp_path: Path,
+) -> None:
+    """带 attref_ 前缀入参＝边界错误＋裸 ID 指引（不做前缀剥离兼容）。"""
+    service = _service(tmp_path, execution_root=tmp_path / "space")
+    path = _inside_file(tmp_path)
+    added = await service.register(("session", "s-1"), str(path), "device")
+    tool = ReadAttachmentTool(service=service)
+
+    chunk = await tool.call(
+        attachment_id=f"attref_{added.attachment_id}", action="metadata",
+        range=None, encoding=None, _agent_state=_state(),
+    )
+    assert chunk.state == ToolResultState.ERROR
+    assert "裸 ID" in _text_of(chunk)
+    assert added.attachment_id in _text_of(chunk)
+
+
+def _docx_bytes(path: Path, paragraphs: list[str]) -> None:
+    """测试内现造 docx 样本（python-docx 已随官方解析器依赖安装）。"""
+    from docx import Document
+
+    document = Document()
+    for text in paragraphs:
+        document.add_paragraph(text)
+    document.save(str(path))
+
+
+def _pdf_bytes(path: Path, text: str) -> None:
+    """测试内现造 pdf 样本（pypdf 已随官方解析器依赖安装）。"""
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.write(str(path))
+    # pypdf 写文本用注释对象不便；用官方 PDFParser 可解析的最小样本：
+    # 直接以原始内容流写一行文本（ParserBase 只抽文本层）。
+    import zlib
+
+    content = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode("latin-1")
+    stream = zlib.compress(content)
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]"
+        b" /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        (
+            b"<< /Length " + str(len(stream)).encode() + b" /Filter /FlateDecode >>\nstream\n"
+            + stream + b"\nendstream"
+        ),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for index, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{index} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref_at = len(out)
+    out += b"xref\n0 " + str(len(objects) + 1).encode() + b"\n"
+    out += b"0000000000 65535 f \n"
+    for offset in offsets[1:]:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += (
+        b"trailer\n<< /Size " + str(len(objects) + 1).encode() + b" /Root 1 0 R >>\n"
+        b"startxref\n" + str(xref_at).encode() + b"\n%%EOF\n"
+    )
+    path.write_bytes(bytes(out))
+
+
+async def test_office_text_view_returns_parsed_text(tmp_path: Path) -> None:
+    """docx/pdf 样本 action=text 返回官方解析器文本视图（裸 id 入参）。"""
+    from pypdf import PdfReader
+
+    space = tmp_path / "space"
+    space.mkdir()
+    docx_path = space / "报告.docx"
+    _docx_bytes(docx_path, ["第一段正文", "第二段正文"])
+    pdf_path = space / "sample.pdf"
+    _pdf_bytes(pdf_path, "hello from pdf")
+
+    service = _service(tmp_path, execution_root=space)
+    docx_att = await service.register(("session", "s-1"), str(docx_path), "device")
+    pdf_att = await service.register(("session", "s-1"), str(pdf_path), "device")
+    tool = ReadAttachmentTool(service=service)
+
+    docx_view = await tool.call(
+        attachment_id=docx_att.attachment_id, action="text",
+        range={"start": 0, "end": 4096}, encoding=None, _agent_state=_state(),
+    )
+    assert docx_view.state == ToolResultState.SUCCESS
+    assert "第一段正文" in _text_of(docx_view)
+    assert "第二段正文" in _text_of(docx_view)
+
+    pdf_view = await tool.call(
+        attachment_id=pdf_att.attachment_id, action="text",
+        range={"start": 0, "end": 4096}, encoding=None, _agent_state=_state(),
+    )
+    assert pdf_view.state == ToolResultState.SUCCESS
+    assert "hello from pdf" in _text_of(pdf_view)
+    # 解析视图与官方解析器直读一致（同款实例，非自研管线）
+    direct = await PDFParser().parse(str(pdf_path), "sample.pdf")
+    assert _text_of(pdf_view) in "\n\n".join(
+        section.content.text for section in direct if isinstance(section.content, TextBlock)
+    ) or _text_of(pdf_view) == "\n\n".join(
+        section.content.text for section in direct if isinstance(section.content, TextBlock)
+    )
+    assert len(PdfReader(str(pdf_path)).pages) == 1
+
+
+async def test_metadata_includes_text_size(tmp_path: Path) -> None:
+    """metadata 增 text_size：office＝解析文本字节数；纯文本＝原文字节数。"""
+    space = tmp_path / "space"
+    space.mkdir()
+    docx_path = space / "m.docx"
+    _docx_bytes(docx_path, ["元数据视图"])
+    plain_path = space / "p.txt"
+    plain_path.write_bytes("纯文本字节".encode())
+
+    service = _service(tmp_path, execution_root=space)
+    docx_att = await service.register(("session", "s-1"), str(docx_path), "device")
+    plain_att = await service.register(("session", "s-1"), str(plain_path), "device")
+    tool = ReadAttachmentTool(service=service)
+
+    docx_meta = json.loads(_text_of(await tool.call(
+        attachment_id=docx_att.attachment_id, action="metadata",
+        range=None, encoding=None, _agent_state=_state(),
+    )))
+    assert isinstance(docx_meta["text_size"], int) and docx_meta["text_size"] > 0
+    plain_meta = json.loads(_text_of(await tool.call(
+        attachment_id=plain_att.attachment_id, action="metadata",
+        range=None, encoding=None, _agent_state=_state(),
+    )))
+    assert plain_meta["text_size"] == plain_path.stat().st_size
+
+
+async def test_text_view_range_paginates_and_caps(tmp_path: Path) -> None:
+    """range 作用于文本视图字节：分页切片正确；超 1 MiB 拒绝要求缩小。"""
+    space = tmp_path / "space"
+    space.mkdir()
+    docx_path = space / "paged.docx"
+    _docx_bytes(docx_path, ["甲乙丙丁戊己庚辛"])
+    service = _service(tmp_path, execution_root=space)
+    added = await service.register(("session", "s-1"), str(docx_path), "device")
+    tool = ReadAttachmentTool(service=service)
+
+    meta = json.loads(_text_of(await tool.call(
+        attachment_id=added.attachment_id, action="metadata",
+        range=None, encoding=None, _agent_state=_state(),
+    )))
+    total = int(meta["text_size"])
+    head = _text_of(await tool.call(
+        attachment_id=added.attachment_id, action="text",
+        range={"start": 0, "end": 6}, encoding=None, _agent_state=_state(),
+    ))
+    tail = _text_of(await tool.call(
+        attachment_id=added.attachment_id, action="text",
+        range={"start": 6, "end": total}, encoding=None, _agent_state=_state(),
+    ))
+    full = _text_of(await tool.call(
+        attachment_id=added.attachment_id, action="text",
+        range={"start": 0, "end": total}, encoding=None, _agent_state=_state(),
+    ))
+    assert head.encode("utf-8") == full.encode("utf-8")[:6]
+    assert (head + tail).encode("utf-8") == full.encode("utf-8")
+    too_large = await tool.call(
+        attachment_id=added.attachment_id, action="text",
+        range={"start": 0, "end": ATTACHMENT_OUTPUT_LIMIT_BYTES + 1},
+        encoding=None, _agent_state=_state(),
+    )
+    assert too_large.state == ToolResultState.ERROR
+    assert "缩小 range" in _text_of(too_large)

@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, Final, Literal
 
 from agentscope.message import (
@@ -36,6 +37,7 @@ from agentscope.permission import (
 from agentscope.tool import ParamsBase, ToolBase, ToolChunk
 from pydantic import BaseModel, Field
 
+from uwork_kernel.attachment_extract import AttachmentExtractError, text_view_bytes
 from uwork_kernel.attachment_service import AttachmentService, AttachmentServiceError
 
 ATTACHMENT_OUTPUT_LIMIT_BYTES: Final[int] = 1024 * 1024
@@ -54,15 +56,20 @@ class _RangeParam(BaseModel):
 class _ReadAttachmentParams(ParamsBase):
     """read_attachment 入参（§13.5：attachment_id/action/range/encoding）。"""
 
-    attachment_id: str = Field(description="当前会话可见的附件 ID。")
+    attachment_id: str = Field(
+        description="当前会话可见的附件裸 ID（消息附件行 attachment_id= 的值；"
+        "不带 attref_ 前缀）。",
+    )
     action: Literal["metadata", "text", "data"] = Field(
-        description="metadata=元数据（不含路径）；text=UTF-8 文本；data=二进制。",
+        description="metadata=元数据（含 text_size，不含路径）；"
+        "text=文本视图 UTF-8（PDF/Word/Excel/PPT 自动解析）；data=原始二进制。",
     )
     range: _RangeParam | None = Field(
         default=None,
         description=(
             "text/data 必填的字节区间 [start,end)；end-start 不得超过单次上限"
-            f" {ATTACHMENT_OUTPUT_LIMIT_BYTES} 字节，过大将被拒绝，请分页读取。"
+            f" {ATTACHMENT_OUTPUT_LIMIT_BYTES} 字节，过大将被拒绝，请分页读取；"
+            "text 的区间作用于文本视图字节（先 metadata 看 text_size）。"
         ),
     )
     encoding: str | None = Field(
@@ -86,10 +93,15 @@ class ReadAttachmentTool(ToolBase):
 
     name: str = "read_attachment"
     description: str = (
-        "读取当前会话已登记的附件。action=metadata 返回附件元数据（不含路径）；"
-        "action=text 返回 UTF-8 文本片段；action=data 返回二进制片段（base64）。"
-        "text/data 必须提供 range=[start,end) 字节区间，区间不得超过单次上限，"
-        "超出会被拒绝——请缩小 range 分页读取。只能读取当前会话可见的附件。"
+        "读取当前会话已登记的附件。attachment_id 只接受消息附件行给出的裸 ID"
+        "（形如 `[附件] {name}（attachment_id=…，…）` 中的 attachment_id 值；"
+        "带 attref_ 前缀的块 ID 不是附件 ID）。"
+        "action=metadata 返回附件元数据（含 text_size=文本视图字节数，不含路径）；"
+        "action=text 返回文本视图 UTF-8 片段（PDF/Word/Excel/PPT 自动解析为文本，"
+        "纯文本为原文）；action=data 返回原始二进制片段（base64）。"
+        "推荐先 metadata 看 text_size，再对 text 用 range=[start,end) 分页读取，"
+        "区间不得超过单次上限，超出会被拒绝——请缩小 range 分页读取。"
+        "只能读取当前会话可见的附件。"
     )
     input_schema: dict[str, Any] = _ReadAttachmentParams.model_json_schema()
     is_read_only: bool = True
@@ -115,6 +127,13 @@ class ReadAttachmentTool(ToolBase):
             return _error(f"action 仅支持 metadata/text/data，收到：{action!r}")
         if encoding is not None and encoding not in _ENCODINGS:
             return _error(f"encoding 本期仅支持 utf-8，收到：{encoding!r}")
+        # 裸 id 契约（五轮反馈）：块 ID 前缀不做剥离兼容，边界错误＋指引
+        if attachment_id.startswith("attref_"):
+            return _error(
+                "attachment_id 应为消息附件行给出的裸 ID"
+                f"（去掉 attref_ 前缀：{attachment_id[len('attref_'):]}）；"
+                "请传消息附件行 attachment_id= 的值"
+            )
         session_id = getattr(_agent_state, "session_id", None)
         if not session_id:
             return _error("缺少会话状态（_agent_state.session_id），拒绝读取")
@@ -140,11 +159,23 @@ class ReadAttachmentTool(ToolBase):
         if record.status == "stale":
             return _error("文件不存在或身份已变化（stale），请重新添加附件")
         if action == "metadata":
-            return self._metadata_chunk(record.name, record.size, record.mime, record.attachment_id)
+            text_size = await self._text_view_size(record)
+            if isinstance(text_size, ToolChunk):
+                return text_size
+            return self._metadata_chunk(
+                record.name, record.size, record.mime, record.attachment_id, text_size
+            )
         bounds = self._range_bytes(range)
         if isinstance(bounds, ToolChunk):
             return bounds
         start, end = bounds
+        if action == "text":
+            # 文本视图（五轮反馈）：可解析 mime＝官方解析器文本；其余＝原始字节
+            view = await self._text_view_bytes(record)
+            if isinstance(view, ToolChunk):
+                return view
+            if view is not None:
+                return self._text_chunk(view[start:end])
         try:
             with open(record.real_path, "rb") as handle:
                 handle.seek(start)
@@ -154,6 +185,22 @@ class ReadAttachmentTool(ToolBase):
         if action == "text":
             return self._text_chunk(payload)
         return self._data_chunk(payload, record.mime, record.name)
+
+    async def _text_view_bytes(self, record: Any) -> bytes | None | ToolChunk:
+        """文本视图字节（可解析 mime）；失败映射 ERROR 块，无解析器返回 None。"""
+        try:
+            return await text_view_bytes(Path(record.real_path), record.mime)
+        except AttachmentExtractError:
+            return _error("附件文本解析失败，请改用 action=data 获取原始内容")
+
+    async def _text_view_size(self, record: Any) -> int | ToolChunk:
+        """metadata 的 text_size（文本视图字节数；无解析器＝原始字节数）。"""
+        view = await self._text_view_bytes(record)
+        if isinstance(view, ToolChunk):
+            return view
+        if view is not None:
+            return len(view)
+        return int(record.size)
 
     async def check_permissions(
         self,
@@ -177,9 +224,17 @@ class ReadAttachmentTool(ToolBase):
     # —— 输出块（metadata 不含路径；data 走官方 DataBlock） ——
 
     @staticmethod
-    def _metadata_chunk(name: str, size: int, mime: str, attachment_id: str) -> ToolChunk:
+    def _metadata_chunk(
+        name: str, size: int, mime: str, attachment_id: str, text_size: int
+    ) -> ToolChunk:
         view = json.dumps(
-            {"attachment_id": attachment_id, "name": name, "size": size, "mime": mime},
+            {
+                "attachment_id": attachment_id,
+                "name": name,
+                "size": size,
+                "mime": mime,
+                "text_size": text_size,
+            },
             ensure_ascii=False,
         )
         return _chunk(view, ToolResultState.SUCCESS)

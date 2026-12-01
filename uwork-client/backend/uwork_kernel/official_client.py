@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 from agentscope.message import Msg, TextBlock
@@ -300,13 +300,47 @@ def _chat_config(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def user_message(client_message_id: str, text: str, attachment_ids: list[str]) -> dict[str, Any]:
-    """显式 TextBlock 附件引用；块 ID 与 metadata 幂等键同时落库。"""
+class AttachmentRefMeta(NamedTuple):
+    """发送期附件结构行元数据（投影契约见设计 §8.1：裸 id 文本行）。"""
+
+    attachment_id: str
+    name: str
+    mime: str
+    size: int
+
+
+def attachment_ref_text(meta: AttachmentRefMeta) -> str:
+    """附件投影单口径文本行（2026-12-01 五轮反馈裁定；裸 id，无前缀）。"""
+    return (
+        f"[附件] {meta.name}（attachment_id={meta.attachment_id}，"
+        f"{meta.mime}，{meta.size} 字节）"
+    )
+
+
+def user_message(
+    client_message_id: str,
+    text: str,
+    attachments: list[AttachmentRefMeta],
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """用户消息构造：附件结构文本行＋显式 attachment_id→block_id 映射。
+
+    模型侧文本＝裸 id 结构行（`[附件] {name}（attachment_id=…，…）`）；
+    块 ID 保留 `attref_<attachment_id>`（UI 真源＝ref 表按块 ID 关联，
+    不受文本变化影响）；`source_block_id` 由调用方用返回映射显式写入，
+    不再按文本键反查。非附件文本块仍用 `block_<digest>_<index>` 形状。
+    """
     digest = hashlib.sha256(client_message_id.encode()).hexdigest()[:32]
-    texts = [text, *(f"attref_{attachment_id}" for attachment_id in attachment_ids)]
-    blocks: list[Any] = [
-        TextBlock(text=text, id=f"block_{digest}_{index}") for index, text in enumerate(texts)
-    ]
+    lines = [text, *(attachment_ref_text(meta) for meta in attachments)]
+    blocks: list[Any] = []
+    mapping: dict[str, str] = {}
+    for index, line in enumerate(lines):
+        if index == 0:
+            block_id = f"block_{digest}_0"
+        else:
+            meta = attachments[index - 1]
+            block_id = f"attref_{meta.attachment_id}"
+            mapping[meta.attachment_id] = block_id
+        blocks.append(TextBlock(text=line, id=block_id))
     message = Msg(
         name="user",
         role="user",
@@ -314,7 +348,7 @@ def user_message(client_message_id: str, text: str, attachment_ids: list[str]) -
         content=blocks,
         metadata={"client_message_id": client_message_id},
     )
-    return dict(message.model_dump(mode="json"))
+    return dict(message.model_dump(mode="json")), mapping
 
 
 def history_message(history: dict[str, Any], client_message_id: str) -> dict[str, Any] | None:

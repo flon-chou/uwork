@@ -21,6 +21,7 @@ from uwork_kernel.chat_store import (
 )
 from uwork_kernel.db import tx_db
 from uwork_kernel.official_client import (
+    AttachmentRefMeta,
     OfficialClientError,
     history_message,
     queue_evidence,
@@ -222,16 +223,16 @@ class ChatSendService:
         self._validate_attachments(
             record.owner_id, payload.attachment_ids, owner_type=record.owner_type
         )
-        message = user_message(record.client_message_id, payload.text, payload.attachment_ids)
-        blocks = {
-            block["text"]: block["id"] for block in message["content"] if block["type"] == "text"
-        }
+        metas = [
+            self._attachment_meta(attachment_id) for attachment_id in payload.attachment_ids
+        ]
+        message, block_ids = user_message(record.client_message_id, payload.text, metas)
         for attachment_id in payload.attachment_ids:
             self._attachments.add_ref(
                 self._account_id,
                 attachment_id,
                 source_message_id="",
-                source_block_id=blocks[f"attref_{attachment_id}"],
+                source_block_id=block_ids[attachment_id],
                 client_message_id=record.client_message_id,
             )
         self._store.mark_dispatching(record.client_message_id)
@@ -351,18 +352,31 @@ class ChatSendService:
                 }
             before = str(batch[0]["id"])
 
+    def _attachment_meta(self, attachment_id: str) -> AttachmentRefMeta:
+        """发送期附件元数据（结构行文本行用；路径不出本函数）。"""
+        record = self._attachments.get(self._account_id, attachment_id)
+        if record is None:
+            raise AttachmentStoreError("ATTACHMENT_STALE", "附件不存在或不属于当前 owner")
+        return AttachmentRefMeta(
+            attachment_id=record.attachment_id,
+            name=record.name,
+            mime=record.mime,
+            size=record.size,
+        )
+
     def _fill_refs(self, record: DispatchRecord, history: dict[str, Any]) -> None:
         message = history_message(history, record.client_message_id)
         if message is None:
             return
-        blocks = {block.get("text"): block.get("id") for block in message.get("content", [])}
+        # 块 ID 保留 attref_<id>：按块 ID 关联（不受投影文本变化影响，五轮契约）
+        blocks = {str(block.get("id")): block for block in message.get("content", [])}
         payload = ChatSendPayload.model_validate_json(record.payload_json)
         for attachment_id in payload.attachment_ids:
-            block_id = blocks.get(f"attref_{attachment_id}")
-            if block_id:
+            block = blocks.get(f"attref_{attachment_id}")
+            if block is not None:
                 self._attachments.fill_ref_message_id(
                     attachment_id,
-                    source_block_id=str(block_id),
+                    source_block_id=str(block.get("id")),
                     source_message_id=str(message["id"]),
                 )
 

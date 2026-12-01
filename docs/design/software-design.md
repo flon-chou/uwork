@@ -984,6 +984,8 @@ CREATE TABLE business_capability (
   publisher VARCHAR(32) NOT NULL,
   display_name VARCHAR(128) NOT NULL,
   summary TEXT,
+  category_code VARCHAR(32) NULL,
+  requires_credential TINYINT(1) NOT NULL DEFAULT 0,
   status VARCHAR(16) NOT NULL CHECK (status IN ('draft','published','retired')),
   source_type VARCHAR(16) NOT NULL DEFAULT 'manual' CHECK (source_type IN ('manual','skillhub','modelscope','mcp','openapi')),
   source_external_id VARCHAR(255) NULL,
@@ -1022,6 +1024,32 @@ CREATE TABLE business_capability_import_request (
   completed_at TIMESTAMP(6) NULL,
   PRIMARY KEY (actor_account_id, idempotency_key),
   INDEX ix_capability_import_actor (actor_account_id, created_at)
+) ENGINE=InnoDB;
+
+-- V13：能力分类字典（2026-12-02 登记；平台级可维护记录，非枚举非树形）
+CREATE TABLE business_capability_category (
+  code VARCHAR(32) PRIMARY KEY,
+  label VARCHAR(64) NOT NULL,
+  description VARCHAR(255),
+  applies_to JSON NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  status VARCHAR(16) NOT NULL CHECK (status IN ('published','unpublished')),
+  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB;
+-- 种子 15 项（applies_to 为 kind 闭集子集）：product-design/engineering/data-ai/marketing-growth/
+-- content-creative/sales-commerce/finance-investment/operations-hr/project-quality/security-compliance/
+-- education/other 覆盖三类；game-spatial 仅 plugin+skill；industry-consultant/world-wise 仅 skill+connector。
+-- 校验：单选（size≤1，空＝未分类）；新选 code 须存在＋published＋applies_to 覆盖 kind；存量持有 code 豁免。
+-- business_capability.category_code 存单值；requires_credential 由 uploadBytes 扫描包内 connector.json
+-- 的 env_key_refs/headers_key_refs 非空置 1（「需授权」标签唯一后端支撑，仅连接器）。
+
+-- V14：技能草稿工作区登记（文件本体落 ArtifactStore baseDir 下 drafts/{capability_id}/ 相对键）
+CREATE TABLE business_capability_draft (
+  capability_id VARCHAR(12) PRIMARY KEY,
+  base_version VARCHAR(32) NULL,
+  updated_by VARCHAR(12) NOT NULL,
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
 ) ENGINE=InnoDB;
 
 CREATE TABLE business_expert (
@@ -1707,7 +1735,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST/GET | `/api/v1/admin/capabilities`（建草稿 / 列表） | 能力管理面（operator 鉴权＋写审计；kind/publisher/display_name/summary → draft 行；响应返回能力级 `source_*` 与版本 `capability_json`） |
+| POST/GET | `/api/v1/admin/capabilities`（建草稿 / 列表） | 能力管理面（operator 鉴权＋写审计；kind/publisher/display_name/summary → draft 行；响应返回能力级 `source_*` 与版本 `capability_json`）。列表扩展 `keyword/source/category/sort(latest\|name)`（category 哨兵 `unclassified`＝IS NULL），响应 items 增 `category_code/requires_credential`（2026-12-02） |
 | POST | `/api/v1/admin/capabilities/{id}/versions` | 版本草稿上传（multipart zip：根清单 `capability.json` + 类型入口文件；落盘→sha256→解析三分类→结构校验→Ed25519 签名→draft 版本行，§3.3.1 verifying 口径） |
 | POST | `/api/v1/admin/capabilities/{id}/versions/{v}/publish` | 版本发布（发布记录含 sha256/签名/扫描结论/published_at） |
 | POST | `/api/v1/admin/capabilities/{id}/versions/{v}/retire` | 版本行退役 |
@@ -1717,12 +1745,24 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | GET | `/api/v1/capabilities/{id}/versions/{v}/archive` | 制品下载（登录态流式返回，响应头含 Content-Length 与 sha256；响应头 `X-UWork-Signature` 与版本 DTO `signature` 随制品下发，内核 marketplace 源凭其验签） |
 | GET | `/api/v1/admin/capabilities/external/skills/search` | **目标**：`source=skillhub\|modelscope`，后端代理搜索外部技能市场；`keyword/page` 分页，返回 `icon_key`、名称、发布者、版本、简介、许可、可同步状态与已存在标记 |
 | GET | `/api/v1/admin/capabilities/external/skills/preview` | **目标**：按 `source/external_id` 返回技能元信息与 SKILL.md 原文；前端渲染前必须净化 |
-| POST | `/api/v1/admin/capabilities/external/skills/sync` | **目标**：批量同步技能，`Idempotency-Key` 必填，单批 ≤20；服务端下载包→转换为 UWork 能力包→复用扫描/签名/草稿链路，逐项返回成功/失败/警告，默认落草稿；上游无有效 SemVer 时首次同步回退 `1.0.0`，非法版本号不静默改写 |
+| POST | `/api/v1/admin/capabilities/external/skills/sync` | **目标**：批量同步技能，`Idempotency-Key` 必填，单批 ≤20；服务端下载包→转换为 UWork 能力包→复用扫描/签名/草稿链路，逐项返回成功/失败/警告，默认落草稿；上游无有效 SemVer 时首次同步回退 `1.0.0`，非法版本号不静默改写。body 增 `categories`（批次单选分类，整批先校验再对成功项落库；2026-12-02）；结果页「发布所选」走既有 publish 端点逐项发布 |
 | GET | `/api/v1/admin/capabilities/external/connectors/modelscope/search` | **目标**：后端代理搜索魔搭 MCP 广场，返回 `icon_key`、发布者、连接配置可用性、EnvSchema 键、算子数、许可与已存在标记 |
 | GET | `/api/v1/admin/capabilities/external/connectors/modelscope/preview` | **目标**：按 `publisher` 返回 Readme 与权威 stdio 配置摘要；前端渲染前必须净化 |
 | POST | `/api/v1/admin/capabilities/external/connectors/modelscope/import` | **目标**：批量导入 MCP 连接器，`Idempotency-Key` 必填，单批 ≤20；请求只含 `publisher/display_name/env_keys` 等非敏感元数据，服务端生成 `env_key_refs`，逐项返回结果，默认落草稿 |
 | POST | `/api/v1/admin/capabilities/import/mcp` | **目标**：手动注册 MCP，`Idempotency-Key` 必填；只接收命令/URL/参数/权限与环境变量键名；生成 `key_ref` 清单，不接收凭证值 |
 | POST | `/api/v1/admin/capabilities/import/openapi` | **目标且阻塞**：内核当前只支持 MCP `stdio/http`，须先补 OpenAPI 连接器适配与制品契约，未满足前管理端不得开放可点击入口 |
+| GET | `/api/v1/admin/capability-categories?appliesTo=` | 分类字典读面（仅 published；侧栏与表单选择器消费；2026-12-02 登记） |
+| GET | `/api/v1/admin/capability-categories/manage` | 字典维护读面（全量含 unpublished＋referenceCount；平台运营专属） |
+| POST/PUT/DELETE | `/api/v1/admin/capability-categories`、`/{code}` | 字典新建/编辑（code 不可改）/逻辑下架；写面 operator 鉴权＋审计 |
+| POST | `/api/v1/admin/capability-categories/{code}/restore` | 字典恢复 |
+| POST | `/api/v1/admin/capabilities/plugins/upload` | 插件两阶段之一：multipart zip→扫描解析预览＋暂存 `staging/{uuid}.zip`，**不落库**；回 `staging_key/parse_result/existing_capability` |
+| POST | `/api/v1/admin/capabilities/plugins/confirm` | 插件两阶段之二：`staging_key/publisher/category_code?/display_name?/summary?`→建能力＋draft 版本（复用扫描/签名链路）→删暂存；同版本拒 `CAPABILITY_VERSION_EXISTS`（不覆盖线上） |
+| POST | `/api/v1/admin/capabilities/skills/draft` | 技能草稿创建：`skill_md_raw?/display_name?/category_code?`；空白生成占位 frontmatter；建能力＋草稿工作区 |
+| POST | `/api/v1/admin/capabilities/skills/import-zip` | 技能 zip 导入：multipart file＋category_code；≤100MB、剥共同顶层包装目录、必含 frontmatter 开头 SKILL.md；建草稿工作区不建版本 |
+| GET/POST/PUT/DELETE | `/api/v1/admin/capabilities/{id}/draft/files…` | 草稿文件树/读/写/建/删；仅草稿态（published 须先 revert）；路径越界与扩展名白名单校验 |
+| POST | `/api/v1/admin/capabilities/{id}/draft/revert` | published→草稿基线：解最新 published 版本制品回工作区 |
+| POST | `/api/v1/admin/capabilities/{id}/draft/publish` | `version/changelog?`：读工作区→建包→扫描→签名→draft 版本→发布→清草稿；SemVer 严格递增；扫描/签名失败不清草稿 |
+| PUT | `/api/v1/admin/capabilities/{id}/info` | 编辑信息：仅能力级 `display_name/summary/category_code`；身份锚点（capability_id/kind/publisher/manifest）禁改 |
 
 > 管理端信息架构：平台运营端使用「能力市场」单入口，按 `kind` 分为插件／技能／连接器三个 Tab；API、`business_capability` 与版本表保持统一，不按类型拆端点或拆表。「制品」仅指上传与下载的 zip 包。
 >
@@ -1734,7 +1774,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 >
 > **幂等与结果**：同步/导入请求必须携带 `Idempotency-Key`，服务端按“操作者 + key”写入 `business_capability_import_request`。请求哈希为去除 `Idempotency-Key` 后的规范化 JSON 的 SHA-256：对象键按字典序、数组保序、UTF-8、无空白；请求体不得含凭证值。同 key 同请求哈希返回首次结果；同 key 不同哈希返回 `CAPABILITY_IDEMPOTENCY_CONFLICT`；处理中重复请求返回 `CAPABILITY_IMPORT_IN_PROGRESS`。逐项独立事务，单项失败不中断整批；响应逐项给出 `success/error/warning`，已成功草稿按真实状态保留。
 
-错误码（能力管理域，本节唯一登记）：`CAPABILITY_MANIFEST_MISSING`（制品缺 `capability.json`）、`CAPABILITY_MANIFEST_INVALID`（`capability.json` 字段非法或入口文件缺失）、`CAPABILITY_SYMLINK_FOUND`（制品含符号链接）、`CAPABILITY_VERSION_EXISTS`（同版本重复发布，版本不可变）、`CAPABILITY_NOT_FOUND`（能力或版本不存在/未发布）、`CAPABILITY_ICON_KEY_INVALID`（图标键不在本地注册表）、`CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE`（第三方来源不可用）、`CAPABILITY_EXTERNAL_ITEM_NOT_FOUND`（第三方条目不存在）、`CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED`（条目缺可导入连接配置或形态不受支持）、`CAPABILITY_EXTERNAL_DUPLICATE`（来源条目或名称已存在）、`CAPABILITY_EXTERNAL_IMPORT_FAILED`（单项导入失败，detail 给脱敏原因）、`CAPABILITY_CONNECTOR_CONFIG_INVALID`（连接器非敏感配置非法）、`CAPABILITY_IDEMPOTENCY_CONFLICT`（同一幂等键对应不同请求哈希）、`CAPABILITY_IMPORT_IN_PROGRESS`（同一幂等请求仍在处理中）。
+错误码（能力管理域，本节唯一登记）：`CAPABILITY_MANIFEST_MISSING`（制品缺 `capability.json`）、`CAPABILITY_MANIFEST_INVALID`（`capability.json` 字段非法或入口文件缺失）、`CAPABILITY_SYMLINK_FOUND`（制品含符号链接）、`CAPABILITY_VERSION_EXISTS`（同版本重复发布，版本不可变）、`CAPABILITY_NOT_FOUND`（能力或版本不存在/未发布）、`CAPABILITY_ICON_KEY_INVALID`（图标键不在本地注册表）、`CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE`（第三方来源不可用）、`CAPABILITY_EXTERNAL_ITEM_NOT_FOUND`（第三方条目不存在）、`CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED`（条目缺可导入连接配置或形态不受支持）、`CAPABILITY_EXTERNAL_DUPLICATE`（来源条目或名称已存在）、`CAPABILITY_EXTERNAL_IMPORT_FAILED`（单项导入失败，detail 给脱敏原因）、`CAPABILITY_CONNECTOR_CONFIG_INVALID`（连接器非敏感配置非法）、`CAPABILITY_IDEMPOTENCY_CONFLICT`（同一幂等键对应不同请求哈希）、`CAPABILITY_IMPORT_IN_PROGRESS`（同一幂等请求仍在处理中）、`CAPABILITY_CATEGORY_INVALID`（分类非法：多选/不存在/未发布/appliesTo 不覆盖，存量持有豁免）、`CAPABILITY_STAGING_NOT_FOUND`（插件暂存制品不存在或已消费）、`CAPABILITY_DRAFT_NOT_FOUND`（技能草稿工作区不存在）、`CAPABILITY_DRAFT_PATH_INVALID`（草稿文件路径越界或扩展名不在白名单）、`CAPABILITY_DRAFT_STATE_INVALID`（草稿态不符：published 未 revert 即编辑/非草稿即发布）、`CAPABILITY_SKILL_MD_INVALID`（SKILL.md 缺 frontmatter 或 name 非法）。
 
 ## 3.18 内核本地端点登记（能力安装域；2026-11-23 阶段 5 Q-2 裁定登记——D-3 闭环）
 

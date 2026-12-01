@@ -236,7 +236,7 @@ uwork-console/src/
 | 分组 | 菜单项 → 路由 |
 |---|---|
 | （顶级项） | 运营概览 `/ops/overview`（域首页，`/ops` 重定向至此） |
-| 供给 | 能力市场 `/ops/capability-market`（插件／技能／连接器三 Tab）、专家定义 `/ops/experts` |
+| 供给 | 能力市场 `/ops/capability-market`（插件／技能／连接器三 Tab）、能力类别 `/ops/capability-categories`（字典维护，平台专属）、专家定义 `/ops/experts` |
 | 模型 | 模型渠道 `/ops/model/channels`、模型配置 `/ops/models`、套餐管理 `/ops/plan` |
 | 运营 | 运营账号 `/ops/accounts`、对账看板 `/ops/reconcile`、模型不生效率 `/ops/ineffectiveness` |
 | 系统 | 系统设置 `/ops/settings`（左侧分节：登录与注册 `/ops/settings/auth`、邮件服务 `/ops/settings/mail`）、智能体定义导入 `/ops/migration/experts`、组织迁入 `/ops/orgs/migration` |
@@ -363,6 +363,9 @@ uwork-console/src/
 | `/ops/capability-market` CapabilityMarketPage | PLT-02/03 | 能力市场 | PageHeader + Tabs（插件/技能/连接器，URL `?tab=`）+ 状态筛选 + 图标卡片网格 | 卡片显示图标/名称/发布者/状态/版本/两行摘要；整卡不做按钮，标题与详情按钮进同一 Drawer |
 | └ CapabilityCreateChooser / ExternalMarketModal | PLT-02 | 新建/同步/导入 | 插件：创建草稿/上传；技能：创建/上传/SkillHub/魔搭；连接器：创建/MCP/魔搭，OpenAPI 目标且阻塞 | 第三方目录搜索、多选、预览、逐项结果；凭证只生成 key_ref，客户端钥匙串授权 |
 | └ CapabilityDetailDrawer / VersionUploadWizard | PLT-02/03 | 详情/向导 | Drawer 展示图标、来源、信息与版本表；上传沿用 Modal 720 + Steps 4 步 + Upload.Dragger，根目录须含 `capability.json` 与类型入口文件 | 版本操作走 ConfirmChange；步骤说明用 `items[].content`；表单关闭用 `clearOnDestroy`/`preserve={false}` |
+| └ CapabilityCategoryPage / CategorySelect / CapabilityCategoryRail | PLT-02 | 分类字典维护/选择/侧栏 | 维护页新建/编辑(code 禁改)/逻辑下架/restore/referenceCount；选择器与侧栏只读 published 字典 | 单选；appliesTo 过滤；存量豁免；<2 类隐藏侧栏 |
+| └ PluginUploadModal / SkillImportModal / SkillEditorPage | PLT-02 | 插件两阶段/技能导入/在线编辑 | 插件 select→confirm；技能 zip/单 md 导入；Monaco 编辑器＋文件树＋revert＋发布闸 | 编辑器路由 `/ops/capability-market/skills/:id/edit`；预览净化 |
+| └ EditInfoModal / McpRegisterModal / ModelscopeMcpImportModal | PLT-02/03 | 编辑信息/连接器注册/魔搭导入 | 编辑信息仅能力级展示字段＋分类；MCP 表单/JSON 双模式；魔搭导入 EnvSchema 键名 chips | 密钥值零收集；resetHeaders 开关防脱敏值回写 |
 | `/ops/experts` ExpertsPage | PLT-04 | 管理列表 | PageHeader + DataTable（名称/类型/发布者/状态/版本数/操作） | 状态走 StatusTag |
 | └ VersionHistory | PLT-04 | 详情 | **DetailDrawer**：版本 DataTable + 双 Select 结构化 diff | 弃页内追加 Card；diff 可读化 |
 | └ DefinitionEditor | PLT-04 | 详情/编辑 | **DetailDrawer** 720 + Alert 披露 + Tabs（人设 TextArea；bindings/permissions/authorization/team 带校验结构化编辑）；kind 用 Select | 裸 JSON→结构化/带校验 |
@@ -416,16 +419,21 @@ uwork-console/src/
 - 开通向导提交 `plan_id/config_version/organization_name/可选 credit_code`，不提交 `seats`；配置冲突时刷新套餐。
 - 当前订阅卡显示 `plan_snapshot_id`、快照席位/积分/周期/自动续费/到期时间；续费与升级使用当前在售套餐，权益历史不读取当前套餐。
 
-### 7.4 能力市场交互规格（2026-11-30）
+### 7.4 能力市场交互规格（2026-11-30；2026-12-02 AgentCore 移植整改）
 
 **六屏 Flow**：市场列表 → 新建方式 → 第三方目录 → 导入配置 → 能力详情 → 版本上传。
 
 - **图标**：每张插件/技能/连接器卡都有 40px 图标。解析顺序为最新版本 `capability_json.icon_key` → 已知发布者品牌图标 → 类型默认图标（插件 `AppstoreOutlined`、技能 `ThunderboltOutlined`、连接器 `ApiOutlined`）。`icon_key` 只命中本地注册表，禁远程 URL；图片失败自动回退。
-- **卡片**：固定四段——图标与标题、状态与版本、发布者与两行摘要、当前版本与操作。标题和「详情」进入同一 Drawer；「上传新版本」独立，不把整卡做成可点击按钮。
-- **新建方式**：`Modal + Card`。插件仅创建草稿/上传 zip；技能增加 SkillHub/魔搭同步；连接器增加 MCP 注册/魔搭导入；OpenAPI 仅保留目标规格，内核适配前不渲染可点击入口。
-- **第三方目录**：`Modal width=880`，搜索、来源切换、多选、分页与已选摘要；条目详情在 Modal 内用 `Collapse` 或 `Card` 行内展开，不叠 Drawer。已存在、缺连接配置、形态不受支持的条目禁选并说明原因；单批 ≤20。
-- **导入配置**：只收集目标名称、非敏感连接元数据、权限与环境变量键名。环境变量值不在管理端收集；服务端按 `uwork:connector:{capability_id}:{credential_key}` 生成 `env_key_refs`，实际密钥由客户端 OS 钥匙串授权。钥匙串桥、授权界面与 `secret_fetch` 注入链路未完成前，连接器第三方入口保持 blocker。第三方 Markdown/Readme 渲染前必须净化。
-- **结果**：默认导入为草稿，逐项显示成功/失败/警告；单项失败不中断整批，已成功项不被回滚。`Idempotency-Key` 必填；同 key 同请求哈希返回首次结果，不同哈希或处理中重放显示明确错误。
+- **卡片**：固定四段——head（40px 图标＋名称＋标签行：类型/来源/状态/vX/需授权）、desc（两行摘要）、foot（`制品 {sha256前8}…` Tooltip＋「上传新版」「下架」）。需授权标签仅连接器、读 `requires_credential`。标题点击进 Drawer；下架走 ConfirmChange；不把整卡做成可点击按钮。
+- **筛选与排序**：搜索 Input＋来源 Segmented（all/manual/skillhub/modelscope/mcp/openapi）＋状态 Segmented（retired 文案「已下架」）；排序仅技能 Tab（latest/name）。全部进 URL 命名空间键（`pl_/sk_/cn_`，replace）。左侧「能力类别」侧栏读 published 字典，命中 <2 类整栏隐藏、单选再点取消、不渲染「未分类」入口。
+- **新建方式**：`Modal + 2x2 Card grid`。插件＝上传 zip/目录（两阶段）；技能＝从空白创建（在线编辑器）/导入已有 Skill（zip 或单 SKILL.md）/SkillHub 同步/魔搭同步；连接器＝OpenAPI 导入（禁用）/注册 MCP/魔搭导入/SkillHub 导入（禁用，静态 reason）。disabled 卡渲染「暂不可用」Tag 并拦截点击。
+- **插件两阶段上传**：select（Upload.Dragger zip 或 webkitdirectory 目录，前端 JSZip 打包、剔除 `.DS_Store/__MACOSX/Thumbs.db`、≤200MB）→upload 回 staging 解析预览**不落库**→confirm 补录 publisher（必填）/分类/名称/摘要→存草稿。同版本拒覆盖（版本不可变）。
+- **技能在线编辑器**：Monaco＋左文件树；SKILL.md 全文含 frontmatter 即事实源；保存写草稿文件；「更新技能」弹窗改能力级展示字段＋分类；published 进入须先 revert；发布＝版本号＋changelog→扫描→签名→发布→清草稿。导入单 SKILL.md 客户端解析 frontmatter 预填。
+- **分类录入**：全部表单手选单选（CategorySelect 只读 published 字典＋appliesTo 过滤，禁硬编码兜底）；上传不自动解析分类。平台专属字典维护页（新建/编辑 code 禁改/逻辑下架/restore/referenceCount）。
+- **编辑信息**：三类共用 EditInfoModal，仅改能力级 display_name/summary/category_code；身份锚点禁改。
+- **第三方目录**：`Modal width=880`，搜索、来源切换、多选、分页与已选摘要；条目详情在 Modal 内用 `Collapse` 或 `Card` 行内展开，不叠 Drawer。已存在、缺连接配置、形态不受支持的条目禁选并说明原因；单批 ≤20。同步弹窗 browse→settings（批次分类）→done 逐项结果。
+- **导入配置**：只收集目标名称、非敏感连接元数据、权限与环境变量键名。环境变量值不在管理端收集；服务端按 `uwork:connector:{capability_id}:{credential_key}` 生成 `env_key_refs`，实际密钥由客户端 OS 钥匙串授权。魔搭 MCP 导入的 EnvSchema 键渲染为待授权键名 chips（只读）。钥匙串桥、授权界面与 `secret_fetch` 注入链路未完成前，连接器第三方入口保持 blocker。第三方 Markdown/Readme 渲染前必须净化。
+- **结果**：默认导入为草稿，逐项显示成功/失败/警告；单项失败不中断整批，已成功项不被回滚；结果页提供「发布所选」批量动作（ConfirmChange 二次确认，2026-12-02 裁定）。`Idempotency-Key` 必填；同 key 同请求哈希返回首次结果，不同哈希或处理中重放显示明确错误。
 - **详情**：显示图标、名称、状态、发布者、来源、摘要、能力 ID 与版本历史；来源用独立 Tag，不混入状态。
 - **版本上传**：`Modal width=720 + Steps + Upload.Dragger`，四步为上传 zip、解析扫描、草稿、发布；zip 根目录须含 `capability.json` 与类型入口文件。步骤说明使用 `items[].content`，弹窗关闭使用 `destroyOnHidden`，表单使用 `clearOnDestroy` 或 `preserve={false}`。
 - **安全**：所有第三方请求经后端代理；上游地址仅部署配置注入；平台不执行安装命令；请求、`capability.json`、响应、日志与审计不含凭证值。来源字段与幂等记录只存非敏感元数据。

@@ -114,7 +114,12 @@
   - Given MCP 连接器导入，When 填写非敏感配置，Then 服务端只生成 `key_ref` 清单；平台运营端不收集、不存储、不回显密钥，实际凭证由客户端 OS 钥匙串授权。
   - Given 客户端钥匙串桥未完成，When 连接器第三方入口准备开放，Then 保持 blocker，不得用空凭证或未接线 `secret_fetch` 冒充可用。
   - Given OpenAPI 导入，When 内核尚无 OpenAPI 适配，Then 管理端不开放可点击入口，不得用前端假入口冒充能力。
-- **界面与交互要点**：能力市场各 Tab 使用独立卡片列表与新建方式入口；技能提供 SkillHub/魔搭同步，连接器提供 MCP 注册与魔搭导入；第三方目录支持搜索、多选、Modal 内行内预览、逐项结果；草稿可编辑重新扫描；发布页展示扫描结论摘要。
+  - Given 分类选择，When 提交多于一个/不存在/未发布/appliesTo 不覆盖的 code，Then 拒绝（`CAPABILITY_CATEGORY_INVALID`）；存量已持有 code 豁免（字典下架不锁死存量）。
+  - Given 技能同步完成，When 结果页渲染，Then 默认草稿态逐项呈现；「发布所选」经 ConfirmChange 后逐项走发布端点，失败项不动（2026-12-02 裁定）。
+  - Given 插件上传，When upload 阶段，Then 仅暂存与解析预览不落库；confirm 阶段补录 publisher/分类后建草稿；同版本拒绝覆盖。
+  - Given 技能在线编辑，When 能力为 published，Then 须先 revert 取基线再编辑；发布经扫描＋签名闸，失败不清草稿。
+  - Given 编辑信息，When 提交，Then 仅能力级 display_name/summary/category_code 变更；capability_id/kind/publisher/manifest 不变。
+- **界面与交互要点**：能力市场各 Tab 使用独立卡片列表与新建方式入口（2x2 卡片弹窗）；搜索/来源/状态筛选与技能排序进 URL；左侧能力类别侧栏；技能提供 SkillHub/魔搭同步与在线编辑器，连接器提供 MCP 注册（表单/JSON 双模式）与魔搭导入；第三方目录支持搜索、多选、Modal 内行内预览、逐项结果；草稿可编辑重新扫描；发布页展示扫描结论摘要。
 
 **分场景表**：
 

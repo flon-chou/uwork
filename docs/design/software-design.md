@@ -2505,6 +2505,8 @@ BYOK 出口必需头为 `X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byo
 
 `RoundBilling.authorization()` 与诊断上送授权回调从同一状态取。网关模型只在构造时读取真实令牌；缺失返回 503 `KERNEL_AUTH_UNAVAILABLE`，绝不把占位串发往网关。已构造模型实例固定使用构造时令牌，不热更换；重签只在会话空闲期执行，在途旧令牌失败时本轮显式失败，下一轮前完成重签、吊销与状态推送。
 
+**网关请求格式化（2026-12-01 补登记）**：DashScope OpenAI 兼容接口要求含 `tool_calls` 的 assistant 历史消息必须携带 `content`（空串亦可）；官方 `OpenAIChatFormatter` 在「仅思考＋工具调用、无正文」时输出 `content: null`，导致工具调用后的下一轮模型请求固定返回 `invalid_request`（AgentScope 官方同类 issue：agentscope-ai/agentscope-java#1270）。内核网关模型经官方扩展点注入 `GatewayChatFormatter`（继承官方格式化器，仅把 assistant 的 null content 补为空串），零 monkeypatch；行为由 `tests/test_gateway_formatter.py` 锁定。
+
 ### 7.1.2 登录恢复编排（US-CLI-84）
 
 `auth.restore()` 返回 `{account, restore_status:"restored"|"logged_out"|"unavailable", detail?}`。App 是唯一启动恢复调用点，结果写 `authStore.restoreStatus`；邀请注册页只读统一状态，重试复用单飞 `restoreSession()`。顺序＝`ensureKernel()` 启动引导运行时→刷新 access→切换账号运行时。明确 401、refresh 复用、会话撤销才清 `auth-session.enc`；网络、5xx、内核启动、安全存储故障保留密文会话并返回 `unavailable`。

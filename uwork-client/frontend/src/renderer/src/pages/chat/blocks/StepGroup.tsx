@@ -63,16 +63,19 @@ function rowOf(step: { kind: RoundStepKind; block: RowBlock }): {
     };
   }
   const state = typeof block.state === "string" ? block.state : "";
-  const summary = typeof block.summary === "string" && block.summary !== ""
+  const label = typeof block.title === "string" && block.title !== "" ? block.title : "工具";
+  const rawSummary = typeof block.summary === "string" && block.summary !== ""
     ? block.summary
     : typeof block.result_summary === "string" ? block.result_summary : "";
+  // 摘要自带工具名前缀（投影统一的「标题 · 目标值」形）：行内已由标签呈现，去重
+  const summary = rawSummary.startsWith(`${label} · `) ? rawSummary.slice(label.length + 3) : rawSummary;
   const resultText = typeof block.result_text === "string" ? block.result_text : "";
   const detail: string[] = [];
   if (typeof block.summary === "string" && block.summary !== "") detail.push(block.summary);
   if (resultText !== "") detail.push(resultText);
   else if (typeof block.result_summary === "string" && block.result_summary !== "") detail.push(block.result_summary);
   return {
-    label: typeof block.title === "string" && block.title !== "" ? block.title : "工具",
+    label,
     summary,
     ...stateTone(state),
     detail,

@@ -430,7 +430,7 @@
   padding: var(--uw-space-2);
   overflow: auto;
   border-radius: var(--uw-radius-sm);
-  background: var(--uw-bg-container);
+  background: var(--uw-bg-subtle);
   color: var(--uw-text-primary);
   font-size: var(--uw-text-xs);
   line-height: 1.5;

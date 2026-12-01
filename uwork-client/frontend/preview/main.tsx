@@ -41,13 +41,20 @@ interface StubSession {
   streamId: string | null;
   /** 当前代际 seq（自 1 单调递增；每次 open 重置）。 */
   seq: number;
+  /** 会话权限档（2026-12-01 整改轮：快照回显与切换走查）。 */
+  permissionMode: "default" | "accept_edits" | "bypass";
 }
 
 const textBlock = (id: string, markdown: string): StubBlock => ({ type: "text", id, markdown, stream_state: "done" });
 const thinkingBlock = (id: string, text: string): StubBlock => ({ type: "thinking", id, text, stream_state: "done" });
-const toolBlock = (id: string, title: string, summary: string, resultSummary?: string): StubBlock => ({
-  type: "tool", id, tool_call_id: id, title, summary, state: "success",
+const toolBlock = (
+  id: string, title: string, summary: string, resultSummary?: string,
+  extra?: { state?: string; result_text?: string },
+): StubBlock => ({
+  type: "tool", id, tool_call_id: id, title, summary,
+  state: extra?.state ?? "success",
   ...(resultSummary !== undefined ? { result_summary: resultSummary } : {}),
+  ...(extra?.result_text !== undefined ? { result_text: extra.result_text } : {}),
 });
 const permissionBlock = (id: string, title: string, summary: string): StubBlock => ({
   type: "permission", id, tool_call_id: id, permission_request_id: `perm-${id}`,
@@ -70,7 +77,10 @@ const sessions = new Map<string, StubSession>();
 function seedSession(
   id: string, name: string, status: StubSession["status"], messages: StubMessage[],
 ): StubSession {
-  const session: StubSession = { id, agentId: "agent-preview", name, modelId: "model-a", status, messages, streamId: null, seq: 0 };
+  const session: StubSession = {
+    id, agentId: "agent-preview", name, modelId: "model-a", status,
+    messages, streamId: null, seq: 0, permissionMode: "accept_edits",
+  };
   sessions.set(id, session);
   return session;
 }
@@ -80,7 +90,14 @@ seedSession("sess-gw", "省厅季度工作会议材料整理与待办跟踪", "i
   userMessage("m1", "请整理这份会议纪要，并列出待办事项与责任处室。"),
   assistantMessage("m2", [
     thinkingBlock("th1", "先识别文种、责任主体与时间要求，再按公文口径改写。"),
-    toolBlock("t1", "读取会议纪要", "读取 /公文/会议纪要.md", "工具执行成功（正文不投递）"),
+    textBlock("b0", "先读取会议纪要原文，再按公文口径列要点。"),
+    toolBlock("t1", "读取文件", "读取文件 · /公文/会议纪要.md", "工具执行成功", {
+      result_text: "会议纪要（节选）\n\n- 综合处：本周五前完成政策口径核对。\n- 文档处：同步更新附件材料。\n- 办公室：下周完成归档入库。\n（示例输出，仅用于界面走查）",
+    }),
+    toolBlock("t2", "搜索内容", "搜索内容 · 历史档案目录", "工具执行失败", {
+      state: "error",
+      result_text: "目录不存在：/公文/历史档案\n请检查工作空间绑定后重试。（示例输出）",
+    }),
     textBlock("b1", [
       "## 会议纪要整理结果",
       "",
@@ -305,16 +322,20 @@ function runReplyScript(session: StubSession, clientMessageId: string, promptTex
   offset += 200;
   at(offset, {
     type: "CUSTOM", name: "chat_tool_summary", reply_id: replyId, tool_call_id: "t1",
-    title: "读取材料", summary: "读取 /公文/会议纪要.md", state: "running",
+    title: "读取文件", summary: "读取文件 · /公文/会议纪要.md", state: "running",
   }, () => {
-    stream.extraBlocks[stream.extraBlocks.length - 1] = toolBlock("t1", "读取材料", "读取 /公文/会议纪要.md");
+    stream.extraBlocks[stream.extraBlocks.length - 1] = toolBlock("t1", "读取文件", "读取文件 · /公文/会议纪要.md");
   });
   offset += 220;
   at(offset, {
     type: "CUSTOM", name: "chat_tool_result_summary", reply_id: replyId, tool_call_id: "t1",
-    state: "success", summary: "工具执行成功（正文不投递）",
+    state: "success", summary: "工具执行成功",
+    result_text: "会议纪要（流式示例输出）\n\n- 综合处：周五前完成口径核对。\n- 文档处：更新附件。",
   }, () => {
-    stream.extraBlocks[stream.extraBlocks.length - 1] = toolBlock("t1", "读取材料", "读取 /公文/会议纪要.md", "工具执行成功（正文不投递）");
+    stream.extraBlocks[stream.extraBlocks.length - 1] = toolBlock(
+      "t1", "读取文件", "读取文件 · /公文/会议纪要.md", "工具执行成功",
+      { result_text: "会议纪要（流式示例输出）\n\n- 综合处：周五前完成口径核对。\n- 文档处：更新附件。" },
+    );
   });
   offset += 260;
   // 文本块增量流式
@@ -554,6 +575,8 @@ const stub = {
     savePreferences: () => Promise.resolve({ status: 200, body: {} }),
     getLastModel: () => Promise.resolve({ model_id: "model-a" }),
     setLastModel: () => Promise.resolve({ ok: true }),
+    getLastPermissionMode: () => Promise.resolve({ permission_mode: "accept_edits" }),
+    setLastPermissionMode: () => Promise.resolve({ ok: true }),
     getSidebarCollapsed: () => Promise.resolve({ collapsed }),
     setSidebarCollapsed: (value: boolean) => Promise.resolve({ collapsed: value }),
   },
@@ -664,6 +687,7 @@ const stub = {
           active_edit: null,
           event_cursor: `cur-${session.id}`,
           model_id: session.modelId,
+          permission_mode: session.permissionMode,
           reply_id: null,
           lifecycle,
           status: lifecycle,
@@ -717,6 +741,23 @@ const stub = {
         status: 200,
         body: { status: "applied", message: "切换成功，下一轮开始生效", effective: { model: input.model_id } },
       });
+    },
+    /** 权限档切换（2026-12-01 整改轮）：桩恒受理并落会话档；运行中会话模拟 409。 */
+    setPermissionMode: (input: {
+      sessionId: string; permission_mode: "default" | "accept_edits" | "bypass";
+    }): Promise<StubResult> => {
+      const session = sessions.get(input.sessionId);
+      if (session === undefined) {
+        return Promise.resolve({ status: 404, body: { detail: { code: "CHAT_NOT_FOUND", message: "会话不存在" } } });
+      }
+      if (session.status === "running") {
+        return Promise.resolve({
+          status: 409,
+          body: { detail: { code: "CHAT_PERMISSION_MODE_CONFLICT", message: "轮次运行中，暂不能切换权限模式，轮次结束后再试" } },
+        });
+      }
+      session.permissionMode = input.permission_mode;
+      return Promise.resolve({ status: 200, body: { permission_mode: session.permissionMode } });
     },
     /** 后台官方 SSE 代际：响应头后返回 {ok, stream_id}（每次 open 新 stream_id，seq 重置）。 */
     open: (input: { session_id: string; agent_id: string; after?: string | null }) => {

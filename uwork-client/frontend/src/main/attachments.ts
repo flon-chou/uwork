@@ -131,6 +131,8 @@ function attachmentBodyOf(res: IpcResult): IpcResult {
 // —— owner 状态（会话切换先 clear 再设；切账号/退出 clear）——
 
 let currentOwner: OwnerRef | null = null;
+/** 草稿 owner（合成区工作持有者）：owner 清理只针对草稿。 */
+let draftOwner: OwnerRef | null = null;
 
 function resolveOwner(explicit?: Partial<OwnerRef>): OwnerRef | null {
   if (
@@ -427,7 +429,10 @@ async function removeOne(attachmentId: unknown): Promise<IpcResult> {
 }
 
 async function cleanupOwner(): Promise<IpcResult> {
-  const owner = resolveOwner();
+  // 清理目标＝草稿 owner：会话附件属对话内容（模型仍要读、界面仍要显示），
+  // 不随合成区收尾清理消失。草稿→会话绑定后附件行已迁到会话 owner，
+  // 此时清理草稿为空操作——不会误删刚随消息发送的附件登记行。
+  const owner = draftOwner;
   if (owner === null) return { status: 409, body: { detail: "未设置附件 owner" } };
   const res = await kernelJson(
     `/v1/chat/owners/${encodeURIComponent(owner.owner_type)}/${encodeURIComponent(owner.owner_id)}/attachments`,
@@ -1031,10 +1036,16 @@ export function registerAttachmentIpc(getWin: WindowGetter = () => null): void {
     }
     clearOwnerLocked();
     currentOwner = { owner_type: validOwner.owner_type, owner_id: validOwner.owner_id };
+    // 草稿 owner 单独留档：草稿→会话迁移后 currentOwner 变会话，
+    // 合成区收尾清理仍按草稿 owner 解析目标（不误删会话附件）。
+    if (validOwner.owner_type === "draft") {
+      draftOwner = { owner_type: "draft", owner_id: validOwner.owner_id };
+    }
     return { status: 200, body: { ok: true, owner: currentOwner } };
   });
   ipcMain.handle("attachments:clearOwner", () => {
     clearOwnerLocked();
+    draftOwner = null; // 切账号/退出：草稿 owner 一并作废
     return { status: 200, body: { ok: true } };
   });
 

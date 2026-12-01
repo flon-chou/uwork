@@ -170,12 +170,12 @@ class SkillMarketGatewayTest {
     @Test
     void skillHubPreviewAndDownloadUseFixedPaths() {
         var preview = gateway.preview("skillhub", "demo");
-        assertThat(preview.displayName()).isEqualTo("演示技能");
-        assertThat(preview.skillMarkdown()).isEqualTo("# demo");
+        assertThat(preview.display_name()).isEqualTo("演示技能");
+        assertThat(preview.skill_md()).isEqualTo("# demo");
         var pkg = gateway.download("skillhub", "demo");
         assertThat(new String(pkg.archive(), StandardCharsets.UTF_8)).contains("PK-demo-archive");
         assertThat(pkg.source().get("type")).isEqualTo("skillhub");
-        assertThat(pkg.iconKey()).isEqualTo("skillhub");
+        assertThat(pkg.icon_key()).isEqualTo("skillhub");
     }
 
     @Test
@@ -185,15 +185,15 @@ class SkillMarketGatewayTest {
         assertThat(requests.stream().filter(r -> r.startsWith("/skills?"))
                 .findFirst().orElse("")).contains("page_size=20").contains("page_number=3");
         // owner 含 @ 合法
-        assertThat(result.items().get(0).externalId()).isEqualTo("org@user/demo-mskill");
-        assertThat(result.items().get(0).iconKey()).isEqualTo("modelscope");
+        assertThat(result.items().get(0).external_id()).isEqualTo("org@user/demo-mskill");
+        assertThat(result.items().get(0).icon_key()).isEqualTo("modelscope");
     }
 
     @Test
     void modelScopePreviewAndDownloadWithAtOwner() {
         var preview = gateway.preview("modelscope", "org@user/demo-mskill");
         assertThat(preview.publisher()).isEqualTo("org@user");
-        assertThat(preview.skillMarkdown()).isEqualTo("# mskill");
+        assertThat(preview.skill_md()).isEqualTo("# mskill");
         var pkg = gateway.download("modelscope", "org@user/demo-mskill");
         assertThat(new String(pkg.archive(), StandardCharsets.UTF_8)).contains("PK-mskill-archive");
     }

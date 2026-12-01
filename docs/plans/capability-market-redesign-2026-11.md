@@ -94,6 +94,8 @@ git worktree add .worktrees/capability-redesign-2026-11 -b feat/capability-redes
 
 **T4 执行结果（2026-12-01）**：CapabilitySourceProperties（base URL 部署注入＋响应上限默认 100MB）＋SourceHttpClient（连接/读取超时分级 5s/30s、分块有界读取、错误脱敏）＋SkillHubGateway（固定每页 20、page 从 1 起、slug 白名单）＋ModelScopeSkillGateway（search/page_size/page_number、owner 含 @ 合法）＋SkillMarketGateway 门面（source 白名单分发）落地；application.yml 增 uwork.capability.sources 三端点配置。上游响应契约以网关注释登记（部署侧固定）。绿门＝SkillMarketGatewayTest 6 用例（本地 HttpServer 夹具，不调真实外部服务）：分页参数、@ owner、非 2xx/缺数组/超限/坏 JSON 脱敏映射、未知 source 与路径穿越拒绝。语义裁定留痕：上游成功但列表结构缺数组→UNAVAILABLE，空数组→合法空结果。
 
+**T5 执行结果（2026-12-01）**：CapabilityPackageBuilder（skill/connector 两变体，capability_id 缺省 ShortId 生成）＋CapabilitySyncService（搜索 exists 标注、预览代理、批量同步：Idempotency-Key 必填、单批 ≤20、逐项独立事务、来源唯一 findCapabilityBySource 前置＋名称唯一键 DuplicateKeyException 兜底→CAPABILITY_EXTERNAL_DUPLICATE、无版本回退 1.0.0＋warning、非法版本拒绝）＋CapabilityExternalSkillController（search/preview/sync；操作者取 SessionResolver）落地；CapabilityAdminService.uploadBytes 从 uploadVersion 抽出（审核节预裁定项 1 兑现）。DTO 组件统一 snake_case 与 API 字段名一致；重放断言改语义树比较（Jackson 重放反序列化不保键序，capability_id 相同证明未重执行）。绿门＝CapabilitySkillSyncIT 7 用例（本地假上游 @DynamicPropertySource）＋SkillMarketGatewayTest 6。
+
 **计划头部说明**：「REQUIRED SUB-SKILL executing-plans」与「未获授权不得 commit/worktree」被无人值守指令 §2.5 的显式预授权取代；其余约束全部有效。
 
 ---
@@ -503,16 +505,16 @@ Expected: PASS。
 - `CapabilityAdminService.uploadBytes(String capabilityId, String version, byte[] archive): CapabilityVersionDO`。
 - 控制器通过 `SessionResolver.resolve(authorization).accountId()` 取得幂等操作者，不信任请求体账号字段。
 
-- [ ] **Step 1: 写失败 IT**
+- [x] **Step 1: 写失败 IT**
 
 覆盖：搜索返回 `icon_key` 而非远程图片；同步成功落 draft；来源/许可可见；同来源重复拒绝；同 key 重放返回首次结果；部分失败不中断；无版本回退 1.0.0；非法非空版本拒绝。
 
-- [ ] **Step 2: 跑红**
+- [x] **Step 2: 跑红**
 
 Run: `cd uwork-server && mvn -q -Dtest=CapabilitySkillSyncIT -Dgroups=it -Dsurefire.exclude.it= -Dsurefire.failIfNoSpecifiedTests=false test`
 Expected: FAIL，端点 404。
 
-- [ ] **Step 3: 实现包转换**
+- [x] **Step 3: 实现包转换**
 
 ```java
 byte[] packageBytes = CapabilityPackageBuilder.skill(
@@ -521,11 +523,11 @@ byte[] packageBytes = CapabilityPackageBuilder.skill(
 
 `CapabilityPackageBuilder` 只生成 `capability.json + SKILL.md`，`capability.json` 含 `capability_id/kind/version/display_name/icon_key/source/permissions`。包字节交 `CapabilityAdminService.uploadBytes(capabilityId, version, packageBytes)`，复用 sha256、扫描、签名、draft 入库与审计。
 
-- [ ] **Step 4: 实现逐项事务与幂等**
+- [x] **Step 4: 实现逐项事务与幂等**
 
 每项独立 `TransactionTemplate`；`CapabilityImportIdempotencyService.execute(...)` 包住整批；来源重复/名称唯一冲突转 `CAPABILITY_EXTERNAL_DUPLICATE`；失败项写 `error`，成功项保留。
 
-- [ ] **Step 5: 跑绿**
+- [x] **Step 5: 跑绿**
 
 Run: `cd uwork-server && mvn -q -Dtest=CapabilitySkillSyncIT -Dgroups=it -Dsurefire.exclude.it= -Dsurefire.failIfNoSpecifiedTests=false test`
 Expected: PASS。

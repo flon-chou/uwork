@@ -79,6 +79,27 @@ public class CapabilityRepository {
                 kind == null || kind.isBlank() ? new Object[0] : new Object[] {kind});
     }
 
+    /** 来源寻址（§3.17 (source_type,source_external_id) 唯一；同步重复判定与 exists 标记）。 */
+    public Optional<CapabilityDO> findCapabilityBySource(String sourceType, String sourceExternalId) {
+        return jdbc.query(
+                        "SELECT " + CAPABILITY_COLUMNS + " FROM business_capability"
+                                + " WHERE source_type = ? AND source_external_id = ?",
+                        CAPABILITY_MAPPER,
+                        sourceType,
+                        sourceExternalId)
+                .stream()
+                .findFirst();
+    }
+
+    /** 某来源全部已导入 external_id（搜索结果 exists 标记）。 */
+    public java.util.Set<String> listSourceExternalIds(String sourceType) {
+        return new java.util.HashSet<>(jdbc.queryForList(
+                "SELECT source_external_id FROM business_capability"
+                        + " WHERE source_type = ? AND source_external_id IS NOT NULL",
+                String.class,
+                sourceType));
+    }
+
     public int updateCapabilityStatus(String capabilityId, String status) {
         return jdbc.update(
                 "UPDATE business_capability SET status = ? WHERE capability_id = ?", status, capabilityId);

@@ -57,7 +57,10 @@ function errorText(cause: unknown, fallback: string): string {
 }
 
 /** 文件路径 → antd Tree（目录在前、文件在后，图标区分）。 */
-function buildFileTree(files: Array<{path: string}>): DataNode[] {
+function buildFileTree(
+  files: Array<{path: string}>,
+  token: {marginXS: number},
+): DataNode[] {
   interface Node {
     key: string;
     title: string;
@@ -95,7 +98,7 @@ function buildFileTree(files: Array<{path: string}>): DataNode[] {
         key: node.key,
         isLeaf: node.isFile,
         title: (
-          <Flex align="center" gap={6}>
+          <Flex align="center" gap={token.marginXS}>
             {node.isFile ? <FileTextOutlined /> : <FolderOpenOutlined />}
             <span>{node.title}</span>
           </Flex>
@@ -234,7 +237,10 @@ export default function SkillEditorPage() {
         category_code: capability.category_code,
       }
     : null;
-  const treeData = useMemo(() => buildFileTree(files), [files]);
+  const treeData = useMemo(
+    () => buildFileTree(files, {marginXS: token.marginXS}),
+    [files, token.marginXS],
+  );
   const publishDiff: DiffRow[] = pendingPublish
     ? [
         {field: '版本', before: draft.data?.base_version ?? '—', after: pendingPublish.version},
@@ -310,11 +316,11 @@ export default function SkillEditorPage() {
       )}
 
       {draft.data && hasDraft && (
-        <Flex gap={token.marginMD} align="stretch" style={{height: 'calc(100vh - 260px)', minHeight: 480}}>
+        <Flex gap={token.marginMD} align="stretch" style={{height: '72vh', minHeight: token.sizeXXL * 10}}>
           <Card
             size="small"
             title="文件"
-            style={{width: 240, flexShrink: 0, overflow: 'auto'}}>
+            style={{width: token.controlHeightLG * 6, flexShrink: 0, overflow: 'auto'}}>
             <Tree
               showIcon={false}
               defaultExpandAll
@@ -464,7 +470,7 @@ function MarkdownPreview({source}: {source: string}) {
   const token = theme.useToken().token as unknown as TokenMap;
   const blocks = useMemo(() => renderMarkdown(source, token), [source, token]);
   return (
-    <div style={{fontSize: token.fontSize, lineHeight: 1.8}}>
+    <div style={{fontSize: token.fontSize, lineHeight: token.lineHeight}}>
       {blocks.length > 0 ? blocks : <Empty description="暂无内容" />}
     </div>
   );

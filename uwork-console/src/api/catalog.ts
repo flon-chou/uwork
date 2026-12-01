@@ -284,13 +284,15 @@ export function previewExternalMcp(publisher: string): Promise<ExternalMcpPrevie
   return request(`/api/v1/admin/capabilities/external/connectors/modelscope/preview?${params}`);
 }
 
+/** 魔搭 MCP 批量导入：items 只含 publisher/env_keys 等非敏感元数据；categories 批次单选分类。 */
 export function importExternalMcp(
   items: Array<{publisher: string; display_name?: string; env_keys?: string[]}>,
   idempotencyKey: string,
+  categories?: string[],
 ): Promise<ExternalSyncResult> {
   return request('/api/v1/admin/capabilities/external/connectors/modelscope/import', {
     method: 'POST',
-    body: {items},
+    body: {items, categories: categories ?? []},
     headers: {'Idempotency-Key': idempotencyKey},
   });
 }

@@ -85,13 +85,22 @@ describe('ExternalMarketModal', () => {
   });
 
   it('魔搭 MCP 目录 hosted-only 禁选并给出原因', async () => {
-    const fetchMock = vi.fn(async () => jsonResponse(200, MCP_ITEMS));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/capability-categories')) {
+        return jsonResponse(200, []);
+      }
+      return jsonResponse(200, MCP_ITEMS);
+    });
     vi.stubGlobal('fetch', fetchMock);
     renderModal('modelscope-mcp');
 
     const hosted = await screen.findByRole('checkbox', {name: /托管MCP/});
     expect(hosted).toBeDisabled();
-    expect(screen.getByText(/hosted-only：缺权威 stdio 配置，禁选/)).toBeInTheDocument();
+    expect(screen.getByText(/仅托管：上游未提供本机启动配置，禁选/)).toBeInTheDocument();
+    // EnvSchema 键渲染为待授权键名只读 chips（不收密钥值）
+    expect(screen.getByText('待授权键名：')).toBeInTheDocument();
+    expect(screen.getByText('API_KEY')).toBeInTheDocument();
     const standard = screen.getByRole('checkbox', {name: /标准MCP/});
     expect(standard).not.toBeDisabled();
   });

@@ -7,6 +7,9 @@
 - terminal 不可逆；interrupt 同样使用 run_state；admission_rejected 被恢复扫描
   视为终态，官方 error 终态不得覆盖 admission_rejected（设计 §11.4）。
 - ``list_nonterminal`` 排除 terminal 与 admission_rejected（不重复恢复/封账）。
+- ``worked_ms``/``segment_started_at``＝净执行时长计时（2026-12-01 五轮反馈，
+  术语表 A.2.4）：``begin_segment``/``accumulate`` 由 RoundTimingMiddleware
+  在 invocation 入口/出口调用，挂起等待不计；计时写不递增 local_version。
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ _PENDING_COLUMNS = (
     "reply_id, session_id, space_id, model_id, billable, batch_state,"
     " admission_status, rejection_code, run_state, stop_reason, expires_at,"
     " local_version, close_intent, close_finished_reason, started_at,"
-    " committed_at, terminal_at"
+    " committed_at, terminal_at, worked_ms, segment_started_at"
 )
 
 # 恢复/封账视为终态的 run_state（设计 §11.4：admission_rejected 不重复预检）。
@@ -55,6 +58,8 @@ class PendingReplyRecord:
     started_at: str
     committed_at: str | None
     terminal_at: str | None
+    worked_ms: int
+    segment_started_at: str | None
 
 
 class _Unset:
@@ -86,6 +91,8 @@ def _record_from_row(row: tuple[object, ...]) -> PendingReplyRecord:
         started_at=str(row[14]),
         committed_at=row[15] if row[15] is None else str(row[15]),
         terminal_at=row[16] if row[16] is None else str(row[16]),
+        worked_ms=int(str(row[17])),
+        segment_started_at=row[18] if row[18] is None else str(row[18]),
     )
 
 
@@ -116,7 +123,7 @@ class PendingReplyStore:
             conn.execute(
                 "INSERT INTO business_pending_reply (" + _PENDING_COLUMNS + ") VALUES"
                 " (?, ?, ?, ?, ?, ?, ?, NULL, 'running', NULL, ?, 1, NULL, NULL, ?,"
-                " NULL, NULL) ON CONFLICT(reply_id) DO NOTHING",
+                " NULL, NULL, 0, NULL) ON CONFLICT(reply_id) DO NOTHING",
                 (
                     reply_id,
                     session_id,
@@ -130,6 +137,37 @@ class PendingReplyStore:
                 ),
             )
             return self._read(conn, reply_id)  # type: ignore[return-value]
+
+    def begin_segment(self, reply_id: str) -> None:
+        """写入当前段起点墙钟（invocation 入口；live 投影基准，五轮反馈）。
+
+        计时写不递增 local_version（遥测量，非状态 CAS 轴）。
+        """
+        with tx_db(self._db_path) as conn:
+            cursor = conn.execute(
+                "UPDATE business_pending_reply SET segment_started_at=?"
+                " WHERE reply_id=?",
+                (_utc_now(), reply_id),
+            )
+            if cursor.rowcount == 0 and self._read(conn, reply_id) is None:
+                raise PendingReplyStateError(f"pending 不存在：{reply_id}")
+
+    def accumulate(self, reply_id: str, delta_ms: int) -> None:
+        """累加净执行时长并清空段起点（invocation 出口，try/finally 调用）。
+
+        delta_ms 传入前已按 ``max(0, …)`` 归零负值；终态行同样累加（计时
+        与状态机解耦，terminal 不可逆不受影响）。
+        """
+        clamped = max(0, int(delta_ms))
+        with tx_db(self._db_path) as conn:
+            cursor = conn.execute(
+                "UPDATE business_pending_reply SET"
+                " worked_ms=worked_ms+?, segment_started_at=NULL"
+                " WHERE reply_id=?",
+                (clamped, reply_id),
+            )
+            if cursor.rowcount == 0 and self._read(conn, reply_id) is None:
+                raise PendingReplyStateError(f"pending 不存在：{reply_id}")
 
     def get(self, reply_id: str) -> PendingReplyRecord | None:
         with tx_db(self._db_path) as conn:

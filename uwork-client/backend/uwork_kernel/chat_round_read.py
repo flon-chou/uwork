@@ -78,7 +78,11 @@ class RoundReadService:
 
 
 def _local_shape(record: PendingReplyRecord, status: str) -> dict[str, Any]:
-    """本地形状：免计费/拒绝轮的零金额投影（version_source=local）。"""
+    """本地形状：免计费/拒绝轮的零金额投影（version_source=local）。
+
+    ``worked_ms``/``segment_started_at``＝净执行时长（2026-12-01 五轮反馈）：
+    running 轮附当前段起点供 live 合成；终态段起点为 NULL、累计值定格。
+    """
     view: dict[str, Any] = {
         "reply_id": record.reply_id,
         "status": status,
@@ -89,6 +93,8 @@ def _local_shape(record: PendingReplyRecord, status: str) -> dict[str, Any]:
         "precision_summary": "unknown",
         "expires_at": record.expires_at,
         "next_poll_after_ms": None,
+        "worked_ms": record.worked_ms,
+        "segment_started_at": record.segment_started_at,
     }
     if record.run_state in _EXECUTION_STATES:
         view["execution_state"] = record.run_state

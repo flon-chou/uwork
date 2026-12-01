@@ -22,9 +22,9 @@
   font-weight: 600;
   color: var(--uw-text-primary);
 }
-/* 顶栏运行状态动画图标（2026-12-01 整改轮）：运行主色/等待确认警示/等待名额中性脉冲 */
+/* 顶栏运行状态动画图标（2026-12-01 四轮反馈）：紧随会话名之后，不再推到顶栏右缘；
+   运行主色/等待确认警示/等待名额中性脉冲 */
 .uw-chat-status {
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
   font-size: var(--uw-text-md);
@@ -82,8 +82,10 @@
   height: 100%;
   max-height: 100%;
 }
-/* 消息从上往下排布（2026-12-01 二轮反馈）：autoScroll 的反向容器里内容不足一屏时靠顶 */
-.uw-chat-col .ant-bubble-list-autoscroll {
+/* 消息排布：内容不足一屏时靠顶（ChatView 条件类，ResizeObserver 实测切换）。
+   溢出时必须回退官方默认 packing——column-reverse 下 flex-end 会把溢出落到
+   不可滚动侧（scrollHeight==clientHeight，整列表不可滚且只见最旧消息） */
+.uw-chat-list-top .ant-bubble-list-autoscroll {
   justify-content: flex-end;
 }
 .uw-chat-body-draft {
@@ -178,10 +180,13 @@
   margin-left: auto;
   font-size: var(--uw-text-xs);
 }
-/* 用户消息操作（2026-12-01 三轮反馈）：气泡外壳外下方一行——时间戳＋icon，默认隐藏，hover/焦点显现 */
+/* 用户消息操作（2026-12-01 三轮反馈）：气泡外壳外下方一行——时间戳＋icon，默认隐藏，hover/焦点显现。
+   body 改 flex-end 收窄：footer 不再拉满行宽（四轮反馈：时间行右对齐气泡、短气泡不被 footer 撑宽） */
+.uw-chat-user-bubble .ant-bubble-body {
+  align-items: flex-end;
+}
 .uw-chat-user-bubble .ant-bubble-footer {
   margin-block-start: var(--uw-space-1);
-  justify-content: flex-end;
 }
 .uw-chat-user-actions {
   display: flex;

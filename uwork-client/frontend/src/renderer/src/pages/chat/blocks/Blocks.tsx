@@ -198,7 +198,8 @@ export function AssistantMessageView({ item, extras }: {
         if (segment.kind === "round") {
           return <StepGroup key={segment.round.key} round={segment.round} running={running} />;
         }
-        if (segment.block.type === "permission") return null; // 权限卡由插槽呈现
+        // 权限块随轮聚合为组内行（StepGroup）；flat 位不应出现，防御性跳过
+        if (segment.block.type === "permission") return null;
         return (
           <div key={segment.block.id} className="uw-chat-block" data-block-type={segment.block.type}>
             <BlockView block={segment.block} />

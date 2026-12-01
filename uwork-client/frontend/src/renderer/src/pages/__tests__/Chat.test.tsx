@@ -295,7 +295,7 @@ describe("Chat 会话工作台（新桥）", () => {
     await waitFor(() => expect(screen.queryByRole("img", { name: "运行中" })).toBeNull());
   });
 
-  it("发送即显生成反馈：draft 占位期输入区状态与气泡三点脉冲", async () => {
+  it("发送即显生成反馈：draft 占位期顶栏状态图标与气泡三点脉冲（四轮反馈：状态提示不在发送框）", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
       send: sessionEchoSend(),
@@ -303,9 +303,12 @@ describe("Chat 会话工作台（新桥）", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await screen.findByText("历史回答正文");
     const cmid = await sendFirst(stub, "开始生成");
-    // 官方事件到达前：草稿占位（lifecycle=draft）已驱动「正在生成回复」与三点脉冲
-    expect((await screen.findAllByText("正在生成回复")).length).toBeGreaterThanOrEqual(1);
+    // 官方事件到达前：草稿占位（lifecycle=draft）已驱动顶栏「运行中」图标与三点脉冲；
+    // 发送框不出现状态文字（uw-composer-status 已移除）
+    expect(await screen.findByRole("img", { name: "运行中" })).toBeInTheDocument();
     expect(document.querySelector(".uw-chat-typing")).not.toBeNull();
+    expect(document.querySelector(".uw-composer-status")).toBeNull();
+    expect(screen.queryByText("正在生成回复")).toBeNull();
     act(() => {
       stub.emit(envelope("s-chat-1", "st-1", 1, {
         type: "CUSTOM:chat_dispatch_started",
@@ -855,6 +858,78 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     const item = screen.getByText("读取文件").closest("article") as HTMLElement;
     expect(within(item).getByRole("button", { name: /允许一次 读取文件/ })).toBeEnabled();
     expect(within(item).queryByText(/决定已派发/)).toBeNull();
+  });
+
+  it("四轮反馈：USER_CONFIRM_RESULT 已翻 submitting 后 resume 失败，卡片回退可交互（不滞留已派发）", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    let releaseResume: ((value: unknown) => void) | null = null;
+    stub.chat.resume.mockImplementation(() => new Promise((resolve) => {
+      releaseResume = resolve;
+    }));
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
+    // 内核先广播 USER_CONFIRM_RESULT（pending→submitting），再返回失败体态
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 3, { type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1"] }));
+    });
+    expect(await screen.findByText(/决定已派发/)).toBeInTheDocument();
+    act(() => {
+      releaseResume?.({ status: 200, body: { status: "conflict", reply_id: "r1", code: "CHAT_PERMISSION_CONFLICT" } });
+    });
+    expect(await screen.findByText("权限校验冲突，请重新确认后重试")).toBeInTheDocument();
+    // submitting 已回退 pending：决定按钮恢复可用
+    const item = screen.getByText("读取文件").closest("article") as HTMLElement;
+    expect(within(item).getByRole("button", { name: /允许一次 读取文件/ })).toBeEnabled();
+  });
+
+  it("四轮反馈：工具结果证据收口已决权限块并呈现进执行链（卡片退场）", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
+    // 工具结果到达（success 证据）：权限块 settle 为 allowed，执行链出现「已允许」弱行
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 3, {
+        type: "CUSTOM:chat_tool_result_summary", reply_id: "r1", tool_call_id: "t1",
+        state: "success", summary: "工具执行成功", result_text: "ok",
+      }));
+    });
+    await waitFor(() => expect(screen.queryByRole("region", { name: "权限确认" })).toBeNull());
+    await waitFor(() => {
+      const rows = [...document.querySelectorAll('.uw-step-item[data-kind="permission"]')];
+      expect(rows.some((row) => row.textContent?.includes("已允许"))).toBe(true);
+    });
+  });
+
+  it("四轮反馈：轮终态后滞留 submitting 权限卡立即失效（不依赖结果事件送达）", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
+    // 决定已派发（submitting）：真机实测轮完成时卡滞留该状态
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 3, { type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1"] }));
+    });
+    expect(await screen.findByText(/决定已派发/)).toBeInTheDocument();
+    // 轮正常收口：卡必须立即消失（后端实证 11 个工具调用全部 finished，卡为滞留投影）
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 4, { type: "REPLY_END", reply_id: "r1", finished_reason: "completed" }));
+    });
+    await waitFor(() => expect(screen.queryByRole("region", { name: "权限确认" })).toBeNull());
   });
 
   it("F1：快照顶层 lifecycle=running 落到末条 assistant，头部运行中且输入区呈停止钮", async () => {

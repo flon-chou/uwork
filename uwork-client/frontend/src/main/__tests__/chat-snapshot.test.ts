@@ -62,6 +62,13 @@ describe("snapshot 安全投影", () => {
     });
   });
 
+  it("工具块按 tool_call 原位输出（四轮反馈：统一尾插会让重开后执行链聚成一个组）", () => {
+    const safe = projectSnapshotForRenderer({ ...RAW_SNAPSHOT });
+    const kinds = safe.messages![1].blocks.map((block) => block.type);
+    // 官方序：thinking → tool_call(+result) → text；工具块不得被追加到消息尾
+    expect(kinds).toEqual(["thinking", "tool", "text"]);
+  });
+
   it("附件元数据剥离 real_path/device_id/file_identity，附件块按 source block 关联", () => {
     const safe = projectSnapshotForRenderer({ ...RAW_SNAPSHOT });
     const serialized = JSON.stringify(safe);

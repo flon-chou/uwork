@@ -1,8 +1,9 @@
-/** 执行链折叠组（2026-12-01 整改轮；设计 §5.3）。
+/** 执行链折叠块（2026-12-01 整改轮；四轮反馈改统一折叠；设计 §5.3）。
 
-- 一轮聚合为一个组：组头按组内行统计（「执行工具 N 次，其中 M 次失败」；纯思考组「已思考」）；
-- 组内行＝状态图标＋标签＋` · `＋单行截断摘要；思考行与工具行同一视觉规格；
-- 折叠态：运行中展开、收口折叠、终态全折叠（用户可手动切换）；行点击二级展开全文（灰底代码块）；
+- 整个回复除尾部最终回复外统一折进一个块（WorkDeck 式）：思考/中间回复/工具/权限确认
+  按时序排布，展开可见、收口只留组头（组头「执行工具 N 次，其中 M 次失败」/「权限确认」/「已思考」）；
+- 中间回复＝链内正文（展开可见），工具/思考/权限为摘要行；行点击二级展开全文（灰底代码块）；
+- 折叠态：运行中展开、收口折叠、终态全折叠（用户可手动切换）；
 - 不使用 Think/ThoughtChain；颜色/动效全部走 token（chat.css）。
 */
 
@@ -12,13 +13,14 @@ import {
   ClockCircleOutlined,
   CloseCircleFilled,
   LoadingOutlined,
-  MessageOutlined,
   MinusCircleOutlined,
 } from "@ant-design/icons";
 import type { ChatRound, RoundStepKind } from "../UWorkChatProvider";
 import { IconChevronDown, IconChevronRight } from "../../../components/ui/ChevronIcon";
+import { XMarkdown } from "@ant-design/x-markdown";
+import { markdownConfig, markdownStreaming } from "../markdownConfig";
 
-/** 组内行块的最小形状（deriveRounds 保证行块仅 thinking/text/tool）。 */
+/** 组内行块的最小形状（deriveRounds 保证行块仅 thinking/tool/permission）。 */
 type RowBlock = { id?: string; type: string };
 
 function stateTone(state: string): { tone: string; icon: ReactNode } {
@@ -52,14 +54,17 @@ function rowOf(step: { kind: RoundStepKind; block: RowBlock }): {
       detail: text !== "" ? [text] : [],
     };
   }
-  if (step.kind === "text") {
-    const text = typeof block.markdown === "string" ? block.markdown : "";
+  if (step.kind === "permission") {
+    // 权限确认行（四轮反馈）：随执行链聚合展示；决定凭工具结果证据收口（allowed/rejected）
+    const state = typeof block.state === "string" ? block.state : "";
+    const title = typeof block.title === "string" && block.title !== "" ? block.title : "工具请求";
+    const outcome = state === "allowed" ? "已允许" : state === "rejected" ? "已拒绝" : "等待确认";
+    const summary = typeof block.summary === "string" ? block.summary : "";
     return {
-      label: "已回复",
-      summary: firstLine(text),
-      tone: "muted",
-      icon: <MessageOutlined />,
-      detail: text !== "" ? [text] : [],
+      label: "权限确认",
+      summary: `${title} · ${outcome}`,
+      ...stateTone(state === "allowed" ? "success" : state === "rejected" ? "error" : state),
+      detail: summary !== "" ? [summary] : [],
     };
   }
   const state = typeof block.state === "string" ? block.state : "";
@@ -97,6 +102,7 @@ export function StepGroup({ round, running }: StepGroupProps) {
 
   const title = round.toolCount > 0
     ? `执行工具 ${round.toolCount} 次，其中 ${round.failedToolCount} 次失败`
+    : round.steps.some((step) => step.kind === "permission") ? "权限确认"
     : "已思考";
 
   const toggleRow = (key: string): void => {
@@ -118,8 +124,19 @@ export function StepGroup({ round, running }: StepGroupProps) {
       {open && (
         <div className="uw-step-rows">
           {round.steps.map((step, index) => {
-            const row = rowOf(step);
             const key = `${step.kind}_${String(step.block.id ?? index)}`;
+            // 中间回复＝链内正文（四轮反馈：折叠在链内、展开可见），不走摘要行
+            if (step.kind === "text") {
+              const block = step.block as unknown as { markdown?: unknown; stream_state?: unknown };
+              const markdown = typeof block.markdown === "string" ? block.markdown : "";
+              const streaming = block.stream_state === "streaming";
+              return (
+                <div key={key} className="uw-chat-block" data-block-type="text">
+                  <XMarkdown {...markdownConfig} content={markdown} streaming={markdownStreaming(streaming)} />
+                </div>
+              );
+            }
+            const row = rowOf(step);
             const expanded = expandedRows.has(key);
             return (
               <div key={key} className="uw-step-item" data-kind={step.kind}>

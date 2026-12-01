@@ -1,6 +1,6 @@
-// deriveRounds 轮结构聚合（2026-12-01 整改轮；设计 §5.3）。
-// 一轮＝[thinking…][text…][tool…]；切轮＝tool_result 批次后首个 thinking/text；
-// 含工具轮 text＝中间回复入组；无工具末轮 text＝最终回复平铺；运行中随块到达自然演进。
+// deriveRounds 轮结构聚合（2026-12-01 整改轮；四轮反馈改统一折叠；设计 §5.3）。
+// 整个回复除尾部最终回复文本游程外，统一折进一个可展开执行链块；
+// notice/terminal 等非聚合块截断链块并原位平铺。
 
 import { describe, expect, it } from "vitest";
 import { deriveRounds } from "../UWorkChatProvider";
@@ -17,60 +17,71 @@ const tool = (state = "success", extra: Partial<{ result_summary: string }> = {}
   type: "tool", id: `tc-${++seq}`, tool_call_id: `tc-${seq}`,
   title: "读取文件", summary: "读取文件 · /tmp/a.txt", state, ...extra,
 });
+const permission = (state = "allowed"): ChatBlock => ({
+  type: "permission", id: `pm-${++seq}`, tool_call_id: `tc-${seq}`,
+  permission_request_id: `pr-${seq}`, title: "执行命令", summary: "执行命令（已脱敏）",
+  risk: "低", scope: "本次", request_digest: "d", state, expires_at: null,
+});
+const notice = { type: "notice", id: "n1", level: "warning", text: "提醒" } as ChatBlock;
 
 describe("deriveRounds", () => {
-  it("含工具轮：thinking/text/tool 入组，中间回复与最终回复分离", () => {
+  it("统一折叠：思考/中间回复/工具全部入链，仅尾部最终回复平铺", () => {
     const final = text("最终回复");
-    const segments = deriveRounds([think(), text("中间回复"), text("再补一句"), tool("success"), final]);
+    const segments = deriveRounds([think(), text("中间回复"), tool("success"), final]);
     expect(segments).toHaveLength(2);
-    const [round, flat] = segments;
-    expect(round.kind).toBe("round");
-    if (round.kind !== "round") return;
-    expect(round.round.steps.map((step) => step.kind)).toEqual(["thinking", "text", "text", "tool"]);
-    expect(round.round.toolCount).toBe(1);
+    const [chain, flat] = segments;
+    expect(chain.kind).toBe("round");
+    if (chain.kind !== "round") return;
+    expect(chain.round.steps.map((step) => step.kind)).toEqual(["thinking", "text", "tool"]);
+    expect(chain.round.toolCount).toBe(1);
     expect(flat).toEqual({ kind: "flat", block: final });
   });
 
-  it("切轮：tool_result 批次后的首个 thinking/text 开新轮", () => {
+  it("多轮时序保持：链内步骤按块序排布，尾部文本游程（含收尾句）平铺", () => {
     const segments = deriveRounds([
-      think(), text("第一轮中间"), tool("success"),
-      think(), text("第二轮中间"), tool("error"),
-      text("最终回复"),
+      think(), text("我来查一下"), tool("success"), tool("error"),
+      think(), text("交叉核对"), tool("success"),
+      text("数据齐了"), text("最终回复"),
     ]);
-    expect(segments.map((segment) => segment.kind)).toEqual(["round", "round", "flat"]);
-    if (segments[0].kind === "round") expect(segments[0].round.failedToolCount).toBe(0);
-    if (segments[1].kind === "round") {
-      expect(segments[1].round.toolCount).toBe(1);
-      expect(segments[1].round.failedToolCount).toBe(1);
-    }
-  });
-
-  it("工具尚未返回结果（running）不切轮：后续 text 仍入当前组", () => {
-    const segments = deriveRounds([text("中间回复"), tool("running"), text("继续")]);
-    expect(segments).toHaveLength(1);
+    expect(segments.map((segment) => segment.kind)).toEqual(["round", "flat", "flat"]);
     if (segments[0].kind === "round") {
-      expect(segments[0].round.steps.map((step) => step.kind)).toEqual(["text", "tool", "text"]);
+      expect(segments[0].round.steps.map((step) => step.kind)).toEqual([
+        "thinking", "text", "tool", "tool", "thinking", "text", "tool",
+      ]);
+      expect(segments[0].round.toolCount).toBe(3);
+      expect(segments[0].round.failedToolCount).toBe(1);
+    }
+    expect(segments[1].kind === "flat" && segments[1].block.type === "text").toBe(true);
+    expect(segments[2].kind === "flat" && segments[2].block.type === "text").toBe(true);
+  });
+
+  it("权限请求随链聚合为组内行", () => {
+    const segments = deriveRounds([tool("running"), permission("pending"), text("等待中")]);
+    expect(segments).toHaveLength(2);
+    if (segments[0].kind === "round") {
+      expect(segments[0].round.steps.map((step) => step.kind)).toEqual(["tool", "permission"]);
+    }
+    const decided = deriveRounds([tool("success"), permission("allowed"), text("最终")]);
+    if (decided[0].kind === "round") {
+      expect(decided[0].round.steps.map((step) => step.kind)).toEqual(["tool", "permission"]);
     }
   });
 
-  it("纯思考轮成组（toolCount=0），无工具 text 平铺", () => {
+  it("notice 截断链块并原位平铺；其后最终回复继续平铺", () => {
+    const segments = deriveRounds([think(), tool("success"), notice, text("最终")]);
+    expect(segments.map((segment) => segment.kind)).toEqual(["round", "flat", "flat"]);
+    if (segments[0].kind === "round") {
+      expect(segments[0].round.steps.map((step) => step.kind)).toEqual(["thinking", "tool"]);
+    }
+  });
+
+  it("仅文本消息（无思考/工具/权限）全部平铺，不产生链块", () => {
+    expect(deriveRounds([text("a"), text("b")]).every((segment) => segment.kind === "flat")).toBe(true);
+  });
+
+  it("纯思考＋最终回复：链块仅含思考（toolCount=0）", () => {
     const segments = deriveRounds([think("分析"), text("最终")]);
     expect(segments.map((segment) => segment.kind)).toEqual(["round", "flat"]);
     if (segments[0].kind === "round") expect(segments[0].round.toolCount).toBe(0);
-  });
-
-  it("仅文本消息全部平铺；运行中 text 先平铺、tool 到达后降级入组", () => {
-    expect(deriveRounds([text("a"), text("b")]).every((segment) => segment.kind === "flat")).toBe(true);
-    const withTool = deriveRounds([text("a"), tool("running")]);
-    expect(withTool[0].kind).toBe("round");
-    if (withTool[0].kind === "round") {
-      expect(withTool[0].round.steps[0].kind).toBe("text"); // 运行中出现 tool_call 后降级入组
-    }
-  });
-
-  it("非聚合块（notice/permission/terminal）截断当前轮并原位平铺", () => {
-    const notice = { type: "notice", id: "n1", level: "warning", text: "提醒" } as ChatBlock;
-    const segments = deriveRounds([think(), tool("success"), notice, text("最终")]);
-    expect(segments.map((segment) => segment.kind)).toEqual(["round", "flat", "flat"]);
   });
 });

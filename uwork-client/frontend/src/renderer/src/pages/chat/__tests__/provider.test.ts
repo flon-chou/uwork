@@ -35,6 +35,41 @@ const DISPATCH_EVENT = {
 } as const;
 
 describe("UWorkChatProvider", () => {
+  it("工具结果证据收口权限块：success→allowed、denied→rejected（四轮反馈：决定呈现进执行链）", () => {
+    const permission = (state: string) => ({
+      type: "permission" as const, id: "p1", tool_call_id: "t1", permission_request_id: "p1",
+      title: "读取文件", summary: "读取", risk: "低", scope: "本次",
+      request_digest: "d1", state, expires_at: null,
+    });
+    const base = {
+      schema_version: 1, message_id: "r-1", reply_id: "r-1", role: "assistant" as const,
+      lifecycle: "awaiting_permission", blocks: [permission("submitting")],
+      transport: "connected" as const,
+    };
+    const allowed = applyMessageEnvelope(base, envelope(1, {
+      type: "CUSTOM:chat_tool_result_summary", reply_id: "r-1", tool_call_id: "t1",
+      state: "success", summary: "工具执行成功", result_text: "ok",
+    }));
+    expect((allowed.blocks[0] as { state: string }).state).toBe("allowed");
+    const rejected = applyMessageEnvelope(
+      { ...base, blocks: [permission("pending")] },
+      envelope(2, {
+        type: "CUSTOM:chat_tool_result_summary", reply_id: "r-1", tool_call_id: "t1",
+        state: "denied", summary: "工具被拒绝执行",
+      }),
+    );
+    expect((rejected.blocks[0] as { state: string }).state).toBe("rejected");
+    // 其他结果状态（running/error）不收口，卡片过滤面不受影响
+    const untouched = applyMessageEnvelope(
+      { ...base, blocks: [permission("submitting")] },
+      envelope(3, {
+        type: "CUSTOM:chat_tool_result_summary", reply_id: "r-1", tool_call_id: "t1",
+        state: "error", summary: "工具执行失败",
+      }),
+    );
+    expect((untouched.blocks[0] as { state: string }).state).toBe("submitting");
+  });
+
   it("placeholder merges dispatch start instead of creating a second bubble", () => {
     const placeholder = requestPlaceholder({
       client_message_id: CMID, text: "hello", modelId: "m-1", attachmentIds: [],

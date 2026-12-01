@@ -193,7 +193,9 @@ interface RawMessage {
   finished_reason?: unknown;
 }
 
-/** 单条官方消息 → 安全消息（工具正文剥离；attref 块按 refs 关联附件安全元数据）。 */
+/** 单条官方消息 → 安全消息（工具正文剥离；attref 块按 refs 关联附件安全元数据）。
+ * 工具块按 tool_call 原位输出（四轮反馈：统一追加到消息尾会让重开后的执行链
+ * 全部轮聚进一个组、最终回复被吞进链）。 */
 function projectMessage(
   message: RawMessage,
   refs: Map<string, string>,
@@ -207,14 +209,14 @@ function projectMessage(
   const blocks: SafeBlock[] = [];
   const calls = new Map<string, Record<string, unknown>>();
   const results = new Map<string, Record<string, unknown>>();
-  const orderedIds: string[] = [];
+  const slots: Array<{ kind: "block"; block: SafeBlock } | { kind: "call"; id: string }> = [];
   for (const item of message.content) {
     if (typeof item !== "object" || item === null) continue;
     const block = item as Record<string, unknown>;
     const id = typeof block.id === "string" ? block.id : "";
     if (block.type === "tool_call") {
       calls.set(id, block);
-      orderedIds.push(id);
+      slots.push({ kind: "call", id });
       continue;
     }
     if (block.type === "tool_result") {
@@ -225,17 +227,21 @@ function projectMessage(
     const attachmentId = id !== "" ? refs.get(id) : undefined;
     if (attachmentId !== undefined) {
       const meta = attachmentsById.get(attachmentId) ?? {};
-      blocks.push({ type: "attachment", id, attachment_id: attachmentId, ...meta });
+      slots.push({ kind: "block", block: { type: "attachment", id, attachment_id: attachmentId, ...meta } });
       continue;
     }
     if (id.startsWith("attref_")) continue; // 无引用可关联：不投递裸 ref 块
-    if (block.type === "text") blocks.push(textBlock(block));
-    else if (block.type === "thinking") blocks.push(thinkingBlock(block));
+    if (block.type === "text") slots.push({ kind: "block", block: textBlock(block) });
+    else if (block.type === "thinking") slots.push({ kind: "block", block: thinkingBlock(block) });
     // 其余未知块类型不外发原始报文
   }
-  for (const callId of orderedIds) {
-    const merged = toolBlockOf(calls.get(callId)!, results.get(callId) ?? null, replyId);
-    if (merged !== null) blocks.push(merged);
+  for (const slot of slots) {
+    if (slot.kind === "call") {
+      const merged = toolBlockOf(calls.get(slot.id)!, results.get(slot.id) ?? null, replyId);
+      if (merged !== null) blocks.push(merged);
+      continue;
+    }
+    blocks.push(slot.block);
   }
   const safe: SafeMessage = { message_id: message.id, role, blocks };
   if (typeof metadata.client_message_id === "string") safe.client_message_id = metadata.client_message_id;

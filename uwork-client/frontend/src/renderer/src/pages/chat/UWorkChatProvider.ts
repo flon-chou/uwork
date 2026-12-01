@@ -98,8 +98,9 @@ export type ChatBlock =
 
 // —— 执行链轮聚合（2026-12-01 整改轮；设计 §5.3） ——
 
-/** 一轮组内行（thinking/text/tool 三类；text 行为中间回复「已回复」）。 */
-export type RoundStepKind = "thinking" | "text" | "tool";
+/** 一轮组内行（thinking/text/tool/permission 四类；text＝中间回复，折叠在链内、展开可见；
+ * 2026-12-01 四轮反馈：除最终回复外统一折叠）。 */
+export type RoundStepKind = "thinking" | "text" | "tool" | "permission";
 
 export interface ChatRound<B extends { type: string } = ChatBlock> {
   key: string;
@@ -113,75 +114,56 @@ export type RoundSegment<B extends { type: string } = ChatBlock> =
   | { kind: "round"; round: ChatRound<B> }
   | { kind: "flat"; block: B };
 
-function toolResultArrived(block: { type: string; [key: string]: unknown }): boolean {
-  if (typeof block.result_summary === "string") return true;
-  const state = typeof block.state === "string" ? block.state : "";
-  return state !== "" && state !== "running" && state !== "pending" && state !== "asking";
-}
-
 /**
- * 轮结构聚合（纯函数）：一轮＝[thinking…][text…][tool…]；切轮＝tool_result 批次后的
- * 首个 thinking/text 块。含工具的轮其 text 为中间回复入组；无工具的 text（末轮最终回复）
- * 平铺；纯思考轮成组（组头「已思考」）。运行中当前轮随块到达自然演进：text 先平铺，
- * 该轮出现 tool_call 后自动降级入组。
+ * 轮结构聚合（纯函数；2026-12-01 四轮反馈：WorkDeck 式统一折叠）。整个回复除**尾部最终回复
+ * 文本游程**外，全部折进一个可展开执行链块（思考/中间回复/工具/权限确认按时序排布，
+ * 展开可见、收口只留组头）；notice/terminal 等非聚合块原位平铺并截断链块。运行中链块
+ * 展开、终态折叠由 StepGroup 依 lifecycle 驱动。
  */
 export function deriveRounds<B extends { type: string; id?: string }>(blocks: B[]): RoundSegment<B>[] {
+  const CHAIN_KINDS = new Set(["thinking", "tool", "permission"]);
+  let lastChainIndex = -1;
+  for (let index = 0; index < blocks.length; index += 1) {
+    if (CHAIN_KINDS.has(blocks[index].type)) lastChainIndex = index;
+  }
+  if (lastChainIndex === -1) {
+    return blocks.map((block) => ({ kind: "flat" as const, block }));
+  }
   const segments: RoundSegment<B>[] = [];
   let buffer: Array<{ kind: RoundStepKind; block: B }> = [];
-
-  const pushRound = (steps: Array<{ kind: RoundStepKind; block: B }>): void => {
-    const tools = steps.filter((step) => step.kind === "tool");
-    if (tools.length === 0 && !steps.some((step) => step.kind === "thinking")) {
-      for (const step of steps) segments.push({ kind: "flat", block: step.block });
-      return;
-    }
+  const flush = (): void => {
+    if (buffer.length === 0) return;
+    const tools = buffer.filter((step) => step.kind === "tool");
+    const permissions = buffer.filter((step) => step.kind === "permission");
     segments.push({
       kind: "round",
       round: {
-        key: `round_${String(steps[0]?.block.id ?? segments.length)}`,
-        steps,
+        key: `chain_${String(buffer[0]?.block.id ?? segments.length)}`,
+        steps: buffer,
         toolCount: tools.length,
         failedToolCount: tools.filter((step) => (step.block as { state?: unknown }).state === "error").length,
       },
     });
-  };
-
-  const flush = (): void => {
-    if (buffer.length === 0) return;
-    if (buffer.some((step) => step.kind === "tool")) {
-      pushRound(buffer);
-    } else {
-      // 无工具：thinking 连续段成组，text 平铺（保持块序）
-      let thinkingRun: Array<{ kind: RoundStepKind; block: B }> = [];
-      for (const step of buffer) {
-        if (step.kind === "thinking") {
-          thinkingRun.push(step);
-        } else {
-          if (thinkingRun.length > 0) {
-            pushRound(thinkingRun);
-            thinkingRun = [];
-          }
-          segments.push({ kind: "flat", block: step.block });
-        }
-      }
-      if (thinkingRun.length > 0) pushRound(thinkingRun);
-    }
     buffer = [];
   };
-
-  for (const block of blocks) {
-    if (block.type === "thinking" || block.type === "text") {
-      const cut = buffer.some((step) => step.kind === "tool" && toolResultArrived(step.block as { type: string; [key: string]: unknown }));
-      if (cut) flush();
+  for (let index = 0; index <= lastChainIndex; index += 1) {
+    const block = blocks[index];
+    if (block.type === "thinking" || block.type === "tool" || block.type === "permission") {
       buffer.push({ kind: block.type, block });
-    } else if (block.type === "tool") {
-      buffer.push({ kind: "tool", block });
-    } else {
-      flush();
-      segments.push({ kind: "flat", block });
+      continue;
     }
+    // 中间回复入链（时序原位）；notice 等非聚合块截断链块并原位平铺
+    if (block.type === "text") {
+      buffer.push({ kind: "text", block });
+      continue;
+    }
+    flush();
+    segments.push({ kind: "flat", block });
   }
   flush();
+  for (let index = lastChainIndex + 1; index < blocks.length; index += 1) {
+    segments.push({ kind: "flat", block: blocks[index] });
+  }
   return segments;
 }
 
@@ -437,12 +419,28 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
     case "CUSTOM:chat_tool_result_summary": {
       const toolCallId = typeof event.tool_call_id === "string" ? event.tool_call_id : "";
       const index = blockIndexOf(blocks, (b) => b.type === "tool" && b.tool_call_id === toolCallId);
-      if (index === -1) break;
-      patchBlock(index, {
-        state: typeof event.state === "string" ? event.state : (blocks[index] as ToolBlock).state,
-        result_summary: typeof event.summary === "string" ? event.summary : "",
-        result_text: typeof event.result_text === "string" ? event.result_text : "",
-      });
+      if (index !== -1) {
+        patchBlock(index, {
+          state: typeof event.state === "string" ? event.state : (blocks[index] as ToolBlock).state,
+          result_summary: typeof event.summary === "string" ? event.summary : "",
+          result_text: typeof event.result_text === "string" ? event.result_text : "",
+        });
+      }
+      // 权限块凭工具结果证据收口（§10.2 applied 必须有结果证据）：同 tool_call_id 的
+      // pending/submitting 块按结果状态终态化，决定随即呈现进执行链、卡片不再滞留
+      const resultState = typeof event.state === "string" ? event.state : "";
+      const settled = resultState === "success"
+        ? "allowed"
+        : resultState === "denied" ? "rejected" : null;
+      if (settled !== null) {
+        for (let i = 0; i < blocks.length; i += 1) {
+          const block = blocks[i];
+          if (block.type === "permission" && block.tool_call_id === toolCallId
+              && (block.state === "pending" || block.state === "submitting")) {
+            patchBlock(i, { state: settled });
+          }
+        }
+      }
       break;
     }
     case "CUSTOM:chat_permission_request": {

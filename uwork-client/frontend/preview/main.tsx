@@ -169,6 +169,37 @@ seedSession("sess-perm", "等待工具确认", "awaiting_confirmation", [
   ], "awaiting_permission"),
 ]);
 
+// 统一折叠链会话（四轮反馈走查）：复刻真实多轮块序——思考/中间回复/工具（含权限回执）交织，
+// 尾部文本游程＝最终回复平铺；终态链块折叠、展开按时序可见
+seedSession("sess-chain", "广州未来7天天气预报（统一折叠链）", "idle", [
+  userMessage("c1", "你好啊，查下广州未来7天的天气"),
+  assistantMessage("c2", [
+    thinkingBlock("c-th1", "The user asks about Guangzhou weather for the next 7 days."),
+    textBlock("c-tx1", "我来查一下。先看看网络是否可用："),
+    toolBlock("c-tc1", "执行命令", "执行命令 · curl -s https://api.open-meteo.com/v1/forecast", "工具执行成功"),
+    toolBlock("c-tc2", "执行命令", "执行命令 · curl -s https://wttr.in/Guangzhou", "工具执行成功"),
+    { ...permissionBlock("c-pm1", "执行命令", "执行命令（含目标参数 1 项，已脱敏）"), state: "allowed" },
+    thinkingBlock("c-th2", "Both sources worked. Let me get the wttr.in daily data for cross-check."),
+    textBlock("c-tx2", "两个数据源都拿到了。交叉核对一下 wttr.in 的逐日数据："),
+    toolBlock("c-tc3", "执行命令", "执行命令 · cd /tmp && curl -s wttr.in", "工具执行失败", { state: "error" }),
+    toolBlock("c-tc4", "执行命令", "执行命令 · curl -s --max-time 15 https://api.open-meteo.com", "工具执行成功"),
+    textBlock("c-tx3", "数据齐了，三个数据源（Open-Meteo、wttr.in、中国天气网）交叉验证一致。"),
+    textBlock("c-tx4", [
+      "## 广州未来7天天气（12月1日-12月7日）",
+      "",
+      "**当前实况**（12/1 19:15 北京时间）：22.3°C，体感 24.6°C，湿度 75%。",
+      "",
+      "| 日期 | 天气 | 气温 | 降水概率 |",
+      "|---|---|---|---|",
+      "| 12/1 今天 | 多云 | 18～26°C | 6% |",
+      "| 12/2 周三 | 多云 | 17～26°C | 0% |",
+      "| 12/3 周四 | 多云 | 19～28°C | 0% |",
+      "",
+      "**几点提示**：周末转雨，记得带伞。",
+    ].join("\n")),
+  ]),
+]);
+
 // —— 代际信封推送：seq 单调递增、stream_id 每次流固定、event_id 唯一 ——
 let streamCounter = 0;
 

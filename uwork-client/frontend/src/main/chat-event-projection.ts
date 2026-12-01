@@ -303,7 +303,9 @@ export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): 
         risk: toolRisk(call.name),
         scope: toolScope(call.name),
         request_digest: digest,
-        state: call.state ?? "asking",
+        // 官方 ToolCallState.asking 归一为 renderer 的 pending（与快照投影同口径；
+        // 原样透传会让权限卡状态过滤永不命中，live 路径卡片不显示）
+        state: "pending",
         expires_at: null,
       }));
     }

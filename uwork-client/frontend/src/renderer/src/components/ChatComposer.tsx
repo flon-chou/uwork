@@ -31,9 +31,8 @@ export interface ChatComposerProps {
   spaceLocked: boolean;
   running: boolean;
   awaitingConfirmation: boolean;
-  /** 等待名额：与运行/等待权限一样保留停止，另给重试入口（§17）。 */
+  /** 等待名额：与运行/等待权限一样保留停止（状态与重试入口在顶栏，2026-12-01 四轮反馈）。 */
   waitingAdmission?: boolean;
-  admissionRetry?: () => void;
   /** 编辑用户消息：输入区 edit 模式＋覆盖提示＋取消恢复（§17/§18）。 */
   editingHint?: string | null;
   onCancelEdit?: () => void;
@@ -56,7 +55,7 @@ export function ChatComposer(props: ChatComposerProps) {
   const { value, onChange, onSubmit, onInterrupt, models, modelId, onModelChange,
     spaces, spaceId, onSpaceChange, onSpacesChanged, spacesLoading = false,
     spacesLoadError = false, onSpacesRetry, spaceLocked, running, awaitingConfirmation,
-    waitingAdmission = false, admissionRetry, editingHint = null, onCancelEdit,
+    waitingAdmission = false, editingHint = null, onCancelEdit,
     attachments = [], onAttachmentPick, onAttachmentRemove,
     permissionMode, onPermissionModeChange,
     modelSwitching = false, catalogUnavailable = false, loading = false,
@@ -91,16 +90,6 @@ export function ChatComposer(props: ChatComposerProps) {
           <Typography.Text type="secondary" className="uw-composer-inline-notice">
             {catalogUnavailable ? "模型目录暂不可达，请检查网络后重试。" : "暂无可用模型，暂时无法发送。"}
           </Typography.Text>
-        )}
-        {(running || awaitingConfirmation || waitingAdmission) && (
-          <div className="uw-composer-status">
-            <Typography.Text type={awaitingConfirmation || waitingAdmission ? "warning" : "secondary"}>
-              {awaitingConfirmation ? "等待工具确认" : waitingAdmission ? "等待可用名额，恢复后继续本轮" : "正在生成回复"}
-            </Typography.Text>
-            {waitingAdmission && admissionRetry !== undefined && (
-              <Button size="small" onClick={admissionRetry}>重试</Button>
-            )}
-          </div>
         )}
         <Sender
           value={value}

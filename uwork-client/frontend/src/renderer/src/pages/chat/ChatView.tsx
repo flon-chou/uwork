@@ -4,8 +4,10 @@
 助手消息左裸排（无操作按钮），系统消息弱化；块渲染统一走 blocks/Blocks。
 */
 
+import { useEffect, useRef, useState } from "react";
 import { Bubble } from "@ant-design/x";
 import type { MessageInfo } from "@ant-design/x-sdk";
+import type { BubbleListRef } from "@ant-design/x/es/bubble/interface";
 import type { UIEventHandler } from "react";
 import type { ChatMessage } from "./UWorkChatProvider";
 import type { ChatItem, ChatLifecycle, UserMessageAction } from "./model";
@@ -56,9 +58,28 @@ export function ChatView({ messages, onUserAction, assistantExtras, attachmentAc
     }
     return null;
   })();
+  // 内容不足一屏时靠顶（uw-chat-list-top）；溢出后回退官方默认 packing——column-reverse
+  // 容器在 flex-end 下溢出落到不可滚动侧，整列表不可滚且不定位最新（四轮反馈修复）
+  const listRef = useRef<BubbleListRef | null>(null);
+  const [topAligned, setTopAligned] = useState(false);
+  useEffect(() => {
+    const root = listRef.current?.nativeElement;
+    if (root === undefined || root === null || typeof ResizeObserver === "undefined") return undefined;
+    const box = root.querySelector<HTMLElement>(".ant-bubble-list-scroll-box");
+    const content = root.querySelector<HTMLElement>(".ant-bubble-list-scroll-content");
+    if (box === null || content === null) return undefined;
+    const update = (): void => setTopAligned(content.offsetHeight <= box.clientHeight);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(box);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
   return (
     <Bubble.List
+      ref={listRef}
       autoScroll
+      className={topAligned ? "uw-chat-list-top" : undefined}
       onScroll={onListScroll}
       items={messages.map((info) => {
         const item = toItem(info);

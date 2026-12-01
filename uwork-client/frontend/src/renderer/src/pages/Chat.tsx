@@ -12,7 +12,7 @@
 */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { message, Typography } from "antd";
+import { Button, message, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Prompts, Welcome } from "@ant-design/x";
 import { ClockCircleOutlined, HourglassOutlined, LoadingOutlined, ThunderboltOutlined } from "@ant-design/icons";
@@ -297,12 +297,15 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     [submittedByReply, visibleReplyId],
   );
 
-  // 待决权限卡（2026-12-01 三轮反馈）：渲染在发送框上方；已提交（resume 已受理）的请求立即隐藏
+  // 待决权限卡（2026-12-01 三轮反馈）：渲染在发送框上方；已提交（resume 已受理）的请求立即隐藏。
+  // 轮已终态则卡必然失效（pending/submitting 块为滞留投影，收口证据缺失也不得再等）——
+  // 四轮反馈：不依赖结果事件送达，终态即隐藏（真机实测轮完成后卡滞留「决定已派发」）
   const visiblePermissionBlocks = useMemo(() => {
     const assistant = latestAssistant?.message;
     if (assistant === undefined || visibleReplyId === null || assistant.reply_id !== visibleReplyId) {
       return [];
     }
+    if (isTerminalLifecycle(assistant.lifecycle)) return [];
     return assistant.blocks.filter((block): block is PermissionBlock => (
       block.type === "permission"
       && (block.state === "pending" || block.state === "submitting" || block.state === "denied")
@@ -543,6 +546,20 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       return next;
     });
   };
+  /** resume 失败收尾：submitting 回退 pending，卡片恢复可交互（四轮反馈：不滞留「已派发」）。 */
+  const revertSubmittedToPending = (replyId: string, toolCallIds: string[]): void => {
+    const ids = new Set(toolCallIds);
+    if (replyId === "" || ids.size === 0) return;
+    chat.setMessages((prev) => prev.map((info) => {
+      if (info.message.reply_id !== replyId) return info;
+      const blocks = info.message.blocks.map((block) => (
+        block.type === "permission" && block.state === "submitting" && ids.has(block.tool_call_id)
+          ? { ...block, state: "pending" }
+          : block
+      ));
+      return { ...info, message: { ...info.message, blocks } };
+    }));
+  };
 
   // C-1：内核 resume 恒 HTTP 200，按 body.status 体态分支；失败体态清空该 reply 的已提交
   // 集合并提示，不滞留「已派发」（复审 P2-2 口径延续到体态层）。
@@ -563,6 +580,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       return;
     }
     clearSubmitted(replyId);
+    revertSubmittedToPending(replyId, decisions.map((decision) => decision.tool_call_id));
     message.error(outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
       : outcome.kind === "interrupted" ? "本轮已打断"
       : "决定提交失败，请重试或打断本轮");
@@ -583,6 +601,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       }
       // 重试失败不滞留「已派发」并给出反馈，与 submitDecisions 失败路径对齐（复审 P2-2）
       clearSubmitted(replyId);
+      revertSubmittedToPending(replyId, decisions.map((decision) => decision.tool_call_id));
       message.error(outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
         : outcome.kind === "interrupted" ? "本轮已打断"
         : "准入重试失败，请稍后重试或打断本轮");
@@ -633,6 +652,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           >
             {statusIcon.icon}
           </span>
+        )}
+        {waitingAdmission && savedDecisions !== null && (
+          <Button size="small" onClick={retryAdmission}>重试</Button>
         )}
       </div>
       <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>
@@ -695,7 +717,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         running={generating && !awaitingPermission && !waitingAdmission}
         awaitingConfirmation={awaitingPermission}
         waitingAdmission={waitingAdmission}
-        admissionRetry={savedDecisions !== null ? retryAdmission : undefined}
         // 编辑流/恢复态禁发送（loading 复用：发送按钮保持可访问名且置灰，不换成打断）
         loading={modelsQuery.isPending || editBusy || editLocked}
         editingHint={editTarget !== null ? "重新发送将覆盖此消息之后的回复。" : null}

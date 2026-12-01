@@ -119,6 +119,8 @@ describe("REQUIRE_USER_CONFIRM → chat_permission_request", () => {
       permission_request_id: sha256(`r1t1${digest}`),
       title: "写入文件",
       request_digest: digest,
+      // 官方 asking 归一为 pending：与快照投影同口径，权限卡状态过滤依赖该值
+      state: "pending",
       expires_at: null,
     });
     const serialized = JSON.stringify(projected);

@@ -13,7 +13,7 @@ function assistant(blocks: ChatMessage["blocks"], lifecycle: ChatMessage["lifecy
 }
 
 describe("ChatView", () => {
-  it("执行链按轮聚合：中间回复入组折叠，最终回复与 notice 平铺", () => {
+  it("执行链统一折叠：思考/中间回复/工具入链，最终回复与 notice 平铺（四轮反馈）", () => {
     render(<MemoryRouter><ChatView messages={[{
       id: "a-1", status: "success", message: assistant([
         { type: "text", id: "b1", markdown: "先看看文件", stream_state: "done" },
@@ -23,14 +23,15 @@ describe("ChatView", () => {
         { type: "notice", id: "n1", level: "warning", text: "提醒" },
       ]),
     }]} /></MemoryRouter>);
-    // 终态：组折叠，仅组头可见；最终回复平铺经 Markdown 渲染
+    // 终态：链块折叠仅组头可见；中间回复折叠在链内；最终回复与 notice 平铺
     expect(screen.getByText("执行工具 1 次，其中 0 次失败")).toBeInTheDocument();
+    expect(screen.queryByText("先看看文件")).toBeNull();
     expect(screen.getByText("最终正文").tagName).toBe("STRONG");
     expect(screen.getByText("提醒")).toBeInTheDocument();
     expect(screen.queryByText("读取")).toBeNull();
-    // 展开组：中间回复/思考/工具三行同规格；行点击展开输出全文
+    // 展开链块：中间回复以正文呈现，思考/工具为摘要行；行点击展开输出全文
     fireEvent.click(screen.getByRole("button", { name: /执行工具 1 次/ }));
-    expect(screen.getByText("已回复")).toBeInTheDocument();
+    expect(screen.getByText("先看看文件")).toBeInTheDocument();
     expect(screen.getByText("思考")).toBeInTheDocument();
     expect(screen.getByText("读取")).toBeInTheDocument();
     fireEvent.click(screen.getByText("读取"));

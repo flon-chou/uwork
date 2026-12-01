@@ -38,7 +38,6 @@
   color: var(--uw-text-quaternary);
 }
 
-.uw-composer-status,
 .uw-composer-inline-notice { margin-bottom: var(--uw-space-2); }
 
 .uw-composer-toolbar {

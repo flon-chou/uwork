@@ -22,8 +22,9 @@ const queryClient = new QueryClient({
 installQueryLifecycle(queryClient);
 
 /** 主题门面：根唯一 XProvider（Task 13 收敛）；算法与 token 全部由 theme.ts 单源驱动。
-    根属性四同步：data-uw-brightness / data-uw-theme / color-scheme / --uw-theme-wallpaper
-    （切回默认主题移除壁纸变量）；主题切换零布局位移。 */
+    根属性同步：data-uw-brightness / data-uw-theme / color-scheme ＋壁纸态
+    --uw-theme-wallpaper 与 data-uw-wallpaper 标记（切回默认主题一并移除，空态遮罩随标记
+    门控——默认主题零壁纸痕迹）；主题切换零布局位移。 */
 function ThemedApp() {
   const resolved = useResolvedAppearance();
   useEffect(() => {
@@ -33,8 +34,10 @@ function ThemedApp() {
     root.style.colorScheme = resolved.brightness;
     if (resolved.wallpaper === null) {
       root.style.removeProperty("--uw-theme-wallpaper");
+      delete root.dataset.uwWallpaper;
     } else {
       root.style.setProperty("--uw-theme-wallpaper", `url("${resolved.wallpaper}")`);
+      root.dataset.uwWallpaper = "on";
     }
   }, [resolved]);
   return (

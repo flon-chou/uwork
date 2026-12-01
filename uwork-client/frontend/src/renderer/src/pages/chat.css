@@ -99,7 +99,8 @@
   flex: none;
 }
 
-/* 空态：品牌印记＋问候＋预置问题 */
+/* 空态：问候＋预置问题；壁纸主题下空态背景带壁纸＋中性遮罩（空态之外唯一壁纸位＝外观页大预览，
+   均随根壁纸标记门控——默认主题零壁纸痕迹；Composer 与正式消息区恒实色，禁背景滤镜） */
 .uw-chat-empty {
   display: flex;
   flex-direction: column;
@@ -107,6 +108,24 @@
   text-align: center;
   padding: 7vh 8px 24px;
   animation: uw-rise 0.5s var(--uw-ease-out);
+  position: relative;
+}
+[data-uw-wallpaper="on"] .uw-chat-empty {
+  border-radius: var(--uw-radius-lg);
+  background-image: var(--uw-theme-wallpaper);
+  background-size: cover;
+  background-position: center;
+}
+[data-uw-wallpaper="on"] .uw-chat-empty::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--uw-radius-lg);
+  background: var(--uw-wallpaper-mask);
+}
+[data-uw-wallpaper="on"] .uw-chat-empty > * {
+  position: relative;
+  z-index: 1;
 }
 .uw-chat-empty .ant-prompts {
   width: 100%;

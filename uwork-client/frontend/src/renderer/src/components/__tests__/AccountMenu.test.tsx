@@ -1,11 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountMenu } from "../AccountMenu";
 import { authStore } from "../../authStore";
 import { appearanceStore } from "../../appearanceStore";
+
+/** 路由探针：断言「主题库…」入口跳转。 */
+function LocationProbe() {
+  const location = useLocation();
+  return <span data-testid="loc">{location.pathname}</span>;
+}
 
 interface MenuOptions {
   email?: string;
@@ -16,19 +22,22 @@ interface MenuOptions {
 
 function renderMenu({ email = "user@example.com", displayName, hasOrg = true, memoryOnly = false }: MenuOptions = {}) {
   const logout = vi.fn().mockResolvedValue({ logged_out: true, remote_confirmed: true });
-  const setAppearance = vi.fn().mockResolvedValue({ mode: "dark" });
+  const setAppearance = vi.fn().mockResolvedValue({ selection: "dark", recovered: false });
   vi.stubGlobal("uwork", {
     auth: { logout },
     settings: {
-      getAppearance: () => Promise.resolve({ mode: "system" }),
+      getAppearance: () => Promise.resolve({ selection: "system" as const }),
       setAppearance,
     },
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/"]}>
         <AccountMenu email={email} displayName={displayName} hasOrg={hasOrg} memoryOnly={memoryOnly} />
+        <Routes>
+          <Route path="*" element={<LocationProbe />} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -87,12 +96,19 @@ describe("AccountMenu", () => {
   it("菜单顺序按语义分组：应用偏好→计费→账号→信息占位→退出", async () => {
     renderMenu({ displayName: "冯工", hasOrg: true });
     await openMenu();
-    // 根菜单直接子项排除身份组与分割线，剩余行序即菜单行序（外观为子菜单标题行）
+    // 根菜单直接子项排除身份组与分割线，剩余行序即菜单行序（外观为子菜单标题行、其后主题库入口）
     const names = [...document.querySelectorAll(".ant-dropdown-menu > li")]
       .filter((el) => !el.classList.contains("ant-dropdown-menu-item-divider")
         && !el.classList.contains("ant-dropdown-menu-item-group"))
       .map((el) => el.textContent?.trim());
-    expect(names).toEqual(["设置", "外观", "套餐升级", "使用统计", "我的组织", "更新日志", "退出登录"]);
+    expect(names).toEqual(["设置", "外观", "主题库…", "套餐升级", "使用统计", "我的组织", "更新日志", "退出登录"]);
+  });
+
+  it("主题库…入口跳转设置中心外观页", async () => {
+    renderMenu({ displayName: "冯工" });
+    await openMenu();
+    await userEvent.click(screen.getByRole("menuitem", { name: "主题库…" }));
+    await waitFor(() => expect(screen.getByTestId("loc")).toHaveTextContent("/settings/appearance"));
   });
 
   it("触发行显示用户名，缺省回落邮箱", () => {
@@ -112,7 +128,7 @@ describe("AccountMenu", () => {
     await waitFor(() => expect(setAppearance).toHaveBeenCalledWith("dark"));
   });
 
-  it("外观子菜单勾选态标当前档", async () => {
+  it("外观子菜单勾选态标当前档；壁纸主题下三个默认快捷项都不显勾选", async () => {
     appearanceStore.set("dark");
     renderMenu({ displayName: "冯工" });
     await openMenu();
@@ -121,6 +137,17 @@ describe("AccountMenu", () => {
     const dimmed = (item: HTMLElement) => item.querySelector(".anticon-check")?.classList.contains("uw-check-dim") ?? false;
     expect(dimmed(dark)).toBe(false);
     expect(dimmed(light)).toBe(true);
+  });
+
+  it("当前为壁纸主题时，浅色/深色/跟随系统三快捷项均不显勾选", async () => {
+    appearanceStore.set("sea-sunset");
+    renderMenu({ displayName: "冯工" });
+    await openMenu();
+    const { dark, light, system } = await openAppearanceSubmenu();
+    const dimmed = (item: HTMLElement) => item.querySelector(".anticon-check")?.classList.contains("uw-check-dim") ?? false;
+    for (const item of [dark, light, system]) {
+      expect(dimmed(item), item.textContent ?? "").toBe(true);
+    }
   });
 
   it("无组织时不显示我的组织", async () => {

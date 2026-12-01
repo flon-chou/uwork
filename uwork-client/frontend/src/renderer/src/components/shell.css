@@ -454,17 +454,44 @@
   height: 24px;
 }
 
+/* —— 外观主题库（US-CLI-70，2026-12）：大预览＋分段控件＋默认/壁纸两区主题卡 ——
+   主题卡缩略图用 data-uw-brightness/data-uw-theme 局部 token 作用域，零色值字面量；
+   壁纸只出现在大预览（--uw-theme-wallpaper），卡片壁纸缩略图用注册表 URL（style-dynamic） */
+
 .uw-appearance-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-6);
+}
+.uw-appearance-follow {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-3);
+}
+.uw-appearance-follow-hint {
+  font-size: var(--uw-text-sm);
+  color: var(--uw-text-tertiary);
+}
+.uw-appearance-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+}
+.uw-appearance-section-title {
+  font-size: var(--uw-text-sm);
+  color: var(--uw-text-secondary);
+}
+.uw-appearance-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--uw-space-3);
 }
 .uw-appearance-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-2);
   border: 1px solid var(--uw-border-default);
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-container);
@@ -475,6 +502,10 @@
 .uw-appearance-card:hover {
   border-color: var(--uw-action-primary);
 }
+.uw-appearance-card:focus-visible {
+  outline: 2px solid var(--uw-action-ring);
+  outline-offset: 1px;
+}
 .uw-appearance-card-selected {
   border-color: var(--uw-action-primary);
   color: var(--uw-action-primary-text);
@@ -482,46 +513,146 @@
 }
 .uw-appearance-card > .anticon {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  right: var(--uw-space-2);
+  bottom: var(--uw-space-2);
+  color: var(--uw-action-primary-text);
 }
-.uw-appearance-preview {
+.uw-appearance-card-name {
+  font-size: var(--uw-text-sm);
+  padding-left: var(--uw-space-1);
+}
+.uw-appearance-thumb {
+  position: relative;
   height: 76px;
   display: grid;
   grid-template-columns: 28% 1fr;
   grid-template-rows: 18px 1fr;
-  gap: 5px;
-  padding: 6px;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-2);
   border-radius: var(--uw-radius-sm);
   background: var(--uw-bg-canvas);
+  overflow: hidden;
 }
-.uw-appearance-preview i {
+.uw-appearance-thumb-sidebar {
   grid-row: 1 / 3;
   border-radius: var(--uw-radius-sm);
   background: var(--uw-bg-sidebar);
 }
-.uw-appearance-preview b {
+.uw-appearance-thumb-content {
   border-radius: var(--uw-radius-sm);
   background: var(--uw-bg-container);
+  box-shadow: var(--uw-shadow-xs);
 }
-.uw-appearance-preview em {
-  border-radius: var(--uw-radius-sm);
+.uw-appearance-thumb-accent {
+  position: absolute;
+  right: var(--uw-space-2);
+  bottom: var(--uw-space-2);
+  width: 10px;
+  height: 10px;
+  border-radius: var(--uw-radius-pill);
   background: var(--uw-action-primary);
 }
-.uw-appearance-preview-system {
-  display: flex;
-  gap: 3px;
-  padding: 0;
-  overflow: hidden;
+.uw-appearance-thumb-wallpaper {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
 }
-.uw-appearance-preview-system > span {
-  width: 50%;
+.uw-appearance-thumb-wallpaper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--uw-wallpaper-mask);
+}
+
+/* 大预览：当前主题的应用外壳＋新任务空态＋输入区（空态之外唯一允许壁纸的位置） */
+.uw-appearance-hero {
+  margin-bottom: var(--uw-space-6);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-lg);
+  padding: var(--uw-space-3);
+  background: var(--uw-bg-sunken);
+}
+.uw-appearance-hero-shell {
   display: grid;
-  grid-template-columns: 28% 1fr;
-  grid-template-rows: 18px 1fr;
-  gap: 5px;
-  padding: 6px;
-  background: var(--uw-bg-canvas);
+  grid-template-columns: 26% 1fr;
+  gap: var(--uw-space-1);
+  height: 180px;
+}
+.uw-appearance-hero-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-2);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-sidebar);
+}
+.uw-appearance-hero-sidebar i {
+  height: var(--uw-space-2);
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-selected-bg);
+}
+.uw-appearance-hero-sidebar i:first-child {
+  background: var(--uw-action-primary);
+}
+.uw-appearance-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+  padding: var(--uw-space-3);
+  position: relative;
+}
+/* 壁纸层与遮罩随根壁纸标记门控：默认主题零壁纸痕迹 */
+[data-uw-wallpaper="on"] .uw-appearance-hero-main {
+  background-image: var(--uw-theme-wallpaper);
+  background-size: cover;
+  background-position: center;
+}
+[data-uw-wallpaper="on"] .uw-appearance-hero-main::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-wallpaper-mask);
+}
+.uw-appearance-hero-empty {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uw-space-2);
+}
+.uw-appearance-hero-greet {
+  width: 40%;
+  height: var(--uw-space-3);
+  border-radius: var(--uw-radius-pill);
+  background: var(--uw-text-quaternary);
+  opacity: 0.55;
+}
+.uw-appearance-hero-prompt {
+  width: 56%;
+  height: var(--uw-space-4);
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-bg-elevated);
+  border: 1px solid var(--uw-border-subtle);
+  box-shadow: var(--uw-shadow-xs);
+}
+.uw-appearance-hero-prompt.uw-is-short {
+  width: 42%;
+}
+.uw-appearance-hero-composer {
+  position: relative;
+  z-index: 1;
+  height: var(--uw-space-8);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-elevated);
+  border: 1px solid var(--uw-border-default);
+  box-shadow: var(--uw-shadow-sm);
 }
 
 /* —— 会话/空间两组列表（US-CLI-16 侧栏形态；§8.6 界面分组）——

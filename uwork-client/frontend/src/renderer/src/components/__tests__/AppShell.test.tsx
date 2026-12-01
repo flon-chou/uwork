@@ -81,7 +81,7 @@ beforeEach(() => {
     settings: {
       getSidebarCollapsed: () => Promise.resolve({ collapsed: false }),
       setSidebarCollapsed: vi.fn().mockImplementation(async (collapsed: boolean) => ({ collapsed })),
-      getAppearance: () => Promise.resolve({ mode: "system" }),
+      getAppearance: () => Promise.resolve({ selection: "system" as const }),
       setAppearance: vi.fn().mockResolvedValue({ mode: "dark" }),
     },
     window: {

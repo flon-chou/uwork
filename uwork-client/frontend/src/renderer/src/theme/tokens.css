@@ -160,7 +160,7 @@
   --uw-ws-rose: #bd4567;
   --uw-ws-slate: #5b6670;
 
-  /* 深度（阴影是层级主通道；禁 backdrop-filter） */
+  /* 深度（阴影是层级主通道；禁背景滤镜） */
   --uw-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.06);
   --uw-shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.1);
   --uw-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.15);

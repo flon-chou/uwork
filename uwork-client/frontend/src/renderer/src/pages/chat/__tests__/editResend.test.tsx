@@ -50,8 +50,8 @@ function stubBridge(): EditHarness {
       models: vi.fn().mockResolvedValue({ overlay_available: true, models: [model("m-a")] }),
       getLastModel: vi.fn().mockResolvedValue({ model_id: null }),
       setLastModel: vi.fn().mockResolvedValue({ ok: true }),
-      getAppearance: vi.fn().mockResolvedValue({ mode: "system" }),
-      setAppearance: vi.fn().mockResolvedValue({ mode: "system" }),
+      getAppearance: vi.fn().mockResolvedValue({ selection: "system" }),
+      setAppearance: vi.fn().mockResolvedValue({ selection: "system", recovered: false }),
     },
     workspace: {
       list: vi.fn().mockResolvedValue({ status: 200, body: { spaces: [] } }),

@@ -1,6 +1,6 @@
 import {
   BarChartOutlined, BankOutlined, BgColorsOutlined, CheckOutlined,
-  FileTextOutlined, LogoutOutlined, RocketOutlined, SettingOutlined,
+  FileTextOutlined, LogoutOutlined, PictureOutlined, RocketOutlined, SettingOutlined,
 } from "@ant-design/icons";
 import { Dropdown, Modal, Typography, message, type MenuProps } from "antd";
 import { useState } from "react";
@@ -10,7 +10,8 @@ import { appearanceStore, useAppearanceSelection } from "../appearanceStore";
 
 /** 账户浮窗（2026-11-30 参考旧仓 workdeck 整改）：身份块＝头像＋姓名/邮箱进菜单头块，
     与触发钮同一身份口径；退出登录以分割线独立成段。
-    中部顺序按语义分组：应用偏好（设置/外观子菜单，勾选态标当前档）→
+    中部顺序按语义分组：应用偏好（设置/外观子菜单/主题库入口，勾选态标当前选择——
+    当前为壁纸主题时三个默认快捷项都不显勾选）→
     计费（套餐升级/使用统计，走设置中心计费页页签深链 ?tab=plans / ?tab=usage）→
     账号（我的组织）→ 信息占位（更新日志置灰、沉底）。 */
 const APPEARANCE_LABELS: Record<"light" | "dark" | "system", string> = {
@@ -93,6 +94,13 @@ export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: 
       icon: <BgColorsOutlined aria-hidden />,
       label: "外观",
       children: appearanceItems,
+    },
+    {
+      key: "appearance-library",
+      icon: <PictureOutlined aria-hidden />,
+      label: "主题库…",
+      // US-CLI-70 主题库：全量主题（含四款壁纸主题）只在设置中心外观页承载
+      onClick: () => navigate("/settings/appearance"),
     },
     {
       key: "plans",

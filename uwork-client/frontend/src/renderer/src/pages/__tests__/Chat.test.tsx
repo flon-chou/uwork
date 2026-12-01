@@ -200,7 +200,7 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(stub.chat.attachReady).toHaveBeenCalledWith("st-1");
   });
 
-  it("已有会话标题栏显示侧栏中的真实所属空间", async () => {
+  it("已有会话标题栏显示真实所属空间图标，不显示模型/空间/状态文字", async () => {
     const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });
     stub.workspace.list.mockResolvedValue({ status: 200, body: { spaces: [{
       id: "sp-1", name: "公文整理", kind: "normal", status: "active",
@@ -215,34 +215,15 @@ describe("Chat 会话工作台（新桥）", () => {
     }] });
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     const head = await screen.findByText("会议纪要整理");
-    expect(head.closest(".uw-chat-head")).toHaveTextContent("m-a · 公文整理");
-    expect(head.closest(".uw-chat-head")?.querySelector("img")).toHaveAttribute(
-      "src",
-      "https://cloud.test/model-icons/deepseek.svg",
-    );
-    expect(screen.queryByText(/按会话默认空间/)).not.toBeInTheDocument();
+    const bar = head.closest(".uw-chat-head") as HTMLElement;
+    expect(bar.querySelector(".uw-ws-icon.uw-ws-color-seal")).not.toBeNull();
+    expect(bar).toHaveTextContent("会议纪要整理");
+    expect(bar.textContent).not.toContain("m-a");
+    expect(bar.textContent).not.toContain("公文整理");
+    expect(bar.textContent).not.toContain("空闲");
   });
 
-  it("自定义模型标题栏按供应商预设展示品牌图标", async () => {
-    const stub = stubChat();
-    stub.settings.models.mockResolvedValue({
-      overlay_available: true,
-      models: [{...model("custom:m1"), source: "custom", provider: "deepseek", icon_url: null}],
-    });
-    stub.chat.listSessions.mockResolvedValue({ status: 200, by_session: [{
-      session_id: "s-chat-1", agent_id: "agent-1", name: "自定义模型会话",
-      updated_at: "2026-11-24T09:30:00Z", status: "idle", model: "custom:m1",
-    }], spaces: [] });
-    renderWorkspace(["/chat/s-chat-1/agent-1"]);
-
-    const head = await screen.findByText("自定义模型会话");
-    await waitFor(() => expect(head.closest(".uw-chat-head")?.querySelector("img")).toHaveAttribute(
-      "src",
-      "https://cloud.test/model-icons/deepseek.svg",
-    ));
-  });
-
-  it("无空间会话的标题栏回退名使用任务默认工作空间", async () => {
+  it("无空间会话标题栏回退文件夹图标，不再显示默认空间文字", async () => {
     const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT) });
     stub.chat.listSessions.mockResolvedValue({ status: 200, by_session: [{
       session_id: "s-chat-1", agent_id: "agent-1", name: "会议纪要整理",
@@ -250,7 +231,9 @@ describe("Chat 会话工作台（新桥）", () => {
     }], spaces: [] });
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     const head = await screen.findByText("会议纪要整理");
-    expect(head.closest(".uw-chat-head")).toHaveTextContent("任务默认工作空间");
+    const bar = head.closest(".uw-chat-head") as HTMLElement;
+    expect(bar.querySelector(".uw-ws-icon .anticon-folder")).not.toBeNull();
+    expect(bar.textContent).not.toContain("任务默认工作空间");
     expect(screen.queryByText(/按会话默认空间/)).not.toBeInTheDocument();
   });
 
@@ -287,6 +270,29 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(screen.queryByText("等待工具确认")).toBeNull();
     // 红线：无「消耗明细」链接
     expect(screen.queryByText(/消耗明细/)).toBeNull();
+  });
+
+  it("顶栏运行状态图标随生命周期显示与隐藏（aria-label 保留语义）", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await screen.findByText("历史回答正文");
+    expect(screen.queryByRole("img", { name: "运行中" })).toBeNull(); // 空闲不渲染
+    const cmid = await sendFirst(stub, "开始");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, { type: "REPLY_START", reply_id: "r1" }));
+    });
+    expect(await screen.findByRole("img", { name: "运行中" })).toBeInTheDocument();
+    act(() => stub.emit(envelope("s-chat-1", "st-1", 3, {
+      type: "REPLY_END", reply_id: "r1", finished_reason: "completed",
+    })));
+    await waitFor(() => expect(screen.queryByRole("img", { name: "运行中" })).toBeNull());
   });
 
   it("REPLY_START 与 REPLY_END 都会刷新侧栏会话状态", async () => {
@@ -630,8 +636,9 @@ describe("Chat 会话工作台（新桥）", () => {
 
 /** fix-f1 修复域：权限卡状态与快照 lifecycle（C-1/F1/F2 同根；红测先行）。 */
 describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
-  const headText = (): string =>
-    (document.querySelector(".uw-chat-head") as HTMLElement | null)?.textContent ?? "";
+  /** 顶栏运行状态图标语义（2026-12-01 整改轮：状态改动画 icon，aria-label 承载语义；空闲不渲染）。 */
+  const statusLabel = (): string | null =>
+    document.querySelector(".uw-chat-head .uw-chat-status")?.getAttribute("aria-label") ?? null;
 
   /** 带指定顶层 lifecycle 的快照响应（正常视图：main projectSnapshotForRenderer 恒写顶层 lifecycle）。 */
   function snapshotWith(lifecycle: string) {
@@ -679,7 +686,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
     // 权限请求 #1 待决：头部为「等待工具确认」（修复前运行时 lifecycle 恒 running）
-    await waitFor(() => expect(headText()).toContain("等待工具确认"));
+    await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
     fireEvent.click(await screen.findByRole("button", { name: /本次允许 读取文件/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
@@ -688,7 +695,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     act(() => {
       stub.emit(envelope("s-chat-1", "st-1", 3, { type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1"] }));
     });
-    await waitFor(() => expect(headText()).toContain("运行中"));
+    await waitFor(() => expect(statusLabel()).toBe("运行中"));
     act(() => {
       stub.emit(envelope("s-chat-1", "st-1", 4, {
         type: "CUSTOM:chat_permission_request", reply_id: "r1",
@@ -697,7 +704,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
       }));
     });
     // 新权限请求 #2 到达：轮再次等待用户（头部回「等待工具确认」），但卡片必须立即可交互
-    await waitFor(() => expect(headText()).toContain("等待工具确认"));
+    await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
     // 第二个权限请求立即可交互：按钮可用、无「决定已派发」
     const item2 = (await screen.findByText("写入结果文件")).closest("li") as HTMLElement;
     const allow2 = within(item2).getByRole("button", { name: /本次允许 写入结果文件/ });
@@ -720,7 +727,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
-    await waitFor(() => expect(headText()).toContain("等待工具确认"));
+    await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
     fireEvent.click(await screen.findByRole("button", { name: /本次允许 读取文件/ }));
     fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
@@ -737,8 +744,8 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
       stub.emit(envelope("s-chat-1", "st-1", 4, { type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1"] }));
     });
     // #2 仍待决：轮仍在等待用户，头部不得误报「运行中」
-    await waitFor(() => expect(headText()).toContain("等待工具确认"));
-    expect(headText()).not.toContain("运行中");
+    await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
+    expect(statusLabel()).not.toBe("运行中");
   });
 
   it("C-1：resume 体态 conflict 时卡片保持可交互并提示，无准入重试入口", async () => {
@@ -787,7 +794,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
-    await waitFor(() => expect(headText()).toContain("运行中"));
+    await waitFor(() => expect(statusLabel()).toBe("运行中"));
     // 照既有对 Composer 的断言方式：busy 态呈现打断钮
     expect(screen.getByRole("button", { name: "打断当前轮" })).toBeInTheDocument();
   });
@@ -797,7 +804,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
-    await waitFor(() => expect(headText()).toContain("等待工具确认"));
+    await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
     expect(screen.getByRole("button", { name: "打断当前轮" })).toBeInTheDocument();
   });
 
@@ -806,7 +813,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
-    await waitFor(() => expect(headText()).toContain("空闲"));
+    await waitFor(() => expect(statusLabel()).toBeNull()); // 空闲：状态图标不渲染
     expect(screen.queryByRole("button", { name: "打断当前轮" })).toBeNull();
   });
 });

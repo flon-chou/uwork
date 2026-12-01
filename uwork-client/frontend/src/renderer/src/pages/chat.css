@@ -17,30 +17,28 @@
   padding: 8px 16px;
   border-bottom: 1px solid var(--uw-border-divider);
 }
-.uw-chat-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--uw-status-success-icon);
-  box-shadow: 0 0 0 2px var(--uw-status-success-bg);
-}
-.uw-chat-dot-idle {
-  background: var(--uw-text-quaternary);
-  box-shadow: 0 0 0 2px var(--uw-bg-subtle);
-}
 .uw-chat-title {
   font-size: var(--uw-text-base);
   font-weight: 600;
   color: var(--uw-text-primary);
 }
-.uw-chat-head-meta {
-  margin-left: 12px;
+/* 顶栏运行状态动画图标（2026-12-01 整改轮）：运行主色/等待确认警示/等待名额中性脉冲 */
+.uw-chat-status {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: var(--uw-space-1);
-  color: var(--uw-text-secondary);
-  font-size: var(--uw-text-xs);
+  font-size: var(--uw-text-md);
+  animation: uw-chat-status-pulse 1.6s var(--uw-ease) infinite;
+}
+.uw-chat-status.is-running { color: var(--uw-action-primary); }
+.uw-chat-status.is-warning { color: var(--uw-status-warning-icon); }
+.uw-chat-status.is-muted { color: var(--uw-text-tertiary); }
+@keyframes uw-chat-status-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .uw-chat-status { animation: none; }
 }
 .uw-chat-notice {
   display: flex;

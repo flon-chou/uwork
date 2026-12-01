@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { message, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Prompts, Welcome } from "@ant-design/x";
-import { ThunderboltOutlined } from "@ant-design/icons";
+import { ClockCircleOutlined, HourglassOutlined, LoadingOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { useLocation } from "react-router";
 import { fromHistory } from "./chat/fromHistory";
 import type { SafeHistorySnapshot } from "./chat/fromHistory";
@@ -32,13 +32,12 @@ import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
 import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
 import { ModelManagementModal } from "../components/models/ModelManagementModal";
-import { ModelIcon } from "../components/models/ModelIcon";
+import { WorkspaceIcon } from "../components/WorkspaceIcon";
 import {
   applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
 } from "../components/ModelPicker";
 import type { AttachmentView } from "../api";
 import { useLastModel, useLastPermissionMode, useModelCatalog } from "../queries/settings";
-import { useByokProviders } from "../queries/customModels";
 import { useOrgMe, useSidebarSessions } from "../queries/identity";
 import { useWorkspaceFolderQueries, useWorkspaces } from "../queries/workspace";
 import "./chat.css";
@@ -171,6 +170,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     : undefined;
   const effectiveSpaceId = sessionId === null ? spaceId : currentSessionSpaceId ?? spaceId;
   const selectedSpace = spaces.find((space) => space.id === effectiveSpaceId);
+  // 顶栏工作空间图标（2026-12-01 整改轮）：取选择器的完整空间元数据（含 icon/color）
+  const headerSpace = pickerSpaces.find((space) => space.id === effectiveSpaceId) ?? null;
   const currentSession = sidebarSession?.status === 200
     ? [...sidebarSession.by_session, ...sidebarSession.spaces.flatMap((space) => space.sessions)]
       .find((session) => session.session_id === sessionId)
@@ -180,11 +181,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     () => catalogUnavailable ? [] : applySpaceModelPolicy(modelsQuery.data?.models ?? [], selectedSpace),
     [modelsQuery.data, selectedSpace, catalogUnavailable],
   );
-  const headerModelId = currentSession?.model || modelId;
-  const headerModel = visibleModels.find((model) => model.model_id === headerModelId);
-  const providers = useByokProviders(headerModel?.source === "custom");
-  const headerIconUrl = headerModel?.icon_url
-    ?? providers.data?.find((item) => item.provider === headerModel?.provider)?.icon_url;
 
   // 草稿上下文（工作空间入口经 router state 带入 space/model；§6.2 草稿直达）
   useEffect(() => {
@@ -261,6 +257,14 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const roundRunning = ACTIVE_RUN_STATES.has(latestLifecycle);
   const awaitingPermission = latestLifecycle === "awaiting_permission";
   const waitingAdmission = latestLifecycle === "waiting_admission";
+  // 顶栏运行状态动画图标（2026-12-01 整改轮）：空闲不渲染；颜色/动效走 token（chat.css）
+  const statusIcon = awaitingPermission
+    ? { tone: "warning", label: "等待工具确认", icon: <ClockCircleOutlined /> }
+    : waitingAdmission
+      ? { tone: "muted", label: "等待可用名额", icon: <HourglassOutlined /> }
+      : roundRunning
+        ? { tone: "running", label: "运行中", icon: <LoadingOutlined /> }
+        : null;
   const billingOf = (message: ChatMessage | undefined): RoundSummary | undefined =>
     message?.billing === undefined ? undefined : message.billing as unknown as RoundSummary;
   const billingStatus = billingOf(latestAssistant?.message)?.status;
@@ -631,28 +635,21 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   return (
     <div className="uw-chat">
       <div className="uw-chat-head uw-drag">
-        <span className={`uw-chat-dot${roundRunning ? "" : " uw-chat-dot-idle"}`} aria-hidden="true" />
+        <WorkspaceIcon icon={headerSpace?.icon ?? null} color={headerSpace?.color ?? null} />
         <span className="uw-chat-title">{sessionId === null ? "新会话" : currentSession?.name || "新会话"}</span>
-        {sessionId !== null && (
-          <span className="uw-chat-head-meta">
-            {headerModel && (
-              <ModelIcon
-                iconUrl={headerIconUrl}
-                custom={headerModel.source === "custom"}
-                size={16}
-              />
-            )}
-            {historyModelId ?? currentSession?.model ?? modelId ?? "模型未知"}
-            {" · "}
-            {selectedSpace?.name ?? "任务默认工作空间"}
-            {" · "}
-            {editLocked ? editLockLabel : roundRunning ? (awaitingPermission ? "等待工具确认" : waitingAdmission ? "等待可用名额" : "运行中") : "空闲"}
-          </span>
-        )}
         {editLocked && (
           <Typography.Text type="warning" role="status" className="uw-chat-editing-banner">
             {editLockLabel}
           </Typography.Text>
+        )}
+        {statusIcon !== null && (
+          <span
+            className={`uw-chat-status is-${statusIcon.tone}`}
+            role="img"
+            aria-label={statusIcon.label}
+          >
+            {statusIcon.icon}
+          </span>
         )}
       </div>
       <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>

@@ -100,6 +100,8 @@ git worktree add .worktrees/capability-redesign-2026-11 -b feat/capability-redes
 
 **T7～T9 复核结果（2026-12-01，只复核不重做）**：1bcb76d 已交付且复核通过——运行 contrast.test.ts、CapabilityIcon.test.tsx、DetailDrawer.test.tsx、OverviewPage.test.tsx、ModelPages.test.tsx 共 5 文件 96 用例全绿；deepSeaGraphite #1F4FA6、CapabilityIcon/registry、DetailDrawer '100%'、概览四指标与健康带、渠道品牌卡均在 main。无真实缺口，未改动任何代码。
 
+**T10 执行结果（2026-12-01）**：RequestOptions 增 headers（Idempotency-Key）；catalog.ts 增外部来源全套类型与 7 个 API 函数；Tab 三类带图标；CapabilityCard 用 CapabilityIcon（icon_key→注册表→类型回退）＋标题点击进同一 Drawer；CapabilityCreateChooser 按 kind 分流（技能＝SkillHub/魔搭目录、连接器＝魔搭 MCP/手动 MCP/OpenAPI 禁用态带原因）；ExternalMarketModal 单层 Modal＋Checkbox 多选＋Pagination＋Collapse 行内预览＋逐项结果（sync/import/manual-mcp 三模式；手动表单零凭证值）；DetailDrawer 增来源 Tag（来源中文名/external_id/许可/上游版本）。样式守卫 A1 曾红（fontSize: 12 裸数字）→ 改 token.fontSizeSM 修到机制层。绿门＝console typecheck 0 错＋capability __tests__ 28 用例（多选/禁选原因/行内预览/逐项结果/Idempotency-Key 头/OpenAPI 禁用/图标回退/标题进 Drawer）＋styleGuard 过。
+
 **计划头部说明**：「REQUIRED SUB-SKILL executing-plans」与「未获授权不得 commit/worktree」被无人值守指令 §2.5 的显式预授权取代；其余约束全部有效。
 
 ---
@@ -721,24 +723,24 @@ Expected: PASS。
 - `searchExternalSkills/searchExternalConnectors/previewExternalSkill/previewExternalConnector/syncExternalSkills/importExternalConnectors/importMcp`。
 - `ExternalMarketModal` 单层 Modal，详情用 `Collapse/Card` 行内展开。
 
-- [ ] **Step 1: 写失败 API 与组件测试**
+- [x] **Step 1: 写失败 API 与组件测试**
 
 覆盖：请求携带 Idempotency-Key；三类 Tab 有图标；卡片图标回退；新建方式按 kind 展示；第三方目录多选、禁选原因、行内预览、逐项结果；OpenAPI 不渲染可点击入口。
 
-- [ ] **Step 2: 跑红**
+- [x] **Step 2: 跑红**
 
 Run: `cd uwork-console && pnpm exec vitest run src/domains/platform/capability/__tests__`
 Expected: FAIL。
 
-- [ ] **Step 3: 实现 API 与类型**
+- [x] **Step 3: 实现 API 与类型**
 
 `CapabilityVersion.capability_json` 增加 `icon_key/source`；`Capability` 增加 `source_*`；外部 DTO 与 error code 映射齐全；`request` 支持自定义 headers。
 
-- [ ] **Step 4: 实现页面**
+- [x] **Step 4: 实现页面**
 
 `CapabilityMarketPage` Tab 增加官方图标；`CapabilityCard` 使用 `CapabilityIcon`，标题与详情按钮进入同一 Drawer；`CapabilityCreateChooser` 按类型展示创建/上传/SkillHub/魔搭/MCP；`ExternalMarketModal` 使用 `Modal + Input + Checkbox + Pagination + Collapse`，不叠 Drawer；详情显示来源 Tag；上传文案改 `capability.json`。
 
-- [ ] **Step 5: 跑绿**
+- [x] **Step 5: 跑绿**
 
 Run: `cd uwork-console && pnpm exec vitest run src/domains/platform/capability/__tests__ && pnpm typecheck`
 Expected: PASS。

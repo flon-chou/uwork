@@ -1,0 +1,145 @@
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {render, screen, waitFor} from '@/test/render';
+import userEvent from '@testing-library/user-event';
+import {describe, expect, it, vi} from 'vitest';
+import ExternalMarketModal from '../ExternalMarketModal';
+
+function jsonResponse(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {'Content-Type': 'application/json'},
+  });
+}
+
+const SKILL_ITEMS = {
+  source: 'skillhub',
+  keyword: '',
+  page: 1,
+  total: 2,
+  items: [
+    {source: 'skillhub', external_id: 'demo-a', display_name: '演示A', publisher: 'uwork',
+      version: '1.0.0', summary: 's', license: 'MIT', icon_key: 'skillhub', exists: false},
+    {source: 'skillhub', external_id: 'demo-b', display_name: '演示B', publisher: 'uwork',
+      version: '1.1.0', summary: 's', license: 'MIT', icon_key: 'skillhub', exists: true},
+  ],
+};
+
+const MCP_ITEMS = {
+  keyword: '',
+  page: 1,
+  total: 2,
+  items: [
+    {publisher: 'org/std-mcp', display_name: '标准MCP', summary: 's', license: 'MIT',
+      icon_key: 'modelscope', env_keys: ['API_KEY'], tool_count: 2, config_available: true, exists: false},
+    {publisher: 'org/hosted-mcp', display_name: '托管MCP', summary: 's', license: 'MIT',
+      icon_key: 'modelscope', env_keys: [], tool_count: 1, config_available: false, exists: false},
+  ],
+};
+
+function renderModal(mode: 'skills-skillhub' | 'skills-modelscope' | 'modelscope-mcp' | 'manual-mcp') {
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  return render(
+    <QueryClientProvider client={client}>
+      <ExternalMarketModal mode={mode} open onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
+}
+
+describe('ExternalMarketModal', () => {
+  it('技能目录多选后同步携带 Idempotency-Key 并逐项呈现结果', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/external/skills/search')) {
+        return jsonResponse(200, SKILL_ITEMS);
+      }
+      if (url.includes('/external/skills/sync')) {
+        return jsonResponse(200, {
+          source: 'skillhub',
+          items: [
+            {external_id: 'demo-a', status: 'succeeded', capability_id: 'cap123456789', version: '1.0.0'},
+            {external_id: 'demo-b', status: 'failed', error_code: 'CAPABILITY_EXTERNAL_DUPLICATE',
+              error: '来源条目或名称已存在'},
+          ],
+        });
+      }
+      return jsonResponse(404, {status: 404});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderModal('skills-skillhub');
+
+    const checkboxA = await screen.findByRole('checkbox', {name: /演示A/});
+    await userEvent.click(checkboxA);
+    await userEvent.click(screen.getByRole('button', {name: '同步所选为草稿'}));
+
+    await waitFor(() => expect(screen.getByText('demo-a')).toBeInTheDocument());
+    // Idempotency-Key 头存在
+    const syncCall = fetchMock.mock.calls.find(
+      ([url]) => String(url).includes('/external/skills/sync'));
+    expect(syncCall).toBeDefined();
+    const headers = new Headers((syncCall![1] as RequestInit).headers);
+    expect(headers.get('Idempotency-Key')).toBeTruthy();
+    // 逐项结果：成功＋失败（CAPABILITY_EXTERNAL_DUPLICATE 文案）
+    expect(await screen.findByText('成功')).toBeInTheDocument();
+    expect(await screen.findByText(/来源条目或名称已存在/)).toBeInTheDocument();
+    expect(screen.getByText(/cap123456789/)).toBeInTheDocument();
+  });
+
+  it('魔搭 MCP 目录 hosted-only 禁选并给出原因', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(200, MCP_ITEMS));
+    vi.stubGlobal('fetch', fetchMock);
+    renderModal('modelscope-mcp');
+
+    const hosted = await screen.findByRole('checkbox', {name: /托管MCP/});
+    expect(hosted).toBeDisabled();
+    expect(screen.getByText(/hosted-only：缺权威 stdio 配置，禁选/)).toBeInTheDocument();
+    const standard = screen.getByRole('checkbox', {name: /标准MCP/});
+    expect(standard).not.toBeDisabled();
+  });
+
+  it('行内预览展开返回 SKILL.md 原文（不新增 Drawer）', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/external/skills/preview')) {
+        return jsonResponse(200, {source: 'skillhub', external_id: 'demo-a', display_name: '演示A',
+          skill_md: '# DEMO-MARKDOWN', raw_source: {}});
+      }
+      return jsonResponse(200, SKILL_ITEMS);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderModal('skills-skillhub');
+
+    await screen.findByRole('checkbox', {name: /演示A/});
+    await userEvent.click(screen.getAllByText('行内预览')[0]);
+    expect(await screen.findByText(/# DEMO-MARKDOWN/)).toBeInTheDocument();
+    // 单层 Modal：无 Drawer 角色
+    expect(screen.queryByRole('dialog', {name: /详情/})).toBeNull();
+  });
+
+  it('手动注册 MCP：stdio 表单只登记键名并携带 Idempotency-Key', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/import/mcp')) {
+        return jsonResponse(200, {source: 'mcp', items: [
+          {external_id: '', status: 'succeeded', capability_id: 'cap999999999', version: '1.0.0'}]});
+      }
+      return jsonResponse(404, {status: 404});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderModal('manual-mcp');
+
+    await screen.findByText('手动注册 MCP（草稿）');
+    await userEvent.type(screen.getByLabelText('名称'), '本地MCP');
+    await userEvent.type(screen.getByLabelText('启动命令'), 'npx');
+    await userEvent.type(screen.getByLabelText(/环境变量键名/), 'API_KEY');
+    await userEvent.click(screen.getByRole('button', {name: '注册为草稿'}));
+
+    const call = fetchMock.mock.calls.find(([url]) => String(url).includes('/import/mcp'));
+    const body = JSON.parse(String((call![1] as RequestInit).body));
+    expect(body.transport).toBe('stdio');
+    expect(body.env_keys).toEqual(['API_KEY']);
+    // 请求只含键名：无凭证值字段
+    expect(JSON.stringify(body)).not.toMatch(/api_value|secret_value|password/i);
+    const headers = new Headers((call![1] as RequestInit).headers);
+    expect(headers.get('Idempotency-Key')).toBeTruthy();
+  });
+});

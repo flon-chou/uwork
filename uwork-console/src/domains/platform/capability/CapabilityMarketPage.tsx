@@ -23,7 +23,11 @@ export default function CapabilityMarketPage() {
         onChange={key => setSearchParams({tab: key}, {replace: true})}
         items={CAPABILITY_TABS.map(item => ({
           key: item.tab,
-          label: item.label,
+          label: (
+            <span>
+              <item.icon aria-hidden="true" /> {item.label}
+            </span>
+          ),
           children: item.tab === 'plugins'
             ? <PluginPanel />
             : item.tab === 'skills'

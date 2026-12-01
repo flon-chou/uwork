@@ -9,7 +9,7 @@ import {
 } from '@/api/catalog';
 import {formatApiError} from '@/api/http';
 import {CapabilityCard, CapabilityNewCard} from './CapabilityCards';
-import CapabilityCreateModal from './CapabilityCreateModal';
+import CapabilityCreateChooser from './CapabilityCreateChooser';
 import CapabilityDetailDrawer from './CapabilityDetailDrawer';
 import {capabilityMeta} from './capabilityMeta';
 import VersionUploadWizard from '../catalog/VersionUploadWizard';
@@ -121,7 +121,7 @@ export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
           )}
         </>
       )}
-      <CapabilityCreateModal
+      <CapabilityCreateChooser
         kind={kind}
         open={createOpen}
         onClose={() => setCreateOpen(false)}

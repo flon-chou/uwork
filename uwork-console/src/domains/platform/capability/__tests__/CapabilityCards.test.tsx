@@ -24,6 +24,24 @@ const capability: Capability = {
 };
 
 describe('CapabilityCards', () => {
+  it('卡片渲染能力图标：无 icon_key 时按类型回退默认图标', () => {
+    render(<CapabilityCard capability={capability} onOpen={vi.fn()} onUpload={vi.fn()} />);
+
+    const icon = document.querySelector('.capability-icon');
+    expect(icon).not.toBeNull();
+    // 注册表无资产时回退类型图标（svg），不出现远程 <img>
+    expect(icon!.querySelector('img')).toBeNull();
+    expect(icon!.querySelector('svg')).not.toBeNull();
+  });
+
+  it('标题与详情按钮进入同一 Drawer（标题可点）', async () => {
+    const onOpen = vi.fn();
+    render(<CapabilityCard capability={capability} onOpen={onOpen} onUpload={vi.fn()} />);
+
+    await userEvent.click(screen.getByText('档案整理插件'));
+    expect(onOpen).toHaveBeenCalledWith(capability);
+  });
+
   it('卡片使用 article 语义并展示真实版本与摘要', () => {
     render(<CapabilityCard capability={capability} onOpen={vi.fn()} onUpload={vi.fn()} />);
 

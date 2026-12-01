@@ -121,7 +121,180 @@ export function capabilityErrorText(code?: string, detail?: string): string {
       return `同版本重复发布被拒（版本不可变）：${detail ?? ''}`;
     case 'CAPABILITY_NOT_FOUND':
       return '能力或版本不存在（或未发布）';
+    case 'CAPABILITY_ICON_KEY_INVALID':
+      return '图标键不在本地图标注册表（禁远程 URL）';
+    case 'CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE':
+      return '第三方来源不可用，请稍后重试';
+    case 'CAPABILITY_EXTERNAL_ITEM_NOT_FOUND':
+      return '外部条目不存在';
+    case 'CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED':
+      return '条目缺可导入连接配置或形态不受支持（hosted-only 禁选）';
+    case 'CAPABILITY_EXTERNAL_DUPLICATE':
+      return '来源条目或名称已存在（重复导入拒绝覆盖）';
+    case 'CAPABILITY_EXTERNAL_IMPORT_FAILED':
+      return `第三方导入失败：${detail ?? ''}`;
+    case 'CAPABILITY_CONNECTOR_CONFIG_INVALID':
+      return `连接器配置非法：${detail ?? ''}`;
+    case 'CAPABILITY_IDEMPOTENCY_CONFLICT':
+      return '同一幂等键对应不同请求，请更换 Idempotency-Key';
+    case 'CAPABILITY_IMPORT_IN_PROGRESS':
+      return '同一幂等请求仍在处理中，请稍后查看结果';
     default:
       return detail ?? '操作失败';
   }
+}
+
+// ---- 第三方来源 API（§3.17 目标契约；全部经服务端代理，前端不直连外部域名） ----
+
+export type ExternalSource = 'skillhub' | 'modelscope';
+
+export interface ExternalSkillItem {
+  source: ExternalSource;
+  external_id: string;
+  display_name: string;
+  publisher?: string | null;
+  version?: string | null;
+  summary?: string | null;
+  license?: string | null;
+  icon_key?: string | null;
+  exists: boolean;
+}
+
+export interface ExternalSkillSearchResult {
+  source: ExternalSource;
+  keyword: string;
+  page: number;
+  total: number;
+  items: ExternalSkillItem[];
+}
+
+export interface ExternalSkillPreview {
+  source: ExternalSource;
+  external_id: string;
+  display_name: string;
+  publisher?: string | null;
+  version?: string | null;
+  license?: string | null;
+  icon_key?: string | null;
+  skill_md?: string;
+  raw_source?: Record<string, unknown>;
+}
+
+export interface ExternalMcpItem {
+  publisher: string;
+  display_name?: string | null;
+  summary?: string | null;
+  license?: string | null;
+  icon_key?: string | null;
+  env_keys?: string[];
+  tool_count?: number;
+  config_available: boolean;
+  exists: boolean;
+}
+
+export interface ExternalMcpSearchResult {
+  keyword: string;
+  page: number;
+  total: number;
+  items: ExternalMcpItem[];
+}
+
+export interface ExternalMcpPreview {
+  publisher: string;
+  display_name?: string | null;
+  summary?: string | null;
+  license?: string | null;
+  icon_key?: string | null;
+  readme?: string;
+  command?: string;
+  args?: string[];
+  env_keys?: string[];
+  raw_source?: Record<string, unknown>;
+}
+
+/** 逐项同步/导入结果（§3.17：success/error/warning，部分失败不中断）。 */
+export interface ExternalSyncResultItem {
+  external_id: string;
+  status: 'succeeded' | 'failed';
+  capability_id?: string;
+  version?: string;
+  warning?: string;
+  error_code?: string;
+  error?: string;
+}
+
+export interface ExternalSyncResult {
+  source: string;
+  items: ExternalSyncResultItem[];
+}
+
+export function searchExternalSkills(
+  source: ExternalSource,
+  keyword: string,
+  page = 1,
+): Promise<ExternalSkillSearchResult> {
+  const params = new URLSearchParams({source, keyword, page: String(page)});
+  return request(`/api/v1/admin/capabilities/external/skills/search?${params}`);
+}
+
+export function previewExternalSkill(
+  source: ExternalSource,
+  externalId: string,
+): Promise<ExternalSkillPreview> {
+  const params = new URLSearchParams({source, external_id: externalId});
+  return request(`/api/v1/admin/capabilities/external/skills/preview?${params}`);
+}
+
+export function syncExternalSkills(
+  source: ExternalSource,
+  items: Array<{external_id: string; display_name?: string}>,
+  idempotencyKey: string,
+): Promise<ExternalSyncResult> {
+  return request('/api/v1/admin/capabilities/external/skills/sync', {
+    method: 'POST',
+    body: {source, items},
+    headers: {'Idempotency-Key': idempotencyKey},
+  });
+}
+
+export function searchExternalMcp(keyword: string, page = 1): Promise<ExternalMcpSearchResult> {
+  const params = new URLSearchParams({keyword, page: String(page)});
+  return request(`/api/v1/admin/capabilities/external/connectors/modelscope/search?${params}`);
+}
+
+export function previewExternalMcp(publisher: string): Promise<ExternalMcpPreview> {
+  const params = new URLSearchParams({publisher});
+  return request(`/api/v1/admin/capabilities/external/connectors/modelscope/preview?${params}`);
+}
+
+export function importExternalMcp(
+  items: Array<{publisher: string; display_name?: string; env_keys?: string[]}>,
+  idempotencyKey: string,
+): Promise<ExternalSyncResult> {
+  return request('/api/v1/admin/capabilities/external/connectors/modelscope/import', {
+    method: 'POST',
+    body: {items},
+    headers: {'Idempotency-Key': idempotencyKey},
+  });
+}
+
+/** 手动注册 MCP：只接收命令/URL/参数与环境变量键名，不接收凭证值。 */
+export function importManualMcp(
+  body: {
+    transport: 'stdio' | 'http';
+    display_name: string;
+    command?: string;
+    url?: string;
+    args?: string[];
+    env_keys?: string[];
+    header_keys?: string[];
+    permissions?: string[];
+  },
+  idempotencyKey: string,
+): Promise<ExternalSyncResult> {
+  return request('/api/v1/admin/capabilities/import/mcp', {
+    method: 'POST',
+    body,
+    headers: {'Idempotency-Key': idempotencyKey},
+  });
 }

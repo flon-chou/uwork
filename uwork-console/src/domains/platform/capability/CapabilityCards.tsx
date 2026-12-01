@@ -1,5 +1,6 @@
 import {Button, Card, Flex, Tag, Typography, theme} from 'antd';
 import type {Capability, CapabilityKind, CapabilityVersion} from '@/api/catalog';
+import CapabilityIcon from '@/components/CapabilityIcon';
 import StatusTag from '@/components/StatusTag';
 import {capabilityMeta} from './capabilityMeta';
 
@@ -34,12 +35,27 @@ export function CapabilityCard({
               <Tag color={meta.color}>{meta.label}</Tag>
               <StatusTag status={capability.status} />
             </Flex>
-            <Typography.Title
-              level={2}
-              ellipsis
-              style={{fontSize: token.fontSizeLG, lineHeight: 1.4, margin: 0}}>
-              {capability.display_name}
-            </Typography.Title>
+            {/* 图标解析顺序（§3.17）：icon_key → 已知发布者品牌图标 → 类型默认图标（组件内回退） */}
+            <Flex align="center" gap={token.marginSM}>
+              <CapabilityIcon
+                iconKey={latest?.capability_json?.icon_key ?? null}
+                kind={capability.kind}
+                size={40}
+              />
+              {/* 标题与详情按钮进入同一 Drawer */}
+              <Typography.Title
+                level={2}
+                ellipsis
+                onClick={() => onOpen(capability)}
+                style={{
+                  fontSize: token.fontSizeLG,
+                  lineHeight: 1.4,
+                  margin: 0,
+                  cursor: 'pointer',
+                  minWidth: 0}}>
+                {capability.display_name}
+              </Typography.Title>
+            </Flex>
             <Typography.Text type="secondary">发布者：{capability.publisher}</Typography.Text>
           </Flex>
           {latest && <Tag style={{marginInlineEnd: 0}}>v{latest.version}</Tag>}

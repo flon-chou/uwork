@@ -65,6 +65,9 @@ const uworkStub: Window["uwork"] = {
   settings: {
     getAppearance: () => Promise.resolve({ mode: "system" }),
     setAppearance: () => Promise.resolve({ mode: "system" }),
+    models: () => Promise.resolve({ overlay_available: true, models: [] }),
+    getLastModel: () => Promise.resolve({ model_id: null }),
+    setLastModel: () => Promise.resolve({ ok: true }),
   },
   customModels: {
     list: () => Promise.resolve({ status: 200, body: { custom_models: [] } }),
@@ -100,6 +103,9 @@ const uworkStub: Window["uwork"] = {
     listArchivedSessions: () => ok({ archived: [] }),
     archiveSession: () => ok({}),
     restoreSession: () => ok({}),
+    // Task 18：永久删除桥成员（新面必选，空态 stub 补形）
+    deleteSession: () => ok({}),
+    deleteSpace: () => ok({}),
     folders: () => ok({ folders: [] }),
     bindFolder: () => ok({}),
     setPrimary: () => ok({}),
@@ -108,18 +114,23 @@ const uworkStub: Window["uwork"] = {
     deleteMemory: () => ok({}),
     dream: () => ok({ ran: false, reason: "stub" }),
   },
-  // 阶段 5 T-a07＋H-4：会话工作台（追加 enter——创建/复用会话入口）
+  // 阶段 5 T-a07 → 聊天窗口重设计 Task 12：chat 桥新面（AppShell/ChatWorkspace 消费；空态即可）
   chat: {
-    prepareDraft: () => Promise.resolve({ status: 200 }),
-    ensureSession: () => Promise.resolve({ status: 200, session_id: "sess-stub", agent_id: "agent-stub" }),
     open: () => Promise.resolve({ ok: true }),
     close: () => Promise.resolve({ ok: true }),
-    history: () => ok({ messages: [], event_cursor: null, is_running: false, has_more: false }),
+    history: () => ok({ messages: [], event_cursor: null, has_more: false }),
     setModel: () => ok({ status: "applied" }),
-    modelConfig: () => ok({ config: { type: "uwork_gateway_credential", credential_id: "cred", model: "model-a", parameters: {} } }),
-    send: () => ok({}),
+    send: () => ok({ status: "prepared" }),
     interrupt: () => ok({ settled: true }),
-    onEvent: () => () => {},
+    snapshot: () => Promise.resolve({ status: 404, body: { detail: "none" } }),
+    getRound: () => ok({ detail: "none" }),
+    resume: () => ok({}),
+    reconcile: () => ok({}),
+    // Task 16：编辑截断重发桥成员（新面必选，空态 stub 补形）
+    editAndResend: () => ok({ status: "accepted" }),
+    pendingDispatches: () => ok({ dispatches: [] }),
+    attachReady: () => Promise.resolve({ ok: true, count: 0 }),
+    onStream: () => () => {},
     // US-CLI-16 侧栏两组列表（AppShell/SessionTree 消费；空态即可）
     listSessions: () => Promise.resolve({ status: 200, by_session: [], spaces: [] }),
   },

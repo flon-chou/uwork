@@ -1,14 +1,13 @@
 // T-d04（US-CLI-43 轮次消耗展示·明细页半边）：GET /api/v1/me/ledger（§5.9 登记）——
 // 类型区分（发放/消费/过期/平台尾差单列不混入消费）、estimated/final 精度标注、
 // 展示层整数向上取整（不改账本精度）、事件外调用单列（「含记忆整理 X 积分」位）。
-// Chat 页轮次消耗尾部由泳道 a Chat.tsx 承载（未并回——挂接点见组件注释，报告注明移交）。
+// 聊天窗口重设计后轮次尾部无「消耗明细」链接（旧 RoundCostTail 已删），账本唯一入口在计费页。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BillingPage } from "../../pages/billing/BillingPage";
-import { RoundCostTail } from "../LedgerTable";
 import { authStore } from "../../authStore";
 import type { AuthCallResult } from "../../api";
 
@@ -126,11 +125,8 @@ describe("消费明细页（T-d04 半边）", () => {
     expect(within(usageRow).queryByText("记忆整理")).not.toBeInTheDocument();
   });
 
-  it("轮次尾部只提供消耗明细链接，不显示永不结算状态", () => {
-    render(<RoundCostTail />);
-    expect(screen.getByRole("link", { name: "消耗明细" })).toHaveAttribute("href", "/billing?tab=usage");
-    expect(screen.queryByText(/结算中/)).toBeNull();
-  });
+  // 旧「轮次尾部消耗明细链接」用例随 RoundCostTail 删除：新红线（轮尾无链接）
+  // 已由 pages/chat/__tests__/roundSummary.test.tsx「无消耗明细链接」断言承接。
 
   it("分页信息展示（page/size/total）", async () => {
     stubLedger(

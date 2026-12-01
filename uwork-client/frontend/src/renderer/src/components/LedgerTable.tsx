@@ -3,8 +3,8 @@
  * 类型区分（发放/消费/过期/调整；平台尾差单列不混入消费）、precision 精度标注
  * （在途估算/最终实测）、展示层整数向上取整（§5.2.1，不改账本精度）、
  * 事件外调用单列（ref_type 映射辅助调用：记忆整理/压缩/标题/嵌入/重排/转写）。
- * Chat 页轮次消耗尾部＝同一 reply_id 结算批次口径（泳道 a Chat.tsx 挂接：
- * <RoundCostTail replyId=… /> 形态由统筹接线，本表承担明细页半边）。
+ * 聊天窗口重设计（2026-11-29）后轮次尾部不显示「消耗明细」链接，账本唯一入口
+ * 在计费页（client-ui §9）；旧 RoundCostTail 链接组件已随旧口径删除。
  */
 
 import { useState, type HTMLAttributes } from "react";
@@ -63,10 +63,6 @@ const COLUMNS: ColumnsType<LedgerEntryView> = [
     },
   },
 ];
-
-export function RoundCostTail() {
-  return <a className="uw-round-cost" href="/billing?tab=usage">消耗明细</a>;
-}
 
 export function LedgerTable({ initialData }: { initialData?: LedgerView }) {
   const [page, setPage] = useState(0);

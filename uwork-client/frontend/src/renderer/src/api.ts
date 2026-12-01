@@ -1,7 +1,7 @@
 /** window.uwork IPC 面类型与调用封装（消费方自持类型，ADR-022；渲染层零 electron 导入）。 */
 
 import { errorMessage } from "./copy/errors";
-import type { StreamEvent } from "../../shared/chat-events";
+import type { StreamEnvelope } from "../../shared/chat-events";
 
 export interface AuthConfig {
   version: number;
@@ -45,6 +45,46 @@ export interface ChatSendResult {
   code?: string;
   detail?: string;
   body: Record<string, unknown>;
+}
+
+/** 编辑截断重发命令（Task 15 端点载荷；client_message_id 由 renderer 确认时新生成，
+ * 不扩展 SendCommand、不把 target 塞进普通 send，§9.1）。 */
+export interface EditResendCommand {
+  client_message_id: string;
+  session_id: string;
+  target_message_id: string;
+  payload: { text: string; model_id: string; attachment_ids?: string[] };
+}
+
+/** 编辑重发受理结果（DispatchRecord 投影；status∈prepared|dispatching|accepted|unknown，
+ * 409 CHAT_EDIT_CONFLICT/CHAT_DISPATCH_CONFLICT 与 422/502 原样透传）。 */
+export interface EditResendResult {
+  status: number;
+  body: {
+    status?: string;
+    client_message_id?: string;
+    queue_item_id?: string | null;
+    error_code?: string | null;
+    [key: string]: unknown;
+  };
+  code?: string;
+  detail?: string;
+}
+
+/** 发送/编辑 dispatch 行投影（内核 DispatchRecord；GET pending 的 body.dispatches 元素，
+ * 新建/放弃草稿的 pending 守卫按 status∈{dispatching,accepted,unknown} 拦截清理，§7.1）。 */
+export interface PendingDispatchView {
+  client_message_id: string;
+  owner_type: "draft" | "session" | string;
+  owner_id: string;
+  operation: "send" | "edit_resend" | string;
+  status: "prepared" | "dispatching" | "accepted" | "unknown" | string;
+  session_id?: string | null;
+  agent_id?: string | null;
+  queue_item_id?: string | null;
+  reply_id?: string | null;
+  error_code?: string | null;
+  [key: string]: unknown;
 }
 
 export interface WorkspaceCreateOptions {
@@ -91,6 +131,57 @@ export interface CustomModelCreateInput {
   context_size: number;
   supports_thinking: boolean;
   api_key: string;
+}
+
+// —— 附件域（聊天窗口重设计 Task 9；§13/§4：消费方自持类型，ADR-022）——
+
+/** 附件 owner（draft/session 二选一；同一时刻只属于一个 owner）。 */
+export interface AttachmentOwnerRef {
+  owner_type: "draft" | "session";
+  owner_id: string;
+}
+
+/** 附件安全元数据（renderer 唯一可见形态；路径/nonce/file_identity 不出 main，§13.1）。 */
+export interface AttachmentView {
+  attachment_id: string;
+  name: string;
+  size: number;
+  mime: string;
+  status: "selected" | "validating" | "ask_required" | "ready" | "attached" | "checking" |
+  "stale" | "denied" | "removed" | string;
+  owner?: AttachmentOwnerRef;
+}
+
+/** 附件选择/投喂结果（directories 为目录名列表：directory_detected 引导绑定空间，US-CLI-12）。 */
+export interface AttachmentPickResult {
+  status: number;
+  canceled: boolean;
+  attachments: AttachmentView[];
+  directories: string[];
+  detail?: string;
+}
+
+/** 预览开启结果：ask_required 先返回确认意图；确认后返回内置预览 URL 或 html 沙箱窗口标记。 */
+export interface AttachmentPreviewResult {
+  status: number;
+  requires_confirm?: boolean;
+  attachment?: AttachmentView;
+  ok?: boolean;
+  preview_kind?: "image" | "text" | "markdown" | "pdf" | "html" | "other";
+  preview_url?: string;
+  preview_session_id?: string;
+  code?: string;
+  detail?: string;
+}
+
+/** 系统打开结果（exact path 不出 main）。 */
+export interface AttachmentSystemOpenResult {
+  status: number;
+  requires_confirm?: boolean;
+  attachment?: AttachmentView;
+  ok?: boolean;
+  code?: string;
+  detail?: string;
 }
 
 interface UworkBridge {
@@ -216,6 +307,10 @@ interface UworkBridge {
     listArchivedSessions: () => Promise<AuthCallResult>;
     archiveSession: (sessionId: string) => Promise<AuthCallResult>;
     restoreSession: (sessionId: string) => Promise<AuthCallResult>;
+    // Task 18：永久删除（内核 DELETE /v1/sessions|/v1/spaces 代理；204 即成功，
+    // 无 DeleteResult；blocked→409 带 extra.reason，可重试失败→503）
+    deleteSession: (sessionId: string) => Promise<AuthCallResult>;
+    deleteSpace: (spaceId: string) => Promise<AuthCallResult>;
     // 阶段 5 T-a03：文件夹绑定域（追加段）
     folders: (spaceId: string) => Promise<AuthCallResult>;
     bindFolder: (spaceId: string, realPath: string, confirmed: boolean) => Promise<AuthCallResult>;
@@ -226,27 +321,31 @@ interface UworkBridge {
     deleteMemory: (spaceId: string, memoryId: string) => Promise<AuthCallResult>;
     dream: (spaceId: string) => Promise<AuthCallResult>;
   };
-  // 阶段 5 T-a07＋H-4 生产接线：会话工作台（enter＝创建/复用会话；SSE 通道＋发送＋打断；§8.13）
+  // 阶段 5 T-a07 → 聊天窗口重设计 Task 10/12：chat 域＝内核产品代理＋官方 SSE 代际 relay。
+  // T12 已收敛：prepareDraft/ensureSession/modelConfig 与旧 (sessionId,event) onEvent 删除；
+  // open/close/history/send/setModel 只留新形状；Task 10 新面收敛为必选（ADR-022 消费方自持）。
   chat: {
-    prepareDraft: (options?: { spaceId?: string; modelId?: string }) => Promise<{
-      status: number; spaceId?: string; modelId?: string;
-    }>;
-    ensureSession: (input: { draftId: string; spaceId?: string; modelId: string }) => Promise<{
-      status: number; session_id?: string; agent_id?: string; detail?: string;
-    }>;
-    open: (sessionId: string, agentId: string, after?: string | null) => Promise<{ ok: boolean }>;
-    close: (sessionId: string) => Promise<{ ok: boolean }>;
-    history: (input: { sessionId: string; agentId: string; before?: string }) => Promise<AuthCallResult>;
-    setModel: (input: { sessionId: string; config: Record<string, unknown> }) => Promise<AuthCallResult>;
-    modelConfig: (modelId: string) => Promise<AuthCallResult>;
+    /** 后台官方 SSE：响应头后返回 {ok, stream_id}。 */
+    open: (input: {
+      session_id: string; agent_id: string; after?: string | null;
+    }) => Promise<{ ok: boolean; stream_id?: string }>;
+    close: (input: { sessionId: string }) => Promise<{ ok: boolean }>;
+    history: (input: {
+      sessionId: string; before?: string; limit?: number;
+    }) => Promise<AuthCallResult>;
+    /** 模型切换：只传 {model_id}，凭据配置不出 main（五态 200/409/422/404/502）。 */
+    setModel: (input: { sessionId: string; model_id: string }) => Promise<AuthCallResult>;
+    /** 单次幂等发送（内核 POST /v1/chat/send；unknown 由 renderer 显式 reconcile）。 */
     send: (input: {
-      sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
+      client_message_id: string;
+      owner_type: "draft" | "session";
+      owner_id: string;
+      payload: { text: string; model_id: string; space_id?: string; attachment_ids?: string[] };
     }) => Promise<ChatSendResult>;
     interrupt: (sessionId: string, agentId: string) => Promise<AuthCallResult>;
-    onEvent: (
-      listener: (sessionId: string, event: StreamEvent) => void,
-    ) => () => void;
-    // 侧栏两组列表数据（US-CLI-16；§8.6 界面分组）：主进程聚合官方会话×内核空间/绑定。
+    // 外链白名单（Task 9；显式点击统一入口，仅 http/https/mailto）
+    openExternal?: (url: string) => Promise<{ status: number; body: { ok: boolean; detail?: string } }>;
+    // 侧栏两组列表数据（US-CLI-16；§8.6 界面分组）：内核 /v1/chat/sessions 聚合＋composeSidebar。
     // status≠200（未登录/内核不可达）时渲染层按「不可用」处理，不当作空列表。
     listSessions: () => Promise<{
       status: number;
@@ -254,6 +353,61 @@ interface UworkBridge {
       by_session: SidebarSessionView[];
       spaces: SidebarSpaceView[];
     }>;
+    // —— Task 10 安全投影面（必选形）——
+    /** 内核快照＋安全投影（工具正文/路径已剥离；SafeSnapshot 形由 pages/chat 自持，ADR-022）。 */
+    snapshot: (sessionId: string) => Promise<{ status: number; body: Record<string, unknown> }>;
+    /** 轮读聚合（GET /v1/chat/{id}/rounds/{reply_id} 纯代理）。 */
+    getRound: (sessionId: string, replyId: string) => Promise<AuthCallResult>;
+    /** HITL 原子 resume（decisions 只含 tool_call_id/request_digest/confirmed）。 */
+    resume: (input: {
+      session_id: string; agent_id: string; reply_id: string;
+      decisions: Array<{ tool_call_id: string; request_digest: string; confirmed: boolean }>;
+    }) => Promise<AuthCallResult>;
+    /** 发送 unknown 显式对账（POST /v1/chat/dispatches/{id}/reconcile）。 */
+    reconcile: (clientMessageId: string) => Promise<AuthCallResult>;
+    /** 编辑截断重发（Task 15 端点；请求期间不乐观截断，unknown 由 renderer 周期重读 snapshot 收口）。 */
+    editAndResend: (input: EditResendCommand) => Promise<EditResendResult>;
+    /** 重启后未完成发送/编辑核对（body.dispatches 为 DispatchRecord 行投影，PendingDispatchView）。 */
+    pendingDispatches: (
+      ownerType: "draft" | "session",
+      ownerId: string,
+    ) => Promise<AuthCallResult>;
+    /** attach 登记：冲刷该代际在 open 与 attachReady 之间的缓冲事件。 */
+    attachReady: (streamId: string) => Promise<{ ok: boolean; count?: number }>;
+    /** 安全事件订阅：投影后的 StreamEnvelope（stream_id/seq/event_id，§6.3）。 */
+    onStream: (listener: (envelope: StreamEnvelope) => void) => () => void;
+  };
+
+  // 聊天窗口重设计 Task 9：附件域（白名单 IPC；主进程持有路径与 grant，renderer 只见安全元数据；
+  // 可选形——消费方保留缺桥显式提示分支，与 settings/kb 追加段同制）
+  attachments?: {
+    setOwner: (owner: AttachmentOwnerRef) => Promise<{ status: number; body: { ok: boolean } }>;
+    clearOwner: () => Promise<{ status: number; body: { ok: boolean } }>;
+    pick: () => Promise<AttachmentPickResult>;
+    list: () => Promise<{ status: number; body: { attachments: AttachmentView[] }; detail?: string }>;
+    validate: (attachmentId: string) =>
+      Promise<{ status: number; body: { attachment?: AttachmentView }; detail?: string }>;
+    remove: (attachmentId: string) => Promise<{ status: number; body: Record<string, unknown> }>;
+    cleanupOwner: () => Promise<{ status: number; body: Record<string, unknown> }>;
+    confirmAdd: (attachmentId: string) => Promise<{
+      status: number;
+      body: { ok: boolean; attachments: AttachmentView[] };
+      code?: string;
+    }>;
+    preview: (attachmentId: string) => Promise<AttachmentPreviewResult>;
+    confirmPreview: (attachmentId: string) => Promise<AttachmentPreviewResult>;
+    /** 内置预览关闭通道（main 删预览会话表项即撤销授权面；幂等）。 */
+    closePreview: (previewSessionId: string) => Promise<{ status: number; body: { ok: boolean } }>;
+    openSystem: (attachmentId: string) => Promise<AttachmentSystemOpenResult>;
+    confirmSystemOpen: (attachmentId: string) => Promise<AttachmentSystemOpenResult>;
+    /** 预览联网单次授权（仅 http/https；main 校验 DNS/私网并受限抓取，正文经 uwork-preview 通道返回）。 */
+    grantPreviewNetwork: (previewSessionId: string, url: string) => Promise<{
+      status: number;
+      body: { ok?: boolean; proxy_url?: string; code?: string; detail?: unknown };
+      code?: string;
+    }>;
+    /** 附件清单变更广播（登记/移除/确认添加/清理后触发）。 */
+    onChanged: (listener: () => void) => () => void;
   };
 
   // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC；
@@ -274,7 +428,8 @@ export interface KbListResult {
   kbs: KbCard[];
 }
 
-/** 侧栏会话行视图（主进程聚合官方会话记录）。 */
+/** 侧栏会话行视图（内核 GET /v1/chat/sessions 聚合＋main composeSidebar；
+ * delete_block_reason=in_flight/editing/settling/null 供删除置灰展示）。 */
 export interface SidebarSessionView {
   session_id: string;
   agent_id: string;
@@ -282,15 +437,17 @@ export interface SidebarSessionView {
   updated_at: string;
   status: "idle" | "running" | "awaiting_confirmation";
   model: string;
+  delete_block_reason?: string | null;
 }
 
-/** 侧栏空间节点视图（含该空间会话；US-CLI-16 下组）。 */
+/** 侧栏空间节点视图（含该空间会话；US-CLI-16 下组；session_count 为内核透传计数）。 */
 export interface SidebarSpaceView {
   space_id: string;
   name: string;
   icon: string | null;
   color: string | null;
   sessions: SidebarSessionView[];
+  session_count?: number;
 }
 
 export interface KbCard {
@@ -520,7 +677,8 @@ export interface OrderView {
 
 export const authApi = (): UworkBridge["auth"] => window.uwork.auth;
 
-/** 工作空间行（内核 GET /v1/spaces 投影；kind 供左侧两组分组，§8.6）。 */
+/** 工作空间行（内核 GET /v1/spaces 投影；kind 供左侧两组分组，§8.6）。
+ * session_count＝内核透传计数（含已归档会话，删除确认展示口径 §14.6）。 */
 export interface SpaceRowView {
   id: string;
   name: string;
@@ -532,6 +690,7 @@ export interface SpaceRowView {
   icon: string | null;
   color: string | null;
   updated_at: string;
+  session_count?: number;
 }
 
 /** 空间文件夹行（内核 GET /v1/spaces/{id}/folders 投影；available=换机探测派生位）。 */

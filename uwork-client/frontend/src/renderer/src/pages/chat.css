@@ -68,6 +68,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--uw-space-4);
+  /* 阅读列容器查询基准（§18：响应式以列宽为准，200% 缩放不破版） */
+  container-type: inline-size;
 }
 .uw-chat-col > .ant-bubble-list {
   flex: 1;
@@ -161,18 +163,224 @@
   font-size: var(--uw-text-sm);
 }
 
-.uw-round-cost {
-  display: block;
-  text-align: right;
-  font-size: var(--uw-text-xs);
-  color: var(--uw-text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
 .uw-chat-model-notice {
   display: block;
   width: min(860px, 100%);
   margin: 4px auto 10px;
   padding: 0 var(--uw-chat-inline);
   font-size: var(--uw-text-xs);
+}
+/* —— Task 12：权限卡／轮次账本／附件／终态弱文字／用户消息操作 —— */
+.uw-chat-terminal {
+  display: block;
+  font-size: var(--uw-text-sm);
+}
+.uw-chat-editing-banner {
+  margin-left: auto;
+  font-size: var(--uw-text-xs);
+}
+.uw-chat-user-blocks .uw-chat-user-actions {
+  display: flex;
+  gap: var(--uw-space-2);
+  justify-content: flex-end;
+  margin-top: var(--uw-space-1);
+}
+.uw-chat-user-action {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: var(--uw-radius-sm);
+  font-size: var(--uw-text-xs);
+  color: inherit;
+  opacity: 0.72;
+  cursor: pointer;
+}
+.uw-chat-user-action:hover {
+  background: var(--uw-hover-brand);
+  opacity: 1;
+}
+.uw-chat-assistant-blocks .uw-chat-notice {
+  font-size: var(--uw-text-sm);
+}
+
+/* 权限卡：同 reply 一个面板、逐工具一项 */
+.uw-permission-card {
+  margin-top: var(--uw-space-2);
+  padding: var(--uw-space-3);
+  border: 1px solid var(--uw-border-default);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-container);
+}
+.uw-permission-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--uw-space-2);
+}
+.uw-permission-expire {
+  font-variant-numeric: tabular-nums;
+}
+.uw-permission-list {
+  margin: var(--uw-space-2) 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+}
+.uw-permission-item {
+  padding: var(--uw-space-2);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+}
+.uw-permission-item-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--uw-space-2);
+}
+.uw-permission-summary {
+  font-size: var(--uw-text-sm);
+}
+.uw-permission-actions {
+  display: flex;
+  gap: var(--uw-space-2);
+}
+.uw-permission-reject.is-selected {
+  border-color: var(--uw-status-error-border);
+  color: var(--uw-status-error-text);
+  background: var(--uw-status-error-bg);
+}
+.uw-permission-card-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+}
+
+/* 轮次账本：气泡内弱文字，无跳转链接 */
+.uw-round-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  margin-top: var(--uw-space-2);
+  font-size: var(--uw-text-xs);
+}
+.uw-round-summary-source {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 附件：输入区清单与消息区 FileCard 行 */
+.uw-composer-attachments {
+  padding: 0 var(--uw-space-1);
+}
+.uw-attachment-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+}
+.uw-attachment-messages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+}
+.uw-attachment-message-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+}
+.uw-attachment-message-actions {
+  display: flex;
+  gap: var(--uw-space-1);
+}
+
+/* —— UI 修正轮 U-3：助手气泡内块容器节奏统一（§18 token；宽度约束在阅读列内） —— */
+.uw-chat-blocks {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--uw-space-2);
+  max-width: 100%;
+  min-width: 0;
+}
+.uw-chat-block {
+  max-width: 100%;
+  min-width: 0;
+}
+.uw-chat-assistant-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  max-width: 100%;
+  min-width: 0;
+}
+/* 思考块容器：弱描边＋弱底色，折叠条与正文同节奏（官方折叠原语，不加嵌套） */
+.uw-chat .ant-think {
+  max-width: 100%;
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-subtle);
+}
+/* 工具链单步卡：宽度约束（圆角描边沿官方默认，不改结构） */
+.uw-chat .ant-thought-chain,
+.uw-chat .ant-thought-chain-item {
+  max-width: 100%;
+  min-width: 0;
+}
+/* markdown 渲染面：不越阅读列（min-width:0 允许代码/表格内滚收缩） */
+.uw-chat .x-markdown {
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* —— UI 修正轮 U-1：历史触顶自动加载顶部轻提示（细条文字，非按钮） —— */
+.uw-chat-earlier-status {
+  flex: none;
+  padding: var(--uw-space-1) 0;
+  text-align: center;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+
+/* —— Task 13：XMarkdown 渲染面（§15/§18；零色值字面量，色轴全部走 token） —— */
+/* 用户消息操作：可达性兜底（全局 :focus-visible 已有环，这里只调触达面积） */
+.uw-chat-user-action {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+/* 围栏代码：内部滚动，长代码不撑破气泡（U-3：max-width 修全宽出血） */
+.uw-chat .uw-chat-md-code {
+  max-height: 320px;
+  max-width: 100%;
+  margin: var(--uw-space-2) 0;
+  overflow: auto;
+}
+.uw-chat .uw-chat-md-code code {
+  white-space: pre;
+}
+
+/* GFM 表格：横向内部滚动（200% 缩放可用，不撑破阅读列） */
+.uw-chat .x-markdown table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* 远程图片屏蔽占位：弱化文字（状态不依赖纯颜色，附文字通道） */
+.uw-chat .uw-chat-md-img-blocked {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-sm);
+}
+
+/* 窄列（≤640px）：压缩内边距，阅读列与输入卡同宽缩进保持一致 */
+@container (max-width: 640px) {
+  .uw-chat-body {
+    padding-left: var(--uw-space-2);
+    padding-right: var(--uw-space-2);
+  }
 }

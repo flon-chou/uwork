@@ -45,6 +45,52 @@ export function describeError(result: AuthCallResult): DescribedError {
 
 export const errorMessage = (result: AuthCallResult): string => describeError(result).message;
 
+// —— Task 18：任务/工作空间永久删除的置灰与失败文案（§14.6）——
+// 本地投影 delete_block_reason 与端点 409 extra.reason 同名（in_flight/editing/settling）；
+// 前端投影只做置灰提示，删除资格最终裁决在删除端点。
+
+/** 删除入口置灰短标签（菜单项「删除（×××）」用）。 */
+const DELETE_BLOCK_LABELS: Record<string, string> = {
+  in_flight: "会话进行中",
+  editing: "正在编辑",
+  settling: "正在结算",
+};
+
+/** 删除被拒的完整提示（按 reason/错误码映射为可理解文案）。 */
+const DELETE_BLOCK_MESSAGES: Record<string, string> = {
+  in_flight: "会话仍在进行中，结束后才能删除。",
+  editing: "正在编辑重发，完成或取消后才能删除。",
+  settling: "正在结算，结算完成后才能删除。",
+  managed: "该任务由专家团等外部托管，不能在此删除。",
+};
+
+/** 删除入口置灰短标签；未知原因落兜底文案「暂不能删除」，不回显未知枚举。 */
+export function deleteBlockLabel(reason: string): string {
+  return DELETE_BLOCK_LABELS[reason] ?? "暂不能删除";
+}
+
+function deleteBlockReasonOf(result: AuthCallResult): string | null {
+  const detail = result.body.detail;
+  if (typeof detail === "object" && detail !== null) {
+    const reason = (detail as Record<string, unknown>).reason;
+    if (typeof reason === "string" && reason !== "") return reason;
+  }
+  return null;
+}
+
+/** 永久删除失败的产品文案（409 阻塞按 reason 映射；503 可重试；其余按错误码兜底）。 */
+export function deleteBlockedMessage(result: AuthCallResult): string {
+  if (result.status === 503) return "删除未完成，请稍后重试。";
+  const reason = deleteBlockReasonOf(result);
+  if (reason !== null && DELETE_BLOCK_MESSAGES[reason] !== undefined) {
+    return DELETE_BLOCK_MESSAGES[reason];
+  }
+  const code = codeOf(result);
+  if (code === "MANAGED_SESSION_DELETE_FORBIDDEN") return DELETE_BLOCK_MESSAGES.managed;
+  if (code === "SPACE_DELETE_FORBIDDEN") return "默认工作空间不可删除，只能归档。";
+  return "删除未完成，请稍后重试。";
+}
+
 export function chatSendMessage(result: { code?: string; detail?: string }): string {
   if (result.code === "CHAT_RESULT_UNKNOWN") return MESSAGES.CHAT_RESULT_UNKNOWN;
   if (result.code === "CHAT_BIND_FAILED") return MESSAGES.CHAT_BIND_FAILED;

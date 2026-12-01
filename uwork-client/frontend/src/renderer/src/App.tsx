@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Navigate, Route, Routes, useNavigate, useParams } from "react-router";
+import { Navigate, Route, Routes, useNavigate } from "react-router";
 import { Alert, Button } from "antd";
 import { Login } from "./pages/Login";
 import { Forgot } from "./pages/Forgot";
@@ -12,8 +12,8 @@ import { BillingPage } from "./pages/billing/BillingPage";
 import { Settings } from "./pages/Settings";
 // 阶段 5 T-d09：离线横幅（断网边界提示；登录态在外壳主卡内常挂）
 import { OfflineBanner } from "./components/OfflineBanner";
-// 阶段 5 T-a07：会话工作台（AntD X 消息流＋打断）
-import { Chat } from "./pages/Chat";
+// 阶段 5 T-a07 → 聊天窗口重设计 Task 12：聊天工作台唯一路由元素（/chat/*）
+import ChatWorkspace from "./pages/chat/ChatWorkspace";
 import Knowledge from "./pages/Knowledge";
 import Capabilities from "./pages/Capabilities";
 import Experts from "./pages/Experts";
@@ -24,17 +24,6 @@ import { AppShell } from "./components/AppShell";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
 import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
-
-/** T-a07：路由参数→Chat props 适配（sessionId/agentId 由导航态携带）。 */
-function ChatRouteWithParams() {
-  const params = useParams();
-  return (
-    <Chat
-      sessionId={params.sessionId ?? null}
-      agentId={params.agentId ?? null}
-    />
-  );
-}
 
 /** 游客框（计费页公开浏览）：slim 顶栏＋页面容器，无侧栏。 */
 function GuestFrame({ children }: { children: React.ReactNode }) {
@@ -116,15 +105,15 @@ export function App() {
     const settingsSection = settingsSections.find((section) => settingsPath(section.id) === path);
     if (settingsSection !== undefined) return guarded(<Settings section={settingsSection.id} />);
     switch (path) {
-      case "/": return loggedIn ? <AppShell><Chat sessionId={null} agentId={null} /></AppShell> : <Navigate to="/login" replace />;
+      // 登录态 `/` 重定向到聊天工作台（§6.2：草稿首轮 replace 导航不 remount，路由归一）
+      case "/": return loggedIn ? <Navigate to="/chat" replace /> : <Navigate to="/login" replace />;
       case "/login": return <Login />;
       case "/register": return <Register />;
       case "/forgot": return <Forgot />;
-      case "/invite": return inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/" replace />;
+      case "/invite": return inviteToken ? <InvitedRegister token={inviteToken} /> : <Navigate to="/chat" replace />;
       case "/organization": return guarded(<Organization />);
       case "/billing": return loggedIn ? <AppShell><BillingPage /></AppShell> : <GuestFrame><BillingPage /></GuestFrame>;
-      case "/chat": return guarded(<Chat sessionId={null} agentId={null} />);
-      case "/chat/:sessionId/:agentId": return guarded(<ChatRouteWithParams />);
+      case "/chat/*": return guarded(<ChatWorkspace />);
       case "/knowledge": return guarded(<Knowledge />);
       case "/capabilities": return guarded(<Capabilities />);
       case "/experts": return guarded(<Experts />);

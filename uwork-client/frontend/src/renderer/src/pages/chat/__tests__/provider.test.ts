@@ -1,0 +1,138 @@
+// Task 11 红测（计划 Step 1 形状保留）：占位归并 chat_dispatch_started 不建第二气泡、
+// provider 不重试 unknown dispatch。实现落地于 ../UWorkChatProvider.ts 与 ../ipcSseFetch.ts。
+
+import { XRequest } from "@ant-design/x-sdk";
+import { waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { StreamEnvelope } from "../../../../../shared/chat-events";
+import { ipcSseFetch } from "../ipcSseFetch";
+import {
+  applyMessageEnvelope, applyStreamEnvelope, emptyStreamState, localUserMessage,
+  requestPlaceholder, UWorkChatProvider,
+} from "../UWorkChatProvider";
+import type { ChatMessage, ChatStreamState } from "../UWorkChatProvider";
+
+const CMID = "11111111-1111-4111-8111-111111111111";
+
+function envelope(seq: number, event: StreamEnvelope["event"]): StreamEnvelope {
+  return { stream_id: "stream-1", seq, event_id: `event-${seq}`, session_id: "s-1", event };
+}
+
+function stateOf(...messages: ChatMessage[]): ChatStreamState {
+  return { ...emptyStreamState(), messages: messages.map((message) => ({ id: message.message_id, message, status: "local" })) };
+}
+
+function assistantWithReply(replyId: string, lifecycle = "running"): ChatMessage {
+  return {
+    schema_version: 1, message_id: replyId, reply_id: replyId, role: "assistant",
+    lifecycle, blocks: [], transport: "connected",
+  };
+}
+
+const DISPATCH_EVENT = {
+  type: "CUSTOM:chat_dispatch_started", reply_id: "r-1",
+  value: { client_message_id: CMID, reply_id: "r-1" },
+} as const;
+
+describe("UWorkChatProvider", () => {
+  it("placeholder merges dispatch start instead of creating a second bubble", () => {
+    const placeholder = requestPlaceholder({
+      client_message_id: CMID, text: "hello", modelId: "m-1", attachmentIds: [],
+    });
+    const started = applyMessageEnvelope(placeholder, {
+      stream_id: "stream-1", seq: 1, event_id: "event-1", session_id: "s-1",
+      event: {
+        type: "CUSTOM:chat_dispatch_started", reply_id: "r-1",
+        value: { client_message_id: CMID, reply_id: "r-1" },
+      },
+    });
+
+    expect(started.reply_id).toBe("r-1");
+    expect(started.message_id).toBe("r-1");
+    expect(started.client_message_id).toBe(CMID);
+    expect(placeholder.reply_id).toBeUndefined();
+  });
+
+  it("dispatch_started 只回填 assistant 占位，不污染同 cmid 的 user 消息（P0-1）", () => {
+    const input = { client_message_id: CMID, text: "hello", modelId: "m-1", attachmentIds: [] };
+    const state = stateOf(localUserMessage(input), requestPlaceholder(input));
+    const merged = applyStreamEnvelope(state, envelope(1, DISPATCH_EVENT));
+
+    const user = merged.messages[0]?.message;
+    expect(user?.role).toBe("user");
+    expect(user?.reply_id).toBeUndefined(); // user 气泡不被回填
+    expect(user?.message_id).toBe(`local_${CMID}`);
+    expect(user?.blocks).toHaveLength(1); // 正文块不被复制
+    const assistant = merged.messages[1]?.message;
+    expect(assistant?.role).toBe("assistant");
+    expect(assistant?.reply_id).toBe("r-1");
+
+    // 后续按 reply_id 路由的块事件不再命中 user 气泡
+    const delta = applyStreamEnvelope(merged, envelope(2, {
+      type: "TEXT_BLOCK_START", reply_id: "r-1", block_id: "b-1",
+    }));
+    expect(delta.messages[0]?.message.blocks).toHaveLength(1);
+    expect(delta.messages[1]?.message.blocks).toHaveLength(1);
+  });
+
+  it("官方 error 终态不覆盖 admission_rejected（守卫补测）", () => {
+    const message = assistantWithReply("r-1", "admission_rejected");
+    const after = applyMessageEnvelope(message, envelope(1, {
+      type: "error", reply_id: "r-1", code: "OFFICIAL_ERROR", message: "boom",
+    }));
+    expect(after.lifecycle).toBe("admission_rejected");
+    expect(after.terminal).toBeUndefined();
+  });
+
+  it("applyStreamEnvelope 块归并：TEXT_BLOCK_DELTA 累积到同块（补测）", () => {
+    let state = stateOf(assistantWithReply("r-1"));
+    state = applyStreamEnvelope(state, envelope(1, { type: "TEXT_BLOCK_START", reply_id: "r-1", block_id: "b-1" }));
+    state = applyStreamEnvelope(state, envelope(2, { type: "TEXT_BLOCK_DELTA", reply_id: "r-1", block_id: "b-1", delta: "he" }));
+    state = applyStreamEnvelope(state, envelope(3, { type: "TEXT_BLOCK_DELTA", reply_id: "r-1", block_id: "b-1", delta: "llo" }));
+    const blocks = state.messages[0]?.message.blocks ?? [];
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ type: "text", id: "b-1", markdown: "hello" });
+  });
+
+  it("pendingByReply 暂存上限 1000，超限丢最旧（P2②）", () => {
+    let state = emptyStreamState();
+    for (let i = 0; i < 1001; i += 1) {
+      state = applyStreamEnvelope(state, envelope(i + 1, { type: "REPLY_START", reply_id: `r-${i}` }));
+    }
+    expect(state.pendingByReply["r-0"]).toBeUndefined(); // 最旧被丢
+    const total = Object.values(state.pendingByReply).reduce((sum, list) => sum + list.length, 0);
+    expect(total).toBeLessThanOrEqual(1000);
+  });
+
+  it("provider does not retry an unknown dispatch", async () => {
+    const send = vi.fn().mockRejectedValue(new Error("lost"));
+    const onEvent = vi.fn();
+    const fetch = ipcSseFetch({ send, attachSession: vi.fn(), onEvent });
+    const provider = new UWorkChatProvider({
+      request: XRequest("uwork://chat", { manual: true, fetch, retryTimes: 0 }),
+    });
+
+    provider.request.run({
+      client_message_id: CMID, text: "hello", modelId: "m-1", attachmentIds: [],
+    });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    // 失败直达 onError：给官方重试窗口留两拍后仍只调用一次（unknown 不重试）
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("error 终态事件解除终态等待器并返回 REQUEST_COMPLETE（P2③防御）", async () => {
+    const send = vi.fn(async (input: { client_message_id: string }) => ({
+      status: 200,
+      body: { status: "accepted", session_id: "sess-1", agent_id: "agent-1", client_message_id: input.client_message_id },
+    }));
+    const attachSession = vi.fn().mockResolvedValue(undefined);
+    const fetch = ipcSseFetch({ send, attachSession, onEvent: vi.fn() });
+    const pending = fetch("uwork://chat", { body: JSON.stringify({ client_message_id: CMID }) });
+    fetch.onEvent(envelope(1, DISPATCH_EVENT));
+    fetch.onEvent(envelope(2, { type: "error", reply_id: "r-1", code: "OFFICIAL_ERROR", message: "boom" }));
+    const response = await pending;
+    expect(response).toBeInstanceOf(Response);
+    expect(await response.text()).toContain("REQUEST_COMPLETE");
+  });
+});

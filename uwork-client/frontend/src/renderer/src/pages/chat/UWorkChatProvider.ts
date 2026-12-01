@@ -1,0 +1,619 @@
+/** UWork 聊天 Provider（聊天窗口重设计 Task 11；设计 §5.2/§5.3/§6.1）。
+
+继承官方 AbstractChatProvider 装配 x-sdk 请求管线：
+- transformParams 把 onRequest 参数与 owner/session 上下文合并为内核 /v1/chat/send 载荷；
+- transformLocalMessage 产出带 client_message_id 的本地 user 消息（附件投影为只含
+  安全元数据的 AttachmentBlock，不含路径）；requestPlaceholder 生成稳定 assistant 占位
+  （message_id=placeholder_<cmid>，reply_id 留空待 CUSTOM:chat_dispatch_started 回填）；
+- transformMessage 只处理合成 REQUEST_COMPLETE（业务内容由 useActiveChat 的
+  applyStreamEnvelope 经持久 relay 归并，此处不重复归并块内容）。
+applyMessageEnvelope / applyStreamEnvelope 是 relay 信封归并消息的纯入口：
+同 reply_id+block_id 只追加一次、同 ID 合成 REPLY_START 不清空块、官方 error
+终态不覆盖 admission_rejected（§5.3 不变量）；lifecycle 语义与页面权威事件归并
+（reduce.ts，测试面）同规则：chat_permission_request→awaiting_permission、
+USER_CONFIRM_RESULT 只把 pending 转 submitting 并把 awaiting_permission 置回 running。
+*/
+
+import { AbstractChatProvider } from "@ant-design/x-sdk";
+import type { MessageInfo, SSEOutput, TransformMessage, XRequestOptions } from "@ant-design/x-sdk";
+import type { StreamEnvelope, StreamEvent } from "../../../../shared/chat-events";
+import type { AttachmentView } from "../../api";
+
+/** 消息 schema 版本（设计 §5.2；渲染层自持，ADR-022）。 */
+export const CHAT_MESSAGE_SCHEMA_VERSION = 1;
+
+// 单活动槽（设计 §6.2）由 useActiveChat 单实例承载：hook 只经 ChatWorkspace 在路由参数层之上
+// 调用一次，Provider/XRequest/持久 relay 订阅/store 随之唯一，不设跨会话缓存键（R-20 条件：
+// 不留悬空常量）。
+
+// —— 块（形状与 main 安全投影 SafeBlock 对齐，快照可直接落地）——
+
+export type BlockStreamState = "idle" | "streaming" | "done" | "failed";
+
+export interface TextBlock {
+  type: "text";
+  id: string;
+  markdown: string;
+  stream_state: BlockStreamState;
+}
+
+export interface ThinkingBlock {
+  type: "thinking";
+  id: string;
+  text: string;
+  stream_state: "streaming" | "done";
+}
+
+export interface ToolBlock {
+  type: "tool";
+  id: string;
+  tool_call_id: string;
+  title: string;
+  summary: string;
+  state: string;
+  result_summary?: string;
+}
+
+export interface PermissionBlock {
+  type: "permission";
+  id: string;
+  tool_call_id: string;
+  permission_request_id: string;
+  title: string;
+  summary: string;
+  risk: string;
+  scope: string;
+  request_digest: string;
+  state: string;
+  expires_at: string | null;
+}
+
+/** 附件块：只投影安全元数据（name/size/mime/status），路径/nonce 不进 renderer（§7.3）。 */
+export interface AttachmentBlock {
+  type: "attachment";
+  id: string;
+  attachment_id: string;
+  name: string;
+  size: number;
+  mime: string;
+  status: string;
+}
+
+export interface NoticeBlock {
+  type: "notice";
+  id: string;
+  level: "info" | "warning" | "error";
+  text: string;
+}
+
+export type ChatBlock =
+  | TextBlock
+  | ThinkingBlock
+  | ToolBlock
+  | PermissionBlock
+  | AttachmentBlock
+  | NoticeBlock;
+
+export type ChatTransport = "connected" | "reconnecting" | "offline" | "closed";
+
+export interface ChatTerminal {
+  finished_reason: string;
+  stop_reason?: string;
+  user_text?: string;
+  retryable?: boolean;
+}
+
+/** 消息外层（设计 §5.2）；useXChat.MessageInfo.status 语义由 useActiveChat 维护。 */
+export interface ChatMessage {
+  schema_version: number;
+  message_id: string;
+  reply_id?: string;
+  role: "user" | "assistant" | "system";
+  lifecycle: string;
+  terminal?: ChatTerminal;
+  blocks: ChatBlock[];
+  client_message_id?: string;
+  transport: ChatTransport;
+  billing?: Record<string, unknown>;
+}
+
+// —— 发送输入与内核载荷 ——
+
+/** onRequest 参数（renderer 生成 client_message_id 后由 useActiveChat 传入）。 */
+export interface ChatSendInput {
+  client_message_id: string;
+  text: string;
+  modelId: string;
+  attachmentIds: string[];
+  /** 本地投影用安全元数据（AttachmentBlock 来源；路径不出 renderer）。 */
+  attachments?: AttachmentView[];
+  spaceId?: string;
+}
+
+/** 内核 POST /v1/chat/send 载荷（main parseSendInput 同形状）。 */
+export interface ChatSendPayload {
+  client_message_id: string;
+  owner_type: "draft" | "session";
+  owner_id: string;
+  payload: {
+    text: string;
+    model_id: string;
+    space_id?: string;
+    attachment_ids?: string[];
+  };
+}
+
+/** XRequest run 载荷＝transformParams 合成的内核形状；红测允许裸 ChatSendInput 直 run
+ * （ipcSseFetch 内按载荷形态归一转发，不自行补 owner 字段）。 */
+export type ChatSendBody = ChatSendPayload | ChatSendInput;
+
+/** owner/session 上下文：useActiveChat 每次发送前写入 provider.request.options.params。 */
+export interface ChatOwnerContext {
+  owner_type: "draft" | "session";
+  owner_id: string;
+  space_id?: string;
+}
+
+// —— 占位与本地消息 ——
+
+/** 稳定 assistant 占位（设计 §6.1）：reply_id 留空，message_id 由 cmid 派生保证稳定。 */
+export function requestPlaceholder(input: ChatSendInput | Pick<ChatSendInput, "client_message_id">): ChatMessage {
+  return {
+    schema_version: CHAT_MESSAGE_SCHEMA_VERSION,
+    message_id: `placeholder_${input.client_message_id}`,
+    role: "assistant",
+    lifecycle: "draft",
+    blocks: [],
+    client_message_id: input.client_message_id,
+    transport: "connected",
+  };
+}
+
+/** 本地 user 消息：正文 TextBlock＋附件 AttachmentBlock（只安全元数据）。 */
+export function localUserMessage(input: Partial<ChatSendInput>): ChatMessage {
+  const cmid = input.client_message_id ?? "";
+  const blocks: ChatBlock[] = [];
+  if (typeof input.text === "string" && input.text !== "") {
+    blocks.push({ type: "text", id: `local_text_${cmid}`, markdown: input.text, stream_state: "done" });
+  }
+  for (const attachment of input.attachments ?? []) {
+    blocks.push({
+      type: "attachment",
+      id: `attref_${attachment.attachment_id}`,
+      attachment_id: attachment.attachment_id,
+      name: attachment.name,
+      size: attachment.size,
+      mime: attachment.mime,
+      status: attachment.status,
+    });
+  }
+  return {
+    schema_version: CHAT_MESSAGE_SCHEMA_VERSION,
+    message_id: `local_${cmid}`,
+    role: "user",
+    lifecycle: "completed",
+    blocks,
+    client_message_id: cmid,
+    transport: "connected",
+  };
+}
+
+// —— 信封归并 ——
+
+function eventValue(event: StreamEvent): Record<string, unknown> {
+  return typeof event.value === "object" && event.value !== null
+    ? event.value as Record<string, unknown>
+    : {};
+}
+
+function blockIndexOf(blocks: ChatBlock[], predicate: (block: ChatBlock) => boolean): number {
+  return blocks.findIndex(predicate);
+}
+
+/** 终态 finished_reason → 消息 lifecycle（官方四终态；R-16 无 partial_round）。 */
+function lifecycleOfFinished(reason: string | undefined): string {
+  switch (reason) {
+    case "interrupted": return "interrupted";
+    case "exceed_max_iters": return "stopped";
+    case "error": return "error";
+    default: return "completed";
+  }
+}
+
+/** 单信封 → 单消息（纯函数；不匹配该消息的信封原样返回）。 */
+export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvelope): ChatMessage {
+  const event = envelope.event;
+  const type = event.type;
+
+  if (type === "CUSTOM:chat_dispatch_started") {
+    const value = eventValue(event);
+    const cmid = typeof value.client_message_id === "string" ? value.client_message_id : "";
+    const replyId = typeof value.reply_id === "string" ? value.reply_id : "";
+    // 计划 Step 3：只找占位 assistant——同 cmid 的本地 user 消息不得被回填（P0-1）
+    if (cmid === "" || replyId === "" || message.role !== "assistant"
+        || message.client_message_id !== cmid) {
+      return message;
+    }
+    // 占位归并：只回填 reply_id/message_id，不新建气泡（§6.1）
+    return {
+      ...message,
+      reply_id: replyId,
+      message_id: replyId,
+      lifecycle: message.lifecycle === "draft" ? "running" : message.lifecycle,
+    };
+  }
+
+  // 其余事件按 reply_id 归属；无 reply_id 或不匹配则原样返回
+  const replyId = typeof event.reply_id === "string" ? event.reply_id : "";
+  if (replyId === "" || message.reply_id !== replyId) return message;
+
+  const blocks = [...message.blocks];
+  const patchBlock = (index: number, patch: Partial<ChatBlock>): void => {
+    blocks[index] = { ...blocks[index], ...patch } as ChatBlock;
+  };
+
+  switch (type) {
+    case "REPLY_START":
+      // 同 ID 合成 REPLY_START 不清空块（§5.3）
+      return { ...message, lifecycle: message.lifecycle === "draft" ? "running" : message.lifecycle };
+    case "TEXT_BLOCK_START": {
+      const blockId = typeof event.block_id === "string" ? event.block_id : "";
+      if (blockId === "" || blockIndexOf(blocks, (b) => b.id === blockId) !== -1) break;
+      blocks.push({ type: "text", id: blockId, markdown: "", stream_state: "streaming" });
+      break;
+    }
+    case "TEXT_BLOCK_DELTA": {
+      const blockId = typeof event.block_id === "string" ? event.block_id : "";
+      const index = blockIndexOf(blocks, (b) => b.id === blockId);
+      if (index === -1) {
+        blocks.push({
+          type: "text", id: blockId,
+          markdown: typeof event.delta === "string" ? event.delta : "",
+          stream_state: "streaming",
+        });
+      } else {
+        const block = blocks[index] as TextBlock;
+        patchBlock(index, { markdown: block.markdown + (typeof event.delta === "string" ? event.delta : "") });
+      }
+      break;
+    }
+    case "TEXT_BLOCK_END": {
+      const blockId = typeof event.block_id === "string" ? event.block_id : "";
+      const index = blockIndexOf(blocks, (b) => b.id === blockId);
+      if (index !== -1) patchBlock(index, { stream_state: "done" });
+      break;
+    }
+    case "THINKING_BLOCK_START": {
+      const blockId = typeof event.block_id === "string" ? event.block_id : "";
+      if (blockId === "" || blockIndexOf(blocks, (b) => b.id === blockId) !== -1) break;
+      blocks.push({ type: "thinking", id: blockId, text: "", stream_state: "streaming" });
+      break;
+    }
+    case "THINKING_BLOCK_DELTA": {
+      const blockId = typeof event.block_id === "string" ? event.block_id : "";
+      const index = blockIndexOf(blocks, (b) => b.id === blockId);
+      if (index === -1) {
+        blocks.push({
+          type: "thinking", id: blockId,
+          text: typeof event.delta === "string" ? event.delta : "",
+          stream_state: "streaming",
+        });
+      } else {
+        const block = blocks[index] as ThinkingBlock;
+        patchBlock(index, { text: block.text + (typeof event.delta === "string" ? event.delta : "") });
+      }
+      break;
+    }
+    case "THINKING_BLOCK_END": {
+      const blockId = typeof event.block_id === "string" ? event.block_id : "";
+      const index = blockIndexOf(blocks, (b) => b.id === blockId);
+      if (index !== -1) patchBlock(index, { stream_state: "done" });
+      break;
+    }
+    case "TOOL_CALL_START": {
+      const toolCallId = typeof event.tool_call_id === "string" ? event.tool_call_id : "";
+      if (toolCallId === "" || blockIndexOf(blocks, (b) => b.type === "tool" && b.tool_call_id === toolCallId) !== -1) break;
+      blocks.push({
+        type: "tool", id: toolCallId, tool_call_id: toolCallId,
+        title: typeof event.tool_call_name === "string" ? event.tool_call_name : toolCallId,
+        summary: "", state: "running",
+      });
+      break;
+    }
+    case "CUSTOM:chat_tool_summary": {
+      const toolCallId = typeof event.tool_call_id === "string" ? event.tool_call_id : "";
+      const index = blockIndexOf(blocks, (b) => b.type === "tool" && b.tool_call_id === toolCallId);
+      if (index === -1) break;
+      patchBlock(index, {
+        title: typeof event.title === "string" ? event.title : (blocks[index] as ToolBlock).title,
+        summary: typeof event.summary === "string" ? event.summary : (blocks[index] as ToolBlock).summary,
+        state: typeof event.state === "string" ? event.state : (blocks[index] as ToolBlock).state,
+      });
+      break;
+    }
+    case "CUSTOM:chat_tool_result_summary": {
+      const toolCallId = typeof event.tool_call_id === "string" ? event.tool_call_id : "";
+      const index = blockIndexOf(blocks, (b) => b.type === "tool" && b.tool_call_id === toolCallId);
+      if (index === -1) break;
+      patchBlock(index, {
+        state: typeof event.state === "string" ? event.state : (blocks[index] as ToolBlock).state,
+        result_summary: typeof event.summary === "string" ? event.summary : "",
+      });
+      break;
+    }
+    case "CUSTOM:chat_permission_request": {
+      const requestId = typeof event.permission_request_id === "string" ? event.permission_request_id : "";
+      if (requestId === "") break;
+      const index = blockIndexOf(blocks, (b) => b.type === "permission" && b.permission_request_id === requestId);
+      const block: PermissionBlock = {
+        type: "permission",
+        id: requestId,
+        tool_call_id: typeof event.tool_call_id === "string" ? event.tool_call_id : "",
+        permission_request_id: requestId,
+        title: typeof event.title === "string" ? event.title : "",
+        summary: typeof event.summary === "string" ? event.summary : "",
+        risk: typeof event.risk === "string" ? event.risk : "",
+        scope: typeof event.scope === "string" ? event.scope : "",
+        request_digest: typeof event.request_digest === "string" ? event.request_digest : "",
+        state: typeof event.state === "string" ? event.state : "pending",
+        expires_at: typeof event.expires_at === "string" ? event.expires_at : null,
+      };
+      if (index === -1) blocks.push(block);
+      else blocks[index] = block;
+      // 权限请求即轮等待用户决定（参考语义 reduce.ts；admission_rejected 终态不覆盖）
+      return {
+        ...message,
+        blocks,
+        lifecycle: message.lifecycle === "admission_rejected" ? message.lifecycle : "awaiting_permission",
+      };
+    }
+    case "USER_CONFIRM_RESULT": {
+      // 广播≠applied：只把本次提交的权限块（tool_call_ids 匹配）由 pending 转 submitting，等工具结果证据
+      // （参考语义 reduce.ts §10.2）；同轮仍有待决块（如提交后新到达的请求）则保持 awaiting_permission，
+      // 否则用户已提交、轮不再等待用户：lifecycle 置回 running（复核 P2-3）
+      const idSet = new Set(
+        (Array.isArray(event.tool_call_ids) ? event.tool_call_ids : [])
+          .filter((id): id is string => typeof id === "string"),
+      );
+      const confirmed = blocks.map((block) => (
+        block.type === "permission" && block.state === "pending" && idSet.has(block.tool_call_id)
+          ? { ...block, state: "submitting" }
+          : block
+      ));
+      const stillAwaiting = confirmed.some(
+        (block) => block.type === "permission" && block.state === "pending",
+      );
+      return {
+        ...message,
+        blocks: confirmed,
+        lifecycle: message.lifecycle === "awaiting_permission" && !stillAwaiting
+          ? "running" : message.lifecycle,
+      };
+    }
+    case "CUSTOM:chat_awaiting_external":
+      return { ...message, lifecycle: "awaiting_external_result" };
+    case "CUSTOM:chat_admission_rejected":
+      return { ...message, lifecycle: "admission_rejected" };
+    case "CUSTOM:chat_admission_unknown":
+    case "CUSTOM:chat_input_failed":
+    case "CUSTOM:chat_input_cancelled":
+    case "CUSTOM:billing_stopped":
+    case "CUSTOM:retrieval_failed":
+    case "CUSTOM:retrieval_fatal":
+    case "CUSTOM:rerank_failed":
+    case "CUSTOM:context_compacted":
+    case "CUSTOM:context_compaction_failed":
+    case "CUSTOM:assistant_output_rejected": {
+      // 安全 CUSTOM 通知：落 notice 块（upsert 同 ID，避免重复归并放大）
+      const noticeId = `${replyId}:${type.slice("CUSTOM:".length)}`;
+      const index = blockIndexOf(blocks, (b) => b.type === "notice" && b.id === noticeId);
+      const text = typeof event.message === "string" && event.message !== ""
+        ? event.message
+        : typeof event.value === "object" && event.value !== null
+          ? String((event.value as Record<string, unknown>).message ?? type)
+          : type;
+      const block: NoticeBlock = {
+        type: "notice", id: noticeId,
+        level: type === "CUSTOM:chat_input_cancelled" || type === "CUSTOM:context_compacted" ? "info" : "warning",
+        text,
+      };
+      if (index === -1) blocks.push(block);
+      else blocks[index] = block;
+      break;
+    }
+    case "REPLY_END":
+    case "EXCEED_MAX_ITERS":
+    case "USER_INTERRUPT": {
+      const reason = type === "REPLY_END"
+        ? typeof event.finished_reason === "string" ? event.finished_reason : "completed"
+        : type === "EXCEED_MAX_ITERS" ? "exceed_max_iters" : "interrupted";
+      return {
+        ...message,
+        lifecycle: lifecycleOfFinished(reason),
+        terminal: { finished_reason: reason },
+        blocks,
+      };
+    }
+    case "error":
+    case "ERROR": {
+      // 官方 error 终态不得覆盖 admission_rejected（§8.3）
+      if (message.lifecycle === "admission_rejected") return { ...message, blocks };
+      const reason = "error";
+      return {
+        ...message,
+        lifecycle: reason,
+        terminal: { finished_reason: reason, stop_reason: typeof event.code === "string" ? event.code : undefined },
+        blocks,
+      };
+    }
+    default:
+      break;
+  }
+  return { ...message, blocks };
+}
+
+// —— 信封 → 消息列表（useActiveChat 持久 relay 归并入口）——
+
+/** 流归并状态：messages 为 MessageInfo 形状（与 useXChat.MessageInfo 语义一致）＋
+ * 未知归属事件暂存（REPLY_START 先于 dispatch_started 抵达时回放）。 */
+export interface ChatStreamState {
+  messages: MessageInfo<ChatMessage>[];
+  transport: ChatTransport;
+  pendingByReply: Record<string, StreamEvent[]>;
+}
+
+export function emptyStreamState(): ChatStreamState {
+  return { messages: [], transport: "connected", pendingByReply: {} };
+}
+
+/** 未知归属事件暂存上限（对齐 main AttachBuffer 的 1000 条语义；超限丢最旧）。 */
+const MAX_PENDING_EVENTS = 1000;
+
+/** 暂存总量超限时从最旧 key 的队首丢弃（字符串 key 保持插入序）。 */
+function trimPendingByReply(map: Record<string, StreamEvent[]>): Record<string, StreamEvent[]> {
+  const keys = Object.keys(map);
+  let total = keys.reduce((sum, key) => sum + map[key].length, 0);
+  if (total <= MAX_PENDING_EVENTS) return map;
+  const next = { ...map };
+  for (const key of keys) {
+    if (total <= MAX_PENDING_EVENTS) break;
+    const list = next[key];
+    if (total - list.length >= MAX_PENDING_EVENTS) {
+      delete next[key];
+      total -= list.length;
+    } else {
+      next[key] = list.slice(total - MAX_PENDING_EVENTS); // 丢该 reply 的最旧事件
+      total = MAX_PENDING_EVENTS;
+    }
+  }
+  return next;
+}
+
+function statusOfEvent(event: StreamEvent, lifecycle: string): MessageInfo<ChatMessage>["status"] | null {
+  if (lifecycle === "admission_rejected") return "success";
+  if (event.type === "error" || event.type === "ERROR") return "error";
+  if (event.type === "REPLY_END" || event.type === "EXCEED_MAX_ITERS" || event.type === "USER_INTERRUPT") {
+    return lifecycle === "error" ? "error" : "success";
+  }
+  return null;
+}
+
+function applyToInfo(info: MessageInfo<ChatMessage>, envelope: StreamEnvelope): MessageInfo<ChatMessage> {
+  const message = applyMessageEnvelope(info.message, envelope);
+  const status = statusOfEvent(envelope.event, message.lifecycle) ?? info.status;
+  return { ...info, message, status };
+}
+
+function mergeEnvelope(state: ChatStreamState, envelope: StreamEnvelope, messages: MessageInfo<ChatMessage>[]): ChatStreamState {
+  const event = envelope.event;
+  let next: MessageInfo<ChatMessage>[] | null = null;
+  let transport = state.transport;
+  let pendingByReply = state.pendingByReply;
+
+  if (event.type === "TRANSPORT_ERROR") {
+    return { ...state, messages, transport: "offline" };
+  }
+
+  if (event.type === "CUSTOM:chat_dispatch_started") {
+    const value = eventValue(event);
+    const cmid = typeof value.client_message_id === "string" ? value.client_message_id : "";
+    const replyId = typeof value.reply_id === "string" ? value.reply_id : "";
+    // 只找占位 assistant（计划 Step 3/P0-1）：同 cmid 的 user 消息不回填
+    next = messages.map((info) => (
+      info.message.role === "assistant" && info.message.client_message_id === cmid
+        ? applyToInfo(info, envelope)
+        : info
+    ));
+    // 映射建立后回放该 reply 的暂存事件（REPLY_START 等先于映射抵达）
+    const buffered = pendingByReply[replyId];
+    if (buffered !== undefined) {
+      for (const bufferedEvent of buffered) {
+        next = next.map((info) => (
+          info.message.reply_id === replyId
+            ? applyToInfo(info, { ...envelope, event: bufferedEvent })
+            : info
+        ));
+      }
+      const rest = { ...pendingByReply };
+      delete rest[replyId];
+      pendingByReply = rest;
+    }
+    return { messages: next, transport, pendingByReply };
+  }
+
+  const replyId = typeof event.reply_id === "string" ? event.reply_id : "";
+  if (replyId === "") return { ...state, messages, transport, pendingByReply };
+  const hasTarget = messages.some((info) => info.message.reply_id === replyId);
+  if (!hasTarget) {
+    // 归属未知：暂存等 dispatch_started 建立映射后回放（上限 1000，超限丢最旧）
+    const buffered = pendingByReply[replyId] ?? [];
+    pendingByReply = trimPendingByReply({ ...pendingByReply, [replyId]: [...buffered, event] });
+    return { messages, transport, pendingByReply };
+  }
+  next = messages.map((info) => (info.message.reply_id === replyId ? applyToInfo(info, envelope) : info));
+  return { messages: next, transport, pendingByReply };
+}
+
+/** 单个 relay 信封归并到流状态（纯函数；stream 代际门由 useActiveChat 把守）。 */
+export function applyStreamEnvelope(state: ChatStreamState, envelope: StreamEnvelope): ChatStreamState {
+  return mergeEnvelope(state, envelope, state.messages);
+}
+
+// —— Provider ——
+
+/** UWork 聊天 Provider：每会话激活由 useActiveChat 创建，不缓存、不跨会话复用（§6.1）。 */
+export class UWorkChatProvider extends AbstractChatProvider<ChatMessage, ChatSendBody, SSEOutput> {
+  /** 当前请求参数（REQUEST_COMPLETE 首块找回占位用；单活动槽内一次一个请求）。 */
+  private currentRequestParams: Partial<ChatSendInput> | null = null;
+
+  transformParams(requestParams: Partial<ChatSendBody>, options: XRequestOptions<ChatSendBody, SSEOutput, ChatMessage>): ChatSendBody {
+    const params = requestParams as Partial<ChatSendInput>;
+    this.currentRequestParams = params;
+    // 载荷形态直通（transformParams 结果回灌/重放场景）
+    if (typeof (requestParams as Partial<ChatSendPayload>).payload === "object") {
+      return requestParams as ChatSendPayload;
+    }
+    // owner/session 上下文由 useActiveChat 写入 options.params（草稿→会话迁移不重建实例）
+    const ctx = (options?.params ?? {}) as Partial<ChatOwnerContext>;
+    const cmid = params.client_message_id ?? "";
+    const payload: ChatSendPayload["payload"] = {
+      text: params.text ?? "",
+      model_id: params.modelId ?? "",
+    };
+    const spaceId = params.spaceId ?? ctx.space_id;
+    if (spaceId !== undefined && spaceId !== "") payload.space_id = spaceId;
+    if (params.attachmentIds !== undefined && params.attachmentIds.length > 0) {
+      payload.attachment_ids = params.attachmentIds;
+    }
+    return {
+      client_message_id: cmid,
+      owner_type: ctx.owner_type ?? "draft",
+      owner_id: ctx.owner_id ?? "",
+      payload,
+    };
+  }
+
+  transformLocalMessage(requestParams: Partial<ChatSendInput>): ChatMessage {
+    return localUserMessage(requestParams);
+  }
+
+  transformMessage(info: TransformMessage<ChatMessage, SSEOutput>): ChatMessage {
+    // 只处理合成 REQUEST_COMPLETE；内容归并由持久 relay 的 applyStreamEnvelope 负责
+    if (info.originMessage !== undefined) return info.originMessage;
+    const fallback = requestPlaceholder(
+      (this.currentRequestParams ?? { client_message_id: "" }) as ChatSendInput,
+    );
+    // REQUEST_COMPLETE 首块（无 originMessage）：从消息列表找回当前请求的 assistant 消息，
+    // 保留 relay 已归并的 reply_id/块；找不到时回退稳定占位。
+    let current: ChatMessage | undefined;
+    try {
+      const cmid = this.currentRequestParams?.client_message_id;
+      current = this.getMessages().find(
+        (item) => item.role === "assistant" && (cmid === undefined || item.client_message_id === cmid),
+      );
+    } catch {
+      current = undefined; // 未注入 getMessages（纯 Provider 实例化场景）
+    }
+    return current ?? fallback;
+  }
+}

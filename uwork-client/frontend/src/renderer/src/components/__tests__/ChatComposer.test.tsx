@@ -161,6 +161,18 @@ describe("ChatComposer", () => {
     expect(screen.getByLabelText("工作空间")).toBeDisabled();
   });
 
+  it("附件添加按钮位于底部工具行左端（与工作空间选择器同行）", () => {
+    const pick = vi.fn();
+    wrapper(<ChatComposer {...baseProps} onAttachmentPick={pick} attachments={[]} />);
+    const add = screen.getByRole("button", { name: "添加附件" });
+    const below = document.querySelector(".uw-composer-below") as HTMLElement;
+    expect(below.contains(add)).toBe(true); // 底部工具行
+    const wsChip = screen.getByRole("button", { name: "工作空间" });
+    expect(add.compareDocumentPosition(wsChip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // 左端在前
+    fireEvent.click(add);
+    expect(pick).toHaveBeenCalledTimes(1);
+  });
+
   it("全部控件可键盘到达", async () => {
     wrapper(<ChatComposer {...baseProps} models={[model("m-a")]} modelId="m-a"
       spaces={[pickerSpace("s1", "空间一")]} spaceId="s1" />);

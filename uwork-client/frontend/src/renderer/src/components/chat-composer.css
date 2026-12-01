@@ -81,7 +81,15 @@
   margin: calc(var(--uw-space-1) + var(--uw-space-1) / 2) auto 0;
   display: flex;
   align-items: center;
-  gap: var(--uw-space-2);
+  gap: var(--uw-space-1);
+}
+
+/* U-2：附件添加入口在底部工具行左端（工具带弱化色，与选择器同一行） */
+.uw-composer-below .uw-attachment-add {
+  color: var(--uw-text-secondary);
+}
+.uw-composer-below .uw-attachment-add:disabled {
+  color: var(--uw-text-quaternary);
 }
 
 .uw-model-trigger {

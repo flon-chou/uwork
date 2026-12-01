@@ -1,17 +1,16 @@
 /**
- * 明度单轴主题单源：AntD ConfigProvider token 只在此定义一次。
- * 视觉真源在 theme/tokens.css，本矩阵是 antd 轴取值面。
+ * 主题单源（过渡形态，批次 2 收敛为注册表＋THEME_SOLIDS）：AntD XProvider token 只在此定义一次。
+ * 视觉真源在 theme/tokens.css，矩阵是 antd 轴取值面。
+ * 选择→明度解析走共享契约 shared/appearance（US-CLI-70 主题库，schema v2）。
  */
 
 import { theme } from "antd";
-import { BASE_SOLIDS } from "./theme/solids";
-
-export type AppearanceMode = "light" | "dark" | "system";
-export type EffectiveAppearance = "light" | "dark";
+import { resolveAppearanceBrightness, type AppearanceSelection } from "../../shared/appearance";
+import { BASE_SOLIDS, type EffectiveBrightness } from "./theme/solids";
 
 /** 取色矩阵（对比度断言的唯一取值面；正文/次级文本/容器背景/页面背景）。 */
 export const APPEARANCE_TOKEN_MATRIX: Record<
-  EffectiveAppearance,
+  EffectiveBrightness,
   { colorText: string; colorTextSecondary: string; colorBgContainer: string; colorBgLayout: string }
 > = {
   light: {
@@ -70,10 +69,9 @@ export function contrastRatio(fg: string, bg: string): number {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-/** 跟随系统解析 OS 偏好：system → prefers-color-scheme；显式选择直落。 */
-export function resolveAppearanceMode(mode: AppearanceMode, prefersDark: boolean): EffectiveAppearance {
-  if (mode === "system") return prefersDark ? "dark" : "light";
-  return mode;
+/** 跟随系统解析 OS 偏好：system → prefers-color-scheme；显式选择与壁纸主题按固定明度。 */
+export function resolveAppearanceMode(selection: AppearanceSelection, prefersDark: boolean): EffectiveBrightness {
+  return resolveAppearanceBrightness(selection, prefersDark);
 }
 
 /** 纸白／墨黑双常量：实底反白文字候选（按对主色的对比度择优，2026-11-23 修复）。 */
@@ -93,7 +91,7 @@ export function solidTextOnPrimary(primary: string): string {
  * ConfigProvider 主题（算法＋实色种子；AntD v6 默认 CSS 变量下发）。
  * 参与取色运算的种子一律喂 theme/solids.ts 实色，var() 只用于原样透传的组件层桥接。
  */
-export function themeForAppearance(appearance: EffectiveAppearance) {
+export function themeForAppearance(appearance: EffectiveBrightness) {
   const solids = BASE_SOLIDS[appearance];
   const primary = solids.actionPrimary;
   return {
@@ -159,13 +157,4 @@ export function themeForAppearance(appearance: EffectiveAppearance) {
       Tabs: { inkBarColor: "var(--uw-action-primary)" },
     },
   };
-}
-
-/** 便捷：store mode + 当前媒体查询 → 有效主题。 */
-export function effectiveAppearance(mode: AppearanceMode): EffectiveAppearance {
-  const prefersDark =
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-color-scheme: dark)").matches
-      : false;
-  return resolveAppearanceMode(mode, prefersDark);
 }

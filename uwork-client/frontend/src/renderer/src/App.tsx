@@ -19,6 +19,7 @@ import { routeItems } from "./routes";
 import { AppShell } from "./components/AppShell";
 import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
+import { isAppearanceSelection } from "../../shared/appearance";
 import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
 
 export function App() {
@@ -31,8 +32,9 @@ export function App() {
         window.uwork.auth.restore(),
         Promise.resolve(window.uwork.settings.getAppearance?.() ?? null).catch(() => null),
       ]);
-      if (appearance !== null && (appearance.mode === "light" || appearance.mode === "dark" || appearance.mode === "system")) {
-        appearanceStore.set(appearance.mode);
+      // schema v2：恢复设备外观 selection（共享契约值域守卫拒绝非法值）
+      if (appearance !== null && isAppearanceSelection(appearance.selection)) {
+        appearanceStore.set(appearance.selection);
       }
       authStore.setRestoreStatus(result.restore_status);
       if (result.account !== null && result.restore_status === "restored") {

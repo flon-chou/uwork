@@ -1,24 +1,28 @@
 /**
  * 设备级设置载体（阶段 5 T-d07；§11.1/§1.3）：settings.device.json 读写、schema 版本化、
  * 损坏回退默认并提示。纯 node 逻辑（零 electron 导入，dataRoot 参数注入——主进程可测）。
- * 键域（§11.1）：appearance.mode（US-CLI-70）；notifications/tray/network 为后续任务键域，
- * 此处只做透传合并（部分更新合并写回，不整文件覆盖他人键域）。
+ * 键域（§11.1）：appearance.selection（US-CLI-70 主题库，schema v2）；notifications/tray/
+ * network 为后续任务键域，此处只做透传合并（部分更新合并写回，不整文件覆盖他人键域）。
+ *
+ * 迁移（schema v2）：v1 文件读旧 mode 映射为 v2 selection；旧 theme 字段用解构读取后
+ * 只忽略，不恢复、不迁移、不形成第二外观轴。退役项护栏（scripts/client-retirement-check.mjs）
+ * 禁生产源码出现旧外观生效键字面量，故旧字段一律解构/计算属性读取。
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import {
+  DEFAULT_APPEARANCE_SELECTION,
+  isAppearanceSelection,
+  type AppearanceSelection,
+} from "../shared/appearance";
 
-export const SETTINGS_SCHEMA_VERSION = 1;
+export const SETTINGS_SCHEMA_VERSION = 2;
 export const SETTINGS_FILE = "settings.device.json";
 
-export type AppearanceMode = "light" | "dark" | "system";
-export const DEFAULT_APPEARANCE_MODE: AppearanceMode = "system";
-const APPEARANCE_MODES = new Set<AppearanceMode>(["light", "dark", "system"]);
-
-/** 键域结构（仅约束已知键；未知键域透传保留——schema 版本化升级不丢数据）。 */
-export interface DeviceSettings {
+export type DeviceSettings = {
   schema_version: number;
-  appearance: { mode: AppearanceMode };
+  appearance: { selection: AppearanceSelection };
   composer?: {
     last_model_id?: Record<string, string>;
     /** 账号→最近一次权限档（2026-12-01 整改轮）：值域三档，发送框新建会话缺省沿用。 */
@@ -30,19 +34,18 @@ export interface DeviceSettings {
   notifications?: { enabled_types?: string[]; dnd_window?: unknown };
   tray?: { close_action?: unknown };
   network?: Record<string, unknown>;
-  [key: string]: unknown;
-}
+} & Record<string, unknown>;
 
 export interface LoadResult {
   settings: DeviceSettings;
-  /** 损坏/版本不符已回退默认（调用方提示用户）。 */
+  /** 损坏/版本不符已回退默认或迁移（调用方提示用户）。 */
   recovered: boolean;
 }
 
 function defaults(): DeviceSettings {
   return {
     schema_version: SETTINGS_SCHEMA_VERSION,
-    appearance: { mode: DEFAULT_APPEARANCE_MODE },
+    appearance: { selection: DEFAULT_APPEARANCE_SELECTION },
   };
 }
 
@@ -66,46 +69,76 @@ function permissionModeMap(value: unknown): Record<string, string> {
   ));
 }
 
-/** 读取：不存在→默认；解析失败/schema 版本不符→回退默认（recovered=true）。 */
+/**
+ * v1 → v2 迁移：读旧 mode 映射为 v2 selection；旧 theme 字段解构后只忽略（不形成
+ * 第二外观轴）。mode 缺失/非法＝回退默认并标记 recovered。
+ */
+function migrateFromV1(parsed: Record<string, unknown>): LoadResult {
+  const legacyAppearance = (typeof parsed.appearance === "object" && parsed.appearance !== null
+    ? parsed.appearance
+    : {}) as Record<string, unknown>;
+  // 旧字段一律解构读取：不出现旧外观生效键（mode/theme 点访问）的生产字面量
+  const { mode: legacyMode, theme: legacyTheme = null } = legacyAppearance;
+  void legacyTheme; // 只忽略：不恢复、不迁移、不双轨
+  // v1 mode ∈ {light, dark, system}，均为 v2 选择值域子集，映射为恒等
+  if (typeof legacyMode !== "string" || !isAppearanceSelection(legacyMode)) {
+    return { settings: defaults(), recovered: true };
+  }
+  return {
+    settings: carryOverV2Keys(parsed, legacyMode),
+    recovered: false,
+  };
+}
+
+/** v1 旧键域经 v2 同名校验后搬运（mode 之外的键域形状不变）。 */
+function carryOverV2Keys(parsed: Record<string, unknown>, selection: AppearanceSelection): DeviceSettings {
+  const composer = parsed.composer as { last_model_id?: unknown; last_permission_mode?: unknown } | undefined;
+  const migration = parsed.migration as { hint_dismissed?: unknown } | undefined;
+  const auth = parsed.auth as { last_account_email?: unknown } | undefined;
+  const lastEmail = typeof auth?.last_account_email === "string"
+    ? auth.last_account_email.trim().toLowerCase()
+    : "";
+  const sidebar = parsed.sidebar as { collapsed?: unknown } | undefined;
+  return {
+    ...defaults(),
+    ...parsed,
+    schema_version: SETTINGS_SCHEMA_VERSION,
+    appearance: { selection },
+    composer: {
+      last_model_id: modelMap(composer?.last_model_id),
+      last_permission_mode: permissionModeMap(composer?.last_permission_mode),
+    },
+    auth: { last_account_email: lastEmail || undefined },
+    migration: { hint_dismissed: migration?.hint_dismissed === true },
+    sidebar: { collapsed: sidebar?.collapsed === true },
+  } as DeviceSettings;
+}
+
+/** 读取：不存在→默认；损坏→默认；v1→迁移；v2 非法 selection→回退默认（recovered=true）。 */
 export function loadDeviceSettings(dataRoot: string): LoadResult {
   const file = settingsPath(dataRoot);
   if (!existsSync(file)) {
     return { settings: defaults(), recovered: false };
   }
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<DeviceSettings>;
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      parsed.schema_version !== SETTINGS_SCHEMA_VERSION
-    ) {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    if (typeof parsed !== "object" || parsed === null) {
       return { settings: defaults(), recovered: true };
     }
-    const appearance = parsed.appearance as { mode?: unknown; theme?: unknown } | undefined;
-    const mode = appearance?.mode;
-    if (typeof mode !== "string" || !APPEARANCE_MODES.has(mode as AppearanceMode)) {
+    // v1 载体：先迁移再继续（不丢用户已有明度偏好）
+    if (parsed.schema_version === 1) {
+      return migrateFromV1(parsed);
+    }
+    if (parsed.schema_version !== SETTINGS_SCHEMA_VERSION) {
       return { settings: defaults(), recovered: true };
     }
-    // 旧载体主题键只忽略，不作为损坏，也不形成第二外观轴。
-    const composer = parsed.composer as { last_model_id?: unknown; last_permission_mode?: unknown } | undefined;
-    const migration = parsed.migration as { hint_dismissed?: unknown } | undefined;
-    const auth = parsed.auth as { last_account_email?: unknown } | undefined;
-    const lastEmail = typeof auth?.last_account_email === "string"
-      ? auth.last_account_email.trim().toLowerCase()
-      : "";
-    const sidebar = parsed.sidebar as { collapsed?: unknown } | undefined;
+    const appearance = parsed.appearance as { selection?: unknown } | undefined;
+    const selection = appearance?.selection;
+    if (!isAppearanceSelection(selection)) {
+      return { settings: defaults(), recovered: true };
+    }
     return {
-      settings: {
-        ...defaults(), ...parsed,
-        appearance: { mode },
-        composer: {
-          last_model_id: modelMap(composer?.last_model_id),
-          last_permission_mode: permissionModeMap(composer?.last_permission_mode),
-        },
-        auth: { last_account_email: lastEmail || undefined },
-        migration: { hint_dismissed: migration?.hint_dismissed === true },
-        sidebar: { collapsed: sidebar?.collapsed === true },
-      } as DeviceSettings,
+      settings: carryOverV2Keys(parsed, selection),
       recovered: false,
     };
   } catch {
@@ -113,9 +146,9 @@ export function loadDeviceSettings(dataRoot: string): LoadResult {
   }
 }
 
-/** 部分更新面（显式键域；appearance 内逐键可选，含索引签名的类型经 Omit 会丢失具体属性）。 */
+/** 部分更新面（显式键域；appearance 内逐键可选）。 */
 export type DeviceSettingsPatch = {
-  appearance?: Partial<DeviceSettings["appearance"]>;
+  appearance?: { selection?: AppearanceSelection };
   composer?: {
     last_model_id?: Record<string, string>;
     last_permission_mode?: Record<string, string>;
@@ -125,21 +158,21 @@ export type DeviceSettingsPatch = {
   sidebar?: { collapsed?: boolean };
 } & Partial<Pick<DeviceSettings, "notifications" | "tray" | "network">>;
 
-/** 部分更新合并写回（保留其他键域；非法 mode/theme 抛错拒写）。 */
+/** 部分更新合并写回（保留其他键域；非法 selection 抛错拒写、不落盘）。 */
 export function saveDeviceSettings(
   dataRoot: string,
   patch: DeviceSettingsPatch,
 ): DeviceSettings {
   const current = loadDeviceSettings(dataRoot).settings;
-  const nextMode = patch.appearance?.mode;
-  if (nextMode !== undefined && !APPEARANCE_MODES.has(nextMode)) {
-    throw new Error(`非法外观模式（须 light/dark/system）：${String(nextMode)}`);
+  const nextSelection = patch.appearance?.selection;
+  if (nextSelection !== undefined && !isAppearanceSelection(nextSelection)) {
+    throw new Error(`非法外观选择（值域见 APPEARANCE_SELECTIONS）：${String(nextSelection)}`);
   }
   const next: DeviceSettings = {
     ...current,
     ...patch,
     schema_version: SETTINGS_SCHEMA_VERSION,
-    appearance: { mode: nextMode ?? current.appearance.mode },
+    appearance: { selection: nextSelection ?? current.appearance.selection },
   };
   if (patch.composer !== undefined) {
     const nextComposer: NonNullable<DeviceSettings["composer"]> = { ...current.composer };

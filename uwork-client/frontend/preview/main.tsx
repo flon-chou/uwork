@@ -418,8 +418,8 @@ function dispatchRecord(clientMessageId: string, session: StubSession): Record<s
   };
 }
 
-// 桩持久化：只记住明度选择（模拟 settings.device.json；跨文档重载保留）
-let appearanceMode = localStorage.getItem("uw-qa-mode") ?? "light";
+// 桩持久化：只记住外观选择（模拟 settings.device.json schema v2；跨文档重载保留）
+let appearanceSelection = localStorage.getItem("uw-qa-mode") ?? "light";
 const qaFlags = new URLSearchParams(location.search);
 const qaState = qaFlags.get("qa");
 const guest = qaState === "guest";
@@ -595,11 +595,11 @@ const stub = {
     },
   },
   settings: {
-    getAppearance: () => Promise.resolve({ mode: appearanceMode }),
-    setAppearance: (mode: string) => {
-      appearanceMode = mode;
-      localStorage.setItem("uw-qa-mode", mode);
-      return Promise.resolve({ mode });
+    getAppearance: () => Promise.resolve({ selection: appearanceSelection }),
+    setAppearance: (selection: string) => {
+      appearanceSelection = selection;
+      localStorage.setItem("uw-qa-mode", selection);
+      return Promise.resolve({ selection });
     },
     models: () => Promise.resolve({ overlay_available: true, models: [
       { model_id: "model-a", model_class: "openai_chat", label: "公文模型 A", status: "active", context_size: 128000, output_size: 8192, supports_thinking: false, thinking_forced: false, budget_only: false, is_available: true, unavailable_reason: null, display_group: "推荐", sort_order: 0, default_level: "off", default_window_tokens: 102400, level_map: {}, price: { rate_version: 3, input_credits_per_ktok: "2.1", output_credits_per_ktok: "8.4" }, slider_bounds: [38400, 115200], level_labels: {}, has_official_card: true },

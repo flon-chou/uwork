@@ -1,16 +1,17 @@
 import { useRef } from "react";
 import { CheckOutlined } from "@ant-design/icons";
 import { message } from "antd";
-import { appearanceStore, useAppearanceMode } from "../appearanceStore";
-import type { AppearanceMode } from "../theme";
+import { appearanceStore, useAppearanceSelection } from "../appearanceStore";
 
-const OPTIONS: Array<{ value: AppearanceMode; label: string }> = [
+type DefaultOption = "light" | "dark" | "system";
+
+const OPTIONS: Array<{ value: DefaultOption; label: string }> = [
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
   { value: "system", label: "跟随系统" },
 ];
 
-function Preview({ mode }: { mode: AppearanceMode }) {
+function Preview({ mode }: { mode: DefaultOption }) {
   if (mode === "system") {
     return (
       <span className="uw-appearance-preview uw-appearance-preview-system" aria-hidden="true">
@@ -27,9 +28,9 @@ function Preview({ mode }: { mode: AppearanceMode }) {
 }
 
 export function AppearanceGallery() {
-  const current = useAppearanceMode();
+  const current = useAppearanceSelection();
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const choose = (mode: AppearanceMode) => {
+  const choose = (mode: DefaultOption) => {
     appearanceStore.set(mode);
     void window.uwork.settings.setAppearance(mode).catch(() => {
       message.error("外观保存失败，请稍后重试");

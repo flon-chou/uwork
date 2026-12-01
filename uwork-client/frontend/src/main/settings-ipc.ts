@@ -1,6 +1,6 @@
 /**
  * 设置域 IPC 面（阶段 5 T-d07 外观段＋M-4「留统筹」收口泳道 c 模型偏好段）：
- * - 外观三选一：settings.device.json 读写（settings.ts 纯逻辑可测）。
+ * - 外观选择（US-CLI-70 主题库，schema v2 selection 值域）：settings.device.json 读写（settings.ts 纯逻辑可测）。
  * - 模型目录：内核本地 GET /v1/models（§8.13；票据＋Bearer 透传取云端覆盖层）。
  * - 模型偏好：云端 GET/PUT /v1/me/model-preferences（§9.10；直连形制沿 billing.ts），
  *   断网回退主进程内最近一次成功快照并带 cached_at 标注（§3.11.1 展示口径）。
@@ -9,23 +9,24 @@
 
 import { ipcMain } from "electron";
 import { dataRoot } from "./paths";
-import { loadDeviceSettings, saveDeviceSettings, type AppearanceMode } from "./settings";
+import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 import { activeAccountId, authedJsonDirect, currentBearerToken, supervisor } from "./auth";
+import { isAppearanceSelection } from "../shared/appearance";
 
 export function registerSettingsIpc(): void {
-  ipcMain.handle("settings:getAppearance", async (): Promise<{ mode: AppearanceMode }> => {
+  ipcMain.handle("settings:getAppearance", async (): Promise<{ selection: string }> => {
     const { settings } = loadDeviceSettings(dataRoot());
-    return { mode: settings.appearance.mode };
+    return { selection: settings.appearance.selection };
   });
 
   ipcMain.handle(
     "settings:setAppearance",
-    async (_e, mode: string): Promise<{ mode: AppearanceMode; recovered: boolean }> => {
-      if (mode !== "light" && mode !== "dark" && mode !== "system") {
-        throw new Error(`非法外观模式：${mode}`);
+    async (_e, selection: string): Promise<{ selection: string; recovered: boolean }> => {
+      if (!isAppearanceSelection(selection)) {
+        throw new Error(`非法外观选择：${String(selection)}`);
       }
-      saveDeviceSettings(dataRoot(), { appearance: { mode } });
-      return { mode, recovered: false };
+      saveDeviceSettings(dataRoot(), { appearance: { selection } });
+      return { selection, recovered: false };
     },
   );
 

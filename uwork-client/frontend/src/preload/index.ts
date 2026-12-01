@@ -158,11 +158,11 @@ const api = {
     // T-d04：消费明细分页
     ledger: (page?: number, size?: number) => ipcRenderer.invoke("billing:ledger", page, size),
   },
-  // 阶段 5 T-d07：设备级设置（settings.device.json）＋泳道 c 模型偏好（M-4 收口：
+  // 阶段 5 T-d07：设备级设置（settings.device.json，schema v2 外观 selection）＋泳道 c 模型偏好（M-4 收口：
   // 内核 /v1/models 合并视图＋云端偏好读写；断网回退快照带 cached_at 标注）
   settings: {
     getAppearance: () => ipcRenderer.invoke("settings:getAppearance"),
-    setAppearance: (mode: string) => ipcRenderer.invoke("settings:setAppearance", mode),
+    setAppearance: (selection: string) => ipcRenderer.invoke("settings:setAppearance", selection),
     models: () => ipcRenderer.invoke("settings:models"),
     getLastModel: () => ipcRenderer.invoke("settings:getLastModel"),
     setLastModel: (modelId: string) => ipcRenderer.invoke("settings:setLastModel", modelId),

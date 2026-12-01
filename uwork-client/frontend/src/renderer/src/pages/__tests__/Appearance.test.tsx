@@ -7,7 +7,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Settings } from "../Settings";
-import { appearanceStore, effectiveAppearance } from "../../appearanceStore";
+import { appearanceStore } from "../../appearanceStore";
 import {
   APPEARANCE_TOKEN_MATRIX,
   contrastRatio,
@@ -65,7 +65,6 @@ describe("外观设置三选一（T-d07）", () => {
   it("明度单轴 store 即时更新，不恢复第二套外观状态", () => {
     appearanceStore.set("dark");
     expect(appearanceStore.get()).toBe("dark");
-    expect(effectiveAppearance("dark")).toBe("dark");
     appearanceStore.set("light");
     expect(appearanceStore.get()).toBe("light");
   });
@@ -105,6 +104,5 @@ describe("外观设置三选一（T-d07）", () => {
     const light = themeForAppearance("light");
     const dark = themeForAppearance("dark");
     expect(dark.algorithm).not.toEqual(light.algorithm);
-    expect(effectiveAppearance("light")).toBe("light");
   });
 });

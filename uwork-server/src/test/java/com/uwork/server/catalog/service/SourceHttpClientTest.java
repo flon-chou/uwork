@@ -54,7 +54,7 @@ class SourceHttpClientTest {
         });
         server.start();
         CapabilitySourceProperties properties =
-                new CapabilitySourceProperties(base, base, base, 1024);
+                new CapabilitySourceProperties(base, base, base, base, 1024);
         client = new SourceHttpClient(properties);
     }
 

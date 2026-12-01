@@ -13,6 +13,7 @@ public class CapabilitySourceProperties {
     private final String skillHubBaseUrl;
     private final String modelScopeBaseUrl;
     private final String modelScopeArchiveBaseUrl;
+    private final String modelScopeMcpBaseUrl;
     private final long maxResponseBytes;
 
     public CapabilitySourceProperties(
@@ -22,10 +23,13 @@ public class CapabilitySourceProperties {
                     String modelScopeBaseUrl,
             @Value("${uwork.capability.sources.modelscope.archive-base-url:https://www.modelscope.cn}")
                     String modelScopeArchiveBaseUrl,
+            @Value("${uwork.capability.sources.modelscope.mcp-base-url:https://modelscope.cn/api/v1}")
+                    String modelScopeMcpBaseUrl,
             @Value("${uwork.capability.sources.max-response-bytes:104857600}") long maxResponseBytes) {
         this.skillHubBaseUrl = skillHubBaseUrl;
         this.modelScopeBaseUrl = modelScopeBaseUrl;
         this.modelScopeArchiveBaseUrl = modelScopeArchiveBaseUrl;
+        this.modelScopeMcpBaseUrl = modelScopeMcpBaseUrl;
         this.maxResponseBytes = maxResponseBytes;
     }
 
@@ -39,6 +43,11 @@ public class CapabilitySourceProperties {
 
     public String modelScopeArchiveBaseUrl() {
         return modelScopeArchiveBaseUrl;
+    }
+
+    /** 魔搭 MCP 广场 dolphin API 基址（与 OpenAPI /openapi/v1 分离配置）。 */
+    public String modelScopeMcpBaseUrl() {
+        return modelScopeMcpBaseUrl;
     }
 
     /** 上游响应体读取上限（默认 100MB）。 */

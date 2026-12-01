@@ -2,6 +2,7 @@ package com.uwork.server.catalog.service;
 
 import com.uwork.server.catalog.dto.CapabilityExternalDtos;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -10,18 +11,19 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 魔搭 MCP 广场网关（§3.17 目标契约；publisher 白名单；Readme 原文仅回传由前端净化）。
- * 上游响应契约（部署侧固定）：GET {base}/mcps?search=&page_size=20&page_number=N →
- * {"total":N,"data":[{"publisher","display_name","summary","license","tool_count",
- * "env_schema":{"required_keys":[...]},"config":{"command","args"}|null}]}；
- * GET {base}/mcps/{publisher} → 同上＋"readme"。
- * config 为 null＝hosted-only（缺权威 stdio 配置，禁选）；MCP 的能力来源 external_id 统一
- * 带 mcp/ 前缀（与技能 owner/name 命名空间隔离，避免 (source_type,source_external_id) 跨类型撞键）。
+ * 魔搭 MCP 广场网关（§3.17 目标契约；真实上游契约，curl 实证）。
+ * 搜索：PUT {mcpBase}/dolphin/mcpServers，body {"PageSize":30,"PageNumber":N,"Query":"<kw>","Criterion":[]} →
+ * {Code==200,Message,Data:{McpServer:{McpServers[],TotalCount}}}；条目 PascalCase：
+ * Publisher/Name/ChineseName/AbstractCN|Abstract/FromSiteIcon/Category[]/License/CallVolume/Tools[]/
+ * ReadmeCN|Readme/ServerConfig/EnvSchema（FromSiteIcon 忽略，icon_key 置 null）。
+ * 上游无单条详情端点：预览/权威配置＝Query=<publisher> 召回后按 Publisher 精确匹配；
+ * stdio 配置取 ServerConfig[0].mcpServers 中第一个含 command 条目；env 键＝EnvSchema.properties 的 key 集。
+ * MCP 的能力来源 external_id 统一带 mcp/ 前缀（与技能 owner/name 命名空间隔离）。
  */
 @Component
 public class ModelScopeMcpGateway {
 
-    static final int PAGE_SIZE = 20;
+    static final int PAGE_SIZE = 30;
     /** publisher＝owner/name（owner 允许 @）。 */
     static final Pattern PUBLISHER =
             Pattern.compile("[A-Za-z0-9_@.\\-]{1,128}/[A-Za-z0-9._\\-]{1,128}");
@@ -39,75 +41,142 @@ public class ModelScopeMcpGateway {
 
     public CapabilityExternalDtos.ExternalMcpSearchResult search(String keyword, int page) {
         int safePage = Math.max(1, page);
-        String url = properties.modelScopeBaseUrl() + "/mcps?search=" + SkillHubGateway.urlEncode(keyword)
-                + "&page_size=" + PAGE_SIZE + "&page_number=" + safePage;
-        JsonNode root = SkillHubGateway.parseJson(mapper, http.getText(url), "MCP 搜索响应");
-        JsonNode items = SkillHubGateway.requireArray(root, "data");
+        JsonNode server = requestMcpServers(keyword == null ? "" : keyword, safePage);
         List<CapabilityExternalDtos.ExternalMcpItem> result = new ArrayList<>();
-        for (JsonNode item : items) {
-            String publisher = SkillHubGateway.requireText(item, "publisher");
+        for (JsonNode item : server.path("McpServers")) {
+            String publisher = SkillHubGateway.textOrNull(item, "Publisher");
+            if (publisher == null) {
+                continue;
+            }
             SkillHubGateway.requireValid(publisher, PUBLISHER, "publisher");
-            JsonNode config = item.path("config");
-            boolean configAvailable = config.isObject() && !config.path("command").asString("").isBlank();
-            List<String> envKeys = stringList(item.path("env_schema").path("required_keys"));
             result.add(new CapabilityExternalDtos.ExternalMcpItem(
                     publisher,
-                    SkillHubGateway.textOrNull(item, "display_name") != null
-                            ? SkillHubGateway.textOrNull(item, "display_name") : publisher,
-                    SkillHubGateway.textOrNull(item, "summary"),
-                    SkillHubGateway.textOrNull(item, "license"),
-                    "modelscope",
-                    envKeys,
-                    item.path("tool_count").asInt(0),
-                    configAvailable,
+                    displayName(item, publisher),
+                    summary(item),
+                    SkillHubGateway.textOrNull(item, "License"),
+                    null,
+                    envKeys(item),
+                    item.path("Tools").size(),
+                    !stdio(item).command().isBlank(),
                     false));
         }
         return new CapabilityExternalDtos.ExternalMcpSearchResult(
-                keyword == null ? "" : keyword, safePage, root.path("total").asLong(0), result);
+                keyword == null ? "" : keyword, safePage,
+                server.path("TotalCount").asLong(result.size()), result);
     }
 
     public CapabilityExternalDtos.ExternalMcpPreview preview(String publisher) {
-        SkillHubGateway.requireValid(publisher, PUBLISHER, "publisher");
-        JsonNode root = SkillHubGateway.parseJson(mapper,
-                http.getText(properties.modelScopeBaseUrl() + "/mcps/" + publisher),
-                "MCP 预览响应");
-        JsonNode config = root.path("config");
-        List<String> args = stringList(config.path("args"));
-        Map<String, Object> rawSource = new java.util.LinkedHashMap<>();
-        rawSource.put("type", "modelscope");
-        rawSource.put("external_id", "mcp/" + publisher);
-        rawSource.put("url", properties.modelScopeArchiveBaseUrl() + "/mcps/" + publisher);
+        JsonNode entry = findEntry(publisher);
+        StdioConfig stdio = stdio(entry);
+        String readme = SkillHubGateway.firstNonBlank(
+                SkillHubGateway.textOrNull(entry, "ReadmeCN"),
+                SkillHubGateway.textOrNull(entry, "Readme"));
         return new CapabilityExternalDtos.ExternalMcpPreview(
                 publisher,
-                SkillHubGateway.textOrNull(root, "display_name") != null
-                        ? SkillHubGateway.textOrNull(root, "display_name") : publisher,
-                SkillHubGateway.textOrNull(root, "summary"),
-                SkillHubGateway.textOrNull(root, "license"),
-                "modelscope",
-                root.path("readme").asString(""),
-                config.path("command").asString(""),
-                args,
-                stringList(root.path("env_schema").path("required_keys")),
-                rawSource);
+                displayName(entry, publisher),
+                summary(entry),
+                SkillHubGateway.textOrNull(entry, "License"),
+                null,
+                readme == null ? "" : readme,
+                stdio.command(),
+                stdio.args(),
+                envKeys(entry),
+                rawSource(publisher));
     }
 
-    /** 权威 stdio 配置回读（导入用；config 缺失或缺 command＝hosted-only）。 */
+    /** 权威 stdio 配置回读（导入用；缺 command＝hosted-only 禁选）。 */
     public record McpAuthorityConfig(
             String publisher, String command, List<String> args, List<String> envKeys) {}
 
     public McpAuthorityConfig authorityConfig(String publisher) {
-        SkillHubGateway.requireValid(publisher, PUBLISHER, "publisher");
-        JsonNode root = SkillHubGateway.parseJson(mapper,
-                http.getText(properties.modelScopeBaseUrl() + "/mcps/" + publisher),
-                "MCP 配置响应");
-        JsonNode config = root.path("config");
-        String command = config.path("command").asString("");
-        if (!config.isObject() || command.isBlank()) {
+        JsonNode entry = findEntry(publisher);
+        StdioConfig stdio = stdio(entry);
+        if (stdio.command().isBlank()) {
             throw unsupportedPublisher(publisher);
         }
         return new McpAuthorityConfig(
-                publisher, command, stringList(config.path("args")),
-                stringList(root.path("env_schema").path("required_keys")));
+                publisher, stdio.command(), stdio.args(), envKeys(entry));
+    }
+
+    /** 无单条详情端点：以 publisher 作 Query 召回首页后按 Publisher 精确匹配。 */
+    private JsonNode findEntry(String publisher) {
+        SkillHubGateway.requireValid(publisher, PUBLISHER, "publisher");
+        for (JsonNode item : requestMcpServers(publisher, 1).path("McpServers")) {
+            if (publisher.equals(item.path("Publisher").asString(""))) {
+                return item;
+            }
+        }
+        throw new com.uwork.server.common.ApiException(
+                com.uwork.server.common.ApiError.CAPABILITY_EXTERNAL_ITEM_NOT_FOUND,
+                org.springframework.http.HttpStatus.NOT_FOUND,
+                "外部条目不存在");
+    }
+
+    /** 调上游 dolphin 列表端点并返回 Data.McpServer 节点（PUT＋JSON 请求体）。 */
+    private JsonNode requestMcpServers(String query, int pageNumber) {
+        String body;
+        try {
+            body = "{\"PageSize\":" + PAGE_SIZE + ",\"PageNumber\":" + pageNumber
+                    + ",\"Query\":" + mapper.writeValueAsString(query == null ? "" : query.strip())
+                    + ",\"Criterion\":[]}";
+        } catch (Exception e) {
+            throw SkillHubGateway.unavailable("MCP 搜索请求构造失败");
+        }
+        JsonNode root = SkillHubGateway.parseJson(mapper,
+                http.putText(properties.modelScopeMcpBaseUrl() + "/dolphin/mcpServers", body),
+                "MCP 搜索响应");
+        if (root.path("Code").asInt(-1) != 200) {
+            throw SkillHubGateway.unavailable("MCP 搜索响应状态异常");
+        }
+        return root.path("Data").path("McpServer");
+    }
+
+    /** stdio 启动配置：ServerConfig[0].mcpServers 中第一个含 command 的条目。 */
+    private static StdioConfig stdio(JsonNode node) {
+        JsonNode servers = node.path("ServerConfig").path(0).path("mcpServers");
+        if (!servers.isObject()) {
+            return new StdioConfig("", List.of());
+        }
+        for (var entry : servers.properties()) {
+            JsonNode cfg = entry.getValue();
+            String command = cfg.path("command").asString("").trim();
+            if (!command.isBlank()) {
+                return new StdioConfig(command, stringList(cfg.path("args")));
+            }
+        }
+        return new StdioConfig("", List.of());
+    }
+
+    /** EnvSchema 声明的键（properties 可空 → 空列表）。 */
+    private static List<String> envKeys(JsonNode node) {
+        JsonNode props = node.path("EnvSchema").path("properties");
+        if (!props.isObject()) {
+            return List.of();
+        }
+        List<String> keys = new ArrayList<>();
+        props.properties().forEach(entry -> keys.add(entry.getKey()));
+        return keys;
+    }
+
+    private static String displayName(JsonNode node, String publisher) {
+        return SkillHubGateway.firstNonBlank(
+                SkillHubGateway.textOrNull(node, "ChineseName"),
+                SkillHubGateway.firstNonBlank(
+                        SkillHubGateway.textOrNull(node, "Name"), publisher));
+    }
+
+    private static String summary(JsonNode node) {
+        return SkillHubGateway.firstNonBlank(
+                SkillHubGateway.textOrNull(node, "AbstractCN"),
+                SkillHubGateway.textOrNull(node, "Abstract"));
+    }
+
+    private Map<String, Object> rawSource(String publisher) {
+        Map<String, Object> rawSource = new LinkedHashMap<>();
+        rawSource.put("type", "modelscope");
+        rawSource.put("external_id", "mcp/" + publisher);
+        rawSource.put("url", properties.modelScopeArchiveBaseUrl() + "/mcps/" + publisher);
+        return rawSource;
     }
 
     private static List<String> stringList(JsonNode array) {
@@ -129,4 +198,7 @@ public class ModelScopeMcpGateway {
                 org.springframework.http.HttpStatus.CONFLICT,
                 "条目缺可导入的权威 stdio 配置（hosted-only 禁选）：" + publisher);
     }
+
+    /** stdio 启动配置内部载体。 */
+    private record StdioConfig(String command, List<String> args) {}
 }

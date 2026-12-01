@@ -48,4 +48,6 @@ uwork:
       modelscope:
         base-url: ${UWORK_MODELSCOPE_BASE_URL:https://modelscope.cn/openapi/v1}
         archive-base-url: ${UWORK_MODELSCOPE_ARCHIVE_BASE_URL:https://www.modelscope.cn}
+        # 魔搭 MCP 广场 dolphin API（PUT /dolphin/mcpServers，与 OpenAPI 不同基址）
+        mcp-base-url: ${UWORK_MODELSCOPE_MCP_BASE_URL:https://modelscope.cn/api/v1}
       max-response-bytes: ${UWORK_CAPABILITY_MAX_RESPONSE_BYTES:104857600}

@@ -38,13 +38,22 @@ class RoundTimingMiddleware(MiddlewareBase):
     ) -> AsyncGenerator[Any, None]:
         t0 = time.monotonic()
         reply_id: str | None = None
+        segment_open = False
         try:
             async for item in next_handler(**input_kwargs):
                 if reply_id is None and event_type(item) == "REPLY_START":
                     candidate = str(getattr(item, "reply_id", "") or "")
                     if candidate:
                         reply_id = candidate
-                        self._pending.begin_segment(reply_id)
+                # billing 在 REPLY_START yield 之后才建 pending 行：段起点写
+                # 逐事件重试直至行存在（begin_segment 行缺失静默 no-op）
+                if reply_id is not None and not segment_open:
+                    self._pending.begin_segment(reply_id)
+                    record = self._pending.get(reply_id)
+                    segment_open = (
+                        record is not None
+                        and record.segment_started_at is not None
+                    )
                 yield item
         finally:
             if reply_id is not None:

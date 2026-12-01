@@ -141,33 +141,32 @@ class PendingReplyStore:
     def begin_segment(self, reply_id: str) -> None:
         """写入当前段起点墙钟（invocation 入口；live 投影基准，五轮反馈）。
 
-        计时写不递增 local_version（遥测量，非状态 CAS 轴）。
+        计时写不递增 local_version（遥测量，非状态 CAS 轴）；行尚不存在
+        （billing 在 REPLY_START 之后才建行，RoundTimingMiddleware 逐事件
+        重试至成功）或已 terminal 时静默 no-op——遥测缺失不阻断轮次。
         """
         with tx_db(self._db_path) as conn:
-            cursor = conn.execute(
+            conn.execute(
                 "UPDATE business_pending_reply SET segment_started_at=?"
-                " WHERE reply_id=?",
+                " WHERE reply_id=? AND run_state NOT IN ('terminal')",
                 (_utc_now(), reply_id),
             )
-            if cursor.rowcount == 0 and self._read(conn, reply_id) is None:
-                raise PendingReplyStateError(f"pending 不存在：{reply_id}")
 
     def accumulate(self, reply_id: str, delta_ms: int) -> None:
         """累加净执行时长并清空段起点（invocation 出口，try/finally 调用）。
 
         delta_ms 传入前已按 ``max(0, …)`` 归零负值；终态行同样累加（计时
-        与状态机解耦，terminal 不可逆不受影响）。
+        与状态机解耦，terminal 不可逆不受影响）；行不存在＝无从计时，
+        静默 no-op（finally 不得掩盖原异常）。
         """
         clamped = max(0, int(delta_ms))
         with tx_db(self._db_path) as conn:
-            cursor = conn.execute(
+            conn.execute(
                 "UPDATE business_pending_reply SET"
                 " worked_ms=worked_ms+?, segment_started_at=NULL"
                 " WHERE reply_id=?",
                 (clamped, reply_id),
             )
-            if cursor.rowcount == 0 and self._read(conn, reply_id) is None:
-                raise PendingReplyStateError(f"pending 不存在：{reply_id}")
 
     def get(self, reply_id: str) -> PendingReplyRecord | None:
         with tx_db(self._db_path) as conn:

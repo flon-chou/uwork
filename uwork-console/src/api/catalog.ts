@@ -140,6 +140,14 @@ export function capabilityErrorText(code?: string, detail?: string): string {
       return '能力或版本不存在（或未发布）';
     case 'CAPABILITY_STAGING_NOT_FOUND':
       return '上传暂存已失效或已消费，请重新上传';
+    case 'CAPABILITY_DRAFT_NOT_FOUND':
+      return '技能草稿工作区不存在或已清理';
+    case 'CAPABILITY_DRAFT_PATH_INVALID':
+      return `草稿文件路径或类型非法：${detail ?? '拒绝路径越界与白名单外扩展名'}`;
+    case 'CAPABILITY_DRAFT_STATE_INVALID':
+      return `草稿状态不符：${detail ?? '已发布能力须先 revert，非草稿不可发布'}`;
+    case 'CAPABILITY_SKILL_MD_INVALID':
+      return `SKILL.md 非法：${detail ?? '缺 frontmatter 或 name 非法'}`;
     case 'CAPABILITY_CATEGORY_INVALID':
       return `分类非法：${detail ?? '分类不存在、未启用或不适用于该能力类型'}`;
     case 'CAPABILITY_ICON_KEY_INVALID':
@@ -346,14 +354,16 @@ export function previewExternalSkill(
   return request(`/api/v1/admin/capabilities/external/skills/preview?${params}`);
 }
 
+/** 第三方技能同步：默认落草稿；categories 为批次单选分类（服务端整批先校验再对成功项落库）。 */
 export function syncExternalSkills(
   source: ExternalSource,
   items: Array<{external_id: string; display_name?: string}>,
   idempotencyKey: string,
+  categories?: string[],
 ): Promise<ExternalSyncResult> {
   return request('/api/v1/admin/capabilities/external/skills/sync', {
     method: 'POST',
-    body: {source, items},
+    body: {source, items, categories: categories ?? []},
     headers: {'Idempotency-Key': idempotencyKey},
   });
 }
@@ -411,5 +421,123 @@ export function updateConnectorCategory(
   return request(`/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/info`, {
     method: 'PUT',
     body: {category_code: categoryCode},
+  });
+}
+
+// ---- 技能草稿 API（§3.17 skills/draft、import-zip、draft/files…、draft/revert、draft/publish，2026-12-02） ----
+
+/** 新建技能草稿响应（建能力＋草稿工作区，不建版本）。 */
+export interface SkillDraftCreated {
+  capability_id: string;
+  kind: 'skill';
+  publisher: string;
+  display_name: string;
+  summary?: string | null;
+  status: CapabilityStatus;
+  category_code?: string | null;
+  has_draft: boolean;
+}
+
+/** 草稿文件树条目（path 为工作区相对路径）。 */
+export interface SkillDraftFileEntry {
+  path: string;
+  size: number;
+}
+
+/** 编辑器首屏：能力投影＋草稿存在性＋文件树（published 无草稿时返回空树）。 */
+export interface SkillDraftFiles {
+  capability: {
+    capability_id: string;
+    kind: CapabilityKind;
+    publisher: string;
+    display_name: string;
+    summary?: string | null;
+    status: CapabilityStatus;
+    category_code?: string | null;
+  };
+  has_draft: boolean;
+  base_version?: string | null;
+  files: SkillDraftFileEntry[];
+}
+
+export interface SkillDraftPublishResult {
+  capability_id: string;
+  version: string;
+  status: 'published';
+  scan_verdict: string;
+  archive_sha256: string;
+}
+
+/** 新建草稿：空白生成占位 frontmatter；skill_md_raw 用于单 SKILL.md 导入预填。 */
+export function createSkillDraft(body: {
+  skill_md_raw?: string;
+  display_name?: string;
+  category_code?: string | null;
+}): Promise<SkillDraftCreated> {
+  return request('/api/v1/admin/capabilities/skills/draft', {method: 'POST', body});
+}
+
+/** zip 导入：服务端解析建草稿工作区（不建版本）；批次补录分类。 */
+export function importSkillZip(
+  file: Blob,
+  filename: string,
+  categoryCode?: string | null,
+): Promise<SkillDraftCreated> {
+  const form = new FormData();
+  form.append('file', file, filename);
+  if (categoryCode) form.append('category_code', categoryCode);
+  return request('/api/v1/admin/capabilities/skills/import-zip', {
+    method: 'POST',
+    rawBody: form,
+  });
+}
+
+export function getSkillDraft(capabilityId: string): Promise<SkillDraftFiles> {
+  return request(`/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/draft/files`);
+}
+
+export function readSkillDraftFile(
+  capabilityId: string,
+  path: string,
+): Promise<{path: string; content: string}> {
+  const params = new URLSearchParams({path});
+  return request(
+    `/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/draft/files/content?${params}`,
+  );
+}
+
+/** 保存草稿文件；SKILL.md 保存时服务端按 frontmatter 同步能力级展示字段。 */
+export function saveSkillDraftFile(
+  capabilityId: string,
+  path: string,
+  content: string,
+): Promise<{path: string; size: number}> {
+  return request(`/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/draft/files/content`, {
+    method: 'PUT',
+    body: {path, content},
+  });
+}
+
+/** published→草稿基线（解最新 published 制品回工作区；重复调用幂等）。 */
+export function revertSkillDraft(capabilityId: string): Promise<{
+  capability_id: string;
+  status: CapabilityStatus;
+  base_version?: string | null;
+  has_draft: boolean;
+}> {
+  return request(`/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/draft/revert`, {
+    method: 'POST',
+  });
+}
+
+/** 发布草稿：组包→扫描→签名→draft 版本→发布→清草稿。 */
+export function publishSkillDraft(
+  capabilityId: string,
+  version: string,
+  changelog?: string,
+): Promise<SkillDraftPublishResult> {
+  return request(`/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/draft/publish`, {
+    method: 'POST',
+    body: {version, changelog},
   });
 }

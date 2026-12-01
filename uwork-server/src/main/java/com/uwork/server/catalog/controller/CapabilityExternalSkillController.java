@@ -52,6 +52,8 @@ public class CapabilityExternalSkillController {
         String source = String.valueOf(body.get("source"));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> items = (List<Map<String, Object>>) body.get("items");
-        return sync.sync(actorAccountId, idempotencyKey, source, items);
+        @SuppressWarnings("unchecked")
+        List<String> categories = (List<String>) body.get("categories");
+        return sync.sync(actorAccountId, idempotencyKey, source, items, categories);
     }
 }

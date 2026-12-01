@@ -35,11 +35,38 @@ public class CapabilityPackageBuilder {
             Map<String, Object> source,
             List<String> permissions,
             String skillMarkdown) {
+        return skill(capabilityId, version, displayName, iconKey, source, permissions,
+                skillMarkdown, Map.of());
+    }
+
+    /**
+     * 技能包（含草稿工作区资源）：extraFiles 为工作区相对路径→内容（scripts/references/assets 等），
+     * 原样保留目录结构；capability.json 与 SKILL.md 为保留键不可覆盖。资源清零的场景传空表即可。
+     */
+    public byte[] skill(
+            String capabilityId,
+            String version,
+            String displayName,
+            String iconKey,
+            Map<String, Object> source,
+            List<String> permissions,
+            String skillMarkdown,
+            Map<String, byte[]> extraFiles) {
         Map<String, Object> manifest = baseManifest(
                 capabilityId, "skill", version, displayName, iconKey, source, permissions);
-        return zipOf(Map.of(
-                "capability.json", toJson(manifest),
-                "SKILL.md", skillMarkdown == null ? "" : skillMarkdown));
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        entries.put("capability.json", toJson(manifest).getBytes(StandardCharsets.UTF_8));
+        entries.put("SKILL.md", (skillMarkdown == null ? "" : skillMarkdown)
+                .getBytes(StandardCharsets.UTF_8));
+        if (extraFiles != null) {
+            for (Map.Entry<String, byte[]> file : extraFiles.entrySet()) {
+                if ("capability.json".equals(file.getKey()) || "SKILL.md".equals(file.getKey())) {
+                    continue;
+                }
+                entries.put(file.getKey(), file.getValue());
+            }
+        }
+        return zipOfBytes(entries);
     }
 
     /** 连接器包：capability.json＋connector.json（manifest 只含非敏感键；密钥仅 key_ref）。 */
@@ -91,11 +118,17 @@ public class CapabilityPackageBuilder {
     }
 
     private static byte[] zipOf(Map<String, String> entries) {
+        Map<String, byte[]> encoded = new LinkedHashMap<>();
+        entries.forEach((key, value) -> encoded.put(key, value.getBytes(StandardCharsets.UTF_8)));
+        return zipOfBytes(encoded);
+    }
+
+    private static byte[] zipOfBytes(Map<String, byte[]> entries) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(out)) {
             for (var entry : entries.entrySet()) {
                 zip.putNextEntry(new ZipEntry(entry.getKey()));
-                zip.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                zip.write(entry.getValue());
                 zip.closeEntry();
             }
         } catch (java.io.IOException e) {

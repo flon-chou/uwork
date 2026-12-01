@@ -69,7 +69,9 @@ describe('ExternalMarketModal', () => {
 
     const checkboxA = await screen.findByRole('checkbox', {name: /演示A/});
     await userEvent.click(checkboxA);
-    await userEvent.click(screen.getByRole('button', {name: '同步所选为草稿'}));
+    // 三步流：browse→settings（批次分类）→同步
+    await userEvent.click(screen.getByRole('button', {name: '下一步：导入设置'}));
+    await userEvent.click(await screen.findByRole('button', {name: '同步所选为草稿'}));
 
     await waitFor(() => expect(screen.getByText('demo-a')).toBeInTheDocument());
     // Idempotency-Key 头存在

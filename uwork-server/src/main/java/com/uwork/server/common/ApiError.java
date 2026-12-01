@@ -54,6 +54,10 @@ public final class ApiError {
     public static final String CAPABILITY_IMPORT_IN_PROGRESS = "CAPABILITY_IMPORT_IN_PROGRESS"; // §3.17（同一幂等请求仍在处理中）
     public static final String CAPABILITY_CATEGORY_INVALID = "CAPABILITY_CATEGORY_INVALID"; // §3.17（分类非法：多选/不存在/未发布/appliesTo 不覆盖，存量持有豁免；2026-12-02）
     public static final String CAPABILITY_STAGING_NOT_FOUND = "CAPABILITY_STAGING_NOT_FOUND"; // §3.17（插件暂存制品不存在或已消费；2026-12-02）
+    public static final String CAPABILITY_DRAFT_NOT_FOUND = "CAPABILITY_DRAFT_NOT_FOUND"; // §3.17（技能草稿工作区不存在；2026-12-02）
+    public static final String CAPABILITY_DRAFT_PATH_INVALID = "CAPABILITY_DRAFT_PATH_INVALID"; // §3.17（草稿文件路径越界或扩展名不在白名单）
+    public static final String CAPABILITY_DRAFT_STATE_INVALID = "CAPABILITY_DRAFT_STATE_INVALID"; // §3.17（草稿态不符：published 未 revert 即编辑/非草稿即发布）
+    public static final String CAPABILITY_SKILL_MD_INVALID = "CAPABILITY_SKILL_MD_INVALID"; // §3.17（SKILL.md 缺 frontmatter 或 name 非法）
 
     // 专家域（§4.9；EXPERT_NOT_FOUND/EXPERT_DEFINITION_CONFLICT 为既有登记，EXPERT_RATE_LIMITED 为 2026-11-20 Q-2 裁定登记）
     public static final String EXPERT_NOT_FOUND = "EXPERT_NOT_FOUND"; // §4.9

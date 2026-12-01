@@ -67,7 +67,8 @@ class _ReadAttachmentParams(ParamsBase):
     range: _RangeParam | None = Field(
         default=None,
         description=(
-            "text/data 必填的字节区间 [start,end)；end-start 不得超过单次上限"
+            "text/data 必填的字节区间对象 {\"start\":…, \"end\":…}（闭开区间 [start,end)），"
+            "不是数组；end-start 不得超过单次上限"
             f" {ATTACHMENT_OUTPUT_LIMIT_BYTES} 字节，过大将被拒绝，请分页读取；"
             "text 的区间作用于文本视图字节（先 metadata 看 text_size）。"
         ),
@@ -99,7 +100,9 @@ class ReadAttachmentTool(ToolBase):
         "action=metadata 返回附件元数据（含 text_size=文本视图字节数，不含路径）；"
         "action=text 返回文本视图 UTF-8 片段（PDF/Word/Excel/PPT 自动解析为文本，"
         "纯文本为原文）；action=data 返回原始二进制片段（base64）。"
-        "推荐先 metadata 看 text_size，再对 text 用 range=[start,end) 分页读取，"
+        "推荐先 metadata 看 text_size，再对 text 用 range 分页读取："
+        "range 是对象 {\"start\": 起始字节, \"end\": 结束字节}（闭开区间 [start,end)），"
+        "不是数组——传数组会被参数校验拒绝。"
         "区间不得超过单次上限，超出会被拒绝——请缩小 range 分页读取。"
         "只能读取当前会话可见的附件。"
     )

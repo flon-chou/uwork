@@ -63,6 +63,13 @@ export interface ResumeInput {
   decisions: Array<{ tool_call_id: string; request_digest: string; confirmed: boolean }>;
 }
 
+/** 快照恢复的净执行时长基线（五轮反馈 §17：快照 current_round 提取，快照恢复同消费）。 */
+export interface RoundTimingBaseline {
+  replyId: string;
+  workedMs: number;
+  segmentStartedAt: string | null;
+}
+
 /** AskUser 回答回投入参（renderer 自持形状，ADR-022）。 */
 export interface AnswerInput {
   session_id: string;
@@ -96,6 +103,8 @@ export interface UseActiveChatApi {
   resume: (input: ResumeInput) => Promise<AuthCallResult>;
   /** AskUser 问答原子回投（五轮反馈 §10.6）。 */
   answer: (input: AnswerInput) => Promise<AuthCallResult>;
+  /** 快照恢复的净执行时长基线（无轮/非当轮为 null；快照恢复同消费）。 */
+  roundTiming: RoundTimingBaseline | null;
   stop: () => Promise<void>;
   /** 外部会话切换（ChatWorkspace 路由参数效果调用；含切换屏障）。 */
   switchTo: (sessionId: string, agentId: string) => Promise<void>;
@@ -220,6 +229,8 @@ export function useActiveChat(): UseActiveChatApi {
   const scheduleReconnectRef = useRef<(sessionId: string) => void>(() => {});
   // 编辑恢复态（编辑流在途/重启恢复）：重读定时器与状态单一真源在 hook 内
   const [editRecovery, setEditRecoveryState] = useState<EditRecoveryState | null>(null);
+  // 净执行时长基线（五轮反馈）：快照恢复提取；轮读权威值在 Chat.tsx 侧按 reply 覆盖
+  const [roundTiming, setRoundTiming] = useState<RoundTimingBaseline | null>(null);
   const editRecoveryRef = useRef<EditRecoveryState | null>(null);
   const editPollTimerRef = useRef<number | null>(null);
   const setEditRecovery = useCallback((next: EditRecoveryState | null): void => {
@@ -329,6 +340,17 @@ export function useActiveChat(): UseActiveChatApi {
     const body = result.body as SafeSnapshotLike;
     lifecycleRef.current = typeof body.lifecycle === "string" ? body.lifecycle : null;
     commitState({ messages: snapshotMessagesOf(body), transport: stateRef.current.transport, pendingByReply: {} });
+    // 净执行时长基线（五轮反馈）：快照 current_round 提取（终态轮不再轮询，快照是其唯一来源）
+    const round = (body.current_round ?? null) as Record<string, unknown> | null;
+    if (round !== null && typeof round.reply_id === "string") {
+      setRoundTiming({
+        replyId: round.reply_id,
+        workedMs: typeof round.worked_ms === "number" ? round.worked_ms : 0,
+        segmentStartedAt: typeof round.segment_started_at === "string" ? round.segment_started_at : null,
+      });
+    } else {
+      setRoundTiming(null);
+    }
     return {
       cursor: typeof body.event_cursor === "string" ? body.event_cursor : null,
       agentId: typeof body.agent_id === "string" ? body.agent_id : "",
@@ -711,6 +733,7 @@ export function useActiveChat(): UseActiveChatApi {
     send,
     resume,
     answer,
+    roundTiming,
     stop,
     switchTo,
     resetToDraft,

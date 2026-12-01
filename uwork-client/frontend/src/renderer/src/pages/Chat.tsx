@@ -683,7 +683,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   };
 
   const assistantExtras = (message: ChatMessage) => {
-    const timing = message.reply_id !== undefined ? timingByReply[message.reply_id] : undefined;
+    const polled = message.reply_id !== undefined ? timingByReply[message.reply_id] : undefined;
+    const snapshot = chat.roundTiming !== null && chat.roundTiming.replyId === message.reply_id
+      ? { workedMs: chat.roundTiming.workedMs, segmentStartedAt: chat.roundTiming.segmentStartedAt }
+      : undefined;
+    const timing = polled ?? snapshot;
     return {
       lifecycle: message.lifecycle,
       ...(timing !== undefined

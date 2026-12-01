@@ -336,12 +336,12 @@ describe("Chat 会话工作台（新桥）", () => {
       }));
     });
     expect(await screen.findByText(/需要你的确认/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /本次允许 读取文件/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /允许一次 读取文件/ })).toBeInTheDocument();
     // 权限卡与输入区各有一个停止入口（同 reply 面板＋composer busy）
     expect(screen.getAllByRole("button", { name: "打断当前轮" }).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("权限卡一次提交调用 chat.resume（decisions 只含安全三字段）", async () => {
+  it("权限卡一次提交调用 chat.resume（全部决定后整包自动提交）", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
       send: sessionEchoSend(),
@@ -360,13 +360,51 @@ describe("Chat 会话工作台（新桥）", () => {
         title: "读取文件", summary: "读取附件", risk: "低", scope: "本次",
       }));
     });
-    fireEvent.click(await screen.findByRole("button", { name: /本次允许/ }));
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
+    // 逐卡点击即记本地决定；全部决定完成后一次 resume（无独立「提交决定」按钮）
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     expect(stub.chat.resume).toHaveBeenCalledWith({
       session_id: "s-chat-1", agent_id: "agent-1", reply_id: "r1",
       decisions: [{ tool_call_id: "t1", request_digest: "d1", confirmed: true }],
     });
+    expect(screen.queryByRole("button", { name: "提交决定" })).toBeNull();
+  });
+
+  it("同轮两条待决请求：逐卡决定后一次整包 resume（不逐卡发送部分集合）", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    const cmid = await sendFirst(stub, "读并写");
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        permission_request_id: "p1", tool_call_id: "t1", request_digest: "d1",
+        title: "读取文件", summary: "读取", risk: "低", scope: "本次",
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 3, {
+        type: "CUSTOM:chat_permission_request", reply_id: "r1",
+        permission_request_id: "p2", tool_call_id: "t2", request_digest: "d2",
+        title: "写入结果", summary: "写入", risk: "中", scope: "本次",
+      }));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
+    await act(async () => {});
+    expect(stub.chat.resume).not.toHaveBeenCalled(); // 未全部决定：不发部分集合（否则 409）
+    fireEvent.click(screen.getByRole("button", { name: /拒绝 写入结果/ }));
+    await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
+    expect(stub.chat.resume).toHaveBeenCalledWith(expect.objectContaining({
+      decisions: [
+        { tool_call_id: "t1", request_digest: "d1", confirmed: true },
+        { tool_call_id: "t2", request_digest: "d2", confirmed: false },
+      ],
+    }));
   });
 
   it("用户消息有复制/重新编辑，助手消息无操作按钮", async () => {
@@ -689,8 +727,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
     // 权限请求 #1 待决：头部为「等待工具确认」（修复前运行时 lifecycle 恒 running）
     await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
-    fireEvent.click(await screen.findByRole("button", { name: /本次允许 读取文件/ }));
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     await act(async () => {}); // 冲刷 submitDecisions 的 resume Promise
     // 用户已提交（USER_CONFIRM_RESULT）：头部回到「运行中」（修复前 lifecycle 恒 running，不出现该窗口）
@@ -708,13 +745,11 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     // 新权限请求 #2 到达：轮再次等待用户（头部回「等待工具确认」），但卡片必须立即可交互
     await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
     // 第二个权限请求立即可交互：按钮可用、无「决定已派发」
-    const item2 = (await screen.findByText("写入结果文件")).closest("li") as HTMLElement;
-    const allow2 = within(item2).getByRole("button", { name: /本次允许 写入结果文件/ });
+    const item2 = (await screen.findByText("写入结果文件")).closest("article") as HTMLElement;
+    const allow2 = within(item2).getByRole("button", { name: /允许一次 写入结果文件/ });
     expect(allow2).toBeEnabled();
     expect(within(item2).queryByText(/决定已派发/)).toBeNull();
     fireEvent.click(allow2);
-    expect(screen.getByRole("button", { name: "提交决定" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(2));
     expect(stub.chat.resume).toHaveBeenLastCalledWith(expect.objectContaining({
       decisions: [{ tool_call_id: "t2", request_digest: "d2", confirmed: true }],
@@ -730,8 +765,7 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
     await waitFor(() => expect(statusLabel()).toBe("等待工具确认"));
-    fireEvent.click(await screen.findByRole("button", { name: /本次允许 读取文件/ }));
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     await act(async () => {});
     // 提交后、官方确认广播前，又到达一个新的权限请求 #2（仍待决）
@@ -761,13 +795,12 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
-    fireEvent.click(await screen.findByRole("button", { name: /本次允许 读取文件/ }));
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("权限校验冲突，请重新确认后重试")).toBeInTheDocument();
     // 卡片不滞留「已派发」：决定按钮仍可用
-    const item = screen.getByText("读取文件").closest("li") as HTMLElement;
-    expect(within(item).getByRole("button", { name: /本次允许 读取文件/ })).toBeEnabled();
+    const item = screen.getByText("读取文件").closest("article") as HTMLElement;
+    expect(within(item).getByRole("button", { name: /允许一次 读取文件/ })).toBeEnabled();
     expect(within(item).queryByText(/决定已派发/)).toBeNull();
     // 未走 waiting_admission：无准入重试入口
     expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
@@ -782,12 +815,11 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
     await driveToPendingPermission(stub, { id: "pr-1", toolCallId: "t1", digest: "d1", title: "读取文件", seq: 2 });
-    fireEvent.click(await screen.findByRole("button", { name: /本次允许 读取文件/ }));
-    fireEvent.click(screen.getByRole("button", { name: "提交决定" }));
+    fireEvent.click(await screen.findByRole("button", { name: /允许一次 读取文件/ }));
     await waitFor(() => expect(stub.chat.resume).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("本轮已打断")).toBeInTheDocument();
-    const item = screen.getByText("读取文件").closest("li") as HTMLElement;
-    expect(within(item).getByRole("button", { name: /本次允许 读取文件/ })).toBeEnabled();
+    const item = screen.getByText("读取文件").closest("article") as HTMLElement;
+    expect(within(item).getByRole("button", { name: /允许一次 读取文件/ })).toBeEnabled();
     expect(within(item).queryByText(/决定已派发/)).toBeNull();
   });
 

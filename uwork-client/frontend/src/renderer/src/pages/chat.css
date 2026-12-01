@@ -217,30 +217,33 @@
   font-size: var(--uw-text-sm);
 }
 
-/* 权限卡：同 reply 一个面板、逐工具一项 */
-.uw-permission-card {
+/* 权限卡（2026-12-01 整改轮）：同 reply 一个分组、逐请求独立卡＋两键 */
+.uw-permission-group {
   margin-top: var(--uw-space-2);
   padding: var(--uw-space-3);
   border: 1px solid var(--uw-border-default);
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-container);
 }
-.uw-permission-card-head {
+.uw-permission-group-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
+  gap: var(--uw-space-2);
+}
+.uw-permission-group-head .uw-permission-expire {
+  margin-left: auto;
+}
+.uw-permission-interrupt {
+  color: var(--uw-text-secondary);
+}
+.uw-permission-cards {
+  margin-top: var(--uw-space-2);
+  display: flex;
+  flex-direction: column;
   gap: var(--uw-space-2);
 }
 .uw-permission-expire {
   font-variant-numeric: tabular-nums;
-}
-.uw-permission-list {
-  margin: var(--uw-space-2) 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--uw-space-2);
 }
 .uw-permission-item {
   padding: var(--uw-space-2);
@@ -261,17 +264,14 @@
 }
 .uw-permission-actions {
   display: flex;
+  justify-content: flex-end;
   gap: var(--uw-space-2);
+  margin-top: var(--uw-space-1);
 }
 .uw-permission-reject.is-selected {
   border-color: var(--uw-status-error-border);
   color: var(--uw-status-error-text);
   background: var(--uw-status-error-bg);
-}
-.uw-permission-card-foot {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-2);
 }
 
 /* 轮次账本：气泡内弱文字，无跳转链接 */

@@ -44,15 +44,29 @@
 .uw-composer-toolbar {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: var(--uw-space-3);
   margin-top: var(--uw-space-1);
 }
 
+.uw-composer-tools-left,
 .uw-composer-actions {
   display: flex;
   align-items: center;
   gap: var(--uw-space-2);
+}
+
+/* 2026-12-01 整改轮：附件图标移入卡内左组（与权限模式选择器同带） */
+.uw-composer-tools-left {
+  gap: var(--uw-space-1);
+}
+
+.uw-composer-tools-left .uw-attachment-add {
+  color: var(--uw-text-secondary);
+}
+
+.uw-composer-tools-left .uw-attachment-add:disabled {
+  color: var(--uw-text-quaternary);
 }
 
 .uw-composer-send {
@@ -84,12 +98,82 @@
   gap: var(--uw-space-1);
 }
 
-/* U-2：附件添加入口在底部工具行左端（工具带弱化色，与选择器同一行） */
-.uw-composer-below .uw-attachment-add {
+/* —— 权限模式选择器（2026-12-01 整改轮；三档＋官方语义描述） —— */
+.uw-permission-trigger {
+  max-width: 160px;
+}
+
+.uw-permission-trigger.is-danger,
+.uw-permission-trigger.is-danger:hover,
+.uw-permission-trigger.is-danger:focus-visible {
+  color: var(--uw-status-error-text);
+}
+
+.uw-permission-panel {
+  width: min(280px, calc(100vw - var(--uw-space-8)));
+  display: grid;
+  gap: 2px;
+}
+
+.uw-permission-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--uw-space-2);
+  width: 100%;
+  padding: var(--uw-space-2);
+  border: none;
+  border-radius: var(--uw-radius-sm);
+  background: transparent;
+  color: var(--uw-text-nav);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.uw-permission-option:hover,
+.uw-permission-option:focus-visible {
+  background: var(--uw-nav-item-bg);
+  color: var(--uw-text-primary);
+}
+
+.uw-permission-option.is-selected {
+  background: var(--uw-selected-bg);
+  color: var(--uw-selected-fg);
+}
+
+.uw-permission-option-icon {
+  display: inline-flex;
+  flex: none;
+  margin-top: var(--uw-space-1);
   color: var(--uw-text-secondary);
 }
-.uw-composer-below .uw-attachment-add:disabled {
-  color: var(--uw-text-quaternary);
+
+.uw-permission-option.is-danger .uw-permission-option-icon,
+.uw-permission-option.is-danger .uw-permission-option-title {
+  color: var(--uw-status-error-text);
+}
+
+.uw-permission-option-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.uw-permission-option-title {
+  font-size: var(--uw-text-sm);
+}
+
+.uw-permission-option-text small {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.uw-permission-check {
+  margin-left: auto;
+  color: var(--uw-action-primary-text);
 }
 
 .uw-model-trigger {

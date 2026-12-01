@@ -31,7 +31,7 @@ interface ChatHarness {
 }
 
 function stubChat(overrides: {
-  snapshot?: unknown; send?: unknown; history?: unknown; setModel?: unknown;
+  snapshot?: unknown; send?: unknown; history?: unknown; setModel?: unknown; setPermissionMode?: unknown;
 } = {}): ChatHarness {
   const listeners = new Set<(envelope: StreamEnvelope) => void>();
   const chat: Record<string, ReturnType<typeof vi.fn>> = {
@@ -55,6 +55,9 @@ function stubChat(overrides: {
     setModel: (overrides.setModel as ReturnType<typeof vi.fn>) ?? vi.fn().mockResolvedValue({
       status: 200, body: { status: "applied", effective: { model: "m-b" } },
     }),
+    setPermissionMode: (overrides.setPermissionMode as ReturnType<typeof vi.fn>) ?? vi.fn().mockResolvedValue({
+      status: 200, body: { permission_mode: "accept_edits" },
+    }),
     listSessions: vi.fn().mockResolvedValue({ status: 200, by_session: [], spaces: [] }),
     openExternal: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
     onStream: vi.fn((listener: (envelope: StreamEnvelope) => void) => {
@@ -66,6 +69,8 @@ function stubChat(overrides: {
     models: vi.fn().mockResolvedValue({ overlay_available: true, models: [model("m-a"), model("m-b")] }),
     getLastModel: vi.fn().mockResolvedValue({ model_id: null }),
     setLastModel: vi.fn().mockResolvedValue({ ok: true }),
+    getLastPermissionMode: vi.fn().mockResolvedValue({ permission_mode: "accept_edits" }),
+    setLastPermissionMode: vi.fn().mockResolvedValue({ ok: true }),
     getAppearance: vi.fn().mockResolvedValue({ mode: "system" }),
     setAppearance: vi.fn().mockResolvedValue({ mode: "system" }),
   };
@@ -110,6 +115,7 @@ const SESSION_SNAPSHOT = {
   body: {
     session_id: "s-chat-1", agent_id: "agent-1", editing: false, active_edit: null,
     lifecycle: "completed", event_cursor: "cursor-1", model_id: "m-a",
+    permission_mode: "accept_edits",
     messages: [
       { message_id: "u-1", role: "user", client_message_id: "cmid-1",
         blocks: [{ type: "text", id: "b-1", markdown: "历史问题", stream_state: "done" }] },
@@ -458,14 +464,15 @@ describe("Chat 会话工作台（新桥）", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   });
 
-  it("附件按钮位于底部工具行左端（与工作空间选择器同行）", async () => {
+  it("附件按钮位于输入卡内左侧工具组（权限模式选择器同组）", async () => {
     const stub = stubChat();
     renderWorkspace(["/chat"]);
     const add = await screen.findByRole("button", { name: "添加附件" });
-    expect(add.closest(".uw-composer-below")).not.toBeNull(); // 底部工具行
-    expect(add.closest(".uw-composer-shell")).toBeNull(); // 不再孤立挂在文本区下方
-    const wsChip = screen.getByRole("button", { name: "工作空间" });
-    expect(add.compareDocumentPosition(wsChip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // 左端在前
+    expect(add.closest(".uw-composer-tools-left")).not.toBeNull(); // 卡内左组
+    expect(add.closest(".uw-composer-shell")).not.toBeNull();
+    expect(add.closest(".uw-composer-below")).toBeNull(); // 不再挂卡外工具行
+    expect(screen.getByRole("button", { name: "权限模式" }).closest(".uw-composer-tools-left"))
+      .toBe(add.closest(".uw-composer-tools-left"));
     const uwork = (window as unknown as { uwork: { attachments: { pick: ReturnType<typeof vi.fn> } } }).uwork;
     fireEvent.click(add);
     await waitFor(() => expect(uwork.attachments.pick).toHaveBeenCalledTimes(1));
@@ -503,7 +510,7 @@ describe("Chat 会话工作台（新桥）", () => {
     const payload = stub.chat.send.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(payload).toMatchObject({
       owner_type: "draft",
-      payload: { text: "首条消息", model_id: "m-a" },
+      payload: { text: "首条消息", model_id: "m-a", permission_mode: "accept_edits" },
     });
     expect(typeof payload.client_message_id).toBe("string");
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat/s-new/agent-new"));
@@ -547,6 +554,39 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(stub.chat.setModel).toHaveBeenCalledWith({ sessionId: "s-chat-1", model_id: "m-b" });
     expect(await screen.findByText("本轮不可切换，请结束后重试")).toBeInTheDocument();
     expect(stub.settings.setLastModel).not.toHaveBeenCalled();
+  });
+
+  it("草稿期切换权限模式按账号保存，不发请求", async () => {
+    const stub = stubChat();
+    renderWorkspace(["/chat"]);
+    await userEvent.click(await screen.findByRole("button", { name: "权限模式" }));
+    await userEvent.click(await screen.findByRole("option", { name: /每次询问/ }));
+    await waitFor(() => expect(stub.settings.setLastPermissionMode).toHaveBeenCalledWith("default"));
+    expect(stub.chat.setPermissionMode).not.toHaveBeenCalled();
+  });
+
+  it("会话内切换权限模式走 chat.setPermissionMode；409 提示轮次结束后可切换", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      setPermissionMode: vi.fn().mockResolvedValue({
+        status: 409,
+        body: {
+          detail: {
+            code: "CHAT_PERMISSION_MODE_CONFLICT",
+            message: "轮次运行中，暂不能切换权限模式，轮次结束后再试",
+          },
+        },
+      }),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await screen.findByText("历史回答正文");
+    await userEvent.click(screen.getByRole("button", { name: "权限模式" }));
+    await userEvent.click(await screen.findByRole("option", { name: /每次询问/ }));
+    await waitFor(() => expect(stub.chat.setPermissionMode).toHaveBeenCalledWith({
+      sessionId: "s-chat-1", permission_mode: "default",
+    }));
+    expect(await screen.findByText(/轮次结束后再试/)).toBeInTheDocument();
+    expect(stub.settings.setLastPermissionMode).not.toHaveBeenCalled();
   });
 
   it("editing 快照显示正在恢复编辑并禁用发送", async () => {

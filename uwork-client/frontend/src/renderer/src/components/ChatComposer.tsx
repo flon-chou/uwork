@@ -3,11 +3,12 @@ import { Sender } from "@ant-design/x";
 import { Button, Typography } from "antd";
 import { ArrowUpOutlined, PaperClipOutlined, StopOutlined } from "@ant-design/icons";
 import { ModelPicker, type ModelPolicySpace } from "./ModelPicker";
-import { ModelPriceHover } from "./ModelPriceHover";
+import { PermissionModePicker } from "./PermissionModePicker";
 import { WorkspacePicker, type PickerSpace } from "./WorkspacePicker";
 import { ComposerAttachments } from "../pages/chat/AttachmentList";
 import type { AttachmentView } from "../api";
 import type { ModelRow } from "../api";
+import type { PermissionMode } from "../pages/chat/UWorkChatProvider";
 import "./chat-composer.css";
 
 export type ComposerSpace = ModelPolicySpace;
@@ -36,11 +37,14 @@ export interface ChatComposerProps {
   /** 编辑用户消息：输入区 edit 模式＋覆盖提示＋取消恢复（§17/§18）。 */
   editingHint?: string | null;
   onCancelEdit?: () => void;
-  /** 附件清单（安全元数据；添加入口在底部工具行左端，U-2）。 */
+  /** 附件清单（安全元数据；添加入口在卡内工具行左组，2026-12-01 整改轮）。 */
   attachments?: AttachmentView[];
-  /** 添加附件（main dialog 多选；底部工具行入口）。 */
+  /** 添加附件（main dialog 多选；卡内左组图标入口）。 */
   onAttachmentPick?: () => void;
   onAttachmentRemove?: (attachmentId: string) => void;
+  /** 权限档选择器（卡内左组；运行中/等待确认置灰，§17 界面登记）。 */
+  permissionMode: PermissionMode;
+  onPermissionModeChange: (mode: PermissionMode) => void;
   modelSwitching?: boolean;
   catalogUnavailable?: boolean;
   loading?: boolean;
@@ -54,14 +58,11 @@ export function ChatComposer(props: ChatComposerProps) {
     spacesLoadError = false, onSpacesRetry, spaceLocked, running, awaitingConfirmation,
     waitingAdmission = false, admissionRetry, editingHint = null, onCancelEdit,
     attachments = [], onAttachmentPick, onAttachmentRemove,
+    permissionMode, onPermissionModeChange,
     modelSwitching = false, catalogUnavailable = false, loading = false,
     policySpace, onManageModels } = props;
   const composing = useRef(false);
   const busy = running || awaitingConfirmation || waitingAdmission;
-  const selectedModel = models.find((model) => model.model_id === modelId);
-  const showModelPrice = modelId !== null
-    && !modelId.startsWith("custom:")
-    && selectedModel?.source !== "custom";
   const canSend = value.trim() !== "" && !busy && !loading && !catalogUnavailable && modelId !== null && models.some((model) => model.model_id === modelId && model.is_available);
   // 官方 submitType="enter"＋onKeyDown 只做 canSend 守卫（§18）；AntD X 2.10 在 suffix=false
   // 时不再更新内部提交状态，Enter 仍由工具条外交接。
@@ -123,12 +124,21 @@ export function ChatComposer(props: ChatComposerProps) {
           </div>
         )}
         <div className="uw-composer-toolbar">
+          <div className="uw-composer-tools-left">
+            {onAttachmentPick !== undefined && (
+              <Button size="small" type="text" className="uw-attachment-add" aria-label="添加附件"
+                icon={<PaperClipOutlined />} disabled={busy} onClick={onAttachmentPick} />
+            )}
+            <PermissionModePicker
+              value={permissionMode}
+              onChange={onPermissionModeChange}
+              disabled={busy}
+            />
+          </div>
           <div className="uw-composer-actions">
             <ModelPicker models={models} value={modelId} onChange={onModelChange}
               disabled={busy || modelSwitching} loading={loading}
               catalogUnavailable={catalogUnavailable} space={policySpace} onManage={onManageModels} />
-            {/* 模型选择器行悬浮参考价（client-ui.md §5；US-CLI-45）。 */}
-            {showModelPrice && <ModelPriceHover modelId={modelId!} testId={`price-hover-${modelId}`} />}
             {busy ? (
               <Button className="uw-composer-send is-round" icon={<StopOutlined />} aria-label="打断当前轮" onClick={onInterrupt} />
             ) : (
@@ -139,11 +149,6 @@ export function ChatComposer(props: ChatComposerProps) {
         </div>
       </div>
       <div className="uw-composer-below">
-        {/* U-2：附件添加入口移入底部工具行左端（与工作空间选择器同行工具带；aria/行为不变） */}
-        {onAttachmentPick !== undefined && (
-          <Button size="small" type="text" className="uw-attachment-add" aria-label="添加附件"
-            icon={<PaperClipOutlined />} disabled={busy} onClick={onAttachmentPick} />
-        )}
         <WorkspacePicker
           spaces={spaces}
           value={spaceId}

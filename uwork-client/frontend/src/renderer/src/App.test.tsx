@@ -120,6 +120,7 @@ const uworkStub: Window["uwork"] = {
     close: () => Promise.resolve({ ok: true }),
     history: () => ok({ messages: [], event_cursor: null, has_more: false }),
     setModel: () => ok({ status: "applied" }),
+    setPermissionMode: () => ok({ permission_mode: "accept_edits" }),
     send: () => ok({ status: "prepared" }),
     interrupt: () => ok({ settled: true }),
     snapshot: () => Promise.resolve({ status: 404, body: { detail: "none" } }),

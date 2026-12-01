@@ -12,7 +12,7 @@
 */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Typography } from "antd";
+import { message, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Prompts, Welcome } from "@ant-design/x";
 import { ThunderboltOutlined } from "@ant-design/icons";
@@ -106,7 +106,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const [draftModel, setDraftModel] = useState<string | null>(null);
   const [switchingModel, setSwitchingModel] = useState(false);
   const [modelManageOpen, setModelManageOpen] = useState(false);
-  const [modelNotice, setModelNotice] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [historyModelId, setHistoryModelId] = useState<string | null>(null);
@@ -322,7 +321,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const changeModel = async (nextModelId: string) => {
     if (switchingModel || nextModelId === modelId) return;
     setSwitchingModel(true);
-    setModelNotice(null);
     try {
       if (sessionId === null) {
         rememberModel(nextModelId);
@@ -331,36 +329,57 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       // 只传 {model_id}；凭据配置留在内核（§4 chat:setModel）
       const result = await window.uwork.chat.setModel({ sessionId, model_id: nextModelId });
       const presentation = modelSwitchPresentation(result);
-      setModelNotice({
-        kind: presentation.kind === "success" ? "success"
-          : presentation.kind === "conflict" ? "warning" : "error",
-        text: presentation.message,
-      });
       if (presentation.kind === "success") {
+        // 成功不提示（选择器即时回显）；失败才走 toast（2026-12-01 整改轮）
         const effective = result.body.effective as { model?: unknown } | undefined;
         rememberModel(typeof effective?.model === "string" ? effective.model : nextModelId);
+        return;
       }
+      if (presentation.kind === "conflict") message.warning(presentation.message);
+      else message.error(presentation.message);
     } finally {
       setSwitchingModel(false);
     }
+  };
+
+  const rememberPermissionMode = (next: PermissionMode) => {
+    setPermissionMode(next);
+    void window.uwork.settings.setLastPermissionMode?.(next);
+  };
+
+  const changePermissionMode = async (next: PermissionMode) => {
+    if (next === permissionMode) return;
+    if (sessionId === null) {
+      rememberPermissionMode(next); // 新会话：随首发送出，无请求
+      return;
+    }
+    const result = await window.uwork.chat.setPermissionMode({ sessionId, permission_mode: next });
+    if (result.status === 200) {
+      const applied = (result.body as { permission_mode?: unknown }).permission_mode;
+      rememberPermissionMode(isPermissionMode(applied) ? applied : next);
+      return;
+    }
+    const detail = (result.body as { detail?: { message?: unknown } }).detail;
+    const text = typeof detail?.message === "string" ? detail.message : "权限模式切换失败，请重试";
+    if (result.status === 409) message.warning(text);
+    else message.error(text);
   };
 
   const send = (text: string) => {
     const trimmed = text.trim();
     if (trimmed === "" || chat.isRequesting || roundRunning || editLocked) return;
     if (modelsQuery.isPending) {
-      setModelNotice({ kind: "warning", text: "模型加载中，请稍候" });
+      message.warning("模型加载中，请稍候");
       return;
     }
     if (catalogUnavailable) {
-      setModelNotice({ kind: "warning", text: "模型目录暂不可达，请检查网络后重试" });
+      message.warning("模型目录暂不可达，请检查网络后重试");
       return;
     }
     if (modelId === null || !visibleModels.some((model) => model.model_id === modelId && model.is_available)) {
-      setModelNotice({ kind: "error", text: "暂无可用模型，暂时无法发送" });
+      message.error("暂无可用模型，暂时无法发送");
       return;
     }
-    setModelNotice(null);
     setEditTarget(null);
     chat.send({
       text: trimmed,
@@ -381,18 +400,17 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     const text = value.trim();
     if (editTarget === null || sessionId === null || text === "" || editLocked) return;
     if (modelsQuery.isPending) {
-      setModelNotice({ kind: "warning", text: "模型加载中，请稍候" });
+      message.warning("模型加载中，请稍候");
       return;
     }
     if (catalogUnavailable) {
-      setModelNotice({ kind: "warning", text: "模型目录暂不可达，请检查网络后重试" });
+      message.warning("模型目录暂不可达，请检查网络后重试");
       return;
     }
     if (modelId === null || !visibleModels.some((model) => model.model_id === modelId && model.is_available)) {
-      setModelNotice({ kind: "error", text: "暂无可用模型，暂时无法发送" });
+      message.error("暂无可用模型，暂时无法发送");
       return;
     }
-    setModelNotice(null);
     setEditBusy(true);
     void chat.editAndResend({
       sessionId,
@@ -404,7 +422,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       setEditBusy(false);
       if (outcome === "error") {
         // 失败保留编辑模式供用户调整，不自动重发（§9.1）
-        setModelNotice({ kind: "error", text: "编辑重发失败，请重试或取消编辑" });
+        message.error("编辑重发失败，请重试或取消编辑");
         return;
       }
       setValue("");
@@ -442,7 +460,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     try {
       const result = await window.uwork.chat.history({ sessionId, before: firstOfficial.message.message_id });
       if (result.status !== 200) {
-        setModelNotice({ kind: "error", text: "更早历史加载失败，请重试" });
+        message.error("更早历史加载失败，请重试");
         return;
       }
       const page = fromHistory(result.body as SafeHistorySnapshot);
@@ -534,12 +552,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       return;
     }
     clearSubmitted(replyId);
-    setModelNotice({
-      kind: "error",
-      text: outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
-        : outcome.kind === "interrupted" ? "本轮已打断"
-        : "决定提交失败，请重试或打断本轮",
-    });
+    message.error(outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
+      : outcome.kind === "interrupted" ? "本轮已打断"
+      : "决定提交失败，请重试或打断本轮");
   };
 
   const retryAdmission = () => {
@@ -557,12 +572,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       }
       // 重试失败不滞留「已派发」并给出反馈，与 submitDecisions 失败路径对齐（复审 P2-2）
       clearSubmitted(replyId);
-      setModelNotice({
-        kind: "error",
-        text: outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
-          : outcome.kind === "interrupted" ? "本轮已打断"
-          : "准入重试失败，请稍后重试或打断本轮",
-      });
+      message.error(outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
+        : outcome.kind === "interrupted" ? "本轮已打断"
+        : "准入重试失败，请稍后重试或打断本轮");
     })();
   };
 
@@ -705,14 +717,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         }}
         modelSwitching={switchingModel}
         catalogUnavailable={catalogUnavailable}
+        permissionMode={permissionMode}
+        onPermissionModeChange={(next) => void changePermissionMode(next)}
         policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
       />
       <ModelManagementModal open={modelManageOpen} onClose={() => setModelManageOpen(false)} />
-      {modelNotice !== null && (
-        <Typography.Text className="uw-chat-model-notice" type={modelNotice.kind === "error" ? "danger" : "secondary"}>
-          {modelNotice.text}
-        </Typography.Text>
-      )}
     </div>
   );
 }

@@ -343,12 +343,19 @@ interface UworkBridge {
     }) => Promise<AuthCallResult>;
     /** 模型切换：只传 {model_id}，凭据配置不出 main（五态 200/409/422/404/502）。 */
     setModel: (input: { sessionId: string; model_id: string }) => Promise<AuthCallResult>;
+    /** 权限档切换（2026-12-01 整改轮）：409＝轮次运行中，detail={code,message} 结构化。 */
+    setPermissionMode: (input: {
+      sessionId: string; permission_mode: "default" | "accept_edits" | "bypass";
+    }) => Promise<AuthCallResult>;
     /** 单次幂等发送（内核 POST /v1/chat/send；unknown 由 renderer 显式 reconcile）。 */
     send: (input: {
       client_message_id: string;
       owner_type: "draft" | "session";
       owner_id: string;
-      payload: { text: string; model_id: string; space_id?: string; attachment_ids?: string[] };
+      payload: {
+        text: string; model_id: string; space_id?: string; attachment_ids?: string[];
+        permission_mode?: "default" | "accept_edits" | "bypass";
+      };
     }) => Promise<ChatSendResult>;
     interrupt: (sessionId: string, agentId: string) => Promise<AuthCallResult>;
     // 外链白名单（Task 9；显式点击统一入口，仅 http/https/mailto）

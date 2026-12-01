@@ -1,16 +1,16 @@
 /**
  * 外观状态（US-CLI-70 主题库）：选择值即存即用——变更即更新 store 并经
  * settings.setAppearance IPC 持久化（settings.device.json schema v2，无需重启）。
- * store 只保存 selection；明度/壁纸解析见 useResolvedAppearance（批次 2 接线）。
+ * store 只保存 selection；OS 明暗变化只影响 system（matchMedia 监听在解析钩子内）。
  * 形制沿 authStore（手写外部 store＋useSyncExternalStore）。
  */
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   DEFAULT_APPEARANCE_SELECTION,
-  resolveAppearanceBrightness,
   type AppearanceSelection,
 } from "../../shared/appearance";
+import { resolveAppearance, type ResolvedAppearance } from "./theme";
 
 let selection: AppearanceSelection = DEFAULT_APPEARANCE_SELECTION;
 const listeners = new Set<() => void>();
@@ -37,9 +37,8 @@ export function useAppearanceSelection(): AppearanceSelection {
   );
 }
 
-/** 有效明度（store 选择＋OS 偏好解析；系统外观变化即时重算——matchMedia 监听）。
-    过渡期钩子名（批次 2 并入 useResolvedAppearance 后删除）。 */
-export function useEffectiveAppearance(): ReturnType<typeof resolveAppearanceBrightness> {
+/** 解析结果（选择＋OS 偏好 → 主题/明度/壁纸；系统外观变化即时重算）。 */
+export function useResolvedAppearance(): ResolvedAppearance {
   const current = useAppearanceSelection();
   const [prefersDark, setPrefersDark] = useState(() =>
     typeof window.matchMedia === "function"
@@ -53,5 +52,5 @@ export function useEffectiveAppearance(): ReturnType<typeof resolveAppearanceBri
     query.addEventListener("change", onChange);
     return () => query.removeEventListener("change", onChange);
   }, []);
-  return resolveAppearanceBrightness(current, prefersDark);
+  return resolveAppearance(current, prefersDark);
 }

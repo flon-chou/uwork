@@ -7,8 +7,8 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import AppRouter from "./AppRouter";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
-// T-d07：外观三选一（token 单源；即时生效持久化，无需重启）
-import { useEffectiveAppearance } from "./appearanceStore";
+// US-CLI-70 主题库：外观解析（token 单源；即时生效持久化，无需重启）
+import { useResolvedAppearance } from "./appearanceStore";
 import { themeForAppearance } from "./theme";
 import { installQueryLifecycle } from "./queries/core";
 import "./index.css";
@@ -21,15 +21,24 @@ const queryClient = new QueryClient({
 });
 installQueryLifecycle(queryClient);
 
-/** 主题门面：根唯一 XProvider（Task 13 收敛）；算法与 token 全部由 theme.ts 单源驱动；CSS 轴同步挂 data 属性。 */
+/** 主题门面：根唯一 XProvider（Task 13 收敛）；算法与 token 全部由 theme.ts 单源驱动。
+    根属性四同步：data-uw-brightness / data-uw-theme / color-scheme / --uw-theme-wallpaper
+    （切回默认主题移除壁纸变量）；主题切换零布局位移。 */
 function ThemedApp() {
-  const appearance = useEffectiveAppearance();
+  const resolved = useResolvedAppearance();
   useEffect(() => {
-    document.documentElement.dataset.uwBrightness = appearance;
-    document.documentElement.style.colorScheme = appearance;
-  }, [appearance]);
+    const root = document.documentElement;
+    root.dataset.uwBrightness = resolved.brightness;
+    root.dataset.uwTheme = resolved.themeId;
+    root.style.colorScheme = resolved.brightness;
+    if (resolved.wallpaper === null) {
+      root.style.removeProperty("--uw-theme-wallpaper");
+    } else {
+      root.style.setProperty("--uw-theme-wallpaper", `url("${resolved.wallpaper}")`);
+    }
+  }, [resolved]);
   return (
-    <XProvider locale={zhCN} theme={themeForAppearance(appearance)}>
+    <XProvider locale={zhCN} theme={themeForAppearance(resolved)}>
       <QueryClientProvider client={queryClient}>
         <AppRouter>
           <AppErrorBoundary><App /></AppErrorBoundary>

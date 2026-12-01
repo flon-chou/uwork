@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router";
 import ChatWorkspace from "./src/pages/chat/ChatWorkspace";
 import { authStore } from "./src/authStore";
-import { themeForAppearance } from "./src/theme";
+import { resolveAppearance, themeForAppearance } from "./src/theme";
 import "./src/index.css";
 import "./src/theme/tokens.css";
 import "./src/theme/recipes.css";
@@ -33,7 +33,7 @@ window.uwork.chat.onStream((envelope) => {
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
 
 createRoot(document.getElementById("root")!).render(
-  <XProvider locale={zhCN} theme={themeForAppearance("light")}>
+    <XProvider locale={zhCN} theme={themeForAppearance(resolveAppearance("light", false))}>
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[sessionId === null ? "/chat" : `/chat/${sessionId}/${agentId}`]}>
         <Routes>

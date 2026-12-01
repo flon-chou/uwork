@@ -475,6 +475,37 @@ async def test_cleanup_owner_keeps_source_file_and_revokes_grants(
     assert row is None  # 授权随 FK 级联清理
 
 
+async def test_cleanup_owner_keeps_message_referenced_attachment(tmp_path: Path) -> None:
+    """绑定后收尾清理：带消息引用行的登记行保留（模型仍能读到已发送附件）。"""
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    store = AttachmentStore(db)
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
+    )
+    space = tmp_path / "space"
+    space.mkdir(parents=True, exist_ok=True)
+    sent_path = space / "sent.txt"
+    sent_path.write_text("data", encoding="utf-8")
+    pending_path = space / "pending.txt"
+    pending_path.write_text("draft", encoding="utf-8")
+    sent = await service.register(("session", "s-1"), str(sent_path), "device-1")
+    pending = await service.register(("session", "s-1"), str(pending_path), "device-1")
+    store.add_ref(
+        ACCOUNT,
+        sent.attachment_id,
+        source_message_id="msg-1",
+        source_block_id="attref_x",
+        client_message_id="cm-1",
+    )
+
+    removed = await service.cleanup_owner(("session", "s-1"))
+
+    assert removed == 1  # 只释放无引用行
+    assert service.get(sent.attachment_id) is not None
+    assert service.get(pending.attachment_id) is None
+
+
 async def test_cleanup_blocked_while_dispatch_in_flight(tmp_path: Path) -> None:
     db = tmp_path / "platform.db"
     ensure_chat_schema(db)

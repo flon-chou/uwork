@@ -79,11 +79,35 @@ def test_register_dedupes_same_device_and_real_path(attachments: AttachmentStore
     assert attachments.count_active(ACCOUNT, "draft", "draft-1") == 1
 
 
-def test_same_real_path_under_different_owner_is_separate(attachments: AttachmentStore) -> None:
-    _register(attachments, "/tmp/a.txt", owner_id="draft-1")
-    _register(attachments, "/tmp/a.txt", owner_id="draft-2")
-    assert attachments.count_active(ACCOUNT, "draft", "draft-1") == 1
+def test_same_identity_under_different_draft_owner_reuses_row(attachments: AttachmentStore) -> None:
+    """草稿轮换：同账号同 file_identity 的草稿行改属复用，attachment_id 不变。"""
+    first, created_first = _register(attachments, "/tmp/a.txt", owner_id="draft-1")
+    second, created_second = _register(attachments, "/tmp/a.txt", owner_id="draft-2")
+    assert created_first is True
+    assert created_second is False
+    assert second.attachment_id == first.attachment_id
+    assert second.owner_id == "draft-2"
+    assert attachments.count_active(ACCOUNT, "draft", "draft-1") == 0
     assert attachments.count_active(ACCOUNT, "draft", "draft-2") == 1
+
+
+def test_same_identity_under_different_session_owner_stays_separate(
+    attachments: AttachmentStore,
+) -> None:
+    """会话持有的行不改属：两个会话各自一行（不抢已投递会话的附件）。"""
+    first, _ = _register(attachments, "/tmp/a.txt", owner_type="session", owner_id="s-1")
+    second, created = _register(attachments, "/tmp/a.txt", owner_type="session", owner_id="s-2")
+    assert created is True
+    assert second.attachment_id != first.attachment_id
+
+
+def test_changed_file_identity_gets_new_attachment_id(attachments: AttachmentStore) -> None:
+    """文件身份变化（mtime/size 变）＝新身份：新行新 ID，旧行不被覆盖。"""
+    first, _ = _register(attachments, "/tmp/a.txt", identity="ident-v1")
+    second, created = _register(attachments, "/tmp/a.txt", identity="ident-v2")
+    assert created is True
+    assert second.attachment_id != first.attachment_id
+    assert attachments.count_active(ACCOUNT, "draft", "draft-1") == 2
 
 
 def test_active_count_excludes_denied_and_removed(attachments: AttachmentStore) -> None:
@@ -111,9 +135,9 @@ def test_active_limit_counts_distinct_file_identity(attachments: AttachmentStore
     with pytest.raises(AttachmentStoreError) as exc:
         _register(attachments, "/tmp/overflow.txt", identity="ident-overflow")
     assert exc.value.code == "ATTACHMENT_LIMIT"
-    # 同一 file_identity（别名路径）允许登记：不新增计数、不误伤同文件。
+    # 同一 file_identity（别名路径）复用既有行：不新增计数、不误伤同文件。
     alias, created = _register(attachments, "/tmp/alias.txt", identity="ident-0")
-    assert created is True
+    assert created is False
     assert alias.status == "selected"
     assert attachments.count_active(ACCOUNT, "draft", "draft-1") == ACTIVE_LIMIT
 
@@ -183,6 +207,34 @@ def test_cleanup_owner_deletes_rows_but_not_source_file(
             (issued.grant_id,),
         ).fetchone()
     assert grant_count == 0
+
+
+def test_cleanup_owner_keeps_referenced_rows(attachments: AttachmentStore, tmp_path: Path) -> None:
+    """选择性清理：带消息引用行的登记行保留（已随消息发送的附件不消失）。"""
+    sent_source = tmp_path / "sent.txt"
+    sent_source.write_text("已发送", encoding="utf-8")
+    sent, _ = attachments.register(
+        ACCOUNT, "session", "s-1",
+        real_path=str(sent_source), device_id=DEVICE, file_identity="ident-sent",
+        name="sent.txt", size=6, mime="text/plain", status="attached",
+    )
+    attachments.add_ref(
+        ACCOUNT, sent.attachment_id, source_message_id="msg-1", source_block_id="blk-1"
+    )
+    pending, _ = attachments.register(
+        ACCOUNT, "session", "s-1",
+        real_path=str(sent_source), device_id=DEVICE, file_identity="ident-pending",
+        name="pending.txt", size=6, mime="text/plain", status="ready",
+    )
+
+    deleted = attachments.cleanup_owner(
+        ACCOUNT, "session", "s-1", keep_referenced=True
+    )
+
+    assert deleted == [pending.attachment_id]
+    assert attachments.get(ACCOUNT, sent.attachment_id) is not None
+    assert attachments.get(ACCOUNT, pending.attachment_id) is None
+    assert attachments.list_refs(sent.attachment_id) == [("msg-1", "blk-1", None)]
 
 
 # ---------------------------------------------------------------------------
@@ -379,7 +431,7 @@ def test_target_hash_binds_attachment_id(
         name="alias-a.txt", size=5, mime="text/plain", status="ready",
     )
     second, _ = attachments.register(
-        ACCOUNT, "session", "s-1",
+        ACCOUNT, "session", "s-2",
         real_path="/tmp/alias-b.txt", device_id=DEVICE, file_identity="ident-shared",
         name="alias-b.txt", size=5, mime="text/plain", status="ready",
     )

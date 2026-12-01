@@ -24,7 +24,8 @@ import { EditGateContext } from "./chat/blocks/Blocks";
 import { PermissionCard } from "./chat/PermissionCard";
 import { useRoundPolling } from "./chat/useRoundPolling";
 import type { UseActiveChatApi } from "./chat/useActiveChat";
-import type { ChatMessage, PermissionMode, PermissionBlock } from "./chat/UWorkChatProvider";
+import type { AskBlock, ChatMessage, PermissionMode, PermissionBlock } from "./chat/UWorkChatProvider";
+import { AskUserCard } from "./chat/AskUserCard";
 import { isPermissionMode } from "./chat/UWorkChatProvider";
 import { isTerminalLifecycle } from "./chat/blocks/Blocks";
 import type { PermissionDecisionInput, RoundSummary } from "./chat/model";
@@ -270,7 +271,20 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   // 轮次轮询（2026-12-01 整改轮：计费展示移除，仅保留权限到期回填；§12.2）
   const pollEnabled = sessionId !== null && visibleReplyId !== null && roundRunning;
 
+  // 净执行时长基线（五轮反馈）：轮读权威值按 reply 暂存，assistantExtras 下传组头
+  const [timingByReply, setTimingByReply] = useState<Record<string, {
+    workedMs: number; segmentStartedAt: string | null;
+  }>>({});
   const applyRoundSummary = (summary: RoundSummary): void => {
+    if (summary.worked_ms !== undefined || summary.segment_started_at !== undefined) {
+      setTimingByReply((prev) => ({
+        ...prev,
+        [summary.reply_id]: {
+          workedMs: summary.worked_ms ?? prev[summary.reply_id]?.workedMs ?? 0,
+          segmentStartedAt: summary.segment_started_at ?? null,
+        },
+      }));
+    }
     if (summary.expires_at === null) return;
     chat.setMessages((prev) => prev.map((info) => {
       if (info.message.reply_id !== summary.reply_id) return info;
@@ -316,6 +330,44 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     && visiblePermissionBlocks.every((block) => (
       submittedRequestIds.has(block.permission_request_id)
     ));
+
+  // 待答问答卡（2026-12-01 五轮反馈）：占据发送框位置（同权限卡形制；设计 §10.5/§17）。
+  // answered 凭 tool_result 证据收口入执行链；轮终态后卡失效（同权限卡口径）。
+  const visibleAsks = useMemo(() => {
+    const assistant = latestAssistant?.message;
+    if (assistant === undefined || visibleReplyId === null || assistant.reply_id !== visibleReplyId) {
+      return [];
+    }
+    if (isTerminalLifecycle(assistant.lifecycle)) return [];
+    return assistant.blocks.filter((block): block is AskBlock => (
+      block.type === "ask" && block.state === "pending"
+    ));
+  }, [latestAssistant, visibleReplyId]);
+  const [askSubmitting, setAskSubmitting] = useState(false);
+
+  /** AskUser 整包回投（§10.6）：成功＝dispatched（等 tool_result 收口）；waiting_admission
+   * 保持卡 submitting 由准入恢复；失败体态＝回退 pending＋报错（revertSubmittedToPending 同形制）。 */
+  const submitAnswers = async (payload: Array<{
+    tool_call_id: string;
+    answers: Array<{ question: string; selected: string[]; other: string | null }>;
+  }>): Promise<void> => {
+    if (sessionId === null || agentId === null || visibleReplyId === null || askSubmitting) return;
+    const replyId = visibleReplyId;
+    setAskSubmitting(true);
+    const answers = payload.flatMap((item) => item.answers);
+    const result = await chat.answer({
+      session_id: sessionId, agent_id: agentId, reply_id: replyId, answers,
+    });
+    const outcome = resumeOutcomeOf(result);
+    if (outcome.kind === "accepted" || outcome.kind === "waiting_admission") {
+      setAskSubmitting(false);
+      return;
+    }
+    setAskSubmitting(false);
+    message.error(outcome.kind === "conflict" ? "问答校验冲突，请重新作答后提交"
+      : outcome.kind === "interrupted" ? "本轮已打断"
+      : "回答提交失败，请重试或打断本轮");
+  };
 
   // 终态/会话切换收口：清 savedDecisions 与已提交集合（B 修；卸载随组件状态消亡）
   useEffect(() => {
@@ -631,7 +683,13 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   };
 
   const assistantExtras = (message: ChatMessage) => {
-    return { lifecycle: message.lifecycle };
+    const timing = message.reply_id !== undefined ? timingByReply[message.reply_id] : undefined;
+    return {
+      lifecycle: message.lifecycle,
+      ...(timing !== undefined
+        ? { workedMs: timing.workedMs, segmentStartedAt: timing.segmentStartedAt }
+        : {}),
+    };
   };
 
   return (
@@ -701,6 +759,16 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           />
         </div>
       )}
+      {visibleAsks.length > 0 ? (
+        <div className="uw-chat-hitl-slot">
+          <AskUserCard
+            asks={visibleAsks}
+            submitting={askSubmitting}
+            onSubmit={(payload) => { void submitAnswers(payload); }}
+            onInterrupt={() => void chat.stop()}
+          />
+        </div>
+      ) : (
       <ChatComposer
         value={value} onChange={setValue}
         onSubmit={(text) => (editTarget !== null ? submitEdit() : send(text))}
@@ -732,6 +800,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         onPermissionModeChange={(next) => void changePermissionMode(next)}
         policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
       />
+      )}
       <ModelManagementModal open={modelManageOpen} onClose={() => setModelManageOpen(false)} />
     </div>
   );

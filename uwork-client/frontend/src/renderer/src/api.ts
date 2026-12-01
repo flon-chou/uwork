@@ -378,6 +378,11 @@ interface UworkBridge {
       session_id: string; agent_id: string; reply_id: string;
       decisions: Array<{ tool_call_id: string; request_digest: string; confirmed: boolean }>;
     }) => Promise<AuthCallResult>;
+    /** AskUser 问答原子回投（五轮反馈 §10.6；体态六态同 resume）。 */
+    answer: (input: {
+      session_id: string; agent_id: string; reply_id: string;
+      answers: Array<{ question: string; selected: string[]; other?: string | null }>;
+    }) => Promise<AuthCallResult>;
     /** 发送 unknown 显式对账（POST /v1/chat/dispatches/{id}/reconcile）。 */
     reconcile: (clientMessageId: string) => Promise<AuthCallResult>;
     /** 编辑截断重发（Task 15 端点；请求期间不乐观截断，unknown 由 renderer 周期重读 snapshot 收口）。 */

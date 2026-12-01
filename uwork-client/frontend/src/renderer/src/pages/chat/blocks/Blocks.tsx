@@ -218,6 +218,9 @@ export function UserMessageActions({ item, time = "", editable = true, onAction 
 
 export interface AssistantExtras {
   lifecycle: string;
+  /** 净执行时长（五轮反馈）：轮读权威基线＋当前段起点（live tick 在 StepGroup 内合成）。 */
+  workedMs?: number;
+  segmentStartedAt?: string | null;
 }
 
 /** 助手消息：轮聚合执行链＋最终回复＋终态弱文字（权限卡在发送框位置渲染；无操作按钮/无消耗明细链接）。
@@ -245,7 +248,15 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
       )}
       {deriveRounds(item.blocks).map((segment) => {
         if (segment.kind === "round") {
-          return <StepGroup key={segment.round.key} round={segment.round} running={running} />;
+          return (
+            <StepGroup
+              key={segment.round.key}
+              round={segment.round}
+              running={running}
+              workedMs={extras?.workedMs}
+              segmentStartedAt={extras?.segmentStartedAt ?? null}
+            />
+          );
         }
         // 权限块随轮聚合为组内行（StepGroup）；flat 位不应出现，防御性跳过
         if (segment.block.type === "permission") return null;

@@ -24,6 +24,7 @@ type ChatBridge = typeof window.uwork["chat"];
 type ChatFace = {
   snapshot: NonNullable<ChatBridge["snapshot"]>;
   resume: NonNullable<ChatBridge["resume"]>;
+  answer: NonNullable<ChatBridge["answer"]>;
   pendingDispatches: NonNullable<ChatBridge["pendingDispatches"]>;
   attachReady: NonNullable<ChatBridge["attachReady"]>;
   open: ChatBridge["open"];
@@ -62,6 +63,14 @@ export interface ResumeInput {
   decisions: Array<{ tool_call_id: string; request_digest: string; confirmed: boolean }>;
 }
 
+/** AskUser 回答回投入参（renderer 自持形状，ADR-022）。 */
+export interface AnswerInput {
+  session_id: string;
+  agent_id: string;
+  reply_id: string;
+  answers: Array<{ question: string; selected: string[]; other?: string | null }>;
+}
+
 /** 编辑重发入参（renderer 自持；cmid 由 hook 确认时新生成，§9.1）。 */
 export interface EditResendInput {
   sessionId: string;
@@ -85,6 +94,8 @@ export interface UseActiveChatApi {
   ) => void;
   send: (input: Omit<ChatSendInput, "client_message_id">) => void;
   resume: (input: ResumeInput) => Promise<AuthCallResult>;
+  /** AskUser 问答原子回投（五轮反馈 §10.6）。 */
+  answer: (input: AnswerInput) => Promise<AuthCallResult>;
   stop: () => Promise<void>;
   /** 外部会话切换（ChatWorkspace 路由参数效果调用；含切换屏障）。 */
   switchTo: (sessionId: string, agentId: string) => Promise<void>;
@@ -600,6 +611,10 @@ export function useActiveChat(): UseActiveChatApi {
     return chatFace().resume(input);
   }, []);
 
+  const answer = useCallback(async (input: AnswerInput): Promise<AuthCallResult> => {
+    return chatFace().answer(input);
+  }, []);
+
   const resetToDraft = useCallback(async (): Promise<boolean> => {
     const owner = ownerRef.current;
     if (owner !== null) {
@@ -695,6 +710,7 @@ export function useActiveChat(): UseActiveChatApi {
     setMessages,
     send,
     resume,
+    answer,
     stop,
     switchTo,
     resetToDraft,

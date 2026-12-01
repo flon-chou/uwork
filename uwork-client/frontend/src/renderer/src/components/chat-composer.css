@@ -267,3 +267,102 @@
   padding-top: var(--uw-space-2);
   border-top: 1px solid var(--uw-border-divider);
 }
+
+
+/* —— AskUser 问答卡（2026-12-01 五轮反馈）：占据发送框位置的卡面，同权限卡形制 —— */
+.uw-askuser-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-3);
+  border: 1px solid var(--uw-border);
+  border-radius: 16px;
+  background: var(--uw-bg-elevated, transparent);
+}
+.uw-askuser-head {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+}
+.uw-askuser-icon {
+  color: var(--uw-text-secondary);
+}
+.uw-askuser-stop {
+  margin-inline-start: auto;
+}
+.uw-askuser-question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+}
+.uw-askuser-q-head {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  min-width: 0;
+}
+.uw-askuser-chip {
+  flex: none;
+  padding: 0 var(--uw-space-2);
+  border-radius: 999px;
+  background: var(--uw-fill-secondary);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  line-height: 20px;
+}
+.uw-askuser-q-text {
+  min-width: 0;
+  color: var(--uw-text-primary);
+}
+.uw-askuser-context {
+  font-size: var(--uw-text-sm);
+}
+.uw-askuser-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+}
+.uw-askuser-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border: 1px solid var(--uw-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--uw-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.uw-askuser-option:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.uw-askuser-option:hover:not(:disabled) {
+  border-color: var(--uw-primary);
+}
+.uw-askuser-option.is-selected {
+  border-color: var(--uw-primary);
+  background: var(--uw-fill-secondary);
+}
+.uw-askuser-option-label {
+  font-weight: 600;
+}
+.uw-askuser-option-desc {
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+}
+.uw-askuser-other {
+  padding: var(--uw-space-1) var(--uw-space-2);
+  border: 1px solid var(--uw-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--uw-text-primary);
+  font: inherit;
+}
+.uw-askuser-actions {
+  display: flex;
+  justify-content: flex-end;
+}

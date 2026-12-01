@@ -1,0 +1,144 @@
+// 聊天窗口重设计 Task 10：快照/历史安全投影（计划 §12 Step1；设计 §5.4/§7.3）。
+// 红测核心：历史 tool input/result 正文与绝对路径不过 IPC；附件元数据不带 real_path。
+
+import { describe, expect, it } from "vitest";
+import { projectHistoryForRenderer, projectSnapshotForRenderer } from "../chat-snapshot";
+
+const RAW_SNAPSHOT = {
+  session_id: "sess-1",
+  agent_id: "agent-1",
+  event_cursor: "cursor-9",
+  status: "idle",
+  model_id: "model-a",
+  reply_id: "m-assistant-1",
+  editing: false,
+  active_edit: null,
+  current_round: null,
+  attachments: [{
+    attachment_id: "att-1", name: "通知.docx", size: 10, mime: "application/msword",
+    status: "attached", real_path: "/Users/nobody/secret/通知.docx",
+    device_id: "dev-1", file_identity: "identity-1",
+  }],
+  attachment_refs: [
+    { attachment_id: "att-1", source_message_id: "m-user-1", source_block_id: "attref_att-1", client_message_id: "cm-1" },
+  ],
+  messages: [
+    {
+      id: "m-user-1", role: "user", metadata: { client_message_id: "cm-1" },
+      content: [
+        { type: "text", id: "b-text-1", text: "请整理通知" },
+        { type: "text", id: "attref_att-1", text: "attref_att-1" },
+      ],
+    },
+    {
+      id: "m-assistant-1", role: "assistant", content: [
+        { type: "thinking", id: "b-think-1", thinking: "思路" },
+        {
+          type: "tool_call", id: "t1", name: "Read", input: '{"file_path":"/tmp/a"}',
+          state: "finished",
+        },
+        {
+          type: "tool_result", id: "t1", name: "Read", output: "SECRET BODY",
+          state: "success",
+        },
+        { type: "text", id: "b-text-2", text: "结论" },
+      ],
+    },
+  ],
+};
+
+describe("snapshot 安全投影", () => {
+  it("snapshot strips historical tool input and result bodies", () => {
+    const safe = projectSnapshotForRenderer({ ...RAW_SNAPSHOT });
+
+    expect(JSON.stringify(safe)).not.toContain("/tmp/a");
+    expect(JSON.stringify(safe)).not.toContain("SECRET BODY");
+    expect(safe.messages![1].blocks).toContainEqual(expect.objectContaining({
+      type: "tool", state: "success",
+    }));
+  });
+
+  it("附件元数据剥离 real_path/device_id/file_identity，附件块按 source block 关联", () => {
+    const safe = projectSnapshotForRenderer({ ...RAW_SNAPSHOT });
+    const serialized = JSON.stringify(safe);
+    expect(serialized).not.toContain("/Users/nobody/secret");
+    expect(serialized).not.toContain("file_identity");
+    const attachmentBlock = safe.messages![0].blocks.find((block) => block.type === "attachment");
+    expect(attachmentBlock).toMatchObject({ attachment_id: "att-1", name: "通知.docx" });
+  });
+
+  it("文本/思考块保留正文与 ID；用户消息带 client_message_id", () => {
+    const safe = projectSnapshotForRenderer({ ...RAW_SNAPSHOT });
+    expect(safe.messages![0]).toMatchObject({
+      message_id: "m-user-1", role: "user", client_message_id: "cm-1",
+    });
+    expect(safe.messages![0].blocks).toContainEqual({
+      type: "text", id: "b-text-1", markdown: "请整理通知", stream_state: "done",
+    });
+    expect(safe.messages![1].blocks).toContainEqual(expect.objectContaining({
+      type: "thinking", id: "b-think-1",
+    }));
+  });
+
+  it("ASKING 工具投影为 permission pending，携带同规则 request_digest", () => {
+    const safe = projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT,
+      status: "awaiting_permission",
+      messages: [{
+        id: "m-a2", role: "assistant",
+        content: [{ type: "tool_call", id: "t2", name: "Write", input: '{"file_path":"/tmp/b"}', state: "asking" }],
+      }],
+    });
+    const block = safe.messages![0].blocks[0];
+    expect(block).toMatchObject({ type: "permission", tool_call_id: "t2", state: "pending", title: "写入文件" });
+    expect(JSON.stringify(safe)).not.toContain("/tmp/b");
+  });
+
+  it("官方 status 与 pending.run_state 合并映射 lifecycle", () => {
+    expect(projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT, status: "awaiting_external_result", current_round: null,
+    })).toMatchObject({ lifecycle: "awaiting_external_result" });
+    expect(projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT, status: "running",
+      current_round: { reply_id: "r1", state: "waiting_admission" },
+    })).toMatchObject({ lifecycle: "waiting_admission" });
+    expect(projectSnapshotForRenderer({
+      ...RAW_SNAPSHOT, status: "idle",
+      current_round: { reply_id: "r1", state: "admission_rejected" },
+    })).toMatchObject({ lifecycle: "admission_rejected" });
+    expect(projectSnapshotForRenderer({ ...RAW_SNAPSHOT })).toMatchObject({ lifecycle: "completed" });
+  });
+
+  it("editing 视图不渲染部分历史，保留 active_edit 安全元数据", () => {
+    const safe = projectSnapshotForRenderer({
+      session_id: "sess-1", agent_id: "agent-1", editing: true,
+      active_edit: { client_message_id: "cm-9", target_message_id: "m-1", status: "dispatching" },
+    });
+    expect(safe).toMatchObject({ editing: true, lifecycle: "editing" });
+    expect(safe).not.toHaveProperty("messages");
+    expect(safe.active_edit).toEqual({
+      client_message_id: "cm-9", target_message_id: "m-1", status: "dispatching",
+    });
+  });
+
+  it("历史错误不回落空数组：失败状态原样透传", () => {
+    const safe = projectSnapshotForRenderer({ status: 502, detail: { message: "官方历史读取失败" } });
+    expect(safe).toMatchObject({ status: 502, detail: { message: "官方历史读取失败" } });
+    expect(safe).not.toHaveProperty("messages");
+  });
+});
+
+describe("history 安全投影", () => {
+  it("分页消息同规则剥离工具正文，保留 cursor 与 has_more", () => {
+    const safe = projectHistoryForRenderer({
+      messages: RAW_SNAPSHOT.messages,
+      event_cursor: "cursor-8",
+      has_more: true,
+    });
+    const serialized = JSON.stringify(safe);
+    expect(serialized).not.toContain("/tmp/a");
+    expect(serialized).not.toContain("SECRET BODY");
+    expect(safe).toMatchObject({ event_cursor: "cursor-8", has_more: true });
+    expect(safe.messages).toHaveLength(2);
+  });
+});

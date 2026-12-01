@@ -137,6 +137,21 @@ export function registerWorkspaceIpc(): void {
     }),
   );
 
+  // 永久删除会话（T18；内核 DELETE /v1/sessions/{id}，§8.15）：204 即成功，
+  // 不构造 DeleteResult；本地清理 warning 只落审计，不回 renderer 明细。
+  ipcMain.handle("workspace:deleteSession", (_e, sessionId: string) =>
+    kernelSpaceJson(`/v1/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" }),
+  );
+
+  // 永久删除空间（内核 DELETE /v1/spaces/{id}）：必须携带 {confirm:true}（缺失 422；
+  // 组织归属或在途任务拒绝 409；云端核验不可达等可重试失败 503）。同一套 204 口径。
+  ipcMain.handle("workspace:deleteSpace", (_e, spaceId: string) =>
+    kernelSpaceJson(`/v1/spaces/${encodeURIComponent(spaceId)}`, {
+      method: "DELETE",
+      body: { confirm: true },
+    }),
+  );
+
   // —— T-a03 文件夹绑定域（US-CLI-12/13/15；§8.2/§8.5-L1/§8.13）——
 
   // 绑定清单（含本机可用性派生位：换机/失效即 available=false）

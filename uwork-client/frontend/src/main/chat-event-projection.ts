@@ -1,0 +1,300 @@
+/** renderer 安全事件投影（聊天窗口重设计 Task 10；设计 §5.4）。
+
+main IPC 出口唯一投影点：官方归一事件 → renderer 白名单安全事件。
+原始工具输入只留在本模块临时状态（toolInputs），仅用于生成 request_digest
+（与内核同规则）与脱敏摘要；TOOL_CALL_END 摘要发出后立即清除。
+raw REQUIRE_USER_CONFIRM / TOOL_CALL_DELTA / TOOL_RESULT_*_DELTA / 未知
+CUSTOM / error stack+cause 不进入 renderer。
+*/
+
+import { createHash } from "node:crypto";
+import type { StreamEvent } from "../shared/chat-events";
+
+/** 工具临时状态：tool_call_id → 名称与原始输入（main 内存态，不投影）。 */
+export interface ProjectionState {
+  toolInputs: Map<string, { name: string; input: string }>;
+}
+
+export function createProjectionState(): ProjectionState {
+  return { toolInputs: new Map() };
+}
+
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+/** 权限请求摘要（设计 §10.3-4，与内核 request_digest_of 同规则）：
+ * 合法 JSON 哈希原文；非法时前缀 ``raw:``，不重新序列化。 */
+export function requestDigestOf(rawInput: string): string {
+  try {
+    JSON.parse(rawInput);
+  } catch {
+    return `raw:${rawInput}`;
+  }
+  return sha256Hex(rawInput);
+}
+
+/** permission_request_id＝SHA-256(reply_id + tool_call_id + request_digest)。 */
+function permissionRequestId(replyId: string, toolCallId: string, digest: string): string {
+  return sha256Hex(`${replyId}${toolCallId}${digest}`);
+}
+
+// —— 工具标题与脱敏摘要（内置映射至少覆盖设计 §12 清单；未知工具用安全名，不拼路径） ——
+
+const TOOL_TITLES: Record<string, string> = {
+  Read: "读取文件",
+  Write: "写入文件",
+  Edit: "编辑文件",
+  Bash: "执行命令",
+  Grep: "搜索内容",
+  Glob: "查找文件",
+  read_attachment: "读取附件",
+};
+
+export function toolTitle(name: string): string {
+  return TOOL_TITLES[name] ?? name;
+}
+
+const TOOL_RISK: Record<string, string> = {
+  Read: "读取本地文件内容",
+  Write: "写入本地文件",
+  Edit: "修改本地文件",
+  Bash: "在受控工作区执行命令",
+  Grep: "在工作区检索文本",
+  Glob: "按模式匹配文件名",
+  read_attachment: "读取已登记附件",
+};
+
+const TOOL_SCOPE: Record<string, string> = {
+  Read: "当前会话工作区",
+  Write: "当前会话工作区",
+  Edit: "当前会话工作区",
+  Bash: "当前会话工作区",
+  Grep: "当前会话工作区",
+  Glob: "当前会话工作区",
+  read_attachment: "本会话附件",
+};
+
+export function toolRisk(name: string): string {
+  return TOOL_RISK[name] ?? "按工具默认策略执行";
+}
+
+export function toolScope(name: string): string {
+  return TOOL_SCOPE[name] ?? "当前会话工作区";
+}
+
+const INPUT_KEY_HINTS = ["file_path", "path", "command", "pattern", "query", "url", "target"];
+
+/** 脱敏操作摘要：只披露输入键名与短值形态，不披露绝对路径/凭据原文。 */
+export function summarizeToolInput(name: string, rawInput: string): string {
+  const title = toolTitle(name);
+  if (rawInput.trim() === "") return `${title}（无参数）`;
+  try {
+    const parsed = JSON.parse(rawInput) as Record<string, unknown>;
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return `${title}（结构化参数）`;
+    const keys = Object.keys(parsed);
+    if (keys.length === 0) return `${title}（无参数）`;
+    const disclosed = keys.filter((key) => INPUT_KEY_HINTS.includes(key)).length;
+    return disclosed > 0 ? `${title}（含目标参数 ${disclosed} 项，已脱敏）` : `${title}（参数 ${keys.length} 项，已脱敏）`;
+  } catch {
+    return `${title}（参数已脱敏）`;
+  }
+}
+
+const TOOL_RESULT_SUMMARIES: Record<string, string> = {
+  success: "工具执行成功（正文不投递）",
+  error: "工具执行失败（正文不投递）",
+  denied: "工具被拒绝执行",
+  interrupted: "工具执行被中断",
+};
+
+function toolResultSummary(state: string | undefined): string {
+  return TOOL_RESULT_SUMMARIES[state ?? ""] ?? "工具已返回结果（正文不投递）";
+}
+
+// —— 事件白名单 ——
+
+/** 文本/思考/生命周期事件的安全字段（官方字段面；文本/思考 delta 为内容正文）。 */
+const PASSTHROUGH_FIELDS = [
+  "reply_id", "block_id", "state", "delta", "finished_reason",
+] as const;
+
+/** 安全转发白名单：官方生命周期＋安全 CUSTOM。 */
+const SAFE_TYPES = new Set([
+  "REPLY_START", "REPLY_END", "HINT_BLOCK",
+  "TEXT_BLOCK_START", "TEXT_BLOCK_DELTA", "TEXT_BLOCK_END",
+  "THINKING_BLOCK_START", "THINKING_BLOCK_DELTA", "THINKING_BLOCK_END",
+  "MODEL_CALL_START", "MODEL_CALL_END",
+  "EXCEED_MAX_ITERS", "USER_INTERRUPT", "EXTERNAL_EXECUTION_RESULT",
+  "TRANSPORT_ERROR",
+]);
+
+/** 安全 CUSTOM 白名单（设计 §5.4）；未知 CUSTOM 一律丢弃。 */
+const SAFE_CUSTOM_NAMES = new Set([
+  "chat_dispatch_started", "chat_admission_rejected", "chat_admission_unknown",
+  "chat_input_failed", "chat_input_cancelled",
+  "billing_stopped",
+  "retrieval_failed", "retrieval_fatal",
+  "rerank_failed",
+  "context_compacted", "context_compaction_failed",
+  "assistant_output_rejected",
+]);
+
+function pickSafeFields(raw: StreamEvent): StreamEvent {
+  const safe: StreamEvent = { type: raw.type };
+  for (const field of PASSTHROUGH_FIELDS) {
+    if (typeof raw[field] === "string") safe[field] = raw[field] as string;
+  }
+  return safe;
+}
+
+function toolCallOf(raw: unknown): { id: string; name: string; input: string; state?: string } | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const record = raw as Record<string, unknown>;
+  const id = typeof record.id === "string" ? record.id : "";
+  if (id === "") return null;
+  return {
+    id,
+    name: typeof record.name === "string" ? record.name : "",
+    input: typeof record.input === "string" ? record.input : "",
+    state: typeof record.state === "string" ? record.state : undefined,
+  };
+}
+
+function customEvent(name: string, extra: Record<string, unknown>): StreamEvent {
+  return { type: `CUSTOM:${name}`, name, ...extra };
+}
+
+/**
+ * 单条官方归一事件 → 零或多条 renderer 安全事件。
+ * 这是 main → renderer 事件通道的唯一投影出口。
+ */
+export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): StreamEvent[] {
+  const type = raw.type;
+
+  // —— 原始工具输入路径：只入临时状态，绝不外发 ——
+  if (type === "TOOL_CALL_DELTA") {
+    const entry = raw.tool_call_id !== undefined ? state.toolInputs.get(raw.tool_call_id) : undefined;
+    if (entry !== undefined && typeof raw.delta === "string") entry.input += raw.delta;
+    return [];
+  }
+  if (type === "TOOL_RESULT_TEXT_DELTA" || type === "TOOL_RESULT_DATA_DELTA") return [];
+
+  if (type === "TOOL_CALL_START") {
+    if (typeof raw.tool_call_id === "string") {
+      state.toolInputs.set(raw.tool_call_id, {
+        name: typeof raw.tool_call_name === "string" ? raw.tool_call_name : "",
+        input: "",
+      });
+    }
+    return [{
+      type, reply_id: raw.reply_id, tool_call_id: raw.tool_call_id, tool_call_name: raw.tool_call_name,
+    }];
+  }
+  if (type === "TOOL_CALL_END") {
+    const toolCallId = typeof raw.tool_call_id === "string" ? raw.tool_call_id : "";
+    const entry = toolCallId !== "" ? state.toolInputs.get(toolCallId) : undefined;
+    const name = entry !== undefined && entry.name !== ""
+      ? entry.name
+      : typeof raw.tool_call_name === "string" ? raw.tool_call_name : "";
+    const summary = entry !== undefined
+      ? summarizeToolInput(name, entry.input)
+      : `${toolTitle(name)}（参数已脱敏）`;
+    if (toolCallId !== "") state.toolInputs.delete(toolCallId); // 立即清除临时 input
+    return [customEvent("chat_tool_summary", {
+      reply_id: raw.reply_id, tool_call_id: toolCallId,
+      title: toolTitle(name), summary, risk: toolRisk(name), scope: toolScope(name), state: "running",
+    })];
+  }
+
+  if (type === "REQUIRE_USER_CONFIRM") {
+    const calls = Array.isArray(raw.tool_calls) ? raw.tool_calls : [];
+    const replyId = typeof raw.reply_id === "string" ? raw.reply_id : "";
+    const events: StreamEvent[] = [];
+    for (const item of calls) {
+      const call = toolCallOf(item);
+      if (call === null) continue;
+      const digest = requestDigestOf(call.input);
+      if (replyId !== "") {
+        state.toolInputs.set(call.id, { name: call.name, input: call.input });
+      }
+      events.push(customEvent("chat_permission_request", {
+        reply_id: replyId,
+        tool_call_id: call.id,
+        permission_request_id: permissionRequestId(replyId, call.id, digest),
+        title: toolTitle(call.name),
+        summary: summarizeToolInput(call.name, call.input),
+        risk: toolRisk(call.name),
+        scope: toolScope(call.name),
+        request_digest: digest,
+        state: call.state ?? "asking",
+        expires_at: null,
+      }));
+    }
+    return events;
+  }
+  if (type === "REQUIRE_EXTERNAL_EXECUTION") {
+    return [customEvent("chat_awaiting_external", { reply_id: raw.reply_id })];
+  }
+  if (type === "USER_CONFIRM_RESULT") {
+    // 只留 type/reply_id 与被确认的 tool_call id 列表（renderer 据此只翻转本次提交的权限块）；
+    // confirm_results（工具快照、决定值）不进 renderer
+    const results = Array.isArray(raw.confirm_results) ? raw.confirm_results : [];
+    const toolCallIds = results.flatMap((item) => {
+      const id = (item as { tool_call?: { id?: unknown } } | null)?.tool_call?.id;
+      return typeof id === "string" ? [id] : [];
+    });
+    return [{ type: "USER_CONFIRM_RESULT", reply_id: raw.reply_id, tool_call_ids: toolCallIds }];
+  }
+
+  if (type === "TOOL_RESULT_START") {
+    return [{
+      type, reply_id: raw.reply_id, tool_call_id: raw.tool_call_id, tool_call_name: raw.tool_call_name,
+    }];
+  }
+  if (type === "TOOL_RESULT_END") {
+    const toolCallId = typeof raw.tool_call_id === "string" ? raw.tool_call_id : "";
+    if (toolCallId !== "") state.toolInputs.delete(toolCallId);
+    return [customEvent("chat_tool_result_summary", {
+      reply_id: raw.reply_id, tool_call_id: toolCallId,
+      state: typeof raw.state === "string" ? raw.state : "",
+      summary: toolResultSummary(typeof raw.state === "string" ? raw.state : undefined),
+    })];
+  }
+
+  // —— CUSTOM 白名单（兼容未归一的裸 CUSTOM 帧；生产入口先经 normalizeStreamEvent）——
+  const customName = type.startsWith("CUSTOM:")
+    ? type.slice("CUSTOM:".length)
+    : type === "CUSTOM" && typeof raw.name === "string" ? raw.name : null;
+  if (customName !== null) {
+    const name = customName;
+    if (!SAFE_CUSTOM_NAMES.has(name)) return [];
+    if (name === "chat_dispatch_started") {
+      const value = (typeof raw.value === "object" && raw.value !== null ? raw.value : {}) as Record<string, unknown>;
+      return [customEvent(name, {
+        value: {
+          client_message_id: typeof value.client_message_id === "string" ? value.client_message_id : "",
+          reply_id: typeof value.reply_id === "string" ? value.reply_id : "",
+        },
+      })];
+    }
+    // 其余安全 CUSTOM 由内核中间件产出，载荷本身安全；白名单原样转发
+    const safe: StreamEvent = { type, name };
+    if (raw.value !== undefined) safe.value = raw.value;
+    if (typeof raw.reply_id === "string") safe.reply_id = raw.reply_id;
+    return [safe];
+  }
+
+  // —— error：只留 type/code/message，删 stack/cause ——
+  if (type === "error" || type === "ERROR") {
+    const safe: StreamEvent = { type: "error" };
+    if (typeof raw.code === "string") safe.code = raw.code;
+    if (typeof raw.message === "string") safe.message = raw.message;
+    return [safe];
+  }
+
+  // —— 文本/思考/生命周期安全转发 ——
+  if (SAFE_TYPES.has(type)) return [pickSafeFields(raw)];
+
+  return [];
+}

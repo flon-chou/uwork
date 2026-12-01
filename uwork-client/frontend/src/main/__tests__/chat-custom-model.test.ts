@@ -1,9 +1,12 @@
+// 聊天窗口重设计 Task 10：模型切换改内核 PATCH /v1/sessions/{id}/model。
+// 断言：只传 {model_id}，credential config 留在内核；renderer 不接触凭据配置
+// （chat:modelConfig 已下线，setModel 旧 config 形状被拒绝）。
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   request: vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(),
-  ensureGatewayCredential: vi.fn(async () => "cred-platform"),
 }));
 
 vi.mock("electron", () => ({
@@ -16,163 +19,80 @@ vi.mock("../auth", () => ({
   activeAccountId: () => "account-a",
   supervisor: { request: mocks.request, ticket: () => "ticket" },
 }));
-vi.mock("../gateway-credential", () => ({
-  ensureGatewayCredential: mocks.ensureGatewayCredential,
-  GATEWAY_TOKEN_PLACEHOLDER: "uwork-runtime-gateway-token",
-}));
 
 import { registerChatIpc } from "../chat";
-
-const customModel = {
-  model_id: "custom:m1",
-  id: "m1",
-  label: "我的模型",
-  provider: "custom",
-  protocol: "openai",
-  base_url: "https://api.example.com/v1",
-  upstream_model: "up-m",
-  context_size: 128000,
-  supports_thinking: false,
-  enabled: true,
-  credential_id: "cred-9",
-  credential_type: "uwork_byok_credential",
-};
 
 function response(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-async function invoke<T>(channel: string, input?: unknown): Promise<T> {
+async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   const handler = mocks.handlers.get(channel);
   if (handler === undefined) throw new Error(`未注册 ${channel}`);
-  return await Promise.resolve(handler({}, input) as T);
+  return await Promise.resolve(handler({}, ...args) as T);
 }
 
-function stubSession(config: Record<string, unknown>): void {
-  mocks.request.mockImplementation(async (url, init) => {
-    if (url === "/v1/custom-models") return response(200, { custom_models: [customModel] });
-    if (url === "/agent/") return response(200, { agents: [{ agent_id: "agent-a" }] });
-    if (url === "/sessions/?agent_id=agent-a") {
-      return response(200, { sessions: [{ session: { id: "sess-a", config: { chat_model_config: config } } }] });
-    }
-    if (url === "/sessions/sess-a/messages?agent_id=agent-a") {
-      return response(200, { messages: [] });
-    }
-    if (url === "/v1/chat/sess-a/round" && init?.method === "POST") {
-      return response(200, { model_id: JSON.parse(String(init.body)).model_id });
-    }
-    if (url === "/chat/" && init?.method === "POST") return response(200, { reply_id: "reply-a" });
-    return response(404, { detail: "not found" });
-  });
-}
-
-describe("chat custom model config", () => {
+describe("chat custom model：内核代解析，renderer 不接触凭据", () => {
   beforeEach(() => {
     mocks.handlers.clear();
     mocks.request.mockReset();
-    mocks.ensureGatewayCredential.mockClear();
     registerChatIpc(() => null);
   });
 
-  it.each([
-    ["openai", "uwork_byok_credential"],
-    ["anthropic", "uwork_byok_anthropic_credential"],
-  ])("%s 自定义模型按凭证类型、实例与上游模型名组装配置", async (protocol, credentialType) => {
-    mocks.request.mockResolvedValue(response(200, {
-      custom_models: [{ ...customModel, protocol, credential_type: credentialType }],
-    }));
-
-    const result = await invoke<{ status: number; body: { config: Record<string, unknown> } }>(
-      "chat:modelConfig",
-      "custom:m1",
-    );
-
-    expect(result).toEqual({
-      status: 200,
-      body: {
-        config: { type: credentialType, credential_id: "cred-9", model: "up-m", parameters: {} },
-      },
-    });
-    expect(mocks.ensureGatewayCredential).not.toHaveBeenCalled();
-  });
-
-  it("不存在的自定义模型返回 503 且不回落平台凭证", async () => {
-    mocks.request.mockResolvedValue(response(200, { custom_models: [] }));
-    const result = await invoke<{ status: number }>("chat:modelConfig", "custom:none");
-    expect(result.status).toBe(503);
-    expect(mocks.ensureGatewayCredential).not.toHaveBeenCalled();
-  });
-
-  it("平台模型仍使用既有网关凭证配置", async () => {
-    const result = await invoke<{ status: number; body: { config: Record<string, unknown> } }>(
-      "chat:modelConfig",
-      "platform-model",
-    );
-    expect(result.body.config).toEqual({
-      type: "uwork_gateway_credential",
-      credential_id: "cred-platform",
-      model: "platform-model",
-      parameters: {},
-    });
-  });
-
-  it("历史按凭证实例还原 custom 模型标识", async () => {
-    stubSession({ type: "uwork_byok_credential", credential_id: "cred-9", model: "up-m" });
-    const result = await invoke<{ status: number; body: Record<string, unknown> }>("chat:history", {
+  it("setModel 只透传 model_id 到内核端点，请求体不含 credential config", async () => {
+    mocks.request.mockResolvedValue(response(200, { status: "applied" }));
+    const result = await invoke<{ status: number; body: Record<string, unknown> }>("chat:setModel", {
       sessionId: "sess-a",
-      agentId: "agent-a",
+      model_id: "custom:m1",
     });
-    expect(result).toMatchObject({ status: 200, body: { model_id: "custom:m1" } });
+
+    expect(result).toMatchObject({ status: 200, body: { status: "applied" } });
+    const calls = mocks.request.mock.calls.filter(([url]) => url === "/v1/sessions/sess-a/model");
+    expect(calls).toHaveLength(1);
+    const [url, init] = calls[0];
+    expect(init?.method).toBe("PATCH");
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(body).toEqual({ model_id: "custom:m1" });
+    expect(JSON.stringify(body)).not.toContain("credential");
+    expect(JSON.stringify(body)).not.toContain("chat_model_config");
+    expect(mocks.request.mock.calls.some(([u]) => String(u).startsWith("/agent"))).toBe(false);
+    expect(mocks.request.mock.calls.some(([u]) => String(u).startsWith("/sessions/?"))).toBe(false);
   });
 
-  it("平台模型历史不依赖自定义模型目录", async () => {
-    stubSession({ type: "uwork_gateway_credential", credential_id: "cred-platform", model: "platform-model" });
+  it("模型目录与凭据解析都留在内核（main 不再调用 gatewayConfig/自定义模型目录）", async () => {
     mocks.request.mockImplementation(async (url, init) => {
-      if (url === "/v1/custom-models") return response(404, {});
-      if (url === "/agent/") return response(200, { agents: [{ agent_id: "agent-a" }] });
-      if (url === "/sessions/?agent_id=agent-a") {
-        return response(200, { sessions: [{
-          session: { id: "sess-a", config: { chat_model_config: {
-            type: "uwork_gateway_credential", credential_id: "cred-platform", model: "platform-model",
-          } } },
-        }] });
+      if (url === "/v1/sessions/sess-a/model" && init?.method === "PATCH") {
+        return response(200, { status: "applied", model_id: "custom:m1" });
       }
-      if (url.startsWith("/sessions/sess-a/messages")) return response(200, { messages: [] });
-      return response(404, {});
+      return response(404, { detail: "not found" });
     });
-    const result = await invoke<{ status: number; body: Record<string, unknown> }>("chat:history", {
-      sessionId: "sess-a",
-      agentId: "agent-a",
-    });
-    expect(result).toMatchObject({ status: 200, body: { model_id: "platform-model" } });
-  });
-
-  it("自定义模型目录不可达时续轮不回落上游模型", async () => {
-    stubSession({ type: "uwork_byok_credential", credential_id: "cred-9", model: "up-m" });
-    const original = mocks.request.getMockImplementation();
-    expect(original).toBeDefined();
-    mocks.request.mockImplementation(async (url, init) => url === "/v1/custom-models"
-      ? response(503, { detail: "目录不可达" })
-      : original?.(url, init) ?? response(503, {}));
-
-    const result = await invoke<{ status: number }>("chat:send", {
-      sessionId: "sess-a",
-      text: "继续",
-    });
-
-    expect(result.status).toBe(409);
-    expect(mocks.request.mock.calls.some(([url]) => url === "/v1/chat/sess-a/round")).toBe(false);
-    expect(mocks.request.mock.calls.some(([url]) => url === "/chat/")).toBe(false);
-  });
-
-  it("既有自定义模型会话续轮仍以 custom 标识开轮", async () => {
-    stubSession({ type: "uwork_byok_credential", credential_id: "cred-9", model: "up-m" });
-    const result = await invoke<{ status: number }>("chat:send", {
-      sessionId: "sess-a",
-      text: "继续",
+    const result = await invoke<{ status: number }>("chat:setModel", {
+      sessionId: "sess-a", model_id: "custom:m1",
     });
     expect(result.status).toBe(200);
-    const round = mocks.request.mock.calls.find(([url]) => url === "/v1/chat/sess-a/round");
-    expect(JSON.parse(String(round?.[1]?.body))).toEqual({ model_id: "custom:m1" });
+    // 全程只有内核 model 端点一次调用；无 /v1/custom-models、无网关凭证调用
+    expect(mocks.request.mock.calls.some(([u]) => u === "/v1/custom-models")).toBe(false);
+    expect(mocks.request.mock.calls).toHaveLength(1);
+  });
+
+  it("缺 model_id 或旧 config 形状返回 422（不透传凭据配置）", async () => {
+    const missing = await invoke<{ status: number }>("chat:setModel", { sessionId: "sess-a" });
+    expect(missing.status).toBe(422);
+    const legacy = await invoke<{ status: number; body: Record<string, unknown> }>("chat:setModel", {
+      sessionId: "sess-a",
+      config: { type: "uwork_gateway_credential", credential_id: "cred-9", model: "up-m" },
+    });
+    expect(legacy.status).toBe(422);
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(JSON.stringify(legacy)).not.toContain("cred-9");
+  });
+
+  it("内核 model 端点失败时错误透传，不回落平台凭证", async () => {
+    mocks.request.mockResolvedValue(response(502, { detail: { message: "上游不可用" } }));
+    const result = await invoke<{ status: number; body: Record<string, unknown> }>("chat:setModel", {
+      sessionId: "sess-a", model_id: "custom:m1",
+    });
+    expect(result.status).toBe(502);
+    expect(JSON.stringify(result)).not.toContain("uwork_gateway_credential");
   });
 });

@@ -7,7 +7,9 @@
  * 会话，含按会话默认空间归属者）＋下组「自定义空间」（normal 空间及其会话）。
  */
 
-/** 侧栏会话行视图（渲染层 api.ts 同形；ADR-022 消费方自持类型）。 */
+/** 侧栏会话行视图（渲染层 api.ts 同形；ADR-022 消费方自持类型）。
+ * delete_block_reason 为内核本地删除阻塞投影（in_flight/editing/settling/null，
+ * Task 5 Phase B 聚合），透传供置灰与删除确认展示，非删除资格最终裁决。 */
 export interface SidebarSessionRow {
   session_id: string;
   agent_id: string;
@@ -15,6 +17,7 @@ export interface SidebarSessionRow {
   updated_at: string;
   status: "idle" | "running" | "awaiting_confirmation";
   model: string;
+  delete_block_reason?: string | null;
 }
 
 export interface SidebarSpaceRow {
@@ -23,6 +26,8 @@ export interface SidebarSpaceRow {
   icon: string | null;
   color: string | null;
   sessions: SidebarSessionRow[];
+  /** 内核空间会话计数透传（GET /v1/chat/sessions 聚合）。 */
+  session_count?: number;
 }
 
 export interface SidebarView {
@@ -35,6 +40,7 @@ interface OfficialSessionItem {
   agent_id?: unknown;
   is_running?: unknown;
   status?: unknown;
+  delete_block_reason?: unknown;
   session?: {
     id?: unknown;
     agent_id?: unknown;
@@ -92,6 +98,9 @@ export function composeSidebar(
         model: typeof record.config?.chat_model_config?.model === "string"
           ? record.config.chat_model_config.model
           : "",
+        delete_block_reason: typeof wrapped.delete_block_reason === "string"
+          ? wrapped.delete_block_reason
+          : null,
       });
     }
   }
@@ -104,6 +113,7 @@ export function composeSidebar(
       icon: typeof space.icon === "string" ? space.icon : null,
       color: typeof space.color === "string" ? space.color : null,
       sessions: [] as SidebarSessionRow[],
+      session_count: typeof space.session_count === "number" ? space.session_count : 0,
     }));
   const customById = new Map(customSpaces.map((space) => [space.space_id, space]));
   const bySession: SidebarSessionRow[] = [];

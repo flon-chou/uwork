@@ -1,3 +1,5 @@
+/** 官方流事件归一与安全事件信封类型（main 投影与 renderer 消费共用的类型面）。 */
+
 export interface StreamEvent {
   type: string;
   reply_id?: string;
@@ -11,7 +13,18 @@ export interface StreamEvent {
   finished_reason?: string;
   error?: unknown;
   message?: string;
+  /** USER_CONFIRM_RESULT 专用：本次被确认的 tool_call id（只含 id，不含工具快照）。 */
+  tool_call_ids?: string[];
   [key: string]: unknown;
+}
+
+/** 事件信封（设计 §6.3 事件身份）：main 为每次 attach 分配 stream_id，seq 自 1 递增。 */
+export interface StreamEnvelope {
+  stream_id: string;
+  seq: number;
+  event_id: string;
+  session_id: string;
+  event: StreamEvent;
 }
 
 export function normalizeStreamEvent(frame: unknown): StreamEvent | null {

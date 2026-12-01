@@ -1,5 +1,6 @@
-import { contextBridge, ipcRenderer } from "electron";
-import type { StreamEvent } from "../shared/chat-events";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { StreamEnvelope } from "../shared/chat-events";
+import { createDropPasteHandlers } from "./chat-drop-zone";
 
 // 冷启动补投缓冲（整改 T13）：preload 先于页面脚本执行——渲染层挂载前派发的 token
 // 缓存于此，invite.onToken 首次订阅即补发（与主进程缓冲配合关闭挂载竞态）。
@@ -30,6 +31,45 @@ let earlyTokens: string[] = [];
 ipcRenderer.on("invite:token", (_e, token: string) => {
   earlyTokens.push(token);
 });
+
+// —— 附件限定区 drop/paste（聊天窗口重设计 Task 9；设计 §13.1；修复域 D1 文档级拦截）——
+// 纯逻辑在 ./chat-drop-zone：文件拖拽无论落点一律 preventDefault（杜绝 Chromium 拖入即
+// 整窗导航、preload 重注入把 window.uwork 暴露给被拖入文件的脚本）；附件路径解析与注册
+// 仍只在限定区内发生。Electron 能力经 deps 注入：webUtils 解析路径、IPC 注册路径数组
+// （owner 由 main 持有，路径策略判定全部留在 main/内核）。
+const ATTACHMENT_ZONE_SELECTOR = "[data-chat-dropzone],[data-chat-composer]";
+
+function inAttachmentZone(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(ATTACHMENT_ZONE_SELECTOR) !== null;
+}
+
+function resolvePathForFile(file: File): string | null {
+  try {
+    return webUtils.getPathForFile(file);
+  } catch {
+    return null; // 无磁盘路径（空 File）拒绝
+  }
+}
+
+let attachmentDropPasteInstalled = false;
+
+/** 装载限定区 drop/paste 监听（preload 模块级一次；测试可直接调用）。 */
+export function installChatAttachmentDropPaste(): void {
+  if (attachmentDropPasteInstalled || typeof document === "undefined") return;
+  attachmentDropPasteInstalled = true;
+  const handlers = createDropPasteHandlers({
+    isInZone: inAttachmentZone,
+    resolvePath: resolvePathForFile,
+    registerPaths: (paths) => {
+      void ipcRenderer.invoke("attachments:addPaths", paths);
+    },
+  });
+  document.addEventListener("dragover", handlers.dragover);
+  document.addEventListener("drop", handlers.drop);
+  document.addEventListener("paste", handlers.paste);
+}
+
+installChatAttachmentDropPaste();
 
 const api = {
   auth: {
@@ -181,6 +221,9 @@ const api = {
     listArchivedSessions: () => ipcRenderer.invoke("workspace:listArchivedSessions"),
     archiveSession: (sessionId: string) => ipcRenderer.invoke("workspace:archiveSession", sessionId),
     restoreSession: (sessionId: string) => ipcRenderer.invoke("workspace:restoreSession", sessionId),
+    // Task 18：永久删除代理（204 即成功；确认体由 main 组装，不透传 renderer 内部明细）
+    deleteSession: (sessionId: string) => ipcRenderer.invoke("workspace:deleteSession", sessionId),
+    deleteSpace: (spaceId: string) => ipcRenderer.invoke("workspace:deleteSpace", spaceId),
     // 阶段 5 T-a03：文件夹绑定域（追加段）
     folders: (spaceId: string) => ipcRenderer.invoke("workspace:folders", spaceId),
     bindFolder: (spaceId: string, realPath: string, confirmed: boolean) =>
@@ -195,37 +238,77 @@ const api = {
       ipcRenderer.invoke("workspace:deleteMemory", spaceId, memoryId),
     dream: (spaceId: string) => ipcRenderer.invoke("workspace:dream", spaceId),
   },
-  // 阶段 5 T-a07：会话工作台（SSE 通道＋发送＋打断；§8.13 interrupt 行）＋
-  // H-4 生产接线：enter＝创建/复用会话（官方 /agent/、/sessions/；可选绑定空间）
+  // 阶段 5 T-a07 → 聊天窗口重设计 Task 10/12：chat 域＝内核产品代理＋官方 SSE 代际 relay。
+  // T12 收敛：prepareDraft/ensureSession/modelConfig 410 过渡与旧 onEvent 双参回调删除；
+  // open/close 只留对象形状，语义与 api.ts 一致。
   chat: {
-    prepareDraft: (options?: { spaceId?: string; modelId?: string }) =>
-      ipcRenderer.invoke("chat:prepareDraft", options),
-    ensureSession: (input: { draftId: string; spaceId?: string; modelId: string }) =>
-      ipcRenderer.invoke("chat:ensureSession", input),
-    open: (sessionId: string, agentId: string, after?: string | null) =>
-      ipcRenderer.invoke("chat:open", sessionId, agentId, after),
-    close: (sessionId: string) => ipcRenderer.invoke("chat:close", sessionId),
-    history: (input: { sessionId: string; agentId: string; before?: string }) =>
+    /** 单次幂等发送（内核 POST /v1/chat/send）。 */
+    send: (input: unknown) => ipcRenderer.invoke("chat:send", input),
+    snapshot: (sessionId: string) => ipcRenderer.invoke("chat:snapshot", sessionId),
+    history: (input: { sessionId: string; before?: string; limit?: number }) =>
       ipcRenderer.invoke("chat:history", input),
-    setModel: (input: { sessionId: string; config: Record<string, unknown> }) =>
-      ipcRenderer.invoke("chat:setModel", input),
-    modelConfig: (modelId: string) => ipcRenderer.invoke("chat:modelConfig", modelId),
-    send: (input: {
-      sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
-    }) => ipcRenderer.invoke("chat:send", input),
+    getRound: (sessionId: string, replyId: string) =>
+      ipcRenderer.invoke("chat:getRound", sessionId, replyId),
+    resume: (input: {
+      session_id: string; agent_id: string; reply_id: string;
+      decisions: Array<{ tool_call_id: string; request_digest: string; confirmed: boolean }>;
+    }) => ipcRenderer.invoke("chat:resume", input),
     interrupt: (sessionId: string, agentId: string) =>
       ipcRenderer.invoke("chat:interrupt", sessionId, agentId),
-    // 侧栏两组列表（US-CLI-16）：主进程聚合官方会话×内核空间/绑定
+    reconcile: (clientMessageId: string) =>
+      ipcRenderer.invoke("chat:reconcile", clientMessageId),
+    /** 编辑截断重发（Task 15 端点；独立桥成员，不并入 chat:send）。 */
+    editAndResend: (input: unknown) => ipcRenderer.invoke("chat:editAndResend", input),
+    pendingDispatches: (ownerType: "draft" | "session", ownerId: string) =>
+      ipcRenderer.invoke("chat:pendingDispatches", ownerType, ownerId),
+    /** 模型切换：只传 {model_id}，凭据配置留在内核。 */
+    setModel: (input: { sessionId: string; model_id: string }) =>
+      ipcRenderer.invoke("chat:setModel", input),
+    /** 后台官方 SSE：响应头后返回 {ok, stream_id}。 */
+    open: (input: { session_id: string; agent_id: string; after?: string | null }) =>
+      ipcRenderer.invoke("chat:open", input),
+    /** 登记 attach：冲刷代际缓冲。 */
+    attachReady: (streamId: string) => ipcRenderer.invoke("chat:attachReady", streamId),
+    close: (input: { sessionId: string }) =>
+      ipcRenderer.invoke("chat:close", input),
+    // 外链白名单（Task 9 形制；注册位迁入 main/chat.ts，仅 http/https/mailto）
+    openExternal: (url: string) => ipcRenderer.invoke("chat:openExternal", url),
+    // 侧栏两组列表（US-CLI-16）：内核 GET /v1/chat/sessions 聚合＋composeSidebar
     listSessions: () => ipcRenderer.invoke("chat:listSessions"),
-    onEvent: (
-      listener: (sessionId: string, event: StreamEvent) => void,
-    ) => {
-      const handler = (
-        _e: Electron.IpcRendererEvent,
-        envelope: { sessionKey: string; event: StreamEvent },
-      ) => listener(envelope.sessionKey, envelope.event);
+    /** 安全事件订阅：投影后的 StreamEnvelope（stream_id/seq/event_id，§6.3）。 */
+    onStream: (listener: (envelope: StreamEnvelope) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, envelope: StreamEnvelope) => listener(envelope);
       ipcRenderer.on("chat:event", handler);
       return () => ipcRenderer.removeListener("chat:event", handler);
+    },
+  },
+  // 聊天窗口重设计 Task 9：附件域（白名单 IPC；renderer 只收 attachment_id 与安全元数据，
+  // 路径/real_path/nonce/file_identity 不出 main——设计 §13）
+  attachments: {
+    setOwner: (owner: { owner_type: string; owner_id: string }) =>
+      ipcRenderer.invoke("attachments:setOwner", owner),
+    clearOwner: () => ipcRenderer.invoke("attachments:clearOwner"),
+    pick: () => ipcRenderer.invoke("attachments:pick"),
+    list: () => ipcRenderer.invoke("attachments:list"),
+    validate: (attachmentId: string) => ipcRenderer.invoke("attachments:validate", attachmentId),
+    remove: (attachmentId: string) => ipcRenderer.invoke("attachments:remove", attachmentId),
+    cleanupOwner: () => ipcRenderer.invoke("attachments:cleanupOwner"),
+    confirmAdd: (attachmentId: string) => ipcRenderer.invoke("attachments:confirmAdd", attachmentId),
+    preview: (attachmentId: string) => ipcRenderer.invoke("attachments:preview", attachmentId),
+    confirmPreview: (attachmentId: string) =>
+      ipcRenderer.invoke("attachments:confirmPreview", attachmentId),
+    // 内置预览关闭通道（main 删预览会话表项即撤销授权面；HTML 沙箱窗走 closed→revoke）
+    closePreview: (previewSessionId: string) =>
+      ipcRenderer.invoke("attachments:closePreview", previewSessionId),
+    openSystem: (attachmentId: string) => ipcRenderer.invoke("attachments:openSystem", attachmentId),
+    confirmSystemOpen: (attachmentId: string) =>
+      ipcRenderer.invoke("attachments:confirmSystemOpen", attachmentId),
+    grantPreviewNetwork: (previewSessionId: string, url: string) =>
+      ipcRenderer.invoke("attachments:grantPreviewNetwork", previewSessionId, url),
+    onChanged: (listener: () => void) => {
+      const handler = () => listener();
+      ipcRenderer.on("attachments:changed", handler);
+      return () => ipcRenderer.removeListener("attachments:changed", handler);
     },
   },
   // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC）

@@ -97,8 +97,8 @@ export async function runIdentitySmoke(): Promise<boolean> {
     assert(tokenExists(path.join(app.getPath("userData"), "gateway-tokens", `${accountId}.enc`)),
       "账号专属网关令牌密文已落盘");
     const credentialScan = await pageCall(win,
-      `window.uwork.chat.prepareDraft({ modelId: "model-a" })`);
-    assert((credentialScan as { status: number }).status === 200, "草稿准备可用");
+      `window.uwork.chat.pendingDispatches("draft", "${email}")`);
+    assert((credentialScan as { status: number }).status === 200, "聊天内核面可用（账号根 engine.db 就位）");
     assert(
       existsSync(path.join(dataRoot(), "accounts", accountId, "engine.db")),
       "账号根 engine.db 就位（§3.2）",

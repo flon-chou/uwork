@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, nativeTheme } from "electron";
 import { homedir } from "node:os";
+import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { registerAuthIpc } from "./auth";
 import { registerOrgIpc } from "./org";
@@ -25,7 +26,15 @@ import { KernelSupervisor } from "./kernel";
 import { registerWorkspaceIpc } from "./workspace";
 // 阶段 5 T-a07：会话工作台 IPC（SSE 通道＋打断）
 import { registerChatIpc } from "./chat";
+// 聊天窗口重设计 Task 9：附件 IPC（限定区 drop/paste、grant、预览、系统打开、外链白名单）
+import {
+  registerAttachmentIpc,
+  registerPreviewScheme,
+  registerPreviewStream,
+} from "./attachments";
 import { configureAppIdentity } from "./app-identity";
+// 修复域 D1：主窗导航/开窗守卫（window.open 一律 deny；will-navigate/will-redirect 白名单）
+import { installMainWindowGuards } from "./navigation-guard";
 
 configureAppIdentity(app);
 
@@ -156,6 +165,10 @@ async function bootstrap(): Promise<void> {
   registerWorkspaceIpc();
   // 阶段 5 T-a07：会话工作台 IPC（SSE 转发＋打断；窗口解析沿 invite 形制）
   registerChatIpc(() => (win.isDestroyed() ? null : win));
+  // 聊天窗口重设计 Task 9：附件 IPC＋uwork-preview 流处理器（流挂接须在 ready 后；
+  // privileged scheme 注册在 whenReady 前完成，见下）
+  registerAttachmentIpc(() => (win.isDestroyed() ? null : win));
+  registerPreviewStream();
   registerCapabilitiesIpc(); // 阶段 5 T-b03：能力市场消费面 IPC
   registerExpertsIpc(); // 阶段 5 T-b08：专家域 IPC
   registerMigrationIpc(); // 阶段 5 T-b09：旧能力迁移向导 IPC
@@ -187,6 +200,13 @@ async function bootstrap(): Promise<void> {
     }
   });
   const rendererUrl = process.env.ELECTRON_RENDERER_URL;
+  // 修复域 D1：守卫先于加载装配——window.open 一律 deny；will-navigate/will-redirect 仅放行
+  // 应用自身 URL（dev=渲染层 origin，prod=入口 file URL），杜绝拖入文件整窗导航与 _blank
+  // 新窗继承 preload 全桥
+  installMainWindowGuards(
+    win.webContents,
+    rendererUrl ?? pathToFileURL(path.join(__dirname, "..", "renderer", "index.html")).toString(),
+  );
   if (rendererUrl) {
     const url = new URL(rendererUrl);
     url.searchParams.set("uwBrightness", appearanceSeed);
@@ -217,6 +237,9 @@ if (!app.requestSingleInstanceLock()) {
   if (!smokeKernel && !smokeIdentity && !smokeChat) {
     registerInviteProtocol();
   }
+  // uwork-preview privileged scheme（Task 9）：必须在 app ready 前注册（进程内注册，
+  // 无系统级副作用，冒烟分支同样安全）——standard/secure/supportFetchAPI/stream
+  registerPreviewScheme();
   void app.whenReady().then(bootstrap);
 }
 

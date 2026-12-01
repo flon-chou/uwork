@@ -10,6 +10,7 @@ from agentscope.message import Msg, TextBlock
 
 from uwork_kernel.identity import sign_ticket
 from uwork_kernel.model_config import platform_credential_data
+from uwork_kernel.permission_gate import INTERNAL_MODE_KEY, MODE_INTERNAL_HEADER
 from uwork_kernel.runtime_auth import GATEWAY_TOKEN_PLACEHOLDER
 
 _ALLOWED_METHOD_PATHS: frozenset[tuple[str, str]] = frozenset(
@@ -65,11 +66,12 @@ class OfficialClient:
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
         expected: tuple[int, ...] = (200,),
+        headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         route = _route_key(method, path)
         if (method, route) not in _ALLOWED_METHOD_PATHS:
             raise OfficialClientError(f"官方客户端不允许调用 {method} {path}", status_code=400)
-        headers = {"x-user-id": self._account_id}
+        headers = {"x-user-id": self._account_id, **(headers or {})}
         ticket = self._ticket or (
             sign_ticket(self._secret or b"", self._account_id) if self._secret else None
         )
@@ -243,6 +245,22 @@ class OfficialClient:
             f"/sessions/{session_id}",
             params={"agent_id": agent_id},
             json={"chat_model_config": _chat_config(config)},
+        )
+
+    async def update_session_permission(
+        self, agent_id: str, session_id: str, mode: str
+    ) -> dict[str, Any]:
+        """切换官方会话权限档（2026-12-01 整改轮；§8.5 L4）。
+
+        bypass 经 ASGI 过滤器时须携进程内密钥头（唯一签发方＝内核自有
+        permission-mode 路由）；运行中官方返回 409，由调用方映射产品语义。
+        """
+        return await self._request(
+            "PATCH",
+            f"/sessions/{session_id}",
+            params={"agent_id": agent_id},
+            json={"permission_mode": mode},
+            headers={MODE_INTERNAL_HEADER: INTERNAL_MODE_KEY},
         )
 
     async def delete_session(self, agent_id: str, session_id: str) -> None:

@@ -235,6 +235,7 @@ async def test_snapshot_aggregates_history_status_round_attachments_model(
     official.add_user(CMID, "msg-1")
     official.add_assistant("reply-9")
     official.status_value = "running"
+    official.views[0]["session"]["permission_context"] = {"mode": "accept_edits"}
     _pending(tmp_path, "reply-9", billable=False, batch_state="no")
     snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
     assert snapshot["session_id"] == SESSION and snapshot["agent_id"] == "agent-1"
@@ -242,6 +243,7 @@ async def test_snapshot_aggregates_history_status_round_attachments_model(
     assert snapshot["event_cursor"] == "cursor-2"
     assert snapshot["status"] == "running"
     assert snapshot["model_id"] == "qwen-flash"
+    assert snapshot["permission_mode"] == "accept_edits"
     assert snapshot["reply_id"] == "reply-9"
     assert snapshot["editing"] is False and snapshot["active_edit"] is None
     round_view = snapshot["current_round"]

@@ -454,6 +454,30 @@
 
 /* —— Task 13：XMarkdown 渲染面（§15/§18；零色值字面量，色轴全部走 token） —— */
 
+/* 三点脉冲（2026-12-01 整改轮）：活跃 lifecycle 且无可见块时的即时反馈 */
+.uw-chat-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-1) 0;
+}
+.uw-chat-typing span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--uw-text-tertiary);
+  animation: uw-chat-typing-pulse 1.2s infinite ease-in-out;
+}
+.uw-chat-typing span:nth-child(2) { animation-delay: 0.15s; }
+.uw-chat-typing span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes uw-chat-typing-pulse {
+  0%, 80%, 100% { opacity: 0.25; transform: scale(0.85); }
+  40% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .uw-chat-typing span { animation: none; opacity: 0.6; }
+}
+
 /* 围栏代码：内部滚动，长代码不撑破气泡（U-3：max-width 修全宽出血） */
 .uw-chat .uw-chat-md-code {
   max-height: 320px;

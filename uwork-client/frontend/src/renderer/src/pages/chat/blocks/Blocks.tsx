@@ -176,8 +176,15 @@ export function AssistantMessageView({ item, extras }: {
   const terminalFromMessage = !hasTerminalBlock && item.terminal !== undefined
     ? terminalUserText(item.lifecycle, item.terminal.stop_reason)
     : "";
+  // 活跃 lifecycle 且尚无可见块（发送后占位期）：三点脉冲即时反馈（Item 4，2026-12-01 整改轮）
+  const showTyping = running && item.blocks.length === 0;
   return (
     <div className="uw-chat-assistant-blocks" data-lifecycle={item.lifecycle} aria-busy={running}>
+      {showTyping && (
+        <span className="uw-chat-typing" role="status" aria-label="正在生成回复">
+          <span /><span /><span />
+        </span>
+      )}
       {deriveRounds(item.blocks).map((segment) => {
         if (segment.kind === "round") {
           return <StepGroup key={segment.round.key} round={segment.round} running={running} />;

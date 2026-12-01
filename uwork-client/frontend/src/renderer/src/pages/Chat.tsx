@@ -257,12 +257,14 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const roundRunning = ACTIVE_RUN_STATES.has(latestLifecycle);
   const awaitingPermission = latestLifecycle === "awaiting_permission";
   const waitingAdmission = latestLifecycle === "waiting_admission";
-  // 顶栏运行状态动画图标（2026-12-01 整改轮）：空闲不渲染；颜色/动效走 token（chat.css）
+  // 发送即时反馈（2026-12-01 整改轮）：草稿占位（lifecycle=draft）纳入 composer 状态派生，
+  // 发送即显「正在生成回复」——此前空窗由内核 dispatch_started 被计费门控造成（T1 已修根因）
+  const generating = roundRunning || latestLifecycle === "draft";  // 顶栏运行状态动画图标（2026-12-01 整改轮）：空闲不渲染；颜色/动效走 token（chat.css）
   const statusIcon = awaitingPermission
     ? { tone: "warning", label: "等待工具确认", icon: <ClockCircleOutlined /> }
     : waitingAdmission
       ? { tone: "muted", label: "等待可用名额", icon: <HourglassOutlined /> }
-      : roundRunning
+      : generating
         ? { tone: "running", label: "运行中", icon: <LoadingOutlined /> }
         : null;
   // 轮次轮询（2026-12-01 整改轮：计费展示移除，仅保留权限到期回填；§12.2）
@@ -682,7 +684,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
         spacesLoading={spacesQuery.isPending} spacesLoadError={spacesQuery.isError}
         onSpacesRetry={() => void spacesQuery.refetch()}
         spaceLocked={sessionId !== null}
-        running={roundRunning && !awaitingPermission && !waitingAdmission}
+        running={generating && !awaitingPermission && !waitingAdmission}
         awaitingConfirmation={awaitingPermission}
         waitingAdmission={waitingAdmission}
         admissionRetry={savedDecisions !== null ? retryAdmission : undefined}

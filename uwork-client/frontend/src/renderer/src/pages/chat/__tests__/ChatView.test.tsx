@@ -48,6 +48,19 @@ describe("ChatView", () => {
     expect(screen.getByText("正文")).toBeInTheDocument();
   });
 
+  it("活跃且无可见块时渲染三点脉冲；出现内容块后消失", () => {
+    const { rerender } = render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "loading", message: assistant([], "draft"),
+    }]} /></MemoryRouter>);
+    expect(screen.getByRole("status", { name: "正在生成回复" })).toBeInTheDocument();
+    rerender(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "updating", message: assistant([
+        { type: "text", id: "b1", markdown: "正文", stream_state: "streaming" },
+      ], "running"),
+    }]} /></MemoryRouter>);
+    expect(screen.queryByRole("status", { name: "正在生成回复" })).toBeNull();
+  });
+
   it("用户消息仅复制/重新编辑；助手消息无操作按钮；终态弱文字在气泡内", () => {
     render(<MemoryRouter><ChatView messages={[
       {

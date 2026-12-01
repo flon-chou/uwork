@@ -295,6 +295,31 @@ describe("Chat 会话工作台（新桥）", () => {
     await waitFor(() => expect(screen.queryByRole("img", { name: "运行中" })).toBeNull());
   });
 
+  it("发送即显生成反馈：draft 占位期输入区状态与气泡三点脉冲", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      send: sessionEchoSend(),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await screen.findByText("历史回答正文");
+    const cmid = await sendFirst(stub, "开始生成");
+    // 官方事件到达前：草稿占位（lifecycle=draft）已驱动「正在生成回复」与三点脉冲
+    expect((await screen.findAllByText("正在生成回复")).length).toBeGreaterThanOrEqual(1);
+    expect(document.querySelector(".uw-chat-typing")).not.toBeNull();
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started",
+        value: { client_message_id: cmid, reply_id: "r1" },
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, { type: "REPLY_START", reply_id: "r1" }));
+      stub.emit(envelope("s-chat-1", "st-1", 3, {
+        type: "TEXT_BLOCK_DELTA", reply_id: "r1", block_id: "b1", delta: "已出字",
+      }));
+    });
+    await screen.findByText("已出字");
+    await waitFor(() => expect(document.querySelector(".uw-chat-typing")).toBeNull());
+  });
+
   it("REPLY_START 与 REPLY_END 都会刷新侧栏会话状态", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),

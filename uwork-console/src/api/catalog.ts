@@ -354,14 +354,16 @@ export function previewExternalSkill(
   return request(`/api/v1/admin/capabilities/external/skills/preview?${params}`);
 }
 
+/** 第三方技能同步：默认落草稿；categories 为批次单选分类（服务端整批先校验再对成功项落库）。 */
 export function syncExternalSkills(
   source: ExternalSource,
   items: Array<{external_id: string; display_name?: string}>,
   idempotencyKey: string,
+  categories?: string[],
 ): Promise<ExternalSyncResult> {
   return request('/api/v1/admin/capabilities/external/skills/sync', {
     method: 'POST',
-    body: {source, items},
+    body: {source, items, categories: categories ?? []},
     headers: {'Idempotency-Key': idempotencyKey},
   });
 }

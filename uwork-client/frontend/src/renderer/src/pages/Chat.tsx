@@ -24,7 +24,8 @@ import { EditGateContext } from "./chat/blocks/Blocks";
 import { PermissionCard } from "./chat/PermissionCard";
 import { normalizeRoundSummary, useRoundPolling } from "./chat/useRoundPolling";
 import type { UseActiveChatApi } from "./chat/useActiveChat";
-import type { ChatMessage } from "./chat/UWorkChatProvider";
+import type { ChatMessage, PermissionMode } from "./chat/UWorkChatProvider";
+import { isPermissionMode } from "./chat/UWorkChatProvider";
 import { isTerminalLifecycle } from "./chat/blocks/Blocks";
 import type { PermissionDecisionInput, RoundSummary } from "./chat/model";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
@@ -36,7 +37,7 @@ import {
   applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
 } from "../components/ModelPicker";
 import type { AttachmentView } from "../api";
-import { useLastModel, useModelCatalog } from "../queries/settings";
+import { useLastModel, useLastPermissionMode, useModelCatalog } from "../queries/settings";
 import { useByokProviders } from "../queries/customModels";
 import { useOrgMe, useSidebarSessions } from "../queries/identity";
 import { useWorkspaceFolderQueries, useWorkspaces } from "../queries/workspace";
@@ -110,6 +111,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [historyModelId, setHistoryModelId] = useState<string | null>(null);
   const [draftContextModel, setDraftContextModel] = useState<string | null>(null);
+  /** 当前权限档（发送框选择器；新建会话缺省 accept_edits，会话内以快照回显为准）。 */
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>("accept_edits");
   /** 编辑模式目标（重新编辑进入；message_id＝截断目标）。 */
   const [editTarget, setEditTarget] = useState<{ messageId: string; text: string } | null>(null);
   /** 编辑重发受理中（横幅「正在恢复编辑」立即可见；请求期间不乐观截断）。 */
@@ -130,6 +133,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const folderQueries = useWorkspaceFolderQueries(spacesQuery.data ?? []);
   const orgQuery = useOrgMe();
   const lastModelQuery = useLastModel();
+  const lastPermissionModeQuery = useLastPermissionMode();
 
   // 编辑锁（编辑流在途或快照 active_edit 恢复中）：禁发送/删除/再编辑并显示恢复态横幅（§9.1）。
   // unknown 只显示「正在核对」，不自动重发，收口由 hook 周期重读 snapshot（T15 P2-4）。
@@ -203,6 +207,12 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     setModelId(resolveComposerModel(visibleModels, draftContextModel ?? draftModel ?? lastModelQuery.data, selectedSpace));
   }, [modelsQuery.data, lastModelQuery.data, visibleModels, selectedSpace, sessionId, historyModelId, draftModel, draftContextModel, currentSession?.model]);
 
+  // 新会话权限档：沿用上次选择（settings last_permission_mode），缺省自动审批（§8.4 档位登记）
+  useEffect(() => {
+    if (sessionId !== null) return;
+    setPermissionMode(isPermissionMode(lastPermissionModeQuery.data) ? lastPermissionModeQuery.data : "accept_edits");
+  }, [sessionId, lastPermissionModeQuery.data]);
+
   // 快照元数据探测（会话模型回填/分页提示）；editing 恢复态由 useActiveChat 统一重读收口（P2-4）
   useEffect(() => {
     if (sessionId === null) {
@@ -217,6 +227,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       const page = fromHistory(result.body as SafeHistorySnapshot);
       if (cancelled) return;
       if (page.modelId !== null) setHistoryModelId(page.modelId);
+      const mode = (result.body as SafeHistorySnapshot).permission_mode;
+      setPermissionMode(isPermissionMode(mode) ? mode : "accept_edits");
     });
     return () => { cancelled = true; };
   }, [sessionId]);
@@ -356,6 +368,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       attachmentIds: attachments.map((attachment) => attachment.attachment_id),
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(effectiveSpaceId !== null ? { spaceId: effectiveSpaceId } : {}),
+      // 权限档随新会话首发送出（内核仅对新会话落档；既有会话经选择器显式切换）
+      ...(sessionId === null ? { permission_mode: permissionMode } : {}),
     });
     setValue("");
     setAttachments([]);

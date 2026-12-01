@@ -119,6 +119,13 @@ export interface ChatMessage {
 
 // —— 发送输入与内核载荷 ——
 
+/** 权限档（2026-12-01 整改轮；software-design §8.4 末尾）：UI 三档，explore/dont_ask 不上 UI。 */
+export type PermissionMode = "default" | "accept_edits" | "bypass";
+
+export function isPermissionMode(value: unknown): value is PermissionMode {
+  return value === "default" || value === "accept_edits" || value === "bypass";
+}
+
 /** onRequest 参数（renderer 生成 client_message_id 后由 useActiveChat 传入）。 */
 export interface ChatSendInput {
   client_message_id: string;
@@ -128,6 +135,8 @@ export interface ChatSendInput {
   /** 本地投影用安全元数据（AttachmentBlock 来源；路径不出 renderer）。 */
   attachments?: AttachmentView[];
   spaceId?: string;
+  /** 权限档：仅新会话生效（草稿首发送出，内核 ensure_session 后落档），缺省 accept_edits。 */
+  permission_mode?: PermissionMode;
 }
 
 /** 内核 POST /v1/chat/send 载荷（main parseSendInput 同形状）。 */
@@ -140,6 +149,7 @@ export interface ChatSendPayload {
     model_id: string;
     space_id?: string;
     attachment_ids?: string[];
+    permission_mode?: PermissionMode;
   };
 }
 
@@ -585,6 +595,7 @@ export class UWorkChatProvider extends AbstractChatProvider<ChatMessage, ChatSen
     if (params.attachmentIds !== undefined && params.attachmentIds.length > 0) {
       payload.attachment_ids = params.attachmentIds;
     }
+    if (params.permission_mode !== undefined) payload.permission_mode = params.permission_mode;
     return {
       client_message_id: cmid,
       owner_type: ctx.owner_type ?? "draft",

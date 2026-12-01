@@ -40,6 +40,9 @@ interface StreamState {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** 权限档值域（2026-12-01 整改轮；software-design §8.4 末尾）：与内核 UI 三档一致。 */
+const PERMISSION_MODES = new Set(["default", "accept_edits", "bypass"]);
+
 function getWindow(id: number | null | undefined): BrowserWindow | null {
   if (id === null || id === undefined) return null;
   const win: BrowserWindow | null = BrowserWindow.fromId(id) ?? null;
@@ -95,6 +98,8 @@ function parseSendInput(input: unknown): Record<string, unknown> | null {
   const payloadRecord = payload as Record<string, unknown>;
   if (typeof payloadRecord.text !== "string" || payloadRecord.text === "") return null;
   if (typeof payloadRecord.model_id !== "string" || payloadRecord.model_id === "") return null;
+  const permissionMode = payloadRecord.permission_mode;
+  if (permissionMode !== undefined && !PERMISSION_MODES.has(permissionMode as string)) return null;
   const clean: Record<string, unknown> = {
     client_message_id: clientMessageId,
     owner_type: ownerType,
@@ -102,6 +107,7 @@ function parseSendInput(input: unknown): Record<string, unknown> | null {
     payload: {
       text: payloadRecord.text,
       model_id: payloadRecord.model_id,
+      ...(permissionMode === undefined ? {} : { permission_mode: permissionMode }),
       ...(payloadRecord.space_id === undefined ? {} : { space_id: payloadRecord.space_id }),
       ...(Array.isArray(payloadRecord.attachment_ids)
         ? { attachment_ids: payloadRecord.attachment_ids.filter((id) => typeof id === "string") }
@@ -460,6 +466,36 @@ export function registerChatIpc(
       return { status: response.status, body: await readJson(response) };
     } catch (error) {
       return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
+  ipcMain.handle("chat:setPermissionMode", async (_e, input: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const sessionId = readString(source, "session_id", "sessionId");
+    const mode = readString(source, "permission_mode", "permissionMode");
+    if (sessionId === undefined || mode === undefined) {
+      return {
+        status: 422,
+        body: {
+          detail: {
+            code: "CHAT_PERMISSION_MODE_INVALID",
+            message: "setPermissionMode 载荷需含 session_id 与 permission_mode",
+          },
+        },
+      };
+    }
+    try {
+      const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/permission-mode`, {
+        method: "PATCH", body: JSON.stringify({ permission_mode: mode }),
+      });
+      // 内核已按 detail={code,message} 结构化（409 运行中/422 值域/404 不存在/502 失败），原样透传
+      return { status: response.status, body: await readJson(response) };
+    } catch (error) {
+      return {
+        status: 503,
+        body: { detail: { code: "CHAT_PERMISSION_MODE_FAILED", message: String(error) } },
+      };
     }
   });
 

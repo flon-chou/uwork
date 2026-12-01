@@ -260,6 +260,8 @@ interface UworkBridge {
     models?: () => Promise<ModelsCatalogResult>;
     getLastModel?: () => Promise<{ model_id: string | null }>;
     setLastModel?: (modelId: string) => Promise<{ ok: boolean }>;
+    getLastPermissionMode?: () => Promise<{ permission_mode: string | null }>;
+    setLastPermissionMode?: (mode: string) => Promise<{ ok: boolean }>;
     getSidebarCollapsed?: () => Promise<{ collapsed: boolean }>;
     setSidebarCollapsed?: (collapsed: boolean) => Promise<{ collapsed: boolean }>;
     preferences?: () => Promise<PreferencesResult>;

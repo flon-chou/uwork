@@ -44,6 +44,8 @@ export interface SafeSnapshot {
   active_edit: Record<string, unknown> | null;
   event_cursor?: unknown;
   model_id?: string | null;
+  /** 官方会话权限档回显（2026-12-01 整改轮）：值域三档；官方缺形时 null。 */
+  permission_mode?: string | null;
   reply_id?: string | null;
   lifecycle: string;
   status?: unknown;
@@ -290,6 +292,7 @@ export function projectSnapshotForRenderer(raw: unknown): SafeSnapshot {
   };
   if (source.event_cursor !== undefined) safe.event_cursor = source.event_cursor;
   if (typeof source.model_id === "string" || source.model_id === null) safe.model_id = source.model_id;
+  if (typeof source.permission_mode === "string" || source.permission_mode === null) safe.permission_mode = source.permission_mode;
   if (typeof source.reply_id === "string" || source.reply_id === null) safe.reply_id = source.reply_id;
   if (source.status !== undefined) safe.status = source.status;
   if (source.current_round !== undefined) safe.current_round = source.current_round;

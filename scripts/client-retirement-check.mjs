@@ -20,7 +20,9 @@ function files(directory) {
 
 const productionFiles = scanRoots.flatMap(files);
 const forbidden = [
-  ["ChatMessage", /\bChatMessage\b/],
+  // ChatMessage 名称退役项取消（2026-12-01 Task 19）：聊天窗口重设计 §5.2 把新消息外层
+  // 模型重新命名为 ChatMessage（schema_version/blocks/lifecycle 新形状，T12 重写），
+  // 旧手写实现已删；防回流改由「旧流归约器」行的旧符号名承担。
   ["旧事件字段", /\bevent\.(kind|payload)\b/],
   ["旧流事件", /\b(reply_started|reply_finished)\b/],
   ["旧会话 IPC", /\bchat:enter\b|\benterChat\s*\(|\buseEnterChat\b|\bplanEnter\b/],
@@ -40,7 +42,9 @@ const forbidden = [
   ["手输工作空间文件夹路径", /绑定目录路径|本机目录绝对路径/],
   ["旧工作空间独立页", /["'`]\/workspace(?:[?"'`#]|$)|pages\/Workspace\.tsx|pages\/workspace\.css/],
   ["主进程原始事件载荷", /\bevent\.raw\b/],
-  ["旧流归约器", /\b(applyStreamEvent|ChatStreamState|ChatStreamItem|initialChatStreamState)\b|chatStreamReducer/],
+  // ChatStreamState 为 R-20（2026-11-30）裁定的新自持有界 store 状态名，不再视为旧归约器；
+  // 旧归约器防回流仍锁 applyStreamEvent/ChatStreamItem/initialChatStreamState/chatStreamReducer。
+  ["旧流归约器", /\b(applyStreamEvent|ChatStreamItem|initialChatStreamState)\b|chatStreamReducer/],
   ["旧提示组件", /\b(CreditGuard|RetrievalFailureNotice|MigrationHint)\b/],
   ["旧会话行元信息", /\.uw-session-meta\b|\.uw-brand-text\b|\.uw-brand-sub\b/],
   ["旧手写会话树", /\.uw-(?:tree-group|tree-head|tree-body|space-row|space-toggle|space-count|space-manage|space-children|srow|sicon|sname|chev|chev-sm)\b|\.uw-space-node\s*\{/],

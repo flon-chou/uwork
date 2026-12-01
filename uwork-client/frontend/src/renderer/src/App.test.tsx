@@ -174,18 +174,28 @@ describe("App 冒烟", () => {
     expect(screen.getByRole("button", { name: /登\s*录/ })).toBeInTheDocument();
   });
 
-  it("外壳与游客框不使用印章，认证页保留印章", async () => {
-    vi.stubGlobal("uwork", uworkStub);
+  it("外壳不使用印章，认证页保留印章", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      auth: {
+        ...uworkStub.auth,
+        restore: () => Promise.resolve({
+          account: { account_id: "account-a", email: "a@example.com", display_name: "冯工" },
+          restore_status: "restored" as const,
+        }),
+      },
+    });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const seal = "svg rect[fill='var(--uw-accent-seal)']";
-    const guest = render(
+    const shell = render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/billing"]}><App /></MemoryRouter>
+        <MemoryRouter initialEntries={["/settings/billing"]}><App /></MemoryRouter>
       </QueryClientProvider>,
     );
-    await screen.findByRole("button", { name: /登\s*录/ });
+    expect(await screen.findByRole("navigation", { name: "设置导航" })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "套餐" })).toBeInTheDocument();
     expect(document.querySelector(seal)).toBeNull();
-    guest.unmount();
+    shell.unmount();
     render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={["/login"]}><App /></MemoryRouter>

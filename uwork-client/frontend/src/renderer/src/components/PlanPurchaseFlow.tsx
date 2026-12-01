@@ -1,9 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Modal, Space, message } from "antd";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
 import type { OrderView } from "../api";
-import { authStore, isLoggedIn } from "../authStore";
+import { authStore } from "../authStore";
 import { useOrderPoll } from "../queries/billing";
 import { accountKey, publicKey } from "../queries/keys";
 import { PaymentQrModal } from "./PaymentQrModal";
@@ -21,7 +20,6 @@ export interface PlanPurchaseFlowProps {
 export function PlanPurchaseFlow({
   planId, configVersion, label, title = "确认购买", description, disabled, block,
 }: PlanPurchaseFlowProps) {
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [order, setOrder] = useState<OrderView | null>(null);
@@ -51,10 +49,6 @@ export function PlanPurchaseFlow({
   }, [poll.data, order, queryClient]);
 
   const start = async () => {
-    if (!isLoggedIn()) {
-      navigate("/login");
-      return;
-    }
     setSubmitting(true);
     setError(null);
     try {

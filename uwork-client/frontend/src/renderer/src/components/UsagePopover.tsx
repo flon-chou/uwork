@@ -23,7 +23,7 @@ export function UsagePopover() {
     <div className="uw-usage-popover" aria-label="我的用量摘要">
       <div className="uw-usage-head">
         <span className="uw-usage-title">我的用量</span>
-        <Link to="/billing" className="uw-usage-more">查看详情</Link>
+        <Link to="/settings/billing" className="uw-usage-more">查看详情</Link>
       </div>
       {failed ? (
         <div className="uw-usage-body">

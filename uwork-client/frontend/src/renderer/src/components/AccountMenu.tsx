@@ -11,7 +11,7 @@ import { appearanceStore, useAppearanceMode, type AppearanceMode } from "../appe
 /** 账户浮窗（2026-11-30 参考旧仓 workdeck 整改）：身份块＝头像＋姓名/邮箱进菜单头块，
     与触发钮同一身份口径；退出登录以分割线独立成段。
     中部顺序按语义分组：应用偏好（设置/外观子菜单，勾选态标当前档）→
-    计费（套餐升级/使用统计，走计费页页签深链 ?tab=plans / ?tab=usage）→
+    计费（套餐升级/使用统计，走设置中心计费页页签深链 ?tab=plans / ?tab=usage）→
     账号（我的组织）→ 信息占位（更新日志置灰、沉底）。 */
 const APPEARANCE_LABELS: Record<AppearanceMode, string> = {
   light: "浅色",
@@ -81,7 +81,7 @@ export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: 
     },
     { type: "divider" },
     // 顺序按语义分组（2026-11-30 用户裁定注意顺序合理性）：
-    // 应用偏好（设置/外观）→ 计费（套餐升级/使用统计，同为计费页页签深链）→ 账号（我的组织）→ 信息占位（更新日志沉底）
+    // 应用偏好（设置/外观）→ 计费（套餐升级/使用统计，同为设置中心计费页页签深链）→ 账号（我的组织）→ 信息占位（更新日志沉底）
     {
       key: "settings",
       icon: <SettingOutlined aria-hidden />,
@@ -98,15 +98,15 @@ export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: 
       key: "plans",
       icon: <RocketOutlined aria-hidden />,
       label: "套餐升级",
-      // 计费页套餐页签深链（BillingPage ?tab=plans）
-      onClick: () => navigate("/billing?tab=plans"),
+      // 设置中心计费页套餐页签深链（BillingPage ?tab=plans）
+      onClick: () => navigate("/settings/billing?tab=plans"),
     },
     {
       key: "usage",
       icon: <BarChartOutlined aria-hidden />,
       label: "使用统计",
-      // 计费页用量页签深链（BillingPage ?tab=usage）
-      onClick: () => navigate("/billing?tab=usage"),
+      // 设置中心计费页用量页签深链（BillingPage ?tab=usage）
+      onClick: () => navigate("/settings/billing?tab=usage"),
     },
     ...(hasOrg ? [{
       key: "org",

@@ -234,31 +234,6 @@
   margin-top: 12px;
 }
 
-.uw-guest-shell {
-  flex-direction: column;
-}
-
-.uw-guest-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 20px;
-  flex: none;
-}
-
-.uw-guest-brand {
-  font-size: var(--uw-text-md);
-  font-weight: 700;
-}
-
-.uw-guest-spacer {
-  flex: 1;
-}
-
-.uw-guest-main {
-  margin: 0 6px 6px;
-}
-
 :root[data-uw-brightness] .ant-tag.uw-tag-gold {
   border-color: var(--uw-accent-gold-border);
   background: var(--uw-accent-gold-bg);

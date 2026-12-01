@@ -13,11 +13,11 @@ export const routeItems: RouteItem[] = [
   { path: "/experts", label: "专家", icon: "team", placement: "bottom" },
   { path: "/capabilities", label: "能力市场", icon: "appstore", placement: "bottom" },
   { path: "/knowledge", label: "知识库", icon: "book", placement: "bottom" },
-  // 计费与套餐已移出底部导航（2026-11-24 裁定修订 Q6）：入口收敛到账户区用量浮窗「查看详情」
-  { path: "/billing", label: "计费与套餐" },
+  // 计费与套餐为设置中心子页（2026-12-01 裁定）：入口＝账户区用量浮窗与账户菜单快捷项
   { path: "/organization", label: "我的组织" },
   { path: "/settings", label: "设置" },
   { path: "/settings/appearance", label: "外观" },
+  { path: "/settings/billing", label: "计费与套餐" },
   { path: "/settings/models", label: "模型" },
   { path: "/settings/capabilities", label: "我的能力" },
   { path: "/settings/experts", label: "专家" },

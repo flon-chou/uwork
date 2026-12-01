@@ -3581,13 +3581,13 @@ buffer  = min(0.20, trigger - 0.05)
 - 会话 IPC 唯一契约＝`prepareDraft/ensureSession`、`planChatEntry`、`useChatDraft` 与对象参数 `chat:send({sessionId?, draftId?, text, spaceId?, modelId?})`；删除 `chat:enter/enterChat/useEnterChat` 与位置参数发送。
 - `chat:event` 载荷为 `{sessionKey, event}`；`event` 是 `src/shared/chat-events.ts` 单一声明的扁平归一事件，不含 `raw`。`CUSTOM` 折叠为 `CUSTOM:<name>`，工具帧使用 `tool_call_id`、`tool_call_name`、`state`。
 - `chat:send` 返回 `{status, session_id?, agent_id?, bind_status?, code?, detail?, body}`；草稿路径只要会话已创建就带回标识，失败信息放顶层 `code`/`detail`，官方返回体只放 `body`。绑定失败重试只补绑定，不重复建会话。
-- `/billing` 是唯一计费、套餐、升级页面；`?tab=usage|plans` 承载页签，有有效套餐时默认用量，无套餐时默认套餐；`PlanPurchaseFlow` 是唯一持有 `channel/order/paymentQr` 并调用 `createOrder/getOrder` 的组件。
+- `/settings/billing` 是唯一计费、套餐、升级页面（设置中心「套餐与积分」页，需登录）；`?tab=usage|plans` 承载页签，有有效套餐时默认用量，无套餐时默认套餐；`PlanPurchaseFlow` 是唯一持有 `channel/order/paymentQr` 并调用 `createOrder/getOrder` 的组件。
 - 明度单轴＋`AppearanceGallery`；删除皮肤目录、注册表、themeStore、settings.css 与 `appearance.theme` 生效键。
 
 ## 11.15 工作空间选择与设置中心（2026-11-24）
 
 - 工作空间不占导航：`routes.ts` 删除 `/workspace`；选择与新建入口唯一落点＝输入卡工作空间 chip 与弹层（US-CLI-86），维护面唯一落点＝设置中心工作空间页与记忆页。
-- 设置中心为多页：`routes.ts` 登记 `/settings` 与六个子页（外观、模型、记忆、工作空间、数据与迁移、关于与更新），`App.tsx` 按清单映射，`AppShell` 在 `/settings/*` 下原位切换左栏为设置导航；页面清单之外不出现占位路由。
+- 设置中心为多页：`routes.ts` 登记 `/settings` 与九个子页（套餐与积分、外观、模型、我的能力、专家、记忆、归档、数据与迁移、关于与更新），`App.tsx` 按清单映射，`AppShell` 在 `/settings/*` 下原位切换左栏为设置导航；页面清单之外不出现占位路由。
 - 图标与颜色是编号不是值：内核按 §8.6 登记集合校验并落 `icon`/`color`；渲染层编号到色值的映射只在 token 表，组件零色值字面量。
 - 系统目录选择经主进程：新增白名单 IPC `workspace:pickFolder`（`dialog.showOpenDialog`，仅目录、可新建），只回传 `{canceled, path}`；渲染层不接触 electron。手输绝对路径的绑定入口删除。
 - 输入卡只列可用模型：`settings:models` 的 `overlay_available=false` 或无 `is_available` 行时，模型 pill 为禁用态、发送置灰；界面须在发送前拦住，不把主进程草稿发送缺模型的 422 呈现给用户。

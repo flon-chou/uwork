@@ -1,0 +1,159 @@
+package com.uwork.server.catalog.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.model.CapabilityDO;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.common.ClockHolder;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 能力编辑信息单测（§3.17 PUT info）：仅能力级 display_name/summary/category_code；
+ * 分类校验含存量豁免；身份锚点不在更新面。仓储/上传链路 Mock 注入，无真库。
+ */
+class CapabilityAdminServiceTest {
+
+    private static final String CAPABILITY_ID = "pluginabc234";
+
+    private final CapabilityRepository capabilities = mock(CapabilityRepository.class);
+    private final AuditPort audit = mock(AuditPort.class);
+    private final InMemoryCategoryStore categoryStore = new InMemoryCategoryStore();
+    private final CapabilityCategoryService categoryService =
+            new CapabilityCategoryService(categoryStore, mock(AuditPort.class));
+    private final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
+    private final CapabilityAdminService service = new CapabilityAdminService(
+            capabilities,
+            tx,
+            mock(ArtifactStore.class),
+            mock(ArtifactScanner.class),
+            mock(ArtifactSigner.class),
+            audit,
+            ClockHolder.system(),
+            new ObjectMapper(),
+            categoryService);
+
+    @Test
+    void updateInfoWritesDisplayFieldsWithValidCategory() {
+        categoryStore.seed("data-ai", List.of("plugin", "skill", "connector"), "published");
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow()));
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID))
+                .thenReturn(Optional.of(new CapabilityRepository.CapabilityInfoRow(capabilityRow(), null)));
+
+        service.updateInfo(CAPABILITY_ID, " 新名称 ", " 新摘要 ", "data-ai");
+
+        verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "新名称", "新摘要", "data-ai");
+        verify(audit).write(
+                org.mockito.ArgumentMatchers.eq("admin.capability.info.updated"),
+                org.mockito.ArgumentMatchers.eq("capability"),
+                org.mockito.ArgumentMatchers.eq(CAPABILITY_ID),
+                any(),
+                any());
+    }
+
+    @Test
+    void updateInfoClearsSummaryAndCategoryWithBlankValues() {
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow()));
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(capabilityRow(), "data-ai")));
+
+        service.updateInfo(CAPABILITY_ID, "名称", "", "");
+
+        verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "名称", null, null);
+    }
+
+    @Test
+    void updateInfoKeepsHeldCategoryExemption() {
+        // 存量持有但字典已下架：不改分类时仍可保存其余展示字段
+        categoryStore.seed("legacy", List.of("plugin"), "unpublished");
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow()));
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(capabilityRow(), "legacy")));
+
+        service.updateInfo(CAPABILITY_ID, "名称", "摘要", "legacy");
+
+        verify(capabilities).updateCapabilityInfo(CAPABILITY_ID, "名称", "摘要", "legacy");
+    }
+
+    @Test
+    void updateInfoRejectsBlankDisplayNameAndInvalidCategory() {
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow()));
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID))
+                .thenReturn(Optional.of(new CapabilityRepository.CapabilityInfoRow(capabilityRow(), null)));
+
+        assertThatThrownBy(() -> service.updateInfo(CAPABILITY_ID, "  ", null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("display_name");
+        assertThatThrownBy(() -> service.updateInfo(CAPABILITY_ID, "名称", null, "ghost"))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_CATEGORY_INVALID));
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+    }
+
+    private static CapabilityDO capabilityRow() {
+        return new CapabilityDO(CAPABILITY_ID, "plugin", "acme", "原名称", "原摘要", "published",
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()));
+    }
+
+    /** 分类字典内存夹具（与 CapabilityCategoryServiceTest 同口径）。 */
+    private static final class InMemoryCategoryStore implements CapabilityCategoryStore {
+
+        private final Map<String, CapabilityCategoryService.CategoryRow> rows = new LinkedHashMap<>();
+
+        void seed(String code, List<String> appliesTo, String status) {
+            rows.put(code, new CapabilityCategoryService.CategoryRow(
+                    code, code, null, appliesTo, 0, status, null));
+        }
+
+        @Override
+        public Optional<CapabilityCategoryService.CategoryRow> findByCode(String code) {
+            return Optional.ofNullable(rows.get(code));
+        }
+
+        @Override
+        public List<CapabilityCategoryService.CategoryRow> listPublished(String kind) {
+            return rows.values().stream()
+                    .filter(row -> "published".equals(row.status()))
+                    .filter(row -> kind == null || row.appliesTo().contains(kind))
+                    .toList();
+        }
+
+        @Override
+        public List<CapabilityCategoryService.CategoryRow> listAll() {
+            return List.copyOf(rows.values());
+        }
+
+        @Override
+        public void insert(CapabilityCategoryService.CategoryRow row) {
+            rows.put(row.code(), row);
+        }
+
+        @Override
+        public void updateMeta(
+                String code, String label, String description, List<String> appliesTo, int sortOrder) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void updateStatus(String code, String status) {
+            throw new UnsupportedOperationException();
+        }
+    }
+}

@@ -16,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -104,6 +105,17 @@ public class CapabilityAdminController {
                 stringValue(body.get("category_code")),
                 stringValue(body.get("display_name")),
                 stringValue(body.get("summary"))));
+    }
+
+    /** 编辑信息（§3.17 PUT info）：仅能力级展示字段，身份锚点禁改（服务层强制）。 */
+    @PutMapping("/capabilities/{id}/info")
+    Map<String, Object> updateInfo(
+            @PathVariable("id") String id, @RequestBody Map<String, Object> body) {
+        return capabilityView(service.updateInfo(
+                id,
+                stringValue(body.get("display_name")),
+                stringValue(body.get("summary")),
+                stringValue(body.get("category_code"))), false);
     }
 
     private static String stringValue(Object value) {

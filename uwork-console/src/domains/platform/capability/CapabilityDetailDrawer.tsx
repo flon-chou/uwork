@@ -1,9 +1,11 @@
 import {Button, Descriptions, Space, Table, Tag, Typography, theme} from 'antd';
+import {useState} from 'react';
 import type {Capability} from '@/api/catalog';
 import DetailDrawer from '@/components/DetailDrawer';
 import StatusTag from '@/components/StatusTag';
 import {CapabilityActions, VersionActions} from '../catalog/VersionActions';
 import {capabilityMeta} from './capabilityMeta';
+import EditInfoModal from './EditInfoModal';
 
 /** 来源中文名（§3.17；manual=手动创建，其余为第三方来源）。 */
 const SOURCE_LABELS: Record<string, string> = {
@@ -28,6 +30,8 @@ export default function CapabilityDetailDrawer({
   onUpload: (capability: Capability) => void;
 }) {
   const {token} = theme.useToken();
+  // 编辑信息弹窗（三类共用；hooks 须在 capability 判空前调用，保持顺序稳定）
+  const [editOpen, setEditOpen] = useState(false);
   if (!capability) return null;
   const meta = capabilityMeta(capability.kind);
   const sourceType = capability.source_type ?? 'manual';
@@ -40,9 +44,16 @@ export default function CapabilityDetailDrawer({
       footer={
         <Space>
           <Button onClick={() => onUpload(capability)}>上传新版本</Button>
+          <Button onClick={() => setEditOpen(true)}>编辑信息</Button>
           <CapabilityActions capability={capability} onChanged={onChanged} />
         </Space>
       }>
+      <EditInfoModal
+        capability={capability}
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        onSaved={onChanged}
+      />
       <Descriptions column={2} size="small" items={[
         {key: 'name', label: '名称', children: capability.display_name},
         {key: 'kind', label: '类型', children: meta.label},

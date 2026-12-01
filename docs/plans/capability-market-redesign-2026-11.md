@@ -96,6 +96,8 @@ git worktree add .worktrees/capability-redesign-2026-11 -b feat/capability-redes
 
 **T5 执行结果（2026-12-01）**：CapabilityPackageBuilder（skill/connector 两变体，capability_id 缺省 ShortId 生成）＋CapabilitySyncService（搜索 exists 标注、预览代理、批量同步：Idempotency-Key 必填、单批 ≤20、逐项独立事务、来源唯一 findCapabilityBySource 前置＋名称唯一键 DuplicateKeyException 兜底→CAPABILITY_EXTERNAL_DUPLICATE、无版本回退 1.0.0＋warning、非法版本拒绝）＋CapabilityExternalSkillController（search/preview/sync；操作者取 SessionResolver）落地；CapabilityAdminService.uploadBytes 从 uploadVersion 抽出（审核节预裁定项 1 兑现）。DTO 组件统一 snake_case 与 API 字段名一致；重放断言改语义树比较（Jackson 重放反序列化不保键序，capability_id 相同证明未重执行）。绿门＝CapabilitySkillSyncIT 7 用例（本地假上游 @DynamicPropertySource）＋SkillMarketGatewayTest 6。
 
+**T6 执行结果（2026-12-01）**：ModelScopeMcpGateway（publisher 白名单、config 缺失＝hosted-only 禁选 CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED）＋McpImportService（魔搭批量导入仅 stdio＋EnvSchema 键白名单子集校验；手动 stdio/http 两分支；key_ref＝uwork:connector:{capability_id}:{KEY}；connector.json 只写 mcp_type/command/args/url/env_key_refs/headers_key_refs；审计只含键名与 key_ref）＋CapabilityExternalConnectorController（4 端点，操作者取 SessionResolver）落地。两处语义裁定留痕：①MCP 来源 external_id 统一 mcp/ 前缀，与技能 owner/name 命名空间隔离避免 (source_type,external_id) 跨类型撞键；②手动注册 capability.json 不写 source 节（扫描要求 source.type/external_id 非空；来源归属只落 DB 行 source_type='mcp'，external_id NULL）。名称重名验证改用两次手动注册（publisher 恒为 mcp，跨 publisher 同名合法属 uq_capability_name 设计语义）。connector.json 内容断言取自落盘 zip（DB manifest 列只存 capability.json）。绿门＝CapabilityConnectorImportIT 7 用例（本地假上游）。
+
 **计划头部说明**：「REQUIRED SUB-SKILL executing-plans」与「未获授权不得 commit/worktree」被无人值守指令 §2.5 的显式预授权取代；其余约束全部有效。
 
 ---
@@ -551,16 +553,16 @@ Expected: PASS。
 - 控制器通过 `SessionResolver.resolve(authorization).accountId()` 取得幂等操作者。
 - 本计划只验证草稿、来源与 key_ref 生成；客户端安装/授权/调用不在本计划验收范围。
 
-- [ ] **Step 1: 写失败 IT**
+- [x] **Step 1: 写失败 IT**
 
 覆盖：仅 stdio 可导入；hosted-only 禁选；EnvSchema 键白名单；生成 key_ref 格式；包内无明文；重名拒绝；逐项结果；手工 MCP 的 stdio/http 两分支。
 
-- [ ] **Step 2: 跑红**
+- [x] **Step 2: 跑红**
 
 Run: `cd uwork-server && mvn -q -Dtest=CapabilityConnectorImportIT -Dgroups=it -Dsurefire.exclude.it= -Dsurefire.failIfNoSpecifiedTests=false test`
 Expected: FAIL，端点 404。
 
-- [ ] **Step 3: 实现 key_ref 与包生成**
+- [x] **Step 3: 实现 key_ref 与包生成**
 
 ```java
 String keyRef = "uwork:connector:" + capabilityId + ":" + credentialKey;
@@ -568,11 +570,11 @@ String keyRef = "uwork:connector:" + capabilityId + ":" + credentialKey;
 
 `credential_key` 正则 `^[A-Z][A-Z0-9_]{0,63}$`。`connector.json` 只写 `mcp_type/command/args/url/env_key_refs/headers_key_refs/permissions`；`capability.json` 写来源与图标；交统一上传流水线落 draft。
 
-- [ ] **Step 4: 实现服务端代理与安全边界**
+- [x] **Step 4: 实现服务端代理与安全边界**
 
 魔搭 base URL 仅部署配置；publisher 白名单；Readme 仅返回原文由前端净化；平台不执行 command；导入请求、日志、审计不含 env 值。
 
-- [ ] **Step 5: 跑绿**
+- [x] **Step 5: 跑绿**
 
 Run: `cd uwork-server && mvn -q -Dtest=CapabilityConnectorImportIT -Dgroups=it -Dsurefire.exclude.it= -Dsurefire.failIfNoSpecifiedTests=false test`
 Expected: PASS。

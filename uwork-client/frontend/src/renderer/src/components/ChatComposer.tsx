@@ -102,16 +102,17 @@ export function ChatComposer(props: ChatComposerProps) {
           autoSize={{ minRows: 3, maxRows: 6 }}
           placeholder="输入问题或任务"
           aria-label="输入问题或任务"
+          /* 附件卡经官方 header 槽＝root 内 textarea 上方（五轮反馈 header 化） */
+          header={attachments.length > 0
+            ? (
+              <ComposerAttachments
+                attachments={attachments}
+                disabled={busy}
+                onRemove={onAttachmentRemove ?? (() => {})}
+              />
+            )
+            : undefined}
         />
-        {attachments.length > 0 && (
-          <div className="uw-composer-attachments">
-            <ComposerAttachments
-              attachments={attachments}
-              disabled={busy}
-              onRemove={onAttachmentRemove ?? (() => {})}
-            />
-          </div>
-        )}
         <div className="uw-composer-toolbar">
           <div className="uw-composer-tools-left">
             {onAttachmentPick !== undefined && (

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ChatView } from "../ChatView";
 import type { ChatMessage } from "../UWorkChatProvider";
 
@@ -127,5 +127,110 @@ describe("块容器节奏（UI 修正轮 U-3）", () => {
     expect(text).toMatch(/\.uw-chat-block\s*\{[^}]*max-width:\s*100%/s);
     expect(text).toMatch(/\.uw-chat \.uw-chat-md-code\s*\{[^}]*max-width:\s*100%/s);
     expect(text).not.toMatch(/#[0-9a-fA-F]{3,8}[;\s}]/); // 零色值字面量（§18）
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 五轮反馈：用户气泡附件卡行/正文限高弹窗/AI flat 附件可达/执行链限高
+// ---------------------------------------------------------------------------
+
+
+/** FileCard 文件名按扩展名拆 span、点击面在内层 file 节点；按整名定位（点击＝预览）。 */
+function fileCardOf(container: HTMLElement, name: string): HTMLElement {
+  const node = [...container.querySelectorAll<HTMLElement>(".ant-file-card-file")]
+    .find((el) => el.textContent?.includes(name));
+  expect(node).toBeDefined();
+  return node!;
+}
+
+const attachmentActionsStub = () => ({
+  onConfirmAdd: vi.fn(), onPreview: vi.fn(), onSystemOpen: vi.fn(),
+  onRemove: vi.fn(), onReselect: vi.fn(),
+});
+
+function userMessage(blocks: ChatMessage["blocks"]): ChatMessage {
+  return {
+    schema_version: 1, message_id: "u-1", role: "user", lifecycle: "completed",
+    blocks, transport: "connected", client_message_id: "11111111-1111-4111-8111-111111111111",
+    created_at: "2026-12-01T10:00:00Z",
+  };
+}
+
+describe("用户气泡附件与正文限高（五轮反馈）", () => {
+  it("附件卡行在正文上方（DOM 序）；卡点击触发 preview 桥", () => {
+    const actions = attachmentActionsStub();
+    const { container } = render(<MemoryRouter><ChatView attachmentActions={actions} messages={[{
+      id: "u-1", status: "success", message: userMessage([
+        { type: "attachment", id: "att-1", attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "docx", status: "attached" },
+        { type: "text", id: "b1", markdown: "请看这份纪要", stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    const card = fileCardOf(document.body, "纪要.docx");
+    const text = screen.getByText("请看这份纪要");
+    // 卡行在正文上方
+    expect(card.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(card);
+    expect(actions.onPreview).toHaveBeenCalledWith("att-1");
+  });
+
+  it("AI flat 附件块经 attachmentActions 可达（不再落空 UnsupportedBlockView）", () => {
+    const actions = attachmentActionsStub();
+    const { container } = render(<MemoryRouter><ChatView attachmentActions={actions} messages={[{
+      id: "a-1", status: "success", message: assistant([
+        { type: "attachment", id: "att-9", attachment_id: "att-9", name: "台账.xlsx", size: 8, mime: "xlsx", status: "ready" },
+      ]),
+    }]} /></MemoryRouter>);
+    fireEvent.click(fileCardOf(container, "台账.xlsx"));
+    expect(actions.onPreview).toHaveBeenCalledWith("att-9");
+  });
+
+  it("超长用户正文限高截断＋查看详情弹窗含全文＋footer 关闭", async () => {
+    const longText = "长".repeat(400);
+    const { userEvent } = await import("@testing-library/user-event");
+    const user = userEvent.setup();
+    render(<MemoryRouter><ChatView messages={[{
+      id: "u-1", status: "success", message: userMessage([
+        { type: "text", id: "b1", markdown: longText, stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    // 截断容器与弱化入口
+    expect(document.querySelector(".uw-chat-user-content[data-clamped]")).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "查看详情" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.textContent).toContain(longText); // 弹窗含全文
+    // antd 双汉字按钮自动插空格（「关 闭」）；jsdom 无动画事件：等退场 motion 类
+    // 应用后手动补 transitionend；antd Modal 关闭后默认保留 DOM（隐藏），
+    // 断言退场类清除＝已关
+    fireEvent.click(screen.getByRole("button", { name: /关\s*闭/ }));
+    await waitFor(() => expect(document.querySelector(".ant-modal")?.className).toContain("ant-zoom-leave"));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    fireEvent.transitionEnd(document.querySelector(".ant-modal")!);
+    await waitFor(() => {
+      const modal = document.querySelector(".ant-modal");
+      expect(modal?.className).not.toContain("ant-zoom-leave");
+      expect(modal?.className).not.toContain("ant-zoom-enter");
+    });
+  });
+
+  it("短正文不截断、不出查看详情入口", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "u-1", status: "success", message: userMessage([
+        { type: "text", id: "b1", markdown: "短正文", stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    expect(document.querySelector(".uw-chat-user-content[data-clamped]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "查看详情" })).toBeNull();
+  });
+});
+
+describe("执行链行区限高（五轮反馈；chat.css 契约）", () => {
+  const chatCss = () => readFileSync(`${process.cwd()}/src/renderer/src/pages/chat.css`, "utf8");
+
+  it(".uw-step-rows 320px 限高纵向滚动；用户正文 160px 限高", () => {
+    const css = chatCss();
+    expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*max-height:\s*320px/s);
+    expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*overflow-y:\s*auto/s);
+    expect(css).toMatch(/\.uw-chat-user-content\[data-clamped\][^{]*\{[^}]*max-height:\s*160px/s);
   });
 });

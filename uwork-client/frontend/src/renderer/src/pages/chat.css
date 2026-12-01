@@ -314,15 +314,7 @@
 }
 
 /* 轮次账本：气泡内弱文字，无跳转链接 */
-/* 附件：输入区清单与消息区 FileCard 行 */
-.uw-composer-attachments {
-  padding: 0 var(--uw-space-1);
-}
-.uw-attachment-composer-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-1);
-}
+/* 附件：输入区清单（Sender header 槽）与消息区 FileCard 行（五轮反馈：外置移除行废除） */
 .uw-attachment-messages {
   display: flex;
   flex-direction: column;
@@ -336,6 +328,31 @@
 .uw-attachment-message-actions {
   display: flex;
   gap: var(--uw-space-1);
+}
+/* 用户消息：附件卡行在正文上方；正文限高截断＋查看详情（五轮反馈） */
+.uw-chat-user-content[data-clamped] {
+  max-height: 160px;
+  overflow: hidden;
+}
+.uw-chat-user-detail {
+  display: block;
+  margin-top: var(--uw-space-1);
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--uw-text-quaternary);
+  font: inherit;
+  font-size: var(--uw-text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.uw-chat-user-detail:hover {
+  color: var(--uw-text-secondary);
+}
+.uw-chat-user-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
 }
 
 /* —— UI 修正轮 U-3：助手气泡内块容器节奏统一（§18 token；宽度约束在阅读列内） —— */
@@ -396,6 +413,9 @@
   gap: 2px;
   margin-top: 2px;
   padding-left: var(--uw-space-4);
+  /* 执行链行区限高（2026-12-01 五轮反馈，校准值登记设计 §17；组头常驻，超出滚动） */
+  max-height: 320px;
+  overflow-y: auto;
 }
 .uw-step-item {
   min-width: 0;

@@ -10,7 +10,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Bubble } from "@ant-design/x";
-import { Typography } from "antd";
+import { Button, Modal, Typography } from "antd";
 import { CopyOutlined, EditOutlined } from "@ant-design/icons";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownConfig, markdownStreaming } from "../markdownConfig";
@@ -26,6 +26,9 @@ import type { AttachmentView } from "../../../api";
 const ACTIVE_LIFECYCLES = new Set([
   "running", "awaiting_permission", "awaiting_external_result", "waiting_admission", "resumed", "draft",
 ]);
+
+/** 用户正文限高触发阈值（字符数；超限截断＋查看详情入口，五轮反馈；走查可校准）。 */
+const USER_TEXT_CLAMP_CHARS = 160;
 
 /** text 块渲染：安全配置＋流式参数统一来自 markdownConfig（hasNextChunk 由 stream_state 派生）。 */
 export function TextBlockView({ markdown, streaming }: { markdown: string; streaming: boolean }) {
@@ -115,11 +118,53 @@ export function ItemBlocks({ blocks, attachmentActions }: ItemBlocksProps) {
 /** 编辑锁定上下文：编辑流/恢复态期间禁用用户消息「重新编辑」入口（§9.1；值＝是否锁定）。 */
 export const EditGateContext = createContext(false);
 
-/** 用户消息：正文＋附件（操作按钮在气泡外由 ChatView footer 槽渲染，§17 二轮登记）。 */
-export function UserMessageView({ item }: { item: ChatItem }) {
+/** 用户消息：附件卡行在正文上方＋正文限高弹窗（五轮反馈；操作按钮在气泡外 footer 槽）。
+
+- 附件卡行＝MessageAttachmentList（attached/ready/checking 纯卡，点击走 preview 桥）；
+- 正文超 ``USER_TEXT_CLAMP_CHARS`` 时容器限高截断＋弱化「查看详情」入口，弹窗内
+  全文走 markdownConfig 安全配置＋附件卡行，footer 仅关闭。
+*/
+export function UserMessageView({ item, attachmentActions }: {
+  item: ChatItem;
+  attachmentActions?: MessageAttachmentActions;
+}) {
+  const [detailOpen, setDetailOpen] = useState(false);
+  const attachments = item.blocks.filter((block) => block.type === "attachment");
+  const content = item.blocks.filter((block) => block.type !== "attachment");
+  const clamped = textOf(item.blocks).length > USER_TEXT_CLAMP_CHARS;
   return (
     <div className="uw-chat-user-blocks">
-      <ItemBlocks blocks={item.blocks} />
+      {attachments.length > 0 && attachmentActions !== undefined && (
+        <MessageAttachmentList
+          attachments={attachmentViewsOf(attachments)}
+          actions={attachmentActions}
+        />
+      )}
+      <div className="uw-chat-user-content" data-clamped={clamped || undefined}>
+        <ItemBlocks blocks={content} attachmentActions={attachmentActions} />
+      </div>
+      {clamped && (
+        <button type="button" className="uw-chat-user-detail" onClick={() => setDetailOpen(true)}>
+          查看详情
+        </button>
+      )}
+      <Modal
+        open={detailOpen}
+        title="消息详情"
+        width={560}
+        onCancel={() => setDetailOpen(false)}
+        footer={<Button onClick={() => setDetailOpen(false)}>关闭</Button>}
+      >
+        <div className="uw-chat-user-detail-body">
+          {attachments.length > 0 && attachmentActions !== undefined && (
+            <MessageAttachmentList
+              attachments={attachmentViewsOf(attachments)}
+              actions={attachmentActions}
+            />
+          )}
+          <XMarkdown {...markdownConfig} content={textOf(item.blocks)} streaming={markdownStreaming(false)} />
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -175,10 +220,14 @@ export interface AssistantExtras {
   lifecycle: string;
 }
 
-/** 助手消息：轮聚合执行链＋最终回复＋终态弱文字（权限卡在发送框位置渲染；无操作按钮/无消耗明细链接）。 */
-export function AssistantMessageView({ item, extras }: {
+/** 助手消息：轮聚合执行链＋最终回复＋终态弱文字（权限卡在发送框位置渲染；无操作按钮/无消耗明细链接）。
+
+``attachmentActions`` 供 flat 位附件块渲染（五轮反馈：附件分支不再落空 UnsupportedBlockView）。
+*/
+export function AssistantMessageView({ item, extras, attachmentActions }: {
   item: ChatItem;
   extras?: AssistantExtras;
+  attachmentActions?: MessageAttachmentActions;
 }) {
   const running = ACTIVE_LIFECYCLES.has(item.lifecycle) || extras?.lifecycle === "running";
   const hasTerminalBlock = item.blocks.some((block) => block.type === "terminal");
@@ -202,7 +251,7 @@ export function AssistantMessageView({ item, extras }: {
         if (segment.block.type === "permission") return null;
         return (
           <div key={segment.block.id} className="uw-chat-block" data-block-type={segment.block.type}>
-            <BlockView block={segment.block} />
+            <BlockView block={segment.block} attachmentActions={attachmentActions} />
           </div>
         );
       })}

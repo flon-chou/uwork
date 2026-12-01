@@ -95,7 +95,7 @@ export function ChatView({ messages, onUserAction, assistantExtras, attachmentAc
             variant: "filled",
             rootClassName: "uw-chat-user-bubble",
             footerPlacement: "outer-end",
-            contentRender: () => <UserMessageView item={item} />,
+            contentRender: () => <UserMessageView item={item} attachmentActions={attachmentActions} />,
             footer: () => (
               <UserMessageActions
                 item={item}
@@ -113,7 +113,11 @@ export function ChatView({ messages, onUserAction, assistantExtras, attachmentAc
             if (entry === undefined) return null;
             const item = toItem(entry);
             return (
-              <AssistantMessageView item={item} extras={assistantExtras?.(entry.message)} />
+              <AssistantMessageView
+                item={item}
+                extras={assistantExtras?.(entry.message)}
+                attachmentActions={attachmentActions}
+              />
             );
           },
         },

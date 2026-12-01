@@ -1,20 +1,17 @@
 import { useRef, type ReactNode } from "react";
 import { CheckOutlined } from "@ant-design/icons";
-import { Segmented, message } from "antd";
-import { appearanceStore, useAppearanceFontSize, useAppearanceSelection } from "../appearanceStore";
+import { message } from "antd";
+import { appearanceStore, useAppearanceSelection } from "../appearanceStore";
 import { themeById, wallpaperThemes, type ThemeMeta } from "../theme/registry";
-import {
-  APPEARANCE_FONT_SIZES,
-  type AppearanceFontSize,
-  type AppearanceSelection,
-} from "../../../shared/appearance";
+import type { AppearanceSelection } from "../../../shared/appearance";
 
 /**
  * 主题库画廊（US-CLI-70；2026-12-02 六轮反馈参考 WorkDeck 弹窗重排）：「基础」区三卡
  * （浅色/深色/跟随系统——跟随系统为左浅右深分裂预览卡，不再用分段控件）＋「壁纸」区四卡
- * （壁纸预览图＋名称＋副标题）＋「字体大小」三档分段。切换语义＝选哪个立即应用哪个，
- * 持久化失败回滚并提示；方向键/Home/End 主题卡间移动且选中跟随焦点（roving tabindex）。
+ * （壁纸预览图＋名称＋副标题）。切换语义＝选哪个立即应用哪个，持久化失败回滚并提示；
+ * 方向键/Home/End 主题卡间移动且选中跟随焦点（roving tabindex）。
  * 主题卡自带 data-uw-brightness/data-uw-theme 局部 token 作用域，缩略图零色值字面量。
+ * 字号档位不进画廊（2026-12-02 七轮反馈：入口收进账户菜单外观子菜单，画廊只管主题）。
  */
 
 const BASE_CARDS: Array<{ id: AppearanceSelection; name: string; desc: string }> = [
@@ -23,14 +20,6 @@ const BASE_CARDS: Array<{ id: AppearanceSelection; name: string; desc: string }>
   { id: "system", name: "跟随系统", desc: "随系统明暗切换" },
 ];
 
-const FONT_LABELS: Record<AppearanceFontSize, string> = {
-  small: "小",
-  standard: "标准",
-  large: "大",
-};
-
-const FONT_OPTIONS = APPEARANCE_FONT_SIZES.map((value) => ({ value, label: FONT_LABELS[value] }));
-
 /** 保存失败回滚（store 即时生效语义的唯一回退路径）。 */
 function applySelection(next: AppearanceSelection, previous: AppearanceSelection, onError: () => void): void {
   appearanceStore.set(next);
@@ -38,17 +27,6 @@ function applySelection(next: AppearanceSelection, previous: AppearanceSelection
   if (save === undefined) return;
   void save(next).catch(() => {
     appearanceStore.set(previous);
-    onError();
-  });
-}
-
-/** 字号保存失败回滚（与外观选择同机制）。 */
-function applyFontSize(next: AppearanceFontSize, previous: AppearanceFontSize, onError: () => void): void {
-  appearanceStore.setFontSize(next);
-  const save = window.uwork.settings.setFontSize;
-  if (save === undefined) return;
-  void save(next).catch(() => {
-    appearanceStore.setFontSize(previous);
     onError();
   });
 }
@@ -127,7 +105,6 @@ function GalleryCard({ id, name, desc, thumb, selected, stop, index, refs, onCho
 
 export function AppearanceGallery() {
   const current = useAppearanceSelection();
-  const fontSize = useAppearanceFontSize();
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const cards: Array<{ id: AppearanceSelection; name: string; desc: string; meta: ThemeMeta | null }> = [
     ...BASE_CARDS.map((card) => ({
@@ -140,10 +117,6 @@ export function AppearanceGallery() {
   const choose = (next: AppearanceSelection) => {
     if (next === current) return;
     applySelection(next, current, () => message.error("外观保存失败，请稍后重试"));
-  };
-  const chooseFont = (next: AppearanceFontSize) => {
-    if (next === fontSize) return;
-    applyFontSize(next, fontSize, () => message.error("字体大小保存失败，请稍后重试"));
   };
 
   // 方向键在七张主题卡间移动且选中跟随焦点；Home/End 跳首尾（roving tabindex 单一停靠点）
@@ -194,15 +167,6 @@ export function AppearanceGallery() {
         <div className="uw-appearance-grid">
           {cards.slice(BASE_CARDS.length).map((card, index) => renderCard(card, index + BASE_CARDS.length))}
         </div>
-      </div>
-      <div className="uw-appearance-section">
-        <div className="uw-appearance-section-title">字体大小</div>
-        <Segmented
-          aria-label="字体大小"
-          options={FONT_OPTIONS}
-          value={fontSize}
-          onChange={(value) => chooseFont(value as AppearanceFontSize)}
-        />
       </div>
     </div>
   );

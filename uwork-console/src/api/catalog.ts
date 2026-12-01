@@ -138,6 +138,10 @@ export function capabilityErrorText(code?: string, detail?: string): string {
       return `同版本重复发布被拒（版本不可变）：${detail ?? ''}`;
     case 'CAPABILITY_NOT_FOUND':
       return '能力或版本不存在（或未发布）';
+    case 'CAPABILITY_STAGING_NOT_FOUND':
+      return '上传暂存已失效或已消费，请重新上传';
+    case 'CAPABILITY_CATEGORY_INVALID':
+      return `分类非法：${detail ?? '分类不存在、未启用或不适用于该能力类型'}`;
     case 'CAPABILITY_ICON_KEY_INVALID':
       return '图标键不在本地图标注册表（禁远程 URL）';
     case 'CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE':
@@ -159,6 +163,86 @@ export function capabilityErrorText(code?: string, detail?: string): string {
     default:
       return detail ?? '操作失败';
   }
+}
+
+// ---- 插件两阶段上传 API（§3.17 plugins/upload、plugins/confirm，2026-12-02） ----
+
+/** 插件包根清单（capability.json 规范化＋uwork_scan 节；能力包唯一契约）。 */
+export interface PluginManifest {
+  capability_id?: string;
+  kind?: string;
+  version?: string;
+  display_name?: string;
+  icon_key?: string;
+  source?: {type?: string; external_id?: string; url?: string; license?: string};
+  permissions?: string[];
+  uwork_scan?: {verdict?: string; note?: string; entry_count?: number; uncompressed_bytes?: number};
+  [key: string]: unknown;
+}
+
+/** plugin.json 组件绑定声明（skills[]/connectors[] 元素）。 */
+export interface PluginComponentBinding {
+  capability_id?: string | null;
+  version?: string | null;
+  path?: string | null;
+  compat_range?: string | null;
+}
+
+/** 阶段一解析结果（确认页预览：清单/条目数/解压大小/扫描结论/组件绑定）。 */
+export interface PluginParseResult {
+  manifest: PluginManifest;
+  entry_count: number;
+  uncompressed_bytes: number;
+  scan_verdict: string;
+  components: {skills: PluginComponentBinding[]; connectors: PluginComponentBinding[]};
+}
+
+/** 命中的既有能力投影（确认页沿用态；publisher 等身份信息以既有行为准）。 */
+export interface PluginExistingCapability {
+  capability_id: string;
+  publisher: string;
+  display_name: string;
+  summary?: string | null;
+  status: CapabilityStatus;
+  category_code?: string | null;
+  versions: Array<{version: string; status: CapabilityStatus}>;
+}
+
+export interface PluginUploadStaging {
+  staging_key: string;
+  parse_result: PluginParseResult;
+  existing_capability: PluginExistingCapability | null;
+}
+
+/** 阶段一：zip 扫描解析预览＋暂存（不落库）。 */
+export function uploadPluginZip(file: Blob, filename: string): Promise<PluginUploadStaging> {
+  const form = new FormData();
+  form.append('file', file, filename);
+  return request('/api/v1/admin/capabilities/plugins/upload', {method: 'POST', rawBody: form});
+}
+
+/** 阶段二：补录发布者/分类/展示字段后建能力＋draft 版本（同版本非草稿拒 CAPABILITY_VERSION_EXISTS）。 */
+export function confirmPluginUpload(body: {
+  staging_key: string;
+  publisher: string;
+  category_code?: string | null;
+  display_name?: string | null;
+  summary?: string | null;
+}): Promise<{
+  capability_id: string;
+  version: string;
+  status: string;
+  replaced_draft_version: boolean;
+}> {
+  return request('/api/v1/admin/capabilities/plugins/confirm', {method: 'POST', body});
+}
+
+/** 编辑信息（§3.17 PUT info）：仅能力级展示字段；身份锚点禁改（服务端强制）。 */
+export function updateCapabilityInfo(
+  capabilityId: string,
+  body: {display_name: string; summary?: string | null; category_code?: string | null},
+): Promise<Capability> {
+  return request(`/api/v1/admin/capabilities/${capabilityId}/info`, {method: 'PUT', body});
 }
 
 // ---- 第三方来源 API（§3.17 目标契约；全部经服务端代理，前端不直连外部域名） ----

@@ -12,12 +12,13 @@ import type {CapabilityKind} from '@/api/catalog';
 import CapabilityCreateModal from './CapabilityCreateModal';
 import {capabilityMeta} from './capabilityMeta';
 import ExternalMarketModal from './ExternalMarketModal';
+import PluginUploadModal from './PluginUploadModal';
 
 /**
  * 新建方式分流（§7.4）：2x2 卡片网格；disabled 卡渲染「暂不可用」并拦截点击。
- * 插件＝上传 zip/目录（暂接创建弹窗，两阶段上传由插件泳道替换）；技能＝空白/导入（暂接创建弹窗，
- * 在线编辑器与导入由技能泳道替换）＋两个目录同步；连接器＝OpenAPI（禁用）/注册 MCP/魔搭导入/
- * SkillHub 导入（上游缺连接配置字段，禁用）。
+ * 插件＝上传 zip/目录（两阶段上传弹窗）；技能＝空白/导入（暂接创建弹窗，
+ * 在线编辑器与导入由技能泳道替换）＋两个目录同步；连接器＝OpenAPI（禁用）/注册 MCP/
+ * 魔搭导入/SkillHub 导入（上游缺连接配置字段，禁用）。
  */
 export type ExternalModalMode = 'skills-skillhub' | 'skills-modelscope' | 'modelscope-mcp' | 'manual-mcp';
 
@@ -45,6 +46,7 @@ export default function CapabilityCreateChooser({
   const {token} = theme.useToken();
   const meta = capabilityMeta(kind);
   const [createOpen, setCreateOpen] = useState(false);
+  const [pluginOpen, setPluginOpen] = useState(false);
   const [externalMode, setExternalMode] = useState<ExternalModalMode | null>(null);
 
   const closeExternal = () => {
@@ -58,6 +60,11 @@ export default function CapabilityCreateChooser({
     setCreateOpen(true);
   };
 
+  const openPluginUpload = () => {
+    onClose();
+    setPluginOpen(true);
+  };
+
   const options: ChooserOption[] = kind === 'plugin'
     ? [
         {
@@ -65,7 +72,7 @@ export default function CapabilityCreateChooser({
           icon: <UploadOutlined />,
           title: '上传 zip 制品或选择目录',
           description: '解析校验后存为草稿',
-          onClick: openCreate,
+          onClick: openPluginUpload,
         },
       ]
     : kind === 'skill'
@@ -191,6 +198,14 @@ export default function CapabilityCreateChooser({
         onClose={() => setCreateOpen(false)}
         onCreated={() => {
           setCreateOpen(false);
+          onCreated();
+        }}
+      />
+      <PluginUploadModal
+        open={pluginOpen}
+        onClose={() => setPluginOpen(false)}
+        onUploaded={() => {
+          setPluginOpen(false);
           onCreated();
         }}
       />

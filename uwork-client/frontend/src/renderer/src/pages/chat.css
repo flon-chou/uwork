@@ -222,12 +222,17 @@ html[data-uw-font-size="large"] .uw-chat {
   font-size: var(--uw-text-base);
   line-height: 1.65;
 }
+/* 用户实底气泡（2026-12-02 七轮反馈 R5）：官方 .ant-bubble-content 带固定
+   min-height（paddingSM×2＋行高×字号＝46px），高于我方 8px 内衬＋单行 23px 实高，
+   多余高度全落底部（文字未垂直居中、底部空白多）；此处归零 min-height，
+   气泡高度随行数贴内容 */
 .uw-chat .ant-bubble-end .ant-bubble-content-filled {
   background: var(--uw-action-primary);
   color: var(--uw-text-on-primary);
   border-radius: var(--uw-radius-lg) var(--uw-radius-lg) var(--uw-radius-sm) var(--uw-radius-lg);
   padding: var(--uw-space-2) var(--uw-space-3);
   box-shadow: var(--uw-glow-primary);
+  min-height: 0;
 }
 .uw-chat .ant-bubble-content-borderless {
   color: var(--uw-text-primary);
@@ -414,16 +419,17 @@ html[data-uw-font-size="large"] .uw-chat {
   display: flex;
   gap: var(--uw-space-1);
 }
-/* 用户消息：附件卡行在正文上方；正文限高截断＋查看详情（五轮反馈） */
-/* 气泡高度贴内容（六轮反馈）：段距归零＋行高 1.5，文字垂直居中，不被 markdown 默认段距撑高 */
-.uw-chat-user-bubble .x-markdown {
-  line-height: 1.5;
+/* 用户消息：正文纯文本（七轮反馈 R5）——pre-wrap 保留换行，不走 markdown：
+   段落/空行不再参与撑高，气泡高度贴内容 */
+.uw-chat-user-text {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
-.uw-chat-user-bubble .x-markdown p {
-  margin: 0;
-}
-.uw-chat-user-bubble .x-markdown p + p {
-  margin-top: var(--uw-space-1);
+/* 附件条（2026-12-02 七轮反馈 F6）：挂 Bubble header 槽（气泡背景之外）贴右 */
+.uw-chat-user-attachments {
+  display: flex;
+  justify-content: flex-end;
+  max-width: 100%;
 }
 .uw-chat-user-content {
   display: flex;

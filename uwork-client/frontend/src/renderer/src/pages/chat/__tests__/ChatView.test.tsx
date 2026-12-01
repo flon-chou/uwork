@@ -162,20 +162,42 @@ function userMessage(blocks: ChatMessage["blocks"]): ChatMessage {
 }
 
 describe("用户气泡附件与正文限高（五轮反馈）", () => {
-  it("附件卡行在正文上方（DOM 序）；卡点击触发 preview 桥", () => {
+  it("附件卡挂 Bubble header 槽（气泡背景之外）；卡点击触发 preview 桥", () => {
     const actions = attachmentActionsStub();
-    const { container } = render(<MemoryRouter><ChatView attachmentActions={actions} messages={[{
+    render(<MemoryRouter><ChatView attachmentActions={actions} messages={[{
       id: "u-1", status: "success", message: userMessage([
         { type: "attachment", id: "att-1", attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "docx", status: "attached" },
         { type: "text", id: "b1", markdown: "请看这份纪要", stream_state: "done" },
       ]),
     }]} /></MemoryRouter>);
     const card = fileCardOf(document.body, "纪要.docx");
-    const text = screen.getByText("请看这份纪要");
-    // 卡行在正文上方
-    expect(card.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 七轮反馈 F6：附件卡在气泡外（header 槽），不在气泡内容面内
+    expect(card.closest(".ant-bubble-header")).not.toBeNull();
+    expect(document.querySelector(".ant-bubble-content")?.contains(card)).toBe(false);
     fireEvent.click(card);
     expect(actions.onPreview).toHaveBeenCalledWith("att-1");
+  });
+
+  it("用户正文纯文本渲染（不走 markdown，换行保留）", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "u-1", status: "success", message: userMessage([
+        { type: "text", id: "b1", markdown: "第一行\n第二行 **粗体**", stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    const node = document.querySelector(".uw-chat-user-text");
+    expect(node?.textContent).toBe("第一行\n第二行 **粗体**");
+    // 气泡内无 markdown 渲染面（气泡高度贴内容，不再被段落/空行撑高）
+    expect(document.querySelector(".uw-chat-user-bubble .x-markdown")).toBeNull();
+    expect(document.querySelector(".uw-chat-user-bubble strong")).toBeNull();
+  });
+
+  it("无附件的用户消息不占 header 槽（不留空 header 白）", () => {
+    render(<MemoryRouter><ChatView attachmentActions={attachmentActionsStub()} messages={[{
+      id: "u-1", status: "success", message: userMessage([
+        { type: "text", id: "b1", markdown: "无附件消息", stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    expect(document.querySelector(".ant-bubble-header")).toBeNull();
   });
 
   it("AI flat 附件块经 attachmentActions 可达（不再落空 UnsupportedBlockView）", () => {
@@ -237,5 +259,21 @@ describe("执行链行区限高（五轮反馈；chat.css 契约）", () => {
     expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*max-height:\s*320px/s);
     expect(css).toMatch(/\.uw-step-rows\s*\{[^}]*overflow-y:\s*auto/s);
     expect(css).toMatch(/\.uw-chat-user-content\[data-clamped\][^{]*\{[^}]*max-height:\s*160px/s);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 七轮反馈：用户气泡贴内容/纯文本正文（chat.css 契约）
+// ---------------------------------------------------------------------------
+
+describe("用户气泡样式契约（七轮反馈）", () => {
+  const chatCss = () => readFileSync(`${process.cwd()}/src/renderer/src/pages/chat.css`, "utf8");
+
+  it("用户实底气泡归零 min-height（高度贴内容）；正文纯文本 pre-wrap", () => {
+    const css = chatCss();
+    expect(css).toMatch(/\.uw-chat \.ant-bubble-end \.ant-bubble-content-filled\s*\{[^}]*min-height:\s*0/s);
+    expect(css).toMatch(/\.uw-chat-user-text\s*\{[^}]*white-space:\s*pre-wrap/s);
+    // 用户正文不再经 markdown 渲染面（旧 x-markdown 覆盖已退役）
+    expect(css).not.toMatch(/\.uw-chat-user-bubble \.x-markdown/);
   });
 });

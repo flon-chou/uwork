@@ -5,7 +5,8 @@
 - 终态提示＝气泡内弱化文字（TerminalBlock/notice），不用 Alert/顶部横幅；
 - 用户消息操作仅复制/重新编辑（icon 按钮，hover/焦点显现）；LLM 回复不渲染操作按钮、
   不渲染「消耗明细」链接（红线）；
-- text 块经 XMarkdown 渲染，安全配置（escapeRawHtml/链接门/图片屏蔽）统一来自 markdownConfig（Task 13）。
+- 助手 text 块经 XMarkdown 渲染，安全配置（escapeRawHtml/链接门/图片屏蔽）统一来自 markdownConfig（Task 13）；
+  用户正文例外＝纯文本（七轮反馈 R5），不走 markdown。
 */
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -118,30 +119,28 @@ export function ItemBlocks({ blocks, attachmentActions }: ItemBlocksProps) {
 /** 编辑锁定上下文：编辑流/恢复态期间禁用用户消息「重新编辑」入口（§9.1；值＝是否锁定）。 */
 export const EditGateContext = createContext(false);
 
-/** 用户消息：附件卡行在正文上方＋正文限高弹窗（五轮反馈；操作按钮在气泡外 footer 槽）。
+/** 用户消息：正文纯文本贴内容＋限高详情弹窗（七轮反馈 R5/F6；操作按钮在气泡外 footer 槽）。
 
-- 附件卡行＝MessageAttachmentList（attached/ready/checking 纯卡，点击走 preview 桥）；
+- 正文＝纯文本（``white-space: pre-wrap`` 保留换行，不走 markdown：段落/空行不再撑高气泡）；
+- 附件卡行不在气泡内，改挂 Bubble header 槽（气泡背景之外，见 ``UserAttachmentStrip``）；
 - 正文超 ``USER_TEXT_CLAMP_CHARS`` 时容器限高截断＋弱化「查看详情」入口，弹窗内
-  全文走 markdownConfig 安全配置＋附件卡行，footer 仅关闭。
+  全文走 markdownConfig 安全配置，footer 仅关闭。
 */
 export function UserMessageView({ item, attachmentActions }: {
   item: ChatItem;
   attachmentActions?: MessageAttachmentActions;
 }) {
   const [detailOpen, setDetailOpen] = useState(false);
-  const attachments = item.blocks.filter((block) => block.type === "attachment");
-  const content = item.blocks.filter((block) => block.type !== "attachment");
-  const clamped = textOf(item.blocks).length > USER_TEXT_CLAMP_CHARS;
+  const text = textOf(item.blocks);
+  const otherBlocks = item.blocks.filter((block) => block.type !== "text" && block.type !== "attachment");
+  const clamped = text.length > USER_TEXT_CLAMP_CHARS;
   return (
     <div className="uw-chat-user-blocks">
-      {attachments.length > 0 && attachmentActions !== undefined && (
-        <MessageAttachmentList
-          attachments={attachmentViewsOf(attachments)}
-          actions={attachmentActions}
-        />
-      )}
       <div className="uw-chat-user-content" data-clamped={clamped || undefined}>
-        <ItemBlocks blocks={content} attachmentActions={attachmentActions} />
+        {text !== "" && <div className="uw-chat-user-text">{text}</div>}
+        {otherBlocks.length > 0 && (
+          <ItemBlocks blocks={otherBlocks} attachmentActions={attachmentActions} />
+        )}
       </div>
       {clamped && (
         <button type="button" className="uw-chat-user-detail" onClick={() => setDetailOpen(true)}>
@@ -156,15 +155,27 @@ export function UserMessageView({ item, attachmentActions }: {
         footer={<Button onClick={() => setDetailOpen(false)}>关闭</Button>}
       >
         <div className="uw-chat-user-detail-body">
-          {attachments.length > 0 && attachmentActions !== undefined && (
-            <MessageAttachmentList
-              attachments={attachmentViewsOf(attachments)}
-              actions={attachmentActions}
-            />
-          )}
-          <XMarkdown {...markdownConfig} content={textOf(item.blocks)} streaming={markdownStreaming(false)} />
+          <XMarkdown {...markdownConfig} content={text} streaming={markdownStreaming(false)} />
         </div>
       </Modal>
+    </div>
+  );
+}
+
+/** 用户消息附件条：挂 Bubble header 槽（气泡背景之外）贴右对齐（七轮反馈 F6）。
+ *  附件块取自消息投影里的 attachment 块，动作与输入区同一 preview 桥。 */
+export function UserAttachmentStrip({ item, attachmentActions }: {
+  item: ChatItem;
+  attachmentActions?: MessageAttachmentActions;
+}) {
+  const attachments = item.blocks.filter((block) => block.type === "attachment");
+  if (attachments.length === 0 || attachmentActions === undefined) return null;
+  return (
+    <div className="uw-chat-user-attachments">
+      <MessageAttachmentList
+        attachments={attachmentViewsOf(attachments)}
+        actions={attachmentActions}
+      />
     </div>
   );
 }

@@ -12,7 +12,7 @@ import type { UIEventHandler } from "react";
 import type { ChatMessage } from "./UWorkChatProvider";
 import type { ChatItem, ChatLifecycle, UserMessageAction } from "./model";
 import type { MessageAttachmentActions } from "./AttachmentList";
-import { AssistantMessageView, UserMessageActions, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
+import { AssistantMessageView, UserAttachmentStrip, UserMessageActions, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
 import type { AssistantExtras } from "./blocks/Blocks";
 
 export interface ChatViewProps {
@@ -90,11 +90,17 @@ export function ChatView({ messages, onUserAction, assistantExtras, attachmentAc
         user: (data) => {
           const item = data.content as ChatItem;
           const time = formatMessageTime(item.created_at);
+          const hasAttachmentStrip = attachmentActions !== undefined
+            && item.blocks.some((block) => block.type === "attachment");
           return {
             placement: "end",
             variant: "filled",
             rootClassName: "uw-chat-user-bubble",
             footerPlacement: "outer-end",
+            // 附件条挂 header 槽（气泡背景之外）贴右；无附件时不占槽，避免空 header 留白
+            ...(hasAttachmentStrip
+              ? { header: () => <UserAttachmentStrip item={item} attachmentActions={attachmentActions} /> }
+              : {}),
             contentRender: () => <UserMessageView item={item} attachmentActions={attachmentActions} />,
             footer: () => (
               <UserMessageActions

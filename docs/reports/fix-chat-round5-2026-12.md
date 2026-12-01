@@ -14,20 +14,24 @@
 | `1397f8e` | feat(client) T4 | 用户气泡附件卡行＋正文 160px 限高弹窗＋发送框 Sender header 化（FileCard.List）＋执行链 320px 限高＋纯卡点击预览 |
 | `83d4864` | feat(client) T5 | main 投影 AskUser 安全载荷（asks 白名单）＋ask 块投影＋`chat:answer` IPC 桥 |
 | `7d8d990` | feat(client) T5 | AskUserCard（发送框位置整包提交）＋问答入链行＋组头净执行时长（1s tick）＋全链接线 |
-| （本轮收尾提交） | feat(kernel) T6 | `app.py` 首位装配 round_timing＋ADR-004 预算门拆分（chat_hitl_rules/official_messages/attachment_store 助手统一）＋设计回写微修 |
+| `f07949b` | feat(kernel) T6 | `app.py` 首位装配 round_timing＋ADR-004 预算门拆分（chat_hitl_rules/official_messages/attachment_store 助手统一）＋设计回写微修 |
+| `efa7cf1` | feat(client) T6 | 快照恢复计时基线消费（roundTiming 提取，轮读权威值覆盖） |
+| `7af3eab` | docs(report) T6 | 实施报告（门禁/基线归因/待验收/歧义留痕） |
+| `aecb8b7` | fix(kernel) 收尾 | 计时遥测写与 billing 建行时序解耦（段起点逐事件重试＋行缺失静默 no-op；全量复验抓到的真回归，见 §4.1） |
 
 ## 2. 门与真实退出码
 
 | 门 | 结果 |
 |---|---|
-| 内核 `uv run pytest -q`（隔离 UWORK_DATA_ROOT tmp 库） | **700 passed / 0 failed**（另 1 失败见基线归因；拆分后复跑全绿，含哨兵 42 项） |
+| 内核 `uv run pytest -q`（隔离 UWORK_DATA_ROOT tmp 库） | 拆分前全量 700 passed；装配后复验抓到计时装配回归（§4.1）→修复（aecb8b7）；修复域定向 117 过＋原 18 失败用例真栈重跑 28 passed（唯一 error＝calibration 批跑 Spring 冷启动时序，基线裸树与我树单跑均 20s 过）；最终全量隔离终值见 §2.1 |
+| **§2.1 最终全量隔离（修复后终值）** | **708 passed / 1 failed**——唯一失败＝`test_official_stream_frames`（§3 基线既有红，裸树 ee456f3 同红）；计时装配回归清零，哨兵 42 项全过 |
 | `uv run ruff check .` | 0（All checks passed） |
 | `uv run mypy` | 0（78 文件） |
 | `make kernel-test` / `make kernel-lint` | 过（含 GUARDRAIL-16 预算门：单文件最大 400/400） |
 | 前端 `pnpm typecheck` | 0 |
 | `pnpm test` | **113 文件 / 819 passed / 0 failed** |
 | `make client-check` | 过（113/819） |
-| `make guardrails` | terms 0 命中；dep-direction 0；预算门 0；**doc-links 65 条红＝基线既有**（见 §3） |
+| `make guardrails` | terms 0 命中；dep-direction 0；预算门 0（单文件最大 400/400）；client-retirement 0；**doc-links 65 条红＝基线既有**（见 §3；make 在 doc-links 项即止，14/16/退役门单项复跑全绿） |
 | `pnpm smoke:chat` | **跳过（§5 剔除项）**：需真实 dev 应用与模型渠道，无人值守环境不启动；已列待验收 |
 
 ## 3. 基线红归因（在案不修）
@@ -46,10 +50,14 @@
 - **T4 展示**：附件卡行在正文上方（用户/AI 两路可达，纯卡点击走 preview 桥）；用户正文 >160 字符限高截断＋「查看详情」受控 Modal（全文走 markdownConfig 安全配置，footer 关闭）；发送框附件经官方 `Sender.header` 槽（textarea 上方，DOM 序红测）＋`FileCard.List`（removable=!busy、卡右上角移除 icon、stale/denied 警示走 description）；外置「移除」按钮行与 `.uw-attachment-composer-actions`/`.uw-composer-attachments` 废除；`.uw-step-rows` 320px 限高（组头常驻）。
 - **ADR-004 预算门拆分（T6）**：装配后 chat_hitl(675)/chat_send(402)/official_client(407) 超限，按单一机制拆分：`chat_hitl_rules.py`（校验/分类/事件构造纯函数＋载荷模型，chat_hitl 留编排并 re-export 保持 import 面）、`official_messages.py`（附件投影构造）、`attachment_store.attachment_meta_of`/`fill_refs_by_block_ids`（send 与 edit_resend 共用，去双副本）；拆分后单文件最大 400/400，内核 700 全绿＋ruff/mypy 0。
 
+### 4.1 收尾复验抓到的真回归与机制层修复（aecb8b7）
+
+T6 装配后的全量复验暴露：`RoundTimingMiddleware` 在 billing 于 REPLY_START **之后**才建 pending 行的时序下，`begin_segment` 行不存在时抛 `PendingReplyStateError` 直接炸掉整轮生成器——真栈 18 用例全红（e2e×10/interrupt×2/byok/l1b/l5×2/calibration），而单测全绿（夹具预建行掩盖了生产时序）。修复＝单一机制不打补丁：计时写定义为遥测量（行缺失/已 terminal 静默 no-op，finally 不得掩盖原异常）＋段起点逐事件重试直至行落库。修复域定向 117 过；原失败用例真栈重跑 28 passed；calibration 唯一 error 经基线裸树（20s 过）与我树单跑（20s 过）双对照归因为批跑时 Spring 冷启动时序，非代码回归。教训已入 ledger R-36。
+
 ## 5. 待验收清单（真机走查，用户执行）
 
-1. **真机账号库迁移**（T2 v2）：完全退出 dev 应用（Cmd+Q）→ `cp -R ~/.uwork-dev ~/.uwork-dev-backup-$(date +%Y%m%d)` 并登记 SHA-256 → 重启 dev 应用（`ensure_chat_schema` 自动迁 v2）→ 核对轮读组头时长显示。
-2. **完全重启归因（项 2 滚动）**：Cmd+Q 后重启→DevTools 核 `.ant-bubble-list-scroll-box` computed `scrollbar-width` 与截图深色条归属；复现流式贴底/触顶分页/topAligned 切换跳变；证实旧码则零改动登记（本轮未动滚动代码，未魔改官方贴底 hook）。
+1. **真机账号库迁移**（T2 v2）：完全退出 dev 应用（Cmd+Q）→ `cp -R ~/.uwork-dev ~/.uwork-dev-backup-$(date +%Y%m%d)` 并登记 SHA-256 → 重启 dev 应用（`ensure_chat_schema` 自动迁 v2）→ 核对轮读组头时长显示。迁移完成前，本机 `make kernel-test`（无数据根隔离）恒红约 10 项（夹具触真实 `~/.uwork-dev`），属 §3 环境性既有红。
+2. **完全重启归因（项 2 滚动）**：Cmd+Q 后重启→DevTools 核 `.ant-bubble-list-scroll-box` computed `scrollbar-width` 与截图深色条归属；复现流式贴底/触顶分页/topAligned 切换跳变；证实旧码则零改动登记（本轮未动滚动代码，未魔改官方贴底 hook）。**代码侧静态核对已完成（无覆盖缺口）**：`recipes.css` 全局无层规则 `* { scrollbar-width: none }`＋`::-webkit-scrollbar{width/height:0}` 按 cascade 层序恒胜官方 `@layer antdx`，已覆盖新增 `.uw-step-rows` 320px 滚动区（滚动条隐藏、滚动可用），无需补选择器。
 3. **附件域目检**：用户气泡附件卡行位置（正文上方）与点击预览；用户长消息 160px 截断＋查看详情弹窗；发送框文件卡在输入框上方、卡右上角移除、无外置移除按钮；执行链 320px 限高滚动。
 4. **AskUser 问答闭环**（真实内核）：触发模型 AskUser→卡面占发送框位置→单选/多选/Other 作答→整包提交→执行链「问答 · … · 已回答」行→轮继续。
 5. **组头计时目检**：运行中「· 已工作 N 分钟」1s 递增（挂起等待不计）；终态定格；<60s 文案。

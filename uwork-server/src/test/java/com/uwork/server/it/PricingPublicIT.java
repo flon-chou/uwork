@@ -164,13 +164,16 @@ class PricingPublicIT extends ItBase {
         com.uwork.server.it.support.GatewayProvision.seedReadinessFixture(jdbc, "deepseek-chat");
         jdbc.update("DELETE FROM business_model_overlay WHERE model_id = 'deepseek-chat'");
 
+        // 无 overlay＝pending_config：默认中档、自动命名、不可用（ModelsController 回落语义）。
+        // 能力字段（context_size/default_window_tokens）已随模型能力真源收敛移出消费面
+        // （上游 ba92bee/7058be9），/api/v1/models 不再携带——反向断言锁收敛后契约，防回潜。
         mvc.perform(get("/api/v1/models").header("Authorization", "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].label").value("Deepseek-Chat"))
-                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].context_size").value(1_000_000))
-                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_level").value("high"))
-                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_window_tokens").value(200_000))
-                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].is_available").value(false));
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_level").value("medium"))
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].is_available").value(false))
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].context_size").doesNotExist())
+                .andExpect(jsonPath("$[?(@.model_id=='deepseek-chat')].default_window_tokens").doesNotExist());
     }
 
     @Test

@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import pytest
 from agentscope.middleware import ReMeMiddleware
 
 from uwork_kernel.memory_registry import MemoryRegistry
@@ -123,3 +124,31 @@ async def test_shared_directory_counter_example_crosses(tmp_path: Path) -> None:
     assert await _search_hit(middleware_b, "共享目录串忆标记")  # 反例成立（串）
     await middleware_a.close()
     await middleware_b.close()
+
+
+def test_cleanup_directory_rejects_malicious_space_id(tmp_path: Path) -> None:
+    """守护（T17 P2-1 纵深防御）：恶意 space_id 抛 ValueError 且不删任何东西。"""
+    registry = MemoryRegistry(tmp_path)
+    victim = tmp_path / "memory" / "spaaaaaaaaa2"
+    victim.mkdir(parents=True)
+    (victim / "card.md").write_text("保留", encoding="utf-8")
+    outside = tmp_path / "escape-sentinel"
+    outside.write_text("保留", encoding="utf-8")
+    for malicious in (
+        "../escape",
+        "..",
+        "a/b",
+        "a\\b",
+        "/absolute",
+        "spaaaaaaaaa2/../../..",
+        "",
+        "spaaaaaaaaa2/",
+    ):
+        with pytest.raises(ValueError):
+            registry.cleanup_directory(malicious)
+    # 非法值零删除：预置空间记忆目录与外部哨兵文件原样保留
+    assert (victim / "card.md").read_text(encoding="utf-8") == "保留"
+    assert outside.read_text(encoding="utf-8") == "保留"
+    # 合法短 ID 形状正常清理（守卫不误伤正常删除路径）
+    registry.cleanup_directory("spaaaaaaaaa2")
+    assert not victim.exists()

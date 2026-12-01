@@ -1,0 +1,955 @@
+"""统一封账、终态映射与轮生命周期中间件判据（聊天窗口重设计 Task 4）。
+
+覆盖设计 §11.4（统一关闭与终态映射全表）、§8.3（REPLY_START 预检时序与
+CUSTOM 事件）：所有终态路径共享一条 settle outbox（reply_id 唯一），
+admission_rejected 不被官方 error 覆盖，BYOK 免计费轮不产生任何云端动作，
+预检通过前不放行模型/工具事件。
+
+测试替身（RecordingCloud/PrecheckCloud 等）在本文件内定义具体行为；
+生产代码不依赖它们（计划 §2.4）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from agentscope.event import CustomEvent, ReplyEndEvent, ReplyStartEvent
+from agentscope.types import ReplyFinishedReason
+
+from uwork_kernel.billing_gate import (
+    BillingRoundMiddleware,
+    BillingStopError,
+    _billing_stop_args,
+)
+from uwork_kernel.billing_round import CloudRoundUnavailable, parse_precheck
+from uwork_kernel.chat_round import RoundCloseCoordinator
+from uwork_kernel.db import ensure_chat_schema
+from uwork_kernel.pending_reply_store import PendingReplyStore
+from uwork_kernel.round_contract import (
+    BatchState,
+    RoundContextResolver,
+    official_terminal_args,
+    terminal_mapping,
+)
+
+SESSION = "session-1"
+SPACE = "space-1"
+MODEL = "model-1"
+EXPIRES = "2026-11-29T12:00:00Z"
+
+
+# ---------------------------------------------------------------------------
+# 测试替身（计划 §2.4 形状的具体化）
+# ---------------------------------------------------------------------------
+
+
+class RecordingCloud:
+    """云端轮端点替身：记录 transition_execution，get_round 按预设状态回放。"""
+
+    def __init__(self, status: str = "open", finished_reason: str = "interrupted") -> None:
+        self.status = status
+        self.finished_reason = finished_reason
+        self.calls: list[dict] = []
+        self.reads: list[str] = []  # get_round 调用记录（P2-3 零云端调用断言）
+        self.fail_transition = False
+
+    async def get_round(self, reply_id: str) -> dict:
+        self.reads.append(reply_id)
+        return {
+            "reply_id": reply_id,
+            "status": self.status,
+            "finished_reason": self.finished_reason,
+            "state_version": 1,
+        }
+
+    async def transition_execution(
+        self, reply_id: str, state: str, expected_state_version: int
+    ) -> dict:
+        if self.fail_transition:
+            raise RuntimeError("cloud unreachable")
+        self.calls.append({
+            "reply_id": reply_id,
+            "state": state,
+            "expected_state_version": expected_state_version,
+        })
+        return {"execution_state": state, "state_version": expected_state_version + 1}
+
+
+class UnreachableCloud:
+    """不可达云端替身：所有读取/写入一律失败。"""
+
+    async def get_round(self, reply_id: str) -> dict | None:
+        return None
+
+    async def transition_execution(
+        self, reply_id: str, state: str, expected_state_version: int
+    ) -> dict:
+        raise RuntimeError("cloud unreachable")
+
+
+class NotFoundCloud:
+    """云端轮读 404 替身：存在性未知（CloudRoundUnavailable，R-15）。"""
+
+    def __init__(self) -> None:
+        self.reads: list[str] = []
+
+    async def get_round(self, reply_id: str) -> dict | None:
+        self.reads.append(reply_id)
+        raise CloudRoundUnavailable(f"云端轮读取 HTTP 404：{reply_id}")
+
+    async def transition_execution(
+        self, reply_id: str, state: str, expected_state_version: int
+    ) -> dict:
+        raise CloudRoundUnavailable(f"云端轮读取 HTTP 404：{reply_id}")
+
+
+@pytest.fixture()
+def db(tmp_path: Path) -> Path:
+    platform = tmp_path / "platform.db"
+    ensure_chat_schema(platform)
+    return platform
+
+
+@pytest.fixture()
+def store(db: Path) -> PendingReplyStore:
+    return PendingReplyStore(db)
+
+
+# ---------------------------------------------------------------------------
+# Step 1：统一封账（计划原文判据）
+# ---------------------------------------------------------------------------
+
+
+async def test_terminal_paths_share_one_outbox_row(tmp_path: Path) -> None:
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = PendingReplyStore(db_path)
+    record = store.upsert_started(
+        reply_id="reply-1",
+        session_id="session-1",
+        space_id="space-1",
+        model_id="model-1",
+        billable=True,
+        batch_state=BatchState.YES,
+        expires_at="2026-11-29T12:00:00Z",
+    )
+    assert record.local_version == 1
+    cloud = RecordingCloud()
+    coordinator = RoundCloseCoordinator(store, db_path=db_path, cloud=cloud)
+
+    await coordinator.mark_terminal(
+        "reply-1", product_state="interrupted",
+        finished_reason="interrupted", stop_reason=None,
+    )
+    await coordinator.mark_terminal(
+        "reply-1", product_state="error",
+        finished_reason="error", stop_reason="error",
+    )
+
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT reply_id, payload_json FROM business_settle_outbox",
+        ).fetchall()
+        pending = conn.execute(
+            "SELECT run_state, close_finished_reason, stop_reason, local_version"
+            " FROM business_pending_reply WHERE reply_id='reply-1'",
+        ).fetchone()
+
+    assert len(rows) == 1
+    assert json.loads(rows[0][1])["finished_reason"] == "interrupted"
+    assert pending == ("terminal", "interrupted", None, 2)
+    assert cloud.calls[-1]["state"] == "terminal"
+
+
+async def test_second_terminal_call_stays_idempotent(
+    store: PendingReplyStore, db: Path
+) -> None:
+    cloud = RecordingCloud()
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
+    store.upsert_started(
+        reply_id="reply-idem", session_id=SESSION, space_id=SPACE,
+        model_id=MODEL, billable=True, batch_state=BatchState.YES,
+        expires_at=EXPIRES,
+    )
+    first = await coordinator.mark_terminal(
+        "reply-idem", product_state="completed",
+        finished_reason="completed", stop_reason=None,
+    )
+    second = await coordinator.mark_terminal(
+        "reply-idem", product_state="error",
+        finished_reason="error", stop_reason="error",
+    )
+    assert first.run_state == "terminal"
+    assert second.run_state == "terminal"
+    assert second.local_version == first.local_version == 2
+    assert len(cloud.calls) == 1  # 幂等重入不再触发云端转换
+    with sqlite3.connect(db) as conn:
+        (count,) = conn.execute("SELECT COUNT(*) FROM business_settle_outbox").fetchone()
+    assert count == 1
+
+
+async def test_admission_rejected_keeps_state_and_skips_financial_close(
+    store: PendingReplyStore, db: Path
+) -> None:
+    cloud = RecordingCloud()
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
+    store.upsert_started(
+        reply_id="reply-rej", session_id=SESSION, space_id=SPACE,
+        model_id=MODEL, billable=True, batch_state=BatchState.UNKNOWN,
+        expires_at=None,
+    )
+    view = await coordinator.mark_terminal(
+        "reply-rej", product_state="admission_rejected",
+        finished_reason=None, stop_reason="BILLING_INSUFFICIENT_CREDIT",
+    )
+    assert view.run_state == "admission_rejected"
+    assert view.stop_reason == "BILLING_INSUFFICIENT_CREDIT"
+    # 官方 error 终态不得覆盖 admission_rejected（幂等返回）
+    again = await coordinator.mark_terminal(
+        "reply-rej", product_state="error",
+        finished_reason="error", stop_reason="error",
+    )
+    assert again.run_state == "admission_rejected"
+    assert cloud.calls == []  # 预检拒绝不创建财务 close
+    with sqlite3.connect(db) as conn:
+        (count,) = conn.execute("SELECT COUNT(*) FROM business_settle_outbox").fetchone()
+    assert count == 0
+
+
+async def test_batch_unknown_unreachable_keeps_close_intent(
+    store: PendingReplyStore, db: Path
+) -> None:
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=UnreachableCloud())
+    store.upsert_started(
+        reply_id="reply-unk", session_id=SESSION, space_id=SPACE,
+        model_id=MODEL, billable=True, batch_state=BatchState.UNKNOWN,
+        expires_at=EXPIRES,
+    )
+    view = await coordinator.mark_terminal(
+        "reply-unk", product_state="interrupted",
+        finished_reason="interrupted", stop_reason=None,
+    )
+    # 不可达：保留 unknown/close_intent，由 outbox worker 再核对
+    assert view.run_state == "running"
+    assert view.batch_state == "unknown"
+    record = store.get("reply-unk")
+    assert record is not None
+    assert record.close_intent is not None
+    assert record.close_finished_reason == "interrupted"
+    with sqlite3.connect(db) as conn:
+        (count,) = conn.execute("SELECT COUNT(*) FROM business_settle_outbox").fetchone()
+    assert count == 0
+
+
+async def test_batch_unknown_cloud_404_keeps_unknown_close_intent(
+    store: PendingReplyStore, db: Path
+) -> None:
+    # R-15：404 也可能是跨账号/设备不符/非成员，不能证明无轮或免计费
+    cloud = NotFoundCloud()
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
+    store.upsert_started(
+        reply_id="reply-404", session_id=SESSION, space_id=SPACE,
+        model_id=MODEL, billable=True, batch_state=BatchState.UNKNOWN,
+        admission_status="unknown", expires_at=None,
+    )
+    view = await coordinator.mark_terminal(
+        "reply-404", product_state="interrupted",
+        finished_reason="interrupted", stop_reason=None,
+    )
+    assert view.run_state == "running"
+    assert view.batch_state == "unknown"
+    record = store.get("reply-404")
+    assert record is not None
+    assert record.close_intent == "pending_close"
+    assert record.close_finished_reason == "interrupted"
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute(
+            "SELECT 1 FROM business_settle_outbox WHERE reply_id='reply-404'"
+        ).fetchall()
+    assert rows == []
+    assert cloud.reads == ["reply-404"]
+
+
+async def test_byok_mark_terminal_makes_no_cloud_calls(
+    store: PendingReplyStore, db: Path
+) -> None:
+    # P2-3：BYOK 免计费轮 mark_terminal 零云端调用（get_round/transition 全无）
+    cloud = RecordingCloud()
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
+    store.upsert_started(
+        reply_id="reply-byok2", session_id=SESSION, space_id=SPACE,
+        model_id="custom:m-1", billable=False, batch_state=BatchState.NO,
+        expires_at=None,
+    )
+    await coordinator.mark_terminal(
+        "reply-byok2", product_state="completed",
+        finished_reason="completed", stop_reason=None,
+    )
+    assert cloud.reads == []
+    assert cloud.calls == []
+
+
+async def test_batch_unknown_reachable_cloud_terminal_closes(
+    store: PendingReplyStore, db: Path
+) -> None:
+    cloud = RecordingCloud(status="closed", finished_reason="interrupted")
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
+    store.upsert_started(
+        reply_id="reply-unk2", session_id=SESSION, space_id=SPACE,
+        model_id=MODEL, billable=True, batch_state=BatchState.UNKNOWN,
+        expires_at=EXPIRES,
+    )
+    view = await coordinator.mark_terminal(
+        "reply-unk2", product_state="interrupted",
+        finished_reason="interrupted", stop_reason=None,
+    )
+    assert view.run_state == "terminal"
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute("SELECT payload_json FROM business_settle_outbox").fetchall()
+    assert len(rows) == 1
+
+
+async def test_byok_round_no_cloud_no_outbox(
+    store: PendingReplyStore, db: Path
+) -> None:
+    cloud = RecordingCloud()
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
+    store.upsert_started(
+        reply_id="reply-byok", session_id=SESSION, space_id=SPACE,
+        model_id="custom:m-1", billable=False, batch_state=BatchState.NO,
+        expires_at=None,
+    )
+    view = await coordinator.mark_terminal(
+        "reply-byok", product_state="completed",
+        finished_reason="completed", stop_reason=None,
+    )
+    assert view.run_state == "terminal"
+    assert cloud.calls == []  # BYOK 不创建云端轮/财务 close
+    assert cloud.reads == []  # P2-3：BYOK 不触发轮读
+    with sqlite3.connect(db) as conn:
+        (count,) = conn.execute("SELECT COUNT(*) FROM business_settle_outbox").fetchone()
+    assert count == 0
+
+
+# ---------------------------------------------------------------------------
+# 终态映射全表（设计 §11.4）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "product,finished,stop,expect",
+    [
+        ("completed", "completed", None, ("completed", None)),
+        ("interrupted", "interrupted", None, ("interrupted", None)),
+        ("stopped", "partial_due_to_credit", "credit_exhausted",
+         ("partial_due_to_credit", "credit_exhausted")),
+        ("stopped", "error", "quota_exhausted", ("error", "quota_exhausted")),
+        ("stopped", "error", "permission_revoked", ("error", "permission_revoked")),
+        ("expired", "interrupted", "expired", ("interrupted", "expired")),
+        ("error", "error", "error", ("error", "error")),
+        # 无具体停止原因：finished 按产品态兜底，stop 取安全值
+        ("stopped", None, None, ("partial_due_to_credit", "billing_stopped")),
+        # 缺失 finished_reason 按产品态推导
+        ("expired", None, None, ("interrupted", "expired")),
+        ("error", None, None, ("error", "error")),
+        # R-16：未知值不得伪装为成功终态
+        ("completed", "future_reason", None, ("error", "error")),
+    ],
+)
+def test_terminal_mapping_full_table(
+    product: str, finished: str | None, stop: str | None,
+    expect: tuple[str | None, str | None],
+) -> None:
+    assert terminal_mapping(product, finished, stop) == expect
+
+
+# ---------------------------------------------------------------------------
+# 预检判定解析（RFC 9457 ProblemDetail 语义）
+# ---------------------------------------------------------------------------
+
+
+def test_parse_precheck_accepts_snapshot() -> None:
+    verdict = parse_precheck(httpx.Response(200, json={
+        "reply_id": "r", "status": "open", "expires_at": EXPIRES,
+    }))
+    assert verdict.kind == "accepted"
+    assert verdict.expires_at == EXPIRES
+
+
+def test_parse_precheck_rejection_carries_problem_code() -> None:
+    verdict = parse_precheck(httpx.Response(402, json={
+        "code": "BILLING_INSUFFICIENT_CREDIT", "title": "insufficient",
+    }, headers={"content-type": "application/problem+json"}))
+    assert verdict.kind == "rejected"
+    assert verdict.code == "BILLING_INSUFFICIENT_CREDIT"
+
+
+def test_parse_precheck_429_is_waiting_admission() -> None:
+    verdict = parse_precheck(httpx.Response(429, json={
+        "code": "BILLING_CONCURRENCY_LIMIT", "current_state_version": 3,
+    }, headers={"content-type": "application/problem+json"}))
+    assert verdict.kind == "rejected"
+    assert verdict.code == "BILLING_CONCURRENCY_LIMIT"
+    assert verdict.state_version == 3
+
+
+def test_parse_precheck_5xx_is_unknown() -> None:
+    verdict = parse_precheck(httpx.Response(503, text="down"))
+    assert verdict.kind == "unknown"
+
+
+def test_parse_precheck_none_is_unknown() -> None:
+    assert parse_precheck(None).kind == "unknown"
+
+
+# ---------------------------------------------------------------------------
+# 轮生命周期中间件（设计 §8.3 时序 + Step 7 行为）
+# ---------------------------------------------------------------------------
+
+
+class PrecheckCloud:
+    """预检/守卫替身：按脚本回放 verdict 并记录 checkpoint/转换。"""
+
+    def __init__(self, verdict: httpx.Response | None, *, armed: bool = True) -> None:
+        self.verdict = verdict
+        self.armed_value = armed
+        self.checkpoints: list[str] = []
+        self.transition_calls: list[tuple[str, str]] = []
+        self.precheck_calls: list[dict] = []
+
+    def armed(self) -> bool:
+        return self.armed_value
+
+    async def precheck(
+        self, reply_id: str, session_id: str, space_id: str, model_id: str
+    ) -> httpx.Response | None:
+        self.precheck_calls.append({
+            "reply_id": reply_id, "session_id": session_id,
+            "space_id": space_id, "model_id": model_id,
+        })
+        return self.verdict
+
+    async def checkpoint(self, reply_id: str) -> tuple[bool, str, str | None]:
+        self.checkpoints.append(reply_id)
+        return False, "", None
+
+    async def get_round(self, reply_id: str) -> dict:
+        return {"reply_id": reply_id, "status": "open", "state_version": 1}
+
+    async def transition_execution(
+        self, reply_id: str, state: str, expected_state_version: int
+    ) -> dict:
+        self.transition_calls.append((reply_id, state))
+        return {"execution_state": state, "state_version": expected_state_version + 1}
+
+
+class SimpleModel:
+    """平台模型替身：无 preference_key（按 model 名解析实际 model_id）。"""
+
+    def __init__(self) -> None:
+        self.model = MODEL
+        self.reply_hint = "unattributed"
+
+
+class SimpleAgent:
+    def __init__(self, model: Any) -> None:
+        self.model = model
+
+
+class Event:
+    """官方事件替身（type/reply_id/session_id 最小面）。"""
+
+    def __init__(self, type_: str, **attrs: Any) -> None:
+        self.type = type_
+        self.reply_id = "reply-mid"
+        self.session_id = SESSION
+        self.finished_reason = None
+        self.error = None
+        for key, value in attrs.items():
+            setattr(self, key, value)
+
+
+class MsgLike:
+    """官方输入消息替身（metadata.client_message_id 携带面）。"""
+
+    def __init__(self, client_message_id: str) -> None:
+        self.metadata = {"client_message_id": client_message_id}
+
+
+ACCEPTED = httpx.Response(200, json={
+    "reply_id": "reply-mid", "status": "open", "expires_at": EXPIRES,
+})
+REJECTED = httpx.Response(402, json={
+    "code": "BILLING_INSUFFICIENT_CREDIT",
+}, headers={"content-type": "application/problem+json"})
+
+
+class MiddlewareRig:
+    """官方事件流替身：按脚本吐事件，记录放行序与已 yield 序。"""
+
+    def __init__(
+        self,
+        billing: PrecheckCloud,
+        store: PendingReplyStore,
+        db: Path,
+        events: list[Any],
+        *,
+        agent_model: Any | None = None,
+        inputs: Any = None,
+        session_space: tuple[str, str] | None = (SPACE, "active"),
+        coordinator: RoundCloseCoordinator | None = None,
+    ) -> None:
+        self.billing = billing
+        self.events = events
+        self.inputs = inputs
+        self.model = agent_model if agent_model is not None else SimpleModel()
+        self.agent_instance = SimpleAgent(self.model)
+        if coordinator is None:
+            cloud = RecordingCloud() if billing.armed_value else billing
+            coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
+        self.coordinator = coordinator
+        self.resolver = RoundContextResolver(lambda _sid: session_space)
+        self.middleware = BillingRoundMiddleware(
+            billing, store, self.coordinator, self.resolver, SESSION, db
+        )
+        self.emitted: list[Any] = []
+        self.released: list[str] = []
+
+    async def run(self) -> list[Any]:
+        stream = [REPLY_START, *self.events]  # 官方流以 REPLY_START 起头
+
+        async def next_handler(**_kwargs: Any):
+            for event in stream:
+                self.released.append(getattr(event, "type", "?"))
+                yield event
+
+        try:
+            async for event in self.middleware.on_reply(
+                self.agent_instance, {"inputs": self.inputs}, next_handler
+            ):
+                self.emitted.append(event)
+        finally:
+            pass
+        return self.emitted
+
+
+REPLY_START = ReplyStartEvent(session_id=SESSION, reply_id="reply-mid", name="agent")
+REPLY_END_OK = ReplyEndEvent(
+    session_id=SESSION, reply_id="reply-mid",
+    finished_reason=ReplyFinishedReason.COMPLETED,
+)
+REPLY_END_ERROR = ReplyEndEvent(
+    session_id=SESSION, reply_id="reply-mid",
+    finished_reason=ReplyFinishedReason.ERROR,
+)
+TEXT = Event("TEXT_BLOCK_DELTA")
+TOOL_CALL = Event("TOOL_CALL_START", tool_call_id="t-1", tool_call_name="read")
+
+
+async def test_reject_emits_event_and_stops_before_model_events(
+    store: PendingReplyStore, db: Path
+) -> None:
+    billing = PrecheckCloud(REJECTED)
+    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
+    with pytest.raises(BillingStopError):
+        await rig.run()
+    kinds = [
+        getattr(event, "name", "?") if isinstance(event, CustomEvent)
+        else str(getattr(event, "type", "?"))
+        for event in rig.emitted
+    ]
+    assert kinds == ["REPLY_START", "chat_dispatch_started", "chat_admission_rejected"]
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "admission_rejected"
+    assert record.rejection_code == "BILLING_INSUFFICIENT_CREDIT"
+    assert record.local_version == 2  # started=1 → admission_rejected 递增
+    # 预检明确拒绝：TEXT/REPLY_END 未放行（预检通过前不继续模型/工具事件）
+    assert rig.released == ["REPLY_START"]
+
+
+async def test_dispatch_started_precedes_stream_and_carries_ids(
+    store: PendingReplyStore, db: Path
+) -> None:
+    billing = PrecheckCloud(ACCEPTED)
+    rig = MiddlewareRig(
+        billing, store, db, [TEXT, REPLY_END_OK],
+        inputs=[MsgLike("cmid-1")],
+    )
+    out = await rig.run()
+    started = [e for e in out if getattr(e, "name", None) == "chat_dispatch_started"]
+    assert len(started) == 1
+    assert started[0].value == {"client_message_id": "cmid-1", "reply_id": "reply-mid"}
+    # REPLY_START 先 yield，随后才是 CUSTOM
+    assert out[0].type == "REPLY_START"
+    assert getattr(out[1], "name", None) == "chat_dispatch_started"
+    # TEXT 只在预检完成后放行
+    assert rig.released == ["REPLY_START", "TEXT_BLOCK_DELTA", "REPLY_END"]
+    assert billing.precheck_calls == [{
+        "reply_id": "reply-mid", "session_id": SESSION,
+        "space_id": SPACE, "model_id": MODEL,
+    }]
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.batch_state == "yes"
+    assert record.admission_status == "accepted"
+    assert record.expires_at == EXPIRES
+    assert record.model_id == MODEL
+    # 平台模型种入官方轮归属（网关协议头 X-UWork-Reply-Id 同源）
+    assert rig.model.reply_hint == "reply-mid"
+
+
+async def test_completion_marks_terminal_and_writes_outbox(
+    store: PendingReplyStore, db: Path
+) -> None:
+    billing = PrecheckCloud(ACCEPTED)
+    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
+    out = await rig.run()
+    assert out[-1].type == "REPLY_END"  # REPLY_END 先 yield 再收尾
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "terminal"
+    assert record.close_finished_reason == "completed"
+    assert record.stop_reason is None
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute("SELECT payload_json FROM business_settle_outbox").fetchall()
+    assert len(rows) == 1
+    assert json.loads(rows[0][0])["finished_reason"] == "completed"
+
+
+async def test_reply_end_error_maps_to_error_terminal(
+    store: PendingReplyStore, db: Path
+) -> None:
+    billing = PrecheckCloud(ACCEPTED)
+    rig = MiddlewareRig(billing, store, db, [REPLY_END_ERROR])
+    await rig.run()
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "terminal"
+    assert record.close_finished_reason == "error"
+    assert record.stop_reason == "error"
+
+
+async def test_unknown_precheck_emits_unknown_and_stops(
+    store: PendingReplyStore, db: Path
+) -> None:
+    billing = PrecheckCloud(None)  # 网络不可达
+    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
+    with pytest.raises(BillingStopError):
+        await rig.run()
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.batch_state == "unknown"
+    assert record.admission_status == "unknown"
+    assert record.run_state == "running"
+    kinds = [
+        getattr(event, "name", "?") if isinstance(event, CustomEvent)
+        else str(getattr(event, "type", "?"))
+        for event in rig.emitted
+    ]
+    assert kinds[-1] == "chat_admission_unknown"
+    assert rig.released == ["REPLY_START"]  # 未知不放行模型/工具事件
+
+
+async def test_user_confirm_marks_local_awaiting_and_cloud_best_effort(
+    store: PendingReplyStore, db: Path
+) -> None:
+    billing = PrecheckCloud(ACCEPTED)
+    confirm = Event("REQUIRE_USER_CONFIRM")
+    rig = MiddlewareRig(billing, store, db, [TEXT, confirm])
+    await rig.run()
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "awaiting_permission"
+    assert billing.transition_calls == [("reply-mid", "awaiting_permission")]
+    # 官方事件原样 yield，不在 middleware 投影
+    assert any(getattr(e, "type", None) == "REQUIRE_USER_CONFIRM" for e in rig.emitted)
+
+
+async def test_tool_call_start_checkpoint_runs_before_release(
+    store: PendingReplyStore, db: Path
+) -> None:
+    billing = PrecheckCloud(ACCEPTED)
+    rig = MiddlewareRig(billing, store, db, [TOOL_CALL])
+    await rig.run()
+    # TOOL_CALL_START 前再 checkpoint（工具前守卫）
+    assert billing.checkpoints == ["reply-mid"]
+    assert "TOOL_CALL_START" in rig.released
+
+
+async def test_unarmed_runtime_writes_nonbillable_and_passes_through(
+    store: PendingReplyStore, db: Path
+) -> None:
+    billing = PrecheckCloud(None, armed=False)
+    rig = MiddlewareRig(billing, store, db, [TEXT, REPLY_END_OK])
+    out = await rig.run()
+    # 未武装：无 CUSTOM 计费事件，官方事件透传
+    assert not [e for e in out if isinstance(e, CustomEvent)]
+    assert rig.released == ["REPLY_START", "TEXT_BLOCK_DELTA", "REPLY_END"]
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.billable is False
+    assert record.batch_state == "no"
+    # 走完生命周期：本地终态，无云端动作
+    assert record.run_state == "terminal"
+    with sqlite3.connect(db) as conn:
+        (count,) = conn.execute("SELECT COUNT(*) FROM business_settle_outbox").fetchone()
+    assert count == 0
+
+
+async def test_byok_round_runs_lifecycle_without_cloud(
+    store: PendingReplyStore, db: Path
+) -> None:
+    billing = PrecheckCloud(None)  # armed 但 BYOK 不应触发 precheck
+    model = SimpleModel()
+    model.model = "byok-model"
+    model.preference_key = "custom:m-1"  # type: ignore[attr-defined]
+    rig = MiddlewareRig(
+        billing, store, db, [TEXT, REPLY_END_OK], agent_model=model
+    )
+    out = await rig.run()
+    assert billing.precheck_calls == []  # BYOK 不调云端预检
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.billable is False
+    assert record.batch_state == "no"
+    assert record.model_id == "custom:m-1"
+    assert record.run_state == "terminal"
+    assert model.reply_hint == "reply-mid"  # BYOK 同官方 reply_id
+    # armed 面仅发占位归并事件；无 admission 事件（BYOK 不走预检）
+    customs = [e for e in out if isinstance(e, CustomEvent)]
+    assert [e.name for e in customs] == ["chat_dispatch_started"]
+
+
+async def test_cancelled_reply_marks_interrupted(
+    store: PendingReplyStore, db: Path
+) -> None:
+    billing = PrecheckCloud(ACCEPTED)
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=RecordingCloud())
+    rig = MiddlewareRig(
+        billing, store, db, [], coordinator=coordinator,
+    )
+
+    async def run_cancelled() -> list[Any]:
+        async def next_handler(**_kwargs: Any):
+            yield REPLY_START
+            raise asyncio.CancelledError()
+
+        try:
+            async for event in rig.middleware.on_reply(
+                rig.agent_instance, {"inputs": None}, next_handler
+            ):
+                rig.emitted.append(event)
+        except asyncio.CancelledError:
+            pass  # 中间件收尾后原样上抛（打断语义）
+        return rig.emitted
+
+    await run_cancelled()
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "terminal"
+    assert record.close_finished_reason == "interrupted"
+
+
+async def test_checkpoint_stop_marks_partial_due_to_credit(
+    store: PendingReplyStore, db: Path
+) -> None:
+    verdict = ACCEPTED
+
+    class StoppingCloud(PrecheckCloud):
+        async def checkpoint(self, reply_id: str) -> tuple[bool, str, str | None]:
+            self.checkpoints.append(reply_id)
+            return True, "BILLING_INSUFFICIENT_CREDIT", "credit_exhausted"
+
+    stopping = StoppingCloud(verdict)
+    cloud = RecordingCloud()
+    coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
+    rig = MiddlewareRig(
+        stopping, store, db, [TEXT, TOOL_CALL, REPLY_END_OK], coordinator=coordinator
+    )
+    with pytest.raises(BillingStopError):
+        await rig.run()
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "terminal"
+    assert record.close_finished_reason == "partial_due_to_credit"
+    assert record.stop_reason == "credit_exhausted"
+    # 守卫拒绝：工具事件不放行给消费方（拉取后、yield 前拦截）
+    assert all(getattr(e, "type", None) != "TOOL_CALL_START" for e in rig.emitted)
+
+
+async def test_unbound_session_platform_model_rejected(
+    store: PendingReplyStore, db: Path
+) -> None:
+    billing = PrecheckCloud(ACCEPTED)
+    rig = MiddlewareRig(billing, store, db, [TEXT], session_space=None)
+    with pytest.raises(BillingStopError):
+        await rig.run()
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "admission_rejected"
+    assert record.rejection_code is not None
+    assert billing.precheck_calls == []  # 无空间关联：不发起云端预检
+
+
+def test_custom_event_names_are_stable() -> None:
+    from uwork_kernel.round_contract import (
+        CUSTOM_ADMISSION_REJECTED,
+        CUSTOM_ADMISSION_UNKNOWN,
+        CUSTOM_DISPATCH_STARTED,
+    )
+
+    assert CUSTOM_DISPATCH_STARTED == "chat_dispatch_started"
+    assert CUSTOM_ADMISSION_REJECTED == "chat_admission_rejected"
+    assert CUSTOM_ADMISSION_UNKNOWN == "chat_admission_unknown"
+
+
+# ---------------------------------------------------------------------------
+# 修复轮 2：真实官方终态、REPLY_END 后异常与迟到 checkpoint
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "reason,expected",
+    [
+        (ReplyFinishedReason.COMPLETED, ("completed", "completed", None)),
+        (ReplyFinishedReason.INTERRUPTED, ("interrupted", "interrupted", None)),
+        (ReplyFinishedReason.EXCEED_MAX_ITERS, ("completed", "completed", None)),
+        (ReplyFinishedReason.ERROR, ("error", "error", "error")),
+    ],
+)
+def test_official_terminal_args_cover_pinned_enum(reason: ReplyFinishedReason, expected) -> None:
+    event = ReplyEndEvent(session_id=SESSION, reply_id="reply-mid", finished_reason=reason)
+    assert official_terminal_args(event) == expected
+
+
+@pytest.mark.parametrize("reason", [None, "future_reason"])
+def test_official_terminal_args_unknown_never_defaults_to_completed(reason) -> None:
+    event = SimpleNamespace(type="REPLY_END", finished_reason=reason)
+    assert official_terminal_args(event) == ("error", "error", "error")
+
+
+@pytest.mark.parametrize(
+    "reason,expected",
+    [
+        ("completed", ("completed", "completed", None)),
+        ("interrupted", ("interrupted", "interrupted", None)),
+        ("exceed_max_iters", ("completed", "completed", None)),
+        ("partial_due_to_credit", ("stopped", "partial_due_to_credit", "billing_stopped")),
+        ("billing_stopped", ("stopped", "partial_due_to_credit", "billing_stopped")),
+        ("error", ("error", "error", "error")),
+        ("credit_exhausted", ("stopped", "partial_due_to_credit", "credit_exhausted")),
+        ("quota_exhausted", ("stopped", "error", "quota_exhausted")),
+        ("permission_revoked", ("stopped", "error", "permission_revoked")),
+        ("expired", ("expired", "interrupted", "expired")),
+    ],
+)
+def test_late_checkpoint_terminal_mapping(reason: str, expected) -> None:
+    exc = BillingStopError("BILLING_ROUND_INVALID", "迟到 checkpoint", stop_reason=reason)
+    assert _billing_stop_args(exc) == expected
+
+
+def test_checkpoint_error_reason_is_not_overridden_by_credit_code() -> None:
+    exc = BillingStopError(
+        "BILLING_INSUFFICIENT_CREDIT", "权威 error 终态", stop_reason="error"
+    )
+    assert _billing_stop_args(exc) == ("error", "error", "error")
+
+
+def _official_stream_rig(store: PendingReplyStore, db: Path) -> MiddlewareRig:
+    return MiddlewareRig(PrecheckCloud(ACCEPTED), store, db, [])
+
+
+async def test_completed_reply_end_then_upstream_exception_keeps_completed(
+    store: PendingReplyStore, db: Path,
+) -> None:
+    rig = _official_stream_rig(store, db)
+
+    async def next_handler(**_kwargs: Any):
+        yield REPLY_START
+        yield REPLY_END_OK
+        raise RuntimeError("终态事件后的清理异常")
+
+    with pytest.raises(RuntimeError, match="清理异常"):
+        async for _event in rig.middleware.on_reply(rig.agent_instance, {}, next_handler):
+            pass
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "terminal"
+    assert record.close_finished_reason == "completed"
+    assert record.stop_reason is None
+
+
+async def test_generator_close_after_reply_end_keeps_completed(
+    store: PendingReplyStore, db: Path,
+) -> None:
+    rig = _official_stream_rig(store, db)
+
+    async def next_handler(**_kwargs: Any):
+        yield REPLY_START
+        yield REPLY_END_OK
+
+    stream = rig.middleware.on_reply(rig.agent_instance, {}, next_handler)
+    emitted = [await anext(stream)]
+    while str(emitted[-1].type) != "REPLY_END":
+        emitted.append(await anext(stream))
+    await stream.aclose()
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "terminal"
+    assert record.close_finished_reason == "completed"
+
+
+async def test_cancel_after_reply_end_keeps_completed(
+    store: PendingReplyStore, db: Path,
+) -> None:
+    rig = _official_stream_rig(store, db)
+    blocked = asyncio.Event()
+
+    async def next_handler(**_kwargs: Any):
+        yield REPLY_START
+        yield REPLY_END_OK
+        await blocked.wait()
+
+    stream = rig.middleware.on_reply(rig.agent_instance, {}, next_handler)
+    emitted = [await anext(stream)]
+    while str(emitted[-1].type) != "REPLY_END":
+        emitted.append(await anext(stream))
+    pending = asyncio.create_task(anext(stream))
+    await asyncio.sleep(0)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "terminal"
+    assert record.close_finished_reason == "completed"
+
+
+async def test_real_exceed_max_iters_reply_end_is_completed(
+    store: PendingReplyStore, db: Path,
+) -> None:
+    event = ReplyEndEvent(
+        session_id=SESSION, reply_id="reply-mid",
+        finished_reason=ReplyFinishedReason.EXCEED_MAX_ITERS,
+    )
+    rig = MiddlewareRig(PrecheckCloud(ACCEPTED), store, db, [event])
+    await rig.run()
+    record = store.get("reply-mid")
+    assert record is not None
+    assert record.run_state == "terminal"
+    assert record.close_finished_reason == "completed"
+    assert record.stop_reason is None
+
+
+def test_round_modules_respect_kernel_line_budget() -> None:
+    kernel = Path(__file__).resolve().parents[1] / "uwork_kernel"
+    for name in ("chat_round.py", "round_contract.py"):
+        assert len((kernel / name).read_text().splitlines()) <= 400, name

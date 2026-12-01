@@ -1,7 +1,8 @@
-"""空间实体 CRUD（US-CLI-11/16；§8.2/§8.6/§8.13）。
+"""空间实体 CRUD（US-CLI-11/16；§8.2/§8.6/§8.13/§8.15）。
 
 实体、文件夹与会话关联按域拆分；显式创建仅普通空间，默认空间按会话自动落位。
-活跃名唯一、自定义空间上限 20、默认空间不可删只可归档。
+活跃名唯一、自定义空间上限 20；回收站已作废（§8.15）：旧 30 天软删路径退役，
+只保留归档与永久删除（永久删除见 spaces_delete），旧墓碑行经迁移转归档。
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ import secrets
 import sqlite3
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -44,7 +45,6 @@ _SPACE_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 _SPACE_ID_LENGTH = 12
 _DEFAULT_SPACE_NAME = "默认空间"
 SPACE_ACTIVE_LIMIT = 20  # US-CLI-11：同账号活跃自定义空间上限（默认 20）
-_SPACE_PURGE_DAYS = 30  # §8.6：普通空间删除进 30 天回收站
 
 class SpaceError(CodeMessageError):
     """空间域产品错误；extra 携带端点层合并进 detail 的结构化附注。"""
@@ -138,7 +138,7 @@ class SpaceCrudManager:
         query = (
             "SELECT id, owner_type, owner_id, name, kind, default_session_id,"
             " status, folder_limit, created_at, updated_at, icon, color FROM business_space"
-            " WHERE owner_type='account' AND owner_id=? AND deleted_at IS NULL"
+            " WHERE owner_type='account' AND owner_id=?"
         )
         if not include_archived:
             query += " AND status='active'"
@@ -146,6 +146,21 @@ class SpaceCrudManager:
         with connect_db(self._db_path) as conn:
             rows = conn.execute(query, (self.account_id,)).fetchall()
         return [_row_to_space(row) for row in rows]
+
+    def session_counts(self, space_ids: list[str]) -> dict[str, int]:
+        """空间→绑定会话计数（§14.6 删除确认展示口径）：与空间删除 _session_ids
+        同一集合——business_space_session 全部绑定行，含 archived_at 非空的
+        已归档会话（空间删除按绑定行全删，不按归档态过滤）。"""
+        if not space_ids:
+            return {}
+        marks = ",".join("?" for _ in space_ids)
+        with connect_db(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT space_id, COUNT(*) FROM business_space_session"
+                f" WHERE space_id IN ({marks}) GROUP BY space_id",
+                space_ids,
+            ).fetchall()
+        return {str(row[0]): int(row[1]) for row in rows}
 
     def update_space(
         self,
@@ -169,7 +184,7 @@ class SpaceCrudManager:
             conn.execute(
                 "UPDATE business_space SET name=COALESCE(?,name),"
                 " icon=COALESCE(?,icon), color=COALESCE(?,color), updated_at=?"
-                " WHERE id=? AND deleted_at IS NULL",
+                " WHERE id=?",
                 (clean, icon, color, _utc_now(), space_id),
             )
             return self._load_space(conn, space_id)
@@ -182,41 +197,21 @@ class SpaceCrudManager:
                 raise ValueError("仅默认空间可转普通空间（§8.6）")
             conn.execute(
                 "UPDATE business_space SET kind='normal', default_session_id=NULL,"
-                " updated_at=? WHERE id=? AND deleted_at IS NULL",
+                " updated_at=? WHERE id=?",
                 (_utc_now(), space_id),
             )
             return self._load_space(conn, space_id)
 
     def archive_space(self, space_id: str) -> SpaceRow:
-        """归档（默认与普通空间同口径：不可删只可归档/进回收站，§8.6）。"""
+        """归档：各类空间同一入口、可恢复；永久删除见 §8.15（组织空间只归档）。"""
         with tx_db(self._db_path) as conn:
             self._load_space(conn, space_id)
             conn.execute(
                 "UPDATE business_space SET status='archived', updated_at=?"
-                " WHERE id=? AND deleted_at IS NULL",
+                " WHERE id=?",
                 (_utc_now(), space_id),
             )
             return self._load_space(conn, space_id)
-
-    def delete_space(self, space_id: str) -> None:
-        """删除：默认空间拒绝（§8.6）；普通空间进 30 天回收站（软删）。"""
-        with tx_db(self._db_path) as conn:
-            row = self._load_space(conn, space_id)
-            if row.kind == "default":
-                raise SpaceError(
-                    SPACE_DELETE_FORBIDDEN, "默认空间不可删除，只能归档（§8.6）"
-                )
-            now = datetime.now(UTC)
-            conn.execute(
-                "UPDATE business_space SET deleted_at=?, purge_after=?, updated_at=?"
-                " WHERE id=? AND deleted_at IS NULL",
-                (
-                    now.isoformat(),
-                    (now + timedelta(days=_SPACE_PURGE_DAYS)).isoformat(),
-                    now.isoformat(),
-                    space_id,
-                ),
-            )
 
     # —— 内部设施 ——
 
@@ -235,13 +230,13 @@ class SpaceCrudManager:
         (count,) = conn.execute(
             "SELECT COUNT(*) FROM business_space"
             " WHERE owner_type='account' AND owner_id=? AND kind='normal'"
-            "   AND status='active' AND deleted_at IS NULL",
+            "   AND status='active'",
             (self.account_id,),
         ).fetchone() or (0,)
         if int(count) >= SPACE_ACTIVE_LIMIT:
             raise SpaceError(
                 SPACE_LIMIT_REACHED,
-                f"活跃自定义空间已达上限 {SPACE_ACTIVE_LIMIT} 个（归档或删除后可再建）",
+                f"活跃自定义空间已达上限 {SPACE_ACTIVE_LIMIT} 个（归档或永久删除后可再建）",
             )
 
     def _ensure_name_free(
@@ -250,7 +245,7 @@ class SpaceCrudManager:
         row = conn.execute(
             "SELECT 1 FROM business_space"
             " WHERE owner_type='account' AND owner_id=? AND name=?"
-            "   AND deleted_at IS NULL AND id<>?",
+            "   AND id<>?",
             (self.account_id, name, exclude_id or ""),
         ).fetchone()
         if row is not None:
@@ -294,7 +289,7 @@ class SpaceCrudManager:
         row = conn.execute(
             "SELECT id, owner_type, owner_id, name, kind, default_session_id,"
             " status, folder_limit, created_at, updated_at, icon, color"
-            " FROM business_space WHERE id=? AND deleted_at IS NULL",
+            " FROM business_space WHERE id=?",
             (space_id,),
         ).fetchone()
         if row is None:
@@ -304,7 +299,7 @@ class SpaceCrudManager:
     def _next_default_name(self, conn: sqlite3.Connection) -> str:
         (count,) = conn.execute(
             "SELECT COUNT(*) FROM business_space"
-            " WHERE owner_id=? AND kind='default' AND deleted_at IS NULL",
+            " WHERE owner_id=? AND kind='default'",
             (self.account_id,),
         ).fetchone() or (0,)
         return f"{_DEFAULT_SPACE_NAME} · {int(count) + 1}"
@@ -333,12 +328,28 @@ def space_view(space: SpaceRow) -> dict[str, object]:
     # frozen dataclass 字段名与 §8.13 响应键一一对应，asdict 即视图
     return asdict(space)
 
+def space_view_with_count(
+    manager: SpaceCrudManager, space: SpaceRow
+) -> dict[str, object]:
+    """space_view 外层 dict 合并 session_count（不改 SpaceRow 字段；GET/PATCH/
+    POST 响应同口径，§14.6 删除确认展示）。"""
+    view = space_view(space)
+    view["session_count"] = manager.session_counts([space.id]).get(space.id, 0)
+    return view
+
 def register_space_crud_routes(router: APIRouter, manager: SpaceCrudManager) -> None:
     """§8.13 空间读取/更新端点（POST 在 spaces_router 组合创建）。"""
 
     @router.get("/v1/spaces")
     def list_spaces() -> dict[str, object]:
-        return {"spaces": [space_view(row) for row in manager.list_spaces()]}
+        rows = manager.list_spaces()
+        counts = manager.session_counts([row.id for row in rows])
+        views: list[dict[str, object]] = []
+        for row in rows:
+            view = space_view(row)
+            view["session_count"] = counts.get(row.id, 0)
+            views.append(view)
+        return {"spaces": views}
 
     @router.patch("/v1/spaces/{space_id}")
     def patch_space(space_id: str, payload: PatchSpacePayload) -> dict[str, object]:
@@ -360,10 +371,10 @@ def register_space_crud_routes(router: APIRouter, manager: SpaceCrudManager) -> 
             if payload.archived:
                 manager.archive_space(space_id)
             if payload.name is not None or payload.icon is not None or payload.color is not None:
-                return space_view(manager.update_space(
+                return space_view_with_count(manager, manager.update_space(
                     space_id, name=payload.name, icon=payload.icon, color=payload.color
                 ))
-            return space_view(manager.get_space(space_id))
+            return space_view_with_count(manager, manager.get_space(space_id))
         except SpaceError as exc:
             raise error_to_http(exc, STATUS_BY_CODE) from exc
         except LookupError as exc:

@@ -1,15 +1,18 @@
 """L5 内核层扩链（T-d06；US-CLI-46；§5.6 三层拦截之内核层）。
 
 真起 server＋内核＋仿真上游（形制沿 test_e2e_l1.py；独立栈
-18082/uwork_e2e_l5c——不播体验套餐：注册零余额）。断言：
+18082/uwork_e2e_l5c——不播体验套餐：注册零余额）。断言（R-18 口径：send 单次
+幂等受理，无入口预检门；云端预检是登记语义不查余额，在官方 REPLY_START 后由
+计费中间件轮内发起；零余额在逐调用守卫拒绝）：
 
-- 零余额直调内核无预检 → ``POST /chat/`` 409 ``BILLING_PRECHECK_REQUIRED``
-  （绕过前端直调内核被拒——三层拦截之内核拒）；
-- 开轮后零余额：逐调用守卫（checkpoint）在触达上游前拒发——仿真上游零调用、
-  批次 stop_reason=credit_exhausted、finished_reason=partial_due_to_credit；
+- 零余额：``POST /v1/chat/send`` 正常受理（dispatch accepted），预检登记
+  放行（batch_state=yes、admission accepted），首个模型调用被守卫拒绝 →
+  pending 终态（stopped）、结算行 partial_due_to_credit/credit_exhausted
+  settled=0/covered=0、outbox 恰一行、仿真上游零调用（三层拦截之内核拒）；
 - 在途耗尽优雅收尾：仅已发出的单次模型调用完成（上游恰一次）、用户实扣
-  封顶余额、尾差平台承担单列、旧轮封账后直调再拒；
-- 充值后只能新建轮（新 reply_id），新轮正常完成（不复活旧轮、不补扣）。
+  封顶余额、尾差平台承担单列（partial_due_to_credit/credit_exhausted）；
+- 充值后只能新建轮（send 新 client_message_id→新 reply_id，不复活旧轮、
+  不补扣），新轮正常完成。
 """
 
 import base64
@@ -17,8 +20,10 @@ import hashlib
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import time
+import uuid
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -113,11 +118,27 @@ def _fake_upstream() -> Any:
     async def completions(request: Request) -> StreamingResponse:
         body = await request.json()
         tools = [(t.get("function") or {}).get("name", "") for t in body.get("tools") or []]
-        kind = (
-            "final"
-            if any(m.get("role") == "tool" for m in body.get("messages", []))
-            else "first"
-        )
+        # 分派：含「充值后的新轮」的上下文＝充值新轮 → 文本＋小 usage；
+        # 其余（耗尽驱动首轮）→ Read 工具调用＋大 usage。新契约下旧轮在
+        # TOOL_CALL_START 前被守卫拒绝，工具结果不入历史，role=tool 启发式失效。
+        def _user_texts(message: dict) -> str:
+            content = message.get("content")
+            if isinstance(content, str):
+                return content
+            if isinstance(content, list):
+                return "".join(
+                    str(part.get("text") or "")
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                )
+            return ""
+
+        kind = "first"
+        if any(
+            m.get("role") == "user" and "充值后的新轮" in _user_texts(m)
+            for m in body.get("messages", [])
+        ):
+            kind = "final"
         if "generate_structured_output" in tools:
             kind = "structured"
         _UPSTREAM_CALLS.append({"kind": kind})
@@ -367,21 +388,95 @@ def _device_and_gateway_token(kernel_base: str, account: dict) -> str:
     return token.json()["token"]
 
 
-def _chat(c: httpx.Client, view: dict, text: str) -> httpx.Response:
-    return c.post(
-        "/chat/",
+def _send_round_message(c: httpx.Client, session_id: str, text: str) -> tuple[str, dict]:
+    """经内核 ``POST /v1/chat/send`` 单次幂等发送（新契约唯一驱动面）。
+
+    send 受理即返回（accepted）；官方轮后台执行，REPLY_START 后计费中间件
+    轮内预检（§8.3）。返回 (client_message_id, dispatch 记录)。
+    """
+    client_message_id = str(uuid.uuid4())
+    sent = c.post(
+        "/v1/chat/send",
         json={
-            "agent_id": view["agent_id"],
-            "session_id": view["session_id"],
-            "input": probe._user_text(text),
+            "client_message_id": client_message_id,
+            "owner_type": "session",
+            "owner_id": session_id,
+            "payload": {"text": text, "model_id": MODEL_ID},
         },
     )
+    assert sent.status_code == 200, sent.text
+    record = sent.json()
+    assert record["status"] == "accepted", record  # 无入口预检门：send 即受理
+    return client_message_id, record
+
+
+def _pending_rows(data_root: Path, account_id: str, session_id: str) -> list[dict]:
+    """读账号库 pending 行（新契约：run_state/batch_state/rejection_code）。"""
+    db_path = data_root / "accounts" / account_id / "platform.db"
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT reply_id, run_state, batch_state, admission_status,"
+            " rejection_code, billable, local_version FROM business_pending_reply"
+            " WHERE session_id=? ORDER BY started_at, reply_id",
+            (session_id,),
+        ).fetchall()
+    keys = (
+        "reply_id",
+        "run_state",
+        "batch_state",
+        "admission_status",
+        "rejection_code",
+        "billable",
+        "local_version",
+    )
+    return [dict(zip(keys, row, strict=False)) for row in rows]
+
+
+def _wait_pending(
+    data_root: Path, account_id: str, session_id: str, run_state: str, timeout_s: int = 60
+) -> dict:
+    """等待会话出现指定 run_state 的 pending 行并返回该行。"""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        for row in _pending_rows(data_root, account_id, session_id):
+            if row["run_state"] == run_state:
+                return row
+        time.sleep(1)
+    raise AssertionError(
+        f"会话 {session_id} {timeout_s}s 内未出现 run_state={run_state} 的"
+        f" pending 行；当前行：{_pending_rows(data_root, account_id, session_id)}"
+    )
+
+
+def _wait_pending_any(
+    data_root: Path, account_id: str, session_id: str, timeout_s: int = 60
+) -> dict:
+    """等待会话出现任一 pending 行（REPLY_START 已落行；轮可能快速终态化）。"""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        rows = _pending_rows(data_root, account_id, session_id)
+        if rows:
+            return rows[0]
+        time.sleep(1)
+    raise AssertionError(
+        f"会话 {session_id} {timeout_s}s 内未出现 pending 行"
+    )
+
+
+def _outbox_rows(data_root: Path, account_id: str, reply_id: str) -> list[str]:
+    db_path = data_root / "accounts" / account_id / "platform.db"
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT payload_json FROM business_settle_outbox WHERE reply_id=?",
+            (reply_id,),
+        ).fetchall()
+    return [str(row[0]) for row in rows]
 
 
 def test_l5c_zero_balance_kernel_layer_rejection(
     stack, upstream, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """零余额：无预检直调 409；开轮后守卫在触达上游前拒发。"""
+    """零余额：send 正常受理（无入口门）；轮内守卫在触达上游前拒发（§11.4 积分耗尽）。"""
     stamp = int(time.time())
     _seed_channel(upstream)
     account = _register_via_kernel(
@@ -395,46 +490,45 @@ def test_l5c_zero_balance_kernel_layer_rejection(
     ).json()
     assert Decimal(str(balance["balance"])) == 0  # 未播体验套餐：注册零余额
     gateway_token = _device_and_gateway_token(stack["kernel"], account)
+    data_root = stack["data_root"]
+    account_id = account["account_id"]
 
     base, kernel_server = _armed_kernel(stack, monkeypatch, account)
     try:
         with httpx.Client(
             base_url=base,
-            headers=auth_headers(account["account_id"]),
+            headers=auth_headers(account_id),
             trust_env=False,
             timeout=60,
         ) as c:
             view = _setup_session(c, account, gateway_token)
-
-            # 直调内核无预检 → 409 BILLING_PRECHECK_REQUIRED（内核层拒绝）
-            naked = _chat(c, view, "零余额直接发送。")
-            assert naked.status_code == 409, naked.text
-            assert naked.json()["code"] == "BILLING_PRECHECK_REQUIRED"
-            assert _UPSTREAM_CALLS == []
-
-            # 开轮（零余额：云端预检可开轮——拦截在守卫）→ 守卫在触达上游前拒发
-            round_view = c.post(
-                f"/v1/chat/{view['session_id']}/round", json={"model_id": MODEL_ID}
-            )
-            assert round_view.status_code == 200, round_view.text
-            reply_id = round_view.json()["reply_id"]
-            accepted = _chat(c, view, "零余额开轮后发送。")
-            assert accepted.status_code == 200, accepted.text
-            settled = _wait_round(reply_id)
+            # 无入口预检门：send 正常受理；云端预检为登记语义（零余额可登记，
+            # §11.4 积分耗尽走逐调用守卫 stopped/partial_due_to_credit 终态）
+            _cmid, _record = _send_round_message(c, view["session_id"], "零余额直接发送。")
+            pending = _wait_pending(data_root, account_id, view["session_id"], "terminal")
+            # 内核存活期内等封账（结算经 outbox worker 周期投递，间隔 30s）
+            settled = _wait_round(pending["reply_id"], timeout_s=90)
+            outbox = _outbox_rows(data_root, account_id, pending["reply_id"])
     finally:
         probe._stop_server(kernel_server)
 
-    assert _UPSTREAM_CALLS == []  # 守卫前置：模型调用未触达上游
-    assert settled["finished_reason"] == "partial_due_to_credit"  # §5.6 收尾语义
+    assert pending["billable"] == 1
+    assert pending["batch_state"] == "yes"  # 预检登记成功（批次已建）
+    assert pending["admission_status"] == "accepted"  # 拒绝不在准入，在逐调用守卫
+    assert settled["finished_reason"] == "partial_due_to_credit"  # §11.4 积分耗尽
     assert settled["stop_reason"] == "credit_exhausted"
     assert settled["settled"] == 0
     assert settled["platform_covered"] == 0
+    assert _UPSTREAM_CALLS == []  # 守卫前置：模型调用未触达上游
+    assert len(outbox) == 1  # 唯一结算行
+    assert "partial_due_to_credit" in outbox[0]
+    assert "credit_exhausted" in outbox[0]
 
 
 def test_l5c_inflight_exhaustion_graceful_close_and_recharge_new_round(
     stack, upstream, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """在途耗尽：仅已发出单次调用完成；充值后只能新建轮。"""
+    """在途耗尽：仅已发出单次调用完成；充值后 send 新轮（不复活旧轮）。"""
     global _READ_TARGET
     stamp = int(time.time())
     _seed_channel(upstream)
@@ -444,6 +538,7 @@ def test_l5c_inflight_exhaustion_graceful_close_and_recharge_new_round(
     account_id = account["account_id"]
     bearer = f"Bearer {account['access_token']}"
     gateway_token = _device_and_gateway_token(stack["kernel"], account)
+    data_root = stack["data_root"]
     _seed_lot("lotl5cburn01", account_id, "10")  # 首轮调用实计 27.2 → 实扣 10、尾差 17.2
 
     base, kernel_server = _armed_kernel(stack, monkeypatch, account)
@@ -455,42 +550,52 @@ def test_l5c_inflight_exhaustion_graceful_close_and_recharge_new_round(
             timeout=60,
         ) as c:
             view = _setup_session(c, account, gateway_token)
+            session_id = view["session_id"]
             # 工具循环目标：执行根内预置文件（首轮 Read → 二次模型调用触发守卫）
             read_target = Path(view["bound"]["execution_root"]) / "l5c-note.txt"
             read_target.parent.mkdir(parents=True, exist_ok=True)
             read_target.write_text("L5 优雅收尾证据文件", encoding="utf-8")
             _READ_TARGET = str(read_target)
 
-            round_one = c.post(
-                f"/v1/chat/{view['session_id']}/round", json={"model_id": MODEL_ID}
+            _cmid_one, _rec_one = _send_round_message(
+                c, session_id, "读取执行根内的 l5c-note.txt 并总结。"
             )
-            assert round_one.status_code == 200, round_one.text
-            reply_one = round_one.json()["reply_id"]
-            accepted = _chat(c, view, "读取执行根内的 l5c-note.txt 并总结。")
-            assert accepted.status_code == 200, accepted.text
-            settled_one = _wait_round(reply_one)
+            reply_one = _wait_pending_any(data_root, account_id, session_id)["reply_id"]
+            # 内核存活期内等封账（结算经 outbox worker 周期投递，间隔 30s）
+            settled_one = _wait_round(reply_one, timeout_s=90)
 
-            # 旧轮封账后直调再拒（充值不复活旧轮；须重新开轮）
-            rejected = _chat(c, view, "旧轮已封账，直接再发。")
-            assert rejected.status_code == 409, rejected.text
-            assert rejected.json()["code"] == "BILLING_PRECHECK_REQUIRED"
-
-            # 充值 → 新建轮（新 reply_id）→ 新轮正常完成
+            # 充值 → send 新轮（新 client_message_id→新 reply_id）→ 新轮正常完成
             _seed_lot("lotl5ctop001", account_id, "50")
-            round_two = c.post(
-                f"/v1/chat/{view['session_id']}/round", json={"model_id": MODEL_ID}
-            )
-            assert round_two.status_code == 200, round_two.text
-            reply_two = round_two.json()["reply_id"]
-            assert reply_two != reply_one
-            again = _chat(c, view, "充值后的新轮。")
-            assert again.status_code == 200, again.text
-            settled_two = _wait_round(reply_two)
+            _cmid_two, _rec_two = _send_round_message(c, session_id, "充值后的新轮。")
+            deadline = time.time() + 60
+            reply_two = None
+            while time.time() < deadline and reply_two is None:
+                for row in _pending_rows(data_root, account_id, session_id):
+                    if row["reply_id"] != reply_one:
+                        reply_two = row["reply_id"]
+                        break
+                if reply_two is None:
+                    time.sleep(1)
+            assert reply_two is not None, "充值后未产生新轮 pending"
+            assert reply_two != reply_one  # 充值不复活旧轮：新轮新 reply_id
+            settled_two = _wait_round(reply_two, timeout_s=90)
+            deadline = time.time() + 60
+            terminal_two = None
+            while time.time() < deadline and terminal_two is None:
+                for row in _pending_rows(data_root, account_id, session_id):
+                    if row["reply_id"] == reply_two and row["run_state"] == "terminal":
+                        terminal_two = row
+                        break
+                if terminal_two is None:
+                    time.sleep(1)
+            assert terminal_two is not None, "新轮 pending 未落 terminal"
     finally:
         probe._stop_server(kernel_server)
 
     kinds = [call["kind"] for call in _UPSTREAM_CALLS]
-    assert kinds == ["first", "final"]  # 仅已发出的单次调用完成＋新轮一次
+    # 旧轮仅已发出的单次模型调用完成：守卫在 TOOL_CALL_START 前拒发新执行
+    # （§5.5.2-5，工具不再执行、无第二次调用）；充值新轮单次文本调用完成。
+    assert kinds == ["first", "final"]
     assert settled_one["finished_reason"] == "partial_due_to_credit"
     assert settled_one["stop_reason"] == "credit_exhausted"
     assert settled_one["settled"] == Decimal("10")  # 实扣封顶余额

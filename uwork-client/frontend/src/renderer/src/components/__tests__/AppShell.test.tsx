@@ -33,7 +33,6 @@ function renderShell(route = "/chat", initialEntries?: string[]) {
   );
 }
 
-const prepareDraft = vi.fn(() => Promise.resolve({ status: 200 }));
 const listSessions = vi.fn(() =>
   Promise.resolve({
     status: 200,
@@ -51,7 +50,6 @@ const listSessions = vi.fn(() =>
 );
 
 beforeEach(() => {
-  prepareDraft.mockClear();
   listSessions.mockClear();
   listSessions.mockImplementation(() =>
     Promise.resolve({
@@ -90,7 +88,7 @@ beforeEach(() => {
       isFullScreen: () => Promise.resolve(false),
       onFullscreenChanged: () => () => {},
     },
-    chat: { prepareDraft, listSessions },
+    chat: { listSessions },
   });
 });
 
@@ -168,20 +166,18 @@ describe("进入会话口径（复核修复）", () => {
     expect(screen.queryByTestId("migration-hint")).toBeNull();
   });
 
-  it("「新建任务」只准备草稿并进入 /chat，不预建会话", async () => {
+  it("「新建任务」只进入聊天工作台草稿视图，不预建会话", async () => {
     renderShell();
     await userEvent.click(screen.getByRole("button", { name: /新建任务/ }));
-    expect(prepareDraft).toHaveBeenCalledWith(undefined);
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent("/chat"),
       { timeout: 5000 },
     );
   });
 
-  it("⌘N 只准备草稿并进入 /chat，不预建会话", async () => {
+  it("⌘N 只进入聊天工作台草稿视图，不预建会话", async () => {
     renderShell("/settings/workspaces");
     await userEvent.keyboard("{Meta>}n{/Meta}");
-    expect(prepareDraft).toHaveBeenCalledWith(undefined);
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/chat"));
   });
 

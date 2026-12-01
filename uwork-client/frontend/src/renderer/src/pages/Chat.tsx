@@ -1,24 +1,41 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Typography, Button } from "antd";
+/** 聊天工作台页面（聊天窗口重设计 Task 12；计划 §14 Step5；设计 §5/§12.4/§17/§18）。
+
+只消费 useActiveChat 的唯一 store（ChatWorkspace 持 hook 单实例，本页不重复归并）：
+- Bubble.List/ChatView 渲染块编排；Welcome/Prompts 仅新会话空态；
+- 发送走 chat.send（草稿首轮由 hook 内部迁移 owner/session 并 replace 导航，不清 store）；
+- 停止＝chat.stop 一次收口；模型切换＝chat.setModel({sessionId, model_id})，不取凭据配置；
+- 历史分页滚动触顶自动加载（chat.history＋fromHistory 前插 store＋scrollHeight 锚定校正，U-1）；
+- 权限卡一次提交走 chat.resume（恒 HTTP 200，按 body.status 体态分支）；「已派发」按
+  本轮已成功提交的 permission_request_id 集合派生；waiting_admission 重试复用同一组决定；
+- useRoundPolling 仅当前可见轮，权威 expires_at 回填权限块、billing 挂最新 assistant 消息；
+- 不渲染「消耗明细」链接；LLM 回复无操作按钮（红线）。
+*/
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "react-router";
-import { Prompts, Welcome, XProvider } from "@ant-design/x";
+import { Prompts, Welcome } from "@ant-design/x";
 import { ThunderboltOutlined } from "@ant-design/icons";
-import { appendUserMessage, initialChatState, reduce, type ChatState } from "./chat/reduce";
+import { useLocation } from "react-router";
 import { fromHistory } from "./chat/fromHistory";
+import type { SafeHistorySnapshot } from "./chat/fromHistory";
 import { ChatView } from "./chat/ChatView";
-import type { StreamEvent } from "../../../shared/chat-events";
+import { EditGateContext } from "./chat/blocks/Blocks";
+import { PermissionCard } from "./chat/PermissionCard";
+import { normalizeRoundSummary, useRoundPolling } from "./chat/useRoundPolling";
+import type { UseActiveChatApi } from "./chat/useActiveChat";
+import type { ChatMessage } from "./chat/UWorkChatProvider";
+import { isTerminalLifecycle } from "./chat/blocks/Blocks";
+import type { PermissionDecisionInput, RoundSummary } from "./chat/model";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
-import { useDraftSend } from "./chat/useDraftSend";
 import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
 import { ModelManagementModal } from "../components/models/ModelManagementModal";
 import { ModelIcon } from "../components/models/ModelIcon";
-import { chatSendMessage, errorMessage } from "../copy/errors";
-import { DEFAULT_SPACE_LABEL } from "../copy/labels";
 import {
   applySpaceModelPolicy, modelSwitchPresentation, resolveComposerModel,
 } from "../components/ModelPicker";
+import type { AttachmentView } from "../api";
 import { useLastModel, useModelCatalog } from "../queries/settings";
 import { useByokProviders } from "../queries/customModels";
 import { useOrgMe, useSidebarSessions } from "../queries/identity";
@@ -44,31 +61,81 @@ interface DraftContext {
   modelId?: string;
 }
 
-export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId: string | null }) {
+const ACTIVE_RUN_STATES = new Set(["running", "awaiting_permission", "awaiting_external_result", "waiting_admission"]);
+
+/** 内核 resume 结果的 UI 分支（C-1：HTTP 恒 200，结果在 body.status 六态；
+ * 见内核 chat_hitl.py HitlResumeResult）。 */
+type ResumeOutcome =
+  | { kind: "accepted" }
+  | { kind: "waiting_admission" }
+  | { kind: "conflict"; code: string }
+  | { kind: "interrupted" }
+  | { kind: "http_error"; status: number };
+
+/** resume 响应 → UI 分支：dispatched/dispatched_pending_validation/already_applied 视作已受理；
+ * 体态缺失或六态之外按失败处理——不可视作已派发（旧实现只看 HTTP 码，conflict 死分支即此根因）。 */
+function resumeOutcomeOf(result: { status: number; body?: Record<string, unknown> }): ResumeOutcome {
+  if (result.status !== 200) return { kind: "http_error", status: result.status };
+  const body = result.body ?? {};
+  switch (body.status) {
+    case "dispatched":
+    case "dispatched_pending_validation":
+    case "already_applied":
+      return { kind: "accepted" };
+    case "waiting_admission":
+      return { kind: "waiting_admission" };
+    case "conflict":
+      return { kind: "conflict", code: typeof body.code === "string" ? body.code : "" };
+    case "interrupted":
+      return { kind: "interrupted" };
+    default:
+      return { kind: "http_error", status: result.status };
+  }
+}
+
+/** U-1 历史触顶自动分页：距顶 gap 小于该阈值即触发（px）。 */
+const LOAD_TOP_GAP_PX = 80;
+
+export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const queryClient = useQueryClient();
   const location = useLocation();
-  const navigate = useNavigate();
-  const [stream, setStream] = useState<ChatState>(initialChatState);
   const [value, setValue] = useState("");
   const [spaceId, setSpaceId] = useState<string | null>(null);
   const [modelId, setModelId] = useState<string | null>(null);
   const [draftModel, setDraftModel] = useState<string | null>(null);
-  const [historyModel, setHistoryModel] = useState<string | null>(null);
   const [switchingModel, setSwitchingModel] = useState(false);
   const [modelManageOpen, setModelManageOpen] = useState(false);
-  const draftSend = useDraftSend();
   const [modelNotice, setModelNotice] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const draftIdRef = useRef("");
-  const streamCursorRef = useRef<string | null>(null);
-  const olderBeforeRef = useRef<string | null>(null);
+  const [historyModelId, setHistoryModelId] = useState<string | null>(null);
+  const [draftContextModel, setDraftContextModel] = useState<string | null>(null);
+  /** 编辑模式目标（重新编辑进入；message_id＝截断目标）。 */
+  const [editTarget, setEditTarget] = useState<{ messageId: string; text: string } | null>(null);
+  /** 编辑重发受理中（横幅「正在恢复编辑」立即可见；请求期间不乐观截断）。 */
+  const [editBusy, setEditBusy] = useState(false);
+  const [savedDecisions, setSavedDecisions] = useState<{ replyId: string; decisions: PermissionDecisionInput[] } | null>(null);
+  /** 本轮已成功提交的 permission_request_id（按 replyId 记录；B 修：「已派发」按请求派生，
+   * 替代布尔 resumeDispatched——新到达的请求 ID 天然不在集合内，卡片立即可交互）。 */
+  const [submittedByReply, setSubmittedByReply] = useState<Record<string, string[]>>({});
+  const [attachments, setAttachments] = useState<AttachmentView[]>([]);
+  // —— U-1 历史触顶自动分页：滚动容器引用／在途守卫／锚定基准（前插后视口不跳） ——
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const loadingEarlierRef = useRef(false);
+  const anchorRef = useRef<{ scrollTop: number; height: number } | null>(null);
+  const probedSessionRef = useRef<string | null>(null);
 
   const modelsQuery = useModelCatalog();
   const spacesQuery = useWorkspaces();
   const folderQueries = useWorkspaceFolderQueries(spacesQuery.data ?? []);
   const orgQuery = useOrgMe();
   const lastModelQuery = useLastModel();
+
+  // 编辑锁（编辑流在途或快照 active_edit 恢复中）：禁发送/删除/再编辑并显示恢复态横幅（§9.1）。
+  // unknown 只显示「正在核对」，不自动重发，收口由 hook 周期重读 snapshot（T15 P2-4）。
+  const editLockStatus = chat.editRecovery?.status ?? null;
+  const editLocked = editBusy || chat.editRecovery !== null;
+  const editLockLabel = editLockStatus === "unknown" ? "正在核对" : "正在恢复编辑";
 
   const org = orgQuery.data?.body as { organization?: { id?: string } | null; allowed_model_ids?: string[] | null } | undefined;
   const spaces = useMemo<ComposerSpace[]>(() => (spacesQuery.data ?? []).map((space) => ({
@@ -92,7 +159,10 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
         : primary ? primary.available : true,
     };
   }), [spacesQuery.data, folderQueries]);
+
   const sidebarSession = useSidebarSessions().data;
+  const sessionId = chat.activeSession?.session_id ?? null;
+  const agentId = chat.activeSession?.agent_id ?? null;
   const currentSessionSpaceId = sidebarSession?.status === 200
     ? sidebarSession.spaces.find((space) => space.sessions.some((session) => session.session_id === sessionId))?.space_id
     : undefined;
@@ -113,90 +183,122 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
   const headerIconUrl = headerModel?.icon_url
     ?? providers.data?.find((item) => item.provider === headerModel?.provider)?.icon_url;
 
+  // 草稿上下文（工作空间入口经 router state 带入 space/model；§6.2 草稿直达）
   useEffect(() => {
     if (sessionId !== null) return;
     const draft = (location.state ?? {}) as DraftContext;
     setSpaceId(typeof draft.spaceId === "string" ? draft.spaceId : null);
-    setDraftModel(typeof draft.modelId === "string" ? draft.modelId : null);
+    setDraftContextModel(typeof draft.modelId === "string" ? draft.modelId : null);
     setValue("");
-    setStream(initialChatState);
-    draftIdRef.current = "";
+    setEditTarget(null);
   }, [location.key, sessionId]);
 
   useEffect(() => {
     if (modelsQuery.data === undefined || lastModelQuery.data === undefined) return;
-    if (sessionId !== null && historyModel !== null) {
-      setModelId(historyModel);
+    if (sessionId !== null) {
+      // 会话内模型跟随快照/侧栏权威值
+      setModelId((current) => historyModelId ?? currentSession?.model ?? current);
       return;
     }
-    setModelId(resolveComposerModel(visibleModels, draftModel ?? lastModelQuery.data, selectedSpace));
-  }, [modelsQuery.data, lastModelQuery.data, visibleModels, selectedSpace, sessionId, historyModel, draftModel]);
+    setModelId(resolveComposerModel(visibleModels, draftContextModel ?? draftModel ?? lastModelQuery.data, selectedSpace));
+  }, [modelsQuery.data, lastModelQuery.data, visibleModels, selectedSpace, sessionId, historyModelId, draftModel, draftContextModel, currentSession?.model]);
 
+  // 快照元数据探测（会话模型回填/分页提示）；editing 恢复态由 useActiveChat 统一重读收口（P2-4）
   useEffect(() => {
-    setStream(initialChatState);
-    streamCursorRef.current = null;
-    olderBeforeRef.current = null;
-    setHasMore(false);
-    setHistoryModel(null);
-    if (sessionId === null || agentId === null) return;
-    const chat = window.uwork.chat;
-    void chat.history({ sessionId, agentId }).then(async (result) => {
-      if (result.status !== 200) {
-        setStream((previous) => reduce(previous, {
-          type: "TRANSPORT_ERROR", message: errorMessage(result),
-        }));
-        await chat.open(sessionId, agentId, null);
-        return;
-      }
-      const body = result.body as {
-        messages?: unknown[]; event_cursor?: string | null; is_running?: boolean;
-        has_more?: boolean; model_id?: string;
-      };
-      const messages = body.messages ?? [];
-      const history = fromHistory(messages);
-      setStream((previous) => ({
-        ...previous, items: history, running: body.is_running === true,
-        awaitingConfirmation: history.some((item) => item.blocks.some((block) => block.type === "tool" && block.state === "pending")),
-      }));
-      streamCursorRef.current = body.event_cursor ?? null;
-      const first = messages[0] as { id?: unknown; message_id?: unknown } | undefined;
-      const before = first?.id ?? first?.message_id;
-      olderBeforeRef.current = typeof before === "string" ? before : null;
-      setHasMore(body.has_more === true && olderBeforeRef.current !== null);
-      if (typeof body.model_id === "string") setHistoryModel(body.model_id);
-      await chat.open(sessionId, agentId, streamCursorRef.current);
-    });
-    return () => { void chat.close(sessionId); };
-  }, [sessionId, agentId]);
-
-  useEffect(() => window.uwork.chat.onEvent((sessionIdOfEvent, event) => {
-    if (sessionIdOfEvent !== sessionId) return;
-    if (event.type === "REPLY_START" || event.type === "REPLY_END") invalidateSidebar(queryClient);
-    setStream((previous) => reduce(previous, event as StreamEvent));
-  }), [sessionId, queryClient]);
-
-  const loadEarlier = async () => {
-    if (sessionId === null || agentId === null || olderBeforeRef.current === null || loadingEarlier) return;
-    const before = olderBeforeRef.current;
-    setLoadingEarlier(true);
-    try {
-      const result = await window.uwork.chat.history({ sessionId, agentId, before });
-      if (result.status !== 200) {
-        setModelNotice({ kind: "error", text: "更早历史加载失败，请重试" });
-        return;
-      }
-      const body = result.body as { messages?: unknown[]; has_more?: boolean };
-      const messages = body.messages ?? [];
-      setStream((previous) => ({
-        ...previous, items: [...fromHistory(messages).map((item, index) => ({ ...item, key: `older:${before}:${index}` })), ...previous.items],
-      }));
-      const first = messages[0] as { id?: unknown; message_id?: unknown } | undefined;
-      const next = first?.id ?? first?.message_id;
-      olderBeforeRef.current = typeof next === "string" ? next : null;
-      setHasMore(body.has_more === true && olderBeforeRef.current !== null);
-    } finally {
-      setLoadingEarlier(false);
+    if (sessionId === null) {
+      setHistoryModelId(null);
+      setHasMore(false);
+      return;
     }
+    let cancelled = false;
+    setHasMore(true);
+    void window.uwork.chat.snapshot(sessionId).then((result) => {
+      if (cancelled || result.status !== 200) return;
+      const page = fromHistory(result.body as SafeHistorySnapshot);
+      if (cancelled) return;
+      if (page.modelId !== null) setHistoryModelId(page.modelId);
+    });
+    return () => { cancelled = true; };
+  }, [sessionId]);
+
+  // 附件清单（Task 9 桥）：owner 跟随草稿/会话；变更广播刷新
+  const activeOwner = chat.activeOwner;
+  useEffect(() => {
+    if (activeOwner === null) return;
+    void window.uwork.attachments?.setOwner?.({ owner_type: activeOwner.owner_type, owner_id: activeOwner.owner_id });
+  }, [activeOwner]);
+  useEffect(() => {
+    const bridge = window.uwork.attachments;
+    if (bridge === undefined) return undefined;
+    const refresh = () => {
+      void bridge.list?.().then((result) => {
+        if (result.status === 200 && Array.isArray(result.body.attachments)) setAttachments(result.body.attachments);
+      });
+    };
+    refresh();
+    return bridge.onChanged?.(refresh) ?? (() => {});
+  }, []);
+
+  // —— 最新可见轮派生（轮询/停止/权限卡数据源）——
+  const messages = chat.messages;
+  const latestAssistant = useMemo(
+    () => [...messages].reverse().find((info) => info.message.role === "assistant"),
+    [messages],
+  );
+  const latestLifecycle = latestAssistant?.message.lifecycle ?? "completed";
+  const visibleReplyId = latestAssistant?.message.reply_id ?? null;
+  const roundRunning = ACTIVE_RUN_STATES.has(latestLifecycle);
+  const awaitingPermission = latestLifecycle === "awaiting_permission";
+  const waitingAdmission = latestLifecycle === "waiting_admission";
+  const billingOf = (message: ChatMessage | undefined): RoundSummary | undefined =>
+    message?.billing === undefined ? undefined : message.billing as unknown as RoundSummary;
+  const billingStatus = billingOf(latestAssistant?.message)?.status;
+  const pollEnabled = sessionId !== null && visibleReplyId !== null
+    && (!isTerminalLifecycle(latestLifecycle) || billingStatus === "open" || billingStatus === "closing");
+
+  // 轮次账本回填：billing 挂最新 assistant 消息；权威 expires_at 回填同 reply 权限块（§12.2）
+  const applyRoundSummary = (summary: RoundSummary): void => {
+    chat.setMessages((prev) => prev.map((info) => {
+      if (info.message.reply_id !== summary.reply_id) return info;
+      const blocks = info.message.blocks.map((block) => (
+        block.type === "permission"
+          && (block.state === "pending" || block.state === "submitting")
+          && summary.expires_at !== null
+          ? { ...block, expires_at: summary.expires_at }
+          : block
+      ));
+      return { ...info, message: { ...info.message, billing: summary as unknown as Record<string, unknown>, blocks } };
+    }));
+  };
+  useRoundPolling({
+    sessionId,
+    replyId: visibleReplyId,
+    enabled: pollEnabled,
+    onSummary: applyRoundSummary,
+  });
+
+  // 当前可见轮已提交的请求 ID 集合（B 修：「已派发」按请求派生，不依赖 lifecycle 变化复位）
+  const submittedRequestIds = useMemo(
+    () => new Set(visibleReplyId === null ? [] : submittedByReply[visibleReplyId] ?? []),
+    [submittedByReply, visibleReplyId],
+  );
+
+  // 终态/会话切换收口：清 savedDecisions 与已提交集合（B 修；卸载随组件状态消亡）
+  useEffect(() => {
+    if (sessionId === null || isTerminalLifecycle(latestLifecycle)) {
+      setSavedDecisions(null);
+      setSubmittedByReply({});
+    }
+    invalidateSidebar(queryClient);
+  }, [latestLifecycle, sessionId, queryClient]);
+
+  const refreshRound = (replyId: string): void => {
+    if (sessionId === null) return;
+    void window.uwork.chat.getRound(sessionId, replyId).then((result) => {
+      if (result.status !== 200) return;
+      const summary = normalizeRoundSummary(replyId, result.body as Record<string, unknown>);
+      if (summary !== null) applyRoundSummary(summary);
+    });
   };
 
   const rememberModel = (nextModelId: string) => {
@@ -214,14 +316,8 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
         rememberModel(nextModelId);
         return;
       }
-      const configResult = await window.uwork.chat.modelConfig(nextModelId);
-      if (configResult.status !== 200 || typeof configResult.body.config !== "object") {
-        setModelNotice({ kind: "error", text: "切换未生效：无法读取模型配置" });
-        return;
-      }
-      const result = await window.uwork.chat.setModel({
-        sessionId, config: configResult.body.config as Record<string, unknown>,
-      });
+      // 只传 {model_id}；凭据配置留在内核（§4 chat:setModel）
+      const result = await window.uwork.chat.setModel({ sessionId, model_id: nextModelId });
       const presentation = modelSwitchPresentation(result);
       setModelNotice({
         kind: presentation.kind === "success" ? "success"
@@ -237,8 +333,9 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
     }
   };
 
-  const send = async (text: string) => {
-    if (!text.trim() || stream.running || switchingModel || draftSend.state.status === "creating") return;
+  const send = (text: string) => {
+    const trimmed = text.trim();
+    if (trimmed === "" || chat.isRequesting || roundRunning || editLocked) return;
     if (modelsQuery.isPending) {
       setModelNotice({ kind: "warning", text: "模型加载中，请稍候" });
       return;
@@ -247,111 +344,361 @@ export function Chat({ sessionId, agentId }: { sessionId: string | null; agentId
       setModelNotice({ kind: "warning", text: "模型目录暂不可达，请检查网络后重试" });
       return;
     }
-    if (modelId === null || !visibleModels.some(
-      (model) => model.model_id === modelId && model.is_available,
-    )) {
+    if (modelId === null || !visibleModels.some((model) => model.model_id === modelId && model.is_available)) {
       setModelNotice({ kind: "error", text: "暂无可用模型，暂时无法发送" });
       return;
     }
     setModelNotice(null);
-    if (draftIdRef.current === "") draftIdRef.current = crypto.randomUUID();
-    const result = sessionId === null
-      ? await draftSend.send({ draftId: draftIdRef.current, text, spaceId: spaceId ?? undefined, modelId })
-      : await window.uwork.chat.send({ sessionId, text });
-    if (result === null || result.status !== 200) {
-      if (sessionId !== null) {
-        const message = result?.code === "CHAT_RESULT_UNKNOWN"
-          ? "发送结果未知，可能已创建会话；请刷新会话列表确认，不要重复发送。"
-          : result === null ? "消息发送失败，请重试。" : chatSendMessage(result);
-        setStream((previous) => reduce(previous, { type: "TRANSPORT_ERROR", message }));
-      }
+    setEditTarget(null);
+    chat.send({
+      text: trimmed,
+      modelId,
+      attachmentIds: attachments.map((attachment) => attachment.attachment_id),
+      ...(attachments.length > 0 ? { attachments } : {}),
+      ...(effectiveSpaceId !== null ? { spaceId: effectiveSpaceId } : {}),
+    });
+    setValue("");
+    setAttachments([]);
+  };
+
+  /** 编辑重发确认（§9.1）：生成新 cmid 走独立桥成员；请求期间不乐观截断（store 不动，
+   * 稳定旧视图保留），不自动重试；accepted/pending 后恢复态横幅由 hook 接管。 */
+  const submitEdit = () => {
+    const text = value.trim();
+    if (editTarget === null || sessionId === null || text === "" || editLocked) return;
+    if (modelsQuery.isPending) {
+      setModelNotice({ kind: "warning", text: "模型加载中，请稍候" });
       return;
     }
-    setValue("");
-    setStream((previous) => appendUserMessage(previous, text));
-    if (sessionId === null && typeof result.session_id === "string" && typeof result.agent_id === "string") {
-      navigate(`/chat/${encodeURIComponent(result.session_id)}/${encodeURIComponent(result.agent_id)}`);
+    if (catalogUnavailable) {
+      setModelNotice({ kind: "warning", text: "模型目录暂不可达，请检查网络后重试" });
+      return;
+    }
+    if (modelId === null || !visibleModels.some((model) => model.model_id === modelId && model.is_available)) {
+      setModelNotice({ kind: "error", text: "暂无可用模型，暂时无法发送" });
+      return;
+    }
+    setModelNotice(null);
+    setEditBusy(true);
+    void chat.editAndResend({
+      sessionId,
+      targetMessageId: editTarget.messageId,
+      text,
+      modelId,
+      attachmentIds: attachments.map((attachment) => attachment.attachment_id),
+    }).then((outcome) => {
+      setEditBusy(false);
+      if (outcome === "error") {
+        // 失败保留编辑模式供用户调整，不自动重发（§9.1）
+        setModelNotice({ kind: "error", text: "编辑重发失败，请重试或取消编辑" });
+        return;
+      }
+      setValue("");
+      setEditTarget(null);
+    });
+  };
+
+  /** 滚动触顶探测：Bubble autoScroll 为列反向滚动容器（scrollTop 负坐标），距顶 gap 按方向换算；
+   * 在途守卫用 ref 同步置位，防同一批滚动事件重复发起（U-1）。 */
+  const maybeLoadEarlier = () => {
+    if (sessionId === null || !hasMore || editLocked || loadingEarlierRef.current) return;
+    if (chat.messages.length === 0) return;
+    const scrollBox = listRef.current?.querySelector<HTMLElement>(".ant-bubble-list-scroll-box") ?? null;
+    if (scrollBox === null) return;
+    const { scrollHeight, clientHeight, scrollTop } = scrollBox;
+    const reversed = getComputedStyle(scrollBox).flexDirection === "column-reverse";
+    const topGap = reversed ? scrollHeight - clientHeight + scrollTop : scrollTop;
+    if (topGap > LOAD_TOP_GAP_PX) return;
+    loadingEarlierRef.current = true;
+    anchorRef.current = { scrollTop, height: scrollHeight };
+    setLoadingEarlier(true);
+    void loadEarlier();
+  };
+
+  const loadEarlier = async () => {
+    if (sessionId === null || chat.messages.length === 0) return;
+    const firstOfficial = chat.messages.find((info) => (
+      !info.message.message_id.startsWith("local_") && !info.message.message_id.startsWith("placeholder_")
+    ));
+    if (firstOfficial === undefined) {
+      loadingEarlierRef.current = false;
+      setLoadingEarlier(false);
+      return;
+    }
+    try {
+      const result = await window.uwork.chat.history({ sessionId, before: firstOfficial.message.message_id });
+      if (result.status !== 200) {
+        setModelNotice({ kind: "error", text: "更早历史加载失败，请重试" });
+        return;
+      }
+      const page = fromHistory(result.body as SafeHistorySnapshot);
+      setHasMore(page.hasMore);
+      if (page.messages.length > 0) {
+        // 幂等前插：滚动事件可能在 store 提交前带旧游标重复触发，按 message_id 去重防重页
+        chat.setMessages((prev) => {
+          const known = new Set(prev.map((info) => info.message.message_id));
+          const fresh = page.messages.filter((info) => !known.has(info.message.message_id));
+          return [...fresh, ...prev];
+        });
+      } else {
+        anchorRef.current = null; // 空页放弃锚定，防陈旧基准误校正
+      }
+    } finally {
+      loadingEarlierRef.current = false;
+      setLoadingEarlier(false);
     }
   };
 
+  // 进入会话且首批消息落地后做一次触顶探测：内容不足一屏或已处顶部时自动补齐更早历史（IM 式，每会话一次）
+  useEffect(() => {
+    if (sessionId === null || probedSessionRef.current === sessionId) return;
+    if (chat.messages.length === 0) return;
+    probedSessionRef.current = sessionId;
+    maybeLoadEarlier();
+  }, [sessionId, chat.messages]);
+
+  // 前插锚定校正（浏览器实测口径）：列反向容器（Bubble autoScroll）scrollTop 为距底坐标，
+  // 顶部前插不改变既有内容的距底位置，视口天然稳定，无需也不得回拨（回拨会把视口拖向顶）；
+  // 常规坐标容器才按 scrollHeight 差值回补 scrollTop。用户在加载窗口内已手动滚动则放弃校正。
+  useEffect(() => {
+    const anchor = anchorRef.current;
+    if (anchor === null) return;
+    anchorRef.current = null;
+    const scrollBox = listRef.current?.querySelector<HTMLElement>(".ant-bubble-list-scroll-box") ?? null;
+    if (scrollBox === null) return;
+    if (scrollBox.scrollTop !== anchor.scrollTop) return;
+    const delta = scrollBox.scrollHeight - anchor.height;
+    if (delta === 0) return;
+    const reversed = getComputedStyle(scrollBox).flexDirection === "column-reverse";
+    if (!reversed) scrollBox.scrollTop = scrollBox.scrollTop + delta;
+    else maybeLoadEarlier(); // 前插后仍在顶部则续读下一页（topGap 自增长，链式自终止）
+  }, [chat.messages]);
+
+  /** 决定集 → 对应权限块的 permission_request_id（decisions 只含内核安全三字段，B 修按
+   * tool_call_id 回查同 reply 的权限块）。 */
+  const requestIdsOfDecisions = (replyId: string, decisions: PermissionDecisionInput[]): string[] => {
+    const toolCallIds = new Set(decisions.map((decision) => decision.tool_call_id));
+    return chat.messages
+      .filter((info) => info.message.reply_id === replyId)
+      .flatMap((info) => info.message.blocks)
+      .filter((block) => block.type === "permission" && toolCallIds.has(block.tool_call_id))
+      .map((block) => (block.type === "permission" ? block.permission_request_id : ""))
+      .filter((id) => id !== "");
+  };
+  const markSubmitted = (replyId: string, requestIds: string[]): void => {
+    if (replyId === "" || requestIds.length === 0) return;
+    setSubmittedByReply((prev) => {
+      const merged = new Set([...(prev[replyId] ?? []), ...requestIds]);
+      return { ...prev, [replyId]: [...merged] };
+    });
+  };
+  const clearSubmitted = (replyId: string): void => {
+    setSubmittedByReply((prev) => {
+      if (prev[replyId] === undefined) return prev;
+      const next = { ...prev };
+      delete next[replyId];
+      return next;
+    });
+  };
+
+  // C-1：内核 resume 恒 HTTP 200，按 body.status 体态分支；失败体态清空该 reply 的已提交
+  // 集合并提示，不滞留「已派发」（复审 P2-2 口径延续到体态层）。
+  const submitDecisions = async (decisions: PermissionDecisionInput[]): Promise<void> => {
+    if (sessionId === null || agentId === null || visibleReplyId === null) return;
+    const replyId = visibleReplyId;
+    const result = await chat.resume({
+      session_id: sessionId, agent_id: agentId, reply_id: replyId, decisions,
+    });
+    const outcome = resumeOutcomeOf(result);
+    if (outcome.kind === "accepted") {
+      markSubmitted(replyId, requestIdsOfDecisions(replyId, decisions));
+      return;
+    }
+    if (outcome.kind === "waiting_admission") {
+      markSubmitted(replyId, requestIdsOfDecisions(replyId, decisions));
+      setSavedDecisions({ replyId, decisions }); // 准入重试复用同一组决定
+      return;
+    }
+    clearSubmitted(replyId);
+    setModelNotice({
+      kind: "error",
+      text: outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
+        : outcome.kind === "interrupted" ? "本轮已打断"
+        : "决定提交失败，请重试或打断本轮",
+    });
+  };
+
+  const retryAdmission = () => {
+    if (savedDecisions === null || sessionId === null || agentId === null) return;
+    const { replyId, decisions } = savedDecisions;
+    void (async () => {
+      const result = await chat.resume({
+        session_id: sessionId, agent_id: agentId, reply_id: replyId, decisions,
+      });
+      const outcome = resumeOutcomeOf(result);
+      if (outcome.kind === "accepted" || outcome.kind === "waiting_admission") {
+        // waiting_admission 保持 savedDecisions，准入恢复后可再重试
+        markSubmitted(replyId, requestIdsOfDecisions(replyId, decisions));
+        return;
+      }
+      // 重试失败不滞留「已派发」并给出反馈，与 submitDecisions 失败路径对齐（复审 P2-2）
+      clearSubmitted(replyId);
+      setModelNotice({
+        kind: "error",
+        text: outcome.kind === "conflict" ? "权限校验冲突，请重新确认后重试"
+          : outcome.kind === "interrupted" ? "本轮已打断"
+          : "准入重试失败，请稍后重试或打断本轮",
+      });
+    })();
+  };
+
+  // 重新编辑：目标文字载入输入区进入 edit 模式＋覆盖提示；取消恢复旧视图，不调后端（§9.1）
+  const startEdit = (text: string, targetMessageId: string) => {
+    setEditTarget({ messageId: targetMessageId, text });
+    setValue(text);
+  };
+  const cancelEdit = () => {
+    if (editTarget !== null) setValue("");
+    setEditTarget(null);
+  };
+
+  const refreshAttachments = useCallback((result: { status: number; body?: { attachments?: AttachmentView[] } }): void => {
+    if (result.status === 200 && Array.isArray(result.body?.attachments)) setAttachments(result.body?.attachments ?? []);
+  }, []);
+
+  const attachmentActions = {
+    onConfirmAdd: (attachmentId: string) => { void window.uwork.attachments?.confirmAdd?.(attachmentId).then(refreshAttachments); },
+    onPreview: (attachmentId: string) => { void window.uwork.attachments?.confirmPreview?.(attachmentId).then(refreshAttachments); },
+    onSystemOpen: (attachmentId: string) => { void window.uwork.attachments?.confirmSystemOpen?.(attachmentId).then(refreshAttachments); },
+    onRemove: (attachmentId: string) => { void window.uwork.attachments?.remove?.(attachmentId).then(refreshAttachments); },
+    onReselect: () => { void window.uwork.attachments?.pick?.().then(refreshAttachments); },
+  };
+
+  const assistantExtras = (message: ChatMessage) => {
+    const blocks = message.blocks.filter((block) => block.type === "permission");
+    const pending = blocks.filter((block) => (
+      block.state === "pending" || block.state === "submitting" || block.state === "denied"
+    ));
+    // B 修：submitting 按请求派生——pending 块全部在本轮已成功提交集合内才算提交中
+    const submitting = pending.length > 0
+      && pending.every((block) => submittedRequestIds.has(block.permission_request_id));
+    const billing = message.billing as RoundSummary | undefined;
+    return {
+      lifecycle: message.lifecycle,
+      ...(billing !== undefined ? { billing } : {}),
+      onRoundRefresh: billing !== undefined && visibleReplyId !== null
+        ? () => refreshRound(message.reply_id ?? visibleReplyId)
+        : undefined,
+      permissionSlots: pending.length > 0 && message.reply_id === visibleReplyId
+        ? (
+          <PermissionCard
+            blocks={pending}
+            submitting={submitting}
+            onSubmit={(decisions) => submitDecisions(decisions)}
+            onInterrupt={() => void chat.stop()}
+          />
+        )
+        : undefined,
+    };
+  };
+
   return (
-    <XProvider>
-      <div className="uw-chat">
-        <div className="uw-chat-head uw-drag">
-          <span className={`uw-chat-dot${stream.running ? "" : " uw-chat-dot-idle"}`} aria-hidden="true" />
-          <span className="uw-chat-title">{sessionId === null ? "新会话" : currentSession?.name || "新会话"}</span>
-          {sessionId !== null && (
-            <span className="uw-chat-head-meta">
-              {headerModel && (
-                <ModelIcon
-                  iconUrl={headerIconUrl}
-                  custom={headerModel.source === "custom"}
-                  size={16}
-                />
-              )}
-              {headerModelId || "模型未知"} · {selectedSpace?.name ?? DEFAULT_SPACE_LABEL} · {stream.running ? "运行中" : stream.awaitingConfirmation ? "等待工具确认" : "空闲"}
-            </span>
-          )}
-        </div>
-        <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>
-          <div className="uw-chat-col">
-            {hasMore && (
-              <Button size="small" loading={loadingEarlier} onClick={() => void loadEarlier()}>
-                加载更早消息
-              </Button>
+    <div className="uw-chat">
+      <div className="uw-chat-head uw-drag">
+        <span className={`uw-chat-dot${roundRunning ? "" : " uw-chat-dot-idle"}`} aria-hidden="true" />
+        <span className="uw-chat-title">{sessionId === null ? "新会话" : currentSession?.name || "新会话"}</span>
+        {sessionId !== null && (
+          <span className="uw-chat-head-meta">
+            {headerModel && (
+              <ModelIcon
+                iconUrl={headerIconUrl}
+                custom={headerModel.source === "custom"}
+                size={16}
+              />
             )}
-            {stream.items.length === 0 ? (
-              <div aria-label="新会话空态" className="uw-chat-empty">
-                <Welcome variant="borderless" icon={<ThunderboltOutlined />}
-                  title={greeting()} description="输入内容，或从下面的问题开始。" />
-                <Prompts title="预置问题" items={PRESET_QUESTIONS} vertical
-                  onItemClick={(info: { data: { label?: unknown } }) => {
-                    const label = info.data.label;
-                    if (typeof label === "string") setValue(label);
-                  }} />
-              </div>
-            ) : (
-              <ChatView items={stream.items} running={stream.running} />
-            )}
-            {sessionId !== null && stream.replyId !== null && <Link className="uw-round-cost" to="/billing?tab=usage">消耗明细</Link>}
-          </div>
-        </div>
-        <ChatComposer
-          value={value} onChange={setValue} onSubmit={(text) => void send(text)}
-          onInterrupt={() => {
-            if (sessionId !== null && agentId !== null) {
-              void window.uwork.chat.interrupt(sessionId, agentId);
-            }
-          }}
-          models={visibleModels} modelId={modelId} onModelChange={(next) => void changeModel(next)}
-          spaces={pickerSpaces} spaceId={effectiveSpaceId} onSpaceChange={setSpaceId}
-          onSpacesChanged={() => {
-            void spacesQuery.refetch();
-            invalidateSidebar(queryClient);
-          }}
-          spacesLoading={spacesQuery.isPending} spacesLoadError={spacesQuery.isError}
-          onSpacesRetry={() => void spacesQuery.refetch()}
-          spaceLocked={sessionId !== null} running={stream.running}
-          awaitingConfirmation={stream.awaitingConfirmation} modelSwitching={switchingModel}
-          catalogUnavailable={catalogUnavailable} loading={modelsQuery.isPending}
-          policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
-        />
-        <ModelManagementModal open={modelManageOpen} onClose={() => setModelManageOpen(false)} />
-        {modelNotice !== null && (
-          <Typography.Text className="uw-chat-model-notice" type={modelNotice.kind === "error" ? "danger" : "secondary"}>
-            {modelNotice.text}
+            {historyModelId ?? currentSession?.model ?? modelId ?? "模型未知"}
+            {" · "}
+            {selectedSpace?.name ?? "任务默认工作空间"}
+            {" · "}
+            {editLocked ? editLockLabel : roundRunning ? (awaitingPermission ? "等待工具确认" : waitingAdmission ? "等待可用名额" : "运行中") : "空闲"}
+          </span>
+        )}
+        {editLocked && (
+          <Typography.Text type="warning" role="status" className="uw-chat-editing-banner">
+            {editLockLabel}
           </Typography.Text>
         )}
-        {draftSend.state.status === "create_failed" && (
-          <div className="uw-chat-send-retry" role="alert">
-            <Typography.Text type="danger">{draftSend.state.result === null ? "会话创建失败，请重试。" : chatSendMessage(draftSend.state.result)}</Typography.Text>
-            <Button size="small" onClick={() => void draftSend.retry()}>重试</Button>
-          </div>
-        )}
-        {draftSend.state.status === "create_unknown" && (
-          <Typography.Text type="warning" role="alert">发送结果未知，可能已创建会话；请刷新会话列表确认，不要重复发送。</Typography.Text>
-        )}
       </div>
-    </XProvider>
+      <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>
+        <div className="uw-chat-col" ref={listRef}>
+          {loadingEarlier && (
+            <div className="uw-chat-earlier-status" role="status">正在加载更早消息…</div>
+          )}
+          {sessionId === null && messages.length === 0 ? (
+            <div aria-label="新会话空态" className="uw-chat-empty">
+              <Welcome variant="borderless" icon={<ThunderboltOutlined />}
+                title={greeting()} description="输入内容，或从下面的问题开始。" />
+              <Prompts title="预置问题" items={PRESET_QUESTIONS} vertical
+                onItemClick={(info: { data: { label?: unknown } }) => {
+                  const label = info.data.label;
+                  if (typeof label === "string") setValue(label);
+                }} />
+            </div>
+          ) : (
+            <EditGateContext.Provider value={editLocked}>
+              <ChatView
+                messages={messages}
+                assistantExtras={assistantExtras}
+                attachmentActions={attachmentActions}
+                onListScroll={() => maybeLoadEarlier()}
+                onUserAction={(action, item) => {
+                  if (action === "copy") return; // 复制在 UserMessageView 内处理
+                  if (editLocked) return; // 编辑流/恢复态期间禁用再编辑（§9.1）
+                  const text = item.blocks.filter((block) => block.type === "text")
+                    .map((block) => (block.type === "text" ? block.markdown : "")).join("\n");
+                  startEdit(text, item.message_id);
+                }}
+              />
+            </EditGateContext.Provider>
+          )}
+        </div>
+      </div>
+      <ChatComposer
+        value={value} onChange={setValue}
+        onSubmit={(text) => (editTarget !== null ? submitEdit() : send(text))}
+        onInterrupt={() => void chat.stop()}
+        models={visibleModels} modelId={modelId} onModelChange={(next) => void changeModel(next)}
+        spaces={pickerSpaces} spaceId={effectiveSpaceId} onSpaceChange={setSpaceId}
+        onSpacesChanged={() => {
+          void spacesQuery.refetch();
+          invalidateSidebar(queryClient);
+        }}
+        spacesLoading={spacesQuery.isPending} spacesLoadError={spacesQuery.isError}
+        onSpacesRetry={() => void spacesQuery.refetch()}
+        spaceLocked={sessionId !== null}
+        running={roundRunning && !awaitingPermission && !waitingAdmission}
+        awaitingConfirmation={awaitingPermission}
+        waitingAdmission={waitingAdmission}
+        admissionRetry={savedDecisions !== null ? retryAdmission : undefined}
+        // 编辑流/恢复态禁发送（loading 复用：发送按钮保持可访问名且置灰，不换成打断）
+        loading={modelsQuery.isPending || editBusy || editLocked}
+        editingHint={editTarget !== null ? "重新发送将覆盖此消息之后的回复。" : null}
+        onCancelEdit={cancelEdit}
+        attachments={attachments}
+        onAttachmentPick={() => { void window.uwork.attachments?.pick?.().then(refreshAttachments); }}
+        onAttachmentRemove={(attachmentId) => {
+          void window.uwork.attachments?.remove?.(attachmentId).then(refreshAttachments);
+        }}
+        modelSwitching={switchingModel}
+        catalogUnavailable={catalogUnavailable}
+        policySpace={selectedSpace} onManageModels={() => setModelManageOpen(true)}
+      />
+      <ModelManagementModal open={modelManageOpen} onClose={() => setModelManageOpen(false)} />
+      {modelNotice !== null && (
+        <Typography.Text className="uw-chat-model-notice" type={modelNotice.kind === "error" ? "danger" : "secondary"}>
+          {modelNotice.text}
+        </Typography.Text>
+      )}
+    </div>
   );
 }

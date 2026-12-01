@@ -2,11 +2,11 @@ import { EllipsisOutlined, PlusOutlined, StopOutlined } from "@ant-design/icons"
 import { Conversations } from "@ant-design/x";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Drawer, Input, Modal, Typography, message } from "antd";
-import { useState, type ComponentProps, type KeyboardEvent } from "react";
+import { useCallback, useState, type ComponentProps, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { detailOf, type SidebarSessionView, type SidebarSpaceView } from "../api";
+import { deleteBlockLabel, deleteBlockedMessage } from "../copy/errors";
 import { SPACE_GROUP_IDS, SPACE_GROUP_LABELS } from "../copy/labels";
-import { useChatDraft } from "../useChatDraft";
 import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
 import { FolderPanel } from "../pages/settings/FolderPanel";
 import { WorkspaceIcon } from "./WorkspaceIcon";
@@ -41,7 +41,12 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
-  const startDraft = useChatDraft();
+  // 新会话＝导航到草稿视图并经 router state 携带 spaceId（工作空间行选中态沿用）；草稿由 /chat 自持（§6.2）
+  const startDraft = useCallback((options?: { spaceId?: string }) => {
+    navigate(options?.spaceId !== undefined ? "/chat" : "/chat", {
+      ...(options?.spaceId !== undefined ? { state: { spaceId: options.spaceId } } : {}),
+    });
+  }, [navigate]);
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   // 分组顺序：工作空间在上、最近任务在下（2026-11-29 用户裁定）
   const [expandedKeys, setExpandedKeys] = useState<string[]>([SPACE_GROUP_IDS.workspaces, SPACE_GROUP_IDS.recentTasks]);
@@ -52,8 +57,15 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   const [metaSpace, setMetaSpace] = useState<SidebarSpaceView | null>(null);
   const [folderSpace, setFolderSpace] = useState<SidebarSpaceView | null>(null);
   const [archiveSpaceTarget, setArchiveSpaceTarget] = useState<SidebarSpaceView | null>(null);
+  const [deleteSpaceTarget, setDeleteSpaceTarget] = useState<SidebarSpaceView | null>(null);
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<SidebarSessionView | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const { data, isPending, error, refetch } = useSidebarSessions();
+  // 当前打开会话与草稿归属空间（供删除善后路由；先于 mutation 钩子求值）
+  const currentSession = /^\/chat\/([^/]+)\/([^/]+)/.exec(location.pathname)?.[1] ?? null;
+  const draftSpaceId = location.pathname === "/chat"
+    ? (location.state as { spaceId?: string } | null)?.spaceId ?? null
+    : null;
   const renameSpace = useMutation({
     mutationFn: (input: { id: string; name: string }) =>
       window.uwork.workspace.update(input.id, { name: input.name }),
@@ -96,6 +108,45 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     },
     onError: () => message.error("会话归档失败，请重试"),
   });
+  // —— 永久删除（T18；§14.6 界面善后）：204 成功后刷新侧栏/归档清单；本地置灰只是投影，
+  // 最终资格裁决在删除端点（blocked→409 extra.reason，可重试失败→503）。 ——
+  const invalidateAfterDelete = () => {
+    invalidateSidebar(queryClient);
+    void queryClient.invalidateQueries({ queryKey: ["account", accountId, "workspaces"] });
+    void queryClient.invalidateQueries({ queryKey: ["account", accountId, "workspace"] });
+  };
+  const deleteSession = useMutation({
+    mutationFn: (sessionId: string) => window.uwork.workspace.deleteSession(sessionId),
+    onSuccess: (outcome, sessionId) => {
+      if (outcome.status === 204) {
+        message.success("任务已永久删除");
+        invalidateAfterDelete();
+        // 删除当前打开任务：交 ChatWorkspace 走同一套清场（abort/关 relay/清 store/释放 owner）
+        if (sessionId === currentSession) {
+          navigate("/chat", { state: { releaseSessionId: sessionId } });
+        }
+      } else {
+        message.error(deleteBlockedMessage(outcome));
+      }
+    },
+    onError: () => message.error("任务删除失败，请重试"),
+  });
+  const deleteSpace = useMutation({
+    mutationFn: (spaceId: string) => window.uwork.workspace.deleteSpace(spaceId),
+    onSuccess: (outcome, spaceId) => {
+      if (outcome.status === 204) {
+        message.success("工作空间已永久删除");
+        invalidateAfterDelete();
+        // 删除草稿所在空间：清空草稿 owner 与附件（pending 守卫在 hook 内）
+        if (draftSpaceId === spaceId) {
+          navigate("/chat", { state: { releaseSpaceId: spaceId } });
+        }
+      } else {
+        message.error(deleteBlockedMessage(outcome));
+      }
+    },
+    onError: () => message.error("工作空间删除失败，请重试"),
+  });
 
   if (collapsed) return null;
   if (isPending) return <div className="uw-tree" aria-label="会话与空间列表">会话列表加载中…</div>;
@@ -111,11 +162,6 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
   }
 
   const view = data ?? EMPTY_VIEW;
-  const currentSession = /^\/chat\/([^/]+)\/([^/]+)/.exec(location.pathname)?.[1] ?? null;
-  // 新会话草稿经 router state 携带 spaceId（见 useChatDraft）：草稿所在的工作空间行呈选中态
-  const draftSpaceId = location.pathname === "/chat"
-    ? (location.state as { spaceId?: string } | null)?.spaceId ?? null
-    : null;
   const waiting = allSessions(view).find((session) =>
     session.session_id === currentSession && session.status === "awaiting_confirmation");
 
@@ -217,7 +263,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
               aria-label={`在工作空间 ${space.name} 新建任务`}
               onClick={(event) => {
                 event.stopPropagation();
-                void startDraft({ spaceId: space.space_id });
+                startDraft({ spaceId: space.space_id });
               }}
             >
               <IconNewTask />
@@ -248,8 +294,10 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           },
           { key: "meta", label: "图标与颜色", onClick: () => setMetaSpace(space) },
           { key: "folders", label: "文件夹", onClick: () => setFolderSpace(space) },
-          // 破坏性操作用危险项（红色）与普通操作区分
+          // 破坏性操作用危险项（红色）与普通操作区分；「删除」排「归档」后（T18）。
+          // 组织空间/默认空间不在侧栏投影（composeSidebar 只收 normal 活跃空间），天然无删除入口
           { key: "archive", label: "归档", danger: true, onClick: () => setArchiveSpaceTarget(space) },
+          { key: "delete", label: "删除", danger: true, onClick: () => setDeleteSpaceTarget(space) },
         ],
         trigger: (
           <Button size="small" type="text" className="uw-row-menu" icon={<EllipsisOutlined />}
@@ -260,9 +308,18 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     const session = allSessions(view).find((item) => item.session_id === conversation.key);
     if (session === undefined) return { items: [] };
     // 「迁移到工作空间」已于 2026-11-29 用户裁定整链下线（界面入口、IPC 与内核端点一并移除）
+    // 本地 delete_block_reason 非空＝入口置灰并显示原因（in_flight/editing/settling；§14.6）
+    const blockReason = session.delete_block_reason ?? null;
     return {
       items: [
         { key: "archive", label: "归档", danger: true, onClick: () => archiveSession.mutate(session.session_id) },
+        {
+          key: "delete",
+          label: blockReason !== null ? `删除（${deleteBlockLabel(blockReason)}）` : "删除",
+          danger: true,
+          disabled: blockReason !== null,
+          onClick: () => setDeleteSessionTarget(session),
+        },
       ],
       trigger: (
         <Button size="small" type="text" className="uw-row-menu" icon={<EllipsisOutlined />}
@@ -336,6 +393,44 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
         destroyOnHidden
       >
         只归档空间，不删除磁盘文件。
+      </Modal>
+      <Modal
+        open={deleteSpaceTarget !== null}
+        title="永久删除工作空间"
+        okText="永久删除"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+        cancelButtonProps={{ autoFocus: true }}
+        confirmLoading={deleteSpace.isPending}
+        onOk={async () => {
+          if (deleteSpaceTarget === null) return;
+          await deleteSpace.mutateAsync(deleteSpaceTarget.space_id);
+          setDeleteSpaceTarget(null);
+        }}
+        onCancel={() => setDeleteSpaceTarget(null)}
+        destroyOnHidden
+      >
+        {/* 普通危险确认：不输入空间名称；文案含任务数、记忆清理与磁盘边界（§14.6） */}
+        <p>将永久删除该空间及其中 {deleteSpaceTarget?.session_count ?? deleteSpaceTarget?.sessions.length ?? 0} 个任务，删除后不可恢复。</p>
+        <p>空间的记忆目录会一并清理；用户磁盘文件不会被删除。</p>
+      </Modal>
+      <Modal
+        open={deleteSessionTarget !== null}
+        title="永久删除任务"
+        okText="永久删除"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+        cancelButtonProps={{ autoFocus: true }}
+        confirmLoading={deleteSession.isPending}
+        onOk={async () => {
+          if (deleteSessionTarget === null) return;
+          await deleteSession.mutateAsync(deleteSessionTarget.session_id);
+          setDeleteSessionTarget(null);
+        }}
+        onCancel={() => setDeleteSessionTarget(null)}
+        destroyOnHidden
+      >
+        将永久删除该任务「{deleteSessionTarget === null ? "" : sessionLabel(deleteSessionTarget)}」及全部对话记录，且不可恢复。
       </Modal>
       <Drawer
         open={folderSpace !== null}

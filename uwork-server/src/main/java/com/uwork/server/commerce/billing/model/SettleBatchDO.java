@@ -1,26 +1,31 @@
 package com.uwork.server.commerce.billing.model;
 
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
 
-/** business 表行领域模型（包结构整改 T4：原 SettleBatchDO）。 */
+/**
+ * business_settle_batch 行领域模型（V10 轮契约扩列：session_id/execution_state/state_version/
+ * closing_since，2026-11-29 聊天窗口重设计；软件设计 §5.5.1）。财务状态机 status 仍为
+ * open→closing→closed；execution_state 为顶层执行状态（容量释放以其为准），state_version 为
+ * 其乐观锁版本；session_id 为轮所属官方会话（历史行可空），closing_since 为进入 closing 时刻；
+ * lastActivityAt 即 last_activity_at（轮读 updated_at 数据源）。
+ */
 public record SettleBatchDO(
 
             String replyId,
             String accountId,
             String deviceId,
             String authSessionId,
+            String sessionId,
             String spaceId,
             String ownerType,
             String ownerId,
             Integer membershipVersion,
             String quotaPeriod,
             String status,
+            String executionState,
+            long stateVersion,
+            Instant closingSince,
             String stopReason,
             int rateVersion,
             int rulesVersion,
@@ -32,4 +37,5 @@ public record SettleBatchDO(
             String finishedReason,
             Instant openedAt,
             Instant expiresAt,
+            Instant lastActivityAt,
             Instant settledAt) {}

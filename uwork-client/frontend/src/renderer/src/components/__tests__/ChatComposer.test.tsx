@@ -58,7 +58,7 @@ describe("ChatComposer", () => {
   it("多行文本域支持 Enter 发送、Shift+Enter 换行", async () => {
     const submit = vi.fn();
     wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a" onSubmit={submit} />);
-    const input = screen.getByPlaceholderText("输入内容");
+    const input = screen.getByPlaceholderText("输入问题或任务");
     expect(input.tagName).toBe("TEXTAREA");
     await userEvent.type(input, "你好");
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
@@ -70,14 +70,14 @@ describe("ChatComposer", () => {
   it("空输入按 Enter 不提交", () => {
     const submit = vi.fn();
     wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a" onSubmit={submit} />);
-    fireEvent.keyDown(screen.getByPlaceholderText("输入内容"), { key: "Enter" });
+    fireEvent.keyDown(screen.getByPlaceholderText("输入问题或任务"), { key: "Enter" });
     expect(submit).not.toHaveBeenCalled();
   });
 
   it("输入法组合回车不提交", () => {
     const submit = vi.fn();
     wrapper(<StatefulComposer value="你好" onSubmit={submit} />);
-    const input = screen.getByPlaceholderText("输入内容");
+    const input = screen.getByPlaceholderText("输入问题或任务");
     fireEvent.compositionStart(input);
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229, isComposing: true });
     fireEvent.compositionEnd(input);
@@ -98,7 +98,7 @@ describe("ChatComposer", () => {
       onSubmit={submit} catalogUnavailable />);
     expect(screen.getByRole("button", { name: "模型目录暂不可达" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
-    const input = screen.getByPlaceholderText("输入内容");
+    const input = screen.getByPlaceholderText("输入问题或任务");
     await userEvent.type(input, "测试");
     await userEvent.keyboard("{Enter}");
     expect(submit).not.toHaveBeenCalled();
@@ -139,6 +139,8 @@ describe("ChatComposer", () => {
     );
     expect(css).not.toMatch(/--uw-radius-surface|outline|ant-sender-actions-btn/);
     expect(css).toContain("--uw-radius-xl");
+    expect(css).toMatch(/\.uw-composer-shell\s*\{[^}]*padding:\s*var\(--uw-space-3\)/s);
+    expect(css).toMatch(/textarea::placeholder\s*\{[^}]*color:\s*var\(--uw-text-quaternary\)/s);
     expect(css).toMatch(/\.uw-composer-shell:focus-within\s*\{[^}]*--uw-action-ring/s);
   });
 
@@ -159,11 +161,23 @@ describe("ChatComposer", () => {
     expect(screen.getByLabelText("工作空间")).toBeDisabled();
   });
 
+  it("附件添加按钮位于底部工具行左端（与工作空间选择器同行）", () => {
+    const pick = vi.fn();
+    wrapper(<ChatComposer {...baseProps} onAttachmentPick={pick} attachments={[]} />);
+    const add = screen.getByRole("button", { name: "添加附件" });
+    const below = document.querySelector(".uw-composer-below") as HTMLElement;
+    expect(below.contains(add)).toBe(true); // 底部工具行
+    const wsChip = screen.getByRole("button", { name: "工作空间" });
+    expect(add.compareDocumentPosition(wsChip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // 左端在前
+    fireEvent.click(add);
+    expect(pick).toHaveBeenCalledTimes(1);
+  });
+
   it("全部控件可键盘到达", async () => {
     wrapper(<ChatComposer {...baseProps} models={[model("m-a")]} modelId="m-a"
       spaces={[pickerSpace("s1", "空间一")]} spaceId="s1" />);
     expect(screen.getByRole("button", { name: "工作空间" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "模型" })).toBeEnabled();
-    expect(screen.getByPlaceholderText("输入内容").tabIndex).toBe(0);
+    expect(screen.getByPlaceholderText("输入问题或任务").tabIndex).toBe(0);
   });
 });

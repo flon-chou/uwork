@@ -1,0 +1,339 @@
+"""AgentScope 2.0.12 官方非流式 ASGI 客户端。"""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Any
+
+import httpx
+from agentscope.message import Msg, TextBlock
+
+from uwork_kernel.identity import sign_ticket
+from uwork_kernel.model_config import platform_credential_data
+from uwork_kernel.runtime_auth import GATEWAY_TOKEN_PLACEHOLDER
+
+_ALLOWED_METHOD_PATHS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/agent/"),
+        ("POST", "/agent/"),
+        ("GET", "/credential/"),
+        ("POST", "/credential/"),
+        ("PATCH", "/credential/{id}"),
+        ("GET", "/sessions/"),
+        ("POST", "/sessions/"),
+        ("GET", "/sessions/{id}/messages"),
+        ("GET", "/sessions/{id}/status"),
+        ("PATCH", "/sessions/{id}"),
+        ("DELETE", "/sessions/{id}"),
+        ("POST", "/chat/"),
+        ("GET", "/chat/queue"),
+    }
+)
+
+
+class OfficialClientError(RuntimeError):
+    """官方调用失败；保留 HTTP 状态供产品错误映射。"""
+
+    def __init__(self, message: str, *, status_code: int = 502) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class OfficialClient:
+    """仅经同进程 ASGI 调用公开路由，不自建官方服务平行实现。"""
+
+    def __init__(
+        self,
+        app: Any,
+        account_id: str,
+        *,
+        ticket: str | None = None,
+        secret: bytes | None = None,
+    ) -> None:
+        if ticket is None and secret is None:
+            raise ValueError("OfficialClient 需要有效票据或签发密钥")
+        self._app = app
+        self._account_id = account_id
+        self._ticket = ticket
+        self._secret = secret
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json: dict[str, Any] | None = None,
+        expected: tuple[int, ...] = (200,),
+    ) -> dict[str, Any]:
+        route = _route_key(method, path)
+        if (method, route) not in _ALLOWED_METHOD_PATHS:
+            raise OfficialClientError(f"官方客户端不允许调用 {method} {path}", status_code=400)
+        headers = {"x-user-id": self._account_id}
+        ticket = self._ticket or (
+            sign_ticket(self._secret or b"", self._account_id) if self._secret else None
+        )
+        if ticket is not None:
+            headers["x-uwork-kernel-ticket"] = ticket
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=self._app),
+                base_url="http://kernel",
+                trust_env=False,
+                timeout=30,
+            ) as client:
+                response = await client.request(
+                    method, path, params=params, json=json, headers=headers
+                )
+        except httpx.TimeoutException as exc:
+            raise OfficialClientError("官方调用超时，结果未知") from exc
+        except httpx.HTTPError as exc:
+            raise OfficialClientError("官方调用失败，结果未知") from exc
+        if response.status_code not in expected:
+            raise OfficialClientError(
+                f"官方调用返回 {response.status_code}", status_code=response.status_code
+            )
+        return dict(response.json()) if response.content else {}
+
+    async def list_agents(self) -> list[str]:
+        body = await self._request("GET", "/agent/")
+        return [str(item["id"]) for item in body.get("agents", []) if item.get("id")]
+
+    async def ensure_agent(self, name: str = "专家工作台") -> str:
+        body = await self._request("GET", "/agent/")
+        found = _agent_id(body, name)
+        if found:
+            return found
+        try:
+            created = await self._request("POST", "/agent/", json={"name": name}, expected=(201,))
+        except OfficialClientError:
+            found = _agent_id(await self._request("GET", "/agent/"), name)
+            if found:
+                return found
+            raise
+        found = str(created.get("agent_id", ""))
+        if found:
+            return found
+        found = _agent_id(await self._request("GET", "/agent/"), name)
+        if found:
+            return found
+        raise OfficialClientError("官方建 agent 响应缺少 agent_id")
+
+    def _credential_data(self, config: dict[str, Any]) -> dict[str, Any]:
+        if str(config["type"]) == "uwork_gateway_credential":
+            return platform_credential_data(str(config["credential_id"]), str(config["base_url"]))
+        return {
+            "type": str(config["type"]),
+            "name": "UWork BYOK Model Gateway",
+            "api_key": GATEWAY_TOKEN_PLACEHOLDER,
+            "base_url": str(config["base_url"]),
+        }
+
+    async def ensure_credential(self, config: dict[str, Any]) -> str:
+        credential_id = str(config["credential_id"])
+        body = await self._request("GET", "/credential/")
+        credentials = body.get("credentials", [])
+        existing = next(
+            (item for item in credentials if str(item.get("id")) == credential_id), None
+        )
+        if existing is None and str(config["type"]) == "uwork_gateway_credential":
+            existing = next(
+                (
+                    item
+                    for item in credentials
+                    if item.get("data", {}).get("type") == "uwork_gateway_credential"
+                    and item.get("data", {}).get("name") == "UWork Model Gateway"
+                ),
+                None,
+            )
+        data = self._credential_data(config)
+        if existing is not None:
+            found_id = str(existing["id"])
+            if _credential_drifted(existing.get("data", {}), data):
+                await self._request("PATCH", f"/credential/{found_id}", json={"data": data})
+            return found_id
+        created = await self._request("POST", "/credential/", json={"data": data}, expected=(201,))
+        return str(created.get("credential_id", credential_id))
+
+    async def ensure_session(
+        self,
+        agent_id: str,
+        config: dict[str, Any],
+        workspace_id: str | None = None,
+    ) -> str:
+        payload: dict[str, Any] = {
+            "agent_id": agent_id,
+            "chat_model_config": _chat_config(config),
+        }
+        if workspace_id is not None:
+            payload["workspace_id"] = workspace_id
+        body = await self._request("POST", "/sessions/", json=payload, expected=(201,))
+        return str(body.get("session_id", ""))
+
+    async def list_sessions(self, agent_id: str) -> list[dict[str, Any]]:
+        body = await self._request("GET", "/sessions/", params={"agent_id": agent_id})
+        return [dict(item) for item in body.get("sessions", [])]
+
+    async def find_session(self, workspace_id: str) -> dict[str, Any] | None:
+        agents = await self._request("GET", "/agent/")
+        for agent in agents.get("agents", []):
+            agent_id = str(agent.get("id", ""))
+            if not agent_id:
+                continue
+            for view in await self.list_sessions(agent_id):
+                session = view.get("session", view)
+                if session.get("config", {}).get("workspace_id") == workspace_id:
+                    return dict(session)
+        return None
+
+    async def locate_session(self, session_id: str) -> dict[str, Any] | None:
+        """跨 agent 只读定位官方会话视图；Phase B snapshot/model switch 共用。"""
+        agents = await self._request("GET", "/agent/")
+        for agent in agents.get("agents", []):
+            agent_id = str(agent.get("id", ""))
+            if not agent_id:
+                continue
+            for view in await self.list_sessions(agent_id):
+                session = view.get("session", view)
+                if str(session.get("id")) == session_id:
+                    merged = dict(view)
+                    merged["agent_id"] = agent_id
+                    return merged
+        return None
+
+    async def send_chat(
+        self, agent_id: str, session_id: str, message: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            "/chat/",
+            json={"agent_id": agent_id, "session_id": session_id, "input": message},
+            expected=(200,),
+        )
+
+    async def queue(self, agent_id: str, session_id: str) -> list[dict[str, Any]]:
+        body = await self._request(
+            "GET", "/chat/queue", params={"agent_id": agent_id, "session_id": session_id}
+        )
+        return [dict(item) for item in body.get("items", [])]
+
+    async def status(self, agent_id: str, session_id: str) -> dict[str, Any]:
+        return await self._request(
+            "GET", f"/sessions/{session_id}/status", params={"agent_id": agent_id}
+        )
+
+    async def history(
+        self,
+        agent_id: str,
+        session_id: str,
+        *,
+        before: str | None = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"agent_id": agent_id, "limit": limit}
+        if before is not None:
+            params["before"] = before
+        return await self._request("GET", f"/sessions/{session_id}/messages", params=params)
+
+    async def patch_session(
+        self, agent_id: str, session_id: str, config: dict[str, Any]
+    ) -> dict[str, Any]:
+        return await self._request(
+            "PATCH",
+            f"/sessions/{session_id}",
+            params={"agent_id": agent_id},
+            json={"chat_model_config": _chat_config(config)},
+        )
+
+    async def delete_session(self, agent_id: str, session_id: str) -> None:
+        await self._request(
+            "DELETE",
+            f"/sessions/{session_id}",
+            params={"agent_id": agent_id},
+            expected=(204,),
+        )
+
+
+def _route_key(method: str, path: str) -> str:
+    if method not in ("GET", "POST", "PATCH", "DELETE"):
+        return path
+    parts = path.strip("/").split("/")
+    if len(parts) >= 2 and parts[0] == "sessions":
+        parts[1] = "{id}"
+    elif len(parts) >= 2 and parts[0] == "credential":
+        parts[1] = "{id}"
+    return "/" + "/".join(parts) + ("/" if path.endswith("/") else "")
+
+
+def _agent_id(body: dict[str, Any], name: str) -> str:
+    for item in body.get("agents", []):
+        if item.get("data", {}).get("name") == name:
+            return str(item.get("id", ""))
+    return ""
+
+
+def _chat_config(config: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": str(config["type"]),
+        "credential_id": str(config["credential_id"]),
+        "model": str(config["model"]),
+        "model_class": str(config.get("model_class", "")),
+        "parameters": dict(config.get("parameters", {})),
+    }
+
+
+def user_message(client_message_id: str, text: str, attachment_ids: list[str]) -> dict[str, Any]:
+    """显式 TextBlock 附件引用；块 ID 与 metadata 幂等键同时落库。"""
+    digest = hashlib.sha256(client_message_id.encode()).hexdigest()[:32]
+    texts = [text, *(f"attref_{attachment_id}" for attachment_id in attachment_ids)]
+    blocks: list[Any] = [
+        TextBlock(text=text, id=f"block_{digest}_{index}") for index, text in enumerate(texts)
+    ]
+    message = Msg(
+        name="user",
+        role="user",
+        id=f"msg_{digest}",
+        content=blocks,
+        metadata={"client_message_id": client_message_id},
+    )
+    return dict(message.model_dump(mode="json"))
+
+
+def history_message(history: dict[str, Any], client_message_id: str) -> dict[str, Any] | None:
+    """按官方 metadata 幂等键定位用户消息，不解析正文。"""
+    return next(
+        (
+            message
+            for message in history.get("messages", [])
+            if message.get("metadata", {}).get("client_message_id") == client_message_id
+        ),
+        None,
+    )
+
+
+def queue_evidence(queue: list[dict[str, Any]], client_message_id: str) -> str | None:
+    """按 metadata 幂等键在官方待发送队列中定位 queue_item。"""
+    for item in queue:
+        inputs = item.get("input", [])
+        if not isinstance(inputs, list):
+            inputs = [inputs]
+        if any(
+            msg.get("metadata", {}).get("client_message_id") == client_message_id
+            for msg in inputs
+        ):
+            return str(item["id"])
+    return None
+
+
+def reply_after(history: dict[str, Any], message: dict[str, Any]) -> str | None:
+    """官方历史中该用户消息之后第一条 assistant 消息 ID，即本轮 reply 定位。"""
+    messages = history.get("messages", [])
+    for item in messages[messages.index(message) + 1 :]:
+        if item.get("role") == "assistant":
+            return str(item.get("id"))
+    return None
+
+
+def _credential_drifted(current: dict[str, Any], authoritative: dict[str, Any]) -> bool:
+    keys = ("type", "name", "api_key", "base_url")
+    return any(str(current.get(key, "")) != str(authoritative.get(key, "")) for key in keys)

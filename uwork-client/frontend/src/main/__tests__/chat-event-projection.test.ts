@@ -1,0 +1,198 @@
+// 聊天窗口重设计 Task 10：renderer 安全事件投影（计划 §12 Step1；设计 §5.4）。
+// 红测核心：原始工具输入绝不过 IPC 边界；权限摘要/请求摘要与内核同规则。
+
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import {
+  createProjectionState,
+  projectRendererEvent,
+  requestDigestOf,
+} from "../chat-event-projection";
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+describe("原始工具载荷隔离", () => {
+  it("raw tool input never crosses the renderer IPC boundary", () => {
+    const state = createProjectionState();
+    const projected = projectRendererEvent({
+      type: "TOOL_CALL_DELTA", reply_id: "r1", tool_call_id: "t1",
+      tool_call_name: "Read", delta: '{"file_path":"/tmp/secret.txt"}',
+    }, state);
+
+    expect(projected).toEqual([]);
+    expect(JSON.stringify(projected)).not.toContain("/tmp/secret.txt");
+  });
+
+  it("TOOL_CALL_END 只发脱敏摘要，原始输入即清不残留", () => {
+    const state = createProjectionState();
+    projectRendererEvent({
+      type: "TOOL_CALL_START", reply_id: "r1", tool_call_id: "t1", tool_call_name: "Read",
+    }, state);
+    projectRendererEvent({
+      type: "TOOL_CALL_DELTA", reply_id: "r1", tool_call_id: "t1", delta: '{"file_path":"/tmp/a.txt"}',
+    }, state);
+    const projected = projectRendererEvent({ type: "TOOL_CALL_END", reply_id: "r1", tool_call_id: "t1" }, state);
+
+    expect(projected).toHaveLength(1);
+    expect(projected[0]).toMatchObject({
+      type: "CUSTOM:chat_tool_summary", tool_call_id: "t1", title: "读取文件",
+    });
+    expect(JSON.stringify(projected)).not.toContain("/tmp/a.txt");
+    // 输入即清：再次 END 不再产出携带旧输入的摘要
+    expect(projectRendererEvent({ type: "TOOL_CALL_END", reply_id: "r1", tool_call_id: "t1" }, state))
+      .toHaveLength(1);
+  });
+
+  it("TOOL_RESULT 文本增量不转发，END 只发状态摘要", () => {
+    const state = createProjectionState();
+    expect(projectRendererEvent({
+      type: "TOOL_RESULT_TEXT_DELTA", reply_id: "r1", tool_call_id: "t1", delta: "SECRET BODY",
+    }, state)).toEqual([]);
+    const projected = projectRendererEvent({
+      type: "TOOL_RESULT_END", reply_id: "r1", tool_call_id: "t1", state: "success",
+    }, state);
+    expect(projected).toHaveLength(1);
+    expect(projected[0]).toMatchObject({
+      type: "CUSTOM:chat_tool_result_summary", tool_call_id: "t1", state: "success",
+    });
+    expect(JSON.stringify(projected)).not.toContain("SECRET BODY");
+  });
+});
+
+describe("REQUIRE_USER_CONFIRM → chat_permission_request", () => {
+  const rawInput = '{"file_path":"/workspace/公文.docx"}';
+
+  it("只发安全字段；request_digest 与内核同规则；原始输入不出投影", () => {
+    const state = createProjectionState();
+    const projected = projectRendererEvent({
+      type: "REQUIRE_USER_CONFIRM", reply_id: "r1",
+      tool_calls: [{ type: "tool_call", id: "t1", name: "Write", input: rawInput, state: "asking" }],
+    }, state);
+
+    expect(projected).toHaveLength(1);
+    const digest = sha256(rawInput);
+    expect(projected[0]).toMatchObject({
+      type: "CUSTOM:chat_permission_request",
+      reply_id: "r1",
+      tool_call_id: "t1",
+      permission_request_id: sha256(`r1t1${digest}`),
+      title: "写入文件",
+      request_digest: digest,
+      expires_at: null,
+    });
+    const serialized = JSON.stringify(projected);
+    expect(serialized).not.toContain("/workspace/公文.docx");
+    expect(serialized).not.toContain('"input"');
+    expect(serialized).not.toContain("tool_calls");
+  });
+
+  it("request_digest 非法 JSON 时与内核同规则加 raw: 前缀", () => {
+    expect(requestDigestOf("not-json{")).toBe(`raw:not-json{`);
+    expect(requestDigestOf('{"a":1}')).toBe(sha256('{"a":1}'));
+  });
+
+  it("未知工具标题使用安全工具名，不拼接路径", () => {
+    const state = createProjectionState();
+    const projected = projectRendererEvent({
+      type: "REQUIRE_USER_CONFIRM", reply_id: "r1",
+      tool_calls: [{ type: "tool_call", id: "t9", name: "mystery_tool", input: '{"x":"/etc/passwd"}' }],
+    }, state);
+    expect(projected[0]).toMatchObject({ title: "mystery_tool" });
+    expect(JSON.stringify(projected)).not.toContain("/etc/passwd");
+  });
+});
+
+describe("REQUIRE_EXTERNAL_EXECUTION 与确认回执", () => {
+  it("外部执行只转发 reply_id，不转发 tool_calls", () => {
+    const projected = projectRendererEvent({
+      type: "REQUIRE_EXTERNAL_EXECUTION", reply_id: "r1",
+      tool_calls: [{ type: "tool_call", id: "t1", name: "Bash", input: "{}" }],
+    }, createProjectionState());
+    expect(projected).toEqual([
+      { type: "CUSTOM:chat_awaiting_external", name: "chat_awaiting_external", reply_id: "r1" },
+    ]);
+  });
+
+  it("USER_CONFIRM_RESULT 只留 type/reply_id 与被确认的 tool_call id 列表，丢弃 confirm_results（工具快照/决定值）", () => {
+    const projected = projectRendererEvent({
+      type: "USER_CONFIRM_RESULT", reply_id: "r1",
+      confirm_results: [
+        { tool_call: { id: "t1", name: "Read", input: "{\"path\":\"/secret\"}" }, confirmed: true, rules: [] },
+        { tool_call: { id: "t2", name: "Write", input: "{}" }, confirmed: false, rules: [] },
+      ],
+    }, createProjectionState());
+    expect(projected).toEqual([{ type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: ["t1", "t2"] }]);
+    expect(JSON.stringify(projected)).not.toContain("/secret");
+    expect(JSON.stringify(projected)).not.toContain("confirm_results");
+  });
+
+  it("USER_CONFIRM_RESULT 缺 confirm_results 时 tool_call_ids 为空数组（renderer 不翻转任何权限块）", () => {
+    const projected = projectRendererEvent(
+      { type: "USER_CONFIRM_RESULT", reply_id: "r1" }, createProjectionState());
+    expect(projected).toEqual([{ type: "USER_CONFIRM_RESULT", reply_id: "r1", tool_call_ids: [] }]);
+  });
+});
+
+describe("工具中文标题映射", () => {
+  it.each([
+    ["Read", "读取文件"], ["Write", "写入文件"], ["Edit", "编辑文件"],
+    ["Bash", "执行命令"], ["Grep", "搜索内容"], ["Glob", "查找文件"],
+    ["read_attachment", "读取附件"],
+  ])("%s → %s", (name, title) => {
+    const state = createProjectionState();
+    const projected = projectRendererEvent({
+      type: "TOOL_CALL_END", reply_id: "r1", tool_call_id: "t1", tool_call_name: name,
+    }, state);
+    expect(projected[0]).toMatchObject({ type: "CUSTOM:chat_tool_summary", title });
+  });
+});
+
+describe("CUSTOM 与 error 白名单", () => {
+  it("dispatch_started 只留 client_message_id/reply_id", () => {
+    const projected = projectRendererEvent({
+      type: "CUSTOM", name: "chat_dispatch_started",
+      value: { client_message_id: "cm-1", reply_id: "r1", secret: "x" },
+    }, createProjectionState());
+    expect(projected).toEqual([{
+      type: "CUSTOM:chat_dispatch_started", name: "chat_dispatch_started",
+      value: { client_message_id: "cm-1", reply_id: "r1" },
+    }]);
+  });
+
+  it("安全 CUSTOM 白名单原样转发，未知 CUSTOM 丢弃", () => {
+    const state = createProjectionState();
+    expect(projectRendererEvent({
+      type: "CUSTOM", name: "billing_stopped", value: { code: "B001", stop_reason: "insufficient" },
+    }, state)).toHaveLength(1);
+    expect(projectRendererEvent({
+      type: "CUSTOM", name: "chat_admission_rejected",
+      value: { reply_id: "r1", code: "CAPACITY", reason: "额度不足" },
+    }, state)).toHaveLength(1);
+    expect(projectRendererEvent({
+      type: "CUSTOM", name: "chat_admission_unknown", value: { reply_id: "r1", reason: "网络未知" },
+    }, state)).toHaveLength(1);
+    expect(projectRendererEvent({ type: "CUSTOM", name: "mystery_payload", value: { raw: true } }, state))
+      .toEqual([]);
+  });
+
+  it("error 只留 type/code/message，删 stack/cause", () => {
+    const projected = projectRendererEvent({
+      type: "error", code: "UPSTREAM_5XX", message: "上游错误",
+      stack: "Error: at /usr/local/secret.js", cause: { url: "http://10.0.0.1" },
+    }, createProjectionState());
+    expect(projected).toEqual([{ type: "error", code: "UPSTREAM_5XX", message: "上游错误" }]);
+    expect(JSON.stringify(projected)).not.toContain("secret.js");
+  });
+
+  it("生命周期与文本/思考事件安全字段转发", () => {
+    const state = createProjectionState();
+    expect(projectRendererEvent({
+      type: "TEXT_BLOCK_DELTA", reply_id: "r1", block_id: "b1", delta: "正文",
+    }, state)).toEqual([{ type: "TEXT_BLOCK_DELTA", reply_id: "r1", block_id: "b1", delta: "正文" }]);
+    expect(projectRendererEvent({
+      type: "REPLY_END", reply_id: "r1", finished_reason: "completed",
+    }, state)).toEqual([{ type: "REPLY_END", reply_id: "r1", finished_reason: "completed" }]);
+  });
+});

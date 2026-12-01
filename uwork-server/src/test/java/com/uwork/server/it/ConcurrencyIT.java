@@ -201,7 +201,9 @@ class ConcurrencyIT extends ItBase {
                 awaitLockWait(blocker, 1, settle);
                 Future<?> precheck = pool.submit(() -> swallowDeadlock(
                         deadlocks,
-                        () -> roundService.precheck(principal, replyId, "spc000000020", "deepseek-chat")));
+                        () -> roundService.precheck(principal,
+                                new com.uwork.server.commerce.billing.dto.PrecheckRequest(
+                                        replyId, "sess-" + replyId, "spc000000020", "deepseek-chat"))));
                 awaitLockWait(blocker, 2, settle, precheck);
                 blocker.commit(); // 释放交错点，两向成环时由 InnoDB 检出回滚一方
                 settle.get(60, TimeUnit.SECONDS);
@@ -357,13 +359,13 @@ class ConcurrencyIT extends ItBase {
         seedCallRecord(id, replyId, requestId, input, output);
     }
 
-    /** open 批次种子（账务用例基座；快照与 seedCallRecord 的模型子集一致）。 */
+    /** open 批次种子（账务用例基座；快照与 seedCallRecord 的模型子集一致；session_id 对齐重放口径）。 */
     private void seedBatch(String replyId) {
         jdbc.update(
                 "INSERT INTO business_settle_batch (reply_id, account_id, device_id, auth_session_id,"
-                        + " space_id, owner_type, owner_id, rate_version, rules_version,"
+                        + " session_id, space_id, owner_type, owner_id, rate_version, rules_version,"
                         + " rules_snapshot, pricing_snapshot, opened_at, expires_at, last_activity_at)"
-                        + " VALUES (?, ?, 'dev00000c01', 'ses00000c01', 'spc000000020', 'account', ?, 1, 1,"
+                        + " VALUES (?, ?, 'dev00000c01', 'ses00000c01', ?, 'spc000000020', 'account', ?, 1, 1,"
                         + " '{}', '{\"model_id\":\"deepseek-chat\",\"rate_version\":1,"
                         + "\"cache_in_prompt_tokens\":false,\"input_credits_per_ktok\":\"1.7000\","
                         + "\"output_credits_per_ktok\":\"5.1000\",\"cache_read_credits_per_ktok\":"
@@ -372,6 +374,7 @@ class ConcurrencyIT extends ItBase {
                         + " NOW(6))",
                 replyId,
                 accountId,
+                "sess-" + replyId,
                 accountId);
     }
 

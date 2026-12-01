@@ -247,7 +247,7 @@ class TrialConversionIT extends ItBase {
         mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", ItAccounts.bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"rep-tc-used\",\"space_id\":\"spc000tc0001\","
+                        .content("{\"reply_id\":\"rep-tc-used\",\"session_id\":\"sess-rep-tc-used\",\"space_id\":\"spc000tc0001\","
                                 + "\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isOk());
         assertThatThrownBy(() -> guard.admitCall("rep-tc-used", "req-tc-used-1"))

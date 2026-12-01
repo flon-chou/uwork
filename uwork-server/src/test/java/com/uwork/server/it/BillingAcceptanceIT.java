@@ -99,7 +99,7 @@ class BillingAcceptanceIT extends ItBase {
 
         // 个人轮扣 82.25（算例 1 数值）不影响组织批次
         upstream.setJsonBody(usageBody(50000, 8000, 35000, 5000));
-        GatewayProvision.precheck(mvc, accessToken, "reply-ac-1", "spc000000040"); // 个人空间（非组织空间→个人主体）
+        GatewayProvision.precheck(mvc, accessToken, "reply-ac-1", "sess-reply-ac-1", "spc000000040"); // 个人空间（非组织空间→个人主体）
         call("reply-ac-1", "req-ac-1");
         BigDecimal personalSettled = settledOf("reply-ac-1");
         assertThat(personalSettled.compareTo(new BigDecimal("82.25"))).isZero();
@@ -111,7 +111,7 @@ class BillingAcceptanceIT extends ItBase {
         // 成员额度独立阻断：额度置尽后组织余额仍充足 → QUOTA_EXCEEDED
         jdbc.update(
                 "UPDATE business_organization_member_quota SET used_credits = quota_credits");
-        GatewayProvision.precheck(mvc, accessToken, "reply-ac-2", "spc000000030");
+        GatewayProvision.precheck(mvc, accessToken, "reply-ac-2", "sess-reply-ac-2", "spc000000030");
         MvcResult denied = mvc.perform(post(URL)
                         .header("Authorization", "Bearer " + gatewayToken)
                         .header("X-UWork-Reply-Id", "reply-ac-2")
@@ -182,7 +182,7 @@ class BillingAcceptanceIT extends ItBase {
                         + " VALUES ('tbd0000ac04', 'deepseek-chat', '00:00', '23:59', '[]', 'multiplier', 0.5,"
                         + " 1, '2026-01-01 00:00:00', 'active')");
         upstream.setJsonBody(usageBody(20000, 3000, 0, 0));
-        GatewayProvision.precheck(mvc, accessToken, "reply-ac-4", "spc000000033");
+        GatewayProvision.precheck(mvc, accessToken, "reply-ac-4", "sess-reply-ac-4", "spc000000033");
         call("reply-ac-4", "req-ac-5");
         // 命中带：raw = 20×0.85 + 3×2.55 = 17 + 7.65 = 24.65；未命中基准＝49.3（Task 1 单测跨零点两段）
         assertThat(settledOf("reply-ac-4").compareTo(new BigDecimal("24.65"))).isZero();
@@ -190,7 +190,7 @@ class BillingAcceptanceIT extends ItBase {
         // 退休带后（服务端把 status 置 retired 模拟时段外）新调用按基准价
         jdbc.update(
                 "UPDATE business_model_time_band SET status = 'retired' WHERE id = 'tbd0000ac04'");
-        GatewayProvision.precheck(mvc, accessToken, "reply-ac-5", "spc000000034");
+        GatewayProvision.precheck(mvc, accessToken, "reply-ac-5", "sess-reply-ac-5", "spc000000034");
         upstream.setJsonBody(usageBody(20000, 3000, 0, 0));
         call("reply-ac-5", "req-ac-6");
         assertThat(settledOf("reply-ac-5").compareTo(new BigDecimal("49.3"))).isZero();
@@ -263,7 +263,7 @@ class BillingAcceptanceIT extends ItBase {
         mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
+                        .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"sess-" + replyId + "\",\"space_id\":\"" + spaceId
                                 + "\",\"model_id\":\"" + model + "\"}"))
                 .andExpect(status().isOk());
     }

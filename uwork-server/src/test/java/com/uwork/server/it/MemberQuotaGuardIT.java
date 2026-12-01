@@ -239,7 +239,7 @@ class MemberQuotaGuardIT extends ItBase {
                         .post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + memberToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
+                        .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"sess-" + replyId + "\",\"space_id\":\"" + spaceId
                                 + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
                         .isOk());

@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionTree } from "../SessionTree";
 
@@ -31,22 +31,27 @@ const view = {
 
 /** entry 为路由项：字符串或带草稿 state 的对象（新会话草稿经 router state 携带 spaceId） */
 function renderTree(entry: string | { pathname: string; state: unknown } = "/") {
-  const prepareDraft = vi.fn().mockResolvedValue({ status: 200 });
   vi.stubGlobal("uwork", {
     chat: {
       listSessions: vi.fn().mockResolvedValue(view),
       interrupt: vi.fn().mockResolvedValue({ status: 200, body: {} }),
-      prepareDraft,
     },
     workspace: {},
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function NavigateProbe(): React.ReactNode {
+    const location = useLocation();
+    return <div data-testid="location">{location.pathname}{JSON.stringify(location.state ?? null)}</div>;
+  }
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[entry]}><SessionTree collapsed={false} /></MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}>
+        <SessionTree collapsed={false} />
+        <NavigateProbe />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { prepareDraft };
+  return { locationProbe: () => screen.getByTestId("location") };
 }
 
 const workspaceRow = () => screen.getByRole("button", { name: "工作空间 公文整理" }).closest("li")!;
@@ -178,7 +183,7 @@ describe("SidebarLayout 会话行（行尾槽位互斥、图标位）", () => {
 
 describe("SidebarLayout 工作空间行（整行切换、新建任务钮、无计数无箭头）", () => {
   it("行内无任务计数与折叠箭头；点击整行切换展开，不触发进入草稿", async () => {
-    const { prepareDraft } = renderTree();
+    const { locationProbe } = renderTree();
     const row = (await screen.findByRole("button", { name: "工作空间 公文整理" })).closest("li")!;
     expect(row.querySelector(".uw-space-node-count")).toBeNull();
     expect(row.querySelector(".uw-group-toggle")).toBeNull();
@@ -189,7 +194,7 @@ describe("SidebarLayout 工作空间行（整行切换、新建任务钮、无�
     await userEvent.click(toggle);
     expect(screen.queryByText("等待工具确认")).toBeNull();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(prepareDraft).not.toHaveBeenCalled();
+    expect(locationProbe().textContent).toBe("/null"); // 未进入草稿
     // 整行点击只切换展开，不得把该行残留为选中态
     expect(row).not.toHaveClass("ant-conversations-item-active");
     await userEvent.click(toggle);
@@ -203,11 +208,11 @@ describe("SidebarLayout 工作空间行（整行切换、新建任务钮、无�
   });
 
   it("新建任务钮进入该空间草稿，且不触发行切换", async () => {
-    const { prepareDraft } = renderTree();
+    const { locationProbe } = renderTree();
     const create = await screen.findByRole("button", { name: "在工作空间 公文整理 新建任务" });
     expect(create).toHaveClass("uw-space-new");
     await userEvent.click(create);
-    expect(prepareDraft).toHaveBeenCalledWith({ spaceId: "sp1" });
+    await waitFor(() => expect(locationProbe().textContent).toBe('/chat{"spaceId":"sp1"}'));
     expect(screen.getByText("等待工具确认")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "工作空间 公文整理" })).toHaveAttribute("aria-expanded", "true");
   });

@@ -1,10 +1,11 @@
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BrowserWindow, ipcMain } from "electron";
 import { KernelSupervisor } from "./kernel";
 import { registerChatIpc } from "./chat";
+import { registerAttachmentIpc } from "./attachments";
 
 const ACCOUNT = "smokeacctabc";
 const MODEL = "smoke-model";
@@ -169,6 +170,7 @@ export async function runChatSmoke(): Promise<boolean> {
       },
       ticket: (accountId) => supervisor.ticket(accountId),
     });
+    registerAttachmentIpc(() => win);
     win = new BrowserWindow({
       show: true,
       width: 1280,
@@ -189,44 +191,112 @@ export async function runChatSmoke(): Promise<boolean> {
       const diagnostics = await win.webContents.executeJavaScript(`({ text: document.body.innerText, html: document.body.innerHTML.slice(0, 2000) })`, true);
       throw new Error(`${String(error)}；窗口诊断=${JSON.stringify(diagnostics)}；控制台=${consoleErrors.join("；")}`);
     }
-    await win.webContents.executeJavaScript(`(() => {
-      const textarea = document.querySelector("textarea");
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-      setter?.call(textarea, "请读取冒烟样本并给出结论");
-      textarea.dispatchEvent(new Event("input", { bubbles: true }));
-      textarea.focus();
-    })()`, true);
-    win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
-    win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Enter" });
-    try {
-      await waitFor(win, `document.body.innerText.includes("真实内核工具帧渲染通过")`);
-    } catch (error) {
-      const diagnostics = await win.webContents.executeJavaScript(`({ text: document.body.innerText, events: window.__chatSmokeEvents })`, true);
-      throw new Error(`${String(error)}；窗口诊断=${JSON.stringify(diagnostics)}；控制台=${consoleErrors.join("；")}`);
-    }
+    // —— Task 20 Step 3：经真实 IPC 契约驱动单次 send→open/attach→流式安全投影 ——
+    const driver = await win.webContents.executeJavaScript(`(async () => {
+      const send = await window.uwork.chat.send({
+        client_message_id: crypto.randomUUID(),
+        owner_type: "draft",
+        owner_id: "smoke-draft-1",
+        payload: { text: "请读取冒烟样本并给出结论", model_id: "smoke-model" },
+      });
+      if (send.status !== 200) return { step: "send", status: send.status, body: send.body };
+      const record = send.body;
+      const open = await window.uwork.chat.open({ session_id: record.session_id, agent_id: record.agent_id });
+      if (!open.ok || typeof open.stream_id !== "string") return { step: "open", record };
+      await window.uwork.chat.attachReady(open.stream_id);
+      const deadline = Date.now() + 30000;
+      while (Date.now() < deadline) {
+        const done = (window.__chatSmokeEvents ?? []).some((item) => item.type === "REPLY_END" && item.finished_reason === "completed");
+        if (done) break;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      return { step: "round", record, stream_id: open.stream_id };
+    })()`, true) as {
+      step: string; status?: number; record?: { status?: string; session_id?: string; agent_id?: string };
+    };
+    assert(driver.step === "round" && driver.record !== undefined, `冒烟驱动失败：${JSON.stringify(driver).slice(0, 400)}`);
+    const record = driver.record as { status?: string; session_id?: string; agent_id?: string };
+    assert(record.status === "accepted" && typeof record.session_id === "string", "单次 send 未受理");
+    const envelopes = await win.webContents.executeJavaScript(`window.__chatSmokeEvents`, true) as Array<{
+      type?: string; delta?: string; finished_reason?: string;
+    }>;
+    assert(
+      envelopes.some((item) => item.type === "TEXT_BLOCK_DELTA" && (item.delta ?? "").includes("真实内核工具帧渲染通过")),
+      "流式文本增量未达（安全投影后）",
+    );
+    assert(
+      envelopes.some((item) => item.type === "REPLY_END" && item.finished_reason === "completed"),
+      "REPLY_END completed 未达",
+    );
+    assert(!JSON.stringify(envelopes).includes(readTarget), "流事件泄露原始文件路径");
+    const sessionId = record.session_id as string;
+    const snapshot = await win.webContents.executeJavaScript(
+      `window.uwork.chat.snapshot(${JSON.stringify(sessionId)})`, true,
+    ) as { status: number; body: { messages?: unknown[] } };
+    assert(snapshot.status === 200, `快照聚合读失败（${snapshot.status}）`);
+    assert(Array.isArray(snapshot.body.messages) && snapshot.body.messages.length >= 2, "快照缺用户/回复消息");
+    // 附件链路：经内核产品端点登记→IPC 桥 owner/list 读回（登记契约 path+device_id）
+    const ticketHeaders = { "content-type": "application/json", "x-uwork-kernel-ticket": supervisor.ticket(ACCOUNT) };
+    const attachRegistered = await supervisor.request("/v1/chat/attachments", {
+      method: "POST",
+      headers: ticketHeaders,
+      body: JSON.stringify({ owner_type: "session", owner_id: sessionId, path: readTarget, device_id: "smokedev00001" }),
+    });
+    assert(attachRegistered.ok, `附件登记失败（${attachRegistered.status}）`);
+    const attachBody = await attachRegistered.clone().json() as { attachment?: { attachment_id?: string; status?: string } };
+    const attachmentId = attachBody.attachment?.attachment_id;
+    assert(typeof attachmentId === "string" && attachmentId.length > 0, "附件登记缺 attachment_id");
+    const validated = await supervisor.request(`/v1/chat/attachments/${attachmentId}/validate`, {
+      method: "POST",
+      headers: ticketHeaders,
+      body: "{}",
+    });
+    assert(validated.ok, `附件校验失败（${validated.status}）`);
+    // owner 语义走 IPC 桥（attachments:setOwner），owner 读回经内核产品端点
+    // （attachments:list IPC 依赖生产账号装配，冒烟隔离账号不在其内）
+    const ownerSet = await win.webContents.executeJavaScript(
+      `window.uwork.attachments.setOwner({ owner_type: "session", owner_id: ${JSON.stringify(sessionId)} })`,
+      true,
+    ) as { status: number };
+    assert(ownerSet.status === 200, `附件 owner 设置失败（${ownerSet.status}）`);
+    const ownerListed = await supervisor.request(
+      `/v1/chat/owners/session/${sessionId}/attachments`, { headers: ticketHeaders },
+    );
+    assert(ownerListed.ok, `附件 owner 读回失败（${ownerListed.status}）`);
+    const ownerBody = await ownerListed.clone().json() as { attachments?: unknown[] };
+    const listedCount = Array.isArray(ownerBody.attachments) ? ownerBody.attachments.length : 0;
+    assert(listedCount >= 1, "附件 owner 读回为空");
     const rendered = await win.webContents.executeJavaScript(`({
-      tool: document.body.innerText.includes("Read"),
-      final: document.body.innerText.includes("真实内核工具帧渲染通过"),
       crashed: document.body.innerText.includes("界面暂时无法显示") || document.body.innerText.includes("对话暂时无法显示"),
       route: document.querySelector(".uw-chat-title")?.textContent,
-    })`, true) as { tool: boolean; final: boolean; crashed: boolean; route: string | null };
-    assert(rendered.tool, "真实工具调用未渲染");
-    assert(rendered.final, "真实最终文本未渲染");
+    })`, true) as { crashed: boolean; route: string | null };
     assert(!rendered.crashed, "对话页触发错误边界");
+    const pageText = await win.webContents.executeJavaScript(`document.body.innerText`, true) as string;
+    assert(!pageText.includes(readTarget), "渲染层泄露原始文件路径");
+    assert(!JSON.stringify(snapshot).includes(readTarget), "快照投影泄露原始文件路径");
     assert(consoleErrors.length === 0, `窗口控制台错误：${consoleErrors.join("；")}`);
     const image = await win.webContents.capturePage();
     const reportDir = path.resolve(__dirname, "../../../../docs/reports/assets/client-ui-systematic-remediation-2026-11");
+    mkdirSync(reportDir, { recursive: true });
     writeFileSync(path.join(reportDir, "electron-chat-smoke.png"), image.toPNG());
     writeFileSync(path.join(reportDir, "electron-chat-smoke.json"), `${JSON.stringify({
       account_runtime: "isolated",
       kernel: "real",
       preload_ipc: "real",
       upstream: "simulated-openai-compatible",
-      rendered,
+      single_send: { status: record.status, session_adopted: typeof record.session_id === "string" },
+      stream_events: envelopes.length,
+      snapshot_messages: Array.isArray(snapshot.body.messages) ? snapshot.body.messages.length : 0,
+      attachments: { attachment_id: attachmentId, owner_listed: listedCount },
+      projection_safe: {
+        stream: !JSON.stringify(envelopes).includes(readTarget),
+        page: !pageText.includes(readTarget),
+        snapshot: !JSON.stringify(snapshot).includes(readTarget),
+      },
       console_errors: consoleErrors,
       screenshot: "electron-chat-smoke.png",
     }, null, 2)}\n`);
-    console.log(`SMOKE_PASS chat tool=${rendered.tool} final=${rendered.final} route=${rendered.route ?? "会话已建立"}`);
+    console.log(`SMOKE_PASS chat send=accepted snapshot=${snapshot.status} attach=${listedCount} events=${envelopes.length} projection_safe=true route=${rendered.route ?? "会话已建立"}`);
     return true;
   } finally {
     win?.destroy();

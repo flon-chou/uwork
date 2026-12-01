@@ -1,5 +1,6 @@
 > 软件设计（唯一）。11 章入口：§1 运行时目录 / §2 数据模型（ID、表与初始化 DDL）/ §3 能力安装 / §4 专家同步 / §5 积分计费 / §6 模型网关 / §7 账号与组织 / §8 工作空间、记忆与知识库 / §9 模型偏好 / §10 自动任务 / §11 客户端基础设施。
 > 更新：2026-11-18。关联文档：[需求总纲](../design/overview.md)、[三端需求与裁定](../design/README.md)、[术语表](../design/glossary.md)、[架构总览](architecture.md)。云端 DDL 唯一落点 §2.7.1（MySQL 8），本地 DDL 唯一落点 §2.7.2（SQLite）。本文不承担实施排期；各章判据是实现前验证或功能验收要求，不代表实现已通过。
+> 聊天窗口重设计契约（§8.14/§8.15 等聊天执行域登记）：已实施并验收（2026-12-01，分支 feat/chat-window-redesign-2026-11）。
 > 本文承载模块设计、表结构、接口、算法与验收落点；未决和未验证项显式标注，历史报告仅保留决策依据，不作为另一份生效设计。
 
 ---
@@ -80,7 +81,7 @@
 | `accounts/<key>/platform.db` | 本文件 | 内核 | 首次登录 | 退出登录可选清除 | 删=本地业务数据丢失 | 高 | — |
 | `accounts/<key>/engine.db` | 官方组件 | 内核（经官方接口） | 首次会话 | 随账号数据 | 删=会话与官方记录丢失 | 高（会话正文） | — |
 | `accounts/<key>/agents/**` | 官方组件 | 内核 | 首个 Agent | 官方 ttl/清理 | 可 | 中 | — |
-| `accounts/<key>/spaces/**` | 空间登记 | 内核 | 默认空间/绑定 | 空间删除（回收站到期后） | 可 | 中 | — |
+| `accounts/<key>/spaces/**` | 空间登记 | 内核 | 默认空间/绑定 | 空间永久删除时（§8.15） | 可 | 中 | — |
 | `accounts/<key>/memory/**` | 官方记忆组件 | 内核 | 首次记忆写入 | 随空间删除 | 删=该空间记忆丢失 | 高 | — |
 | `accounts/<key>/capabilities/**` | 安装记录 | 内核 | 自定义创建/导入 | 用户删除 | 可 | 中 | — |
 | `cache/`、账号内明确标为缓存的内容（不含 raw/manifest/业务库） | — | 各使用方 | 按需 | 随时/水位淘汰 | 可（自动重建） | 低 | ≤1GB【示例】 |
@@ -198,9 +199,10 @@
 
 | 类别 | 示例 | 正则 | 长度 | 生成方 | 唯一性范围 |
 |---|---|---|---|---|---|
-| 平台 ID（含能力/专家/目录名） | `qz4m2xk7ab3c` | `^[a-z2-7]{12}$` | 12 | 云端/内核 | 单表或单目录 |
+| 平台 ID（含能力/专家/目录名/附件） | `qz4m2xk7ab3c` | `^[a-z2-7]{12}$` | 12 | 云端/内核 | 单表或单目录（附件 `attachment_id` 为内核生成，2026-11-29 登记） |
 | 官方组件 ID（会话/轮次/Agent） | 官方 UUID 形态 | 官方定义 | — | 官方组件 | 官方库 |
 | `reply_id` | 官方事件字段 | 官方定义 | — | 官方组件 | 全局（计费幂等键） |
+| `client_message_id` | UUID（渲染层生成，2026-11-29 聊天窗口重设计登记） | UUID 形态 | — | 渲染层生成、main 校验、内核持久化 | 全局（发送/编辑重发幂等键，`business_chat_dispatch` 主键；不是轮 ID） |
 
 ## 2.4 表前缀方案（business_ / system_；用户裁定 2026-11-03）
 
@@ -308,9 +310,9 @@
 
 **审计查询与端侧上送关联（2026-11-20 阶段 3 Q-1 裁定登记；`system_audit_event` 唯一承载）**：管理面 `GET /api/v1/admin/audit-events`（operator 鉴权；按时间/操作人/对象筛选，响应只读元数据列白名单——不含提示词、会话与文件正文，元数据级上限 REQ-QUALITY-04）；端侧上送 `POST /api/v1/audit/events`（登录态 Bearer＋设备一致校验，形制同 §7.14 设备注册；body=设备批次 events[]，逐条校验 entry_hash/prev_hash 哈希链——断链批次整体拒绝并写告警审计）。错误码（审计域，本段登记，2026-11-20 阶段 3 裁定登记）：`AUDIT_CHAIN_BROKEN`（端侧链断链批次拒绝）。**链协议与写入边界（2026-11-20 底座整改 T01/T04 登记）**：链作用域为账号在该设备上的连续链，创世前哈希为 64 个零、`chain_index` 从 1 递增；采用明确字节协议 `SHA-256(hex_decode(prev_hash) || uint64_be(chain_index) || UTF8(payload_json))`，`payload_json` 为原始传输字符串——服务端按同一字节串验摘要，再以标准 JSON 解析器做 action 字段/类型/嵌套白名单校验与重复键检查，不手写第二套跨语言规范化算法；批次传输 `chain_index/prev_hash/entry_hash/payload_json`，在对应设备行锁下校验跨批续接并整批写入（`uq_audit_chain (source_device, chain_index)` 数据库兜底链位置唯一）；完全相同的重传只确认不追加，不同摘要占同链位置整批拒绝；白名单外的 metadata/嵌套正文整批拒绝（`AUDIT_PAYLOAD_INVALID`）且零正文落库。
 
-### 2.6.2 本地（14 张逻辑表，SQLite；安装表与操作表按 scope 分库）
+### 2.6.2 本地（18 张逻辑表，SQLite；安装表与操作表按 scope 分库）
 
-business_space、business_space_folder、business_space_session、business_space_member（P1 位）、business_custom_model、business_capability_install、business_capability_install_operation、business_expert_install、business_pending_reply、business_settle_outbox、**business_audit_outbox（审计哈希链）**、system_preference_cache、business_automation_task_definition（P1）、business_automation_task_occurrence（P1）。
+business_space、business_space_folder、business_space_session、business_space_member（P1 位）、business_custom_model、business_capability_install、business_capability_install_operation、business_expert_install、business_chat_dispatch（发送/编辑重发幂等，2026-11-29 聊天窗口重设计登记）、business_pending_reply、business_settle_outbox、business_chat_attachment、business_chat_attachment_ref、business_attachment_grant（附件与单次授权，2026-11-29 聊天窗口重设计登记，§8.14）、**business_audit_outbox（审计哈希链）**、system_preference_cache、business_automation_task_definition（P1）、business_automation_task_occurrence（P1）。
 
 ## 2.7 初始化与迁移（云端 Flyway 迁移链；本地每库一个脚本）
 
@@ -742,7 +744,7 @@ CREATE TABLE business_settle_batch (
   owner_id VARCHAR(12) NOT NULL,
   membership_version INT, quota_period CHAR(7),
   status VARCHAR(16) NOT NULL DEFAULT 'open' CHECK (status IN ('open','closing','closed')),  -- closing：结束请求后拒绝新调用、在途收尾中（T08；§3.4 整改计划）
-  stop_reason VARCHAR(32) CHECK (stop_reason IN ('credit_exhausted','quota_exhausted','permission_revoked','expired','error')), -- 非 NULL 禁止新调用/工具
+  stop_reason VARCHAR(32) CHECK (stop_reason IN ('credit_exhausted','quota_exhausted','permission_revoked','expired','error','billing_stopped')), -- 非 NULL 禁止新调用/工具
   rate_version INT NOT NULL CHECK (rate_version >= 1),
   rules_version INT NOT NULL CHECK (rules_version >= 1),
   rules_snapshot JSON NOT NULL,          -- 许可、并发、重试收费、一次轮次最低费规则
@@ -1201,13 +1203,48 @@ CREATE TABLE business_expert_install (
 );
 CREATE UNIQUE INDEX uq_expert_active ON business_expert_install (expert_id) WHERE deleted_at IS NULL;
 
-CREATE TABLE business_pending_reply (
+CREATE TABLE business_chat_dispatch (     -- 发送/编辑重发幂等与草稿建会话进度（2026-11-29 聊天窗口重设计登记，§8.14）
+  client_message_id TEXT PRIMARY KEY,     -- 发送幂等键（术语表 A.2.4）：renderer 生成、main 校验、内核持久化；不是轮 ID
+  account_id TEXT NOT NULL,
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('draft','session')),
+  owner_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  payload_digest TEXT NOT NULL,           -- send 绑 owner+operation+payload；edit_resend 绑 session+operation+target/target_created_at/anchor+payload
+  operation TEXT NOT NULL DEFAULT 'send' CHECK (operation IN ('send','edit_resend')),
+  target_message_id TEXT,                 -- 仅 edit_resend：截断目标用户消息 ID
+  target_created_at TEXT,                 -- 仅 edit_resend：目标已删除后按 (target_created_at,target_message_id) 恢复定位
+  anchor_message_id TEXT,                 -- 仅 edit_resend：目标之前最后一条消息 ID，目标为首条时为空
+  status TEXT NOT NULL CHECK (status IN ('prepared','dispatching','accepted','unknown')),
+  session_id TEXT,                        -- 草稿建会话进度：官方 session_id（创建后立即持久化）
+  agent_id TEXT,
+  bind_status INTEGER,                    -- 空间绑定进度（§8.3）；失败保留 draft owner+session，重试只补绑定
+  queue_item_id TEXT,                     -- 官方 /chat/ queued 受理标识
+  reply_id TEXT,                          -- 官方轮 ID（REPLY_START 后回填；经 metadata.client_message_id 关联）
+  error_code TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX ix_chat_dispatch_owner ON business_chat_dispatch (account_id, owner_type, owner_id, status, created_at);
+-- 同 ID 同摘要幂等返回既有状态、异摘要拒绝（CHAT_DISPATCH_CONFLICT）；accepted 历史行不阻止新发送；
+-- 仅 dispatching/unknown 的 edit_resend 阻止会话删除；unknown 只显式 reconcile（§8.14），不自动重发。
+
+CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id 贯穿执行/HITL/计费/审计；interrupt 同样使用 run_state
   reply_id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,
   space_id TEXT,
-  started_at TEXT NOT NULL, committed_at TEXT,
-  status TEXT NOT NULL CHECK (status IN ('pending','committed','interrupted')),
-  billed_msg_ids TEXT NOT NULL DEFAULT '[]'
+  model_id TEXT,
+  billable INTEGER NOT NULL CHECK (billable IN (0,1)),
+  batch_state TEXT NOT NULL CHECK (batch_state IN ('yes','no','unknown')),
+  admission_status TEXT NOT NULL CHECK (admission_status IN ('in_progress','accepted','rejected','unknown')),
+  rejection_code TEXT,
+  run_state TEXT NOT NULL CHECK (run_state IN ('running','awaiting_permission','resumed','waiting_admission','admission_rejected','terminal')),
+  stop_reason TEXT,
+  expires_at TEXT,
+  local_version INTEGER NOT NULL DEFAULT 1,  -- 本地执行版本（术语表 A.2.4）：本地状态 CAS 轴，每次状态更新递增；与云端 state_version 不同轴，互不充当对方 CAS 值
+  close_intent TEXT,                        -- 统一封账（RoundCloseCoordinator）意图标记；batch unknown 不可达时保留
+  close_finished_reason TEXT,
+  started_at TEXT NOT NULL,
+  committed_at TEXT,                        -- 财务封账完成时刻（settle outbox ack 后）
+  terminal_at TEXT                          -- 终态落定时刻
 );
 
 CREATE TABLE business_settle_outbox (
@@ -1218,6 +1255,56 @@ CREATE TABLE business_settle_outbox (
   attempt_count INTEGER NOT NULL DEFAULT 0,
   next_attempt_at TEXT NOT NULL, created_at TEXT NOT NULL
 );
+
+CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/session）登记；引用式落点不复制文件（2026-11-29 聊天窗口重设计登记，§11.6）
+  account_id TEXT NOT NULL,
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('draft','session')),
+  owner_id TEXT NOT NULL,
+  attachment_id TEXT PRIMARY KEY,
+  real_path TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  file_identity TEXT NOT NULL,            -- canonical path＋device＋平台文件 id/inode＋size/mtime_ns；重验身份以此为准
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  mime TEXT NOT NULL,
+  added_at TEXT NOT NULL,
+  availability TEXT,                      -- 存在性/可读性核验结论
+  preview_kind TEXT,                      -- 内置预览类型分派（§11.7）
+  status TEXT NOT NULL CHECK (status IN ('selected','validating','ask_required','ready','attached','checking','stale','denied','removed')),
+  removed_at TEXT
+);
+CREATE INDEX ix_chat_attachment_owner ON business_chat_attachment (account_id, owner_type, owner_id, status);
+-- 同 owner 活跃引用上限 50：selected/validating/ask_required/ready/attached/checking/stale 计数，denied/removed 不计；
+-- 同 device+real_path 去重不重复计数；模型读取走官方 Toolkit 工具 read_attachment（§11.6）。
+
+CREATE TABLE business_chat_attachment_ref ( -- 消息块↔附件多对多引用（UI 唯一真源：按官方消息块 ID 关联，不解析文本前缀）
+  attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id) ON DELETE CASCADE,
+  source_message_id TEXT NOT NULL,
+  source_block_id TEXT NOT NULL,
+  client_message_id TEXT,
+  PRIMARY KEY (attachment_id, source_message_id, source_block_id)
+);
+CREATE INDEX ix_attachment_ref_message
+  ON business_chat_attachment_ref (source_message_id, source_block_id);
+
+CREATE TABLE business_attachment_grant (  -- 单次授权（术语表 A.2.4）：附件添加/预览/系统打开/预览联网共用一张表
+  grant_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id) ON DELETE CASCADE,
+  operation TEXT NOT NULL CHECK (operation IN ('attachment_add','preview','system_open','preview_network')),
+  target_hash TEXT NOT NULL,              -- 必含文件身份＋operation＋policy_version；preview_network 另含规范化目标 URL 的 SHA-256
+  target_url_hash TEXT,                   -- 仅 preview_network：绑定目标 URL，逐跳重验
+  policy_version INTEGER NOT NULL,
+  nonce_hash TEXT NOT NULL,               -- main 生成高熵 nonce，内核只落哈希
+  status TEXT NOT NULL CHECK (status IN ('issued','consumed','expired','revoked')),
+  expires_at TEXT NOT NULL,               -- 初版 TTL：attachment_add 60 秒、preview/system_open/preview_network 5 分钟（不开放配置面）
+  consumed_at TEXT,
+  audit_id TEXT,
+  preview_session_id TEXT,                -- preview：main 生成，issue+consume 后同一行写入，协议处理器校验不重复消费
+  parent_grant_id TEXT                    -- preview_network：绑定的 parent preview 授权
+);
+CREATE UNIQUE INDEX uq_grant_nonce ON business_attachment_grant (account_id, nonce_hash);
+CREATE INDEX ix_grant_attachment ON business_attachment_grant (attachment_id, status, expires_at);
 
 CREATE TABLE business_audit_outbox (      -- 端侧审计哈希链（MVP 立项，DECISION 裁定）
   id TEXT PRIMARY KEY,
@@ -1284,6 +1371,8 @@ WHEN NEW.status <> OLD.status AND NOT (
   (OLD.status='running' AND NEW.status IN ('done','failed')))
 BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 ```
+
+**聊天执行域一次性迁移（2026-11-29 聊天窗口重设计登记；`db.py` 唯一实现）**：以 `PRAGMA user_version` 为门，`user_version>=1` 的既有账号库直接返回，不重放整段 schema；新库单事务建表并置 `user_version=1`。既有账号库升级在同一事务内完成：① 旧 `business_pending_reply` 重命名后建新表复制——旧 `status='pending'`→`run_state='running'`，旧 `status='interrupted'`→`run_state='terminal'`＋`close_finished_reason='interrupted'`，旧 `status='committed'`→`run_state='terminal'`＋`close_finished_reason='completed'`；`batch_state` 置 `'unknown'`、`admission_status` 置 `'accepted'`，`batch_state` 由启动恢复核对（[聊天窗口重设计](chat-window-redesign-2026-11.md) §11.5 `RoundRecoveryService`）；旧 `committed_at` 列值迁入 `terminal_at`；删除旧 `status`/`billed_msg_ids` 列。② 旧空间墓碑（`business_space.deleted_at` 非空）迁移为 `status='archived'` 并清空 `deleted_at`/`purge_after`——30 天回收站作废后不留隐形软删行（§8.15 删除裁定）。③ 新增 `business_chat_dispatch`/`business_chat_attachment`/`business_chat_attachment_ref`/`business_attachment_grant` 四表。
 
 ## 2.8 第三方与官方表的豁免边界
 
@@ -1964,15 +2053,15 @@ platform_tail_k = increment_k - user_charge_k
 - `business_billing_subject` 只存主体状态与串行化版本，不存余额/欠款；余额权威值为有效 `business_credit_lot.remaining` 之和。无预扣、无冻结、无充值抵债路径。
 - lot 为唯一可变余额载体：消费/过期/已裁定划拨必须与对应追加流水同事务；remaining 不得负数。refund/reverse 结构保留但不启用，不能以对账为名新增退款业务。账本只准 SELECT/INSERT，触发器拒 UPDATE/DELETE。
 - consume 幂等键=`consume:` + SHA-256 十六进制值，散列输入为 `[reply_id,request_id,retry_seq,seq,lot_id]` 的无空白 UTF-8 JSON 数组（ID 为字符串、序号为整数），固定 72 字符，不将两个最长 64 字符 ID 直接拼入 VARCHAR(128)。订单 grant 幂等键=`order_id:lot_kind`；试用 grant 幂等键=`trial:account_id`；管理面过渡套餐代开 grant 幂等键=`transition:{subscription_id}:{lot_kind}`（2026-11-22 阶段 4 T08 登记——§7.4.6 线下代开无订单行，以代开订阅行锚定幂等；kind∈first/bonus）。跨主体划拨以 transfer_group_id 成对登记，账号合并历史不改写。
-- 一轮仅一个 `business_settle_batch`：预检成功先建 open，保存账号/设备/会话/空间/主体、成员版本/月度周期、规则与价格快照；每调用推进 accrued/settled/platform_covered 累计；close 只封账。一轮 1 批次 + N usage 明细，未产生用量的轮也保留零额生命周期记录。
+- 一轮仅一个 `business_settle_batch`：预检成功先建 open（2026-11-29 登记扩列：`execution_state=running`、`state_version=1`、`session_id`、`closing_since`），保存账号/设备/会话/空间/主体、成员版本/月度周期、规则与价格快照；每调用推进 accrued/settled/platform_covered 累计；close 只封账（状态机 open→closing→closed 见 §5.5.2 第 7 条）。一轮 1 批次 + N usage 明细，未产生用量的轮也保留零额生命周期记录。
 - `accrued_credits`=确认应计，`settled_credits`=用户实扣，`platform_covered_credits`=因硬边界等由平台承担的应计差额；三者恒等，平台承担不生成用户 consume、不计入成员 used。上游 `upstream_cost/currency` 照实记录（包括平台承担的失败重试），与用户售价积分分离，不伪造成本为零。
 
 ### 5.5.2 预检、调用、实时守卫与封账
 
-0. **顶层执行准入与并发默认（2026-11-20 底座整改 T01/T06 登记）**：顶层执行（一次 reply 级运行）只在预检申请时占用一个 `max_concurrent_runs` 名额，同 reply_id 重复不重复占用；停止或请求结束、既有调用完成处理后释放；过期轮由恢复任务收敛。内部推理、工具、重试、标题与压缩不占顶层名额，不因并发限额截断已启动任务。有效值按平台默认→套餐→组织策略取更严格者；**初始业务默认值**：个人默认 2（取设计「1–2」上界，避免额外串行化）、组织默认=有效订阅席位数（系数 1，一席一个）；无个人订阅但有有效积分沿用个人默认 2，试用未配置该键继承 2；组织策略缺省继承有效套餐席位/限额，缺有效组织订阅或席位时拒绝组织新执行（`ORG_ENTITLEMENT_NOT_READY`）。null 仅表示继承，0/负数为非法配置（`GATEWAY_PARAM_REJECTED`），不表示无限。以上为随整改计划获准的初始业务方案，不是实测容量结论；不新增系数或调用并发配置面（错误码 `BILLING_CONCURRENCY_LIMIT`，detail 含当前占用与上限）。
-1. **登记**：内核提交官方 reply_id、space_id 与必要运行元数据，云端用设备网关令牌+有效登录会话确认 account/device；个人主体只能本人，组织主体从云 `business_organization_space` 解析并校验组织/成员/模型许可。校验通过且主体消费状态为 active 时，在主体锁下插入 open 轮；同 reply_id 重复只在全部归属/快照一致且仍 open 时回读，closed 永不重开。返回快照而非新票据，不恢复旧准入票据/收据体系。**预检冻结本轮获准模型的完整用户价格集（2026-11-20 底座整改 T05 登记）**：各模型四维价、最低费、缓存口径、价格版本与完整分时规则随快照固化，结算不重读可变规则；每次实际调用按最终选择的实际 model_id 从冻结许可集取该模型的完整定价（换模型/辅助调用不允许沿用他模型价格，也不得一律禁止合法辅助模型）；每个实际尝试按最终选择的渠道冻结供应商成本快照（复用 `business_provider_price` 行：生效区间、币种与每百万 token 四维价），measured 用量按该快照计算 `upstream_cost/upstream_currency`，未知成本保持 NULL 不写零；汇率只在报表展示引用既有汇率表，不改原币成本事实。
+0. **顶层执行准入与并发默认（2026-11-20 底座整改 T01/T06 登记）**：顶层执行（一次 reply 级运行）只在预检申请时占用一个 `max_concurrent_runs` 名额，同 reply_id 重复不重复占用；释放以云端批次 `execution_state` 为准——转 awaiting_permission/waiting_admission/terminal 即释放（2026-11-29 聊天窗口重设计修订，语义见本条末）；过期轮由恢复任务收敛。内部推理、工具、重试、标题与压缩不占顶层名额，不因并发限额截断已启动任务。有效值按平台默认→套餐→组织策略取更严格者；**初始业务默认值**：个人默认 2（取设计「1–2」上界，避免额外串行化）、组织默认=有效订阅席位数（系数 1，一席一个）；无个人订阅但有有效积分沿用个人默认 2，试用未配置该键继承 2；组织策略缺省继承有效套餐席位/限额，缺有效组织订阅或席位时拒绝组织新执行（`ORG_ENTITLEMENT_NOT_READY`）。null 仅表示继承，0/负数为非法配置（`GATEWAY_PARAM_REJECTED`），不表示无限。以上为随整改计划获准的初始业务方案，不是实测容量结论；不新增系数或调用并发配置面（错误码 `BILLING_CONCURRENCY_LIMIT`，detail 含当前占用与上限）。**执行容量语义（2026-11-29 聊天窗口重设计登记）**：容量按 `execution_state=running` 且未过期（`expires_at>now`）的轮次计数实现——新轮预检插入 `execution_state=running/state_version=1`；running→awaiting_permission/waiting_admission 只改执行状态并递增 `state_version`，财务仍 open；awaiting/waiting→running 在主体锁内重算 running 数，不足时同事务置 waiting_admission 并返回 429＋当前版本；terminal 禁止转回，close 同事务写 terminal/closing/stop_reason/finished_reason/closing_since。容量不是分布式锁、不是财务预占（术语表 A.2.6「执行容量」），崩溃残留随 `expires_at` 过期释放。
+1. **登记**：内核提交官方 reply_id、session_id、space_id 与必要运行元数据（预检请求 `PrecheckRequest(reply_id, session_id, space_id, model_id)`，session_id 于 2026-11-29 聊天窗口重设计纳入必填），云端用设备网关令牌+有效登录会话确认 account/device；个人主体只能本人，组织主体从云 `business_organization_space` 解析并校验组织/成员/模型许可。校验通过且主体消费状态为 active 时，在主体锁下插入 open 轮；**同 reply_id 重复预检（2026-11-29 修订）**：先校验 account/device/session/space 归属——closing/closed/stopped/expired 轮直接拒绝、不重开；仍 open 轮只校验归属并返回冻结快照，不查可变目录/价格、不延长 `expires_at`。返回快照而非新票据，不恢复旧准入票据/收据体系。**预检冻结本轮获准模型的完整用户价格集（2026-11-20 底座整改 T05 登记）**：各模型四维价、最低费、缓存口径、价格版本与完整分时规则随快照固化，结算不重读可变规则；每次实际调用按最终选择的实际 model_id 从冻结许可集取该模型的完整定价（换模型/辅助调用不允许沿用他模型价格，也不得一律禁止合法辅助模型）；每个实际尝试按最终选择的渠道冻结供应商成本快照（复用 `business_provider_price` 行：生效区间、币种与每百万 token 四维价），measured 用量按该快照计算 `upstream_cost/upstream_currency`，未知成本保持 NULL 不写零；汇率只在报表展示引用既有汇率表，不改原币成本事实。
 3. **实时观测**：供应商流中有 usage 则取其累计值；否则按输入与已收到输出估算 `observed_credits`、标 `estimated`，结束用最终原生 usage 校正，不能承诺逐 token 精确计量。最终原生 usage 未知用 NULL/unknown，不把缺失当 0；客户端事件绝不是收费真源。
-4. **统一守卫**：每次新模型调用和工具执行前云端检查；流式观测更新也触发停止判定。实时有效余额=`max(0,有效 lot 余额−本主体所有尚未记账调用的在途已观测应计)`，成员有效额度同样扣除该成员本周期全部在途观测（并考虑该轮尚未覆盖的一次最低费）。不扣未来预算，不预占；并发 admitted/streaming 计入云端统一计数，不靠端侧计数。消费结束移除观测与扣款同事务，防双减。不同轮/设备/重试均不能绕过。月边界按调用准入时云端 UTC 月份记录 quota_period，旧调用结算锁旧周期，新调用守卫新周期。
+4. **统一守卫**：每次新模型调用和工具执行前云端检查；流式观测更新也触发停止判定。`GuardService.requireUsableRound` 与 checkpoint 必须同时要求 `status=open AND execution_state=running AND stop_reason IS NULL AND expires_at>now`——terminal/awaiting_permission/waiting_admission 一律拒绝新调用（2026-11-29 聊天窗口重设计登记）。实时有效余额=`max(0,有效 lot 余额−本主体所有尚未记账调用的在途已观测应计)`，成员有效额度同样扣除该成员本周期全部在途观测（并考虑该轮尚未覆盖的一次最低费）。不扣未来预算，不预占；并发 admitted/streaming 计入云端统一计数，不靠端侧计数。消费结束移除观测与扣款同事务，防双减。不同轮/设备/重试均不能绕过。月边界按调用准入时云端 UTC 月份记录 quota_period，旧调用结算锁旧周期，新调用守卫新周期。
 5. **耗尽**：有效余额或有效成员额度任一为 0 即将相关 open 轮标停止并返回 should_stop；内核立即禁止新工具、新模型（包括重试/总结/压缩/标题/记忆）。只允许已经发出的单次模型调用完成；并发时已发出的各次调用各自收尾，绝不放行整个用户请求继续循环。当前工具已执行的副作用不伪回滚，但不调度后续工具。拿不到守卫结果按拒绝新执行处理，充值不能复活已停止的旧轮。
 6. **每调用结束记账**：固定锁序为主体→组织成员额度→轮次→调用→lot；锁内检查 accounted_at 与 usage 幂等键。最终原生 usage 归一后按 §5.4.2 累计差额计价，FIFO（expires_at、created_at、id；无期限最后）扣 lot。用户实扣不超过余额/成员剩余额度，差额写平台承担；同事务写 usage、consume、成员 used、批次累计、accounted_at 并清除 observed。失败事务可重放，重复结束不重复扣款。资格撤销只拒新调用，不抹掉撤销前已发送调用的费用快照。
 7. **封账**：内核轮结束事件与 outbox 仅报告展示/结束请求；**批次状态机为 `open → closing → closed`（2026-11-20 底座整改 T08 登记）**：结束请求只进入 closing 并拒绝新调用，所有尝试 accounted 或明确 unknown 处理完后才写最终 closed、finished_reason、digest/settled_at，不二次扣减；接口仍直接返回批次资源，消费方必须识别 closing，不得当作已封账。open 租期超时或流断立即阻止新调用，待上游查询/对账确认后以 interrupted/error 封账；无用量则零额。漏报端侧结束不影响网关收费；漏报网关终态必须由持久化调用扫描恢复（恢复覆盖全部 `accounted_at IS NULL` 的待处理状态含 ended；frozen 只阻断新准入、不阻断已发生费用结算）。
@@ -2005,7 +2094,7 @@ platform_tail_k = increment_k - user_charge_k
 - **收尾唯一语义**：仅已发出的单次模型调用完成，不允许额外调用模型写总结或继续工具循环。客户端用已收到内容和本地状态文案标注「因积分/额度耗尽提前结束」；finished_reason=partial_due_to_credit。用户实扣 X、平台承担尾差另列，余额不为负；充值后只能新建 reply_id，绝不追偿尾差。
 - **交互**：个人显示余额与预估、购买/升级入口；成员月度额度归零显示「本月组织额度已用完」与申请额度入口，不引导自购替组织付款。批次到期提醒按每批 expires_at，不能把订阅到期误写成所有积分同时过期。
 
-**协议登记（计费域唯一）**：预检输入 reply_id/space_id/model_id，身份取受验证会话与设备令牌，不接受客户端 owner 作为权威；输出 rules_version/rate_version/rules_snapshot/pricing_snapshot/expires_at。checkpoint/工具前守卫输入 reply_id，输出 should_stop、stop_reason、settled_credits、platform_covered_credits、effective_balance、effective_quota（个人为 NULL）、precision。内核 outbox 的 usage/结束摘要仅作对账与展示。错误码：`BILLING_SUBJECT_SUSPENDED`（主体消费准入暂停，不影响余额读取）、`BILLING_INSUFFICIENT_CREDIT`（有效余额为 0）、`BILLING_QUOTA_EXCEEDED`（额度为 0）、`BILLING_PRECHECK_REQUIRED`（轮不存在）、`BILLING_ROUND_INVALID`（已关闭/过期/停止/归属不符）、`BILLING_CALL_CONFLICT`（请求幂等键内容冲突）；`USAGE_UNPAIRED` 仅对账告警，不据其收费。stop_reason 取 credit_exhausted/quota_exhausted/permission_revoked/expired/error。所有守卫结果均非可离线重用的新票据。端点与协议头（2026-11-19 阶段 2 执行前置登记）：`POST /api/v1/billing/rounds`（预检登记）、`POST /api/v1/billing/rounds/{reply_id}/checkpoint`、`POST /api/v1/billing/rounds/{reply_id}/close`；调用链请求头 `X-UWork-Reply-Id`（轮标识）与 `X-UWork-Request-Id`（单次模型调用标识，重试不变更）。
+**协议登记（计费域唯一）**：预检输入 reply_id/session_id/space_id/model_id（`PrecheckRequest(reply_id, session_id, space_id, model_id)`，session_id 2026-11-29 纳入必填），身份取受验证会话与设备令牌，不接受客户端 owner 作为权威；输出 rules_version/rate_version/rules_snapshot/pricing_snapshot/expires_at。checkpoint/工具前守卫输入 reply_id，输出 should_stop、stop_reason、settled_credits、platform_covered_credits、effective_balance、effective_quota（个人为 NULL）、precision。内核 outbox 的 usage/结束摘要仅作对账与展示。错误码：`BILLING_SUBJECT_SUSPENDED`（主体消费准入暂停，不影响余额读取）、`BILLING_INSUFFICIENT_CREDIT`（有效余额为 0）、`BILLING_QUOTA_EXCEEDED`（额度为 0）、`BILLING_PRECHECK_REQUIRED`（轮不存在）、`BILLING_ROUND_INVALID`（已关闭/过期/停止/归属不符）、`BILLING_CALL_CONFLICT`（请求幂等键内容冲突）；`USAGE_UNPAIRED` 仅对账告警，不据其收费。stop_reason 取 credit_exhausted/quota_exhausted/permission_revoked/expired/error/billing_stopped。所有守卫结果均非可离线重用的新票据。端点与协议头（2026-11-19 阶段 2 执行前置登记；2026-11-29 聊天窗口重设计扩展）：`POST /api/v1/billing/rounds`（预检登记）、`POST /api/v1/billing/rounds/{reply_id}/checkpoint`、`POST /api/v1/billing/rounds/{reply_id}/execution-state`（执行状态转换，请求体 `ExecutionStateRequest(execution_state, expected_state_version)`——CAS 必填；同 reply 已是目标 running 时幂等返回；`execution_state` 枚举 `running/awaiting_permission/waiting_admission/terminal`）、`POST /api/v1/billing/rounds/{reply_id}/close`（请求体 `CloseRequest(finished_reason, stop_reason)`，stop_reason 可空）、`GET /api/v1/me/billing/rounds/{reply_id}`（轮读，`RoundReadResponse(reply_id, session_id, status, execution_state, state_version, stop_reason?, finished_reason?, expires_at?, closing_since?, settled_at?, observed_credits, accrued_credits, settled_credits, platform_covered_credits, effective_balance, effective_quota?, precision_summary, rate_version, rules_version, updated_at, next_poll_after_ms?)`——鉴权 account/device，session/space 取批次快照，组织轮额外校验当前有效成员资格，跨账号 404；`next_poll_after_ms` 为可空 `Long`，open/closing 返回轮询间隔、closed 为 null）；调用链请求头 `X-UWork-Reply-Id`（轮标识）与 `X-UWork-Request-Id`（单次模型调用标识，重试不变更）。
 
 ## 5.7 参考结构单价的客户端可见（REQ-BILLING-09）
 
@@ -2041,7 +2130,7 @@ platform_tail_k = increment_k - user_charge_k
 
 **成员额度配置面（2026-11-22 阶段 4 Q-1/Q-2 裁定登记）**：`GET/PUT /api/v1/organizations/{id}/quota`（owner/admin；按成员读/设月度额度，硬上限、无可放宽开关；设置即时可见、下一轮预检生效；降低不得低于已用（CHECK used≤quota），无效载荷拒 `ORG_QUOTA_INVALID`——本节登记）；`POST /api/v1/organizations/{id}/quota/requests`（member 申请额度：邮件通知全部 owner/admin＋审计，P-8 载体；不自动调额，处置由管理员经配置端点完成）。
 
-**个人计费面端点（2026-11-23 阶段 5 Q-1 裁定登记）**：`GET /api/v1/me/balance`（本人登录态；余额＋有效批次摘要只读——US-CLI-43 余额卡数据源）、`GET /api/v1/me/ledger`（流水分页；行含精度标注 `precision`（`estimated` 在途估算/`final` 最终实测）与类型区分（grant/consume/expire/platform_covered 尾差单列不混入消费）——US-CLI-43⑨ 明细页数据源）。均为只读端点，不产生账务变更；主体解析与既有消费链同源。
+**个人计费面端点（2026-11-23 阶段 5 Q-1 裁定登记）**：`GET /api/v1/me/balance`（本人登录态；余额＋有效批次摘要只读——US-CLI-43 余额卡数据源）、`GET /api/v1/me/ledger`（流水分页；行含精度标注 `precision`（`estimated` 在途估算/`final` 最终实测）与类型区分（grant/consume/expire/platform_covered 尾差单列不混入消费）——US-CLI-43⑨ 明细页数据源）。均为只读端点，不产生账务变更；主体解析与既有消费链同源。**轮次账本视图（2026-11-29 聊天窗口重设计扩展）**：`GET /api/v1/me/ledger?reply_id=` 在提供 reply_id 时返回 `RoundLedgerView{reply_id, scope, items[RoundLedgerItem{request_id, model_id, precision, charged_credits, type}], platform_covered_credits}`——个人按 account+reply 过滤现有账本；组织 member 只看本人 usage（gateway call account_id=me，不摊平台尾差），组织 owner/admin 看组织全部 usage＋platform_covered 尾差行；角色取 `business_membership.role`，非成员 404；每项保留 precision，estimated 不当 final。未提供 reply_id 时保留现有分页账本响应，不破坏计费页。
 
 ## 5.10 端到端算例（公式与每步完整；数值均为「示例」占位）
 
@@ -2765,7 +2854,7 @@ P0 云端组织空间元数据为 `business_organization_space`（DDL 唯一落�
 | 附加文件夹只读位 | `mode='read'` 预留（默认读写，MVP 不启用只读语义；需要只读时用更严权限模式或拒绝规则表达） |
 | 文件夹上限 | 单空间 16 个（既有裁定沿用） |
 
-错误码（空间域内核层，本节登记——`SPACE_SESSION_UNBOUND`/`SPACE_EXECUTION_ROOT_UNAVAILABLE` 见 §8.3）：`SPACE_FOLDER_OUT_OF_SCOPE`（绑定目标位于数据根内任何目录或记忆根等禁区，L1 红线拒绝——2026-11-23 阶段 5 Q-1 补登，路径行原缺）、`SPACE_PRIMARY_REQUIRED`（解绑主文件夹须先指定新主再解绑，否则拒绝）；新增（2026-11-23 阶段 5 T-a02 登记，本节）：`SPACE_NAME_TAKEN`（同账号活跃空间重名——创建/改名拒绝，§8.2 部分索引语义的产品面映射）、`SPACE_LIMIT_REACHED`（上限类拒绝统一码：同账号活跃自定义空间达上限 20〔按会话默认空间为自动落位不占额〕或单空间文件夹达 folder_limit=16）、`SPACE_DELETE_FORBIDDEN`（默认空间不可删除、只可归档，§8.6 删除行）；新增（2026-11-23 阶段 5 T-a03 登记，本节）：`SPACE_FOLDER_DUPLICATE`（同空间同设备真实路径归一后重复绑定——判重拒绝，§8.2 文件夹不重复约束的产品面映射）、`SPACE_FOLDER_IN_USE`（解绑被执行根持久化引用的文件夹——409 附占用会话清单，§8.13 解绑行）；（T-a05 曾登记的 `SPACE_SESSION_BUSY`/`SPACE_MIGRATE_FORBIDDEN` 已随会话迁移下线移除，2026-11-29）；新增（2026-11-25 登记，本节）：`SPACE_FOLDER_CONFIRM_REQUIRED`（绑定或随创建绑定首文件夹时，目录被判为网络盘/可移动盘而未携带 `confirmed`——422，携带 `confirmed` 重试；取代原裸提示文本，供客户端区分确认分支，US-CLI-12/86）。
+错误码（空间域内核层，本节登记——`SPACE_SESSION_UNBOUND`/`SPACE_EXECUTION_ROOT_UNAVAILABLE` 见 §8.3）：`SPACE_FOLDER_OUT_OF_SCOPE`（绑定目标位于数据根内任何目录或记忆根等禁区，L1 红线拒绝——2026-11-23 阶段 5 Q-1 补登，路径行原缺）、`SPACE_PRIMARY_REQUIRED`（解绑主文件夹须先指定新主再解绑，否则拒绝）；新增（2026-11-23 阶段 5 T-a02 登记，本节）：`SPACE_NAME_TAKEN`（同账号活跃空间重名——创建/改名拒绝，§8.2 部分索引语义的产品面映射）、`SPACE_LIMIT_REACHED`（上限类拒绝统一码：同账号活跃自定义空间达上限 20〔按会话默认空间为自动落位不占额〕或单空间文件夹达 folder_limit=16）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization；自聊天窗口重设计（2026-11-29）旧软删路径退役后，该码仅由 `DELETE /v1/spaces/{id}` 对组织空间抛出，专属默认空间改为随归属任务级联永久删除、普通空间删除语义见 §8.15；当前权威登记＝§8.14 聊天域错误码段，2026-12-01 修复轮改写）；新增（2026-11-23 阶段 5 T-a03 登记，本节）：`SPACE_FOLDER_DUPLICATE`（同空间同设备真实路径归一后重复绑定——判重拒绝，§8.2 文件夹不重复约束的产品面映射）、`SPACE_FOLDER_IN_USE`（解绑被执行根持久化引用的文件夹——409 附占用会话清单，§8.13 解绑行）；（T-a05 曾登记的 `SPACE_SESSION_BUSY`/`SPACE_MIGRATE_FORBIDDEN` 已随会话迁移下线移除，2026-11-29）；新增（2026-11-25 登记，本节）：`SPACE_FOLDER_CONFIRM_REQUIRED`（绑定或随创建绑定首文件夹时，目录被判为网络盘/可移动盘而未携带 `confirmed`——422，携带 `confirmed` 重试；取代原裸提示文本，供客户端区分确认分支，US-CLI-12/86）。
 
 ## 8.3 执行根：`SpaceWorkspaceManager`
 
@@ -2861,7 +2950,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 执行根 | 无绑定文件夹时=数据根账号层 `spaces/<space_id>/`（该路径不在绑定表中，产品绑定校验须拒绝绑定此路径） |
 | 命名 | 「默认空间 · <会话名或序号>」，用户可改名 |
 | 转换 | 可改名、绑定文件夹、转普通空间（`kind='normal'`） |
-| 删除 | 默认空间不可删除，只能归档；普通空间删除进 30 天回收站（`deleted_at` + `purge_after`，到期清理任务执行） |
+| 删除 | 归档与永久删除双轨（2026-11-29 聊天窗口重设计，30 天回收站作废，§8.15）：默认空间不作为独立删除对象，随归属任务级联永久删除、已转普通空间的保留；普通空间经 `DELETE /v1/spaces/{id}` 永久删除并级联其下全部任务；组织空间只归档（`SPACE_DELETE_FORBIDDEN`） |
 | 界面分组 | 左侧会话/任务列表两组、均可收起：上组=「按会话」（未选空间的默认会话，**平铺不支持分组**），下组=「自定义空间」（用户所建空间及其会话）（D-09 裁定，REQ-WORKSPACE-06⑤） |
 | 展示元数据 | `icon`（图标编号八选一：`folder/doc/table/chart/seal/robot/bell/experiment`，缺省 `folder`）与 `color`（色板编号八选一：`teal/blue/amber/seal/violet/cyan/rose/slate`，缺省 `teal`）；仅展示用途，不参与能力与权限判定；PATCH 可改，越界编号 422（2026-11-24 登记） |
 | 创建与首文件夹 | `POST /v1/spaces` 可带 `folder{real_path,confirmed}`：先做绑定校验（存在且为目录、可读、红线、网络盘/可移动盘确认），通过后同一事务落空间行与首文件夹并设为主；校验失败不落空间行（2026-11-24 登记） |
@@ -2878,7 +2967,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 项 | 规则 |
 |---|---|
 | 根目录 | 数据根账号层 `memory/<space_id>/.reme`（官方 ReMe 中间件按此目录隔离；**不在** `spaces/` 下——防被文件工具或备份误扫） |
-| 写入门禁 | 中间件每轮装配前校验空间状态：回收站与已归档空间**不装配、不写入**——否则删除空间后的残留会话仍会往其记忆库追加 |
+| 写入门禁 | 中间件每轮装配前校验空间状态：已归档空间**不装配、不写入**——否则删除空间后的残留会话仍会往其记忆库追加 |
 | 注入 | 中间件按 `space_id` 构造官方 ReMe 中间件实例（`workspace_dir=绝对路径`） |
 | 隔离 | 目录级物理隔离；跨空间检索物理不可达；`space_id` 只作目录名不参与检索条件（避免「过滤写错就串」） |
 | 单例 | 同一目录在进程内**只允许一个**实例：注册表 `registry[space_id]=(实例, 引用计数)`，所有使用方共享；最后一个引用释放时显式关闭。**禁止每轮新建**（会并发写坏同一存储） |
@@ -2912,10 +3001,10 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 操作 | 机制 | 边界 |
 |---|---|---|
 | 重命名 | 官方会话记录字段更新（OFFICIAL-02 会话 CRUD），仅本地展示层 | 即时生效 |
-| 归档 | 本地 `business_space_session.archived_at` 置位（字段见 §2.7.2）；列表默认过滤，可筛选查看/恢复（置空即恢复） | 归档会话不参与记忆写入（§8.7 写入门禁同口径：按空间状态判定不变）；在途会话归档入口禁用（409，同 §8.6 迁移口径） |
-| 删除 | 二次确认 → 官方会话删除接口 + 删 `business_space_session` 行 + 该会话附件引用清单随会话数据目录清理（§11.6） | 计费流水与结算批次**保留**（账本只追加，不随会话删除）；被删会话为某「按会话默认空间」的归属会话（D-09）→ 该默认空间转归档态（默认空间不可删原则维持）；删除幂等（重复删返回成功） |
+| 归档 | 本地 `business_space_session.archived_at` 置位（字段见 §2.7.2）；列表默认过滤，可筛选查看/恢复（置空即恢复） | 归档会话不参与记忆写入（§8.7 写入门禁同口径：按空间状态判定不变）；归档为本地软标记、不阻塞在途会话（在途轮继续结算；原「在途会话归档入口禁用（409，同迁移口径）」随会话迁移下线且基线实现从未阻塞，2026-12-01 审核轮按实现校正，是否补实现见审核账本 R-28） |
+| 删除 | 危险确认（普通弹窗，不输入名称）→ `DELETE /v1/sessions/{session_id}` **永久删除**（2026-11-29 聊天窗口重设计裁定，端点见 §8.14、裁定与流程见 §8.15）：官方会话/消息删除＋本地 `business_space_session`、附件引用与授权、dispatch 与终态 pending 清理（§11.6） | 计费流水与结算批次**保留**（账本只追加，不随会话删除）；在途/编辑中/未结清一律拒绝删除且零改动（`SPACE_DELETE_BLOCKED`）；归属的按会话默认空间（D-09）随任务一并永久删除、已转普通空间的保留（原「默认空间转归档」口径废止）；重复删除返回 204 |
 
-本期只提前会话行「迁移到空间…」菜单容器；重命名/归档/删除仍为 P1。完整右键菜单为 P1 界面聚合；迁移机制归 §8.6（US-CLI-17），本节不重复。列表操作经内核产品接口（platform.db 归内核所有，§1.4），客户端不直写本地库。
+重命名/归档为既有口径；删除已随 2026-11-29 聊天窗口重设计升级为永久删除——原 30 天回收站与空间软删产品生命周期作废（墓碑行迁移归档，§2.7.2）。「迁移到空间」能力已于 2026-11-29 整链下线，本节不再登记。列表操作经内核产品接口（platform.db 归内核所有，§1.4），客户端不直写本地库。
 
 ## 8.11 备份导出与换机迁移（US-CLI-64；2026-11-07 设计轮增补）
 
@@ -2952,7 +3041,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | 方法 | 路径 | 语义 |
 |---|---|---|
 | GET/POST | `/v1/spaces` | 空间列表/创建（创建 `kind='normal'`；默认空间按会话自动落 §8.6，不走显式创建）。创建载荷可带 `icon`/`color` 与可选 `folder{real_path,confirmed}`：带文件夹时校验与落库同事务，校验不过不落空间行（2026-11-24 登记） |
-| PATCH | `/v1/spaces/{id}` | 重命名/改图标与颜色（`icon`/`color`，2026-11-24 登记）/转普通（`convert_default`）/归档（默认空间不可删只可归档，§8.2） |
+| PATCH | `/v1/spaces/{id}` | 重命名/改图标与颜色（`icon`/`color`，2026-11-24 登记）/转普通（`convert_default`）/归档（归档可逆、各类空间同一入口；专属默认空间不可直接删除、随归属任务级联永久删除，§8.15） |
 | GET/POST/DELETE | `/v1/spaces/{id}/folders` | 绑定清单/绑定（L1 校验与判重，§8.2/§8.5；网络盘/可移动盘未确认→422 `SPACE_FOLDER_CONFIRM_REQUIRED`，2026-11-25 登记）/解绑（被执行根占用→返回占用会话清单并 409；主文件夹解绑先指定新主） |
 | POST | `/v1/spaces/{id}/folders/{fid}/primary` | 设主（每设备一主，并发唯一索引兜底） |
 | POST | `/v1/sessions/{session_id}/bind` | 会话关联空间（创建官方会话后落 `business_space_session`；`space_id` 省略=按会话默认空间，§8.6/D-09） |
@@ -2960,15 +3049,11 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | GET | `/v1/sessions/archived` | 已归档会话清单（`{archived:[{session_id,space_id,archived_at}]}`；读取 `business_space_session.archived_at` 软标记） |
 | POST | `/v1/sessions/{session_id}/archive` | 归档会话：写入 `archived_at`（204） |
 | POST | `/v1/sessions/{session_id}/unarchive` | 恢复会话：`archived_at` 置空（204） |
-| POST | `/v1/chat/{session_id}/interrupt` | 打断当前轮（透传官方停止端点；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
 | GET/POST | `/v1/custom-models` | 本机自定义模型清单/创建（POST 201；本地表 `business_custom_model` 不含密钥，创建时校验凭证实例未被占用） |
 | PATCH/DELETE | `/v1/custom-models/{id}` | 改显示名、启用态、思考能力与上下文窗口/删除（DELETE 204） |
 | PUT | `/v1/custom-models/{id}/secret` | 主进程推送第三方密钥到内核内存（204；不落盘、不写日志） |
-| POST | `/v1/chat/{session_id}/round` | 开轮（body `{model_id}`；返回 `reply_id`；模型不一致不发消息）。识别 `custom:` 前缀后本地登记 `billable=false` 的免计费轮，不调云端预检；`BillingRoundMiddleware` 跳过逐调用守卫与封账，会话入口门因有在途轮放行；非免计费轮仍要求预检，缺预检轮 409 `BILLING_PRECHECK_REQUIRED` |
 | PUT | `/v1/kernel/auth` | 运行时认证状态更新（仅账号运行时；票据门；字段/错误码/原子性见 §7.1.1） |
-| GET | `/sessions/{session_id}/messages?agent_id=...&before?` | 官方历史最新页/更早页；返回 `messages/event_cursor/is_running/has_more`；更早页 `event_cursor=null` 不覆盖流游标 |
-| GET | `/sessions/{session_id}/stream?agent_id=...&after?` | 官方流；`after` 用最新历史页 `event_cursor`。`REPLY_END` 为正常收尾；回复挂起时没有 `REPLY_END`，计费轮已在收尾处完成并封账。人工确认恢复需另立「计费轮生命周期」设计，当前界面只呈现暂停态 |
-| PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型（US-CLI-29：官方 PATCH 整对象替换——回传类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |
+| GET | `/sessions/{session_id}/stream?agent_id=...&after?` | 官方流 relay（main 唯一直连例外）；`after` 用最新历史页 `event_cursor`。`REPLY_END` 为正常收尾；回复挂起（等待权限/等待客户端结果）时无 `REPLY_END`，财务轮保持 open，恢复与统一封账见 §8.14。官方历史读改走聊天域 `GET /v1/chat/{session_id}/snapshot` 与 `/history`（2026-11-29 登记） |
 | GET | `/v1/models` | 能力注册表合并视图（US-CLI-22：官方 ModelCard 能力/窗口基线＋云端覆盖层可用性/默认档/展示；在平台合并视图之后追加本机启用的自定义模型，`model_id=custom:<id>`、`source='custom'`，合并规则 §9.2；渲染层偏好页消费；Authorization 由调用方透传，云端不可达降级仅官方卡并显式标注——2026-11-23 T-c03 登记；云端可达而平台模型不在目录→不可用、原因「未配置模型渠道」——2026-11-24 登记）；平台行透传 `provider/icon_url`，自定义行透传 `provider` 且 `icon_url=null`，由渲染层按 BYOK 供应商预设解析品牌图标 |
 | GET/DELETE | `/v1/spaces/{id}/memories` · `/v1/spaces/{id}/memories/{mid}` | 记忆条目查看/删除（digest/procedure 列表；不暴露记忆库物理路径，US-CLI-21） |
 | POST | `/v1/spaces/{id}/dream` | 手动触发记忆整理（官方 dream 能力适配；计费独立项经既有云端链，§8.7） |
@@ -2977,6 +3062,55 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | POST | `/v1/kb/{id}/search` | 检索（RAG 挂接同 §8.12；失败显式化——返回失败原因供回复侧暴露与重试入口） |
 
 自定义模型错误码（本节唯一登记）：`CUSTOM_MODEL_NOT_FOUND`（404，模型不存在或已删除）、`CUSTOM_MODEL_SECRET_MISSING`（409，主进程尚未推送密钥或密钥未就绪）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409，凭证实例已被其他自定义模型占用）、`CUSTOM_MODEL_AUTO_NAME_TOO_LONG`（422，自动生成的显示名超过 60 字符，需手动填写；创建与清空显示名的 PATCH 共用）。
+
+## 8.14 内核本地端点登记（聊天域；2026-11-29 聊天窗口重设计契约前置回写）
+
+> 命名空间与登记格式见 §3.18 引言（本地 `/v1/**`，仅本机渲染层经 preload 白名单通道消费）。本节为聊天执行、附件与永久删除端点的唯一登记处，设计依据 [聊天窗口重设计](chat-window-redesign-2026-11.md) §4/§7/§9/§10/§13/§14。旧 `POST /v1/chat/{session_id}/round` 开轮端点随本轮删除：唯一执行标识改为官方 `reply_id`，预检改在官方 REPLY_START 之后、首次模型/工具调用之前进行（§5.5.2）；`DELETE /v1/chat/{session_id}` 不设，会话删除统一走 `DELETE /v1/sessions/{session_id}`。
+
+| 方法 | 路径 | 语义 |
+|---|---|---|
+| POST | `/v1/chat/send` | 单次幂等发送：`{client_message_id, owner_type, owner_id, payload{text, space_id?, model_id, attachment_ids[]}}`；内核在同一命令内完成幂等检查（同 ID 同摘要返回既有状态、异摘要 409 `CHAT_DISPATCH_CONFLICT`）、草稿建会话（确定性 workspace_id 可恢复）、附件 owner 迁移、官方 `/chat/` 与状态落库；超时落 `unknown`，不自动重发 |
+| GET | `/v1/chat/dispatches/{client_message_id}` | 查询发送/编辑重发状态（DispatchView：owner/operation/target/anchor/status/session/agent/bind/queue/reply/error_code） |
+| POST | `/v1/chat/dispatches/{client_message_id}/reconcile` | 核对官方 queue/history 与截断进度；确认官方未接收才恢复发送，不盲目重发；无法确认保持 `unknown` |
+| GET | `/v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending` | 重启后核对未完成发送/编辑（prepared/dispatching/unknown 清单） |
+| POST | `/v1/chat/{session_id}/messages/{message_id}/edit-and-resend` | 编辑截断重发（术语表 A.2.4）：校验后获取产品 edit lock＋官方 session run lock（TTL 600 秒），截断目标用户消息及后续上下文，以新官方轮重新发送；`unknown` 只显式 reconcile，不自动重试 |
+| GET | `/v1/chat/{session_id}/snapshot` | 官方历史＋`event_cursor`＋官方 status＋当前轮＋附件＋model_id＋`active_edit` 编辑恢复状态；与 edit lock 同锁，编辑期间返回稳定快照、不返回半截断历史 |
+| GET | `/v1/chat/sessions` | 官方会话列表与内核空间/绑定/归档/删除阻塞原因聚合（侧栏数据半边）；会话项带本地 `delete_block_reason=in_flight/editing/settling/null`，空间项带 `session_count` |
+| GET | `/v1/chat/{session_id}/history` | 官方历史分页（参数 `before/limit`）；编辑锁内返回 409 `CHAT_EDIT_CONFLICT`（不返回半截断历史）；官方不可达 502 |
+| PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型：按 `model_id` 解析配置并切官方会话模型（US-CLI-29：官方 PATCH 整对象替换——类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |
+| POST | `/v1/chat/{session_id}/resume` | 多工具原子 resume：先原子校验全部决定（ID 集合＋request digest＋官方工具快照），再获取云端执行容量，最后调官方 `/chat/`；判重只依据官方持久状态，不读内存 replay log |
+| POST | `/v1/chat/{session_id}/interrupt` | 官方 interrupt＋统一封账（`RoundCloseCoordinator`；已产生 usage 结算收尾 `finished_reason='interrupted'`；竞态 reply_id 幂等不重复结算，US-CLI-53） |
+| GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读：校验 session 归属；nonbillable/admission_rejected 直接返回本地，batch yes 调云端轮读（§5.5.2 协议登记），unknown 返回 syncing（本地 batch yes 而云端 404 时报 syncing/error，不改判 nonbillable） |
+| POST/DELETE | `/v1/chat/attachments` · `/v1/chat/attachments/{id}` | 附件登记/移除（引用式落点：main `realpath+lstat` 归一；目录/指向目录的 symlink 返回 `directory_detected` 引导绑定空间；渲染层只收 attachment_id 与安全元数据，路径不出内核/main） |
+| GET | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | owner 附件清单（活跃引用上限 50，§11.6） |
+| POST | `/v1/chat/attachments/{id}/validate` | 重验存在性/文件身份/路径策略（身份变化置 stale，权限变化置 ask/denied） |
+| POST | `/v1/chat/attachments/{id}/grants` | 签发单次授权（attachment_grant：nonce 只存哈希、绑定文件身份与 policy_version；preview_network 另绑规范化目标 URL） |
+| POST | `/v1/chat/attachments/{id}/grants/consume` | 条件更新原子消费（重复 nonce `ATTACHMENT_GRANT_REPLAY`、文件身份变化 `ATTACHMENT_STALE`、目标 URL 变化 `ATTACHMENT_GRANT_TARGET_MISMATCH`） |
+| POST | `/v1/chat/attachments/{id}/preview/resolve` | 校验 preview 授权，返回 main 专用路径/MIME（`uwork-preview` 协议处理器按 preview_session_id 校验该行与文件身份，不重复消费） |
+| POST | `/v1/chat/attachments/{id}/system-open/resolve` | 校验 system_open 授权，返回 main 专用 exact path（`shell.openPath` 前消费） |
+| DELETE | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | 清理 owner 附件引用与授权，不删源文件（存在 dispatching/unknown dispatch 的草稿先 reconcile，不直接清理） |
+| DELETE | `/v1/sessions/{session_id}` | 任务永久删除（§8.15）：官方删除＋本地关联/附件/授权/dispatch/终态 pending 清理；账单、账本与审计保留；重复删除返回 204；阻塞 409 `SPACE_DELETE_BLOCKED`（reason=in_flight/editing/settling）；外部托管会话 409 `MANAGED_SESSION_DELETE_FORBIDDEN`；官方删除不可达/本地清理失败 503（可重试） |
+| DELETE | `/v1/spaces/{space_id}` | 空间永久删除（§8.15）：请求体必须 `{confirm:true}`，级联永久删除其下全部任务/绑定/记忆；重复删除返回 204；请求体未带 `{confirm:true}` 422 `SPACE_DELETE_CONFIRM_REQUIRED`；组织空间 409 `SPACE_DELETE_FORBIDDEN`（reason=organization）；任一任务阻塞 409 `SPACE_DELETE_BLOCKED`（reason=in_flight/editing/settling）；官方删除不可达/本地清理失败 503（可重试） |
+
+**resume 结果以响应体表达（2026-12-01 修复轮登记）**：`POST /v1/chat/{session_id}/resume` 恒 HTTP 200，结果以响应体 `status` 六态表达（`dispatched`／`dispatched_pending_validation`／`waiting_admission`／`already_applied`／`conflict`／`interrupted`），`conflict`／`waiting_admission` 附 `code`（`CHAT_PERMISSION_CONFLICT`／`CHAT_ADMISSION_WAIT`／`CHAT_ADMISSION_UNKNOWN`，实现为 `chat_hitl.HitlResumeResult`）；renderer 须按体态分支处理，不得仅凭 HTTP 200 判成功。
+
+`GET /v1/chat/{session_id}/snapshot` 的 `active_edit` 形状为 `{client_message_id, target_message_id, status=dispatching|unknown}` 或 `null`；`GET /v1/chat/sessions` 的会话项带本地 `delete_block_reason=in_flight/editing/settling/null`、空间项带 `session_count`，供侧栏置灰与删除确认展示——两者都是本地投影，不是删除资格的最终裁决（§8.15）。main 对应 IPC 只代理上述产品端点，唯一例外是官方 `/sessions/{session_id}/stream` SSE relay（§8.13；main 在 IPC 出口做渲染层安全投影，原始工具输入/结果、权限请求载荷与未知字段不进渲染层）。
+
+免计费轮（BYOK）：send 按模型来源识别 `custom:` 前缀，本地登记 `billable=false`，不调云端预检并跳过逐调用守卫与云端侧封账（术语表 A.2.4「免计费轮」）；BYOK 轮使用同一官方 `reply_id`，无云端批次。未武装计费的开发运行时同样写 `billable=false/batch_state=no` 后透传。
+
+**错误码登记（聊天域，本节唯一登记，2026-11-29 聊天窗口重设计裁定）**：`CHAT_DISPATCH_CONFLICT`（同 client_message_id 但载荷摘要与既有行不一致）、`CHAT_RESULT_UNKNOWN`（发送/编辑结果无法确认——超时或无官方回执，只能显式 reconcile，不自动重发）、`CHAT_BIND_FAILED`（草稿首轮发送中空间绑定失败：保留 draft owner 与已建官方会话，重试只补绑定）、`CHAT_EDIT_CONFLICT`（编辑目标不存在且无法按 target_created_at 定位，或会话非 idle/有活动轮/在途 dispatch/专家团等外部托管会话不允许编辑，或编辑锁内读取 history）、`CHAT_PERMISSION_CONFLICT`（resume 提交决定与官方持久状态不一致——digest 不符、决定集合不全或既有证据不完整）、`CHAT_ADMISSION_WAIT`（云端执行容量不足，轮置本地 waiting_admission、权限保持 submitting，重试复用已保存的同一组决定）、`CHAT_ADMISSION_UNKNOWN`（云端轮准入状态无法确认——决定不下发、不占容量、不重发，待重查后重试；2026-11-30 Task 6 补登记）、`SPACE_DELETE_BLOCKED`（在途会话、dispatching/unknown 编辑重发或未结清计费拒绝删除且零改动）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization，语义独立于 `SPACE_DELETE_BLOCKED` 的阻塞三态；2026-12-01 修复轮补登记，本节为唯一权威登记）、`SPACE_DELETE_CONFIRM_REQUIRED`（空间删除请求体未携带 `{confirm:true}`——422）、`MANAGED_SESSION_DELETE_FORBIDDEN`（专家团/标准作业流程/消息渠道外部托管会话拒绝删除——官方删除会级联成员会话、超出产品清理范围；409，detail.reason=managed，语义独立于 `SPACE_DELETE_BLOCKED` 的 in_flight/editing/settling 三态；2026-12-01 Task 17 复审补登记）、`ATTACHMENT_STALE`（文件不存在或文件身份与登记不符）、`ATTACHMENT_DENIED`（路径策略硬拒绝，含 `.pem`，任何确认不可覆盖）、`ATTACHMENT_LIMIT`（同 owner 活跃附件引用超 50 项）、`ATTACHMENT_GRANT_REPLAY`（同 nonce_hash 重复消费授权）、`ATTACHMENT_GRANT_TARGET_MISMATCH`（preview_network 授权消费时目标 URL 与签发不一致）、`ATTACHMENT_NETWORK_DENIED`（preview_network 目标非 http/https、命中 loopback/私网/link-local 或重定向逐跳校验未通过）。
+
+## 8.15 任务与工作空间永久删除（2026-11-29 聊天窗口重设计裁定回写）
+
+> 承接 §8.10 删除行与 [聊天窗口重设计](chat-window-redesign-2026-11.md) §14；回收站作废后的唯一删除路径，端点登记见 §8.14。
+
+- **回收站作废**：30 天软删生命周期退役，只保留归档与永久删除；旧软删方法/常量删除，已有墓碑行一次性迁移为归档（§2.7.2 迁移语义），不保留隐形生命周期。
+- **空间级联**：删除工作空间级联永久删除其下全部任务，确认弹窗显示任务数、记忆清理说明与「磁盘文件不会删除」提示；同一真实路径可被多个空间绑定，只删本空间绑定行。
+- **默认空间随任务删除**：删除任务时其专属默认空间一并永久删除；已转为普通空间的保留；组织空间只归档不永久删除，其下任务可单独删除。
+- **前置检查**：在途会话（running/awaiting_permission/awaiting_external_result）、dispatching/unknown 的发送或编辑 dispatch、未结清计费（billable 轮云端批次未达终态 closed/stopped/expired——与聊天窗口重设计 §11.5 域内终态同口径）一律拒绝删除且零改动（`SPACE_DELETE_BLOCKED`）；专家团/标准作业流程/消息渠道外部托管会话拒绝（`MANAGED_SESSION_DELETE_FORBIDDEN`，§8.14），避免官方级联超出产品清理范围。官方 session 不存在视为已删（`already_deleted`）继续本地清理；官方 5xx 后复查不存在同样处理。
+- **清理范围**：官方 session/message 删除（官方总线/workspace purge 为 best-effort，产品按记录已不存在即删除成功处理并记审计 warning）；本地删 `business_space_session`、附件引用与授权、dispatch 与终态 pending；保留全部 settle outbox 行、云端批次、账本与审计（pending 由 outbox worker 继续幂等关闭）；端侧写 `session.deleted`/`space.deleted` 元数据审计（唯一 `AuditWriter`，§2.6.1 链协议）。记忆目录在删除对应空间行之前清理；本地清理失败保留尚未完成的空间/会话行供重试，已成功的官方删除不恢复。
+- **边界**：不调用官方 `Workspace.reset()`（会清整个 agent 工作区），不承诺删除共享 `data/` 内容寻址 blob（后续如需回收另立引用计数 GC）；用户绑定文件夹永不删除。
+- **交互**：任务和空间统一普通危险确认弹窗，不输入名称；入口＝侧栏任务/空间菜单＋设置「归档」页；侧栏删除置灰用本地投影 `delete_block_reason`（§8.14）；删除当前打开任务时关闭 relay、中止传输、清空 store 并回到草稿。
 
 ---
 
@@ -3052,7 +3186,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 **为什么成立**：官方每轮重建 Agent 与模型实例（`_chat.py:1162`）；模型参数在调用时读取（如 `_dashscope/_model.py:258`）；在 `next_handler()` 之前改写即生效。
 
-**模型切换（用户改选模型）是唯一例外**：仍走官方 PATCH。产品约定回传完整聊天模型配置（类型/凭证引用/模型/参数四核心字段＋`model_class` 默认空串）——与 `exclude_unset` 部分更新语义兼容的安全超集。主进程返回五结果 `applied|conflict|invalid|not_found|failed`；开轮返回模型与请求不一致时返回 `ROUND_MODEL_MISMATCH` 且不发 `/chat/`。客户端四呈现：`applied`→立即显示新模型、下一轮生效；`conflict`→「本轮不可切换，请结束后重试」并回落实际值；`invalid`→「参数无效」；`not_found/failed`→「切换未生效」及原因。后三类不改本地状态、不排队、不自动重试；下一轮 `REPLY_START` 一律显示实际值。
+**模型切换（用户改选模型）是唯一例外**：仍走官方 PATCH。渲染层只传 `model_id`，内核经 `PATCH /v1/sessions/{session_id}/model`（§8.14）按 `model_id` 解析配置后做官方 PATCH 整对象替换（类型/凭证引用/模型/参数四字段全量）。主进程返回五结果 `applied|conflict|invalid|not_found|failed`，分别对应 200/409/422/404/502。客户端四呈现：`applied`→立即显示新模型、下一轮生效；`conflict`→「本轮不可切换，请结束后重试」并回落实际值；`invalid`→「参数无效」；`not_found/failed`→「切换未生效」及原因。后三类不改本地状态、不排队、不自动重试；下一轮 `REPLY_START` 一律显示实际值。
 
 ## 9.4 上下文窗口：换算与钳位
 
@@ -3329,12 +3463,14 @@ buffer  = min(0.20, trigger - 0.05)
 - 阻断 ≥30 分钟（已裁 2026-11-06）托盘/界面提示「正在保持唤醒」；不阻止用户主动锁屏/休眠（仅阻止自动休眠）。
 - 进程崩溃/退出随进程消失，无残留（OS 语义兜底+用例断言）。
 
-## 11.6 会话附件与拖拽导入（US-CLI-59，P1）
+## 11.6 会话附件与拖拽导入（US-CLI-59，P1；2026-11-29 聊天窗口重设计修订）
 
-- 入口：输入框附件按钮（系统文件对话框多选）；拖拽文件=同附件路径；拖拽**目录**→ 提示「绑定到当前空间」（引导走 US-CLI-12，不逐文件拷贝）。
-- 落点=**引用式**（已裁 2026-11-06）：大文件不复制入数据根；附件清单（路径/文件名/大小/添加时间）作为会话元数据随会话数据目录存放（官方 offload 面语义内，数据不出端）；会话删除随会话清理（§8.10）。
-- 上限：每会话 **50 项**（已裁）超限提示；单文件不设硬上限、**超 1GB 提示一次**（已裁）。
-- **失效探测**：发送前对引用路径存在性探测；失效（原文件移动/删除）界面明确提示，不静默发送。
+- 入口：输入框附件按钮（main dialog 系统文件对话框多选）＋**限定区 drop/paste**——只监听聊天输入区 `[data-chat-dropzone]` 与 `[data-chat-composer]`，其他区域不注册附件；preload 用 webUtils 短暂解析 File 路径后立即丢弃 File，main `realpath+lstat` 归一；拖入**目录**（含指向目录的 symlink）返回 `directory_detected` 并提示「绑定到当前空间」（引导走 US-CLI-12，不逐文件拷贝）；无磁盘 File（空路径）拒绝。
+- 落点=**引用式**（已裁 2026-11-06）：大文件不复制入数据根；附件元数据落本地表 `business_chat_attachment`（§2.7.2：real_path/device_id/file_identity=canonical path＋device＋平台文件 id/inode＋size/mtime_ns；owner 为 draft/session，首轮发送原子迁移）、消息引用落 `business_chat_attachment_ref`（按官方消息块 ID 关联，显式 `attref_<attachment_id>` 块，不解析文本前缀）；渲染层只收 attachment_id 与安全元数据，路径不出 main/内核。
+- 上限：每 owner **50 项活跃引用**（selected/validating/ask_required/ready/attached/checking/stale 计数，denied/removed 不计；同 device+real_path 去重不重复计数）超限报 `ATTACHMENT_LIMIT`；单文件不设硬上限，**不设固定 1GB 警告**（2026-11-29 聊天窗口重设计修订，原「超 1GB 提示一次」废止——引用式落点无复制成本，固定容量提示不构成安全边界）。
+- **失效探测**：发送前、预览、系统打开、会话重开时重验存在性/文件身份/策略（状态迁移见 [聊天窗口重设计](chat-window-redesign-2026-11.md) §13.2）；身份变化置 stale、权限变化置 ask/denied（`ATTACHMENT_STALE`/`ATTACHMENT_DENIED`），界面明确提示，不静默发送；不做高频轮询。
+- **模型读取**：官方 Toolkit 产品工具 `read_attachment`（输入 `attachment_id/action/range/encoding`；action 仅 metadata/text/data，range 为字节区间 `[start,end)`；只接受当前 account+session owner 可见 ID）；单次输出上限 **1 MiB 已经校准锁定（2026-11-30，≥4 MiB 实测，见 tests/test_attachment_output_calibration.py）**（不开放配置面）；每轮向官方 PermissionEngine 注入 tool-specific deny/ask，用户允许仅本次、官方 `rules=[]`。
+- **授权闭环**：附件添加/预览/系统打开/预览联网共用单次授权表 `business_attachment_grant`（§2.7.2；nonce 只存哈希、条件更新原子消费、绑定文件身份与策略版本；preview_network 另绑规范化目标 URL 并拒绝 loopback/私网/link-local、重定向逐跳重验）；初版 TTL：attachment_add 60 秒、其余 5 分钟，不开放配置面。
 - **统一权限优先级**：附件添加、工具读取、预览/系统打开均先归一真实路径，再按 hard deny → ask → 原有范围/模式规则判定。硬 deny（含 pem）不可由附件选择/确认覆盖；ask 可经当前操作一次性授权后放行，不提升到长期白名单，也不为后续模型读自动授权。执行读取时仍重新校验，防添加后路径/规则变化。附件路径不注入 working_directories，写原路径仍受写范围约束；审计只记元数据。此优先级不声称修复 §8.5 的 R-1~R-3 官方字符串匹配/只读沙箱局限。
 
 ## 11.7 受限预览协议（US-CLI-60，P1）
@@ -3376,7 +3512,7 @@ buffer  = min(0.20, trigger - 0.05)
 | US-CLI-56 | 签名/哈希失败拒装留痕；失败保留两份回滚位；断网静默跳过；升级不触数据根（§1.7 断言） |
 | US-CLI-57 | 四类源逐类可关；免打扰期间无横幅但有中心记录；同轮合并为一条；权限拒绝横幅兜底；通知内容无正文扫描 |
 | US-CLI-58 | 引用计数归零才释放；30 分钟提示；进程退出无残留 |
-| US-CLI-59 | 50 项上限与 1GB 提示各一次；引用失效显式提示；hard deny 附件拒绝、ask 一次确认留痕；附件路径不进 working_directories（负例：写附件原路径越界必拒） |
+| US-CLI-59 | 50 项活跃引用上限（含 selected/validating，去重不重复计数）；引用/身份失效显式提示；hard deny 附件拒绝、ask 一次确认留痕；附件路径不进 working_directories（负例：写附件原路径越界必拒）；`read_attachment` 范围读取与单次输出上限按 §11.6 红验 |
 | US-CLI-60 | 协议仅放行两类根（越界负例必拒），deny 优先于 ask/确认；HTML 默认禁网+「本次允许」单次放行重置；deny 路径不可预览 |
 | US-CLI-62 | 退避 5/15/45s 三次后转「需手动重启」；手动重启二次确认；重启后已持久化会话不丢 |
 | US-CLI-63 | 50MB 裁剪顺序（最旧日志优先）；内容清单不含正文/凭证（导出物扫描红验）；上传默认关闭 |
@@ -3452,5 +3588,13 @@ buffer  = min(0.20, trigger - 0.05)
 - 图标与颜色是编号不是值：内核按 §8.6 登记集合校验并落 `icon`/`color`；渲染层编号到色值的映射只在 token 表，组件零色值字面量。
 - 系统目录选择经主进程：新增白名单 IPC `workspace:pickFolder`（`dialog.showOpenDialog`，仅目录、可新建），只回传 `{canceled, path}`；渲染层不接触 electron。手输绝对路径的绑定入口删除。
 - 输入卡只列可用模型：`settings:models` 的 `overlay_available=false` 或无 `is_available` 行时，模型 pill 为禁用态、发送置灰；界面须在发送前拦住，不把主进程草稿发送缺模型的 422 呈现给用户。
+
+## 11.16 聊天窗口消息操作与轮次展示（2026-11-29 聊天窗口重设计登记）
+
+- **消息操作收敛**：用户消息仅「复制」与「重新编辑」两个操作；重新编辑载入原文与可用附件进入编辑模式，确认后按「编辑截断重发」（术语表 A.2.4）执行——截断目标消息及后续上下文，以新发送幂等键重新发送（§8.14 `edit-and-resend`）；unknown 显示「正在核对编辑」、保持旧视图并禁用发送/删除，不自动重发。LLM 回复消息下方不显示操作按钮。
+- **消耗明细入口收敛**：聊天窗口不显示「消耗明细」链接，账本查看唯一入口在计费页（§5.9 轮次账本视图）；轮次尾部按 open（观测/估算、余额或等待）／closing（「正在收尾」，可刷新）／closed（最终金额＋精度摘要＋尾差）／mixed（部分明细仍估算）／nonbillable/admission_rejected/syncing/error 各自文案呈现；云端金额、closing 与容量可延迟展示，但不因本地超时或轮询失败推断执行终态。
+- **轮次归因**：`RoundSummary.state_version` 对 billable 轮来自云端批次、对免计费轮来自本地，并以 `version_source=cloud|local` 明示；云端 `execution_state`（§5.5.2 枚举）与 `GuardService` 读取口径（§5.5.2 第 4 条）是容量提示与停止判定的唯一权威，仅当前可见聊天轮轮询，旧 `state_version` 响应忽略，不设主进程轮询服务。
+- **单 Provider**：渲染层根唯一 XProvider（主题与 zhCN locale 由其传入，不嵌套第二套 ConfigProvider）；同一时刻只持有一个 useXChat store 与一个 Provider，外部切换走 abort→清空→snapshot→attach 屏障（§8.14 snapshot）；活动流代际（术语表 A.2.4 `stream_id`）隔离旧事件。
+- **终态提示**：气泡内弱化文字承载终态原因，不用 Alert/顶部横幅；发送/编辑 unknown 只经显式 reconcile 收敛（§8.14），不伪装空态或成功。
 
 ---

@@ -8,8 +8,7 @@
 .uw-composer-shell {
   width: min(860px, 100%);
   margin: 0 auto;
-  /* 未聚焦保留可见的 1px 实线灰边（S3：--uw-composer-border）；描边计入可视间隙，内边距按外缘验收值折算。 */
-  padding: var(--uw-space-2) calc(var(--uw-space-2) - var(--uw-space-1) / 4) calc(var(--uw-space-2) - var(--uw-space-1) / 4) calc(var(--uw-space-2) + var(--uw-space-1) / 4);
+  padding: var(--uw-space-3);
   border: 1px solid var(--uw-composer-border);
   border-radius: var(--uw-radius-xl);
   background: var(--uw-bg-container);
@@ -33,6 +32,10 @@
 .uw-composer-shell .ant-sender-content,
 .uw-composer-shell .ant-sender-content textarea {
   padding: 0;
+}
+
+.uw-composer-shell .ant-sender-content textarea::placeholder {
+  color: var(--uw-text-quaternary);
 }
 
 .uw-composer-status,
@@ -78,7 +81,15 @@
   margin: calc(var(--uw-space-1) + var(--uw-space-1) / 2) auto 0;
   display: flex;
   align-items: center;
-  gap: var(--uw-space-2);
+  gap: var(--uw-space-1);
+}
+
+/* U-2：附件添加入口在底部工具行左端（工具带弱化色，与选择器同一行） */
+.uw-composer-below .uw-attachment-add {
+  color: var(--uw-text-secondary);
+}
+.uw-composer-below .uw-attachment-add:disabled {
+  color: var(--uw-text-quaternary);
 }
 
 .uw-model-trigger {

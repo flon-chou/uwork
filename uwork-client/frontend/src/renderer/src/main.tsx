@@ -1,6 +1,7 @@
+import { XProvider } from "@ant-design/x";
+// X 的 zhCN 文案（不能用 antd zhCN 代替；XProvider 内部同时下发 antd locale/theme）。
+import zhCN from "@ant-design/x/es/locale/zh_CN";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ConfigProvider } from "antd";
-import zhCN from "antd/locale/zh_CN";
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
@@ -20,7 +21,7 @@ const queryClient = new QueryClient({
 });
 installQueryLifecycle(queryClient);
 
-/** 主题门面：ConfigProvider 算法与 token 全部由 theme.ts 单源驱动；CSS 轴同步挂 data 属性。 */
+/** 主题门面：根唯一 XProvider（Task 13 收敛）；算法与 token 全部由 theme.ts 单源驱动；CSS 轴同步挂 data 属性。 */
 function ThemedApp() {
   const appearance = useEffectiveAppearance();
   useEffect(() => {
@@ -28,13 +29,13 @@ function ThemedApp() {
     document.documentElement.style.colorScheme = appearance;
   }, [appearance]);
   return (
-    <ConfigProvider locale={zhCN} theme={themeForAppearance(appearance)}>
+    <XProvider locale={zhCN} theme={themeForAppearance(appearance)}>
       <QueryClientProvider client={queryClient}>
         <AppRouter>
           <AppErrorBoundary><App /></AppErrorBoundary>
         </AppRouter>
       </QueryClientProvider>
-    </ConfigProvider>
+    </XProvider>
   );
 }
 

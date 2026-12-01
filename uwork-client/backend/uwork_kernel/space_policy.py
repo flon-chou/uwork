@@ -8,7 +8,9 @@
   ``permission_mode=bypass``（403）。
 - 读黑名单预置语义唯一处=软件设计 §8.5（默认值与 CI 比对一致）：硬 deny
   敏感路径＋数据根派生禁区（能力目录两级、记忆根）＋Bash 子串；``*.pem``
-  正文访问硬拒、Glob 名称搜索 ask（保留用户确认语义）。
+  正文访问硬拒、Glob 名称搜索 ask（保留用户确认语义）。清单常量单源迁移至
+  ``path_policy``（Task 7，§13.3）：本模块只做官方 ``PermissionRule`` 实例化，
+  不再自持清单副本。
 
 不自研权限引擎：全部规则经官方 ``PermissionRule``/``PermissionEngine`` 生效；
 样本 7/8（引号拼接/祖先搜索根）按 R-1/R-2 登记维持穿透，不另加规则。
@@ -32,6 +34,11 @@ from agentscope.permission import (
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from uwork_kernel import runtime_paths
+from uwork_kernel.path_policy import (
+    BASH_SUBSTRING_DENY,
+    GLOB_ASK_PATTERNS,
+    read_deny_patterns,
+)
 
 AGENTS_MD_NAME = "AGENTS.md"
 
@@ -39,44 +46,10 @@ AGENTS_MD_NAME = "AGENTS.md"
 SPACE_DIR_SOURCE = "space"
 SPACE_RULE_SOURCE = "space_policy"
 
-# 读黑名单预置（§8.5 语义唯一处）——文件路径硬 deny（fnmatch 的 * 跨分隔符；
-# 目录本体形态供 Grep/Glob 以禁区目录为搜索根时命中，§8.5 样本 5）
-SENSITIVE_FILE_DENY_PATTERNS: tuple[str, ...] = (
-    "*/.ssh/*",
-    "*/.ssh",
-    "*/.aws/*",
-    "*/.aws",
-    "*/.gnupg/*",
-    "*/.gnupg",
-    "*/.config/gcloud/*",
-    "*/.config/gcloud",
-    "*/Library/Keychains/*",
-    "*/Library/Keychains",
-    "*.p12",
-    "*id_rsa*",
-    "*.pem",
-)
-# Bash 子串硬 deny（§8.5）
-BASH_SUBSTRING_DENY: tuple[str, ...] = (".ssh", ".aws", "id_rsa", "Keychains")
-# Glob 名称搜索 ask（US-CLI-14 样本 6 用户确认语义；不覆盖其他硬 deny）
-GLOB_ASK_PATTERNS: tuple[str, ...] = ("*.pem",)
-
 
 def read_deny_preset(data_root: Path) -> list[PermissionRule]:
-    """读黑名单预置规则（§8.5；静态敏感路径＋数据根派生禁区）。"""
-    accounts_root = runtime_paths.accounts_root()
-    capabilities = data_root / "capabilities"
-    file_deny = [
-        *SENSITIVE_FILE_DENY_PATTERNS,
-        # 数据根派生：设备级能力目录、账号级能力目录、记忆根（真实路径实例化；
-        # 目录本体形态同上，覆盖以禁区目录为搜索根的 Grep/Glob）
-        str(capabilities) + "/*",
-        str(capabilities),
-        str(accounts_root / "*/capabilities/*"),
-        str(accounts_root / "*/capabilities"),
-        str(accounts_root / "*/memory/*"),
-        str(accounts_root / "*/memory"),
-    ]
+    """读黑名单预置规则（§8.5；清单单源=path_policy，本函数只实例化官方规则）。"""
+    file_deny = read_deny_patterns(data_root)
     def _rule(tool_name: str, rule_content: str, behavior: PermissionBehavior) -> PermissionRule:
         return PermissionRule(
             tool_name=tool_name,

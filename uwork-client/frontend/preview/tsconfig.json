@@ -1,0 +1,28 @@
+{
+  // 视觉走查桩的独立类型检查配置（根 tsconfig 不含 preview/）：
+  // `npx tsc --noEmit -p preview` 只检查桩入口及其传递导入（产品树由根配置覆盖）。
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "jsx": "react-jsx",
+    "types": [
+      "node"
+    ],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "useDefineForClassFields": true
+  },
+  "include": [
+    "main.tsx",
+    "../src",
+    "../src/renderer/src"
+  ]
+}

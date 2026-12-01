@@ -1,0 +1,1079 @@
+/**
+ * 附件 IPC 面（聊天窗口重设计 Task 9；设计 §13/§4）：
+ * renderer → preload（限定区 drop/paste 短暂解析路径）→ main（realpath+lstat 归一、
+ * 单次 grant、uwork-preview 协议、系统打开）→ 内核本地附件产品端点（Task 7 契约）。
+ *
+ * 安全不变量（§13）：
+ * - 路径/real_path/nonce/file_identity 不出 main；renderer 只收 attachment_id 与安全元数据。
+ * - nonce 由 main 生成高熵随机值，仅在单次操作内存中（issue→consume 后即弃），不落盘、不进 IPC 返回体。
+ * - uwork-preview URL 只含 attachment_id+preview_session_id；协议处理器经内核 preview/resolve
+ *   校验 grant/文件身份，预览会话关闭即撤销（main 侧 revoke，内核侧随 TTL/owner 清理失效）。
+ * - preview_network 绑定父预览会话与规范化目标 URL；DNS 解析后拒绝 loopback/private/link-local，
+ *   实际连接固定使用已校验 IP，重定向逐跳重验；单次抓取 ≤ 校准后上限（与内核
+ *   attachment_tool.ATTACHMENT_OUTPUT_LIMIT_BYTES 同值语义，1 MiB，不开放配置面）。
+ */
+
+import { execFile } from "node:child_process";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createReadStream, readFileSync } from "node:fs";
+import { lstat, realpath } from "node:fs/promises";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { hostname } from "node:os";
+import http from "node:http";
+import https from "node:https";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from "electron";
+import type { IpcMainInvokeEvent } from "electron";
+import { activeAccountId, supervisor } from "./auth";
+
+interface IpcResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+interface OwnerRef {
+  owner_type: "draft" | "session";
+  owner_id: string;
+}
+
+type WindowGetter = () => BrowserWindow | null;
+
+/** 预览联网单次抓取上限：与内核校准常量对齐（1 MiB；read_attachment 同源语义）。 */
+const PREVIEW_NETWORK_MAX_BYTES = 1024 * 1024;
+const PREVIEW_NETWORK_MAX_REDIRECTS = 5;
+/** HTML 预览沙箱 CSP：默认禁网（外联资源经 preview_network 单次授权后由 main 抓取、
+ * 经 uwork-preview 通道受限返回）。脚本一律禁执行（预览是查看文件内容，不是运行它）；
+ * 全头无 unsafe-inline——内联样式同样不放行，样式表资源仅来自受限通道。 */
+const HTML_PREVIEW_CSP =
+  "default-src 'none'; img-src uwork-preview: data: blob:; " +
+  "style-src uwork-preview: data: blob:; font-src data:; script-src 'none'; " +
+  "connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'";
+
+// —— 内核本地产品端点通道（票据绑定活跃账号；与 workspace/auth 同形）——
+
+async function kernelJson(
+  kernelPath: string,
+  init?: { method?: string; body?: unknown },
+): Promise<IpcResult> {
+  const accountId = activeAccountId();
+  if (accountId === null) return { status: 401, body: { detail: "未登录" } };
+  const method = init?.method ?? "GET";
+  let response: Response;
+  try {
+    response = await supervisor.request(kernelPath, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        "x-uwork-kernel-ticket": supervisor.ticket(accountId),
+      },
+      body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  } catch {
+    return { status: 503, body: { detail: "内核未启动或不可达" } };
+  }
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { detail: text };
+    }
+  }
+  return { status: response.status, body: parsed };
+}
+
+function detailCode(body: Record<string, unknown>): string | undefined {
+  const detail = body.detail;
+  if (typeof detail === "object" && detail !== null) {
+    const code = (detail as Record<string, unknown>).code;
+    if (typeof code === "string") return code;
+  }
+  if (typeof body.code === "string") return body.code;
+  return undefined;
+}
+
+// —— 安全投影：attachment 行 → attachment_id + 安全元数据（owner 可选）——
+
+function safeAttachment(raw: Record<string, unknown>): Record<string, unknown> | null {
+  const attachmentId = raw.attachment_id;
+  if (typeof attachmentId !== "string" || attachmentId.length === 0) return null;
+  const ownerType = typeof raw.owner_type === "string" ? raw.owner_type : null;
+  const ownerId = typeof raw.owner_id === "string" ? raw.owner_id : null;
+  return {
+    attachment_id: attachmentId,
+    name: typeof raw.name === "string" ? raw.name : "",
+    size: typeof raw.size === "number" ? raw.size : 0,
+    mime: typeof raw.mime === "string" ? raw.mime : "",
+    status: typeof raw.status === "string" ? raw.status : "",
+    ...(ownerType !== null && ownerId !== null
+      ? { owner: { owner_type: ownerType, owner_id: ownerId } }
+      : {}),
+  };
+}
+
+function safeAttachments(raw: unknown): Record<string, unknown>[] {
+  const list = Array.isArray(raw) ? raw : [];
+  return list
+    .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+    .map((item) => safeAttachment(item))
+    .filter((item): item is Record<string, unknown> => item !== null);
+}
+
+function attachmentBodyOf(res: IpcResult): IpcResult {
+  if (res.status !== 200) return res;
+  const raw = (res.body.attachment ?? res.body) as Record<string, unknown>;
+  const safe = safeAttachment(raw);
+  return safe === null ? res : { status: res.status, body: { attachment: safe } };
+}
+
+// —— owner 状态（会话切换先 clear 再设；切账号/退出 clear）——
+
+let currentOwner: OwnerRef | null = null;
+
+function resolveOwner(explicit?: Partial<OwnerRef>): OwnerRef | null {
+  if (
+    explicit &&
+    (explicit.owner_type === "draft" || explicit.owner_type === "session") &&
+    typeof explicit.owner_id === "string" &&
+    explicit.owner_id.length > 0
+  ) {
+    return { owner_type: explicit.owner_type, owner_id: explicit.owner_id };
+  }
+  return currentOwner;
+}
+
+// —— 预览会话登记（main 侧授权面；关闭即 revoke）——
+
+interface PreviewSession {
+  attachmentId: string;
+  window: BrowserWindow | null;
+  /** preview_network 单次抓取缓存：hash(url) → 限上 body（内容经 uwork-preview 通道返回，不直连 renderer）。 */
+  network: Map<string, { mime: string; bytes: Buffer }>;
+}
+
+const previewSessions = new Map<string, PreviewSession>();
+
+function revokePreviewSession(previewSessionId: string): void {
+  const session = previewSessions.get(previewSessionId);
+  if (session === undefined) return;
+  previewSessions.delete(previewSessionId);
+  session.network.clear();
+  // 关窗触发 closed → 再次 revoke（此时已删除，幂等返回）
+  if (session.window !== null && !session.window.isDestroyed()) session.window.close();
+}
+
+function revokeAllPreviewSessions(): void {
+  for (const sid of [...previewSessions.keys()]) revokePreviewSession(sid);
+}
+
+// —— 变更广播（attachments.onChanged）——
+
+let getWindow: WindowGetter = () => null;
+
+function notifyChanged(): void {
+  const win = getWindow();
+  if (win !== null && !win.isDestroyed()) {
+    win.webContents.send("attachments:changed", { owner: currentOwner });
+  }
+}
+
+// —— 单次 grant：main 生成高熵 nonce（仅本次操作内存）→ issue → 原子 consume ——
+
+interface GrantRequest {
+  operation: "attachment_add" | "preview" | "system_open" | "preview_network";
+  preview_session_id?: string;
+  target_url?: string;
+}
+
+interface GrantOutcome {
+  ok: boolean;
+  status: number;
+  code?: string;
+  body: Record<string, unknown>;
+}
+
+async function runGrant(attachmentId: string, request: GrantRequest): Promise<GrantOutcome> {
+  // 高熵 nonce：randomBytes 级，只在本函数作用域存活（issue→consume 后即弃）
+  const nonce = randomBytes(32).toString("base64");
+  const encoded = encodeURIComponent(attachmentId);
+  const issued = await kernelJson(`/v1/chat/attachments/${encoded}/grants`, {
+    method: "POST",
+    body: {
+      operation: request.operation,
+      nonce,
+      ...(request.preview_session_id === undefined ? {} : { preview_session_id: request.preview_session_id }),
+      ...(request.target_url === undefined ? {} : { target_url: request.target_url }),
+    },
+  });
+  if (issued.status !== 200) {
+    return { ok: false, status: issued.status, code: detailCode(issued.body), body: issued.body };
+  }
+  const grantId = typeof issued.body.grant_id === "string" ? issued.body.grant_id : null;
+  if (grantId === null) {
+    return { ok: false, status: 502, code: "ATTACHMENT_GRANT_REPLAY", body: { detail: "grant 签发响应缺失 grant_id" } };
+  }
+  const consumed = await kernelJson(`/v1/chat/attachments/${encoded}/grants/consume`, {
+    method: "POST",
+    body: {
+      grant_id: grantId,
+      nonce,
+      ...(request.target_url === undefined ? {} : { target_url: request.target_url }),
+    },
+  });
+  if (consumed.status !== 200) {
+    return { ok: false, status: consumed.status, code: detailCode(consumed.body), body: consumed.body };
+  }
+  return { ok: true, status: 200, body: consumed.body };
+}
+
+// —— 路径归一与登记（main realpath+lstat；目录/symlink→目录提示 directory_detected）——
+
+/**
+ * 稳定设备标识（登记载荷 device_id；进程内解析一次并缓存）：
+ * 内核文件身份＝canonical path+device_id+inode+size/mtime_ns（设计 §4/§13.1），
+ * device_id 由客户端提供、跨会话/重启不变——macOS 取 IOPlatformUUID，
+ * Windows 取 MachineGuid，Linux 取 machine-id；全部不可得时兜底 hostname
+ * （不承诺硬件级稳定，仅保证登记可进行）。只进内核登记载荷，不出 main。
+ */
+let stableDeviceIdPromise: Promise<string> | null = null;
+
+function execFileText(file: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, (error, stdout) => (error !== null ? reject(error) : resolve(String(stdout))));
+  });
+}
+
+async function readOrCreateStableDeviceId(): Promise<string> {
+  if (process.platform === "darwin") {
+    try {
+      const out = await execFileText("ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"]);
+      const matched = out.match(/"IOPlatformUUID"\s*=\s*"([^"]+)"/);
+      if (matched !== null) return matched[1];
+    } catch {
+      // 落到通用兜底
+    }
+  } else if (process.platform === "win32") {
+    try {
+      const out = await execFileText("reg", [
+        "query",
+        "HKLM\\SOFTWARE\\Microsoft\\Cryptography",
+        "/v",
+        "MachineGuid",
+      ]);
+      const matched = out.match(/MachineGuid\s+REG_SZ\s+(\S+)/);
+      if (matched !== null) return matched[1];
+    } catch {
+      // 落到通用兜底
+    }
+  } else {
+    for (const file of ["/etc/machine-id", "/var/lib/dbus/machine-id"]) {
+      try {
+        const value = readFileSync(file, "utf8").trim();
+        if (value.length > 0) return value;
+      } catch {
+        // 试下一个来源
+      }
+    }
+  }
+  return hostname();
+}
+
+function stableDeviceId(): Promise<string> {
+  stableDeviceIdPromise ??= readOrCreateStableDeviceId().catch((error: unknown) => {
+    stableDeviceIdPromise = null; // 失败不缓存负结果，下次登记重试解析
+    throw error;
+  });
+  return stableDeviceIdPromise;
+}
+
+interface RegisterOutcome {
+  attachment?: Record<string, unknown>;
+  directory?: string;
+  error?: IpcResult;
+}
+
+async function registerPath(owner: OwnerRef, rawPath: unknown): Promise<RegisterOutcome> {
+  if (typeof rawPath !== "string" || rawPath.trim().length === 0) {
+    return { error: { status: 422, body: { detail: "空路径不注册附件" } } };
+  }
+  let realPath: string;
+  try {
+    realPath = await realpath(rawPath);
+  } catch {
+    return { error: { status: 422, body: { detail: "文件不存在或不可读" } } };
+  }
+  let stat: Awaited<ReturnType<typeof lstat>>;
+  try {
+    stat = await lstat(realPath);
+  } catch {
+    return { error: { status: 422, body: { detail: "文件不存在或不可读" } } };
+  }
+  if (stat.isDirectory()) {
+    // directory_detected：引导绑定空间（US-CLI-12），不逐文件拷贝
+    return { directory: path.basename(realPath) };
+  }
+  // 内核 RegisterRequest 契约（Task 7/T20 归一）：path+device_id；real_path 不作为请求字段
+  const registered = await kernelJson("/v1/chat/attachments", {
+    method: "POST",
+    body: {
+      owner_type: owner.owner_type,
+      owner_id: owner.owner_id,
+      path: realPath,
+      device_id: await stableDeviceId(),
+    },
+  });
+  if (registered.status !== 200) {
+    return { error: registered };
+  }
+  if (registered.body.directory_detected === true) {
+    // 内核侧兜底：竞态目录（main 与内核 canonicalize 之间变化）以 200+directory_detected
+    // 应答，按目录引导绑定空间（US-CLI-12）
+    return { directory: path.basename(realPath) };
+  }
+  const raw = (registered.body.attachment ?? registered.body) as Record<string, unknown>;
+  const safe = safeAttachment(raw);
+  if (safe === null) return { error: { status: 502, body: { detail: "附件登记响应缺失 attachment_id" } } };
+  return { attachment: safe };
+}
+
+async function addPathsBody(paths: unknown[]): Promise<IpcResult> {
+  const owner = resolveOwner();
+  if (owner === null) return { status: 409, body: { detail: "未设置附件 owner" } };
+  const sanitized = paths.filter(
+    (p): p is string => typeof p === "string" && p.trim().length > 0,
+  );
+  if (sanitized.length === 0) return { status: 422, body: { detail: "空路径不注册附件" } };
+  const attachments: Record<string, unknown>[] = [];
+  const directories: string[] = [];
+  let lastError: IpcResult | null = null;
+  for (const p of sanitized) {
+    const outcome = await registerPath(owner, p);
+    if (outcome.attachment !== undefined) attachments.push(outcome.attachment);
+    else if (outcome.directory !== undefined) directories.push(outcome.directory);
+    else lastError = outcome.error ?? null;
+  }
+  if (attachments.length > 0) notifyChanged();
+  if (attachments.length === 0 && directories.length === 0 && lastError !== null) {
+    return { status: lastError.status, body: { canceled: false, attachments, directories, ...lastError.body } };
+  }
+  return { status: 200, body: { canceled: false, attachments, directories } };
+}
+
+async function pickAttachments(event: IpcMainInvokeEvent): Promise<IpcResult> {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win === null) return { status: 409, body: { detail: "窗口不可用" } };
+  const picked = await dialog.showOpenDialog(win, {
+    title: "添加附件",
+    defaultPath: app.getPath("home"),
+    properties: ["openFile", "multiSelections"],
+  });
+  if (picked.canceled || picked.filePaths.length === 0) {
+    return { status: 200, body: { canceled: true, attachments: [], directories: [] } };
+  }
+  return await addPathsBody(picked.filePaths);
+}
+
+// —— 列表/校验/移除/清理（只代理内核产品端点＋安全投影）——
+
+async function listAttachments(explicit?: Partial<OwnerRef>): Promise<IpcResult> {
+  const owner = resolveOwner(explicit);
+  if (owner === null) return { status: 409, body: { detail: "未设置附件 owner" } };
+  const res = await kernelJson(
+    `/v1/chat/owners/${encodeURIComponent(owner.owner_type)}/${encodeURIComponent(owner.owner_id)}/attachments`,
+  );
+  if (res.status !== 200) return res;
+  return { status: res.status, body: { attachments: safeAttachments(res.body.attachments) } };
+}
+
+async function validateOne(attachmentId: unknown): Promise<IpcResult> {
+  if (typeof attachmentId !== "string" || attachmentId.length === 0) {
+    return { status: 422, body: { detail: "缺少 attachment_id" } };
+  }
+  const res = await kernelJson(`/v1/chat/attachments/${encodeURIComponent(attachmentId)}/validate`, {
+    method: "POST",
+    body: {},
+  });
+  return attachmentBodyOf(res);
+}
+
+/** 附件载荷防御投影：attachment/attachments 字段一律过安全投影后再出 IPC
+ * （防 Task 7 内核实现一旦在移除/清理返回体带回 real_path 等字段即破线）。 */
+function projectAttachmentPayload(res: IpcResult): IpcResult {
+  if (res.status !== 200) return res;
+  // 内核直接返回附件行（顶层含 attachment_id）时整体投影
+  if (typeof res.body.attachment_id === "string") {
+    const safe = safeAttachment(res.body);
+    return { status: res.status, body: safe === null ? {} : { attachment: safe } };
+  }
+  const next: Record<string, unknown> = { ...res.body };
+  if (Array.isArray(next.attachments)) next.attachments = safeAttachments(next.attachments);
+  if (typeof next.attachment === "object" && next.attachment !== null) {
+    next.attachment = safeAttachment(next.attachment as Record<string, unknown>) ?? {};
+  }
+  return { status: res.status, body: next };
+}
+
+async function removeOne(attachmentId: unknown): Promise<IpcResult> {
+  if (typeof attachmentId !== "string" || attachmentId.length === 0) {
+    return { status: 422, body: { detail: "缺少 attachment_id" } };
+  }
+  const res = await kernelJson(`/v1/chat/attachments/${encodeURIComponent(attachmentId)}`, {
+    method: "DELETE",
+  });
+  if (res.status === 200 || res.status === 204) notifyChanged();
+  return projectAttachmentPayload(res);
+}
+
+async function cleanupOwner(): Promise<IpcResult> {
+  const owner = resolveOwner();
+  if (owner === null) return { status: 409, body: { detail: "未设置附件 owner" } };
+  const res = await kernelJson(
+    `/v1/chat/owners/${encodeURIComponent(owner.owner_type)}/${encodeURIComponent(owner.owner_id)}/attachments`,
+    { method: "DELETE" },
+  );
+  // owner 清理同时撤销 main 侧预览授权（内核侧 grant 随清理/TTL 失效）
+  revokeAllPreviewSessions();
+  if (res.status === 200 || res.status === 204) notifyChanged();
+  return projectAttachmentPayload(res);
+}
+
+// —— attachment_add 确认：issue+consume 后附件转 ready（模型读取授权不扩大）——
+
+async function confirmAdd(attachmentId: unknown): Promise<IpcResult> {
+  if (typeof attachmentId !== "string" || attachmentId.length === 0) {
+    return { status: 422, body: { detail: "缺少 attachment_id" } };
+  }
+  const outcome = await runGrant(attachmentId, { operation: "attachment_add" });
+  if (!outcome.ok) {
+    return { status: outcome.status, body: { ok: false, code: outcome.code, detail: "附件添加确认失败" } };
+  }
+  const list = await listAttachments();
+  notifyChanged();
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      attachments: (list.body as { attachments?: unknown }).attachments ?? [],
+    },
+  };
+}
+
+// —— 预览：ask_required 先返回确认意图；确认后 issue+consume preview 写同一行 ——
+
+type PreviewKind = "image" | "text" | "markdown" | "pdf" | "html" | "other";
+
+function previewKindOf(mime: string): PreviewKind {
+  if (mime.startsWith("image/")) return "image";
+  if (mime === "application/pdf") return "pdf";
+  if (mime === "text/html" || mime === "application/xhtml+xml") return "html";
+  if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
+  if (mime.startsWith("text/")) return "text";
+  return "other";
+}
+
+function previewUrlOf(attachmentId: string, previewSessionId: string): string {
+  return `uwork-preview://attachment/${encodeURIComponent(attachmentId)}?session=${encodeURIComponent(previewSessionId)}`;
+}
+
+function openHtmlPreviewWindow(attachmentId: string, previewSessionId: string): void {
+  const session = previewSessions.get(previewSessionId);
+  // HTML 走独立 sandbox 窗口：不挂任何 preload——预览内容不可信，窗内拿不到
+  // window.uwork 等特权桥（票据/内核调用只在主窗口桥面）；内容仅经 uwork-preview:// 加载，
+  // 默认禁网 CSP 由协议响应头下发。
+  const win = new BrowserWindow({
+    width: 960,
+    height: 720,
+    title: "附件预览",
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  if (session !== undefined) session.window = win;
+  // window.open 一律 deny：不可信内容不得外传数据或加载远程内容
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // 沙箱窗口禁止导航逃逸：外链一律经主窗口 chat:openExternal 白名单
+  win.webContents.on("will-navigate", (event) => event.preventDefault());
+  void win.loadURL(previewUrlOf(attachmentId, previewSessionId));
+  win.on("closed", () => revokePreviewSession(previewSessionId));
+}
+
+async function openPreview(attachmentId: string, mime: string): Promise<IpcResult> {
+  const kind = previewKindOf(mime);
+  // 内置预览集合＝图片/文本/Markdown/PDF（＋HTML 沙箱窗）；其余类型不签发授权、不返回预览 URL
+  if (kind === "other") {
+    return {
+      status: 422,
+      body: {
+        detail: { code: "ATTACHMENT_PREVIEW_UNSUPPORTED", message: "仅图片/文本/Markdown/PDF/HTML 支持预览" },
+      },
+    };
+  }
+  // main 生成 preview_session_id（crypto.randomUUID 级）；issue+consume 后内核同一行写入
+  const previewSessionId = randomUUID();
+  const outcome = await runGrant(attachmentId, {
+    operation: "preview",
+    preview_session_id: previewSessionId,
+  });
+  if (!outcome.ok) {
+    return { status: outcome.status, body: { ok: false, code: outcome.code, detail: "预览授权失败" } };
+  }
+  previewSessions.set(previewSessionId, { attachmentId, window: null, network: new Map() });
+  if (kind === "html") {
+    openHtmlPreviewWindow(attachmentId, previewSessionId);
+    return { status: 200, body: { ok: true, preview_kind: kind, preview_session_id: previewSessionId } };
+  }
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      preview_kind: kind,
+      preview_session_id: previewSessionId,
+      preview_url: previewUrlOf(attachmentId, previewSessionId),
+    },
+  };
+}
+
+async function checkBeforeSensitiveOp(attachmentId: unknown): Promise<
+  { kind: "ok"; attachmentId: string; mime: string } | { kind: "result"; result: IpcResult }
+> {
+  if (typeof attachmentId !== "string" || attachmentId.length === 0) {
+    return { kind: "result", result: { status: 422, body: { detail: "缺少 attachment_id" } } };
+  }
+  const checked = await validateOne(attachmentId);
+  if (checked.status !== 200) return { kind: "result", result: checked };
+  const attachment = (checked.body.attachment ?? {}) as Record<string, unknown>;
+  const status = typeof attachment.status === "string" ? attachment.status : "";
+  const mime = typeof attachment.mime === "string" ? attachment.mime : "";
+  if (status === "ask_required") {
+    // ask_required 只返回确认意图，不签发 grant（确认经 confirm* 入口）
+    return { kind: "result", result: { status: 200, body: { requires_confirm: true, attachment } } };
+  }
+  if (status === "denied") {
+    return {
+      kind: "result",
+      result: {
+        status: 403,
+        body: { detail: { code: "ATTACHMENT_DENIED", message: "路径策略硬拒绝，不可确认放行" } },
+      },
+    };
+  }
+  return { kind: "ok", attachmentId, mime };
+}
+
+async function preview(attachmentId: unknown): Promise<IpcResult> {
+  const checked = await checkBeforeSensitiveOp(attachmentId);
+  if (checked.kind === "result") return checked.result;
+  return await openPreview(checked.attachmentId, checked.mime);
+}
+
+async function confirmPreview(attachmentId: unknown): Promise<IpcResult> {
+  // 用户已确认：不再询问；仍取 mime 决定内置/沙箱窗口（校验失败透传内核错误）
+  if (typeof attachmentId !== "string" || attachmentId.length === 0) {
+    return { status: 422, body: { detail: "缺少 attachment_id" } };
+  }
+  const checked = await validateOne(attachmentId);
+  if (checked.status !== 200) return checked;
+  const attachment = (checked.body.attachment ?? {}) as Record<string, unknown>;
+  const mime = typeof attachment.mime === "string" ? attachment.mime : "";
+  return await openPreview(attachmentId, mime);
+}
+
+// —— 系统打开：consume exact path grant → shell.openPath；路径不过 renderer ——
+
+async function systemOpen(attachmentId: unknown, skipAskCheck: boolean): Promise<IpcResult> {
+  let id: string;
+  if (skipAskCheck) {
+    if (typeof attachmentId !== "string" || attachmentId.length === 0) {
+      return { status: 422, body: { detail: "缺少 attachment_id" } };
+    }
+    id = attachmentId;
+  } else {
+    const checked = await checkBeforeSensitiveOp(attachmentId);
+    if (checked.kind === "result") return checked.result;
+    id = checked.attachmentId;
+  }
+  // 内核契约（T20 归一）：system_open grant 必须 issue→consume（exact path 在消费前定），
+  // system-open/resolve 只校验 consumed 行并返回 main 专用 exact path（不重复消费）
+  const outcome = await runGrant(id, { operation: "system_open" });
+  if (!outcome.ok) {
+    return { status: outcome.status, body: { ok: false, code: outcome.code, detail: "系统打开授权失败" } };
+  }
+  const encoded = encodeURIComponent(id);
+  const resolved = await kernelJson(`/v1/chat/attachments/${encoded}/system-open/resolve`, {
+    method: "POST",
+  });
+  if (resolved.status !== 200) {
+    return { status: resolved.status, body: { ok: false, code: detailCode(resolved.body), detail: "系统打开授权失败" } };
+  }
+  const exactPath = resolved.body.path;
+  if (typeof exactPath !== "string" || exactPath.length === 0) {
+    return { status: 502, body: { ok: false, detail: "系统打开响应缺失路径" } };
+  }
+  await shell.openPath(exactPath);
+  return { status: 200, body: { ok: true } };
+}
+
+// —— preview_network：URL 白名单/规范化/DNS 私网拒绝 → 单次授权 → 固定 IP 受限抓取 ——
+
+function parseIPv4Octets(address: string): number[] | null {
+  const parts = address.split(".").map((p) => Number.parseInt(p, 10));
+  if (
+    parts.length !== 4 ||
+    parts.some((p) => Number.isNaN(p) || !Number.isInteger(p) || p < 0 || p > 255)
+  ) {
+    return null;
+  }
+  return parts;
+}
+
+function isPrivateIPv4(address: string): boolean {
+  const parts = parseIPv4Octets(address);
+  if (parts === null) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true; // unspecified/私网/loopback
+  if (a === 169 && b === 254) return true; // link-local
+  if (a === 172 && b >= 16 && b <= 31) return true; // 私网
+  if (a === 192 && b === 168) return true; // 私网
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 共享地址
+  if (a >= 224) return true; // 组播 224/4、保留 240/4、受限广播 255.255.255.255
+  return false;
+}
+
+/** 把 IPv6 文本解析为 8 个 16 位组（支持 :: 压缩与末 32 位点分 IPv4 嵌入）；非法返回 null。 */
+function parseIPv6Groups(address: string): number[] | null {
+  const lower = address.toLowerCase();
+  if (lower.length === 0 || lower.includes("%")) return null; // zone id 不接受
+  const halves = lower.split("::");
+  if (halves.length > 2) return null; // :: 至多一次
+  const headGroups = halves[0] === "" ? [] : halves[0].split(":");
+  const tailGroups = halves.length === 2 ? (halves[1] === "" ? [] : halves[1].split(":")) : [];
+  const combined = [...headGroups, ...tailGroups];
+  if (combined.length === 0) {
+    return halves.length === 2 ? [] : null; // "::"＝全零；无压缩空串＝非法
+  }
+  // 点分 IPv4 只允许出现在最末一段，且其后不得再有 :: 压缩
+  const dottedIndex = combined.findIndex((g) => g.includes("."));
+  if (dottedIndex !== -1) {
+    if (dottedIndex !== combined.length - 1) return null;
+    if (dottedIndex < headGroups.length && halves.length === 2) return null;
+  }
+
+  const expand = (groups: string[]): number[] | null => {
+    const out: number[] = [];
+    for (const g of groups) {
+      if (g.includes(".")) {
+        const v4 = parseIPv4Octets(g);
+        if (v4 === null) return null;
+        out.push(((v4[0] << 8) | v4[1]) >>> 0, ((v4[2] << 8) | v4[3]) >>> 0);
+        continue;
+      }
+      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+      out.push(Number.parseInt(g, 16));
+    }
+    return out;
+  };
+  // 末段点分 IPv4 属于 head（无 :: 压缩尾部时）或 tail
+  const head = expand(headGroups);
+  const tail = expand(tailGroups);
+  if (head === null || tail === null) return null;
+  const total = head.length + tail.length;
+  if (halves.length === 2) {
+    if (total > 7) return null; // :: 至少压缩一组
+    return [...head, ...Array<number>(8 - total).fill(0), ...tail];
+  }
+  if (total !== 8) return null;
+  return [...head, ...tail];
+}
+
+/**
+ * IPv6 私网/受限判定：按解析后的 128 位数值判，杜绝文本形态绕过——
+ * IPv4-mapped（::ffff:0:0/96）与 IPv4-compatible（deprecated，::0:0/96）取末 32 位
+ * 按 IPv4 规则判（::ffff:7f00:1／::127.0.0.1 等 hex/点分形态一律视同内嵌 IPv4）。
+ */
+function isPrivateIPv6(address: string): boolean {
+  const groups = parseIPv6Groups(address);
+  if (groups === null) return true; // 解析失败按拒绝（保守）
+  if (groups.every((g) => g === 0)) return true; // ::/128 unspecified
+  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true; // ::1
+  if (groups.slice(0, 5).every((g) => g === 0) && (groups[5] === 0xffff || groups[5] === 0)) {
+    // IPv4-mapped / IPv4-compatible：末 32 位按 IPv4 判
+    const hi = groups[6];
+    const lo = groups[7];
+    const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    return isPrivateIPv4(v4);
+  }
+  if ((groups[0] & 0xff00) === 0xff00) return true; // ff00::/8 组播
+  if ((groups[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((groups[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+  return false;
+}
+
+function isPrivateAddress(address: string): boolean {
+  return address.includes(":") ? isPrivateIPv6(address) : isPrivateIPv4(address);
+}
+
+interface NetworkTargetCheck {
+  normalized: string;
+  address: string;
+  family: number;
+}
+
+async function validatePreviewNetworkTarget(
+  rawUrl: string,
+): Promise<NetworkTargetCheck | { error: string }> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { error: "URL 无法解析" };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { error: "仅允许 http/https 目标" };
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    return { error: "不允许携带凭据的 URL" };
+  }
+  // 规范化：去 fragment、host 小写、去默认端口（URL 解析已归一大小写与默认端口）
+  parsed.hash = "";
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, "");
+  // 字面量 IP 快速拒绝（不经过 DNS）
+  const literalV4 = hostname.match(/^\d+\.\d+\.\d+\.\d+$/);
+  if (literalV4 !== null) {
+    if (isPrivateIPv4(hostname)) return { error: "目标命中 loopback/私网/link-local" };
+    return { normalized: parsed.toString(), address: hostname, family: 4 };
+  }
+  if (hostname.includes(":")) {
+    if (isPrivateIPv6(hostname)) return { error: "目标命中 loopback/私网/link-local" };
+    return { normalized: parsed.toString(), address: hostname, family: 6 };
+  }
+  let addresses: Array<{ address: string; family: number }>;
+  try {
+    addresses = await dnsLookup(hostname, { all: true });
+  } catch {
+    return { error: "目标主机无法解析" };
+  }
+  if (addresses.length === 0) return { error: "目标主机无法解析" };
+  for (const entry of addresses) {
+    if (isPrivateAddress(entry.address)) return { error: "目标命中 loopback/私网/link-local" };
+  }
+  return { normalized: parsed.toString(), address: addresses[0].address, family: addresses[0].family };
+}
+
+interface FetchedBytes {
+  ok: true;
+  mime: string;
+  bytes: Buffer;
+}
+
+/**
+ * 单次受限抓取：实际连接固定使用已校验 IP（lookup 覆写），重定向逐跳重验，
+ * 读满上限即断（不缓冲超限内容）。
+ */
+function fetchCapped(
+  target: NetworkTargetCheck,
+  redirectsLeft: number,
+): Promise<FetchedBytes | { ok: false; error: string }> {
+  const parsed = new URL(target.normalized);
+  const mod = parsed.protocol === "https:" ? https : http;
+  const pinnedLookup: http.RequestOptions["lookup"] = ((_hostname: string, _options: unknown, callback: unknown) => {
+    (callback as (err: null, address: string, family: number) => void)(null, target.address, target.family);
+  }) as http.RequestOptions["lookup"];
+  return new Promise((resolve) => {
+    const req = mod.request(
+      parsed,
+      { lookup: pinnedLookup, headers: { accept: "*/*" }, timeout: 15000 },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if ([301, 302, 303, 307, 308].includes(status)) {
+          res.resume();
+          const location = res.headers.location;
+          if (typeof location !== "string" || redirectsLeft <= 0) {
+            resolve({ ok: false, error: "重定向无效或超限" });
+            return;
+          }
+          void (async () => {
+            const hopUrl = new URL(location, parsed).toString();
+            const hop = await validatePreviewNetworkTarget(hopUrl);
+            if ("error" in hop) {
+              resolve({ ok: false, error: hop.error });
+              return;
+            }
+            resolve(await fetchCapped(hop, redirectsLeft - 1));
+          })();
+          return;
+        }
+        if (status !== 200) {
+          res.resume();
+          resolve({ ok: false, error: `目标返回 HTTP ${status}` });
+          return;
+        }
+        const mime = String(res.headers["content-type"] ?? "application/octet-stream").split(";")[0].trim();
+        const chunks: Buffer[] = [];
+        let total = 0;
+        let overLimit = false;
+        res.on("data", (chunk: Buffer) => {
+          if (overLimit) return;
+          total += chunk.length;
+          if (total > PREVIEW_NETWORK_MAX_BYTES) {
+            overLimit = true;
+            req.destroy();
+            resolve({ ok: false, error: "超过单次抓取上限" });
+            return;
+          }
+          chunks.push(Buffer.from(chunk));
+        });
+        res.on("end", () => {
+          if (!overLimit) resolve({ ok: true, mime, bytes: Buffer.concat(chunks) });
+        });
+        res.on("error", () => {
+          if (!overLimit) resolve({ ok: false, error: "响应读取失败" });
+        });
+      },
+    );
+    req.on("error", () => resolve({ ok: false, error: "连接失败" }));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve({ ok: false, error: "连接超时" });
+    });
+    req.end();
+  });
+}
+
+function sha256Hex(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+async function grantPreviewNetwork(previewSessionId: unknown, rawUrl: unknown): Promise<IpcResult> {
+  if (typeof previewSessionId !== "string") {
+    return {
+      status: 403,
+      body: { detail: { code: "ATTACHMENT_NETWORK_DENIED", message: "预览会话无效" } },
+    };
+  }
+  const session = previewSessions.get(previewSessionId);
+  if (session === undefined) {
+    return {
+      status: 403,
+      body: { detail: { code: "ATTACHMENT_NETWORK_DENIED", message: "预览会话无效" } },
+    };
+  }
+  if (typeof rawUrl !== "string" || rawUrl.length === 0) {
+    return {
+      status: 422,
+      body: { detail: { code: "ATTACHMENT_NETWORK_DENIED", message: "缺少目标 URL" } },
+    };
+  }
+  const checked = await validatePreviewNetworkTarget(rawUrl);
+  if ("error" in checked) {
+    return {
+      status: 403,
+      body: { detail: { code: "ATTACHMENT_NETWORK_DENIED", message: checked.error } },
+    };
+  }
+  const outcome = await runGrant(session.attachmentId, {
+    operation: "preview_network",
+    preview_session_id: previewSessionId,
+    target_url: checked.normalized,
+  });
+  if (!outcome.ok) {
+    return {
+      status: outcome.status,
+      body: { ok: false, code: outcome.code ?? "ATTACHMENT_NETWORK_DENIED", detail: "预览联网授权失败" },
+    };
+  }
+  const fetched = await fetchCapped(checked, PREVIEW_NETWORK_MAX_REDIRECTS);
+  if (!fetched.ok) {
+    return {
+      status: 502,
+      body: { detail: { code: "ATTACHMENT_NETWORK_DENIED", message: fetched.error } },
+    };
+  }
+  // 内容不直连 renderer：经 uwork-preview 通道（同会话绑定）受限返回
+  const hash = sha256Hex(checked.normalized).slice(0, 16);
+  session.network.set(hash, { mime: fetched.mime, bytes: fetched.bytes });
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      proxy_url: `${previewUrlOf(session.attachmentId, previewSessionId)}&net=${hash}`,
+    },
+  };
+}
+
+// —— uwork-preview 协议（privileged 注册须先于 app ready；流处理器在 ready 后挂接）——
+
+let previewSchemeRegistered = false;
+
+/** app ready 前调用：uwork-preview 注册为 privileged scheme（standard/secure/supportFetchAPI/stream）。 */
+export function registerPreviewScheme(): void {
+  if (previewSchemeRegistered) return;
+  previewSchemeRegistered = true;
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: "uwork-preview",
+      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+    },
+  ]);
+}
+
+function previewDeny(status: number): Response {
+  return new Response("denied", {
+    status,
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
+async function handlePreviewRequest(request: { url: string }): Promise<Response> {
+  let parsed: URL;
+  try {
+    parsed = new URL(request.url);
+  } catch {
+    return previewDeny(400);
+  }
+  if (parsed.protocol !== "uwork-preview:" || parsed.host !== "attachment") return previewDeny(403);
+  const attachmentId = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
+  const previewSessionId = parsed.searchParams.get("session") ?? "";
+  const netHash = parsed.searchParams.get("net");
+  const session = previewSessions.get(previewSessionId);
+  // 会话关闭即撤销（main 侧 revoke）；跨附件复用 session 亦拒绝
+  if (session === undefined || session.attachmentId !== attachmentId || attachmentId.length === 0) {
+    return previewDeny(403);
+  }
+  if (netHash !== null) {
+    const cached = session.network.get(netHash);
+    if (cached === undefined) return previewDeny(404);
+    return new Response(new Uint8Array(cached.bytes), {
+      headers: {
+        "content-type": cached.mime,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
+  // 内核 preview/resolve：校验 grant 行/文件身份/策略（不重复消费）
+  const resolved = await kernelJson(
+    `/v1/chat/attachments/${encodeURIComponent(attachmentId)}/preview/resolve`,
+    { method: "POST", body: { preview_session_id: previewSessionId } },
+  );
+  if (resolved.status !== 200) return previewDeny(resolved.status === 409 ? 403 : 404);
+  const filePath = resolved.body.path;
+  if (typeof filePath !== "string" || filePath.length === 0) return previewDeny(403);
+  let stat: Awaited<ReturnType<typeof lstat>>;
+  try {
+    stat = await lstat(filePath);
+  } catch {
+    return previewDeny(404);
+  }
+  if (stat.isDirectory()) return previewDeny(403);
+  const mime = typeof resolved.body.mime === "string" ? resolved.body.mime : "application/octet-stream";
+  const headers: Record<string, string> = {
+    "content-type": mime,
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  };
+  // HTML 沙箱默认禁网：CSP 随文档响应下发（connect-src 'none'；外联经 preview_network 受限）
+  if (mime === "text/html" || mime === "application/xhtml+xml") {
+    headers["content-security-policy"] = HTML_PREVIEW_CSP;
+  }
+  const stream = Readable.toWeb(createReadStream(filePath)) as unknown as ReadableStream;
+  return new Response(stream, { headers });
+}
+
+/** app ready 后调用：挂接 uwork-preview 流处理器。 */
+export function registerPreviewStream(): void {
+  protocol.handle("uwork-preview", (request) => handlePreviewRequest(request));
+}
+
+// —— 外链白名单（chat:openExternal；显式点击统一入口，Task 10 消费）——
+
+export async function openExternalUrl(rawUrl: unknown): Promise<IpcResult> {
+  if (typeof rawUrl !== "string" || rawUrl.length === 0) {
+    return { status: 422, body: { detail: "缺少 URL" } };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { status: 422, body: { detail: "URL 无法解析" } };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:" && parsed.protocol !== "mailto:") {
+    return { status: 422, body: { detail: "仅允许 http/https/mailto 外链" } };
+  }
+  await shell.openExternal(rawUrl);
+  return { status: 200, body: { ok: true } };
+}
+
+// —— IPC 挂接 ——
+
+export function registerAttachmentIpc(getWin: WindowGetter = () => null): void {
+  getWindow = getWin;
+
+  // owner 生命周期：会话切换先 clear 再设（main 内部先 clear 撤在途预览授权，再设新 owner）；
+  // 切账号/退出的 clear 与 owner 清理由 Task 11 useActiveChat 接线调用（本任务只提供 IPC 面）
+  ipcMain.handle("attachments:setOwner", (_e, owner: unknown) => {
+    const candidate = owner as Partial<OwnerRef> | null;
+    const validOwner =
+      candidate !== null &&
+      typeof candidate === "object" &&
+      (candidate.owner_type === "draft" || candidate.owner_type === "session")
+        ? { owner_type: candidate.owner_type, owner_id: candidate.owner_id }
+        : null;
+    if (
+      validOwner === null ||
+      typeof validOwner.owner_id !== "string" ||
+      validOwner.owner_id.length === 0
+    ) {
+      return { status: 422, body: { detail: "owner 形状非法" } };
+    }
+    clearOwnerLocked();
+    currentOwner = { owner_type: validOwner.owner_type, owner_id: validOwner.owner_id };
+    return { status: 200, body: { ok: true, owner: currentOwner } };
+  });
+  ipcMain.handle("attachments:clearOwner", () => {
+    clearOwnerLocked();
+    return { status: 200, body: { ok: true } };
+  });
+
+  ipcMain.handle("attachments:pick", (event: IpcMainInvokeEvent) => pickAttachments(event));
+  // preload 限定区 drop/paste 专用：只收路径数组，不做路径策略判定（策略在 main/内核）
+  ipcMain.handle("attachments:addPaths", (_e, paths: unknown) =>
+    addPathsBody(Array.isArray(paths) ? paths : []),
+  );
+
+  ipcMain.handle("attachments:list", (_e, owner?: Partial<OwnerRef>) => listAttachments(owner));
+  ipcMain.handle("attachments:validate", (_e, attachmentId: unknown) => validateOne(attachmentId));
+  ipcMain.handle("attachments:remove", (_e, attachmentId: unknown) => removeOne(attachmentId));
+  ipcMain.handle("attachments:cleanupOwner", () => cleanupOwner());
+
+  ipcMain.handle("attachments:confirmAdd", (_e, attachmentId: unknown) => confirmAdd(attachmentId));
+  ipcMain.handle("attachments:preview", (_e, attachmentId: unknown) => preview(attachmentId));
+  ipcMain.handle("attachments:confirmPreview", (_e, attachmentId: unknown) => confirmPreview(attachmentId));
+  // 内置预览（image/text/markdown/pdf）关闭通道：renderer 关预览即删会话表项（授权面失效）；
+  // HTML 沙箱窗走 closed→revoke，无需 renderer 参与
+  ipcMain.handle("attachments:closePreview", (_e, sid: unknown) => {
+    if (typeof sid !== "string" || sid.length === 0) {
+      return { status: 422, body: { detail: "缺少 preview_session_id" } };
+    }
+    revokePreviewSession(sid); // 未知 sid 幂等成功，不泄露存在性
+    return { status: 200, body: { ok: true } };
+  });
+  ipcMain.handle("attachments:openSystem", (_e, attachmentId: unknown) => systemOpen(attachmentId, false));
+  ipcMain.handle("attachments:confirmSystemOpen", (_e, attachmentId: unknown) =>
+    systemOpen(attachmentId, true),
+  );
+  ipcMain.handle("attachments:grantPreviewNetwork", (_e, sid: unknown, url: unknown) =>
+    grantPreviewNetwork(sid, url),
+  );
+
+  // 外链白名单 chat:openExternal 注册已迁入 main/chat.ts（Task 10）；
+  // openExternalUrl 实现保留在本文件供其复用，此处不再二次注册。
+}
+
+function clearOwnerLocked(): void {
+  currentOwner = null;
+  revokeAllPreviewSessions();
+}

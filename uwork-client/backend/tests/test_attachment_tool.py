@@ -1,0 +1,504 @@
+"""官方 Toolkit read_attachment 与权限注入判据（Task 8；设计 §13.3/§13.5）。
+
+计划 Step 1 红测形状保留（caps_output_and_requires_range）；另覆盖：action 仅
+metadata/text/data（非法 action 拒绝）、range 为字节 [start,end) 且
+end≤start+上限（超出明确要求缩小）、encoding 仅 utf-8（含非 UTF-8 字节拒绝）、
+metadata 不含路径、hard deny 优先于一切（.pem 不可读）、stale 身份拒绝、
+跨 session owner 拒绝、data 返回官方 DataBlock、ask 先于只读快路径（官方
+PermissionEngine 真实评估，ask 语义不是内容）、policy_version 注入官方引擎
+（tool-specific deny/ask，按版本每轮重建）、用户允许 rules=[]（不添加
+round-scoped allow）、跨会话附件不进规则面。
+
+策略面用真实 ``PathPolicy``（单源）或版本可控测试桩注入；权限判定全部经官方
+``PermissionEngine.check_permission`` 真实评估，不自研判定。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from collections.abc import AsyncGenerator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from agentscope.message import DataBlock, ToolResultState
+from agentscope.permission import (
+    AdditionalWorkingDirectory,
+    PermissionBehavior,
+    PermissionContext,
+    PermissionEngine,
+    PermissionMode,
+)
+from agentscope.tool import ToolChunk
+
+from uwork_kernel.attachment_policy import (
+    ATTACHMENT_RULE_SOURCE,
+    AttachmentPolicyMiddleware,
+    build_attachment_assembly,
+)
+from uwork_kernel.attachment_service import (
+    AttachmentService,
+    PathPolicy,
+    PolicyDecision,
+)
+from uwork_kernel.attachment_store import AttachmentStore
+from uwork_kernel.attachment_tool import (
+    ATTACHMENT_OUTPUT_LIMIT_BYTES,
+    ReadAttachmentTool,
+    build_attachment_tool_factory,
+)
+from uwork_kernel.db import ensure_chat_schema
+
+ACCOUNT = "qz4m2xk7ab3c"
+
+
+class RecordingPolicy:
+    """测试桩策略：所有路径返回同一 behavior，硬拒与版本可配置。"""
+
+    def __init__(self, behavior: PermissionBehavior, *, deny: bool = False) -> None:
+        self.behavior = behavior
+        self.deny = deny
+        self.version_value = 1
+
+    def classify(self, path: str, *, operation: str) -> PolicyDecision:
+        if self.deny:
+            return PolicyDecision(PermissionBehavior.DENY, "recording-deny")
+        return PolicyDecision(self.behavior, "recording")
+
+    def hard_denied(self, path: str) -> bool:
+        return self.deny
+
+    def version(self) -> int:
+        return self.version_value
+
+
+def _service(tmp_path: Path, **kwargs: Any) -> AttachmentService:
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    return AttachmentService(db_path=db, account_id=ACCOUNT, **kwargs)
+
+
+def _inside_file(tmp_path: Path, name: str = "large.txt", size: int = 0) -> Path:
+    root = tmp_path / "space"
+    root.mkdir(exist_ok=True)
+    path = root / name
+    path.write_bytes(b"a" * size if size else b"hello attachment")
+    return path
+
+
+def _state(session_id: str = "s-1") -> SimpleNamespace:
+    return SimpleNamespace(session_id=session_id)
+
+
+def _text_of(chunk: ToolChunk) -> str:
+    text = chunk.content[0].text
+    assert isinstance(text, str)
+    return text
+
+
+def _read_args(attachment_id: str, start: int = 0, end: int = 4) -> dict[str, Any]:
+    return {
+        "attachment_id": attachment_id, "action": "text",
+        "range": {"start": start, "end": end}, "encoding": "utf-8",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 计划 Step 1 红测形状（保留）
+# ---------------------------------------------------------------------------
+
+
+async def test_read_attachment_caps_output_and_requires_range(tmp_path: Path) -> None:
+    root = tmp_path / "space"
+    root.mkdir()
+    path = root / "large.txt"
+    path.write_bytes(b"a" * (1024 * 1024 + 1))
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT, execution_root=root,
+    )
+    attachment = await service.register(("session", "s-1"), str(path), "device")
+    tool = ReadAttachmentTool(service=service)
+    state = SimpleNamespace(session_id="s-1")
+
+    too_large = await tool.call(
+        attachment_id=attachment.attachment_id, action="text",
+        range=None, encoding="utf-8", _agent_state=state,
+    )
+    assert too_large.state == ToolResultState.ERROR
+    assert "range" in too_large.content[0].text
+
+    page = await tool.call(
+        attachment_id=attachment.attachment_id, action="text",
+        range={"start": 0, "end": 1024 * 1024},
+        encoding="utf-8", _agent_state=state,
+    )
+    assert page.state == ToolResultState.SUCCESS
+    assert len(page.content[0].text.encode("utf-8")) <= 1024 * 1024
+
+
+# ---------------------------------------------------------------------------
+# 输入面：action / range / encoding
+# ---------------------------------------------------------------------------
+
+
+async def test_action_is_limited_to_metadata_text_data(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path / "space")
+    added = await service.register(
+        ("session", "s-1"), str(_inside_file(tmp_path)), "device"
+    )
+    tool = ReadAttachmentTool(service=service)
+
+    ocr = await tool.call(
+        attachment_id=added.attachment_id, action="ocr",
+        range={"start": 0, "end": 4}, encoding="utf-8", _agent_state=_state(),
+    )
+    assert ocr.state == ToolResultState.ERROR
+    assert "action" in ocr.content[0].text
+
+
+async def test_range_is_byte_interval_capped_by_limit(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path / "space")
+    path = _inside_file(tmp_path, "page.txt", size=4096)
+    added = await service.register(("session", "s-1"), str(path), "device")
+    tool = ReadAttachmentTool(service=service)
+    state = _state()
+
+    oversized = await tool.call(
+        attachment_id=added.attachment_id, action="text",
+        range={"start": 0, "end": ATTACHMENT_OUTPUT_LIMIT_BYTES + 1},
+        encoding="utf-8", _agent_state=state,
+    )
+    assert oversized.state == ToolResultState.ERROR
+    assert "range" in oversized.content[0].text
+
+    slice_read = await tool.call(
+        attachment_id=added.attachment_id, action="text",
+        range={"start": 2, "end": 7}, encoding="utf-8", _agent_state=state,
+    )
+    assert slice_read.state == ToolResultState.SUCCESS
+    assert _text_of(slice_read) == path.read_bytes()[2:7].decode("utf-8")
+
+
+async def test_encoding_only_utf8(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path / "space")
+    added = await service.register(
+        ("session", "s-1"), str(_inside_file(tmp_path)), "device"
+    )
+    tool = ReadAttachmentTool(service=service)
+
+    latin = await tool.call(
+        attachment_id=added.attachment_id, action="text",
+        range={"start": 0, "end": 4}, encoding="latin-1", _agent_state=_state(),
+    )
+    assert latin.state == ToolResultState.ERROR
+    assert "utf-8" in latin.content[0].text
+
+    non_utf8 = tmp_path / "space" / "binary.txt"
+    non_utf8.write_bytes(b"\xff\xfe\x00bad")
+    binary = await service.register(("session", "s-1"), str(non_utf8), "device")
+    decoded = await tool.call(
+        attachment_id=binary.attachment_id, action="text",
+        range={"start": 0, "end": 4}, encoding="utf-8", _agent_state=_state(),
+    )
+    assert decoded.state == ToolResultState.ERROR
+    assert "utf-8" in decoded.content[0].text
+
+
+async def test_metadata_omits_path(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path / "space")
+    path = _inside_file(tmp_path)
+    added = await service.register(("session", "s-1"), str(path), "device")
+    tool = ReadAttachmentTool(service=service)
+
+    meta = await tool.call(
+        attachment_id=added.attachment_id, action="metadata",
+        range=None, encoding=None, _agent_state=_state(),
+    )
+    assert meta.state == ToolResultState.SUCCESS
+    rendered = _text_of(meta)
+    view = json.loads(rendered)
+    assert view["attachment_id"] == added.attachment_id
+    assert view["name"] == path.name
+    assert str(path) not in rendered
+    assert "real_path" not in view
+
+
+async def test_data_action_returns_official_data_block(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path / "space")
+    space = tmp_path / "space"
+    space.mkdir(exist_ok=True)
+    path = space / "blob.bin"
+    path.write_bytes(bytes(range(64)) * 4)
+    added = await service.register(("session", "s-1"), str(path), "device")
+    tool = ReadAttachmentTool(service=service)
+
+    chunk = await tool.call(
+        attachment_id=added.attachment_id, action="data",
+        range={"start": 0, "end": 64}, encoding=None, _agent_state=_state(),
+    )
+    assert chunk.state == ToolResultState.SUCCESS
+    block = chunk.content[0]
+    assert isinstance(block, DataBlock)
+    assert base64.b64decode(block.source.data) == path.read_bytes()[:64]
+
+
+# ---------------------------------------------------------------------------
+# 每次调用重验：account / session owner / 身份 / 策略（hard deny 优先）
+# ---------------------------------------------------------------------------
+
+
+async def test_hard_deny_takes_precedence_pem_unreadable(tmp_path: Path) -> None:
+    root = tmp_path / "space"
+    root.mkdir()
+    pem = root / "server.pem"
+    pem.write_bytes(b"PRIVATE KEY")
+    service = _service(tmp_path, execution_root=root)
+    added = await service.register(("session", "s-1"), str(pem), "device")
+    assert added.status == "denied"
+    tool = ReadAttachmentTool(service=service)
+
+    chunk = await tool.call(**_read_args(added.attachment_id), _agent_state=_state())
+    assert chunk.state == ToolResultState.DENIED
+    assert _text_of(chunk) != "PRIVATE KEY"
+
+
+async def test_stale_identity_rejected_on_every_call(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path / "space")
+    path = _inside_file(tmp_path)
+    added = await service.register(("session", "s-1"), str(path), "device")
+    tool = ReadAttachmentTool(service=service)
+
+    path.write_bytes(b"totally different content")
+    chunk = await tool.call(**_read_args(added.attachment_id), _agent_state=_state())
+    assert chunk.state == ToolResultState.ERROR
+    assert service.get(added.attachment_id).status == "stale"
+
+
+async def test_cross_session_owner_rejected(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path / "space")
+    added = await service.register(
+        ("session", "s-1"), str(_inside_file(tmp_path)), "device"
+    )
+    tool = ReadAttachmentTool(service=service)
+
+    chunk = await tool.call(**_read_args(added.attachment_id), _agent_state=_state("s-2"))
+    assert chunk.state == ToolResultState.DENIED
+    assert service.get(added.attachment_id).status != "stale"
+
+
+async def test_unknown_account_scoped_id_rejected(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path / "space")
+    tool = ReadAttachmentTool(service=service)
+    chunk = await tool.call(**_read_args("missing"), _agent_state=_state())
+    assert chunk.state == ToolResultState.ERROR
+
+
+# ---------------------------------------------------------------------------
+# 权限注入：AttachmentPolicyMiddleware → 官方 PermissionEngine
+# ---------------------------------------------------------------------------
+
+
+def _context(execution_root: Path) -> PermissionContext:
+    context = PermissionContext(mode=PermissionMode.ACCEPT_EDITS)
+    context.working_directories[str(execution_root)] = AdditionalWorkingDirectory(
+        path=str(execution_root), source="session"
+    )
+    return context
+
+
+async def _run_reply(
+    middleware: AttachmentPolicyMiddleware, context: PermissionContext
+) -> list[Any]:
+    events: list[Any] = []
+
+    async def next_handler(**kwargs: Any) -> AsyncGenerator[str, None]:
+        for index in range(3):
+            yield f"event-{index}"
+
+    agent = SimpleNamespace(state=SimpleNamespace(permission_context=context))
+    async for item in middleware.on_reply(agent, {}, next_handler):
+        events.append(item)
+    return events
+
+
+async def test_ask_behavior_returns_ask_semantics_not_content(
+    tmp_path: Path,
+) -> None:
+    """根外附件：注入 ask 后官方引擎先询问（ask 先于只读快路径，不是直放内容）。"""
+    root = tmp_path / "space"
+    root.mkdir()
+    service = _service(tmp_path, execution_root=root)
+    policy = PathPolicy(execution_root=root, folder_paths=[])
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret?", encoding="utf-8")
+    added = await service.register(("session", "s-1"), str(outside), "device")
+    assert added.status == "ask_required"
+    tool = ReadAttachmentTool(service=service)
+    tool_input = {
+        "attachment_id": added.attachment_id, "action": "text",
+        "range": {"start": 0, "end": 4}, "encoding": "utf-8",
+    }
+
+    bare = _context(root)
+    bare_decision = await PermissionEngine(bare).check_permission(tool, tool_input)
+    assert bare_decision.behavior == PermissionBehavior.ALLOW  # 负控：无规则只读快路径
+
+    context = _context(root)
+    middleware = AttachmentPolicyMiddleware(
+        store=AttachmentStore(tmp_path / "platform.db"), policy=policy,
+        account_id=ACCOUNT, session_id="s-1",
+    )
+    await _run_reply(middleware, context)
+    decision = await PermissionEngine(context).check_permission(tool, tool_input)
+    assert decision.behavior == PermissionBehavior.ASK
+
+
+async def test_policy_version_injected_as_tool_specific_rules(
+    tmp_path: Path,
+) -> None:
+    policy = RecordingPolicy(PermissionBehavior.ASK)
+    policy.version_value = 7
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space",
+        policy=policy,
+    )
+    inside = await service.register(
+        ("session", "s-1"), str(_inside_file(tmp_path)), "device"
+    )
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x", encoding="utf-8")
+    await service.register(("session", "s-1"), str(outside), "device")
+    middleware = AttachmentPolicyMiddleware(
+        store=AttachmentStore(db), policy=policy,
+        account_id=ACCOUNT, session_id="s-1",
+    )
+    context = _context(tmp_path / "space")
+    await _run_reply(middleware, context)
+
+    rules = context.ask_rules.get("read_attachment", []) + context.deny_rules.get(
+        "read_attachment", []
+    )
+    assert rules, "tool-specific 规则必须注入官方引擎"
+    assert all(rule.source == f"{ATTACHMENT_RULE_SOURCE}:7" for rule in rules)
+    assert {rule.rule_content for rule in rules} >= {inside.attachment_id}
+
+    policy.version_value = 9
+    await _run_reply(middleware, context)
+    rules = context.ask_rules.get("read_attachment", []) + context.deny_rules.get(
+        "read_attachment", []
+    )
+    assert {rule.source for rule in rules} == {f"{ATTACHMENT_RULE_SOURCE}:9"}
+    assert len(rules) == 2  # 每轮重建：两个附件各一条，不叠加旧版本规则
+
+
+async def test_hard_deny_rule_added_for_denied_path(tmp_path: Path) -> None:
+    policy = RecordingPolicy(PermissionBehavior.ALLOW, deny=True)
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space",
+        policy=policy,
+    )
+    added = await service.register(
+        ("session", "s-1"), str(_inside_file(tmp_path)), "device"
+    )
+    middleware = AttachmentPolicyMiddleware(
+        store=AttachmentStore(db), policy=policy,
+        account_id=ACCOUNT, session_id="s-1",
+    )
+    context = _context(tmp_path / "space")
+    await _run_reply(middleware, context)
+    rules = context.deny_rules.get("read_attachment", [])
+    assert [rule.rule_content for rule in rules] == [added.attachment_id]
+
+
+async def test_user_allow_adds_no_round_scoped_rules(tmp_path: Path) -> None:
+    """用户允许语义＝官方 rules=[]：ALLOW 行为不注入 allow 规则。"""
+    policy = RecordingPolicy(PermissionBehavior.ALLOW)
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space",
+        policy=policy,
+    )
+    await service.register(("session", "s-1"), str(_inside_file(tmp_path)), "device")
+    middleware = AttachmentPolicyMiddleware(
+        store=AttachmentStore(db), policy=policy,
+        account_id=ACCOUNT, session_id="s-1",
+    )
+    context = _context(tmp_path / "space")
+    await _run_reply(middleware, context)
+    assert context.allow_rules == {}
+
+
+async def test_other_session_attachments_stay_out_of_rules(tmp_path: Path) -> None:
+    policy = RecordingPolicy(PermissionBehavior.ASK)
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space",
+        policy=policy,
+    )
+    other = await service.register(
+        ("session", "s-9"), str(_inside_file(tmp_path, "other.txt")), "device"
+    )
+    middleware = AttachmentPolicyMiddleware(
+        store=AttachmentStore(db), policy=policy,
+        account_id=ACCOUNT, session_id="s-1",
+    )
+    context = _context(tmp_path / "space")
+    await _run_reply(middleware, context)
+    rule_ids = {
+        rule.rule_content
+        for rules in (context.ask_rules, context.deny_rules)
+        for rule in rules.get("read_attachment", [])
+    }
+    assert other.attachment_id not in rule_ids
+
+
+# ---------------------------------------------------------------------------
+# 装配工厂形状
+# ---------------------------------------------------------------------------
+
+
+async def test_build_attachment_tool_factory_resolves_per_session(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    built: list[str] = []
+
+    def resolver(session_id: str) -> AttachmentService:
+        built.append(session_id)
+        return AttachmentService(
+            db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
+        )
+
+    factory = build_attachment_tool_factory(resolver)
+    tools = await factory("user", "agent", "s-1")
+    assert built == ["s-1"]
+    assert len(tools) == 1
+    tool = tools[0]
+    assert isinstance(tool, ReadAttachmentTool)
+    assert tool.name == "read_attachment"
+    assert tool.is_read_only is True
+    assert tool.is_state_injected is True
+
+
+async def test_build_attachment_assembly_wires_policy_and_tools(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    spaces = SimpleNamespace(policy_inputs=lambda sid: None)
+    assembly = build_attachment_assembly(ACCOUNT, db, spaces)
+    middlewares = await assembly.policy("user", "agent", "s-1")
+    tools = await assembly.tools("user", "agent", "s-1")
+    assert len(middlewares) == 1
+    assert isinstance(middlewares[0], AttachmentPolicyMiddleware)
+    assert len(tools) == 1 and tools[0].name == "read_attachment"

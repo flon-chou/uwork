@@ -214,4 +214,18 @@ describe("AddCustomModelModal", () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
     expect(create.mock.calls[2]?.[0].upstream_model).toBe("bad-model");
   });
+
+  it("「获取 API Key」外链经 chat:openExternal 受控外开，不走默认开新窗（审核修复轮 P1-1）", async () => {
+    const openExternal = vi.fn(async () => ({ status: 200, body: { ok: true } }));
+    const customModels = stubCustomModels();
+    vi.stubGlobal("uwork", { customModels, chat: { openExternal } });
+    renderModal();
+    await userEvent.click(screen.getByLabelText("供应商"));
+    await userEvent.click(await screen.findByText("DeepSeek"));
+    const link = await screen.findByRole("link", { name: /获取 API Key/ });
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://platform.deepseek.com/api_keys"));
+  });
 });

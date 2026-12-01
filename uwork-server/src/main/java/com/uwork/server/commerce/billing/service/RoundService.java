@@ -11,7 +11,10 @@ import com.uwork.server.common.ApiException;
 import com.uwork.server.common.SessionPrincipal;
 import com.uwork.server.commerce.billing.service.RulesResolver.ResolvedRules;
 import com.uwork.server.commerce.billing.model.SettleBatchDO;
+import com.uwork.server.commerce.billing.dto.CloseRequest;
+import com.uwork.server.commerce.billing.dto.ExecutionStateRequest;
 import com.uwork.server.commerce.billing.dto.GuardVerdict;
+import com.uwork.server.commerce.billing.dto.PrecheckRequest;
 import com.uwork.server.commerce.pricing.dao.PriceRepository;
 import com.uwork.server.commerce.pricing.model.PriceDO;
 import com.uwork.server.common.ClockHolder;
@@ -22,20 +25,45 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 轮次时序（软件设计 §5.5.2-1/7、§5.6）：预检登记（主体锁下插 open 批次＋归属/快照幂等回读）、
- * 守卫查询（checkpoint 协议）、封账（close 只封账不二次扣减；超时扫描 interrupted/error 零额封账）。
+ * 轮次时序（软件设计 §5.5.1/§5.5.2、§5.6；2026-11-29 聊天窗口重设计修订）：
+ * 预检登记（session_id 必填；主体锁下插 open 批次 execution_state=running/state_version=1；
+ * 同 reply 重复预检先校验 account/device/session/space 归属——closing/closed/stopped/expired
+ * 直接拒绝不重开，仍 open 返回冻结快照，不查可变目录/价格、不延长 expires_at）；
+ * 执行状态转换（execution-state 端点：running 幂等、其余必填 CAS、容量不足同事务置
+ * waiting_admission 返回 429＋当前版本）；守卫查询（checkpoint 与 requireUsableRound 同一判断）；
+ * 封账（close 只封账：同事务写 finished/stop/terminal 执行态/closing/closing_since/version+1，
+ * terminal 即刻释放顶层执行名额）；超时扫描（原子收敛 expired/interrupted/terminal/closing）。
  */
 @Service
 public class RoundService {
 
     /** open 轮租期（超时以 interrupted 封账；值级验证项，保守取 2h）。 */
     static final Duration ROUND_LEASE = Duration.ofHours(2);
+
+    /** 执行状态枚举（§5.6 登记：running/awaiting_permission/waiting_admission/terminal）。 */
+    static final Set<String> EXECUTION_STATES =
+            Set.of("running", "awaiting_permission", "waiting_admission", "terminal");
+
+    /** close 合法 finished_reason（V1 DDL CHECK 同域）。 */
+    private static final Set<String> FINISHED_REASONS =
+            Set.of("completed", "error", "interrupted", "partial_due_to_credit");
+
+    /** close 合法 stop_reason（§5.6 登记域＋2026-11-30 审查登记 billing_stopped；可空）。 */
+    private static final Set<String> STOP_REASONS =
+            Set.of("credit_exhausted", "quota_exhausted", "permission_revoked", "expired",
+                    "error", "billing_stopped");
+
+    /** 轮读轮询间隔（§5.6：初版 open 2s、closing 5s，产品常量不开放配置面）。 */
+    public static final long POLL_OPEN_MS = 2000L;
+    public static final long POLL_CLOSING_MS = 5000L;
 
     private static final DateTimeFormatter PERIOD_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM");
 
@@ -128,58 +156,61 @@ public class RoundService {
         return new Subject("organization", organizationId, organizationId, membershipVersion, period);
     }
 
-    /** 预检登记（§5.6 输出：rules_version/rate_version/快照/expires_at）。 */
-    public SettleBatchDO precheck(SessionPrincipal principal, String replyId, String spaceId, String modelId) {
+    /**
+     * 预检登记（§5.5.2-1 修订、§5.6 输出）：session_id 必填；已有批次先校验
+     * account/device/session/space——closing/closed/stopped/expired 拒绝不重开；仍 open 只校验
+     * 归属并返回冻结快照（不查可变目录/价格、不延长 expires_at）；新轮才解析主体/成员/模型
+     * 许可/价格/规则/容量，主体锁内二次查重后插 execution_state='running'/state_version=1。
+     */
+    public SettleBatchDO precheck(SessionPrincipal principal, PrecheckRequest request) {
         if (principal.deviceId() == null) {
             throw new ApiException(
                     ApiError.BILLING_ROUND_INVALID,
                     HttpStatus.CONFLICT,
                     "登录会话未绑定设备（§2.7.1 桌面会话必填）");
         }
-        models.requireReady(modelId);
         Instant now = clock.now();
-        Subject subject = resolveSubjectFor(principal, spaceId, modelId);
-        PriceDO price = prices
-                .findEffective(modelId, now)
-                .orElseThrow(() -> new ApiException(
-                        ApiError.BILLING_ROUND_INVALID,
-                        HttpStatus.CONFLICT,
-                        "模型无生效价格：" + modelId));
-
-        subjects.ensure(subject.ownerType(), subject.ownerId()); // 首触初始化在业务锁事务外（T07 F19）
+        // 非锁定预读判定重放路径：已知批次走冻结快照（不查可变目录/价格）；判定竞态由
+        // 主体锁内二次查重兜底
+        boolean known = batches.findByReplyId(request.reply_id()).isPresent();
+        final Subject subject;
+        final PriceDO price;
+        if (!known) {
+            models.requireReady(request.model_id());
+            subject = resolveSubjectFor(principal, request.space_id(), request.model_id());
+            price = prices
+                    .findEffective(request.model_id(), now)
+                    .orElseThrow(() -> new ApiException(
+                            ApiError.BILLING_ROUND_INVALID,
+                            HttpStatus.CONFLICT,
+                            "模型无生效价格：" + request.model_id()));
+            subjects.ensure(subject.ownerType(), subject.ownerId()); // 首触初始化在业务锁事务外（T07 F19）
+        } else {
+            subject = null;
+            price = null;
+        }
         return tx.execute(status -> {
-            // 主体锁下幂等登记（§5.5.2-1）
+            if (known) {
+                // 重放路径：只持批次行锁（无主体锁、无写），冻结快照回读
+                SettleBatchDO row = batches.lockByReplyId(request.reply_id())
+                        .orElseThrow(() -> new ApiException(
+                                ApiError.BILLING_PRECHECK_REQUIRED,
+                                HttpStatus.CONFLICT,
+                                "轮不存在（未预检）"));
+                return replayCheck(row, principal, request, now);
+            }
+            // 新轮路径：固定锁序 主体→轮次（并发预检串行；§5.5.2-1）
             var subjectRow = subjects.lock(subject.ownerType(), subject.ownerId());
             if (!"active".equals(subjectRow.status())) {
                 throw new ApiException(
                         ApiError.BILLING_SUBJECT_SUSPENDED, HttpStatus.FORBIDDEN, "计费主体消费准入已暂停");
             }
-            Optional<SettleBatchDO> existing = batches.lockByReplyId(replyId);
-            if (existing.isPresent()) {
-                SettleBatchDO row = existing.get();
-                if (!row.accountId().equals(principal.accountId())
-                        || !row.deviceId().equals(principal.deviceId())
-                        || !row.authSessionId().equals(principal.authSessionId())
-                        || !row.spaceId().equals(spaceId)) {
-                    throw new ApiException(
-                            ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "轮次归属不符，拒绝重放");
-                }
-                if ("closed".equals(row.status())) {
-                    throw new ApiException(
-                            ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "closed 轮永不重开");
-                }
-                if (row.stopReason() != null) {
-                    throw new ApiException(
-                            ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "轮次已停止：" + row.stopReason());
-                }
-                batches.touchActivity(replyId, now);
-                return row;
+            // 主体锁内二次查重（§5.5.2-1）：并发同 reply 只建一批次
+            Optional<SettleBatchDO> raced = batches.lockByReplyId(request.reply_id());
+            if (raced.isPresent()) {
+                return replayCheck(raced.get(), principal, request, now);
             }
-            ResolvedRules resolved = "organization".equals(subject.ownerType())
-                    ? rules.resolveForOrganization(subject.organizationId(), modelId)
-                    : rules.resolveForAccount(subject.ownerId());
-            // 顶层执行准入计数（§5.5.2-0；F17 有写无执行）：仅新轮占用名额——同 reply_id 幂等重放
-            // 不重复占用；轮次数为计数单位，不以模型调用数量替换；名额求值在主体行锁内（并发预检串行）
+            // 顶层执行准入计数（§5.5.2-0 修订：只计 running 且未过期）：仅新轮占用名额
             int occupied = batches.countOccupied(subject.ownerType(), subject.ownerId(), now);
             int limit = "organization".equals(subject.ownerType())
                     ? rules.effectiveMaxConcurrentRunsForOrganization(subject.organizationId())
@@ -192,32 +223,101 @@ public class RoundService {
                         .withProperty("occupied", occupied)
                         .withProperty("limit", limit);
             }
+            ResolvedRules resolved = "organization".equals(subject.ownerType())
+                    ? rules.resolveForOrganization(subject.organizationId(), request.model_id())
+                    : rules.resolveForAccount(subject.ownerId());
             SettleBatchDO row = new SettleBatchDO(
-                    replyId,
+                    request.reply_id(),
                     principal.accountId(),
                     principal.deviceId(),
                     principal.authSessionId(),
-                    spaceId,
+                    request.session_id(),
+                    request.space_id(),
                     subject.ownerType(),
                     subject.ownerId(),
                     subject.membershipVersion(),
                     subject.quotaPeriod(),
                     "open",
+                    "running",
+                    1L,
+                    null,
                     null,
                     price.rateVersion(),
                     resolved.version(),
                     resolved.snapshotJson(),
-                    fullPricingSnapshotJson(resolved.snapshotJson(), modelId, price, now),
+                    fullPricingSnapshotJson(resolved.snapshotJson(), request.model_id(), price, now),
                     BigDecimal.ZERO,
                     BigDecimal.ZERO,
                     BigDecimal.ZERO,
                     null,
                     now,
                     now.plus(ROUND_LEASE),
+                    now,
                     null);
             batches.insert(row);
-            return batches.findByReplyId(replyId).orElse(row);
+            return batches.findByReplyId(request.reply_id()).orElse(row);
         });
+    }
+
+    /**
+     * 重复预检归属与终态校验（§5.5.2-1 修订）：account/device/session/space 归属一致才继续；
+     * closing/closed/stopped/expired 一律拒绝（不重开）；仍 open 返回冻结快照——不查可变目录/
+     * 价格、不推进 last_activity_at、不延长 expires_at（快照即既有批次行）。主体消费准入状态
+     * 不属可变目录/价格（§5.5.2-5：预检均实时检查主体状态）——frozen 主体与 suspended 组织的
+     * 重放预检仍拒 BILLING_SUBJECT_SUSPENDED（§7.11 方案 A 红验）。
+     */
+    private SettleBatchDO replayCheck(
+            SettleBatchDO row, SessionPrincipal principal, PrecheckRequest request, Instant now) {
+        if (!row.accountId().equals(principal.accountId())
+                || !row.deviceId().equals(principal.deviceId())
+                || !Objects.equals(row.sessionId(), request.session_id())
+                || !row.spaceId().equals(request.space_id())) {
+            throw new ApiException(
+                    ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "轮次归属不符，拒绝重放");
+        }
+        replaySubjectAdmission(row);
+        if ("closed".equals(row.status())) {
+            throw new ApiException(
+                    ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "closed 轮永不重开");
+        }
+        if ("closing".equals(row.status())) {
+            throw new ApiException(
+                    ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "closing 轮拒绝重复预检");
+        }
+        if (row.stopReason() != null) {
+            throw new ApiException(
+                    ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "轮次已停止：" + row.stopReason());
+        }
+        if (row.expiresAt().isBefore(now)) {
+            throw new ApiException(
+                    ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "轮次租期已过（expired）");
+        }
+        return row;
+    }
+
+    /** 重放预检的主体消费准入状态（只读）：billing_subject 行 active；组织主体另查组织 active。 */
+    private void replaySubjectAdmission(SettleBatchDO row) {
+        List<String> subjectStatus = jdbc.queryForList(
+                "SELECT status FROM business_billing_subject WHERE owner_type = ? AND owner_id = ?",
+                String.class,
+                row.ownerType(),
+                row.ownerId());
+        if (subjectStatus.isEmpty() || !"active".equals(subjectStatus.get(0))) {
+            throw new ApiException(
+                    ApiError.BILLING_SUBJECT_SUSPENDED, HttpStatus.FORBIDDEN, "计费主体消费准入已暂停");
+        }
+        if ("organization".equals(row.ownerType())) {
+            String organizationStatus = jdbc.queryForObject(
+                    "SELECT status FROM business_organization WHERE id = ?",
+                    String.class,
+                    row.ownerId());
+            if (!"active".equals(organizationStatus)) {
+                throw new ApiException(
+                        ApiError.BILLING_SUBJECT_SUSPENDED,
+                        HttpStatus.FORBIDDEN,
+                        "组织当前状态 " + organizationStatus + "，组织空间新预检拒绝（§7.11 方案 A）");
+            }
+        }
     }
 
     private Subject resolveSubjectFor(SessionPrincipal principal, String spaceId, String modelId) {
@@ -333,24 +433,217 @@ public class RoundService {
     }
 
     /**
-     * 守卫查询（§5.6 checkpoint 协议输出；T06 F16：与模型准入同一裁决，不自拼简化结果）——
-     * 轮已停止/封账/过期直接返回既有停止原因；否则走 GuardService 统一裁决
-     * （主体状态＋实时余额＋当前成员周期额度），耗尽即标停并返回停止原因。
+     * 执行状态转换（§5.6 execution-state 端点；2026-11-29 登记）：同 reply 已是目标 running
+     * 幂等返回（无 CAS）；其余必填 expected_state_version CAS（不匹配 409＋当前版本）；
+     * awaiting/waiting→running 在主体锁内重算 running 数，不足同事务置 waiting_admission
+     * 并返回 429＋当前版本；terminal 禁止转换（禁转回 running）。鉴权 account/device；
+     * 组织轮校验当前有效成员资格。
+     */
+    public SettleBatchDO transitionExecution(
+            SessionPrincipal principal, String replyId, ExecutionStateRequest request) {
+        String target = request.execution_state();
+        if (target == null || !EXECUTION_STATES.contains(target)) {
+            throw new IllegalArgumentException("execution_state 非法（枚举 running/awaiting_permission/waiting_admission/terminal）");
+        }
+        // 先在锁外定位并校验归属（account/device＋组织成员资格；主体坐标随行取出供锁序使用）
+        SettleBatchDO row = requireOwnedRound(principal, replyId);
+        Instant now = clock.now();
+        // 转换结果（含拒绝载荷）：429/409 携带写入的须在事务提交后抛出——事务内抛错会回滚
+        // waiting_admission 写入（§5.5.2-0「同事务置 waiting_admission 并返回 429」）
+        record TransitionOutcome(SettleBatchDO row, ApiException rejection) {}
+        TransitionOutcome outcome = tx.execute(status -> {
+            // 固定锁序 主体→轮次（§5.5.2-0/§11.3；countOccupied javadoc 前置条件）：
+            // 容量重算须持主体行锁——与 precheck 侧同一串行化锚，并发两个 awaiting 轮同时恢复
+            // 在主体行锁上串行，第二个看到首个恢复后的 running 数，不超卖 max_concurrent_runs
+            subjects.ensure(row.ownerType(), row.ownerId()); // 幂等首触（业务锁前；T07 F19）
+            subjects.lock(row.ownerType(), row.ownerId());
+            SettleBatchDO current = batches.lockByReplyId(replyId)
+                    .orElseThrow(() -> new ApiException(
+                            ApiError.BILLING_PRECHECK_REQUIRED, HttpStatus.CONFLICT, "轮不存在（未预检）"));
+            // 幂等：同 reply 已是目标 running 直接返回（重复恢复不重复推进版本）
+            if ("running".equals(target) && "running".equals(current.executionState())) {
+                return new TransitionOutcome(current, null);
+            }
+            // terminal 终态禁止转换（禁转回 running/awaiting/waiting）
+            if ("terminal".equals(current.executionState())) {
+                return new TransitionOutcome(current, new ApiException(
+                        ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT,
+                        "terminal 执行态禁止转换（终态不回退）")
+                        .withProperty("current_state_version", current.stateVersion())
+                        .withProperty("execution_state", current.executionState()));
+            }
+            Long expected = request.expected_state_version();
+            if (expected == null) {
+                throw new IllegalArgumentException(
+                        "expected_state_version 必填（CAS；仅目标 running 且当前已 running 可缺省）");
+            }
+            // 容量转换（§5.5.2-0）：awaiting/waiting→running 在主体锁内重算 running 数，
+            // 不足时同事务置 waiting_admission（CAS），提交后返回 429＋当前版本
+            if ("running".equals(target)
+                    && ("awaiting_permission".equals(current.executionState())
+                            || "waiting_admission".equals(current.executionState()))) {
+                int occupied = batches.countOccupied(current.ownerType(), current.ownerId(), now);
+                int limit = "organization".equals(current.ownerType())
+                        ? rules.effectiveMaxConcurrentRunsForOrganization(current.ownerId())
+                        : rules.effectiveMaxConcurrentRunsForAccount(current.ownerId());
+                if (occupied >= limit) {
+                    int written = batches.transitionExecution(replyId, "waiting_admission", expected);
+                    if (written == 0) {
+                        return new TransitionOutcome(current, casConflict(current));
+                    }
+                    SettleBatchDO after = batches.findByReplyId(replyId).orElse(current);
+                    return new TransitionOutcome(after, new ApiException(
+                            ApiError.BILLING_CONCURRENCY_LIMIT,
+                            HttpStatus.TOO_MANY_REQUESTS,
+                            "执行容量不足，轮次置 waiting_admission（当前占用 " + occupied
+                                    + "，上限 " + limit + "）")
+                            .withProperty("occupied", occupied)
+                            .withProperty("limit", limit)
+                            .withProperty("current_state_version", after.stateVersion())
+                            .withProperty("execution_state", after.executionState()));
+                }
+            }
+            int written = batches.transitionExecution(replyId, target, expected);
+            if (written == 0) {
+                return new TransitionOutcome(current, casConflict(current));
+            }
+            return new TransitionOutcome(batches.findByReplyId(replyId).orElse(current), null);
+        });
+        if (outcome.rejection() != null) {
+            throw outcome.rejection();
+        }
+        return outcome.row();
+    }
+
+    /** CAS 版本不匹配：409＋当前版本/执行态（调用方以当前版本重试）。 */
+    private ApiException casConflict(SettleBatchDO current) {
+        return new ApiException(
+                ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT,
+                "state_version 不匹配（expected 与当前版本不一致）")
+                .withProperty("current_state_version", current.stateVersion())
+                .withProperty("execution_state", current.executionState());
+    }
+
+    /**
+     * 轮读（GET /api/v1/me/billing/rounds/{reply_id}；§5.6 2026-11-29 登记）：鉴权
+     * account/device，跨账号/设备不符一律 404（不泄露存在性）；组织轮额外校验当前有效成员
+     * 资格（非成员同 404）。只读端点：不触发守卫标停，余额/额度为只读快照口径。
+     */
+    public SettleBatchDO round(SessionPrincipal principal, String replyId) {
+        SettleBatchDO row = batches
+                .findByReplyId(replyId)
+                .orElseThrow(() -> roundNotFound());
+        if (!row.accountId().equals(principal.accountId())
+                || principal.deviceId() == null
+                || !row.deviceId().equals(principal.deviceId())) {
+            throw roundNotFound();
+        }
+        requireActiveOrgMembershipOrNotFound(row, principal);
+        return row;
+    }
+
+    /**
+     * 组织轮当前有效成员资格（§5.6 2026-11-29 登记：round/transition/close 均校验）——
+     * 非成员/已退出（leaving/left/移除）同 404 同形，不泄露存在性。
+     */
+    private void requireActiveOrgMembershipOrNotFound(SettleBatchDO row, SessionPrincipal principal) {
+        if (!"organization".equals(row.ownerType())) {
+            return;
+        }
+        if (jdbc.queryForList(
+                "SELECT 1 FROM business_membership WHERE organization_id = ?"
+                        + " AND account_id = ? AND status = 'active'",
+                row.ownerId(),
+                principal.accountId()).isEmpty()) {
+            throw roundNotFound();
+        }
+    }
+
+    /** 轮读 404（跨账号/设备不符/非成员同形，不区分泄露存在性）。 */
+    private ApiException roundNotFound() {
+        return new ApiException(
+                ApiError.BILLING_ROUND_INVALID, HttpStatus.NOT_FOUND, "轮不存在或不属于当前账号");
+    }
+
+    /** 轮内调用观测合计（§5.6 轮读 observed_credits：汇总 gateway call observed）。 */
+    public BigDecimal observedCredits(String replyId) {
+        BigDecimal observed = jdbc.queryForObject(
+                "SELECT COALESCE(SUM(observed_credits), 0) FROM business_gateway_call_record"
+                        + " WHERE reply_id = ?",
+                BigDecimal.class,
+                replyId);
+        return observed == null ? BigDecimal.ZERO : observed;
+    }
+
+    /**
+     * 轮读精度汇总（聊天窗口设计 §12.2 严格口径；final 须「所有可记账明细 measured 且无 unknown」）：
+     * 无明细（或 syncing）→unknown；仅 unknown（无可记账明细）→unknown；measured/estimated 任一
+     * 与 unknown 并存→mixed；measured 与 estimated 并存→mixed；全 measured 无 unknown→final；
+     * 全 estimated 无 unknown→estimated。
+     */
+    public String precisionSummary(String replyId) {
+        List<String> precisions = jdbc.queryForList(
+                "SELECT DISTINCT `precision` FROM business_usage_record WHERE reply_id = ?",
+                String.class,
+                replyId);
+        if (precisions.isEmpty()) {
+            return "unknown";
+        }
+        boolean measured = precisions.contains("measured");
+        boolean estimated = precisions.contains("estimated");
+        boolean unknown = precisions.contains("unknown");
+        // 无可记账明细（仅 unknown）＝unknown；unknown 与任一可记账精度并存＝mixed（不冒充 final）
+        if (!measured && !estimated) {
+            return "unknown";
+        }
+        if (unknown) {
+            return "mixed";
+        }
+        if (measured && estimated) {
+            return "mixed";
+        }
+        return measured ? "final" : "estimated";
+    }
+
+    /**
+     * 守卫查询（§5.6 checkpoint 协议输出；T06 F16：与模型准入同一裁决）——
+     * 2026-11-29 轮契约修订：与 requireUsableRound 同一判断（status=open AND
+     * execution_state=running AND stop_reason IS NULL AND 未过期）；不满足即 should_stop=true
+     * （awaiting_permission/waiting_admission/terminal 无登记停止原因，返回空原因靠 should_stop
+     * 阻断新调用）。可守护卫走 GuardService 统一裁决，耗尽即标停并返回停止原因。
      */
     public Checkpoint checkpoint(SessionPrincipal principal, String replyId) {
         SettleBatchDO row = requireOwnedOpenOrClosed(principal, replyId);
-        if ("closed".equals(row.status())) {
-            return checkpointOf(row, true, row.stopReason(), null);
-        }
-        if (row.stopReason() != null) {
-            return checkpointOf(row, true, row.stopReason(), null);
-        }
-        if (row.expiresAt().isBefore(clock.now())) {
-            return checkpointOf(row, true, "expired", null);
+        if (!isUsable(row, clock.now())) {
+            return checkpointOf(row, true, stopReasonOf(row), null);
         }
         subjects.ensure(row.ownerType(), row.ownerId()); // 首触初始化在业务锁事务外（T07 F19）
         GuardVerdict verdict = tx.execute(status -> guard.verdictInTx(row));
         return checkpointOf(row, verdict.should_stop(), verdict.stop_reason(), verdict);
+    }
+
+    /** 守卫可用判断（与 GuardService.requireUsableRound 同一四条件，§5.5.2-4 修订）。 */
+    static boolean isUsable(SettleBatchDO row, Instant now) {
+        return "open".equals(row.status())
+                && "running".equals(row.executionState())
+                && row.stopReason() == null
+                && row.expiresAt().isAfter(now);
+    }
+
+    /** 不可用轮的 checkpoint 停止原因（closed/closing/停止/过期取既有语义；等待/终态无登记原因）。
+     * 过期边界与 isUsable 同一口径：expires_at<=now 即过期（P2-3 统一）。 */
+    private String stopReasonOf(SettleBatchDO row) {
+        Instant now = clock.now();
+        if (row.stopReason() != null) {
+            return row.stopReason();
+        }
+        if (!row.expiresAt().isAfter(now)) {
+            return "expired";
+        }
+        if ("closed".equals(row.status()) || "closing".equals(row.status())) {
+            return row.finishedReason();
+        }
+        return null; // awaiting_permission/waiting_admission/terminal：无登记停止原因
     }
 
     private Checkpoint checkpointOf(
@@ -381,22 +674,27 @@ public class RoundService {
             String precision) {}
 
     /**
-     * 结束请求（§5.5.2-7；T08 恢复-3：open → closing → closed 状态机）——只进入 closing
-     * 并拒绝新调用，在途调用各自收尾；全部尝试 accounted 或明确 unknown 处理完后由恢复扫描
-     * 写最终 closed、digest、settled_at（不二次扣减）。重复 close 幂等返回当前批次；
-     * closing 不提前释放执行名额（countOccupied 含 closing）。
+     * 结束请求（§5.5.2-7；T08 恢复-3 ＋ 2026-11-29 轮契约修订）——只进入 closing 并拒绝新调用，
+     * 同事务写 finished_reason、stop_reason（可空）、terminal 执行态、closing_since 与
+     * state_version+1（terminal 即刻释放执行名额）；在途调用各自收尾，全部尝试 accounted 或明确
+     * unknown 处理完后由恢复扫描写最终 closed、digest、settled_at（不二次扣减）。重复 close 幂等
+     * 返回当前批次。鉴权 account/device。
      */
-    public SettleBatchDO close(SessionPrincipal principal, String replyId, String finishedReason) {
-        if (finishedReason == null
-                || !java.util.Set.of("completed", "error", "interrupted", "partial_due_to_credit")
-                        .contains(finishedReason)) {
+    public SettleBatchDO close(SessionPrincipal principal, String replyId, CloseRequest request) {
+        String finishedReason = request.finished_reason();
+        if (finishedReason == null || !FINISHED_REASONS.contains(finishedReason)) {
             throw new IllegalArgumentException("finished_reason 非法");
         }
-        SettleBatchDO row = requireOwnedOpenOrClosed(principal, replyId);
-        if ("open".equals(row.status())) {
-            batches.beginClosing(replyId, finishedReason, clock.now());
+        String stopReason = request.stop_reason();
+        if (stopReason != null && !STOP_REASONS.contains(stopReason)) {
+            throw new IllegalArgumentException("stop_reason 非法");
         }
-        return batches.findByReplyId(replyId).orElse(row);
+        requireOwnedWithDevice(principal, replyId);
+        Instant now = clock.now();
+        batches.beginClosing(replyId, finishedReason, stopReason, now);
+        return batches.findByReplyId(replyId)
+                .orElseThrow(() -> new ApiException(
+                        ApiError.BILLING_PRECHECK_REQUIRED, HttpStatus.CONFLICT, "轮不存在（未预检）"));
     }
 
     /**
@@ -461,16 +759,21 @@ public class RoundService {
         }
     }
 
-    /** open 租期超时扫描（§5.5.2-7：interrupted 封账、无用量零额；调用方=云端任务/测试）。 */
+    /**
+     * open 租期超时扫描（§5.5.2-7 ＋ 2026-11-29 修订）：原子写 expired/interrupted/terminal/
+     * closing——先入 closing 让在途调用经恢复扫描统一清算后写 closed（调用方＝云端任务/测试；
+     * ReconcileJob.recoverPending 同轮串接 finalizeClosingBatches 完成收敛）。
+     */
     public int sweepExpired() {
         Instant now = clock.now();
         int swept = 0;
         for (String replyId : batches.expiredOpenReplyIds(now, 100)) {
-            swept += batches.close(replyId, "interrupted", now);
+            swept += batches.sweepExpiredOpen(replyId, now);
         }
         return swept;
     }
 
+    /** checkpoint 寻址（仅校验 account；§5.6 checkpoint 协议无设备位要求）。 */
     private SettleBatchDO requireOwnedOpenOrClosed(SessionPrincipal principal, String replyId) {
         SettleBatchDO row = batches
                 .findByReplyId(replyId)
@@ -483,7 +786,24 @@ public class RoundService {
         return row;
     }
 
-    private BigDecimal sumEffectiveBalance(String ownerType, String ownerId) {
+    /** transition/close 鉴权（§5.6 2026-11-29 修订：均校验 account/device；组织轮另校验当前有效成员资格）。 */
+    private SettleBatchDO requireOwnedWithDevice(SessionPrincipal principal, String replyId) {
+        SettleBatchDO row = requireOwnedOpenOrClosed(principal, replyId);
+        if (principal.deviceId() == null || !row.deviceId().equals(principal.deviceId())) {
+            throw new ApiException(
+                    ApiError.BILLING_ROUND_INVALID, HttpStatus.CONFLICT, "轮次设备归属不符");
+        }
+        requireActiveOrgMembershipOrNotFound(row, principal);
+        return row;
+    }
+
+    /** transitionExecution 鉴权（account/device；未预检轮返回既有 BILLING_PRECHECK_REQUIRED）。 */
+    private SettleBatchDO requireOwnedRound(SessionPrincipal principal, String replyId) {
+        return requireOwnedWithDevice(principal, replyId);
+    }
+
+    /** 有效余额只读快照（active 且未过期且剩余>0 的 lot 之和；轮读展示口径，非守卫在途口径）。 */
+    public BigDecimal sumEffectiveBalance(String ownerType, String ownerId) {
         BigDecimal sum = BigDecimal.ZERO;
         for (var lot : lots.listAll(ownerType, ownerId)) {
             if ("active".equals(lot.status())
@@ -493,5 +813,21 @@ public class RoundService {
             }
         }
         return sum;
+    }
+
+    /** 组织当前 UTC 周期成员额度余量只读快照（轮读展示口径；个人恒 null）。 */
+    public BigDecimal effectiveQuotaSnapshot(String ownerType, String ownerId, String accountId) {
+        if (!"organization".equals(ownerType)) {
+            return null;
+        }
+        String period = PERIOD_FORMAT.format(clock.now().atZone(ZoneOffset.UTC));
+        List<BigDecimal> remaining = jdbc.query(
+                "SELECT quota_credits - used_credits FROM business_organization_member_quota"
+                        + " WHERE organization_id = ? AND account_id = ? AND period = ?",
+                (rs, i) -> rs.getBigDecimal(1),
+                ownerId,
+                accountId,
+                period);
+        return remaining.stream().findFirst().orElse(BigDecimal.ZERO).max(BigDecimal.ZERO);
     }
 }

@@ -132,7 +132,7 @@ class GatewayRecoveryIT extends ItBase {
             int killPort = freePort();
             int restartPort = freePort();
             String requestId = point.reply().replace("reply", "req");
-            GatewayProvision.precheck(mvc, accessToken, point.reply(), "spc000000060");
+            GatewayProvision.precheck(mvc, accessToken, point.reply(), "sess-" + point.reply(), "spc000000060");
             Process killed = spawnAndAwait(killPort, point.name());
             callViaHttp(killPort, requestId, point.reply());
             // 等到注入点状态落库（探针已阻塞；状态为确定性持久化事实）
@@ -185,8 +185,8 @@ class GatewayRecoveryIT extends ItBase {
     /** 恢复-2：两实例同时扫描同一 ended 未记账调用——仅一笔结算；无可取 usage 未知终结不扣用户。 */
     @Test
     void 恢复2_两实例并发扫描ended未记账仅一笔结算() throws Exception {
-        GatewayProvision.precheck(mvc, accessToken, "reply-rc-6", "spc000000060");
-        GatewayProvision.precheck(mvc, accessToken, "reply-rc-7", "spc000000061");
+        GatewayProvision.precheck(mvc, accessToken, "reply-rc-6", "sess-reply-rc-6", "spc000000060");
+        GatewayProvision.precheck(mvc, accessToken, "reply-rc-7", "sess-reply-rc-7", "spc000000061");
         int killedPort = freePort();
         Process killed = spawnAndAwait(killedPort, "USAGE_WRITTEN");
         callViaHttp(killedPort, "req-rc-6", "reply-rc-6");
@@ -242,7 +242,7 @@ class GatewayRecoveryIT extends ItBase {
                 List.of("data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"),
                 List.of("data: [DONE]\n\n"),
                 latch);
-        GatewayProvision.precheck(mvc, accessToken, "reply-rc-8", "spc000000062");
+        GatewayProvision.precheck(mvc, accessToken, "reply-rc-8", "sess-reply-rc-8", "spc000000062");
         int port = freePort();
         Process child = spawnAndAwait(port, null, false, "1000"); // 体流看守 1s
         // 客户端 3s 超时放弃（下游断开），服务端体流看守随后关流进入收尾
@@ -287,7 +287,7 @@ class GatewayRecoveryIT extends ItBase {
         helpers.add(staller);
         jdbc.update("DELETE FROM business_model_channel");
         seedExtraChannel("staller", "http://127.0.0.1:" + staller.getAddress().getPort() + "/v1");
-        GatewayProvision.precheck(mvc, accessToken, "reply-rc-9", "spc000000070");
+        GatewayProvision.precheck(mvc, accessToken, "reply-rc-9", "sess-reply-rc-9", "spc000000070");
         callExpectAnyStatus("req-rc-9", "reply-rc-9");
         awaitDb("看守关流收尾", 10_000, () -> jdbc.queryForObject(
                 "SELECT status FROM business_gateway_call_record WHERE request_id = 'req-rc-9'",
@@ -304,7 +304,7 @@ class GatewayRecoveryIT extends ItBase {
                 + "\"completion_tokens\":5}}\n\n");
         slowFrames.add("data: [DONE]\n\n");
         upstream.setSlowScript(slowFrames, 50);
-        GatewayProvision.precheck(mvc, accessToken, "reply-rc-10", "spc000000071");
+        GatewayProvision.precheck(mvc, accessToken, "reply-rc-10", "sess-reply-rc-10", "spc000000071");
         String body = callExpectAnyStatus("req-rc-10", "reply-rc-10");
         assertThat(body).contains("[DONE]").contains("块39"); // 完整中继不被误截断
         awaitDb("慢流结算", 10_000, () -> jdbc.queryForObject(

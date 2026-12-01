@@ -13,6 +13,7 @@
     "smoke:chat": "electron-vite build && vite build --config chat-smoke.vite.config.mts --base ./ && electron out/main/index.js --smoke-chat"
   },
   "devDependencies": {
+    "@ant-design/x-card": "2.10.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
@@ -32,6 +33,7 @@
     "@ant-design/icons": "^6.3.4",
     "@ant-design/x": "^2.10.0",
     "@ant-design/x-markdown": "2.10.0",
+    "@ant-design/x-sdk": "2.10.0",
     "@tanstack/react-query": "^5.108.0",
     "antd": "^6.7.1",
     "eventsource-parser": "4.1.3",

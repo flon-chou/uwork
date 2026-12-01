@@ -12,6 +12,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -33,7 +34,8 @@ import com.uwork.server.common.PasswordHasher;
  *
  * <p>净库等价（逐表清空，含 flyway_schema_history）后由**服务启动自动迁移**建库：本类独占一份
  * Spring 上下文缓存键（uwork.it.context），保证上下文在此首次启动、Flyway 自动配置真实执行
- * V1～V7——与部署形态同路径，而非仅调 Flyway API。断言迁移后表集、完整发件邮箱列、旧值迁移、
+ * 类路径迁移链全量——与部署形态同路径，而非仅调 Flyway API。断言迁移后表集（迁移链动态解析）、
+ * 已应用版本=类路径迁移链（不硬编码最高版本，新增迁移自动纳入）、完整发件邮箱列、旧值迁移、
  * 会话域列、首个运营账号种子、套餐快照与无体验套餐种子。
  */
 @Tag("it")
@@ -62,16 +64,16 @@ class CloudSchemaIT {
         // 泳道库隔离（阶段 5 T-d02 修复既有问题）：库名随 ItDatabase 泳道注入解析，不硬编码
         assertThat(ItDatabase.laneDbName()).isEqualTo(DB);
         List<String> names = tableNames();
-        // 表数真源=V1 建表与 V5 删表/建表的合并结果，再纳入 V7 新增表；V6 不改变表集
+        // 表数真源=迁移链全量 DROP/CREATE TABLE 按版本序合并结果（动态解析，不逐迁移手工登记）
         List<String> declared = declaredTableNames();
         assertEquals(
                 declared.size(),
                 names.size(),
-                "库中表数应与 V1＋V5 合并结果一致（软件设计 §2.6.1/§2.7.1）");
+                "库中表数应与迁移链合并结果一致（软件设计 §2.6.1/§2.7.1）");
         assertEquals(
                 declared.stream().sorted().collect(Collectors.toList()),
                 names.stream().sorted().collect(Collectors.toList()),
-                "库中表集应与 V1＋V5 合并结果一致（软件设计 §2.6.1/§2.7.1）");
+                "库中表集应与迁移链合并结果一致（软件设计 §2.6.1/§2.7.1）");
         assertFalse(names.contains("business_plan_version"), "旧套餐版本表必须删除");
         assertFalse(names.contains("business_plan_version_limit"), "旧套餐限额表必须删除");
         assertTrue(names.contains("business_plan_snapshot"), "business_plan_snapshot 必须存在");
@@ -111,13 +113,16 @@ class CloudSchemaIT {
                             table);
             assertThat(legacyColumns).as(table + " 不得保留 plan_version_id").isZero();
         }
-        // 迁移历史：V1～V7 全部成功应用（服务启动自动迁移的直证）
+        // 迁移历史：类路径迁移链全量成功应用（服务启动自动迁移的直证；
+        // 期望=V{N}__*.sql 清单动态解析，新增迁移自动纳入，不硬编码最高版本防滞后）
         List<Integer> versions =
                 jdbc.queryForList(
                         "SELECT version FROM flyway_schema_history WHERE success = TRUE"
                                 + " ORDER BY installed_rank",
                         Integer.class);
-        assertThat(versions).as("已应用的迁移版本").containsExactly(1, 2, 3, 4, 5, 6, 7);
+        assertThat(versions)
+                .as("已应用的迁移版本应与类路径迁移链一致")
+                .containsExactlyElementsOf(ItDatabase.expectedMigrationVersions());
         List<String> triggerNames =
                 jdbc.queryForList(
                         "SELECT trigger_name FROM information_schema.triggers"
@@ -342,49 +347,45 @@ class CloudSchemaIT {
                 DB);
     }
 
-    /** 解析 V1 建表清单，按 V5 的删表/建表顺序合并，再纳入 V7 新增表。 */
+    /**
+     * 解析类路径迁移链全量 V*.sql，按版本序合并 DROP/CREATE TABLE 得当前态表集
+     * （动态跟随演进：后续迁移新增/删除表自动纳入，不逐个手工登记防滞后）。
+     */
     private static List<String> declaredTableNames() throws Exception {
-        String v1 =
-                new String(
-                        new ClassPathResource("db/migration/V1__init_schema.sql")
-                                .getInputStream()
-                                .readAllBytes(),
-                        StandardCharsets.UTF_8);
-        Matcher matcher = Pattern.compile("(?m)^CREATE TABLE (\\w+)").matcher(v1);
+        var folder = new ClassPathResource("db/migration").getFile();
+        var files = folder.listFiles();
+        if (files == null || files.length == 0) {
+            throw new IllegalStateException("类路径迁移链为空（db/migration 缺失）");
+        }
+        Arrays.sort(files, java.util.Comparator.comparingInt(file -> versionOf(file.getName())));
         List<String> declared = new ArrayList<>();
-        while (matcher.find()) {
-            declared.add(matcher.group(1));
-        }
-        assertTrue(declared.size() >= 45, "V1 迁移至少应声明既有 45 表");
-
-        String v5 =
-                new String(
-                        new ClassPathResource("db/migration/V5__rebuild_commercial_domain.sql")
-                                .getInputStream()
-                                .readAllBytes(),
-                        StandardCharsets.UTF_8);
-        matcher = Pattern.compile("(?m)^DROP TABLE IF EXISTS (\\w+);").matcher(v5);
-        while (matcher.find()) {
-            declared.remove(matcher.group(1));
-        }
-        matcher = Pattern.compile("(?m)^CREATE TABLE (\\w+)").matcher(v5);
-        while (matcher.find()) {
-            if (!declared.contains(matcher.group(1))) {
-                declared.add(matcher.group(1));
+        for (var file : files) {
+            String script =
+                    new String(
+                            new ClassPathResource("db/migration/" + file.getName())
+                                    .getInputStream()
+                                    .readAllBytes(),
+                            StandardCharsets.UTF_8);
+            Matcher matcher =
+                    Pattern.compile("(?m)^DROP TABLE IF EXISTS (\\w+);").matcher(script);
+            while (matcher.find()) {
+                declared.remove(matcher.group(1));
+            }
+            matcher = Pattern.compile("(?m)^CREATE TABLE (\\w+)").matcher(script);
+            while (matcher.find()) {
+                if (!declared.contains(matcher.group(1))) {
+                    declared.add(matcher.group(1));
+                }
             }
         }
-        String v7 =
-                new String(
-                        new ClassPathResource("db/migration/V7__byok_call_record.sql")
-                                .getInputStream()
-                                .readAllBytes(),
-                        StandardCharsets.UTF_8);
-        matcher = Pattern.compile("(?m)^CREATE TABLE (\\w+)").matcher(v7);
-        while (matcher.find()) {
-            if (!declared.contains(matcher.group(1))) {
-                declared.add(matcher.group(1));
-            }
-        }
+        assertTrue(declared.size() >= 45, "迁移链至少应声明既有 45 表");
         return declared;
+    }
+
+    /** 迁移文件名 V{N}__x.sql 的版本号。 */
+    private static int versionOf(String fileName) {
+        Matcher matcher = Pattern.compile("V(\\d+)__.*\\.sql").matcher(fileName);
+        assertTrue(matcher.matches(), "迁移文件名不符合 V{N}__x.sql：" + fileName);
+        return Integer.parseInt(matcher.group(1));
     }
 }

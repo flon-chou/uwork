@@ -1,29 +1,47 @@
-/** 会话 IPC：草稿、首轮建会话、历史与流；状态唯一路径。 */
+/** 会话 IPC：内核产品代理、官方 SSE 代际 relay 与 renderer 安全投影。
+
+聊天窗口重设计 Task 10（设计 §4/§5.4/§6.3）：main 只代理内核产品端点
+（唯一例外＝官方 /sessions/{id}/stream SSE relay），renderer 事件与快照
+一律先过安全投影（chat-event-projection/chat-snapshot），原始工具输入、
+绝对路径与凭据不过 IPC。
+*/
 
 import { ipcMain, BrowserWindow } from "electron";
 import { activeAccountId, supervisor } from "./auth";
-import { ensureGatewayCredential } from "./gateway-credential";
 import { composeSidebar } from "./chat-sidebar";
-import { createChatEventEnvelope, parseEventStream } from "./chat-stream";
-import { DraftSessionRegistry } from "./draft-session";
+import {
+  createAttachBuffer,
+  createChatEnvelope,
+  newStreamId,
+  parseEventStream,
+  type StreamEnvelope,
+  type StreamEvent,
+} from "./chat-stream";
+import { createProjectionState, projectRendererEvent, type ProjectionState } from "./chat-event-projection";
+import { projectHistoryForRenderer, projectSnapshotForRenderer } from "./chat-snapshot";
+// 外链白名单实现留在附件域（Task 9 落点）；chat:openExternal 注册自本文件发出
+import { openExternalUrl } from "./attachments";
 
-interface StreamState {
-  controller: AbortController;
-  windowId: number | null;
-}
-
-interface ChatRuntime {
+export interface ChatRuntime {
   activeAccountId: () => string | null;
   request: (path: string, init?: RequestInit) => Promise<Response>;
   ticket: (accountId: string) => string;
 }
 
-const openStreams = new Map<string, StreamState>();
-const draftSessions = new DraftSessionRegistry();
-const CUSTOM_MODEL_PREFIX = "custom:";
+interface StreamState {
+  controller: AbortController;
+  streamId: string;
+  sessionId: string;
+  windowId: number | null;
+  projection: ProjectionState;
+  seq: number;
+  sawReplyEnd: boolean;
+}
 
-function getWindow(id: number | null): BrowserWindow | null {
-  if (id === null) return null;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function getWindow(id: number | null | undefined): BrowserWindow | null {
+  if (id === null || id === undefined) return null;
   const win: BrowserWindow | null = BrowserWindow.fromId(id) ?? null;
   return win !== null && !win.isDestroyed() ? win : null;
 }
@@ -43,43 +61,6 @@ function createKernelFetch(runtime: ChatRuntime) {
   };
 }
 
-async function openStream(
-  win: BrowserWindow,
-  kernelFetch: (path: string, init?: RequestInit) => Promise<Response>,
-  sessionKey: string,
-  sessionId: string,
-  agentId: string,
-  after?: string | null,
-): Promise<void> {
-  closeStream(sessionKey);
-  const controller = new AbortController();
-  openStreams.set(sessionKey, { controller, windowId: win.id });
-  try {
-    const query = new URLSearchParams({ agent_id: agentId });
-    if (after !== null && after !== undefined) query.set("after", after);
-    const response = await kernelFetch(
-      `/sessions/${encodeURIComponent(sessionId)}/stream?${query}`,
-      { signal: controller.signal },
-    );
-    if (response.body === null) return;
-    await parseEventStream(response.body, (event) => {
-      win.webContents.send("chat:event", createChatEventEnvelope(sessionKey, event));
-    });
-  } catch {
-    // 主动关闭不重复报错；非主动断线由渲染层历史刷新判定。
-  } finally {
-    if (openStreams.get(sessionKey)?.controller === controller) openStreams.delete(sessionKey);
-  }
-}
-
-function closeStream(sessionKey: string): void {
-  const state = openStreams.get(sessionKey);
-  if (state !== undefined) {
-    state.controller.abort();
-    openStreams.delete(sessionKey);
-  }
-}
-
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   const raw = await response.text();
   if (!raw) return {};
@@ -90,232 +71,76 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   }
 }
 
-const sessionQueues = new Map<string, Promise<unknown>>();
-function serializeSession<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
-  const previous = sessionQueues.get(sessionId) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(operation);
-  sessionQueues.set(sessionId, next);
-  return next.finally(() => {
-    if (sessionQueues.get(sessionId) === next) sessionQueues.delete(sessionId);
-  });
-}
-
-async function ensureAgent(kernelFetch: (path: string, init?: RequestInit) => Promise<Response>): Promise<string> {
-  const listed = await kernelFetch("/agent/");
-  const body = await readJson(listed);
-  const agents = Array.isArray(body.agents) ? body.agents : [];
-  const first = agents[0] as { agent_id?: string; id?: string } | undefined;
-  const existing = first?.agent_id ?? first?.id;
-  if (typeof existing === "string") return existing;
-  const created = await kernelFetch("/agent/", {
-    method: "POST", body: JSON.stringify({ name: "UWork 工作台助手" }),
-  });
-  const agent = await readJson(created);
-  if (typeof agent.agent_id !== "string") throw new Error("工作台助手创建失败");
-  return agent.agent_id;
-}
-
-async function bindSession(sessionId: string, spaceId: string | undefined, kernelFetch: (path: string, init?: RequestInit) => Promise<Response>): Promise<number> {
-  const response = await kernelFetch(`/v1/sessions/${encodeURIComponent(sessionId)}/bind`, {
-    method: "POST", body: JSON.stringify(spaceId === undefined ? {} : { space_id: spaceId }),
-  });
-  return response.status;
-}
-
-function createSession(
-  draftId: string,
-  _spaceId: string | undefined,
-  modelId: string,
-  runtime: ChatRuntime,
-): Promise<{ session_id: string; agent_id: string }> {
-  return draftSessions.ensure(draftId, async () => {
-    const config = await gatewayConfig(modelId, runtime);
-    const kernelFetch = createKernelFetch(runtime);
-    const agentId = await ensureAgent(kernelFetch);
-    const response = await kernelFetch("/sessions/", {
-      method: "POST",
-      body: JSON.stringify({ agent_id: agentId, chat_model_config: config }),
-    });
-    const body = await readJson(response);
-    if ((response.status !== 200 && response.status !== 201)
-        || typeof body.session_id !== "string") {
-      throw new Error(`会话创建失败（${response.status}）`);
+function readString(source: Record<string, unknown>, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    if (typeof source[key] === "string" && (source[key] as string).length > 0) {
+      return source[key] as string;
     }
-    return { session_id: body.session_id, agent_id: agentId };
-  });
-}
-
-async function ensureSession(input: {
-  draftId: string; spaceId?: string; modelId: string;
-}, runtime: ChatRuntime): Promise<Record<string, unknown>> {
-  try {
-    const created = await createSession(input.draftId, input.spaceId, input.modelId, runtime);
-    const entry = draftSessions.get(input.draftId);
-    if (entry !== undefined && entry.bind_status !== 200) {
-      entry.bind_status = await bindSession(created.session_id, input.spaceId, createKernelFetch(runtime));
-    }
-    const bindStatus = entry?.bind_status ?? 503;
-    if (bindStatus !== 200) {
-      return {
-        status: 409, code: "CHAT_BIND_FAILED", detail: `会话已创建，但工作空间绑定失败（${bindStatus}）`,
-        ...created, bind_status: bindStatus, body: {},
-      };
-    }
-    return { status: 200, ...created, bind_status: bindStatus, body: {} };
-  } catch (error) {
-    return { status: 503, code: "CHAT_SEND_FAILED", detail: String(error), body: {} };
   }
+  return undefined;
 }
 
-async function sessionAgentId(sessionId: string, kernelFetch: (path: string, init?: RequestInit) => Promise<Response>): Promise<string> {
-  const agents = await readJson(await kernelFetch("/agent/"));
-  for (const entry of Array.isArray(agents.agents) ? agents.agents : []) {
-    const agent = entry as { agent_id?: string; id?: string };
-    const agentId = agent.agent_id ?? agent.id;
-    if (typeof agentId !== "string") continue;
-    const sessions = await readJson(await kernelFetch(
-      `/sessions/?agent_id=${encodeURIComponent(agentId)}`,
-    ));
-    const found = (Array.isArray(sessions.sessions) ? sessions.sessions : []).some((item) => {
-      const row = item as { session_id?: string; session?: { id?: string } };
-      return row.session_id === sessionId || row.session?.id === sessionId;
-    });
-    if (found) return agentId;
-  }
-  throw new Error(`会话 ${sessionId} 未找到所属助手`);
-}
+// —— 发送载荷校验（内核 SendCommand 同形状；main 先校验 client_message_id UUID）——
 
-async function sessionModelConfig(sessionId: string, kernelFetch: (path: string, init?: RequestInit) => Promise<Response>): Promise<Record<string, unknown> | null> {
-  const agentId = await sessionAgentId(sessionId, kernelFetch);
-  const detail = await readJson(await kernelFetch(
-    `/sessions/?agent_id=${encodeURIComponent(agentId)}`,
-  ));
-  const current = (Array.isArray(detail.sessions) ? detail.sessions : []).find((item) =>
-    (item as { session?: { id?: string } }).session?.id === sessionId
-  ) as { session?: { config?: { chat_model_config?: Record<string, unknown> } } } | undefined;
-  return current?.session?.config?.chat_model_config ?? null;
-}
-
-async function customModelById(
-  bareId: string,
-  kernelFetch: (path: string, init?: RequestInit) => Promise<Response>,
-): Promise<Record<string, unknown>> {
-  const listed = await readJson(await kernelFetch("/v1/custom-models"));
-  const row = (Array.isArray(listed.custom_models) ? listed.custom_models : [])
-    .find((item) => (item as { id?: string }).id === bareId) as Record<string, unknown> | undefined;
-  if (row === undefined) throw new Error(`自定义模型不存在：${bareId}`);
-  return row;
-}
-
-async function customModelByCredential(
-  credentialId: unknown,
-  kernelFetch: (path: string, init?: RequestInit) => Promise<Response>,
-): Promise<Record<string, unknown> | null> {
-  if (typeof credentialId !== "string") return null;
-  const listed = await readJson(await kernelFetch("/v1/custom-models"));
-  return (Array.isArray(listed.custom_models) ? listed.custom_models : [])
-    .find((item) => (item as { credential_id?: string }).credential_id === credentialId) as
-    | Record<string, unknown>
-    | undefined ?? null;
-}
-
-async function customModelConfig(
-  modelId: string,
-  kernelFetch: (path: string, init?: RequestInit) => Promise<Response>,
-): Promise<Record<string, unknown>> {
-  const row = await customModelById(modelId.slice(CUSTOM_MODEL_PREFIX.length), kernelFetch);
-  return {
-    type: row.credential_type,
-    credential_id: row.credential_id,
-    model: row.upstream_model,
-    parameters: {},
-  };
-}
-
-async function sessionModelId(
-  sessionId: string,
-  kernelFetch: (path: string, init?: RequestInit) => Promise<Response>,
-): Promise<string | null> {
-  const config = await sessionModelConfig(sessionId, kernelFetch);
-  if (typeof config?.model !== "string") return null;
-  const custom = await customModelByCredential(config.credential_id, kernelFetch);
-  if (custom === null && typeof config.type === "string" && config.type.startsWith("uwork_byok_")) {
-    throw new Error("自定义模型登记不可用，请检查设置后重试");
-  }
-  return custom === null ? config.model : `${CUSTOM_MODEL_PREFIX}${String(custom.id)}`;
-}
-
-async function gatewayConfig(modelId: string, runtime: ChatRuntime): Promise<Record<string, unknown>> {
-  const kernelFetch = createKernelFetch(runtime);
-  if (modelId.startsWith(CUSTOM_MODEL_PREFIX)) return customModelConfig(modelId, kernelFetch);
-  const credentialId = await ensureGatewayCredential(
-    async (url, init) => {
-      const response = await kernelFetch(url, init);
-      return { status: response.status, body: await readJson(response) };
+function parseSendInput(input: unknown): Record<string, unknown> | null {
+  if (typeof input !== "object" || input === null) return null;
+  const source = input as Record<string, unknown>;
+  const clientMessageId = source.client_message_id;
+  if (typeof clientMessageId !== "string" || !UUID_RE.test(clientMessageId)) return null;
+  const ownerType = source.owner_type;
+  if (ownerType !== "draft" && ownerType !== "session") return null;
+  if (typeof source.owner_id !== "string" || source.owner_id === "") return null;
+  const payload = source.payload;
+  if (typeof payload !== "object" || payload === null) return null;
+  const payloadRecord = payload as Record<string, unknown>;
+  if (typeof payloadRecord.text !== "string" || payloadRecord.text === "") return null;
+  if (typeof payloadRecord.model_id !== "string" || payloadRecord.model_id === "") return null;
+  const clean: Record<string, unknown> = {
+    client_message_id: clientMessageId,
+    owner_type: ownerType,
+    owner_id: source.owner_id,
+    payload: {
+      text: payloadRecord.text,
+      model_id: payloadRecord.model_id,
+      ...(payloadRecord.space_id === undefined ? {} : { space_id: payloadRecord.space_id }),
+      ...(Array.isArray(payloadRecord.attachment_ids)
+        ? { attachment_ids: payloadRecord.attachment_ids.filter((id) => typeof id === "string") }
+        : {}),
     },
-    process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080",
-  );
+  };
+  return clean;
+}
+
+// —— 编辑重发载荷校验（内核 edit-and-resend 同形状；Task 15 端点，独立于 send）——
+
+function parseEditResendInput(input: unknown): Record<string, unknown> | null {
+  if (typeof input !== "object" || input === null) return null;
+  const source = input as Record<string, unknown>;
+  const clientMessageId = source.client_message_id;
+  if (typeof clientMessageId !== "string" || !UUID_RE.test(clientMessageId)) return null;
+  const sessionId = readString(source, "session_id", "sessionId");
+  const targetMessageId = readString(source, "target_message_id", "targetMessageId");
+  if (sessionId === undefined || targetMessageId === undefined) return null;
+  const payload = source.payload;
+  if (typeof payload !== "object" || payload === null) return null;
+  const payloadRecord = payload as Record<string, unknown>;
+  if (typeof payloadRecord.text !== "string" || payloadRecord.text === "") return null;
+  if (typeof payloadRecord.model_id !== "string" || payloadRecord.model_id === "") return null;
   return {
-    type: "uwork_gateway_credential", credential_id: credentialId,
-    model: modelId, parameters: {},
+    client_message_id: clientMessageId,
+    session_id: sessionId,
+    target_message_id: targetMessageId,
+    payload: {
+      text: payloadRecord.text,
+      model_id: payloadRecord.model_id,
+      ...(Array.isArray(payloadRecord.attachment_ids)
+        ? { attachment_ids: payloadRecord.attachment_ids.filter((id) => typeof id === "string") }
+        : {}),
+    },
   };
 }
 
-async function openRound(sessionId: string, modelId: string, kernelFetch: (path: string, init?: RequestInit) => Promise<Response>): Promise<Record<string, unknown>> {
-  const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/round`, {
-    method: "POST", body: JSON.stringify({ model_id: modelId }),
-  });
-  const body = await readJson(response);
-  if (response.status !== 200) {
-    throw new Error(String(body.detail ?? body.message ?? `开轮失败（${response.status}）`));
-  }
-  if (body.model_id !== modelId) {
-    throw new Error(`ROUND_MODEL_MISMATCH：请求 ${modelId}，实际 ${String(body.model_id)}`);
-  }
-  return body;
-}
-
-async function listSessions(kernelFetch: (path: string, init?: RequestInit) => Promise<Response>) {
-  const [agentsResponse, spacesResponse, bindingsResponse, archivedResponse] = await Promise.all([
-    kernelFetch("/agent/"), kernelFetch("/v1/spaces"), kernelFetch("/v1/sessions/bindings"),
-    kernelFetch("/v1/sessions/archived"),
-  ]);
-  for (const [name, response] of [
-    ["agent", agentsResponse], ["spaces", spacesResponse], ["bindings", bindingsResponse],
-  ] as Array<[string, Response]>) {
-    if (!response.ok) throw new Error(`会话列表来源不可用：${name}（${response.status}）`);
-  }
-  const agents = await readJson(agentsResponse);
-  const spaces = await readJson(spacesResponse);
-  const bindings = await readJson(bindingsResponse);
-  const archived = archivedResponse.ok ? await readJson(archivedResponse) : { archived: [] };
-  const archivedSessionIds = new Set(
-    (Array.isArray(archived.archived) ? archived.archived : [])
-      .map((item) => (item as { session_id?: string }).session_id)
-      .filter((id): id is string => typeof id === "string"),
-  );
-  const agentIds = (Array.isArray(agents.agents) ? agents.agents : [])
-    .map((entry) => {
-      const row = entry as { agent_id?: string; id?: string };
-      return row.agent_id ?? row.id;
-    }).filter((id): id is string => typeof id === "string");
-  const lists = await Promise.all(agentIds.map(async (agentId) => {
-    const response = await kernelFetch(`/sessions/?agent_id=${encodeURIComponent(agentId)}`);
-    if (!response.ok) throw new Error(`会话列表不可用（${response.status}）`);
-    const body = await readJson(response);
-    return { agent_id: agentId, items: Array.isArray(body.sessions) ? body.sessions : [] };
-  }));
-  return {
-    status: 200,
-    ...composeSidebar(
-      lists,
-      Array.isArray(spaces.spaces) ? spaces.spaces as Array<Record<string, unknown>> : [],
-      Array.isArray(bindings.bindings) ? bindings.bindings as Array<{ session_id: string; space_id: string }> : [],
-      archivedSessionIds,
-    ),
-  };
-}
-
+/** 会话 IPC 装配：只代理内核产品端点＋官方 SSE relay。 */
 export function registerChatIpc(
   resolveWindow: () => BrowserWindow | null,
   runtime: ChatRuntime = {
@@ -325,117 +150,342 @@ export function registerChatIpc(
   },
 ): void {
   const kernelFetch = createKernelFetch(runtime);
-  ipcMain.handle("chat:prepareDraft", async (_e, options?: { spaceId?: string; modelId?: string }) =>
-    runtime.activeAccountId() === null ? { status: 401 } : { status: 200, ...options });
-  ipcMain.handle("chat:ensureSession", async (_e, input: {
-    draftId: string; spaceId?: string; modelId: string;
-  }) => runtime.activeAccountId() === null ? { status: 401 } : ensureSession(input, runtime));
-  ipcMain.handle("chat:listSessions", async () => {
-    try { return await listSessions(kernelFetch); }
-    catch (error) { return { status: 503, by_session: [], spaces: [], detail: String(error) }; }
+
+  // —— SSE 代际 relay ——
+
+  const streams = new Map<string, StreamState>();
+  const attachBuffer = createAttachBuffer({
+    onOverflow: (overflow) => {
+      transportFail(overflow.streamId, "attach 缓冲溢出");
+    },
   });
-  ipcMain.handle("chat:open", async (_e, sessionId: string, agentId: string, after?: string | null) => {
+
+  function emit(state: StreamState, event: StreamEvent): void {
+    const win = getWindow(state.windowId) ?? resolveWindow();
+    if (win === null) return;
+    state.seq += 1;
+    const envelope: StreamEnvelope = createChatEnvelope(state.sessionId, state.streamId, state.seq, event);
+    if (attachBuffer.accept(envelope)) {
+      win.webContents.send("chat:event", envelope);
+    }
+  }
+
+  /** 非主动断线/溢出：丢弃代际并给 renderer 安全 TRANSPORT_ERROR（触发 snapshot 重连）。 */
+  function transportFail(streamId: string, message: string): void {
+    const state = streams.get(streamId);
+    if (state === undefined) return;
+    streams.delete(streamId);
+    attachBuffer.discard(streamId);
+    state.controller.abort();
+    const win = getWindow(state.windowId) ?? resolveWindow();
+    if (win !== null) {
+      state.seq += 1;
+      win.webContents.send("chat:event", createChatEnvelope(
+        state.sessionId, streamId, state.seq, { type: "TRANSPORT_ERROR", message },
+      ));
+    }
+  }
+
+  function closeStream(streamId: string): void {
+    const state = streams.get(streamId);
+    if (state === undefined) return;
+    streams.delete(streamId);
+    attachBuffer.discard(streamId); // abort/close 丢弃旧代际
+    state.controller.abort(); // 主动 abort：静默，无 TRANSPORT_ERROR
+  }
+
+  async function consumeStream(state: StreamState, body: ReadableStream<Uint8Array>): Promise<void> {
+    try {
+      await parseEventStream(body, {
+        onEvent: (event) => {
+          if (event.type === "REPLY_END") state.sawReplyEnd = true;
+          if (event.type === "TRANSPORT_ERROR") {
+            transportFail(state.streamId, typeof event.message === "string" ? event.message : "流事件解析失败");
+            return;
+          }
+          for (const safe of projectRendererEvent(event, state.projection)) emit(state, safe);
+        },
+      });
+      // 流结束：非主动断线且未见 REPLY_END → 安全 TRANSPORT_ERROR；主动 abort 静默
+      if (!state.controller.signal.aborted && !state.sawReplyEnd) {
+        transportFail(state.streamId, "连接中断");
+      } else {
+        streams.delete(state.streamId);
+      }
+    } catch {
+      if (!state.controller.signal.aborted) transportFail(state.streamId, "连接中断");
+      else streams.delete(state.streamId);
+    }
+  }
+
+  ipcMain.handle("chat:open", async (_e, input: unknown) => {
     const win = resolveWindow();
     if (win === null) return { ok: false };
-    await openStream(win, kernelFetch, sessionId, sessionId, agentId, after);
+    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const sessionId = readString(source, "session_id", "sessionId");
+    const agentId = readString(source, "agent_id", "agentId");
+    if (sessionId === undefined || agentId === undefined) return { ok: false };
+    const after = typeof source.after === "string" || source.after === null ? source.after : null;
+    // 同会话旧代际先关闭丢弃
+    const previous = attachBuffer.currentOf(sessionId);
+    if (previous !== null) closeStream(previous);
+    const streamId = newStreamId();
+    const controller = new AbortController();
+    const state: StreamState = {
+      controller, streamId, sessionId, windowId: win.id,
+      projection: createProjectionState(), seq: 0, sawReplyEnd: false,
+    };
+    streams.set(streamId, state);
+    attachBuffer.open(streamId, sessionId);
+    const query = new URLSearchParams({ agent_id: agentId });
+    if (after !== null) query.set("after", after);
+    let response: Response;
+    try {
+      response = await kernelFetch(
+        `/sessions/${encodeURIComponent(sessionId)}/stream?${query}`,
+        { signal: controller.signal },
+      );
+    } catch {
+      closeStream(streamId);
+      return { ok: false };
+    }
+    if (!response.ok || response.body === null) {
+      closeStream(streamId);
+      return { ok: false };
+    }
+    void consumeStream(state, response.body); // 响应头后返回，正文后台消费
+    return { ok: true, stream_id: streamId };
+  });
+
+  ipcMain.handle("chat:attachReady", (_e, streamId: unknown) => {
+    if (typeof streamId !== "string") return { ok: false };
+    const flushed = attachBuffer.attach(streamId);
+    const state = streams.get(streamId);
+    const win = getWindow(state?.windowId) ?? resolveWindow();
+    if (win !== null) for (const envelope of flushed) win.webContents.send("chat:event", envelope);
+    return { ok: true, count: flushed.length };
+  });
+
+  ipcMain.handle("chat:close", (_e, input: unknown) => {
+    const source = typeof input === "object" && input !== null
+      ? input as Record<string, unknown>
+      : {};
+    const sessionId = typeof input === "string" ? input : readString(source, "session_id", "sessionId");
+    if (sessionId !== undefined) {
+      const streamId = attachBuffer.currentOf(sessionId);
+      if (streamId !== null) closeStream(streamId);
+    }
     return { ok: true };
   });
-  ipcMain.handle("chat:close", (_e, sessionId: string) => {
-    closeStream(sessionId); return { ok: true };
-  });
-  ipcMain.handle("chat:history", async (_e, input: {
-    sessionId: string; agentId: string; before?: string;
-  }) => {
-    const query = new URLSearchParams({ agent_id: input.agentId });
-    if (input.before !== undefined) query.set("before", input.before);
-    const response = await kernelFetch(
-      `/sessions/${encodeURIComponent(input.sessionId)}/messages?${query}`,
-    );
-    const body = await readJson(response);
-    if (response.status === 200) {
-      try {
-        const modelId = await sessionModelId(input.sessionId, kernelFetch);
-        if (modelId !== null) body.model_id = modelId;
-      } catch {
-        // 历史仍可展示；模型值未知时由界面回落可用目录。
-      }
+
+  // —— 内核产品端点代理 ——
+
+  const unauthorized = { status: 401, body: { detail: "未登录" } };
+
+  ipcMain.handle("chat:send", async (_e, input: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    const payload = parseSendInput(input);
+    if (payload === null) {
+      return { status: 422, body: { detail: "send 载荷需含 UUID client_message_id、owner 与 payload(text/model_id)" } };
     }
-    return { status: response.status, body };
-  });
-  ipcMain.handle("chat:send", async (_e, input: {
-    sessionId?: string; draftId?: string; text: string; spaceId?: string; modelId?: string;
-  }) => {
-    let sessionId = input.sessionId;
-    let modelId = input.modelId;
-    if (sessionId === undefined) {
-      if (input.draftId === undefined || modelId === undefined) {
-        return { status: 422, body: { detail: "草稿发送缺少 draftId 或 modelId" } };
-      }
-      const ensured = await ensureSession({
-        draftId: input.draftId, spaceId: input.spaceId, modelId,
-      }, runtime);
-      if (ensured.status !== 200 || typeof ensured.session_id !== "string") return ensured;
-      sessionId = ensured.session_id;
-    }
-    let dispatchAttempted = false;
     try {
-      return await serializeSession(sessionId, async () => {
-        if (modelId === undefined) {
-          modelId = await sessionModelId(sessionId as string, kernelFetch) ?? "";
-        }
-        await openRound(sessionId as string, modelId, kernelFetch);
-        const agentId = await sessionAgentId(sessionId as string, kernelFetch);
-        dispatchAttempted = true;
-        const response = await kernelFetch("/chat/", {
-          method: "POST",
-          body: JSON.stringify({
-            agent_id: agentId, session_id: sessionId,
-            input: { name: "user", role: "user", content: [{ type: "text", text: input.text }] },
-          }),
-        });
-        return {
-          status: response.status,
-          session_id: sessionId,
-          agent_id: agentId,
-          ...(input.draftId === undefined ? {} : { bind_status: draftSessions.get(input.draftId)?.bind_status }),
-          body: await readJson(response),
-        };
+      const response = await kernelFetch("/v1/chat/send", {
+        method: "POST", body: JSON.stringify(payload),
       });
+      return { status: response.status, body: await readJson(response) };
     } catch (error) {
-      return {
-        status: 409,
-        code: dispatchAttempted ? "CHAT_RESULT_UNKNOWN" : "CHAT_SEND_FAILED",
-        detail: String(error),
-        session_id: sessionId,
-        body: {},
-      };
+      return { status: 503, code: "CHAT_SEND_FAILED", detail: String(error), body: {} };
     }
   });
-  ipcMain.handle("chat:modelConfig", async (_e, modelId: string) => {
-    if (runtime.activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
-    if (typeof modelId !== "string" || modelId.trim() === "") {
-      return { status: 422, body: { detail: "模型标识不能为空" } };
+
+  ipcMain.handle("chat:snapshot", async (_e, sessionId: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    if (typeof sessionId !== "string" || sessionId === "") {
+      return { status: 422, body: { detail: "缺少 sessionId" } };
     }
     try {
-      return { status: 200, body: { config: await gatewayConfig(modelId, runtime) } };
+      const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/snapshot`);
+      const body = await readJson(response);
+      if (response.status !== 200) return { status: response.status, body }; // 错误不投影不回落
+      return { status: 200, body: projectSnapshotForRenderer(body) };
     } catch (error) {
       return { status: 503, body: { detail: String(error) } };
     }
   });
-  ipcMain.handle("chat:setModel", async (_e, input: {
-    sessionId: string; config: Record<string, unknown>;
-  }) => serializeSession(input.sessionId, async () => {
-    const response = await kernelFetch(`/v1/sessions/${encodeURIComponent(input.sessionId)}/model`, {
-      method: "PATCH", body: JSON.stringify({
-        agent_id: await sessionAgentId(input.sessionId, kernelFetch), config: input.config,
-      }),
-    });
-    return { status: response.status, body: await readJson(response) };
-  }));
-  ipcMain.handle("chat:interrupt", async (_e, sessionId: string, agentId: string) => {
-    const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/interrupt`, {
-      method: "POST", body: JSON.stringify({ agent_id: agentId }),
-    });
-    return { status: response.status, body: await readJson(response) };
+
+  ipcMain.handle("chat:history", async (_e, input: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const sessionId = readString(source, "sessionId", "session_id");
+    if (sessionId === undefined) return { status: 422, body: { detail: "缺少 sessionId" } };
+    const query = new URLSearchParams();
+    const before = readString(source, "before");
+    if (before !== undefined) query.set("before", before);
+    if (typeof source.limit === "number" && Number.isFinite(source.limit) && source.limit > 0) {
+      query.set("limit", String(Math.floor(source.limit)));
+    }
+    try {
+      const response = await kernelFetch(
+        `/v1/chat/${encodeURIComponent(sessionId)}/history?${query}`,
+      );
+      const body = await readJson(response);
+      if (response.status !== 200) return { status: response.status, body };
+      return { status: 200, body: projectHistoryForRenderer(body) };
+    } catch (error) {
+      return { status: 503, body: { detail: String(error) } };
+    }
   });
+
+  ipcMain.handle("chat:getRound", async (_e, sessionId: unknown, replyId: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    if (typeof sessionId !== "string" || sessionId === "" || typeof replyId !== "string" || replyId === "") {
+      return { status: 422, body: { detail: "缺少 sessionId 或 replyId" } };
+    }
+    try {
+      const response = await kernelFetch(
+        `/v1/chat/${encodeURIComponent(sessionId)}/rounds/${encodeURIComponent(replyId)}`,
+      );
+      return { status: response.status, body: await readJson(response) };
+    } catch (error) {
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
+  ipcMain.handle("chat:resume", async (_e, input: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const sessionId = readString(source, "session_id", "sessionId");
+    const agentId = readString(source, "agent_id", "agentId");
+    const replyId = readString(source, "reply_id", "replyId");
+    if (sessionId === undefined || agentId === undefined || replyId === undefined
+        || !Array.isArray(source.decisions)) {
+      return { status: 422, body: { detail: "resume 载荷需含 session_id/agent_id/reply_id/decisions" } };
+    }
+    try {
+      const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/resume`, {
+        method: "POST",
+        body: JSON.stringify({
+          agent_id: agentId, reply_id: replyId,
+          decisions: source.decisions.filter((item) => typeof item === "object" && item !== null),
+        }),
+      });
+      return { status: response.status, body: await readJson(response) };
+    } catch (error) {
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
+  ipcMain.handle("chat:interrupt", async (_e, sessionId: unknown, agentId: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    if (typeof sessionId !== "string" || sessionId === "" || typeof agentId !== "string" || agentId === "") {
+      return { status: 422, body: { detail: "缺少 sessionId 或 agentId" } };
+    }
+    try {
+      const response = await kernelFetch(`/v1/chat/${encodeURIComponent(sessionId)}/interrupt`, {
+        method: "POST", body: JSON.stringify({ agent_id: agentId }),
+      });
+      return { status: response.status, body: await readJson(response) };
+    } catch (error) {
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
+  ipcMain.handle("chat:reconcile", async (_e, clientMessageId: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    if (typeof clientMessageId !== "string" || clientMessageId === "") {
+      return { status: 422, body: { detail: "缺少 client_message_id" } };
+    }
+    try {
+      const response = await kernelFetch(
+        `/v1/chat/dispatches/${encodeURIComponent(clientMessageId)}/reconcile`,
+        { method: "POST" },
+      );
+      return { status: response.status, body: await readJson(response) };
+    } catch (error) {
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
+  ipcMain.handle("chat:pendingDispatches", async (_e, ownerType: unknown, ownerId: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    if ((ownerType !== "draft" && ownerType !== "session") || typeof ownerId !== "string" || ownerId === "") {
+      return { status: 422, body: { detail: "缺少 owner_type/owner_id" } };
+    }
+    try {
+      const response = await kernelFetch(
+        `/v1/chat/owners/${ownerType}/${encodeURIComponent(ownerId)}/dispatches/pending`,
+      );
+      return { status: response.status, body: await readJson(response) };
+    } catch (error) {
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
+  // 编辑截断重发（Task 15 端点：POST /v1/chat/{sid}/messages/{mid}/edit-and-resend；
+  // 200 DispatchRecord、409 冲突、422、502 原样透传，不投影 DispatchRecord 正文）
+  ipcMain.handle("chat:editAndResend", async (_e, input: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    const payload = parseEditResendInput(input);
+    if (payload === null) {
+      return {
+        status: 422,
+        body: { detail: "editAndResend 载荷需含 UUID client_message_id、session_id、target_message_id 与 payload(text/model_id)" },
+      };
+    }
+    try {
+      const sessionId = payload.session_id as string;
+      const targetMessageId = payload.target_message_id as string;
+      const response = await kernelFetch(
+        `/v1/chat/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(targetMessageId)}/edit-and-resend`,
+        { method: "POST", body: JSON.stringify(payload) },
+      );
+      return { status: response.status, body: await readJson(response) };
+    } catch (error) {
+      return { status: 503, code: "CHAT_EDIT_FAILED", detail: String(error), body: {} };
+    }
+  });
+
+  ipcMain.handle("chat:setModel", async (_e, input: unknown) => {
+    if (runtime.activeAccountId() === null) return unauthorized;
+    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const sessionId = readString(source, "session_id", "sessionId");
+    const modelId = readString(source, "model_id", "modelId");
+    if (sessionId === undefined || modelId === undefined) {
+      return { status: 422, body: { detail: "setModel 载荷需含 session_id 与 model_id（不透传凭据配置）" } };
+    }
+    try {
+      const response = await kernelFetch(`/v1/sessions/${encodeURIComponent(sessionId)}/model`, {
+        method: "PATCH", body: JSON.stringify({ model_id: modelId }),
+      });
+      return { status: response.status, body: await readJson(response) };
+    } catch (error) {
+      return { status: 503, body: { detail: String(error) } };
+    }
+  });
+
+  ipcMain.handle("chat:listSessions", async () => {
+    try {
+      const response = await kernelFetch("/v1/chat/sessions");
+      const body = await readJson(response);
+      if (!response.ok) throw new Error(`内核会话聚合不可用（${response.status}）`);
+      const archived = Array.isArray(body.archived_session_ids) ? body.archived_session_ids : [];
+      const view = composeSidebar(
+        Array.isArray(body.lists_by_agent)
+          ? body.lists_by_agent as Array<{ agent_id: string; items: unknown[] }>
+          : [],
+        Array.isArray(body.spaces) ? body.spaces as Array<Record<string, unknown>> : [],
+        Array.isArray(body.bindings)
+          ? body.bindings as Array<{ session_id: string; space_id: string }>
+          : [],
+        new Set(archived.filter((id): id is string => typeof id === "string")),
+      );
+      return { status: 200, ...view };
+    } catch (error) {
+      return { status: 503, by_session: [], spaces: [], detail: String(error) };
+    }
+  });
+
+  // —— 外链白名单（自 attachments.ts 迁入 chat 域注册）——
+
+  ipcMain.handle("chat:openExternal", (_e, url: unknown) => openExternalUrl(url));
 }

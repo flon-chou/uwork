@@ -1,21 +1,114 @@
-import type { ReactNode } from "react";
+/** 页面消息模型（聊天窗口重设计 Task 12；计划 §2.3＋设计 §5）。
 
-export interface TextBlock { type: "text"; markdown: string }
-export interface ThinkingBlock { type: "thinking"; text: string; done: boolean }
-export interface ToolBlock { type: "tool"; call: { id: string; name: string; input: string }; result?: string; state: string }
-export interface NoticeBlock { type: "notice"; level: "info" | "warning" | "error"; text: string; action?: "recharge" | "continue" | "details" }
-export type ChatBlock = TextBlock | ThinkingBlock | ToolBlock | NoticeBlock;
+块形状与 Task 11 运行时归并面（UWorkChatProvider，白名单外不改动）共用一份定义，从该
+文件取用，避免双源漂移；本文件只补页面视图侧类型（TerminalBlock/UnsupportedBlock）、
+ChatItem（归约视图条目）、RoundSummary 与权限决定输入。职责边界：
+- UWorkChatProvider.applyStreamEnvelope＝发送时「本地占位→真实消息」挂接的活流归并；
+- pages/chat/reduce.ts 的 applyStreamEnvelope＝snapshot/history→消息模型构建与权威事件
+  二次归并（测试面）；Chat.tsx 只消费 useActiveChat 的 store，两归并器不双写同一消息。
+*/
 
+import type {
+  AttachmentBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock,
+  TextBlock, ThinkingBlock, ToolBlock,
+} from "./UWorkChatProvider";
+
+export type { AttachmentBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, TextBlock, ThinkingBlock, ToolBlock };
+
+/** 消息领域生命周期（设计 §5.2）。 */
+export type ChatLifecycle =
+  | "draft"
+  | "running"
+  | "awaiting_permission"
+  | "awaiting_external_result"
+  | "waiting_admission"
+  | "resumed"
+  | "admission_rejected"
+  | "completed"
+  | "interrupted"
+  | "expired"
+  | "stopped"
+  | "error";
+
+/** 终态弱化文字块（气泡内呈现，不用 Alert/顶部横幅；设计 §17）。 */
+export interface TerminalBlock {
+  type: "terminal";
+  id: string;
+  finished_reason: string;
+  stop_reason?: string;
+  user_text: string;
+  retryable: boolean;
+}
+
+/** 未知块防御呈现：不输出原始报文/路径/凭证（设计 §5.3）。 */
+export interface UnsupportedBlock {
+  type: "unsupported";
+  id: string;
+  hint: string;
+}
+
+export type ChatBlock =
+  | TextBlock
+  | ThinkingBlock
+  | ToolBlock
+  | PermissionBlock
+  | AttachmentBlock
+  | NoticeBlock
+  | TerminalBlock
+  | UnsupportedBlock;
+
+/** 归约视图条目（reduce.ts 产物；官方 ID 保留）。 */
 export interface ChatItem {
   key: string;
   role: "user" | "assistant" | "system";
+  message_id: string;
+  reply_id?: string;
+  lifecycle: ChatLifecycle;
+  terminal?: ChatTerminal;
   blocks: ChatBlock[];
+  client_message_id?: string;
+  transport: ChatTransport;
+  billing?: RoundSummary;
 }
 
-export interface ChatViewProps {
-  items: ChatItem[];
-  running: boolean;
-  onContinue?: () => void;
+/** 轮次账本视图（计划 §2.3；state_version 对 billable 轮来自云端、nonbillable 来自本地）。 */
+export interface RoundSummary {
+  reply_id: string;
+  status: "syncing" | "open" | "closing" | "closed" | "nonbillable" | "admission_rejected" | "error";
+  execution_state?: "running" | "awaiting_permission" | "waiting_admission" | "terminal";
+  state_version: number;
+  version_source: "cloud" | "local";
+  observed_credits: string | number;
+  accrued_credits: string | number;
+  settled_credits: string | number;
+  platform_covered_credits: string | number;
+  effective_balance: string | number;
+  effective_quota: string | number | null;
+  precision_summary: "final" | "estimated" | "mixed" | "unknown";
+  expires_at: string | null;
+  next_poll_after_ms: number | null;
 }
 
-export type BlockRenderer = (block: ChatBlock) => ReactNode;
+/** HITL resume 决定（设计 §10.3-3：只含 tool_call_id/request_digest/confirmed）。 */
+export interface PermissionDecisionInput {
+  tool_call_id: string;
+  request_digest: string;
+  confirmed: boolean;
+}
+
+/** 用户消息操作面（设计 §17：仅复制/重新编辑）。 */
+export type UserMessageAction = "copy" | "edit";
+
+/** 终态弱化文案（气泡内；不产生操作按钮）。 */
+export function terminalUserText(lifecycle: ChatLifecycle, stopReason?: string): string {
+  switch (lifecycle) {
+    case "interrupted": return "已打断，本轮按已产生用量结算。";
+    case "stopped": return "已达迭代上限，本轮到此结束。";
+    case "expired": return "本轮已过期，请发起新任务。";
+    case "admission_rejected": return stopReason !== undefined && stopReason !== ""
+      ? `本轮未获准入（${stopReason}），修正后可重新发送。`
+      : "本轮未获准入，修正后可重新发送。";
+    case "error": return "本轮失败，可安全重试。";
+    default: return "";
+  }
+}

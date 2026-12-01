@@ -61,10 +61,17 @@ class DualProductLineIT extends ItBase {
             "POST /api/v1/model-gateway/v1/chat/completions",
             "POST /api/v1/model-gateway/anthropic/v1/messages",
             "GET /api/v1/models",
-            // 计费轮次（§5.6/§5.5.2）
+            // 计费轮次（§5.6/§5.5.2；2026-11-29 聊天窗口重设计扩展执行状态转换与轮读）
             "POST /api/v1/billing/rounds",
             "POST /api/v1/billing/rounds/{reply_id}/checkpoint",
             "POST /api/v1/billing/rounds/{reply_id}/close",
+            "POST /api/v1/billing/rounds/{reply_id}/execution-state",
+            "GET /api/v1/me/billing/rounds/{reply_id}",
+            // BYOK 独立出口与模型列表（§6.9 2026-11-28 登记；V7 已实现，登记清单补齐）
+            "POST /api/v1/model-gateway/byok/v1/chat/completions",
+            "POST /api/v1/model-gateway/byok/anthropic/v1/messages",
+            "POST /api/v1/me/byok/models",
+            "GET /api/v1/me/byok/providers",
             // 公开价格（§5.7）
             "GET /api/v1/pricing",
             // 管理面：网关与定价（§6.9/§5.7）

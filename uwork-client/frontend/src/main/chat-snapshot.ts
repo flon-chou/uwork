@@ -1,0 +1,316 @@
+/** 快照/历史安全投影（聊天窗口重设计 Task 10；设计 §5.4/§7.3）。
+
+内核 snapshot/history 保持官方原始结构，本模块是它们进 renderer 前的唯一投影：
+- 剥离历史 tool input/result 正文与绝对路径（复用 chat-event-projection 同规则）；
+- ASKING 工具 → permission pending 块；tool_call/tool_result 按 id 合并成 tool 块；
+- 附件按 business_chat_attachment_ref 的 source block 关联；附件元数据只留安全
+  字段（real_path/device_id/file_identity 不出 main）；
+- 官方 status＋pending.run_state 合并映射 lifecycle；editing 视图不渲染部分历史；
+- 历史错误不回落空数组（失败形状原样透传）。
+*/
+
+import { createHash } from "node:crypto";
+import {
+  requestDigestOf,
+  toolRisk,
+  toolScope,
+  toolTitle,
+  summarizeToolInput,
+} from "./chat-event-projection";
+
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+/** renderer 安全块形状（Task 12 reducer 消费；ADR-022 消费方自持类型）。 */
+export interface SafeBlock {
+  type: "text" | "thinking" | "tool" | "permission" | "attachment";
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface SafeMessage {
+  message_id: string;
+  role: string;
+  blocks: SafeBlock[];
+  client_message_id?: string;
+  lifecycle?: string;
+}
+
+export interface SafeSnapshot {
+  session_id: string;
+  agent_id: string;
+  editing: boolean;
+  active_edit: Record<string, unknown> | null;
+  event_cursor?: unknown;
+  model_id?: string | null;
+  reply_id?: string | null;
+  lifecycle: string;
+  status?: unknown;
+  current_round?: unknown;
+  messages?: SafeMessage[];
+  attachments?: Array<Record<string, unknown>>;
+  attachment_refs?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+}
+
+/** 附件安全元数据白名单（§7.3：real_path/device_id/file_identity 不出 main）。 */
+const ATTACHMENT_SAFE_FIELDS = [
+  "attachment_id", "name", "size", "mime", "status", "added_at", "availability", "preview_kind",
+] as const;
+
+function safeAttachment(record: unknown): Record<string, unknown> | null {
+  if (typeof record !== "object" || record === null) return null;
+  const source = record as Record<string, unknown>;
+  const safe: Record<string, unknown> = {};
+  for (const field of ATTACHMENT_SAFE_FIELDS) {
+    if (source[field] !== undefined && source[field] !== null) safe[field] = source[field];
+  }
+  return typeof safe.attachment_id === "string" ? safe : null;
+}
+
+function safeActiveEdit(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== "object" || value === null) return null;
+  const source = value as Record<string, unknown>;
+  const safe: Record<string, unknown> = {};
+  for (const key of ["client_message_id", "target_message_id", "status"] as const) {
+    if (typeof source[key] === "string") safe[key] = source[key];
+  }
+  return safe;
+}
+
+/** 官方 status＋pending.run_state 合并映射 lifecycle（设计 §5.2）。 */
+function lifecycleOf(status: unknown, currentRound: unknown): string {
+  if (typeof currentRound === "object" && currentRound !== null) {
+    const state = (currentRound as Record<string, unknown>).state;
+    if (state === "waiting_admission" || state === "admission_rejected") return state;
+    if (state === "syncing") return "running";
+  }
+  if (status === "awaiting_permission") return "awaiting_permission";
+  if (status === "awaiting_external_result") return "awaiting_external_result";
+  if (status === "running") return "running";
+  return "completed";
+}
+
+function textBlock(block: Record<string, unknown>): SafeBlock {
+  return {
+    type: "text",
+    id: typeof block.id === "string" ? block.id : "",
+    markdown: typeof block.text === "string" ? block.text : "",
+    stream_state: "done",
+  };
+}
+
+function thinkingBlock(block: Record<string, unknown>): SafeBlock {
+  return {
+    type: "thinking",
+    id: typeof block.id === "string" ? block.id : "",
+    text: typeof block.thinking === "string" ? block.thinking : "",
+    stream_state: "done",
+  };
+}
+
+function permissionBlock(call: Record<string, unknown>, replyId: string): SafeBlock {
+  const input = typeof call.input === "string" ? call.input : "";
+  const name = typeof call.name === "string" ? call.name : "";
+  const digest = requestDigestOf(input);
+  return {
+    type: "permission",
+    id: typeof call.id === "string" ? call.id : "",
+    tool_call_id: call.id,
+    permission_request_id: sha256Hex(`${replyId}${String(call.id ?? "")}${digest}`),
+    title: toolTitle(name),
+    summary: summarizeToolInput(name, input),
+    risk: toolRisk(name),
+    scope: toolScope(name),
+    request_digest: digest,
+    state: "pending",
+    expires_at: null,
+  };
+}
+
+/** 工具调用态 → 工具块运行态（终态由 tool_result 覆盖）。 */
+function callStateOf(state: unknown): string {
+  if (state === "pending") return "pending";
+  if (state === "asking") return "pending";
+  if (state === "allowed" || state === "submitted" || state === "finished") return "running";
+  return "pending";
+}
+
+// tool_call/tool_result 合并逻辑内联于 projectMessage（按 id 归并）。
+
+function toolBlockOf(
+  call: Record<string, unknown>,
+  result: Record<string, unknown> | null,
+  replyId: string,
+): SafeBlock | null {
+  const id = typeof call.id === "string" ? call.id : "";
+  if (id === "") return null;
+  if (call.state === "asking") return permissionBlock(call, replyId);
+  const name = typeof call.name === "string" ? call.name : "";
+  const block: SafeBlock = {
+    type: "tool",
+    id,
+    tool_call_id: id,
+    title: toolTitle(name),
+    summary: summarizeToolInput(name, typeof call.input === "string" ? call.input : ""),
+    state: callStateOf(call.state),
+  };
+  if (result !== null) {
+    // 结果只留状态与脱敏摘要；output 正文/路径不投递
+    block.state = typeof result.state === "string" ? result.state : block.state;
+    block.result_summary = toolResultSummary(typeof result.state === "string" ? result.state : undefined);
+  }
+  return block;
+}
+
+function toolResultSummary(state: string | undefined): string {
+  if (state === "success") return "工具执行成功（正文不投递）";
+  if (state === "error") return "工具执行失败（正文不投递）";
+  if (state === "denied") return "工具被拒绝执行";
+  if (state === "interrupted") return "工具执行被中断";
+  return "工具已返回结果（正文不投递）";
+}
+
+interface RawMessage {
+  id?: unknown;
+  role?: unknown;
+  content?: unknown;
+  metadata?: unknown;
+}
+
+/** 单条官方消息 → 安全消息（工具正文剥离；attref 块按 refs 关联附件安全元数据）。 */
+function projectMessage(
+  message: RawMessage,
+  refs: Map<string, string>,
+  attachmentsById: Map<string, Record<string, unknown>>,
+): SafeMessage | null {
+  if (typeof message.id !== "string" || !Array.isArray(message.content)) return null;
+  const role = typeof message.role === "string" ? message.role : "user";
+  const replyId = typeof message.id === "string" ? message.id : "";
+  const metadata = (typeof message.metadata === "object" && message.metadata !== null
+    ? message.metadata : {}) as Record<string, unknown>;
+  const blocks: SafeBlock[] = [];
+  const calls = new Map<string, Record<string, unknown>>();
+  const results = new Map<string, Record<string, unknown>>();
+  const orderedIds: string[] = [];
+  for (const item of message.content) {
+    if (typeof item !== "object" || item === null) continue;
+    const block = item as Record<string, unknown>;
+    const id = typeof block.id === "string" ? block.id : "";
+    if (block.type === "tool_call") {
+      calls.set(id, block);
+      orderedIds.push(id);
+      continue;
+    }
+    if (block.type === "tool_result") {
+      results.set(id, block);
+      continue;
+    }
+    // 附件引用块：显式 attref_<attachment_id> TextBlock → 按 source block 关联安全元数据
+    const attachmentId = id !== "" ? refs.get(id) : undefined;
+    if (attachmentId !== undefined) {
+      const meta = attachmentsById.get(attachmentId) ?? {};
+      blocks.push({ type: "attachment", id, attachment_id: attachmentId, ...meta });
+      continue;
+    }
+    if (id.startsWith("attref_")) continue; // 无引用可关联：不投递裸 ref 块
+    if (block.type === "text") blocks.push(textBlock(block));
+    else if (block.type === "thinking") blocks.push(thinkingBlock(block));
+    // 其余未知块类型不外发原始报文
+  }
+  for (const callId of orderedIds) {
+    const merged = toolBlockOf(calls.get(callId)!, results.get(callId) ?? null, replyId);
+    if (merged !== null) blocks.push(merged);
+  }
+  const safe: SafeMessage = { message_id: message.id, role, blocks };
+  if (typeof metadata.client_message_id === "string") safe.client_message_id = metadata.client_message_id;
+  return safe;
+}
+
+function refIndex(attachmentRefs: unknown): Map<string, string> {
+  const index = new Map<string, string>();
+  if (!Array.isArray(attachmentRefs)) return index;
+  for (const item of attachmentRefs) {
+    if (typeof item !== "object" || item === null) continue;
+    const ref = item as Record<string, unknown>;
+    if (typeof ref.source_block_id !== "string" || typeof ref.attachment_id !== "string") continue;
+    index.set(ref.source_block_id, ref.attachment_id);
+  }
+  return index;
+}
+
+function attachmentsIndex(attachments: Array<Record<string, unknown>>): Map<string, Record<string, unknown>> {
+  const index = new Map<string, Record<string, unknown>>();
+  for (const attachment of attachments) {
+    const id = attachment.attachment_id;
+    if (typeof id === "string") index.set(id, attachment);
+  }
+  return index;
+}
+
+/** 快照安全投影：editing 视图与失败形状不产消息；正常视图按规则剥离。 */
+export function projectSnapshotForRenderer(raw: unknown): SafeSnapshot {
+  if (typeof raw !== "object" || raw === null) return { editing: false, active_edit: null, lifecycle: "error" } as SafeSnapshot;
+  const source = raw as Record<string, unknown>;
+  // 失败形状（无 session_id/messages/editing）：原样透传，不回落空数组
+  if (typeof source.session_id !== "string" && source.messages === undefined && source.editing === undefined) {
+    return source as SafeSnapshot;
+  }
+  const sessionId = typeof source.session_id === "string" ? source.session_id : "";
+  const agentId = typeof source.agent_id === "string" ? source.agent_id : "";
+  const activeEdit = safeActiveEdit(source.active_edit);
+  if (source.editing === true) {
+    return {
+      session_id: sessionId,
+      agent_id: agentId,
+      editing: true,
+      active_edit: activeEdit,
+      lifecycle: "editing",
+    };
+  }
+  const refs = refIndex(source.attachment_refs);
+  const attachments = Array.isArray(source.attachments)
+    ? source.attachments.map(safeAttachment).filter((item): item is Record<string, unknown> => item !== null)
+    : [];
+  const attachmentsById = attachmentsIndex(attachments);
+  const messages = Array.isArray(source.messages)
+    ? source.messages
+      .map((message) => projectMessage(message as RawMessage, refs, attachmentsById))
+      .filter((message): message is SafeMessage => message !== null)
+    : [];
+  const safe: SafeSnapshot = {
+    session_id: sessionId,
+    agent_id: agentId,
+    editing: false,
+    active_edit: null,
+    lifecycle: lifecycleOf(source.status, source.current_round),
+    messages,
+    attachments,
+  };
+  if (source.event_cursor !== undefined) safe.event_cursor = source.event_cursor;
+  if (typeof source.model_id === "string" || source.model_id === null) safe.model_id = source.model_id;
+  if (typeof source.reply_id === "string" || source.reply_id === null) safe.reply_id = source.reply_id;
+  if (source.status !== undefined) safe.status = source.status;
+  if (source.current_round !== undefined) safe.current_round = source.current_round;
+  if (Array.isArray(source.attachment_refs)) safe.attachment_refs = source.attachment_refs;
+  return safe;
+}
+
+/** 历史分页安全投影（同快照消息规则）。 */
+export function projectHistoryForRenderer(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== "object" || raw === null) return {};
+  const source = raw as Record<string, unknown>;
+  if (!Array.isArray(source.messages)) return source;
+  const refs = refIndex(source.attachment_refs);
+  const attachments = Array.isArray(source.attachments)
+    ? source.attachments.map(safeAttachment).filter((item): item is Record<string, unknown> => item !== null)
+    : [];
+  return {
+    messages: source.messages
+      .map((message) => projectMessage(message as RawMessage, refs, attachmentsIndex(attachments)))
+      .filter((message): message is SafeMessage => message !== null),
+    event_cursor: source.event_cursor,
+    has_more: source.has_more === true,
+  };
+}

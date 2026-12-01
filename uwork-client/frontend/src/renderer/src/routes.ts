@@ -26,8 +26,9 @@ export const routeItems: RouteItem[] = [
   { path: "/settings/data", label: "数据与迁移" },
   { path: "/settings/about", label: "关于与更新" },
   { path: "/migration", label: "导入旧能力" },
-  { path: "/chat", label: "新会话" },
-  { path: "/chat/:sessionId/:agentId", label: "会话" },
+  // 聊天窗口重设计 Task 12 路由归一：唯一聊天路由元素（/chat/*），session/agent 段由
+  // ChatWorkspace 从 location.pathname 解析（§6.2：草稿首轮导航不 remount）
+  { path: "/chat/*", label: "新会话" },
   { path: "/login", label: "登录" },
   { path: "/register", label: "注册" },
   { path: "/forgot", label: "找回密码" },

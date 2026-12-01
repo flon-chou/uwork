@@ -185,7 +185,7 @@ class L7PricingIT extends ItBase {
         mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"spc000000002\","
+                        .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"sess-" + replyId + "\",\"space_id\":\"spc000000002\","
                                 + "\"model_id\":\"" + modelId + "\"}"))
                 .andExpect(status().isOk());
     }

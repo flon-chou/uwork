@@ -262,7 +262,16 @@ export function AddCustomModelModal({ open, onClose }: { open: boolean; onClose:
             <span>
               API Key
               {preset?.key_url && (
-                <Typography.Link href={preset.key_url} target="_blank" rel="noreferrer">
+                <Typography.Link
+                  href={preset.key_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(event) => {
+                    // 主窗不开新窗（navigation-guard 恒 deny）：外链一律经 chat:openExternal 白名单外开
+                    event.preventDefault();
+                    void window.uwork?.chat?.openExternal?.(preset.key_url);
+                  }}
+                >
                   {" "}获取 API Key <LinkOutlined aria-hidden />
                 </Typography.Link>
               )}

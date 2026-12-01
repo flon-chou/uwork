@@ -1,0 +1,817 @@
+"""附件登记、单次 grant、清理与审计判据（聊天窗口重设计 Task 7；设计 §13）。
+
+计划 Step 1 两红测形状保留（attachment_add 单次 grant 形、preview_network
+URL 绑定与私网拒绝形）；另覆盖：50 项计数含 selected/validating、同 device+
+real_path 去重、hard deny .pem 不可被 grant 覆盖、nonce 重放/文件替换/URL
+替换三错误码、SSRF loopback/private/link-local/逐跳、preview/system_open
+resolve 行与身份校验、cleanup_owner 不删源文件、grant 审计入
+business_audit_outbox（只含 grant_id/nonce_hash/operation/result/
+target_url_hash）与附件路由端点错误映射。
+
+DNS 判定用注入式假解析器（attachment_service._resolve_host），离线确定性；
+不依赖真实网络。
+"""
+
+from __future__ import annotations
+
+import secrets
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from agentscope.permission import PermissionBehavior
+from fastapi import FastAPI
+
+from uwork_kernel.attachment_router import build_attachment_router
+from uwork_kernel.attachment_service import (
+    AttachmentService,
+    PolicyDecision,
+)
+from uwork_kernel.attachment_store import AttachmentStore
+from uwork_kernel.chat_store import ChatStore
+from uwork_kernel.db import ensure_chat_schema, tx_db
+
+ACCOUNT = "qz4m2xk7ab3c"
+
+# 假 DNS 表：主机名 → 解析地址；未登记主机按解析失败拒绝（离线确定性）。
+_FAKE_DNS: dict[str, list[str]] = {
+    "example.com": ["93.184.216.34"],
+    "localhost": ["127.0.0.1"],
+    "private.example": ["10.0.0.5"],
+    "linklocal.example": ["169.254.169.254"],
+}
+
+
+def _fake_resolve(host: str) -> list[str]:
+    addresses = _FAKE_DNS.get(host)
+    if addresses is None:
+        raise OSError(f"解析失败：{host}")
+    return addresses
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    from uwork_kernel import attachment_service
+
+    monkeypatch.setattr(attachment_service, "_resolve_host", _fake_resolve)
+
+
+class RecordingPolicy:
+    """测试桩策略：所有路径返回同一 behavior，硬拒可配置。"""
+
+    def __init__(self, behavior: PermissionBehavior, *, deny: bool = False) -> None:
+        self.behavior = behavior
+        self.deny = deny
+        self.calls: list[tuple[str, str]] = []
+
+    def classify(self, path: str, *, operation: str) -> PolicyDecision:
+        self.calls.append((path, operation))
+        if self.deny:
+            return PolicyDecision(PermissionBehavior.DENY, "recording-deny")
+        return PolicyDecision(self.behavior, "recording")
+
+    def hard_denied(self, path: str) -> bool:
+        return self.deny
+
+    def version(self) -> int:
+        return 1
+
+
+class SwitchablePolicy:
+    """用例内可切换判定/故障注入的策略桩（观察 checking 短暂态与终态迁移）。"""
+
+    def __init__(self) -> None:
+        self.behavior = PermissionBehavior.ALLOW
+        self.explode = False
+
+    def classify(self, path: str, *, operation: str) -> PolicyDecision:
+        if self.explode:
+            raise RuntimeError("策略判定失败")
+        return PolicyDecision(self.behavior, "switchable")
+
+    def hard_denied(self, path: str) -> bool:
+        return self.behavior == PermissionBehavior.DENY
+
+    def version(self) -> int:
+        return 1
+
+    def normalize_network_url(self, url: str) -> str:
+        return url
+
+
+def _service(tmp_path: Path, **kwargs: Any) -> AttachmentService:
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    return AttachmentService(db_path=db, account_id=ACCOUNT, **kwargs)
+
+
+def _inside_file(tmp_path: Path, name: str = "page.html") -> Path:
+    root = tmp_path / "space"
+    root.mkdir(exist_ok=True)
+    path = root / name
+    path.write_text("<html></html>", encoding="utf-8")
+    return path
+
+
+# ---------------------------------------------------------------------------
+# 计划 Step 1 红测形状（保留）
+# ---------------------------------------------------------------------------
+
+
+async def test_attachment_add_ask_requires_one_time_grant(tmp_path: Path) -> None:
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("hello", encoding="utf-8")
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT,
+        execution_root=tmp_path / "space",
+        policy=RecordingPolicy(behavior=PermissionBehavior.ASK),
+    )
+
+    added = await service.register(("draft", "draft-1"), str(outside), "device-1")
+    assert added.status == "ask_required"
+    assert (await service.classify_read(added.attachment_id)).behavior == PermissionBehavior.ASK
+
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(added.attachment_id, "attachment_add", nonce)
+    consumed = await service.consume_grant(grant.grant_id, nonce)
+    assert consumed.ok is True
+    assert service.get(added.attachment_id).status == "ready"
+    assert (await service.classify_read(added.attachment_id)).behavior == PermissionBehavior.ASK
+
+
+async def test_preview_network_grant_is_bound_to_url_and_rejects_private_target(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    path = tmp_path / "page.html"
+    path.write_text("<html></html>", encoding="utf-8")
+    service = AttachmentService(db_path=db, account_id=ACCOUNT)
+    attachment = await service.register(("session", "s-1"), str(path), "device")
+
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(
+        attachment.attachment_id, "preview_network", nonce,
+        preview_session_id="preview-1",
+        target_url="https://example.com/resource.js",
+    )
+    changed = await service.consume_grant(
+        grant.grant_id, nonce, target_url="http://127.0.0.1/secret",
+    )
+    assert changed.code == "ATTACHMENT_GRANT_TARGET_MISMATCH"
+
+    nonce2 = secrets.token_urlsafe(32)
+    grant2 = await service.issue_grant(
+        attachment.attachment_id, "preview_network", nonce2,
+        preview_session_id="preview-1",
+        target_url="http://127.0.0.1/secret",
+    )
+    assert grant2.error_code == "ATTACHMENT_NETWORK_DENIED"
+
+
+# ---------------------------------------------------------------------------
+# 登记：50 项计数含 selected/validating、去重、hard deny
+# ---------------------------------------------------------------------------
+
+
+async def test_owner_limit_counts_selected_and_validating_rows(tmp_path: Path) -> None:
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    store = AttachmentStore(db)
+    for index in range(49):  # 预置 49 行 validating（活跃计数含 selected/validating）
+        store.register(
+            ACCOUNT, "draft", "draft-1",
+            real_path=str(tmp_path / f"seed-{index}.txt"),
+            device_id="device-1",
+            file_identity=f"seed-identity-{index}",
+            name=f"seed-{index}.txt", size=1, mime="text/plain",
+            status="validating",
+        )
+    inside = _inside_file(tmp_path, "first.txt")
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
+    )
+    fiftieth = await service.register(("draft", "draft-1"), str(inside), "device-1")
+    assert fiftieth.status == "ready"  # 第 50 项仍可登记
+    second = tmp_path / "space" / "second.txt"
+    second.write_text("2", encoding="utf-8")
+    with pytest.raises(Exception) as caught:
+        await service.register(("draft", "draft-1"), str(second), "device-1")
+    assert getattr(caught.value, "code", None) == "ATTACHMENT_LIMIT"
+
+
+async def test_register_dedupes_same_device_and_real_path(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path)
+    path = tmp_path / "doc.txt"
+    path.write_text("same", encoding="utf-8")
+    first = await service.register(("draft", "d-1"), str(path), "device-1")
+    second = await service.register(("draft", "d-1"), str(path), "device-1")
+    assert second.attachment_id == first.attachment_id
+    assert second.deduplicated is True
+    assert service.count_active(("draft", "d-1")) == 1
+
+
+async def test_register_persists_validating_before_final_verdict(tmp_path: Path) -> None:
+    """register 入口先持久化 validating，终判失败时状态落库可查（§13.2）。"""
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    policy = SwitchablePolicy()
+    policy.explode = True  # 终判中断，验证 validating 已先行落库
+    service = AttachmentService(db_path=db, account_id=ACCOUNT, policy=policy)
+    path = tmp_path / "doc.txt"
+    path.write_text("x", encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        await service.register(("draft", "d-1"), str(path), "device-1")
+    rows = AttachmentStore(db).list_by_owner(ACCOUNT, "draft", "d-1")
+    assert [row.status for row in rows] == ["validating"]
+
+
+async def test_register_extracts_filename_across_platform_separators(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """文件名提取跨平台：POSIX 正斜杠与 Windows 反斜杠都取末段 name。"""
+    from uwork_kernel import path_policy
+
+    service = _service(tmp_path, execution_root=tmp_path)
+    real = tmp_path / "doc.txt"
+    real.write_text("x", encoding="utf-8")
+    posix_added = await service.register(("draft", "d-1"), str(real), "device-1")
+    assert posix_added.attachment is not None
+    assert posix_added.attachment.name == "doc.txt"
+
+    windows_real = "C:\\Users\\demo\\报告.docx"
+    original = path_policy.canonical_file
+
+    def fake_canonical(raw_path: str) -> path_policy.CanonicalFile:
+        if raw_path == windows_real:
+            info = real.lstat()
+            return path_policy.CanonicalFile(
+                raw_path=raw_path,
+                real_path=windows_real,
+                stat=info,
+                size=info.st_size,
+                is_regular=True,
+                is_directory=False,
+            )
+        return original(raw_path)
+
+    monkeypatch.setattr(path_policy, "canonical_file", fake_canonical)
+    added = await service.register(("draft", "d-2"), windows_real, "device-1")
+    assert added.attachment is not None
+    assert added.attachment.name == "报告.docx"
+
+
+async def test_hard_deny_pem_cannot_be_overridden_by_grant(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path)  # 默认真策略：.pem 硬拒
+    key = tmp_path / "server.pem"
+    key.write_text("KEY", encoding="utf-8")
+    added = await service.register(("draft", "d-1"), str(key), "device-1")
+    assert added.status == "denied"
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(added.attachment_id, "attachment_add", nonce)
+    assert grant.error_code == "ATTACHMENT_DENIED"
+    consumed = await service.consume_grant("any-grant", nonce)
+    assert consumed.ok is False
+
+
+# ---------------------------------------------------------------------------
+# grant 三错误码：nonce 重放 / 文件替换 / URL 替换
+# ---------------------------------------------------------------------------
+
+
+async def test_nonce_replay_returns_grant_replay(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path)
+    path = tmp_path / "doc.txt"
+    path.write_text("v1", encoding="utf-8")
+    added = await service.register(("draft", "d-1"), str(path), "device-1")
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(added.attachment_id, "preview", nonce)
+    first = await service.consume_grant(grant.grant_id, nonce)
+    assert first.ok is True
+    replay = await service.consume_grant(grant.grant_id, nonce)
+    assert replay.ok is False and replay.code == "ATTACHMENT_GRANT_REPLAY"
+
+
+async def test_file_replacement_returns_stale_before_consume(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path)
+    path = tmp_path / "doc.txt"
+    path.write_text("v1", encoding="utf-8")
+    added = await service.register(("draft", "d-1"), str(path), "device-1")
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(added.attachment_id, "preview", nonce)
+    path.write_text("v2-longer-content", encoding="utf-8")  # 文件被替换
+    consumed = await service.consume_grant(grant.grant_id, nonce)
+    assert consumed.ok is False and consumed.code == "ATTACHMENT_STALE"
+    assert service.get(added.attachment_id).status == "stale"
+
+
+async def test_consume_recheck_marks_checking_then_ready(tmp_path: Path) -> None:
+    """preview 消费前重验：ask_required → checking → ready（仍有效/本次允许，§13.2）。"""
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    path = tmp_path / "doc.txt"
+    path.write_text("v1", encoding="utf-8")
+    policy = SwitchablePolicy()
+    policy.behavior = PermissionBehavior.ASK
+    service = AttachmentService(db_path=db, account_id=ACCOUNT, policy=policy)
+    added = await service.register(("draft", "d-1"), str(path), "device-1")
+    assert added.status == "ask_required"
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(added.attachment_id, "preview", nonce)
+    assert grant.grant_id
+    consumed = await service.consume_grant(grant.grant_id, nonce)
+    assert consumed.ok is True
+    assert service.get(added.attachment_id).status == "ready"
+
+
+async def test_validate_writes_checking_then_final_status(tmp_path: Path) -> None:
+    """重验点先短暂置 checking，完成按结论回 ready/stale/denied/ask_required（§13.2）。"""
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    path = tmp_path / "doc.txt"
+    path.write_text("v1", encoding="utf-8")
+    policy = SwitchablePolicy()
+    service = AttachmentService(db_path=db, account_id=ACCOUNT, policy=policy)
+    added = await service.register(("draft", "d-1"), str(path), "device-1")
+    assert added.status == "ready"
+
+    policy.behavior = PermissionBehavior.DENY  # 权限变化硬拒
+    assert (await service.validate(added.attachment_id)).status == "denied"
+    policy.behavior = PermissionBehavior.ASK  # 权限变化 ask
+    assert (await service.validate(added.attachment_id)).status == "ask_required"
+    policy.explode = True  # 终判中断：短暂 checking 态落库可查
+    with pytest.raises(RuntimeError):
+        await service.validate(added.attachment_id)
+    assert service.get(added.attachment_id).status == "checking"
+    policy.behavior = PermissionBehavior.ALLOW
+    policy.explode = False
+    assert (await service.validate(added.attachment_id)).status == "ready"  # 仍有效
+
+    path.write_text("v2-longer-content", encoding="utf-8")  # 身份变化
+    assert (await service.validate(added.attachment_id)).status == "stale"
+
+
+# ---------------------------------------------------------------------------
+# preview_network：协议/私网/link-local/逐跳
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "host"),
+    [
+        ("http://127.0.0.1/secret", None),  # loopback 字面量
+        ("http://[::1]/secret", None),  # IPv6 loopback
+        ("http://private.example/x", None),  # DNS→私网 10/8
+        ("http://linklocal.example/x", None),  # DNS→link-local
+        ("file:///etc/passwd", None),  # 非 http/https
+        ("https://unknown-host.invalid/x", None),  # 解析失败
+    ],
+)
+async def test_preview_network_issue_rejects_ssrf_targets(
+    tmp_path: Path, url: str, host: str | None
+) -> None:
+    service = _service(tmp_path, execution_root=tmp_path)
+    path = _inside_file(tmp_path)
+    added = await service.register(("session", "s-1"), str(path), "device")
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(
+        added.attachment_id, "preview_network", nonce,
+        preview_session_id="preview-1", target_url=url,
+    )
+    assert grant.error_code == "ATTACHMENT_NETWORK_DENIED"
+
+
+async def test_redirect_hop_url_swap_stays_bound_to_issued_target(
+    tmp_path: Path,
+) -> None:
+    """重定向逐跳重验的内核半边：逐跳消费换 URL=TARGET_MISMATCH 且不消费。"""
+    service = _service(tmp_path, execution_root=tmp_path)
+    path = _inside_file(tmp_path)
+    added = await service.register(("session", "s-1"), str(path), "device")
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(
+        added.attachment_id, "preview_network", nonce,
+        preview_session_id="preview-1",
+        target_url="https://example.com/resource.js",
+    )
+    hop = await service.consume_grant(
+        grant.grant_id, nonce, target_url="https://example.com/redirected.js",
+    )
+    assert hop.ok is False and hop.code == "ATTACHMENT_GRANT_TARGET_MISMATCH"
+    again = await service.consume_grant(
+        grant.grant_id, nonce, target_url="https://example.com/resource.js",
+    )
+    assert again.ok is True  # 授权未被逐跳失败消费，原目标仍可完成消费
+
+
+# ---------------------------------------------------------------------------
+# preview / system_open resolve
+# ---------------------------------------------------------------------------
+
+
+async def test_preview_resolve_checks_row_identity_and_policy(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path)
+    path = _inside_file(tmp_path)
+    added = await service.register(("session", "s-1"), str(path), "device")
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(
+        added.attachment_id, "preview", nonce, preview_session_id="pv-1"
+    )
+    assert (await service.consume_grant(grant.grant_id, nonce)).ok is True
+    resolved = await service.preview_resolve(added.attachment_id, "pv-1")
+    assert resolved["real_path"] == str(path.resolve())
+    assert resolved["mime"] == "text/html"
+    with pytest.raises(Exception) as wrong:
+        await service.preview_resolve(added.attachment_id, "pv-other")
+    assert getattr(wrong.value, "code", None) == "ATTACHMENT_STALE"
+    path.write_text("replaced-content", encoding="utf-8")
+    with pytest.raises(Exception) as stale:
+        await service.preview_resolve(added.attachment_id, "pv-1")
+    assert getattr(stale.value, "code", None) == "ATTACHMENT_STALE"
+
+
+async def test_system_open_resolve_returns_exact_path(tmp_path: Path) -> None:
+    service = _service(tmp_path, execution_root=tmp_path)
+    path = _inside_file(tmp_path, "report.pdf")
+    added = await service.register(("session", "s-1"), str(path), "device")
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(added.attachment_id, "system_open", nonce)
+    assert (await service.consume_grant(grant.grant_id, nonce)).ok is True
+    resolved = await service.system_open_resolve(added.attachment_id)
+    assert resolved["real_path"] == str(path.resolve())
+
+
+# ---------------------------------------------------------------------------
+# 清理与审计
+# ---------------------------------------------------------------------------
+
+
+async def test_cleanup_owner_keeps_source_file_and_revokes_grants(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
+    )
+    path = tmp_path / "space" / "keep.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("data", encoding="utf-8")
+    added = await service.register(("draft", "d-1"), str(path), "device-1")
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(added.attachment_id, "preview", nonce)
+    removed = await service.cleanup_owner(("draft", "d-1"))
+    assert removed == 1
+    assert path.exists()  # 不删源文件
+    assert service.get(added.attachment_id) is None
+    with tx_db(db) as conn:
+        row = conn.execute(
+            "SELECT status FROM business_attachment_grant WHERE grant_id=?",
+            (grant.grant_id,),
+        ).fetchone()
+    assert row is None  # 授权随 FK 级联清理
+
+
+async def test_cleanup_blocked_while_dispatch_in_flight(tmp_path: Path) -> None:
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
+    )
+    path = _inside_file(tmp_path)
+    await service.register(("draft", "d-1"), str(path), "device-1")
+    ChatStore(db).put_prepared(
+        account_id=ACCOUNT, client_message_id="33333333-3333-4333-8333-333333333333",
+        owner_type="draft", owner_id="d-1", payload_json="{}",
+    )
+    with tx_db(db) as conn:
+        conn.execute(
+            "UPDATE business_chat_dispatch SET status='dispatching'"
+            " WHERE owner_id='d-1'"
+        )
+    with pytest.raises(Exception) as caught:
+        await service.cleanup_owner(("draft", "d-1"))
+    assert getattr(caught.value, "code", None) == "SPACE_DELETE_BLOCKED"
+    assert service.count_active(("draft", "d-1")) == 1  # 零改动
+
+
+async def test_grant_audit_written_to_outbox(tmp_path: Path) -> None:
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
+    )
+    path = _inside_file(tmp_path)
+    added = await service.register(("draft", "d-1"), str(path), "device-1")
+    nonce = secrets.token_urlsafe(32)
+    grant = await service.issue_grant(added.attachment_id, "preview", nonce)
+    consumed = await service.consume_grant(grant.grant_id, nonce)
+    assert consumed.ok is True
+    with tx_db(db) as conn:
+        rows = conn.execute(
+            "SELECT event_type, payload_json FROM business_audit_outbox"
+            " WHERE event_type='attachment.grant' ORDER BY chain_index"
+        ).fetchall()
+    assert len(rows) == 2  # issued + consumed 各一条
+    payloads = [str(row[1]) for row in rows]
+    for payload in payloads:
+        assert "grant_id" in payload and "nonce_hash" in payload
+        assert "operation" in payload and "result" in payload
+        assert nonce not in payload  # 明文 nonce 不落审计
+    assert '"result":"issued"' in payloads[0]
+    assert '"result":"consumed"' in payloads[1]
+    assert grant.grant_id in payloads[1]
+
+
+async def test_issue_grant_early_failures_write_audit(tmp_path: Path) -> None:
+    """issue 早期失败（STALE/DENIED）与 store 层失败一致写审计：结果值＋payload 五键。"""
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    service = AttachmentService(
+        db_path=db, account_id=ACCOUNT, execution_root=tmp_path / "space"
+    )
+    key = tmp_path / "server.pem"
+    key.write_text("KEY", encoding="utf-8")
+    denied = await service.register(("draft", "d-1"), str(key), "device-1")
+    nonce_denied = secrets.token_urlsafe(32)
+    denied_grant = await service.issue_grant(denied.attachment_id, "attachment_add", nonce_denied)
+    assert denied_grant.error_code == "ATTACHMENT_DENIED"
+    nonce_stale = secrets.token_urlsafe(32)
+    stale_grant = await service.issue_grant("missing-attachment", "preview", nonce_stale)
+    assert stale_grant.error_code == "ATTACHMENT_STALE"
+    with tx_db(db) as conn:
+        rows = conn.execute(
+            "SELECT payload_json FROM business_audit_outbox"
+            " WHERE event_type='attachment.grant' ORDER BY chain_index"
+        ).fetchall()
+    payloads = [str(row[0]) for row in rows]
+    assert len(payloads) == 2  # 早期失败各落一条审计
+    assert '"result":"denied"' in payloads[0]
+    assert '"result":"stale"' in payloads[1]
+    for payload in payloads:
+        for field in ("grant_id", "nonce_hash", "operation", "result", "target_url_hash"):
+            assert f'"{field}"' in payload
+        assert nonce_denied not in payload and nonce_stale not in payload  # 明文 nonce 不落审计
+
+
+# ---------------------------------------------------------------------------
+# 路由端点与错误映射
+# ---------------------------------------------------------------------------
+
+
+class _StubSpaces:
+    def policy_inputs(self, session_id: str) -> None:
+        return None
+
+
+@pytest.fixture()
+def api_client(tmp_path: Path) -> Any:
+    db = tmp_path / "platform.db"
+    ensure_chat_schema(db)
+    app = FastAPI()
+    app.include_router(
+        build_attachment_router(
+            account_id=ACCOUNT,
+            db_path=db,
+            spaces=_StubSpaces(),
+            execution_root=tmp_path,
+        )
+    )
+    transport = httpx.ASGITransport(app=app)
+    client = httpx.AsyncClient(transport=transport, base_url="http://kernel", trust_env=False)
+    return tmp_path, client
+
+
+async def test_router_register_list_validate_remove_flow(api_client: Any) -> None:
+    tmp_path, client = api_client
+    inside = _inside_file(tmp_path)
+    created = await client.post(
+        "/v1/chat/attachments",
+        json={"owner_type": "draft", "owner_id": "d-1",
+              "path": str(inside), "device_id": "device-1"},
+    )
+    assert created.status_code == 200, created.text
+    body = created.json()
+    attachment_id = body["attachment"]["attachment_id"]
+    assert body["directory_detected"] is False
+
+    listed = await client.get("/v1/chat/owners/draft/d-1/attachments")
+    assert listed.status_code == 200
+    assert [a["attachment_id"] for a in listed.json()["attachments"]] == [attachment_id]
+
+    validated = await client.post(f"/v1/chat/attachments/{attachment_id}/validate")
+    assert validated.status_code == 200
+    assert validated.json()["status"] == "ready"
+
+    removed = await client.delete(f"/v1/chat/attachments/{attachment_id}")
+    assert removed.status_code == 204
+    final = await client.get("/v1/chat/owners/draft/d-1/attachments")
+    assert final.json()["attachments"] == []
+
+
+async def test_router_frontend_shaped_attachment_flow(api_client: Any) -> None:
+    """前端 main/attachments.ts 同形载荷全链防漂移（T20 移交修复）。
+
+    与 main 逐端点相同的字段名/键集直发：登记＝{owner_type,owner_id,path,
+    device_id}（无 real_path）；grant 链＝签发{operation,nonce,…}→
+    消费{grant_id,nonce}→resolve（system-open 无 body）。任一字段名漂移即红。
+    """
+    tmp_path, client = api_client
+    inside = _inside_file(tmp_path, "front.txt")
+    register_payload = {
+        "owner_type": "draft",
+        "owner_id": "draft-1",
+        "path": str(inside),
+        "device_id": "macbook-io-platform-uuid",
+    }
+    created = await client.post("/v1/chat/attachments", json=register_payload)
+    assert created.status_code == 200, created.text
+    assert set(register_payload) == {"owner_type", "owner_id", "path", "device_id"}
+    assert "real_path" not in register_payload
+    body = created.json()
+    attachment_id = body["attachment"]["attachment_id"]
+    assert body["directory_detected"] is False
+
+    validated = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/validate", json={}
+    )
+    assert validated.status_code == 200
+    assert validated.json()["status"] == "ready"
+
+    nonce = secrets.token_urlsafe(32)
+    issued = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants",
+        json={"operation": "system_open", "nonce": nonce},
+    )
+    assert issued.status_code == 200, issued.text
+    grant_id = issued.json()["grant_id"]
+    consumed = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants/consume",
+        json={"grant_id": grant_id, "nonce": nonce},
+    )
+    assert consumed.status_code == 200
+    assert consumed.json()["ok"] is True
+    # main 的 system-open/resolve 不携带 body（内核端点不解析载荷）
+    opened = await client.post(f"/v1/chat/attachments/{attachment_id}/system-open/resolve")
+    assert opened.status_code == 200
+    assert opened.json()["real_path"] == str(inside.resolve())
+
+    # preview 链同形：preview_session_id 从签发贯通到 resolve
+    pv_nonce = secrets.token_urlsafe(32)
+    pv_issued = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants",
+        json={"operation": "preview", "nonce": pv_nonce, "preview_session_id": "pv-front"},
+    )
+    pv_grant = pv_issued.json()["grant_id"]
+    pv_consumed = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants/consume",
+        json={"grant_id": pv_grant, "nonce": pv_nonce},
+    )
+    assert pv_consumed.status_code == 200
+    resolved = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/preview/resolve",
+        json={"preview_session_id": "pv-front"},
+    )
+    assert resolved.status_code == 200
+    assert resolved.json()["mime"]
+
+
+async def test_router_register_directory_and_hard_deny(api_client: Any) -> None:
+    tmp_path, client = api_client
+    (tmp_path / "space").mkdir(parents=True, exist_ok=True)
+    detected = await client.post(
+        "/v1/chat/attachments",
+        json={"owner_type": "draft", "owner_id": "d-1",
+              "path": str(tmp_path / "space"), "device_id": "device-1"},
+    )
+    assert detected.status_code == 200
+    assert detected.json()["directory_detected"] is True
+
+    key = tmp_path / "server.pem"
+    key.write_text("KEY", encoding="utf-8")
+    denied = await client.post(
+        "/v1/chat/attachments",
+        json={"owner_type": "draft", "owner_id": "d-1",
+              "path": str(key), "device_id": "device-1"},
+    )
+    assert denied.status_code == 200  # 状态机 validating→denied：登记成功、状态拒绝
+    assert denied.json()["attachment"]["status"] == "denied"
+    nonce_denied = secrets.token_urlsafe(32)
+    grant_denied = await client.post(
+        f"/v1/chat/attachments/{denied.json()['attachment']['attachment_id']}/grants",
+        json={"operation": "attachment_add", "nonce": nonce_denied},
+    )
+    assert grant_denied.status_code == 422  # 硬拒不授 grant（任何确认不可覆盖）
+    assert grant_denied.json()["detail"]["code"] == "ATTACHMENT_DENIED"
+
+    missing = await client.post(
+        "/v1/chat/attachments",
+        json={"owner_type": "draft", "owner_id": "d-1",
+              "path": "", "device_id": "device-1"},
+    )
+    assert missing.status_code == 422
+    assert missing.json()["detail"]["code"] == "ATTACHMENT_STALE"
+
+
+async def test_router_grant_issue_consume_and_replay_mapping(api_client: Any) -> None:
+    tmp_path, client = api_client
+    inside = _inside_file(tmp_path)
+    created = await client.post(
+        "/v1/chat/attachments",
+        json={"owner_type": "draft", "owner_id": "d-1",
+              "path": str(inside), "device_id": "device-1"},
+    )
+    attachment_id = created.json()["attachment"]["attachment_id"]
+    nonce = secrets.token_urlsafe(32)
+    issued = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants",
+        json={"operation": "preview", "nonce": nonce},
+    )
+    assert issued.status_code == 200, issued.text
+    grant_id = issued.json()["grant_id"]
+    consumed = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants/consume",
+        json={"grant_id": grant_id, "nonce": nonce},
+    )
+    assert consumed.status_code == 200
+    assert consumed.json()["ok"] is True
+    replay = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants/consume",
+        json={"grant_id": grant_id, "nonce": nonce},
+    )
+    assert replay.status_code == 409
+    assert replay.json()["detail"]["code"] == "ATTACHMENT_GRANT_REPLAY"
+
+
+async def test_router_preview_and_system_open_resolve(api_client: Any) -> None:
+    tmp_path, client = api_client
+    inside = _inside_file(tmp_path)
+    created = await client.post(
+        "/v1/chat/attachments",
+        json={"owner_type": "draft", "owner_id": "d-1",
+              "path": str(inside), "device_id": "device-1"},
+    )
+    attachment_id = created.json()["attachment"]["attachment_id"]
+    nonce = secrets.token_urlsafe(32)
+    issued = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants",
+        json={"operation": "preview", "nonce": nonce, "preview_session_id": "pv-9"},
+    )
+    grant_id = issued.json()["grant_id"]
+    consumed = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants/consume",
+        json={"grant_id": grant_id, "nonce": nonce},
+    )
+    assert consumed.status_code == 200
+    resolved = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/preview/resolve",
+        json={"preview_session_id": "pv-9"},
+    )
+    assert resolved.status_code == 200
+    assert resolved.json()["real_path"] == str(inside.resolve())
+
+    nonce2 = secrets.token_urlsafe(32)
+    open_issued = await client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants",
+        json={"operation": "system_open", "nonce": nonce2},
+    )
+    open_grant = open_issued.json()["grant_id"]
+    await client.post(
+        f"/v1/chat/attachments/{attachment_id}/grants/consume",
+        json={"grant_id": open_grant, "nonce": nonce2},
+    )
+    opened = await client.post(f"/v1/chat/attachments/{attachment_id}/system-open/resolve", json={})
+    assert opened.status_code == 200
+    assert opened.json()["real_path"] == str(inside.resolve())
+
+
+async def test_router_owner_cleanup_blocked_and_success(api_client: Any) -> None:
+    tmp_path, client = api_client
+    db = tmp_path / "platform.db"
+    inside = _inside_file(tmp_path)
+    await client.post(
+        "/v1/chat/attachments",
+        json={"owner_type": "draft", "owner_id": "d-1",
+              "path": str(inside), "device_id": "device-1"},
+    )
+    ChatStore(db).put_prepared(
+        account_id=ACCOUNT, client_message_id="44444444-4444-4444-8444-444444444444",
+        owner_type="draft", owner_id="d-1", payload_json="{}",
+    )
+    with tx_db(db) as conn:
+        conn.execute("UPDATE business_chat_dispatch SET status='dispatching'")
+    blocked = await client.delete("/v1/chat/owners/draft/d-1/attachments")
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["code"] == "SPACE_DELETE_BLOCKED"
+    assert inside.exists()
+
+    with tx_db(db) as conn:
+        conn.execute("UPDATE business_chat_dispatch SET status='accepted'")
+    done = await client.delete("/v1/chat/owners/draft/d-1/attachments")
+    assert done.status_code == 204
+    assert inside.exists()  # 清理不删源文件
+    final = await client.get("/v1/chat/owners/draft/d-1/attachments")
+    assert final.json()["attachments"] == []

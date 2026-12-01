@@ -104,7 +104,7 @@ class AnthropicGatewayIT extends ItBase {
                         + "\"usage\":{\"output_tokens\":15}}\n\n",
                 "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"));
         GatewayProvision.seedLot(jdbc, "lot0000ant01", "account", accountId, "50", false);
-        GatewayProvision.precheck(mvc, accessToken, "reply-ant-1", "spc000000010");
+        GatewayProvision.precheck(mvc, accessToken, "reply-ant-1", "sess-reply-ant-1", "spc000000010");
 
         MvcResult result = mvc.perform(post(URL)
                         .header("x-api-key", gatewayToken)
@@ -193,7 +193,7 @@ class AnthropicGatewayIT extends ItBase {
                 + "\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":30,\"output_tokens\":18,"
                 + "\"cache_read_input_tokens\":5,\"cache_creation_input_tokens\":3}}");
         GatewayProvision.seedLot(jdbc, "lot0000ant04", "account", accountId, "50", false);
-        GatewayProvision.precheck(mvc, accessToken, "reply-ant-5", "spc000000010");
+        GatewayProvision.precheck(mvc, accessToken, "reply-ant-5", "sess-reply-ant-5", "spc000000010");
         MvcResult result = mvc.perform(post(URL)
                         .header("x-api-key", gatewayToken)
                         .header("X-UWork-Reply-Id", "reply-ant-5")
@@ -227,7 +227,7 @@ class AnthropicGatewayIT extends ItBase {
                         + "\"usage\":{\"output_tokens\":15}}\n\n",
                 "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"));
         GatewayProvision.seedLot(jdbc, "lot0000ant05", "account", accountId, "50", false);
-        GatewayProvision.precheck(mvc, accessToken, "reply-ant-6", "spc000000010");
+        GatewayProvision.precheck(mvc, accessToken, "reply-ant-6", "sess-reply-ant-6", "spc000000010");
         MvcResult result = mvc.perform(post(URL)
                         .header("x-api-key", gatewayToken)
                         .header("X-UWork-Reply-Id", "reply-ant-6")

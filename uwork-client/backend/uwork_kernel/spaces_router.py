@@ -12,7 +12,7 @@ from uwork_kernel.spaces_crud import (
     STATUS_BY_CODE,
     SpaceError,
     register_space_crud_routes,
-    space_view,
+    space_view_with_count,
 )
 from uwork_kernel.spaces_folders import FOLDER_STATUS_BY_CODE, register_space_folder_routes
 
@@ -72,7 +72,7 @@ def build_spaces_router(
                     icon=payload.icon,
                     color=payload.color,
                 )
-            return space_view(row)
+            return space_view_with_count(manager, row)
         except Exception as exc:
             raise _space_http(exc) from exc
 

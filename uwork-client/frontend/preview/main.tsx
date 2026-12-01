@@ -1,17 +1,367 @@
 import type { CreateOrderInput, OrderView, PublicPlanView } from "../src/renderer/src/api";
 import { authStore } from "../src/renderer/src/authStore";
-import { normalizeStreamEvent, type StreamEvent } from "../src/shared/chat-events";
+import { normalizeStreamEvent } from "../src/shared/chat-events";
+import type { StreamEnvelope, StreamEvent } from "../src/shared/chat-events";
 import type { SubscriptionView } from "../src/renderer/src/subscription";
 
 // 视觉走查桩桥：种子数据驱动真实页面渲染（dev 专用，不进产品构建）
+// chat 域为 T10~T12 新桥形状（真源＝src/preload/index.ts chat 域＋src/main/chat-snapshot.ts
+// SafeSnapshot/SafeBlock＋src/shared/chat-events.ts StreamEnvelope）。
+
 const ok = (body: unknown) => Promise.resolve({ status: 200, body });
 
-type Listener = (sessionId: string, event: StreamEvent) => void;
-const listeners = new Set<Listener>();
-const emit = (sessionId: string, frame: Record<string, unknown>) => {
+/** chat 域 IPC 结果形（对齐 main 的 {status, body, code?, detail?}）。 */
+type StubResult = { status: number; body: Record<string, unknown>; code?: string; detail?: string };
+
+// —— 安全事件订阅：listener 收 StreamEnvelope（§6.3），返回退订函数 ——
+type StreamListener = (envelope: StreamEnvelope) => void;
+const chatListeners = new Set<StreamListener>();
+
+// —— 安全块/消息形状（renderer 消费面＝chat-snapshot.ts SafeBlock/SafeMessage，ADR-022 自持）——
+interface StubBlock {
+  type: "text" | "thinking" | "tool" | "permission";
+  id: string;
+  [key: string]: unknown;
+}
+interface StubMessage {
+  message_id: string;
+  role: string;
+  blocks: StubBlock[];
+  client_message_id?: string;
+  lifecycle?: string;
+}
+interface StubSession {
+  id: string;
+  agentId: string;
+  name: string;
+  modelId: string;
+  status: "idle" | "running" | "awaiting_confirmation";
+  messages: StubMessage[];
+  /** 当前挂载代际（open 分配；close 置空＝代际门丢弃后续事件）。 */
+  streamId: string | null;
+  /** 当前代际 seq（自 1 单调递增；每次 open 重置）。 */
+  seq: number;
+}
+
+const textBlock = (id: string, markdown: string): StubBlock => ({ type: "text", id, markdown, stream_state: "done" });
+const thinkingBlock = (id: string, text: string): StubBlock => ({ type: "thinking", id, text, stream_state: "done" });
+const toolBlock = (id: string, title: string, summary: string, resultSummary?: string): StubBlock => ({
+  type: "tool", id, tool_call_id: id, title, summary, state: "success",
+  ...(resultSummary !== undefined ? { result_summary: resultSummary } : {}),
+});
+const permissionBlock = (id: string, title: string, summary: string): StubBlock => ({
+  type: "permission", id, tool_call_id: id, permission_request_id: `perm-${id}`,
+  title, summary, risk: "medium", scope: "workspace", request_digest: `digest-${id}`,
+  state: "pending", expires_at: null,
+});
+const userMessage = (id: string, text: string): StubMessage => ({
+  message_id: id, role: "user", blocks: [textBlock(`blk-${id}`, text)],
+});
+const assistantMessage = (id: string, blocks: StubBlock[], lifecycle = "completed"): StubMessage => ({
+  message_id: id, role: "assistant", blocks, lifecycle,
+});
+
+/** 长文本滚动种子（验证阅读区滚动跟随与上翻不被拽回）。 */
+const LONG_TEXT = "长文本用于验证阅读区滚动跟随与上翻不被拽回。".repeat(6);
+
+// —— 种子会话注册表（公文整理 / 长文本 / 通知改写 / 等待工具确认）——
+const sessions = new Map<string, StubSession>();
+
+function seedSession(
+  id: string, name: string, status: StubSession["status"], messages: StubMessage[],
+): StubSession {
+  const session: StubSession = { id, agentId: "agent-preview", name, modelId: "model-a", status, messages, streamId: null, seq: 0 };
+  sessions.set(id, session);
+  return session;
+}
+
+// 公文整理会话：thinking＋工具＋markdown（粗体/标题/列表/引用＋python 代码块＋原始 HTML 转义目检）
+seedSession("sess-gw", "省厅季度工作会议材料整理与待办跟踪", "idle", [
+  userMessage("m1", "请整理这份会议纪要，并列出待办事项与责任处室。"),
+  assistantMessage("m2", [
+    thinkingBlock("th1", "先识别文种、责任主体与时间要求，再按公文口径改写。"),
+    toolBlock("t1", "读取会议纪要", "读取 /公文/会议纪要.md", "工具执行成功（正文不投递）"),
+    textBlock("b1", [
+      "## 会议纪要整理结果",
+      "",
+      "1. **政策口径核对**：综合处本周五前完成。",
+      "2. **材料修订**：文档处同步更新附件。",
+      "3. **归档入库**：办公室下周完成归档。",
+      "",
+      "> 本回复仅用于界面走查，不代表真实模型输出。",
+      "",
+      "### 附：待办统计示例",
+      "",
+      "```python",
+      "def count_todos(minutes: str) -> int:",
+      '    """统计纪要中的待办条目数（走查样例）。"""',
+      '    return sum(1 for line in minutes.splitlines() if line.startswith("- [ ]"))',
+      "```",
+      "",
+      "### 转义目检",
+      "",
+      "下一段为原始 HTML 文本，应按纯文本显示而非渲染为图片：",
+      "",
+      '<img src=x onerror=alert(1)>',
+    ].join("\n")),
+  ]),
+]);
+
+// 长文本滚动会话：10 组问答长文本
+const longMessages: StubMessage[] = Array.from({ length: 10 }, (_, index) => [
+  userMessage(`u-${index}`, `请补充第 ${index + 1} 条材料的整理口径。`),
+  assistantMessage(`a-${index}`, [textBlock(`blk-a-${index}`, [
+    `### 材料 ${index + 1}`,
+    "",
+    "已按政务文档结构整理为“基本情况—主要问题—下一步安排”三段式。",
+    "",
+    "- 责任主体：综合处",
+    "- 完成时限：本周五前",
+    "- 需补充附件：原始记录与修订稿",
+    "",
+    LONG_TEXT,
+  ].join("\n"))]),
+]).flat();
+seedSession("sess-long", "材料口径批量补充（长文本滚动）", "idle", longMessages.slice(-6));
+/** sess-long 更早历史池（旧→新）：快照只给最近一屏，更早消息经 history 分页补齐（UI 修正轮 U-1 走查）。 */
+const sessLongHistoryPool = longMessages.slice(0, -6);
+
+// 通知口径改写会话
+seedSession("sess-notice", "通知口径改写", "idle", [
+  userMessage("n1", "把这段通知改写为正式公文口径：各位同事，周五前把材料交上来。"),
+  assistantMessage("n2", [textBlock("blk-n2", [
+    "## 改写结果",
+    "",
+    "**各处室、各直属单位：**",
+    "",
+    "请于本周五（17:00）前将相关材料报送文档处，逾期未报视为无补充意见。",
+    "",
+    "> 落款口径按《党政机关公文格式》执行。",
+  ].join("\n"))]),
+]);
+
+// 等待工具确认会话：permission pending 块（PermissionCard＋resume 走查）
+seedSession("sess-perm", "等待工具确认", "awaiting_confirmation", [
+  userMessage("p1", "把整理结果写入 /公文/会议纪要_整理稿.md。"),
+  assistantMessage("p2", [
+    toolBlock("t-write", "写入文件", "写入 /公文/会议纪要_整理稿.md"),
+    permissionBlock("t-write-perm", "写入工作空间文件", "目标路径 /公文/会议纪要_整理稿.md（覆盖写）"),
+  ], "awaiting_permission"),
+]);
+
+// —— 代际信封推送：seq 单调递增、stream_id 每次流固定、event_id 唯一 ——
+let streamCounter = 0;
+
+/** open~attachReady 之间的待发缓冲（对齐 main AttachBuffer 语义；上限 1000，超限丢最旧）。 */
+interface BufferedFrame { frame: Record<string, unknown>; onEmit?: () => void }
+const pendingFrames = new Map<string, BufferedFrame[]>();
+
+function bufferFrame(sessionId: string, frame: Record<string, unknown>, onEmit?: () => void): void {
+  const list = pendingFrames.get(sessionId) ?? [];
+  list.push({ frame, onEmit });
+  pendingFrames.set(sessionId, list.length > 1000 ? list.slice(list.length - 1000) : list);
+}
+
+function emitEnvelope(session: StubSession, event: StreamEvent): void {
+  if (session.streamId === null) return; // 未挂载代际：对齐代际门丢弃
+  session.seq += 1;
+  const envelope: StreamEnvelope = {
+    stream_id: session.streamId,
+    seq: session.seq,
+    event_id: `evt-${session.id}-${String(session.seq).padStart(4, "0")}`,
+    session_id: session.id,
+    event,
+  };
+  chatListeners.forEach((fn) => fn(envelope));
+}
+
+/** 原始帧 → normalizeStreamEvent 归一（与 main 投影入口同规则）→ 信封推送。 */
+function emitFrame(session: StubSession, frame: Record<string, unknown>): void {
   const event = normalizeStreamEvent(frame);
-  if (event !== null) listeners.forEach((fn) => fn(sessionId, event));
-};
+  if (event !== null) emitEnvelope(session, event);
+}
+
+// —— 发送模拟流（REPLY_START→思考→工具→文本增量→REPLY_END，CUSTOM 事件可选）——
+
+interface StubStream {
+  session: StubSession;
+  replyId: string;
+  clientMessageId: string;
+  blockId: string;
+  /** 已累计正文（interrupt 收口时落为部分消息）。 */
+  markdown: string;
+  timers: number[];
+  finished: boolean;
+  /** 流式期间累积的块（interrupt 时并入消息）。 */
+  extraBlocks: StubBlock[];
+}
+
+/** 会话级在途流（interrupt 收口用；key＝sessionId）。 */
+const activeStreams = new Map<string, StubStream>();
+
+function finalizeStream(sessionId: string, reason: "completed" | "interrupted"): void {
+  const stream = activeStreams.get(sessionId);
+  if (stream === undefined || stream.finished) return;
+  stream.finished = true;
+  stream.timers.forEach((timer) => window.clearTimeout(timer));
+  pendingFrames.delete(sessionId); // 整段作废：缓冲一并清空
+  const blocks: StubBlock[] = [...stream.extraBlocks];
+  if (stream.markdown !== "") blocks.push(textBlock(stream.blockId, stream.markdown));
+  if (blocks.length > 0) {
+    stream.session.messages.push(assistantMessage(stream.replyId, blocks, reason === "interrupted" ? "interrupted" : "completed"));
+  }
+  stream.session.status = "idle";
+  activeStreams.delete(sessionId);
+  if (reason === "interrupted") {
+    emitFrame(stream.session, { type: "REPLY_END", reply_id: stream.replyId, finished_reason: "interrupted" });
+  }
+}
+
+/** 按正文长度切片增量（约 220ms 一片，走查时肉眼可见逐块渲染）。 */
+function chunkMarkdown(markdown: string, size = 32): string[] {
+  const chunks: string[] = [];
+  for (let index = 0; index < markdown.length; index += size) chunks.push(markdown.slice(index, index + size));
+  return chunks.length > 0 ? chunks : [""];
+}
+
+/** 场景回复正文（保留公文整理/通知改写两种语义；默认走公文整理含代码块与转义目检）。 */
+function replyMarkdownFor(text: string): string {
+  if (text.includes("通知") || text.includes("改写")) {
+    return [
+      "## 改写结果",
+      "",
+      "**各处室、各直属单位：**",
+      "",
+      "请于本周五（17:00）前将相关材料报送文档处，逾期未报视为无补充意见。",
+      "",
+      "> 本回复仅用于界面走查。",
+    ].join("\n");
+  }
+  return [
+    "已按公文口径整理完成：",
+    "",
+    "## 整理要点",
+    "",
+    "1. **待办事项**共 3 项，责任处室已标注。",
+    "2. **通知正文**已改写为正式口径。",
+    "",
+    "> 本回复仅用于界面走查，不代表真实模型输出。",
+    "",
+    "```python",
+    "def count_todos(minutes: str) -> int:",
+    '    return sum(1 for line in minutes.splitlines() if line.startswith("- [ ]"))',
+    "```",
+    "",
+    '<img src=x onerror=alert(1)>',
+  ].join("\n");
+}
+
+/** 驱动一段模拟事件流；事件经 onStream 信封推给 listener。 */
+function runReplyScript(session: StubSession, clientMessageId: string, promptText: string): void {
+  finalizeStream(session.id, "interrupted"); // 单活动槽：上一轮未收口先收
+  const replyId = `reply-${session.id}-${session.seq + 1}`;
+  const stream: StubStream = {
+    session, replyId, clientMessageId,
+    blockId: `blk-${replyId}`, markdown: "", timers: [], finished: false, extraBlocks: [],
+  };
+  activeStreams.set(session.id, stream);
+  session.status = "running";
+
+  const at = (delay: number, frame: Record<string, unknown>, onEmit?: () => void): void => {
+    stream.timers.push(window.setTimeout(() => {
+      if (stream.finished) return; // 已打断：整段作废
+      if (session.streamId === null) {
+        // 代际未挂载（重连/重挂窗口）：入 open~attachReady 缓冲，attachReady 时重放
+        bufferFrame(session.id, frame, onEmit);
+        return;
+      }
+      emitFrame(session, frame);
+      onEmit?.();
+    }, delay));
+  };
+
+  const markdown = replyMarkdownFor(promptText);
+  const thinking = "先识别文种与行文方向，再按政务口径组织结构。";
+  let offset = 60;
+
+  // 派发映射建立（占位 assistant 回填 reply_id；ipcSseFetch 终态等待器挂接）
+  at(offset, { type: "CUSTOM", name: "chat_dispatch_started", value: { client_message_id: clientMessageId, reply_id: replyId } });
+  offset += 60;
+  at(offset, { type: "REPLY_START", reply_id: replyId });
+  offset += 130;
+  // 思考块
+  at(offset, { type: "THINKING_BLOCK_START", reply_id: replyId, block_id: "th" });
+  offset += 110;
+  at(offset, { type: "THINKING_BLOCK_DELTA", reply_id: replyId, block_id: "th", delta: thinking }, () => {
+    stream.extraBlocks.push(thinkingBlock("th", thinking));
+  });
+  offset += 220;
+  at(offset, { type: "THINKING_BLOCK_END", reply_id: replyId, block_id: "th" });
+  offset += 200;
+  // 工具调用（CUSTOM 摘要事件可选）
+  at(offset, { type: "TOOL_CALL_START", reply_id: replyId, tool_call_id: "t1", tool_call_name: "Read" }, () => {
+    stream.extraBlocks.push(toolBlock("t1", "Read", ""));
+  });
+  offset += 200;
+  at(offset, {
+    type: "CUSTOM", name: "chat_tool_summary", reply_id: replyId, tool_call_id: "t1",
+    title: "读取材料", summary: "读取 /公文/会议纪要.md", state: "running",
+  }, () => {
+    stream.extraBlocks[stream.extraBlocks.length - 1] = toolBlock("t1", "读取材料", "读取 /公文/会议纪要.md");
+  });
+  offset += 220;
+  at(offset, {
+    type: "CUSTOM", name: "chat_tool_result_summary", reply_id: replyId, tool_call_id: "t1",
+    state: "success", summary: "工具执行成功（正文不投递）",
+  }, () => {
+    stream.extraBlocks[stream.extraBlocks.length - 1] = toolBlock("t1", "读取材料", "读取 /公文/会议纪要.md", "工具执行成功（正文不投递）");
+  });
+  offset += 260;
+  // 文本块增量流式
+  at(offset, { type: "TEXT_BLOCK_START", reply_id: replyId, block_id: stream.blockId });
+  offset += 120;
+  for (const chunk of chunkMarkdown(markdown)) {
+    at(offset, { type: "TEXT_BLOCK_DELTA", reply_id: replyId, block_id: stream.blockId, delta: chunk }, () => {
+      stream.markdown += chunk;
+    });
+    offset += 220;
+  }
+  at(offset, { type: "TEXT_BLOCK_END", reply_id: replyId, block_id: stream.blockId });
+  offset += 120;
+  at(offset, { type: "REPLY_END", reply_id: replyId, finished_reason: "completed" }, () => {
+    finalizeStream(session.id, "completed");
+  });
+}
+
+// —— 会话登记（open/attach/close 代际管理；草稿发送建新会话）——
+let draftCounter = 0;
+let dispatchCounter = 0;
+
+function ensureSession(sessionId: string, agentId: string): StubSession {
+  const existing = sessions.get(sessionId);
+  if (existing !== undefined) {
+    if (agentId !== "") existing.agentId = agentId;
+    return existing;
+  }
+  return seedSession(sessionId, "未命名会话", "idle", []);
+}
+
+/** DispatchRecord 形（对齐 ipcSseFetch 消费：status=accepted＋session_id/agent_id）。 */
+function dispatchRecord(clientMessageId: string, session: StubSession): Record<string, unknown> {
+  dispatchCounter += 1;
+  return {
+    status: "accepted",
+    client_message_id: clientMessageId,
+    owner_type: "session",
+    owner_id: session.id,
+    dispatch_id: `disp-preview-${String(dispatchCounter)}`,
+    session_id: session.id,
+    agent_id: session.agentId,
+    reply_id: null,
+    queue_item_id: null,
+    error_code: null,
+  };
+}
 
 // 桩持久化：只记住明度选择（模拟 settings.device.json；跨文档重载保留）
 let appearanceMode = localStorage.getItem("uw-qa-mode") ?? "light";
@@ -108,21 +458,6 @@ function getPreviewOrder(orderId: string) {
   const current = polls >= 2 ? { ...order, status: "paid" as const } : order;
   orders.set(orderId, current);
   return Promise.resolve({ status: 200, body: current });
-}
-
-function replyScript(sessionId: string, agentId = "agent-stub") {
-  const replyId = `reply-${sessionId}`;
-  const steps: Array<[number, Record<string, unknown>]> = [
-    [50, { type: "REPLY_START", reply_id: replyId, name: agentId }],
-    [300, { type: "THINKING_BLOCK_DELTA", reply_id: replyId, block_id: "th1", delta: "先识别文种与行文方向。" }],
-    [700, { type: "TOOL_CALL_START", reply_id: replyId, tool_call_id: "t1", tool_call_name: "Read" }],
-    [900, { type: "TOOL_CALL_END", reply_id: replyId, tool_call_id: "t1" }],
-    [1100, { type: "TEXT_BLOCK_START", reply_id: replyId, block_id: "b1" }],
-    [1200, { type: "TEXT_BLOCK_DELTA", reply_id: replyId, block_id: "b1", delta: "已按公文口径整理完成：" }],
-    [1500, { type: "TEXT_BLOCK_DELTA", reply_id: replyId, block_id: "b1", delta: "一、待办事项共 3 项；二、通知正文已改写为正式口径。" }],
-    [1900, { type: "REPLY_END", reply_id: replyId, finished_reason: "completed" }],
-  ];
-  steps.forEach(([delay, event]) => setTimeout(() => emit(sessionId, event), delay));
 }
 
 const stub = {
@@ -242,7 +577,7 @@ const stub = {
     list: () =>
       ok({
         spaces: [
-          { id: "sp-default-1", name: "默认会话空间", kind: "default", status: "active", default_session_id: "sess-stub", icon: null, color: null, updated_at: "2026-11-24T09:30:00Z" },
+          { id: "sp-default-1", name: "默认会话空间", kind: "default", status: "active", default_session_id: "sess-gw", icon: null, color: null, updated_at: "2026-11-24T09:30:00Z" },
           { id: "sp-normal-1", name: "公文整理", kind: "normal", status: "active", default_session_id: null, icon: "doc", color: "seal", updated_at: "2026-11-24T09:30:00Z" },
           { id: "sp-normal-2", name: "会议纪要专项", kind: "normal", status: "active", default_session_id: null, icon: "table", color: "blue", updated_at: "2026-11-23T09:30:00Z" },
         ],
@@ -270,60 +605,191 @@ const stub = {
     deleteMemory: () => ok({}),
     dream: () => ok({ ran: true }),
   },
+  // —— chat 域（T10~T12 新桥形状；成员与签名对齐 src/preload/index.ts）——
   chat: {
-    prepareDraft: (options?: { spaceId?: string; modelId?: string }) =>
-      Promise.resolve({ status: 200, ...options }),
-    ensureSession: (input: { draftId: string; spaceId?: string; modelId: string }) =>
-      Promise.resolve({ status: 200, session_id: "sess-stub", agent_id: "agent-stub" }),
-    modelConfig: (modelId: string) => Promise.resolve({ status: 200, body: {
-      config: { type: "uwork_gateway_credential", credential_id: "cred-stub", model: modelId, parameters: {} },
-    } }),
-    setModel: () => Promise.resolve({ status: 200, body: {
-      status: "applied", message: "切换成功，下一轮开始生效", effective: { model: "model-a" },
-    } }),
-    open: () => Promise.resolve({ ok: true }),
-    close: () => Promise.resolve({ ok: true }),
-    history: () => Promise.resolve({ status: 200, body: {
-      messages: [
-        { id: "m1", role: "user", content: "请整理这份会议纪要，并列出待办事项与责任处室。" },
-        { id: "m2", role: "assistant", content: [
-          { type: "thinking", thinking: "先识别文种、责任主体与时间要求，再按公文口径改写。", finished_at: "2026-11-24T09:31:00Z" },
-          { type: "tool_call", id: "t1", name: "Read", input: "{\"file_path\":\"/公文/会议纪要.md\"}", state: "success" },
-          { type: "tool_result", id: "t1", name: "Read", output: [{ type: "text", text: "已读取会议纪要，共 3 项待办。" }], state: "success" },
-          { type: "text", text: "## 会议纪要整理结果\n\n1. **政策口径核对**：综合处本周五前完成。\n2. **材料修订**：文档处同步更新附件。\n3. **归档入库**：办公室下周完成归档。\n\n> 本回复仅用于界面走查，不代表真实模型输出。" },
-        ] },
-        ...Array.from({ length: 10 }, (_, index) => [
-          { id: `u-${index}`, role: "user", content: `请补充第 ${index + 1} 条材料的整理口径。` },
-          { id: `a-${index}`, role: "assistant", content: [
-            { type: "text", text: `### 材料 ${index + 1}\n\n已按政务文档结构整理为“基本情况—主要问题—下一步安排”三段式。\n\n- 责任主体：综合处\n- 完成时限：本周五前\n- 需补充附件：原始记录与 revised 稿\n\n${"长文本用于验证阅读区滚动跟随与上翻不被拽回。".repeat(6)}` },
-          ] },
-        ]).flat(),
-      ],
-      event_cursor: null, is_running: false, has_more: false, model_id: "model-a",
-    } }),
-    send: (input: { sessionId?: string; draftId?: string }) => {
-      replyScript(input.sessionId ?? input.draftId ?? "sess-stub", "agent-stub");
-      return ok({ session_id: input.sessionId ?? "sess-stub", agent_id: "agent-stub", bind_status: 200 });
+    /** 单次幂等发送：新载荷（client_message_id/owner/payload）→ DispatchRecord，随后驱动模拟流。 */
+    send: (input: unknown): Promise<StubResult> => {
+      const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+      const payload = (typeof source.payload === "object" && source.payload !== null ? source.payload : {}) as Record<string, unknown>;
+      const clientMessageId = typeof source.client_message_id === "string" ? source.client_message_id : "";
+      const ownerType = source.owner_type === "session" ? "session" : "draft";
+      const ownerId = typeof source.owner_id === "string" ? source.owner_id : "";
+      const text = typeof payload.text === "string" ? payload.text : "";
+      if (clientMessageId === "" || text === "") {
+        return Promise.resolve({ status: 422, body: { detail: "send 载荷需含 UUID client_message_id、owner 与 payload(text/model_id)" } });
+      }
+      const session = ownerType === "session" && ownerId !== ""
+        ? ensureSession(ownerId, "")
+        : seedSession(
+            `sess-preview-${String(draftCounter + 1)}`,
+            text.length > 18 ? `${text.slice(0, 18)}…` : text,
+            "idle", [],
+          );
+      if (ownerType === "draft") draftCounter += 1;
+      runReplyScript(session, clientMessageId, text);
+      return Promise.resolve({ status: 200, body: dispatchRecord(clientMessageId, session) });
     },
-    interrupt: () => ok({ settled: true }),
-    onEvent: (fn: Listener) => {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    },
-    listSessions: () =>
-      Promise.resolve({
+    /** 快照安全投影（SafeSnapshot 形：messages 块数组/event_cursor/status/current_round 等；
+     * 在途轮按内核语义投出部分消息（§5.4），供重挂/切换对账后继续渲染）。 */
+    snapshot: (sessionId: string): Promise<StubResult> => {
+      const session = sessions.get(sessionId);
+      if (session === undefined) {
+        return Promise.resolve({ status: 404, body: { detail: "会话不存在" } });
+      }
+      const messages = [...session.messages];
+      const live = activeStreams.get(session.id);
+      if (live !== undefined && !live.finished) {
+        // 在途轮：无条件投出部分消息（含 client_message_id，重放 dispatch_started 可归并）
+        const liveBlocks = [...live.extraBlocks];
+        if (live.markdown !== "") {
+          liveBlocks.push({ type: "text", id: live.blockId, markdown: live.markdown, stream_state: "streaming" });
+        }
+        messages.push({
+          message_id: live.replyId,
+          role: "assistant",
+          blocks: liveBlocks,
+          client_message_id: live.clientMessageId,
+          lifecycle: "running",
+        });
+      }
+      const lifecycle = session.status === "running"
+        ? "running"
+        : session.status === "awaiting_confirmation" ? "awaiting_permission" : "completed";
+      return Promise.resolve({
         status: 200,
-        by_session: [
-          { session_id: "sess-stub", agent_id: "agent-stub", name: "省厅季度工作会议材料整理与待办跟踪", updated_at: "2026-11-24T09:30:00Z", status: "idle", model: "model-a" },
-          { session_id: "sess-d2", agent_id: "agent-stub", name: "通知口径改写", updated_at: "2026-11-24T09:20:00Z", status: "running", model: "model-a" },
-        ],
-        spaces: [{
-          space_id: "sp-normal-1", name: "公文整理", icon: "doc", color: "seal", sessions: [
-            { session_id: "sess-w1", agent_id: "agent-stub", name: "等待工具确认", updated_at: "2026-11-24T09:10:00Z", status: "awaiting_confirmation", model: "model-a" },
-            { session_id: "sess-w2", agent_id: "agent-stub", name: "处室周报合并", updated_at: "2026-11-24T09:00:00Z", status: "idle", model: "model-a" },
-          ],
-        }],
-      }),
+        body: {
+          session_id: session.id,
+          agent_id: session.agentId,
+          editing: false,
+          active_edit: null,
+          event_cursor: `cur-${session.id}`,
+          model_id: session.modelId,
+          reply_id: null,
+          lifecycle,
+          status: lifecycle,
+          current_round: null,
+          messages,
+          attachments: [],
+        },
+      });
+    },
+    /** 历史分页（同安全投影形状；sess-long 走更早池分页供 U-1 走查，其余会话分页返回空页）。 */
+    history: (input: { sessionId: string; before?: string; limit?: number }): Promise<StubResult> => {
+      if (input.sessionId !== "sess-long") {
+        return Promise.resolve({ status: 200, body: { messages: [], event_cursor: null, has_more: false } });
+      }
+      const before = typeof input.before === "string" ? input.before : null;
+      const index = before === null
+        ? sessLongHistoryPool.length
+        : sessLongHistoryPool.findIndex((message) => message.message_id === before);
+      const end = index < 0 ? sessLongHistoryPool.length : index;
+      const start = Math.max(0, end - 4);
+      return Promise.resolve({ status: 200, body: {
+        messages: sessLongHistoryPool.slice(start, end),
+        event_cursor: null,
+        has_more: start > 0,
+      } });
+    },
+    /** 轮次聚合读：桩返回 404（页面按离线不推断处理，不轮询上抛）。 */
+    getRound: (_sessionId: string, _replyId: string): Promise<StubResult> =>
+      Promise.resolve({ status: 404, body: { detail: "轮次不存在或已收口" } }),
+    /** 权限决定提交（一次提交；桩恒受理）。 */
+    resume: (input: { session_id: string; agent_id: string; reply_id: string; decisions: unknown[] }): Promise<StubResult> =>
+      Promise.resolve({ status: 200, body: { ok: true, dispatch_id: `disp-resume-${String(input.reply_id)}`, status: "accepted" } }),
+    /** 内核打断：在途模拟流按 interrupted 收口。 */
+    interrupt: (sessionId: string, _agentId: string): Promise<StubResult> => {
+      finalizeStream(sessionId, "interrupted");
+      return Promise.resolve({ status: 200, body: { settled: true } });
+    },
+    /** unknown 显式对账（页面当前未消费；桩返回既有受理记录形）。 */
+    reconcile: (clientMessageId: string): Promise<StubResult> => {
+      const session = sessions.get("sess-gw") ?? ensureSession("sess-gw", "");
+      return Promise.resolve({ status: 200, body: { ...dispatchRecord(clientMessageId, session), status: "accepted" } });
+    },
+    /** 重启后未完成发送核对：桩无待核对发送。 */
+    pendingDispatches: (_ownerType: "draft" | "session", _ownerId: string): Promise<StubResult> =>
+      Promise.resolve({ status: 200, body: { dispatches: [] } }),
+    /** 模型切换：只回 applied＋effective（凭据配置留在内核）。 */
+    setModel: (input: { sessionId: string; model_id: string }): Promise<StubResult> => {
+      const session = sessions.get(input.sessionId);
+      if (session !== undefined) session.modelId = input.model_id;
+      return Promise.resolve({
+        status: 200,
+        body: { status: "applied", message: "切换成功，下一轮开始生效", effective: { model: input.model_id } },
+      });
+    },
+    /** 后台官方 SSE 代际：响应头后返回 {ok, stream_id}（每次 open 新 stream_id，seq 重置）。 */
+    open: (input: { session_id: string; agent_id: string; after?: string | null }) => {
+      const session = ensureSession(input.session_id, input.agent_id);
+      streamCounter += 1;
+      session.streamId = `stream-${String(streamCounter)}`;
+      session.seq = 0;
+      return Promise.resolve({ ok: true, stream_id: session.streamId });
+    },
+    /** 登记 attach：冲刷 open~attachReady 缓冲（缓冲帧按新代际重放，页面代际门已放行）。 */
+    attachReady: (streamId: string) => {
+      const session = [...sessions.values()].find((item) => item.streamId === streamId);
+      const buffered = session !== undefined ? pendingFrames.get(session.id) : undefined;
+      if (session !== undefined && buffered !== undefined) {
+        pendingFrames.delete(session.id);
+        for (const item of buffered) {
+          emitFrame(session, item.frame);
+          item.onEmit?.();
+        }
+      }
+      return Promise.resolve({ ok: true, count: buffered?.length ?? 0 });
+    },
+    /** 关闭当前会话 relay：置空代际＝后续事件进入缓冲（重开后重放）。 */
+    close: (input: { sessionId: string }) => {
+      const session = sessions.get(input.sessionId);
+      if (session !== undefined) session.streamId = null;
+      return Promise.resolve({ ok: true });
+    },
+    /** 外链白名单（仅 http/https/mailto 由页面预检；桩直接确认）。 */
+    openExternal: (_url: string): Promise<StubResult> => Promise.resolve({ status: 200, body: { ok: true } }),
+    /** 侧栏两组列表（US-CLI-16）：main 返回 {status, ...view}（by_session/spaces 在顶层）。 */
+    listSessions: () => {
+      const bySession = [...sessions.values()]
+        .filter((session) => session.id !== "sess-perm")
+        .map((session) => ({
+          session_id: session.id, agent_id: session.agentId, name: session.name,
+          updated_at: "2026-11-24T09:30:00Z", status: session.status === "running" ? "running" : "idle",
+          model: session.modelId,
+        }));
+      const spaces = [{
+        space_id: "sp-normal-1", name: "公文整理", icon: "doc", color: "seal",
+        sessions: [...sessions.values()]
+          .filter((session) => session.id === "sess-perm")
+          .map((session) => ({
+            session_id: session.id, agent_id: session.agentId, name: session.name,
+            updated_at: "2026-11-24T09:10:00Z", status: session.status, model: session.modelId,
+          })),
+      }];
+      return Promise.resolve({ status: 200, by_session: bySession, spaces });
+    },
+    /** 安全事件订阅：注册 listener 返回退订函数（信封＝StreamEnvelope）。 */
+    onStream: (listener: StreamListener) => {
+      chatListeners.add(listener);
+      return () => chatListeners.delete(listener);
+    },
+  },
+  // —— 附件域（Task 9 形制；页面全为可选链调用，桩给空安全面）——
+  attachments: {
+    setOwner: () => Promise.resolve({ status: 200, body: { ok: true } }),
+    clearOwner: () => Promise.resolve({ status: 200, body: { ok: true } }),
+    pick: () => Promise.resolve({ status: 200, body: { canceled: true, attachment: null } }),
+    list: () => Promise.resolve({ status: 200, body: { attachments: [] } }),
+    validate: (attachmentId: string) => Promise.resolve({ status: 404, body: { attachment: null, detail: `附件不存在：${attachmentId}` } }),
+    remove: () => Promise.resolve({ status: 200, body: { ok: true, attachments: [] } }),
+    cleanupOwner: () => Promise.resolve({ status: 200, body: { ok: true } }),
+    confirmAdd: () => Promise.resolve({ status: 200, body: { ok: true, attachments: [] } }),
+    preview: () => Promise.resolve({ status: 404, body: { detail: "附件不存在" } }),
+    confirmPreview: () => Promise.resolve({ status: 404, body: { detail: "附件不存在" } }),
+    closePreview: () => Promise.resolve({ status: 200, body: { ok: true } }),
+    openSystem: () => Promise.resolve({ status: 404, body: { detail: "附件不存在" } }),
+    confirmSystemOpen: () => Promise.resolve({ status: 404, body: { detail: "附件不存在" } }),
+    grantPreviewNetwork: () => Promise.resolve({ status: 200, body: { ok: false, code: "ATTACHMENT_PREVIEW_DENIED" } }),
+    onChanged: () => () => {},
   },
   capabilities: {
     market: () =>

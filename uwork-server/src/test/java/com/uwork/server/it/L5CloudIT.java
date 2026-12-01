@@ -90,7 +90,7 @@ class L5CloudIT extends ItBase {
         upstream.setJsonBody("{\"id\":\"c\",\"choices\":[{\"message\":{\"role\":\"assistant\","
                 + "\"content\":\"hi\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10000,"
                 + "\"completion_tokens\":2000}}");
-        GatewayProvision.precheck(mvc, accessToken, "reply-l5-1", "spc000000010");
+        GatewayProvision.precheck(mvc, accessToken, "reply-l5-1", "sess-reply-l5-1", "spc000000010");
 
         String first = call("req-l5-1");
         assertThat(first).contains("\"content\":\"hi\"");
@@ -114,7 +114,7 @@ class L5CloudIT extends ItBase {
         // 充值不复活已停止旧轮：旧 reply 拒绝；新 reply 正常（下一轮）
         GatewayProvision.seedLot(jdbc, "lot0000l5b01", "account", accountId, "50", false);
         callExpectStatus("reply-l5-1", "req-l5-4", 409);
-        GatewayProvision.precheck(mvc, accessToken, "reply-l5-2", "spc000000011");
+        GatewayProvision.precheck(mvc, accessToken, "reply-l5-2", "sess-reply-l5-2", "spc000000011");
         String next = call2("reply-l5-2", "req-l5-5");
         assertThat(next).contains("\"content\":\"hi\"");
         assertThat(upstream.requestCount()).isEqualTo(2);
@@ -133,7 +133,7 @@ class L5CloudIT extends ItBase {
                 "data: {\"choices\":[{\"delta\":{\"content\":\"好\"}}]}\n\n",
                 "data: [DONE]\n\n"));
         GatewayProvision.seedLot(jdbc, "lot0000l5so1", "account", accountId, "50", false);
-        GatewayProvision.precheck(mvc, accessToken, "reply-l5-so", "spc000000010");
+        GatewayProvision.precheck(mvc, accessToken, "reply-l5-so", "sess-reply-l5-so", "spc000000010");
         MvcResult ok = mvc.perform(post(URL)
                         .header("Authorization", "Bearer " + gatewayToken)
                         .header("X-UWork-Reply-Id", "reply-l5-so")
@@ -165,7 +165,7 @@ class L5CloudIT extends ItBase {
     @Test
     void 零余额持令牌直调网关转发上游前拒绝() throws Exception {
         // 无批次（零余额）：预检可开轮（无余额拦截在守卫），网关在转发上游前拒绝
-        GatewayProvision.precheck(mvc, accessToken, "reply-l5-3", "spc000000012");
+        GatewayProvision.precheck(mvc, accessToken, "reply-l5-3", "sess-reply-l5-3", "spc000000012");
         callExpectStatus("reply-l5-3", "req-l5-6", 402);
         assertThat(upstream.requestCount()).isZero();
         Integer records = jdbc.queryForObject(
@@ -185,7 +185,7 @@ class L5CloudIT extends ItBase {
                 accountId,
                 period);
         GatewayProvision.seedLot(jdbc, "lot0000l5c01", "organization", "org000000002", "500", false);
-        GatewayProvision.precheck(mvc, accessToken, "reply-l5-4", "spc000000013");
+        GatewayProvision.precheck(mvc, accessToken, "reply-l5-4", "sess-reply-l5-4", "spc000000013");
         callExpectStatus("reply-l5-4", "req-l5-7", 402);
         assertThat(upstream.requestCount()).isZero();
     }
@@ -211,7 +211,7 @@ class L5CloudIT extends ItBase {
                 accountId,
                 prev);
         GatewayProvision.seedLot(jdbc, "lot0000l5d01", "organization", "org000000002", "500", false);
-        GatewayProvision.precheck(mvc, accessToken, "reply-l5-org", "spc000000013");
+        GatewayProvision.precheck(mvc, accessToken, "reply-l5-org", "sess-reply-l5-org", "spc000000013");
         // 轮次开自上月（跨月场景种子）
         jdbc.update(
                 "UPDATE business_settle_batch SET quota_period = ? WHERE reply_id = 'reply-l5-org'",

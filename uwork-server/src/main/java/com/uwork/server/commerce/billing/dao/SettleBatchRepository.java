@@ -9,7 +9,11 @@ import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-/** business_settle_batch 读写（§5.5.1：一轮仅一个批次；预检先建 open，close 只封账）。 */
+/**
+ * business_settle_batch 读写（§5.5.1：一轮仅一个批次；预检先建 open，close 只封账）。
+ * V10 轮契约扩列（2026-11-29 聊天窗口重设计）：session_id/execution_state/state_version/
+ * closing_since 随行读写；执行容量与释放以 execution_state 为准（§5.5.2-0 修订）。
+ */
 @Repository
 public class SettleBatchRepository {
 
@@ -21,23 +25,26 @@ public class SettleBatchRepository {
     }
 
     private static final String COLUMNS =
-            "reply_id, account_id, device_id, auth_session_id, space_id, owner_type, owner_id,"
-                    + " membership_version, quota_period, status, stop_reason, rate_version,"
-                    + " rules_version, rules_snapshot, pricing_snapshot, accrued_credits,"
-                    + " settled_credits, platform_covered_credits, finished_reason, opened_at,"
-                    + " expires_at, settled_at";
+            "reply_id, account_id, device_id, auth_session_id, session_id, space_id, owner_type,"
+                    + " owner_id, membership_version, quota_period, status, execution_state,"
+                    + " state_version, closing_since, stop_reason, rate_version, rules_version,"
+                    + " rules_snapshot, pricing_snapshot, accrued_credits, settled_credits,"
+                    + " platform_covered_credits, finished_reason, opened_at, expires_at,"
+                    + " last_activity_at, settled_at";
 
     public void insert(SettleBatchDO row) {
         jdbc.update(
                 "INSERT INTO business_settle_batch (reply_id, account_id, device_id, auth_session_id,"
-                        + " space_id, owner_type, owner_id, membership_version, quota_period, status,"
-                        + " rate_version, rules_version, rules_snapshot, pricing_snapshot, opened_at,"
-                        + " expires_at, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open',"
-                        + " ?, ?, ?, ?, ?, ?, ?)",
+                        + " session_id, space_id, owner_type, owner_id, membership_version,"
+                        + " quota_period, status, execution_state, state_version, rate_version,"
+                        + " rules_version, rules_snapshot, pricing_snapshot, opened_at, expires_at,"
+                        + " last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open',"
+                        + " 'running', 1, ?, ?, ?, ?, ?, ?, ?)",
                 row.replyId(),
                 row.accountId(),
                 row.deviceId(),
                 row.authSessionId(),
+                row.sessionId(),
                 row.spaceId(),
                 row.ownerType(),
                 row.ownerId(),
@@ -61,7 +68,7 @@ public class SettleBatchRepository {
                 .findFirst();
     }
 
-    /** 主体行锁下定位 open 批次（§5.5.2-1 同主体串行化锚内）。 */
+    /** 主体行锁下定位批次（§5.5.2-1 同主体串行化锚内；固定锁序 主体→轮次）。 */
     public Optional<SettleBatchDO> lockByReplyId(String replyId) {
         return jdbc.query(
                         "SELECT " + COLUMNS + " FROM business_settle_batch WHERE reply_id = ? FOR UPDATE",
@@ -71,22 +78,21 @@ public class SettleBatchRepository {
                 .findFirst();
     }
 
-    public int close(String replyId, String finishedReason, Instant settledAt) {
-        return jdbc.update(
-                "UPDATE business_settle_batch SET status = 'closed', finished_reason = ?,"
-                        + " settled_at = ?, last_activity_at = ? WHERE reply_id = ? AND status = 'open'",
-                finishedReason,
-                Timestamp.from(settledAt),
-                Timestamp.from(settledAt),
-                replyId);
-    }
-
-    /** 结束请求只进入 closing（T08 恢复-3）：拒绝新调用、在途收尾中，不二次扣减、不释放名额。 */
-    public int beginClosing(String replyId, String finishedReason, Instant at) {
+    /**
+     * 结束请求进入 closing（T08 恢复-3 ＋ 2026-11-29 轮契约修订）：同事务写 finished_reason、
+     * stop_reason（可空、COALESCE 保留既有停止位）、terminal 执行态、closing_since 与
+     * state_version+1——terminal 执行态即刻释放顶层执行名额（§5.5.2-0）。
+     * 仅 status='open' 时生效（重复 close 幂等：closing/closed 不再改写）。
+     */
+    public int beginClosing(String replyId, String finishedReason, String stopReason, Instant at) {
         return jdbc.update(
                 "UPDATE business_settle_batch SET status = 'closing', finished_reason = ?,"
-                        + " last_activity_at = ? WHERE reply_id = ? AND status = 'open'",
+                        + " stop_reason = COALESCE(?, stop_reason), execution_state = 'terminal',"
+                        + " closing_since = ?, state_version = state_version + 1, last_activity_at = ?"
+                        + " WHERE reply_id = ? AND status = 'open'",
                 finishedReason,
+                stopReason,
+                Timestamp.from(at),
                 Timestamp.from(at),
                 replyId);
     }
@@ -120,6 +126,37 @@ public class SettleBatchRepository {
                 replyId);
     }
 
+    /**
+     * 执行状态 CAS 转换（§5.6 execution-state 端点；2026-11-29 登记）：expected_state_version
+     * 必填，仅版本一致时写入目标执行态并 version+1；版本不匹配返回 0 行（调用方回读当前版本
+     * 返回 409）。容量转换失败置 waiting_admission 亦复用本 CAS。
+     */
+    public int transitionExecution(String replyId, String targetState, long expectedVersion) {
+        return jdbc.update(
+                "UPDATE business_settle_batch SET execution_state = ?,"
+                        + " state_version = state_version + 1 WHERE reply_id = ? AND state_version = ?",
+                targetState,
+                replyId,
+                expectedVersion);
+    }
+
+    /**
+     * open 租期超时原子收敛（§5.5.2-7 ＋ 2026-11-29 轮契约修订）：一条 UPDATE 同事务写
+     * stop_reason='expired'、finished_reason='interrupted'、terminal 执行态、closing 批次与
+     * closing_since/version+1——先入 closing 让在途调用经恢复扫描清算（零额也走统一收尾），
+     * 不再直接跳写 closed。
+     */
+    public int sweepExpiredOpen(String replyId, Instant at) {
+        return jdbc.update(
+                "UPDATE business_settle_batch SET status = 'closing', stop_reason = 'expired',"
+                        + " finished_reason = 'interrupted', execution_state = 'terminal',"
+                        + " closing_since = ?, state_version = state_version + 1, last_activity_at = ?"
+                        + " WHERE reply_id = ? AND status = 'open'",
+                Timestamp.from(at),
+                Timestamp.from(at),
+                replyId);
+    }
+
     public int touchActivity(String replyId, Instant at) {
         return jdbc.update(
                 "UPDATE business_settle_batch SET last_activity_at = ? WHERE reply_id = ?",
@@ -138,15 +175,15 @@ public class SettleBatchRepository {
     }
 
     /**
-     * 顶层执行占用数（§5.5.2-0；T06 守卫-3；T08 恢复-3）：open/closing、未停止且租期未过的轮
-     * ＝占用一个 max_concurrent_runs 名额（closing 不得提前释放）；停止位/封账/租期过期即释放
-     * （过期轮由恢复任务收敛行状态，名额不被无限 lease 拖住）。调用方须持主体行锁（预检事务内）。
+     * 顶层执行占用数（§5.5.2-0 2026-11-29 修订）：只计 execution_state='running' 且租期未过的轮
+     * ＝占用一个 max_concurrent_runs 名额；转 awaiting_permission/waiting_admission/terminal 即
+     * 释放（容量不是财务预占，崩溃残留随 expires_at 过期释放）。调用方须持主体行锁。
      */
     public int countOccupied(String ownerType, String ownerId, Instant now) {
         Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_settle_batch"
-                        + " WHERE owner_type = ? AND owner_id = ? AND status IN ('open', 'closing')"
-                        + " AND stop_reason IS NULL AND expires_at >= ?",
+                        + " WHERE owner_type = ? AND owner_id = ? AND execution_state = 'running'"
+                        + " AND expires_at >= ?",
                 Integer.class,
                 ownerType,
                 ownerId,
@@ -163,20 +200,25 @@ public class SettleBatchRepository {
                 rs.getString(5),
                 rs.getString(6),
                 rs.getString(7),
-                rs.getInt(8) == 0 && rs.wasNull() ? null : rs.getInt(8),
-                rs.getString(9),
+                rs.getString(8),
+                rs.getInt(9) == 0 && rs.wasNull() ? null : rs.getInt(9),
                 rs.getString(10),
                 rs.getString(11),
-                rs.getInt(12),
-                rs.getInt(13),
-                rs.getString(14),
+                rs.getString(12),
+                rs.getLong(13),
+                rs.getTimestamp(14) == null ? null : rs.getTimestamp(14).toInstant(),
                 rs.getString(15),
-                rs.getBigDecimal(16),
-                rs.getBigDecimal(17),
-                rs.getBigDecimal(18),
+                rs.getInt(16),
+                rs.getInt(17),
+                rs.getString(18),
                 rs.getString(19),
-                rs.getTimestamp(20).toInstant(),
-                rs.getTimestamp(21).toInstant(),
-                rs.getTimestamp(22) == null ? null : rs.getTimestamp(22).toInstant());
+                rs.getBigDecimal(20),
+                rs.getBigDecimal(21),
+                rs.getBigDecimal(22),
+                rs.getString(23),
+                rs.getTimestamp(24).toInstant(),
+                rs.getTimestamp(25).toInstant(),
+                rs.getTimestamp(26) == null ? null : rs.getTimestamp(26).toInstant(),
+                rs.getTimestamp(27) == null ? null : rs.getTimestamp(27).toInstant());
     }
 }

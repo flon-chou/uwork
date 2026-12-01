@@ -119,7 +119,7 @@ BYOK 出口必需头：`X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byok
 - 本地接口：`GET／POST /v1/custom-models`、`PATCH／DELETE /v1/custom-models/{id}`、`PUT /v1/custom-models/{id}/secret`（仅内存）。新增内核错误码 `CUSTOM_MODEL_NOT_FOUND`（404）、`CUSTOM_MODEL_SECRET_MISSING`（409，主进程尚未推送密钥）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409，凭证实例已被其他自定义模型占用）。
 - `GET /v1/models` 追加启用的自定义模型：`model_id = custom:<id>`、`source = "custom"`、`credential_id`、`credential_type`、`upstream_model`、`context_size`、`supports_thinking`；`slider_bounds` 按声明的上下文窗口推导；`price = null`；`display_group = "自定义"`。
 - 会话模型配置：`{type: <凭证类型>, credential_id, model: <上游模型名>, parameters: {}}`，由主进程在用户选择自定义模型时组装。
-- 免计费轮：`POST /v1/chat/{session_id}/round` 识别 `custom:` 前缀后本地登记 `billable=false` 的轮，不调云端预检；`BillingRoundMiddleware` 对免计费轮跳过逐调用守卫与封账；会话入口门因有在途轮放行。
+- 免计费轮（2026-11-29 聊天窗口重设计修订：单次 send，旧 `/round` 开轮端点已删）：`POST /v1/chat/send` 识别 `model_id` 的 `custom:` 前缀后以官方 `reply_id` 本地登记 `billable=false` 的轮，不调云端预检；`BillingRoundMiddleware` 对免计费轮跳过逐调用守卫与封账；发送无入口门，免计费轮不占用计费容量。
 - 偏好：`PreferenceMiddleware` 对 BYOK 模型以 `custom:<id>` 为键取偏好；思考档位沿用默认映射。
 - 哨兵测试补登 `AnthropicCredential` 的符号面，并核对 `AnthropicChatModel` 的既有登记。
 

@@ -195,11 +195,15 @@ public final class GatewayProvision {
         }
     }
 
-    public static void precheck(MockMvc mvc, String access, String replyId, String spaceId) throws Exception {
+    /** 预检（§5.6 2026-11-29 登记：session_id 必填；model_id 固定 deepseek-chat IT 夹具）。 */
+    public static void precheck(
+            MockMvc mvc, String access, String replyId, String sessionId, String spaceId)
+            throws Exception {
         mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", "Bearer " + access)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"" + replyId + "\",\"space_id\":\"" + spaceId
+                        .content("{\"reply_id\":\"" + replyId + "\",\"session_id\":\"" + sessionId
+                                + "\",\"space_id\":\"" + spaceId
                                 + "\",\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isOk());
     }

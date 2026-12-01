@@ -3,10 +3,9 @@ import {
   SettingOutlined, TeamOutlined,
 } from "@ant-design/icons";
 import { message } from "antd";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { useAuthStore } from "../authStore";
-import { useChatDraft } from "../useChatDraft";
 import { useOrgMe } from "../queries/identity";
 import { useSidebarCollapsed } from "../queries/settings";
 import { navigationItems, type RouteIcon } from "../routes";
@@ -49,9 +48,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const email = useAuthStore((session) => session?.email ?? "");
   const displayName = useAuthStore((session) => session?.displayName ?? "");
   const memoryOnly = useAuthStore((session) => session?.sessionPersistence === "memory_only");
-  const startDraft = useChatDraft();
   const location = useLocation();
   const navigate = useNavigate();
+  // 新会话＝导航到聊天工作台草稿视图；pending 守卫与草稿收起由 ChatWorkspace/useActiveChat 处理（§6.2）
+  const startDraft = useCallback(() => {
+    navigate("/chat");
+  }, [navigate]);
   const lastAppRoute = useRef("/");
   const inSettings = location.pathname.startsWith("/settings");
   const { data: persistedCollapsed } = useSidebarCollapsed();
@@ -76,7 +78,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
         event.preventDefault();
-        void startDraft();
+        startDraft();
       }
     };
     window.addEventListener("keydown", onKeyDown);

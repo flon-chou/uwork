@@ -584,7 +584,7 @@ class PersonalSubscriptionIT extends ItBase {
         mvc.perform(post("/api/v1/billing/rounds")
                         .header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reply_id\":\"rep-ms-zero\",\"space_id\":\"spc000ms0001\","
+                        .content("{\"reply_id\":\"rep-ms-zero\",\"session_id\":\"sess-rep-ms-zero\",\"space_id\":\"spc000ms0001\","
                                 + "\"model_id\":\"deepseek-chat\"}"))
                 .andExpect(status().isOk()); // 预检登记（准入在守卫）
         assertThatThrownBy(() -> guard.admitCall("rep-ms-zero", "req-ms-zero-1"))

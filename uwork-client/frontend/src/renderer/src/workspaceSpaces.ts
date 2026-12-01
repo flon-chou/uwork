@@ -20,6 +20,8 @@ function parseSpaceRows(
       icon: typeof row.icon === "string" ? row.icon : null,
       color: typeof row.color === "string" ? row.color : null,
       updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
+      // 内核透传计数（含已归档会话，§14.6 删除确认口径）；缺字段保持 undefined 走兜底文案
+      session_count: typeof row.session_count === "number" ? row.session_count : undefined,
     }))
     .filter((row) => row.id !== "" && statuses.has(row.status));
 }

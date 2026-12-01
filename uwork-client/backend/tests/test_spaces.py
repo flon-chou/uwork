@@ -20,7 +20,6 @@ import inspect
 import shutil
 import sqlite3
 import threading
-from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,7 +31,6 @@ from fastapi import FastAPI
 from uwork_kernel.app import build_app
 from uwork_kernel.identity import sign_ticket
 from uwork_kernel.spaces import (
-    SPACE_DELETE_FORBIDDEN,
     SPACE_EXECUTION_ROOT_UNAVAILABLE,
     SPACE_FOLDER_DUPLICATE,
     SPACE_FOLDER_IN_USE,
@@ -198,6 +196,49 @@ def test_sidebar_bindings_listing(
             assert space_of[s2] == space.id
             assert stack.manager.get_space(space_of[s1]).kind == "default"
             assert len(rows) == 2
+    finally:
+        probe._stop_server(stack.server)
+
+
+def test_spaces_projection_session_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P2-1（T18 复审）：GET /v1/spaces 投影附 session_count（§14.6 删除确认口径）。
+
+    口径＝空间删除 _session_ids 同一集合：business_space_session 全部绑定行，
+    含 archived_at 非空的已归档会话（归档入口弹窗文案据此显示任务数，不低估）；
+    PATCH/POST 单对象响应同步注入；空空间计 0。
+    """
+    stack = _setup(tmp_path, monkeypatch)
+    try:
+        with _client(stack) as c:
+            empty = stack.manager.create_space("空空间")
+            multi = stack.manager.create_space("多会话空间")
+            _agent1_id, s1 = _official_session(c, "会话一")
+            _agent2_id, s2 = _official_session(c, "会话二")
+            _agent3_id, s3 = _official_session(c, "会话三")
+            for sid in (s1, s2, s3):
+                bound = c.post(f"/v1/sessions/{sid}/bind", json={"space_id": multi.id})
+                assert bound.status_code == 200, bound.text
+            archived = c.post(f"/v1/sessions/{s3}/archive")
+            assert archived.status_code == 204, archived.text
+
+            listed = c.get("/v1/spaces")
+            assert listed.status_code == 200, listed.text
+            rows = {row["id"]: row for row in listed.json()["spaces"]}
+            assert rows[empty.id]["session_count"] == 0
+            # 3＝两活跃＋一已归档（删除口径含归档，不低估）
+            assert rows[multi.id]["session_count"] == 3
+
+            patched = c.patch(
+                f"/v1/spaces/{multi.id}", json={"name": "多会话空间·改名"}
+            )
+            assert patched.status_code == 200, patched.text
+            assert patched.json()["session_count"] == 3
+
+            created = c.post("/v1/spaces", json={"name": "新建空间"})
+            assert created.status_code == 200, created.text
+            assert created.json()["session_count"] == 0
     finally:
         probe._stop_server(stack.server)
 
@@ -440,36 +481,44 @@ def test_a02_3_active_space_limit_20(
         probe._stop_server(stack.server)
 
 
-def test_a02_4_default_space_delete_forbidden_normal_recycle_bin(
+def test_a02_4_recycle_bin_retired_default_space_archive_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """a02-4 负例：默认空间不可删除只可归档；普通空间删除进 30 天回收站、同名可重建。"""
+    """a02-4（§8.15 退役回写）：30 天回收站作废——软删方法/常量删除、不写墓碑列；
+    默认空间只可归档；空间/任务永久删除统一走 §8.15 删除端点（test_spaces_delete）。"""
     stack = _setup(tmp_path, monkeypatch)
     try:
+        # 旧软删路径整体退役：manager 方法与 30 天常量不再存在
+        assert not hasattr(stack.manager, "delete_space")
+        from uwork_kernel.spaces_crud import SpaceCrudManager
+
+        assert not any(
+            "PURGE" in name for name in vars(SpaceCrudManager)
+        )
+
         with _client(stack) as c:
             _agent_id, s1 = _official_session(c, "会话")
             bound = c.post(f"/v1/sessions/{s1}/bind", json={})
             assert bound.status_code == 200, bound.text
             default_id = bound.json()["space_id"]
-        with pytest.raises(SpaceError) as forbidden:
-            stack.manager.delete_space(default_id)
-        assert forbidden.value.code == SPACE_DELETE_FORBIDDEN
 
-        space = stack.manager.create_space("回收站空间")
-        stack.manager.delete_space(space.id)
+            # 默认空间只可归档（§8.6 保留语义）；归档后列表默认过滤
+            archived = c.patch(f"/v1/spaces/{default_id}", json={"archived": True})
+            assert archived.status_code == 200, archived.text
+            assert archived.json()["status"] == "archived"
+            listed_ids = {row["id"] for row in c.get("/v1/spaces").json()["spaces"]}
+            assert default_id not in listed_ids
+
+        # 归档路径不写软删墓碑列（迁移已清空，新代码不再写入）
         with sqlite3.connect(stack.platform_db) as conn:
             row = conn.execute(
-                "SELECT deleted_at, purge_after FROM business_space WHERE id=?",
-                (space.id,),
+                "SELECT deleted_at, purge_after, status FROM business_space WHERE id=?",
+                (default_id,),
             ).fetchone()
-        assert row is not None and row[0] is not None
-        purge_gap = datetime.fromisoformat(str(row[1])) - datetime.fromisoformat(str(row[0]))
-        assert purge_gap == timedelta(days=30)
-        # 删除后可重建同名（部分索引只统计未删除行）；列表不含已删除行
-        rebuilt = stack.manager.create_space("回收站空间")
-        assert rebuilt.id != space.id
-        listed_ids = {row.id for row in stack.manager.list_spaces()}
-        assert space.id not in listed_ids and rebuilt.id in listed_ids
+        assert row == (None, None, "archived")
+        # 同名可重建（部分索引只统计未删除行；归档行不占活跃名）
+        rebuilt = stack.manager.create_space("新建空间")
+        assert rebuilt.id != default_id
     finally:
         probe._stop_server(stack.server)
 

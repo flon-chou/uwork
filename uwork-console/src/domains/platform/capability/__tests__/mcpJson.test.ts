@@ -1,4 +1,4 @@
-// parseMcpJson 纯逻辑定向测试（Task 19）：mcpServers 包裹/键名回填/transport 归一/密钥值丢弃。
+// parseMcpJson 纯逻辑定向测试：mcpServers 包裹/键名回填/transport 归一/密钥值丢弃。
 
 import {describe, expect, it} from 'vitest';
 import {parseMcpJson} from '../McpRegisterModal';

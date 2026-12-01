@@ -318,3 +318,14 @@ export function importManualMcp(
     headers: {'Idempotency-Key': idempotencyKey},
   });
 }
+
+/** 连接器分类补录（§3.17 编辑信息端点；编辑连接弹窗的分类入口，null＝未分类）。 */
+export function updateConnectorCategory(
+  capabilityId: string,
+  categoryCode: string | null,
+): Promise<Capability> {
+  return request(`/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/info`, {
+    method: 'PUT',
+    body: {category_code: categoryCode},
+  });
+}

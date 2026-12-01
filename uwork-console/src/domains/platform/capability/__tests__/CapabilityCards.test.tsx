@@ -89,6 +89,15 @@ describe('CapabilityCards', () => {
     expect(screen.getAllByText('需授权')).toHaveLength(1);
   });
 
+  it('连接器卡片 foot 提供编辑连接入口（其他类型不渲染）', () => {
+    renderCard({...capability, kind: 'connector'});
+    expect(screen.getByRole('button', {name: '编辑连接'})).toBeInTheDocument();
+
+    renderCard({...capability, kind: 'skill'});
+    // 两张卡同屏时仅连接器卡有「编辑连接」
+    expect(screen.getAllByRole('button', {name: '编辑连接'})).toHaveLength(1);
+  });
+
   it('新建卡使用固定类型文案', async () => {
     const onClick = vi.fn();
     render(<CapabilityNewCard kind="connector" onClick={onClick} />);

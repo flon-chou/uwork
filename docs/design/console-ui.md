@@ -497,7 +497,7 @@ uwork-console/src/
 | 视觉/IA/概览/形态重设计 | **本文 v5 已定义，实施待批** | 深海蓝主题、三页标杆与能力第三方流程已回写；未获开工授权前不改生产代码 |
 | 能力包契约 | **已统一，待实施** | `capability.json` + 类型入口文件；服务端扫描、第三方转换与客户端安装共用同一结构 |
 | 能力图标 | **目标契约已登记** | `capability_json.icon_key` + 本地注册表 + 类型默认图标；无需新增业务表字段 |
-| 第三方来源与幂等 | **目标结构已登记，待迁移** | `business_capability.source_*`、来源/名称唯一键与 `business_capability_import_request`；目标迁移 V10，实施时新增 SQL |
+| 第三方来源与幂等 | **目标结构已登记，待迁移** | `business_capability.source_*`、来源/名称唯一键与 `business_capability_import_request`；目标迁移 V12，实施时新增 SQL |
 | 技能第三方同步 | **目标契约已登记，未实现** | software-design §3.17；实施前完成后端代理、包转换、扫描、幂等与逐项结果 |
 | 连接器第三方导入 | **目标契约已登记，未实现** | software-design §3.17；只生成 `key_ref`，密钥走客户端钥匙串 |
 | 客户端钥匙串桥 | **blocker** | 主进程 `secret_fetch`、授权界面、key_ref 轮换/撤销未完成前，不开放连接器第三方可用入口 |

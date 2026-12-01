@@ -331,7 +331,7 @@ business_space、business_space_folder、business_space_session、business_space
 | `V7__byok_call_record.sql` | 新增 `business_byok_call_record`，只记 BYOK 用量，不进轮次、账务、结算与中断清扫（[BYOK 设计](byok-and-experience-redesign-2026-11.md) §4.1） |
 | `V8__default_window_tokens.sql` | 删除 `business_model_overlay.default_window_ratio`；默认窗口改由客户端按官方卡 `context_size` 计算 tokens（§9.4），服务端不下发，不迁移、不覆盖用户既有 `window_tokens` 偏好 |
 
-下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V10__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。框架表 `flyway_schema_history` 的豁免见 §2.8。
+下列 DDL 为非商业化域的目标态镜像；商业化域以 V5＋V6 落地后的 §2.7.1.1 与下列目标表为准。改表一律新增 `V{n}__x.sql` 迁移，**已应用迁移不得修改**（`flyway_schema_history` 校验和即变更记录；开发期净库重建走 `make cloud-db-reset`，迁移冒烟门禁=`CloudSchemaIT`）。能力来源字段与 `business_capability_import_request` 的目标迁移为 `V12__capability_external_source.sql`；若实施前迁移号变化顺延，本次设计不创建或修改 SQL 文件。框架表 `flyway_schema_history` 的豁免见 §2.8。
 
 ```sql
 -- 前置：CREATE DATABASE uwork CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;

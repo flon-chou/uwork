@@ -122,8 +122,8 @@ export function PermissionCard({ blocks, submitting = false, onSubmit, onInterru
                   </Button>
                   <Button
                     size="small"
-                    danger
                     type="primary"
+                    className="uw-permission-allow"
                     aria-pressed={decided === true ? true : undefined}
                     aria-label={`允许一次 ${block.title}`}
                     onClick={() => decide(block, true)}

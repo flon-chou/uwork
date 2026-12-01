@@ -1,7 +1,8 @@
 /** 快照/历史安全投影（聊天窗口重设计 Task 10；设计 §5.4/§7.3）。
 
 内核 snapshot/history 保持官方原始结构，本模块是它们进 renderer 前的唯一投影：
-- 剥离历史 tool input/result 正文与绝对路径（复用 chat-event-projection 同规则）；
+- 工具输入摘要为截断披露（目标值/正文类参数截断）；权限请求摘要维持脱敏口径；
+  历史 tool_result 正文随块回传（字节上限，界面行点击展开）；绝对路径不进附件字段；
 - ASKING 工具 → permission pending 块；tool_call/tool_result 按 id 合并成 tool 块；
 - 附件按 business_chat_attachment_ref 的 source block 关联；附件元数据只留安全
   字段（real_path/device_id/file_identity 不出 main）；
@@ -11,7 +12,9 @@
 
 import { createHash } from "node:crypto";
 import {
+  maskedToolInputSummary,
   requestDigestOf,
+  toolResultTextOf,
   toolRisk,
   toolScope,
   toolTitle,
@@ -122,7 +125,8 @@ function permissionBlock(call: Record<string, unknown>, replyId: string): SafeBl
     tool_call_id: call.id,
     permission_request_id: sha256Hex(`${replyId}${String(call.id ?? "")}${digest}`),
     title: toolTitle(name),
-    summary: summarizeToolInput(name, input),
+    // 红线：权限卡摘要维持脱敏（执行链摘要才走截断披露）
+    summary: maskedToolInputSummary(name, input),
     risk: toolRisk(name),
     scope: toolScope(name),
     request_digest: digest,
@@ -159,9 +163,11 @@ function toolBlockOf(
     state: callStateOf(call.state),
   };
   if (result !== null) {
-    // 结果只留状态与脱敏摘要；output 正文/路径不投递
+    // 结果状态＋正文（字节上限；历史展开与活流同一展示口径）
     block.state = typeof result.state === "string" ? result.state : block.state;
     block.result_summary = toolResultSummary(typeof result.state === "string" ? result.state : undefined);
+    const resultText = toolResultTextOf(result.output);
+    if (resultText !== "") block.result_text = resultText;
   }
   return block;
 }

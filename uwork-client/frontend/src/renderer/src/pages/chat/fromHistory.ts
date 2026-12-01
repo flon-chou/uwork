@@ -114,6 +114,7 @@ function toBlock(raw: SafeHistoryBlock): ChatBlock {
         summary: str(raw.summary),
         state: str(raw.state) || "pending",
         ...(str(raw.result_summary) !== "" ? { result_summary: str(raw.result_summary) } : {}),
+        ...(str(raw.result_text) !== "" ? { result_text: str(raw.result_text) } : {}),
       };
     case "permission":
       return {

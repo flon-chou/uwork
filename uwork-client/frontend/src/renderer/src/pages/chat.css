@@ -273,6 +273,17 @@
   color: var(--uw-status-error-text);
   background: var(--uw-status-error-bg);
 }
+/* 允许一次：红色主按钮（不挂 antd danger——危险动作须经 DangerButton 的守卫口径） */
+.uw-permission-allow.ant-btn-primary {
+  background: var(--uw-status-error-icon);
+  border-color: var(--uw-status-error-icon);
+  color: var(--uw-text-on-status);
+}
+.uw-permission-allow.ant-btn-primary:not(:disabled):hover {
+  background: var(--uw-status-error-text);
+  border-color: var(--uw-status-error-text);
+  color: var(--uw-text-on-status);
+}
 
 /* 轮次账本：气泡内弱文字，无跳转链接 */
 .uw-round-summary {
@@ -330,19 +341,112 @@
   max-width: 100%;
   min-width: 0;
 }
-/* 思考块容器：弱描边＋弱底色，折叠条与正文同节奏（官方折叠原语，不加嵌套） */
-.uw-chat .ant-think {
+/* —— 执行链折叠组（2026-12-01 整改轮；替代 Think/ThoughtChain） —— */
+.uw-step-group {
   max-width: 100%;
+  min-width: 0;
   padding: var(--uw-space-1) var(--uw-space-2);
   border: 1px solid var(--uw-border-subtle);
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-subtle);
 }
-/* 工具链单步卡：宽度约束（圆角描边沿官方默认，不改结构） */
-.uw-chat .ant-thought-chain,
-.uw-chat .ant-thought-chain-item {
-  max-width: 100%;
+.uw-step-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--uw-text-secondary);
+  font: inherit;
+  font-size: var(--uw-text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.uw-step-group-head:hover {
+  color: var(--uw-text-primary);
+}
+.uw-step-chevron {
+  flex: none;
+  color: var(--uw-text-quaternary);
+}
+.uw-step-group-title {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uw-step-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--uw-space-1);
+}
+.uw-step-item {
+  min-width: 0;
+}
+.uw-step-row {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-1);
+  width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--uw-text-secondary);
+  font: inherit;
+  font-size: var(--uw-text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.uw-step-row:hover {
+  color: var(--uw-text-primary);
+}
+.uw-step-icon {
+  display: inline-flex;
+  flex: none;
+  font-size: var(--uw-text-xs);
+}
+.uw-step-icon.is-running { color: var(--uw-action-primary); }
+.uw-step-icon.is-success { color: var(--uw-status-success-icon); }
+.uw-step-icon.is-error { color: var(--uw-status-error-icon); }
+.uw-step-icon.is-muted { color: var(--uw-text-tertiary); }
+.uw-step-label {
+  flex: none;
+  color: var(--uw-text-secondary);
+}
+.uw-step-sep {
+  flex: none;
+  color: var(--uw-text-quaternary);
+}
+.uw-step-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uw-text-tertiary);
+}
+.uw-step-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  margin: 2px 0 var(--uw-space-1) calc(var(--uw-space-3) + var(--uw-space-1));
+}
+.uw-step-code {
+  max-width: 100%;
+  max-height: 240px;
+  margin: 0;
+  padding: var(--uw-space-2);
+  overflow: auto;
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-bg-container);
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 /* markdown 渲染面：不越阅读列（min-width:0 允许代码/表格内滚收缩） */
 .uw-chat .x-markdown {

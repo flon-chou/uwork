@@ -52,6 +52,8 @@ export interface ToolBlock {
   summary: string;
   state: string;
   result_summary?: string;
+  /** 结果正文（2026-12-01 整改轮：字节上限内投递，行点击展开；权限卡不投递）。 */
+  result_text?: string;
 }
 
 export interface PermissionBlock {
@@ -93,6 +95,95 @@ export type ChatBlock =
   | PermissionBlock
   | AttachmentBlock
   | NoticeBlock;
+
+// —— 执行链轮聚合（2026-12-01 整改轮；设计 §5.3） ——
+
+/** 一轮组内行（thinking/text/tool 三类；text 行为中间回复「已回复」）。 */
+export type RoundStepKind = "thinking" | "text" | "tool";
+
+export interface ChatRound<B extends { type: string } = ChatBlock> {
+  key: string;
+  steps: Array<{ kind: RoundStepKind; block: B }>;
+  toolCount: number;
+  failedToolCount: number;
+}
+
+/** 渲染段：round＝折叠组；flat＝最终回复等原位平铺块。 */
+export type RoundSegment<B extends { type: string } = ChatBlock> =
+  | { kind: "round"; round: ChatRound<B> }
+  | { kind: "flat"; block: B };
+
+function toolResultArrived(block: { type: string; [key: string]: unknown }): boolean {
+  if (typeof block.result_summary === "string") return true;
+  const state = typeof block.state === "string" ? block.state : "";
+  return state !== "" && state !== "running" && state !== "pending" && state !== "asking";
+}
+
+/**
+ * 轮结构聚合（纯函数）：一轮＝[thinking…][text…][tool…]；切轮＝tool_result 批次后的
+ * 首个 thinking/text 块。含工具的轮其 text 为中间回复入组；无工具的 text（末轮最终回复）
+ * 平铺；纯思考轮成组（组头「已思考」）。运行中当前轮随块到达自然演进：text 先平铺，
+ * 该轮出现 tool_call 后自动降级入组。
+ */
+export function deriveRounds<B extends { type: string; id?: string }>(blocks: B[]): RoundSegment<B>[] {
+  const segments: RoundSegment<B>[] = [];
+  let buffer: Array<{ kind: RoundStepKind; block: B }> = [];
+
+  const pushRound = (steps: Array<{ kind: RoundStepKind; block: B }>): void => {
+    const tools = steps.filter((step) => step.kind === "tool");
+    if (tools.length === 0 && !steps.some((step) => step.kind === "thinking")) {
+      for (const step of steps) segments.push({ kind: "flat", block: step.block });
+      return;
+    }
+    segments.push({
+      kind: "round",
+      round: {
+        key: `round_${String(steps[0]?.block.id ?? segments.length)}`,
+        steps,
+        toolCount: tools.length,
+        failedToolCount: tools.filter((step) => (step.block as { state?: unknown }).state === "error").length,
+      },
+    });
+  };
+
+  const flush = (): void => {
+    if (buffer.length === 0) return;
+    if (buffer.some((step) => step.kind === "tool")) {
+      pushRound(buffer);
+    } else {
+      // 无工具：thinking 连续段成组，text 平铺（保持块序）
+      let thinkingRun: Array<{ kind: RoundStepKind; block: B }> = [];
+      for (const step of buffer) {
+        if (step.kind === "thinking") {
+          thinkingRun.push(step);
+        } else {
+          if (thinkingRun.length > 0) {
+            pushRound(thinkingRun);
+            thinkingRun = [];
+          }
+          segments.push({ kind: "flat", block: step.block });
+        }
+      }
+      if (thinkingRun.length > 0) pushRound(thinkingRun);
+    }
+    buffer = [];
+  };
+
+  for (const block of blocks) {
+    if (block.type === "thinking" || block.type === "text") {
+      const cut = buffer.some((step) => step.kind === "tool" && toolResultArrived(step.block as { type: string; [key: string]: unknown }));
+      if (cut) flush();
+      buffer.push({ kind: block.type, block });
+    } else if (block.type === "tool") {
+      buffer.push({ kind: "tool", block });
+    } else {
+      flush();
+      segments.push({ kind: "flat", block });
+    }
+  }
+  flush();
+  return segments;
+}
 
 export type ChatTransport = "connected" | "reconnecting" | "offline" | "closed";
 
@@ -348,6 +439,7 @@ export function applyMessageEnvelope(message: ChatMessage, envelope: StreamEnvel
       patchBlock(index, {
         state: typeof event.state === "string" ? event.state : (blocks[index] as ToolBlock).state,
         result_summary: typeof event.summary === "string" ? event.summary : "",
+        result_text: typeof event.result_text === "string" ? event.result_text : "",
       });
       break;
     }

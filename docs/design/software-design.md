@@ -1241,7 +1241,7 @@ CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id �
   expires_at TEXT,
   local_version INTEGER NOT NULL DEFAULT 1,  -- 本地执行版本（术语表 A.2.4）：本地状态 CAS 轴，每次状态更新递增；与云端 state_version 不同轴，互不充当对方 CAS 值
   worked_ms INTEGER NOT NULL DEFAULT 0,     -- 净执行时长累计毫秒（术语表 A.2.4，2026-12-01 五轮反馈登记）：挂起等待不计，user_version=2 迁移段新增
-  segment_started_at TEXT,                  -- 当前段起点墙钟（live 投影用；轮非挂起中为 NULL），user_version=2 迁移段新增
+  segment_started_at TEXT,                  -- 当前段起点墙钟（执行段内为段起点；段外挂起/终态为 NULL），user_version=2 迁移段新增
   close_intent TEXT,                        -- 统一封账（RoundCloseCoordinator）意图标记；batch unknown 不可达时保留
   close_finished_reason TEXT,
   started_at TEXT NOT NULL,

@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
-import hashlib
-from typing import Any, Final, NamedTuple
+from typing import Any, Final
 
 import httpx
-from agentscope.message import Msg, TextBlock
 
 from uwork_kernel.identity import sign_ticket
 from uwork_kernel.model_config import platform_credential_data
+
+# re-export（既有 import 面稳定；冗余别名形式防 ruff 误删）
+from uwork_kernel.official_messages import (
+    AttachmentRefMeta as AttachmentRefMeta,
+)
+from uwork_kernel.official_messages import (
+    attachment_ref_text as attachment_ref_text,
+)
+from uwork_kernel.official_messages import (
+    user_message as user_message,
+)
 from uwork_kernel.permission_gate import INTERNAL_MODE_KEY, MODE_INTERNAL_HEADER
 from uwork_kernel.runtime_auth import GATEWAY_TOKEN_PLACEHOLDER
 
@@ -314,57 +323,6 @@ def _chat_config(config: dict[str, Any]) -> dict[str, Any]:
         "model_class": str(config.get("model_class", "")),
         "parameters": dict(config.get("parameters", {})),
     }
-
-
-class AttachmentRefMeta(NamedTuple):
-    """发送期附件结构行元数据（投影契约见设计 §8.1：裸 id 文本行）。"""
-
-    attachment_id: str
-    name: str
-    mime: str
-    size: int
-
-
-def attachment_ref_text(meta: AttachmentRefMeta) -> str:
-    """附件投影单口径文本行（2026-12-01 五轮反馈裁定；裸 id，无前缀）。"""
-    return (
-        f"[附件] {meta.name}（attachment_id={meta.attachment_id}，"
-        f"{meta.mime}，{meta.size} 字节）"
-    )
-
-
-def user_message(
-    client_message_id: str,
-    text: str,
-    attachments: list[AttachmentRefMeta],
-) -> tuple[dict[str, Any], dict[str, str]]:
-    """用户消息构造：附件结构文本行＋显式 attachment_id→block_id 映射。
-
-    模型侧文本＝裸 id 结构行（`[附件] {name}（attachment_id=…，…）`）；
-    块 ID 保留 `attref_<attachment_id>`（UI 真源＝ref 表按块 ID 关联，
-    不受文本变化影响）；`source_block_id` 由调用方用返回映射显式写入，
-    不再按文本键反查。非附件文本块仍用 `block_<digest>_<index>` 形状。
-    """
-    digest = hashlib.sha256(client_message_id.encode()).hexdigest()[:32]
-    lines = [text, *(attachment_ref_text(meta) for meta in attachments)]
-    blocks: list[Any] = []
-    mapping: dict[str, str] = {}
-    for index, line in enumerate(lines):
-        if index == 0:
-            block_id = f"block_{digest}_0"
-        else:
-            meta = attachments[index - 1]
-            block_id = f"attref_{meta.attachment_id}"
-            mapping[meta.attachment_id] = block_id
-        blocks.append(TextBlock(text=line, id=block_id))
-    message = Msg(
-        name="user",
-        role="user",
-        id=f"msg_{digest}",
-        content=blocks,
-        metadata={"client_message_id": client_message_id},
-    )
-    return dict(message.model_dump(mode="json")), mapping
 
 
 def history_message(history: dict[str, Any], client_message_id: str) -> dict[str, Any] | None:

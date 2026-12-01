@@ -17,15 +17,15 @@ from agentscope.app.storage import StorageBase
 from agentscope.message import Msg
 from agentscope.state import AgentState
 
-from uwork_kernel.attachment_store import AttachmentStore, AttachmentStoreError
+from uwork_kernel.attachment_store import (
+    AttachmentStore,
+    attachment_meta_of,
+    fill_refs_by_block_ids,
+)
 from uwork_kernel.chat_locks import OfficialRunLease
 from uwork_kernel.chat_send import ChatSendPayload
 from uwork_kernel.chat_store import ChatStore, DispatchRecord
-from uwork_kernel.official_client import (
-    AttachmentRefMeta,
-    OfficialClientError,
-    user_message,
-)
+from uwork_kernel.official_client import OfficialClientError, user_message
 
 EDIT_PAGE_LIMIT = 200
 
@@ -131,7 +131,7 @@ async def send_new(
     """
     session_id = command.session_id
     metas = [
-        _attachment_meta(attachments, account_id, aid)
+        attachment_meta_of(attachments, account_id, aid)
         for aid in command.payload.attachment_ids
     ]
     message, block_ids = user_message(command.client_message_id, command.payload.text, metas)
@@ -187,38 +187,16 @@ def accept(
 def fill_refs(
     attachments: AttachmentStore, record: DispatchRecord, messages: list[Msg]
 ) -> None:
-    """accepted 后按 metadata.client_message_id＋块 ID 回填消息 ID。
-
-    块 ID 保留 `attref_<id>`（五轮契约）：按块 ID 关联，不受投影文本变化影响。
-    """
+    """accepted 后按 metadata.client_message_id＋块 ID 回填消息 ID（五轮契约）。"""
     message = message_by_cmid(messages, record.client_message_id)
     if message is None:
         return
-    blocks = {str(getattr(block, "id", "")): block for block in message.content}
+    blocks = {
+        str(getattr(block, "id", "")): str(getattr(block, "id", ""))
+        for block in message.content
+    }
     payload = ChatSendPayload.model_validate_json(record.payload_json)
-    for attachment_id in payload.attachment_ids:
-        block = blocks.get(f"attref_{attachment_id}")
-        if block is not None:
-            attachments.fill_ref_message_id(
-                attachment_id,
-                source_block_id=str(getattr(block, "id", "")),
-                source_message_id=str(message.id),
-            )
-
-
-def _attachment_meta(
-    attachments: AttachmentStore, account_id: str, attachment_id: str
-) -> AttachmentRefMeta:
-    """编辑重发期附件元数据（结构行用；缺失即 STALE，与 send 同口径）。"""
-    record = attachments.get(account_id, attachment_id)
-    if record is None:
-        raise AttachmentStoreError("ATTACHMENT_STALE", "附件不存在或不属于当前 owner")
-    return AttachmentRefMeta(
-        attachment_id=record.attachment_id,
-        name=record.name,
-        mime=record.mime,
-        size=record.size,
-    )
+    fill_refs_by_block_ids(attachments, payload.attachment_ids, blocks, str(message.id))
 
 
 def message_by_cmid(messages: list[Msg], client_message_id: str) -> Msg | None:

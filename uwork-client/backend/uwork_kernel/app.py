@@ -75,6 +75,7 @@ from uwork_kernel.round_recovery import (
     agent_id_lookup_of,
     chain_round_services_lifespan,
 )
+from uwork_kernel.round_timing import build_round_timing_factory
 from uwork_kernel.runtime_auth import RuntimeAuthState, build_runtime_auth_router
 from uwork_kernel.settle_outbox import SettleOutboxWorker
 from uwork_kernel.space_policy import (
@@ -197,8 +198,12 @@ def build_app(
             workspace: Any = None,
         ) -> list[Any]:
             middlewares: list[Any] = []
-            # 中间件顺序（§8.4/§13.5）：billing→附件权限注入→空间策略→偏好
-            # →模型守卫→RAG；policy 工厂签名多收 workspace，其余四工厂三参
+            # 中间件顺序（§8.4/§13.5；五轮反馈计时首位）：round_timing（outermost
+            # 包住全链，净执行时长挂起不计）→billing→附件权限注入→空间策略→偏好
+            # →模型守卫→RAG；policy 工厂签名多收 workspace，其余工厂三参
+            middlewares.extend(
+                await build_round_timing_factory(pending_store)(user_id, agent_id, session_id)
+            )
             middlewares.extend(await billing_factory(user_id, agent_id, session_id))
             middlewares.extend(await attachment_assembly.policy(user_id, agent_id, session_id))
             middlewares.extend(await policy_factory(user_id, agent_id, session_id, workspace))

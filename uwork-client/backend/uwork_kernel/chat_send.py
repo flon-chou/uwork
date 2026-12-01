@@ -28,7 +28,7 @@ from uwork_kernel.official_client import (
     user_message,
 )
 from uwork_kernel.path_policy import file_identity, hard_denied
-from uwork_kernel.permission_mode import DEFAULT_SEND_PERMISSION_MODE, validate_ui_mode
+from uwork_kernel.permission_mode import apply_new_session_mode
 
 
 class SendPayloadInvalid(RuntimeError):
@@ -210,7 +210,9 @@ class ChatSendService:
             record = self._store.persist_session(
                 record.client_message_id, session_id, agent_id=agent_id
             )
-            await self._apply_permission_mode(agent_id, session_id, payload.permission_mode)
+            await apply_new_session_mode(
+                self._official, agent_id, session_id, payload.permission_mode
+            )
         if record.owner_type == "draft":
             # 绑定收敛（Task 5 P2-3 移交）：新建会话与既有会话两条路径同走
             # _complete_binding（bind→persist→migrate_owner），避免逐行同构。
@@ -252,22 +254,6 @@ class ChatSendService:
             return record
         self._fill_refs(record, history)
         return self._error(record, None)
-
-    async def _apply_permission_mode(
-        self, agent_id: str, session_id: str, mode: str | None
-    ) -> None:
-        """新会话落权限档（2026-12-01 整改轮）：官方创建接口不收该字段，创建后补 PATCH。
-
-        best-effort：落档失败不阻断发送（官方缺省 default=每次询问，落在安全侧），
-        实际档位以快照回显为准。值域校验复用 permission_mode 单点。
-        """
-        resolved = mode if mode is not None else DEFAULT_SEND_PERMISSION_MODE
-        if not validate_ui_mode(resolved):
-            return
-        try:
-            await self._official.update_session_permission(agent_id, session_id, resolved)
-        except Exception:
-            return
 
     async def _complete_binding(self, record: DispatchRecord) -> bool:
         if record.owner_type != "draft":

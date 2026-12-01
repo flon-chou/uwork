@@ -45,6 +45,23 @@ def validate_ui_mode(mode: str) -> bool:
     return mode in UI_PERMISSION_MODES
 
 
+async def apply_new_session_mode(
+    official: Any, agent_id: str, session_id: str, mode: str | None
+) -> None:
+    """新会话落档（官方创建接口不收该字段，创建后补 PATCH）。
+
+    best-effort：落档失败不阻断发送（官方缺省 default=每次询问，落在安全侧），
+    实际档位以快照回显为准。值域校验复用本模块单点。
+    """
+    resolved = mode if mode is not None else DEFAULT_SEND_PERMISSION_MODE
+    if not validate_ui_mode(resolved):
+        return
+    try:
+        await official.update_session_permission(agent_id, session_id, resolved)
+    except Exception:
+        return
+
+
 class PermissionModeService:
     """会话归属解析 → owner 绑定校验 → 官方 PATCH（密钥头）的薄编排。"""
 

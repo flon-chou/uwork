@@ -11,6 +11,7 @@ const capability: Capability = {
   display_name: '档案整理插件',
   summary: '组合文档解析与归档技能',
   status: 'published',
+  source_type: 'manual',
   versions: [{
     id: 'v1',
     capability_id: 'cap-plugin',
@@ -23,9 +24,20 @@ const capability: Capability = {
   }],
 };
 
+function renderCard(item: Capability, handlers: {onOpen?: () => void; onUpload?: () => void} = {}) {
+  return render(
+    <CapabilityCard
+      capability={item}
+      onOpen={handlers.onOpen ?? vi.fn()}
+      onUpload={handlers.onUpload ?? vi.fn()}
+      onChanged={vi.fn()}
+    />,
+  );
+}
+
 describe('CapabilityCards', () => {
   it('卡片渲染能力图标：无 icon_key 时按类型回退默认图标', () => {
-    render(<CapabilityCard capability={capability} onOpen={vi.fn()} onUpload={vi.fn()} />);
+    renderCard(capability);
 
     const icon = document.querySelector('.capability-icon');
     expect(icon).not.toBeNull();
@@ -34,44 +46,54 @@ describe('CapabilityCards', () => {
     expect(icon!.querySelector('svg')).not.toBeNull();
   });
 
-  it('标题与详情按钮进入同一 Drawer（标题可点）', async () => {
+  it('标题点击进入 Drawer（卡片本体不做整卡点击按钮）', async () => {
     const onOpen = vi.fn();
-    render(<CapabilityCard capability={capability} onOpen={onOpen} onUpload={vi.fn()} />);
+    renderCard(capability, {onOpen});
 
     await userEvent.click(screen.getByText('档案整理插件'));
     expect(onOpen).toHaveBeenCalledWith(capability);
   });
 
-  it('卡片使用 article 语义并展示真实版本与摘要', () => {
-    render(<CapabilityCard capability={capability} onOpen={vi.fn()} onUpload={vi.fn()} />);
+  it('卡片使用 article 语义并展示类型/来源/状态/版本/摘要', () => {
+    renderCard(capability);
 
     expect(screen.getByText('档案整理插件').closest('article')).not.toBeNull();
     expect(screen.getByText('v1.2.0')).toBeInTheDocument();
     expect(screen.getByText('组合文档解析与归档技能')).toBeInTheDocument();
+    expect(screen.getByText('插件')).toBeInTheDocument();
+    expect(screen.getByText('手动')).toBeInTheDocument();
+    expect(screen.getByText('已发布')).toBeInTheDocument();
   });
 
-  it('详情按钮打开对应能力', async () => {
-    const onOpen = vi.fn();
-    render(<CapabilityCard capability={capability} onOpen={onOpen} onUpload={vi.fn()} />);
+  it('foot 展示制品摘要（sha256 前 8 位）', () => {
+    renderCard(capability);
 
-    await userEvent.click(screen.getByRole('button', {name: '详情'}));
-    expect(onOpen).toHaveBeenCalledWith(capability);
+    expect(screen.getByText('制品 aaaaaaaa…')).toBeInTheDocument();
   });
 
-  it('上传按钮只触发上传', async () => {
+  it('上传新版只触发上传', async () => {
     const onOpen = vi.fn();
     const onUpload = vi.fn();
-    render(<CapabilityCard capability={capability} onOpen={onOpen} onUpload={onUpload} />);
+    renderCard(capability, {onOpen, onUpload});
 
-    await userEvent.click(screen.getByRole('button', {name: '上传新版本'}));
+    await userEvent.click(screen.getByRole('button', {name: '上传新版'}));
     expect(onUpload).toHaveBeenCalledWith(capability);
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('需授权标签仅连接器渲染（读 requires_credential）', () => {
+    renderCard({...capability, kind: 'connector', requires_credential: true});
+    expect(screen.getByText('需授权')).toBeInTheDocument();
+
+    renderCard({...capability, kind: 'skill', requires_credential: true});
+    expect(screen.getAllByText('需授权')).toHaveLength(1);
   });
 
   it('新建卡使用固定类型文案', async () => {
     const onClick = vi.fn();
     render(<CapabilityNewCard kind="connector" onClick={onClick} />);
 
+    expect(screen.getByText('导入 OpenAPI、注册 MCP 或从魔搭导入')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', {name: /新建连接器/}));
     expect(onClick).toHaveBeenCalledOnce();
   });

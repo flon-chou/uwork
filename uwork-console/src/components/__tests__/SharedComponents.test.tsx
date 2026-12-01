@@ -32,7 +32,7 @@ describe('StatusTag 注册表（UI-8 单源）', () => {
   it('终态（retired/disabled）弱化：中性 Tertiary 文字（不用危险红）', () => {
     const {container} = render(<StatusTag status="retired" />);
     const tag = container.querySelector('.ant-tag') as HTMLElement;
-    expect(tag.textContent).toBe('已退役');
+    expect(tag.textContent).toBe('已下架');
     // 弱化＝低饱和中性（colorTextTertiary），非红/橙警示色
     expect(tag.style.color).not.toBe('');
   });

@@ -44,6 +44,10 @@ export interface Capability extends CapabilitySource {
   display_name: string;
   summary?: string | null;
   status: CapabilityStatus;
+  /** 分类字典 code（V13 新增列；空＝未分类）。 */
+  category_code?: string | null;
+  /** 「需授权」标记（仅连接器：connector.json 的 key_ref 清单非空；服务端上传扫描落列）。 */
+  requires_credential?: boolean;
   versions?: CapabilityVersion[];
 }
 
@@ -54,15 +58,28 @@ export interface CapabilityList {
   total: number;
 }
 
+/** 列表筛选（§3.17：keyword/source/category/sort(latest|name)，默认 latest）。 */
+export interface CapabilityListFilters {
+  keyword?: string;
+  source?: string;
+  category?: string;
+  sort?: 'latest' | 'name';
+}
+
 export function listCapabilities(
   kind?: CapabilityKind,
   status?: CapabilityStatus,
   page = 0,
   size = 20,
+  filters: CapabilityListFilters = {},
 ): Promise<CapabilityList> {
   const params = new URLSearchParams();
   if (kind) params.set('kind', kind);
   if (status) params.set('status', status);
+  if (filters.keyword) params.set('keyword', filters.keyword);
+  if (filters.source) params.set('source', filters.source);
+  if (filters.category) params.set('category', filters.category);
+  if (filters.sort && filters.sort !== 'latest') params.set('sort', filters.sort);
   if (page > 0) params.set('page', String(page));
   if (size !== 20) params.set('size', String(size));
   const query = params.toString();

@@ -1,0 +1,784 @@
+package com.uwork.server.catalog.service;
+
+import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.model.CapabilityDO;
+import com.uwork.server.catalog.model.CapabilityVersionDO;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.common.ClockHolder;
+import com.uwork.server.common.ShortId;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 技能草稿服务（§3.17 skills/draft、import-zip、draft/files、draft/revert、draft/publish）：
+ * 草稿文件本体在 SkillDraftStore 工作区，能力行与版本行走既有统一链路。
+ *
+ * <p>口径要点（2026-12-02 登记）：空白创建生成占位 frontmatter（照 AC :1080-1095）；zip 导入剥共同
+ * 顶层包装目录、必含 frontmatter 开头且带 name 的 SKILL.md，不建版本；编辑仅草稿态（published 须先
+ * revert 生成基线）；revert 从最新 published 制品解出 SKILL.md 与资源；publish 组包（capability.json＋
+ * SKILL.md＋工作区资源）→uploadBytes（扫描＋Ed25519 签名）→publish→清草稿；扫描/签名失败不清草稿。
+ * SKILL.md 是事实源：保存时按 frontmatter 同步回写能力级 display_name/summary。
+ */
+@Service
+public class SkillDraftService {
+
+    /** 手工创建技能的发布者（平台主体；与 sync 的来源发布者区分）。 */
+    private static final String MANUAL_PUBLISHER = "uwork";
+
+    private static final String SKILL_MD = "SKILL.md";
+    private static final String MANIFEST = "capability.json";
+    private static final String UNNAMED_DISPLAY_PREFIX = "未命名技能-";
+
+    private static final long MAX_ZIP_BYTES = 100L * 1024 * 1024;
+    private static final long MAX_ENTRY_BYTES = 100L * 1024 * 1024;
+    private static final long MAX_TOTAL_UNCOMPRESSED_BYTES = 200L * 1024 * 1024;
+    private static final int MAX_ENTRIES = 10_000;
+    private static final String SEMVER = "[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?";
+    private static final Pattern FRONTMATTER_LINE = Pattern.compile("^([\\w-]+):\\s*(.*)$");
+
+    private final CapabilityRepository capabilities;
+    private final CapabilityAdminService admin;
+    private final CapabilityCategoryService categories;
+    private final SkillDraftStore store;
+    private final ArtifactStore artifacts;
+    private final CapabilityPackageBuilder packageBuilder;
+    private final TransactionTemplate tx;
+    private final AuditPort audit;
+    private final ClockHolder clock;
+    private final ObjectMapper mapper;
+
+    public SkillDraftService(
+            CapabilityRepository capabilities,
+            CapabilityAdminService admin,
+            CapabilityCategoryService categories,
+            SkillDraftStore store,
+            ArtifactStore artifacts,
+            CapabilityPackageBuilder packageBuilder,
+            TransactionTemplate tx,
+            AuditPort audit,
+            ClockHolder clock,
+            ObjectMapper mapper) {
+        this.capabilities = capabilities;
+        this.admin = admin;
+        this.categories = categories;
+        this.store = store;
+        this.artifacts = artifacts;
+        this.packageBuilder = packageBuilder;
+        this.tx = tx;
+        this.audit = audit;
+        this.clock = clock;
+        this.mapper = mapper;
+    }
+
+    /** 新建草稿：空白生成占位 frontmatter；带 skill_md_raw 时按 frontmatter 预填展示字段。 */
+    public Map<String, Object> createDraft(
+            String actor, String skillMdRaw, String displayName, String categoryCode) {
+        requireActor(actor);
+        // 原始 SKILL.md 是事实源，保留原文不 trim；仅用空白判定走占位生成
+        String raw = skillMdRaw == null || skillMdRaw.isBlank() ? null : skillMdRaw;
+        Frontmatter fm = parseFrontmatter(raw);
+        String capabilityId = ShortId.next();
+        String resolvedDisplay = firstNonBlank(
+                displayName, fm.displayName(), fm.name(),
+                UNNAMED_DISPLAY_PREFIX + capabilityId.substring(6));
+        String summary = trimToNull(fm.description());
+        String category = normalizeCategory(categoryCode);
+        categories.validateSingle("skill", category, null);
+        String mdContent = raw != null ? raw : placeholderSkillMd(resolvedDisplay, summary);
+
+        final String finalDisplay = resolvedDisplay;
+        tx.execute(status -> {
+            insertCapabilityRow(capabilityId, finalDisplay, summary, category);
+            return null;
+        });
+        store.open(capabilityId, null, actor);
+        store.write(capabilityId, SKILL_MD, mdContent);
+        audit.write(
+                "admin.capability.skill.draft.created",
+                "capability",
+                capabilityId,
+                null,
+                Map.of("display_name", finalDisplay, "has_raw_md", raw != null));
+        return createdView(capabilityId, finalDisplay, summary, category);
+    }
+
+    /** zip 导入：≤100MB、拒路径穿越/绝对路径/符号链接、剥共同顶层包装目录、必含 frontmatter 开头 SKILL.md。 */
+    public Map<String, Object> importZip(String actor, MultipartFile file, String categoryCode) {
+        requireActor(actor);
+        byte[] bytes = readMultipart(file);
+        if (bytes.length == 0) {
+            throw new IllegalArgumentException("技能包不能为空");
+        }
+        if (bytes.length > MAX_ZIP_BYTES) {
+            throw new IllegalArgumentException("技能包大小超过 100MB 上限");
+        }
+        ParsedZip parsed = parseSkillZip(bytes);
+        Frontmatter fm = parseFrontmatter(parsed.skillMd());
+        if (!fm.hasFrontmatter()) {
+            throw skillMdInvalid("SKILL.md 必须以 YAML frontmatter（---）开头");
+        }
+        if (fm.name() == null || fm.name().isBlank()) {
+            throw skillMdInvalid("SKILL.md frontmatter 缺 name 字段");
+        }
+        String category = normalizeCategory(categoryCode);
+        categories.validateSingle("skill", category, null);
+        String capabilityId = ShortId.next();
+        String display = firstNonBlank(fm.displayName(), fm.name());
+        String summary = trimToNull(fm.description());
+
+        tx.execute(status -> {
+            insertCapabilityRow(capabilityId, display, summary, category);
+            return null;
+        });
+        store.open(capabilityId, null, actor);
+        store.writeImported(capabilityId, SKILL_MD, parsed.skillMd().getBytes(StandardCharsets.UTF_8));
+        for (ZipFile zipFile : parsed.files()) {
+            store.writeImported(capabilityId, zipFile.path(), zipFile.content());
+        }
+        audit.write(
+                "admin.capability.skill.draft.imported",
+                "capability",
+                capabilityId,
+                null,
+                Map.of("display_name", display, "file_count", parsed.files().size()));
+        return createdView(capabilityId, display, summary, category);
+    }
+
+    /** 编辑器首屏：能力投影＋草稿存在性＋文件树（published 无草稿时返回空树供前端渲染 revert 入口）。 */
+    public Map<String, Object> listFiles(String capabilityId) {
+        CapabilityRepository.CapabilityInfoRow info = capabilities.findCapabilityInfo(capabilityId)
+                .orElseThrow(() -> capabilityNotFound(capabilityId));
+        if (!"skill".equals(info.capability().kind())) {
+            throw capabilityNotFound(capabilityId);
+        }
+        Optional<SkillDraftStore.DraftRow> draft = store.find(capabilityId);
+        Map<String, Object> capability = new LinkedHashMap<>();
+        capability.put("capability_id", info.capability().capabilityId());
+        capability.put("kind", info.capability().kind());
+        capability.put("publisher", info.capability().publisher());
+        capability.put("display_name", info.capability().displayName());
+        capability.put("summary", info.capability().summary());
+        capability.put("status", info.capability().status());
+        capability.put("category_code", info.categoryCode());
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("capability", capability);
+        view.put("has_draft", draft.isPresent());
+        view.put("base_version", draft.map(SkillDraftStore.DraftRow::baseVersion).orElse(null));
+        view.put("files", draft.isPresent() ? store.list(capabilityId) : List.of());
+        return view;
+    }
+
+    public Map<String, Object> readFile(String capabilityId, String path) {
+        requireDraftWorkspace(requireSkill(capabilityId));
+        String content = new String(store.read(capabilityId, path), StandardCharsets.UTF_8);
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("path", path);
+        view.put("content", content);
+        return view;
+    }
+
+    /** 保存草稿文件；SKILL.md 保存时按 frontmatter 同步能力级 display_name/summary（事实源口径）。 */
+    public Map<String, Object> writeFile(String capabilityId, String path, String content) {
+        requireDraftWorkspace(requireSkill(capabilityId));
+        if (content == null) {
+            throw new IllegalArgumentException("content 必填");
+        }
+        store.write(capabilityId, path, content);
+        if (SKILL_MD.equals(SkillDraftStore.normalizePath(path))) {
+            syncDisplayFieldsFromSkillMd(capabilityId, content);
+        }
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("path", path);
+        view.put("size", content.getBytes(StandardCharsets.UTF_8).length);
+        return view;
+    }
+
+    /** 删除草稿文件（SKILL.md 为技能入口文件，禁止单独删除）。 */
+    public Map<String, Object> deleteFile(String capabilityId, String path) {
+        requireDraftWorkspace(requireSkill(capabilityId));
+        if (SKILL_MD.equals(SkillDraftStore.normalizePath(path))) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_DRAFT_STATE_INVALID,
+                    HttpStatus.CONFLICT,
+                    "SKILL.md 是技能入口文件，不能单独删除");
+        }
+        store.delete(capabilityId, path);
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("files", store.list(capabilityId));
+        return view;
+    }
+
+    /** published→草稿基线：解最新 published 制品（SKILL.md 与资源）回工作区；重复调用幂等。 */
+    public Map<String, Object> revert(String actor, String capabilityId) {
+        requireActor(actor);
+        CapabilityDO capability = requireSkill(capabilityId);
+        Optional<SkillDraftStore.DraftRow> existing = store.find(capabilityId);
+        if (existing.isPresent()) {
+            return revertView(capability, existing.get().baseVersion());
+        }
+        if (!"published".equals(capability.status())) {
+            throw stateInvalid("仅已发布能力可 revert 生成草稿基线（当前 " + capability.status() + "）");
+        }
+        CapabilityVersionDO latest = capabilities.listVersions(capabilityId, true).stream()
+                .max((left, right) -> compareSemver(left.version(), right.version()))
+                .orElseThrow(() -> new ApiException(
+                        ApiError.CAPABILITY_NOT_FOUND,
+                        HttpStatus.NOT_FOUND,
+                        "能力无已发布版本可用于 revert：" + capabilityId));
+        byte[] archive;
+        try {
+            archive = Files.readAllBytes(artifacts.resolve(latest.archiveUrl()));
+        } catch (IOException | IllegalArgumentException e) {
+            throw new IllegalStateException("已发布制品读取失败：" + e.getMessage(), e);
+        }
+        store.open(capabilityId, latest.version(), actor);
+        extractArchiveToWorkspace(capabilityId, archive);
+        audit.write(
+                "admin.capability.skill.draft.reverted",
+                "capability",
+                capabilityId,
+                null,
+                Map.of("base_version", latest.version()));
+        return revertView(capability, latest.version());
+    }
+
+    /**
+     * 发布草稿：SemVer 严格递增→组包（capability.json＋SKILL.md＋工作区资源）→uploadBytes
+     * （扫描＋签名→draft 版本）→publish→清草稿。扫描/签名失败不清草稿；发布步骤失败回收刚建的
+     * 草稿版本行，保证同版本可重试。
+     */
+    public Map<String, Object> publish(
+            String actor, String capabilityId, String version, String changelog) {
+        requireActor(actor);
+        CapabilityDO capability = requireSkill(capabilityId);
+        Optional<SkillDraftStore.DraftRow> draft = store.find(capabilityId);
+        if (draft.isEmpty()) {
+            if ("published".equals(capability.status())) {
+                throw stateInvalid("已发布能力须先 revert 生成草稿基线再发布");
+            }
+            throw draftNotFound(capabilityId);
+        }
+        if ("retired".equals(capability.status())) {
+            throw stateInvalid("已下架能力不可发布草稿");
+        }
+        if (version == null || !version.matches(SEMVER)) {
+            throw new IllegalArgumentException("version 必填且须为语义化版本（如 1.2.0）");
+        }
+        String skillMd = new String(store.read(capabilityId, SKILL_MD), StandardCharsets.UTF_8);
+        Frontmatter fm = parseFrontmatter(skillMd);
+        if (!fm.hasFrontmatter() || fm.name() == null || fm.name().isBlank()) {
+            throw skillMdInvalid("SKILL.md 缺 frontmatter 或 name 缺失/非法");
+        }
+        List<CapabilityVersionDO> versions = capabilities.listVersions(capabilityId, false);
+        for (CapabilityVersionDO row : versions) {
+            if (version.equals(row.version())) {
+                throw new ApiException(
+                        ApiError.CAPABILITY_VERSION_EXISTS,
+                        HttpStatus.CONFLICT,
+                        "同版本已存在（HAZARD-05 版本不可变）：" + capabilityId + "@" + version);
+            }
+        }
+        String latestVersion = versions.stream()
+                .map(CapabilityVersionDO::version)
+                .max(SkillDraftService::compareSemver)
+                .orElse(null);
+        if (latestVersion != null && compareSemver(version, latestVersion) <= 0) {
+            throw new IllegalArgumentException(
+                    "新版本必须严格大于当前最新版本 " + latestVersion + "（当前提交 " + version + "）");
+        }
+        String displayName = firstNonBlank(fm.displayName(), fm.name(), capability.displayName());
+        Map<String, byte[]> extras = new LinkedHashMap<>();
+        for (SkillDraftStore.FileEntry file : store.list(capabilityId)) {
+            if (SKILL_MD.equals(file.path()) || MANIFEST.equals(file.path())) {
+                continue;
+            }
+            extras.put(file.path(), store.read(capabilityId, file.path()));
+        }
+        byte[] packageBytes = packageBuilder.skill(
+                capabilityId, version, displayName, null, null, List.of(), skillMd, extras);
+        CapabilityVersionDO uploaded = admin.uploadBytes(capabilityId, version, packageBytes);
+        try {
+            admin.publish(capabilityId, version);
+        } catch (RuntimeException e) {
+            capabilities.deleteVersion(capabilityId, version);
+            throw e;
+        }
+        store.clear(capabilityId);
+        audit.write(
+                "admin.capability.skill.draft.published",
+                "capability_version",
+                capabilityId + "@" + version,
+                null,
+                Map.of(
+                        "archive_sha256", uploaded.archiveSha256(),
+                        "changelog", changelog == null ? "" : changelog));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("capability_id", capabilityId);
+        result.put("version", version);
+        result.put("status", "published");
+        result.put("scan_verdict", scanVerdict(uploaded.manifestJson()));
+        result.put("archive_sha256", uploaded.archiveSha256());
+        return result;
+    }
+
+    // ---- 内部 ----
+
+    private void extractArchiveToWorkspace(String capabilityId, byte[] archive) {
+        ParsedZip parsed;
+        try {
+            parsed = parseSkillZip(archive);
+        } catch (ApiException e) {
+            throw new IllegalStateException("已发布制品内容非法：" + e.getMessage(), e);
+        }
+        store.writeImported(capabilityId, SKILL_MD, parsed.skillMd().getBytes(StandardCharsets.UTF_8));
+        for (ZipFile file : parsed.files()) {
+            if (MANIFEST.equals(file.path())) {
+                continue; // 包清单不是技能内容，不进工作区
+            }
+            store.writeImported(capabilityId, file.path(), file.content());
+        }
+    }
+
+    /**
+     * zip 解析：两遍读取（先路径校验与共同顶层目录探测，再取内容）；条目路径拒穿越/绝对路径，
+     * 符号链接按中央目录外部属性拒绝；SKILL.md 取首个 basename 命中（AC 口径），存根目录。
+     */
+    private ParsedZip parseSkillZip(byte[] bytes) {
+        Map<String, Long> attributes;
+        try {
+            attributes = ArtifactScanner.externalAttributesByEntry(bytes);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("技能包 zip 结构无法解析：" + e.getMessage());
+        }
+        List<String> paths = new ArrayList<>();
+        try (ZipInputStream zip = new ZipInputStream(new java.io.ByteArrayInputStream(bytes))) {
+            ZipEntry entry;
+            int count = 0;
+            while ((entry = zip.getNextEntry()) != null) {
+                count++;
+                if (count > MAX_ENTRIES) {
+                    throw new IllegalArgumentException("技能包条目数超过阈值：" + MAX_ENTRIES);
+                }
+                if (entry.isDirectory()) {
+                    continue;
+                }
+                String name = entry.getName().replace('\\', '/');
+                if (name.startsWith("/") || name.contains("..")) {
+                    throw pathInvalid("技能包含越界路径条目：" + entry.getName());
+                }
+                long external = attributes.getOrDefault(entry.getName(), 0L);
+                if (((external >>> 16) & 0xF000) == 0xA000L) {
+                    throw new ApiException(
+                            ApiError.CAPABILITY_SYMLINK_FOUND,
+                            HttpStatus.BAD_REQUEST,
+                            "技能包含符号链接，拒绝导入：" + entry.getName());
+                }
+                paths.add(name);
+            }
+        } catch (IOException e) {
+            throw new IllegalArgumentException("技能包 zip 结构无法解析：" + e.getMessage());
+        }
+        String commonPrefix = detectCommonTopPrefix(paths);
+        String skillMd = null;
+        long totalBytes = 0;
+        List<ZipFile> files = new ArrayList<>();
+        try (ZipInputStream zip = new ZipInputStream(new java.io.ByteArrayInputStream(bytes))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (entry.isDirectory()) {
+                    continue;
+                }
+                byte[] content = readBounded(zip);
+                totalBytes += content.length;
+                if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+                    throw new IllegalArgumentException("技能包解压尺寸超过阈值（200MB）");
+                }
+                String name = entry.getName().replace('\\', '/');
+                if (commonPrefix != null) {
+                    name = name.substring(commonPrefix.length());
+                }
+                int lastSlash = name.lastIndexOf('/');
+                String baseName = lastSlash >= 0 ? name.substring(lastSlash + 1) : name;
+                if (baseName.isEmpty()) {
+                    continue;
+                }
+                if (SKILL_MD.equals(baseName)) {
+                    if (skillMd == null) {
+                        skillMd = new String(content, StandardCharsets.UTF_8);
+                    }
+                } else {
+                    files.add(new ZipFile(name, content));
+                }
+            }
+        } catch (IOException e) {
+            throw new IllegalArgumentException("技能包 zip 结构无法解析：" + e.getMessage());
+        }
+        if (skillMd == null) {
+            throw skillMdInvalid("技能包必须包含 SKILL.md");
+        }
+        return new ParsedZip(skillMd, files);
+    }
+
+    /** 所有条目共享同一顶层包装目录时返回前缀（含尾 '/'），否则 null（照 AC SkillZipParser 判定）。 */
+    private static String detectCommonTopPrefix(List<String> entryPaths) {
+        if (entryPaths.size() < 2) {
+            return null;
+        }
+        String first = entryPaths.get(0);
+        int firstSlash = first.indexOf('/');
+        if (firstSlash < 0) {
+            return null;
+        }
+        String prefix = first.substring(0, firstSlash + 1);
+        for (String path : entryPaths) {
+            if (!path.startsWith(prefix)) {
+                return null;
+            }
+        }
+        return prefix;
+    }
+
+    private static byte[] readBounded(ZipInputStream zip) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = zip.read(buffer)) > 0) {
+            if (out.size() + read > MAX_ENTRY_BYTES) {
+                throw new IllegalArgumentException("技能包单文件解压超过 100MB 上限");
+            }
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    private void insertCapabilityRow(
+            String capabilityId, String displayName, String summary, String categoryCode) {
+        CapabilityDO row = new CapabilityDO(
+                capabilityId, "skill", MANUAL_PUBLISHER, displayName, summary, "draft",
+                "manual", null, null, null, null, null, Timestamp.from(clock.now()));
+        try {
+            capabilities.insertCapability(row);
+        } catch (DuplicateKeyException e) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_EXTERNAL_DUPLICATE,
+                    HttpStatus.CONFLICT,
+                    "名称已存在（同类型/发布者/展示名唯一，重复创建拒绝覆盖）：" + displayName);
+        }
+        if (categoryCode != null) {
+            capabilities.updateCapabilityInfo(capabilityId, displayName, summary, categoryCode);
+        }
+    }
+
+    private void syncDisplayFieldsFromSkillMd(String capabilityId, String content) {
+        Frontmatter fm = parseFrontmatter(content);
+        if (!fm.hasFrontmatter()) {
+            return;
+        }
+        String newDisplay = firstNonBlank(fm.displayName(), fm.name());
+        String newSummary = trimToNull(fm.description());
+        if (newDisplay == null && newSummary == null) {
+            return;
+        }
+        Optional<CapabilityRepository.CapabilityInfoRow> info =
+                capabilities.findCapabilityInfo(capabilityId);
+        if (info.isEmpty()) {
+            return;
+        }
+        String display = newDisplay != null ? newDisplay : info.get().capability().displayName();
+        String summary = newSummary != null ? newSummary : info.get().capability().summary();
+        if (display.equals(info.get().capability().displayName())
+                && Objects.equals(summary, info.get().capability().summary())) {
+            return;
+        }
+        try {
+            capabilities.updateCapabilityInfo(capabilityId, display, summary, info.get().categoryCode());
+        } catch (DuplicateKeyException e) {
+            throw new IllegalArgumentException(
+                    "名称已存在（同类型/发布者/展示名唯一，拒绝覆盖）：" + display);
+        }
+    }
+
+    private void requireDraftWorkspace(CapabilityDO capability) {
+        if (store.find(capability.capabilityId()).isPresent()) {
+            return;
+        }
+        if ("published".equals(capability.status())) {
+            throw stateInvalid("已发布能力须先 revert 生成草稿基线再编辑");
+        }
+        throw draftNotFound(capability.capabilityId());
+    }
+
+    private CapabilityDO requireSkill(String capabilityId) {
+        CapabilityDO row = capabilities.findCapability(capabilityId)
+                .orElseThrow(() -> capabilityNotFound(capabilityId));
+        if (!"skill".equals(row.kind())) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND, "不是技能能力：" + capabilityId);
+        }
+        return row;
+    }
+
+    private Map<String, Object> createdView(
+            String capabilityId, String displayName, String summary, String categoryCode) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("capability_id", capabilityId);
+        view.put("kind", "skill");
+        view.put("publisher", MANUAL_PUBLISHER);
+        view.put("display_name", displayName);
+        view.put("summary", summary);
+        view.put("status", "draft");
+        view.put("category_code", categoryCode);
+        view.put("has_draft", true);
+        return view;
+    }
+
+    private Map<String, Object> revertView(CapabilityDO capability, String baseVersion) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("capability_id", capability.capabilityId());
+        view.put("status", capability.status());
+        view.put("base_version", baseVersion);
+        view.put("has_draft", true);
+        return view;
+    }
+
+    private String scanVerdict(String manifestJson) {
+        try {
+            JsonNode node = mapper.readTree(manifestJson).path("uwork_scan").path("verdict");
+            return node.isTextual() ? node.asString() : "structural-pass";
+        } catch (Exception e) {
+            return "structural-pass";
+        }
+    }
+
+    private static byte[] readMultipart(MultipartFile file) {
+        try {
+            return file == null ? new byte[0] : file.getBytes();
+        } catch (IOException e) {
+            throw new IllegalArgumentException("技能包读取失败：" + e.getMessage());
+        }
+    }
+
+    private static String normalizeCategory(String categoryCode) {
+        return trimToNull(categoryCode);
+    }
+
+    private static void requireActor(String actor) {
+        if (actor == null || actor.isBlank()) {
+            throw new IllegalArgumentException("操作人不能为空");
+        }
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            String trimmed = trimToNull(value);
+            if (trimmed != null) {
+                return trimmed;
+            }
+        }
+        return null;
+    }
+
+    /** 占位 SKILL.md（照 AC SkillDraftService:1080-1095）。 */
+    static String placeholderSkillMd(String displayName, String description) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("---\n");
+        sb.append("name: my-skill\n");
+        if (displayName != null && !displayName.isBlank()) {
+            sb.append("display-name: \"").append(displayName.replace("\"", "\\\"")).append("\"\n");
+        }
+        if (description != null && !description.isBlank()) {
+            sb.append("description: \"").append(description.replace("\"", "\\\"")).append("\"\n");
+        }
+        sb.append("---\n\n");
+        sb.append("# my-skill\n\n");
+        sb.append("## When to use this skill\n\n");
+        sb.append("Describe when this skill should be used.\n");
+        return sb.toString();
+    }
+
+    /**
+     * SKILL.md frontmatter 解析（顶层 key: value、引号去壳、块标量折叠/保留；metadata 嵌套不消费）。
+     * 未闭合或无起始 --- 视为无 frontmatter。
+     */
+    static Frontmatter parseFrontmatter(String raw) {
+        if (raw == null) {
+            return Frontmatter.empty();
+        }
+        String stripped = raw.stripLeading();
+        if (!stripped.startsWith("---")) {
+            return Frontmatter.empty();
+        }
+        String[] lines = stripped.split("\\r?\\n", -1);
+        if (lines.length == 0 || !"---".equals(lines[0].strip())) {
+            return Frontmatter.empty();
+        }
+        Map<String, String> values = new LinkedHashMap<>();
+        int i = 1;
+        boolean closed = false;
+        while (i < lines.length) {
+            String line = lines[i];
+            if ("---".equals(line.strip())) {
+                closed = true;
+                break;
+            }
+            var matcher = FRONTMATTER_LINE.matcher(line);
+            if (matcher.matches()) {
+                String key = matcher.group(1);
+                String value = matcher.group(2).trim();
+                if ("|".equals(value) || "|-".equals(value) || ">".equals(value) || ">-".equals(value)) {
+                    boolean folded = value.startsWith(">");
+                    boolean chomp = value.endsWith("-");
+                    List<String> block = new ArrayList<>();
+                    i++;
+                    while (i < lines.length && !"---".equals(lines[i].strip())
+                            && (lines[i].isBlank() || lines[i].startsWith(" ") || lines[i].startsWith("\t"))) {
+                        block.add(lines[i].isBlank() ? "" : lines[i].strip());
+                        i++;
+                    }
+                    if (chomp) {
+                        while (!block.isEmpty() && block.get(block.size() - 1).isEmpty()) {
+                            block.remove(block.size() - 1);
+                        }
+                    }
+                    values.put(key, folded
+                            ? String.join(" ", block.stream().filter(s -> !s.isEmpty()).toList())
+                            : String.join("\n", block));
+                    continue;
+                }
+                values.put(key, stripQuotes(value));
+            }
+            i++;
+        }
+        if (!closed) {
+            return Frontmatter.empty();
+        }
+        String displayName = values.containsKey("display-name")
+                ? values.get("display-name") : values.get("displayName");
+        return new Frontmatter(true, trimToNull(values.get("name")), trimToNull(displayName),
+                trimToNull(values.get("description")));
+    }
+
+    private static String stripQuotes(String value) {
+        if (value != null && value.length() >= 2) {
+            char first = value.charAt(0);
+            char last = value.charAt(value.length() - 1);
+            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+                return value.substring(1, value.length() - 1);
+            }
+        }
+        return value;
+    }
+
+    /** 简化 SemVer 比较：主版本数值段优先；同主版本时正式版>预发布，预发布段按字典序。 */
+    static int compareSemver(String left, String right) {
+        String[] leftParts = left.split("-", 2);
+        String[] rightParts = right.split("-", 2);
+        String[] leftCore = leftParts[0].split("\\.");
+        String[] rightCore = rightParts[0].split("\\.");
+        for (int i = 0; i < 3; i++) {
+            int comparison = Integer.compare(
+                    Integer.parseInt(leftCore[i]), Integer.parseInt(rightCore[i]));
+            if (comparison != 0) {
+                return comparison;
+            }
+        }
+        boolean leftPre = leftParts.length > 1;
+        boolean rightPre = rightParts.length > 1;
+        if (leftPre != rightPre) {
+            return leftPre ? -1 : 1;
+        }
+        if (!leftPre) {
+            return 0;
+        }
+        String[] leftSegments = leftParts[1].split("\\.");
+        String[] rightSegments = rightParts[1].split("\\.");
+        for (int i = 0; i < Math.min(leftSegments.length, rightSegments.length); i++) {
+            String leftSegment = leftSegments[i];
+            String rightSegment = rightSegments[i];
+            boolean leftNumeric = leftSegment.chars().allMatch(Character::isDigit);
+            boolean rightNumeric = rightSegment.chars().allMatch(Character::isDigit);
+            int comparison;
+            if (leftNumeric && rightNumeric) {
+                comparison = Integer.compare(
+                        Integer.parseInt(leftSegment), Integer.parseInt(rightSegment));
+            } else if (leftNumeric != rightNumeric) {
+                comparison = leftNumeric ? -1 : 1;
+            } else {
+                comparison = leftSegment.compareTo(rightSegment);
+            }
+            if (comparison != 0) {
+                return comparison;
+            }
+        }
+        return Integer.compare(leftSegments.length, rightSegments.length);
+    }
+
+    private static ApiException capabilityNotFound(String capabilityId) {
+        return new ApiException(
+                ApiError.CAPABILITY_NOT_FOUND, HttpStatus.NOT_FOUND, "能力不存在：" + capabilityId);
+    }
+
+    private static ApiException draftNotFound(String capabilityId) {
+        return new ApiException(
+                ApiError.CAPABILITY_DRAFT_NOT_FOUND,
+                HttpStatus.NOT_FOUND,
+                "草稿工作区不存在：" + capabilityId);
+    }
+
+    private static ApiException stateInvalid(String detail) {
+        return new ApiException(
+                ApiError.CAPABILITY_DRAFT_STATE_INVALID, HttpStatus.CONFLICT, detail);
+    }
+
+    private static ApiException skillMdInvalid(String detail) {
+        return new ApiException(
+                ApiError.CAPABILITY_SKILL_MD_INVALID, HttpStatus.BAD_REQUEST, detail);
+    }
+
+    private static ApiException pathInvalid(String detail) {
+        return new ApiException(
+                ApiError.CAPABILITY_DRAFT_PATH_INVALID, HttpStatus.BAD_REQUEST, detail);
+    }
+
+    /** frontmatter 消费视图（hasFrontmatter=false 时其余字段为空）。 */
+    record Frontmatter(boolean hasFrontmatter, String name, String displayName, String description) {
+
+        static Frontmatter empty() {
+            return new Frontmatter(false, null, null, null);
+        }
+    }
+
+    /** zip 解析结果：SKILL.md 原文＋其余资源（相对路径原样保留）。 */
+    private record ParsedZip(String skillMd, List<ZipFile> files) {}
+
+    private record ZipFile(String path, byte[] content) {}
+}

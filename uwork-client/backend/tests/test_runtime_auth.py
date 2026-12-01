@@ -11,7 +11,12 @@ from agentscope.message import Msg, TextBlock
 from fastapi import HTTPException
 
 from uwork_kernel.app import build_app
-from uwork_kernel.billing_round import GatewayChatModel, GatewayCredential, RoundBilling
+from uwork_kernel.billing_round import (
+    CloudRoundUnavailable,
+    GatewayChatModel,
+    GatewayCredential,
+    RoundBilling,
+)
 from uwork_kernel.identity import sign_ticket
 from uwork_kernel.model_guard import DiagnosticsQueue, DiagnosticsUploader
 from uwork_kernel.runtime_auth import (
@@ -95,6 +100,27 @@ def test_auth_endpoint_unavailable_in_bootstrap(tmp_path):
     assert response.status_code == 401
 
 
+def test_round_read_404_is_unavailable_not_proof_of_absence():
+    transport = httpx.MockTransport(lambda _request: httpx.Response(404, json={}))
+    billing = RoundBilling(
+        "http://server", transport=transport,
+        auth_state=RuntimeAuthState("login-a", "gateway-a"),
+    )
+    with pytest.raises(CloudRoundUnavailable, match="HTTP 404"):
+        asyncio.run(billing.get_round("reply-a"))
+
+
+def test_round_read_network_failure_remains_none():
+    def unreachable(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("network down")
+
+    billing = RoundBilling(
+        "http://server", transport=httpx.MockTransport(unreachable),
+        auth_state=RuntimeAuthState("login-a", "gateway-a"),
+    )
+    assert asyncio.run(billing.get_round("reply-a")) is None
+
+
 def test_billing_and_diagnostics_share_runtime_state():
     captured: list[httpx.Request] = []
 
@@ -110,10 +136,10 @@ def test_billing_and_diagnostics_share_runtime_state():
         state.authorization, transport=transport,
     )
     uploader._queue.append("param_ineffective", "model-a", "", "completed")
-    asyncio.run(billing.precheck("reply-a", "space-a", "model-a"))
+    asyncio.run(billing.precheck("reply-a", "session-a", "space-a", "model-a"))
     asyncio.run(uploader.flush())
     state.update(login_token="login-b")
-    asyncio.run(billing.precheck("reply-b", "space-a", "model-a"))
+    asyncio.run(billing.precheck("reply-b", "session-a", "space-a", "model-a"))
     assert [r.headers.get("authorization") for r in captured] == [
         "Bearer login-a", "Bearer login-a", "Bearer login-b",
     ]

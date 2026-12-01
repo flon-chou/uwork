@@ -1,0 +1,630 @@
+"""HITL 原子 resume、轮读聚合与官方状态探针判据（聊天窗口重设计 Task 6；设计 §10/§12）。
+
+红测先行（计划 Step 1/2；实现落地后全绿）：
+
+- 计划 Step 1 两红测原文形状保留：多工具部分集合整包拒绝（不触云端/官方
+  /chat/）；非 awaiting 时每个决定都有 ALLOWED/FINISHED＋result/denied 证据
+  才 already_applied、不重发。
+- 扩充：整包成功（/chat/ 恰一次＋cloud transition 恰一次＋本地 resumed）、
+  digest 不符整包 conflict、官方 409 重读持久状态、云端 429 本地
+  waiting_admission、云端 unknown 不占容量不重发、官方 interrupted 证据。
+- 轮读三态（设计 §12.1）：nonbillable/admission_rejected 本地形状、batch yes
+  云端映射、unknown/404 syncing（R-15：404 不改判 nonbillable）。
+- asking_of 官方状态探针守护（Task 4 P2-4 移交收口）：官方
+  awaiting_permission / awaiting_external_result 两态经真实探针与恢复扫描
+  均不得误判为 idle→error。
+
+测试替身在本文件内定义具体行为；生产代码不依赖它们（计划 §2.4）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from agentscope.message import Msg, TextBlock, ToolCallBlock
+
+from uwork_kernel.billing_round import CloudRoundUnavailable
+from uwork_kernel.chat_hitl import (
+    ChatHitlService,
+    HitlResumeResult,
+    HitlSessionLocks,
+    PermissionDecisionInput,
+    request_digest_of,
+)
+from uwork_kernel.chat_round import RoundCloseCoordinator
+from uwork_kernel.chat_round_read import RoundReadService
+from uwork_kernel.db import ensure_chat_schema
+from uwork_kernel.official_client import OfficialClientError
+from uwork_kernel.pending_reply_store import PendingReplyStore
+from uwork_kernel.round_contract import RunState
+from uwork_kernel.round_recovery import OfficialRuntimeProbe, RoundRecoveryService
+
+SESSION = "s-1"
+AGENT = "a-1"
+REPLY = "r-1"
+ACCOUNT = "qz4m2xk7ab3c"
+EXPIRES = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+RAW_INPUTS = {"call-1": '{"path": "/tmp/a.txt"}', "call-2": '{"path": "/tmp/b.txt"}'}
+
+
+def _digest(tool_call_id: str) -> str:
+    return request_digest_of(RAW_INPUTS[tool_call_id])
+
+
+def _decisions(
+    ids: list[str], *, confirmed: bool = True, digest_override: str | None = None
+) -> list[PermissionDecisionInput]:
+    return [
+        PermissionDecisionInput(
+            tool_call_id=tool_call_id,
+            request_digest=digest_override or _digest(tool_call_id),
+            confirmed=confirmed,
+        )
+        for tool_call_id in ids
+    ]
+
+
+class OfficialHistoryStub:
+    """官方 status/history/send_chat 替身：会话状态＋reply 级工具快照。
+
+    ``asking``／``finished`` 均为 tool_call_id → 原始 input 字符串；finished
+    值为证据结果（"denied"＝call finished＋result denied，其余＝call
+    allowed＋result success）。``reply_finished`` 模拟官方持久 finished_reason。
+    """
+
+    def __init__(
+        self,
+        status: str,
+        asking: dict[str, str],
+        finished: dict[str, str] | None = None,
+        *,
+        reply_id: str = REPLY,
+        reply_finished: str | None = None,
+        send_status: int = 200,
+    ) -> None:
+        self.current_status = status  # 与 status() 方法名解耦
+        self.asking = asking
+        self.finished = finished or {}
+        self.reply_id = reply_id
+        self.reply_finished = reply_finished
+        self.send_status = send_status
+        self.chat_calls: list[dict] = []
+
+    def _messages(self) -> list[dict]:
+        blocks: list[dict] = []
+        for call_id, raw in self.asking.items():
+            blocks.append(
+                {"type": "tool_call", "id": call_id, "name": "demo", "input": raw,
+                 "state": "asking"}
+            )
+        for call_id, evidence in self.finished.items():
+            call_state = "finished" if evidence == "denied" else "allowed"
+            blocks.append(
+                {"type": "tool_call", "id": call_id, "name": "demo",
+                 "input": RAW_INPUTS.get(call_id, "{}"), "state": call_state}
+            )
+            blocks.append(
+                {"type": "tool_result", "id": call_id, "name": "demo", "output": "x",
+                 "state": evidence}
+            )
+        message: dict[str, Any] = {
+            "id": self.reply_id, "role": "assistant", "content": blocks,
+        }
+        if self.reply_finished is not None:
+            message["finished_reason"] = self.reply_finished
+        return [message]
+
+    async def status(self, agent_id: str, session_id: str) -> dict[str, str]:
+        return {"session_id": session_id, "status": self.current_status}
+
+    async def history(
+        self, agent_id: str, session_id: str, *, before: str | None = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        return {"messages": self._messages(), "has_more": False, "event_cursor": None}
+
+    async def send_chat(
+        self, agent_id: str, session_id: str, message: dict[str, Any]
+    ) -> dict[str, Any]:
+        self.chat_calls.append(message)
+        if self.send_status != 200:
+            raise OfficialClientError(
+                f"官方调用返回 {self.send_status}", status_code=self.send_status
+            )
+        return {"status": "started", "session_id": session_id}
+
+
+class RecordingCloud:
+    """云端轮端点替身：transition 记录进 calls，轮读按 read_mode 应答。"""
+
+    def __init__(
+        self,
+        round_body: dict[str, Any] | None = None,
+        *,
+        transition_error: Exception | None = None,
+        read_mode: str = "reachable",
+    ) -> None:
+        self.round_body = round_body or {
+            "status": "open", "execution_state": "awaiting_permission",
+            "state_version": 3,
+        }
+        self.transition_error = transition_error
+        self.read_mode = read_mode
+        self.calls: list[dict] = []
+        self.reads: list[str] = []
+
+    async def get_round(self, reply_id: str) -> dict[str, Any] | None:
+        self.reads.append(reply_id)
+        if self.read_mode == "unreachable":
+            return None
+        if self.read_mode == "not_found":
+            raise CloudRoundUnavailable(f"云端轮读取 HTTP 404：{reply_id}")
+        return dict(self.round_body)
+
+    async def transition_execution(
+        self, reply_id: str, state: str, expected_state_version: int
+    ) -> dict[str, Any]:
+        self.calls.append({
+            "reply_id": reply_id,
+            "state": state,
+            "expected_state_version": expected_state_version,
+        })
+        if self.transition_error is not None:
+            raise self.transition_error
+        return {"execution_state": state, "state_version": expected_state_version + 1}
+
+
+class RecordingClose:
+    """coordinator 替身：记录 mark_terminal 关键字参数。"""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    async def mark_terminal(self, **kwargs: object) -> dict:
+        self.calls.append(kwargs)
+        return kwargs
+
+
+def _prepare(
+    db_path: Path,
+    reply_id: str = REPLY,
+    *,
+    billable: bool = True,
+    batch_state: str = "yes",
+    awaiting: bool = True,
+) -> PendingReplyStore:
+    store = PendingReplyStore(db_path)
+    store.upsert_started(
+        reply_id=reply_id, session_id=SESSION, space_id="sp-1", model_id="m-1",
+        billable=billable,
+        batch_state=batch_state,
+        admission_status="accepted" if batch_state == "yes" else "in_progress",
+        expires_at=EXPIRES,
+    )
+    if awaiting:
+        store.transition(reply_id, run_state=RunState.AWAITING_PERMISSION)
+    return store
+
+
+def _service(
+    official: OfficialHistoryStub,
+    cloud: RecordingCloud,
+    close: RecordingClose,
+    store: PendingReplyStore | None = None,
+) -> ChatHitlService:
+    return ChatHitlService(
+        official=official, cloud=cloud, close=close, store=store, locks=HitlSessionLocks()
+    )
+
+
+# ---------------------------------------------------------------------------
+# 计划 Step 1 红测（原文形状）
+# ---------------------------------------------------------------------------
+
+
+async def test_resume_rejects_partial_tool_set_before_cloud_or_chat(tmp_path: Path) -> None:
+    """多工具部分集合：整包 conflict，不调云端、不 POST /chat/（计划 Step 1）。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    official = OfficialHistoryStub(
+        "awaiting_permission", {"call-1": RAW_INPUTS["call-1"], "call-2": RAW_INPUTS["call-2"]}
+    )
+    service = _service(official, RecordingCloud(), RecordingClose())
+    decisions = [PermissionDecisionInput(
+        tool_call_id="call-1", request_digest="digest-1", confirmed=True,
+    )]
+
+    result = await service.resume("s-1", "a-1", "r-1", decisions)
+
+    assert result.status == "conflict"
+    assert service.official.chat_calls == []
+    assert service.cloud.calls == []
+
+
+async def test_resume_after_applied_returns_existing_state_without_repost(tmp_path: Path) -> None:
+    """非 awaiting＋全证据：already_applied 不重发（计划 Step 1）。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    official = OfficialHistoryStub(
+        "idle", {}, finished={"call-1": "denied"},
+    )
+    service = _service(official, RecordingCloud(), RecordingClose())
+    decisions = [PermissionDecisionInput(
+        tool_call_id="call-1", request_digest="digest-1", confirmed=False,
+    )]
+
+    result = await service.resume("s-1", "a-1", "r-1", decisions)
+
+    assert isinstance(result, HitlResumeResult)
+    assert result.status == "already_applied"
+    assert service.official.chat_calls == []
+
+
+# ---------------------------------------------------------------------------
+# resume 原子顺序（设计 §10.3）
+# ---------------------------------------------------------------------------
+
+
+async def test_resume_full_tool_set_dispatches_once(tmp_path: Path) -> None:
+    """整包成功：/chat/ 恰一次、cloud transition 恰一次、本地落 resumed。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path)
+    official = OfficialHistoryStub(
+        "awaiting_permission", dict(RAW_INPUTS)
+    )
+    cloud = RecordingCloud()
+    close = RecordingClose()
+    service = _service(official, cloud, close, store)
+
+    result = await service.resume(SESSION, AGENT, REPLY, _decisions(list(RAW_INPUTS)))
+
+    assert result.status == "dispatched"
+    assert result.reply_id == REPLY
+    assert result.cloud_state_version == 4  # transition 回传 version+1
+    assert len(official.chat_calls) == 1  # /chat/ 恰一次
+    event = official.chat_calls[0]
+    assert event["type"] == "USER_CONFIRM_RESULT"  # 官方 EventType 序列化值
+    assert event["reply_id"] == REPLY
+    assert {item["tool_call"]["id"] for item in event["confirm_results"]} == set(RAW_INPUTS)
+    assert all(item["rules"] == [] for item in event["confirm_results"])  # official rules 恒空
+    assert all(item["confirmed"] for item in event["confirm_results"])
+    assert cloud.calls == [  # transition running 恰一次（读到的版本做 CAS）
+        {"reply_id": REPLY, "state": "running", "expected_state_version": 3},
+    ]
+    record = store.get(REPLY)
+    assert record is not None
+    assert record.run_state == RunState.RESUMED
+
+
+async def test_resume_digest_mismatch_is_whole_package_conflict(tmp_path: Path) -> None:
+    """digest 与官方快照不符：整包 conflict（CHAT_PERMISSION_CONFLICT），零副作用。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    _prepare(db_path)
+    official = OfficialHistoryStub("awaiting_permission", dict(RAW_INPUTS))
+    cloud = RecordingCloud()
+    service = _service(official, cloud, RecordingClose())
+
+    result = await service.resume(
+        SESSION, AGENT, REPLY, _decisions(list(RAW_INPUTS), digest_override="deadbeef")
+    )
+
+    assert result.status == "conflict"
+    assert result.code == "CHAT_PERMISSION_CONFLICT"
+    assert official.chat_calls == []
+    assert cloud.calls == []
+    assert cloud.reads == []
+
+
+async def test_resume_official_409_rereads_applied_evidence(tmp_path: Path) -> None:
+    """/chat/ 409：重读官方持久状态，已 applied → already_applied，不重发。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path)
+
+    class ConflictThenApplied(OfficialHistoryStub):
+        async def send_chat(
+            self, agent_id: str, session_id: str, message: dict[str, Any]
+        ) -> dict[str, Any]:
+            self.chat_calls.append(message)
+            # 官方实际已应用（工具离开 ASKING＋denied 结果），但响应 409
+            self.current_status = "idle"
+            self.asking = {}
+            self.finished = {"call-1": "denied"}
+            raise OfficialClientError("官方调用返回 409", status_code=409)
+
+    official = ConflictThenApplied("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
+    close = RecordingClose()
+    service = _service(official, RecordingCloud(), close, store)
+
+    result = await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"], confirmed=False))
+
+    assert result.status == "already_applied"
+    assert len(official.chat_calls) == 1  # 只发过一次，不重发
+    assert close.calls == []  # 无 error 收尾
+
+
+async def test_resume_official_409_still_asking_reports_pending_validation(tmp_path: Path) -> None:
+    """/chat/ unknown（超时）且重读仍 ASKING：dispatched_pending_validation。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path)
+
+    class TimeoutStillAsking(OfficialHistoryStub):
+        async def send_chat(
+            self, agent_id: str, session_id: str, message: dict[str, Any]
+        ) -> dict[str, Any]:
+            self.chat_calls.append(message)
+            raise OfficialClientError("官方调用超时，结果未知", status_code=502)
+
+    official = TimeoutStillAsking("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
+    service = _service(official, RecordingCloud(), RecordingClose(), store)
+
+    result = await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
+
+    assert result.status == "dispatched_pending_validation"
+    assert len(official.chat_calls) == 1
+
+
+async def test_resume_capacity_429_lands_local_waiting_admission(tmp_path: Path) -> None:
+    """云端 429 名额不足：本地 waiting_admission、不调 /chat/、返回 waiting_admission。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path)
+    official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
+    from uwork_kernel.billing_round import CloudRoundUnreachable
+
+    transition_error = CloudRoundUnreachable("execution-state HTTP 429")
+    transition_error.status_code = 429  # 结构化状态码（billing_round 抛出点同款）
+    cloud = RecordingCloud(transition_error=transition_error)
+    service = _service(official, cloud, RecordingClose(), store)
+
+    result = await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
+
+    assert result.status == "waiting_admission"
+    assert official.chat_calls == []  # 未调官方 /chat/
+    record = store.get(REPLY)
+    assert record is not None
+    assert record.run_state == RunState.WAITING_ADMISSION
+
+
+async def test_resume_cloud_unknown_keeps_capacity_untouched(tmp_path: Path) -> None:
+    """云端 unknown（重查一次仍不可达）：conflict 等待态，不占容量、不重发。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path)
+    official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
+    cloud = RecordingCloud(read_mode="unreachable")
+    service = _service(official, cloud, RecordingClose(), store)
+
+    result = await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
+
+    assert result.status == "conflict"
+    assert result.code == "CHAT_ADMISSION_UNKNOWN"
+    assert cloud.reads == [REPLY, REPLY]  # 重查一次后放弃，不新建轮
+    assert cloud.calls == []
+    assert official.chat_calls == []
+
+
+async def test_resume_official_interrupted_evidence_reports_interrupted(tmp_path: Path) -> None:
+    """官方 interrupted 终态证据：返回 interrupted，不重发。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    _prepare(db_path)
+    official = OfficialHistoryStub(
+        "idle", {}, finished={"call-1": "denied"}, reply_finished="interrupted",
+    )
+    service = _service(official, RecordingCloud(), RecordingClose())
+
+    result = await service.resume(SESSION, AGENT, REPLY, _decisions(["call-1"]))
+
+    assert result.status == "interrupted"
+    assert service.official.chat_calls == []
+
+
+async def test_resume_serializes_on_session_lock(tmp_path: Path) -> None:
+    """同一会话并发 resume 被 per-session 锁串行（独立于编辑锁注册表）。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    _prepare(db_path)
+    official = OfficialHistoryStub("awaiting_permission", {"call-1": RAW_INPUTS["call-1"]})
+    _service(official, RecordingCloud(), RecordingClose())
+    locks = HitlSessionLocks()
+
+    assert locks.for_session(SESSION) is locks.for_session(SESSION)
+    assert locks.for_session(SESSION) is not locks.for_session("s-other")
+    in_flight: list[str] = []
+
+    async def _hold() -> None:
+        async with locks.for_session(SESSION):
+            in_flight.append("held")
+            await asyncio.sleep(0.01)
+
+    await asyncio.gather(_hold(), _hold())
+    assert in_flight == ["held", "held"]
+    assert official.chat_calls == []  # 只验证锁语义，未真正 resume
+
+
+# ---------------------------------------------------------------------------
+# 轮读三态（设计 §12.1）
+# ---------------------------------------------------------------------------
+
+
+async def test_round_read_nonbillable_returns_local_shape(tmp_path: Path) -> None:
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path, billable=False, batch_state="no", awaiting=False)
+    service = RoundReadService(
+        account_id=ACCOUNT, db_path=db_path, cloud=RecordingCloud(), pending=store
+    )
+
+    view = await service.round(SESSION, REPLY)
+
+    assert view["status"] == "nonbillable"
+    assert view["version_source"] == "local"
+    assert view["state_version"] == store.get(REPLY).local_version  # type: ignore[union-attr]
+    assert view["observed_credits"] == "0"
+    assert view["precision_summary"] == "unknown"
+    assert view["next_poll_after_ms"] is None
+
+
+async def test_round_read_admission_rejected_returns_local_shape(tmp_path: Path) -> None:
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path, batch_state="no", awaiting=False)
+    store.transition(
+        REPLY, run_state=RunState.ADMISSION_REJECTED, admission_status="rejected",
+        rejection_code="BILLING_INSUFFICIENT_CREDIT", batch_state="no",
+    )
+    cloud = RecordingCloud()
+    service = RoundReadService(
+        account_id=ACCOUNT, db_path=db_path, cloud=cloud, pending=store
+    )
+
+    view = await service.round(SESSION, REPLY)
+
+    assert view["status"] == "admission_rejected"
+    assert view["version_source"] == "local"
+    assert cloud.reads == []  # 免计费轮不触云端
+
+
+async def test_round_read_batch_yes_maps_cloud_round(tmp_path: Path) -> None:
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    store.transition(REPLY, run_state=RunState.WAITING_ADMISSION)
+    cloud = RecordingCloud(round_body={
+        "status": "open", "execution_state": "awaiting_permission", "state_version": 7,
+        "observed_credits": "1.5", "accrued_credits": "1.5", "settled_credits": "0",
+        "platform_covered_credits": "0", "effective_balance": "98.5",
+        "effective_quota": None, "precision_summary": "estimated",
+        "expires_at": EXPIRES, "next_poll_after_ms": 30000,
+    })
+    service = RoundReadService(
+        account_id=ACCOUNT, db_path=db_path, cloud=cloud, pending=store
+    )
+
+    view = await service.round(SESSION, REPLY)
+
+    assert view["status"] == "open"
+    assert view["execution_state"] == "awaiting_permission"
+    assert view["state_version"] == 7
+    assert view["version_source"] == "cloud"
+    assert view["observed_credits"] == "1.5"
+    assert view["precision_summary"] == "estimated"
+    assert view["next_poll_after_ms"] == 30000
+
+
+async def test_round_read_unknown_and_404_return_syncing(tmp_path: Path) -> None:
+    """batch yes 云端不可达与 404 均返回 syncing，不改判 nonbillable（R-15）。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    for mode in ("unreachable", "not_found"):
+        service = RoundReadService(
+            account_id=ACCOUNT, db_path=db_path,
+            cloud=RecordingCloud(read_mode=mode), pending=store,
+        )
+        view = await service.round(SESSION, REPLY)
+        assert view["status"] == "syncing"
+        assert view["version_source"] == "local"
+
+
+async def test_round_read_rejects_foreign_reply_with_same_form_404(tmp_path: Path) -> None:
+    """reply 不存在或 session 不匹配：同形 404，不泄露存在性。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = _prepare(db_path)
+    service = RoundReadService(
+        account_id=ACCOUNT, db_path=db_path, cloud=RecordingCloud(), pending=store
+    )
+    with pytest.raises(LookupError):
+        await service.round(SESSION, "reply-unknown")
+    with pytest.raises(LookupError):
+        await service.round("s-other", REPLY)
+
+
+# ---------------------------------------------------------------------------
+# asking_of 官方状态探针守护（Task 4 P2-4 移交收口；round_recovery）
+# ---------------------------------------------------------------------------
+
+
+class _OfficialServices:
+    """官方 SessionService/Storage 形状替身（真实 probe 消费面）。"""
+
+    def __init__(self, status: str | None, messages: list[Msg]) -> None:
+        self.status = status
+        self.messages = messages
+
+    async def get_session_status(self, user_id: str, agent_id: str, session_id: str) -> Any:
+        return self.status
+
+    async def list_messages(self, user_id: str, session_id: str, limit: int = 50) -> Any:
+        return self.messages, False
+
+
+def _parked_message(reply_id: str, state: str) -> Msg:
+    block = ToolCallBlock(id="tool-1", name="demo", input="{}", state=state)
+    return Msg(
+        name="agent", role="assistant", id=reply_id, content=[TextBlock(type="text", text=""),
+                                                              block],
+    )
+
+
+def _probe(services: _OfficialServices) -> OfficialRuntimeProbe:
+    app: Any = SimpleNamespace(state=SimpleNamespace(
+        session_service=services, storage=services,
+        chat_service=SimpleNamespace(interrupt=lambda *_args: None),
+    ))
+    return OfficialRuntimeProbe(app, "user-1", lambda _sid: "agent-1")
+
+
+@pytest.mark.parametrize(
+    ("official_status", "block_state"),
+    [("awaiting_permission", "asking"), ("awaiting_external_result", "submitted")],
+)
+async def test_probe_keeps_official_parked_states_off_idle_error(
+    tmp_path: Path, official_status: str, block_state: str,
+) -> None:
+    """官方两类 awaiting 状态：探针透传、恢复扫描不判 idle→error（P2-4）。"""
+    db_path = tmp_path / "platform.db"
+    ensure_chat_schema(db_path)
+    store = PendingReplyStore(db_path)
+    store.upsert_started(
+        reply_id=REPLY, session_id=SESSION, space_id="sp-1", model_id="m-1",
+        billable=True, batch_state="yes", admission_status="accepted", expires_at=EXPIRES,
+    )
+    services = _OfficialServices(official_status, [_parked_message(REPLY, block_state)])
+    probe = _probe(services)
+    snapshot = await probe.snapshot(REPLY, SESSION)
+    assert snapshot.status == official_status
+    assert snapshot.finished_reason is None
+
+    cloud = RecordingCloud()
+    coordinator = RoundCloseCoordinator(store, db_path=db_path, cloud=cloud)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db_path, official=probe, cloud=cloud, close=coordinator,
+    )
+    await recovery.recover_once()
+    record = store.get(REPLY)
+    assert record is not None
+    assert record.run_state != RunState.TERMINAL  # 不误判为 idle→error
+    if official_status == "awaiting_permission":
+        assert record.run_state == RunState.AWAITING_PERMISSION
+
+
+def test_request_digest_rule_matches_design() -> None:
+    """digest 规则：合法 JSON 哈希原文；非法 JSON 前缀 raw:，不重新序列化。"""
+    raw = '{"path": "/tmp/a.txt"}'
+    assert request_digest_of(raw) == hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    broken = '{"path": '
+    assert request_digest_of(broken) == "raw:" + broken
+    compact = '{"path":"/tmp/a.txt"}'
+    assert request_digest_of(raw) != request_digest_of(compact)  # 不重新序列化

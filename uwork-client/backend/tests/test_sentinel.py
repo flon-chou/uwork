@@ -1,8 +1,10 @@
-"""官方 API 存在性哨兵：37 项（基础 30 + 2.0.12 采纳面 7，架构 §8）。
+"""官方 API 存在性哨兵：41 项（基础 30 + 2.0.12 采纳面 11，架构 §8）。
 
 符号→模块映射为 2026-11-18 对 agentscope==2.0.12 的实测结果。
 含私有模块的项（S-12/S-24/N-01）仅哨兵测试允许导入；
 产品层（uwork_kernel 包）由 scripts/guardrails/dep-direction.py 拦截私有导入。
+S-31~S-33/N-08 为 Task 8 增补：官方 Toolkit 工具基面、消息块面、权限规则面
+与 create_app extra_agent_tools 装配参数（read_attachment 注入通道）。
 """
 
 import importlib
@@ -73,6 +75,30 @@ SYMBOL_ITEMS = [
             ("agentscope.tool", "MCPTool"),
         ],
     ),
+    (
+        "S-31",
+        [
+            ("agentscope.tool", "ToolBase"),
+            ("agentscope.tool", "ToolChunk"),
+            ("agentscope.tool", "ParamsBase"),
+        ],
+    ),
+    (
+        "S-32",
+        [
+            ("agentscope.message", "ToolResultState"),
+            ("agentscope.message", "DataBlock"),
+            ("agentscope.message", "Base64Source"),
+        ],
+    ),
+    (
+        "S-33",
+        [
+            ("agentscope.permission", "PermissionBehavior"),
+            ("agentscope.permission", "PermissionRule"),
+            ("agentscope.permission", "PermissionContext"),
+        ],
+    ),
 ]
 
 ASSEMBLY_ITEMS = ["S-29:skill_paths", "S-30:default_mcps"]
@@ -103,7 +129,7 @@ def test_chat_model_base_has_parameters():
 
 
 def test_sentinel_registry_count():
-    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + 7 == 37
+    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + 8 == 41
 
 
 def walk_routes(routes):
@@ -124,6 +150,15 @@ def test_n01_client_external_tools_field():
     from agentscope.event import ExternalExecutionResultEvent  # noqa: F401
 
     assert "client_external_tools" in ChatRequest.model_fields
+
+
+def test_n08_create_app_extra_agent_tools_param():
+    """Task 8：read_attachment 经官方 extra_agent_tools 工厂注入 Toolkit。"""
+    import inspect
+
+    from agentscope.app import create_app
+
+    assert "extra_agent_tools" in inspect.signature(create_app).parameters
 
 
 def test_n02_builtin_ask_user_name():

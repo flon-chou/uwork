@@ -462,41 +462,204 @@ def test_models_catalog_appends_enabled_custom_models(
         assert not [row for row in catalog["models"] if row.get("source") == "custom"]
 
 
-def test_custom_model_round_is_local_and_not_billed(
+def test_byok_send_round_creates_nonbillable_pending(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """send→REPLY_START 后 BYOK pending：billable=false/batch_state=no、同官方
+    reply_id、无云端 close（无 settle outbox 行），轮末本地 terminal（R-12 语义
+    经新契约回收；不恢复旧 /round）。
+    """
+    import asyncio
+    import json
+    import sqlite3
+    import time
+    import uuid
+
+    import test_official_execution_probe as probe
+
+    from uwork_kernel.official_client import history_message, reply_after
     from uwork_kernel.runtime_auth import RuntimeAuthState
 
-    auth = RuntimeAuthState("login-token", "gateway-token")
-    with _runtime(tmp_path, monkeypatch, auth_state=auth) as client:
-        device = client.post("/v1/device/identity", json={
-            "account_id": "qz4m2xk7ab3c", "device_id": "spacesdev0001",
-            "public_key_fingerprint": "ab" * 32})
-        assert device.status_code == 200, device.text
-        created = client.post("/v1/custom-models", json={
-            "label": "免计费", "provider": "custom", "protocol": "openai",
-            "base_url": "https://api.example.com/v1", "upstream_model": "m-a",
-            "credential_id": "cred-r"})
-        assert created.status_code == 201, created.text
-        model_id = created.json()["model_id"]
-        space = client.post("/v1/spaces", json={"name": "轮次空间"})
-        assert space.status_code == 200, space.text
-        agent = client.post("/agent/", json={"name": "byok-agent"})
-        assert agent.status_code == 201, agent.text
-        session = client.post("/sessions/", json={
-            "agent_id": agent.json()["agent_id"], "name": "s"})
-        assert session.status_code == 201, session.text
-        session_id = session.json()["session_id"]
-        bound = client.post(
-            f"/v1/sessions/{session_id}/bind", json={"space_id": space.json()["id"]}
-        )
-        assert bound.status_code == 200, bound.text
-        opened = client.post(f"/v1/chat/{session_id}/round", json={"model_id": model_id})
-        assert opened.status_code == 200, opened.text
-        assert opened.json()["model_id"] == model_id
-        assert opened.json()["billable"] is False
-        assert "rules_version" not in opened.json()
-        repeated = client.post(f"/v1/chat/{session_id}/round", json={"model_id": model_id})
-        assert repeated.status_code == 200, repeated.text
-        assert repeated.json()["reply_id"] == opened.json()["reply_id"]
-        assert repeated.json()["billable"] is False
+    account = "qz4m2xk7ab3c"
+    platform_db = tmp_path / "data-root" / "accounts" / account / "platform.db"
+
+    def fake_upstream() -> FastAPI:
+        app = FastAPI()
+
+        @app.post("/v1/chat/completions")
+        async def completions(request: Request) -> StreamingResponse:
+            await request.json()
+
+            async def sse() -> AsyncIterator[bytes]:
+                for index in range(3):
+                    chunk = {
+                        "id": "chatcmpl-byok",
+                        "object": "chat.completion.chunk",
+                        "created": 0,
+                        "model": "m-a",
+                        "choices": [
+                            {"index": 0, "delta": {"content": f"段落{index}。"}}
+                        ],
+                    }
+                    yield f"data: {json.dumps(chunk)}\n\n".encode()
+                done = {
+                    "id": "chatcmpl-byok",
+                    "object": "chat.completion.chunk",
+                    "created": 0,
+                    "model": "m-a",
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                    "usage": {
+                        "prompt_tokens": 10,
+                        "completion_tokens": 5,
+                        "total_tokens": 15,
+                    },
+                }
+                yield f"data: {json.dumps(done)}\n\n".encode()
+                yield b"data: [DONE]\n\n"
+
+            return StreamingResponse(sse(), media_type="text/event-stream")
+
+        return app
+
+    async def scenario() -> None:
+        upstream_app = fake_upstream()
+        upstream = probe._start_server(upstream_app)
+        try:
+            # 武装登录态：证明「armed 且 BYOK」仍免计费（billable=false 源自
+            # is_byok_model，而非未武装透传；server 不可达亦不应有任何云端调用）
+            with _runtime(
+                tmp_path,
+                monkeypatch,
+                auth_state=RuntimeAuthState(login_token="byok-login"),
+            ) as client:
+                created = client.post(
+                    "/v1/custom-models",
+                    json={
+                        "label": "BYOK 轮模型",
+                        "provider": "custom",
+                        "protocol": "openai",
+                        "base_url": f"http://127.0.0.1:{probe._get_port(upstream)}/v1",
+                        "upstream_model": "m-a",
+                        "context_size": 128000,
+                        "supports_thinking": False,
+                        "credential_id": "cred-byok-round",
+                    },
+                )
+                assert created.status_code == 201, created.text
+                model_id = created.json()["model_id"]
+                pushed = client.put(
+                    f"/v1/custom-models/{model_id.split(':', 1)[1]}/secret",
+                    json={"api_key": "sk-user"},
+                )
+                assert pushed.status_code == 204, pushed.text
+
+                agent = client.post("/agent/", json={"name": "agent-byok"})
+                assert agent.status_code == 201, agent.text
+                agent_id = agent.json()["agent_id"]
+                credential = client.post(
+                    "/credential/",
+                    json={
+                        "data": {
+                            "type": "uwork_byok_credential",
+                            "id": "cred-byok-round",
+                            "api_key": "sk-user",
+                            "base_url": (
+                                f"http://127.0.0.1:{probe._get_port(upstream)}/v1"
+                            ),
+                        }
+                    },
+                )
+                assert credential.status_code == 201, credential.text
+                session = client.post(
+                    "/sessions/",
+                    json={
+                        "agent_id": agent_id,
+                        "name": "BYOK 轮会话",
+                        "chat_model_config": {
+                            "type": "uwork_byok_credential",
+                            "credential_id": "cred-byok-round",
+                            "model": "m-a",
+                            "parameters": {},
+                        },
+                    },
+                )
+                assert session.status_code == 201, session.text
+                session_id = session.json()["session_id"]
+                device = client.post(
+                    "/v1/device/identity",
+                    json={
+                        "account_id": account,
+                        "device_id": "byokrounddev01",
+                        "public_key_fingerprint": "ef" * 32,
+                    },
+                )
+                assert device.status_code == 200, device.text
+                bound = client.post(f"/v1/sessions/{session_id}/bind", json={})
+                assert bound.status_code == 200, bound.text
+
+                client_message_id = str(uuid.uuid4())
+                sent = client.post(
+                    "/v1/chat/send",
+                    json={
+                        "client_message_id": client_message_id,
+                        "owner_type": "session",
+                        "owner_id": session_id,
+                        "payload": {"text": "BYOK 一轮。", "model_id": model_id},
+                    },
+                )
+                assert sent.status_code == 200, sent.text
+                assert sent.json()["status"] == "accepted", sent.json()
+
+                deadline = time.time() + 60
+                official_reply_id = None
+                while time.time() < deadline and official_reply_id is None:
+                    page = client.get(
+                        f"/v1/chat/{session_id}/history", params={"limit": 200}
+                    )
+                    assert page.status_code == 200, page.text
+                    messages = page.json()["messages"]
+                    message = history_message({"messages": messages}, client_message_id)
+                    if message is not None:
+                        official_reply_id = reply_after({"messages": messages}, message)
+                        if official_reply_id is not None:
+                            break
+                    time.sleep(1)
+                assert official_reply_id, "官方轮未在历史出现 assistant 回复"
+
+                deadline = time.time() + 60
+                pending = None
+                while time.time() < deadline and pending is None:
+                    with sqlite3.connect(platform_db) as conn:
+                        row = conn.execute(
+                            "SELECT reply_id, run_state, batch_state, billable,"
+                            " admission_status, close_finished_reason"
+                            " FROM business_pending_reply WHERE session_id=?",
+                            (session_id,),
+                        ).fetchone()
+                    if row is not None and row[1] == "terminal":
+                        pending = row
+                        break
+                    time.sleep(1)
+                assert pending is not None, f"pending 未落 terminal（行：{row}）"
+                assert pending[0] == official_reply_id  # 同官方 reply_id
+                assert pending[2] == "no"  # BYOK：无云端批次认知
+                assert pending[3] == 0  # billable=false
+                assert pending[4] == "accepted"
+                assert pending[5] == "completed"
+
+                with sqlite3.connect(platform_db) as conn:
+                    outbox = conn.execute(
+                        "SELECT COUNT(*) FROM business_settle_outbox"
+                    ).fetchone()[0]
+                assert int(outbox or 0) == 0  # 无云端 close、无财务行
+
+        finally:
+            probe._stop_server(upstream)
+
+    asyncio.run(scenario())
+
+
+from collections.abc import AsyncIterator  # noqa: E402
+
+from fastapi import FastAPI, Request  # noqa: E402
+from fastapi.responses import StreamingResponse  # noqa: E402

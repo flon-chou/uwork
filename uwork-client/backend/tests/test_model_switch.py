@@ -1,14 +1,16 @@
-"""会话中切换模型判据（T-c04；US-CLI-29；§8.13/§9.3 PATCH 例外）。
+"""会话中切换模型判据（Task 5 Phase B 迁移；US-CLI-29；§8.14 PATCH 例外）。
 
-官方 PATCH 语义按 P-10b 核证（2026-11-23）：``exclude_unset`` 部分更新＋
-运行中 409＋校验失败 422；产品回传完整 ChatModelConfig 四字段全量
-（type/credential_id/model/parameters＋model_class 默认 ""）为安全超集。
+请求体只收 ``{model_id}``：配置由 ``ModelConfigResolver.resolve`` 生成，
+agent_id 由内核从官方会话归属解析，凭证确保在内核内完成（renderer 不接触
+credential config）。官方 PATCH 语义按 P-10b 核证（2026-11-23）：运行中
+409「待应用」、会话不存在 404；服务层五态映射的分支矩阵见
+test_chat_snapshot.py::test_model_switch_official_branch_mapping。
 
 - 空闲切换成功：200＋回传 effective（下一轮显示实际生效值）；
-- PATCH 失败（凭证不可见 404）：本地状态不变——GET 会话仍是旧模型；
+- 会话不存在 404 not_found：本地状态不变——GET 会话仍是旧模型；
 - 运行中 409：「待应用」语义，不自动重试；
-- 422 分支：校验失败文案，不复用冲突重试；
-- 产品面四字段校验：缺 type 拒 422（FastAPI 请求校验）。
+- 未登记 BYOK 模型 404 not_found；
+- 缺 model_id 在产品请求面即拒（422 FastAPI 请求校验）。
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ ACCOUNT = "qz4m2xk7ab3c"
 
 
 def _config(credential_id: str, model: str = "gpt-other") -> dict:
-    """完整 ChatModelConfig（四核心字段全量回传；安全超集）。"""
+    """官方会话初始配置（切换前的落位值，与产品请求体无关）。"""
     return {
         "type": "openai_credential",
         "credential_id": credential_id,
@@ -92,30 +94,28 @@ def _current_model(client: httpx.Client, agent_id: str, session_id: str) -> str:
 
 
 def test_idle_switch_applies_and_returns_effective(tmp_path, monkeypatch):
-    """空闲切换成功：PATCH 回传完整配置；下一轮选择器显示实际生效值。"""
-    with _runtime(tmp_path, monkeypatch) as (client, _app, agent_id, session_id, cred):
+    """空闲切换成功：model_id 解析后官方 PATCH 整对象替换；回传实际生效值。"""
+    with _runtime(tmp_path, monkeypatch) as (client, _app, agent_id, session_id, _cred):
         response = client.patch(
             f"/v1/sessions/{session_id}/model",
-            json={"agent_id": agent_id, "config": _config(cred, "gpt-switched")},
+            json={"model_id": "gpt-switched"},
         )
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["status"] == "applied"
         assert "下一轮" in body["message"]
         assert body["effective"]["model"] == "gpt-switched"
-        assert body["effective"]["parameters"] == {"thinking_enable": True}
+        assert body["effective"]["type"] == "uwork_gateway_credential"
+        assert "api_key" not in body["effective"]
         assert _current_model(client, agent_id, session_id) == "gpt-switched"
 
 
-def test_failed_switch_keeps_local_state_unchanged(tmp_path, monkeypatch):
-    """PATCH 失败（凭证不可见 404）：本地状态不变——会话配置仍是旧模型。"""
+def test_unknown_session_is_not_found_and_state_unchanged(tmp_path, monkeypatch):
+    """会话不存在 404 not_found：本地状态不变——既有会话仍是旧模型。"""
     with _runtime(tmp_path, monkeypatch) as (client, _app, agent_id, session_id, _cred):
         response = client.patch(
-            f"/v1/sessions/{session_id}/model",
-            json={
-                "agent_id": agent_id,
-                "config": _config("cred-does-not-exist", "gpt-ghost"),
-            },
+            "/v1/sessions/ghost-session/model",
+            json={"model_id": "gpt-switched"},
         )
         assert response.status_code == 404, response.text
         body = response.json()
@@ -141,10 +141,7 @@ def test_running_session_returns_409_pending_semantics(tmp_path, monkeypatch):
                     return await inner.patch(
                         f"/v1/sessions/{session_id}/model",
                         params={"agent_id": agent_id},
-                        json={
-                            "agent_id": agent_id,
-                            "config": _config(cred, "gpt-conflict"),
-                        },
+                        json={"model_id": "gpt-conflict"},
                     )
 
         response = asyncio.run(hold_then_patch())
@@ -156,42 +153,21 @@ def test_running_session_returns_409_pending_semantics(tmp_path, monkeypatch):
         assert _current_model(client, agent_id, session_id) == "gpt-initial"
 
 
-def test_validation_failure_422_uses_distinct_branch(tmp_path, monkeypatch):
-    """422 校验失败：独立分支文案（非在途冲突），不复用冲突重试。"""
-    with _runtime(tmp_path, monkeypatch) as (client, _app, agent_id, session_id, cred):
+def test_unregistered_byok_model_is_not_found(tmp_path, monkeypatch):
+    """未登记 BYOK 模型：resolve 即拒绝，not_found，不动官方会话。"""
+    with _runtime(tmp_path, monkeypatch) as (client, _app, agent_id, session_id, _cred):
         response = client.patch(
             f"/v1/sessions/{session_id}/model",
-            json={
-                "agent_id": agent_id,
-                "config": {
-                    "type": "openai_credential",
-                    "credential_id": cred,
-                    "model": "gpt-bad",
-                    "model_class": "",
-                    "parameters": "not-a-dict",  # 官方 ChatModelConfig 校验拒
-                },
-            },
+            json={"model_id": "custom:missing-model"},
         )
-        assert response.status_code == 422, response.text
-        body = response.json()
-        message = body.get("message") or str(body.get("detail"))
-        assert "校验失败" in message or "切换未生效" in message
+        assert response.status_code == 404, response.text
+        assert response.json()["status"] == "not_found"
         assert _current_model(client, agent_id, session_id) == "gpt-initial"
 
 
-def test_missing_type_rejected_before_forward(tmp_path, monkeypatch):
-    """四字段必填：缺 type 在产品请求面即拒（422 请求校验）。"""
-    with _runtime(tmp_path, monkeypatch) as (client, _app, agent_id, session_id, cred):
-        response = client.patch(
-            f"/v1/sessions/{session_id}/model",
-            json={
-                "agent_id": agent_id,
-                "config": {
-                    "credential_id": cred,
-                    "model": "gpt-x",
-                    "parameters": {},
-                },
-            },
-        )
+def test_missing_model_id_rejected_before_resolve(tmp_path, monkeypatch):
+    """缺 model_id：产品请求面即拒（422 请求校验），不解析配置。"""
+    with _runtime(tmp_path, monkeypatch) as (client, _app, agent_id, session_id, _cred):
+        response = client.patch(f"/v1/sessions/{session_id}/model", json={})
         assert response.status_code == 422, response.text
         assert _current_model(client, agent_id, session_id) == "gpt-initial"

@@ -78,20 +78,21 @@ async def test_session_accepts_byok_model_config(
                     },
                 )
                 assert created.status_code == 201, created.text
+                byok_model_id = created.json()["model_id"]
+                # Phase B 契约：会话切换只收 {model_id}；BYOK 密钥先入 SecretStore
+                # 供 ModelConfigResolver 解析（renderer 不接触 credential config）。
+                seeded = await client.put(
+                    f"/v1/custom-models/{created.json()['id']}/secret",
+                    json={"api_key": "uwork-runtime-gateway-token"},
+                )
+                assert seeded.status_code == 204, seeded.text
                 switched = await client.patch(
                     f"/v1/sessions/{session_id}/model",
-                    json={
-                        "agent_id": agent_id,
-                        "config": {
-                            "type": credential_type,
-                            "credential_id": credential_id,
-                            "model": upstream_model,
-                            "parameters": {},
-                        },
-                    },
+                    json={"model_id": byok_model_id},
                 )
                 assert switched.status_code == 200, switched.text
                 assert switched.json()["effective"]["type"] == credential_type
+                assert switched.json()["effective"]["model"] == upstream_model
                 assert switched.json()["effective"]["credential_id"] == credential_id
 
             listed = await client.get("/credential/")

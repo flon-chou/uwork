@@ -5,11 +5,11 @@
 → 经管理端创建并上架体验套餐（无种子前置，D-3；US-PLT-10 真实流程）
 → 注册即发放体验批次一次（source='trial'，TrialGrantIT 先例的 Python 侧消费）
 → 未选空间会话落默认空间（bind 省缺 space_id，D-09）
-→ 选择模型经 ``POST /v1/chat/{id}/round`` 开轮（内核代发云端预检）→ 官方
-``POST /chat/`` 首轮对话（模型出网只经云端模型网关，渠道指向仿真上游）→
-回复尾部消耗与余额（只读视图，GET /api/v1/me/balance 与 /api/v1/me/ledger）
-→ ``Σ流水=余额``（按页取全量求和；platform_covered 尾差行单列不计入——
-平台承担不生成用户流水，§5.5.1）。
+→ 经内核 ``POST /v1/chat/send`` 单次幂等发送（云端预检在官方 REPLY_START 后
+由计费中间件轮内发起，§8.3）→ 轮询官方历史获取真实 reply_id（模型出网只经
+云端模型网关，渠道指向仿真上游）→ 回复尾部消耗与余额（只读视图，
+GET /api/v1/me/balance 与 /api/v1/me/ledger）→ ``Σ流水=余额``（按页取全量
+求和；platform_covered 尾差行单列不计入——平台承担不生成用户流水，§5.5.1）。
 """
 
 import base64
@@ -19,6 +19,7 @@ import os
 import signal
 import subprocess
 import time
+import uuid
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,8 @@ from cloud_stack import (
     stop_server,
 )
 from test_e2e_l1 import KERNEL_SECRET, auth_headers, mail_code, wait_http
+
+from uwork_kernel.official_client import history_message, reply_after
 
 SERVER_PORT = 18081  # 与 L1 前半（18080）分栈；跑前查端口残留
 KERNEL_PORT = 18998
@@ -198,6 +201,48 @@ def _publish_trial_plan(bearer: str) -> str:
     )
     assert plan.status_code == 200, plan.text
     return plan.json()["plan_id"]
+
+
+def _send_round_message(
+    c: httpx.Client, session_id: str, text: str
+) -> tuple[str, dict]:
+    """经内核 ``POST /v1/chat/send`` 单次幂等发送（新契约唯一驱动面）。
+
+    返回 (client_message_id, dispatch 记录)；send 受理即返回（accepted），
+    官方轮在后台执行，REPLY_START 后计费中间件轮内预检（§8.3）。
+    """
+    client_message_id = str(uuid.uuid4())
+    sent = c.post(
+        "/v1/chat/send",
+        json={
+            "client_message_id": client_message_id,
+            "owner_type": "session",
+            "owner_id": session_id,
+            "payload": {"text": text, "model_id": MODEL_ID},
+        },
+    )
+    assert sent.status_code == 200, sent.text
+    record = sent.json()
+    assert record["status"] == "accepted", record  # 无入口预检门：send 即受理
+    assert record["session_id"] == session_id
+    assert record["queue_item_id"], record
+    return client_message_id, record
+
+
+def _wait_reply_id(c: httpx.Client, session_id: str, cmid: str, timeout_s: int = 90) -> str:
+    """轮询官方历史：用户消息落库后取其后第一条 assistant 消息 ID（真实 reply_id）。"""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        page = c.get(f"/v1/chat/{session_id}/history", params={"limit": 200})
+        assert page.status_code == 200, page.text
+        messages = page.json()["messages"]
+        message = history_message({"messages": messages}, cmid)
+        if message is not None:
+            reply_id = reply_after({"messages": messages}, message)
+            if reply_id is not None:
+                return reply_id
+        time.sleep(1)
+    raise AssertionError(f"消息 {cmid} {timeout_s}s 内未在官方历史出现 assistant 回复")
 
 
 def _wait_round_finished(reply_id: str, timeout_s: int = 60) -> dict:
@@ -423,23 +468,12 @@ def test_l1_second_half_trial_default_space_round_consumption(
             assert bound.json()["kind"] == "default"  # 落按会话默认空间（D-09）
             assert bound.json()["space_name"].startswith("默认空间")
 
-            # 选择模型开轮（内核代发云端预检）
-            round_view = c.post(
-                f"/v1/chat/{session_id}/round", json={"model_id": MODEL_ID}
+            # 单次幂等发送（云端预检在官方 REPLY_START 后轮内发起；§8.3）
+            client_message_id, _record = _send_round_message(
+                c, session_id, "用一句话总结 L1 后半链路。"
             )
-            assert round_view.status_code == 200, round_view.text
-            reply_id = round_view.json()["reply_id"]
-
-            # 首轮对话（模型出网经云端模型网关→仿真上游）
-            triggered = c.post(
-                "/chat/",
-                json={
-                    "agent_id": agent_id,
-                    "session_id": session_id,
-                    "input": probe._user_text("用一句话总结 L1 后半链路。"),
-                },
-            )
-            assert triggered.status_code == 200, triggered.text
+            # 轮询官方历史获取真实 reply_id（模型出网经云端模型网关→仿真上游）
+            reply_id = _wait_reply_id(c, session_id, client_message_id)
         # 轮末封账等待（内核存活期内收尾，避免拆服务截断在途运行）
         settled_view = _wait_round_finished(reply_id)
     finally:

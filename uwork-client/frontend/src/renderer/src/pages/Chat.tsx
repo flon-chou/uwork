@@ -7,7 +7,7 @@
 - 历史分页滚动触顶自动加载（chat.history＋fromHistory 前插 store＋scrollHeight 锚定校正，U-1）；
 - 权限卡一次提交走 chat.resume（恒 HTTP 200，按 body.status 体态分支）；「已派发」按
   本轮已成功提交的 permission_request_id 集合派生；waiting_admission 重试复用同一组决定；
-- useRoundPolling 仅当前可见轮，权威 expires_at 回填权限块、billing 挂最新 assistant 消息；
+- useRoundPolling 仅当前可见轮，权威 expires_at 回填权限块（计费展示已移除，2026-12-01）；
 - 不渲染「消耗明细」链接；LLM 回复无操作按钮（红线）。
 */
 
@@ -22,7 +22,7 @@ import type { SafeHistorySnapshot } from "./chat/fromHistory";
 import { ChatView } from "./chat/ChatView";
 import { EditGateContext } from "./chat/blocks/Blocks";
 import { PermissionCard } from "./chat/PermissionCard";
-import { normalizeRoundSummary, useRoundPolling } from "./chat/useRoundPolling";
+import { useRoundPolling } from "./chat/useRoundPolling";
 import type { UseActiveChatApi } from "./chat/useActiveChat";
 import type { ChatMessage, PermissionMode } from "./chat/UWorkChatProvider";
 import { isPermissionMode } from "./chat/UWorkChatProvider";
@@ -265,14 +265,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       : roundRunning
         ? { tone: "running", label: "运行中", icon: <LoadingOutlined /> }
         : null;
-  const billingOf = (message: ChatMessage | undefined): RoundSummary | undefined =>
-    message?.billing === undefined ? undefined : message.billing as unknown as RoundSummary;
-  const billingStatus = billingOf(latestAssistant?.message)?.status;
-  const pollEnabled = sessionId !== null && visibleReplyId !== null
-    && (!isTerminalLifecycle(latestLifecycle) || billingStatus === "open" || billingStatus === "closing");
+  // 轮次轮询（2026-12-01 整改轮：计费展示移除，仅保留权限到期回填；§12.2）
+  const pollEnabled = sessionId !== null && visibleReplyId !== null && roundRunning;
 
-  // 轮次账本回填：billing 挂最新 assistant 消息；权威 expires_at 回填同 reply 权限块（§12.2）
   const applyRoundSummary = (summary: RoundSummary): void => {
+    if (summary.expires_at === null) return;
     chat.setMessages((prev) => prev.map((info) => {
       if (info.message.reply_id !== summary.reply_id) return info;
       const blocks = info.message.blocks.map((block) => (
@@ -282,7 +279,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           ? { ...block, expires_at: summary.expires_at }
           : block
       ));
-      return { ...info, message: { ...info.message, billing: summary as unknown as Record<string, unknown>, blocks } };
+      return { ...info, message: { ...info.message, blocks } };
     }));
   };
   useRoundPolling({
@@ -306,15 +303,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     }
     invalidateSidebar(queryClient);
   }, [latestLifecycle, sessionId, queryClient]);
-
-  const refreshRound = (replyId: string): void => {
-    if (sessionId === null) return;
-    void window.uwork.chat.getRound(sessionId, replyId).then((result) => {
-      if (result.status !== 200) return;
-      const summary = normalizeRoundSummary(replyId, result.body as Record<string, unknown>);
-      if (summary !== null) applyRoundSummary(summary);
-    });
-  };
 
   const rememberModel = (nextModelId: string) => {
     setModelId(nextModelId);
@@ -612,13 +600,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     // B 修：submitting 按请求派生——pending 块全部在本轮已成功提交集合内才算提交中
     const submitting = pending.length > 0
       && pending.every((block) => submittedRequestIds.has(block.permission_request_id));
-    const billing = message.billing as RoundSummary | undefined;
     return {
       lifecycle: message.lifecycle,
-      ...(billing !== undefined ? { billing } : {}),
-      onRoundRefresh: billing !== undefined && visibleReplyId !== null
-        ? () => refreshRound(message.reply_id ?? visibleReplyId)
-        : undefined,
       permissionSlots: pending.length > 0 && message.reply_id === visibleReplyId
         ? (
           <PermissionCard

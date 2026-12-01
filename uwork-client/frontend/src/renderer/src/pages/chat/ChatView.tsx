@@ -8,7 +8,7 @@ import { Bubble } from "@ant-design/x";
 import type { MessageInfo } from "@ant-design/x-sdk";
 import type { UIEventHandler } from "react";
 import type { ChatMessage } from "./UWorkChatProvider";
-import type { ChatItem, ChatLifecycle, RoundSummary, UserMessageAction } from "./model";
+import type { ChatItem, ChatLifecycle, UserMessageAction } from "./model";
 import type { MessageAttachmentActions } from "./AttachmentList";
 import { AssistantMessageView, UserMessageView, SystemBubbleView } from "./blocks/Blocks";
 import type { AssistantExtras } from "./blocks/Blocks";
@@ -34,7 +34,6 @@ function toItem(info: MessageInfo<ChatMessage>): ChatItem {
     ...(message.terminal !== undefined ? { terminal: message.terminal } : {}),
     blocks: message.blocks,
     ...(message.client_message_id !== undefined ? { client_message_id: message.client_message_id } : {}),
-    ...(message.billing !== undefined ? { billing: message.billing as unknown as RoundSummary } : {}),
     transport: message.transport,
   };
 }

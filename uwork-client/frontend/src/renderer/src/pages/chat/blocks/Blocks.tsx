@@ -15,10 +15,9 @@ import { CopyOutlined, EditOutlined } from "@ant-design/icons";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownConfig, markdownStreaming } from "../markdownConfig";
 import { terminalUserText } from "../model";
-import type { ChatBlock, ChatItem, RoundSummary, TerminalBlock, UserMessageAction } from "../model";
+import type { ChatBlock, ChatItem, TerminalBlock, UserMessageAction } from "../model";
 import { deriveRounds } from "../UWorkChatProvider";
 import { StepGroup } from "./StepGroup";
-import { RoundSummaryView } from "../RoundSummary";
 import { MessageAttachmentList } from "../AttachmentList";
 import type { MessageAttachmentActions } from "../AttachmentList";
 import type { AttachmentView } from "../../../api";
@@ -164,8 +163,6 @@ export function UserMessageView({ item, onAction }: {
 
 export interface AssistantExtras {
   lifecycle: string;
-  billing?: RoundSummary;
-  onRoundRefresh?: () => void;
   permissionSlots?: ReactNode;
 }
 
@@ -198,9 +195,6 @@ export function AssistantMessageView({ item, extras }: {
         </Typography.Text>
       )}
       {extras?.permissionSlots}
-      {extras?.billing !== undefined && (
-        <RoundSummaryView summary={extras.billing} onRefresh={extras.onRoundRefresh} />
-      )}
     </div>
   );
 }

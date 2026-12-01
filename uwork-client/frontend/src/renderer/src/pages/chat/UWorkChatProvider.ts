@@ -205,7 +205,6 @@ export interface ChatMessage {
   blocks: ChatBlock[];
   client_message_id?: string;
   transport: ChatTransport;
-  billing?: Record<string, unknown>;
 }
 
 // —— 发送输入与内核载荷 ——

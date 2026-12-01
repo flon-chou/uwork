@@ -286,17 +286,6 @@
 }
 
 /* 轮次账本：气泡内弱文字，无跳转链接 */
-.uw-round-summary {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-2);
-  margin-top: var(--uw-space-2);
-  font-size: var(--uw-text-xs);
-}
-.uw-round-summary-source {
-  font-variant-numeric: tabular-nums;
-}
-
 /* 附件：输入区清单与消息区 FileCard 行 */
 .uw-composer-attachments {
   padding: 0 var(--uw-space-1);

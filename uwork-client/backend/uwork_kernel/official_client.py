@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any, NamedTuple
+from typing import Any, Final, NamedTuple
 
 import httpx
 from agentscope.message import Msg, TextBlock
@@ -12,6 +12,11 @@ from uwork_kernel.identity import sign_ticket
 from uwork_kernel.model_config import platform_credential_data
 from uwork_kernel.permission_gate import INTERNAL_MODE_KEY, MODE_INTERNAL_HEADER
 from uwork_kernel.runtime_auth import GATEWAY_TOKEN_PLACEHOLDER
+
+# 客户端内置外部工具全量启用（2026-12-01 五轮反馈裁定）：send/resume/answer
+# 三入口统一经 send_chat 携带；官方按声明装配 AskUser（toolkit 分支），
+# resume 唤醒路径同样消费该字段。
+CLIENT_BUILTIN_TOOLS: Final[tuple[str, ...]] = ("AskUser",)
 
 _ALLOWED_METHOD_PATHS: frozenset[tuple[str, str]] = frozenset(
     {
@@ -206,10 +211,21 @@ class OfficialClient:
     async def send_chat(
         self, agent_id: str, session_id: str, message: dict[str, Any]
     ) -> dict[str, Any]:
+        """官方 ``/chat/``（新消息/权限 resume/问答 answer 共用单机制）。
+
+        统一携带 ``client_builtin_tools``（AskUser 全量启用，五轮反馈裁定）；
+        权限 resume 的 UserConfirmResultEvent 同 body 声明无害（官方按声明
+        装配 AskUser，与既有工具并存）。
+        """
         return await self._request(
             "POST",
             "/chat/",
-            json={"agent_id": agent_id, "session_id": session_id, "input": message},
+            json={
+                "agent_id": agent_id,
+                "session_id": session_id,
+                "input": message,
+                "client_builtin_tools": list(CLIENT_BUILTIN_TOOLS),
+            },
             expected=(200,),
         )
 

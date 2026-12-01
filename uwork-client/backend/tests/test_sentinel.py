@@ -129,7 +129,7 @@ def test_chat_model_base_has_parameters():
 
 
 def test_sentinel_registry_count():
-    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + 8 == 41
+    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + 9 == 42
 
 
 def walk_routes(routes):
@@ -205,3 +205,26 @@ def test_n07_background_task_readonly_endpoints(official_app):
     assert "get" in paths["/background-tasks"]
     assert "get" in paths["/background-tasks/{task_id}"]
     assert set(paths["/background-tasks"]) == {"get"}
+
+
+def test_n09_client_builtin_tools_ask_user():
+    """五轮反馈：ChatRequest.client_builtin_tools＋官方 AskUser 装配分支。
+
+    产品侧断言＝official_client 统一常量（send/resume/answer 三入口共用
+    send_chat 单机制）；官方侧断言＝请求 schema 字段与 toolkit 装配分支。
+    """
+    from agentscope.app._router._schema import ChatRequest
+
+    assert "client_builtin_tools" in ChatRequest.model_fields
+
+    import uwork_kernel.official_client as kernel_client
+
+    assert getattr(kernel_client, "CLIENT_BUILTIN_TOOLS", None) == ("AskUser",)
+    kernel_source = Path(kernel_client.__file__).read_text(encoding="utf-8")
+    assert "client_builtin_tools" in kernel_source
+
+    import agentscope.app._service._toolkit as toolkit
+
+    toolkit_source = Path(toolkit.__file__).read_text(encoding="utf-8")
+    assert '"AskUser"' in toolkit_source
+    assert "client_builtin_tools" in toolkit_source

@@ -20,8 +20,8 @@ import hashlib
 import json
 from typing import Any, Final, Literal
 
-from agentscope.event import ConfirmResult, UserConfirmResultEvent
-from agentscope.message import ToolCallBlock
+from agentscope.event import ConfirmResult, ExternalExecutionResultEvent, UserConfirmResultEvent
+from agentscope.message import ToolCallBlock, ToolResultBlock, ToolResultState
 from pydantic import BaseModel, ConfigDict, Field
 
 from uwork_kernel.billing_round import CloudRoundUnreachable
@@ -39,6 +39,9 @@ _APPLIED_CALL_STATES: Final[frozenset[str]] = frozenset({"allowed", "submitted",
 _TERMINAL_RESULT_STATES: Final[frozenset[str]] = frozenset(
     {"success", "error", "denied", "interrupted"}
 )
+
+# AskUser 官方工具名与 parked 外部调用态（官方 ToolCallState.SUBMITTED）
+_ASK_USER_TOOL: Final[str] = "AskUser"
 
 
 def request_digest_of(raw_input: str) -> str:
@@ -68,6 +71,26 @@ class ResumeCommand(BaseModel):
     agent_id: str = Field(min_length=1)
     reply_id: str = Field(min_length=1)
     decisions: list[PermissionDecisionInput]
+
+
+class AskUserAnswerInput(BaseModel):
+    """单问回答（renderer 整包提交；形状同官方 ``AskUserAnswer``）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1)
+    selected: list[str] = Field(default_factory=list)
+    other: str | None = None
+
+
+class AnswerCommand(BaseModel):
+    """POST /v1/chat/{session_id}/answer 载荷（五轮反馈 §10.6）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str = Field(min_length=1)
+    reply_id: str = Field(min_length=1)
+    answers: list[AskUserAnswerInput] = Field(min_length=1)
 
 
 class HitlResumeResult(BaseModel):
@@ -143,6 +166,67 @@ class ChatHitlService:
         """按 session 串行的原子 resume（§10.3 九条顺序）。"""
         async with self._locks.for_session(session_id):
             return await self._resume(session_id, agent_id, reply_id, decisions)
+
+    async def answer(self, session_id: str, command: AnswerCommand) -> HitlResumeResult:
+        """按 session 串行的 AskUser 问答原子回投（五轮反馈 §10.6）。
+
+        顺序与 resume 同形制：官方持久快照→整包校验（ID 集合＋question 集合
+        与官方 ``AskUserParams`` 一致）→云端准入（``_acquire_running`` 同源）
+        →``ExternalExecutionResultEvent``→官方 ``/chat/``→失败重读分类。
+        """
+        async with self._locks.for_session(session_id):
+            return await self._answer(
+                session_id, command.agent_id, command.reply_id, command.answers
+            )
+
+    async def _answer(
+        self,
+        session_id: str,
+        agent_id: str,
+        reply_id: str,
+        answers: list[AskUserAnswerInput],
+    ) -> HitlResumeResult:
+        official_status = await self._official_status(agent_id, session_id)
+        messages = await self._history_all(agent_id, session_id)
+        reply_message = _assistant_message_of(messages, reply_id)
+        submitted = _ask_user_calls_of(reply_message)
+        if official_status == "awaiting_external_result":
+            failure = _validate_ask_snapshot(reply_id, answers, submitted)
+            if failure is not None:
+                return failure
+        else:
+            quick = _classify_non_ask(reply_id, reply_message)
+            if quick is not None:
+                return quick
+        # —— 先云端准入，后官方 /chat/（同 resume §10.3-5/6）——
+        store = self._require_store()
+        record = store.get(reply_id)
+        if record is None or record.run_state in (
+            RunState.TERMINAL, RunState.ADMISSION_REJECTED,
+        ):
+            return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
+        version: int | None = None
+        if record.billable:
+            kind, version = await self._acquire_running(reply_id)
+            if kind == "waiting_admission":
+                store.transition(reply_id, run_state=RunState.WAITING_ADMISSION)
+                return HitlResumeResult(
+                    status="waiting_admission", reply_id=reply_id, cloud_state_version=None
+                )
+            if kind == "unknown":
+                return _conflict(reply_id, CHAT_ADMISSION_UNKNOWN)
+            if kind == "wait":
+                return _conflict(reply_id, CHAT_ADMISSION_WAIT)
+        # —— 官方 /chat/：ExternalExecutionResultEvent（answers 按 call 归属）——
+        event = _ask_answer_event(reply_id, submitted, answers)
+        try:
+            await self._official.send_chat(agent_id, session_id, event)
+        except OfficialClientError:
+            return await self._classify_after_answer_failure(session_id, agent_id, reply_id)
+        store.transition(reply_id, run_state=RunState.RESUMED)
+        return HitlResumeResult(
+            status="dispatched", reply_id=reply_id, cloud_state_version=version
+        )
 
     async def _resume(self, session_id: str, agent_id: str, reply_id: str,
                       decisions: list[PermissionDecisionInput]) -> HitlResumeResult:
@@ -232,6 +316,54 @@ class ChatHitlService:
             return None  # 404/网络/5xx 均存在性未知，不据此推断
 
     # —— 官方失败重读分类（§10.3-8） ——
+
+    async def _classify_after_answer_failure(
+        self,
+        session_id: str,
+        agent_id: str,
+        reply_id: str,
+    ) -> HitlResumeResult:
+        """answer 409/unknown 重读官方持久状态（同 resume 形制）。
+
+        applied＝全部 AskUser call finished＋同 id 终态 result；仍
+        awaiting_external 且 submitted 集未变→dispatched_pending_validation；
+        其余 coordinator error 收尾＋conflict。
+        """
+        status = ""
+        messages: list[dict[str, Any]] = []
+        try:
+            status = await self._official_status(agent_id, session_id)
+            messages = await self._history_all(agent_id, session_id)
+        except OfficialClientError:
+            status, messages = "", []
+        reply_message = _assistant_message_of(messages, reply_id)
+        ask_ids = {
+            str(block.get("id"))
+            for block in ((reply_message or {}).get("content") or [])
+            if isinstance(block, dict)
+            and block.get("type") == "tool_call"
+            and str(block.get("name")) == _ASK_USER_TOOL
+        }
+        if (
+            ask_ids
+            and reply_message is not None
+            and all(_has_applied_evidence(reply_message, call_id) for call_id in ask_ids)
+        ):
+            return HitlResumeResult(status="already_applied", reply_id=reply_id)
+        if status == "awaiting_external_result" and ask_ids:
+            return HitlResumeResult(
+                status="dispatched_pending_validation", reply_id=reply_id
+            )
+        try:
+            await self._close.mark_terminal(
+                reply_id,
+                product_state="error",
+                finished_reason="error",
+                stop_reason="error",
+            )
+        except Exception:
+            pass  # 收尾失败不掩盖 conflict 返回；恢复/outbox 兜底
+        return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
 
     async def _classify_after_failure(self, session_id: str, agent_id: str, reply_id: str,
                                       decisions: list[PermissionDecisionInput]) -> HitlResumeResult:
@@ -353,6 +485,149 @@ def _asking_calls_of(message: dict[str, Any] | None) -> dict[str, dict[str, Any]
         and block.get("type") == "tool_call"
         and str(block.get("state")) == "asking"
     }
+
+
+def _ask_user_calls_of(message: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """尾部 assistant 消息中 state=submitted 且 name=AskUser 的 parked calls。
+
+    AskUser 是官方 external tool（``is_external_tool=True``），parked 时官方
+    持久态＝``ToolCallState.SUBMITTED``；非 AskUser 的 submitted 不收 answer。
+    """
+    if message is None:
+        return {}
+    blocks = message.get("content")
+    if not isinstance(blocks, list):
+        return {}
+    return {
+        str(block.get("id")): block
+        for block in blocks
+        if isinstance(block, dict)
+        and block.get("type") == "tool_call"
+        and str(block.get("state")) == "submitted"
+        and str(block.get("name")) == _ASK_USER_TOOL
+    }
+
+
+def _validate_ask_snapshot(
+    reply_id: str,
+    answers: list[AskUserAnswerInput],
+    submitted: dict[str, dict[str, Any]],
+) -> HitlResumeResult | None:
+    """整包校验（§10.6）：ID 集合＋question 集合与官方 AskUserParams 一致。
+
+    - 必须存在 parked AskUser call，且回答的 question 集合与官方 input 中的
+      questions 集合完全一致（官方保证批内 question 文本唯一）；
+    - 官方 input 非法 JSON（无法归属）＝整包 conflict。
+    """
+    if not submitted:
+        return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
+    official_questions: set[str] = set()
+    for block in submitted.values():
+        parsed = _ask_questions_of(block)
+        if parsed is None:
+            return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
+        official_questions.update(parsed)
+    answer_questions = {item.question for item in answers}
+    if len(answers) != len(answer_questions) or answer_questions != official_questions:
+        return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
+    return None
+
+
+def _ask_questions_of(block: dict[str, Any]) -> set[str] | None:
+    """官方 AskUser call input 中的 question 文本集合；非法 JSON 返回 None。"""
+    try:
+        parsed = json.loads(str(block.get("input") or ""))
+        questions = parsed.get("questions")
+        if not isinstance(questions, list):
+            return None
+        texts = set()
+        for question in questions:
+            if not isinstance(question, dict) or not isinstance(
+                question.get("question"), str
+            ):
+                return None
+            texts.add(question["question"])
+        return texts
+    except ValueError:
+        return None
+
+
+def _classify_non_ask(
+    reply_id: str,
+    reply_message: dict[str, Any] | None,
+) -> HitlResumeResult | None:
+    """非 awaiting_external 快照的分类：interrupted／already_applied／conflict。"""
+    finished = reply_message.get("finished_reason") if reply_message else None
+    if finished == "interrupted":
+        return HitlResumeResult(status="interrupted", reply_id=reply_id)
+    ask_ids = set(_ask_user_calls_of(reply_message)) | _settled_ask_ids_of(reply_message)
+    if ask_ids and reply_message is not None and all(
+        _has_applied_evidence(reply_message, call_id) for call_id in ask_ids
+    ):
+        return HitlResumeResult(status="already_applied", reply_id=reply_id)
+    return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
+
+
+def _settled_ask_ids_of(message: dict[str, Any] | None) -> set[str]:
+    """历史中全部 AskUser call id（含已收口；already_applied 判据用）。"""
+    if message is None:
+        return set()
+    blocks = message.get("content")
+    if not isinstance(blocks, list):
+        return set()
+    return {
+        str(block.get("id"))
+        for block in blocks
+        if isinstance(block, dict)
+        and block.get("type") == "tool_call"
+        and str(block.get("name")) == _ASK_USER_TOOL
+    }
+
+
+def _ask_answer_event(
+    reply_id: str,
+    submitted: dict[str, dict[str, Any]],
+    answers: list[AskUserAnswerInput],
+) -> dict[str, Any]:
+    """ExternalExecutionResultEvent（官方字段 execution_results，已核非 external_*）。
+
+    answers 按 question 文本归属到对应 AskUser call；metadata 满足官方
+    ``AskUserMetadata``；output 为模型可读的答案文本。
+    """
+    question_to_call: dict[str, str] = {}
+    for call_id, block in submitted.items():
+        questions = _ask_questions_of(block)
+        if questions is None:
+            continue
+        for question in questions:
+            question_to_call[question] = call_id
+    by_call: dict[str, list[AskUserAnswerInput]] = {}
+    for answer in answers:
+        by_call.setdefault(question_to_call[answer.question], []).append(answer)
+    results = [
+        ToolResultBlock(
+            id=call_id,
+            name=_ASK_USER_TOOL,
+            output=_answer_text(call_answers),
+            state=ToolResultState.SUCCESS,
+            metadata={"answers": [item.model_dump() for item in call_answers]},
+        )
+        for call_id, call_answers in by_call.items()
+    ]
+    return ExternalExecutionResultEvent(
+        reply_id=reply_id, execution_results=results
+    ).model_dump(mode="json")
+
+
+def _answer_text(answers: list[AskUserAnswerInput]) -> str:
+    """答案文本（模型可读；选中项＋自由文本，未选显式标注）。"""
+    lines: list[str] = []
+    for answer in answers:
+        choice = "；".join(answer.selected)
+        if answer.other:
+            choice = f"{choice}；其他：{answer.other}" if choice else answer.other
+        lines.append(f"{answer.question} → {choice or '（未作选择）'}")
+    return "\n".join(lines)
 
 
 def _has_applied_evidence(message: dict[str, Any], tool_call_id: str) -> bool:

@@ -1,6 +1,11 @@
 spring:
   application:
     name: uwork-server
+  servlet:
+    multipart:
+      # 制品上传（§3.17 版本/插件两阶段；前端上限 200MB，技能导入 100MB 由服务层另限）
+      max-file-size: 200MB
+      max-request-size: 210MB
   datasource:
     # 直连默认口径（dev/prod 同款）：内网 MySQL 关闭 TLS 并允许公钥检索（caching_sha2_password 非 SSL 首连必需）；
     # 数据库侧启用 TLS 后改回 useSSL=true 即可

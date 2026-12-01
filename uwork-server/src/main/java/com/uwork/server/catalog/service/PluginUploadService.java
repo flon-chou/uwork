@@ -1,0 +1,386 @@
+package com.uwork.server.catalog.service;
+
+import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.model.CapabilityDO;
+import com.uwork.server.catalog.model.CapabilityVersionDO;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.common.ClockHolder;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 插件两阶段上传（§3.17 plugins/upload、plugins/confirm，2026-12-02 登记；移植 AC 两段式）：
+ * 阶段一 upload＝ArtifactScanner.scan 校验（capability.json 唯一契约）→暂存 staging/{uuid}.zip，不落库；
+ * 阶段二 confirm＝重读暂存→分类校验→建/并能力行＋draft 版本（复用 uploadBytes 扫描/签名链路）→消费暂存。
+ * 同版本分治（uwork 版本不可变铁律）：draft 行内替换、其余状态拒 CAPABILITY_VERSION_EXISTS；
+ * 不搬 AC「覆盖线上版本」。能力身份锚点＝manifest.capability_id；既有能力行的 publisher 不随确认改写。
+ */
+@Service
+public class PluginUploadService {
+
+    private static final Logger log = LoggerFactory.getLogger(PluginUploadService.class);
+
+    /** 暂存键形态（confirm 仅消费本服务生成的暂存，防把正式制品文件当暂存删除）。 */
+    private static final Pattern STAGING_KEY_PATTERN = Pattern.compile("^staging/[0-9a-fA-F-]{36}\\.zip$");
+
+    private final CapabilityRepository capabilities;
+    private final CapabilityAdminService admin;
+    private final CapabilityCategoryService categories;
+    private final ArtifactScanner scanner;
+    private final ArtifactStore store;
+    private final TransactionTemplate tx;
+    private final AuditPort audit;
+    private final ClockHolder clock;
+    private final ObjectMapper mapper;
+
+    public PluginUploadService(
+            CapabilityRepository capabilities,
+            CapabilityAdminService admin,
+            CapabilityCategoryService categories,
+            ArtifactScanner scanner,
+            ArtifactStore store,
+            TransactionTemplate tx,
+            AuditPort audit,
+            ClockHolder clock,
+            ObjectMapper mapper) {
+        this.capabilities = capabilities;
+        this.admin = admin;
+        this.categories = categories;
+        this.scanner = scanner;
+        this.store = store;
+        this.tx = tx;
+        this.audit = audit;
+        this.clock = clock;
+        this.mapper = mapper;
+    }
+
+    /** 确认页补录元数据（null＝沿用既有值或未分类；空串＝清除摘要/分类）。 */
+    public record ConfirmInput(
+            String stagingKey, String publisher, String categoryCode, String displayName, String summary) {}
+
+    /**
+     * 阶段一：扫描校验并暂存（不落库）。回带既有能力投影（按 manifest.capability_id 命中），
+     * 确认页据此区分「沿用态」与「首发态」。
+     */
+    public Map<String, Object> upload(MultipartFile file) {
+        byte[] bytes = readBytes(file);
+        if (bytes.length == 0) {
+            throw new IllegalArgumentException("插件包不能为空");
+        }
+        ArtifactScanner.ScanResult scan = scanner.scan(bytes, "plugin");
+        JsonNode manifest = readManifest(scan.capabilityJson());
+        String capabilityId = text(manifest.path("capability_id"));
+        Map<String, Object> existing = capabilities.findCapabilityInfo(capabilityId)
+                .map(info -> {
+                    if (!"plugin".equals(info.capability().kind())) {
+                        throw new ApiException(
+                                ApiError.CAPABILITY_MANIFEST_INVALID,
+                                HttpStatus.BAD_REQUEST,
+                                "capability.json capability_id 已被非插件能力占用：" + capabilityId);
+                    }
+                    return projection(info);
+                })
+                .orElse(null);
+        String stagingKey = "staging/" + UUID.randomUUID() + ".zip";
+        writeStaging(store.resolve(stagingKey), bytes);
+
+        Map<String, Object> parseResult = new LinkedHashMap<>();
+        parseResult.put("manifest", mapper.convertValue(manifest, Object.class));
+        parseResult.put("entry_count", scan.entryCount());
+        parseResult.put("uncompressed_bytes", scan.uncompressedBytes());
+        parseResult.put("scan_verdict", "structural-pass");
+        parseResult.put("components", componentsOf(bytes));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("staging_key", stagingKey);
+        result.put("parse_result", parseResult);
+        result.put("existing_capability", existing);
+        return result;
+    }
+
+    /**
+     * 阶段二：消费暂存建能力＋draft 版本。同版本分治：draft 行内替换、其余状态拒
+     * CAPABILITY_VERSION_EXISTS；失败不消费暂存（可重试）。
+     */
+    public Map<String, Object> confirm(ConfirmInput input) {
+        String stagingKey = input.stagingKey();
+        // 缺键/非暂存形态/文件缺失统一按「暂存不存在或已消费」拒绝（不泄露存储布局）
+        if (stagingKey == null || !STAGING_KEY_PATTERN.matcher(stagingKey).matches()) {
+            throw stagingMissing();
+        }
+        Path stagingPath = store.resolve(stagingKey);
+        byte[] bytes;
+        try {
+            if (!Files.exists(stagingPath)) {
+                throw stagingMissing();
+            }
+            bytes = Files.readAllBytes(stagingPath);
+        } catch (IOException e) {
+            throw new IllegalStateException("暂存制品读取失败：" + e.getMessage(), e);
+        }
+        ArtifactScanner.ScanResult scan = scanner.scan(bytes, "plugin");
+        JsonNode manifest = readManifest(scan.capabilityJson());
+        String capabilityId = text(manifest.path("capability_id"));
+        String version = text(manifest.path("version"));
+        String manifestDisplayName = text(manifest.path("display_name"));
+
+        Optional<CapabilityRepository.CapabilityInfoRow> existingInfo =
+                capabilities.findCapabilityInfo(capabilityId);
+        if (existingInfo.isPresent() && !"plugin".equals(existingInfo.get().capability().kind())) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_MANIFEST_INVALID,
+                    HttpStatus.BAD_REQUEST,
+                    "capability.json capability_id 已被非插件能力占用：" + capabilityId);
+        }
+        CapabilityDO existing = existingInfo.map(CapabilityRepository.CapabilityInfoRow::capability).orElse(null);
+        String existingCategory =
+                existingInfo.map(CapabilityRepository.CapabilityInfoRow::categoryCode).orElse(null);
+
+        String publisher;
+        String displayName;
+        String summary;
+        if (existing == null) {
+            publisher = trimToNull(input.publisher());
+            if (publisher == null) {
+                throw new IllegalArgumentException("publisher 必填");
+            }
+            displayName = firstNonBlank(input.displayName(), manifestDisplayName);
+            summary = trimToNull(input.summary());
+        } else {
+            // 既有能力：publisher 是身份锚点，确认不改写；展示字段留空即沿用
+            publisher = existing.publisher();
+            displayName = firstNonBlank(input.displayName(), existing.displayName());
+            summary = input.summary() == null ? existing.summary() : trimToNull(input.summary());
+        }
+        String effectiveCategory;
+        if (input.categoryCode() == null) {
+            effectiveCategory = existingCategory;
+        } else if (input.categoryCode().isBlank()) {
+            effectiveCategory = null;
+        } else {
+            effectiveCategory = input.categoryCode().trim();
+            categories.validateSingle("plugin", effectiveCategory, existingCategory);
+        }
+
+        Optional<CapabilityVersionDO> clash = capabilities.findVersion(capabilityId, version);
+        boolean replaceDraft = false;
+        if (clash.isPresent()) {
+            if ("draft".equals(clash.get().status())) {
+                replaceDraft = true;
+            } else {
+                throw new ApiException(
+                        ApiError.CAPABILITY_VERSION_EXISTS,
+                        HttpStatus.CONFLICT,
+                        "同版本已存在且不可覆盖（HAZARD-05 版本不可变）：" + capabilityId + "@" + version);
+            }
+        }
+
+        final String finalPublisher = publisher;
+        final String finalDisplayName = displayName;
+        final String finalSummary = summary;
+        final String finalCategory = effectiveCategory;
+        final boolean replaceDraftRow = replaceDraft;
+        Map<String, Object> committed = tx.execute(status -> {
+            if (existing == null) {
+                CapabilityDO row = new CapabilityDO(
+                        capabilityId, "plugin", finalPublisher, finalDisplayName,
+                        finalSummary, "draft", "manual", null, null, null, null, null,
+                        Timestamp.from(clock.now()));
+                try {
+                    capabilities.insertCapability(row);
+                } catch (DuplicateKeyException e) {
+                    // uq_capability_name（kind,publisher,display_name）唯一：重复导入拒绝覆盖
+                    throw new ApiException(
+                            ApiError.CAPABILITY_EXTERNAL_DUPLICATE,
+                            HttpStatus.CONFLICT,
+                            "名称已存在（同类型/发布者/展示名唯一，重复导入拒绝覆盖）：" + finalDisplayName);
+                }
+                if (finalCategory != null) {
+                    capabilities.updateCapabilityInfo(
+                            capabilityId, finalDisplayName, finalSummary, finalCategory);
+                }
+            } else if (!finalDisplayName.equals(existing.displayName())
+                    || !java.util.Objects.equals(finalSummary, existing.summary())
+                    || !java.util.Objects.equals(finalCategory, existingCategory)) {
+                capabilities.updateCapabilityInfo(
+                        capabilityId, finalDisplayName, finalSummary, finalCategory);
+            }
+            if (replaceDraftRow) {
+                capabilities.deleteVersion(capabilityId, version);
+            }
+            CapabilityVersionDO uploaded;
+            try {
+                uploaded = admin.uploadBytes(capabilityId, version, bytes);
+            } catch (DuplicateKeyException e) {
+                // 并发第二道防线（uq_capability_version）
+                throw new ApiException(
+                        ApiError.CAPABILITY_VERSION_EXISTS,
+                        HttpStatus.CONFLICT,
+                        "同版本已存在且不可覆盖（HAZARD-05 版本不可变）：" + capabilityId + "@" + version);
+            }
+            Map<String, Object> auditAfter = new LinkedHashMap<>();
+            auditAfter.put("version", version);
+            auditAfter.put("archive_sha256", uploaded.archiveSha256());
+            if (finalCategory != null) {
+                auditAfter.put("category_code", finalCategory);
+            }
+            audit.write(
+                    "admin.capability.plugin.uploaded", "capability", capabilityId, null, auditAfter);
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("capability_id", capabilityId);
+            result.put("version", version);
+            result.put("status", "draft");
+            result.put("replaced_draft_version", replaceDraftRow);
+            return result;
+        });
+        // 事务提交后消费暂存；删除失败仅多留暂存文件（重新确认按同版本草稿替换收敛，不谎报失败）
+        try {
+            store.delete(stagingKey);
+        } catch (RuntimeException e) {
+            log.warn("插件暂存消费失败（仅多留暂存文件）：stagingKey={}, 原因={}", stagingKey, e.getMessage());
+        }
+        return committed;
+    }
+
+    // ---- 内部 ----
+
+    private JsonNode readManifest(String capabilityJson) {
+        try {
+            return mapper.readTree(capabilityJson);
+        } catch (Exception e) {
+            throw new IllegalStateException("扫描清单解析失败", e);
+        }
+    }
+
+    private static byte[] readBytes(MultipartFile file) {
+        try {
+            return file == null ? new byte[0] : file.getBytes();
+        } catch (IOException e) {
+            throw new IllegalArgumentException("制品读取失败：" + e.getMessage());
+        }
+    }
+
+    private void writeStaging(Path target, byte[] bytes) {
+        try {
+            Files.createDirectories(target.getParent());
+            Files.write(target, bytes);
+        } catch (IOException e) {
+            throw new IllegalStateException("暂存制品落盘失败：" + e.getMessage(), e);
+        }
+    }
+
+    private Map<String, Object> projection(CapabilityRepository.CapabilityInfoRow info) {
+        CapabilityDO row = info.capability();
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("capability_id", row.capabilityId());
+        view.put("kind", row.kind());
+        view.put("publisher", row.publisher());
+        view.put("display_name", row.displayName());
+        view.put("summary", row.summary());
+        view.put("status", row.status());
+        view.put("category_code", info.categoryCode());
+        List<Map<String, Object>> versions = new ArrayList<>();
+        for (CapabilityVersionDO version : capabilities.listVersions(row.capabilityId(), false)) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("version", version.version());
+            item.put("status", version.status());
+            versions.add(item);
+        }
+        view.put("versions", versions);
+        return view;
+    }
+
+    /** 组件清单预览（plugin.json 的 skills/connectors 绑定声明；校验已由扫描器完成，此处只读展示）。 */
+    private Map<String, Object> componentsOf(byte[] archive) {
+        Map<String, Object> components = new LinkedHashMap<>();
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if (!"plugin.json".equals(entry.getName())) {
+                    continue;
+                }
+                byte[] content = zip.readNBytes(8 * 1024 * 1024 + 1);
+                if (content.length > 8 * 1024 * 1024) {
+                    throw new IllegalArgumentException("制品清单 plugin.json 超过 8MB");
+                }
+                JsonNode root = mapper.readTree(content);
+                components.put("skills", componentRows(root.path("skills")));
+                components.put("connectors", componentRows(root.path("connectors")));
+                return components;
+            }
+        } catch (IOException e) {
+            throw new IllegalArgumentException("制品 zip 结构无法解析：" + e.getMessage());
+        }
+        components.put("skills", List.of());
+        components.put("connectors", List.of());
+        return components;
+    }
+
+    private static List<Map<String, Object>> componentRows(JsonNode list) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (list == null || !list.isArray()) {
+            return rows;
+        }
+        for (JsonNode item : list) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("capability_id", text(item.path("capability_id")));
+            row.put("version", text(item.path("version")));
+            row.put("path", text(item.path("path")));
+            row.put("compat_range", text(item.path("compat_range")));
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private static ApiException stagingMissing() {
+        return new ApiException(
+                ApiError.CAPABILITY_STAGING_NOT_FOUND,
+                HttpStatus.NOT_FOUND,
+                "上传暂存制品不存在或已消费，请重新上传");
+    }
+
+    private static String text(JsonNode node) {
+        return node != null && node.isTextual() ? node.asString() : null;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            String trimmed = trimToNull(value);
+            if (trimmed != null) {
+                return trimmed;
+            }
+        }
+        return null;
+    }
+}

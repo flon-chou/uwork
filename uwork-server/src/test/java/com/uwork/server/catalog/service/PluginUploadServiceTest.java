@@ -1,0 +1,288 @@
+package com.uwork.server.catalog.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.model.CapabilityDO;
+import com.uwork.server.catalog.model.CapabilityVersionDO;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
+import com.uwork.server.common.AuditPort;
+import com.uwork.server.common.ClockHolder;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 插件两阶段上传服务单测（§3.17 plugins/upload、plugins/confirm）：暂存解析不落库、既有能力投影、
+ * confirm 建草稿并消费暂存、缺暂存拒、同版本拒/草稿行内替换、分类非法拒。仓储与上传链路经 Mock 注入，
+ * 暂存与扫描走真实磁盘/真实扫描器。
+ */
+class PluginUploadServiceTest {
+
+    private static final String CAPABILITY_ID = "pluginabc234";
+
+    @TempDir
+    Path directory;
+
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final CapabilityRepository capabilities = mock(CapabilityRepository.class);
+    private final CapabilityAdminService admin = mock(CapabilityAdminService.class);
+    private final AuditPort audit = mock(AuditPort.class);
+    private final InMemoryCategoryStore categoryStore = new InMemoryCategoryStore();
+    private final CapabilityCategoryService categoryService =
+            new CapabilityCategoryService(categoryStore, mock(AuditPort.class));
+    private final ArtifactScanner scanner = new ArtifactScanner(mapper, new CapabilityIconRegistry());
+    private final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
+
+    private ArtifactStore store;
+    private PluginUploadService service;
+
+    @BeforeEach
+    void setUp() {
+        store = new ArtifactStore(directory.toString());
+        service = new PluginUploadService(
+                capabilities, admin, categoryService, scanner, store, tx, audit, ClockHolder.system(), mapper);
+    }
+
+    @Test
+    void uploadStagesParseResultWithoutPersisting() throws Exception {
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+        byte[] zip = validPluginZip("1.0.0");
+
+        Map<String, Object> result =
+                service.upload(new MockMultipartFile("file", "plugin.zip", "application/zip", zip));
+
+        String stagingKey = (String) result.get("staging_key");
+        assertThat(stagingKey).matches("^staging/[0-9a-fA-F-]{36}\\.zip$");
+        assertThat(store.exists(stagingKey)).isTrue();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> parse = (Map<String, Object>) result.get("parse_result");
+        assertThat(parse.get("entry_count")).isEqualTo(2L);
+        assertThat(parse.get("scan_verdict")).isEqualTo("structural-pass");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> manifest = (Map<String, Object>) parse.get("manifest");
+        assertThat(manifest.get("capability_id")).isEqualTo(CAPABILITY_ID);
+        assertThat(result.get("existing_capability")).isNull();
+        // 阶段一只暂存不落库
+        verify(capabilities, never()).insertCapability(any());
+        verify(admin, never()).uploadBytes(any(), any(), any());
+    }
+
+    @Test
+    void uploadProjectsExistingCapabilityWithVersions() throws Exception {
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(capabilityRow("draft"), "data-ai")));
+        when(capabilities.listVersions(CAPABILITY_ID, false))
+                .thenReturn(List.of(versionRow("1.0.0", "published")));
+
+        Map<String, Object> result =
+                service.upload(new MockMultipartFile("file", "plugin.zip", "application/zip",
+                        validPluginZip("1.1.0")));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> existing = (Map<String, Object>) result.get("existing_capability");
+        assertThat(existing).isNotNull();
+        assertThat(existing.get("publisher")).isEqualTo("acme");
+        assertThat(existing.get("status")).isEqualTo("draft");
+        assertThat(existing.get("category_code")).isEqualTo("data-ai");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> versions = (List<Map<String, Object>>) existing.get("versions");
+        assertThat(versions).hasSize(1);
+        assertThat(versions.get(0).get("version")).isEqualTo("1.0.0");
+    }
+
+    @Test
+    void confirmCreatesDraftCapabilityAndConsumesStaging() throws Exception {
+        categoryStore.seed("data-ai", List.of("plugin", "skill", "connector"), "published");
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+        when(capabilities.findVersion(eq(CAPABILITY_ID), anyString())).thenReturn(Optional.empty());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+        String stagingKey = uploadStagingKey("1.0.0");
+
+        Map<String, Object> result = service.confirm(
+                new PluginUploadService.ConfirmInput(stagingKey, "uwork", "data-ai", null, null));
+
+        assertThat(result.get("capability_id")).isEqualTo(CAPABILITY_ID);
+        assertThat(result.get("version")).isEqualTo("1.0.0");
+        assertThat(result.get("status")).isEqualTo("draft");
+        ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().kind()).isEqualTo("plugin");
+        assertThat(inserted.getValue().status()).isEqualTo("draft");
+        assertThat(inserted.getValue().publisher()).isEqualTo("uwork");
+        assertThat(inserted.getValue().displayName()).isEqualTo("演示插件");
+        verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any());
+        // 暂存消费即删
+        assertThat(store.exists(stagingKey)).isFalse();
+    }
+
+    @Test
+    void confirmRejectsMissingOrNonStagingKey() {
+        assertThatThrownBy(() -> service.confirm(new PluginUploadService.ConfirmInput(
+                "staging/00000000-0000-0000-0000-000000000000.zip", "uwork", null, null, null)))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_STAGING_NOT_FOUND));
+        assertThatThrownBy(() -> service.confirm(new PluginUploadService.ConfirmInput(
+                "pluginabc234/1.0.0/abc.zip", "uwork", null, null, null)))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_STAGING_NOT_FOUND));
+        verify(capabilities, never()).insertCapability(any());
+    }
+
+    @Test
+    void confirmReplacesDraftVersionInPlace() throws Exception {
+        String stagingKey = uploadStagingKey("1.0.0");
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(capabilityRow("draft"), "data-ai")));
+        when(capabilities.findVersion(CAPABILITY_ID, "1.0.0"))
+                .thenReturn(Optional.of(versionRow("1.0.0", "draft")));
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+
+        service.confirm(new PluginUploadService.ConfirmInput(stagingKey, "acme", null, null, null));
+
+        // draft 行内替换：先删旧草稿行再走统一上传链路；既有能力行不重建
+        verify(capabilities).deleteVersion(CAPABILITY_ID, "1.0.0");
+        verify(capabilities, never()).insertCapability(any());
+        verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any());
+    }
+
+    @Test
+    void confirmRejectsSameVersionWhenNotDraft() throws Exception {
+        String stagingKey = uploadStagingKey("1.0.0");
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(capabilityRow("published"), "data-ai")));
+        when(capabilities.findVersion(CAPABILITY_ID, "1.0.0"))
+                .thenReturn(Optional.of(versionRow("1.0.0", "published")));
+
+        assertThatThrownBy(() -> service.confirm(
+                new PluginUploadService.ConfirmInput(stagingKey, "acme", null, null, null)))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_VERSION_EXISTS));
+        verify(admin, never()).uploadBytes(any(), any(), any());
+        // 失败不消费暂存（可重试）
+        assertThat(store.exists(stagingKey)).isTrue();
+    }
+
+    @Test
+    void confirmRejectsInvalidCategoryBeforeWrites() throws Exception {
+        String stagingKey = uploadStagingKey("1.0.0");
+
+        assertThatThrownBy(() -> service.confirm(
+                new PluginUploadService.ConfirmInput(stagingKey, "uwork", "ghost", null, null)))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_CATEGORY_INVALID));
+        verify(capabilities, never()).insertCapability(any());
+        verify(admin, never()).uploadBytes(any(), any(), any());
+    }
+
+    // ---- 夹具 ----
+
+    private String uploadStagingKey(String version) throws IOException {
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+        Map<String, Object> staged = service.upload(
+                new MockMultipartFile("file", "plugin.zip", "application/zip", validPluginZip(version)));
+        return (String) staged.get("staging_key");
+    }
+
+    private static byte[] validPluginZip(String version) throws IOException {
+        String capabilityJson = "{\"capability_id\":\"" + CAPABILITY_ID + "\",\"kind\":\"plugin\","
+                + "\"version\":\"" + version + "\",\"display_name\":\"演示插件\"}";
+        String pluginJson = "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\",\"version\":\"1.0.0\","
+                + "\"path\":\"skills/demo\",\"compat_range\":\">=1.0.0\"}],\"connectors\":[]}";
+        Map<String, String> entries = new LinkedHashMap<>();
+        entries.put("capability.json", capabilityJson);
+        entries.put("plugin.json", pluginJson);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            for (Map.Entry<String, String> entry : entries.entrySet()) {
+                zip.putNextEntry(new ZipEntry(entry.getKey()));
+                zip.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static CapabilityDO capabilityRow(String status) {
+        return new CapabilityDO(CAPABILITY_ID, "plugin", "acme", "既有插件", "既有摘要", status,
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()));
+    }
+
+    private static CapabilityVersionDO versionRow(String version, String status) {
+        return new CapabilityVersionDO("ver" + version.replace(".", ""), CAPABILITY_ID, version,
+                "a".repeat(64), CAPABILITY_ID + "/" + version + "/a.zip", "sig", "[]", "{}",
+                status, null, Timestamp.from(Instant.now()));
+    }
+
+    /** 分类字典内存夹具（同 CapabilityCategoryServiceTest 口径，无真库）。 */
+    private static final class InMemoryCategoryStore implements CapabilityCategoryStore {
+
+        private final Map<String, CapabilityCategoryService.CategoryRow> rows = new LinkedHashMap<>();
+
+        void seed(String code, List<String> appliesTo, String status) {
+            rows.put(code, new CapabilityCategoryService.CategoryRow(
+                    code, code, null, appliesTo, 0, status, null));
+        }
+
+        @Override
+        public Optional<CapabilityCategoryService.CategoryRow> findByCode(String code) {
+            return Optional.ofNullable(rows.get(code));
+        }
+
+        @Override
+        public List<CapabilityCategoryService.CategoryRow> listPublished(String kind) {
+            return rows.values().stream()
+                    .filter(row -> "published".equals(row.status()))
+                    .filter(row -> kind == null || row.appliesTo().contains(kind))
+                    .toList();
+        }
+
+        @Override
+        public List<CapabilityCategoryService.CategoryRow> listAll() {
+            return List.copyOf(rows.values());
+        }
+
+        @Override
+        public void insert(CapabilityCategoryService.CategoryRow row) {
+            rows.put(row.code(), row);
+        }
+
+        @Override
+        public void updateMeta(
+                String code, String label, String description, List<String> appliesTo, int sortOrder) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void updateStatus(String code, String status) {
+            throw new UnsupportedOperationException();
+        }
+    }
+}

@@ -139,6 +139,41 @@ public class CapabilityRepository {
                 capabilityId);
     }
 
+    /** 能力行＋分类 code 联合投影（插件既有能力回带与编辑信息存量豁免共用）。 */
+    public record CapabilityInfoRow(CapabilityDO capability, String categoryCode) {}
+
+    public Optional<CapabilityInfoRow> findCapabilityInfo(String capabilityId) {
+        return jdbc.query(
+                        "SELECT " + CAPABILITY_COLUMNS + ", category_code FROM business_capability"
+                                + " WHERE capability_id = ?",
+                        (rs, i) -> new CapabilityInfoRow(
+                                CAPABILITY_MAPPER.mapRow(rs, i), rs.getString("category_code")),
+                        capabilityId)
+                .stream()
+                .findFirst();
+    }
+
+    /** 能力级展示字段更新（编辑信息与插件确认合并共用；身份锚点列不在更新面）。 */
+    public int updateCapabilityInfo(
+            String capabilityId, String displayName, String summary, String categoryCode) {
+        return jdbc.update(
+                "UPDATE business_capability SET display_name = ?, summary = ?, category_code = ?"
+                        + " WHERE capability_id = ?",
+                displayName,
+                summary,
+                categoryCode,
+                capabilityId);
+    }
+
+    /** 删除版本行（插件两阶段上传的草稿行内替换专用；已发布/已退役行不在此面）。 */
+    public int deleteVersion(String capabilityId, String version) {
+        return jdbc.update(
+                "DELETE FROM business_capability_version WHERE capability_id = ? AND version = ?"
+                        + " AND status = 'draft'",
+                capabilityId,
+                version);
+    }
+
     /** 来源寻址（§3.17 (source_type,source_external_id) 唯一；同步重复判定与 exists 标记）。 */
     public Optional<CapabilityDO> findCapabilityBySource(String sourceType, String sourceExternalId) {
         return jdbc.query(

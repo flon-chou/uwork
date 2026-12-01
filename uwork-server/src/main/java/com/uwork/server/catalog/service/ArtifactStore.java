@@ -59,6 +59,16 @@ public class ArtifactStore {
         return resolved;
     }
 
+    /** 删除存储内相对键文件（插件暂存消费与清理共用；键经 resolve 越界校验，缺失幂等放行）。 */
+    public void delete(String relativeKey) {
+        Path target = resolve(relativeKey);
+        try {
+            Files.deleteIfExists(target);
+        } catch (IOException e) {
+            throw new IllegalStateException("制品删除失败：" + relativeKey + "（" + e.getMessage() + "）", e);
+        }
+    }
+
     public boolean exists(String relativeKey) {
         try {
             return Files.exists(resolve(relativeKey));

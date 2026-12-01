@@ -65,7 +65,7 @@ export default function VersionUploadWizard({
     setPublishing(false);
   };
 
-  const scan = uploaded?.manifest?.uwork_scan;
+  const scan = uploaded?.capability_json?.uwork_scan;
 
   return (
     <Modal
@@ -99,7 +99,7 @@ export default function VersionUploadWizard({
             ]}>
             <Input placeholder="1.2.0" />
           </Form.Item>
-          <Form.Item label="制品 zip（根目录须含 manifest.json）" required>
+          <Form.Item label="制品 zip（根目录须含 capability.json 与类型入口文件）" required>
             <Upload.Dragger
               maxCount={1}
               beforeUpload={(f) => {

@@ -15,15 +15,29 @@ export interface CapabilityVersion {
   status: CapabilityStatus;
   published_at?: string | null;
   created_at?: string | null;
-  manifest?: {
+  /** 根清单唯一为 capability.json（§3.17 能力包唯一契约）；API 字段名 capability_json。 */
+  capability_json?: {
+    capability_id?: string;
     kind?: string;
-    name?: string;
     version?: string;
+    display_name?: string;
+    icon_key?: string;
+    source?: {type?: string; external_id?: string; url?: string; license?: string};
     uwork_scan?: {verdict?: string; note?: string; entry_count?: number; uncompressed_bytes?: number};
   };
 }
 
-export interface Capability {
+/** 能力级来源真源（§3.17「图标与来源」；手工创建 manual＋空）。 */
+export interface CapabilitySource {
+  source_type?: 'manual' | 'skillhub' | 'modelscope' | 'mcp' | 'openapi' | null;
+  source_external_id?: string | null;
+  source_url?: string | null;
+  source_license?: string | null;
+  upstream_version?: string | null;
+  last_synced_at?: string | null;
+}
+
+export interface Capability extends CapabilitySource {
   capability_id: string;
   kind: CapabilityKind;
   publisher: string;
@@ -98,7 +112,7 @@ export function retireCapability(capabilityId: string): Promise<Capability> {
 export function capabilityErrorText(code?: string, detail?: string): string {
   switch (code) {
     case 'CAPABILITY_MANIFEST_MISSING':
-      return '解析失败（缺清单）：制品缺少根目录清单 manifest.json';
+      return '解析失败（缺清单）：制品缺少根目录清单 capability.json';
     case 'CAPABILITY_MANIFEST_INVALID':
       return `解析失败（字段非法）：${detail ?? '清单字段不满足 schema'}`;
     case 'CAPABILITY_SYMLINK_FOUND':

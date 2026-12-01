@@ -58,8 +58,8 @@ class CapabilityAdminIT extends ItBase {
     @Test
     void concurrentPublishOnlyOneSucceeds() throws Exception {
         String capabilityId = createCapability("skill");
-        byte[] zip = zip(new String[]{"manifest.json",
-                "{\"kind\":\"skill\",\"name\":\"demo-skill\",\"version\":\"1.0.0\"}",
+        byte[] zip = zip(new String[]{"capability.json",
+                "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"skill\",\"version\":\"1.0.0\",\"display_name\":\"demo-skill\"}",
                 "SKILL.md", "# demo"});
         upload(capabilityId, "1.0.0", zip).andExpect(status().isOk());
         java.util.concurrent.ExecutorService pool =
@@ -100,15 +100,15 @@ class CapabilityAdminIT extends ItBase {
     void journeyA_uploadParseScanDraftPublishVisibleAndDownloadable() throws Exception {
         String capabilityId = createCapability("skill");
         byte[] zip = zip(new String[]{
-                "manifest.json",
-                "{\"kind\":\"skill\",\"name\":\"demo-skill\",\"version\":\"1.0.0\",\"permissions\":[\"fs.read\"]}",
+                "capability.json",
+                "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"skill\",\"version\":\"1.0.0\",\"display_name\":\"demo-skill\",\"permissions\":[\"fs.read\"]}",
                 "SKILL.md", "# demo"});
         MvcResult uploaded = upload(capabilityId, "1.0.0", zip)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("draft"))
                 .andExpect(jsonPath("$.archive_sha256").isString())
                 .andExpect(jsonPath("$.signature").isString())
-                .andExpect(jsonPath("$.manifest.uwork_scan.verdict").value("structural-pass"))
+                .andExpect(jsonPath("$.capability_json.uwork_scan.verdict").value("structural-pass"))
                 .andReturn();
         // 发布记录含 sha256/签名/扫描结论（DB 侧断言，US-PLT-02 GWT）
         String sha256 = JSON.readTree(uploaded.getResponse().getContentAsString())
@@ -125,12 +125,16 @@ class CapabilityAdminIT extends ItBase {
         publish(capabilityId, "1.0.0").andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("published"))
                 .andExpect(jsonPath("$.published_at").isString());
-        // 市场可见
+        // 市场可见（含能力级来源与 capability_json：手工创建默认 manual＋空来源列）
         mvc.perform(get("/api/v1/capabilities?kind=skill"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].capability_id").value(capabilityId))
-                .andExpect(jsonPath("$.items[0].versions[0].version").value("1.0.0"));
+                .andExpect(jsonPath("$.items[0].source_type").value("manual"))
+                .andExpect(jsonPath("$.items[0].source_external_id").doesNotExist())
+                .andExpect(jsonPath("$.items[0].versions[0].version").value("1.0.0"))
+                .andExpect(jsonPath("$.items[0].versions[0].capability_json.uwork_scan.verdict")
+                        .value("structural-pass"));
         // 下载 sha256 与 Content-Length 一致
         MvcResult download = mvc.perform(get("/api/v1/capabilities/" + capabilityId
                         + "/versions/1.0.0/archive")
@@ -155,14 +159,16 @@ class CapabilityAdminIT extends ItBase {
         upload(capabilityId, "1.0.0", zip(new String[] {"SKILL.md", "# no manifest"}))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_MANIFEST_MISSING"));
-        // ② 字段非法（缺 name）
+        // ② 字段非法（缺 display_name）
         upload(capabilityId, "1.0.0", zip(new String[] {
-                "manifest.json", "{\"kind\":\"skill\",\"version\":\"1.0.0\"}"}))
+                "capability.json",
+                "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"skill\",\"version\":\"1.0.0\"}"}))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_MANIFEST_INVALID"));
         // ②b kind 不一致
         upload(capabilityId, "1.0.0", zip(new String[] {
-                "manifest.json", "{\"kind\":\"plugin\",\"name\":\"x\",\"version\":\"1.0.0\"}"}))
+                "capability.json",
+                "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"plugin\",\"version\":\"1.0.0\",\"display_name\":\"x\"}"}))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_MANIFEST_INVALID"));
         // ③ 含符号链接
@@ -316,30 +322,32 @@ class CapabilityAdminIT extends ItBase {
 
     private static byte[] validSkillZip(String version) throws IOException {
         return zip(
-                "manifest.json",
-                "{\"kind\":\"skill\",\"name\":\"demo-skill\",\"version\":\"" + version + "\","
-                        + "\"permissions\":[\"fs.read\"]}",
+                "capability.json",
+                "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"skill\",\"version\":\"" + version + "\","
+                        + "\"display_name\":\"demo-skill\",\"permissions\":[\"fs.read\"]}",
                 "SKILL.md",
                 "# demo " + version);
     }
 
     private static byte[] validPluginZip(String version) throws IOException {
         return zip(
-                "manifest.json",
-                "{\"kind\":\"plugin\",\"name\":\"demo-plugin\",\"version\":\"" + version + "\","
-                        + "\"components\":{\"skills\":[{\"id\":\"sk1\",\"version_range\":\">=1.0.0\"}],"
-                        + "\"connectors\":[]}}",
-                "plugin.js",
-                "// demo");
+                "capability.json",
+                "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"plugin\",\"version\":\"" + version + "\","
+                        + "\"display_name\":\"demo-plugin\"}",
+                "plugin.json",
+                "{\"skills\":[{\"capability_id\":\"skbbbbbbbbbb\",\"version\":\"1.0.0\","
+                        + "\"path\":\"skills/demo\",\"compat_range\":\">=1.0.0\"}],\"connectors\":[]}",
+                "skills/demo/SKILL.md",
+                "# demo");
     }
 
     /** 含符号链接的 zip：JDK 26 移除 setUnixMode，改为对中央目录外部属性位直接置 S_IFLNK。 */
     private static byte[] symlinkZip() throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(out)) {
-            zip.putNextEntry(new ZipEntry("manifest.json"));
-            zip.write("{\"kind\":\"skill\",\"name\":\"x\",\"version\":\"1.0.0\"}"
-                    .getBytes(StandardCharsets.UTF_8));
+            zip.putNextEntry(new ZipEntry("capability.json"));
+            zip.write(("{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"skill\",\"version\":\"1.0.0\","
+                    + "\"display_name\":\"x\"}").getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();
             zip.putNextEntry(new ZipEntry("evil-link"));
             zip.write("/etc/passwd".getBytes(StandardCharsets.UTF_8));

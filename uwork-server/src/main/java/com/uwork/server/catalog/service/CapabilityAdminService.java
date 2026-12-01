@@ -143,8 +143,8 @@ public class CapabilityAdminService {
                         sha256,
                         archiveUrl,
                         signature,
-                        readPermissions(scan.manifestJson()),
-                        scan.manifestJson(),
+                        readPermissions(scan.capabilityJson()),
+                        scan.capabilityJson(),
                         "draft",
                         null,
                         java.sql.Timestamp.from(clock.now()));

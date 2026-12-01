@@ -218,19 +218,25 @@ class CapabilityMarketIT extends ItBase {
     }
 
     private void upload(String capabilityId, String kind, String version) throws Exception {
-        String manifest = "{\"kind\":\"" + kind + "\",\"name\":\"demo\",\"version\":\"" + version + "\"}";
-        // 直接构造合法 zip（manifest＋内容；插件补 components）
+        String manifest = "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"" + kind
+                + "\",\"version\":\"" + version + "\",\"display_name\":\"demo\"}";
+        // 直接构造合法 zip（capability.json＋按 kind 的类型入口文件；插件入口含组件清单）
+        String entryFile = switch (kind) {
+            case "connector" -> "connector.json";
+            case "plugin" -> "plugin.json";
+            default -> "SKILL.md";
+        };
+        String entryContent = "# demo";
         if ("plugin".equals(kind)) {
-            manifest = "{\"kind\":\"plugin\",\"name\":\"demo\",\"version\":\"" + version
-                    + "\",\"components\":{\"skills\":[],\"connectors\":[]}}";
+            entryContent = "{\"skills\":[],\"connectors\":[]}";
         }
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out)) {
-            zip.putNextEntry(new java.util.zip.ZipEntry("manifest.json"));
+            zip.putNextEntry(new java.util.zip.ZipEntry("capability.json"));
             zip.write(manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             zip.closeEntry();
-            zip.putNextEntry(new java.util.zip.ZipEntry("SKILL.md"));
-            zip.write("# demo".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.putNextEntry(new java.util.zip.ZipEntry(entryFile));
+            zip.write(entryContent.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             zip.closeEntry();
         }
         mvc.perform(multipart("/api/v1/admin/capabilities/" + capabilityId + "/versions")

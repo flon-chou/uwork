@@ -37,12 +37,21 @@ public final class ApiError {
     public static final String ADMIN_FORBIDDEN = "ADMIN_FORBIDDEN"; // §7.8（Q-2：非 operator 访问 /api/v1/admin/**）
     public static final String AUDIT_CHAIN_BROKEN = "AUDIT_CHAIN_BROKEN"; // §2.6.1（Q-2：端侧链断链批次拒绝）
 
-    // 制品目录域（§3.17，2026-11-20 阶段 3 裁定登记）
-    public static final String CAPABILITY_MANIFEST_MISSING = "CAPABILITY_MANIFEST_MISSING"; // §3.17
-    public static final String CAPABILITY_MANIFEST_INVALID = "CAPABILITY_MANIFEST_INVALID"; // §3.17
+    // 制品目录域（§3.17，2026-11-20 阶段 3 裁定登记；第三方来源/幂等/图标键 2026-12-01 能力市场整改登记）
+    public static final String CAPABILITY_MANIFEST_MISSING = "CAPABILITY_MANIFEST_MISSING"; // §3.17（制品缺 capability.json）
+    public static final String CAPABILITY_MANIFEST_INVALID = "CAPABILITY_MANIFEST_INVALID"; // §3.17（capability.json 字段非法或入口文件缺失）
     public static final String CAPABILITY_SYMLINK_FOUND = "CAPABILITY_SYMLINK_FOUND"; // §3.17（§3.6/HAZARD-11）
     public static final String CAPABILITY_VERSION_EXISTS = "CAPABILITY_VERSION_EXISTS"; // §3.17（HAZARD-05）
     public static final String CAPABILITY_NOT_FOUND = "CAPABILITY_NOT_FOUND"; // §3.17
+    public static final String CAPABILITY_ICON_KEY_INVALID = "CAPABILITY_ICON_KEY_INVALID"; // §3.17（图标键不在本地注册表）
+    public static final String CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE = "CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE"; // §3.17（第三方来源不可用）
+    public static final String CAPABILITY_EXTERNAL_ITEM_NOT_FOUND = "CAPABILITY_EXTERNAL_ITEM_NOT_FOUND"; // §3.17（第三方条目不存在）
+    public static final String CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED = "CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED"; // §3.17（条目缺可导入连接配置或形态不受支持）
+    public static final String CAPABILITY_EXTERNAL_DUPLICATE = "CAPABILITY_EXTERNAL_DUPLICATE"; // §3.17（来源条目或名称已存在）
+    public static final String CAPABILITY_EXTERNAL_IMPORT_FAILED = "CAPABILITY_EXTERNAL_IMPORT_FAILED"; // §3.17（单项导入失败，detail 给脱敏原因）
+    public static final String CAPABILITY_CONNECTOR_CONFIG_INVALID = "CAPABILITY_CONNECTOR_CONFIG_INVALID"; // §3.17（连接器非敏感配置非法）
+    public static final String CAPABILITY_IDEMPOTENCY_CONFLICT = "CAPABILITY_IDEMPOTENCY_CONFLICT"; // §3.17（同一幂等键对应不同请求哈希）
+    public static final String CAPABILITY_IMPORT_IN_PROGRESS = "CAPABILITY_IMPORT_IN_PROGRESS"; // §3.17（同一幂等请求仍在处理中）
 
     // 专家域（§4.9；EXPERT_NOT_FOUND/EXPERT_DEFINITION_CONFLICT 为既有登记，EXPERT_RATE_LIMITED 为 2026-11-20 Q-2 裁定登记）
     public static final String EXPERT_NOT_FOUND = "EXPERT_NOT_FOUND"; // §4.9

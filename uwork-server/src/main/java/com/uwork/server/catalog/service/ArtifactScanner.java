@@ -18,11 +18,13 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * 制品结构校验（P-6，如实披露口径：结构校验，非内容级恶意代码扫描；安装器侧执行归阶段 5）。
- * 三分类（§3.17 登记）：缺清单 CAPABILITY_MANIFEST_MISSING／清单字段非法 CAPABILITY_MANIFEST_INVALID／
- * 含符号链接 CAPABILITY_SYMLINK_FOUND（HAZARD-11 制品侧、§3.6 保留不变）；
+ * 能力包唯一契约（§3.17，2026-12-01 统一）：根清单唯一为 capability.json，必填
+ * capability_id/kind/version/display_name，可选 icon_key/source/permissions；入口文件按 §3.3.1
+ * （skill→SKILL.md、connector→connector.json、plugin→plugin.json）；插件组件清单固定为 plugin.json
+ * （skills[]/connectors[]，元素含 capability_id/version/path/compat_range，与客户端 installer_links.py
+ * 同口径），components 不再写回 capability.json。三分类错误码不变：缺清单 CAPABILITY_MANIFEST_MISSING／
+ * 清单字段非法或入口缺失 CAPABILITY_MANIFEST_INVALID／含符号链接 CAPABILITY_SYMLINK_FOUND（HAZARD-11）；
  * 另含深路径与解压尺寸阈值（未登记专属码，按参数非法 400 拒绝）。
- * 清单 schema（值级实现口径）：根 manifest.json 必含 kind/name/version；kind 须与能力一致；
- * 插件须含 components（skills[]/connectors[]，元素含 id 与 version_range）——组件声明一致性结构校验。
  */
 @Component
 public class ArtifactScanner {
@@ -31,17 +33,24 @@ public class ArtifactScanner {
     private static final int MAX_ENTRY_COUNT = 10_000;
     private static final int MAX_PATH_DEPTH = 32;
 
-    private final ObjectMapper mapper;
+    /** 类型入口文件（§3.3.1）：kind → 必含的根入口文件名。 */
+    private static final Map<String, String> ENTRY_FILES =
+            Map.of("skill", "SKILL.md", "connector", "connector.json", "plugin", "plugin.json");
 
-    public ArtifactScanner(ObjectMapper mapper) {
+    private final ObjectMapper mapper;
+    private final CapabilityIconRegistry iconRegistry;
+
+    public ArtifactScanner(ObjectMapper mapper, CapabilityIconRegistry iconRegistry) {
         this.mapper = mapper;
+        this.iconRegistry = iconRegistry;
     }
 
-    public record ScanResult(String manifestJson, long entryCount, long uncompressedBytes) {}
+    public record ScanResult(String capabilityJson, long entryCount, long uncompressedBytes) {}
 
     /** 扫描并返回规范化清单（附扫描结论 uwork_scan 节；违规即抛对应错误码）。 */
     public ScanResult scan(byte[] archive, String expectedKind) {
-        String manifest = null;
+        String capabilityJson = null;
+        String pluginJson = null;
         long totalBytes = 0;
         int entries = 0;
         Map<String, Long> externalAttributes = externalAttributesByEntry(archive);
@@ -69,46 +78,67 @@ public class ArtifactScanner {
                 }
                 // T11 制品-1：按块读取逐块检查（单条目不积累到 byte[] 才检查）；累计超限读取期间拒绝
                 byte[] chunk = new byte[8192];
-                java.io.ByteArrayOutputStream manifestBytes =
-                        name.equals("manifest.json") ? new java.io.ByteArrayOutputStream() : null;
+                java.io.ByteArrayOutputStream bounded =
+                        isBoundedEntry(name) ? new java.io.ByteArrayOutputStream() : null;
                 int read;
                 while ((read = zip.read(chunk)) > 0) {
                     totalBytes += read;
                     if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
                         throw new IllegalArgumentException("制品解压尺寸超过阈值（200MB）");
                     }
-                    if (manifestBytes != null) {
-                        // 仅有界保留清单（§3.6）：manifest 累积上限 8MB（技术安全界，超限拒绝）
-                        if (manifestBytes.size() + read > 8L * 1024 * 1024) {
-                            throw new IllegalArgumentException("制品清单 manifest.json 超过 8MB");
+                    if (bounded != null) {
+                        // 仅有界保留清单（§3.6）：capability.json/plugin.json 各自累积上限 8MB（技术安全界，超限拒绝）
+                        if (bounded.size() + read > 8L * 1024 * 1024) {
+                            throw new IllegalArgumentException("制品清单 " + name + " 超过 8MB");
                         }
-                        manifestBytes.write(chunk, 0, read);
+                        bounded.write(chunk, 0, read);
                     }
                 }
-                if (manifestBytes != null) {
-                    manifest = manifestBytes.toString(StandardCharsets.UTF_8);
+                if (bounded != null) {
+                    String content = bounded.toString(StandardCharsets.UTF_8);
+                    if (name.equals("capability.json")) {
+                        capabilityJson = content;
+                    } else if (name.equals("plugin.json")) {
+                        pluginJson = content;
+                    }
                 }
             }
         } catch (IOException e) {
             throw new IllegalArgumentException("制品 zip 结构无法解析：" + e.getMessage());
         }
-        if (manifest == null) {
+        if (capabilityJson == null) {
             throw new ApiException(
                     ApiError.CAPABILITY_MANIFEST_MISSING,
                     HttpStatus.BAD_REQUEST,
-                    "制品缺少根目录清单 manifest.json");
+                    "制品缺少根目录清单 capability.json");
         }
-        JsonNode parsed = parseManifest(manifest, expectedKind);
+        JsonNode parsed = parseCapabilityJson(capabilityJson, expectedKind);
+        String entryFile = ENTRY_FILES.get(expectedKind);
+        if ("plugin".equals(expectedKind)) {
+            if (pluginJson == null) {
+                throw invalid("制品缺少类型入口文件：plugin.json");
+            }
+            parsePluginComponents(pluginJson);
+        }
+        if (!externalAttributes.containsKey(entryFile)) {
+            throw invalid("制品缺少类型入口文件：" + entryFile);
+        }
         Map<String, Object> enriched = new LinkedHashMap<>();
         parsed.propertyNames().forEach(key -> enriched.put(key, wrap(parsed.path(key))));
         Map<String, Object> scan = new LinkedHashMap<>();
         scan.put("verdict", "structural-pass");
-        scan.put("checks", List.of("manifest-schema", "symlink", "deep-path", "size-threshold"));
+        scan.put("checks", List.of(
+                "capability-schema", "entry-file", "symlink", "deep-path", "size-threshold"));
         scan.put("entry_count", entries);
         scan.put("uncompressed_bytes", totalBytes);
         scan.put("note", "结构校验通过（非内容级恶意代码扫描；安装器侧执行归阶段 5）");
         enriched.put("uwork_scan", scan);
         return new ScanResult(toJson(enriched), entries, totalBytes);
+    }
+
+    /** capability.json 与 plugin.json 受 8MB 有界保留（其余条目仅流式计数）。 */
+    private static boolean isBoundedEntry(String name) {
+        return name.equals("capability.json") || name.equals("plugin.json");
     }
 
     /**
@@ -151,48 +181,81 @@ public class ArtifactScanner {
         return (bytes[offset] & 0xFF) | (bytes[offset + 1] & 0xFF) << 8;
     }
 
-    private JsonNode parseManifest(String manifest, String expectedKind) {
+    private JsonNode parseCapabilityJson(String manifest, String expectedKind) {
         JsonNode root;
         try {
             root = mapper.readTree(manifest);
         } catch (Exception e) {
-            throw invalid("manifest.json 不是合法 JSON");
+            throw invalid("capability.json 不是合法 JSON");
         }
         if (!root.isObject()) {
-            throw invalid("manifest.json 必须是 JSON 对象");
+            throw invalid("capability.json 必须是 JSON 对象");
         }
-        for (String field : List.of("kind", "name", "version")) {
+        for (String field : List.of("capability_id", "kind", "version", "display_name")) {
             if (!root.path(field).isTextual() || root.path(field).asString().isBlank()) {
-                throw invalid("manifest.json 缺必填字段或非字符串：" + field);
+                throw invalid("capability.json 缺必填字段或非字符串：" + field);
             }
+        }
+        if (!root.path("capability_id").asString().matches("[a-z2-7]{12}")) {
+            throw invalid("capability.json capability_id 须为 12 位小写字母与数字 2-7（如 skaaaaaaaaaa）");
         }
         if (!root.path("kind").asString().equals(expectedKind)) {
-            throw invalid("manifest.json kind 与能力 kind 不一致：" + root.path("kind").asString());
+            throw invalid("capability.json kind 与能力 kind 不一致：" + root.path("kind").asString());
         }
         if (!root.path("version").asString().matches("[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?")) {
-            throw invalid("manifest.json version 须为语义化版本（如 1.2.0）");
+            throw invalid("capability.json version 须为语义化版本（如 1.2.0）");
         }
-        if ("plugin".equals(expectedKind)) {
-            JsonNode components = root.path("components");
-            if (!components.isObject()) {
-                throw invalid("插件 manifest.json 必须含 components 对象（skills[]/connectors[]）");
-            }
-            for (String group : List.of("skills", "connectors")) {
-                JsonNode list = components.path(group);
-                if (!list.isArray()) {
-                    throw invalid("插件 components." + group + " 必须是数组");
-                }
-                list.forEach(item -> {
-                    if (!item.path("id").isTextual() || item.path("id").asString().isBlank()) {
-                        throw invalid("插件组件声明缺 id：" + group);
-                    }
-                    if (!item.path("version_range").isTextual()) {
-                        throw invalid("插件组件声明缺 version_range：" + group);
-                    }
-                });
+        String displayName = root.path("display_name").asString();
+        if (displayName.length() > 100) {
+            throw invalid("capability.json display_name 长度须为 1–100");
+        }
+        if (root.hasNonNull("icon_key")
+                && !iconRegistry.isValid(root.path("icon_key").asString())) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_ICON_KEY_INVALID,
+                    HttpStatus.BAD_REQUEST,
+                    "capability.json icon_key 不在本地图标注册表：" + root.path("icon_key").asString());
+        }
+        if (root.hasNonNull("source")) {
+            JsonNode source = root.path("source");
+            if (!source.isObject()
+                    || !source.path("type").isTextual()
+                    || source.path("type").asString().isBlank()
+                    || !source.path("external_id").isTextual()
+                    || source.path("external_id").asString().isBlank()) {
+                throw invalid("capability.json source 须为对象且 type/external_id 非空");
             }
         }
         return root;
+    }
+
+    /** 插件组件清单 plugin.json 校验（skills[]/connectors[]，元素含 capability_id/version/path/compat_range）。 */
+    private void parsePluginComponents(String pluginJson) {
+        JsonNode root;
+        try {
+            root = mapper.readTree(pluginJson);
+        } catch (Exception e) {
+            throw invalid("plugin.json 不是合法 JSON");
+        }
+        if (!root.isObject()) {
+            throw invalid("plugin.json 必须是 JSON 对象");
+        }
+        for (String group : List.of("skills", "connectors")) {
+            JsonNode list = root.path(group);
+            if (!list.isArray()) {
+                throw invalid("插件 plugin.json 必须含 " + group + " 数组");
+            }
+            list.forEach(item -> {
+                for (String field : List.of("capability_id", "version", "path")) {
+                    if (!item.path(field).isTextual() || item.path(field).asString().isBlank()) {
+                        throw invalid("插件组件声明缺必填字段 " + field + "：" + group);
+                    }
+                }
+                if (!item.path("compat_range").isTextual()) {
+                    throw invalid("插件组件声明缺 compat_range：" + group);
+                }
+            });
+        }
     }
 
     private static ApiException invalid(String reason) {

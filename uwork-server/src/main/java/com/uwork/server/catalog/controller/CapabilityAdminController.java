@@ -96,6 +96,13 @@ public class CapabilityAdminController {
         view.put("display_name", row.displayName());
         view.put("summary", row.summary());
         view.put("status", row.status());
+        // 能力级来源真源（§3.17「图标与来源」；手工创建为 manual＋空）
+        view.put("source_type", row.sourceType());
+        view.put("source_external_id", row.sourceExternalId());
+        view.put("source_url", row.sourceUrl());
+        view.put("source_license", row.sourceLicense());
+        view.put("upstream_version", row.upstreamVersion());
+        view.put("last_synced_at", row.lastSyncedAt() == null ? null : row.lastSyncedAt().toInstant());
         view.put("created_at", row.createdAt() == null ? null : row.createdAt().toInstant());
         if (withVersions) {
             List<Map<String, Object>> versions = repository.listVersions(row.capabilityId(), false).stream()
@@ -115,7 +122,8 @@ public class CapabilityAdminController {
         view.put("archive_url", row.archiveUrl());
         view.put("signature", row.signature());
         view.put("permissions", readTree(row.permissionsJson()));
-        view.put("manifest", readTree(row.manifestJson()));
+        // 根清单唯一为 capability.json（§3.17 能力包唯一契约；DB 列 manifest 保留存规范化 JSON）
+        view.put("capability_json", readTree(row.manifestJson()));
         view.put("status", row.status());
         view.put("published_at", row.publishedAt() == null ? null : row.publishedAt().toInstant());
         view.put("created_at", row.createdAt() == null ? null : row.createdAt().toInstant());

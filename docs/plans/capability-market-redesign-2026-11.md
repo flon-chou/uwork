@@ -88,6 +88,8 @@ git worktree add .worktrees/capability-redesign-2026-11 -b feat/capability-redes
 
 **T1 执行结果（2026-12-01）**：TDD 先写 CapabilitySchemaIT 跑红（2 失败：来源列/唯一键缺失；其间修正测试内 `'0'.repeat(64)` 误入 SQL 字面量笔误为 REPEAT('0',64)），后落 V12 迁移＋DO/Repository 跑绿。绿门 CapabilitySchemaIT(2)+CapabilityAdminIT(7)+CapabilityMarketIT(5)=14 用例 0 失败，surefire XML 为证。CapabilityDO 增六来源字段（record 扩展），唯一外部构造点 CapabilityAdminService.create 改传 manual＋空来源。
 
+**T2 执行结果（2026-12-01）**：ArtifactScanner 重写为 capability.json 唯一根清单＋类型入口文件＋plugin.json 组件清单校验（capability_id/version/display_name/icon_key 白名单/source 对象）；CapabilityIconRegistry 初始白名单 skillhub/modelscope；Admin/Market 控制器响应改 capability_json＋source_*（DB 列 manifest 保留）；ApiError 增 §3.17 九个新码。绿门＝ArtifactScannerTest（单测，含插件组件声明红验）＋CapabilityAdminIT(7)＋CapabilityMarketIT(5)；控制台 typecheck 0 错、vitest 全量 286 用例仅 CapabilityVersionFlows 一处旧文案断言预期红，已同步 capability.json 后 7/7 过。journeyA 中插入的市场详情断言曾误置于发布前（draft 404），已移至发布后市场断言——非阻断处置。
+
 **计划头部说明**：「REQUIRED SUB-SKILL executing-plans」与「未获授权不得 commit/worktree」被无人值守指令 §2.5 的显式预授权取代；其余约束全部有效。
 
 ---
@@ -285,7 +287,7 @@ Expected: PASS；清 surefire 后 XML 用例数大于 0。
 - Produces: `ArtifactScanner.ScanResult(String capabilityJson, long entryCount, long uncompressedBytes)`。
 - Produces: API 版本字段 `capability_json`，能力字段 `source_type/source_external_id/source_url/source_license/upstream_version/last_synced_at`。
 
-- [ ] **Step 1: 写失败扫描测试**
+- [x] **Step 1: 写失败扫描测试**
 
 ```java
 @Test
@@ -301,12 +303,12 @@ void requiresCapabilityJsonAndTypeEntryFile() throws Exception {
 }
 ```
 
-- [ ] **Step 2: 跑红**
+- [x] **Step 2: 跑红**
 
 Run: `cd uwork-server && mvn -q -Dtest=ArtifactScannerTest test`
 Expected: FAIL，当前仍读取 `manifest.json`。
 
-- [ ] **Step 3: 实现扫描契约**
+- [x] **Step 3: 实现扫描契约**
 
 `ArtifactScanner` 只读取根 `capability.json`，校验：
 - `capability_id` 匹配 `^[a-z2-7]{12}$`；
@@ -318,15 +320,15 @@ Expected: FAIL，当前仍读取 `manifest.json`。
 - skill 必须含 `SKILL.md`，connector 必须含 `connector.json`，plugin 必须含 `plugin.json`；
 - plugin 的 `plugin.json` 必须含 `skills[]/connectors[]`，元素校验 `capability_id/version/path/compat_range`，与客户端 `installer_links.py` 同口径。
 
-- [ ] **Step 4: 改 API 字段**
+- [x] **Step 4: 改 API 字段**
 
 `CapabilityAdminController.versionView` 将 `manifest` 改为 `capability_json`；`capabilityView` 增加 `source_*`。`CapabilityMarketController.detailView/versionSummary` 同步返回 `source_*` 与 `capability_json`。数据库列 `manifest` 保留，存规范化后的 `capability.json`。
 
-- [ ] **Step 5: 更新控制台类型与文案**
+- [x] **Step 5: 更新控制台类型与文案**
 
 `CapabilityVersion.manifest` 改为 `capability_json`，增加 `icon_key/source`；`Capability` 增加 `source_*`；`capabilityErrorText` 的缺清单文案改为 `capability.json`；上传 label 改为“根目录须含 capability.json 与类型入口文件”。
 
-- [ ] **Step 6: 跑绿**
+- [x] **Step 6: 跑绿**
 
 Run: `cd uwork-server && mvn -q -Dtest=ArtifactScannerTest,CapabilityAdminIT,CapabilityMarketIT -Dgroups=it -Dsurefire.exclude.it= -Dsurefire.failIfNoSpecifiedTests=false test`
 Expected: PASS；控制台 `pnpm typecheck && pnpm test` PASS。

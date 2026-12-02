@@ -332,6 +332,68 @@
   display: inline-flex;
   flex: 1;
   min-width: 0;
+  /* 锚点右缘越过行尾槽预留（24＋4，与 .uw-session-label 的 padding-right 同源）延伸到行末：
+     浮窗贴任务行末尾（2026-12 走查），行尾「···」钮悬浮其上、悬停该钮时浮窗照常让位 */
+  margin-right: calc(-1 * (var(--uw-space-6) + var(--uw-space-1)));
+}
+/* 会话详情悬浮卡：标题行＋相对时间、状态行、空间元信息行（卡式配方，替代标签值列表）。
+   文字整体小一级（标题 13/正文 12），标题两行截断；浮层阴影见 .uw-session-popover */
+.uw-session-card {
+  min-width: 220px;
+  max-width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+}
+.uw-session-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--uw-space-3);
+}
+.uw-session-card-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--uw-text-sm);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--uw-text-primary);
+  word-break: break-word;
+  /* 标题最多两行，溢出省略（2026-12 走查：长附件名无限换行撑高浮窗） */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.uw-session-card-time {
+  flex: none;
+  font-size: var(--uw-text-xs);
+  color: var(--uw-text-tertiary);
+}
+.uw-session-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+}
+.uw-session-card-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  font-size: var(--uw-text-xs);
+  color: var(--uw-text-secondary);
+}
+.uw-session-card-row .anticon {
+  flex: none;
+  color: var(--uw-text-tertiary);
+}
+.uw-session-status-idle {
+  background: var(--uw-text-quaternary);
+  opacity: 0.4;
+}
+/* 悬浮卡浮层阴影：新版 antd 浮层的白底圆角盒是 .ant-popover-container（其内层
+   .ant-popover-content 是透明盒，阴影挂错会被白盒遮出一圈灰边＝「两层」）；
+   阴影必须与白底同节点。默认阴影弱到与主窗口粘连，走 --uw-shadow-lg（2026-12 走查） */
+.uw-session-popover .ant-popover-container {
+  box-shadow: var(--uw-shadow-lg);
 }
 .uw-session-name {
   flex: 1;

@@ -92,8 +92,10 @@ describe("SessionList（Conversations）", () => {
   it("悬停会话标题显示详情浮窗", async () => {
     renderList();
     await userEvent.hover(await screen.findByText("按会话一"));
-    expect(await screen.findByText("model-a")).toBeInTheDocument();
-    expect(screen.getByText(/2026-11-24/)).toBeInTheDocument();
+    expect(await screen.findByText("空闲")).toBeInTheDocument();
+    // 模型不展示（2026-12 用户裁定：会话模型会变）；绝对时间挂 <time> title
+    expect(screen.queryByText("model-a")).toBeNull();
+    expect(screen.getByTitle(/2026-11-24/)).toBeInTheDocument();
   });
 
   it("侧栏用稳定 group ID，展示名单独映射", async () => {

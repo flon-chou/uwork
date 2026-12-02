@@ -37,6 +37,11 @@ public class SkillMarketGateway {
         return bySource(source).download(externalId);
     }
 
+    /** 上游图标地址（同步下载用；缺失返回 null，下载失败由同步侧按 warning 处理）。 */
+    public String iconUrl(String source, String externalId) {
+        return bySource(source).iconUrl(externalId);
+    }
+
     private Gateway bySource(String source) {
         String normalized = source == null ? "" : source.toLowerCase(Locale.ROOT);
         return switch (normalized) {
@@ -58,6 +63,9 @@ public class SkillMarketGateway {
         CapabilityExternalDtos.ExternalSkillPreview preview(String externalId);
 
         CapabilityExternalDtos.SkillPackage download(String externalId);
+
+        /** 上游图标地址（同步落本地注册表用；仅服务端内部消费，不进 API 响应）。 */
+        String iconUrl(String externalId);
     }
 
     /** source 白名单（控制台类型映射同源）。 */

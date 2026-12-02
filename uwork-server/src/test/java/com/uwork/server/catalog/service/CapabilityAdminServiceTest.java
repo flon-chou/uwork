@@ -26,8 +26,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 能力编辑信息单测（§3.17 PUT info）：仅能力级 display_name/summary/category_code；
- * 分类校验含存量豁免；身份锚点不在更新面。仓储/上传链路 Mock 注入，无真库。
+ * 能力编辑信息单测（§3.17 PUT info；V15 D5）：能力级 display_name/summary/category_code/icon_key；
+ * 分类校验含存量豁免；icon_key 携带须命中本地注册表、未携带不改；身份锚点不在更新面。
+ * 仓储/上传链路 Mock 注入，无真库。
  */
 class CapabilityAdminServiceTest {
 
@@ -39,6 +40,7 @@ class CapabilityAdminServiceTest {
     private final CapabilityCategoryService categoryService =
             new CapabilityCategoryService(categoryStore, mock(AuditPort.class));
     private final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
+    private final CapabilityIconRegistry icons = mock(CapabilityIconRegistry.class);
     private final CapabilityAdminService service = new CapabilityAdminService(
             capabilities,
             tx,
@@ -48,7 +50,8 @@ class CapabilityAdminServiceTest {
             audit,
             ClockHolder.system(),
             new ObjectMapper(),
-            categoryService);
+            categoryService,
+            icons);
 
     @Test
     void updateInfoWritesDisplayFieldsWithValidCategory() {
@@ -66,6 +69,54 @@ class CapabilityAdminServiceTest {
                 org.mockito.ArgumentMatchers.eq(CAPABILITY_ID),
                 any(),
                 any());
+    }
+
+    @Test
+    void updateInfoSetsRegisteredIconKey() {
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow()));
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID))
+                .thenReturn(Optional.of(new CapabilityRepository.CapabilityInfoRow(capabilityRow(), null)));
+        when(icons.isValid("icon-abcdefghijk2")).thenReturn(true);
+
+        service.updateInfo(CAPABILITY_ID, "名称", null, null, true, " icon-abcdefghijk2 ");
+
+        verify(capabilities).updateCapabilityIconKey(CAPABILITY_ID, "icon-abcdefghijk2");
+    }
+
+    @Test
+    void updateInfoClearsIconWhenPresentButBlank() {
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow()));
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID))
+                .thenReturn(Optional.of(new CapabilityRepository.CapabilityInfoRow(capabilityRow(), null)));
+
+        service.updateInfo(CAPABILITY_ID, "名称", null, null, true, "");
+
+        verify(capabilities).updateCapabilityIconKey(CAPABILITY_ID, null);
+    }
+
+    @Test
+    void updateInfoWithoutIconFieldKeepsExistingIcon() {
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow()));
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID))
+                .thenReturn(Optional.of(new CapabilityRepository.CapabilityInfoRow(capabilityRow(), null)));
+
+        service.updateInfo(CAPABILITY_ID, "名称", null, null);
+
+        verify(capabilities, never()).updateCapabilityIconKey(any(), any());
+    }
+
+    @Test
+    void updateInfoRejectsUnregisteredIconKey() {
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow()));
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID))
+                .thenReturn(Optional.of(new CapabilityRepository.CapabilityInfoRow(capabilityRow(), null)));
+        when(icons.isValid("http://evil/x.png")).thenReturn(false);
+
+        assertThatThrownBy(() ->
+                service.updateInfo(CAPABILITY_ID, "名称", null, null, true, "http://evil/x.png"))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_ICON_KEY_INVALID));
+        verify(capabilities, never()).updateCapabilityIconKey(any(), any());
     }
 
     @Test

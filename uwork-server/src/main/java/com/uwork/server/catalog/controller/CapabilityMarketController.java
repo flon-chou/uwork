@@ -116,6 +116,8 @@ public class CapabilityMarketController {
         view.put("publisher", row.publisher());
         view.put("display_name", row.displayName());
         view.put("summary", row.summary());
+        // 能力级图标键（V15；消费面同口径下发，展示解析优先本列）
+        view.put("icon_key", row.iconKey());
         // 能力级来源真源（§3.17「图标与来源」；消费面同口径下发）
         view.put("source_type", row.sourceType());
         view.put("source_external_id", row.sourceExternalId());

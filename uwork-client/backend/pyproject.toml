@@ -12,6 +12,10 @@ dependencies = [
     "httpx>=0.27",
 ]
 
+[project.scripts]
+# §3.18 stdio spawn-env 间接层：装配面写入的启动器命令（.mcp 零凭证）
+uwork-connector-launch = "uwork_kernel.connector_launcher:main"
+
 [dependency-groups]
 dev = [
     "pytest>=8",

@@ -7,27 +7,25 @@
 → 经 ``default_mcps``（新工作区播种，取 build_clients 产物）与公开
 ``add_mcp(client, *, agent_id, session_id)``（既有工作区逐 agent 持久化注入）。
 
-运行时增量装配（§3.18 D11）由 ``ConnectorRuntime`` 承担：按启用∩安装∩策略交集重建
-default_mcps 活列表（管理器新建工作区取其当前内容），并对既有工作区增量增删——未分叉
-会话继承 default_mcps，``.mcp`` 已分叉 (agent, session) 逐对 add_mcp/remove_mcp。
+运行时增量装配（§3.18 D11）由 ``connector_runtime.ConnectorRuntime`` 承担：按启用∩
+安装∩策略交集重建 default_mcps 活列表（管理器新建工作区取其当前内容），并对既有工作区
+增量增删——未分叉会话继承 default_mcps，``.mcp`` 已分叉 (agent, session) 逐对维护。
 
-凭证红线：目录内零凭证明文——清单只存 key_ref，运行时经注入的钥匙串取数器
-解析进 env（stdio）/headers（http）；扫描面发现清单明文即拒
-（``CONNECTOR_CREDENTIAL_IN_MANIFEST``）。本模块是唯一允许触碰连接器目录
-结构与 agentscope.mcp 的模块（AgentScope 升级只影响此文件；测试以
-dep-direction 断言锁定）。
+凭证红线：目录内零凭证明文——清单只存 key_ref；http 凭证只经运行时请求头注入，
+stdio 凭证只经 spawn-env 间接层（启动器命令由 LauncherFactory 覆盖，env 恒空），
+静态配置不落任何凭证值；扫描面发现清单明文即拒（``CONNECTOR_CREDENTIAL_IN_MANIFEST``）。
+本模块是唯一允许触碰连接器目录结构与 agentscope.mcp 的模块（AgentScope 升级只影响
+此文件；测试以 dep-direction 断言锁定）。
 """
 
 from __future__ import annotations
 
 import json
-import logging
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agentscope.app.workspace_manager import LocalWorkspaceManager
 from agentscope.mcp import HttpMCPConfig, MCPClient, StdioMCPConfig
 
 from uwork_kernel.errors import CodeMessageError
@@ -41,7 +39,6 @@ _SECRET_PATTERNS = (
     re.compile(r"(?:api[_-]?key|secret|token|password)\s*[=:]\s*['\"]?[A-Za-z0-9/_+-]{16,}", re.I),
 )
 SecretFetch = Callable[[str], str]
-_LOGGER = logging.getLogger("uwork_kernel.connector_directory")
 
 
 class ConnectorError(CodeMessageError):
@@ -217,25 +214,30 @@ class ConnectorDirectory:
 
 
 def build_configs(
-    specs: list[ConnectorSpec], *, secret_fetch: SecretFetch | None = None
+    specs: list[ConnectorSpec], *,
+    stdio_override: Callable[[ConnectorSpec], tuple[str, list[str]] | None] | None = None,
 ) -> list[StdioMCPConfig | HttpMCPConfig]:
-    """构造官方 MCP 配置（目录内零凭证）。
+    """构造官方 MCP 配置（任何静态配置零凭证）。
 
-    ``HttpMCPConfig.headers`` 一律不落凭证：官方 add_mcp 会把静态配置写入工作区
-    ``.mcp``（§1.4 数据根零明文），http 凭证只经 ``runtime_headers`` 在活实例上注入；
-    stdio env 在 spawn 时固定（适用性判定在 ConnectorRuntime）。
+    http 的 ``headers`` 一律空（凭证只经运行时 ``set_runtime_headers`` 注入活实例）；
+    stdio 的 ``env`` 一律空——声明凭证的连接器由 ``stdio_override`` 返回启动器命令
+    （§3.18 spawn-env 间接层），真实 command/args 与凭证在 spawn 时经一次性令牌换取，
+    不进入 ``.mcp`` 持久化面（§1.4 数据根零明文）。
     """
     configs: list[StdioMCPConfig | HttpMCPConfig] = []
     for spec in specs:
-        env = ({name: secret_fetch(ref) for name, ref in spec.env_key_refs.items()}
-               if secret_fetch is not None else {})
         if spec.mcp_type == "stdio":
-            if not spec.command:
+            command = spec.command
+            args = list(spec.args)
+            override = stdio_override(spec) if stdio_override is not None else None
+            if override is not None:
+                command, args = override
+            if not command:
                 raise ConnectorError(
                     "CONNECTOR_MANIFEST_INVALID", f"{spec.capability_id} stdio 缺 command")
             configs.append(StdioMCPConfig(
-                type="stdio_mcp", command=spec.command,
-                args=list(spec.args), env=env, cwd=spec.cwd))
+                type="stdio_mcp", command=command,
+                args=args, env={}, cwd=spec.cwd))
         else:
             if not spec.url:
                 raise ConnectorError(
@@ -246,7 +248,8 @@ def build_configs(
 
 
 def build_clients(
-    specs: list[ConnectorSpec], *, secret_fetch: SecretFetch | None = None
+    specs: list[ConnectorSpec], *,
+    stdio_override: Callable[[ConnectorSpec], tuple[str, list[str]] | None] | None = None,
 ) -> list[MCPClient]:
     """构造 MCPClient 列表（新工作区 default_mcps 播种面）。
 
@@ -255,7 +258,7 @@ def build_clients(
     """
     clients: list[MCPClient] = []
     for spec, config in zip(
-            specs, build_configs(specs, secret_fetch=secret_fetch), strict=True):
+            specs, build_configs(specs, stdio_override=stdio_override), strict=True):
         clients.append(MCPClient(
             name=spec.capability_id,
             is_stateful=isinstance(config, StdioMCPConfig),
@@ -295,70 +298,3 @@ def declared_mcp_sessions(workdir: Path) -> dict[tuple[str, str], set[str]]:
                 declared[(str(agent_id), str(session_id))] = {
                     str(entry.get("name")) for entry in entries if isinstance(entry, dict)}
     return declared
-
-
-def _client_copy(client: MCPClient) -> MCPClient:
-    """声明副本（与官方 default_mcps 同口径）：各工作区/会话持独立实例。"""
-    return MCPClient.model_validate(client.model_dump(mode="json"))
-
-
-class ConnectorRuntime:
-    """运行时连接器注入面（§3.2.2/§3.18 D11；下一轮生效）。
-
-    ``default_mcps`` 为活列表：构造期交给 ``LocalWorkspaceManager`` 后持续持有同一对象，
-    管理器新建工作区取其当前内容（启动快照仅作新工作区播种面）；既有工作区经公开
-    ``add_mcp``/``remove_mcp`` 增删——未分叉会话继承 default_mcps，``.mcp`` 已分叉
-    (agent, session) 逐对维护。stdio 客户端 add_mcp 即 connect（官方语义），失败按
-    能力收集上报，不静默。
-    """
-
-    def __init__(self, *, basedir: Path, user_id: str,
-                 manager: LocalWorkspaceManager | None = None,
-                 secret_fetch: SecretFetch | None = None,
-                 default_mcps: list[MCPClient] | None = None) -> None:
-        self.default_mcps: list[MCPClient] = default_mcps if default_mcps is not None else []
-        self._basedir = basedir
-        self._user_id = user_id
-        self._manager = manager
-        self._secret_fetch = secret_fetch
-
-    def bind_manager(self, manager: LocalWorkspaceManager) -> None:
-        """装配入口在管理器建成后回绑（构造顺序：活列表先交给管理器）。"""
-        self._manager = manager
-
-    def bootstrap(self, capability_dirs: Iterable[Path]) -> None:
-        """启动播种（同步）：按交集解析并填充 default_mcps 活列表；坏清单记警告不阻断。"""
-        try:
-            self.default_mcps[:] = build_clients(load_specs(capability_dirs))
-        except ConnectorError as exc:
-            _LOGGER.warning("连接器启动播种失败：%s: %s", exc.code, exc.message)
-
-    async def apply(self, specs: list[ConnectorSpec]) -> dict[str, object]:
-        """按目标集合幂等同步：重建 default_mcps 活列表＋既有工作区增删。"""
-        self.default_mcps[:] = build_clients(specs, secret_fetch=self._secret_fetch)
-        templates = {client.name: client for client in self.default_mcps}
-        applied: list[str] = []
-        removed: list[str] = []
-        errors: list[dict[str, str]] = []
-        if self._manager is None:
-            return {"applied": applied, "removed": removed, "errors": errors}
-        for agent_id in existing_agent_ids(self._basedir):
-            workspace = await self._manager.get_workspace(self._user_id, agent_id, "")
-            workspace.default_mcps = list(self.default_mcps)  # 未分叉会话继承面
-            for (mcp_agent, session_id), names in declared_mcp_sessions(
-                    Path(workspace.workdir)).items():
-                for name in sorted(set(templates) - names):
-                    try:
-                        await workspace.add_mcp(
-                            _client_copy(templates[name]),
-                            agent_id=mcp_agent or None, session_id=session_id or None)
-                        applied.append(f"{mcp_agent}/{session_id}:{name}")
-                    except ValueError:  # 内存声明已含同名（持久化滞后）：视为已在位
-                        applied.append(f"{mcp_agent}/{session_id}:{name}")
-                    except Exception as exc:  # 连接失败等：逐项上报，不静默
-                        errors.append({"capability_id": name, "message": str(exc)})
-                for name in sorted(names - set(templates)):
-                    await workspace.remove_mcp(
-                        name, agent_id=mcp_agent or None, session_id=session_id or None)
-                    removed.append(f"{mcp_agent}/{session_id}:{name}")
-        return {"applied": applied, "removed": removed, "errors": errors}

@@ -51,7 +51,8 @@ def main() -> None:
 
     uvicorn.Server(
         uvicorn.Config(
-            build_app(data_root, secret, server_url=server_url, account_id=account_id),
+            build_app(data_root, secret, server_url=server_url, account_id=account_id,
+                      kernel_base_url=f"http://{args.host}:{args.port}"),
             host=args.host,
             port=args.port,
             lifespan="on",

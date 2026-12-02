@@ -26,7 +26,7 @@ from uwork_kernel.connector_directory import (
     existing_agent_ids,
     load_specs,
 )
-from uwork_kernel.connector_secrets import ConnectorRuntime
+from uwork_kernel.connector_runtime import ConnectorRuntime
 from uwork_kernel.errors import CodeMessageError
 
 CAPABILITY_NOT_INSTALLED = "CAPABILITY_NOT_INSTALLED"      # §4.10 复用

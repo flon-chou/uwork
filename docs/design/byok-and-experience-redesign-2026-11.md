@@ -79,7 +79,7 @@ CREATE TABLE business_byok_call_record (
 ) ENGINE=InnoDB;
 ```
 
-- 偏好沿用 `/v1/me/model-preferences`，自定义模型的键为 `custom:<id>`。
+- 偏好沿用 `/v1/me/model-preferences`，自定义模型的键为 `byok:<id>`。
 
 ### 4.2 云端接口
 
@@ -117,10 +117,10 @@ BYOK 出口必需头：`X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byok
 - 两个模型类沿用 `GatewayChatModel` 的做法，覆写 `__call__` 与 `generate_structured_output`，逐调用注入 `X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byok-Base-Url`、`X-UWork-Byok-Key`；`api_key` 仍存网关令牌占位串。目标地址取自凭证实例对应的自定义模型行，密钥取自内存。
 - 每个自定义模型经官方 `POST /credentials` 建一个凭证实例，主进程保存返回的 `credential_id`。
 - 本地接口：`GET／POST /v1/custom-models`、`PATCH／DELETE /v1/custom-models/{id}`、`PUT /v1/custom-models/{id}/secret`（仅内存）。新增内核错误码 `CUSTOM_MODEL_NOT_FOUND`（404）、`CUSTOM_MODEL_SECRET_MISSING`（409，主进程尚未推送密钥）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409，凭证实例已被其他自定义模型占用）。
-- `GET /v1/models` 追加启用的自定义模型：`model_id = custom:<id>`、`source = "custom"`、`credential_id`、`credential_type`、`upstream_model`、`context_size`、`supports_thinking`；`slider_bounds` 按声明的上下文窗口推导；`price = null`；`display_group = "自定义"`。
+- `GET /v1/models` 追加启用的自定义模型：`model_id = byok:<id>`、`source = "custom"`、`credential_id`、`credential_type`、`upstream_model`、`context_size`、`supports_thinking`；`slider_bounds` 按声明的上下文窗口推导；`price = null`；`display_group = "自定义"`。
 - 会话模型配置：`{type: <凭证类型>, credential_id, model: <上游模型名>, parameters: {}}`，由主进程在用户选择自定义模型时组装。
-- 免计费轮（2026-11-29 聊天窗口重设计修订：单次 send，旧 `/round` 开轮端点已删）：`POST /v1/chat/send` 识别 `model_id` 的 `custom:` 前缀后以官方 `reply_id` 本地登记 `billable=false` 的轮，不调云端预检；`BillingRoundMiddleware` 对免计费轮跳过逐调用守卫与封账；发送无入口门，免计费轮不占用计费容量。
-- 偏好：`PreferenceMiddleware` 对 BYOK 模型以 `custom:<id>` 为键取偏好；思考档位沿用默认映射。
+- 免计费轮（2026-11-29 聊天窗口重设计修订：单次 send，旧 `/round` 开轮端点已删）：`POST /v1/chat/send` 识别 `model_id` 的 `byok:` 前缀后以官方 `reply_id` 本地登记 `billable=false` 的轮，不调云端预检；`BillingRoundMiddleware` 对免计费轮跳过逐调用守卫与封账；发送无入口门，免计费轮不占用计费容量。
+- 偏好：`PreferenceMiddleware` 对 BYOK 模型以 `byok:<id>` 为键取偏好；思考档位沿用默认映射。
 - 哨兵测试补登 `AnthropicCredential` 的符号面，并核对 `AnthropicChatModel` 的既有登记。
 
 ### 4.5 客户端界面
@@ -132,7 +132,7 @@ BYOK 出口必需头：`X-UWork-Request-Id`、`X-UWork-Reply-Id`、`X-UWork-Byok
 ## 5. 子项目 B：模型选择器与模型管理弹窗
 
 - 选择器触发器样式见 §9；面板顶部「默认｜自定义」分段（组织空间不显示自定义）；列表行＝图标＋模型名（自定义模型带「不消耗积分」弱标签），当前项高亮；底部分隔线＋「模型管理」入口。保留加载中／目录不可达／暂无可用三态与空间策略过滤；上次选的是自定义模型时默认停在自定义页；自定义页空态「还没有自定义模型」＋「去添加」。
-- 模型管理弹窗：顶部「默认｜自定义」分段＋关闭；表格五列 模型名称／思考／思考强度／显示状态／上下文窗口；有改动的行显示「恢复默认」；底部左侧生效说明，右侧「取消／保存设置」。默认页写现有偏好接口；自定义页以 `custom:<id>` 为键，未声明支持思考的行后三列置灰。入口两个：选择器底部、设置 → 模型页头。
+- 模型管理弹窗：顶部「默认｜自定义」分段＋关闭；表格五列 模型名称／思考／思考强度／显示状态／上下文窗口；有改动的行显示「恢复默认」；底部左侧生效说明，右侧「取消／保存设置」。默认页写现有偏好接口；自定义页以 `byok:<id>` 为键，未声明支持思考的行后三列置灰。入口两个：选择器底部、设置 → 模型页头。
 - 设置 → 模型页不再承载偏好表格；预设「极速／均衡／深度」移除。
 
 ## 6. 子项目 C：设置中心重排

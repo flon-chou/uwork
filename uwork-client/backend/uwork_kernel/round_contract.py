@@ -149,7 +149,7 @@ class RoundContextResolver:
 
 
 def is_byok_model(agent: Any) -> bool:
-    """agent.model 是否 BYOK 凭证模型（custom: 前缀；同官方 reply_id、免云端）。"""
+    """agent.model 是否 BYOK 凭证模型（byok: 前缀；同官方 reply_id、免云端）。"""
     model = getattr(agent, "model", None)
     return str(getattr(model, "preference_key", "") or "").startswith(BYOK_MODEL_PREFIX)
 

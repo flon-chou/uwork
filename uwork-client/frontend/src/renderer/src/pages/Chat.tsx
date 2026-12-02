@@ -397,9 +397,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       const result = await window.uwork.chat.setModel({ sessionId, model_id: nextModelId });
       const presentation = modelSwitchPresentation(result);
       if (presentation.kind === "success") {
-        // 成功不提示（选择器即时回显）；失败才走 toast（2026-12-01 整改轮）
-        const effective = result.body.effective as { model?: unknown } | undefined;
-        rememberModel(typeof effective?.model === "string" ? effective.model : nextModelId);
+        // effective.model 是上游模型名；自定义模型的本地身份始终保留 byok: 前缀，
+        // 否则下一轮发送校验无法在自定义目录中找到当前模型。
+        rememberModel(nextModelId);
         return;
       }
       if (presentation.kind === "conflict") message.warning(presentation.message);

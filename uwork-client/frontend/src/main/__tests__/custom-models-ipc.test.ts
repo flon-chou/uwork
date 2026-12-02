@@ -88,7 +88,7 @@ describe("custom-models-ipc", () => {
         return response(201, { credential_id: "cred-1" });
       }
       if (url === "/v1/custom-models" && init?.method === "POST") {
-        return response(201, { model_id: "custom:m1", id: "m1" });
+        return response(201, { model_id: "byok:m1", id: "m1" });
       }
       if (url === "/v1/custom-models/m1/secret") return response(204);
       if (url === "/v1/custom-models/m1" && init?.method === "DELETE") return response(204);
@@ -162,7 +162,7 @@ describe("custom-models-ipc", () => {
   it("密钥推送失败时保留密文并返回明确未就绪状态", async () => {
     mocks.request.mockImplementation(async (url, init) => {
       if (url === "/credential/") return response(201, { credential_id: "cred-1" });
-      if (url === "/v1/custom-models") return response(201, { model_id: "custom:m1", id: "m1" });
+      if (url === "/v1/custom-models") return response(201, { model_id: "byok:m1", id: "m1" });
       return response(503, { detail: "内核未就绪" });
     });
     const result = await invoke<IpcResult>("customModels:create", createInput);
@@ -184,6 +184,29 @@ describe("custom-models-ipc", () => {
     expect(mocks.onReady).not.toBeNull();
     await mocks.onReady?.("account-a");
     expect(mocks.request.mock.calls.map(([url]) => url)).toEqual(["/v1/custom-models/m1/secret"]);
+  });
+
+  it("启动补推失败后读取目录会重试，避免模型可见但密钥未就绪", async () => {
+    await invoke("customModels:create", createInput);
+    mocks.request.mockClear();
+    mocks.request.mockImplementation(async (url, init) => {
+      if (url === "/v1/custom-models/m1/secret") return response(503);
+      if (url === "/v1/custom-models" && init?.method === undefined) {
+        return response(200, { custom_models: [{ id: "m1" }] });
+      }
+      return response(404);
+    });
+    await mocks.onReady?.("account-a");
+    mocks.request.mockImplementation(async (url, init) => {
+      if (url === "/v1/custom-models/m1/secret") return response(204);
+      if (url === "/v1/custom-models" && init?.method === undefined) {
+        return response(200, { custom_models: [{ id: "m1" }] });
+      }
+      return response(404);
+    });
+
+    await expect(invoke("customModels:list")).resolves.toMatchObject({ status: 200 });
+    expect(mocks.request.mock.calls.filter(([url]) => url === "/v1/custom-models/m1/secret")).toHaveLength(2);
   });
 
   it("无账号就绪回调不推送密钥", async () => {

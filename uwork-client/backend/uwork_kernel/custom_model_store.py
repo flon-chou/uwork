@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from uwork_kernel.db import connect_db, tx_db
 from uwork_kernel.model_display import display_name_of
 
-BYOK_MODEL_PREFIX = "custom:"
+BYOK_MODEL_PREFIX = "byok:"
 CUSTOM_MODEL_NOT_FOUND = "CUSTOM_MODEL_NOT_FOUND"
 CUSTOM_MODEL_SECRET_MISSING = "CUSTOM_MODEL_SECRET_MISSING"
 CUSTOM_MODEL_CREDENTIAL_REUSED = "CUSTOM_MODEL_CREDENTIAL_REUSED"

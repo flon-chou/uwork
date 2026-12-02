@@ -252,12 +252,12 @@ def test_no_preference_leaves_params_untouched():
 def test_preference_uses_model_preference_key_when_present():
     seen: list[str] = []
     model = _StubModel(model="upstream-name")
-    model.preference_key = "custom:abc"
+    model.preference_key = "byok:abc"
     middleware = PreferenceMiddleware(lambda key, _size: seen.append(key) or None)
 
     _run_reply(middleware, _fake_agent(model), _events("x"))
 
-    assert seen == ["custom:abc"]
+    assert seen == ["byok:abc"]
 
 
 def test_reme_injected_model_stays_thinking_false():

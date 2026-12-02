@@ -657,6 +657,41 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(stub.settings.setLastModel).not.toHaveBeenCalled();
   });
 
+  it("会话内切换自定义模型后保留 custom 身份并可继续发送", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT),
+      setModel: vi.fn().mockResolvedValue({
+        status: 200,
+        body: { status: "applied", effective: { model: "upstream-model" } },
+      }),
+      send: sessionEchoSend(),
+    });
+    const custom = {
+      ...model("byok:m1"),
+      label: "我的自定义模型",
+      source: "custom",
+      provider: "custom",
+      icon_url: null,
+    };
+    stub.settings.models.mockResolvedValue({
+      overlay_available: true,
+      models: [model("m-a"), model("m-b"), custom],
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await screen.findByText("历史回答正文");
+    await userEvent.click(await screen.findByRole("button", { name: "模型" }));
+    await userEvent.click(screen.getByRole("radio", { name: "自定义" }).closest("label") as HTMLElement);
+    await userEvent.click(await screen.findByRole("option", { name: /我的自定义模型/ }));
+
+    await waitFor(() => expect(stub.settings.setLastModel).toHaveBeenCalledWith("byok:m1"));
+    const input = screen.getByPlaceholderText("输入问题或任务");
+    fireEvent.change(input, { target: { value: "继续发送" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(stub.chat.send).toHaveBeenCalledTimes(1));
+    expect(stub.chat.send.mock.calls[0]?.[0]).toMatchObject({ payload: { model_id: "byok:m1" } });
+    expect(screen.queryByText("暂无可用模型，暂时无法发送")).not.toBeInTheDocument();
+  });
+
   it("草稿期切换权限模式按账号保存，不发请求", async () => {
     const stub = stubChat();
     renderWorkspace(["/chat"]);

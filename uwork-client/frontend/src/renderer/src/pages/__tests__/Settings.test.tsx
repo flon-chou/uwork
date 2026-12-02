@@ -37,7 +37,7 @@ export function platformModel(id: string, patch: Partial<ModelRow> = {}): ModelR
 
 export function customModel(id: string, patch: Partial<CustomModelRow> = {}): CustomModelRow {
   return {
-    model_id: `custom:${id}`,
+    model_id: `byok:${id}`,
     id,
     label: "我的模型",
     provider: "custom",
@@ -211,6 +211,22 @@ describe("设置中心页面", () => {
     expect(screen.getByText(/自定义 · OpenAI 兼容 · api.example.com/)).toBeInTheDocument();
     expect(screen.getByText("不消耗积分")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 我的模型" })).toBeChecked();
+  });
+
+  it("已有自定义模型时仍显示添加入口", async () => {
+    vi.stubGlobal("uwork", windowUwork({
+      customModels: {
+        list: vi.fn(async () => ({
+          status: 200,
+          body: { custom_models: [customModel("m1")] },
+        })),
+      },
+    }));
+    renderSettings();
+    await chooseCustomModels();
+    expect(await screen.findByText("我的模型")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "添加模型" }));
+    expect(await screen.findByRole("dialog", { name: "添加模型" })).toBeInTheDocument();
   });
 
   it("自定义模型列表按供应商预设展示品牌图标", async () => {

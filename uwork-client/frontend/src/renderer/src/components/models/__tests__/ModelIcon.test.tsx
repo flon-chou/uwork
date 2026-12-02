@@ -13,6 +13,21 @@ describe("ModelIcon", () => {
     expect(image).toHaveAttribute("height", "24");
   });
 
+  it("品牌图片加载期间先显示通用图标，成功后替换且不留空白", () => {
+    const { container } = render(
+      <ModelIcon iconUrl="https://cloud.test/model-icons/deepseek.svg" size={18} />,
+    );
+
+    expect(container.querySelector(".uw-model-icon")).toHaveAttribute("data-state", "loading");
+    expect(container.querySelector(".anticon-robot")).not.toBeNull();
+    expect(screen.getByAltText("")).not.toHaveClass("is-loaded");
+
+    fireEvent.load(screen.getByAltText(""));
+    expect(container.querySelector(".uw-model-icon")).toHaveAttribute("data-state", "loaded");
+    expect(container.querySelector(".anticon-robot")).toBeNull();
+    expect(screen.getByAltText("")).toHaveClass("is-loaded");
+  });
+
   it("没有品牌图标时使用通用模型图标", () => {
     const { container } = render(<ModelIcon iconUrl={null} />);
 

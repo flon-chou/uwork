@@ -475,7 +475,7 @@ async def test_model_switch_official_branch_mapping(tmp_path: Path) -> None:
 
 async def test_model_switch_unregistered_byok_model_is_not_found(tmp_path: Path) -> None:
     result = await _switch_service(tmp_path, SwitchOfficial()).switch(
-        SESSION, "custom:missing-model"
+        SESSION, "byok:missing-model"
     )
     assert result.status == "not_found" and result.http_status == 404
 

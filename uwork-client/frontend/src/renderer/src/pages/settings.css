@@ -115,6 +115,10 @@
   width: 240px;
 }
 
+.uw-model-add-action {
+  margin-left: auto;
+}
+
 .uw-model-status-filter {
   width: 140px;
 }

@@ -286,7 +286,7 @@ async def test_byok_mark_terminal_makes_no_cloud_calls(
     coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
     store.upsert_started(
         reply_id="reply-byok2", session_id=SESSION, space_id=SPACE,
-        model_id="custom:m-1", billable=False, batch_state=BatchState.NO,
+        model_id="byok:m-1", billable=False, batch_state=BatchState.NO,
         expires_at=None,
     )
     await coordinator.mark_terminal(
@@ -324,7 +324,7 @@ async def test_byok_round_no_cloud_no_outbox(
     coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
     store.upsert_started(
         reply_id="reply-byok", session_id=SESSION, space_id=SPACE,
-        model_id="custom:m-1", billable=False, batch_state=BatchState.NO,
+        model_id="byok:m-1", billable=False, batch_state=BatchState.NO,
         expires_at=None,
     )
     view = await coordinator.mark_terminal(
@@ -716,7 +716,7 @@ async def test_byok_round_runs_lifecycle_without_cloud(
     billing = PrecheckCloud(None)  # armed 但 BYOK 不应触发 precheck
     model = SimpleModel()
     model.model = "byok-model"
-    model.preference_key = "custom:m-1"  # type: ignore[attr-defined]
+    model.preference_key = "byok:m-1"  # type: ignore[attr-defined]
     rig = MiddlewareRig(
         billing, store, db, [TEXT, REPLY_END_OK], agent_model=model
     )
@@ -726,7 +726,7 @@ async def test_byok_round_runs_lifecycle_without_cloud(
     assert record is not None
     assert record.billable is False
     assert record.batch_state == "no"
-    assert record.model_id == "custom:m-1"
+    assert record.model_id == "byok:m-1"
     assert record.run_state == "terminal"
     assert model.reply_hint == "reply-mid"  # BYOK 同官方 reply_id
     # armed 面仅发占位归并事件；无 admission 事件（BYOK 不走预检）

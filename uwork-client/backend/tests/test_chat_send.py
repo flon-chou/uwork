@@ -695,20 +695,20 @@ def test_platform_and_byok_resolve_without_exposing_secret(tmp_path: Path) -> No
     assert platform["billable"] is True
     assert platform["credential_data"]["base_url"].endswith("/api/v1/model-gateway/v1")
     with pytest.raises(ModelConfigUnavailable) as caught:
-        resolver.resolve(f"custom:{row.id}")
+        resolver.resolve(f"byok:{row.id}")
     assert caught.value.code == "CUSTOM_MODEL_SECRET_MISSING"
     secrets.put(row.id, "")
     with pytest.raises(ModelConfigUnavailable) as caught:
-        resolver.resolve(f"custom:{row.id}")
+        resolver.resolve(f"byok:{row.id}")
     assert caught.value.code == "CUSTOM_MODEL_SECRET_MISSING"
     secrets.put(row.id, "sk-secret")
-    byok = resolver.resolve(f"custom:{row.id}")
+    byok = resolver.resolve(f"byok:{row.id}")
     assert byok["model"] == "local-model" and byok["billable"] is False
     assert "sk-secret" not in json.dumps(byok)
     assert "api_key" not in byok["config"]
     models.update(row.id, enabled=False)
     with pytest.raises(ModelConfigUnavailable) as caught:
-        resolver.resolve(f"custom:{row.id}")
+        resolver.resolve(f"byok:{row.id}")
     assert caught.value.code == "CUSTOM_MODEL_NOT_FOUND"
 
 

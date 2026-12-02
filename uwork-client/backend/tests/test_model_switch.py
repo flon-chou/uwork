@@ -158,7 +158,7 @@ def test_unregistered_byok_model_is_not_found(tmp_path, monkeypatch):
     with _runtime(tmp_path, monkeypatch) as (client, _app, agent_id, session_id, _cred):
         response = client.patch(
             f"/v1/sessions/{session_id}/model",
-            json={"model_id": "custom:missing-model"},
+            json={"model_id": "byok:missing-model"},
         )
         assert response.status_code == 404, response.text
         assert response.json()["status"] == "not_found"

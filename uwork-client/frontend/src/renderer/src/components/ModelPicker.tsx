@@ -96,9 +96,9 @@ export function ModelPicker({
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const [tab, setTab] = useState<ModelTab>(value?.startsWith("custom:") ? "custom" : "platform");
+  const [tab, setTab] = useState<ModelTab>(value?.startsWith("byok:") ? "custom" : "platform");
   useEffect(() => {
-    if (value?.startsWith("custom:")) setTab("custom");
+    if (value?.startsWith("byok:")) setTab("custom");
   }, [value]);
   const { platform, custom } = splitModels(models, space);
   const customAllowed = space?.owner_type !== "organization";

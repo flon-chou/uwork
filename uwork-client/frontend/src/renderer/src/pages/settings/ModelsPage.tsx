@@ -79,7 +79,11 @@ export function ModelsPage({ addOpen, manageOpen, onDialogChange }: {
         <CustomModelList onAdd={() => onDialogChange("add")} />
       )}
       <AddCustomModelModal open={addOpen} onClose={() => onDialogChange(null)} />
-      <ModelManagementModal open={manageOpen} onClose={() => onDialogChange(null)} />
+      <ModelManagementModal
+        open={manageOpen}
+        onClose={() => onDialogChange(null)}
+        onAdd={() => onDialogChange("add")}
+      />
     </>
   );
 }

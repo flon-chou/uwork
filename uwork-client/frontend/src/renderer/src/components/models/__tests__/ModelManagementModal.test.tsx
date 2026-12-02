@@ -32,7 +32,7 @@ const platformModel = (id: string, patch: Partial<ModelRow> = {}): ModelRow => (
 });
 
 const customModel = (id: string, patch: Partial<CustomModelRow> = {}): CustomModelRow => ({
-  model_id: `custom:${id}`,
+  model_id: `byok:${id}`,
   id,
   label: "我的模型",
   provider: "custom",
@@ -77,11 +77,11 @@ function stubBridge(options: {
   return save;
 }
 
-function renderModal() {
+function renderModal(onAdd?: () => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ModelManagementModal open onClose={() => {}} />
+      <ModelManagementModal open onClose={() => {}} onAdd={onAdd} />
     </QueryClientProvider>,
   );
 }
@@ -127,6 +127,17 @@ describe("ModelManagementModal", () => {
     );
   });
 
+  it("自定义页始终提供添加模型入口并回调上层", async () => {
+    const onAdd = vi.fn();
+    stubBridge({ customModels: [customModel("m1")] });
+    renderModal(onAdd);
+    expect(screen.queryByRole("button", { name: "添加模型" })).toBeNull();
+    await chooseCustomTab();
+    expect(await screen.findByText("我的模型")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "添加模型" }));
+    expect(onAdd).toHaveBeenCalledTimes(1);
+  });
+
   it("无改动时保存禁用，改动后可恢复默认且不再含极速预设", async () => {
     stubBridge();
     renderModal();
@@ -167,13 +178,13 @@ describe("ModelManagementModal", () => {
     const save = stubBridge({ customModels: [customModel("m1")] });
     renderModal();
     await chooseCustomTab();
-    const display = await screen.findByRole("switch", { name: "display-custom:m1" });
+    const display = await screen.findByRole("switch", { name: "display-byok:m1" });
     await userEvent.click(display);
     await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     const payload = save.mock.calls[0]?.[0] as { overrides: Record<string, { display?: boolean }> };
-    expect(payload.overrides["custom:m1"]).toMatchObject({ display: false });
+    expect(payload.overrides["byok:m1"]).toMatchObject({ display: false });
   });
 
   it("已保存覆盖可恢复默认并在保存时删除对应键", async () => {
@@ -198,9 +209,9 @@ describe("ModelManagementModal", () => {
     await chooseCustomTab();
 
     expect(await screen.findByText("不支持思考")).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "thinking-custom:m1" })).toBeDisabled();
-    expect(screen.getByRole("switch", { name: "display-custom:m1" })).toBeDisabled();
-    expect(screen.getByRole("slider", { name: "window-custom:m1" }))
+    expect(screen.getByRole("switch", { name: "thinking-byok:m1" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "display-byok:m1" })).toBeDisabled();
+    expect(screen.getByRole("slider", { name: "window-byok:m1" }))
       .toHaveAttribute("aria-disabled", "true");
   });
 
@@ -224,7 +235,7 @@ describe("ModelManagementModal", () => {
 
   it("自定义模型行映射上下文滑杆与来源", () => {
     expect(toModelRow(customModel("m1"))).toMatchObject({
-      model_id: "custom:m1",
+      model_id: "byok:m1",
       source: "custom",
       slider_bounds: [19200, 57600],
       context_size: 64000,

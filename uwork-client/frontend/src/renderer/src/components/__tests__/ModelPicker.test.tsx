@@ -109,7 +109,7 @@ describe("ModelPicker", () => {
         })),
       },
     });
-    wrapper(<ModelPicker models={[custom("custom:m1")]} value="custom:m1" onChange={vi.fn()} />);
+    wrapper(<ModelPicker models={[custom("byok:m1")]} value="byok:m1" onChange={vi.fn()} />);
     await openPicker();
 
     const option = screen.getByRole("option", { name: /我的模型/ });
@@ -123,7 +123,7 @@ describe("ModelPicker", () => {
     const change = vi.fn();
     wrapper(
       <ModelPicker
-        models={[model("p1"), custom("custom:m1"), model("m-b", false)]}
+        models={[model("p1"), custom("byok:m1"), model("m-b", false)]}
         value="p1"
         onChange={change}
       />,
@@ -138,11 +138,11 @@ describe("ModelPicker", () => {
     expect(option).toHaveTextContent("不消耗积分");
     await userEvent.click(option);
     expect(change).toHaveBeenCalledTimes(1);
-    expect(change).toHaveBeenCalledWith("custom:m1");
+    expect(change).toHaveBeenCalledWith("byok:m1");
   });
 
   it("上次选择自定义模型时默认打开自定义页", async () => {
-    wrapper(<ModelPicker models={[model("p1"), custom("custom:m1")]} value="custom:m1" onChange={vi.fn()} />);
+    wrapper(<ModelPicker models={[model("p1"), custom("byok:m1")]} value="byok:m1" onChange={vi.fn()} />);
     await openPicker();
     expect(screen.getByRole("radio", { name: "自定义" })).toBeChecked();
     expect(screen.getByRole("option", { name: /我的模型/ })).toBeInTheDocument();
@@ -154,8 +154,8 @@ describe("ModelPicker", () => {
       const [value, setValue] = useState("p1");
       return (
         <>
-          <button type="button" onClick={() => setValue("custom:m1")}>恢复自定义模型</button>
-          <ModelPicker models={[model("p1"), custom("custom:m1")]} value={value} onChange={() => {}} />
+          <button type="button" onClick={() => setValue("byok:m1")}>恢复自定义模型</button>
+          <ModelPicker models={[model("p1"), custom("byok:m1")]} value={value} onChange={() => {}} />
         </>
       );
     }
@@ -168,7 +168,7 @@ describe("ModelPicker", () => {
   it("组织空间不显示自定义页", async () => {
     wrapper(
       <ModelPicker
-        models={[model("p1"), custom("custom:m1")]}
+        models={[model("p1"), custom("byok:m1")]}
         value="p1"
         onChange={vi.fn()}
         space={{ id: "sp", name: "组织", owner_type: "organization", owner_id: "o1", allowed_model_ids: null }}
@@ -238,7 +238,7 @@ describe("ModelPicker", () => {
   });
 
   it("组织空间禁用自定义模型，个人空间保持可用", () => {
-    const row = custom("custom:m1");
+    const row = custom("byok:m1");
     expect(applySpaceModelPolicy([row], {
       id: "sp", name: "组织", owner_type: "organization", owner_id: "o1", allowed_model_ids: null,
     })[0]).toMatchObject({

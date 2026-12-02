@@ -90,7 +90,7 @@ KERNEL_BUDGET_LIMIT: int | None = None  # None＝总量不设限
 1. `software-design.md` §2.5.1 与 §9.2：把「客户端自定义模型为 P2 演进位，本期不实现」改为「自定义模型（BYOK）已于 2026-11-28 实现，来源 `source='custom'`，仅在内核本地登记、经独立 BYOK 网关通道、不进账务；合并规则：`GET /v1/models` 在平台合并视图之后追加本机启用的自定义模型」。
 2. `software-design.md` §2.7.1：登记 `business_byok_call_record`（DDL 照设计文档 §4.1），迁移 `V7__byok_call_record.sql`。
 3. `software-design.md` §6.9：登记四个端点（`POST /api/v1/model-gateway/byok/v1/chat/completions`、`POST /api/v1/model-gateway/byok/anthropic/v1/messages`、`POST /api/v1/me/byok/models`、`GET /api/v1/me/byok/providers`）、请求头 `X-UWork-Byok-Base-Url`／`X-UWork-Byok-Key`、Anthropic BYOK 白名单 13 字段、错误码沿用网关码面。
-4. `software-design.md` 内核端点与本地表登记处：`/v1/custom-models` 组（GET／POST 201／PATCH／DELETE 204／`PUT {id}/secret` 204）、本地表 `business_custom_model`、免计费轮语义（开轮识别 `custom:` 前缀本地登记，不调预检，跳过逐调用守卫与封账）、错误码 `CUSTOM_MODEL_NOT_FOUND`（404）、`CUSTOM_MODEL_SECRET_MISSING`（409）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409）。
+4. `software-design.md` 内核端点与本地表登记处：`/v1/custom-models` 组（GET／POST 201／PATCH／DELETE 204／`PUT {id}/secret` 204）、本地表 `business_custom_model`、免计费轮语义（开轮识别 `byok:` 前缀本地登记，不调预检，跳过逐调用守卫与封账）、错误码 `CUSTOM_MODEL_NOT_FOUND`（404）、`CUSTOM_MODEL_SECRET_MISSING`（409）、`CUSTOM_MODEL_CREDENTIAL_REUSED`（409）。
 5. `software-design.md` 部署配置登记处：`uwork.byok.allow-private-network`（默认 `false`）。
 6. `client.md` 新增 §3.16「自定义模型与模型管理（US-CLI-90～93，2026-11-28）」，四条故事按 Given／When／Then 写：
    - US-CLI-90 添加自定义模型：Given 登录且在个人空间，When 在设置 → 模型点「+ 添加模型」并完成供应商、密钥、模型选择，Then 校验通过后模型出现在自定义列表且可启用；校验失败时明确报错且不写入。
@@ -1385,11 +1385,11 @@ git commit -m "feat(kernel): 自定义模型本地表与幂等补建"
 
 **Interfaces:**
 - Produces:
-  - `BYOK_MODEL_PREFIX = "custom:"`；错误码 `CUSTOM_MODEL_NOT_FOUND`、`CUSTOM_MODEL_SECRET_MISSING`、`CUSTOM_MODEL_CREDENTIAL_REUSED`
+  - `BYOK_MODEL_PREFIX = "byok:"`；错误码 `CUSTOM_MODEL_NOT_FOUND`、`CUSTOM_MODEL_SECRET_MISSING`、`CUSTOM_MODEL_CREDENTIAL_REUSED`
   - `@dataclass(frozen=True) CustomModelRow(id, label, provider, protocol, base_url, upstream_model, context_size: int, supports_thinking: bool, enabled: bool, credential_id)`
   - `CustomModelStore(db_path)`: `list(*, enabled_only=False)`, `get(model_id)`, `by_credential_id(credential_id)`, `create(...) → CustomModelRow`, `update(model_id, *, label=None, enabled=None, supports_thinking=None, context_size=None) → CustomModelRow`, `delete(model_id)`
   - `CustomModelSecretStore()`: `put(model_id, api_key)`, `get(model_id) → str | None`, `remove(model_id)`, `ids() → list[str]`
-  - `build_custom_models_router(store, secrets) → APIRouter`，`_view(row) → dict`（含 `model_id = "custom:<id>"`）
+  - `build_custom_models_router(store, secrets) → APIRouter`，`_view(row) → dict`（含 `model_id = "byok:<id>"`）
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1422,7 +1422,7 @@ def test_custom_model_crud_and_secret_lifecycle(tmp_path, monkeypatch) -> None:
             "context_size": 128000, "supports_thinking": False, "credential_id": "cred-1"})
         assert created.status_code == 201, created.text
         model_id = created.json()["model_id"]
-        assert model_id.startswith("custom:")
+        assert model_id.startswith("byok:")
 
         reused = c.post("/v1/custom-models", json={
             "label": "重复", "provider": "custom", "protocol": "openai",
@@ -1477,7 +1477,7 @@ from pydantic import BaseModel, Field
 
 from uwork_kernel.db import connect_db
 
-BYOK_MODEL_PREFIX = "custom:"
+BYOK_MODEL_PREFIX = "byok:"
 CUSTOM_MODEL_NOT_FOUND = "CUSTOM_MODEL_NOT_FOUND"
 CUSTOM_MODEL_SECRET_MISSING = "CUSTOM_MODEL_SECRET_MISSING"
 CUSTOM_MODEL_CREDENTIAL_REUSED = "CUSTOM_MODEL_CREDENTIAL_REUSED"
@@ -1730,7 +1730,7 @@ git commit -m "feat(kernel): 自定义模型登记接口与内存密钥"
   - `custom_model_views() -> list[dict[str, Any]]`、`byok_target_of(credential_id: str) -> tuple[CustomModelRow, str]`（`credential_type_of` 与两个类型常量由 T9 的 `custom_model_store.py` 提供，本文件导入使用）
   - `ByokGatewayCredential`（`type="uwork_byok_credential"`）→ `ByokGatewayChatModel`
   - `ByokAnthropicGatewayCredential`（`type="uwork_byok_anthropic_credential"`，继承官方 `AnthropicCredential`）→ `ByokAnthropicGatewayModel`
-  - 两个模型类都带 `preference_key: str`（值为 `custom:<id>`）
+  - 两个模型类都带 `preference_key: str`（值为 `byok:<id>`）
 
 - [ ] **Step 1: 写失败测试**
 
@@ -2014,7 +2014,7 @@ git add uwork-client/backend/uwork_kernel/billing_round.py uwork-client/backend/
 git commit -m "feat(kernel): BYOK 凭证类型与网关模型类"
 ```
 
-**自研边界与升级口子：** 官方 `openai_credential`／`anthropic_credential` 能直接配用户密钥与地址，但会把密钥持久化进官方凭证库，且无法让用户密钥经我方网关转发，因此自研两个只存占位串的凭证类型。官方若提供网关级凭证路由或加密凭证库，删掉这两个类型与会话配置里的类型名即可切回官方凭证，模型类与本地登记不受影响。模型类以 `credential.id` 反查自定义模型行，前提是官方按 `credential_id` 装配时传入的是同一实例；T13 的运行时用例以「BYOK 配置 PATCH 会话并回读 200」实证官方按 `credential_id` 解析该凭证类型，若后续真实对话显示实例 id 不同，回退方案是把 `custom:<id>` 写进凭证实例的官方 `name` 字段并按 `name` 反查。
+**自研边界与升级口子：** 官方 `openai_credential`／`anthropic_credential` 能直接配用户密钥与地址，但会把密钥持久化进官方凭证库，且无法让用户密钥经我方网关转发，因此自研两个只存占位串的凭证类型。官方若提供网关级凭证路由或加密凭证库，删掉这两个类型与会话配置里的类型名即可切回官方凭证，模型类与本地登记不受影响。模型类以 `credential.id` 反查自定义模型行，前提是官方按 `credential_id` 装配时传入的是同一实例；T13 的运行时用例以「BYOK 配置 PATCH 会话并回读 200」实证官方按 `credential_id` 解析该凭证类型，若后续真实对话显示实例 id 不同，回退方案是把 `byok:<id>` 写进凭证实例的官方 `name` 字段并按 `name` 反查。
 
 ### Task 11: 模型目录追加自定义模型
 
@@ -2036,7 +2036,7 @@ def test_models_catalog_appends_enabled_custom_models(tmp_path, monkeypatch) -> 
 
         catalog = c.get("/v1/models", headers={"authorization": "Bearer t"}).json()
         custom = [row for row in catalog["models"] if row.get("source") == "custom"]
-        assert [row["model_id"] for row in custom] == ["custom:" + bare_id]
+        assert [row["model_id"] for row in custom] == ["byok:" + bare_id]
         assert custom[0]["credential_type"] == "uwork_byok_anthropic_credential"
         assert custom[0]["upstream_model"] == "claude-x"
         assert all(row.get("source", "platform") == "platform"
@@ -2084,7 +2084,7 @@ git commit -m "feat(kernel): 模型目录追加本机启用的自定义模型"
 - Test: `uwork-client/backend/tests/test_custom_models.py`（追加）
 
 **Interfaces:**
-- Produces: `RoundRef(reply_id, space_id, model_id, state="open", billable=True)`；`RoundRegistry.open(session_id, reply_id, space_id, model_id, billable=True)`；`POST /v1/chat/{session_id}/round` 对 `custom:` 前缀模型返回 `{..., "billable": false}` 且不请求云端。
+- Produces: `RoundRef(reply_id, space_id, model_id, state="open", billable=True)`；`RoundRegistry.open(session_id, reply_id, space_id, model_id, billable=True)`；`POST /v1/chat/{session_id}/round` 对 `byok:` 前缀模型返回 `{..., "billable": false}` 且不请求云端。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -2219,7 +2219,7 @@ async def test_preference_uses_model_preference_key_when_present() -> None:
 
     class _Model:
         model = "upstream-name"
-        preference_key = "custom:abc"
+        preference_key = "byok:abc"
         context_size = 100000
         parameters = None
 
@@ -2230,7 +2230,7 @@ async def test_preference_uses_model_preference_key_when_present() -> None:
         lambda key, size: seen.append(key) or None, lambda key: {key: {} }[key]
     )
     events = [event async for event in middleware.on_reply(_Agent(), {}, _passthrough)]
-    assert seen == ["custom:abc"]
+    assert seen == ["byok:abc"]
 ```
 
 `_passthrough` 为该文件既有的空事件透传协程；若命名不同以其为准。
@@ -2531,7 +2531,7 @@ describe("custom-models-ipc", () => {
     mocks.onReady = null;
     mocks.request.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/credential/" && init?.method === "POST") return response(201, { credential_id: "cred-1" });
-      if (path === "/v1/custom-models" && init?.method === "POST") return response(201, { model_id: "custom:m1", id: "m1" });
+      if (path === "/v1/custom-models" && init?.method === "POST") return response(201, { model_id: "byok:m1", id: "m1" });
       if (path === "/v1/custom-models/m1/secret") return response(204, {});
       if (path === "/v1/custom-models/m1" && init?.method === "DELETE") return response(204, {});
       return response(404, {});
@@ -2811,7 +2811,7 @@ describe("chat custom model config", () => {
     mocks.request.mockImplementation(async (path: string) => {
       if (path === "/v1/custom-models") {
         return response(200, { custom_models: [{
-          model_id: "custom:m1", id: "m1", label: "我的模型", provider: "custom", protocol: "openai",
+          model_id: "byok:m1", id: "m1", label: "我的模型", provider: "custom", protocol: "openai",
           base_url: "https://api.example.com/v1", upstream_model: "up-m", context_size: 128000,
           supports_thinking: false, enabled: true, credential_id: "cred-9", credential_type: "uwork_byok_credential",
         }] });
@@ -2822,7 +2822,7 @@ describe("chat custom model config", () => {
   });
 
   it("自定义模型按凭证类型、凭证实例与上游模型名组装配置", async () => {
-    const result = await invoke("chat:modelConfig", "custom:m1");
+    const result = await invoke("chat:modelConfig", "byok:m1");
     expect(result.status).toBe(200);
     expect(result.body).toEqual({
       config: { type: "uwork_byok_credential", credential_id: "cred-9", model: "up-m", parameters: {} },
@@ -2831,7 +2831,7 @@ describe("chat custom model config", () => {
   });
 
   it("不存在的自定义模型返回 503 且不回落平台凭证", async () => {
-    const result = await invoke("chat:modelConfig", "custom:none");
+    const result = await invoke("chat:modelConfig", "byok:none");
     expect(result.status).toBe(503);
   });
 });
@@ -2847,7 +2847,7 @@ Expected: FAIL，第一个用例得到平台凭证配置。
 `chat.ts` 的 `gatewayConfig` 之前加：
 
 ```ts
-const CUSTOM_MODEL_PREFIX = "custom:";
+const CUSTOM_MODEL_PREFIX = "byok:";
 
 async function customModelById(
   bareId: string, kernelFetch: (path: string, init?: RequestInit) => Promise<Response>,
@@ -2876,12 +2876,12 @@ async function customModelConfig(
 
 `credential_type` 由内核 `/v1/custom-models` 的 `_view` 输出（T9），此处直接取用。
 
-`chat:history` 里 `body.model_id = config.model` 改为：配置的 `credential_id` 命中某个自定义模型时写 `custom:<id>`，否则维持 `config.model`：
+`chat:history` 里 `body.model_id = config.model` 改为：配置的 `credential_id` 命中某个自定义模型时写 `byok:<id>`，否则维持 `config.model`：
 
 ```ts
         if (typeof config?.model === "string") {
           const custom = await customModelByCredential(config.credential_id, kernelFetch);
-          body.model_id = custom === null ? config.model : `custom:${custom.id}`;
+          body.model_id = custom === null ? config.model : `byok:${custom.id}`;
         }
 ```
 
@@ -2925,7 +2925,7 @@ git commit -m "feat(client): 会话模型配置支持自定义模型"
 
 ```tsx
 it("组织空间下自定义模型不可用，个人空间照常", () => {
-  const custom: ModelRow = { ...model("custom:m1"), source: "custom", label: "我的模型" };
+  const custom: ModelRow = { ...model("byok:m1"), source: "custom", label: "我的模型" };
   const org = { id: "sp", name: "组织", owner_type: "organization", owner_id: "o1", allowed_model_ids: null };
   expect(applySpaceModelPolicy([custom], org)[0]).toMatchObject({
     is_available: false, unavailable_reason: "组织空间不可用自定义模型",
@@ -3310,7 +3310,7 @@ git commit -m "feat(client): 设置模型页分默认与自定义两段"
 
 ```tsx
 it("选预设、连接、选模型后按预设地址创建且密钥只进创建载荷", async () => {
-  const create = vi.fn(async () => ({ status: 201, body: { model_id: "custom:m2", id: "m2" } }));
+  const create = vi.fn(async () => ({ status: 201, body: { model_id: "byok:m2", id: "m2" } }));
   stubCustomModels({
     providers: async () => ({ status: 200, body: { providers: [{
       provider: "deepseek", label: "DeepSeek", protocol: "openai",
@@ -3513,7 +3513,7 @@ const custom = (id: string): ModelRow => ({ ...model(id), source: "custom", labe
 
 it("默认页列平台模型，自定义页列启用的自定义模型并标免积分", async () => {
   const change = vi.fn();
-  wrapper(<ModelPicker models={[model("p1"), custom("custom:m1"), model("m-b", false)]} value="p1" onChange={change} />);
+  wrapper(<ModelPicker models={[model("p1"), custom("byok:m1"), model("m-b", false)]} value="p1" onChange={change} />);
   await userEvent.click(screen.getByRole("button", { name: "模型" }));
   expect(screen.getByRole("option", { name: "p1" })).toBeInTheDocument();
   expect(screen.queryByRole("option", { name: /我的模型/ })).toBeNull();
@@ -3521,12 +3521,12 @@ it("默认页列平台模型，自定义页列启用的自定义模型并标免�
   const option = screen.getByRole("option", { name: /我的模型/ });
   expect(option).toHaveTextContent("不消耗积分");
   await userEvent.click(option);
-  expect(change).toHaveBeenCalledWith("custom:m1");
+  expect(change).toHaveBeenCalledWith("byok:m1");
   expect(screen.queryByText("m-b")).toBeNull();
 });
 
 it("组织空间不显示自定义页", async () => {
-  wrapper(<ModelPicker models={[custom("custom:m1")]} value={null} onChange={vi.fn()}
+  wrapper(<ModelPicker models={[custom("byok:m1")]} value={null} onChange={vi.fn()}
     space={{ id: "sp", name: "组织", owner_type: "organization", owner_id: "o1", allowed_model_ids: null }} />);
   await userEvent.click(screen.getByRole("button", { name: "模型" }));
   expect(screen.queryByRole("radio", { name: "自定义" })).toBeNull();
@@ -3577,7 +3577,7 @@ export function ModelPicker({
 }: ModelPickerProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<ModelTab>(value?.startsWith("custom:") ? "custom" : "platform");
+  const [tab, setTab] = useState<ModelTab>(value?.startsWith("byok:") ? "custom" : "platform");
   const { platform, custom } = splitModels(models, space);
   const customAllowed = space?.owner_type !== "organization";
   if (loading) {
@@ -3731,7 +3731,7 @@ git commit -m "feat(client): 模型选择器分默认与自定义两页"
 
 **Interfaces:**
 - Consumes: `useModelCatalog`、`useModelPreferences`、`useCustomModels`；`window.uwork.settings.savePreferences`；`ModelRow`、`OverrideEntry`。
-- Produces: `ModelManagementModal({ open, onClose })`；`toModelRow(custom: CustomModelRow): ModelRow`（把自定义模型行映射为偏好表格行：`model_id = "custom:<id>"`、`slider_bounds = [Math.ceil(Math.max(0.3 × context_size, 8192)), Math.floor(0.9 × context_size)]`）。
+- Produces: `ModelManagementModal({ open, onClose })`；`toModelRow(custom: CustomModelRow): ModelRow`（把自定义模型行映射为偏好表格行：`model_id = "byok:<id>"`、`slider_bounds = [Math.ceil(Math.max(0.3 × context_size, 8192)), Math.floor(0.9 × context_size)]`）。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -3750,7 +3750,7 @@ it("无改动时保存禁用，改动后保存写入 custom 键并可恢复默�
   await userEvent.click(screen.getByRole("button", { name: "恢复默认" }));
   expect(screen.getByRole("button", { name: "保存设置" })).toBeDisabled();
   await userEvent.click(screen.getByRole("radio", { name: "自定义" }));
-  await userEvent.click(screen.getByRole("switch", { name: "display-custom:m1" }));
+  await userEvent.click(screen.getByRole("switch", { name: "display-byok:m1" }));
   expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
 });
 ```

@@ -43,7 +43,7 @@ describe("chat custom model：内核代解析，renderer 不接触凭据", () =>
     mocks.request.mockResolvedValue(response(200, { status: "applied" }));
     const result = await invoke<{ status: number; body: Record<string, unknown> }>("chat:setModel", {
       sessionId: "sess-a",
-      model_id: "custom:m1",
+      model_id: "byok:m1",
     });
 
     expect(result).toMatchObject({ status: 200, body: { status: "applied" } });
@@ -52,7 +52,7 @@ describe("chat custom model：内核代解析，renderer 不接触凭据", () =>
     const [url, init] = calls[0];
     expect(init?.method).toBe("PATCH");
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-    expect(body).toEqual({ model_id: "custom:m1" });
+    expect(body).toEqual({ model_id: "byok:m1" });
     expect(JSON.stringify(body)).not.toContain("credential");
     expect(JSON.stringify(body)).not.toContain("chat_model_config");
     expect(mocks.request.mock.calls.some(([u]) => String(u).startsWith("/agent"))).toBe(false);
@@ -62,12 +62,12 @@ describe("chat custom model：内核代解析，renderer 不接触凭据", () =>
   it("模型目录与凭据解析都留在内核（main 不再调用 gatewayConfig/自定义模型目录）", async () => {
     mocks.request.mockImplementation(async (url, init) => {
       if (url === "/v1/sessions/sess-a/model" && init?.method === "PATCH") {
-        return response(200, { status: "applied", model_id: "custom:m1" });
+        return response(200, { status: "applied", model_id: "byok:m1" });
       }
       return response(404, { detail: "not found" });
     });
     const result = await invoke<{ status: number }>("chat:setModel", {
-      sessionId: "sess-a", model_id: "custom:m1",
+      sessionId: "sess-a", model_id: "byok:m1",
     });
     expect(result.status).toBe(200);
     // 全程只有内核 model 端点一次调用；无 /v1/custom-models、无网关凭证调用
@@ -90,7 +90,7 @@ describe("chat custom model：内核代解析，renderer 不接触凭据", () =>
   it("内核 model 端点失败时错误透传，不回落平台凭证", async () => {
     mocks.request.mockResolvedValue(response(502, { detail: { message: "上游不可用" } }));
     const result = await invoke<{ status: number; body: Record<string, unknown> }>("chat:setModel", {
-      sessionId: "sess-a", model_id: "custom:m1",
+      sessionId: "sess-a", model_id: "byok:m1",
     });
     expect(result.status).toBe(502);
     expect(JSON.stringify(result)).not.toContain("uwork_gateway_credential");

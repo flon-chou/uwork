@@ -6,7 +6,7 @@ import type { CustomModelRow } from "../../../api";
 import { AddCustomModelModal } from "../AddCustomModelModal";
 
 const customModel = (id: string, upstreamModel: string): CustomModelRow => ({
-  model_id: `custom:${id}`,
+  model_id: `byok:${id}`,
   id,
   label: upstreamModel,
   provider: "deepseek",
@@ -37,7 +37,7 @@ function stubCustomModels(overrides: Record<string, unknown> = {}) {
       },
     })),
     probe: vi.fn(async () => ({ status: 200, body: { models: [{ id: "already" }, { id: "deepseek-chat" }] } })),
-    create: vi.fn(async () => ({ status: 201, body: { model_id: "custom:m2", id: "m2" } })),
+    create: vi.fn(async () => ({ status: 201, body: { model_id: "byok:m2", id: "m2" } })),
     update: vi.fn(async () => ({ status: 200, body: {} })),
     remove: vi.fn(async () => ({ status: 204, body: {} })),
     ...overrides,
@@ -94,7 +94,7 @@ describe("AddCustomModelModal", () => {
   });
 
   it("选预设、连接、选模型后按预设地址创建，空显示名交由内核生成", async () => {
-    const create = vi.fn(async () => ({ status: 201, body: { model_id: "custom:m2", id: "m2" } }));
+    const create = vi.fn(async () => ({ status: 201, body: { model_id: "byok:m2", id: "m2" } }));
     stubCustomModels({
       list: vi.fn(async () => ({
         status: 200,

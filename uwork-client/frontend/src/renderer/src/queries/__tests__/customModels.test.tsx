@@ -37,12 +37,14 @@ describe("自定义模型查询边界", () => {
     expect(result.current.error?.message).toBe("自定义模型目录暂不可达");
   });
 
-  it("供应商预设不可达时返回明确错误", async () => {
+  it("供应商预设不可达时自动重试，耗尽后返回明确错误", async () => {
+    const providers = vi.fn(async () => ({ status: 404, body: { detail: "not found" } }));
     vi.stubGlobal("uwork", {
-      customModels: { providers: vi.fn(async () => ({ status: 404, body: { detail: "not found" } })) },
+      customModels: { providers },
     });
     const { result } = renderHook(() => useByokProviders(), { wrapper: wrapper() });
-    await waitFor(() => expect(result.current.isError).toBe(true));
+    await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 5000 });
+    expect(providers).toHaveBeenCalledTimes(3);
     expect(result.current.error?.message).toBe("供应商预设读取失败");
   });
 

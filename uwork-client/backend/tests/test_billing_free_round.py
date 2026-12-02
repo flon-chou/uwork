@@ -1,6 +1,6 @@
 """自定义模型免计费轮的守卫与封账判据（Task 4 适配：轮登记改由 pending 承担）。
 
-原判据保持：BYOK（custom: 前缀）免计费轮不触发任何云端动作（无 precheck/
+原判据保持：BYOK（byok: 前缀）免计费轮不触发任何云端动作（无 precheck/
 checkpoint/close）；平台 billable 轮保留守卫与统一收尾。轮生命周期由
 BillingRoundMiddleware 在官方 REPLY_START 内联驱动（设计 §8.3）。
 """
@@ -78,7 +78,7 @@ def _middleware(
 ) -> tuple[BillingRoundMiddleware, PendingReplyStore]:
     ensure_chat_schema(db)
     store = PendingReplyStore(db)
-    cloud = _Billing() if model.preference_key.startswith("custom:") else billing
+    cloud = _Billing() if model.preference_key.startswith("byok:") else billing
     coordinator = RoundCloseCoordinator(store, db_path=db, cloud=cloud)
     resolver = RoundContextResolver(lambda _sid: ("space-a", "active"))
     middleware = BillingRoundMiddleware(
@@ -103,7 +103,7 @@ async def _run(middleware: BillingRoundMiddleware, agent: _Agent, billing: _Bill
 
 def test_free_round_skips_guard_and_close_and_sets_reply_hint(tmp_path: Path) -> None:
     billing = _Billing()
-    model = _Model("byok-model", preference_key="custom:model-a")
+    model = _Model("byok-model", preference_key="byok:model-a")
     middleware, store = _middleware(tmp_path / "platform.db", billing, model)
     agent = _Agent(model)
 

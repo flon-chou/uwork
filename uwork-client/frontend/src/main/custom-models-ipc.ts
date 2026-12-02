@@ -64,6 +64,9 @@ async function kernelJson<T>(
 const decrypt = async (value: Buffer) => (await safeStorage.decryptStringAsync(value)).result;
 const encrypt = (value: string) => safeStorage.encryptStringAsync(value);
 
+const unpushedSecrets = new Map<string, Map<string, string>>();
+let secretSync: Promise<void> | null = null;
+
 async function loadSecrets(accountId: string): Promise<CustomModelSecrets> {
   return readCustomModelSecrets(secretsRoot(), accountId, decrypt);
 }
@@ -77,11 +80,37 @@ async function pushSecret(accountId: string, modelId: string, apiKey: string): P
   return pushed.status === 204;
 }
 
+/** 串行补推密钥；单个失败不阻断后续模型，失败项在下次目录读取时重试。 */
+async function syncSecrets(accountId: string): Promise<void> {
+  if (secretSync !== null) return secretSync;
+  secretSync = (async () => {
+    let pending = unpushedSecrets.get(accountId);
+    if (pending === undefined) {
+      pending = new Map(Object.entries(await loadSecrets(accountId)));
+      unpushedSecrets.set(accountId, pending);
+    }
+    for (const [modelId, apiKey] of pending) {
+      try {
+        if (await pushSecret(accountId, modelId, apiKey)) pending.delete(modelId);
+      } catch {
+        // 内核暂不可达：保留待推送项，不阻断其他模型。
+      }
+    }
+    if (pending.size === 0) unpushedSecrets.delete(accountId);
+  })().finally(() => {
+    secretSync = null;
+  });
+  return secretSync;
+}
+
 async function pushAllSecrets(accountId: string | null): Promise<void> {
-  if (accountId === null) return;
-  for (const [modelId, apiKey] of Object.entries(await loadSecrets(accountId))) {
-    await pushSecret(accountId, modelId, apiKey);
+  if (accountId === null) {
+    unpushedSecrets.clear();
+    return;
   }
+  // 每次内核就绪都从密文重建待推送集合，确保重启后内存密钥完整恢复。
+  unpushedSecrets.delete(accountId);
+  await syncSecrets(accountId);
 }
 
 export function registerCustomModelsIpc(): void {
@@ -90,6 +119,8 @@ export function registerCustomModelsIpc(): void {
   ipcMain.handle("customModels:list", async () => {
     const accountId = activeAccountId();
     if (accountId === null) return { status: 401, body: { custom_models: [] } };
+    // 启动补推可能遇到瞬时失败；读取目录前重试，避免模型可见但发送时报密钥未就绪。
+    await syncSecrets(accountId);
     return kernelJson(accountId, "/v1/custom-models");
   });
 
@@ -135,7 +166,14 @@ export function registerCustomModelsIpc(): void {
     const secrets = await loadSecrets(accountId);
     secrets[modelId] = apiKey;
     await writeCustomModelSecrets(secretsRoot(), accountId, secrets, encrypt);
-    const pushed = await pushSecret(accountId, modelId, apiKey);
+    let pending = unpushedSecrets.get(accountId);
+    if (pending === undefined) {
+      pending = new Map();
+      unpushedSecrets.set(accountId, pending);
+    }
+    pending.set(modelId, apiKey);
+    await syncSecrets(accountId);
+    const pushed = !unpushedSecrets.get(accountId)?.has(modelId);
     return pushed ? stored : { status: 503, body: { ...stored.body, secret_pushed: false } };
   });
 
@@ -162,6 +200,7 @@ export function registerCustomModelsIpc(): void {
     if (removed.status !== 204) return removed;
     const secrets = await loadSecrets(accountId);
     delete secrets[id];
+    unpushedSecrets.get(accountId)?.delete(id);
     await writeCustomModelSecrets(secretsRoot(), accountId, secrets, encrypt);
     return removed;
   });

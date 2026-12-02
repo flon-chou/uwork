@@ -84,7 +84,7 @@ def test_custom_model_crud_and_secret_lifecycle(
         )
         assert created.status_code == 201, created.text
         model_id = created.json()["model_id"]
-        assert model_id.startswith("custom:")
+        assert model_id.startswith("byok:")
 
         reused = client.post(
             "/v1/custom-models",
@@ -449,7 +449,7 @@ def test_models_catalog_appends_enabled_custom_models(
 
         catalog = client.get("/v1/models", headers={"authorization": "Bearer t"}).json()
         custom = [row for row in catalog["models"] if row.get("source") == "custom"]
-        assert [row["model_id"] for row in custom] == ["custom:" + bare_id]
+        assert [row["model_id"] for row in custom] == ["byok:" + bare_id]
         assert custom[0]["credential_type"] == "uwork_byok_anthropic_credential"
         assert custom[0]["upstream_model"] == "claude-x"
         assert all(

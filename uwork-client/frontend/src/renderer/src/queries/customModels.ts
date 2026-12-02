@@ -29,5 +29,8 @@ export function useByokProviders(enabled = true) {
       return result.body.providers;
     },
     enabled,
+    staleTime: 60_000,
+    retry: 2,
+    refetchOnMount: "always",
   });
 }

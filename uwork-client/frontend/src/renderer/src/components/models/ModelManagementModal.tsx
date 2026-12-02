@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { PlusOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Input, Modal, Segmented, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import type { CustomModelRow, ModelRow, OverrideEntry } from "../../api";
@@ -58,7 +59,11 @@ export function toModelRow(custom: CustomModelRow): ModelRow {
   };
 }
 
-export function ModelManagementModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function ModelManagementModal({ open, onClose, onAdd }: {
+  open: boolean;
+  onClose: () => void;
+  onAdd?: () => void;
+}) {
   const catalog = useModelCatalog();
   const preferences = useModelPreferences();
   const customModels = useCustomModels();
@@ -219,6 +224,16 @@ export function ModelManagementModal({ open, onClose }: { open: boolean; onClose
           className="uw-model-search"
           onChange={(event) => setKeyword(event.target.value)}
         />
+        {tab === "custom" && onAdd !== undefined && (
+          <Button
+            type="primary"
+            icon={<PlusOutlined aria-hidden />}
+            className="uw-model-add-action"
+            onClick={onAdd}
+          >
+            添加模型
+          </Button>
+        )}
       </div>
       <div className="uw-model-table-wrap" role="region" aria-label="模型偏好表" tabIndex={0}>
         <Table<ModelRow>

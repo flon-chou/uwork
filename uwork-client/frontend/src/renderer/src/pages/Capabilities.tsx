@@ -1,21 +1,18 @@
-import { SearchOutlined } from "@ant-design/icons";
-import { Button, Input, Segmented, Typography, message } from "antd";
-import { useState } from "react";
+import { ApiOutlined, AppstoreOutlined, SearchOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { App as AntdApp, Button, Input, Segmented, Typography } from "antd";
+import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { capabilityOriginLabel } from "../copy/labels";
-import { useCapabilityMarket, useInstalledCapabilities } from "../queries/capabilities";
+import { formatDateTime } from "../format/datetime";
+import {
+  useCapabilityMarket,
+  useInstalledCapabilities,
+  type CapabilityMarketItem,
+} from "../queries/capabilities";
 import { useOrgMe } from "../queries/identity";
 import { CardTitleButton } from "../components/ui/CardTitleButton";
 import { DetailDrawer } from "../components/ui/DetailDrawer";
 
-interface MarketItem {
-  capability_id: string;
-  kind: string;
-  publisher: string;
-  display_name: string;
-  summary: string | null;
-  versions: { version: string; archive_sha256: string; published_at: string | null }[];
-}
 interface InstalledItem {
   capability_id: string;
   kind: string;
@@ -32,28 +29,62 @@ const KINDS = [
 ];
 const KIND_LABEL: Record<string, string> = { plugin: "插件", skill: "技能", connector: "连接器" };
 
-/** 图标砖字形：名称首字符（拉丁字母取大写）。 */
-function marketGlyph(name: string): string {
-  return name.trim().charAt(0).toUpperCase();
+/** 类型默认图标（D1：与管理端 capabilityMeta 同源；icon_key 资产读取面未接渲染层桥时兜底，禁文字图标）。 */
+const KIND_ICON: Record<string, ReactNode> = {
+  plugin: <AppstoreOutlined />,
+  skill: <ThunderboltOutlined />,
+  connector: <ApiOutlined />,
+};
+
+function CapabilityIconMark({ kind, className }: { kind: string; className: string }) {
+  return (
+    <span className={className} aria-hidden="true">
+      {KIND_ICON[kind] ?? <AppstoreOutlined />}
+    </span>
+  );
+}
+
+/** 安装失败的可重试原因（不透传服务端原文，client-ui §6.3）。 */
+function installFailureMessage(status: number): string {
+  if (status === 401) return "登录已失效，请重新登录";
+  if (status === 403) return "组织未授权，请联系管理员";
+  if (status === 404) return "能力不存在或已下架";
+  if (status >= 500) return "服务暂不可用，请稍后重试";
+  return "安装失败，请重试";
+}
+
+/** 制品摘要短码：完整 hash 展示前 12 位。 */
+function shortDigest(value: string): string {
+  return value.length > 12 ? `${value.slice(0, 12)}…` : value;
 }
 
 export default function Capabilities() {
+  // antd App 容器提供主题化反馈（D10c：静态 message 不吃主题 context）
+  return (
+    <AntdApp component={false}>
+      <CapabilitiesView />
+    </AntdApp>
+  );
+}
+
+function CapabilitiesView() {
+  const { message } = AntdApp.useApp();
   const navigate = useNavigate();
   const [kind, setKind] = useState("plugin");
   const [search, setSearch] = useState("");
   const [installing, setInstalling] = useState<string | null>(null);
-  const [detail, setDetail] = useState<MarketItem | null>(null);
+  const [detail, setDetail] = useState<CapabilityMarketItem | null>(null);
   const market = useCapabilityMarket(kind);
   const installed = useInstalledCapabilities();
   const org = useOrgMe();
   const keyword = search.trim().toLowerCase();
-  const marketItems = ((market.data?.body.items ?? []) as MarketItem[]).filter((item) =>
+  const marketItems = ((market.data?.body.items ?? []) as CapabilityMarketItem[]).filter((item) =>
     `${item.display_name} ${item.summary ?? ""} ${item.publisher}`.toLowerCase().includes(keyword));
   const installedItems = (installed.data?.body.capabilities ?? []) as InstalledItem[];
   const installedOf = (id: string) => installedItems.find((item) => item.capability_id === id && item.status === "installed");
   const orgBody = org.data?.body as { organization?: { status?: string } | null; allowed_capability_ids?: string[] } | undefined;
   const unauthorized = (id: string) => orgBody?.organization?.status === "active" && orgBody.allowed_capability_ids != null && !orgBody.allowed_capability_ids.includes(id);
-  const install = async (item: MarketItem) => {
+  const install = async (item: CapabilityMarketItem) => {
     const version = item.versions[0]?.version;
     if (version === undefined) return;
     setInstalling(item.capability_id);
@@ -67,8 +98,10 @@ export default function Capabilities() {
         message.success(`已安装 ${item.display_name}`);
         await installed.refetch();
       } else {
-        message.error(`安装失败（${result.status}）`);
+        message.error(installFailureMessage(result.status));
       }
+    } catch {
+      message.error("安装失败，请检查网络后重试");
     } finally {
       setInstalling(null);
     }
@@ -124,7 +157,7 @@ export default function Capabilities() {
             return (
               <article key={item.capability_id} className="uw-market-card" data-testid="market-card">
                 <div className="uw-market-card-head">
-                  <span className="uw-market-card-icon" aria-hidden="true">{marketGlyph(item.display_name)}</span>
+                  <CapabilityIconMark kind={item.kind} className="uw-market-card-icon" />
                   <div className="uw-market-card-headtext">
                     <CardTitleButton onClick={() => setDetail(item)}>{item.display_name}</CardTitleButton>
                     <div className="uw-market-chips">
@@ -174,14 +207,69 @@ export default function Capabilities() {
         </div>
       )}
       <DetailDrawer open={detail !== null} title={detail?.display_name ?? "详情"} onClose={() => setDetail(null)}>
-        {detail && (
-          <>
-            <Typography.Paragraph>{detail.summary ?? "无摘要"}</Typography.Paragraph>
-            <Typography.Text>发布者：{detail.publisher}</Typography.Text><br />
-            <Typography.Text>版本：{detail.versions[0]?.version ?? "—"}</Typography.Text>
-          </>
-        )}
+        {detail && <CapabilityDetail item={detail} />}
       </DetailDrawer>
     </div></div>
+  );
+}
+
+/** 详情（D10b）：图标／来源／许可／版本历史／制品摘要。 */
+function CapabilityDetail({ item }: { item: CapabilityMarketItem }) {
+  const latest = item.versions[0];
+  return (
+    <div className="uw-market-detail">
+      <div className="uw-market-detail-head">
+        <CapabilityIconMark kind={item.kind} className="uw-market-card-icon uw-market-detail-icon" />
+        <div className="uw-market-chips">
+          <span className="uw-market-chip uw-market-chip-kind">{KIND_LABEL[item.kind] ?? item.kind}</span>
+          <span className="uw-market-chip uw-market-chip-neutral">{capabilityOriginLabel(item.source_type ?? "marketplace")}</span>
+          {latest !== undefined && <span className="uw-market-chip uw-market-chip-neutral">v{latest.version}</span>}
+        </div>
+      </div>
+      <Typography.Paragraph className="uw-market-detail-desc">
+        {item.summary ?? "无摘要"}
+      </Typography.Paragraph>
+      <dl className="uw-market-facts">
+        <div className="uw-market-fact"><dt>发布者</dt><dd>{item.publisher}</dd></div>
+        <div className="uw-market-fact">
+          <dt>来源</dt>
+          <dd>{item.source_type ? capabilityOriginLabel(item.source_type) : "能力市场"}</dd>
+        </div>
+        {item.source_external_id != null && item.source_external_id !== "" && (
+          <div className="uw-market-fact"><dt>来源标识</dt><dd className="uw-market-mono">{item.source_external_id}</dd></div>
+        )}
+        {item.upstream_version != null && item.upstream_version !== "" && (
+          <div className="uw-market-fact"><dt>上游版本</dt><dd className="uw-market-mono">{item.upstream_version}</dd></div>
+        )}
+        {item.source_url != null && item.source_url !== "" && (
+          <div className="uw-market-fact"><dt>来源地址</dt><dd className="uw-market-mono">{item.source_url}</dd></div>
+        )}
+        <div className="uw-market-fact"><dt>许可</dt><dd>{item.source_license ?? "未声明"}</dd></div>
+        {item.last_synced_at != null && item.last_synced_at !== "" && (
+          <div className="uw-market-fact"><dt>最近同步</dt><dd>{formatDateTime(item.last_synced_at)}</dd></div>
+        )}
+      </dl>
+      <div className="uw-market-detail-section">版本历史</div>
+      {item.versions.length === 0 ? (
+        <Typography.Text type="secondary">暂无已发布版本</Typography.Text>
+      ) : (
+        <ul className="uw-market-versions">
+          {item.versions.map((version) => (
+            <li key={version.version} className="uw-market-version">
+              <div className="uw-market-version-head">
+                <span className="uw-market-version-tag">v{version.version}</span>
+                <span className="uw-market-version-time">
+                  {version.published_at != null ? formatDateTime(version.published_at) : "未记录发布时间"}
+                </span>
+              </div>
+              <div className="uw-market-version-meta">
+                <span>制品摘要 SHA-256 · <span className="uw-market-mono">{shortDigest(version.archive_sha256)}</span></span>
+                <span>{version.signature != null && version.signature !== "" ? "签名已下发" : "未签名"}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

@@ -20,6 +20,8 @@ export const orgStatusLabel = label({ active: "生效中", archived: "已归档"
 export const capabilityOriginLabel = label({
   marketplace: "能力市场", organization: "组织分发", custom: "自定义", agent_created: "助手创建",
   migration: "旧版导入", plugin_component: "插件补装",
+  // 能力级来源真源（server source_type）：外部市场同步与手工/MCP 导入
+  skillhub: "SkillHub", modelscope: "魔搭", mcp: "MCP 导入", manual: "手工创建",
 });
 export const kbStatusLabel = label({
   ready: "就绪", indexing: "索引中", error: "失败", pending: "待处理", parsing: "解析中",

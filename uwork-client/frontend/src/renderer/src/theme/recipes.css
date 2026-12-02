@@ -405,3 +405,114 @@
   color: var(--uw-market-text-secondary);
   font-size: var(--uw-market-meta-size);
 }
+
+/* 详情抽屉（D10b）：图标头 → 事实行 → 版本历史／制品摘要 */
+.uw-market-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+}
+
+.uw-market-detail-head {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-3);
+}
+
+.uw-market-detail-icon {
+  width: var(--uw-market-icon-detail-size);
+  height: var(--uw-market-icon-detail-size);
+  border-radius: var(--uw-radius-md);
+  font-size: var(--uw-market-icon-detail-glyph-size);
+}
+
+.uw-market-detail-desc {
+  margin: 0;
+  color: var(--uw-market-text-secondary);
+  font-size: var(--uw-market-desc-size);
+  line-height: var(--uw-market-desc-line-height);
+}
+
+.uw-market-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  margin: 0;
+}
+
+.uw-market-fact {
+  display: grid;
+  grid-template-columns: var(--uw-market-fact-label-width) minmax(0, 1fr);
+  gap: var(--uw-space-2);
+  align-items: baseline;
+}
+
+.uw-market-fact dt {
+  color: var(--uw-market-text-tertiary);
+  font-size: var(--uw-market-meta-size);
+}
+
+.uw-market-fact dd {
+  margin: 0;
+  color: var(--uw-market-text-primary);
+  font-size: var(--uw-market-desc-size);
+  overflow-wrap: anywhere;
+}
+
+.uw-market-mono {
+  font-family: var(--uw-font-mono);
+}
+
+.uw-market-detail-section {
+  padding-top: var(--uw-space-2);
+  border-top: 1px solid var(--uw-market-border-subtle);
+  color: var(--uw-market-text-primary);
+  font-size: var(--uw-market-title-size);
+  font-weight: 600;
+}
+
+.uw-market-versions {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.uw-market-version {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  padding-block: var(--uw-space-2);
+}
+
+.uw-market-version + .uw-market-version {
+  border-top: 1px solid var(--uw-market-border-subtle);
+}
+
+.uw-market-version-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--uw-space-2);
+}
+
+.uw-market-version-tag {
+  color: var(--uw-market-accent-text);
+  font-size: var(--uw-market-title-size);
+  font-weight: 600;
+}
+
+.uw-market-version-time {
+  color: var(--uw-market-text-tertiary);
+  font-size: var(--uw-market-meta-size);
+}
+
+.uw-market-version-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--uw-space-1) var(--uw-space-3);
+  color: var(--uw-market-text-tertiary);
+  font-size: var(--uw-market-meta-size);
+}

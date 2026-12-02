@@ -1,6 +1,6 @@
 # 聊天窗口第七轮反馈整改计划（2026-12-02）
 
-> 状态＝**待用户批准开工**｜基线＝当前未提交树（第六轮整改已落、门绿：115 文件/863 用例、tsc、退役门、禁用词、依赖方向、内核预算；doc-links 红为历史报告资产缺失的既有问题，与本轮无关）｜参考基准＝WorkDeck 旧仓 `/Users/flonchou/Code/GitCode/lthink/workdeck`（只读取证，不搬其能力）｜载体＝单 worktree 串行 T1→T7，提交/合并另授权。
+> 状态＝**已实施并合入 main（2026-12-02：3af3472／8a0db07／b1500f3／66011c7）**｜四泳道 r7-a/b/c/d（Qoder 新会话＋worktree 隔离；A 收尾因会话运行时失败由主会话接手）｜合并后 main 门绿：前端 115 文件/882 用例、tsc、kernel-lint、内核定向 102、预算/禁用词/依赖方向/退役门；内核全量 e2e/哨兵红＝dev 账号库 schema 滞后的既有环境红（main 基线同用例复跑归因），待获批迁移/重建｜参考基准＝WorkDeck 旧仓 `/Users/flonchou/Code/GitCode/lthink/workdeck`（只读取证，不搬其能力）｜真机走查待用户（Cmd+Q 完全重启）。
 
 ## 0. 反馈七项与截图对应
 

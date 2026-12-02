@@ -1305,9 +1305,14 @@ CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/se
 );
 CREATE INDEX ix_chat_attachment_owner ON business_chat_attachment (account_id, owner_type, owner_id, status);
 -- 同 owner 活跃引用上限 50：selected/validating/ask_required/ready/attached/checking/stale 计数，denied/removed 不计；
--- 同 device+real_path 去重不重复计数；模型读取走官方 Toolkit 工具 read_attachment（§11.6）。
+-- 同 file_identity 去重不重复计数；同账号草稿行跨草稿轮换改属复用（attachment_id 稳定；
+-- file_identity 变＝新行新 ID 保 stale 语义；会话持有行不被新 owner 抢走）；
+-- owner 清理选择性：带消息引用行的登记行不删（已发送附件不消失）；清理目标＝草稿 owner
+-- （main 留档 draftOwner），会话附件不随合成区收尾清理；
+-- 发送期附件门：登记行缺失＝fail-closed 不注入模型上下文（只留 DEBUG 日志），
+-- 归属/状态/策略不符按产品错误码硬拒（执行边界，不全局抛错）；模型读取走官方 Toolkit 工具 read_attachment（§11.6）。
 
-CREATE TABLE business_chat_attachment_ref ( -- 消息块↔附件多对多引用（UI 唯一真源：按官方消息块 ID 关联，不解析文本前缀）
+CREATE TABLE business_chat_attachment_ref ( -- 消息块↔附件多对多引用（投影以登记行为准：attref_<attachment_id> 块 ID 取 attachment_id、元数据取登记行白名单字段；引用行映射只作兜底）
   attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id) ON DELETE CASCADE,
   source_message_id TEXT NOT NULL,
   source_block_id TEXT NOT NULL,

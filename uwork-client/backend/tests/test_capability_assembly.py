@@ -1,11 +1,12 @@
-"""启停与装配判据（T-b04；US-CLI-37/39；§3.2.1/§3.11.1；EVIDENCE-11 红验；BV-4）。
+"""启停与装配判据（T-b04；US-CLI-37/39/41；§3.2.1/§3.11.1/§3.18；D11）。
 
 - 交集装配：启用单源 ∩ 物理安装 ∩ 组织策略 → 逐能力目录 skill_paths（不传全根）；
-- 装配前校验：启用清单含未安装项 → CAPABILITY_NOT_INSTALLED（不回退云端代理）；
-- EVIDENCE-11：停用＝种子/运行副本双阶段撤销（default＋各 agent 分区逐个
-  remove_skill；负例对照＝只过滤下次输入时旧副本仍可调用）；
-- BV-4：策略外启用内核层拒绝（绕过界面直调内核）；
-- 启停端点：写云端单源（GET→改→PUT 全量数组）＋本地缓存（§3.11.1 契约）。
+- 装配前校验：启用未安装 → CAPABILITY_NOT_INSTALLED（启用端点 404；不回退云端）；
+- 运行时增量装配（D11）：既有工作区经公开 add_skill/add_mcp 注入、remove 撤销；
+  新工作区经活列表播种「下一轮生效」；连接器按交集重建 default_mcps＋已分叉会话；
+- EVIDENCE-11 红验：只过滤下次输入时旧副本仍可调用（负例），运行时撤销后不可调用；
+- BV-4：策略外启用内核层拒绝（绕过界面直调内核）；启停端点写云端单源＋本地缓存；
+- 卸载（§3.18 D11）：references 影响面展示＋启用偏好失效 ID 收敛（云端不可达如实上报）。
 """
 
 from __future__ import annotations
@@ -25,16 +26,19 @@ from uwork_kernel.capability_assembly import (
     CAPABILITY_POLICY_DENIED,
     PREFERENCE_SYNC_FAILED,
     AssemblyInput,
+    LiveSeedList,
+    RuntimeAssembly,
     build_enable_disable_router,
-    revoke_skill_copies,
     skill_name_of,
 )
+from uwork_kernel.connector_directory import ConnectorRuntime
 from uwork_kernel.installer_api import build_installer_router
 from uwork_kernel.installer_core import CapabilityInstaller
 
 ACCOUNT = "qz4m2xk7ab3c"
 SKILL_A = "skillaaaa222"
 SKILL_B = "skillbbbb333"
+CONNECTOR = "conncccc4444"
 
 
 def _skill_md(name: str) -> bytes:
@@ -52,6 +56,21 @@ def _install_skill(data_root: Path, cid: str, name: str, installer: CapabilityIn
     installer.install(archive, cid, "organization")
 
 
+def _install_connector(data_root: Path, cid: str, installer: CapabilityInstaller,
+                       tmp: Path) -> None:
+    archive = tmp / f"{cid}.zip"
+    manifest = {"mcp_type": "http", "url": "https://mcp.example.com/mcp",
+                "auth_type": "custom-header",
+                "headers_key_refs": {"X-API-Key": f"uwork:connector:{cid}:API_KEY"},
+                "credential_keys": [{"key": "API_KEY", "name": "X-API-Key"}]}
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("capability.json", json.dumps(
+            {"capability_id": cid, "kind": "connector", "version": "1.0.0",
+             "display_name": cid}).encode())
+        zf.writestr("connector.json", json.dumps(manifest).encode())
+    installer.install(archive, cid, "organization")
+
+
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     root = tmp_path / "data-root"
@@ -64,7 +83,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     installer = CapabilityInstaller(root)
     _install_skill(root, SKILL_A, "skill-a", installer, tmp_path)
     _install_skill(root, SKILL_B, "skill-b", installer, tmp_path)
-    return root, account_dir, installer
+    _install_connector(root, CONNECTOR, installer, tmp_path)
+    return root, account_dir, installer, tmp_path
 
 
 def _set_enabled(account_dir: Path, enabled: list[str]) -> None:
@@ -78,11 +98,19 @@ def _set_enabled(account_dir: Path, enabled: list[str]) -> None:
              "2026-01-01T00:00:00+00:00"))
 
 
+def _cached_enabled(account_dir: Path) -> list[str]:
+    with sqlite3.connect(account_dir / "platform.db") as conn:
+        payload = json.loads(conn.execute(
+            "SELECT payload_json FROM system_preference_cache WHERE account_id=?",
+            (ACCOUNT,)).fetchone()[0])
+    return payload["capability"]["enabled_capability_ids"]
+
+
 # —— 交集装配与装配前校验 ——
 
 
 def test_build_intersects_enabled_installed_policy(env) -> None:
-    root, account_dir, _ = env
+    root, account_dir, _, _ = env
     _set_enabled(account_dir, [SKILL_A])
     assembly = AssemblyInput(root, account_dir)
     dirs = assembly.build()
@@ -91,7 +119,7 @@ def test_build_intersects_enabled_installed_policy(env) -> None:
 
 
 def test_build_policy_intersection(env) -> None:
-    root, account_dir, _ = env
+    root, account_dir, _, _ = env
     _set_enabled(account_dir, [SKILL_A, SKILL_B])
     assembly = AssemblyInput(root, account_dir,
                              allowed_capability_ids={SKILL_A})  # 组织白名单
@@ -99,7 +127,7 @@ def test_build_policy_intersection(env) -> None:
 
 
 def test_verify_enabled_uninstalled_rejected_no_fallback(env) -> None:
-    root, account_dir, _ = env
+    root, account_dir, _, _ = env
     _set_enabled(account_dir, [SKILL_A, "skillcccc444"])  # c 未安装
     assembly = AssemblyInput(root, account_dir)
     with pytest.raises(Exception) as ei:  # 装配前校验：CAPABILITY_NOT_INSTALLED
@@ -109,13 +137,93 @@ def test_verify_enabled_uninstalled_rejected_no_fallback(env) -> None:
     assert isinstance(assembly.build(), list)
 
 
-# —— EVIDENCE-11：双阶段副本撤销 ——
+def test_installed_capability_resolves_kind(env) -> None:
+    root, account_dir, _, _ = env
+    assembly = AssemblyInput(root, account_dir)
+    assert assembly.installed_capability(SKILL_A)[0] == "skill"
+    assert assembly.installed_capability(CONNECTOR)[0] == "connector"
+    assert assembly.installed_capability("nope99999999") is None
+
+
+def test_skill_name_of_reads_frontmatter(env) -> None:
+    root, _, _, _ = env
+    # 官方 LocalSkillLoader 为协程面（瘦身轮替换自研正则），断言面不变
+    assert asyncio.run(skill_name_of(root / "capabilities" / "skills" / SKILL_A)) == "skill-a"
+
+
+# —— 运行时增量装配（§3.18 D11） ——
+
+
+async def _runtime(env) -> tuple[RuntimeAssembly, object, LiveSeedList[str]]:
+    root, account_dir, _, _ = env
+    live_skills: LiveSeedList[str] = LiveSeedList()
+    from agentscope.app.workspace_manager import LocalWorkspaceManager
+
+    manager = LocalWorkspaceManager(basedir=str(account_dir), skill_paths=live_skills)
+    connectors = ConnectorRuntime(basedir=account_dir, user_id=ACCOUNT)
+    runtime = RuntimeAssembly(AssemblyInput(root, account_dir), user_id=ACCOUNT,
+                              basedir=account_dir, skill_paths=live_skills,
+                              connectors=connectors, manager=manager)
+    connectors.bind_manager(manager)
+    return runtime, manager, live_skills
+
+
+async def test_runtime_enable_injects_existing_and_seeds_new_workspace(env) -> None:
+    root, account_dir, _, _ = env
+    runtime, manager, live_skills = await _runtime(env)
+    # 既有工作区（启用前已建）：注入后 default 分区立即持该技能
+    workspace = await manager.get_workspace(ACCOUNT, "agent1", "")
+    await workspace.list_skills(agent_id=None)  # 装备 default 分区（空）
+    assert [s.name for s in await workspace.list_skills()] == []
+
+    _set_enabled(account_dir, [SKILL_A])
+    summary = await runtime.apply_enabled(SKILL_A)
+    assert summary["applied"] and not summary["errors"]
+    names = [s.name for s in await workspace.list_skills()]
+    assert names == ["skill-a"]  # 既有工作区「下一轮」即可见
+    assert str(root / "capabilities" / "skills" / SKILL_A) in live_skills
+
+    # 新工作区（启用后新建）：经活列表播种，无需显式 add_skill
+    fresh = await manager.get_workspace(ACCOUNT, "agent2", "")
+    assert [s.name for s in await fresh.list_skills(agent_id="agent2")] == ["skill-a"]
+
+
+async def test_runtime_disable_revokes_default_and_agent_partitions(env) -> None:
+    root, account_dir, _, _ = env
+    runtime, manager, live_skills = await _runtime(env)
+    workspace = await manager.get_workspace(ACCOUNT, "agent1", "")
+    skill_dir = str(root / "capabilities" / "skills" / SKILL_A)
+    await workspace.add_skill(skill_dir)
+    await workspace.add_skill(skill_dir, agent_id="agent1")
+    await workspace.add_skill(str(root / "capabilities" / "skills" / SKILL_B))
+    _set_enabled(account_dir, [SKILL_A, SKILL_B])
+    live_skills.append(skill_dir)
+
+    summary = await runtime.apply_disabled(SKILL_A)
+    assert summary["revoked"]
+    assert [s.name for s in await workspace.list_skills()] == ["skill-b"]
+    assert [s.name for s in await workspace.list_skills(agent_id="agent1")] == []
+    assert skill_dir not in live_skills
+
+
+def test_evidence11_negative_control_filter_only_leaves_copies(env) -> None:
+    """负例对照（红验基线）：只过滤下次输入，旧副本仍可调用。"""
+    root, account_dir, _, _ = env
+    workdir = account_dir / "agent1"
+    workdir.mkdir(parents=True)
+    _equip_workspace(env, workdir, ["agent2"])
+    _set_enabled(account_dir, [SKILL_B])  # 停用 A＝只改启用单源
+    assembly = AssemblyInput(root, account_dir)
+    assert [d.name for d in assembly.build()] == [SKILL_B]  # 下次输入已过滤
+    # 但旧副本（default＋agent 分区）仍可调用——这正是需要撤销的阶段
+    assert "skill-a" in _partition_skills(workdir)
+    assert "skill-a" in _partition_skills(workdir, "agent2")
 
 
 def _equip_workspace(env, workdir: Path, agents: list[str]) -> None:
     from agentscope.workspace import LocalWorkspace
 
-    root, _, _ = env
+    root, _, _, _ = env
     async def equip() -> None:
         ws = LocalWorkspace(workdir=str(workdir))  # 单实例：分区索引内存一致
         for cid in (SKILL_A, SKILL_B):
@@ -134,43 +242,61 @@ def _partition_skills(workdir: Path, agent: str | None = None) -> list[str]:
         s.name for s in asyncio.run(ws.list_skills(agent_id=agent)))
 
 
-def test_evidence11_negative_control_filter_only_leaves_copies(env) -> None:
-    """负例对照（红验基线）：只过滤下次输入，旧副本仍可调用。"""
-    root, account_dir, _ = env
+async def test_runtime_connector_sync_injects_into_diverged_session(env) -> None:
+    root, account_dir, _, _ = env
     workdir = account_dir / "agent1"
-    workdir.mkdir(parents=True)
-    _equip_workspace(env, workdir, ["agent2"])
-    _set_enabled(account_dir, [SKILL_B])  # 停用 A＝只改启用单源
-    assembly = AssemblyInput(root, account_dir)
-    assert [d.name for d in assembly.build()] == [SKILL_B]  # 下次输入已过滤
-    # 但旧副本（default＋agent 分区）仍可调用——这正是需要撤销的阶段
-    assert "skill-a" in _partition_skills(workdir)
-    assert "skill-a" in _partition_skills(workdir, "agent2")
+    (workdir / "skills").mkdir(parents=True)
+    (workdir / ".mcp").write_text(json.dumps(
+        {"version": 2, "mcps": {"agent1": {"s1": []}}}), encoding="utf-8")
+    runtime, manager, _ = await _runtime(env)
+    await manager.get_workspace(ACCOUNT, "agent1", "")
+    _set_enabled(account_dir, [CONNECTOR])
+
+    summary = await runtime.apply_enabled(CONNECTOR)  # 连接器：交集重建＋add_mcp
+    assert summary["connectors"]["applied"]
+    persisted = json.loads((workdir / ".mcp").read_text(encoding="utf-8"))
+    assert any(entry["name"] == CONNECTOR
+               for entry in persisted["mcps"]["agent1"]["s1"])
+
+    _set_enabled(account_dir, [])  # 停用先落启用单源，再撤销装配
+    blocked = await runtime.apply_disabled(CONNECTOR)  # 停用即移除（不静默装配）
+    assert blocked["connectors"]["removed"]
+    persisted = json.loads((workdir / ".mcp").read_text(encoding="utf-8"))
+    assert not any(entry["name"] == CONNECTOR
+                   for entry in persisted["mcps"]["agent1"]["s1"])
 
 
-def test_evidence11_revoke_removes_both_stages(env) -> None:
-    """撤销后变红：default＋各 agent 分区逐个 remove_skill，旧副本不可再调用。"""
-    root, _, _ = env
-    workdir = env[1] / "agent1"
-    workdir.mkdir(parents=True)
-    _equip_workspace(env, workdir, ["agent2"])
-    assert "skill-a" in _partition_skills(workdir)
-    assert "skill-a" in _partition_skills(workdir, "agent2")
+async def test_install_while_enabled_injects_immediately(env) -> None:
+    """安装即装配（D11）：已启用能力安装成功后经 apply_enabled 注入既有工作区。"""
+    import httpx
 
-    revoke_skill_copies(root / "capabilities" / "skills" / SKILL_A, [workdir])
-    assert "skill-a" not in _partition_skills(workdir)          # default 分区
-    assert "skill-a" not in _partition_skills(workdir, "agent2")  # agent 分区
-    assert "skill-b" in _partition_skills(workdir)              # 其余不受影响
-    assert "skill-b" in _partition_skills(workdir, "agent2")
+    root, account_dir, _, tmp = env
+    skill_c = "skillcccc444"
+    _set_enabled(account_dir, [skill_c])
+    runtime, manager, _ = await _runtime(env)
+    workspace = await manager.get_workspace(ACCOUNT, "agent1", "")
+    cache = root / "cache"
+    cache.mkdir(exist_ok=True)
+    archive = cache / f"{skill_c}.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("capability.json", json.dumps(
+            {"capability_id": skill_c, "kind": "skill", "version": "1.0.0",
+             "display_name": "skill-c"}).encode())
+        zf.writestr("SKILL.md", _skill_md("skill-c"))
+    app = FastAPI()
+    app.include_router(build_installer_router(
+        root, account_dir=account_dir, runtime=runtime,
+        enabled_ids=AssemblyInput(root, account_dir).enabled_ids))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post("/v1/capabilities/install", json={
+            "capability_id": skill_c, "archive_path": str(archive), "origin": "custom"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["assembly"]["applied"]
+    assert [s.name for s in await workspace.list_skills()] == ["skill-c"]
 
 
-def test_skill_name_of_reads_frontmatter(env) -> None:
-    root, _, _ = env
-    # 官方 LocalSkillLoader 为协程面（瘦身轮替换自研正则），断言面不变
-    assert asyncio.run(skill_name_of(root / "capabilities" / "skills" / SKILL_A)) == "skill-a"
-
-
-# —— 启停端点（§3.18；§3.11.1 契约） ——
+# —— 启停端点（§3.18；§3.11.1 契约；D11 运行时接线） ——
 
 
 class FakeCloud:
@@ -178,11 +304,14 @@ class FakeCloud:
         self.enabled: list[str] = []
         self.allowed = allowed
         self.puts: list[list[str]] = []
+        self.fail_put = False
 
     def get_prefs(self, token: str) -> dict:
         return {"pref_version": 3, "enabled_capability_ids": list(self.enabled)}
 
     def put_prefs(self, token: str, payload: dict) -> dict:
+        if self.fail_put:
+            raise OSError("network down")
         self.puts.append(list(payload["enabled_capability_ids"]))
         self.enabled = list(payload["enabled_capability_ids"])
         return {"pref_version": 4, "enabled_capability_ids": self.enabled}
@@ -195,17 +324,18 @@ class FakeCloud:
                 "allowed_capability_ids": sorted(self.allowed)}
 
 
-def _client(env, cloud: FakeCloud) -> TestClient:
-    root, account_dir, _ = env
+def _client(env, cloud: FakeCloud, runtime: RuntimeAssembly | None = None) -> TestClient:
+    root, account_dir, _, _ = env
     app = FastAPI()
     app.include_router(build_enable_disable_router(
         AssemblyInput(root, account_dir),
-        pref_get=cloud.get_prefs, pref_put=cloud.put_prefs, org_fetch=cloud.org))
+        pref_get=cloud.get_prefs, pref_put=cloud.put_prefs, org_fetch=cloud.org,
+        runtime=runtime))
     return TestClient(app)
 
 
 def test_enable_disable_roundtrip(env) -> None:
-    root, account_dir, _ = env
+    root, account_dir, _, _ = env
     cloud = FakeCloud(allowed=None)
     client = _client(env, cloud)
 
@@ -214,25 +344,62 @@ def test_enable_disable_roundtrip(env) -> None:
     assert resp.status_code == 200, resp.text
     assert cloud.puts == [[SKILL_A]]  # 全量数组后写胜出
     # 本地缓存同步（§3.11.1：云端保存成功后事务外刷新缓存）
-    with sqlite3.connect(account_dir / "platform.db") as conn:
-        payload = json.loads(conn.execute(
-            "SELECT payload_json FROM system_preference_cache WHERE account_id=?",
-            (ACCOUNT,)).fetchone()[0])
-    assert payload["capability"]["enabled_capability_ids"] == [SKILL_A]
+    assert _cached_enabled(account_dir) == [SKILL_A]
     assert AssemblyInput(root, account_dir).build()  # 装配面即时反映
 
     resp = client.post(f"/v1/capabilities/{SKILL_A}/disable",
                        headers={"x-uwork-cloud-token": "t"})
     assert resp.status_code == 200
     assert cloud.puts[-1] == []
-    workdir = account_dir / "agent9"
-    workdir.mkdir()
-    _equip_workspace(env, workdir, [])
-    revoke_skill_copies(root / "capabilities" / "skills" / SKILL_A, [workdir])
+
+
+def test_enable_uninstalled_rejected_with_reason(env) -> None:
+    cloud = FakeCloud(allowed=None)
+    client = _client(env, cloud)
+    resp = client.post("/v1/capabilities/skillcccc444/enable",
+                       headers={"x-uwork-cloud-token": "t"})
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == CAPABILITY_NOT_INSTALLED
+    assert cloud.puts == []  # 未触达云端写
+
+
+def test_enable_reports_converged_invalid_ids(env) -> None:
+    """读取时按未安装/已失效收敛（US-CLI-39 第二支）：仅本地，不回写云端。"""
+    root, account_dir, _, _ = env
+    cloud = FakeCloud(allowed=None)
+    cloud.enabled = [SKILL_A, "ghost0000000"]
+    client = _client(env, cloud)
+    resp = client.post(f"/v1/capabilities/{SKILL_B}/enable",
+                       headers={"x-uwork-cloud-token": "t"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["converged_invalid_ids"] == ["ghost0000000"]
+    assert _cached_enabled(account_dir) == [SKILL_A, SKILL_B]
+    assert cloud.enabled == [SKILL_A, "ghost0000000", SKILL_B]  # 云端单源不动
+
+
+async def test_enable_with_runtime_injects_immediately(env) -> None:
+    # 同一事件循环内驱动（ASGITransport）：运行时与工作区实例共享 loop-bound 锁
+    import httpx
+
+    runtime, manager, _ = await _runtime(env)
+    workspace = await manager.get_workspace(ACCOUNT, "agent1", "")
+    cloud = FakeCloud(allowed=None)
+    app = FastAPI()
+    app.include_router(build_enable_disable_router(
+        AssemblyInput(env[0], env[1]), pref_get=cloud.get_prefs,
+        pref_put=cloud.put_prefs, runtime=runtime))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(f"/v1/capabilities/{SKILL_A}/enable",
+                                 headers={"x-uwork-cloud-token": "t"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["effective"] == "next_round"
+    assert [s.name for s in await workspace.list_skills()] == ["skill-a"]
+    assert resp.json()["assembly"]["applied"]
 
 
 def test_capabilities_list_carries_enabled_flag(env) -> None:
-    root, account_dir, _ = env
+    root, account_dir, _, _ = env
     _set_enabled(account_dir, [SKILL_A, SKILL_B])
     cloud = FakeCloud(allowed=None)
     cloud.enabled = [SKILL_A, SKILL_B]
@@ -269,7 +436,7 @@ def test_sync_failure_reports_preference_sync_failed(env) -> None:
     def broken_get(token: str) -> dict:
         raise OSError("network down")
 
-    root, account_dir, _ = env
+    root, account_dir, _, _ = env
     app = FastAPI()
     app.include_router(build_enable_disable_router(
         AssemblyInput(root, account_dir), pref_get=broken_get))
@@ -278,3 +445,86 @@ def test_sync_failure_reports_preference_sync_failed(env) -> None:
                        headers={"x-uwork-cloud-token": "t"})
     assert resp.status_code == 503
     assert resp.json()["detail"]["code"] == PREFERENCE_SYNC_FAILED
+
+
+# —— 卸载：影响面＋偏好收敛（§3.9/§3.18 D11） ——
+
+
+def _installer_client(env, cloud: FakeCloud, runtime: RuntimeAssembly,
+                      token: str = "Bearer t") -> TestClient:
+    root, account_dir, _, _ = env
+    app = FastAPI()
+    app.include_router(build_installer_router(
+        root, account_dir=account_dir, runtime=runtime,
+        pref_get=cloud.get_prefs, pref_put=cloud.put_prefs,
+        token_provider=lambda: token))
+    return TestClient(app)
+
+
+def test_uninstall_reports_impact_and_converges_preference(env) -> None:
+    root, account_dir, _, _ = env
+    cloud = FakeCloud(allowed=None)
+    cloud.enabled = [SKILL_A]
+    _set_enabled(account_dir, [SKILL_A])
+    with sqlite3.connect(root / "install.db") as conn:  # 设备域安装行（§3.9 引用契约）
+        conn.execute(  # 伪造插件引用 → 影响面可见
+            "UPDATE business_capability_install SET references_json=?"
+            " WHERE capability_id=? AND scope='device'",
+            (json.dumps([{"kind": "plugin", "ref_id": "pluginaa2222",
+                          "compat_range": ">=1.0"},
+                         {"kind": "direct", "ref_id": ACCOUNT}]), SKILL_A))
+
+    async def run() -> dict:
+        runtime, _, _ = await _runtime(env)
+        client = _installer_client(env, cloud, runtime)
+        resp = client.post(f"/v1/capabilities/{SKILL_A}/uninstall")
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    body = asyncio.run(run())
+    assert [ref["ref_id"] for ref in body["impact"]] == ["pluginaa2222"]  # direct 不算
+    assert body["preference"]["enabled_converged"] is True
+    assert body["preference"]["preference_synced"] is True
+    assert cloud.puts[-1] == []  # 云端启用偏好失效 ID 收敛
+    assert _cached_enabled(account_dir) == []  # 本地缓存收敛（不静默装配）
+
+
+def test_uninstall_without_cloud_token_converges_local_only(env) -> None:
+    root, account_dir, _, _ = env
+    cloud = FakeCloud(allowed=None)
+    cloud.enabled = [SKILL_A]
+    _set_enabled(account_dir, [SKILL_A])
+
+    async def run() -> dict:
+        runtime, _, _ = await _runtime(env)
+        client = _installer_client(env, cloud, runtime, token="")
+        resp = client.post(f"/v1/capabilities/{SKILL_A}/uninstall")
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    body = asyncio.run(run())
+    assert body["preference"]["enabled_converged"] is True
+    assert body["preference"]["preference_synced"] is False
+    assert cloud.puts == []  # 未触达云端
+    assert _cached_enabled(account_dir) == []
+
+
+def test_uninstall_cloud_unreachable_reports_unsynced(env) -> None:
+    root, account_dir, _, _ = env
+    cloud = FakeCloud(allowed=None)
+    cloud.enabled = [SKILL_A]
+    cloud.fail_put = True
+    _set_enabled(account_dir, [SKILL_A])
+
+    async def run() -> dict:
+        runtime, _, _ = await _runtime(env)
+        client = _installer_client(env, cloud, runtime)
+        resp = client.post(f"/v1/capabilities/{SKILL_A}/uninstall")
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    body = asyncio.run(run())
+    assert body["preference"]["enabled_converged"] is True
+    assert body["preference"]["preference_synced"] is False
+    assert "云端偏好同步失败" in body["preference"]["error"]
+    assert _cached_enabled(account_dir) == []

@@ -5,7 +5,8 @@ installer_core 触 P-1 单文件 400 行上限后按裁定拆出：端点层与�
 /v1/capabilities/install、POST /v1/capabilities/{id}/uninstall、GET
 /v1/capabilities/operations（enable/disable 随 T-b04、custom 随 T-b06、
 migration 随 T-b09 扩展本路由）。制品下载由客户端主进程编排入数据根
-cache/ 后交内核（§3.18 语义的实现分工）。
+cache/ 后交内核（§3.18 语义的实现分工）。2026-12-02 D11：安装成功即按启用
+清单增量装配；卸载前给出 references 影响面，卸载后撤销装配并收敛启用偏好。
 """
 
 from __future__ import annotations
@@ -20,6 +21,13 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from uwork_kernel.capability_assembly import (
+    PrefGet,
+    PrefPut,
+    RuntimeAssembly,
+    drop_cached_enabled,
+    write_preference_cache,
+)
 from uwork_kernel.custom_capability import (
     CAPABILITY_AGENT_CONFIRM_REQUIRED,
     CAPABILITY_CUSTOM_INVALID,
@@ -126,6 +134,46 @@ def list_operations_view(installer: CapabilityInstaller) -> list[dict[str, objec
     ]
 
 
+def uninstall_impact_view(installer: CapabilityInstaller,
+                          capability_id: str) -> list[dict[str, object]]:
+    """卸载影响面（§3.9/§3.18）：references_json 中 plugin/expert 引用（direct 不算）。"""
+    with contextlib.closing(installer.db_connect()) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT references_json FROM business_capability_install"
+            " WHERE scope=? AND capability_id=? AND status!='uninstalled'"
+            " AND deleted_at IS NULL", (installer.scope, capability_id)).fetchone()
+    if row is None:
+        raise InstallError(CAPABILITY_NOT_INSTALLED, f"能力未安装：{capability_id}")
+    refs = json.loads(str(row["references_json"]))
+    return [ref for ref in refs
+            if isinstance(ref, dict) and ref.get("kind") in ("plugin", "expert")]
+
+
+def converge_enabled(account_dir: Path, capability_id: str, *,
+                     pref_get: PrefGet | None = None, pref_put: PrefPut | None = None,
+                     token: str = "") -> dict[str, object]:
+    """卸载后启用偏好失效 ID 收敛（§3.18 D11）：本地缓存必收敛；云端可达则回写。
+
+    云端不可达不静默丢失：本地已收敛、preference_synced=false 并附原因。
+    """
+    local = drop_cached_enabled(account_dir, capability_id)
+    if pref_get is None or pref_put is None or not token:
+        return {"enabled_converged": local, "preference_synced": False}
+    try:
+        raw = pref_get(token).get("enabled_capability_ids", [])
+        enabled = [str(x) for x in raw] if isinstance(raw, list) else []
+        if capability_id not in enabled:
+            return {"enabled_converged": local, "preference_synced": True}
+        result = pref_put(token, {"enabled_capability_ids": [
+            item for item in enabled if item != capability_id]})
+        write_preference_cache(account_dir, result)
+        return {"enabled_converged": True, "preference_synced": True}
+    except (OSError, ValueError) as exc:
+        return {"enabled_converged": local, "preference_synced": False,
+                "error": f"云端偏好同步失败（本地已收敛，待下次同步）：{exc}"}
+
+
 def build_installer_router(
     data_root: Path,
     *,
@@ -133,6 +181,10 @@ def build_installer_router(
     platform_public_key: bytes | None = None,
     before_install: Callable[[], None] | None = None,
     enabled_ids: Callable[[], list[str]] | None = None,
+    runtime: RuntimeAssembly | None = None,
+    pref_get: PrefGet | None = None,
+    pref_put: PrefPut | None = None,
+    token_provider: Callable[[], str] | None = None,
 ) -> APIRouter:
     """泳道 b 能力安装路由（§3.18 登记；账号运行时挂接，票据鉴权复用壳层）。"""
 
@@ -193,7 +245,7 @@ def build_installer_router(
         return {"capabilities": rows}
 
     @router.post("/v1/capabilities/install")
-    def install_capability(payload: InstallPayload) -> dict[str, object]:
+    async def install_capability(payload: InstallPayload) -> dict[str, object]:
         try:
             archive = _validated_archive(payload)
             result = _installer(payload.scope).install(
@@ -210,6 +262,11 @@ def build_installer_router(
                 )
         except InstallError as exc:
             _raise_install_error(exc)
+        # D11：已启用能力安装成功即注入既有工作区（下一轮生效；失败逐项上报）
+        assembly: dict[str, object] = {}
+        if runtime is not None and result.capability_id in set(
+                enabled_ids() if enabled_ids is not None else []):
+            assembly = await runtime.apply_enabled(result.capability_id)
         return {
             "install_id": result.install_id,
             "capability_id": result.capability_id,
@@ -219,18 +276,35 @@ def build_installer_router(
             "status": result.status,
             "directory": result.directory,
             "archive_sha256": result.archive_sha256,
+            "assembly": assembly,
         }
 
     @router.post("/v1/capabilities/{capability_id}/uninstall")
-    def uninstall_capability(capability_id: str, scope: str = "device") -> dict[str, object]:
+    async def uninstall_capability(capability_id: str, request: Request,
+                                   scope: str = "device") -> dict[str, object]:
+        installer = _installer(scope)
         try:
-            result = _installer(scope).uninstall(capability_id)
+            impact = uninstall_impact_view(installer, capability_id)  # 卸载前校验影响面
+            result = installer.uninstall(capability_id)
         except InstallError as exc:
             _raise_install_error(exc)
+        assembly: dict[str, object] = {}
+        if runtime is not None:
+            assembly = await runtime.apply_disabled(capability_id)
+        preference: dict[str, object] = {}
+        if account_dir is not None:
+            cloud_token = request.headers.get("x-uwork-cloud-token", "") or (
+                token_provider() if token_provider is not None else "")
+            preference = converge_enabled(
+                account_dir, capability_id, pref_get=pref_get, pref_put=pref_put,
+                token=cloud_token)
         return {
             "install_id": result.install_id,
             "capability_id": result.capability_id,
             "status": result.status,
+            "impact": impact,
+            "assembly": assembly,
+            "preference": preference,
         }
 
     @router.get("/v1/capabilities/operations")

@@ -692,41 +692,6 @@
   }
 }
 
-/* ─── 空态：虚线 zone + 插图 + 文案 + 行动钮 ─── */
-.mk-empty {
-  display: flex;
-  grid-column: 1 / -1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  min-height: 240px;
-  padding: 48px 24px;
-  border: 1px dashed var(--mk-border-default);
-  border-radius: var(--mk-radius-card);
-  text-align: center;
-}
-
-.mk-empty-art {
-  width: 64px;
-  height: 64px;
-  color: var(--mk-text-tertiary);
-}
-
-.mk-empty-title {
-  margin: 0;
-  color: var(--mk-text-primary);
-  font-size: 13.5px;
-  font-weight: 600;
-}
-
-.mk-empty-desc {
-  margin: 0;
-  color: var(--mk-text-tertiary);
-  font-size: 12px;
-  line-height: 1.55;
-}
-
 /* ─── 其余（分页贴右下、错误条留距）─── */
 .mk-pagination {
   display: flex;

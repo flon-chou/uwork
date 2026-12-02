@@ -104,6 +104,11 @@ def test_push_only_accepts_declared_key_refs_and_refreshes(env) -> None:
     assert "plain-secret-value" not in response.text
     assert store.fetch(KEY_HTTP) == "plain-secret-value"
 
+    # 主进程票据通道以 body 判定 POST：推送端点 PUT/POST 同义
+    post = client.post("/v1/connector-secrets", json={"secrets": {KEY_HTTP: "rotated"}})
+    assert post.status_code == 200
+    assert store.fetch(KEY_HTTP) == "rotated"
+
 
 def test_declarations_show_keys_status_without_values(env) -> None:
     root, connectors, _ = env

@@ -60,7 +60,8 @@ async function pushSecrets(accountId: string): Promise<boolean> {
   for (const [keyRef, entry] of Object.entries(read.entries)) {
     secrets[keyRef] = entry.value;
   }
-  const result = await kernelTicketJson("/v1/connector-secrets", { secrets }, { method: "PUT" });
+  // 票据通道以 body 存在判定 POST；内核推送端点 PUT/POST 同义
+  const result = await kernelTicketJson("/v1/connector-secrets", { secrets });
   return result.status === 200;
 }
 

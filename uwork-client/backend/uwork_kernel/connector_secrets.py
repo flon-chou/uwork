@@ -146,6 +146,7 @@ def build_connector_secrets_router(
         return specs
 
     @router.put("/v1/connector-secrets")
+    @router.post("/v1/connector-secrets")  # 同义：主进程票据通道以 body 存在判定 POST
     async def push_secrets(payload: SecretsPayload) -> dict[str, object]:
         declared = declared_key_refs(_specs())
         accepted = {ref: value for ref, value in payload.secrets.items() if ref in declared}

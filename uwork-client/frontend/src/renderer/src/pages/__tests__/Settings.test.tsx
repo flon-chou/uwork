@@ -78,6 +78,11 @@ export function windowUwork(overrides: Record<string, unknown> = {}): Window["uw
       install: vi.fn(async () => ({ status: 200, body: {} })),
       uninstall: vi.fn(async () => ({ status: 200, body: {} })),
       setEnabled: vi.fn(async () => ({ status: 200, body: {} })),
+      secrets: {
+        list: vi.fn(async () => ({ status: 200, body: { connectors: [] } })),
+        set: vi.fn(async () => ({ status: 200, body: { status: "configured" } })),
+        revoke: vi.fn(async () => ({ status: 200, body: { status: "missing" } })),
+      },
     },
     experts: {
       market: vi.fn(async () => ({ status: 200, body: { experts: [] } })),

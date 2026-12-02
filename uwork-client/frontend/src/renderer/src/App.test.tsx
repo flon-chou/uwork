@@ -142,6 +142,11 @@ const uworkStub: Window["uwork"] = {
     install: () => ok({}),
     uninstall: () => ok({}),
     setEnabled: () => ok({}),
+    secrets: {
+      list: () => ok({ connectors: [] }),
+      set: () => ok({ status: "configured" }),
+      revoke: () => ok({ status: "missing" }),
+    },
   },
   experts: {
     market: () => ok({}),

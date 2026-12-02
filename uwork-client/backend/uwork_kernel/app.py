@@ -359,19 +359,17 @@ def build_app(
         assert assembly_input is not None
         pref_get, pref_put, org_fetch = pref_defaults(server_url)
         mutation_lock = asyncio.Lock()  # M2：账号级变更锁（安装/启停/卸载共享）
-        app.include_router(
-            build_installer_router(
-                data_root,
-                account_dir=account_dir,
-                platform_public_key=platform_public_key,
-                enabled_ids=assembly_input.enabled_ids,
-                runtime=runtime_assembly,
-                pref_get=pref_get,
-                pref_put=pref_put,
-                token_provider=lambda: auth_state.authorization() or "",
-                mutation_lock=mutation_lock,
-            )
-        )
+        app.include_router(build_installer_router(
+            data_root,
+            account_dir=account_dir,
+            platform_public_key=platform_public_key,
+            enabled_ids=assembly_input.enabled_ids,
+            runtime=runtime_assembly,
+            pref_get=pref_get,
+            pref_put=pref_put,
+            token_provider=lambda: auth_state.authorization() or "",
+            mutation_lock=mutation_lock,
+        ))
         app.include_router(build_custom_router(
             CapabilityInstaller(data_root, scope="account", account_dir=account_dir),
             org_policy_fetch=_default_org_policy_fetch(server_url), signing_secret=secret))
@@ -382,7 +380,8 @@ def build_app(
         assert assembly_input is not None
         app.include_router(build_connector_secrets_router(
             secrets_store, connector_dirs=assembly_input.connector_dirs,
-            on_changed=connector_refresh(connectors, assembly_input.connector_dirs),
+            on_changed=connector_refresh(connectors, assembly_input.connector_dirs,
+                                         lock=mutation_lock),
             stdio_injectable=launcher is not None))
         if launcher is not None:  # §3.18 stdio spawn-env 间接层（票据门由壳层收口）
             assert connectors is not None

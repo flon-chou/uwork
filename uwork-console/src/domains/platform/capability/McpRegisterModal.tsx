@@ -3,6 +3,7 @@ import {useState, type CSSProperties, type ReactNode} from 'react';
 import {
   capabilityErrorText,
   importManualMcp,
+  listCapabilities,
   updateCapabilityInfo,
 } from '@/api/catalog';
 import {formatApiError} from '@/api/http';
@@ -243,6 +244,7 @@ export default function McpRegisterModal({
       credential_keys: Array<{
         key: string;
         name: string;
+        prefix?: string;
         description: string;
         isRequired: boolean;
         isSecret: boolean;
@@ -268,11 +270,14 @@ export default function McpRegisterModal({
       // 图标（D4）：创建成功后经编辑信息端点写入（失败不吞掉已成功的草稿）
       if (iconKey && row?.capability_id) {
         try {
+          // m2：回传**当前**展示字段——新建 MCP 的摘要由服务端生成（MCP 连接器（…）），
+          // 不能以空串覆盖；分类以创建参数兜底
+          const current = await currentDisplayFields(
+            row.capability_id, declaration.display_name);
           await updateCapabilityInfo(row.capability_id, {
-            // m1：回传完整展示字段——仅带 icon_key 会使服务端按空值清掉分类/摘要
             display_name: declaration.display_name,
-            summary: '',
-            category_code: categoryCode ?? '',
+            summary: current?.summary ?? '',
+            category_code: current?.category_code ?? categoryCode ?? '',
             icon_key: iconKey,
           });
         } catch (cause) {
@@ -290,7 +295,22 @@ export default function McpRegisterModal({
     }
   };
 
-  /** 当前键集校验（stdio=env 且 auth none；http 按认证方式）。 */
+  /** 新建后的当前展示字段（m2：图标写入需回传现值，避免清空服务端生成的摘要/分类）。 */
+async function currentDisplayFields(
+  capabilityId: string,
+  displayName: string,
+): Promise<{summary?: string | null; category_code?: string | null} | null> {
+  try {
+    const list = await listCapabilities('connector', undefined, 0, 50, {
+      keyword: displayName.trim(),
+    });
+    return list.items.find(item => item.capability_id === capabilityId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 当前键集校验（stdio=env 且 auth none；http 按认证方式）。 */
   const currentKeysError = () => validateCredentialKeys(
     credentialKeys,
     transport === 'stdio' ? 'env' : 'header',

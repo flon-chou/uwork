@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import weakref
 from collections.abc import Awaitable, Callable, Iterable
@@ -170,12 +171,14 @@ class ConnectorRuntime:
 
     async def _set_headers(
             self, workspace: LocalWorkspace, client: MCPClient, spec: ConnectorSpec) -> None:
-        """http 凭证经官方 set_runtime_headers 注入活实例（不入 .mcp 持久化）。"""
+        """http 凭证经官方 set_runtime_headers 注入活实例（不入 .mcp 持久化）。
+
+        B3：声明了 headers_key_refs 的客户端**无条件**刷新——全部键被撤销时以空 map
+        清除旧运行时头，避免撤销后仍携带已失效凭证。
+        """
         if spec.mcp_type != "http" or not spec.headers_key_refs:
             return
-        headers = runtime_headers(spec, self._secret_fetch)
-        if headers:
-            await client.set_runtime_headers(headers)
+        await client.set_runtime_headers(runtime_headers(spec, self._secret_fetch))
 
     async def apply(
             self, specs: list[ConnectorSpec], *, refresh_existing: bool = False
@@ -281,15 +284,23 @@ class ConnectorRuntime:
 
 
 def connector_refresh(
-        connectors: ConnectorRuntime | None, connector_dirs: DeclaredDirs) -> Callable[
-            [], Awaitable[dict[str, object]]]:
-    """凭证推送后的装配刷新回调：重建（stdio 换新 env）并刷新 http 运行时请求头。"""
+        connectors: ConnectorRuntime | None, connector_dirs: DeclaredDirs,
+        lock: asyncio.Lock | None = None) -> Callable[[], Awaitable[dict[str, object]]]:
+    """凭证推送后的装配刷新回调：重建（stdio 换新 env）并刷新 http 运行时请求头。
+
+    M2：与安装/启停/卸载共享账号级变更锁（app 注入同一把）——凭证刷新与停用/卸载
+    串行，避免刷新读到变更中的启用集合。
+    """
 
     async def changed() -> dict[str, object]:
         if connectors is None:
             return {}
         try:
-            return await connectors.apply(load_specs(connector_dirs()), refresh_existing=True)
+            if lock is None:
+                return await connectors.apply(load_specs(connector_dirs()), refresh_existing=True)
+            async with lock:
+                return await connectors.apply(
+                    load_specs(connector_dirs()), refresh_existing=True)
         except ConnectorError as exc:
             return {"applied": [], "removed": [], "errors": [
                 {"capability_id": "", "message": f"{exc.code}: {exc.message}"}]}

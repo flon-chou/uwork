@@ -5,7 +5,12 @@ import {App as AntdApp} from 'antd';
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {importManualMcp, updateCapabilityInfo, uploadCapabilityIcon} from '@/api/catalog';
+import {
+  importManualMcp,
+  listCapabilities,
+  updateCapabilityInfo,
+  uploadCapabilityIcon,
+} from '@/api/catalog';
 import McpRegisterModal from '../McpRegisterModal';
 
 vi.mock('@/api/catalog', async importOriginal => ({
@@ -16,6 +21,18 @@ vi.mock('@/api/catalog', async importOriginal => ({
   updateCapabilityInfo: vi.fn(async () => ({})),
   uploadCapabilityIcon: vi.fn(async () => ({icon_key: 'icon-upload-1'})),
   fetchCapabilityIconObjectUrl: vi.fn(async () => null),
+  // m2：图标写入前查当前展示字段（服务端生成的摘要不得被空串覆盖）
+  listCapabilities: vi.fn(async () => ({
+    items: [{
+      capability_id: 'connabcdef12',
+      display_name: '图标服务器',
+      summary: 'MCP 连接器（stdio）',
+      category_code: 'data-ai',
+    }],
+    page: 0,
+    size: 50,
+    total: 1,
+  })),
 }));
 
 // 分类控件替换为可点击按钮（Form.Item 注入 value/onChange）
@@ -129,7 +146,7 @@ describe('McpRegisterModal（R3）', () => {
     expect(JSON.stringify(payload)).not.toContain('sk-live-very-secret');
   });
 
-  it('m1：图标写入回传分类与摘要（不因仅带 icon_key 而清除展示字段）', async () => {
+  it('m2：图标写入回传当前摘要/分类（不因空摘要清空服务端生成值）', async () => {
     renderModal();
     fireEvent.change(screen.getByLabelText('名称'), {target: {value: '图标服务器'}});
     fireEvent.change(screen.getByLabelText('启动命令'), {target: {value: 'npx'}});
@@ -147,10 +164,28 @@ describe('McpRegisterModal（R3）', () => {
       'connabcdef12',
       expect.objectContaining({
         display_name: '图标服务器',
-        summary: '',
+        summary: 'MCP 连接器（stdio）',
         category_code: 'data-ai',
         icon_key: 'icon-upload-1',
       }),
+    ]);
+  });
+
+  it('B2：自定义头声明前缀随提交载荷下发', async () => {
+    renderModal();
+    await userEvent.click(screen.getByRole('radio', {name: 'http'}));
+    await userEvent.click(screen.getByRole('radio', {name: '自定义头'}));
+    await userEvent.type(screen.getByLabelText('凭证键 1'), 'API_TOKEN');
+    await userEvent.type(screen.getByLabelText('请求头名 1'), 'X-Api-Key');
+    await userEvent.type(screen.getByLabelText('前缀 1'), 'Token ');
+    fillHttpBasics();
+    submit();
+
+    await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
+    const payload = vi.mocked(importManualMcp).mock.calls[0][0];
+    expect(payload.auth_type).toBe('custom-header');
+    expect(payload.credential_keys).toEqual([
+      expect.objectContaining({key: 'API_TOKEN', name: 'X-Api-Key', prefix: 'Token '}),
     ]);
   });
 });

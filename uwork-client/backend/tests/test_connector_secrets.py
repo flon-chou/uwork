@@ -316,3 +316,131 @@ async def test_optional_credentials_missing_do_not_block_or_inject(env, tmp_path
     store.replace({"uwork:connector:connopt222222:TRACE": "t"})
     assert missing_key_refs(http_spec, store.fetch) == [
         "uwork:connector:connopt222222:API_KEY"]
+
+
+# —— CRED2：前缀拼接（B2）与空 map 撤销（B3）与刷新串行（M2） ——
+
+
+def test_runtime_headers_applies_declared_prefix_once_and_bearer_forces() -> None:
+    from uwork_kernel.connector_directory import (
+        ConnectorSpec,
+        CredentialKeyMeta,
+    )
+    from uwork_kernel.connector_secrets import runtime_headers
+
+    values = {
+        "uwork:connector:pre1:PARSER_TOKEN": "raw-token",
+        "uwork:connector:pre1:BASIC_KEY": "YWJj",
+        "uwork:connector:pre1:BEARER_KEY": "abc123",
+        "uwork:connector:pre1:ALREADY_KEY": "Bearer already",
+    }
+    fetch = values.__getitem__
+    custom = ConnectorSpec(
+        capability_id="pre1",
+        mcp_type="http",
+        url="https://mcp.example.com/mcp",
+        auth_type="custom-header",
+        headers_key_refs={
+            "Authorization": "uwork:connector:pre1:PARSER_TOKEN",
+            "X-Basic": "uwork:connector:pre1:BASIC_KEY",
+            "X-Already": "uwork:connector:pre1:ALREADY_KEY",
+        },
+        credential_keys=(
+            CredentialKeyMeta(key="PARSER_TOKEN", name="Authorization",
+                              is_required=True, prefix="Bearer "),
+            CredentialKeyMeta(key="BASIC_KEY", name="X-Basic",
+                              is_required=True, prefix="Basic "),
+            CredentialKeyMeta(key="ALREADY_KEY", name="X-Already",
+                              is_required=True, prefix="Bearer "),
+        ),
+    )
+    headers = runtime_headers(custom, fetch)
+    assert headers["Authorization"] == "Bearer raw-token"
+    assert headers["X-Basic"] == "Basic YWJj"
+    # 已带同前缀不重复拼接（拼接一次、刷新幂等）
+    assert headers["X-Already"] == "Bearer already"
+
+    bearer = ConnectorSpec(
+        capability_id="pre1",
+        mcp_type="http",
+        url="https://mcp.example.com/mcp",
+        auth_type="bearer",
+        headers_key_refs={"Authorization": "uwork:connector:pre1:BEARER_KEY"},
+        credential_keys=(
+            CredentialKeyMeta(key="BEARER_KEY", name="Authorization", is_required=True),
+        ),
+    )
+    # bearer 即使声明元数据无前缀也强制 Bearer
+    assert runtime_headers(bearer, fetch) == {"Authorization": "Bearer abc123"}
+
+
+async def test_set_headers_clears_stale_headers_with_empty_map(env) -> None:
+    """B3：声明 headers_key_refs 的 http 客户端在键全部撤销后仍以空 map 刷新（清旧头）。"""
+    from uwork_kernel.connector_directory import ConnectorSpec, CredentialKeyMeta
+    from uwork_kernel.connector_runtime import ConnectorRuntime
+
+    spec = ConnectorSpec(
+        capability_id="clear1111111",
+        mcp_type="http",
+        url="https://mcp.example.com/mcp",
+        auth_type="custom-header",
+        headers_key_refs={"X-API-Key": "uwork:connector:clear1111111:API_KEY"},
+        credential_keys=(
+            CredentialKeyMeta(key="API_KEY", name="X-API-Key", is_required=False),
+        ),
+    )
+    store = ConnectorSecretStore()  # 未配置（可选缺失）→ 解析为空表
+    runtime = ConnectorRuntime(basedir=env[0] / "accounts" / "acct",
+                               user_id="acct", secret_fetch=store.fetch)
+
+    class Client:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, str]] = []
+
+        async def set_runtime_headers(self, headers: dict[str, str]) -> None:
+            self.calls.append(headers)
+
+    client = Client()
+    await runtime._set_headers(None, client, spec)  # type: ignore[arg-type]
+    assert client.calls == [{}]
+
+    store.replace({"uwork:connector:clear1111111:API_KEY": "secret"})
+    await runtime._set_headers(None, client, spec)  # type: ignore[arg-type]
+    assert client.calls[-1] == {"X-API-Key": "secret"}
+
+    store.replace({})
+    await runtime._set_headers(None, client, spec)  # type: ignore[arg-type]
+    assert client.calls[-1] == {}  # 撤销后清空旧运行时头
+
+
+async def test_connector_refresh_serializes_with_account_lock(env) -> None:
+    """M2：凭证刷新与启停/卸载共享账号级锁（锁被占用时刷新等待）。"""
+    import asyncio
+
+    from uwork_kernel.connector_runtime import connector_refresh
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class Runtime:
+        async def apply(self, specs, *, refresh_existing: bool = False):  # noqa: ANN001
+            entered.set()
+            await release.wait()
+            return {"applied": [], "removed": [], "errors": []}
+
+    lock = asyncio.Lock()
+    refresh = connector_refresh(Runtime(), lambda: [], lock=lock)  # type: ignore[arg-type]
+    task = asyncio.create_task(refresh())
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    # 锁内：刷新挂起时，另一变更（模拟安装/停用）不得进入
+    blocked = asyncio.create_task(_enter_lock(lock))
+    await asyncio.sleep(0.05)
+    assert not blocked.done()
+    release.set()
+    await task
+    await blocked
+
+
+async def _enter_lock(lock) -> None:  # noqa: ANN001
+    async with lock:
+        return

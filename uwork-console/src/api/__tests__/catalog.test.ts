@@ -6,6 +6,7 @@ import {
   fetchCapabilityIconObjectUrl,
   listCapabilities,
   uploadCapabilityIcon,
+  uploadSkillDraftFile,
 } from '../catalog';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -98,5 +99,26 @@ describe('能力删除 API（D3；§3.17 DELETE）', () => {
   it('删除状态错误码有运营文案', () => {
     expect(capabilityErrorText('CAPABILITY_DELETE_STATE_INVALID'))
       .toContain('须先下架');
+  });
+});
+describe('草稿二进制上传（D7；§3.17 draft/files/upload）', () => {
+  it('multipart 携带 path 与 file，回字节摘要', async () => {
+    const sha = 'a'.repeat(64);
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({path: 'assets/logo.png', size: 3, sha256: sha}),
+      {status: 200, headers: {'Content-Type': 'application/json'}},
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', {type: 'image/png'});
+
+    const result = await uploadSkillDraftFile('cap-1', 'assets/logo.png', file);
+
+    expect(result.sha256).toBe(sha);
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(path).toBe('/api/v1/admin/capabilities/cap-1/draft/files/upload');
+    expect(init.method).toBe('POST');
+    const body = init.body as FormData;
+    expect(body.get('path')).toBe('assets/logo.png');
+    expect(body.get('file')).toBeInstanceOf(File);
   });
 });

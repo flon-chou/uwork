@@ -6,12 +6,16 @@
 
 import {
   ArrowLeftOutlined,
+  DeleteOutlined,
   EditOutlined,
+  FileAddOutlined,
   FileTextOutlined,
+  FolderAddOutlined,
   FolderOpenOutlined,
   ReloadOutlined,
   SaveOutlined,
   SendOutlined,
+  UploadOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -26,6 +30,7 @@ import {
   Tooltip,
   Tree,
   Typography,
+  Upload,
   theme,
   type GlobalToken,
 } from 'antd';
@@ -35,12 +40,14 @@ import {createElement, useEffect, useMemo, useState, type CSSProperties, type Re
 import {useNavigate, useParams} from 'react-router';
 import {
   capabilityErrorText,
+  createSkillDraftFile,
+  deleteSkillDraftFile,
   getSkillDraft,
   publishSkillDraft,
   readSkillDraftFile,
   revertSkillDraft,
   saveSkillDraftFile,
-  updateCapabilityInfo,
+  uploadSkillDraftFile,
   type Capability,
 } from '@/api/catalog';
 import {ApiRequestError} from '@/api/http';
@@ -54,6 +61,8 @@ import EditInfoModal from './EditInfoModal';
 import '@/theme/market.css';
 
 type PreviewMode = 'edit' | 'preview';
+/** 文件夹上传剔除的打包噪声（与 zip 导入/插件目录同口径）。 */
+const PACK_NOISE = new Set(['.DS_Store', 'Thumbs.db', '__MACOSX']);
 /** antd token 按字符串取值（样式派生用；禁硬编码色值）。 */
 type TokenMap = Record<string, string | number>;
 
@@ -63,9 +72,10 @@ function errorText(cause: unknown, fallback: string): string {
     : fallback;
 }
 
-/** 文件路径 → antd Tree（目录在前、文件在后，图标区分）。 */
+/** 文件路径 → antd Tree（目录在前、文件在后，图标区分）；folders＝尚未落文件的空文件夹。 */
 function buildFileTree(
   files: Array<{path: string}>,
+  folders: string[],
   token: {marginXS: number},
 ): DataNode[] {
   interface Node {
@@ -75,10 +85,12 @@ function buildFileTree(
     children: Node[];
   }
   const roots: Node[] = [];
-  const insert = (nodes: Node[], segments: string[], fullPath: string) => {
+  const insert = (nodes: Node[], segments: string[], fullPath: string, isFile: boolean) => {
     const [head, ...rest] = segments;
     if (rest.length === 0) {
-      nodes.push({key: fullPath, title: head, isFile: true, children: []});
+      if (!nodes.some(node => node.title === head && node.isFile === isFile)) {
+        nodes.push({key: fullPath, title: head, isFile, children: []});
+      }
       return;
     }
     let directory = nodes.find(node => !node.isFile && node.title === head);
@@ -91,10 +103,14 @@ function buildFileTree(
       };
       nodes.push(directory);
     }
-    insert(directory.children, rest, fullPath);
+    insert(directory.children, rest, fullPath, isFile);
   };
   for (const file of files) {
-    insert(roots, file.path.split('/'), file.path);
+    insert(roots, file.path.split('/'), file.path, true);
+  }
+  for (const folder of folders) {
+    // 空文件夹（尚未落文件）：节点仅用于组织后续新建/上传路径
+    insert(roots, folder.split('/'), `dir:${folder}`, false);
   }
   const toNodes = (nodes: Node[]): DataNode[] =>
     [...nodes]
@@ -163,6 +179,11 @@ export default function SkillEditorPage() {
   const [pendingPublish, setPendingPublish] = useState<{version: string; changelog?: string} | null>(
     null,
   );
+  // 文件树文件管理（D7）：新建文件/文件夹、上传单文件、上传文件夹（前端逐文件）、删除
+  const [pathModal, setPathModal] = useState<'file' | 'folder' | null>(null);
+  const [pathForm] = Form.useForm<{path: string}>();
+  const [pendingFolders, setPendingFolders] = useState<string[]>([]);
+  const [uploading, setUploading] = useState(false);
 
   const dirty = selectedPath !== null && editorValue !== savedValue;
   const isMarkdown = selectedPath !== null && selectedPath.toLowerCase().endsWith('.md');
@@ -240,24 +261,79 @@ export default function SkillEditorPage() {
     }
   };
 
-  /** 内联改展示名（§3.17 PUT info 整体替换：摘要/分类随当前值回传，不误清）。 */
-  const renameCapability = async (next: string) => {
-    const name = next.trim();
-    if (!id || !draft.data?.capability || !name
-        || name === draft.data.capability.display_name) {
+  /** 新建文件/文件夹入口（D7）；空文件夹仅文件树占位，落文件后随草稿保存。 */
+  const openPathModal = (mode: 'file' | 'folder') => {
+    pathForm.resetFields();
+    setPathModal(mode);
+  };
+
+  const submitPath = async () => {
+    if (!id || !pathModal) return;
+    const values = await pathForm.validateFields();
+    const path = values.path.trim().replace(/^\/+|\/+$/g, '');
+    if (!path) return;
+    if (pathModal === 'folder') {
+      if (!pendingFolders.includes(path)) {
+        setPendingFolders(previous => [...previous, path]);
+      }
+      setPathModal(null);
+      message.success(`文件夹 ${path} 已加入文件树（添加文件后随草稿保存）`);
       return;
     }
     try {
-      await updateCapabilityInfo(id, {
-        display_name: name,
-        summary: draft.data.capability.summary ?? '',
-        category_code: draft.data.capability.category_code ?? '',
-      });
-      message.success('展示名称已更新');
-      void draft.refetch();
+      await createSkillDraftFile(id, path, '');
+      setPendingFolders(previous => previous.filter(folder => !path.startsWith(`${folder}/`)));
+      setPathModal(null);
+      message.success(`已新建 ${path}`);
+      await draft.refetch();
+      setSelectedPath(path);
     } catch (cause) {
-      message.error(errorText(cause, '名称更新失败，请稍后重试'));
-      void draft.refetch();
+      message.error(errorText(cause, '新建文件失败，请稍后重试'));
+    }
+  };
+
+  const uploadOne = async (file: File, path: string) => {
+    if (!id) return;
+    setUploading(true);
+    try {
+      await uploadSkillDraftFile(id, path, file);
+      setPendingFolders(previous => previous.filter(folder => !path.startsWith(`${folder}/`)));
+      message.success(`已上传 ${path}`);
+      await draft.refetch();
+      setSelectedPath(path);
+    } catch (cause) {
+      message.error(errorText(cause, `上传失败：${path}`));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  /** 单文件上传（根目录同名）；文件夹上传逐文件调用并剥顶层目录（与 zip 导入同口径）。 */
+  const handleUpload = (file: File, fromFolder: boolean) => {
+    if (!fromFolder) {
+      void uploadOne(file, file.name);
+      return;
+    }
+    const relative = (file as File & {webkitRelativePath?: string}).webkitRelativePath
+      ?? file.name;
+    const segments = relative.split('/').filter(Boolean);
+    const path = segments.length > 1 ? segments.slice(1).join('/') : segments[0];
+    if (!path || path.split('/').some(segment => PACK_NOISE.has(segment))) return;
+    void uploadOne(file, path);
+  };
+
+  const removeSelectedFile = async () => {
+    if (!id || !selectedPath || selectedPath === 'SKILL.md') return;
+    setUploading(true);
+    try {
+      await deleteSkillDraftFile(id, selectedPath);
+      message.success(`已删除 ${selectedPath}`);
+      setSelectedPath(null);
+      await draft.refetch();
+    } catch (cause) {
+      message.error(errorText(cause, '删除失败，请稍后重试'));
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -288,8 +364,8 @@ export default function SkillEditorPage() {
       }
     : null;
   const treeData = useMemo(
-    () => buildFileTree(files, {marginXS: token.marginXS}),
-    [files, token.marginXS],
+    () => buildFileTree(files, pendingFolders, {marginXS: token.marginXS}),
+    [files, pendingFolders, token.marginXS],
   );
   const publishDiff: DiffRow[] = pendingPublish
     ? [
@@ -335,9 +411,6 @@ export default function SkillEditorPage() {
           onClick={() => navigate('/ops/capability-market')}
         />
         <Typography.Text
-          editable={capability
-            ? {tooltip: '点击修改展示名称', onChange: value => void renameCapability(value)}
-            : false}
           ellipsis
           style={{
             // 标题最大宽（对齐工作台编辑器工具栏标题 360）
@@ -385,22 +458,6 @@ export default function SkillEditorPage() {
             />
           </Tooltip>
         )}
-        <Button
-          icon={<SaveOutlined />}
-          disabled={!dirty}
-          loading={saving}
-          style={controlStyle(token)}
-          onClick={() => void save()}>
-          保存
-        </Button>
-        <Button
-          type="primary"
-          icon={<SendOutlined />}
-          disabled={!hasDraft || dirty}
-          style={controlStyle(token)}
-          onClick={openPublish}>
-          发布
-        </Button>
       </div>
 
       {draft.isError && (
@@ -447,9 +504,45 @@ export default function SkillEditorPage() {
               minHeight: 0,
               overflow: 'auto',
             }}>
-            <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
-              工作区文件
-            </div>
+            <Flex align="center" gap={token.marginXS} style={{flex: 'none'}}>
+              <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM, flex: 1}}>
+                工作区文件
+              </div>
+              <Tooltip title="新建文件">
+                <Button type="text" size="small" icon={<FileAddOutlined />}
+                  aria-label="新建文件" disabled={uploading}
+                  onClick={() => openPathModal('file')} />
+              </Tooltip>
+              <Tooltip title="新建文件夹">
+                <Button type="text" size="small" icon={<FolderAddOutlined />}
+                  aria-label="新建文件夹" disabled={uploading}
+                  onClick={() => openPathModal('folder')} />
+              </Tooltip>
+              <Upload
+                showUploadList={false}
+                multiple
+                beforeUpload={file => {
+                  handleUpload(file as File, false);
+                  return Upload.LIST_IGNORE;
+                }}>
+                <Tooltip title="上传文件">
+                  <Button type="text" size="small" icon={<UploadOutlined />}
+                    aria-label="上传文件" disabled={uploading} />
+                </Tooltip>
+              </Upload>
+              <Upload
+                showUploadList={false}
+                directory
+                beforeUpload={file => {
+                  handleUpload(file as File, true);
+                  return Upload.LIST_IGNORE;
+                }}>
+                <Tooltip title="上传文件夹">
+                  <Button type="text" size="small" icon={<FolderOpenOutlined />}
+                    aria-label="上传文件夹" disabled={uploading} />
+                </Tooltip>
+              </Upload>
+            </Flex>
             <Tree
               showIcon={false}
               defaultExpandAll
@@ -480,6 +573,13 @@ export default function SkillEditorPage() {
                 <span style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
                   frontmatter 为名称/描述事实源
                 </span>
+              )}
+              {selectedPath !== null && selectedPath !== 'SKILL.md' && (
+                <Tooltip title="删除当前文件">
+                  <Button type="text" size="small" danger icon={<DeleteOutlined />}
+                    aria-label="删除当前文件" disabled={uploading}
+                    onClick={() => void removeSelectedFile()} />
+                </Tooltip>
               )}
             </Flex>
             <div style={{flex: 1, minHeight: 0, display: 'flex', marginTop: token.marginSM}}>
@@ -564,6 +664,39 @@ export default function SkillEditorPage() {
           onSaved={() => void draft.refetch()}
         />
       )}
+
+      <Modal
+        title={pathModal === 'folder' ? '新建文件夹' : '新建文件'}
+        open={pathModal !== null}
+        onCancel={() => setPathModal(null)}
+        onOk={() => void submitPath()}
+        okText={pathModal === 'folder' ? '创建文件夹' : '创建文件'}
+        centered
+        width={440}
+        modalRender={node => <div data-mk-theme={resolved}>{node}</div>}
+        styles={{
+          container: {
+            background: 'var(--mk-bg-elevated)',
+            border: '1px solid var(--mk-border-default)',
+            boxShadow: token.boxShadowSecondary,
+          },
+        }}
+        destroyOnHidden>
+        <Form form={pathForm} layout="vertical">
+          <Form.Item
+            name="path"
+            label={pathModal === 'folder' ? '文件夹路径' : '文件路径'}
+            rules={[{required: true, message: '请输入路径'}]}
+            extra={pathModal === 'folder'
+              ? '空文件夹不会写入制品；在其中添加文件后随草稿保存。'
+              : '扩展名须在白名单内（md/txt/json/py/sh/js/svg/png 等）；SKILL.md 直接编辑已有文件。'}>
+            <Input
+              placeholder={pathModal === 'folder' ? 'references' : 'references/notes.md'}
+              aria-label="路径"
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <Modal
         title="发布技能版本"

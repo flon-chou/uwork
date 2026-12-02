@@ -539,6 +539,45 @@ export function saveSkillDraftFile(
   });
 }
 
+/** 新建草稿文件（POST /draft/files；仅草稿态，路径越界与扩展名白名单服务端强制）。 */
+export function createSkillDraftFile(
+  capabilityId: string,
+  path: string,
+  content: string,
+): Promise<{path: string; size: number}> {
+  return request(`/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/draft/files`, {
+    method: 'POST',
+    body: {path, content},
+  });
+}
+
+/** 删除草稿文件（SKILL.md 为入口文件不可删）。 */
+export function deleteSkillDraftFile(
+  capabilityId: string,
+  path: string,
+): Promise<{files: Array<{path: string; size: number}>}> {
+  const params = new URLSearchParams({path});
+  return request(
+    `/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/draft/files/content?${params}`,
+    {method: 'DELETE'},
+  );
+}
+
+/** 二进制单文件上传（D7 multipart）：字节无损；文件夹上传由前端逐文件调用本端点。 */
+export function uploadSkillDraftFile(
+  capabilityId: string,
+  path: string,
+  file: File,
+): Promise<{path: string; size: number; sha256: string}> {
+  const form = new FormData();
+  form.append('path', path);
+  form.append('file', file, file.name);
+  return request(
+    `/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/draft/files/upload`,
+    {method: 'POST', rawBody: form},
+  );
+}
+
 /** published→草稿基线（解最新 published 制品回工作区；重复调用幂等）。 */
 export function revertSkillDraft(capabilityId: string): Promise<{
   capability_id: string;

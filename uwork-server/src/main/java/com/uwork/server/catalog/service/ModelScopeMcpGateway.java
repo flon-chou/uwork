@@ -15,7 +15,8 @@ import tools.jackson.databind.ObjectMapper;
  * 搜索：PUT {mcpBase}/dolphin/mcpServers，body {"PageSize":30,"PageNumber":N,"Query":"<kw>","Criterion":[]} →
  * {Code==200,Message,Data:{McpServer:{McpServers[],TotalCount}}}；条目 PascalCase：
  * Publisher/Name/ChineseName/AbstractCN|Abstract/FromSiteIcon/Category[]/License/CallVolume/Tools[]/
- * ReadmeCN|Readme/ServerConfig/EnvSchema（FromSiteIcon 忽略，icon_key 置 null）。
+ * ReadmeCN|Readme/ServerConfig/EnvSchema（FromSiteIcon 经 iconUrl() 供导入侧下载落本地注册表；
+ * API 响应仍只回本地 icon_key，不回传远程地址）。
  * 上游无单条详情端点：预览/权威配置＝Query=<publisher> 召回后按 Publisher 精确匹配；
  * stdio 配置取 ServerConfig[0].mcpServers 中第一个含 command 条目；env 键＝EnvSchema.properties 的 key 集。
  * MCP 的能力来源 external_id 统一带 mcp/ 前缀（与技能 owner/name 命名空间隔离）。
@@ -83,6 +84,11 @@ public class ModelScopeMcpGateway {
                 stdio.args(),
                 envKeys(entry),
                 rawSource(publisher));
+    }
+
+    /** 上游图标地址（FromSiteIcon；导入侧下载落本地注册表用，仅服务端内部消费，不进 API 响应）。 */
+    public String iconUrl(String publisher) {
+        return SkillHubGateway.textOrNull(findEntry(publisher), "FromSiteIcon");
     }
 
     /** 权威 stdio 配置回读（导入用；缺 command＝hosted-only 禁选）。 */

@@ -137,15 +137,17 @@ describe("Capabilities 市场页", () => {
     expect(screen.getByRole("link", { name: "我的能力" })).toHaveAttribute("href", "/settings/capabilities");
   });
 
-  it("卡片四要素渲染：名称/摘要/发布者/版本", async () => {
+  it("卡片解剖：名称/摘要/发布者与版本元信息/类型 chip", async () => {
     vi.stubGlobal("uwork", uworkStub);
     renderCapabilities();
     await screen.findByText("政务场景包");
+    const card = screen.getByTestId("market-card");
     const title = screen.getByTestId("card-title-button");
-    expect(title.closest(".ant-card-head-title")).toContainElement(title);
+    expect(card).toContainElement(title);
     expect(screen.getByText("按著录规则整理扫描件")).toBeInTheDocument();
-    expect(screen.getByText("发布者：政务整理组")).toBeInTheDocument();
-    expect(screen.getByText("版本：1.2.0")).toBeInTheDocument();
+    expect(screen.getByText("发布者：政务整理组 · v1.2.0")).toBeInTheDocument();
+    expect(screen.getByText("v1.2.0")).toBeInTheDocument();
+    expect(card).toHaveTextContent("插件");
   });
 
   it("已安装徽标点击跳转我的能力，不在市场内打开管理详情", async () => {

@@ -120,7 +120,8 @@ describe('ExternalMarketModal', () => {
     renderModal('skills-skillhub');
 
     await screen.findByRole('checkbox', {name: /演示A/});
-    await userEvent.click(screen.getAllByText('行内预览')[0]);
+    // 目录行元信息行的「详情」按钮展开净化预览面板（原「行内预览」入口合一）
+    await userEvent.click(screen.getAllByRole('button', {name: '详情'})[0]);
     expect(await screen.findByText(/# DEMO-MARKDOWN/)).toBeInTheDocument();
     // 单层 Modal：无 Drawer 角色
     expect(screen.queryByRole('dialog', {name: /详情/})).toBeNull();

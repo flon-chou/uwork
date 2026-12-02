@@ -1,8 +1,20 @@
-import {Alert, Button, Checkbox, Collapse, Empty, Flex, Input, Modal, Pagination, Spin, Tag, Typography, theme} from 'antd';
-import {App} from 'antd';
-import {useQuery} from '@tanstack/react-query';
-import {useState} from 'react';
 import {
+  Alert,
+  App,
+  Button,
+  Checkbox,
+  Flex,
+  Input,
+  Modal,
+  Pagination,
+  Spin,
+  theme,
+  type GlobalToken,
+} from 'antd';
+import {useQuery} from '@tanstack/react-query';
+import {useState, type CSSProperties, type ReactNode} from 'react';
+import {
+  capabilityErrorText,
   previewExternalSkill,
   publishVersion,
   searchExternalSkills,
@@ -10,15 +22,18 @@ import {
   type ExternalSkillItem,
   type ExternalSyncResultItem,
 } from '@/api/catalog';
-import {capabilityErrorText} from '@/api/catalog';
 import {formatApiError} from '@/api/http';
 import CategorySelect from '@/components/capability/CategorySelect';
 import ConfirmChange from '@/components/ConfirmChange';
+import MarketChip from '@/components/market/MarketChip';
+import MarketIconTile from '@/components/market/MarketIconTile';
+import {useThemeMode} from '@/theme/ThemeProvider';
 import McpRegisterModal from './McpRegisterModal';
 import ModelscopeMcpImportModal from './ModelscopeMcpImportModal';
+import '@/theme/market.css';
 
 /**
- * 第三方目录与导入（§3.17 / §7.4）：技能目录为单层 Modal＋行内预览（Collapse 展开），不叠 Drawer；
+ * 第三方目录与导入（§3.17 / §7.4）：技能目录为单层 Modal＋行内预览（详情展开净化纯文本），不叠 Drawer；
  * browse→settings（批次分类单选）→done 逐项结果三态；同步默认落草稿，结果页「发布所选」逐项发布
  * （ConfirmChange 二次确认，失败项不动）。连接器侧注册 MCP 与魔搭导入由专用弹窗承载。
  */
@@ -33,6 +48,35 @@ function newIdempotencyKey(): string {
 }
 
 const PAGE_SIZE = 20;
+
+/** 市场弹窗表面（WdModal 语义槽观感：bg-elevated＋1px 默认描边＋浮层影，居中落位）；
+ * portal 脱离市场根节点，须自持 data-mk-theme 才能解析暗色 --mk-* 变量。 */
+function useMarketModalSurface() {
+  const {token} = theme.useToken();
+  const {resolved} = useThemeMode();
+  return {
+    centered: true,
+    modalRender: (node: ReactNode) => <div data-mk-theme={resolved}>{node}</div>,
+    styles: {
+      container: {
+        background: 'var(--mk-bg-elevated)',
+        border: '1px solid var(--mk-border-default)',
+        boxShadow: token.boxShadowSecondary,
+      },
+    },
+  };
+}
+
+/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
+function sectionCard(token: GlobalToken): CSSProperties {
+  return {
+    background: 'var(--mk-bg-container)',
+    border: '1px solid var(--mk-border-subtle)',
+    borderRadius: 14,
+    padding: token.padding,
+    marginBottom: token.marginMD,
+  };
+}
 
 export default function ExternalMarketModal({
   mode,
@@ -66,6 +110,7 @@ function SkillDirectoryModal({
 }) {
   const {token} = theme.useToken();
   const {message} = App.useApp();
+  const surface = useMarketModalSurface();
   const [keyword, setKeyword] = useState('');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
@@ -162,7 +207,10 @@ function SkillDirectoryModal({
       footer={null}
       onCancel={onClose}
       width={760}
-      destroyOnHidden>
+      destroyOnHidden
+      centered={surface.centered}
+      modalRender={surface.modalRender}
+      styles={surface.styles}>
       {step === 'done' && results !== null ? (
         <ImportResults
           results={results}
@@ -174,21 +222,23 @@ function SkillDirectoryModal({
         />
       ) : step === 'settings' ? (
         <>
-          <Alert
-            type="info"
-            showIcon
-            title={`已选 ${selected.length} 项，导入后默认存为草稿（不会直接上架）`}
-            description="批次分类单选，整批先校验再对成功项落库；导入完成后可在结果页一键发布。"
-          />
-          <Flex align="center" gap={token.marginSM} style={{marginTop: token.marginMD}}>
-            <Typography.Text type="secondary" style={{flexShrink: 0}}>
-              能力类别
-            </Typography.Text>
-            <div style={{flex: 1}}>
-              <CategorySelect kind="skill" value={category} onChange={setCategory} />
-            </div>
-          </Flex>
-          <Flex justify="flex-end" gap={token.marginSM} style={{marginTop: token.marginMD}}>
+          <section style={sectionCard(token)}>
+            <Alert
+              type="info"
+              showIcon
+              title={`已选 ${selected.length} 项，导入后默认存为草稿（不会直接上架）`}
+              description="批次分类单选，整批先校验再对成功项落库；导入完成后可在结果页一键发布。"
+            />
+            <Flex align="center" gap={token.marginSM} style={{marginTop: token.marginMD}}>
+              <span style={{flexShrink: 0, color: 'var(--mk-text-secondary)', fontSize: token.fontSize}}>
+                能力类别
+              </span>
+              <div style={{flex: 1}}>
+                <CategorySelect kind="skill" value={category} onChange={setCategory} />
+              </div>
+            </Flex>
+          </section>
+          <Flex justify="flex-end" gap={token.marginSM}>
             <Button onClick={() => setStep('browse')}>返回目录</Button>
             <Button type="primary" loading={busy} onClick={() => void runImport()}>
               同步所选为草稿
@@ -220,76 +270,52 @@ function SkillDirectoryModal({
               <Spin />
             </div>
           ) : items.length === 0 ? (
-            <Empty description="无匹配条目" />
+            <div style={{color: 'var(--mk-text-tertiary)', textAlign: 'center', padding: token.paddingLG}}>
+              无匹配条目
+            </div>
           ) : (
             <>
-              <Checkbox.Group
-                style={{display: 'block'}}
-                value={selected}
-                onChange={values => setSelected(values.map(String))}>
-                {items.map(item => (
-                  <div
-                    key={item.external_id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'flex-start',
-                      gap: token.marginSM,
-                      paddingBlock: token.marginXS,
-                    }}>
-                    <Checkbox
-                      value={item.external_id}
-                      disabled={item.exists}
-                      aria-label={item.display_name}>
-                      <span />
-                    </Checkbox>
-                    <div style={{minWidth: 0, flex: 1}}>
-                      <Typography.Text strong>
-                        {item.display_name}
-                        {item.exists && <Tag style={{marginLeft: token.marginXS}}>已存在（禁选）</Tag>}
-                      </Typography.Text>
-                      <div>
-                        <Typography.Text type="secondary">
-                          {`${item.publisher ?? ''}${item.license ? ` · ${item.license}` : ''}`}
-                        </Typography.Text>
-                      </div>
-                      <Collapse
-                        ghost
-                        activeKey={previewKey === item.external_id ? [item.external_id] : []}
-                        onChange={() => setPreviewKey(
+              <section style={sectionCard(token)}>
+                <div
+                  className="mk-scroll"
+                  style={{maxHeight: '46vh', overflowY: 'auto'}}>
+                  <Checkbox.Group
+                    style={{display: 'block', width: '100%'}}
+                    value={selected}
+                    onChange={values => setSelected(values.map(String))}>
+                    {items.map(item => (
+                      <DirectoryRow
+                        key={item.external_id}
+                        item={item}
+                        source={skillsSource}
+                        expanded={previewKey === item.external_id}
+                        onTogglePreview={() => setPreviewKey(
                           previewKey === item.external_id ? null : item.external_id)}
-                        items={[{
-                          key: item.external_id,
-                          label: '行内预览',
-                          children: (
-                            <InlinePreview
-                              source={skillsSource}
-                              externalId={item.external_id}
-                            />
-                          ),
-                        }]}
                       />
-                    </div>
+                    ))}
+                  </Checkbox.Group>
+                </div>
+                {total > PAGE_SIZE && (
+                  <div className="mk-pagination">
+                    <Pagination
+                      current={page}
+                      pageSize={PAGE_SIZE}
+                      total={total}
+                      showSizeChanger={false}
+                      onChange={next => setPage(next)}
+                    />
                   </div>
-                ))}
-              </Checkbox.Group>
-              {total > PAGE_SIZE && (
-                <Pagination
-                  current={page}
-                  pageSize={PAGE_SIZE}
-                  total={total}
-                  showSizeChanger={false}
-                  onChange={next => setPage(next)}
-                  style={{marginTop: token.marginMD}}
-                />
-              )}
-              <Button
-                block
-                type="primary"
-                disabled={selected.length === 0 || busy}
-                onClick={() => setStep('settings')}
-                style={{marginTop: token.marginMD}}>
-                下一步：导入设置
-              </Button>
+                )}
+              </section>
+              <Flex justify="flex-end" gap={token.marginSM}>
+                <Button onClick={onClose}>取消</Button>
+                <Button
+                  type="primary"
+                  disabled={selected.length === 0 || busy}
+                  onClick={() => setStep('settings')}>
+                  下一步：导入设置
+                </Button>
+              </Flex>
             </>
           )}
         </>
@@ -309,7 +335,94 @@ function SkillDirectoryModal({
   );
 }
 
-/** 行内预览（Collapse 展开；SKILL.md 原文仅以纯文本展示，不渲染 HTML、前端不执行）。 */
+/** 目录行：图标砖＋可读名（ID 小字次要）＋标签 chips＋两行描述＋元信息行（详情展开净化预览）。 */
+function DirectoryRow({
+  item,
+  source,
+  expanded,
+  onTogglePreview,
+}: {
+  item: ExternalSkillItem;
+  source: 'skillhub' | 'modelscope';
+  expanded: boolean;
+  onTogglePreview: () => void;
+}) {
+  const {token} = theme.useToken();
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: token.marginSM,
+        paddingBlock: token.paddingSM,
+        borderBottom: '1px solid var(--mk-border-subtle)',
+      }}>
+      <Checkbox
+        value={item.external_id}
+        disabled={item.exists}
+        aria-label={item.display_name}
+        style={{marginTop: token.marginXXS}}
+      />
+      <MarketIconTile iconKey={item.icon_key} name={item.display_name} />
+      <div style={{minWidth: 0, flex: 1}}>
+        <div style={{display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: token.marginXS}}>
+          <span
+            title={item.display_name}
+            style={{
+              minWidth: 0,
+              overflow: 'hidden',
+              color: 'var(--mk-text-primary)',
+              fontSize: token.fontSize,
+              fontWeight: token.fontWeightStrong,
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}>
+            {item.display_name}
+          </span>
+          {item.version && <MarketChip tone="muted">v{item.version}</MarketChip>}
+          {item.license && <MarketChip tone="neutral">{item.license}</MarketChip>}
+          {item.exists && <MarketChip tone="warning">已存在（禁选）</MarketChip>}
+        </div>
+        <p className="mk-card-desc" title={item.summary ?? undefined}>
+          {item.summary ?? '暂无简介'}
+        </p>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: token.marginXXS,
+            color: 'var(--mk-text-tertiary)',
+            fontSize: token.fontSizeSM,
+          }}>
+          <span>@{item.publisher ?? '未知来源'}</span>
+          <span>·</span>
+          <span>{item.external_id}</span>
+          <span>·</span>
+          <span>下载 {item.downloads ?? 0}</span>
+          <Button type="link" size="small" aria-expanded={expanded} onClick={onTogglePreview}>
+            {expanded ? '收起' : '详情'}
+          </Button>
+        </div>
+        {expanded && (
+          <div
+            style={{
+              marginTop: token.marginXS,
+              padding: token.paddingSM,
+              background: 'var(--mk-bg-subtle)',
+              borderRadius: token.borderRadius,
+              maxHeight: 220,
+              overflow: 'auto',
+            }}>
+            <InlinePreview source={source} externalId={item.external_id} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 行内预览（SKILL.md 原文仅以纯文本展示，不渲染 HTML、前端不执行）。 */
 function InlinePreview({source, externalId}: {source: 'skillhub' | 'modelscope'; externalId: string}) {
   const {token} = theme.useToken();
   const preview = useQuery({
@@ -322,16 +435,16 @@ function InlinePreview({source, externalId}: {source: 'skillhub' | 'modelscope';
   }
   if (preview.isError) {
     return (
-      <Typography.Text type="warning">
+      <span style={{color: 'var(--mk-warning-fg)', fontSize: token.fontSizeSM}}>
         {formatApiError(preview.error, '预览加载失败').detail}
-      </Typography.Text>
+      </span>
     );
   }
   return (
-    <div style={{whiteSpace: 'pre-wrap', maxHeight: 240, overflow: 'auto'}}>
-      <Typography.Text style={{fontSize: token.fontSizeSM}}>
+    <div style={{whiteSpace: 'pre-wrap'}}>
+      <span style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
         {preview.data?.skill_md ?? '（无 SKILL.md）'}
-      </Typography.Text>
+      </span>
     </div>
   );
 }
@@ -352,6 +465,7 @@ function ImportResults({
   onBack: () => void;
   onClose: () => void;
 }) {
+  const {token} = theme.useToken();
   return (
     <>
       <Alert
@@ -361,42 +475,53 @@ function ImportResults({
           + `${results.filter(item => item.status === 'failed').length} 项失败（已成功草稿保留，`
           + `默认未发布）`}
       />
-      <div style={{marginTop: 16}}>
-        {results.map(item => (
-          <div key={item.external_id} style={{marginBottom: 8}}>
-            <Typography.Text strong>
-              {item.external_id}
-            </Typography.Text>
-            {item.status === 'succeeded' ? (
-              <>
-                <Tag color="success" style={{marginLeft: 8}}>成功</Tag>
-                <Typography.Text type="secondary">
-                  {item.capability_id}{item.version ? ` · v${item.version}` : ''}
-                </Typography.Text>
-                {item.warning && (
-                  <Typography.Text type="warning" style={{marginLeft: 8}}>
-                    {item.warning}
-                  </Typography.Text>
-                )}
-                {publishState[item.external_id] === 'published' && (
-                  <Tag color="success" style={{marginLeft: 8}}>已发布</Tag>
-                )}
-                {publishState[item.external_id] === 'failed' && (
-                  <Tag color="error" style={{marginLeft: 8}}>发布失败</Tag>
-                )}
-              </>
-            ) : (
-              <>
-                <Tag color="error" style={{marginLeft: 8}}>失败</Tag>
-                <Typography.Text type="secondary">
-                  {capabilityErrorText(item.error_code, item.error)}
-                </Typography.Text>
-              </>
-            )}
-          </div>
-        ))}
-      </div>
-      <Flex justify="flex-end" gap={8}>
+      <section style={{...sectionCard(token), marginTop: token.marginMD}}>
+        <div className="mk-scroll" style={{maxHeight: '40vh', overflowY: 'auto'}}>
+          {results.map(item => (
+            <div
+              key={item.external_id}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: token.marginXS,
+                paddingBlock: token.marginXS,
+                borderBottom: '1px solid var(--mk-border-subtle)',
+              }}>
+              <span style={{color: 'var(--mk-text-primary)', fontWeight: token.fontWeightStrong}}>
+                {item.external_id}
+              </span>
+              {item.status === 'succeeded' ? (
+                <>
+                  <MarketChip tone="success">成功</MarketChip>
+                  <span style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
+                    {item.capability_id}{item.version ? ` · v${item.version}` : ''}
+                  </span>
+                  {item.warning && (
+                    <span style={{color: 'var(--mk-warning-fg)', fontSize: token.fontSizeSM}}>
+                      {item.warning}
+                    </span>
+                  )}
+                  {publishState[item.external_id] === 'published' && (
+                    <MarketChip tone="success">已发布</MarketChip>
+                  )}
+                  {publishState[item.external_id] === 'failed' && (
+                    <MarketChip tone="error">发布失败</MarketChip>
+                  )}
+                </>
+              ) : (
+                <>
+                  <MarketChip tone="error">失败</MarketChip>
+                  <span style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
+                    {capabilityErrorText(item.error_code, item.error)}
+                  </span>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+      <Flex justify="flex-end" gap={token.marginSM}>
         <Button onClick={onBack}>返回目录</Button>
         <Button
           type="primary"

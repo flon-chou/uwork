@@ -36,14 +36,15 @@ function renderCard(item: Capability, handlers: {onOpen?: () => void; onUpload?:
 }
 
 describe('CapabilityCards', () => {
-  it('卡片渲染 36px 图标砖：无 icon_key 时回退名称首字符', () => {
+  it('卡片渲染 36px 图标砖：无 icon_key 时回退类型默认图标（禁文字图标，UI-15）', () => {
     renderCard(capability);
 
     const tile = document.querySelector('.mk-icon-tile');
     expect(tile).not.toBeNull();
-    // 注册表无资产时回退首字符，不出现远程 <img>
+    // 资产读取面无资产时回退类型默认图标：不出现远程 <img>、无首字符文字
     expect(tile!.querySelector('img')).toBeNull();
-    expect(tile!.textContent).toBe('档');
+    expect(tile!.textContent).toBe('');
+    expect(tile!.querySelector('.anticon')).not.toBeNull();
   });
 
   it('卡片层次＝图标砖→标题按钮→标签行→两行描述→元信息/操作', () => {

@@ -1,6 +1,6 @@
 // 能力管理面 API（§3.17 登记；US-PLT-02/03 console 半边）。
 
-import {request} from './http';
+import {ApiRequestError, accessToken, request} from './http';
 
 export type CapabilityKind = 'skill' | 'connector' | 'plugin';
 export type CapabilityStatus = 'draft' | 'published' | 'retired';
@@ -44,6 +44,8 @@ export interface Capability extends CapabilitySource {
   display_name: string;
   summary?: string | null;
   status: CapabilityStatus;
+  /** 能力级图标键（V15；只命中本地动态注册表，禁远程 URL）。 */
+  icon_key?: string | null;
   /** 分类字典 code（V13 新增列；空＝未分类）。 */
   category_code?: string | null;
   /** 「需授权」标记（仅连接器：connector.json 的 key_ref 清单非空；服务端上传扫描落列）。 */
@@ -544,4 +546,29 @@ export function publishSkillDraft(
     method: 'POST',
     body: {version, changelog},
   });
+}
+
+// ---- 图标 API（§3.17 capability-icons；A-3/D4/D5，2026-12-02） ----
+
+/** 图标上传（multipart image；png/jpg/svg＋服务端上限校验）→ icon_key。 */
+export function uploadCapabilityIcon(file: File): Promise<{icon_key: string}> {
+  const form = new FormData();
+  form.append('file', file, file.name);
+  return request('/api/v1/admin/capability-icons', {method: 'POST', rawBody: form});
+}
+
+/** 图标资产读取面路径（icon_key 只拼本地端点，禁远程 URL）。 */
+export function capabilityIconAssetPath(iconKey: string): string {
+  return `/api/v1/capability-icons/${encodeURIComponent(iconKey)}`;
+}
+
+/** 图标资产取回（登录态；返回 object URL 供 <img> 使用，失败抛 ApiRequestError）。 */
+export async function fetchCapabilityIconObjectUrl(iconKey: string): Promise<string> {
+  const token = accessToken();
+  const headers: Record<string, string> = token ? {Authorization: `Bearer ${token}`} : {};
+  const response = await fetch(capabilityIconAssetPath(iconKey), {headers});
+  if (!response.ok) {
+    throw new ApiRequestError({status: response.status});
+  }
+  return URL.createObjectURL(await response.blob());
 }

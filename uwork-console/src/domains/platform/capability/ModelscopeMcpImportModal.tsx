@@ -265,7 +265,8 @@ function DirectoryRow({
         aria-label={name}
         style={{marginTop: token.marginXXS}}
       />
-      <MarketIconTile iconKey={item.icon_key} name={name} />
+      {/* A-3 收敛：图标砖委托 CapabilityIcon；魔搭 MCP 条目按连接器类型回退 */}
+      <MarketIconTile iconKey={item.icon_key} name={name} kind="connector" />
       <div style={{minWidth: 0, flex: 1}}>
         <div style={{display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: token.marginXS}}>
           <span

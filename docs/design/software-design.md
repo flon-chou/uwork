@@ -1493,7 +1493,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 
 `LocalWorkspaceManager(basedir, isolation, default_mcps, skill_paths, ttl)` 的 `skill_paths` 参数即官方「技能固定目录」机制：构造时把列表内目录的技能种子拷入工作区 `skills/.seed`，Agent 首次技能调用经分区装载整拷到 `skills/{agent_id}`（AgentScope 2.0.9：`app/workspace_manager/_local_workspace_manager.py:24-56`、`workspace/_local_workspace.py:164-281`；技能识别 `SKILL.md` frontmatter，`skill/_local_loader.py:16`）。2.0.12 已复核 `skill_paths`/`default_mcps` 形参面仍在，且官方把 `SKILL.md` 统一按 `utf-8-sig` 读、frontmatter 校验下沉到共享安装器；旧行号不得沿用为 2.0.12 行号（见 [research-kernel-upgrade-2.0.12-2026-11.md](../reports/research-kernel-upgrade-2.0.12-2026-11.md)）。
 
-**装配输入**：先以账号启用单源（§3.11.1）、物理安装状态、授权状态与组织策略求交集，再按每个合格 `capability_id` 的**具体目录**构造输入。不得只传设备/账号两个全根后声称完成过滤；全根播种会把未启用能力一起复制。每轮使用固定快照，启停/授权撤销后经官方公开装配/移除 API 撤销工作区中既有播种副本与 Agent 副本，再于下一轮重建快照，不能只过滤下次输入而留旧副本可调用。装配输入不得仅内核启动快照（2026-12-02 D11）：安装/启用/停用/卸载须经官方公开 `add_skill`/`remove_skill`/`add_mcp`/移除 MCP 对既有工作区增量维护并兑现「下一轮生效」，启动 `skill_paths` 仅作新工作区播种面；装配前校验（启用清单含未安装即拒 `CAPABILITY_NOT_INSTALLED`）接入生产路径。
+**装配输入**：先以账号启用单源（§3.11.1）、物理安装状态、授权状态与组织策略求交集，再按每个合格 `capability_id` 的**具体目录**构造输入。不得只传设备/账号两个全根后声称完成过滤；全根播种会把未启用能力一起复制。每轮使用固定快照，启停/授权撤销后经官方公开装配/移除 API 撤销工作区中既有播种副本与 Agent 副本，再于下一轮重建快照，不能只过滤下次输入而留旧副本可调用。装配输入不得仅内核启动快照（2026-12-02 D11）：安装/启用/停用/卸载须经官方公开 `add_skill`/`remove_skill`/`add_mcp`/移除 MCP 对既有工作区增量维护并兑现「下一轮生效」，启动 `skill_paths` 仅作新工作区播种面；装配前校验（启用清单含未安装即拒 `CAPABILITY_NOT_INSTALLED`）接入生产路径。**账号级变更锁（R2 M2）**：账号运行时以单一 `asyncio.Lock` 串行安装/启停/卸载；各变更在锁内复核启用集合与安装实体后再装配，卸载按事前元数据强制撤销，避免「先检查后变更」竞态。
 
 **实现前验证（未核证，不是官方 API 承诺）**：锁定版本的 `skill_paths` 是否支持逐能力目录、公开 API 如何移除已播种/已装载副本、TTL 缓存如何驱逐，必须用双能力负例取证。若公开路径粒度不满足，暂停该装配方案并回评官方支持方式；不虚构函数名、不扫描后私改官方私有存储、不 fork。连接器同样仅按合格能力逐项构造官方配置；撤销权限立即阻止新的工具执行，既有副本的重建不延迟云端守卫。
 
@@ -1631,7 +1631,9 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 - 固定目录（技能/连接器/插件）**任何凭证不落盘**：连接器清单只存 `key_ref`（OS 钥匙串条目引用）；运行时由适配器从钥匙串取。
 - 官方 `CredentialRecord` 已实证明文落本地库（§1.4）：禁用官方明文存储。网关凭证只存占位串，真实令牌由 `RuntimeAuthState` 在构造模型时解析；连接器凭证仍按 OS 钥匙串引用。
 - **key_ref 格式**：逻辑引用固定为 `uwork:connector:{capability_id}:{credential_key}`；`credential_key` 仅允许 `^[A-Z][A-Z0-9_]{0,63}$`。实际钥匙串条目由主进程按 `account_id + device_id + key_ref` 隔离，包内不出现账号或设备标识。`env_key_refs/headers_key_refs` 为 **name→key_ref 的 JSON 对象映射**（环境变量名/请求头名 → key_ref），**不得为 key_ref 字符串数组**（2026-12-02 纠错：服务端生成与内核解析同锚，数组形态在内核扫描面拒 `CONNECTOR_MANIFEST_INVALID`）。**钥匙串载体（2026-12-02 D12）**：主进程 Electron `safeStorage`（OS 级加密，BYOK 先例）按 `account_id + device_id + key_ref` 隔离存储；OS 原生钥匙串条目为演进位。
-- **授权状态**：`missing`（未授权）、`configured`（已授权且可用）、`invalid`（凭证无效或过期）。撤销密钥后回到 `missing`；轮换覆盖同一 key_ref，不改能力包版本。授权界面只展示键名、用途、状态与更新时间，永不回显值。
+- **授权状态**：`missing`（未授权）、`configured`（已授权且可用）、`invalid`（凭证无效/过期／本机密文不可读／设备绑定不一致）。撤销密钥后回到 `missing`；轮换覆盖同一 key_ref，不改能力包版本。授权界面只展示键名、用途、状态与更新时间，永不回显值。
+- **凭证存储同步与设备绑定（R2）**：safeStorage 密文载荷含 `device_id`＋`pending_push`（待补推标记）；录入/轮换/撤销后全量推送内核，推送失败持久化 `pending_push=true`，内核就绪或下次变更自动补推、补推成功清除标记；设备不一致＝`invalid` 且**禁推送**，撤销返回 `409 SECURE_STORAGE_DEVICE_MISMATCH`（须重新授权覆盖；录入/重新授权可用当前设备覆盖不可信密文，不按本机撤销处理）。
+- **可选凭证（R2 M5）**：`credential_keys.is_required=false` 的键缺失**不阻断装配**，注入时省略该 env/header（不注入空值冒充成功）；未声明元数据的键保守按必填处理。
 - **跳过授权**：允许安装和启用，但调用时返回 `CONNECTOR_AUTHORIZATION_MISSING`，不静默降级、不注入空值冒充成功。
 - **发布前置 blocker**：第三方 MCP 导入在客户端钥匙串桥、授权界面与主进程 `secret_fetch` 注入链路完成前不得开放可用入口；仅生成 key_ref 不等于连接器已可用。
 
@@ -1791,8 +1793,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | POST | `/api/v1/admin/capabilities/{id}/draft/revert` | published→草稿基线：解最新 published 版本制品回工作区 |
 | POST | `/api/v1/admin/capabilities/{id}/draft/publish` | `version/changelog?`：读工作区→建包→扫描→签名→draft 版本→发布→清草稿；SemVer 严格递增；扫描/签名失败不清草稿 |
 | PUT | `/api/v1/admin/capabilities/{id}/info` | 编辑信息：仅能力级 `display_name/summary/category_code/icon_key`（icon_key 须命中注册表，D5）；身份锚点（capability_id/kind/publisher/manifest）禁改 |
-| DELETE | `/api/v1/admin/capabilities/{id}` | 能力删除（D3）：纯草稿（无 published 版本）可物理删＝能力行＋草稿工作区＋draft 制品；含 published 版本须先下架再删＝目录行＋版本行＋制品文件；不触碰客户端已安装实体；写审计（元数据级）；前置不满足拒 `CAPABILITY_DELETE_STATE_INVALID` |
-| POST | `/api/v1/admin/capability-icons` | 图标上传（multipart image，D4）：png/jpg/svg；技术安全界（2026-12-02 口径化登记）：体积 1B–512KB、栅格单边 ≤1024px（SVG 矢量不设像素上限、体积同口径）、SVG 拒活动内容（script/事件属性/javascript:）；校验通过→落 ArtifactStore icons/ 相对键＋注册 `business_capability_icon`→回 `icon_key`；非法拒 `CAPABILITY_ICON_UPLOAD_INVALID` |
+| DELETE | `/api/v1/admin/capabilities/{id}` | 能力删除（D3）：前置看**能力级 status**（draft/retired 可删、published 拒 409 `CAPABILITY_DELETE_STATE_INVALID`）并在 M3 能力行锁事务内重读；物理删＝版本行＋能力行＋制品＋草稿工作区；不触碰客户端已安装实体；写审计（元数据级）；制品清理失败逐项 warning（行已删、另行对账）。**当前不要求全部版本退役**（并发口径与待裁决见下） |
+| POST | `/api/v1/admin/capability-icons` | 图标上传（multipart image，D4）：png/jpg/svg；技术安全界（2026-12-02 口径化登记）：体积 1B–512KB、栅格单边 ≤1024px（SVG 矢量不设像素上限、体积同口径）、SVG 严格 XML/元素/属性白名单校验（禁 DOCTYPE/外部实体/script/style/image/foreignObject/a/animate/事件属性/style 属性/外部引用；以拒绝方式执行、不改写字节，R1）；校验通过→落 ArtifactStore icons/ 相对键＋注册 `business_capability_icon`→回 `icon_key`；非法拒 `CAPABILITY_ICON_UPLOAD_INVALID` |
 | GET | `/api/v1/capability-icons/{key}` | 图标资产读取面（登录态，三端同源消费）：已发布能力图标消费面可读；仅草稿引用的图标仅运营可见；未注册键 404；响应带 `X-Content-Type-Options: nosniff` 与沙箱 `Content-Security-Policy: default-src 'none'; sandbox`（2026-12-02 R1 登记：直接打开图标 URL 不执行脚本、不加载外部资源） |
 | POST | `/api/v1/admin/capabilities/{id}/draft/files/upload` | 草稿二进制单文件上传（multipart file＋path，D7）：字节无损写工作区（复用扩展名白名单与路径越界校验）；文件夹上传由前端逐文件调本端点；仅草稿态 |
 
@@ -1803,6 +1805,10 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 > **图标与来源**：`icon_key` 只命中本地图标注册表（动态表 `business_capability_icon`，V15），禁远程 URL；卡片图标解析顺序为 能力级 `icon_key` → 版本 `capability_json.icon_key` → 已知发布者品牌图标 → 类型默认图标（2026-12-02 D1/D5，禁文字图标）。来源真源为能力级 `source_type/source_external_id/source_url/source_license/upstream_version/last_synced_at`，`(source_type,source_external_id)` 唯一；`(kind,publisher,display_name)` 唯一，重复导入拒绝覆盖。
 >
 > **凭证边界**：平台运营端只管理插件、技能、连接器及其非敏感配置；连接器密钥全部走客户端 OS 钥匙串。同步/导入请求、`capability.json`、响应、日志与审计均不得包含凭证值，只允许 `env_key_refs/headers_key_refs`。key_ref 格式与授权生命周期见 §3.10；客户端钥匙串桥未完成前，连接器第三方入口保持 blocker。
+>
+> **上游请求 SSRF 边界（R1）**：来源代理目标主机须命中部署配置 `uwork.capability.sources.allowed-hosts`（政务内网镜像显式放行），回环地址仅在 `allow-loopback=true` 时放行（默认 false）；重定向手动跟随（最多 5 跳），每一跳重新校验目标，前端不直连外部域名。
+>
+> **删除与发布并发口径（R2 M3）**：上传/发布/删除共用能力行 `SELECT … FOR UPDATE` 锁并在锁内重读。串行结局：①删除先获锁→行删除，后发布/上传得 `CAPABILITY_NOT_FOUND`；②发布先获锁→版本 draft/retired→published（能力级仅 draft→published，**retired 保持 retired**），后删除按能力级 retired 仍可删该版本。**当前删除只判能力级 status、不要求全部版本退役**。是否加严「全部版本须 retired」或「retired 能力再发布应恢复能力级 published」＝**待裁决**；本次只登记现状，不改语义。
 >
 > **幂等与结果**：同步/导入请求必须携带 `Idempotency-Key`，服务端按“操作者 + key”写入 `business_capability_import_request`。请求哈希为去除 `Idempotency-Key` 后的规范化 JSON 的 SHA-256：对象键按字典序、数组保序、UTF-8、无空白；请求体不得含凭证值。同 key 同请求哈希返回首次结果；同 key 不同哈希返回 `CAPABILITY_IDEMPOTENCY_CONFLICT`；处理中重复请求返回 `CAPABILITY_IMPORT_IN_PROGRESS`。逐项独立事务，单项失败不中断整批；响应逐项给出 `success/error/warning`，已成功草稿按真实状态保留。
 
@@ -1826,6 +1832,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | POST | `/v1/connector-secrets/spawn-env` | stdio spawn-env 间接层取数（已实施，见下）：启动器凭一次性 spawn 令牌＋内核票据换 `{command, args, env}` 内存副本；令牌单次消费＋短 TTL；凭证值不落盘 |
 
 **装配运行时增量与卸载影响面（2026-12-02 D11）**：安装/启用成功后经官方公开 `add_skill`（技能）/`add_mcp`（连接器，`ConnectorDirectory.scan`→`build_clients` 产物）把合格能力注入既有工作区；停用/卸载经 `remove_skill`/移除 MCP 撤销播种与 Agent 副本（本地模式全量撤销；沙箱模式种子模板无公开移除面，新实例经新启用集播种收敛，边界如实披露）。连接器装配按启用∩安装∩组织策略交集逐能力构造，凭证运行时经钥匙串取数器注入（http 经 `set_runtime_headers`，stdio 更新触发进程重建）。卸载前内核校验 `references_json` 引用影响面并在确认文案展示；卸载后云端启用偏好中的该 ID 由客户端读取时按未安装/已失效收敛，不静默装配。装配前校验（`build_or_raise`）接入生产路径。
+
+**账号级变更锁（R2 M2）**：`app` 创建单一 `asyncio.Lock` 并注入安装/卸载/启停路由；安装、启停、卸载串行执行，锁内复核启用集合与安装实体后再装配；卸载按事前元数据强制撤销（避免卸载后实体已清空而找不到副本漏撤销）。
 
 **连接器凭证钥匙串桥（C2 已实施；2026-12-02 登记）**：主进程为凭证唯一真源（Electron safeStorage 密文落 userData `connector-secrets/{account_id}.enc`，载荷含 device_id＋key_ref 条目，按 account＋device＋key_ref 隔离；安全存储不可用不落盘、拒明文）；渲染层经 preload `capabilities:secrets:list/set/revoke` 只见键名/用途/授权三态（missing/configured/invalid）与更新时间，零回显；变更即全量推送内核内存（PUT /v1/connector-secrets），内核就绪补推。内核 `ConnectorSecretStore` 仅内存副本；http 经官方 `set_runtime_headers` 注入活实例（不入 `.mcp` 持久化）；缺授权拒装配报 `CONNECTOR_AUTHORIZATION_MISSING`（§4.6 复用）。错误码（本节登记）：`CONNECTOR_SECRET_INJECTION_UNSUPPORTED`（仅未注内核地址的构造面：stdio 声明凭证而间接层不可用，装配面逐项 fail-closed 上报，不静默注入；产品装配面已走启动器间接层）。
 

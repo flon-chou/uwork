@@ -38,6 +38,7 @@ from uwork_kernel.connector_secrets import (
     CONNECTOR_AUTHORIZATION_MISSING,
     ConnectorSecretError,
     missing_key_refs,
+    required_key_refs,
     runtime_headers,
 )
 
@@ -129,19 +130,27 @@ class ConnectorRuntime:
         return eligible, errors
 
     def spawn_payload(self, capability_id: str) -> dict[str, object]:
-        """spawn-env 取数（启动器已消费令牌）：真实命令＋凭证 env 内存副本。"""
+        """spawn-env 取数（启动器已消费令牌）：真实命令＋凭证 env 内存副本。
+
+        M5：必填缺失拒绝交换；可选键未配置即省略该 env（不注入空值冒充授权）。
+        """
         spec = self._specs.get(capability_id)
         if spec is None or spec.mcp_type != "stdio" or not spec.command:
             raise SpawnEnvDenied("连接器不可用或非 stdio")
+        required = required_key_refs(spec)
         env: dict[str, str] = {}
         for name, ref in spec.env_key_refs.items():
             if self._secret_fetch is None:
-                raise SpawnEnvDenied(
-                    "连接器凭证未授权", code=CONNECTOR_AUTHORIZATION_MISSING)
+                if ref in required:
+                    raise SpawnEnvDenied(
+                        "连接器凭证未授权", code=CONNECTOR_AUTHORIZATION_MISSING)
+                continue
             try:
                 env[name] = self._secret_fetch(ref)
             except ConnectorSecretError as exc:
-                raise SpawnEnvDenied(exc.message, code=exc.code) from exc
+                if ref in required:
+                    raise SpawnEnvDenied(exc.message, code=exc.code) from exc
+                continue
         return {"command": spec.command, "args": list(spec.args), "env": env}
 
     async def _add(self, workspace: LocalWorkspace, agent_id: str, session_id: str,

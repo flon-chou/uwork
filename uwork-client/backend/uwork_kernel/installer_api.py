@@ -11,6 +11,7 @@ cache/ 后交内核（§3.18 语义的实现分工）。2026-12-02 D11：安装�
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import json
@@ -21,13 +22,8 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from uwork_kernel.capability_assembly import (
-    PrefGet,
-    PrefPut,
-    RuntimeAssembly,
-    drop_cached_enabled,
-    write_preference_cache,
-)
+from uwork_kernel.capability_assembly import RuntimeAssembly, skill_name_of
+from uwork_kernel.capability_prefs import PrefGet, PrefPut
 from uwork_kernel.custom_capability import (
     CAPABILITY_AGENT_CONFIRM_REQUIRED,
     CAPABILITY_CUSTOM_INVALID,
@@ -51,6 +47,11 @@ from uwork_kernel.installer_guard import (
     CAPABILITY_SIGNATURE_REQUIRED,
 )
 from uwork_kernel.installer_recover import reconcile
+from uwork_kernel.installer_views import (
+    converge_enabled,
+    list_operations_view,
+    uninstall_impact_view,
+)
 
 
 class InstallPayload(BaseModel):
@@ -108,70 +109,44 @@ def list_installed_view(installer: CapabilityInstaller) -> list[dict[str, object
     ]
 
 
-def list_operations_view(installer: CapabilityInstaller) -> list[dict[str, object]]:
-    """安装操作对账视图（§3.18 GET /v1/capabilities/operations；§3.7 恢复状态面）。"""
-    with contextlib.closing(installer.db_connect()) as conn:
-        conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            "SELECT id, capability_id, operation_type, stage, target_version,"
-            " previous_version, target_path, staging_path, backup_path, error,"
-            " created_at, updated_at, finished_at"
-            " FROM business_capability_install_operation"
-            " WHERE scope=? ORDER BY created_at",
-            (installer.scope,),
-        ).fetchall()
-    return [
-        {
-            **{k: str(r[k]) for k in (
-                "id", "capability_id", "operation_type", "stage", "target_version",
-                "target_path", "staging_path", "created_at", "updated_at")},
-            "previous_version": r["previous_version"],
-            "backup_path": r["backup_path"],
-            "error": r["error"],
-            "finished_at": r["finished_at"],
-        }
-        for r in rows
-    ]
-
-
-def uninstall_impact_view(installer: CapabilityInstaller,
-                          capability_id: str) -> list[dict[str, object]]:
-    """卸载影响面（§3.9/§3.18）：references_json 中 plugin/expert 引用（direct 不算）。"""
-    with contextlib.closing(installer.db_connect()) as conn:
-        conn.row_factory = sqlite3.Row
-        row = conn.execute(
-            "SELECT references_json FROM business_capability_install"
-            " WHERE scope=? AND capability_id=? AND status!='uninstalled'"
-            " AND deleted_at IS NULL", (installer.scope, capability_id)).fetchone()
+async def _removal_metadata(
+        installer: CapabilityInstaller, capability_id: str) -> dict[str, object]:
+    """M1：卸载前保存元数据（kind/目录/技能名；实体删除后据此强制撤销副本）。"""
+    row = next((item for item in list_installed_view(installer)
+                if str(item["capability_id"]) == capability_id), None)
     if row is None:
         raise InstallError(CAPABILITY_NOT_INSTALLED, f"能力未安装：{capability_id}")
-    refs = json.loads(str(row["references_json"]))
-    return [ref for ref in refs
-            if isinstance(ref, dict) and ref.get("kind") in ("plugin", "expert")]
+    directory = str(row["directory"])
+    kind = str(row["kind"])
+    skill_name = None
+    if kind == "skill" and Path(directory).is_dir():
+        skill_name = await skill_name_of(Path(directory))
+    return {"kind": kind, "directory": directory, "skill_name": skill_name}
 
 
-def converge_enabled(account_dir: Path, capability_id: str, *,
-                     pref_get: PrefGet | None = None, pref_put: PrefPut | None = None,
-                     token: str = "") -> dict[str, object]:
-    """卸载后启用偏好失效 ID 收敛（§3.18 D11）：本地缓存必收敛；云端可达则回写。
+async def _revoke_removed(
+        runtime: RuntimeAssembly, capability_id: str,
+        metadata: dict[str, object]) -> dict[str, object]:
+    """M1：卸载后按元数据强制撤销；失败重试一次，仍失败如实上报（不静默成功）。"""
 
-    云端不可达不静默丢失：本地已收敛、preference_synced=false 并附原因。
-    """
-    local = drop_cached_enabled(account_dir, capability_id)
-    if pref_get is None or pref_put is None or not token:
-        return {"enabled_converged": local, "preference_synced": False}
+    async def revoke() -> dict[str, object]:
+        return await runtime.apply_disabled(
+            capability_id,
+            kind=str(metadata["kind"]),
+            directory=str(metadata["directory"]),
+            skill_name=(str(metadata["skill_name"])
+                        if metadata["skill_name"] is not None else None),
+        )
+
     try:
-        raw = pref_get(token).get("enabled_capability_ids", [])
-        enabled = [str(x) for x in raw] if isinstance(raw, list) else []
-        if capability_id not in enabled:
-            return {"enabled_converged": local, "preference_synced": True}
-        result = pref_put(token, {"enabled_capability_ids": [
-            item for item in enabled if item != capability_id]})
-        write_preference_cache(account_dir, result)
-        return {"enabled_converged": True, "preference_synced": True}
-    except (OSError, ValueError) as exc:
-        return {"enabled_converged": local, "preference_synced": False,
-                "error": f"云端偏好同步失败（本地已收敛，待下次同步）：{exc}"}
+        return await revoke()
+    except Exception:
+        try:
+            return await revoke()  # remove_skill 幂等：重试一次
+        except Exception as retry_error:
+            return {"revoked": [], "errors": [{
+                "capability_id": capability_id,
+                "message": f"卸载后撤销失败（已重试）：{retry_error}"}]}
 
 
 def build_installer_router(
@@ -185,8 +160,12 @@ def build_installer_router(
     pref_get: PrefGet | None = None,
     pref_put: PrefPut | None = None,
     token_provider: Callable[[], str] | None = None,
+    mutation_lock: asyncio.Lock | None = None,
 ) -> APIRouter:
-    """泳道 b 能力安装路由（§3.18 登记；账号运行时挂接，票据鉴权复用壳层）。"""
+    """泳道 b 能力安装路由（§3.18 登记；账号运行时挂接，票据鉴权复用壳层）。
+
+    M2：安装/卸载与启停共享账号级变更锁（app 注入同一把），锁内复核启用集合再装配。
+    """
 
     if before_install is None:
         def before_install() -> None:  # §3.7：每次安装前对账（默认接线；M-5 双库）
@@ -206,6 +185,7 @@ def build_installer_router(
             before_install=before_install,
         )
     router = APIRouter()
+    lock = mutation_lock if mutation_lock is not None else asyncio.Lock()
 
     def _installer(scope: str) -> CapabilityInstaller:
         installer = installers.get(scope)
@@ -246,66 +226,71 @@ def build_installer_router(
 
     @router.post("/v1/capabilities/install")
     async def install_capability(payload: InstallPayload) -> dict[str, object]:
-        try:
-            archive = _validated_archive(payload)
-            result = _installer(payload.scope).install(
-                archive,
-                payload.capability_id,
-                payload.origin,
-                expected_sha256=payload.archive_sha256,
-                signature=_signature_of(payload),
-            )
-            if payload.version is not None and payload.version != result.version:
-                raise InstallError(
-                    CAPABILITY_MANIFEST_INVALID,
-                    f"制品版本与请求不符：{result.version}≠{payload.version}",
+        # M2：账号级变更锁——与启停/卸载串行；锁内复核启用集合再装配
+        async with lock:
+            try:
+                archive = _validated_archive(payload)
+                result = _installer(payload.scope).install(
+                    archive,
+                    payload.capability_id,
+                    payload.origin,
+                    expected_sha256=payload.archive_sha256,
+                    signature=_signature_of(payload),
                 )
-        except InstallError as exc:
-            _raise_install_error(exc)
-        # D11：已启用能力安装成功即注入既有工作区（下一轮生效；失败逐项上报）
-        assembly: dict[str, object] = {}
-        if runtime is not None and result.capability_id in set(
-                enabled_ids() if enabled_ids is not None else []):
-            assembly = await runtime.apply_enabled(result.capability_id)
-        return {
-            "install_id": result.install_id,
-            "capability_id": result.capability_id,
-            "kind": result.kind,
-            "version": result.version,
-            "origin": result.origin,
-            "status": result.status,
-            "directory": result.directory,
-            "archive_sha256": result.archive_sha256,
-            "assembly": assembly,
-        }
+                if payload.version is not None and payload.version != result.version:
+                    raise InstallError(
+                        CAPABILITY_MANIFEST_INVALID,
+                        f"制品版本与请求不符：{result.version}≠{payload.version}",
+                    )
+            except InstallError as exc:
+                _raise_install_error(exc)
+            # D11：已启用能力安装成功即注入既有工作区（下一轮生效；失败逐项上报）
+            assembly: dict[str, object] = {}
+            if runtime is not None and result.capability_id in set(
+                    enabled_ids() if enabled_ids is not None else []):
+                assembly = await runtime.apply_enabled(result.capability_id)
+            return {
+                "install_id": result.install_id,
+                "capability_id": result.capability_id,
+                "kind": result.kind,
+                "version": result.version,
+                "origin": result.origin,
+                "status": result.status,
+                "directory": result.directory,
+                "archive_sha256": result.archive_sha256,
+                "assembly": assembly,
+            }
 
     @router.post("/v1/capabilities/{capability_id}/uninstall")
     async def uninstall_capability(capability_id: str, request: Request,
                                    scope: str = "device") -> dict[str, object]:
         installer = _installer(scope)
-        try:
-            impact = uninstall_impact_view(installer, capability_id)  # 卸载前校验影响面
-            result = installer.uninstall(capability_id)
-        except InstallError as exc:
-            _raise_install_error(exc)
-        assembly: dict[str, object] = {}
-        if runtime is not None:
-            assembly = await runtime.apply_disabled(capability_id)
-        preference: dict[str, object] = {}
-        if account_dir is not None:
-            cloud_token = request.headers.get("x-uwork-cloud-token", "") or (
-                token_provider() if token_provider is not None else "")
-            preference = converge_enabled(
-                account_dir, capability_id, pref_get=pref_get, pref_put=pref_put,
-                token=cloud_token)
-        return {
-            "install_id": result.install_id,
-            "capability_id": result.capability_id,
-            "status": result.status,
-            "impact": impact,
-            "assembly": assembly,
-            "preference": preference,
-        }
+        async with lock:
+            try:
+                impact = uninstall_impact_view(installer, capability_id)  # 卸载前校验影响面
+                # M1：卸载前保存元数据（实体删除后按元数据强制撤销已装配副本）
+                metadata = await _removal_metadata(installer, capability_id)
+                result = installer.uninstall(capability_id)
+            except InstallError as exc:
+                _raise_install_error(exc)
+            assembly: dict[str, object] = {}
+            if runtime is not None:
+                assembly = await _revoke_removed(runtime, capability_id, metadata)
+            preference: dict[str, object] = {}
+            if account_dir is not None:
+                cloud_token = request.headers.get("x-uwork-cloud-token", "") or (
+                    token_provider() if token_provider is not None else "")
+                preference = converge_enabled(
+                    account_dir, capability_id, pref_get=pref_get, pref_put=pref_put,
+                    token=cloud_token)
+            return {
+                "install_id": result.install_id,
+                "capability_id": result.capability_id,
+                "status": result.status,
+                "impact": impact,
+                "assembly": assembly,
+                "preference": preference,
+            }
 
     @router.get("/v1/capabilities/operations")
     def list_operations(scope: str = "device") -> dict[str, object]:

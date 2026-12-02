@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -128,13 +129,16 @@ class CapabilityAdminServiceTest {
 
     @Test
     void deleteDraftCapabilityRemovesRowsArtifactsAndDraftWorkspace() {
-        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.findCapabilityForUpdate(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
         when(capabilities.listVersions(CAPABILITY_ID, false)).thenReturn(List.of(versionRow()));
 
         Map<String, Object> result = service.deleteCapability(CAPABILITY_ID);
 
         assertThat(result.get("deleted")).isEqualTo(true);
         assertThat(result.get("versions_deleted")).isEqualTo(1);
+        // M3：删除在持锁事务内重读（FOR UPDATE）后再列举/删除
+        verify(capabilities).findCapabilityForUpdate(CAPABILITY_ID);
         verify(capabilities).deleteVersions(CAPABILITY_ID);
         verify(capabilities).deleteCapabilityRow(CAPABILITY_ID);
         verify(drafts).clear(CAPABILITY_ID);
@@ -146,8 +150,36 @@ class CapabilityAdminServiceTest {
     }
 
     @Test
+    void publishLocksCapabilityRowBeforeStateCas() {
+        when(capabilities.findCapabilityForUpdate(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.findVersion(CAPABILITY_ID, "1.0.0"))
+                .thenReturn(Optional.of(versionRow()));
+        when(capabilities.casVersionStatus(
+                org.mockito.ArgumentMatchers.eq(CAPABILITY_ID),
+                org.mockito.ArgumentMatchers.eq("1.0.0"), any(),
+                org.mockito.ArgumentMatchers.eq("published"))).thenReturn(1);
+        when(capabilities.findCapability(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.findVersion(CAPABILITY_ID, "1.0.0"))
+                .thenReturn(Optional.of(versionRow()));
+
+        service.publish(CAPABILITY_ID, "1.0.0");
+
+        // M3：发布先锁能力行（与删除/上传串行），锁内重读版本后 CAS
+        var order = inOrder(capabilities);
+        order.verify(capabilities).findCapabilityForUpdate(CAPABILITY_ID);
+        order.verify(capabilities).findVersion(CAPABILITY_ID, "1.0.0");
+        order.verify(capabilities).casVersionStatus(
+                org.mockito.ArgumentMatchers.eq(CAPABILITY_ID),
+                org.mockito.ArgumentMatchers.eq("1.0.0"), any(),
+                org.mockito.ArgumentMatchers.eq("published"));
+    }
+
+    @Test
     void deleteRetiredCapabilityAllowed() {
-        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow("retired")));
+        when(capabilities.findCapabilityForUpdate(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("retired")));
         when(capabilities.listVersions(CAPABILITY_ID, false)).thenReturn(List.of());
 
         service.deleteCapability(CAPABILITY_ID);
@@ -157,7 +189,7 @@ class CapabilityAdminServiceTest {
 
     @Test
     void deletePublishedCapabilityRejectedWithRegisteredCode() {
-        when(capabilities.findCapability(CAPABILITY_ID))
+        when(capabilities.findCapabilityForUpdate(CAPABILITY_ID))
                 .thenReturn(Optional.of(capabilityRow("published")));
 
         assertThatThrownBy(() -> service.deleteCapability(CAPABILITY_ID))
@@ -169,7 +201,8 @@ class CapabilityAdminServiceTest {
 
     @Test
     void deleteReportsArtifactWarningsWithoutFailing() {
-        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.findCapabilityForUpdate(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
         when(capabilities.listVersions(CAPABILITY_ID, false)).thenReturn(List.of(versionRow()));
         doThrow(new IllegalStateException("磁盘不可写"))
                 .when(store).delete("artifact/" + CAPABILITY_ID + ".zip");

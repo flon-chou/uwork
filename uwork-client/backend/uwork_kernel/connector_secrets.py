@@ -157,25 +157,49 @@ def build_connector_secrets_router(
     return router
 
 
+def required_key_refs(spec: ConnectorSpec) -> set[str]:
+    """声明键中的必填集合（M5）：未声明元数据的键按必填处理（保守；不静默放宽）。"""
+    metas = {meta.key: meta for meta in spec.credential_keys}
+    required: set[str] = set()
+    for ref in (*spec.env_key_refs.values(), *spec.headers_key_refs.values()):
+        meta = metas.get(ref.rsplit(":", 1)[-1])
+        if meta is None or meta.is_required:
+            required.add(ref)
+    return required
+
+
+def missing_key_refs(spec: ConnectorSpec, secret_fetch: SecretFetch | None) -> list[str]:
+    """未授权的**必填** key_ref（M5：可选键缺失不阻断装配；空表＝全部必填可解析）。"""
+    required = required_key_refs(spec)
+    if secret_fetch is None:
+        return [ref for ref in (*spec.env_key_refs.values(), *spec.headers_key_refs.values())
+                if ref in required]
+    missing: list[str] = []
+    for ref in (*spec.env_key_refs.values(), *spec.headers_key_refs.values()):
+        if ref not in required:
+            continue
+        try:
+            secret_fetch(ref)
+        except Exception:  # 取数器缺条目（ConnectorSecretError）即未授权
+            missing.append(ref)
+    return missing
+
+
 def runtime_headers(spec: ConnectorSpec, secret_fetch: SecretFetch | None) -> dict[str, str]:
-    """http 运行时请求头（name→凭证值；§3.10 钥匙串取数）。
+    """http 运行时请求头（name→凭证值；§3.10 钥匙串取数；M5 可选键缺失即省略）。
 
     值只存活于活实例运行时状态（官方 ``set_runtime_headers`` 不入 ``model_dump``/
     ``.mcp`` 持久化），目录/日志零明文。
     """
     if secret_fetch is None or not spec.headers_key_refs:
         return {}
-    return {name: secret_fetch(ref) for name, ref in spec.headers_key_refs.items()}
-
-
-def missing_key_refs(spec: ConnectorSpec, secret_fetch: SecretFetch | None) -> list[str]:
-    """未授权的 key_ref（用于装配前校验；空表＝全部可解析）。"""
-    if secret_fetch is None:
-        return [*spec.env_key_refs.values(), *spec.headers_key_refs.values()]
-    missing: list[str] = []
-    for ref in (*spec.env_key_refs.values(), *spec.headers_key_refs.values()):
+    required = required_key_refs(spec)
+    headers: dict[str, str] = {}
+    for name, ref in spec.headers_key_refs.items():
         try:
-            secret_fetch(ref)
-        except Exception:  # 取数器缺条目（ConnectorSecretError）即未授权
-            missing.append(ref)
-    return missing
+            headers[name] = secret_fetch(ref)
+        except Exception:
+            if ref in required:
+                raise  # 必填缺失如实上抛（装配前校验已拦截；此处兜底不静默）
+            continue  # 可选键未配置：省略该 header
+    return headers

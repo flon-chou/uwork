@@ -43,7 +43,15 @@ function readDeviceId(accountId: string): string {
 }
 
 async function load(accountId: string): Promise<ConnectorSecretsRead> {
-  return readConnectorSecrets(app.getPath("userData"), accountId, decrypt);
+  return readConnectorSecrets(
+    app.getPath("userData"), accountId, readDeviceId(accountId), decrypt);
+}
+
+/** M6：推送失败持久化待补推标记（幂等；下次就绪/变更自动重试）。 */
+async function markPushPending(accountId: string, entries: ConnectorSecretEntries): Promise<void> {
+  await writeConnectorSecrets(
+    app.getPath("userData"), accountId, readDeviceId(accountId), entries, encrypt,
+    { pendingPush: true });
 }
 
 async function declarations(): Promise<ConnectorDeclaration[] | null> {
@@ -56,12 +64,20 @@ async function declarations(): Promise<ConnectorDeclaration[] | null> {
 
 async function pushSecrets(accountId: string): Promise<boolean> {
   const read = await load(accountId);
+  // M7：不可读/设备不一致一律禁推送（不把不可信密文同步进内核内存）
+  if (read.unreadable || read.deviceMismatch) return false;
   const secrets: Record<string, string> = {};
   for (const [keyRef, entry] of Object.entries(read.entries)) {
     secrets[keyRef] = entry.value;
   }
   // 票据通道以 body 存在判定 POST；内核推送端点 PUT/POST 同义
   const result = await kernelTicketJson("/v1/connector-secrets", { secrets });
+  if (result.status === 200 && read.pendingPush) {
+    // M6：补推成功清除待同步标记
+    await writeConnectorSecrets(
+      app.getPath("userData"), accountId, readDeviceId(accountId), read.entries, encrypt,
+      { pendingPush: false });
+  }
   return result.status === 200;
 }
 
@@ -99,7 +115,17 @@ export function registerCapabilitiesSecretsIpc(): void {
       const filtered = capabilityId
         ? rows.filter(row => row.capability_id === capabilityId)
         : rows;
-      return { status: 200, body: { connectors: mergeSecretStatus(filtered, await load(accountId)) } };
+      const read = await load(accountId);
+      return {
+        status: 200,
+        body: {
+          connectors: mergeSecretStatus(filtered, read),
+          // M6：本机已变更、内核待同步（UI 区分「本机已撤销/内核待同步」）
+          kernel_sync_pending: read.pendingPush,
+          // M7：密文与当前设备绑定不一致（授权三态全部按 invalid 呈现）
+          device_mismatch: read.deviceMismatch,
+        },
+      };
     },
   );
 
@@ -139,6 +165,7 @@ export function registerCapabilitiesSecretsIpc(): void {
       await writeConnectorSecrets(app.getPath("userData"), accountId,
         readDeviceId(accountId), entries, encrypt);
       const pushed = await pushSecrets(accountId).catch(() => false);
+      if (!pushed) await markPushPending(accountId, entries).catch(() => undefined);
       return {
         status: 200,
         body: {
@@ -166,11 +193,18 @@ export function registerCapabilitiesSecretsIpc(): void {
         return errorBody(
           500, "SECURE_STORAGE_UNREADABLE", "凭证存储不可读；请重新授权覆盖（§3.10）");
       }
+      if (read.deviceMismatch) {
+        // M7：密文绑定他设备——不按本机撤销处理，须重新授权覆盖
+        return errorBody(
+          409, "SECURE_STORAGE_DEVICE_MISMATCH",
+          "凭证存储与当前设备不一致；请重新授权覆盖（§3.10）");
+      }
       const entries: ConnectorSecretEntries = { ...read.entries };
       delete entries[input.key_ref];
       await writeConnectorSecrets(app.getPath("userData"), accountId,
         readDeviceId(accountId), entries, encrypt);
       const pushed = await pushSecrets(accountId).catch(() => false);
+      if (!pushed) await markPushPending(accountId, entries).catch(() => undefined);
       return {
         status: 200,
         body: {

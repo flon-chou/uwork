@@ -63,6 +63,19 @@ public class CapabilityRepository {
                 row.iconKey());
     }
 
+    /**
+     * 事务内锁定能力行（M3：发布/上传/删除统一锁；须在事务中调用，MySQL SELECT ... FOR UPDATE）。
+     */
+    public Optional<CapabilityDO> findCapabilityForUpdate(String capabilityId) {
+        return jdbc.query(
+                        "SELECT " + CAPABILITY_COLUMNS
+                                + " FROM business_capability WHERE capability_id = ? FOR UPDATE",
+                        CAPABILITY_MAPPER,
+                        capabilityId)
+                .stream()
+                .findFirst();
+    }
+
     public Optional<CapabilityDO> findCapability(String capabilityId) {
         return jdbc.query(
                         "SELECT " + CAPABILITY_COLUMNS

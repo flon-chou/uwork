@@ -529,3 +529,106 @@ def test_uninstall_cloud_unreachable_reports_unsynced(env) -> None:
     assert body["preference"]["preference_synced"] is False
     assert "云端偏好同步失败" in body["preference"]["error"]
     assert _cached_enabled(account_dir) == []
+
+# —— M1/M2（R2）：卸载后按元数据强制撤销；账号级变更锁串行 ——
+
+
+async def _partition_skills_async(workdir: Path, agent: str | None = None) -> list[str]:
+    from agentscope.workspace import LocalWorkspace
+
+    ws = LocalWorkspace(workdir=str(workdir))
+    return sorted(s.name for s in await ws.list_skills(agent_id=agent))
+
+
+async def test_uninstall_revokes_equipped_skill_after_entity_removed(env) -> None:
+    """M1：实体删除后仍按事前元数据撤销已装配副本（不因目录不存在跳过）。"""
+    root, account_dir, _, _ = env
+    cloud = FakeCloud(allowed=None)
+    _set_enabled(account_dir, [])
+    runtime, manager, _ = await _runtime(env)
+    (account_dir / "agent1" / "skills").mkdir(parents=True, exist_ok=True)
+    await manager.get_workspace(ACCOUNT, "agent1", "")
+    await runtime.apply_enabled(SKILL_A)
+    assert await _partition_skills_async(account_dir / "agent1") == ["skill-a"]
+
+    client = _installer_client(env, cloud, runtime)
+    resp = client.post(f"/v1/capabilities/{SKILL_A}/uninstall")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["assembly"]["revoked"], body
+    # 实体已删除，但默认/agent 分区副本均已撤销（技能不可再调用）
+    assert not (root / "capabilities" / "skills" / SKILL_A).exists()
+    assert await _partition_skills_async(account_dir / "agent1") == []
+    assert await _partition_skills_async(account_dir / "agent1", "agent1") == []
+
+
+def test_uninstall_revoke_failure_retries_and_reports_not_silent(env) -> None:
+    """M1 负例：撤销失败重试一次；仍失败如实上报 assembly.errors（不静默成功）。"""
+    root, account_dir, _, _ = env
+    cloud = FakeCloud(allowed=None)
+    _set_enabled(account_dir, [])
+
+    class FailingRuntime:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def apply_disabled(self, capability_id: str, **kwargs: object) -> dict:
+            self.calls += 1
+            raise RuntimeError("workspace busy")
+
+    stub = FailingRuntime()
+    client = _installer_client(env, cloud, stub)  # type: ignore[arg-type]
+    resp = client.post(f"/v1/capabilities/{SKILL_A}/uninstall")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert stub.calls == 2  # 失败重试一次
+    assert body["assembly"]["errors"][0]["message"].startswith("卸载后撤销失败（已重试）")
+
+
+async def test_account_mutations_serialized_by_shared_lock(env) -> None:
+    """M2：启停共享账号级锁——前一次装配未完成时，后一次变更不得进入装配段。"""
+    import httpx
+
+    root, account_dir, _, _ = env
+    cloud = FakeCloud(allowed=None)
+    _set_enabled(account_dir, [])
+
+    class GatedRuntime:
+        def __init__(self) -> None:
+            self.entered = asyncio.Event()
+            self.release = asyncio.Event()
+            self.calls: list[str] = []
+
+        async def apply_enabled(self, capability_id: str) -> dict:
+            self.calls.append("enable:" + capability_id)
+            self.entered.set()
+            await self.release.wait()
+            return {"applied": [], "errors": []}
+
+        async def apply_disabled(self, capability_id: str, **kwargs: object) -> dict:
+            self.calls.append("disable:" + capability_id)
+            return {"revoked": [], "errors": []}
+
+    runtime = GatedRuntime()
+    app = FastAPI()
+    app.include_router(build_enable_disable_router(
+        AssemblyInput(root, account_dir), pref_get=cloud.get_prefs,
+        pref_put=cloud.put_prefs, runtime=runtime,  # type: ignore[arg-type]
+        mutation_lock=asyncio.Lock()))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://kernel") as client:
+        enable_task = asyncio.create_task(
+            client.post(f"/v1/capabilities/{SKILL_A}/enable"))
+        await asyncio.wait_for(runtime.entered.wait(), timeout=2)
+        disable_task = asyncio.create_task(
+            client.post(f"/v1/capabilities/{SKILL_A}/disable"))
+        # 锁内：启用装配挂起期间停用不得进入装配段
+        with pytest.raises(asyncio.TimeoutError):
+            # shield：超时只判定「未完成」，不取消被锁等待的请求
+            await asyncio.wait_for(asyncio.shield(disable_task), timeout=0.2)
+        assert runtime.calls == ["enable:" + SKILL_A]
+        runtime.release.set()
+        assert (await enable_task).status_code == 200
+        assert (await disable_task).status_code == 200
+    assert runtime.calls == ["enable:" + SKILL_A, "disable:" + SKILL_A]
+    assert cloud.enabled == []  # 最终态＝最后一次变更（停用）

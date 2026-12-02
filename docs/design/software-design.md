@@ -3168,7 +3168,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | POST | `/v1/chat/dispatches/{client_message_id}/reconcile` | 核对官方 queue/history 与截断进度；确认官方未接收才恢复发送，不盲目重发；无法确认保持 `unknown` |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending` | 重启后核对未完成发送/编辑（prepared/dispatching/unknown 清单） |
 | POST | `/v1/chat/{session_id}/messages/{message_id}/edit-and-resend` | 编辑截断重发（术语表 A.2.4）：校验后获取产品 edit lock＋官方 session run lock（TTL 600 秒），截断目标用户消息及后续上下文，以新官方轮重新发送；`unknown` 只显式 reconcile，不自动重试 |
-| GET | `/v1/chat/{session_id}/snapshot` | 官方历史＋`event_cursor`＋官方 status＋当前轮＋附件＋model_id＋`active_edit` 编辑恢复状态；与 edit lock 同锁，编辑期间返回稳定快照、不返回半截断历史 |
+| GET | `/v1/chat/{session_id}/snapshot` | 官方历史＋`event_cursor`＋官方 status＋当前轮＋附件＋model_id＋`active_edit` 编辑恢复状态；model_id 为产品模型 ID（BYOK 按会话凭据反查恢复 `byok:<id>`，其余为官方模型名）；与 edit lock 同锁，编辑期间返回稳定快照、不返回半截断历史 |
 | GET | `/v1/chat/sessions` | 官方会话列表与内核空间/绑定/归档/删除阻塞原因聚合（侧栏数据半边）；会话项带本地 `delete_block_reason=in_flight/editing/settling/null`，空间项带 `session_count` |
 | GET | `/v1/chat/{session_id}/history` | 官方历史分页（参数 `before/limit`）；编辑锁内返回 409 `CHAT_EDIT_CONFLICT`（不返回半截断历史）；官方不可达 502 |
 | PATCH | `/v1/sessions/{session_id}/model` | 会话中切换模型：按 `model_id` 解析配置并切官方会话模型（US-CLI-29：官方 PATCH 整对象替换——类型/凭证引用/模型/参数四字段全量；409/422 分支语义见 §9.3） |

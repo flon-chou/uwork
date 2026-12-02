@@ -21,6 +21,7 @@ from typing import Any
 from uwork_kernel.attachment_store import AttachmentStore
 from uwork_kernel.chat_locks import SessionEditLocks
 from uwork_kernel.chat_store import ChatStore, DispatchRecord
+from uwork_kernel.custom_model_store import BYOK_MODEL_PREFIX, CustomModelStore
 from uwork_kernel.official_client import OfficialClientError, history_message
 from uwork_kernel.pending_reply_store import PendingReplyRecord, PendingReplyStore
 
@@ -48,6 +49,7 @@ class ChatSnapshotService:
         edits: Any = None,
     ) -> None:
         self._account = account_id
+        self._db_path = db_path
         self._store = ChatStore(db_path)
         self._attachments = AttachmentStore(db_path)
         self._pending = PendingReplyStore(db_path)
@@ -83,7 +85,7 @@ class ChatSnapshotService:
                 "reply_id": _last_assistant_id(messages),
                 "attachments": self._session_attachments(session_id),
                 "attachment_refs": self._collect_refs(session_id, messages),
-                "model_id": _model_id_of(view),
+                "model_id": self._model_id_of(view),
                 "permission_mode": _permission_mode_of(view),
                 "active_edit": None,
                 "editing": False,
@@ -114,6 +116,21 @@ class ChatSnapshotService:
         }
 
     # —— 本地聚合面 ——
+
+    def _model_id_of(self, view: dict[str, Any]) -> str | None:
+        """恢复产品模型身份：官方会话只存上游名，BYOK 凭据可反查本地 byok ID。"""
+        session = view.get("session", view)
+        config = session.get("config", {}) if isinstance(session.get("config", {}), dict) else {}
+        chat_config = config.get("chat_model_config", {})
+        if not isinstance(chat_config, dict):
+            return None
+        model = chat_config.get("model")
+        credential_id = chat_config.get("credential_id")
+        if isinstance(credential_id, str) and credential_id:
+            row = CustomModelStore(self._db_path).by_credential_id(credential_id)
+            if row is not None and row.upstream_model == model:
+                return BYOK_MODEL_PREFIX + row.id
+        return str(model) if model else None
 
     async def _settle_active(
         self, session_id: str, active: DispatchRecord
@@ -216,16 +233,6 @@ def _editing_view(
             "status": active.status,
         },
     }
-
-
-def _model_id_of(view: dict[str, Any]) -> str | None:
-    session = view.get("session", view)
-    config = session.get("config", {}) if isinstance(session.get("config", {}), dict) else {}
-    chat_config = config.get("chat_model_config", {})
-    if isinstance(chat_config, dict):
-        model = chat_config.get("model")
-        return str(model) if model else None
-    return None
 
 
 def _permission_mode_of(view: dict[str, Any]) -> str | None:

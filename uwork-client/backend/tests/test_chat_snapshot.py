@@ -26,6 +26,7 @@ from uwork_kernel.attachment_store import AttachmentStore
 from uwork_kernel.chat_locks import SessionEditLocks
 from uwork_kernel.chat_snapshot import ChatSnapshotService
 from uwork_kernel.chat_store import ChatStore
+from uwork_kernel.custom_model_store import CustomModelSecretStore, CustomModelStore
 from uwork_kernel.db import init_databases, tx_db
 from uwork_kernel.device import register_locally
 from uwork_kernel.model_config import ModelConfigResolver
@@ -251,6 +252,38 @@ async def test_snapshot_aggregates_history_status_round_attachments_model(
     assert round_view["reply_id"] == "reply-9"
     assert round_view["state"] == "running"
     assert round_view["billable"] is False and round_view["batch_state"] == "no"
+
+
+async def test_snapshot_restores_byok_identity_after_model_switch_and_remount(
+    tmp_path: Path,
+) -> None:
+    """切走再切回不能把上游模型名当成本地模型 ID，否则图标与发送校验都会失效。"""
+    official = StubOfficial()
+    db_path = _account_dir(tmp_path) / "platform.db"
+    models = CustomModelStore(db_path)
+    row = models.create(
+        label="MiniMax-M1.1-Flash",
+        provider="minimax",
+        protocol="openai",
+        base_url="https://api.minimax.chat/v1",
+        upstream_model="MiniMax-M1.1-Flash",
+        context_size=128000,
+        supports_thinking=False,
+        credential_id="cred-minimax",
+    )
+    secrets = CustomModelSecretStore()
+    secrets.put(row.id, "test-key")
+    switch = ModelSwitchService(
+        official=official,
+        models=ModelConfigResolver(models, secrets),
+    )
+    result = await switch.switch(SESSION, f"byok:{row.id}")
+    assert result.status == "applied"
+
+    # 两次独立读取模拟页面卸载后重新挂载，均应恢复本地模型身份。
+    first = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    second = await _snapshot_service(tmp_path, official).snapshot(SESSION)
+    assert first["model_id"] == second["model_id"] == f"byok:{row.id}"
 
 
 async def test_snapshot_billable_round_reports_syncing_without_cloud_call(

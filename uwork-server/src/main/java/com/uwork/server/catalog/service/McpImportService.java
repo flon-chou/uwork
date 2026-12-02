@@ -25,7 +25,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 魔搭 MCP 仅 stdio 可导入（hosted-only 禁选）；手动注册支持 stdio/http 两分支。
  * 平台不收集、不存储、不回显连接器密钥：请求只含键名，服务端只生成 key_ref
  * （uwork:connector:{capability_id}:{CREDENTIAL_KEY}），connector.json 只写
- * mcp_type/command/args/url/env_key_refs/headers_key_refs/permissions；请求/响应/日志/审计零密钥明文。
+ * mcp_type/command/args/url/auth_type/env_key_refs/headers_key_refs/credential_keys/permissions；
+ * 请求/响应/日志/审计零密钥明文。
+ * key_ref 形态（§3.10 2026-12-02 纠错）：env_key_refs/headers_key_refs 为 name→key_ref 映射（对象），
+ * 不得为字符串数组；内核 connector_directory 解析同锚。
+ * 认证声明（§3.17 D9）：auth_type ∈ {none,bearer,custom-header}（oauth2 预留本期拒）；
+ * credential_keys[] 携 header/env 名、description、isRequired、isSecret、prefix 元数据。
  * 批次分类（2026-12-02）：请求体 categories 单选；整批先校验（字典存在＋published＋appliesTo 覆盖），
  * 通过后仅对成功项落 business_capability.category_code。
  */
@@ -33,8 +38,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class McpImportService {
 
     private static final int MAX_BATCH = 20;
+    private static final Set<String> AUTH_TYPES = Set.of("none", "bearer", "custom-header");
+    private static final String AUTH_BEARER_HEADER = "Authorization";
+    private static final String AUTH_BEARER_PREFIX = "Bearer ";
     /** 凭证键命名（§3.10 key_ref 口径）。 */
     static final Pattern CREDENTIAL_KEY = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
+    /** HTTP 请求头名（RFC 7230 token；bearer/custom-header 声明面）。 */
+    static final Pattern HEADER_NAME = Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}");
     private static final Pattern HTTP_URL = Pattern.compile("https?://[A-Za-z0-9.\\-_:]{1,255}(/.*)?");
 
     private final ModelScopeMcpGateway gateway;
@@ -129,10 +139,26 @@ public class McpImportService {
                     HttpStatus.BAD_REQUEST,
                     "transport 仅允许 stdio/http");
         }
+        requireAuthType(request);
         String categoryCode = requireBatchCategory(request.get("categories"));
         return idempotency.execute(actorAccountId, idempotencyKey, "mcp",
                 request, () -> doImportManual(request, categoryCode), Map.class,
                 result -> overallStatus(result));
+    }
+
+    /** 认证方式声明（§3.17 D9）：none/bearer/custom-header；oauth2 预留本期拒。 */
+    private static String requireAuthType(Map<String, Object> request) {
+        String authType = String.valueOf(request.getOrDefault("auth_type", "none"));
+        if ("oauth2".equals(authType)) {
+            throw new ApiException(ApiError.CAPABILITY_CONNECTOR_CONFIG_INVALID,
+                    HttpStatus.BAD_REQUEST, "oauth2 为预留项，本期不支持（客户端授权流程另期）");
+        }
+        if (!AUTH_TYPES.contains(authType)) {
+            throw new ApiException(ApiError.CAPABILITY_CONNECTOR_CONFIG_INVALID,
+                    HttpStatus.BAD_REQUEST,
+                    "auth_type 仅允许 none/bearer/custom-header");
+        }
+        return authType;
     }
 
     /**
@@ -198,12 +224,16 @@ public class McpImportService {
             String displayName = item.get("display_name") != null
                     && !String.valueOf(item.get("display_name")).isBlank()
                     ? String.valueOf(item.get("display_name")) : publisher;
-            // connector.json 只写非敏感键与 key_ref（零密钥明文）
+            // connector.json 只写非敏感键与 key_ref（零密钥明文；name→key_ref 映射＋键元数据）
+            List<CapabilityExternalDtos.ConnectorCredentialKey> credentialKeys =
+                    credentialKeys(envKeys, "stdio", "none", null);
             Map<String, Object> connectorManifest = new LinkedHashMap<>();
             connectorManifest.put("mcp_type", "stdio");
             connectorManifest.put("command", config.command());
             connectorManifest.put("args", config.args());
-            connectorManifest.put("env_key_refs", keyRefs(capabilityId, envKeys));
+            connectorManifest.put("auth_type", "none");
+            connectorManifest.put("env_key_refs", keyRefMap(capabilityId, credentialKeys));
+            connectorManifest.put("credential_keys", manifestKeys(credentialKeys));
             Map<String, Object> source = new LinkedHashMap<>();
             source.put("type", "modelscope");
             source.put("external_id", "mcp/" + publisher);
@@ -218,7 +248,7 @@ public class McpImportService {
                     // 审计只含键名与 key_ref，不含 env 值
                     Map.of("source", "modelscope", "publisher", publisher,
                             "env_keys", envKeys,
-                            "key_refs", keyRefs(capabilityId, envKeys)));
+                            "key_refs", keyRefMap(capabilityId, credentialKeys)));
             return succeededRow(row, capabilityId, "1.0.0");
         } catch (ApiException e) {
             return failedRow(row, e.code(), e.getMessage());
@@ -237,34 +267,42 @@ public class McpImportService {
         rows.add(row);
         try {
             String transport = String.valueOf(request.get("transport"));
+            String authType = requireAuthType(request);
             String displayName = String.valueOf(request.getOrDefault("display_name", ""));
-            List<String> envKeys = stringList(request.get("env_keys"));
-            List<String> headerKeys = stringList(request.get("header_keys"));
-            validateCredentialKeys(envKeys);
-            validateCredentialKeys(headerKeys);
             String command = String.valueOf(request.getOrDefault("command", ""));
             String url = String.valueOf(request.getOrDefault("url", ""));
             List<String> args = stringList(request.get("args"));
-            if ("stdio".equals(transport) && command.isBlank()) {
+            boolean stdio = "stdio".equals(transport);
+            if (stdio && !"none".equals(authType)) {
+                throw new ApiException(ApiError.CAPABILITY_CONNECTOR_CONFIG_INVALID,
+                        HttpStatus.BAD_REQUEST, "bearer/custom-header 仅适用 http 传输");
+            }
+            if (stdio && command.isBlank()) {
                 throw new ApiException(ApiError.CAPABILITY_CONNECTOR_CONFIG_INVALID,
                         HttpStatus.BAD_REQUEST, "stdio 须提供 command");
             }
-            if ("http".equals(transport)
-                    && (url.isBlank() || !HTTP_URL.matcher(url).matches())) {
+            if (!stdio && (url.isBlank() || !HTTP_URL.matcher(url).matches())) {
                 throw new ApiException(ApiError.CAPABILITY_CONNECTOR_CONFIG_INVALID,
                         HttpStatus.BAD_REQUEST, "http 须提供合法 URL");
             }
             String capabilityId = ShortId.next();
+            // 键集＝env_keys/header_keys 简写 ∪ credential_keys[]（去重）；元数据只含键名与用途
+            List<String> declared = stringList(request.get(stdio ? "env_keys" : "header_keys"));
+            List<CapabilityExternalDtos.ConnectorCredentialKey> credentialKeys =
+                    credentialKeys(declared, transport, authType,
+                            request.get("credential_keys"));
             Map<String, Object> connectorManifest = new LinkedHashMap<>();
             connectorManifest.put("mcp_type", transport);
-            if ("stdio".equals(transport)) {
+            if (stdio) {
                 connectorManifest.put("command", command);
                 connectorManifest.put("args", args);
-                connectorManifest.put("env_key_refs", keyRefs(capabilityId, envKeys));
             } else {
                 connectorManifest.put("url", url);
-                connectorManifest.put("headers_key_refs", keyRefs(capabilityId, headerKeys));
             }
+            connectorManifest.put("auth_type", authType);
+            connectorManifest.put(stdio ? "env_key_refs" : "headers_key_refs",
+                    keyRefMap(capabilityId, credentialKeys));
+            connectorManifest.put("credential_keys", manifestKeys(credentialKeys));
             // 手动注册非外部来源：capability.json 不写 source 节（扫描要求 source.type/external_id
             // 非空；来源归属只落 business_capability 行 source_type='mcp'，external_id 为 NULL）
             Map<String, Object> source = Map.of();
@@ -275,9 +313,10 @@ public class McpImportService {
                     "capability",
                     capabilityId,
                     null,
-                    Map.of("source", "mcp", "transport", transport,
-                            "env_keys", envKeys, "header_keys", headerKeys,
-                            "key_refs", keyRefs(capabilityId, envKeys)));
+                    Map.of("source", "mcp", "transport", transport, "auth_type", authType,
+                            "env_keys", stdio ? declared : List.of(),
+                            "header_keys", stdio ? List.of() : declared,
+                            "key_refs", keyRefMap(capabilityId, credentialKeys)));
             succeededRow(row, capabilityId, "1.0.0");
         } catch (ApiException e) {
             failedRow(row, e.code(), e.getMessage());
@@ -335,12 +374,102 @@ public class McpImportService {
         });
     }
 
-    private static List<String> keyRefs(String capabilityId, List<String> keys) {
-        List<String> refs = new ArrayList<>();
-        for (String key : keys) {
-            refs.add("uwork:connector:" + capabilityId + ":" + key);
+    /**
+     * 凭证键归一（§3.17 D9；US-PLT-02 服务端 GWT）：键集＝简写键名（env_keys/header_keys）
+     * ∪ credential_keys[].key；元数据缺省 name 同键名、description 空、必填、密钥、无前缀。
+     * http 侧按 auth_type 校验：none 不得声明键、bearer 单键且 header 名固定 Authorization
+     * （前缀 Bearer ）、custom-header 至少一键。非法键名/形态拒 CAPABILITY_CONNECTOR_CONFIG_INVALID。
+     */
+    static List<CapabilityExternalDtos.ConnectorCredentialKey> credentialKeys(
+            List<String> declared, String transport, String authType, Object rawMetadata) {
+        boolean stdio = "stdio".equals(transport);
+        Map<String, CapabilityExternalDtos.ConnectorCredentialKey> byKey = new LinkedHashMap<>();
+        for (String key : declared) {
+            byKey.put(key, new CapabilityExternalDtos.ConnectorCredentialKey(
+                    key, key, "", true, true, ""));
+        }
+        if (rawMetadata != null) {
+            if (!(rawMetadata instanceof List<?> entries)) {
+                throw configInvalid("credential_keys 须为数组");
+            }
+            for (Object entry : entries) {
+                if (!(entry instanceof Map<?, ?> node)) {
+                    throw configInvalid("credential_keys 项须为对象");
+                }
+                String key = text(node.get("key"));
+                String name = text(node.get("name"));
+                byKey.put(key, new CapabilityExternalDtos.ConnectorCredentialKey(
+                        key, name.isBlank() ? key : name, text(node.get("description")),
+                        flag(node.get("isRequired")), flag(node.get("isSecret")),
+                        text(node.get("prefix"))));
+            }
+        }
+        validateCredentialKeys(List.copyOf(byKey.keySet()));
+        List<CapabilityExternalDtos.ConnectorCredentialKey> keys = new ArrayList<>(byKey.values());
+        for (var key : keys) {
+            if (stdio ? !CREDENTIAL_KEY.matcher(key.name()).matches()
+                    : !HEADER_NAME.matcher(key.name()).matches()) {
+                throw configInvalid((stdio ? "env 名非法：" : "header 名非法：") + key.name());
+            }
+        }
+        if (stdio) {
+            return keys;
+        }
+        if ("none".equals(authType) && !keys.isEmpty()) {
+            throw configInvalid("auth_type=none 不得声明凭证键（须显式声明 bearer/custom-header）");
+        }
+        if ("bearer".equals(authType)) {
+            if (keys.size() != 1) {
+                throw configInvalid("bearer 须且仅声明一个凭证键");
+            }
+            var single = keys.get(0);
+            return List.of(new CapabilityExternalDtos.ConnectorCredentialKey(
+                    single.key(), AUTH_BEARER_HEADER, single.description(),
+                    single.isRequired(), single.isSecret(), AUTH_BEARER_PREFIX));
+        }
+        if ("custom-header".equals(authType) && keys.isEmpty()) {
+            throw configInvalid("custom-header 须至少声明一个凭证键");
+        }
+        return keys;
+    }
+
+    /** name→key_ref 映射（§3.10 2026-12-02 纠错：不得为数组；与内核 connector_directory 同锚）。 */
+    static Map<String, String> keyRefMap(
+            String capabilityId, List<CapabilityExternalDtos.ConnectorCredentialKey> keys) {
+        Map<String, String> refs = new LinkedHashMap<>();
+        for (var key : keys) {
+            refs.put(key.name(), "uwork:connector:" + capabilityId + ":" + key.key());
         }
         return refs;
+    }
+
+    /** connector.json 的 credential_keys[]（键元数据序列化形）。 */
+    static List<Map<String, Object>> manifestKeys(
+            List<CapabilityExternalDtos.ConnectorCredentialKey> keys) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (var key : keys) {
+            rows.add(key.toManifest());
+        }
+        return rows;
+    }
+
+    private static String text(Object value) {
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    private static boolean flag(Object value) {
+        if (value == null) {
+            return true;
+        }
+        if (!(value instanceof Boolean flag)) {
+            throw configInvalid("isRequired/isSecret 须为布尔值");
+        }
+        return flag;
+    }
+
+    private static ApiException configInvalid(String message) {
+        return new ApiException(ApiError.CAPABILITY_CONNECTOR_CONFIG_INVALID,
+                HttpStatus.BAD_REQUEST, message);
     }
 
     private static void validateCredentialKeys(List<String> keys) {

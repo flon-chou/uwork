@@ -1,5 +1,6 @@
 package com.uwork.server.catalog.dto;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -82,4 +83,30 @@ public final class CapabilityExternalDtos {
             List<String> args,
             List<String> env_keys,
             Map<String, Object> rawSource) {}
+
+    /**
+     * 连接器凭证键元数据（§3.17 import/mcp body 增量，D9；US-PLT-02）：只声明键名、header/env 名、
+     * 用途、必填、是否密钥与前缀，零凭证值。connector.json 的 credential_keys[] 即本记录的序列化形，
+     * 字段名与内核 connector_directory 解析同锚。
+     */
+    public record ConnectorCredentialKey(
+            String key,
+            String name,
+            String description,
+            boolean isRequired,
+            boolean isSecret,
+            String prefix) {
+
+        /** connector.json 序列化形（键名为契约，勿改）。 */
+        public Map<String, Object> toManifest() {
+            Map<String, Object> node = new LinkedHashMap<>();
+            node.put("key", key);
+            node.put("name", name);
+            node.put("description", description);
+            node.put("isRequired", isRequired);
+            node.put("isSecret", isSecret);
+            node.put("prefix", prefix);
+            return node;
+        }
+    }
 }

@@ -1,7 +1,11 @@
-"""连接器目录适配器判据（T-b07；§3.2.2/§3.10；GUARDRAIL-19 红验）。
+"""连接器目录适配器判据（T-b07；§3.2.2/§3.10；GUARDRAIL-19 红验；C1 运行时注入）。
 
 - 扫描→构造（官方 StdioMCPConfig/HttpMCPConfig，类型面=P-10f 核证）→注入
   （新工作区 default_mcps／既有工作区经公开 add_mcp 持久化）；
+- 契约锚（§3.10 2026-12-02 纠错）：env_key_refs/headers_key_refs 为 name→key_ref
+  映射；数组形态拒 CONNECTOR_MANIFEST_INVALID；auth_type 与键元数据同锚解析；
+- 运行时（§3.18 D11）：ConnectorRuntime 按交集重建 default_mcps 活列表并对既有
+  工作区已分叉会话 add_mcp/remove_mcp；
 - 凭证运行时从钥匙串取 key_ref（注入 env/headers），目录内零凭证；
 - GUARDRAIL-19 红验：连接器目录全树扫描无凭证明文；清单含明文即拒；
 - 唯一适配模块：agentscope.mcp 仅本模块触碰（AgentScope 升级只影响此文件）。
@@ -15,15 +19,19 @@ import re
 from pathlib import Path
 
 import pytest
+from agentscope.app.workspace_manager import LocalWorkspaceManager
 from agentscope.mcp import HttpMCPConfig, MCPClient, StdioMCPConfig
 from agentscope.workspace import LocalWorkspace
 
 from uwork_kernel.connector_directory import (
     CONNECTOR_CREDENTIAL_IN_MANIFEST,
+    CONNECTOR_MANIFEST_INVALID,
     ConnectorDirectory,
     ConnectorError,
+    ConnectorRuntime,
     build_clients,
     build_configs,
+    load_specs,
     scan_credential_plaintext,
 )
 
@@ -33,7 +41,7 @@ CID_HTTP = "connbbbbb333"
 
 def _make_connector(root: Path, cid: str, manifest: dict) -> Path:
     directory = root / "capabilities" / "connectors" / cid
-    directory.mkdir(parents=True)
+    directory.mkdir(parents=True, exist_ok=True)
     (directory / "connector.json").write_text(
         json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
     return directory
@@ -49,13 +57,21 @@ def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _stdio_manifest() -> dict:
     return {"mcp_type": "stdio", "command": "/bin/echo", "args": ["--serve"],
-            "env_key_refs": {"PARSER_TOKEN": "uwork/connector/parser"},
+            "auth_type": "none",
+            "env_key_refs": {"PARSER_TOKEN": f"uwork:connector:{CID_STDIO}:PARSER_TOKEN"},
+            "credential_keys": [{"key": "PARSER_TOKEN", "name": "PARSER_TOKEN",
+                                 "description": "解析服务令牌", "isRequired": True,
+                                 "isSecret": True, "prefix": ""}],
             "permissions": ["document.read"]}
 
 
 def _http_manifest() -> dict:
     return {"mcp_type": "http", "url": "https://parse.internal/mcp",
-            "headers_key_refs": {"Authorization": "uwork/connector/parse"},
+            "auth_type": "custom-header",
+            "headers_key_refs": {"X-API-Key": f"uwork:connector:{CID_HTTP}:API_KEY"},
+            "credential_keys": [{"key": "API_KEY", "name": "X-API-Key",
+                                 "description": "租户密钥", "isRequired": True,
+                                 "isSecret": True, "prefix": ""}],
             "timeout": 15}
 
 
@@ -68,11 +84,54 @@ def test_scan_parses_manifests(data_root: Path) -> None:
     specs = ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
     by_id = {s.capability_id: s for s in specs}
     assert by_id[CID_STDIO].mcp_type == "stdio"
-    assert by_id[CID_STDIO].env_key_refs == {"PARSER_TOKEN": "uwork/connector/parser"}
+    # §3.10 纠错锚：name→key_ref 映射（非数组）
+    assert by_id[CID_STDIO].env_key_refs == {
+        "PARSER_TOKEN": f"uwork:connector:{CID_STDIO}:PARSER_TOKEN"}
+    assert by_id[CID_STDIO].auth_type == "none"
+    assert by_id[CID_STDIO].credential_keys[0].name == "PARSER_TOKEN"
+    assert by_id[CID_STDIO].credential_keys[0].description == "解析服务令牌"
     assert by_id[CID_HTTP].mcp_type == "http"
     assert by_id[CID_HTTP].url == "https://parse.internal/mcp"
+    assert by_id[CID_HTTP].auth_type == "custom-header"
+    assert by_id[CID_HTTP].headers_key_refs == {
+        "X-API-Key": f"uwork:connector:{CID_HTTP}:API_KEY"}
     # 非连接器目录不扫（边界）
     assert ConnectorDirectory.scan(data_root / "capabilities" / "skills") == []
+
+
+def test_scan_rejects_legacy_array_key_refs(data_root: Path) -> None:
+    """旧数组形态负例（开发期不留兼容）：含空数组亦拒 CONNECTOR_MANIFEST_INVALID。"""
+    for key_refs in (["uwork:connector:cnnaaaaaaaa:API_KEY"], []):
+        manifest = _stdio_manifest() | {"env_key_refs": key_refs}
+        _make_connector(data_root, CID_STDIO, manifest)
+        with pytest.raises(ConnectorError) as ei:
+            ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
+        assert ei.value.code == CONNECTOR_MANIFEST_INVALID
+
+
+def test_scan_rejects_oauth2_reserved(data_root: Path) -> None:
+    """oauth2 为预留（本期不支持）：内核解析即拒（fail-closed）。"""
+    _make_connector(data_root, CID_HTTP, _http_manifest() | {"auth_type": "oauth2"})
+    with pytest.raises(ConnectorError) as ei:
+        ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
+    assert ei.value.code == CONNECTOR_MANIFEST_INVALID
+
+
+def test_scan_rejects_malformed_credential_keys(data_root: Path) -> None:
+    for bad in ("not-a-list", [{"name": "X"}], [{"key": "A", "name": "X", "isRequired": "yes"}]):
+        manifest = _http_manifest() | {"credential_keys": bad}
+        _make_connector(data_root, CID_HTTP, manifest)
+        with pytest.raises(ConnectorError) as ei:
+            ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
+        assert ei.value.code == CONNECTOR_MANIFEST_INVALID
+
+
+def test_load_reads_single_capability_dir(data_root: Path) -> None:
+    directory = _make_connector(data_root, CID_HTTP, _http_manifest())
+    spec = ConnectorDirectory.load(directory)
+    assert spec.capability_id == CID_HTTP and spec.auth_type == "custom-header"
+    (specs,) = load_specs([directory])
+    assert specs == spec
 
 
 # —— 构造（官方类型面，P-10f） ——
@@ -86,9 +145,11 @@ def test_build_configs_official_types(data_root: Path) -> None:
     stdio = next(c for c in resolved if isinstance(c, StdioMCPConfig))
     http = next(c for c in resolved if isinstance(c, HttpMCPConfig))
     assert stdio.command == "/bin/echo" and stdio.args == ["--serve"]
-    assert stdio.env == {"PARSER_TOKEN": "secret-of-uwork/connector/parser"}
+    assert stdio.env == {
+        "PARSER_TOKEN": f"secret-of-uwork:connector:{CID_STDIO}:PARSER_TOKEN"}
     assert http.url == "https://parse.internal/mcp"
-    assert http.headers == {"Authorization": "secret-of-uwork/connector/parse"}
+    assert http.headers == {
+        "X-API-Key": f"secret-of-uwork:connector:{CID_HTTP}:API_KEY"}
     assert http.timeout == 15.0
 
 
@@ -122,6 +183,40 @@ def test_build_configs_without_fetcher_leaves_refs_unresolved(data_root: Path) -
     specs = ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
     (config,) = build_configs(specs)
     assert isinstance(config, HttpMCPConfig) and config.headers == {}
+
+
+# —— 运行时增量注入（§3.18 D11） ——
+
+
+async def test_runtime_injects_and_revokes_existing_workspace(data_root: Path) -> None:
+    account_dir = data_root / "accounts" / "acct"
+    account_dir.mkdir(parents=True)
+    workdir = account_dir / "agentA"
+    (workdir / "skills").mkdir(parents=True)
+    # 已分叉会话（.mcp 显式声明为空）：运行时须逐对 add_mcp/remove_mcp
+    (workdir / ".mcp").write_text(json.dumps(
+        {"version": 2, "mcps": {"agentA": {"s1": []}}}), encoding="utf-8")
+    _make_connector(data_root, CID_HTTP, _http_manifest())
+    specs = ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
+    live: list[MCPClient] = []
+    manager = LocalWorkspaceManager(basedir=str(account_dir))
+    runtime = ConnectorRuntime(basedir=account_dir, user_id="acct",
+                               manager=manager, default_mcps=live)
+    await manager.get_workspace("acct", "agentA", "")  # 先建实例（模拟在跑的工作区）
+
+    first = await runtime.apply(specs)
+    assert [c.name for c in live] == [CID_HTTP]  # 活列表（新工作区播种面）
+    assert any(item.endswith(f":{CID_HTTP}") for item in first["applied"])
+    persisted = json.loads((workdir / ".mcp").read_text(encoding="utf-8"))
+    assert any(entry["name"] == CID_HTTP
+               for entry in persisted["mcps"]["agentA"]["s1"])
+
+    second = await runtime.apply([])  # 停用/卸载：从既有工作区移除
+    assert live == []
+    assert any(item.endswith(f":{CID_HTTP}") for item in second["removed"])
+    persisted = json.loads((workdir / ".mcp").read_text(encoding="utf-8"))
+    assert not any(entry["name"] == CID_HTTP
+                   for entry in persisted["mcps"]["agentA"]["s1"])
 
 
 # —— GUARDRAIL-19：目录内零凭证明文 ——

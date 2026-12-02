@@ -169,8 +169,14 @@ class CapabilityConnectorImportIT extends ItBase {
         String connectorJson = entryFromArchive(capabilityId, "connector.json");
         assertThat(connectorJson).contains("\"mcp_type\":\"stdio\"");
         assertThat(connectorJson).contains("\"command\":\"npx\"");
-        assertThat(connectorJson)
-                .contains("\"env_key_refs\":[\"uwork:connector:" + capabilityId + ":API_KEY\"]");
+        // §3.10 纠错：name→key_ref 映射（对象），不得为字符串数组
+        assertThat(connectorJson).contains(
+                "\"env_key_refs\":{\"API_KEY\":\"uwork:connector:" + capabilityId + ":API_KEY\"}");
+        assertThat(connectorJson).contains("\"auth_type\":\"none\"");
+        assertThat(connectorJson).contains(
+                "\"credential_keys\":[{\"key\":\"API_KEY\",\"name\":\"API_KEY\""
+                        + ",\"description\":\"\",\"isRequired\":true,\"isSecret\":true"
+                        + ",\"prefix\":\"\"}]");
         // 包内零密钥明文：connector.json 只含 key_ref，无 env 值字段
         assertThat(connectorJson).doesNotContain("value");
         // 审计含键名与 key_ref，不含 env 值字段
@@ -240,7 +246,7 @@ class CapabilityConnectorImportIT extends ItBase {
 
     @Test
     void manualMcpSupportsStdioAndHttp() throws Exception {
-        // stdio 分支：command/args/env_key_refs
+        // stdio 分支：command/args/env_key_refs（auth_type 缺省 none）
         MvcResult stdio = mvc.perform(post("/api/v1/admin/capabilities/import/mcp")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .header("Idempotency-Key", "it-manual-stdio")
@@ -255,16 +261,18 @@ class CapabilityConnectorImportIT extends ItBase {
                 .path("items").get(0).path("capability_id").asString();
         String stdioManifest = entryFromArchive(stdioId, "connector.json");
         assertThat(stdioManifest).contains("\"mcp_type\":\"stdio\"");
-        assertThat(stdioManifest).contains("\"env_key_refs\":[\"uwork:connector:" + stdioId + ":API_KEY\"]");
+        assertThat(stdioManifest).contains(
+                "\"env_key_refs\":{\"API_KEY\":\"uwork:connector:" + stdioId + ":API_KEY\"}");
         assertThat(stdioManifest).doesNotContain("headers_key_refs");
 
-        // http 分支：url/headers_key_refs
+        // http 分支：url/headers_key_refs（custom-header 声明）
         MvcResult http = mvc.perform(post("/api/v1/admin/capabilities/import/mcp")
                         .header("Authorization", ItAccounts.bearer(operatorToken))
                         .header("Idempotency-Key", "it-manual-http")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"transport\":\"http\",\"display_name\":\"远程MCP\","
                                 + "\"url\":\"https://mcp.example.com/sse\","
+                                + "\"auth_type\":\"custom-header\","
                                 + "\"header_keys\":[\"AUTH_TOKEN\"]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].status").value("succeeded"))
@@ -273,8 +281,10 @@ class CapabilityConnectorImportIT extends ItBase {
                 .path("items").get(0).path("capability_id").asString();
         String httpManifest = entryFromArchive(httpId, "connector.json");
         assertThat(httpManifest).contains("\"mcp_type\":\"http\"");
+        assertThat(httpManifest).contains("\"auth_type\":\"custom-header\"");
         assertThat(httpManifest)
-                .contains("\"headers_key_refs\":[\"uwork:connector:" + httpId + ":AUTH_TOKEN\"]");
+                .contains("\"headers_key_refs\":{\"AUTH_TOKEN\":\"uwork:connector:"
+                        + httpId + ":AUTH_TOKEN\"}");
 
         // transport 非法 → 400 CAPABILITY_CONNECTOR_CONFIG_INVALID
         mvc.perform(post("/api/v1/admin/capabilities/import/mcp")
@@ -284,6 +294,73 @@ class CapabilityConnectorImportIT extends ItBase {
                         .content("{\"transport\":\"websocket\",\"display_name\":\"x\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("CAPABILITY_CONNECTOR_CONFIG_INVALID"));
+    }
+
+    @Test
+    void manualMcpAuthTypeBearerAndMetadata() throws Exception {
+        // bearer：单键→header 名固定 Authorization、前缀 Bearer（键元数据落 connector.json）
+        MvcResult bearer = mvc.perform(post("/api/v1/admin/capabilities/import/mcp")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Idempotency-Key", "it-manual-bearer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"transport\":\"http\",\"display_name\":\"BearerMCP\","
+                                + "\"url\":\"https://mcp.example.com/mcp\","
+                                + "\"auth_type\":\"bearer\","
+                                + "\"credential_keys\":[{\"key\":\"API_TOKEN\","
+                                + "\"description\":\"访问令牌\",\"isRequired\":true}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("succeeded"))
+                .andReturn();
+        String bearerId = JSON.readTree(bearer.getResponse().getContentAsString())
+                .path("items").get(0).path("capability_id").asString();
+        String bearerManifest = entryFromArchive(bearerId, "connector.json");
+        assertThat(bearerManifest).contains("\"auth_type\":\"bearer\"");
+        assertThat(bearerManifest).contains(
+                "\"headers_key_refs\":{\"Authorization\":\"uwork:connector:" + bearerId + ":API_TOKEN\"}");
+        assertThat(bearerManifest).contains("\"name\":\"Authorization\"")
+                .contains("\"prefix\":\"Bearer \"").contains("\"description\":\"访问令牌\"");
+
+        // custom-header：自定义 header 名＋元数据（isRequired=false 原样落盘）
+        MvcResult custom = mvc.perform(post("/api/v1/admin/capabilities/import/mcp")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Idempotency-Key", "it-manual-custom")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"transport\":\"http\",\"display_name\":\"自定义头MCP\","
+                                + "\"url\":\"https://mcp.example.com/mcp\","
+                                + "\"auth_type\":\"custom-header\","
+                                + "\"credential_keys\":[{\"key\":\"API_KEY\",\"name\":\"X-API-Key\","
+                                + "\"description\":\"组织访问密钥\",\"isRequired\":false,\"isSecret\":true}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("succeeded"))
+                .andReturn();
+        String customId = JSON.readTree(custom.getResponse().getContentAsString())
+                .path("items").get(0).path("capability_id").asString();
+        String customManifest = entryFromArchive(customId, "connector.json");
+        assertThat(customManifest).contains(
+                "\"headers_key_refs\":{\"X-API-Key\":\"uwork:connector:" + customId + ":API_KEY\"}");
+        assertThat(customManifest).contains("\"isRequired\":false");
+
+        // oauth2 预留本期拒（400）＋非法 auth_type 拒
+        mvc.perform(post("/api/v1/admin/capabilities/import/mcp")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Idempotency-Key", "it-manual-oauth")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"transport\":\"http\",\"display_name\":\"OAuthMCP\","
+                                + "\"url\":\"https://mcp.example.com/mcp\",\"auth_type\":\"oauth2\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_CONNECTOR_CONFIG_INVALID"));
+        // auth_type=none 却声明 header_keys：逐项失败（形状非法不落库）
+        mvc.perform(post("/api/v1/admin/capabilities/import/mcp")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Idempotency-Key", "it-manual-none-headers")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"transport\":\"http\",\"display_name\":\"裸头MCP\","
+                                + "\"url\":\"https://mcp.example.com/mcp\","
+                                + "\"header_keys\":[\"AUTH_TOKEN\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("failed"))
+                .andExpect(jsonPath("$.items[0].error_code")
+                        .value("CAPABILITY_CONNECTOR_CONFIG_INVALID"));
     }
 
     // ---- 批次分类（§3.17 2026-12-02：整批先校验再对成功项落 category_code） ----

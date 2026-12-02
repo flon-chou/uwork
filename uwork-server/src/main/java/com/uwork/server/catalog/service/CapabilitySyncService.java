@@ -24,6 +24,8 @@ import java.util.zip.ZipInputStream;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -54,6 +56,7 @@ public class CapabilitySyncService {
     private final CapabilityCategoryService categories;
     private final CapabilityIconService icons;
     private final SourceHttpClient sourceHttp;
+    private final SkillDraftStore drafts;
 
     public CapabilitySyncService(
             SkillMarketGateway gateway,
@@ -66,7 +69,8 @@ public class CapabilitySyncService {
             ClockHolder clock,
             CapabilityCategoryService categories,
             CapabilityIconService icons,
-            SourceHttpClient sourceHttp) {
+            SourceHttpClient sourceHttp,
+            SkillDraftStore drafts) {
         this.gateway = gateway;
         this.capabilities = capabilities;
         this.packageBuilder = packageBuilder;
@@ -78,6 +82,7 @@ public class CapabilitySyncService {
         this.categories = categories;
         this.icons = icons;
         this.sourceHttp = sourceHttp;
+        this.drafts = drafts;
     }
 
     /** 搜索（服务端代理；返回 icon_key 而非远程图片；exists＝本库同来源 external_id 已存在）。 */
@@ -127,7 +132,7 @@ public class CapabilitySyncService {
         request.put("items", items);
         request.put("categories", batchCategory == null ? List.of() : List.of(batchCategory));
         return idempotency.execute(actorAccountId, idempotencyKey, source, request,
-                () -> doSync(source, items, batchCategory), Map.class,
+                () -> doSync(source, items, batchCategory, actorAccountId), Map.class,
                 result -> {
                     @SuppressWarnings("unchecked")
                     List<Map<String, Object>> rows =
@@ -163,10 +168,10 @@ public class CapabilitySyncService {
 
     @SuppressWarnings("unchecked")
     private Map<String, Object> doSync(
-            String source, List<Map<String, Object>> items, String batchCategory) {
+            String source, List<Map<String, Object>> items, String batchCategory, String actor) {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> item : items) {
-            rows.add(syncItem(source, item, batchCategory));
+            rows.add(syncItem(source, item, batchCategory, actor));
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("source", source);
@@ -176,7 +181,7 @@ public class CapabilitySyncService {
 
     /** 单项同步（独立事务；失败不中断整批，错误映射为逐项结果；分类仅成功项落库）。 */
     private Map<String, Object> syncItem(
-            String source, Map<String, Object> item, String batchCategory) {
+            String source, Map<String, Object> item, String batchCategory, String actor) {
         String externalId = String.valueOf(item.getOrDefault("external_id", ""));
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("external_id", externalId);
@@ -201,8 +206,8 @@ public class CapabilitySyncService {
                 throw new ApiException(ApiError.CAPABILITY_EXTERNAL_IMPORT_FAILED,
                         HttpStatus.BAD_REQUEST, "上游版本非法且不静默改写：" + version);
             }
-            // 图标（D4）：下载落本地注册表→icon_key；缺失/失败仅 warning，不阻断同步
-            String iconKey = syncIcon(source, externalId, warnings);
+            // 图标（D4）：先下载字节（网络在事务外），注册行随业务事务提交
+            byte[] iconBytes = downloadIcon(source, externalId, warnings);
             // 资源保留（D8）：白名单扩展名随包，与 zip 导入同口径
             Map<String, byte[]> extraFiles = syncResources(pkg.archive(), warnings);
             String capabilityId = ShortId.next();
@@ -212,25 +217,28 @@ public class CapabilitySyncService {
             final String resolvedVersion = version;
             final String resolvedDisplayName = displayName;
             final String resolvedSummary = pkg.skill_md() == null ? "" : firstLine(pkg.skill_md());
-            byte[] packageBytes = packageBuilder.skill(
-                    capabilityId,
-                    resolvedVersion,
-                    resolvedDisplayName,
-                    iconKey,
-                    pkg.source(),
-                    List.of(),
-                    pkg.skill_md(),
-                    extraFiles);
-            final String resolvedIconKey = iconKey;
             tx.execute(status -> {
+                // m4：图标注册纳入业务事务（业务回滚时行回滚＋文件经同步器删除）
+                String iconKey = iconBytes == null ? null : icons.registerSynced(iconBytes);
+                byte[] packageBytes = packageBuilder.skill(
+                        capabilityId,
+                        resolvedVersion,
+                        resolvedDisplayName,
+                        iconKey,
+                        pkg.source(),
+                        List.of(),
+                        pkg.skill_md(),
+                        extraFiles);
                 insertCapabilityRow(source, pkg, resolvedDisplayName, resolvedSummary,
-                        capabilityId, resolvedVersion, resolvedIconKey);
+                        capabilityId, resolvedVersion, iconKey);
                 admin.uploadBytes(capabilityId, resolvedVersion, packageBytes);
                 // 批次分类只对成功项落库（失败项在下载/建行前已中断）
                 if (batchCategory != null) {
                     capabilities.updateCapabilityInfo(
                             capabilityId, resolvedDisplayName, resolvedSummary, batchCategory);
                 }
+                // M4：同步资源进草稿工作区（编辑器首屏可见 SKILL.md＋resources/scripts）
+                openDraftWorkspace(capabilityId, pkg, extraFiles, actor);
                 return null;
             });
             Map<String, Object> auditAfter = new LinkedHashMap<>();
@@ -287,8 +295,8 @@ public class CapabilitySyncService {
         capabilities.insertCapability(capability);
     }
 
-    /** 同步图标：取上游地址→下载→落注册表；缺失/失败仅 warning（D4；不阻断同步）。 */
-    private String syncIcon(String source, String externalId, List<String> warnings) {
+    /** 同步图标：取上游地址→下载字节（事务外）；缺失/失败仅 warning（D4；不阻断同步）。 */
+    private byte[] downloadIcon(String source, String externalId, List<String> warnings) {
         String iconUrl;
         try {
             iconUrl = gateway.iconUrl(source, externalId);
@@ -305,10 +313,38 @@ public class CapabilitySyncService {
             return null;
         }
         try {
-            return icons.registerSynced(sourceHttp.getBytes(iconUrl));
+            return sourceHttp.getBytes(iconUrl);
         } catch (RuntimeException e) {
             warnings.add("上游图标下载失败，icon_key 缺省：" + e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * 草稿工作区（M4）：同步成功后按技能草稿口径建工作区，写入 SKILL.md 与白名单资源，
+     * 编辑器首屏可直接读取/编辑；事务回滚时补偿清空工作区文件（不留孤儿草稿）。
+     */
+    private void openDraftWorkspace(
+            String capabilityId, CapabilityExternalDtos.SkillPackage pkg,
+            Map<String, byte[]> extraFiles, String actor) {
+        drafts.open(capabilityId, null, actor);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCompletion(int status) {
+                            if (status == STATUS_ROLLED_BACK) {
+                                drafts.clear(capabilityId);
+                            }
+                        }
+                    });
+        }
+        if (pkg.skill_md() != null && !pkg.skill_md().isBlank()) {
+            drafts.writeImported(capabilityId, "SKILL.md",
+                    pkg.skill_md().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        for (Map.Entry<String, byte[]> entry : extraFiles.entrySet()) {
+            drafts.writeImported(capabilityId, entry.getKey(), entry.getValue());
         }
     }
 

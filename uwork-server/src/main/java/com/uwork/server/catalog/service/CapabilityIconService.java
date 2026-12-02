@@ -4,37 +4,90 @@ import com.uwork.server.catalog.dao.CapabilityRepository;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ShortId;
-import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Iterator;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
+import org.w3c.dom.Attr;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NamedNodeMap;
+import org.w3c.dom.Node;
 
 /**
  * 图标资产生产/读取面（§3.17 capability-icons 端点、§5.3/U15 D4/D5；V15 注册表）：
- * 上传/同步图标 → 类型与上限校验（png/jpg/svg；体积与栅格尺寸上限、SVG 禁活动内容）→
+ * 上传/同步图标 → 类型与上限校验（png/jpg/svg；体积上限、栅格先读头校验尺寸、
+ * SVG 严格 XML 白名单——禁 script/事件属性/foreignObject/外部引用/javascript:）→
  * 落 ArtifactStore {@code icons/{icon_key}.{ext}} 相对键 → 注册 business_capability_icon → 回 icon_key。
  * 资产读取面按「已发布消费面可读、仅草稿/未引用引用仅运营」判定（访问控制在控制器完成）。
  * 图标键命名 {@code icon-{short_id}}（^[a-z0-9-]{1,64}$）；禁远程 URL（只收字节，不收地址）。
+ *
+ * <p>补偿（2026-12-02 R1/m4）：注册行纳入调用方事务；注册异常立即删除已落盘文件，
+ * 事务回滚经 TransactionSynchronization 删除文件——业务回滚不留图标行/文件残留。
  */
 @Service
 public class CapabilityIconService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(CapabilityIconService.class);
 
     /** 图标体积上限（技术安全界：设计未给数值，512KB）。 */
     static final int MAX_ICON_BYTES = 512 * 1024;
     /** 栅格图标单边尺寸上限（1024px；SVG 为矢量不设像素上限，体积上限同一口径）。 */
     static final int MAX_RASTER_DIMENSION = 1024;
-    /** SVG 活动内容防线（资产按图片渲染；<img> 不执行脚本，此处仍拒可疑内容）。 */
-    private static final Pattern SVG_ACTIVE = Pattern.compile(
-            "(?is)<script|javascript:|\\son[a-z]+\\s*=");
+
+    /** SVG 命名空间（无命名空间视为 SVG；其余命名空间一律拒）。 */
+    private static final Set<String> SVG_NAMESPACES =
+            Set.of("http://www.w3.org/2000/svg", "");
+    private static final String XLINK_NS = "http://www.w3.org/1999/xlink";
+    private static final String XMLNS_NS = "http://www.w3.org/2000/xmlns/";
+
+    /** SVG 元素白名单（结构/图形/文字/渐变/裁剪；禁 script/style/image/foreignObject/a/animate 等）。 */
+    private static final Set<String> SVG_ELEMENTS = Set.of(
+            "svg", "g", "defs", "symbol", "use",
+            "path", "rect", "circle", "ellipse", "line", "polyline", "polygon",
+            "text", "tspan", "title", "desc",
+            "clipPath", "mask", "linearGradient", "radialGradient", "stop");
+
+    /** SVG 属性白名单（呈现/几何/渐变；禁 style 属性、事件属性与外部引用）。 */
+    private static final Set<String> SVG_ATTRIBUTES = Set.of(
+            "id", "class",
+            "width", "height", "x", "y", "x1", "x2", "y1", "y2",
+            "cx", "cy", "r", "rx", "ry", "fx", "fy", "fr", "dx", "dy",
+            "d", "points", "pathLength", "viewBox", "preserveAspectRatio", "version",
+            "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
+            "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+            "stroke-dasharray", "stroke-dashoffset", "opacity", "transform", "color",
+            "gradientUnits", "gradientTransform", "spreadMethod", "offset",
+            "stop-color", "stop-opacity",
+            "clip-path", "clip-rule", "clipPathUnits", "mask", "maskUnits", "maskContentUnits",
+            "text-anchor", "dominant-baseline", "alignment-baseline",
+            "font-family", "font-size", "font-weight", "font-style",
+            "letter-spacing", "word-spacing", "vector-effect", "shape-rendering",
+            "display", "visibility", "role", "aria-hidden", "aria-label");
+
+    /**
+     * url(...) 只允许内部引用（url(#id)）；其余（http/file/data/javascript）一律拒。
+     */
+    private static final Pattern URL_FUNC = Pattern.compile("(?i)url\\(\\s*['\"]?\\s*([^)\\s'\"]*)");
 
     private final CapabilityRepository capabilities;
     private final ArtifactStore store;
@@ -82,9 +135,15 @@ public class CapabilityIconService {
         } catch (IOException e) {
             throw new IllegalStateException("图标资产落盘失败：" + e.getMessage(), e);
         }
-        capabilities.insertIcon(new CapabilityRepository.CapabilityIconRow(
-                iconKey, relpath, type.contentType(), bytes.length,
-                ArtifactStore.sha256Hex(bytes), origin, null));
+        try {
+            capabilities.insertIcon(new CapabilityRepository.CapabilityIconRow(
+                    iconKey, relpath, type.contentType(), bytes.length,
+                    ArtifactStore.sha256Hex(bytes), origin, null));
+        } catch (RuntimeException e) {
+            deleteQuietly(relpath);  // 注册失败立即删除文件（不留孤儿资产）
+            throw e;
+        }
+        registerRollbackCleanup(relpath);  // 调用方业务事务回滚时删除文件
         return iconKey;
     }
 
@@ -113,6 +172,30 @@ public class CapabilityIconService {
         return capabilities.findIcon(iconKey);
     }
 
+    // ---- 补偿 ----
+
+    private void registerRollbackCleanup(String relpath) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    deleteQuietly(relpath);
+                }
+            }
+        });
+    }
+
+    private void deleteQuietly(String relpath) {
+        try {
+            Files.deleteIfExists(store.resolve(relpath));
+        } catch (IOException e) {
+            LOG.warn("图标资产补偿删除失败：{}", relpath, e);
+        }
+    }
+
     // ---- 校验 ----
 
     private static ImageType detect(byte[] bytes) {
@@ -135,24 +218,147 @@ public class CapabilityIconService {
 
     private static void validateContent(byte[] bytes, ImageType type) {
         if (".svg".equals(type.extension())) {
-            String text = new String(bytes, StandardCharsets.UTF_8);
-            if (SVG_ACTIVE.matcher(text).find()) {
-                throw invalid("SVG 含活动内容（script/事件/javascript:），拒绝");
+            validateSvgStrict(bytes);
+            return;
+        }
+        validateRasterDimensions(bytes);
+    }
+
+    /**
+     * 栅格尺寸校验（M9）：ImageReader 先读头取宽高，超限即拒，再按上限内的尺寸解码，
+     * 避免「小体积大尺寸」图标在 ImageIO.read 处先分配巨量内存（解码 OOM）。
+     */
+    private static void validateRasterDimensions(byte[] bytes) {
+        try (ImageInputStream stream = ImageIO.createImageInputStream(
+                new ByteArrayInputStream(bytes))) {
+            if (stream == null) {
+                throw invalid("图标图片无法解码");
+            }
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
+            if (!readers.hasNext()) {
+                throw invalid("图标图片无法解码");
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(stream, true, true);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                if (width > MAX_RASTER_DIMENSION || height > MAX_RASTER_DIMENSION) {
+                    throw invalid("图标尺寸超过上限（单边 ≤" + MAX_RASTER_DIMENSION + "px）");
+                }
+                reader.read(0);  // 尺寸已在上限内，解码内存有界
+            } finally {
+                reader.dispose();
+            }
+        } catch (ApiException e) {
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            throw invalid("图标图片无法解码");
+        }
+    }
+
+    /**
+     * SVG 严格校验（存储型 XSS）：禁用 DOCTYPE/外部实体（XXE），随后按元素/属性白名单遍历；
+     * 事件属性、style、外部引用（href 非 #、url(http:)、javascript:、data:）与白名单外元素一律拒。
+     * 校验即拒绝（不改写字节），保证读取面只存已净化形态的图标。
+     */
+    static void validateSvgStrict(byte[] bytes) {
+        Document document;
+        try {
+            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setNamespaceAware(true);
+            factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            factory.setFeature(
+                    "http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+            factory.setXIncludeAware(false);
+            factory.setExpandEntityReferences(false);
+            document = factory.newDocumentBuilder()
+                    .parse(new ByteArrayInputStream(bytes));
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw invalid("SVG 不是合法 XML 或含不允许的结构（DOCTYPE/实体/解析失败）");
+        }
+        Element root = document.getDocumentElement();
+        if (root == null || !"svg".equals(root.getLocalName())
+                || !SVG_NAMESPACES.contains(namespaceOf(root))) {
+            throw invalid("SVG 根元素非法（仅接受无命名空间或 SVG 命名空间）");
+        }
+        walkSvg(root);
+    }
+
+    private static void walkSvg(Element element) {
+        String localName = element.getLocalName();
+        if (localName == null || !SVG_ELEMENTS.contains(localName)
+                || !SVG_NAMESPACES.contains(namespaceOf(element))) {
+            throw invalid("SVG 含不允许的元素：" + (localName == null ? element.getNodeName() : localName));
+        }
+        NamedNodeMap attributes = element.getAttributes();
+        for (int index = 0; index < attributes.getLength(); index++) {
+            Attr attribute = (Attr) attributes.item(index);
+            validateSvgAttribute(attribute);
+        }
+        for (Node child = element.getFirstChild(); child != null; child = child.getNextSibling()) {
+            if (child.getNodeType() == Node.ELEMENT_NODE) {
+                walkSvg((Element) child);
+            } else if (child.getNodeType() == Node.PROCESSING_INSTRUCTION_NODE) {
+                throw invalid("SVG 含处理指令，拒绝");
+            }
+        }
+    }
+
+    private static void validateSvgAttribute(Attr attribute) {
+        String namespace = attribute.getNamespaceURI();
+        String localName = attribute.getLocalName();
+        if (localName == null) {
+            throw invalid("SVG 属性命名非法，拒绝");
+        }
+        String value = attribute.getValue() == null ? "" : attribute.getValue();
+        if (XMLNS_NS.equals(namespace)) {
+            // 命名空间声明只允许 SVG/xlink 官方 URI（防注入其他命名空间负载）
+            if (!value.equals("http://www.w3.org/2000/svg") && !value.equals(XLINK_NS)) {
+                throw invalid("SVG 命名空间声明不被允许：" + value);
             }
             return;
         }
-        BufferedImage image;
-        try {
-            image = ImageIO.read(new ByteArrayInputStream(bytes));
-        } catch (IOException e) {
-            image = null;
+        String lower = localName.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("on")) {
+            throw invalid("SVG 含事件属性，拒绝：" + lower);
         }
-        if (image == null) {
-            throw invalid("图标图片无法解码");
+        if ("href".equals(lower)) {
+            // xlink:href / href：只允许文档内引用（#id）
+            if (!value.startsWith("#")) {
+                throw invalid("SVG 外部引用被拒（href 仅允许 #id）");
+            }
+            return;
         }
-        if (image.getWidth() > MAX_RASTER_DIMENSION || image.getHeight() > MAX_RASTER_DIMENSION) {
-            throw invalid("图标尺寸超过上限（单边 ≤" + MAX_RASTER_DIMENSION + "px）");
+        if ("style".equals(lower)) {
+            throw invalid("SVG style 属性被拒（请使用呈现属性）");
         }
+        if (namespace != null && !namespace.isEmpty()) {
+            throw invalid("SVG 含非 SVG 命名空间属性：" + attribute.getNodeName());
+        }
+        if (!SVG_ATTRIBUTES.contains(localName)) {
+            throw invalid("SVG 含不允许的属性：" + localName);
+        }
+        String lowered = value.toLowerCase(Locale.ROOT);
+        if (lowered.contains("javascript:") || lowered.contains("data:")
+                || lowered.contains("expression(")) {
+            throw invalid("SVG 属性值含活动内容，拒绝：" + localName);
+        }
+        Matcher url = URL_FUNC.matcher(value);
+        while (url.find()) {
+            if (!url.group(1).startsWith("#")) {
+                throw invalid("SVG 外部资源引用被拒：" + localName);
+            }
+        }
+    }
+
+    private static String namespaceOf(Element element) {
+        return element.getNamespaceURI() == null ? "" : element.getNamespaceURI();
     }
 
     private static ApiException invalid(String detail) {

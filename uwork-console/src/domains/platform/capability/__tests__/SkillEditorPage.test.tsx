@@ -1,6 +1,6 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {MemoryRouter, Route, Routes} from 'react-router';
-import {render, screen, waitFor} from '@/test/render';
+import {fireEvent, render, screen, waitFor} from '@/test/render';
 import userEvent from '@testing-library/user-event';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
@@ -8,6 +8,7 @@ import {
   deleteSkillDraftFile,
   getSkillDraft,
   readSkillDraftFile,
+  updateCapabilityInfo,
   uploadSkillDraftFile,
 } from '@/api/catalog';
 import SkillEditorPage from '../SkillEditorPage';
@@ -43,6 +44,18 @@ vi.mock('@/api/catalog', async importOriginal => ({
     size: 3,
     sha256: 'a'.repeat(64),
   })),
+  // M10：编辑信息保存（mock 记录调用体，断言 icon_key 不被清空）
+  updateCapabilityInfo: vi.fn(async (id: string, body: Record<string, unknown>) => ({
+    capability_id: id,
+    kind: 'skill',
+    publisher: 'uwork',
+    display_name: String(body.display_name ?? ''),
+    summary: String(body.summary ?? ''),
+    status: 'draft',
+    icon_key: (body.icon_key as string | undefined) ?? null,
+  })),
+  // 图标读取面（jsdom 无网络；图标选择器按空资产渲染，类型默认兜底）
+  fetchCapabilityIconObjectUrl: vi.fn(async () => null),
 }));
 
 function renderEditor() {
@@ -78,6 +91,34 @@ describe('SkillEditorPage（B-3：文件管理＋动作条 D6/D7）', () => {
     expect(screen.getAllByRole('button', {name: /发布/})).toHaveLength(1);
     // 顶栏改名并入编辑信息：无 title 内联编辑入口（AntD Typography editable 的铅笔按钮）
     expect(document.querySelector('.ant-typography-edit')).toBeNull();
+  });
+
+  it('M10：编辑信息回填并保留已有 icon_key（保存不清除图标）', async () => {
+    vi.mocked(getSkillDraft).mockResolvedValueOnce({
+      capability: {
+        capability_id: 'cap-skill-1',
+        kind: 'skill',
+        publisher: 'uwork',
+        display_name: '演示技能',
+        summary: '摘要',
+        status: 'draft',
+        category_code: null,
+        icon_key: 'icon-keep',
+      },
+      has_draft: true,
+      base_version: null,
+      files: [{path: 'SKILL.md', size: 20}],
+    });
+    renderEditor();
+
+    fireEvent.click(await screen.findByLabelText('编辑信息'));
+    // AntD 按钮双汉字自动插空格（"保 存"）；弹层动画在重负载下 >1s，放宽等待
+    fireEvent.click(await screen.findByRole('button', {name: /^保\s*存$/}, {timeout: 4000}));
+
+    await waitFor(() => expect(updateCapabilityInfo).toHaveBeenCalledWith(
+      'cap-skill-1',
+      expect.objectContaining({icon_key: 'icon-keep'}),
+    ));
   });
 
   it('文件树提供新建文件/新建文件夹/上传文件/上传文件夹入口', async () => {

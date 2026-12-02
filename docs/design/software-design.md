@@ -1793,7 +1793,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | PUT | `/api/v1/admin/capabilities/{id}/info` | 编辑信息：仅能力级 `display_name/summary/category_code/icon_key`（icon_key 须命中注册表，D5）；身份锚点（capability_id/kind/publisher/manifest）禁改 |
 | DELETE | `/api/v1/admin/capabilities/{id}` | 能力删除（D3）：纯草稿（无 published 版本）可物理删＝能力行＋草稿工作区＋draft 制品；含 published 版本须先下架再删＝目录行＋版本行＋制品文件；不触碰客户端已安装实体；写审计（元数据级）；前置不满足拒 `CAPABILITY_DELETE_STATE_INVALID` |
 | POST | `/api/v1/admin/capability-icons` | 图标上传（multipart image，D4）：png/jpg/svg；技术安全界（2026-12-02 口径化登记）：体积 1B–512KB、栅格单边 ≤1024px（SVG 矢量不设像素上限、体积同口径）、SVG 拒活动内容（script/事件属性/javascript:）；校验通过→落 ArtifactStore icons/ 相对键＋注册 `business_capability_icon`→回 `icon_key`；非法拒 `CAPABILITY_ICON_UPLOAD_INVALID` |
-| GET | `/api/v1/capability-icons/{key}` | 图标资产读取面（登录态，三端同源消费）：已发布能力图标消费面可读；仅草稿引用的图标仅运营可见；未注册键 404 |
+| GET | `/api/v1/capability-icons/{key}` | 图标资产读取面（登录态，三端同源消费）：已发布能力图标消费面可读；仅草稿引用的图标仅运营可见；未注册键 404；响应带 `X-Content-Type-Options: nosniff` 与沙箱 `Content-Security-Policy: default-src 'none'; sandbox`（2026-12-02 R1 登记：直接打开图标 URL 不执行脚本、不加载外部资源） |
 | POST | `/api/v1/admin/capabilities/{id}/draft/files/upload` | 草稿二进制单文件上传（multipart file＋path，D7）：字节无损写工作区（复用扩展名白名单与路径越界校验）；文件夹上传由前端逐文件调本端点；仅草稿态 |
 
 > 管理端信息架构：平台运营端使用「能力市场」单入口，按 `kind` 分为插件／技能／连接器三个 Tab；API、`business_capability` 与版本表保持统一，不按类型拆端点或拆表。「制品」仅指上传与下载的 zip 包。

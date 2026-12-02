@@ -470,6 +470,8 @@ export interface SkillDraftFiles {
     summary?: string | null;
     status: CapabilityStatus;
     category_code?: string | null;
+    /** 能力级图标键（M10：编辑器投影携带，编辑信息保存不得清空）。 */
+    icon_key?: string | null;
   };
   has_draft: boolean;
   base_version?: string | null;

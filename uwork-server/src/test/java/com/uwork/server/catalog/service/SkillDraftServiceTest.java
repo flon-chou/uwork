@@ -202,6 +202,8 @@ class SkillDraftServiceTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> capability = (Map<String, Object>) view.get("capability");
         assertThat(capability.get("status")).isEqualTo("published");
+        // M10：编辑器投影携带能力级 icon_key（编辑信息保存不得清空已有图标）
+        assertThat(capability.get("icon_key")).isEqualTo("icon-keep");
 
         assertThatThrownBy(() -> service.writeFile(CAPABILITY_ID, "SKILL.md", "---\nname: x\n---\n"))
                 .isInstanceOfSatisfying(ApiException.class, e ->
@@ -339,7 +341,8 @@ class SkillDraftServiceTest {
 
     private static CapabilityDO capabilityRow(String status) {
         return new CapabilityDO(CAPABILITY_ID, "skill", "uwork", "周报助手", "汇总", status,
-                "manual", null, null, null, null, null, Timestamp.from(Instant.now()));
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()),
+                "icon-keep");
     }
 
     private static CapabilityVersionDO versionRow(String version, String status, String archiveKey) {

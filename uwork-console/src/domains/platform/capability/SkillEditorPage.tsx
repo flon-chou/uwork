@@ -361,6 +361,8 @@ export default function SkillEditorPage() {
         summary: capability.summary,
         status: capability.status,
         category_code: capability.category_code,
+        // M10：编辑信息保存必须保留已有图标（缺省会被服务端按空串清除）
+        icon_key: capability.icon_key ?? null,
       }
     : null;
   const treeData = useMemo(

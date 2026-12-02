@@ -3,9 +3,18 @@ import {useState, type CSSProperties, type ReactNode} from 'react';
 import {
   capabilityErrorText,
   importManualMcp,
+  updateCapabilityInfo,
 } from '@/api/catalog';
 import {formatApiError} from '@/api/http';
+import CapabilityIconPicker from '@/components/capability/CapabilityIconPicker';
 import CategorySelect from '@/components/capability/CategorySelect';
+import CredentialKeyEditor, {
+  type AuthType,
+  type CredentialKeyDraft,
+  emptyCredentialKey,
+  toCredentialKeys,
+  validateCredentialKeys,
+} from '@/components/capability/CredentialKeyEditor';
 import MarketSegmented from '@/components/market/MarketSegmented';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import '@/theme/market.css';
@@ -13,7 +22,10 @@ import '@/theme/market.css';
 /**
  * 注册 MCP（§3.17 import/mcp；AC McpRegisterModal 移植）：
  * 表单填写 / JSON 粘贴双模式；transport 使用 uwork 内核口径 stdio/http（不引入 streamable_http/sse）。
- * 只登记命令、URL、参数与密钥键名——粘贴 JSON 里出现的密钥值一律丢弃，平台不收集、不存储、不回显凭证值。
+ * 认证声明（D9；B-4）：auth_type=none/bearer/custom-header（oauth2 置灰预留）＋键元数据
+ * （header/env 名、description、isRequired、isSecret）；key_ref 由服务端按 C1 契约生成映射。
+ * 只登记命令、URL、参数与密钥键名/元数据——粘贴 JSON 里出现的密钥值一律丢弃，平台不收集、不存储、不回显。
+ * 图标（D4）：可选上传，创建成功后经编辑信息端点写入 icon_key。
  * 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条右对齐。
  */
 
@@ -121,13 +133,20 @@ function splitKeys(raw?: string): string[] {
     .filter(Boolean);
 }
 
+/** 键名 → 元数据草稿（JSON 粘贴/表单切换共用；默认必填且为密钥）。 */
+function credentialDraftsOf(keys: string[], target: 'env' | 'header'): CredentialKeyDraft[] {
+  return keys.map(key => ({
+    ...emptyCredentialKey(),
+    key,
+    name: target === 'header' ? key : key,
+  }));
+}
+
 interface FormValues {
   display_name?: string;
   command?: string;
   args?: string;
-  env_keys?: string;
   url?: string;
-  header_keys?: string;
   category_code?: string;
   jsonConfig?: string;
 }
@@ -164,12 +183,18 @@ export default function McpRegisterModal({
   const [form] = Form.useForm<FormValues>();
   const [inputMode, setInputMode] = useState<'form' | 'json'>('form');
   const [transport, setTransport] = useState<'stdio' | 'http'>('stdio');
+  const [authType, setAuthType] = useState<AuthType>('none');
+  const [credentialKeys, setCredentialKeys] = useState<CredentialKeyDraft[]>([]);
+  const [iconKey, setIconKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const reset = () => {
     form.resetFields();
     setInputMode('form');
     setTransport('stdio');
+    setAuthType('none');
+    setCredentialKeys([]);
+    setIconKey(null);
   };
 
   const closeAndReset = () => {
@@ -183,9 +208,15 @@ export default function McpRegisterModal({
       display_name: string;
       command?: string;
       args?: string[];
-      env_keys?: string[];
       url?: string;
-      header_keys?: string[];
+      auth_type: AuthType;
+      credential_keys: Array<{
+        key: string;
+        name: string;
+        description: string;
+        isRequired: boolean;
+        isSecret: boolean;
+      }>;
     },
     categoryCode?: string,
   ) => {
@@ -204,6 +235,18 @@ export default function McpRegisterModal({
         message.error(capabilityErrorText(row.error_code, row.error));
         return;
       }
+      // 图标（D4）：创建成功后经编辑信息端点写入（失败不吞掉已成功的草稿）
+      if (iconKey && row?.capability_id) {
+        try {
+          await updateCapabilityInfo(row.capability_id, {
+            display_name: declaration.display_name,
+            icon_key: iconKey,
+          });
+        } catch (cause) {
+          const failure = formatApiError(cause, '图标写入失败');
+          message.warning(`连接器草稿已创建，但图标写入失败：${failure.detail}`);
+        }
+      }
       message.success('MCP 连接器草稿已创建（只登记键名；密钥值走客户端钥匙串）');
       closeAndReset();
     } catch (cause) {
@@ -214,11 +257,24 @@ export default function McpRegisterModal({
     }
   };
 
+  /** 当前键集校验（stdio=env 且 auth none；http 按认证方式）。 */
+  const currentKeysError = () => validateCredentialKeys(
+    credentialKeys,
+    transport === 'stdio' ? 'env' : 'header',
+    transport === 'stdio' ? 'none' : authType,
+  );
+
   const submitForm = async (values: FormValues) => {
     const displayName = values.display_name?.trim();
     if (!displayName) {
       return;
     }
+    const keyError = currentKeysError();
+    if (keyError) {
+      message.warning(keyError);
+      return;
+    }
+    const resolvedAuth: AuthType = transport === 'stdio' ? 'none' : authType;
     await submitDeclaration(
       {
         transport,
@@ -227,12 +283,13 @@ export default function McpRegisterModal({
           ? {
               command: values.command?.trim(),
               args: splitKeys(values.args),
-              env_keys: splitKeys(values.env_keys),
             }
           : {
               url: values.url?.trim(),
-              header_keys: splitKeys(values.header_keys),
             }),
+        auth_type: resolvedAuth,
+        credential_keys: toCredentialKeys(
+          credentialKeys, transport === 'stdio' ? 'env' : 'header', resolvedAuth),
       },
       values.category_code,
     );
@@ -255,13 +312,35 @@ export default function McpRegisterModal({
       message.error('请输入名称（mcpServers 包裹格式可用键名自动回填）');
       return;
     }
+    const drafts = parsed.transport === 'stdio'
+      ? credentialDraftsOf(parsed.envKeys, 'env')
+      : credentialDraftsOf(parsed.headerKeys, 'header');
+    const parsedAuth: AuthType = parsed.transport === 'stdio'
+      ? 'none'
+      : drafts.length === 0
+        ? 'none'
+        : drafts.length === 1 && drafts[0].key.toLowerCase() === 'authorization'
+          ? 'bearer'
+          : 'custom-header';
+    setTransport(parsed.transport);
+    setAuthType(parsedAuth);
+    setCredentialKeys(drafts);
+    const keyError = validateCredentialKeys(
+      drafts, parsed.transport === 'stdio' ? 'env' : 'header', parsedAuth);
+    if (keyError) {
+      message.error(keyError);
+      return;
+    }
     await submitDeclaration(
       {
         transport: parsed.transport,
         display_name: displayName,
         ...(parsed.transport === 'stdio'
-          ? {command: parsed.command, args: parsed.args, env_keys: parsed.envKeys}
-          : {url: parsed.url, header_keys: parsed.headerKeys}),
+          ? {command: parsed.command, args: parsed.args}
+          : {url: parsed.url}),
+        auth_type: parsedAuth,
+        credential_keys: toCredentialKeys(
+          drafts, parsed.transport === 'stdio' ? 'env' : 'header', parsedAuth),
       },
       form.getFieldValue('category_code'),
     );
@@ -277,12 +356,21 @@ export default function McpRegisterModal({
     try {
       const parsed = parseMcpJson(text);
       setTransport(parsed.transport);
+      const drafts = parsed.transport === 'stdio'
+        ? credentialDraftsOf(parsed.envKeys, 'env')
+        : credentialDraftsOf(parsed.headerKeys, 'header');
+      setAuthType(parsed.transport === 'stdio'
+        ? 'none'
+        : drafts.length === 0
+          ? 'none'
+          : drafts.length === 1 && drafts[0].key.toLowerCase() === 'authorization'
+            ? 'bearer'
+            : 'custom-header');
+      setCredentialKeys(drafts);
       form.setFieldsValue({
         command: parsed.command,
         args: parsed.args.join(' '),
-        env_keys: parsed.envKeys.join(', '),
         url: parsed.url,
-        header_keys: parsed.headerKeys.join(', '),
         ...(form.getFieldValue('display_name')?.trim() || !parsed.serverName
           ? {}
           : {display_name: parsed.serverName}),
@@ -417,10 +505,15 @@ export default function McpRegisterModal({
                   <Input placeholder="-y @scope/pkg" />
                 </Form.Item>
                 <Form.Item
-                  name="env_keys"
-                  label="环境变量键名（逗号分隔；只登记键名，值走客户端钥匙串）"
+                  label="环境变量凭证键（只登记键名与用途，值走客户端钥匙串）"
                   style={{marginBottom: 0}}>
-                  <Input placeholder="API_KEY, OTHER_KEY" />
+                  <CredentialKeyEditor
+                    value={credentialKeys}
+                    onChange={setCredentialKeys}
+                    target="env"
+                    authType="none"
+                    disabled={busy}
+                  />
                 </Form.Item>
               </>
             ) : (
@@ -431,16 +524,50 @@ export default function McpRegisterModal({
                   rules={[{required: true, message: '请输入 http/https URL'}]}>
                   <Input placeholder="https://mcp.example.com/mcp" />
                 </Form.Item>
-                <Form.Item
-                  name="header_keys"
-                  label="请求头键名（逗号分隔；只登记键名，值走客户端钥匙串）"
-                  style={{marginBottom: 0}}>
-                  <Input placeholder="AUTH_TOKEN" />
+                <Form.Item label="认证方式" style={{marginBottom: token.marginSM}}>
+                  <MarketSegmented
+                    ariaLabel="认证方式"
+                    value={authType}
+                    onChange={value => {
+                      if (!busy) setAuthType(value as AuthType);
+                    }}
+                    options={[
+                      {label: '无认证', value: 'none'},
+                      {label: 'Bearer', value: 'bearer'},
+                      {label: '自定义头', value: 'custom-header'},
+                      {label: 'OAuth2（另期）', value: 'oauth2', disabled: true},
+                    ]}
+                  />
                 </Form.Item>
+                {authType !== 'none' && (
+                  <Form.Item
+                    label="请求头凭证键（只登记键名与用途，值走客户端钥匙串）"
+                    style={{marginBottom: 0}}>
+                    <CredentialKeyEditor
+                      value={credentialKeys}
+                      onChange={setCredentialKeys}
+                      target="header"
+                      authType={authType}
+                      disabled={busy}
+                    />
+                  </Form.Item>
+                )}
               </>
             )}
           </section>
         )}
+
+        <section style={sectionCard(token)}>
+          <SectionTitle>图标（可选）</SectionTitle>
+          <div style={{marginTop: token.marginSM}}>
+            <CapabilityIconPicker
+              value={iconKey}
+              kind="connector"
+              onChange={setIconKey}
+              disabled={busy}
+            />
+          </div>
+        </section>
 
         <section style={{...sectionCard(token), marginBottom: 0}}>
           <SectionTitle>分类</SectionTitle>

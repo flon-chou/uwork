@@ -6,6 +6,7 @@ import {Alert, App, Button, Flex, Form, Input, Modal, theme, type GlobalToken} f
 import {useEffect, useState, type CSSProperties, type ReactNode} from 'react';
 import {ApiRequestError} from '@/api/http';
 import {capabilityErrorText, updateCapabilityInfo, type Capability} from '@/api/catalog';
+import CapabilityIconPicker from '@/components/capability/CapabilityIconPicker';
 import CategorySelect from '@/components/capability/CategorySelect';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import '@/theme/market.css';
@@ -39,6 +40,7 @@ export default function EditInfoModal({
   const [displayName, setDisplayName] = useState('');
   const [summary, setSummary] = useState('');
   const [categoryCode, setCategoryCode] = useState<string | null>(null);
+  const [iconKey, setIconKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,6 +50,7 @@ export default function EditInfoModal({
       setDisplayName(capability.display_name);
       setSummary(capability.summary ?? '');
       setCategoryCode(capability.category_code ?? null);
+      setIconKey(capability.icon_key ?? null);
       setError(null);
     }
   }, [open, capability]);
@@ -65,6 +68,8 @@ export default function EditInfoModal({
         summary,
         // 空串＝清除分类/摘要（null 会被服务端理解为未提供）
         category_code: categoryCode ?? '',
+        // D5：图标随编辑信息保存（携带空串＝清除；服务端校验须命中本地注册表）
+        icon_key: iconKey ?? '',
       });
       message.success('能力信息已更新');
       onSaved();
@@ -129,6 +134,17 @@ export default function EditInfoModal({
               onChange={event => setSummary(event.target.value)}
             />
           </Form.Item>
+        </section>
+        <section style={sectionCard(token)}>
+          <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>图标</div>
+          <div style={{marginTop: token.marginSM}}>
+            <CapabilityIconPicker
+              value={iconKey}
+              kind={capability.kind}
+              onChange={setIconKey}
+              disabled={busy}
+            />
+          </div>
         </section>
         <section style={{...sectionCard(token), marginBottom: 0}}>
           <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>分类</div>

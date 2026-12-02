@@ -223,6 +223,11 @@
   background: var(--mk-bg-subtle);
 }
 
+.mk-seg-item-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .mk-seg-item {
   display: inline-flex;
   align-items: center;

@@ -7,6 +7,8 @@ import {useId, type KeyboardEvent, type ReactNode} from 'react';
 export interface MarketSegmentedOption {
   label: ReactNode;
   value: string;
+  /** 置灰项：不落焦、不响应点击（如预留未开放的认证方式）。 */
+  disabled?: boolean;
 }
 
 export default function MarketSegmented({
@@ -30,8 +32,12 @@ export default function MarketSegmented({
       return;
     }
     event.preventDefault();
-    const index = options.findIndex(option => option.value === value);
-    const next = options[(index + delta + options.length) % options.length];
+    const enabled = options.filter(option => !option.disabled);
+    if (enabled.length === 0) {
+      return;
+    }
+    const index = enabled.findIndex(option => option.value === value);
+    const next = enabled[(index + delta + enabled.length) % enabled.length];
     if (!next) {
       return;
     }
@@ -55,9 +61,13 @@ export default function MarketSegmented({
             type="button"
             role="radio"
             aria-checked={active}
-            tabIndex={active ? 0 : -1}
-            className="mk-seg-item"
-            onClick={() => onChange(option.value)}
+            aria-disabled={option.disabled ? true : undefined}
+            disabled={option.disabled}
+            tabIndex={active && !option.disabled ? 0 : -1}
+            className={`mk-seg-item${option.disabled ? ' mk-seg-item-disabled' : ''}`}
+            onClick={() => {
+              if (!option.disabled) onChange(option.value);
+            }}
             onKeyDown={handleKeyDown}>
             {option.label}
           </button>

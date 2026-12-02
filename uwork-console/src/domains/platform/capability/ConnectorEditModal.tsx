@@ -1,14 +1,21 @@
-import {Button, Flex, Form, Input, Modal, Switch, Tooltip, theme, type GlobalToken} from 'antd';
+import {Button, Flex, Form, Input, Modal, theme, type GlobalToken} from 'antd';
 import {App} from 'antd';
 import {useState, type CSSProperties, type ReactNode} from 'react';
 import {
   capabilityErrorText,
-  updateConnectorCategory,
+  updateCapabilityInfo,
   uploadVersion,
   type Capability,
 } from '@/api/catalog';
 import {ApiRequestError, formatApiError} from '@/api/http';
 import CategorySelect from '@/components/capability/CategorySelect';
+import CredentialKeyEditor, {
+  type AuthType,
+  type CredentialKeyDraft,
+  toCredentialKeys,
+  toKeyRefMap,
+  validateCredentialKeys,
+} from '@/components/capability/CredentialKeyEditor';
 import MarketSegmented from '@/components/market/MarketSegmented';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import '@/theme/market.css';
@@ -18,8 +25,9 @@ import '@/theme/market.css';
  * 连接声明内嵌于版本制品（connector.json），版本不可变——本弹窗把修订后的声明组装为新版本制品，
  * 经既有版本上传端点落草稿（复用扫描/签名链路），发布仍走既有版本发布面；
  * 能力类别经 CategorySelect 补录（走 §3.17 编辑信息端点）。
- * 平台零密钥值：表单只收命令/URL/参数/键名；resetHeaders 开关开启才提交请求头认证声明
- * （关闭＝不提交，杜绝任何脱敏值回写语义）。服务端无连接声明读取面，本弹窗按新声明全量填写。
+ * 认证声明（D9；B-4）：auth_type=none/bearer/custom-header（oauth2 置灰预留）＋键元数据；
+ * key_ref 为 name→key_ref 映射（§3.10 纠错，与 C1 服务端/内核同锚）。
+ * 平台零密钥值：表单只收命令/URL/参数/键名与元数据，值走客户端钥匙串。
  * 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条右对齐。
  */
 
@@ -30,34 +38,36 @@ export interface ConnectorDeclarationValues {
   transport: Transport;
   command?: string;
   args: string[];
-  envKeys: string[];
   url?: string;
-  headerKeys: string[];
-  /** 重设连接头开关：开启才提交请求头认证声明（照 AC ToolConnectionModal resetHeaders 口径）。 */
-  resetHeaders: boolean;
+  /** 认证方式（stdio 恒 none；http none/bearer/custom-header）。 */
+  authType: AuthType;
+  credentialKeys: CredentialKeyDraft[];
 }
 
-/** key_ref 命名（§3.10；与导入端点同式，仅键名，零密钥值）。 */
-function keyRef(capabilityId: string, key: string): string {
-  return `uwork:connector:${capabilityId}:${key}`;
-}
-
-/** 组装 connector.json：stdio→command/args/env_key_refs；http→url/header_key_refs（开关门控）。 */
+/**
+ * 组装 connector.json（§3.10 纠错后同锚形态）：
+ * stdio→command/args/auth_type=none/env_key_refs（name→key_ref）；
+ * http→url/auth_type/headers_key_refs（name→key_ref；bearer 固定 Authorization）；
+ * 两分支均写 credential_keys 元数据（只含键名与用途，零凭证值）。
+ */
 export function composeConnectorJson(
   capabilityId: string,
   values: ConnectorDeclarationValues,
 ): Record<string, unknown> {
+  const target = values.transport === 'stdio' ? 'env' : 'header';
+  const authType: AuthType = values.transport === 'stdio' ? 'none' : values.authType;
   const connector: Record<string, unknown> = {mcp_type: values.transport};
   if (values.transport === 'stdio') {
     connector.command = values.command ?? '';
     connector.args = values.args;
-    connector.env_key_refs = values.envKeys.map(key => keyRef(capabilityId, key));
   } else {
     connector.url = values.url ?? '';
-    if (values.resetHeaders) {
-      connector.headers_key_refs = values.headerKeys.map(key => keyRef(capabilityId, key));
-    }
   }
+  connector.auth_type = authType;
+  connector[target === 'env' ? 'env_key_refs' : 'headers_key_refs'] =
+    toKeyRefMap(capabilityId, values.credentialKeys, target, authType);
+  connector.credential_keys =
+    toCredentialKeys(values.credentialKeys, target, authType);
   return connector;
 }
 
@@ -197,9 +207,7 @@ interface FormValues {
   version: string;
   command?: string;
   args?: string;
-  env_keys?: string;
   url?: string;
-  header_keys?: string;
   category_code?: string;
 }
 
@@ -238,7 +246,8 @@ export default function ConnectorEditModal({
   const {message} = App.useApp();
   const [form] = Form.useForm<FormValues>();
   const [transport, setTransport] = useState<Transport>('stdio');
-  const [resetHeaders, setResetHeaders] = useState(false);
+  const [authType, setAuthType] = useState<AuthType>('none');
+  const [credentialKeys, setCredentialKeys] = useState<CredentialKeyDraft[]>([]);
   const [busy, setBusy] = useState(false);
 
   const versions = capability.versions ?? [];
@@ -252,11 +261,18 @@ export default function ConnectorEditModal({
         transport,
         command: values.command?.trim(),
         args: splitKeys(values.args),
-        envKeys: splitKeys(values.env_keys),
         url: values.url?.trim(),
-        headerKeys: splitKeys(values.header_keys),
-        resetHeaders,
+        authType,
+        credentialKeys,
       };
+      const target = transport === 'stdio' ? 'env' : 'header';
+      const keyError = validateCredentialKeys(credentialKeys, target,
+        transport === 'stdio' ? 'none' : authType);
+      if (keyError) {
+        message.warning(keyError);
+        setBusy(false);
+        return;
+      }
       const manifest = composeCapabilityJson(
         capability,
         latest?.capability_json as Record<string, unknown> | undefined,
@@ -279,7 +295,12 @@ export default function ConnectorEditModal({
       const categoryChanged = (capability.category_code ?? null) !== nextCategory;
       if (categoryChanged) {
         try {
-          await updateConnectorCategory(capability.capability_id, nextCategory);
+          // 服务端 PUT info 要求 display_name；摘要随当前值回传（不误清），图标未携带＝不改
+          await updateCapabilityInfo(capability.capability_id, {
+            display_name: capability.display_name,
+            summary: capability.summary ?? '',
+            category_code: nextCategory ?? '',
+          });
         } catch (cause) {
           const failure = formatApiError(cause, '分类更新失败');
           message.warning(`声明版本已入库，但分类更新失败：${failure.detail}`);
@@ -376,10 +397,15 @@ export default function ConnectorEditModal({
                   <Input placeholder="-y @scope/pkg" />
                 </Form.Item>
                 <Form.Item
-                  name="env_keys"
-                  label="环境变量键名（逗号分隔；只登记键名，值走客户端钥匙串）"
+                  label="环境变量凭证键（只登记键名与用途，值走客户端钥匙串）"
                   style={{marginBottom: 0}}>
-                  <Input placeholder="API_KEY, OTHER_KEY" />
+                  <CredentialKeyEditor
+                    value={credentialKeys}
+                    onChange={setCredentialKeys}
+                    target="env"
+                    authType="none"
+                    disabled={busy}
+                  />
                 </Form.Item>
               </>
             ) : (
@@ -390,25 +416,32 @@ export default function ConnectorEditModal({
                   rules={[{required: true, message: '请输入 http/https URL'}]}>
                   <Input placeholder="https://mcp.example.com/mcp" />
                 </Form.Item>
-                <Form.Item
-                  label={(
-                    <Tooltip title="关闭＝不提交请求头认证声明；开启后提交本次填写的键名，平台不接收任何密钥值">
-                      <span>重设连接头（认证声明）</span>
-                    </Tooltip>
-                  )}
-                  style={{marginBottom: resetHeaders ? undefined : 0}}>
-                  <Switch
-                    aria-label="重设连接头"
-                    checked={resetHeaders}
-                    onChange={setResetHeaders}
+                <Form.Item label="认证方式" style={{marginBottom: token.marginSM}}>
+                  <MarketSegmented
+                    ariaLabel="认证方式"
+                    value={authType}
+                    onChange={value => {
+                      if (!busy) setAuthType(value as AuthType);
+                    }}
+                    options={[
+                      {label: '无认证', value: 'none'},
+                      {label: 'Bearer', value: 'bearer'},
+                      {label: '自定义头', value: 'custom-header'},
+                      {label: 'OAuth2（另期）', value: 'oauth2', disabled: true},
+                    ]}
                   />
                 </Form.Item>
-                {resetHeaders && (
+                {authType !== 'none' && (
                   <Form.Item
-                    name="header_keys"
-                    label="请求头键名（逗号分隔；只登记键名，值走客户端钥匙串）"
+                    label="请求头凭证键（只登记键名与用途，值走客户端钥匙串）"
                     style={{marginBottom: 0}}>
-                    <Input placeholder="AUTH_TOKEN" />
+                    <CredentialKeyEditor
+                      value={credentialKeys}
+                      onChange={setCredentialKeys}
+                      target="header"
+                      authType={authType}
+                      disabled={busy}
+                    />
                   </Form.Item>
                 )}
               </>

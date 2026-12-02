@@ -265,7 +265,13 @@ export function confirmPluginUpload(body: {
 /** 编辑信息（§3.17 PUT info）：仅能力级展示字段；身份锚点禁改（服务端强制）。 */
 export function updateCapabilityInfo(
   capabilityId: string,
-  body: {display_name: string; summary?: string | null; category_code?: string | null},
+  body: {
+    display_name: string;
+    summary?: string | null;
+    category_code?: string | null;
+    /** D5：携带即改图标（空串＝清除）；未携带不改。 */
+    icon_key?: string | null;
+  },
 ): Promise<Capability> {
   return request(`/api/v1/admin/capabilities/${capabilityId}/info`, {method: 'PUT', body});
 }
@@ -431,17 +437,6 @@ export function importManualMcp(
     method: 'POST',
     body,
     headers: {'Idempotency-Key': idempotencyKey},
-  });
-}
-
-/** 连接器分类补录（§3.17 编辑信息端点；编辑连接弹窗的分类入口，null＝未分类）。 */
-export function updateConnectorCategory(
-  capabilityId: string,
-  categoryCode: string | null,
-): Promise<Capability> {
-  return request(`/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/info`, {
-    method: 'PUT',
-    body: {category_code: categoryCode},
   });
 }
 

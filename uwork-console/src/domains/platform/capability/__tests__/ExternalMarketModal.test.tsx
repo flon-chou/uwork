@@ -142,13 +142,23 @@ describe('ExternalMarketModal', () => {
     await screen.findByText('注册 MCP（草稿）');
     await userEvent.type(screen.getByLabelText('名称'), '本地MCP');
     await userEvent.type(screen.getByLabelText('启动命令'), 'npx');
-    await userEvent.type(screen.getByLabelText(/环境变量键名/), 'API_KEY');
+    // 凭证键元数据编辑器（D9）：键名＋元数据，零凭证值
+    await userEvent.click(screen.getByRole('button', {name: /添加凭证键/}));
+    await userEvent.type(screen.getByLabelText('凭证键 1'), 'API_KEY');
+    await userEvent.type(screen.getByLabelText('用途说明 1'), '解析令牌');
     await userEvent.click(screen.getByRole('button', {name: '注册为草稿'}));
 
     const call = fetchMock.mock.calls.find(([url]) => String(url).includes('/import/mcp'));
     const body = JSON.parse(String((call![1] as RequestInit).body));
     expect(body.transport).toBe('stdio');
-    expect(body.env_keys).toEqual(['API_KEY']);
+    expect(body.auth_type).toBe('none');
+    expect(body.credential_keys).toEqual([{
+      key: 'API_KEY',
+      name: 'API_KEY',
+      description: '解析令牌',
+      isRequired: true,
+      isSecret: true,
+    }]);
     // 请求只含键名：无凭证值字段
     expect(JSON.stringify(body)).not.toMatch(/api_value|secret_value|password/i);
     const headers = new Headers((call![1] as RequestInit).headers);

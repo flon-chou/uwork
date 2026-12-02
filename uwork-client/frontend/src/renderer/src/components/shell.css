@@ -861,6 +861,55 @@
   font-size: var(--uw-text-xs);
   overflow-wrap: anywhere;
 }
+
+/* 外观子菜单维度行（2026-12-02 七轮反馈参考图4）：左维度名弱化＋右当前值正文。
+   子菜单弹层不是父面板后代，弹层定宽与行式都靠各自作用域类落到该层根上。 */
+.uw-menu-dim-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-4);
+  width: 100%;
+  min-width: 104px;
+}
+.uw-menu-dim-label {
+  color: var(--uw-text-tertiary);
+}
+.uw-menu-dim-value {
+  color: var(--uw-text-primary);
+}
+/* 置灰档（语言占位）：AntD 禁用色只落在菜单行本身，行内子元素需自带置灰 */
+.uw-menu-dim-row-disabled .uw-menu-dim-label,
+.uw-menu-dim-row-disabled .uw-menu-dim-value {
+  color: var(--uw-text-disabled);
+}
+/* 字号档位行：左档名＋右像素提示；勾选占图标槽，未选中档隐藏保位 */
+.uw-menu-font-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-4);
+  width: 100%;
+  min-width: 88px;
+}
+.uw-menu-font-px {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.uw-menu-check {
+  color: var(--uw-action-primary);
+}
+.uw-menu-check-off {
+  visibility: hidden;
+}
+/* 弹层定宽：维度行右值不被子菜单箭头压住 */
+.uw-account-appearance .ant-dropdown-menu {
+  min-width: 168px;
+}
+.uw-account-font-size .ant-dropdown-menu {
+  min-width: 132px;
+}
 /* 用量速度计入账户行行尾（client-ui §2；与设置齿轮同形） */
 .uw-foot-usage {
   width: 26px;

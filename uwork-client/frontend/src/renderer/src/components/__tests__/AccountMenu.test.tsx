@@ -18,16 +18,21 @@ interface MenuOptions {
   displayName?: string;
   hasOrg?: boolean;
   memoryOnly?: boolean;
+  setFontSize?: ReturnType<typeof vi.fn>;
 }
 
-function renderMenu({ email = "user@example.com", displayName, hasOrg = true, memoryOnly = false }: MenuOptions = {}) {
+function renderMenu({
+  email = "user@example.com", displayName, hasOrg = true, memoryOnly = false, setFontSize,
+}: MenuOptions = {}) {
   const logout = vi.fn().mockResolvedValue({ logged_out: true, remote_confirmed: true });
   const setAppearance = vi.fn().mockResolvedValue({ selection: "dark", recovered: false });
+  const saveFontSize = setFontSize ?? vi.fn().mockResolvedValue({ font_size: "large" });
   vi.stubGlobal("uwork", {
     auth: { logout },
     settings: {
       getAppearance: () => Promise.resolve({ selection: "system" as const }),
       setAppearance,
+      setFontSize: saveFontSize,
     },
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -41,7 +46,7 @@ function renderMenu({ email = "user@example.com", displayName, hasOrg = true, me
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { ...view, logout, setAppearance };
+  return { ...view, logout, setAppearance, setFontSize: saveFontSize };
 }
 
 async function openMenu() {
@@ -51,16 +56,36 @@ async function openMenu() {
   return { identity, info: within(identity) };
 }
 
-/** 外观行直开主题弹窗（六轮反馈：明度/壁纸选择收进弹窗，无子菜单） */
+/** 展开外观二级子菜单（vertical 菜单的子菜单靠悬停展开，带 100ms 打开延迟）。 */
+async function openAppearanceMenu() {
+  await userEvent.hover(screen.getByRole("menuitem", { name: /^外观/ }));
+  return screen.findByRole("menuitem", { name: /语言/ });
+}
+
+/** 主题行开主题弹窗（复用画廊）。 */
 async function openThemeDialog() {
-  await userEvent.click(screen.getByRole("menuitem", { name: "外观" }));
+  await openAppearanceMenu();
+  await userEvent.click(screen.getByRole("menuitem", { name: /^主题/ }));
   return screen.findByRole("dialog", { name: "主题" });
+}
+
+/** 展开字号三级子菜单。 */
+async function openFontSizeMenu() {
+  await openAppearanceMenu();
+  await userEvent.hover(screen.getByRole("menuitem", { name: /字体大小/ }));
+  return screen.findByRole("menuitem", { name: /^大/ });
+}
+
+/** 档位行的勾选图标（未选中档带隐藏类占位）。 */
+function checkOf(item: HTMLElement): Element | null {
+  return item.querySelector(".uw-menu-check");
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
   authStore.set(null);
   appearanceStore.set("system");
+  appearanceStore.setFontSize("standard");
 });
 
 describe("AccountMenu", () => {
@@ -78,7 +103,7 @@ describe("AccountMenu", () => {
     expect(screen.getByRole("menuitem", { name: "使用统计" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "我的组织" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "退出登录" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "外观" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^外观/ })).toBeInTheDocument();
   });
 
   it("更新日志为置灰占位项不可点击", async () => {
@@ -100,14 +125,90 @@ describe("AccountMenu", () => {
     expect(names).toEqual(["设置", "外观", "套餐升级", "使用统计", "我的组织", "更新日志", "退出登录"]);
   });
 
-  it("外观行直开主题弹窗（复用画廊），无顶级主题库入口与子菜单", async () => {
+  it("外观子菜单三行齐备：语言置灰、主题、字体大小", async () => {
     renderMenu({ displayName: "冯工" });
     await openMenu();
-    expect(screen.queryByRole("menuitem", { name: "主题库…" })).toBeNull();
-    const dialog = await openThemeDialog();
+    await openAppearanceMenu();
+    const language = screen.getByRole("menuitem", { name: /语言/ });
+    expect(language).toHaveAttribute("aria-disabled", "true");
+    expect(language).toHaveClass("ant-dropdown-menu-item-disabled");
+    expect(language).toHaveTextContent("简体中文");
+    expect(screen.getByRole("menuitem", { name: /^主题/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /字体大小/ })).toBeInTheDocument();
+    // 子菜单弹层不是父面板后代：定宽作用域类必须挂到该层弹层根，漏挂会退回内容驱动宽度
+    expect(document.querySelector(".ant-dropdown-menu-submenu-popup.uw-account-appearance")).not.toBeNull();
+  });
+
+  it("语言行置灰占位并以 Tooltip 说明即将上线", async () => {
+    renderMenu({ displayName: "冯工" });
+    await openMenu();
+    await openAppearanceMenu();
+    const language = screen.getByRole("menuitem", { name: /语言/ });
+    const row = language.querySelector<HTMLElement>(".uw-menu-dim-row");
+    expect(row).not.toBeNull();
+    await userEvent.hover(row as HTMLElement);
+    expect(await screen.findByText("即将上线")).toBeInTheDocument();
+  });
+
+  it("主题行右显当前主题名，点击开主题弹窗", async () => {
+    appearanceStore.set("sea-sunset");
+    renderMenu({ displayName: "冯工" });
+    await openMenu();
+    await openAppearanceMenu();
+    const themeRow = screen.getByRole("menuitem", { name: /^主题/ });
+    expect(themeRow).toHaveTextContent("海边落日");
+    await userEvent.click(themeRow);
+    const dialog = await screen.findByRole("dialog", { name: "主题" });
     expect(within(dialog).getByRole("radiogroup", { name: "壁纸" })).toBeInTheDocument();
     expect(within(dialog).getByRole("radiogroup", { name: "基础" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "浅色" })).toBeNull();
+    expect(within(dialog).getByRole("radio", { name: "海边落日主题" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("字号三级：三档带像素提示，当前档勾选", async () => {
+    appearanceStore.setFontSize("standard");
+    renderMenu({ displayName: "冯工" });
+    await openMenu();
+    await openFontSizeMenu();
+    const small = screen.getByRole("menuitem", { name: /^小/ });
+    const standard = screen.getByRole("menuitem", { name: /^标准/ });
+    const large = screen.getByRole("menuitem", { name: /^大/ });
+    expect(within(small).getByText("13px")).toBeInTheDocument();
+    expect(within(standard).getByText("14px")).toBeInTheDocument();
+    expect(within(large).getByText("16px")).toBeInTheDocument();
+    expect(checkOf(standard)?.classList.contains("uw-menu-check-off")).toBe(false);
+    expect(checkOf(small)?.classList.contains("uw-menu-check-off")).toBe(true);
+    expect(checkOf(large)?.classList.contains("uw-menu-check-off")).toBe(true);
+    expect(standard).toHaveAttribute("data-uw-current", "on");
+    expect(small).not.toHaveAttribute("data-uw-current");
+    // 三级弹层另挂作用域类（与二级各自定宽）
+    expect(document.querySelector(".ant-dropdown-menu-submenu-popup.uw-account-font-size")).not.toBeNull();
+  });
+
+  it("字号行右显当前档；选档即生效并持久化", async () => {
+    const { setFontSize } = renderMenu({ displayName: "冯工" });
+    await openMenu();
+    await openAppearanceMenu();
+    expect(screen.getByRole("menuitem", { name: /字体大小/ })).toHaveTextContent("标准");
+    await openFontSizeMenu();
+    await userEvent.click(screen.getByRole("menuitem", { name: /^大/ }));
+    expect(appearanceStore.getFontSize()).toBe("large");
+    await waitFor(() => expect(setFontSize).toHaveBeenCalledWith("large"));
+    // 关闭重开：字号行右值跟随当前档
+    await userEvent.click(screen.getByRole("button", { name: "账户菜单" }));
+    await openAppearanceMenu();
+    expect(screen.getByRole("menuitem", { name: /字体大小/ })).toHaveTextContent("大");
+  });
+
+  it("字号保存失败回滚到原档并提示", async () => {
+    renderMenu({
+      displayName: "冯工",
+      setFontSize: vi.fn().mockRejectedValue(new Error("磁盘写入失败")),
+    });
+    await openMenu();
+    await openFontSizeMenu();
+    await userEvent.click(screen.getByRole("menuitem", { name: /^大/ }));
+    expect(appearanceStore.getFontSize()).toBe("standard");
+    expect(await screen.findByText("字体大小保存失败，请稍后重试")).toBeInTheDocument();
   });
 
   it("触发行显示用户名，缺省回落邮箱", () => {
@@ -159,7 +260,7 @@ describe("AccountMenu", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "退出登录" }));
     expect(await screen.findByText("确认退出登录")).toBeInTheDocument();
     expect(logout).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: /退\s*出/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /退\s*出/ }));
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
     expect(authStore.get()).toBeNull();
   });

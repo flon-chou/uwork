@@ -7,17 +7,15 @@ import { appearanceStore } from "../../appearanceStore";
 afterEach(() => {
   vi.unstubAllGlobals();
   appearanceStore.set("system");
-  appearanceStore.setFontSize("standard");
 });
 
-function stub(save?: ReturnType<typeof vi.fn>, saveFont?: ReturnType<typeof vi.fn>) {
+function stub(save?: ReturnType<typeof vi.fn>) {
   const setAppearance = save ?? vi.fn().mockResolvedValue({ selection: "dark", recovered: false });
-  const setFontSize = saveFont ?? vi.fn().mockResolvedValue({ font_size: "large" });
-  vi.stubGlobal("uwork", { settings: { setAppearance, setFontSize } });
-  return { setAppearance, setFontSize };
+  vi.stubGlobal("uwork", { settings: { setAppearance } });
+  return { setAppearance };
 }
 
-describe("AppearanceGallery（US-CLI-70 主题库；六轮反馈基础三卡＋壁纸四卡＋字号）", () => {
+describe("AppearanceGallery（US-CLI-70 主题库；七轮反馈基础三卡＋壁纸四卡）", () => {
   it("基础卡与壁纸卡即时生效并持久化", async () => {
     const { setAppearance } = stub();
     render(<AppearanceGallery />);
@@ -110,19 +108,10 @@ describe("AppearanceGallery（US-CLI-70 主题库；六轮反馈基础三卡＋�
     }
   });
 
-  it("字体大小三档即时生效并持久化；保存失败回滚", async () => {
-    const { setFontSize } = stub();
+  it("画廊只管主题：字号档位入口在账户菜单外观子菜单，画廊无字号段", () => {
+    stub();
     render(<AppearanceGallery />);
-    expect(screen.getByRole("radio", { name: "标准" })).toBeChecked();
-    // Segmented 隐藏 input 为 pointer-events:none，点击面在标签文本
-    await userEvent.click(screen.getByText("大"));
-    expect(appearanceStore.getFontSize()).toBe("large");
-    expect(screen.getByRole("radio", { name: "大" })).toBeChecked();
-    await waitFor(() => expect(setFontSize).toHaveBeenCalledWith("large"));
-
-    stub(undefined, vi.fn().mockRejectedValue(new Error("磁盘写入失败")));
-    await userEvent.click(screen.getByText("小"));
-    expect(appearanceStore.getFontSize()).toBe("large");
-    expect(await screen.findByText("字体大小保存失败，请稍后重试")).toBeInTheDocument();
+    expect(screen.queryByText("字体大小")).toBeNull();
+    expect(screen.queryByRole("radio", { name: "标准" })).toBeNull();
   });
 });

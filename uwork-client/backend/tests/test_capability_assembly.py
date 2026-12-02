@@ -266,6 +266,36 @@ async def test_runtime_connector_sync_injects_into_diverged_session(env) -> None
                    for entry in persisted["mcps"]["agent1"]["s1"])
 
 
+async def test_install_while_enabled_injects_immediately(env) -> None:
+    """安装即装配（D11）：已启用能力安装成功后经 apply_enabled 注入既有工作区。"""
+    import httpx
+
+    root, account_dir, _, tmp = env
+    skill_c = "skillcccc444"
+    _set_enabled(account_dir, [skill_c])
+    runtime, manager, _ = await _runtime(env)
+    workspace = await manager.get_workspace(ACCOUNT, "agent1", "")
+    cache = root / "cache"
+    cache.mkdir(exist_ok=True)
+    archive = cache / f"{skill_c}.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("capability.json", json.dumps(
+            {"capability_id": skill_c, "kind": "skill", "version": "1.0.0",
+             "display_name": "skill-c"}).encode())
+        zf.writestr("SKILL.md", _skill_md("skill-c"))
+    app = FastAPI()
+    app.include_router(build_installer_router(
+        root, account_dir=account_dir, runtime=runtime,
+        enabled_ids=AssemblyInput(root, account_dir).enabled_ids))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post("/v1/capabilities/install", json={
+            "capability_id": skill_c, "archive_path": str(archive), "origin": "custom"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["assembly"]["applied"]
+    assert [s.name for s in await workspace.list_skills()] == ["skill-c"]
+
+
 # —— 启停端点（§3.18；§3.11.1 契约；D11 运行时接线） ——
 
 

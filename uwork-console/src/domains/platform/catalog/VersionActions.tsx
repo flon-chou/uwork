@@ -5,6 +5,7 @@ import {useState} from 'react';
 import {
   Capability,
   CapabilityVersion,
+  deleteCapability,
   publishVersion,
   retireCapability,
   retireVersion,
@@ -74,6 +75,85 @@ export function VersionActions({
         onCancel={() => setConfirming(null)}
       />
       {busy && <span style={{marginLeft: 8}}>处理中…</span>}
+    </>
+  );
+}
+
+/**
+ * 能力删除（§3.17 D3 界面半边）：入口＝卡片「···」/详情抽屉，ConfirmChange 展示影响面；
+ * 纯草稿或已下架可删，含 published 版本须先下架（入口禁用并说明原因）。
+ * 不触碰客户端已安装实体；失败经 ConfirmChange 统一脱敏提示（UI-9，不静默）。
+ */
+export function CapabilityDeleteDialog({
+  capability,
+  open,
+  onClose,
+  onChanged,
+}: {
+  capability: Capability;
+  open: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const {message} = App.useApp();
+  const versions = capability.versions ?? [];
+  const draftCount = versions.filter(v => v.status === 'draft').length;
+  const publishedCount = versions.filter(v => v.status === 'published').length;
+
+  const remove = async () => {
+    const result = await deleteCapability(capability.capability_id);
+    const suffix = result.warnings?.length ? `（${result.warnings.length} 项清理警告）` : '';
+    message.success(`能力已删除${suffix}`);
+    onClose();
+    onChanged();
+  };
+
+  return (
+    <ConfirmChange
+      open={open}
+      title={`删除能力 ${capability.display_name}`}
+        diffRows={[
+          {field: '能力状态', before: capability.status, after: '已删除'},
+          {field: '版本记录', before: versions.length, after: 0},
+        ]}
+        impact={[
+          '删除后不可恢复：能力行、全部版本记录与制品文件一并清除（审计事件保留）',
+          draftCount > 0 ? `草稿工作区（含 ${draftCount} 个草稿版本）一并清除` : '无草稿版本',
+          publishedCount > 0
+            ? `含 ${publishedCount} 个已发布版本：删除后市场不再返回该能力`
+            : '不含已发布版本',
+          '已安装该能力的客户端不受影响（设备级安装独立，卸载走客户端）',
+          '云端启用偏好中的该 ID 由客户端读取时按未安装/已失效收敛',
+        ]}
+      confirmText="确认删除"
+      onConfirm={remove}
+      onCancel={onClose}
+    />
+  );
+}
+
+/** 删除入口（详情抽屉等常驻按钮形态）：按钮＋二次确认弹层。 */
+export function CapabilityDeleteAction({
+  capability,
+  onChanged,
+  size = 'small',
+}: {
+  capability: Capability;
+  onChanged: () => void;
+  size?: 'small' | 'middle';
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button type="link" size={size} danger onClick={() => setOpen(true)}>
+        删除
+      </Button>
+      <CapabilityDeleteDialog
+        capability={capability}
+        open={open}
+        onClose={() => setOpen(false)}
+        onChanged={onChanged}
+      />
     </>
   );
 }

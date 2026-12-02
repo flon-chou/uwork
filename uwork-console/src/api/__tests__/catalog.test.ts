@@ -1,6 +1,8 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
+  capabilityErrorText,
   capabilityIconAssetPath,
+  deleteCapability,
   fetchCapabilityIconObjectUrl,
   listCapabilities,
   uploadCapabilityIcon,
@@ -74,5 +76,27 @@ describe('图标 API（A-3；§3.17 capability-icons）', () => {
       '/api/v1/capability-icons/icon-abc',
       expect.objectContaining({headers: expect.any(Object)}),
     );
+  });
+});
+describe('能力删除 API（D3；§3.17 DELETE）', () => {
+  it('DELETE 端点与删除结果', async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({capability_id: 'cap-1', deleted: true, versions_deleted: 2}),
+      {status: 200, headers: {'Content-Type': 'application/json'}},
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await deleteCapability('cap-1');
+
+    expect(result.deleted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/admin/capabilities/cap-1',
+      expect.objectContaining({method: 'DELETE'}),
+    );
+  });
+
+  it('删除状态错误码有运营文案', () => {
+    expect(capabilityErrorText('CAPABILITY_DELETE_STATE_INVALID'))
+      .toContain('须先下架');
   });
 });

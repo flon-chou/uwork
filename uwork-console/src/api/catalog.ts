@@ -127,6 +127,19 @@ export function retireCapability(capabilityId: string): Promise<Capability> {
   return request(`/api/v1/admin/capabilities/${capabilityId}/retire`, {method: 'POST'});
 }
 
+/** 能力删除结果（§3.17 DELETE，D3）：行/版本/制品清除；warnings 为制品或工作区清理失败项。 */
+export interface CapabilityDeleteResult {
+  capability_id: string;
+  deleted: boolean;
+  versions_deleted: number;
+  warnings?: string[];
+}
+
+/** 能力删除（纯草稿或已下架可物理删；含已发布版本须先下架，409 CAPABILITY_DELETE_STATE_INVALID）。 */
+export function deleteCapability(capabilityId: string): Promise<CapabilityDeleteResult> {
+  return request(`/api/v1/admin/capabilities/${capabilityId}`, {method: 'DELETE'});
+}
+
 /** 三分类错误码 → 运营文案（US-PLT-02 解析三分类）。 */
 export function capabilityErrorText(code?: string, detail?: string): string {
   switch (code) {
@@ -152,6 +165,8 @@ export function capabilityErrorText(code?: string, detail?: string): string {
       return `SKILL.md 非法：${detail ?? '缺 frontmatter 或 name 非法'}`;
     case 'CAPABILITY_CATEGORY_INVALID':
       return `分类非法：${detail ?? '分类不存在、未启用或不适用于该能力类型'}`;
+    case 'CAPABILITY_DELETE_STATE_INVALID':
+      return '能力含已发布版本，须先下架再删除';
     case 'CAPABILITY_ICON_KEY_INVALID':
       return '图标键不在本地图标注册表（禁远程 URL）';
     case 'CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE':

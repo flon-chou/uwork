@@ -45,6 +45,7 @@ public final class ApiError {
     public static final String CAPABILITY_NOT_FOUND = "CAPABILITY_NOT_FOUND"; // §3.17
     public static final String CAPABILITY_ICON_KEY_INVALID = "CAPABILITY_ICON_KEY_INVALID"; // §3.17（图标键不在本地注册表）
     public static final String CAPABILITY_ICON_UPLOAD_INVALID = "CAPABILITY_ICON_UPLOAD_INVALID"; // §3.17（图标类型/尺寸/体积非法，400；2026-12-02 登记）
+    public static final String CAPABILITY_DELETE_STATE_INVALID = "CAPABILITY_DELETE_STATE_INVALID"; // §3.17（能力含已发布版本未下架即删，409；2026-12-02 登记）
     public static final String CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE = "CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE"; // §3.17（第三方来源不可用）
     public static final String CAPABILITY_EXTERNAL_ITEM_NOT_FOUND = "CAPABILITY_EXTERNAL_ITEM_NOT_FOUND"; // §3.17（第三方条目不存在）
     public static final String CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED = "CAPABILITY_EXTERNAL_ITEM_UNSUPPORTED"; // §3.17（条目缺可导入连接配置或形态不受支持）

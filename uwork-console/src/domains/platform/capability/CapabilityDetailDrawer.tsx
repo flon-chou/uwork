@@ -3,7 +3,11 @@ import {useState} from 'react';
 import type {Capability} from '@/api/catalog';
 import DetailDrawer from '@/components/DetailDrawer';
 import StatusTag from '@/components/StatusTag';
-import {CapabilityActions, VersionActions} from '../catalog/VersionActions';
+import {
+  CapabilityActions,
+  CapabilityDeleteAction,
+  VersionActions,
+} from '../catalog/VersionActions';
 import {capabilityMeta} from './capabilityMeta';
 import EditInfoModal from './EditInfoModal';
 
@@ -46,6 +50,9 @@ export default function CapabilityDetailDrawer({
           <Button onClick={() => onUpload(capability)}>上传新版本</Button>
           <Button onClick={() => setEditOpen(true)}>编辑信息</Button>
           <CapabilityActions capability={capability} onChanged={onChanged} />
+          {capability.status !== 'published' ? (
+            <CapabilityDeleteAction capability={capability} onChanged={onChanged} />
+          ) : null}
         </Space>
       }>
       <EditInfoModal

@@ -1,8 +1,18 @@
-import {render, screen} from '@/test/render';
+import {render, screen, waitFor} from '@/test/render';
 import userEvent from '@testing-library/user-event';
-import {describe, expect, it, vi} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import type {Capability} from '@/api/catalog';
+import {deleteCapability} from '@/api/catalog';
 import {CapabilityCard, CapabilityNewCard} from '../CapabilityCards';
+
+vi.mock('@/api/catalog', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/catalog')>()),
+  deleteCapability: vi.fn(async () => ({
+    capability_id: 'cap-plugin',
+    deleted: true,
+    versions_deleted: 1,
+  })),
+}));
 
 const capability: Capability = {
   capability_id: 'cap-plugin',
@@ -24,16 +34,45 @@ const capability: Capability = {
   }],
 };
 
-function renderCard(item: Capability, handlers: {onOpen?: () => void; onUpload?: () => void} = {}) {
+function renderCard(
+  item: Capability,
+  handlers: {onOpen?: () => void; onUpload?: () => void; onChanged?: () => void} = {},
+) {
   return render(
     <CapabilityCard
       capability={item}
       onOpen={handlers.onOpen ?? vi.fn()}
       onUpload={handlers.onUpload ?? vi.fn()}
-      onChanged={vi.fn()}
+      onChanged={handlers.onChanged ?? vi.fn()}
     />,
   );
 }
+
+describe('CapabilityCards 删除入口（D3）', () => {
+  beforeEach(() => vi.mocked(deleteCapability).mockClear());
+
+  it('已下架卡片经「···」二次确认删除并刷新', async () => {
+    const onChanged = vi.fn();
+    renderCard({...capability, status: 'retired'}, {onChanged});
+
+    await userEvent.click(screen.getByLabelText('更多操作'));
+    await userEvent.click(await screen.findByText('删除能力'));
+    expect(await screen.findByText(/删除后不可恢复/)).not.toBeNull();
+    await userEvent.click(screen.getByText('确认删除'));
+
+    await waitFor(() => expect(deleteCapability).toHaveBeenCalledWith('cap-plugin'));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+
+  it('已发布卡片删除入口禁用并说明须先下架', async () => {
+    renderCard(capability);
+
+    await userEvent.click(screen.getByLabelText('更多操作'));
+    const item = await screen.findByText('删除能力');
+    expect(item.closest('.ant-dropdown-menu-item')?.className)
+      .toContain('ant-dropdown-menu-item-disabled');
+  });
+});
 
 describe('CapabilityCards', () => {
   it('卡片渲染 36px 图标砖：无 icon_key 时回退类型默认图标（禁文字图标，UI-15）', () => {

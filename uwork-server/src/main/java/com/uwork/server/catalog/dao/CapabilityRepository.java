@@ -237,6 +237,18 @@ public class CapabilityRepository {
         return versionLevel != null && versionLevel > 0;
     }
 
+    /** 能力删除（D3）：删该能力全部版本行（能力行删除由调用方同事务执行）。 */
+    public int deleteVersions(String capabilityId) {
+        return jdbc.update(
+                "DELETE FROM business_capability_version WHERE capability_id = ?", capabilityId);
+    }
+
+    /** 能力删除（D3）：删能力行（先删版本行，无外键约束亦保持顺序）。 */
+    public int deleteCapabilityRow(String capabilityId) {
+        return jdbc.update(
+                "DELETE FROM business_capability WHERE capability_id = ?", capabilityId);
+    }
+
     /** 删除版本行（插件两阶段上传的草稿行内替换专用；已发布/已退役行不在此面）。 */
     public int deleteVersion(String capabilityId, String version) {
         return jdbc.update(

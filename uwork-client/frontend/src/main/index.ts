@@ -13,6 +13,7 @@ import { registerBillingIpc } from "./billing";
 // 阶段 5 T-d07：设备级设置 IPC（settings.device.json）
 import { registerSettingsIpc, registerModelPreferencesIpc } from "./settings-ipc";
 import { registerCustomModelsIpc } from "./custom-models-ipc";
+import { registerCapabilitiesSecretsIpc } from "./capabilities-secrets";
 import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 面）
 import { registerKbIpc } from "./kb";
@@ -149,6 +150,7 @@ async function bootstrap(): Promise<void> {
   registerSettingsIpc();
   registerModelPreferencesIpc();
   registerCustomModelsIpc();
+  registerCapabilitiesSecretsIpc(); // C2：连接器凭证安全存储与内核推送（§3.10 D12）
   // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 票据通道）
   registerKbIpc();
   // 阶段 5 T-d08：更新 IPC＋启动延迟/每日检查调度

@@ -23,10 +23,10 @@ from fastapi import APIRouter, HTTPException, Request
 
 from uwork_kernel.connector_directory import (
     ConnectorError,
-    ConnectorRuntime,
     existing_agent_ids,
     load_specs,
 )
+from uwork_kernel.connector_secrets import ConnectorRuntime
 from uwork_kernel.errors import CodeMessageError
 
 CAPABILITY_NOT_INSTALLED = "CAPABILITY_NOT_INSTALLED"      # §4.10 复用

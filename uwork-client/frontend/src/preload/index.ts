@@ -122,6 +122,15 @@ const api = {
       ipcRenderer.invoke("capabilities:uninstall", capabilityId),
     setEnabled: (capabilityId: string, enabled: boolean) =>
       ipcRenderer.invoke("capabilities:setEnabled", capabilityId, enabled),
+    // C2：连接器凭证授权三态（只回键名/状态/更新时间，零回显值；§3.10 D12）
+    secrets: {
+      list: (capabilityId?: string | null) =>
+        ipcRenderer.invoke("capabilities:secrets:list", capabilityId ?? null),
+      set: (input: { capability_id: string; key_ref: string; value: string }) =>
+        ipcRenderer.invoke("capabilities:secrets:set", input),
+      revoke: (input: { capability_id: string; key_ref: string }) =>
+        ipcRenderer.invoke("capabilities:secrets:revoke", input),
+    },
   },
   // T-b08 专家域（白名单 IPC；人设只在内核内存，不经渲染层）
   experts: {

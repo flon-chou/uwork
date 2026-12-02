@@ -219,6 +219,13 @@ interface UworkBridge {
       Promise<AuthCallResult>;
     uninstall: (capabilityId: string) => Promise<AuthCallResult>;
     setEnabled: (capabilityId: string, enabled: boolean) => Promise<AuthCallResult>;
+    // C2：连接器凭证授权（只回键名/状态/更新时间；值经安全存储，永不回显）
+    secrets: {
+      list: (capabilityId?: string | null) => Promise<AuthCallResult>;
+      set: (input: { capability_id: string; key_ref: string; value: string }) =>
+        Promise<AuthCallResult>;
+      revoke: (input: { capability_id: string; key_ref: string }) => Promise<AuthCallResult>;
+    };
   };
   // T-b08 专家域（preload 白名单 IPC 类型）
   experts: {

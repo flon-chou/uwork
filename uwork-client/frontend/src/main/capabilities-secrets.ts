@@ -1,0 +1,186 @@
+/**
+ * 连接器凭证 IPC（C2；§3.10 D12／US-CLI-36/41）：渲染层只见键名/用途/三态与更新时间。
+ *
+ * - 存储：主进程 safeStorage（`connector-secrets-store.ts`，account+device+key_ref 隔离）；
+ * - 推送：变更即全量推送内核内存（PUT /v1/connector-secrets）；内核就绪时补推（onReady 链）；
+ * - 零回显：任何响应/日志不含凭证值；录入/轮换/撤销只回状态与更新时间。
+ */
+
+import { app, ipcMain, safeStorage } from "electron";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { activeAccountId, kernelTicketJson, supervisor } from "./auth";
+import {
+  type ConnectorDeclaration,
+  type ConnectorSecretEntries,
+  type ConnectorSecretsRead,
+  mergeSecretStatus,
+  readConnectorSecrets,
+  writeConnectorSecrets,
+} from "./connector-secrets-store";
+import { dataRoot } from "./paths";
+
+interface IpcResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+/** 凭证值技术安全界（设计未给数值；单值 8KB 上限，防异常载荷）。 */
+const MAX_SECRET_BYTES = 8 * 1024;
+
+const encrypt = (value: string) => safeStorage.encryptStringAsync(value);
+const decrypt = async (value: Buffer) => (await safeStorage.decryptStringAsync(value)).result;
+
+function readDeviceId(accountId: string): string {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(dataRoot(), "device.json"), "utf8")) as {
+      accounts?: Record<string, { device_id?: string }>;
+    };
+    return raw.accounts?.[accountId]?.device_id ?? accountId;
+  } catch {
+    return accountId;
+  }
+}
+
+async function load(accountId: string): Promise<ConnectorSecretsRead> {
+  return readConnectorSecrets(app.getPath("userData"), accountId, decrypt);
+}
+
+async function declarations(): Promise<ConnectorDeclaration[] | null> {
+  const result = await kernelTicketJson("/v1/connector-secrets");
+  if (result.status !== 200) {
+    return null;
+  }
+  return (result.body.connectors ?? []) as ConnectorDeclaration[];
+}
+
+async function pushSecrets(accountId: string): Promise<boolean> {
+  const read = await load(accountId);
+  const secrets: Record<string, string> = {};
+  for (const [keyRef, entry] of Object.entries(read.entries)) {
+    secrets[keyRef] = entry.value;
+  }
+  // 票据通道以 body 存在判定 POST；内核推送端点 PUT/POST 同义
+  const result = await kernelTicketJson("/v1/connector-secrets", { secrets });
+  return result.status === 200;
+}
+
+async function pushAllSecrets(accountId: string | null): Promise<void> {
+  if (accountId === null) return;
+  try {
+    await pushSecrets(accountId);
+  } catch {
+    // 内核未就绪：下次就绪/授权变更时重推；不静默丢失（本地密文仍在）
+  }
+}
+
+function errorBody(status: number, code: string, detail: string): IpcResult {
+  return { status, body: { code, detail } };
+}
+
+export function registerCapabilitiesSecretsIpc(): void {
+  // 内核就绪补推（与自定义模型密钥的 onReady 链式共存）
+  const previous = supervisor.onReady;
+  supervisor.onReady = async (accountId: string | null) => {
+    await previous?.(accountId);
+    await pushAllSecrets(accountId);
+  };
+
+  // 授权三态清单（声明来自内核 connector.json；状态来自本地安全存储）
+  ipcMain.handle(
+    "capabilities:secrets:list",
+    async (_e, capabilityId?: string | null): Promise<IpcResult> => {
+      const accountId = activeAccountId();
+      if (accountId === null) return errorBody(401, "AUTH_REQUIRED", "未登录");
+      const rows = await declarations();
+      if (rows === null) {
+        return errorBody(503, "KERNEL_UNAVAILABLE", "内核连接器声明面不可用，请稍后重试");
+      }
+      const filtered = capabilityId
+        ? rows.filter(row => row.capability_id === capabilityId)
+        : rows;
+      return { status: 200, body: { connectors: mergeSecretStatus(filtered, await load(accountId)) } };
+    },
+  );
+
+  // 录入/轮换（同 key_ref 覆盖）：只回状态与更新时间，永不回显值
+  ipcMain.handle(
+    "capabilities:secrets:set",
+    async (
+      _e,
+      input: { capability_id: string; key_ref: string; value: string },
+    ): Promise<IpcResult> => {
+      const accountId = activeAccountId();
+      if (accountId === null) return errorBody(401, "AUTH_REQUIRED", "未登录");
+      const value = typeof input?.value === "string" ? input.value : "";
+      if (value === "") return errorBody(400, "CONNECTOR_SECRET_INVALID", "凭证值不能为空");
+      if (Buffer.byteLength(value, "utf8") > MAX_SECRET_BYTES) {
+        return errorBody(400, "CONNECTOR_SECRET_INVALID", "凭证值超过上限（8KB）");
+      }
+      if (!(await safeStorage.isAsyncEncryptionAvailable())) {
+        return errorBody(
+          500, "SECURE_STORAGE_UNAVAILABLE", "系统安全存储不可用，拒绝以明文保存（§1.4）");
+      }
+      const rows = await declarations();
+      if (rows === null) {
+        return errorBody(503, "KERNEL_UNAVAILABLE", "内核连接器声明面不可用，请稍后重试");
+      }
+      const declared = rows
+        .find(row => row.capability_id === input.capability_id)
+        ?.keys.some(key => key.key_ref === input.key_ref) ?? false;
+      if (!declared) {
+        return errorBody(
+          404, "CONNECTOR_KEY_UNDECLARED", "该键未在连接器清单声明（请先安装/更新连接器）");
+      }
+      const read = await load(accountId);
+      const entries: ConnectorSecretEntries = { ...read.entries };
+      const updatedAt = new Date().toISOString();
+      entries[input.key_ref] = { value, updated_at: updatedAt };
+      await writeConnectorSecrets(app.getPath("userData"), accountId,
+        readDeviceId(accountId), entries, encrypt);
+      const pushed = await pushSecrets(accountId).catch(() => false);
+      return {
+        status: 200,
+        body: {
+          capability_id: input.capability_id,
+          key_ref: input.key_ref,
+          status: "configured",
+          updated_at: updatedAt,
+          pushed,
+        },
+      };
+    },
+  );
+
+  // 撤销：删除本地密文条目并推送内核；回到待授权（missing）
+  ipcMain.handle(
+    "capabilities:secrets:revoke",
+    async (
+      _e,
+      input: { capability_id: string; key_ref: string },
+    ): Promise<IpcResult> => {
+      const accountId = activeAccountId();
+      if (accountId === null) return errorBody(401, "AUTH_REQUIRED", "未登录");
+      const read = await load(accountId);
+      if (read.unreadable) {
+        return errorBody(
+          500, "SECURE_STORAGE_UNREADABLE", "凭证存储不可读；请重新授权覆盖（§3.10）");
+      }
+      const entries: ConnectorSecretEntries = { ...read.entries };
+      delete entries[input.key_ref];
+      await writeConnectorSecrets(app.getPath("userData"), accountId,
+        readDeviceId(accountId), entries, encrypt);
+      const pushed = await pushSecrets(accountId).catch(() => false);
+      return {
+        status: 200,
+        body: {
+          capability_id: input.capability_id,
+          key_ref: input.key_ref,
+          status: "missing",
+          updated_at: null,
+          pushed,
+        },
+      };
+    },
+  );
+}

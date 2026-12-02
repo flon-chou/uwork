@@ -28,12 +28,12 @@ from uwork_kernel.connector_directory import (
     CONNECTOR_MANIFEST_INVALID,
     ConnectorDirectory,
     ConnectorError,
-    ConnectorRuntime,
     build_clients,
     build_configs,
     load_specs,
     scan_credential_plaintext,
 )
+from uwork_kernel.connector_secrets import ConnectorRuntime, runtime_headers
 
 CID_STDIO = "connaaaaa222"
 CID_HTTP = "connbbbbb333"
@@ -148,9 +148,12 @@ def test_build_configs_official_types(data_root: Path) -> None:
     assert stdio.env == {
         "PARSER_TOKEN": f"secret-of-uwork:connector:{CID_STDIO}:PARSER_TOKEN"}
     assert http.url == "https://parse.internal/mcp"
-    assert http.headers == {
-        "X-API-Key": f"secret-of-uwork:connector:{CID_HTTP}:API_KEY"}
+    # §1.4 红线：静态配置不落凭证（add_mcp 会持久化 mcp_config）；http 凭证只走运行时头
+    assert http.headers == {}
     assert http.timeout == 15.0
+    http_spec = next(s for s in specs if s.capability_id == CID_HTTP)
+    assert runtime_headers(http_spec, lambda ref: f"secret-of-{ref}") == {
+        "X-API-Key": f"secret-of-uwork:connector:{CID_HTTP}:API_KEY"}
 
 
 def test_build_clients_and_add_mcp_injection(data_root: Path) -> None:
@@ -201,15 +204,19 @@ async def test_runtime_injects_and_revokes_existing_workspace(data_root: Path) -
     live: list[MCPClient] = []
     manager = LocalWorkspaceManager(basedir=str(account_dir))
     runtime = ConnectorRuntime(basedir=account_dir, user_id="acct",
-                               manager=manager, default_mcps=live)
+                               manager=manager, default_mcps=live,
+                               secret_fetch=lambda ref: "tok")
     await manager.get_workspace("acct", "agentA", "")  # 先建实例（模拟在跑的工作区）
 
     first = await runtime.apply(specs)
     assert [c.name for c in live] == [CID_HTTP]  # 活列表（新工作区播种面）
     assert any(item.endswith(f":{CID_HTTP}") for item in first["applied"])
-    persisted = json.loads((workdir / ".mcp").read_text(encoding="utf-8"))
+    persisted_text = (workdir / ".mcp").read_text(encoding="utf-8")
+    persisted = json.loads(persisted_text)
     assert any(entry["name"] == CID_HTTP
                for entry in persisted["mcps"]["agentA"]["s1"])
+    # 零明文：持久化声明不含凭证值（http 凭证只存活在运行时状态）
+    assert "tok" not in persisted_text
 
     second = await runtime.apply([])  # 停用/卸载：从既有工作区移除
     assert live == []
@@ -249,11 +256,14 @@ def test_plaintext_scan_detects_leak(data_root: Path) -> None:
 
 
 def test_connector_directory_is_sole_mcp_adapter() -> None:
+    """适配器分层（C2）：目录解析面 connector_directory＋凭证/运行时面 connector_secrets；
+    其余内核模块一律不得触碰 agentscope.mcp（AgentScope 升级只影响这两文件）。"""
     kernel = Path(__file__).resolve().parents[1] / "uwork_kernel"
+    adapter_modules = {"connector_directory.py", "connector_secrets.py"}
     offenders = [
         path.relative_to(kernel)
         for path in sorted(kernel.glob("*.py"))
-        if path.name != "connector_directory.py"
+        if path.name not in adapter_modules
         and re.search(r"from agentscope\.mcp|import agentscope\.mcp",
                       path.read_text(encoding="utf-8"))]
     assert offenders == []

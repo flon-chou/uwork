@@ -1,9 +1,12 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
+  capabilityErrorText,
   capabilityIconAssetPath,
+  deleteCapability,
   fetchCapabilityIconObjectUrl,
   listCapabilities,
   uploadCapabilityIcon,
+  uploadSkillDraftFile,
 } from '../catalog';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -74,5 +77,48 @@ describe('图标 API（A-3；§3.17 capability-icons）', () => {
       '/api/v1/capability-icons/icon-abc',
       expect.objectContaining({headers: expect.any(Object)}),
     );
+  });
+});
+describe('能力删除 API（D3；§3.17 DELETE）', () => {
+  it('DELETE 端点与删除结果', async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({capability_id: 'cap-1', deleted: true, versions_deleted: 2}),
+      {status: 200, headers: {'Content-Type': 'application/json'}},
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await deleteCapability('cap-1');
+
+    expect(result.deleted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/admin/capabilities/cap-1',
+      expect.objectContaining({method: 'DELETE'}),
+    );
+  });
+
+  it('删除状态错误码有运营文案', () => {
+    expect(capabilityErrorText('CAPABILITY_DELETE_STATE_INVALID'))
+      .toContain('须先下架');
+  });
+});
+describe('草稿二进制上传（D7；§3.17 draft/files/upload）', () => {
+  it('multipart 携带 path 与 file，回字节摘要', async () => {
+    const sha = 'a'.repeat(64);
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({path: 'assets/logo.png', size: 3, sha256: sha}),
+      {status: 200, headers: {'Content-Type': 'application/json'}},
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', {type: 'image/png'});
+
+    const result = await uploadSkillDraftFile('cap-1', 'assets/logo.png', file);
+
+    expect(result.sha256).toBe(sha);
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(path).toBe('/api/v1/admin/capabilities/cap-1/draft/files/upload');
+    expect(init.method).toBe('POST');
+    const body = init.body as FormData;
+    expect(body.get('path')).toBe('assets/logo.png');
+    expect(body.get('file')).toBeInstanceOf(File);
   });
 });

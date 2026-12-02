@@ -214,6 +214,43 @@ public class SkillDraftService {
         return view;
     }
 
+    /**
+     * 草稿二进制单文件上传（§3.17 draft/files/upload，D7）：字节无损写工作区
+     * （复用扩展名白名单与路径越界校验）；文件夹上传由前端逐文件调本端点。
+     * SKILL.md 走文本保存面（事实源需 frontmatter 解析回写），此端点拒绝。
+     */
+    public Map<String, Object> uploadFile(
+            String capabilityId, String path, MultipartFile file) {
+        requireDraftWorkspace(requireSkill(capabilityId));
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("文件不能为空");
+        }
+        if (SKILL_MD.equals(SkillDraftStore.normalizePath(path))) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_DRAFT_STATE_INVALID,
+                    HttpStatus.CONFLICT,
+                    "SKILL.md 走文本保存（frontmatter 为事实源）");
+        }
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException e) {
+            throw new IllegalArgumentException("文件读取失败：" + e.getMessage(), e);
+        }
+        if (bytes.length > MAX_ENTRY_BYTES) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_DRAFT_PATH_INVALID,
+                    HttpStatus.BAD_REQUEST,
+                    "单文件超过上限（" + MAX_ENTRY_BYTES + "B）：" + path);
+        }
+        store.writeBinary(capabilityId, path, bytes);
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("path", path);
+        view.put("size", bytes.length);
+        view.put("sha256", ArtifactStore.sha256Hex(bytes));
+        return view;
+    }
+
     /** 删除草稿文件（SKILL.md 为技能入口文件，禁止单独删除）。 */
     public Map<String, Object> deleteFile(String capabilityId, String path) {
         requireDraftWorkspace(requireSkill(capabilityId));

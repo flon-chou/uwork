@@ -78,8 +78,12 @@ class CapabilityConnectorImportIT extends ItBase {
                 }
                 boolean demoRecall = body.contains("\"Query\":\"org/demo-mcp\"");
                 boolean hostedRecall = body.contains("\"Query\":\"org/hosted-mcp\"");
+                boolean badIconRecall = body.contains("\"Query\":\"org/badicon-mcp\"");
+                // FromSiteIcon：B-5 导入侧下载落本地注册表（API 响应仍只回本地 icon_key）
+                String icon = "\"http://127.0.0.1:" + UPSTREAM_PORT + "/cdn/mcp.png\"";
                 String demo = "{\"Publisher\":\"org/demo-mcp\",\"Name\":\"demo-mcp\","
                         + "\"ChineseName\":\"演示MCP\",\"AbstractCN\":\"s\",\"License\":\"MIT\","
+                        + "\"FromSiteIcon\":" + icon + ","
                         + "\"Tools\":[{\"name\":\"a\"},{\"name\":\"b\"},{\"name\":\"c\"}],"
                         + "\"ReadmeCN\":\"# demo-mcp\","
                         + "\"ServerConfig\":[{\"mcpServers\":{\"demo\":"
@@ -89,8 +93,18 @@ class CapabilityConnectorImportIT extends ItBase {
                         + "\"ChineseName\":\"托管MCP\",\"Abstract\":\"s\",\"License\":\"MIT\","
                         + "\"Tools\":[{\"name\":\"x\"},{\"name\":\"y\"}],"
                         + "\"Readme\":\"# hosted\",\"ServerConfig\":[],\"EnvSchema\":{}}";
-                String entries = demoRecall ? demo : hostedRecall ? hosted : demo + "," + hosted;
-                int total = demoRecall || hostedRecall ? 1 : 2;
+                String badIcon = "{\"Publisher\":\"org/badicon-mcp\",\"Name\":\"badicon-mcp\","
+                        + "\"ChineseName\":\"坏图标MCP\",\"Abstract\":\"s\",\"License\":\"MIT\","
+                        + "\"FromSiteIcon\":\"http://127.0.0.1:" + UPSTREAM_PORT
+                        + "/cdn/missing.png\","
+                        + "\"Tools\":[{\"name\":\"t\"}],\"Readme\":\"# bad\","
+                        + "\"ServerConfig\":[{\"mcpServers\":{\"bad\":"
+                        + "{\"command\":\"npx\",\"args\":[]}}}],\"EnvSchema\":{}}";
+                String entries = demoRecall ? demo
+                        : hostedRecall ? hosted
+                        : badIconRecall ? badIcon
+                        : demo + "," + hosted;
+                int total = demoRecall || hostedRecall || badIconRecall ? 1 : 2;
                 byte[] payload = ("{\"Code\":200,\"Message\":\"ok\",\"Data\":{\"McpServer\":{"
                         + "\"McpServers\":[" + entries + "],\"TotalCount\":" + total + "}}}")
                         .getBytes(StandardCharsets.UTF_8);
@@ -99,6 +113,18 @@ class CapabilityConnectorImportIT extends ItBase {
                 try (OutputStream os = exchange.getResponseBody()) {
                     os.write(payload);
                 }
+            });
+            server.createContext("/cdn/mcp.png", exchange -> {
+                byte[] png = pngBytes();
+                exchange.getResponseHeaders().set("Content-Type", "image/png");
+                exchange.sendResponseHeaders(200, png.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(png);
+                }
+            });
+            server.createContext("/cdn/missing.png", exchange -> {
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
             });
             server.start();
             return server;
@@ -152,6 +178,15 @@ class CapabilityConnectorImportIT extends ItBase {
                         .value("CAPABILITY_CONNECTOR_CONFIG_INVALID"));
     }
 
+    /** 最小 PNG（8×8 RGB）。 */
+    private static byte[] pngBytes() throws IOException {
+        java.awt.image.BufferedImage image =
+                new java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", out);
+        return out.toByteArray();
+    }
+
     @Test
     void importGeneratesKeyRefsWithoutSecrets() throws Exception {
         MvcResult result = mvc.perform(post(
@@ -177,6 +212,18 @@ class CapabilityConnectorImportIT extends ItBase {
                 "\"credential_keys\":[{\"key\":\"API_KEY\",\"name\":\"API_KEY\""
                         + ",\"description\":\"\",\"isRequired\":true,\"isSecret\":true"
                         + ",\"prefix\":\"\"}]");
+        // 图标（B-5）：FromSiteIcon 下载落本地注册表并写能力清单 icon_key（禁远程地址）
+        String capabilityJson = entryFromArchive(capabilityId, "capability.json");
+        String iconKey = JSON.readTree(capabilityJson).path("icon_key").asString();
+        assertThat(iconKey).matches("icon-[a-z2-7]{12}");
+        assertThat(capabilityJson).doesNotContain("127.0.0.1");
+        Integer iconRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_icon WHERE icon_key = ?"
+                        + " AND origin = 'sync'", Integer.class, iconKey);
+        assertThat(iconRows).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT icon_key FROM business_capability WHERE capability_id = ?",
+                String.class, capabilityId)).isEqualTo(iconKey);
         // 包内零密钥明文：connector.json 只含 key_ref，无 env 值字段
         assertThat(connectorJson).doesNotContain("value");
         // 审计含键名与 key_ref，不含 env 值字段
@@ -242,6 +289,25 @@ class CapabilityConnectorImportIT extends ItBase {
                 "SELECT COUNT(*) FROM business_capability WHERE source_external_id='mcp/org/demo-mcp'",
                 Integer.class);
         assertThat(okRows).isEqualTo(1);
+    }
+
+    /** 图标下载失败不阻断导入：缺省 icon_key＋逐项 warning。 */
+    @Test
+    void iconDownloadFailureKeepsImportSucceededWithWarning() throws Exception {
+        MvcResult result = mvc.perform(post(
+                                "/api/v1/admin/capabilities/external/connectors/modelscope/import")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Idempotency-Key", "it-mcp-badicon")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"publisher\":\"org/badicon-mcp\"}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("succeeded"))
+                .andExpect(jsonPath("$.items[0].warning").exists())
+                .andReturn();
+        String capabilityId = JSON.readTree(result.getResponse().getContentAsString())
+                .path("items").get(0).path("capability_id").asString();
+        String capabilityJson = entryFromArchive(capabilityId, "capability.json");
+        assertThat(capabilityJson).doesNotContain("icon_key");
     }
 
     @Test

@@ -84,6 +84,13 @@ public class SkillDraftStore {
         writeBytes(capabilityId, normalized, content.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** 编辑器二进制写入口（D7 multipart）：字节无损＋扩展名白名单＋路径安全（与文本写同口径）。 */
+    public void writeBinary(String capabilityId, String relPath, byte[] content) {
+        String normalized = normalizePath(relPath);
+        validateExtension(normalized);
+        writeBytes(capabilityId, normalized, content);
+    }
+
     /** zip 导入与 revert 解包入口：保留无扩展名资源，仍强制路径安全（AC 原样保留目录结构口径）。 */
     public void writeImported(String capabilityId, String relPath, byte[] content) {
         writeBytes(capabilityId, normalizePath(relPath), content);

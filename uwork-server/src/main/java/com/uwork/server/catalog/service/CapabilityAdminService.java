@@ -74,6 +74,7 @@ public class CapabilityAdminService {
     private final ObjectMapper mapper;
     private final CapabilityCategoryService categories;
     private final CapabilityIconRegistry icons;
+    private final SkillDraftStore drafts;
 
     public CapabilityAdminService(
             CapabilityRepository capabilities,
@@ -85,7 +86,8 @@ public class CapabilityAdminService {
             ClockHolder clock,
             ObjectMapper mapper,
             CapabilityCategoryService categories,
-            CapabilityIconRegistry icons) {
+            CapabilityIconRegistry icons,
+            SkillDraftStore drafts) {
         this.capabilities = capabilities;
         this.tx = tx;
         this.store = store;
@@ -96,6 +98,7 @@ public class CapabilityAdminService {
         this.mapper = mapper;
         this.categories = categories;
         this.icons = icons;
+        this.drafts = drafts;
     }
 
     public CapabilityDO create(String kind, String publisher, String displayName, String summary) {
@@ -313,6 +316,57 @@ public class CapabilityAdminService {
         }
         audit.write("admin.capability.info.updated", "capability", capabilityId, before, after);
         return requireCapability(capabilityId);
+    }
+
+    /**
+     * 能力删除（§3.17 DELETE /capabilities/{id}，D3）：纯草稿或已下架（retired）可物理删除＝
+     * 能力行＋版本行＋制品文件＋草稿工作区；含已发布状态须先下架，否则拒
+     * CAPABILITY_DELETE_STATE_INVALID（409）。不触碰客户端已安装实体（设备级目录独立）；
+     * 写元数据级审计（不含正文）。制品文件删除失败逐项 warning（行已删除，文件整理另行对账）。
+     */
+    public Map<String, Object> deleteCapability(String capabilityId) {
+        CapabilityDO row = requireCapability(capabilityId);
+        if ("published".equals(row.status())) {
+            throw new ApiException(
+                    ApiError.CAPABILITY_DELETE_STATE_INVALID,
+                    HttpStatus.CONFLICT,
+                    "能力含已发布版本，须先下架（retired）再删除：" + capabilityId);
+        }
+        java.util.List<CapabilityVersionDO> versions = capabilities.listVersions(capabilityId, false);
+        tx.execute(status -> {
+            capabilities.deleteVersions(capabilityId);
+            capabilities.deleteCapabilityRow(capabilityId);
+            return null;
+        });
+        java.util.List<String> warnings = new java.util.ArrayList<>();
+        for (CapabilityVersionDO version : versions) {
+            try {
+                store.delete(version.archiveUrl());
+            } catch (RuntimeException e) {
+                warnings.add("制品删除失败（" + version.version() + "）：" + e.getMessage());
+            }
+        }
+        try {
+            drafts.clear(capabilityId);  // 草稿工作区目录＋草稿行（幂等）
+        } catch (RuntimeException e) {
+            warnings.add("草稿工作区清理失败：" + e.getMessage());
+        }
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("kind", row.kind());
+        before.put("publisher", row.publisher());
+        before.put("display_name", row.displayName());
+        before.put("status", row.status());
+        before.put("versions", versions.size());
+        audit.write("admin.capability.deleted", "capability", capabilityId, before,
+                Map.of("deleted", true));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("capability_id", capabilityId);
+        result.put("deleted", true);
+        result.put("versions_deleted", versions.size());
+        if (!warnings.isEmpty()) {
+            result.put("warnings", warnings);
+        }
+        return result;
     }
 
     public CapabilityDO requireCapability(String capabilityId) {

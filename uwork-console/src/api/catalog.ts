@@ -127,6 +127,19 @@ export function retireCapability(capabilityId: string): Promise<Capability> {
   return request(`/api/v1/admin/capabilities/${capabilityId}/retire`, {method: 'POST'});
 }
 
+/** 能力删除结果（§3.17 DELETE，D3）：行/版本/制品清除；warnings 为制品或工作区清理失败项。 */
+export interface CapabilityDeleteResult {
+  capability_id: string;
+  deleted: boolean;
+  versions_deleted: number;
+  warnings?: string[];
+}
+
+/** 能力删除（纯草稿或已下架可物理删；含已发布版本须先下架，409 CAPABILITY_DELETE_STATE_INVALID）。 */
+export function deleteCapability(capabilityId: string): Promise<CapabilityDeleteResult> {
+  return request(`/api/v1/admin/capabilities/${capabilityId}`, {method: 'DELETE'});
+}
+
 /** 三分类错误码 → 运营文案（US-PLT-02 解析三分类）。 */
 export function capabilityErrorText(code?: string, detail?: string): string {
   switch (code) {
@@ -152,6 +165,8 @@ export function capabilityErrorText(code?: string, detail?: string): string {
       return `SKILL.md 非法：${detail ?? '缺 frontmatter 或 name 非法'}`;
     case 'CAPABILITY_CATEGORY_INVALID':
       return `分类非法：${detail ?? '分类不存在、未启用或不适用于该能力类型'}`;
+    case 'CAPABILITY_DELETE_STATE_INVALID':
+      return '能力含已发布版本，须先下架再删除';
     case 'CAPABILITY_ICON_KEY_INVALID':
       return '图标键不在本地图标注册表（禁远程 URL）';
     case 'CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE':
@@ -250,7 +265,13 @@ export function confirmPluginUpload(body: {
 /** 编辑信息（§3.17 PUT info）：仅能力级展示字段；身份锚点禁改（服务端强制）。 */
 export function updateCapabilityInfo(
   capabilityId: string,
-  body: {display_name: string; summary?: string | null; category_code?: string | null},
+  body: {
+    display_name: string;
+    summary?: string | null;
+    category_code?: string | null;
+    /** D5：携带即改图标（空串＝清除）；未携带不改。 */
+    icon_key?: string | null;
+  },
 ): Promise<Capability> {
   return request(`/api/v1/admin/capabilities/${capabilityId}/info`, {method: 'PUT', body});
 }
@@ -419,17 +440,6 @@ export function importManualMcp(
   });
 }
 
-/** 连接器分类补录（§3.17 编辑信息端点；编辑连接弹窗的分类入口，null＝未分类）。 */
-export function updateConnectorCategory(
-  capabilityId: string,
-  categoryCode: string | null,
-): Promise<Capability> {
-  return request(`/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/info`, {
-    method: 'PUT',
-    body: {category_code: categoryCode},
-  });
-}
-
 // ---- 技能草稿 API（§3.17 skills/draft、import-zip、draft/files…、draft/revert、draft/publish，2026-12-02） ----
 
 /** 新建技能草稿响应（建能力＋草稿工作区，不建版本）。 */
@@ -522,6 +532,45 @@ export function saveSkillDraftFile(
     method: 'PUT',
     body: {path, content},
   });
+}
+
+/** 新建草稿文件（POST /draft/files；仅草稿态，路径越界与扩展名白名单服务端强制）。 */
+export function createSkillDraftFile(
+  capabilityId: string,
+  path: string,
+  content: string,
+): Promise<{path: string; size: number}> {
+  return request(`/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/draft/files`, {
+    method: 'POST',
+    body: {path, content},
+  });
+}
+
+/** 删除草稿文件（SKILL.md 为入口文件不可删）。 */
+export function deleteSkillDraftFile(
+  capabilityId: string,
+  path: string,
+): Promise<{files: Array<{path: string; size: number}>}> {
+  const params = new URLSearchParams({path});
+  return request(
+    `/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/draft/files/content?${params}`,
+    {method: 'DELETE'},
+  );
+}
+
+/** 二进制单文件上传（D7 multipart）：字节无损；文件夹上传由前端逐文件调用本端点。 */
+export function uploadSkillDraftFile(
+  capabilityId: string,
+  path: string,
+  file: File,
+): Promise<{path: string; size: number; sha256: string}> {
+  const form = new FormData();
+  form.append('path', path);
+  form.append('file', file, file.name);
+  return request(
+    `/api/v1/admin/capabilities/${encodeURIComponent(capabilityId)}/draft/files/upload`,
+    {method: 'POST', rawBody: form},
+  );
 }
 
 /** published→草稿基线（解最新 published 制品回工作区；重复调用幂等）。 */

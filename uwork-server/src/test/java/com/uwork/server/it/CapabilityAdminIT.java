@@ -1,6 +1,7 @@
 package com.uwork.server.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -422,6 +423,94 @@ class CapabilityAdminIT extends ItBase {
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].requires_credential").value(false));
+    }
+
+    // ---- 能力删除（D3；§3.17 DELETE /capabilities/{id}） ----
+
+    /** 纯草稿（含草稿版本制品与草稿工作区）可物理删除：行/版本/制品/工作区清除＋审计留痕。 */
+    @Test
+    void draftCapabilityDeletedPhysicallyWithArtifactAndAudit() throws Exception {
+        String capabilityId = createCapability("skill", "可删草稿", "it");
+        upload(capabilityId, "1.0.0", validSkillZip("1.0.0")).andExpect(status().isOk());
+        String archiveUrl = jdbc.queryForObject(
+                "SELECT archive_url FROM business_capability_version WHERE capability_id = ?",
+                String.class, capabilityId);
+        Path artifact = Paths.get("target/it-artifacts").resolve(archiveUrl);
+        assertThat(Files.exists(artifact)).isTrue();
+
+        mvc.perform(delete("/api/v1/admin/capabilities/" + capabilityId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deleted").value(true))
+                .andExpect(jsonPath("$.versions_deleted").value(1));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability WHERE capability_id = ?",
+                Integer.class, capabilityId)).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_version WHERE capability_id = ?",
+                Integer.class, capabilityId)).isZero();
+        assertThat(Files.exists(artifact)).isFalse();
+        Integer audited = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM system_audit_event WHERE action='admin.capability.deleted'"
+                        + " AND subject_id = ?", Integer.class, capabilityId);
+        assertThat(audited).isEqualTo(1);
+    }
+
+    /** 含已发布版本（能力 published）直接删 → 409 CAPABILITY_DELETE_STATE_INVALID，行保留。 */
+    @Test
+    void publishedCapabilityDeleteRejectedUntilRetired() throws Exception {
+        String capabilityId = createCapability("skill", "在架不可删", "it");
+        upload(capabilityId, "1.0.0", validSkillZip("1.0.0")).andExpect(status().isOk());
+        publish(capabilityId, "1.0.0").andExpect(status().isOk());
+
+        mvc.perform(delete("/api/v1/admin/capabilities/" + capabilityId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_DELETE_STATE_INVALID"));
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability WHERE capability_id = ?",
+                Integer.class, capabilityId)).isEqualTo(1);
+
+        // 下架后再删：目录/版本/制品清除，市场不再返回
+        mvc.perform(post("/api/v1/admin/capabilities/" + capabilityId + "/retire")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/admin/capabilities/" + capabilityId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deleted").value(true));
+        mvc.perform(get("/api/v1/capabilities/" + capabilityId))
+                .andExpect(status().isNotFound());
+    }
+
+    /** 删除纯草稿技能时同步清理草稿工作区（drafts/{capability_id}）。 */
+    @Test
+    void draftWorkspaceClearedOnDelete() throws Exception {
+        MvcResult created = mvc.perform(post("/api/v1/admin/capabilities/skills/draft")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"display_name\":\"工作区清理技能\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String capabilityId = JSON.readTree(created.getResponse().getContentAsString())
+                .path("capability_id").asString();
+        Path workspace = Paths.get("target/it-artifacts").resolve("drafts").resolve(capabilityId);
+        assertThat(Files.isDirectory(workspace)).isTrue();
+
+        mvc.perform(delete("/api/v1/admin/capabilities/" + capabilityId)
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk());
+        assertThat(Files.exists(workspace)).isFalse();
+    }
+
+    /** 不存在的能力删除 → 404 CAPABILITY_NOT_FOUND。 */
+    @Test
+    void deleteMissingCapabilityNotFound() throws Exception {
+        mvc.perform(delete("/api/v1/admin/capabilities/skillzzzzzzz")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_NOT_FOUND"));
     }
 
     @Test

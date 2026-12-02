@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -137,6 +138,12 @@ public class CapabilityAdminController {
     @PostMapping("/capabilities/{id}/retire")
     Map<String, Object> retireCapability(@PathVariable("id") String id) {
         return capabilityView(service.retireCapability(id), true);
+    }
+
+    /** 能力删除（§3.17 D3）：纯草稿/已下架物理删；含已发布版本须先下架（409）。 */
+    @DeleteMapping("/capabilities/{id}")
+    Map<String, Object> deleteCapability(@PathVariable("id") String id) {
+        return service.deleteCapability(id);
     }
 
     private Map<String, Object> capabilityView(CapabilityDO row, boolean withVersions) {

@@ -48,9 +48,11 @@ class McpImportServiceTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final TransactionTemplate tx =
             new TransactionTemplate(mock(PlatformTransactionManager.class));
+    private final CapabilityIconService icons = mock(CapabilityIconService.class);
+    private final SourceHttpClient sourceHttp = mock(SourceHttpClient.class);
     private final McpImportService service = new McpImportService(
             gateway, capabilities, new CapabilityPackageBuilder(new ObjectMapper()), admin,
-            idempotency, categoryService, tx, audit, ClockHolder.system(), jdbc);
+            idempotency, categoryService, tx, audit, ClockHolder.system(), jdbc, icons, sourceHttp);
 
     @BeforeEach
     void setUp() {
@@ -65,7 +67,7 @@ class McpImportServiceTest {
                 "transport", "stdio", "display_name", "本地MCP", "command", "npx",
                 "args", List.of("-y", "pkg"), "env_keys", List.of("API_KEY")));
         String capabilityId = succeeded(result);
-        String manifest = connectorJsonOf(capabilityId);
+        String manifest = entryOf(capabilityId, "connector.json");
         assertThat(manifest)
                 .contains("\"env_key_refs\":{\"API_KEY\":\"uwork:connector:"
                         + capabilityId + ":API_KEY\"}")
@@ -86,7 +88,7 @@ class McpImportServiceTest {
                 "credential_keys", List.of(Map.of(
                         "key", "API_TOKEN", "description", "访问令牌"))));
         String capabilityId = succeeded(result);
-        String manifest = connectorJsonOf(capabilityId);
+        String manifest = entryOf(capabilityId, "connector.json");
         assertThat(manifest)
                 .contains("\"auth_type\":\"bearer\"")
                 .contains("\"headers_key_refs\":{\"Authorization\":\"uwork:connector:"
@@ -105,7 +107,7 @@ class McpImportServiceTest {
                         "key", "API_KEY", "name", "X-API-Key", "description", "组织访问密钥",
                         "isRequired", false, "isSecret", true))));
         String capabilityId = succeeded(result);
-        String manifest = connectorJsonOf(capabilityId);
+        String manifest = entryOf(capabilityId, "connector.json");
         assertThat(manifest)
                 .contains("\"headers_key_refs\":{\"X-API-Key\":\"uwork:connector:"
                         + capabilityId + ":API_KEY\"}")
@@ -163,15 +165,63 @@ class McpImportServiceTest {
         when(gateway.authorityConfig("org/demo-mcp")).thenReturn(
                 new ModelScopeMcpGateway.McpAuthorityConfig(
                         "org/demo-mcp", "npx", List.of("-y", "demo"), List.of("API_KEY")));
+        when(gateway.iconUrl("org/demo-mcp")).thenReturn(null);
         Map<String, Object> result = service.importModelScopeMcp(ACTOR, "key-ms",
                 List.of(Map.of("publisher", "org/demo-mcp", "env_keys", List.of("API_KEY"))),
                 null);
         String capabilityId = succeeded(result);
-        String manifest = connectorJsonOf(capabilityId);
+        String manifest = entryOf(capabilityId, "connector.json");
         assertThat(manifest)
                 .contains("\"env_key_refs\":{\"API_KEY\":\"uwork:connector:"
                         + capabilityId + ":API_KEY\"}")
                 .contains("\"auth_type\":\"none\"");
+        // 图标缺省：不写远程地址、不伪造品牌键；逐项 warning
+        assertThat(manifest).doesNotContain("\"icon_key\"");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> row = (Map<String, Object>) items(result).get(0);
+        assertThat(String.valueOf(row.get("warning"))).contains("上游无图标字段");
+    }
+
+    @Test
+    void modelscopeImportDownloadsFromSiteIcon() {
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 1};
+        when(gateway.authorityConfig("org/demo-mcp")).thenReturn(
+                new ModelScopeMcpGateway.McpAuthorityConfig(
+                        "org/demo-mcp", "npx", List.of("-y", "demo"), List.of()));
+        when(gateway.iconUrl("org/demo-mcp")).thenReturn("https://cdn.example.invalid/mcp.png");
+        when(sourceHttp.getBytes("https://cdn.example.invalid/mcp.png")).thenReturn(png);
+        when(icons.registerSynced(png)).thenReturn("icon-mcpicon1234");
+
+        Map<String, Object> result = service.importModelScopeMcp(ACTOR, "key-ms-icon",
+                List.of(Map.of("publisher", "org/demo-mcp")), null);
+
+        String capabilityId = succeeded(result);
+        // icon_key 属能力清单 capability.json（connector.json 只含连接声明）
+        assertThat(entryOf(capabilityId, "capability.json"))
+                .contains("\"icon_key\":\"icon-mcpicon1234\"");
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> row =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(row.capture());
+        assertThat(row.getValue().iconKey()).isEqualTo("icon-mcpicon1234");
+    }
+
+    @Test
+    void modelscopeIconDownloadFailureWarnsButSucceeds() {
+        when(gateway.authorityConfig("org/demo-mcp")).thenReturn(
+                new ModelScopeMcpGateway.McpAuthorityConfig(
+                        "org/demo-mcp", "npx", List.of("-y", "demo"), List.of()));
+        when(gateway.iconUrl("org/demo-mcp")).thenReturn("https://cdn.example.invalid/mcp.png");
+        when(sourceHttp.getBytes(anyString())).thenThrow(new ApiException(
+                ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE,
+                org.springframework.http.HttpStatus.BAD_GATEWAY, "不可达"));
+
+        Map<String, Object> result = service.importModelScopeMcp(ACTOR, "key-ms-badicon",
+                List.of(Map.of("publisher", "org/demo-mcp")), null);
+
+        assertThat(succeeded(result)).matches("[a-z2-7]{12}");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> row = (Map<String, Object>) items(result).get(0);
+        assertThat(String.valueOf(row.get("warning"))).contains("图标下载失败");
     }
 
     // ---- helpers ----
@@ -192,8 +242,8 @@ class McpImportServiceTest {
         return String.valueOf(row.get("capability_id"));
     }
 
-    /** 从 uploadBytes 捕获的制品 zip 提取 connector.json（服务端生成面）。 */
-    private String connectorJsonOf(String capabilityId) {
+    /** 从 uploadBytes 捕获的制品 zip 提取指定条目（服务端生成面）。 */
+    private String entryOf(String capabilityId, String entryName) {
         ArgumentCaptor<byte[]> captor = ArgumentCaptor.forClass(byte[].class);
         verify(admin).uploadBytes(org.mockito.ArgumentMatchers.eq(capabilityId),
                 org.mockito.ArgumentMatchers.eq("1.0.0"), captor.capture());
@@ -201,14 +251,14 @@ class McpImportServiceTest {
                 new ByteArrayInputStream(captor.getValue()))) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
-                if ("connector.json".equals(entry.getName())) {
+                if (entryName.equals(entry.getName())) {
                     return new String(zip.readAllBytes(), StandardCharsets.UTF_8);
                 }
             }
         } catch (Exception e) {
             throw new IllegalStateException("制品读取失败", e);
         }
-        throw new IllegalStateException("包内缺 connector.json");
+        throw new IllegalStateException("包内缺 " + entryName);
     }
 
     /** 包内零密钥明文：不出现值字段或 Bearer 令牌字面量。 */

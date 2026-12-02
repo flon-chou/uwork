@@ -2,6 +2,7 @@
 
 import {describe, expect, it} from 'vitest';
 import type {Capability} from '@/api/catalog';
+import {validateCredentialKeys} from '@/components/capability/CredentialKeyEditor';
 import {
   buildStoreZip,
   composeCapabilityJson,
@@ -80,35 +81,85 @@ describe('crc32 与 zip 组装', () => {
   });
 });
 
-describe('composeConnectorJson', () => {
-  it('stdio：command/args/env_key_refs（只含 key_ref，不出现任何值字段）', () => {
+describe('composeConnectorJson（C1 契约同锚：name→key_ref 映射＋auth_type＋键元数据）', () => {
+  it('stdio：auth_type=none＋env_key_refs 映射＋credential_keys（零值字段）', () => {
     const connector = composeConnectorJson('cnabcdefghij', {
       transport: 'stdio',
       command: 'npx',
       args: ['-y', 'pkg'],
-      envKeys: ['API_KEY'],
-      headerKeys: [],
-      resetHeaders: false,
+      authType: 'none',
+      credentialKeys: [{
+        key: 'API_KEY', name: '', description: '解析令牌', isRequired: true, isSecret: true,
+      }],
     });
     expect(connector.mcp_type).toBe('stdio');
     expect(connector.command).toBe('npx');
-    expect(connector.env_key_refs).toEqual(['uwork:connector:cnabcdefghij:API_KEY']);
+    expect(connector.auth_type).toBe('none');
+    expect(connector.env_key_refs).toEqual({
+      API_KEY: 'uwork:connector:cnabcdefghij:API_KEY',
+    });
+    expect(connector.credential_keys).toEqual([{
+      key: 'API_KEY', name: 'API_KEY', description: '解析令牌', isRequired: true, isSecret: true,
+    }]);
     expect(JSON.stringify(connector)).not.toContain('value');
   });
 
-  it('http：resetHeaders 关闭＝不提交认证声明；开启才写 headers_key_refs', () => {
-    const base = {
-      transport: 'http' as const,
+  it('http bearer：单键且 header 名固定 Authorization（前缀由内核按 auth_type 注入）', () => {
+    const connector = composeConnectorJson('cnabcdefghij', {
+      transport: 'http',
       args: [],
-      envKeys: [],
       url: 'https://mcp.example.com/mcp',
-      headerKeys: ['AUTH_TOKEN'],
-    };
-    const off = composeConnectorJson('cnabcdefghij', {...base, resetHeaders: false});
-    expect(off.url).toBe('https://mcp.example.com/mcp');
-    expect(off).not.toHaveProperty('headers_key_refs');
-    const on = composeConnectorJson('cnabcdefghij', {...base, resetHeaders: true});
-    expect(on.headers_key_refs).toEqual(['uwork:connector:cnabcdefghij:AUTH_TOKEN']);
+      authType: 'bearer',
+      credentialKeys: [{key: 'API_TOKEN', name: '', description: '', isRequired: true, isSecret: true}],
+    });
+    expect(connector.auth_type).toBe('bearer');
+    expect(connector.headers_key_refs).toEqual({
+      Authorization: 'uwork:connector:cnabcdefghij:API_TOKEN',
+    });
+    expect((connector.credential_keys as Array<{name: string}>)[0].name).toBe('Authorization');
+  });
+
+  it('http custom-header：自定头名映射；auth_type=none 不声明凭证键', () => {
+    const custom = composeConnectorJson('cnabcdefghij', {
+      transport: 'http',
+      args: [],
+      url: 'https://mcp.example.com/mcp',
+      authType: 'custom-header',
+      credentialKeys: [{
+        key: 'API_KEY', name: 'X-API-Key', description: '', isRequired: false, isSecret: true,
+      }],
+    });
+    expect(custom.auth_type).toBe('custom-header');
+    expect(custom.headers_key_refs).toEqual({
+      'X-API-Key': 'uwork:connector:cnabcdefghij:API_KEY',
+    });
+    const none = composeConnectorJson('cnabcdefghij', {
+      transport: 'http',
+      args: [],
+      url: 'https://mcp.example.com/mcp',
+      authType: 'none',
+      credentialKeys: [],
+    });
+    expect(none.headers_key_refs).toEqual({});
+    expect(none.credential_keys).toEqual([]);
+  });
+
+  it('键集校验与 C1 同口径（命名/重复/bearer 单键/custom-header 至少一键）', () => {
+    expect(validateCredentialKeys(
+      [{key: 'bad-key', name: '', description: '', isRequired: true, isSecret: true}],
+      'env', 'none')).toContain('命名非法');
+    expect(validateCredentialKeys(
+      [
+        {key: 'A', name: '', description: '', isRequired: true, isSecret: true},
+        {key: 'A', name: '', description: '', isRequired: true, isSecret: true},
+      ], 'env', 'none')).toContain('重复');
+    expect(validateCredentialKeys(
+      [
+        {key: 'A', name: '', description: '', isRequired: true, isSecret: true},
+        {key: 'B', name: '', description: '', isRequired: true, isSecret: true},
+      ], 'header', 'bearer')).toContain('Bearer');
+    expect(validateCredentialKeys([], 'header', 'custom-header')).toContain('至少');
+    expect(validateCredentialKeys([], 'header', 'none')).toBeNull();
   });
 });
 

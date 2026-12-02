@@ -26,7 +26,7 @@ import {formatApiError} from '@/api/http';
 import CategorySelect from '@/components/capability/CategorySelect';
 import ConfirmChange from '@/components/ConfirmChange';
 import MarketChip from '@/components/market/MarketChip';
-import MarketIconTile from '@/components/market/MarketIconTile';
+import CapabilityIcon from '@/components/CapabilityIcon';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import McpRegisterModal from './McpRegisterModal';
 import ModelscopeMcpImportModal from './ModelscopeMcpImportModal';
@@ -363,8 +363,8 @@ function DirectoryRow({
         aria-label={item.display_name}
         style={{marginTop: token.marginXXS}}
       />
-      {/* A-3 收敛：图标砖委托 CapabilityIcon；外部技能按技能类型回退 */}
-      <MarketIconTile iconKey={item.icon_key} name={item.display_name} kind="skill" />
+      {/* 图标单源（UI-15）：外部条目经资产读取面；无资产回退技能类型图标 */}
+      <CapabilityIcon iconKey={item.icon_key} kind="skill" size={36} className="mk-icon-tile" />
       <div style={{minWidth: 0, flex: 1}}>
         <div style={{display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: token.marginXS}}>
           <span

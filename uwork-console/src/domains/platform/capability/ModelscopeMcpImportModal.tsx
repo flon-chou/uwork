@@ -27,7 +27,7 @@ import {formatApiError} from '@/api/http';
 import CategorySelect from '@/components/capability/CategorySelect';
 import ConfirmChange from '@/components/ConfirmChange';
 import MarketChip from '@/components/market/MarketChip';
-import MarketIconTile from '@/components/market/MarketIconTile';
+import CapabilityIcon from '@/components/CapabilityIcon';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import '@/theme/market.css';
 
@@ -265,8 +265,8 @@ function DirectoryRow({
         aria-label={name}
         style={{marginTop: token.marginXXS}}
       />
-      {/* A-3 收敛：图标砖委托 CapabilityIcon；魔搭 MCP 条目按连接器类型回退 */}
-      <MarketIconTile iconKey={item.icon_key} name={name} kind="connector" />
+      {/* 图标单源（UI-15）：魔搭 MCP 条目按连接器类型回退 */}
+      <CapabilityIcon iconKey={item.icon_key} kind="connector" size={36} className="mk-icon-tile" />
       <div style={{minWidth: 0, flex: 1}}>
         <div style={{display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: token.marginXS}}>
           <span

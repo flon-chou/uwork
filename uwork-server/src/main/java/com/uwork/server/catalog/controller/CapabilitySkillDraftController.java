@@ -84,6 +84,15 @@ public class CapabilitySkillDraftController {
         return drafts.deleteFile(id, path);
     }
 
+    /** 草稿二进制单文件上传（D7）：multipart file＋path；字节无损，文件夹由前端逐文件调用。 */
+    @PostMapping(value = "/{id}/draft/files/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    Map<String, Object> uploadFile(
+            @PathVariable("id") String id,
+            @RequestParam("path") String path,
+            @RequestParam("file") MultipartFile file) {
+        return drafts.uploadFile(id, path, file);
+    }
+
     /** published→草稿基线（解最新 published 制品回工作区）。 */
     @PostMapping("/{id}/draft/revert")
     Map<String, Object> revert(

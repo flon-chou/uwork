@@ -1,12 +1,12 @@
-import {PlusOutlined} from '@ant-design/icons';
-import {App, Button, Tooltip} from 'antd';
+import {MoreOutlined, PlusOutlined} from '@ant-design/icons';
+import {App, Button, Dropdown, Tooltip} from 'antd';
 import {useState} from 'react';
 import {publishVersion, type Capability, type CapabilityKind, type CapabilityVersion} from '@/api/catalog';
 import ConfirmChange from '@/components/ConfirmChange';
 import MarketChip from '@/components/market/MarketChip';
-import MarketIconTile from '@/components/market/MarketIconTile';
+import CapabilityIcon from '@/components/CapabilityIcon';
 import StatusTag from '@/components/StatusTag';
-import {CapabilityActions} from '../catalog/VersionActions';
+import {CapabilityActions, CapabilityDeleteDialog} from '../catalog/VersionActions';
 import {capabilityMeta} from './capabilityMeta';
 import ConnectorEditModal from './ConnectorEditModal';
 
@@ -57,6 +57,7 @@ export function CapabilityCard({
     capability.kind === 'connector' && capability.requires_credential === true;
   const [editOpen, setEditOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const {message} = App.useApp();
   const draftVersion = (capability.versions ?? []).find(v => v.status === 'draft');
@@ -75,10 +76,14 @@ export function CapabilityCard({
   return (
     <article className="mk-card" data-kind={capability.kind}>
       <div className="mk-card-head">
-        {/* 图标解析顺序（§3.17）：icon_key → 名称首字符（组件内回退） */}
-        <MarketIconTile
-          iconKey={latest?.capability_json?.icon_key ?? null}
-          name={capability.display_name}
+        {/* 图标单源（§3.17/UI-15）：能力级 icon_key → 版本 icon_key → 品牌 → 类型默认 */}
+        <CapabilityIcon
+          iconKey={capability.icon_key ?? null}
+          versionIconKey={latest?.capability_json?.icon_key ?? null}
+          sourceType={capability.source_type}
+          kind={capability.kind}
+          size={36}
+          className="mk-icon-tile"
         />
         <div className="mk-card-headmain">
           {/* 标题点击进入详情 Drawer；卡片本体不做整卡点击按钮 */}
@@ -122,6 +127,29 @@ export function CapabilityCard({
           )}
           <Button type="text" size="small" onClick={() => onUpload(capability)}>上传新版</Button>
           <CapabilityActions capability={capability} onChanged={onChanged} />
+          {/* 删除入口（D3）：卡片「···」；含已发布版本须先下架（禁用并说明原因） */}
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              items: [{
+                key: 'delete',
+                danger: true,
+                disabled: capability.status === 'published',
+                label: capability.status === 'published' ? (
+                  <Tooltip title="含已发布版本，须先下架再删除">
+                    <span>删除能力</span>
+                  </Tooltip>
+                ) : '删除能力',
+                onClick: () => setDeleteOpen(true),
+              }],
+            }}>
+            <Button
+              type="text"
+              size="small"
+              icon={<MoreOutlined />}
+              aria-label="更多操作"
+            />
+          </Dropdown>
           {publishing && <span className="mk-card-meta">处理中…</span>}
         </div>
       </div>
@@ -133,6 +161,12 @@ export function CapabilityCard({
           onChanged={onChanged}
         />
       )}
+      <CapabilityDeleteDialog
+        capability={capability}
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        onChanged={onChanged}
+      />
       <ConfirmChange
         open={publishOpen}
         title={`发布版本 ${draftVersion?.version ?? ''}`}

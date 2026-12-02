@@ -13,8 +13,10 @@ import {ApiRequestError} from '@/api/http';
 import {
   capabilityErrorText,
   createSkillDraft,
+  updateCapabilityInfo,
   type CapabilityKind,
 } from '@/api/catalog';
+import CapabilityIconPicker from '@/components/capability/CapabilityIconPicker';
 import MarketChip from '@/components/market/MarketChip';
 import {useThemeMode} from '@/theme/ThemeProvider';
 import {capabilityMeta} from './capabilityMeta';
@@ -67,6 +69,7 @@ export default function CapabilityCreateChooser({
   const [importOpen, setImportOpen] = useState(false);
   const [externalMode, setExternalMode] = useState<ExternalModalMode | null>(null);
   const [creatingBlank, setCreatingBlank] = useState(false);
+  const [iconKey, setIconKey] = useState<string | null>(null);
 
   const closeExternal = () => {
     setExternalMode(null);
@@ -85,6 +88,24 @@ export default function CapabilityCreateChooser({
     setCreatingBlank(true);
     try {
       const created = await createSkillDraft({});
+      // 图标（D4/D5）：创建成功后经编辑信息端点写入；失败不阻断进入编辑器
+      if (iconKey) {
+        try {
+          await updateCapabilityInfo(created.capability_id, {
+            display_name: created.display_name,
+            summary: created.summary ?? '',
+            category_code: created.category_code ?? '',
+            icon_key: iconKey,
+          });
+        } catch (cause) {
+          message.warning(
+            `技能草稿已创建，但图标写入失败：${cause instanceof ApiRequestError
+              ? capabilityErrorText(cause.problem.code, cause.problem.detail)
+              : '请稍后重试'}`,
+          );
+        }
+        setIconKey(null);
+      }
       onClose();
       navigate(skillEditorPath(created.capability_id));
     } catch (cause) {
@@ -201,6 +222,20 @@ export default function CapabilityCreateChooser({
             boxShadow: token.boxShadowSecondary,
           },
         }}>
+        {kind === 'skill' && (
+          <div style={{marginBottom: token.marginMD}}>
+            <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM,
+              marginBottom: token.marginXS}}>
+              新技能图标（可选；从空白创建时应用）
+            </div>
+            <CapabilityIconPicker
+              value={iconKey}
+              kind="skill"
+              onChange={setIconKey}
+              disabled={creatingBlank}
+            />
+          </div>
+        )}
         <div
           style={{
             display: 'grid',

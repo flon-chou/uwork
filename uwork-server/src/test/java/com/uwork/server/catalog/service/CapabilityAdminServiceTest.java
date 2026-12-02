@@ -3,12 +3,14 @@ package com.uwork.server.catalog.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.uwork.server.catalog.dao.CapabilityRepository;
+import com.uwork.server.catalog.model.CapabilityVersionDO;
 import com.uwork.server.catalog.model.CapabilityDO;
 import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
@@ -40,18 +42,21 @@ class CapabilityAdminServiceTest {
     private final CapabilityCategoryService categoryService =
             new CapabilityCategoryService(categoryStore, mock(AuditPort.class));
     private final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
+    private final ArtifactStore store = mock(ArtifactStore.class);
     private final CapabilityIconRegistry icons = mock(CapabilityIconRegistry.class);
+    private final SkillDraftStore drafts = mock(SkillDraftStore.class);
     private final CapabilityAdminService service = new CapabilityAdminService(
             capabilities,
             tx,
-            mock(ArtifactStore.class),
+            store,
             mock(ArtifactScanner.class),
             mock(ArtifactSigner.class),
             audit,
             ClockHolder.system(),
             new ObjectMapper(),
             categoryService,
-            icons);
+            icons,
+            drafts);
 
     @Test
     void updateInfoWritesDisplayFieldsWithValidCategory() {
@@ -119,6 +124,62 @@ class CapabilityAdminServiceTest {
         verify(capabilities, never()).updateCapabilityIconKey(any(), any());
     }
 
+    // ---- 能力删除（D3） ----
+
+    @Test
+    void deleteDraftCapabilityRemovesRowsArtifactsAndDraftWorkspace() {
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.listVersions(CAPABILITY_ID, false)).thenReturn(List.of(versionRow()));
+
+        Map<String, Object> result = service.deleteCapability(CAPABILITY_ID);
+
+        assertThat(result.get("deleted")).isEqualTo(true);
+        assertThat(result.get("versions_deleted")).isEqualTo(1);
+        verify(capabilities).deleteVersions(CAPABILITY_ID);
+        verify(capabilities).deleteCapabilityRow(CAPABILITY_ID);
+        verify(drafts).clear(CAPABILITY_ID);
+        verify(audit).write(
+                org.mockito.ArgumentMatchers.eq("admin.capability.deleted"),
+                org.mockito.ArgumentMatchers.eq("capability"),
+                org.mockito.ArgumentMatchers.eq(CAPABILITY_ID),
+                any(), any());
+    }
+
+    @Test
+    void deleteRetiredCapabilityAllowed() {
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow("retired")));
+        when(capabilities.listVersions(CAPABILITY_ID, false)).thenReturn(List.of());
+
+        service.deleteCapability(CAPABILITY_ID);
+
+        verify(capabilities).deleteCapabilityRow(CAPABILITY_ID);
+    }
+
+    @Test
+    void deletePublishedCapabilityRejectedWithRegisteredCode() {
+        when(capabilities.findCapability(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("published")));
+
+        assertThatThrownBy(() -> service.deleteCapability(CAPABILITY_ID))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_DELETE_STATE_INVALID));
+        verify(capabilities, never()).deleteCapabilityRow(any());
+        verify(drafts, never()).clear(any());
+    }
+
+    @Test
+    void deleteReportsArtifactWarningsWithoutFailing() {
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.listVersions(CAPABILITY_ID, false)).thenReturn(List.of(versionRow()));
+        doThrow(new IllegalStateException("磁盘不可写"))
+                .when(store).delete("artifact/" + CAPABILITY_ID + ".zip");
+
+        Map<String, Object> result = service.deleteCapability(CAPABILITY_ID);
+
+        assertThat(result.get("deleted")).isEqualTo(true);
+        assertThat(String.valueOf(result.get("warnings"))).contains("磁盘不可写");
+    }
+
     @Test
     void updateInfoClearsSummaryAndCategoryWithBlankValues() {
         when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(capabilityRow()));
@@ -159,8 +220,19 @@ class CapabilityAdminServiceTest {
     }
 
     private static CapabilityDO capabilityRow() {
-        return new CapabilityDO(CAPABILITY_ID, "plugin", "acme", "原名称", "原摘要", "published",
+        return capabilityRow("published");
+    }
+
+    private static CapabilityDO capabilityRow(String status) {
+        return new CapabilityDO(CAPABILITY_ID, "plugin", "acme", "原名称", "原摘要", status,
                 "manual", null, null, null, null, null, Timestamp.from(Instant.now()));
+    }
+
+    private static CapabilityVersionDO versionRow() {
+        return new CapabilityVersionDO(
+                "verabcdefgh1", CAPABILITY_ID, "1.0.0", "a".repeat(64),
+                "artifact/" + CAPABILITY_ID + ".zip", "sig", "[]", "{}", "draft",
+                null, Timestamp.from(Instant.now()));
     }
 
     /** 分类字典内存夹具（与 CapabilityCategoryServiceTest 同口径）。 */

@@ -1,11 +1,11 @@
 /**
- * 认证页共享布局：左品牌面（纸底＋墨青/朱砂淡极光）＋右表单面。
+ * 认证页共享布局：左品牌面（纸底＋主色/品牌青淡极光）＋右表单面。
  * 品牌叙事与表单同走 token，不做例外面；窄窗收起品牌面。
  */
 
 import { AppstoreOutlined, FileTextOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import type { ReactNode } from "react";
-import { BrandSeal } from "./BrandSeal";
+import { BrandMark } from "./BrandMark";
 import "./auth.css";
 
 const FEATURES = [
@@ -30,7 +30,7 @@ export function AuthLayout({
         <span className="uw-auth-aurora uw-auth-aurora-a" aria-hidden="true" />
         <span className="uw-auth-aurora uw-auth-aurora-b" aria-hidden="true" />
         <div className="uw-auth-brand-row">
-          <BrandSeal size={30} />
+          <BrandMark size={30} />
           <span className="uw-auth-brand-name">UWork</span>
         </div>
         <h2 className="uw-auth-tagline">
@@ -50,7 +50,7 @@ export function AuthLayout({
       </aside>
       <main className="uw-auth-form-side">
         <span className="uw-auth-watermark" aria-hidden="true">
-          <BrandSeal size={150} />
+          <BrandMark size={150} />
         </span>
         <div className="uw-auth-form">
           <h1 className="uw-auth-title">{title}</h1>

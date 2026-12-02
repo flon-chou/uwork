@@ -240,10 +240,9 @@
   color: var(--uw-accent-gold-text);
 }
 
-.uw-brand-seal {
+.uw-brand-logo {
   display: block;
   flex: none;
-  transform: rotate(-3deg);
 }
 
 .uw-migration-stack {

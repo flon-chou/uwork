@@ -169,14 +169,16 @@
   --uw-status-neutral-bg: rgba(0, 0, 0, 0.06);
   --uw-status-neutral-border: rgba(0, 0, 0, 0.16);
 
-  /* 品牌点缀（认证页品牌面装饰与图表用，不承担语义错误） */
-  --uw-accent-seal: #c2492f;
-  --uw-accent-seal-bg: #faf0ec;
-  --uw-accent-seal-border: #ecc9bd;
+  /* 品牌点缀（图表与点缀用，不承担语义错误） */
   --uw-accent-gold: #a87b12;
   --uw-accent-gold-text: #7a5600;
   --uw-accent-gold-bg: #faf4e4;
   --uw-accent-gold-border: #e6d3a0;
+
+  /* 品牌标识（U 形主体＋菱形核心；壁纸主题不覆盖＝品牌锚） */
+  --uw-brand-mark: #173a6b;
+  --uw-brand-core: #22d3ee;
+  --uw-brand-core-soft: rgba(34, 211, 238, 0.14);
 
   /* 图表色板（仅数据可视化；中性主色时代 teal 退为石板蓝灰） */
   --uw-chart-teal: #5B6670;
@@ -319,13 +321,15 @@
   --uw-status-neutral-bg: rgba(237, 237, 237, 0.1);
   --uw-status-neutral-border: rgba(237, 237, 237, 0.24);
 
-  --uw-accent-seal: #e0705a;
-  --uw-accent-seal-bg: rgba(224, 112, 90, 0.12);
-  --uw-accent-seal-border: rgba(224, 112, 90, 0.35);
   --uw-accent-gold: #d9a514;
   --uw-accent-gold-text: #e5b21e;
   --uw-accent-gold-bg: rgba(217, 165, 20, 0.12);
   --uw-accent-gold-border: rgba(217, 165, 20, 0.35);
+
+  /* 品牌标识：深底 U 形反白，菱形保留电光青 */
+  --uw-brand-mark: #ffffff;
+  --uw-brand-core: #22d3ee;
+  --uw-brand-core-soft: rgba(34, 211, 238, 0.18);
 
   --uw-chart-teal: #9AA7B1;
   --uw-chart-blue: #60a5fa;

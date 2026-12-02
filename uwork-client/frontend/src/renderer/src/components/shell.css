@@ -36,18 +36,13 @@
   gap: var(--uw-space-2);
   padding: var(--uw-space-1) var(--uw-sidebar-icon-line) var(--uw-space-2);
 }
-.uw-brand-mark {
+.uw-brand-slot {
   width: var(--uw-text-md);
   height: var(--uw-text-md);
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: var(--uw-radius-sm);
-  background: var(--uw-gradient-avatar-seal);
-  color: var(--uw-text-on-primary);
-  font-size: var(--uw-text-xs);
-  font-weight: 700;
 }
 .uw-brand-name {
   font-size: var(--uw-text-lg);

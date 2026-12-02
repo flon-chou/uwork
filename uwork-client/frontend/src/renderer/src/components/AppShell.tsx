@@ -11,6 +11,7 @@ import { useSidebarCollapsed } from "../queries/settings";
 import { navigationItems, type RouteIcon } from "../routes";
 import { AccountMenu } from "./AccountMenu";
 import { AppErrorBoundary } from "./AppErrorBoundary";
+import { BrandMark } from "./BrandMark";
 import { OfflineBanner } from "./OfflineBanner";
 import { SessionTree } from "./SessionTree";
 import { SettingsNav } from "./SettingsNav";
@@ -128,7 +129,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         ) : (
           <>
             <div className="uw-brand">
-              <span className="uw-brand-mark" aria-hidden="true">U</span>
+              <span className="uw-brand-slot" aria-hidden="true">
+                <BrandMark size={16} tight />
+              </span>
               <span className="uw-brand-name">UWork</span>
             </div>
             <button type="button" className="uw-newchat"

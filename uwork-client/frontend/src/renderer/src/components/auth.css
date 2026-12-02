@@ -44,7 +44,7 @@
   height: 360px;
   bottom: -120px;
   right: -100px;
-  background: radial-gradient(closest-side, var(--uw-accent-seal-bg), transparent 72%);
+  background: radial-gradient(closest-side, var(--uw-brand-core-soft), transparent 72%);
 }
 .uw-auth-brand-row {
   display: flex;

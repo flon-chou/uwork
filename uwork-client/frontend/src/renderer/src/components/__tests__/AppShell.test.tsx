@@ -304,7 +304,10 @@ describe("外壳导航（Q6/Q13）", () => {
 describe("新建任务导航行与折叠避让（client-ui §2）", () => {
   it("品牌行提供与导航同宽的图标位", () => {
     renderShell();
-    expect(document.querySelector(".uw-brand-mark")).toHaveTextContent("U");
+    const slot = document.querySelector(".uw-brand-slot");
+    expect(slot).not.toBeNull();
+    // 16px 图标槽用紧凑视框的品牌标识（U 形主体＋菱形核心），不再用字母占位
+    expect(slot?.querySelector("svg.uw-brand-logo")).not.toBeNull();
   });
 
   it("新建任务是普通导航行并带对话气泡加号图标与快捷键提示", () => {

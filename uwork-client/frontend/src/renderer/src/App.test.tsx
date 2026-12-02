@@ -175,7 +175,7 @@ describe("App 冒烟", () => {
     expect(screen.getByRole("button", { name: /登\s*录/ })).toBeInTheDocument();
   });
 
-  it("外壳不使用印章，认证页保留印章", async () => {
+  it("外壳不使用品牌标识，认证页保留品牌标识", async () => {
     vi.stubGlobal("uwork", {
       ...uworkStub,
       auth: {
@@ -187,7 +187,7 @@ describe("App 冒烟", () => {
       },
     });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const seal = "svg rect[fill='var(--uw-accent-seal)']";
+    const seal = "svg.uw-brand-logo";
     const shell = render(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={["/settings/billing"]}><App /></MemoryRouter>

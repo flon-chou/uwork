@@ -28,6 +28,8 @@ uwork-client/backend/logs/
 .qoder/
 .zcode/
 .superpowers/
+.workbuddy/
+.worktrees/
 
 # tmp
 tmp/

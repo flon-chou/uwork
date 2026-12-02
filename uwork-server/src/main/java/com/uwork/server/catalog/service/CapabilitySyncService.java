@@ -74,7 +74,7 @@ public class CapabilitySyncService {
             annotated.add(new CapabilityExternalDtos.ExternalSkillItem(
                     item.source(), item.external_id(), item.display_name(), item.publisher(),
                     item.version(), item.summary(), item.license(), item.icon_key(),
-                    existing.contains(item.external_id())));
+                    existing.contains(item.external_id()), item.downloads()));
         }
         return new CapabilityExternalDtos.ExternalSearchResult(
                 result.source(), result.keyword(), result.page(), result.total(), annotated);

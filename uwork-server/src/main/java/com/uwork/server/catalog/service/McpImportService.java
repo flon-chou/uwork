@@ -80,7 +80,8 @@ public class McpImportService {
                     item.publisher(), item.display_name(), item.summary(), item.license(),
                     item.icon_key(), item.env_keys(), item.tool_count(), item.config_available(),
                     capabilities.findCapabilityBySource("modelscope", "mcp/" + item.publisher())
-                            .isPresent()));
+                            .isPresent(),
+                    item.call_count()));
         }
         return new CapabilityExternalDtos.ExternalMcpSearchResult(
                 result.keyword(), result.page(), result.total(), annotated);

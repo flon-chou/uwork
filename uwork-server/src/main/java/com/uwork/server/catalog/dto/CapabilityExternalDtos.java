@@ -11,7 +11,8 @@ public final class CapabilityExternalDtos {
 
     private CapabilityExternalDtos() {}
 
-    /** 外部技能目录条目（搜索/预览共用；exists＝本库同来源 external_id 已存在）。 */
+    /** 外部技能目录条目（搜索/预览共用；exists＝本库同来源 external_id 已存在；
+     * downloads＝上游下载/安装量，缺省 0，仅目录行展示）。 */
     public record ExternalSkillItem(
             String source,
             String external_id,
@@ -21,7 +22,8 @@ public final class CapabilityExternalDtos {
             String summary,
             String license,
             String icon_key,
-            boolean exists) {}
+            boolean exists,
+            long downloads) {}
 
     /** 外部技能搜索结果（keyword/page 原样回显）。 */
     public record ExternalSearchResult(
@@ -50,7 +52,8 @@ public final class CapabilityExternalDtos {
             Map<String, Object> source,
             byte[] archive) {}
 
-    /** 外部 MCP 目录条目（魔搭 MCP 广场；config_available＝存在权威 stdio 配置）。 */
+    /** 外部 MCP 目录条目（魔搭 MCP 广场；config_available＝存在权威 stdio 配置；
+     * call_count＝上游 CallVolume，缺省 0，仅目录行展示）。 */
     public record ExternalMcpItem(
             String publisher,
             String display_name,
@@ -60,7 +63,8 @@ public final class CapabilityExternalDtos {
             List<String> env_keys,
             int tool_count,
             boolean config_available,
-            boolean exists) {}
+            boolean exists,
+            long call_count) {}
 
     /** 外部 MCP 搜索结果。 */
     public record ExternalMcpSearchResult(

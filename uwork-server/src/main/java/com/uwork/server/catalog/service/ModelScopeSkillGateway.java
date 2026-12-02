@@ -78,7 +78,8 @@ public class ModelScopeSkillGateway implements SkillMarketGateway.Gateway {
                             SkillHubGateway.textOrNull(item.path("locales").path("zh"), "description")),
                     SkillHubGateway.textOrNull(item, "license"),
                     null,
-                    false));
+                    false,
+                    item.path("downloads").asLong(0)));
         }
         return new CapabilityExternalDtos.ExternalSearchResult(
                 source(), keyword == null ? "" : keyword, safePage,

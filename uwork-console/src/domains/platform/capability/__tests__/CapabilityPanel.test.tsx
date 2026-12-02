@@ -92,4 +92,53 @@ describe('CapabilityPanel', () => {
     expect(screen.queryByText('暂无插件')).toBeNull();
     expect(screen.queryByText('内部错误原文不得展示')).toBeNull();
   });
+
+  it('加载态展示 4 枚骨架卡（aria-busy）', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    renderPanel('plugin');
+
+    expect(document.querySelectorAll('.mk-skeleton-card')).toHaveLength(4);
+    expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+  });
+
+  it('空态：无筛选给刷新行动钮，有筛选给清除筛选钮', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {items: [], page: 0, size: 20, total: 0})));
+    const {unmount} = renderPanel('plugin');
+
+    expect(await screen.findByText('暂无插件')).toBeInTheDocument();
+    expect(screen.getByText('点击虚线卡片新建插件，发布后在此展示')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: /刷\s*新/})).toBeInTheDocument();
+    unmount();
+
+    renderPanel('plugin', '/ops/capability-market?pl_status=draft');
+    expect(await screen.findByText('无匹配的插件')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '清除筛选'})).toBeInTheDocument();
+  });
+
+  it('4xx 错误不给重试按钮（仅网络/5xx 可重试）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(400, {
+      status: 400,
+      code: 'BAD_REQUEST',
+      detail: '筛选参数非法',
+    })));
+    renderPanel('plugin');
+
+    expect(await screen.findByText(/筛选参数非法/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: /重\s*试/})).toBeNull();
+  });
+
+  it('工具栏：圆角搜索框 + 来源/状态分段；排序仅技能 Tab', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {items: [], page: 0, size: 20, total: 0})));
+    const {container, unmount} = renderPanel('plugin');
+
+    await screen.findByText('暂无插件');
+    expect(container.querySelector('.mk-search.ant-input-affix-wrapper')).not.toBeNull();
+    expect(container.querySelectorAll('.mk-seg')).toHaveLength(2);
+    unmount();
+
+    const skill = renderPanel('skill');
+    await screen.findByText('暂无技能');
+    expect(skill.container.querySelectorAll('.mk-seg')).toHaveLength(3);
+    expect(screen.getByRole('radiogroup', {name: '排序'})).toBeInTheDocument();
+  });
 });

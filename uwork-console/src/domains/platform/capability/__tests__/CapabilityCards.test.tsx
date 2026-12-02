@@ -36,14 +36,26 @@ function renderCard(item: Capability, handlers: {onOpen?: () => void; onUpload?:
 }
 
 describe('CapabilityCards', () => {
-  it('卡片渲染能力图标：无 icon_key 时按类型回退默认图标', () => {
+  it('卡片渲染 36px 图标砖：无 icon_key 时回退名称首字符', () => {
     renderCard(capability);
 
-    const icon = document.querySelector('.capability-icon');
-    expect(icon).not.toBeNull();
-    // 注册表无资产时回退类型图标（svg），不出现远程 <img>
-    expect(icon!.querySelector('img')).toBeNull();
-    expect(icon!.querySelector('svg')).not.toBeNull();
+    const tile = document.querySelector('.mk-icon-tile');
+    expect(tile).not.toBeNull();
+    // 注册表无资产时回退首字符，不出现远程 <img>
+    expect(tile!.querySelector('img')).toBeNull();
+    expect(tile!.textContent).toBe('档');
+  });
+
+  it('卡片层次＝图标砖→标题按钮→标签行→两行描述→元信息/操作', () => {
+    const {container} = renderCard(capability);
+
+    expect(container.querySelector('.mk-card .mk-card-head .mk-icon-tile')).not.toBeNull();
+    const title = screen.getByText('档案整理插件');
+    expect(title.tagName).toBe('BUTTON');
+    expect(title.classList.contains('mk-card-title')).toBe(true);
+    expect(container.querySelector('.mk-card-chips')?.children.length).toBeGreaterThanOrEqual(4);
+    expect(container.querySelector('.mk-card-desc')?.className).toContain('mk-card-desc');
+    expect(container.querySelector('.mk-card-foot .mk-card-meta')).not.toBeNull();
   });
 
   it('标题点击进入 Drawer（卡片本体不做整卡点击按钮）', async () => {
@@ -65,10 +77,10 @@ describe('CapabilityCards', () => {
     expect(screen.getByText('已发布')).toBeInTheDocument();
   });
 
-  it('foot 展示制品摘要（sha256 前 8 位）', () => {
+  it('foot 展示发布者·制品摘要（sha256 前 8 位）·版本', () => {
     renderCard(capability);
 
-    expect(screen.getByText('制品 aaaaaaaa…')).toBeInTheDocument();
+    expect(screen.getByText('平台 · 制品 aaaaaaaa · v1.2.0')).toBeInTheDocument();
   });
 
   it('上传新版只触发上传', async () => {

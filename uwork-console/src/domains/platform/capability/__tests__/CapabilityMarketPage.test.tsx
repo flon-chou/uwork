@@ -32,10 +32,13 @@ function renderMarket(entry: string) {
 describe('CapabilityMarketPage', () => {
   it('三类 Tab 均带类型图标', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => emptyListResponse()));
-    renderMarket('/ops/capability-market');
+    const {container} = renderMarket('/ops/capability-market');
 
     const tablist = await screen.findByRole('tablist');
     expect(tablist.querySelectorAll('.ant-tabs-tab-btn svg')).toHaveLength(3);
+    // 市场根节点承载暗色 token 双声明与全高布局
+    expect(container.querySelector('.mk-page')?.getAttribute('data-mk-theme')).toBe('light');
+    expect(container.querySelector('.mk-tabs')).not.toBeNull();
   });
 
   it('URL tab=skills 决定默认 Tab 与固定 kind 请求', async () => {

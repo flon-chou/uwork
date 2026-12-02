@@ -1,32 +1,18 @@
-// 市场图标砖（36×36 / r10 / 品牌淡底）：已登记 icon_key 渲染本地资产，
-// 否则回退名称首字符（中文取首字、英文取首字母大写）——不虚构品牌图形。
+import CapabilityIcon, {type CapabilityKind} from '@/components/CapabilityIcon';
 
-import {useState} from 'react';
-import {capabilityIconRegistry} from '@/components/capabilityIconRegistry';
-
+/**
+ * @deprecated 图标砖已收敛至 CapabilityIcon 单源（A-3；D1/UI-15）：本组件仅作过渡别名，
+ * 渲染委托 CapabilityIcon（无并行兜底、无文字图标）。`name` 仅为兼容既有调用保留（不再使用）；
+ * 消费方（市场卡/第三方目录/魔搭 MCP 导入）随 B-2 改为直接使用 CapabilityIcon 后删除本文件。
+ */
 export default function MarketIconTile({
   iconKey,
-  name,
+  kind = 'plugin',
 }: {
   iconKey?: string | null;
-  name: string;
+  /** 仅兼容旧调用（首字符兜底已按 UI-15 移除）。 */
+  name?: string;
+  kind?: CapabilityKind;
 }) {
-  const [failedKey, setFailedKey] = useState<string | null>(null);
-  const src = iconKey ? capabilityIconRegistry[iconKey] : undefined;
-  const letter = (name.trim().slice(0, 1) || '·').toUpperCase();
-
-  return (
-    <span className="mk-icon-tile" aria-hidden="true">
-      {src && failedKey !== iconKey ? (
-        <img
-          src={src}
-          alt=""
-          draggable={false}
-          onError={() => setFailedKey(iconKey ?? null)}
-        />
-      ) : (
-        letter
-      )}
-    </span>
-  );
+  return <CapabilityIcon iconKey={iconKey} kind={kind} size={36} className="mk-icon-tile" />;
 }

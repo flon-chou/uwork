@@ -107,7 +107,7 @@ public class CapabilityAdminController {
                 stringValue(body.get("summary"))));
     }
 
-    /** 编辑信息（§3.17 PUT info）：仅能力级展示字段，身份锚点禁改（服务层强制）。 */
+    /** 编辑信息（§3.17 PUT info；D5）：能力级展示字段含 icon_key，身份锚点禁改（服务层强制）。 */
     @PutMapping("/capabilities/{id}/info")
     Map<String, Object> updateInfo(
             @PathVariable("id") String id, @RequestBody Map<String, Object> body) {
@@ -115,7 +115,9 @@ public class CapabilityAdminController {
                 id,
                 stringValue(body.get("display_name")),
                 stringValue(body.get("summary")),
-                stringValue(body.get("category_code"))), false);
+                stringValue(body.get("category_code")),
+                body.containsKey("icon_key"),
+                stringValue(body.get("icon_key"))), false);
     }
 
     private static String stringValue(Object value) {
@@ -145,6 +147,8 @@ public class CapabilityAdminController {
         view.put("display_name", row.displayName());
         view.put("summary", row.summary());
         view.put("status", row.status());
+        // 能力级图标键（V15；展示解析优先本列，回退版本 capability_json.icon_key）
+        view.put("icon_key", row.iconKey());
         // 能力级来源真源（§3.17「图标与来源」；手工创建为 manual＋空）
         view.put("source_type", row.sourceType());
         view.put("source_external_id", row.sourceExternalId());

@@ -1,5 +1,10 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {listCapabilities} from '../catalog';
+import {
+  capabilityIconAssetPath,
+  fetchCapabilityIconObjectUrl,
+  listCapabilities,
+  uploadCapabilityIcon,
+} from '../catalog';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -31,6 +36,43 @@ describe('listCapabilities', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/admin/capabilities',
       expect.objectContaining({method: 'GET'}),
+    );
+  });
+});
+
+describe('图标 API（A-3；§3.17 capability-icons）', () => {
+  it('上传走 multipart（file 字段）并回 icon_key', async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({icon_key: 'icon-abcdefghijk2'}),
+      {status: 200, headers: {'Content-Type': 'application/json'}},
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', {type: 'image/png'});
+
+    const result = await uploadCapabilityIcon(file);
+
+    expect(result.icon_key).toBe('icon-abcdefghijk2');
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(path).toBe('/api/v1/admin/capability-icons');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeInstanceOf(FormData);
+    expect((init.body as FormData).get('file')).toBeInstanceOf(File);
+  });
+
+  it('资产路径只拼本地端点（禁远程 URL）', () => {
+    expect(capabilityIconAssetPath('icon-abc')).toBe('/api/v1/capability-icons/icon-abc');
+    expect(capabilityIconAssetPath('bad key')).toBe('/api/v1/capability-icons/bad%20key');
+  });
+
+  it('资产取回返回 object URL（登录态请求）', async () => {
+    const fetchMock = vi.fn(async () => new Response(new Blob(['x']), {status: 200}));
+    vi.stubGlobal('fetch', fetchMock);
+    URL.createObjectURL = vi.fn(() => 'blob:icon-asset');
+
+    await expect(fetchCapabilityIconObjectUrl('icon-abc')).resolves.toBe('blob:icon-asset');
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/capability-icons/icon-abc',
+      expect.objectContaining({headers: expect.any(Object)}),
     );
   });
 });

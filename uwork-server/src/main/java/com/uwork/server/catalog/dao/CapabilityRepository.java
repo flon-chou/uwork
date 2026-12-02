@@ -13,7 +13,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class CapabilityRepository {
 
-    /** 显式列映射（禁止 SELECT *）：与 V12 后 business_capability 列序一致。 */
+    /** 显式列映射（禁止 SELECT *）：与 V15 后 business_capability 列序一致（icon_key 尾列）。 */
     private static final org.springframework.jdbc.core.RowMapper<CapabilityDO> CAPABILITY_MAPPER =
             (rs, i) -> new CapabilityDO(
                     rs.getString("capability_id"),
@@ -28,12 +28,13 @@ public class CapabilityRepository {
                     rs.getString("source_license"),
                     rs.getString("upstream_version"),
                     rs.getTimestamp("last_synced_at"),
-                    rs.getTimestamp("created_at"));
+                    rs.getTimestamp("created_at"),
+                    rs.getString("icon_key"));
 
     private static final String CAPABILITY_COLUMNS =
             "capability_id, kind, publisher, display_name, summary, status, source_type,"
                     + " source_external_id, source_url, source_license, upstream_version,"
-                    + " last_synced_at, created_at";
+                    + " last_synced_at, created_at, icon_key";
 
     private final JdbcTemplate jdbc;
 
@@ -45,8 +46,8 @@ public class CapabilityRepository {
         jdbc.update(
                 "INSERT INTO business_capability (capability_id, kind, publisher, display_name,"
                         + " summary, status, source_type, source_external_id, source_url,"
-                        + " source_license, upstream_version, last_synced_at)"
-                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + " source_license, upstream_version, last_synced_at, icon_key)"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 row.capabilityId(),
                 row.kind(),
                 row.publisher(),
@@ -58,7 +59,8 @@ public class CapabilityRepository {
                 row.sourceUrl(),
                 row.sourceLicense(),
                 row.upstreamVersion(),
-                row.lastSyncedAt());
+                row.lastSyncedAt(),
+                row.iconKey());
     }
 
     public Optional<CapabilityDO> findCapability(String capabilityId) {
@@ -163,6 +165,76 @@ public class CapabilityRepository {
                 summary,
                 categoryCode,
                 capabilityId);
+    }
+
+    /** 能力级图标键更新（V15；空值＝清除）。 */
+    public int updateCapabilityIconKey(String capabilityId, String iconKey) {
+        return jdbc.update(
+                "UPDATE business_capability SET icon_key = ? WHERE capability_id = ?",
+                iconKey, capabilityId);
+    }
+
+    /** 图标资产注册行（V15；资产本体落 ArtifactStore icons/ 相对键，不入库正文）。 */
+    public record CapabilityIconRow(
+            String iconKey, String assetRelpath, String contentType, int byteSize,
+            String sha256, String origin, Timestamp createdAt) {}
+
+    public void insertIcon(CapabilityIconRow row) {
+        jdbc.update(
+                "INSERT INTO business_capability_icon (icon_key, asset_relpath, content_type,"
+                        + " byte_size, sha256, origin) VALUES (?, ?, ?, ?, ?, ?)",
+                row.iconKey(), row.assetRelpath(), row.contentType(), row.byteSize(),
+                row.sha256(), row.origin());
+    }
+
+    public Optional<CapabilityIconRow> findIcon(String iconKey) {
+        return jdbc.query(
+                        "SELECT icon_key, asset_relpath, content_type, byte_size, sha256,"
+                                + " origin, created_at FROM business_capability_icon"
+                                + " WHERE icon_key = ?",
+                        (rs, i) -> new CapabilityIconRow(
+                                rs.getString("icon_key"), rs.getString("asset_relpath"),
+                                rs.getString("content_type"), rs.getInt("byte_size"),
+                                rs.getString("sha256"), rs.getString("origin"),
+                                rs.getTimestamp("created_at")),
+                        iconKey)
+                .stream()
+                .findFirst();
+    }
+
+    public boolean iconExists(String iconKey) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_icon WHERE icon_key = ?",
+                Integer.class, iconKey);
+        return count != null && count > 0;
+    }
+
+    /** 已注册图标键全集（注册表读面；品牌键在 CapabilityIconRegistry 侧并集）。 */
+    public java.util.Set<String> listIconKeys() {
+        return new java.util.HashSet<>(jdbc.queryForList(
+                "SELECT icon_key FROM business_capability_icon", String.class));
+    }
+
+    /**
+     * 已发布消费面是否引用该图标（资产读取面访问控制，§3.17/§5.4）：
+     * 能力级 icon_key 命中已发布能力，或已发布版本 capability_json（manifest 列）的
+     * icon_key 命中（展示解析第二层）。
+     */
+    public boolean hasPublishedIconReference(String iconKey) {
+        Integer capabilityLevel = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability"
+                        + " WHERE icon_key = ? AND status = 'published'",
+                Integer.class, iconKey);
+        if (capabilityLevel != null && capabilityLevel > 0) {
+            return true;
+        }
+        Integer versionLevel = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_version v"
+                        + " JOIN business_capability c ON c.capability_id = v.capability_id"
+                        + " WHERE v.status = 'published' AND c.status = 'published'"
+                        + " AND JSON_UNQUOTE(JSON_EXTRACT(v.manifest, '$.icon_key')) = ?",
+                Integer.class, iconKey);
+        return versionLevel != null && versionLevel > 0;
     }
 
     /** 删除版本行（插件两阶段上传的草稿行内替换专用；已发布/已退役行不在此面）。 */

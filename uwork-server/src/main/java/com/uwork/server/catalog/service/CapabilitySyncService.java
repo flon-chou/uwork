@@ -8,13 +8,19 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import com.uwork.server.common.ClockHolder;
 import com.uwork.server.common.ShortId;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -26,6 +32,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 扫描/签名/draft/审计链路。逐项独立事务，单项失败不中断整批；来源/名称唯一冲突映射
  * CAPABILITY_EXTERNAL_DUPLICATE；上游无有效 SemVer 时首次同步回退 1.0.0（warning），非法版本号拒绝改写。
  * 批次分类（categories）：单选、整批先校验再执行（非法分类不触达上游），只对成功项落库。
+ * 图标与资源（2026-12-02 D4/D8）：下载上游图标落本地注册表并写 capability.json.icon_key
+ * （能力级 icon_key 同写；缺失/失败仅 warning 不阻断）；上游包内资源按扩展名白名单保留入
+ * extraFiles（与 zip 导入同口径，剥单层包装目录）。
  */
 @Service
 public class CapabilitySyncService {
@@ -43,6 +52,8 @@ public class CapabilitySyncService {
     private final AuditPort audit;
     private final ClockHolder clock;
     private final CapabilityCategoryService categories;
+    private final CapabilityIconService icons;
+    private final SourceHttpClient sourceHttp;
 
     public CapabilitySyncService(
             SkillMarketGateway gateway,
@@ -53,7 +64,9 @@ public class CapabilitySyncService {
             TransactionTemplate tx,
             AuditPort audit,
             ClockHolder clock,
-            CapabilityCategoryService categories) {
+            CapabilityCategoryService categories,
+            CapabilityIconService icons,
+            SourceHttpClient sourceHttp) {
         this.gateway = gateway;
         this.capabilities = capabilities;
         this.packageBuilder = packageBuilder;
@@ -63,6 +76,8 @@ public class CapabilitySyncService {
         this.audit = audit;
         this.clock = clock;
         this.categories = categories;
+        this.icons = icons;
+        this.sourceHttp = sourceHttp;
     }
 
     /** 搜索（服务端代理；返回 icon_key 而非远程图片；exists＝本库同来源 external_id 已存在）。 */
@@ -176,16 +191,20 @@ public class CapabilitySyncService {
                         HttpStatus.CONFLICT, "来源条目已存在：" + externalId);
             }
             CapabilityExternalDtos.SkillPackage pkg = gateway.download(source, externalId);
+            List<String> warnings = new ArrayList<>();
             // 版本口径：无有效 SemVer 回退 1.0.0（warning）；非法非空版本拒绝，不静默改写
             String version = pkg.version();
-            String warning = null;
             if (version == null || version.isBlank()) {
                 version = FALLBACK_VERSION;
-                warning = "上游无有效版本，首次同步回退 " + FALLBACK_VERSION;
+                warnings.add("上游无有效版本，首次同步回退 " + FALLBACK_VERSION);
             } else if (!version.matches(SEMVER)) {
                 throw new ApiException(ApiError.CAPABILITY_EXTERNAL_IMPORT_FAILED,
                         HttpStatus.BAD_REQUEST, "上游版本非法且不静默改写：" + version);
             }
+            // 图标（D4）：下载落本地注册表→icon_key；缺失/失败仅 warning，不阻断同步
+            String iconKey = syncIcon(source, externalId, warnings);
+            // 资源保留（D8）：白名单扩展名随包，与 zip 导入同口径
+            Map<String, byte[]> extraFiles = syncResources(pkg.archive(), warnings);
             String capabilityId = ShortId.next();
             String displayName = item.get("display_name") != null
                     && !String.valueOf(item.get("display_name")).isBlank()
@@ -197,13 +216,15 @@ public class CapabilitySyncService {
                     capabilityId,
                     resolvedVersion,
                     resolvedDisplayName,
-                    pkg.icon_key(),
+                    iconKey,
                     pkg.source(),
                     List.of(),
-                    pkg.skill_md());
+                    pkg.skill_md(),
+                    extraFiles);
+            final String resolvedIconKey = iconKey;
             tx.execute(status -> {
                 insertCapabilityRow(source, pkg, resolvedDisplayName, resolvedSummary,
-                        capabilityId, resolvedVersion);
+                        capabilityId, resolvedVersion, resolvedIconKey);
                 admin.uploadBytes(capabilityId, resolvedVersion, packageBytes);
                 // 批次分类只对成功项落库（失败项在下载/建行前已中断）
                 if (batchCategory != null) {
@@ -224,8 +245,8 @@ public class CapabilitySyncService {
             row.put("status", "succeeded");
             row.put("capability_id", capabilityId);
             row.put("version", version);
-            if (warning != null) {
-                row.put("warning", warning);
+            if (!warnings.isEmpty()) {
+                row.put("warning", String.join("；", warnings));
             }
             return row;
         } catch (ApiException e) {
@@ -246,7 +267,8 @@ public class CapabilitySyncService {
             String displayName,
             String summary,
             String capabilityId,
-            String version) {
+            String version,
+            String iconKey) {
         CapabilityDO capability = new CapabilityDO(
                 capabilityId,
                 "skill",
@@ -260,9 +282,146 @@ public class CapabilitySyncService {
                 pkg.license(),
                 version,
                 Timestamp.from(clock.now()),
-                Timestamp.from(clock.now()));
+                Timestamp.from(clock.now()),
+                iconKey);
         capabilities.insertCapability(capability);
     }
+
+    /** 同步图标：取上游地址→下载→落注册表；缺失/失败仅 warning（D4；不阻断同步）。 */
+    private String syncIcon(String source, String externalId, List<String> warnings) {
+        String iconUrl;
+        try {
+            iconUrl = gateway.iconUrl(source, externalId);
+        } catch (RuntimeException e) {
+            warnings.add("上游图标取址失败，icon_key 缺省：" + e.getMessage());
+            return null;
+        }
+        if (iconUrl == null || iconUrl.isBlank()) {
+            warnings.add("上游无图标字段，icon_key 缺省");
+            return null;
+        }
+        if (!isHttpUrl(iconUrl)) {
+            warnings.add("上游图标地址非法（仅接受 http(s)），icon_key 缺省");
+            return null;
+        }
+        try {
+            return icons.registerSynced(sourceHttp.getBytes(iconUrl));
+        } catch (RuntimeException e) {
+            warnings.add("上游图标下载失败，icon_key 缺省：" + e.getMessage());
+            return null;
+        }
+    }
+
+    /** 上游图标地址最小校验：仅 http(s) 且主机非空（上游来源即信任锚，与归档下载同口径）。 */
+    static boolean isHttpUrl(String url) {
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return false;
+        }
+        String rest = lower.substring(lower.indexOf("://") + 3);
+        String host = rest.split("[/?#]", 2)[0].split(":", 2)[0];
+        return !host.isBlank();
+    }
+
+    /**
+     * 资源保留（D8）：从上游技能 zip 提取 SKILL.md 之外的白名单扩展名文件，剥单层包装目录，
+     * 路径安全（拒 ..／绝对路径／反斜杠／深路径）；解析失败记 warning 返回空表（不阻断）。
+     */
+    static Map<String, byte[]> syncResources(byte[] archive, List<String> warnings) {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        try {
+            String root = skillRoot(archive);
+            if (root == null) {
+                return files;
+            }
+            long total = 0;
+            int entries = 0;
+            try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
+                ZipEntry entry;
+                while ((entry = zip.getNextEntry()) != null) {
+                    if (entry.isDirectory()) {
+                        continue;
+                    }
+                    entries++;
+                    if (entries > 10_000) {
+                        throw new IOException("条目数超限");
+                    }
+                    String name = entry.getName();
+                    if (!name.startsWith(root) || name.contains("\\") || name.startsWith("/")) {
+                        continue;
+                    }
+                    String rel = name.substring(root.length());
+                    if (rel.isBlank() || "SKILL.md".equals(rel) || !resourcePathSafe(rel)
+                            || !resourceExtensionAllowed(rel)) {
+                        continue;
+                    }
+                    ByteArrayOutputStream kept = new ByteArrayOutputStream();
+                    byte[] chunk = new byte[8192];
+                    int read;
+                    while ((read = zip.read(chunk)) > 0) {
+                        total += read;
+                        if (total > 200L * 1024 * 1024) {
+                            throw new IOException("解压体积超限");
+                        }
+                        kept.write(chunk, 0, read);
+                    }
+                    files.put(rel, kept.toByteArray());
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            warnings.add("上游包资源解析失败（仅保留 SKILL.md）：" + e.getMessage());
+            return new LinkedHashMap<>();
+        }
+        return files;
+    }
+
+    /** 技能根前缀（最浅 SKILL.md 的目录前缀；无 SKILL.md 返回 null）。 */
+    private static String skillRoot(byte[] archive) throws IOException {
+        String root = null;
+        int bestDepth = Integer.MAX_VALUE;
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (!entry.isDirectory() && (name.equals("SKILL.md") || name.endsWith("/SKILL.md"))) {
+                    int depth = name.split("/").length;
+                    if (depth < bestDepth) {
+                        bestDepth = depth;
+                        root = name.equals("SKILL.md")
+                                ? "" : name.substring(0, name.length() - "SKILL.md".length());
+                    }
+                }
+            }
+        }
+        return root;
+    }
+
+    private static boolean resourcePathSafe(String rel) {
+        String[] segments = rel.split("/");
+        if (segments.length > 32) {
+            return false;
+        }
+        for (String segment : segments) {
+            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 资源扩展名白名单（与 SkillDraftStore AC 口径同源：脚本/文档数据/静态资源）。 */
+    private static boolean resourceExtensionAllowed(String rel) {
+        String fileName = rel.substring(rel.lastIndexOf('/') + 1);
+        int dot = fileName.lastIndexOf('.');
+        String ext = dot >= 0 && dot < fileName.length() - 1
+                ? fileName.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
+        return RESOURCE_EXTENSIONS.contains(ext);
+    }
+
+    private static final Set<String> RESOURCE_EXTENSIONS = Set.of(
+            "py", "sh", "js", "ts", "sql", "r",
+            "md", "txt", "json", "yaml", "yml", "csv", "xml", "html", "pdf",
+            "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "css");
 
     private static String firstLine(String markdown) {
         for (String line : markdown.split("\n")) {

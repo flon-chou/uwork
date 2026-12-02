@@ -50,9 +50,11 @@ class CapabilitySyncServiceTest {
             new CapabilityCategoryService(categoryStore, mock(AuditPort.class));
     private final TransactionTemplate tx =
             new TransactionTemplate(mock(PlatformTransactionManager.class));
+    private final CapabilityIconService icons = mock(CapabilityIconService.class);
+    private final SourceHttpClient sourceHttp = mock(SourceHttpClient.class);
     private final CapabilitySyncService service = new CapabilitySyncService(
             gateway, capabilities, new CapabilityPackageBuilder(new ObjectMapper()), admin,
-            idempotency, tx, audit, ClockHolder.system(), categoryService);
+            idempotency, tx, audit, ClockHolder.system(), categoryService, icons, sourceHttp);
 
     @BeforeEach
     void setUp() {
@@ -120,7 +122,143 @@ class CapabilitySyncServiceTest {
         verify(admin).uploadBytes(anyString(), eq("1.0.0"), any());
     }
 
+    // ---- 图标与资源（A-2；D4/D8） ----
+
+    @Test
+    void iconDownloadedWrittenToManifestAndCapabilityRow() throws Exception {
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 1};
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
+        when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn("https://cdn.example.invalid/icon.png");
+        when(sourceHttp.getBytes("https://cdn.example.invalid/icon.png")).thenReturn(png);
+        when(icons.registerSynced(png)).thenReturn("icon-abcdefghijk2");
+
+        service.sync(ACTOR, "key-icon", SOURCE, List.of(Map.of("external_id", "demo-a")), null);
+
+        ArgumentCaptor<byte[]> archive = ArgumentCaptor.forClass(byte[].class);
+        verify(admin).uploadBytes(anyString(), eq("1.0.0"), archive.capture());
+        assertThat(capabilityJsonOf(archive.getValue()))
+                .contains("\"icon_key\":\"icon-abcdefghijk2\"");
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> row =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(row.capture());
+        assertThat(row.getValue().iconKey()).isEqualTo("icon-abcdefghijk2");
+    }
+
+    @Test
+    void missingIconOnlyWarns() {
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
+        when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn(null);
+
+        Map<String, Object> result = service.sync(ACTOR, "key-noicon", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        assertThat(firstRow(result).get("warning").toString()).contains("上游无图标字段");
+        verify(icons, never()).registerSynced(any());
+    }
+
+    @Test
+    void iconDownloadFailureOnlyWarnsNotBlocks() {
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
+        when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn("https://cdn.example.invalid/icon.png");
+        when(sourceHttp.getBytes(anyString())).thenThrow(new ApiException(
+                ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE, HttpStatus.BAD_GATEWAY, "不可达"));
+
+        Map<String, Object> result = service.sync(ACTOR, "key-badicon", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        assertThat(firstRow(result).get("status")).isEqualTo("succeeded");
+        assertThat(firstRow(result).get("warning").toString()).contains("图标下载失败");
+    }
+
+    @Test
+    void nonHttpIconUrlRejectedWithoutDownload() {
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
+        when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn("file:///etc/passwd");
+
+        Map<String, Object> result = service.sync(ACTOR, "key-ssrf", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        assertThat(firstRow(result).get("warning").toString()).contains("图标地址非法");
+        org.mockito.Mockito.verifyNoInteractions(sourceHttp);
+    }
+
+    @Test
+    void resourceRetentionKeepsWhitelistedFilesOnly() throws Exception {
+        byte[] zip = zipOf(java.util.Map.of(
+                "pkg/SKILL.md", "# demo",
+                "pkg/references/a.md", "ref",
+                "pkg/scripts/b.py", "print(1)",
+                "pkg/assets/logo.svg", "<svg/>",
+                "pkg/evil.exe", "MZ"));
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackageWithArchive("demo-a", zip));
+
+        service.sync(ACTOR, "key-res", SOURCE, List.of(Map.of("external_id", "demo-a")), null);
+
+        ArgumentCaptor<byte[]> archive = ArgumentCaptor.forClass(byte[].class);
+        verify(admin).uploadBytes(anyString(), eq("1.0.0"), archive.capture());
+        java.util.Set<String> entries = zipEntryNames(archive.getValue());
+        assertThat(entries).contains("references/a.md", "scripts/b.py", "assets/logo.svg",
+                "SKILL.md", "capability.json");
+        assertThat(entries).doesNotContain("evil.exe");
+    }
+
     // ---- 夹具 ----
+
+    private static Map<String, Object> firstRow(Map<String, Object> result) {
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) result.get("items");
+        return rows.get(0);
+    }
+
+    private static CapabilityExternalDtos.SkillPackage skillPackageWithArchive(
+            String externalId, byte[] archive) {
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("type", SOURCE);
+        return new CapabilityExternalDtos.SkillPackage(
+                externalId, "演示技能", "1.0.0", "MIT", null, "# 演示技能", source, archive);
+    }
+
+    private static byte[] zipOf(Map<String, String> entries) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out)) {
+            for (var entry : entries.entrySet()) {
+                zip.putNextEntry(new java.util.zip.ZipEntry(entry.getKey()));
+                zip.write(entry.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static java.util.Set<String> zipEntryNames(byte[] archive) throws java.io.IOException {
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(
+                new java.io.ByteArrayInputStream(archive))) {
+            java.util.zip.ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                names.add(entry.getName());
+            }
+        }
+        return names;
+    }
+
+    private static String capabilityJsonOf(byte[] archive) throws java.io.IOException {
+        try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(
+                new java.io.ByteArrayInputStream(archive))) {
+            java.util.zip.ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                if ("capability.json".equals(entry.getName())) {
+                    return new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }
+        }
+        throw new IllegalStateException("包内缺 capability.json");
+    }
 
     private static CapabilityExternalDtos.SkillPackage skillPackage(String externalId, String version) {
         Map<String, Object> source = new LinkedHashMap<>();

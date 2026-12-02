@@ -31,16 +31,30 @@ public class ArtifactStore {
     public String store(String capabilityId, String version, byte[] archive) throws IOException {
         String sha256 = sha256Hex(archive);
         String key = capabilityId + "/" + version + "/" + sha256 + ".zip";
+        writeAtomic(key, archive, sha256);
+        return key;
+    }
+
+    /**
+     * 非制品资产写入（V15 图标资产：icons/{icon_key}.{ext} 等相对键；同一原子/摘要语义）。
+     * 返回相对键；调用方负责键的命名约束（resolve() 仍做越界校验）。
+     */
+    public String storeAsset(String relativeKey, byte[] content) throws IOException {
+        writeAtomic(relativeKey, content, sha256Hex(content));
+        return relativeKey;
+    }
+
+    private void writeAtomic(String key, byte[] content, String sha256) throws IOException {
         Path target = resolve(key); // 规范化＋越界校验（键含 ../ 即拒）
         if (Files.exists(target) && sha256Hex(target).equals(sha256)) {
-            return key; // 完整同内容幂等复用
+            return; // 完整同内容幂等复用
         }
         Files.createDirectories(target.getParent());
         Path tmp = target.resolveSibling(
                 target.getFileName().toString() + ".tmp-" + Long.toUnsignedString(
                         ThreadLocalRandom.current().nextLong()));
         try {
-            Files.write(tmp, archive);
+            Files.write(tmp, content);
             if (!sha256Hex(tmp).equals(sha256)) {
                 throw new IllegalStateException("临时制品摘要不符（写入损坏，已放弃切换）");
             }
@@ -48,7 +62,6 @@ public class ArtifactStore {
         } finally {
             Files.deleteIfExists(tmp);
         }
-        return key;
     }
 
     public Path resolve(String relativeKey) {

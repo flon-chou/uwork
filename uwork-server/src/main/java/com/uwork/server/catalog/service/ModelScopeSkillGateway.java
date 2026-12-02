@@ -45,15 +45,7 @@ public class ModelScopeSkillGateway implements SkillMarketGateway.Gateway {
 
     public CapabilityExternalDtos.ExternalSearchResult search(String keyword, int page) {
         int safePage = Math.max(1, page);
-        String url = properties.modelScopeBaseUrl() + "/skills?page_size=" + PAGE_SIZE
-                + "&page_number=" + safePage
-                + (keyword == null || keyword.isBlank()
-                        ? "" : "&search=" + SkillHubGateway.urlEncode(keyword));
-        JsonNode root = SkillHubGateway.parseJson(mapper, http.getText(url), "搜索响应");
-        if (!root.path("success").asBoolean(false)) {
-            throw SkillHubGateway.unavailable("搜索响应状态异常");
-        }
-        JsonNode data = root.path("data");
+        JsonNode data = searchData(keyword, safePage);
         JsonNode items = SkillHubGateway.requireArray(data, "skills");
         List<CapabilityExternalDtos.ExternalSkillItem> result = new ArrayList<>();
         for (JsonNode item : items) {
@@ -123,6 +115,33 @@ public class ModelScopeSkillGateway implements SkillMarketGateway.Gateway {
                 skillMd,
                 rawSource(segments, externalId),
                 archive);
+    }
+
+    /**
+     * 上游图标地址（同步下载落本地注册表用；仅服务端内部消费，不进 API 响应）。
+     * 魔搭技能图标字段为 logo_url（§9.1 实证）；条目缺失/无图标返回 null。
+     */
+    public String iconUrl(String externalId) {
+        String[] segments = splitId(externalId);
+        for (JsonNode item : SkillHubGateway.requireArray(searchData(externalId, 1), "skills")) {
+            if (externalId.equals(SkillHubGateway.textOrNull(item, "id"))) {
+                return SkillHubGateway.textOrNull(item, "logo_url");
+            }
+        }
+        return null;
+    }
+
+    /** 搜索数据节（search 与图标取址共用；success=false 即上游不可用）。 */
+    private JsonNode searchData(String keyword, int page) {
+        String url = properties.modelScopeBaseUrl() + "/skills?page_size=" + PAGE_SIZE
+                + "&page_number=" + page
+                + (keyword == null || keyword.isBlank()
+                        ? "" : "&search=" + SkillHubGateway.urlEncode(keyword));
+        JsonNode root = SkillHubGateway.parseJson(mapper, http.getText(url), "搜索响应");
+        if (!root.path("success").asBoolean(false)) {
+            throw SkillHubGateway.unavailable("搜索响应状态异常");
+        }
+        return root.path("data");
     }
 
     /** 无单条详情代理：按 id 召回首页并精确匹配（缺失返回 null，由调用方兜底）。 */

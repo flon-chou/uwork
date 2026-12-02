@@ -363,7 +363,8 @@ function DirectoryRow({
         aria-label={item.display_name}
         style={{marginTop: token.marginXXS}}
       />
-      <MarketIconTile iconKey={item.icon_key} name={item.display_name} />
+      {/* A-3 收敛：图标砖委托 CapabilityIcon；外部技能按技能类型回退 */}
+      <MarketIconTile iconKey={item.icon_key} name={item.display_name} kind="skill" />
       <div style={{minWidth: 0, flex: 1}}>
         <div style={{display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: token.marginXS}}>
           <span

@@ -51,14 +51,7 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
 
     public CapabilityExternalDtos.ExternalSearchResult search(String keyword, int page) {
         int safePage = Math.max(1, page);
-        String url = properties.skillHubBaseUrl() + "/api/skills?page=" + safePage
-                + "&order=desc&sortBy=score&size=" + PAGE_SIZE
-                + (keyword == null || keyword.isBlank() ? "" : "&keyword=" + urlEncode(keyword));
-        JsonNode root = parseJson(mapper, http.getText(url), "搜索响应");
-        if (root.path("code").asInt(-1) != 0) {
-            throw unavailable("搜索响应业务码非零");
-        }
-        JsonNode data = root.path("data");
+        JsonNode data = searchData(keyword, safePage);
         JsonNode items = requireArray(data, "skills");
         List<CapabilityExternalDtos.ExternalSkillItem> result = new ArrayList<>();
         for (JsonNode item : items) {
@@ -127,6 +120,32 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
                 skillMd,
                 source,
                 archive);
+    }
+
+    /**
+     * 上游图标地址（同步下载落本地注册表用；仅服务端内部消费，不进 API 响应）。
+     * 无单条详情端点：按标识召回首页精确匹配图标字段（条目缺失/无图标返回 null）。
+     */
+    public String iconUrl(String externalId) {
+        requireValid(externalId, SLUG, "slug");
+        for (JsonNode item : requireArray(searchData(externalId, 1), "skills")) {
+            if (externalId.equals(textOrNull(item, "slug"))) {
+                return textOrNull(item, "iconUrl");
+            }
+        }
+        return null;
+    }
+
+    /** 搜索数据节（search 与图标取址共用；业务码非零即上游不可用）。 */
+    private JsonNode searchData(String keyword, int page) {
+        String url = properties.skillHubBaseUrl() + "/api/skills?page=" + page
+                + "&order=desc&sortBy=score&size=" + PAGE_SIZE
+                + (keyword == null || keyword.isBlank() ? "" : "&keyword=" + urlEncode(keyword));
+        JsonNode root = parseJson(mapper, http.getText(url), "搜索响应");
+        if (root.path("code").asInt(-1) != 0) {
+            throw unavailable("搜索响应业务码非零");
+        }
+        return root.path("data");
     }
 
     /** 无单条详情端点：按标识召回首页并精确匹配（缺失返回 null，由调用方兜底）。 */

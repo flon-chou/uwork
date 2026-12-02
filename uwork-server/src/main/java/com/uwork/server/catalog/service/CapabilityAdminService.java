@@ -73,6 +73,7 @@ public class CapabilityAdminService {
     private final ClockHolder clock;
     private final ObjectMapper mapper;
     private final CapabilityCategoryService categories;
+    private final CapabilityIconRegistry icons;
 
     public CapabilityAdminService(
             CapabilityRepository capabilities,
@@ -83,7 +84,8 @@ public class CapabilityAdminService {
             AuditPort audit,
             ClockHolder clock,
             ObjectMapper mapper,
-            CapabilityCategoryService categories) {
+            CapabilityCategoryService categories,
+            CapabilityIconRegistry icons) {
         this.capabilities = capabilities;
         this.tx = tx;
         this.store = store;
@@ -93,6 +95,7 @@ public class CapabilityAdminService {
         this.clock = clock;
         this.mapper = mapper;
         this.categories = categories;
+        this.icons = icons;
     }
 
     public CapabilityDO create(String kind, String publisher, String displayName, String summary) {
@@ -258,13 +261,20 @@ public class CapabilityAdminService {
         });
     }
 
-    /**
-     * 编辑信息（§3.17 PUT info）：仅能力级 display_name/summary/category_code；
-     * 身份锚点（capability_id/kind/publisher/manifest）禁改。分类校验含存量豁免；
-     * 传值即整体替换展示字段（空摘要/空分类＝清除）。
-     */
+    /** 编辑信息（V15 前口径：不带图标变更；既有调用与测试沿用）。 */
     public CapabilityDO updateInfo(
             String capabilityId, String displayName, String summary, String categoryCode) {
+        return updateInfo(capabilityId, displayName, summary, categoryCode, false, null);
+    }
+
+    /**
+     * 编辑信息（§3.17 PUT info；D5 2026-12-02）：能力级 display_name/summary/category_code/icon_key；
+     * 身份锚点（capability_id/kind/publisher/manifest）禁改。分类校验含存量豁免；
+     * iconKeyPresent=false（请求未携带）＝不改图标；携带且空＝清除；携带值须命中本地注册表。
+     */
+    public CapabilityDO updateInfo(
+            String capabilityId, String displayName, String summary, String categoryCode,
+            boolean iconKeyPresent, String iconKey) {
         CapabilityDO existing = requireCapability(capabilityId);
         requireText(displayName, "display_name");
         String currentCategory = capabilities.findCapabilityInfo(capabilityId)
@@ -275,15 +285,32 @@ public class CapabilityAdminService {
         categories.validateSingle(existing.kind(), normalizedCategory, currentCategory);
         String normalizedSummary = summary == null || summary.isBlank() ? null : summary.trim();
         String normalizedName = displayName.trim();
+        String normalizedIcon = null;
+        if (iconKeyPresent) {
+            normalizedIcon = iconKey == null || iconKey.isBlank() ? null : iconKey.trim();
+            if (normalizedIcon != null && !icons.isValid(normalizedIcon)) {
+                throw new ApiException(
+                        ApiError.CAPABILITY_ICON_KEY_INVALID,
+                        HttpStatus.BAD_REQUEST,
+                        "图标键不在本地注册表：" + normalizedIcon);
+            }
+        }
         capabilities.updateCapabilityInfo(capabilityId, normalizedName, normalizedSummary, normalizedCategory);
+        if (iconKeyPresent) {
+            capabilities.updateCapabilityIconKey(capabilityId, normalizedIcon);
+        }
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("display_name", existing.displayName());
         before.put("summary", existing.summary() == null ? "" : existing.summary());
         before.put("category_code", currentCategory == null ? "" : currentCategory);
+        before.put("icon_key", existing.iconKey() == null ? "" : existing.iconKey());
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("display_name", normalizedName);
         after.put("summary", normalizedSummary == null ? "" : normalizedSummary);
         after.put("category_code", normalizedCategory == null ? "" : normalizedCategory);
+        if (iconKeyPresent) {
+            after.put("icon_key", normalizedIcon == null ? "" : normalizedIcon);
+        }
         audit.write("admin.capability.info.updated", "capability", capabilityId, before, after);
         return requireCapability(capabilityId);
     }

@@ -386,6 +386,44 @@ class CapabilityAdminIT extends ItBase {
                 .andExpect(jsonPath("$.items[0].requires_credential").value(false));
     }
 
+    /** A-4（C1 key_ref 映射契约配套）：映射形态非空＝需授权；空映射/空数组均不计。 */
+    @Test
+    void connectorUploadWithMappingFormCredentialRefsMarksRequiresCredential() throws Exception {
+        String connectorId = createCapability("connector", "mapping-connector", "映射连接器");
+        byte[] connectorZip = zip(
+                "capability.json",
+                "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"connector\",\"version\":\"1.0.0\","
+                        + "\"display_name\":\"mapping-connector\"}",
+                "connector.json",
+                "{\"mcp_type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"demo\"],"
+                        + "\"auth_type\":\"none\","
+                        + "\"env_key_refs\":{\"API_KEY\":\"uwork:connector:demo:API_KEY\"},"
+                        + "\"headers_key_refs\":{}}");
+        upload(connectorId, "1.0.0", connectorZip).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/admin/capabilities").param("kind", "connector")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].requires_credential").value(true));
+        Integer flag = jdbc.queryForObject(
+                "SELECT requires_credential FROM business_capability WHERE capability_id = ?",
+                Integer.class, connectorId);
+        assertThat(flag).isEqualTo(1);
+
+        // 空映射＋空数组 → 回落 0（列随最近一次上传扫描更新）
+        byte[] emptyZip = zip(
+                "capability.json",
+                "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"connector\",\"version\":\"1.1.0\","
+                        + "\"display_name\":\"mapping-connector\"}",
+                "connector.json",
+                "{\"mcp_type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"demo\"],"
+                        + "\"auth_type\":\"none\",\"env_key_refs\":{},\"headers_key_refs\":[]}");
+        upload(connectorId, "1.1.0", emptyZip).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/admin/capabilities").param("kind", "connector")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].requires_credential").value(false));
+    }
+
     @Test
     void adminEndpointsRequireOperator() throws Exception {
         mvc.perform(get("/api/v1/admin/capabilities"))

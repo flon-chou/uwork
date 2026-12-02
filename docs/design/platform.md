@@ -107,7 +107,7 @@
   - Given 同版本重复发布，When 发布，Then 拒绝（版本不可变，`uq_capability_version`）。
   - Given 发布完成，When 落库，Then 发布记录含 sha256、签名、扫描结论。
   - Given 解析失败，When 解析，Then 明确报错（缺 `capability.json`/字段非法/入口文件缺失/制品内含符号链接）。
-  - Given 插件/技能/连接器卡片，When 渲染，Then 每张卡都有图标；优先 `capability_json.icon_key`，其次已知发布者品牌图标，缺失或失败回退类型默认图标。
+  - Given 插件/技能/连接器卡片，When 渲染，Then 每张卡都有图标；优先能力级 `icon_key`、其次版本 `capability_json.icon_key`、再已知发布者品牌图标，缺失或失败回退类型默认图标（禁文字图标，D1）。
   - Given 技能第三方同步，When 搜索并选择条目，Then 经后端代理下载并转换为唯一 `capability.json` 能力包，复用扫描/签名/草稿链路，逐项返回结果，默认不自动发布；上游无有效 SemVer 时首次同步回退 `1.0.0`，非法版本号不静默改写。
   - Given 同一来源条目或同名能力，When 导入，Then `(source_type,source_external_id)` 或 `(kind,publisher,display_name)` 唯一约束拒绝覆盖。
   - Given 同一 `Idempotency-Key`，When 同请求哈希重放，Then 返回首次结果；不同哈希或处理中重放分别返回明确冲突/处理中错误。
@@ -118,7 +118,12 @@
   - Given 技能同步完成，When 结果页渲染，Then 默认草稿态逐项呈现；「发布所选」经 ConfirmChange 后逐项走发布端点，失败项不动（2026-12-02 裁定）。
   - Given 插件上传，When upload 阶段，Then 仅暂存与解析预览不落库；confirm 阶段补录 publisher/分类后建草稿；同版本拒绝覆盖。
   - Given 技能在线编辑，When 能力为 published，Then 须先 revert 取基线再编辑；发布经扫描＋签名闸，失败不清草稿。
-  - Given 编辑信息，When 提交，Then 仅能力级 display_name/summary/category_code 变更；capability_id/kind/publisher/manifest 不变。
+  - Given 编辑信息，When 提交，Then 仅能力级 display_name/summary/category_code/icon_key 变更；capability_id/kind/publisher/manifest 不变。
+  - Given 图标上传/编辑，When 提交合法图标，Then 落本地资产注册表并回 icon_key，卡片/详情渲染该图标；非法类型/超限拒绝（D4/D5，`CAPABILITY_ICON_UPLOAD_INVALID`）。
+  - Given 同步上游含资源包，When 同步成功，Then 草稿工作区含 SKILL.md 与资源文件（D8）；上游图标字段下载落注册表并写 icon_key（D4）。
+  - Given 技能编辑器，When 新建/上传单文件/上传文件夹/删除，Then 文件树即时反映、发布制品含对应文件；保存/发布仅底部固定栏、编辑信息单入口（D6/D7）。
+  - Given MCP 注册，When 选 auth_type，Then 仅收键名与元数据（none/bearer/custom-header），oauth2 置灰预留；key_ref 落 name→key_ref 映射（D9）。
+  - Given 空目录，When 渲染市场 Tab，Then 仅一个虚线缺省区（新建卡＋栅格内一行弱提示，D2）。
 - **界面与交互要点**：能力市场各 Tab 使用独立卡片列表与新建方式入口（2x2 卡片弹窗）；搜索/来源/状态筛选与技能排序进 URL；左侧能力类别侧栏；技能提供 SkillHub/魔搭同步与在线编辑器，连接器提供 MCP 注册（表单/JSON 双模式）与魔搭导入；第三方目录支持搜索、多选、Modal 内行内预览、逐项结果；草稿可编辑重新扫描；发布页展示扫描结论摘要。
 
 **分场景表**：
@@ -145,6 +150,9 @@
   - Given 下架执行，When 执行，Then 新安装不可用，已安装用户不再收到更新。
   - Given 回滚操作，When 执行，Then 可回滚到上一已发布版本。
   - Given 下架后，When 检查能力包与版本存储，Then 不删除能力包与版本记录（审计需要）。
+  - Given 纯草稿能力（无 published 版本），When 删除，Then 能力行/草稿工作区/draft 制品清除、审计留痕（D3）。
+  - Given 含 published 版本能力，When 直接删除，Then 拒绝（`CAPABILITY_DELETE_STATE_INVALID`），须先下架再删。
+  - Given 已下架能力，When 删除，Then 目录行/版本行/制品清除、市场不再返回；不触碰客户端已安装实体（D3）。
 - **异常与边界**：下架/回滚均写审计并二次确认。
 
 **分场景表**：

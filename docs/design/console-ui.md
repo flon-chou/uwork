@@ -310,7 +310,7 @@ uwork-console/src/
 | `Form` 规范 | 竖排标签在上、错误在字段下；数字用 `InputNumber`、数组用多选/`Select mode=tags`、JSON 用带校验结构化编辑；保存反馈说明生效时机 | `Form layout="vertical"`；`Form.Item` | 无裸 JSON TextArea/逗号串/数字 Input |
 | `ConfirmChange` | 危险变更二次确认（impact Alert + diff Table）；**所有危险变更真经过它** | `Modal` okButton danger；`Alert title`（v6） | 价格/导入等不再直存 |
 | `EmptyState` | 精简空态：必要说明 + 动作 | 官方 `Empty` + `Table locale.emptyText` | 无冗余装饰 |
-| `CapabilityIcon` | 能力品牌/默认图标：40px 实色容器，图片 `contain`，失败回退 | `Avatar`/`img` + `@ant-design/icons` | 三类能力无破图、无文字图标 |
+| `CapabilityIcon` | 能力图标**单源组件**（2026-12-02 收敛 MarketIconTile，D1）：40px 实色容器；解析 能力级 icon_key→版本 icon_key→品牌→类型默认；经图标资产读取面取本地资产，图片 `contain`，失败回退类型默认；禁文字图标 | `Avatar`/`img` + `@ant-design/icons` | 三类能力无破图、无文字图标；全仓无平行兜底组件 |
 | `ExternalMarketModal` | 第三方目录：搜索、多选、行内预览、配置、逐项结果 | `Modal`+`Input`+`Checkbox`+`Pagination`+`Collapse`/`Card` | 单层浮层；前端不直连外部源，单项失败不中断 |
 | `SecretConfiguredTag` | 凭证已配置/未配置 Tag + Tooltip 更新时间，**永不回显明文** | `Tag`/`Tooltip` | 明文零回显 |
 | `Feedback` | 全局 mutation 成功/失败反馈，**失败不静默**、展示 RFC9457 detail；成功说明生效时机 | `App.useApp()` message/notification（主题化，hook 版） | 无静默失败 |
@@ -423,16 +423,18 @@ uwork-console/src/
 
 **六屏 Flow**：市场列表 → 新建方式 → 第三方目录 → 导入配置 → 能力详情 → 版本上传。
 
-- **图标**：每张插件/技能/连接器卡都有 40px 图标。解析顺序为最新版本 `capability_json.icon_key` → 已知发布者品牌图标 → 类型默认图标（插件 `AppstoreOutlined`、技能 `ThunderboltOutlined`、连接器 `ApiOutlined`）。`icon_key` 只命中本地注册表，禁远程 URL；图片失败自动回退。
+- **图标**：每张插件/技能/连接器卡都有 40px 图标。解析顺序为 能力级 `icon_key` → 最新版本 `capability_json.icon_key` → 已知发布者品牌图标 → 类型默认图标（插件 `AppstoreOutlined`、技能 `ThunderboltOutlined`、连接器 `ApiOutlined`；2026-12-02 D1/D5）。`icon_key` 只命中本地动态注册表（`business_capability_icon`），禁远程 URL、禁文字图标；资产经图标资产读取面（`GET /api/v1/capability-icons/{key}`）三端同源消费；图片失败自动回退类型默认。图标上传/编辑见「编辑信息」。
+- **空态（D2）**：保留新建虚线卡常驻；空目录空态收为栅格内一行弱提示（去除整行虚线空态区，避免与新建卡双虚线叠加）；筛选无结果另给「清除筛选」恢复动作；加载/失败/空三态分离不变。
 - **卡片**：固定四段——head（40px 图标＋名称＋标签行：类型/来源/状态/vX/需授权）、desc（两行摘要）、foot（`制品 {sha256前8}…` Tooltip＋「上传新版」「下架」）。需授权标签仅连接器、读 `requires_credential`。标题点击进 Drawer；下架走 ConfirmChange；不把整卡做成可点击按钮。
 - **筛选与排序**：搜索 Input＋来源 Segmented（all/manual/skillhub/modelscope/mcp/openapi）＋状态 Segmented（retired 文案「已下架」）；排序仅技能 Tab（latest/name）。全部进 URL 命名空间键（`pl_/sk_/cn_`，replace）。左侧「能力类别」侧栏读 published 字典，命中 <2 类整栏隐藏、单选再点取消、不渲染「未分类」入口。
 - **新建方式**：`Modal + 2x2 Card grid`。插件＝上传 zip/目录（两阶段）；技能＝从空白创建（在线编辑器）/导入已有 Skill（zip 或单 SKILL.md）/SkillHub 同步/魔搭同步；连接器＝OpenAPI 导入（禁用）/注册 MCP/魔搭导入/SkillHub 导入（禁用，静态 reason）。disabled 卡渲染「暂不可用」Tag 并拦截点击。
 - **插件两阶段上传**：select（Upload.Dragger zip 或 webkitdirectory 目录，前端 JSZip 打包、剔除 `.DS_Store/__MACOSX/Thumbs.db`、≤200MB）→upload 回 staging 解析预览**不落库**→confirm 补录 publisher（必填）/分类/名称/摘要→存草稿。同版本拒覆盖（版本不可变）。
-- **技能在线编辑器**：Monaco＋左文件树；SKILL.md 全文含 frontmatter 即事实源；保存写草稿文件；「更新技能」弹窗改能力级展示字段＋分类；published 进入须先 revert；发布＝版本号＋changelog→扫描→签名→发布→清草稿。导入单 SKILL.md 客户端解析 frontmatter 预填。
+- **技能在线编辑器**：Monaco＋左文件树；SKILL.md 全文含 frontmatter 即事实源；保存写草稿文件；「更新技能」弹窗改能力级展示字段＋分类；published 进入须先 revert；发布＝版本号＋changelog→扫描→签名→发布→清草稿。导入单 SKILL.md 客户端解析 frontmatter 预填。**文件管理（D7）**：文件树支持新建文件/文件夹、上传单个文件（multipart）、上传文件夹（前端逐文件）、删除文件；二进制经 multipart 单文件端点字节无损。**动作条单落点（D6）**：保存/发布仅保留底部固定栏；顶栏移除保存/发布，仅留编辑/预览分段＋单一编辑信息入口；标题改名并入编辑信息弹窗（去除标题旁独立铅笔）。
 - **分类录入**：全部表单手选单选（CategorySelect 只读 published 字典＋appliesTo 过滤，禁硬编码兜底）；上传不自动解析分类。平台专属字典维护页（新建/编辑 code 禁改/逻辑下架/restore/referenceCount）。
-- **编辑信息**：三类共用 EditInfoModal，仅改能力级 display_name/summary/category_code；身份锚点禁改。
+- **编辑信息**：三类共用 EditInfoModal，仅改能力级 display_name/summary/category_code/icon_key（D5；icon_key 经上传或选择注册表键，须命中注册表）；身份锚点禁改。空白创建技能/注册连接器表单同提供图标上传/选择入口（D4）。
+- **删除（D3）**：入口＝卡片「···」/详情抽屉；纯草稿可物理删、含 published 版本须先下架再删；危险操作经 ConfirmChange 展示影响面（版本数/草稿/已安装提示）；删除不触碰客户端已安装实体。
 - **第三方目录**：`Modal width=880`，搜索、来源切换、多选、分页与已选摘要；条目详情在 Modal 内用 `Collapse` 或 `Card` 行内展开，不叠 Drawer。已存在、缺连接配置、形态不受支持的条目禁选并说明原因；单批 ≤20。同步弹窗 browse→settings（批次分类）→done 逐项结果。
-- **导入配置**：只收集目标名称、非敏感连接元数据、权限与环境变量键名。环境变量值不在管理端收集；服务端按 `uwork:connector:{capability_id}:{credential_key}` 生成 `env_key_refs`，实际密钥由客户端 OS 钥匙串授权。魔搭 MCP 导入的 EnvSchema 键渲染为待授权键名 chips（只读）。钥匙串桥、授权界面与 `secret_fetch` 注入链路未完成前，连接器第三方入口保持 blocker。第三方 Markdown/Readme 渲染前必须净化。
+- **导入配置**：只收集目标名称、非敏感连接元数据、权限与环境变量键名。**认证声明（D9）**：MCP 注册/编辑连接提供 `auth_type`＝none/bearer/custom-header（oauth2 置灰预留，说明客户端授权流程另期）；每凭证键携元数据（header/env 名、description、isRequired、isSecret）；bearer 默认 Authorization 头＋Bearer 前缀，custom-header 自定头名＋可选前缀。环境变量值不在管理端收集；服务端按 `uwork:connector:{capability_id}:{credential_key}` 生成 `env_key_refs/headers_key_refs`（**name→key_ref 映射**，§3.10），实际密钥由客户端钥匙串授权。魔搭 MCP 导入的 EnvSchema 键渲染为待授权键名 chips（只读）。钥匙串桥、授权界面与 `secret_fetch` 注入链路未完成前，连接器第三方入口保持 blocker。第三方 Markdown/Readme 渲染前必须净化。
 - **结果**：默认导入为草稿，逐项显示成功/失败/警告；单项失败不中断整批，已成功项不被回滚；结果页提供「发布所选」批量动作（ConfirmChange 二次确认，2026-12-02 裁定）。`Idempotency-Key` 必填；同 key 同请求哈希返回首次结果，不同哈希或处理中重放显示明确错误。
 - **详情**：显示图标、名称、状态、发布者、来源、摘要、能力 ID 与版本历史；来源用独立 Tag，不混入状态。
 - **版本上传**：`Modal width=720 + Steps + Upload.Dragger`，四步为上传 zip、解析扫描、草稿、发布；zip 根目录须含 `capability.json` 与类型入口文件。步骤说明使用 `items[].content`，弹窗关闭使用 `destroyOnHidden`，表单使用 `clearOnDestroy` 或 `preserve={false}`。
@@ -442,7 +444,7 @@ uwork-console/src/
 ## 8. 状态与反馈总则
 
 - **loading**：表格骨架/Spin；按钮 loading；概览指标卡骨架；第三方目录与导入配置保持布局，禁白屏等待。
-- **empty**：官方 `Empty`（必要说明 + 动作）；能力市场空列表仍保留新建入口，筛选无结果时额外提供「清除筛选」。
+- **empty**：官方 `Empty`（必要说明 + 动作）；能力市场空列表仍保留新建入口，空目录空态收为栅格内一行弱提示（D2，不叠整行虚线区），筛选无结果时额外提供「清除筛选」。
 - **error**：页面级 ErrorBoundary + Result；mutation 失败经 Feedback 展示 RFC9457 `detail`/`code`，**不静默**；第三方批量导入逐项返回成功/失败/警告。
 - **success**：Feedback 成功提示说明生效时机；同步/导入默认落草稿，不伪装成已发布。
 - **危险变更**：一律 ConfirmChange（impact + diff），okButton danger。
@@ -487,7 +489,7 @@ uwork-console/src/
 | UI-12 | 逐页验收回指 US-PLT 编号 | 走查记录对回 platform.md GWT |
 | UI-13 | 无静态 message/Modal.confirm/notification 残留 | grep 扫描 |
 | UI-14 | 系统设置为单入口＋左侧分节导航，两分节均为状态摘要/设置卡片/底部固定操作条三段式；邮件预设/完整发件邮箱/分阶段测试可用；渠道预设/模型同步/选择性添加/结构化策略可用；无裸 JSON 主编辑面 | 真实接口 + 浏览器走查 |
-| UI-15 | 插件/技能/连接器卡片均有图标；`capability_json.icon_key`/品牌图标缺失或加载失败时回退类型默认图标，无破图、无文字图标 | 组件测试 + 三类卡片走查 |
+| UI-15 | 插件/技能/连接器卡片均有图标；解析 能力级 icon_key→版本 icon_key→品牌→类型默认（D1/D5），缺失或加载失败回退类型默认图标，无破图、无文字图标；CapabilityIcon 单源（MarketIconTile 收敛，无平行兜底）；资产经读取面三端同源 | 组件测试 + 三类卡片走查 + 平行兜底检索断言 |
 | UI-16 | 能力包统一为 `capability.json` + 类型入口文件；后台上传→市场下载→客户端安装真实跑通。技能 SkillHub/魔搭同步、连接器 MCP/魔搭导入按 §7.4 与 software-design §3.17 执行；来源唯一、幂等重放、逐项结果真实，OpenAPI 未适配前无可点击入口 | 包结构测试 + 端到端安装 + 契约/并发/重放走查 |
 | UI-17 | 管理端连接器导入不收集、不存储、不回显密钥；只生成 `key_ref`，`capability.json`/响应/日志/审计无凭证值；客户端钥匙串桥、授权界面、轮换/撤销与 `secret_fetch` 注入未完成前入口保持 blocker | 静态扫描 + 请求/响应检查 + 客户端授权/撤销走查 |
 | UI-18 | 页面无 REQ/US/ADR/Task 等设计编号，无内部字段名主标签，无“只读源指标、不含正文”等设计约束文案 | 页面文案扫描 + 逐页走查 |
@@ -504,7 +506,7 @@ uwork-console/src/
 | 页面功能接线缺陷 | **已覆盖** | T13（F36）/ T12；本文只定视觉/形态 |
 | 视觉/IA/概览/形态重设计 | **本文 v5 已定义，实施待批** | 深海蓝主题、三页标杆与能力第三方流程已回写；未获开工授权前不改生产代码 |
 | 能力包契约 | **已统一，待实施** | `capability.json` + 类型入口文件；服务端扫描、第三方转换与客户端安装共用同一结构 |
-| 能力图标 | **目标契约已登记** | `capability_json.icon_key` + 本地注册表 + 类型默认图标；无需新增业务表字段 |
+| 能力图标 | **目标契约已登记（V15）** | 能力级 `icon_key` 列＋动态注册表 `business_capability_icon`（V15）＋类型默认图标；解析 能力级→版本→品牌→类型默认，禁文字图标（D1/D5） |
 | 第三方来源与幂等 | **目标结构已登记，待迁移** | `business_capability.source_*`、来源/名称唯一键与 `business_capability_import_request`；目标迁移 V12，实施时新增 SQL |
 | 技能第三方同步 | **目标契约已登记，未实现** | software-design §3.17；实施前完成后端代理、包转换、扫描、幂等与逐项结果 |
 | 连接器第三方导入 | **目标契约已登记，未实现** | software-design §3.17；只生成 `key_ref`，密钥走客户端钥匙串 |

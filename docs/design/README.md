@@ -29,6 +29,7 @@
 | [byok-and-experience-redesign-2026-11.md](byok-and-experience-redesign-2026-11.md) | 2026-11-28 已批准设计：BYOK 自定义模型、模型选择器与管理弹窗、客户端设置中心与外壳、控制台菜单与系统设置页；§12 为动代码前登记回写清单。 |
 | [model-gateway-relay-redesign-2026-11.md](model-gateway-relay-redesign-2026-11.md) | 2026-11-29 已实施并合入 main。2026-11-28 已批准设计：模型网关中继链路按职责重切（用量归一点、失败分类＋退避＋渠道健康度、候选尝试环、重放 409 契约、指标与访问日志、删逐渠道白名单）；依据为审计报告 audit-model-gateway-design；§10 为动代码前登记回写清单；实施计划见 plans 同名文件。 |
 | [model-pricing-display-simplification-2026-11.md](model-pricing-display-simplification-2026-11.md) | 2026-11-30 已实施并合入 main：删除相对倍率与隐藏基准模型，改为绝对参考结构单价；模型显示名统一由业务覆盖层承载，空值按模型 ID 自动分段首字母大写；§9 为登记回写清单。 |
+| [capability-market-enhancement-2026-12.md](capability-market-enhancement-2026-12.md) | 2026-12-02 能力市场八项完善需求基线（D1–D12 已拍板）：同步图标／缺省样式／删除／Skill 编辑／图标上传／MCP 认证声明／客户端 UI／全生命周期装配链；§9 外部核实、§10 裁决、§11 分组、§12 回写清单；设计登记已回写正文，实施计划见 plans 同名文件。 |
 | [uwork-architecture.html](uwork-architecture.html) | 架构的派生视图，不作为独立技术或数据边界定义。 |
 | [uwork-panorama.html](uwork-panorama.html) | 产品能力与交付范围的派生视图；演进位不代表已实现。 |
 

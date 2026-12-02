@@ -1312,6 +1312,39 @@ describe("owner cleanup 与外链", () => {
     expect(mocks.webSend).toHaveBeenCalledWith("attachments:changed", expect.anything());
   });
 
+  it("cleanupOwner 目标＝草稿 owner：草稿→会话迁移后不误删会话附件", async () => {
+    const deleted: string[] = [];
+    kernelRoute((url, method) => {
+      if (method === "DELETE" && url.includes("/attachments")) {
+        deleted.push(url);
+        return response(200, {});
+      }
+      return undefined;
+    });
+    await setDraftOwner();
+    // 草稿首轮发送绑定成功：owner 迁到会话
+    await invoke("attachments:setOwner", { owner_type: "session", owner_id: "sess-B" });
+    const result = await invoke("attachments:cleanupOwner");
+    expect(result.status).toBe(200);
+    expect(deleted).toEqual(["/v1/chat/owners/draft/draft-1/attachments"]);
+  });
+
+  it("clearOwner（切账号/退出）作废草稿 owner：清理无目标", async () => {
+    const deleted: string[] = [];
+    kernelRoute((url, method) => {
+      if (method === "DELETE" && url.includes("/attachments")) {
+        deleted.push(url);
+        return response(200, {});
+      }
+      return undefined;
+    });
+    await setDraftOwner();
+    await invoke("attachments:clearOwner");
+    const result = await invoke("attachments:cleanupOwner");
+    expect(result.status).toBe(409);
+    expect(deleted).toEqual([]);
+  });
+
   it("validate/remove 代理内核并投影安全元数据", async () => {
     kernelRoute((url, method) => {
       if (method === "POST" && url === "/v1/chat/attachments/att-x/validate") {

@@ -4,8 +4,9 @@
 - 工具输入摘要为截断披露（目标值/正文类参数截断）；权限请求摘要维持脱敏口径；
   历史 tool_result 正文随块回传（字节上限，界面行点击展开）；绝对路径不进附件字段；
 - ASKING 工具 → permission pending 块；tool_call/tool_result 按 id 合并成 tool 块；
-- 附件按 business_chat_attachment_ref 的 source block 关联；附件元数据只留安全
-  字段（real_path/device_id/file_identity 不出 main）；
+- 附件块以登记行为准（attref_<attachment_id> 块 ID 取 attachment_id，元数据取
+  business_chat_attachment 白名单字段；引用行映射只作兜底）；
+- 附件元数据只留安全字段（real_path/device_id/file_identity 不出 main）；
 - 官方 status＋pending.run_state 合并映射 lifecycle；editing 视图不渲染部分历史；
 - 历史错误不回落空数组（失败形状原样透传）。
 */
@@ -163,6 +164,27 @@ function askBlockOf(
   return block;
 }
 
+/** 附件块 ID 前缀：attref_<attachment_id>（内核消息投影契约）。 */
+const ATTACHMENT_BLOCK_PREFIX = "attref_";
+
+/** 附件引用块 → 安全附件块（以登记行为准：元数据取 business_chat_attachment 白名单字段）。
+ *  块 ID 自带 attachment_id，引用行映射只作兜底——引用行缺失时登记行仍在即照常
+ *  投影；登记行缺失＝无登记依据，不投影空壳附件块。 */
+function attachmentBlockOf(
+  id: string,
+  refs: Map<string, string>,
+  attachmentsById: Map<string, Record<string, unknown>>,
+): SafeBlock | null {
+  const fromBlockId = id.startsWith(ATTACHMENT_BLOCK_PREFIX)
+    ? id.slice(ATTACHMENT_BLOCK_PREFIX.length)
+    : "";
+  const attachmentId = fromBlockId !== "" ? fromBlockId : (refs.get(id) ?? "");
+  if (attachmentId === "") return null;
+  const meta = attachmentsById.get(attachmentId);
+  if (meta === undefined) return null;
+  return { type: "attachment", id, attachment_id: attachmentId, ...meta };
+}
+
 /** 工具调用态 → 工具块运行态（终态由 tool_result 覆盖）。 */
 function callStateOf(state: unknown): string {
   if (state === "pending") return "pending";
@@ -251,14 +273,12 @@ function projectMessage(
       results.set(id, block);
       continue;
     }
-    // 附件引用块：显式 attref_<attachment_id> TextBlock → 按 source block 关联安全元数据
-    const attachmentId = id !== "" ? refs.get(id) : undefined;
-    if (attachmentId !== undefined) {
-      const meta = attachmentsById.get(attachmentId) ?? {};
-      slots.push({ kind: "block", block: { type: "attachment", id, attachment_id: attachmentId, ...meta } });
-      continue;
+    // 附件引用块：attref_<attachment_id> TextBlock → 以登记行为准投影附件块
+    if (id.startsWith(ATTACHMENT_BLOCK_PREFIX) || refs.has(id)) {
+      const attachmentBlock = attachmentBlockOf(id, refs, attachmentsById);
+      if (attachmentBlock !== null) slots.push({ kind: "block", block: attachmentBlock });
+      continue; // 附件块不按普通文本块投递
     }
-    if (id.startsWith("attref_")) continue; // 无引用可关联：不投递裸 ref 块
     if (block.type === "text") slots.push({ kind: "block", block: textBlock(block) });
     else if (block.type === "thinking") slots.push({ kind: "block", block: thinkingBlock(block) });
     // 其余未知块类型不外发原始报文

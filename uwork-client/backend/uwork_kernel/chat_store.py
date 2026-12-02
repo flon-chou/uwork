@@ -74,6 +74,20 @@ def canonical_payload_json(payload_json: str) -> str:
     )
 
 
+def payload_attachment_ids(payload_json: str) -> list[str]:
+    """载荷声明的附件 ID 列表（畸形载荷按空列表处理，不阻断 owner 迁移）。"""
+    try:
+        payload = json.loads(payload_json)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(payload, dict):
+        return []
+    ids = payload.get("attachment_ids")
+    if not isinstance(ids, list):
+        return []
+    return [item for item in ids if isinstance(item, str) and item != ""]
+
+
 def dispatch_digest(
     operation: str,
     owner_type: str,
@@ -301,10 +315,15 @@ class ChatStore:
             return self._read(conn, client_message_id)  # type: ignore[return-value]
 
     def migrate_owner(self, client_message_id: str) -> DispatchRecord:
-        """绑定成功后同事务迁移 dispatch 与 draft 附件 owner 到 session（设计 §8.1）。"""
+        """绑定成功后同事务迁移 dispatch 与 draft 附件 owner 到 session（设计 §8.1）。
+
+        迁移范围＝本 dispatch 载荷里的附件 ID ＋ 该草稿 owner 名下的附件行：
+        载荷 ID 为准（注入模型的附件行 ID 必须落在被迁移的登记行上），
+        草稿名下为兜底（载荷外的同草稿附件一并随绑定归档）。
+        """
         with tx_db(self._db_path) as conn:
             row = conn.execute(
-                "SELECT account_id, owner_type, owner_id, session_id"
+                "SELECT account_id, owner_type, owner_id, session_id, payload_json"
                 " FROM business_chat_dispatch WHERE client_message_id=?",
                 (client_message_id,),
             ).fetchone()
@@ -313,6 +332,7 @@ class ChatStore:
             account_id, owner_type, owner_id, session_id = (
                 str(row[0]), str(row[1]), str(row[2]), row[3],
             )
+            payload_json = str(row[4])
             if owner_type == "session":
                 return self._read(conn, client_message_id)  # type: ignore[return-value]
             if session_id is None:
@@ -329,6 +349,13 @@ class ChatStore:
                 " AND owner_id=?",
                 (target, account_id, owner_id),
             )
+            for attachment_id in payload_attachment_ids(payload_json):
+                conn.execute(
+                    "UPDATE business_chat_attachment SET owner_type='session',"
+                    " owner_id=? WHERE account_id=? AND owner_type='draft'"
+                    " AND attachment_id=?",
+                    (target, account_id, attachment_id),
+                )
             return self._read(conn, client_message_id)  # type: ignore[return-value]
 
     # —— 内部设施 ——

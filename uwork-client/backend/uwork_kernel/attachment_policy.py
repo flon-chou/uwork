@@ -32,8 +32,9 @@ from uwork_kernel.attachment_service import (
     AttachmentService,
     PathPolicy,
 )
-from uwork_kernel.attachment_store import AttachmentRecord, AttachmentStore
+from uwork_kernel.attachment_store import AttachmentStore
 from uwork_kernel.attachment_tool import build_attachment_tool_factory
+from uwork_kernel.attachment_types import AttachmentRecord
 
 # 每轮重建标记：规则按 source 前缀清理（策略版本变化下一轮生效，§13.2）
 ATTACHMENT_RULE_SOURCE = "attachment_policy"
@@ -46,8 +47,9 @@ ATTACHMENT_USAGE_PROMPT = """
 - 读取附件用 `read_attachment` 工具：attachment_id 只接受上述结构行里的裸 ID
   （带 attref_ 前缀的是界面块 ID，不是附件 ID，传入会被拒绝）。
 - 先 `action=metadata` 查看元数据与 text_size，再用 `action=text` 配
-  range=[start,end) 分页读取文本视图；PDF/Word/Excel/PPT 会自动解析为文本，
-  纯文本返回原文；需要原始二进制（如图片）用 `action=data`。
+  range={"start": 起始字节, "end": 结束字节}（对象，不是数组）分页读取文本视图；
+  PDF/Word/Excel/PPT 会自动解析为文本，纯文本返回原文；需要原始二进制（如图片）
+  用 `action=data`。
 - 超过单次上限会被拒绝，请缩小 range 分页读取。
 - 仅在确实缺少必要信息时才向用户提问，避免不必要的打断。"""
 

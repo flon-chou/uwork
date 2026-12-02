@@ -211,14 +211,17 @@ def _service(tmp_path: Path, official: Any, spaces: Any, models: Any = None) -> 
     )
 
 
-def _attachment(store: AttachmentStore, tmp_path: Path) -> str:
+def _attachment(
+    store: AttachmentStore, tmp_path: Path, owner_id: str = "draft-1"
+) -> str:
     source = tmp_path / "report.docx"
-    source.write_bytes(b"report")
+    if not source.exists():  # 已存在则不重写：重写会改 mtime → 文件身份变化
+        source.write_bytes(b"report")
     stat = source.stat()
     record, _ = store.register(
         ACCOUNT,
         "draft",
-        "draft-1",
+        owner_id,
         real_path=str(source.resolve()),
         device_id="device-1",
         file_identity=f"{source.resolve()}:device-1:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}",
@@ -446,7 +449,60 @@ async def test_attachment_projection_maps_multiple_attachments_explicitly(
     assert refs_second[1] == f"attref_{second_record.attachment_id}"
 
 
-async def test_attachment_is_revalidated_and_foreign_attachment_rejected(tmp_path: Path) -> None:
+async def test_draft_attachment_row_migrates_to_session_on_bind(tmp_path: Path) -> None:
+    """草稿→会话绑定后：附件登记行归属迁到会话，注入模型的附件行 ID 与登记行一致。"""
+    db = tmp_path / "platform.db"
+    init_databases(tmp_path)
+    store = AttachmentStore(db)
+    attachment_id = _attachment(store, tmp_path)
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+
+    result = await service.send(
+        _command(owner_type="draft", owner_id="draft-1", attachments=[attachment_id])
+    )
+
+    assert result.status == "accepted"
+    record = store.get(ACCOUNT, attachment_id)
+    assert record is not None
+    assert (record.owner_type, record.owner_id) == ("session", result.session_id)
+    sent = next(r["input"] for r in official.requests if r["path"] == "/chat/")
+    attachment_block = sent["content"][-1]
+    assert attachment_block["id"] == f"attref_{attachment_id}"
+    assert f"attachment_id={attachment_id}" in attachment_block["text"]
+    assert store.list_refs(attachment_id)[0][1] == f"attref_{attachment_id}"
+
+
+async def test_same_file_keeps_attachment_id_across_draft_rotation(tmp_path: Path) -> None:
+    """同文件重复登记 ID 稳定：草稿轮换后同一文件仍是同一 attachment_id 并随绑定迁会话。"""
+    db = tmp_path / "platform.db"
+    init_databases(tmp_path)
+    store = AttachmentStore(db)
+    first = _attachment(store, tmp_path, owner_id="draft-1")
+    second = _attachment(store, tmp_path, owner_id="draft-2")
+
+    assert second == first  # 跨草稿 owner 复用：ID 不变
+    assert store.count_active(ACCOUNT, "draft", "draft-1") == 0
+    assert store.count_active(ACCOUNT, "draft", "draft-2") == 1
+
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    result = await service.send(
+        _command(owner_type="draft", owner_id="draft-2", attachments=[second])
+    )
+
+    assert result.status == "accepted"
+    record = store.get(ACCOUNT, second)
+    assert record is not None
+    assert (record.owner_type, record.owner_id) == ("session", result.session_id)
+    sent = next(r["input"] for r in official.requests if r["path"] == "/chat/")
+    assert f"attachment_id={second}" in sent["content"][-1]["text"]
+
+
+async def test_attachment_is_revalidated_and_unregistered_attachment_dropped(
+    tmp_path: Path,
+) -> None:
+    """文件身份失效仍拒绝；登记行缺失（无登记依据）不注入模型上下文且不抛全局错。"""
     db = tmp_path / "platform.db"
     init_databases(tmp_path)
     attachments = AttachmentStore(db)
@@ -459,10 +515,14 @@ async def test_attachment_is_revalidated_and_foreign_attachment_rejected(tmp_pat
             _command(owner_type="draft", owner_id="draft-1", attachments=[attachment_id])
         )
     assert getattr(caught.value, "code", None) == "ATTACHMENT_STALE"
-    with pytest.raises(Exception) as caught:
-        await service.send(_command(cmid=CMID2, attachments=["foreign"]))
-    assert getattr(caught.value, "code", None) == "ATTACHMENT_STALE"
     assert not [r for r in official.requests if r["path"] == "/chat/"]
+
+    # 登记行不存在：fail-closed 于执行边界——附件行不注入模型上下文，发送不失败。
+    result = await service.send(_command(cmid=CMID2, attachments=["foreign"]))
+    assert result.status == "accepted"
+    sent = next(r["input"] for r in official.requests if r["path"] == "/chat/")
+    assert len(sent["content"]) == 1  # 只有正文，无附件行
+    assert attachments.list_refs("foreign") == []
 
 
 async def test_confirmed_absent_retry_reuses_message_and_attachment_block_ids(

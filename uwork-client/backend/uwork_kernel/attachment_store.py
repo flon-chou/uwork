@@ -2,22 +2,27 @@
 
 ``business_chat_attachment``／``business_chat_attachment_ref`` 契约（设计 §13.2/§13.6）：
 - 元数据按 owner（draft/session）登记；引用式落点不复制文件。
+- 登记去重以 ``file_identity`` 为准：同 owner 同身份复用既有行；同账号的草稿行
+  被新 owner 选中时改属复用（草稿轮换不产生第二个 attachment_id）。
+- 文件身份变化（size/mtime_ns 变）＝新的 file_identity：新行新 ID，旧行保 stale
+  语义不被覆盖。
 - 同 owner 活跃引用上限 50：selected/validating/ask_required/ready/attached/
   checking/stale 计数（denied/removed 不计），按 distinct file_identity 口径；
-  相同 device+real_path 去重不重复计数。
+  相同 file_identity 不重复计数。
 - 消息引用写入 ``business_chat_attachment_ref``；删除消息只删对应引用行，
   不误删仍被其他消息引用的附件元数据；``cleanup_owner`` 只删引用/授权行，
-  不删源文件。
+  不删源文件；带消息引用行的登记行不随 owner 清理删除（已发送附件不消失）。
 """
 
 from __future__ import annotations
 
 import secrets
-from dataclasses import dataclass
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
+from uwork_kernel.attachment_types import AttachmentRecord, record_from_row
 from uwork_kernel.db import tx_db
 from uwork_kernel.official_messages import AttachmentRefMeta
 
@@ -47,47 +52,6 @@ class AttachmentStoreError(RuntimeError):
         self.message = message
 
 
-@dataclass(frozen=True, slots=True)
-class AttachmentRecord:
-    """``business_chat_attachment`` 行投影（字段与 DDL 一一对应）。"""
-
-    account_id: str
-    owner_type: str
-    owner_id: str
-    attachment_id: str
-    real_path: str
-    device_id: str
-    file_identity: str
-    name: str
-    size: int
-    mime: str
-    added_at: str
-    availability: str | None
-    preview_kind: str | None
-    status: str
-    removed_at: str | None
-
-
-def _record_from_row(row: tuple[object, ...]) -> AttachmentRecord:
-    return AttachmentRecord(
-        account_id=str(row[0]),
-        owner_type=str(row[1]),
-        owner_id=str(row[2]),
-        attachment_id=str(row[3]),
-        real_path=str(row[4]),
-        device_id=str(row[5]),
-        file_identity=str(row[6]),
-        name=str(row[7]),
-        size=int(str(row[8])),
-        mime=str(row[9]),
-        added_at=str(row[10]),
-        availability=row[11] if row[11] is None else str(row[11]),
-        preview_kind=row[12] if row[12] is None else str(row[12]),
-        status=str(row[13]),
-        removed_at=row[14] if row[14] is None else str(row[14]),
-    )
-
-
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -114,33 +78,46 @@ class AttachmentStore:
         availability: str | None = None,
         status: str = "selected",
     ) -> tuple[AttachmentRecord, bool]:
-        """登记附件；同 owner 内相同 device+real_path 的活跃行去重返回既有行。
+        """登记附件；同 owner 内相同 file_identity 的活跃行去重返回既有行。
+
+        跨草稿轮换：同账号下同一 file_identity 的草稿行改属当前 owner 后复用，
+        attachment_id 保持稳定（同一文件不因草稿 owner 轮换产生第二个 ID）。
+        会话持有的行不改属——已投递会话的附件不被新 owner 抢走。
 
         超出活跃上限抛 ``ATTACHMENT_LIMIT``（按 distinct file_identity 计数）。
         """
         with tx_db(self._db_path) as conn:
             duplicate = conn.execute(
                 "SELECT " + _ATTACHMENT_COLUMNS + " FROM business_chat_attachment"
-                " WHERE account_id=? AND owner_type=? AND owner_id=? AND"
-                " device_id=? AND real_path=? AND status IN ("
-                + attachment_active_statuses_sql + ") LIMIT 1",
-                (account_id, owner_type, owner_id, device_id, real_path),
+                " WHERE account_id=? AND owner_type=? AND owner_id=? AND file_identity=?"
+                " AND status IN (" + attachment_active_statuses_sql + ") LIMIT 1",
+                (account_id, owner_type, owner_id, file_identity),
             ).fetchone()
             if duplicate is not None:
-                return _record_from_row(duplicate), False
-            (active, known_identity) = conn.execute(
-                "SELECT COUNT(DISTINCT file_identity),"
-                " MAX(CASE WHEN file_identity=? THEN 1 ELSE 0 END)"
-                " FROM business_chat_attachment"
-                " WHERE account_id=? AND owner_type=? AND owner_id=? AND status IN ("
-                + attachment_active_statuses_sql + ")",
-                (file_identity, account_id, owner_type, owner_id),
+                return record_from_row(duplicate), False
+            reusable = conn.execute(
+                "SELECT " + _ATTACHMENT_COLUMNS + " FROM business_chat_attachment"
+                " WHERE account_id=? AND owner_type='draft' AND file_identity=?"
+                " AND status IN (" + attachment_active_statuses_sql + ") LIMIT 1",
+                (account_id, file_identity),
             ).fetchone()
-            # 上限按 distinct file_identity 计：同文件别名路径不新增计数、不触上限。
-            if int(active) >= ACTIVE_LIMIT and not int(known_identity):
-                raise AttachmentStoreError(
-                    "ATTACHMENT_LIMIT", "同 owner 活跃附件引用已达上限 50"
+            if reusable is not None:
+                # 草稿行改属：行随持有者迁移，ID 不变
+                self._check_limit(conn, account_id, owner_type, owner_id, file_identity)
+                attachment_id = str(reusable[3])
+                conn.execute(
+                    "UPDATE business_chat_attachment SET owner_type=?, owner_id=?"
+                    " WHERE attachment_id=?",
+                    (owner_type, owner_id, attachment_id),
                 )
+                row = conn.execute(
+                    "SELECT " + _ATTACHMENT_COLUMNS + " FROM business_chat_attachment"
+                    " WHERE attachment_id=?",
+                    (attachment_id,),
+                ).fetchone()
+                assert row is not None
+                return record_from_row(row), False
+            self._check_limit(conn, account_id, owner_type, owner_id, file_identity)
             attachment_id = secrets.token_hex(12)
             conn.execute(
                 "INSERT INTO business_chat_attachment (" + _ATTACHMENT_COLUMNS + ")"
@@ -168,7 +145,7 @@ class AttachmentStore:
                 (attachment_id,),
             ).fetchone()
             assert row is not None
-            return _record_from_row(row), True
+            return record_from_row(row), True
 
     def get(self, account_id: str, attachment_id: str) -> AttachmentRecord | None:
         with tx_db(self._db_path) as conn:
@@ -177,7 +154,7 @@ class AttachmentStore:
                 " WHERE account_id=? AND attachment_id=?",
                 (account_id, attachment_id),
             ).fetchone()
-        return _record_from_row(row) if row is not None else None
+        return record_from_row(row) if row is not None else None
 
     def list_by_owner(
         self, account_id: str, owner_type: str, owner_id: str
@@ -189,7 +166,7 @@ class AttachmentStore:
                 " ORDER BY added_at, attachment_id",
                 (account_id, owner_type, owner_id),
             ).fetchall()
-        return [_record_from_row(row) for row in rows]
+        return [record_from_row(row) for row in rows]
 
     def validate(
         self,
@@ -216,7 +193,7 @@ class AttachmentStore:
                 (attachment_id,),
             ).fetchone()
             assert row is not None
-            return _record_from_row(row)
+            return record_from_row(row)
 
     def mark_status(self, account_id: str, attachment_id: str, status: str) -> AttachmentRecord:
         """写入一次状态机迁移（§13.2 checking/ready 等；availability 记 available）。"""
@@ -255,14 +232,59 @@ class AttachmentStore:
             ).fetchone()
         return int(count)
 
-    def cleanup_owner(self, account_id: str, owner_type: str, owner_id: str) -> None:
-        """owner 清理：删附件行（引用/授权经 FK 级联）；只删行不删源文件。"""
-        with tx_db(self._db_path) as conn:
-            conn.execute(
-                "DELETE FROM business_chat_attachment WHERE account_id=? AND"
-                " owner_type=? AND owner_id=?",
-                (account_id, owner_type, owner_id),
+    @staticmethod
+    def _check_limit(
+        conn: sqlite3.Connection,
+        account_id: str,
+        owner_type: str,
+        owner_id: str,
+        file_identity: str,
+    ) -> None:
+        """活跃上限判定：按 distinct file_identity 计，同文件别名路径不新增计数。"""
+        (active, known_identity) = conn.execute(
+            "SELECT COUNT(DISTINCT file_identity),"
+            " MAX(CASE WHEN file_identity=? THEN 1 ELSE 0 END)"
+            " FROM business_chat_attachment"
+            " WHERE account_id=? AND owner_type=? AND owner_id=? AND status IN ("
+            + attachment_active_statuses_sql + ")",
+            (file_identity, account_id, owner_type, owner_id),
+        ).fetchone()
+        if int(active) >= ACTIVE_LIMIT and not int(known_identity):
+            raise AttachmentStoreError(
+                "ATTACHMENT_LIMIT", "同 owner 活跃附件引用已达上限 50"
             )
+
+    def cleanup_owner(
+        self, account_id: str, owner_type: str, owner_id: str, *, keep_referenced: bool = False
+    ) -> list[str]:
+        """owner 清理：删附件行（引用/授权经 FK 级联）；只删行不删源文件。
+
+        ``keep_referenced=True``：带消息引用行（``business_chat_attachment_ref``）的
+        登记行保留——已随消息发送的附件不因 owner 清理而消失（模型侧仍可读取、
+        界面附件块仍有依据）。返回被删的 attachment_id 列表。
+        """
+        with tx_db(self._db_path) as conn:
+            query = (
+                "SELECT attachment_id FROM business_chat_attachment"
+                " WHERE account_id=? AND owner_type=? AND owner_id=?"
+            )
+            params: tuple[object, ...] = (account_id, owner_type, owner_id)
+            if keep_referenced:
+                query += (
+                    " AND attachment_id NOT IN"
+                    " (SELECT attachment_id FROM business_chat_attachment_ref)"
+                )
+            rows = conn.execute(query, params).fetchall()
+            attachment_ids = [str(row[0]) for row in rows]
+            if not attachment_ids:
+                return []
+            placeholders = ",".join("?" for _ in attachment_ids)
+            conn.execute(
+                "DELETE FROM business_chat_attachment WHERE attachment_id IN ("
+                + placeholders + ")",
+                tuple(attachment_ids),
+            )
+            return attachment_ids
 
     # —— 消息引用 ——
 

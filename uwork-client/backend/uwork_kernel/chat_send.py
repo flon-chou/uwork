@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import stat
 import uuid
 from pathlib import Path
 from typing import Any, Literal
@@ -12,10 +11,9 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from uwork_kernel.attachment_send import usable_attachment_ids
 from uwork_kernel.attachment_store import (
-    AttachmentRecord,
     AttachmentStore,
-    AttachmentStoreError,
     attachment_meta_of,
     fill_refs_by_block_ids,
 )
@@ -33,7 +31,6 @@ from uwork_kernel.official_client import (
     reply_after,
     user_message,
 )
-from uwork_kernel.path_policy import file_identity, hard_denied
 from uwork_kernel.permission_mode import apply_new_session_mode
 
 
@@ -225,15 +222,15 @@ class ChatSendService:
             if not await self._complete_binding(record):
                 return self._error(record, "CHAT_BIND_FAILED")
             record = self.get(record.client_message_id)
-        self._validate_attachments(
+        attached_ids = self._validate_attachments(
             record.owner_id, payload.attachment_ids, owner_type=record.owner_type
         )
         metas = [
             attachment_meta_of(self._attachments, self._account_id, attachment_id)
-            for attachment_id in payload.attachment_ids
+            for attachment_id in attached_ids
         ]
         message, block_ids = user_message(record.client_message_id, payload.text, metas)
-        for attachment_id in payload.attachment_ids:
+        for attachment_id in attached_ids:
             self._attachments.add_ref(
                 self._account_id,
                 attachment_id,
@@ -254,7 +251,7 @@ class ChatSendService:
         record = self._store.mark_accepted(
             record.client_message_id, queue_item_id=str(queue_item_id)
         )
-        self._attachments.mark_attached(self._account_id, payload.attachment_ids)
+        self._attachments.mark_attached(self._account_id, attached_ids)
         try:
             history = await self._history(record.agent_id or "", record.session_id or "")
         except Exception:
@@ -305,43 +302,11 @@ class ChatSendService:
 
     def _validate_attachments(
         self, owner_id: str, attachment_ids: list[str], *, owner_type: str = "draft"
-    ) -> None:
-        for attachment_id in attachment_ids:
-            record = self._attachments.get(self._account_id, attachment_id)
-            if record is None or record.owner_type != owner_type or record.owner_id != owner_id:
-                raise AttachmentStoreError("ATTACHMENT_STALE", "附件不存在或不属于当前 owner")
-            if record.status == "denied":
-                raise AttachmentStoreError("ATTACHMENT_DENIED", "附件路径策略已拒绝")
-            if record.status == "removed":
-                raise AttachmentStoreError("ATTACHMENT_STALE", "附件已移除")
-            if hard_denied(record.real_path):
-                # 发送前权限重验：策略硬拒变化置 denied（Task 7，§13.2/§13.6）
-                self._attachments.validate(
-                    self._account_id,
-                    record.attachment_id,
-                    status="denied",
-                    availability="available",
-                )
-                raise AttachmentStoreError("ATTACHMENT_DENIED", "附件路径策略已拒绝")
-            self._revalidate(record)
-
-    def _revalidate(self, record: AttachmentRecord) -> None:
-        path = Path(record.real_path)
-        try:
-            resolved = path.resolve(strict=True)
-            info = resolved.stat()
-            identity = file_identity(str(resolved), record.device_id, info)
-            valid = stat.S_ISREG(info.st_mode) and identity == record.file_identity
-        except OSError:
-            valid = False
-        self._attachments.validate(
-            self._account_id,
-            record.attachment_id,
-            status="ready" if valid else "stale",
-            availability="available" if valid else "missing",
+    ) -> list[str]:
+        """校验附件并返回可注入模型的附件 ID 列表（发送期附件门，见 attachment_send）。"""
+        return usable_attachment_ids(
+            self._attachments, self._account_id, (owner_type, owner_id), attachment_ids
         )
-        if not valid:
-            raise AttachmentStoreError("ATTACHMENT_STALE", "附件文件身份已变化或不可读")
 
     async def _history(self, agent_id: str, session_id: str) -> dict[str, Any]:
         messages: list[dict[str, Any]] = []

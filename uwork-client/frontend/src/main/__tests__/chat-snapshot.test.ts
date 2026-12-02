@@ -78,6 +78,20 @@ describe("snapshot 安全投影", () => {
     expect(attachmentBlock).toMatchObject({ attachment_id: "att-1", name: "通知.docx" });
   });
 
+  it("附件块以登记行为准：引用行缺失仍按 attref_ 块 ID 投影登记行元数据", () => {
+    const safe = projectSnapshotForRenderer({ ...RAW_SNAPSHOT, attachment_refs: [] });
+    const attachmentBlock = safe.messages![0].blocks.find((block) => block.type === "attachment");
+    expect(attachmentBlock).toMatchObject({
+      id: "attref_att-1", attachment_id: "att-1", name: "通知.docx", size: 10,
+    });
+  });
+
+  it("登记行缺失的附件块不投影（无登记依据不投空壳附件卡）", () => {
+    const safe = projectSnapshotForRenderer({ ...RAW_SNAPSHOT, attachments: [] });
+    const kinds = safe.messages![0].blocks.map((block) => block.type);
+    expect(kinds).toEqual(["text"]);
+  });
+
   it("文本/思考块保留正文与 ID；用户消息带 client_message_id", () => {
     const safe = projectSnapshotForRenderer({ ...RAW_SNAPSHOT });
     expect(safe.messages![0]).toMatchObject({

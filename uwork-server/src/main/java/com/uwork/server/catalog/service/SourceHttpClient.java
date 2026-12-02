@@ -8,15 +8,22 @@ import java.io.InputStream;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.Set;
+import okhttp3.Dns;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -26,11 +33,13 @@ import org.springframework.stereotype.Component;
  * （消息不含上游原始响应体与部署 base URL；上游故障映射 CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE，
  * 条目缺失映射 CAPABILITY_EXTERNAL_ITEM_NOT_FOUND）。
  *
- * <p>SSRF 防线（2026-12-02 R1/M8）：仅 http(s)；解析目标全部地址，拒绝回环/私网/链路本地/
+ * <p>SSRF 防线（2026-12-02 R1/M8＋SEC2/M1）：仅 http(s)；**连接期 DNS 钉扎**——自定义
+ * {@link Dns} 在解析时校验并返回被钉地址，OkHttp 直接连接该地址（不再二次解析，消除
+ * rebinding TOCTOU）；TLS 的 Host/SNI 仍取自 URL 主机名。拒绝回环/私网/链路本地/
  * 未指定/组播/运营商级 NAT/基准测试段/IPv6 ULA 等内网与云元数据面；部署白名单
  * {@code uwork.capability.sources.allowed-hosts} 显式放行（政务内网镜像）；测试经
- * {@code allow-loopback} 显式放行回环。重定向手动跟随（最多 5 跳），每一跳重新校验目标。
- * 已知边界：DNS 解析与连接之间存在 TOCTOU 窗口，JDK HttpClient 不支持连接期 IP 钉扎。
+ * {@code allow-loopback} 显式放行回环。重定向手动跟随（最多 5 跳），每一跳重新经同一
+ * Dns 校验解析。禁用系统代理（NO_PROXY）。
  */
 @Component
 public class SourceHttpClient {
@@ -42,15 +51,74 @@ public class SourceHttpClient {
             Set.of(301, 302, 303, 307, 308);
 
     private final CapabilitySourceProperties properties;
-    private final HttpClient client;
+    private final OkHttpClient client;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public SourceHttpClient(CapabilitySourceProperties properties) {
+        this(properties, hostname -> Arrays.asList(InetAddress.getAllByName(hostname)));
+    }
+
+    /** 测试注入解析器（验证钉扎与 rebinding 负例；生产用系统解析）。 */
+    SourceHttpClient(CapabilitySourceProperties properties, Lookup lookup) {
         this.properties = properties;
-        this.client = HttpClient.newBuilder()
+        this.client = new OkHttpClient.Builder()
+                .dns(new SourceDns(properties, lookup))
+                // 重定向手动跟随：每一跳先过 SSRF 策略再发起
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .proxySelector(new ProxySelector() {
+                    @Override
+                    public List<Proxy> select(URI uri) {
+                        return List.of(Proxy.NO_PROXY);
+                    }
+
+                    @Override
+                    public void connectFailed(URI uri, SocketAddress address, IOException failure) {
+                    }
+                })
                 .connectTimeout(CONNECT_TIMEOUT)
-                // 重定向手动跟随：每一跳先过 SSRF 策略再发起（NORMAL 无法在校验点之间插入）
-                .followRedirects(HttpClient.Redirect.NEVER)
+                .readTimeout(REQUEST_TIMEOUT)
+                .writeTimeout(REQUEST_TIMEOUT)
+                .callTimeout(REQUEST_TIMEOUT)
                 .build();
+    }
+
+    @FunctionalInterface
+    interface Lookup {
+        List<InetAddress> resolve(String hostname) throws UnknownHostException;
+    }
+
+    /**
+     * 连接期 DNS 钉扎（M1）：解析一次→按策略校验→把同一批地址交给 OkHttp 直连；
+     * 白名单主机跳过地址分类（部署显式信任），地址不合法即让连接失败（不回落二次解析）。
+     */
+    static final class SourceDns implements Dns {
+
+        private final CapabilitySourceProperties properties;
+        private final Lookup lookup;
+
+        SourceDns(CapabilitySourceProperties properties, Lookup lookup) {
+            this.properties = properties;
+            this.lookup = lookup;
+        }
+
+        @Override
+        public List<InetAddress> lookup(String hostname) throws UnknownHostException {
+            List<InetAddress> resolved = lookup.resolve(hostname);
+            if (resolved == null || resolved.isEmpty()) {
+                throw new UnknownHostException("外部来源域名未解析出地址");
+            }
+            String normalized = hostname == null ? "" : hostname.toLowerCase(Locale.ROOT);
+            if (properties.allowedHosts().contains(normalized)) {
+                return List.copyOf(resolved);
+            }
+            for (InetAddress address : resolved) {
+                if (!allowedAddress(address, properties.allowLoopback())) {
+                    throw new UnknownHostException("外部来源地址不被允许（内网/回环/元数据等目标已拒）");
+                }
+            }
+            return List.copyOf(resolved);
+        }
     }
 
     /** GET 文本响应（上限内读取；非 2xx/超限/IO 错误均脱敏映射 ApiException）。 */
@@ -65,34 +133,38 @@ public class SourceHttpClient {
 
     /** GET 二进制响应（上限内分块读取）。 */
     public byte[] getBytes(String url) {
-        HttpResponse<InputStream> response = exchange(
-                url, "GET", null, "application/zip, application/octet-stream, */*",
-                HttpResponse.BodyHandlers.ofInputStream());
-        requireSuccess(response.statusCode());
-        try (InputStream body = response.body()) {
-            return readBounded(body);
+        try (Response response = exchange(
+                url, "GET", null, "application/zip, application/octet-stream, */*")) {
+            requireSuccess(response.code());
+            var body = response.body();
+            if (body == null) {
+                throw unavailable("外部来源响应为空");
+            }
+            return readBounded(body.byteStream());
         } catch (IOException e) {
             throw unavailable("外部来源响应读取失败");
         }
     }
 
     private String request(String url, String method, String body) {
-        HttpResponse<String> response = exchange(
-                url, method, body, "application/json", HttpResponse.BodyHandlers.ofString());
-        requireSuccess(response.statusCode());
-        if (response.body() != null && response.body().length() > properties.maxResponseBytes()) {
-            throw unavailable("外部来源响应超过读取上限");
+        try (Response response = exchange(url, method, body, "application/json")) {
+            requireSuccess(response.code());
+            var responseBody = response.body();
+            if (responseBody == null) {
+                return "";
+            }
+            byte[] bytes = readBounded(responseBody.byteStream());
+            if (bytes.length > properties.maxResponseBytes()) {
+                throw unavailable("外部来源响应超过读取上限");
+            }
+            return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw unavailable("外部来源响应读取失败");
         }
-        return response.body();
     }
 
-    /** 手动跟随重定向（每跳重新 SSRF 校验；相对 Location 按当前地址解析）。 */
-    private <T> HttpResponse<T> exchange(
-            String url,
-            String method,
-            String body,
-            String accept,
-            HttpResponse.BodyHandler<T> handler) {
+    /** 手动跟随重定向（每跳重新 SSRF 校验；Dns 在连接期钉扎解析结果）。 */
+    private Response exchange(String url, String method, String body, String accept) {
         URI target;
         try {
             target = URI.create(url);
@@ -103,37 +175,37 @@ public class SourceHttpClient {
         String currentBody = body;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             requireAllowed(target);
-            HttpRequest.Builder builder = HttpRequest.newBuilder(target)
-                    .timeout(REQUEST_TIMEOUT)
+            Request.Builder builder = new Request.Builder()
+                    .url(target.toString())
                     .header("Accept", accept);
             if (("PUT".equals(currentMethod) || "POST".equals(currentMethod))
                     && currentBody != null) {
-                builder.header("Content-Type", "application/json")
-                        .method(currentMethod, HttpRequest.BodyPublishers.ofString(currentBody));
+                builder.method(currentMethod, RequestBody.create(
+                        currentBody, MediaType.get("application/json; charset=utf-8")));
             } else {
-                builder.GET();
+                builder.get();
             }
-            HttpResponse<T> response;
+            Response response;
             try {
-                response = client.send(builder.build(), handler);
-            } catch (Exception e) {
+                response = client.newCall(builder.build()).execute();
+            } catch (IOException e) {
                 throw unavailable("外部来源不可达");
             }
-            if (!REDIRECT_STATUS.contains(response.statusCode())) {
+            if (!REDIRECT_STATUS.contains(response.code())) {
                 return response;
             }
-            Optional<String> location = response.headers().firstValue("location");
-            if (location.isEmpty()) {
-                return response;
+            String location = response.header("Location");
+            response.close();
+            if (location == null || location.isBlank()) {
+                throw unavailable("外部来源跳转缺少地址");
             }
-            closeQuietly(response.body());
             // 307/308 保留方法与请求体；301/302/303 按 GET 处理（下载链路口径）
-            if (response.statusCode() != 307 && response.statusCode() != 308) {
+            if (response.code() != 307 && response.code() != 308) {
                 currentMethod = "GET";
                 currentBody = null;
             }
             try {
-                target = target.resolve(location.get());
+                target = target.resolve(location);
             } catch (IllegalArgumentException e) {
                 throw unavailable("外部来源跳转地址非法");
             }
@@ -155,7 +227,11 @@ public class SourceHttpClient {
 
     // ---- SSRF 策略 ----
 
-    /** 目标地址准入：scheme、主机、解析地址全量校验；部署白名单显式放行。 */
+    /**
+     * 目标地址准入（前置快速校验）：scheme、主机、IP 字面量直接判定；域名地址在**连接期**
+     * 由 {@link SourceDns} 解析并钉扎校验（不在前置阶段做第二次解析，避免 TOCTOU）。
+     * 部署白名单显式放行。
+     */
     void requireAllowed(URI target) {
         String scheme = target.getScheme() == null
                 ? "" : target.getScheme().toLowerCase(Locale.ROOT);
@@ -170,22 +246,29 @@ public class SourceHttpClient {
         if (properties.allowedHosts().contains(normalized)) {
             return;
         }
-        InetAddress[] addresses;
-        try {
-            addresses = InetAddress.getAllByName(host);
-        } catch (UnknownHostException e) {
-            throw unavailable("外部来源域名无法解析");
+        if (!isAddressLiteral(host)) {
+            return;  // 域名：连接期 SourceDns 钉扎校验
         }
-        for (InetAddress address : addresses) {
-            if (!allowedAddress(address)) {
+        String literal = host.startsWith("[") && host.endsWith("]")
+                ? host.substring(1, host.length() - 1) : host;
+        try {
+            InetAddress address = InetAddress.getByName(literal);
+            if (!allowedAddress(address, properties.allowLoopback())) {
                 throw blocked();
             }
+        } catch (UnknownHostException e) {
+            throw blocked();
         }
     }
 
-    private boolean allowedAddress(InetAddress address) {
+    /** 是否为 IP 字面量（IPv4 点分或含冒号的 IPv6）；字面量解析不触发 DNS。 */
+    private static boolean isAddressLiteral(String host) {
+        return host.contains(":") || host.matches("[0-9.]+");
+    }
+
+    static boolean allowedAddress(InetAddress address, boolean allowLoopback) {
         if (address.isLoopbackAddress()) {
-            return properties.allowLoopback();
+            return allowLoopback;
         }
         if (address.isAnyLocalAddress() || address.isLinkLocalAddress()
                 || address.isSiteLocalAddress() || address.isMulticastAddress()) {
@@ -206,7 +289,7 @@ public class SourceHttpClient {
                 try {
                     InetAddress mapped = Inet4Address.getByAddress(
                             new byte[] {bytes[12], bytes[13], bytes[14], bytes[15]});
-                    return allowedAddress(mapped);
+                    return allowedAddress(mapped, allowLoopback);
                 } catch (UnknownHostException e) {
                     return false;
                 }
@@ -229,16 +312,6 @@ public class SourceHttpClient {
 
     private static ApiException blocked() {
         return unavailable("地址不被允许（内网/回环/元数据等目标已拒）");
-    }
-
-    private static void closeQuietly(Object body) {
-        if (body instanceof InputStream stream) {
-            try {
-                stream.close();
-            } catch (IOException ignored) {
-                // 跳转响应体关闭失败不影响主流程
-            }
-        }
     }
 
     private byte[] readBounded(InputStream body) throws IOException {

@@ -8,7 +8,9 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.URI;
+import java.util.List;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
@@ -61,6 +63,11 @@ class SourceHttpClientTest {
         // R1/M8：跳转到内网/元数据面 → 第二跳被 SSRF 策略拒绝
         server.createContext("/redirect-internal", exchange -> {
             exchange.getResponseHeaders().set("Location", "http://10.1.2.3/latest/meta-data/");
+            exchange.sendResponseHeaders(302, -1);
+        });
+        // SEC2/M1：跳转到域名，其解析结果（rebinding 桩）指向元数据面 → 第二跳拒绝
+        server.createContext("/redirect-metadata", exchange -> {
+            exchange.getResponseHeaders().set("Location", "http://metadata.example/latest/");
             exchange.sendResponseHeaders(302, -1);
         });
         server.createContext("/big", exchange -> {
@@ -173,5 +180,53 @@ class SourceHttpClientTest {
         assertThatThrownBy(() -> guarded.requireAllowed(URI.create("http://10.1.2.4/x")))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.getMessage()).contains("地址不被允许"));
+    }
+
+    // ---- SEC2/M1：连接期 DNS 钉扎与 rebinding 负例 ----
+
+    @Test
+    void pinnedDnsConnectsToResolvedAddressWithoutReResolution() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger lookups = new java.util.concurrent.atomic.AtomicInteger();
+        CapabilitySourceProperties loopback = new CapabilitySourceProperties(
+                base, base, base, base, 1024, "", true);
+        SourceHttpClient pinned = new SourceHttpClient(loopback, hostname -> {
+            lookups.incrementAndGet();
+            // 该域名在系统 DNS 中不存在：只有钉扎解析结果（回环测试服务）才能连通
+            return List.of(InetAddress.getByName("127.0.0.1"));
+        });
+        String body = pinned.getText("http://pinned.example:" + server.getAddress().getPort() + "/echo");
+        assertThat(body).contains("ok");
+        // 单次请求仅解析一次；连接直接使用该结果（无二次解析窗口）
+        assertThat(lookups.get()).isEqualTo(1);
+    }
+
+    @Test
+    void rebindingToMetadataOnRedirectRejected() {
+        CapabilitySourceProperties loopback = new CapabilitySourceProperties(
+                base, base, base, base, 1024, "", true);
+        SourceHttpClient guarded = new SourceHttpClient(loopback, hostname -> {
+            if ("metadata.example".equals(hostname)) {
+                return List.of(InetAddress.getByName("169.254.169.254"));
+            }
+            return List.of(InetAddress.getByName("127.0.0.1"));
+        });
+        // 首跳解析（回环）→ 302 → 次跳解析（元数据）在连接期被 DNS 策略拒绝
+        assertThatThrownBy(() -> guarded.getText(
+                "http://rebind.example:" + server.getAddress().getPort() + "/redirect-metadata"))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE);
+                    assertThat(e.getMessage()).contains("外部来源不可达");
+                });
+    }
+
+    @Test
+    void privateAddressFromResolverRejectedAtConnectTime() {
+        CapabilitySourceProperties strict = new CapabilitySourceProperties(
+                base, base, base, base, 1024, "", false);
+        SourceHttpClient guarded = new SourceHttpClient(strict, hostname -> List.of(
+                InetAddress.getByName("10.1.2.3")));
+        assertThatThrownBy(() -> guarded.getText("http://rebind.internal/x"))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE));
     }
 }

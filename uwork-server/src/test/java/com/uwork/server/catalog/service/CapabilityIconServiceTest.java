@@ -211,6 +211,34 @@ class CapabilityIconServiceTest {
     }
 
     @Test
+    void acceptsXmlSpaceAndSafePresentationAttributes() {
+        // m3：标准 XML 命名空间的安全属性（xml:space/xml:lang）与常见安全呈现属性放行
+        String valid = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">"
+                + "<text x=\"2\" y=\"12\" xml:space=\"preserve\" xml:lang=\"zh\""
+                + " paint-order=\"stroke\" font-variant=\"small-caps\"> A  B </text>"
+                + "</svg>";
+        assertThat(service.upload(file(svg(valid)))).startsWith("icon-");
+    }
+
+    @Test
+    void rejectsUnsafeXmlNamespaceAttributes() {
+        String[] payloads = {
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                    + "<text xml:space=\"evil\">x</text></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                    + "<text xml:base=\"http://evil.example/\">x</text></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:evil=\"http://evil.example\">"
+                    + "<text>t</text></svg>",
+        };
+        for (String payload : payloads) {
+            assertThatThrownBy(() -> service.upload(file(svg(payload))))
+                    .as(payload)
+                    .isInstanceOfSatisfying(ApiException.class, e ->
+                            assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_ICON_UPLOAD_INVALID));
+        }
+    }
+
+    @Test
     void acceptsWellFormedSvgWithInternalReferences() {
         String valid = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\""
                 + " viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" role=\"img\">"

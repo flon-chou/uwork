@@ -1,7 +1,7 @@
 import { ApiOutlined, AppstoreOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, Segmented, Typography } from "antd";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useAuthStore } from "../../authStore";
 import { capabilityOriginLabel } from "../../copy/labels";
@@ -76,10 +76,13 @@ function cacheIconDataUrl(iconKey: string, dataUrl: string): void {
 }
 
 /** 取资产图标数据 URL（复用 D10a 主进程桥 capabilities:iconDataUrl）；无键/失败＝null。 */
-function useIconDataUrl(iconKey: string | null): string | null {
+export function useIconDataUrl(iconKey: string | null): string | null {
   const [dataUrl, setDataUrl] = useState<string | null>(
     iconKey === null ? null : iconDataUrlCache.get(iconKey) ?? null);
+  // m4：请求代际——旧键的迟到响应不得覆盖新键状态
+  const requestedKey = useRef<string | null>(iconKey);
   useEffect(() => {
+    requestedKey.current = iconKey;
     if (iconKey === null) {
       setDataUrl(null);
       return;
@@ -89,13 +92,15 @@ function useIconDataUrl(iconKey: string | null): string | null {
       setDataUrl(cached);
       return;
     }
+    // m4：换到未缓存的新键时先清空——不残留上一枚图标，等待新资产（期间回退类型默认）
+    setDataUrl(null);
     let alive = true;
     void (async () => {
       try {
         const url = await window.uwork.capabilities.iconDataUrl(iconKey);
         if (typeof url !== "string" || !url.startsWith("data:image/")) return;
         cacheIconDataUrl(iconKey, url);
-        if (alive) setDataUrl(url);
+        if (alive && requestedKey.current === iconKey) setDataUrl(url);
       } catch {
         // 取图失败（桥不可用/网络异常）：回退类型默认图标，不静默破图
       }

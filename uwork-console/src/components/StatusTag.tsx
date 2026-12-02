@@ -12,6 +12,7 @@ import {
 } from '@ant-design/icons';
 import {Tag} from 'antd';
 import type {ReactNode} from 'react';
+import {useThemeMode} from '@/theme/ThemeProvider';
 import '@/theme/market.css';
 
 type Semantic = 'draft' | 'published' | 'pending' | 'failed' | 'retired';
@@ -96,12 +97,16 @@ export default function StatusTag({
   label?: string;
   tone?: StatusTagTone;
 }) {
+  const {resolved} = useThemeMode();
   const spec = SEMANTIC[classifyStatus(status)];
   const resolvedTone = tone ?? spec.tone;
   const tint = TONE_STYLE[resolvedTone];
-  // F-01：11px 小字颜色取 market.css 变量（同色相收深到 AA）；内联仅引用变量，禁字面色值
+  // F-01：11px 小字颜色取 market.css 变量（同色相收深到 AA）；内联仅引用变量，禁字面色值。
+  // M4：标签自持 data-mk-theme——市场外的暗色页（账号/总览/迁移/专家）没有市场根节点，
+  // 由标签自身承载暗色变量作用域，避免落回 :root 浅色底造成对比冲突。
   return (
     <Tag
+      data-mk-theme={resolved}
       icon={spec.icon}
       className={`mk-chip mk-chip--${resolvedTone}`}
       style={{color: tint.color, background: tint.background, borderColor: 'transparent'}}>

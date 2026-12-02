@@ -145,21 +145,26 @@ public class ArtifactScanner {
         return new ScanResult(toJson(enriched), entries, totalBytes, requiresCredential);
     }
 
-    /** connector.json 的 env_key_refs/headers_key_refs 任一非空＝需授权（清单非法不在此拦截，按无 key_ref 处理）。 */
+    /**
+     * connector.json 的 env_key_refs/headers_key_refs 任一非空＝需授权（清单非法不在此拦截，
+     * 按无 key_ref 处理）。形态兼容：C1 起服务端生成为 name→key_ref 映射（对象），
+     * 既有制品可能为遗留数组——两种非空容器均计入（2026-12-02 C1 契约修复配套）。
+     */
     private boolean hasCredentialRefs(String connectorJson) {
         if (connectorJson == null) {
             return false;
         }
         try {
             JsonNode root = mapper.readTree(connectorJson);
-            return nonEmptyArray(root.path("env_key_refs")) || nonEmptyArray(root.path("headers_key_refs"));
+            return nonEmptyContainer(root.path("env_key_refs"))
+                    || nonEmptyContainer(root.path("headers_key_refs"));
         } catch (Exception e) {
             return false;
         }
     }
 
-    private static boolean nonEmptyArray(JsonNode node) {
-        return node.isArray() && node.size() > 0;
+    private static boolean nonEmptyContainer(JsonNode node) {
+        return (node.isArray() || node.isObject()) && node.size() > 0;
     }
 
     /** capability.json、plugin.json 与 connector.json 受 8MB 有界保留（其余条目仅流式计数）。 */

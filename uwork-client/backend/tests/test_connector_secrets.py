@@ -1,0 +1,182 @@
+"""连接器凭证内核半边判据（C2；§3.10/§3.18；US-CLI-36/37）。
+
+- 内存存储全量替换/撤销；缺授权 secret_fetch 抛 CONNECTOR_AUTHORIZATION_MISSING；
+- PUT /v1/connector-secrets：只接受已声明 key_ref、触发装配刷新、响应零回显；
+- GET /v1/connector-secrets：声明键（键名/用途/状态）＋injectable 标记，零回显；
+- 装配适用性：http 缺授权拒装配（CONNECTOR_AUTHORIZATION_MISSING）、stdio 凭证不注入
+  （避免 .mcp 持久化明文，如实上报）；http 运行时头经官方 set_runtime_headers 注入活实例，
+  持久化声明（.mcp）不含凭证值。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from agentscope.app.workspace_manager import LocalWorkspaceManager
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from uwork_kernel.connector_directory import ConnectorDirectory
+from uwork_kernel.connector_secrets import (
+    CONNECTOR_AUTHORIZATION_MISSING,
+    ConnectorRuntime,
+    ConnectorSecretError,
+    ConnectorSecretStore,
+    build_connector_secrets_router,
+)
+
+CID_HTTP = "connbbbbb333"
+CID_STDIO_AUTH = "connaaaaa222"
+KEY_HTTP = f"uwork:connector:{CID_HTTP}:API_KEY"
+KEY_STDIO = f"uwork:connector:{CID_STDIO_AUTH}:PARSER_TOKEN"
+
+
+def _make_connector(root: Path, cid: str, manifest: dict) -> Path:
+    directory = root / "capabilities" / "connectors" / cid
+    directory.mkdir(parents=True)
+    (directory / "connector.json").write_text(
+        json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    return directory
+
+
+@pytest.fixture
+def env(tmp_path: Path):
+    root = tmp_path / "data-root"
+    root.mkdir()
+    _make_connector(root, CID_HTTP, {
+        "mcp_type": "http", "url": "https://mcp.example.com/mcp",
+        "auth_type": "custom-header",
+        "headers_key_refs": {"X-API-Key": KEY_HTTP},
+        "credential_keys": [{"key": "API_KEY", "name": "X-API-Key",
+                             "description": "组织访问密钥"}],
+    })
+    _make_connector(root, CID_STDIO_AUTH, {
+        "mcp_type": "stdio", "command": "npx", "args": ["-y", "pkg"],
+        "auth_type": "none",
+        "env_key_refs": {"PARSER_TOKEN": KEY_STDIO},
+        "credential_keys": [{"key": "PARSER_TOKEN", "name": "PARSER_TOKEN"}],
+    })
+    connectors = root / "capabilities" / "connectors"
+    return root, connectors, ConnectorDirectory.scan(connectors)
+
+
+# —— 存储与取数 ——
+
+
+def test_store_replace_and_fetch() -> None:
+    store = ConnectorSecretStore()
+    assert store.replace({KEY_HTTP: "secret-value", "unknown": "x"}) == 2
+    assert store.fetch(KEY_HTTP) == "secret-value"
+    # 空值＝撤销
+    store.replace({KEY_HTTP: ""})
+    assert not store.has(KEY_HTTP)
+    with pytest.raises(ConnectorSecretError) as ei:
+        store.fetch(KEY_HTTP)
+    assert ei.value.code == CONNECTOR_AUTHORIZATION_MISSING
+
+
+# —— 端点 ——
+
+
+def test_push_only_accepts_declared_key_refs_and_refreshes(env) -> None:
+    _, connectors, _ = env
+    store = ConnectorSecretStore()
+    refreshed: list[int] = []
+
+    async def changed() -> dict[str, object]:
+        refreshed.append(1)
+        return {"applied": [], "removed": [], "errors": []}
+
+    app = FastAPI()
+    app.include_router(build_connector_secrets_router(
+        store, connector_dirs=lambda: [connectors / CID_HTTP], on_changed=changed))
+    client = TestClient(app)
+
+    response = client.put("/v1/connector-secrets", json={"secrets": {
+        KEY_HTTP: "plain-secret-value", "uwork:connector:unknown:X": "dropped"}})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["stored"] == 1
+    assert refreshed == [1]
+    # 零回显：响应不含凭证值
+    assert "plain-secret-value" not in response.text
+    assert store.fetch(KEY_HTTP) == "plain-secret-value"
+
+
+def test_declarations_show_keys_status_without_values(env) -> None:
+    root, connectors, _ = env
+    store = ConnectorSecretStore()
+    store.replace({KEY_HTTP: "configured-value"})
+    app = FastAPI()
+    app.include_router(build_connector_secrets_router(
+        store, connector_dirs=lambda: [connectors / CID_HTTP,
+                                       connectors / CID_STDIO_AUTH]))
+    client = TestClient(app)
+
+    response = client.get("/v1/connector-secrets")
+    assert response.status_code == 200
+    rows = {row["capability_id"]: row for row in response.json()["connectors"]}
+    http_row = rows[CID_HTTP]
+    assert http_row["injectable"] is True
+    (key,) = http_row["keys"]
+    assert key["key"] == "API_KEY"
+    assert key["name"] == "X-API-Key"
+    assert key["description"] == "组织访问密钥"
+    assert key["status"] == "configured"
+    stdio_row = rows[CID_STDIO_AUTH]
+    assert stdio_row["injectable"] is False  # stdio 凭证注入待登记的间接层
+    assert stdio_row["keys"][0]["status"] == "missing"
+    assert "configured-value" not in response.text
+
+
+# —— 装配适用性与运行时注入 ——
+
+
+async def test_eligibility_and_runtime_header_injection(env, tmp_path: Path) -> None:
+    root, connectors, specs = env
+    account_dir = root / "accounts" / "acct"
+    workdir = account_dir / "agentA"
+    (workdir / "skills").mkdir(parents=True)
+    (workdir / ".mcp").write_text(json.dumps(
+        {"version": 2, "mcps": {"agentA": {"s1": []}}}), encoding="utf-8")
+
+    store = ConnectorSecretStore()
+    live_clients = []
+    manager = LocalWorkspaceManager(basedir=str(account_dir))
+    runtime = ConnectorRuntime(basedir=account_dir, user_id="acct",
+                               manager=manager, default_mcps=live_clients,
+                               secret_fetch=store.fetch)
+    workspace = await manager.get_workspace("acct", "agentA", "")
+
+    # 未授权：http 拒装配（CONNECTOR_AUTHORIZATION_MISSING）；stdio 凭证不注入（如实上报）
+    blocked = await runtime.apply(specs)
+    codes = {error.get("code") for error in blocked["errors"]}
+    assert "CONNECTOR_AUTHORIZATION_MISSING" in codes
+    assert "CONNECTOR_SECRET_INJECTION_UNSUPPORTED" in codes
+    assert live_clients == []  # 不静默装配
+
+    # 授权后：http 装配；# .mcp 持久化声明不含凭证值（§1.4 数据根零明文）
+    store.replace({KEY_HTTP: "plain-secret-value"})
+    applied = await runtime.apply(specs)
+    assert [client.name for client in live_clients] == [CID_HTTP]
+    assert any(item.endswith(f":{CID_HTTP}") for item in applied["applied"])
+    persisted = (workdir / ".mcp").read_text(encoding="utf-8")
+    assert "plain-secret-value" not in persisted
+    (live,) = await workspace.list_mcps(agent_id="agentA", session_id="s1")
+    # 官方运行时请求头（set_runtime_headers 活实例状态；不入 model_dump/持久化）
+    assert live._runtime_headers == {"X-API-Key": "plain-secret-value"}
+    assert live.model_dump()["mcp_config"]["headers"] in ({}, None)
+
+    # 凭证轮换：既有活实例刷新运行时头（下一轮生效）
+    store.replace({KEY_HTTP: "rotated-value"})
+    await runtime.apply(specs, refresh_existing=True)
+    assert live._runtime_headers == {"X-API-Key": "rotated-value"}
+
+    # 撤销：回到未授权（拒装配）
+    store.replace({})
+    revoked = await runtime.apply(specs)
+    assert any(error.get("code") == CONNECTOR_AUTHORIZATION_MISSING
+               for error in revoked["errors"])
+    assert live_clients == []

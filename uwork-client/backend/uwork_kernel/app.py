@@ -29,7 +29,12 @@ from uwork_kernel.capability_registry import build_models_router
 from uwork_kernel.chat_round import RoundCloseCoordinator
 from uwork_kernel.chat_router import build_chat_router
 from uwork_kernel.cli import load_platform_public_key, main
-from uwork_kernel.connector_directory import ConnectorRuntime
+from uwork_kernel.connector_secrets import (
+    ConnectorRuntime,
+    ConnectorSecretStore,
+    build_connector_secrets_router,
+    connector_refresh,
+)
 from uwork_kernel.custom_model_store import (
     CustomModelSecretStore,
     CustomModelStore,
@@ -118,17 +123,13 @@ def build_app(
         official_account = account_id
         basedir = account_dir
         spaces_manager = SpaceWorkspaceManager(account_dir)
-        # 泳道 a（T-a04；§8.4/§8.5）：空间策略工厂，按会话解析执行根/附加文件夹
         policy_factory = build_space_policy_factory(spaces_manager.policy_inputs)
     engine_db.parent.mkdir(parents=True, exist_ok=True)
     message_bus = InMemoryMessageBus()
-    # —— 泳道 c 产品中间件挂接段（T-c02/T-c05/T-c08；§9.3/§9.5/§8.12；只追加）——
     diagnostics_sink = DiagnosticsQueue()
     kb_registry: KnowledgeBaseRegistry | None = None
     kb_service: KbService | None = None
-    # —— 轮次计费内核半边（Task 4；§5.5/§5.6/设计 §8.3/§11）——
-    # 登录态经 UWORK_KERNEL_BEARER 注入（未注入＝开发/离线透传）；轮登记由
-    # business_pending_reply 承担（§7.2），pending/outbox 落账号 platform.db。
+    # 登录态经 UWORK_KERNEL_BEARER 注入（未注入＝离线透传）；轮登记/outbox 落 platform.db（§7.2）。
     billing = RoundBilling(server_url, auth_state=auth_state)
     app_state_extras: dict[str, Any] = {"billing": billing}
     pending_store: PendingReplyStore | None = None
@@ -143,9 +144,7 @@ def build_app(
         billing_factory = build_billing_middleware_factory(
             billing, pending_store, coordinator, resolver, platform_db
         )
-        # 附件域装配（Task 8；§13.5）：read_attachment 工具＋每轮权限注入
         attachment_assembly = build_attachment_assembly(account_id, platform_db, spaces_manager)
-        # 嵌入工厂＝云嵌入经模型网关（Q-7）；网关凭证接线后替换为网关实例工厂
         kb_registry = KnowledgeBaseRegistry(
             account_dir / "knowledge_bases" / "index",
             default_embedding_factory,
@@ -169,8 +168,7 @@ def build_app(
 
         preference_factory = build_preference_middleware_factory(store)
         guard_factory = build_model_guard_middleware_factory(diagnostics_sink, guard_meta)
-        # T-c08：RAG 挂接（agentic 模式；与记忆中间件同点）——挂接清单内存态，
-        # 会话挂库端点/界面接线由统筹落（§8.13 /v1/kb 面就绪）
+        # T-c08：RAG 挂接（agentic 模式，与记忆中间件同点；界面接线随 /v1/kb 面）
         kb_attachments = SessionKbAttachments()
 
         assert kb_service is not None
@@ -201,6 +199,8 @@ def build_app(
             workspace: Any = None,
         ) -> list[Any]:
             middlewares: list[Any] = []
+            if runtime_assembly is not None and workspace is not None:  # C2：每轮首见会话凭证注入
+                await runtime_assembly.connectors.ensure_session(workspace, agent_id, session_id)
             # 顺序（§8.4/§13.5）：round_timing（outermost，挂起不计）→billing→附件→
             # 空间策略→偏好→模型守卫→RAG；policy 工厂多收 workspace，其余三参
             middlewares.extend(
@@ -233,8 +233,10 @@ def build_app(
             _LOGGER.warning("装配前校验未通过，按已装交集播种：%s", exc.message)
             seeded = assembly_input.build()
         skill_paths = LiveSeedList(str(d) for d in seeded)
+        secrets_store = ConnectorSecretStore()  # C2：主进程推送的内存副本（不落盘）
         connectors = ConnectorRuntime(basedir=account_dir, user_id=account_id,
-                                      default_mcps=LiveSeedList())
+                                      default_mcps=LiveSeedList(),
+                                      secret_fetch=secrets_store.fetch)
         connectors.bootstrap(assembly_input.connector_dirs())  # 坏清单在适配器内记警告
         runtime_assembly = RuntimeAssembly(
             assembly_input, user_id=account_id, basedir=account_dir,
@@ -274,9 +276,7 @@ def build_app(
             ),
             authorization=auth_state.authorization,
         )
-        # —— 轮生命周期启动恢复与 outbox（Task 4；R-6）——
-        # 官方 chat_service 在 lifespan 后才挂 app.state：事件链在 lifespan 就绪后
-        # 启动、反序停止。
+        # 官方 chat_service 在 lifespan 后才挂 app.state：事件链在 lifespan 就绪后启动、反序停止。
         assert pending_store is not None
         assert coordinator is not None
         agent_id_of = agent_id_lookup_of(account_dir)
@@ -295,12 +295,10 @@ def build_app(
         app.add_middleware(PermissionModeWhitelistFilter)
         assert spaces_manager is not None  # 账号运行时必建（上文分支）
         app.include_router(build_spaces_router(spaces_manager))
-        # 记忆注册表全进程单例：Dream 与永久删除共享（spaces_delete 关闭实例）
         memory_registry = MemoryRegistry(account_dir)
         app.include_router(
             build_dream_router(DreamService(memory_registry), spaces_manager)
         )
-        # —— 任务与空间永久删除（Task 17；§8.15 端点组）——
         app.include_router(
             build_spaces_delete_router(
                 account_id=account_id,
@@ -340,7 +338,6 @@ def build_app(
                 bus=message_bus,
             )
         )
-        # 附件域产品面（Task 7；§8.14 附件端点组；装配辅助内聚 builder）
         app.include_router(
             build_attachment_router(
                 account_id=account_id, db_path=account_dir / "platform.db", spaces=spaces_manager
@@ -383,6 +380,9 @@ def build_app(
                                  platform_public_key=platform_public_key)
         app.include_router(build_experts_router(expert_sync))
         assert assembly_input is not None
+        app.include_router(build_connector_secrets_router(
+            secrets_store, connector_dirs=assembly_input.connector_dirs,
+            on_changed=connector_refresh(connectors, assembly_input.connector_dirs)))
         app.include_router(
             build_enable_disable_router(
                 assembly_input,

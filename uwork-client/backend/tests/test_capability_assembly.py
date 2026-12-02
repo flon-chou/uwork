@@ -31,7 +31,7 @@ from uwork_kernel.capability_assembly import (
     build_enable_disable_router,
     skill_name_of,
 )
-from uwork_kernel.connector_directory import ConnectorRuntime
+from uwork_kernel.connector_secrets import ConnectorRuntime
 from uwork_kernel.installer_api import build_installer_router
 from uwork_kernel.installer_core import CapabilityInstaller
 
@@ -160,7 +160,8 @@ async def _runtime(env) -> tuple[RuntimeAssembly, object, LiveSeedList[str]]:
     from agentscope.app.workspace_manager import LocalWorkspaceManager
 
     manager = LocalWorkspaceManager(basedir=str(account_dir), skill_paths=live_skills)
-    connectors = ConnectorRuntime(basedir=account_dir, user_id=ACCOUNT)
+    connectors = ConnectorRuntime(basedir=account_dir, user_id=ACCOUNT,
+                                  secret_fetch=lambda ref: "tok")
     runtime = RuntimeAssembly(AssemblyInput(root, account_dir), user_id=ACCOUNT,
                               basedir=account_dir, skill_paths=live_skills,
                               connectors=connectors, manager=manager)

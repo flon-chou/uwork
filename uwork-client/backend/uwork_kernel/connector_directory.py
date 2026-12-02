@@ -219,15 +219,16 @@ class ConnectorDirectory:
 def build_configs(
     specs: list[ConnectorSpec], *, secret_fetch: SecretFetch | None = None
 ) -> list[StdioMCPConfig | HttpMCPConfig]:
-    """构造官方 MCP 配置；凭证运行时从钥匙串 key_ref 解析（目录内零凭证）。"""
+    """构造官方 MCP 配置（目录内零凭证）。
+
+    ``HttpMCPConfig.headers`` 一律不落凭证：官方 add_mcp 会把静态配置写入工作区
+    ``.mcp``（§1.4 数据根零明文），http 凭证只经 ``runtime_headers`` 在活实例上注入；
+    stdio env 在 spawn 时固定（适用性判定在 ConnectorRuntime）。
+    """
     configs: list[StdioMCPConfig | HttpMCPConfig] = []
     for spec in specs:
-        if secret_fetch is not None:
-            env = {name: secret_fetch(ref) for name, ref in spec.env_key_refs.items()}
-            headers = {name: secret_fetch(ref)
-                       for name, ref in spec.headers_key_refs.items()}
-        else:  # 钥匙串桥未接线（主进程基建位）：不注入占位（运行时补）
-            env, headers = {}, {}
+        env = ({name: secret_fetch(ref) for name, ref in spec.env_key_refs.items()}
+               if secret_fetch is not None else {})
         if spec.mcp_type == "stdio":
             if not spec.command:
                 raise ConnectorError(
@@ -240,8 +241,7 @@ def build_configs(
                 raise ConnectorError(
                     "CONNECTOR_MANIFEST_INVALID", f"{spec.capability_id} http 缺 url")
             configs.append(HttpMCPConfig(
-                type="http_mcp", url=spec.url,
-                headers=headers, timeout=spec.timeout))
+                type="http_mcp", url=spec.url, headers={}, timeout=spec.timeout))
     return configs
 
 

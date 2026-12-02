@@ -4,7 +4,7 @@ import {useState} from 'react';
 import {publishVersion, type Capability, type CapabilityKind, type CapabilityVersion} from '@/api/catalog';
 import ConfirmChange from '@/components/ConfirmChange';
 import MarketChip from '@/components/market/MarketChip';
-import MarketIconTile from '@/components/market/MarketIconTile';
+import CapabilityIcon from '@/components/CapabilityIcon';
 import StatusTag from '@/components/StatusTag';
 import {CapabilityActions, CapabilityDeleteDialog} from '../catalog/VersionActions';
 import {capabilityMeta} from './capabilityMeta';
@@ -76,10 +76,14 @@ export function CapabilityCard({
   return (
     <article className="mk-card" data-kind={capability.kind}>
       <div className="mk-card-head">
-        {/* 图标解析顺序（§3.17）：icon_key → 名称首字符（组件内回退） */}
-        <MarketIconTile
-          iconKey={latest?.capability_json?.icon_key ?? null}
-          name={capability.display_name}
+        {/* 图标单源（§3.17/UI-15）：能力级 icon_key → 版本 icon_key → 品牌 → 类型默认 */}
+        <CapabilityIcon
+          iconKey={capability.icon_key ?? null}
+          versionIconKey={latest?.capability_json?.icon_key ?? null}
+          sourceType={capability.source_type}
+          kind={capability.kind}
+          size={36}
+          className="mk-icon-tile"
         />
         <div className="mk-card-headmain">
           {/* 标题点击进入详情 Drawer；卡片本体不做整卡点击按钮 */}

@@ -1,7 +1,7 @@
 import {fireEvent, render, screen, waitFor} from '@/test/render';
+import {existsSync} from 'node:fs';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import CapabilityIcon from '../CapabilityIcon';
-import MarketIconTile from '../market/MarketIconTile';
 import {resetCapabilityIconCache} from '../capabilityIconRegistry';
 
 const fetchIcon = vi.fn<(iconKey: string) => Promise<string>>();
@@ -89,11 +89,9 @@ describe('CapabilityIcon（单源，A-3/UI-15）', () => {
     expect(resized.style.height).toBe('32px');
   });
 
-  it('MarketIconTile 为 CapabilityIcon 过渡别名：无资产时渲染类型图标而非文字', () => {
-    fetchIcon.mockRejectedValue(new Error('404'));
-    const {container} = render(<MarketIconTile iconKey={null} name="演示技能" />);
-
-    expect(container.querySelector('.anticon-appstore')).not.toBeNull();
-    expect(container.textContent).toBe('');
+  it('MarketIconTile 已删除：图标砖收敛为 CapabilityIcon 单源（无平行兜底）', () => {
+    // UI-15 检索断言：旧图标砖文件不存在（消费方一律经 CapabilityIcon）
+    const legacy = new URL('../market/MarketIconTile.tsx', import.meta.url);
+    expect(existsSync(legacy)).toBe(false);
   });
 });

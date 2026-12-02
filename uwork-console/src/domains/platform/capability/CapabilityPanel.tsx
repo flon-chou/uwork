@@ -1,6 +1,6 @@
 import {SearchOutlined} from '@ant-design/icons';
 import {useQuery} from '@tanstack/react-query';
-import {Alert, Button, Input, Pagination} from 'antd';
+import {Alert, Button, Input, Pagination, theme} from 'antd';
 import {useState} from 'react';
 import {useSearchParams} from 'react-router';
 import {
@@ -10,7 +10,6 @@ import {
 } from '@/api/catalog';
 import {ApiRequestError, formatApiError} from '@/api/http';
 import CapabilityCategoryRail from '@/components/capability/CapabilityCategoryRail';
-import MarketEmpty from '@/components/market/MarketEmpty';
 import MarketScroll from '@/components/market/MarketScroll';
 import MarketSegmented from '@/components/market/MarketSegmented';
 import MarketSkeleton from '@/components/market/MarketSkeleton';
@@ -64,6 +63,7 @@ function isRetryable(cause: unknown) {
 
 export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
   const {resolved} = useThemeMode();
+  const {token} = theme.useToken();
   const [searchParams, setSearchParams] = useSearchParams();
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -175,19 +175,27 @@ export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
                   />
                 ))}
                 {(list.data?.items ?? []).length === 0 && (
-                  filtersActive ? (
-                    <MarketEmpty
-                      title={`无匹配的${meta.label}`}
-                      description="调整关键词或筛选条件后重试"
-                      action={<Button onClick={clearFilters}>清除筛选</Button>}
-                    />
-                  ) : (
-                    <MarketEmpty
-                      title={`暂无${meta.label}`}
-                      description={`点击虚线卡片${meta.createLabel}，发布后在此展示`}
-                      action={<Button onClick={refresh}>刷新</Button>}
-                    />
-                  )
+                  // 空态（D2）：保留新建卡，空目录/筛选无结果均收为栅格内一行弱提示（不叠整行虚线区）
+                  <div
+                    role="status"
+                    style={{
+                      gridColumn: '1 / -1',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: token.marginSM,
+                      color: 'var(--mk-text-tertiary)',
+                      fontSize: token.fontSizeSM,
+                      padding: `${token.paddingSM}px 0`,
+                    }}>
+                    <span>
+                      {filtersActive
+                        ? `无匹配的${meta.label}，调整关键词或筛选条件后重试`
+                        : `暂无${meta.label}；点击上方虚线卡片${meta.createLabel}，发布后在此展示`}
+                    </span>
+                    {filtersActive && (
+                      <Button size="small" onClick={clearFilters}>清除筛选</Button>
+                    )}
+                  </div>
                 )}
               </div>
               {(list.data?.total ?? 0) > PAGE_SIZE && (

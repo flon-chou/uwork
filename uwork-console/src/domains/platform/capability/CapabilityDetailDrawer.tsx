@@ -1,6 +1,7 @@
-import {Button, Descriptions, Space, Table, Tag, Typography, theme} from 'antd';
+import {Button, Descriptions, Flex, Space, Table, Tag, Typography, theme} from 'antd';
 import {useState} from 'react';
 import type {Capability} from '@/api/catalog';
+import CapabilityIcon from '@/components/CapabilityIcon';
 import DetailDrawer from '@/components/DetailDrawer';
 import StatusTag from '@/components/StatusTag';
 import {
@@ -42,7 +43,18 @@ export default function CapabilityDetailDrawer({
   return (
     <DetailDrawer
       open={open}
-      title={`${meta.label}详情 · ${capability.display_name}`}
+      title={(
+        <Flex align="center" gap={token.marginSM}>
+          <CapabilityIcon
+            iconKey={capability.icon_key ?? null}
+            versionIconKey={capability.versions?.[0]?.capability_json?.icon_key ?? null}
+            sourceType={capability.source_type}
+            kind={capability.kind}
+            size={28}
+          />
+          <span>{`${meta.label}详情 · ${capability.display_name}`}</span>
+        </Flex>
+      )}
       onClose={onClose}
       width={720}
       footer={

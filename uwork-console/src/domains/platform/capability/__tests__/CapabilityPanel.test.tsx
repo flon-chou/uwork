@@ -89,7 +89,7 @@ describe('CapabilityPanel', () => {
     renderPanel('plugin');
 
     expect(await screen.findByText(/插件列表加载失败/)).toBeInTheDocument();
-    expect(screen.queryByText('暂无插件')).toBeNull();
+    expect(screen.queryByText(/暂无插件/)).toBeNull();
     expect(screen.queryByText('内部错误原文不得展示')).toBeNull();
   });
 
@@ -101,17 +101,19 @@ describe('CapabilityPanel', () => {
     expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
   });
 
-  it('空态：无筛选给刷新行动钮，有筛选给清除筛选钮', async () => {
+  it('空态（D2）：保留新建卡，空目录/筛选无结果收为栅格内一行弱提示', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {items: [], page: 0, size: 20, total: 0})));
     const {unmount} = renderPanel('plugin');
 
-    expect(await screen.findByText('暂无插件')).toBeInTheDocument();
-    expect(screen.getByText('点击虚线卡片新建插件，发布后在此展示')).toBeInTheDocument();
-    expect(screen.getByRole('button', {name: /刷\s*新/})).toBeInTheDocument();
+    // 空目录：一行弱提示（role=status）；新建卡仍在；不再有整行空态/刷新钮
+    const hint = await screen.findByText(/暂无插件/);
+    expect(hint.closest('[role="status"]')).not.toBeNull();
+    expect(screen.getByRole('button', {name: /新建插件/})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: /刷\s*新/})).toBeNull();
     unmount();
 
     renderPanel('plugin', '/ops/capability-market?pl_status=draft');
-    expect(await screen.findByText('无匹配的插件')).toBeInTheDocument();
+    expect(await screen.findByText(/无匹配的插件/)).toBeInTheDocument();
     expect(screen.getByRole('button', {name: '清除筛选'})).toBeInTheDocument();
   });
 
@@ -131,13 +133,13 @@ describe('CapabilityPanel', () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, {items: [], page: 0, size: 20, total: 0})));
     const {container, unmount} = renderPanel('plugin');
 
-    await screen.findByText('暂无插件');
+    await screen.findByText(/暂无插件/);
     expect(container.querySelector('.mk-search.ant-input-affix-wrapper')).not.toBeNull();
     expect(container.querySelectorAll('.mk-seg')).toHaveLength(2);
     unmount();
 
     const skill = renderPanel('skill');
-    await screen.findByText('暂无技能');
+    await screen.findByText(/暂无技能/);
     expect(skill.container.querySelectorAll('.mk-seg')).toHaveLength(3);
     expect(screen.getByRole('radiogroup', {name: '排序'})).toBeInTheDocument();
   });

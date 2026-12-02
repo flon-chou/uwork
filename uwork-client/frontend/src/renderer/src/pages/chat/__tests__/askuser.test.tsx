@@ -1,19 +1,20 @@
-/** AskUser 问答链（五轮反馈）：卡面交互＋执行链问答行＋组头净执行时长。
+/** AskUser 问答链（五轮反馈）：卡面交互＋执行链回执行行＋链级头。
 
 - AskUserCard：选项按钮组（multi_select 勾选）＋Other 自由文本＋整包一次提交
   （官方协议原子校验，不逐问发送）＋submitting 防重；失败回退＝块保持 pending、
   卡恢复可交互（Chat.tsx revertSubmittedToPending 同形制）。
-- ToolGroup：ask 行「问答 · 首问 header · 等待回答/已回答」（已答凭 tool_result
-  证据收口）；TurnHeader 状态行净执行口径（运行中「已工作 N 分钟」<60s＝不足 1 分钟、
-  ≥60s 向下取整＋本地 1s tick；终态「耗时 M分S秒」定格）。
+- HitlReceipt：已决回执（ask answered／permission allowed|rejected）＝链内原位一等只读行，
+  不归组不折叠；挂起卡在发送框槽（Chat.tsx 承载），不进链。
+- TurnHeader：头像＋名称行常显；链级头仅终态在位（dot＋状态词·耗时＋共享细箭头），
+  忙态不出链级头。
 */
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AskUserCard } from "../AskUserCard";
 import type { AskBlock } from "../model";
-import { ToolGroup, TurnHeader } from "../blocks/ProcessBlocks";
-import type { ChatRound } from "../UWorkChatProvider";
+import { HitlReceipt, ProcessGroup, TurnHeader } from "../blocks/ProcessBlocks";
+import type { ChatRound, ToolBlock } from "../UWorkChatProvider";
 
 const question = {
   question: "选哪个方案？", header: "方案", context: null,
@@ -91,39 +92,65 @@ describe("AskUserCard", () => {
   });
 });
 
-describe("执行链问答行与回合头计时（五轮反馈；六轮分段）", () => {
+describe("执行链回执行行与链级头（五轮反馈；七轮分段）", () => {
   const roundOf = (steps: ChatRound["steps"]): ChatRound => ({
-    key: "chain_1", steps, toolCount: 0,
+    key: "chain_1", steps, executed: 0, failed: 0, lastKind: "tool",
   });
   const headerOf = (workedMs: number, running: boolean, segmentStartedAt: string | null = null) => (
     <TurnHeader lifecycle={running ? "running" : "completed"} running={running} hasProcess
       open={false} onToggle={() => {}} workedMs={workedMs} segmentStartedAt={segmentStartedAt} />
   );
 
-  it("ask 行：pending＝等待回答；answered＝已回答（凭 tool_result 证据）", () => {
-    const { rerender } = render(
-      <ToolGroup round={roundOf([{ kind: "ask", block: ask() }])} />,
-    );
-    // 终态组默认折叠：先展开再断言行内容；行＝标签「问答」＋摘要「首问 header · 等待回答」
-    fireEvent.click(screen.getByRole("button", { name: /问答/ }));
-    expect(screen.getAllByText("问答").length).toBeGreaterThan(0); // 组头＋行标签
-    expect(screen.getByText(/方案 · 等待回答/)).toBeInTheDocument();
-
-    rerender(<ToolGroup round={roundOf([{ kind: "ask", block: ask({ state: "answered" }) }])} />);
+  it("已决回执＝链内原位一等只读行（问答已回答／权限已允许），不归组不折叠", () => {
+    const { rerender } = render(<HitlReceipt kind="ask" block={ask({ state: "answered" })} />);
+    expect(screen.getByText("问答")).toBeInTheDocument();
     expect(screen.getByText(/方案 · 已回答/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+
+    rerender(<HitlReceipt kind="permission" block={{
+      type: "permission", id: "p1", tool_call_id: "t1", permission_request_id: "pr1",
+      title: "执行命令", summary: "执行命令（已脱敏）", risk: "低", scope: "本次",
+      request_digest: "d", state: "allowed", expires_at: null,
+    }} />);
+    expect(screen.getByText("权限确认")).toBeInTheDocument();
+    expect(screen.getByText(/已允许/)).toBeInTheDocument();
   });
 
-  it("回合头终态耗时：秒级「N秒」/「M分S秒」；不足 1 分钟按秒", () => {
+  it("过程组：组头＝状态词＋计数副串；单行组无组头平铺", () => {
+    const toolBlock = (id: string, title: string, state = "success"): ToolBlock => ({
+      type: "tool", id, tool_call_id: id, title, summary: `${title} · /tmp/a.txt`, state,
+      result_summary: "完成",
+    });
+    const { rerender } = render(
+      <ProcessGroup round={roundOf([{ kind: "tool", block: toolBlock("t1", "读取") }])}
+        status="已处理" open onToggle={() => {}} />,
+    );
+    // 单行组无组头：行直接平铺
+    expect(screen.queryByRole("button", { name: /已处理/ })).toBeNull();
+    expect(screen.getByText("读取")).toBeInTheDocument();
+
+    rerender(
+      <ProcessGroup round={{
+        key: "chain_2", executed: 2, failed: 1, lastKind: "tool",
+        steps: [
+          { kind: "tool", block: toolBlock("t1", "读取") },
+          { kind: "tool", block: toolBlock("t2", "写入", "error") },
+        ],
+      }} status="已处理" open onToggle={() => {}} />,
+    );
+    expect(screen.getByRole("button", { name: /已处理/ })).toBeInTheDocument();
+    expect(screen.getByText(/已执行 2/)).toBeInTheDocument();
+    expect(screen.getByText(/失败 1/)).toBeInTheDocument();
+  });
+
+  it("链级头终态耗时：秒级「N秒」/「M分S秒」；忙态不出链级头", () => {
     const { rerender } = render(headerOf(125_000, false));
     expect(screen.getByText(/耗时 2分5秒/)).toBeInTheDocument();
 
     rerender(headerOf(42_000, false));
     expect(screen.getByText(/耗时 42秒/)).toBeInTheDocument();
-  });
 
-  it("运行中本地 tick＝基线＋当前段已耗（segment_started_at 125s+ 段计入分钟）", () => {
-    const started = new Date(Date.now() - 125_000).toISOString();
-    render(headerOf(0, true, started));
-    expect(screen.getByText(/已工作 2 分钟/)).toBeInTheDocument();
+    rerender(headerOf(0, true));
+    expect(screen.queryByText(/耗时/)).toBeNull();
   });
 });

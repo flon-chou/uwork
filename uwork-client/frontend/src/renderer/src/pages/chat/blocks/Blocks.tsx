@@ -1,7 +1,8 @@
 /** 气泡块编排（聊天窗口重设计 Task 12；计划 §14 Step5；设计 §5.3/§12.4/§17）。
 
-- 执行链按段聚合（2026-12-02 六轮反馈，deriveRounds）：思考行/工具组独立折叠、叙事夹间常显，
-  回合头状态行控制过程区显隐；不再使用 Think/ThoughtChain；
+- 执行链按段聚合（2026-12-02 七轮反馈，deriveRounds）：连续 thinking/tool 游程＝过程组
+  （组头＝状态词＋计数副串、组内「深度思考」行），叙事夹间常显，链级头仅终态在位；
+  不再使用 Think/ThoughtChain；
 - 终态提示＝气泡内弱化文字（TerminalBlock/notice），不用 Alert/顶部横幅；
 - 用户消息操作仅复制/重新编辑（icon 按钮，hover/焦点显现）；LLM 回复不渲染操作按钮、
   不渲染「消耗明细」链接（红线）；
@@ -15,9 +16,9 @@ import { CopyOutlined, EditOutlined } from "@ant-design/icons";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownConfig, markdownStreaming } from "../markdownConfig";
 import { terminalUserText } from "../model";
-import type { ChatBlock, ChatItem, TerminalBlock, ThinkingBlock, UserMessageAction } from "../model";
+import type { ChatBlock, ChatItem, TerminalBlock, UserMessageAction } from "../model";
 import { deriveRounds } from "../UWorkChatProvider";
-import { ThinkingRow, ToolGroup, TurnHeader } from "./ProcessBlocks";
+import { groupStatusOf, HitlReceipt, ProcessGroup, TurnHeader } from "./ProcessBlocks";
 import { MessageAttachmentList } from "../AttachmentList";
 import type { MessageAttachmentActions } from "../AttachmentList";
 import type { AttachmentView } from "../../../api";
@@ -223,9 +224,11 @@ export interface AssistantExtras {
   segmentStartedAt?: string | null;
 }
 
-/** 助手消息：回合头＋分段过程区（思考行/工具组折叠、叙事夹间常显）＋终态弱文字。
+/** 助手消息：回合头（头像＋名称常显＋终态链级头）＋过程区（过程组/回执行/叙事）＋终态弱文字。
 
-折叠态只留尾部最终回复与非过程块；运行中过程区自动展开、终态折叠（两级均可手动切换）。
+折叠态只留回合头＋链外最终回复（末组之后的 text 游程）＋终态弱文字/notice；失败轮无正文时
+以终态弱文字如实承载，不虚构答复。忙态不出链级头、链体恒展开，消息末位出「正在思考…」状态行。
+段级开合由显式记录承载（用户显式优先，不被后续帧/running 变化覆盖）。
 ``attachmentActions`` 供 flat 位附件块渲染（五轮反馈：附件分支不再落空 UnsupportedBlockView）。
 */
 export function AssistantMessageView({ item, extras, attachmentActions }: {
@@ -241,29 +244,33 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
   // 活跃 lifecycle 且尚无可见块（发送后占位期）：三点脉冲即时反馈（Item 4，2026-12-01 整改轮）
   const showTyping = running && item.blocks.length === 0;
   const segments = deriveRounds(item.blocks);
-  let lastProcess = -1;
+  // 末组下标（尾组）：组头状态词与段级默认开合的判据
+  let lastGroupIndex = -1;
   segments.forEach((segment, index) => {
-    if (segment.kind === "thinking" || segment.kind === "tools") lastProcess = index;
+    if (segment.kind === "group") lastGroupIndex = index;
   });
-  const hasTail = segments.some((segment, index) =>
-    index > lastProcess && (segment.kind === "text" || segment.kind === "flat"));
-  const [processOpen, setProcessOpen] = useState(running);
-  useEffect(() => {
-    setProcessOpen(running); // 运行中展开、收口与终态折叠（§5.3）
-  }, [running]);
-  // 无尾部内容时过程区保持可见（纯思考轮收口后不剩空白消息）
-  const showProcess = processOpen || !hasTail;
+  // 链级折叠：忙态恒展开；终态默认收起（用户显式展开优先）
+  const [chainOpen, setChainOpen] = useState(false);
+  const chainVisible = running || chainOpen;
+  // 段级开合：仅记录用户显式操作（键＝组 key），缺省按「忙态且末组展开、历史组收起」
+  const [groupOpenState, setGroupOpenState] = useState<Record<string, boolean>>({});
+  const toggleGroup = (key: string, next: boolean): void => {
+    setGroupOpenState((prev) => ({ ...prev, [key]: next }));
+  };
   return (
     <div className="uw-chat-assistant-blocks" data-lifecycle={item.lifecycle} aria-busy={running}>
       <TurnHeader
         lifecycle={item.lifecycle}
         running={running}
-        hasProcess={lastProcess >= 0}
-        open={showProcess}
-        onToggle={() => setProcessOpen((prev) => !prev)}
+        hasProcess={lastGroupIndex >= 0}
+        open={chainVisible}
+        onToggle={() => setChainOpen((prev) => !prev)}
         workedMs={extras?.workedMs}
         segmentStartedAt={extras?.segmentStartedAt ?? null}
       />
+      {!running && !chainOpen && lastGroupIndex >= 0 && (
+        <div className="uw-chat-chain-divider" aria-hidden="true" />
+      )}
       {showTyping && (
         <span className="uw-chat-typing" role="status" aria-label="正在生成回复">
           <span /><span /><span />
@@ -278,8 +285,8 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
           );
         }
         if (segment.kind === "text") {
-          // 中间叙事仅过程展开时可见；尾部最终回复常显
-          if (!showProcess && index <= lastProcess) return null;
+          // 中间叙事仅过程展开时可见；末组之后的 text 游程＝链外最终回复，常显
+          if (!chainVisible && index <= lastGroupIndex) return null;
           const block = segment.block;
           if (block.type !== "text") return null;
           return (
@@ -288,15 +295,26 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
             </div>
           );
         }
-        if (!showProcess) return null;
-        if (segment.kind === "thinking") {
-          return <ThinkingRow key={segment.key} blocks={segment.blocks as ThinkingBlock[]} />;
+        if (!chainVisible) return null;
+        if (segment.kind === "hitl") {
+          const kind = segment.block.type === "ask" ? "ask" : "permission";
+          return <HitlReceipt key={segment.block.id ?? index} kind={kind} block={segment.block} />;
         }
+        const isTail = index === lastGroupIndex;
+        const status = groupStatusOf({
+          busy: running,
+          isTail,
+          lifecycle: item.lifecycle,
+          lastKind: segment.round.lastKind,
+        });
+        const open = groupOpenState[segment.round.key] ?? (running && isTail);
         return (
-          <ToolGroup
+          <ProcessGroup
             key={segment.round.key}
             round={segment.round}
-            defaultOpen={running && index === lastProcess}
+            status={status}
+            open={open}
+            onToggle={() => toggleGroup(segment.round.key, !open)}
           />
         );
       })}
@@ -304,6 +322,12 @@ export function AssistantMessageView({ item, extras, attachmentActions }: {
         <Typography.Text type="secondary" className="uw-chat-terminal" role="status">
           {terminalFromMessage}
         </Typography.Text>
+      )}
+      {running && !showTyping && (
+        <span className="uw-chat-chain-status" role="status" aria-label="正在思考">
+          <span className="uw-chat-turn-dot is-running" aria-hidden="true" />
+          <span>正在思考…</span>
+        </span>
       )}
     </div>
   );

@@ -142,6 +142,8 @@ const uworkStub: Window["uwork"] = {
     install: () => ok({}),
     uninstall: () => ok({}),
     setEnabled: () => ok({}),
+    // D10a：能力资产图标（无资产＝回退类型默认）
+    iconDataUrl: () => Promise.resolve(null),
     secrets: {
       list: () => ok({ connectors: [] }),
       set: () => ok({ status: "configured" }),

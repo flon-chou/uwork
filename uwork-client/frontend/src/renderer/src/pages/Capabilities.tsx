@@ -1,6 +1,6 @@
 import { ApiOutlined, AppstoreOutlined, SearchOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { App as AntdApp, Button, Input, Segmented, Typography } from "antd";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { capabilityOriginLabel } from "../copy/labels";
 import { formatDateTime } from "../format/datetime";
@@ -29,17 +29,75 @@ const KINDS = [
 ];
 const KIND_LABEL: Record<string, string> = { plugin: "插件", skill: "技能", connector: "连接器" };
 
-/** 类型默认图标（D1：与管理端 capabilityMeta 同源；icon_key 资产读取面未接渲染层桥时兜底，禁文字图标）。 */
+/** 类型默认图标（D1 兜底层：与管理端 capabilityMeta 同源；禁文字图标）。 */
 const KIND_ICON: Record<string, ReactNode> = {
   plugin: <AppstoreOutlined />,
   skill: <ThunderboltOutlined />,
   connector: <ApiOutlined />,
 };
 
-function CapabilityIconMark({ kind, className }: { kind: string; className: string }) {
+/** 资产图标键解析（管理端同源口径）：能力级 icon_key → 版本 capability_json.icon_key。 */
+export function capabilityIconKey(item: CapabilityMarketItem): string | null {
+  if (typeof item.icon_key === "string" && item.icon_key !== "") return item.icon_key;
+  const manifest = item.versions[0]?.capability_json;
+  const versionKey = manifest?.["icon_key"];
+  return typeof versionKey === "string" && versionKey !== "" ? versionKey : null;
+}
+
+/** 图标资产缓存（渲染层内存；键 → 数据 URL），同键不重复取数。 */
+const iconDataUrlCache = new Map<string, string>();
+/** 渲染层缓存上限（超限淘汰最早条目，避免长会话无限增长）。 */
+const ICON_CACHE_LIMIT = 64;
+
+function cacheIconDataUrl(iconKey: string, dataUrl: string): void {
+  if (iconDataUrlCache.size >= ICON_CACHE_LIMIT) {
+    const oldest = iconDataUrlCache.keys().next().value;
+    if (oldest !== undefined) iconDataUrlCache.delete(oldest);
+  }
+  iconDataUrlCache.set(iconKey, dataUrl);
+}
+
+/** 取资产图标数据 URL（主进程持登录态读云端读取面）；无键/失败＝null（回退类型默认）。 */
+function useIconDataUrl(iconKey: string | null): string | null {
+  const [dataUrl, setDataUrl] = useState<string | null>(
+    iconKey === null ? null : iconDataUrlCache.get(iconKey) ?? null);
+  useEffect(() => {
+    if (iconKey === null) {
+      setDataUrl(null);
+      return;
+    }
+    const cached = iconDataUrlCache.get(iconKey);
+    if (cached !== undefined) {
+      setDataUrl(cached);
+      return;
+    }
+    let alive = true;
+    void (async () => {
+      try {
+        const url = await window.uwork.capabilities.iconDataUrl(iconKey);
+        if (typeof url !== "string" || !url.startsWith("data:image/")) return;
+        cacheIconDataUrl(iconKey, url);
+        if (alive) setDataUrl(url);
+      } catch {
+        // 取图失败（桥不可用/网络异常）：回退类型默认图标，不静默破图
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [iconKey]);
+  return dataUrl;
+}
+
+function CapabilityIconMark({ item, className }: { item: CapabilityMarketItem; className: string }) {
+  const dataUrl = useIconDataUrl(capabilityIconKey(item));
   return (
     <span className={className} aria-hidden="true">
-      {KIND_ICON[kind] ?? <AppstoreOutlined />}
+      {dataUrl === null
+        ? (KIND_ICON[item.kind] ?? <AppstoreOutlined />)
+        : <img src={dataUrl} alt="" draggable={false}
+          /* style-dynamic：资产图标铺满图标砖 */
+          style={{width: "100%", height: "100%", objectFit: "contain", borderRadius: "inherit"}} />}
     </span>
   );
 }
@@ -157,7 +215,7 @@ function CapabilitiesView() {
             return (
               <article key={item.capability_id} className="uw-market-card" data-testid="market-card">
                 <div className="uw-market-card-head">
-                  <CapabilityIconMark kind={item.kind} className="uw-market-card-icon" />
+                  <CapabilityIconMark item={item} className="uw-market-card-icon" />
                   <div className="uw-market-card-headtext">
                     <CardTitleButton onClick={() => setDetail(item)}>{item.display_name}</CardTitleButton>
                     <div className="uw-market-chips">
@@ -219,7 +277,7 @@ function CapabilityDetail({ item }: { item: CapabilityMarketItem }) {
   return (
     <div className="uw-market-detail">
       <div className="uw-market-detail-head">
-        <CapabilityIconMark kind={item.kind} className="uw-market-card-icon uw-market-detail-icon" />
+        <CapabilityIconMark item={item} className="uw-market-card-icon uw-market-detail-icon" />
         <div className="uw-market-chips">
           <span className="uw-market-chip uw-market-chip-kind">{KIND_LABEL[item.kind] ?? item.kind}</span>
           <span className="uw-market-chip uw-market-chip-neutral">{capabilityOriginLabel(item.source_type ?? "marketplace")}</span>

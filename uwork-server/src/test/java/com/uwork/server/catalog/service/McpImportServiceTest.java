@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -290,5 +291,90 @@ class McpImportServiceTest {
     /** 包内零密钥明文：不出现值字段或 Bearer 令牌字面量。 */
     private static void assertNoSecretValue(String manifest) {
         assertThat(manifest).doesNotContain("\"value\"").doesNotContain("Bearer sk-");
+    }
+
+    // ---- SEC2：B2-server 前缀与 m1 图标注册入事务 ----
+
+    @Test
+    void customHeaderPrefixPreservedInManifest() {
+        Map<String, Object> result = importManual(Map.of(
+                "transport", "http", "display_name", "前缀MCP",
+                "url", "https://mcp.example.com/mcp", "auth_type", "custom-header",
+                "credential_keys", List.of(Map.of(
+                        "key", "API_TOKEN", "name", "X-Api-Key", "prefix", "Token "))));
+        String capabilityId = succeeded(result);
+        String manifest = entryOf(capabilityId, "connector.json");
+        assertThat(manifest).contains("\"prefix\":\"Token \"");
+    }
+
+    @Test
+    void crlfPrefixRejected() {
+        Map<String, Object> result = importManual(Map.of(
+                "transport", "http", "display_name", "坏前缀MCP",
+                "url", "https://mcp.example.com/mcp", "auth_type", "custom-header",
+                "credential_keys", List.of(Map.of(
+                        "key", "API_TOKEN", "name", "X-Api-Key", "prefix", "Bad\r\nInjected: 1"))));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> row = (Map<String, Object>) items(result).get(0);
+        assertThat(row.get("error_code"))
+                .isEqualTo(ApiError.CAPABILITY_CONNECTOR_CONFIG_INVALID);
+    }
+
+    @Test
+    void stdioPrefixCleared() {
+        Map<String, Object> result = importManual(Map.of(
+                "transport", "stdio", "display_name", "stdio前缀MCP",
+                "command", "npx", "env_keys", List.of("API_KEY"),
+                "credential_keys", List.of(Map.of(
+                        "key", "API_KEY", "name", "API_KEY", "prefix", "Token "))));
+        String capabilityId = succeeded(result);
+        // stdio 无 header 语义：prefix 置空，不把 header 前缀写进清单
+        String manifest = entryOf(capabilityId, "connector.json");
+        assertThat(manifest).contains("\"prefix\":\"\"");
+        assertThat(manifest).doesNotContain("Token ");
+    }
+
+    @Test
+    void modelscopeIconRegisteredInsideConnectorTransaction() throws Exception {
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 1};
+        when(gateway.authorityConfig("org/demo-mcp")).thenReturn(
+                new ModelScopeMcpGateway.McpAuthorityConfig(
+                        "org/demo-mcp", "npx", List.of("-y", "demo"), List.of()));
+        when(gateway.iconUrl("org/demo-mcp")).thenReturn("https://cdn.example.invalid/mcp.png");
+        when(sourceHttp.getBytes("https://cdn.example.invalid/mcp.png")).thenReturn(png);
+        when(icons.registerSynced(png)).thenReturn("icon-in-tx-01");
+
+        Map<String, Object> result = service.importModelScopeMcp(ACTOR, "key-ms-tx",
+                List.of(Map.of("publisher", "org/demo-mcp")), null);
+
+        succeeded(result);
+        // 图标注册在能力建行同一事务内（先 register 后 insert；回滚由事务同步器删文件）
+        var order = inOrder(icons, capabilities);
+        order.verify(icons).registerSynced(png);
+        order.verify(capabilities).insertCapability(any());
+    }
+
+    @Test
+    void modelscopeIconRegistrationFailureWarnsButSucceeds() {
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 1};
+        when(gateway.authorityConfig("org/demo-mcp")).thenReturn(
+                new ModelScopeMcpGateway.McpAuthorityConfig(
+                        "org/demo-mcp", "npx", List.of("-y", "demo"), List.of()));
+        when(gateway.iconUrl("org/demo-mcp")).thenReturn("https://cdn.example.invalid/mcp.png");
+        when(sourceHttp.getBytes("https://cdn.example.invalid/mcp.png")).thenReturn(png);
+        when(icons.registerSynced(png)).thenThrow(new IllegalArgumentException("bad icon"));
+
+        Map<String, Object> result = service.importModelScopeMcp(ACTOR, "key-ms-badreg",
+                List.of(Map.of("publisher", "org/demo-mcp")), null);
+
+        String capabilityId = succeeded(result);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> row = (Map<String, Object>) items(result).get(0);
+        assertThat(String.valueOf(row.get("warning"))).contains("图标登记失败");
+        ArgumentCaptor<com.uwork.server.catalog.model.CapabilityDO> inserted =
+                ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().iconKey()).isNull();
+        assertThat(entryOf(capabilityId, "capability.json")).doesNotContain("icon_key");
     }
 }

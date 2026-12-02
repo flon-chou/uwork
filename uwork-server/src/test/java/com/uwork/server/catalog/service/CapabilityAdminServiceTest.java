@@ -44,14 +44,16 @@ class CapabilityAdminServiceTest {
             new CapabilityCategoryService(categoryStore, mock(AuditPort.class));
     private final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
     private final ArtifactStore store = mock(ArtifactStore.class);
+    private final ArtifactScanner scanner = mock(ArtifactScanner.class);
+    private final ArtifactSigner signer = mock(ArtifactSigner.class);
     private final CapabilityIconRegistry icons = mock(CapabilityIconRegistry.class);
     private final SkillDraftStore drafts = mock(SkillDraftStore.class);
     private final CapabilityAdminService service = new CapabilityAdminService(
             capabilities,
             tx,
             store,
-            mock(ArtifactScanner.class),
-            mock(ArtifactSigner.class),
+            scanner,
+            signer,
             audit,
             ClockHolder.system(),
             new ObjectMapper(),
@@ -311,5 +313,45 @@ class CapabilityAdminServiceTest {
         public void updateStatus(String code, String status) {
             throw new UnsupportedOperationException();
         }
+    }
+
+    // ---- SEC2/M5：同版本重传竞态与锁内补偿 ----
+
+    @Test
+    void sameVersionReuploadRejectedBeforeStore() throws Exception {
+        when(capabilities.findCapability(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.findCapabilityForUpdate(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.versionExists(CAPABILITY_ID, "1.0.0")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.uploadBytes(
+                CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_VERSION_EXISTS));
+        // 输家在建行前即被拒：绝不触碰赢家已落盘的归档
+        verify(store, never()).store(any(), any(), any());
+        verify(store, never()).delete(any());
+    }
+
+    @Test
+    void uploadInsertFailureCompensatesArchiveInsideLockedTx() throws Exception {
+        when(capabilities.findCapability(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.findCapabilityForUpdate(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.versionExists(CAPABILITY_ID, "1.0.0")).thenReturn(false);
+        when(scanner.scan(any(), any())).thenReturn(
+                new ArtifactScanner.ScanResult("{}", 1, 8, false));
+        when(signer.signDigest(any())).thenReturn("sig");
+        when(store.store(CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
+                .thenReturn("artifact/v1.zip");
+        doThrow(new IllegalStateException("db down")).when(capabilities).insertVersion(any());
+
+        assertThatThrownBy(() -> service.uploadBytes(
+                CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
+                .isInstanceOf(IllegalStateException.class);
+        // 持锁事务内补偿删除自写归档（行未提交）
+        verify(store).delete("artifact/v1.zip");
     }
 }

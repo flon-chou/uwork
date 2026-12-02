@@ -59,6 +59,7 @@ public class CapabilityIconService {
             Set.of("http://www.w3.org/2000/svg", "");
     private static final String XLINK_NS = "http://www.w3.org/1999/xlink";
     private static final String XMLNS_NS = "http://www.w3.org/2000/xmlns/";
+    private static final String XML_NS = "http://www.w3.org/XML/1998/namespace";
 
     /** SVG 元素白名单（结构/图形/文字/渐变/裁剪；禁 script/style/image/foreignObject/a/animate 等）。 */
     private static final Set<String> SVG_ELEMENTS = Set.of(
@@ -82,6 +83,7 @@ public class CapabilityIconService {
             "text-anchor", "dominant-baseline", "alignment-baseline",
             "font-family", "font-size", "font-weight", "font-style",
             "letter-spacing", "word-spacing", "vector-effect", "shape-rendering",
+            "paint-order", "font-variant",
             "display", "visibility", "role", "aria-hidden", "aria-label");
 
     /**
@@ -323,6 +325,21 @@ public class CapabilityIconService {
                 throw invalid("SVG 命名空间声明不被允许：" + value);
             }
             return;
+        }
+        if (XML_NS.equals(namespace)) {
+            // SEC2/m3：标准 XML 命名空间只放行安全属性——xml:space 取 default/preserve，
+            // xml:lang 为语言声明；xml:base 等可改变外部解析语义的属性仍拒
+            if ("space".equals(localName)) {
+                String trimmed = value.trim();
+                if (!trimmed.equals("default") && !trimmed.equals("preserve")) {
+                    throw invalid("SVG xml:space 取值非法：" + value);
+                }
+                return;
+            }
+            if ("lang".equals(localName)) {
+                return;
+            }
+            throw invalid("SVG 含不允许的 XML 命名空间属性：" + attribute.getNodeName());
         }
         String lower = localName.toLowerCase(Locale.ROOT);
         if (lower.startsWith("on")) {

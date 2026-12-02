@@ -530,6 +530,26 @@ class CapabilityConnectorImportIT extends ItBase {
         throw new IllegalStateException("包内缺入口文件：" + entryName);
     }
 
+    /** SEC2/m1：重复导入在事务内失败回滚——本次尝试注册的图标行/文件无残留。 */
+    @Test
+    void failedDuplicateImportLeavesNoIconResidue() throws Exception {
+        importOk("it-mcp-icon-a", "org/demo-mcp", "演示MCP图标");
+        Integer before = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_icon", Integer.class);
+        // 同来源再导入：图标已下载并（在同一事务内）注册，建行终态失败 → 回滚不新增图标行
+        mvc.perform(post("/api/v1/admin/capabilities/external/connectors/modelscope/import")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .header("Idempotency-Key", "it-mcp-icon-b")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"publisher\":\"org/demo-mcp\"}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].error_code")
+                        .value("CAPABILITY_EXTERNAL_DUPLICATE"));
+        Integer after = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_icon", Integer.class);
+        assertThat(after).isEqualTo(before);
+    }
+
     private void importOk(String key, String publisher, String displayName) throws Exception {
         mvc.perform(post("/api/v1/admin/capabilities/external/connectors/modelscope/import")
                         .header("Authorization", ItAccounts.bearer(operatorToken))

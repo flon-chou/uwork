@@ -230,8 +230,8 @@ public class McpImportService {
             String displayName = item.get("display_name") != null
                     && !String.valueOf(item.get("display_name")).isBlank()
                     ? String.valueOf(item.get("display_name")) : publisher;
-            // 图标（§1.5 B-5/D4）：FromSiteIcon 下载落本地注册表→icon_key；失败/缺失仅 warning
-            String iconKey = null;
+            // 图标（§1.5 B-5/D4）：只在此处**下载**（网络在事务外）；注册随建行事务（SEC2/m1）
+            byte[] iconBytes = null;
             String iconWarning = null;
             try {
                 String iconUrl = gateway.iconUrl(publisher);
@@ -240,11 +240,13 @@ public class McpImportService {
                 } else if (!CapabilitySyncService.isHttpUrl(iconUrl)) {
                     iconWarning = "上游图标地址非法（仅接受 http(s)），icon_key 缺省";
                 } else {
-                    iconKey = icons.registerSynced(sourceHttp.getBytes(iconUrl));
+                    iconBytes = sourceHttp.getBytes(iconUrl);
                 }
             } catch (RuntimeException e) {
                 iconWarning = "上游图标下载失败，icon_key 缺省：" + e.getMessage();
             }
+            java.util.concurrent.atomic.AtomicReference<String> registryWarning =
+                    new java.util.concurrent.atomic.AtomicReference<>();
             // connector.json 只写非敏感键与 key_ref（零密钥明文；name→key_ref 映射＋键元数据）
             List<CapabilityExternalDtos.ConnectorCredentialKey> credentialKeys =
                     credentialKeys(envKeys, "stdio", "none", null);
@@ -261,7 +263,10 @@ public class McpImportService {
             source.put("url", "https://www.modelscope.cn/mcps/" + publisher);
             registerConnector(capabilityId, "modelscope", displayName, source,
                     "modelscope", "mcp/" + publisher, "1.0.0", connectorManifest,
-                    iconKey, categoryCode);
+                    iconBytes, categoryCode, registryWarning);
+            if (iconWarning == null) {
+                iconWarning = registryWarning.get();
+            }
             audit.write(
                     "admin.capability.external.mcp_imported",
                     "capability",
@@ -333,7 +338,7 @@ public class McpImportService {
             // 非空；来源归属只落 business_capability 行 source_type='mcp'，external_id 为 NULL）
             Map<String, Object> source = Map.of();
             registerConnector(capabilityId, "mcp", displayName, source,
-                    "mcp", null, "1.0.0", connectorManifest, null, categoryCode);
+                    "mcp", null, "1.0.0", connectorManifest, null, categoryCode, null);
             audit.write(
                     "admin.capability.external.mcp_imported",
                     "capability",
@@ -367,12 +372,25 @@ public class McpImportService {
             String sourceExternalId,
             String version,
             Map<String, Object> connectorManifest,
-            String iconKey,
-            String categoryCode) {
-        byte[] packageBytes = packageBuilder.connector(
-                capabilityId, version, displayName, iconKey,
-                source, List.of(), connectorManifest);
+            byte[] iconBytes,
+            String categoryCode,
+            java.util.concurrent.atomic.AtomicReference<String> iconWarning) {
         tx.execute(status -> {
+            // m1：图标注册与能力建行同事务——回滚时图标行回滚、文件经事务同步器删除；
+            // 登记失败仅降级为 warning（图标可选），不阻断导入
+            String iconKey = null;
+            if (iconBytes != null) {
+                try {
+                    iconKey = icons.registerSynced(iconBytes);
+                } catch (RuntimeException e) {
+                    if (iconWarning != null) {
+                        iconWarning.set("上游图标登记失败，icon_key 缺省：" + e.getMessage());
+                    }
+                }
+            }
+            byte[] packageBytes = packageBuilder.connector(
+                    capabilityId, version, displayName, iconKey,
+                    source, List.of(), connectorManifest);
             CapabilityDO capability = new CapabilityDO(
                     capabilityId,
                     "connector",
@@ -425,10 +443,15 @@ public class McpImportService {
                 }
                 String key = text(node.get("key"));
                 String name = text(node.get("name"));
+                String prefix = text(node.get("prefix"));
+                // B2-server：prefix 仅 http 声明使用；拒绝换行/超长（CRLF 注入防护），stdio 置空
+                if (prefix.contains("\r") || prefix.contains("\n") || prefix.length() > 32) {
+                    throw configInvalid("credential_keys.prefix 非法：" + key);
+                }
                 byKey.put(key, new CapabilityExternalDtos.ConnectorCredentialKey(
                         key, name.isBlank() ? key : name, text(node.get("description")),
                         flag(node.get("isRequired")), flag(node.get("isSecret")),
-                        text(node.get("prefix"))));
+                        stdio ? "" : prefix));
             }
         }
         validateCredentialKeys(List.copyOf(byKey.keySet()));

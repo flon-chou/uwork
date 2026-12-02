@@ -1,13 +1,27 @@
 // 技能导入弹窗（§7.4 Task 16）：支持含 SKILL.md 的 .zip 包（服务端解析建草稿）与单个 SKILL.md
 // （客户端解析 frontmatter 预览后调 skills/draft 建草稿）；导入成功跳编辑器。文件 ≤100MB。
+// 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条按阶段右对齐。
 
 import {InboxOutlined, ReloadOutlined} from '@ant-design/icons';
-import {App, Button, Card, Flex, Modal, Spin, Tag, Typography, Upload, theme} from 'antd';
-import {useState} from 'react';
+import {
+  App,
+  Button,
+  Flex,
+  Modal,
+  Spin,
+  Typography,
+  Upload,
+  theme,
+  type GlobalToken,
+} from 'antd';
+import {useState, type CSSProperties, type ReactNode} from 'react';
 import {ApiRequestError} from '@/api/http';
 import {capabilityErrorText, createSkillDraft, importSkillZip} from '@/api/catalog';
 import CategorySelect from '@/components/capability/CategorySelect';
+import MarketChip from '@/components/market/MarketChip';
+import {useThemeMode} from '@/theme/ThemeProvider';
 import {parseSkillMd, type ParsedSkill} from './skillParser';
+import '@/theme/market.css';
 
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
 type Stage = 'idle' | 'parsing' | 'parsed' | 'importing';
@@ -16,6 +30,38 @@ function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
+function sectionCard(token: GlobalToken): CSSProperties {
+  return {
+    background: 'var(--mk-bg-container)',
+    border: '1px solid var(--mk-border-subtle)',
+    borderRadius: 14,
+    padding: token.padding,
+    marginBottom: token.marginMD,
+  };
+}
+
+/** 元数据键值行（标签定宽、值对齐；键名小字次要）。 */
+function MetaRow({label, children}: {label: string; children: ReactNode}) {
+  const {token} = theme.useToken();
+  return (
+    <Flex align="flex-start" gap={token.marginXS}>
+      <span
+        style={{
+          flexShrink: 0,
+          flexBasis: token.controlHeightLG * 2.4,
+          color: 'var(--mk-text-tertiary)',
+          fontSize: token.fontSizeSM,
+        }}>
+        {label}
+      </span>
+      <span style={{minWidth: 0, color: 'var(--mk-text-primary)', fontSize: token.fontSizeSM}}>
+        {children}
+      </span>
+    </Flex>
+  );
 }
 
 /** 导入 Skill：.md 客户端解析预览，.zip 交服务端解析；成功后回调新能力 ID 供跳转编辑器。 */
@@ -29,6 +75,7 @@ export default function SkillImportModal({
   onImported: (capabilityId: string) => void;
 }) {
   const {token} = theme.useToken();
+  const {resolved} = useThemeMode();
   const {message} = App.useApp();
   const [stage, setStage] = useState<Stage>('idle');
   const [busy, setBusy] = useState(false);
@@ -131,10 +178,51 @@ export default function SkillImportModal({
   };
 
   const isZip = selectedFile !== null && selectedFile.name.toLowerCase().endsWith('.zip');
+  const uploading = stage === 'importing' && isZip;
+
+  const footer: ReactNode = (
+    <Flex justify="flex-end" gap={token.marginSM}>
+      {stage === 'parsed' && parsed ? (
+        <>
+          <Button onClick={close}>取消</Button>
+          <Button type="primary" loading={busy} onClick={() => void confirmMd()}>
+            确认导入并创建草稿
+          </Button>
+        </>
+      ) : isZip ? (
+        <>
+          <Button onClick={reset} disabled={uploading}>重新选择</Button>
+          <Button type="primary" loading={uploading} onClick={() => void confirmZip()}>
+            确认导入
+          </Button>
+        </>
+      ) : (
+        <Button onClick={close}>取消</Button>
+      )}
+    </Flex>
+  );
 
   return (
-    <Modal title="导入已有 Skill" open={open} onCancel={close} footer={null} width={600} destroyOnHidden>
-      <Flex vertical gap={token.marginSM}>
+    <Modal
+      title="导入已有 Skill"
+      open={open}
+      onCancel={close}
+      width={600}
+      destroyOnHidden
+      centered
+      footer={footer}
+      modalRender={node => <div data-mk-theme={resolved}>{node}</div>}
+      styles={{
+        container: {
+          background: 'var(--mk-bg-elevated)',
+          border: '1px solid var(--mk-border-default)',
+          boxShadow: token.boxShadowSecondary,
+        },
+      }}>
+      <section style={sectionCard(token)}>
+        <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM, marginBottom: token.marginSM}}>
+          选择文件
+        </div>
         <Upload.Dragger
           accept=".zip,.md"
           multiple={false}
@@ -155,101 +243,93 @@ export default function SkillImportModal({
             文件大小限制：≤ {formatSize(MAX_FILE_SIZE)}
           </Typography.Text>
         </Upload.Dragger>
+        {stage === 'parsing' && (
+          <Flex align="center" gap={token.marginSM} style={{marginTop: token.marginSM}}>
+            <Spin size="small" />
+            <span style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
+              正在解析 SKILL.md…
+            </span>
+          </Flex>
+        )}
+        {uploading && (
+          <Flex align="center" gap={token.marginSM} style={{marginTop: token.marginSM}}>
+            <Spin size="small" />
+            <span style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
+              正在上传并解析 .zip 包…
+            </span>
+          </Flex>
+        )}
+      </section>
 
-        {/* 批次补录分类（.md 预览与 .zip 确认共用；留空＝未分类） */}
-        {(isZip || stage === 'parsed') && (
+      {/* 批次补录分类（.md 预览与 .zip 确认共用；留空＝未分类） */}
+      {(isZip || stage === 'parsed') && (
+        <section style={sectionCard(token)}>
           <Flex align="center" gap={token.marginSM}>
-            <Typography.Text type="secondary" style={{flexShrink: 0}}>
+            <span style={{flexShrink: 0, color: 'var(--mk-text-secondary)', fontSize: token.fontSize}}>
               能力类别
-            </Typography.Text>
+            </span>
             <div style={{flex: 1}}>
               <CategorySelect kind="skill" value={category} onChange={setCategory} />
             </div>
           </Flex>
-        )}
+        </section>
+      )}
 
-        {stage === 'parsing' && (
-          <Flex align="center" gap={token.marginSM}>
-            <Spin size="small" />
-            <Typography.Text type="secondary">正在解析 SKILL.md…</Typography.Text>
+      {stage === 'parsed' && parsed && (
+        <section style={sectionCard(token)}>
+          <Flex align="center" justify="space-between" style={{marginBottom: token.marginSM}}>
+            <span style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
+              检测到 SKILL.md 元数据
+            </span>
+            <Button type="link" size="small" icon={<ReloadOutlined />} onClick={reset}>
+              重新选择
+            </Button>
           </Flex>
-        )}
-
-        {stage === 'parsed' && parsed && (
-          <Card
-            size="small"
-            title={
-              <Flex align="center" justify="space-between">
-                <span>检测到 SKILL.md 元数据</span>
-                <Button type="link" size="small" icon={<ReloadOutlined />} onClick={reset}>
-                  重新选择
-                </Button>
-              </Flex>
-            }>
-            <Flex vertical gap={token.marginXS}>
-              <Typography.Text>
-                name：{parsed.name ?? <Typography.Text type="secondary">未提供</Typography.Text>}
-              </Typography.Text>
-              <Typography.Text>
-                display-name：
-                {parsed.displayName ?? <Typography.Text type="secondary">未提供</Typography.Text>}
-              </Typography.Text>
-              <Typography.Text>
-                description：
-                {parsed.description ?? <Typography.Text type="secondary">未提供</Typography.Text>}
-              </Typography.Text>
-              <Typography.Text>
-                version：{parsed.version ?? <Typography.Text type="secondary">未提供</Typography.Text>}
-              </Typography.Text>
-              <Flex align="center" gap={token.marginXS} wrap>
-                <Typography.Text>tags：</Typography.Text>
-                {parsed.tags && parsed.tags.length > 0 ? (
-                  parsed.tags.map(tag => <Tag key={tag}>{tag}</Tag>)
-                ) : (
-                  <Typography.Text type="secondary">未提供</Typography.Text>
-                )}
-              </Flex>
-              {!parsed.name && (
-                <Typography.Text type="warning">
-                  未检测到 frontmatter 的 name，请导入后在编辑器中补充（发布前必须包含 frontmatter 与 name）。
-                </Typography.Text>
+          <Flex vertical gap={token.marginXS}>
+            <MetaRow label="name">
+              {parsed.name ?? <span style={{color: 'var(--mk-text-tertiary)'}}>未提供</span>}
+            </MetaRow>
+            <MetaRow label="display-name">
+              {parsed.displayName ?? <span style={{color: 'var(--mk-text-tertiary)'}}>未提供</span>}
+            </MetaRow>
+            <MetaRow label="description">
+              {parsed.description ?? <span style={{color: 'var(--mk-text-tertiary)'}}>未提供</span>}
+            </MetaRow>
+            <MetaRow label="version">
+              {parsed.version ?? <span style={{color: 'var(--mk-text-tertiary)'}}>未提供</span>}
+            </MetaRow>
+            <MetaRow label="tags">
+              {parsed.tags && parsed.tags.length > 0 ? (
+                <Flex align="center" gap={token.marginXXS} wrap>
+                  {parsed.tags.map(tag => <MarketChip key={tag}>{tag}</MarketChip>)}
+                </Flex>
+              ) : (
+                <span style={{color: 'var(--mk-text-tertiary)'}}>未提供</span>
               )}
-            </Flex>
-            <Flex justify="flex-end" gap={token.marginSM} style={{marginTop: token.marginMD}}>
-              <Button onClick={close}>取消</Button>
-              <Button type="primary" loading={busy} onClick={() => void confirmMd()}>
-                确认导入并创建草稿
-              </Button>
-            </Flex>
-          </Card>
-        )}
-
-        {isZip && stage !== 'importing' && (
-          <Card size="small">
-            <Flex align="center" gap={token.marginSM}>
-              <Typography.Text>{selectedFile.name}</Typography.Text>
-              <Tag color="blue">{formatSize(selectedFile.size)}</Tag>
-            </Flex>
-            <Typography.Paragraph type="secondary" style={{marginTop: token.marginSM, marginBottom: 0}}>
-              .zip 包由服务端解压校验：必含以 YAML frontmatter（---）开头且带 name 的 SKILL.md；
-              其余文件保留原始目录结构写入草稿工作区，导入不创建版本。
-            </Typography.Paragraph>
-            <Flex justify="flex-end" gap={token.marginSM} style={{marginTop: token.marginMD}}>
-              <Button onClick={reset}>重新选择</Button>
-              <Button type="primary" onClick={() => void confirmZip()}>
-                确认导入
-              </Button>
-            </Flex>
-          </Card>
-        )}
-
-        {stage === 'importing' && isZip && (
-          <Flex align="center" gap={token.marginSM}>
-            <Spin />
-            <Typography.Text type="secondary">正在上传并解析 .zip 包…</Typography.Text>
+            </MetaRow>
           </Flex>
-        )}
-      </Flex>
+          {!parsed.name && (
+            <div style={{marginTop: token.marginSM, color: 'var(--mk-warning-fg)', fontSize: token.fontSizeSM}}>
+              未检测到 frontmatter 的 name，请导入后在编辑器中补充（发布前必须包含 frontmatter 与 name）。
+            </div>
+          )}
+        </section>
+      )}
+
+      {isZip && stage !== 'importing' && (
+        <section style={{...sectionCard(token), marginBottom: 0}}>
+          <Flex align="center" gap={token.marginSM} wrap>
+            <span style={{color: 'var(--mk-text-primary)', fontSize: token.fontSize}}>
+              {selectedFile.name}
+            </span>
+            <MarketChip tone="primary">{formatSize(selectedFile.size)}</MarketChip>
+          </Flex>
+          <div style={{marginTop: token.marginSM, color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
+            .zip 包由服务端解压校验：必含以 YAML frontmatter（---）开头且带 name 的 SKILL.md；
+            其余文件保留原始目录结构写入草稿工作区，导入不创建版本。
+          </div>
+        </section>
+      )}
     </Modal>
   );
 }

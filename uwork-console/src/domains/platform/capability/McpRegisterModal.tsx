@@ -1,16 +1,20 @@
-import {App, Button, Form, Input, Modal, Segmented, theme} from 'antd';
-import {useState} from 'react';
+import {App, Button, Flex, Form, Input, Modal, theme, type GlobalToken} from 'antd';
+import {useState, type CSSProperties, type ReactNode} from 'react';
 import {
   capabilityErrorText,
   importManualMcp,
 } from '@/api/catalog';
 import {formatApiError} from '@/api/http';
 import CategorySelect from '@/components/capability/CategorySelect';
+import MarketSegmented from '@/components/market/MarketSegmented';
+import {useThemeMode} from '@/theme/ThemeProvider';
+import '@/theme/market.css';
 
 /**
  * 注册 MCP（§3.17 import/mcp；AC McpRegisterModal 移植）：
  * 表单填写 / JSON 粘贴双模式；transport 使用 uwork 内核口径 stdio/http（不引入 streamable_http/sse）。
  * 只登记命令、URL、参数与密钥键名——粘贴 JSON 里出现的密钥值一律丢弃，平台不收集、不存储、不回显凭证值。
+ * 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条右对齐。
  */
 
 /** 幂等键：同一次提交一个键（RFC 4122；旧浏览器回落时间基）。 */
@@ -128,6 +132,25 @@ interface FormValues {
   jsonConfig?: string;
 }
 
+/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
+function sectionCard(token: GlobalToken): CSSProperties {
+  return {
+    background: 'var(--mk-bg-container)',
+    border: '1px solid var(--mk-border-subtle)',
+    borderRadius: 14,
+    padding: token.padding,
+    marginBottom: token.marginMD,
+  };
+}
+
+/** 分区标题（小字次要）。 */
+function SectionTitle({children}: {children: ReactNode}) {
+  const {token} = theme.useToken();
+  return (
+    <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>{children}</div>
+  );
+}
+
 export default function McpRegisterModal({
   open,
   onClose,
@@ -136,6 +159,7 @@ export default function McpRegisterModal({
   onClose: () => void;
 }) {
   const {token} = theme.useToken();
+  const {resolved} = useThemeMode();
   const {message} = App.useApp();
   const [form] = Form.useForm<FormValues>();
   const [inputMode, setInputMode] = useState<'form' | 'json'>('form');
@@ -270,7 +294,7 @@ export default function McpRegisterModal({
   };
 
   const handleModeChange = (mode: 'form' | 'json') => {
-    if (mode === inputMode) {
+    if (mode === inputMode || busy) {
       return;
     }
     if (mode === 'json') {
@@ -280,31 +304,63 @@ export default function McpRegisterModal({
     }
   };
 
+  const footer: ReactNode = (
+    <Flex justify="flex-end" gap={token.marginSM}>
+      <Button onClick={closeAndReset} disabled={busy}>取消</Button>
+      <Button
+        type="primary"
+        loading={busy}
+        onClick={() => {
+          if (inputMode === 'json') {
+            void submitJson();
+          } else {
+            form.submit();
+          }
+        }}>
+        注册为草稿
+      </Button>
+    </Flex>
+  );
+
   return (
     <Modal
       open={open}
       title="注册 MCP（草稿）"
-      footer={null}
+      footer={footer}
       onCancel={closeAndReset}
       width={640}
-      destroyOnHidden>
+      destroyOnHidden
+      centered
+      modalRender={node => <div data-mk-theme={resolved}>{node}</div>}
+      styles={{
+        container: {
+          background: 'var(--mk-bg-elevated)',
+          border: '1px solid var(--mk-border-default)',
+          boxShadow: token.boxShadowSecondary,
+        },
+      }}>
       <Form form={form} layout="vertical" onFinish={submitForm} disabled={busy}>
-        <Form.Item label="录入方式">
-          <Segmented
-            aria-label="录入方式"
-            value={inputMode}
-            onChange={value => handleModeChange(value as 'form' | 'json')}
-            options={[
-              {label: '表单填写', value: 'form'},
-              {label: 'JSON 粘贴', value: 'json'},
-            ]}
-          />
-        </Form.Item>
+        <section style={sectionCard(token)}>
+          <SectionTitle>录入方式</SectionTitle>
+          <div style={{marginTop: token.marginSM}}>
+            <MarketSegmented
+              ariaLabel="录入方式"
+              value={inputMode}
+              onChange={value => handleModeChange(value as 'form' | 'json')}
+              options={[
+                {label: '表单填写', value: 'form'},
+                {label: 'JSON 粘贴', value: 'json'},
+              ]}
+            />
+          </div>
+        </section>
+
         {inputMode === 'json' ? (
-          <>
+          <section style={sectionCard(token)}>
+            <SectionTitle>JSON 配置</SectionTitle>
             <Form.Item
               name="jsonConfig"
-              label="JSON 配置"
+              style={{marginTop: token.marginSM, marginBottom: token.marginSM}}
               rules={[{
                 validator: (_, value?: string) => {
                   if (!value?.trim()) {
@@ -320,25 +376,29 @@ export default function McpRegisterModal({
                 },
               }]}>
               <Input.TextArea
+                aria-label="JSON 配置"
                 rows={9}
                 placeholder={'支持 mcpServers 包裹（取第一个 server，键名回填名称）或单条连接定义：\n{"mcpServers":{"名称":{"command":"npx","args":["-y","pkg"]}}}\n{"command":"npx","args":[],"env":{"API_KEY":"…"}}\n{"url":"https://mcp.example.com/mcp","headers":{"AUTH_TOKEN":"…"}}\n粘贴内容中的密钥值会被丢弃，平台只登记键名，值走客户端钥匙串。'}
                 style={{fontFamily: 'monospace'}}
               />
             </Form.Item>
-            <Form.Item name="display_name" label="名称（留空取 mcpServers 键名）">
+            <Form.Item name="display_name" label="名称（留空取 mcpServers 键名）" style={{marginBottom: 0}}>
               <Input />
             </Form.Item>
-          </>
+          </section>
         ) : (
-          <>
-            <Form.Item label="传输形态">
-              <Segmented
-                aria-label="传输形态"
+          <section style={sectionCard(token)}>
+            <SectionTitle>连接信息</SectionTitle>
+            <div style={{marginTop: token.marginSM, marginBottom: token.marginSM}}>
+              <MarketSegmented
+                ariaLabel="传输形态"
                 value={transport}
-                onChange={value => setTransport(value as 'stdio' | 'http')}
+                onChange={value => {
+                  if (!busy) setTransport(value as 'stdio' | 'http');
+                }}
                 options={[{label: 'stdio', value: 'stdio'}, {label: 'http', value: 'http'}]}
               />
-            </Form.Item>
+            </div>
             <Form.Item
               name="display_name"
               label="名称"
@@ -358,7 +418,8 @@ export default function McpRegisterModal({
                 </Form.Item>
                 <Form.Item
                   name="env_keys"
-                  label="环境变量键名（逗号分隔；只登记键名，值走客户端钥匙串）">
+                  label="环境变量键名（逗号分隔；只登记键名，值走客户端钥匙串）"
+                  style={{marginBottom: 0}}>
                   <Input placeholder="API_KEY, OTHER_KEY" />
                 </Form.Item>
               </>
@@ -372,29 +433,21 @@ export default function McpRegisterModal({
                 </Form.Item>
                 <Form.Item
                   name="header_keys"
-                  label="请求头键名（逗号分隔；只登记键名，值走客户端钥匙串）">
+                  label="请求头键名（逗号分隔；只登记键名，值走客户端钥匙串）"
+                  style={{marginBottom: 0}}>
                   <Input placeholder="AUTH_TOKEN" />
                 </Form.Item>
               </>
             )}
-          </>
+          </section>
         )}
-        <Form.Item name="category_code" label="能力类别">
-          <CategorySelect kind="connector" />
-        </Form.Item>
-        <Button
-          type="primary"
-          loading={busy}
-          onClick={() => {
-            if (inputMode === 'json') {
-              void submitJson();
-            } else {
-              form.submit();
-            }
-          }}
-          style={{marginTop: token.marginXS}}>
-          注册为草稿
-        </Button>
+
+        <section style={{...sectionCard(token), marginBottom: 0}}>
+          <SectionTitle>分类</SectionTitle>
+          <Form.Item label="能力类别" style={{marginTop: token.marginSM, marginBottom: 0}}>
+            <CategorySelect kind="connector" />
+          </Form.Item>
+        </section>
       </Form>
     </Modal>
   );

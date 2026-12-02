@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, cast
 
@@ -17,16 +18,18 @@ from uwork_kernel.attachment_router import build_attachment_router
 from uwork_kernel.billing_gate import build_billing_middleware_factory
 from uwork_kernel.billing_round import GatewayCredential, RoundBilling
 from uwork_kernel.capability_assembly import (
+    AssemblyError,
     AssemblyInput,
-    _default_org_fetch,
-    _default_pref_get,
-    _default_pref_put,
+    LiveSeedList,
+    RuntimeAssembly,
     build_enable_disable_router,
+    pref_defaults,
 )
 from uwork_kernel.capability_registry import build_models_router
 from uwork_kernel.chat_round import RoundCloseCoordinator
 from uwork_kernel.chat_router import build_chat_router
 from uwork_kernel.cli import load_platform_public_key, main
+from uwork_kernel.connector_directory import ConnectorRuntime
 from uwork_kernel.custom_model_store import (
     CustomModelSecretStore,
     CustomModelStore,
@@ -89,6 +92,7 @@ from uwork_kernel.spaces_delete_space import (
 )
 
 BOOTSTRAP_DIR = "bootstrap"
+_LOGGER = logging.getLogger("uwork_kernel.app")
 
 
 def build_app(
@@ -131,7 +135,6 @@ def build_app(
     coordinator: RoundCloseCoordinator | None = None
     resolver: RoundContextResolver | None = None
     if account_id is not None:
-        # 轮生命周期装配（Task 4；R-6）：pending/coordinator/resolver 共享单例
         assert spaces_manager is not None
         pending_store = PendingReplyStore(account_dir / "platform.db")
         resolver = RoundContextResolver(spaces_manager.session_space_status)
@@ -198,9 +201,8 @@ def build_app(
             workspace: Any = None,
         ) -> list[Any]:
             middlewares: list[Any] = []
-            # 中间件顺序（§8.4/§13.5；五轮反馈计时首位）：round_timing（outermost
-            # 包住全链，净执行时长挂起不计）→billing→附件权限注入→空间策略→偏好
-            # →模型守卫→RAG；policy 工厂签名多收 workspace，其余工厂三参
+            # 顺序（§8.4/§13.5）：round_timing（outermost，挂起不计）→billing→附件→
+            # 空间策略→偏好→模型守卫→RAG；policy 工厂多收 workspace，其余三参
             middlewares.extend(
                 await build_round_timing_factory(pending_store)(user_id, agent_id, session_id)
             )
@@ -218,25 +220,36 @@ def build_app(
         agent_middlewares = None
     skill_paths: list[str] | None = None
     assembly_input: AssemblyInput | None = None
+    runtime_assembly: RuntimeAssembly | None = None
+    connectors: ConnectorRuntime | None = None
     custom_store: CustomModelStore | None = None
     if account_id is not None:
         account_dir = runtime_paths.account_dir(account_id)
         init_databases(account_dir)
         assembly_input = AssemblyInput(data_root, account_dir)
-        skill_paths = [str(d) for d in assembly_input.build()] or None
+        try:  # 装配前校验接入生产：失效 ID 记警告不全局抛错（启用/卸载面收敛，US-CLI-39）
+            seeded = assembly_input.build_or_raise()
+        except AssemblyError as exc:
+            _LOGGER.warning("装配前校验未通过，按已装交集播种：%s", exc.message)
+            seeded = assembly_input.build()
+        skill_paths = LiveSeedList(str(d) for d in seeded)
+        connectors = ConnectorRuntime(basedir=account_dir, user_id=account_id,
+                                      default_mcps=LiveSeedList())
+        connectors.bootstrap(assembly_input.connector_dirs())  # 坏清单在适配器内记警告
+        runtime_assembly = RuntimeAssembly(
+            assembly_input, user_id=account_id, basedir=account_dir,
+            skill_paths=skill_paths, connectors=connectors)
         custom_store = CustomModelStore(account_dir / "platform.db")
-        app_state_extras["custom_model_secrets"] = CustomModelSecretStore()
-        configure_custom_models(
-            custom_store, cast(CustomModelSecretStore, app_state_extras["custom_model_secrets"])
-        )
+        secrets = CustomModelSecretStore()
+        app_state_extras["custom_model_secrets"] = secrets
+        configure_custom_models(custom_store, secrets)
     app = create_app(
         storage=AsyncSQLAlchemyStorage(url=f"sqlite+aiosqlite:///{engine_db}"),
         message_bus=message_bus,
-        # T-b04：新工作区以启用集播种（P-10 核证：种子仅初始播种面，停用走分区撤销）
         workspace_manager=LocalWorkspaceManager(
-            basedir=str(basedir), skill_paths=skill_paths
+            basedir=str(basedir), skill_paths=skill_paths,
+            default_mcps=connectors.default_mcps if connectors is not None else None
         ),
-        # T-a08：产品网关凭据注册（官方公开面；模型出网只经云端模型网关）
         extra_credentials=[
             GatewayCredential,
             ByokGatewayCredential,
@@ -244,9 +257,10 @@ def build_app(
         ],
         extra_middlewares=[ticket_middleware_entry(secret, expected_account=official_account)],
         extra_agent_middlewares=agent_middlewares,
-        # T8：官方 Toolkit read_attachment（账号运行时装配；引导运行时无工具）
         extra_agent_tools=(attachment_assembly.tools if attachment_assembly else None),
     )
+    if runtime_assembly is not None:
+        runtime_assembly.bind_manager(app.state.workspace_manager)
     for key, value in app_state_extras.items():
         setattr(app.state, key, value)
     if account_id is not None:
@@ -261,8 +275,8 @@ def build_app(
             authorization=auth_state.authorization,
         )
         # —— 轮生命周期启动恢复与 outbox（Task 4；R-6）——
-        # 仅账号运行时装配；官方 chat_service 在官方 lifespan 启动后才挂
-        # app.state，故以事件链在官方 lifespan 就绪后启动、反序停止。
+        # 官方 chat_service 在 lifespan 后才挂 app.state：事件链在 lifespan 就绪后
+        # 启动、反序停止。
         assert pending_store is not None
         assert coordinator is not None
         agent_id_of = agent_id_lookup_of(account_dir)
@@ -344,12 +358,17 @@ def build_app(
         app.include_router(build_kb_router(kb_service))
         platform_public_key = load_platform_public_key()
         assert assembly_input is not None
+        pref_get, pref_put, org_fetch = pref_defaults(server_url)
         app.include_router(
             build_installer_router(
                 data_root,
                 account_dir=account_dir,
                 platform_public_key=platform_public_key,
                 enabled_ids=assembly_input.enabled_ids,
+                runtime=runtime_assembly,
+                pref_get=pref_get,
+                pref_put=pref_put,
+                token_provider=lambda: auth_state.authorization() or "",
             )
         )
         app.include_router(
@@ -367,9 +386,10 @@ def build_app(
         app.include_router(
             build_enable_disable_router(
                 assembly_input,
-                pref_get=_default_pref_get(server_url),
-                pref_put=_default_pref_put(server_url),
-                org_fetch=_default_org_fetch(server_url),
+                pref_get=pref_get,
+                pref_put=pref_put,
+                org_fetch=org_fetch,
+                runtime=runtime_assembly,
             )
         )
     return app

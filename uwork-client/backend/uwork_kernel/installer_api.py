@@ -5,7 +5,8 @@ installer_core 触 P-1 单文件 400 行上限后按裁定拆出：端点层与�
 /v1/capabilities/install、POST /v1/capabilities/{id}/uninstall、GET
 /v1/capabilities/operations（enable/disable 随 T-b04、custom 随 T-b06、
 migration 随 T-b09 扩展本路由）。制品下载由客户端主进程编排入数据根
-cache/ 后交内核（§3.18 语义的实现分工）。
+cache/ 后交内核（§3.18 语义的实现分工）。2026-12-02 D11：安装成功即按启用
+清单增量装配（下一轮生效）。
 """
 
 from __future__ import annotations
@@ -20,6 +21,11 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from uwork_kernel.capability_assembly import (
+    PrefGet,
+    PrefPut,
+    RuntimeAssembly,
+)
 from uwork_kernel.custom_capability import (
     CAPABILITY_AGENT_CONFIRM_REQUIRED,
     CAPABILITY_CUSTOM_INVALID,
@@ -133,6 +139,10 @@ def build_installer_router(
     platform_public_key: bytes | None = None,
     before_install: Callable[[], None] | None = None,
     enabled_ids: Callable[[], list[str]] | None = None,
+    runtime: RuntimeAssembly | None = None,
+    pref_get: PrefGet | None = None,
+    pref_put: PrefPut | None = None,
+    token_provider: Callable[[], str] | None = None,
 ) -> APIRouter:
     """泳道 b 能力安装路由（§3.18 登记；账号运行时挂接，票据鉴权复用壳层）。"""
 
@@ -193,7 +203,7 @@ def build_installer_router(
         return {"capabilities": rows}
 
     @router.post("/v1/capabilities/install")
-    def install_capability(payload: InstallPayload) -> dict[str, object]:
+    async def install_capability(payload: InstallPayload) -> dict[str, object]:
         try:
             archive = _validated_archive(payload)
             result = _installer(payload.scope).install(
@@ -210,6 +220,11 @@ def build_installer_router(
                 )
         except InstallError as exc:
             _raise_install_error(exc)
+        # D11：已启用能力安装成功即注入既有工作区（下一轮生效；失败逐项上报）
+        assembly: dict[str, object] = {}
+        if runtime is not None and result.capability_id in set(
+                enabled_ids() if enabled_ids is not None else []):
+            assembly = await runtime.apply_enabled(result.capability_id)
         return {
             "install_id": result.install_id,
             "capability_id": result.capability_id,
@@ -219,18 +234,24 @@ def build_installer_router(
             "status": result.status,
             "directory": result.directory,
             "archive_sha256": result.archive_sha256,
+            "assembly": assembly,
         }
 
     @router.post("/v1/capabilities/{capability_id}/uninstall")
-    def uninstall_capability(capability_id: str, scope: str = "device") -> dict[str, object]:
+    async def uninstall_capability(capability_id: str,
+                                   scope: str = "device") -> dict[str, object]:
         try:
             result = _installer(scope).uninstall(capability_id)
         except InstallError as exc:
             _raise_install_error(exc)
+        assembly: dict[str, object] = {}
+        if runtime is not None:
+            assembly = await runtime.apply_disabled(capability_id)
         return {
             "install_id": result.install_id,
             "capability_id": result.capability_id,
             "status": result.status,
+            "assembly": assembly,
         }
 
     @router.get("/v1/capabilities/operations")

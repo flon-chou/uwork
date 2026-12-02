@@ -3,6 +3,7 @@ package com.uwork.server.it;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -121,6 +122,33 @@ class CapabilityIconIT extends ItBase {
     }
 
     @Test
+    void putInfoAnchorsRegistryAndUnlocksConsumerRead() throws Exception {
+        String iconKey = uploadIcon(png(48, 48));
+        String capabilityId = createSkill("编辑图标技能");
+        uploadVersion(capabilityId, "1.0.0", skillZip("1.0.0", null)).andExpect(status().isOk());
+        publish(capabilityId, "1.0.0").andExpect(status().isOk());
+        // 能力级 icon_key 经 PUT info 引用（D5；须命中注册表）
+        mvc.perform(put("/api/v1/admin/capabilities/" + capabilityId + "/info")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"display_name\":\"编辑图标技能\",\"icon_key\":\""
+                                + iconKey + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.icon_key").value(iconKey));
+        // 已发布能力级引用 → 消费面可读
+        mvc.perform(get("/api/v1/capability-icons/" + iconKey)
+                        .header("Authorization", ItAccounts.bearer(userToken)))
+                .andExpect(status().isOk());
+        // 未注册键（含远程 URL）拒 CAPABILITY_ICON_KEY_INVALID
+        mvc.perform(put("/api/v1/admin/capabilities/" + capabilityId + "/info")
+                        .header("Authorization", ItAccounts.bearer(operatorToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"display_name\":\"编辑图标技能\",\"icon_key\":\"http://evil/x.png\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CAPABILITY_ICON_KEY_INVALID"));
+    }
+
+    @Test
     void draftReferencedIconStaysOperatorOnly() throws Exception {
         String iconKey = uploadIcon(png(48, 48));
         String capabilityId = createSkill("草稿图标技能");
@@ -197,8 +225,9 @@ class CapabilityIconIT extends ItBase {
 
     private static byte[] skillZip(String version, String iconKey) throws IOException {
         String capabilityJson = "{\"capability_id\":\"skaaaaaaaaaa\",\"kind\":\"skill\","
-                + "\"version\":\"" + version + "\",\"display_name\":\"demo-skill\","
-                + "\"icon_key\":\"" + iconKey + "\"}";
+                + "\"version\":\"" + version + "\",\"display_name\":\"demo-skill\""
+                + (iconKey == null ? "" : ",\"icon_key\":\"" + iconKey + "\"")
+                + "}";
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(out)) {
             zip.putNextEntry(new ZipEntry("capability.json"));

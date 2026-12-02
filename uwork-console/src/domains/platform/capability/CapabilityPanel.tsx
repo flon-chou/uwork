@@ -1,15 +1,20 @@
 import {SearchOutlined} from '@ant-design/icons';
 import {useQuery} from '@tanstack/react-query';
-import {Alert, Button, Empty, Flex, Input, Pagination, Segmented, Skeleton, theme} from 'antd';
-import {useState, type CSSProperties} from 'react';
+import {Alert, Button, Input, Pagination} from 'antd';
+import {useState} from 'react';
 import {useSearchParams} from 'react-router';
 import {
   listCapabilities,
   type CapabilityKind,
   type CapabilityStatus,
 } from '@/api/catalog';
-import {formatApiError} from '@/api/http';
+import {ApiRequestError, formatApiError} from '@/api/http';
 import CapabilityCategoryRail from '@/components/capability/CapabilityCategoryRail';
+import MarketEmpty from '@/components/market/MarketEmpty';
+import MarketScroll from '@/components/market/MarketScroll';
+import MarketSegmented from '@/components/market/MarketSegmented';
+import MarketSkeleton from '@/components/market/MarketSkeleton';
+import {useThemeMode} from '@/theme/ThemeProvider';
 import {CapabilityCard, CapabilityNewCard} from './CapabilityCards';
 import CapabilityCreateChooser from './CapabilityCreateChooser';
 import CapabilityDetailDrawer from './CapabilityDetailDrawer';
@@ -49,8 +54,16 @@ function failureText(cause: unknown, fallback: string) {
   return `${failure.detail}${metadata.length ? `（${metadata.join('，')}）` : ''}`;
 }
 
+/** 仅网络错误（status 0）与 5xx 给重试；4xx 重试无意义，不提供按钮。 */
+function isRetryable(cause: unknown) {
+  if (!(cause instanceof ApiRequestError)) {
+    return true;
+  }
+  return cause.problem.status === 0 || cause.problem.status >= 500;
+}
+
 export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
-  const {token} = theme.useToken();
+  const {resolved} = useThemeMode();
   const [searchParams, setSearchParams] = useSearchParams();
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -79,11 +92,6 @@ export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
     }),
   });
   const selected = list.data?.items.find(item => item.capability_id === selectedId) ?? null;
-  const gridStyle: CSSProperties = {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))',
-    gap: token.marginMD,
-  };
   const updateParams = (key: string, value?: string | null) => {
     setSearchParams(previous => {
       const next = new URLSearchParams(previous);
@@ -105,91 +113,96 @@ export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
   const refresh = () => list.refetch();
 
   return (
-    <Flex gap={token.marginMD} align="flex-start">
+    <div className="mk-panel" data-mk-theme={resolved}>
       <CapabilityCategoryRail
         kind={kind}
         value={category}
         onChange={code => updateParams('category', code)}
       />
-      <div style={{minWidth: 0, flex: 1}}>
-        <Flex wrap gap={token.marginSM} align="center" style={{marginBottom: token.marginMD}}>
+      <div className="mk-main">
+        <div className="mk-toolbar" role="search" aria-label="筛选与排序">
           <Input
+            className="mk-search"
             allowClear
             aria-label="搜索名称 / 描述"
-            prefix={<SearchOutlined style={{color: token.colorTextTertiary}} />}
+            prefix={<SearchOutlined />}
             placeholder="搜索名称 / 描述…"
             value={keyword}
             onChange={event => updateParams('q', event.target.value)}
-            style={{width: token.controlHeightLG * 7}}
           />
-          <Segmented
-            aria-label="来源筛选"
+          <MarketSegmented
+            ariaLabel="来源筛选"
             value={source}
-            onChange={value => updateParams('source', String(value))}
+            onChange={value => updateParams('source', value)}
             options={SOURCE_OPTIONS}
           />
-          <Segmented
-            aria-label="状态筛选"
+          <MarketSegmented
+            ariaLabel="状态筛选"
             value={status ?? 'all'}
-            onChange={value => updateParams('status', String(value))}
+            onChange={value => updateParams('status', value)}
             options={STATUS_OPTIONS}
           />
           {kind === 'skill' && (
-            <Segmented
-              aria-label="排序"
+            <MarketSegmented
+              ariaLabel="排序"
               value={sort}
-              onChange={value => updateParams('sort', String(value))}
+              onChange={value => updateParams('sort', value)}
               options={SORT_OPTIONS}
             />
           )}
-        </Flex>
-        {list.isError ? (
-          <Alert
-            type="error"
-            showIcon
-            title={failureText(list.error, `${meta.label}列表加载失败，请稍后重试`)}
-            action={<Button onClick={refresh}>重试</Button>}
-          />
-        ) : list.isLoading ? (
-          <div style={gridStyle}>
-            {Array.from({length: 4}, (_, index) => (
-              <Skeleton.Node key={index} active style={{width: '100%', aspectRatio: '16 / 9'}} />
-            ))}
-          </div>
-        ) : (
-          <>
-            <div style={gridStyle}>
-              <CapabilityNewCard kind={kind} onClick={() => setCreateOpen(true)} />
-              {(list.data?.items ?? []).map(capability => (
-                <CapabilityCard
-                  key={capability.capability_id}
-                  capability={capability}
-                  onOpen={item => setSelectedId(item.capability_id)}
-                  onUpload={item => setUploadFor(item.capability_id)}
-                  onChanged={refresh}
+        </div>
+        <MarketScroll label="能力列表">
+          {list.isError ? (
+            <Alert
+              type="error"
+              showIcon
+              title={failureText(list.error, `${meta.label}列表加载失败，请稍后重试`)}
+              action={isRetryable(list.error) ? <Button onClick={refresh}>重试</Button> : undefined}
+            />
+          ) : list.isLoading ? (
+            <MarketSkeleton count={4} />
+          ) : (
+            <>
+              <div className="mk-grid">
+                <CapabilityNewCard kind={kind} onClick={() => setCreateOpen(true)} />
+                {(list.data?.items ?? []).map(capability => (
+                  <CapabilityCard
+                    key={capability.capability_id}
+                    capability={capability}
+                    onOpen={item => setSelectedId(item.capability_id)}
+                    onUpload={item => setUploadFor(item.capability_id)}
+                    onChanged={refresh}
+                  />
+                ))}
+                {(list.data?.items ?? []).length === 0 && (
+                  filtersActive ? (
+                    <MarketEmpty
+                      title={`无匹配的${meta.label}`}
+                      description="调整关键词或筛选条件后重试"
+                      action={<Button onClick={clearFilters}>清除筛选</Button>}
+                    />
+                  ) : (
+                    <MarketEmpty
+                      title={`暂无${meta.label}`}
+                      description={`点击虚线卡片${meta.createLabel}，发布后在此展示`}
+                      action={<Button onClick={refresh}>刷新</Button>}
+                    />
+                  )
+                )}
+              </div>
+              {(list.data?.total ?? 0) > PAGE_SIZE && (
+                <Pagination
+                  className="mk-pagination"
+                  current={page + 1}
+                  pageSize={PAGE_SIZE}
+                  total={list.data?.total ?? 0}
+                  showSizeChanger={false}
+                  onChange={nextPage => updateParams('page', nextPage === 1 ? undefined : String(nextPage - 1))}
                 />
-              ))}
-              {(list.data?.items ?? []).length === 0 && filtersActive && (
-                <Empty
-                  description={`无匹配的${meta.label}`}
-                  style={{gridColumn: '1 / -1'}}>
-                  <Button onClick={clearFilters}>清除筛选</Button>
-                </Empty>
               )}
-            </div>
-            {(list.data?.total ?? 0) > PAGE_SIZE && (
-              <Pagination
-                align="end"
-                current={page + 1}
-                pageSize={PAGE_SIZE}
-                total={list.data?.total ?? 0}
-                showSizeChanger={false}
-                onChange={nextPage => updateParams('page', nextPage === 1 ? undefined : String(nextPage - 1))}
-                style={{marginTop: token.marginMD}}
-              />
-            )}
-          </>
-        )}
+            </>
+          )}
+        </MarketScroll>
       </div>
       <CapabilityCreateChooser
         kind={kind}
@@ -217,6 +230,6 @@ export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
           refresh();
         }}
       />
-    </Flex>
+    </div>
   );
 }

@@ -10,7 +10,7 @@ import {
   EditFilled,
   MinusCircleFilled,
 } from '@ant-design/icons';
-import {Tag, theme} from 'antd';
+import {Tag} from 'antd';
 import type {ReactNode} from 'react';
 import '@/theme/market.css';
 
@@ -22,43 +22,17 @@ export type StatusTagTone = 'primary' | 'neutral' | 'muted' | 'success' | 'warni
 interface SemanticSpec {
   icon: ReactNode;
   tone: StatusTagTone;
-  /** 文字色与底色（token 派生，禁硬编码色值） */
-  color: (token: Record<string, string>) => string;
-  background: (token: Record<string, string>) => string;
 }
 
 const SEMANTIC: Record<Semantic, SemanticSpec> = {
-  draft: {
-    icon: <EditFilled />,
-    tone: 'neutral',
-    color: token => token.colorTextSecondary,
-    background: token => token.colorFillTertiary,
-  },
-  published: {
-    icon: <CheckCircleFilled />,
-    tone: 'success',
-    color: token => token.colorSuccess,
-    background: token => token.colorSuccessBg,
-  },
-  pending: {
-    icon: <ClockCircleFilled />,
-    tone: 'warning',
-    color: token => token.colorWarning,
-    background: token => token.colorWarningBg,
-  },
-  failed: {
-    icon: <CloseCircleFilled />,
-    tone: 'error',
-    color: token => token.colorError,
-    background: token => token.colorErrorBg,
-  },
-  // 终态弱化：低饱和中性（Tertiary ≥4.5），减号形图标，不用跌破 AA 的浅文字
-  retired: {
-    icon: <MinusCircleFilled />,
-    tone: 'muted',
-    color: token => token.colorTextTertiary,
-    background: token => token.colorFillTertiary,
-  },
+  draft: {icon: <EditFilled />, tone: 'neutral'},
+  // F-01：11px 小字按有效合成背景 ≥4.5——文字/底色一律取 market.css 配方 token
+  // （--mk-*-fg 已按 AA 收深），不再用 antd 原生色或内联覆盖
+  published: {icon: <CheckCircleFilled />, tone: 'success'},
+  pending: {icon: <ClockCircleFilled />, tone: 'warning'},
+  failed: {icon: <CloseCircleFilled />, tone: 'error'},
+  // 终态弱化：低饱和中性（Tertiary ≥4.5），减号形图标
+  retired: {icon: <MinusCircleFilled />, tone: 'muted'},
 };
 
 /** 原始状态值 → 语义分类（注册表单源；新状态先登记此处再使用）。 */
@@ -99,6 +73,16 @@ const LABELS: Record<string, string> = {
   locked: '已锁定',
 };
 
+/** tone → market.css 变量（token 声明；内联仅引用变量，防 antd 包裹样式覆盖 chip 配色）。 */
+const TONE_STYLE: Record<StatusTagTone, {color: string; background: string}> = {
+  primary: {color: 'var(--mk-primary-text)', background: 'var(--mk-primary-soft)'},
+  neutral: {color: 'var(--mk-text-secondary)', background: 'var(--mk-bg-subtle)'},
+  muted: {color: 'var(--mk-text-tertiary)', background: 'var(--mk-bg-subtle)'},
+  success: {color: 'var(--mk-success-fg)', background: 'var(--mk-success-bg)'},
+  warning: {color: 'var(--mk-warning-fg)', background: 'var(--mk-warning-bg)'},
+  error: {color: 'var(--mk-error-fg)', background: 'var(--mk-error-bg)'},
+};
+
 export function classifyStatus(status: string): Semantic {
   return CLASSIFY[status] ?? 'draft';
 }
@@ -112,19 +96,15 @@ export default function StatusTag({
   label?: string;
   tone?: StatusTagTone;
 }) {
-  const {token} = theme.useToken();
-  const tokens = token as unknown as Record<string, string>;
   const spec = SEMANTIC[classifyStatus(status)];
   const resolvedTone = tone ?? spec.tone;
+  const tint = TONE_STYLE[resolvedTone];
+  // F-01：11px 小字颜色取 market.css 变量（同色相收深到 AA）；内联仅引用变量，禁字面色值
   return (
     <Tag
       icon={spec.icon}
       className={`mk-chip mk-chip--${resolvedTone}`}
-      style={{
-        color: spec.color(tokens),
-        background: spec.background(tokens),
-        borderColor: 'transparent',
-      }}>
+      style={{color: tint.color, background: tint.background, borderColor: 'transparent'}}>
       {label ?? LABELS[status] ?? status}
     </Tag>
   );

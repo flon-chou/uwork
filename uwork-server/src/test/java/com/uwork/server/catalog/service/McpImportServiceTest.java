@@ -54,6 +54,32 @@ class McpImportServiceTest {
             gateway, capabilities, new CapabilityPackageBuilder(new ObjectMapper()), admin,
             idempotency, categoryService, tx, audit, ClockHolder.system(), jdbc, icons, sourceHttp);
 
+    // m3：HTTP header 名大小写不敏感——重复名会静默覆盖 key_ref，必须显式拒绝
+    @Test
+    void duplicateHeaderNamesRejectedCaseInsensitively() {
+        List<Map<String, Object>> metadata = List.of(
+                Map.of("key", "API_KEY", "name", "X-Api-Key"),
+                Map.of("key", "TRACE_KEY", "name", "x-api-key"));
+        assertThatThrownBy(() -> McpImportService.credentialKeys(
+                List.of(), "http", "custom-header", metadata))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.code())
+                            .isEqualTo(ApiError.CAPABILITY_CONNECTOR_CONFIG_INVALID);
+                    assertThat(e.getMessage()).contains("大小写不敏感");
+                });
+    }
+
+    @Test
+    void distinctHeaderNamesAccepted() {
+        List<Map<String, Object>> metadata = List.of(
+                Map.of("key", "API_KEY", "name", "X-Api-Key"),
+                Map.of("key", "TRACE_KEY", "name", "X-Trace"));
+        var keys = McpImportService.credentialKeys(
+                List.of(), "http", "custom-header", metadata);
+        assertThat(keys).extracting(key -> key.name())
+                .containsExactly("X-Api-Key", "X-Trace");
+    }
+
     @BeforeEach
     void setUp() {
         // 幂等包装直通（分类/请求校验先于幂等执行，本面不触达幂等库）

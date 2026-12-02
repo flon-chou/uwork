@@ -1,7 +1,7 @@
 // parseMcpJson 纯逻辑定向测试：mcpServers 包裹/键名回填/transport 归一/密钥值丢弃。
 
 import {describe, expect, it} from 'vitest';
-import {parseMcpJson} from '../McpRegisterModal';
+import {credentialKeyOfHeader, credentialsFromParsed, parseMcpJson} from '../McpRegisterModal';
 
 describe('parseMcpJson', () => {
   it('解析 mcpServers 包裹：取第一个 server 并用键名回填名称', () => {
@@ -60,5 +60,49 @@ describe('parseMcpJson', () => {
     expect(() => parseMcpJson('{"display_name":"x"}')).toThrow(/command|url/);
     expect(() => parseMcpJson('{"mcpServers":{}}')).toThrow(/mcpServers 为空/);
     expect(() => parseMcpJson('{"mcpServers":{"a":1}}')).toThrow(/必须是对象/);
+  });
+});
+
+describe('credentialsFromParsed（F-03 JSON Bearer 导入）', () => {
+  it('{"headers":{"Authorization":"Bearer …"}} → bearer 声明：固定 header 名、凭证键净化、值丢弃', () => {
+    const parsed = parseMcpJson(JSON.stringify({
+      url: 'https://mcp.example.com/mcp',
+      headers: {Authorization: 'Bearer sk-live-secret-value'},
+    }));
+    const {authType, drafts} = credentialsFromParsed(parsed);
+    expect(authType).toBe('bearer');
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].key).toBe('API_TOKEN');  // 净化键（Authorization 非合法 ^[A-Z][A-Z0-9_]*$）
+    expect(drafts[0].name).toBe('Authorization');  // bearer 固定 header 名
+    expect(JSON.stringify({parsed, authType, drafts})).not.toContain('sk-live-secret-value');
+  });
+
+  it('大小写不敏感识别 authorization；多请求头走 custom-header 且头名净化为合法键', () => {
+    const single = credentialsFromParsed(parseMcpJson(JSON.stringify({
+      url: 'https://x.example/mcp', headers: {authorization: 'x'},
+    })));
+    expect(single.authType).toBe('bearer');
+
+    const multi = credentialsFromParsed(parseMcpJson(JSON.stringify({
+      url: 'https://x.example/mcp',
+      headers: {Authorization: 'x', 'X-API-Key': 'y', 'x-trace': 'z'},
+    })));
+    expect(multi.authType).toBe('custom-header');
+    expect(multi.drafts.map(row => row.key)).toEqual(['API_TOKEN', 'X_API_KEY', 'X_TRACE']);
+    expect(multi.drafts.map(row => row.name)).toEqual(['Authorization', 'X-API-Key', 'x-trace']);
+  });
+
+  it('无 headers＝none；stdio 环境变量键原样按 none', () => {
+    expect(credentialsFromParsed(parseMcpJson('{"url":"https://x/mcp"}')).authType).toBe('none');
+    const stdio = credentialsFromParsed(parseMcpJson(
+      '{"command":"npx","env":{"API_KEY":"v"}}'));
+    expect(stdio.authType).toBe('none');
+    expect(stdio.drafts[0].key).toBe('API_KEY');
+  });
+
+  it('请求头名净化：非法字符换下划线、数字开头补前缀、空名回落', () => {
+    expect(credentialKeyOfHeader('X-API-Key')).toBe('X_API_KEY');
+    expect(credentialKeyOfHeader('123-key')).toBe('K_123_KEY');
+    expect(credentialKeyOfHeader('---')).toBe('API_KEY');
   });
 });

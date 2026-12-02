@@ -34,6 +34,7 @@ export function validateCredentialKeys(
   authType: AuthType,
 ): string | null {
   const seen = new Set<string>();
+  const seenHeaderNames = new Set<string>();
   for (const item of keys) {
     const key = item.key.trim();
     if (!CREDENTIAL_KEY_PATTERN.test(key)) {
@@ -48,6 +49,12 @@ export function validateCredentialKeys(
       if (!HEADER_NAME_PATTERN.test(name)) {
         return `请求头名非法：${name}`;
       }
+      // m3：HTTP header 名大小写不敏感——重复名会静默覆盖 key_ref，须显式拒绝
+      const normalized = name.toLowerCase();
+      if (seenHeaderNames.has(normalized)) {
+        return `请求头名重复（大小写不敏感）：${name}`;
+      }
+      seenHeaderNames.add(normalized);
     }
   }
   if (target === 'header') {

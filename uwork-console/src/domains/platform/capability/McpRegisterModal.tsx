@@ -133,13 +133,43 @@ function splitKeys(raw?: string): string[] {
     .filter(Boolean);
 }
 
-/** 键名 → 元数据草稿（JSON 粘贴/表单切换共用；默认必填且为密钥）。 */
-function credentialDraftsOf(keys: string[], target: 'env' | 'header'): CredentialKeyDraft[] {
-  return keys.map(key => ({
-    ...emptyCredentialKey(),
-    key,
-    name: target === 'header' ? key : key,
-  }));
+/** 请求头名 → 合法凭证键（F-03 净化：大写、非 [A-Z0-9_] 换下划线、必要前缀）。 */
+export function credentialKeyOfHeader(headerName: string): string {
+  const sanitized = headerName.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_')
+    .replace(/^_+/, '');
+  if (sanitized === '') return 'API_KEY';
+  const withPrefix = /^[A-Z]/.test(sanitized) ? sanitized : `K_${sanitized}`;
+  return withPrefix.slice(0, 64);
+}
+
+export interface ParsedCredentials {
+  authType: AuthType;
+  drafts: CredentialKeyDraft[];
+}
+
+/**
+ * JSON 解析结果 → 认证声明（F-03）：常见 {"headers":{"Authorization":"Bearer …"}} 识别为
+ * bearer（固定 header 名 Authorization，凭证键净化为 API_TOKEN，值丢弃）；其余请求头按
+ * 头名净化成合法凭证键走 custom-header；stdio 环境变量键原样。
+ */
+export function credentialsFromParsed(parsed: ParsedMcpJson): ParsedCredentials {
+  if (parsed.transport === 'stdio') {
+    return {
+      authType: 'none',
+      drafts: parsed.envKeys.map(key => ({...emptyCredentialKey(), key, name: key})),
+    };
+  }
+  const isAuthorization = (name: string) => name.trim().toLowerCase() === 'authorization';
+  if (parsed.headerKeys.length === 0) {
+    return {authType: 'none', drafts: []};
+  }
+  const drafts: CredentialKeyDraft[] = parsed.headerKeys.map(name => (
+    isAuthorization(name)
+      ? {...emptyCredentialKey(), key: 'API_TOKEN', name: 'Authorization'}
+      : {...emptyCredentialKey(), key: credentialKeyOfHeader(name), name: name.trim()}
+  ));
+  const bearerOnly = parsed.headerKeys.length === 1 && isAuthorization(parsed.headerKeys[0]);
+  return {authType: bearerOnly ? 'bearer' : 'custom-header', drafts};
 }
 
 interface FormValues {
@@ -239,7 +269,10 @@ export default function McpRegisterModal({
       if (iconKey && row?.capability_id) {
         try {
           await updateCapabilityInfo(row.capability_id, {
+            // m1：回传完整展示字段——仅带 icon_key 会使服务端按空值清掉分类/摘要
             display_name: declaration.display_name,
+            summary: '',
+            category_code: categoryCode ?? '',
             icon_key: iconKey,
           });
         } catch (cause) {
@@ -312,16 +345,7 @@ export default function McpRegisterModal({
       message.error('请输入名称（mcpServers 包裹格式可用键名自动回填）');
       return;
     }
-    const drafts = parsed.transport === 'stdio'
-      ? credentialDraftsOf(parsed.envKeys, 'env')
-      : credentialDraftsOf(parsed.headerKeys, 'header');
-    const parsedAuth: AuthType = parsed.transport === 'stdio'
-      ? 'none'
-      : drafts.length === 0
-        ? 'none'
-        : drafts.length === 1 && drafts[0].key.toLowerCase() === 'authorization'
-          ? 'bearer'
-          : 'custom-header';
+    const {authType: parsedAuth, drafts} = credentialsFromParsed(parsed);
     setTransport(parsed.transport);
     setAuthType(parsedAuth);
     setCredentialKeys(drafts);
@@ -355,17 +379,9 @@ export default function McpRegisterModal({
     }
     try {
       const parsed = parseMcpJson(text);
+      const {authType: parsedAuth, drafts} = credentialsFromParsed(parsed);
       setTransport(parsed.transport);
-      const drafts = parsed.transport === 'stdio'
-        ? credentialDraftsOf(parsed.envKeys, 'env')
-        : credentialDraftsOf(parsed.headerKeys, 'header');
-      setAuthType(parsed.transport === 'stdio'
-        ? 'none'
-        : drafts.length === 0
-          ? 'none'
-          : drafts.length === 1 && drafts[0].key.toLowerCase() === 'authorization'
-            ? 'bearer'
-            : 'custom-header');
+      setAuthType(parsedAuth);
       setCredentialKeys(drafts);
       form.setFieldsValue({
         command: parsed.command,
@@ -482,7 +498,12 @@ export default function McpRegisterModal({
                 ariaLabel="传输形态"
                 value={transport}
                 onChange={value => {
-                  if (!busy) setTransport(value as 'stdio' | 'http');
+                  if (busy) return;
+                  const next = value as 'stdio' | 'http';
+                  setTransport(next);
+                  // m2：键落点随 transport 变化——清空残留键并复位认证，保证可提交
+                  setCredentialKeys([]);
+                  setAuthType('none');
                 }}
                 options={[{label: 'stdio', value: 'stdio'}, {label: 'http', value: 'http'}]}
               />
@@ -529,7 +550,22 @@ export default function McpRegisterModal({
                     ariaLabel="认证方式"
                     value={authType}
                     onChange={value => {
-                      if (!busy) setAuthType(value as AuthType);
+                      if (busy) return;
+                      const next = value as AuthType;
+                      setAuthType(next);
+                      // m2：切换认证方式过滤键集（none 清空；bearer 取一键并固定
+                      // Authorization；custom-header 至少留一行可填）
+                      setCredentialKeys(previous => {
+                        if (next === 'none') return [];
+                        if (next === 'bearer') {
+                          const first = previous.find(item => item.key.trim())
+                            ?? {...emptyCredentialKey(), key: 'API_TOKEN'};
+                          return [{...first, name: 'Authorization'}];
+                        }
+                        return previous.length > 0
+                          ? previous.map(item => ({...item}))
+                          : [{...emptyCredentialKey()}];
+                      });
                     }}
                     options={[
                       {label: '无认证', value: 'none'},
@@ -571,7 +607,10 @@ export default function McpRegisterModal({
 
         <section style={{...sectionCard(token), marginBottom: 0}}>
           <SectionTitle>分类</SectionTitle>
-          <Form.Item label="能力类别" style={{marginTop: token.marginSM, marginBottom: 0}}>
+          <Form.Item
+            name="category_code"
+            label="能力类别"
+            style={{marginTop: token.marginSM, marginBottom: 0}}>
             <CategorySelect kind="connector" />
           </Form.Item>
         </section>

@@ -181,6 +181,8 @@ public class SkillDraftService {
         capability.put("summary", info.capability().summary());
         capability.put("status", info.capability().status());
         capability.put("category_code", info.categoryCode());
+        // M10：能力级 icon_key 随投影下发——编辑信息保存不得清空已有图标
+        capability.put("icon_key", info.capability().iconKey());
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("capability", capability);
         view.put("has_draft", draft.isPresent());

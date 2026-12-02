@@ -1,5 +1,8 @@
 package com.uwork.server.catalog.service;
 
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -15,6 +18,8 @@ public class CapabilitySourceProperties {
     private final String modelScopeArchiveBaseUrl;
     private final String modelScopeMcpBaseUrl;
     private final long maxResponseBytes;
+    private final List<String> allowedHosts;
+    private final boolean allowLoopback;
 
     public CapabilitySourceProperties(
             @Value("${uwork.capability.sources.skillhub.base-url:https://api.skillhub.cn}")
@@ -25,12 +30,20 @@ public class CapabilitySourceProperties {
                     String modelScopeArchiveBaseUrl,
             @Value("${uwork.capability.sources.modelscope.mcp-base-url:https://modelscope.cn/api/v1}")
                     String modelScopeMcpBaseUrl,
-            @Value("${uwork.capability.sources.max-response-bytes:104857600}") long maxResponseBytes) {
+            @Value("${uwork.capability.sources.max-response-bytes:104857600}") long maxResponseBytes,
+            @Value("${uwork.capability.sources.allowed-hosts:}") String allowedHosts,
+            @Value("${uwork.capability.sources.allow-loopback:false}") boolean allowLoopback) {
         this.skillHubBaseUrl = skillHubBaseUrl;
         this.modelScopeBaseUrl = modelScopeBaseUrl;
         this.modelScopeArchiveBaseUrl = modelScopeArchiveBaseUrl;
         this.modelScopeMcpBaseUrl = modelScopeMcpBaseUrl;
         this.maxResponseBytes = maxResponseBytes;
+        this.allowedHosts = Arrays.stream(allowedHosts.split(","))
+                .map(String::trim)
+                .filter(host -> !host.isEmpty())
+                .map(host -> host.toLowerCase(Locale.ROOT))
+                .toList();
+        this.allowLoopback = allowLoopback;
     }
 
     public String skillHubBaseUrl() {
@@ -53,5 +66,18 @@ public class CapabilitySourceProperties {
     /** 上游响应体读取上限（默认 100MB）。 */
     public long maxResponseBytes() {
         return maxResponseBytes;
+    }
+
+    /**
+     * SSRF 显式放行主机（部署白名单，逗号分隔；政务内网镜像等场景显式配置）。
+     * 命中白名单的主机跳过解析 IP 的私网判定（scheme 与主机非空仍强制）。
+     */
+    public List<String> allowedHosts() {
+        return allowedHosts;
+    }
+
+    /** 测试环境显式 loopback 白名单（默认关闭；生产不配置）。 */
+    public boolean allowLoopback() {
+        return allowLoopback;
     }
 }

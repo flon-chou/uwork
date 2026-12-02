@@ -24,7 +24,8 @@ import org.springframework.web.multipart.MultipartFile;
  * 由拦截器收口）与 GET /api/v1/capability-icons/{key}（图标资产读取面，登录态）。
  * 读取面访问控制（§3.17/§5.4）：已发布能力引用的图标＝已登录消费面可读（管理端/客户端同源）；
  * 仅草稿/未引用图标＝仅平台运营可见（其余返回 404，不泄露存在性）；未注册键 404。
- * 资产按图片渲染：响应带 nosniff；SVG 活动内容在写入面已拒。
+ * 资产按图片渲染：响应带 nosniff＋沙箱 CSP（direct navigation 不执行脚本/不加载外部资源）；
+ * SVG 活动内容在写入面已按严格 XML 白名单拒绝（script/事件/style/外部引用/foreignObject）。
  */
 @RestController
 public class CapabilityIconController {
@@ -65,6 +66,8 @@ public class CapabilityIconController {
                 .contentType(MediaType.parseMediaType(asset.contentType()))
                 .header(HttpHeaders.CACHE_CONTROL, "private, max-age=300")
                 .header("X-Content-Type-Options", "nosniff")
+                // 读取面沙箱（R1）：直接打开图标 URL 时禁脚本/外部资源加载
+                .header("Content-Security-Policy", "default-src 'none'; sandbox")
                 .body(asset.content());
     }
 }

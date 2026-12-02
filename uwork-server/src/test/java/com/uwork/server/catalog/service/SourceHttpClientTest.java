@@ -8,6 +8,7 @@ import com.uwork.server.common.ApiError;
 import com.uwork.server.common.ApiException;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.URI;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
@@ -57,6 +58,11 @@ class SourceHttpClientTest {
                 os.write(body);
             }
         });
+        // R1/M8：跳转到内网/元数据面 → 第二跳被 SSRF 策略拒绝
+        server.createContext("/redirect-internal", exchange -> {
+            exchange.getResponseHeaders().set("Location", "http://10.1.2.3/latest/meta-data/");
+            exchange.sendResponseHeaders(302, -1);
+        });
         server.createContext("/big", exchange -> {
             byte[] body = new byte[2048];
             exchange.sendResponseHeaders(200, body.length);
@@ -66,7 +72,7 @@ class SourceHttpClientTest {
         });
         server.start();
         CapabilitySourceProperties properties =
-                new CapabilitySourceProperties(base, base, base, base, 1024);
+                new CapabilitySourceProperties(base, base, base, base, 1024, "", true);
         client = new SourceHttpClient(properties);
     }
 
@@ -112,5 +118,60 @@ class SourceHttpClientTest {
         // 上游下载 302 跳 CDN：跟随重定向取回归档字节（禁 https→http 降级由 Redirect.NORMAL 保证）
         byte[] bytes = client.getBytes(base + "/redirect");
         assertThat(new String(bytes, StandardCharsets.UTF_8)).isEqualTo("PK-redirected");
+    }
+
+    // ---- R1/M8：SSRF 策略 ----
+
+    @Test
+    void rejectsInternalLoopbackLinkLocalAndNonHttpTargets() {
+        CapabilitySourceProperties strict = new CapabilitySourceProperties(
+                base, base, base, base, 1024, "", false);
+        SourceHttpClient guarded = new SourceHttpClient(strict);
+        String[] denied = {
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.1.2.3/x",
+            "http://192.168.1.10/x",
+            "http://172.16.0.1/x",
+            "http://100.64.1.1/x",
+            "http://127.0.0.1:" + server.getAddress().getPort() + "/echo",
+            "http://[::1]/x",
+            "file:///etc/passwd",
+            "ftp://example.com/x",
+        };
+        for (String target : denied) {
+            assertThatThrownBy(() -> guarded.getText(target))
+                    .as(target)
+                    .isInstanceOfSatisfying(ApiException.class, e -> {
+                        assertThat(e.code())
+                                .isEqualTo(ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE);
+                        assertThat(e.getMessage()).contains("地址不被允许");
+                    });
+        }
+    }
+
+    @Test
+    void rejectsRedirectHopToInternalAddress() {
+        CapabilitySourceProperties loopback = new CapabilitySourceProperties(
+                base, base, base, base, 1024, "", true);
+        SourceHttpClient guarded = new SourceHttpClient(loopback);
+        assertThatThrownBy(() -> guarded.getText(base + "/redirect-internal"))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.code())
+                            .isEqualTo(ApiError.CAPABILITY_EXTERNAL_SOURCE_UNAVAILABLE);
+                    assertThat(e.getMessage()).contains("地址不被允许");
+                });
+    }
+
+    @Test
+    void deploymentAllowlistBypassesInternalAddressBlock() {
+        CapabilitySourceProperties allowed = new CapabilitySourceProperties(
+                base, base, base, base, 1024, "10.1.2.3,internal.example", false);
+        SourceHttpClient guarded = new SourceHttpClient(allowed);
+        // 白名单主机跳过解析 IP 判定（政务内网镜像显式放行；不发起真实连接）
+        guarded.requireAllowed(URI.create("http://10.1.2.3/x"));
+        guarded.requireAllowed(URI.create("http://internal.example/x"));
+        assertThatThrownBy(() -> guarded.requireAllowed(URI.create("http://10.1.2.4/x")))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.getMessage()).contains("地址不被允许"));
     }
 }

@@ -57,6 +57,8 @@ class CapabilitySkillSyncIT extends ItBase {
     static void sourceProps(DynamicPropertyRegistry registry) {
         registry.add("uwork.capability.sources.skillhub.base-url",
                 () -> "http://127.0.0.1:" + UPSTREAM_PORT);
+        // 测试环境显式 loopback 白名单（R1/M8：生产默认拒内网/回环）
+        registry.add("uwork.capability.sources.allow-loopback", () -> "true");
     }
 
     @Autowired MockMvc mvc;
@@ -200,6 +202,27 @@ class CapabilitySkillSyncIT extends ItBase {
                 .contains("\"icon_key\":\"" + iconKey + "\"");
         assertThat(entries).containsKeys("SKILL.md", "references/a.md", "scripts/run.py");
         assertThat(entries).doesNotContainKey("evil.exe");
+    }
+
+    @Test
+    void syncCreatesEditableDraftWorkspaceWithResources() throws Exception {
+        Map<String, Object> row = syncRow("it-sync-draft", "demo-skill");
+        assertThat(row.get("status")).isEqualTo("succeeded");
+        String capabilityId = String.valueOf(row.get("capability_id"));
+        // M4：同步即建草稿工作区（编辑器首屏可见 SKILL.md＋资源）
+        mvc.perform(get("/api/v1/admin/capabilities/" + capabilityId + "/draft/files")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.has_draft").value(true))
+                .andExpect(jsonPath("$.files[?(@.path == 'SKILL.md')]").exists())
+                .andExpect(jsonPath("$.files[?(@.path == 'references/a.md')]").exists())
+                .andExpect(jsonPath("$.files[?(@.path == 'scripts/run.py')]").exists());
+        // 编辑器可编辑：草稿文件内容可读（GET draft/files/content）
+        mvc.perform(get("/api/v1/admin/capabilities/" + capabilityId + "/draft/files/content")
+                        .param("path", "SKILL.md")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").value("# demo"));
     }
 
     @Test

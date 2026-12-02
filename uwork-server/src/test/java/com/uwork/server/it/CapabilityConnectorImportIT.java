@@ -49,6 +49,8 @@ class CapabilityConnectorImportIT extends ItBase {
                 () -> "http://127.0.0.1:" + UPSTREAM_PORT);
         registry.add("uwork.capability.sources.modelscope.mcp-base-url",
                 () -> "http://127.0.0.1:" + UPSTREAM_PORT + "/api/v1");
+        // 测试环境显式 loopback 白名单（R1/M8）
+        registry.add("uwork.capability.sources.allow-loopback", () -> "true");
     }
 
     @Autowired MockMvc mvc;

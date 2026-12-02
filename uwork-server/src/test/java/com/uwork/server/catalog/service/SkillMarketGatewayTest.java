@@ -53,7 +53,7 @@ class SkillMarketGatewayTest {
                 "http://127.0.0.1:" + port,
                 "http://127.0.0.1:" + port,
                 "http://127.0.0.1:" + port,
-                1024 * 1024);
+                1024 * 1024, "", true);
         SourceHttpClient http = new SourceHttpClient(properties);
         skillHub = new SkillHubGateway(properties, http, MAPPER);
         modelScope = new ModelScopeSkillGateway(properties, http, MAPPER);

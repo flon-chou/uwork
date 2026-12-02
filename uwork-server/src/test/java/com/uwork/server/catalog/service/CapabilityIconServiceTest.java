@@ -3,6 +3,7 @@ package com.uwork.server.catalog.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -17,12 +18,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.zip.CRC32;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 图标资产生产面判据（§3.17 capability-icons、V15；A-1）：
@@ -164,5 +168,142 @@ class CapabilityIconServiceTest {
         assertThatThrownBy(() -> service.asset("icon-ghost000000"))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_NOT_FOUND));
+    }
+
+    // ---- R1：SVG 严格白名单（存储型 XSS） ----
+
+    @Test
+    void rejectsMaliciousSvgVariantsUnderStrictWhitelist() {
+        String[] payloads = {
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><foreignObject>"
+                    + "<body xmlns=\"http://www.w3.org/1999/xhtml\">x</body></foreignObject></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                    + "<image href=\"http://evil.example/x.png\"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                    + "<a href=\"javascript:alert(1)\"><text>x</text></a></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                    + "<use href=\"http://evil.example/s.svg#p\"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                    + "<rect fill=\"url(http://evil.example/x)\"/></svg>",
+            "<!DOCTYPE svg [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>"
+                    + "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>&xxe;</text></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><style>*{}</style></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                    + "<path style=\"fill:url(http://evil/x)\"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                    + "<path d=\"M0 0\" onclick=\"x()\"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                    + "<path d=\"M0 0\" data-evil=\"1\"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><iframe/></svg>",
+            "<html><body>not-svg</body></html>",
+            "<svg xmlns=\"http://www.w3.org/1999/xhtml\"></svg>",
+            "<svg><text><?php echo 1; ?></text></svg>",
+        };
+        for (String payload : payloads) {
+            assertThatThrownBy(() -> service.upload(file(svg(payload))))
+                    .as(payload)
+                    .isInstanceOfSatisfying(ApiException.class, e ->
+                            assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_ICON_UPLOAD_INVALID));
+        }
+        verify(capabilities, never()).insertIcon(any());
+    }
+
+    @Test
+    void acceptsWellFormedSvgWithInternalReferences() {
+        String valid = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\""
+                + " viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" role=\"img\">"
+                + "<defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#fff\"/></linearGradient>"
+                + "<path id=\"p\" d=\"M0 0h24v24H0z\"/></defs>"
+                + "<use xlink:href=\"#p\" fill=\"url(#g)\"/>"
+                + "<text x=\"4\" y=\"16\" font-size=\"12\" text-anchor=\"start\">A</text>"
+                + "</svg>";
+        assertThat(service.upload(file(svg(valid)))).startsWith("icon-");
+    }
+
+    // ---- R1：解码 OOM（M9 先读头再解码） ----
+
+    @Test
+    void rejectsDeclaredLargeRasterByHeaderBeforeDecode() throws Exception {
+        byte[] bomb = pngWithDeclaredSize(20000, 20000);
+        assertThatThrownBy(() -> service.upload(file(bomb)))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_ICON_UPLOAD_INVALID);
+                    assertThat(e.getMessage()).contains("尺寸超过上限");
+                });
+        verify(capabilities, never()).insertIcon(any());
+    }
+
+    // ---- R1：注册失败/事务回滚补偿（m4） ----
+
+    @Test
+    void insertFailureDeletesStoredIconFile() throws Exception {
+        doThrow(new IllegalStateException("db down"))
+                .when(capabilities).insertIcon(any());
+        assertThatThrownBy(() -> service.upload(file(raster("png", 16, 16))))
+                .isInstanceOf(IllegalStateException.class);
+        Path iconsDir = store.resolve("icons");
+        if (Files.exists(iconsDir)) {
+            try (java.util.stream.Stream<Path> files = Files.list(iconsDir)) {
+                assertThat(files.toList()).isEmpty();
+            }
+        }
+    }
+
+    @Test
+    void transactionRollbackDeletesStoredIconFile() throws Exception {
+        TransactionSynchronizationManager.initSynchronization();
+        String iconKey;
+        try {
+            iconKey = service.upload(file(raster("png", 16, 16)));
+            assertThat(Files.exists(store.resolve("icons/" + iconKey + ".png"))).isTrue();
+            TransactionSynchronizationManager.getSynchronizations().forEach(
+                    synchronization -> synchronization.afterCompletion(
+                            TransactionSynchronization.STATUS_ROLLED_BACK));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertThat(Files.exists(store.resolve("icons/" + iconKey + ".png"))).isFalse();
+    }
+
+    /** 仅含 IHDR/IEND 的 PNG：声明超大尺寸但文件极小（解码炸弹形态）。 */
+    private static byte[] pngWithDeclaredSize(int width, int height) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(new byte[] {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A});
+        byte[] ihdr = new byte[13];
+        writeInt(ihdr, 0, width);
+        writeInt(ihdr, 4, height);
+        ihdr[8] = 8;   // bit depth
+        ihdr[9] = 2;   // color type RGB
+        writeChunk(out, "IHDR", ihdr);
+        writeChunk(out, "IEND", new byte[0]);
+        return out.toByteArray();
+    }
+
+    private static void writeChunk(ByteArrayOutputStream out, String type, byte[] data)
+            throws Exception {
+        writeInt(out, data.length);
+        byte[] typeBytes = type.getBytes(StandardCharsets.US_ASCII);
+        out.write(typeBytes);
+        out.write(data);
+        CRC32 crc = new CRC32();
+        crc.update(typeBytes);
+        crc.update(data);
+        writeInt(out, (int) crc.getValue());
+    }
+
+    private static void writeInt(byte[] target, int offset, int value) {
+        target[offset] = (byte) (value >>> 24);
+        target[offset + 1] = (byte) (value >>> 16);
+        target[offset + 2] = (byte) (value >>> 8);
+        target[offset + 3] = (byte) value;
+    }
+
+    private static void writeInt(ByteArrayOutputStream out, int value) {
+        out.write(value >>> 24);
+        out.write(value >>> 16);
+        out.write(value >>> 8);
+        out.write(value);
     }
 }

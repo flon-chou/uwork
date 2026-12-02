@@ -69,7 +69,10 @@ class CapabilityIconIT extends ItBase {
                         .header("Authorization", ItAccounts.bearer(operatorToken)))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Type", "image/png"))
-                .andExpect(header().string("X-Content-Type-Options", "nosniff"));
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                // R1：读取面沙箱 CSP（直接打开图标 URL 不执行脚本、不加载外部资源）
+                .andExpect(header().string(
+                        "Content-Security-Policy", "default-src 'none'; sandbox"));
         Integer rows = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM business_capability_icon WHERE icon_key = ?"
                         + " AND origin = 'upload' AND content_type = 'image/png'",

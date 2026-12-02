@@ -80,7 +80,8 @@ class ModelScopeMcpGatewayTest {
         });
         server.start();
         CapabilitySourceProperties properties =
-                new CapabilitySourceProperties(base, base + "/openapi/v1", base, base, 1024 * 1024);
+                new CapabilitySourceProperties(
+                        base, base + "/openapi/v1", base, base, 1024 * 1024, "", true);
         gateway = new ModelScopeMcpGateway(properties, new SourceHttpClient(properties), MAPPER);
     }
 

@@ -52,9 +52,11 @@ class CapabilitySyncServiceTest {
             new TransactionTemplate(mock(PlatformTransactionManager.class));
     private final CapabilityIconService icons = mock(CapabilityIconService.class);
     private final SourceHttpClient sourceHttp = mock(SourceHttpClient.class);
+    private final SkillDraftStore drafts = mock(SkillDraftStore.class);
     private final CapabilitySyncService service = new CapabilitySyncService(
             gateway, capabilities, new CapabilityPackageBuilder(new ObjectMapper()), admin,
-            idempotency, tx, audit, ClockHolder.system(), categoryService, icons, sourceHttp);
+            idempotency, tx, audit, ClockHolder.system(), categoryService, icons, sourceHttp,
+            drafts);
 
     @BeforeEach
     void setUp() {
@@ -309,5 +311,53 @@ class CapabilitySyncServiceTest {
         public void updateStatus(String code, String status) {
             throw new UnsupportedOperationException();
         }
+    }
+
+    // ---- R1/M4：同步建草稿工作区＋图标注册入事务（m4/M10 前置） ----
+
+    @Test
+    void syncCreatesDraftWorkspaceWithSkillMdAndResources() throws Exception {
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        byte[] archive = zipOf(Map.of(
+                "demo/SKILL.md", "# 演示技能",
+                "demo/scripts/run.py", "print(1)"));
+        when(gateway.download(SOURCE, "demo-a"))
+                .thenReturn(skillPackageWithArchive("demo-a", archive));
+        when(gateway.iconUrl(SOURCE, "demo-a")).thenReturn("https://cdn.example/icon.png");
+        when(sourceHttp.getBytes("https://cdn.example/icon.png"))
+                .thenReturn(new byte[] {1, 2, 3});
+        when(icons.registerSynced(any())).thenReturn("icon-syncgrant1");
+
+        Map<String, Object> result = service.sync(ACTOR, "key-draft", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) result.get("items");
+        assertThat(rows.get(0).get("status")).isEqualTo("succeeded");
+        // 图标字节经事务外下载、事务内注册（行随业务事务提交/回滚）
+        verify(sourceHttp).getBytes("https://cdn.example/icon.png");
+        verify(icons).registerSynced(new byte[] {1, 2, 3});
+        // 草稿工作区：SKILL.md＋resources/scripts 写入可编辑草稿（编辑器首屏）
+        ArgumentCaptor<String> capabilityIds = ArgumentCaptor.forClass(String.class);
+        verify(drafts).open(capabilityIds.capture(), eq(null), eq(ACTOR));
+        String capabilityId = capabilityIds.getValue();
+        verify(drafts).writeImported(eq(capabilityId), eq("SKILL.md"), any());
+        verify(drafts).writeImported(eq(capabilityId), eq("scripts/run.py"), any());
+    }
+
+    @Test
+    void businessFailureLeavesNoDraftWorkspace() {
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
+        org.mockito.Mockito.doThrow(new IllegalStateException("db down"))
+                .when(capabilities).insertCapability(any());
+
+        Map<String, Object> result = service.sync(ACTOR, "key-fail", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) result.get("items");
+        assertThat(rows.get(0).get("status")).isEqualTo("failed");
+        verify(drafts, never()).open(any(), any(), any());
     }
 }

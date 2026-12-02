@@ -59,7 +59,9 @@ export function ChatView({ messages, onUserAction, assistantExtras, attachmentAc
     return null;
   })();
   // 内容不足一屏时靠顶（uw-chat-list-top）；溢出后回退官方默认 packing——column-reverse
-  // 容器在 flex-end 下溢出落到不可滚动侧，整列表不可滚且不定位最新（四轮反馈修复）
+  // 容器在 flex-end 下溢出落到不可滚动侧，整列表不可滚且不定位最新（四轮反馈修复）。
+  // 同一观察机制上挂下缘渐隐（2026-12 走查：内容在容器底缘被硬裁切）；上缘不渐隐，
+  // 用户裁定回原样式。列反向坐标：scrollTop∈[-overflow, 0]（0＝贴最新），下侧被裁量＝-scrollTop
   const listRef = useRef<BubbleListRef | null>(null);
   const [topAligned, setTopAligned] = useState(false);
   useEffect(() => {
@@ -68,13 +70,32 @@ export function ChatView({ messages, onUserAction, assistantExtras, attachmentAc
     const box = root.querySelector<HTMLElement>(".ant-bubble-list-scroll-box");
     const content = root.querySelector<HTMLElement>(".ant-bubble-list-scroll-content");
     if (box === null || content === null) return undefined;
-    const update = (): void => setTopAligned(content.offsetHeight <= box.clientHeight);
+    const FADE_BAND = 24;
+    const update = (): void => {
+      setTopAligned(content.offsetHeight <= box.clientHeight);
+      const hiddenBelow = Math.max(0, -Math.min(box.scrollTop, 0));
+      box.classList.toggle("uw-chat-fade-bottom", hiddenBelow > FADE_BAND);
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(box);
     observer.observe(content);
-    return () => observer.disconnect();
+    box.addEventListener("scroll", update, { passive: true });
+    return () => {
+      observer.disconnect();
+      box.removeEventListener("scroll", update);
+    };
   }, []);
+  // 新用户消息到达时平滑滚到视觉底部（官方 scrollTo，behavior 默认 smooth）；
+  // 贴底钉住/上翻锁定/历史前插校正等其余滚动保持原生瞬时，不叠加 scroll-behavior
+  const lastUserKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = lastUserKeyRef.current;
+    lastUserKeyRef.current = latestUserId;
+    if (previous !== null && latestUserId !== null && previous !== latestUserId) {
+      listRef.current?.scrollTo({ top: "bottom" });
+    }
+  }, [latestUserId]);
   return (
     <Bubble.List
       ref={listRef}

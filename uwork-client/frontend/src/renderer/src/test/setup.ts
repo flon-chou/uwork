@@ -97,4 +97,8 @@ if (typeof window !== "undefined") {
   if (!Element.prototype.scrollIntoView) {
     Element.prototype.scrollIntoView = () => {};
   }
+  // jsdom 未实现 Element.scrollTo（AntD X Bubble.List scrollTo 平滑滚底调用面）
+  if (!Element.prototype.scrollTo) {
+    Element.prototype.scrollTo = () => {};
+  }
 }

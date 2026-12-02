@@ -78,7 +78,9 @@ html[data-uw-font-size="large"] .uw-chat {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: var(--uw-space-4) var(--uw-chat-inline) var(--uw-space-2);
+  /* 顶距为 0：滚动裁切贴齐顶栏分割线，不留静态空带（2026-12 走查）；
+     历史顶端的呼吸感由气泡自带的 paddingBlock（官方 AntD X 样式）随内容滚动承担 */
+  padding: 0 var(--uw-chat-inline) var(--uw-space-2);
 }
 .uw-chat-col {
   width: 100%;
@@ -100,6 +102,18 @@ html[data-uw-font-size="large"] .uw-chat {
 .uw-chat-col > .ant-bubble-list > .ant-bubble-list-scroll-box {
   height: 100%;
   max-height: 100%;
+  /* 滚动条弱化（2026-12 走查）：AntD X 官方默认 thumb 取 colorTextTertiary 偏深，
+     覆盖为主题淡档（宽度保持官方 thin 档；长短由内容比例决定，不可调） */
+  scrollbar-color: var(--uw-border-strong) transparent;
+}
+/* 滚动下缘渐隐（2026-12 走查）：消息内容在滚动容器底缘被硬裁切出一条切线，
+   溢出侧挂 24px alpha 渐隐带（半透明渐隐，替代切线）；上缘不渐隐（用户裁定回原样）。
+   mask 固定在滚动盒可视框上、不参与布局，内容滚过时自然溶解；类由 ChatView 按溢出量
+   增删（阈值＝带宽 24px）。列反向滚动（scrollTop∈[-overflow,0]）上溯历史时下缘溢出。
+   mask 只取 alpha，实色用 --uw-mask-solid（禁色值字面量） */
+.uw-chat-col > .ant-bubble-list > .ant-bubble-list-scroll-box.uw-chat-fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, var(--uw-mask-solid) calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to bottom, var(--uw-mask-solid) calc(100% - 24px), transparent);
 }
 /* 消息排布：内容不足一屏时靠顶（ChatView 条件类，ResizeObserver 实测切换）。
    溢出时必须回退官方默认 packing——column-reverse 下 flex-end 会把溢出落到

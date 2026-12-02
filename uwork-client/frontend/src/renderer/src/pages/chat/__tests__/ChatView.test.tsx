@@ -389,6 +389,46 @@ describe("用户气泡样式契约（七轮反馈）", () => {
   });
 });
 
+describe("滚动缘渐隐（2026-12 走查：容器缘硬裁切改半透明渐隐）", () => {
+  const chatCss = () => readFileSync(`${process.cwd()}/src/renderer/src/pages/chat.css`, "utf8");
+
+  /** 列反向坐标桩：scrollTop∈[-overflow,0]（0＝贴最新）。 */
+  function stubScrollBox(metrics: { scrollTop: number; clientHeight: number; scrollHeight: number }): HTMLElement {
+    const box = document.querySelector<HTMLElement>(".ant-bubble-list-scroll-box");
+    expect(box).not.toBeNull();
+    for (const [key, value] of Object.entries(metrics)) {
+      Object.defineProperty(box!, key, { configurable: true, writable: true, value });
+    }
+    return box!;
+  }
+
+  it("贴最新＝上下缘均不渐隐（上缘回原样式）；上溯后下缘渐隐并保持", () => {
+    render(<MemoryRouter><ChatView messages={[{
+      id: "a-1", status: "success", message: assistant([
+        { type: "text", id: "b1", markdown: "正文", stream_state: "done" },
+      ]),
+    }]} /></MemoryRouter>);
+    // 贴最新：仅上侧被裁（上缘不渐隐——用户裁定），下缘无溢出
+    const box = stubScrollBox({ scrollTop: 0, clientHeight: 400, scrollHeight: 1200 });
+    fireEvent.scroll(box);
+    expect(box.className).not.toContain("uw-chat-fade-top");
+    expect(box.className).not.toContain("uw-chat-fade-bottom");
+    // 上溯 400：下侧被裁 400＝下缘渐隐
+    box.scrollTop = -400;
+    fireEvent.scroll(box);
+    expect(box.className).toContain("uw-chat-fade-bottom");
+    // 贴最旧（scrollTop=-overflow）：下缘保持渐隐
+    box.scrollTop = -800;
+    fireEvent.scroll(box);
+    expect(box.className).toContain("uw-chat-fade-bottom");
+  });
+
+  it("chat.css 契约：下缘渐隐带 24px 挂滚动盒，实色走 --uw-mask-solid（禁色值字面量）", () => {
+    const css = chatCss();
+    expect(css).toMatch(/\.ant-bubble-list-scroll-box\.uw-chat-fade-bottom[^{]*\{[^}]*calc\(100%\s*-\s*24px\)/s);
+  });
+});
+
 describe("空态布局样式契约（七轮反馈）", () => {
   const chatCss = () => readFileSync(`${process.cwd()}/src/renderer/src/pages/chat.css`, "utf8");
 

@@ -48,6 +48,42 @@
   --uw-radius-xl: 16px;
   --uw-radius-pill: 999px;
   --uw-mask-solid: #000;
+
+  /* —— 能力市场（与管理端同源）：几何走 8pt 栅格，动效复用既有 --uw-t-* 与 --uw-ease —— */
+  --uw-market-grid-gap: 16px;
+  --uw-market-card-radius: 12px;
+  --uw-market-card-gap: 12px;
+  --uw-market-card-padding: 16px;
+  --uw-market-icon-size: 36px;
+  --uw-market-icon-radius: 10px;
+  --uw-market-icon-glyph-size: 16px;
+  --uw-market-title-size: 13.5px;
+  --uw-market-title-letter-spacing: -0.01em;
+  --uw-market-desc-size: 12px;
+  --uw-market-desc-line-height: 1.55;
+  --uw-market-meta-size: 11.5px;
+  --uw-market-chip-size: 11px;
+  --uw-market-chip-height: 20px;
+  --uw-market-chip-radius: 6px;
+  --uw-market-chip-gap: 6px;
+  --uw-market-control-height: 32px;
+  --uw-market-control-radius: 7px;
+  --uw-market-search-width: 240px;
+  --uw-market-seg-padding: 2px;
+  --uw-market-ring-width: 2px;
+  --uw-market-zone-padding: 32px;
+  --uw-market-skeleton-height: 168px;
+  /* 动作/选中/链接/面级悬停族只做别名接入：随亮暗与壁纸主题覆盖块联动，
+     市场面不另立动作色，壁纸主题切换零额外声明 */
+  --uw-market-accent: var(--uw-action-primary);
+  --uw-market-accent-text: var(--uw-action-primary-text);
+  --uw-market-accent-soft: var(--uw-action-primary-soft);
+  --uw-market-link: var(--uw-text-link);
+  --uw-market-hover-bg: var(--uw-hover-brand);
+  --uw-market-selected-bg: var(--uw-selected-bg);
+  --uw-market-selected-fg: var(--uw-selected-fg);
+  --uw-market-ring: var(--uw-action-ring);
+  --uw-market-shadow-hover: var(--uw-shadow-sm);
 }
 
 [data-uw-brightness="light"] {
@@ -179,6 +215,30 @@
 
   /* 壁纸遮罩（新任务空态/外观预览专用；按固定明度取中性幕） */
   --uw-wallpaper-mask: rgba(248, 248, 248, 0.78);
+
+  /* —— 能力市场表面板（与管理端同源）：墨族/表面/描边/状态三元组 —— */
+  --uw-market-text-primary: #0a1a2e;
+  --uw-market-text-secondary: #44536e;
+  --uw-market-text-tertiary: #5e6a84;
+  --uw-market-bg-container: #ffffff;
+  --uw-market-bg-elevated: #fdfdff;
+  --uw-market-bg-canvas: #f2f4f7;
+  --uw-market-bg-sunken: #eff1f4;
+  --uw-market-border-default: #e2e6ea;
+  --uw-market-border-subtle: #edf0f3;
+  --uw-market-border-strong: #d4dae1;
+  --uw-market-status-success-icon: #16a34a;
+  --uw-market-status-success-bg: #ecfdf5;
+  --uw-market-status-success-border: #a7f3d0;
+  --uw-market-status-warning-icon: #d97706;
+  --uw-market-status-warning-bg: #fffbeb;
+  --uw-market-status-warning-border: #fde68a;
+  --uw-market-status-error-icon: #dc2626;
+  --uw-market-status-error-bg: #fef2f2;
+  --uw-market-status-error-border: #fecaca;
+  --uw-market-status-neutral-icon: #4a5263;
+  --uw-market-status-neutral-bg: rgba(22, 29, 43, 0.06);
+  --uw-market-status-neutral-border: rgba(22, 29, 43, 0.16);
 }
 
 [data-uw-brightness="dark"] {
@@ -301,6 +361,30 @@
 
   /* 壁纸遮罩（按固定明度取中性幕） */
   --uw-wallpaper-mask: rgba(8, 8, 8, 0.72);
+
+  /* —— 能力市场表面板（与管理端同源）：暗轴同键全量声明 —— */
+  --uw-market-text-primary: #ffffff;
+  --uw-market-text-secondary: #c3c9d6;
+  --uw-market-text-tertiary: #9fa5b3;
+  --uw-market-bg-container: #181f33;
+  --uw-market-bg-elevated: #1f2942;
+  --uw-market-bg-canvas: #10141f;
+  --uw-market-bg-sunken: #090c13;
+  --uw-market-border-default: #3a4050;
+  --uw-market-border-subtle: #2a2f3a;
+  --uw-market-border-strong: #4b5262;
+  --uw-market-status-success-icon: #4ade80;
+  --uw-market-status-success-bg: rgba(74, 222, 128, 0.12);
+  --uw-market-status-success-border: rgba(74, 222, 128, 0.35);
+  --uw-market-status-warning-icon: #fbbf24;
+  --uw-market-status-warning-bg: rgba(251, 191, 36, 0.12);
+  --uw-market-status-warning-border: rgba(251, 191, 36, 0.35);
+  --uw-market-status-error-icon: #f87171;
+  --uw-market-status-error-bg: rgba(248, 113, 113, 0.12);
+  --uw-market-status-error-border: rgba(248, 113, 113, 0.28);
+  --uw-market-status-neutral-icon: #aeb5c2;
+  --uw-market-status-neutral-bg: rgba(255, 255, 255, 0.10);
+  --uw-market-status-neutral-border: rgba(255, 255, 255, 0.24);
 }
 
 /* —— 壁纸主题覆盖块（只覆盖动作色/选中色/焦点环/品牌渐变；表面沿用对应明度中性板）——

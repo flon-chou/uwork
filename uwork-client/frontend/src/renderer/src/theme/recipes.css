@@ -70,3 +70,338 @@
     transition-duration: 0.01ms;
   }
 }
+
+/* ===== 能力市场配方（与管理端同源）：工具栏 / 4 列自适应网格 / 卡片解剖 / 骨架与空态 ===== */
+
+/* 顶部工具行：分段控件（kind 三 Tab pill）＋圆角搜索，统一 h32 r7 gap12 */
+.uw-market-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-3);
+  margin-bottom: var(--uw-space-4);
+}
+
+.uw-market-seg.ant-segmented {
+  flex: none;
+  height: var(--uw-market-control-height);
+  padding: var(--uw-market-seg-padding);
+  border-radius: var(--uw-market-control-radius);
+  background: var(--uw-market-bg-sunken);
+}
+
+.uw-market-seg.ant-segmented .ant-segmented-item {
+  border-radius: calc(var(--uw-market-control-radius) - var(--uw-market-seg-padding));
+  font-size: var(--uw-market-desc-size);
+}
+
+.uw-market-seg.ant-segmented .ant-segmented-item-selected,
+.uw-market-seg.ant-segmented .ant-segmented-thumb {
+  border-radius: calc(var(--uw-market-control-radius) - var(--uw-market-seg-padding));
+  background: var(--uw-market-selected-bg);
+  color: var(--uw-market-selected-fg);
+  box-shadow: none;
+}
+
+.uw-page .uw-market-seg.ant-segmented .ant-segmented-item:not(.ant-segmented-item-selected):not(.ant-segmented-item-disabled):hover::after {
+  background-color: var(--uw-market-hover-bg);
+}
+
+.uw-market-search {
+  width: var(--uw-market-search-width);
+  margin-inline-start: auto;
+}
+
+.uw-market-search.ant-input-affix-wrapper {
+  height: var(--uw-market-control-height);
+  padding-inline: var(--uw-space-2);
+  border-color: var(--uw-market-border-default);
+  border-radius: var(--uw-market-control-radius);
+  background: var(--uw-market-bg-container);
+  font-size: var(--uw-market-desc-size);
+}
+
+.uw-market-search.ant-input-affix-wrapper:hover {
+  border-color: var(--uw-market-border-strong);
+}
+
+.uw-market-search.ant-input-affix-wrapper:focus-within {
+  border-color: var(--uw-market-accent);
+  box-shadow: 0 0 0 var(--uw-market-ring-width) var(--uw-market-ring);
+}
+
+.uw-market-search .ant-input {
+  font-size: var(--uw-market-desc-size);
+  background: transparent;
+}
+
+.uw-market-search .ant-input-prefix {
+  color: var(--uw-market-text-tertiary);
+}
+
+/* 网格：桌面 4 列，≤1280 3 列、≤900 2 列、≤640 1 列 */
+.uw-market-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--uw-market-grid-gap);
+}
+
+@media (max-width: 1280px) {
+  .uw-market-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .uw-market-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .uw-market-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .uw-market-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .uw-market-search {
+    width: 100%;
+    margin-inline-start: 0;
+  }
+}
+
+/* 卡片：图标块 → 标题 → chip 行 → 两行描述 → 底部元信息/操作 */
+.uw-market-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-market-card-gap);
+  min-width: 0;
+  padding: var(--uw-market-card-padding);
+  border: 1px solid var(--uw-market-border-default);
+  border-radius: var(--uw-market-card-radius);
+  background: var(--uw-market-bg-container);
+  transition: border-color var(--uw-t-fast) var(--uw-ease), box-shadow var(--uw-t-fast) var(--uw-ease);
+}
+
+.uw-market-card:hover {
+  border-color: var(--uw-market-border-strong);
+  box-shadow: var(--uw-market-shadow-hover);
+}
+
+.uw-market-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--uw-space-3);
+  min-width: 0;
+}
+
+.uw-market-card-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--uw-market-icon-size);
+  height: var(--uw-market-icon-size);
+  border-radius: var(--uw-market-icon-radius);
+  background: var(--uw-market-accent-soft);
+  color: var(--uw-market-accent-text);
+  font-size: var(--uw-market-icon-glyph-size);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.uw-market-card-headtext {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  min-width: 0;
+}
+
+.uw-market-card .uw-card-title-button {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  color: var(--uw-market-text-primary);
+  font-size: var(--uw-market-title-size);
+  font-weight: 600;
+  letter-spacing: var(--uw-market-title-letter-spacing);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uw-market-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--uw-market-chip-gap);
+  min-width: 0;
+}
+
+.uw-market-chip {
+  display: inline-flex;
+  align-items: center;
+  height: var(--uw-market-chip-height);
+  padding-inline: var(--uw-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--uw-market-chip-radius);
+  font-size: var(--uw-market-chip-size);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.uw-market-chip-kind {
+  background: var(--uw-market-accent-soft);
+  color: var(--uw-market-accent-text);
+}
+
+.uw-market-chip-neutral {
+  border-color: var(--uw-market-status-neutral-border);
+  background: var(--uw-market-status-neutral-bg);
+  color: var(--uw-market-text-tertiary);
+}
+
+.uw-market-chip-success {
+  border-color: var(--uw-market-status-success-border);
+  background: var(--uw-market-status-success-bg);
+  color: var(--uw-market-status-success-icon);
+}
+
+.uw-market-chip-warning {
+  border-color: var(--uw-market-status-warning-border);
+  background: var(--uw-market-status-warning-bg);
+  color: var(--uw-market-status-warning-icon);
+}
+
+.uw-market-card-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  min-height: calc(var(--uw-market-desc-size) * var(--uw-market-desc-line-height) * 2);
+  margin: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--uw-market-text-secondary);
+  font-size: var(--uw-market-desc-size);
+  line-height: var(--uw-market-desc-line-height);
+}
+
+.uw-market-card-hint {
+  margin: 0;
+  color: var(--uw-market-status-warning-icon);
+  font-size: var(--uw-market-meta-size);
+  line-height: 1.4;
+}
+
+.uw-market-card-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-width: 0;
+  margin-top: auto;
+}
+
+.uw-market-card-meta {
+  flex: 1;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--uw-market-text-tertiary);
+  font-size: var(--uw-market-meta-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uw-market-card-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--uw-market-chip-gap);
+}
+
+/* 骨架加载：与卡片同形的 shimmer 砖 */
+.uw-market-skeleton {
+  height: var(--uw-market-skeleton-height);
+  border-radius: var(--uw-market-card-radius);
+  background: linear-gradient(
+    90deg,
+    var(--uw-market-bg-sunken) 25%,
+    var(--uw-market-border-default) 50%,
+    var(--uw-market-bg-sunken) 75%
+  );
+  background-size: 200% 100%;
+  animation: uw-market-shimmer 1.2s infinite;
+}
+
+@keyframes uw-market-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uw-market-skeleton {
+    animation: none;
+  }
+}
+
+/* 空态：虚线 zone（含清除筛选动作） */
+.uw-market-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uw-space-2);
+  padding: var(--uw-market-zone-padding) var(--uw-space-4);
+  border: 1px dashed var(--uw-market-border-default);
+  border-radius: var(--uw-market-card-radius);
+  color: var(--uw-market-text-tertiary);
+  font-size: var(--uw-market-desc-size);
+}
+
+.uw-market-zone-action {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--uw-market-link);
+  font-size: var(--uw-market-desc-size);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.uw-market-zone-action:hover {
+  text-decoration: underline;
+}
+
+/* 错误态：alert 条 ＋ 重试 */
+.uw-market-alert {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-3);
+  padding: var(--uw-space-3) var(--uw-space-4);
+  border: 1px solid var(--uw-market-status-error-border);
+  border-radius: var(--uw-market-card-radius);
+  background: var(--uw-market-status-error-bg);
+}
+
+.uw-market-alert-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  min-width: 0;
+}
+
+.uw-market-alert-title {
+  color: var(--uw-market-status-error-icon);
+  font-size: var(--uw-market-desc-size);
+  font-weight: 500;
+}
+
+.uw-market-alert-desc {
+  color: var(--uw-market-text-secondary);
+  font-size: var(--uw-market-meta-size);
+}

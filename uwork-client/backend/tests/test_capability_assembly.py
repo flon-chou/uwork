@@ -31,7 +31,7 @@ from uwork_kernel.capability_assembly import (
     build_enable_disable_router,
     skill_name_of,
 )
-from uwork_kernel.connector_secrets import ConnectorRuntime
+from uwork_kernel.connector_runtime import ConnectorRuntime
 from uwork_kernel.installer_api import build_installer_router
 from uwork_kernel.installer_core import CapabilityInstaller
 

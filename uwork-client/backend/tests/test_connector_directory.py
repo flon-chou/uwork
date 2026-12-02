@@ -33,7 +33,8 @@ from uwork_kernel.connector_directory import (
     load_specs,
     scan_credential_plaintext,
 )
-from uwork_kernel.connector_secrets import ConnectorRuntime, runtime_headers
+from uwork_kernel.connector_runtime import ConnectorRuntime
+from uwork_kernel.connector_secrets import runtime_headers
 
 CID_STDIO = "connaaaaa222"
 CID_HTTP = "connbbbbb333"
@@ -141,12 +142,12 @@ def test_build_configs_official_types(data_root: Path) -> None:
     _make_connector(data_root, CID_STDIO, _stdio_manifest())
     _make_connector(data_root, CID_HTTP, _http_manifest())
     specs = ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
-    resolved = build_configs(specs, secret_fetch=lambda ref: f"secret-of-{ref}")
+    resolved = build_configs(specs)
     stdio = next(c for c in resolved if isinstance(c, StdioMCPConfig))
     http = next(c for c in resolved if isinstance(c, HttpMCPConfig))
     assert stdio.command == "/bin/echo" and stdio.args == ["--serve"]
-    assert stdio.env == {
-        "PARSER_TOKEN": f"secret-of-uwork:connector:{CID_STDIO}:PARSER_TOKEN"}
+    # §3.18 间接层：静态 env 恒空（凭证只经 spawn-env 换取，不落 .mcp）
+    assert stdio.env == {}
     assert http.url == "https://parse.internal/mcp"
     # §1.4 红线：静态配置不落凭证（add_mcp 会持久化 mcp_config）；http 凭证只走运行时头
     assert http.headers == {}
@@ -160,7 +161,7 @@ def test_build_clients_and_add_mcp_injection(data_root: Path) -> None:
     _make_connector(data_root, CID_STDIO, _stdio_manifest())
     _make_connector(data_root, CID_HTTP, _http_manifest())
     specs = ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
-    clients = build_clients(specs, secret_fetch=lambda ref: "x")
+    clients = build_clients(specs)
     assert len(clients) == 2 and all(isinstance(c, MCPClient) for c in clients)
     by_name = {c.name: c for c in clients}
     assert by_name[CID_STDIO].is_stateful is True  # 官方：stdio 强制 stateful
@@ -180,12 +181,16 @@ async def _inject_all(ws: LocalWorkspace, clients: list[MCPClient]) -> None:
         await ws.add_mcp(client, agent_id="agent1", session_id="s1")
 
 
-def test_build_configs_without_fetcher_leaves_refs_unresolved(data_root: Path) -> None:
-    """未配置钥匙串桥（主进程基建位）：构造仍成，凭证留待运行时。"""
-    _make_connector(data_root, CID_HTTP, _http_manifest())
+def test_build_configs_stdio_override_for_launcher(data_root: Path) -> None:
+    """stdio 声明凭证：装配面以启动器命令替换真实 command/args，env 保持空。"""
+    _make_connector(data_root, CID_STDIO, _stdio_manifest())
     specs = ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
-    (config,) = build_configs(specs)
-    assert isinstance(config, HttpMCPConfig) and config.headers == {}
+    (config,) = build_configs(
+        specs, stdio_override=lambda spec: ("/opt/uwork-connector-launch",
+                                            ["--spawn-token", "t-1"]))
+    assert isinstance(config, StdioMCPConfig)
+    assert config.command == "/opt/uwork-connector-launch"
+    assert config.args == ["--spawn-token", "t-1"] and config.env == {}
 
 
 # —— 运行时增量注入（§3.18 D11） ——
@@ -256,10 +261,12 @@ def test_plaintext_scan_detects_leak(data_root: Path) -> None:
 
 
 def test_connector_directory_is_sole_mcp_adapter() -> None:
-    """适配器分层（C2）：目录解析面 connector_directory＋凭证/运行时面 connector_secrets；
-    其余内核模块一律不得触碰 agentscope.mcp（AgentScope 升级只影响这两文件）。"""
+    """适配器分层（C2/间接层）：目录解析面 connector_directory＋凭证声明面
+    connector_secrets＋运行时注入面 connector_runtime；其余内核模块一律不得触碰
+    agentscope.mcp（AgentScope 升级只影响这三个文件）。"""
     kernel = Path(__file__).resolve().parents[1] / "uwork_kernel"
-    adapter_modules = {"connector_directory.py", "connector_secrets.py"}
+    adapter_modules = {"connector_directory.py", "connector_secrets.py",
+                       "connector_runtime.py"}
     offenders = [
         path.relative_to(kernel)
         for path in sorted(kernel.glob("*.py"))

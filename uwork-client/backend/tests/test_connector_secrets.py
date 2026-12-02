@@ -15,13 +15,15 @@ from pathlib import Path
 
 import pytest
 from agentscope.app.workspace_manager import LocalWorkspaceManager
+from agentscope.mcp import MCPClient
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from uwork_kernel.connector_directory import ConnectorDirectory
+from uwork_kernel.connector_launcher import LauncherFactory, SpawnTokenRegistry
+from uwork_kernel.connector_runtime import ConnectorRuntime
 from uwork_kernel.connector_secrets import (
     CONNECTOR_AUTHORIZATION_MISSING,
-    ConnectorRuntime,
     ConnectorSecretError,
     ConnectorSecretStore,
     build_connector_secrets_router,
@@ -131,9 +133,18 @@ def test_declarations_show_keys_status_without_values(env) -> None:
     assert key["description"] == "组织访问密钥"
     assert key["status"] == "configured"
     stdio_row = rows[CID_STDIO_AUTH]
-    assert stdio_row["injectable"] is False  # stdio 凭证注入待登记的间接层
+    # 默认（无间接层）如实 False；接入 spawn-env 间接层后转 True（app 按实现面传参）
+    assert stdio_row["injectable"] is False
     assert stdio_row["keys"][0]["status"] == "missing"
     assert "configured-value" not in response.text
+
+    indirect = FastAPI()
+    indirect.include_router(build_connector_secrets_router(
+        store, connector_dirs=lambda: [connectors / CID_STDIO_AUTH],
+        stdio_injectable=True))
+    rows2 = {row["capability_id"]: row for row in TestClient(indirect).get(
+        "/v1/connector-secrets").json()["connectors"]}
+    assert rows2[CID_STDIO_AUTH]["injectable"] is True
 
 
 # —— 装配适用性与运行时注入 ——
@@ -185,3 +196,39 @@ async def test_eligibility_and_runtime_header_injection(env, tmp_path: Path) -> 
     assert any(error.get("code") == CONNECTOR_AUTHORIZATION_MISSING
                for error in revoked["errors"])
     assert live_clients == []
+
+async def test_stdio_eligibility_and_spawn_payload_with_launcher(env) -> None:
+    """间接层接入后：stdio 缺授权报 AUTHORIZATION_MISSING（非 UNSUPPORTED），
+    凭证不进模板面，spawn-env 取数为内存副本（令牌单次消费；撤销即拒）。"""
+    root, _, specs = env
+    account_dir = root / "accounts" / "acct2"
+    account_dir.mkdir(parents=True)
+    store = ConnectorSecretStore()
+    registry = SpawnTokenRegistry()
+    launcher = LauncherFactory(kernel_url="http://127.0.0.1:1",
+                               ticket_factory=lambda: "ticket", registry=registry)
+    live: list[MCPClient] = []
+    runtime = ConnectorRuntime(basedir=account_dir, user_id="acct2", default_mcps=live,
+                               secret_fetch=store.fetch, launcher=launcher)
+    denied = await runtime.apply(specs)
+    codes = {error.get("code") for error in denied["errors"]}
+    assert CONNECTOR_AUTHORIZATION_MISSING in codes
+    assert "CONNECTOR_SECRET_INJECTION_UNSUPPORTED" not in codes
+    assert live == []  # 不静默装配
+
+    store.replace({KEY_STDIO: "plain-secret-value"})
+    await runtime.apply(specs)
+    assert live == []  # stdio 凭证不进 default_mcps 模板面（令牌按会话签发）
+    payload = runtime.spawn_payload(CID_STDIO_AUTH)
+    assert payload["env"] == {"PARSER_TOKEN": "plain-secret-value"}
+    assert payload["command"] == "npx" and payload["args"] == ["-y", "pkg"]
+    assert "plain-secret-value" not in json.dumps(payload["args"])
+
+    token = registry.issue(CID_STDIO_AUTH)
+    assert registry.consume(token) == CID_STDIO_AUTH  # 单次消费
+    assert registry.consume(token) is None            # 重放拒绝
+
+    store.replace({})  # 撤销授权：取数拒绝，不返回空 env 冒充成功
+    with pytest.raises(Exception) as ei:
+        runtime.spawn_payload(CID_STDIO_AUTH)
+    assert getattr(ei.value, "code", None) == CONNECTOR_AUTHORIZATION_MISSING

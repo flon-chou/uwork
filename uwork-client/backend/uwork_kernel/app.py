@@ -29,12 +29,9 @@ from uwork_kernel.capability_registry import build_models_router
 from uwork_kernel.chat_round import RoundCloseCoordinator
 from uwork_kernel.chat_router import build_chat_router
 from uwork_kernel.cli import load_platform_public_key, main
-from uwork_kernel.connector_secrets import (
-    ConnectorRuntime,
-    ConnectorSecretStore,
-    build_connector_secrets_router,
-    connector_refresh,
-)
+from uwork_kernel.connector_launcher import build_indirection, build_spawn_env_router
+from uwork_kernel.connector_runtime import ConnectorRuntime, connector_refresh
+from uwork_kernel.connector_secrets import ConnectorSecretStore, build_connector_secrets_router
 from uwork_kernel.custom_model_store import (
     CustomModelSecretStore,
     CustomModelStore,
@@ -107,6 +104,7 @@ def build_app(
     proxy_transport: Any = None,
     account_id: str | None = None,
     auth_state: RuntimeAuthState | None = None,
+    kernel_base_url: str | None = None,
 ) -> FastAPI:
     auth_state = auth_state or RuntimeAuthState.from_env()
     RoundBilling.configure_auth(auth_state)
@@ -234,9 +232,12 @@ def build_app(
             seeded = assembly_input.build()
         skill_paths = LiveSeedList(str(d) for d in seeded)
         secrets_store = ConnectorSecretStore()  # C2：主进程推送的内存副本（不落盘）
+        spawn_tokens, launcher = build_indirection(  # §3.18 stdio spawn-env 间接层
+            secret=secret, account_id=account_id, kernel_base_url=kernel_base_url)
         connectors = ConnectorRuntime(basedir=account_dir, user_id=account_id,
                                       default_mcps=LiveSeedList(),
-                                      secret_fetch=secrets_store.fetch)
+                                      secret_fetch=secrets_store.fetch,
+                                      launcher=launcher)
         connectors.bootstrap(assembly_input.connector_dirs())  # 坏清单在适配器内记警告
         runtime_assembly = RuntimeAssembly(
             assembly_input, user_id=account_id, basedir=account_dir,
@@ -368,13 +369,9 @@ def build_app(
                 token_provider=lambda: auth_state.authorization() or "",
             )
         )
-        app.include_router(
-            build_custom_router(
-                CapabilityInstaller(data_root, scope="account", account_dir=account_dir),
-                org_policy_fetch=_default_org_policy_fetch(server_url),
-                signing_secret=secret,
-            )
-        )
+        app.include_router(build_custom_router(
+            CapabilityInstaller(data_root, scope="account", account_dir=account_dir),
+            org_policy_fetch=_default_org_policy_fetch(server_url), signing_secret=secret))
         app.include_router(build_migration_router(data_root))
         expert_sync = ExpertSync(account_dir, data_root=data_root,
                                  platform_public_key=platform_public_key)
@@ -382,16 +379,15 @@ def build_app(
         assert assembly_input is not None
         app.include_router(build_connector_secrets_router(
             secrets_store, connector_dirs=assembly_input.connector_dirs,
-            on_changed=connector_refresh(connectors, assembly_input.connector_dirs)))
-        app.include_router(
-            build_enable_disable_router(
-                assembly_input,
-                pref_get=pref_get,
-                pref_put=pref_put,
-                org_fetch=org_fetch,
-                runtime=runtime_assembly,
-            )
-        )
+            on_changed=connector_refresh(connectors, assembly_input.connector_dirs),
+            stdio_injectable=launcher is not None))
+        if launcher is not None:  # §3.18 stdio spawn-env 间接层（票据门由壳层收口）
+            assert connectors is not None
+            app.include_router(build_spawn_env_router(
+                spawn_tokens, spawn_payload=connectors.spawn_payload))
+        app.include_router(build_enable_disable_router(
+            assembly_input, pref_get=pref_get, pref_put=pref_put,
+            org_fetch=org_fetch, runtime=runtime_assembly))
     return app
 
 

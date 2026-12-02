@@ -1792,7 +1792,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | POST | `/api/v1/admin/capabilities/{id}/draft/publish` | `version/changelog?`：读工作区→建包→扫描→签名→draft 版本→发布→清草稿；SemVer 严格递增；扫描/签名失败不清草稿 |
 | PUT | `/api/v1/admin/capabilities/{id}/info` | 编辑信息：仅能力级 `display_name/summary/category_code/icon_key`（icon_key 须命中注册表，D5）；身份锚点（capability_id/kind/publisher/manifest）禁改 |
 | DELETE | `/api/v1/admin/capabilities/{id}` | 能力删除（D3）：纯草稿（无 published 版本）可物理删＝能力行＋草稿工作区＋draft 制品；含 published 版本须先下架再删＝目录行＋版本行＋制品文件；不触碰客户端已安装实体；写审计（元数据级）；前置不满足拒 `CAPABILITY_DELETE_STATE_INVALID` |
-| POST | `/api/v1/admin/capability-icons` | 图标上传（multipart image，D4）：png/jpg/svg、尺寸/体积上限校验→落 ArtifactStore icons/ 相对键＋注册 `business_capability_icon`→回 `icon_key`；非法拒 `CAPABILITY_ICON_UPLOAD_INVALID` |
+| POST | `/api/v1/admin/capability-icons` | 图标上传（multipart image，D4）：png/jpg/svg；技术安全界（2026-12-02 口径化登记）：体积 1B–512KB、栅格单边 ≤1024px（SVG 矢量不设像素上限、体积同口径）、SVG 拒活动内容（script/事件属性/javascript:）；校验通过→落 ArtifactStore icons/ 相对键＋注册 `business_capability_icon`→回 `icon_key`；非法拒 `CAPABILITY_ICON_UPLOAD_INVALID` |
 | GET | `/api/v1/capability-icons/{key}` | 图标资产读取面（登录态，三端同源消费）：已发布能力图标消费面可读；仅草稿引用的图标仅运营可见；未注册键 404 |
 | POST | `/api/v1/admin/capabilities/{id}/draft/files/upload` | 草稿二进制单文件上传（multipart file＋path，D7）：字节无损写工作区（复用扩展名白名单与路径越界校验）；文件夹上传由前端逐文件调本端点；仅草稿态 |
 
@@ -1821,8 +1821,23 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 | POST | `/v1/capabilities/custom` | 创建自定义能力 `{kind, payload, origin:'custom'|'agent_created', confirmed, method:'form'|'import'}`（§3.12；Agent 创建未经确认不落盘红线在内核层强制；编辑＝同 `capability_id` 再创建走更新语义新版本；删除影响面经 GET /v1/capabilities 的 references 视图；2026-11-23 T-b06 语义回写） |
 | GET | `/v1/capabilities/migration/scan` · POST `/v1/capabilities/migration/import` | 旧根只读扫描/导入（§1.8；origin=migration；范围红线负例在内核层强制） |
 | GET | `/v1/capabilities/operations` | 安装操作对账视图（§3.7 恢复协议状态：非终态操作/隔离区/quarantine） |
+| PUT · POST | `/v1/connector-secrets` | 钥匙串桥内核端点（C2，§3.10 D12）：主进程全量推送 `{secrets: key_ref→值}`；只接受已声明 key_ref（未声明丢弃）；空值＝撤销；内核仅内存持有（不落盘/不写日志/零回显）；推送后触发装配刷新回调（http 活实例 `set_runtime_headers`）；POST 与 PUT 同义（主进程票据通道以 body 存在判定 POST）；单值上限 8KB |
+| GET | `/v1/connector-secrets` | 声明键＋授权状态：逐连接器 `{capability_id, mcp_type, injectable, keys[]}`；keys 只含 key/name/description/is_required/is_secret/key_ref/target(env/header)/status(configured/missing)；零凭证值；stdio 声明凭证时 injectable=false（间接层未实施期，见下） |
+| POST | `/v1/connector-secrets/spawn-env` | stdio spawn-env 间接层取数（本期实施前置，见下设计）：启动器凭一次性 spawn 令牌＋内核票据换 `{command, args, env}` 内存副本；令牌单次消费＋短 TTL；凭证值不落盘 |
 
 **装配运行时增量与卸载影响面（2026-12-02 D11）**：安装/启用成功后经官方公开 `add_skill`（技能）/`add_mcp`（连接器，`ConnectorDirectory.scan`→`build_clients` 产物）把合格能力注入既有工作区；停用/卸载经 `remove_skill`/移除 MCP 撤销播种与 Agent 副本（本地模式全量撤销；沙箱模式种子模板无公开移除面，新实例经新启用集播种收敛，边界如实披露）。连接器装配按启用∩安装∩组织策略交集逐能力构造，凭证运行时经钥匙串取数器注入（http 经 `set_runtime_headers`，stdio 更新触发进程重建）。卸载前内核校验 `references_json` 引用影响面并在确认文案展示；卸载后云端启用偏好中的该 ID 由客户端读取时按未安装/已失效收敛，不静默装配。装配前校验（`build_or_raise`）接入生产路径。
+
+**连接器凭证钥匙串桥（C2 已实施；2026-12-02 登记）**：主进程为凭证唯一真源（Electron safeStorage 密文落 userData `connector-secrets/{account_id}.enc`，载荷含 device_id＋key_ref 条目，按 account＋device＋key_ref 隔离；安全存储不可用不落盘、拒明文）；渲染层经 preload `capabilities:secrets:list/set/revoke` 只见键名/用途/授权三态（missing/configured/invalid）与更新时间，零回显；变更即全量推送内核内存（PUT /v1/connector-secrets），内核就绪补推。内核 `ConnectorSecretStore` 仅内存副本；http 经官方 `set_runtime_headers` 注入活实例（不入 `.mcp` 持久化）；缺授权拒装配报 `CONNECTOR_AUTHORIZATION_MISSING`（§4.6 复用）。错误码（本节登记）：`CONNECTOR_SECRET_INJECTION_UNSUPPORTED`（stdio 声明凭证但间接层未实施，装配面逐项 fail-closed 上报，不静默注入）。
+
+**stdio spawn-env 间接层（2026-12-02 拍板本期实施；实施前置登记）**：官方 `add_mcp` 会把 `StdioMCPConfig.env` 写入工作区 `.mcp`（数据根），与 §1.4 数据根零明文红线冲突，故 stdio 凭证不得经官方 env 面持久化。间接层设计：
+
+- 装配面为声明凭证的 stdio 连接器构造**启动器命令**（产品随客户端分发的 `uwork-connector-launch`）替代真实 command 写入 `StdioMCPConfig`；`env` 置空；args 携 `capability_id`＋**一次性 spawn 令牌**（非凭证值、单次消费、短 TTL、绑定 capability）。`.mcp` 仅含启动器＋capability_id＋消费即失效的令牌，凭证值全程内存。
+- 内核内存 spawn 令牌登记 `{token, capability_id, issued_at, ttl, consumed}`；状态 pending→consumed/expired；重放/过期拒。
+- 启动器 spawn 时调 `POST /v1/connector-secrets/spawn-env`（内核票据＋一次性令牌）换 `{command, args, env}` 内存副本（env＝name→凭证值），令牌即消费；随后以该 env **exec 真实命令**（command/args 来自 connector.json 非敏感面），凭证只存活于子进程内存环境。
+- 凭证更新＝撤销旧 spawn 令牌＋经官方 `remove_mcp`/`add_mcp` 重建 stdio 客户端→新 spawn 取新 env（兑现需求 §8.5「stdio 凭证更新触发进程重建」）；撤销授权＝清空内存副本＋令牌失效，下一轮装配报 `CONNECTOR_AUTHORIZATION_MISSING`。
+- 官方边界：仅用官方公开 `add_mcp`/`remove_mcp`/`StdioMCPConfig`（command 替换为启动器属公开配置面），不 monkeypatch、不私改官方 `.mcp` 写入逻辑、不导入私有模块（GUARDRAIL-14）；启动器与 spawn-env 端点为产品自研单一可替换模块族（同 §3.2.2 适配器口径）。
+- 退役条件：间接层实施并通过「stdio 凭证注入后数据根/`.mcp`/日志零明文」红验＋spawn 令牌重放拒负例后，`CONNECTOR_SECRET_INJECTION_UNSUPPORTED` 退役（装配适用性判定不再对 stdio 凭证 fail-closed，改走启动器装配）；在此之前保持 fail-closed 如实上报。
+- 验收 GWT（回指 US-CLI-36/37、需求 §8.5）：Given 声明凭证的 stdio 连接器已授权，When 装配并首轮调用，Then 经启动器 spawn 注入 env 成功调用且 `.mcp`/数据根/日志扫描零凭证明文；Given spawn 令牌已消费或过期，When 重放 spawn-env，Then 拒绝；Given 凭证轮换，When 推送新值，Then 旧令牌失效、stdio 进程重建后取新 env（下一轮生效）；Given 未授权，When 装配，Then 拒 `CONNECTOR_AUTHORIZATION_MISSING` 不静默。
 
 ---
 

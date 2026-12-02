@@ -1,7 +1,8 @@
-import {Button, Card, Flex, Tag, Tooltip, Typography, theme} from 'antd';
+import {App, Button, Card, Flex, Tag, Tooltip, Typography, theme} from 'antd';
 import {useState} from 'react';
-import type {Capability, CapabilityKind, CapabilityVersion} from '@/api/catalog';
+import {publishVersion, type Capability, type CapabilityKind, type CapabilityVersion} from '@/api/catalog';
 import CapabilityIcon from '@/components/CapabilityIcon';
+import ConfirmChange from '@/components/ConfirmChange';
 import StatusTag from '@/components/StatusTag';
 import {CapabilityActions} from '../catalog/VersionActions';
 import {capabilityMeta} from './capabilityMeta';
@@ -25,8 +26,8 @@ export function latestCapabilityVersion(capability: Capability): CapabilityVersi
 
 /**
  * 能力卡（§7.4 固定四段）：head＝40px 图标＋名称＋标签行（类型/来源/状态/vX/需授权）→
- * desc＝两行摘要 → foot＝制品摘要 Tooltip＋「编辑连接」（仅连接器）「上传新版」「下架」
- * （下架复用 CapabilityActions；编辑连接由 ConnectorEditModal 承载）。
+ * desc＝两行摘要 → foot＝制品摘要 Tooltip＋「发布」（草稿态）「编辑连接」（仅连接器）「上传新版」「下架」
+ * （下架复用 CapabilityActions；编辑连接由 ConnectorEditModal 承载；发布走 ConfirmChange）。
  */
 export function CapabilityCard({
   capability,
@@ -46,6 +47,22 @@ export function CapabilityCard({
   const requiresCredential =
     capability.kind === 'connector' && capability.requires_credential === true;
   const [editOpen, setEditOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const {message} = App.useApp();
+  const draftVersion = (capability.versions ?? []).find(v => v.status === 'draft');
+  const publishDraft = async () => {
+    if (!draftVersion) return;
+    setPublishing(true);
+    try {
+      await publishVersion(capability.capability_id, draftVersion.version);
+      message.success(`版本 ${draftVersion.version} 已发布`);
+      setPublishOpen(false);
+      onChanged();
+    } finally {
+      setPublishing(false);
+    }
+  };
   return (
     <article style={{minWidth: 0, height: '100%'}}>
       <Card
@@ -103,11 +120,15 @@ export function CapabilityCard({
             ) : '未上传制品'}
           </Typography.Text>
           <Flex gap={token.marginXS} align="center">
+            {draftVersion && (
+              <Button type="link" size="small" onClick={() => setPublishOpen(true)}>发布</Button>
+            )}
             {capability.kind === 'connector' && (
               <Button type="link" size="small" onClick={() => setEditOpen(true)}>编辑连接</Button>
             )}
             <Button type="link" size="small" onClick={() => onUpload(capability)}>上传新版</Button>
             <CapabilityActions capability={capability} onChanged={onChanged} />
+            {publishing && <Typography.Text type="secondary">处理中…</Typography.Text>}
           </Flex>
         </Flex>
       </Card>
@@ -119,6 +140,17 @@ export function CapabilityCard({
           onChanged={onChanged}
         />
       )}
+      <ConfirmChange
+        open={publishOpen}
+        title={`发布版本 ${draftVersion?.version ?? ''}`}
+        diffRows={[{field: '版本状态', before: 'draft', after: 'published'}]}
+        impact={[
+          '发布后市场可见、客户端可安装该版本',
+          '同版本重复发布将被拒绝（版本不可变）',
+        ]}
+        onConfirm={publishDraft}
+        onCancel={() => setPublishOpen(false)}
+      />
     </article>
   );
 }

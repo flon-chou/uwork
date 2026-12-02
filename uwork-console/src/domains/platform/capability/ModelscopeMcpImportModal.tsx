@@ -5,12 +5,14 @@ import {
   capabilityErrorText,
   importExternalMcp,
   previewExternalMcp,
+  publishVersion,
   searchExternalMcp,
   type ExternalMcpItem,
   type ExternalSyncResultItem,
 } from '@/api/catalog';
 import {formatApiError} from '@/api/http';
 import CategorySelect from '@/components/capability/CategorySelect';
+import ConfirmChange from '@/components/ConfirmChange';
 
 /**
  * 从魔搭导入 MCP（§3.17 modelscope/import；§7.4 第三方目录口径）：
@@ -264,7 +266,8 @@ function ReadmePreview({publisher}: {publisher: string}) {
   );
 }
 
-/** 逐项结果（§3.17：success/error/warning；已成功草稿保留，单项失败不中断整批）。 */
+/** 逐项结果（§3.17：success/error/warning；已成功草稿保留，单项失败不中断整批）；
+ * 结果页「发布所选」与技能同步同口径：仅对成功且未发布项逐项发版，失败项保持草稿。 */
 function ImportResults({
   results,
   onBack,
@@ -274,6 +277,37 @@ function ImportResults({
   onBack: () => void;
   onClose: () => void;
 }) {
+  const {message} = App.useApp();
+  const [publishState, setPublishState] = useState<Record<string, 'published' | 'failed'>>({});
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const publishable = results.filter(item =>
+    item.status === 'succeeded'
+    && item.capability_id
+    && item.version
+    && publishState[item.external_id] !== 'published');
+
+  const publishSelected = async () => {
+    setBusy(true);
+    const next = {...publishState};
+    let succeeded = 0;
+    let failed = 0;
+    for (const item of publishable) {
+      try {
+        await publishVersion(item.capability_id!, item.version!);
+        next[item.external_id] = 'published';
+        succeeded += 1;
+      } catch {
+        next[item.external_id] = 'failed';
+        failed += 1;
+      }
+    }
+    setPublishState(next);
+    setConfirmOpen(false);
+    setBusy(false);
+    message.success(`发布完成：${succeeded} 项成功，${failed} 项失败（失败项保持草稿）`);
+  };
+
   return (
     <>
       <Alert
@@ -292,6 +326,12 @@ function ImportResults({
                 <Typography.Text type="secondary">
                   {item.capability_id}{item.version ? ` · v${item.version}` : ''}
                 </Typography.Text>
+                {publishState[item.external_id] === 'published' && (
+                  <Tag color="processing" style={{marginLeft: 8}}>已发布</Tag>
+                )}
+                {publishState[item.external_id] === 'failed' && (
+                  <Tag color="error" style={{marginLeft: 8}}>发布失败</Tag>
+                )}
                 {item.warning && (
                   <Typography.Text type="warning" style={{marginLeft: 8}}>
                     {item.warning}
@@ -310,7 +350,27 @@ function ImportResults({
         ))}
       </div>
       <Button onClick={onBack} style={{marginRight: 8}}>返回目录</Button>
-      <Button type="primary" onClick={onClose}>完成</Button>
+      <Button
+        type="primary"
+        disabled={publishable.length === 0 || busy}
+        loading={busy}
+        onClick={() => setConfirmOpen(true)}
+        style={{marginRight: 8}}>
+        发布所选（{publishable.length}）
+      </Button>
+      <Button onClick={onClose}>完成</Button>
+      <ConfirmChange
+        open={confirmOpen}
+        title={`发布 ${publishable.length} 个连接器版本`}
+        diffRows={[{field: '版本状态', before: 'draft', after: 'published'}]}
+        impact={[
+          '发布后市场可见、客户端可安装该版本',
+          '密钥仍由客户端 OS 钥匙串授权，平台不持有凭证值',
+          '同版本重复发布将被拒绝（版本不可变）',
+        ]}
+        onConfirm={publishSelected}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </>
   );
 }

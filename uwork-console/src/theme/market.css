@@ -34,14 +34,14 @@
   --mk-selected-bg: rgba(47, 92, 230, 0.10);
   --mk-selected-fg: #133db9;
 
-  /* 状态色容器（600 档图标色 + 浅底 + 描边） */
-  --mk-success-fg: #16a34a;
+  /* 状态色容器（小号文字按有效合成背景 ≥4.5：浅底上同色相收深一档；F-01） */
+  --mk-success-fg: #15803d;
   --mk-success-bg: #ecfdf5;
   --mk-success-border: #a7f3d0;
-  --mk-warning-fg: #d97706;
+  --mk-warning-fg: #b45309;
   --mk-warning-bg: #fffbeb;
   --mk-warning-border: #fde68a;
-  --mk-error-fg: #dc2626;
+  --mk-error-fg: #b91c1c;
   --mk-error-bg: #fef2f2;
   --mk-error-border: #fecaca;
 
@@ -92,7 +92,7 @@
   --mk-warning-fg: #fbbf24;
   --mk-warning-bg: rgba(251, 191, 36, 0.12);
   --mk-warning-border: rgba(251, 191, 36, 0.35);
-  --mk-error-fg: #f87171;
+  --mk-error-fg: #fca5a5;
   --mk-error-bg: rgba(248, 113, 113, 0.12);
   --mk-error-border: rgba(248, 113, 113, 0.28);
 

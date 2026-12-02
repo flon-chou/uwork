@@ -430,6 +430,15 @@ export function importManualMcp(
     header_keys?: string[];
     permissions?: string[];
     categories?: string[];
+    /** D9 认证声明（§3.17 import/manual-mcp；与内核 connector.json 同口径，零凭证值）。 */
+    auth_type?: 'none' | 'bearer' | 'custom-header';
+    credential_keys?: Array<{
+      key: string;
+      name: string;
+      description: string;
+      isRequired: boolean;
+      isSecret: boolean;
+    }>;
   },
   idempotencyKey: string,
 ): Promise<ExternalSyncResult> {

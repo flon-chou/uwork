@@ -442,6 +442,13 @@ public class McpImportService {
         if (stdio) {
             return keys;
         }
+        // m3：HTTP header 名大小写不敏感——重复会静默覆盖 key_ref，显式拒绝
+        java.util.Set<String> headerNames = new java.util.HashSet<>();
+        for (var key : keys) {
+            if (!headerNames.add(key.name().toLowerCase(java.util.Locale.ROOT))) {
+                throw configInvalid("header 名重复（大小写不敏感）：" + key.name());
+            }
+        }
         if ("none".equals(authType) && !keys.isEmpty()) {
             throw configInvalid("auth_type=none 不得声明凭证键（须显式声明 bearer/custom-header）");
         }

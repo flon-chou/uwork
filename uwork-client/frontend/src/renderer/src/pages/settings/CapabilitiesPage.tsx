@@ -5,7 +5,11 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useAuthStore } from "../../authStore";
 import { capabilityOriginLabel } from "../../copy/labels";
-import { useInstalledCapabilities } from "../../queries/capabilities";
+import {
+  useCapabilityMarket,
+  useInstalledCapabilities,
+  type CapabilityMarketItem,
+} from "../../queries/capabilities";
 import { accountKey } from "../../queries/keys";
 import { DetailDrawer } from "../../components/ui/DetailDrawer";
 import { QueryState } from "../../components/QueryState";
@@ -58,6 +62,75 @@ const KIND_ICON: Record<CapabilityKind, ReactNode> = {
   connector: <ApiOutlined />,
 };
 
+/** 图标资产缓存（渲染层内存；键 → 数据 URL），同键不重复取数。 */
+const iconDataUrlCache = new Map<string, string>();
+/** 渲染层缓存上限（超限淘汰最早条目，避免长会话无限增长）。 */
+const ICON_CACHE_LIMIT = 64;
+
+function cacheIconDataUrl(iconKey: string, dataUrl: string): void {
+  if (iconDataUrlCache.size >= ICON_CACHE_LIMIT) {
+    const oldest = iconDataUrlCache.keys().next().value;
+    if (oldest !== undefined) iconDataUrlCache.delete(oldest);
+  }
+  iconDataUrlCache.set(iconKey, dataUrl);
+}
+
+/** 取资产图标数据 URL（复用 D10a 主进程桥 capabilities:iconDataUrl）；无键/失败＝null。 */
+function useIconDataUrl(iconKey: string | null): string | null {
+  const [dataUrl, setDataUrl] = useState<string | null>(
+    iconKey === null ? null : iconDataUrlCache.get(iconKey) ?? null);
+  useEffect(() => {
+    if (iconKey === null) {
+      setDataUrl(null);
+      return;
+    }
+    const cached = iconDataUrlCache.get(iconKey);
+    if (cached !== undefined) {
+      setDataUrl(cached);
+      return;
+    }
+    let alive = true;
+    void (async () => {
+      try {
+        const url = await window.uwork.capabilities.iconDataUrl(iconKey);
+        if (typeof url !== "string" || !url.startsWith("data:image/")) return;
+        cacheIconDataUrl(iconKey, url);
+        if (alive) setDataUrl(url);
+      } catch {
+        // 取图失败（桥不可用/网络异常）：回退类型默认图标，不静默破图
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [iconKey]);
+  return dataUrl;
+}
+
+/**
+ * 行图标（D1 三端同源）：能力级 icon_key → 版本 capability_json.icon_key → 类型默认；
+ * 资产经 D10a 桥读取本地资产图标，取图失败/无图标回退类型默认（禁文字图标）。
+ */
+function CapabilityRowIcon({ iconKey, kind }: { iconKey: string | null; kind: CapabilityKind }) {
+  const dataUrl = useIconDataUrl(iconKey);
+  if (dataUrl !== null) {
+    return (
+      <img src={dataUrl} alt="" draggable={false}
+        /* style-dynamic：资产图标铺满行图标位 */
+        style={{width: "100%", height: "100%", objectFit: "contain"}} />
+    );
+  }
+  return KIND_ICON[kind];
+}
+
+/** 图标键解析（与管理端同源口径）：能力级 icon_key → 版本 capability_json.icon_key。 */
+export function iconKeyOfItem(item: CapabilityMarketItem): string | null {
+  if (typeof item.icon_key === "string" && item.icon_key !== "") return item.icon_key;
+  const manifest = item.versions[0]?.capability_json;
+  const versionKey = manifest?.["icon_key"];
+  return typeof versionKey === "string" && versionKey !== "" ? versionKey : null;
+}
+
 export function CapabilitiesPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -84,10 +157,21 @@ export function CapabilitiesPage() {
   const [search, setSearch] = useState("");
   const [detail, setDetail] = useState<InstalledCapability | null>(null);
   const [authFor, setAuthFor] = useState<InstalledCapability | null>(null);
+  // 图标键来源：市场（已发布能力）列表——能力级 icon_key → 版本 capability_json.icon_key
+  const market = useCapabilityMarket(kind);
   const rows = (installed.data?.body.capabilities ?? []) as InstalledCapability[];
   const invalidate = () => void queryClient.invalidateQueries({
     queryKey: accountKey(accountId, "capabilities-installed"),
   });
+  const iconKeyById = useMemo(() => {
+    const map = new Map<string, string>();
+    const items = (market.data?.body.items ?? []) as CapabilityMarketItem[];
+    for (const item of items) {
+      const key = iconKeyOfItem(item);
+      if (key !== null) map.set(item.capability_id, key);
+    }
+    return map;
+  }, [market.data]);
   const counts = useMemo(() => rows.reduce<Record<CapabilityKind, number>>((result, row) => {
     result[row.kind] += 1;
     return result;
@@ -134,10 +218,10 @@ export function CapabilitiesPage() {
     return {
       key: row.capability_id,
       title: row.display_name ?? row.capability_id,
-      // 连接器行展示授权三态（§3.10 D12）；图标兜底与市场同源（类型默认，D1）
+      // 连接器行展示授权三态（§3.10 D12）；图标消费 icon_key 资产，取图失败回退类型默认（D1）
       description: `${capabilityOriginLabel(row.origin)} · v${row.version}${auth ? ` · ${auth}` : ""}`,
       enabled: row.enabled,
-      icon: KIND_ICON[row.kind],
+      icon: <CapabilityRowIcon iconKey={iconKeyById.get(row.capability_id) ?? null} kind={row.kind} />,
     };
   });
 

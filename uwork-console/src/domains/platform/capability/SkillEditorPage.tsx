@@ -389,7 +389,7 @@ export default function SkillEditorPage() {
         height: '100%',
         minHeight: 0,
       }}>
-      {/* 工具栏：返回＋可编辑标题＋状态胶囊＋保存态；右侧编辑/预览与保存/发布（h28 r8） */}
+      {/* 工具栏：返回＋可编辑标题＋状态胶囊＋保存态；右侧编辑/预览与编辑信息（保存/发布恒在底部固定栏，h28 r8） */}
       <div
         style={{
           flex: 'none',

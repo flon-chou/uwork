@@ -415,3 +415,86 @@ def test_sync_failure_reports_preference_sync_failed(env) -> None:
                        headers={"x-uwork-cloud-token": "t"})
     assert resp.status_code == 503
     assert resp.json()["detail"]["code"] == PREFERENCE_SYNC_FAILED
+
+
+# —— 卸载：影响面＋偏好收敛（§3.9/§3.18 D11） ——
+
+
+def _installer_client(env, cloud: FakeCloud, runtime: RuntimeAssembly,
+                      token: str = "Bearer t") -> TestClient:
+    root, account_dir, _, _ = env
+    app = FastAPI()
+    app.include_router(build_installer_router(
+        root, account_dir=account_dir, runtime=runtime,
+        pref_get=cloud.get_prefs, pref_put=cloud.put_prefs,
+        token_provider=lambda: token))
+    return TestClient(app)
+
+
+def test_uninstall_reports_impact_and_converges_preference(env) -> None:
+    root, account_dir, _, _ = env
+    cloud = FakeCloud(allowed=None)
+    cloud.enabled = [SKILL_A]
+    _set_enabled(account_dir, [SKILL_A])
+    with sqlite3.connect(root / "install.db") as conn:  # 设备域安装行（§3.9 引用契约）
+        conn.execute(  # 伪造插件引用 → 影响面可见
+            "UPDATE business_capability_install SET references_json=?"
+            " WHERE capability_id=? AND scope='device'",
+            (json.dumps([{"kind": "plugin", "ref_id": "pluginaa2222",
+                          "compat_range": ">=1.0"},
+                         {"kind": "direct", "ref_id": ACCOUNT}]), SKILL_A))
+
+    async def run() -> dict:
+        runtime, _, _ = await _runtime(env)
+        client = _installer_client(env, cloud, runtime)
+        resp = client.post(f"/v1/capabilities/{SKILL_A}/uninstall")
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    body = asyncio.run(run())
+    assert [ref["ref_id"] for ref in body["impact"]] == ["pluginaa2222"]  # direct 不算
+    assert body["preference"]["enabled_converged"] is True
+    assert body["preference"]["preference_synced"] is True
+    assert cloud.puts[-1] == []  # 云端启用偏好失效 ID 收敛
+    assert _cached_enabled(account_dir) == []  # 本地缓存收敛（不静默装配）
+
+
+def test_uninstall_without_cloud_token_converges_local_only(env) -> None:
+    root, account_dir, _, _ = env
+    cloud = FakeCloud(allowed=None)
+    cloud.enabled = [SKILL_A]
+    _set_enabled(account_dir, [SKILL_A])
+
+    async def run() -> dict:
+        runtime, _, _ = await _runtime(env)
+        client = _installer_client(env, cloud, runtime, token="")
+        resp = client.post(f"/v1/capabilities/{SKILL_A}/uninstall")
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    body = asyncio.run(run())
+    assert body["preference"]["enabled_converged"] is True
+    assert body["preference"]["preference_synced"] is False
+    assert cloud.puts == []  # 未触达云端
+    assert _cached_enabled(account_dir) == []
+
+
+def test_uninstall_cloud_unreachable_reports_unsynced(env) -> None:
+    root, account_dir, _, _ = env
+    cloud = FakeCloud(allowed=None)
+    cloud.enabled = [SKILL_A]
+    cloud.fail_put = True
+    _set_enabled(account_dir, [SKILL_A])
+
+    async def run() -> dict:
+        runtime, _, _ = await _runtime(env)
+        client = _installer_client(env, cloud, runtime)
+        resp = client.post(f"/v1/capabilities/{SKILL_A}/uninstall")
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    body = asyncio.run(run())
+    assert body["preference"]["enabled_converged"] is True
+    assert body["preference"]["preference_synced"] is False
+    assert "云端偏好同步失败" in body["preference"]["error"]
+    assert _cached_enabled(account_dir) == []

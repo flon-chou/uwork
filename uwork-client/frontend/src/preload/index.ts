@@ -122,6 +122,9 @@ const api = {
       ipcRenderer.invoke("capabilities:uninstall", capabilityId),
     setEnabled: (capabilityId: string, enabled: boolean) =>
       ipcRenderer.invoke("capabilities:setEnabled", capabilityId, enabled),
+    // D10a：能力资产图标（主进程持登录态取图标资产 → 数据 URL；失败回退 null）
+    iconDataUrl: (iconKey: string) =>
+      ipcRenderer.invoke("capabilities:iconDataUrl", iconKey),
     // C2：连接器凭证授权三态（只回键名/状态/更新时间，零回显值；§3.10 D12）
     secrets: {
       list: (capabilityId?: string | null) =>

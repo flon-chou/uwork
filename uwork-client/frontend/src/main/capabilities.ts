@@ -4,6 +4,9 @@
  * 安装编排＝主进程流式下载制品入数据根 cache/browser-downloads/（§1.4）→
  * 内核 POST /v1/capabilities/install（三防校验与阶段机在内核，§3.3）；
  * 本地清单/卸载经内核票据端点。渲染层零 electron 导入（GUARDRAIL-14）。
+ *
+ * D10a：能力资产图标经主进程取数（GET /api/v1/capability-icons/{key} 需登录态，
+ * 渲染层无令牌）→ 私有内存缓存的数据 URL；失败/未授权回退 null，由渲染层回退类型默认。
  */
 
 import { createWriteStream, mkdirSync } from "node:fs";
@@ -19,8 +22,28 @@ interface IpcResult {
   body: Record<string, unknown>;
 }
 
+/** 图标资产读取面上限（与服务端 512KB 一致；超限按失败回退）。 */
+const ICON_MAX_BYTES = 512 * 1024;
+/** 允许的图标类型（与服务端 png/jpg/svg 一致；SVG 活动内容已在写入面拒）。 */
+const ICON_CONTENT_TYPES = new Set(["image/png", "image/jpeg", "image/svg+xml"]);
+/** 私有缓存条目上限（进程内存；按账号隔离，不落盘）。 */
+const ICON_CACHE_LIMIT = 64;
+/** 图标键白名单字符集（服务端键＝icon-<短号>，品牌键＝skillhub/modelscope）。 */
+const ICON_KEY_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** 私有图标缓存：账号＋键 → 数据 URL（进程内；账号切换互不串用）。 */
+const iconCache = new Map<string, string>();
+
 function serverOrigin(): string {
   return process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080";
+}
+
+function cacheIcon(cacheKey: string, dataUrl: string): void {
+  if (iconCache.size >= ICON_CACHE_LIMIT) {
+    const oldest = iconCache.keys().next().value;
+    if (oldest !== undefined) iconCache.delete(oldest);
+  }
+  iconCache.set(cacheKey, dataUrl);
 }
 
 export function registerCapabilitiesIpc(): void {
@@ -34,6 +57,33 @@ export function registerCapabilitiesIpc(): void {
   ipcMain.handle("capabilities:installed", async (): Promise<IpcResult> => {
     if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
     return kernelTicketJson("/v1/capabilities");
+  });
+
+  // 能力资产图标（D10a）：登录态读云端图标资产 → 数据 URL；失败回退 null（渲染层回退类型默认）
+  ipcMain.handle("capabilities:iconDataUrl", async (_e, iconKey: string): Promise<string | null> => {
+    const accountId = activeAccountId();
+    if (accountId === null) return null;
+    if (typeof iconKey !== "string" || !ICON_KEY_PATTERN.test(iconKey)) return null;
+    const cacheKey = `${accountId}:${iconKey}`;
+    const cached = iconCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const token = await currentBearerToken();
+    if (token === null) return null;
+    try {
+      const response = await fetch(
+        `${serverOrigin()}/api/v1/capability-icons/${encodeURIComponent(iconKey)}`,
+        { headers: { authorization: `Bearer ${token}` } });
+      if (!response.ok) return null;
+      const contentType = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+      if (!ICON_CONTENT_TYPES.has(contentType)) return null;
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.byteLength === 0 || bytes.byteLength > ICON_MAX_BYTES) return null;
+      const dataUrl = `data:${contentType};base64,${bytes.toString("base64")}`;
+      cacheIcon(cacheKey, dataUrl);
+      return dataUrl;
+    } catch {
+      return null;  // 取图失败不抛：渲染层回退类型默认图标
+    }
   });
 
   // 安装编排：下载制品（流式落 cache/）→ 内核安装端点（三防＋阶段机）

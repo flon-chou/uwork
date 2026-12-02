@@ -20,10 +20,14 @@ export interface ConnectorSecretEntry {
 
 export type ConnectorSecretEntries = Record<string, ConnectorSecretEntry>;
 
-/** 读取结果：unreadable＝文件存在但无法解密（对应授权三态 invalid，须重新授权）。 */
+/** 读取结果：unreadable＝文件存在但无法解密（对应授权三态 invalid，须重新授权）。
+ * deviceMismatch＝密文绑定的 device_id 与当前设备不一致（M7：按 invalid 处理、禁推送）；
+ * pendingPush＝本机已变更但内核未同步（M6：待补推，就绪/下次变更自动重试）。 */
 export interface ConnectorSecretsRead {
   entries: ConnectorSecretEntries;
   unreadable: boolean;
+  deviceMismatch: boolean;
+  pendingPush: boolean;
 }
 
 export interface DeclarationKey {
@@ -66,18 +70,26 @@ function secretsPath(root: string, accountId: string): string {
 export async function readConnectorSecrets(
   root: string,
   accountId: string,
+  deviceId: string,
   decrypt: Decrypt,
 ): Promise<ConnectorSecretsRead> {
   const target = secretsPath(root, accountId);
   if (!existsSync(target)) {
-    return { entries: {}, unreadable: false };
+    return { entries: {}, unreadable: false, deviceMismatch: false, pendingPush: false };
   }
   try {
     const parsed: unknown = JSON.parse(await decrypt(readFileSync(target)));
-    const entriesRaw =
+    const payload =
       parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as { entries?: unknown }).entries
-        : undefined;
+        ? (parsed as { device_id?: unknown; entries?: unknown; pending_push?: unknown })
+        : {};
+    // M7：密文按 account＋device 隔离——device_id 缺失或不等于当前设备即视为无效
+    const storedDevice = typeof payload.device_id === "string" ? payload.device_id : null;
+    const pendingPush = payload.pending_push === true;
+    if (storedDevice === null || storedDevice !== deviceId) {
+      return { entries: {}, unreadable: false, deviceMismatch: true, pendingPush: false };
+    }
+    const entriesRaw = payload.entries;
     const entries: ConnectorSecretEntries = {};
     if (entriesRaw !== null && typeof entriesRaw === "object" && !Array.isArray(entriesRaw)) {
       for (const [keyRef, entry] of Object.entries(entriesRaw as Record<string, unknown>)) {
@@ -94,9 +106,9 @@ export async function readConnectorSecrets(
         }
       }
     }
-    return { entries, unreadable: false };
+    return { entries, unreadable: false, deviceMismatch: false, pendingPush };
   } catch {
-    return { entries: {}, unreadable: true };
+    return { entries: {}, unreadable: true, deviceMismatch: false, pendingPush: false };
   }
 }
 
@@ -107,8 +119,14 @@ export async function writeConnectorSecrets(
   deviceId: string,
   entries: ConnectorSecretEntries,
   encrypt: Encrypt,
+  options: { pendingPush?: boolean } = {},
 ): Promise<void> {
-  const cipher = await encrypt(JSON.stringify({ device_id: deviceId, entries }));
+  const cipher = await encrypt(JSON.stringify({
+    device_id: deviceId,
+    entries,
+    // M6：内核推送失败持久化待补推标记（下次就绪/变更自动重试）
+    pending_push: options.pendingPush === true,
+  }));
   const target = secretsPath(root, accountId);
   const tmp = `${target}.tmp`;
   mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
@@ -130,7 +148,7 @@ export function mergeSecretStatus(
     injectable: declaration.injectable !== false,
     keys: (declaration.keys ?? []).map(key => {
       const entry = read.entries[key.key_ref];
-      const status: SecretStatus = read.unreadable
+      const status: SecretStatus = read.unreadable || read.deviceMismatch
         ? "invalid"
         : entry !== undefined
           ? "configured"

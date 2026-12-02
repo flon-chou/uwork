@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Any, cast
@@ -23,8 +24,8 @@ from uwork_kernel.capability_assembly import (
     LiveSeedList,
     RuntimeAssembly,
     build_enable_disable_router,
-    pref_defaults,
 )
+from uwork_kernel.capability_prefs import pref_defaults
 from uwork_kernel.capability_registry import build_models_router
 from uwork_kernel.chat_round import RoundCloseCoordinator
 from uwork_kernel.chat_router import build_chat_router
@@ -357,6 +358,7 @@ def build_app(
         platform_public_key = load_platform_public_key()
         assert assembly_input is not None
         pref_get, pref_put, org_fetch = pref_defaults(server_url)
+        mutation_lock = asyncio.Lock()  # M2：账号级变更锁（安装/启停/卸载共享）
         app.include_router(
             build_installer_router(
                 data_root,
@@ -367,6 +369,7 @@ def build_app(
                 pref_get=pref_get,
                 pref_put=pref_put,
                 token_provider=lambda: auth_state.authorization() or "",
+                mutation_lock=mutation_lock,
             )
         )
         app.include_router(build_custom_router(
@@ -387,7 +390,8 @@ def build_app(
                 spawn_tokens, spawn_payload=connectors.spawn_payload))
         app.include_router(build_enable_disable_router(
             assembly_input, pref_get=pref_get, pref_put=pref_put,
-            org_fetch=org_fetch, runtime=runtime_assembly))
+            org_fetch=org_fetch, runtime=runtime_assembly,
+            mutation_lock=mutation_lock))
     return app
 
 

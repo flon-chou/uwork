@@ -97,6 +97,74 @@ class CapabilityAdminIT extends ItBase {
         assertThat(audits).isEqualTo(1);
     }
 
+    /** M3：删除与发布并发——能力行锁串行，只出现两种合法结局，无孤儿版本/悬挂能力面。 */
+    @Test
+    void concurrentDeleteAndPublishStayConsistent() throws Exception {
+        String capabilityId = createCapability("skill", "并发删除发布", "it");
+        byte[] zip = zip(new String[]{"capability.json",
+                "{\"capability_id\":\"skbbbbbbbbbb\",\"kind\":\"skill\",\"version\":\"1.0.0\",\"display_name\":\"demo-skill\"}",
+                "SKILL.md", "# demo"});
+        upload(capabilityId, "1.0.0", zip).andExpect(status().isOk());
+        publish(capabilityId, "1.0.0").andExpect(status().isOk());
+        // 版本与能力均回 retired：删除与「retired→published」在合法前态下竞争
+        mvc.perform(post("/api/v1/admin/capabilities/" + capabilityId
+                        + "/versions/1.0.0/retire")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/admin/capabilities/" + capabilityId + "/retire")
+                        .header("Authorization", ItAccounts.bearer(operatorToken)))
+                .andExpect(status().isOk());
+
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        var deleteFuture = pool.submit(() -> {
+            start.await();
+            return mvc.perform(delete("/api/v1/admin/capabilities/" + capabilityId)
+                            .header("Authorization", ItAccounts.bearer(operatorToken)))
+                    .andReturn().getResponse().getStatus();
+        });
+        var publishFuture = pool.submit(() -> {
+            start.await();
+            return mvc.perform(post("/api/v1/admin/capabilities/" + capabilityId
+                                    + "/versions/1.0.0/publish")
+                            .header("Authorization", ItAccounts.bearer(operatorToken)))
+                    .andReturn().getResponse().getStatus();
+        });
+        start.countDown();
+        int deleteStatus = deleteFuture.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        int publishStatus = publishFuture.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        pool.shutdownNow();
+
+        Integer capabilityRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability WHERE capability_id = ?",
+                Integer.class, capabilityId);
+        Integer versionRows = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM business_capability_version WHERE capability_id = ?",
+                Integer.class, capabilityId);
+        if (deleteStatus == 200) {
+            // 删除成功：可能删除先行（发布 404），或发布先行后删除（发布 200，retired 能力仍可删）；
+            // 两种串行结局都不得留下行/版本残留
+            assertThat(publishStatus)
+                    .as("delete=%s rows=%s versions=%s", deleteStatus, capabilityRows, versionRows)
+                    .isIn(200, 404);
+            assertThat(capabilityRows).isZero();
+            assertThat(versionRows).isZero();
+        } else {
+            // 发布先行：能力回到 published → 删除 409；版本仍为 published
+            assertThat(deleteStatus).isEqualTo(409);
+            assertThat(publishStatus).isEqualTo(200);
+            assertThat(capabilityRows).isEqualTo(1);
+            assertThat(jdbc.queryForObject(
+                    "SELECT status FROM business_capability WHERE capability_id = ?",
+                    String.class, capabilityId)).isEqualTo("published");
+            assertThat(jdbc.queryForObject(
+                    "SELECT status FROM business_capability_version"
+                            + " WHERE capability_id = ? AND version = '1.0.0'",
+                    String.class, capabilityId)).isEqualTo("published");
+        }
+    }
+
     @Test
     void journeyA_uploadParseScanDraftPublishVisibleAndDownloadable() throws Exception {
         String capabilityId = createCapability("skill");

@@ -69,6 +69,8 @@ export default function ConnectorAuthorizationModal({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // M6：本机已变更、内核待同步（下次就绪/变更自动补推）
+  const [kernelPending, setKernelPending] = useState(false);
 
   const refresh = async () => {
     const result = await window.uwork.capabilities.secrets.list(capabilityId);
@@ -81,6 +83,7 @@ export default function ConnectorAuthorizationModal({
       return;
     }
     setRows((result.body.connectors ?? []) as SecretConnectorRow[]);
+    setKernelPending(result.body.kernel_sync_pending === true);
   };
 
   useEffect(() => {
@@ -131,11 +134,20 @@ export default function ConnectorAuthorizationModal({
         capability_id: row.capability_id,
         key_ref: key.key_ref,
       });
+      if (result.status === 409) {
+        message.error("凭证存储与当前设备不一致；请重新授权覆盖");
+        return;
+      }
       if (result.status !== 200) {
         message.error("撤销失败，请稍后重试");
         return;
       }
-      message.success(`${key.name} 已撤销（回到待授权）`);
+      if (result.body.pushed === false) {
+        // M6：本机已撤销，但内核内存尚未同步——如实提示，待自动补推
+        message.warning(`${key.name} 已在本机撤销；内核同步待重试（稍后自动补推）`);
+      } else {
+        message.success(`${key.name} 已撤销（回到待授权）`);
+      }
       await refresh();
       onChanged();
     } catch {
@@ -161,6 +173,12 @@ export default function ConnectorAuthorizationModal({
         未授权时连接器不装配（调用将明确报缺授权，不静默降级）。
       </Typography.Paragraph>
       {error && <Typography.Paragraph type="danger">{error}</Typography.Paragraph>}
+      {kernelPending && (
+        <Typography.Paragraph type="warning" /* style-dynamic：同步提示字号 */
+          style={{fontSize: token.fontSizeSM}}>
+          本机凭证变更尚未同步到内核（内核暂不可用）；就绪或下次变更时自动补推。
+        </Typography.Paragraph>
+      )}
       {rows.map(row => (
         <div key={row.capability_id} /* style-dynamic：分组间距 */ style={{marginBottom: token.marginMD}}>
           {!row.injectable && (

@@ -232,3 +232,87 @@ async def test_stdio_eligibility_and_spawn_payload_with_launcher(env) -> None:
     with pytest.raises(Exception) as ei:
         runtime.spawn_payload(CID_STDIO_AUTH)
     assert getattr(ei.value, "code", None) == CONNECTOR_AUTHORIZATION_MISSING
+
+
+# —— M5：可选凭证（is_required 过滤） ——
+
+
+def _optional_specs(tmp_path: Path):
+    from uwork_kernel.connector_directory import ConnectorSpec, CredentialKeyMeta
+
+    http = ConnectorSpec(
+        capability_id="connopt222222",
+        mcp_type="http",
+        url="https://mcp.example.com/mcp",
+        auth_type="custom-header",
+        headers_key_refs={
+            "X-API-Key": "uwork:connector:connopt222222:API_KEY",
+            "X-Trace": "uwork:connector:connopt222222:TRACE",
+        },
+        credential_keys=(
+            CredentialKeyMeta(key="API_KEY", name="X-API-Key", is_required=True),
+            CredentialKeyMeta(key="TRACE", name="X-Trace", is_required=False),
+        ),
+    )
+    stdio = ConnectorSpec(
+        capability_id="connopt333333",
+        mcp_type="stdio",
+        command="npx",
+        args=("serve",),
+        env_key_refs={
+            "API_KEY": "uwork:connector:connopt333333:API_KEY",
+            "DEBUG_FLAG": "uwork:connector:connopt333333:DEBUG",
+        },
+        credential_keys=(
+            CredentialKeyMeta(key="API_KEY", name="API_KEY", is_required=True),
+            CredentialKeyMeta(key="DEBUG", name="DEBUG_FLAG", is_required=False),
+        ),
+    )
+    return http, stdio
+
+
+async def test_optional_credentials_missing_do_not_block_or_inject(env, tmp_path: Path) -> None:
+    """M5：可选键缺失不阻断装配、不注入；必填缺失仍拒并只报必填键。"""
+    from uwork_kernel.connector_secrets import missing_key_refs, runtime_headers
+
+    http_spec, stdio_spec = _optional_specs(tmp_path)
+    store = ConnectorSecretStore()
+    store.replace({"uwork:connector:connopt222222:API_KEY": "k",
+                   "uwork:connector:connopt333333:API_KEY": "k"})
+
+    # 可选缺失：装配前校验只关心必填
+    assert missing_key_refs(http_spec, store.fetch) == []
+    assert missing_key_refs(stdio_spec, store.fetch) == []
+    # 可选缺失：header/env 即省略（不注入空值）
+    assert runtime_headers(http_spec, store.fetch) == {"X-API-Key": "k"}
+
+    root = tmp_path / "opt-root"
+    account_dir = root / "accounts" / "acct"
+    account_dir.mkdir(parents=True)
+    runtime = ConnectorRuntime(basedir=account_dir, user_id="acct",
+                               secret_fetch=store.fetch, launcher=None)
+    # stdio 无 launcher：不参与本用例；仅验证 spawn_payload 的可选过滤需有 launcher
+    from uwork_kernel.connector_launcher import LauncherFactory, SpawnTokenRegistry
+
+    registry = SpawnTokenRegistry()
+    launcher = LauncherFactory(kernel_url="http://127.0.0.1:1",
+                               ticket_factory=lambda: "t", registry=registry)
+    runtime = ConnectorRuntime(basedir=account_dir, user_id="acct",
+                               secret_fetch=store.fetch, launcher=launcher)
+    await runtime.apply([stdio_spec])
+    payload = runtime.spawn_payload("connopt333333")
+    assert payload["env"] == {"API_KEY": "k"}  # DEBUG_FLAG 未配置 → 省略
+
+    # 可选键配置后即注入
+    store.replace({"uwork:connector:connopt222222:API_KEY": "k",
+                   "uwork:connector:connopt222222:TRACE": "t",
+                   "uwork:connector:connopt333333:API_KEY": "k",
+                   "uwork:connector:connopt333333:DEBUG": "1"})
+    assert runtime_headers(http_spec, store.fetch) == {"X-API-Key": "k", "X-Trace": "t"}
+    assert runtime.spawn_payload("connopt333333")["env"] == {
+        "API_KEY": "k", "DEBUG_FLAG": "1"}
+
+    # 必填缺失：只报必填键并阻断装配
+    store.replace({"uwork:connector:connopt222222:TRACE": "t"})
+    assert missing_key_refs(http_spec, store.fetch) == [
+        "uwork:connector:connopt222222:API_KEY"]

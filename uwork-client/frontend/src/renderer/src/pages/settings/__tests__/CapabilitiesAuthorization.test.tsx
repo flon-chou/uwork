@@ -161,6 +161,33 @@ describe("我的能力 · 连接器授权（C2-3）", () => {
     }));
   });
 
+  it("M6：撤销成功但内核未同步——提示本机已撤销/内核待重试", async () => {
+    revokeSecret.mockResolvedValue({ status: 200, body: { status: "missing", pushed: false } });
+    stubBridge([secretsRow]);
+    renderPage();
+
+    await userEvent.click(await screen.findByLabelText("操作 文档解析 MCP"));
+    await userEvent.click(await screen.findByText("授权"));
+    await userEvent.click(await screen.findByRole("button", { name: /撤\s*销/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /确\s*认/ }));
+
+    expect(await screen.findByText(/已在本机撤销；内核同步待重试/)).toBeInTheDocument();
+  });
+
+  it("M6：列表带待同步标记时弹窗给出补推提示", async () => {
+    stubBridge([secretsRow]);
+    listSecrets.mockResolvedValue({
+      status: 200,
+      body: { connectors: [secretsRow], kernel_sync_pending: true },
+    });
+    renderPage();
+
+    await userEvent.click(await screen.findByLabelText("操作 文档解析 MCP"));
+    await userEvent.click(await screen.findByText("授权"));
+
+    expect(await screen.findByText(/尚未同步到内核/)).toBeInTheDocument();
+  });
+
   it("卸载确认展示引用影响面（不触碰客户端已登录态以外的实体）", async () => {
     stubBridge([secretsRow]);
     renderPage();

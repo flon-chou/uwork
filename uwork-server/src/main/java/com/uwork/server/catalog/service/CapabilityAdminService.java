@@ -140,12 +140,6 @@ public class CapabilityAdminService {
         if (version == null || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?")) {
             throw new IllegalArgumentException("version 必填且须为语义化版本（如 1.2.0）");
         }
-        if (capabilities.versionExists(capabilityId, version)) {
-            throw new ApiException(
-                    ApiError.CAPABILITY_VERSION_EXISTS,
-                    HttpStatus.CONFLICT,
-                    "同版本已存在（HAZARD-05 版本不可变）：" + capabilityId + "@" + version);
-        }
         if (bytes == null || bytes.length == 0) {
             throw new IllegalArgumentException("制品 zip 不能为空");
         }
@@ -153,48 +147,86 @@ public class CapabilityAdminService {
         // 三分类在扫描内（缺清单/字段非法/含符号链接；深路径与尺寸阈值按参数非法拒绝）
         ArtifactScanner.ScanResult scan = scanner.scan(bytes, capability.kind());
         String signature = signer.signDigest(sha256);
-        String archiveUrl;
+        java.util.concurrent.atomic.AtomicReference<String> storedUrl =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        CapabilityVersionDO row;
         try {
-            archiveUrl = store.store(capabilityId, version, bytes);
-        } catch (IOException e) {
-            throw new IllegalStateException("制品落盘失败：" + e.getMessage(), e);
-        }
-        CapabilityVersionDO row =
-                new CapabilityVersionDO(
-                        ShortId.next(),
-                        capabilityId,
-                        version,
-                        sha256,
-                        archiveUrl,
-                        signature,
-                        readPermissions(scan.capabilityJson()),
-                        scan.capabilityJson(),
-                        "draft",
+            row = tx.execute(status -> {
+                // M3：上传与删除/发布共用能力行锁；锁内复核能力存在与版本唯一
+                capabilities.findCapabilityForUpdate(capabilityId).orElseThrow(
+                        () -> new ApiException(
+                                ApiError.CAPABILITY_NOT_FOUND,
+                                HttpStatus.NOT_FOUND,
+                                "能力不存在（可能已被删除）：" + capabilityId));
+                if (capabilities.versionExists(capabilityId, version)) {
+                    throw new ApiException(
+                            ApiError.CAPABILITY_VERSION_EXISTS,
+                            HttpStatus.CONFLICT,
+                            "同版本已存在（HAZARD-05 版本不可变）：" + capabilityId + "@" + version);
+                }
+                // 落盘在锁内：同版本并发上传串行（不覆盖他事务已提交的归档）
+                try {
+                    storedUrl.set(store.store(capabilityId, version, bytes));
+                } catch (IOException e) {
+                    throw new IllegalStateException("制品落盘失败：" + e.getMessage(), e);
+                }
+                CapabilityVersionDO created =
+                        new CapabilityVersionDO(
+                                ShortId.next(),
+                                capabilityId,
+                                version,
+                                sha256,
+                                storedUrl.get(),
+                                signature,
+                                readPermissions(scan.capabilityJson()),
+                                scan.capabilityJson(),
+                                "draft",
+                                null,
+                                java.sql.Timestamp.from(clock.now()));
+                capabilities.insertVersion(created);
+                // 「需授权」标记随最近一次上传扫描更新（仅连接器；key_ref 清单任一非空）
+                if ("connector".equals(capability.kind())) {
+                    capabilities.updateRequiresCredential(capabilityId, scan.requiresCredential());
+                }
+                audit.write(
+                        "admin.capability.version.uploaded",
+                        "capability_version",
+                        capabilityId + "@" + version,
                         null,
-                        java.sql.Timestamp.from(clock.now()));
-        capabilities.insertVersion(row);
-        // 「需授权」标记随最近一次上传扫描更新（仅连接器；connector.json 的 key_ref 清单任一非空）
-        if ("connector".equals(capability.kind())) {
-            capabilities.updateRequiresCredential(capabilityId, scan.requiresCredential());
+                        Map.of(
+                                "archive_sha256", sha256,
+                                "scan_verdict", "structural-pass",
+                                "entry_count", scan.entryCount()));
+                return created;
+            });
+        } catch (RuntimeException e) {
+            String archiveUrl = storedUrl.get();
+            if (archiveUrl != null) {
+                try {
+                    // 仅当版本行最终未提交时删除自写归档（避免误删并发已提交的同版本文件）
+                    if (!capabilities.versionExists(capabilityId, version)) {
+                        store.delete(archiveUrl);
+                    }
+                } catch (RuntimeException cleanup) {
+                    // 补偿失败不掩盖原始错误（对账另行处理）
+                }
+            }
+            throw e;
         }
-        audit.write(
-                "admin.capability.version.uploaded",
-                "capability_version",
-                capabilityId + "@" + version,
-                null,
-                Map.of(
-                        "archive_sha256", sha256,
-                        "scan_verdict", "structural-pass",
-                        "entry_count", scan.entryCount()));
         return row;
     }
 
     /** 发布（T10 发布-2：合法前态 draft/retired→published；CAS 影响行数判定，冲突＝
      * PUBLISH_STATE_CONFLICT；版本状态/父实体状态/成功审计同事务）。 */
     public CapabilityVersionDO publish(String capabilityId, String version) {
-        requireCapability(capabilityId);
-        CapabilityVersionDO row = requireVersion(capabilityId, version);
         return tx.execute(status -> {
+            // M3：发布先锁能力行（与删除/上传串行）；锁内重读版本避免陈旧前态
+            capabilities.findCapabilityForUpdate(capabilityId).orElseThrow(
+                    () -> new ApiException(
+                            ApiError.CAPABILITY_NOT_FOUND,
+                            HttpStatus.NOT_FOUND,
+                            "能力不存在（可能已被删除）：" + capabilityId));
+            CapabilityVersionDO row = requireVersion(capabilityId, version);
             int updated = capabilities.casVersionStatus(
                     capabilityId, version, java.util.List.of("draft", "retired"), "published");
             if (updated == 0) {
@@ -325,21 +357,36 @@ public class CapabilityAdminService {
      * 写元数据级审计（不含正文）。制品文件删除失败逐项 warning（行已删除，文件整理另行对账）。
      */
     public Map<String, Object> deleteCapability(String capabilityId) {
-        CapabilityDO row = requireCapability(capabilityId);
-        if ("published".equals(row.status())) {
-            throw new ApiException(
-                    ApiError.CAPABILITY_DELETE_STATE_INVALID,
-                    HttpStatus.CONFLICT,
-                    "能力含已发布版本，须先下架（retired）再删除：" + capabilityId);
-        }
-        java.util.List<CapabilityVersionDO> versions = capabilities.listVersions(capabilityId, false);
-        tx.execute(status -> {
+        // M3：能力行锁事务内完成 重读状态→列举版本→删行→审计（发布/上传同锁串行）；
+        // 文件与草稿工作区在事务外清理，失败逐项 warning（行已删除，另行为对账）
+        DeleteOutcome outcome = tx.execute(status -> {
+            CapabilityDO row = capabilities.findCapabilityForUpdate(capabilityId).orElseThrow(
+                    () -> new ApiException(
+                            ApiError.CAPABILITY_NOT_FOUND,
+                            HttpStatus.NOT_FOUND,
+                            "能力不存在（可能已被删除）：" + capabilityId));
+            if ("published".equals(row.status())) {
+                throw new ApiException(
+                        ApiError.CAPABILITY_DELETE_STATE_INVALID,
+                        HttpStatus.CONFLICT,
+                        "能力含已发布版本，须先下架（retired）再删除：" + capabilityId);
+            }
+            java.util.List<CapabilityVersionDO> versions =
+                    capabilities.listVersions(capabilityId, false);
             capabilities.deleteVersions(capabilityId);
             capabilities.deleteCapabilityRow(capabilityId);
-            return null;
+            Map<String, Object> before = new LinkedHashMap<>();
+            before.put("kind", row.kind());
+            before.put("publisher", row.publisher());
+            before.put("display_name", row.displayName());
+            before.put("status", row.status());
+            before.put("versions", versions.size());
+            audit.write("admin.capability.deleted", "capability", capabilityId, before,
+                    Map.of("deleted", true));
+            return new DeleteOutcome(versions);
         });
         java.util.List<String> warnings = new java.util.ArrayList<>();
-        for (CapabilityVersionDO version : versions) {
+        for (CapabilityVersionDO version : outcome.versions()) {
             try {
                 store.delete(version.archiveUrl());
             } catch (RuntimeException e) {
@@ -351,23 +398,18 @@ public class CapabilityAdminService {
         } catch (RuntimeException e) {
             warnings.add("草稿工作区清理失败：" + e.getMessage());
         }
-        Map<String, Object> before = new LinkedHashMap<>();
-        before.put("kind", row.kind());
-        before.put("publisher", row.publisher());
-        before.put("display_name", row.displayName());
-        before.put("status", row.status());
-        before.put("versions", versions.size());
-        audit.write("admin.capability.deleted", "capability", capabilityId, before,
-                Map.of("deleted", true));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("capability_id", capabilityId);
         result.put("deleted", true);
-        result.put("versions_deleted", versions.size());
+        result.put("versions_deleted", outcome.versions().size());
         if (!warnings.isEmpty()) {
             result.put("warnings", warnings);
         }
         return result;
     }
+
+    /** 删除持锁事务结果（行元数据＋版本清单；文件清理在事务外）。 */
+    private record DeleteOutcome(java.util.List<CapabilityVersionDO> versions) {}
 
     public CapabilityDO requireCapability(String capabilityId) {
         return capabilities

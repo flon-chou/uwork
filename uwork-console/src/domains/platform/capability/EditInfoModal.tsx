@@ -1,11 +1,25 @@
 // 编辑信息弹窗（§7.4：插件/技能/连接器三类共用）：仅改能力级 display_name/summary/category_code，
 // 身份锚点（capability_id/kind/publisher/manifest）禁改（服务端强制，界面不提供入口）。
+// 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条右对齐。
 
-import {Alert, App, Form, Input, Modal, theme} from 'antd';
-import {useEffect, useState} from 'react';
+import {Alert, App, Button, Flex, Form, Input, Modal, theme, type GlobalToken} from 'antd';
+import {useEffect, useState, type CSSProperties, type ReactNode} from 'react';
 import {ApiRequestError} from '@/api/http';
 import {capabilityErrorText, updateCapabilityInfo, type Capability} from '@/api/catalog';
 import CategorySelect from '@/components/capability/CategorySelect';
+import {useThemeMode} from '@/theme/ThemeProvider';
+import '@/theme/market.css';
+
+/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
+function sectionCard(token: GlobalToken): CSSProperties {
+  return {
+    background: 'var(--mk-bg-container)',
+    border: '1px solid var(--mk-border-subtle)',
+    borderRadius: 14,
+    padding: token.padding,
+    marginBottom: token.marginMD,
+  };
+}
 
 export default function EditInfoModal({
   capability,
@@ -20,6 +34,7 @@ export default function EditInfoModal({
   onSaved: () => void;
 }) {
   const {token} = theme.useToken();
+  const {resolved} = useThemeMode();
   const {message} = App.useApp(); // 反馈走 hook 版（禁静态 message，UI-13）
   const [displayName, setDisplayName] = useState('');
   const [summary, setSummary] = useState('');
@@ -65,38 +80,62 @@ export default function EditInfoModal({
     }
   };
 
+  const footer: ReactNode = (
+    <Flex justify="flex-end" gap={token.marginSM}>
+      <Button onClick={onClose} disabled={busy}>取消</Button>
+      <Button type="primary" loading={busy} onClick={() => void submit()}>保存</Button>
+    </Flex>
+  );
+
   return (
     <Modal
       title="编辑信息"
       open={open}
       width={520}
       destroyOnHidden
-      confirmLoading={busy}
+      centered
+      footer={footer}
+      modalRender={node => <div data-mk-theme={resolved}>{node}</div>}
+      styles={{
+        container: {
+          background: 'var(--mk-bg-elevated)',
+          border: '1px solid var(--mk-border-default)',
+          boxShadow: token.boxShadowSecondary,
+        },
+      }}
       onCancel={() => {
         if (!busy) onClose();
-      }}
-      onOk={submit}>
+      }}>
       <Form layout="vertical">
-        <Form.Item label="名称" required style={{marginBottom: token.marginSM}}>
-          <Input
-            value={displayName}
-            maxLength={128}
-            placeholder="展示名称"
-            onChange={event => setDisplayName(event.target.value)}
-          />
-        </Form.Item>
-        <Form.Item label="摘要" style={{marginBottom: token.marginSM}}>
-          <Input.TextArea
-            value={summary}
-            rows={3}
-            maxLength={1000}
-            placeholder="一句话说明能力用途（可留空）"
-            onChange={event => setSummary(event.target.value)}
-          />
-        </Form.Item>
-        <Form.Item label="能力类别" style={{marginBottom: 0}}>
-          <CategorySelect kind={capability.kind} value={categoryCode} onChange={setCategoryCode} />
-        </Form.Item>
+        <section style={sectionCard(token)}>
+          <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>基本信息</div>
+          <Form.Item
+            label="名称"
+            required
+            style={{marginTop: token.marginSM, marginBottom: token.marginSM}}>
+            <Input
+              value={displayName}
+              maxLength={128}
+              placeholder="展示名称"
+              onChange={event => setDisplayName(event.target.value)}
+            />
+          </Form.Item>
+          <Form.Item label="摘要" style={{marginBottom: 0}}>
+            <Input.TextArea
+              value={summary}
+              rows={3}
+              maxLength={1000}
+              placeholder="一句话说明能力用途（可留空）"
+              onChange={event => setSummary(event.target.value)}
+            />
+          </Form.Item>
+        </section>
+        <section style={{...sectionCard(token), marginBottom: 0}}>
+          <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>分类</div>
+          <Form.Item label="能力类别" style={{marginTop: token.marginSM, marginBottom: 0}}>
+            <CategorySelect kind={capability.kind} value={categoryCode} onChange={setCategoryCode} />
+          </Form.Item>
+        </section>
         {error && (
           <Alert type="error" showIcon title={error} style={{marginTop: token.marginMD}} />
         )}

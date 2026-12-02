@@ -76,7 +76,8 @@ public class SkillHubGateway implements SkillMarketGateway.Gateway {
                     textOrNull(item, "description"),
                     null,
                     null,
-                    false));
+                    false,
+                    item.path("downloads").asLong(0)));
         }
         return new CapabilityExternalDtos.ExternalSearchResult(
                 source(), keyword == null ? "" : keyword, safePage,

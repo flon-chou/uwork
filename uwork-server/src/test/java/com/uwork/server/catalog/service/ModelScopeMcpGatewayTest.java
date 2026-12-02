@@ -108,12 +108,15 @@ class ModelScopeMcpGatewayTest {
         assertThat(first.config_available()).isTrue();
         // 上游 FromSiteIcon 忽略（icon_key 为 null）
         assertThat(first.icon_key()).isNull();
+        // call_count＝上游 CallVolume；未提供缺省 0
+        assertThat(first.call_count()).isEqualTo(100);
         var second = result.items().get(1);
         assertThat(second.display_name()).isEqualTo("托管MCP");
         assertThat(second.summary()).isEqualTo("en summary");
         assertThat(second.tool_count()).isZero();
         assertThat(second.env_keys()).isEmpty();
         assertThat(second.config_available()).isFalse();
+        assertThat(second.call_count()).isZero();
         // page 0 归一到 1
         assertThat(gateway.search("MCP", 0).page()).isEqualTo(1);
     }

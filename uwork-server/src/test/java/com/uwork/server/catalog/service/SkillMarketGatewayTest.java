@@ -206,6 +206,8 @@ class SkillMarketGatewayTest {
         assertThat(first.summary()).isEqualTo("s");
         assertThat(first.version()).isEqualTo("1.0.0");
         assertThat(first.icon_key()).isNull();
+        // downloads 目录行元信息：上游 downloads 原样映射
+        assertThat(first.downloads()).isEqualTo(10);
         // page 0 归一到 1
         var zeroPage = gateway.search("skillhub", "技能", 0);
         assertThat(zeroPage.page()).isEqualTo(1);
@@ -255,6 +257,8 @@ class SkillMarketGatewayTest {
         assertThat(first.license()).isEqualTo("MIT");
         assertThat(first.version()).isNull();
         assertThat(first.icon_key()).isNull();
+        // downloads 映射（缺省 0：第二条上游未提供）
+        assertThat(first.downloads()).isEqualTo(5);
         // display_name 空回退 id 的 name 段；description 空回退 locales.zh.description；
         // owner 空回退 id 的 owner 段
         var second = result.items().get(1);
@@ -262,6 +266,7 @@ class SkillMarketGatewayTest {
         assertThat(second.display_name()).isEqualTo("amap-lbs-skill");
         assertThat(second.publisher()).isEqualTo("@AMap-Web");
         assertThat(second.summary()).isEqualTo("高德技能");
+        assertThat(second.downloads()).isZero();
     }
 
     @Test

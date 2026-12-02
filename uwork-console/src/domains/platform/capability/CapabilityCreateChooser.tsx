@@ -6,7 +6,7 @@ import {
   StopOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
-import {App, Flex, Modal, Tag, Typography, theme} from 'antd';
+import {App, Button, Flex, Modal, theme} from 'antd';
 import {useState, type ReactNode} from 'react';
 import {useNavigate} from 'react-router';
 import {ApiRequestError} from '@/api/http';
@@ -15,16 +15,20 @@ import {
   createSkillDraft,
   type CapabilityKind,
 } from '@/api/catalog';
+import MarketChip from '@/components/market/MarketChip';
+import {useThemeMode} from '@/theme/ThemeProvider';
 import {capabilityMeta} from './capabilityMeta';
 import ExternalMarketModal from './ExternalMarketModal';
 import PluginUploadModal from './PluginUploadModal';
 import SkillImportModal from './SkillImportModal';
+import '@/theme/market.css';
 
 /**
- * 新建方式分流（§7.4）：2x2 卡片网格；disabled 卡渲染「暂不可用」并拦截点击。
+ * 新建方式分流（§7.4）：2x2 市场配方卡网格；disabled 卡渲染「暂不可用」并拦截点击。
  * 插件＝上传 zip/目录（两阶段上传弹窗）；技能＝从空白创建（建草稿后进在线编辑器）/
  * 导入已有 Skill（zip 或单 SKILL.md）＋两个目录同步；连接器＝OpenAPI（禁用）/注册 MCP/
  * 魔搭导入/SkillHub 导入（上游缺连接配置字段，禁用）。
+ * 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋mk-card 选择卡＋底部操作条右对齐。
  */
 export type ExternalModalMode = 'skills-skillhub' | 'skills-modelscope' | 'modelscope-mcp' | 'manual-mcp';
 
@@ -55,6 +59,7 @@ export default function CapabilityCreateChooser({
   onCreated: () => void;
 }) {
   const {token} = theme.useToken();
+  const {resolved} = useThemeMode();
   const {message} = App.useApp();
   const navigate = useNavigate();
   const meta = capabilityMeta(kind);
@@ -179,47 +184,60 @@ export default function CapabilityCreateChooser({
       <Modal
         open={open && externalMode === null}
         title={`${meta.createLabel}：选择方式`}
-        footer={null}
+        footer={(
+          <Flex justify="flex-end">
+            <Button onClick={onClose}>取消</Button>
+          </Flex>
+        )}
         onCancel={onClose}
         destroyOnHidden
-        width={560}>
-        <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: token.marginMD}}>
+        width={560}
+        centered
+        modalRender={node => <div data-mk-theme={resolved}>{node}</div>}
+        styles={{
+          container: {
+            background: 'var(--mk-bg-elevated)',
+            border: '1px solid var(--mk-border-default)',
+            boxShadow: token.boxShadowSecondary,
+          },
+        }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: options.length > 1 ? '1fr 1fr' : '1fr',
+            gap: token.marginMD,
+          }}>
           {options.map(option => (
             <button
               key={option.key}
               type="button"
+              className="mk-card"
               disabled={option.disabled}
               onClick={option.onClick}
               style={{
-                textAlign: 'left',
-                cursor: option.disabled ? 'not-allowed' : 'pointer',
-                background: token.colorBgContainer,
-                border: `1px solid ${token.colorBorderSecondary}`,
-                borderRadius: token.borderRadiusLG,
-                padding: token.padding,
+                textAlign: 'start',
                 font: 'inherit',
                 color: 'inherit',
-                opacity: option.disabled ? 0.65 : 1,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: token.marginXS,
+                cursor: option.disabled ? 'not-allowed' : 'pointer',
+                opacity: option.disabled ? 0.45 : 1,
               }}>
               <Flex align="center" gap={token.marginXS} wrap>
-                <span style={{fontSize: token.fontSizeLG, color: token.colorTextSecondary}}>
-                  {option.icon}
-                </span>
-                <Typography.Text strong={!option.disabled} type={option.disabled ? 'secondary' : undefined}>
+                <span className="mk-icon-tile" aria-hidden="true">{option.icon}</span>
+                <span
+                  style={{
+                    color: 'var(--mk-text-primary)',
+                    fontSize: token.fontSize,
+                    fontWeight: token.fontWeightStrong,
+                  }}>
                   {option.title}
-                </Typography.Text>
-                {option.disabled && <Tag style={{marginInlineEnd: 0}}>暂不可用</Tag>}
+                </span>
+                {option.disabled && <MarketChip tone="muted">暂不可用</MarketChip>}
               </Flex>
-              <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
-                {option.description}
-              </Typography.Text>
+              <span className="mk-card-desc">{option.description}</span>
               {option.disabled && option.disabledReason && (
-                <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+                <span style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
                   {option.disabledReason}
-                </Typography.Text>
+                </span>
               )}
             </button>
           ))}

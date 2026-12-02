@@ -58,7 +58,8 @@ public class ModelScopeMcpGateway {
                     envKeys(item),
                     item.path("Tools").size(),
                     !stdio(item).command().isBlank(),
-                    false));
+                    false,
+                    item.path("CallVolume").asLong(0)));
         }
         return new CapabilityExternalDtos.ExternalMcpSearchResult(
                 keyword == null ? "" : keyword, safePage,

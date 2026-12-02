@@ -1,5 +1,6 @@
-import {App, Button, Form, Input, Modal, Segmented, Switch, Tooltip, Typography, theme} from 'antd';
-import {useState} from 'react';
+import {Button, Flex, Form, Input, Modal, Switch, Tooltip, theme, type GlobalToken} from 'antd';
+import {App} from 'antd';
+import {useState, type CSSProperties, type ReactNode} from 'react';
 import {
   capabilityErrorText,
   updateConnectorCategory,
@@ -8,6 +9,9 @@ import {
 } from '@/api/catalog';
 import {ApiRequestError, formatApiError} from '@/api/http';
 import CategorySelect from '@/components/capability/CategorySelect';
+import MarketSegmented from '@/components/market/MarketSegmented';
+import {useThemeMode} from '@/theme/ThemeProvider';
+import '@/theme/market.css';
 
 /**
  * 编辑连接（AC ToolConnectionModal MCP 分支的 uwork 翻译；§3.17/§7.4）：
@@ -16,6 +20,7 @@ import CategorySelect from '@/components/capability/CategorySelect';
  * 能力类别经 CategorySelect 补录（走 §3.17 编辑信息端点）。
  * 平台零密钥值：表单只收命令/URL/参数/键名；resetHeaders 开关开启才提交请求头认证声明
  * （关闭＝不提交，杜绝任何脱敏值回写语义）。服务端无连接声明读取面，本弹窗按新声明全量填写。
+ * 版式（2026-12-02 L-B）：市场 recipe 弹窗表面＋分区卡＋底部操作条右对齐。
  */
 
 type Transport = 'stdio' | 'http';
@@ -198,6 +203,25 @@ interface FormValues {
   category_code?: string;
 }
 
+/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
+function sectionCard(token: GlobalToken): CSSProperties {
+  return {
+    background: 'var(--mk-bg-container)',
+    border: '1px solid var(--mk-border-subtle)',
+    borderRadius: 14,
+    padding: token.padding,
+    marginBottom: token.marginMD,
+  };
+}
+
+/** 分区标题（小字次要）。 */
+function SectionTitle({children}: {children: ReactNode}) {
+  const {token} = theme.useToken();
+  return (
+    <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>{children}</div>
+  );
+}
+
 export default function ConnectorEditModal({
   capability,
   open,
@@ -210,6 +234,7 @@ export default function ConnectorEditModal({
   onChanged: () => void;
 }) {
   const {token} = theme.useToken();
+  const {resolved} = useThemeMode();
   const {message} = App.useApp();
   const [form] = Form.useForm<FormValues>();
   const [transport, setTransport] = useState<Transport>('stdio');
@@ -274,18 +299,36 @@ export default function ConnectorEditModal({
     }
   };
 
+  const footer: ReactNode = (
+    <Flex justify="flex-end" gap={token.marginSM}>
+      <Button onClick={onClose} disabled={busy}>取消</Button>
+      <Button type="primary" loading={busy} onClick={() => form.submit()}>
+        保存为草稿版本
+      </Button>
+    </Flex>
+  );
+
   return (
     <Modal
       open={open}
       title={`编辑连接 · ${capability.display_name}`}
-      footer={null}
+      footer={footer}
       onCancel={onClose}
       width={640}
-      destroyOnHidden>
-      <Typography.Paragraph type="secondary" style={{fontSize: token.fontSizeSM}}>
+      destroyOnHidden
+      centered
+      modalRender={node => <div data-mk-theme={resolved}>{node}</div>}
+      styles={{
+        container: {
+          background: 'var(--mk-bg-elevated)',
+          border: '1px solid var(--mk-border-default)',
+          boxShadow: token.boxShadowSecondary,
+        },
+      }}>
+      <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM, marginBottom: token.marginMD}}>
         连接声明随版本制品落库（版本不可变）：保存后生成新草稿版本，发布仍走版本历史。
         平台不收集任何密钥值——只登记键名，值由客户端 OS 钥匙串授权。
-      </Typography.Paragraph>
+      </div>
       <Form
         form={form}
         layout="vertical"
@@ -295,73 +338,89 @@ export default function ConnectorEditModal({
           version: nextPatchVersion(latest?.version),
           category_code: capability.category_code ?? undefined,
         }}>
-        <Form.Item
-          name="version"
-          label="新版本号"
-          rules={[
-            {required: true, message: '请输入版本号'},
-            {pattern: /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/, message: '须为语义化版本（如 1.0.1）'},
-          ]}>
-          <Input placeholder={nextPatchVersion(latest?.version)} />
-        </Form.Item>
-        <Form.Item label="传输形态">
-          <Segmented
-            aria-label="传输形态"
-            value={transport}
-            onChange={value => setTransport(value as Transport)}
-            options={[{label: 'stdio', value: 'stdio'}, {label: 'http', value: 'http'}]}
-          />
-        </Form.Item>
-        {transport === 'stdio' ? (
-          <>
-            <Form.Item
-              name="command"
-              label="启动命令"
-              rules={[{required: true, message: '请输入启动命令'}]}>
-              <Input placeholder="如 npx" />
-            </Form.Item>
-            <Form.Item name="args" label="参数（空格分隔）">
-              <Input placeholder="-y @scope/pkg" />
-            </Form.Item>
-            <Form.Item
-              name="env_keys"
-              label="环境变量键名（逗号分隔；只登记键名，值走客户端钥匙串）">
-              <Input placeholder="API_KEY, OTHER_KEY" />
-            </Form.Item>
-          </>
-        ) : (
-          <>
-            <Form.Item
-              name="url"
-              label="服务 URL"
-              rules={[{required: true, message: '请输入 http/https URL'}]}>
-              <Input placeholder="https://mcp.example.com/mcp" />
-            </Form.Item>
-            <Form.Item
-              label={(
-                <Tooltip title="关闭＝不提交请求头认证声明；开启后提交本次填写的键名，平台不接收任何密钥值">
-                  <span>重设连接头（认证声明）</span>
-                </Tooltip>
-              )}>
-              <Switch
-                aria-label="重设连接头"
-                checked={resetHeaders}
-                onChange={setResetHeaders}
-              />
-            </Form.Item>
-            {resetHeaders && (
-              <Form.Item
-                name="header_keys"
-                label="请求头键名（逗号分隔；只登记键名，值走客户端钥匙串）">
-                <Input placeholder="AUTH_TOKEN" />
-              </Form.Item>
+        <section style={sectionCard(token)}>
+          <SectionTitle>版本与传输形态</SectionTitle>
+          <Form.Item
+            name="version"
+            label="新版本号"
+            style={{marginTop: token.marginSM, marginBottom: token.marginSM}}
+            rules={[
+              {required: true, message: '请输入版本号'},
+              {pattern: /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/, message: '须为语义化版本（如 1.0.1）'},
+            ]}>
+            <Input placeholder={nextPatchVersion(latest?.version)} />
+          </Form.Item>
+          <Form.Item label="传输形态" style={{marginBottom: 0}}>
+            <MarketSegmented
+              ariaLabel="传输形态"
+              value={transport}
+              onChange={value => {
+                if (!busy) setTransport(value as Transport);
+              }}
+              options={[{label: 'stdio', value: 'stdio'}, {label: 'http', value: 'http'}]}
+            />
+          </Form.Item>
+        </section>
+        <section style={sectionCard(token)}>
+          <SectionTitle>连接声明（只登记键名，值走客户端钥匙串）</SectionTitle>
+          <div style={{marginTop: token.marginSM}}>
+            {transport === 'stdio' ? (
+              <>
+                <Form.Item
+                  name="command"
+                  label="启动命令"
+                  rules={[{required: true, message: '请输入启动命令'}]}>
+                  <Input placeholder="如 npx" />
+                </Form.Item>
+                <Form.Item name="args" label="参数（空格分隔）">
+                  <Input placeholder="-y @scope/pkg" />
+                </Form.Item>
+                <Form.Item
+                  name="env_keys"
+                  label="环境变量键名（逗号分隔；只登记键名，值走客户端钥匙串）"
+                  style={{marginBottom: 0}}>
+                  <Input placeholder="API_KEY, OTHER_KEY" />
+                </Form.Item>
+              </>
+            ) : (
+              <>
+                <Form.Item
+                  name="url"
+                  label="服务 URL"
+                  rules={[{required: true, message: '请输入 http/https URL'}]}>
+                  <Input placeholder="https://mcp.example.com/mcp" />
+                </Form.Item>
+                <Form.Item
+                  label={(
+                    <Tooltip title="关闭＝不提交请求头认证声明；开启后提交本次填写的键名，平台不接收任何密钥值">
+                      <span>重设连接头（认证声明）</span>
+                    </Tooltip>
+                  )}
+                  style={{marginBottom: resetHeaders ? undefined : 0}}>
+                  <Switch
+                    aria-label="重设连接头"
+                    checked={resetHeaders}
+                    onChange={setResetHeaders}
+                  />
+                </Form.Item>
+                {resetHeaders && (
+                  <Form.Item
+                    name="header_keys"
+                    label="请求头键名（逗号分隔；只登记键名，值走客户端钥匙串）"
+                    style={{marginBottom: 0}}>
+                    <Input placeholder="AUTH_TOKEN" />
+                  </Form.Item>
+                )}
+              </>
             )}
-          </>
-        )}
-        <Form.Item name="category_code" label="能力类别">
-          <CategorySelect kind="connector" />
-        </Form.Item>
-        <Button type="primary" htmlType="submit" loading={busy}>保存为草稿版本</Button>
+          </div>
+        </section>
+        <section style={{...sectionCard(token), marginBottom: 0}}>
+          <SectionTitle>分类</SectionTitle>
+          <Form.Item label="能力类别" style={{marginTop: token.marginSM, marginBottom: 0}}>
+            <CategorySelect kind="connector" />
+          </Form.Item>
+        </section>
       </Form>
     </Modal>
   );

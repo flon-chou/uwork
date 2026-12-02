@@ -1,6 +1,19 @@
-import {Alert, App, Button, Checkbox, Collapse, Empty, Input, Modal, Pagination, Spin, Tag, Tooltip, Typography, theme} from 'antd';
+import {
+  Alert,
+  App,
+  Button,
+  Checkbox,
+  Flex,
+  Input,
+  Modal,
+  Pagination,
+  Spin,
+  theme,
+  Tooltip,
+  type GlobalToken,
+} from 'antd';
 import {useQuery} from '@tanstack/react-query';
-import {useState} from 'react';
+import {useState, type CSSProperties, type ReactNode} from 'react';
 import {
   capabilityErrorText,
   importExternalMcp,
@@ -13,6 +26,10 @@ import {
 import {formatApiError} from '@/api/http';
 import CategorySelect from '@/components/capability/CategorySelect';
 import ConfirmChange from '@/components/ConfirmChange';
+import MarketChip from '@/components/market/MarketChip';
+import MarketIconTile from '@/components/market/MarketIconTile';
+import {useThemeMode} from '@/theme/ThemeProvider';
+import '@/theme/market.css';
 
 /**
  * 从魔搭导入 MCP（§3.17 modelscope/import；§7.4 第三方目录口径）：
@@ -33,6 +50,35 @@ function newIdempotencyKey(): string {
   return `idem-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+/** 市场弹窗表面（WdModal 语义槽观感：bg-elevated＋1px 默认描边＋浮层影，居中落位）；
+ * portal 脱离市场根节点，须自持 data-mk-theme 才能解析暗色 --mk-* 变量。 */
+function useMarketModalSurface() {
+  const {token} = theme.useToken();
+  const {resolved} = useThemeMode();
+  return {
+    centered: true,
+    modalRender: (node: ReactNode) => <div data-mk-theme={resolved}>{node}</div>,
+    styles: {
+      container: {
+        background: 'var(--mk-bg-elevated)',
+        border: '1px solid var(--mk-border-default)',
+        boxShadow: token.boxShadowSecondary,
+      },
+    },
+  };
+}
+
+/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
+function sectionCard(token: GlobalToken): CSSProperties {
+  return {
+    background: 'var(--mk-bg-container)',
+    border: '1px solid var(--mk-border-subtle)',
+    borderRadius: 14,
+    padding: token.padding,
+    marginBottom: token.marginMD,
+  };
+}
+
 export default function ModelscopeMcpImportModal({
   open,
   onClose,
@@ -42,6 +88,7 @@ export default function ModelscopeMcpImportModal({
 }) {
   const {token} = theme.useToken();
   const {message} = App.useApp();
+  const surface = useMarketModalSurface();
   const [keyword, setKeyword] = useState('');
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
@@ -95,7 +142,10 @@ export default function ModelscopeMcpImportModal({
       footer={null}
       onCancel={onClose}
       width={760}
-      destroyOnHidden>
+      destroyOnHidden
+      centered={surface.centered}
+      modalRender={surface.modalRender}
+      styles={surface.styles}>
       {results !== null ? (
         <ImportResults results={results} onBack={refresh} onClose={onClose} />
       ) : (
@@ -123,119 +173,177 @@ export default function ModelscopeMcpImportModal({
               <Spin />
             </div>
           ) : items.length === 0 ? (
-            <Empty description="无匹配条目" />
+            <div style={{color: 'var(--mk-text-tertiary)', textAlign: 'center', padding: token.paddingLG}}>
+              无匹配条目
+            </div>
           ) : (
             <>
-              <Checkbox.Group
-                style={{display: 'block'}}
-                value={selected}
-                onChange={values => setSelected(values.map(String))}>
-                {items.map(item => {
-                  const hostedOnly = !item.config_available;
-                  const disabled = hostedOnly || item.exists;
-                  const reason = hostedOnly
-                    ? '仅托管：上游未提供本机启动配置，禁选'
-                    : item.exists ? '已存在同名连接器，禁选' : '';
-                  const name = item.display_name ?? item.publisher;
-                  return (
-                    <div
-                      key={item.publisher}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: token.marginSM,
-                        paddingBlock: token.marginXS,
-                      }}>
-                      <Checkbox
-                        value={item.publisher}
-                        disabled={disabled}
-                        aria-label={name}>
-                        <span />
-                      </Checkbox>
-                      <div style={{minWidth: 0, flex: 1}}>
-                        <Typography.Text strong>{name}</Typography.Text>
-                        <Tag style={{marginLeft: token.marginXS}}>stdio</Tag>
-                        {typeof item.tool_count === 'number' && (
-                          <Tag style={{marginInlineEnd: 0}}>{item.tool_count} 个算子</Tag>
-                        )}
-                        {item.exists && !hostedOnly && (
-                          <Tag style={{marginInlineEnd: 0}}>已存在</Tag>
-                        )}
-                        <div>
-                          <Typography.Text type="secondary">
-                            {item.publisher}
-                            {item.summary ? ` · ${item.summary}` : ''}
-                            {item.license ? ` · ${item.license}` : ''}
-                          </Typography.Text>
-                          {reason && (
-                            <Typography.Text type="warning" style={{marginLeft: token.marginSM}}>
-                              {reason}
-                            </Typography.Text>
-                          )}
-                        </div>
-                        {(item.env_keys ?? []).length > 0 && (
-                          <div style={{marginTop: token.marginXXS}}>
-                            <Tooltip title="导入后由客户端 OS 钥匙串授权；平台不收集、不存储密钥值">
-                              <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
-                                待授权键名：
-                              </Typography.Text>
-                            </Tooltip>
-                            {(item.env_keys ?? []).map(key => (
-                              <Tag
-                                key={key}
-                                color="gold"
-                                style={{fontSize: token.fontSizeSM, marginInlineEnd: token.marginXXS}}>
-                                {key}
-                              </Tag>
-                            ))}
-                          </div>
-                        )}
-                        <Collapse
-                          ghost
-                          activeKey={previewKey === item.publisher ? [item.publisher] : []}
-                          onChange={() => setPreviewKey(
-                            previewKey === item.publisher ? null : item.publisher)}
-                          items={[{
-                            key: item.publisher,
-                            label: '行内预览',
-                            children: <ReadmePreview publisher={item.publisher} />,
-                          }]}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </Checkbox.Group>
-              {total > PAGE_SIZE && (
-                <Pagination
-                  current={page}
-                  pageSize={PAGE_SIZE}
-                  total={total}
-                  showSizeChanger={false}
-                  onChange={next => setPage(next)}
-                  style={{marginTop: token.marginMD}}
-                />
-              )}
-              <div style={{marginTop: token.marginMD}}>
-                <Typography.Text type="secondary" style={{fontSize: token.fontSizeSM}}>
+              <section style={sectionCard(token)}>
+                <div className="mk-scroll" style={{maxHeight: '46vh', overflowY: 'auto'}}>
+                  <Checkbox.Group
+                    style={{display: 'block', width: '100%'}}
+                    value={selected}
+                    onChange={values => setSelected(values.map(String))}>
+                    {items.map(item => (
+                      <DirectoryRow
+                        key={item.publisher}
+                        item={item}
+                        expanded={previewKey === item.publisher}
+                        onTogglePreview={() => setPreviewKey(
+                          previewKey === item.publisher ? null : item.publisher)}
+                      />
+                    ))}
+                  </Checkbox.Group>
+                </div>
+                {total > PAGE_SIZE && (
+                  <div className="mk-pagination">
+                    <Pagination
+                      current={page}
+                      pageSize={PAGE_SIZE}
+                      total={total}
+                      showSizeChanger={false}
+                      onChange={next => setPage(next)}
+                    />
+                  </div>
+                )}
+              </section>
+              <section style={sectionCard(token)}>
+                <div style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
                   批次分类（可空＝未分类）
-                </Typography.Text>
+                </div>
                 <CategorySelect kind="connector" value={categoryCode} onChange={setCategoryCode} />
-              </div>
-              <Button
-                block
-                type="primary"
-                disabled={selected.length === 0 || busy}
-                loading={busy}
-                onClick={() => void runImport(selected)}
-                style={{marginTop: token.marginMD}}>
-                导入所选为草稿（仅 stdio）
-              </Button>
+              </section>
+              <Flex justify="flex-end" gap={token.marginSM}>
+                <Button onClick={onClose}>取消</Button>
+                <Button
+                  type="primary"
+                  disabled={selected.length === 0 || busy}
+                  loading={busy}
+                  onClick={() => void runImport(selected)}>
+                  导入所选为草稿（仅 stdio）
+                </Button>
+              </Flex>
             </>
           )}
         </>
       )}
     </Modal>
+  );
+}
+
+/** 目录行：图标砖＋可读名＋如实 chips（stdio/算子数/需环境变量/已存在）＋两行描述＋
+ * 元信息行（@来源包名 · 调用 N · 详情展开净化 Readme）。 */
+function DirectoryRow({
+  item,
+  expanded,
+  onTogglePreview,
+}: {
+  item: ExternalMcpItem;
+  expanded: boolean;
+  onTogglePreview: () => void;
+}) {
+  const {token} = theme.useToken();
+  const hostedOnly = !item.config_available;
+  const disabled = hostedOnly || item.exists;
+  const reason = hostedOnly
+    ? '仅托管：上游未提供本机启动配置，禁选'
+    : item.exists ? '已存在同名连接器，禁选' : '';
+  const name = item.display_name ?? item.publisher;
+  const envKeys = item.env_keys ?? [];
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: token.marginSM,
+        paddingBlock: token.paddingSM,
+        borderBottom: '1px solid var(--mk-border-subtle)',
+      }}>
+      <Checkbox
+        value={item.publisher}
+        disabled={disabled}
+        aria-label={name}
+        style={{marginTop: token.marginXXS}}
+      />
+      <MarketIconTile iconKey={item.icon_key} name={name} />
+      <div style={{minWidth: 0, flex: 1}}>
+        <div style={{display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: token.marginXS}}>
+          <span
+            title={name}
+            style={{
+              minWidth: 0,
+              overflow: 'hidden',
+              color: 'var(--mk-text-primary)',
+              fontSize: token.fontSize,
+              fontWeight: token.fontWeightStrong,
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}>
+            {name}
+          </span>
+          {item.config_available && <MarketChip tone="neutral">stdio</MarketChip>}
+          {hostedOnly && <MarketChip tone="warning">仅托管</MarketChip>}
+          {typeof item.tool_count === 'number' && (
+            <MarketChip tone="muted">{item.tool_count} 个算子</MarketChip>
+          )}
+          {envKeys.length > 0 && <MarketChip tone="warning">需环境变量</MarketChip>}
+          {item.exists && !hostedOnly && <MarketChip tone="warning">已存在</MarketChip>}
+        </div>
+        <p className="mk-card-desc" title={item.summary ?? undefined}>
+          {item.summary ?? '暂无简介'}
+        </p>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: token.marginXXS,
+            color: 'var(--mk-text-tertiary)',
+            fontSize: token.fontSizeSM,
+          }}>
+          <span>@{item.publisher}</span>
+          {item.license && (
+            <>
+              <span>·</span>
+              <span>{item.license}</span>
+            </>
+          )}
+          <span>·</span>
+          <span>调用 {item.call_count ?? 0}</span>
+          <Button type="link" size="small" aria-expanded={expanded} onClick={onTogglePreview}>
+            {expanded ? '收起' : '详情'}
+          </Button>
+        </div>
+        {reason && (
+          <div style={{color: 'var(--mk-warning-fg)', fontSize: token.fontSizeSM}}>{reason}</div>
+        )}
+        {envKeys.length > 0 && (
+          <div style={{marginTop: token.marginXXS}}>
+            <Tooltip title="导入后由客户端 OS 钥匙串授权；平台不收集、不存储密钥值">
+              <span style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
+                待授权键名：
+              </span>
+            </Tooltip>
+            {envKeys.map(key => (
+              <MarketChip key={key} tone="warning">{key}</MarketChip>
+            ))}
+          </div>
+        )}
+        {expanded && (
+          <div
+            style={{
+              marginTop: token.marginXS,
+              padding: token.paddingSM,
+              background: 'var(--mk-bg-subtle)',
+              borderRadius: token.borderRadius,
+              maxHeight: 220,
+              overflow: 'auto',
+            }}>
+            <ReadmePreview publisher={item.publisher} />
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -252,16 +360,16 @@ function ReadmePreview({publisher}: {publisher: string}) {
   }
   if (preview.isError) {
     return (
-      <Typography.Text type="warning">
+      <span style={{color: 'var(--mk-warning-fg)', fontSize: token.fontSizeSM}}>
         {formatApiError(preview.error, '预览加载失败').detail}
-      </Typography.Text>
+      </span>
     );
   }
   return (
-    <div style={{whiteSpace: 'pre-wrap', maxHeight: 240, overflow: 'auto'}}>
-      <Typography.Text style={{fontSize: token.fontSizeSM}}>
+    <div style={{whiteSpace: 'pre-wrap'}}>
+      <span style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
         {preview.data?.readme ?? '（无 Readme）'}
-      </Typography.Text>
+      </span>
     </div>
   );
 }
@@ -277,6 +385,7 @@ function ImportResults({
   onBack: () => void;
   onClose: () => void;
 }) {
+  const {token} = theme.useToken();
   const {message} = App.useApp();
   const [publishState, setPublishState] = useState<Record<string, 'published' | 'failed'>>({});
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -316,49 +425,63 @@ function ImportResults({
         title={`完成：${results.filter(item => item.status === 'succeeded').length} 项成功，`
           + `${results.filter(item => item.status === 'failed').length} 项失败（已成功草稿保留）`}
       />
-      <div style={{marginTop: 16}}>
-        {results.map(item => (
-          <div key={item.external_id} style={{marginBottom: 8}}>
-            <Typography.Text strong>{item.external_id}</Typography.Text>
-            {item.status === 'succeeded' ? (
-              <>
-                <Tag color="success" style={{marginLeft: 8}}>成功</Tag>
-                <Typography.Text type="secondary">
-                  {item.capability_id}{item.version ? ` · v${item.version}` : ''}
-                </Typography.Text>
-                {publishState[item.external_id] === 'published' && (
-                  <Tag color="processing" style={{marginLeft: 8}}>已发布</Tag>
-                )}
-                {publishState[item.external_id] === 'failed' && (
-                  <Tag color="error" style={{marginLeft: 8}}>发布失败</Tag>
-                )}
-                {item.warning && (
-                  <Typography.Text type="warning" style={{marginLeft: 8}}>
-                    {item.warning}
-                  </Typography.Text>
-                )}
-              </>
-            ) : (
-              <>
-                <Tag color="error" style={{marginLeft: 8}}>失败</Tag>
-                <Typography.Text type="secondary">
-                  {capabilityErrorText(item.error_code, item.error)}
-                </Typography.Text>
-              </>
-            )}
-          </div>
-        ))}
-      </div>
-      <Button onClick={onBack} style={{marginRight: 8}}>返回目录</Button>
-      <Button
-        type="primary"
-        disabled={publishable.length === 0 || busy}
-        loading={busy}
-        onClick={() => setConfirmOpen(true)}
-        style={{marginRight: 8}}>
-        发布所选（{publishable.length}）
-      </Button>
-      <Button onClick={onClose}>完成</Button>
+      <section style={{...sectionCard(token), marginTop: token.marginMD}}>
+        <div className="mk-scroll" style={{maxHeight: '40vh', overflowY: 'auto'}}>
+          {results.map(item => (
+            <div
+              key={item.external_id}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: token.marginXS,
+                paddingBlock: token.marginXS,
+                borderBottom: '1px solid var(--mk-border-subtle)',
+              }}>
+              <span style={{color: 'var(--mk-text-primary)', fontWeight: token.fontWeightStrong}}>
+                {item.external_id}
+              </span>
+              {item.status === 'succeeded' ? (
+                <>
+                  <MarketChip tone="success">成功</MarketChip>
+                  <span style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
+                    {item.capability_id}{item.version ? ` · v${item.version}` : ''}
+                  </span>
+                  {publishState[item.external_id] === 'published' && (
+                    <MarketChip tone="success">已发布</MarketChip>
+                  )}
+                  {publishState[item.external_id] === 'failed' && (
+                    <MarketChip tone="error">发布失败</MarketChip>
+                  )}
+                  {item.warning && (
+                    <span style={{color: 'var(--mk-warning-fg)', fontSize: token.fontSizeSM}}>
+                      {item.warning}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <MarketChip tone="error">失败</MarketChip>
+                  <span style={{color: 'var(--mk-text-secondary)', fontSize: token.fontSizeSM}}>
+                    {capabilityErrorText(item.error_code, item.error)}
+                  </span>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+      <Flex justify="flex-end" gap={token.marginSM}>
+        <Button onClick={onBack}>返回目录</Button>
+        <Button
+          type="primary"
+          disabled={publishable.length === 0 || busy}
+          loading={busy}
+          onClick={() => setConfirmOpen(true)}>
+          发布所选（{publishable.length}）
+        </Button>
+        <Button onClick={onClose}>完成</Button>
+      </Flex>
       <ConfirmChange
         open={confirmOpen}
         title={`发布 ${publishable.length} 个连接器版本`}

@@ -267,6 +267,8 @@ export interface ExternalSkillItem {
   license?: string | null;
   icon_key?: string | null;
   exists: boolean;
+  /** 上游下载/安装量（§3.17 目录行元信息；缺省 0）。 */
+  downloads?: number;
 }
 
 export interface ExternalSkillSearchResult {
@@ -299,6 +301,8 @@ export interface ExternalMcpItem {
   tool_count?: number;
   config_available: boolean;
   exists: boolean;
+  /** 上游 CallVolume（§3.17 目录行元信息；缺省 0）。 */
+  call_count?: number;
 }
 
 export interface ExternalMcpSearchResult {

@@ -1,35 +1,37 @@
-// 技能在线编辑器（§7.4 Task 17）：左文件树＋右 Monaco 编辑/预览分屏（按扩展名映射语言）；
+// 技能在线编辑器（§7.4 Task 17）：左文件树＋右 Monaco 编辑/预览（按扩展名映射语言）；
 // SKILL.md 全文含 frontmatter 即事实源；显式保存＋脏标记；「更新技能」复用 EditInfoModal；
 // published 进入须先生成草稿基线（revert）；发布＝版本号＋changelog→draft/publish（二次确认展示
 // 扫描/签名闸与版本不可变影响）；预览 Markdown 一律以 React 节点渲染，不注入 HTML。
+// 版式（2026-12-02 L-B）：市场 recipe 工具栏＋分区卡（r14/padding16）＋底部固定操作条。
 
 import {
   ArrowLeftOutlined,
+  EditOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
   ReloadOutlined,
   SaveOutlined,
+  SendOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
   App,
   Button,
-  Card,
   Empty,
   Flex,
   Form,
   Input,
   Modal,
-  Segmented,
   Skeleton,
-  Tag,
+  Tooltip,
   Tree,
   Typography,
   theme,
+  type GlobalToken,
 } from 'antd';
 import type {DataNode} from 'antd/es/tree';
 import {useQuery} from '@tanstack/react-query';
-import {createElement, useEffect, useMemo, useState, type ReactNode} from 'react';
+import {createElement, useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react';
 import {useNavigate, useParams} from 'react-router';
 import {
   capabilityErrorText,
@@ -38,15 +40,20 @@ import {
   readSkillDraftFile,
   revertSkillDraft,
   saveSkillDraftFile,
+  updateCapabilityInfo,
   type Capability,
 } from '@/api/catalog';
 import {ApiRequestError} from '@/api/http';
 import ConfirmChange, {type DiffRow} from '@/components/ConfirmChange';
+import MarketChip from '@/components/market/MarketChip';
+import MarketSegmented from '@/components/market/MarketSegmented';
 import SimpleCodeEditor from '@/components/SimpleCodeEditor';
 import StatusTag from '@/components/StatusTag';
+import {useThemeMode} from '@/theme/ThemeProvider';
 import EditInfoModal from './EditInfoModal';
+import '@/theme/market.css';
 
-type PreviewMode = 'edit' | 'split' | 'preview';
+type PreviewMode = 'edit' | 'preview';
 /** antd token 按字符串取值（样式派生用；禁硬编码色值）。 */
 type TokenMap = Record<string, string | number>;
 
@@ -108,9 +115,31 @@ function buildFileTree(
   return toNodes(roots);
 }
 
+/** 分区卡（market recipe：实色内容面＋弱描边＋r14＋padding16）。 */
+function sectionCard(token: GlobalToken): CSSProperties {
+  return {
+    background: 'var(--mk-bg-container)',
+    border: '1px solid var(--mk-border-subtle)',
+    borderRadius: 14,
+    padding: token.padding,
+    marginBottom: token.marginMD,
+  };
+}
+
+/** 工具条控件几何（对齐工作台编辑器工具栏：h28 / r8 / 12.5px / 500）。 */
+function controlStyle(token: GlobalToken): CSSProperties {
+  return {
+    height: token.controlHeight - 4,
+    borderRadius: token.borderRadius + 2,
+    fontSize: token.fontSizeSM + 0.5,
+    fontWeight: 500,
+  };
+}
+
 export default function SkillEditorPage() {
   const {token} = theme.useToken();
   const {message, modal} = App.useApp();
+  const {resolved} = useThemeMode();
   const navigate = useNavigate();
   const {id} = useParams<{id: string}>();
 
@@ -127,7 +156,7 @@ export default function SkillEditorPage() {
   const [savedValue, setSavedValue] = useState('');
   const [saving, setSaving] = useState(false);
   const [reverting, setReverting] = useState(false);
-  const [previewMode, setPreviewMode] = useState<PreviewMode>('split');
+  const [previewMode, setPreviewMode] = useState<PreviewMode>('edit');
   const [infoOpen, setInfoOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishForm] = Form.useForm<{version: string; changelog?: string}>();
@@ -211,6 +240,27 @@ export default function SkillEditorPage() {
     }
   };
 
+  /** 内联改展示名（§3.17 PUT info 整体替换：摘要/分类随当前值回传，不误清）。 */
+  const renameCapability = async (next: string) => {
+    const name = next.trim();
+    if (!id || !draft.data?.capability || !name
+        || name === draft.data.capability.display_name) {
+      return;
+    }
+    try {
+      await updateCapabilityInfo(id, {
+        display_name: name,
+        summary: draft.data.capability.summary ?? '',
+        category_code: draft.data.capability.category_code ?? '',
+      });
+      message.success('展示名称已更新');
+      void draft.refetch();
+    } catch (cause) {
+      message.error(errorText(cause, '名称更新失败，请稍后重试'));
+      void draft.refetch();
+    }
+  };
+
   const beginPublish = async () => {
     try {
       const values = await publishForm.validateFields();
@@ -247,40 +297,111 @@ export default function SkillEditorPage() {
         {field: '变更说明', after: pendingPublish.changelog ?? '—'},
       ]
     : [];
+  const openPublish = () => {
+    publishForm.resetFields();
+    setPublishOpen(true);
+  };
+  const saveStateLabel = saving ? '保存中…' : dirty ? '未保存修改' : '已保存';
 
   return (
-    <Flex vertical gap={token.marginMD}>
-      <Flex align="center" gap={token.marginSM} wrap>
+    <div
+      data-mk-theme={resolved}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: token.marginMD,
+        height: '100%',
+        minHeight: 0,
+      }}>
+      {/* 工具栏：返回＋可编辑标题＋状态胶囊＋保存态；右侧编辑/预览与保存/发布（h28 r8） */}
+      <div
+        style={{
+          flex: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: token.marginSM,
+          background: 'var(--mk-bg-container)',
+          border: '1px solid var(--mk-border-subtle)',
+          borderRadius: 14,
+          paddingBlock: token.paddingSM,
+          paddingInline: token.padding,
+        }}>
         <Button
+          type="text"
           icon={<ArrowLeftOutlined />}
-          onClick={() => navigate('/ops/capability-market')}>
-          返回市场
-        </Button>
-        <Typography.Title level={4} style={{margin: 0}}>
+          aria-label="返回市场"
+          style={controlStyle(token)}
+          onClick={() => navigate('/ops/capability-market')}
+        />
+        <Typography.Text
+          editable={capability
+            ? {tooltip: '点击修改展示名称', onChange: value => void renameCapability(value)}
+            : false}
+          ellipsis
+          style={{
+            // 标题最大宽（对齐工作台编辑器工具栏标题 360）
+            maxWidth: token.controlHeightLG * 9,
+            margin: 0,
+            color: 'var(--mk-text-primary)',
+            fontSize: token.fontSizeLG,
+            fontWeight: token.fontWeightStrong,
+            letterSpacing: '-0.015em',
+          }}>
           {capability?.display_name ?? '技能编辑器'}
-        </Typography.Title>
+        </Typography.Text>
         {capability && <StatusTag status={capability.status} />}
         {hasDraft && draft.data?.base_version && (
-          <Tag color="blue">基于 v{draft.data.base_version} 的草稿</Tag>
+          <MarketChip tone="muted">基于 v{draft.data.base_version} 的草稿</MarketChip>
         )}
-        {dirty && <Tag color="warning">未保存</Tag>}
+        <span
+          style={{
+            color: dirty ? 'var(--mk-warning-fg)' : 'var(--mk-text-tertiary)',
+            fontSize: token.fontSizeSM,
+            whiteSpace: 'nowrap',
+          }}>
+          {saveStateLabel}
+        </span>
         <div style={{flex: 1}} />
+        {isMarkdown && (
+          <MarketSegmented
+            ariaLabel="编辑或预览"
+            value={previewMode}
+            onChange={value => setPreviewMode(value as PreviewMode)}
+            options={[
+              {label: '编辑', value: 'edit'},
+              {label: '预览', value: 'preview'},
+            ]}
+          />
+        )}
+        {capabilityForInfo && (
+          <Tooltip title="编辑信息（摘要/分类）">
+            <Button
+              type="text"
+              icon={<EditOutlined />}
+              aria-label="编辑信息"
+              style={controlStyle(token)}
+              onClick={() => setInfoOpen(true)}
+            />
+          </Tooltip>
+        )}
         <Button
-          icon={<ReloadOutlined />}
-          disabled={!capabilityForInfo}
-          onClick={() => setInfoOpen(true)}>
-          更新技能
+          icon={<SaveOutlined />}
+          disabled={!dirty}
+          loading={saving}
+          style={controlStyle(token)}
+          onClick={() => void save()}>
+          保存
         </Button>
         <Button
           type="primary"
+          icon={<SendOutlined />}
           disabled={!hasDraft || dirty}
-          onClick={() => {
-            publishForm.resetFields();
-            setPublishOpen(true);
-          }}>
+          style={controlStyle(token)}
+          onClick={openPublish}>
           发布
         </Button>
-      </Flex>
+      </div>
 
       {draft.isError && (
         <Alert
@@ -316,11 +437,19 @@ export default function SkillEditorPage() {
       )}
 
       {draft.data && hasDraft && (
-        <Flex gap={token.marginMD} align="stretch" style={{height: '72vh', minHeight: token.sizeXXL * 10}}>
-          <Card
-            size="small"
-            title="文件"
-            style={{width: token.controlHeightLG * 6, flexShrink: 0, overflow: 'auto'}}>
+        <Flex gap={token.marginMD} align="stretch" style={{flex: 1, minHeight: 0}}>
+          <section
+            style={{
+              ...sectionCard(token),
+              width: token.controlHeightLG * 6,
+              flexShrink: 0,
+              marginBottom: 0,
+              minHeight: 0,
+              overflow: 'auto',
+            }}>
+            <div style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
+              工作区文件
+            </div>
             <Tree
               showIcon={false}
               defaultExpandAll
@@ -334,78 +463,98 @@ export default function SkillEditorPage() {
                 }
               }}
             />
-          </Card>
-          <Card
-            size="small"
-            style={{flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column'}}
-            styles={{body: {flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column'}}}
-            title={
-              <Flex align="center" gap={token.marginSM} wrap>
-                <Typography.Text code>{selectedPath ?? '未选择文件'}</Typography.Text>
-                {isMarkdown && (
-                  <Segmented
-                    size="small"
-                    value={previewMode}
-                    onChange={value => setPreviewMode(value as PreviewMode)}
-                    options={[
-                      {label: '编辑', value: 'edit'},
-                      {label: '分屏', value: 'split'},
-                      {label: '预览', value: 'preview'},
-                    ]}
-                  />
-                )}
-                <div style={{flex: 1}} />
-                <Button
-                  type="primary"
-                  size="small"
-                  icon={<SaveOutlined />}
-                  disabled={!dirty}
-                  loading={saving}
-                  onClick={() => void save()}>
-                  保存
-                </Button>
-              </Flex>
-            }>
-            {fileQuery.isLoading && selectedPath !== null ? (
-              <Skeleton active paragraph={{rows: 6}} />
-            ) : fileQuery.isError ? (
-              <Alert
-                type="error"
-                showIcon
-                title={errorText(fileQuery.error, '文件读取失败')}
-                action={<Button onClick={() => void fileQuery.refetch()}>重试</Button>}
-              />
-            ) : selectedPath === null ? (
-              <Empty description="工作区暂无文件" />
-            ) : (
-              <div style={{flex: 1, minHeight: 0, display: 'flex', gap: token.marginMD}}>
-                {(previewMode === 'edit' || !isMarkdown) && (
-                  <div style={{flex: 1, minWidth: 0, minHeight: 0}}>
-                    <SimpleCodeEditor
-                      value={editorValue}
-                      fileName={selectedPath}
-                      onChange={setEditorValue}
-                    />
-                  </div>
-                )}
-                {isMarkdown && (previewMode === 'preview' || previewMode === 'split') && (
-                  <div
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      overflow: 'auto',
-                      borderLeft: previewMode === 'split'
-                        ? `1px solid ${token.colorBorderSecondary}` : undefined,
-                      paddingLeft: previewMode === 'split' ? token.paddingMD : 0,
-                    }}>
-                    <MarkdownPreview source={editorValue} />
-                  </div>
-                )}
-              </div>
-            )}
-          </Card>
+          </section>
+          <section
+            style={{
+              ...sectionCard(token),
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+              marginBottom: 0,
+              display: 'flex',
+              flexDirection: 'column',
+            }}>
+            <Flex align="center" gap={token.marginSM} wrap style={{flex: 'none'}}>
+              <Typography.Text code>{selectedPath ?? '未选择文件'}</Typography.Text>
+              {selectedPath === 'SKILL.md' && (
+                <span style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
+                  frontmatter 为名称/描述事实源
+                </span>
+              )}
+            </Flex>
+            <div style={{flex: 1, minHeight: 0, display: 'flex', marginTop: token.marginSM}}>
+              {fileQuery.isLoading && selectedPath !== null ? (
+                <Skeleton active paragraph={{rows: 6}} />
+              ) : fileQuery.isError ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title={errorText(fileQuery.error, '文件读取失败')}
+                  action={<Button onClick={() => void fileQuery.refetch()}>重试</Button>}
+                />
+              ) : selectedPath === null ? (
+                <Empty description="工作区暂无文件" />
+              ) : (
+                <>
+                  {(previewMode === 'edit' || !isMarkdown) && (
+                    <div style={{flex: 1, minWidth: 0, minHeight: 0}}>
+                      <SimpleCodeEditor
+                        value={editorValue}
+                        fileName={selectedPath}
+                        onChange={setEditorValue}
+                      />
+                    </div>
+                  )}
+                  {isMarkdown && previewMode === 'preview' && (
+                    <div style={{flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto'}}>
+                      <MarkdownPreview source={editorValue} />
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </section>
         </Flex>
       )}
+
+      {/* 底部固定操作条：保存草稿 / 发布 / 返回（页面内恒可见） */}
+      <div
+        style={{
+          flex: 'none',
+          display: 'flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: token.marginSM,
+          background: 'var(--mk-bg-container)',
+          border: '1px solid var(--mk-border-subtle)',
+          borderRadius: 14,
+          paddingBlock: token.paddingSM,
+          paddingInline: token.padding,
+        }}>
+        <Button style={controlStyle(token)} onClick={() => navigate('/ops/capability-market')}>
+          返回
+        </Button>
+        <span style={{color: 'var(--mk-text-tertiary)', fontSize: token.fontSizeSM}}>
+          {dirty ? '存在未保存修改；发布前须先保存草稿' : '草稿保存后即可发布版本'}
+        </span>
+        <div style={{flex: 1}} />
+        <Button
+          icon={<SaveOutlined />}
+          disabled={!dirty}
+          loading={saving}
+          style={controlStyle(token)}
+          onClick={() => void save()}>
+          保存草稿
+        </Button>
+        <Button
+          type="primary"
+          icon={<SendOutlined />}
+          disabled={!hasDraft || dirty}
+          style={controlStyle(token)}
+          onClick={openPublish}>
+          发布
+        </Button>
+      </div>
 
       {capabilityForInfo && (
         <EditInfoModal
@@ -422,6 +571,15 @@ export default function SkillEditorPage() {
         onCancel={() => setPublishOpen(false)}
         onOk={() => void beginPublish()}
         okText="下一步：二次确认"
+        centered
+        modalRender={node => <div data-mk-theme={resolved}>{node}</div>}
+        styles={{
+          container: {
+            background: 'var(--mk-bg-elevated)',
+            border: '1px solid var(--mk-border-default)',
+            boxShadow: token.boxShadowSecondary,
+          },
+        }}
         destroyOnHidden>
         <Form form={publishForm} layout="vertical">
           <Form.Item
@@ -461,7 +619,7 @@ export default function SkillEditorPage() {
         }}
         onCancel={() => setPendingPublish(null)}
       />
-    </Flex>
+    </div>
   );
 }
 

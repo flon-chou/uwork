@@ -22,7 +22,10 @@ describe('StatusTag 注册表（UI-8 单源）', () => {
       </>,
     );
     expect(screen.getByText('已发布').closest('.ant-tag')).not.toBeNull();
-    expect(screen.getByText('草稿')).toBeInTheDocument();
+    // 胶囊 tone 化：形态走 market.css 单源 recipe，语义映射到基调类
+    expect(screen.getByText('已发布').closest('.ant-tag')?.className).toContain('mk-chip--success');
+    expect(screen.getByText('草稿').closest('.ant-tag')?.className).toContain('mk-chip--neutral');
+    expect(screen.getByText('失败').closest('.ant-tag')?.className).toContain('mk-chip--error');
     expect(screen.getByText('待处理')).toBeInTheDocument();
     expect(screen.getByText('失败')).toBeInTheDocument();
     // 图标形状共同表达（不单靠颜色）
@@ -33,6 +36,7 @@ describe('StatusTag 注册表（UI-8 单源）', () => {
     const {container} = render(<StatusTag status="retired" />);
     const tag = container.querySelector('.ant-tag') as HTMLElement;
     expect(tag.textContent).toBe('已下架');
+    expect(tag.className).toContain('mk-chip--muted');
     // 弱化＝低饱和中性（colorTextTertiary），非红/橙警示色
     expect(tag.style.color).not.toBe('');
   });

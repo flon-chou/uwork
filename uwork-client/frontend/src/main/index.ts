@@ -179,7 +179,8 @@ async function bootstrap(): Promise<void> {
   registerMigrationIpc(); // 阶段 5 T-b09：旧能力迁移向导 IPC
   // 窗口态 IPC：全屏判定官方事件桥（切换钮锚点消费，见 AppShell）
   registerWindowIpc(() => (win.isDestroyed() ? null : win));
-  // 首帧种子只带明度，避免第二外观轴；selection→明度解析走共享契约（US-CLI-70 主题库）
+  // 首帧种子携带同一 selection 的明度与壁纸主题 ID，启动层在 bundle 到达前即可正确配色；
+  // selection→明度解析仍走共享契约（US-CLI-70 主题库），不引入第二外观轴。
   const persisted = loadDeviceSettings(dataRoot()).settings.appearance;
   const appearanceSeed = resolveAppearanceBrightness(
     persisted.selection, nativeTheme.shouldUseDarkColors,
@@ -223,11 +224,13 @@ async function bootstrap(): Promise<void> {
   if (rendererUrl) {
     const url = new URL(rendererUrl);
     url.searchParams.set("uwBrightness", appearanceSeed);
+    url.searchParams.set("uwTheme", persisted.selection);
     await win.loadURL(url.toString());
   } else {
     await win.loadFile(path.join(__dirname, "..", "renderer", "index.html"), {
       query: {
         uwBrightness: appearanceSeed,
+        uwTheme: persisted.selection,
       },
     });
   }

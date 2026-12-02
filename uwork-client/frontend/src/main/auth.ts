@@ -31,9 +31,15 @@ import {
 import { ensureGatewayCredential } from "./gateway-credential";
 import { refreshPersistedSession, restoreAccount, type RestoreResult } from "./auth-restore";
 import { loadDeviceSettings, saveDeviceSettings } from "./settings";
+import { performLogout, type LogoutResult } from "./logout-flow";
 
 const supervisor = new KernelSupervisor();
 let started: Promise<number> | null = null;
+// 引导运行时就绪标记与后台重启屏障：退出后内核重启不再阻塞 IPC 返回，
+// 但登录页随后的认证配置请求仍会等待重启完成，避免打到正在退场的账号运行时。
+let bootstrapReady = false;
+let runtimeRestart: Promise<void> | null = null;
+let logoutInFlight: Promise<LogoutResult> | null = null;
 
 /** 当前活跃账号展示信息（IPC 唯一出口；不含任何凭据）。 */
 interface ActiveAccountInfo {
@@ -89,7 +95,7 @@ async function ensureAccessToken(accountId: string): Promise<string | null> {
   }
   const generation = generationOf(accountId);
   refreshAccountId = accountId;
-  refreshInFlight = (async () => {
+  const refresh = (async () => {
     const outcome = await refreshPersistedSession(persisted, {
       request: refreshRequest,
       saveSession,
@@ -106,11 +112,15 @@ async function ensureAccessToken(accountId: string): Promise<string | null> {
     };
     return { accessToken: outcome.access_token, generation };
   })();
+  refreshInFlight = refresh;
   try {
-    return (await refreshInFlight)?.accessToken ?? null;
+    return (await refresh)?.accessToken ?? null;
   } finally {
-    refreshInFlight = null;
-    refreshAccountId = null;
+    // 退出会主动断开旧刷新引用；迟到 finally 不得清掉同账号新登录发起的新刷新。
+    if (refreshInFlight === refresh) {
+      refreshInFlight = null;
+      refreshAccountId = null;
+    }
   }
 }
 
@@ -129,8 +139,18 @@ function bumpGeneration(accountId: string): void {
 }
 
 async function ensureKernel(): Promise<void> {
-  if (supervisor.account !== null) return; // 账号运行时已就位（§3.2 单运行时）
-  started ??= supervisor.start(null); // 引导运行时（登录成功后切账号运行时）
+  if (runtimeRestart !== null) await runtimeRestart;
+  if (supervisor.account !== null || bootstrapReady) return;
+  if (started === null) {
+    started = supervisor.start(null)
+      .then((port) => {
+        bootstrapReady = true;
+        return port;
+      })
+      .finally(() => {
+        started = null;
+      });
+  }
   await started;
 }
 
@@ -295,6 +315,7 @@ async function establishAccountRuntime(
     await encryptGatewayToken(root, accountId, issued, (value) => safeStorage.encryptStringAsync(value));
   }
   await supervisor.start(accountId, { loginToken, gatewayToken });
+  bootstrapReady = false;
   await supervisor.pushAuthState({ loginToken, gatewayToken });
   const credentialId = await ensureGatewayCredential(
     (url, init) => kernelTicketJson(url, init?.body === undefined ? undefined : JSON.parse(String(init.body))),
@@ -352,51 +373,106 @@ export async function establishSession(
   return persisted ? "encrypted" : "memory_only";
 }
 
-/** 退出：先取远端撤销所需令牌（T14 接棒修复：原实现先清会话再 ensureAccessToken，
- * loadSession 恒 null→无凭据调用→服务端 500，远端撤销恒失败）；再使本地不可再执行并清凭据，
- * 后远端撤销；网络不可达时如实返回未确认。 */
-async function logoutCurrent(): Promise<{ logged_out: boolean; remote_confirmed: boolean }> {
-  const persisted = await loadSession();
-  const accountId = persisted?.account_id ?? "";
-  let revocationToken: string | null = null;
-  if (persisted !== null && access !== null
-      && access.generation === generationOf(accountId) && accessValid()) {
-    revocationToken = access.accessToken;
-  }
-  bumpGeneration(accountId);
-  if (persisted !== null && revocationToken === null) {
+const AUTH_SERVER_TIMEOUT_MS = 4_000;
+
+/** 认证登出直连 server（不经内核）：内核即将退场，不能把远端撤销绑在它身上。 */
+function authServerRequest(path: string, init: RequestInit): Promise<Response> {
+  return fetch(`${serverOrigin()}/api/v1${path.slice("/v1".length)}`, {
+    ...init,
+    signal: AbortSignal.timeout(AUTH_SERVER_TIMEOUT_MS),
+  });
+}
+
+function currentRevocationToken(accountId: string): string | null {
+  return access !== null
+    && access.generation === generationOf(accountId)
+    && accessValid()
+    ? access.accessToken
+    : null;
+}
+
+/** 清内存态与账号专属网关令牌；文件删除失败不回滚已确认的本地登出。 */
+function clearLocalAuthState(accountId: string | null): void {
+  if (accountId !== null && accountId !== "") {
+    bumpGeneration(accountId);
     try {
-      const response = await supervisor.request("/v1/auth/refresh", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ refresh_token: persisted.refresh_token }),
-      });
-      if (response.status === 200) {
-        const body = (await response.json()) as { access_token: string };
-        revocationToken = body.access_token;
-      }
-    } catch {
-      revocationToken = null;
+      revokeGatewayToken(app.getPath("userData"), accountId);
+    } catch (error) {
+      console.warn("退出登录：网关令牌缓存删除失败", error);
     }
   }
-  if (accountId !== "") revokeGatewayToken(app.getPath("userData"), accountId);
-  await clearSession();
   access = null;
   active = null;
-  let remoteConfirmed = false;
-  if (persisted !== null) {
-    try {
-      const response = await supervisor.request("/v1/auth/logout", {
-        method: "POST",
-        headers: revocationToken === null ? {} : { authorization: `Bearer ${revocationToken}` },
-      });
-      remoteConfirmed = response.status === 200;
-    } catch {
-      remoteConfirmed = false;
-    }
+  // 旧刷新由 generation 判失效；立即断开引用，允许新会话重新发起单飞刷新。
+  refreshInFlight = null;
+  refreshAccountId = null;
+}
+
+/** 后台回引导运行时：退出 IPC 不等待冷启动；随后的内核请求经 runtimeRestart 等待屏障。 */
+function restartBootstrapRuntime(): void {
+  if (runtimeRestart !== null) return;
+  bootstrapReady = false;
+  started = null;
+  runtimeRestart = supervisor.start(null)
+    .then(() => {
+      bootstrapReady = true;
+    })
+    .catch((error) => {
+      console.warn("退出登录：引导运行时重启失败", error);
+    })
+    .finally(() => {
+      runtimeRestart = null;
+    });
+}
+
+async function refreshAccessTokenForLogout(refreshToken: string): Promise<string | null> {
+  try {
+    const response = await authServerRequest("/v1/auth/refresh", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+    if (!response.ok) return null;
+    const body = (await response.json()) as { access_token?: unknown };
+    return typeof body.access_token === "string" ? body.access_token : null;
+  } catch {
+    return null;
   }
-  await supervisor.start(null); // 回引导运行时（本地已不可再执行官方业务）
-  return { logged_out: true, remote_confirmed: remoteConfirmed };
+}
+
+async function revokeRemoteSession(accessToken: string): Promise<boolean> {
+  try {
+    const response = await authServerRequest("/v1/auth/logout", {
+      method: "POST",
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 退出：先删除本地持久会话，成功后立即清内存态并异步重启内核；
+ * 远端撤销最多等待 800ms（令牌刷新与撤销均在后台完成），网络问题不再拖住页面跳转。
+ * 同一时刻的重复退出共享一次执行结果。
+ */
+function logoutCurrent(): Promise<LogoutResult> {
+  if (logoutInFlight !== null) return logoutInFlight;
+  const run = performLogout({
+    loadSession,
+    currentAccountId: () => active?.account_id ?? null,
+    accessTokenFor: currentRevocationToken,
+    clearPersistedSession: clearSession,
+    clearLocalState: clearLocalAuthState,
+    restartRuntime: restartBootstrapRuntime,
+    refreshAccessToken: refreshAccessTokenForLogout,
+    revokeRemote: revokeRemoteSession,
+  });
+  logoutInFlight = run.finally(() => {
+    logoutInFlight = null;
+  });
+  return logoutInFlight;
 }
 
 /** 重启恢复：先启动内核再刷新；并发调用共享同一次恢复。 */

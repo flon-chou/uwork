@@ -19,12 +19,13 @@ interface MenuOptions {
   hasOrg?: boolean;
   memoryOnly?: boolean;
   setFontSize?: ReturnType<typeof vi.fn>;
+  logout?: ReturnType<typeof vi.fn>;
 }
 
 function renderMenu({
-  email = "user@example.com", displayName, hasOrg = true, memoryOnly = false, setFontSize,
+  email = "user@example.com", displayName, hasOrg = true, memoryOnly = false, setFontSize, logout: logoutMock,
 }: MenuOptions = {}) {
-  const logout = vi.fn().mockResolvedValue({ logged_out: true, remote_confirmed: true });
+  const logout = logoutMock ?? vi.fn().mockResolvedValue({ logged_out: true, remote_confirmed: true });
   const setAppearance = vi.fn().mockResolvedValue({ selection: "dark", recovered: false });
   const saveFontSize = setFontSize ?? vi.fn().mockResolvedValue({ font_size: "large" });
   vi.stubGlobal("uwork", {
@@ -46,7 +47,7 @@ function renderMenu({
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { ...view, logout, setAppearance, setFontSize: saveFontSize };
+  return { ...view, client, logout, setAppearance, setFontSize: saveFontSize };
 }
 
 async function openMenu() {
@@ -254,7 +255,8 @@ describe("AccountMenu", () => {
     expect(screen.queryByRole("menuitem", { name: "我的组织" })).toBeNull();
   });
 
-  it("退出登录必须二次确认", async () => {
+  it("退出登录必须二次确认，成功后清会话并以 replace 跳转登录页", async () => {
+    authStore.set({ accountId: "account-a", email: "user@example.com" });
     const { logout } = renderMenu();
     await openMenu();
     await userEvent.click(screen.getByRole("menuitem", { name: "退出登录" }));
@@ -263,6 +265,36 @@ describe("AccountMenu", () => {
     await userEvent.click(await screen.findByRole("button", { name: /退\s*出/ }));
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
     expect(authStore.get()).toBeNull();
+    expect(screen.getByTestId("loc")).toHaveTextContent("/login");
+  });
+
+  it("退出请求未完成时重复点击只执行一次", async () => {
+    let finish!: (value: { logged_out: boolean; remote_confirmed: boolean }) => void;
+    const logout = vi.fn(() => new Promise<{ logged_out: boolean; remote_confirmed: boolean }>(
+      (resolve) => { finish = resolve; },
+    ));
+    renderMenu({ logout });
+    await openMenu();
+    await userEvent.click(screen.getByRole("menuitem", { name: "退出登录" }));
+    const confirm = await screen.findByRole("button", { name: /退\s*出/ });
+
+    await userEvent.dblClick(confirm);
+
+    expect(logout).toHaveBeenCalledTimes(1);
+    finish({ logged_out: true, remote_confirmed: true });
+  });
+
+  it("退出失败保留当前登录态并允许重试", async () => {
+    authStore.set({ accountId: "account-a", email: "user@example.com" });
+    renderMenu({ logout: vi.fn().mockRejectedValue(new Error("disk denied")) });
+    await openMenu();
+    await userEvent.click(screen.getByRole("menuitem", { name: "退出登录" }));
+    await userEvent.click(await screen.findByRole("button", { name: /退\s*出/ }));
+
+    expect(await screen.findByText("退出失败，请稍后重试")).toBeInTheDocument();
+    expect(authStore.get()?.accountId).toBe("account-a");
+    expect(screen.getByText("确认退出登录")).toBeInTheDocument();
+    expect(screen.getByTestId("loc")).toHaveTextContent(/^\/$/);
   });
 
   it("仅本次登录时头块保留弱化提示", async () => {

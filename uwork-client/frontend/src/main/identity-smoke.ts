@@ -38,6 +38,16 @@ function assert(condition: boolean, what: string): void {
   if (!condition) throw new Error(`断言失败：${what}`);
 }
 
+/** 退出 IPC 不再等待内核冷启动，冒烟按最终态轮询而非在返回瞬间读取。 */
+async function waitFor(condition: () => boolean, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (condition()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return condition();
+}
+
 async function pageCall(win: BrowserWindow, expression: string): Promise<unknown> {
   // 在页面上下文经真实 preload 桥调用；结果 JSON 序列化回主进程
   const script = `(async () => {
@@ -155,7 +165,7 @@ export async function runIdentitySmoke(): Promise<boolean> {
     assert(logout.logged_out === true, "登出完成");
     assert(!tokenExists(path.join(app.getPath("userData"), "gateway-tokens", `${accountId}.enc`)),
       "登出删除网关令牌密文");
-    assert(supervisor.account === null, "登出后回引导运行时");
+    assert(await waitFor(() => supervisor.account === null, 65_000), "登出后回引导运行时");
     assert(logout.remote_confirmed === true, "远端撤销经真实 server 确认");
 
     // 6. restore 不复活旧会话

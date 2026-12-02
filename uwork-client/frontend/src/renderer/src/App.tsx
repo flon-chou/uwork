@@ -21,6 +21,7 @@ import { authStore, useAuthStore, useRestoreStatus } from "./authStore";
 import { appearanceStore } from "./appearanceStore";
 import { isAppearanceFontSize, isAppearanceSelection } from "../../shared/appearance";
 import { SETTINGS_HOME, settingsPath, settingsSections } from "./components/SettingsNav";
+import { dismissStartupScreen } from "./startup";
 
 export function App() {
   const loggedIn = useAuthStore((s) => s !== null);
@@ -55,6 +56,11 @@ export function App() {
     }
   }, []);
   useEffect(() => { void runRestore(); }, [runRestore]);
+  useEffect(() => {
+    // 登录态恢复（含失败回退）完成后关闭启动层；idle/restoring 期间继续展示，
+    // 覆盖 bundle 加载与异步初始化，不改变既有恢复流程。
+    if (restoreStatus !== "idle" && restoreStatus !== "restoring") dismissStartupScreen();
+  }, [restoreStatus]);
   // 阶段 4 T13：uwork://invite?token=… 唤起导航（仅 token；无凭证）＋组织页路由
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const navigate = useNavigate();

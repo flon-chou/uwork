@@ -4,17 +4,320 @@
     <meta charset="UTF-8" />
     <title>UWork</title>
     <script>
-      // 首帧种子：主进程建窗 URL 只携带明度，bundle 加载前落 data 属性防闪烁
+      // 首帧种子：主进程建窗 URL 携带明度与壁纸主题，bundle 加载前落 data 属性防闪烁
       (function () {
         try {
           var q = new URLSearchParams(window.location.search);
           var b = q.get("uwBrightness");
           if (b === "light" || b === "dark") document.documentElement.dataset.uwBrightness = b;
+          var t = q.get("uwTheme");
+          if (["forest-mist", "sea-sunset", "mountain-breeze", "night-galaxy"].indexOf(t) !== -1) {
+            document.documentElement.dataset.uwTheme = t;
+          }
         } catch (e) { /* 种子失败回落默认亮色 */ }
+        // 先落解析时间兜底，并在首个渲染帧校准：避免窗口显示延迟或 bundle 较慢时
+        // 误判加载层已展示足够久，确保用户实际看到的动画不会一闪而过。
+        document.documentElement.dataset.startupStartedAt = String(performance.now());
+        requestAnimationFrame(function () {
+          document.documentElement.dataset.startupStartedAt = String(performance.now());
+        });
       })();
     </script>
+    <style>
+      /* 启动层必须内联且零外部依赖：JS/CSS bundle 到达前即可首屏渲染。
+         视觉沿用认证页的中性纸面、品牌蓝与电光青点缀；不使用滤镜保证低端机稳定。 */
+      :root {
+        --startup-bg: #ECECEC;
+        --startup-bg-top: #F8F8F8;
+        --startup-surface: #F8F8F8;
+        --startup-text: #202020;
+        --startup-muted: #666666;
+        --startup-line: #D9D9D9;
+        --startup-mark: #173A6B;
+        --startup-accent: #202020;
+        --startup-core: #22D3EE;
+        --startup-halo: rgba(34, 211, 238, 0.12);
+        --startup-grid: rgba(23, 58, 107, 0.055);
+        --startup-inner-light: rgba(255, 255, 255, 0.9);
+        color-scheme: light;
+      }
+      :root[data-uw-brightness="dark"] {
+        --startup-bg: #080808;
+        --startup-bg-top: #151515;
+        --startup-surface: #151515;
+        --startup-text: #EDEDED;
+        --startup-muted: #A8A8A8;
+        --startup-line: #3A3A3A;
+        --startup-mark: #FFFFFF;
+        --startup-accent: #EDEDED;
+        --startup-core: #22D3EE;
+        --startup-halo: rgba(34, 211, 238, 0.1);
+        --startup-grid: rgba(237, 237, 237, 0.04);
+        --startup-inner-light: rgba(255, 255, 255, 0.08);
+        color-scheme: dark;
+      }
+      /* 壁纸主题只覆盖启动层的背景洗染与进度强调色；品牌标识仍锚定品牌蓝/白＋电光青。 */
+      :root[data-uw-theme="forest-mist"] {
+        --startup-bg: #E6EBE7;
+        --startup-bg-top: #F4F6F4;
+        --startup-surface: #F4F6F4;
+        --startup-accent: #4F6F5C;
+        --startup-halo: rgba(79, 111, 92, 0.13);
+        --startup-grid: rgba(79, 111, 92, 0.055);
+      }
+      :root[data-uw-theme="sea-sunset"] {
+        --startup-bg: #F2E8E3;
+        --startup-bg-top: #F9F4F1;
+        --startup-surface: #F9F4F1;
+        --startup-accent: #9A6248;
+        --startup-halo: rgba(154, 98, 72, 0.13);
+        --startup-grid: rgba(154, 98, 72, 0.055);
+      }
+      :root[data-uw-theme="mountain-breeze"] {
+        --startup-bg: #E5EAEF;
+        --startup-bg-top: #F3F6F9;
+        --startup-surface: #F3F6F9;
+        --startup-accent: #4F6F8C;
+        --startup-halo: rgba(79, 111, 140, 0.13);
+        --startup-grid: rgba(79, 111, 140, 0.055);
+      }
+      :root[data-uw-theme="night-galaxy"] {
+        --startup-bg: #171B26;
+        --startup-bg-top: #242A3A;
+        --startup-surface: #242A3A;
+        --startup-accent: #7E8CB8;
+        --startup-halo: rgba(126, 140, 184, 0.16);
+        --startup-grid: rgba(169, 180, 216, 0.055);
+      }
+      #startup {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        padding: 32px;
+        background:
+          radial-gradient(90% 62% at 50% -8%, var(--startup-bg-top), transparent 72%),
+          var(--startup-bg);
+        color: var(--startup-text);
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+        transition: opacity 160ms ease;
+        isolation: isolate;
+      }
+      #startup::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -2;
+        opacity: 0.65;
+        background-image:
+          linear-gradient(to right, var(--startup-grid) 1px, transparent 1px),
+          linear-gradient(to bottom, var(--startup-grid) 1px, transparent 1px);
+        background-size: clamp(28px, 4vw, 48px) clamp(28px, 4vw, 48px);
+        -webkit-mask-image: radial-gradient(ellipse 68% 62% at 50% 44%, #000 16%, transparent 78%);
+        mask-image: radial-gradient(ellipse 68% 62% at 50% 44%, #000 16%, transparent 78%);
+      }
+      #startup::after {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        left: 50%;
+        top: 46%;
+        width: min(560px, 82vw);
+        aspect-ratio: 1;
+        border-radius: 50%;
+        background: radial-gradient(circle, var(--startup-halo), transparent 66%);
+        transform: translate(-50%, -50%);
+        will-change: transform, opacity;
+        animation: startup-breathe 4.8s ease-in-out infinite;
+        pointer-events: none;
+      }
+      #startup[data-startup-state="leaving"] {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .startup__content {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        animation: startup-enter 400ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+      }
+      .startup__mark-wrap {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: clamp(76px, 8vw, 88px);
+        height: clamp(76px, 8vw, 88px);
+      }
+      .startup__orbit {
+        position: absolute;
+        inset: -13px;
+        border: 1px solid var(--startup-line);
+        border-radius: 50%;
+        opacity: 0.85;
+        will-change: transform;
+        animation: startup-orbit 3.6s linear infinite;
+      }
+      .startup__orbit::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: -3px;
+        width: 6px;
+        height: 6px;
+        margin-left: -3px;
+        border-radius: 50%;
+        background: var(--startup-core);
+        box-shadow: 0 0 0 4px var(--startup-halo);
+      }
+      .startup__mark {
+        display: grid;
+        place-items: center;
+        width: 100%;
+        height: 100%;
+        border: 1px solid var(--startup-line);
+        border-radius: clamp(22px, 2.4vw, 28px);
+        background: var(--startup-surface);
+        box-shadow:
+          0 24px 56px -30px rgba(23, 58, 107, 0.42),
+          inset 0 1px 0 var(--startup-inner-light);
+      }
+      .startup__mark svg {
+        width: 56%;
+        height: 56%;
+        overflow: visible;
+      }
+      .startup__wordmark {
+        margin-top: 27px;
+        font-size: clamp(23px, 2.4vw, 27px);
+        font-weight: 650;
+        letter-spacing: -0.025em;
+        line-height: 1.15;
+      }
+      .startup__status {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        width: clamp(184px, 24vw, 236px);
+        margin-top: 30px;
+      }
+      .startup__progress {
+        position: relative;
+        width: 100%;
+        height: 3px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: var(--startup-line);
+        contain: layout paint style;
+      }
+      .startup__progress-fill {
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 34%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, var(--startup-accent), var(--startup-core));
+        transform: translate3d(-110%, 0, 0);
+        will-change: transform;
+        animation: startup-progress 1.35s linear infinite;
+      }
+      .startup__caption {
+        margin: 0;
+        color: var(--startup-muted);
+        font-size: 13px;
+        line-height: 1.5;
+        letter-spacing: 0.01em;
+      }
+      .startup__foot {
+        position: absolute;
+        bottom: 26px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--startup-muted);
+        font-size: 11px;
+        line-height: 1;
+        letter-spacing: 0.06em;
+        white-space: nowrap;
+        opacity: 0.82;
+      }
+      .startup__foot-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--startup-core);
+      }
+      @keyframes startup-enter {
+        from { opacity: 0; transform: translateY(12px) scale(0.985); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @keyframes startup-orbit {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes startup-progress {
+        0% { transform: translate3d(-110%, 0, 0); }
+        100% { transform: translate3d(310%, 0, 0); }
+      }
+      @keyframes startup-breathe {
+        0%, 100% { opacity: 0.7; transform: translate(-50%, -50%) scale(0.96); }
+        50% { opacity: 1; transform: translate(-50%, -50%) scale(1.04); }
+      }
+      @media (max-width: 520px) {
+        #startup { padding: 24px; }
+        .startup__status { width: 180px; margin-top: 26px; }
+        .startup__wordmark { margin-top: 23px; }
+        .startup__foot { bottom: 20px; }
+      }
+      @media (max-height: 560px) {
+        .startup__mark-wrap { width: 64px; height: 64px; }
+        .startup__wordmark { margin-top: 20px; font-size: 22px; }
+        .startup__status { margin-top: 20px; }
+        .startup__foot { display: none; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #startup,
+        #startup::after,
+        .startup__content,
+        .startup__orbit,
+        .startup__progress-fill {
+          animation: none;
+          transition: none;
+        }
+        .startup__progress-fill { width: 42%; }
+      }
+    </style>
   </head>
   <body>
+    <div id="startup" role="status" aria-live="polite" aria-label="UWork 正在启动">
+      <div class="startup__content">
+        <div class="startup__mark-wrap" aria-hidden="true">
+          <span class="startup__orbit"></span>
+          <span class="startup__mark">
+            <svg viewBox="0 0 240 240">
+              <path d="M50 46V132C50 169 77 196 114 196H126C163 196 190 169 190 132V46"
+                fill="none" stroke="var(--startup-mark)" stroke-width="40" stroke-linecap="round" />
+              <path d="M120 76L146 102L120 128L94 102Z" fill="var(--startup-core)" />
+            </svg>
+          </span>
+        </div>
+        <div class="startup__wordmark">UWork</div>
+        <div class="startup__status">
+          <div class="startup__progress" role="progressbar" aria-label="正在启动 UWork">
+            <span class="startup__progress-fill"></span>
+          </div>
+          <p class="startup__caption">正在准备你的工作台</p>
+        </div>
+      </div>
+      <div class="startup__foot" aria-hidden="true">
+        <span class="startup__foot-dot"></span>
+        UWork · 桌面 Agent 平台
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

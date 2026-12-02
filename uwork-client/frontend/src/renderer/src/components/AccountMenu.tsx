@@ -3,7 +3,7 @@ import {
   FileTextOutlined, LogoutOutlined, RocketOutlined, SettingOutlined,
 } from "@ant-design/icons";
 import { Dropdown, Modal, Tooltip, Typography, message, type MenuProps } from "antd";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { authStore } from "../authStore";
 import { appearanceStore, useAppearanceFontSize, useAppearanceSelection } from "../appearanceStore";
@@ -66,21 +66,33 @@ function themeNameOf(selection: AppearanceSelection): string {
 export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: AccountMenuProps) {
   const navigate = useNavigate();
   const [logoutOpen, setLogoutOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
+  const loggingOutRef = useRef(false);
   const selection = useAppearanceSelection();
   const fontSize = useAppearanceFontSize();
   const name = displayName || email;
 
   const logout = async () => {
+    // 状态更新是异步的；用 ref 兜住同一帧内的重复点击，避免并行清理与重复跳转。
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
+    setLoggingOut(true);
     try {
       const result = await window.uwork.auth.logout();
+      if (!result.logged_out) throw new Error("本地登出未完成");
+      setLogoutOpen(false);
+      // authStore 通知会同步取消/移除账号级查询缓存；跳转前不留上一账号数据。
       authStore.set(null);
       authStore.setRestoreStatus("logged_out");
-      navigate("/login");
+      navigate("/login", {replace: true});
       if (!result.remote_confirmed) {
-        message.warning("本地已退出，服务端会话撤销尚未确认");
+        message.warning("已退出登录，服务端会话撤销暂未确认");
       }
     } catch {
+      // 仅失败时解锁重试；成功路径随即卸载账户菜单，不在跳转后重置状态。
+      loggingOutRef.current = false;
+      setLoggingOut(false);
       message.error("退出失败，请稍后重试");
     }
   };
@@ -206,8 +218,13 @@ export function AccountMenu({ email, displayName, hasOrg, memoryOnly = false }: 
         title="确认退出登录"
         okText="退出"
         cancelText="取消"
+        confirmLoading={loggingOut}
+        closable={!loggingOut}
+        keyboard={!loggingOut}
+        mask={{closable: !loggingOut}}
+        cancelButtonProps={{disabled: loggingOut}}
         onOk={() => void logout()}
-        onCancel={() => setLogoutOpen(false)}
+        onCancel={() => { if (!loggingOutRef.current) setLogoutOpen(false); }}
       >
         退出后将清除本地凭据，需重新登录。
       </Modal>

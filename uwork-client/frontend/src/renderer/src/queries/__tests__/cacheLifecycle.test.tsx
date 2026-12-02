@@ -11,14 +11,14 @@ afterEach(() => {
 });
 
 describe("查询缓存生命周期", () => {
-  it("登出取消并移除账号级缓存，设备级与公共缓存保留", async () => {
+  it("登出同步移除账号级缓存，设备级与公共缓存保留", () => {
     const stop = installQueryLifecycle(client);
     authStore.set({ accountId: "account-a", email: "a@example.com" });
     client.setQueryData(accountKey("account-a", "sidebar"), { secret: "a" });
     client.setQueryData(deviceKey("appearance"), { mode: "dark" });
     client.setQueryData(publicKey("plans"), [{ id: "plan-a" }]);
     authStore.set(null);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // 跳转前即完成移除，不依赖下一次事件循环
     expect(client.getQueryData(accountKey("account-a", "sidebar"))).toBeUndefined();
     expect(client.getQueryData(deviceKey("appearance"))).toEqual({ mode: "dark" });
     expect(client.getQueryData(publicKey("plans"))).toEqual([{ id: "plan-a" }]);
@@ -29,7 +29,7 @@ describe("查询缓存生命周期", () => {
     client.setQueryData(accountKey("account-a", "balance"), 1);
     client.setQueryData(accountKey("account-a", "sidebar"), []);
     client.setQueryData(accountKey("account-b", "balance"), 2);
-    await removeAccountQueries(client);
+    removeAccountQueries(client);
     expect(client.getQueryData(accountKey("account-a", "balance"))).toBeUndefined();
     expect(client.getQueryData(accountKey("account-a", "sidebar"))).toBeUndefined();
     expect(client.getQueryData(accountKey("account-b", "balance"))).toBeUndefined();
@@ -42,7 +42,6 @@ describe("查询缓存生命周期", () => {
     const stop = installQueryLifecycle(client);
     authStore.set({ accountId: "account-b", email: "b@example.com" });
     client.setQueryData(accountKey("account-b", "balance"), 2);
-    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(client.getQueryData(accountKey("account-a", "balance"))).toBeUndefined();
     expect(client.getQueryData(accountKey("account-b", "balance"))).toBe(2);
     stop();

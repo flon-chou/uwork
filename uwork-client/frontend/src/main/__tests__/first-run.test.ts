@@ -16,4 +16,9 @@ describe("主窗口首帧（T16/C10）", () => {
     expect(readyBlock).toContain("COLD_START_MS=");
     expect(readyBlock).toContain("app.exit(0)");
   });
+
+  it("首帧同时携带明度与壁纸主题种子，供内联启动层配色", () => {
+    expect(source).toContain('url.searchParams.set("uwTheme", persisted.selection)');
+    expect(source).toContain("uwTheme: persisted.selection");
+  });
 });

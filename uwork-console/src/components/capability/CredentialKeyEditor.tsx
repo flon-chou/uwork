@@ -15,6 +15,8 @@ export interface CredentialKeyDraft {
   key: string;
   /** env 名 / header 名（env 缺省同 key；bearer 固定 Authorization）。 */
   name: string;
+  /** 值前缀（CRED2/B2：http 声明可配，如 "Token "；bearer 由服务端强制 "Bearer "）。 */
+  prefix?: string;
   description: string;
   isRequired: boolean;
   isSecret: boolean;
@@ -24,7 +26,7 @@ export const CREDENTIAL_KEY_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
 const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
 
 export function emptyCredentialKey(): CredentialKeyDraft {
-  return {key: '', name: '', description: '', isRequired: true, isSecret: true};
+  return {key: '', name: '', prefix: '', description: '', isRequired: true, isSecret: true};
 }
 
 /** 键集校验（返回错误文案；null＝通过）。与 C1 服务端约束同口径。 */
@@ -48,6 +50,9 @@ export function validateCredentialKeys(
       const name = item.name.trim() || key;
       if (!HEADER_NAME_PATTERN.test(name)) {
         return `请求头名非法：${name}`;
+      }
+      if (/[\r\n]/.test(item.prefix ?? '')) {
+        return `前缀含非法换行：${name}`;
       }
       // m3：HTTP header 名大小写不敏感——重复名会静默覆盖 key_ref，须显式拒绝
       const normalized = name.toLowerCase();
@@ -76,7 +81,14 @@ export function toCredentialKeys(
   keys: CredentialKeyDraft[],
   target: CredentialTarget,
   authType: AuthType,
-): Array<{key: string; name: string; description: string; isRequired: boolean; isSecret: boolean}> {
+): Array<{
+  key: string;
+  name: string;
+  prefix?: string;
+  description: string;
+  isRequired: boolean;
+  isSecret: boolean;
+}> {
   return keys
     .filter(item => item.key.trim())
     .map(item => {
@@ -87,9 +99,12 @@ export function toCredentialKeys(
       } else if (target === 'header' && item.name.trim()) {
         name = item.name.trim();
       }
+      // 前缀保留尾部空格（如 "Token "）——trim 会破坏前缀语义；空前缀不落字段
+      const prefix = target === 'header' ? (item.prefix ?? '') : '';
       return {
         key,
         name,
+        ...(prefix ? {prefix} : {}),
         description: item.description.trim(),
         isRequired: item.isRequired,
         isSecret: item.isSecret,
@@ -143,15 +158,27 @@ export default function CredentialKeyEditor({
             onChange={event => update(index, {key: event.target.value})}
           />
           {target === 'header' && authType === 'custom-header' && (
-            <Input
-              size="small"
-              aria-label={`请求头名 ${index + 1}`}
-              placeholder="请求头名（如 X-API-Key）"
-              style={{width: 180}}
-              value={row.name}
-              disabled={disabled}
-              onChange={event => update(index, {name: event.target.value})}
-            />
+            <>
+              <Input
+                size="small"
+                aria-label={`请求头名 ${index + 1}`}
+                placeholder="请求头名（如 X-API-Key）"
+                style={{width: 180}}
+                value={row.name}
+                disabled={disabled}
+                onChange={event => update(index, {name: event.target.value})}
+              />
+              <Input
+                size="small"
+                aria-label={`前缀 ${index + 1}`}
+                placeholder="可选前缀（如 Token ）"
+                style={{width: 150}}
+                maxLength={32}
+                value={row.prefix ?? ''}
+                disabled={disabled}
+                onChange={event => update(index, {prefix: event.target.value})}
+              />
+            </>
           )}
           <Input
             size="small"

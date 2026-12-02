@@ -7,8 +7,8 @@ import {
   type CredentialKeyDraft,
 } from '../capability/CredentialKeyEditor';
 
-function draft(key: string, name: string): CredentialKeyDraft {
-  return {key, name, description: '', isRequired: true, isSecret: true};
+function draft(key: string, name: string, prefix = ''): CredentialKeyDraft {
+  return {key, name, prefix, description: '', isRequired: true, isSecret: true};
 }
 
 describe('validateCredentialKeys（m3 重复 header 名）', () => {
@@ -28,5 +28,13 @@ describe('validateCredentialKeys（m3 重复 header 名）', () => {
       .toBeNull();
     expect(toCredentialKeys([draft('API_TOKEN', 'whatever')], 'header', 'bearer')[0].name)
       .toBe('Authorization');
+  });
+
+  it('B2：自定义头前缀原样保留（含尾部空格）；env 不带前缀', () => {
+    const header = toCredentialKeys(
+      [draft('API_TOKEN', 'X-Api-Key', 'Token ')], 'header', 'custom-header');
+    expect(header[0].prefix).toBe('Token ');
+    const env = toCredentialKeys([draft('PARSER_TOKEN', 'PARSER_TOKEN', 'x')], 'env', 'none');
+    expect(env[0].prefix).toBeUndefined();  // 空前缀不落字段（维持旧清单形态）
   });
 });

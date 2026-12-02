@@ -42,6 +42,49 @@ function readDeviceId(accountId: string): string {
   }
 }
 
+/** B1：推送代际锚——载荷账号须同时等于当前登录账号与内核运行时账号。 */
+function accountAnchored(accountId: string): boolean {
+  return activeAccountId() === accountId
+    && (supervisor.account ?? activeAccountId()) === accountId;
+}
+
+/** B4：按账号串行化「读→改写→推送→清标记」，防 pending 竞态回写旧条目。 */
+const accountQueues = new Map<string, Promise<unknown>>();
+
+function withAccountLock<T>(accountId: string, task: () => Promise<T>): Promise<T> {
+  const previous = accountQueues.get(accountId) ?? Promise.resolve();
+  const run = previous.then(task, task);
+  accountQueues.set(accountId, run.then(() => undefined, () => undefined));
+  return run;
+}
+
+/** M3：pending 补推有界退避（5s/15s/60s/300s，最多 4 次；就绪或序号变化即停止）。 */
+const PENDING_RETRY_DELAYS_MS = [5_000, 15_000, 60_000, 300_000];
+const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function cancelPendingRetry(accountId: string): void {
+  const timer = pendingTimers.get(accountId);
+  if (timer !== undefined) clearTimeout(timer);
+  pendingTimers.delete(accountId);
+}
+
+function schedulePendingRetry(accountId: string, attempt = 0): void {
+  cancelPendingRetry(accountId);
+  if (attempt >= PENDING_RETRY_DELAYS_MS.length) return;
+  const timer = setTimeout(() => {
+    pendingTimers.delete(accountId);
+    void withAccountLock(accountId, async () => {
+      if (!accountAnchored(accountId)) return;
+      const read = await load(accountId);
+      if (!read.pendingPush) return;
+      const pushed = await pushSecrets(accountId).catch(() => false);
+      if (!pushed) schedulePendingRetry(accountId, attempt + 1);
+    });
+  }, PENDING_RETRY_DELAYS_MS[attempt]);
+  timer.unref?.();
+  pendingTimers.set(accountId, timer);
+}
+
 async function load(accountId: string): Promise<ConnectorSecretsRead> {
   return readConnectorSecrets(
     app.getPath("userData"), accountId, readDeviceId(accountId), decrypt);
@@ -63,31 +106,48 @@ async function declarations(): Promise<ConnectorDeclaration[] | null> {
 }
 
 async function pushSecrets(accountId: string): Promise<boolean> {
+  // B1：切号代际——载荷账号与当前账号/内核账号不一致即放弃（不向他账号内核推本账号凭证）
+  if (!accountAnchored(accountId)) return false;
   const read = await load(accountId);
   // M7：不可读/设备不一致一律禁推送（不把不可信密文同步进内核内存）
   if (read.unreadable || read.deviceMismatch) return false;
+  if (!accountAnchored(accountId)) return false;
   const secrets: Record<string, string> = {};
   for (const [keyRef, entry] of Object.entries(read.entries)) {
     secrets[keyRef] = entry.value;
   }
   // 票据通道以 body 存在判定 POST；内核推送端点 PUT/POST 同义
   const result = await kernelTicketJson("/v1/connector-secrets", { secrets });
-  if (result.status === 200 && read.pendingPush) {
-    // M6：补推成功清除待同步标记
-    await writeConnectorSecrets(
-      app.getPath("userData"), accountId, readDeviceId(accountId), read.entries, encrypt,
-      { pendingPush: false });
+  if (!accountAnchored(accountId)) return false;  // 发送后切号：结果不作数、不清标记
+  if (result.status === 200) {
+    cancelPendingRetry(accountId);
+    if (read.pendingPush) {
+      // B4：清标记只更新标记——按新读条目回写，绝不回写推送前的旧 entries
+      const fresh = await load(accountId);
+      if (!fresh.unreadable && !fresh.deviceMismatch && accountAnchored(accountId)) {
+        await writeConnectorSecrets(
+          app.getPath("userData"), accountId, readDeviceId(accountId), fresh.entries, encrypt,
+          { pendingPush: false });
+      }
+    }
   }
   return result.status === 200;
 }
 
 async function pushAllSecrets(accountId: string | null): Promise<void> {
   if (accountId === null) return;
-  try {
-    await pushSecrets(accountId);
-  } catch {
-    // 内核未就绪：下次就绪/授权变更时重推；不静默丢失（本地密文仍在）
-  }
+  await withAccountLock(accountId, async () => {
+    try {
+      const pushed = await pushSecrets(accountId);
+      if (!pushed) {
+        const read = await load(accountId);
+        if (read.pendingPush) schedulePendingRetry(accountId);
+      }
+    } catch {
+      // 内核未就绪：保留 pending，退避重试；不静默丢失（本地密文仍在）
+      schedulePendingRetry(accountId);
+    }
+  });
 }
 
 function errorBody(status: number, code: string, detail: string): IpcResult {
@@ -147,35 +207,40 @@ export function registerCapabilitiesSecretsIpc(): void {
         return errorBody(
           500, "SECURE_STORAGE_UNAVAILABLE", "系统安全存储不可用，拒绝以明文保存（§1.4）");
       }
-      const rows = await declarations();
-      if (rows === null) {
-        return errorBody(503, "KERNEL_UNAVAILABLE", "内核连接器声明面不可用，请稍后重试");
-      }
-      const declared = rows
-        .find(row => row.capability_id === input.capability_id)
-        ?.keys.some(key => key.key_ref === input.key_ref) ?? false;
-      if (!declared) {
-        return errorBody(
-          404, "CONNECTOR_KEY_UNDECLARED", "该键未在连接器清单声明（请先安装/更新连接器）");
-      }
-      const read = await load(accountId);
-      const entries: ConnectorSecretEntries = { ...read.entries };
-      const updatedAt = new Date().toISOString();
-      entries[input.key_ref] = { value, updated_at: updatedAt };
-      await writeConnectorSecrets(app.getPath("userData"), accountId,
-        readDeviceId(accountId), entries, encrypt);
-      const pushed = await pushSecrets(accountId).catch(() => false);
-      if (!pushed) await markPushPending(accountId, entries).catch(() => undefined);
-      return {
-        status: 200,
-        body: {
-          capability_id: input.capability_id,
-          key_ref: input.key_ref,
-          status: "configured",
-          updated_at: updatedAt,
-          pushed,
-        },
-      };
+      return withAccountLock(accountId, async (): Promise<IpcResult> => {
+        const rows = await declarations();
+        if (rows === null) {
+          return errorBody(503, "KERNEL_UNAVAILABLE", "内核连接器声明面不可用，请稍后重试");
+        }
+        const declared = rows
+          .find(row => row.capability_id === input.capability_id)
+          ?.keys.some(key => key.key_ref === input.key_ref) ?? false;
+        if (!declared) {
+          return errorBody(
+            404, "CONNECTOR_KEY_UNDECLARED", "该键未在连接器清单声明（请先安装/更新连接器）");
+        }
+        const read = await load(accountId);
+        const entries: ConnectorSecretEntries = { ...read.entries };
+        const updatedAt = new Date().toISOString();
+        entries[input.key_ref] = { value, updated_at: updatedAt };
+        await writeConnectorSecrets(app.getPath("userData"), accountId,
+          readDeviceId(accountId), entries, encrypt);
+        const pushed = await pushSecrets(accountId).catch(() => false);
+        if (!pushed) {
+          await markPushPending(accountId, entries).catch(() => undefined);
+          schedulePendingRetry(accountId);  // M3：失败即排有界退避补推
+        }
+        return {
+          status: 200,
+          body: {
+            capability_id: input.capability_id,
+            key_ref: input.key_ref,
+            status: "configured",
+            updated_at: updatedAt,
+            pushed,
+          },
+        };
+      });
     },
   );
 
@@ -188,33 +253,38 @@ export function registerCapabilitiesSecretsIpc(): void {
     ): Promise<IpcResult> => {
       const accountId = activeAccountId();
       if (accountId === null) return errorBody(401, "AUTH_REQUIRED", "未登录");
-      const read = await load(accountId);
-      if (read.unreadable) {
-        return errorBody(
-          500, "SECURE_STORAGE_UNREADABLE", "凭证存储不可读；请重新授权覆盖（§3.10）");
-      }
-      if (read.deviceMismatch) {
-        // M7：密文绑定他设备——不按本机撤销处理，须重新授权覆盖
-        return errorBody(
-          409, "SECURE_STORAGE_DEVICE_MISMATCH",
-          "凭证存储与当前设备不一致；请重新授权覆盖（§3.10）");
-      }
-      const entries: ConnectorSecretEntries = { ...read.entries };
-      delete entries[input.key_ref];
-      await writeConnectorSecrets(app.getPath("userData"), accountId,
-        readDeviceId(accountId), entries, encrypt);
-      const pushed = await pushSecrets(accountId).catch(() => false);
-      if (!pushed) await markPushPending(accountId, entries).catch(() => undefined);
-      return {
-        status: 200,
-        body: {
-          capability_id: input.capability_id,
-          key_ref: input.key_ref,
-          status: "missing",
-          updated_at: null,
-          pushed,
-        },
-      };
+      return withAccountLock(accountId, async (): Promise<IpcResult> => {
+        const read = await load(accountId);
+        if (read.unreadable) {
+          return errorBody(
+            500, "SECURE_STORAGE_UNREADABLE", "凭证存储不可读；请重新授权覆盖（§3.10）");
+        }
+        if (read.deviceMismatch) {
+          // M7：密文绑定他设备——不按本机撤销处理，须重新授权覆盖
+          return errorBody(
+            409, "SECURE_STORAGE_DEVICE_MISMATCH",
+            "凭证存储与当前设备不一致；请重新授权覆盖（§3.10）");
+        }
+        const entries: ConnectorSecretEntries = { ...read.entries };
+        delete entries[input.key_ref];
+        await writeConnectorSecrets(app.getPath("userData"), accountId,
+          readDeviceId(accountId), entries, encrypt);
+        const pushed = await pushSecrets(accountId).catch(() => false);
+        if (!pushed) {
+          await markPushPending(accountId, entries).catch(() => undefined);
+          schedulePendingRetry(accountId);  // M3：失败即排有界退避补推
+        }
+        return {
+          status: 200,
+          body: {
+            capability_id: input.capability_id,
+            key_ref: input.key_ref,
+            status: "missing",
+            updated_at: null,
+            pushed,
+          },
+        };
+      });
     },
   );
 }

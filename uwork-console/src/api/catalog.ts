@@ -435,6 +435,8 @@ export function importManualMcp(
     credential_keys?: Array<{
       key: string;
       name: string;
+      /** 值前缀（B2：http 声明可选；bearer 由服务端强制 "Bearer "）。 */
+      prefix?: string;
       description: string;
       isRequired: boolean;
       isSecret: boolean;

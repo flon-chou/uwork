@@ -274,12 +274,20 @@ export default function McpRegisterModal({
           // 不能以空串覆盖；分类以创建参数兜底
           const current = await currentDisplayFields(
             row.capability_id, declaration.display_name);
-          await updateCapabilityInfo(row.capability_id, {
-            display_name: declaration.display_name,
-            summary: current?.summary ?? '',
-            category_code: current?.category_code ?? categoryCode ?? '',
-            icon_key: iconKey,
-          });
+          if (current === null) {
+            // m2：现值查询失败/未命中——跳过图标更新（绝不传空摘要覆盖服务端生成值），
+            // 明确告警由用户稍后在能力编辑中补设图标
+            message.warning(
+              '连接器草稿已创建，但图标未写入：未能读取当前展示信息（摘要/分类），'
+              + '请稍后在能力编辑中重新设置图标');
+          } else {
+            await updateCapabilityInfo(row.capability_id, {
+              display_name: declaration.display_name,
+              summary: current.summary ?? '',
+              category_code: current.category_code ?? categoryCode ?? '',
+              icon_key: iconKey,
+            });
+          }
         } catch (cause) {
           const failure = formatApiError(cause, '图标写入失败');
           message.warning(`连接器草稿已创建，但图标写入失败：${failure.detail}`);

@@ -171,6 +171,42 @@ describe('McpRegisterModal（R3）', () => {
     ]);
   });
 
+  /** m2 负例：现值查询失败（抛出）——跳过图标更新（不传空摘要）并明确告警。 */
+  it('m2：现值查询失败跳过图标更新并告警', async () => {
+    vi.mocked(listCapabilities).mockRejectedValueOnce(new Error('network down'));
+    await renderWithIcon();
+    submit();
+
+    await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
+    expect(vi.mocked(updateCapabilityInfo)).not.toHaveBeenCalled();
+    await screen.findByText(/图标未写入：未能读取当前展示信息/);
+  });
+
+  /** m2 负例：现值未命中（列表无该能力）——同样跳过并告警，不以空摘要覆盖。 */
+  it('m2：现值未命中（null）跳过图标更新并告警', async () => {
+    vi.mocked(listCapabilities).mockResolvedValueOnce({
+      items: [], page: 0, size: 50, total: 0,
+    });
+    await renderWithIcon();
+    submit();
+
+    await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
+    expect(vi.mocked(updateCapabilityInfo)).not.toHaveBeenCalled();
+    await screen.findByText(/图标未写入：未能读取当前展示信息/);
+  });
+
+  /** 填最小 stdio 表单并挂图标，等待上传完成（iconKey 就绪）。 */
+  async function renderWithIcon(): Promise<void> {
+    renderModal();
+    fireEvent.change(screen.getByLabelText('名称'), {target: {value: '图标服务器'}});
+    fireEvent.change(screen.getByLabelText('启动命令'), {target: {value: 'npx'}});
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, {
+      target: {files: [new File([new Uint8Array([1, 2, 3])], 'logo.png', {type: 'image/png'})]},
+    });
+    await waitFor(() => expect(uploadCapabilityIcon).toHaveBeenCalled());
+  }
+
   it('B2：自定义头声明前缀随提交载荷下发', async () => {
     renderModal();
     await userEvent.click(screen.getByRole('radio', {name: 'http'}));

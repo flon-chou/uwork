@@ -77,30 +77,34 @@ function cacheIconDataUrl(iconKey: string, dataUrl: string): void {
 
 /** 取资产图标数据 URL（复用 D10a 主进程桥 capabilities:iconDataUrl）；无键/失败＝null。 */
 export function useIconDataUrl(iconKey: string | null): string | null {
-  const [dataUrl, setDataUrl] = useState<string | null>(
-    iconKey === null ? null : iconDataUrlCache.get(iconKey) ?? null);
+  // m3：状态携带键——URL 与所属键同存，渲染期即可判定是否属于当前键（不靠 effect 清空兜底）
+  const [state, setState] = useState<{key: string; url: string} | null>(() => {
+    if (iconKey === null) return null;
+    const cached = iconDataUrlCache.get(iconKey);
+    return cached === undefined ? null : {key: iconKey, url: cached};
+  });
   // m4：请求代际——旧键的迟到响应不得覆盖新键状态
   const requestedKey = useRef<string | null>(iconKey);
   useEffect(() => {
     requestedKey.current = iconKey;
     if (iconKey === null) {
-      setDataUrl(null);
+      setState(null);
       return;
     }
     const cached = iconDataUrlCache.get(iconKey);
     if (cached !== undefined) {
-      setDataUrl(cached);
+      setState({key: iconKey, url: cached});
       return;
     }
     // m4：换到未缓存的新键时先清空——不残留上一枚图标，等待新资产（期间回退类型默认）
-    setDataUrl(null);
+    setState(null);
     let alive = true;
     void (async () => {
       try {
         const url = await window.uwork.capabilities.iconDataUrl(iconKey);
         if (typeof url !== "string" || !url.startsWith("data:image/")) return;
         cacheIconDataUrl(iconKey, url);
-        if (alive && requestedKey.current === iconKey) setDataUrl(url);
+        if (alive && requestedKey.current === iconKey) setState({key: iconKey, url});
       } catch {
         // 取图失败（桥不可用/网络异常）：回退类型默认图标，不静默破图
       }
@@ -109,7 +113,8 @@ export function useIconDataUrl(iconKey: string | null): string | null {
       alive = false;
     };
   }, [iconKey]);
-  return dataUrl;
+  // m3：仅当状态键与当前键一致才返回 URL——换键后的首个渲染期即回退类型默认（消除残留一帧）
+  return state !== null && state.key === iconKey ? state.url : null;
 }
 
 /**

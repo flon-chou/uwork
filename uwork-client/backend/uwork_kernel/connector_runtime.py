@@ -45,7 +45,12 @@ from uwork_kernel.connector_secrets import (
 
 LOGGER = logging.getLogger("uwork_kernel.connector_runtime")
 CONNECTOR_SECRET_INJECTION_UNSUPPORTED = "CONNECTOR_SECRET_INJECTION_UNSUPPORTED"
+CONNECTOR_OPERATION_TIMEOUT = 30.0  # m5：单能力连接/注入上限（慢 MCP 不无限占账号级锁）
 DeclaredDirs = Callable[[], list[Path]]
+
+
+def _timeout_message(op_timeout: float) -> str:
+    return f"连接器操作超时（{op_timeout:g}s），已放弃本次连接/注入"
 
 
 def _client_copy(client: MCPClient) -> MCPClient:
@@ -57,19 +62,23 @@ class ConnectorRuntime:
     """运行时连接器注入面（§3.2.2/§3.18 D11；下一轮生效）。
 
     stdio 客户端 add_mcp 即 connect（官方语义），失败按能力收集上报，不静默。
+    m5：单能力连接/注入以 ``op_timeout`` 限时——慢 MCP 只影响自身，账号级变更锁在
+    有界时间内释放，不阻塞安装/启停/卸载等其它变更。
     """
 
     def __init__(self, *, basedir: Path, user_id: str,
                  manager: LocalWorkspaceManager | None = None,
                  secret_fetch: SecretFetch | None = None,
                  default_mcps: list[MCPClient] | None = None,
-                 launcher: LauncherFactory | None = None) -> None:
+                 launcher: LauncherFactory | None = None,
+                 op_timeout: float = CONNECTOR_OPERATION_TIMEOUT) -> None:
         self.default_mcps: list[MCPClient] = default_mcps if default_mcps is not None else []
         self._basedir = basedir
         self._user_id = user_id
         self._manager = manager
         self._secret_fetch = secret_fetch
         self._launcher = launcher
+        self._op_timeout = op_timeout
         self._specs: dict[str, ConnectorSpec] = {}
         # 每 workspace 实例首见会话补齐集合（弱引用：工作区淘汰重建后重新播种）
         self._ensured: weakref.WeakKeyDictionary[
@@ -100,7 +109,8 @@ class ConnectorRuntime:
             LOGGER.warning("连接器启动播种失败：%s: %s", exc.code, exc.message)
 
     def _eligible(
-            self, specs: list[ConnectorSpec]) -> tuple[list[ConnectorSpec], list[dict[str, str]]]:
+            self, specs: list[ConnectorSpec]
+    ) -> tuple[list[ConnectorSpec], list[dict[str, object]]]:
         """装配适用性判定（C2 凭证边界）：
 
         - stdio 声明凭证且未配置间接层（launcher 缺省）：如实上报
@@ -109,7 +119,7 @@ class ConnectorRuntime:
           （不静默降级、不注入空值冒充成功）。
         """
         eligible: list[ConnectorSpec] = []
-        errors: list[dict[str, str]] = []
+        errors: list[dict[str, object]] = []
         for spec in specs:
             if self._is_stdio_credentialed(spec) and self._launcher is None:
                 errors.append({
@@ -156,18 +166,29 @@ class ConnectorRuntime:
 
     async def _add(self, workspace: LocalWorkspace, agent_id: str, session_id: str,
                    name: str, applied: list[str],
-                   errors: list[dict[str, str]]) -> None:
+                   errors: list[dict[str, object]]) -> None:
         try:
-            client = await workspace.add_mcp(
-                _client_copy(self._build([self._specs[name]])[0]),
-                agent_id=agent_id or None, session_id=session_id or None)
-            await self._set_headers(workspace, client, self._specs[name])
+            await asyncio.wait_for(
+                self._add_client(workspace, agent_id, session_id, name),
+                timeout=self._op_timeout)
             applied.append(f"{agent_id}/{session_id}:{name}")
             self._ensured.setdefault(workspace, set()).add((agent_id, session_id))
         except ValueError:  # 内存声明已含同名（持久化滞后）：视为已在位
             applied.append(f"{agent_id}/{session_id}:{name}")
+        except TimeoutError:  # m5：慢 MCP 限时放弃，逐项上报不占锁
+            errors.append({"capability_id": name,
+                           "message": _timeout_message(self._op_timeout)})
         except Exception as exc:  # 连接失败等：逐项上报，不静默
             errors.append({"capability_id": name, "message": str(exc)})
+
+    async def _add_client(self, workspace: LocalWorkspace, agent_id: str,
+                          session_id: str, name: str) -> MCPClient:
+        """连接与运行时头注入（受 ``_add`` 的单能力超时约束）。"""
+        client = await workspace.add_mcp(
+            _client_copy(self._build([self._specs[name]])[0]),
+            agent_id=agent_id or None, session_id=session_id or None)
+        await self._set_headers(workspace, client, self._specs[name])
+        return client
 
     async def _set_headers(
             self, workspace: LocalWorkspace, client: MCPClient, spec: ConnectorSpec) -> None:
@@ -220,31 +241,54 @@ class ConnectorRuntime:
                             name, agent_id=mcp_agent or None, session_id=session_id or None)
                         await self._add(
                             workspace, mcp_agent, session_id, name, applied, errors)
-                    await self._refresh_live(workspace, mcp_agent, session_id)
+                    await self._refresh_live(workspace, mcp_agent, session_id, errors)
         if refresh_existing:
             for workspace, sessions in list(self._ensured.items()):
                 for (agent_id, session_id) in sorted(sessions):
-                    await self._refresh_live(workspace, agent_id, session_id)
+                    await self._refresh_live(workspace, agent_id, session_id, errors)
         return {"applied": applied, "removed": removed, "errors": errors}
 
     async def _refresh_live(
-            self, workspace: LocalWorkspace, agent_id: str, session_id: str) -> None:
-        """既有 http 活实例运行时头刷新（官方运行时状态，不入持久化）。"""
+            self, workspace: LocalWorkspace, agent_id: str, session_id: str,
+            errors: list[dict[str, object]] | None = None) -> list[dict[str, object]]:
+        """既有 http 活实例运行时头刷新（官方运行时状态，不入持久化）。
+
+        M3：列举/注入失败**不再只记日志**——带 ``refresh`` 标记进装配结果（errors 给出时
+        同时收集），推送端点据此回失败，主进程保留待补推标记重试。m5：单实例操作限时。
+        """
+        failures: list[dict[str, object]] = []
+
+        def record(capability_id: str, message: str) -> None:
+            failures.append({"capability_id": capability_id, "message": message,
+                             "refresh": True})
+            LOGGER.warning("连接器凭证刷新失败（%s/%s:%s）：%s",
+                           agent_id, session_id, capability_id, message)
+
         try:
-            live = await workspace.list_mcps(
-                agent_id=agent_id or None, session_id=session_id or None)
-        except Exception as exc:  # 连接失败不阻断其余能力
-            LOGGER.warning("连接器凭证刷新列举失败（%s/%s）：%s", agent_id, session_id, exc)
-            return
+            live = await asyncio.wait_for(
+                workspace.list_mcps(
+                    agent_id=agent_id or None, session_id=session_id or None),
+                timeout=self._op_timeout)
+        except TimeoutError:
+            record("", _timeout_message(self._op_timeout))
+            live = []
+        except Exception as exc:  # 列举失败不阻断其余能力
+            record("", f"运行时实例列举失败：{exc}")
+            live = []
         for client in live:
             spec = self._specs.get(client.name)
             if spec is None:
                 continue
             try:
-                await self._set_headers(workspace, client, spec)
+                await asyncio.wait_for(
+                    self._set_headers(workspace, client, spec), timeout=self._op_timeout)
+            except TimeoutError:
+                record(client.name, _timeout_message(self._op_timeout))
             except Exception as exc:
-                LOGGER.warning("连接器凭证注入失败（%s/%s:%s）：%s",
-                               agent_id, session_id, client.name, exc)
+                record(client.name, f"凭证注入失败：{exc}")
+        if errors is not None:
+            errors.extend(failures)
+        return failures
 
     async def ensure_session(
             self, workspace: LocalWorkspace, agent_id: str, session_id: str) -> None:
@@ -290,6 +334,8 @@ def connector_refresh(
 
     M2：与安装/启停/卸载共享账号级变更锁（app 注入同一把）——凭证刷新与停用/卸载
     串行，避免刷新读到变更中的启用集合。
+    m5：锁内保留串行语义，但单能力连接/注入由 ``ConnectorRuntime`` 的 ``op_timeout``
+    限时——慢 MCP 只影响自身，锁在有界时间内释放，不阻塞其它变更。
     """
 
     async def changed() -> dict[str, object]:

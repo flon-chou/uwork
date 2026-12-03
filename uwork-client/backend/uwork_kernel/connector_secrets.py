@@ -19,9 +19,11 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from uwork_kernel.connector_directory import (
+    CONNECTOR_MANIFEST_INVALID,
     ConnectorDirectory,
     ConnectorError,
     ConnectorSpec,
@@ -32,6 +34,7 @@ from uwork_kernel.errors import CodeMessageError
 
 LOGGER = logging.getLogger("uwork_kernel.connector_secrets")
 CONNECTOR_AUTHORIZATION_MISSING = "CONNECTOR_AUTHORIZATION_MISSING"  # §4.6 复用
+PREFIX_MAX_LENGTH = 32  # 与服务端生成面（B2-server）同锚：prefix ≤32 字符
 
 DeclaredDirs = Callable[[], list[Path]]
 OnChanged = Callable[[], Awaitable[dict[str, object]]]
@@ -139,15 +142,24 @@ def build_connector_secrets_router(
                 continue  # 坏清单由装配面逐项上报；声明面跳过
         return specs
 
-    @router.put("/v1/connector-secrets")
-    @router.post("/v1/connector-secrets")  # 同义：主进程票据通道以 body 存在判定 POST
-    async def push_secrets(payload: SecretsPayload) -> dict[str, object]:
+    @router.put("/v1/connector-secrets", response_model=None)
+    @router.post("/v1/connector-secrets", response_model=None)  # 同义：票据通道以 body 判定 POST
+    async def push_secrets(payload: SecretsPayload) -> JSONResponse | dict[str, object]:
         declared = declared_key_refs(_specs())
         accepted = {ref: value for ref, value in payload.secrets.items() if ref in declared}
         stored = store.replace(accepted)
         assembly: dict[str, object] = {}
         if on_changed is not None:
             assembly = await on_changed()
+        # M3：运行时刷新失败（活实例列举/请求头注入）如实回失败——主进程据此保留待补推
+        # 标记并退避重试；装配适用性报错（如撤销后缺授权的拒装配）属期望状态，不回失败。
+        raw_errors = assembly.get("errors")
+        failures = [
+            error for error in (raw_errors if isinstance(raw_errors, list) else [])
+            if isinstance(error, dict) and bool(error.get("refresh"))]
+        if failures:
+            return JSONResponse(status_code=502, content={
+                "status": "refresh_failed", "stored": stored, "assembly": assembly})
         return {"status": "ok", "stored": stored, "assembly": assembly}
 
     @router.get("/v1/connector-secrets")
@@ -195,17 +207,33 @@ def prefixed_secret(spec: ConnectorSpec, key_ref: str, value: str) -> str:
     """B2：按 credential_keys[].prefix 拼接一次；bearer 强制 ``Bearer ``。
 
     已带同一前缀（大小写不敏感）不重复拼接——刷新/轮换幂等，值不变形。
+    M2：注入面与服务端生成面同锚校验前缀（可见 ASCII、≤32、无 CR/LF），非法即拒注入。
     """
     meta = _credential_meta(spec, key_ref)
     if spec.auth_type == "bearer":
         prefix = "Bearer "
     else:
         prefix = meta.prefix if meta is not None else ""
+    _validated_prefix(prefix, key_ref)
     if not prefix:
         return value
     if value.lower().startswith(prefix.lower()):
         return value
     return prefix + value
+
+
+def _validated_prefix(prefix: str, key_ref: str) -> str:
+    """M2：前缀仅允许可见 ASCII（0x20–0x7E，排除 CR/LF 等控制字符）且长度 ≤32。
+
+    与 §3.17 服务端生成面（B2-server）同锚；非法前缀拒绝注入请求头（fail-closed，
+    不把畸形头值送进活实例）。
+    """
+    if len(prefix) > PREFIX_MAX_LENGTH or any(
+            not 0x20 <= ord(char) <= 0x7E for char in prefix):
+        raise ConnectorSecretError(
+            CONNECTOR_MANIFEST_INVALID,
+            f"凭证前缀非法（{key_ref.rsplit(':', 1)[-1]}）：仅允许可见 ASCII 且不超过 32 字符")
+    return prefix
 
 
 def runtime_headers(spec: ConnectorSpec, secret_fetch: SecretFetch | None) -> dict[str, str]:
@@ -221,6 +249,13 @@ def runtime_headers(spec: ConnectorSpec, secret_fetch: SecretFetch | None) -> di
     for name, ref in spec.headers_key_refs.items():
         try:
             headers[name] = prefixed_secret(spec, ref, secret_fetch(ref))
+        except ConnectorSecretError as exc:
+            # M2：声明前缀非法是清单缺陷，必填/可选一律 fail-closed（不静默跳过头）
+            if exc.code == CONNECTOR_MANIFEST_INVALID:
+                raise
+            if ref in required:
+                raise  # 必填缺失如实上抛（装配前校验已拦截；此处兜底不静默）
+            continue  # 可选键未配置：省略该 header
         except Exception:
             if ref in required:
                 raise  # 必填缺失如实上抛（装配前校验已拦截；此处兜底不静默）

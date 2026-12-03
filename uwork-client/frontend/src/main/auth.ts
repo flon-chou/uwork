@@ -139,8 +139,11 @@ function bumpGeneration(accountId: string): void {
 }
 
 async function ensureKernel(): Promise<void> {
+  // 已有运行时（含账号运行时启动中）直接放行：引导重启在生命周期队列里排在其后，
+  // 等待它会与启动中的 onReady 调用链互锁（start 等 onReady，onReady 经补推等重启）。
+  if (supervisor.account !== null) return;
   if (runtimeRestart !== null) await runtimeRestart;
-  if (supervisor.account !== null || bootstrapReady) return;
+  if (bootstrapReady) return;
   if (started === null) {
     started = supervisor.start(null)
       .then((port) => {
@@ -318,7 +321,12 @@ async function establishAccountRuntime(
   bootstrapReady = false;
   await supervisor.pushAuthState({ loginToken, gatewayToken });
   const credentialId = await ensureGatewayCredential(
-    (url, init) => kernelTicketJson(url, init?.body === undefined ? undefined : JSON.parse(String(init.body))),
+    (url, init) => kernelTicketJson(
+      url,
+      init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      {},
+      accountId,  // B1：登录窗口内按本次登录账号强校，不随切号漂移
+    ),
     serverOrigin(),
   );
   active = { account_id: accountId, email, display_name: displayName, runtime: "account" };
@@ -617,14 +625,30 @@ export async function encryptionAvailable(): Promise<boolean> {
  * 票据鉴权内核 JSON 调用（T-b03；泳道 b 能力安装域 §3.18 端点消费面）。
  * 产品 /v1/** 面须带内核票据（identity 票据中间件）；账号运行时就位后以
  * 活跃账号签发。返回体与 kernelJson 同型。
+ *
+ * B1：``expectedAccountId`` 为载荷账号。``await ensureKernel()`` 之后、发起请求之前
+ * **同步**复核内核运行时账号（其间无 await，端口/账号不会在检查与请求之间切换）；
+ * 不一致即拒签（409），零跨账号写入——切号窗口内旧账号的载荷不会被签成新账号票据。
+ * 签票主体必须具名：不再回退空字符串（``supervisor.account ?? active ?? ""``）。
  */
 export async function kernelTicketJson(
   path: string,
   body?: unknown,
   extraHeaders: Record<string, string> = {},
+  expectedAccountId?: string,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   await ensureKernel();
-  const accountId = supervisor.account ?? activeAccountId() ?? "";
+  const runtimeAccount = supervisor.account;
+  const accountId = expectedAccountId ?? runtimeAccount ?? activeAccountId();
+  if (accountId === null) {
+    return { status: 401, body: { detail: "内核运行时未就绪（无账号主体），拒绝签票" } };
+  }
+  if (expectedAccountId !== undefined && runtimeAccount !== expectedAccountId) {
+    return {
+      status: 409,
+      body: { detail: "内核运行时账号已切换，拒绝跨账号调用（本次载荷已放弃）" },
+    };
+  }
   const response = await supervisor.request(path, {
     method: body === undefined ? "GET" : "POST",
     headers: {

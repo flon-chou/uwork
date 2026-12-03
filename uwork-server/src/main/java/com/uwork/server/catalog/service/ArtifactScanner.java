@@ -32,6 +32,8 @@ public class ArtifactScanner {
     private static final long MAX_UNCOMPRESSED_BYTES = 200L * 1024 * 1024; // 200MB【示例阈值】
     private static final int MAX_ENTRY_COUNT = 10_000;
     private static final int MAX_PATH_DEPTH = 32;
+    /** credential_keys[].prefix 长度上限（SEC3 M2；与云生成面/内核解析面同锚，§3.17 D9）。 */
+    private static final int MAX_PREFIX_LENGTH = 32;
 
     /** 类型入口文件（§3.3.1）：kind → 必含的根入口文件名。 */
     private static final Map<String, String> ENTRY_FILES =
@@ -131,6 +133,9 @@ public class ArtifactScanner {
         if (!externalAttributes.containsKey(entryFile)) {
             throw invalid("制品缺少类型入口文件：" + entryFile);
         }
+        if ("connector".equals(expectedKind) && connectorJson != null) {
+            validateConnectorCredentialPrefixes(connectorJson);
+        }
         Map<String, Object> enriched = new LinkedHashMap<>();
         parsed.propertyNames().forEach(key -> enriched.put(key, wrap(parsed.path(key))));
         Map<String, Object> scan = new LinkedHashMap<>();
@@ -165,6 +170,39 @@ public class ArtifactScanner {
 
     private static boolean nonEmptyContainer(JsonNode node) {
         return (node.isArray() || node.isObject()) && node.size() > 0;
+    }
+
+    /**
+     * connector.json 的 credential_keys[].prefix 同锚校验（SEC3 M2；§3.17 D9）：
+     * 仅可见 ASCII（0x20–0x7E，拒绝 CR/LF 等控制字符）且长度 ≤32，与内核解析面
+     * （connector_directory）同判据；非法制品拒入库 CAPABILITY_MANIFEST_INVALID。
+     * 非字符串前缀同样拒绝；credential_keys 非数组时不在本检查面越权判定。
+     */
+    private void validateConnectorCredentialPrefixes(String connectorJson) {
+        JsonNode root;
+        try {
+            root = mapper.readTree(connectorJson);
+        } catch (Exception e) {
+            return; // 非法 JSON 由安装/解析面拒绝，本检查只做前缀同锚
+        }
+        JsonNode keys = root.path("credential_keys");
+        if (!keys.isArray()) {
+            return;
+        }
+        for (JsonNode item : keys) {
+            JsonNode prefixNode = item.path("prefix");
+            if (prefixNode.isMissingNode() || prefixNode.isNull()) {
+                continue;
+            }
+            if (!prefixNode.isTextual()) {
+                throw invalid("connector.json credential_keys[].prefix 须为字符串");
+            }
+            String prefix = prefixNode.asString();
+            if (prefix.length() > MAX_PREFIX_LENGTH
+                    || prefix.chars().anyMatch(ch -> ch < 0x20 || ch > 0x7E)) {
+                throw invalid("connector.json credential_keys[].prefix 非法（仅可见 ASCII 且 ≤32 字符）");
+            }
+        }
     }
 
     /** capability.json、plugin.json 与 connector.json 受 8MB 有界保留（其余条目仅流式计数）。 */

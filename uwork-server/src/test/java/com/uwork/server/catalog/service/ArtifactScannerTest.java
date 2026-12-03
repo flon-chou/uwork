@@ -1,6 +1,8 @@
 package com.uwork.server.catalog.service;
 
 import com.uwork.server.catalog.service.ArtifactScanner;
+import com.uwork.server.common.ApiError;
+import com.uwork.server.common.ApiException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -156,6 +158,36 @@ class ArtifactScannerTest {
                 "capability.json", withIcon, "SKILL.md", "# demo")), "skill");
         assertThat(result.entryCount()).isEqualTo(2);
         assertThat(result.capabilityJson()).contains("\"verdict\":\"structural-pass\"");
+    }
+
+    /** SEC3 M2（§3.17 D9）：连接器包内 credential_keys[].prefix 同锚校验——非法制品拒入库。 */
+    @Test
+    void connectorCredentialPrefixValidated() throws Exception {
+        String capability = capabilityJson("connector", "1.0.0");
+        for (String badPrefix : java.util.List.of(
+                "\"Bearer\\r\\nX-Evil: 1\"", "\"Bearer\\n\"", "\"令牌\"",
+                "\"" + "A".repeat(33) + "\"", "123")) {
+            byte[] archive = zipOf(java.util.Map.of(
+                    "capability.json", capability,
+                    "connector.json", connectorJson(badPrefix)));
+            assertThatThrownBy(() -> scanner.scan(archive, "connector"))
+                    .isInstanceOfSatisfying(ApiException.class, e ->
+                            assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_MANIFEST_INVALID));
+        }
+        // 合法前缀（可见 ASCII、≤32）与缺失/null 均放行（之后由内核注入面同锚拼接）
+        for (String goodPrefix : java.util.List.of("\"Bearer \"", "\"Basic \"", "null")) {
+            var result = scanner.scan(zipOf(java.util.Map.of(
+                    "capability.json", capability,
+                    "connector.json", connectorJson(goodPrefix))), "connector");
+            assertThat(result.capabilityJson()).contains("\"verdict\":\"structural-pass\"");
+        }
+    }
+
+    private static String connectorJson(String prefixLiteral) {
+        return "{\"mcp_type\":\"http\",\"url\":\"https://mcp.example.com/mcp\","
+                + "\"headers_key_refs\":{\"X-API-Key\":\"uwork:connector:connbbbbb333:API_KEY\"},"
+                + "\"credential_keys\":[{\"key\":\"API_KEY\",\"name\":\"X-API-Key\","
+                + "\"prefix\":" + prefixLiteral + "}]}";
     }
 
     /** 插件包：plugin.json 组件清单必含 skills[]/connectors[]（元素含 capability_id/version/path/compat_range）。 */

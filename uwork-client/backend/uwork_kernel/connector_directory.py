@@ -110,6 +110,25 @@ def _key_ref_map(capability_id: str, raw: dict[str, object], field_name: str) ->
     return {str(k): str(v) for k, v in value.items()}
 
 
+def _credential_prefix(capability_id: str, raw: object) -> str:
+    """解析面校验 credential_keys[].prefix（SEC3 M2／§3.17 D9 同锚）：
+
+    仅可见 ASCII（0x20–0x7E，排除 CR/LF 等控制字符）且长度 ≤32；缺失/null 视为空串。
+    非法即拒 CONNECTOR_MANIFEST_INVALID（与制品扫描面 ArtifactScanner 同判据）。
+    """
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ConnectorError(
+            CONNECTOR_MANIFEST_INVALID,
+            f"{capability_id} credential_keys.prefix 须为字符串")
+    if len(raw) > 32 or any(not 0x20 <= ord(char) <= 0x7E for char in raw):
+        raise ConnectorError(
+            CONNECTOR_MANIFEST_INVALID,
+            f"{capability_id} credential_keys.prefix 非法（仅可见 ASCII 且不超过 32 字符）")
+    return raw
+
+
 def _credential_keys(capability_id: str, raw: object) -> tuple[CredentialKeyMeta, ...]:
     if raw is None:
         return ()
@@ -135,7 +154,8 @@ def _credential_keys(capability_id: str, raw: object) -> tuple[CredentialKeyMeta
             flags.append(flag)
         metas.append(CredentialKeyMeta(
             key=key, name=name, description=str(item.get("description", "")),
-            is_required=flags[0], is_secret=flags[1], prefix=str(item.get("prefix", ""))))
+            is_required=flags[0], is_secret=flags[1],
+            prefix=_credential_prefix(capability_id, item.get("prefix"))))
     return tuple(metas)
 
 

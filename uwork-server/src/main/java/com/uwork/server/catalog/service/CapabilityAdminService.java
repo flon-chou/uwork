@@ -147,27 +147,31 @@ public class CapabilityAdminService {
         // 三分类在扫描内（缺清单/字段非法/含符号链接；深路径与尺寸阈值按参数非法拒绝）
         ArtifactScanner.ScanResult scan = scanner.scan(bytes, capability.kind());
         String signature = signer.signDigest(sha256);
-        CapabilityVersionDO row = tx.execute(status -> {
-            // M3：上传与删除/发布共用能力行锁；锁内复核能力存在与版本唯一
-            capabilities.findCapabilityForUpdate(capabilityId).orElseThrow(
-                    () -> new ApiException(
-                            ApiError.CAPABILITY_NOT_FOUND,
-                            HttpStatus.NOT_FOUND,
-                            "能力不存在（可能已被删除）：" + capabilityId));
-            if (capabilities.versionExists(capabilityId, version)) {
-                throw new ApiException(
-                        ApiError.CAPABILITY_VERSION_EXISTS,
-                        HttpStatus.CONFLICT,
-                        "同版本已存在（HAZARD-05 版本不可变）：" + capabilityId + "@" + version);
-            }
-            String archiveUrl = null;
-            try {
-                // 落盘在锁内：同版本并发上传串行（不覆盖他事务已提交的归档）
+        // m1：落盘键经引用带出事务回调——commit 异常时回调已返回，仍需按同一键补偿
+        java.util.concurrent.atomic.AtomicReference<String> storedArchive =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        try {
+            return tx.execute(status -> {
+                // M3：上传与删除/发布共用能力行锁；锁内复核能力存在与版本唯一
+                capabilities.findCapabilityForUpdate(capabilityId).orElseThrow(
+                        () -> new ApiException(
+                                ApiError.CAPABILITY_NOT_FOUND,
+                                HttpStatus.NOT_FOUND,
+                                "能力不存在（可能已被删除）：" + capabilityId));
+                if (capabilities.versionExists(capabilityId, version)) {
+                    throw new ApiException(
+                            ApiError.CAPABILITY_VERSION_EXISTS,
+                            HttpStatus.CONFLICT,
+                            "同版本已存在（HAZARD-05 版本不可变）：" + capabilityId + "@" + version);
+                }
+                String archiveUrl;
                 try {
+                    // 落盘在锁内：同版本并发上传串行（不覆盖他事务已提交的归档）
                     archiveUrl = store.store(capabilityId, version, bytes);
                 } catch (IOException e) {
                     throw new IllegalStateException("制品落盘失败：" + e.getMessage(), e);
                 }
+                storedArchive.set(archiveUrl);
                 CapabilityVersionDO created =
                         new CapabilityVersionDO(
                                 ShortId.next(),
@@ -196,19 +200,41 @@ public class CapabilityAdminService {
                                 "scan_verdict", "structural-pass",
                                 "entry_count", scan.entryCount()));
                 return created;
-            } catch (RuntimeException e) {
-                // M5：补偿删除仍在持锁事务内——同版本重传被锁串行，不会互删已提交归档
-                if (archiveUrl != null) {
-                    try {
-                        store.delete(archiveUrl);
-                    } catch (RuntimeException cleanup) {
-                        // 补偿失败不掩盖原始错误（对账另行处理）
-                    }
-                }
-                throw e;
-            }
-        });
-        return row;
+            });
+        } catch (RuntimeException e) {
+            // m1：外层恢复 commit 异常边界——回调内异常与提交失败都经此补偿；
+            // 补偿前新事务锁能力行重读版本，仅确认未落库才删（提交结果不明时保留文件）
+            compensateArchive(capabilityId, version, storedArchive.get());
+            throw e;
+        }
+    }
+
+    /**
+     * m1：上传补偿（回调失败或 commit 失败后的归档清理）。
+     * 先以新事务锁能力行重读 ``versionExists``——已落库（提交实际成功/他事务已提交）即保留文件；
+     * 无法确认落库状态（探针事务失败）同样保留：宁可孤儿文件待对账，不误删已提交行引用的制品。
+     */
+    private void compensateArchive(String capabilityId, String version, String archiveUrl) {
+        if (archiveUrl == null) {
+            return;
+        }
+        boolean present;
+        try {
+            present = Boolean.TRUE.equals(tx.execute(status -> {
+                capabilities.findCapabilityForUpdate(capabilityId);
+                return capabilities.versionExists(capabilityId, version);
+            }));
+        } catch (RuntimeException probeFailure) {
+            return;
+        }
+        if (present) {
+            return;
+        }
+        try {
+            store.delete(archiveUrl);
+        } catch (RuntimeException cleanup) {
+            // 补偿失败不掩盖原始错误（对账另行处理）
+        }
     }
 
     /** 发布（T10 发布-2：合法前态 draft/retired→published；CAS 影响行数判定，冲突＝

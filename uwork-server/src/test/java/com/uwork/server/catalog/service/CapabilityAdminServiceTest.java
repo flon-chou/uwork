@@ -42,7 +42,8 @@ class CapabilityAdminServiceTest {
     private final InMemoryCategoryStore categoryStore = new InMemoryCategoryStore();
     private final CapabilityCategoryService categoryService =
             new CapabilityCategoryService(categoryStore, mock(AuditPort.class));
-    private final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
+    private final PlatformTransactionManager platformTx = mock(PlatformTransactionManager.class);
+    private final TransactionTemplate tx = new TransactionTemplate(platformTx);
     private final ArtifactStore store = mock(ArtifactStore.class);
     private final ArtifactScanner scanner = mock(ArtifactScanner.class);
     private final ArtifactSigner signer = mock(ArtifactSigner.class);
@@ -315,7 +316,7 @@ class CapabilityAdminServiceTest {
         }
     }
 
-    // ---- SEC2/M5：同版本重传竞态与锁内补偿 ----
+    // ---- SEC2/M5＋SEC3/m1：同版本重传竞态与上传补偿 ----
 
     @Test
     void sameVersionReuploadRejectedBeforeStore() throws Exception {
@@ -335,7 +336,7 @@ class CapabilityAdminServiceTest {
     }
 
     @Test
-    void uploadInsertFailureCompensatesArchiveInsideLockedTx() throws Exception {
+    void uploadInsertFailureCompensatesArchiveAfterRollback() throws Exception {
         when(capabilities.findCapability(CAPABILITY_ID))
                 .thenReturn(Optional.of(capabilityRow("draft")));
         when(capabilities.findCapabilityForUpdate(CAPABILITY_ID))
@@ -351,7 +352,54 @@ class CapabilityAdminServiceTest {
         assertThatThrownBy(() -> service.uploadBytes(
                 CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
                 .isInstanceOf(IllegalStateException.class);
-        // 持锁事务内补偿删除自写归档（行未提交）
+        // m1：回滚后新事务锁能力行重读版本（不存在）→ 补偿删除自写归档
+        verify(capabilities, org.mockito.Mockito.times(2)).findCapabilityForUpdate(CAPABILITY_ID);
         verify(store).delete("artifact/v1.zip");
+    }
+
+    /** SEC3 m1：commit 异常边界——回调成功但提交失败时仍补偿（版本确认不存在才删）。 */
+    @Test
+    void commitFailureCompensatesArchiveWhenVersionAbsent() throws Exception {
+        stubSuccessfulUpload();
+        // 首次提交失败（主事务）；补偿探针的新事务提交放行
+        doThrow(new IllegalStateException("commit failed"))
+                .doNothing().when(platformTx).commit(org.mockito.ArgumentMatchers.isNull());
+
+        assertThatThrownBy(() -> service.uploadBytes(
+                CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("commit failed");
+        // 补偿前新事务锁能力行重读 versionExists=false → 删除归档
+        verify(capabilities, org.mockito.Mockito.times(2)).findCapabilityForUpdate(CAPABILITY_ID);
+        verify(store).delete("artifact/v1.zip");
+    }
+
+    /** SEC3 m1：提交结果不明但版本已落库（他对账/提交实际成功）→ 保留归档不误删。 */
+    @Test
+    void commitFailureKeepsArchiveWhenVersionPresent() throws Exception {
+        stubSuccessfulUpload();
+        // 主事务锁内复核 versionExists=false；补偿探针重读=true（视为提交已生效）
+        when(capabilities.versionExists(CAPABILITY_ID, "1.0.0")).thenReturn(false, true);
+        doThrow(new IllegalStateException("commit uncertain"))
+                .doNothing().when(platformTx).commit(org.mockito.ArgumentMatchers.isNull());
+
+        assertThatThrownBy(() -> service.uploadBytes(
+                CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
+                .isInstanceOf(IllegalStateException.class);
+        verify(capabilities, org.mockito.Mockito.times(2)).findCapabilityForUpdate(CAPABILITY_ID);
+        verify(store, never()).delete(any());
+    }
+
+    private void stubSuccessfulUpload() throws Exception {
+        when(capabilities.findCapability(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.findCapabilityForUpdate(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
+        when(capabilities.versionExists(CAPABILITY_ID, "1.0.0")).thenReturn(false);
+        when(scanner.scan(any(), any())).thenReturn(
+                new ArtifactScanner.ScanResult("{}", 1, 8, false));
+        when(signer.signDigest(any())).thenReturn("sig");
+        when(store.store(CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
+                .thenReturn("artifact/v1.zip");
     }
 }

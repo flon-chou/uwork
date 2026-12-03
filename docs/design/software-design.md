@@ -1633,6 +1633,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 - **key_ref 格式**：逻辑引用固定为 `uwork:connector:{capability_id}:{credential_key}`；`credential_key` 仅允许 `^[A-Z][A-Z0-9_]{0,63}$`。实际钥匙串条目由主进程按 `account_id + device_id + key_ref` 隔离，包内不出现账号或设备标识。`env_key_refs/headers_key_refs` 为 **name→key_ref 的 JSON 对象映射**（环境变量名/请求头名 → key_ref），**不得为 key_ref 字符串数组**（2026-12-02 纠错：服务端生成与内核解析同锚，数组形态在内核扫描面拒 `CONNECTOR_MANIFEST_INVALID`）。**钥匙串载体（2026-12-02 D12）**：主进程 Electron `safeStorage`（OS 级加密，BYOK 先例）按 `account_id + device_id + key_ref` 隔离存储；OS 原生钥匙串条目为演进位。
 - **授权状态**：`missing`（未授权）、`configured`（已授权且可用）、`invalid`（凭证无效/过期／本机密文不可读／设备绑定不一致）。撤销密钥后回到 `missing`；轮换覆盖同一 key_ref，不改能力包版本。授权界面只展示键名、用途、状态与更新时间，永不回显值。
 - **凭证存储同步与设备绑定（R2）**：safeStorage 密文载荷含 `device_id`＋`pending_push`（待补推标记）；录入/轮换/撤销后全量推送内核，推送失败持久化 `pending_push=true`，内核就绪或下次变更自动补推、补推成功清除标记；设备不一致＝`invalid` 且**禁推送**，撤销返回 `409 SECURE_STORAGE_DEVICE_MISMATCH`（须重新授权覆盖；录入/重新授权可用当前设备覆盖不可信密文，不按本机撤销处理）。
+- **跨账号边界（CRED3 B1/M1 修复后口径，2026-12-03 SEC3 登记）**：主进程内核票据签发在 `ensureKernel()` 之后、发起请求之前**同步**复核内核运行时账号＝载荷账号（`expectedAccountId`），不一致即拒签（409）且零请求、零跨账号写入；禁止空账号主体回退签票。就绪补推与退避重试以**内核运行时账号**为锚（登录落定前亦可补推本账号既有凭证），迟到就绪回调（运行时已切走）不推送；凭证刷新失败（活实例列举/请求头注入）由推送端点回 `502` 如实上报，主进程保留 `pending_push` 重试，不以 200 掩盖未注入。
 - **可选凭证（R2 M5）**：`credential_keys.is_required=false` 的键缺失**不阻断装配**，注入时省略该 env/header（不注入空值冒充成功）；未声明元数据的键保守按必填处理。
 - **跳过授权**：允许安装和启用，但调用时返回 `CONNECTOR_AUTHORIZATION_MISSING`，不静默降级、不注入空值冒充成功。
 - **发布前置 blocker**：第三方 MCP 导入在客户端钥匙串桥、授权界面与主进程 `secret_fetch` 注入链路完成前不得开放可用入口；仅生成 key_ref 不等于连接器已可用。
@@ -1805,6 +1806,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 > **图标与来源**：`icon_key` 只命中本地图标注册表（动态表 `business_capability_icon`，V15），禁远程 URL；卡片图标解析顺序为 能力级 `icon_key` → 版本 `capability_json.icon_key` → 已知发布者品牌图标 → 类型默认图标（2026-12-02 D1/D5，禁文字图标）。来源真源为能力级 `source_type/source_external_id/source_url/source_license/upstream_version/last_synced_at`，`(source_type,source_external_id)` 唯一；`(kind,publisher,display_name)` 唯一，重复导入拒绝覆盖。
 >
 > **凭证边界**：平台运营端只管理插件、技能、连接器及其非敏感配置；连接器密钥全部走客户端 OS 钥匙串。同步/导入请求、`capability.json`、响应、日志与审计均不得包含凭证值，只允许 `env_key_refs/headers_key_refs`。key_ref 格式与授权生命周期见 §3.10；客户端钥匙串桥未完成前，连接器第三方入口保持 blocker。
+>
+> **凭证键元数据与前缀（D9；2026-12-03 SEC3 M2 登记）**：`credential_keys[]` 元素＝`key/name/description/isRequired/isSecret/prefix`（`prefix` 默认空串；仅 http 声明使用，stdio 恒空）。`prefix` 合法域＝**无 CR/LF、可见 ASCII（0x20–0x7E）、长度 ≤32**；服务端生成面拒 CR/LF/超长（`CAPABILITY_CONNECTOR_CONFIG_INVALID`），制品扫描面（`ArtifactScanner`，非法制品拒入库 `CAPABILITY_MANIFEST_INVALID`）与内核解析面（`connector_directory`，拒 `CONNECTOR_MANIFEST_INVALID`）按同一前缀域 fail-closed（非字符串前缀同拒）。注入语义：`auth_type=bearer` 前缀强制 `Bearer `（忽略键元数据 `prefix`；已含同一前缀大小写不敏感不重复拼接）；`custom-header` 按声明前缀拼接一次；前缀仅在 http 运行时请求头组装时生效（stdio 声明恒空，不参与 spawn env），不改写条目值、不落清单/`.mcp`/日志。
 >
 > **上游请求 SSRF 边界（R1）**：来源代理目标主机须命中部署配置 `uwork.capability.sources.allowed-hosts`（政务内网镜像显式放行），回环地址仅在 `allow-loopback=true` 时放行（默认 false）；重定向手动跟随（最多 5 跳），每一跳重新校验目标，前端不直连外部域名。
 >

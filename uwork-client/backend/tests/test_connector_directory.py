@@ -127,6 +127,25 @@ def test_scan_rejects_malformed_credential_keys(data_root: Path) -> None:
         assert ei.value.code == CONNECTOR_MANIFEST_INVALID
 
 
+def test_scan_rejects_invalid_credential_prefix(data_root: Path) -> None:
+    """SEC3 M2／§3.17 D9：解析面 prefix 同锚——无 CR/LF、可见 ASCII、≤32；非法即拒。"""
+    for bad in ("Bearer\r\nX-Evil: 1", "Bearer\n", "令牌", "A" * 33, 123):
+        manifest = _http_manifest() | {"credential_keys": [{
+            "key": "API_KEY", "name": "X-API-Key", "prefix": bad}]}
+        _make_connector(data_root, CID_HTTP, manifest)
+        with pytest.raises(ConnectorError) as ei:
+            ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
+        assert ei.value.code == CONNECTOR_MANIFEST_INVALID
+
+    # 合法前缀（含空格）与缺失/null 均可解析
+    for good in ("Bearer ", "Basic ", None):
+        manifest = _http_manifest() | {"credential_keys": [{
+            "key": "API_KEY", "name": "X-API-Key", "prefix": good}]}
+        _make_connector(data_root, CID_HTTP, manifest)
+        (spec,) = ConnectorDirectory.scan(data_root / "capabilities" / "connectors")
+        assert spec.credential_keys[0].prefix == (good or "")
+
+
 def test_load_reads_single_capability_dir(data_root: Path) -> None:
     directory = _make_connector(data_root, CID_HTTP, _http_manifest())
     spec = ConnectorDirectory.load(directory)

@@ -40,6 +40,10 @@ let started: Promise<number> | null = null;
 let bootstrapReady = false;
 let runtimeRestart: Promise<void> | null = null;
 let logoutInFlight: Promise<LogoutResult> | null = null;
+// 账号运行时启动窗口：supervisor.start(accountId) 内部会回调 onReady 链（凭证补推等），
+// 该链中的 ensureKernel 豁免退出重启屏障（否则与排在其后的 runtimeRestart 互锁）；
+// 普通 IPC 不在此窗口内，仍必须等待重启完成（M1）。
+let accountStartInFlight = false;
 
 /** 当前活跃账号展示信息（IPC 唯一出口；不含任何凭据）。 */
 interface ActiveAccountInfo {
@@ -139,11 +143,12 @@ function bumpGeneration(accountId: string): void {
 }
 
 async function ensureKernel(): Promise<void> {
-  // 已有运行时（含账号运行时启动中）直接放行：引导重启在生命周期队列里排在其后，
-  // 等待它会与启动中的 onReady 调用链互锁（start 等 onReady，onReady 经补推等重启）。
-  if (supervisor.account !== null) return;
-  if (runtimeRestart !== null) await runtimeRestart;
-  if (bootstrapReady) return;
+  // M1：退出重启屏障——普通 IPC 必须等待 runtimeRestart（stopLocked→引导运行时重启）
+  // 完成后再发请求，避免打到正在退场的旧端口。仅账号运行时启动中的 onReady 调用链
+  // 显式豁免（supervisor.start 内部回调会 await 本函数；等待排在其后的重启会互锁），
+  // 不以 account 非空全局跳过等待。
+  if (!accountStartInFlight && runtimeRestart !== null) await runtimeRestart;
+  if (supervisor.account !== null || bootstrapReady) return;
   if (started === null) {
     started = supervisor.start(null)
       .then((port) => {
@@ -317,7 +322,12 @@ async function establishAccountRuntime(
     gatewayToken = issued.token;
     await encryptGatewayToken(root, accountId, issued, (value) => safeStorage.encryptStringAsync(value));
   }
-  await supervisor.start(accountId, { loginToken, gatewayToken });
+  accountStartInFlight = true;
+  try {
+    await supervisor.start(accountId, { loginToken, gatewayToken });
+  } finally {
+    accountStartInFlight = false;
+  }
   bootstrapReady = false;
   await supervisor.pushAuthState({ loginToken, gatewayToken });
   const credentialId = await ensureGatewayCredential(

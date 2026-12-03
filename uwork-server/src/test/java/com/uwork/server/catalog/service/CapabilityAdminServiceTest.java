@@ -374,11 +374,11 @@ class CapabilityAdminServiceTest {
         verify(store).delete("artifact/v1.zip");
     }
 
-    /** SEC3 m1：提交结果不明但版本已落库（他对账/提交实际成功）→ 保留归档不误删。 */
+    /** SEC3 m1：提交结果不明但版本已落库（并发同内容重传赢家已提交）→ 保留归档不误删。 */
     @Test
     void commitFailureKeepsArchiveWhenVersionPresent() throws Exception {
         stubSuccessfulUpload();
-        // 主事务锁内复核 versionExists=false；补偿探针重读=true（视为提交已生效）
+        // 主事务锁内复核 versionExists=false；补偿探针重读=true（视为赢家已提交/提交已生效）
         when(capabilities.versionExists(CAPABILITY_ID, "1.0.0")).thenReturn(false, true);
         doThrow(new IllegalStateException("commit uncertain"))
                 .doNothing().when(platformTx).commit(org.mockito.ArgumentMatchers.isNull());
@@ -388,6 +388,27 @@ class CapabilityAdminServiceTest {
                 .isInstanceOf(IllegalStateException.class);
         verify(capabilities, org.mockito.Mockito.times(2)).findCapabilityForUpdate(CAPABILITY_ID);
         verify(store, never()).delete(any());
+    }
+
+    /**
+     * FINAL M3：补偿删除在探针事务的能力行锁内完成——versionExists=false 后、锁释放前删除，
+     * 并发同内容重传被同一把锁串行，不会在赢家提交后误删其归档。
+     * 以调用顺序证明：主事务 commit（失败）→ store.delete（锁内）→ 探针事务 commit（锁释放）。
+     */
+    @Test
+    void compensationDeletesInsideProbeLockBeforeCommit() throws Exception {
+        stubSuccessfulUpload();
+        doThrow(new IllegalStateException("commit failed"))
+                .doNothing().when(platformTx).commit(org.mockito.ArgumentMatchers.isNull());
+
+        assertThatThrownBy(() -> service.uploadBytes(
+                CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
+                .isInstanceOf(IllegalStateException.class);
+
+        org.mockito.InOrder order = inOrder(platformTx, store);
+        order.verify(platformTx).commit(org.mockito.ArgumentMatchers.isNull());  // 主事务（失败）
+        order.verify(store).delete("artifact/v1.zip");                          // 行锁内删除
+        order.verify(platformTx).commit(org.mockito.ArgumentMatchers.isNull());  // 探针事务提交
     }
 
     private void stubSuccessfulUpload() throws Exception {

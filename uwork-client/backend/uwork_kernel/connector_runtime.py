@@ -166,7 +166,20 @@ class ConnectorRuntime:
 
     async def _add(self, workspace: LocalWorkspace, agent_id: str, session_id: str,
                    name: str, applied: list[str],
-                   errors: list[dict[str, object]]) -> None:
+                   errors: list[dict[str, object]], *,
+                   refresh: bool = False) -> None:
+        """逐会话注入一个客户端；``refresh``＝凭证刷新上下文（stdio 重建）。
+
+        M2：刷新上下文中的超时/连接失败与活实例刷新失败同锚——统一带 ``refresh`` 标记，
+        推送端点据此回 502 让主进程保留待补推重试；与期望的缺授权拒装配区分。
+        """
+
+        def failure(message: str) -> dict[str, object]:
+            entry: dict[str, object] = {"capability_id": name, "message": message}
+            if refresh:
+                entry["refresh"] = True
+            return entry
+
         try:
             await asyncio.wait_for(
                 self._add_client(workspace, agent_id, session_id, name),
@@ -176,10 +189,9 @@ class ConnectorRuntime:
         except ValueError:  # 内存声明已含同名（持久化滞后）：视为已在位
             applied.append(f"{agent_id}/{session_id}:{name}")
         except TimeoutError:  # m5：慢 MCP 限时放弃，逐项上报不占锁
-            errors.append({"capability_id": name,
-                           "message": _timeout_message(self._op_timeout)})
+            errors.append(failure(_timeout_message(self._op_timeout)))
         except Exception as exc:  # 连接失败等：逐项上报，不静默
-            errors.append({"capability_id": name, "message": str(exc)})
+            errors.append(failure(str(exc)))
 
     async def _add_client(self, workspace: LocalWorkspace, agent_id: str,
                           session_id: str, name: str) -> MCPClient:
@@ -239,8 +251,10 @@ class ConnectorRuntime:
                     for name in sorted(names & seeded):
                         await workspace.remove_mcp(
                             name, agent_id=mcp_agent or None, session_id=session_id or None)
+                        # M2：凭证刷新上下文的 stdio 重建失败须带 refresh 标记（推送端点回 502）
                         await self._add(
-                            workspace, mcp_agent, session_id, name, applied, errors)
+                            workspace, mcp_agent, session_id, name, applied, errors,
+                            refresh=True)
                     await self._refresh_live(workspace, mcp_agent, session_id, errors)
         if refresh_existing:
             for workspace, sessions in list(self._ensured.items()):

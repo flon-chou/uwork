@@ -1634,6 +1634,9 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 - **授权状态**：`missing`（未授权）、`configured`（已授权且可用）、`invalid`（凭证无效/过期／本机密文不可读／设备绑定不一致）。撤销密钥后回到 `missing`；轮换覆盖同一 key_ref，不改能力包版本。授权界面只展示键名、用途、状态与更新时间，永不回显值。
 - **凭证存储同步与设备绑定（R2）**：safeStorage 密文载荷含 `device_id`＋`pending_push`（待补推标记）；录入/轮换/撤销后全量推送内核，推送失败持久化 `pending_push=true`，内核就绪或下次变更自动补推、补推成功清除标记；设备不一致＝`invalid` 且**禁推送**，撤销返回 `409 SECURE_STORAGE_DEVICE_MISMATCH`（须重新授权覆盖；录入/重新授权可用当前设备覆盖不可信密文，不按本机撤销处理）。
 - **跨账号边界（CRED3 B1/M1 修复后口径，2026-12-03 SEC3 登记）**：主进程内核票据签发在 `ensureKernel()` 之后、发起请求之前**同步**复核内核运行时账号＝载荷账号（`expectedAccountId`），不一致即拒签（409）且零请求、零跨账号写入；禁止空账号主体回退签票。就绪补推与退避重试以**内核运行时账号**为锚（登录落定前亦可补推本账号既有凭证），迟到就绪回调（运行时已切走）不推送；凭证刷新失败（活实例列举/请求头注入）由推送端点回 `502` 如实上报，主进程保留 `pending_push` 重试，不以 200 掩盖未注入。
+- **退出重启屏障（FINAL M1 修复后口径，2026-12-03 登记）**：普通 IPC 的 `ensureKernel` 必须等待 `runtimeRestart`（退出触发的 stopLocked→引导运行时重启）完成后才发内核请求，避免打到正在退场的旧端口；**仅**账号运行时启动中（`supervisor.start` 内部回调的 onReady 调用链）显式豁免（start 等 onReady、onReady 等排在其后的重启会互锁），不以 account 非空全局跳过等待。
+- **刷新/重建失败标记（FINAL M2 修复后口径，2026-12-03 登记）**：凭证刷新上下文的 stdio 重建（`remove_mcp`→`add_mcp`）超时/连接失败与活实例列举/注入失败统一带 `refresh` 标记进装配结果，推送端点据此回 `502`，主进程保留 `pending_push` 退避重试；期望的缺授权拒装配（`CONNECTOR_AUTHORIZATION_MISSING`，无 `refresh` 标记）不触发失败重试。
+- **已知另期加固项（FINAL 复核登记，2026-12-03；本期不实施）**：① 服务端生成面（`McpImportService`）对 `credential_keys[].prefix` 仍按 `String.valueOf` 强转非字符串，未与内核解析/制品扫描面同锚（非字符串拒绝）——待生成面补齐同判据；② `_refresh_live` 以整批 `list_mcps` 的 `wait_for` 限时，超时会把同批健康客户端一并判失败（误杀）——待改逐客户端限时；③ `remove_mcp` 与 `ensure_session` 内的 `add_mcp` 尚未纳入 `op_timeout` 单能力限时——待补。
 - **可选凭证（R2 M5）**：`credential_keys.is_required=false` 的键缺失**不阻断装配**，注入时省略该 env/header（不注入空值冒充成功）；未声明元数据的键保守按必填处理。
 - **跳过授权**：允许安装和启用，但调用时返回 `CONNECTOR_AUTHORIZATION_MISSING`，不静默降级、不注入空值冒充成功。
 - **发布前置 blocker**：第三方 MCP 导入在客户端钥匙串桥、授权界面与主进程 `secret_fetch` 注入链路完成前不得开放可用入口；仅生成 key_ref 不等于连接器已可用。
@@ -1812,6 +1815,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 > **上游请求 SSRF 边界（R1）**：来源代理目标主机须命中部署配置 `uwork.capability.sources.allowed-hosts`（政务内网镜像显式放行），回环地址仅在 `allow-loopback=true` 时放行（默认 false）；重定向手动跟随（最多 5 跳），每一跳重新校验目标，前端不直连外部域名。
 >
 > **删除与发布并发口径（R2 M3）**：上传/发布/删除共用能力行 `SELECT … FOR UPDATE` 锁并在锁内重读。串行结局：①删除先获锁→行删除，后发布/上传得 `CAPABILITY_NOT_FOUND`；②发布先获锁→版本 draft/retired→published（能力级仅 draft→published，**retired 保持 retired**），后删除按能力级 retired 仍可删该版本。**当前删除只判能力级 status、不要求全部版本退役**。是否加严「全部版本须 retired」或「retired 能力再发布应恢复能力级 published」＝**待裁决**；本次只登记现状，不改语义。
+>
+> **上传补偿边界（FINAL M3 修复后口径，2026-12-03 登记）**：上传失败（回调异常）或事务提交失败的归档补偿在**探针事务的能力行锁内**完成——锁行→重读 `versionExists`→确认不存在即删，删除发生在 `versionExists=false` 之后、行锁释放之前；并发同内容重传被同一把锁串行，不会在赢家提交后误删其归档。提交结果不明（重读为存在/探针事务失败）一律保留文件待对账，不误删已提交行引用的制品。
 >
 > **幂等与结果**：同步/导入请求必须携带 `Idempotency-Key`，服务端按“操作者 + key”写入 `business_capability_import_request`。请求哈希为去除 `Idempotency-Key` 后的规范化 JSON 的 SHA-256：对象键按字典序、数组保序、UTF-8、无空白；请求体不得含凭证值。同 key 同请求哈希返回首次结果；同 key 不同哈希返回 `CAPABILITY_IDEMPOTENCY_CONFLICT`；处理中重复请求返回 `CAPABILITY_IMPORT_IN_PROGRESS`。逐项独立事务，单项失败不中断整批；响应逐项给出 `success/error/warning`，已成功草稿按真实状态保留。
 

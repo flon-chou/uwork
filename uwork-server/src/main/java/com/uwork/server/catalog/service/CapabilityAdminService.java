@@ -210,30 +210,27 @@ public class CapabilityAdminService {
     }
 
     /**
-     * m1：上传补偿（回调失败或 commit 失败后的归档清理）。
-     * 先以新事务锁能力行重读 ``versionExists``——已落库（提交实际成功/他事务已提交）即保留文件；
-     * 无法确认落库状态（探针事务失败）同样保留：宁可孤儿文件待对账，不误删已提交行引用的制品。
+     * m1/FINAL M3：上传补偿（回调失败或 commit 失败后的归档清理）。
+     * 在探针事务的能力行锁内完成「锁行→重读 versionExists→确认不存在即删」：删除发生在
+     * ``versionExists=false`` 之后、行锁释放之前，并发同内容重传被同一把锁串行——不会在
+     * 赢家提交后误删其归档；已落库（提交实际成功/他事务已提交）即保留文件；探针事务失败
+     * 同样保留：宁可孤儿文件待对账，不误删已提交行引用的制品。
      */
     private void compensateArchive(String capabilityId, String version, String archiveUrl) {
         if (archiveUrl == null) {
             return;
         }
-        boolean present;
         try {
-            present = Boolean.TRUE.equals(tx.execute(status -> {
+            tx.execute(status -> {
                 capabilities.findCapabilityForUpdate(capabilityId);
-                return capabilities.versionExists(capabilityId, version);
-            }));
+                if (!capabilities.versionExists(capabilityId, version)) {
+                    // FINAL M3：删除在探针事务内、行锁释放前完成（同内容重传被锁串行）
+                    store.delete(archiveUrl);
+                }
+                return null;
+            });
         } catch (RuntimeException probeFailure) {
-            return;
-        }
-        if (present) {
-            return;
-        }
-        try {
-            store.delete(archiveUrl);
-        } catch (RuntimeException cleanup) {
-            // 补偿失败不掩盖原始错误（对账另行处理）
+            // 探针/删除失败不掩盖原始错误（对账另行处理）
         }
     }
 

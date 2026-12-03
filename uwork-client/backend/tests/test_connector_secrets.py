@@ -590,3 +590,72 @@ async def test_slow_mcp_times_out_without_holding_account_lock(env, monkeypatch)
     result = await asyncio.wait_for(task, timeout=2)
     assert time.monotonic() - waited < 2
     assert any("超时" in str(error.get("message")) for error in result["errors"])
+
+
+# —— FINAL M2：凭证刷新上下文的 stdio 重建失败带 refresh 标记 ——
+
+
+async def _refresh_runtime(root: Path, *, op_timeout: float):  # noqa: ANN001
+    from uwork_kernel.connector_launcher import LauncherFactory, SpawnTokenRegistry
+
+    account_dir = root / "accounts" / "acct-refresh"
+    workdir = account_dir / "agentR2"
+    (workdir / "skills").mkdir(parents=True)
+    store = ConnectorSecretStore()
+    store.replace({KEY_STDIO: "value"})
+    registry = SpawnTokenRegistry()
+    launcher = LauncherFactory(kernel_url="http://127.0.0.1:1",
+                               ticket_factory=lambda: "t", registry=registry)
+    manager = LocalWorkspaceManager(basedir=str(account_dir))
+    runtime = ConnectorRuntime(basedir=account_dir, user_id="acct-refresh",
+                               manager=manager, secret_fetch=store.fetch,
+                               launcher=launcher, op_timeout=op_timeout)
+    workspace = await manager.get_workspace("acct-refresh", "agentR2", "")
+    # 已声明客户端（无状态 http，避免真实连接）：模拟既有会话的 stdio 重建位
+    from agentscope.mcp import HttpMCPConfig
+    from agentscope.mcp import MCPClient as _MCPClient
+
+    await workspace.add_mcp(
+        _MCPClient(name=CID_STDIO_AUTH, is_stateful=False,
+                   mcp_config=HttpMCPConfig(url="https://mcp.example.com/mcp")),
+        agent_id="agentR2", session_id="s1")
+    return runtime, store
+
+
+async def test_refresh_rebuild_failure_marked_refresh(env) -> None:
+    """FINAL M2：轮换后 stdio 重建连接失败——错误带 refresh 标记（推送端点回 502）。"""
+    root, _, specs = env
+    runtime, store = await _refresh_runtime(root, op_timeout=0.5)
+
+    async def refused(workspace, agent_id, session_id, name) -> None:  # noqa: ANN001
+        raise RuntimeError("stdio 重建连接失败")
+
+    runtime._add_client = refused  # type: ignore[method-assign]
+    failed = await runtime.apply(specs, refresh_existing=True)
+    refresh_errors = [error for error in failed["errors"] if error.get("refresh")]
+    assert any(error["capability_id"] == CID_STDIO_AUTH for error in refresh_errors)
+    assert any("重建连接失败" in str(error["message"]) for error in refresh_errors)
+
+    # 对照：期望的缺授权拒装配不带 refresh 标记（不触发 502 失败重试）
+    store.replace({})
+    denied = await runtime.apply(specs)
+    auth_errors = [error for error in denied["errors"]
+                   if error.get("code") == CONNECTOR_AUTHORIZATION_MISSING]
+    assert auth_errors and all("refresh" not in error for error in auth_errors)
+
+
+async def test_refresh_rebuild_timeout_marked_refresh(env) -> None:
+    """FINAL M2：轮换后 stdio 重建超时——超时错误同样带 refresh 标记。"""
+    import asyncio
+
+    root, _, specs = env
+    runtime, _ = await _refresh_runtime(root, op_timeout=0.05)
+
+    async def hung(workspace, agent_id, session_id, name) -> None:  # noqa: ANN001
+        await asyncio.sleep(10)
+
+    runtime._add_client = hung  # type: ignore[method-assign]
+    timed_out = await runtime.apply(specs, refresh_existing=True)
+    timeout_errors = [error for error in timed_out["errors"]
+                      if error.get("refresh") and "超时" in str(error.get("message"))]
+    assert any(error["capability_id"] == CID_STDIO_AUTH for error in timeout_errors)

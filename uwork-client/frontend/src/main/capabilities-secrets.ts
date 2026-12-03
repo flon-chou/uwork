@@ -42,10 +42,15 @@ function readDeviceId(accountId: string): string {
   }
 }
 
-/** B1：推送代际锚——载荷账号须同时等于当前登录账号与内核运行时账号。 */
+/** B1：内核锚——载荷账号必须等于内核运行时账号（禁空账号回退；onReady 补推不以
+ * active 落定为前提，登录窗口内内核运行时已是该账号即可安全推送本账号凭证）。 */
+function kernelAnchored(accountId: string): boolean {
+  return supervisor.account === accountId;
+}
+
+/** B1：完整锚——内核运行时与当前登录账号均为载荷账号（IPC 变更面）。 */
 function accountAnchored(accountId: string): boolean {
-  return activeAccountId() === accountId
-    && (supervisor.account ?? activeAccountId()) === accountId;
+  return activeAccountId() === accountId && kernelAnchored(accountId);
 }
 
 /** B4：按账号串行化「读→改写→推送→清标记」，防 pending 竞态回写旧条目。 */
@@ -74,10 +79,12 @@ function schedulePendingRetry(accountId: string, attempt = 0): void {
   const timer = setTimeout(() => {
     pendingTimers.delete(accountId);
     void withAccountLock(accountId, async () => {
-      if (!accountAnchored(accountId)) return;
+      // M1：补推锚在内核运行时账号（登录落定前也可重试；切号后内核已是他账号即放弃）
+      if (!kernelAnchored(accountId)) return;
       const read = await load(accountId);
       if (!read.pendingPush) return;
-      const pushed = await pushSecrets(accountId).catch(() => false);
+      const pushed = await pushSecrets(accountId, { requireActive: false })
+        .catch(() => false);
       if (!pushed) schedulePendingRetry(accountId, attempt + 1);
     });
   }, PENDING_RETRY_DELAYS_MS[attempt]);
@@ -97,34 +104,42 @@ async function markPushPending(accountId: string, entries: ConnectorSecretEntrie
     { pendingPush: true });
 }
 
-async function declarations(): Promise<ConnectorDeclaration[] | null> {
-  const result = await kernelTicketJson("/v1/connector-secrets");
+async function declarations(accountId: string): Promise<ConnectorDeclaration[] | null> {
+  // B1：载荷账号＝当前账号；切号窗口内核已是他账号时拒签（409→按不可用返回）
+  const result = await kernelTicketJson("/v1/connector-secrets", undefined, {}, accountId);
   if (result.status !== 200) {
     return null;
   }
   return (result.body.connectors ?? []) as ConnectorDeclaration[];
 }
 
-async function pushSecrets(accountId: string): Promise<boolean> {
-  // B1：切号代际——载荷账号与当前账号/内核账号不一致即放弃（不向他账号内核推本账号凭证）
-  if (!accountAnchored(accountId)) return false;
+async function pushSecrets(
+  accountId: string,
+  options: { requireActive?: boolean } = {},
+): Promise<boolean> {
+  // B1：切号代际——载荷账号与内核账号不一致即放弃（不向他账号内核推本账号凭证）；
+  // M1：onReady/补推路径仅以内核运行时账号为锚（登录尚未落定也可推送本账号凭证）
+  const anchored = (): boolean => options.requireActive === false
+    ? kernelAnchored(accountId)
+    : accountAnchored(accountId);
+  if (!anchored()) return false;
   const read = await load(accountId);
   // M7：不可读/设备不一致一律禁推送（不把不可信密文同步进内核内存）
   if (read.unreadable || read.deviceMismatch) return false;
-  if (!accountAnchored(accountId)) return false;
+  if (!anchored()) return false;
   const secrets: Record<string, string> = {};
   for (const [keyRef, entry] of Object.entries(read.entries)) {
     secrets[keyRef] = entry.value;
   }
   // 票据通道以 body 存在判定 POST；内核推送端点 PUT/POST 同义
-  const result = await kernelTicketJson("/v1/connector-secrets", { secrets });
-  if (!accountAnchored(accountId)) return false;  // 发送后切号：结果不作数、不清标记
+  const result = await kernelTicketJson("/v1/connector-secrets", { secrets }, {}, accountId);
+  if (!anchored()) return false;  // 发送后切号：结果不作数、不清标记
   if (result.status === 200) {
     cancelPendingRetry(accountId);
     if (read.pendingPush) {
       // B4：清标记只更新标记——按新读条目回写，绝不回写推送前的旧 entries
       const fresh = await load(accountId);
-      if (!fresh.unreadable && !fresh.deviceMismatch && accountAnchored(accountId)) {
+      if (!fresh.unreadable && !fresh.deviceMismatch && anchored()) {
         await writeConnectorSecrets(
           app.getPath("userData"), accountId, readDeviceId(accountId), fresh.entries, encrypt,
           { pendingPush: false });
@@ -138,14 +153,21 @@ async function pushAllSecrets(accountId: string | null): Promise<void> {
   if (accountId === null) return;
   await withAccountLock(accountId, async () => {
     try {
-      const pushed = await pushSecrets(accountId);
-      if (!pushed) {
+      const pushed = await pushSecrets(accountId, { requireActive: false });
+      if (!pushed && kernelAnchored(accountId)) {
         const read = await load(accountId);
-        if (read.pendingPush) schedulePendingRetry(accountId);
+        if (read.unreadable || read.deviceMismatch) return;
+        // M3：内核刷新失败（502）等真实失败——保留/补写待补推标记后退避重试；
+        // 无待推内容（空表且无标记）不空转
+        if (!read.pendingPush && Object.keys(read.entries).length === 0) return;
+        if (!read.pendingPush) {
+          await markPushPending(accountId, read.entries).catch(() => undefined);
+        }
+        schedulePendingRetry(accountId);
       }
     } catch {
       // 内核未就绪：保留 pending，退避重试；不静默丢失（本地密文仍在）
-      schedulePendingRetry(accountId);
+      if (kernelAnchored(accountId)) schedulePendingRetry(accountId);
     }
   });
 }
@@ -159,6 +181,9 @@ export function registerCapabilitiesSecretsIpc(): void {
   const previous = supervisor.onReady;
   supervisor.onReady = async (accountId: string | null) => {
     await previous?.(accountId);
+    // M1：就绪回调按内核运行时账号放行——迟到的回调（运行时已被切走）不得把旧账号
+    // 凭证推给新运行时；登录落定前（active 尚未置位）内核已是该账号即补推本账号凭证。
+    if (accountId === null || !kernelAnchored(accountId)) return;
     await pushAllSecrets(accountId);
   };
 
@@ -168,7 +193,7 @@ export function registerCapabilitiesSecretsIpc(): void {
     async (_e, capabilityId?: string | null): Promise<IpcResult> => {
       const accountId = activeAccountId();
       if (accountId === null) return errorBody(401, "AUTH_REQUIRED", "未登录");
-      const rows = await declarations();
+      const rows = await declarations(accountId);
       if (rows === null) {
         return errorBody(503, "KERNEL_UNAVAILABLE", "内核连接器声明面不可用，请稍后重试");
       }
@@ -208,7 +233,7 @@ export function registerCapabilitiesSecretsIpc(): void {
           500, "SECURE_STORAGE_UNAVAILABLE", "系统安全存储不可用，拒绝以明文保存（§1.4）");
       }
       return withAccountLock(accountId, async (): Promise<IpcResult> => {
-        const rows = await declarations();
+        const rows = await declarations(accountId);
         if (rows === null) {
           return errorBody(503, "KERNEL_UNAVAILABLE", "内核连接器声明面不可用，请稍后重试");
         }

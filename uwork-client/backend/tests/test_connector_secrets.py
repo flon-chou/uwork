@@ -444,3 +444,149 @@ async def test_connector_refresh_serializes_with_account_lock(env) -> None:
 async def _enter_lock(lock) -> None:  # noqa: ANN001
     async with lock:
         return
+
+
+# —— CRED3：M2 前缀注入校验 / M3 刷新失败上抛 / m5 慢 MCP 不占锁 ——
+
+
+def test_prefix_validation_matches_server_anchor() -> None:
+    """M2：注入面与服务端生成面同锚——可见 ASCII、≤32、无 CR/LF；可选键也 fail-closed。"""
+    from uwork_kernel.connector_directory import (
+        CONNECTOR_MANIFEST_INVALID,
+        ConnectorSpec,
+        CredentialKeyMeta,
+    )
+    from uwork_kernel.connector_secrets import runtime_headers
+
+    def spec_with(prefix: str) -> ConnectorSpec:
+        return ConnectorSpec(
+            capability_id="pre2",
+            mcp_type="http",
+            url="https://mcp.example.com/mcp",
+            auth_type="custom-header",
+            headers_key_refs={"X-Key": "uwork:connector:pre2:KEY"},
+            # 可选键：仍须对非法前缀 fail-closed（不静默跳过头）
+            credential_keys=(CredentialKeyMeta(
+                key="KEY", name="X-Key", is_required=False, prefix=prefix),),
+        )
+
+    for bad in ("Bearer\r\nX-Evil: 1", "Bearer\n", "令牌 ", "A" * 33):
+        with pytest.raises(ConnectorSecretError) as ei:
+            runtime_headers(spec_with(bad), lambda ref: "value")
+        assert ei.value.code == CONNECTOR_MANIFEST_INVALID
+
+    # 合法前缀（含空格）仍正常注入
+    assert runtime_headers(spec_with("Bearer "), lambda ref: "value") == {
+        "X-Key": "Bearer value"}
+
+
+def test_push_reports_refresh_failure_but_not_eligibility(env) -> None:
+    """M3：运行时刷新失败回 502（主进程保留待补推）；撤销后的缺授权属期望状态仍 200。"""
+    _, connectors, _ = env
+    store = ConnectorSecretStore()
+    assembly: dict[str, object] = {"applied": [], "removed": [], "errors": []}
+
+    async def changed() -> dict[str, object]:
+        return assembly
+
+    app = FastAPI()
+    app.include_router(build_connector_secrets_router(
+        store, connector_dirs=lambda: [connectors / CID_HTTP], on_changed=changed))
+    client = TestClient(app)
+
+    assembly["errors"] = [{"capability_id": CID_HTTP, "message": "凭证注入失败",
+                           "refresh": True}]
+    response = client.put("/v1/connector-secrets",
+                          json={"secrets": {KEY_HTTP: "secret-v"}})
+    assert response.status_code == 502
+    body = response.json()
+    assert body["status"] == "refresh_failed"
+    assert body["stored"] == 1
+    assert "secret-v" not in response.text
+    assert store.fetch(KEY_HTTP) == "secret-v"  # 内存副本仍接收（失败只回刷新面）
+
+    # 撤销后的缺授权（无 refresh 标记）＝期望状态：推送本身成功
+    assembly["errors"] = [{"capability_id": CID_HTTP,
+                           "code": CONNECTOR_AUTHORIZATION_MISSING,
+                           "message": "连接器凭证未授权，拒绝装配"}]
+    steady = client.put("/v1/connector-secrets", json={"secrets": {}})
+    assert steady.status_code == 200
+    assert steady.json()["status"] == "ok"
+
+
+async def test_refresh_failure_surfaces_in_assembly_errors(env, monkeypatch) -> None:
+    """M3：_refresh_live 注入失败带 refresh 标记进 errors（不再只记日志）。"""
+    root, _, specs = env
+    account_dir = root / "accounts" / "acct-r"
+    workdir = account_dir / "agentR"
+    (workdir / "skills").mkdir(parents=True)
+    (workdir / ".mcp").write_text(json.dumps(
+        {"version": 2, "mcps": {"agentR": {"s1": []}}}), encoding="utf-8")
+
+    store = ConnectorSecretStore()
+    store.replace({KEY_HTTP: "value"})
+    live: list[MCPClient] = []
+    manager = LocalWorkspaceManager(basedir=str(account_dir))
+    runtime = ConnectorRuntime(basedir=account_dir, user_id="acct-r", manager=manager,
+                               default_mcps=live, secret_fetch=store.fetch)
+    await runtime.apply(specs)  # 首次：模板注入 agentR/s1 活实例
+
+    async def boom(workspace, client, spec) -> None:  # noqa: ANN001
+        raise RuntimeError("运行时头注入失败")
+
+    monkeypatch.setattr(runtime, "_set_headers", boom)
+    failed = await runtime.apply(specs, refresh_existing=True)
+    refresh_errors = [error for error in failed["errors"] if error.get("refresh")]
+    assert any(error["capability_id"] == CID_HTTP for error in refresh_errors)
+
+
+async def test_slow_mcp_times_out_without_holding_account_lock(env, monkeypatch) -> None:
+    """m5：慢 MCP 受单能力超时约束；账号级锁有界释放，其它变更不被无限阻塞。"""
+    import asyncio
+    import time
+
+    from agentscope.workspace import LocalWorkspace
+
+    from uwork_kernel.connector_runtime import connector_refresh
+
+    root, connectors, _ = env
+    account_dir = root / "accounts" / "slow-acct"
+    workdir = account_dir / "agentS"
+    (workdir / "skills").mkdir(parents=True)
+    (workdir / ".mcp").write_text(json.dumps(
+        {"version": 2, "mcps": {"agentS": {"s1": []}}}), encoding="utf-8")
+
+    store = ConnectorSecretStore()
+    store.replace({KEY_HTTP: "value"})
+    manager = LocalWorkspaceManager(basedir=str(account_dir))
+    runtime = ConnectorRuntime(basedir=account_dir, user_id="slow-acct",
+                               manager=manager, secret_fetch=store.fetch,
+                               op_timeout=0.2)
+
+    original = LocalWorkspace.add_mcp
+
+    async def slow_add(self, client, *, agent_id=None, session_id=None):  # noqa: ANN001
+        if client.name == CID_HTTP:
+            await asyncio.sleep(10)  # 模拟连接挂死的 MCP
+        return await original(self, client, agent_id=agent_id, session_id=session_id)
+
+    monkeypatch.setattr(LocalWorkspace, "add_mcp", slow_add)
+
+    lock = asyncio.Lock()
+    refresh = connector_refresh(runtime, lambda: [connectors / CID_HTTP], lock=lock)
+    task = asyncio.create_task(refresh())
+    await asyncio.sleep(0.05)  # 刷新已持锁并在慢连接上等待
+
+    waited = time.monotonic()
+
+    async def acquire() -> float:
+        started = time.monotonic()
+        async with lock:
+            return time.monotonic() - started
+
+    # 另一变更（安装/启停/卸载同锁）须在超时附近进入，而不是等慢 MCP 的 10s
+    blocked = await asyncio.wait_for(acquire(), timeout=2)
+    assert blocked < 2
+    result = await asyncio.wait_for(task, timeout=2)
+    assert time.monotonic() - waited < 2
+    assert any("超时" in str(error.get("message")) for error in result["errors"])

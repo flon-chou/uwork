@@ -1,0 +1,15 @@
+/Users/flonchou/Code/GitCode/uwork/uwork-client/backend/.venv/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+........................................................................ [ 16%]
+........................................................................ [ 33%]
+........................................................................ [ 50%]
+........................................................................ [ 66%]
+........................................................................ [ 83%]
+........................................................................ [100%]2026-12-04 19:30:40,362 | INFO    | _scheduler_manager:__aexit__:144 - SchedulerManager shutting down APScheduler
+2026-12-04 19:30:40,362 | INFO    | _scheduler_manager:__aexit__:149 - SchedulerManager APScheduler shut down
+2026-12-04 19:30:40,365 | INFO    | _background_task_manager:__aexit__:777 - Shutting down BackgroundTaskManager: cancelling 0 task(s).
+
+432 passed in 14.99s
+PYTEST_EXIT=0

@@ -7,6 +7,8 @@
 */
 
 import { ipcMain, BrowserWindow } from "electron";
+import { contentText, parseContentParts } from "../shared/chat-capabilities";
+import { projectRoundRead } from "./chat-monitor-projection";
 import { activeAccountId, supervisor } from "./auth";
 import { composeSidebar } from "./chat-sidebar";
 import {
@@ -98,6 +100,8 @@ function parseSendInput(input: unknown): Record<string, unknown> | null {
   const payloadRecord = payload as Record<string, unknown>;
   if (typeof payloadRecord.text !== "string" || payloadRecord.text === "") return null;
   if (typeof payloadRecord.model_id !== "string" || payloadRecord.model_id === "") return null;
+  const parts = payloadRecord.content_parts === undefined ? undefined : parseContentParts(payloadRecord.content_parts);
+  if (parts === null || (parts !== undefined && (contentText(parts) !== payloadRecord.text || !payloadRecord.text.trim()))) return null;
   const permissionMode = payloadRecord.permission_mode;
   if (permissionMode !== undefined && !PERMISSION_MODES.has(permissionMode as string)) return null;
   const clean: Record<string, unknown> = {
@@ -106,6 +110,7 @@ function parseSendInput(input: unknown): Record<string, unknown> | null {
     owner_id: source.owner_id,
     payload: {
       text: payloadRecord.text,
+      ...(parts === undefined ? {} : { content_parts: parts }),
       model_id: payloadRecord.model_id,
       ...(permissionMode === undefined ? {} : { permission_mode: permissionMode }),
       ...(payloadRecord.space_id === undefined ? {} : { space_id: payloadRecord.space_id }),
@@ -132,12 +137,15 @@ function parseEditResendInput(input: unknown): Record<string, unknown> | null {
   const payloadRecord = payload as Record<string, unknown>;
   if (typeof payloadRecord.text !== "string" || payloadRecord.text === "") return null;
   if (typeof payloadRecord.model_id !== "string" || payloadRecord.model_id === "") return null;
+  const parts = payloadRecord.content_parts === undefined ? undefined : parseContentParts(payloadRecord.content_parts);
+  if (parts === null || (parts !== undefined && (contentText(parts) !== payloadRecord.text || !payloadRecord.text.trim()))) return null;
   return {
     client_message_id: clientMessageId,
     session_id: sessionId,
     target_message_id: targetMessageId,
     payload: {
       text: payloadRecord.text,
+      ...(parts === undefined ? {} : { content_parts: parts }),
       model_id: payloadRecord.model_id,
       ...(Array.isArray(payloadRecord.attachment_ids)
         ? { attachment_ids: payloadRecord.attachment_ids.filter((id) => typeof id === "string") }
@@ -351,7 +359,8 @@ export function registerChatIpc(
       const response = await kernelFetch(
         `/v1/chat/${encodeURIComponent(sessionId)}/rounds/${encodeURIComponent(replyId)}`,
       );
-      return { status: response.status, body: await readJson(response) };
+      const body = await readJson(response);
+      return { status: response.status, body: response.ok ? projectRoundRead(body) : { detail: "轮记录读取失败" } };
     } catch (error) {
       return { status: 503, body: { detail: String(error) } };
     }

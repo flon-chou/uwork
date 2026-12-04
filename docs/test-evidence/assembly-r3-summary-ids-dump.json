@@ -1,0 +1,45 @@
+{
+  "dom": {
+    "monitor": null,
+    "summaryZone": "NONE",
+    "hasEmptyText": null,
+    "bubbles": 0
+  },
+  "sid": "ad7bc40e60cb499290e89c8032a9ab1b",
+  "rounds": [
+    {
+      "reply_id": "d0fb235656b74c9c9c27ec8e6ab07e8c",
+      "summary": {
+        "message_id": "d0fb235656b74c9c9c27ec8e6ab07e8c",
+        "block_ids": [
+          "24f253d07823441da3897db7f5e5c84b"
+        ],
+        "kind": "model_final"
+      }
+    }
+  ],
+  "msgs": [
+    {
+      "role": "user",
+      "blocks": [
+        {
+          "id": "block_e7fe13a44953a2023891dd7c2d05dca5_0",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "blocks": [
+        {
+          "id": "call-read",
+          "type": "tool"
+        },
+        {
+          "id": "41728a043a714dad8d19b2373bbe6ab9",
+          "type": "text"
+        }
+      ]
+    }
+  ]
+}

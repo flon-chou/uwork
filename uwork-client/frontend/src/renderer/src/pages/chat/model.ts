@@ -9,11 +9,12 @@ ChatItem（归约视图条目）、RoundSummary 与权限决定输入。职责�
 */
 
 import type {
-  AskBlock, AskQuestion, AttachmentBlock, ChatTerminal, ChatTransport, NoticeBlock,
+  AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock,
   PermissionBlock, TextBlock, ThinkingBlock, ToolBlock,
 } from "./UWorkChatProvider";
+import type { CapabilityReference, ContentPart } from "../../../../shared/chat-capabilities";
 
-export type { AskBlock, AskQuestion, AttachmentBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, TextBlock, ThinkingBlock, ToolBlock };
+export type { AskBlock, AskQuestion, AttachmentBlock, CapabilityBlock, ChatTerminal, ChatTransport, NoticeBlock, PermissionBlock, TextBlock, ThinkingBlock, ToolBlock };
 
 /** 消息领域生命周期（设计 §5.2）。 */
 export type ChatLifecycle =
@@ -54,6 +55,7 @@ export type ChatBlock =
   | PermissionBlock
   | AskBlock
   | AttachmentBlock
+  | CapabilityBlock
   | NoticeBlock
   | TerminalBlock
   | UnsupportedBlock;
@@ -68,6 +70,8 @@ export interface ChatItem {
   terminal?: ChatTerminal;
   blocks: ChatBlock[];
   client_message_id?: string;
+  content_parts?: ContentPart[];
+  capability_references?: CapabilityReference[];
   /** 官方/本地消息时间（操作行时间戳展示）。 */
   created_at?: string;
   transport: ChatTransport;

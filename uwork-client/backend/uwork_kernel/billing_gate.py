@@ -96,6 +96,17 @@ class BillingRoundMiddleware(MiddlewareBase):
         next_handler: Callable[..., Any],
     ) -> AsyncGenerator[Any, None]:
         agen = next_handler(**input_kwargs)
+        # 官方续接不再发 REPLY_START，沿用原轮登记与逐调用守卫。
+        inputs = input_kwargs.get("inputs")
+        if event_type(inputs) in ("USER_CONFIRM_RESULT", "EXTERNAL_EXECUTION_RESULT"):
+            reply_id = str(getattr(inputs, "reply_id", ""))
+            record = self._pending.get(reply_id)
+            if record is None or record.session_id != self._session_id:
+                raise BillingStopError(BILLING_PRECHECK_REQUIRED, "续接轮登记不存在")
+            self._reply_id, self._billable = reply_id, record.billable
+            async for event in self._forward_rest(reply_id, agen):
+                yield event
+            return
         # ① REPLY_START 先 yield；官方消息建立后再走预检（§8.3 时序）
         reply_id = ""
         session_id = self._session_id

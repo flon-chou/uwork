@@ -25,6 +25,7 @@ from uwork_kernel.attachment_store import (
 from uwork_kernel.chat_locks import OfficialRunLease
 from uwork_kernel.chat_send import ChatSendPayload
 from uwork_kernel.chat_store import ChatStore, DispatchRecord
+from uwork_kernel.db import tx_db
 from uwork_kernel.official_client import OfficialClientError, user_message
 
 EDIT_PAGE_LIMIT = 200
@@ -115,6 +116,59 @@ def prune_refs(
     attachments.delete_refs_for_messages(stale)
 
 
+def prune_truncated(
+    db_path: Any,
+    attachments: AttachmentStore,
+    pending: Any,
+    account_id: str,
+    session_id: str,
+    remaining_ids: set[str],
+    messages: list[Msg],
+) -> None:
+    """截断清理单入口：附件引用＋被截断轮监控/资源关联（§8.16-7）。"""
+    prune_refs(attachments, account_id, session_id, remaining_ids)
+    prune_truncated_evidence(
+        db_path, attachments, pending, account_id, session_id, remaining_ids, messages
+    )
+
+
+def prune_truncated_evidence(
+    db_path: Any,
+    attachments: AttachmentStore,
+    pending: Any,
+    account_id: str,
+    session_id: str,
+    remaining_ids: set[str],
+    messages: list[Msg],
+) -> None:
+    """截断重发：清被截断轮监控快照与仅属该轮的 tool 资源登记/授权（§8.16-7）。
+
+    只清关联与登记行，不删用户磁盘文件；其他轮监控与共享附件不受影响。
+    """
+    from uwork_kernel.grant_store import GrantStore
+
+    victims = [
+        str(m.id) for m in messages
+        if str(m.role) == "assistant" and str(m.id) not in remaining_ids
+    ]
+    for reply_id in victims:
+        if pending.get(reply_id) is not None:
+            pending.clear_monitor(reply_id)
+    grants = GrantStore(db_path)
+    for record in attachments.list_by_owner(account_id, "session", session_id):
+        if record.registration_origin != "tool":
+            continue
+        # prune_refs 已删被截断消息引用；仅属被截断轮的 tool 登记此时无引用残留。
+        if attachments.list_refs(record.attachment_id):
+            continue
+        grants.revoke_for_attachment(record.attachment_id)
+        with tx_db(db_path) as conn:
+            conn.execute(
+                "DELETE FROM business_chat_attachment WHERE attachment_id=?",
+                (record.attachment_id,),
+            )
+
+
 async def send_new(
     storage: StorageBase,
     official: Any,
@@ -124,6 +178,8 @@ async def send_new(
     record: DispatchRecord,
     agent_id: str,
     command: Any,
+    *,
+    capability_references: list[dict[str, Any]] | None = None,
 ) -> DispatchRecord:
     """官方 ``/chat/`` 重发：metadata 只带 client_message_id/operation/target。
 
@@ -134,8 +190,14 @@ async def send_new(
         attachment_meta_of(attachments, account_id, aid)
         for aid in command.payload.attachment_ids
     ]
-    message, block_ids = user_message(command.client_message_id, command.payload.text, metas)
+    message, block_ids = user_message(
+        command.client_message_id, command.payload.text, metas,
+        content_parts=[p.model_dump() for p in command.payload.content_parts]
+        if command.payload.content_parts is not None else None,
+        capability_references=capability_references,
+    )
     message["metadata"] = {
+        **message["metadata"],
         "client_message_id": command.client_message_id,
         "operation": "edit_resend",
         "target_message_id": command.target_message_id,

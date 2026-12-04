@@ -14,11 +14,13 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from uwork_kernel.db import tx_db
 
@@ -26,7 +28,7 @@ _PENDING_COLUMNS = (
     "reply_id, session_id, space_id, model_id, billable, batch_state,"
     " admission_status, rejection_code, run_state, stop_reason, expires_at,"
     " local_version, close_intent, close_finished_reason, started_at,"
-    " committed_at, terminal_at, worked_ms, segment_started_at"
+    " committed_at, terminal_at, worked_ms, segment_started_at, monitor_json"
 )
 
 # 恢复/封账视为终态的 run_state（设计 §11.4：admission_rejected 不重复预检）。
@@ -60,6 +62,7 @@ class PendingReplyRecord:
     terminal_at: str | None
     worked_ms: int
     segment_started_at: str | None
+    monitor_json: str | None = None
 
 
 class _Unset:
@@ -93,6 +96,7 @@ def _record_from_row(row: tuple[object, ...]) -> PendingReplyRecord:
         terminal_at=row[16] if row[16] is None else str(row[16]),
         worked_ms=int(str(row[17])),
         segment_started_at=row[18] if row[18] is None else str(row[18]),
+        monitor_json=row[19] if row[19] is None else str(row[19]),
     )
 
 
@@ -123,7 +127,7 @@ class PendingReplyStore:
             conn.execute(
                 "INSERT INTO business_pending_reply (" + _PENDING_COLUMNS + ") VALUES"
                 " (?, ?, ?, ?, ?, ?, ?, NULL, 'running', NULL, ?, 1, NULL, NULL, ?,"
-                " NULL, NULL, 0, NULL) ON CONFLICT(reply_id) DO NOTHING",
+                " NULL, NULL, 0, NULL, NULL) ON CONFLICT(reply_id) DO NOTHING",
                 (
                     reply_id,
                     session_id,
@@ -171,6 +175,59 @@ class PendingReplyStore:
     def get(self, reply_id: str) -> PendingReplyRecord | None:
         with tx_db(self._db_path) as conn:
             return self._read(conn, reply_id)
+
+    def list_session(self, session_id: str, reply_ids: list[str]) -> list[PendingReplyRecord]:
+        """只读当前历史页关联轮，包含终态，不全量加载会话监控。"""
+        if not reply_ids:
+            return []
+        with tx_db(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT " + _PENDING_COLUMNS + " FROM business_pending_reply"
+                " WHERE session_id=? AND reply_id IN (" + ",".join("?" for _ in reply_ids)
+                + ") ORDER BY started_at, reply_id", (session_id, *reply_ids),
+            ).fetchall()
+        return [_record_from_row(row) for row in rows]
+
+    def update_monitor(self, reply_id: str,
+                       change: Callable[[dict[str, Any]], None]) -> PendingReplyRecord:
+        """事务内基于最新快照归并；事实允许补齐，绝不改写轮终态。"""
+        with tx_db(self._db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = self._read(conn, reply_id)
+            if current is None:
+                raise PendingReplyStateError(f"pending 不存在：{reply_id}")
+            monitor = json.loads(current.monitor_json) if current.monitor_json else {
+                "schema_version": 1, "capability_references": [], "capabilities": [],
+                "tasks": [], "calls": [], "resources": [], "summary": None, "coverage": [],
+            }
+            before = json.dumps(monitor, sort_keys=True, ensure_ascii=False)
+            change(monitor)
+            after = json.dumps(monitor, sort_keys=True, ensure_ascii=False)
+            if current.monitor_json is None or after != before:
+                conn.execute(
+                    "UPDATE business_pending_reply SET monitor_json=?,"
+                    " local_version=local_version+1 WHERE reply_id=? AND local_version=?",
+                    (after, reply_id, current.local_version),
+                )
+            result = self._read(conn, reply_id)
+            assert result is not None
+            return result
+
+    def clear_monitor(self, reply_id: str) -> PendingReplyRecord:
+        """编辑截断：清被截断轮监控快照（不删用户文件）；无快照零改动。"""
+        with tx_db(self._db_path) as conn:
+            current = self._read(conn, reply_id)
+            if current is None:
+                raise PendingReplyStateError(f"pending 不存在：{reply_id}")
+            if current.monitor_json is not None:
+                conn.execute(
+                    "UPDATE business_pending_reply SET monitor_json=NULL,"
+                    " local_version=local_version+1 WHERE reply_id=?",
+                    (reply_id,),
+                )
+            result = self._read(conn, reply_id)
+            assert result is not None
+            return result
 
     def list_nonterminal(self) -> list[PendingReplyRecord]:
         """恢复扫描口径：排除 terminal 与 admission_rejected（设计 §11.4）。"""

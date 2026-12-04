@@ -1,0 +1,16 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:2:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.1 [39m[90m/Users/flonchou/Code/GitCode/uwork/uwork-client/frontend[39m
+
+[90mstderr[2m | src/renderer/src/pages/__tests__/Chat.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/pages/__tests__/Chat.test.tsx [2m([22m[2m41 tests[22m[2m)[22m[33m 3323[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m41 passed[39m[22m[90m (41)[39m
+[2m   Start at [22m 19:07:02
+[2m   Duration [22m 4.48s[2m (tests 75%, import 19%, environment 4%, setup 1%, transform 1%)[22m
+

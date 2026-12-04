@@ -12,6 +12,8 @@
 */
 
 import { createHash } from "node:crypto";
+import { parseContentParts, type ContentPart, type CapabilityReference, type MonitorRound } from "../shared/chat-capabilities";
+import { projectMonitorRound, projectMonitorRounds, projectReference } from "./chat-monitor-projection";
 import {
   askQuestionsOf,
   maskedToolInputSummary,
@@ -29,7 +31,7 @@ function sha256Hex(text: string): string {
 
 /** renderer 安全块形状（Task 12 reducer 消费；ADR-022 消费方自持类型）。 */
 export interface SafeBlock {
-  type: "text" | "thinking" | "tool" | "permission" | "attachment" | "ask";
+  type: "text" | "thinking" | "tool" | "permission" | "attachment" | "ask" | "capability";
   id: string;
   [key: string]: unknown;
 }
@@ -39,6 +41,8 @@ export interface SafeMessage {
   role: string;
   blocks: SafeBlock[];
   client_message_id?: string;
+  content_parts?: ContentPart[];
+  capability_references?: CapabilityReference[];
   lifecycle?: string;
   /** 官方消息时间（操作行时间戳展示用）。 */
   created_at?: string;
@@ -59,6 +63,7 @@ export interface SafeSnapshot {
   lifecycle: string;
   status?: unknown;
   current_round?: unknown;
+  rounds?: MonitorRound[];
   messages?: SafeMessage[];
   attachments?: Array<Record<string, unknown>>;
   attachment_refs?: Array<Record<string, unknown>>;
@@ -68,6 +73,7 @@ export interface SafeSnapshot {
 /** 附件安全元数据白名单（§7.3：real_path/device_id/file_identity 不出 main）。 */
 const ATTACHMENT_SAFE_FIELDS = [
   "attachment_id", "name", "size", "mime", "status", "added_at", "availability", "preview_kind",
+  "registration_origin", "entry_kind",
 ] as const;
 
 function safeAttachment(record: unknown): Record<string, unknown> | null {
@@ -256,10 +262,29 @@ function projectMessage(
   const replyId = typeof message.id === "string" ? message.id : "";
   const metadata = (typeof message.metadata === "object" && message.metadata !== null
     ? message.metadata : {}) as Record<string, unknown>;
+  const parts = role === "user" ? parseContentParts(metadata.content_parts) : null;
+  const references = Array.isArray(metadata.capability_references)
+    ? metadata.capability_references.map(projectReference).filter((ref): ref is CapabilityReference => ref !== null)
+    : [];
   const blocks: SafeBlock[] = [];
   const calls = new Map<string, Record<string, unknown>>();
   const results = new Map<string, Record<string, unknown>>();
   const slots: Array<{ kind: "block"; block: SafeBlock } | { kind: "call"; id: string }> = [];
+  if (parts !== null) {
+    const refById = new Map(references.map((ref) => [ref.capability_id, ref]));
+    parts.forEach((part, index) => {
+      if (part.type === "text") {
+        if (part.text !== "") slots.push({ kind: "block", block: { type: "text", id: `part_${index}`, markdown: part.text, stream_state: "done" } });
+        return;
+      }
+      const ref = refById.get(part.capability_id);
+      slots.push({ kind: "block", block: {
+        type: "capability", id: `cap_${part.capability_id}`, capability_id: part.capability_id,
+        kind: part.kind, display_name: ref?.display_name ?? part.capability_id,
+        icon_key: ref?.icon_key ?? "", version: ref?.version ?? "",
+      } });
+    });
+  }
   for (const item of message.content) {
     if (typeof item !== "object" || item === null) continue;
     const block = item as Record<string, unknown>;
@@ -279,7 +304,9 @@ function projectMessage(
       if (attachmentBlock !== null) slots.push({ kind: "block", block: attachmentBlock });
       continue; // 附件块不按普通文本块投递
     }
-    if (block.type === "text") slots.push({ kind: "block", block: textBlock(block) });
+    if (block.type === "text") {
+      if (parts === null) slots.push({ kind: "block", block: textBlock(block) });
+    }
     else if (block.type === "thinking") slots.push({ kind: "block", block: thinkingBlock(block) });
     // 其余未知块类型不外发原始报文
   }
@@ -292,6 +319,10 @@ function projectMessage(
     blocks.push(slot.block);
   }
   const safe: SafeMessage = { message_id: message.id, role, blocks };
+  if (parts !== null) {
+    safe.content_parts = parts;
+    safe.capability_references = references;
+  }
   if (typeof metadata.client_message_id === "string") safe.client_message_id = metadata.client_message_id;
   if (typeof message.created_at === "string" && message.created_at !== "") {
     safe.created_at = message.created_at;
@@ -368,6 +399,7 @@ export function projectSnapshotForRenderer(raw: unknown): SafeSnapshot {
   if (typeof source.reply_id === "string" || source.reply_id === null) safe.reply_id = source.reply_id;
   if (source.status !== undefined) safe.status = source.status;
   if (source.current_round !== undefined) safe.current_round = source.current_round;
+  safe.rounds = projectMonitorRounds(source.rounds);
   if (Array.isArray(source.attachment_refs)) safe.attachment_refs = source.attachment_refs;
   return safe;
 }
@@ -387,5 +419,6 @@ export function projectHistoryForRenderer(raw: unknown): Record<string, unknown>
       .filter((message): message is SafeMessage => message !== null),
     event_cursor: source.event_cursor,
     has_more: source.has_more === true,
+    rounds: projectMonitorRounds(source.rounds),
   };
 }

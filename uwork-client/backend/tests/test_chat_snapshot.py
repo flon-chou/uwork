@@ -292,7 +292,9 @@ async def test_snapshot_billable_round_reports_syncing_without_cloud_call(
     official = StubOfficial()
     _pending(tmp_path, "reply-cloud", billable=True, batch_state="yes")
     snapshot = await _snapshot_service(tmp_path, official).snapshot(SESSION)
-    assert snapshot["current_round"] == {"reply_id": "reply-cloud", "state": "syncing"}
+    assert snapshot["current_round"]["reply_id"] == "reply-cloud"
+    assert snapshot["current_round"]["state"] == "syncing"
+    assert snapshot["current_round"]["monitor"] is None
     assert official.cloud_calls == 0
 
 
@@ -597,7 +599,7 @@ def test_router_registers_task5_and_task6_endpoints(
     assert snapshot.json()["session_id"] == SESSION
     history = client.get(f"/v1/chat/{SESSION}/history", params={"limit": 5})
     assert history.status_code == 200
-    assert set(history.json().keys()) == {"messages", "event_cursor", "has_more"}
+    assert set(history.json().keys()) == {"messages", "event_cursor", "has_more", "rounds"}
     switch = client.patch(f"/v1/sessions/{SESSION}/model", json={"model_id": "qwen-flash"})
     assert switch.status_code == 200 and switch.json()["status"] == "applied"
     assert client.post(f"/v1/chat/{SESSION}/round", json={"model_id": "m"}).status_code == 404

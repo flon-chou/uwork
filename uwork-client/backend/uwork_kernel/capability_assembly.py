@@ -114,8 +114,11 @@ class AssemblyInput:
 
     def installed_dirs(self, kind: str) -> dict[str, Path]:
         """物理安装面（设备级＋账号级同 ID 时设备级在前，§3.1.1/§3.9）。"""
-        marker = "SKILL.md" if kind == "skill" else "connector.json"
-        subdir = "skills" if kind == "skill" else "connectors"
+        subdir, marker = {
+            "skill": ("skills", "SKILL.md"),
+            "plugin": ("plugins", "plugin.json"),
+            "connector": ("connectors", "connector.json"),
+        }[kind]
         found: dict[str, Path] = {}
         for base in (self.data_root, self.account_dir):
             root = base / "capabilities" / subdir
@@ -127,7 +130,7 @@ class AssemblyInput:
 
     def installed_capability(self, capability_id: str) -> tuple[str, Path] | None:
         """能力安装实体（装配前校验/启用面共用）；未安装返回 None。"""
-        for kind in ("skill", "connector"):
+        for kind in ("skill", "plugin", "connector"):
             directory = self.installed_dirs(kind).get(capability_id)
             if directory is not None:
                 return kind, directory
@@ -145,7 +148,8 @@ class AssemblyInput:
 
         不回退云端代理执行——整轮装配拒绝（含其余已装项也不输出）。
         """
-        installed = {**self.installed_dirs("skill"), **self.installed_dirs("connector")}
+        installed = {cid for kind in ("skill", "plugin", "connector")
+                     for cid in self.installed_dirs(kind)}
         missing = [cid for cid in self.enabled_ids()
                    if cid not in installed
                    and (self._allowed is None or cid in self._allowed)]
@@ -275,7 +279,8 @@ def build_enable_disable_router(assembly: AssemblyInput, *,
             raise AssemblyError(
                 PREFERENCE_SYNC_FAILED, f"启停写云端单源失败：{exc}") from exc
         # 读取时按未安装/已失效收敛（§3.18 D11；仅本地缓存，不回写云端——其他设备不受影响）
-        installed = assembly.installed_dirs("skill") | assembly.installed_dirs("connector")
+        installed = {cid for kind in ("skill", "plugin", "connector")
+                     for cid in assembly.installed_dirs(kind)}
         kept = [cid for cid in enabled_of(result) if cid in installed]
         dropped = [cid for cid in enabled_of(result) if cid not in kept]
         converged = {**result, "enabled_capability_ids": kept,

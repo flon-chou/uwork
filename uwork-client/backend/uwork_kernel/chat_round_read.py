@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from uwork_kernel.billing_round import CloudRoundUnavailable
+from uwork_kernel.chat_monitor import monitor_view
 from uwork_kernel.pending_reply_store import PendingReplyRecord, PendingReplyStore
 
 # 云端批次状态 → RoundSummary.status 值域收敛（§2.3：closed/stopped/expired 均 closed）
@@ -74,7 +75,7 @@ class RoundReadService:
             cloud_round = None  # R-15：404 存在性未知，轮读是读操作——syncing 即可
         if cloud_round is None:
             return _syncing_shape(record)
-        return _cloud_shape(reply_id, cloud_round)
+        return {**_cloud_shape(reply_id, cloud_round), **monitor_view(record)}
 
 
 def _local_shape(record: PendingReplyRecord, status: str) -> dict[str, Any]:
@@ -84,6 +85,7 @@ def _local_shape(record: PendingReplyRecord, status: str) -> dict[str, Any]:
     running 轮附当前段起点供 live 合成；终态段起点为 NULL、累计值定格。
     """
     view: dict[str, Any] = {
+        **monitor_view(record),
         "reply_id": record.reply_id,
         "status": status,
         "state_version": record.local_version,

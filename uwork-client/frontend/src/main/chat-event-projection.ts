@@ -9,6 +9,7 @@ CUSTOM / error stack+cause 不进入 renderer。
 
 import { createHash } from "node:crypto";
 import type { StreamEvent } from "../shared/chat-events";
+import { projectMonitorRound } from "./chat-monitor-projection";
 
 /** 工具临时状态：tool_call_id → 名称与原始输入（main 内存态，不投影）；
  * plus 工具结果正文累积缓冲（2026-12-01 整改轮：TEXT delta 累积，随结果摘要发出，字节上限）。 */
@@ -276,6 +277,12 @@ export function askQuestionsOf(rawInput: string): Array<{
  */
 export function projectRendererEvent(raw: StreamEvent, state: ProjectionState): StreamEvent[] {
   const type = raw.type;
+  if (type === "CUSTOM:chat_monitor_updated") {
+    const round = projectMonitorRound(raw.value);
+    return round ? [{ type, reply_id: round.reply_id, value: round }] : [];
+  }
+  // state_updated 含权限上下文且没有 reply_id，不透传也不绑定可见轮。
+  if (type === "CUSTOM:state_updated") return [];
 
   // —— 原始工具输入路径：只入临时状态，绝不外发 ——
   if (type === "TOOL_CALL_DELTA") {

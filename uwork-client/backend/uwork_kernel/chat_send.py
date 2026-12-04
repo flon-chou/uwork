@@ -17,6 +17,12 @@ from uwork_kernel.attachment_store import (
     attachment_meta_of,
     fill_refs_by_block_ids,
 )
+from uwork_kernel.capability_references import (
+    ContentPart,
+    ReferenceDirectory,
+    ReferenceError,
+    validate_parts,
+)
 from uwork_kernel.chat_store import (
     ChatDispatchConflict,
     ChatStore,
@@ -45,6 +51,7 @@ class ChatSendPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str
+    content_parts: list[ContentPart] | None = None
     model_id: str = Field(min_length=1)
     space_id: str | None = None
     attachment_ids: list[str] = Field(default_factory=list, max_length=50)
@@ -62,6 +69,16 @@ class SendCommand(BaseModel):
     payload: ChatSendPayload
 
 
+async def validate_references(directory: ReferenceDirectory | None,
+                              payload: ChatSendPayload) -> list[dict[str, Any]]:
+    validate_parts(payload.text, payload.content_parts)
+    if not any(part.type == "capability" for part in payload.content_parts or []):
+        return []
+    if directory is None:
+        raise ReferenceError("CAPABILITY_ASSEMBLY_FAILED", "能力目录尚未就绪")
+    return await directory.validate(payload.content_parts)
+
+
 def draft_workspace_id(account_id: str, draft_id: str) -> str:
     return "uwdraft_" + hashlib.sha256(f"{account_id}:{draft_id}".encode()).hexdigest()[:32]
 
@@ -77,6 +94,7 @@ class ChatSendService:
         official: Any,
         spaces: Any,
         model_config: Any,
+        references: ReferenceDirectory | None = None,
     ) -> None:
         self._account_id = account_id
         self._db_path = db_path
@@ -85,6 +103,7 @@ class ChatSendService:
         self._official = official
         self._spaces = spaces
         self._models = model_config
+        self._references = references
         self._locks: dict[str, asyncio.Lock] = {}
 
     async def send(self, command: SendCommand) -> DispatchRecord:
@@ -117,6 +136,7 @@ class ChatSendService:
                 self._require_account(record)
                 if record.status in ("accepted", "unknown", "dispatching"):
                     return record
+            await validate_references(self._references, command.payload)
             if record.owner_type == "draft":
                 self._validate_attachments(record.owner_id, command.payload.attachment_ids)
             return await self._dispatch(record, command.payload)
@@ -229,7 +249,13 @@ class ChatSendService:
             attachment_meta_of(self._attachments, self._account_id, attachment_id)
             for attachment_id in attached_ids
         ]
-        message, block_ids = user_message(record.client_message_id, payload.text, metas)
+        snapshots = await validate_references(self._references, payload)
+        message, block_ids = user_message(
+            record.client_message_id, payload.text, metas,
+            content_parts=[p.model_dump() for p in payload.content_parts]
+            if payload.content_parts is not None else None,
+            capability_references=snapshots,
+        )
         for attachment_id in attached_ids:
             self._attachments.add_ref(
                 self._account_id,

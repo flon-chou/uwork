@@ -4,6 +4,8 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { contentText, type ContentPart } from "../../../../shared/chat-capabilities";
+import { resetDraftMemory } from "../Chat";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +34,7 @@ interface ChatHarness {
 
 function stubChat(overrides: {
   snapshot?: unknown; send?: unknown; history?: unknown; setModel?: unknown; setPermissionMode?: unknown;
+  getRound?: unknown;
 } = {}): ChatHarness {
   const listeners = new Set<(envelope: StreamEnvelope) => void>();
   const chat: Record<string, ReturnType<typeof vi.fn>> = {
@@ -48,7 +51,7 @@ function stubChat(overrides: {
     attachReady: vi.fn().mockResolvedValue({ ok: true, count: 0 }),
     close: vi.fn().mockResolvedValue({ ok: true }),
     interrupt: vi.fn().mockResolvedValue({ status: 200, body: {} }),
-    getRound: vi.fn().mockResolvedValue({ status: 404, body: { detail: "none" } }),
+    getRound: (overrides.getRound as ReturnType<typeof vi.fn>) ?? vi.fn().mockResolvedValue({ status: 404, body: { detail: "none" } }),
     resume: vi.fn().mockResolvedValue({ status: 200, body: { status: "dispatched", reply_id: "r1" } }),
     reconcile: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     pendingDispatches: vi.fn().mockResolvedValue({ status: 200, body: { dispatches: [] } }),
@@ -130,9 +133,9 @@ function LocationProbe(): React.ReactNode {
   return <div data-testid="location">{location.pathname}</div>;
 }
 
-function renderWorkspace(initialEntries: string[]): { queryClient: QueryClient } {
+function renderWorkspace(initialEntries: string[]): { queryClient: QueryClient; unmount: () => void } {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const utils = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={initialEntries}>
         <Routes>
@@ -142,7 +145,7 @@ function renderWorkspace(initialEntries: string[]): { queryClient: QueryClient }
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { queryClient };
+  return { queryClient, unmount: () => utils.unmount() };
 }
 
 function envelope(sessionId: string, streamId: string, seq: number, event: StreamEnvelope["event"]): StreamEnvelope {
@@ -163,19 +166,21 @@ function lastCmid(stub: ChatHarness): string {
 
 /** 经输入区发送一条消息，返回本次 client_message_id（dispatch_started 挂接占位用）。 */
 async function sendFirst(stub: ChatHarness, text: string): Promise<string> {
-  const input = screen.getByPlaceholderText("输入问题或任务");
+  const input = screen.getByRole("textbox");
   await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-a"));
-  fireEvent.change(input, { target: { value: text } });
+  await userEvent.type(input, text);
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() => expect(stub.chat.send).toHaveBeenCalledTimes(1));
   return lastCmid(stub);
 }
 
 beforeEach(() => {
+  resetDraftMemory();
   authStore.set({ accountId: "account-a", email: "a@example.com" });
 });
 
 afterEach(() => {
+  resetDraftMemory();
   authStore.set(null);
   vi.unstubAllGlobals();
 });
@@ -186,7 +191,7 @@ describe("Chat 会话工作台（新桥）", () => {
     renderWorkspace(["/chat"]);
     expect(screen.getByLabelText("新会话空态")).toBeInTheDocument();
     expect(screen.getByText("试试这样开始")).toBeInTheDocument();
-    expect(await screen.findByPlaceholderText("输入问题或任务")).toBeEnabled();
+    expect(await screen.findByRole("textbox")).toBeEnabled();
     expect(document.querySelector(".uw-chat-empty-page")).not.toBeNull();
     // 七轮反馈 R7：空态不渲染会话标题行，窗口拖拽改由顶缘透明条承担
     expect(document.querySelector(".uw-chat-head")).toBeNull();
@@ -387,7 +392,7 @@ describe("Chat 会话工作台（新桥）", () => {
     const slot = document.querySelector(".uw-chat-hitl-slot");
     expect(slot).not.toBeNull();
     expect(slot?.contains(screen.getByRole("region", { name: "权限确认" }))).toBe(true);
-    expect(screen.getByPlaceholderText("输入问题或任务")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
     const composerRoot = document.querySelector(".uw-chat-composer") as HTMLElement;
     expect(slot!.compareDocumentPosition(composerRoot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // 打断入口保留
@@ -584,7 +589,7 @@ describe("Chat 会话工作台（新桥）", () => {
     const stub = stubChat();
     renderWorkspace(["/chat"]);
     fireEvent.click(await screen.findByText("把这份通知改写为正式公文口径"));
-    expect(screen.getByPlaceholderText("输入问题或任务")).toHaveValue("把这份通知改写为正式公文口径");
+    expect(screen.getByRole("textbox")).toHaveTextContent("把这份通知改写为正式公文口径");
     expect(stub.chat.send).not.toHaveBeenCalled();
   });
 
@@ -592,9 +597,9 @@ describe("Chat 会话工作台（新桥）", () => {
     const stub = stubChat();
     stub.settings.models.mockResolvedValue({ overlay_available: true, models: [] });
     renderWorkspace(["/chat"]);
-    const input = await screen.findByPlaceholderText("输入问题或任务");
+    const input = await screen.findByRole("textbox");
     await waitFor(() => expect(screen.getAllByRole("button", { name: "暂无可用模型" })[0]).toBeDisabled());
-    fireEvent.change(input, { target: { value: "首条消息" } });
+    await userEvent.type(input, "首条消息");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(stub.chat.send).not.toHaveBeenCalled();
     await screen.findAllByText(/暂无可用模型/); // 模型选择器＋输入区内联提示双命中
@@ -603,9 +608,9 @@ describe("Chat 会话工作台（新桥）", () => {
   it("草稿首轮发送走内核新载荷并 replace 进入会话路由", async () => {
     const stub = stubChat();
     renderWorkspace(["/chat"]);
-    const input = await screen.findByPlaceholderText("输入问题或任务");
+    const input = await screen.findByRole("textbox");
     await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-a"));
-    fireEvent.change(input, { target: { value: "首条消息" } });
+    await userEvent.type(input, "首条消息");
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(stub.chat.send).toHaveBeenCalledTimes(1));
     const payload = stub.chat.send.mock.calls[0]?.[0] as Record<string, unknown>;
@@ -624,9 +629,9 @@ describe("Chat 会话工作台（新桥）", () => {
       }),
     });
     renderWorkspace(["/chat"]);
-    const input = await screen.findByPlaceholderText("输入问题或任务");
+    const input = await screen.findByRole("textbox");
     await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-a"));
-    fireEvent.change(input, { target: { value: "可能已发送" } });
+    await userEvent.type(input, "可能已发送");
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(stub.chat.send).toHaveBeenCalledTimes(1));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
@@ -684,8 +689,8 @@ describe("Chat 会话工作台（新桥）", () => {
     await userEvent.click(await screen.findByRole("option", { name: /我的自定义模型/ }));
 
     await waitFor(() => expect(stub.settings.setLastModel).toHaveBeenCalledWith("byok:m1"));
-    const input = screen.getByPlaceholderText("输入问题或任务");
-    fireEvent.change(input, { target: { value: "继续发送" } });
+    const input = screen.getByRole("textbox");
+    await userEvent.type(input, "继续发送");
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(stub.chat.send).toHaveBeenCalledTimes(1));
     expect(stub.chat.send.mock.calls[0]?.[0]).toMatchObject({ payload: { model_id: "byok:m1" } });
@@ -1011,5 +1016,143 @@ describe("fix-f1：权限卡按请求派生与快照 lifecycle", () => {
     expect(await screen.findByText("历史回答正文")).toBeInTheDocument();
     await waitFor(() => expect(statusLabel()).toBeNull()); // 空闲：状态图标不渲染
     expect(screen.queryByRole("button", { name: "打断当前轮" })).toBeNull();
+  });
+});
+
+describe("修正轮回归（B-1/S-1/S-5）", () => {
+  afterEach(() => {
+    authStore.set(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("B-1 尾随空白消息：payload.text 与 content_parts 同源且可发送", async () => {
+    const stub = stubChat();
+    renderWorkspace(["/chat"]);
+    const input = await screen.findByRole("textbox");
+    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-a"));
+    await userEvent.type(input, "尾随空白 ");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(stub.chat.send).toHaveBeenCalledTimes(1));
+    const payload = (stub.chat.send.mock.calls[0][0] as {
+      payload: { text: string; content_parts?: ContentPart[] };
+    }).payload;
+    expect(payload.text).toBe("尾随空白");
+    expect(contentText(payload.content_parts ?? [])).toBe(payload.text);
+  });
+
+  it("S-1 先失败后成功：受理清理只判本次 cmid 占位，输入框清空", async () => {
+    const send = vi.fn()
+      .mockResolvedValueOnce({ status: 422, body: { detail: "reference invalid" } })
+      .mockResolvedValue({ status: 200, body: { status: "accepted", session_id: "s-new", agent_id: "agent-new" } });
+    const stub = stubChat({ send });
+    renderWorkspace(["/chat"]);
+    const input = await screen.findByRole("textbox");
+    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-a"));
+    await userEvent.type(input, "第一次");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("第一次"));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    const retryInput = screen.getByRole("textbox");
+    await userEvent.type(retryInput, "第二次");
+    expect(screen.getByRole("button", { name: "发送" })).toBeEnabled();
+    fireEvent.keyDown(retryInput, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    const cmid2 = (send.mock.calls[1][0] as { client_message_id: string }).client_message_id;
+    act(() => {
+      stub.emit(envelope("s-new", "st-1", 1, {
+        type: "CUSTOM:chat_dispatch_started", value: { client_message_id: cmid2, reply_id: "r2" },
+      }));
+      stub.emit(envelope("s-new", "st-1", 2, { type: "REPLY_END", reply_id: "r2", finished_reason: "completed" }));
+    });
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent(""));
+  });
+
+  it("S-5 有监控但 summary=null：不得把中间正文当模型总结", async () => {
+    const snapshot = {
+      status: 200,
+      body: {
+        ...SESSION_SNAPSHOT.body,
+        rounds: [{
+          session_id: "s-chat-1", reply_id: "a-1", local_version: 2, run_state: "terminal",
+          monitor: {
+            schema_version: 1, capability_references: [], capabilities: [], tasks: [],
+            resources: [], summary: null, coverage: [],
+          },
+        }],
+      },
+    };
+    stubChat({ snapshot: vi.fn().mockResolvedValue(snapshot) });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    expect(await screen.findByLabelText("当前任务监控")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("暂无总结")).toBeInTheDocument());
+    expect(screen.queryByText("模型总结")).toBeNull();
+  });
+});
+
+describe("修正轮 2：D7 跨页草稿保留", () => {
+  afterEach(() => {
+    authStore.set(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("D7 跨页导航（卸载/回页）保留 owner 草稿，不落盘", async () => {
+    authStore.set({ accountId: "account-a", email: "a@example.com" });
+    stubChat();
+    const first = renderWorkspace(["/chat"]);
+    const input = await screen.findByRole("textbox");
+    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-a"));
+    await userEvent.type(input, "跨页草稿");
+    first.unmount();
+    renderWorkspace(["/chat"]);
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveTextContent("跨页草稿"));
+  });
+});
+
+describe("修正轮 3：D8 live 总结同轴", () => {
+  afterEach(() => {
+    resetDraftMemory();
+    authStore.set(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("D8 live 流式块 ID 与 summary 模型块 ID 不同轴时仍显示模型总结", async () => {
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue({
+        ...SESSION_SNAPSHOT,
+        body: { ...SESSION_SNAPSHOT.body, lifecycle: "running" },
+      }),
+      getRound: vi.fn().mockResolvedValue({
+        status: 200,
+        body: {
+          session_id: "s-chat-1", reply_id: "a-1", local_version: 9, run_state: "terminal",
+          monitor: {
+            schema_version: 1, capability_references: [], capabilities: [], tasks: [], calls: [],
+            resources: [], coverage: [],
+            summary: { message_id: "a-1", block_ids: ["model-block-id"], kind: "model_final" },
+          },
+        },
+      }),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
+    act(() => {
+      stub.emit(envelope("s-chat-1", "st-1", 1, {
+        type: "TEXT_BLOCK_START", reply_id: "a-1", block_id: "stream-block-id",
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 2, {
+        type: "TEXT_BLOCK_DELTA", reply_id: "a-1", block_id: "stream-block-id", delta: "流式最终结论",
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 3, {
+        type: "TEXT_BLOCK_END", reply_id: "a-1", block_id: "stream-block-id",
+      }));
+      stub.emit(envelope("s-chat-1", "st-1", 4, {
+        type: "REPLY_END", reply_id: "a-1", finished_reason: "completed",
+      }));
+    });
+    await waitFor(() => expect(screen.queryByLabelText("当前任务监控")).not.toBeNull());
+    await waitFor(() => expect(screen.getByText("模型总结")).toBeInTheDocument());
+    expect(screen.getAllByText(/流式最终结论/).length).toBeGreaterThanOrEqual(1);
   });
 });

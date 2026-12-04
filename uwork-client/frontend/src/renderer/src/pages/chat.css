@@ -123,13 +123,26 @@ html[data-uw-font-size="large"] .uw-chat {
 }
 .uw-chat-body-draft {
   display: flex;
-  align-items: center;
+  /* U7：safe center——簇高于可用高度时退顶对齐，配合 overflow 滚动不裁切。 */
+  align-items: safe center;
   justify-content: center;
+  overflow-y: auto;
 }
 .uw-chat-body-draft .uw-chat-col {
   width: 100%;
   height: auto;
   flex: none;
+}
+/* U7：修正轮 2 的 .uw-chat-main 通高＋列 flex:1 使空态整簇贴顶；
+   draft 态 main/列恢复内容高，整簇在消息列（无右列时即工作区）内垂直居中。 */
+.uw-chat-body-draft .uw-chat-main {
+  flex: none;
+  height: auto;
+  width: 100%;
+}
+.uw-chat-body-draft .uw-chat-main > .uw-chat-col {
+  flex: none;
+  height: auto;
 }
 
 /* 空态整页（2026-12-01 五轮重排）：壁纸铺满整页内容区（含输入卡背后）＋中性遮罩；
@@ -890,5 +903,149 @@ html[data-uw-font-size="large"] .uw-chat {
   .uw-chat-body {
     padding-left: var(--uw-space-2);
     padding-right: var(--uw-space-2);
+  }
+}
+
+/* 当前任务监控（US-CLI-71）：聊天工作区内通高右列；输入框只属消息列；
+   无面板时保持原 860px 居中阅读列（U1/U2/U5 布局契约）。 */
+.uw-chat-body.has-monitor {
+  display: flex;
+  align-items: stretch;
+  gap: var(--uw-space-2);
+}
+.uw-chat-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+}
+.uw-chat-body.has-monitor .uw-chat-col {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+.uw-chat-main > .uw-chat-col {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+.uw-monitor {
+  width: 280px;
+  flex: none;
+  overflow-y: auto;
+  padding: var(--uw-space-2) var(--uw-space-3);
+  border-left: 1px solid var(--uw-border-divider);
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+}
+.uw-monitor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.uw-monitor-select {
+  min-width: 96px;
+}
+.uw-monitor-zones {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+}
+.uw-monitor-zone-title {
+  display: block;
+  margin-bottom: 4px;
+  font-size: var(--uw-text-xs);
+}
+.uw-monitor-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.uw-monitor-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--uw-text-md);
+}
+.uw-monitor-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.uw-monitor-row:hover:not(:disabled) {
+  background: var(--uw-hover-brand);
+}
+.uw-monitor-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.uw-monitor-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uw-monitor-row-note {
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-xs);
+  white-space: nowrap;
+}
+.uw-monitor-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--uw-text-md);
+  white-space: pre-wrap;
+}
+.uw-monitor-coverage {
+  display: block;
+  font-size: var(--uw-text-xs);
+}
+.uw-monitor-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.uw-monitor-retry {
+  border: none;
+  background: transparent;
+  color: var(--uw-brand-mark);
+  cursor: pointer;
+  font: inherit;
+}
+.uw-monitor-toggle {
+  margin-left: auto;
+}
+@container (max-width: 900px) {
+  .uw-monitor {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 5;
+    background: var(--uw-bg-container);
+    box-shadow: var(--uw-shadow-md);
+  }
+  .uw-chat-body {
+    position: relative;
   }
 }

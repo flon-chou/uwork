@@ -1,0 +1,6 @@
+$ tsc --noEmit
+TYPECHECK_EXIT=0
+All checks passed!
+RUFF_EXIT=0
+Success: no issues found in 90 source files
+MYPY_EXIT=0

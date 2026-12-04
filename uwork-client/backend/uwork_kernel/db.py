@@ -10,8 +10,8 @@ _SCHEMA_PATH = Path(__file__).parent / "schema" / "local_schema.sql"
 # 聊天执行域在 local_schema.sql 中的标记段（唯一登记：软件设计 §2.7.2）。
 _CHAT_SECTION_START = "-- >>> 聊天执行域"
 _CHAT_SECTION_END = "-- <<< 聊天执行域结束"
-# 聊天执行域 schema 门版本：>=2 的既有账号库直接返回，不重放迁移。
-_CHAT_SCHEMA_VERSION = 2
+# 聊天执行域 schema 门版本：既有 v2 库只加监控/资源三列，不重放旧迁移。
+_CHAT_SCHEMA_VERSION = 3
 # 旧形状 business_pending_reply 迁移期的临时表名。
 _LEGACY_PENDING_TABLE = "business_pending_reply_legacy"
 
@@ -75,7 +75,8 @@ def ensure_custom_model_table(db_path: Path) -> None:
 def ensure_chat_schema(db_path: Path) -> None:
     """聊天执行域 schema 门（软件设计 §2.7.2 一次性迁移；db.py 唯一实现）。
 
-    - ``PRAGMA user_version>=2`` 直接返回：既有账号库不重放整段 schema；
+    - ``PRAGMA user_version>=3`` 直接返回：既有账号库不重放整段 schema；
+    - v2 库仅补 monitor_json/registration_origin/entry_kind 后置版本 3；
     - 新库/旧库（user_version<2）在单个事务内完成：
       ① 幂等补建聊天执行域五张表（新装库已由整段脚本建好，此处为 no-op）；
       ② 旧形状 ``business_pending_reply`` 重命名→按终态映射复制→删旧表
@@ -98,17 +99,33 @@ def ensure_chat_schema(db_path: Path) -> None:
         statements = _chat_domain_statements()
         conn.execute("BEGIN IMMEDIATE")
         try:
-            _rename_legacy_pending_reply(conn)
-            for statement in statements:
-                conn.execute(statement)
-            _copy_legacy_pending_reply(conn)
-            _migrate_space_tombstones(conn)
-            _upgrade_pending_reply_v2(conn)
+            if version < 2:
+                _rename_legacy_pending_reply(conn)
+                for statement in statements:
+                    conn.execute(statement)
+                _copy_legacy_pending_reply(conn)
+                _migrate_space_tombstones(conn)
+                _upgrade_pending_reply_v2(conn)
+            _upgrade_monitor_v3(conn)
             conn.execute(f"PRAGMA user_version={_CHAT_SCHEMA_VERSION}")
         except BaseException:
             conn.rollback()
             raise
         conn.commit()
+
+
+def _upgrade_monitor_v3(conn: sqlite3.Connection) -> None:
+    """仅补设计登记的三列；旧行保留原值，监控不伪造历史。"""
+    for table, name, declaration in (
+        ("business_pending_reply", "monitor_json", "TEXT"),
+        ("business_chat_attachment", "registration_origin",
+         "TEXT NOT NULL DEFAULT 'upload' CHECK (registration_origin IN ('upload','tool'))"),
+        ("business_chat_attachment", "entry_kind",
+         "TEXT NOT NULL DEFAULT 'file' CHECK (entry_kind IN ('file','directory'))"),
+    ):
+        columns = {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")}
+        if name not in columns:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
 
 
 def _upgrade_pending_reply_v2(conn: sqlite3.Connection) -> None:

@@ -17,6 +17,7 @@ USER_CONFIRM_RESULT 只把 pending 转 submitting 并把 awaiting_permission 置
 import { AbstractChatProvider } from "@ant-design/x-sdk";
 import type { MessageInfo, SSEOutput, TransformMessage, XRequestOptions } from "@ant-design/x-sdk";
 import type { StreamEnvelope, StreamEvent } from "../../../../shared/chat-events";
+import type { CapabilityReference, ContentPart } from "../../../../shared/chat-capabilities";
 import type { AttachmentView } from "../../api";
 
 /** 消息 schema 版本（设计 §5.2；渲染层自持，ADR-022）。 */
@@ -105,6 +106,17 @@ export interface AttachmentBlock {
   status: string;
 }
 
+/** 能力引用块：发送时展示快照（ID/类型/名称/图标键/版本），不含路径与凭据。 */
+export interface CapabilityBlock {
+  type: "capability";
+  id: string;
+  capability_id: string;
+  kind: "skill" | "plugin" | "connector";
+  display_name: string;
+  icon_key: string;
+  version: string;
+}
+
 export interface NoticeBlock {
   type: "notice";
   id: string;
@@ -119,6 +131,7 @@ export type ChatBlock =
   | PermissionBlock
   | AskBlock
   | AttachmentBlock
+  | CapabilityBlock
   | NoticeBlock;
 
 // —— 执行链分段聚合（2026-12-02 七轮反馈：参考 WorkDeck 分段折叠；设计 §5.3） ——
@@ -241,6 +254,9 @@ export interface ChatMessage {
   terminal?: ChatTerminal;
   blocks: ChatBlock[];
   client_message_id?: string;
+  /** 有序正文/引用（发送与历史共用；编辑恢复据此还原词槽）。 */
+  content_parts?: ContentPart[];
+  capability_references?: CapabilityReference[];
   /** 官方消息创建时间（ISO 字符串；本地消息取发送时刻，操作行时间戳用）。 */
   created_at?: string;
   transport: ChatTransport;
@@ -259,6 +275,8 @@ export function isPermissionMode(value: unknown): value is PermissionMode {
 export interface ChatSendInput {
   client_message_id: string;
   text: string;
+  content_parts?: ContentPart[];
+  capabilityReferences?: CapabilityReference[];
   modelId: string;
   attachmentIds: string[];
   /** 本地投影用安全元数据（AttachmentBlock 来源；路径不出 renderer）。 */
@@ -275,6 +293,7 @@ export interface ChatSendPayload {
   owner_id: string;
   payload: {
     text: string;
+    content_parts?: ContentPart[];
     model_id: string;
     space_id?: string;
     attachment_ids?: string[];
@@ -312,7 +331,21 @@ export function requestPlaceholder(input: ChatSendInput | Pick<ChatSendInput, "c
 export function localUserMessage(input: Partial<ChatSendInput>): ChatMessage {
   const cmid = input.client_message_id ?? "";
   const blocks: ChatBlock[] = [];
-  if (typeof input.text === "string" && input.text !== "") {
+  const refs = new Map((input.capabilityReferences ?? []).map((ref) => [ref.capability_id, ref]));
+  if (input.content_parts !== undefined) {
+    input.content_parts.forEach((part, index) => {
+      if (part.type === "text") {
+        if (part.text !== "") blocks.push({ type: "text", id: `local_text_${cmid}_${index}`, markdown: part.text, stream_state: "done" });
+        return;
+      }
+      const ref = refs.get(part.capability_id);
+      blocks.push({
+        type: "capability", id: `cap_${part.capability_id}`, capability_id: part.capability_id,
+        kind: part.kind, display_name: ref?.display_name ?? part.capability_id,
+        icon_key: ref?.icon_key ?? "", version: ref?.version ?? "",
+      });
+    });
+  } else if (typeof input.text === "string" && input.text !== "") {
     blocks.push({ type: "text", id: `local_text_${cmid}`, markdown: input.text, stream_state: "done" });
   }
   for (const attachment of input.attachments ?? []) {
@@ -333,6 +366,8 @@ export function localUserMessage(input: Partial<ChatSendInput>): ChatMessage {
     lifecycle: "completed",
     blocks,
     client_message_id: cmid,
+    ...(input.content_parts !== undefined ? { content_parts: input.content_parts } : {}),
+    ...(input.capabilityReferences !== undefined ? { capability_references: input.capabilityReferences } : {}),
     created_at: new Date().toISOString(),
     transport: "connected",
   };
@@ -816,6 +851,7 @@ export class UWorkChatProvider extends AbstractChatProvider<ChatMessage, ChatSen
     const payload: ChatSendPayload["payload"] = {
       text: params.text ?? "",
       model_id: params.modelId ?? "",
+      ...(params.content_parts !== undefined ? { content_parts: params.content_parts } : {}),
     };
     const spaceId = params.spaceId ?? ctx.space_id;
     if (spaceId !== undefined && spaceId !== "") payload.space_id = spaceId;

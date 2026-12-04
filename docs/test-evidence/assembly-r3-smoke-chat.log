@@ -1,0 +1,12 @@
+
+DevTools listening on ws://127.0.0.1:9223/devtools/browser/6c2eeb10-7975-4c89-bfab-47be0067cb0c
+Error occurred in handler for 'settings:preferences': [Error: No handler registered for 'settings:preferences']
+Error occurred in handler for 'customModels:list': [Error: No handler registered for 'customModels:list']
+Error occurred in handler for 'capabilities:references': [Error: No handler registered for 'capabilities:references']
+Error occurred in handler for 'settings:preferences': [Error: No handler registered for 'settings:preferences']
+Error occurred in handler for 'customModels:list': [Error: No handler registered for 'customModels:list']
+Error occurred in handler for 'capabilities:references': [Error: No handler registered for 'capabilities:references']
+Error occurred in handler for 'capabilities:references': [Error: No handler registered for 'capabilities:references']
+SMOKE_DBG kernel_rounds=[{"session_id":"5afdfbb227564549b980e2b0b90d9068","reply_id":"0383e0e067be49edbf6d38a0f802deac","local_version":6,"run_state":"terminal","finished_reason":"completed","monitor":{"schema_version":1,"capability_references":[],"capabilities":[],"resources":[],"tasks":[],"summary":{"message_id":"0383e0e067be49edbf6d38a0f802deac","block_ids":["99877d4350c248909dda20dcc36dd9c3"],"kind":"model_final"},"coverage":[{"tool_call_id":"call-read","name":"Read","reason":"未提供可核验的资料记录"}]}}]
+SMOKE_PASS chat send=accepted snapshot=200 attach=1 events=18 projection_safe=true route=冒烟标题
+SMOKE_PASS chat

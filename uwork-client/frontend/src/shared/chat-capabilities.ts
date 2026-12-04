@@ -1,0 +1,97 @@
+/** 有序消息引用与轮监控的安全展示类型；不携路径、工具参数或凭据。 */
+export type CapabilityKind = "skill" | "plugin" | "connector";
+export type ContentPart = { type: "text"; text: string }
+  | { type: "capability"; capability_id: string; kind: CapabilityKind };
+export interface CapabilityReference {
+  capability_id: string;
+  kind: CapabilityKind;
+  display_name: string;
+  summary: string;
+  icon_key: string;
+  version: string;
+  origin: string;
+  publisher?: string;
+  selectable: boolean;
+  unavailable_code?: string;
+  unavailable_reason?: string;
+  components?: string[];
+}
+export interface CapabilityCall {
+  tool_call_id: string;
+  name: string;
+  state: "requested" | "awaiting_permission" | "invoked" | "succeeded" | "failed" | "denied" | "interrupted";
+  executed: boolean;
+}
+export interface AssembledCapability extends CapabilityReference {
+  assembly: "assembled" | "loaded" | "failed";
+  error_code?: string;
+  tools: string[];
+  calls: CapabilityCall[];
+}
+export interface MonitorResource {
+  resource_id: string;
+  role: "source" | "output";
+  origin: "upload" | "file_read" | "web_fetch" | "tool_output";
+  entry_kind: "file" | "directory" | "website";
+  title: string;
+  attachment_id?: string;
+  url?: string;
+  change?: string;
+  evidence: Array<{ reply_id: string; tool_call_id?: string; message_id?: string; fact: string; state: string }>;
+}
+export interface TaskMonitor {
+  schema_version: 1;
+  capability_references: CapabilityReference[];
+  capabilities: AssembledCapability[];
+  tasks: Array<{ task_id: string; name: string; state: "pending" | "in_progress" | "completed"; dependencies: string[]; reused: boolean }>;
+  /** 默认/内置工具执行证据（能力归属仅算能力工具）。 */
+  calls: CapabilityCall[];
+  resources: MonitorResource[];
+  summary: { message_id: string; block_ids: string[]; kind: "model_final" } | null;
+  coverage: Array<{ tool_call_id: string; name: string; reason: string }>;
+}
+export interface MonitorRound {
+  session_id: string;
+  reply_id: string;
+  local_version: number;
+  run_state: string;
+  finished_reason?: string;
+  monitor: TaskMonitor | null;
+}
+export function contentText(parts: ContentPart[]): string {
+  return parts.map((part) => part.type === "text" ? part.text : "").join("");
+}
+export function parseContentParts(raw: unknown): ContentPart[] | null {
+  if (!Array.isArray(raw)) return null;
+  const parts: ContentPart[] = [];
+  const ids = new Set<string>();
+  for (const value of raw) {
+    if (typeof value !== "object" || value === null) return null;
+    const item = value as Record<string, unknown>;
+    if (item.type === "text" && typeof item.text === "string" && Object.keys(item).every((key) => ["type", "text"].includes(key))) {
+      parts.push({ type: "text", text: item.text });
+    } else if (item.type === "capability" && typeof item.capability_id === "string"
+      && /^[a-z2-7]{12}$/.test(item.capability_id) && !ids.has(item.capability_id)
+      && ["skill", "plugin", "connector"].includes(String(item.kind))
+      && Object.keys(item).every((key) => ["type", "capability_id", "kind"].includes(key))) {
+      ids.add(item.capability_id);
+      parts.push({ type: "capability", capability_id: item.capability_id, kind: item.kind as CapabilityKind });
+    } else return null;
+  }
+  return parts;
+}
+
+/** 首尾空白归一：仅裁首个文本项前导与末个文本项尾随空白，保证 contentText 与 payload.text 同源（B-1）。 */
+export function trimContentParts(parts: ContentPart[]): ContentPart[] {
+  const textIdx = parts.map((part, index) => part.type === "text" ? index : -1).filter((i) => i >= 0);
+  if (textIdx.length === 0) return parts;
+  const first = textIdx[0];
+  const last = textIdx[textIdx.length - 1];
+  return parts.map((part, index) => {
+    if (part.type !== "text") return part;
+    let text = part.text;
+    if (index === first) text = text.replace(/^\s+/, "");
+    if (index === last) text = text.replace(/\s+$/, "");
+    return { type: "text", text };
+  });
+}

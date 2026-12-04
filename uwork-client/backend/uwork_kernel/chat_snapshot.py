@@ -20,6 +20,7 @@ from typing import Any
 
 from uwork_kernel.attachment_store import AttachmentStore
 from uwork_kernel.chat_locks import SessionEditLocks
+from uwork_kernel.chat_monitor import monitor_view
 from uwork_kernel.chat_store import ChatStore, DispatchRecord
 from uwork_kernel.custom_model_store import BYOK_MODEL_PREFIX, CustomModelStore
 from uwork_kernel.official_client import OfficialClientError, history_message
@@ -79,6 +80,7 @@ class ChatSnapshotService:
                 "session_id": session_id,
                 "agent_id": agent_id,
                 "messages": messages,
+                "rounds": self._rounds(session_id, messages),
                 "event_cursor": history.get("event_cursor"),
                 "status": official_status.get("status"),
                 "current_round": self._current_round(session_id),
@@ -111,11 +113,16 @@ class ChatSnapshotService:
                 raise HistoryUnavailable(f"官方历史读取失败：{exc}") from exc
         return {
             "messages": list(page.get("messages", [])),
+            "rounds": self._rounds(session_id, list(page.get("messages", []))),
             "event_cursor": page.get("event_cursor"),
             "has_more": bool(page.get("has_more")),
         }
 
     # —— 本地聚合面 ——
+
+    def _rounds(self, session_id: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        ids = [str(m["id"]) for m in messages if m.get("role") == "assistant"]
+        return [monitor_view(row) for row in self._pending.list_session(session_id, ids)]
 
     def _model_id_of(self, view: dict[str, Any]) -> str | None:
         """恢复产品模型身份：官方会话只存上游名，BYOK 凭据可反查本地 byok ID。"""
@@ -155,8 +162,9 @@ class ChatSnapshotService:
         if record is None:
             return None
         if _needs_cloud_round(record):
-            return {"reply_id": record.reply_id, "state": "syncing"}
+            return {**monitor_view(record), "state": "syncing"}
         return {
+            **monitor_view(record),
             "reply_id": record.reply_id,
             "state": record.run_state,
             "billable": record.billable,

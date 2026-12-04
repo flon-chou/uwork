@@ -1,0 +1,392 @@
+$ vitest run
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:2:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.1 [39m[90m/Users/flonchou/Code/GitCode/uwork/uwork-client/frontend[39m
+
+[90mstderr[2m | src/renderer/src/pages/chat/__tests__/editResend.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/queries/__tests__/customModels.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 3640[2mms[22m[39m
+   [32m✓[39m 自定义模型查询边界 [2m(4)[22m
+     [33m[2m✓[22m[39m 内核目录不可达时返回明确错误而非 undefined[33m 472[2mms[22m[39m
+     [33m[2m✓[22m[39m 供应商预设不可达时自动重试，耗尽后返回明确错误[33m 3051[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/pages/__tests__/Chat.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+[90mstderr[2m | src/renderer/src/pages/__tests__/Chat.test.tsx[2m > [22m[2mChat 会话工作台（新桥）[2m > [22m[2m已有会话标题栏显示真实所属空间图标，不显示模型/空间/状态文字
+[22m[39mAn error occurred in the <Chat> component.
+
+Consider adding an error boundary to your tree to customize error handling behavior.
+Visit https://react.dev/link/error-boundaries to learn more about error boundaries.
+
+
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/editResend.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 4567[2mms[22m[39m
+   [32m✓[39m 编辑截断重发（设计 §9.1） [2m(3)[22m
+     [33m[2m✓[22m[39m unknown 仅显示「正在核对」：不截断旧消息、不自动重发、入口禁用并周期重读快照[33m 4119[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/Chat.test.tsx [2m([22m[2m37 tests[22m[2m)[22m[33m 3087[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/AccountMenu.test.tsx [2m([22m[2m18 tests[22m[2m)[22m[33m 2513[2mms[22m[39m
+   [32m✓[39m AccountMenu [2m(18)[22m
+     [33m[2m✓[22m[39m 字号行右显当前档；选档即生效并持久化[33m 348[2mms[22m[39m
+     [33m[2m✓[22m[39m 字号保存失败回滚到原档并提示[33m 316[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/updater.test.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 1437[2mms[22m[39m
+   [32m✓[39m 更新策略层（T-d08；Fake 更新源） [2m(12)[22m
+     [33m[2m✓[22m[39m 发现新版本仅提示：返回版本/说明/通道，不自动下载不自动安装[33m 384[2mms[22m[39m
+     [33m[2m✓[22m[39m 二次拉取带超时：挂死包地址按超时拒装留痕（不无限等待）[33m 508[2mms[22m[39m
+   [32m✓[39m 安装链（M-2：确认后退出进程并拉起已验签安装器；§11.3 安装形态） [2m(2)[22m
+     [33m[2m✓[22m[39m Fake 脚本安装器被拉起（linux 直接执行形态）：安装器真实运行且不触数据根（§1.7）[33m 510[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/models/__tests__/AddCustomModelModal.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 1302[2mms[22m[39m
+   [32m✓[39m AddCustomModelModal [2m(7)[22m
+     [33m[2m✓[22m[39m 供应商与候选模型选项展示品牌图标[33m 336[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/Settings.test.tsx [2m([22m[2m23 tests[22m[2m)[22m[33m 1211[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/components/__tests__/SessionList.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/components/__tests__/SessionList.test.tsx [2m([22m[2m18 tests[22m[2m)[22m[33m 1260[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/models/__tests__/ModelManagementModal.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[33m 1093[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/components/__tests__/AppShell.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/pages/settings/__tests__/CapabilitiesAuthorization.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[33m 802[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/AppShell.test.tsx [2m([22m[2m23 tests[22m[2m)[22m[33m 716[2mms[22m[39m
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+ [32m✓[39m src/renderer/src/pages/__tests__/MySubscription.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[33m 604[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/components/__tests__/SessionDelete.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/components/__tests__/SessionDelete.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 617[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/Knowledge.test.tsx [2m([22m[2m11 tests[22m[2m)[22m[33m 673[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/pages/chat/__tests__/activeChat.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+[90mstderr[2m | src/renderer/src/components/__tests__/ChatComposer.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/activeChat.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 629[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/ChatComposer.test.tsx [2m([22m[2m19 tests[22m[2m)[22m[33m 573[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/attachments.test.ts [2m([22m[2m57 tests[22m[2m)[22m[33m 525[2mms[22m[39m
+   [32m✓[39m 附件安全投影（计划 Task 9 Step 1 红测形状） [2m(3)[22m
+     [33m[2m✓[22m[39m renderer only receives attachment id and safe metadata[33m 354[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/ModelPrice.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[33m 596[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/sessionSwitchGuard.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[33m 539[2mms[22m[39m
+   [32m✓[39m 在途 IPC 返回后的会话复核守卫（修复域 B2） [2m(4)[22m
+     [33m[2m✓[22m[39m 编辑在途切换：A 的 editAndResend 返回 accepted 后不覆盖 B 的 store、不为 A 重挂 relay[33m 434[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/WorkspacePicker.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[33m 543[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/capabilities-secrets.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 444[2mms[22m[39m
+   [32m✓[39m capabilities:secrets 推送（CRED2） [2m(7)[22m
+     [33m[2m✓[22m[39m B1：内核账号与载荷账号不一致——放弃推送（零凭证出网）并保留待补推[33m 388[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/provider.test.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 501[2mms[22m[39m
+   [32m✓[39m UWorkChatProvider [2m(12)[22m
+     [33m[2m✓[22m[39m 工具结果证据收口权限块：success→allowed、denied→rejected（四轮反馈：决定呈现进执行链）[33m 380[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/pages/chat/__tests__/xcard-probe.test.tsx[2m > [22m[2mXCard 探针：非法输入隔离[2m > [22m[2m未注册本地 catalog：零网络请求、不崩溃、已注册组件照常渲染（catalog 为建议性校验）
+[22m[39mLocal catalog "local://not-registered-probe.json" not registered. Use registerCatalog() to register it.
+
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/xcard-probe.test.tsx [2m([22m[2m26 tests[22m[2m)[22m[33m 481[2mms[22m[39m
+   [32m✓[39m XCard 探针：隔离与远程 catalog 拒绝 [2m(2)[22m
+     [33m[2m✓[22m[39m rejects remote catalog and isolates replayed commands[33m 385[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/settings.test.ts [2m([22m[2m17 tests[22m[2m)[22m[33m 430[2mms[22m[39m
+   [32m✓[39m settings.device.json schema v2（US-CLI-70） [2m(17)[22m
+     [33m[2m✓[22m[39m 默认值：无文件时返回默认（appearance.selection=system），不报错[33m 396[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/pages/chat/__tests__/ChatView.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/ChatView.test.tsx [2m([22m[2m23 tests[22m[2m)[22m[33m 485[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/App.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/App.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 453[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/MemoryPage.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[33m 441[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/chat-transport.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 425[2mms[22m[39m
+   [32m✓[39m attachBuffer：attach 前缓冲与旧代际拒绝 [2m(3)[22m
+     [33m[2m✓[22m[39m buffers events until attach ready and rejects stale generation[33m 386[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/components/__tests__/SidebarLayout.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/components/__tests__/SidebarLayout.test.tsx [2m([22m[2m17 tests[22m[2m)[22m[33m 462[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/LedgerTable.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 459[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/chat-event-projection.test.ts [2m([22m[2m24 tests[22m[2m)[22m[33m 419[2mms[22m[39m
+   [32m✓[39m 原始工具载荷隔离 [2m(5)[22m
+     [33m[2m✓[22m[39m raw tool input never crosses the renderer IPC boundary[33m 390[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/auth-restart.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 432[2mms[22m[39m
+   [32m✓[39m ensureKernel 退出重启屏障（FINAL M1） [2m(2)[22m
+     [33m[2m✓[22m[39m 普通 IPC 等待退出重启完成后再发请求（不打旧端口）[33m 407[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/navigation-guard.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 393[2mms[22m[39m
+   [32m✓[39m isAppNavigationUrl（D1 导航白名单） [2m(5)[22m
+     [33m[2m✓[22m[39m dev：同 origin 任意路径放行[33m 381[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/device.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 470[2mms[22m[39m
+   [32m✓[39m 设备身份安全存储 [2m(7)[22m
+     [33m[2m✓[22m[39m 私钥经异步加密保存且重启复用同一身份[33m 451[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/WorkspaceMetaFields.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 424[2mms[22m[39m
+   [32m✓[39m WorkspaceMetaFields [2m(2)[22m
+     [33m[2m✓[22m[39m 图标与颜色点击各回调一次并更新选中态[33m 397[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/gateway-token.test.ts [2m([22m[2m12 tests[22m[2m)[22m[33m 409[2mms[22m[39m
+   [32m✓[39m 网关令牌 [2m(5)[22m
+     [33m[2m✓[22m[39m 密文文件不含明文且可解回[33m 389[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/chat-drop-zone.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 389[2mms[22m[39m
+   [32m✓[39m createDropPasteHandlers（D1 文档级文件拖放拦截） [2m(8)[22m
+     [33m[2m✓[22m[39m 限定区外 drop 文件：preventDefault（杜绝整窗导航）且 registerPaths 不调用[33m 378[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/custom-models-ipc.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 406[2mms[22m[39m
+   [32m✓[39m custom-models-ipc [2m(9)[22m
+     [33m[2m✓[22m[39m 创建依次建凭证、登记模型、推送密钥，登记载荷不含密钥[33m 382[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/chat-sidebar.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 396[2mms[22m[39m
+   [32m✓[39m composeSidebar：两组归类 [2m(4)[22m
+     [33m[2m✓[22m[39m 未绑定的会话与绑默认空间的会话进「按会话」；绑自定义空间的会话挂到对应空间[33m 388[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/relativeTime.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 402[2mms[22m[39m
+   [32m✓[39m relativeTime [2m(10)[22m
+     [33m[2m✓[22m[39m 将 2026-11-25T10:29:40 显示为 刚刚[33m 389[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/SettingsNav.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[33m 415[2mms[22m[39m
+   [32m✓[39m SettingsNav [2m(2)[22m
+     [33m[2m✓[22m[39m 渲染设置、功能、数据与安全三组与末位关于[33m 398[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/chat-snapshot.test.ts [2m([22m[2m15 tests[22m[2m)[22m[33m 411[2mms[22m[39m
+   [32m✓[39m snapshot 安全投影 [2m(11)[22m
+     [33m[2m✓[22m[39m snapshot 工具块：输入截断披露、结果正文按上限回传，原始 input 结构不投递[33m 392[2mms[22m[39m
+ [32m✓[39m src/renderer/src/theme/__tests__/typeLadder.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 401[2mms[22m[39m
+   [32m✓[39m 样式阶梯 [2m(4)[22m
+     [33m[2m✓[22m[39m 字号使用 rem/token，圆角只取 6/10/14/16/999[33m 395[2mms[22m[39m
+ [32m✓[39m src/renderer/src/theme/__tests__/surface-ramp.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 400[2mms[22m[39m
+   [32m✓[39m 表面梯 [2m(2)[22m
+     [33m[2m✓[22m[39m light：相邻表面 ΔL*≥2，侧栏与画布≥2.5[33m 398[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/auth-restore.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 402[2mms[22m[39m
+   [32m✓[39m refreshPersistedSession [2m(6)[22m
+     [33m[2m✓[22m[39m 在线刷新保存轮换令牌并按 expires_in 计算有效期[33m 391[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/chat-custom-model.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 402[2mms[22m[39m
+   [32m✓[39m chat custom model：内核代解析，renderer 不接触凭据 [2m(4)[22m
+     [33m[2m✓[22m[39m setModel 只透传 model_id 到内核端点，请求体不含 credential config[33m 397[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/logout-flow.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 409[2mms[22m[39m
+   [32m✓[39m 退出登录编排 [2m(7)[22m
+     [33m[2m✓[22m[39m 先清本地，再发起后台运行时重启与远端撤销[33m 398[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/connector-secrets-store.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 408[2mms[22m[39m
+   [32m✓[39m connector-secrets-store [2m(5)[22m
+     [33m[2m✓[22m[39m 缺文件＝空表（未授权）；写入后密文往返一致且不含明文[33m 399[2mms[22m[39m
+ [32m✓[39m src/renderer/src/theme/__tests__/color-literal-ratchet.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 420[2mms[22m[39m
+   [32m✓[39m 色值字面量与壁纸范围棘轮 [2m(3)[22m
+     [33m[2m✓[22m[39m tokens.css 之外只减不增，旧外观生效键不回流[33m 406[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__tests__/AppRouter.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[33m 398[2mms[22m[39m
+   [32m✓[39m AppRouter [2m(2)[22m
+     [33m[2m✓[22m[39m 文件协议使用 HashRouter，渲染哈希内的应用路由[33m 394[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/custom-model-secrets.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 426[2mms[22m[39m
+   [32m✓[39m custom-model-secrets [2m(3)[22m
+     [33m[2m✓[22m[39m 缺文件返回空，写入后密文往返一致并过滤空值[33m 416[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__guard__/componentGuard.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 437[2mms[22m[39m
+   [32m✓[39m 组件用法零回退 [2m(5)[22m
+     [33m[2m✓[22m[39m Alert 不使用 message[33m 418[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/chatEventBoundary.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 422[2mms[22m[39m
+   [32m✓[39m 内部边界一致性 [2m(2)[22m
+     [33m[2m✓[22m[39m 真实内核帧逐帧归一后可由渲染归约器消费[33m 419[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/reduce.test.ts [2m([22m[2m15 tests[22m[2m)[22m[33m 436[2mms[22m[39m
+   [32m✓[39m 块归并不变量（计划 Step1 红测形状） [2m(2)[22m
+     [33m[2m✓[22m[39m same reply start does not clear accumulated blocks[33m 414[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/first-run.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 404[2mms[22m[39m
+   [32m✓[39m 主窗口首帧（T16/C10） [2m(3)[22m
+     [33m[2m✓[22m[39m 主窗口等待 ready-to-show 再显示[33m 401[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__guard__/copyGuard.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 421[2mms[22m[39m
+   [32m✓[39m 界面文案棘轮 [2m(2)[22m
+     [33m[2m✓[22m[39m 禁用表达只许下降[33m 415[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/auth-session-store.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 423[2mms[22m[39m
+   [32m✓[39m 持久会话安全存储 [2m(3)[22m
+     [33m[2m✓[22m[39m 会话经异步加密落盘并可恢复[33m 416[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/useRoundPolling.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 428[2mms[22m[39m
+   [32m✓[39m useRoundPolling 版本门 [2m(2)[22m
+     [33m[2m✓[22m[39m 同 state_version 重复响应不上抛 onSummary[33m 414[2mms[22m[39m
+ [32m✓[39m src/renderer/src/queries/__tests__/cacheLifecycle.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 404[2mms[22m[39m
+   [32m✓[39m 查询缓存生命周期 [2m(3)[22m
+     [33m[2m✓[22m[39m 登出同步移除账号级缓存，设备级与公共缓存保留[33m 400[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__tests__/startup.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 426[2mms[22m[39m
+   [32m✓[39m 客户端启动层 [2m(8)[22m
+     [33m[2m✓[22m[39m 启动层内联在入口文档且先于应用根节点，覆盖 bundle 到达前的空白期[33m 411[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/port-check.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 404[2mms[22m[39m
+   [32m✓[39m isPortFree [2m(2)[22m
+     [33m[2m✓[22m[39m 空闲端口返回 true[33m 401[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/auth-ticket.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 411[2mms[22m[39m
+   [32m✓[39m 内核票据签发强校（CRED3 B1） [2m(4)[22m
+     [33m[2m✓[22m[39m 载荷账号与内核运行时一致：按 expected 签票并放行[33m 404[2mms[22m[39m
+ [32m✓[39m src/renderer/src/billingUsage.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 428[2mms[22m[39m
+   [32m✓[39m buildUsageSummary [2m(7)[22m
+     [33m[2m✓[22m[39m 数据不可用时整体降级，不伪造分项[33m 418[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/fromHistory.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 424[2mms[22m[39m
+   [32m✓[39m 安全快照映射 [2m(7)[22m
+     [33m[2m✓[22m[39m 保留官方 ID 并映射全部安全块，不解析原始输入/结果[33m 415[2mms[22m[39m
+ [32m✓[39m src/renderer/src/auth/__tests__/passwordRule.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 393[2mms[22m[39m
+   [32m✓[39m 密码规则单源 [2m(1)[22m
+     [33m[2m✓[22m[39m 三种表单消费同一规则[33m 392[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/kernel-ready.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 392[2mms[22m[39m
+   [32m✓[39m KernelSupervisor 就绪回调 [2m(1)[22m
+     [33m[2m✓[22m[39m 健康检查通过后先通知当前账号再返回端口[33m 391[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__guard__/queryGuard.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 397[2mms[22m[39m
+   [32m✓[39m 查询层棘轮 [2m(1)[22m
+     [33m[2m✓[22m[39m 生产源码直取账号级 useQuery 只许下降[33m 397[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/capabilities-icon.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 397[2mms[22m[39m
+   [32m✓[39m capabilities:iconDataUrl [2m(4)[22m
+     [33m[2m✓[22m[39m 登录态读取图标资产并返回数据 URL（带 bearer，路径为图标读取面）[33m 390[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/chat-stream.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 399[2mms[22m[39m
+   [32m✓[39m 官方 SSE 适配 [2m(5)[22m
+     [33m[2m✓[22m[39m 跨任意分块边界解析且注释心跳不产生事件[33m 391[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__tests__/api.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 390[2mms[22m[39m
+   [32m✓[39m 工作空间错误投影 [2m(3)[22m
+     [33m[2m✓[22m[39m 从对象 detail 读取错误码与真实消息[33m 387[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/workspace-archive.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 385[2mms[22m[39m
+   [32m✓[39m workspace archive bridge [2m(1)[22m
+     [33m[2m✓[22m[39m 归档空间列表、恢复、会话归档列表与恢复走约定内核端点[33m 385[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/chat-send.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 392[2mms[22m[39m
+   [32m✓[39m chat:send 内核单次发送代理 [2m(5)[22m
+     [33m[2m✓[22m[39m 校验 client_message_id 后透传内核 /v1/chat/send，不直调 /round 与 /chat/[33m 383[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/capabilities-enabled.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 390[2mms[22m[39m
+   [32m✓[39m capabilities:setEnabled [2m(2)[22m
+     [33m[2m✓[22m[39m 启用态 true 调用内核 enable 并透传云端令牌[33m 387[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__guard__/styleGuard.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 403[2mms[22m[39m
+   [32m✓[39m 样式治理棘轮 [2m(2)[22m
+     [33m[2m✓[22m[39m 未标注静态内联样式只许下降[33m 392[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/app-identity.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 395[2mms[22m[39m
+   [32m✓[39m 应用身份 [2m(1)[22m
+     [33m[2m✓[22m[39m 固定 canonical userData 且不使用默认 Electron 目录[33m 394[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/rounds.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 396[2mms[22m[39m
+   [32m✓[39m deriveRounds [2m(8)[22m
+     [33m[2m✓[22m[39m 连续 thinking/tool 游程合成一个过程组（thinking 为组内行，不独立成段）[33m 384[2mms[22m[39m
+ [32m✓[39m src/renderer/src/copy/__tests__/labels.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 393[2mms[22m[39m
+   [32m✓[39m 文案映射 [2m(1)[22m
+     [33m[2m✓[22m[39m 覆盖已知枚举并统一回落[33m 392[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__tests__/workspaceSpaces.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 405[2mms[22m[39m
+   [32m✓[39m 工作空间共享解析 [2m(3)[22m
+     [33m[2m✓[22m[39m 空间行保留元数据并过滤无效或归档行[33m 400[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__tests__/routes.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 399[2mms[22m[39m
+   [32m✓[39m 导航清单 [2m(4)[22m
+     [33m[2m✓[22m[39m 上部为空，底部三项无分组；计费不在主导航（入口收敛到设置中心）[33m 395[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/models/__tests__/ModelIcon.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 388[2mms[22m[39m
+   [32m✓[39m ModelIcon [2m(5)[22m
+     [33m[2m✓[22m[39m 渲染品牌图片并保持装饰语义与固定尺寸[33m 376[2mms[22m[39m
+ [32m✓[39m src/main/__tests__/auth-session.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 387[2mms[22m[39m
+   [32m✓[39m 登录会话设备失败短路 [2m(4)[22m
+     [33m[2m✓[22m[39m 登录会话持久化云端显示名[33m 380[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/WorkspaceIcon.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[33m 373[2mms[22m[39m
+   [32m✓[39m WorkspaceIcon [2m(2)[22m
+     [33m[2m✓[22m[39m 按编号渲染图标与 token 色板类[33m 370[2mms[22m[39m
+ [32m✓[39m src/renderer/src/copy/__tests__/errors.test.ts [2m([22m[2m2 tests[22m[2m)[22m[33m 390[2mms[22m[39m
+   [32m✓[39m 错误文案映射 [2m(2)[22m
+     [33m[2m✓[22m[39m 已知错误码使用产品文案，技术详情保留接口说明[33m 387[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/ModelPicker.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 381[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/AuthForms.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[33m 360[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/CreateWorkspaceModal.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 358[2mms[22m[39m
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+ [32m✓[39m src/renderer/src/components/__tests__/PlansPurchase.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 361[2mms[22m[39m
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+ [32m✓[39m src/renderer/src/components/__tests__/PlanPurchaseFlow.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 333[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/LoginMemory.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[33m 319[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/SessionDetails.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 307[2mms[22m[39m
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+Not implemented: HTMLCanvasElement's getContext() method: without installing the @napi-rs/canvas npm package
+ [32m✓[39m src/renderer/src/components/__tests__/MySubscriptionCard.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[33m 303[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/settings/__tests__/ArchivePageDelete.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 310[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/AboutUpdate.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 281[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/Billing.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 271[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__tests__/Capabilities.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 247[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/pages/chat/__tests__/attachments.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/attachments.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 159[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/BillingTabs.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 192[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__tests__/Experts.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 195[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/AppearanceGallery.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[32m 197[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/OrganizationAudit.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 192[2mms[22m[39m
+ [32m✓[39m src/renderer/src/queries/__tests__/QueryState.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 168[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/Appearance.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 185[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/InvitedRegisterRestore.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 166[2mms[22m[39m
+ [32m✓[39m src/renderer/src/__tests__/MigrationWizard.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 171[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/FolderPanel.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 170[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/ui/__tests__/ui.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 171[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/settings/__tests__/CapabilitiesIcon.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 164[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/DataPage.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 162[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/CapabilitiesIcon.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 137[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/pages/chat/__tests__/askuser.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/askuser.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[32m 137[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/permission.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 146[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/UsagePopover.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 130[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/A11yWalk.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 107[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/PlansSection.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 106[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/pages/chat/__tests__/markdown.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/pages/settings/__tests__/IconKeyChange.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 79[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/markdown.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 90[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/AppErrorBoundary.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 86[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/pages/__tests__/RouteAudit.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/pages/__tests__/RouteAudit.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 82[2mms[22m[39m
+ [32m✓[39m src/renderer/src/theme/__tests__/theme-solids.test.ts [2m([22m[2m25 tests[22m[2m)[22m[32m 74[2mms[22m[39m
+ [32m✓[39m src/renderer/src/theme/__tests__/contrastMatrix.test.ts [2m([22m[2m30 tests[22m[2m)[22m[32m 67[2mms[22m[39m
+[90mstderr[2m | src/renderer/src/pages/chat/__tests__/ChatPage.test.tsx
+[22m[39mWarning: [antdx: XNotification] Notification API is not supported in this environment.
+
+ [32m✓[39m src/renderer/src/pages/chat/__tests__/ChatPage.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 73[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/OfflineBanner.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 60[2mms[22m[39m
+ [32m✓[39m src/renderer/src/pages/__tests__/NotFound.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 63[2mms[22m[39m
+ [32m✓[39m src/renderer/src/theme/__tests__/appearance-axis.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 46[2mms[22m[39m
+ [32m✓[39m src/renderer/src/theme/__tests__/registry.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 46[2mms[22m[39m
+ [32m✓[39m src/renderer/src/theme/__tests__/rootSync.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 39[2mms[22m[39m
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Unhandled Errors [49m[22m[31m⎯⎯⎯⎯⎯⎯[39m
+[31m[1m
+Vitest caught 1 unhandled error during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.[22m[39m
+
+[31m⎯⎯⎯⎯⎯[39m[1m[41m Uncaught Exception [49m[22m[31m⎯⎯⎯⎯⎯[39m
+[31m[1mTypeError[22m: Cannot read properties of undefined (reading 'capabilities')[39m
+[36m [2m❯[22m src/renderer/src/pages/Chat.tsx:[2m301:31[22m[39m
+    [90m299|[39m     [35mif[39m (activeOwner [33m===[39m [35mnull[39m) [35mreturn[39m[33m;[39m
+    [90m300|[39m     [34msetReferencesState[39m([32m"loading"[39m)[33m;[39m
+    [90m301|[39m     [35mconst[39m face [33m=[39m window[33m.[39muwork[33m.[39mcapabilities[33m;[39m
+    [90m   |[39m                               [31m^[39m
+    [90m302|[39m     if (face?.references === undefined) { setReferencesState("error");…
+    [90m303|[39m     [35mvoid[39m face[33m.[39m[34mreferences[39m({
+[90m [2m❯[22m src/renderer/src/pages/Chat.tsx:[2m312:21[22m[39m
+[90m [2m❯[22m Object.react_stack_bottom_frame node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m28656:20[22m[39m
+[90m [2m❯[22m runWithFiberInDEV node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m1048:13[22m[39m
+[90m [2m❯[22m commitHookEffectListMount node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m13748:29[22m[39m
+[90m [2m❯[22m commitHookPassiveMountEffects node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m13835:11[22m[39m
+[90m [2m❯[22m commitPassiveMountOnFiber node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m16906:13[22m[39m
+[90m [2m❯[22m recursivelyTraversePassiveMountEffects node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m16851:13[22m[39m
+[90m [2m❯[22m commitPassiveMountOnFiber node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m16898:11[22m[39m
+[90m [2m❯[22m recursivelyTraversePassiveMountEffects node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/cjs/react-dom-client.development.js:[2m16851:13[22m[39m
+
+[31mThis error originated in "[1msrc/renderer/src/pages/__tests__/Chat.test.tsx[22m" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.[39m
+[31mThe last test to run before this error was "[1m已有会话标题栏显示真实所属空间图标，不显示模型/空间/状态文字[22m". This means either:
+- the error was thrown while Vitest was running this test, or
+- the error was thrown after the test completed, and this was the most recent test at that point.[39m
+[31m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[39m
+
+
+[2m Test Files [22m [1m[32m126 passed[39m[22m[90m (126)[39m
+[2m      Tests [22m [1m[32m949 passed[39m[22m[90m (949)[39m
+[2m     Errors [22m [1m[31m1 error[39m[22m
+[2m   Start at [22m 16:50:37
+[2m   Duration [22m 67.40s[2m (tests 47%, import 29%, environment 17%, setup 6%)[22m
+
+[2m     Import [22m [33m314 modules were evaluated 1854 times[39m[2m · 37.49s total, 29% of tracked time[22m
+[2m            [22m [2m~13.98s faster with [22m[33misolate: false[39m[2m — shared modules are evaluated once per worker instead of once per file[22m
+[2m            [22m [2mlearn more: https://vitest.dev/guide/improving-performance#test-isolation[22m
+
+[ELIFECYCLE] Test failed. See above for more details.

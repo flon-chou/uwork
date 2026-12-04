@@ -29,7 +29,7 @@ from uwork_kernel.official_messages import AttachmentRefMeta
 _ATTACHMENT_COLUMNS = (
     "account_id, owner_type, owner_id, attachment_id, real_path, device_id,"
     " file_identity, name, size, mime, added_at, availability, preview_kind,"
-    " status, removed_at"
+    " status, removed_at, registration_origin, entry_kind"
 )
 
 # 活跃状态集合（§13.2 上限口径；denied/removed 不计）。
@@ -77,6 +77,8 @@ class AttachmentStore:
         preview_kind: str | None = None,
         availability: str | None = None,
         status: str = "selected",
+        registration_origin: str = "upload",
+        entry_kind: str = "file",
     ) -> tuple[AttachmentRecord, bool]:
         """登记附件；同 owner 内相同 file_identity 的活跃行去重返回既有行。
 
@@ -90,16 +92,18 @@ class AttachmentStore:
             duplicate = conn.execute(
                 "SELECT " + _ATTACHMENT_COLUMNS + " FROM business_chat_attachment"
                 " WHERE account_id=? AND owner_type=? AND owner_id=? AND file_identity=?"
+                " AND registration_origin=? AND entry_kind=?"
                 " AND status IN (" + attachment_active_statuses_sql + ") LIMIT 1",
-                (account_id, owner_type, owner_id, file_identity),
+                (account_id, owner_type, owner_id, file_identity, registration_origin, entry_kind),
             ).fetchone()
             if duplicate is not None:
                 return record_from_row(duplicate), False
             reusable = conn.execute(
                 "SELECT " + _ATTACHMENT_COLUMNS + " FROM business_chat_attachment"
                 " WHERE account_id=? AND owner_type='draft' AND file_identity=?"
+                " AND registration_origin='upload' AND ?='upload'"
                 " AND status IN (" + attachment_active_statuses_sql + ") LIMIT 1",
-                (account_id, file_identity),
+                (account_id, file_identity, registration_origin),
             ).fetchone()
             if reusable is not None:
                 # 草稿行改属：行随持有者迁移，ID 不变
@@ -117,11 +121,12 @@ class AttachmentStore:
                 ).fetchone()
                 assert row is not None
                 return record_from_row(row), False
-            self._check_limit(conn, account_id, owner_type, owner_id, file_identity)
+            if registration_origin == "upload":
+                self._check_limit(conn, account_id, owner_type, owner_id, file_identity)
             attachment_id = secrets.token_hex(12)
             conn.execute(
                 "INSERT INTO business_chat_attachment (" + _ATTACHMENT_COLUMNS + ")"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
                 (
                     account_id,
                     owner_type,
@@ -137,6 +142,8 @@ class AttachmentStore:
                     availability,
                     preview_kind,
                     status,
+                    registration_origin,
+                    entry_kind,
                 ),
             )
             row = conn.execute(
@@ -226,7 +233,8 @@ class AttachmentStore:
         with tx_db(self._db_path) as conn:
             (count,) = conn.execute(
                 "SELECT COUNT(DISTINCT file_identity) FROM business_chat_attachment"
-                " WHERE account_id=? AND owner_type=? AND owner_id=? AND status IN ("
+                " WHERE registration_origin='upload' AND account_id=?"
+                " AND owner_type=? AND owner_id=? AND status IN ("
                 + attachment_active_statuses_sql + ")",
                 (account_id, owner_type, owner_id),
             ).fetchone()
@@ -245,7 +253,8 @@ class AttachmentStore:
             "SELECT COUNT(DISTINCT file_identity),"
             " MAX(CASE WHEN file_identity=? THEN 1 ELSE 0 END)"
             " FROM business_chat_attachment"
-            " WHERE account_id=? AND owner_type=? AND owner_id=? AND status IN ("
+            " WHERE registration_origin='upload' AND account_id=?"
+                " AND owner_type=? AND owner_id=? AND status IN ("
             + attachment_active_statuses_sql + ")",
             (file_identity, account_id, owner_type, owner_id),
         ).fetchone()

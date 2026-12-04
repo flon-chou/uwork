@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from pathlib import Path
 from typing import Any, cast
@@ -23,16 +22,18 @@ from uwork_kernel.capability_assembly import (
     AssemblyInput,
     LiveSeedList,
     RuntimeAssembly,
-    build_enable_disable_router,
 )
 from uwork_kernel.capability_prefs import pref_defaults
+from uwork_kernel.capability_references import build_reference_directory
 from uwork_kernel.capability_registry import build_models_router
+from uwork_kernel.capability_round import build_capability_round_factory
+from uwork_kernel.capability_wiring import register_capability_routers
 from uwork_kernel.chat_round import RoundCloseCoordinator
 from uwork_kernel.chat_router import build_chat_router
-from uwork_kernel.cli import load_platform_public_key, main
-from uwork_kernel.connector_launcher import build_indirection, build_spawn_env_router
-from uwork_kernel.connector_runtime import ConnectorRuntime, connector_refresh
-from uwork_kernel.connector_secrets import ConnectorSecretStore, build_connector_secrets_router
+from uwork_kernel.cli import main
+from uwork_kernel.connector_launcher import build_indirection
+from uwork_kernel.connector_runtime import ConnectorRuntime
+from uwork_kernel.connector_secrets import ConnectorSecretStore
 from uwork_kernel.custom_model_store import (
     CustomModelSecretStore,
     CustomModelStore,
@@ -46,20 +47,11 @@ from uwork_kernel.custom_models import (
 from uwork_kernel.db import init_databases
 from uwork_kernel.device import build_device_router, read_device_record
 from uwork_kernel.dream import DreamService, build_dream_router
-from uwork_kernel.expert_api import build_experts_router
-from uwork_kernel.expert_sync import ExpertSync
 from uwork_kernel.identity import ticket_middleware_entry
-from uwork_kernel.installer_api import (
-    _default_org_policy_fetch,
-    build_custom_router,
-    build_installer_router,
-)
-from uwork_kernel.installer_core import CapabilityInstaller
 from uwork_kernel.interrupt import build_interrupt_router
 from uwork_kernel.kb_service import KbService, build_kb_router, default_embedding_factory
 from uwork_kernel.knowledge_base import KnowledgeBaseRegistry
 from uwork_kernel.memory_registry import MemoryRegistry
-from uwork_kernel.migration_import import build_migration_router
 from uwork_kernel.model_config import ModelConfigResolver
 from uwork_kernel.model_guard import (
     DiagnosticsQueue,
@@ -206,6 +198,9 @@ def build_app(
                 await build_round_timing_factory(pending_store)(user_id, agent_id, session_id)
             )
             middlewares.extend(await billing_factory(user_id, agent_id, session_id))
+            if capability_round_factory is not None:
+                middlewares.extend(
+                    await capability_round_factory(user_id, agent_id, session_id, workspace))
             middlewares.extend(await attachment_assembly.policy(user_id, agent_id, session_id))
             middlewares.extend(await policy_factory(user_id, agent_id, session_id, workspace))
             middlewares.extend(await preference_factory(user_id, agent_id, session_id))
@@ -222,6 +217,9 @@ def build_app(
     runtime_assembly: RuntimeAssembly | None = None
     connectors: ConnectorRuntime | None = None
     custom_store: CustomModelStore | None = None
+    references = None
+    capability_round_factory = None
+    pref_get, pref_put, org_fetch = pref_defaults(server_url)
     if account_id is not None:
         account_dir = runtime_paths.account_dir(account_id)
         init_databases(account_dir)
@@ -235,6 +233,12 @@ def build_app(
         secrets_store = ConnectorSecretStore()  # C2：主进程推送的内存副本（不落盘）
         spawn_tokens, launcher = build_indirection(  # §3.18 stdio spawn-env 间接层
             secret=secret, account_id=account_id, kernel_base_url=kernel_base_url)
+        references = build_reference_directory(
+            assembly_input, server_url=server_url,
+            token=lambda: auth_state.authorization() or "",
+            secrets=secrets_store.fetch, stdio_injectable=launcher is not None)
+        capability_round_factory = build_capability_round_factory(
+            references, db_path=platform_db, bus=message_bus, spaces=spaces_manager)
         connectors = ConnectorRuntime(basedir=account_dir, user_id=account_id,
                                       default_mcps=LiveSeedList(),
                                       secret_fetch=secrets_store.fetch,
@@ -338,6 +342,7 @@ def build_app(
                 close=coordinator,
                 storage=app.state.storage,
                 bus=message_bus,
+                references=references,
             )
         )
         app.include_router(
@@ -355,42 +360,13 @@ def build_app(
     if account_id is not None:
         assert kb_service is not None
         app.include_router(build_kb_router(kb_service))
-        platform_public_key = load_platform_public_key()
         assert assembly_input is not None
-        pref_get, pref_put, org_fetch = pref_defaults(server_url)
-        mutation_lock = asyncio.Lock()  # M2：账号级变更锁（安装/启停/卸载共享）
-        app.include_router(build_installer_router(
-            data_root,
-            account_dir=account_dir,
-            platform_public_key=platform_public_key,
-            enabled_ids=assembly_input.enabled_ids,
-            runtime=runtime_assembly,
-            pref_get=pref_get,
-            pref_put=pref_put,
-            token_provider=lambda: auth_state.authorization() or "",
-            mutation_lock=mutation_lock,
-        ))
-        app.include_router(build_custom_router(
-            CapabilityInstaller(data_root, scope="account", account_dir=account_dir),
-            org_policy_fetch=_default_org_policy_fetch(server_url), signing_secret=secret))
-        app.include_router(build_migration_router(data_root))
-        expert_sync = ExpertSync(account_dir, data_root=data_root,
-                                 platform_public_key=platform_public_key)
-        app.include_router(build_experts_router(expert_sync))
-        assert assembly_input is not None
-        app.include_router(build_connector_secrets_router(
-            secrets_store, connector_dirs=assembly_input.connector_dirs,
-            on_changed=connector_refresh(connectors, assembly_input.connector_dirs,
-                                         lock=mutation_lock),
-            stdio_injectable=launcher is not None))
-        if launcher is not None:  # §3.18 stdio spawn-env 间接层（票据门由壳层收口）
-            assert connectors is not None
-            app.include_router(build_spawn_env_router(
-                spawn_tokens, spawn_payload=connectors.spawn_payload))
-        app.include_router(build_enable_disable_router(
-            assembly_input, pref_get=pref_get, pref_put=pref_put,
-            org_fetch=org_fetch, runtime=runtime_assembly,
-            mutation_lock=mutation_lock))
+        register_capability_routers(
+            app, data_root=data_root, account_dir=account_dir,
+            assembly_input=assembly_input, runtime_assembly=runtime_assembly,
+            connectors=connectors, secrets_store=secrets_store, launcher=launcher,
+            spawn_tokens=spawn_tokens, server_url=server_url, secret=secret,
+            auth_state=auth_state, pref_get=pref_get, pref_put=pref_put, org_fetch=org_fetch)
     return app
 
 

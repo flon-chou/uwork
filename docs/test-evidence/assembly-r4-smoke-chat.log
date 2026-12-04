@@ -1,0 +1,13 @@
+
+DevTools listening on ws://127.0.0.1:9223/devtools/browser/de9750d9-1864-48ec-b29c-3e4ce6fd811f
+Error occurred in handler for 'settings:preferences': [Error: No handler registered for 'settings:preferences']
+Error occurred in handler for 'customModels:list': [Error: No handler registered for 'customModels:list']
+Error occurred in handler for 'capabilities:references': [Error: No handler registered for 'capabilities:references']
+Error occurred in handler for 'settings:preferences': [Error: No handler registered for 'settings:preferences']
+Error occurred in handler for 'customModels:list': [Error: No handler registered for 'customModels:list']
+Error occurred in handler for 'capabilities:references': [Error: No handler registered for 'capabilities:references']
+Error occurred in handler for 'capabilities:references': [Error: No handler registered for 'capabilities:references']
+SMOKE_DBG rects={"shell":{"top":680.953125,"width":860},"pop":{"bottom":678,"width":858}} shots=/Users/flonchou/Code/GitCode/uwork/docs/test-evidence
+SMOKE_DBG kernel_rounds=[{"session_id":"76a8924c94634f818133319ab7a68f70","reply_id":"a246873119ca439594806fab60fb550d","local_version":8,"run_state":"terminal","finished_reason":"completed","monitor":{"schema_version":1,"capability_references":[],"capabilities":[],"resources":[],"calls":[{"tool_call_id":"call-read","name":"Read","state":"succeeded","executed":true}],"tasks":[],"summary":{"message_id":"a246873119ca439594806fab60fb550d","block_ids":["0c6bce1d10c747a7934ec7ca48088b4a"],"kind":"model_final"},"coverage":[{"tool_call_id":"call-read","name":"Read","reason":"未提供可核验的资料记录"}]}}]
+SMOKE_PASS chat send=accepted snapshot=200 attach=1 events=20 projection_safe=true route=冒烟标题
+SMOKE_PASS chat

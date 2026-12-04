@@ -1,0 +1,4 @@
+cd uwork-client/backend && uv run ruff check . && uv run mypy
+All checks passed!
+Success: no issues found in 90 source files
+KL_EXIT=0

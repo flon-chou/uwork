@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatComposer, type ChatComposerProps } from "../ChatComposer";
+import { ChatComposer, matchTrigger, type ChatComposerProps } from "../ChatComposer";
 import type { ModelRow } from "../../api";
 
 const model = (id: string, available = true): ModelRow => ({
@@ -24,7 +24,9 @@ const pickerSpace = (id: string, name: string) => ({
 });
 
 const baseProps: ChatComposerProps = {
-  value: "", onChange: () => {}, onSubmit: () => {}, onInterrupt: () => {},
+  parts: [{ type: "text", text: "" }], onPartsChange: () => {}, resetKey: 0,
+  references: [], referencesState: "ready", onReferencesRetry: () => {},
+  onSubmit: () => {}, onInterrupt: () => {},
   models: [], modelId: null, onModelChange: () => {}, spaces: [], spaceId: null,
   onSpaceChange: () => {}, onSpacesChanged: () => {}, spaceLocked: false,
   running: false, awaitingConfirmation: false,
@@ -37,8 +39,9 @@ function wrapper(ui: React.ReactNode) {
 }
 
 function StatefulComposer(props: Partial<ChatComposerProps>) {
-  const [value, setValue] = useState("");
-  return <ChatComposer {...baseProps} {...props} value={value} onChange={setValue} />;
+  const [parts, setParts] = useState<ChatComposerProps["parts"]>([{ type: "text", text: "" }]);
+  const [resetKey, setResetKey] = useState(0);
+  return <ChatComposer {...baseProps} {...props} parts={parts} onPartsChange={setParts} resetKey={resetKey} />;
 }
 
 describe("ChatComposer", () => {
@@ -59,8 +62,8 @@ describe("ChatComposer", () => {
   it("多行文本域支持 Enter 发送、Shift+Enter 换行", async () => {
     const submit = vi.fn();
     wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a" onSubmit={submit} />);
-    const input = screen.getByPlaceholderText("输入问题或任务");
-    expect(input.tagName).toBe("TEXTAREA");
+    const input = screen.getByRole("textbox");
+    expect(input).toHaveAttribute("contenteditable", "true");
     await userEvent.type(input, "你好");
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
     expect(submit).not.toHaveBeenCalled();
@@ -71,14 +74,14 @@ describe("ChatComposer", () => {
   it("空输入按 Enter 不提交", () => {
     const submit = vi.fn();
     wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a" onSubmit={submit} />);
-    fireEvent.keyDown(screen.getByPlaceholderText("输入问题或任务"), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
     expect(submit).not.toHaveBeenCalled();
   });
 
   it("输入法组合回车不提交", () => {
     const submit = vi.fn();
-    wrapper(<StatefulComposer value="你好" onSubmit={submit} />);
-    const input = screen.getByPlaceholderText("输入问题或任务");
+    wrapper(<StatefulComposer parts={[{ type: "text", text: "你好" }]} onSubmit={submit} />);
+    const input = screen.getByRole("textbox");
     fireEvent.compositionStart(input);
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229, isComposing: true });
     fireEvent.compositionEnd(input);
@@ -86,7 +89,7 @@ describe("ChatComposer", () => {
   });
 
   it("无可用模型时发送与模型均禁用，且只有一个发送控件", () => {
-    wrapper(<ChatComposer {...baseProps} value="你好" models={[]} modelId={null} />);
+    wrapper(<ChatComposer {...baseProps} parts={[{ type: "text", text: "你好" }]} models={[]} modelId={null} />);
     expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "暂无可用模型" })).toBeDisabled();
     expect(screen.getAllByRole("button", { name: /^(发送|打断当前轮)$/ })).toHaveLength(1);
@@ -99,7 +102,7 @@ describe("ChatComposer", () => {
       onSubmit={submit} catalogUnavailable />);
     expect(screen.getByRole("button", { name: "模型目录暂不可达" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
-    const input = screen.getByPlaceholderText("输入问题或任务");
+    const input = screen.getByRole("textbox");
     await userEvent.type(input, "测试");
     await userEvent.keyboard("{Enter}");
     expect(submit).not.toHaveBeenCalled();
@@ -109,7 +112,7 @@ describe("ChatComposer", () => {
   it("回复进行中只提供停止，不产生第二次发送", async () => {
     const submit = vi.fn();
     const interrupt = vi.fn();
-    wrapper(<ChatComposer {...baseProps} value="第二条" onSubmit={submit}
+    wrapper(<ChatComposer {...baseProps} parts={[{ type: "text", text: "第二条" }]} onSubmit={submit}
       onInterrupt={interrupt} running />);
     expect(screen.getAllByRole("button", { name: "打断当前轮" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "发送" })).toBeNull();
@@ -120,7 +123,7 @@ describe("ChatComposer", () => {
 
   it("工作空间选择器位于输入卡外侧，发送与停止按钮为正圆", () => {
     const first = wrapper(
-      <ChatComposer {...baseProps} models={[model("m-a")]} modelId="m-a" value="你好" spaces={[]} />,
+      <ChatComposer {...baseProps} models={[model("m-a")]} modelId="m-a" parts={[{ type: "text", text: "你好" }]} spaces={[]} />,
     );
     const shell = document.querySelector(".uw-composer-shell") as HTMLElement;
     const below = document.querySelector(".uw-composer-below") as HTMLElement;
@@ -130,7 +133,7 @@ describe("ChatComposer", () => {
     expect(screen.getByRole("button", { name: "发送" })).toHaveClass("is-round");
     first.unmount();
 
-    wrapper(<ChatComposer {...baseProps} value="继续" running />);
+    wrapper(<ChatComposer {...baseProps} parts={[{ type: "text", text: "继续" }]} running />);
     expect(screen.getByRole("button", { name: "打断当前轮" })).toHaveClass("is-round");
   });
 
@@ -210,7 +213,7 @@ describe("ChatComposer", () => {
       spaces={[pickerSpace("s1", "空间一")]} spaceId="s1" />);
     expect(screen.getByRole("button", { name: "工作空间" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "模型" })).toBeEnabled();
-    expect(screen.getByPlaceholderText("输入问题或任务").tabIndex).toBe(0);
+    expect(screen.getByRole("textbox").tabIndex).toBe(0);
   });
 });
 
@@ -237,9 +240,9 @@ describe("ChatComposer 附件 header 化（五轮反馈）", () => {
       <ChatComposer {...baseProps} attachments={[composerAttachment]}
         onAttachmentRemove={onAttachmentRemove} />,
     );
-    const textarea = container.querySelector("textarea");
+    const textarea = container.querySelector("[contenteditable]");
     expect(textarea).not.toBeNull();
-    // DOM 顺序：附件卡容器在 textarea 之前（Sender header 槽＝root 内 textarea 上方）
+    // DOM 顺序：附件卡容器在词槽编辑域之前（Sender header 槽＝root 内编辑域上方）
     const card = fileCardOf(container, "纪要.docx");
     expect(card).not.toBeNull();
     expect(card.compareDocumentPosition(textarea!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -271,5 +274,109 @@ describe("ChatComposer 附件 header 化（五轮反馈）", () => {
         onAttachmentRemove={vi.fn()} />,
     );
     expect(screen.getByText("附件已失效，请移除后重选")).toBeInTheDocument();
+  });
+});
+
+describe("修正轮：/ 浮层触发与空态键盘（US-CLI-98）", () => {
+  const ref = {
+    capability_id: "aaaaaaaaaaaa", kind: "skill" as const, display_name: "示例技能",
+    summary: "简介", icon_key: "", version: "1.0.0", origin: "marketplace", selectable: true,
+  };
+  afterEach(() => { vi.unstubAllGlobals(); window.localStorage.clear(); });
+
+  it("半角 / 打开三类浮层；URL 中间斜杠不触发", async () => {
+    wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a"
+      references={[ref]} referencesState="ready" />);
+    const input = screen.getByRole("textbox");
+    await userEvent.type(input, "/");
+    expect(await screen.findByRole("dialog", { name: "选择能力引用" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "技能" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "插件" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "连接器" })).toBeInTheDocument();
+    await userEvent.clear(input);
+    await userEvent.type(input, "https://example.com/a/b");
+    await waitFor(() => expect(
+      (document.querySelector(".uw-composer-shell") as HTMLElement).dataset.capLayer,
+    ).toBe("closed"));
+  });
+
+  it("空候选 Enter 不发送；Esc 关层保留焦点", async () => {
+    const submit = vi.fn();
+    wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a"
+      references={[]} referencesState="ready" onSubmit={submit} />);
+    const input = screen.getByRole("textbox");
+    await userEvent.type(input, "/");
+    expect(await screen.findByRole("dialog", { name: "选择能力引用" })).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(
+      (document.querySelector(".uw-composer-shell") as HTMLElement).dataset.capLayer,
+    ).toBe("closed"));
+    expect(document.activeElement).toBe(input);
+  });
+});
+
+describe("修正轮 2：D4/D5/D6", () => {
+  const refA = {
+    capability_id: "aaaaaaaaaaaa", kind: "skill" as const, display_name: "同名技能",
+    summary: "甲", icon_key: "", version: "1.0.0", origin: "marketplace",
+    publisher: "发布者甲", selectable: true,
+  };
+  const refB = {
+    ...refA, capability_id: "bbbbbbbbbbbb", summary: "乙", publisher: "发布者乙",
+  };
+  afterEach(() => { vi.unstubAllGlobals(); window.localStorage.clear(); });
+
+  it("D4 同名候选以发布者与 ID 尾段区分", async () => {
+    wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a"
+      references={[refA, refB]} referencesState="ready" />);
+    await userEvent.type(screen.getByRole("textbox"), "/");
+    expect(await screen.findByText(/发布者甲/)).toBeInTheDocument();
+    expect(screen.getByText(/发布者乙/)).toBeInTheDocument();
+    expect(screen.getByText(/· aaaa$/)).toBeInTheDocument();
+    expect(screen.getByText(/· bbbb$/)).toBeInTheDocument();
+  });
+
+  it("D5 正文中间（空白后、后有内容）输入 / 触发浮层", async () => {
+    wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a"
+      references={[refA]} referencesState="ready" />);
+    const input = screen.getByRole("textbox");
+    await userEvent.type(input, "/");
+    expect(await screen.findByRole("dialog", { name: "选择能力引用" })).toBeInTheDocument();
+    // jsdom 无法在官方词槽重渲染间保持中间光标：边界守卫以纯函数正/负例断言。
+    expect(matchTrigger("前置文字 /")).toEqual({ query: "", replace: "/" });
+    expect(matchTrigger("前置文字 /收")).toEqual({ query: "收", replace: "/收" });
+    expect(matchTrigger("前置文字/后续")).toBeNull();
+    expect(matchTrigger("https://example.com/a/")).toBeNull();
+    expect(matchTrigger("路径a/b")).toBeNull();
+  });
+
+  it("D6 组字确认后按最终文本刷新候选", async () => {
+    wrapper(<StatefulComposer models={[model("m-a")]} modelId="m-a"
+      references={[refA]} referencesState="ready" />);
+    const input = screen.getByRole("textbox");
+    fireEvent.compositionStart(input);
+    await userEvent.type(input, "/");
+    expect(screen.queryByRole("dialog", { name: "选择能力引用" })).toBeNull();
+    fireEvent.compositionEnd(input);
+    expect(await screen.findByRole("dialog", { name: "选择能力引用" })).toBeInTheDocument();
+  });
+});
+
+describe("修正轮 3：U6/D10 样式契约", () => {
+  it("U6 词槽内容面左对齐规则覆盖 textarea 与 contenteditable", () => {
+    const css = readFileSync(
+      `${process.cwd()}/src/renderer/src/components/chat-composer.css`, "utf8",
+    );
+    expect(css).toMatch(/\.uw-composer-shell textarea,\s*\.uw-composer-shell \[contenteditable\] \{[^}]*text-align: left/s);
+  });
+
+  it("D10 壳层 positioned 祖先＋浮层宽度随卡", () => {
+    const css = readFileSync(
+      `${process.cwd()}/src/renderer/src/components/chat-composer.css`, "utf8",
+    );
+    expect(css).toMatch(/\.uw-composer-shell \{[^}]*position: relative/s);
+    expect(css).toMatch(/\.uw-cap-popover \{[^}]*width: 100%/s);
   });
 });

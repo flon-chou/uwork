@@ -32,6 +32,9 @@ def user_message(
     client_message_id: str,
     text: str,
     attachments: list[AttachmentRefMeta],
+    *,
+    content_parts: list[dict[str, Any]] | None = None,
+    capability_references: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """用户消息构造：附件结构文本行＋显式 attachment_id→block_id 映射。
 
@@ -41,6 +44,17 @@ def user_message(
     不再按文本键反查。非附件文本块仍用 `block_<digest>_<index>` 形状。
     """
     digest = hashlib.sha256(client_message_id.encode()).hexdigest()[:32]
+    metadata: dict[str, Any] = {"client_message_id": client_message_id}
+    if content_parts is not None:
+        refs = {item["capability_id"]: item for item in capability_references or []}
+        metadata.update(
+            content_parts=content_parts, capability_references=capability_references or []
+        )
+        text = "".join(
+            part["text"] if part["type"] == "text" else
+            f"[引用{refs[part['capability_id']]['display_name']}，能力ID={part['capability_id']}]"
+            for part in content_parts
+        )
     lines = [text, *(attachment_ref_text(meta) for meta in attachments)]
     blocks: list[Any] = []
     mapping: dict[str, str] = {}
@@ -57,6 +71,6 @@ def user_message(
         role="user",
         id=f"msg_{digest}",
         content=blocks,
-        metadata={"client_message_id": client_message_id},
+        metadata=metadata,
     )
     return dict(message.model_dump(mode="json")), mapping

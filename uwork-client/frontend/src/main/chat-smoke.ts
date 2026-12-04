@@ -187,8 +187,58 @@ export async function runChatSmoke(): Promise<boolean> {
       if (event.level === "error") consoleErrors.push(event.message);
     });
     await win.loadFile(path.join(__dirname, "..", "chat-smoke", "index.html"));
+    const smokeShotDir = path.resolve(__dirname, "../../../../docs/test-evidence");
+    mkdirSync(smokeShotDir, { recursive: true });
     try {
-      await waitFor(win, `document.querySelector("textarea") && !document.querySelector("textarea").disabled`);
+      await waitFor(win, `document.querySelector('[contenteditable="true"]')`);
+    // 修正轮 3：U6 空态左对齐断言＋浅/深新建任务页截图。
+    const alignDraft = await win.webContents.executeJavaScript(
+      `getComputedStyle(document.querySelector('[contenteditable="true"]')).textAlign`, true) as string;
+    assert(alignDraft === "left", `词槽内容面未左对齐：${alignDraft}`);
+    writeFileSync(path.join(smokeShotDir, "fix3-draft-light.png"), (await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript(`document.documentElement.setAttribute("data-uw-brightness", "dark")`, true);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    writeFileSync(path.join(smokeShotDir, "fix3-draft-dark.png"), (await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript(`document.documentElement.setAttribute("data-uw-brightness", "light")`, true);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // 修正轮 4（U7）：空态整簇垂直居中断言＋浅/深×高/矮窗截图；矮窗退顶对齐可滚不裁切。
+    const tallBounds = win.getBounds();
+    const centerOf = (r: { top: number; height: number }) => r.top + r.height / 2;
+    const tallRects = await win.webContents.executeJavaScript(`(() => {
+      const stack = document.querySelector(".uw-chat-empty-stack").getBoundingClientRect();
+      const body = document.querySelector(".uw-chat-body-draft").getBoundingClientRect();
+      return { stack: { top: stack.top, height: stack.height },
+               body: { top: body.top, height: body.height } };
+    })()`, true) as { stack: { top: number; height: number }; body: { top: number; height: number } };
+    assert(Math.abs(centerOf(tallRects.stack) - centerOf(tallRects.body)) <= 24,
+      `空态整簇未垂直居中：${JSON.stringify(tallRects)}`);
+    writeFileSync(path.join(smokeShotDir, "fix4-draft-light-tall.png"), (await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript(`document.documentElement.setAttribute("data-uw-brightness", "dark")`, true);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    writeFileSync(path.join(smokeShotDir, "fix4-draft-dark-tall.png"), (await win.webContents.capturePage()).toPNG());
+    win.setSize(1100, 320);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const shortRects = await win.webContents.executeJavaScript(`(() => {
+      const body = document.querySelector(".uw-chat-body-draft");
+      const stack = document.querySelector(".uw-chat-empty-stack").getBoundingClientRect();
+      const b = body.getBoundingClientRect();
+      body.scrollTop = body.scrollHeight;
+      const send = document.querySelector(".uw-composer-send").getBoundingClientRect();
+      return { stackTop: stack.top, bodyTop: b.top, bodyBottom: b.bottom,
+               scrollable: body.scrollHeight > body.clientHeight,
+               send: { top: send.top, bottom: send.bottom } };
+    })()`, true) as { stackTop: number; bodyTop: number; bodyBottom: number; scrollable: boolean; send: { top: number; bottom: number } };
+    assert(shortRects.stackTop >= shortRects.bodyTop - 1, `矮窗未退顶对齐：${JSON.stringify(shortRects)}`);
+    assert(shortRects.scrollable, `矮窗不可滚动：${JSON.stringify(shortRects)}`);
+    assert(shortRects.send.bottom <= shortRects.bodyBottom + 1 && shortRects.send.top >= shortRects.bodyTop - 1,
+      `矮窗发送钮被裁切：${JSON.stringify(shortRects)}`);
+    writeFileSync(path.join(smokeShotDir, "fix4-draft-dark-short.png"), (await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript(`document.documentElement.setAttribute("data-uw-brightness", "light")`, true);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    writeFileSync(path.join(smokeShotDir, "fix4-draft-light-short.png"), (await win.webContents.capturePage()).toPNG());
+    win.setBounds(tallBounds);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    console.log(`SMOKE_DBG u7_tall=${JSON.stringify(tallRects)} u7_short=${JSON.stringify(shortRects)}`);
     } catch (error) {
       const diagnostics = await win.webContents.executeJavaScript(`({ text: document.body.innerText, html: document.body.innerHTML.slice(0, 2000) })`, true);
       throw new Error(`${String(error)}；窗口诊断=${JSON.stringify(diagnostics)}；控制台=${consoleErrors.join("；")}`);
@@ -268,6 +318,44 @@ export async function runChatSmoke(): Promise<boolean> {
     const ownerBody = await ownerListed.clone().json() as { attachments?: unknown[] };
     const listedCount = Array.isArray(ownerBody.attachments) ? ownerBody.attachments.length : 0;
     assert(listedCount >= 1, "附件 owner 读回为空");
+    // 修正轮 2：导航到已受理会话路由，取证会话态布局（U2/U5）与面板投影。
+    await win.loadFile(path.join(__dirname, "..", "chat-smoke", "index.html"), {
+      search: `sessionId=${sessionId}&agentId=${record.agent_id as string}`,
+    });
+    await waitFor(win, `document.querySelector(".uw-chat-title")
+      && document.querySelectorAll(".ant-bubble").length >= 2`);
+    // 修正轮 3：D10 会话态（输入框居底、上方有空间）rect 断言＋浮层截图。
+    await win.webContents.executeJavaScript(`(() => {
+      const el = document.querySelector('[contenteditable="true"]');
+      el.focus();
+      el.textContent = "/";
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    })()`, true);
+    await waitFor(win, `document.querySelector(".uw-cap-layer")`);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const rects = await win.webContents.executeJavaScript(`(() => {
+      const shell = document.querySelector(".uw-composer-shell").getBoundingClientRect();
+      const pop = document.querySelector(".uw-cap-popover").getBoundingClientRect();
+      return { shell: { top: shell.top, width: shell.width },
+               pop: { bottom: pop.bottom, width: pop.width } };
+    })()`, true) as { shell: { top: number; width: number }; pop: { bottom: number; width: number } };
+    assert(rects.pop.bottom <= rects.shell.top + 1, `浮层未位于输入卡上方：${JSON.stringify(rects)}`);
+    assert(Math.abs(rects.pop.width - rects.shell.width) <= 2, `浮层宽度不随输入卡：${JSON.stringify(rects)}`);
+    writeFileSync(path.join(smokeShotDir, "fix3-layer-session.png"), (await win.webContents.capturePage()).toPNG());
+    console.log(`SMOKE_DBG rects=${JSON.stringify(rects)} shots=${smokeShotDir}`);
+    await win.webContents.executeJavaScript(`(() => {
+      const el = document.querySelector('[contenteditable="true"]');
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      el.textContent = "";
+      el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    })()`, true);
+    console.log(`SMOKE_DBG kernel_rounds=${JSON.stringify((snapshot.body as { rounds?: unknown[] }).rounds ?? null)}`);
     const rendered = await win.webContents.executeJavaScript(`({
       crashed: document.body.innerText.includes("界面暂时无法显示") || document.body.innerText.includes("对话暂时无法显示"),
       route: document.querySelector(".uw-chat-title")?.textContent,

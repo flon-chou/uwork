@@ -244,7 +244,17 @@ async function bootstrap(): Promise<void> {
 
 // 单实例锁（整改 T13/F-17）：竞争失败＝第二实例直接退出——唤起 URL 经 second-instance
 // 转发首实例处理，不在第二实例重复起壳。
+// 冒烟（kernel/chat）使用隔离 userData：不与用户运行中实例争单实例锁，
+// 亦不写用户真实 profile；锁竞争失败显式报错退出 1（不再静默 0 易误读）。
+if (smokeKernel || smokeChat) {
+  const smokeRoot = process.env.UWORK_DATA_ROOT ?? app.getPath("temp");
+  app.setPath("userData", path.join(smokeRoot, "electron-profile"));
+}
 if (!app.requestSingleInstanceLock()) {
+  if (smokeKernel || smokeChat) {
+    console.error("SMOKE_FAIL single_instance_lock");
+    app.exit(1);
+  }
   app.quit();
 } else {
   // uwork:// 协议与实例间唤起监听先于 whenReady 注册（整改 T13/F-17：macOS 冷启动

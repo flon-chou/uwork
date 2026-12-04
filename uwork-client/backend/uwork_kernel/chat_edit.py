@@ -25,6 +25,7 @@ from agentscope.message import Msg
 from pydantic import BaseModel, ConfigDict, Field
 
 from uwork_kernel.attachment_store import AttachmentStore, AttachmentStoreError
+from uwork_kernel.capability_references import ReferenceDirectory
 from uwork_kernel.chat_edit_recover import (
     CutoffUnknown,
     SortKey,
@@ -33,14 +34,14 @@ from uwork_kernel.chat_edit_recover import (
     cutoff_of,
     delete_from_cutoff,
     message_by_cmid,
-    prune_refs,
+    prune_truncated,
     read_all_messages,
     reset_agent_state,
     send_new,
     sort_key,
 )
 from uwork_kernel.chat_locks import OfficialRunLease, OfficialSessionLocks, SessionEditLocks
-from uwork_kernel.chat_send import ChatSendPayload
+from uwork_kernel.chat_send import ChatSendPayload, validate_references
 from uwork_kernel.chat_store import ChatStore, DispatchRecord, canonical_payload_json
 from uwork_kernel.official_client import OfficialClientError, queue_evidence
 from uwork_kernel.path_policy import file_identity, hard_denied
@@ -77,16 +78,19 @@ class ChatEditService:
         locks: SessionEditLocks | None = None,
         run_locks: OfficialSessionLocks | None = None,
         bus: MessageBus | None = None,
+        references: ReferenceDirectory | None = None,
     ) -> None:
         self._account = account_id
         self._storage = storage
         self._official = official
+        self._db_path = db_path
         self._store = ChatStore(db_path)
         self._attachments = AttachmentStore(db_path)
         self._pending = PendingReplyStore(db_path)
         self._locks = locks or SessionEditLocks()
         self._run_locks = run_locks
         self._bus = bus
+        self._references = references
 
     # —— 编辑入口（计划 Task 15 Step 3~4 锁内序）——
 
@@ -108,6 +112,7 @@ class ChatEditService:
                     "CHAT_DISPATCH_CONFLICT", "client_message_id 已绑定不同编辑摘要，拒绝复用幂等键"
                 )
             return existing  # 同 digest 幂等返回既有状态（含 accepted/unknown）
+        await validate_references(self._references, command.payload)
         self._reject_blocked(session_id)
         await self._require_idle_and_unqueued(agent_id, session_id)
         await self._reject_externally_hosted(agent_id, session_id)
@@ -152,11 +157,9 @@ class ChatEditService:
             self._storage, self._account, agent_id, command.session_id, remaining
         )
         await clear_bus(self._bus, command.session_id)
-        prune_refs(
-            self._attachments,
-            self._account,
-            command.session_id,
-            {str(m.id) for m in remaining},
+        prune_truncated(
+            self._db_path, self._attachments, self._pending, self._account,
+            command.session_id, {str(m.id) for m in remaining}, messages,
         )
         return await self._send(record, agent_id, command)
 
@@ -173,6 +176,7 @@ class ChatEditService:
             record,
             agent_id,
             command,
+            capability_references=await validate_references(self._references, command.payload),
         )
         if result.status == "accepted":
             return result
@@ -253,7 +257,10 @@ class ChatEditService:
                 return self._mark_unknown(record)
             await reset_agent_state(self._storage, self._account, agent_id, session_id, remaining)
             await clear_bus(self._bus, session_id)
-            prune_refs(self._attachments, self._account, session_id, {str(m.id) for m in remaining})
+            prune_truncated(
+                self._db_path, self._attachments, self._pending, self._account,
+                session_id, {str(m.id) for m in remaining}, messages,
+            )
             return await self._send(record, agent_id, self._command_of(record))
         finally:
             if lease is not None:

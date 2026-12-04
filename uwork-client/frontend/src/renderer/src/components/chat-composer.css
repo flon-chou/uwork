@@ -6,6 +6,7 @@
 }
 
 .uw-composer-shell {
+  position: relative;
   width: min(860px, 100%);
   margin: 0 auto;
   padding: var(--uw-space-3);
@@ -365,4 +366,119 @@
 .uw-askuser-actions {
   display: flex;
   justify-content: flex-end;
+}
+
+/* 能力引用标签与 / 浮层（US-CLI-98）：浅色品牌淡染、无背景砖；选择态加描边不只靠颜色。 */
+/* U3/U4：发送框与气泡同一组件同一视觉——单层表面（仅默认图标一层软底砖），
+   文字颜色继承上下文（气泡白/输入区主色），资产 logo 直渲无底砖。 */
+.uw-cap-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px;
+  margin: 0 2px;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--uw-text-md);
+  line-height: 20px;
+  vertical-align: baseline;
+  cursor: default;
+}
+.uw-cap-chip:focus-visible {
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
+}
+.uw-composer-shell [contenteditable][data-placeholder]:empty::before {
+  content: attr(data-placeholder);
+  color: var(--uw-text-quaternary);
+}
+/* U6：空态 hero 居中不得漏进词槽内容面（textarea 与 contenteditable 均左对齐）。 */
+.uw-composer-shell textarea,
+.uw-composer-shell [contenteditable] {
+  text-align: left;
+}
+.uw-cap-chip-brick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: var(--uw-hover-brand);
+}
+.uw-cap-chip-icon {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+.uw-cap-chip-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uw-cap-popover {
+  width: 100%;
+}
+.uw-cap-popover .ant-popover-inner {
+  padding: 8px 10px;
+  border-radius: 10px;
+}
+.uw-cap-layer {
+  width: min(560px, 72vw);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.uw-cap-layer-list {
+  max-height: 240px;
+  overflow-y: auto;
+}
+.uw-cap-layer-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.uw-cap-layer-item.is-active {
+  background: var(--uw-hover-brand);
+  box-shadow: inset 0 0 0 1px var(--uw-brand-mark);
+}
+.uw-cap-layer-item.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.uw-cap-layer-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.uw-cap-layer-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-xs);
+}
+.uw-cap-layer-added {
+  font-size: var(--uw-text-xs);
+  color: var(--uw-text-secondary);
+}
+.uw-cap-layer-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.uw-cap-layer-keys {
+  display: flex;
+  gap: 12px;
+  font-size: var(--uw-text-xs);
+  color: var(--uw-text-secondary);
+}
+.uw-chat-user-mixed {
+  display: inline;
+  white-space: pre-wrap;
 }

@@ -1,0 +1,9 @@
+CHAT_RUN1 EXIT=0
+[2m      Tests [22m [1m[32m40 passed[39m[22m[90m (40)[39m
+CHAT_RUN2 EXIT=1
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m39 passed[39m[22m[90m (40)[39m
+[2m     Errors [22m [1m[31m1 error[39m[22m
+COMPOSER_PANEL_EXIT=0
+ [32m✓[39m src/renderer/src/components/__tests__/ChatComposer.test.tsx[2m > [22m修正轮：/ 浮层触发与空态键盘（US-CLI-98）[2m > [22m半角 / 打开三类浮层；URL 中间斜杠不触发[32m 152[2mms[22m[39m
+ [32m✓[39m src/renderer/src/components/__tests__/ChatComposer.test.tsx[2m > [22m修正轮：/ 浮层触发与空态键盘（US-CLI-98）[2m > [22m空候选 Enter 不发送；Esc 关层保留焦点[32m 39[2mms[22m[39m
+[2m      Tests [22m [1m[32m21 passed[39m[22m[90m (21)[39m

@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, message, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Prompts } from "@ant-design/x";
-import { ArrowUpOutlined, ClockCircleOutlined, HourglassOutlined, LoadingOutlined } from "@ant-design/icons";
+import { ArrowUpOutlined, ClockCircleOutlined, HourglassOutlined, LoadingOutlined, MenuFoldOutlined, MenuUnfoldOutlined } from "@ant-design/icons";
 import { useLocation } from "react-router";
 import { fromHistory } from "./chat/fromHistory";
 import type { SafeHistorySnapshot } from "./chat/fromHistory";
@@ -30,6 +30,8 @@ import { isPermissionMode } from "./chat/UWorkChatProvider";
 import { isTerminalLifecycle } from "./chat/blocks/Blocks";
 import type { PermissionDecisionInput, RoundSummary } from "./chat/model";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
+import { TaskMonitorPanel } from "./chat/TaskMonitorPanel";
+import { contentText, trimContentParts, type CapabilityReference, type ContentPart, type MonitorResource, type MonitorRound } from "../../../shared/chat-capabilities";
 import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
 import { ModelManagementModal } from "../components/models/ModelManagementModal";
@@ -39,7 +41,7 @@ import {
 } from "../components/ModelPicker";
 import type { AttachmentView } from "../api";
 import { useLastModel, useLastPermissionMode, useModelCatalog } from "../queries/settings";
-import { useAuthStore } from "../authStore";
+import { authStore, useAuthStore } from "../authStore";
 import { useOrgMe, useSidebarSessions } from "../queries/identity";
 import { useWorkspaceFolderQueries, useWorkspaces } from "../queries/workspace";
 import "./chat.css";
@@ -98,10 +100,33 @@ function resumeOutcomeOf(result: { status: number; body?: Record<string, unknown
 /** U-1 历史触顶自动分页：距顶 gap 小于该阈值即触发（px）。 */
 const LOAD_TOP_GAP_PX = 80;
 
+// D7：账号运行期内跨页保留草稿（模块级内存，不落盘）；退出/切账号才清。
+const draftMemory = new Map<string, { parts: ContentPart[]; attachments: AttachmentView[] }>();
+
+/** 测试隔离用：清空运行期草稿内存（生产不调用）。 */
+export function resetDraftMemory(): void {
+  draftMemory.clear();
+}
+
 export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const queryClient = useQueryClient();
   const location = useLocation();
-  const [value, setValue] = useState("");
+  const [parts, setParts] = useState<ContentPart[]>(() => {
+    const acc = authStore.get()?.accountId ?? null;
+    return (acc !== null ? draftMemory.get(`account:${acc}`)?.parts : undefined)
+      ?? [{ type: "text", text: "" }];
+  });
+  const partsRef = useRef(parts);
+  partsRef.current = parts;
+  const attachmentsRef = useRef<AttachmentView[]>([]);
+  const [resetKey, setResetKey] = useState(0);
+  const value = contentText(parts);
+  const setValue = (text: string): void => { setParts([{ type: "text", text }]); setResetKey((key) => key + 1); };
+  const [references, setReferences] = useState<CapabilityReference[]>([]);
+  const [historyRefs, setHistoryRefs] = useState<CapabilityReference[]>([]);
+  const [referencesState, setReferencesState] = useState<"loading" | "error" | "ready">("loading");
+  const [monitorOpen, setMonitorOpen] = useState(true);
+  const [selectedReply, setSelectedReply] = useState<string | null>(null);
   const [spaceId, setSpaceId] = useState<string | null>(null);
   const [modelId, setModelId] = useState<string | null>(null);
   const [draftModel, setDraftModel] = useState<string | null>(null);
@@ -114,14 +139,21 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   /** 当前权限档（发送框选择器；新建会话缺省 accept_edits，会话内以快照回显为准）。 */
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("accept_edits");
   /** 编辑模式目标（重新编辑进入；message_id＝截断目标）。 */
-  const [editTarget, setEditTarget] = useState<{ messageId: string; text: string } | null>(null);
+  const [editTarget, setEditTarget] = useState<{ messageId: string; text: string; parts: ContentPart[] } | null>(null);
+    const prevOwnerKeyRef = useRef<string | null>(null);
+  const prevAccountRef = useRef<string | null | undefined>(undefined);
+  const sentRef = useRef<{ key: string; cmid: string; parts: ContentPart[]; attachments: AttachmentView[] } | null>(null);
   /** 编辑重发受理中（横幅「正在恢复编辑」立即可见；请求期间不乐观截断）。 */
   const [editBusy, setEditBusy] = useState(false);
   const [savedDecisions, setSavedDecisions] = useState<{ replyId: string; decisions: PermissionDecisionInput[] } | null>(null);
   /** 本轮已成功提交的 permission_request_id（按 replyId 记录；B 修：「已派发」按请求派生，
    * 替代布尔 resumeDispatched——新到达的请求 ID 天然不在集合内，卡片立即可交互）。 */
   const [submittedByReply, setSubmittedByReply] = useState<Record<string, string[]>>({});
-  const [attachments, setAttachments] = useState<AttachmentView[]>([]);
+  const [attachments, setAttachments] = useState<AttachmentView[]>(() => {
+    const acc = authStore.get()?.accountId ?? null;
+    return (acc !== null ? draftMemory.get(`account:${acc}`)?.attachments : undefined) ?? [];
+  });
+  attachmentsRef.current = attachments;
   // —— U-1 历史触顶自动分页：滚动容器引用／在途守卫／锚定基准（前插后视口不跳） ——
   const listRef = useRef<HTMLDivElement | null>(null);
   const loadingEarlierRef = useRef(false);
@@ -219,6 +251,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     }
     let cancelled = false;
     setHasMore(true);
+    if (window.uwork === undefined) return;
     void window.uwork.chat.snapshot(sessionId).then((result) => {
       if (cancelled || result.status !== 200) return;
       const page = fromHistory(result.body as SafeHistorySnapshot);
@@ -233,11 +266,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   // 附件清单（Task 9 桥）：owner 跟随草稿/会话；变更广播刷新
   const activeOwner = chat.activeOwner;
   useEffect(() => {
-    if (activeOwner === null) return;
+    if (activeOwner === null || window.uwork === undefined) return;
     void window.uwork.attachments?.setOwner?.({ owner_type: activeOwner.owner_type, owner_id: activeOwner.owner_id });
   }, [activeOwner]);
   useEffect(() => {
-    const bridge = window.uwork.attachments;
+    const bridge = window.uwork?.attachments;
     if (bridge === undefined) return undefined;
     const refresh = () => {
       void bridge.list?.().then((result) => {
@@ -247,6 +280,70 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     refresh();
     return bridge.onChanged?.(refresh) ?? (() => {});
   }, []);
+
+  // owner 级内存草稿（US-CLI-98）：切换保存/恢复，账号退出清空；不落盘。
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  const ownerKey = activeOwner === null || accountId === null ? null : `${accountId}:${activeOwner.owner_type}:${activeOwner.owner_id}`;
+  useEffect(() => {
+    if (accountId === null) { draftMemory.clear(); prevOwnerKeyRef.current = null; return; }
+    if (prevAccountRef.current !== undefined && prevAccountRef.current !== accountId) draftMemory.clear();
+    prevAccountRef.current = accountId;
+    const previous = prevOwnerKeyRef.current;
+    if (previous !== null && previous !== ownerKey) {
+      draftMemory.set(previous, { parts, attachments });
+    }
+    prevOwnerKeyRef.current = ownerKey;
+    if (ownerKey === null) return;
+    const accountSlot = accountId === null ? undefined : draftMemory.get(`account:${accountId}`);
+    const saved = draftMemory.get(ownerKey)
+      ?? (activeOwner?.owner_type === "draft" ? accountSlot : undefined);
+    setParts(saved?.parts ?? [{ type: "text", text: "" }]);
+    setAttachments(saved?.attachments ?? []);
+    setResetKey((key) => key + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownerKey, accountId]);
+  // 受理后才清对应 owner 草稿；明确失败/unknown 保留（占位 error/abort 视为未受理）。
+  useEffect(() => {
+    const sent = sentRef.current;
+    if (sent === null || chat.isRequesting) return;
+    // S-1：只判本次 cmid 对应占位的终态，历史失败占位不得阻断本次受理清理。
+    const failed = chat.messages.some((info) => (
+      info.message.message_id === `placeholder_${sent.cmid}`
+      && (info.status === "error" || info.status === "abort")
+    ));
+    sentRef.current = null;
+    if (failed) return;
+    draftMemory.delete(sent.key);
+    if (prevOwnerKeyRef.current === sent.key) {
+      setParts([{ type: "text", text: "" }]);
+      setAttachments([]);
+      setResetKey((key) => key + 1);
+    }
+  }, [chat.isRequesting, chat.messages]);
+  // D7：卸载（跨页导航）时保存当前 owner 草稿，回页恢复。
+  useEffect(() => () => {
+    const snapshot = { parts: partsRef.current, attachments: attachmentsRef.current };
+    if (prevOwnerKeyRef.current !== null) draftMemory.set(prevOwnerKeyRef.current, snapshot);
+    if (prevAccountRef.current !== null && prevAccountRef.current !== undefined) {
+      draftMemory.set(`account:${prevAccountRef.current}`, snapshot);
+    }
+  }, []);
+  // 能力引用目录（只读；不触发启停）：owner/空间变化重读，失败可重试。
+  const loadReferences = useCallback(() => {
+    if (activeOwner === null) return;
+    setReferencesState("loading");
+    const face = window.uwork?.capabilities;
+    if (face?.references === undefined) { setReferencesState("error"); return; }
+    void face.references({
+      owner_type: activeOwner.owner_type, owner_id: activeOwner.owner_id,
+      ...(effectiveSpaceId !== null ? { space_id: effectiveSpaceId } : {}),
+    }).then((result) => {
+      if (result.status !== 200 || !Array.isArray(result.body.capabilities)) { setReferencesState("error"); return; }
+      setReferences(result.body.capabilities);
+      setReferencesState("ready");
+    }).catch(() => { setReferencesState("error"); });
+  }, [activeOwner, effectiveSpaceId]);
+  useEffect(() => { loadReferences(); }, [loadReferences]);
 
   // —— 最新可见轮派生（轮询/停止/权限卡数据源）——
   const messages = chat.messages;
@@ -432,8 +529,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     else message.error(text);
   };
 
-  const send = (text: string) => {
-    const trimmed = text.trim();
+  const send = (_text: string) => {
+    const sentParts = trimContentParts(parts);
+    const trimmed = contentText(sentParts);
     if (trimmed === "" || chat.isRequesting || roundRunning || editLocked) return;
     if (modelsQuery.isPending) {
       message.warning("模型加载中，请稍候");
@@ -448,23 +546,26 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       return;
     }
     setEditTarget(null);
-    chat.send({
+    const sentAttachments = attachments;
+    const cmid = chat.send({
       text: trimmed,
+      content_parts: sentParts,
+      capabilityReferences: references.filter((ref) => sentParts.some((part) => part.type === "capability" && part.capability_id === ref.capability_id)),
       modelId,
-      attachmentIds: attachments.map((attachment) => attachment.attachment_id),
-      ...(attachments.length > 0 ? { attachments } : {}),
+      attachmentIds: sentAttachments.map((attachment) => attachment.attachment_id),
+      ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
       ...(effectiveSpaceId !== null ? { spaceId: effectiveSpaceId } : {}),
       // 权限档随新会话首发送出（内核仅对新会话落档；既有会话经选择器显式切换）
       ...(sessionId === null ? { permission_mode: permissionMode } : {}),
     });
-    setValue("");
-    setAttachments([]);
+    if (ownerKey !== null) sentRef.current = { key: ownerKey, cmid, parts: sentParts, attachments: sentAttachments };
   };
 
   /** 编辑重发确认（§9.1）：生成新 cmid 走独立桥成员；请求期间不乐观截断（store 不动，
    * 稳定旧视图保留），不自动重试；accepted/pending 后恢复态横幅由 hook 接管。 */
   const submitEdit = () => {
-    const text = value.trim();
+    const editParts = trimContentParts(parts);
+    const text = contentText(editParts);
     if (editTarget === null || sessionId === null || text === "" || editLocked) return;
     if (modelsQuery.isPending) {
       message.warning("模型加载中，请稍候");
@@ -483,16 +584,18 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       sessionId,
       targetMessageId: editTarget.messageId,
       text,
+      content_parts: editParts,
       modelId,
       attachmentIds: attachments.map((attachment) => attachment.attachment_id),
     }).then((outcome) => {
       setEditBusy(false);
       if (outcome === "error") {
-        // 失败保留编辑模式供用户调整，不自动重发（§9.1）
+        // 失败保留编辑模式与正文/引用/附件供用户调整，不自动重发（§9.1）
         message.error("编辑重发失败，请重试或取消编辑");
         return;
       }
       setValue("");
+      setAttachments([]);
       setEditTarget(null);
     });
   };
@@ -525,12 +628,16 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       return;
     }
     try {
-      const result = await window.uwork.chat.history({ sessionId, before: firstOfficial.message.message_id });
+      const historyFace = window.uwork?.chat;
+      if (historyFace === undefined) return;
+      const result = await historyFace.history({ sessionId, before: firstOfficial.message.message_id });
       if (result.status !== 200) {
         message.error("更早历史加载失败，请重试");
         return;
       }
       const page = fromHistory(result.body as SafeHistorySnapshot);
+      const pageRounds = (result.body as { rounds?: MonitorRound[] }).rounds;
+      if (Array.isArray(pageRounds)) chat.mergeMonitors(pageRounds);
       setHasMore(page.hasMore);
       if (page.messages.length > 0) {
         // 幂等前插：滚动事件可能在 store 提交前带旧游标重复触发，按 message_id 去重防重页
@@ -662,13 +769,26 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   };
 
   // 重新编辑：目标文字载入输入区进入 edit 模式＋覆盖提示；取消恢复旧视图，不调后端（§9.1）
-  const startEdit = (text: string, targetMessageId: string) => {
-    setEditTarget({ messageId: targetMessageId, text });
-    setValue(text);
+  const startEdit = (text: string, targetMessageId: string, sourceParts?: ContentPart[], sourceRefs?: CapabilityReference[]) => {
+    const restored = sourceParts ?? [{ type: "text", text }];
+    setEditTarget({ messageId: targetMessageId, text, parts: restored });
+    if (sourceRefs !== undefined) setHistoryRefs(sourceRefs);
+    setParts(restored);
+    setResetKey((key) => key + 1);
   };
   const cancelEdit = () => {
     if (editTarget !== null) setValue("");
     setEditTarget(null);
+  };
+  const openResource = (resource: MonitorResource): void => {
+    if (resource.entry_kind === "website") {
+      if (resource.url !== undefined) void window.uwork.chat.openExternal?.(resource.url);
+      return;
+    }
+    if (resource.attachment_id === undefined) return;
+    const bridge = window.uwork.attachments;
+    if (resource.entry_kind === "directory") void bridge?.confirmSystemOpen?.(resource.attachment_id);
+    else void bridge?.confirmPreview?.(resource.attachment_id);
   };
 
   const refreshAttachments = useCallback((result: { status: number; body?: { attachments?: AttachmentView[] } }): void => {
@@ -697,6 +817,28 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     };
   };
 
+  const monitorRounds = chat.monitors;
+  const monitorReplyId = selectedReply ?? visibleReplyId;
+  const summaryText = useMemo(() => {
+    if (monitorReplyId === null) return null;
+    const target = messages.find((info) => info.message.reply_id === monitorReplyId);
+    if (target === undefined) return null;
+    const monitor = monitorRounds.find((round) => round.reply_id === monitorReplyId)?.monitor;
+    // S-5：有监控但无最终正文 → 暂无总结；仅 model_final 且块 ID 非空才取最终块。
+    if (monitor !== null && monitor !== undefined) {
+      if (monitor.summary === null || monitor.summary.block_ids.length === 0) return null;
+    }
+    const ids = monitor?.summary?.block_ids;
+    let blocks = target.message.blocks.filter((block) => block.type === "text"
+      && (ids === undefined || ids.includes(block.id)));
+    // D8：live 流式块 ID 与持久模型块 ID 不同轴；target 按 reply_id 命中即本轮最终回复，
+    // 无匹配时回退该消息文本块（历史视图 ID 同轴时仍精确过滤）。
+    if (blocks.length === 0) {
+      blocks = target.message.blocks.filter((block) => block.type === "text");
+    }
+    const text = blocks.map((block) => (block.type === "text" ? block.markdown : "")).join("\n").trim();
+    return text === "" ? null : text;
+  }, [messages, monitorReplyId, monitorRounds]);
   const emptyDraft = sessionId === null && messages.length === 0;
   const accountName = useAuthStore((session) => session?.displayName ?? session?.email ?? "");
   const promptsNode = (
@@ -717,7 +859,13 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   );
   const composerNode = (
     <ChatComposer
-      value={value} onChange={setValue}
+      parts={parts}
+      onPartsChange={setParts}
+      resetKey={resetKey}
+      references={references}
+      snapshots={historyRefs}
+      referencesState={referencesState}
+      onReferencesRetry={loadReferences}
       onSubmit={(text) => (editTarget !== null ? submitEdit() : send(text))}
       onInterrupt={() => void chat.stop()}
       models={visibleModels} modelId={modelId} onModelChange={(next) => void changeModel(next)}
@@ -785,9 +933,17 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
           {waitingAdmission && savedDecisions !== null && (
             <Button size="small" onClick={retryAdmission}>重试</Button>
           )}
+          <Button
+            size="small" type="text" className="uw-monitor-toggle"
+            aria-label={monitorOpen ? "收起任务监控" : "展开任务监控"}
+            aria-expanded={monitorOpen}
+            icon={monitorOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
+            onClick={() => setMonitorOpen((open) => !open)}
+          />
         </div>
       )}
-      <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}`}>
+      <div className={`uw-chat-body${sessionId === null ? " uw-chat-body-draft" : ""}${monitorOpen && !emptyDraft ? " has-monitor" : ""}`}>
+        <div className="uw-chat-main">
         <div className="uw-chat-col" ref={listRef}>
           {loadingEarlier && (
             <div className="uw-chat-earlier-status" role="status">正在加载更早消息…</div>
@@ -818,24 +974,37 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
                   if (editLocked) return; // 编辑流/恢复态期间禁用再编辑（§9.1）
                   const text = item.blocks.filter((block) => block.type === "text")
                     .map((block) => (block.type === "text" ? block.markdown : "")).join("\n");
-                  startEdit(text, item.message_id);
+                  startEdit(text, item.message_id, item.content_parts, item.capability_references);
                 }}
               />
             </EditGateContext.Provider>
           )}
         </div>
-      </div>
-      {visiblePermissionBlocks.length > 0 && (
-        <div className="uw-chat-hitl-slot">
-          <PermissionCard
-            blocks={visiblePermissionBlocks}
-            submitting={permissionSubmitting}
-            onSubmit={(decisions) => submitDecisions(decisions)}
-            onInterrupt={() => void chat.stop()}
-          />
+        {visiblePermissionBlocks.length > 0 && (
+          <div className="uw-chat-hitl-slot">
+            <PermissionCard
+              blocks={visiblePermissionBlocks}
+              submitting={permissionSubmitting}
+              onSubmit={(decisions) => submitDecisions(decisions)}
+              onInterrupt={() => void chat.stop()}
+            />
+          </div>
+        )}
+        {!emptyDraft && (askSlotNode ?? composerNode)}
         </div>
-      )}
-      {!emptyDraft && (askSlotNode ?? composerNode)}
+        {monitorOpen && !emptyDraft && (
+          <TaskMonitorPanel
+            rounds={monitorRounds}
+            selectedReplyId={monitorReplyId}
+            onSelect={setSelectedReply}
+            summaryText={summaryText}
+            loading={chat.transport === "reconnecting"}
+            error={chat.transport === "offline"}
+            onRetry={() => { if (sessionId !== null) void chat.switchTo(sessionId, agentId ?? ""); }}
+            onOpen={openResource}
+          />
+        )}
+      </div>
       <ModelManagementModal open={modelManageOpen} onClose={() => setModelManageOpen(false)} />
     </div>
   );

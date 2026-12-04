@@ -1,0 +1,8 @@
+python3 scripts/guardrails/terms.py
+GUARDRAIL-06 通过：禁用词零命中
+python3 scripts/guardrails/dep-direction.py
+GUARDRAIL-14 通过：依赖方向与官方边界无违规
+python3 scripts/guardrails/kernel_budget.py
+GUARDRAIL-16 通过：产品层 21577（总量不设限），单文件最大 400/400（生成物 ['__init__.py', 'runtime_paths.py'] 不计）
+node scripts/client-retirement-check.mjs
+客户端零双轨门通过：生产源码旧引用为零，购买与路由入口唯一。

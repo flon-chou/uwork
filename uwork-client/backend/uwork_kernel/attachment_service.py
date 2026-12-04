@@ -139,7 +139,8 @@ class AttachmentService:
     def list_owner(self, owner: tuple[str, str]) -> list[AttachmentRecord]:
         """owner 活跃清单（removed 不出清单；denied 仍可见供界面提示）。"""
         rows = self._attachments.list_by_owner(self._account_id, owner[0], owner[1])
-        return [record for record in rows if record.status != "removed"]
+        return [record for record in rows
+                if record.status != "removed" and record.registration_origin == "upload"]
 
     def count_active(self, owner: tuple[str, str]) -> int:
         return self._attachments.count_active(self._account_id, owner[0], owner[1])
@@ -185,6 +186,9 @@ class AttachmentService:
             # 早期失败与 store 层失败一致落审计（§13.4：只记元数据与结果值）。
             self._audit_grant("", nonce, operation, "stale", None)
             return self._issue_failure(operation, version, "ATTACHMENT_STALE")
+        if record.entry_kind == "directory" and operation != "system_open":
+            self._audit_grant("", nonce, operation, "denied", None)
+            return self._issue_failure(operation, version, "ATTACHMENT_DENIED")
         if record.status == "denied" or self._policy.hard_denied(record.real_path):
             self._audit_grant("", nonce, operation, "denied", None)
             return self._issue_failure(operation, version, "ATTACHMENT_DENIED")
@@ -248,6 +252,8 @@ class AttachmentService:
 
     async def preview_resolve(self, attachment_id: str, preview_session_id: str) -> dict[str, Any]:
         record = self._require(attachment_id)
+        if record.entry_kind == "directory":
+            raise AttachmentServiceError("ATTACHMENT_DENIED", "目录仅支持系统打开")
         if not self._consumed_grant_exists(attachment_id, "preview", preview_session_id):
             raise AttachmentServiceError("ATTACHMENT_STALE", "预览授权不存在或未消费")
         return self._resolve_view(record, preview_session_id=preview_session_id)
@@ -296,7 +302,10 @@ class AttachmentService:
         except OSError:
             return False
         identity = path_policy.file_identity(canonical.real_path, record.device_id, canonical.stat)
-        return canonical.is_regular and identity == record.file_identity
+        expected_kind = (
+            canonical.is_directory if record.entry_kind == "directory" else canonical.is_regular
+        )
+        return expected_kind and identity == record.file_identity
 
     def _mark_stale(self, record: AttachmentRecord | None) -> None:
         if record is None:
@@ -313,8 +322,12 @@ class AttachmentService:
             raise AttachmentServiceError("ATTACHMENT_STALE", "文件身份已变化或不可读")
         if self._policy.hard_denied(record.real_path):
             raise AttachmentServiceError("ATTACHMENT_DENIED", "附件路径策略已拒绝")
+        if (record.registration_origin == "tool" and self._policy.classify(
+                record.real_path, operation="system_open").behavior.name != "ALLOW"):
+            raise AttachmentServiceError("ATTACHMENT_DENIED", "资源已不在当前允许的目录内")
         view: dict[str, Any] = {
             "attachment_id": record.attachment_id,
+            "entry_kind": record.entry_kind,
             "real_path": record.real_path,
             "mime": record.mime,
             "preview_kind": record.preview_kind,

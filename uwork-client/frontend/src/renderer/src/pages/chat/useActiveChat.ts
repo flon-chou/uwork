@@ -15,6 +15,7 @@ import { useNavigate } from "react-router";
 import { XRequest } from "@ant-design/x-sdk";
 import type { MessageInfo, SSEOutput } from "@ant-design/x-sdk";
 import type { StreamEnvelope } from "../../../../shared/chat-events";
+import type { MonitorRound } from "../../../../shared/chat-capabilities";
 import type { AuthCallResult, EditResendCommand, PendingDispatchView } from "../../api";
 import { useAuthStore } from "../../authStore";
 import { snapshotLifecycleOf } from "./fromHistory";
@@ -26,6 +27,7 @@ type ChatFace = {
   resume: NonNullable<ChatBridge["resume"]>;
   answer: NonNullable<ChatBridge["answer"]>;
   pendingDispatches: NonNullable<ChatBridge["pendingDispatches"]>;
+  getRound: NonNullable<ChatBridge["getRound"]>;
   attachReady: NonNullable<ChatBridge["attachReady"]>;
   open: ChatBridge["open"];
   close: ChatBridge["close"];
@@ -83,6 +85,7 @@ export interface EditResendInput {
   sessionId: string;
   targetMessageId: string;
   text: string;
+  content_parts?: import("../../../../shared/chat-capabilities").ContentPart[];
   modelId: string;
   attachmentIds: string[];
 }
@@ -99,7 +102,7 @@ export interface UseActiveChatApi {
   setMessages: (
     next: MessageInfo<ChatMessage>[] | ((prev: MessageInfo<ChatMessage>[]) => MessageInfo<ChatMessage>[]),
   ) => void;
-  send: (input: Omit<ChatSendInput, "client_message_id">) => void;
+  send: (input: Omit<ChatSendInput, "client_message_id">) => string;
   resume: (input: ResumeInput) => Promise<AuthCallResult>;
   /** AskUser 问答原子回投（五轮反馈 §10.6）。 */
   answer: (input: AnswerInput) => Promise<AuthCallResult>;
@@ -122,6 +125,10 @@ export interface UseActiveChatApi {
   activeSession: ActiveSessionRef | null;
   isRequesting: boolean;
   transport: ChatTransport;
+  /** 本轮监控投影（live/snapshot/history/round 同源；按 local_version 单调归并）。 */
+  monitors: MonitorRound[];
+  mergeMonitor: (round: MonitorRound) => void;
+  mergeMonitors: (rounds: MonitorRound[]) => void;
 }
 
 /** 重连退避（§6.4）：1s/2s/5s，封顶 30s。 */
@@ -152,6 +159,7 @@ interface SafeSnapshotLike {
   lifecycle?: string;
   status?: unknown;
   current_round?: unknown;
+  rounds?: MonitorRound[];
   messages?: Array<{
     message_id: string;
     role: string;
@@ -231,6 +239,21 @@ export function useActiveChat(): UseActiveChatApi {
   const [editRecovery, setEditRecoveryState] = useState<EditRecoveryState | null>(null);
   // 净执行时长基线（五轮反馈）：快照恢复提取；轮读权威值在 Chat.tsx 侧按 reply 覆盖
   const [roundTiming, setRoundTiming] = useState<RoundTimingBaseline | null>(null);
+  const [monitors, setMonitors] = useState<MonitorRound[]>([]);
+  const monitorsRef = useRef<MonitorRound[]>([]);
+  const mergeMonitors = useCallback((rounds: MonitorRound[]): void => {
+    const byId = new Map(monitorsRef.current.map((item) => [item.reply_id, item]));
+    for (const round of rounds) {
+      const old = byId.get(round.reply_id);
+      if (old === undefined || round.local_version >= old.local_version) byId.set(round.reply_id, round);
+    }
+    const next = [...byId.values()];
+    monitorsRef.current = next;
+    setMonitors(next);
+  }, []);
+  const mergeMonitor = useCallback((round: MonitorRound): void => {
+    mergeMonitors([round]);
+  }, [mergeMonitors]);
   const editRecoveryRef = useRef<EditRecoveryState | null>(null);
   const editPollTimerRef = useRef<number | null>(null);
   const setEditRecovery = useCallback((next: EditRecoveryState | null): void => {
@@ -267,7 +290,17 @@ export function useActiveChat(): UseActiveChatApi {
     const cmid = currentCmidRef.current;
     if (cmid === null) return;
     setMessages((prev) => prev.map((info) => (
-      info.message.client_message_id === cmid && info.status === "loading" ? { ...info, status } : info
+      info.message.client_message_id === cmid && info.status === "loading"
+        ? {
+          ...info,
+          status,
+          // S-1 附带最小修复：失败/中止占位落终态生命周期，解除输入区阻塞供重试。
+          message: {
+            ...info.message,
+            lifecycle: status === "error" ? "error" : status === "abort" ? "interrupted" : info.message.lifecycle,
+          },
+        }
+        : info
     )));
   }, [setMessages]);
 
@@ -340,6 +373,7 @@ export function useActiveChat(): UseActiveChatApi {
     const body = result.body as SafeSnapshotLike;
     lifecycleRef.current = typeof body.lifecycle === "string" ? body.lifecycle : null;
     commitState({ messages: snapshotMessagesOf(body), transport: stateRef.current.transport, pendingByReply: {} });
+    mergeMonitors(Array.isArray(body.rounds) ? body.rounds : []);
     // 净执行时长基线（五轮反馈）：快照 current_round 提取（终态轮不再轮询，快照是其唯一来源）
     const round = (body.current_round ?? null) as Record<string, unknown> | null;
     if (round !== null && typeof round.reply_id === "string") {
@@ -356,7 +390,7 @@ export function useActiveChat(): UseActiveChatApi {
       agentId: typeof body.agent_id === "string" ? body.agent_id : "",
       editing: body.editing === true,
     };
-  }, [commitState, isCurrentSession]);
+  }, [commitState, isCurrentSession, mergeMonitors]);
 
   /** 既有终态（重复停止返回既有终态，§6.4；admission_rejected 视为终态）。 */
   const isTerminalLifecycle = (lifecycle: string | null): boolean => {
@@ -446,6 +480,7 @@ export function useActiveChat(): UseActiveChatApi {
       payload: {
         text: input.text,
         model_id: input.modelId,
+        ...(input.content_parts !== undefined ? { content_parts: input.content_parts } : {}),
         ...(input.attachmentIds.length > 0 ? { attachment_ids: input.attachmentIds } : {}),
       },
     };
@@ -535,17 +570,30 @@ export function useActiveChat(): UseActiveChatApi {
       // 旧代际（切换/重连/abort 后）全部丢弃（§6.3）
       if (generation === null || envelope.stream_id !== generation.streamId
           || envelope.session_id !== generation.sessionId) return;
+      if (envelope.event.type === "CUSTOM:chat_monitor_updated") {
+        const round = envelope.event.value as MonitorRound | undefined;
+        if (round !== undefined && typeof round.reply_id === "string") mergeMonitor(round);
+      }
+      if (envelope.event.type === "REPLY_END" && typeof envelope.event.reply_id === "string") {
+        // 终态补读目标轮：跨越监控事务与官方游标的提交时差（§8.16-6）。
+        const replyId = envelope.event.reply_id;
+        void chatFace().getRound(envelope.session_id, replyId).then((result) => {
+          if (result.status !== 200 || !isCurrentSession(envelope.session_id)) return;
+          const round = result.body as unknown as MonitorRound;
+          if (typeof round.reply_id === "string" && typeof round.local_version === "number") mergeMonitor(round);
+        }).catch(() => {});
+      }
       const next = applyStreamEnvelope(stateRef.current, envelope);
       commitState(next); // 先归并 store
       feedRef.current?.(envelope); // 再解析 ipcSseFetch 终态等待器（只消费 REQUEST_COMPLETE）
       if (envelope.event.type === "TRANSPORT_ERROR") scheduleReconnect(envelope.session_id);
     });
     return off;
-  }, [commitState, scheduleReconnect]);
+  }, [commitState, isCurrentSession, mergeMonitor, scheduleReconnect]);
 
   // —— 发送（单活动槽：一次一个在途发送）——
-  const send = useCallback((input: Omit<ChatSendInput, "client_message_id">): void => {
-    if (requestingRef.current) return;
+  const send = useCallback((input: Omit<ChatSendInput, "client_message_id">): string => {
+    if (requestingRef.current) return "";
     const cmid = crypto.randomUUID(); // renderer 生成，main 校验（§5.1）
     currentCmidRef.current = cmid;
     const params: ChatSendInput = { ...input, client_message_id: cmid };
@@ -564,6 +612,7 @@ export function useActiveChat(): UseActiveChatApi {
     requestingRef.current = true;
     setIsRequesting(true);
     provider.request.run(provider.transformParams(params, provider.request.options));
+    return cmid;
   }, [commitState, provider]);
 
   const switchTo = useCallback(async (sessionId: string, agentId: string): Promise<void> => {
@@ -588,6 +637,8 @@ export function useActiveChat(): UseActiveChatApi {
     backoffRef.current = 0;
     if (reconnectTimerRef.current !== null) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
     commitState(emptyStreamState()); // setMessages([])
+    monitorsRef.current = [];
+    setMonitors([]);
     applyOwner({ owner_type: "session", owner_id: sessionId });
     applySession({ session_id: sessionId, agent_id: agentId });
     const snap = await snapshotApply(sessionId);
@@ -661,6 +712,8 @@ export function useActiveChat(): UseActiveChatApi {
     applyOwner({ owner_type: "draft", owner_id: crypto.randomUUID() });
     applySession(null);
     commitState(emptyStreamState());
+    monitorsRef.current = [];
+    setMonitors([]);
     return true;
   }, [applyOwner, applySession, cancelEditPoll, commitState, setEditRecovery]);
 
@@ -687,6 +740,8 @@ export function useActiveChat(): UseActiveChatApi {
       reconnectTimerRef.current = null;
     }
     commitState(emptyStreamState());
+    monitorsRef.current = [];
+    setMonitors([]);
     applyOwner({ owner_type: "draft", owner_id: crypto.randomUUID() });
     applySession(null);
     await window.uwork.attachments?.cleanupOwner(); // 释放当前 owner 的附件引用
@@ -708,6 +763,8 @@ export function useActiveChat(): UseActiveChatApi {
       if (session !== null) await chatFace().close({ sessionId: session.session_id });
       generationRef.current = null;
       commitState(emptyStreamState()); // 切账号/退出重复清空（§6.2；transport 复位 connected）
+      monitorsRef.current = [];
+      setMonitors([]);
       applyOwner({ owner_type: "draft", owner_id: crypto.randomUUID() });
       applySession(null);
       await window.uwork.attachments?.clearOwner();
@@ -744,5 +801,8 @@ export function useActiveChat(): UseActiveChatApi {
     activeSession,
     isRequesting,
     transport: stream.transport, // 单一状态源（P2④）
+    monitors,
+    mergeMonitor,
+    mergeMonitors,
   };
 }

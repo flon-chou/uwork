@@ -1,0 +1,41 @@
+2026-12-04 16:56:39,522 | INFO    | _mcp_client:connect:408 - MCP connected: probe
+2026-12-04 16:56:39,646 | INFO    | _mcp_client:close:488 - MCP closed: probe
+完整工具结果 {'content': [{'type': 'text', 'text': '{"resources": [{"role": "source", "kind": "website", "target": "http://127.0.0.1:64344/source", "action": "read", "success": true}, {"role": "output", "kind": "file", "target": "/tmp/uwork-accept-probe.2Zg3TR/probe-output/source#100%.txt", "action": "write", "success": true}, {"role": "output", "kind": "directory", "target": "/tmp/uwork-accept-probe.2Zg3TR/probe-output", "action": "return", "success": true}]}{\n  "uri": "http://127.0.0.1:64344/source",\n  "mime_type": "text/html",\n  "meta": null,\n  "text": "受控网页正文"\n}', 'id': '4ff9c79b86ad40f28543351bd54e2258', 'created_at': '2026-12-04T16:56:39.594931', 'finished_at': None}, {'type': 'data', 'id': '84f5c67b5911480f801612cb452527fa', 'source': {'type': 'url', 'url': 'file:///tmp/uwork-accept-probe.2Zg3TR/probe-output/source%23100%25.txt', 'media_type': 'text/plain'}, 'name': None, 'created_at': '2026-12-04T16:56:39.595057', 'finished_at': None}, {'type': 'data', 'id': '4636a97741f542a8942e376474cbec9f', 'source': {'type': 'url', 'url': 'file:///tmp/uwork-accept-probe.2Zg3TR/probe-output', 'media_type': 'inode/directory'}, 'name': None, 'created_at': '2026-12-04T16:56:39.595066', 'finished_at': None}], 'state': 'success', 'metadata': {}, 'id': 'probe-call'}
+转换后资源块 [{'type': 'data', 'id': '84f5c67b5911480f801612cb452527fa', 'source': {'type': 'url', 'url': 'file:///tmp/uwork-accept-probe.2Zg3TR/probe-output/source%23100%25.txt', 'media_type': 'text/plain'}, 'name': None, 'created_at': '2026-12-04T16:56:39.595057', 'finished_at': None}, {'type': 'data', 'id': '4636a97741f542a8942e376474cbec9f', 'source': {'type': 'url', 'url': 'file:///tmp/uwork-accept-probe.2Zg3TR/probe-output', 'media_type': 'inode/directory'}, 'name': None, 'created_at': '2026-12-04T16:56:39.595066', 'finished_at': None}]
+{
+  "instance_isolation": true,
+  "same_name_skills": [
+    "cap_a",
+    "cap_b"
+  ],
+  "loaded_markdown_before_model": true,
+  "approval_before_execution": true,
+  "resumed_same_reply": true,
+  "mcp_text_json_records": 3,
+  "mcp_meta_preserved": false,
+  "model_calls_intercepted": 2,
+  "first_events": [
+    "REPLY_START",
+    "HINT_BLOCK",
+    "MODEL_CALL_START",
+    "TOOL_CALL_START",
+    "TOOL_CALL_DELTA",
+    "TOOL_CALL_END",
+    "MODEL_CALL_END",
+    "REQUIRE_USER_CONFIRM"
+  ],
+  "resume_events": [
+    "TOOL_RESULT_START",
+    "TOOL_RESULT_TEXT_DELTA",
+    "TOOL_RESULT_TEXT_DELTA",
+    "TOOL_RESULT_DATA_DELTA",
+    "TOOL_RESULT_DATA_DELTA",
+    "TOOL_RESULT_END",
+    "MODEL_CALL_START",
+    "TEXT_BLOCK_START",
+    "TEXT_BLOCK_DELTA",
+    "TEXT_BLOCK_END",
+    "MODEL_CALL_END",
+    "REPLY_END"
+  ]
+}

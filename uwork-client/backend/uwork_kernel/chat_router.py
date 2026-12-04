@@ -17,12 +17,13 @@ import uuid
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ValidationError
 
 from uwork_kernel.attachment_store import AttachmentStoreError
+from uwork_kernel.capability_references import ReferenceDirectory, ReferenceError
 from uwork_kernel.chat_edit import (
     ChatEditRejected,
     ChatEditService,
@@ -49,6 +50,7 @@ from uwork_kernel.chat_snapshot import (
     HistoryUnavailable,
     SnapshotEditInProgress,
 )
+from uwork_kernel.db import connect_db
 from uwork_kernel.model_config import ModelConfigResolver
 from uwork_kernel.model_switch import (
     _MESSAGES,
@@ -84,6 +86,7 @@ def build_chat_router(
     close: Any = None,
     storage: Any = None,
     bus: Any = None,
+    references: ReferenceDirectory | None = None,
 ) -> APIRouter:
     """账号运行时聊天域路由；服务实例与锁注册表随 builder 单例装配。
 
@@ -100,6 +103,7 @@ def build_chat_router(
         official=official,
         spaces=spaces,
         model_config=models,
+        references=references,
     )
     edits = ChatEditService(
         account_id=account_id,
@@ -109,6 +113,7 @@ def build_chat_router(
         locks=edit_locks,
         run_locks=OfficialSessionLocks(bus) if bus is not None else None,
         bus=bus,
+        references=references,
     )
     snapshot = ChatSnapshotService(
         account_id=account_id, db_path=db_path, official=official, locks=edit_locks, edits=edits
@@ -127,12 +132,41 @@ def build_chat_router(
     )
     router = APIRouter()
 
+    @router.get("/v1/capabilities/references")
+    async def get_references(owner_type: Literal["draft", "session"], owner_id: str,
+                             space_id: str | None = None) -> dict[str, Any]:
+        if owner_type == "session":
+            if await official.locate_session(owner_id) is None:
+                raise _not_found()
+            bound = spaces.session_space_status(owner_id)
+            if space_id and (bound is None or bound[0] != space_id):
+                raise _not_found()
+        else:
+            try:
+                uuid.UUID(owner_id)
+            except ValueError as exc:
+                raise HTTPException(422, detail={"message": "草稿身份非法"}) from exc
+        if space_id:
+            with connect_db(db_path) as conn:
+                if conn.execute("SELECT 1 FROM business_space WHERE id=? AND deleted_at IS NULL",
+                                (space_id,)).fetchone() is None:
+                    raise _not_found()
+        if references is None:
+            raise HTTPException(503, detail={"message": "能力目录尚未就绪"})
+        try:
+            return {"capabilities": [item.view for item in (await references.read()).values()]}
+        except ReferenceError as exc:
+            raise _send_http(exc) from exc
+
     @router.post("/v1/chat/send")
     async def post_send(request: Request) -> dict[str, Any]:
         command = await _parse(request, SendCommand)
         try:
             record = await send.send(command)
-        except (SendPayloadConflict, SendPayloadInvalid, AttachmentStoreError, LookupError) as exc:
+        except (
+            SendPayloadConflict, SendPayloadInvalid, AttachmentStoreError,
+            ReferenceError, LookupError,
+        ) as exc:
             raise _send_http(exc) from exc
         return asdict(record)
 
@@ -147,7 +181,10 @@ def build_chat_router(
     async def post_reconcile(client_message_id: str) -> dict[str, Any]:
         try:
             return asdict(await send.reconcile(client_message_id))
-        except (SendPayloadConflict, SendPayloadInvalid, AttachmentStoreError, LookupError) as exc:
+        except (
+            SendPayloadConflict, SendPayloadInvalid, AttachmentStoreError,
+            ReferenceError, LookupError,
+        ) as exc:
             raise _send_http(exc) from exc
 
     @router.get("/v1/chat/owners/{owner_type}/{owner_id}/dispatches/pending")
@@ -215,7 +252,7 @@ def build_chat_router(
             # 同 cmid 异 digest 并发竞态窗口（get 与 put_prepared 之间）：
             # 与 digest 判重同形 409（复审 P2-1）
             raise _send_http(exc) from exc
-        except (AttachmentStoreError, LookupError) as exc:
+        except (AttachmentStoreError, ReferenceError, LookupError) as exc:
             raise _send_http(exc) from exc
         except OfficialClientError as exc:
             raise _official_http(exc) from exc
@@ -304,6 +341,9 @@ async def _parse[ModelT: BaseModel](request: Request, model: type[ModelT]) -> Mo
 
 
 def _send_http(exc: Exception) -> HTTPException:
+    if isinstance(exc, ReferenceError):
+        status = 422 if exc.code == "CAPABILITY_REFERENCE_INVALID" else 409
+        return HTTPException(status, detail={"code": exc.code, "message": exc.message})
     if isinstance(exc, SendPayloadConflict):
         return HTTPException(
             409, detail={"code": "CHAT_DISPATCH_CONFLICT", "message": str(exc)}

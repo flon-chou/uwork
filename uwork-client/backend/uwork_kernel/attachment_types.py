@@ -29,6 +29,8 @@ class AttachmentRecord:
     preview_kind: str | None
     status: str
     removed_at: str | None
+    registration_origin: str = "upload"
+    entry_kind: str = "file"
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,4 +69,6 @@ def record_from_row(row: tuple[object, ...]) -> AttachmentRecord:
         preview_kind=row[12] if row[12] is None else str(row[12]),
         status=str(row[13]),
         removed_at=row[14] if row[14] is None else str(row[14]),
+        registration_origin=str(row[15]),
+        entry_kind=str(row[16]),
     )

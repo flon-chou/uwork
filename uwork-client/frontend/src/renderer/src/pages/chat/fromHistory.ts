@@ -10,6 +10,7 @@ import type { MessageInfo } from "@ant-design/x-sdk";
 import { CHAT_MESSAGE_SCHEMA_VERSION } from "./UWorkChatProvider";
 import type { AskQuestion, ChatBlock, ChatMessage, NoticeBlock } from "./UWorkChatProvider";
 import type { ChatLifecycle } from "./model";
+import { parseContentParts, type CapabilityReference } from "../../../../shared/chat-capabilities";
 
 /** main 安全块形状（消费方自持，ADR-022）。 */
 export interface SafeHistoryBlock {
@@ -23,6 +24,8 @@ export interface SafeHistoryMessage {
   role?: unknown;
   blocks?: unknown;
   client_message_id?: unknown;
+  content_parts?: unknown;
+  capability_references?: unknown;
   lifecycle?: unknown;
   created_at?: unknown;
   finished_reason?: unknown;
@@ -143,6 +146,15 @@ function toBlock(raw: SafeHistoryBlock): ChatBlock {
         state: str(raw.state) === "answered" ? "answered" : "pending",
       };
     }
+    case "capability":
+      return {
+        type: "capability", id,
+        capability_id: str(raw.capability_id),
+        kind: raw.kind === "plugin" ? "plugin" : raw.kind === "connector" ? "connector" : "skill",
+        display_name: str(raw.display_name) || str(raw.capability_id),
+        icon_key: str(raw.icon_key),
+        version: str(raw.version),
+      };
     case "attachment":
       return {
         type: "attachment", id,
@@ -196,6 +208,8 @@ export function fromHistory(safe: SafeHistorySnapshot): HistoryPage {
       lifecycle: itemLifecycle,
       blocks,
       ...(str(row.client_message_id) !== "" ? { client_message_id: str(row.client_message_id) } : {}),
+      ...(parseContentParts(row.content_parts) !== null ? { content_parts: parseContentParts(row.content_parts)! } : {}),
+      ...(Array.isArray(row.capability_references) ? { capability_references: row.capability_references as CapabilityReference[] } : {}),
       ...(str(row.created_at) !== "" ? { created_at: str(row.created_at) } : {}),
       ...(terminalLifecycle !== null ? { terminal: { finished_reason: finishedReason } } : {}),
       transport: "connected",

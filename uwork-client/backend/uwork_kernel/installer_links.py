@@ -110,11 +110,11 @@ class PluginInstaller:
                 if self._directory_matches(payload, str(existing["directory"])):
                     comps = tuple(ComponentAction(c["capability_id"], c["kind"],
                                                   "skipped", c["version"])
-                                  for c in self._declared_components(payload))
+                                  for c in self.declared_components(payload))
                     return PluginInstallResult(plugin_id, report.manifest.version,
                                                "installed", True, comps)
             self._guard.safe_extract(archive, payload)
-            declared = self._declared_components(payload)
+            declared = self.declared_components(payload)
         except InstallError as exc:
             raise PluginInstallError(exc.code, exc.message) from exc
         # 第 3 步：逐组件检查（未装补装/兼容跳过/冲突记录不阻断）
@@ -207,7 +207,9 @@ class PluginInstaller:
                 (self.installer.scope, cid)).fetchone()
         return None if row is None else cast(sqlite3.Row, row)
 
-    def _declared_components(self, payload: Path) -> list[dict[str, str]]:
+    @staticmethod
+    def declared_components(payload: Path) -> list[dict[str, str]]:
+        """安装与运行装配共用真实组件声明解析，不执行组件代码。"""
         manifest_path = payload / "plugin.json"
         if not manifest_path.is_file():
             raise PluginInstallError(CAPABILITY_MANIFEST_INVALID, "插件缺 plugin.json")

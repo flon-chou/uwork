@@ -139,6 +139,7 @@ CREATE TABLE business_pending_reply (     -- 产品执行轮：官方 reply_id �
   local_version INTEGER NOT NULL DEFAULT 1,  -- 本地执行版本（术语表 A.2.4）：本地状态 CAS 轴，每次状态更新递增；与云端 state_version 不同轴，互不充当对方 CAS 值
   worked_ms INTEGER NOT NULL DEFAULT 0,     -- 净执行时长累计毫秒（术语表 A.2.4，2026-12-01 五轮反馈）：挂起等待不计；user_version=2 迁移段新增
   segment_started_at TEXT,                  -- 当前段起点墙钟（执行段内为段起点；段外挂起/终态为 NULL），user_version=2 迁移段新增
+  monitor_json TEXT,                        -- 本轮监控证据快照；NULL 表示历史未记录（§8.16）
   close_intent TEXT,                        -- 统一封账（RoundCloseCoordinator）意图标记；batch unknown 不可达时保留
   close_finished_reason TEXT,
   started_at TEXT NOT NULL,
@@ -160,6 +161,8 @@ CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/se
   owner_type TEXT NOT NULL CHECK (owner_type IN ('draft','session')),
   owner_id TEXT NOT NULL,
   attachment_id TEXT PRIMARY KEY,
+  registration_origin TEXT NOT NULL DEFAULT 'upload' CHECK (registration_origin IN ('upload','tool')),
+  entry_kind TEXT NOT NULL DEFAULT 'file' CHECK (entry_kind IN ('file','directory')),
   real_path TEXT NOT NULL,
   device_id TEXT NOT NULL,
   file_identity TEXT NOT NULL,            -- canonical path＋device＋平台文件 id/inode＋size/mtime_ns；重验身份以此为准

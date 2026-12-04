@@ -23,6 +23,7 @@ import { groupStatusOf, HitlReceipt, ProcessGroup, TurnHeader } from "./ProcessB
 import { MessageAttachmentList } from "../AttachmentList";
 import type { MessageAttachmentActions } from "../AttachmentList";
 import type { AttachmentView } from "../../../api";
+import { CapabilityChip } from "../../../components/CapabilityChip";
 
 /** 领域进行中生命周期（决定折叠组默认展开）。 */
 const ACTIVE_LIFECYCLES = new Set([
@@ -74,7 +75,10 @@ function attachmentViewsOf(blocks: ChatBlock[]): AttachmentView[] {
 }
 
 function textOf(blocks: ChatBlock[]): string {
-  return blocks.map((block) => (block.type === "text" ? block.markdown : "")).join("\n").trim();
+  return blocks.map((block) => (
+    block.type === "text" ? block.markdown
+      : block.type === "capability" ? `[${block.display_name}]` : ""
+  )).join("").trim();
 }
 
 /** 单块渲染（非聚合位：用户/系统消息与助手最终回复、附件、notice、终态）。 */
@@ -87,6 +91,9 @@ function BlockView({ block, attachmentActions }: {
   }
   if (block.type === "attachment" && attachmentActions !== undefined) {
     return <MessageAttachmentList attachments={attachmentViewsOf([block])} actions={attachmentActions} />;
+  }
+  if (block.type === "capability") {
+    return <CapabilityChip kind={block.kind} iconKey={block.icon_key} name={block.display_name} />;
   }
   if (block.type === "notice") return <NoticeBlockView block={block} />;
   if (block.type === "terminal") return <TerminalBlockView block={block} />;
@@ -133,12 +140,21 @@ export function UserMessageView({ item, attachmentActions }: {
 }) {
   const [detailOpen, setDetailOpen] = useState(false);
   const text = textOf(item.blocks);
-  const otherBlocks = item.blocks.filter((block) => block.type !== "text" && block.type !== "attachment");
+  const hasCapabilities = item.blocks.some((block) => block.type === "capability");
+  const otherBlocks = item.blocks.filter((block) => block.type !== "text" && block.type !== "attachment" && block.type !== "capability");
   const clamped = text.length > USER_TEXT_CLAMP_CHARS;
   return (
     <div className="uw-chat-user-blocks">
       <div className="uw-chat-user-content" data-clamped={clamped || undefined}>
-        {text !== "" && <div className="uw-chat-user-text">{text}</div>}
+        {hasCapabilities ? (
+          <div className="uw-chat-user-text uw-chat-user-mixed">
+            {item.blocks.map((block) => (
+              block.type === "text" ? <span key={block.id}>{block.markdown}</span>
+                : block.type === "capability" ? <CapabilityChip key={block.id} kind={block.kind} iconKey={block.icon_key} name={block.display_name} />
+                  : null
+            ))}
+          </div>
+        ) : text !== "" && <div className="uw-chat-user-text">{text}</div>}
         {otherBlocks.length > 0 && (
           <ItemBlocks blocks={otherBlocks} attachmentActions={attachmentActions} />
         )}

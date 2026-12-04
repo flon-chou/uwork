@@ -29,6 +29,7 @@ function installBridge(): BridgeHarness {
     close: vi.fn().mockResolvedValue({ ok: true }),
     interrupt: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     pendingDispatches: vi.fn().mockResolvedValue({ status: 200, body: { dispatches: [] } }),
+    getRound: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     resume: vi.fn().mockResolvedValue({ status: 200, body: {} }),
     onStream: vi.fn((listener: (envelope: StreamEnvelope) => void) => {
       listeners.add(listener);

@@ -301,10 +301,11 @@ function revokeAllPreviewSessions(): void {
 
 let getWindow: WindowGetter = () => null;
 
-function notifyChanged(): void {
+function notifyChanged(registered: unknown[] = []): void {
   const win = getWindow();
   if (win !== null && !win.isDestroyed()) {
-    win.webContents.send("attachments:changed", { owner: currentOwner });
+    // attachments＝本次新登记的安全元数据：渲染层据此加入选中附件（覆盖按钮与 drop/paste 两条入口）
+    win.webContents.send("attachments:changed", { owner: currentOwner, attachments: registered });
   }
 }
 
@@ -486,7 +487,7 @@ async function addPathsBody(paths: unknown[]): Promise<IpcResult> {
     else if (outcome.directory !== undefined) directories.push(outcome.directory);
     else lastError = outcome.error ?? null;
   }
-  if (attachments.length > 0) notifyChanged();
+  if (attachments.length > 0) notifyChanged(attachments);
   if (attachments.length === 0 && directories.length === 0 && lastError !== null) {
     return { status: lastError.status, body: { canceled: false, attachments, directories, ...lastError.body } };
   }
@@ -610,7 +611,9 @@ async function openSpaceFile(spaceId: unknown, relPath: unknown): Promise<IpcRes
     },
   });
   const projected = attachmentBodyOf(res);
-  if (projected.status === 200 && projected.body.attachment !== undefined) notifyChanged();
+  // 广播只走安全投影：attachmentBodyOf 在投影失败时原样透传，原始字段（real_path 等）不得外发
+  const safe = safeAttachment((projected.body.attachment ?? {}) as Record<string, unknown>);
+  if (projected.status === 200 && safe !== null) notifyChanged([safe]);
   return projected;
 }
 
@@ -1259,6 +1262,7 @@ export function registerAttachmentIpc(getWin: WindowGetter = () => null): void {
     if (validOwner.owner_type === "draft") {
       draftOwner = { owner_type: "draft", owner_id: validOwner.owner_id };
     }
+    notifyChanged(); // owner 迁移后渲染层按新 owner 同步（清单归新 owner 持有）
     return { status: 200, body: { ok: true, owner: currentOwner } };
   });
   ipcMain.handle("attachments:clearOwner", () => {

@@ -447,8 +447,8 @@ interface UworkBridge {
       body: { ok?: boolean; proxy_url?: string; code?: string; detail?: unknown };
       code?: string;
     }>;
-    /** 附件清单变更广播（登记/移除/确认添加/清理后触发）。 */
-    onChanged: (listener: () => void) => () => void;
+    /** 附件清单变更广播（登记/移除/确认添加/清理后触发；attachments＝本次新登记的安全元数据）。 */
+    onChanged: (listener: (payload: { attachments?: AttachmentView[] }) => void) => () => void;
   };
 
   // 阶段 5 T-c07＋M-4 收口：本地知识库域（内核 /v1/kb 面，§8.13；b64 载体过 IPC；

@@ -36,6 +36,8 @@ function toItem(info: MessageInfo<ChatMessage>): ChatItem {
     ...(message.terminal !== undefined ? { terminal: message.terminal } : {}),
     blocks: message.blocks,
     ...(message.client_message_id !== undefined ? { client_message_id: message.client_message_id } : {}),
+    ...(message.content_parts !== undefined ? { content_parts: message.content_parts } : {}),
+    ...(message.capability_references !== undefined ? { capability_references: message.capability_references } : {}),
     ...(message.created_at !== undefined ? { created_at: message.created_at } : {}),
     transport: message.transport,
   };

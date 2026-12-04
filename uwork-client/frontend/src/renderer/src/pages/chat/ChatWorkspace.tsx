@@ -8,6 +8,7 @@ location.pathname 解析（草稿首轮 replace 导航不 remount、不重建 st
 */
 
 import { useEffect, useRef } from "react";
+import { App as AntdApp } from "antd";
 import { useLocation, useNavigate } from "react-router";
 import { useActiveChat } from "./useActiveChat";
 import type { UseActiveChatApi } from "./useActiveChat";
@@ -90,5 +91,10 @@ export default function ChatWorkspace(): React.ReactNode {
     void switchTo(sessionId, agentId !== undefined && agentId !== "" ? agentId : "");
   }, [activeSessionId, agentId, navigate, releaseAfterDelete, releaseSessionId, releaseSpaceId, resetToDraft, sessionId, switchTo]);
 
-  return <Chat chat={chat} />;
+  // antd App 容器提供主题化反馈（静态 message 不吃主题 context；同能力市场页口径）
+  return (
+    <AntdApp component={false}>
+      <Chat chat={chat} />
+    </AntdApp>
+  );
 }

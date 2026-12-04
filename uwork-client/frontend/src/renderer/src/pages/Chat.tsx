@@ -12,7 +12,7 @@
 */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, message, Tooltip, Typography } from "antd";
+import { App, Button, Tooltip, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { Prompts } from "@ant-design/x";
 import { ArrowUpOutlined, ClockCircleOutlined, HourglassOutlined, LoadingOutlined } from "@ant-design/icons";
@@ -61,6 +61,13 @@ function greeting(): string {
   if (hour < 12) return "早上好";
   if (hour < 18) return "下午好";
   return "晚上好呀";
+}
+
+/** 选中附件合并：按 attachment_id 去重，新登记的追加在后。 */
+function mergeAttachments(prev: AttachmentView[], incoming: AttachmentView[]): AttachmentView[] {
+  const byId = new Map(prev.map((item) => [item.attachment_id, item]));
+  for (const item of incoming) byId.set(item.attachment_id, item);
+  return [...byId.values()];
 }
 
 interface DraftContext {
@@ -112,6 +119,7 @@ export function resetDraftMemory(): void {
 }
 
 export function Chat({ chat }: { chat: UseActiveChatApi }) {
+  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const location = useLocation();
   const [parts, setParts] = useState<ContentPart[]>(() => {
@@ -141,8 +149,12 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   const [draftContextModel, setDraftContextModel] = useState<string | null>(null);
   /** 当前权限档（发送框选择器；新建会话缺省 accept_edits，会话内以快照回显为准）。 */
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("accept_edits");
-  /** 编辑模式目标（重新编辑进入；message_id＝截断目标）。 */
-  const [editTarget, setEditTarget] = useState<{ messageId: string; text: string; parts: ContentPart[] } | null>(null);
+  /** 编辑模式目标（重新编辑进入；message_id＝截断目标；attachmentIds＝原消息附件）。 */
+  const [editTarget, setEditTarget] = useState<{
+    messageId: string; text: string; parts: ContentPart[]; attachmentIds: string[];
+  } | null>(null);
+  /** 进入编辑前的选中附件（取消编辑时恢复）。 */
+  const preEditAttachmentsRef = useRef<AttachmentView[] | null>(null);
     const prevOwnerKeyRef = useRef<string | null>(null);
   const prevAccountRef = useRef<string | null | undefined>(undefined);
   const sentRef = useRef<{ key: string; cmid: string; parts: ContentPart[]; attachments: AttachmentView[] } | null>(null);
@@ -266,22 +278,22 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     return () => { cancelled = true; };
   }, [sessionId]);
 
-  // 附件清单（Task 9 桥）：owner 跟随草稿/会话；变更广播刷新
+  // 附件 owner（Task 9 桥）：owner 跟随草稿/会话
   const activeOwner = chat.activeOwner;
   useEffect(() => {
     if (activeOwner === null || window.uwork === undefined) return;
     void window.uwork.attachments?.setOwner?.({ owner_type: activeOwner.owner_type, owner_id: activeOwner.owner_id });
   }, [activeOwner]);
+  // 选中附件：登记成功即加入（广播带本次登记结果，覆盖按钮与限定区 drop/paste 两条入口）
   useEffect(() => {
     const bridge = window.uwork?.attachments;
     if (bridge === undefined) return undefined;
-    const refresh = () => {
-      void bridge.list?.().then((result) => {
-        if (result.status === 200 && Array.isArray(result.body.attachments)) setAttachments(result.body.attachments);
-      });
-    };
-    refresh();
-    return bridge.onChanged?.(refresh) ?? (() => {});
+    return bridge.onChanged?.((payload) => {
+      const registered = payload?.attachments;
+      if (Array.isArray(registered) && registered.length > 0) {
+        setAttachments((prev) => mergeAttachments(prev, registered));
+      }
+    }) ?? (() => {});
   }, []);
 
   // owner 级内存草稿（US-CLI-98）：切换保存/恢复，账号退出清空；不落盘。
@@ -532,6 +544,16 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     else message.error(text);
   };
 
+  /** 本条消息的能力引用展示快照：当前目录优先，历史/编辑载入的快照兜底。 */
+  const referencesFor = (sentParts: ContentPart[]): CapabilityReference[] => {
+    const wanted = new Set(sentParts.flatMap((part) => (part.type === "capability" ? [part.capability_id] : [])));
+    const byId = new Map<string, CapabilityReference>();
+    for (const ref of [...historyRefs, ...references]) {
+      if (wanted.has(ref.capability_id)) byId.set(ref.capability_id, ref);
+    }
+    return [...byId.values()];
+  };
+
   const send = (_text: string) => {
     const sentParts = trimContentParts(parts);
     const trimmed = contentText(sentParts);
@@ -553,7 +575,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     const cmid = chat.send({
       text: trimmed,
       content_parts: sentParts,
-      capabilityReferences: references.filter((ref) => sentParts.some((part) => part.type === "capability" && part.capability_id === ref.capability_id)),
+      capabilityReferences: referencesFor(sentParts),
       modelId,
       attachmentIds: sentAttachments.map((attachment) => attachment.attachment_id),
       ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
@@ -564,12 +586,12 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     if (ownerKey !== null) sentRef.current = { key: ownerKey, cmid, parts: sentParts, attachments: sentAttachments };
   };
 
-  /** 编辑重发确认（§9.1）：生成新 cmid 走独立桥成员；请求期间不乐观截断（store 不动，
-   * 稳定旧视图保留），不自动重试；accepted/pending 后恢复态横幅由 hook 接管。 */
+  /** 编辑截断重发确认（§9.1）：生成新发送幂等键走独立桥成员；提交即由 hook 乐观截断并补本地
+   * 用户行，失败不回退、错误落在新消息。 */
   const submitEdit = () => {
     const editParts = trimContentParts(parts);
     const text = contentText(editParts);
-    if (editTarget === null || sessionId === null || text === "" || editLocked) return;
+    if (editTarget === null || sessionId === null || text === "" || editLocked || roundRunning) return;
     if (modelsQuery.isPending) {
       message.warning("模型加载中，请稍候");
       return;
@@ -582,23 +604,27 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       message.error("暂无可用模型，暂时无法发送");
       return;
     }
+    const sentAttachments = attachments;
     setEditBusy(true);
     void chat.editAndResend({
       sessionId,
       targetMessageId: editTarget.messageId,
       text,
       content_parts: editParts,
+      capabilityReferences: referencesFor(editParts),
       modelId,
-      attachmentIds: attachments.map((attachment) => attachment.attachment_id),
+      attachmentIds: sentAttachments.map((attachment) => attachment.attachment_id),
+      ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
     }).then((outcome) => {
       setEditBusy(false);
       if (outcome === "error") {
         // 失败保留编辑模式与正文/引用/附件供用户调整，不自动重发（§9.1）
-        message.error("编辑重发失败，请重试或取消编辑");
+        message.error("编辑截断重发失败，请重试或取消编辑");
         return;
       }
       setValue("");
       setAttachments([]);
+      preEditAttachmentsRef.current = null;
       setEditTarget(null);
     });
   };
@@ -797,17 +823,39 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     })();
   };
 
-  // 重新编辑：目标文字载入输入区进入 edit 模式＋覆盖提示；取消恢复旧视图，不调后端（§9.1）
-  const startEdit = (text: string, targetMessageId: string, sourceParts?: ContentPart[], sourceRefs?: CapabilityReference[]) => {
+  // 重新编辑：目标正文/能力引用/附件载入输入区进入编辑模式＋覆盖提示；取消恢复旧视图与原选中附件，不调后端（§9.1）
+  const startEdit = (
+    text: string, targetMessageId: string, sourceParts?: ContentPart[],
+    sourceRefs?: CapabilityReference[], sourceAttachments?: AttachmentView[],
+  ) => {
     const restored = sourceParts ?? [{ type: "text", text }];
-    setEditTarget({ messageId: targetMessageId, text, parts: restored });
+    const restoredAttachments = sourceAttachments ?? [];
+    preEditAttachmentsRef.current = attachmentsRef.current;
+    setEditTarget({
+      messageId: targetMessageId,
+      text,
+      parts: restored,
+      attachmentIds: restoredAttachments.map((attachment) => attachment.attachment_id),
+    });
     if (sourceRefs !== undefined) setHistoryRefs(sourceRefs);
     setParts(restored);
+    setAttachments(restoredAttachments);
     setResetKey((key) => key + 1);
   };
   const cancelEdit = () => {
-    if (editTarget !== null) setValue("");
+    if (editTarget !== null) {
+      setValue("");
+      setAttachments(preEditAttachmentsRef.current ?? []);
+    }
+    preEditAttachmentsRef.current = null;
     setEditTarget(null);
+  };
+  /** 移除选中附件：编辑还原的（已随消息发送）只从本次载荷剔除、不动登记行，
+   * 避免破坏尚未被截断的历史消息；本次新加的未发送附件调内核移除。 */
+  const removeAttachment = (attachmentId: string): void => {
+    setAttachments((prev) => prev.filter((item) => item.attachment_id !== attachmentId));
+    if (editTarget?.attachmentIds.includes(attachmentId) === true) return;
+    void window.uwork.attachments?.remove?.(attachmentId);
   };
   const openResource = (resource: MonitorResource): void => {
     if (resource.entry_kind === "website") {
@@ -819,10 +867,6 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     if (resource.entry_kind === "directory") void bridge?.confirmSystemOpen?.(resource.attachment_id);
     else void bridge?.confirmPreview?.(resource.attachment_id);
   };
-
-  const refreshAttachments = useCallback((result: { status: number; body?: { attachments?: AttachmentView[] } }): void => {
-    if (result.status === 200 && Array.isArray(result.body?.attachments)) setAttachments(result.body?.attachments ?? []);
-  }, []);
 
   const {
     openAttachmentTab, dockHidden, setDockHidden, setSpaceId: setDockSpaceId, setDockSession,
@@ -931,19 +975,24 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       spacesLoading={spacesQuery.isPending} spacesLoadError={spacesQuery.isError}
       onSpacesRetry={() => void spacesQuery.refetch()}
       spaceLocked={sessionId !== null}
-      running={generating && !awaitingPermission && !waitingAdmission}
+      // 编辑流/恢复态期间不切成打断（发送按钮保持可访问名且置灰）
+      running={generating && !editLocked && !awaitingPermission && !waitingAdmission}
       awaitingConfirmation={awaitingPermission}
       waitingAdmission={waitingAdmission}
       // 编辑流/恢复态禁发送（loading 复用：发送按钮保持可访问名且置灰，不换成打断）
       loading={modelsQuery.isPending || editBusy || editLocked}
       editingHint={editTarget !== null ? "重新发送将覆盖此消息之后的回复。" : null}
       onCancelEdit={cancelEdit}
-      // owner 迁到会话后回读会带回已发送（attached）行；输入区只承载未发送态，消息条由消息块承载
-      attachments={attachments.filter((attachment) => attachment.status !== "attached")}
-      onAttachmentPick={() => { void window.uwork.attachments?.pick?.().then(refreshAttachments); }}
-      onAttachmentRemove={(attachmentId) => {
-        void window.uwork.attachments?.remove?.(attachmentId).then(refreshAttachments);
+      // 选中附件＝本次要随消息发送的集合（登记成功即加入、编辑还原即加入、移除即剔除）
+      attachments={attachments}
+      onAttachmentPick={() => {
+        void window.uwork.attachments?.pick?.().then((result) => {
+          if (result.status === 200 && result.attachments.length > 0) {
+            setAttachments((prev) => mergeAttachments(prev, result.attachments));
+          }
+        });
       }}
+      onAttachmentRemove={removeAttachment}
       modelSwitching={switchingModel}
       catalogUnavailable={catalogUnavailable}
       permissionMode={permissionMode}
@@ -1033,7 +1082,15 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
                   if (editLocked) return; // 编辑流/恢复态期间禁用再编辑（§9.1）
                   const text = item.blocks.filter((block) => block.type === "text")
                     .map((block) => (block.type === "text" ? block.markdown : "")).join("\n");
-                  startEdit(text, item.message_id, item.content_parts, item.capability_references);
+                  const sourceAttachments = item.blocks.flatMap((block) => (
+                    block.type === "attachment"
+                      ? [{
+                          attachment_id: block.attachment_id, name: block.name,
+                          size: block.size, mime: block.mime, status: block.status,
+                        }]
+                      : []
+                  ));
+                  startEdit(text, item.message_id, item.content_parts, item.capability_references, sourceAttachments);
                 }}
               />
             </EditGateContext.Provider>

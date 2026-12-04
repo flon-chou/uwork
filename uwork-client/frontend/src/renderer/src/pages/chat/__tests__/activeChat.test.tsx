@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StreamEnvelope } from "../../../../../shared/chat-events";
 import { authStore } from "../../../authStore";
 import ChatWorkspace from "../ChatWorkspace";
-import { useActiveChat } from "../useActiveChat";
+import { EDIT_POLL_INTERVAL_MS, useActiveChat } from "../useActiveChat";
 import type { UseActiveChatApi } from "../useActiveChat";
 
 // —— 桥桩 ——
@@ -326,5 +326,69 @@ describe("useActiveChat 单活动槽", () => {
     expect(harness.chat.close).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "sess-1" }));
     expect(chat().activeSession).toBeNull();
     expect(chat().messages).toHaveLength(0);
+  });
+
+  // —— 编辑锁内快照不落地（2026-12-05 整改：editing 视图不含 messages，落地即清空会话）——
+
+  const EDITING_SNAPSHOT = {
+    status: 200,
+    body: {
+      session_id: "sess-2", agent_id: "agent-2", editing: true,
+      active_edit: { client_message_id: "cm-1", target_message_id: "u-1", status: "dispatching" },
+    },
+  };
+
+  it("切入编辑锁内会话：快照不落地、不挂 relay，恢复重读收口后落地", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(EDITING_SNAPSHOT);
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-2" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    expect(harness.chat.open).not.toHaveBeenCalled();
+    expect(chat().messages).toHaveLength(0); // 切换本身清空；编辑中快照不落地
+    expect(chat().editRecovery).toMatchObject({ active: true, status: null });
+
+    harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
+    await act(async () => { await vi.advanceTimersByTimeAsync(EDIT_POLL_INTERVAL_MS); });
+    expect(chat().messages.map((info) => info.message.message_id)).toEqual(["u-1", "a-1"]);
+    expect(harness.chat.open).toHaveBeenCalled();
+    expect(chat().editRecovery).toBeNull();
+  });
+
+  it("编辑锁内 stop：当前视图保持、不挂 relay、进入恢复态", async () => {
+    const harness = installBridge();
+    mountChat();
+    await sendAccepted(harness);
+    const before = chat().messages.map((info) => info.message.message_id);
+    harness.chat.snapshot.mockResolvedValue({
+      ...EDITING_SNAPSHOT, body: { ...EDITING_SNAPSHOT.body, session_id: "sess-1", agent_id: "agent-1" },
+    });
+    const openCalls = harness.chat.open.mock.calls.length;
+    await act(async () => { await chat().stop(); });
+    expect(chat().messages.map((info) => info.message.message_id)).toEqual(before);
+    expect(harness.chat.open.mock.calls.length).toBe(openCalls);
+    expect(chat().editRecovery).toMatchObject({ active: true });
+  });
+
+  it("编辑锁内重连：当前视图保持、不挂 relay、进入恢复态", async () => {
+    vi.useFakeTimers();
+    const harness = installBridge();
+    harness.chat.snapshot.mockResolvedValue(SESSION_SNAPSHOT);
+    harness.chat.open.mockResolvedValue({ ok: true, stream_id: "st-1" });
+    mountChat();
+    await act(async () => { await chat().switchTo("sess-2", "agent-2"); });
+    const before = chat().messages.map((info) => info.message.message_id);
+    expect(before).toEqual(["u-1", "a-1"]);
+    harness.chat.snapshot.mockResolvedValue(EDITING_SNAPSHOT);
+    act(() => {
+      harness.emit(envelope("sess-2", "st-1", 1, { type: "TRANSPORT_ERROR", message: "连接中断" }));
+    });
+    const openCalls = harness.chat.open.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(harness.chat.snapshot).toHaveBeenCalledTimes(2);
+    expect(harness.chat.open.mock.calls.length).toBe(openCalls);
+    expect(chat().messages.map((info) => info.message.message_id)).toEqual(before);
+    expect(chat().editRecovery).toMatchObject({ active: true });
   });
 });

@@ -354,8 +354,8 @@ const api = {
       ipcRenderer.invoke("attachments:saveContent", attachmentId, content, baseIdentity),
     grantPreviewNetwork: (previewSessionId: string, url: string) =>
       ipcRenderer.invoke("attachments:grantPreviewNetwork", previewSessionId, url),
-    onChanged: (listener: () => void) => {
-      const handler = () => listener();
+    onChanged: (listener: (payload: { attachments?: unknown[] }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, payload: { attachments?: unknown[] }) => listener(payload);
       ipcRenderer.on("attachments:changed", handler);
       return () => ipcRenderer.removeListener("attachments:changed", handler);
     },

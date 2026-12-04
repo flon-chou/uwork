@@ -585,7 +585,7 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(stub.chat.send).not.toHaveBeenCalled();
   });
 
-  it("已发送（attached）附件不回显输入区，仅消息条呈现", async () => {
+  it("输入区只承载选中附件：owner 清单不推断待发送，消息条仍呈现已发送附件", async () => {
     const stub = stubChat({
       snapshot: vi.fn().mockResolvedValue({
         status: 200,
@@ -617,15 +617,30 @@ describe("Chat 会话工作台（新桥）", () => {
     });
     renderWorkspace(["/chat/s-chat-1/agent-1"]);
     await waitFor(() => expect(stub.chat.open).toHaveBeenCalled());
-    const composerList = await waitFor(() => {
-      const list = document.querySelector(".uw-attachment-composer");
-      expect(list).not.toBeNull();
-      return list as HTMLElement;
+    // 清单里的附件都不是本次选中：输入区不出现（不再按状态推断待发送）
+    await waitFor(() => expect(document.querySelector(".uw-chat-user-attachments")?.textContent).toContain("纪要.docx"));
+    expect(document.querySelector(".uw-attachment-composer")).toBeNull();
+  });
+
+  it("选中附件：登记成功即进输入区，移除调内核移除并出清单", async () => {
+    stubChat();
+    const uwork = (window as unknown as {
+      uwork: { attachments: { pick: ReturnType<typeof vi.fn>; remove: ReturnType<typeof vi.fn> } };
+    }).uwork;
+    uwork.attachments.pick.mockResolvedValue({
+      status: 200, canceled: false, directories: [],
+      attachments: [{ attachment_id: "att-9", name: "新文件.pdf", size: 1024, mime: "application/pdf", status: "ready" }],
     });
-    await waitFor(() => expect(composerList.textContent).toContain("通知.pdf"));
-    expect(composerList.textContent).not.toContain("纪要.docx");
-    const strip = document.querySelector(".uw-chat-user-attachments");
-    expect(strip?.textContent).toContain("纪要.docx");
+    renderWorkspace(["/chat"]);
+    fireEvent.click(await screen.findByRole("button", { name: "添加附件" }));
+    const list = await waitFor(() => {
+      const node = document.querySelector(".uw-attachment-composer");
+      expect(node?.textContent).toContain("新文件.pdf");
+      return node as HTMLElement;
+    });
+    fireEvent.click(list.querySelector('[class*="file-card-list-remove"]') as HTMLElement);
+    await waitFor(() => expect(uwork.attachments.remove).toHaveBeenCalledWith("att-9"));
+    await waitFor(() => expect(document.querySelector(".uw-attachment-composer")).toBeNull());
   });
 
   it("预置问题只填入输入框，不直接发送", async () => {

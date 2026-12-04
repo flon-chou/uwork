@@ -40,7 +40,7 @@ function chatFace(): ChatFace {
 
 import type { ChatSendResultLike } from "./ipcSseFetch";
 import {
-  applyStreamEnvelope, emptyStreamState, requestPlaceholder, UWorkChatProvider,
+  applyStreamEnvelope, emptyStreamState, localUserMessage, requestPlaceholder, UWorkChatProvider,
 } from "./UWorkChatProvider";
 import type {
   ChatBlock, ChatMessage, ChatSendBody, ChatSendInput, ChatStreamState, ChatTransport,
@@ -80,14 +80,17 @@ export interface AnswerInput {
   answers: Array<{ question: string; selected: string[]; other?: string | null }>;
 }
 
-/** 编辑重发入参（renderer 自持；cmid 由 hook 确认时新生成，§9.1）。 */
+/** 编辑重发入参（renderer 自持；发送幂等键由 hook 确认时新生成，§9.1）。 */
 export interface EditResendInput {
   sessionId: string;
   targetMessageId: string;
   text: string;
   content_parts?: import("../../../../shared/chat-capabilities").ContentPart[];
+  capabilityReferences?: import("../../../../shared/chat-capabilities").CapabilityReference[];
   modelId: string;
   attachmentIds: string[];
+  /** 本地用户行投影用安全元数据（附件块来源；路径不出 renderer）。 */
+  attachments?: import("../../api").AttachmentView[];
 }
 
 /** 编辑恢复态：active＝编辑流/恢复在途；status 来自 active_edit（unknown 显示「正在核对」）。 */
@@ -116,8 +119,9 @@ export interface UseActiveChatApi {
   /** 删除当前任务后的清场（T18 §14.6）：abort→等传输收口→关 relay→清 store→释放 owner→回草稿。
    * 与 resetToDraft 同一套收尾但不查在途派发（端点 204 后该会话无派发残留；资格裁决在删除端点）。 */
   releaseAfterDelete: (sessionId: string) => Promise<void>;
-  /** 编辑截断重发（Task 15 端点）：确认时关 relay＋abort，请求期间不动 store（稳定旧视图）；
-   * accepted→快照收口；unknown→进入恢复态周期重读 snapshot（P2-4），不自动重发。 */
+  /** 编辑截断重发（Task 15 端点）：确认时关 relay＋abort 并乐观截断目标及其后消息、补本地用户行
+   * 与助手占位（失败不回退）；accepted→快照收口；unknown→保持截断视图进入恢复态周期重读
+   * snapshot（P2-4），不自动重发。 */
   editAndResend: (input: EditResendInput) => Promise<"accepted" | "pending" | "error">;
   /** 编辑恢复态（非 null＝禁发送/删除/再编辑并显示恢复横幅）。 */
   editRecovery: EditRecoveryState | null;
@@ -165,6 +169,8 @@ interface SafeSnapshotLike {
     role: string;
     blocks: Array<{ type: string; id: string; [key: string]: unknown }>;
     client_message_id?: string;
+    content_parts?: import("../../../../shared/chat-capabilities").ContentPart[];
+    capability_references?: import("../../../../shared/chat-capabilities").CapabilityReference[];
     lifecycle?: string;
     created_at?: string;
     finished_reason?: string;
@@ -198,6 +204,8 @@ function snapshotMessagesOf(body: SafeSnapshotLike): MessageInfo<ChatMessage>[] 
       // SafeBlock 形由 main 投影保证（chat-snapshot.ts），renderer 自持类型
       blocks: (item.blocks ?? []) as unknown as ChatBlock[],
       ...(item.client_message_id !== undefined ? { client_message_id: item.client_message_id } : {}),
+      ...(item.content_parts !== undefined ? { content_parts: item.content_parts } : {}),
+      ...(item.capability_references !== undefined ? { capability_references: item.capability_references } : {}),
       ...(typeof item.created_at === "string" && item.created_at !== "" ? { created_at: item.created_at } : {}),
       ...(terminalLifecycle !== null ? { terminal: { finished_reason: finishedReason } } : {}),
       transport: "connected",
@@ -208,6 +216,28 @@ function snapshotMessagesOf(body: SafeSnapshotLike): MessageInfo<ChatMessage>[] 
       status: lifecycle === "running" || lifecycle === "awaiting_permission" ? "updating" : "success",
     } satisfies MessageInfo<ChatMessage>;
   });
+}
+
+/** 快照落地归一：官方消息在前，仍未落库的本地乐观行（local_/placeholder_）保留在后。
+ * 截断重发后官方历史可能合法为空、或新用户消息尚未落库，整体替换会让会话变空列表；
+ * 官方已落库同轮用户消息时，本地用户行与助手占位一并由官方接管。 */
+function mergeSnapshotMessages(
+  prev: MessageInfo<ChatMessage>[],
+  official: MessageInfo<ChatMessage>[],
+): MessageInfo<ChatMessage>[] {
+  const officialKeys = new Set(
+    official
+      .filter((info) => info.message.client_message_id !== undefined)
+      .map((info) => `${info.message.role}:${info.message.client_message_id}`),
+  );
+  const pending = prev.filter((info) => {
+    const id = info.message.message_id;
+    if (!id.startsWith("local_") && !id.startsWith("placeholder_")) return false;
+    const cmid = info.message.client_message_id;
+    if (cmid === undefined) return true;
+    return !officialKeys.has(`user:${cmid}`) && !officialKeys.has(`${info.message.role}:${cmid}`);
+  });
+  return pending.length === 0 ? official : [...official, ...pending];
 }
 
 export function useActiveChat(): UseActiveChatApi {
@@ -371,8 +401,20 @@ export function useActiveChat(): UseActiveChatApi {
     if (result.status !== 200) return null; // 失败形状不回落空数组
     if (!isCurrentSession(sessionId)) return null; // 快照在途已切换/卸载：陈旧快照不落地（修复域 B2）
     const body = result.body as SafeSnapshotLike;
+    // 编辑锁内视图不含 messages：不落地、不清空当前视图，交给恢复态轮询收口（§9.3）
+    if (body.editing === true) {
+      return {
+        cursor: null,
+        agentId: typeof body.agent_id === "string" ? body.agent_id : "",
+        editing: true,
+      };
+    }
     lifecycleRef.current = typeof body.lifecycle === "string" ? body.lifecycle : null;
-    commitState({ messages: snapshotMessagesOf(body), transport: stateRef.current.transport, pendingByReply: {} });
+    commitState({
+      messages: mergeSnapshotMessages(stateRef.current.messages, snapshotMessagesOf(body)),
+      transport: stateRef.current.transport,
+      pendingByReply: {},
+    });
     mergeMonitors(Array.isArray(body.rounds) ? body.rounds : []);
     // 净执行时长基线（五轮反馈）：快照 current_round 提取（终态轮不再轮询，快照是其唯一来源）
     const round = (body.current_round ?? null) as Record<string, unknown> | null;
@@ -388,7 +430,7 @@ export function useActiveChat(): UseActiveChatApi {
     return {
       cursor: typeof body.event_cursor === "string" ? body.event_cursor : null,
       agentId: typeof body.agent_id === "string" ? body.agent_id : "",
-      editing: body.editing === true,
+      editing: false,
     };
   }, [commitState, isCurrentSession, mergeMonitors]);
 
@@ -417,19 +459,19 @@ export function useActiveChat(): UseActiveChatApi {
     }, EDIT_POLL_INTERVAL_MS);
   }, []);
 
-  /** 快照稳定后应用视图并重挂 relay（accepted/unknown 收口共用）。 */
-  const applyStableAfterEdit = useCallback(async (sessionId: string): Promise<boolean> => {
-    if (!isCurrentSession(sessionId)) return false; // 进入复核（修复域 B2）
+  /** 快照稳定后应用视图并重挂 relay（accepted/unknown 收口共用）；编辑锁内或快照不可达返回 unstable。 */
+  const applyStableAfterEdit = useCallback(async (sessionId: string): Promise<"applied" | "unstable"> => {
+    if (!isCurrentSession(sessionId)) return "unstable"; // 进入复核（修复域 B2）
     const snap = await snapshotApply(sessionId);
-    if (snap === null) return false; // 快照暂不可达：调用方继续恢复重读
-    if (!isCurrentSession(sessionId)) return false; // 快照在途已切换/卸载：静默作废（修复域 B2）
+    if (snap === null || snap.editing) return "unstable"; // 不可达/编辑锁内：调用方继续恢复重读
+    if (!isCurrentSession(sessionId)) return "unstable"; // 快照在途已切换/卸载：静默作废（修复域 B2）
     const currentAgent = sessionRef.current?.agent_id ?? "";
     const agentId = currentAgent !== "" ? currentAgent : snap.agentId;
     const ok = await attachRelay(sessionId, agentId, snap.cursor);
-    if (!isCurrentSession(sessionId)) return false; // relay 在途已切换：陈旧收尾不再动 store（修复域 B2）
+    if (!isCurrentSession(sessionId)) return "unstable"; // relay 在途已切换：陈旧收尾不再动 store（修复域 B2）
     commitState({ ...stateRef.current, transport: ok ? "connected" : "offline" });
     if (!ok) scheduleReconnectRef.current(sessionId);
-    return true;
+    return "applied";
   }, [attachRelay, commitState, isCurrentSession, snapshotApply]);
 
   const pollEditRecovery = useCallback(async (sessionId: string): Promise<void> => {
@@ -450,7 +492,7 @@ export function useActiveChat(): UseActiveChatApi {
       return;
     }
     // 编辑锁已释放：应用稳定快照（旧消息已消失、新回复附着）并重挂 relay
-    if (!await applyStableAfterEdit(sessionId)) {
+    if (await applyStableAfterEdit(sessionId) !== "applied") {
       if (!isCurrentSession(sessionId)) return; // 陈旧返回不再重读（修复域 B2）
       scheduleEditPoll(sessionId);
       return;
@@ -459,7 +501,8 @@ export function useActiveChat(): UseActiveChatApi {
   }, [applyStableAfterEdit, isCurrentSession, scheduleEditPoll, setEditRecovery]);
   pollEditRecoveryRef.current = pollEditRecovery;
 
-  /** 编辑截断重发：确认时先关 relay＋abort（§9.1），请求期间不动 store（稳定旧视图）。 */
+  /** 编辑截断重发：确认时先关 relay＋abort（§9.1），随后乐观截断目标及其后消息并补本地
+   * 用户行与助手占位（失败不回退，错误落在新消息）。 */
   const editAndResend = useCallback(async (input: EditResendInput): Promise<"accepted" | "pending" | "error"> => {
     const session = sessionRef.current;
     if (session === null || session.session_id !== input.sessionId) return "error";
@@ -473,8 +516,9 @@ export function useActiveChat(): UseActiveChatApi {
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
+    const cmid = crypto.randomUUID(); // 确认时新生成发送幂等键（同 digest 幂等窗口一次）
     const command: EditResendCommand = {
-      client_message_id: crypto.randomUUID(), // 确认时新生成 cmid（同 digest 幂等窗口一次）
+      client_message_id: cmid,
       session_id: input.sessionId,
       target_message_id: input.targetMessageId,
       payload: {
@@ -484,14 +528,48 @@ export function useActiveChat(): UseActiveChatApi {
         ...(input.attachmentIds.length > 0 ? { attachment_ids: input.attachmentIds } : {}),
       },
     };
+    // 乐观截断：目标及其后消息连同其轮次监控一并移除，追加本地用户行与助手占位。
+    // 官方历史此刻可能尚未落库（截断后为空），本地行覆盖该窗口，避免会话变空列表。
+    const cut = stateRef.current.messages.findIndex(
+      (info) => info.message.message_id === input.targetMessageId,
+    );
+    const dropped = cut === -1 ? [] : stateRef.current.messages.slice(cut);
+    const droppedReplyIds = new Set(
+      dropped.map((info) => info.message.reply_id).filter((id): id is string => id !== undefined),
+    );
+    const local = localUserMessage({
+      client_message_id: cmid,
+      text: input.text,
+      ...(input.content_parts !== undefined ? { content_parts: input.content_parts } : {}),
+      ...(input.capabilityReferences !== undefined ? { capabilityReferences: input.capabilityReferences } : {}),
+      ...(input.attachments !== undefined ? { attachments: input.attachments } : {}),
+    });
+    const placeholder = requestPlaceholder({ client_message_id: cmid });
+    commitState({
+      messages: [
+        ...(cut === -1 ? stateRef.current.messages : stateRef.current.messages.slice(0, cut)),
+        { id: local.message_id, message: local, status: "local" },
+        { id: placeholder.message_id, message: placeholder, status: "loading" },
+      ],
+      transport: stateRef.current.transport,
+      pendingByReply: {},
+    });
+    const keptMonitors = monitorsRef.current.filter((round) => !droppedReplyIds.has(round.reply_id));
+    monitorsRef.current = keptMonitors;
+    setMonitors(keptMonitors);
+    setRoundTiming(null);
     setEditRecovery({ active: true, status: null }); // 受理期横幅「正在恢复编辑」
-    // 编辑失败收尾：视图未被截断，但 relay 已关——对账快照重挂实时流；快照不可达则恢复重读兜底（复审 P2-2）
+    // 内核明确拒绝（前置校验失败、历史未被截断）：对账一次权威快照显示真实历史；
+    // 编辑锁仍在或快照不可达则保持恢复态轮询。
     const recoverAfterEditFailure = async (): Promise<void> => {
       if (!isCurrentSession(session.session_id)) return; // IPC 在途已切换：陈旧收尾静默（复核 P2-2）
-      setEditRecovery(null);
-      const stable = await applyStableAfterEdit(session.session_id);
-      if (!isCurrentSession(session.session_id)) return; // IPC 在途已切换：陈旧返回不再重读（修复域 B2）
-      if (!stable) scheduleEditPoll(session.session_id);
+      if (await applyStableAfterEdit(session.session_id) === "applied") {
+        if (!isCurrentSession(session.session_id)) return; // IPC 在途已切换：陈旧返回不再重读（修复域 B2）
+        setEditRecovery(null);
+        return;
+      }
+      if (!isCurrentSession(session.session_id)) return;
+      scheduleEditPoll(session.session_id);
     };
     let result: Awaited<ReturnType<typeof window.uwork.chat.editAndResend>>;
     try {
@@ -504,27 +582,32 @@ export function useActiveChat(): UseActiveChatApi {
     const status = typeof result.body.status === "string" ? result.body.status : "";
     if (status === "accepted") {
       if (!isCurrentSession(session.session_id)) return "accepted"; // IPC 在途已切换：陈旧收尾静默（修复域 B2）
-      if (await applyStableAfterEdit(session.session_id)) {
+      if (await applyStableAfterEdit(session.session_id) === "applied") {
         setEditRecovery(null);
         return "accepted";
       }
-      // 快照暂不可达：进入恢复重读兜底（服务端屏障会先 reconcile 再返回稳定快照）
+      // 编辑锁仍在/快照暂不可达：进入恢复重读兜底（服务端屏障会先 reconcile 再返回稳定快照）
       if (!isCurrentSession(session.session_id)) return "accepted"; // 陈旧返回不再重读（修复域 B2）
       scheduleEditPoll(session.session_id);
-      return "accepted";
+      return "pending";
     }
-    // dispatching/unknown：进入恢复态（unknown 显示「正在核对」），等待快照屏障收口
+    // dispatching/unknown：保持截断视图进入恢复态（unknown 显示「正在核对」），等待快照屏障收口
     if (!isCurrentSession(session.session_id)) return "pending"; // IPC 在途已切换：不把恢复态挂到新会话（修复域 B2）
     setEditRecovery({ active: true, status: status === "" ? null : status });
     scheduleEditPoll(session.session_id);
     return "pending";
-  }, [abortIfRequesting, applyStableAfterEdit, cancelEditPoll, isCurrentSession, scheduleEditPoll, setEditRecovery]);
+  }, [abortIfRequesting, applyStableAfterEdit, cancelEditPoll, commitState, isCurrentSession, scheduleEditPoll, setEditRecovery]);
 
   const runReconnect = useCallback(async (sessionId: string): Promise<void> => {
     if (!isCurrentSession(sessionId)) return; // 卸载/已切换：作废
     commitState({ ...stateRef.current, transport: "reconnecting" }); // 本次对账+重连尝试进行中
     const snap = await snapshotApply(sessionId); // snapshot+cursor 对账屏障
     if (!isCurrentSession(sessionId)) return; // 对账在途已切换/卸载：陈旧收尾静默（修复域 B2）
+    if (snap !== null && snap.editing) { // 编辑锁内：不挂 relay，交给恢复态重读收口
+      setEditRecovery({ active: true, status: null });
+      scheduleEditPoll(sessionId);
+      return;
+    }
     const agentId = sessionRef.current?.agent_id ?? snap?.agentId ?? "";
     const ok = snap !== null && await attachRelay(sessionId, agentId, snap.cursor); // 新 stream_id
     if (!isCurrentSession(sessionId)) return; // relay 在途已切换：陈旧收尾静默（修复域 B2）
@@ -535,7 +618,7 @@ export function useActiveChat(): UseActiveChatApi {
     }
     backoffRef.current = 0;
     commitState({ ...stateRef.current, transport: "connected" });
-  }, [attachRelay, commitState, isCurrentSession, snapshotApply]);
+  }, [attachRelay, commitState, isCurrentSession, scheduleEditPoll, setEditRecovery, snapshotApply]);
 
   const scheduleReconnect = useCallback((sessionId: string): void => {
     // 只挂定时器；transport 已由 TRANSPORT_ERROR 归并为 offline（断线等待期），尝试发起时转 reconnecting
@@ -643,16 +726,17 @@ export function useActiveChat(): UseActiveChatApi {
     applySession({ session_id: sessionId, agent_id: agentId });
     const snap = await snapshotApply(sessionId);
     if (!isCurrentSession(sessionId)) return; // 快照在途已卸载或被更晚的切换取代：不再 attach、不改 transport（复核 P2-8）
+    // 切入的会话正处于编辑锁内（重启恢复）：不落地快照、不挂 relay，进入恢复重读（§9.3）
+    if (snap !== null && snap.editing) {
+      setEditRecovery({ active: true, status: null });
+      scheduleEditPoll(sessionId);
+      return;
+    }
     const effectiveAgent = agentId !== "" ? agentId : snap?.agentId ?? "";
     const ok = snap !== null && await attachRelay(sessionId, effectiveAgent, snap.cursor);
     if (!isCurrentSession(sessionId)) return; // attach 在途被更晚的切换取代（复核 P2-8）
     commitState({ ...stateRef.current, transport: ok ? "connected" : "offline" });
     if (!ok) scheduleReconnect(sessionId);
-    // 切入的会话正处于编辑锁内（重启恢复）：进入恢复重读，stable 后应用快照（§9.3）
-    if (snap !== null && snap.editing) {
-      setEditRecovery({ active: true, status: null });
-      scheduleEditPoll(sessionId);
-    }
   }, [abortIfRequesting, applyOwner, applySession, attachRelay, cancelEditPoll, commitState, isCurrentSession, provider, scheduleEditPoll, scheduleReconnect, setEditRecovery, snapshotApply]);
 
   const stop = useCallback(async (): Promise<void> => {
@@ -670,6 +754,11 @@ export function useActiveChat(): UseActiveChatApi {
         generationRef.current = null;
         const snap = await snapshotApply(session.session_id); // 权威终态对账
         if (!isCurrentSession(session.session_id)) return; // 快照在途已切换/卸载：不落地（修复域 B2）
+        if (snap !== null && snap.editing) { // 编辑锁内：不挂 relay，交给恢复态重读收口
+          setEditRecovery({ active: true, status: null });
+          scheduleEditPoll(session.session_id);
+          return;
+        }
         const ok = snap !== null && await attachRelay(session.session_id, session.agent_id, snap.cursor);
         if (!isCurrentSession(session.session_id)) return; // relay 在途已切换：陈旧收尾静默（修复域 B2）
         commitState({ ...stateRef.current, transport: ok ? "connected" : "offline" });
@@ -678,7 +767,7 @@ export function useActiveChat(): UseActiveChatApi {
     } finally {
       stoppingRef.current = false;
     }
-  }, [abortIfRequesting, attachRelay, commitState, isCurrentSession, provider, scheduleReconnect, snapshotApply]);
+  }, [abortIfRequesting, attachRelay, commitState, isCurrentSession, provider, scheduleEditPoll, scheduleReconnect, setEditRecovery, snapshotApply]);
 
   const resume = useCallback(async (input: ResumeInput): Promise<AuthCallResult> => {
     return chatFace().resume(input);

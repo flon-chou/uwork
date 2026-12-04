@@ -118,6 +118,33 @@ class PluginUploadServiceTest {
     }
 
     @Test
+    void uploadReturnsManifestSummaryAsDefaultPrefill() throws Exception {
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+
+        Map<String, Object> result = service.upload(new MockMultipartFile(
+                "file", "plugin.zip", "application/zip",
+                validPluginZipWithSummary("1.0.0", "  作者声明摘要  ")));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> parse = (Map<String, Object>) result.get("parse_result");
+        // 清单作者声明面 summary 归一（去空白）后作为确认页描述默认值回传（T3-2）
+        assertThat(parse.get("default_summary")).isEqualTo("作者声明摘要");
+    }
+
+    @Test
+    void uploadWithoutManifestSummaryKeepsDefaultEmpty() throws Exception {
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+
+        Map<String, Object> result = service.upload(
+                new MockMultipartFile("file", "plugin.zip", "application/zip", validPluginZip("1.0.0")));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> parse = (Map<String, Object>) result.get("parse_result");
+        assertThat(parse).containsKey("default_summary");
+        assertThat(parse.get("default_summary")).isNull();
+    }
+
+    @Test
     void confirmCreatesDraftCapabilityAndConsumesStaging() throws Exception {
         categoryStore.seed("data-ai", List.of("plugin", "skill", "connector"), "published");
         when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
@@ -229,6 +256,76 @@ class PluginUploadServiceTest {
         ArgumentCaptor<byte[]> uploaded = ArgumentCaptor.forClass(byte[].class);
         verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), uploaded.capture());
         assertThat(uploaded.getValue()).isEqualTo(zip);
+    }
+
+    @Test
+    void confirmFallsBackToManifestSummaryForNewCapability() throws Exception {
+        // 未补录摘要时按清单默认值落库；制品字节原样透传（D11 不重打包）
+        byte[] zip = validPluginZipWithSummary("1.0.0", "作者声明摘要");
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+        Map<String, Object> staged = service.upload(
+                new MockMultipartFile("file", "plugin.zip", "application/zip", zip));
+        String stagingKey = (String) staged.get("staging_key");
+        when(capabilities.findVersion(eq(CAPABILITY_ID), anyString())).thenReturn(Optional.empty());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+
+        service.confirm(new PluginUploadService.ConfirmInput(
+                stagingKey, "uwork", null, null, null, null));
+
+        ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().summary()).isEqualTo("作者声明摘要");
+        ArgumentCaptor<byte[]> uploaded = ArgumentCaptor.forClass(byte[].class);
+        verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), uploaded.capture());
+        assertThat(uploaded.getValue()).isEqualTo(zip);
+    }
+
+    @Test
+    void confirmWritesSubmittedSummaryOverManifestDefault() throws Exception {
+        // 确认页补录值优先于清单默认值；仍仅写 DB 摘要列，制品不改写（D11）
+        byte[] zip = validPluginZipWithSummary("1.0.0", "作者声明摘要");
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+        Map<String, Object> staged = service.upload(
+                new MockMultipartFile("file", "plugin.zip", "application/zip", zip));
+        String stagingKey = (String) staged.get("staging_key");
+        when(capabilities.findVersion(eq(CAPABILITY_ID), anyString())).thenReturn(Optional.empty());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+
+        service.confirm(new PluginUploadService.ConfirmInput(
+                stagingKey, "uwork", null, null, "运营改写摘要", null));
+
+        ArgumentCaptor<CapabilityDO> inserted = ArgumentCaptor.forClass(CapabilityDO.class);
+        verify(capabilities).insertCapability(inserted.capture());
+        assertThat(inserted.getValue().summary()).isEqualTo("运营改写摘要");
+        ArgumentCaptor<byte[]> uploaded = ArgumentCaptor.forClass(byte[].class);
+        verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), uploaded.capture());
+        assertThat(uploaded.getValue()).isEqualTo(zip);
+    }
+
+    @Test
+    void confirmKeepsExistingSummaryWhenUpgradeOmitsIt() throws Exception {
+        // 既有能力摘要沿用口径不变：未补录不回落到清单默认值（清单带 summary 亦然）
+        byte[] zip = validPluginZipWithSummary("1.0.0", "清单新摘要");
+        CapabilityDO existing = new CapabilityDO(
+                CAPABILITY_ID, "plugin", "acme", "既有插件", "既有摘要", "draft",
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()));
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
+                new CapabilityRepository.CapabilityInfoRow(existing, null)));
+        Map<String, Object> staged = service.upload(
+                new MockMultipartFile("file", "plugin.zip", "application/zip", zip));
+        String stagingKey = (String) staged.get("staging_key");
+        when(capabilities.findVersion(eq(CAPABILITY_ID), anyString())).thenReturn(Optional.empty());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+
+        service.confirm(new PluginUploadService.ConfirmInput(
+                stagingKey, "acme", null, null, null, null));
+
+        // 展示字段均沿用既有值，不应触发能力信息更新
+        verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
+        verify(capabilities, never()).insertCapability(any());
     }
 
     @Test

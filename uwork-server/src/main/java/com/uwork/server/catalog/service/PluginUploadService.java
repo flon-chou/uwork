@@ -77,7 +77,8 @@ public class PluginUploadService {
         this.mapper = mapper;
     }
 
-    /** 确认页补录元数据（null＝沿用既有值或未分类；空串＝清除摘要/分类）。
+    /** 确认页补录元数据（null＝摘要取清单默认值（既有能力沿用既有值）/分类沿用既有或未分类；
+     * 空串＝清除摘要/分类）。
      * iconKey：null＝不改（既有能力沿用），空串＝清除，非空＝命中本地注册表的图标键（2026-12-04 R4）。 */
     public record ConfirmInput(
             String stagingKey, String publisher, String categoryCode, String displayName,
@@ -111,6 +112,9 @@ public class PluginUploadService {
 
         Map<String, Object> parseResult = new LinkedHashMap<>();
         parseResult.put("manifest", mapper.convertValue(manifest, Object.class));
+        // 清单作者声明面 summary（C3/D9）：确认页摘要默认值；空白归一为 null（T3-2）
+        parseResult.put("default_summary",
+                trimToNull(text(manifest.path("summary"))));
         parseResult.put("entry_count", scan.entryCount());
         parseResult.put("uncompressed_bytes", scan.uncompressedBytes());
         parseResult.put("scan_verdict", "structural-pass");
@@ -148,6 +152,7 @@ public class PluginUploadService {
         String capabilityId = text(manifest.path("capability_id"));
         String version = text(manifest.path("version"));
         String manifestDisplayName = text(manifest.path("display_name"));
+        String manifestSummary = trimToNull(text(manifest.path("summary")));
 
         Optional<CapabilityRepository.CapabilityInfoRow> existingInfo =
                 capabilities.findCapabilityInfo(capabilityId);
@@ -170,7 +175,8 @@ public class PluginUploadService {
                 throw new IllegalArgumentException("publisher 必填");
             }
             displayName = firstNonBlank(input.displayName(), manifestDisplayName);
-            summary = trimToNull(input.summary());
+            // 未补录摘要时按清单作者声明默认值落库（仅 DB，制品不改写；D11/T3-2）
+            summary = input.summary() == null ? manifestSummary : trimToNull(input.summary());
         } else {
             // 既有能力：publisher 是身份锚点，确认不改写；展示字段留空即沿用
             publisher = existing.publisher();

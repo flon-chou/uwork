@@ -1334,18 +1334,19 @@ CREATE TABLE business_chat_attachment (   -- 附件元数据按 owner（draft/se
   added_at TEXT NOT NULL,
   availability TEXT,                      -- 存在性/可读性核验结论
   preview_kind TEXT,                      -- 内置预览类型分派（§11.7）
-  status TEXT NOT NULL CHECK (status IN ('selected','validating','ask_required','ready','attached','checking','stale','denied','removed')),
+  status TEXT NOT NULL CHECK (status IN ('selected','validating','ready','attached','checking','stale','denied','removed')),
   removed_at TEXT
 );
 CREATE INDEX ix_chat_attachment_owner ON business_chat_attachment (account_id, owner_type, owner_id, status);
--- 同 owner 的 upload 活跃引用上限 50：selected/validating/ask_required/ready/attached/checking/stale 计数，denied/removed 不计；
+-- 同 owner 的 upload 活跃引用上限 50：selected/validating/ready/attached/checking/stale 计数，denied/removed 不计；
 -- tool 登记只供来源/产物安全访问，不自动成为下一条消息附件（§8.16）；不另设权限引擎；
 -- 同 file_identity 去重不重复计数；同账号草稿行跨草稿轮换改属复用（attachment_id 稳定；
 -- file_identity 变＝新行新 ID 保 stale 语义；会话持有行不被新 owner 抢走）；
 -- owner 清理选择性：带消息引用行的登记行不删（已发送附件不消失）；清理目标＝草稿 owner
 -- （main 留档 draftOwner），会话附件不随合成区收尾清理；
 -- 发送期附件门：登记行缺失＝fail-closed 不注入模型上下文（只留 DEBUG 日志），
--- 归属/状态/策略不符按产品错误码硬拒（执行边界，不全局抛错）；模型读取走官方 Toolkit 工具 read_attachment（§11.6）。
+-- 归属/状态/策略不符按产品错误码硬拒（执行边界，不全局抛错）；模型读取走官方 Toolkit 工具 read_attachment（§11.6）；
+-- 上传即同意（2026-12-04）：上传来源无询问中间态，登记/重验结论＝hard deny→denied、身份/存在失败→stale、否则 ready。
 
 CREATE TABLE business_chat_attachment_ref ( -- 消息块↔附件多对多引用（投影以登记行为准：attref_<attachment_id> 块 ID 取 attachment_id、元数据取登记行白名单字段；引用行映射只作兜底）
   attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id) ON DELETE CASCADE,
@@ -1357,17 +1358,17 @@ CREATE TABLE business_chat_attachment_ref ( -- 消息块↔附件多对多引用
 CREATE INDEX ix_attachment_ref_message
   ON business_chat_attachment_ref (source_message_id, source_block_id);
 
-CREATE TABLE business_attachment_grant (  -- 单次授权（术语表 A.2.4）：附件添加/预览/系统打开/预览联网共用一张表
+CREATE TABLE business_attachment_grant (  -- 单次授权（术语表 A.2.4）：预览/系统打开/预览联网/编辑共用一张表（2026-12-04 附件整改去 attachment_add）
   grant_id TEXT PRIMARY KEY,
   account_id TEXT NOT NULL,
   attachment_id TEXT NOT NULL REFERENCES business_chat_attachment(attachment_id) ON DELETE CASCADE,
-  operation TEXT NOT NULL CHECK (operation IN ('attachment_add','preview','system_open','preview_network')),
+  operation TEXT NOT NULL CHECK (operation IN ('preview','system_open','preview_network','edit')),
   target_hash TEXT NOT NULL,              -- 必含文件身份＋operation＋policy_version；preview_network 另含规范化目标 URL 的 SHA-256
   target_url_hash TEXT,                   -- 仅 preview_network：绑定目标 URL，逐跳重验
   policy_version INTEGER NOT NULL,
   nonce_hash TEXT NOT NULL,               -- main 生成高熵 nonce，内核只落哈希
   status TEXT NOT NULL CHECK (status IN ('issued','consumed','expired','revoked')),
-  expires_at TEXT NOT NULL,               -- 初版 TTL：attachment_add 60 秒、preview/system_open/preview_network 5 分钟（不开放配置面）
+  expires_at TEXT NOT NULL,               -- 初版 TTL：preview/system_open/preview_network/edit 5 分钟（edit 为经验值，不开放配置面）
   consumed_at TEXT,
   audit_id TEXT,
   preview_session_id TEXT,                -- preview：main 生成，issue+consume 后同一行写入，协议处理器校验不重复消费
@@ -1445,6 +1446,8 @@ BEGIN SELECT RAISE(ABORT, 'invalid occurrence transition'); END;
 **聊天执行域一次性迁移（2026-11-29 聊天窗口重设计登记；`db.py` 唯一实现）**：以 `PRAGMA user_version` 为门，`user_version>=1` 的既有账号库直接返回，不重放整段 schema；新库单事务建表并置 `user_version=1`。既有账号库升级在同一事务内完成：① 旧 `business_pending_reply` 重命名后建新表复制——旧 `status='pending'`→`run_state='running'`，旧 `status='interrupted'`→`run_state='terminal'`＋`close_finished_reason='interrupted'`，旧 `status='committed'`→`run_state='terminal'`＋`close_finished_reason='completed'`；`batch_state` 置 `'unknown'`、`admission_status` 置 `'accepted'`，`batch_state` 由启动恢复核对（[聊天窗口重设计](chat-window-redesign-2026-11.md) §11.5 `RoundRecoveryService`）；旧 `committed_at` 列值迁入 `terminal_at`；删除旧 `status`/`billed_msg_ids` 列。② 旧空间墓碑（`business_space.deleted_at` 非空）迁移为 `status='archived'` 并清空 `deleted_at`/`purge_after`——30 天回收站作废后不留隐形软删行（§8.15 删除裁定）。③ 新增 `business_chat_dispatch`/`business_chat_attachment`/`business_chat_attachment_ref`/`business_attachment_grant` 四表。
 
 **聊天执行域增量迁移 `user_version=2`（2026-12-01 五轮反馈登记；`db.py` 同一实现内的后续迁移段）**：`user_version>=2` 直接返回；`user_version<2` 的库（含刚建好的 v1 新库与既有账号库）在同一事务内对 `business_pending_reply` 执行 `ALTER TABLE ADD COLUMN worked_ms INTEGER NOT NULL DEFAULT 0` 与 `ALTER TABLE ADD COLUMN segment_started_at TEXT` 两条，随后置 `user_version=2`；无数据行改写、单事务、失败整体回滚。真机账号库升级前整目录备份＋SHA-256 登记，失败从备份恢复（非重建）。
+
+**聊天执行域增量迁移 `user_version=4`（2026-12-04 附件上传即同意整改登记；`db.py` 同一实现内的后续迁移段）**：`user_version>=4` 直接返回；`user_version<4` 的库在同一事务内完成：① 存量询问中间态归一——`UPDATE business_chat_attachment SET status='ready' WHERE status='ask_required'`（上传即同意，历史询问结果不保留）；② 重建 `business_chat_attachment` 与 `business_attachment_grant` 两表——SQLite 无法修改 CHECK 值域，唯一途径＝建新表→`INSERT SELECT` 复制→删旧表→改名，status 值域去 `ask_required`、grant operation 值域去 `attachment_add` 增 `edit`；③ 置 `user_version=4`。新表 DDL 常量与 `local_schema.sql` 新定义同源，不平行维护第二份；真机账号库升级前整目录备份＋SHA-256 登记，失败从备份恢复（同 v2 口径）。
 
 ## 2.8 第三方与官方表的豁免边界
 
@@ -3260,11 +3263,12 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | GET | `/v1/chat/{session_id}/rounds/{reply_id}` | 内核聚合轮读：校验 session 归属；目标增补本地 `monitor/local_version`（§8.16，云端账务读失败不得伪造或清空本地监控）；nonbillable/admission_rejected 直接返回本地，batch yes 调云端轮读（§5.5.2 协议登记），unknown 返回 syncing（本地 batch yes 而云端 404 时报 syncing/error，不改判 nonbillable） |
 | POST/DELETE | `/v1/chat/attachments` · `/v1/chat/attachments/{id}` | 附件登记/移除（引用式落点：main `realpath+lstat` 归一；目录/指向目录的 symlink 返回 `directory_detected` 引导绑定空间；渲染层只收 attachment_id 与安全元数据，路径不出内核/main） |
 | GET | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | owner 附件清单（活跃引用上限 50，§11.6） |
-| POST | `/v1/chat/attachments/{id}/validate` | 重验存在性/文件身份/路径策略（身份变化置 stale，权限变化置 ask/denied） |
-| POST | `/v1/chat/attachments/{id}/grants` | 签发单次授权（attachment_grant：nonce 只存哈希、绑定文件身份与 policy_version；preview_network 另绑规范化目标 URL） |
+| POST | `/v1/chat/attachments/{id}/validate` | 重验存在性/文件身份/hard deny（结论：hard deny→denied、身份/存在失败→stale、否则 ready；上传即同意无 ask） |
+| POST | `/v1/chat/attachments/{id}/grants` | 签发单次授权（attachment_grant：operation 值域 `preview/system_open/preview_network/edit`；nonce 只存哈希、绑定文件身份与 policy_version；preview_network 另绑规范化目标 URL） |
 | POST | `/v1/chat/attachments/{id}/grants/consume` | 条件更新原子消费（重复 nonce `ATTACHMENT_GRANT_REPLAY`、文件身份变化 `ATTACHMENT_STALE`、目标 URL 变化 `ATTACHMENT_GRANT_TARGET_MISMATCH`） |
 | POST | `/v1/chat/attachments/{id}/preview/resolve` | 校验 preview 授权，返回 main 专用路径/MIME（`uwork-preview` 协议处理器按 preview_session_id 校验该行与文件身份，不重复消费） |
 | POST | `/v1/chat/attachments/{id}/system-open/resolve` | 校验 system_open 授权，返回 main 专用 exact path（`shell.openPath` 前消费） |
+| GET/PUT | `/v1/chat/attachments/{id}/content` | 编辑内容通道（2026-12-04 附件整改登记，行为见[聊天窗口重设计](chat-window-redesign-2026-11.md) §13.8）：GET 携 `grant_id/nonce` 读全文（仅 text/*，返回 `{content,mime,size,file_identity}`）；PUT body `{grant_id,nonce,content,base_identity}` 校验已消费 edit grant＋身份＋hard deny＋`base_identity` 与当前 `file_identity` 一致后原子写回（tmp＋`os.replace`），返回 `{size,file_identity}`；外部改动 409 `ATTACHMENT_EDIT_CONFLICT` 不静默覆盖；校验失败 422；文件正文进 renderer 仅经此通道与预览协议两个受控开口 |
 | DELETE | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | 清理 owner 附件引用与授权，不删源文件（存在 dispatching/unknown dispatch 的草稿先 reconcile，不直接清理） |
 | DELETE | `/v1/sessions/{session_id}` | 任务永久删除（§8.15）：官方删除＋本地关联/附件/授权/dispatch/终态 pending 清理；账单、账本与审计保留；重复删除返回 204；阻塞 409 `SPACE_DELETE_BLOCKED`（reason=in_flight/editing/settling）；外部托管会话 409 `MANAGED_SESSION_DELETE_FORBIDDEN`；官方删除不可达/本地清理失败 503（可重试） |
 | DELETE | `/v1/spaces/{space_id}` | 空间永久删除（§8.15）：请求体必须 `{confirm:true}`，级联永久删除其下全部任务/绑定/记忆；重复删除返回 204；请求体未带 `{confirm:true}` 422 `SPACE_DELETE_CONFIRM_REQUIRED`；组织空间 409 `SPACE_DELETE_FORBIDDEN`（reason=organization）；任一任务阻塞 409 `SPACE_DELETE_BLOCKED`（reason=in_flight/editing/settling）；官方删除不可达/本地清理失败 503（可重试） |
@@ -3277,7 +3281,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 免计费轮（BYOK）：send 按模型来源识别 `byok:` 前缀，本地登记 `billable=false`，不调云端预检并跳过逐调用守卫与云端侧封账（术语表 A.2.4「免计费轮」）；BYOK 轮使用同一官方 `reply_id`，无云端批次。未武装计费的开发运行时同样写 `billable=false/batch_state=no` 后透传。
 
-**错误码登记（聊天域，本节唯一登记，2026-11-29 聊天窗口重设计裁定）**：`CHAT_DISPATCH_CONFLICT`（同 client_message_id 但载荷摘要与既有行不一致）、`CHAT_RESULT_UNKNOWN`（发送/编辑结果无法确认——超时或无官方回执，只能显式 reconcile，不自动重发）、`CHAT_BIND_FAILED`（草稿首轮发送中空间绑定失败：保留 draft owner 与已建官方会话，重试只补绑定）、`CHAT_EDIT_CONFLICT`（编辑目标不存在且无法按 target_created_at 定位，或会话非 idle/有活动轮/在途 dispatch/专家团等外部托管会话不允许编辑，或编辑锁内读取 history）、`CHAT_PERMISSION_CONFLICT`（resume 提交决定与官方持久状态不一致——digest 不符、决定集合不全或既有证据不完整）、`CHAT_ADMISSION_WAIT`（云端执行容量不足，轮置本地 waiting_admission、权限保持 submitting，重试复用已保存的同一组决定）、`CHAT_ADMISSION_UNKNOWN`（云端轮准入状态无法确认——决定不下发、不占容量、不重发，待重查后重试；2026-11-30 Task 6 补登记）、`CHAT_PERMISSION_MODE_INVALID`（`PATCH /v1/chat/{session_id}/permission-mode` 载荷缺 `permission_mode` 字符串或值域外——422；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_CONFLICT`（官方会话运行中切换权限档 409 透传——「轮次结束后可切换」；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_FAILED`（官方权限档切换调用失败——502；2026-12-01 整改轮补登记）、`SPACE_DELETE_BLOCKED`（在途会话、dispatching/unknown 编辑重发或未结清计费拒绝删除且零改动）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization，语义独立于 `SPACE_DELETE_BLOCKED` 的阻塞三态；2026-12-01 修复轮补登记，本节为唯一权威登记）、`SPACE_DELETE_CONFIRM_REQUIRED`（空间删除请求体未携带 `{confirm:true}`——422）、`MANAGED_SESSION_DELETE_FORBIDDEN`（专家团/标准作业流程/消息渠道外部托管会话拒绝删除——官方删除会级联成员会话、超出产品清理范围；409，detail.reason=managed，语义独立于 `SPACE_DELETE_BLOCKED` 的 in_flight/editing/settling 三态；2026-12-01 Task 17 复审补登记）、`ATTACHMENT_STALE`（文件不存在或文件身份与登记不符）、`ATTACHMENT_DENIED`（路径策略硬拒绝，含 `.pem`，任何确认不可覆盖）、`ATTACHMENT_LIMIT`（同 owner 活跃附件引用超 50 项）、`ATTACHMENT_GRANT_REPLAY`（同 nonce_hash 重复消费授权）、`ATTACHMENT_GRANT_TARGET_MISMATCH`（preview_network 授权消费时目标 URL 与签发不一致）、`ATTACHMENT_NETWORK_DENIED`（preview_network 目标非 http/https、命中 loopback/私网/link-local 或重定向逐跳校验未通过）。
+**错误码登记（聊天域，本节唯一登记，2026-11-29 聊天窗口重设计裁定）**：`CHAT_DISPATCH_CONFLICT`（同 client_message_id 但载荷摘要与既有行不一致）、`CHAT_RESULT_UNKNOWN`（发送/编辑结果无法确认——超时或无官方回执，只能显式 reconcile，不自动重发）、`CHAT_BIND_FAILED`（草稿首轮发送中空间绑定失败：保留 draft owner 与已建官方会话，重试只补绑定）、`CHAT_EDIT_CONFLICT`（编辑目标不存在且无法按 target_created_at 定位，或会话非 idle/有活动轮/在途 dispatch/专家团等外部托管会话不允许编辑，或编辑锁内读取 history）、`CHAT_PERMISSION_CONFLICT`（resume 提交决定与官方持久状态不一致——digest 不符、决定集合不全或既有证据不完整）、`CHAT_ADMISSION_WAIT`（云端执行容量不足，轮置本地 waiting_admission、权限保持 submitting，重试复用已保存的同一组决定）、`CHAT_ADMISSION_UNKNOWN`（云端轮准入状态无法确认——决定不下发、不占容量、不重发，待重查后重试；2026-11-30 Task 6 补登记）、`CHAT_PERMISSION_MODE_INVALID`（`PATCH /v1/chat/{session_id}/permission-mode` 载荷缺 `permission_mode` 字符串或值域外——422；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_CONFLICT`（官方会话运行中切换权限档 409 透传——「轮次结束后可切换」；2026-12-01 整改轮补登记）、`CHAT_PERMISSION_MODE_FAILED`（官方权限档切换调用失败——502；2026-12-01 整改轮补登记）、`SPACE_DELETE_BLOCKED`（在途会话、dispatching/unknown 编辑重发或未结清计费拒绝删除且零改动）、`SPACE_DELETE_FORBIDDEN`（组织空间只归档、拒绝永久删除——409，detail.reason=organization，语义独立于 `SPACE_DELETE_BLOCKED` 的阻塞三态；2026-12-01 修复轮补登记，本节为唯一权威登记）、`SPACE_DELETE_CONFIRM_REQUIRED`（空间删除请求体未携带 `{confirm:true}`——422）、`MANAGED_SESSION_DELETE_FORBIDDEN`（专家团/标准作业流程/消息渠道外部托管会话拒绝删除——官方删除会级联成员会话、超出产品清理范围；409，detail.reason=managed，语义独立于 `SPACE_DELETE_BLOCKED` 的 in_flight/editing/settling 三态；2026-12-01 Task 17 复审补登记）、`ATTACHMENT_STALE`（文件不存在或文件身份与登记不符）、`ATTACHMENT_DENIED`（路径策略硬拒绝，含 `.pem`，任何确认不可覆盖）、`ATTACHMENT_LIMIT`（同 owner 活跃附件引用超 50 项）、`ATTACHMENT_GRANT_REPLAY`（同 nonce_hash 重复消费授权）、`ATTACHMENT_GRANT_TARGET_MISMATCH`（preview_network 授权消费时目标 URL 与签发不一致）、`ATTACHMENT_NETWORK_DENIED`（preview_network 目标非 http/https、命中 loopback/私网/link-local 或重定向逐跳校验未通过）、`ATTACHMENT_EDIT_CONFLICT`（编辑写回时 `base_identity` 与当前 file_identity 不符——文件已被外部改动，拒绝覆盖、不静默写回；409；2026-12-04 附件整改登记）。
 
 ## 8.15 任务与工作空间永久删除（2026-11-29 聊天窗口重设计裁定回写）
 
@@ -3695,17 +3699,17 @@ buffer  = min(0.20, trigger - 0.05)
 
 - 入口：输入框附件按钮（main dialog 系统文件对话框多选）＋**限定区 drop/paste**——只监听聊天输入区 `[data-chat-dropzone]` 与 `[data-chat-composer]`，其他区域不注册附件；preload 用 webUtils 短暂解析 File 路径后立即丢弃 File，main `realpath+lstat` 归一；拖入**目录**（含指向目录的 symlink）返回 `directory_detected` 并提示「绑定到当前空间」（引导走 US-CLI-12，不逐文件拷贝）；无磁盘 File（空路径）拒绝。
 - 落点=**引用式**（已裁 2026-11-06）：大文件不复制入数据根；附件元数据落本地表 `business_chat_attachment`（§2.7.2：real_path/device_id/file_identity=canonical path＋device＋平台文件 id/inode＋size/mtime_ns；owner 为 draft/session，首轮发送原子迁移）、消息引用落 `business_chat_attachment_ref`（按官方消息块 ID 关联，显式 `attref_<attachment_id>` 块，不解析文本前缀）；渲染层只收 attachment_id 与安全元数据，路径不出 main/内核。
-- 上限：每 owner **50 项活跃引用**（selected/validating/ask_required/ready/attached/checking/stale 计数，denied/removed 不计；同 device+real_path 去重不重复计数）超限报 `ATTACHMENT_LIMIT`；单文件不设硬上限，**不设固定 1GB 警告**（2026-11-29 聊天窗口重设计修订，原「超 1GB 提示一次」废止——引用式落点无复制成本，固定容量提示不构成安全边界）。
-- **失效探测**：发送前、预览、系统打开、会话重开时重验存在性/文件身份/策略（状态迁移见 [聊天窗口重设计](chat-window-redesign-2026-11.md) §13.2）；身份变化置 stale、权限变化置 ask/denied（`ATTACHMENT_STALE`/`ATTACHMENT_DENIED`），界面明确提示，不静默发送；不做高频轮询。
-- **模型读取**：官方 Toolkit 产品工具 `read_attachment`（输入 `attachment_id/action/range/encoding`；action 仅 metadata/text/data，range 为字节区间 `[start,end)`；只接受当前 account+session owner 可见 ID）；单次输出上限 **1 MiB 已经校准锁定（2026-11-30，≥4 MiB 实测，见 tests/test_attachment_output_calibration.py）**（不开放配置面）；每轮向官方 PermissionEngine 注入 tool-specific deny/ask，用户允许仅本次、官方 `rules=[]`。**2026-12-01 五轮反馈口径同步**（详见 §8.14 附件投影与聊天窗口设计 §13.5）：只认裸 id（带 `attref_` 前缀＝边界错误＋指引文案，不做前缀剥离兼容）；`action=text` 为文本视图——可解析 mime（Text/PDF/Word/Excel/PPT）桥接官方 `agentscope.rag` 解析器，range 作用于文本视图 UTF-8 字节，`metadata.text_size` 登记文本视图字节数；`action=data` range 仍作用于原始文件字节；解析每次调用执行、不建缓存；OCR 维持延后裁定。
-- **授权闭环**：附件添加/预览/系统打开/预览联网共用单次授权表 `business_attachment_grant`（§2.7.2；nonce 只存哈希、条件更新原子消费、绑定文件身份与策略版本；preview_network 另绑规范化目标 URL 并拒绝 loopback/私网/link-local、重定向逐跳重验）；初版 TTL：attachment_add 60 秒、其余 5 分钟，不开放配置面。
-- **统一权限优先级**：附件添加、工具读取、预览/系统打开均先归一真实路径，再按 hard deny → ask → 原有范围/模式规则判定。硬 deny（含 pem）不可由附件选择/确认覆盖；ask 可经当前操作一次性授权后放行，不提升到长期白名单，也不为后续模型读自动授权。执行读取时仍重新校验，防添加后路径/规则变化。附件路径不注入 working_directories，写原路径仍受写范围约束；审计只记元数据。此优先级不声称修复 §8.5 的 R-1~R-3 官方字符串匹配/只读沙箱局限。
+- 上限：每 owner **50 项活跃引用**（selected/validating/ready/attached/checking/stale 计数，denied/removed 不计；同 device+real_path 去重不重复计数）超限报 `ATTACHMENT_LIMIT`；单文件不设硬上限，**不设固定 1GB 警告**（2026-11-29 聊天窗口重设计修订，原「超 1GB 提示一次」废止——引用式落点无复制成本，固定容量提示不构成安全边界）。
+- **失效探测**：发送前、预览、系统打开、会话重开时重验存在性/文件身份/hard deny（状态迁移见 [聊天窗口重设计](chat-window-redesign-2026-11.md) §13.2）；hard deny 置 denied、身份/存在失败置 stale（`ATTACHMENT_STALE`/`ATTACHMENT_DENIED`），其余置 ready，界面明确提示，不静默发送；不做高频轮询。上传即同意（2026-12-04），无询问中间态。
+- **模型读取**：官方 Toolkit 产品工具 `read_attachment`（输入 `attachment_id/action/range/encoding`；action 仅 metadata/text/data，range 为字节区间 `[start,end)`；只接受当前 account+session owner 可见 ID）；单次输出上限 **1 MiB 已经校准锁定（2026-11-30，≥4 MiB 实测，见 tests/test_attachment_output_calibration.py）**（不开放配置面）；附件域不注入规则——读取作为只读工具由官方 PermissionEngine 只读快路径全档放行，`AttachmentPolicyMiddleware` 仅保留 `on_system_prompt` 附件用法段，工具内每次重验身份/hard deny（2026-12-04 附件整改退出 PermissionEngine）。**2026-12-01 五轮反馈口径同步**（详见 §8.14 附件投影与聊天窗口设计 §13.5）：只认裸 id（带 `attref_` 前缀＝边界错误＋指引文案，不做前缀剥离兼容）；`action=text` 为文本视图——可解析 mime（Text/PDF/Word/Excel/PPT）桥接官方 `agentscope.rag` 解析器，range 作用于文本视图 UTF-8 字节，`metadata.text_size` 登记文本视图字节数；`action=data` range 仍作用于原始文件字节；解析每次调用执行、不建缓存；OCR 维持延后裁定。
+- **授权闭环**：预览/系统打开/预览联网/编辑共用单次授权表 `business_attachment_grant`（§2.7.2；nonce 只存哈希、条件更新原子消费、绑定文件身份与策略版本；preview_network 另绑规范化目标 URL 并拒绝 loopback/私网/link-local、重定向逐跳重验）；初版 TTL：preview/system_open/preview_network/edit 5 分钟（edit 为经验值），不开放配置面。
+- **统一优先级（2026-12-04 附件整改改写）**：附件域退出 PermissionEngine，只保留身份门——hard deny→denied、身份/存在失败→stale、否则按来源就绪放行。上传即同意：`registration_origin=upload` 的附件，添加/读取/预览/系统打开四道询问全免；hard deny（含 pem）不可由任何选择/确认覆盖。tool 来源附件的根策略仅作用于预览/系统打开（`_resolve_view`），读取与上传同走全局只读放行。HITL 确认卡只服务工具执行确认，不再出现附件询问。附件路径不注入 working_directories，写原路径仍受写范围约束；审计只记元数据。此口径不声称修复 §8.5 的 R-1~R-3 官方字符串匹配/只读沙箱局限。
 
 ## 11.7 受限预览协议（US-CLI-60，P1）
 
-- 自定义 scheme（`uwork-preview`，协议名已定）**仅允许解析两类根**：绑定根（`business_space_folder.real_path`）与数据根账号层（`spaces/`、会话数据）；real_path 解析后越界一律拒绝（协议层防任意文件读取，沿用旧仓受限协议思路）。
-- 类型分派：图片/文本/Markdown/HTML/PDF；**HTML 沙箱化**：默认禁网络请求（已裁 2026-11-06），外联时提示「本次允许」单次放行、下次预览重置。
-- 预览先校验 §11.6 同一 hard deny→ask→范围优先级；ask 一次性授权不能覆盖硬 deny 或协议根范围。「用系统应用打开」不经协议，但仍先做同一 deny/ask 校验，deny 命中不可预览亦不可系统打开。此受限协议不是通用工具沙箱修复。
+- 自定义 scheme（`uwork-preview`，协议名已定）**仅服务内核 preview/resolve 校验通过的已登记附件**：main 校验预览会话绑定，内核校验已消费 preview grant、文件身份、hard deny 与来源根策略（tool 来源限两类根——绑定根 `business_space_folder.real_path` 与数据根账号层 `spaces/`/会话数据；上传即同意来源不设根限制）；real_path 解析后越界一律拒绝（协议层防任意文件读取，沿用旧仓受限协议思路）。
+- 类型分派：图片/文本/Markdown/HTML/PDF，统一在聊天页右侧预览面板的沙箱 iframe 呈现（[聊天窗口重设计](chat-window-redesign-2026-11.md) §13.7）；文本/代码由 main 以 highlight.js 预渲染、Markdown 由 main 以 markdown-it 渲染＋sanitize 预渲染为静态 HTML（CSP `script-src 'none'` 不变），HTML 原文直出；默认禁网络请求（已裁 2026-11-06），外联时提示「本次允许」单次放行（preview_network）、下次预览重置。主窗 `plugins:true` 供 PDF 内置查看器；`will-frame-navigate` 仅放行 `uwork-preview:`；HTML 独立沙箱窗已删除。
+- 预览先校验 §11.6 同一 hard deny→范围优先级（上传即同意免询问，单次 grant 为机械闭环）；任何授权不能覆盖硬 deny 或协议根范围。「用系统应用打开」不经协议，但仍先做同一校验，deny 命中不可预览亦不可系统打开。此受限协议不是通用工具沙箱修复。
 - 失败显式：文件已删/越界/类型不支持给明确原因；正文不缓存到云端；在线网页预览归 §11.10、远端文件预览归 US-CLI-69（P2，待定稿）。
 
 ## 11.8 内核监管守护（US-CLI-62，P1）
@@ -3740,8 +3744,8 @@ buffer  = min(0.20, trigger - 0.05)
 | US-CLI-56 | 签名/哈希失败拒装留痕；失败保留两份回滚位；断网静默跳过；升级不触数据根（§1.7 断言） |
 | US-CLI-57 | 四类源逐类可关；免打扰期间无横幅但有中心记录；同轮合并为一条；权限拒绝横幅兜底；通知内容无正文扫描 |
 | US-CLI-58 | 引用计数归零才释放；30 分钟提示；进程退出无残留 |
-| US-CLI-59 | 50 项活跃引用上限（含 selected/validating，去重不重复计数）；引用/身份失效显式提示；hard deny 附件拒绝、ask 一次确认留痕；附件路径不进 working_directories（负例：写附件原路径越界必拒）；`read_attachment` 范围读取与单次输出上限按 §11.6 红验 |
-| US-CLI-60 | 协议仅放行两类根（越界负例必拒），deny 优先于 ask/确认；HTML 默认禁网+「本次允许」单次放行重置；deny 路径不可预览 |
+| US-CLI-59 | 50 项活跃引用上限（含 selected/validating，去重不重复计数）；引用/身份失效显式提示；hard deny 附件拒绝（不可覆盖）、上传即同意四道询问全免；附件路径不进 working_directories（负例：写附件原路径越界必拒）；`read_attachment` 范围读取与单次输出上限按 §11.6 红验 |
+| US-CLI-60 | 预览仅服务内核校验通过的已登记附件（tool 来源两类根越界负例必拒，上传即同意来源不设根限制），deny 不可覆盖；HTML 默认禁网+「本次允许」单次放行重置；deny 路径不可预览 |
 | US-CLI-62 | 退避 5/15/45s 三次后转「需手动重启」；手动重启二次确认；重启后已持久化会话不丢 |
 | US-CLI-63 | 50MB 裁剪顺序（最旧日志优先）；内容清单不含正文/凭证（导出物扫描红验）；上传默认关闭 |
 | US-CLI-68 | 独立 session 分区；协议白名单（仅 http/https）；新窗口拦截；确认后下载；关标签无进程残留；两硬约束负例 |

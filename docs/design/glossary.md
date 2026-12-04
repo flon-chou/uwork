@@ -109,7 +109,9 @@
 | 本地执行版本 | `local_version` | `business_pending_reply.local_version`：产品执行轮本地状态的本机版本轴，本地状态更新一律递增并作本地 CAS；与云端结算批次 `state_version` 是不同版本轴，互不充当对方 CAS 值 | 本地版本号（歧义时） | 三处统一 |
 | 净执行时长 | `worked_ms` | 产品执行轮实际工作的累计时长（`business_pending_reply.worked_ms`，毫秒）：按每次 reply invocation 时长累加（内核 `on_reply` middleware 单调时钟自记），挂起等待（权限确认/问答/等待名额等）间隔天然落在 invocation 之外不计入；组头「已工作 N 分钟」显示真源 | 执行时长（不带净口径时）、耗时 | 三处统一 |
 | 文本视图 | — | `read_attachment action=text` 对可解析 mime（Text/PDF/Word/Excel/PPT）经官方解析器得到的文本内容：office mime＝解析后拼接文本、纯文本 mime＝原文 UTF-8；`range` 分页与 `metadata.text_size` 均以该视图的 UTF-8 字节为准（`action=data` 仍作用于原始文件字节） | 解析文本（指语义时）、提取文本 | 三处统一 |
-| 附件授权 | `attachment_grant` | 附件添加/预览/系统打开/预览联网共用的一次性授权（`business_attachment_grant` 单表）：绑定附件、操作、文件身份与策略版本，nonce 只存哈希且账号内唯一、条件更新原子消费，全部限时单次；预览联网额外绑定规范化目标 URL | 长期授权、附件许可（泛称） | 三处统一 |
+| 附件授权 | `attachment_grant` | 预览/系统打开/预览联网/编辑共用的一次性授权（`business_attachment_grant` 单表）：绑定附件、操作、文件身份与策略版本，nonce 只存哈希且账号内唯一、条件更新原子消费，全部限时单次；预览联网额外绑定规范化目标 URL | 长期授权、附件许可（泛称） | 三处统一 |
+| 上传即同意 | — | 附件登记来源为上传（`registration_origin=upload`）即视为用户已同意使用：添加、读取、预览、系统打开四道询问全免，无询问中间态（登记/重验结论只有 hard deny→denied、身份/存在失败→stale、否则 ready）；hard deny（含 .pem）不可覆盖、任何确认不可绕过；HITL 确认卡只服务工具执行确认（`tool_confirmation`），不再出现附件询问（2026-12-04 附件整改） | 免确认附件（泛称） | 三处统一 |
+| 显示披露 | — | 客户端展示口径：工具结果与文件正文全文回传、零字节截断——边界只做视觉化（执行链行单行截断后展开、展开全文限高滚动、用户消息正文限高＋查看详情弹窗、附件正文进预览面板），全文始终可达；不得以字节上限截断披露内容（2026-12-04 附件整改） | — | 客户端设计文档 |
 
 #### A.2.5 账号与身份
 

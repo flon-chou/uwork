@@ -144,6 +144,7 @@ renderer
 | POST | `/v1/chat/attachments/{id}/grants/consume` | 原子消费 grant |
 | POST | `/v1/chat/attachments/{id}/preview/resolve` | 校验 preview grant，返回 main 专用路径/MIME |
 | POST | `/v1/chat/attachments/{id}/system-open/resolve` | 校验 system_open grant，返回 main 专用 exact path |
+| GET/PUT | `/v1/chat/attachments/{id}/content` | 编辑内容通道（2026-12-04 登记）：GET 携 grant_id/nonce 读全文，PUT 写回（校验 edit grant＋身份＋hard deny＋base_identity 冲突） |
 | DELETE | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | 清理 owner 引用与 grant，不删源文件 |
 | DELETE | `/v1/sessions/{session_id}` | 永久删除任务；官方删除 + 本地关联/附件/dispatch/pending 清理；账单保留 |
 | DELETE | `/v1/spaces/{space_id}` | 永久删除空间及全部任务/绑定/记忆；请求体 `{confirm:true}` |
@@ -197,7 +198,7 @@ ChatMessage
 | `thinking` | `streaming/done` |
 | `tool` | `running/pending/success/error/denied/interrupted` |
 | `permission` | `pending/submitting/allowed/rejected/expired/interrupted` |
-| `attachment` | `selected/validating/ask_required/ready/attached/checking/stale/denied/removed` |
+| `attachment` | `selected/validating/ready/attached/checking/stale/denied/removed` |
 | `notice/terminal/unsupported` | 静态/终态 |
 
 归并不变量：同 `reply_id+block_id` 只追加一次；同 tool call/result 合并；同 ID 合成 `REPLY_START` 不清空块；终态所有 `hasNextChunk=false`；未知块不输出原始报文、路径、凭证。
@@ -216,13 +217,15 @@ main 只发送以下安全事件：
 - `CUSTOM:chat_permission_request`：permission_request_id、tool_call_id、title、summary、risk、scope、request_digest；expires_at 初值可空，后续由权威轮读补齐。
 - `CUSTOM:chat_awaiting_external`：reply_id；由官方 RequireExternalExecution 投影，不转发 tool_calls。**AskUser 载荷（2026-12-01 五轮反馈登记）**：当事件含 `name=="AskUser"` 的 tool_call 时，额外携带显式白名单挑选的问答载荷——`{tool_call_id, questions:[{question, header, context?, options:[{label, description}], multi_select}]}`（官方 `AskUserParams` 结构的安全子集，不含 preview 之外也无路径/凭证/原始报文；preview 不进 renderer）；非 AskUser 的 external 维持仅 reply_id。
 - `CUSTOM:chat_tool_summary`：tool_call_id、中文标题、操作摘要、风险、范围、状态；操作摘要自 2026-12-01 起为**截断披露**（目标值/正文类参数截断后进 renderer，执行链行内单行展示、行点击展开全文），仅权限请求（`chat_permission_request`）摘要维持「含目标参数 N 项」脱敏口径。
-- `CUSTOM:chat_tool_result_summary`：tool_call_id、状态、结果正文——main 累积官方 `TOOL_RESULT_TEXT/DATA_DELTA` 后随本事件一次性发出（设字节上限，超限截断标注），供执行链行展开查看。
+- `CUSTOM:chat_tool_result_summary`：tool_call_id、状态、结果正文——main 全量累积官方 `TOOL_RESULT_TEXT/DATA_DELTA` 后随本事件一次性发出（全文回传、零字节截断；视觉边界见本节末显示披露），供执行链行展开查看。
 - `CUSTOM:chat_dispatch_started`：client_message_id、reply_id；用于占位消息归并与传输完成。
 - `CUSTOM:chat_admission_unknown`：reply_id、安全原因；预检网络/5xx 未知时使用。
 - `CUSTOM:chat_admission_rejected`：reply_id、code、安全原因。
 - 既有安全 CUSTOM：chat_input_failed/cancelled、billing_stopped、retrieval_failed/fatal、rerank_failed、context_compacted/failed、assistant_output_rejected。
 
-原始 `REQUIRE_USER_CONFIRM`、`TOOL_CALL_DELTA`、`TOOL_RESULT_*_DELTA`（delta 原文不直接进 renderer，main 累积后的正文随 `chat_tool_result_summary` 进，设上限）、未知 CUSTOM、error stack/cause 不进入 renderer。
+原始 `REQUIRE_USER_CONFIRM`、`TOOL_CALL_DELTA`、`TOOL_RESULT_*_DELTA`（delta 原文不直接进 renderer，main 全量累积后的正文随 `chat_tool_result_summary` 进）、未知 CUSTOM、error stack/cause 不进入 renderer。
+
+**显示披露（术语表 A.2.4；2026-12-04 附件整改登记）**：工具结果与文件正文全文可达、零字节截断——main 不做字节上限截断，展示边界一律视觉化：执行链工具行单行截断（行点击展开）、展开全文限高滚动（320px，§17 同档常量）、用户消息正文 160px 限高＋「查看详情」弹窗（已存在）、附件正文进右侧预览面板（§13.7）。任何位置删除字节截断逻辑与常量登记。
 
 ---
 
@@ -295,6 +298,7 @@ main 只发送以下安全事件：
 - `account_id/owner_type/owner_id/attachment_id`；owner 为 draft/session，同一时刻只属于一个 owner。
 - `real_path/device_id/file_identity`。
 - `name/size/mime/added_at/availability/preview_kind/status/removed_at`。
+- `registration_origin=upload|tool`（缺省 upload；upload＝用户上传、tool＝工具产物来源，上传即同意按该值判定）。
 - `file_identity = canonical path + device + platform file id/inode + size/mtime_ns`。
 
 消息与附件的多对多引用落在 `business_chat_attachment_ref(attachment_id, source_message_id, source_block_id, client_message_id)`；同一文件被多条消息引用时只删对应引用，不删文件元数据或其他消息引用。
@@ -632,21 +636,15 @@ rate_version, rules_version, updated_at, next_poll_after_ms?
 ```mermaid
 stateDiagram-v2
     [*] --> selected --> validating
-    validating --> ready: 存在/可读/允许
-    validating --> ask_required: ask
+    validating --> ready: 存在/可读/非 hard deny
     validating --> denied: hard deny
     validating --> stale: 不存在/身份变化
-    ask_required --> ready: 本次允许
-    ask_required --> denied: 拒绝
     ready --> attached: 随消息发送
     attached --> checking: 使用/预览/重开
     checking --> ready: 仍有效
     checking --> stale: 存在/身份变化
-    checking --> ask_required: 权限变化 ask
-    checking --> denied: 权限变化硬拒
-    ready --> ask_required: 重验 ask
+    checking --> denied: hard deny
     ready --> denied: 重验硬拒
-    ask_required --> validating: 策略版本变化
     denied --> validating: 策略版本变化
     stale --> validating: 重验/重选
     stale --> removed: 移除
@@ -654,30 +652,30 @@ stateDiagram-v2
     attached --> removed: 移除
 ```
 
-- 每 owner 最多 50 个活跃引用：selected/validating/ask_required/ready/attached/checking/stale；denied/removed 不计。
+- 上传即同意（术语表 A.2.4）：登记与重验结论只有三种——hard deny→denied、身份/存在失败→stale、其余→ready；无询问中间态，hard deny 不可覆盖（2026-12-04 附件整改）。
+- 每 owner 最多 50 个活跃引用：selected/validating/ready/attached/checking/stale；denied/removed 不计。
 - 重复真实路径不重复计数。
 - 不设固定 1GB 警告。
-- stale 只表示存在/身份问题；权限变化进入 ask/denied。
+- stale 只表示存在/身份问题；hard deny 进入 denied。
 
 ### 13.3 单源路径策略
 
 | Profile | 规则 |
 |---|---|
 | agent 工具 | 官方 PermissionEngine，保留工具差异 |
-| attachment_add | hard deny 含 .pem；ask 仅本次 |
-| read_attachment | account/session + 身份 + 官方 PermissionEngine；hard deny 优先 |
+| read_attachment | 身份门＋官方只读快路径，无规则注入：只接受当前 account+session owner 可见 ID；工具内每次重验 account/owner/身份/hard deny |
 | 账号 DB | **hard deny**（2026-12-01 五轮反馈安全项登记，allow 规则不可覆盖）：`accounts/*/platform.db*` 与 `accounts/*/engine.db*`（含 `-wal`/`-shm`）入 `data_root_deny_patterns`；Bash 工具子串 deny `platform.db`/`engine.db`（防 sqlite3 直连旁路附件可见性门）；`policy_version` 变化使既有 grant 失效属设计内 |
-| preview | 两类根 + hard deny + ask；ask 不扩大协议根 |
-| system_open | hard deny + ask，精确文件 |
+| preview | 上传来源：hard deny＋询问全免；tool 来源：两类根＋hard deny（根外拒绝）；两种来源均经单次 grant 机械闭环 |
+| system_open | 上传来源：hard deny＋精确文件；tool 来源同样校验两类根；询问全免，单次 grant 机械闭环 |
 | preview_network | 绑定 parent preview session + 规范化目标 URL，单次 |
 
 ### 13.4 grant 流程
 
 - main 生成高熵 nonce；内核落库仅 nonce hash。
-- 初版 grant TTL：attachment_add 60 秒，preview/system_open/preview_network 5 分钟；不开放配置面，实施时按真实交互校准。
+- 初版 grant TTL：preview/system_open/preview_network/edit 5 分钟（edit 为经验值）；不开放配置面，实施时按真实交互校准。
 - `target_hash` 包含 attachment/operation/file_identity/policy_version；preview_network 增加 target_url_hash。
 - 条件更新原子消费；重复 nonce 返回 `ATTACHMENT_GRANT_REPLAY`，文件身份变化返回 `ATTACHMENT_STALE`，目标 URL 变化返回 `ATTACHMENT_GRANT_TARGET_MISMATCH`。
-- attachment_add：用户确认后 issue+consume，附件转 ready；add ask 不授权模型读取。
+- edit：编辑正文前由 main issue+consume（无询问）；内容读写端点校验已消费 edit grant＋身份＋hard deny，写回以 `base_identity` 与当前 `file_identity` 比对防外部改动（§13.8）。
 - preview：main 用 `crypto.randomUUID()` 生成 preview_session_id，issue+consume 后同一行写入；协议处理器校验该行、文件身份、策略，不重复消费。
 - system_open：shell.openPath 前消费 exact path grant。
 - preview_network：只允许 http/https，规范化 URL，DNS 解析后拒绝 loopback/private/link-local，实际连接固定使用已校验 IP 或连接前再次校验，重定向逐跳重验；单次抓取复用 1 MiB 上限，不直连 renderer。
@@ -690,9 +688,8 @@ stateDiagram-v2
 - action 仅 `metadata|text|data`；OCR 不在本期聊天工具内，待栈内 OCR 服务落地后另立设计。
 - **文本视图（2026-12-01 五轮反馈裁定）**：`action=text` 对可解析 mime 桥接官方 `agentscope.rag` 解析器（Text/PDF/Word/Excel/PPT 全量；Word 路径 `include_image=False`），range 作用于**文本视图**的 UTF-8 字节（office＝解析后拼接文本，纯文本＝原文）；纯文本 mime 维持原文 UTF-8；其余二进制维持 UTF-8 解码报错并指引 `action=data`。解析每次调用执行、不建缓存（小文件成本，校准项）。`metadata` 增 `text_size`（文本视图字节数）；`action=data` range 仍作用于原始文件字节。
 - 只接受当前 account+session owner 可见 ID（**裸 id 契约**：入参＝消息附件行给出的 `attachment_id` 裸值；带 `attref_` 前缀＝边界错误＋「传消息附件行给出的裸 ID」指引，不做前缀剥离兼容）。
-- 每轮向官方 PermissionEngine 注入 tool-specific deny/ask；工具执行每次重验路径策略/身份，hard deny 优先。
-- 策略生成 tool-specific deny/ask；ask 先于只读快路径。
-- 用户允许时官方 `rules=[]`，不添加 round-scoped allow。
+- 附件域不注入规则：`AttachmentPolicyMiddleware` 仅保留 `on_system_prompt` 附件用法段；读取作为只读工具由官方 PermissionEngine 只读快路径全档放行，HITL 确认卡只服务工具执行确认。
+- hard deny 在工具内重验（每次调用校验 account/owner/身份/hard deny/removed/denied），命中返回 `ATTACHMENT_DENIED`；无 ask 分支、无 round-scoped allow。
 - 单次输出上限 1 MiB 已经校准锁定（2026-11-30，≥4 MiB 实测，见 `uwork-client/backend/tests/test_attachment_output_calibration.py`），不开放配置面；上限对文本视图同样生效（range 分页按文本视图字节切）。
 - **工具说明与系统提示 bridging（2026-12-01 五轮反馈登记）**：工具 description/schema 写明裸 id 契约、text 视图语义、先 metadata 后分页；`AttachmentPolicyMiddleware` 经官方 `on_system_prompt` transformer 追加指令式附件用法段（附件行形态/裸 id/先 metadata 后 text 分页/office 直接给解析文本/仅在必要时向用户提问）。
 
@@ -700,11 +697,26 @@ stateDiagram-v2
 
 - 发送前、预览、系统打开、会话重开重验；不做高频轮询。
 - `uwork-preview` URL 只含 attachment_id+preview_session_id。
-- 图片/文本/Markdown/PDF 内置；HTML 独立沙箱，默认禁网。
-- 聊天消息/事件不得包含文件正文；专用 preview sandbox 可通过受控协议显示文件内容。
+- 图片/PDF 原始字节、文本/代码高亮、Markdown 渲染、HTML 原文统一在右侧预览面板的沙箱 iframe 呈现（§13.7）；HTML 默认禁网，外联经 preview_network 单次授权。
+- 聊天消息/事件不得包含文件正文；文件正文进 renderer 仅两个受控开口——预览经 `uwork-preview` 协议、编辑经 edit 内容通道（§13.8，须持已消费 edit grant）。
 - 删除会话、放弃草稿、退出当前草稿只清 owner 附件行、grant、预览授权，不删源文件；存在 dispatching/accepted/unknown dispatch 的草稿先 reconcile，不得直接清理；归档保留；导出仅元数据。
 - 会话删除产品端点必须调用同一 cleanup；草稿清理 IPC 在新建草稿、切账号、退出时调用。
 - 编辑重发截断消息时，只删除被截断消息的 `business_chat_attachment_ref`；不删仍被保留消息引用的附件元数据，也不因单条消息截断撤销仍属该 owner 的附件/grant。本次显式复用的附件为新消息块建立新引用。
+
+### 13.7 预览面板（2026-12-04 附件整改登记）
+
+- 形态：聊天页右侧可拖宽面板（最小 420px）；标题行＝文件名＋系统打开图标＋关闭。
+- 打开链：点击附件卡 → main 校验身份与 hard deny 后 issue+consume preview grant（无询问）→ 面板以沙箱 iframe（`sandbox=""`）加载 `uwork-preview://attachment/{id}?session=…`；关闭或切换附件即 revoke。
+- main 侧预渲染（静态 HTML，CSP `script-src 'none'` 不变）：text/* 经 highlight.js 高亮；Markdown 经 markdown-it 渲染＋sanitize 后输出静态 HTML；HTML 原文直出；图片/PDF 返回原始字节；主窗 `plugins:true` 供 PDF 内置查看器。
+- 导航守卫：主窗 `will-frame-navigate` 仅放行 `uwork-preview:`，其余一律 preventDefault；删除 HTML 独立沙箱窗（原 `openHtmlPreviewWindow`），HTML 一律在面板 iframe 内呈现。
+
+### 13.8 编辑（2026-12-04 附件整改登记）
+
+- 范围：仅 text/*（含 Markdown）可编辑；图片/PDF/office 只读，不提供编辑入口。
+- 编辑链：面板标题行「编辑」→ main issue+consume `edit` grant → 内核 `GET /v1/chat/attachments/{id}/content` 校验已消费 edit grant＋身份＋hard deny 后返回全文＋`file_identity` → renderer 以 Monaco 渲染（`@monaco-editor/react` 懒加载，语言按 mime/扩展名推断）。
+- 正文进 renderer 的唯一受控开口：除 `uwork-preview` 协议外，仅此 edit 内容通道把文件正文送入 renderer，且必须持有已消费 edit grant（§19.7 验收同口径）。
+- 写回：保存调内核 `PUT /v1/chat/attachments/{id}/content`（body `{grant_id,nonce,content,base_identity}`）；内核校验已消费 edit grant＋hard deny＋`base_identity` 与当前 `file_identity` 一致（外部改动返回 `ATTACHMENT_EDIT_CONFLICT`，不静默覆盖）→ tmp 文件＋`os.replace` 原子写回→重算 `file_identity` 返回；冲突时保留用户编辑内容供复制/重试。
+- Markdown 增源码/预览切换（预览复用面板 iframe）；未保存内容不写盘；外部改动检测止于保存时点，不做文件监听轮询。
 
 ---
 
@@ -835,7 +847,7 @@ stateDiagram-v2
 | 传输离线/重连 | 弱化状态 | 自动/手动重连 |
 | 发送/编辑未知 | 正在核对 | reconcile，不自动重发 |
 | 编辑用户消息 | 输入区 edit 模式 + 覆盖提示 | 取消、重新发送 |
-| 附件失效/被拒/超限 | 对应原因 | 移除、重选、本次允许 |
+| 附件失效/被拒/超限 | 对应原因 | 移除、重选 |
 | 删除在途/未结清 | 菜单置灰 + 原因 | 停止/等待封账后重试 |
 
 用户消息操作只有复制、重新编辑；LLM 回复消息不显示操作按钮；聊天窗口不显示“消耗明细”链接。终态提示用气泡内弱化文字，不用 Alert/顶部横幅。
@@ -856,7 +868,7 @@ stateDiagram-v2
 
 - 执行链行区限高常量＝**320px**（`.uw-step-rows` max-height，超出纵向滚动，组头常驻）；用户消息正文限高常量＝**160px**（超出隐藏）。两值为校准值，实施走查后可调，调整须回写本节。
 - 回合头状态行追加净执行时长段（运行中「 · 已工作 N 分钟」、终态「 · 耗时 M分S秒」；口径与显示规则见 §5.3；运行中本地 1s tick＝内核基线＋当前段起点，终态定格）。
-- 用户气泡附件卡行：用户消息的附件以官方 FileCard 卡行渲染在**正文上方**（attached/ready/checking 态纯卡）；卡点击走 preview 桥；AI 消息 flat 附件块同口径可达。
+- 用户气泡附件卡行：用户消息的附件以官方 FileCard 卡行渲染在**正文上方**（attached/ready/checking 态纯卡）；卡点击开右侧预览面板（§13.7）；AI 消息 flat 附件块同口径可达。
 - 用户消息正文限高＋弹窗：正文容器 160px 限高＋弱化「查看详情」入口，点击开受控 Modal 查看全文（全文走 markdownConfig 安全配置＋附件卡行；footer 仅关闭）。
 - 发送框附件 header 化：文件卡经官方 `Sender.header` 槽渲染（root 内 textarea 上方），`FileCard.List`（`size="small"`、`overflow="scrollX"`、`removable=!busy`、卡内右上角移除 icon），stale/denied 警示走 FileCard `description`；外置「移除」文字按钮行与 `.uw-attachment-composer-actions` 废除。
 - 问答卡（AskUser，四轮预留登记位兑现）：官方 AskUser 问答以卡面渲染在**发送框位置**（同权限卡形制）；每问显示 header chip＋题干＋选项按钮组（multi_select 为勾选）＋「Other」自由文本输入；**整包一次提交**（官方协议要求原子校验，不得逐问发送），提交中防重复、失败回退可交互；已答问答凭 tool_result 证据收口为执行链「问答 · 首问 header · 已回答」行。
@@ -919,9 +931,9 @@ stateDiagram-v2
 - 页面无真实路径；目录拖拽 main realpath+lstat 判定。
 - drop/paste 只作用于聊天输入区。
 - 附件表支持 draft/session owner，首轮原子迁移；显式附件块 ID，不解析文本。
-- attachment_add/preview/system_open/preview_network 均有单次 grant 闭环。
+- 上传即同意：上传来源附件无询问中间态（hard deny→denied、身份/存在失败→stale、否则 ready）；preview/system_open/preview_network/edit 均有单次 grant 闭环。
 - preview_network 绑定 URL、校验公网地址与重定向。
-- read_attachment 用官方 Toolkit/PermissionEngine，单次输出 1 MiB，rules 恒空。
+- read_attachment 走官方 Toolkit 与官方只读快路径（附件域不注入规则），单次输出 1 MiB，hard deny 工具内重验。
 - 50 项计入 selected/validating；不设固定 1GB 警告。
 - 删除 owner 不删源文件；会话删除/草稿放弃实际调用 cleanup。
 
@@ -949,8 +961,8 @@ stateDiagram-v2
 
 ### 19.7 UI 与安全
 
-- 官方原始事件完整持久化；main 投影后 renderer 无原始工具输入/结果/路径/stack。
-- 聊天消息无文件正文；专用 preview sandbox 例外。
+- 官方原始事件完整持久化；main 投影后 renderer 无路径/stack/未知字段；工具结果全文回传（视觉限高，零字节截断，§5.4 显示披露）；附件块仅元数据。
+- 聊天消息/事件不含文件正文；文件正文仅经预览协议与 edit 内容通道两个受控开口（§13.7/§13.8）。
 - 原始 HTML 转义；代码/表格/链接稳定映射。
 - 无尾部光标；减弱动效关闭打字机。
 - awaiting_external_result 有明确状态。
@@ -1030,7 +1042,7 @@ stateDiagram-v2
 - read_attachment 单次输出上限：1 MiB（校准门实测 ≥4 MiB 不截断后收敛到 1 MiB
   登记值，见 `uwork-client/backend/tests/test_attachment_output_calibration.py`）；
   preview_network 单次抓取同上限，均不开放配置面。
-- grant TTL：attachment_add 60 秒／preview·system_open·preview_network 300 秒（初版，
+- grant TTL：preview·system_open·preview_network·edit 300 秒（初版；edit 为经验值，
   不开放配置面，按真实交互再校准）。
 
 ### 23.2 XCard 探针结论（Task 14，仅探针）

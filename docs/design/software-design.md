@@ -3094,6 +3094,8 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 
 **读黑名单预置（本节为语义唯一处，配置默认值与 CI 比对一致）**：硬 deny 路径为 `*/.ssh/*`、`*/.aws/*`、`*/.gnupg/*`、`*/.config/gcloud/*`、`*/Library/Keychains/*`、`*.p12`、`*id_rsa*`、两级能力目录（设备级 `capabilities/**` 与账号级 `accounts/*/capabilities/**`）及记忆根 `accounts/*/memory/**`；Bash 子串规则为 `.ssh`、`.aws`、`id_rsa`、`Keychains`。`*.pem` 的内容访问由 Read/Write/Edit 文件路径规则硬拒；Glob 的 PEM 名称搜索在未命中其他硬 deny 时走 ask，保留 US-CLI-14 样本 6 的用户确认语义。确认仅授权本次搜索，不授权读取 PEM 正文或修改文件，也不覆盖其他硬 deny。
 
+**文件树列举收窄（2026-12-04 附件整改登记）**：工作区文件面板的目录列举 `GET /v1/spaces/{space_id}/files`（§8.14）属产品读面——相对路径必须落在绑定根内（越界 403），hard deny 路径与条目过滤后不出现（过滤而非报错）；仅下发元数据，正文一律经附件登记转已登记附件后走受限预览链（§11.6/§11.7），不提供直接读正文旁路。
+
 **8 条可复现验收样本**（REQ-WORKSPACE-04⑤ 的落地物）：
 
 | # | 样本（工具 · 入参） | 预期决策 | 归属 |
@@ -3267,11 +3269,12 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 | POST | `/v1/chat/attachments/{id}/grants` | 签发单次授权（attachment_grant：operation 值域 `preview/system_open/preview_network/edit`；nonce 只存哈希、绑定文件身份与 policy_version；preview_network 另绑规范化目标 URL） |
 | POST | `/v1/chat/attachments/{id}/grants/consume` | 条件更新原子消费（重复 nonce `ATTACHMENT_GRANT_REPLAY`、文件身份变化 `ATTACHMENT_STALE`、目标 URL 变化 `ATTACHMENT_GRANT_TARGET_MISMATCH`） |
 | POST | `/v1/chat/attachments/{id}/preview/resolve` | 校验 preview 授权，返回 main 专用路径/MIME（`uwork-preview` 协议处理器按 preview_session_id 校验该行与文件身份，不重复消费） |
-| POST | `/v1/chat/attachments/{id}/system-open/resolve` | 校验 system_open 授权，返回 main 专用 exact path（`shell.openPath` 前消费） |
+| POST | `/v1/chat/attachments/{id}/system-open/resolve` | 校验 system_open 授权，返回 main 专用 exact path（`shell.openPath` 前消费）；main `attachments:showInFolder` IPC 复用同一单次 grant（消费后 `shell.showItemInFolder` 定位文件，2026-12-04 预览面板「在访达中显示」登记） |
 | GET/PUT | `/v1/chat/attachments/{id}/content` | 编辑内容通道（2026-12-04 附件整改登记，行为见[聊天窗口重设计](chat-window-redesign-2026-11.md) §13.8）：GET 携 `grant_id/nonce` 读全文（仅 text/*，返回 `{content,mime,size,file_identity}`）；PUT body `{grant_id,nonce,content,base_identity}` 校验已消费 edit grant＋身份＋hard deny＋`base_identity` 与当前 `file_identity` 一致后原子写回（tmp＋`os.replace`），返回 `{size,file_identity}`；外部改动 409 `ATTACHMENT_EDIT_CONFLICT` 不静默覆盖；校验失败 422；文件正文进 renderer 仅经此通道与预览协议两个受控开口 |
 | DELETE | `/v1/chat/owners/{owner_type}/{owner_id}/attachments` | 清理 owner 附件引用与授权，不删源文件（存在 dispatching/unknown dispatch 的草稿先 reconcile，不直接清理） |
 | DELETE | `/v1/sessions/{session_id}` | 任务永久删除（§8.15）：官方删除＋本地关联/附件/授权/dispatch/终态 pending 清理；账单、账本与审计保留；重复删除返回 204；阻塞 409 `SPACE_DELETE_BLOCKED`（reason=in_flight/editing/settling）；外部托管会话 409 `MANAGED_SESSION_DELETE_FORBIDDEN`；官方删除不可达/本地清理失败 503（可重试） |
 | DELETE | `/v1/spaces/{space_id}` | 空间永久删除（§8.15）：请求体必须 `{confirm:true}`，级联永久删除其下全部任务/绑定/记忆；重复删除返回 204；请求体未带 `{confirm:true}` 422 `SPACE_DELETE_CONFIRM_REQUIRED`；组织空间 409 `SPACE_DELETE_FORBIDDEN`（reason=organization）；任一任务阻塞 409 `SPACE_DELETE_BLOCKED`（reason=in_flight/editing/settling）；官方删除不可达/本地清理失败 503（可重试） |
+| GET | `/v1/spaces/{space_id}/files?path=<相对路径>` | 工作区文件面板目录列举（2026-12-04 附件整改登记，行为见[聊天窗口重设计](chat-window-redesign-2026-11.md) §13.9）：返回 `{entries:[{name,rel_path,is_dir,size,mime}]}`；相对路径必须落在该空间绑定根内（越界 403，不允许绝对路径与 `..`）；hard deny 路径与条目过滤后不出现；仅元数据，文件正文经 `POST /v1/chat/attachments` 转已登记附件后走预览链（§11.7），本端点不下发正文 |
 
 **resume 结果以响应体表达（2026-12-01 修复轮登记）**：`POST /v1/chat/{session_id}/resume` 恒 HTTP 200，结果以响应体 `status` 六态表达（`dispatched`／`dispatched_pending_validation`／`waiting_admission`／`already_applied`／`conflict`／`interrupted`），`conflict`／`waiting_admission` 附 `code`（`CHAT_PERMISSION_CONFLICT`／`CHAT_ADMISSION_WAIT`／`CHAT_ADMISSION_UNKNOWN`，实现为 `chat_hitl.HitlResumeResult`）；renderer 须按体态分支处理，不得仅凭 HTTP 200 判成功。`POST /v1/chat/{session_id}/answer` 体态同口径（2026-12-01 五轮反馈登记）。
 
@@ -3734,6 +3737,7 @@ buffer  = min(0.20, trigger - 0.05)
 - 网站权限请求（通知/位置/摄像头等）默认拒绝并提示。
 - **两硬约束（R1 裁定原文承载）**：① Agent 仅可引用 URL——不提供以浏览器读取网页的 Agent 工具面（内核装配清单不含任何浏览器类工具，负例断言）；② 浏览器渲染结果**不自动进入模型上下文**（不存在浏览器→内核数据管道；「页面摘要」类能力如提供须另行立项评审）。
 - **进程回收**：关闭标签=webContents 销毁+视图分离，渲染进程无残留（验收=进程数断言）；渲染进程崩溃给明确错误面（可重载/关闭）。
+- **dock 内置浏览器面板（2026-12-04 附件整改登记）**：聊天工作台 dock 的浏览器内容面板（[聊天窗口重设计](chat-window-redesign-2026-11.md) §13.10）以 renderer `<webview>` 承载（主窗 `webviewTag:true`），独立 session partition（`uwork-browser` 前缀）；main 挂 `will-attach-webview` 守卫——强制 `sandbox:true`＋`contextIsolation:true`、禁 `nodeIntegration`、禁 preload、partition 名以 `uwork-browser` 前缀校验；仅 http/https；不注入 `window.uwork`；新窗口拦截、证书错误不放行、下载须确认与本节 WebContentsView 标签同口径，两硬约束同样适用。
 - 与 §11.7 分工：本节管在线网页；§11.7 管本地文件受限预览。
 
 ## 11.11 验收判据

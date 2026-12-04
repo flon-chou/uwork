@@ -704,9 +704,15 @@ stateDiagram-v2
 - 会话删除产品端点必须调用同一 cleanup；草稿清理 IPC 在新建草稿、切账号、退出时调用。
 - 编辑重发截断消息时，只删除被截断消息的 `business_chat_attachment_ref`；不删仍被保留消息引用的附件元数据，也不因单条消息截断撤销仍属该 owner 的附件/grant。本次显式复用的附件为新消息块建立新引用。
 
-### 13.7 预览面板（2026-12-04 附件整改登记；真机走查裁定窗口级停靠）
+### 13.7 dock 三态与预览面板（2026-12-04 附件整改登记；真机走查裁定窗口级停靠）
 
-- 形态（2026-12-04 真机走查裁定）：预览面板为**窗口级独立停靠区**（参照 Qoder「工作区文件」面板），不是聊天页内嵌右栏——占 App 布局右槽，独立表面（容器底色）＋与聊天区的分隔线＋自己的标题工具栏行（文件名＋系统打开图标＋关闭）；打开时挤压聊天列宽度（非覆盖浮层），可拖宽，最小 420px；不与聊天列混排、不共用聊天头。
+- 形态（2026-12-04 真机走查裁定）：预览面板为**窗口级独立停靠区**（参照 Qoder「工作区文件」面板），不是聊天页内嵌右栏——占 App 布局右槽，独立表面（容器底色）＋与聊天区的分隔线＋自己的双行头部（样式规格见下）；打开时挤压聊天列宽度（非覆盖浮层），可拖宽，最小 420px；不与聊天列混排、不共用聊天头。
+- dock 三态（2026-12-04 真机走查裁定）：未展开＝右槽占位显示启动卡列表（两卡：打开工作区文件 §13.9／打开内置浏览器 §13.10；卡形制参照 Qoder 工作区文件入口——图标砖＋标题，快捷键副串可无）；展开＝当前内容面板（附件预览／工作区文件／内置浏览器）挤压聊天列宽度；全屏＝内容占满窗口宽、聊天列隐藏。顶栏与面板头图标组控制三态切换；收起后再开恢复上次内容面板。
+- 样式规格（2026-12-04 真机走查裁定，严格参照 Qoder 工作区文件面板）：
+  - 双行头部——第一行＝面板名「附件预览」＋全屏/关闭布局图标；第二行＝面包屑「本会话附件 > 文件名」＋视图切换（源码/预览）＋编辑＋`···` 溢出菜单（复制文件名/刷新预览）＋清单树 toggle＋系统打开下拉。
+  - 系统打开下拉项＝系统默认应用／在访达中显示；后者经 main `attachments:showInFolder` 桥复用 system_open 单次 grant（software-design §8.14）调 `shell.showItemInFolder`。
+  - 附件清单树：面板内右侧、可收起；顶部「筛选文件…」搜索框；内容为本会话附件清单，点击切换预览目标。
+  - 全屏切换占满窗口宽度；表面、分隔、细线图标与间距参照 Qoder 工作区文件面板。
 - 打开链：点击附件卡 → main 校验身份与 hard deny 后 issue+consume preview grant（无询问）→ 停靠区以沙箱 iframe（`sandbox=""`）加载 `uwork-preview://attachment/{id}?session=…`；关闭或切换附件即 revoke。
 - main 侧预渲染（静态 HTML，CSP `script-src 'none'` 不变）：text/* 经 highlight.js 高亮；Markdown 经 markdown-it 渲染＋sanitize 后输出静态 HTML；HTML 原文直出；图片/PDF 返回原始字节；主窗 `plugins:true` 供 PDF 内置查看器。
 - 导航守卫：主窗 `will-frame-navigate` 仅放行 `uwork-preview:`，其余一律 preventDefault；删除 HTML 独立沙箱窗（原 `openHtmlPreviewWindow`），HTML 一律在面板 iframe 内呈现。
@@ -714,10 +720,22 @@ stateDiagram-v2
 ### 13.8 编辑（2026-12-04 附件整改登记）
 
 - 范围：仅 text/*（含 Markdown）可编辑；图片/PDF/office 只读，不提供编辑入口。
-- 编辑链：停靠区标题工具栏「编辑」入口 → main issue+consume `edit` grant → 内核 `GET /v1/chat/attachments/{id}/content` 校验已消费 edit grant＋身份＋hard deny 后返回全文＋`file_identity` → renderer 以 Monaco 渲染（`@monaco-editor/react` 懒加载，语言按 mime/扩展名推断）。
+- 编辑链：停靠区头部第二行「编辑」入口 → main issue+consume `edit` grant → 内核 `GET /v1/chat/attachments/{id}/content` 校验已消费 edit grant＋身份＋hard deny 后返回全文＋`file_identity` → renderer 以 Monaco 渲染（`@monaco-editor/react` 懒加载，语言按 mime/扩展名推断）。
 - 正文进 renderer 的唯一受控开口：除 `uwork-preview` 协议外，仅此 edit 内容通道把文件正文送入 renderer，且必须持有已消费 edit grant（§19.7 验收同口径）。
 - 写回：保存调内核 `PUT /v1/chat/attachments/{id}/content`（body `{grant_id,nonce,content,base_identity}`）；内核校验已消费 edit grant＋hard deny＋`base_identity` 与当前 `file_identity` 一致（外部改动返回 `ATTACHMENT_EDIT_CONFLICT`，不静默覆盖）→ tmp 文件＋`os.replace` 原子写回→重算 `file_identity` 返回；冲突时保留用户编辑内容供复制/重试。
 - Markdown 增源码/预览切换（预览复用停靠区 iframe）；未保存内容不写盘；外部改动检测止于保存时点，不做文件监听轮询。
+
+### 13.9 工作区文件面板（2026-12-04 附件整改登记）
+
+- dock 内容之一；呈现当前绑定工作空间的文件夹树（目录/文件元数据；hard deny 路径与条目不出现在树中）＋筛选（交互同 §13.7 附件清单树）。
+- 数据源：内核 `GET /v1/spaces/{space_id}/files?path=<相对路径>` → `{entries:[{name,rel_path,is_dir,size,mime}]}`（software-design §8.14；读取收窄口径同 software-design §8.5）：相对路径限绑定根内（越界 403，不允许绝对路径与 `..`）；仅元数据，不下发正文。
+- 点击文件＝经既有附件登记 `POST /v1/chat/attachments`（owner_type=session，当前会话）转为已登记附件，随后走 §13.7 预览链（复用 preview grant 与 `uwork-preview` 协议，不另造预览协议）。
+
+### 13.10 内置浏览器面板（2026-12-04 附件整改登记）
+
+- dock 内容之一；renderer 以 `<webview>` 承载（主窗 `webviewTag:true`），独立 session partition（`uwork-browser` 前缀，与主应用登录态、凭证、本地文件协议面隔离）；地址栏＋前进/后退/刷新；仅允许 http/https。
+- main 挂 `will-attach-webview` 守卫：强制 `sandbox:true` 与 `contextIsolation:true`、禁 `nodeIntegration`、禁 preload、partition 名必须以 `uwork-browser` 前缀校验；不向 webview 注入 `window.uwork`；新窗口弹出拦截、证书错误不放行、下载须确认、网站权限默认拒绝（与 software-design §11.10 内嵌浏览器同口径）。
+- 两硬约束沿用 software-design §11.10：不提供 Agent 以浏览器读取网页的工具面，浏览器渲染结果不自动进入模型上下文。
 
 ---
 
@@ -863,7 +881,7 @@ stateDiagram-v2
 - 模型切换：成功不提示（选择器即时回显新模型），失败走全局 toast；不再有常驻提示文本行。
 - 权限模式选择器（详见 software-design §8.4 末尾档位登记）：三档下拉（图标＋标题＋官方语义描述＋勾选），完全访问红色警示并二次确认；轮次运行中或等待确认时置灰提示「轮次结束后可切换」。
 - 聊天窗口不渲染计费/积分信息（含轮次账本行与「本轮观测 N 积分」类文案）；轮次账本轮询仅用于权限到期回填。
-- 顶栏＝工作空间图标＋会话标题＋紧随标题的运行状态动画图标（运行主色脉冲/等待确认警示脉冲/等待名额中性脉冲；空闲隐藏；aria-label 保留语义；等待名额且已有保存决定时标题旁提供「重试」入口），不再显示模型名/工作空间名/状态文字，绿点移除；编辑锁横幅保留（图标位置与重试入口＝四轮反馈，状态文字移除同批）。
+- 顶栏＝工作空间图标＋会话标题＋紧随标题的运行状态动画图标（运行主色脉冲/等待确认警示脉冲/等待名额中性脉冲；空闲隐藏；aria-label 保留语义；等待名额且已有保存决定时标题旁提供「重试」入口），不再显示模型名/工作空间名/状态文字，绿点移除；编辑锁横幅保留（图标位置与重试入口＝四轮反馈，状态文字移除同批）；右端 dock 三态图标组（展开/收起/全屏，2026-12-04 登记，§13.7）。
 
 **2026-12-01 五轮反馈界面登记**：
 
@@ -873,6 +891,8 @@ stateDiagram-v2
 - 用户消息正文限高＋弹窗：正文容器 160px 限高＋弱化「查看详情」入口，点击开受控 Modal 查看全文（全文走 markdownConfig 安全配置＋附件卡行；footer 仅关闭）。
 - 发送框附件 header 化：文件卡经官方 `Sender.header` 槽渲染（root 内 textarea 上方），`FileCard.List`（`size="small"`、`overflow="scrollX"`、`removable=!busy`、卡内右上角移除 icon），stale/denied 警示走 FileCard `description`；外置「移除」文字按钮行与 `.uw-attachment-composer-actions` 废除。
 - 问答卡（AskUser，四轮预留登记位兑现）：官方 AskUser 问答以卡面渲染在**发送框位置**（同权限卡形制）；每问显示 header chip＋题干＋选项按钮组（multi_select 为勾选）＋「Other」自由文本输入；**整包一次提交**（官方协议要求原子校验，不得逐问发送），提交中防重复、失败回退可交互；已答问答凭 tool_result 证据收口为执行链「问答 · 首问 header · 已回答」行。
+
+**2026-12-04 附件整改界面登记**：附件卡点击打开窗口级预览停靠区（§13.7），其双行头部、系统打开下拉、附件清单树与全屏样式一律按 §13.7 样式规格执行；dock 未展开态启动卡两入口（打开工作区文件 §13.9／打开内置浏览器 §13.10）与三态切换同见 §13.7。
 
 ---
 

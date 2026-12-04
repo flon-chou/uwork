@@ -228,8 +228,8 @@ class AttachmentService:
     async def consume_grant(
         self, grant_id: str, nonce: str, *, target_url: str | None = None
     ) -> GrantConsumeResult:
-        """原子消费：issued 行先落 checking 做磁盘身份重验（ready/stale，§13.2）；
-        URL 以签发 hash 绑定校验。"""
+        """原子消费：issued 行先落 checking 做磁盘身份重验（统一回 ready/stale，
+        §13.2）；URL 以签发 hash 绑定校验。"""
         row = self._grant_row(grant_id)
         if row is None:
             return GrantConsumeResult(ok=False, code="ATTACHMENT_STALE")
@@ -241,15 +241,11 @@ class AttachmentService:
                 self._mark_stale(record)
                 self._audit_grant(grant_id, nonce, operation, "stale", url_hash)
                 return GrantConsumeResult(ok=False, code="ATTACHMENT_STALE", grant_id=grant_id)
-            if operation != "attachment_add":
-                # preview/system_open 消费前重验通过即回 ready（仍有效/本次允许）。
-                self._attachments.mark_status(self._account_id, attachment_id, "ready")
+            # 上传即同意：消费前重验通过即回 ready（对所有 operation 统一）。
+            self._attachments.mark_status(self._account_id, attachment_id, "ready")
         result = self._grants.consume(
             account_id=self._account_id, grant_id=grant_id, nonce=nonce, target_url=target_url
         )
-        if result.ok and operation == "attachment_add":
-            # add ask 授权只解除「添加」门：附件转 ready，模型读取仍按 profile 走 ask。
-            self._attachments.mark_status(self._account_id, attachment_id, "ready")
         outcome = "consumed" if result.ok else _FAILURE_RESULTS.get(result.code or "", "error")
         self._audit_grant(grant_id, nonce, operation, outcome, url_hash)
         return result

@@ -398,12 +398,13 @@ def test_issue_unknown_attachment_returns_stale(grants: GrantStore) -> None:
 def test_issue_ttl_matches_registered_constants(
     grants: GrantStore, attachments: AttachmentStore
 ) -> None:
-    """初版 TTL：preview/system_open/preview_network 5 分钟。"""
+    """初版 TTL：preview/system_open/preview_network/edit 5 分钟。"""
     record = _ready_attachment(attachments)
     expected_ttl = {
         "preview": 300,
         "system_open": 300,
         "preview_network": 300,
+        "edit": 300,
     }
     for index, (operation, ttl) in enumerate(expected_ttl.items()):
         issued = grants.issue(

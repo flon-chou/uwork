@@ -47,7 +47,7 @@ class RegisterRequest(BaseModel):
 
 
 class IssueGrantRequest(BaseModel):
-    operation: Literal["attachment_add", "preview", "system_open", "preview_network"]
+    operation: Literal["preview", "system_open", "preview_network", "edit"]
     nonce: str
     preview_session_id: str | None = None
     parent_grant_id: str | None = None
@@ -74,9 +74,8 @@ def build_attachment_router(
 ) -> APIRouter:
     """账号运行时附件路由（服务按请求 owner 构造，策略单源=PathPolicy）。
 
-    session owner 经 ``spaces.policy_inputs`` 解析执行根/附加文件夹（无绑定=
-    无根，全走 ask）；draft 的空间绑定在 send 时才建立，无执行根——登记一律
-    ask_required，由 attachment_add 单次 grant 解除（§13.4）。
+    session owner 经 ``spaces.policy_inputs`` 解析执行根/附加文件夹；上传即同意：
+    登记/读取不因无执行根而询问，执行根仅收窄 preview/system_open（根外拒绝）。
     """
 
     def _service(owner_type: str, owner_id: str) -> AttachmentService:

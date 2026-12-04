@@ -10,9 +10,8 @@
 data 返回官方 ``DataBlock``；返回官方 ``ToolChunk``。每次调用重验 account、
 session owner（``_agent_state.session_id`` 归属）、文件身份（stale 拒绝）与
 当前路径策略（单源 ``PathPolicy``），hard deny 优先于一切。只接受当前
-account＋session owner 可见 ID；ask 语义由官方 PermissionEngine 承担
-（AttachmentPolicyMiddleware 每轮注入 tool-specific deny/ask），工具自身只守
-hard deny 与身份硬门。
+account＋session owner 可见 ID；附件域不注入规则，工具自身只守 hard deny 与
+身份硬门。
 """
 
 from __future__ import annotations
@@ -210,7 +209,7 @@ class ReadAttachmentTool(ToolBase):
         tool_input: dict[str, Any],
         context: PermissionContext,
     ) -> PermissionDecision:
-        """本工具自身无额外权限面：直通交官方规则评估（deny/ask 由策略注入）。"""
+        """本工具自身无额外权限面：直通交官方只读快路径评估。"""
         return PermissionDecision(
             behavior=PermissionBehavior.PASSTHROUGH,
             message="Attachment reading is read-only.",
@@ -219,7 +218,7 @@ class ReadAttachmentTool(ToolBase):
     async def match_rule(
         self, rule_content: str | None, tool_input: dict[str, Any]
     ) -> bool:
-        """规则匹配：策略规则以 attachment_id 为内容做精确匹配。"""
+        """规则匹配：若有外部规则，以 attachment_id 为内容做精确匹配。"""
         if rule_content is None:
             return True
         return tool_input.get("attachment_id") == rule_content

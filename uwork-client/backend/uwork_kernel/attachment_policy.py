@@ -1,31 +1,19 @@
-"""附件权限注入中间件与装配（Task 8；设计 §13.3/§13.5）。
+"""附件装配中间件（Task 8；设计 §13.3/§13.5）。
 
-``AttachmentPolicyMiddleware.on_reply``：每轮从 ``AttachmentStore`` 查当前
-session 活跃附件，按单源 ``PathPolicy``（read_attachment profile）逐附件向
-官方 ``PermissionEngine`` 注入 tool-specific deny/ask 规则：hard deny→DENY、
-根外→ASK、根内→不加规则（用户允许＝官方 ``rules=[]``，不添加 round-scoped
-allow；ask 先于只读快路径）。规则按 ``attachment_id`` 精确匹配（工具侧
-``match_rule``），source 携带策略版本（``attachment_policy:<version>``），
-每轮先清后加——策略版本变化下一轮生效（§13.2 策略版本重验语义）。
-
-不自研权限引擎：规则全部经官方 ``PermissionRule``/``PermissionEngine.add_rule``
-生效；每次调用的最终重验（account/owner/身份/hard deny）在 ``read_attachment``
-工具内完成，两层互为纵深。
+附件域退出官方 ``PermissionEngine`` 规则面（上传即同意，2026-12-04 附件整改）：
+``AttachmentPolicyMiddleware`` 仅保留 ``on_system_prompt`` 附件用法段，不注入
+tool-specific deny/ask 规则；``read_attachment`` 作为只读工具由官方引擎只读快
+路径全档放行，HITL 确认卡只服务工具执行面。每次调用的最终身份重验
+（account/owner/身份/hard deny）在 ``read_attachment`` 工具内完成。
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from agentscope.middleware import MiddlewareBase
-from agentscope.permission import (
-    PermissionBehavior,
-    PermissionContext,
-    PermissionEngine,
-    PermissionRule,
-)
 
 from uwork_kernel.attachment_service import (
     AttachmentPolicy,
@@ -34,10 +22,6 @@ from uwork_kernel.attachment_service import (
 )
 from uwork_kernel.attachment_store import AttachmentStore
 from uwork_kernel.attachment_tool import build_attachment_tool_factory
-from uwork_kernel.attachment_types import AttachmentRecord
-
-# 每轮重建标记：规则按 source 前缀清理（策略版本变化下一轮生效，§13.2）
-ATTACHMENT_RULE_SOURCE = "attachment_policy"
 
 # 系统提示附件用法段（五轮反馈 bridging；文本行/裸 id/分页指引，单口径）
 ATTACHMENT_USAGE_PROMPT = """
@@ -54,23 +38,8 @@ ATTACHMENT_USAGE_PROMPT = """
 - 仅在确实缺少必要信息时才向用户提问，避免不必要的打断。"""
 
 
-def _drop_round_rules(context: PermissionContext) -> None:
-    """清理上一轮注入的 read_attachment 规则（每轮重建，含旧版本）。"""
-    for rules_map in (context.deny_rules, context.ask_rules, context.allow_rules):
-        for tool in list(rules_map):
-            kept = [
-                rule
-                for rule in rules_map[tool]
-                if not str(rule.source).startswith(ATTACHMENT_RULE_SOURCE)
-            ]
-            if kept:
-                rules_map[tool] = kept
-            else:
-                del rules_map[tool]
-
-
 class AttachmentPolicyMiddleware(MiddlewareBase):
-    """每轮附件权限注入（§13.5：tool-specific deny/ask；hard deny 优先）。"""
+    """附件系统提示段（§13.5：附件域不注入规则；读取走官方只读快路径）。"""
 
     def __init__(
         self,
@@ -85,20 +54,6 @@ class AttachmentPolicyMiddleware(MiddlewareBase):
         self._account_id = account_id
         self._session_id = session_id
 
-    async def on_reply(
-        self,
-        agent: Any,
-        input_kwargs: dict[str, Any],
-        next_handler: Callable[..., AsyncGenerator[Any, None]],
-    ) -> AsyncGenerator[Any, None]:
-        """本轮入口注入规则（工具调用前生效；先清后加）。"""
-        state = getattr(agent, "state", None)
-        context = getattr(state, "permission_context", None)
-        if isinstance(context, PermissionContext):
-            self._apply(context)
-        async for item in next_handler(**input_kwargs):
-            yield item
-
     async def on_system_prompt(self, agent: Any, current_prompt: str) -> str:
         """追加指令式附件用法段（官方 transformer；五轮反馈 bridging）。
 
@@ -106,35 +61,6 @@ class AttachmentPolicyMiddleware(MiddlewareBase):
         直接给解析文本/仅在必要时向用户提问），不含路径与账号信息。
         """
         return current_prompt + ATTACHMENT_USAGE_PROMPT
-
-    def _apply(self, context: PermissionContext) -> None:
-        _drop_round_rules(context)
-        engine = PermissionEngine(context)
-        source = f"{ATTACHMENT_RULE_SOURCE}:{self._policy.version()}"
-        for record in self._active_records():
-            decision = self._policy.classify(
-                record.real_path, operation="read_attachment"
-            )
-            if decision.behavior not in (
-                PermissionBehavior.DENY,
-                PermissionBehavior.ASK,
-            ):
-                # 根内 ALLOW：不加规则（用户允许＝官方 rules=[]，§13.5）
-                continue
-            engine.add_rule(
-                PermissionRule(
-                    tool_name="read_attachment",
-                    rule_content=record.attachment_id,
-                    behavior=decision.behavior,
-                    source=source,
-                )
-            )
-
-    def _active_records(self) -> list[AttachmentRecord]:
-        """当前 session 未移除附件（与 ``AttachmentService.list_owner`` 同口径：
-        removed 不出清单、denied 仍保留 DENY 规则面）。"""
-        rows = self._store.list_by_owner(self._account_id, "session", self._session_id)
-        return [row for row in rows if row.status != "removed"]
 
 
 class AttachmentAssembly(NamedTuple):
@@ -155,7 +81,8 @@ def build_attachment_assembly(
 ) -> AttachmentAssembly:
     """账号运行时附件装配（§13.3 单源路径策略；每会话按空间绑定解析执行根）。
 
-    session 无绑定/空间已删除＝无执行根：全部附件走 ask（与附件路由同口径）。
+    session 无绑定/空间已删除＝无执行根：preview/system_open 根外拒绝（上传
+    即同意，读取不受执行根限制）。
     """
 
     def _session_inputs(session_id: str) -> tuple[Path | None, list[str]]:

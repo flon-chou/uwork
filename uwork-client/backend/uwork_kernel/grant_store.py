@@ -1,10 +1,10 @@
 """单次授权存储（聊天窗口重设计 Task 2；软件设计 §2.7.2）。
 
 ``business_attachment_grant`` 契约（设计 §13.4，术语表 A.2.4）：
-- 附件添加/预览/系统打开/预览联网共用一张表；nonce 由 main 生成高熵随机值，
+- 附件预览/系统打开/预览联网/编辑共用一张表；nonce 由 main 生成高熵随机值，
   内核只落 SHA-256 哈希，账号内唯一（``uq_grant_nonce``）。
-- 初版 TTL：attachment_add 60 秒、preview/system_open/preview_network 5 分钟
-  （不开放配置面）。
+- 初版 TTL：preview/system_open/preview_network/edit 5 分钟（edit 为经验值，
+  不开放配置面）。
 - ``target_hash`` 必含 attachment＋文件身份＋operation＋policy_version（设计 §13.4）；
   preview_network 另含规范化目标 URL 的 SHA-256（URL 规范化由调用方负责，本存储按传入串哈希）。
 - ``consume`` 条件更新原子消费（status='issued' 且未过期），并按当前文件身份
@@ -26,10 +26,10 @@ from uwork_kernel.db import tx_db
 
 # 初版 grant TTL（秒；不开放配置面，设计 §13.4）。
 _GRANT_TTL_SECONDS = {
-    "attachment_add": 60,
     "preview": 300,
     "system_open": 300,
     "preview_network": 300,
+    "edit": 300,
 }
 
 _GRANT_COLUMNS = (

@@ -23,12 +23,21 @@ from uwork_kernel.grant_store import nonce_hash_of
 async def read_content(
     service: AttachmentService, attachment_id: str, grant_id: str, *, nonce: str
 ) -> dict[str, Any]:
-    """编辑读链：返回全文与当前 file_identity（仅 text/*，§13.8）。"""
+    """编辑读链：返回磁盘当前全文与当前 file_identity（仅 text/*，§13.8）。
+
+    外部改动检测止于保存时点：打开编辑不做身份比对，读到的身份即用户基线。
+    """
     record = service._require(attachment_id)
     _require_consumed_edit_grant(service, attachment_id, grant_id, nonce)
     _require_editable(service, record)
+    current_identity = service._current_identity(record)
+    if current_identity is None:
+        service._mark_stale(record)
+        raise AttachmentServiceError("ATTACHMENT_STALE", "文件身份已变化或不可读")
+    target = Path(record.real_path)
     try:
-        content = Path(record.real_path).read_text(encoding="utf-8")
+        content = target.read_text(encoding="utf-8")
+        size = target.stat().st_size
     except (OSError, UnicodeDecodeError) as exc:
         raise AttachmentServiceError(
             "ATTACHMENT_PREVIEW_UNSUPPORTED", "附件不是可读的 UTF-8 文本"
@@ -36,8 +45,8 @@ async def read_content(
     return {
         "content": content,
         "mime": record.mime,
-        "size": record.size,
-        "file_identity": record.file_identity,
+        "size": size,
+        "file_identity": current_identity,
     }
 
 
@@ -109,13 +118,13 @@ def _require_consumed_edit_grant(
 
 
 def _require_editable(service: AttachmentService, record: AttachmentRecord) -> None:
-    """编辑读链硬门：hard deny→DENIED；非 text/*→UNSUPPORTED；身份→stale。"""
+    """编辑读链硬门：hard deny→DENIED；非 text/*→UNSUPPORTED。
+
+    身份差异不在此拦（外部改动检测止于保存时点的 base_identity 比对，§13.8）。
+    """
     if service._policy.hard_denied(record.real_path):
         raise AttachmentServiceError("ATTACHMENT_DENIED", "附件路径策略已拒绝")
     if not record.mime.startswith("text/"):
         raise AttachmentServiceError(
             "ATTACHMENT_PREVIEW_UNSUPPORTED", "仅 text/* 附件支持编辑读取"
         )
-    if not service._identity_ok(record):
-        service._mark_stale(record)
-        raise AttachmentServiceError("ATTACHMENT_STALE", "文件身份已变化或不可读")

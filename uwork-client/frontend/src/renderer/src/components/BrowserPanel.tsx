@@ -1,13 +1,20 @@
-/** 内置浏览器面板：地址栏只放行 http(s)，非法输入显式报错不导航。
+/** 内置浏览器面板（设计 §13.10）：网页 tab 栏＋地址栏与单一 webview。
 
+- 网页 tab 由 store 承载（新建/关闭/切换保留各自地址）；地址栏只放行 http(s)，
+  非法输入显式报错不导航；
+- 单 webview 最小实现：切页按 tab key 重挂载并加载该页地址，各页浏览历史与滚动
+  不保留；页内导航经 did-navigate 回写 store 地址；
 - webview 固定 uwork-browser 分区；不注入 preload 或任何桥，挂载面由主进程
   will-attach-webview 守卫收口（剥预加载、禁 Node、地址限 http(s)）。
-- 空态提示输入地址；加载失败按主帧失败显式展示错误码与描述。
 */
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Input } from "antd";
-import { ArrowLeftOutlined, ArrowRightOutlined, ReloadOutlined } from "@ant-design/icons";
+import { Button, Input, Tooltip } from "antd";
+import {
+  ArrowLeftOutlined, ArrowRightOutlined, CloseOutlined, PlusOutlined, ReloadOutlined,
+} from "@ant-design/icons";
+import { DockWindowActions } from "./DockLauncher";
+import { useAttachmentPanel } from "./attachmentPanelStore";
 
 interface WebviewElement extends HTMLElement {
   goBack(): void;
@@ -20,6 +27,10 @@ interface DidFailLoadEvent extends Event {
   errorDescription?: string;
   validatedURL?: string;
   isMainFrame?: boolean;
+}
+
+interface DidNavigateEvent extends Event {
+  url?: string;
 }
 
 interface LoadFailure {
@@ -43,32 +54,53 @@ function normalizeAddress(raw: string): string | null {
 }
 
 export function BrowserPanel() {
-  const [input, setInput] = useState("");
-  const [src, setSrc] = useState<string | null>(null);
+  const {
+    browser, openBrowserPage, setBrowserPageUrl, activateBrowserPage, closeTab, setDockHidden,
+  } = useAttachmentPanel();
+  const activePage = browser.pages.find((page) => page.key === browser.activeKey);
+  const activeKey = activePage?.key ?? null;
+  const activeUrl = activePage?.url ?? "";
+  const [input, setInput] = useState(activeUrl);
   const [addressError, setAddressError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<LoadFailure | null>(null);
   const webviewRef = useRef<WebviewElement | null>(null);
 
+  // 切页或地址回写（含页内导航）时同步地址栏；正在输入不受影响
+  useEffect(() => {
+    setInput(activeUrl);
+  }, [activeKey, activeUrl]);
+
+  useEffect(() => {
+    setAddressError(null);
+    setLoadError(null);
+  }, [activeKey]);
+
   useEffect(() => {
     const view = webviewRef.current;
-    if (!view) return;
+    if (!view || activeKey === null) return undefined;
     const handleFail = (event: Event): void => {
       const detail = event as DidFailLoadEvent;
       if (detail.isMainFrame === false) return;
       setLoadError({
         code: detail.errorCode ?? -1,
         description: detail.errorDescription ?? "未知错误",
-        url: detail.validatedURL ?? src ?? "",
+        url: detail.validatedURL ?? activeUrl,
       });
     };
     const handleStart = (): void => setLoadError(null);
+    const handleNavigate = (event: Event): void => {
+      const detail = event as DidNavigateEvent;
+      if (typeof detail.url === "string") setBrowserPageUrl(activeKey, detail.url);
+    };
     view.addEventListener("did-fail-load", handleFail);
     view.addEventListener("did-start-loading", handleStart);
+    view.addEventListener("did-navigate", handleNavigate);
     return () => {
       view.removeEventListener("did-fail-load", handleFail);
       view.removeEventListener("did-start-loading", handleStart);
+      view.removeEventListener("did-navigate", handleNavigate);
     };
-  }, [src]);
+  }, [activeKey, activeUrl, setBrowserPageUrl]);
 
   const submitAddress = (): void => {
     const normalized = normalizeAddress(input);
@@ -78,7 +110,11 @@ export function BrowserPanel() {
     }
     setAddressError(null);
     setLoadError(null);
-    setSrc(normalized);
+    if (activeKey === null) {
+      openBrowserPage(normalized);
+      return;
+    }
+    setBrowserPageUrl(activeKey, normalized);
   };
 
   const callWebview = (action: "goBack" | "goForward" | "reload"): void => {
@@ -87,23 +123,58 @@ export function BrowserPanel() {
 
   return (
     <div className="uw-browser-root">
+      <div className="uw-doc-tabbar">
+        <div className="uw-doc-tab-list" role="tablist" aria-label="网页标签">
+          {browser.pages.map((page) => (
+            <div key={page.key} className={`uw-doc-tab${page.key === browser.activeKey ? " is-active" : ""}`}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={page.key === browser.activeKey}
+                className="uw-doc-tab-label"
+                title={page.url || page.title}
+                onClick={() => activateBrowserPage(page.key)}
+              >
+                {page.title}
+              </button>
+              <button
+                type="button"
+                className="uw-doc-tab-close"
+                aria-label={`关闭${page.title}`}
+                onClick={() => closeTab("browser", page.key)}
+              >
+                <CloseOutlined />
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="uw-doc-tab-actions">
+          <Tooltip title="新建网页">
+            <Button type="text" size="small" aria-label="新建网页"
+              onClick={() => openBrowserPage()}>
+              <PlusOutlined />
+            </Button>
+          </Tooltip>
+          <DockWindowActions onCollapse={() => setDockHidden(true)} />
+        </div>
+      </div>
       <div className="uw-browser-bar">
         <Button
           aria-label="后退"
           icon={<ArrowLeftOutlined />}
-          disabled={src === null}
+          disabled={activeUrl === ""}
           onClick={() => callWebview("goBack")}
         />
         <Button
           aria-label="前进"
           icon={<ArrowRightOutlined />}
-          disabled={src === null}
+          disabled={activeUrl === ""}
           onClick={() => callWebview("goForward")}
         />
         <Button
           aria-label="刷新"
           icon={<ReloadOutlined />}
-          disabled={src === null}
+          disabled={activeUrl === ""}
           onClick={() => callWebview("reload")}
         />
         <Input
@@ -119,33 +190,26 @@ export function BrowserPanel() {
         </Button>
       </div>
       {addressError === null ? null : (
-        <div
-          role="alert"
-          className="uw-browser-alert"
-        >
+        <div role="alert" className="uw-browser-alert">
           {addressError}
         </div>
       )}
       {loadError === null ? null : (
-        <div
-          role="alert"
-          className="uw-browser-alert"
-        >
+        <div role="alert" className="uw-browser-alert">
           页面加载失败：{loadError.description}（{loadError.code}） {loadError.url}
         </div>
       )}
       <div className="uw-browser-body">
-        {src === null ? (
-          <div
-            className="uw-browser-empty"
-          >
+        {activeUrl === "" ? (
+          <div className="uw-browser-empty">
             输入网址开始浏览
           </div>
         ) : (
           <webview
+            key={activeKey ?? "empty"}
             ref={webviewRef}
             partition={PARTITION}
-            src={src}
+            src={activeUrl}
             className="uw-browser-frame"
           />
         )}

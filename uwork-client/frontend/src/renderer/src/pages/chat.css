@@ -479,14 +479,8 @@ html[data-uw-font-size="large"] .uw-chat {
 .uw-app-dock.is-fullscreen .uw-app-dock-main {
   display: none;
 }
-/* 停靠区打开时与主卡融合成同一表面：主卡右缘贴齐、右圆角与右边框让给 dock 分隔线 */
-.uw-app-dock:has(> .uw-dock-surface) > .uw-app-dock-main .uw-main {
-  margin-right: 0;
-  border-right: none;
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-/* 停靠区表面：与聊天内容区同 token（同一整体只靠 1px 分隔线分界），宽度受 store 控制，最小 420px */
+/* 停靠区与聊天列为两张同表面圆角卡：卡间留 gap，不再贴边融合 */
+/* 停靠区表面：与聊天内容区同配方底色（同一表面色），四周同档边距＋圆角卡 */
 .uw-dock-surface {
   position: relative;
   flex: none;
@@ -495,22 +489,25 @@ html[data-uw-font-size="large"] .uw-chat {
   min-width: 420px;
   max-width: 70vw;
   min-height: 0;
-  height: 100%;
-  border-left: 1px solid var(--uw-border-subtle);
-  background: var(--uw-bg-container);
+  margin: var(--uw-space-1);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-xl);
+  box-shadow: var(--uw-shadow-md);
+  overflow: hidden;
+  background: var(--uw-ambient-field) var(--uw-bg-container) fixed;
 }
-/* 左缘拖宽手柄：6px 热区跨全高，视觉不占位 */
+/* 左缘拖宽手柄：6px 热区跨全高，视觉不占位（落在卡间 gap 内） */
 .uw-dock-drag {
   position: absolute;
   top: 0;
-  left: -3px;
+  left: -5px;
   width: 6px;
   height: 100%;
   cursor: col-resize;
   z-index: 1;
 }
-/* 头行1：tab 栏（左）＋打开面板/全屏/收起图标组（右），与面板工具行同位对齐 */
-.uw-dock-tabs {
+/* 头行1：文件/网页 tab 栏（左）＋新建/全屏/收起图标组（右），与工具行同位对齐 */
+.uw-doc-tabbar {
   flex: none;
   display: flex;
   align-items: center;
@@ -518,22 +515,27 @@ html[data-uw-font-size="large"] .uw-chat {
   min-height: 44px;
   padding: 0 var(--uw-space-2) 0 var(--uw-space-3);
 }
-.uw-dock-tab-list {
+.uw-doc-tab-list {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--uw-space-3);
+  gap: var(--uw-space-1);
   overflow-x: auto;
 }
-.uw-dock-tab {
+.uw-doc-tab {
   flex: none;
   display: flex;
   align-items: center;
   gap: 2px;
   max-width: 220px;
+  padding: 0 var(--uw-space-2);
+  border-radius: var(--uw-radius-sm);
 }
-.uw-dock-tab-label {
+.uw-doc-tab.is-active {
+  background: var(--uw-bg-subtle);
+}
+.uw-doc-tab-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -546,14 +548,14 @@ html[data-uw-font-size="large"] .uw-chat {
   font-size: var(--uw-text-base);
   cursor: pointer;
 }
-.uw-dock-tab.is-active .uw-dock-tab-label {
+.uw-doc-tab.is-active .uw-doc-tab-label {
   color: var(--uw-text-primary);
   font-weight: 600;
 }
-.uw-dock-tab-label:hover {
+.uw-doc-tab-label:hover {
   color: var(--uw-text-primary);
 }
-.uw-dock-tab-close {
+.uw-doc-tab-close {
   flex: none;
   display: inline-grid;
   place-items: center;
@@ -567,41 +569,64 @@ html[data-uw-font-size="large"] .uw-chat {
   cursor: pointer;
   opacity: 0;
 }
-.uw-dock-tab:hover .uw-dock-tab-close,
-.uw-dock-tab-close:focus-visible {
+.uw-doc-tab:hover .uw-doc-tab-close,
+.uw-doc-tab-close:focus-visible {
   opacity: 1;
 }
-.uw-dock-tab-close:hover {
+.uw-doc-tab-close:hover {
   background: var(--uw-bg-subtle);
   color: var(--uw-text-primary);
 }
-.uw-dock-tab-actions {
+.uw-doc-tab-actions {
   flex: none;
   display: flex;
   align-items: center;
   gap: 2px;
 }
-.uw-dock-tab-actions .ant-btn {
+.uw-doc-tab-actions .ant-btn {
   color: var(--uw-text-tertiary);
 }
-.uw-dock-tab-actions .ant-btn:hover {
+.uw-doc-tab-actions .ant-btn:hover {
   color: var(--uw-text-primary);
 }
-/* 内容体：各 tab 常驻挂载、只切可见性（保留预览/树路径/浏览器地址等面板状态） */
-.uw-dock-body {
+/* 内容体：已开文档/网页各自常驻挂载、只切可见性（保留预览/编辑/地址等状态） */
+.uw-doc-body {
   flex: 1;
   min-height: 0;
   display: flex;
 }
-.uw-dock-pane {
+.uw-doc-body.is-empty {
+  flex-direction: column;
+}
+.uw-doc-empty-hint {
+  flex: none;
+  padding: var(--uw-space-3) var(--uw-space-3) 0;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-doc-panes {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.uw-doc-pane {
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
-.uw-dock-pane[hidden] {
+.uw-doc-pane[hidden] {
   display: none;
+}
+/* 工作区面板根：头行＋内容体纵排 */
+.uw-workspace-panel {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 /* 附件预览内容体：工具行（面包屑＋工具组）＋正文 */
 .uw-attachment-pane {
@@ -643,6 +668,13 @@ html[data-uw-font-size="large"] .uw-chat {
   max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.uw-attachment-panel-crumb-group {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-1);
 }
 .uw-attachment-panel-crumb.is-current {
   flex: 0 1 auto;
@@ -694,8 +726,10 @@ html[data-uw-font-size="large"] .uw-chat {
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-sm);
 }
-/* 全屏停靠：占满窗口宽，拖宽手柄隐藏 */
+/* 全屏停靠：占满窗口宽（仍保留同档边距），拖宽手柄隐藏 */
 .uw-dock-surface.is-fullscreen {
+  flex: 1;
+  width: auto;
   max-width: none;
   min-width: 0;
 }
@@ -747,7 +781,7 @@ html[data-uw-font-size="large"] .uw-chat {
   white-space: nowrap;
   font-size: var(--uw-text-base);
 }
-/* 附件清单内栏（形态对齐「工作区文件」树侧栏）：宽约 260＋左分隔；顶部筛选框 */
+/* 附件清单内栏（两来源树）：宽约 260＋左分隔；顶部筛选框；无已开文件时占满内容区 */
 .uw-attachment-tree {
   flex: none;
   width: 260px;
@@ -755,6 +789,44 @@ html[data-uw-font-size="large"] .uw-chat {
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--uw-border-divider);
+}
+.uw-doc-body.is-empty .uw-attachment-tree {
+  flex: 1;
+  width: auto;
+  border-left: none;
+}
+.uw-attachment-tree-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.uw-attachment-tree-section + .uw-attachment-tree-section {
+  margin-top: var(--uw-space-3);
+}
+.uw-attachment-tree-section-title {
+  padding: 0 var(--uw-space-2);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-attachment-tree-error {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-2);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+.uw-attachment-tree-error[data-tone="error"] {
+  color: var(--uw-status-error-text);
+}
+.uw-attachment-tree-retry {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--uw-action-primary-text);
+  font: inherit;
+  font-size: var(--uw-text-xs);
+  cursor: pointer;
 }
 .uw-attachment-tree-search {
   flex: none;
@@ -1290,7 +1362,7 @@ html[data-uw-font-size="large"] .uw-chat {
 }
 
 /* 内置浏览器面板（设计 §13.10）：静态样式入 CSS，样式棘轮禁未标注内联 */
-.uw-browser-root { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.uw-browser-root { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .uw-browser-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 .uw-browser-alert { padding: 0 12px 8px; color: var(--uw-status-error-text); font-size: var(--uw-text-xs); }
 .uw-browser-body { flex: 1; min-height: 0; display: flex; }

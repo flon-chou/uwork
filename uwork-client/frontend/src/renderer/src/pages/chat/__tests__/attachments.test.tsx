@@ -1,11 +1,11 @@
-// 附件整改 R 泳道：消息区纯卡点击开右侧预览面板（无问询动作）；面板经 preview 桥取
-// 沙箱 iframe，关闭/切换撤销预览会话；动作只传 attachment_id，不传路径。
+// 附件整改 R5：消息区纯卡点击开右侧文档面板（无问询动作）；工作区面板经 preview
+// 桥取沙箱 iframe，关闭 tab 撤销预览会话；动作只传 attachment_id，不传路径。
 
 import { useEffect } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComposerAttachments, MessageAttachmentList } from "../AttachmentList";
-import { AttachmentPanel } from "../../../components/AttachmentPanel";
+import { WorkspacePanel } from "../../../components/WorkspacePanel";
 import {
   AttachmentPanelProvider, useAttachmentPanel,
 } from "../../../components/attachmentPanelStore";
@@ -120,15 +120,20 @@ describe("MessageAttachmentList", () => {
   });
 });
 
-describe("AttachmentPanel", () => {
-  /** 停靠区 tab 内容体挂具：模拟 App 右槽的激活预览 pane（清单点击开/激活附件 tab）。 */
+describe("WorkspacePanel 文档面板", () => {
+  /** 挂具：模拟聊天页经 store 打开附件文档 tab，再渲染工作区面板。 */
   function PanelHarness({ initial }: { initial: AttachmentView }) {
-    const { tabs, activeTabId, openAttachment } = useAttachmentPanel();
-    useEffect(() => { openAttachment(initial); }, []); // 仅挂载时开一次，避免对象引用触发循环
-    const active = tabs.find((tab) => tab.id === activeTabId);
-    return active !== undefined && active.kind === "preview"
-      ? <AttachmentPanel attachment={active.attachment} />
-      : null;
+    const { openAttachmentTab } = useAttachmentPanel();
+    useEffect(() => { openAttachmentTab(initial); }, [initial.attachment_id]);
+    return <WorkspacePanel />;
+  }
+
+  function renderPanel(initial: AttachmentView) {
+    return render(
+      <AttachmentPanelProvider>
+        <PanelHarness initial={initial} />
+      </AttachmentPanelProvider>,
+    );
   }
 
   function stubBridge(overrides: Record<string, unknown> = {}) {
@@ -153,9 +158,9 @@ describe("AttachmentPanel", () => {
     return bridge;
   }
 
-  it("打开经 preview 桥取沙箱 iframe；tab 关闭（卸载）撤销预览会话", async () => {
+  it("打开经 preview 桥取沙箱 iframe；面板卸载（关尽 tab）撤销预览会话", async () => {
     const bridge = stubBridge();
-    const { unmount } = render(<AttachmentPanel attachment={view()} />);
+    const { unmount } = renderPanel(view());
     const frame = await waitFor(() => {
       const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
       expect(node).not.toBeNull();
@@ -170,7 +175,7 @@ describe("AttachmentPanel", () => {
 
   it("系统打开为下拉：系统默认应用走 openSystem，在访达中显示走 showInFolder", async () => {
     const bridge = stubBridge();
-    render(<AttachmentPanel attachment={view()} />);
+    renderPanel(view());
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
@@ -183,7 +188,7 @@ describe("AttachmentPanel", () => {
 
   it("系统打开下拉：系统默认应用走 openSystem 桥", async () => {
     const bridge = stubBridge();
-    render(<AttachmentPanel attachment={view()} />);
+    renderPanel(view());
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
@@ -192,9 +197,10 @@ describe("AttachmentPanel", () => {
     expect(bridge.openSystem).toHaveBeenCalledWith("att-1");
   });
 
-  it("工具行：面包屑（本会话附件 › 文件名）＋工具组；面板名与全屏/关闭归 tab 栏", async () => {
+  it("工具行：面包屑（本会话附件 › 文件名）＋工具组；面板名与全屏/关闭归头行1", async () => {
     stubBridge();
-    render(<AttachmentPanel attachment={view({ name: "纪要.md", mime: "text/markdown" })} />);
+    renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
+    expect(screen.getByRole("tab", { name: "纪要.md" })).toBeInTheDocument();
     expect(screen.getByText("本会话附件")).toBeInTheDocument();
     expect(document.querySelector(".uw-attachment-panel-crumb.is-current")?.textContent).toBe("纪要.md");
     expect(document.querySelector(".uw-attachment-panel-head-row.is-tools")).not.toBeNull();
@@ -204,7 +210,7 @@ describe("AttachmentPanel", () => {
 
   it("Markdown 源码/预览切换：源码经 editContent 取全文并由只读编辑器承载", async () => {
     const bridge = stubBridge();
-    render(<AttachmentPanel attachment={view({ name: "纪要.md", mime: "text/markdown" })} />);
+    renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
@@ -219,7 +225,7 @@ describe("AttachmentPanel", () => {
 
   it("··· 菜单：刷新预览重新签发预览会话", async () => {
     const bridge = stubBridge();
-    render(<AttachmentPanel attachment={view()} />);
+    renderPanel(view());
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
@@ -229,7 +235,7 @@ describe("AttachmentPanel", () => {
     expect(bridge.closePreview).toHaveBeenCalledWith("s-att-1"); // 旧会话先撤销
   });
 
-  it("附件清单内栏：list 渲染、筛选与点击切换预览目标", async () => {
+  it("文件列表内栏：两来源渲染、筛选与点击开对应文档 tab", async () => {
     const bridge = stubBridge({
       list: vi.fn().mockResolvedValue({
         status: 200,
@@ -242,46 +248,51 @@ describe("AttachmentPanel", () => {
         },
       }),
     });
-    render(
-      <AttachmentPanelProvider>
-        <PanelHarness initial={view({ name: "纪要.md", mime: "text/markdown" })} />
-      </AttachmentPanelProvider>,
-    );
+    renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
-    fireEvent.click(screen.getByRole("button", { name: "附件清单" }));
+    fireEvent.click(screen.getByRole("button", { name: "文件列表" }));
     await waitFor(() => expect(bridge.list).toHaveBeenCalled());
-    const tree = await screen.findByRole("complementary", { name: "附件清单" });
+    const tree = await screen.findByRole("complementary", { name: "文件列表" });
     expect(within(tree).getByText("通知.pdf")).toBeInTheDocument();
     expect(within(tree).queryByText("旧稿.md")).toBeNull(); // removed 过滤
     fireEvent.change(screen.getByPlaceholderText("筛选文件…"), { target: { value: "通知" } });
     expect(within(tree).queryByText("纪要.md")).toBeNull();
     fireEvent.click(within(tree).getByText("通知.pdf"));
     await waitFor(() => expect(bridge.preview).toHaveBeenCalledWith("att-2"));
+    expect(screen.getByRole("tab", { name: "通知.pdf" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("切换附件撤销旧预览会话并重开", async () => {
-    const bridge = stubBridge();
-    const { rerender } = render(<AttachmentPanel attachment={view()} />);
+  it("切换文件 tab：新文档激活，旧 pane 常驻不撤销会话", async () => {
+    const bridge = stubBridge({
+      list: vi.fn().mockResolvedValue({
+        status: 200,
+        body: {
+          attachments: [
+            view(),
+            view({ attachment_id: "att-2", name: "通知.pdf", mime: "application/pdf" }),
+          ],
+        },
+      }),
+    });
+    renderPanel(view());
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
-    rerender(
-      <AttachmentPanel
-        attachment={view({ attachment_id: "att-2", name: "通知.pdf", mime: "application/pdf" })} />,
-    );
+    fireEvent.click(screen.getByRole("button", { name: "文件列表" }));
+    fireEvent.click(await screen.findByText("通知.pdf"));
     await waitFor(() => {
       const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
-      expect(node?.getAttribute("src")).toBe("uwork-preview://attachment/att-2?session=s-att-2");
+      expect(node?.getAttribute("src")).toBe("uwork-preview://attachment/att-1?session=s-att-1");
     });
-    expect(bridge.closePreview).toHaveBeenCalledWith("s-att-1");
     expect(bridge.preview).toHaveBeenCalledWith("att-2");
+    expect(bridge.closePreview).not.toHaveBeenCalledWith("s-att-1");
   });
 
   it("text/* 附件提供编辑入口，切入编辑态经 editContent 取全文", async () => {
     const bridge = stubBridge();
-    render(<AttachmentPanel attachment={view({ name: "纪要.md", mime: "text/markdown" })} />);
+    renderPanel(view({ name: "纪要.md", mime: "text/markdown" }));
     const editButton = await screen.findByRole("button", { name: "编辑" });
     await waitFor(() => expect(editButton).toBeEnabled());
     fireEvent.click(editButton);
@@ -295,7 +306,7 @@ describe("AttachmentPanel", () => {
 
   it("二进制附件不提供编辑入口", async () => {
     stubBridge();
-    render(<AttachmentPanel attachment={view({ mime: "application/pdf" })} />);
+    renderPanel(view({ mime: "application/pdf" }));
     await waitFor(() => {
       expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
     });
@@ -311,7 +322,7 @@ describe("AttachmentPanel", () => {
         body: { detail: { code: "ATTACHMENT_PREVIEW_UNSUPPORTED", message: "仅图片/文本/Markdown/PDF/HTML 支持预览" } },
       }),
     });
-    render(<AttachmentPanel attachment={view({ mime: "application/msword" })} />);
+    renderPanel(view({ mime: "application/msword" }));
     expect(await screen.findByText("仅图片/文本/Markdown/PDF/HTML 支持预览")).toBeInTheDocument();
     expect(document.querySelector("iframe")).toBeNull();
   });

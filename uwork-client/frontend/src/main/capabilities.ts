@@ -16,6 +16,7 @@ import { pipeline } from "node:stream/promises";
 import { ipcMain } from "electron";
 import { activeAccountId, authedJsonDirect, currentBearerToken, kernelTicketJson } from "./auth";
 import { dataRoot } from "./paths";
+import { projectReference } from "./chat-monitor-projection";
 
 interface IpcResult {
   status: number;
@@ -57,6 +58,26 @@ export function registerCapabilitiesIpc(): void {
   ipcMain.handle("capabilities:installed", async (): Promise<IpcResult> => {
     if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
     return kernelTicketJson("/v1/capabilities");
+  });
+
+  // 本机能力引用目录（§3.19）：只读安装/启用/策略/凭证可用性；不触发启停或 MCP 业务调用
+  ipcMain.handle("capabilities:references", async (_e, input: unknown): Promise<IpcResult> => {
+    if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const ownerType = source.owner_type;
+    const ownerId = source.owner_id;
+    if ((ownerType !== "draft" && ownerType !== "session") || typeof ownerId !== "string" || ownerId === "") {
+      return { status: 422, body: { detail: "owner 参数非法" } };
+    }
+    const query = new URLSearchParams({ owner_type: ownerType, owner_id: ownerId });
+    if (typeof source.space_id === "string" && source.space_id !== "") query.set("space_id", source.space_id);
+    const result = await kernelTicketJson(`/v1/capabilities/references?${query}`);
+    if (result.status !== 200) return { status: result.status, body: { detail: "能力目录读取失败" } };
+    const rows = Array.isArray(result.body.capabilities) ? result.body.capabilities : [];
+    return {
+      status: 200,
+      body: { capabilities: rows.map(projectReference).filter((item) => item !== null) },
+    };
   });
 
   // 能力资产图标（D10a）：登录态读云端图标资产 → 数据 URL；失败回退 null（渲染层回退类型默认）

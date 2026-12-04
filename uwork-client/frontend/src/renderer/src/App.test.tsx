@@ -139,6 +139,7 @@ const uworkStub: Window["uwork"] = {
   capabilities: {
     market: () => ok({}),
     installed: () => ok({}),
+    references: () => ok({ capabilities: [] }),
     install: () => ok({}),
     uninstall: () => ok({}),
     setEnabled: () => ok({}),
@@ -244,7 +245,7 @@ describe("App 冒烟", () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("输入问题或任务")).toBeEnabled();
+    expect(screen.getByRole("textbox")).toBeEnabled();
     expect(await screen.findByText("冯工")).toBeInTheDocument();
   });
 });

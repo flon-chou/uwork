@@ -116,6 +116,8 @@ const api = {
   capabilities: {
     market: (kind: string) => ipcRenderer.invoke("capabilities:market", kind),
     installed: () => ipcRenderer.invoke("capabilities:installed"),
+    references: (input: { owner_type: "draft" | "session"; owner_id: string; space_id?: string }) =>
+      ipcRenderer.invoke("capabilities:references", input),
     install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
       ipcRenderer.invoke("capabilities:install", item),
     uninstall: (capabilityId: string) =>

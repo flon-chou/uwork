@@ -2,6 +2,7 @@
 
 import { errorMessage } from "./copy/errors";
 import type { StreamEnvelope } from "../../shared/chat-events";
+import type { CapabilityReference, ContentPart } from "../../shared/chat-capabilities";
 import type { AppearanceFontSize, AppearanceSelection } from "../../shared/appearance";
 
 export interface AuthConfig {
@@ -54,7 +55,7 @@ export interface EditResendCommand {
   client_message_id: string;
   session_id: string;
   target_message_id: string;
-  payload: { text: string; model_id: string; attachment_ids?: string[] };
+  payload: { text: string; content_parts?: ContentPart[]; model_id: string; attachment_ids?: string[] };
 }
 
 /** 编辑重发受理结果（DispatchRecord 投影；status∈prepared|dispatching|accepted|unknown，
@@ -215,6 +216,9 @@ interface UworkBridge {
   capabilities: {
     market: (kind: string) => Promise<AuthCallResult>;
     installed: () => Promise<AuthCallResult>;
+    /** 本机能力引用目录（设备＋账号安装、启用/策略/凭证可用性；只读，不触发启停）。 */
+    references: (input: { owner_type: "draft" | "session"; owner_id: string; space_id?: string }) =>
+      Promise<{ status: number; body: { capabilities?: CapabilityReference[]; detail?: unknown } }>;
     install: (item: {capability_id: string; version: string; archive_sha256?: string | null}) =>
       Promise<AuthCallResult>;
     uninstall: (capabilityId: string) => Promise<AuthCallResult>;
@@ -366,7 +370,7 @@ interface UworkBridge {
       owner_type: "draft" | "session";
       owner_id: string;
       payload: {
-        text: string; model_id: string; space_id?: string; attachment_ids?: string[];
+        text: string; content_parts?: ContentPart[]; model_id: string; space_id?: string; attachment_ids?: string[];
         permission_mode?: "default" | "accept_edits" | "bypass";
       };
     }) => Promise<ChatSendResult>;

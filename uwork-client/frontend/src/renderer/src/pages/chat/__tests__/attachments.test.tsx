@@ -1,16 +1,17 @@
-// Task 12 红测：附件列表——输入区 X Attachments＋消息区 FileCard；ask_required 三动作；
-// stale/denied 动作；任何动作只传 attachment_id，不传路径。
+// 附件整改 R 泳道：消息区纯卡点击开右侧预览面板（无问询动作）；面板经 preview 桥取
+// 沙箱 iframe，关闭/切换撤销预览会话；动作只传 attachment_id，不传路径。
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComposerAttachments, MessageAttachmentList } from "../AttachmentList";
+import { AttachmentPanel } from "../../../components/AttachmentPanel";
 import type { AttachmentView } from "../../../api";
 
 const view = (overrides: Partial<AttachmentView> = {}): AttachmentView => ({
   attachment_id: "att-1", name: "纪要.docx", size: 2048, mime: "docx", status: "ready",
   ...overrides,
 });
-/** FileCard 文件名按扩展名拆 span、点击面在内层 file 节点；按整名定位（点击＝预览）。 */
+/** FileCard 文件名按扩展名拆 span、点击面在内层 file 节点；按整名定位（点击＝开面板）。 */
 function fileCardOf(container: HTMLElement, name: string): HTMLElement {
   const node = [...container.querySelectorAll<HTMLElement>(".ant-file-card-file")]
     .find((el) => el.textContent?.includes(name));
@@ -18,6 +19,13 @@ function fileCardOf(container: HTMLElement, name: string): HTMLElement {
   return node!;
 }
 
+const actionsOf = () => ({
+  onOpenPanel: vi.fn(), onRemove: vi.fn(), onReselect: vi.fn(),
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("ComposerAttachments", () => {
   it("官方 FileCard.List 渲染卡清单；卡内右上角移除 icon 触发 onRemove（五轮反馈 header 化）", () => {
@@ -53,27 +61,32 @@ describe("ComposerAttachments", () => {
 });
 
 describe("MessageAttachmentList", () => {
-  it("ask_required 提供允许添加/预览/系统打开三动作", () => {
-    const actions = {
-      onConfirmAdd: vi.fn(), onPreview: vi.fn(), onSystemOpen: vi.fn(),
-      onRemove: vi.fn(), onReselect: vi.fn(),
-    };
-    render(<MessageAttachmentList attachments={[view({ status: "ask_required" })]} actions={actions} />);
-    fireEvent.click(screen.getByRole("button", { name: "允许添加 纪要.docx" }));
-    fireEvent.click(screen.getByRole("button", { name: "预览 纪要.docx" }));
-    fireEvent.click(screen.getByRole("button", { name: "系统打开 纪要.docx" }));
-    expect(actions.onConfirmAdd).toHaveBeenCalledWith("att-1");
-    expect(actions.onPreview).toHaveBeenCalledWith("att-1");
-    expect(actions.onSystemOpen).toHaveBeenCalledWith("att-1");
-    expect(actions.onRemove).not.toHaveBeenCalled();
+  it("ready 卡点击开面板且无允许添加按钮", () => {
+    const actions = actionsOf();
+    const { container } = render(
+      <MessageAttachmentList attachments={[view()]} actions={actions} />,
+    );
+    expect(screen.queryByRole("button", { name: /允许添加/ })).toBeNull();
+    fireEvent.click(fileCardOf(container, "纪要.docx"));
+    expect(actions.onOpenPanel).toHaveBeenCalledWith("att-1");
   });
 
-  it("stale 提供移除＋重选；denied 仅移除", () => {
-    const actions = {
-      onConfirmAdd: vi.fn(), onPreview: vi.fn(), onSystemOpen: vi.fn(),
-      onRemove: vi.fn(), onReselect: vi.fn(),
-    };
-    const { rerender } = render(
+  it("attached/checking 态同样纯卡点击开面板", () => {
+    const actions = actionsOf();
+    const { container, rerender } = render(
+      <MessageAttachmentList attachments={[view({ status: "attached" })]} actions={actions} />,
+    );
+    fireEvent.click(fileCardOf(container, "纪要.docx"));
+    expect(actions.onOpenPanel).toHaveBeenCalledTimes(1);
+
+    rerender(<MessageAttachmentList attachments={[view({ status: "checking" })]} actions={actions} />);
+    fireEvent.click(fileCardOf(container, "纪要.docx"));
+    expect(actions.onOpenPanel).toHaveBeenCalledTimes(2);
+  });
+
+  it("stale 提供移除＋重选；denied 仅移除；二者卡点击不开面板", () => {
+    const actions = actionsOf();
+    const { container, rerender } = render(
       <MessageAttachmentList attachments={[view({ status: "stale" })]} actions={actions} />,
     );
     expect(screen.getByText("附件已失效")).toBeInTheDocument();
@@ -81,41 +94,93 @@ describe("MessageAttachmentList", () => {
     expect(actions.onRemove).toHaveBeenCalledWith("att-1");
     fireEvent.click(screen.getByRole("button", { name: "重选 纪要.docx" }));
     expect(actions.onReselect).toHaveBeenCalledTimes(1);
+    fireEvent.click(fileCardOf(container, "纪要.docx"));
+    expect(actions.onOpenPanel).not.toHaveBeenCalled();
 
     rerender(<MessageAttachmentList attachments={[view({ status: "denied" })]} actions={actions} />);
     expect(screen.getByText("附件被策略拒绝")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /重选/ })).toBeNull();
+    fireEvent.click(fileCardOf(container, "纪要.docx"));
+    expect(actions.onOpenPanel).not.toHaveBeenCalled();
   });
 
-  it("ready 态无动作按钮且不渲染路径；卡点击触发 preview 桥（五轮反馈纯卡语义）", () => {
-    const actions = {
-      onConfirmAdd: vi.fn(), onPreview: vi.fn(), onSystemOpen: vi.fn(),
-      onRemove: vi.fn(), onReselect: vi.fn(),
-    };
-    const { container } = render(<MessageAttachmentList attachments={[view()]} actions={actions} />);
-    expect(screen.queryByRole("button")).toBeNull();
+  it("ready 态不渲染路径", () => {
+    render(<MessageAttachmentList attachments={[view()]} actions={actionsOf()} />);
     expect(document.body.textContent).not.toContain("/Users/");
-    fireEvent.click(fileCardOf(container, "纪要.docx"));
-    expect(actions.onPreview).toHaveBeenCalledWith("att-1");
+  });
+});
+
+describe("AttachmentPanel", () => {
+  function stubBridge(overrides: Record<string, unknown> = {}) {
+    const bridge = {
+      preview: vi.fn((id: string) => Promise.resolve({
+        status: 200,
+        body: {
+          ok: true, preview_kind: "markdown", preview_session_id: `s-${id}`,
+          preview_url: `uwork-preview://attachment/${id}?session=s-${id}`,
+        },
+      })),
+      closePreview: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
+      openSystem: vi.fn().mockResolvedValue({ status: 200, body: { ok: true } }),
+      ...overrides,
+    };
+    vi.stubGlobal("uwork", { attachments: bridge });
+    return bridge;
+  }
+
+  it("打开经 preview 桥取沙箱 iframe；关闭撤销预览会话并回调 onClose", async () => {
+    const bridge = stubBridge();
+    const onClose = vi.fn();
+    render(<AttachmentPanel attachment={view()} onClose={onClose} />);
+    const frame = await waitFor(() => {
+      const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    expect(frame.getAttribute("sandbox")).toBe("");
+    expect(frame.getAttribute("src")).toBe("uwork-preview://attachment/att-1?session=s-att-1");
+    expect(bridge.preview).toHaveBeenCalledWith("att-1");
+    fireEvent.click(screen.getByRole("button", { name: "关闭预览" }));
+    expect(bridge.closePreview).toHaveBeenCalledWith("s-att-1");
+    expect(onClose).toHaveBeenCalled();
   });
 
-  it("attached/checking 态同样纯卡可点预览；ask_required 卡点击不触发预览（动作按钮承担）", () => {
-    const actions = {
-      onConfirmAdd: vi.fn(), onPreview: vi.fn(), onSystemOpen: vi.fn(),
-      onRemove: vi.fn(), onReselect: vi.fn(),
-    };
-    const { container, rerender } = render(
-      <MessageAttachmentList attachments={[view({ status: "attached" })]} actions={actions} />,
+  it("系统打开图标走 openSystem 桥", async () => {
+    const bridge = stubBridge();
+    render(<AttachmentPanel attachment={view()} onClose={vi.fn()} />);
+    await waitFor(() => {
+      expect(document.querySelector("iframe.uw-attachment-panel-frame")).not.toBeNull();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "系统打开" }));
+    expect(bridge.openSystem).toHaveBeenCalledWith("att-1");
+  });
+
+  it("切换附件撤销旧预览会话并重开", async () => {
+    const bridge = stubBridge();
+    const { rerender } = render(<AttachmentPanel attachment={view()} onClose={vi.fn()} />);
+    await screen.findByTitle("纪要.docx");
+    rerender(
+      <AttachmentPanel
+        attachment={view({ attachment_id: "att-2", name: "通知.pdf", mime: "application/pdf" })}
+        onClose={vi.fn()} />,
     );
-    fireEvent.click(fileCardOf(container, "纪要.docx"));
-    expect(actions.onPreview).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      const node = document.querySelector<HTMLIFrameElement>("iframe.uw-attachment-panel-frame");
+      expect(node?.getAttribute("src")).toBe("uwork-preview://attachment/att-2?session=s-att-2");
+    });
+    expect(bridge.closePreview).toHaveBeenCalledWith("s-att-1");
+    expect(bridge.preview).toHaveBeenCalledWith("att-2");
+  });
 
-    rerender(<MessageAttachmentList attachments={[view({ status: "checking" })]} actions={actions} />);
-    fireEvent.click(fileCardOf(container, "纪要.docx"));
-    expect(actions.onPreview).toHaveBeenCalledTimes(2);
-
-    rerender(<MessageAttachmentList attachments={[view({ status: "ask_required" })]} actions={actions} />);
-    fireEvent.click(fileCardOf(container, "纪要.docx"));
-    expect(actions.onPreview).toHaveBeenCalledTimes(2); // ask 态不因卡点击预览
+  it("预览失败展示错误文案且不渲染 iframe", async () => {
+    stubBridge({
+      preview: vi.fn().mockResolvedValue({
+        status: 422,
+        body: { detail: { code: "ATTACHMENT_PREVIEW_UNSUPPORTED", message: "仅图片/文本/Markdown/PDF/HTML 支持预览" } },
+      }),
+    });
+    render(<AttachmentPanel attachment={view({ mime: "application/msword" })} onClose={vi.fn()} />);
+    expect(await screen.findByText("仅图片/文本/Markdown/PDF/HTML 支持预览")).toBeInTheDocument();
+    expect(document.querySelector("iframe")).toBeNull();
   });
 });

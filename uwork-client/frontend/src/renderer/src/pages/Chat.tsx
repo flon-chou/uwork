@@ -30,6 +30,7 @@ import { isPermissionMode } from "./chat/UWorkChatProvider";
 import { isTerminalLifecycle } from "./chat/blocks/Blocks";
 import type { PermissionDecisionInput, RoundSummary } from "./chat/model";
 import { ChatComposer, type ComposerSpace } from "../components/ChatComposer";
+import { AttachmentPanel } from "../components/AttachmentPanel";
 import type { PickerSpace } from "../components/WorkspacePicker";
 import { invalidateSidebar } from "../components/SessionTree";
 import { ModelManagementModal } from "../components/models/ModelManagementModal";
@@ -122,6 +123,8 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
    * 替代布尔 resumeDispatched——新到达的请求 ID 天然不在集合内，卡片立即可交互）。 */
   const [submittedByReply, setSubmittedByReply] = useState<Record<string, string[]>>({});
   const [attachments, setAttachments] = useState<AttachmentView[]>([]);
+  /** 右侧预览面板目标（消息附件卡点击打开；正文经 uwork-preview 协议，不进消息树）。 */
+  const [panelAttachment, setPanelAttachment] = useState<AttachmentView | null>(null);
   // —— U-1 历史触顶自动分页：滚动容器引用／在途守卫／锚定基准（前插后视口不跳） ——
   const listRef = useRef<HTMLDivElement | null>(null);
   const loadingEarlierRef = useRef(false);
@@ -676,12 +679,24 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   }, []);
 
   const attachmentActions = {
-    onConfirmAdd: (attachmentId: string) => { void window.uwork.attachments?.confirmAdd?.(attachmentId).then(refreshAttachments); },
-    onPreview: (attachmentId: string) => { void window.uwork.attachments?.confirmPreview?.(attachmentId).then(refreshAttachments); },
-    onSystemOpen: (attachmentId: string) => { void window.uwork.attachments?.confirmSystemOpen?.(attachmentId).then(refreshAttachments); },
+    // 卡点击只回传 attachment_id：从消息块还原安全元数据快照交给面板（正文不经此处）
+    onOpenPanel: (attachmentId: string) => {
+      const block = messages.flatMap((info) => info.message.blocks)
+        .find((candidate) => candidate.type === "attachment" && candidate.attachment_id === attachmentId);
+      if (block === undefined || block.type !== "attachment") return;
+      setPanelAttachment({
+        attachment_id: block.attachment_id, name: block.name, size: block.size,
+        mime: block.mime, status: block.status,
+      });
+    },
     onRemove: (attachmentId: string) => { void window.uwork.attachments?.remove?.(attachmentId).then(refreshAttachments); },
     onReselect: () => { void window.uwork.attachments?.pick?.().then(refreshAttachments); },
   };
+
+  // 切换会话即关闭预览面板（旧附件不再属于当前工作面；面板卸载会撤销预览会话）
+  useEffect(() => {
+    setPanelAttachment(null);
+  }, [sessionId]);
 
   const assistantExtras = (message: ChatMessage) => {
     const polled = message.reply_id !== undefined ? timingByReply[message.reply_id] : undefined;
@@ -824,6 +839,12 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
             </EditGateContext.Provider>
           )}
         </div>
+        {panelAttachment !== null && (
+          <AttachmentPanel
+            attachment={panelAttachment}
+            onClose={() => setPanelAttachment(null)}
+          />
+        )}
       </div>
       {visiblePermissionBlocks.length > 0 && (
         <div className="uw-chat-hitl-slot">

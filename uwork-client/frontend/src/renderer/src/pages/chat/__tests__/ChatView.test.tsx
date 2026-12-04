@@ -155,8 +155,7 @@ function fileCardOf(container: HTMLElement, name: string): HTMLElement {
 }
 
 const attachmentActionsStub = () => ({
-  onConfirmAdd: vi.fn(), onPreview: vi.fn(), onSystemOpen: vi.fn(),
-  onRemove: vi.fn(), onReselect: vi.fn(),
+  onOpenPanel: vi.fn(), onRemove: vi.fn(), onReselect: vi.fn(),
 });
 
 function userMessage(blocks: ChatMessage["blocks"]): ChatMessage {
@@ -168,7 +167,7 @@ function userMessage(blocks: ChatMessage["blocks"]): ChatMessage {
 }
 
 describe("用户气泡附件与正文限高（五轮反馈）", () => {
-  it("附件卡挂 Bubble header 槽（气泡背景之外）；卡点击触发 preview 桥", () => {
+  it("附件卡挂 Bubble header 槽（气泡背景之外）；卡点击打开预览面板", () => {
     const actions = attachmentActionsStub();
     render(<MemoryRouter><ChatView attachmentActions={actions} messages={[{
       id: "u-1", status: "success", message: userMessage([
@@ -181,7 +180,7 @@ describe("用户气泡附件与正文限高（五轮反馈）", () => {
     expect(card.closest(".ant-bubble-header")).not.toBeNull();
     expect(document.querySelector(".ant-bubble-content")?.contains(card)).toBe(false);
     fireEvent.click(card);
-    expect(actions.onPreview).toHaveBeenCalledWith("att-1");
+    expect(actions.onOpenPanel).toHaveBeenCalledWith("att-1");
   });
 
   it("用户正文纯文本渲染（不走 markdown，换行保留）", () => {
@@ -214,7 +213,7 @@ describe("用户气泡附件与正文限高（五轮反馈）", () => {
       ]),
     }]} /></MemoryRouter>);
     fireEvent.click(fileCardOf(container, "台账.xlsx"));
-    expect(actions.onPreview).toHaveBeenCalledWith("att-9");
+    expect(actions.onOpenPanel).toHaveBeenCalledWith("att-9");
   });
 
   it("超长用户正文限高截断＋查看详情弹窗含全文＋footer 关闭", async () => {

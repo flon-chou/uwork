@@ -25,6 +25,7 @@ import {
   confirmPluginUpload,
   uploadPluginZip,
   type PluginExistingCapability,
+  type PluginParseResult,
   type PluginUploadStaging,
 } from '@/api/catalog';
 import CapabilityIconPicker, {
@@ -37,6 +38,11 @@ import StatusTag from '@/components/StatusTag';
 import {PLUGIN_UPLOAD_MAX_BYTES, packDirectoryToZip} from './pluginDirectoryPack';
 
 type Stage = 'select' | 'confirm';
+
+/** 暂存解析结果的预填面（T3-2）：清单 summary 默认值（服务端已归一，空白为 null）。 */
+interface PluginParseResultWithDefault extends PluginParseResult {
+  default_summary?: string | null;
+}
 
 /** 字节量人类可读化（上传/制品大小展示）。 */
 function readableSize(bytes: number): string {
@@ -110,6 +116,7 @@ export default function PluginUploadModal({
     try {
       const staged = await uploadPluginZip(blob, filename);
       const manifest = staged.parse_result.manifest;
+      const parseResult = staged.parse_result as PluginParseResultWithDefault;
       setStaging(staged);
       setExisting(staged.existing_capability);
       // 沿用态：身份信息以既有行为准（发布者不可改）；首发态：发布者待补录
@@ -117,7 +124,8 @@ export default function PluginUploadModal({
       setDisplayName(
         staged.existing_capability?.display_name ?? manifest.display_name ?? '',
       );
-      setSummary(staged.existing_capability?.summary ?? '');
+      // 摘要：既有能力回显优先（沿用态），否则用清单作者声明默认值预填（T3-2，可改）
+      setSummary(staged.existing_capability?.summary ?? parseResult.default_summary ?? '');
       setCategoryCode(staged.existing_capability?.category_code ?? null);
       setStage('confirm');
     } catch (e) {

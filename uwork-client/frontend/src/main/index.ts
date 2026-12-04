@@ -201,7 +201,12 @@ async function bootstrap(): Promise<void> {
     trafficLightPosition: { x: 16, y: 18 },
     // 中性首帧底色（与 tokens.css 中性表面梯同源：亮 #E6E6E6 / 暗 #080808）
     backgroundColor: appearanceSeed === "dark" ? "#080808" : "#E6E6E6",
-    webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js") },
+    // plugins:true 供 PDF 内置查看器承载附件预览（§11.7/§13.7）
+    webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js"), plugins: true },
+  });
+  // 预览面板沙箱 iframe 只允许加载 uwork-preview: 文档，其余子帧导航一律拦截（§13.7）
+  win.webContents.on("will-frame-navigate", (details) => {
+    if (!details.url.startsWith("uwork-preview:")) details.preventDefault();
   });
   attachFullscreenBridge(win);
   win.once('ready-to-show', () => {

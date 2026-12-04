@@ -288,7 +288,8 @@ class CapabilitySyncServiceTest {
         ArgumentCaptor<byte[]> archive = ArgumentCaptor.forClass(byte[].class);
         verify(admin).uploadBytes(eq(existing.capabilityId()), eq("1.2.0"), archive.capture());
         assertThat(capabilityJsonOf(archive.getValue()))
-                .contains("\"display_name\":\"运营命名\"");
+                .contains("\"display_name\":\"运营命名\"")
+                .contains("\"summary\":\"旧摘要\"");
         verify(capabilities, never()).insertCapability(any());
         verify(capabilities, never()).updateCapabilityInfo(any(), any(), any(), any());
         verify(capabilities).updateCapabilitySyncMeta(
@@ -352,6 +353,21 @@ class CapabilitySyncServiceTest {
                 ArgumentCaptor.forClass(com.uwork.server.catalog.model.CapabilityDO.class);
         verify(capabilities).insertCapability(row.capture());
         assertThat(row.getValue().summary()).isEqualTo("演示技能用途");
+    }
+
+    @Test
+    void firstSyncManifestCarriesFrontmatterDescriptionAsSummary() throws Exception {
+        when(capabilities.findCapabilityBySource(eq(SOURCE), anyString())).thenReturn(Optional.empty());
+        when(gateway.download(SOURCE, "demo-a")).thenReturn(skillPackage("demo-a", "1.0.0"));
+
+        service.sync(ACTOR, "key-manifest-summary", SOURCE,
+                List.of(Map.of("external_id", "demo-a")), null);
+
+        ArgumentCaptor<byte[]> archive = ArgumentCaptor.forClass(byte[].class);
+        verify(admin).uploadBytes(anyString(), eq("1.0.0"), archive.capture());
+        // 组包写入作者声明摘要（C3）：与同次落库的 DB summary 同值
+        assertThat(capabilityJsonOf(archive.getValue()))
+                .contains("\"summary\":\"演示技能用途\"");
     }
 
     @Test

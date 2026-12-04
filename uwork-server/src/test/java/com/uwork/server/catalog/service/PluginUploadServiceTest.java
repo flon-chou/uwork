@@ -212,6 +212,26 @@ class PluginUploadServiceTest {
     }
 
     @Test
+    void confirmPassesUploadedBytesThroughUnchanged() throws Exception {
+        // D11：插件制品不重打包、不注入摘要——上传字节与原件一致，作者声明的 summary 原样保留
+        byte[] zip = validPluginZipWithSummary("1.0.0", "作者声明摘要");
+        when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.empty());
+        Map<String, Object> staged = service.upload(
+                new MockMultipartFile("file", "plugin.zip", "application/zip", zip));
+        String stagingKey = (String) staged.get("staging_key");
+        when(capabilities.findVersion(eq(CAPABILITY_ID), anyString())).thenReturn(Optional.empty());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft"));
+
+        service.confirm(new PluginUploadService.ConfirmInput(
+                stagingKey, "uwork", null, null, null, null));
+
+        ArgumentCaptor<byte[]> uploaded = ArgumentCaptor.forClass(byte[].class);
+        verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), uploaded.capture());
+        assertThat(uploaded.getValue()).isEqualTo(zip);
+    }
+
+    @Test
     void confirmRejectsSameVersionWhenNotDraft() throws Exception {
         String stagingKey = uploadStagingKey("1.0.0");
         when(capabilities.findCapabilityInfo(CAPABILITY_ID)).thenReturn(Optional.of(
@@ -250,8 +270,15 @@ class PluginUploadServiceTest {
     }
 
     private static byte[] validPluginZip(String version) throws IOException {
+        return validPluginZipWithSummary(version, null);
+    }
+
+    /** 插件包夹具；summary 非空时写作者声明摘要（C3 作者声明面，透传不改写）。 */
+    private static byte[] validPluginZipWithSummary(String version, String summary)
+            throws IOException {
         String capabilityJson = "{\"capability_id\":\"" + CAPABILITY_ID + "\",\"kind\":\"plugin\","
-                + "\"version\":\"" + version + "\",\"display_name\":\"演示插件\"}";
+                + "\"version\":\"" + version + "\",\"display_name\":\"演示插件\""
+                + (summary == null ? "" : ",\"summary\":\"" + summary + "\"") + "}";
         String pluginJson = "{\"skills\":[{\"capability_id\":\"skaaaaaaaaaa\",\"version\":\"1.0.0\","
                 + "\"path\":\"skills/demo\",\"compat_range\":\">=1.0.0\"}],\"connectors\":[]}";
         Map<String, String> entries = new LinkedHashMap<>();

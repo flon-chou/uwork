@@ -320,6 +320,8 @@ class SkillDraftServiceTest {
         Map<String, String> entries = unzip(bytes.getValue());
         assertThat(entries).containsKeys("capability.json", "SKILL.md", "scripts/run.py");
         assertThat(entries.get("SKILL.md")).contains("name: report");
+        // 组包写入作者声明摘要（C3）：取发布时 frontmatter description
+        assertThat(entries.get("capability.json")).contains("\"summary\":\"汇总一周文档\"");
         assertThat(entries.get("scripts/run.py")).isEqualTo("print('hi')\n");
         // 发布成功清草稿
         assertThat(store.find(CAPABILITY_ID)).isEmpty();

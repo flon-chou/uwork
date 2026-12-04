@@ -3708,7 +3708,7 @@ buffer  = min(0.20, trigger - 0.05)
 ## 11.7 受限预览协议（US-CLI-60，P1）
 
 - 自定义 scheme（`uwork-preview`，协议名已定）**仅服务内核 preview/resolve 校验通过的已登记附件**：main 校验预览会话绑定，内核校验已消费 preview grant、文件身份、hard deny 与来源根策略（tool 来源限两类根——绑定根 `business_space_folder.real_path` 与数据根账号层 `spaces/`/会话数据；上传即同意来源不设根限制）；real_path 解析后越界一律拒绝（协议层防任意文件读取，沿用旧仓受限协议思路）。
-- 类型分派：图片/文本/Markdown/HTML/PDF，统一在聊天页右侧预览面板的沙箱 iframe 呈现（[聊天窗口重设计](chat-window-redesign-2026-11.md) §13.7）；文本/代码由 main 以 highlight.js 预渲染、Markdown 由 main 以 markdown-it 渲染＋sanitize 预渲染为静态 HTML（CSP `script-src 'none'` 不变），HTML 原文直出；默认禁网络请求（已裁 2026-11-06），外联时提示「本次允许」单次放行（preview_network）、下次预览重置。主窗 `plugins:true` 供 PDF 内置查看器；`will-frame-navigate` 仅放行 `uwork-preview:`；HTML 独立沙箱窗已删除。
+- 类型分派：图片/文本/Markdown/HTML/PDF，统一在窗口级预览停靠区的沙箱 iframe 呈现（[聊天窗口重设计](chat-window-redesign-2026-11.md) §13.7）；文本/代码由 main 以 highlight.js 预渲染、Markdown 由 main 以 markdown-it 渲染＋sanitize 预渲染为静态 HTML（CSP `script-src 'none'` 不变），HTML 原文直出；默认禁网络请求（已裁 2026-11-06），外联时提示「本次允许」单次放行（preview_network）、下次预览重置。主窗 `plugins:true` 供 PDF 内置查看器；`will-frame-navigate` 仅放行 `uwork-preview:`；HTML 独立沙箱窗已删除。
 - 预览先校验 §11.6 同一 hard deny→范围优先级（上传即同意免询问，单次 grant 为机械闭环）；任何授权不能覆盖硬 deny 或协议根范围。「用系统应用打开」不经协议，但仍先做同一校验，deny 命中不可预览亦不可系统打开。此受限协议不是通用工具沙箱修复。
 - 失败显式：文件已删/越界/类型不支持给明确原因；正文不缓存到云端；在线网页预览归 §11.10、远端文件预览归 US-CLI-69（P2，待定稿）。
 
